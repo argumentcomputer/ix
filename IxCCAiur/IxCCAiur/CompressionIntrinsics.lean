@@ -1788,6 +1788,232 @@ theorem lowerCompressionOps_plain (cfg : CompressionConfig) {fns : List Fn}
     exact hcore f (List.mem_filter.mp hf).1
   · exact hcore
 
+private theorem findDataByteListSpec_nil (ty : Lower.Ty) :
+    findDataByteListSpec [] ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
+private theorem none_orElse_none {α : Type} :
+    (none : Option α).orElse (fun _ => none) = none := rfl
+
+private theorem byteListToStreamCall?_nil (bs : String) (bsTy : Lower.Ty) :
+    byteListToStreamCall? [] none bs bsTy = none := by
+  unfold byteListToStreamCall?
+  rw [findDataByteListSpec_nil]
+  dsimp only
+  split <;> rfl
+
+private theorem byteListToStreamAdapters_nil (ty : Lower.Ty) :
+    byteListToStreamAdapters [] none ty = [] := by
+  unfold byteListToStreamAdapters
+  rw [findDataByteListSpec_nil]
+  dsimp only
+  split <;> rfl
+
+private theorem byteListToAddr32Adapters_nil (ty : Lower.Ty) :
+    byteListToAddr32Adapters [] none ty = [] := by
+  unfold byteListToAddr32Adapters
+  rw [findDataByteListSpec_nil]
+  dsimp only
+  split <;> rfl
+
+private theorem streamToByteListAdapters_nil (ty : Lower.Ty) :
+    streamToByteListAdapters [] none ty = [] := by
+  unfold streamToByteListAdapters
+  rw [findDataByteListSpec_nil]
+  dsimp only
+  split <;> rfl
+
+private theorem findSome?_eq_none_of {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x = none) → xs.findSome? f = none
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp [List.findSome?, h x List.mem_cons_self,
+      findSome?_eq_none_of (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+
+private theorem flatMap_eq_nil_of {α β : Type} {f : α → List β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x = []) → xs.flatMap f = []
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp [List.flatMap_cons, h x List.mem_cons_self,
+      flatMap_eq_nil_of (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+
+/-- With no enum declarations (`enums = []`), no `ByteList` descriptor is inferred. -/
+theorem inferObjByteListDesc?_nil (fns : List Fn) (bound : List (String × CompressionOp)) :
+    inferObjByteListDesc? [] fns bound = none := by
+  unfold inferObjByteListDesc?
+  refine findSome?_eq_none_of ?_
+  rintro ⟨nm, op⟩ _
+  dsimp only
+  cases fns.find? (·.name == nm) with
+  | none => rfl
+  | some fnDef =>
+    dsimp only
+    cases op with
+    | field _ | goldilocks _ => rfl
+    | blake3 bop =>
+      cases bop with
+      | compressInit | packDigest => rfl
+      | hash =>
+        simp only [findDataByteListSpec_nil, Option.map_none]
+        cases fnDef.params with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => simp [findDataByteListSpec_nil]
+          | cons _ _ => rfl
+      | hashWords =>
+        cases fnDef.params with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => simp [findDataByteListSpec_nil]
+          | cons _ _ => rfl
+    | witness wop =>
+      cases wop with
+      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel => rfl
+      | ixvmReadClaim | ixvmReadStream => simp [findDataByteListSpec_nil]
+      | ixvmReadChannel =>
+        simp only [findDataByteListSpec_nil, Option.map_none]
+        cases fnDef.params with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => rfl
+          | cons _ ps2 =>
+            cases ps2 with
+            | nil => simp [findDataByteListSpec_nil]
+            | cons _ _ => rfl
+      | ixvmReadTag =>
+        cases fnDef.params with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => rfl
+          | cons _ ps2 =>
+            cases ps2 with
+            | nil => simp [findDataByteListSpec_nil]
+            | cons _ _ => rfl
+
+/-- With no enum declarations and no `ByteList` descriptor, `adaptersForFn` emits no adapters. -/
+theorem adaptersForFn_nil (b : CompressionBinding) (f : Fn) :
+    adaptersForFn [] b f none = [] := by
+  unfold adaptersForFn
+  split
+  · rfl
+  · cases b.op with
+    | field _ | goldilocks _ => rfl
+    | blake3 bop =>
+      cases bop with
+      | compressInit | packDigest => rfl
+      | hash =>
+        dsimp only
+        cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | cons _ _ => rfl
+          | nil =>
+            simp only [findDataByteListSpec_nil, none_orElse_none, Option.map_none]
+            split <;> simp [byteListToStreamAdapters_nil]
+      | hashWords =>
+        dsimp only
+        cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | cons _ _ => rfl
+          | nil =>
+            split <;> simp [byteListToStreamAdapters_nil]
+    | witness wop =>
+      cases wop with
+      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel => rfl
+      | ixvmReadClaim =>
+        dsimp only; split <;> simp [streamToByteListAdapters_nil]
+      | ixvmReadChannel =>
+        dsimp only
+        cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => rfl
+          | cons _ ps2 =>
+            cases ps2 with
+            | cons _ _ => rfl
+            | nil =>
+              simp [findDataByteListSpec_nil,
+                byteListToAddr32Adapters_nil, streamToByteListAdapters_nil]
+      | ixvmReadTag =>
+        dsimp only
+        cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => rfl
+          | cons _ ps2 =>
+            cases ps2 with
+            | cons _ _ => rfl
+            | nil => split <;> simp [byteListToAddr32Adapters_nil]
+      | ixvmReadStream =>
+        dsimp only
+        cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
+        | nil => rfl
+        | cons _ ps =>
+          cases ps with
+          | nil => rfl
+          | cons _ ps2 =>
+            cases ps2 with
+            | nil => rfl
+            | cons _ ps3 =>
+              cases ps3 with
+              | cons _ _ => rfl
+              | nil => split <;> simp [streamToByteListAdapters_nil]
+
+/-- With no enum declarations and no `ByteList` descriptor, `demandedAdapterFns` is empty. -/
+theorem demandedAdapterFns_nil (active : List CompressionBinding) (fns : List Fn) :
+    demandedAdapterFns [] active fns none = [] := by
+  unfold demandedAdapterFns
+  have hflat : (fns.flatMap fun f =>
+      match active.find? (·.fnName == f.name) with
+      | some b => adaptersForFn [] b f none
+      | none => []) = [] := by
+    refine flatMap_eq_nil_of fun f _ => ?_
+    cases active.find? (·.fnName == f.name) with
+    | none => rfl
+    | some b => exact adaptersForFn_nil b f
+  rw [hflat]; rfl
+
+/-- When `cfg.enums = []`, `lowerCompressionOpsCore` appends no adapter functions and
+delegates directly to `lowerCompressionFn` with default arguments. -/
+theorem lowerCompressionOpsCore_nil_enums {cfg : CompressionConfig} (h : cfg.enums = [])
+    (fns : List Fn) :
+    lowerCompressionOpsCore cfg fns =
+      let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
+      if active.isEmpty then fns
+      else fns.map (fun f => lowerCompressionFn active cfg.inlineOps f) := by
+  unfold lowerCompressionOpsCore
+  simp only [h, inferObjByteListDesc?_nil, demandedAdapterFns_nil, List.append_nil]
+
+/-- When `enums = []` and `objByteList? = none`, `compressionOpBody (.blake3 .hash)` lowers
+only the direct `Bytes::Stream → Bytes::Stream` signature to `Blake3::hash`. -/
+theorem compressionOpBody_blake3_hash_nil (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) {body' : Expr}
+    (h : compressionOpBody (.blake3 .hash) params resultTy = some body') :
+    params.length = 1 ∧ body' = callE "Blake3::hash" (params.map fun p => vE p.1) := by
+  cases params with
+  | nil => simp [compressionOpBody] at h
+  | cons p ps =>
+    cases ps with
+    | cons _ _ => simp [compressionOpBody] at h
+    | nil =>
+      rcases p with ⟨bs, bsTy⟩
+      simp only [compressionOpBody, findDataByteListSpec_nil, none_orElse_none,
+        Option.map_none, byteListToStreamCall?_nil] at h
+      split at h
+      · injection h with he; exact ⟨rfl, he.symm⟩
+      · cases h
+
 /-! ## Section 5: Custom Entry-Point Aliasing (`aliasEntry`, `--entry-name`, `--assert-ok`) -/
 
 /-- Reserved module and signature names owned by the linked Formal Aiur standard
