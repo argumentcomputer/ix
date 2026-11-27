@@ -213,9 +213,14 @@ pub fn execute(system: &System, request: &Request) -> Result<Outcome, String> {
     "aiur/execute"
   ))
   .in_scope(|| -> Result<_, String> {
-    let bound =
-      crate::request::bind(program.checked(), kind, request, &Uncharged)
-        .map_err(bind_error)?;
+    let bound = crate::request::bind(
+      program.checked(),
+      program.advice(),
+      kind,
+      request,
+      &Uncharged,
+    )
+    .map_err(bind_error)?;
     let ran = run(program, &bound)?;
     Ok((bound, ran))
   })?;
@@ -263,9 +268,14 @@ pub fn plan(
       report,
     });
   }
-  let bound =
-    crate::request::bind(program.checked(), Kind::Ixvm, request, &Uncharged)
-      .map_err(bind_error)?;
+  let bound = crate::request::bind(
+    program.checked(),
+    program.advice(),
+    Kind::Ixvm,
+    request,
+    &Uncharged,
+  )
+  .map_err(bind_error)?;
   let start = Instant::now();
   let (record, ran) = run(program, &bound)?;
   let execute = start.elapsed().as_secs_f64();
@@ -317,9 +327,14 @@ pub fn prove(
   let program = system.program();
   ixvm::register_compiled_trace();
   let backend = system.prover(options.device)?;
-  let bound =
-    crate::request::bind(program.checked(), Kind::Ixvm, request, &Uncharged)
-      .map_err(bind_error)?;
+  let bound = crate::request::bind(
+    program.checked(),
+    program.advice(),
+    Kind::Ixvm,
+    request,
+    &Uncharged,
+  )
+  .map_err(bind_error)?;
   let start = Instant::now();
   let (record, ran) = run(program, &bound)?;
   if !record.output.is_empty() {

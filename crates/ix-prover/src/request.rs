@@ -361,6 +361,7 @@ pub(crate) struct Bound<'a> {
 /// and holding the payload's retained bytes afterwards.
 pub(crate) fn bind<'a>(
   program: &'a Program,
+  advice_program: Option<&aiur::Program>,
   kind: Kind,
   request: &Request,
   charge: &impl Charge,
@@ -414,7 +415,16 @@ pub(crate) fn bind<'a>(
       return Err(other("job input was already released".into()));
     },
   };
-  bind_advice(program, kind, entry, &args, &advice, charge, report)
+  bind_advice(
+    program,
+    advice_program,
+    kind,
+    entry,
+    &args,
+    &advice,
+    charge,
+    report,
+  )
 }
 
 /// The witness of `request`, whose claim must be `expected`, as compact
@@ -445,6 +455,7 @@ pub(crate) fn leaf_advice(
 /// then charges the hint maps and builds the hints.
 pub(crate) fn bind_advice<'a>(
   program: &'a Program,
+  advice_program: Option<&aiur::Program>,
   kind: Kind,
   entry: String,
   args: &[u64],
@@ -472,7 +483,15 @@ pub(crate) fn bind_advice<'a>(
   charge.reserve(retained.metadata)?;
   let binding = Instant::now();
   let hints = match kind {
-    Kind::Ixvm => ixvm::prepare_advice(program, advice),
+    Kind::Ixvm => ixvm::prepare_advice_with(
+      program,
+      advice,
+      &ixvm::AdviceConfig {
+        program: advice_program,
+        ..ixvm::AdviceConfig::default()
+      },
+    )
+    .map(|prepared| prepared.hints),
     Kind::Recursion => stark_verifier::prepare_advice(program, advice),
   }
   .map_err(other)?;

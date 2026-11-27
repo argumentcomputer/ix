@@ -24,9 +24,29 @@ type Program = CheckedProgram<Field>;
 /// name must match its contents ([`aiur::artifact::read`]); the digest is the
 /// program's identity.
 pub fn load_program(path: &std::path::Path) -> Result<system::Program, String> {
-  let (package, digest) = aiur::artifact::Package::load(path)?;
+  load_program_with_options(path, None, None)
+}
+
+/// Load and check the compiled package at `path`, optionally verifying an
+/// `ixcc-aiur-pin/1` JSON pin (`pin_path`) before decoding and attaching a
+/// pre-guess `"ixcc.guess.*"` advice artifact (`advice_path`).
+pub fn load_program_with_options(
+  path: &std::path::Path,
+  advice_path: Option<&std::path::Path>,
+  pin_path: Option<&std::path::Path>,
+) -> Result<system::Program, String> {
+  let (raw_bytes, digest) = aiur::artifact::read(path)?;
+  if let Some(pin) = pin_path {
+    ixvm::pin::check_pin(pin, &raw_bytes, digest, None)?;
+  }
+  let package = aiur::artifact::Package::decode(&raw_bytes)?;
+  drop(raw_bytes);
   let (program, trace) = package.traced()?;
-  system::Program::new(program, trace, digest)
+  let program = system::Program::new(program, trace, digest)?;
+  match advice_path {
+    Some(adv) => program.with_advice_path(adv),
+    None => Ok(program),
+  }
 }
 
 /// Names the executors this build links: `interpreter`, plus the generated

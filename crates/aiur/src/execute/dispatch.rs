@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(crate) struct DispatchProgram<F> {
   pub(crate) functions: Vec<Vec<Dispatch<F>>>,
   pub(crate) reg_lists: Vec<u32>,
+  pub(crate) tests: Vec<(u32, F)>,
 }
 
 pub(crate) struct Dispatch<F> {
@@ -229,6 +230,36 @@ pub(crate) fn eval_direct_hint<B: FieldBackend>(
         regs[reg_slice[1 + i] as usize] = field.from_u64(u64::from(byte));
       }
     },
+    DirectHintKind::IxccDivMod => {
+      let x = field.try_to_u64(regs[reg_slice[0] as usize])?;
+      let y = field.try_to_u64(regs[reg_slice[1] as usize])?;
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      regs[reg_slice[2] as usize] = field.from_u64(q);
+      regs[reg_slice[3] as usize] = field.from_u64(r);
+    },
+    DirectHintKind::IxccDivMod64 => {
+      let read_u64 = |idxs: &[u32]| -> Result<u64, String> {
+        let mut word = 0u64;
+        for (i, &idx) in idxs.iter().enumerate() {
+          let b = field.try_to_u64(regs[idx as usize])?;
+          if b >= 256 {
+            return Err(format!(
+              "{}: key byte {i} is {b}, not below 256",
+              crate::library::ixcc::DIVMOD64
+            ));
+          }
+          word |= b << (8 * i);
+        }
+        Ok(word)
+      };
+      let x = read_u64(&reg_slice[0..8])?;
+      let y = read_u64(&reg_slice[8..16])?;
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      regs[reg_slice[16] as usize] = field.from_u64(q & 0xffff_ffff);
+      regs[reg_slice[17] as usize] = field.from_u64(q >> 32);
+      regs[reg_slice[18] as usize] = field.from_u64(r & 0xffff_ffff);
+      regs[reg_slice[19] as usize] = field.from_u64(r >> 32);
+    },
   }
   Ok(())
 }
@@ -285,6 +316,28 @@ pub(crate) enum Action<F> {
     reg: u32,
     otherwise_cursor: u32,
     value: F,
+  },
+  BranchEqN {
+    tests_off: u32,
+    tests_len: u32,
+    otherwise_cursor: u32,
+  },
+  GuardEq1 {
+    reg: u32,
+    value: F,
+  },
+  GuardEqN {
+    tests_off: u32,
+    tests_len: u32,
+  },
+  AssertEq1 {
+    left: u32,
+    right: u32,
+  },
+  AssertEqSlice {
+    left_off: u32,
+    right_off: u32,
+    len: u32,
   },
   Jump {
     target_cursor: u32,
@@ -452,6 +505,31 @@ fn direct_map_op(
   }
 }
 
+fn push_tests<F: Copy>(
+  arena: &mut Vec<(u32, F)>,
+  tests: &[(usize, F)],
+) -> Option<(u32, u32)> {
+  let off = u32::try_from(arena.len()).ok()?;
+  let len = u32::try_from(tests.len()).ok()?;
+  if arena
+    .len()
+    .checked_add(tests.len())
+    .is_none_or(|end| end > u32::MAX as usize)
+  {
+    return None;
+  }
+  let start = arena.len();
+  arena.reserve(tests.len());
+  for &(reg, val) in tests {
+    let Ok(r) = u32::try_from(reg) else {
+      arena.truncate(start);
+      return None;
+    };
+    arena.push((r, val));
+  }
+  Some((off, len))
+}
+
 fn direct_hint_action<F>(
   kind: DirectHintKind,
   key: &[usize],
@@ -465,6 +543,8 @@ fn direct_hint_action<F>(
     DirectHintKind::U32Add3 => (12, 4),
     DirectHintKind::U32Lt => (2, 12),
     DirectHintKind::BytesLe => (1, 8),
+    DirectHintKind::IxccDivMod => (2, 2),
+    DirectHintKind::IxccDivMod64 => (16, 4),
   };
   if key.len() != expected_in || dest.len() != expected_out {
     return None;
@@ -494,6 +574,7 @@ pub(crate) fn prepare<B: FieldBackend>(
   maps: Option<&[MapCalls<B::Element>]>,
 ) -> DispatchProgram<B::Element> {
   let mut reg_lists = Vec::new();
+  let mut tests_arena = Vec::new();
   let num_functions = program.program.functions.len();
   let functions = program
     .steps
@@ -637,6 +718,64 @@ pub(crate) fn prepare<B: FieldBackend>(
                   value,
                 })
             },
+            Instruction::Branch { tests, otherwise } if tests.len() > 1 => {
+              let start = tests_arena.len();
+              match (
+                push_tests(&mut tests_arena, tests),
+                u32::try_from(entries[*otherwise]).ok(),
+              ) {
+                (Some((tests_off, tests_len)), Some(otherwise_cursor)) => {
+                  Some(Action::BranchEqN {
+                    tests_off,
+                    tests_len,
+                    otherwise_cursor,
+                  })
+                },
+                _ => {
+                  tests_arena.truncate(start);
+                  None
+                },
+              }
+            },
+            Instruction::Guard { tests, .. } if tests.len() == 1 => {
+              let (reg, value) = tests[0];
+              u32::try_from(reg).ok().map(|reg| Action::GuardEq1 { reg, value })
+            },
+            Instruction::Guard { tests, .. } if tests.len() > 1 => {
+              push_tests(&mut tests_arena, tests).map(
+                |(tests_off, tests_len)| Action::GuardEqN {
+                  tests_off,
+                  tests_len,
+                },
+              )
+            },
+            Instruction::AssertEq {
+              left,
+              right,
+              runtime_check: true,
+              ..
+            } if left.len() == right.len() && !left.is_empty() => {
+              if let ([l], [r]) = (left.as_slice(), right.as_slice()) {
+                u32::try_from(*l)
+                  .ok()
+                  .zip(u32::try_from(*r).ok())
+                  .map(|(left, right)| Action::AssertEq1 { left, right })
+              } else {
+                let start = reg_lists.len();
+                match (
+                  push_regs(&mut reg_lists, left),
+                  push_regs(&mut reg_lists, right),
+                ) {
+                  (Some((left_off, len)), Some((right_off, _))) => {
+                    Some(Action::AssertEqSlice { left_off, right_off, len })
+                  },
+                  _ => {
+                    reg_lists.truncate(start);
+                    None
+                  },
+                }
+              }
+            },
             Instruction::Jump { target } => u32::try_from(entries[*target])
               .ok()
               .map(|target_cursor| Action::Jump { target_cursor }),
@@ -764,5 +903,5 @@ pub(crate) fn prepare<B: FieldBackend>(
         .collect()
     })
     .collect();
-  DispatchProgram { functions, reg_lists }
+  DispatchProgram { functions, reg_lists, tests: tests_arena }
 }

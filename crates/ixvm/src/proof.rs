@@ -2,32 +2,407 @@
 //! proof inputs. No legacy executor or generated kernels are linked here.
 use aiur::{
   artifact::{Package, load_cases},
+  bytecode::Program,
   field::FieldBackend,
-  library::io::Invocation,
+  library::{
+    advice::ReadChannelObserver,
+    io::{Invocation, Streams},
+  },
   trace::{
     TracePlan,
     stark::{Backend, BatchProof, Parameters, VerifyingKey, planning::Options},
   },
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
-use std::{error::Error, time::Instant};
+use serde_json::{Value, json};
+use std::{
+  error::Error,
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
+  time::Instant,
+};
 
-const MAGIC: &[u8] = b"IXAIUR2\0";
+mod bench_compare;
+
+pub(crate) const MAGIC: &[u8] = b"IXAIUR2\0";
 /// Set to `1` to execute with every assertion checked (circuit-verdict mode).
 const CIRCUIT_VERDICT: &str = "IX_AIUR_CIRCUIT_VERDICT";
 
+#[derive(Default)]
+struct Flags {
+  advice: Option<String>,
+  pin: Option<String>,
+  tamper_hint: Option<String>,
+  args: Option<Vec<u64>>,
+  controls: bool,
+}
+
+fn parse_args() -> Result<(Vec<String>, Flags), Box<dyn Error>> {
+  let mut pos = Vec::new();
+  let mut flags = Flags::default();
+  let mut raw = std::env::args();
+  if let Some(exe) = raw.next() {
+    pos.push(exe);
+  }
+  while let Some(arg) = raw.next() {
+    match arg.as_str() {
+      "--advice" => {
+        flags.advice = Some(raw.next().ok_or("--advice requires a path")?);
+      },
+      "--pin" => {
+        flags.pin = Some(raw.next().ok_or("--pin requires a path")?);
+      },
+      "--tamper-hint" => {
+        flags.tamper_hint =
+          Some(raw.next().ok_or("--tamper-hint requires a channel name")?);
+      },
+      "--args" => {
+        let list =
+          raw.next().ok_or("--args requires a comma-separated u64 list")?;
+        let parsed = list
+          .split(',')
+          .filter(|w| !w.is_empty())
+          .map(str::parse::<u64>)
+          .collect::<Result<Vec<_>, _>>()?;
+        flags.args = Some(parsed);
+      },
+      "--controls" => flags.controls = true,
+      _ => pos.push(arg),
+    }
+  }
+  if flags.tamper_hint.is_some() && flags.advice.is_none() {
+    return Err("--tamper-hint requires --advice ADVICE.ixa".into());
+  }
+  Ok((pos, flags))
+}
+
+pub(crate) fn summarize_statistics(
+  stats: &aiur::trace::stark::ExecutionStatistics,
+) -> Value {
+  let total_circuits = stats.circuits.len();
+  let mut active_circuits = 0usize;
+  let mut raw_rows = 0usize;
+  let mut padded_rows = 0usize;
+  let mut total_stage1_cols = 0usize;
+  let mut active_stage1_cols = 0usize;
+  let mut stage1_words = 0usize;
+  for c in &stats.circuits {
+    total_stage1_cols += c.shape.stage1_width;
+    if c.rows > 0 {
+      active_circuits += 1;
+      active_stage1_cols += c.shape.stage1_width;
+      raw_rows += c.rows;
+      let padded = if c.shape.preprocessed_height > 0 {
+        c.shape.preprocessed_height
+      } else {
+        c.rows.max(2).next_power_of_two()
+      };
+      padded_rows += padded;
+      stage1_words += padded.saturating_mul(c.shape.stage1_width);
+    }
+  }
+  json!({
+    "total_circuits": total_circuits,
+    "active_circuits": active_circuits,
+    "raw_rows": raw_rows,
+    "padded_rows": padded_rows,
+    "total_stage1_cols": total_stage1_cols,
+    "active_stage1_cols": active_stage1_cols,
+    "stage1_words": stage1_words,
+  })
+}
+
+fn check_rejected_run(
+  program: &aiur::bytecode::CheckedProgram<aiur::field::NativeField<Val>>,
+  plan: &TracePlan<'_, aiur::field::NativeField<Val>>,
+  backend: &Backend<'_, '_, aiur::field::NativeField<Val>>,
+  options: &Options,
+  entry: &str,
+  args: &[Val],
+  streams: &Streams,
+  config: &ixvm::AdviceConfig<'_>,
+  label: &str,
+) -> Result<(String, String, Option<usize>), Box<dyn Error>> {
+  let prepared = ixvm::prepare_streams_with(program, streams, config)?;
+  let hits = prepared.tamper_hits.clone();
+  match prepared.hints.execute(entry, args.to_vec()) {
+    Err(err) => Ok((
+      "execute".to_owned(),
+      err.to_string(),
+      hits.map(|c| c.load(Ordering::Relaxed)),
+    )),
+    Ok(bad_record) => {
+      let invoked = hits.as_ref().map(|c| c.load(Ordering::Relaxed));
+      if invoked == Some(0) {
+        return Ok(("not_invoked".to_owned(), String::new(), invoked));
+      }
+      let check_err = plan
+        .generate_reference(&bad_record, entry, args, true)
+        .and_then(|reference| plan.check(&bad_record, &reference, entry, args));
+      match check_err {
+        Err(err) => Ok(("trace_check".to_owned(), err, invoked)),
+        Ok(()) => {
+          let batch = backend.plan_batch(&bad_record, options)?;
+          let layout = batch
+            .layout
+            .as_ref()
+            .ok_or("negative-control proving plan has no layout")?;
+          let res = backend
+            .prove_incremental_timed(
+              &bad_record,
+              entry,
+              args,
+              &[],
+              layout,
+              batch.retention(),
+              batch.pipelined,
+            )
+            .and_then(|run| backend.verify_batch(entry, args, &[], &run.proof));
+          match res {
+            Err(err) => Ok(("stark_verify".to_owned(), err, invoked)),
+            Ok(()) => {
+              Err(format!("CONTROL FAILED: accepted {label}").into())
+            },
+          }
+        },
+      }
+    },
+  }
+}
+
+pub(crate) fn run_prove_controls(
+  program: &aiur::bytecode::CheckedProgram<aiur::field::NativeField<Val>>,
+  plan: &TracePlan<'_, aiur::field::NativeField<Val>>,
+  backend: &Backend<'_, '_, aiur::field::NativeField<Val>>,
+  vk: &VerifyingKey,
+  proof: &BatchProof,
+  options: &Options,
+  entry: &str,
+  args: &[Val],
+  streams: &Streams,
+  advice_program: Option<&Program>,
+  tamper_hint: Option<&str>,
+  guess_channels: &[String],
+  divmod64_calls: usize,
+  read_observer: &ReadChannelObserver,
+) -> Result<Value, Box<dyn Error>> {
+  // Control 1: Wrong public claim digest (perturb each of the 8 words).
+  let field = program.field();
+  let mut wrong_claims = Vec::with_capacity(args.len());
+  for (idx, &word) in args.iter().enumerate() {
+    let mut wrong_args = args.to_vec();
+    wrong_args[idx] = field.add(word, field.one());
+    let wrong_claim = backend.claim(entry, &wrong_args, &[])?;
+    if vk.verify(std::slice::from_ref(&wrong_claim), proof).is_ok() {
+      return Err(
+        format!(
+          "CONTROL FAILED: VerifyingKey accepted wrong claim digest word {idx}"
+        )
+        .into(),
+      );
+    }
+    match backend.verify_batch(entry, &wrong_args, &[], proof) {
+      Ok(()) => {
+        return Err(
+          format!(
+            "CONTROL FAILED: backend accepted wrong claim digest word {idx}"
+          )
+          .into(),
+        );
+      },
+      Err(error) => {
+        wrong_claims.push(json!({ "word": idx, "error": error }));
+      },
+    }
+  }
+
+  // Control 2: Tampered witness stream bytes across IxVM channels queried by
+  // the honest run (tampering the exact first queried arena offset so
+  // multi-entry channels like shared-env ch2 always mutate a read entry;
+  // channel 0 is always mandatory when supplied).
+  let mut tampered_streams = Vec::new();
+  let honest_cfg = ixvm::AdviceConfig {
+    program: advice_program,
+    ..ixvm::AdviceConfig::default()
+  };
+  for (channel, label) in [
+    (0u64, "claim_stream"),
+    (1u64, "tree_stream"),
+    (2u64, "constant_stream"),
+    (4u64, "blob_stream"),
+    (6u64, "role_stream"),
+    (7u64, "model_stream"),
+  ] {
+    let Some(first_nonempty) = streams
+      .0
+      .iter()
+      .position(|s| s.channel == channel && !s.values.is_empty())
+    else {
+      continue;
+    };
+    let (arena_offset, stream_idx, byte_idx) = match read_observer
+      .locate_stream_byte(streams, channel)
+    {
+      Some(hit) => hit,
+      None if channel == 0 => (0, first_nonempty, 0),
+      None => {
+        tampered_streams.push(json!({
+          "channel": channel,
+          "label": label,
+          "rejected": false,
+          "stage": "skipped_unqueried",
+        }));
+        continue;
+      },
+    };
+    let mut bad = streams.clone();
+    bad.0[stream_idx].values[byte_idx] ^= 1;
+    let (stage, error, _) = check_rejected_run(
+      program,
+      plan,
+      backend,
+      options,
+      entry,
+      args,
+      &bad,
+      &honest_cfg,
+      &format!("tampered {label} (channel {channel}, offset {arena_offset})"),
+    )?;
+    tampered_streams.push(json!({
+      "channel": channel,
+      "label": label,
+      "offset": arena_offset,
+      "rejected": true,
+      "stage": stage,
+      "error": error,
+    }));
+  }
+
+  // Control 3: Wrong `ixcc.divmod64` advice (when invoked by the honest run).
+  let mut divmod64_rejections = Vec::new();
+  if divmod64_calls > 0 {
+    for (name, lie) in ixvm::DIVMOD64_LIES {
+      let lie_cfg = ixvm::AdviceConfig {
+        program: advice_program,
+        divmod64_override: Some(lie),
+        ..ixvm::AdviceConfig::default()
+      };
+      let (stage, error, _) = check_rejected_run(
+        program,
+        plan,
+        backend,
+        options,
+        entry,
+        args,
+        streams,
+        &lie_cfg,
+        &format!("lying ixcc.divmod64 ({name})"),
+      )?;
+      divmod64_rejections.push(json!({
+        "advice": name,
+        "rejected": true,
+        "stage": stage,
+        "error": error,
+      }));
+    }
+  }
+
+  // Control 4: Tampered `"ixcc.guess.*"` host advice for every registered channel.
+  let mut wrong_hint_controls = Vec::new();
+  if tamper_hint.is_none()
+    && let Some(adv_raw) = advice_program
+  {
+    for ch in guess_channels {
+      let bad_cfg = ixvm::AdviceConfig {
+        program: Some(adv_raw),
+        tamper_channel: Some(ch.as_str()),
+        ..ixvm::AdviceConfig::default()
+      };
+      let (stage, error, invoked) = check_rejected_run(
+        program,
+        plan,
+        backend,
+        options,
+        entry,
+        args,
+        streams,
+        &bad_cfg,
+        &format!("tampered hint on channel {ch:?}"),
+      )?;
+      let rejected = stage != "not_invoked";
+      wrong_hint_controls.push(json!({
+        "tampered_channel": ch,
+        "invocations": invoked.unwrap_or(0),
+        "rejected": rejected,
+        "stage": stage,
+        "error": error,
+      }));
+    }
+  }
+
+  let rejected_tampered_streams = tampered_streams
+    .iter()
+    .filter(|e| e["rejected"].as_bool() == Some(true))
+    .count();
+  let rejected_wrong_hints = wrong_hint_controls
+    .iter()
+    .filter(|e| e["rejected"].as_bool() == Some(true))
+    .count();
+  Ok(json!({
+    "enabled": true,
+    "all_passed": true,
+    "rejected_wrong_claims": wrong_claims.len(),
+    "wrong_claims": wrong_claims,
+    "queried_channels_mask": read_observer.channel_mask(),
+    "rejected_tampered_streams": rejected_tampered_streams,
+    "tampered_streams": tampered_streams,
+    "divmod64_calls": divmod64_calls,
+    "rejected_wrong_divmod64": divmod64_rejections.len(),
+    "divmod64_rejections": divmod64_rejections,
+    "rejected_wrong_hints": rejected_wrong_hints,
+    "wrong_hint_controls": wrong_hint_controls,
+  }))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-  let cli: Vec<_> = std::env::args().collect();
+  if std::env::args().nth(1).is_some_and(|s| s == "bench-compare") {
+    return bench_compare::run(std::env::args().skip(2));
+  }
+  let (cli, flags) = parse_args()?;
   if cli.get(1).is_some_and(|s| s == "resources") {
     println!(
       "{}",
-      serde_json::json!({"budget_bytes":aiur::trace::stark::planning::default_budget(),
+      json!({"budget_bytes":aiur::trace::stark::planning::default_budget(),
       "cores":std::thread::available_parallelism().map_or(1, usize::from)})
     );
     return Ok(());
   }
+  if cli.get(1).is_some_and(|s| s == "extract-case") {
+    let cases_path =
+      cli.get(2).ok_or("usage: ixvm-proof extract-case CASES.ixt [LABEL OUT.ixi]")?;
+    let cases = load_cases(cases_path.as_ref())?;
+    if cli.len() == 3 {
+      for c in &cases {
+        println!("{}\taccept={}", c.label, c.accept);
+      }
+      return Ok(());
+    }
+    let label =
+      cli.get(3).ok_or("usage: ixvm-proof extract-case CASES.ixt LABEL OUT.ixi")?;
+    let out =
+      cli.get(4).ok_or("usage: ixvm-proof extract-case CASES.ixt LABEL OUT.ixi")?;
+    let found = cases
+      .iter()
+      .find(|c| c.label == *label)
+      .ok_or_else(|| format!("case {label:?} not found in {cases_path}"))?;
+    found.invocation.store(out.as_ref())?;
+    println!("extracted {label:?} (accept={}) -> {out}", found.accept);
+    return Ok(());
+  }
   if cli.len() < 4 {
-    return Err("usage: ixvm-proof execute|plan|prove|verify ARTIFACT INPUT.ixi [PROOF] [SHARD_ROWS] [RETENTION] [OPTIONS.json]".into());
+    return Err("usage: ixvm-proof execute|plan|prove|verify ARTIFACT INPUT.ixi|- [PROOF] [SHARD_ROWS] [RETENTION] [OPTIONS.json] [--args w0,...,w7] [--advice ADVICE.ixa] [--pin PIN.json] [--tamper-hint CHANNEL] [--controls]".into());
   }
   let mode = cli[1].as_str();
   if !["execute", "plan", "prove", "verify", "test", "key", "tiles"]
@@ -36,8 +411,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     return Err("unknown mode".into());
   }
   ixvm::register_compiled_trace();
-  let (mut package, artifact) = Package::load(cli[2].as_ref())?;
+  let (raw_artifact, artifact) = aiur::artifact::read(cli[2].as_ref())?;
+  let pin_report = match &flags.pin {
+    Some(pin_path) => {
+      let expected_entry =
+        if mode == "test" { None } else { Some("IxVM::verify_claim") };
+      Some(ixvm::pin::check_pin(
+        pin_path.as_ref(),
+        &raw_artifact,
+        artifact,
+        expected_entry,
+      )?)
+    },
+    None => None,
+  };
+  let mut package = Package::decode(&raw_artifact)?;
+  drop(raw_artifact);
   eprintln!("artifact {}: blake3 {artifact}", cli[2]);
+  let (advice_program, advice_digest) = match &flags.advice {
+    Some(path) => {
+      let (prog, dig) = ixvm::load_advice_program(path.as_ref())?;
+      eprintln!("advice {path}: blake3 {dig}");
+      (Some(prog), Some(dig))
+    },
+    None => (None, None),
+  };
   // Circuit-verdict mode: execution also checks the assertions only the
   // circuit enforces (`runtime_check: false`), so that a run fails exactly
   // where the circuit has no trace for the same witness. The artifact, its
@@ -76,9 +474,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     std::fs::write(dir.join("key.bin"), &key)?;
     serde_json::to_writer(
       std::fs::File::create(dir.join("identity.json"))?,
-      &serde_json::json!({"function_index":claim[1].as_canonical_u64(),
+      &json!({"function_index":claim[1].as_canonical_u64(),
         "call_channel":claim[0].as_canonical_u64(), "key_digest":blake3::hash(&key).to_hex().to_string(),
-        "artifact_digest":artifact.to_string()}),
+        "artifact_digest":artifact.to_string(), "pin":pin_report}),
     )?;
     return Ok(());
   }
@@ -117,17 +515,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut failed = Vec::new();
     struct CaseOutcome {
       label: String,
-      stats: Option<serde_json::Value>,
-      functions: Option<serde_json::Value>,
+      stats: Option<Value>,
+      functions: Option<Value>,
       expected: bool,
       line: String,
     }
+    let test_advice_cfg = ixvm::AdviceConfig {
+      program: advice_program.as_ref(),
+      tamper_channel: flags.tamper_hint.as_deref(),
+      ..ixvm::AdviceConfig::default()
+    };
     let run_case =
       |case: &aiur::artifact::Case| -> Result<CaseOutcome, String> {
         let args = program.field().decode(&case.invocation.args)?;
         let start = Instant::now();
-        let result = ixvm::prepare_streams(&program, &case.invocation.streams)?
-          .execute(&case.invocation.entry, args);
+        let result = ixvm::prepare_streams_with(
+          &program,
+          &case.invocation.streams,
+          &test_advice_cfg,
+        )?
+        .hints
+        .execute(&case.invocation.entry, args);
         let seconds = start.elapsed().as_secs_f64();
         let stats = match (&backend, &result) {
           (Some(backend), Ok(record)) => Some(
@@ -148,11 +556,11 @@ fn main() -> Result<(), Box<dyn Error>> {
           let list: Vec<_> = rows
             .into_iter()
             .map(|(f, (r, h))| {
-              serde_json::json!({"name": program.callable_name(f).unwrap_or("?"),
+              json!({"name": program.callable_name(f).unwrap_or("?"),
                 "rows": r, "cache_hits": h})
             })
             .collect();
-          serde_json::Value::Array(list)
+          Value::Array(list)
         })
         } else {
           None
@@ -241,16 +649,36 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     return Ok(());
   }
-  let input = Invocation::load(cli[3].as_ref())?;
+  let input = if cli[3] == "-" {
+    let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w7")?;
+    Invocation {
+      entry: "IxVM::verify_claim".to_owned(),
+      args,
+      streams: Streams::default(),
+    }
+  } else {
+    let mut inv = Invocation::load(cli[3].as_ref())?;
+    if let Some(override_args) = flags.args {
+      inv.args = override_args;
+    }
+    inv
+  };
   let args = program.field().decode(&input.args)?;
   // A production claim has precisely eight public digest words and no result.
   if input.entry != "IxVM::verify_claim" || args.len() != 8 {
     return Err("expected IxVM::verify_claim and eight digest words".into());
   }
   if mode == "execute" {
+    let advice_cfg = ixvm::AdviceConfig {
+      program: advice_program.as_ref(),
+      tamper_channel: flags.tamper_hint.as_deref(),
+      ..ixvm::AdviceConfig::default()
+    };
     let start = Instant::now();
-    let result = ixvm::prepare_streams(&program, &input.streams)?
-      .execute(&input.entry, args)?;
+    let prepared =
+      ixvm::prepare_streams_with(&program, &input.streams, &advice_cfg)?;
+    let guess_channels = prepared.guess_channels;
+    let result = prepared.hints.execute(&input.entry, args)?;
     if !result.output.is_empty() {
       return Err("claim verifier returned a value".into());
     }
@@ -261,7 +689,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         package.trace.ok_or("statistics require an artifact with circuits")?,
       )?;
       let backend = Backend::for_statistics(&plan, Parameters::default())?;
-      let report = serde_json::json!({"execution_statistics": backend.execution_statistics(&result), "execution_seconds": seconds});
+      let exec_stats = backend.execution_statistics(&result);
+      let circuit_summary = summarize_statistics(&exec_stats);
+      let report = json!({
+        "circuit_summary": circuit_summary,
+        "execution_statistics": exec_stats,
+        "execution_seconds": seconds,
+        "pin": pin_report,
+        "advice_blake3": advice_digest.map(|d| d.to_string()),
+        "guess_channels": guess_channels,
+      });
       serde_json::to_writer(
         std::fs::File::create(format!("{path}.report.json"))?,
         &report,
@@ -311,7 +748,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   );
   let fixed = backend.plan_fixed(&options, static_resident)?;
   if !fixed.fits {
-    let report = serde_json::json!({"plan":fixed, "can_split":false, "verified":false,
+    let report = json!({"plan":fixed, "can_split":false, "verified":false,
       "error":"budget is below the estimated artifact and fixed-table floor"});
     std::fs::write(
       format!("{path}.report.json"),
@@ -323,20 +760,46 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     std::process::exit(75);
   }
-  let hints = ixvm::prepare_streams(&program, &input.streams)?;
-  drop(input.streams);
+  let divmod64_counter = if mode == "prove" && flags.controls {
+    Some(Arc::new(AtomicUsize::new(0)))
+  } else {
+    None
+  };
+  let read_observer = if mode == "prove" && flags.controls {
+    Some(Arc::new(ReadChannelObserver::new()))
+  } else {
+    None
+  };
+  let advice_cfg = ixvm::AdviceConfig {
+    program: advice_program.as_ref(),
+    tamper_channel: flags.tamper_hint.as_deref(),
+    divmod64_override: None,
+    divmod64_calls: divmod64_counter.clone(),
+    read_observer: read_observer.clone(),
+  };
+  let prepared =
+    ixvm::prepare_streams_with(&program, &input.streams, &advice_cfg)?;
+  let guess_channels = prepared.guess_channels;
+  let hints = prepared.hints;
+  let retained_streams = if mode == "prove" && flags.controls {
+    Some(input.streams)
+  } else {
+    drop(input.streams);
+    None
+  };
   let start = Instant::now();
   let record = hints.execute(&input.entry, args.clone())?;
   let execute = start.elapsed().as_secs_f64();
   if !record.output.is_empty() {
     return Err("claim verifier returned a value".into());
   }
+  let divmod64_calls =
+    divmod64_counter.as_ref().map_or(0, |c| c.load(Ordering::Relaxed));
   if mode == "tiles" {
     #[cfg(feature = "compiled-trace")]
     {
       let (hosts, tiles, timings) = backend.check_device_tiles(&record)?;
-      let report =
-        serde_json::json!({"host":hosts, "tiles":tiles, "device":timings});
+      let report = json!({"host":hosts, "tiles":tiles, "device":timings});
       std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
       println!("{report}");
       if tiles.iter().any(|t| t.mismatches != 0 || t.noncanonical != 0) {
@@ -348,17 +811,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     return Err("tiles requires the compiled-trace feature".into());
   }
   let batch = backend.plan_batch(&record, &options)?;
-  let mut report = serde_json::json!({"plan":batch, "artifact_digest":artifact.to_string(), "execution_seconds":execute,
-    "storage":record.storage_usage(),
-    "queries":record.queries.len(), "instructions":record.instructions,
-    "execution_statistics":backend.execution_statistics(&record), "parameters":backend.parameters(),
-    "conjectured_security_bits":backend.parameters().conjectured_bits(),
-    "verified":false});
+  let exec_stats = backend.execution_statistics(&record);
+  let circuit_summary = summarize_statistics(&exec_stats);
+  let mut report = json!({
+    "plan": batch,
+    "artifact_digest": artifact.to_string(),
+    "pin": pin_report,
+    "advice_blake3": advice_digest.map(|d| d.to_string()),
+    "guess_channels": guess_channels,
+    "execution_seconds": execute,
+    "storage": record.storage_usage(),
+    "queries": record.queries.len(),
+    "instructions": record.instructions,
+    "circuit_summary": circuit_summary,
+    "execution_statistics": exec_stats,
+    "parameters": backend.parameters(),
+    "conjectured_security_bits": backend.parameters().conjectured_bits(),
+    "verified": false,
+  });
   let report_path = format!("{path}.report.json");
   std::fs::write(&report_path, serde_json::to_vec_pretty(&report)?)?;
   if mode == "plan" {
     report.as_object_mut().unwrap().remove("execution_statistics");
-    println!("{}", report);
+    println!("{report}");
     return Ok(());
   }
   if !batch.fits {
@@ -388,8 +863,10 @@ fn main() -> Result<(), Box<dyn Error>> {
   bytes.extend(&raw);
   let key = backend.verifying_key_bytes()?;
   let claim = backend.claim(&input.entry, &args, &[])?;
-  VerifyingKey::from_bytes(&key)?
-    .verify(std::slice::from_ref(&claim), &proof)?;
+  let vk = VerifyingKey::from_bytes(&key)?;
+  let verify_start = Instant::now();
+  vk.verify(std::slice::from_ref(&claim), &proof)?;
+  let verify_seconds = verify_start.elapsed().as_secs_f64();
   std::fs::write(path, bytes)?;
   // Sidecars make the proof immediately consumable by the recursive verifier.
   std::fs::write(format!("{path}.vk"), &key)?;
@@ -402,14 +879,34 @@ fn main() -> Result<(), Box<dyn Error>> {
   report["verified"] = true.into();
   report["trace_seconds"] = run.trace_seconds.into();
   report["proving_seconds"] = run.proving_seconds.into();
+  report["verify_seconds"] = verify_seconds.into();
   report["population"] = serde_json::to_value(&run.population)?;
   report["peak_rss_bytes"] =
     aiur::trace::stark::planning::peak_resident_memory().into();
   report["shards"] = proof.proofs.len().into();
   report["proof_bytes"] = raw.len().into();
   report["key_digest"] = blake3::hash(&key).to_hex().to_string().into();
+  if let (Some(streams), Some(observer)) = (retained_streams, read_observer) {
+    let controls = run_prove_controls(
+      &program,
+      &plan,
+      &backend,
+      &vk,
+      &proof,
+      &options,
+      &input.entry,
+      &args,
+      &streams,
+      advice_program.as_ref(),
+      flags.tamper_hint.as_deref(),
+      &guess_channels,
+      divmod64_calls,
+      &observer,
+    )?;
+    report["controls"] = controls;
+  }
   std::fs::write(report_path, serde_json::to_vec_pretty(&report)?)?;
   report.as_object_mut().unwrap().remove("execution_statistics");
-  println!("{}", report);
+  println!("{report}");
   Ok(())
 }

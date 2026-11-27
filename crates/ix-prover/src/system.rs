@@ -64,6 +64,7 @@ struct ProgramInner {
   plan: Mutex<Option<Arc<Plan>>>,
   executor: Executor,
   identity: [u8; 32],
+  advice: Option<Arc<aiur::Program>>,
 }
 
 /// A checked program with its trace artifact. Cloning shares it.
@@ -103,7 +104,46 @@ impl Program {
       plan: Mutex::new(Some(plan)),
       executor,
       identity,
+      advice: None,
     })))
+  }
+
+  /// Optional pre-guess `ixcc-aiur --advice-out` program answering
+  /// `"ixcc.guess.*"` channels for compiled circuits.
+  pub fn advice(&self) -> Option<&aiur::Program> {
+    self.0.advice.as_deref()
+  }
+
+  /// Attach a pre-guess `ixcc-aiur --advice-out` program to this handle,
+  /// validating its field modulus and `"ixcc.guess.*"` channel bindings
+  /// immediately. Shares the underlying checked program and trace plan.
+  pub fn with_advice(&self, advice: aiur::Program) -> Result<Self, String> {
+    let checked_adv = advice.clone().check_field::<Val>()?;
+    let mut probe = aiur::hints::HintChannels::new();
+    aiur::library::ixcc::register_advice_program(
+      &mut probe,
+      &self.0.checked,
+      checked_adv,
+    )?;
+    let plan = self.plan()?;
+    Ok(Self(Arc::new(ProgramInner {
+      checked: Arc::clone(&self.0.checked),
+      trace: self.0.trace.clone(),
+      plan: Mutex::new(Some(plan)),
+      executor: self.0.executor,
+      identity: self.0.identity,
+      advice: Some(Arc::new(advice)),
+    })))
+  }
+
+  /// Load a pre-guess `ixcc-aiur --advice-out` artifact from `path` and attach
+  /// it via [`Self::with_advice`].
+  pub fn with_advice_path(
+    &self,
+    path: &std::path::Path,
+  ) -> Result<Self, String> {
+    let (advice, _) = ixvm::load_advice_program(path)?;
+    self.with_advice(advice)
   }
 
   pub fn checked(&self) -> &CheckedProgram {

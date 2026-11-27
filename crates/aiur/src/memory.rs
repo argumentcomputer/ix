@@ -7,6 +7,7 @@ use crate::field::Word;
 use crate::index::{RowIndex, tag};
 use serde::{Serialize, Serializer};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CellRef<'a, F = u64> {
@@ -51,13 +52,45 @@ pub(crate) struct CellAt {
 /// Bytes of one storage chunk.
 const CHUNK_BYTES: usize = 1 << 19;
 
+/// Immutable type-to-bucket layout shared across all executions of a checked
+/// program so [`Memory::from_layout`] avoids cloning [`Type`] trees and
+/// re-sorting widths per invocation.
+#[derive(Debug)]
+pub(crate) struct MemoryLayout {
+  types: Vec<(Type, usize)>,
+  widths: Vec<usize>,
+  type_buckets: Vec<usize>,
+}
+
+impl MemoryLayout {
+  pub(crate) fn new(types: impl Iterator<Item = (Type, usize)>) -> Self {
+    let types: Vec<_> = types.collect();
+    let mut widths: Vec<_> = types.iter().map(|(_, width)| *width).collect();
+    widths.sort_unstable();
+    widths.dedup();
+    let type_buckets =
+      types.iter().map(|(_, w)| widths.binary_search(w).unwrap()).collect();
+    Self { types, widths, type_buckets }
+  }
+}
+
+/// Errors from [`Memory::load_and_bump`].
+pub(crate) enum LoadError {
+  Dangling,
+  MultiplicityOverflow,
+}
+
+/// Errors from [`Memory::intern_and_bump`].
+pub(crate) enum InternBumpError {
+  Storage(crate::budget::StorageError),
+  MultiplicityOverflow,
+}
+
 #[derive(Clone, Debug)]
 pub struct Memory<F = u64> {
-  types: Vec<(Type, usize)>,
+  layout: Arc<MemoryLayout>,
   slots: Chunks<Slot>,
-  widths: Vec<usize>,
   buckets: Vec<Bucket<F>>,
-  type_buckets: Vec<usize>,
   // Every width's cell addresses, tagged with their hashes, with no second
   // payload copy ([`Self::matches`]). Retained after execution so trace population can resolve stores
   // directly.
@@ -91,14 +124,9 @@ impl<'a, F: Copy + Eq + Hash + Send + Sync> WidthCells<'a, F> {
 }
 
 impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
-  pub(crate) fn new(types: impl Iterator<Item = (Type, usize)>) -> Self {
-    let types: Vec<_> = types.collect();
-    let mut widths: Vec<_> = types.iter().map(|(_, width)| *width).collect();
-    widths.sort_unstable();
-    widths.dedup();
-    let type_buckets =
-      types.iter().map(|(_, w)| widths.binary_search(w).unwrap()).collect();
-    let buckets = widths
+  pub(crate) fn from_layout(layout: Arc<MemoryLayout>) -> Self {
+    let buckets = layout
+      .widths
       .iter()
       .map(|&width| Bucket {
         words: Chunks::new(width, CHUNK_BYTES),
@@ -107,14 +135,17 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .collect();
     Self {
       budget: Default::default(),
-      types,
+      layout,
       slots: Chunks::new(1, CHUNK_BYTES),
-      widths,
       buckets,
-      type_buckets,
       index: RowIndex::default(),
       index_bytes: 0,
     }
+  }
+
+  #[cfg(test)]
+  pub(crate) fn new(types: impl Iterator<Item = (Type, usize)>) -> Self {
+    Self::from_layout(Arc::new(MemoryLayout::new(types)))
   }
 
   pub fn len(&self) -> usize {
@@ -138,6 +169,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     &self,
   ) -> impl ExactSizeIterator<Item = (usize, usize)> + '_ {
     self
+      .layout
       .widths
       .iter()
       .copied()
@@ -165,11 +197,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let slot = *self.slots.at(index);
     let type_id = slot.type_id as usize;
     let address = slot.address as usize;
-    let bucket = &self.buckets[self.type_buckets[type_id]];
+    let bucket = &self.buckets[self.layout.type_buckets[type_id]];
     Some(MemoryEntryRef {
       address,
       cell: CellRef {
-        r#type: &self.types[type_id].0,
+        r#type: &self.layout.types[type_id].0,
         value: bucket.words.row(address),
       },
       multiplicity: u64::from(bucket.cells.row(address)[COUNT]),
@@ -192,9 +224,25 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   /// The cell at `address` among those of `type_id`'s width.
   #[inline(always)]
   pub(crate) fn cell(&self, type_id: usize, address: usize) -> Option<CellAt> {
-    let bucket = self.type_buckets[type_id];
+    let bucket = self.layout.type_buckets[type_id];
     (address < self.buckets[bucket].cells.len())
       .then_some(CellAt { bucket, address })
+  }
+
+  /// Increment the cell's multiplicity and return its words in one bucket lookup.
+  #[inline(always)]
+  pub(crate) fn load_and_bump(
+    &mut self,
+    type_id: usize,
+    address: usize,
+  ) -> Result<&[F], LoadError> {
+    let bucket = &mut self.buckets[self.layout.type_buckets[type_id]];
+    if address >= bucket.cells.len() {
+      return Err(LoadError::Dangling);
+    }
+    let count = &mut bucket.cells.row_mut(address)[COUNT];
+    *count = count.checked_add(1).ok_or(LoadError::MultiplicityOverflow)?;
+    Ok(bucket.words.row(address))
   }
 
   /// A cell's words.
@@ -215,7 +263,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   pub(crate) fn width_cells(&self, width: usize) -> WidthCells<'_, F> {
     WidthCells {
       memory: self,
-      bucket: self.widths.binary_search(&width).ok().map(|i| &self.buckets[i]),
+      bucket: self
+        .layout
+        .widths
+        .binary_search(&width)
+        .ok()
+        .map(|i| &self.buckets[i]),
     }
   }
 
@@ -260,7 +313,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
 
   #[inline]
   pub(crate) fn address_of(&self, words: &[F]) -> Option<usize> {
-    let bucket = self.widths.binary_search(&words.len()).ok()?;
+    let bucket = self.layout.widths.binary_search(&words.len()).ok()?;
     self.lookup(bucket, words).1
   }
 
@@ -292,8 +345,8 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     words: &[F],
     modulus: W,
   ) -> Result<CellAt, crate::budget::StorageError> {
-    debug_assert_eq!(words.len(), self.types[type_id].1);
-    let bucket_id = self.type_buckets[type_id];
+    debug_assert_eq!(words.len(), self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
     let (hash, found) = self.lookup(bucket_id, words);
     if let Some(address) = found {
       return Ok(CellAt { bucket: bucket_id, address });
@@ -327,6 +380,64 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     Ok(CellAt { bucket: bucket_id, address })
   }
 
+  /// Intern `words` and increment its store/load multiplicity in one pass.
+  #[inline(always)]
+  pub(crate) fn intern_and_bump<W: Word>(
+    &mut self,
+    type_id: usize,
+    words: &[F],
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert_eq!(words.len(), self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    let (hash, found) = self.lookup(bucket_id, words);
+    if let Some(address) = found {
+      let count = &mut self.buckets[bucket_id].cells.row_mut(address)[COUNT];
+      *count =
+        count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
+      return Ok(address as u64);
+    }
+    let index = self.slots.len();
+    let entry = self
+      .budget
+      .row(
+        index,
+        size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>(),
+      )
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    let bucket = &mut self.buckets[bucket_id];
+    let address = bucket.cells.len();
+    if W::from(address as u64) >= modulus {
+      return Err(InternBumpError::Storage("ROM exceeds field capacity".into()));
+    }
+    bucket
+      .words
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    bucket
+      .cells
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    self
+      .slots
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    let replaced = self
+      .budget
+      .index(self.index.growth(), &mut self.index_bytes)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    #[allow(clippy::cast_possible_truncation)]
+    let address_u32 = address as u32;
+    #[allow(clippy::cast_possible_truncation)]
+    let type_id_u32 = type_id as u32;
+    self.index.insert(tag(hash), address_u32);
+    drop(replaced);
+    bucket.words.push(words);
+    bucket.cells.push(&[entry, 1]);
+    self.slots.push(&[Slot { address: address_u32, type_id: type_id_u32 }]);
+    Ok(address as u64)
+  }
+
   /// Size the index for `cells` cells, so growing to them does not rehash.
   pub(crate) fn reserve_index(
     &mut self,
@@ -345,7 +456,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   pub(crate) fn multiplicity_mut(&mut self, index: usize) -> &mut u32 {
     let slot = *self.slots.at(index);
     let cell = CellAt {
-      bucket: self.type_buckets[slot.type_id as usize],
+      bucket: self.layout.type_buckets[slot.type_id as usize],
       address: slot.address as usize,
     };
     self.count_mut(cell)

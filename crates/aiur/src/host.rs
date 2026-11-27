@@ -33,6 +33,8 @@ pub(crate) enum DirectHintKind {
   U32Add3,
   U32Lt,
   BytesLe,
+  IxccDivMod,
+  IxccDivMod64,
 }
 
 pub(crate) struct BoundMap<F> {

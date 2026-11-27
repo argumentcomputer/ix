@@ -22,8 +22,10 @@ use aiur::artifact::{
 use aiur::bytecode::{CheckedProgram, Program, Type};
 use aiur::field::{FieldBackend, NativeField};
 use aiur::hints::{HintChannels, HintEntry, PreparedHints};
-use aiur::library::advice::{Advice, Entry as AdviceEntry, Payload};
-use aiur::library::io::StreamAdvice;
+use aiur::library::advice::{
+  Advice, Entry as AdviceEntry, Payload, ReadChannelObserver,
+};
+use aiur::library::io::{Invocation, StreamAdvice, Streams};
 use aiur::maps::MapOverrides;
 use aiur::trace::TracePlan;
 use aiur::trace::stark::{MAX_BATCH_ROWS, Parameters, Proof};
@@ -47,7 +49,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::{
+  Arc,
+  atomic::{AtomicUsize, Ordering},
+};
 use std::time::Instant;
 
 const WIDE_LAYOUT_FORMAT: &str = "ix-wide-layout-1";
@@ -63,7 +68,7 @@ const COMPRESS_WRAP_STATEMENT_DOMAIN: &[u8; 20] = b"ix/compress-wrap/v1\0";
 const USAGE: &str = "usage: single_circuit_prove PACKAGE.ixa LAYOUT.json FIXED.bin \
   [--args N,N,...] [--advice ADVICE.ixa] [--tamper-hint CHANNEL] \
   [--pin PIN.json] [--stark-io KEY.bin CLAIMS.bin PROOF.bin] \
-  [--controls] [--stark-128] [--fri-mla K] [--fri-lfp K] \
+  [--ixvm-io INPUT.ixi] [--controls] [--stark-128] [--fri-mla K] [--fri-lfp K] \
   [--log-blowup K] [--num-queries K] [--query-pow K] [--commit-pow K] \
   [--lookup-group K] [--no-check] [--proof-out PATH] [--report-out PATH]";
 
@@ -76,6 +81,7 @@ struct Cli {
   tamper_hint: Option<String>,
   pin: Option<String>,
   stark_io: Option<(String, String, String)>,
+  ixvm_io: Option<String>,
   controls: bool,
   check: bool,
   log_blowup: usize,
@@ -107,6 +113,7 @@ fn parse_cli() -> Result<Cli, String> {
   let mut tamper_hint: Option<String> = None;
   let mut pin: Option<String> = None;
   let mut stark_io: Option<(String, String, String)> = None;
+  let mut ixvm_io: Option<String> = None;
   let mut controls = false;
   let mut check = true;
   let mut log_blowup = defaults.log_blowup;
@@ -159,6 +166,9 @@ fn parse_cli() -> Result<Cli, String> {
           .ok_or("--stark-io expects KEY.bin CLAIMS.bin PROOF.bin")?;
         stark_io = Some((key, claims, proof));
       },
+      "--ixvm-io" => {
+        ixvm_io = Some(raw.next().ok_or("--ixvm-io expects INPUT.ixi")?);
+      },
       "--controls" => controls = true,
       "--stark-128" => {
         log_blowup = 3;
@@ -201,6 +211,9 @@ fn parse_cli() -> Result<Cli, String> {
   if tamper_hint.is_some() && advice.is_none() {
     return Err("--tamper-hint requires --advice ADVICE.ixa".into());
   }
+  if stark_io.is_some() && ixvm_io.is_some() {
+    return Err("--stark-io and --ixvm-io are mutually exclusive".into());
+  }
   if !(1..=10).contains(&fri_mla) {
     return Err(format!("--fri-mla must be in 1..=10, got {fri_mla}"));
   }
@@ -220,6 +233,7 @@ fn parse_cli() -> Result<Cli, String> {
     tamper_hint,
     pin,
     stark_io,
+    ixvm_io,
     controls,
     check,
     log_blowup,
@@ -469,17 +483,62 @@ fn register_stark_io(
   Ok(())
 }
 
+fn register_ixvm_io(
+  channels: &mut HintChannels<Val>,
+  field: NativeField<Val>,
+  streams: &Streams,
+  observer: Option<Arc<ReadChannelObserver>>,
+) -> Result<Vec<HintEntry>, String> {
+  let advice = Advice::from_streams(field, streams)?;
+  if let Some(observer) = observer {
+    advice.register_read_observed::<1>(
+      "ixvm.io.read",
+      true,
+      observer,
+      channels,
+    )?;
+  } else {
+    advice.register_read::<1>("ixvm.io.read", true, channels)?;
+  }
+  let address = Type::Tuple { items: vec![Type::Field; 32] };
+  let address_key = Type::Tuple { items: vec![Type::Field, address] };
+  let mut data = advice.metadata(
+    "ixvm.io.info",
+    &address_key,
+    None,
+    |channel, _| [1, 2, 4, 6, 7].contains(&channel),
+    false,
+  )?;
+  data.extend(advice.metadata(
+    "ixvm.io.claim",
+    &Type::Tuple { items: vec![Type::Field; 8] },
+    Some(0),
+    |channel, _| channel == 0,
+    false,
+  )?);
+  data.extend(advice.metadata(
+    "ixvm.io.tag",
+    &address_key,
+    None,
+    |channel, _| channel == 3,
+    true,
+  )?);
+  Ok(data)
+}
+
 fn build_hints<'a>(
   program: &'a CheckedProgram<NativeField<Val>>,
   embedded_hints: &[HintEntry],
   stark_io: Option<&StarkIoFiles>,
+  ixvm_io: Option<&Streams>,
+  read_observer: Option<Arc<ReadChannelObserver>>,
   advice_raw: Option<&Program>,
   tamper_channel: Option<&str>,
 ) -> Result<
   (
     PreparedHints<'a, NativeField<Val>>,
     Vec<String>,
-    Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    Option<Arc<AtomicUsize>>,
   ),
   String,
 > {
@@ -490,6 +549,11 @@ fn build_hints<'a>(
   aiur::library::ixcc::register(&mut channels, field)?;
   if let Some(io) = stark_io {
     register_stark_io(&mut channels, field, io)?;
+  }
+  let mut hint_data = embedded_hints.to_vec();
+  if let Some(streams) = ixvm_io {
+    hint_data
+      .extend(register_ixvm_io(&mut channels, field, streams, read_observer)?);
   }
   let mut guess_channels = Vec::new();
   let mut tamper_hits = None;
@@ -512,7 +576,7 @@ fn build_hints<'a>(
       )?;
     }
   }
-  let prepared = program.prepare_hint_channels(embedded_hints, &channels)?;
+  let prepared = program.prepare_hint_channels(&hint_data, &channels)?;
   let mut maps = MapOverrides::new();
   aiur::library::u8::register_maps(program, &mut maps)?;
   let hints = prepared.with_map_overrides(&maps)?;
@@ -3649,21 +3713,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     None => None,
   };
 
+  let ixvm_io = match &cli.ixvm_io {
+    Some(path) => {
+      let inv = Invocation::load(Path::new(path))?;
+      eprintln!(
+        "ixvm-io: {path} (entry={}, args={}, streams={})",
+        inv.entry,
+        inv.args.len(),
+        inv.streams.0.len(),
+      );
+      Some(inv)
+    },
+    None => None,
+  };
+
   let resolved_args = if let Some(args) = &cli.override_args {
     args.clone()
   } else if !embedded_args.is_empty() {
     embedded_args.clone()
   } else if let Some(io) = &stark_io {
     stark_io_default_args(&entry, io)
+  } else if let Some(io) = &ixvm_io {
+    io.args.clone()
   } else {
     Vec::new()
   };
   let address = field.decode(&resolved_args)?;
 
+  let read_observer = Arc::new(ReadChannelObserver::new());
   let (hints, guess_channels, _tamper_hits) = build_hints(
     &program,
     &embedded_hints,
     stark_io.as_ref(),
+    ixvm_io.as_ref().map(|io| &io.streams),
+    Some(Arc::clone(&read_observer)),
     advice_raw_program.as_ref(),
     cli.tamper_hint.as_deref(),
   )?;
@@ -3944,6 +4027,8 @@ fn main() -> Result<(), Box<dyn Error>> {
           &program,
           &embedded_hints,
           stark_io.as_ref(),
+          ixvm_io.as_ref().map(|io| &io.streams),
+          None,
           Some(adv_raw),
           Some(ch),
         )?;
@@ -4039,6 +4124,139 @@ fn main() -> Result<(), Box<dyn Error>> {
       }
     }
 
+    // Control 5: Tampered `--ixvm-io` witness stream bytes across queried IxVM channels.
+    let mut tampered_streams = Vec::new();
+    if let Some(io) = &ixvm_io {
+      for (channel, label) in [
+        (0u64, "claim_stream"),
+        (1u64, "tree_stream"),
+        (2u64, "constant_stream"),
+        (4u64, "blob_stream"),
+        (6u64, "role_stream"),
+        (7u64, "model_stream"),
+      ] {
+        let Some(first_nonempty) = io
+          .streams
+          .0
+          .iter()
+          .position(|s| s.channel == channel && !s.values.is_empty())
+        else {
+          continue;
+        };
+        let (arena_offset, stream_idx, byte_idx) = match read_observer
+          .locate_stream_byte(&io.streams, channel)
+        {
+          Some(hit) => hit,
+          None if channel == 0 => (0, first_nonempty, 0),
+          None => {
+            tampered_streams.push(json!({
+              "channel": channel,
+              "label": label,
+              "rejected": false,
+              "stage": "skipped_unqueried",
+            }));
+            continue;
+          },
+        };
+        let mut bad_streams = io.streams.clone();
+        bad_streams.0[stream_idx].values[byte_idx] ^= 1;
+        let (bad_hints, _, _) = build_hints(
+          &program,
+          &embedded_hints,
+          None,
+          Some(&bad_streams),
+          None,
+          advice_raw_program.as_ref(),
+          None,
+        )?;
+        match bad_hints.execute(&entry, address.clone()) {
+          Err(error) => {
+            tampered_streams.push(json!({
+              "channel": channel,
+              "label": label,
+              "offset": arena_offset,
+              "rejected": true,
+              "stage": "execute",
+              "error": error.to_string(),
+            }));
+          },
+          Ok(bad_record) => {
+            match pack_single_circuit(
+              &layout,
+              &fixed,
+              &plan,
+              &bad_record,
+              &entry,
+              &address,
+            ) {
+              Err(error) => {
+                tampered_streams.push(json!({
+                  "channel": channel,
+                  "label": label,
+                  "offset": arena_offset,
+                  "rejected": true,
+                  "stage": "pack",
+                  "error": error,
+                }));
+              },
+              Ok((bad_main, _, bad_claims, _, bad_trim)) => {
+                let bad_refs: Vec<&[Val]> =
+                  bad_claims.iter().map(Vec::as_slice).collect();
+                match check_packed_circuit(
+                  &circuit.graph,
+                  &bad_main,
+                  circuit.preprocessed.as_ref(),
+                  &bad_refs,
+                  bad_trim,
+                ) {
+                  Err(error) => {
+                    tampered_streams.push(json!({
+                      "channel": channel,
+                      "label": label,
+                      "offset": arena_offset,
+                      "rejected": true,
+                      "stage": "trace_check",
+                      "error": error,
+                    }));
+                  },
+                  Ok(()) => {
+                    let bad_proof = system.prove_multiple_claims_streaming(
+                      &key,
+                      &bad_refs,
+                      vec![bad_main],
+                    );
+                    match system.verify_multiple_claims(&bad_refs, &bad_proof) {
+                      Err(error) => {
+                        tampered_streams.push(json!({
+                          "channel": channel,
+                          "label": label,
+                          "offset": arena_offset,
+                          "rejected": true,
+                          "stage": "stark_verify",
+                          "error": format!("{error:?}"),
+                        }));
+                      },
+                      Ok(()) => {
+                        return Err(format!(
+                          "CONTROL FAILED: single-circuit accepted tampered \
+                           {label} (channel {channel}, offset {arena_offset})"
+                        )
+                        .into());
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      }
+    }
+
+    let rejected_tampered_streams = tampered_streams
+      .iter()
+      .filter(|entry| entry["rejected"].as_bool() == Some(true))
+      .count();
     let rejected_wrong_hints = wrong_hint_controls
       .iter()
       .filter(|entry| entry["rejected"].as_bool() == Some(true))
@@ -4046,7 +4264,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     eprintln!(
       "Negative controls PASSED: forged_output=REJECTED, tampered_main({tm_desc})=REJECTED, \
-       tampered_fixed({tf_desc})=REJECTED (honest VK & self), rejected_wrong_hints={rejected_wrong_hints}"
+       tampered_fixed({tf_desc})=REJECTED (honest VK & self), rejected_wrong_hints={rejected_wrong_hints}, \
+       rejected_tampered_streams={rejected_tampered_streams}",
     );
     json!({
       "enabled": true,
@@ -4066,6 +4285,9 @@ fn main() -> Result<(), Box<dyn Error>> {
       "tampered_fixed_self_error": tampered_fixed_self_err,
       "rejected_wrong_hints": rejected_wrong_hints,
       "wrong_hint_controls": wrong_hint_controls,
+      "queried_channels_mask": read_observer.channel_mask(),
+      "rejected_tampered_streams": rejected_tampered_streams,
+      "tampered_streams": tampered_streams,
     })
   } else {
     json!({ "enabled": false })
@@ -4091,6 +4313,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     })
   });
 
+  let ixvm_io_report = ixvm_io.as_ref().map(|io| {
+    json!({
+      "entry": io.entry,
+      "args": io.args.len(),
+      "streams": io.streams.0.len(),
+    })
+  });
+
   let mut report = json!({
     "layout_format": layout_format,
     "artifact_blake3": digest.to_string(),
@@ -4098,6 +4328,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     "advice_blake3": advice_digest.map(|d| d.to_string()),
     "guess_channels": guess_channels,
     "stark_io": stark_io_report,
+    "ixvm_io": ixvm_io_report,
     "entry": entry,
     "args": arg_words,
     "output": output_words,
@@ -4257,7 +4488,7 @@ mod tests {
     };
     let checked = prog.check_field::<Val>().unwrap();
     let (hints, _, _) =
-      build_hints(&checked, &[], Some(&io), None, None).unwrap();
+      build_hints(&checked, &[], Some(&io), None, None, None, None).unwrap();
     let rec = hints.execute("Test::io", vec![Val::from_u64(7)]).unwrap();
     assert_eq!(rec.output[0], Val::ZERO);
     assert_eq!(rec.output[1], Val::from_usize(key.len()));
@@ -4275,6 +4506,117 @@ mod tests {
     assert_eq!(ms_args.len(), 16);
     assert_eq!(&ms_args[..8], digest_words(&key).as_slice());
     assert_eq!(&ms_args[8..], digest_words(&claims).as_slice());
+  }
+
+  #[test]
+  fn ixvm_io_channels_serve_claim_info_tag_and_reads() {
+    use aiur::library::io::Stream;
+    let claim_key = vec![10u64, 20, 30, 40, 50, 60, 70, 80];
+    let mut addr = vec![0u64; 32];
+    addr[0] = 7;
+    let streams = Streams(vec![
+      Stream { channel: 0, key: claim_key.clone(), values: vec![0x5A, 0xA5] },
+      Stream { channel: 2, key: addr.clone(), values: vec![0xDE, 0xAD] },
+      Stream { channel: 3, key: addr, values: vec![42] },
+    ]);
+
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let word8 = Type::Tuple { items: vec![Type::Field; 8] };
+    let addr_key = Type::Tuple {
+      items: vec![Type::Field, Type::Tuple { items: vec![Type::Field; 32] }],
+    };
+    let out_ty = Type::Tuple { items: vec![Type::Field; 4] };
+    let mut code = vec![
+      Instruction::Hint {
+        channel: "ixvm.io.claim".into(),
+        key_type: word8,
+        r#type: pair.clone(),
+        key: (0..8).collect(),
+        dest: vec![8, 9],
+      },
+      Instruction::Literal { dest: 10, value: 0 },
+      Instruction::Hint {
+        channel: "ixvm.io.read".into(),
+        key_type: pair.clone(),
+        r#type: Type::Field,
+        key: vec![10, 8],
+        dest: vec![11],
+      },
+      Instruction::Literal { dest: 12, value: 2 },
+      Instruction::Literal { dest: 13, value: 7 },
+    ];
+    for i in 1..32 {
+      code.push(Instruction::Literal { dest: 13 + i, value: 0 });
+    }
+    let mut info_key = vec![12];
+    info_key.extend(13..45);
+    let mut tag_key = vec![47];
+    tag_key.extend(13..45);
+    code.extend([
+      Instruction::Hint {
+        channel: "ixvm.io.info".into(),
+        key_type: addr_key.clone(),
+        r#type: pair.clone(),
+        key: info_key,
+        dest: vec![45, 46],
+      },
+      Instruction::Literal { dest: 47, value: 3 },
+      Instruction::Hint {
+        channel: "ixvm.io.tag".into(),
+        key_type: addr_key,
+        r#type: Type::Field,
+        key: tag_key,
+        dest: vec![48],
+      },
+      Instruction::Hint {
+        channel: "ixvm.io.read".into(),
+        key_type: pair,
+        r#type: Type::Field,
+        key: vec![12, 45],
+        dest: vec![49],
+      },
+      Instruction::Ret { value: vec![9, 11, 48, 49] },
+    ]);
+    let prog = Program {
+      version: VERSION,
+      modulus: Val::ORDER_U64,
+      functions: vec![Function {
+        name: "IxVM::verify_claim".into(),
+        params: vec![Type::Field; 8],
+        result: out_ty,
+        registers: 50,
+        code,
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "IxVM::verify_claim".into(),
+        function: 0,
+        inputs: vec![IoType::Field; 8],
+        output: Some(IoType::Tuple { items: vec![IoType::Field; 4] }),
+      }],
+    };
+    let checked = prog.check_field::<Val>().unwrap();
+    let observer = Arc::new(ReadChannelObserver::new());
+    let (hints, _, _) = build_hints(
+      &checked,
+      &[],
+      None,
+      Some(&streams),
+      Some(Arc::clone(&observer)),
+      None,
+      None,
+    )
+    .unwrap();
+    let args = checked.field().decode(&claim_key).unwrap();
+    let rec = hints.execute("IxVM::verify_claim", args).unwrap();
+    assert_eq!(rec.output[0], Val::from_u64(2));
+    assert_eq!(rec.output[1], Val::from_u64(0x5A));
+    assert_eq!(rec.output[2], Val::from_u64(42));
+    assert_eq!(rec.output[3], Val::from_u64(0xDE));
+    assert_eq!(observer.channel_mask(), (1u64 << 0) | (1u64 << 2));
+    assert_eq!(observer.locate_stream_byte(&streams, 2), Some((0, 1, 0)));
   }
 
   #[test]

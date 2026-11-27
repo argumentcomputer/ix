@@ -239,6 +239,7 @@ impl Formal {
     reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
     let bound = bind_advice(
       program,
+      self.systems[1].program().advice(),
       Kind::Recursion,
       AGGR_ENTRY.to_owned(),
       args,
@@ -583,6 +584,7 @@ impl Backend for Formal {
     .map_err(prep_failure)?;
     let bound = bind_advice(
       program,
+      self.systems[0].program().advice(),
       Kind::Ixvm,
       IXVM_ENTRY.to_owned(),
       &args,

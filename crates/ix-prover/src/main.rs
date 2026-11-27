@@ -1,8 +1,11 @@
 //! Tools over the prover library for the check scripts.
 //!
-//! `ranges PROOF OUTPUT SIZE` writes the range advice of a raw proof:
-//! `preamble.bin`, `ranges.json` and per node `N.statement`, with `N.proofs`
-//! for leaves.
+//! - `ranges PROOF OUTPUT SIZE` writes the range advice of a raw proof:
+//!   `preamble.bin`, `ranges.json` and per node `N.statement`, with `N.proofs`
+//!   for leaves.
+//! - `wrap-check KEY.bin CLAIMS.bin PROOF.bin` verifies an IxVM proof and its
+//!   `.vk`/`.claims` sidecars through `stark_verifier::compress_wrap::Input`
+//!   (plus tampered-claim and tampered-proof negative controls).
 use ix_prover::{protocol::atomic_json, tools};
 use serde_json::json;
 use std::path::Path;
@@ -29,13 +32,106 @@ fn ranges(proof: &Path, out: &Path, size: &str) -> Result<(), String> {
   atomic_json(&out.join("ranges.json"), &specs)
 }
 
+fn wrap_check(
+  key_path: &Path,
+  claims_path: &Path,
+  proof_path: &Path,
+) -> Result<(), String> {
+  let key = std::fs::read(key_path).map_err(|e| e.to_string())?;
+  let claims = std::fs::read(claims_path).map_err(|e| e.to_string())?;
+  let proof_file = std::fs::read(proof_path).map_err(|e| e.to_string())?;
+  let raw_proof =
+    proof_file.strip_prefix(tools::IXVM_MAGIC).unwrap_or(&proof_file);
+  let key_digest = *blake3::hash(&key).as_bytes();
+  let input = stark_verifier::compress_wrap::Input::from_bytes(
+    &key, key_digest, &claims, raw_proof,
+  )?;
+
+  // Negative control 1: flip LSB of the last claim word; must be rejected.
+  let mut bad_claims = claims;
+  let last_word_lsb = bad_claims
+    .len()
+    .checked_sub(8)
+    .ok_or("claims file shorter than one word")?;
+  bad_claims[last_word_lsb] ^= 1;
+  if stark_verifier::compress_wrap::Input::from_bytes(
+    &key,
+    key_digest,
+    &bad_claims,
+    raw_proof,
+  )
+  .is_ok()
+  {
+    return Err(
+      "CONTROL FAILED: CompressWrap accepted tampered root claims".into(),
+    );
+  }
+
+  // Negative control 2: wrong key pin; must be rejected.
+  let mut bad_key_digest = key_digest;
+  bad_key_digest[0] ^= 1;
+  if stark_verifier::compress_wrap::Input::from_bytes(
+    &key,
+    bad_key_digest,
+    input.claims_bytes(),
+    raw_proof,
+  )
+  .is_ok()
+  {
+    return Err("CONTROL FAILED: CompressWrap accepted wrong key pin".into());
+  }
+
+  // Negative control 3: flip a byte of the raw proof; must be rejected.
+  let mut bad_proof = raw_proof.to_vec();
+  let mid = bad_proof.len() / 2;
+  if let Some(byte) = bad_proof.get_mut(mid) {
+    *byte ^= 1;
+  } else {
+    return Err("empty proof".into());
+  }
+  if stark_verifier::compress_wrap::Input::from_bytes(
+    &key,
+    key_digest,
+    input.claims_bytes(),
+    &bad_proof,
+  )
+  .is_ok()
+  {
+    return Err("CONTROL FAILED: CompressWrap accepted tampered proof".into());
+  }
+
+  let stmt = input.statement();
+  println!(
+    "{}",
+    json!({
+      "verified": true,
+      "key_digest": blake3::Hash::from(stmt.key_digest).to_hex().to_string(),
+      "claims_digest": blake3::Hash::from(stmt.claims_digest).to_hex().to_string(),
+      "claim_rows": input.claims().len(),
+      "claim_words": input.claims().first().map_or(0, Vec::len),
+      "statement_args": stmt.arguments(),
+      "proof_bytes": raw_proof.len(),
+      "rejected_tampered_claim": true,
+      "rejected_wrong_key_pin": true,
+      "rejected_tampered_proof": true,
+    })
+  );
+  Ok(())
+}
+
 fn main() {
   let args: Vec<String> = std::env::args().collect();
   let result = match args.get(1).map(String::as_str) {
     Some("ranges") if args.len() == 5 => {
       ranges(Path::new(&args[2]), Path::new(&args[3]), &args[4])
     },
-    _ => Err("usage: ix-prover ranges PROOF OUTPUT SIZE".into()),
+    Some("wrap-check") if args.len() == 5 => {
+      wrap_check(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]))
+    },
+    _ => Err(
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin"
+        .into(),
+    ),
   };
   if let Err(error) = result {
     eprintln!("ix-prover: {error}");

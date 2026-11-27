@@ -252,6 +252,42 @@ fn eval_direct_hint<B: FieldBackend>(
         scratch[start + i] = field.from_u64(u64::from(byte));
       }
     },
+    DirectHintKind::IxccDivMod => {
+      if key.len() != 2 || width != 2 {
+        return Err("hint input width mismatch".into());
+      }
+      let x = field.try_to_u64(key[0].get(scratch))?;
+      let y = field.try_to_u64(key[1].get(scratch))?;
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      scratch[start] = field.from_u64(q);
+      scratch[start + 1] = field.from_u64(r);
+    },
+    DirectHintKind::IxccDivMod64 => {
+      if key.len() != 16 || width != 4 {
+        return Err("hint input width mismatch".into());
+      }
+      let read_u64 = |vals: &[Value<B::Element>]| -> Result<u64, String> {
+        let mut word = 0u64;
+        for (i, v) in vals.iter().enumerate() {
+          let b = field.try_to_u64(v.get(scratch))?;
+          if b >= 256 {
+            return Err(format!(
+              "{}: key byte {i} is {b}, not below 256",
+              crate::library::ixcc::DIVMOD64
+            ));
+          }
+          word |= b << (8 * i);
+        }
+        Ok(word)
+      };
+      let x = read_u64(&key[..8])?;
+      let y = read_u64(&key[8..16])?;
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      scratch[start] = field.from_u64(q & 0xffff_ffff);
+      scratch[start + 1] = field.from_u64(q >> 32);
+      scratch[start + 2] = field.from_u64(r & 0xffff_ffff);
+      scratch[start + 3] = field.from_u64(r >> 32);
+    },
   }
   Ok(())
 }

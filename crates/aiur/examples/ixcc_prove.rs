@@ -31,9 +31,14 @@ use aiur::{
   artifact::{
     self, Digest, EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package,
   },
-  bytecode::Program,
-  hints::HintChannels,
-  library::ixcc::{DIVMOD64, divmod_u64},
+  bytecode::{Program, Type},
+  hints::{HintChannels, HintEntry},
+  library::{
+    advice::{Advice, ReadChannelObserver},
+    io::{Invocation, StreamAdvice, Streams},
+    ixcc::{DIVMOD64, divmod_u64},
+  },
+  maps::MapOverrides,
   trace::{
     TracePlan,
     stark::{Backend, Parameters, Proof},
@@ -68,8 +73,51 @@ const LIES: [(&str, Lie); 3] = [
 ];
 
 const USAGE: &str = "usage: ixcc_prove PACKAGE.ixa [PROOF.bin] [REPORT.json] \
-                     [--args N,N,...] [--advice ADVICE.ixa] \
+                     [--args N,N,...] [--ixvm-io INPUT.ixi] [--advice ADVICE.ixa] \
                      [--tamper-hint CHANNEL] [--no-controls] [--pin PIN.json]";
+
+fn register_ixvm_streams(
+  field: aiur::field::NativeField<multi_stark::types::Val>,
+  streams: &Streams,
+  observer: Option<Arc<ReadChannelObserver>>,
+  channels: &mut HintChannels<multi_stark::types::Val>,
+) -> Result<Vec<HintEntry>, String> {
+  let advice = Advice::from_streams(field, streams)?;
+  if let Some(observer) = observer {
+    advice.register_read_observed::<1>(
+      "ixvm.io.read",
+      true,
+      observer,
+      channels,
+    )?;
+  } else {
+    advice.register_read::<1>("ixvm.io.read", true, channels)?;
+  }
+  let address = Type::Tuple { items: vec![Type::Field; 32] };
+  let address_key = Type::Tuple { items: vec![Type::Field, address] };
+  let mut data = advice.metadata(
+    "ixvm.io.info",
+    &address_key,
+    None,
+    |channel, _| [1, 2, 4, 6, 7].contains(&channel),
+    false,
+  )?;
+  data.extend(advice.metadata(
+    "ixvm.io.claim",
+    &Type::Tuple { items: vec![Type::Field; 8] },
+    Some(0),
+    |channel, _| channel == 0,
+    false,
+  )?);
+  data.extend(advice.metadata(
+    "ixvm.io.tag",
+    &address_key,
+    None,
+    |channel, _| channel == 3,
+    true,
+  )?);
+  Ok(data)
+}
 
 fn load_advice_program(
   path: &str,
@@ -185,6 +233,7 @@ fn check_pin(
 fn main() -> Result<(), Box<dyn Error>> {
   let mut args = Vec::new();
   let mut override_args: Option<Vec<u64>> = None;
+  let mut ixvm_io_path: Option<String> = None;
   let mut advice_path: Option<String> = None;
   let mut tamper_hint: Option<String> = None;
   let mut controls = true;
@@ -201,6 +250,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map(str::parse)
             .collect::<Result<_, _>>()?,
         );
+      },
+      "--ixvm-io" => {
+        ixvm_io_path = Some(raw.next().ok_or("--ixvm-io needs an INPUT.ixi")?);
       },
       "--advice" => {
         advice_path = Some(raw.next().ok_or("--advice needs a path")?);
@@ -244,8 +296,20 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut program = program.check_field::<multi_stark::types::Val>()?;
   program.track_depth(&trace)?;
   let field = program.field();
-  let address =
-    field.decode(override_args.as_deref().unwrap_or(&embedded_args))?;
+  let ixvm_io = match &ixvm_io_path {
+    Some(p) => Some(Invocation::load(p.as_ref())?),
+    None => None,
+  };
+  let resolved_args = if let Some(over) = &override_args {
+    over.as_slice()
+  } else if !embedded_args.is_empty() {
+    embedded_args.as_slice()
+  } else if let Some(io) = &ixvm_io {
+    io.args.as_slice()
+  } else {
+    &[]
+  };
+  let address = field.decode(resolved_args)?;
   let divmod64_counter = Arc::new(AtomicUsize::new(0));
   let counter = divmod64_counter.clone();
   let mut channels = HintChannels::new();
@@ -260,6 +324,16 @@ fn main() -> Result<(), Box<dyn Error>> {
       divmod_u64(x, y)
     },
   )?;
+  let read_observer = Arc::new(ReadChannelObserver::new());
+  let mut hint_data = embedded_hints.clone();
+  if let Some(io) = &ixvm_io {
+    hint_data.extend(register_ixvm_streams(
+      field,
+      &io.streams,
+      Some(Arc::clone(&read_observer)),
+      &mut channels,
+    )?);
+  }
   let mut advice_digest: Option<Digest> = None;
   let mut advice_raw_program: Option<Program> = None;
   let mut guess_channels: Vec<String> = Vec::new();
@@ -290,7 +364,10 @@ fn main() -> Result<(), Box<dyn Error>> {
   } else if tamper_hint.is_some() {
     return Err("--tamper-hint requires --advice ADVICE.ixa".into());
   }
-  let hints = program.prepare_hint_channels(&embedded_hints, &channels)?;
+  let prepared = program.prepare_hint_channels(&hint_data, &channels)?;
+  let mut maps = MapOverrides::new();
+  aiur::library::u8::register_maps(&program, &mut maps)?;
+  let hints = prepared.with_map_overrides(&maps)?;
   let plan = TracePlan::new(&program, trace)?;
   let entry =
     &program.program().entries.first().ok_or("no selected entrypoint")?.name;
@@ -437,6 +514,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         field,
         lie,
       )?;
+      let mut bad_data = embedded_hints.clone();
+      if let Some(io) = &ixvm_io {
+        bad_data.extend(register_ixvm_streams(
+          field,
+          &io.streams,
+          None,
+          &mut bad_channels,
+        )?);
+      }
       if let Some(adv_raw) = &advice_raw_program {
         let checked_adv =
           adv_raw.clone().check_field::<multi_stark::types::Val>()?;
@@ -446,8 +532,9 @@ fn main() -> Result<(), Box<dyn Error>> {
           checked_adv,
         )?;
       }
-      let lying =
-        program.prepare_hint_channels(&embedded_hints, &bad_channels)?;
+      let lying = program
+        .prepare_hint_channels(&bad_data, &bad_channels)?
+        .with_map_overrides(&maps)?;
       match lying.execute(entry, address.clone()) {
         Ok(_) => {
           return Err(
@@ -475,6 +562,15 @@ fn main() -> Result<(), Box<dyn Error>> {
       aiur::library::u32::register(&mut bad_channels, field)?;
       aiur::library::u64::register(&mut bad_channels, field)?;
       aiur::library::ixcc::register(&mut bad_channels, field)?;
+      let mut bad_data = embedded_hints.clone();
+      if let Some(io) = &ixvm_io {
+        bad_data.extend(register_ixvm_streams(
+          field,
+          &io.streams,
+          None,
+          &mut bad_channels,
+        )?);
+      }
       let checked_adv =
         adv_raw.clone().check_field::<multi_stark::types::Val>()?;
       let (_, hits) = aiur::library::ixcc::register_tampered_advice_program(
@@ -483,8 +579,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         checked_adv,
         ch,
       )?;
-      let bad_hints =
-        program.prepare_hint_channels(&embedded_hints, &bad_channels)?;
+      let bad_hints = program
+        .prepare_hint_channels(&bad_data, &bad_channels)?
+        .with_map_overrides(&maps)?;
       match bad_hints.execute(entry, address.clone()) {
         Err(error) => {
           wrong_hint_controls.push(json!({
@@ -559,6 +656,125 @@ fn main() -> Result<(), Box<dyn Error>> {
     .filter(|entry| entry["rejected"].as_bool() == Some(true))
     .count();
 
+  // Tampered witness-stream negative controls (for `--ixvm-io INPUT.ixi`).
+  let mut stream_rejections = Vec::new();
+  if controls && let Some(io) = &ixvm_io {
+    for (channel, label) in [
+      (0u64, "claim_stream"),
+      (1u64, "tree_stream"),
+      (2u64, "constant_stream"),
+      (4u64, "blob_stream"),
+      (6u64, "role_stream"),
+      (7u64, "model_stream"),
+    ] {
+      let Some(first_nonempty) = io
+        .streams
+        .0
+        .iter()
+        .position(|s| s.channel == channel && !s.values.is_empty())
+      else {
+        continue;
+      };
+      let (arena_offset, stream_idx, byte_idx) = match read_observer
+        .locate_stream_byte(&io.streams, channel)
+      {
+        Some(hit) => hit,
+        None if channel == 0 => (0, first_nonempty, 0),
+        None => {
+          stream_rejections.push(json!({
+            "channel": channel,
+            "label": label,
+            "rejected": false,
+            "stage": "skipped_unqueried",
+          }));
+          continue;
+        },
+      };
+      let mut bad_streams = io.streams.clone();
+      bad_streams.0[stream_idx].values[byte_idx] ^= 1;
+      let mut bad_channels = HintChannels::new();
+      aiur::library::u32::register(&mut bad_channels, field)?;
+      aiur::library::u64::register(&mut bad_channels, field)?;
+      aiur::library::ixcc::register(&mut bad_channels, field)?;
+      let mut bad_data = embedded_hints.clone();
+      bad_data.extend(register_ixvm_streams(
+        field,
+        &bad_streams,
+        None,
+        &mut bad_channels,
+      )?);
+      if let Some(adv_raw) = &advice_raw_program {
+        let checked_adv =
+          adv_raw.clone().check_field::<multi_stark::types::Val>()?;
+        aiur::library::ixcc::register_advice_program(
+          &mut bad_channels,
+          &program,
+          checked_adv,
+        )?;
+      }
+      let bad_hints = program
+        .prepare_hint_channels(&bad_data, &bad_channels)?
+        .with_map_overrides(&maps)?;
+      match bad_hints.execute(entry, address.clone()) {
+        Err(error) => {
+          stream_rejections.push(json!({
+            "channel": channel,
+            "label": label,
+            "offset": arena_offset,
+            "rejected": true,
+            "stage": "execute",
+            "error": error.to_string(),
+          }));
+        },
+        Ok(bad_record) => {
+          let bad_out = bad_record.output.clone();
+          let check_err = plan
+            .generate_reference(&bad_record, entry, &address, true)
+            .and_then(|reference| {
+              plan.check(&bad_record, &reference, entry, &address)
+            });
+          match check_err {
+            Err(error) => {
+              stream_rejections.push(json!({
+                "channel": channel,
+                "label": label,
+                "offset": arena_offset,
+                "rejected": true,
+                "stage": "trace_check",
+                "error": error,
+              }));
+            },
+            Ok(()) => {
+              let bad_witness =
+                backend.generate(&bad_record, entry, &address)?;
+              match backend
+                .prove(entry, &address, &bad_out, bad_witness)
+                .and_then(|p| backend.verify(entry, &address, &bad_out, &p))
+              {
+                Err(error) => {
+                  stream_rejections.push(json!({
+                    "channel": channel,
+                    "label": label,
+                    "offset": arena_offset,
+                    "rejected": true,
+                    "stage": "stark_verify",
+                    "error": error,
+                  }));
+                },
+                Ok(()) => {
+                  return Err(format!(
+                    "circuit accepted tampered {label} (channel {channel}, offset {arena_offset})!"
+                  )
+                  .into());
+                },
+              }
+            },
+          }
+        },
+      }
+    }
+  }
+
   if let Some(path) = args.get(2) {
     std::fs::write(path, &bytes)?;
   }
@@ -585,6 +801,11 @@ fn main() -> Result<(), Box<dyn Error>> {
       "advice_rejections": advice_rejections,
       "rejected_wrong_hints": rejected_wrong_hints,
       "wrong_hint_controls": wrong_hint_controls,
+      "rejected_tampered_streams": stream_rejections
+        .iter()
+        .filter(|e| e["rejected"].as_bool() == Some(true))
+        .count(),
+      "stream_rejections": stream_rejections,
       "circuits": circuits,
   });
   if let Some(path) = args.get(3) {

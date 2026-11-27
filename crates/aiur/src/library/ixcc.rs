@@ -20,6 +20,7 @@ use crate::{
   bytecode::{CheckedProgram, Instruction, Type},
   field::FieldBackend,
   hints::HintChannels,
+  host::DirectHintKind,
 };
 use std::{
   collections::{BTreeMap, HashMap},
@@ -42,12 +43,13 @@ pub fn register<B: FieldBackend>(
   field: B,
 ) -> Result<(), String> {
   register_divmod(channels, field)?;
-  register_divmod64_with(channels, field, divmod_u64)
+  register_divmod64(channels, field)
 }
 
 /// `(x / y, x % y)` with Lean's conventions at `y = 0` (quotient `0`,
 /// remainder `x`), as the Lean provider answers
 /// (`IxCC.AiurBackend.Hints.dispatcher`).
+#[inline(always)]
 pub fn divmod_u64(x: u64, y: u64) -> (u64, u64) {
   (x.checked_div(y).unwrap_or(0), x.checked_rem(y).unwrap_or(x))
 }
@@ -59,12 +61,43 @@ pub fn register_divmod<B: FieldBackend>(
   field: B,
 ) -> Result<(), String> {
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
-  channels.insert_fixed::<2, 2>(DIVMOD, pair.clone(), pair, move |input| {
-    let x = field.try_to_u64(input[0])?;
-    let y = field.try_to_u64(input[1])?;
-    let (q, r) = divmod_u64(x, y);
-    Ok([field.from_u64(q), field.from_u64(r)])
-  })
+  channels.insert_direct_fixed::<2, 2>(
+    DIVMOD,
+    pair.clone(),
+    pair,
+    DirectHintKind::IxccDivMod,
+    move |input| {
+      let x = field.try_to_u64(input[0])?;
+      let y = field.try_to_u64(input[1])?;
+      let (q, r) = divmod_u64(x, y);
+      Ok([field.from_u64(q), field.from_u64(r)])
+    },
+  )
+}
+
+/// Honest `ixcc.divmod64` using the direct interpreter/trace fast path.
+pub fn register_divmod64<B: FieldBackend>(
+  channels: &mut HintChannels<B::Element>,
+  field: B,
+) -> Result<(), String> {
+  let word = Type::Tuple { items: vec![Type::Field; 8] };
+  let key = Type::Tuple { items: vec![word.clone(), word] };
+  let output = Type::Tuple { items: vec![Type::Field; 4] };
+  channels.insert_direct_fixed::<16, 4>(
+    DIVMOD64,
+    key,
+    output,
+    DirectHintKind::IxccDivMod64,
+    move |input| {
+      let x = word_le(field, &input[..8])?;
+      let y = word_le(field, &input[8..])?;
+      let (q, r) = divmod_u64(x, y);
+      Ok(
+        [q & 0xffff_ffff, q >> 32, r & 0xffff_ffff, r >> 32]
+          .map(|half| field.from_u64(half)),
+      )
+    },
+  )
 }
 
 /// `ixcc.divmod64` with the answer `answer(x, y) = (q, r)`: the key is the two
