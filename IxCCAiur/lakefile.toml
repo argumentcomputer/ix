@@ -22,8 +22,15 @@ path = "../IxCC"
 name = "aiur"
 path = "../Aiur"
 
+# Single-source IxVM circuit modules (`IxCCAiur.IxVM.*`) live under
+# `IxCCAiur/IxVM/` inside the `IxCCAiur` library; `IxCCAiur.IxVM.Soundness` is
+# imported by `IxCCAiur.Audit`, `IxCCAiur.IxVM.Fixtures` is listed as a root so
+# its `#guard` suite runs on every `lake -d IxCCAiur build`, and
+# `IxCCAiur.IxVM.Schedule` (which imports root `Ix.Compile.CircuitContract`) is
+# intentionally omitted from `roots` and compiled only from the root workspace.
 [[lean_lib]]
 name = "IxCCAiur"
+roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures"]
 
 # The driver: one root of a closure through `Recheck.runFir`, the lowering and
 # Formal Aiur's preparation to an execution package for the Rust host
