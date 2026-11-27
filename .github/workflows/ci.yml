@@ -343,12 +343,15 @@ jobs:
               - 'IxCCAiur/**'
               - 'IxCC/IxCC/**'
               - 'IxCC/IxCC.lean'
-              - 'IxCC/IxCCTests/Recheck/Artifacts/Fib.lean'
+              - 'IxCC/IxCCTests/Recheck/Artifacts/**'
               - 'IxCC/lakefile.lean'
               - 'IxCC/lake-manifest.json'
               - 'IxCC/lean-toolchain'
               - 'Aiur/**'
               - 'IxCK/**'
+              - 'Ix/Compile/CircuitContract.lean'
+              - 'Ix/Compile/CircuitContract/**'
+              - 'Scripts/CheckCiFilters.lean'
               - 'lean-toolchain'
               - 'lake-manifest.json'
               - '.github/workflows/ci.yml'
@@ -1415,7 +1418,9 @@ jobs:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
   # The certified Fir-to-Aiur lowering package (`IxCCAiur/`): builds the
-  # library, audit fences, and `ixcc-aiur` driver, and kernel-checks `IxCCAiur.Audit`.
+  # library, IxVM fixture guards, audit fences, and `ixcc-aiur` driver,
+  # checks CI filter coverage, and kernel-checks `IxCCAiur.Audit` and
+  # `IxCCAiur.IxVM.Soundness`.
   ixcc-aiur:
     name: IxCCAiur lowering & audit
     needs: changes
@@ -1443,13 +1448,14 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: true
-      - name: Build IxCCAiur library, audit and driver
+      - name: Build IxCCAiur library, IxVM fixtures, audit and driver
         env:
           IS_PUSH: ${{ needs.changes.outputs.is_push }}
         run: |
-          lake -d IxCCAiur build IxCCAiur ixcc-aiur
+          lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures ixcc-aiur
           if [ "$IS_PUSH" != "true" ]; then
-            lake -d IxCCAiur env leanchecker IxCCAiur.Audit
+            lean --run Scripts/CheckCiFilters.lean
+            lake -d IxCCAiur env leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness
           fi
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,

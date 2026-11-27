@@ -5,13 +5,16 @@ import Std.Data.HashSet
 
 Verifies that `.github/workflows/ci.yml`'s `dorny/paths-filter` glob lists cover every
 project source file in the pinned SHA-256 definitional closure manifests, as well as the
-manifest files themselves and the trust-surface root files fenced by `kernel-trust-surface`:
+manifest files themselves, key security-critical Rust/Lean/Solidity paths, and the
+transitive project import closures of CI `leanchecker` roots and compiler/circuit packages:
 
 * `Tests/Fixtures/circuit-composed-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/security-128-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/compile-correct-closure-manifest.txt` (checked when present) → `kernel:` filter;
 * `Tests/Fixtures/check-bytes-closure-manifest.txt` (checked when present) → `kernel:` filter;
-* `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter.
+* `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter;
+* `IxCC`, `IxCCAiur` (including `IxCCAiur.IxVM.{Soundness,Fixtures,Schedule}`), and
+  `crates/ixvm` compiled-ABI paths → `ixcc:`, `ixcc-aiur:`, `rust:`, and `cuda:` filters.
 
 Usage:
   `lean --run Scripts/CheckCiFilters.lean [--self-test]`
@@ -141,12 +144,12 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 /-- Top-level module prefixes belonging to this repository (external dependencies such as
 `Init`, `Std`, `Lean`, `Mathlib`, `Batteries`, `Blake3` are excluded). -/
 def projectRoots : List String :=
-  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
-   "Models", "IxSetTheoryModel", "Tests"]
+  ["Ix", "IxCK", "IxCC", "IxCCTests", "IxCCAiur", "IxSharingVerify", "Aiur", "IxVM",
+   "MultiStark", "IxVMRefinement", "Models", "IxSetTheoryModel", "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
 def nestedPackageRoots : List String :=
-  ["Aiur", "IxVM", "MultiStark"]
+  ["Aiur", "IxVM", "MultiStark", "IxCC", "IxCCAiur"]
 
 /-- Whether a Lean module name belongs to this repository. -/
 def isProjectModule (modName : String) : Bool :=
@@ -155,12 +158,15 @@ def isProjectModule (modName : String) : Bool :=
 
 /-- Convert a project Lean module name (`A.B.C`) to its repository-relative `.lean` path,
 accounting for nested packages (`Aiur.X` → `Aiur/Aiur/X.lean`,
+`IxCC.X` → `IxCC/IxCC/X.lean`, `IxCCTests.X` → `IxCC/IxCCTests/X.lean`,
+`IxCCAiur.X` → `IxCCAiur/IxCCAiur/X.lean`,
 `IxSetTheoryModel.X` → `Models/SetTheory/IxSetTheoryModel/X.lean`, etc.). -/
 def moduleToSourcePath (modName : String) : String :=
   let parts := modName.splitOn "."
   let rel := "/".intercalate parts ++ ".lean"
   match parts.head? with
   | some "IxSetTheoryModel" => "Models/SetTheory/" ++ rel
+  | some "IxCCTests" => "IxCC/" ++ rel
   | some root =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
   | none => rel
@@ -301,7 +307,13 @@ def selfCheck : IO Unit := do
     ("IxVMRefinement.Endpoint.ComposedResidual", "IxVMRefinement/Endpoint/ComposedResidual.lean"),
     ("IxSharingVerify.CanonicalMeaning", "IxSharingVerify/CanonicalMeaning.lean"),
     ("Models.SetTheory.IxSetTheoryModel.Carneiro", "Models/SetTheory/IxSetTheoryModel/Carneiro.lean"),
-    ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean")]
+    ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean"),
+    ("IxCC", "IxCC/IxCC.lean"),
+    ("IxCC.Anf.Specialize", "IxCC/IxCC/Anf/Specialize.lean"),
+    ("IxCCTests.Recheck.Artifacts.Fib", "IxCC/IxCCTests/Recheck/Artifacts/Fib.lean"),
+    ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
+    ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
+    ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean")]
   for (modName, want) in expectedPaths do
     let got := moduleToSourcePath modName
     unless got == want do
@@ -384,7 +396,28 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Ix/Compile/FrontEnd.lean", "refinement"),
   ("Ix/CompileCert/Emission.lean", "refinement"),
   ("Ix/LeanIngress/Expr.lean", "refinement"),
-  ("Ix/Sharing/Canon.lean", "refinement")]
+  ("Ix/Sharing/Canon.lean", "refinement"),
+  ("IxCC/IxCC/Anf/Specialize.lean", "ixcc"),
+  ("IxCC/IxCC/Anf/Specialize.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Anf/Defun.lean", "ixcc"),
+  ("IxCC/IxCC/Anf/Defun.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc"),
+  ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Recheck/Artifacts/Gcd.lean", "ixcc-aiur"),
+  ("IxCCAiur/lakefile.toml", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Wire.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/IxonWire.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/ClaimVerify.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Entry.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Schedule.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Soundness.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Fixtures.lean", "ixcc-aiur"),
+  ("Ix/Compile/CircuitContract/Attr.lean", "ixcc-aiur"),
+  ("Scripts/CheckCiFilters.lean", "ixcc-aiur"),
+  ("crates/ixvm/src/pin.rs", "rust"),
+  ("crates/ixvm/src/pin.rs", "cuda"),
+  ("crates/ixvm/tests/compiled_abi.rs", "rust"),
+  ("crates/ixvm/tests/compiled_abi.rs", "cuda")]
 
 /-- `leanchecker` roots and formal-only modules whose entire transitive project
 import closure must be covered by the corresponding CI filter group. -/
@@ -433,7 +466,18 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Tests.Ix.InstanceSymbols",
     "Tests.Ix.VMSource",
     "Tests.Ix.IxVM.SafeReferencesWalk",
-    "Tests.Ix.Kernel.ModelLaws"])]
+    "Tests.Ix.Kernel.ModelLaws"]),
+  ("ixcc production root", "ixcc", #[
+    "IxCC",
+    "IxCC.Recheck.RunFir",
+    "IxCC.Recheck.Proof.RunFir"]),
+  ("ixcc-aiur leanchecker roots, fixtures and schedule", "ixcc-aiur", #[
+    "IxCCAiur",
+    "IxCCAiur.Audit",
+    "IxCCAiur.IxVM.Soundness",
+    "IxCCAiur.IxVM.Fixtures",
+    "IxCCAiur.IxVM.Schedule",
+    "IxCCAiur.Main"])]
 
 /-- Closure manifests to verify: `(manifestPath, ciFilterName, required)`. -/
 def manifestChecks : Array (String × String × Bool) := #[

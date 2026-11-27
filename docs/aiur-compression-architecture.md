@@ -937,35 +937,66 @@ CompressGL's single-threaded execution (30 s), CompressGL's GPU-bound
 commitments and openings (35 s), the narrow stage's GPU work and its
 mostly single-threaded witness (4.8 s), and gnark (23 s).
 
-## 9. Zero-Go multi-endpoint & compiled verifier extensions (2026-11-26)
+## 9. Multi-endpoint, single-source `IxVM` & compiled verifier extensions (2026-11-27)
 
-Beyond the historical BN254 L3 pipeline above, **all Go (`tools/gnark/**`), CGo,
-and `bindgen` dependencies have been completely removed (0 `.go` files in the
-repository)** and replaced with a 100% pure-Ix stack (Lean + Rust + Ix CUDA;
+Beyond the historical BN254 L3 pipeline above, the external PLONK bridge has
+been completely replaced with a 100% pure-Ix stack (Lean + Rust + Ix-CUDA;
 full architecture, soundness chain, and benchmarks in
 [docs/ixcc-aiur-compiler.md](ixcc-aiur-compiler.md)):
 
+- **Single-source `IxCK` → `IxVM::verify_claim` circuit (`IxCCAiur/IxCCAiur/IxVM/`):**
+  - Compiles the **unmodified** certified kernel (`IxCK/Kernel`, zero edits to
+    `IxCK/**`) to the exact 8-field Goldilocks `IxVM::verify_claim` ABI
+    (`--entry-name IxVM::verify_claim --assert-ok`, unit `()` output, claim row
+    `[1, fn_idx, d0..d7]`) via out-of-band `Schedule.lean` (`open scoped
+    Ix.Circuit`, zero Ixon address mutation), certified `IxVMIO`
+    (`ixvm.io.{claim,info,read,tag}`) + `Aiur.Library.Blake3` (`Blake3Spec`)
+    linking, and certified `IxCC` middle-end extensions (`Anf.Specialize.Def.pap`,
+    `classifyDomain` depth `64`, configurable `Recheck.Config.maxBackWork`).
+  - End-to-end soundness (`IxCCAiur.IxVM.Soundness`) composes
+    `CompiledCert.{TypedCert, AliasedTypedCert}` directly with
+    `Ix.Kernel.Cached.AcceptsRef.{strongModel, model_values, no_proof_of_False}`
+    and `no_proof_of_Empty_pure` (pinned in `IxCCAiur.Audit`, verified by
+    `leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness`).
+  - `ixvm-proof` (`--pin`, `--advice`, `--controls`), `ix-prover wrap-check`
+    (`stark_verifier::compress_wrap::Input::from_bytes` + tampered claim/proof/key-pin
+    controls), and Endpoint 1 `single_circuit_prove --ixvm-io --pin --controls`
+    consume compiled `.ixa` artifacts as drop-in replacements for hand-written
+    `IxVM`:
+    - `verifyContains.ixa`: `573,592` S1 words (`-6.1%` vs. hand-written `IxVM`),
+      `164.4 ms` prove / `20.7 ms` verify (`-3.8%`), `4,950,549 B` proof (`-7.1%`),
+      `300.9 MB` peak RSS (`-45.6%`), `CompressWrap` PASS; Endpoint 1 single-circuit
+      (`wide_export --single-circuit --pow2-rows`, `42` tables → `1` circuit,
+      `131,072 × 2,736` main): `10,232.9 ms` prove / `22.75 ms` verify,
+      `4,869,244 B` proof, `--pin` & `--controls` PASS.
+    - `verifyReveal.ixa`: **11/11 bit-exact `claims.ixt` parity** (`7/7` accept,
+      `4/4` reject), `381.9 ms` prove / `85.4 ms` verify on `case_16` (initial
+      `560`-chip export; `Def.pap` reduced chip count to `319–383` chips),
+      `CompressWrap` PASS, `--pin` & multi-entry channel-2 `--controls` PASS
+      (exact queried ch0 offset `0` + ch2 offset `1,054,817`).
+    - Full `verifyClaim.ixa`: `IxCCAiur.IxVM.Fixtures` 16/16 `#guard`s and
+      `leanchecker IxCCAiur.IxVM.Soundness` PASS; live full-circuit benchmark
+      numbers pending final export.
 - **Endpoint 1 — Certified single-circuit (`num_circuits == 1`) Goldilocks STARK:**
   `Aiur.Tiling.SingleCircuit` packs multiple row-local circuits horizontally
   into a single uniform-height circuit (`wide_export --goldilocks --single-circuit --pow2-rows [--vector-rom K]`
   and `tiling_export2 --goldilocks --single-circuit --pow2-rows`).
   `crates/aiur/examples/single_circuit_prove.rs` proves and verifies both
-  layouts with `--advice`, `--pin`, `--stark-io`, `--stark-128`, and
-  `--controls` (with optional `Aiur.Tiling.VectorRom` `K`-lane ROM packing).
-- **Endpoints 2 & 3 — Zero-Go Native Rust + Ix-CUDA PLONK-SCS & Solidity
+  layouts with `--advice`, `--pin`, `--stark-io`, `--ixvm-io`, `--stark-128`,
+  and `--controls` (with optional `Aiur.Tiling.VectorRom` `K`-lane ROM packing).
+- **Endpoints 2 & 3 — Native Rust + Ix-CUDA PLONK-SCS & Solidity
   (`BN254` and `BLS12-381`):**
   - `Aiur.Library.Field.BLS12381.Prime`, `Aiur.Plonk.BLS12381`, and
     `Aiur.Tiling.BLS12381` certify tiling and PLONK SCS lowering over BLS12-381
     `Fr`; `tiling_export2`, `wide_export`, and `plonk_export` (with `O(n)`
     linear-time hint generation) support both BN254 and `--bls12-381`,
     including self-contained `outputs = 0` circuits.
-  - `crates/proof-compression/src/aiur_backend/plonk/native/` replaces
-    `tools/gnark` completely with a pure-Rust (+ Ix-CUDA `libix_bn254_cuda.so`
-    and `libix_bls12_381_cuda.so`) `ix-aiur-scs-v1` PLONK+BSB22 setup,
-    two-phase parallel witness solver, prover, verifier, and Solidity codegen
-    (`PlonkVerifier.sol` EIP-196/197 and `Bls12381PlonkVerifier.sol` Prague
-    EIP-2537) wired unconditionally into `stages/terminal.rs` and
-    `examples/native_plonk_prove.rs`.
+  - `crates/proof-compression/src/aiur_backend/plonk/native/` provides a
+    pure-Rust (+ Ix-CUDA `libix_bn254_cuda.so` and `libix_bls12_381_cuda.so`)
+    `ix-aiur-scs-v1` PLONK+BSB22 setup, two-phase parallel witness solver,
+    prover, verifier, and Solidity codegen (`PlonkVerifier.sol` EIP-196/197 and
+    `Bls12381PlonkVerifier.sol` Prague EIP-2537) wired unconditionally into
+    `stages/terminal.rs` and `examples/native_plonk_prove.rs`.
   - `crates/proof-compression/src/aiur_backend/bls12_381.rs` implements the
     BLS12-381 scalar backend and canonical 22-word `affine-u80-v1` G1/G2 codecs.
 - **Optional `ix-aiur-stages-v1` manifest overrides:**
@@ -981,9 +1012,9 @@ full architecture, soundness chain, and benchmarks in
   - `PairingPure.lean` (single-source BN254 & BLS12-381 optimal Ate
     `PairingCheck` exporting self-contained `outputs = 0` `ix-aiur-scs-v1`
     circuits — live-proved and verified on Foundry EVM in `292,118` gas BN254
-    and `374,413` gas BLS12-381 Prague EIP-2537 with 0% Go),
+    and `374,413` gas BLS12-381 Prague EIP-2537),
   - `Groth16X86.lean` + `crates/proof-compression/src/aiur_backend/groth16/`
-    (zero-Go 256-byte BN254 Groth16 Fermat Margin Note demo — dev setup,
+    (pure-Ix 256-byte BN254 Groth16 Fermat Margin Note demo — dev setup,
     `199,785` gas via `IxGroth16Verifier.sol`, cross-verified in `40 ms` by a
     certified ~215 KiB standalone static x86-64 ELF compiled from pure Lean via
     `IxCC`). Full GPU L3 wall-clock benchmarks await GPU host availability.
