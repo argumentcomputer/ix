@@ -62,7 +62,8 @@ def defaultNoSpecFns : List String :=
    "sub_borrow_56", "split_32_24", "mul_56", "divmod_56",
    "pow_56_loop", "pow_56", "gcd_56", "shl_56", "shr_56",
    "u32_mul", "u32_complement", "u32_div", "u32_mod",
-   "u32_shl", "u32_shr", "u32_of_field", "u64_shl", "u64_shr"]
+   "u32_shl", "u32_shr", "u32_of_field", "u64_shl", "u64_shr",
+   "w_add", "w_divmod"]
 
 /-- Configuration for compile-time partial evaluation and specialization. -/
 structure PEConfig where

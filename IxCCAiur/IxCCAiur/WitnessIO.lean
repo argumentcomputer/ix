@@ -2262,4 +2262,1451 @@ theorem witness_wrapper_assertOk_sound
 
 end SoundnessProofs
 
+/-! ## Section 5: Certified `IxVMIO` Witness-Stream Module & `Prog::D<id>` Adapters -/
+
+private def ixvmReadByteE (offset : Nat) : Expr :=
+  let idxExpr := if offset == 0 then vE "idx" else addE (vE "idx") (litE offset)
+  .hint .field (.tuple [vE "channel", idxExpr]) "ixvm.io.read"
+
+private def ixvmRead1Arm (elemTy : Lower.Ty) : Expr :=
+  letE "b0" (ixvmReadByteE 0) <|
+  listConsE elemTy (callE "UInt8::from_field" [vE "b0"]) (listNilE elemTy)
+
+private def ixvmRead2Arm (elemTy : Lower.Ty) : Expr :=
+  letE "b0" (ixvmReadByteE 0) <|
+  letE "b1" (ixvmReadByteE 1) <|
+  .letValue (.tuple [.bind "u0", .bind "u1"]) (callE "UInt8::from_fields" [vE "b0", vE "b1"]) <|
+  listConsE elemTy (vE "u0") (listConsE elemTy (vE "u1") (listNilE elemTy))
+
+private def ixvmRead3Arm (elemTy : Lower.Ty) : Expr :=
+  letE "b0" (ixvmReadByteE 0) <|
+  letE "b1" (ixvmReadByteE 1) <|
+  letE "b2" (ixvmReadByteE 2) <|
+  .letValue (.tuple [.bind "u0", .bind "u1"]) (callE "UInt8::from_fields" [vE "b0", vE "b1"]) <|
+  listConsE elemTy (vE "u0") <|
+  listConsE elemTy (vE "u1") <|
+  listConsE elemTy (callE "UInt8::from_field" [vE "b2"]) (listNilE elemTy)
+
+private def ixvmRead4Arm (selfName : String) (elemTy : Lower.Ty) : Expr :=
+  letE "b0" (ixvmReadByteE 0) <|
+  letE "b1" (ixvmReadByteE 1) <|
+  letE "b2" (ixvmReadByteE 2) <|
+  letE "b3" (ixvmReadByteE 3) <|
+  .letValue (.tuple [.bind "u0", .bind "u1"]) (callE "UInt8::from_fields" [vE "b0", vE "b1"]) <|
+  .letValue (.tuple [.bind "u2", .bind "u3"]) (callE "UInt8::from_fields" [vE "b2", vE "b3"]) <|
+  letE "tail" (callE selfName [vE "channel", addE (vE "idx") (litE 4), subE (vE "len") (litE 4)]) <|
+  listConsE elemTy (vE "u0") <|
+  listConsE elemTy (vE "u1") <|
+  listConsE elemTy (vE "u2") <|
+  listConsE elemTy (vE "u3") (vE "tail")
+
+private def ixvmReadByteStreamBody (selfName : String) (elemTy : Lower.Ty) : Expr :=
+  matchE (vE "len")
+    [(.literal 0, listNilE elemTy),
+     (.literal 1, ixvmRead1Arm elemTy),
+     (.literal 2, ixvmRead2Arm elemTy),
+     (.literal 3, ixvmRead3Arm elemTy),
+     (.wildcard, ixvmRead4Arm selfName elemTy)]
+
+/-- `IxVMIO::read_byte_stream(channel: Field, idx: Field, len: Field) -> Bytes::Stream`:
+4-byte unrolled loop over `"ixvm.io.read"` with `UInt8::from_field` / `UInt8::from_fields`
+checked-byte validation, matching `IxVM`'s `IxByteStream::read_byte_stream` wire protocol. -/
+def ixvmIoReadByteStreamFn : Fn :=
+  { name := "read_byte_stream"
+    params := [("channel", .field), ("idx", .field), ("len", .field)]
+    result := byteStreamTy
+    isInline := false
+    body := ixvmReadByteStreamBody "read_byte_stream" u8Ty }
+
+private def ixvmReadStreamBody (readBytesName : String) (elemTy : Lower.Ty) : Expr :=
+  matchE (callE "UInt32::less_than_fields" [litE 0, vE "len"])
+    [(.literal 0, listNilE elemTy),
+     (.wildcard, callE readBytesName [vE "channel", vE "idx", vE "len"])]
+
+/-- `IxVMIO::read_stream(channel: Field, idx: Field, len: Field) -> Bytes::Stream`:
+checks `len < 2^32` via `UInt32::less_than_fields(0, len)` and streams `len` checked bytes. -/
+def ixvmIoReadStreamFn : Fn :=
+  { name := "read_stream"
+    params := [("channel", .field), ("idx", .field), ("len", .field)]
+    result := byteStreamTy
+    isInline := false
+    body := ixvmReadStreamBody "read_byte_stream" u8Ty }
+
+private def ixvmReadClaimBody (readStreamName : String) : Expr :=
+  .letValue (.tuple [.bind "idx", .bind "len"])
+    (.hint (.tuple [.field, .field])
+      (.array [vE "d0", vE "d1", vE "d2", vE "d3", vE "d4", vE "d5", vE "d6", vE "d7"])
+      "ixvm.io.claim") <|
+  callE readStreamName [litE 0, vE "idx", vE "len"]
+
+/-- `IxVMIO::read_claim(d0..d7: Field) -> Bytes::Stream`: queries `"ixvm.io.claim"`
+with `[d0..d7]` and streams checked claim bytes from channel `0`. -/
+def ixvmIoReadClaimFn : Fn :=
+  { name := "read_claim"
+    params := [("d0", .field), ("d1", .field), ("d2", .field), ("d3", .field),
+               ("d4", .field), ("d5", .field), ("d6", .field), ("d7", .field)]
+    result := byteStreamTy
+    isInline := false
+    body := ixvmReadClaimBody "read_stream" }
+
+private def ixvmReadInfoBody (readStreamName : String) : Expr :=
+  .letValue (.tuple [.bind "idx", .bind "len"])
+    (.hint (.tuple [.field, .field]) (.tuple [vE "channel", vE "key"]) "ixvm.io.info") <|
+  callE readStreamName [vE "channel", vE "idx", vE "len"]
+
+/-- `IxVMIO::read_info(channel: Field, key: [Field; 32]) -> Bytes::Stream`: queries
+`"ixvm.io.info"` with `(channel, key)` and streams checked bytes from `channel`. -/
+def ixvmIoReadInfoFn : Fn :=
+  { name := "read_info"
+    params := [("channel", .field), ("key", .array .field 32)]
+    result := byteStreamTy
+    isInline := false
+    body := ixvmReadInfoBody "read_stream" }
+
+private def ixvmReadTagBody : Expr :=
+  letE "tag" (.hint .field (.tuple [vE "channel", vE "key"]) "ixvm.io.tag") <|
+  .letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
+                     .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
+    (.hint (.array .field 8) (vE "tag") "bytes_le") <|
+  seqE (callE "UInt8::from_fields" [vE "b0", vE "b1"]) <|
+  seqE (callE "UInt8::from_fields" [vE "b2", vE "b3"]) <|
+  seqE (callE "UInt8::from_fields" [vE "b4", vE "b5"]) <|
+  seqE (callE "UInt8::from_field" [vE "b6"]) <|
+  seqE (.builtin (.assertEq (assertion "ixvm.io.tag exceeds 56 bits")) [vE "b7", litE 0]) <|
+  letE "rec"
+    (addE (vE "b0") (.binary .mul (litE 256)
+      (addE (vE "b1") (.binary .mul (litE 256)
+        (addE (vE "b2") (.binary .mul (litE 256)
+          (addE (vE "b3") (.binary .mul (litE 256)
+            (addE (vE "b4") (.binary .mul (litE 256)
+              (addE (vE "b5") (.binary .mul (litE 256) (vE "b6"))))))))))))) <|
+  seqE (.builtin (.assertEq (assertion "ixvm.io.tag bytes_le mismatch")) [vE "rec", vE "tag"]) <|
+  vE "tag"
+
+/-- `IxVMIO::read_tag(channel: Field, key: [Field; 32]) -> Field`: queries `"ixvm.io.tag"`
+and enforces a self-contained `< 2^56` byte-decomposition range check via `"bytes_le"`
+and `UInt8::from_fields`/`UInt8::from_field`. -/
+def ixvmIoReadTagFn : Fn :=
+  { name := "read_tag"
+    params := [("channel", .field), ("key", .array .field 32)]
+    result := .field
+    isInline := false
+    body := ixvmReadTagBody }
+
+private def ixvmStreamConsBody (elemTy : Lower.Ty) : Expr :=
+  listConsE elemTy (callE "UInt8::from_field" [vE "b"]) (vE "tail")
+
+private def ixvmStreamStepBody (elemTy : Lower.Ty) : Expr :=
+  matchE (.load (vE "s"))
+    [(.construct (.named "Lists::Node" [elemTy]) "Nil" [],
+      .tuple [litE 0, litE 0, vE "s"]),
+     (.construct (.named "Lists::Node" [elemTy]) "Cons" [.bind "b", .bind "rest"],
+      .tuple [litE 1, callE "UInt8::to_field" [vE "b"], vE "rest"])]
+
+/-- `IxVMIO::stream_nil() -> Bytes::Stream`: allocate an empty `Bytes::Stream`. -/
+def ixvmIoStreamNilFn : Fn :=
+  { name := "stream_nil"
+    params := []
+    result := byteStreamTy
+    isInline := true
+    body := listNilE u8Ty }
+
+/-- `IxVMIO::stream_cons(b: Field, tail: Bytes::Stream) -> Bytes::Stream`: range-check `b`
+via `UInt8::from_field` and prepend onto `tail`. -/
+def ixvmIoStreamConsFn : Fn :=
+  { name := "stream_cons"
+    params := [("b", .field), ("tail", byteStreamTy)]
+    result := byteStreamTy
+    isInline := true
+    body := ixvmStreamConsBody u8Ty }
+
+/-- `IxVMIO::stream_step(s: Bytes::Stream) -> (Field, Field, Bytes::Stream)`: single-load
+`Bytes::Stream` destructor returning `(0, 0, s)` on `Nil` and `(1, b, rest)` on `Cons`. -/
+def ixvmIoStreamStepFn : Fn :=
+  { name := "stream_step"
+    params := [("s", byteStreamTy)]
+    result := .tuple [.field, .field, byteStreamTy]
+    isInline := true
+    body := ixvmStreamStepBody u8Ty }
+
+/-- Formal Aiur module `IxVMIO` exporting all checked `ixvm.io.*` witness readers and
+`Bytes::Stream` bridge helpers (`read_byte_stream`, `read_stream`, `read_claim`,
+`read_info`, `read_tag`, `stream_nil`, `stream_cons`, `stream_step`). -/
+def ixvmIOModule : Aiur.Modules.Program Nat :=
+  { modules := [{
+      name := "IxVMIO"
+      body := .definitions {
+        program := {
+          functions := [
+            ixvmIoReadByteStreamFn,
+            ixvmIoReadStreamFn,
+            ixvmIoReadClaimFn,
+            ixvmIoReadInfoFn,
+            ixvmIoReadTagFn,
+            ixvmIoStreamNilFn,
+            ixvmIoStreamConsFn,
+            ixvmIoStreamStepFn
+          ]
+        }
+      }
+    }] }
+
+theorem isPlainExpr_ixvmIoReadByteStreamFn : isPlainExpr ixvmIoReadByteStreamFn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadStreamFn : isPlainExpr ixvmIoReadStreamFn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadClaimFn : isPlainExpr ixvmIoReadClaimFn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadInfoFn : isPlainExpr ixvmIoReadInfoFn.body = true := rfl
+theorem isPlainExpr_ixvmIoReadTagFn : isPlainExpr ixvmIoReadTagFn.body = true := rfl
+theorem isPlainExpr_ixvmIoStreamNilFn : isPlainExpr ixvmIoStreamNilFn.body = true := rfl
+theorem isPlainExpr_ixvmIoStreamConsFn : isPlainExpr ixvmIoStreamConsFn.body = true := rfl
+theorem isPlainExpr_ixvmIoStreamStepFn : isPlainExpr ixvmIoStreamStepFn.body = true := rfl
+
+/-! ### Certified `Prog::D<id>` ↔ `Bytes::Stream` / `[Field; 32]` / `DigestWords` Adapters -/
+
+/-- Exact lowered `Prog` enum descriptor for a monomorphic byte list (`nil | cons(Field, &D<id>)`). -/
+structure DataByteListDesc where
+  enumName : String
+  nilCtor : String
+  consCtor : String
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Exact lowered `Prog` enum descriptor for an 8-word digest struct (`mk(Field×8)`). -/
+structure DigestWordsDesc where
+  enumName : String
+  mkCtor : String
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def streamToDataByteListName (d : DataByteListDesc) : String :=
+  "_ixvm_stream_to_" ++ d.enumName
+
+def dataByteListToStreamName (d : DataByteListDesc) : String :=
+  "_ixvm_" ++ d.enumName ++ "_to_stream"
+
+def dataByteListToAddr32Name (d : DataByteListDesc) : String :=
+  "_ixvm_" ++ d.enumName ++ "_to_addr32"
+
+/-- Body of `Prog::_ixvm_stream_to_<enumName>`: converts a `Bytes::Stream` into `Prog::<enumName>`
+using `IxVMIO::stream_step` without mentioning `Lists::Node` or `UInt8::U8` inside `Prog`. -/
+def streamToDataByteListBody (d : DataByteListDesc) : Expr :=
+  .letValue (.tuple [.bind "has", .bind "b", .bind "rest"])
+    (callE "IxVMIO::stream_step" [vE "s"]) <|
+  matchE (vE "has")
+    [(.literal 0, .construct d.enumName (some []) d.nilCtor []),
+     (.wildcard,
+      .construct d.enumName (some []) d.consCtor
+        [vE "b", .store (callE (streamToDataByteListName d) [vE "rest"])])]
+
+def streamToDataByteListFn (d : DataByteListDesc) : Fn :=
+  { name := streamToDataByteListName d
+    params := [("s", byteStreamTy)]
+    result := .named d.enumName []
+    isInline := false
+    body := streamToDataByteListBody d }
+
+/-- Body of `Prog::_ixvm_<enumName>_to_stream`: converts `Prog::<enumName>` into a checked
+`Bytes::Stream` using `IxVMIO::stream_nil` and `IxVMIO::stream_cons`. -/
+def dataByteListToStreamBody (d : DataByteListDesc) : Expr :=
+  matchE (vE "xs")
+    [(.construct (.named d.enumName []) d.nilCtor [],
+      callE "IxVMIO::stream_nil" []),
+     (.construct (.named d.enumName []) d.consCtor [.bind "b", .bind "rest"],
+      callE "IxVMIO::stream_cons"
+        [vE "b", callE (dataByteListToStreamName d) [.load (vE "rest")]])]
+
+def dataByteListToStreamFn (d : DataByteListDesc) : Fn :=
+  { name := dataByteListToStreamName d
+    params := [("xs", .named d.enumName [])]
+    result := byteStreamTy
+    isInline := false
+    body := dataByteListToStreamBody d }
+
+private def addrByteVar (i : Nat) : String :=
+  String.ofList ('_' :: 'b' :: Lower.natDigits i)
+
+private def addrRestVar (i : Nat) : String :=
+  String.ofList ('_' :: 'r' :: Lower.natDigits i)
+
+private def dataByteListToAddr32BodyAux (d : DataByteListDesc) : Nat → Expr → Expr
+  | 0, cur =>
+    .letValue (.construct (.named d.enumName []) d.nilCtor []) cur <|
+    .array ((List.range 32).map fun i => vE (addrByteVar i))
+  | k + 1, cur =>
+    let idx := 31 - k
+    .letValue (.construct (.named d.enumName []) d.consCtor
+        [.bind (addrByteVar idx), .bind (addrRestVar idx)]) cur <|
+    dataByteListToAddr32BodyAux d k (.load (vE (addrRestVar idx)))
+
+/-- Body of `Prog::_ixvm_<enumName>_to_addr32`: unpacks a 32-byte `Prog::<enumName>`
+into `[Field; 32]`, checking exact length 32. -/
+def dataByteListToAddr32Body (d : DataByteListDesc) : Expr :=
+  dataByteListToAddr32BodyAux d 32 (vE "xs")
+
+def dataByteListToAddr32Fn (d : DataByteListDesc) : Fn :=
+  { name := dataByteListToAddr32Name d
+    params := [("xs", .named d.enumName [])]
+    result := .array .field 32
+    isInline := false
+    body := dataByteListToAddr32Body d }
+
+private def fields32ToDataByteListAux (d : DataByteListDesc) (fsVar : String) : Nat → Expr
+  | 0 => .construct d.enumName (some []) d.nilCtor []
+  | k + 1 =>
+    let idx := 31 - k
+    .construct d.enumName (some []) d.consCtor
+      [.index (vE fsVar) idx, .store (fields32ToDataByteListAux d fsVar k)]
+
+/-- Build a 32-element `Prog::<enumName>` byte list from a `[Field; 32]` local `fsVar`. -/
+def fields32ToDataByteListExpr (d : DataByteListDesc) (fsVar : String) : Expr :=
+  fields32ToDataByteListAux d fsVar 32
+
+/-- Build a `Prog::<enumName>` 8-word digest struct from a `[Field; 8]` local `wsVar`. -/
+def fields8ToDigestWordsExpr (d : DigestWordsDesc) (wsVar : String) : Expr :=
+  .construct d.enumName (some []) d.mkCtor
+    ((List.range 8).map fun i => .index (vE wsVar) i)
+
+theorem isPlainExpr_streamToDataByteListBody (d : DataByteListDesc) :
+    isPlainExpr (streamToDataByteListBody d) = true := rfl
+
+theorem isPlainExpr_dataByteListToStreamBody (d : DataByteListDesc) :
+    isPlainExpr (dataByteListToStreamBody d) = true := rfl
+
+private theorem isPlainExpr_dataByteListToAddr32BodyAux (d : DataByteListDesc) :
+    ∀ k (cur : Expr), isPlainExpr cur = true →
+      isPlainExpr (dataByteListToAddr32BodyAux d k cur) = true
+  | 0, cur, hcur => by
+    simp [dataByteListToAddr32BodyAux, isPlainExpr, hcur]
+    rfl
+  | k + 1, cur, hcur => by
+    simp only [dataByteListToAddr32BodyAux, isPlainExpr, hcur, Bool.true_and]
+    exact isPlainExpr_dataByteListToAddr32BodyAux d k _ rfl
+
+theorem isPlainExpr_dataByteListToAddr32Body (d : DataByteListDesc) :
+    isPlainExpr (dataByteListToAddr32Body d) = true :=
+  isPlainExpr_dataByteListToAddr32BodyAux d 32 (vE "xs") rfl
+
+private theorem isPlainExpr_fields32ToDataByteListAux (d : DataByteListDesc) (fsVar : String) :
+    ∀ k, isPlainExpr (fields32ToDataByteListAux d fsVar k) = true
+  | 0 => rfl
+  | k + 1 => by
+    simp only [fields32ToDataByteListAux, isPlainExpr, isPlainList, vE, Bool.true_and, Bool.and_true]
+    exact isPlainExpr_fields32ToDataByteListAux d fsVar k
+
+theorem isPlainExpr_fields32ToDataByteListExpr (d : DataByteListDesc) (fsVar : String) :
+    isPlainExpr (fields32ToDataByteListExpr d fsVar) = true :=
+  isPlainExpr_fields32ToDataByteListAux d fsVar 32
+
+theorem isPlainExpr_fields8ToDigestWordsExpr (d : DigestWordsDesc) (wsVar : String) :
+    isPlainExpr (fields8ToDigestWordsExpr d wsVar) = true := rfl
+
+/-! ### `Obj`-Boxed Element Adapters for `DataByteList` & `DigestWords`
+
+When `ShapeInfer` widens a `ByteList.cons` byte field or a `DigestWords` word field to
+`Obj` (e.g. through polymorphic `Option`/`List` flows in larger circuits), these adapters
+pack/unpack `Obj::N(b)` directly so `IxVMIO::*` and `Blake3::*` remain exact. -/
+
+def streamToObjByteListName (d : DataByteListDesc) : String :=
+  "_ixvm_stream_to_" ++ d.enumName ++ "_obj"
+
+def objByteListToStreamName (d : DataByteListDesc) : String :=
+  "_ixvm_" ++ d.enumName ++ "_obj_to_stream"
+
+def objByteListToAddr32Name (d : DataByteListDesc) : String :=
+  "_ixvm_" ++ d.enumName ++ "_obj_to_addr32"
+
+def streamToObjByteListBody (d : DataByteListDesc) : Expr :=
+  .letValue (.tuple [.bind "has", .bind "b", .bind "rest"])
+    (callE "IxVMIO::stream_step" [vE "s"]) <|
+  matchE (vE "has")
+    [(.literal 0, .construct d.enumName (some []) d.nilCtor []),
+     (.wildcard,
+      .construct d.enumName (some []) d.consCtor
+        [Lower.natE (vE "b"), .store (callE (streamToObjByteListName d) [vE "rest"])])]
+
+def streamToObjByteListFn (d : DataByteListDesc) : Fn :=
+  { name := streamToObjByteListName d
+    params := [("s", byteStreamTy)]
+    result := .named d.enumName []
+    isInline := false
+    body := streamToObjByteListBody d }
+
+def objByteListToStreamBody (d : DataByteListDesc) : Expr :=
+  matchE (vE "xs")
+    [(.construct (.named d.enumName []) d.nilCtor [],
+      callE "IxVMIO::stream_nil" []),
+     (.construct (.named d.enumName []) d.consCtor [Lower.pN (.bind "b"), .bind "rest"],
+      callE "IxVMIO::stream_cons"
+        [vE "b", callE (objByteListToStreamName d) [.load (vE "rest")]])]
+
+def objByteListToStreamFn (d : DataByteListDesc) : Fn :=
+  { name := objByteListToStreamName d
+    params := [("xs", .named d.enumName [])]
+    result := byteStreamTy
+    isInline := false
+    body := objByteListToStreamBody d }
+
+private def objByteListToAddr32BodyAux (d : DataByteListDesc) : Nat → Expr → Expr
+  | 0, cur =>
+    .letValue (.construct (.named d.enumName []) d.nilCtor []) cur <|
+    .array ((List.range 32).map fun i => vE (addrByteVar i))
+  | k + 1, cur =>
+    let idx := 31 - k
+    .letValue (.construct (.named d.enumName []) d.consCtor
+        [Lower.pN (.bind (addrByteVar idx)), .bind (addrRestVar idx)]) cur <|
+    objByteListToAddr32BodyAux d k (.load (vE (addrRestVar idx)))
+
+def objByteListToAddr32Body (d : DataByteListDesc) : Expr :=
+  objByteListToAddr32BodyAux d 32 (vE "xs")
+
+def objByteListToAddr32Fn (d : DataByteListDesc) : Fn :=
+  { name := objByteListToAddr32Name d
+    params := [("xs", .named d.enumName [])]
+    result := .array .field 32
+    isInline := false
+    body := objByteListToAddr32Body d }
+
+private def fields32ToObjByteListAux (d : DataByteListDesc) (fsVar : String) : Nat → Expr
+  | 0 => .construct d.enumName (some []) d.nilCtor []
+  | k + 1 =>
+    let idx := 31 - k
+    .construct d.enumName (some []) d.consCtor
+      [Lower.natE (.index (vE fsVar) idx), .store (fields32ToObjByteListAux d fsVar k)]
+
+def fields32ToObjByteListExpr (d : DataByteListDesc) (fsVar : String) : Expr :=
+  fields32ToObjByteListAux d fsVar 32
+
+def fields8ToDigestWordsMixedExpr (d : DigestWordsDesc) (fieldIsObj : List Bool) (wsVar : String) : Expr :=
+  .construct d.enumName (some []) d.mkCtor
+    ((List.range 8).map fun i =>
+      let raw := .index (vE wsVar) i
+      if fieldIsObj[i]?.getD false then Lower.natE raw else raw)
+
+theorem isPlainExpr_streamToObjByteListBody (d : DataByteListDesc) :
+    isPlainExpr (streamToObjByteListBody d) = true := rfl
+
+theorem isPlainExpr_objByteListToStreamBody (d : DataByteListDesc) :
+    isPlainExpr (objByteListToStreamBody d) = true := rfl
+
+private theorem isPlainExpr_objByteListToAddr32BodyAux (d : DataByteListDesc) :
+    ∀ k (cur : Expr), isPlainExpr cur = true →
+      isPlainExpr (objByteListToAddr32BodyAux d k cur) = true
+  | 0, cur, hcur => by
+    simp [objByteListToAddr32BodyAux, isPlainExpr, hcur]
+    rfl
+  | k + 1, cur, hcur => by
+    simp only [objByteListToAddr32BodyAux, isPlainExpr, hcur, Bool.true_and]
+    exact isPlainExpr_objByteListToAddr32BodyAux d k _ rfl
+
+theorem isPlainExpr_objByteListToAddr32Body (d : DataByteListDesc) :
+    isPlainExpr (objByteListToAddr32Body d) = true :=
+  isPlainExpr_objByteListToAddr32BodyAux d 32 (vE "xs") rfl
+
+private theorem isPlainExpr_fields32ToObjByteListAux (d : DataByteListDesc) (fsVar : String) :
+    ∀ k, isPlainExpr (fields32ToObjByteListAux d fsVar k) = true
+  | 0 => rfl
+  | k + 1 => by
+    simp only [fields32ToObjByteListAux, Lower.natE, Lower.mk, isPlainExpr, isPlainList, vE,
+      Bool.true_and, Bool.and_true]
+    exact isPlainExpr_fields32ToObjByteListAux d fsVar k
+
+theorem isPlainExpr_fields32ToObjByteListExpr (d : DataByteListDesc) (fsVar : String) :
+    isPlainExpr (fields32ToObjByteListExpr d fsVar) = true :=
+  isPlainExpr_fields32ToObjByteListAux d fsVar 32
+
+private theorem isPlainExpr_field8Item (fieldIsObj : List Bool) (wsVar : String) (i : Nat) :
+    isPlainExpr (if fieldIsObj[i]?.getD false then Lower.natE (.index (vE wsVar) i) else .index (vE wsVar) i) = true := by
+  cases fieldIsObj[i]?.getD false <;> rfl
+
+theorem isPlainExpr_fields8ToDigestWordsMixedExpr (d : DigestWordsDesc)
+    (fieldIsObj : List Bool) (wsVar : String) :
+    isPlainExpr (fields8ToDigestWordsMixedExpr d fieldIsObj wsVar) = true := by
+  simp only [fields8ToDigestWordsMixedExpr, isPlainExpr, List.range, List.range.loop, List.map,
+    isPlainList, isPlainExpr_field8Item, Bool.and_self]
+
+/-! ### `Obj`-Spine & `tailIsObj` Adapters for `DataByteList`
+
+When `ShapeInfer` widens the recursive tail of `ByteList.cons` to `Obj` (producing
+`D<id>::C_cons(head, tail : Obj)` where `tail` holds `Obj::C_nil()` /
+`Obj::C_cons(&Obj::N(b), &rest)`), these adapters bridge `Bytes::Stream` and `[Field; 32]`
+directly to `D<id>` and `Obj`. -/
+
+def streamToObjSpineName (d : DataByteListDesc) : String :=
+  "_ixvm_stream_to_obj_" ++ d.enumName
+
+def objSpineToStreamName (d : DataByteListDesc) : String :=
+  "_ixvm_obj_" ++ d.enumName ++ "_to_stream"
+
+def streamToTailObjByteListName (d : DataByteListDesc) (headIsObj : Bool) : String :=
+  if headIsObj then "_ixvm_stream_to_" ++ d.enumName ++ "_oo"
+  else "_ixvm_stream_to_" ++ d.enumName ++ "_fo"
+
+def tailObjByteListToStreamName (d : DataByteListDesc) (headIsObj : Bool) : String :=
+  if headIsObj then "_ixvm_" ++ d.enumName ++ "_oo_to_stream"
+  else "_ixvm_" ++ d.enumName ++ "_fo_to_stream"
+
+def tailObjByteListToAddr32Name (d : DataByteListDesc) (headIsObj : Bool) : String :=
+  if headIsObj then "_ixvm_" ++ d.enumName ++ "_oo_to_addr32"
+  else "_ixvm_" ++ d.enumName ++ "_fo_to_addr32"
+
+def streamToObjSpineBody (d : DataByteListDesc) : Expr :=
+  .letValue (.tuple [.bind "has", .bind "b", .bind "rest"])
+    (callE "IxVMIO::stream_step" [vE "s"]) <|
+  matchE (vE "has")
+    [(.literal 0, Lower.mk d.nilCtor []),
+     (.wildcard,
+      Lower.mk d.consCtor
+        [.store (Lower.natE (vE "b")), .store (callE (streamToObjSpineName d) [vE "rest"])])]
+
+def streamToObjSpineFn (d : DataByteListDesc) : Fn :=
+  { name := streamToObjSpineName d
+    params := [("s", byteStreamTy)]
+    result := Lower.objTy
+    isInline := false
+    body := streamToObjSpineBody d }
+
+def objSpineToStreamBody (d : DataByteListDesc) : Expr :=
+  matchE (vE "xs")
+    [(Lower.pC d.nilCtor [], callE "IxVMIO::stream_nil" []),
+     (Lower.pC d.consCtor [.bind "pb", .bind "prest"],
+      .letValue (Lower.pN (.bind "b")) (.load (vE "pb")) <|
+      callE "IxVMIO::stream_cons"
+        [vE "b", callE (objSpineToStreamName d) [.load (vE "prest")]])]
+
+def objSpineToStreamFn (d : DataByteListDesc) : Fn :=
+  { name := objSpineToStreamName d
+    params := [("xs", Lower.objTy)]
+    result := byteStreamTy
+    isInline := false
+    body := objSpineToStreamBody d }
+
+def streamToTailObjByteListBody (d : DataByteListDesc) (headIsObj : Bool) : Expr :=
+  .letValue (.tuple [.bind "has", .bind "b", .bind "rest"])
+    (callE "IxVMIO::stream_step" [vE "s"]) <|
+  matchE (vE "has")
+    [(.literal 0, .construct d.enumName (some []) d.nilCtor []),
+     (.wildcard,
+      .construct d.enumName (some []) d.consCtor
+        [if headIsObj then Lower.natE (vE "b") else vE "b",
+         callE (streamToObjSpineName d) [vE "rest"]])]
+
+def streamToTailObjByteListFn (d : DataByteListDesc) (headIsObj : Bool) : Fn :=
+  { name := streamToTailObjByteListName d headIsObj
+    params := [("s", byteStreamTy)]
+    result := .named d.enumName []
+    isInline := false
+    body := streamToTailObjByteListBody d headIsObj }
+
+def tailObjByteListToStreamBody (d : DataByteListDesc) (headIsObj : Bool) : Expr :=
+  matchE (vE "xs")
+    [(.construct (.named d.enumName []) d.nilCtor [],
+      callE "IxVMIO::stream_nil" []),
+     (.construct (.named d.enumName []) d.consCtor
+        [if headIsObj then Lower.pN (.bind "b") else .bind "b", .bind "rest"],
+      callE "IxVMIO::stream_cons"
+        [vE "b", callE (objSpineToStreamName d) [vE "rest"]])]
+
+def tailObjByteListToStreamFn (d : DataByteListDesc) (headIsObj : Bool) : Fn :=
+  { name := tailObjByteListToStreamName d headIsObj
+    params := [("xs", .named d.enumName [])]
+    result := byteStreamTy
+    isInline := false
+    body := tailObjByteListToStreamBody d headIsObj }
+
+private def addrPtrByteVar (i : Nat) : String :=
+  String.ofList ('_' :: 'p' :: 'b' :: Lower.natDigits i)
+
+private def addrPtrRestVar (i : Nat) : String :=
+  String.ofList ('_' :: 'p' :: 'r' :: Lower.natDigits i)
+
+private def objSpineToAddr32BodyAux (d : DataByteListDesc) : Nat → Expr → Expr
+  | 0, cur =>
+    .letValue (Lower.pC d.nilCtor []) cur <|
+    .array ((List.range 32).map fun i => vE (addrByteVar i))
+  | k + 1, cur =>
+    let idx := 31 - k
+    .letValue (Lower.pC d.consCtor [.bind (addrPtrByteVar idx), .bind (addrPtrRestVar idx)]) cur <|
+    .letValue (Lower.pN (.bind (addrByteVar idx))) (.load (vE (addrPtrByteVar idx))) <|
+    objSpineToAddr32BodyAux d k (.load (vE (addrPtrRestVar idx)))
+
+def tailObjByteListToAddr32Body (d : DataByteListDesc) (headIsObj : Bool) : Expr :=
+  .letValue (.construct (.named d.enumName []) d.consCtor
+      [if headIsObj then Lower.pN (.bind (addrByteVar 0)) else .bind (addrByteVar 0),
+       .bind (addrRestVar 0)]) (vE "xs") <|
+  objSpineToAddr32BodyAux d 31 (vE (addrRestVar 0))
+
+def tailObjByteListToAddr32Fn (d : DataByteListDesc) (headIsObj : Bool) : Fn :=
+  { name := tailObjByteListToAddr32Name d headIsObj
+    params := [("xs", .named d.enumName [])]
+    result := .array .field 32
+    isInline := false
+    body := tailObjByteListToAddr32Body d headIsObj }
+
+private def fields32ToObjSpineAux (d : DataByteListDesc) (fsVar : String) : Nat → Expr
+  | 0 => Lower.mk d.nilCtor []
+  | k + 1 =>
+    let idx := 31 - k
+    Lower.mk d.consCtor
+      [.store (Lower.natE (.index (vE fsVar) idx)),
+       .store (fields32ToObjSpineAux d fsVar k)]
+
+def fields32ToTailObjByteListExpr (d : DataByteListDesc) (headIsObj : Bool) (fsVar : String) : Expr :=
+  .construct d.enumName (some []) d.consCtor
+    [if headIsObj then Lower.natE (.index (vE fsVar) 0) else .index (vE fsVar) 0,
+     fields32ToObjSpineAux d fsVar 31]
+
+theorem isPlainExpr_streamToObjSpineBody (d : DataByteListDesc) :
+    isPlainExpr (streamToObjSpineBody d) = true := rfl
+
+theorem isPlainExpr_objSpineToStreamBody (d : DataByteListDesc) :
+    isPlainExpr (objSpineToStreamBody d) = true := rfl
+
+theorem isPlainExpr_streamToTailObjByteListBody (d : DataByteListDesc) (headIsObj : Bool) :
+    isPlainExpr (streamToTailObjByteListBody d headIsObj) = true := by
+  cases headIsObj <;> rfl
+
+theorem isPlainExpr_tailObjByteListToStreamBody (d : DataByteListDesc) (headIsObj : Bool) :
+    isPlainExpr (tailObjByteListToStreamBody d headIsObj) = true := by
+  cases headIsObj <;> rfl
+
+private theorem isPlainExpr_objSpineToAddr32BodyAux (d : DataByteListDesc) :
+    ∀ k (cur : Expr), isPlainExpr cur = true →
+      isPlainExpr (objSpineToAddr32BodyAux d k cur) = true
+  | 0, cur, hcur => by
+    simp [objSpineToAddr32BodyAux, isPlainExpr, hcur]
+    rfl
+  | k + 1, cur, hcur => by
+    simp only [objSpineToAddr32BodyAux, isPlainExpr, hcur, Bool.true_and]
+    exact isPlainExpr_objSpineToAddr32BodyAux d k _ rfl
+
+theorem isPlainExpr_tailObjByteListToAddr32Body (d : DataByteListDesc) (headIsObj : Bool) :
+    isPlainExpr (tailObjByteListToAddr32Body d headIsObj) = true := by
+  cases headIsObj <;>
+    exact isPlainExpr_objSpineToAddr32BodyAux d 31 (vE (addrRestVar 0)) rfl
+
+private theorem isPlainExpr_fields32ToObjSpineAux (d : DataByteListDesc) (fsVar : String) :
+    ∀ k, isPlainExpr (fields32ToObjSpineAux d fsVar k) = true
+  | 0 => rfl
+  | k + 1 => by
+    simp only [fields32ToObjSpineAux, Lower.natE, Lower.mk, isPlainExpr, isPlainList, vE,
+      Bool.true_and, Bool.and_true]
+    exact isPlainExpr_fields32ToObjSpineAux d fsVar k
+
+def objSpineToAddr32Name (d : DataByteListDesc) : String :=
+  "_ixvm_obj_" ++ d.enumName ++ "_to_addr32"
+
+def objSpineToAddr32Body (d : DataByteListDesc) : Expr :=
+  objSpineToAddr32BodyAux d 32 (vE "xs")
+
+def objSpineToAddr32Fn (d : DataByteListDesc) : Fn :=
+  { name := objSpineToAddr32Name d
+    params := [("xs", Lower.objTy)]
+    result := .array .field 32
+    isInline := false
+    body := objSpineToAddr32Body d }
+
+def fields32ToObjSpineExpr (d : DataByteListDesc) (fsVar : String) : Expr :=
+  fields32ToObjSpineAux d fsVar 32
+
+theorem isPlainExpr_objSpineToAddr32Body (d : DataByteListDesc) :
+    isPlainExpr (objSpineToAddr32Body d) = true :=
+  isPlainExpr_objSpineToAddr32BodyAux d 32 (vE "xs") rfl
+
+theorem isPlainExpr_fields32ToObjSpineExpr (d : DataByteListDesc) (fsVar : String) :
+    isPlainExpr (fields32ToObjSpineExpr d fsVar) = true :=
+  isPlainExpr_fields32ToObjSpineAux d fsVar 32
+
+theorem isPlainExpr_fields32ToTailObjByteListExpr (d : DataByteListDesc) (headIsObj : Bool)
+    (fsVar : String) :
+    isPlainExpr (fields32ToTailObjByteListExpr d headIsObj fsVar) = true := by
+  cases headIsObj with
+  | false =>
+    simp [fields32ToTailObjByteListExpr, isPlainExpr, isPlainList, vE,
+      isPlainExpr_fields32ToObjSpineAux]
+  | true =>
+    simp [fields32ToTailObjByteListExpr, Lower.natE, Lower.mk, isPlainExpr, isPlainList, vE,
+      isPlainExpr_fields32ToObjSpineAux]
+
+section IxVMWorldAndSoundness
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+def ixvmIoReadByteStreamBodyF : Aiur.Generic.Expr F :=
+  (ixvmReadByteStreamBody "IxVMIO::read_byte_stream" .field).map (Nat.cast : Nat → F)
+
+def ixvmIoReadStreamBodyF : Aiur.Generic.Expr F :=
+  (ixvmReadStreamBody "IxVMIO::read_byte_stream" .field).map (Nat.cast : Nat → F)
+
+def ixvmIoReadClaimBodyF : Aiur.Generic.Expr F :=
+  (ixvmReadClaimBody "IxVMIO::read_stream").map (Nat.cast : Nat → F)
+
+def ixvmIoReadInfoBodyF : Aiur.Generic.Expr F :=
+  (ixvmReadInfoBody "IxVMIO::read_stream").map (Nat.cast : Nat → F)
+
+def ixvmIoReadTagBodyF : Aiur.Generic.Expr F :=
+  ixvmReadTagBody.map (Nat.cast : Nat → F)
+
+def ixvmIoStreamNilBodyF : Aiur.Generic.Expr F :=
+  (listNilE .field).map (Nat.cast : Nat → F)
+
+def ixvmIoStreamConsBodyF : Aiur.Generic.Expr F :=
+  (ixvmStreamConsBody .field).map (Nat.cast : Nat → F)
+
+def ixvmIoStreamStepBodyF : Aiur.Generic.Expr F :=
+  (ixvmStreamStepBody .field).map (Nat.cast : Nat → F)
+
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoReadByteStreamBodyF : isPlainExpr (ixvmIoReadByteStreamBodyF (F := F)) = true := by
+  rw [ixvmIoReadByteStreamBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoReadStreamBodyF : isPlainExpr (ixvmIoReadStreamBodyF (F := F)) = true := by
+  rw [ixvmIoReadStreamBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoReadClaimBodyF : isPlainExpr (ixvmIoReadClaimBodyF (F := F)) = true := by
+  rw [ixvmIoReadClaimBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoReadInfoBodyF : isPlainExpr (ixvmIoReadInfoBodyF (F := F)) = true := by
+  rw [ixvmIoReadInfoBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoReadTagBodyF : isPlainExpr (ixvmIoReadTagBodyF (F := F)) = true := by
+  rw [ixvmIoReadTagBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoStreamNilBodyF : isPlainExpr (ixvmIoStreamNilBodyF (F := F)) = true := by
+  rw [ixvmIoStreamNilBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoStreamConsBodyF : isPlainExpr (ixvmIoStreamConsBodyF (F := F)) = true := by
+  rw [ixvmIoStreamConsBodyF, Lower.isPlainExpr_map]; rfl
+omit [DecidableEq F] in
+theorem isPlainExpr_ixvmIoStreamStepBodyF : isPlainExpr (ixvmIoStreamStepBodyF (F := F)) = true := by
+  rw [ixvmIoStreamStepBodyF, Lower.isPlainExpr_map]; rfl
+
+/-- World hypothesis for `IxVMIO` ingress and stream-bridge functions. -/
+structure IxVMIOWorld (world : World F) : Prop where
+  bytes : WitnessByteContracts world
+  u8_to_field : ∀ v h r h',
+    EvalFn world "UInt8::to_field" [v] h r h' → r = v ∧ h' = h
+  read_byte_stream :
+    WorldHasFn world "IxVMIO::read_byte_stream" ["channel", "idx", "len"] ixvmIoReadByteStreamBodyF
+  read_stream :
+    WorldHasFn world "IxVMIO::read_stream" ["channel", "idx", "len"] ixvmIoReadStreamBodyF
+  read_claim :
+    WorldHasFn world "IxVMIO::read_claim"
+      ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"] ixvmIoReadClaimBodyF
+  read_info :
+    WorldHasFn world "IxVMIO::read_info" ["channel", "key"] ixvmIoReadInfoBodyF
+  read_tag :
+    WorldHasFn world "IxVMIO::read_tag" ["channel", "key"] ixvmIoReadTagBodyF
+  stream_nil :
+    WorldHasFn world "IxVMIO::stream_nil" [] ixvmIoStreamNilBodyF
+  stream_cons :
+    WorldHasFn world "IxVMIO::stream_cons" ["b", "tail"] ixvmIoStreamConsBodyF
+  stream_step :
+    WorldHasFn world "IxVMIO::stream_step" ["s"] ixvmIoStreamStepBodyF
+
+/-- Executable check that all 8 `IxVMIO` functions are bound in `s` with their exact
+elaborated bodies. -/
+def checkIxvmIOFunctions (s : Generic.Source F) : Bool :=
+  checkFnBody s "IxVMIO::read_byte_stream" ["channel", "idx", "len"] ixvmIoReadByteStreamBodyF &&
+  checkFnBody s "IxVMIO::read_stream" ["channel", "idx", "len"] ixvmIoReadStreamBodyF &&
+  checkFnBody s "IxVMIO::read_claim"
+    ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"] ixvmIoReadClaimBodyF &&
+  checkFnBody s "IxVMIO::read_info" ["channel", "key"] ixvmIoReadInfoBodyF &&
+  checkFnBody s "IxVMIO::read_tag" ["channel", "key"] ixvmIoReadTagBodyF &&
+  checkFnBody s "IxVMIO::stream_nil" [] ixvmIoStreamNilBodyF &&
+  checkFnBody s "IxVMIO::stream_cons" ["b", "tail"] ixvmIoStreamConsBodyF &&
+  checkFnBody s "IxVMIO::stream_step" ["s"] ixvmIoStreamStepBodyF
+
+theorem ixvmIOWorld_of_check {s : Generic.Source F}
+    (hb : WitnessByteContracts s.world)
+    (htf : ∀ v h r h', EvalFn s.world "UInt8::to_field" [v] h r h' → r = v ∧ h' = h)
+    (h : checkIxvmIOFunctions s = true) :
+    IxVMIOWorld s.world := by
+  simp only [checkIxvmIOFunctions, checkFnBody, Bool.and_eq_true, and_assoc] at h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  exact {
+    bytes := hb
+    u8_to_field := htf
+    read_byte_stream := worldHasFn_of_check s (by decide) h1
+    read_stream := worldHasFn_of_check s (by decide) h2
+    read_claim := worldHasFn_of_check s (by decide) h3
+    read_info := worldHasFn_of_check s (by decide) h4
+    read_tag := worldHasFn_of_check s (by decide) h5
+    stream_nil := worldHasFn_of_check s (by decide) h6
+    stream_cons := worldHasFn_of_check s (by decide) h7
+    stream_step := worldHasFn_of_check s (by decide) h8
+  }
+
+/-- Build `IxVMIOWorld` directly from `Blake3Spec.Blake3LibraryWorld` and `checkIxvmIOFunctions`. -/
+theorem ixvmIOWorld_of_blake3 {s : Generic.Source F}
+    (lib : Blake3Spec.Blake3LibraryWorld s.world)
+    (h : checkIxvmIOFunctions s = true) :
+    IxVMIOWorld s.world :=
+  ixvmIOWorld_of_check (witnessByteContracts_of_blake3 lib)
+    (fun _ _ _ _ ev => Blake3Spec.eval_u8_to_field lib ev) h
+
+private theorem evalExpr_let_array8_inv {world : World F} {types : Types}
+    {locals : Environment F Nat} {x0 x1 x2 x3 x4 x5 x6 x7 : String}
+    {e b : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world types locals
+      (.letValue (.array [.bind x0, .bind x1, .bind x2, .bind x3,
+                          .bind x4, .bind x5, .bind x6, .bind x7]) e b) h r h') :
+    ∃ v0 v1 v2 v3 v4 v5 v6 v7 hm,
+      EvalExpr world types locals e h (.tuple [v0, v1, v2, v3, v4, v5, v6, v7]) hm ∧
+      EvalExpr world types
+        ([(x0, v0), (x1, v1), (x2, v2), (x3, v3),
+          (x4, v4), (x5, v5), (x6, v6), (x7, v7)] ++ locals) b hm r h' := by
+  cases ev with
+  | letValue hv hm hb =>
+    rename_i inp _ bindings
+    cases inp with
+    | tuple vs =>
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith] at hm
+      subst hm
+      exact ⟨v0, v1, v2, v3, v4, v5, v6, v7, _, hv, hb⟩
+    | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
+
+private theorem evalExprN_let_tuple3_inv {world : World F} {d : Nat} {types : Types}
+    {locals : Environment F Nat} {x y z : String} {e b : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN world d types locals
+      (.letValue (.tuple [.bind x, .bind y, .bind z]) e b) h r h') :
+    ∃ vx vy vz hm,
+      EvalExprN world d types locals e h (.tuple [vx, vy, vz]) hm ∧
+      EvalExprN world d types ((x, vx) :: (y, vy) :: (z, vz) :: locals) b hm r h' := by
+  cases ev with
+  | letValue hv hm hb =>
+    rename_i inp _ bindings
+    cases inp with
+    | tuple vs =>
+      rcases vs with _ | ⟨vx, _ | ⟨vy, _ | ⟨vz, _ | _⟩⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith] at hm
+      subst hm
+      exact ⟨vx, vy, vz, _, hv, hb⟩
+    | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
+
+private theorem evalExpr_assertEq_inv {world : World F} {types : Types}
+    {locals : Environment F Nat} {a : Aiur.Assertion} {e0 e1 : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world types locals (.builtin (.assertEq a) [e0, e1]) h r h') :
+    ∃ v h1, EvalExpr world types locals e0 h v h1 ∧
+      EvalExpr world types locals e1 h1 v h' ∧ r = .tuple [] := by
+  cases ev with
+  | builtin hargs happ =>
+    cases hargs with | cons ev0 t1 =>
+    cases t1 with | cons ev1 t2 =>
+    cases t2
+    simp only [Builtin.apply] at happ
+    obtain ⟨_, heq, rfl⟩ := Aiur.evalAssertEq_ok.mp happ
+    subst heq
+    exact ⟨_, _, ev0, ev1, rfl⟩
+
+private theorem evalExpr_tuple3_inv {world : World F} {types : Types}
+    {locals : Environment F Nat} {e0 e1 e2 : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world types locals (.tuple [e0, e1, e2]) h r h') :
+    ∃ v0 v1 v2 h1 h2,
+      EvalExpr world types locals e0 h v0 h1 ∧
+      EvalExpr world types locals e1 h1 v1 h2 ∧
+      EvalExpr world types locals e2 h2 v2 h' ∧
+      r = .tuple [v0, v1, v2] := by
+  cases ev with
+  | tuple hargs =>
+    cases hargs with | cons h0 t0 =>
+    cases t0 with | cons h1 t1 =>
+    cases t1 with | cons h2 t2 =>
+    cases t2
+    exact ⟨_, _, _, _, _, h0, h1, h2, rfl⟩
+
+private theorem evalExprN_call0_inv {world : World F} {d : Nat} {locals : Environment F Nat}
+    {name : String} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN world d [] locals (.call name (some []) []) h r h') :
+    ∃ d', d' < d ∧ EvalFnN world d' name [] h r h' := by
+  obtain ⟨d', vs, hm, hlt, hargs, hcal⟩ := evalExprN_call_inv ev
+  cases hargs
+  exact ⟨d', hlt, hcal⟩
+
+private theorem ixvmIo_read_byte_stream_sound_N
+    {world : World F} (hix : IxVMIOWorld world) :
+    ∀ (d : Nat) (ch idx len : SourceValue F) (h r h'),
+      EvalFnN world d "IxVMIO::read_byte_stream" [ch, idx, len] h r h' →
+      Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r := by
+  intro d
+  induction d using Nat.strongRecOn with
+  | _ d ih =>
+    intro ch idx len h r h' ev
+    obtain ⟨_, body⟩ := evalFnN_plain_inv hix.read_byte_stream isPlainExpr_ixvmIoReadByteStreamBodyF ev
+    simp only [ixvmIoReadByteStreamBodyF, ixvmReadByteStreamBody, matchE, vE,
+      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+    obtain ⟨_, _, _, _, evLen, hsel, evArm⟩ := evalExprN_match_inv body
+    obtain ⟨_, rfl⟩ := evalExprN_var_inv evLen
+    -- Arm 0: Nil
+    rcases selectArm_lit_inv hsel with ⟨rfl, rfl⟩ | hsel1
+    · simp only [listNilE, Aiur.Generic.Expr.map, List.map] at evArm
+      obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evArm
+      exact ⟨Heap.Extends.snoc _ _, [], ByteStreamRel.allocNil _⟩
+    -- Arm 1: 1 byte
+    rcases selectArm_lit_inv hsel1 with ⟨rfl, rfl⟩ | hsel2
+    · simp only [ixvmRead1Arm, ixvmReadByteE, letE, callE, vE, listConsE, listNilE,
+        Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evArm
+      obtain ⟨vb0, h1, evH0, evC0⟩ := evalExprN_let_bind_inv evArm
+      have ext01 : Heap.Extends _ h1 := evH0.heap_extends
+      obtain ⟨vhd, vtl, h2, h3, evFF, evNil, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC0
+      obtain ⟨_, _, _, _, evB0, hcal0⟩ := evalExprN_call1_inv evFF
+      obtain ⟨_, rfl⟩ := evalExprN_var_inv evB0
+      obtain ⟨rfl, rfl, a0, ha0, rfl⟩ := hix.bytes.u8_from_field _ _ _ _ hcal0.toEvalFn
+      obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evNil
+      refine ⟨heap_extends_snoc_right _ (heap_extends_snoc_right _ ext01),
+        [UInt8.ofNat a0], ?_⟩
+      rw [← bv_ofNat ha0]
+      exact ByteStreamRel.allocCons (ByteStreamRel.allocNil _)
+    -- Arm 2: 2 bytes
+    rcases selectArm_lit_inv hsel2 with ⟨rfl, rfl⟩ | hsel3
+    · simp only [ixvmRead2Arm, ixvmReadByteE, letE, callE, vE, litE, addE, listConsE, listNilE,
+        Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evArm
+      obtain ⟨_, h1, evH0, evR1⟩ := evalExprN_let_bind_inv evArm
+      obtain ⟨_, h2, evH1, evR2⟩ := evalExprN_let_bind_inv evR1
+      have ext02 : Heap.Extends _ h2 := evH0.heap_extends.trans evH1.heap_extends
+      obtain ⟨vu0, vu1, h3, evFF01, evC0⟩ := evalExprN_let_tuple2_inv evR2
+      obtain ⟨_, _, _, _, _, _, e0, e1, hcal01⟩ := evalExprN_call2_inv evFF01
+      obtain ⟨_, rfl⟩ := evalExprN_var_inv e0; obtain ⟨_, rfl⟩ := evalExprN_var_inv e1
+      obtain ⟨ht01, rfl, a0, a1, ha0, ha1, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal01.toEvalFn
+      injection ht01 with hc01; injection hc01 with heq0 hc01'; injection hc01' with heq1 _
+      subst heq0 heq1
+      obtain ⟨_, _, _, _, evU0, evC1, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC0
+      obtain ⟨hl0, rfl⟩ := evalExprN_var_inv evU0; simp at hl0; subst hl0
+      obtain ⟨_, _, _, _, evU1, evNil, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC1
+      obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evU1; simp at hl1; subst hl1
+      obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evNil
+      refine ⟨heap_extends_snoc_right _ (heap_extends_snoc_right _ (heap_extends_snoc_right _ ext02)),
+        [UInt8.ofNat a0, UInt8.ofNat a1], ?_⟩
+      rw [← bv_ofNat ha0, ← bv_ofNat ha1]
+      exact ByteStreamRel.allocCons (ByteStreamRel.allocCons (ByteStreamRel.allocNil _))
+    -- Arm 3: 3 bytes
+    rcases selectArm_lit_inv hsel3 with ⟨rfl, rfl⟩ | hselW
+    · simp only [ixvmRead3Arm, ixvmReadByteE, letE, callE, vE, litE, addE, listConsE, listNilE,
+        Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evArm
+      obtain ⟨_, h1, evH0, evR1⟩ := evalExprN_let_bind_inv evArm
+      obtain ⟨_, h2, evH1, evR2⟩ := evalExprN_let_bind_inv evR1
+      obtain ⟨_, h3, evH2, evR3⟩ := evalExprN_let_bind_inv evR2
+      have ext03 : Heap.Extends _ h3 :=
+        evH0.heap_extends.trans (evH1.heap_extends.trans evH2.heap_extends)
+      obtain ⟨vu0, vu1, h4, evFF01, evC0⟩ := evalExprN_let_tuple2_inv evR3
+      obtain ⟨_, _, _, _, _, _, e0, e1, hcal01⟩ := evalExprN_call2_inv evFF01
+      obtain ⟨_, rfl⟩ := evalExprN_var_inv e0; obtain ⟨_, rfl⟩ := evalExprN_var_inv e1
+      obtain ⟨ht01, rfl, a0, a1, ha0, ha1, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal01.toEvalFn
+      injection ht01 with hc01; injection hc01 with heq0 hc01'; injection hc01' with heq1 _
+      subst heq0 heq1
+      obtain ⟨_, _, _, _, evU0, evC1, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC0
+      obtain ⟨hl0, rfl⟩ := evalExprN_var_inv evU0; simp at hl0; subst hl0
+      obtain ⟨_, _, _, _, evU1, evC2, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC1
+      obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evU1; simp at hl1; subst hl1
+      obtain ⟨_, _, _, _, evFF2, evNil, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC2
+      obtain ⟨_, _, _, _, evB2, hcal2⟩ := evalExprN_call1_inv evFF2
+      obtain ⟨_, rfl⟩ := evalExprN_var_inv evB2
+      obtain ⟨rfl, rfl, a2, ha2, rfl⟩ := hix.bytes.u8_from_field _ _ _ _ hcal2.toEvalFn
+      obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evNil
+      refine ⟨heap_extends_snoc_right _ (heap_extends_snoc_right _ (heap_extends_snoc_right _
+          (heap_extends_snoc_right _ ext03))),
+        [UInt8.ofNat a0, UInt8.ofNat a1, UInt8.ofNat a2], ?_⟩
+      rw [← bv_ofNat ha0, ← bv_ofNat ha1, ← bv_ofNat ha2]
+      exact ByteStreamRel.allocCons (ByteStreamRel.allocCons (ByteStreamRel.allocCons (ByteStreamRel.allocNil _)))
+    -- Wildcard arm: 4 bytes + recursive tail
+    obtain ⟨rfl, rfl⟩ := selectArm_wild_singleton_inv hselW
+    simp only [ixvmRead4Arm, ixvmReadByteE, letE, callE, vE, litE, addE, subE, listConsE,
+      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evArm
+    obtain ⟨_, h1, evH0, evR1⟩ := evalExprN_let_bind_inv evArm
+    obtain ⟨_, h2, evH1, evR2⟩ := evalExprN_let_bind_inv evR1
+    obtain ⟨_, h3, evH2, evR3⟩ := evalExprN_let_bind_inv evR2
+    obtain ⟨_, h4, evH3, evR4⟩ := evalExprN_let_bind_inv evR3
+    have ext04 : Heap.Extends _ h4 :=
+      evH0.heap_extends.trans (evH1.heap_extends.trans (evH2.heap_extends.trans evH3.heap_extends))
+    obtain ⟨vu0, vu1, h5, evFF01, evR5⟩ := evalExprN_let_tuple2_inv evR4
+    obtain ⟨_, _, _, _, _, _, e0, e1, hcal01⟩ := evalExprN_call2_inv evFF01
+    obtain ⟨_, rfl⟩ := evalExprN_var_inv e0; obtain ⟨_, rfl⟩ := evalExprN_var_inv e1
+    obtain ⟨ht01, rfl, a0, a1, ha0, ha1, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal01.toEvalFn
+    injection ht01 with hc01; injection hc01 with heq0 hc01'; injection hc01' with heq1 _
+    subst heq0 heq1
+    obtain ⟨vu2, vu3, h6, evFF23, evTailLet⟩ := evalExprN_let_tuple2_inv evR5
+    obtain ⟨_, _, _, _, _, _, e2, e3, hcal23⟩ := evalExprN_call2_inv evFF23
+    obtain ⟨_, rfl⟩ := evalExprN_var_inv e2; obtain ⟨_, rfl⟩ := evalExprN_var_inv e3
+    obtain ⟨ht23, rfl, a2, a3, ha2, ha3, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal23.toEvalFn
+    injection ht23 with hc23; injection hc23 with heq2 hc23'; injection hc23' with heq3 _
+    subst heq2 heq3
+    obtain ⟨vTail, h7, evRecCall, evC0⟩ := evalExprN_let_bind_inv evTailLet
+    obtain ⟨d', vc, vi, vl, _, _, h6c, hlt, ec, ei, el, evRec⟩ := evalExprN_call3_inv evRecCall
+    have ext6c : Heap.Extends _ h6c :=
+      ec.heap_extends.trans (ei.heap_extends.trans el.heap_extends)
+    obtain ⟨extTail, tailBs, hTailRel⟩ := ih d' hlt vc vi vl h6c vTail h7 evRec
+    obtain ⟨_, _, _, _, evU0, evC1, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC0
+    obtain ⟨hl0, rfl⟩ := evalExprN_var_inv evU0; simp at hl0; subst hl0
+    obtain ⟨_, _, _, _, evU1, evC2, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC1
+    obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evU1; simp at hl1; subst hl1
+    obtain ⟨_, _, _, _, evU2, evC3, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC2
+    obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evU2; simp at hl2; subst hl2
+    obtain ⟨_, _, _, _, evU3, evTl, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evC3
+    obtain ⟨hl3, rfl⟩ := evalExprN_var_inv evU3; simp at hl3; subst hl3
+    obtain ⟨hltl, rfl⟩ := evalExprN_var_inv evTl; simp at hltl; subst hltl
+    have hRel := ByteStreamRel.allocCons (b := UInt8.ofNat a0)
+      (ByteStreamRel.allocCons (b := UInt8.ofNat a1)
+        (ByteStreamRel.allocCons (b := UInt8.ofNat a2)
+          (ByteStreamRel.allocCons (b := UInt8.ofNat a3) hTailRel)))
+    exact ⟨heap_extends_snoc_right _ (heap_extends_snoc_right _ (heap_extends_snoc_right _
+        (heap_extends_snoc_right _ (ext04.trans (ext6c.trans extTail))))), _,
+      by simpa [byteStreamEnum, bv_ofNat ha0, bv_ofNat ha1, bv_ofNat ha2, bv_ofNat ha3] using hRel⟩
+
+/-- **Certified soundness of `IxVMIO::read_byte_stream`**. -/
+theorem ixvmIo_read_byte_stream_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {ch idx len r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_byte_stream" [ch, idx, len] h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
+  obtain ⟨ext, bs, hrel⟩ := ixvmIo_read_byte_stream_sound_N hix d ch idx len h r h' evN
+  exact ⟨ext, bs, hrel, isValidByteList_ofUInt8List bs⟩
+
+/-- **Certified soundness of `IxVMIO::read_stream`**. -/
+theorem ixvmIo_read_stream_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {ch idx len r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_stream" [ch, idx, len] h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.read_stream isPlainExpr_ixvmIoReadStreamBodyF ev
+  simp only [ixvmIoReadStreamBodyF, ixvmReadStreamBody, matchE, callE, vE, litE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+  obtain ⟨_, hm, _, _, evScr, hsel, evArm⟩ := evalExpr_match_inv body
+  have extScr : Heap.Extends h hm := by
+    obtain ⟨dS, evSN⟩ := Backward.EvalExprN.ofEvalExpr evScr
+    exact evSN.heap_extends
+  rcases selectArm_lit_inv hsel with ⟨rfl, rfl⟩ | hselW
+  · simp only [listNilE, Aiur.Generic.Expr.map, List.map] at evArm
+    obtain ⟨dN, evNN⟩ := Backward.EvalExprN.ofEvalExpr evArm
+    obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evNN
+    exact ⟨heap_extends_snoc_right _ extScr, [], ByteStreamRel.allocNil _, isValidByteList_nil⟩
+  · obtain ⟨rfl, rfl⟩ := selectArm_wild_singleton_inv hselW
+    obtain ⟨_, _, _, _, _, _, ec, ei, el, evCall⟩ := evalExpr_call3_inv evArm
+    obtain ⟨_, rfl⟩ := evalExpr_var_inv ec
+    obtain ⟨_, rfl⟩ := evalExpr_var_inv ei
+    obtain ⟨_, rfl⟩ := evalExpr_var_inv el
+    obtain ⟨extB, bs, hrel, hval⟩ := ixvmIo_read_byte_stream_sound hix evCall
+    exact ⟨extScr.trans extB, bs, hrel, hval⟩
+
+/-- **Certified soundness of `IxVMIO::read_claim`**: regardless of untrusted `"ixvm.io.claim"`
+and `"ixvm.io.read"` advice, any successful derivation extends the heap and yields a valid
+finite `List UInt8` `Bytes::Stream`. -/
+theorem ixvmIo_read_claim_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {d0 d1 d2 d3 d4 d5 d6 d7 r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_claim" [d0, d1, d2, d3, d4, d5, d6, d7] h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.read_claim isPlainExpr_ixvmIoReadClaimBodyF ev
+  simp only [ixvmIoReadClaimBodyF, ixvmReadClaimBody, callE, vE, litE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+  obtain ⟨vIdx, vLen, h1, evHint, evCall⟩ := evalExpr_let_tuple2_inv body
+  have ext01 : Heap.Extends h h1 := by
+    obtain ⟨dH, evHN⟩ := Backward.EvalExprN.ofEvalExpr evHint
+    exact evHN.heap_extends
+  obtain ⟨_, _, _, _, _, _, e0, e1, e2, evRead⟩ := evalExpr_call3_inv evCall
+  obtain ⟨_, rfl⟩ := evalExpr_literal_inv e0
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv e1
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv e2
+  obtain ⟨extR, bs, hrel, hval⟩ := ixvmIo_read_stream_sound hix evRead
+  exact ⟨ext01.trans extR, bs, hrel, hval⟩
+
+/-- **Certified soundness of `IxVMIO::read_info`**: regardless of untrusted `"ixvm.io.info"`
+and `"ixvm.io.read"` advice, any successful derivation extends the heap and yields a valid
+finite `List UInt8` `Bytes::Stream`. -/
+theorem ixvmIo_read_info_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {ch key r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_info" [ch, key] h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.read_info isPlainExpr_ixvmIoReadInfoBodyF ev
+  simp only [ixvmIoReadInfoBodyF, ixvmReadInfoBody, callE, vE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+  obtain ⟨vIdx, vLen, h1, evHint, evCall⟩ := evalExpr_let_tuple2_inv body
+  have ext01 : Heap.Extends h h1 := by
+    obtain ⟨dH, evHN⟩ := Backward.EvalExprN.ofEvalExpr evHint
+    exact evHN.heap_extends
+  obtain ⟨_, _, _, _, _, _, e0, e1, e2, evRead⟩ := evalExpr_call3_inv evCall
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv e0
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv e1
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv e2
+  obtain ⟨extR, bs, hrel, hval⟩ := ixvmIo_read_stream_sound hix evRead
+  exact ⟨ext01.trans extR, bs, hrel, hval⟩
+
+/-- **Certified soundness of `IxVMIO::read_tag`**: regardless of untrusted `"ixvm.io.tag"`
+and `"bytes_le"` advice, any successful derivation leaves the heap unchanged and yields
+a canonical field element `< 2^56`. -/
+theorem ixvmIo_read_tag_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {ch key r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_tag" [ch, key] h r h') :
+    h' = h ∧ ∃ n : Nat, n < 2 ^ 56 ∧ r = .field (n : F) := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.read_tag isPlainExpr_ixvmIoReadTagBodyF ev
+  simp only [ixvmIoReadTagBodyF, ixvmReadTagBody, letE, seqE, callE, vE, litE, addE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero] at body
+  obtain ⟨vTag, h1, evTagH, body1⟩ := evalExpr_let_bind_inv body
+  cases evTagH with | hint evTagKey _ =>
+  obtain ⟨_, _, _, evCh, evKey, _⟩ := evalExpr_tuple2_inv evTagKey
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evCh
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evKey
+  obtain ⟨vb0, vb1, vb2, vb3, vb4, vb5, vb6, vb7, h2, evBytesH, body2⟩ := evalExpr_let_array8_inv body1
+  generalize hrB : (Value.tuple [vb0, vb1, vb2, vb3, vb4, vb5, vb6, vb7] : SourceValue F) = rb at evBytesH
+  cases evBytesH with | hint evTV _ =>
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evTV
+  -- Check b0, b1
+  obtain ⟨_, _, evC01, body3⟩ := evalExpr_let_wildcard_inv body2
+  obtain ⟨_, _, _, _, e0, e1, hcal01⟩ := evalExpr_call2_inv evC01
+  obtain ⟨hl0, rfl⟩ := evalExpr_var_inv e0; simp at hl0; subst hl0
+  obtain ⟨hl1, rfl⟩ := evalExpr_var_inv e1; simp at hl1; subst hl1
+  obtain ⟨_, rfl, a0, a1, ha0, ha1, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal01
+  -- Check b2, b3
+  obtain ⟨_, _, evC23, body4⟩ := evalExpr_let_wildcard_inv body3
+  obtain ⟨_, _, _, _, e2, e3, hcal23⟩ := evalExpr_call2_inv evC23
+  obtain ⟨hl2, rfl⟩ := evalExpr_var_inv e2; simp at hl2; subst hl2
+  obtain ⟨hl3, rfl⟩ := evalExpr_var_inv e3; simp at hl3; subst hl3
+  obtain ⟨_, rfl, a2, a3, ha2, ha3, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal23
+  -- Check b4, b5
+  obtain ⟨_, _, evC45, body5⟩ := evalExpr_let_wildcard_inv body4
+  obtain ⟨_, _, _, _, e4, e5, hcal45⟩ := evalExpr_call2_inv evC45
+  obtain ⟨hl4, rfl⟩ := evalExpr_var_inv e4; simp at hl4; subst hl4
+  obtain ⟨hl5, rfl⟩ := evalExpr_var_inv e5; simp at hl5; subst hl5
+  obtain ⟨_, rfl, a4, a5, ha4, ha5, rfl, rfl⟩ := hix.bytes.u8_from_fields _ _ _ _ _ hcal45
+  -- Check b6
+  obtain ⟨_, _, evC6, body6⟩ := evalExpr_let_wildcard_inv body5
+  obtain ⟨_, _, e6, hcal6⟩ := evalExpr_call1_inv evC6
+  obtain ⟨hl6, rfl⟩ := evalExpr_var_inv e6; simp at hl6; subst hl6
+  obtain ⟨_, rfl, a6, ha6, rfl⟩ := hix.bytes.u8_from_field _ _ _ _ hcal6
+  -- Assert b7 = 0
+  obtain ⟨_, _, evA7, body7⟩ := evalExpr_let_wildcard_inv body6
+  obtain ⟨_, _, e7, e0z, _⟩ := evalExpr_assertEq_inv evA7
+  obtain ⟨hl7, rfl⟩ := evalExpr_var_inv e7; simp at hl7; subst hl7
+  obtain ⟨_, rfl⟩ := evalExpr_literal_inv e0z
+  -- Evaluate rec = a0 + 256 * (a1 + 256 * (a2 + 256 * (a3 + 256 * (a4 + 256 * (a5 + 256 * a6)))))
+  obtain ⟨vRec, _, evRec, body8⟩ := evalExpr_let_bind_inv body7
+  obtain ⟨_, _, _, er0, em0, hopA0⟩ := evalExpr_binary_inv evRec
+  obtain ⟨hlr0, rfl⟩ := evalExpr_var_inv er0; simp at hlr0; subst hlr0
+  obtain ⟨_, _, _, el256_0, ea1, hopM0⟩ := evalExpr_binary_inv em0
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el256_0
+  obtain ⟨_, _, _, er1, em1, hopA1⟩ := evalExpr_binary_inv ea1
+  obtain ⟨hlr1, rfl⟩ := evalExpr_var_inv er1; simp at hlr1; subst hlr1
+  obtain ⟨_, _, _, el256_1, ea2, hopM1⟩ := evalExpr_binary_inv em1
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el256_1
+  obtain ⟨_, _, _, er2, em2, hopA2⟩ := evalExpr_binary_inv ea2
+  obtain ⟨hlr2, rfl⟩ := evalExpr_var_inv er2; simp at hlr2; subst hlr2
+  obtain ⟨_, _, _, el256_2, ea3, hopM2⟩ := evalExpr_binary_inv em2
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el256_2
+  obtain ⟨_, _, _, er3, em3, hopA3⟩ := evalExpr_binary_inv ea3
+  obtain ⟨hlr3, rfl⟩ := evalExpr_var_inv er3; simp at hlr3; subst hlr3
+  obtain ⟨_, _, _, el256_3, ea4, hopM3⟩ := evalExpr_binary_inv em3
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el256_3
+  obtain ⟨_, _, _, er4, em4, hopA4⟩ := evalExpr_binary_inv ea4
+  obtain ⟨hlr4, rfl⟩ := evalExpr_var_inv er4; simp at hlr4; subst hlr4
+  obtain ⟨_, _, _, el256_4, ea5, hopM4⟩ := evalExpr_binary_inv em4
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el256_4
+  obtain ⟨_, _, _, er5, em5, hopA5⟩ := evalExpr_binary_inv ea5
+  obtain ⟨hlr5, rfl⟩ := evalExpr_var_inv er5; simp at hlr5; subst hlr5
+  obtain ⟨_, _, _, el256_5, er6, hopM5⟩ := evalExpr_binary_inv em5
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el256_5
+  obtain ⟨hlr6, rfl⟩ := evalExpr_var_inv er6; simp at hlr6; subst hlr6
+  simp only [evalBinOp, Except.ok.injEq] at hopM5; subst hopM5
+  simp only [evalBinOp, Except.ok.injEq] at hopA5; subst hopA5
+  simp only [evalBinOp, Except.ok.injEq] at hopM4; subst hopM4
+  simp only [evalBinOp, Except.ok.injEq] at hopA4; subst hopA4
+  simp only [evalBinOp, Except.ok.injEq] at hopM3; subst hopM3
+  simp only [evalBinOp, Except.ok.injEq] at hopA3; subst hopA3
+  simp only [evalBinOp, Except.ok.injEq] at hopM2; subst hopM2
+  simp only [evalBinOp, Except.ok.injEq] at hopA2; subst hopA2
+  simp only [evalBinOp, Except.ok.injEq] at hopM1; subst hopM1
+  simp only [evalBinOp, Except.ok.injEq] at hopA1; subst hopA1
+  simp only [evalBinOp, Except.ok.injEq] at hopM0; subst hopM0
+  simp only [evalBinOp, Except.ok.injEq] at hopA0; subst hopA0
+  -- Assert rec = tag and return tag
+  obtain ⟨_, _, evARec, evRet⟩ := evalExpr_let_wildcard_inv body8
+  obtain ⟨vEq, _, eRecV, eTagV, _⟩ := evalExpr_assertEq_inv evARec
+  obtain ⟨hlRec, rfl⟩ := evalExpr_var_inv eRecV; simp at hlRec; subst hlRec
+  obtain ⟨hlTag, rfl⟩ := evalExpr_var_inv eTagV; simp at hlTag
+  obtain ⟨hlRet, rfl⟩ := evalExpr_var_inv evRet; simp at hlRet
+  refine ⟨rfl, a0 + 256 * (a1 + 256 * (a2 + 256 * (a3 + 256 * (a4 + 256 * (a5 + 256 * a6))))),
+    by omega, ?_⟩
+  rw [← hlRet, hlTag]
+  push_cast
+  rfl
+
+/-- **Certified soundness of `IxVMIO::stream_nil`**. -/
+theorem ixvmIo_stream_nil_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::stream_nil" [] h r h') :
+    Heap.Extends h h' ∧ ByteStreamRel h' [] r := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.stream_nil isPlainExpr_ixvmIoStreamNilBodyF ev
+  simp only [ixvmIoStreamNilBodyF, listNilE, Aiur.Generic.Expr.map, List.map] at body
+  obtain ⟨dN, evN⟩ := Backward.EvalExprN.ofEvalExpr body
+  obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evN
+  exact ⟨Heap.Extends.snoc _ _, ByteStreamRel.allocNil _⟩
+
+/-- **Certified soundness of `IxVMIO::stream_cons`**. -/
+theorem ixvmIo_stream_cons_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {bs : List UInt8} {vb tailPtr r : SourceValue F} {h h' : Heap F}
+    (htail : ByteStreamRel h bs tailPtr)
+    (ev : EvalFn world "IxVMIO::stream_cons" [vb, tailPtr] h r h') :
+    Heap.Extends h h' ∧ ∃ b : UInt8, vb = .field (b.toNat : F) ∧ ByteStreamRel h' (b :: bs) r := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.stream_cons isPlainExpr_ixvmIoStreamConsBodyF ev
+  simp only [ixvmIoStreamConsBodyF, ixvmStreamConsBody, listConsE, callE, vE,
+    Aiur.Generic.Expr.map, List.map] at body
+  obtain ⟨dN, evN⟩ := Backward.EvalExprN.ofEvalExpr body
+  obtain ⟨_, _, _, _, evFF, evTl, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evN
+  obtain ⟨_, _, _, _, evB, hcal⟩ := evalExprN_call1_inv evFF
+  obtain ⟨hlB, rfl⟩ := evalExprN_var_inv evB; simp at hlB; subst hlB
+  obtain ⟨rfl, rfl, a, ha, rfl⟩ := hix.bytes.u8_from_field _ _ _ _ hcal.toEvalFn
+  obtain ⟨hlTl, rfl⟩ := evalExprN_var_inv evTl; simp at hlTl; subst hlTl
+  have hRel := ByteStreamRel.allocCons (b := UInt8.ofNat a) htail
+  refine ⟨Heap.Extends.snoc _ _, UInt8.ofNat a, ?_, ?_⟩
+  · rw [toNat_ofNat_lt ha]
+  · simpa [byteStreamEnum, bv_ofNat ha] using hRel
+
+/-- **Certified soundness of `IxVMIO::stream_step`**. -/
+theorem ixvmIo_stream_step_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {bs : List UInt8} {sPtr r : SourceValue F} {h h' : Heap F}
+    (hbs : ByteStreamRel h bs sPtr)
+    (ev : EvalFn world "IxVMIO::stream_step" [sPtr] h r h') :
+    h' = h ∧
+    match bs with
+    | [] => r = .tuple [.field 0, .field 0, sPtr]
+    | b :: rest => ∃ restPtr, r = .tuple [.field 1, .field (b.toNat : F), restPtr] ∧
+        ByteStreamRel h rest restPtr := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hix.stream_step isPlainExpr_ixvmIoStreamStepBodyF ev
+  simp only [ixvmIoStreamStepBodyF, ixvmStreamStepBody, matchE, callE, vE, litE,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero, Nat.cast_one] at body
+  obtain ⟨vNode, hm, patBinds, armBody, evLoad, hsel, evArm⟩ := evalExpr_match_inv body
+  cases evLoad with
+  | load evS hget =>
+    obtain ⟨hlS, rfl⟩ := evalExpr_var_inv evS; simp at hlS; subst hlS
+    cases hbs with
+    | @nil addr hcell =>
+      simp [loadValue, hcell, bind, Except.bind, pure, Except.pure] at hget
+      subst hget
+      rcases selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hmiss, _⟩
+      · simp [World.matchPattern, matchPatternWith, Blake3Spec.byteStreamEnum_ctor,
+          matchListWith, bind, Except.bind, pure, Except.pure] at hm0
+        subst hm0
+        obtain ⟨v0, v1, v2, _, _, e0, e1, e2, rfl⟩ := evalExpr_tuple3_inv evArm
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
+        obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e1
+        obtain ⟨hlS', rfl⟩ := evalExpr_var_inv e2; simp at hlS'; subst hlS'
+        exact ⟨rfl, rfl⟩
+      · simp [World.matchPattern, matchPatternWith, Blake3Spec.byteStreamEnum_ctor,
+          matchListWith, bind, Except.bind, pure, Except.pure] at hmiss
+    | @cons b rest addr headVal tailPtr hcell hhead htail =>
+      have hheadEq : headVal = .field (b.toNat : F) := hhead
+      subst hheadEq
+      simp [loadValue, hcell, bind, Except.bind, pure, Except.pure] at hget
+      subst hget
+      rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hsel1⟩
+      · simp [World.matchPattern, matchPatternWith, Blake3Spec.byteStreamEnum_ctor,
+          pure, Except.pure] at hm0
+      · rcases selectArm_cons_inv hsel1 with ⟨hm1, rfl⟩ | ⟨hmiss1, _⟩
+        · simp [World.matchPattern, matchPatternWith, Blake3Spec.byteStreamEnum_ctor,
+            matchListWith, bind, Except.bind, pure, Except.pure] at hm1
+          subst hm1
+          obtain ⟨v0, v1, v2, _, _, e0, e1, e2, rfl⟩ := evalExpr_tuple3_inv evArm
+          obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv e0
+          obtain ⟨vb, _, evB, hcalTF⟩ := evalExpr_call1_inv e1
+          obtain ⟨hlB, rfl⟩ := evalExpr_var_inv evB; simp at hlB; subst hlB
+          obtain ⟨rfl, rfl⟩ := hix.u8_to_field _ _ _ _ hcalTF
+          obtain ⟨hlR, rfl⟩ := evalExpr_var_inv e2; simp at hlR; subst hlR
+          exact ⟨rfl, tailPtr, rfl, htail⟩
+        · simp [World.matchPattern, matchPatternWith, Blake3Spec.byteStreamEnum_ctor,
+            matchListWith, bind, Except.bind, pure, Except.pure] at hmiss1
+
+private theorem qualifyName_of_noDoubleColon {s : String} (h : hasDoubleColon s.toList = false) :
+    qualifyName s = Lower.qualified s := by
+  simp [qualifyName, h]
+
+private theorem streamToDataByteList_sound_N
+    {world : World F} (hix : IxVMIOWorld world)
+    (d : DataByteListDesc) (hNoCol : hasDoubleColon d.enumName.toList = false)
+    (hNoColFn : hasDoubleColon (streamToDataByteListName d).toList = false)
+    (hFn : WorldHasFn world (Lower.qualified (streamToDataByteListName d)) ["s"]
+      (qualifyExprF F (streamToDataByteListBody d))) :
+    ∀ (depth : Nat) (bs : List UInt8) (sPtr r : SourceValue F) (h h' : Heap F),
+      ByteStreamRel h bs sPtr →
+      EvalFnN world depth (Lower.qualified (streamToDataByteListName d)) [sPtr] h r h' →
+      Heap.Extends h h' ∧ DataByteListRel (Lower.qualified d.enumName) d.nilCtor d.consCtor h' bs r := by
+  intro depth
+  induction depth using Nat.strongRecOn with
+  | _ depth ih =>
+    intro bs sPtr r h h' hbs ev
+    have hplain : isPlainExpr (qualifyExprF F (streamToDataByteListBody d)) = true := by
+      rw [Lower.isPlainExpr_qualifyExprF]
+      exact isPlainExpr_streamToDataByteListBody d
+    obtain ⟨_, body⟩ := evalFnN_plain_inv hFn hplain ev
+    simp only [streamToDataByteListBody, matchE, callE, vE, qualifyExprF,
+      Lower.qualifyExpr, Lower.qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+      List.map, Option.map_some, Nat.cast_zero, qualifyName_of_noDoubleColon hNoCol,
+      qualifyName_of_noDoubleColon hNoColFn] at body
+    have hqStep : qualifyName "IxVMIO::stream_step" = "IxVMIO::stream_step" := rfl
+    rw [hqStep] at body
+    obtain ⟨vHas, vB, vRest, h1, evStepCall, evMatch⟩ := evalExprN_let_tuple3_inv body
+    obtain ⟨_, vs1, h0a, _, evSV, evStepFn⟩ := evalExprN_call1_inv evStepCall
+    obtain ⟨hlS, rfl⟩ := evalExprN_var_inv evSV; simp at hlS; subst hlS
+    obtain ⟨rfl, hStepRes⟩ := ixvmIo_stream_step_sound hix hbs evStepFn.toEvalFn
+    obtain ⟨_, _, _, _, evHasV, hsel, evArm⟩ := evalExprN_match_inv evMatch
+    obtain ⟨hlH, rfl⟩ := evalExprN_var_inv evHasV; simp at hlH; subst hlH
+    cases bs with
+    | nil =>
+      injection hStepRes with hsc; injection hsc with hhEq hsc'
+      injection hsc' with hbEq hsc''; injection hsc'' with hrEq _
+      subst hhEq hbEq hrEq
+      rcases selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hmiss, _⟩
+      · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+          ↓reduceIte, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hm0
+        subst hm0
+        cases evArm with
+        | construct hargs =>
+          cases hargs
+          have hInst : instanceName [] (Lower.qualified d.enumName) (some []) = Lower.qualified d.enumName := by
+            simp [instanceName, Instance.symbol]
+          rw [hInst]
+          exact ⟨Heap.Extends.refl _, .nil⟩
+      · simp [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure] at hmiss
+    | cons b restBs =>
+      obtain ⟨restPtr, hStepEq, hRestRel⟩ := hStepRes
+      injection hStepEq with hsc; injection hsc with hhEq hsc'
+      injection hsc' with hbEq hsc''; injection hsc'' with hrEq _
+      subst hhEq hbEq hrEq
+      rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hselW⟩
+      · simp [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+          pure, Except.pure] at hm0
+      · obtain ⟨rfl, rfl⟩ := selectArm_wild_singleton_inv hselW
+        cases evArm with
+        | construct hargs =>
+          cases hargs with | cons evBV t1 =>
+          cases t1 with | cons evSt t2 =>
+          cases t2
+          obtain ⟨hlB, rfl⟩ := evalExprN_var_inv evBV; simp at hlB; subst hlB
+          obtain ⟨vTail, hTail, evRecCall, rfl, rfl⟩ := evalExprN_store_inv evSt
+          obtain ⟨d', vR, h1a, hlt, evRV, evRecFn⟩ := evalExprN_call1_inv evRecCall
+          obtain ⟨hlR, rfl⟩ := evalExprN_var_inv evRV; simp at hlR; subst hlR
+          obtain ⟨extTail, hTailRel⟩ := ih d' hlt restBs _ vTail _ hTail hRestRel evRecFn
+          have hInst : instanceName [] (Lower.qualified d.enumName) (some []) = Lower.qualified d.enumName := by
+            simp [instanceName, Instance.symbol]
+          rw [hInst]
+          have hValTy : vTail.type = .enum (Lower.qualified d.enumName) := by
+            cases hTailRel <;> simp
+          rw [hValTy]
+          exact ⟨heap_extends_snoc_right _ extTail,
+            .cons (by simp) (hTailRel.mono (Heap.Extends.snoc _ _))⟩
+
+/-- **Certified soundness of `Prog::_ixvm_stream_to_<D>`**: faithfully converts any
+`Bytes::Stream` representing `bs : List UInt8` into `DataByteListRel` for the exact
+same `bs`, extending the heap monotonically. -/
+theorem streamToDataByteList_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {d : DataByteListDesc}
+    (hNoCol : hasDoubleColon d.enumName.toList = false)
+    (hNoColFn : hasDoubleColon (streamToDataByteListName d).toList = false)
+    (hFn : WorldHasFn world (Lower.qualified (streamToDataByteListName d)) ["s"]
+      (qualifyExprF F (streamToDataByteListBody d)))
+    {bs : List UInt8} {sPtr r : SourceValue F} {h h' : Heap F}
+    (hbs : ByteStreamRel h bs sPtr)
+    (ev : EvalFn world (Lower.qualified (streamToDataByteListName d)) [sPtr] h r h') :
+    Heap.Extends h h' ∧ DataByteListRel (Lower.qualified d.enumName) d.nilCtor d.consCtor h' bs r := by
+  obtain ⟨depth, evN⟩ := EvalFnN.ofEvalFn ev
+  exact streamToDataByteList_sound_N hix d hNoCol hNoColFn hFn depth bs sPtr r h h' hbs evN
+
+private theorem dataByteListToStream_sound_N
+    {world : World F} (hix : IxVMIOWorld world)
+    (hInj : ∀ a b : Nat, a < 256 → b < 256 → (a : F) = (b : F) → a = b)
+    (d : DataByteListDesc) (hNoCol : hasDoubleColon d.enumName.toList = false)
+    (hNoColFn : hasDoubleColon (dataByteListToStreamName d).toList = false)
+    (hFn : WorldHasFn world (Lower.qualified (dataByteListToStreamName d)) ["xs"]
+      (qualifyExprF F (dataByteListToStreamBody d))) :
+    ∀ (depth : Nat) (bs : List UInt8) (v r : SourceValue F) (h h' : Heap F),
+      DataByteListRel (Lower.qualified d.enumName) d.nilCtor d.consCtor h bs v →
+      EvalFnN world depth (Lower.qualified (dataByteListToStreamName d)) [v] h r h' →
+      Heap.Extends h h' ∧ ByteStreamRel h' bs r := by
+  intro depth
+  induction depth using Nat.strongRecOn with
+  | _ depth ih =>
+    intro bs v r h h' hbs ev
+    have hplain : isPlainExpr (qualifyExprF F (dataByteListToStreamBody d)) = true := by
+      rw [Lower.isPlainExpr_qualifyExprF]
+      exact isPlainExpr_dataByteListToStreamBody d
+    obtain ⟨_, body⟩ := evalFnN_plain_inv hFn hplain ev
+    simp only [dataByteListToStreamBody, matchE, callE, vE, qualifyExprF,
+      Lower.qualifyExpr, Lower.qualifyPat, Lower.qualifyTy, Aiur.Generic.Expr.map,
+      Aiur.Generic.Pattern.map, List.map, Option.map_some, qualifyName_of_noDoubleColon hNoCol,
+      qualifyName_of_noDoubleColon hNoColFn] at body
+    have hqNil : qualifyName "IxVMIO::stream_nil" = "IxVMIO::stream_nil" := rfl
+    have hqCons : qualifyName "IxVMIO::stream_cons" = "IxVMIO::stream_cons" := rfl
+    rw [hqNil, hqCons] at body
+    obtain ⟨_, _, _, _, evXs, hsel, evArm⟩ := evalExprN_match_inv body
+    obtain ⟨hlXs, rfl⟩ := evalExprN_var_inv evXs; simp at hlXs; subst hlXs
+    have hCtorNm : constructorName [] (.named (Lower.qualified d.enumName) []) = Lower.qualified d.enumName := by
+      simp [constructorName, Generic.Ty.toCore, Instance.symbol]
+    cases hbs with
+    | nil =>
+      rcases selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hmiss, _⟩
+      · simp [World.matchPattern, matchPatternWith, hCtorNm,
+          matchListWith, bind, Except.bind, pure, Except.pure] at hm0
+        subst hm0
+        obtain ⟨_, _, evNilFn⟩ := evalExprN_call0_inv evArm
+        exact ixvmIo_stream_nil_sound hix evNilFn.toEvalFn
+      · simp [World.matchPattern, matchPatternWith, hCtorNm,
+          matchListWith, bind, Except.bind, pure, Except.pure] at hmiss
+    | @cons b restBs addr tailVal atAddr hTailRel =>
+      rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hsel1⟩
+      · simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm0
+      · rcases selectArm_cons_inv hsel1 with ⟨hm1, rfl⟩ | ⟨hmiss1, _⟩
+        · simp [World.matchPattern, matchPatternWith, hCtorNm,
+            matchListWith, bind, Except.bind, pure, Except.pure] at hm1
+          subst hm1
+          obtain ⟨_, vb, vTailPtr, h1, h2, _, evB, evRecCall, evConsFn⟩ := evalExprN_call2_inv evArm
+          obtain ⟨hlB, rfl⟩ := evalExprN_var_inv evB; simp at hlB; subst hlB
+          obtain ⟨d', vLoaded, h1a, hlt, evLoad, evRecFn⟩ := evalExprN_call1_inv evRecCall
+          cases evLoad with
+          | load evR hget =>
+            obtain ⟨hlR, rfl⟩ := evalExprN_var_inv evR; simp at hlR; subst hlR
+            have hTailTy : tailVal.type = .enum (Lower.qualified d.enumName) := by
+              cases hTailRel <;> simp
+            simp [loadValue, atAddr, hTailTy, bind, Except.bind, pure, Except.pure] at hget
+            subst hget
+            obtain ⟨extTail, hRestStream⟩ := ih d' hlt restBs tailVal vTailPtr _ h2 hTailRel evRecFn
+            obtain ⟨extCons, b', hbEq, hConsStream⟩ :=
+              ixvmIo_stream_cons_sound hix hRestStream evConsFn.toEvalFn
+            injection hbEq with hF
+            have hNatEq : b.toNat = b'.toNat := hInj b.toNat b'.toNat b.toNat_lt b'.toNat_lt hF
+            have hbEqU8 : b' = b := by
+              cases b; cases b'; simp [UInt8.toNat] at hNatEq; congr 1
+              exact BitVec.eq_of_toNat_eq hNatEq.symm
+            subst hbEqU8
+            exact ⟨extTail.trans extCons, hConsStream⟩
+        · simp [World.matchPattern, matchPatternWith, hCtorNm,
+            matchListWith, bind, Except.bind, pure, Except.pure] at hmiss1
+
+/-- **Certified soundness of `Prog::_ixvm_<D>_to_stream`**: faithfully converts any
+`DataByteListRel` representing `bs : List UInt8` into a checked `Bytes::Stream` for
+the exact same `bs`, extending the heap monotonically. -/
+theorem dataByteListToStream_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    (hInj : ∀ a b : Nat, a < 256 → b < 256 → (a : F) = (b : F) → a = b)
+    {d : DataByteListDesc}
+    (hNoCol : hasDoubleColon d.enumName.toList = false)
+    (hNoColFn : hasDoubleColon (dataByteListToStreamName d).toList = false)
+    (hFn : WorldHasFn world (Lower.qualified (dataByteListToStreamName d)) ["xs"]
+      (qualifyExprF F (dataByteListToStreamBody d)))
+    {bs : List UInt8} {v r : SourceValue F} {h h' : Heap F}
+    (hbs : DataByteListRel (Lower.qualified d.enumName) d.nilCtor d.consCtor h bs v)
+    (ev : EvalFn world (Lower.qualified (dataByteListToStreamName d)) [v] h r h') :
+    Heap.Extends h h' ∧ ByteStreamRel h' bs r := by
+  obtain ⟨depth, evN⟩ := EvalFnN.ofEvalFn ev
+  exact dataByteListToStream_sound_N hix hInj d hNoCol hNoColFn hFn depth bs v r h h' hbs evN
+
+end IxVMWorldAndSoundness
+
 end IxCC.AiurBackend.WitnessIO

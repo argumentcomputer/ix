@@ -5,8 +5,10 @@ import IxCCAiur.Fib
 import IxCCAiur.Gcd
 import IxCCAiur.Roots
 import IxCCAiur.TypedClaim
+import IxCCAiur.GuessLowerProof
 import IxCCAiur.WitnessIO
 import IxCCAiur.CompressionIntrinsics
+import IxCCAiur.IxVM.Soundness
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -1730,5 +1732,142 @@ info: 'IxCC.AiurBackend.CompressionIntrinsics.aliasEntry_sound' depends on axiom
 info: 'IxCC.AiurBackend.CompressionIntrinsics.aliasEntry_sound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.aliasEntry_sound_of_check
+
+/-! ## 10. IxVM Witness-Stream I/O, Aliased Typed Certificates & End-to-End IxCK Soundness -/
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIOWorld_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIOWorld_of_check
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIOWorld_of_blake3' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIOWorld_of_blake3
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_byte_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_byte_stream_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_stream_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_claim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_claim_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_info_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_info_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_tag_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_tag_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_nil_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_stream_nil_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_cons_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_stream_cons_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_step_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_stream_step_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.streamToDataByteList_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.streamToDataByteList_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.dataByteListToStream_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.dataByteListToStream_sound
+
+/--
+info: 'IxCC.AiurBackend.CompiledCert.AliasedTypedCert.evalFn_alias_of_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompiledCert.AliasedTypedCert.evalFn_alias_of_checkMemo
+
+/--
+info: 'IxCC.AiurBackend.CompiledCert.AliasedTypedCert.accepted_assertOk_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompiledCert.AliasedTypedCert.accepted_assertOk_nat
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.entryCheckSlice_acceptsRef' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.entryCheckSlice_acceptsRef
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.entryCheckSlice_strongModel' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.entryCheckSlice_strongModel
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.entryCheckSlice_no_proof_of_False' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.entryCheckSlice_no_proof_of_False
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.entryCheckSlice_no_proof_of_Empty' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.entryCheckSlice_no_proof_of_Empty
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyClaim_kernel_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.verifyClaim_kernel_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.typedCert_ixvm_general_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.typedCert_ixvm_general_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.typedCert_ixvm_slice_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.typedCert_ixvm_slice_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.aliased_ixvm_entry_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliased_ixvm_entry_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_general_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_general_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalRhs_foldWord64Rhs
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64SubStep' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.eval_foldWord64SubStep
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound
 
 end IxCC.AiurBackend.Audit

@@ -185,6 +185,11 @@ theorem isPlainExpr_u64ShlFn : isPlainExpr u64ShlFn.body = true := by
 theorem isPlainExpr_u64ShrFn : isPlainExpr u64ShrFn.body = true := by
   simp [u64ShrFn, letE, matchE, callE, vE, litE, addE, subE, isPlainExpr, isPlainList, isPlainArms]
   exact ⟨rfl, rfl⟩
+theorem isPlainExpr_wAdd : isPlainExpr Lower.wAdd.body = true := by
+  simp [Lower.wAdd, letE, matchE, callE, wordE, vE, litE, isPlainExpr, isPlainList, isPlainArms]
+theorem isPlainExpr_wDivmod : isPlainExpr Lower.wDivmod.body = true := by
+  simp [Lower.wDivmod, Lower.joinE, letE, matchE, callE, wordE, vE, litE,
+    isPlainExpr, isPlainList, isPlainArms]
 
 theorem isPlainExpr_demandedHelpers (d : Demand) (usePair : Bool) :
     ∀ f ∈ demandedHelpers d usePair, isPlainExpr f.body = true := by
@@ -209,7 +214,7 @@ theorem isPlainExpr_demandedHelpers (d : Demand) (usePair : Bool) :
     · simp at h
   unfold demandedHelpers
   refine happ (happ (happ (happ (happ (happ (happ (happ (happ (happ
-    (happ (happ (happ (happ (happ (happ (happ (happ (happ
+    (happ (happ (happ (happ (happ (happ (happ (happ (happ (happ
       (h2 _ _ _ (isPlainExpr_checkU8Fn usePair) (isPlainExpr_checkU56Fn usePair))
       (h1 _ _ (isPlainExpr_checkU16Fn usePair)))
       (h1 _ _ (isPlainExpr_checkU24Fn usePair)))
@@ -229,7 +234,155 @@ theorem isPlainExpr_demandedHelpers (d : Demand) (usePair : Bool) :
       (h1 _ _ isPlainExpr_u32ShrFn))
       (h1 _ _ isPlainExpr_u32OfFieldFn))
       (h1 _ _ isPlainExpr_u64ShlFn))
-      (h1 _ _ isPlainExpr_u64ShrFn)
+      (h1 _ _ isPlainExpr_u64ShrFn))
+      (h2 _ _ _ isPlainExpr_wAdd isPlainExpr_wDivmod)
+
+private theorem digitChar_ne_colon_tg {a : Nat} (ha : a < 10) : Nat.digitChar a ≠ ':' := by
+  have : ∀ x : Fin 10, Nat.digitChar x.1 ≠ ':' := by decide
+  exact this ⟨a, ha⟩
+
+private theorem natDigits_no_colon_tg : ∀ n c, c ∈ natDigits n → c ≠ ':' := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    intro c hc
+    unfold natDigits at hc
+    split at hc
+    · simp only [List.mem_singleton] at hc
+      subst hc
+      exact digitChar_ne_colon_tg ‹_›
+    · simp only [List.mem_append, List.mem_singleton] at hc
+      rcases hc with hl | rfl
+      · exact ih (n / 10) (by omega) c hl
+      · exact digitChar_ne_colon_tg (Nat.mod_lt n (by omega))
+
+@[simp] theorem qualifyName_dataToObjFnName (d : Nat) :
+    qualifyName (dataToObjFnName d) = qualified (dataToObjFnName d) := by
+  unfold qualifyName
+  have h : Lower.hasDoubleColon (dataToObjFnName d).toList = false := by
+    apply hasDoubleColon_false_of_no_colon
+    intro c hc
+    simp only [dataToObjFnName, String.toList_ofList, List.mem_append] at hc
+    rcases hc with (h1 | h2) | h3
+    · have : ∀ x ∈ "coerce_d".toList, x ≠ ':' := by decide
+      exact this c h1
+    · exact natDigits_no_colon_tg d c h2
+    · have : ∀ x ∈ "_to_obj".toList, x ≠ ':' := by decide
+      exact this c h3
+  simp [h]
+
+@[simp] theorem qualifyName_objToDataFnName (d : Nat) :
+    qualifyName (objToDataFnName d) = qualified (objToDataFnName d) := by
+  unfold qualifyName
+  have h : Lower.hasDoubleColon (objToDataFnName d).toList = false := by
+    apply hasDoubleColon_false_of_no_colon
+    intro c hc
+    simp only [objToDataFnName, String.toList_ofList, List.mem_append] at hc
+    rcases hc with h1 | h2
+    · have : ∀ x ∈ "coerce_obj_to_d".toList, x ≠ ':' := by decide
+      exact this c h1
+    · exact natDigits_no_colon_tg d c h2
+  simp [h]
+
+theorem isPlainExpr_dataToObjFieldExpr (cx : TCx) (fr : Rep) (raw : Lower.Expr)
+    (hr : isPlainExpr raw = true) :
+    isPlainExpr (dataToObjFieldExpr cx fr raw) = true := by
+  cases fr with
+  | irr => simp [dataToObjFieldExpr, seqE, erasedE, mk, isPlainExpr, isPlainList, hr]
+  | nat _ | w8 | w16 => simp [dataToObjFieldExpr, natE, mk, isPlainExpr, isPlainList, hr]
+  | w32 => simp [dataToObjFieldExpr, natE, mk, callE, isPlainExpr, isPlainList, hr]
+  | w64 => simp [dataToObjFieldExpr, natE, mk, callE, isPlainExpr, isPlainList, hr]
+  | «enum» ind =>
+    simp only [dataToObjFieldExpr, matchE, isPlainExpr, hr, Bool.true_and, isPlainArms_iff]
+    intro a ha
+    rw [List.mem_filterMap] at ha
+    obtain ⟨k, _, hmap⟩ := ha
+    cases hce : cx.ctorEntry? k with
+    | none => simp [hce] at hmap
+    | some ie =>
+      simp only [hce, Option.map_some, Option.some.injEq] at hmap
+      subst hmap
+      simp [mk, isPlainExpr, isPlainList]
+  | data d' => simp [dataToObjFieldExpr, callE, isPlainExpr, isPlainList, hr]
+  | obj => simpa [dataToObjFieldExpr] using hr
+
+theorem isPlainExpr_objToDataFieldExpr (cx : TCx) (fr : Rep) (raw : Lower.Expr)
+    (hr : isPlainExpr raw = true) :
+    isPlainExpr (objToDataFieldExpr cx fr raw) = true := by
+  cases fr with
+  | irr => simp [objToDataFieldExpr, matchE, isPlainExpr, isPlainArms, isPlainList, hr]
+  | nat _ | w8 | w16 => simp [objToDataFieldExpr, matchE, vE, isPlainExpr, isPlainArms, hr]
+  | w32 => simp [objToDataFieldExpr, matchE, callE, vE, isPlainExpr, isPlainArms, isPlainList, hr]
+  | w64 => simp [objToDataFieldExpr, matchE, callE, vE, isPlainExpr, isPlainArms, isPlainList, hr]
+  | «enum» ind =>
+    simp only [objToDataFieldExpr, matchE, isPlainExpr, hr, Bool.true_and, isPlainArms_iff]
+    intro a ha
+    rw [List.mem_filterMap] at ha
+    obtain ⟨k, _, hmap⟩ := ha
+    cases hce : cx.ctorEntry? k with
+    | none => simp [hce] at hmap
+    | some ie =>
+      simp only [hce, Option.map_some, Option.some.injEq] at hmap
+      subst hmap
+      simp [isPlainExpr, isPlainList]
+  | data d' => simp [objToDataFieldExpr, callE, isPlainExpr, isPlainList, hr]
+  | obj => simpa [objToDataFieldExpr] using hr
+
+theorem isPlainExpr_dataToObjFn (cx : TCx) (d : Nat) (D : IxCC.Shape.DataDecl IxCC.Key.CtorKey) :
+    isPlainExpr (dataToObjFn cx d D).body = true := by
+  simp only [dataToObjFn, matchE, vE, isPlainExpr, Bool.true_and, isPlainArms_iff]
+  intro a ha
+  rw [List.mem_filterMap] at ha
+  obtain ⟨⟨k, fl⟩, _, hmap⟩ := ha
+  cases hce : cx.ctorEntry? k with
+  | none => simp [hce] at hmap
+  | some ie =>
+    simp only [hce, Option.map_some, Option.some.injEq] at hmap
+    subst hmap
+    simp only [mk, isPlainExpr, isPlainList_iff, List.mem_map]
+    intro e ⟨⟨sh, fv⟩, _, he⟩
+    subst he
+    simp only [isPlainExpr]
+    apply isPlainExpr_dataToObjFieldExpr
+    split <;> simp [isPlainExpr]
+
+theorem isPlainExpr_objToDataFn (cx : TCx) (d : Nat) (D : IxCC.Shape.DataDecl IxCC.Key.CtorKey) :
+    isPlainExpr (objToDataFn cx d D).body = true := by
+  simp only [objToDataFn, matchE, vE, isPlainExpr, Bool.true_and, isPlainArms_iff]
+  intro a ha
+  rw [List.mem_filterMap] at ha
+  obtain ⟨⟨k, fl⟩, _, hmap⟩ := ha
+  cases hce : cx.ctorEntry? k with
+  | none => simp [hce] at hmap
+  | some ie =>
+    simp only [hce, Option.map_some, Option.some.injEq] at hmap
+    subst hmap
+    simp only [isPlainExpr, isPlainList_iff, List.mem_map]
+    intro e ⟨⟨sh, fv⟩, _, he⟩
+    subst he
+    have h1 : isPlainExpr (objToDataFieldExpr cx (cx.rep sh) (.load (vE fv))) = true :=
+      isPlainExpr_objToDataFieldExpr cx (cx.rep sh) (.load (vE fv)) (by simp [vE, isPlainExpr])
+    split <;> simpa [isPlainExpr, vE] using h1
+
+theorem isPlainExpr_demandedDataCoerceFns (cx : TCx) (d : Demand) :
+    ∀ f ∈ demandedDataCoerceFns cx d, isPlainExpr f.body = true := by
+  intro f hf
+  unfold demandedDataCoerceFns at hf
+  split at hf
+  · rw [List.mem_flatten] at hf
+    obtain ⟨fs, hfs, hfMem⟩ := hf
+    rw [List.mem_filterMap] at hfs
+    obtain ⟨⟨D, idx⟩, _, hfm⟩ := hfs
+    dsimp only at hfm
+    split at hfm
+    · simp only [Option.some.injEq] at hfm
+      subst hfm
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hfMem
+      rcases hfMem with rfl | rfl
+      · exact isPlainExpr_dataToObjFn cx idx D
+      · exact isPlainExpr_objToDataFn cx idx D
+    · cases hfm
+  · simp at hf
 
 end PlainAndQualify
 

@@ -732,6 +732,320 @@ theorem eval_foldOversizedCallStep {P : Program} {fsh : FunShapes}
     | ctor _ _ | erased => cases hCallRest
   | timeout | resource _ | trap | stuck => rw [hCall] at hCallRest; cases hCallRest
 
+private theorem word64Arg_eval {fsh : FunShapes} {ρ : Env} {a : Arg}
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n)))
+    (hW : isWord64Arg fsh a = true) :
+    ∃ n : Nat, n < 2 ^ 64 ∧ a.eval ρ = some (.lit (.nat n)) := by
+  cases a with
+  | lit l =>
+    cases l with
+    | nat n =>
+      simp only [isWord64Arg, decide_eq_true_eq] at hW
+      exact ⟨n, hW, rfl⟩
+    | str _ => simp [isWord64Arg] at hW
+  | var x =>
+    simp only [isWord64Arg] at hW
+    exact hEnv x hW
+  | erased => simp [isWord64Arg] at hW
+
+/-- Exact `Fir.evalRhs` soundness of `foldWord64Rhs`: whenever every `< 2^64`-shaped
+variable in `ρ` holds a `Nat` `< 2^64`, rewriting `UInt64.toNat`, `natMod · (≥ 2^64)`,
+and explicit-64-bit `natLand`/`natLor`/`natXor` preserves `Fir.evalRhs` identically. -/
+theorem evalRhs_foldWord64Rhs {P : Program} {fsh : FunShapes} {ρ : Env} {y : Var} {r : Rhs}
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n))) :
+    evalRhs P ρ (foldWord64Rhs fsh y r) = evalRhs P ρ r := by
+  cases r with
+  | arg _ | ctor _ _ | proj _ _ _ | call _ _ => rfl
+  | prim op as =>
+    cases op with
+    | word w wop =>
+      cases w with
+      | w8 | w16 | w32 => rfl
+      | w64 =>
+        cases wop with
+        | toNat =>
+          rcases as with _ | ⟨a, _ | _⟩
+          · rfl
+          · unfold foldWord64Rhs; dsimp only
+            split
+            · rename_i hc
+              simp only [Bool.and_eq_true] at hc
+              obtain ⟨n, hn, ha⟩ := word64Arg_eval hEnv hc.1
+              have hsem : IxCC.Lam.Prim.sem (.word .w64 .toNat) [n] = some (IxCC.Src.PrimResult.nat n) := by
+                have h1 : decide (n < 2 ^ 64) = true := decide_eq_true hn
+                show (if false then none
+                      else if false || decide (n < 2 ^ 64) then
+                        some (IxCC.Src.PrimResult.nat n)
+                      else none) = some (IxCC.Src.PrimResult.nat n)
+                rw [h1]; rfl
+              simp only [evalRhs, evalArgs, ha, primResult, Fir.natArgs, Option.map_some,
+                hsem, IxCC.Sem.Result.ofOption]
+            · rfl
+          · rfl
+        | _ => rfl
+    | natMod =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · rfl
+      · cases b with
+        | lit l =>
+          cases l with
+          | nat m =>
+            unfold foldWord64Rhs; dsimp only
+            split
+            · rename_i hc
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+              obtain ⟨n, hn, ha⟩ := word64Arg_eval hEnv hc.1.2
+              have hmod : n % m = n := Nat.mod_eq_of_lt (by omega)
+              have hlit : (Arg.lit (.nat m)).eval ρ = some (.lit (.nat m)) := rfl
+              have hsem : IxCC.Lam.Prim.sem .natMod [n, m] = some (IxCC.Src.PrimResult.nat n) := by
+                show some (IxCC.Src.PrimResult.nat (if (m == 0) = true then n else n % m)) =
+                  some (IxCC.Src.PrimResult.nat n)
+                rw [hmod]; cases (m == 0) <;> rfl
+              simp only [evalRhs, evalArgs, ha, hlit, primResult, Fir.natArgs, Option.map_some,
+                hsem, IxCC.Sem.Result.ofOption]
+            · split
+              · rename_i hc
+                simp only [Bool.and_eq_true, beq_iff_eq] at hc
+                obtain ⟨rfl, _⟩ := hc
+                have hlit : (Arg.lit (.nat (2 ^ 64))).eval ρ = some (.lit (.nat (2 ^ 64))) := rfl
+                cases ha : a.eval ρ with
+                | none => simp only [evalRhs, evalArgs, ha]
+                | some v =>
+                  cases v with
+                  | lit l =>
+                    cases l with
+                    | nat n =>
+                      have hsemW : IxCC.Lam.Prim.sem (.word .w64 .ofNat) [n] =
+                          some (IxCC.Src.PrimResult.nat (n % 2 ^ 64)) := rfl
+                      have hsemM : IxCC.Lam.Prim.sem .natMod [n, 2 ^ 64] =
+                          some (IxCC.Src.PrimResult.nat (n % 2 ^ 64)) := rfl
+                      simp only [evalRhs, evalArgs, ha, hlit, primResult, Fir.natArgs, Option.map_some,
+                        hsemW, hsemM]
+                    | str _ =>
+                      simp only [evalRhs, evalArgs, ha, hlit, primResult, Fir.natArgs, Fir.arrResult]
+                  | ctor _ _ =>
+                    simp only [evalRhs, evalArgs, ha, hlit, primResult, Fir.natArgs, Fir.arrResult]
+                  | erased =>
+                    simp only [evalRhs, evalArgs, ha, hlit, primResult, Fir.natArgs, Fir.arrResult]
+              · rfl
+          | str _ => rfl
+        | var _ | erased => rfl
+      · cases b with
+        | lit l => cases l <;> rfl
+        | var _ | erased => rfl
+    | natLand =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · rfl
+      · unfold foldWord64Rhs; dsimp only
+        split
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨na, hna, ha⟩ := word64Arg_eval hEnv hc.1.1.1
+          obtain ⟨nb, hnb, hb⟩ := word64Arg_eval hEnv hc.1.1.2
+          have hsemW : IxCC.Lam.Prim.sem (.word .w64 .land) [na, nb] =
+              some (IxCC.Src.PrimResult.nat (na &&& nb)) := by
+            have h1 : decide (na < 2 ^ 64) = true := decide_eq_true hna
+            have h2 : decide (nb < 2 ^ 64) = true := decide_eq_true hnb
+            show (if false then none
+                  else if decide (na < 2 ^ 64) && decide (nb < 2 ^ 64) then
+                    some (IxCC.Src.PrimResult.nat (na &&& nb))
+                  else none) = some (IxCC.Src.PrimResult.nat (na &&& nb))
+            rw [h1, h2]; rfl
+          have hsemN : IxCC.Lam.Prim.sem .natLand [na, nb] =
+              some (IxCC.Src.PrimResult.nat (na &&& nb)) := rfl
+          simp only [evalRhs, evalArgs, ha, hb, primResult, Fir.natArgs, Option.map_some,
+            hsemW, hsemN]
+        · rfl
+      · rfl
+    | natLor =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · rfl
+      · unfold foldWord64Rhs; dsimp only
+        split
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨na, hna, ha⟩ := word64Arg_eval hEnv hc.1.1.1
+          obtain ⟨nb, hnb, hb⟩ := word64Arg_eval hEnv hc.1.1.2
+          have hsemW : IxCC.Lam.Prim.sem (.word .w64 .lor) [na, nb] =
+              some (IxCC.Src.PrimResult.nat (na ||| nb)) := by
+            have h1 : decide (na < 2 ^ 64) = true := decide_eq_true hna
+            have h2 : decide (nb < 2 ^ 64) = true := decide_eq_true hnb
+            show (if false then none
+                  else if decide (na < 2 ^ 64) && decide (nb < 2 ^ 64) then
+                    some (IxCC.Src.PrimResult.nat (na ||| nb))
+                  else none) = some (IxCC.Src.PrimResult.nat (na ||| nb))
+            rw [h1, h2]; rfl
+          have hsemN : IxCC.Lam.Prim.sem .natLor [na, nb] =
+              some (IxCC.Src.PrimResult.nat (na ||| nb)) := rfl
+          simp only [evalRhs, evalArgs, ha, hb, primResult, Fir.natArgs, Option.map_some,
+            hsemW, hsemN]
+        · rfl
+      · rfl
+    | natXor =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · rfl
+      · unfold foldWord64Rhs; dsimp only
+        split
+        · rename_i hc
+          simp only [Bool.and_eq_true] at hc
+          obtain ⟨na, hna, ha⟩ := word64Arg_eval hEnv hc.1.1.1
+          obtain ⟨nb, hnb, hb⟩ := word64Arg_eval hEnv hc.1.1.2
+          have hsemW : IxCC.Lam.Prim.sem (.word .w64 .xor) [na, nb] =
+              some (IxCC.Src.PrimResult.nat (na ^^^ nb)) := by
+            have h1 : decide (na < 2 ^ 64) = true := decide_eq_true hna
+            have h2 : decide (nb < 2 ^ 64) = true := decide_eq_true hnb
+            show (if false then none
+                  else if decide (na < 2 ^ 64) && decide (nb < 2 ^ 64) then
+                    some (IxCC.Src.PrimResult.nat (na ^^^ nb))
+                  else none) = some (IxCC.Src.PrimResult.nat (na ^^^ nb))
+            rw [h1, h2]; rfl
+          have hsemN : IxCC.Lam.Prim.sem .natXor [na, nb] =
+              some (IxCC.Src.PrimResult.nat (na ^^^ nb)) := rfl
+          simp only [evalRhs, evalArgs, ha, hb, primResult, Fir.natArgs, Option.map_some,
+            hsemW, hsemN]
+        · rfl
+      · rfl
+    | _ => rfl
+
+private theorem foldWord64SubArgs?_spec {fsh : FunShapes} {ρ : Env} {c1 c2 a : Arg} {kLit : Nat}
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n)))
+    (h : foldWord64SubArgs? fsh c1 c2 = some (a, kLit)) :
+    ∃ n c : Nat,
+      n < 2 ^ 64 ∧ kLit < 2 ^ 64 ∧ c = 2 ^ 64 - kLit ∧
+      a.eval ρ = some (.lit (.nat n)) ∧
+      ((c1.eval ρ = some (.lit (.nat c)) ∧ c2.eval ρ = some (.lit (.nat n))) ∨
+       (c1.eval ρ = some (.lit (.nat n)) ∧ c2.eval ρ = some (.lit (.nat c)))) := by
+  cases c1 with
+  | lit l1 =>
+    cases l1 with
+    | nat c =>
+      unfold foldWord64SubArgs? at h; dsimp only at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨n, hn, ha⟩ := word64Arg_eval hEnv hc.2
+        exact ⟨n, c, hn, by omega, by omega, ha, Or.inl ⟨rfl, ha⟩⟩
+      · cases c2 with
+        | lit l2 =>
+          cases l2 with
+          | nat c' =>
+            dsimp only at h
+            split at h
+            · rename_i hc
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+              simp only [Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨c, c', hc.2, by omega, by omega, rfl, Or.inr ⟨rfl, rfl⟩⟩
+            · cases h
+          | str _ => cases h
+        | var _ | erased => cases h
+    | str _ =>
+      cases c2 with
+      | lit l2 =>
+        cases l2 with
+        | nat c =>
+          unfold foldWord64SubArgs? at h; dsimp only at h
+          split at h
+          · rename_i hc
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨n, hn, ha⟩ := word64Arg_eval hEnv hc.2
+            exact ⟨n, c, hn, by omega, by omega, ha, Or.inr ⟨ha, rfl⟩⟩
+          · cases h
+        | str _ => cases h
+      | var _ | erased => cases h
+  | var _ | erased =>
+    cases c2 with
+    | lit l2 =>
+      cases l2 with
+      | nat c =>
+        unfold foldWord64SubArgs? at h; dsimp only at h
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨n, hn, ha⟩ := word64Arg_eval hEnv hc.2
+          exact ⟨n, c, hn, by omega, by omega, ha, Or.inr ⟨ha, rfl⟩⟩
+        · cases h
+      | str _ => cases h
+    | var _ | erased => cases h
+
+/-- Exact `Fir.eval` soundness of `foldWord64SubStep?`: replacing a 2-step 64-bit modular
+constant subtraction `u := c + a; y := u % 2^64` (with `u` dead in `k'`) by
+`y := UInt64.sub a (2^64 - c)` preserves `Fir.eval` identically for every clock `k`. -/
+theorem eval_foldWord64SubStep {P : Program} {fsh : FunShapes}
+    {u y u' m kLit k : Nat} {c1 c2 a : Arg} {k' : Code}
+    {ρ : Env} {J : List Fir.JEntry}
+    (hStep : foldWord64SubStep? fsh u c1 c2 y u' m k' = some (a, kLit))
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n))) :
+    Fir.eval P k ρ J (.bind u (.prim .natAdd [c1, c2])
+      (.bind y (.prim .natMod [.var u', .lit (.nat m)]) k')) =
+    Fir.eval P k ρ J (.bind y (.prim (.word .w64 .sub) [a, .lit (.nat kLit)]) k') := by
+  unfold foldWord64SubStep? at hStep
+  split at hStep
+  · rename_i hc
+    simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.not_eq_true'] at hc
+    obtain ⟨⟨⟨⟨hm, hu'⟩, _⟩, hNoRead⟩, _⟩ := hc
+    rw [hm, hu']
+    obtain ⟨n, c, hn, hkLt, hck, haEval, hPair⟩ := foldWord64SubArgs?_spec hEnv hStep
+    have hAddEval : evalRhs P ρ (.prim .natAdd [c1, c2]) = .ok (.lit (.nat (c + n))) := by
+      rcases hPair with ⟨h1, h2⟩ | ⟨h1, h2⟩
+      · have hsem : IxCC.Lam.Prim.sem .natAdd [c, n] = some (IxCC.Src.PrimResult.nat (c + n)) := rfl
+        simp only [evalRhs, evalArgs, h1, h2, primResult, Fir.natArgs, Option.map_some, hsem]
+      · have hsem : IxCC.Lam.Prim.sem .natAdd [n, c] = some (IxCC.Src.PrimResult.nat (c + n)) := by
+          show some (IxCC.Src.PrimResult.nat (n + c)) = some (IxCC.Src.PrimResult.nat (c + n))
+          rw [Nat.add_comm]
+        simp only [evalRhs, evalArgs, h1, h2, primResult, Fir.natArgs, Option.map_some, hsem]
+    set ρ₁ : Env := ρ.insert u (.lit (.nat (c + n)))
+    have hModEval : evalRhs P ρ₁ (.prim .natMod [.var u, .lit (.nat (2 ^ 64))]) =
+        .ok (.lit (.nat ((c + n) % 2 ^ 64))) := by
+      have hu : (Arg.var u).eval ρ₁ = some (.lit (.nat (c + n))) := by
+        simp [Arg.eval, ρ₁, IxCC.Src.NatMap.get?_insert_self]
+      have hlit : (Arg.lit (.nat (2 ^ 64))).eval ρ₁ = some (.lit (.nat (2 ^ 64))) := rfl
+      have hsem : IxCC.Lam.Prim.sem .natMod [c + n, 2 ^ 64] =
+          some (IxCC.Src.PrimResult.nat ((c + n) % 2 ^ 64)) := rfl
+      simp only [evalRhs, evalArgs, hu, hlit, primResult, Fir.natArgs, Option.map_some, hsem]
+    have hSubEval : evalRhs P ρ (.prim (.word .w64 .sub) [a, .lit (.nat kLit)]) =
+        .ok (.lit (.nat ((c + n) % 2 ^ 64))) := by
+      have hlit : (Arg.lit (.nat kLit)).eval ρ = some (.lit (.nat kLit)) := rfl
+      have hsem : IxCC.Lam.Prim.sem (.word .w64 .sub) [n, kLit] =
+          some (IxCC.Src.PrimResult.nat ((c + n) % 2 ^ 64)) := by
+        have h1 : decide (n < 2 ^ 64) = true := decide_eq_true hn
+        have h2 : decide (kLit < 2 ^ 64) = true := decide_eq_true hkLt
+        show (if false then none
+              else if decide (n < 2 ^ 64) && decide (kLit < 2 ^ 64) then
+                some (IxCC.Src.PrimResult.nat ((2 ^ 64 - kLit + n) % 2 ^ 64))
+              else none) = some (IxCC.Src.PrimResult.nat ((c + n) % 2 ^ 64))
+        rw [h1, h2, ← hck]; rfl
+      simp only [evalRhs, evalArgs, haEval, hlit, primResult, Fir.natArgs, Option.map_some, hsem]
+    rw [Fir.eval.eq_def]; dsimp only
+    rw [hAddEval]; dsimp only
+    rw [Fir.eval.eq_def]; dsimp only
+    rw [hModEval]; dsimp only
+    conv_rhs => rw [Fir.eval.eq_def]
+    dsimp only
+    rw [hSubEval]; dsimp only
+    apply eval_congr_unused _ hNoRead
+    intro v hvu
+    by_cases hvy : v = y
+    · subst hvy; simp [IxCC.Src.NatMap.get?_insert_self]
+    · rw [IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvu]
+  · cases hStep
+
 end FoldOversizedNatCmp
 
 /-! ## Section 2: Qualification & Pattern-Matching Helpers -/
@@ -1954,6 +2268,14 @@ end Composition
 /-- info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldOversizedCallStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eval_foldOversizedCallStep
+
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.evalRhs_foldWord64Rhs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalRhs_foldWord64Rhs
+
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64SubStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms eval_foldWord64SubStep
 
 /-- info: 'IxCC.AiurBackend.GuessLowerProof.shapeCheckExpr_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

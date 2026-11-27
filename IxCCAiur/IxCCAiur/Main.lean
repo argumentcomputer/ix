@@ -49,6 +49,11 @@ structure Options where
   emulateGoldilocks : Bool := false
   linkBlake3 : Bool := false
   witnessIO : Bool := false
+  maxIxeBytes : Nat := Driver.defaultMaxIxeBytes
+  maxBackWork : Nat := 1 <<< 36
+  anfInlineSize : Option Nat := none
+  anfInlineRounds : Option Nat := none
+  anfMaxSpecs : Option Nat := none
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { entryName := o.entryName
@@ -64,6 +69,7 @@ def usage : String :=
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
+[--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-inline] [--pair-table] [--stats]"
 
 def parseNats (s : String) : Except String (List Nat) :=
@@ -106,6 +112,30 @@ def parse : List String → Options → Except String Options
   | "--emulate-goldilocks" :: rest, o => parse rest { o with emulateGoldilocks := true }
   | "--link-blake3" :: rest, o => parse rest { o with linkBlake3 := true }
   | "--witness-io" :: rest, o => parse rest { o with witnessIO := true }
+  | "--max-ixe-bytes" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--max-ixe-bytes must be positive (>= 1)"
+      else parse rest { o with maxIxeBytes := n }
+    | none => .error s!"invalid --max-ixe-bytes '{nStr}' (expected positive natural number)"
+  | "--max-back-work" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--max-back-work must be positive (>= 1)"
+      else parse rest { o with maxBackWork := n }
+    | none => .error s!"invalid --max-back-work '{nStr}' (expected positive natural number)"
+  | "--anf-inline-size" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with anfInlineSize := some n }
+    | none => .error s!"invalid --anf-inline-size '{nStr}' (expected natural number)"
+  | "--anf-inline-rounds" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with anfInlineRounds := some n }
+    | none => .error s!"invalid --anf-inline-rounds '{nStr}' (expected natural number)"
+  | "--anf-max-specs" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with anfMaxSpecs := some n }
+    | none => .error s!"invalid --anf-max-specs '{nStr}' (expected natural number)"
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
     else if o.closure.isNone then parse rest { o with closure := some arg }
@@ -269,12 +299,13 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
         o.inlineFuse o.partialEval o.fieldLower comp)
       pure (linked, none, fir)
+  let nonInlCount := (linked.lowered.program.functions.filter (!·.isInline)).length
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
     partial-eval {o.partialEval}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
     witness-io {o.witnessIO}, tier {reprStr linked.lowered.tier}, \
     fir-shapes {linked.shapeAccepted}, ret {reprStr linked.exportRep}): \
-    {linked.lowered.program.functions.length} functions, \
+    {linked.lowered.program.functions.length} functions ({nonInlCount} non-inline), \
     entry {linked.entry} ({(← IO.monoMsNow) - start} ms)"
   let world := Driver.typedWorldReport linked
   IO.println s!"world: tables {world.tables}, library {world.library}, functions {world.functions}, \
@@ -357,18 +388,27 @@ def run (o : Options) : IO UInt32 := do
     if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO then
       Driver.intrinsicAddresses baseSched
     else []
+  let frontOpts : Driver.FrontOptions := {
+    maxIxeBytes := o.maxIxeBytes
+    maxBackWork := o.maxBackWork
+    inlineAddrs := Driver.inlineAddresses baseSched
+    anfInlineSize := o.anfInlineSize
+    anfInlineRounds := o.anfInlineRounds
+    anfMaxSpecs := o.anfMaxSpecs
+  }
+  let limits := Driver.admissionLimitsFor o.maxIxeBytes
   let start ← IO.monoMsNow
   let (front, equationsBytes?) ← match o.equations with
     | some eqPath =>
       let text ← IO.FS.readFile eqPath
       let json ← IO.ofExcept (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text)
       let f ← if o.enableGuesses then
-        IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList Src.KernelFront.defaultLimits noInlineAddrs)
+        IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList limits noInlineAddrs frontOpts)
       else
-        IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs)
+        IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts)
       pure (f, some text.toUTF8)
     | none =>
-      let f ← IO.ofExcept (Driver.frontAuto bytes o.root.toList Src.KernelFront.defaultLimits noInlineAddrs)
+      let f ← IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
       pure (f, none)
   let fir := front.levels.fir
   IO.println s!"front: roots {front.input.names}, fir functions {fir.funList.length}, \

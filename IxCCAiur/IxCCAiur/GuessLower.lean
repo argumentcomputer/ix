@@ -213,6 +213,130 @@ def foldOversizedNatCmp (P : Program) (cert : ShapeCert) : Program :=
     acc.insert fid { fd with body := foldOversizedNatCmpCode P (cert.fn fid) fd.body }
   { P with funs := funs' }
 
+/-! ## Certified 64-Bit Word / `USize` Normalization Pre-Pass -/
+
+/-- Whether a `Fir.Shape` denotes a `< 2^64` natural under `TypedRep`. -/
+def isWord64Shape : Shape → Bool
+  | .nat => true
+  | .natLt b => b ≤ 2 ^ 64
+  | .word _ => true
+  | _ => false
+
+/-- Whether a `Fir.Arg` is guaranteed `< 2^64` under `fsh`. -/
+def isWord64Arg (fsh : FunShapes) : Arg → Bool
+  | .lit (.nat n) => n < 2 ^ 64
+  | .var x => isWord64Shape (fsh.var x)
+  | _ => false
+
+/-- Whether `a` carries an explicit 64-bit shape (`.natLt (2^64)` or `.word .w64`),
+so rewriting `natLand`/`natLor`/`natXor` to `.word .w64` keeps 64-bit values unboxed
+in `UInt64::U64` instead of passing them through Goldilocks `Field`. -/
+def isExplicitW64Arg (fsh : FunShapes) : Arg → Bool
+  | .var x => match fsh.var x with
+    | .natLt b => b == 2 ^ 64
+    | .word .w64 => true
+    | _ => false
+  | _ => false
+
+/-- Single-RHS 64-bit word normalization (e.g. `USize.ofNat`/`USize.land` in
+`Std.DHashMap.Internal.mkIdx` and `UInt64.toNat` on `< 2^64` values), proved sound in
+`GuessLowerProof.evalRhs_foldWord64Rhs` and guarded to preserve `Fir.Shape.check`. -/
+def foldWord64Rhs (fsh : FunShapes) (y : Var) (r : Rhs) : Rhs :=
+  match r with
+  | .prim (.word .w64 .toNat) [a] =>
+    if isWord64Arg fsh a && IxCC.Fir.Shape.argOk fsh a (fsh.var y) then .arg a else r
+  | .prim .natMod [a, .lit (.nat m)] =>
+    if 2 ^ 64 ≤ m && isWord64Arg fsh a && IxCC.Fir.Shape.argOk fsh a (fsh.var y) then
+      .arg a
+    else if m == 2 ^ 64 && (Shape.natLt (2 ^ 64)).le (fsh.var y) then
+      .prim (.word .w64 .ofNat) [a]
+    else r
+  | .prim .natLand [a, b] =>
+    if isWord64Arg fsh a && isWord64Arg fsh b &&
+        (isExplicitW64Arg fsh a || isExplicitW64Arg fsh b) &&
+        (Shape.natLt (2 ^ 64)).le (fsh.var y) then
+      .prim (.word .w64 .land) [a, b]
+    else r
+  | .prim .natLor [a, b] =>
+    if isWord64Arg fsh a && isWord64Arg fsh b &&
+        (isExplicitW64Arg fsh a || isExplicitW64Arg fsh b) &&
+        (Shape.natLt (2 ^ 64)).le (fsh.var y) then
+      .prim (.word .w64 .lor) [a, b]
+    else r
+  | .prim .natXor [a, b] =>
+    if isWord64Arg fsh a && isWord64Arg fsh b &&
+        (isExplicitW64Arg fsh a || isExplicitW64Arg fsh b) &&
+        (Shape.natLt (2 ^ 64)).le (fsh.var y) then
+      .prim (.word .w64 .xor) [a, b]
+    else r
+  | _ => r
+
+/-- Extract `(a, 2^64 - c)` from an addition `[c1, c2]` pairing a `< 2^64` operand `a` with a
+constant `c` in `(2^64 - natLimit, 2^64)` (e.g. `2^64 - 1` from `USize.sub · 1`). -/
+def foldWord64SubArgs? (fsh : FunShapes) : Arg → Arg → Option (Arg × Nat)
+  | .lit (.nat c), a =>
+    if 2 ^ 64 - natLimit < c && c < 2 ^ 64 && isWord64Arg fsh a then
+      some (a, 2 ^ 64 - c)
+    else
+      match a with
+      | .lit (.nat c') =>
+        if 2 ^ 64 - natLimit < c' && c' < 2 ^ 64 && c < 2 ^ 64 then
+          some (.lit (.nat c), 2 ^ 64 - c')
+        else none
+      | _ => none
+  | a, .lit (.nat c) =>
+    if 2 ^ 64 - natLimit < c && c < 2 ^ 64 && isWord64Arg fsh a then
+      some (a, 2 ^ 64 - c)
+    else none
+  | _, _ => none
+
+/-- Match a 2-step 64-bit modular constant subtraction
+`.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat (2^64))]) k')`
+where `u` is dead in `k'`, rewriting to `.bind y (.prim (.word .w64 .sub) [a, .lit (.nat kLit)]) k'`. -/
+def foldWord64SubStep? (fsh : FunShapes) (u : Var) (c1 c2 : Arg)
+    (y : Var) (u' : Var) (m : Nat) (k' : Code) : Option (Arg × Nat) :=
+  if m == 2 ^ 64 && u' == u && u != y && !codeReadsVar u k' &&
+      (Shape.natLt (2 ^ 64)).le (fsh.var y) then
+    foldWord64SubArgs? fsh c1 c2
+  else none
+
+mutual
+
+def foldWord64Code (fsh : FunShapes) : Code → Code
+  | .bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat m)]) k') =>
+    match foldWord64SubStep? fsh u c1 c2 y u' m k' with
+    | some (a, kLit) =>
+      .bind y (.prim (.word .w64 .sub) [a, .lit (.nat kLit)]) (foldWord64Code fsh k')
+    | none =>
+      .bind u (.prim .natAdd [c1, c2])
+        (.bind y (foldWord64Rhs fsh y (.prim .natMod [.var u', .lit (.nat m)]))
+          (foldWord64Code fsh k'))
+  | .bind y r k =>
+    .bind y (foldWord64Rhs fsh y r) (foldWord64Code fsh k)
+  | .jp j ps isRec b k =>
+    .jp j ps isRec (foldWord64Code fsh b) (foldWord64Code fsh k)
+  | .case x alts d =>
+    .case x (foldWord64Alts fsh alts) (foldWord64Opt fsh d)
+  | c => c
+
+def foldWord64Alts (fsh : FunShapes) : List Alt → List Alt
+  | [] => []
+  | .mk k b :: rest =>
+    .mk k (foldWord64Code fsh b) :: foldWord64Alts fsh rest
+
+def foldWord64Opt (fsh : FunShapes) : Option Code → Option Code
+  | none => none
+  | some c => some (foldWord64Code fsh c)
+
+end
+
+/-- Rewrite all function bodies in `P` with `foldWord64Code` using `cert`.
+Preserves `size`, `exports`, `ctors`, `known`, function keys, and parameter lists. -/
+def foldWord64 (P : Program) (cert : ShapeCert) : Program :=
+  let funs' := P.funList.foldl (init := P.funs) fun acc (fid, fd) =>
+    acc.insert fid { fd with body := foldWord64Code (cert.fn fid) fd.body }
+  { P with funs := funs' }
+
 /-! ## Guess-Aware `ShapeCert` Inference -/
 
 /-- Extract source `CId` from a direct/specialized `GKey`. -/
@@ -420,7 +544,9 @@ def mergeDemand (a b : Demand) : Demand :=
     needU32OfField := a.needU32OfField || b.needU32OfField
     needU64Bitwise := a.needU64Bitwise || b.needU64Bitwise
     needU64Shl := a.needU64Shl || b.needU64Shl
-    needU64Shr := a.needU64Shr || b.needU64Shr }
+    needU64Shr := a.needU64Shr || b.needU64Shr
+    needU64DivMod := a.needU64DivMod || b.needU64DivMod
+    needDataCoerce := a.needDataCoerce || b.needDataCoerce }
 
 /-- Sequence a list of unit-returning expressions followed by `()`. -/
 def seqUnitList : List Expr → Expr

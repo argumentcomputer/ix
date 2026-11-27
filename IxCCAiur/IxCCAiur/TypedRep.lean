@@ -357,19 +357,69 @@ def directCalleesOpt : Option Code → List FunId
 
 end
 
-/-- Whether `f` can reach `target` in the call graph of `P` (within `fuel` steps). -/
-def canCall (P : Program) : Nat → FunId → FunId → Bool
+/-- Push unvisited function ids onto a DFS/BFS worklist, marking each in `seen`
+immediately so every function id in `P` is enqueued at most once. -/
+def pushUniqueFunIds (seen : IxCC.Src.NatSet) (work : List FunId) :
+    List FunId → IxCC.Src.NatSet × List FunId
+  | [] => (seen, work)
+  | h :: hs =>
+    if seen.contains h then pushUniqueFunIds seen work hs
+    else pushUniqueFunIds (IxCC.Src.NatSet.insert seen h) (h :: work) hs
+
+/-- Reachability from `work` to `target` in the call graph of `P` using a visited
+set (`O(V + E)` in edges; never revisits a node across cycles or DAG diamonds). -/
+def canCallWork (P : Program) (target : FunId) :
+    Nat → IxCC.Src.NatSet → List FunId → Bool
   | 0, _, _ => true
-  | fuel + 1, cur, target =>
-    match P.fun? cur with
-    | none => false
-    | some fd =>
-      let cs := directCallees fd.body
-      cs.contains target || cs.any fun g => canCall P fuel g target
+  | _, _, [] => false
+  | fuel + 1, seen, g :: rest =>
+    if g == target then true
+    else
+      match P.fun? g with
+      | none => canCallWork P target fuel seen rest
+      | some fd =>
+        let cs := directCallees fd.body
+        if cs.contains target then true
+        else
+          let (seen', work') := pushUniqueFunIds seen rest cs
+          canCallWork P target fuel seen' work'
 
 /-- Whether `f` is recursive (directly or mutually) in `P`. -/
 def isRecursiveFun (P : Program) (f : FunId) : Bool :=
-  canCall P (P.size + 1) f f
+  match P.fun? f with
+  | none => false
+  | some fd =>
+    let cs := directCallees fd.body
+    if cs.contains f then true
+    else
+      let (seen0, work0) := pushUniqueFunIds (IxCC.Src.NatSet.insert .leaf f) [] cs
+      canCallWork P f (P.size + 1) seen0 work0
+
+mutual
+
+/-- Whether `c` contains no function calls, tail calls, or join points/jumps
+(a depth-1 leaf that cannot trigger transitive exponential inlining). -/
+def isLeafCode : Code → Bool
+  | .bind _ r k =>
+    (match r with | .call .. => false | _ => true) && isLeafCode k
+  | .jp .. | .jmp .. | .tcall .. => false
+  | .case _ alts d => isLeafAlts alts && isLeafOpt d
+  | .ret _ | .trap => true
+
+def isLeafAlts : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => isLeafCode b && isLeafAlts rest
+
+def isLeafOpt : Option Code → Bool
+  | none => true
+  | some c => isLeafCode c
+
+end
+
+/-- Count total static direct/tail call sites to `target` across `P`. -/
+def countFunCalls (P : Program) (target : FunId) : Nat :=
+  P.funList.foldl (init := 0) fun acc (_, fd) =>
+    (directCallees fd.body).foldl (init := acc) fun n g => if g == target then n + 1 else n
 
 mutual
 
@@ -394,19 +444,25 @@ def countJumpsOpt (j : JoinId) : Option Code → Nat
 end
 
 /-- Decide `isInline` for a top-level `Fir` function `f` under `sched`.
-Never inlines recursive functions or entry exports. -/
+Never inlines recursive functions; under `.auto`, requires either a leaf body
+or at most one static call site so transitive inlining cannot blow up
+exponentially across DAG chains. -/
 def shouldInlineFun (P : Program) (sched : CircuitSchedule) (f : FunId) (fd : Fun) : Bool :=
-  if isRecursiveFun P f then false
-  else
-    match (sched.forFun f).inline with
-    | .always => true
-    | .never => false
-    | .auto => sched.autoInline && codeSize fd.body ≤ sched.inlineMaxNodes
+  match (sched.forFun f).inline with
+  | .never => false
+  | .always => !isRecursiveFun P f
+  | .auto =>
+    if !sched.autoInline || codeSize fd.body > sched.inlineMaxNodes then false
+    else if isRecursiveFun P f then false
+    else isLeafCode fd.body || countFunCalls P f ≤ 1
 
-/-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` under `sched`. -/
+/-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` under `sched`.
+Single-jump join points always inline (zero duplication); multi-jump join points
+inline only when small and call/jump-free (`isLeafCode`) to prevent transitive
+exponential AST blowup in `Aiur.Modules.prepare`. -/
 def shouldInlineJp (sched : CircuitSchedule) (j : JoinId) (isRec : Bool) (body k : Code) : Bool :=
   if isRec || !sched.autoInline then false
-  else countJumps j k ≤ 1 || codeSize body ≤ 16
+  else countJumps j k ≤ 1 || (codeSize body ≤ 16 && isLeafCode body)
 
 /-! ## `ShapeInfer` Helper for `IxCCAiur` -/
 
