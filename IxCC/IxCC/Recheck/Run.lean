@@ -326,25 +326,28 @@ def front (cfg : Config) (P : Src.Program) (c : Cert) :
 `pre`, at the source roots' declared counts (`declaredCounts`; a root with no
 declaration is refused, `anf.entry`). The producer calls it too. -/
 def closuresOf (src : Src.Program) (pre : Anf.Program)
-    (post : Option Anf.Pipeline.PostCert := none) : Except Err Anf.Program :=
+    (post : Option Anf.Pipeline.PostCert := none) (cap : Nat := Anf.maxBackWork) :
+    Except Err Anf.Program :=
   match declaredCounts src with
   | none => throw { stage := .anf, code := "anf.entry", message := "a root has no declaration" }
-  | some decl => (Anf.Pipeline.closures decl pre post).mapError Err.ofClosures
+  | some decl => (Anf.Pipeline.closures decl pre post cap).mapError Err.ofClosures
 
 /-- Lam to the Anf program Fir lowers: the certificate's middle end
 (`Anf.Pipeline.run`), then the closures step at the source roots' declared
 counts (`closuresOf`). Every definition that replays the middle end calls it. -/
-def anfOf (c : Cert) (src : Src.Program) (lam : Lam.Program) : Except Err Anf.Program := do
-  let pre ← (Anf.Pipeline.run c.mid lam).mapError fun msg =>
+def anfOf (c : Cert) (src : Src.Program) (lam : Lam.Program) (cap : Nat := Anf.maxBackWork) :
+    Except Err Anf.Program := do
+  let pre ← (Anf.Pipeline.run c.mid lam cap).mapError fun msg =>
     { stage := .anf, code := "anf.replay", message := msg }
-  closuresOf src pre c.mid.post
+  closuresOf src pre c.mid.post cap
 
 /-- The producers' closures step (untrusted, as the rest of the producer): the
 step on the schedule's last program, as the replay runs it, and the
 schedule's stages with the step's output last when it changed the program.
 Every producer calls it, so it first refuses a root whose caller would pass a
 closure (`checkFnParams`, `rt.fnparam`). -/
-def produceClosures (src : Src.Program) (trace : Anf.Pipeline.Trace) :
+def produceClosures (src : Src.Program) (trace : Anf.Pipeline.Trace)
+    (cap : Nat := Anf.maxBackWork) :
     Except Err (Anf.Program × List (String × Anf.Program)) := do
   checkFnParams [] src
   let pre := ((trace.stages.getLast?).map (·.2)).getD default
@@ -358,16 +361,16 @@ def produceClosures (src : Src.Program) (trace : Anf.Pipeline.Trace) :
       | some Qout, some pc =>
         if Anf.Pipeline.rootsAgree decl pre && pre.size == pc.baseSize then
           if Anf.firstOrder Qout then
-            (Anf.Pipeline.checkGlobalNodes Qout).mapError Err.ofClosures
+            (Anf.Pipeline.checkGlobalNodes Qout cap).mapError Err.ofClosures
           else throw { stage := .anf, code := "anf.post", message := "residual closure" }
-        else closuresOf src pre trace.cert.post
-      | _, _ => closuresOf src pre trace.cert.post
+        else closuresOf src pre trace.cert.post cap
+      | _, _ => closuresOf src pre trace.cert.post cap
     pure (anf, trace.stages ++ [("P8", anf)])
 
 /-- Lam through Cfg on the certificate's middle-end decisions. -/
-def middle (c : Cert) (src : Src.Program) (lam : Lam.Program) :
+def middle (c : Cert) (src : Src.Program) (lam : Lam.Program) (cap : Nat := Anf.maxBackWork) :
     Except Err (Anf.Program × Fir.Program × Own.Program × Cfg.Program) := do
-  let anf ← anfOf c src lam
+  let anf ← anfOf c src lam cap
   let fir ← (Fir.lower anf).mapError Err.ofFir
   let own := Own.immortal fir
   pure (anf, fir, own, Cfg.lower own)
@@ -436,7 +439,7 @@ parameter check, the switch check (`Rt.checkSwitches`, which discharges
 def runLir (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := do
   let (src, checked) ← front cfg P c
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let (anf, fir, own, C) ← middle c src lam
+  let (anf, fir, own, C) ← middle c src lam cfg.maxBackWork
   checkParams cfg C (List.zipIdx C.exports |>.map fun (f, i) => (i, f))
   (Rt.checkSwitches C).mapError Err.ofSwitch
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt

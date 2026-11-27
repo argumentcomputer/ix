@@ -431,7 +431,7 @@ theorem ran_valid {P : Program} (hwf : ∀ g gd, P.global? g = some gd → g < P
   disp m h1 h2 := assemble_disp hr h1 h2
   keys := sources_keys hr
 
-theorem run_valid {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : run P = .ok Q) :
+theorem run_valid {P Q : Program} {cap : Nat} (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : run P cap = .ok Q) :
     ∃ X : Setting, X.P = P ∧ X.Q = Q ∧ Valid X := by
   obtain ⟨gs, acc, parents, hr, rfl⟩ := run_ran h
   exact ⟨setting P gs acc, rfl, rfl, ran_valid hwf hr⟩

@@ -35,7 +35,7 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 theorem runFir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
     (h : runFir cfg P c = .ok f) :
     front cfg P c = .ok (f.src, f.checked) ∧ (∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)) ∧
-      anfOf c f.src f.lam = .ok f.anf ∧ Fir.lower f.anf = .ok f.fir := by
+      anfOf c f.src f.lam cfg.maxBackWork = .ok f.anf ∧ Fir.lower f.anf = .ok f.fir := by
   unfold runFir at h
   cases hfr : front cfg P c with
   | error e => rw [hfr] at h; cases h
@@ -48,7 +48,7 @@ theorem runFir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
     | ok ls =>
       obtain ⟨lam, st⟩ := ls
       simp only [her, Except.mapError] at h
-      cases ha : anfOf c src lam with
+      cases ha : anfOf c src lam cfg.maxBackWork with
       | error e => rw [ha] at h; cases h
       | ok a =>
         simp only [ha] at h

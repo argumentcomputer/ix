@@ -40,7 +40,7 @@ middle end with the closures step, and `Fir.lower`. -/
 def runFir (cfg : Config) (P : Src.Program) (c : Cert) : Except Err FrontFir := do
   let (src, checked) ← front cfg P c
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let anf ← anfOf c src lam
+  let anf ← anfOf c src lam cfg.maxBackWork
   let fir ← (Fir.lower anf).mapError Err.ofFir
   pure { src, checked, lam, anf, fir }
 

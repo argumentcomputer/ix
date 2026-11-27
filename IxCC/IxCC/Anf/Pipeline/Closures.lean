@@ -39,15 +39,15 @@ def rootsAgree (decl : List Nat) (P : Program) : Bool :=
 def plain (decl : List Nat) (P : Program) : Bool := firstOrder P && rootsAgree decl P
 
 /-- **The closures step** (see the module note). -/
-def closures (decl : List Nat) (P : Program) (post : Option PostCert := none) :
-    Except String Program :=
+def closures (decl : List Nat) (P : Program) (post : Option PostCert := none)
+    (cap : Nat := maxBackWork) : Except String Program :=
   if plain decl P then .ok P
   else do
     let E ← (Entry.run decl P).mapError ("anf.entry: " ++ ·)
-    let Q8 ← defun E
+    let Q8 ← defun E cap
     let pc := match post with
-      | some c => if E.size == c.baseSize then c else producePost E.size Q8
-      | none => producePost E.size Q8
-    runPost pc Q8
+      | some c => if E.size == c.baseSize then c else producePost E.size Q8 cap
+      | none => producePost E.size Q8 cap
+    runPost pc Q8 cap
 
 end IxCC.Anf.Pipeline

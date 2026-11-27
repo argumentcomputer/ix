@@ -70,6 +70,9 @@ inductive Def where
   /-- A local function: its definition depth, parameters, body and pre-order
   index in the caller. -/
   | fn (d : Nat) (ps : List V3.BinderMode) (body : Exp) (idx : Nat)
+  /-- An under-saturated partial application of level `fl` (key `k`, arity `ar`,
+  already holding `prev` arguments) to `as` (`0 < as.length`, `prev + as.length < ar`). -/
+  | pap (fl : Nat) (k : Key.GKey) (ar : Nat) (prev : Nat) (as : List Opd)
   | blank
 
 /-! ## The fixed-parameter checker -/
@@ -153,6 +156,13 @@ def sortNats (xs : List Nat) : List Nat := xs.foldl (fun acc x => insertSorted x
 /-- Key of a global. -/
 def gkey (P : Program) (g : GlobalId) : Key.GKey := ((P.global? g).map (·.key)).getD (.dispatch 0)
 
+/-- Base origin key of a global (stripping nested `spec`/`worker`/`entry`/`lam` wrappers so
+local-function argument keys stay `O(1)` instead of growing as `Θ(k^d)` across `d`-hop
+dictionary-specialization cascades). -/
+def baseGKey : Key.GKey → Key.GKey
+  | .spec g _ | .worker g _ | .entry g _ | .lam g _ => baseGKey g
+  | k => k
+
 /-- Rebuild level `l` in the prologue (once). -/
 def Trees.need (t : Trees) (l : Nat) : Trees :=
   if t.needed.contains l then t else { t with needed := t.needed ++ [l] }
@@ -192,7 +202,10 @@ def tree (P : Program) (defs : Src.NatMap Def) (fkey : Key.GKey) (inv : Nat) :
       | some (.fn df ps b idx) =>
         let frees := (dedup (b.free ps.length)).map fun j => Opd.lvl (df - 1 - j)
         let (t, _) := trees P defs fkey inv fuel (t.need l) frees
-        (t, .glob (.lam fkey [inv, idx]))
+        (t, .glob (.lam (baseGKey fkey) [inv, idx]))
+      | some (.pap fl k _ prev as) =>
+        let (t, ks) := trees P defs fkey inv fuel (t.need l) (.lvl fl :: as)
+        (t, .con (.clo k (prev + as.length)) ks)
       | _ => t.holeOf o
     | .lit (.str _) => t.holeOf o
     | .box => (t, .con (.src 0) [])
@@ -238,6 +251,8 @@ def prologue (P : Program) (defs : Src.NatMap Def) (m : List (Nat × Opd)) (t : 
           { σ := Walk.entsOf (paramOpds t n) ++ captured }
           { d := t + n, dj := 0, facts := .leaf } body .ret).run {}
         pure (Bind.fn ps body')
+      | some (.pap fl _ _ _ as) =>
+        pure (Bind.app ((mapOpd defs m (.lvl fl)).atom t) (as.map fun o => (mapOpd defs m o).atom t))
       | _ => throw s!"specialize: level {l} has no definition"
     let (bs, m) ← prologue P defs ((l, .lvl t) :: m) (t + 1) ls
     return (b :: bs, m)
@@ -312,6 +327,7 @@ def treesWork (defs : Src.NatMap Def) (cap : Nat) : Nat → List Opd → Nat →
             else
               treesWork defs cap fuel ((dedup frees).map (fun j => Opd.lvl (df - 1 - j)) ++ todo)
                 (acc + 1 + n + k * k)
+        | some (.pap fl _ _ _ as) => treesWork defs cap fuel (.lvl fl :: as ++ todo) (acc + 2 + as.length)
         | _ => treesWork defs cap fuel todo (acc + 1)
       | _ => treesWork defs cap fuel todo (acc + 1)
 
@@ -461,6 +477,27 @@ def defOf (d : Nat) (defs : Src.NatMap Def) (c : V3.LetMode) (b : Bind) (idx : N
   | .fn ps body => .fn d ps body idx
   | _ => .blank
 
+/-- The definition an `app` binding gives its level when it forms an
+under-saturated partial application of a known closure. -/
+def appDef (src : Program) (fkey : Key.GKey) (inv d : Nat) (defs : Src.NatMap Def)
+    (f : Atom) (as : List Atom) : Def :=
+  match f with
+  | .var i =>
+    if i < d && !as.isEmpty then
+      let fl := d - 1 - i
+      match defs.get? fl with
+      | some (.glob g) =>
+        let ar := (src.arity? g).getD 0
+        if as.length < ar then .pap fl (baseGKey (gkey src g)) ar 0 (as.map (·.opd d)) else .blank
+      | some (.fn _ ps _ idx) =>
+        if as.length < ps.length then .pap fl (.lam (baseGKey fkey) [inv, idx]) ps.length 0 (as.map (·.opd d)) else .blank
+      | some (.pap _ k ar prev prevAs) =>
+        let n := prev + prevAs.length
+        if n + as.length < ar then .pap fl k ar n (as.map (·.opd d)) else .blank
+      | _ => .blank
+    else .blank
+  | _ => .blank
+
 /-- Rewrite a caller body (in place; levels are depths). -/
 def rewrite (src : Program) (inv : Nat) (fkey : Key.GKey) (D : List (GlobalId × List Bool)) :
     Nat → Src.NatMap Def → Nat → Exp → M Exp
@@ -490,6 +527,7 @@ def rewrite (src : Program) (inv : Nat) (fkey : Key.GKey) (D : List (GlobalId ×
         | _ => pure b
       let df := match b with
         | .glob g => if ((src.arity? g).getD 0) > 0 then Def.glob g else Def.blank
+        | .app f as => appDef src fkey inv d defs f as
         | _ => defOf d defs c b idx
       return .bind c b' (← rewrite src inv fkey D fuel (defs.insert d df) (d + 1) body)
     | .join n r jb body =>

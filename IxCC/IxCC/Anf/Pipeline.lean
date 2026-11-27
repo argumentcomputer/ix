@@ -67,17 +67,19 @@ only removes globals). P3 and P4 leave behind the globals whose every use they
 replaced, so their check is `checkReachable`: the step's result is what the
 roots reach of the pass's output, and the back end's work is measured on that.
 The ids a later step names are therefore those of the pruned program. -/
-def Step.run (p : Shrink.Params) : Step → Program → Except String Program
-  | .shrink c, P =>
+def Step.run (p : Shrink.Params) (s : Step) (P : Program) (cap : Nat := maxBackWork) :
+    Except String Program :=
+  match s with
+  | .shrink c =>
     -- one round count per global id
-    if c.length ≤ P.size then Shrink.run p c P >>= checkGlobalNodes
+    if c.length ≤ P.size then Shrink.run p c P >>= fun Q => checkGlobalNodes Q cap
     else .error "shrink: the certificate lists more globals than the program has"
-  | .inline r, P =>
+  | .inline r =>
     -- a round lists each caller once, so no more callers than the program has globals
-    if r.length ≤ P.size then Inline.round P r >>= fun x => checkReachable x.1
+    if r.length ≤ P.size then Inline.round P r >>= fun x => checkReachable x.1 cap
     else .error "inline: a round lists more callers than the program has globals"
-  | .specialize c, P => Specialize.run c P >>= checkReachable
-  | .prune, P => pure (Prune.run P)
+  | .specialize c => Specialize.run c P >>= fun Q => checkReachable Q cap
+  | .prune => pure (Prune.run P)
 
 def Step.name : Step → String
   | .shrink _ => "P2"
@@ -96,9 +98,9 @@ def checkLamNodes (L : Lam.Program) : Except String Lam.Program :=
 
 /-- The recheck: the Lam size check, P1 and the size check, then the
 certificate's steps. -/
-def run (cert : Cert) (L : Lam.Program) : Except String Program := do
-  let P ← checkLamNodes L >>= convert >>= checkGlobalNodes
-  cert.steps.foldlM (fun P s => s.run cert.shrink P) P
+def run (cert : Cert) (L : Lam.Program) (cap : Nat := maxBackWork) : Except String Program := do
+  let P ← checkLamNodes L >>= convert >>= fun Q => checkGlobalNodes Q cap
+  cert.steps.foldlM (fun P s => s.run cert.shrink P cap) P
 
 structure Budgets where
   shrink : Shrink.Budgets := {}
@@ -245,9 +247,10 @@ re-run replays each step as any other `shrink` step); structural on `fuel`, with
 no map. -/
 def shrinkFixpoint (B : Budgets) (reserve : Nat) :
     Nat → Program → Array Step → Array (String × Program) → Walk.Fires →
+      (cap : Nat := maxBackWork) →
       Program × Array Step × Array (String × Program) × Walk.Fires
-  | 0, P, steps, stages, fires => (P, steps, stages, fires)
-  | fuel + 1, P, steps, stages, fires =>
+  | 0, P, steps, stages, fires, _ => (P, steps, stages, fires)
+  | fuel + 1, P, steps, stages, fires, cap =>
     if steps.size + reserve > maxSteps then (P, steps, stages, fires)
     else
       match Shrink.produce B.shrink P with
@@ -255,11 +258,11 @@ def shrinkFixpoint (B : Budgets) (reserve : Nat) :
       | .ok (c, P2, f) =>
         if c.all (· == 0) then (P, steps, stages, fires)
         else
-          match checkGlobalNodes P2 with
+          match checkGlobalNodes P2 cap with
           | .error _ => (P, steps, stages, fires)
           | .ok P2 =>
             shrinkFixpoint B reserve fuel P2 (steps.push (.shrink c)) (stages.push ("P2", P2))
-              (fires.add f)
+              (fires.add f) cap
 
 /-- An inline round through the re-run's own step (`Step.run`), and the
 program it makes; a round the re-run refuses is retried once without the

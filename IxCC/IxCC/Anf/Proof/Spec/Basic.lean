@@ -264,6 +264,12 @@ def DefOk (ρ : List Val) (l : Nat) : Def → Prop
       (Opd.lvl l).val ρ = some (.clos [] gd.ps.length gd.body [])
   | .fn df ps b _ => df ≤ l ∧ ps ≠ [] ∧
       (Opd.lvl l).val ρ = some (.clos (ρ.drop (ρ.length - df)) ps.length b [])
+  | .pap fl _ ar prev as => fl < l ∧ (∀ j, Opd.lvl j ∈ as → j < l) ∧
+      as ≠ [] ∧ prev + as.length < ar ∧
+      ∃ ρc b got vs, got.length = prev ∧
+        (Opd.lvl fl).val ρ = some (.clos ρc ar b got) ∧
+        as.mapM (·.val ρ) = some vs ∧
+        (Opd.lvl l).val ρ = some (.clos ρc ar b (got ++ vs))
   | .blank => True
 
 variable (P) in
@@ -301,6 +307,9 @@ theorem DefOk.append {ρ : List Val} (ext : List Val) {l : Nat} :
     refine ⟨hle, hps, ?_⟩
     rw [drop_append_of_le ext (Nat.le_trans hle (Nat.le_of_lt (lvl_lt hl)))]
     exact Opd.val_append ext hl
+  | .pap _ _ _ _ _, ⟨hfl, hlt, hne, har, ρc, b, got, vs, hgot, hflval, hvs, hl⟩ =>
+    ⟨hfl, hlt, hne, har, ρc, b, got, vs, hgot, Opd.val_append ext hflval, opds_append ext hvs,
+      Opd.val_append ext hl⟩
   | .blank, _ => trivial
 
 theorem DefsOk.append {defs : Src.NatMap Def} {ρ : List Val} (h : DefsOk P defs ρ) (ext : List Val) :
@@ -320,6 +329,10 @@ theorem DefOk.copy {ρ : List Val} {l : Nat} {v : Val} (hv : (Opd.lvl l).val ρ 
     have := drop_append_of_le [v] hle'
     rw [show [v] ++ ρ = v :: ρ from rfl] at this
     rw [this]; exact (lvl_push ρ v).trans (hv.symm.trans hl)
+  | .pap _ _ _ _ _, ⟨hfl, hlt, hne, har, ρc, b, got, vs, hgot, hflval, hvs, hl⟩ =>
+    ⟨Nat.lt_trans hfl (lvl_lt hv), fun j hj => Nat.lt_trans (hlt j hj) (lvl_lt hv), hne, har,
+      ρc, b, got, vs, hgot, Opd.val_append [v] hflval, opds_append [v] hvs,
+      (lvl_push ρ v).trans (hv.symm.trans hl)⟩
   | .blank, _ => trivial
 
 /-- Definitions under one more binding with a definition of its value. -/

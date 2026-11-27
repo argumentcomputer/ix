@@ -116,8 +116,8 @@ theorem root_sim {X : Setting} (hX : Valid X) (n : Nat) (r : GlobalId) (ns : Lis
 /-! ## Correctness -/
 
 /-- **P8 refines its input** on every input of exactly the root's arity. -/
-theorem run_refines {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd → g < P.size)
-    (h : run P = .ok Q) : Sem.RefinesOn (ExactArity P) P Q := by
+theorem run_refines {P Q : Program} {cap : Nat} (hwf : ∀ g gd, P.global? g = some gd → g < P.size)
+    (h : run P cap = .ok Q) : Sem.RefinesOn (ExactArity P) P Q := by
   obtain ⟨X, rfl, rfl, hX⟩ := run_valid hwf h
   intro i hi
   have hsim : Sim (DV X) id (Lang.run X.P i) (Lang.run X.Q i) := SimUpTo.sim fun n => by
@@ -129,9 +129,9 @@ theorem run_refines {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd → g
     | some r => exact root_sim hX n r i.2 fun gd hg => hi r gd hr hg
   exact (hsim.refines (Lang.mono X.P i) (Lang.mono X.Q i)).mono fun _ _ h => dv_obs h
 
-theorem defun_run {P Q : Program} (h : Anf.defun P = .ok Q) : run P = .ok Q := by
+theorem defun_run {P Q : Program} {cap : Nat} (h : Anf.defun P cap = .ok Q) : run P cap = .ok Q := by
   unfold Anf.defun at h
-  cases hr : run P with
+  cases hr : run P cap with
   | error e => rw [hr] at h; cases h
   | ok q => rw [hr] at h; cases h; rfl
 
@@ -139,8 +139,8 @@ theorem defun_run {P Q : Program} (h : Anf.defun P = .ok Q) : run P = .ok Q := b
 on every input of exactly the root's arity, for an input whose globals lie
 below its size. (That the output is well scoped when the input is, which no
 later step needs, is `wellScoped_run`.) -/
-theorem correct {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd → g < P.size)
-    (h : Anf.defun P = .ok Q) : Anf.FirstOrder Q ∧ Sem.RefinesOn (ExactArity P) P Q :=
+theorem correct {P Q : Program} {cap : Nat} (hwf : ∀ g gd, P.global? g = some gd → g < P.size)
+    (h : Anf.defun P cap = .ok Q) : Anf.FirstOrder Q ∧ Sem.RefinesOn (ExactArity P) P Q :=
   ⟨defun_firstOrder h, run_refines hwf (defun_run h)⟩
 
 /-! ## As a step, and followed by `Fir.lower` -/
@@ -157,7 +157,7 @@ theorem mem_numbered_lt {α : Type} : ∀ {k : Nat} {xs : List α} {i : Nat} {x 
 
 /-- **P8 keeps the shape of a program's ids**: if they are exactly
 `0 … size - 1`, so are the output's. -/
-theorem run_wf {P Q : Program} (hw : P.WF) (h : run P = .ok Q) : Q.WF := by
+theorem run_wf {P Q : Program} {cap : Nat} (hw : P.WF) (h : run P cap = .ok Q) : Q.WF := by
   obtain ⟨gs, acc, parents, hr, rfl⟩ := run_ran h
   have hgs := globalsGo_ps P.globalList {} [] [] (by simp) (fun g gd hx => by
     obtain ⟨hlt, hgd⟩ := mem_globalList.1 hx
@@ -197,7 +197,7 @@ theorem run_wf {P Q : Program} (hw : P.WF) (h : run P = .ok Q) : Q.WF := by
 
 /-- The roots' exact-arity inputs are the same before and after P8, when the
 roots lie below the size. -/
-theorem exactArity_run {P Q : Program} (hroots : ∀ r ∈ P.roots, r < P.size) (h : run P = .ok Q)
+theorem exactArity_run {P Q : Program} {cap : Nat} (hroots : ∀ r ∈ P.roots, r < P.size) (h : run P cap = .ok Q)
     (i : Nat × List Nat) : ExactArity Q i ↔ ExactArity P i := by
   obtain ⟨gs, acc, parents, hr, rfl⟩ := run_ran h
   have hgs := globalsGo_ps P.globalList {} [] [] (by simp) (fun g gd hx => by
@@ -217,8 +217,8 @@ theorem exactArity_run {P Q : Program} (hroots : ∀ r ∈ P.roots, r < P.size) 
 
 /-- An exact-arity input of the output is one of the input, with no premise
 on the roots. -/
-theorem exactArity_of_run {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd → g < P.size)
-    (h : run P = .ok Q) {i : Nat × List Nat} (hQ : ExactArity Q i) : ExactArity P i := by
+theorem exactArity_of_run {P Q : Program} {cap : Nat} (hwf : ∀ g gd, P.global? g = some gd → g < P.size)
+    (h : run P cap = .ok Q) {i : Nat × List Nat} (hQ : ExactArity Q i) : ExactArity P i := by
   obtain ⟨gs, acc, parents, hr, rfl⟩ := run_ran h
   intro r gd hroot hg
   obtain ⟨gd', a, a', hq, hgl, -⟩ := assemble_old hr (hwf r gd hg) hg
@@ -227,19 +227,19 @@ theorem exactArity_of_run {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd
 /-- **P8 as a step of the middle end**, in isolation: from a program whose
 ids are exactly `0 … size - 1`, P8's output has that shape again and refines
 its input on every input of exactly the root's arity. -/
-theorem step_correct {P Q : Program} (hw : P.WF) (h : Anf.defun P = .ok Q) :
+theorem step_correct {P Q : Program} {cap : Nat} (hw : P.WF) (h : Anf.defun P cap = .ok Q) :
     Q.WF ∧ Sem.RefinesOn (ExactArity P) P Q :=
   ⟨run_wf hw (defun_run h), (correct hw.1 h).2⟩
 
 /-- P8's output is never refused by `Fir.lower` for closures. -/
-theorem defun_lower_ne_closures {P Q : Program} (h : Anf.defun P = .ok Q) (fns apps globs : List GlobalId) :
+theorem defun_lower_ne_closures {P Q : Program} {cap : Nat} (h : Anf.defun P cap = .ok Q) (fns apps globs : List GlobalId) :
     Fir.lower Q ≠ .error (.closures fns apps globs) :=
   Fir.Proof.lower_ne_closures (defun_firstOrder h) fns apps globs
 
 /-- **P8 followed by `Fir.lower`**: the Fir program refines P8's input on
 every input of exactly the root's arity. -/
-theorem defun_lower_refines {P Q : Program} {F : Fir.Program}
-    (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : Anf.defun P = .ok Q) (hl : Fir.lower Q = .ok F) :
+theorem defun_lower_refines {P Q : Program} {cap : Nat} {F : Fir.Program}
+    (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : Anf.defun P cap = .ok Q) (hl : Fir.lower Q = .ok F) :
     Sem.RefinesOn (ExactArity P) P F := fun i hi =>
   (((correct hwf h).2 i hi).trans (Fir.Proof.lower_refines hl i)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 

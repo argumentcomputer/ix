@@ -39,17 +39,17 @@ def checkSizes (P : Program) : Except String Program :=
     .error "middle end: a global exceeds the depth budget"
   else .ok P
 
-/-- Refuse a program with more back-end work than `maxBackWork`. -/
-def checkBackWork (P : Program) : Except String Program :=
-  if backWork P > maxBackWork then
+/-- Refuse a program with more back-end work than `cap` (default `maxBackWork`). -/
+def checkBackWork (P : Program) (cap : Nat := maxBackWork) : Except String Program :=
+  if backWork P > cap then
     .error "middle end: the program exceeds the back end's work budget"
   else .ok P
 
 /-- Refuse a program holding a global over `maxGlobalNodes` or deeper than
 `maxDepth`, more than `maxProgramNodes` nodes in all (`checkSizes`), or more
-back-end work than `maxBackWork` (`checkBackWork`). -/
-def checkGlobalNodes (P : Program) : Except String Program :=
-  checkSizes P >>= checkBackWork
+back-end work than `cap` (`checkBackWork`). -/
+def checkGlobalNodes (P : Program) (cap : Nat := maxBackWork) : Except String Program :=
+  checkSizes P >>= fun Q => checkBackWork Q cap
 
 /-- The check after a step that leaves globals behind. An inline round (P3)
 copies a callee into its callers and a specialisation (P4) redirects calls to
@@ -62,8 +62,8 @@ work is measured on what is left (`checkBackWork`). The result is the pruned
 program, so the steps after it neither walk nor count the dead globals; it is
 within every budget of `checkGlobalNodes`, since pruning renames references
 and changes no global's nodes or depth. -/
-def checkReachable (P : Program) : Except String Program :=
-  checkSizes P >>= fun P1 => checkBackWork (Prune.run P1)
+def checkReachable (P : Program) (cap : Nat := maxBackWork) : Except String Program :=
+  checkSizes P >>= fun P1 => checkBackWork (Prune.run P1) cap
 
 /-- One certified post-P8 optimization step. -/
 inductive PostStep where
@@ -124,24 +124,26 @@ def PostStep.name : PostStep → String
 
 /-- Run one certified post-P8 step, followed by `checkGlobalNodes` on passes
 that can grow code. -/
-def PostStep.run (p : Shrink.Params) : PostStep → Program → Except String Program
-  | .shrink c, P =>
-    if c.length ≤ P.size then Shrink.run p c P >>= checkGlobalNodes
+def PostStep.run (p : Shrink.Params) (s : PostStep) (P : Program) (cap : Nat := maxBackWork) :
+    Except String Program :=
+  match s with
+  | .shrink c =>
+    if c.length ≤ P.size then Shrink.run p c P >>= fun Q => checkGlobalNodes Q cap
     else .error "shrink: the certificate lists more globals than the program has"
-  | .inline r, P =>
-    if r.length ≤ P.size then Inline.round P r >>= fun x => checkGlobalNodes x.1
+  | .inline r =>
+    if r.length ≤ P.size then Inline.round P r >>= fun x => checkGlobalNodes x.1 cap
     else .error "inline: a round lists more callers than the program has globals"
-  | .prune, P => pure (Prune.run P)
-  | .narrow c, P => checkGlobalNodes (Defun.Narrow.run c P)
-  | .deadParam, P => checkGlobalNodes (DeadParam.run P)
+  | .prune => pure (Prune.run P)
+  | .narrow c => checkGlobalNodes (Defun.Narrow.run c P) cap
+  | .deadParam => checkGlobalNodes (DeadParam.run P) cap
 
 /-- Replay a post-P8 certificate on the output of `Anf.defun`. -/
-def runPost (pc : PostCert) (P : Program) : Except String Program :=
+def runPost (pc : PostCert) (P : Program) (cap : Nat := maxBackWork) : Except String Program :=
   match pc.steps with
-  | [] => checkGlobalNodes P
+  | [] => checkGlobalNodes P cap
   | _ :: _ => do
-    let Q ← pc.steps.foldlM (fun Q s => s.run pc.shrink Q) P
-    if firstOrder Q then checkGlobalNodes Q
+    let Q ← pc.steps.foldlM (fun Q s => s.run pc.shrink Q cap) P
+    if firstOrder Q then checkGlobalNodes Q cap
     else .error "anf.post: residual closure"
 
 /-! ## Deterministic post-P8 schedule producer -/
@@ -154,13 +156,13 @@ private def hasDeadParams (P : Program) : Bool :=
   P.globalList.all (fun (_, gd) => DeadParam.globBelow P.size gd.body)
 
 private def doPostShrinkBy (shrinkFn : Program → Except String (Shrink.Cert × Program))
-    (P : Program) (steps : List PostStep) : Program × List PostStep :=
+    (P : Program) (steps : List PostStep) (cap : Nat := maxBackWork) : Program × List PostStep :=
   if steps.length + 1 > maxPostSteps then (P, steps)
   else
     match shrinkFn P with
     | .ok (c, P') =>
       if c.any (· > 0) && c.length ≤ P.size && Shrink.checkCert c then
-        match checkGlobalNodes P' with
+        match checkGlobalNodes P' cap with
         | .ok P'' => (P'', .shrink c :: steps)
         | .error _ => (P, steps)
       else (P, steps)
@@ -174,7 +176,7 @@ private def doPostPrune (P : Program) (steps : List PostStep) : Program × List 
 
 private def doPostInlineRoundsBy (p : Shrink.Params)
     (shrinkFn : Program → Except String (Shrink.Cert × Program))
-    (noInline : List Key.GKey := []) :
+    (noInline : List Key.GKey := []) (cap : Nat := maxBackWork) :
     Nat → Program → List PostStep → Program × List PostStep
   | 0, P, steps => (P, steps)
   | rem + 1, P, steps =>
@@ -184,32 +186,33 @@ private def doPostInlineRoundsBy (p : Shrink.Params)
       if r.isEmpty || !Inline.checkCert r then (P, steps)
       else
         let res :=
-          match PostStep.run p (.inline r) P with
+          match PostStep.run p (.inline r) P cap with
           | .ok P3 => some (r, P3)
           | .error _ =>
-            let r' := r.filter fun e => (PostStep.run p (.inline [e]) P).isOk
+            let r' := r.filter fun e => (PostStep.run p (.inline [e]) P cap).isOk
             if r'.isEmpty then none
-            else (PostStep.run p (.inline r') P).toOption.map (r', ·)
+            else (PostStep.run p (.inline r') P cap).toOption.map (r', ·)
         match res with
         | none => (P, steps)
         | some (r', P3) =>
-          let (P2, steps2) := doPostShrinkBy shrinkFn P3 (.inline r' :: steps)
-          doPostInlineRoundsBy p shrinkFn noInline rem P2 steps2
+          let (P2, steps2) := doPostShrinkBy shrinkFn P3 (.inline r' :: steps) cap
+          doPostInlineRoundsBy p shrinkFn noInline cap rem P2 steps2
 
 private def doPostDeadParamRoundsBy (p : Shrink.Params)
-    (shrinkFn : Program → Except String (Shrink.Cert × Program)) :
+    (shrinkFn : Program → Except String (Shrink.Cert × Program))
+    (cap : Nat := maxBackWork) :
     Nat → Program → List PostStep → Program × List PostStep
   | 0, P, steps => (P, steps)
   | rem + 1, P, steps =>
     if steps.length + 4 > maxPostSteps || !hasDeadParams P then (P, steps)
     else
-      match PostStep.run p .deadParam P with
+      match PostStep.run p .deadParam P cap with
       | .error _ => (P, steps)
       | .ok Pd =>
         let (P1, steps1) := doPostPrune Pd (.deadParam :: steps)
-        let (P2, steps2) := doPostShrinkBy shrinkFn P1 steps1
+        let (P2, steps2) := doPostShrinkBy shrinkFn P1 steps1 cap
         let (P3, steps3) := doPostPrune P2 steps2
-        doPostDeadParamRoundsBy p shrinkFn rem P3 steps3
+        doPostDeadParamRoundsBy p shrinkFn cap rem P3 steps3
 
 /-- Deterministic post-P8 optimization schedule returning both the `PostCert`
 and the final optimized program, parameterized by a shrink step `shrinkFn`:
@@ -218,10 +221,11 @@ and the final optimized program, parameterized by a shrink step `shrinkFn`:
    (`Narrow.run`), followed by `P2` + up to 4 rounds of `(P3 → P2)` + `prune`.
 3. Up to 3 rounds of P5 erased/dead-parameter stripping (`DeadParam.run`) + `prune` + `P2`. -/
 def producePostBy (p : Shrink.Params) (shrinkFn : Program → Except String (Shrink.Cert × Program))
-    (baseSize : Nat) (Q8 : Program) (noInline : List Key.GKey := []) : PostCert × Program :=
+    (baseSize : Nat) (Q8 : Program) (noInline : List Key.GKey := [])
+    (cap : Nat := maxBackWork) : PostCert × Program :=
   -- Stage 1: known-dispatch shrink + post-P8 (P3 → P2)* + prune
-  let (P1, s1) := doPostShrinkBy shrinkFn Q8 []
-  let (P2, s2) := doPostInlineRoundsBy p shrinkFn noInline 6 P1 s1
+  let (P1, s1) := doPostShrinkBy shrinkFn Q8 [] cap
+  let (P2, s2) := doPostInlineRoundsBy p shrinkFn noInline cap 6 P1 s1
   let (P3, s3) := doPostPrune P2 s2
   -- Stage 2+3: P9 flow-directed dispatch narrowing + post-P9 (P3 → P2)* + prune
   let (P4, s4) :=
@@ -229,29 +233,29 @@ def producePostBy (p : Shrink.Params) (shrinkFn : Program → Except String (Shr
       match Defun.Flow.analyse P3 4 with
       | some cert =>
         if Defun.Narrow.checkCert cert then
-          match PostStep.run p (.narrow cert) P3 with
+          match PostStep.run p (.narrow cert) P3 cap with
           | .ok Pn =>
-            let (Pn1, sn1) := doPostShrinkBy shrinkFn Pn (.narrow cert :: s3)
-            let (Pn2, sn2) := doPostInlineRoundsBy p shrinkFn noInline 4 Pn1 sn1
+            let (Pn1, sn1) := doPostShrinkBy shrinkFn Pn (.narrow cert :: s3) cap
+            let (Pn2, sn2) := doPostInlineRoundsBy p shrinkFn noInline cap 4 Pn1 sn1
             doPostPrune Pn2 sn2
           | .error _ => (P3, s3)
         else (P3, s3)
       | none => (P3, s3)
     else (P3, s3)
   -- Stage 4: P5 dead-parameter stripping + prune + shrink cleanup
-  let (P5, s5) := doPostDeadParamRoundsBy p shrinkFn 3 P4 s4
+  let (P5, s5) := doPostDeadParamRoundsBy p shrinkFn cap 3 P4 s4
   let pc : PostCert := { baseSize, shrink := p, steps := s5.reverse }
   if checkPostCert pc then (pc, P5) else ({ baseSize, shrink := p, steps := [] }, Q8)
 
 /-- Deterministic post-P8 schedule producer using `Shrink.shrinkChecked`. -/
-def producePost (baseSize : Nat) (Q8 : Program) : PostCert :=
+def producePost (baseSize : Nat) (Q8 : Program) (cap : Nat := maxBackWork) : PostCert :=
   let p : Shrink.Params := {}
   (producePostBy p (fun P =>
     let (c, _) := Shrink.shrinkChecked p 64 P
     if c.any (· > 0) && Shrink.checkCert c then
-      match PostStep.run p (.shrink c) P with
+      match PostStep.run p (.shrink c) P cap with
       | .ok P' => .ok (c, P')
       | .error e => .error e
-    else .ok ([], P)) baseSize Q8).1
+    else .ok ([], P)) baseSize Q8 [] cap).1
 
 end IxCC.Anf.Pipeline

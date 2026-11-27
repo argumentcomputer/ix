@@ -1158,7 +1158,7 @@ private theorem inferTypeSort_me (hme : Program.ModeEq p₀ p) :
 private theorem classifyDomain_me (hme : Program.ModeEq p₀ p) {ctx₀ ctx : List (Term × Option Univ)}
     (hc : CtxME ctx₀ ctx) (b : Binder) {t u : Term} (h : ME t u) :
     classifyDomain p₀ ctx₀ b t = classifyDomain p ctx b u := by
-  simp only [classifyDomain, inferTypeSort_me hme 16 hc h, isTypeFormerP_me hme 16 ctx₀ ctx h]
+  simp only [classifyDomain, inferTypeSort_me hme 64 hc h, isTypeFormerP_me hme 64 ctx₀ ctx h]
 
 private theorem classifyTelescope_nonpi (q : Program) (ctx : List (Term × Option Univ)) (n : Nat) {t : Term}
     (ht : ¬ ∃ b d body, t = .pi b d body) :
