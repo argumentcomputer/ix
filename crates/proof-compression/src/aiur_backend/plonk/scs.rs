@@ -62,6 +62,8 @@ impl Inputs {
     const MAGIC: &[u8; 8] = b"ixscs001";
     const GATE_BYTES: usize = 26;
     const HINT_BYTES: usize = 9;
+    const MAX_TABLES: usize = 1 << 16;
+    const MIN_TABLE_BYTES: usize = 18;
     if data.len() < 88 || &data[..8] != MAGIC {
       return Err("not an ix-aiur-scs-v1 file".into());
     }
@@ -79,6 +81,14 @@ impl Inputs {
     let commits = header_u64(5)?;
     let coeffs = header_u64(8)?;
     let tables_len = header_u64(9)?;
+    if publics == 0
+      || publics > super::MAX_PUBLIC_INPUTS
+      || outputs_len > super::MAX_PUBLIC_INPUTS
+      || wires == 0
+      || tables_len >= MAX_TABLES
+    {
+      return Err("invalid ix-aiur-scs-v1 header".into());
+    }
 
     let mut offset = 88usize;
     let body_end = offset
@@ -90,6 +100,9 @@ impl Inputs {
       .ok_or("SCS body size overflow")?;
     if data.len() < body_end {
       return Err("truncated ix-aiur-scs-v1 file".into());
+    }
+    if tables_len > (data.len() - body_end) / MIN_TABLE_BYTES {
+      return Err("truncated ix-aiur-scs-v1 table section".into());
     }
     let mut outputs = Vec::with_capacity(outputs_len);
     for _ in 0..outputs_len {
@@ -109,17 +122,24 @@ impl Inputs {
         cells += 1;
       }
     }
+    if cells < publics {
+      return Err("ix-aiur-scs-v1 publics exceed input wires".into());
+    }
+    if outputs.iter().any(|&w| (w as usize) >= cells) {
+      return Err("ix-aiur-scs-v1 output wire exceeds input wires".into());
+    }
     offset += wires * HINT_BYTES;
+    let cells_u64 = u64::try_from(cells).map_err(|e| e.to_string())?;
     let mut tables = Vec::with_capacity(tables_len);
     for _ in 0..tables_len {
-      if data.len() < offset + 2 {
+      if data.len() - offset < 2 {
         return Err("truncated ix-aiur-scs-v1 table header".into());
       }
       let name_len = usize::from(u16::from_le_bytes(
         data[offset..offset + 2].try_into().expect("2-byte name length"),
       ));
       offset += 2;
-      if data.len() < offset + name_len + 16 {
+      if data.len() - offset < name_len + 16 {
         return Err("truncated ix-aiur-scs-v1 table entry".into());
       }
       let name = std::str::from_utf8(&data[offset..offset + name_len])
@@ -136,6 +156,15 @@ impl Inputs {
         data[offset + 12..offset + 16].try_into().expect("4-byte width"),
       );
       offset += 16;
+      let end = u64::from(rows)
+        .checked_mul(u64::from(width))
+        .and_then(|span| cell_base.checked_add(span))
+        .ok_or("ix-aiur-scs-v1 table cell range overflow")?;
+      if end > cells_u64 {
+        return Err(format!(
+          "ix-aiur-scs-v1 table {name:?} exceeds input wires"
+        ));
+      }
       tables.push(Table { name, cell_base, rows, width });
     }
     if offset != data.len() {
@@ -293,7 +322,8 @@ impl<'p, 'a, F: AiurField> Witness<'p, 'a, F> {
       let feed = if t.name == "root" {
         if t.cell_base != 0
           || t.rows != 1
-          || t.width as usize != inputs.publics + inputs.outputs.len()
+          || inputs.publics.checked_add(inputs.outputs.len())
+            != Some(t.width as usize)
         {
           return Err("SCS root table is not the publics and outputs".into());
         }
@@ -352,9 +382,13 @@ impl<'p, 'a, F: AiurField> Witness<'p, 'a, F> {
       .tables
       .iter()
       .map(|t| {
-        (t.cell_base, t.cell_base + u64::from(t.rows) * u64::from(t.width))
+        let stop = u64::from(t.rows)
+          .checked_mul(u64::from(t.width))
+          .and_then(|span| t.cell_base.checked_add(span))
+          .ok_or_else(|| format!("{}: SCS table cell range overflow", t.name))?;
+        Ok((t.cell_base, stop))
       })
-      .collect();
+      .collect::<Result<_, String>>()?;
     spans.sort();
     let mut end = 0;
     for (start, stop) in spans {
@@ -765,7 +799,8 @@ where
       let feed = if t.name == "root" {
         if t.cell_base != 0
           || t.rows != 1
-          || t.width as usize != inputs.publics + inputs.outputs.len()
+          || inputs.publics.checked_add(inputs.outputs.len())
+            != Some(t.width as usize)
         {
           return Err("SCS root table is not the publics and outputs".into());
         }
@@ -828,9 +863,13 @@ where
       .tables
       .iter()
       .map(|t| {
-        (t.cell_base, t.cell_base + u64::from(t.rows) * u64::from(t.width))
+        let stop = u64::from(t.rows)
+          .checked_mul(u64::from(t.width))
+          .and_then(|span| t.cell_base.checked_add(span))
+          .ok_or_else(|| format!("{}: SCS table cell range overflow", t.name))?;
+        Ok((t.cell_base, stop))
       })
-      .collect();
+      .collect::<Result<_, String>>()?;
     spans.sort();
     let mut end = 0u64;
     for (start, stop) in spans {
@@ -1062,6 +1101,55 @@ mod tests {
     assert!(serialize_binary_witness::<Bls12381Curve>(4, &[seven]).is_err());
     assert!(Inputs::from_ixscs(b"badmagic").is_err());
     assert!(Inputs::from_ixscs(b"ixscs001short").is_err());
+  }
+
+  #[test]
+  fn inputs_from_ixscs_rejects_unbounded_tables_and_invalid_bounds() {
+    let make_header = |fields: [u64; 10]| -> Vec<u8> {
+      let mut buf = Vec::from(&b"ixscs001"[..]);
+      for f in fields {
+        buf.extend_from_slice(&f.to_le_bytes());
+      }
+      buf
+    };
+
+    // 88-byte crafted header with huge tables_len must fail cleanly without OOM.
+    let huge_tables = make_header([1, 0, 1, 0, 0, 0, 0, 0, 0, u64::MAX]);
+    assert!(Inputs::from_ixscs(&huge_tables).is_err());
+
+    let over_cap_tables = make_header([1, 0, 1, 0, 0, 0, 0, 0, 0, 1 << 16]);
+    assert!(Inputs::from_ixscs(&over_cap_tables).is_err());
+
+    // tables_len within cap but exceeding remaining bytes must fail before alloc.
+    let mut trunc_tables = make_header([1, 0, 1, 0, 0, 0, 0, 0, 0, 100]);
+    trunc_tables.extend_from_slice(&[0u8; 9]); // 1 wire hint (input)
+    assert!(Inputs::from_ixscs(&trunc_tables).is_err());
+
+    // publics == 0 rejected.
+    let mut zero_pub = make_header([0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    zero_pub.extend_from_slice(&[0u8; 9]);
+    assert!(Inputs::from_ixscs(&zero_pub).is_err());
+
+    // publics > cells rejected (wire 0 is HINT_FREE=4, so cells=0 < publics=1).
+    let mut pub_gt_cells = make_header([1, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    pub_gt_cells.extend_from_slice(&[4, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert!(Inputs::from_ixscs(&pub_gt_cells).is_err());
+
+    // output wire >= cells rejected.
+    let mut bad_output = make_header([1, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    bad_output.extend_from_slice(&5u32.to_le_bytes()); // output wire 5 >= cells=1
+    bad_output.extend_from_slice(&[0u8; 9]); // 1 input wire
+    assert!(Inputs::from_ixscs(&bad_output).is_err());
+
+    // Table span overflow (cell_base + rows * width overflows u64) rejected.
+    let mut span_overflow = make_header([1, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
+    span_overflow.extend_from_slice(&[0u8; 9]); // 1 input wire
+    span_overflow.extend_from_slice(&4u16.to_le_bytes());
+    span_overflow.extend_from_slice(b"root");
+    span_overflow.extend_from_slice(&u64::MAX.to_le_bytes()); // cell_base
+    span_overflow.extend_from_slice(&1u32.to_le_bytes()); // rows
+    span_overflow.extend_from_slice(&1u32.to_le_bytes()); // width
+    assert!(Inputs::from_ixscs(&span_overflow).is_err());
   }
 
   #[test]

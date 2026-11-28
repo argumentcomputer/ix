@@ -1053,3 +1053,338 @@ fn dev_srs_never_emits_unmarked_plonk_solidity_and_ceremony_emits_clean() {
     "Bls12381PlonkVerifier.sol"
   );
 }
+
+#[test]
+fn curve_specific_solidity_exporters_and_vk_validate_structure_enforce_bounds() {
+  // BN254 VK
+  let (bn_scs_bytes, _, _) = build_rich_scs::<Bn254>(0);
+  let bn_scs = ScsFile::<Bn254>::parse(&bn_scs_bytes).unwrap();
+  let bn_domain = domain_size_for_scs(&bn_scs).unwrap();
+  let bn_srs = Srs::<Bn254>::unsafe_dev_setup(
+    (bn_domain + 3).next_power_of_two(),
+    b"n2-n8-bn254",
+  );
+  let (_, bn_vk) =
+    setup(&bn_scs, &bn_srs, &PlonkAccelerator::<Bn254>::cpu()).unwrap();
+
+  // BLS12-381 VK
+  let (bls_scs_bytes, _, _) = build_rich_scs::<Bls12381>(0);
+  let bls_scs = ScsFile::<Bls12381>::parse(&bls_scs_bytes).unwrap();
+  let bls_domain = domain_size_for_scs(&bls_scs).unwrap();
+  let bls_srs = Srs::<Bls12381>::unsafe_dev_setup(
+    (bls_domain + 3).next_power_of_two(),
+    b"n2-n8-bls12-381",
+  );
+  let (_, bls_vk) =
+    setup(&bls_scs, &bls_srs, &PlonkAccelerator::<Bls12381>::cpu()).unwrap();
+
+  // N-2: Direct curve-specific exporters must enforce VK structure and nc == 1.
+  {
+    let mut zero_qcp = bn_vk.clone();
+    zero_qcp.qcp.clear();
+    zero_qcp.commitment_constraint_indexes.clear();
+    assert!(export_bn254_solidity(&zero_qcp).is_err());
+
+    let mut two_qcp = bn_vk.clone();
+    two_qcp.qcp.push(bn_vk.qcp[0]);
+    two_qcp
+      .commitment_constraint_indexes
+      .push(bn_vk.commitment_constraint_indexes[0]);
+    assert!(export_bn254_solidity(&two_qcp).is_err());
+
+    let mut inf_g2 = bn_vk.clone();
+    inf_g2.g2 = ark_bn254::G2Affine::identity();
+    inf_g2.tau_g2 = ark_bn254::G2Affine::identity();
+    assert!(export_bn254_solidity(&inf_g2).is_err());
+
+    let mut inf_g1 = bn_vk.clone();
+    inf_g1.g1 = ark_bn254::G1Affine::identity();
+    assert!(export_bn254_solidity(&inf_g1).is_err());
+  }
+  {
+    let mut zero_qcp = bls_vk.clone();
+    zero_qcp.qcp.clear();
+    zero_qcp.commitment_constraint_indexes.clear();
+    assert!(export_bls12_381_solidity(&zero_qcp).is_err());
+
+    let mut two_qcp = bls_vk.clone();
+    two_qcp.qcp.push(bls_vk.qcp[0]);
+    two_qcp
+      .commitment_constraint_indexes
+      .push(bls_vk.commitment_constraint_indexes[0]);
+    assert!(export_bls12_381_solidity(&two_qcp).is_err());
+
+    let mut inf_g2 = bls_vk.clone();
+    inf_g2.g2 = ark_bls12_381::G2Affine::identity();
+    inf_g2.tau_g2 = ark_bls12_381::G2Affine::identity();
+    assert!(export_bls12_381_solidity(&inf_g2).is_err());
+  }
+
+  // N-8: num_public_inputs >= domain_size must be rejected even when
+  // commitment_constraint_indexes is empty.
+  let mut bad_pub_vk = bn_vk.clone();
+  bad_pub_vk.qcp.clear();
+  bad_pub_vk.commitment_constraint_indexes.clear();
+  bad_pub_vk.num_public_inputs = bad_pub_vk.domain_size;
+  assert!(bad_pub_vk.validate_structure().is_err());
+  bad_pub_vk.num_public_inputs = bad_pub_vk.domain_size - 1;
+  assert!(bad_pub_vk.validate_structure().is_ok());
+}
+
+#[test]
+fn solver_handles_post_commitment_intra_unit_deps_and_false_singleton_cycles() {
+  use ark_bn254::Fr;
+  use ark_ff::Field;
+
+  const C_POS1: u32 = 0;
+  const C_NEG1: u32 = 1;
+  const C_POS2: u32 = 2;
+  let coeffs = vec![Fr::from(1u64), -Fr::from(1u64), Fr::from(2u64)];
+
+  // Case 1: Quotient intra-unit dependency (`q1 = x / gamma`, `q2 = x / q1`)
+  // AND acyclic singleton-unit-singleton (`q1 -> a -> q3`, where `q1, q2, q3`
+  // start in the same Quotients unit).
+  // Wires:
+  //   0: pub0 = 6 (input)
+  //   1: x = 12 (input, committed)
+  //   2: gamma (challenge)
+  //   3: q1 = x / gamma          (gate 1: q1 * gamma - x = 0)
+  //   4: q2 = x / q1             (gate 2: q2 * q1 - x = 0)  [intra-unit dep on q1]
+  //   5: a  = q1 + 2*pub0        (gate 3: q1 + 2*pub0 - a = 0) [singleton]
+  //   6: q3 = a / gamma          (gate 4: q3 * gamma - a = 0)  [unit dep on a]
+  //   7: c1 = pub0 + q2          (gate 5: pub0 + q2 - c1 = 0)  [chain wire 0]
+  //   8: c2 = c1 + 2*c3          (gate 6: c1 + 2*c3 - c2 = 0)  [forward intra-chain dep!]
+  //   9: c3 = a + 2*pub0         (gate 7: a + 2*pub0 - c3 = 0) [chain wire 2, but base=a!]
+  // Notice gate order puts `a` (wire 5) FIRST in post-commit gates so DFS
+  // starts at singleton `a` -> enters Quotients unit `{q1, q2, q3}` -> sees
+  // `q3` depends on `a` (false singleton-unit cycle!) AND `q2` depends on `q1`!
+  let gates = vec![
+    // Gate 0 (pre): 2*pub0 - x = 0
+    PackedGate {
+      a: 0,
+      b: 0,
+      c: 1,
+      sel: SEL_L | SEL_O,
+      alpha_id: C_POS2,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 1 (post): singleton `a = q1 + 2*pub0` (placed first so root = a)
+    PackedGate {
+      a: 3,
+      b: 0,
+      c: 5,
+      sel: SEL_L | SEL_R | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS2,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 2 (post): quotient `q1 * gamma - x = 0`
+    PackedGate {
+      a: 3,
+      b: 2,
+      c: 1,
+      sel: SEL_M | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 3 (post): quotient `q2 * q1 - x = 0` (depends on q1 in same batch!)
+    PackedGate {
+      a: 4,
+      b: 3,
+      c: 1,
+      sel: SEL_M | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 4 (post): quotient `q3 * gamma - a = 0` (depends on singleton `a`!)
+    PackedGate {
+      a: 6,
+      b: 2,
+      c: 5,
+      sel: SEL_M | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 5 (post): chain `c1 = pub0 + 1*q2` (link pred = pub0, other = q2)
+    PackedGate {
+      a: 0,
+      b: 4,
+      c: 7,
+      sel: SEL_L | SEL_R | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 6 (post): chain `c2 = c1 + 2*c3` (link pred = c1, forward other = c3!)
+    PackedGate {
+      a: 7,
+      b: 9,
+      c: 8,
+      sel: SEL_L | SEL_R | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS2,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    // Gate 7 (post): chain `c3 = c2?` No, make `c3` part of same chain? Wait:
+    // if `c3 = c1 + 2*a` -> `c2 = c1 + 2*c3` is already acyclic; to put `c3` in
+    // the SAME chain segment AFTER `c2`, `c3` would depend on `c2` (which IS a
+    // real cycle with `c2` depending on `c3`!). Instead, test an acyclic
+    // `singleton -> chain -> singleton` false cycle:
+    //   c1 = pub0 + 2*q1   (chain wire 0, base = pub0)
+    //   s_mid = c1 + 2*pub0 (singleton depending on c1)
+    //   c2 = c1 + 2*s_mid  (chain wire 1, depending on s_mid -> false cycle!)
+    PackedGate {
+      a: 7,
+      b: 0,
+      c: 9,
+      sel: SEL_L | SEL_R | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS2,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+  ];
+  let hints = vec![
+    WireHint::Input,            // 0: pub0
+    WireHint::Input,            // 1: x
+    WireHint::Challenge,        // 2: gamma
+    WireHint::Solve { gate: 2 }, // 3: q1
+    WireHint::Solve { gate: 3 }, // 4: q2
+    WireHint::Solve { gate: 1 }, // 5: a
+    WireHint::Solve { gate: 4 }, // 6: q3
+    WireHint::Solve { gate: 5 }, // 7: c1
+    WireHint::Solve { gate: 6 }, // 8: c2
+    WireHint::Solve { gate: 7 }, // 9: s_mid = c1 + 2*pub0
+  ];
+  let builder = ScsBuilder::<Bn254> {
+    publics: 1,
+    wires: hints.len(),
+    pre: 1,
+    gamma: 2,
+    beta: 5,
+    outputs: vec![],
+    coeffs: coeffs.clone(),
+    gates,
+    commits: vec![1],
+    hints,
+    tables: vec![
+      Table { name: "root".into(), cell_base: 0, rows: 1, width: 1 },
+      Table { name: "witness".into(), cell_base: 1, rows: 1, width: 1 },
+    ],
+  };
+  let scs = ScsFile::<Bn254>::parse(&builder.encode()).unwrap();
+  let pub0 = Fr::from(6u64);
+  let x = Fr::from(12u64);
+  let gamma = Fr::from(3u64);
+  let pre = solve_pre_commitment(&scs, &[pub0, x]).unwrap();
+  let wires = solve_post_commitment(&scs, pre, gamma).unwrap();
+
+  let q1 = x * gamma.inverse().unwrap();
+  let q2 = x * q1.inverse().unwrap();
+  let a = q1 + Fr::from(2u64) * pub0;
+  let q3 = a * gamma.inverse().unwrap();
+  let c1 = pub0 + q2;
+  let s_mid = c1 + Fr::from(2u64) * pub0;
+  let c2 = c1 + Fr::from(2u64) * s_mid;
+  assert_eq!(wires[3], q1);
+  assert_eq!(wires[4], q2);
+  assert_eq!(wires[5], a);
+  assert_eq!(wires[6], q3);
+  assert_eq!(wires[7], c1);
+  assert_eq!(wires[8], c2);
+  assert_eq!(wires[9], s_mid);
+
+  // Case 2: Genuine cycle (`w3 = w4 + 1`, `w4 = w3 + 1`) must still error cleanly.
+  let cyc_gates = vec![
+    PackedGate {
+      a: 0,
+      b: 0,
+      c: 1,
+      sel: SEL_L | SEL_O,
+      alpha_id: C_POS2,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 0,
+    },
+    PackedGate {
+      a: 4,
+      b: 0,
+      c: 3,
+      sel: SEL_L | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 1,
+    },
+    PackedGate {
+      a: 3,
+      b: 0,
+      c: 4,
+      sel: SEL_L | SEL_O,
+      alpha_id: C_POS1,
+      beta_id: C_POS1,
+      omega_id: C_NEG1,
+      qc: 1,
+    },
+  ];
+  let cyc_hints = vec![
+    WireHint::Input,
+    WireHint::Input,
+    WireHint::Challenge,
+    WireHint::Solve { gate: 1 },
+    WireHint::Solve { gate: 2 },
+  ];
+  let cyc_scs = ScsFile::<Bn254>::parse(
+    &ScsBuilder::<Bn254> {
+      publics: 1,
+      wires: cyc_hints.len(),
+      pre: 1,
+      gamma: 2,
+      beta: 3,
+      outputs: vec![],
+      coeffs,
+      gates: cyc_gates,
+      commits: vec![1],
+      hints: cyc_hints,
+      tables: vec![
+        Table { name: "root".into(), cell_base: 0, rows: 1, width: 1 },
+        Table { name: "witness".into(), cell_base: 1, rows: 1, width: 1 },
+      ],
+    }
+    .encode(),
+  )
+  .unwrap();
+  let pre_cyc = solve_pre_commitment(&cyc_scs, &[pub0, x]).unwrap();
+  let err = solve_post_commitment(&cyc_scs, pre_cyc, gamma).unwrap_err();
+  assert!(err.contains("cyclic"), "unexpected cycle error: {err}");
+}
+
+#[test]
+fn parse_hex_digest_rejects_utf8_non_ascii_and_plus_sign() {
+  // 32 × 2-byte UTF-8 character 'é' = 64 bytes; must return Err, never panic!
+  let non_ascii_64 = "é".repeat(32);
+  assert_eq!(non_ascii_64.len(), 64);
+  assert!(parse_hex_digest(&non_ascii_64).is_err());
+
+  // Leading '+' accepted by raw u8::from_str_radix("+f", 16) must be rejected!
+  let mut plus_hex = "00".repeat(32);
+  plus_hex.replace_range(0..2, "+f");
+  assert!(parse_hex_digest(&plus_hex).is_err());
+
+  // Valid lowercase/uppercase hex still parses cleanly.
+  let valid = format!("{}{}", "ab".repeat(16), "CD".repeat(16));
+  let parsed = parse_hex_digest(&valid).unwrap();
+  assert_eq!(parsed[0], 0xab);
+  assert_eq!(parsed[31], 0xcd);
+}

@@ -400,6 +400,18 @@ pub(super) fn retain<C: KzgCurve>(
   Some(Arc::new(ResidentPolynomial { reservation, context: context as usize }))
 }
 
+/// Host-backed batched FFT/IFFT over the leased sppark CUDA devices.
+pub(crate) fn fft_host_columns<C: KzgCurve>(
+  inputs: &[&[C::Fr]],
+  lg: usize,
+  inverse: bool,
+  shift: C::Fr,
+) -> Vec<Vec<C::Fr>> {
+  let host_inputs: Vec<(&[C::Fr], Option<&ResidentPolynomial<C>>)> =
+    inputs.iter().map(|&col| (col, None)).collect();
+  fft_columns::<C>(&host_inputs, lg, inverse, shift)
+}
+
 /// Assign resident inputs to their owning device, balancing host inputs
 /// across the remaining queues. Each queue has at most two full-size working
 /// buffers.
@@ -612,7 +624,7 @@ pub(super) fn interpolate_columns<C: KzgCurve>(
   (outputs, residents)
 }
 
-pub(super) fn msm<C: KzgCurve>(
+pub(crate) fn msm<C: KzgCurve>(
   points: &[G1AffineOf<C>],
   scalars: &[C::Fr],
 ) -> G1ProjectiveOf<C> {
@@ -627,7 +639,7 @@ fn msm_chunked<C: KzgCurve>(
   msm_columns_chunked::<C>(points, &[scalars], chunk_limit).remove(0)
 }
 
-pub(super) fn msm_columns<C: KzgCurve>(
+pub(crate) fn msm_columns<C: KzgCurve>(
   points: &[G1AffineOf<C>],
   columns: &[&[C::Fr]],
 ) -> Vec<G1ProjectiveOf<C>> {

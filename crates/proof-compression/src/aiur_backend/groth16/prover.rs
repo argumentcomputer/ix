@@ -109,7 +109,11 @@ impl Proof {
       .map_err(|e| format!("compressed proof.B invalid: {e}"))?;
     let c = G1Affine::deserialize_compressed(&bytes[96..128])
       .map_err(|e| format!("compressed proof.C invalid: {e}"))?;
-    Ok(Self { a, b, c })
+    let proof = Self { a, b, c };
+    if proof.to_compressed_bytes().as_slice() != bytes {
+      return Err("non-canonical compressed Groth16 proof encoding".into());
+    }
+    Ok(proof)
   }
 }
 
@@ -337,11 +341,10 @@ pub fn prove_with_blinding_accel(
 
 #[cfg(feature = "cuda")]
 mod cuda_impl {
-  use crate::kzg::cuda::CudaCurve;
+  use crate::kzg::cuda::{CudaCurve, msm};
   use crate::kzg::curve::{Bn254, KzgCurve};
   use ark_bn254::{Fr, G1Affine, G1Projective};
   use ark_ff::PrimeField;
-  use std::ffi::c_void;
 
   pub(super) fn ensure_device() -> Result<i32, String> {
     let fq = Bn254::fq_abi_triple();
@@ -365,45 +368,10 @@ mod cuda_impl {
     Ok(ordinal)
   }
 
+  /// Dispatches through `crate::kzg::cuda::msm`, which acquires exclusive
+  /// per-device `Devices` leases (preventing `TransferRing` races across
+  /// concurrent KZG/PLONK/Groth16 callers) and chunks large MSMs to fit VRAM.
   pub(super) fn msm_g1(bases: &[G1Affine], scalars: &[Fr]) -> G1Projective {
-    let device = ensure_device().expect("BN254 CUDA device validated");
-    let mut context: *mut c_void = std::ptr::null_mut();
-    let code = unsafe {
-      Bn254::ffi_msm_create(
-        device,
-        &mut context,
-        bases.as_ptr().cast(),
-        bases.len(),
-      )
-    };
-    assert_eq!(code, 0, "Groth16 CUDA G1 MSM upload failed ({code})");
-    assert!(!context.is_null());
-
-    let mut out = [<Bn254 as CudaCurve>::FqLimbs::default(); 3];
-    let invoke_code = unsafe {
-      Bn254::ffi_msm_invoke(
-        device,
-        context,
-        &mut out,
-        scalars.as_ptr().cast(),
-        scalars.len(),
-        std::ptr::null(),
-      )
-    };
-    let destroy_code = unsafe { Bn254::ffi_msm_destroy(device, context) };
-    assert_eq!(
-      invoke_code, 0,
-      "Groth16 CUDA G1 MSM invoke failed ({invoke_code})"
-    );
-    assert_eq!(
-      destroy_code, 0,
-      "Groth16 CUDA G1 MSM destroy failed ({destroy_code})"
-    );
-
-    G1Projective::new_unchecked(
-      Bn254::fq_from_mont_limbs_unchecked(out[0]),
-      Bn254::fq_from_mont_limbs_unchecked(out[1]),
-      Bn254::fq_from_mont_limbs_unchecked(out[2]),
-    )
+    msm::<Bn254>(bases, scalars)
   }
 }

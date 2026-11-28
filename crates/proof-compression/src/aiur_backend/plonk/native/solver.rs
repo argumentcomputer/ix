@@ -439,6 +439,32 @@ struct PostUnit {
   dissolved: bool,
 }
 
+fn dissolve_unit(
+  u_idx: usize,
+  units: &mut [PostUnit],
+  chains: &mut [ChainInfo],
+  unit_of: &mut [u32],
+  active_units: &mut Vec<usize>,
+) {
+  let to_dissolve: Vec<usize> = match units[u_idx].kind {
+    UnitKind::Quotients => vec![u_idx],
+    UnitKind::Chain { chain_idx, seg_idx } => {
+      let tail = chains[chain_idx].units[seg_idx..].to_vec();
+      chains[chain_idx].units.truncate(seg_idx);
+      tail
+    },
+  };
+  for k in to_dissolve {
+    for &w in &units[k].ws {
+      unit_of[w as usize] = u32::MAX;
+    }
+    units[k].ws.clear();
+    units[k].active = false;
+    units[k].dissolved = true;
+  }
+  active_units.retain(|&u| !units[u].dissolved);
+}
+
 /// Phase 2: inject `gamma_challenge` at `scs.gamma`, solve all remaining
 /// post-commitment wires using batched Montgomery inversions for quotients and
 /// segmented chains for running sums, and verify 100% of gates `0..scs.gates`.
@@ -516,13 +542,22 @@ pub fn solve_post_commitment<C: KzgCurve>(
       continue;
     }
     let mut ws = Vec::new();
+    let mut visited = HashSet::new();
     let mut cur = x;
+    let mut cyclic = false;
     loop {
+      if !visited.insert(cur) {
+        cyclic = true;
+        break;
+      }
       ws.push(cur);
       match next_map.get(&cur) {
         Some(&nxt) => cur = nxt,
         None => break,
       }
+    }
+    if cyclic {
+      continue;
     }
     let chain_idx = chains.len();
     let mut chain_units = Vec::new();
@@ -544,6 +579,8 @@ pub fn solve_post_commitment<C: KzgCurve>(
   }
 
   let mut active_single: HashSet<u32> = HashSet::new();
+  let mut active_units: Vec<usize> = Vec::new();
+  let mut seen_in_unit: HashSet<u32> = HashSet::new();
   let mut stack: Vec<u32> = Vec::new();
   let mut deps: Vec<u32> = Vec::new();
   let mut reads: Vec<u32> = Vec::new();
@@ -586,14 +623,45 @@ pub fn solve_post_commitment<C: KzgCurve>(
           }
         } else {
           let u_idx = u_id as usize;
+          let is_quotients = matches!(units[u_idx].kind, UnitKind::Quotients);
+          let mut intra_unit_conflict = false;
+          seen_in_unit.clear();
           for &w in &units[u_idx].ws {
             reads.clear();
             wire_reads(scs, w, &mut reads)?;
             for &d in &reads {
-              if !assigned[d as usize] && unit_of[d as usize] != u_id {
-                deps.push(d);
+              if !assigned[d as usize] {
+                if unit_of[d as usize] != u_id {
+                  deps.push(d);
+                } else if is_quotients || !seen_in_unit.contains(&d) {
+                  // Quotients evaluate all inputs before writing any outputs,
+                  // and Chain segments only allow strictly earlier intra-unit
+                  // reads; dissolve the unit so singletons solve in order.
+                  intra_unit_conflict = true;
+                  break;
+                }
               }
             }
+            if intra_unit_conflict {
+              break;
+            }
+            seen_in_unit.insert(w);
+          }
+          if intra_unit_conflict {
+            dissolve_unit(
+              u_idx,
+              &mut units,
+              &mut chains,
+              &mut unit_of,
+              &mut active_units,
+            );
+            for u in active_units.drain(..) {
+              units[u].active = false;
+            }
+            active_single.clear();
+            stack.clear();
+            stack.push(root);
+            continue;
           }
           if let UnitKind::Chain { chain_idx, seg_idx } = units[u_idx].kind {
             let base = chains[chain_idx].base;
@@ -617,34 +685,38 @@ pub fn solve_post_commitment<C: KzgCurve>(
             units[u_id as usize].active
           };
           if is_act {
-            if u_id == u32::MAX {
-              return Err(format!("wire {y} has a cyclic self-dependency"));
-            }
-            // Dissolve this group (and remaining segments of its chain) into
-            // singletons to break false group-level cycles.
-            let u_idx = u_id as usize;
-            let to_dissolve: Vec<usize> = match units[u_idx].kind {
-              UnitKind::Quotients => vec![u_idx],
-              UnitKind::Chain { chain_idx, seg_idx } => {
-                let tail = chains[chain_idx].units[seg_idx..].to_vec();
-                chains[chain_idx].units.truncate(seg_idx);
-                tail
-              },
+            let victim = if u_id != u32::MAX {
+              Some(u_id as usize)
+            } else {
+              // A singleton-unit-singleton traversal can create a false
+              // group-level cycle; dissolve an active unit on the stack
+              // before declaring a genuine wire cycle.
+              active_units.pop()
             };
-            for k in to_dissolve {
-              for &w in &units[k].ws {
-                unit_of[w as usize] = u32::MAX;
-              }
-              units[k].ws.clear();
-              units[k].active = false;
-              units[k].dissolved = true;
+            let Some(victim) = victim else {
+              return Err(format!("wire {y} has a cyclic self-dependency"));
+            };
+            dissolve_unit(
+              victim,
+              &mut units,
+              &mut chains,
+              &mut unit_of,
+              &mut active_units,
+            );
+            for u in active_units.drain(..) {
+              units[u].active = false;
             }
+            active_single.clear();
+            stack.clear();
+            stack.push(root);
             continue;
           }
           if u_id == u32::MAX {
             active_single.insert(y);
           } else {
-            units[u_id as usize].active = true;
+            let u_idx = u_id as usize;
+            units[u_idx].active = true;
+            active_units.push(u_idx);
           }
           stack.extend_from_slice(&deps);
           continue;
@@ -657,6 +729,11 @@ pub fn solve_post_commitment<C: KzgCurve>(
         } else {
           let u_idx = u_id as usize;
           units[u_idx].active = false;
+          if active_units.last() == Some(&u_idx) {
+            active_units.pop();
+          } else {
+            active_units.retain(|&u| u != u_idx);
+          }
           match units[u_idx].kind {
             UnitKind::Quotients => {
               let ws = &units[u_idx].ws;

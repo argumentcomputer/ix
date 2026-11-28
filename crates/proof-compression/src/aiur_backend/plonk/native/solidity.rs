@@ -91,17 +91,24 @@ fn bls_g1_xy(
   }
 }
 
-/// Export a standalone deterministic Solidity verifier contract for `vk`
-/// (`PlonkVerifier` for BN254 or BLS12-381).
-pub fn export_solidity<C: KzgCurve>(
+fn validate_vk_for_solidity<C: KzgCurve>(
   vk: &VerifyingKey<C>,
-) -> Result<String, String> {
+) -> Result<(), String> {
   vk.validate_structure()?;
   if vk.qcp.len() != 1 || vk.commitment_constraint_indexes.len() != 1 {
     return Err(
       "Solidity verifier export requires exactly one BSB22 commitment".into(),
     );
   }
+  Ok(())
+}
+
+/// Export a standalone deterministic Solidity verifier contract for `vk`
+/// (`PlonkVerifier` for BN254 or BLS12-381).
+pub fn export_solidity<C: KzgCurve>(
+  vk: &VerifyingKey<C>,
+) -> Result<String, String> {
+  validate_vk_for_solidity(vk)?;
   match C::CURVE {
     Curve::Bn254 => {
       // Safe curve-monomorphized conversion via canonical bytes round-trip.
@@ -121,6 +128,7 @@ pub fn export_solidity<C: KzgCurve>(
 pub fn export_bn254_solidity(
   vk: &VerifyingKey<Bn254>,
 ) -> Result<String, String> {
+  validate_vk_for_solidity(vk)?;
   let tail_pos = BN254_TEMPLATE
     .find(HEADER_END_MARKER)
     .ok_or("BN254 Solidity template missing header delimiter")?;
@@ -253,6 +261,7 @@ pub fn export_bn254_solidity(
 pub fn export_bls12_381_solidity(
   vk: &VerifyingKey<Bls12381>,
 ) -> Result<String, String> {
+  validate_vk_for_solidity(vk)?;
   let tail_pos = BLS12_381_TEMPLATE
     .find(HEADER_END_MARKER)
     .ok_or("BLS12-381 Solidity template missing header delimiter")?;
