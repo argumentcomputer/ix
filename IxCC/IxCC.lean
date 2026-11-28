@@ -384,6 +384,7 @@ import IxCC.X86.ByteControl
 import IxCC.X86.ByteEval
 import IxCC.X86.ByteFlags
 import IxCC.X86.Decode
+import IxCC.X86.DecodeFast
 import IxCC.X86.DecodeWindow
 import IxCC.X86.ELF
 import IxCC.X86.ELFLink
