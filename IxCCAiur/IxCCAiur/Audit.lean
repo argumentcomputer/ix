@@ -9,6 +9,7 @@ import IxCCAiur.WitnessIO
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.CompressionIntrinsicsProof
+import IxCCAiur.EvalAbi
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -2659,5 +2660,192 @@ set_option pp.deepTerms true in
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.compressionCert_witness_bls12381' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressionIntrinsicsProof.compressionCert_witness_bls12381
+
+/-! ## 11. Canonical `ixonAddrPair` Eval ABI (`EvalAbi`) -/
+
+/--
+info: EvalAbi.evalAbi_claim_format : ∀ (F : Type) [inst : Field F] (vkDigest : Ixon.Address) (entryIdx : UInt64)
+  (inAddr outAddr : Ixon.Address),
+  let stmt := EvalAbi.mkIxonAddrPairStatement vkDigest entryIdx inAddr outAddr;
+  let claim := EvalAbi.ixonAddrPairClaim entryIdx inAddr outAddr;
+  claim.size = 18 ∧
+    claim = stmt.expectedMultiStarkClaim ∧
+      stmt.codecTag = 1 ∧
+        claim[0] = 1 ∧
+          claim[1] = entryIdx ∧
+            claim.extract 2 10 = EvalAbi.pack32 inAddr ∧
+              claim.extract 10 18 = EvalAbi.pack32 outAddr ∧
+                (∀ (i : Fin 8), stmt.pubInputs[↑i].toNat < 2 ^ 32) ∧
+                  (∀ (i : Fin 8), stmt.pubOutputs[↑i].toNat < 2 ^ 32) ∧
+                    (EvalAbi.ixonAddrPairClaimFields F entryIdx inAddr outAddr).length = 18 ∧
+                      List.map (fun w => ↑w.toNat) claim.toList =
+                        EvalAbi.ixonAddrPairClaimFields F entryIdx inAddr outAddr
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.evalAbi_claim_format
+/-- info: 'IxCC.AiurBackend.EvalAbi.evalAbi_claim_format' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.evalAbi_claim_format
+
+/--
+info: @EvalAbi.evalAbiWrapper_eval_inv : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F]
+  {world : Aiur.Generic.SourceSemantics.World F},
+  Aiur.Library.U32.Compatible F →
+    WitnessIO.StarkIOWorld world →
+      WitnessIO.KzgIOWorld world →
+        Blake3Spec.Blake3Contracts world →
+          ∀ {wrapperEntry checkFnName : String} {chKind : WitnessIO.WitnessChannelKind} {chIn chOut : ℕ},
+            Lower.hasDoubleColon checkFnName.toList = true →
+              Gadgets.WorldHasFn world wrapperEntry EvalAbi.inParamNames
+                  (Lower.qualifyExprF F (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
+                ∀ {inAddr : Ixon.Address} {h h' : Aiur.Heap F} {r : Aiur.SourceValue F},
+                  Aiur.Generic.SourceSemantics.EvalFn world wrapperEntry
+                      (List.map Aiur.Value.field (EvalAbi.pack32Fields F inAddr)) h r h' →
+                    ∃ bsIn bsOut ptrIn ptrOut hMid hCheck outAddr,
+                      h.Extends hMid ∧
+                        hMid.Extends hCheck ∧
+                          hCheck.Extends h' ∧
+                            WitnessIO.isValidByteList (List.map UInt8.toNat bsIn) ∧
+                              WitnessIO.isValidByteList (List.map UInt8.toNat bsOut) ∧
+                                WitnessIO.ByteStreamRel hMid bsIn ptrIn ∧
+                                  WitnessIO.ByteStreamRel hMid bsOut ptrOut ∧
+                                    Aiur.Library.Blake3.hashModel bsIn = EvalAbi.pack32CV inAddr ∧
+                                      (Blake3.Pure.NativeInput bsIn →
+                                          Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr) ∧
+                                        Aiur.Generic.SourceSemantics.EvalFn world checkFnName [ptrIn, ptrOut] hMid
+                                            (Aiur.Value.field 1) hCheck ∧
+                                          outAddr =
+                                              EvalAbi.digestToAddress
+                                                (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bsOut)) ∧
+                                            (Blake3.Pure.NativeInput bsOut →
+                                                Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr) ∧
+                                              r =
+                                                Aiur.Value.tuple
+                                                  (List.map Aiur.Value.field (EvalAbi.pack32Fields F outAddr))
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.evalAbiWrapper_eval_inv
+/-- info: 'IxCC.AiurBackend.EvalAbi.evalAbiWrapper_eval_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.evalAbiWrapper_eval_inv
+
+/--
+info: @EvalAbi.evalAbi_sound : ∀ {Arg Res : Type} {moduleProg : Aiur.Modules.Program Claim.G}
+  {prepared : Aiur.Modules.Prepared moduleProg},
+  WitnessIO.StarkIOWorld prepared.environment.source.world →
+    WitnessIO.KzgIOWorld prepared.environment.source.world →
+      Blake3Spec.checkBlake3World prepared.environment.source = true →
+        ∀ {wrapperEntry checkFnName : String} {chKind : WitnessIO.WitnessChannelKind} {chIn chOut : ℕ},
+          Lower.hasDoubleColon checkFnName.toList = true →
+            Gadgets.WorldHasFn prepared.environment.source.world wrapperEntry EvalAbi.inParamNames
+                (Lower.qualifyExprF Claim.G (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
+              ∀ {targetAddr : Ixon.Address} {codec : EvalAbi.ValueCodec Arg Res} {Rel : Arg → Res → Prop},
+                EvalAbi.InnerEvalAbiSound prepared.environment.source.world checkFnName targetAddr codec Rel →
+                  ∀ {inAddr outAddr : Ixon.Address},
+                    EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr →
+                      ∀ {bytesInRef : ByteArray},
+                        Ixon.Address.blake3Pure bytesInRef = inAddr →
+                          ∃ bytesIn bytesOut,
+                            Ixon.Address.blake3Pure bytesIn = inAddr ∧
+                              Ixon.Address.blake3Pure bytesOut = outAddr ∧
+                                (EvalAbi.Blake3Collision bytesIn bytesInRef ∨
+                                  EvalAbi.WellFormedEvalPair targetAddr codec Rel bytesInRef bytesOut)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.evalAbi_sound
+/-- info: 'IxCC.AiurBackend.EvalAbi.evalAbi_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.evalAbi_sound
+
+/--
+info: @EvalAbi.evalAbi_sound_typedCert : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {shapeCert : Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+      {innerProg : Aiur.Modules.Program Claim.G} {innerPrepared : Aiur.Modules.Prepared innerProg} {exportIdx : ℕ}
+      {g : Fir.FunId} (cert : CompiledCert.TypedCert innerPrepared exportIdx),
+      f.fir.exports[exportIdx]? = some g →
+        ∀ {retR : TypedRep.Rep},
+          lp.exportReps[exportIdx]? = some retR →
+            retR.isFieldNat = true →
+              ∀ {shapes : SrcShape.Cert} {moduleProg : Aiur.Modules.Program Claim.G}
+                {prepared : Aiur.Modules.Prepared moduleProg},
+                WitnessIO.StarkIOWorld prepared.environment.source.world →
+                  WitnessIO.KzgIOWorld prepared.environment.source.world →
+                    Blake3Spec.checkBlake3World prepared.environment.source = true →
+                      ∀ {wrapperEntry checkFnName : String} {chKind : WitnessIO.WitnessChannelKind} {chIn chOut : ℕ},
+                        Lower.hasDoubleColon checkFnName.toList = true →
+                          Gadgets.WorldHasFn prepared.environment.source.world wrapperEntry EvalAbi.inParamNames
+                              (Lower.qualifyExprF Claim.G (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
+                            ∀ {targetAddr : Ixon.Address},
+                              (∀ (bsIn bsOut : List UInt8) (ptrIn ptrOut : Aiur.SourceValue Claim.G)
+                                  (hMid hCheck : Aiur.Heap Claim.G),
+                                  WitnessIO.ByteStreamRel hMid bsIn ptrIn →
+                                    WitnessIO.ByteStreamRel hMid bsOut ptrOut →
+                                      Aiur.Generic.SourceSemantics.EvalFn prepared.environment.source.world checkFnName
+                                          [ptrIn, ptrOut] hMid (Aiur.Value.field 1) hCheck →
+                                        Blake3.Pure.NativeInput bsIn ∧
+                                          Blake3.Pure.NativeInput bsOut ∧
+                                            ∃ dec dIn argExprs as y dOut,
+                                              Ixon.V3.decodeConstant { data := bsIn.toArray } = Except.ok dec ∧
+                                                EvalAbi.EvalCallShape targetAddr dec.value dIn argExprs ∧
+                                                  EvalAbi.natValueCodec.decodeArgs dec.value argExprs =
+                                                      some (List.map ZMod.val as) ∧
+                                                    Claim.Accepted innerPrepared exportIdx
+                                                        (List.map Aiur.Value.field as) (Aiur.Value.field Claim.G y) ∧
+                                                      f.Covered c (exportIdx, List.map ZMod.val as) ∧
+                                                        Progress.checkShape f.src shapes exportIdx as.length = true ∧
+                                                          EvalAbi.EvalResultShape dIn
+                                                              (EvalAbi.natValueCodec.encodeOutput dIn (ZMod.val y)) dOut
+                                                              (EvalAbi.natValueCodec.encodeResultExpr (ZMod.val y)) ∧
+                                                            { data := bsOut.toArray } =
+                                                              Ixon.V3.constantBytes
+                                                                (EvalAbi.natValueCodec.encodeOutput dIn (ZMod.val y))) →
+                                ∀ {inAddr outAddr : Ixon.Address},
+                                  EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr →
+                                    ∀ {bytesInRef : ByteArray},
+                                      Ixon.Address.blake3Pure bytesInRef = inAddr →
+                                        ∃ bytesIn bytesOut,
+                                          Ixon.Address.blake3Pure bytesIn = inAddr ∧
+                                            Ixon.Address.blake3Pure bytesOut = outAddr ∧
+                                              (EvalAbi.Blake3Collision bytesIn bytesInRef ∨
+                                                EvalAbi.WellFormedEvalPair targetAddr EvalAbi.natValueCodec
+                                                  (EvalAbi.SrcEvalNatRel f exportIdx) bytesInRef bytesOut)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.evalAbi_sound_typedCert
+/-- info: 'IxCC.AiurBackend.EvalAbi.evalAbi_sound_typedCert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.evalAbi_sound_typedCert
+
+/--
+info: @EvalAbi.evalAbi_deterministic_output : ∀ {Arg Res : Type} {moduleProg : Aiur.Modules.Program Claim.G}
+  {prepared : Aiur.Modules.Prepared moduleProg},
+  WitnessIO.StarkIOWorld prepared.environment.source.world →
+    WitnessIO.KzgIOWorld prepared.environment.source.world →
+      Blake3Spec.checkBlake3World prepared.environment.source = true →
+        ∀ {wrapperEntry checkFnName : String} {chKind : WitnessIO.WitnessChannelKind} {chIn chOut : ℕ},
+          Lower.hasDoubleColon checkFnName.toList = true →
+            Gadgets.WorldHasFn prepared.environment.source.world wrapperEntry EvalAbi.inParamNames
+                (Lower.qualifyExprF Claim.G (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
+              ∀ {targetAddr : Ixon.Address} {codec : EvalAbi.ValueCodec Arg Res} {Rel : Arg → Res → Prop},
+                (∀ (a : Arg) (r₁ r₂ : Res), Rel a r₁ → Rel a r₂ → r₁ = r₂) →
+                  EvalAbi.InnerEvalAbiSound prepared.environment.source.world checkFnName targetAddr codec Rel →
+                    ∀ {inAddr outAddr₁ outAddr₂ : Ixon.Address},
+                      EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr₁ →
+                        EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr₂ →
+                          ∀ {bytesInRef : ByteArray},
+                            Ixon.Address.blake3Pure bytesInRef = inAddr →
+                              outAddr₁ = outAddr₂ ∨ ∃ bytesIn', EvalAbi.Blake3Collision bytesIn' bytesInRef
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.evalAbi_deterministic_output
+/-- info: 'IxCC.AiurBackend.EvalAbi.evalAbi_deterministic_output' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.evalAbi_deterministic_output
 
 end IxCC.AiurBackend.Audit

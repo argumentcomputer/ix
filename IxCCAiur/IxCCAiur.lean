@@ -34,5 +34,6 @@ import IxCCAiur.WitnessIO
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.CompiledCert
+import IxCCAiur.EvalAbi
 import IxCCAiur.Driver
 import IxCCAiur.Audit
