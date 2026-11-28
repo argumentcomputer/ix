@@ -29,6 +29,7 @@ import IxCCCorrect.CanonLaw
 import IxCCCorrect.UniqueEnum
 import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
+import IxCCCorrect.ReadClosure
 import IxCCCorrect.Fence
 
 /-!
