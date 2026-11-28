@@ -7,9 +7,11 @@
 //! controller's statement, so every leaf also checks the Rust fold against
 //! `ixon`. Aggregation advice comes from [`aggregate_controller::streams`].
 use std::{
+  collections::HashMap,
+  hash::Hash,
   path::PathBuf,
   sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
   },
 };
@@ -26,7 +28,9 @@ use aggregate_controller::{
 };
 use aiur::{
   Execution,
+  artifact::Digest,
   field::FieldBackend,
+  hints::HintChannels,
   library::advice::AdviceBuilder,
   trace::stark::{
     BatchProof, ShardFeed, fri_parameter_bytes, planning,
@@ -43,7 +47,7 @@ use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
   request::{IXVM_ENTRY, bind_advice, leaf_advice},
-  system::{Prover, System},
+  system::{ProtocolParameters, Prover, System},
 };
 
 pub const AGGR_ENTRY: &str = "MultiStark::ix_aggr";
@@ -51,8 +55,444 @@ pub const AGGR_ENTRY: &str = "MultiStark::ix_aggr";
 const FORMAL_CALL_CHANNEL: u64 = 1;
 pub const IXVM_MAGIC: &[u8] = b"IXAIUR2\0";
 pub const AGGR_MAGIC: &[u8] = b"IXAGGR2\0";
+/// Magic prefix for dynamically linked `ixcc-aiur` batch proofs.
+pub const DYNAMIC_MAGIC: &[u8] = b"IXAIURD\0";
+/// Default LRU capacity for dynamically registered `ixcc-aiur` circuits per
+/// prover backend and per lane.
+pub const DEFAULT_DYNAMIC_CACHE_CAPACITY: usize = 16;
 
 type Element = <Field as FieldBackend>::Element;
+
+/// Generalized prover target extending [`ChildKind`] (`Ixvm` / `Aggr`) with
+/// dynamically registered `ixcc-aiur` circuits identified by package BLAKE3
+/// digest and entrypoint name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ProverChildKind {
+  Ixvm,
+  Aggr,
+  Dynamic { pkg_digest: Digest, entry: String },
+}
+
+impl ProverChildKind {
+  pub fn dynamic(pkg_digest: Digest, entry: impl Into<String>) -> Self {
+    Self::Dynamic { pkg_digest, entry: entry.into() }
+  }
+
+  pub fn magic(&self) -> &'static [u8] {
+    match self {
+      Self::Ixvm => IXVM_MAGIC,
+      Self::Aggr => AGGR_MAGIC,
+      Self::Dynamic { .. } => DYNAMIC_MAGIC,
+    }
+  }
+
+  pub fn label(&self) -> &'static str {
+    match self {
+      Self::Ixvm => "claim",
+      Self::Aggr => "aggregate",
+      Self::Dynamic { .. } => "dynamic",
+    }
+  }
+}
+
+impl From<ChildKind> for ProverChildKind {
+  fn from(kind: ChildKind) -> Self {
+    match kind {
+      ChildKind::Ixvm => Self::Ixvm,
+      ChildKind::Aggr => Self::Aggr,
+    }
+  }
+}
+
+/// A dynamically proved `ixcc-aiur` batch proof together with its canonical
+/// public claim words (`[1, entry_idx, args..., output...]`) and outputs.
+#[derive(Clone, Debug)]
+pub struct DynamicProof {
+  pub kind: ProverChildKind,
+  pub raw: Arc<[u8]>,
+  pub shards: usize,
+  pub claim: Vec<u64>,
+  pub output: Vec<u64>,
+}
+
+impl DynamicProof {
+  fn new(
+    pkg_digest: Digest,
+    entry: impl Into<String>,
+    proof: &BatchProof,
+    claim: Vec<u64>,
+    output: Vec<u64>,
+  ) -> Result<Self, String> {
+    let raw = proof.to_bytes().map_err(|e| e.to_string())?;
+    Ok(Self {
+      kind: ProverChildKind::dynamic(pkg_digest, entry),
+      raw: raw.into(),
+      shards: proof.proofs.len(),
+      claim,
+      output,
+    })
+  }
+
+  /// Encode with [`DYNAMIC_MAGIC`] prefix followed by canonical `BatchProof` bytes.
+  pub fn encode(&self) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DYNAMIC_MAGIC.len() + self.raw.len());
+    out.extend_from_slice(DYNAMIC_MAGIC);
+    out.extend_from_slice(&self.raw);
+    out
+  }
+
+  /// Decode an encoded [`DYNAMIC_MAGIC`] proof payload, enforcing canonical
+  /// `BatchProof` serialization.
+  pub fn decode(
+    pkg_digest: Digest,
+    entry: impl Into<String>,
+    claim: Vec<u64>,
+    output: Vec<u64>,
+    bytes: &[u8],
+  ) -> Result<Self, String> {
+    let raw = bytes
+      .strip_prefix(DYNAMIC_MAGIC)
+      .ok_or("not a dynamically linked Aiur proof")?;
+    let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+    if batch.to_bytes().map_err(|e| e.to_string())? != raw {
+      return Err("noncanonical or trailing dynamic proof bytes".into());
+    }
+    Ok(Self {
+      kind: ProverChildKind::dynamic(pkg_digest, entry),
+      raw: raw.into(),
+      shards: batch.proofs.len(),
+      claim,
+      output,
+    })
+  }
+}
+
+/// Host-prepared execution of a dynamically linked `ixcc-aiur` circuit, ready
+/// to prove on a lane sharing the host `RecordPool` and GPU resources.
+pub struct DynamicPrepared {
+  pub pkg_digest: Digest,
+  pub entry: String,
+  pub output: Vec<Element>,
+  prepared: HostPrepared<Field>,
+}
+
+impl DynamicPrepared {
+  pub fn record(&self) -> &Execution<Field> {
+    self.prepared.record()
+  }
+
+  pub fn args(&self) -> &[Element] {
+    self.prepared.args()
+  }
+
+  pub fn retained_bytes(&self) -> usize {
+    self.prepared.retained_bytes()
+  }
+}
+
+/// Bounded least-recently-used map with O(1) lookup and deterministic eviction
+/// of the least recently accessed key when inserting past `capacity`.
+#[derive(Debug)]
+struct LruCache<K, V> {
+  capacity: usize,
+  tick: u64,
+  entries: HashMap<K, (u64, V)>,
+}
+
+impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
+  fn new(capacity: usize) -> Result<Self, String> {
+    if capacity == 0 {
+      return Err("dynamic circuit cache capacity must be positive".into());
+    }
+    Ok(Self { capacity, tick: 0, entries: HashMap::with_capacity(capacity) })
+  }
+
+  fn capacity(&self) -> usize {
+    self.capacity
+  }
+
+  fn len(&self) -> usize {
+    self.entries.len()
+  }
+
+  fn is_empty(&self) -> bool {
+    self.entries.is_empty()
+  }
+
+  fn contains_key(&self, key: &K) -> bool {
+    self.entries.contains_key(key)
+  }
+
+  fn next_tick(&mut self) -> u64 {
+    self.tick = self.tick.wrapping_add(1);
+    self.tick
+  }
+
+  fn get(&mut self, key: &K) -> Option<&V> {
+    if !self.entries.contains_key(key) {
+      return None;
+    }
+    let stamp = self.next_tick();
+    let entry = self.entries.get_mut(key)?;
+    entry.0 = stamp;
+    Some(&entry.1)
+  }
+
+  fn insert(&mut self, key: K, value: V) -> Option<(K, V)> {
+    let stamp = self.next_tick();
+    if let Some(slot) = self.entries.get_mut(&key) {
+      slot.0 = stamp;
+      slot.1 = value;
+      return None;
+    }
+    let evicted = if self.entries.len() >= self.capacity {
+      let oldest = self
+        .entries
+        .iter()
+        .min_by_key(|(_, (t, _))| *t)
+        .map(|(k, _)| k.clone());
+      oldest.and_then(|k| self.entries.remove(&k).map(|(_, v)| (k, v)))
+    } else {
+      None
+    };
+    self.entries.insert(key, (stamp, value));
+    evicted
+  }
+
+  fn remove(&mut self, key: &K) -> Option<V> {
+    self.entries.remove(key).map(|(_, v)| v)
+  }
+}
+
+/// LRU-bounded registry of dynamically linked `ixcc-aiur` [`System`]s,
+/// validating that every registered circuit shares the backend's Protocol v6
+/// STARK parameters.
+pub struct DynamicCircuitRegistry {
+  parameters: ProtocolParameters,
+  systems: Mutex<LruCache<Digest, System>>,
+}
+
+impl DynamicCircuitRegistry {
+  pub fn new(
+    parameters: ProtocolParameters,
+    capacity: usize,
+  ) -> Result<Self, String> {
+    Ok(Self { parameters, systems: Mutex::new(LruCache::new(capacity)?) })
+  }
+
+  pub fn parameters(&self) -> ProtocolParameters {
+    self.parameters
+  }
+
+  pub fn capacity(&self) -> usize {
+    self.systems.lock().map_or(0, |guard| guard.capacity())
+  }
+
+  pub fn len(&self) -> usize {
+    self.systems.lock().map_or(0, |guard| guard.len())
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.systems.lock().map_or(true, |guard| guard.is_empty())
+  }
+
+  pub fn contains(&self, pkg_digest: Digest) -> Result<bool, String> {
+    let guard = self
+      .systems
+      .lock()
+      .map_err(|e| format!("dynamic circuit registry lock poisoned: {e}"))?;
+    Ok(guard.contains_key(&pkg_digest))
+  }
+
+  /// Register a prepared `ixcc-aiur` [`System`] under its package BLAKE3
+  /// digest, rejecting systems with mismatched STARK parameters.
+  pub fn register(&self, system: System) -> Result<Digest, String> {
+    if system.parameters() != self.parameters {
+      return Err(
+        "dynamic circuit uses different STARK parameters than the prover backend"
+          .into(),
+      );
+    }
+    let digest = Digest(*system.program().identity());
+    let evicted = {
+      let mut guard = self
+        .systems
+        .lock()
+        .map_err(|e| format!("dynamic circuit registry lock poisoned: {e}"))?;
+      guard.insert(digest, system)
+    };
+    drop(evicted);
+    Ok(digest)
+  }
+
+  /// Fetch a registered dynamic [`System`] by package digest, refreshing its
+  /// LRU recency.
+  pub fn get(&self, pkg_digest: Digest) -> Result<System, String> {
+    let mut guard = self
+      .systems
+      .lock()
+      .map_err(|e| format!("dynamic circuit registry lock poisoned: {e}"))?;
+    guard
+      .get(&pkg_digest)
+      .cloned()
+      .ok_or_else(|| format!("dynamic circuit {pkg_digest} is not registered"))
+  }
+
+  /// Remove a registered dynamic [`System`], returning whether it was present.
+  pub fn remove(&self, pkg_digest: Digest) -> Result<bool, String> {
+    let removed = {
+      let mut guard = self
+        .systems
+        .lock()
+        .map_err(|e| format!("dynamic circuit registry lock poisoned: {e}"))?;
+      guard.remove(&pkg_digest)
+    };
+    Ok(removed.is_some())
+  }
+
+  /// Verify a [`DynamicProof`] against the registered system's verifying
+  /// backend and public claim words `[1, entry_idx, args..., output...]`.
+  pub fn verify(
+    &self,
+    pkg_digest: Digest,
+    entry: &str,
+    args: &[u64],
+    output: &[u64],
+    proof: &DynamicProof,
+  ) -> Result<(), String> {
+    let expected_kind = ProverChildKind::dynamic(pkg_digest, entry);
+    if proof.kind != expected_kind {
+      return Err("dynamic proof target mismatch".into());
+    }
+    let system = self.get(pkg_digest)?;
+    let field = system.program().checked().field();
+    let decoded_args = field.decode(args)?;
+    let decoded_output = field.decode(output)?;
+    let expected_claim: Vec<u64> = system
+      .verifier()
+      .claim(entry, &decoded_args, &decoded_output)?
+      .iter()
+      .map(PrimeField64::as_canonical_u64)
+      .collect();
+    if proof.claim != expected_claim {
+      return Err("dynamic proof public claim words mismatch".into());
+    }
+    if proof.output != output {
+      return Err("dynamic proof output words mismatch".into());
+    }
+    let batch =
+      BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    if batch.to_bytes().map_err(|e| e.to_string())? != *proof.raw {
+      return Err("noncanonical or trailing dynamic proof bytes".into());
+    }
+    system.verifier().verify_batch(entry, &decoded_args, &decoded_output, &batch)
+  }
+}
+
+/// Per-lane LRU-bounded cache of device-placed dynamic [`Prover`] backends,
+/// lazily instantiated on the lane's device and sharing its thread pool and
+/// shard feed.
+pub struct DynamicProverCache {
+  device: Option<i32>,
+  provers: Mutex<LruCache<Digest, Arc<Prover>>>,
+}
+
+impl DynamicProverCache {
+  pub fn new(device: Option<i32>, capacity: usize) -> Result<Self, String> {
+    Ok(Self { device, provers: Mutex::new(LruCache::new(capacity)?) })
+  }
+
+  pub fn capacity(&self) -> usize {
+    self.provers.lock().map_or(0, |guard| guard.capacity())
+  }
+
+  pub fn len(&self) -> usize {
+    self.provers.lock().map_or(0, |guard| guard.len())
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.provers.lock().map_or(true, |guard| guard.is_empty())
+  }
+
+  pub fn contains(&self, pkg_digest: Digest) -> Result<bool, String> {
+    let guard = self
+      .provers
+      .lock()
+      .map_err(|e| format!("dynamic prover cache lock poisoned: {e}"))?;
+    Ok(guard.contains_key(&pkg_digest))
+  }
+
+  /// Return the cached [`Prover`] for `system` on this lane's device, building
+  /// it outside the lock on a cache miss and evicting the least recently used
+  /// prover if full.
+  pub(crate) fn prover_for(
+    &self,
+    system: &System,
+  ) -> Result<Arc<Prover>, String> {
+    let digest = Digest(*system.program().identity());
+    {
+      let mut guard = self
+        .provers
+        .lock()
+        .map_err(|e| format!("dynamic prover cache lock poisoned: {e}"))?;
+      if let Some(prover) = guard.get(&digest) {
+        return Ok(Arc::clone(prover));
+      }
+    }
+    let built = Arc::new(system.prover(self.device)?);
+    let (selected, evicted) = {
+      let mut guard = self
+        .provers
+        .lock()
+        .map_err(|e| format!("dynamic prover cache lock poisoned: {e}"))?;
+      if let Some(existing) = guard.get(&digest) {
+        (Arc::clone(existing), None)
+      } else {
+        let evicted = guard.insert(digest, Arc::clone(&built));
+        (built, evicted)
+      }
+    };
+    drop(evicted);
+    Ok(selected)
+  }
+
+  pub fn remove(&self, pkg_digest: Digest) -> Result<bool, String> {
+    let removed = {
+      let mut guard = self
+        .provers
+        .lock()
+        .map_err(|e| format!("dynamic prover cache lock poisoned: {e}"))?;
+      guard.remove(&pkg_digest)
+    };
+    Ok(removed.is_some())
+  }
+}
+
+/// Register the default `ixcc-aiur` hint providers (`u32`, `u64`,
+/// `ixcc.divmod`, `ixcc.divmod64`) on `field`.
+pub fn default_ixcc_hints(
+  field: Field,
+) -> Result<HintChannels<Element>, String> {
+  let mut channels = HintChannels::new();
+  aiur::library::u32::register(&mut channels, field)?;
+  aiur::library::u64::register(&mut channels, field)?;
+  aiur::library::ixcc::register(&mut channels, field)?;
+  Ok(channels)
+}
+
+fn dynamic_cache_capacity() -> Result<usize, String> {
+  match std::env::var("IX_PROVER_DYNAMIC_CACHE_SIZE") {
+    Ok(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .ok_or_else(|| {
+        "IX_PROVER_DYNAMIC_CACHE_SIZE must be a positive integer".to_owned()
+      }),
+    Err(std::env::VarError::NotPresent) => Ok(DEFAULT_DYNAMIC_CACHE_CAPACITY),
+    Err(error) => Err(format!("IX_PROVER_DYNAMIC_CACHE_SIZE: {error}")),
+  }
+}
 
 /// A formal proof as the controller holds it: raw `BatchProof` bytes, the
 /// system that proves it, and its trace-shard count.
@@ -123,20 +563,42 @@ pub enum LaneResult {
   Claims(Vec<(u32, Address)>),
 }
 
-/// One resident prover per system on one device, the threads it proves
-/// on, and as many that build its next trace shard meanwhile.
+/// One resident prover per fixed system (`Ixvm`, `Aggr`) on one device, an
+/// LRU-bounded cache of dynamically linked `ixcc-aiur` provers sharing that
+/// same device, the threads it proves on, and as many that build its next
+/// trace shard meanwhile.
 pub struct Lane {
   provers: [Prover; 2],
+  dynamic_provers: DynamicProverCache,
   pool: rayon::ThreadPool,
   feed: ShardFeed,
   device: Option<i32>,
 }
 
+impl Lane {
+  /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
+  pub fn dynamic_prover_cache(&self) -> &DynamicProverCache {
+    &self.dynamic_provers
+  }
+
+  /// Number of dynamic provers currently resident in this lane's LRU cache.
+  pub fn dynamic_prover_count(&self) -> usize {
+    self.dynamic_provers.len()
+  }
+
+  /// CUDA device bound to this lane, or `None` for CPU proving.
+  pub fn device(&self) -> Option<i32> {
+    self.device
+  }
+}
+
 /// The formal backend over the IxVM and aggregation systems the command
-/// selected. Verification and keys come from the shared systems; each lane
-/// builds its own proving backends.
+/// selected, together with an LRU-bounded dynamic circuit registry for
+/// `ixcc-aiur` accelerator packages. Verification and keys come from the
+/// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
   options: Options,
   device: Option<i32>,
@@ -193,9 +655,13 @@ impl Formal {
       Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
     };
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let dynamic_capacity = dynamic_cache_capacity()?;
+    let dynamic =
+      DynamicCircuitRegistry::new(ixvm.parameters(), dynamic_capacity)?;
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      dynamic,
       identity,
       options,
       device,
@@ -205,6 +671,127 @@ impl Formal {
       workspace,
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  /// Configure the LRU capacity for both the backend's dynamic [`System`]
+  /// registry and each lane's dynamic [`Prover`] cache.
+  pub fn with_dynamic_capacity(
+    mut self,
+    capacity: usize,
+  ) -> Result<Self, String> {
+    self.dynamic =
+      DynamicCircuitRegistry::new(self.systems[0].parameters(), capacity)?;
+    Ok(self)
+  }
+
+  /// Access the LRU-bounded dynamic `ixcc-aiur` circuit registry.
+  pub fn dynamic_registry(&self) -> &DynamicCircuitRegistry {
+    &self.dynamic
+  }
+
+  /// Register a prepared `ixcc-aiur` [`System`] under its package BLAKE3
+  /// digest, enforcing matching Protocol v6 STARK parameters.
+  pub fn register_dynamic_system(
+    &self,
+    system: System,
+  ) -> Result<Digest, String> {
+    self.dynamic.register(system)
+  }
+
+  /// Look up a registered dynamic [`System`] by package BLAKE3 digest.
+  pub fn dynamic_system(&self, pkg_digest: Digest) -> Result<System, String> {
+    self.dynamic.get(pkg_digest)
+  }
+
+  /// Remove a dynamic [`System`] from the registry.
+  pub fn unregister_dynamic_system(
+    &self,
+    pkg_digest: Digest,
+  ) -> Result<bool, String> {
+    self.dynamic.remove(pkg_digest)
+  }
+
+  /// Execute and host-prepare a dynamically registered `ixcc-aiur` circuit,
+  /// charging its execution record and host-preparation metadata to the shared
+  /// `RecordPool` reservation.
+  pub fn execute_dynamic(
+    &self,
+    lane: &Lane,
+    pkg_digest: Digest,
+    entry: &str,
+    args: &[u64],
+    channels: &HintChannels<Element>,
+    reservation: &RecordReservation,
+  ) -> Result<DynamicPrepared, PrepareFailure> {
+    let options = self.lane_options(lane, false, self.workspace);
+    self.dynamic.execute_prepared(
+      &lane.dynamic_provers,
+      pkg_digest,
+      entry,
+      args,
+      channels,
+      &options,
+      reservation,
+    )
+  }
+
+  /// Prove a host-prepared dynamic `ixcc-aiur` execution on `lane`, sharing
+  /// `lane`'s device, thread pool, shard feed, and host workspace budget.
+  pub fn prove_dynamic_prepared(
+    &self,
+    lane: &Lane,
+    prepared: &DynamicPrepared,
+  ) -> Result<DynamicProof, String> {
+    let options = self.lane_options(lane, false, self.workspace);
+    self.dynamic.prove_prepared(
+      &lane.dynamic_provers,
+      &lane.pool,
+      &lane.feed,
+      prepared,
+      &options,
+      false,
+      self.workspace,
+    )
+  }
+
+  /// Execute, host-prepare, and batch-prove a dynamically registered
+  /// `ixcc-aiur` circuit on `lane`, sharing `reservation` (`RecordPool`) and
+  /// `lane`'s device / thread-pool resources.
+  pub fn prove_dynamic(
+    &self,
+    lane: &Lane,
+    pkg_digest: Digest,
+    entry: &str,
+    args: &[u64],
+    channels: &HintChannels<Element>,
+    reservation: &RecordReservation,
+  ) -> Result<DynamicProof, String> {
+    let options = self.lane_options(lane, false, self.workspace);
+    self.dynamic.prove(
+      &lane.dynamic_provers,
+      &lane.pool,
+      &lane.feed,
+      pkg_digest,
+      entry,
+      args,
+      channels,
+      &options,
+      self.workspace,
+      reservation,
+    )
+  }
+
+  /// Verify a dynamically proved `ixcc-aiur` batch proof against the
+  /// registered [`System`] for `pkg_digest`.
+  pub fn verify_dynamic(
+    &self,
+    pkg_digest: Digest,
+    entry: &str,
+    args: &[u64],
+    output: &[u64],
+    proof: &DynamicProof,
+  ) -> Result<(), String> {
+    self.dynamic.verify(pkg_digest, entry, args, output, proof)
   }
 
   fn keys(&self) -> Keys<'_> {
@@ -316,14 +903,14 @@ impl Formal {
     options: &Options,
     reservation: Option<&RecordReservation>,
   ) -> Result<HostPrepared<Field>, PrepareFailure> {
-    let prover = &lane.provers[index(kind)];
-    // A planning error surfaces when the prover plans the record again.
-    let _ = prover.plan_record(&record, options, 0);
-    let prepared = prover.prepare_host(record, entry, args)?;
-    if let Some(reservation) = reservation {
-      reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
-    }
-    Ok(prepared)
+    prepare_host_with(
+      &lane.provers[index(kind)],
+      record,
+      entry,
+      args,
+      options,
+      reservation,
+    )
   }
 
   /// Prepares `record` on `lane` and proves it there, for records executed
@@ -367,92 +954,257 @@ impl Formal {
     workspace: usize,
   ) -> Result<FormalProof, String> {
     let prover = &lane.provers[index(kind)];
-    let record = prepared.record();
     let options = self.lane_options(lane, single_shard, workspace);
-    let budget = workspace as u64;
-    let batch = prover.plan_record(record, &options, 0)?;
-    if single_shard {
-      eprintln!(
-        "[lanes] final root wrap: one trace shard of {} cells, predicted \
-         device peak {} B, host peak {} of {budget} B",
-        batch.shard_cells, batch.device_peak_bytes, batch.proving_peak_bytes
-      );
-    }
-    if !batch.fits {
-      return Err(format!(
-        "no trace-shard plan fits the {budget}-byte lane workspace \
-         (generation peak {}, proving peak {}); raise --max-ram or \
-         AIUR_HOST_WORKSPACE_BYTES",
-        batch.generation_peak_bytes, batch.proving_peak_bytes
-      ));
-    }
-    let layout = batch
-      .layout
-      .as_ref()
-      .ok_or("the proving plan has no incremental layout")?;
-    let run = lane.pool.install(|| {
-      prover.prove_prepared(
-        prepared,
-        &[],
-        layout,
-        batch.retention(),
-        batch.pipelined.then_some(&lane.feed),
-      )
-    })?;
+    let proof = prove_prepared_with(
+      prover,
+      &lane.pool,
+      &lane.feed,
+      ProverChildKind::from(kind).label(),
+      prepared,
+      &[],
+      &options,
+      single_shard,
+      workspace,
+    )?;
     if matches!(kind, ChildKind::Ixvm) {
       self
         .claim_trace_shards
-        .fetch_add(run.proof.proofs.len(), Ordering::Relaxed);
+        .fetch_add(proof.proofs.len(), Ordering::Relaxed);
     }
+    FormalProof::new(kind, &proof)
+  }
+}
+
+fn prepare_host_with(
+  prover: &Prover,
+  record: Execution<Field>,
+  entry: &str,
+  args: &[Element],
+  options: &Options,
+  reservation: Option<&RecordReservation>,
+) -> Result<HostPrepared<Field>, PrepareFailure> {
+  // A planning error surfaces when the prover plans the record again.
+  let _ = prover.plan_record(&record, options, 0);
+  let prepared = prover.prepare_host(record, entry, args)?;
+  if let Some(reservation) = reservation {
+    reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
+  }
+  Ok(prepared)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prove_prepared_with(
+  prover: &Prover,
+  pool: &rayon::ThreadPool,
+  feed: &ShardFeed,
+  label: &str,
+  prepared: &HostPrepared<Field>,
+  output: &[Element],
+  options: &Options,
+  single_shard: bool,
+  workspace: usize,
+) -> Result<BatchProof, String> {
+  let record = prepared.record();
+  let budget = workspace as u64;
+  let batch = prover.plan_record(record, options, 0)?;
+  if single_shard {
     eprintln!(
-      "[lanes] {} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, planned {} cells and {} rows/shard, device peak {} B",
-      match kind {
-        ChildKind::Ixvm => "claim",
-        ChildKind::Aggr => "aggregate",
-      },
-      run.proof.proofs.len(),
-      run.trace_seconds,
-      run.proving_seconds,
-      run.population.stall_seconds,
-      if run.population.pipelined { ", pipelined" } else { "" },
-      batch.shard_cells,
-      batch.max_rows,
-      batch.device_peak_bytes,
+      "[lanes] final root wrap: one trace shard of {} cells, predicted \
+       device peak {} B, host peak {} of {budget} B",
+      batch.shard_cells, batch.device_peak_bytes, batch.proving_peak_bytes
     );
-    if std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
-      let population = &run.population;
-      let rounds: Vec<String> = population
-        .rounds
-        .iter()
-        .map(|r| {
-          format!(
-            "round {}: wall {:.1}s, allocation {:.1}s, fill {:.1}s, lookups {:.1}s",
-            r.round,
-            r.wall_seconds,
-            r.allocation_seconds,
-            r.fill_seconds,
-            r.lookup_seconds
-          )
-        })
-        .collect();
+  }
+  if !batch.fits {
+    return Err(format!(
+      "no trace-shard plan fits the {budget}-byte lane workspace \
+       (generation peak {}, proving peak {}); raise --max-ram or \
+       AIUR_HOST_WORKSPACE_BYTES",
+      batch.generation_peak_bytes, batch.proving_peak_bytes
+    ));
+  }
+  let layout = batch
+    .layout
+    .as_ref()
+    .ok_or("the proving plan has no incremental layout")?;
+  let run = pool.install(|| {
+    prover.prove_prepared(
+      prepared,
+      output,
+      layout,
+      batch.retention(),
+      batch.pipelined.then_some(feed),
+    )
+  })?;
+  eprintln!(
+    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, planned {} cells and {} rows/shard, device peak {} B",
+    run.proof.proofs.len(),
+    run.trace_seconds,
+    run.proving_seconds,
+    run.population.stall_seconds,
+    if run.population.pipelined { ", pipelined" } else { "" },
+    batch.shard_cells,
+    batch.max_rows,
+    batch.device_peak_bytes,
+  );
+  if std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
+    let population = &run.population;
+    let rounds: Vec<String> = population
+      .rounds
+      .iter()
+      .map(|r| {
+        format!(
+          "round {}: wall {:.1}s, allocation {:.1}s, fill {:.1}s, lookups {:.1}s",
+          r.round,
+          r.wall_seconds,
+          r.allocation_seconds,
+          r.fill_seconds,
+          r.lookup_seconds
+        )
+      })
+      .collect();
+    eprintln!(
+      "[lanes]   population: preparation {:.1}s; {}",
+      population.preparation_seconds,
+      rounds.join("; ")
+    );
+    for circuit in population.top_circuits.iter().take(8) {
       eprintln!(
-        "[lanes]   population: preparation {:.1}s; {}",
-        population.preparation_seconds,
-        rounds.join("; ")
+        "[lanes]   {}: {:.1}s (allocation {:.1}s, fill {:.1}s), {} real rows, {} padded cells",
+        circuit.circuit,
+        circuit.seconds,
+        circuit.allocation_seconds,
+        circuit.fill_seconds,
+        circuit.real_rows,
+        circuit.padded_cells
       );
-      for circuit in population.top_circuits.iter().take(8) {
-        eprintln!(
-          "[lanes]   {}: {:.1}s (allocation {:.1}s, fill {:.1}s), {} real rows, {} padded cells",
-          circuit.circuit,
-          circuit.seconds,
-          circuit.allocation_seconds,
-          circuit.fill_seconds,
-          circuit.real_rows,
-          circuit.padded_cells
-        );
-      }
     }
-    FormalProof::new(kind, &run.proof)
+  }
+  Ok(run.proof)
+}
+
+impl DynamicCircuitRegistry {
+  /// Execute and host-prepare a dynamically registered `ixcc-aiur` circuit,
+  /// charging both execution and host-prep memory to `reservation`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn execute_prepared(
+    &self,
+    cache: &DynamicProverCache,
+    pkg_digest: Digest,
+    entry: &str,
+    args: &[u64],
+    channels: &HintChannels<Element>,
+    options: &Options,
+    reservation: &RecordReservation,
+  ) -> Result<DynamicPrepared, PrepareFailure> {
+    let system = self.get(pkg_digest)?;
+    let checked = system.program().checked();
+    let decoded_args = checked.field().decode(args)?;
+    let hints = checked.prepare_hint_channels(&[], channels)?;
+    let (record, _) = system.program().executor().execute(
+      &hints,
+      entry,
+      decoded_args.clone(),
+      reservation,
+    );
+    let record = record.map_err(|error| match error.resource {
+      Some(budget) => resource(budget),
+      None => PrepareFailure::Other(format!("execution failed: {error}")),
+    })?;
+    let plan = system.program().plan()?;
+    let public_args = plan.public_args(&record, entry, &decoded_args)?;
+    let output = record.output.clone();
+    let prover = cache.prover_for(&system)?;
+    let prepared = prepare_host_with(
+      &prover,
+      record,
+      entry,
+      &public_args,
+      options,
+      Some(reservation),
+    )?;
+    Ok(DynamicPrepared {
+      pkg_digest,
+      entry: entry.to_owned(),
+      output,
+      prepared,
+    })
+  }
+
+  /// Prove a host-prepared dynamic execution using `cache`'s LRU-cached
+  /// device prover, sharing `pool` and `feed`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn prove_prepared(
+    &self,
+    cache: &DynamicProverCache,
+    pool: &rayon::ThreadPool,
+    feed: &ShardFeed,
+    prepared: &DynamicPrepared,
+    options: &Options,
+    single_shard: bool,
+    workspace: usize,
+  ) -> Result<DynamicProof, String> {
+    let system = self.get(prepared.pkg_digest)?;
+    let prover = cache.prover_for(&system)?;
+    let proof = prove_prepared_with(
+      &prover,
+      pool,
+      feed,
+      "dynamic",
+      &prepared.prepared,
+      &prepared.output,
+      options,
+      single_shard,
+      workspace,
+    )?;
+    let claim: Vec<u64> = prover
+      .claim(&prepared.entry, prepared.args(), &prepared.output)?
+      .iter()
+      .map(PrimeField64::as_canonical_u64)
+      .collect();
+    let output: Vec<u64> = prepared
+      .output
+      .iter()
+      .map(PrimeField64::as_canonical_u64)
+      .collect();
+    DynamicProof::new(
+      prepared.pkg_digest,
+      &prepared.entry,
+      &proof,
+      claim,
+      output,
+    )
+  }
+
+  /// Execute, host-prepare, and batch-prove a dynamically registered
+  /// `ixcc-aiur` circuit end-to-end under `reservation`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn prove(
+    &self,
+    cache: &DynamicProverCache,
+    pool: &rayon::ThreadPool,
+    feed: &ShardFeed,
+    pkg_digest: Digest,
+    entry: &str,
+    args: &[u64],
+    channels: &HintChannels<Element>,
+    options: &Options,
+    workspace: usize,
+    reservation: &RecordReservation,
+  ) -> Result<DynamicProof, String> {
+    let prepared = pool
+      .install(|| {
+        self.execute_prepared(
+          cache,
+          pkg_digest,
+          entry,
+          args,
+          channels,
+          options,
+          reservation,
+        )
+      })
+      .map_err(String::from)?;
+    self.prove_prepared(cache, pool, feed, &prepared, options, false, workspace)
   }
 }
 
@@ -539,12 +1291,14 @@ impl Backend for Formal {
           system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
         };
         let provers = [prover(&self.systems[0])?, prover(&self.systems[1])?];
+        let dynamic_provers =
+          DynamicProverCache::new(device, self.dynamic.capacity())?;
         let pool = rayon::ThreadPoolBuilder::new()
           .num_threads(self.threads_per_prover)
           .build()
           .map_err(|e| e.to_string())?;
         let feed = ShardFeed::new(self.threads_per_prover)?;
-        Ok(Lane { provers, pool, feed, device })
+        Ok(Lane { provers, dynamic_provers, pool, feed, device })
       })
       .collect()
   }
@@ -1147,6 +1901,17 @@ pub fn normalize_root(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::path::Path;
+
+  const GROUPING_FIXTURE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../aiur/tests/fixtures/grouping.ixa");
+  const MEMORY_FIXTURE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../aiur/tests/fixtures/memory.ixa");
+
+  fn load_system(path: &str, params: ProtocolParameters) -> System {
+    let program = crate::load_program(Path::new(path)).unwrap();
+    System::prepare(&program, params).unwrap()
+  }
 
   #[test]
   fn cache_fri_bytes_follow_the_key_layout() {
@@ -1161,5 +1926,176 @@ mod tests {
   fn magic_prefixes_select_the_kind() {
     assert_eq!(magic(ChildKind::Ixvm), b"IXAIUR2\0");
     assert_eq!(magic(ChildKind::Aggr), b"IXAGGR2\0");
+    assert_eq!(ProverChildKind::from(ChildKind::Ixvm).magic(), IXVM_MAGIC);
+    assert_eq!(ProverChildKind::from(ChildKind::Aggr).magic(), AGGR_MAGIC);
+    let dyn_kind = ProverChildKind::dynamic(Digest([0xAB; 32]), "Prog::main0");
+    assert_eq!(dyn_kind.magic(), DYNAMIC_MAGIC);
+    assert_eq!(dyn_kind.label(), "dynamic");
+  }
+
+  #[test]
+  fn lru_cache_evicts_least_recently_used_and_refreshes_on_hit() {
+    assert!(LruCache::<u32, u32>::new(0).is_err());
+    let mut cache = LruCache::new(2).unwrap();
+    assert!(cache.is_empty());
+    assert_eq!(cache.capacity(), 2);
+
+    assert_eq!(cache.insert(1, 10), None);
+    assert_eq!(cache.insert(2, 20), None);
+    assert_eq!(cache.len(), 2);
+
+    // Refresh key 1 so key 2 becomes least recently used.
+    assert_eq!(cache.get(&1), Some(&10));
+    assert_eq!(cache.insert(3, 30), Some((2, 20)));
+    assert!(cache.contains_key(&1));
+    assert!(!cache.contains_key(&2));
+    assert!(cache.contains_key(&3));
+
+    // Updating an existing key refreshes it without evicting.
+    assert_eq!(cache.insert(1, 11), None);
+    assert_eq!(cache.insert(4, 40), Some((3, 30)));
+    assert_eq!(cache.get(&1), Some(&11));
+    assert_eq!(cache.remove(&1), Some(11));
+    assert_eq!(cache.len(), 1);
+  }
+
+  #[test]
+  fn dynamic_registry_rejects_mismatched_parameters_and_enforces_lru() {
+    let default_params = ProtocolParameters::default();
+    let other_params = ProtocolParameters {
+      num_queries: default_params.num_queries + 1,
+      ..default_params
+    };
+    let grouping = load_system(GROUPING_FIXTURE, default_params);
+    let memory = load_system(MEMORY_FIXTURE, default_params);
+    let mismatched = load_system(GROUPING_FIXTURE, other_params);
+
+    let registry = DynamicCircuitRegistry::new(default_params, 1).unwrap();
+    assert!(registry.register(mismatched).is_err());
+    assert!(registry.is_empty());
+
+    let d_group = registry.register(grouping).unwrap();
+    assert_eq!(registry.len(), 1);
+    assert!(registry.contains(d_group).unwrap());
+    assert!(registry.get(d_group).is_ok());
+
+    // Capacity is 1: registering `memory` evicts `grouping`.
+    let d_mem = registry.register(memory).unwrap();
+    assert_ne!(d_group, d_mem);
+    assert_eq!(registry.len(), 1);
+    assert!(!registry.contains(d_group).unwrap());
+    assert!(registry.contains(d_mem).unwrap());
+    assert!(registry.get(d_group).is_err());
+    assert!(registry.remove(d_mem).unwrap());
+    assert!(registry.is_empty());
+  }
+
+  #[test]
+  fn dynamic_registry_proves_verifies_and_evicts_cached_provers() {
+    let params = ProtocolParameters::default();
+    let grouping = load_system(GROUPING_FIXTURE, params);
+    let memory = load_system(MEMORY_FIXTURE, params);
+
+    let registry = DynamicCircuitRegistry::new(params, 2).unwrap();
+    let d_group = registry.register(grouping.clone()).unwrap();
+    let d_mem = registry.register(memory.clone()).unwrap();
+
+    // Per-lane prover cache bounded to capacity 1 so switching circuits tests
+    // lazy instantiation + LRU eviction while sharing RecordPool / ThreadPool / ShardFeed.
+    let cache = DynamicProverCache::new(None, 1).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let feed = ShardFeed::new(1).unwrap();
+    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+    let options = Options {
+      max_ram_bytes: Some(2 << 30),
+      ..Options::default()
+    };
+    let workspace = 2 << 30;
+
+    // 1. Prove & verify `Grouped::run([3]) = [140]` via dynamic registry.
+    let group_hints =
+      default_ixcc_hints(grouping.program().checked().field()).unwrap();
+    let res1 = record_pool.try_admit().unwrap().unwrap();
+    let group_proof = registry
+      .prove(
+        &cache,
+        &pool,
+        &feed,
+        d_group,
+        "Grouped::run",
+        &[3],
+        &group_hints,
+        &options,
+        workspace,
+        &res1,
+      )
+      .unwrap();
+    drop(res1);
+    assert_eq!(group_proof.output, vec![140]);
+    assert_eq!(group_proof.shards, 1);
+    assert_eq!(group_proof.claim[0], FORMAL_CALL_CHANNEL);
+    assert_eq!(cache.len(), 1);
+    assert!(cache.contains(d_group).unwrap());
+
+    // Round-trip encode/decode and verify honest + reject tampered claims.
+    let encoded = group_proof.encode();
+    let decoded = DynamicProof::decode(
+      d_group,
+      "Grouped::run",
+      group_proof.claim.clone(),
+      group_proof.output.clone(),
+      &encoded,
+    )
+    .unwrap();
+    registry.verify(d_group, "Grouped::run", &[3], &[140], &decoded).unwrap();
+    assert!(
+      registry
+        .verify(d_group, "Grouped::run", &[3], &[141], &decoded)
+        .is_err()
+    );
+    assert!(
+      registry
+        .verify(d_group, "Grouped::run", &[4], &[140], &decoded)
+        .is_err()
+    );
+    assert!(
+      registry
+        .verify(d_mem, "Grouped::run", &[3], &[140], &decoded)
+        .is_err()
+    );
+
+    // 2. Prove & verify `root([3, 0, 7]) = [7]` on `memory.ixa` (with active ROM
+    //    `MEMSEG = 16` boundary closures), evicting `grouping`'s prover from `cache`.
+    let mem_hints =
+      default_ixcc_hints(memory.program().checked().field()).unwrap();
+    let res2 = record_pool.try_admit().unwrap().unwrap();
+    let mem_proof = registry
+      .prove(
+        &cache,
+        &pool,
+        &feed,
+        d_mem,
+        "root",
+        &[3, 0, 7],
+        &mem_hints,
+        &options,
+        workspace,
+        &res2,
+      )
+      .unwrap();
+    drop(res2);
+    assert_eq!(mem_proof.output, vec![7]);
+    assert_eq!(mem_proof.shards, 1);
+    assert_eq!(cache.len(), 1);
+    assert!(!cache.contains(d_group).unwrap());
+    assert!(cache.contains(d_mem).unwrap());
+
+    registry.verify(d_mem, "root", &[3, 0, 7], &[7], &mem_proof).unwrap();
+    assert!(
+      registry.verify(d_mem, "root", &[3, 0, 7], &[8], &mem_proof).is_err()
+    );
+    // Previously proved `grouping` proof still verifies via `DynamicCircuitRegistry`
+    // even after its prover was evicted from the lane cache.
+    registry.verify(d_group, "Grouped::run", &[3], &[140], &group_proof).unwrap();
   }
 }

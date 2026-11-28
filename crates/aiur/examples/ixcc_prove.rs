@@ -9,6 +9,12 @@
 //! carries no hint data. Nothing here is on the verifier's side: the verifier
 //! reads the compiled circuits and the public call alone.
 //!
+//! By default, proofs are generated in standalone mode (`Backend::new`).
+//! Pass `--batch` to prove in batch mode (`Backend::for_batch`, Protocol v6
+//! `Fp^3`, `FriBatching::Tensor`, `MEMSEG = 16`), matching `ix_aggr`'s batch
+//! proof verification envelope, and optionally `--vk VK.bin` to write the
+//! canonical verifying key bytes.
+//!
 //! When the run asked for `ixcc.divmod64`, the controls also re-execute the
 //! invocation under three wrong answers on that channel (a quotient one too
 //! large with the true remainder; one too small with the remainder plus the
@@ -36,10 +42,12 @@ use aiur::{
   library::ixcc::{DIVMOD64, divmod_u64},
   trace::{
     TracePlan,
-    stark::{Backend, Parameters, Proof},
+    stark::{
+      Backend, BatchProof, Parameters, Proof, VerifyingKey, planning,
+    },
   },
 };
-use multi_stark::p3_matrix::Matrix;
+use multi_stark::{p3_field::PrimeField64, p3_matrix::Matrix};
 use serde_json::json;
 use std::{
   error::Error,
@@ -68,8 +76,80 @@ const LIES: [(&str, Lie); 3] = [
 ];
 
 const USAGE: &str = "usage: ixcc_prove PACKAGE.ixa [PROOF.bin] [REPORT.json] \
-                     [--args N,N,...] [--advice ADVICE.ixa] \
-                     [--tamper-hint CHANNEL] [--no-controls] [--pin PIN.json]";
+                     [--batch] [--vk VK.bin] [--args N,N,...] \
+                     [--advice ADVICE.ixa] [--tamper-hint CHANNEL] \
+                     [--no-controls] [--pin PIN.json]";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Config {
+  package_path: String,
+  proof_path: Option<String>,
+  report_path: Option<String>,
+  vk_path: Option<String>,
+  override_args: Option<Vec<u64>>,
+  advice_path: Option<String>,
+  tamper_hint: Option<String>,
+  controls: bool,
+  pin_path: Option<String>,
+  batch: bool,
+}
+
+fn parse_args<I>(raw: I) -> Result<Config, Box<dyn Error>>
+where
+  I: IntoIterator<Item = String>,
+{
+  let mut positional = Vec::new();
+  let mut override_args: Option<Vec<u64>> = None;
+  let mut advice_path: Option<String> = None;
+  let mut tamper_hint: Option<String> = None;
+  let mut controls = true;
+  let mut pin_path: Option<String> = None;
+  let mut vk_path: Option<String> = None;
+  let mut batch = false;
+  let mut raw = raw.into_iter();
+  while let Some(arg) = raw.next() {
+    match arg.as_str() {
+      "--args" => {
+        let list = raw.next().ok_or("--args needs a comma-separated list")?;
+        override_args = Some(
+          list
+            .split(',')
+            .filter(|word| !word.is_empty())
+            .map(str::parse)
+            .collect::<Result<_, _>>()?,
+        );
+      },
+      "--advice" => {
+        advice_path = Some(raw.next().ok_or("--advice needs a path")?);
+      },
+      "--tamper-hint" => {
+        tamper_hint =
+          Some(raw.next().ok_or("--tamper-hint needs a channel name")?);
+      },
+      "--no-controls" => controls = false,
+      "--pin" => pin_path = Some(raw.next().ok_or("--pin needs a file")?),
+      "--batch" => batch = true,
+      "--vk" => vk_path = Some(raw.next().ok_or("--vk needs a path")?),
+      _ => positional.push(arg),
+    }
+  }
+  if vk_path.is_some() && !batch {
+    return Err("--vk requires --batch".into());
+  }
+  let package_path = positional.get(1).ok_or(USAGE)?.clone();
+  Ok(Config {
+    package_path,
+    proof_path: positional.get(2).cloned(),
+    report_path: positional.get(3).cloned(),
+    vk_path,
+    override_args,
+    advice_path,
+    tamper_hint,
+    controls,
+    pin_path,
+    batch,
+  })
+}
 
 fn load_advice_program(
   path: &str,
@@ -182,43 +262,28 @@ fn check_pin(
   }))
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-  let mut args = Vec::new();
-  let mut override_args: Option<Vec<u64>> = None;
-  let mut advice_path: Option<String> = None;
-  let mut tamper_hint: Option<String> = None;
-  let mut controls = true;
-  let mut pin_path: Option<String> = None;
-  let mut raw = std::env::args();
-  while let Some(arg) = raw.next() {
-    match arg.as_str() {
-      "--args" => {
-        let list = raw.next().ok_or("--args needs a comma-separated list")?;
-        override_args = Some(
-          list
-            .split(',')
-            .filter(|word| !word.is_empty())
-            .map(str::parse)
-            .collect::<Result<_, _>>()?,
-        );
-      },
-      "--advice" => {
-        advice_path = Some(raw.next().ok_or("--advice needs a path")?);
-      },
-      "--tamper-hint" => {
-        tamper_hint =
-          Some(raw.next().ok_or("--tamper-hint needs a channel name")?);
-      },
-      "--no-controls" => controls = false,
-      "--pin" => pin_path = Some(raw.next().ok_or("--pin needs a file")?),
-      _ => args.push(arg),
-    }
-  }
-  let path = args.get(1).ok_or(USAGE)?;
+enum ProvedEnvelope {
+  Standalone {
+    proof: Box<Proof>,
+  },
+  Batch {
+    proof: Box<BatchProof>,
+    vk: Box<VerifyingKey>,
+    vk_bytes: Vec<u8>,
+    vk_digest: Digest,
+    claim: Vec<u64>,
+    shards: usize,
+    memseg_messages: usize,
+  },
+}
+
+fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
+  let path = &config.package_path;
+  let controls = config.controls;
   let total = Instant::now();
   let start = Instant::now();
   let (raw_bytes, digest) = artifact::read(path.as_ref())?;
-  let pin = match &pin_path {
+  let pin = match &config.pin_path {
     Some(pin_path) => check_pin(pin_path, &raw_bytes, digest)?,
     None => serde_json::Value::Null,
   };
@@ -234,9 +299,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     (exec.package, exec.args, exec.hints, "execution")
   } else {
     return Err(format!(
-        "unrecognized artifact magic in {path} (expected IXAIURP\\0 or IXAIURX\\0)"
-      )
-      .into());
+      "unrecognized artifact magic in {path} (expected IXAIURP\\0 or IXAIURX\\0)"
+    )
+    .into());
   };
   drop(raw_bytes);
   eprintln!("artifact {path} ({kind}): blake3 {digest}");
@@ -244,8 +309,8 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut program = program.check_field::<multi_stark::types::Val>()?;
   program.track_depth(&trace)?;
   let field = program.field();
-  let address =
-    field.decode(override_args.as_deref().unwrap_or(&embedded_args))?;
+  let address = field
+    .decode(config.override_args.as_deref().unwrap_or(&embedded_args))?;
   let divmod64_counter = Arc::new(AtomicUsize::new(0));
   let counter = divmod64_counter.clone();
   let mut channels = HintChannels::new();
@@ -263,13 +328,13 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut advice_digest: Option<Digest> = None;
   let mut advice_raw_program: Option<Program> = None;
   let mut guess_channels: Vec<String> = Vec::new();
-  if let Some(adv_path) = &advice_path {
+  if let Some(adv_path) = &config.advice_path {
     let (adv_prog, adv_dig) = load_advice_program(adv_path)?;
     eprintln!("advice {adv_path}: blake3 {adv_dig}");
     advice_digest = Some(adv_dig);
     advice_raw_program = Some(adv_prog.clone());
     let checked_adv = adv_prog.check_field::<multi_stark::types::Val>()?;
-    guess_channels = if let Some(ch) = &tamper_hint {
+    guess_channels = if let Some(ch) = &config.tamper_hint {
       let (regs, _) = aiur::library::ixcc::register_tampered_advice_program(
         &mut channels,
         &program,
@@ -287,7 +352,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !guess_channels.is_empty() {
       eprintln!("registered guess channels: {guess_channels:?}");
     }
-  } else if tamper_hint.is_some() {
+  } else if config.tamper_hint.is_some() {
     return Err("--tamper-hint requires --advice ADVICE.ixa".into());
   }
   let hints = program.prepare_hint_channels(&embedded_hints, &channels)?;
@@ -297,68 +362,208 @@ fn main() -> Result<(), Box<dyn Error>> {
   let prepare_seconds = start.elapsed().as_secs_f64();
 
   let parameters = Parameters::default();
-  eprintln!("Setting up circuits and committing fixed tables...");
+  eprintln!(
+    "Setting up {} circuits and committing fixed tables...",
+    if config.batch { "batch (Protocol v6 Fp^3, MEMSEG=16)" } else { "standalone" }
+  );
   let start = Instant::now();
-  let backend = Backend::new(&plan, parameters)?;
+  let backend = if config.batch {
+    Backend::for_batch(&plan, parameters)?
+  } else {
+    Backend::new(&plan, parameters)?
+  };
   let setup_seconds = start.elapsed().as_secs_f64();
 
   let start = Instant::now();
   let record = hints.execute(entry, address.clone())?;
   let execution_seconds = start.elapsed().as_secs_f64();
   let divmod64_calls = divmod64_counter.load(Ordering::Relaxed);
+  let public_args = plan.public_args(&record, entry, &address)?;
 
   let start = Instant::now();
-  let witness = backend.generate(&record, entry, &address)?;
-  let witness_seconds = start.elapsed().as_secs_f64();
-  // The independent trace writer and its constraint check, outside the
-  // measured witness and proving times.
-  let start = Instant::now();
   if controls {
-    let reference = plan.generate_reference(&record, entry, &address, true)?;
-    plan.check(&record, &reference, entry, &address)?;
+    let reference =
+      plan.generate_reference(&record, entry, &public_args, true)?;
+    plan.check(&record, &reference, entry, &public_args)?;
   }
   let check_seconds = start.elapsed().as_secs_f64();
 
   let statistics = backend.statistics();
-  let circuits: Vec<_> = statistics
-    .iter()
-    .zip(&witness.traces)
-    .map(|(s, t)| {
-      let mut value = serde_json::to_value(s).unwrap();
-      value["height"] = json!(t.height());
-      value
-    })
-    .collect();
-  let rows: usize = witness.traces.iter().map(|t| t.height()).sum();
-  // Rows of the fixed tables and of the memory argument, apart from the
-  // program's own circuits.
-  let rows_named = |prefix: &str| -> usize {
-    statistics
+  let output = record.output.clone();
+
+  let (
+    circuits,
+    rows,
+    table_rows,
+    rom_rows,
+    program_rows,
+    active,
+    stage1_words,
+    witness_seconds,
+    prove_seconds,
+    verify_seconds,
+    bytes,
+    envelope,
+  ) = if config.batch {
+    let vk_bytes = backend.verifying_key_bytes()?;
+    let vk_digest = Digest::of(&vk_bytes);
+    let vk = VerifyingKey::from_bytes(&vk_bytes)?;
+    let batch_opts = planning::Options::default();
+    let batch_plan = backend.plan_batch(&record, &batch_opts)?;
+    if !batch_plan.fits {
+      return Err(format!(
+        "batch trace-shard plan does not fit host RAM budget \
+         (generation peak {}, proving peak {})",
+        batch_plan.generation_peak_bytes, batch_plan.proving_peak_bytes
+      )
+      .into());
+    }
+    let layout = batch_plan
+      .layout
+      .as_ref()
+      .ok_or("batch plan has no incremental layout")?;
+    let circuits: Vec<_> = statistics
+      .iter()
+      .zip(&batch_plan.population)
+      .map(|(s, p)| {
+        let mut value = serde_json::to_value(s).unwrap();
+        value["height"] = json!(p.padded_rows);
+        value
+      })
+      .collect();
+    let rows: usize =
+      batch_plan.population.iter().map(|p| p.padded_rows).sum();
+    let rows_named = |prefix: &str| -> usize {
+      statistics
+        .iter()
+        .zip(&batch_plan.population)
+        .filter(|(s, _)| s.name.starts_with(prefix))
+        .map(|(_, p)| p.padded_rows)
+        .sum()
+    };
+    let table_rows = rows_named("<table:");
+    let rom_rows = rows_named("<ROM:");
+    let program_rows = rows - table_rows - rom_rows;
+    let active =
+      batch_plan.population.iter().filter(|p| p.padded_rows > 0).count();
+    let stage1_words: usize = statistics
+      .iter()
+      .zip(&batch_plan.population)
+      .map(|(s, p)| p.padded_rows * s.stage1_width)
+      .sum();
+    eprintln!(
+      "Proving batch ({} shard(s), {active} active circuits, {rows} rows, \
+       {stage1_words} stage-1 words)...",
+      layout.shards.len()
+    );
+    let proved = backend.prove_incremental_timed(
+      &record,
+      entry,
+      &public_args,
+      &output,
+      layout,
+      batch_plan.retention(),
+      batch_plan.pipelined,
+    )?;
+    drop(record);
+    let witness_seconds = proved.trace_seconds;
+    let prove_seconds = proved.proving_seconds;
+    let bytes = proved.proof.to_bytes()?;
+    let proof = BatchProof::from_bytes(&bytes)?;
+    let claim_vals = backend.claim(entry, &public_args, &output)?;
+    let claim: Vec<u64> =
+      claim_vals.iter().map(PrimeField64::as_canonical_u64).collect();
+    let shards = proof.proofs.len();
+    let memseg_messages = proof.preamble.messages.len();
+    eprintln!(
+      "Verifying serialized batch proof ({} bytes, {shards} shard(s), \
+       {memseg_messages} MEMSEG boundary msg(s))...",
+      bytes.len()
+    );
+    let start = Instant::now();
+    backend.verify_batch(entry, &public_args, &output, &proof)?;
+    vk.verify(&[claim_vals], &proof)?;
+    let verify_seconds = start.elapsed().as_secs_f64();
+    (
+      circuits,
+      rows,
+      table_rows,
+      rom_rows,
+      program_rows,
+      active,
+      stage1_words,
+      witness_seconds,
+      prove_seconds,
+      verify_seconds,
+      bytes,
+      ProvedEnvelope::Batch {
+        proof: Box::new(proof),
+        vk: Box::new(vk),
+        vk_bytes,
+        vk_digest,
+        claim,
+        shards,
+        memseg_messages,
+      },
+    )
+  } else {
+    let start = Instant::now();
+    let witness = backend.generate(&record, entry, &public_args)?;
+    let witness_seconds = start.elapsed().as_secs_f64();
+    let circuits: Vec<_> = statistics
       .iter()
       .zip(&witness.traces)
-      .filter(|(s, _)| s.name.starts_with(prefix))
-      .map(|(_, t)| t.height())
-      .sum()
+      .map(|(s, t)| {
+        let mut value = serde_json::to_value(s).unwrap();
+        value["height"] = json!(t.height());
+        value
+      })
+      .collect();
+    let rows: usize = witness.traces.iter().map(|t| t.height()).sum();
+    // Rows of the fixed tables and of the memory argument, apart from the
+    // program's own circuits.
+    let rows_named = |prefix: &str| -> usize {
+      statistics
+        .iter()
+        .zip(&witness.traces)
+        .filter(|(s, _)| s.name.starts_with(prefix))
+        .map(|(_, t)| t.height())
+        .sum()
+    };
+    let table_rows = rows_named("<table:");
+    let rom_rows = rows_named("<ROM:");
+    let program_rows = rows - table_rows - rom_rows;
+    let active = witness.traces.iter().filter(|t| t.height() > 0).count();
+    let stage1_words: usize =
+      witness.traces.iter().map(|t| t.values.len()).sum();
+    drop(record);
+    eprintln!(
+      "Proving {active} active circuits ({rows} rows, {stage1_words} stage-1 words)..."
+    );
+    let start = Instant::now();
+    let proof = backend.prove(entry, &public_args, &output, witness)?;
+    let prove_seconds = start.elapsed().as_secs_f64();
+    let bytes = proof.to_bytes()?;
+    let proof = Proof::from_bytes(&bytes)?;
+    eprintln!("Verifying serialized proof ({} bytes)...", bytes.len());
+    let start = Instant::now();
+    backend.verify(entry, &public_args, &output, &proof)?;
+    let verify_seconds = start.elapsed().as_secs_f64();
+    (
+      circuits,
+      rows,
+      table_rows,
+      rom_rows,
+      program_rows,
+      active,
+      stage1_words,
+      witness_seconds,
+      prove_seconds,
+      verify_seconds,
+      bytes,
+      ProvedEnvelope::Standalone { proof: Box::new(proof) },
+    )
   };
-  let table_rows = rows_named("<table:");
-  let rom_rows = rows_named("<ROM:");
-  let program_rows = rows - table_rows - rom_rows;
-  let active = witness.traces.iter().filter(|t| t.height() > 0).count();
-  let stage1_words: usize = witness.traces.iter().map(|t| t.values.len()).sum();
-  let output = record.output.clone();
-  drop(record);
-  eprintln!(
-    "Proving {active} active circuits ({rows} rows, {stage1_words} stage-1 words)..."
-  );
-  let start = Instant::now();
-  let proof = backend.prove(entry, &address, &output, witness)?;
-  let prove_seconds = start.elapsed().as_secs_f64();
-  let bytes = proof.to_bytes()?;
-  let proof = Proof::from_bytes(&bytes)?;
-  eprintln!("Verifying serialized proof ({} bytes)...", bytes.len());
-  let start = Instant::now();
-  backend.verify(entry, &address, &output, &proof)?;
-  let verify_seconds = start.elapsed().as_secs_f64();
   // What the run has cost up to here; the controls below are not part of it.
   let total_seconds = total.elapsed().as_secs_f64();
   let peak_rss_kb = peak_rss_kb();
@@ -375,50 +580,144 @@ fn main() -> Result<(), Box<dyn Error>> {
   };
   let mut rejections = Vec::new();
   let checked_outputs = if controls { output.len() } else { 0 };
-  let checked_arguments = if controls { address.len() } else { 0 };
+  let checked_arguments = if controls { public_args.len() } else { 0 };
   for index in 0..checked_outputs {
     let wrong = flip(&output, index)?;
-    match backend.verify(entry, &address, &wrong, &proof) {
-      Ok(()) => {
-        return Err(
-          format!("verifier accepted a wrong output (word {index})").into(),
-        );
-      },
-      Err(error) => {
-        let record = hints.execute(entry, address.clone())?;
-        let witness = backend.generate(&record, entry, &address)?;
-        let forged = match backend.prove(entry, &address, &wrong, witness) {
-          Err(refused) => format!("no proof: {refused}"),
-          Ok(forged) => {
-            match backend.verify(entry, &address, &wrong, &forged) {
-              Ok(()) => {
-                return Err(
-                  format!("verifier accepted a forged output (word {index})")
-                    .into(),
-                );
-              },
-              Err(rejected) => format!("rejected: {rejected}"),
-            }
+    match &envelope {
+      ProvedEnvelope::Standalone { proof } => {
+        match backend.verify(entry, &public_args, &wrong, proof) {
+          Ok(()) => {
+            return Err(
+              format!("verifier accepted a wrong output (word {index})").into(),
+            );
           },
-        };
-        rejections.push(json!({
-          "changed": "output", "word": index, "claimed": wrong,
-          "error": error, "forged": forged,
-        }));
+          Err(error) => {
+            let record = hints.execute(entry, address.clone())?;
+            let witness = backend.generate(&record, entry, &public_args)?;
+            let forged = match backend.prove(entry, &public_args, &wrong, witness) {
+              Err(refused) => format!("no proof: {refused}"),
+              Ok(forged) => {
+                match backend.verify(entry, &public_args, &wrong, &forged) {
+                  Ok(()) => {
+                    return Err(
+                      format!(
+                        "verifier accepted a forged output (word {index})"
+                      )
+                      .into(),
+                    );
+                  },
+                  Err(rejected) => format!("rejected: {rejected}"),
+                }
+              },
+            };
+            rejections.push(json!({
+              "changed": "output", "word": index, "claimed": wrong,
+              "error": error, "forged": forged,
+            }));
+          },
+        }
+      },
+      ProvedEnvelope::Batch { proof, vk, .. } => {
+        match backend.verify_batch(entry, &public_args, &wrong, proof) {
+          Ok(()) => {
+            return Err(
+              format!("batch verifier accepted a wrong output (word {index})")
+                .into(),
+            );
+          },
+          Err(error) => {
+            if let Ok(wrong_claim) = backend.claim(entry, &public_args, &wrong)
+              && vk.verify(&[wrong_claim], proof).is_ok()
+            {
+              return Err(
+                format!(
+                  "standalone verifying key accepted a wrong output (word {index})"
+                )
+                .into(),
+              );
+            }
+            let record = hints.execute(entry, address.clone())?;
+            let forged_plan =
+              backend.plan_batch(&record, &planning::Options::default())?;
+            let layout = forged_plan
+              .layout
+              .as_ref()
+              .ok_or("forged batch plan has no layout")?;
+            let forged = match backend.prove_incremental(
+              &record,
+              entry,
+              &public_args,
+              &wrong,
+              layout,
+              forged_plan.retention(),
+            ) {
+              Err(refused) => format!("no proof: {refused}"),
+              Ok(forged) => {
+                match backend.verify_batch(entry, &public_args, &wrong, &forged) {
+                  Ok(()) => {
+                    return Err(
+                      format!(
+                        "batch verifier accepted a forged output (word {index})"
+                      )
+                      .into(),
+                    );
+                  },
+                  Err(rejected) => format!("rejected: {rejected}"),
+                }
+              },
+            };
+            rejections.push(json!({
+              "changed": "output", "word": index, "claimed": wrong,
+              "error": error, "forged": forged,
+            }));
+          },
+        }
       },
     }
   }
   for index in 0..checked_arguments {
-    let wrong = flip(&address, index)?;
-    match backend.verify(entry, &wrong, &output, &proof) {
-      Ok(()) => {
-        return Err(
-          format!("verifier accepted a wrong argument (word {index})").into(),
-        );
+    let wrong = flip(&public_args, index)?;
+    match &envelope {
+      ProvedEnvelope::Standalone { proof } => {
+        match backend.verify(entry, &wrong, &output, proof) {
+          Ok(()) => {
+            return Err(
+              format!("verifier accepted a wrong argument (word {index})")
+                .into(),
+            );
+          },
+          Err(error) => rejections.push(json!({
+            "changed": "argument", "word": index, "claimed": wrong, "error": error,
+          })),
+        }
       },
-      Err(error) => rejections.push(json!({
-        "changed": "argument", "word": index, "claimed": wrong, "error": error,
-      })),
+      ProvedEnvelope::Batch { proof, vk, .. } => {
+        match backend.verify_batch(entry, &wrong, &output, proof) {
+          Ok(()) => {
+            return Err(
+              format!(
+                "batch verifier accepted a wrong argument (word {index})"
+              )
+              .into(),
+            );
+          },
+          Err(error) => {
+            if let Ok(wrong_claim) = backend.claim(entry, &wrong, &output)
+              && vk.verify(&[wrong_claim], proof).is_ok()
+            {
+              return Err(
+                format!(
+                  "standalone verifying key accepted a wrong argument (word {index})"
+                )
+                .into(),
+              );
+            }
+            rejections.push(json!({
+              "changed": "argument", "word": index, "claimed": wrong, "error": error,
+            }));
+          },
+        }
+      },
     }
   }
 
@@ -467,7 +766,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   // (or constraint / STARK verifier if assertions are deferred).
   let mut wrong_hint_controls = Vec::new();
   if controls
-    && tamper_hint.is_none()
+    && config.tamper_hint.is_none()
     && let Some(adv_raw) = &advice_raw_program
   {
     for ch in &guess_channels {
@@ -506,10 +805,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             }));
           } else {
             let bad_out = bad_record.output.clone();
+            let bad_public_args =
+              plan.public_args(&bad_record, entry, &address)?;
             let check_err = plan
-              .generate_reference(&bad_record, entry, &address, true)
+              .generate_reference(&bad_record, entry, &bad_public_args, true)
               .and_then(|reference| {
-                plan.check(&bad_record, &reference, entry, &address)
+                plan.check(&bad_record, &reference, entry, &bad_public_args)
               });
             match check_err {
               Err(error) => {
@@ -522,12 +823,35 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }));
               },
               Ok(()) => {
-                let bad_witness =
-                  backend.generate(&bad_record, entry, &address)?;
-                match backend
-                  .prove(entry, &address, &bad_out, bad_witness)
-                  .and_then(|p| backend.verify(entry, &address, &bad_out, &p))
-                {
+                let verify_result = if config.batch {
+                  let bad_plan = backend
+                    .plan_batch(&bad_record, &planning::Options::default())?;
+                  let layout = bad_plan
+                    .layout
+                    .as_ref()
+                    .ok_or("tampered batch plan has no layout")?;
+                  backend
+                    .prove_incremental(
+                      &bad_record,
+                      entry,
+                      &bad_public_args,
+                      &bad_out,
+                      layout,
+                      bad_plan.retention(),
+                    )
+                    .and_then(|p| {
+                      backend.verify_batch(entry, &bad_public_args, &bad_out, &p)
+                    })
+                } else {
+                  let bad_witness =
+                    backend.generate(&bad_record, entry, &bad_public_args)?;
+                  backend
+                    .prove(entry, &bad_public_args, &bad_out, bad_witness)
+                    .and_then(|p| {
+                      backend.verify(entry, &bad_public_args, &bad_out, &p)
+                    })
+                };
+                match verify_result {
                   Err(error) => {
                     wrong_hint_controls.push(json!({
                       "tampered_channel": ch,
@@ -559,10 +883,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     .filter(|entry| entry["rejected"].as_bool() == Some(true))
     .count();
 
-  if let Some(path) = args.get(2) {
+  if let Some(path) = &config.proof_path {
     std::fs::write(path, &bytes)?;
   }
-  let report = json!({
+  if let (Some(path), ProvedEnvelope::Batch { vk_bytes, .. }) =
+    (&config.vk_path, &envelope)
+  {
+    std::fs::write(path, vk_bytes)?;
+  }
+  let mut report = json!({
+      "mode": if config.batch { "batch" } else { "standalone" },
       "artifact_blake3": digest.to_string(),
       "pin": pin,
       "advice_blake3": advice_digest.map(|d| d.to_string()),
@@ -587,15 +917,169 @@ fn main() -> Result<(), Box<dyn Error>> {
       "wrong_hint_controls": wrong_hint_controls,
       "circuits": circuits,
   });
-  if let Some(path) = args.get(3) {
+  if let ProvedEnvelope::Batch {
+    vk_bytes,
+    vk_digest,
+    claim,
+    shards,
+    memseg_messages,
+    ..
+  } = envelope
+  {
+    report["vk_blake3"] = json!(vk_digest.to_string());
+    report["vk_bytes"] = json!(vk_bytes.len());
+    report["claim"] = json!(claim);
+    report["shards"] = json!(shards);
+    report["memseg_messages"] = json!(memseg_messages);
+  }
+  if let Some(path) = &config.report_path {
     serde_json::to_writer_pretty(
       std::io::BufWriter::new(std::fs::File::create(path)?),
       &report,
     )?;
   }
+  Ok(report)
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+  let config = parse_args(std::env::args())?;
+  let mut summary = run(&config)?;
   // Circuit details go in the report; stdout is a short summary.
-  let mut summary = report;
   summary.as_object_mut().unwrap().remove("circuits");
   println!("{}", serde_json::to_string_pretty(&summary)?);
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use aiur::trace::stark::MEMSEG;
+  use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
+
+  const MEMORY_FIXTURE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/memory.ixa");
+  const GROUPING_FIXTURE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/grouping.ixa");
+
+  #[test]
+  fn parse_args_supports_batch_and_existing_flags() {
+    let parsed = parse_args([
+      "ixcc_prove".into(),
+      "pkg.ixa".into(),
+      "proof.bin".into(),
+      "report.json".into(),
+      "--batch".into(),
+      "--vk".into(),
+      "vk.bin".into(),
+      "--args".into(),
+      "1,2,3".into(),
+      "--advice".into(),
+      "adv.ixa".into(),
+      "--pin".into(),
+      "pkg.ixa.pin.json".into(),
+      "--no-controls".into(),
+    ])
+    .unwrap();
+    assert_eq!(parsed.package_path, "pkg.ixa");
+    assert_eq!(parsed.proof_path.as_deref(), Some("proof.bin"));
+    assert_eq!(parsed.report_path.as_deref(), Some("report.json"));
+    assert_eq!(parsed.vk_path.as_deref(), Some("vk.bin"));
+    assert_eq!(parsed.override_args.as_deref(), Some(&[1, 2, 3][..]));
+    assert_eq!(parsed.advice_path.as_deref(), Some("adv.ixa"));
+    assert_eq!(parsed.pin_path.as_deref(), Some("pkg.ixa.pin.json"));
+    assert!(!parsed.controls);
+    assert!(parsed.batch);
+
+    // `--vk` without `--batch` must fail cleanly.
+    assert!(
+      parse_args([
+        "ixcc_prove".into(),
+        "pkg.ixa".into(),
+        "--vk".into(),
+        "vk.bin".into(),
+      ])
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn batch_mode_round_trip_with_memseg_and_verifying_key() {
+    let dir = std::env::temp_dir().join(format!(
+      "ixcc_prove_batch_test_{}",
+      std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let proof_path = dir.join("proof.bin");
+    let vk_path = dir.join("vk.bin");
+
+    let config = Config {
+      package_path: MEMORY_FIXTURE.into(),
+      proof_path: Some(proof_path.to_string_lossy().into_owned()),
+      report_path: None,
+      vk_path: Some(vk_path.to_string_lossy().into_owned()),
+      override_args: Some(vec![3, 0, 7]),
+      advice_path: None,
+      tamper_hint: None,
+      controls: true,
+      pin_path: None,
+      batch: true,
+    };
+
+    let report = run(&config).unwrap();
+    assert_eq!(report["mode"], "batch");
+    assert_eq!(report["verified"], true);
+    assert_eq!(report["output"], json!([7]));
+    assert_eq!(report["shards"], 1);
+    assert_eq!(report["rejected_wrong_claims"], 4);
+    assert!(
+      report["memseg_messages"].as_u64().unwrap() >= 2,
+      "memory fixture must emit MEMSEG=16 closure boundary messages"
+    );
+
+    // Verify serialized proof and verifying key independently (matching `ix_aggr` envelope).
+    let proof_bytes = std::fs::read(&proof_path).unwrap();
+    let vk_bytes = std::fs::read(&vk_path).unwrap();
+    let proof = BatchProof::from_bytes(&proof_bytes).unwrap();
+    let vk = VerifyingKey::from_bytes(&vk_bytes).unwrap();
+    assert!(
+      proof.preamble.messages.iter().all(|m| {
+        m.args.first().map(PrimeField64::as_canonical_u64) == Some(MEMSEG)
+      })
+    );
+    let claim: Vec<Val> = report["claim"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|w| Val::from_u64(w.as_u64().unwrap()))
+      .collect();
+    assert_eq!(claim[0].as_canonical_u64(), 1);
+    vk.verify(&[claim.clone()], &proof).unwrap();
+    let mut bad_claim = claim;
+    *bad_claim.last_mut().unwrap() = Val::from_u64(8);
+    assert!(vk.verify(&[bad_claim], &proof).is_err());
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn standalone_mode_preserves_default_behavior() {
+    let config = Config {
+      package_path: GROUPING_FIXTURE.into(),
+      proof_path: None,
+      report_path: None,
+      vk_path: None,
+      override_args: Some(vec![3]),
+      advice_path: None,
+      tamper_hint: None,
+      controls: true,
+      pin_path: None,
+      batch: false,
+    };
+    let report = run(&config).unwrap();
+    assert_eq!(report["mode"], "standalone");
+    assert_eq!(report["verified"], true);
+    assert_eq!(report["output"], json!([140]));
+    assert_eq!(report["rejected_wrong_claims"], 2);
+    assert!(report.get("shards").is_none());
+  }
 }
