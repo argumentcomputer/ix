@@ -58,10 +58,31 @@ use serde_json::{Value, json};
 use std::{
   collections::BTreeMap,
   fs,
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::{Arc, Mutex},
   time::Instant,
 };
+
+fn blake3_file(path: &Path) -> Result<[u8; 32], Error> {
+  let meta =
+    fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+  let mut hasher = blake3::Hasher::new();
+  if meta.len() >= 1 << 20 {
+    if hasher.update_mmap_rayon(path).is_err() {
+      hasher = blake3::Hasher::new();
+      let mut file = fs::File::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+      std::io::copy(&mut file, &mut hasher)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+  } else {
+    let mut file =
+      fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::copy(&mut file, &mut hasher)
+      .map_err(|e| format!("{}: {e}", path.display()))?;
+  }
+  Ok(*hasher.finalize().as_bytes())
+}
 
 fn statement_of(claims: &[u8], first_word: usize) -> Result<[u8; 32], Error> {
   let mut s = [0u8; 32];
@@ -448,14 +469,15 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     Some(dir) => {
       let dir = stage.stages.manifest.base.join(dir);
       let mut h = blake3::Hasher::new();
-      h.update(b"ix-narrow-fixed-commitment-v1\0");
+      h.update(b"ix-narrow-fixed-commitment-v2\0");
       h.update(hash.as_bytes());
-      let srs_bytes = fs::metadata(&srs_path)
-        .map_err(|e| format!("{}: {e}", srs_path.display()))?
-        .len();
+      let srs_digest = blake3_file(&srs_path)?;
+      let fixed_digest = blake3_file(&exported.fixed())?;
+      h.update(&srs_digest);
+      h.update(&fixed_digest);
       h.update(
         &serde_json::to_vec(&json!({"config": fixed_config, "entry": entry, "trace_cap": trace_cap,
-          "srs": srs_path, "srs_bytes": srs_bytes, "circuits": backend.circuit_names()}))
+          "circuits": backend.circuit_names()}))
         .map_err(|e| e.to_string())?,
       );
       let mut layout: Value = serde_json::from_slice(
@@ -468,9 +490,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
       }
       h.update(&serde_json::to_vec(&layout).map_err(|e| e.to_string())?);
       for file in ["lean-input.json", "lean-tables.bin"] {
-        if let Ok(bytes) = fs::read(stage.dir.join(file)) {
-          h.update(blake3::hash(&bytes).as_bytes());
-        }
+        h.update(&blake3_file(&stage.dir.join(file))?);
       }
       fs::create_dir_all(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -574,7 +594,8 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
         && !cache_hit
         && let Some(commitment) = &system.preprocessed_commit
       {
-        fs::write(file, commitment.to_bytes()?).map_err(|e| e.to_string())?;
+        crate::pipeline::storage::write_atomic(file, &commitment.to_bytes()?)
+          .map_err(|e| e.to_string())?;
       }
       let key = packed_wire::key_bytes(system)?;
       let claims_bytes = wire::claims_bytes(&claims)?;

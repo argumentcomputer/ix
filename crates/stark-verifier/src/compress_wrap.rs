@@ -354,6 +354,9 @@ impl WideExporter for Exporter {
 
 const WIDE_COMPLETE_FORMAT: &str = "ix-wide-export-complete-v1";
 
+static WIDE_STAGING_SEQ: std::sync::atomic::AtomicU64 =
+  std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WideCompleteMarker {
@@ -361,8 +364,77 @@ struct WideCompleteMarker {
   key: String,
   binary_blake3: String,
   input_blake3: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  artifact_blake3: Option<String>,
   layout_blake3: String,
   fixed_blake3: String,
+}
+
+fn sync_path(path: &Path) -> Result<(), String> {
+  let target = if path.as_os_str().is_empty() { Path::new(".") } else { path };
+  std::fs::File::open(target)
+    .and_then(|f| f.sync_all())
+    .map_err(|e| format!("{}: {e}", target.display()))
+}
+
+fn write_synced_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+  use std::io::Write;
+  let mut file = std::fs::OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .open(path)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+  file.write_all(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+  file.sync_all().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn blake3_file(path: &Path) -> Result<String, String> {
+  let mut file =
+    std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+  let mut hasher = blake3::Hasher::new();
+  std::io::copy(&mut file, &mut hasher)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+  Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn check_wide_input_artifact(
+  input: &[u8],
+  base_dir: &Path,
+) -> Result<Option<String>, String> {
+  let Ok(value) = serde_json::from_slice::<serde_json::Value>(input) else {
+    return Ok(None);
+  };
+  let Some(obj) = value.as_object() else {
+    return Ok(None);
+  };
+  let artifact_path_str = obj.get("artifact").and_then(|v| v.as_str());
+  let artifact_pin_str = obj.get("artifact_blake3").and_then(|v| v.as_str());
+  match (artifact_path_str, artifact_pin_str) {
+    (Some(_), None) => Err(
+      "wide export input references an artifact without an artifact_blake3 pin"
+        .into(),
+    ),
+    (_, Some(pin)) => {
+      if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("invalid wide export artifact_blake3 pin: {pin}"));
+      }
+      let normalized = pin.to_ascii_lowercase();
+      if let Some(rel) = artifact_path_str {
+        let p = Path::new(rel);
+        let resolved =
+          if p.is_absolute() { p.to_path_buf() } else { base_dir.join(p) };
+        let actual = blake3_file(&resolved)?;
+        if actual != normalized {
+          return Err(format!(
+            "wide export artifact {} BLAKE3 {actual} differs from pinned {normalized}",
+            resolved.display()
+          ));
+        }
+      }
+      Ok(Some(normalized))
+    },
+    (None, None) => Ok(None),
+  }
 }
 
 impl Exporter {
@@ -380,17 +452,36 @@ impl Exporter {
 
   /// The artifact's bytes at a path named by their digest, for the exporter.
   fn artifact(&self, bytes: &[u8], digest: &str) -> Result<PathBuf, String> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+      return Err(format!(
+        "wide export artifact digest must be 64 ASCII hex chars, got {digest:?}"
+      ));
+    }
+    let actual = blake3::hash(bytes).to_hex().to_string();
+    if actual != digest.to_ascii_lowercase() {
+      return Err(format!(
+        "wide export artifact bytes BLAKE3 {actual} differ from declared digest {digest}"
+      ));
+    }
     let directory = self.cache.join("artifacts");
-    let path = directory.join(format!("{digest}.ixa"));
+    let path = directory.join(format!("{actual}.ixa"));
     if std::fs::read(&path).is_ok_and(|stored| stored == bytes) {
-      return Ok(path);
+      return std::path::absolute(&path).map_err(|e| e.to_string());
     }
     std::fs::create_dir_all(&directory)
       .map_err(|e| format!("{}: {e}", directory.display()))?;
-    let staging = directory.join(format!(".{digest}.{}", std::process::id()));
-    std::fs::write(&staging, bytes)
-      .and_then(|()| std::fs::rename(&staging, &path))
-      .map_err(|e| format!("{}: {e}", path.display()))?;
+    let seq = WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging =
+      directory.join(format!(".{actual}.{}.{seq}", std::process::id()));
+    let write_res = write_synced_new(&staging, bytes).and_then(|()| {
+      std::fs::rename(&staging, &path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+    });
+    if let Err(err) = write_res {
+      let _ = std::fs::remove_file(&staging);
+      return Err(err);
+    }
+    sync_path(&directory)?;
     std::path::absolute(&path).map_err(|e| e.to_string())
   }
 
@@ -444,6 +535,13 @@ impl Exporter {
         marker.input_blake3
       ));
     }
+    let expected_artifact = check_wide_input_artifact(&stored_input, entry)?;
+    if marker.artifact_blake3 != expected_artifact {
+      return Err(format!(
+        "{}: complete marker artifact_blake3 differs from input",
+        complete_path.display()
+      ));
+    }
     let layout = read(&entry.join("layout.json"))?;
     let actual_layout = blake3::hash(&layout).to_hex().to_string();
     if actual_layout != marker.layout_blake3 {
@@ -467,7 +565,8 @@ impl Exporter {
 
   /// The layout and fixed file of `input`, exported once per exporter
   /// binary and input. Cache hits verify BLAKE3 digests of `input.json`,
-  /// `layout.json`, and `fixed.bin` recorded in the `complete` sentinel.
+  /// referenced `artifact_blake3`, `layout.json`, and `fixed.bin` recorded in
+  /// the `complete` sentinel.
   pub fn export(
     &self,
     input: &serde_json::Value,
@@ -485,7 +584,7 @@ impl Exporter {
     let binary_blake3 = binary_hash.to_hex().to_string();
     let input_blake3 = input_hash.to_hex().to_string();
     let entry = self.cache.join(&key);
-    if entry.join("complete").is_file() {
+    if entry.exists() {
       return Self::read_verified_entry(
         &entry,
         &key,
@@ -495,46 +594,72 @@ impl Exporter {
     }
     std::fs::create_dir_all(&self.cache)
       .map_err(|e| format!("{}: {e}", self.cache.display()))?;
+    let seq = WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = self.cache.join(format!(
-      ".tmp-{}-{}",
+      ".tmp-{}-{seq}-{}",
       std::process::id(),
       std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos())
     ));
     let io = |e: std::io::Error| format!("{}: {e}", staging.display());
-    std::fs::create_dir_all(&staging).map_err(io)?;
-    std::fs::write(staging.join("input.json"), &input).map_err(io)?;
-    let log = std::fs::File::create(staging.join("export.log")).map_err(io)?;
-    let status = std::process::Command::new(&self.binary)
-      .arg(staging.join("input.json"))
-      .arg(staging.join("layout.json"))
-      .arg(staging.join("fixed.bin"))
-      .stderr(log)
-      .status()
-      .map_err(|e| format!("{}: {e}", self.binary.display()))?;
-    if !status.success() {
-      return Err(format!(
-        "{} failed ({status}); see {}",
-        self.binary.display(),
-        staging.join("export.log").display()
-      ));
-    }
-    let layout = read(&staging.join("layout.json"))?;
-    let fixed = read(&staging.join("fixed.bin"))?;
-    let marker = WideCompleteMarker {
-      format: WIDE_COMPLETE_FORMAT.to_owned(),
-      key: key.clone(),
-      binary_blake3: binary_blake3.clone(),
-      input_blake3: input_blake3.clone(),
-      layout_blake3: blake3::hash(&layout).to_hex().to_string(),
-      fixed_blake3: blake3::hash(&fixed).to_hex().to_string(),
+    std::fs::create_dir(&staging).map_err(io)?;
+    let staged_res = (|| -> Result<(Vec<u8>, Vec<u8>), String> {
+      let input_path = staging.join("input.json");
+      write_synced_new(&input_path, &input)?;
+      let artifact_blake3 = check_wide_input_artifact(&input, &staging)?;
+      let log_path = staging.join("export.log");
+      let log = std::fs::File::create(&log_path).map_err(io)?;
+      let status = std::process::Command::new(&self.binary)
+        .arg(&input_path)
+        .arg(staging.join("layout.json"))
+        .arg(staging.join("fixed.bin"))
+        .stderr(log)
+        .status()
+        .map_err(|e| format!("{}: {e}", self.binary.display()))?;
+      if !status.success() {
+        let stderr_snippet = std::fs::read(&log_path)
+          .ok()
+          .map(|b| {
+            let take = b.len().min(1024);
+            String::from_utf8_lossy(&b[..take]).trim().to_owned()
+          })
+          .filter(|s| !s.is_empty());
+        return Err(match stderr_snippet {
+          Some(msg) => format!("{} failed ({status}): {msg}", self.binary.display()),
+          None => format!("{} failed ({status})", self.binary.display()),
+        });
+      }
+      let layout_path = staging.join("layout.json");
+      let fixed_path = staging.join("fixed.bin");
+      let layout = read(&layout_path)?;
+      let fixed = read(&fixed_path)?;
+      sync_path(&layout_path)?;
+      sync_path(&fixed_path)?;
+      let marker = WideCompleteMarker {
+        format: WIDE_COMPLETE_FORMAT.to_owned(),
+        key: key.clone(),
+        binary_blake3: binary_blake3.clone(),
+        input_blake3: input_blake3.clone(),
+        artifact_blake3,
+        layout_blake3: blake3::hash(&layout).to_hex().to_string(),
+        fixed_blake3: blake3::hash(&fixed).to_hex().to_string(),
+      };
+      let marker_bytes =
+        serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?;
+      write_synced_new(&staging.join("complete"), &marker_bytes)?;
+      sync_path(&staging)?;
+      Ok((layout, fixed))
+    })();
+    let (layout, fixed) = match staged_res {
+      Ok(outputs) => outputs,
+      Err(err) => {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(err);
+      },
     };
-    let marker_bytes =
-      serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?;
-    std::fs::write(staging.join("complete"), &marker_bytes).map_err(io)?;
     if std::fs::rename(&staging, &entry).is_err() {
-      // Another process published this entry first; verify its sentinel too.
+      // Another thread or process published this entry first; verify its sentinel too.
       let _ = std::fs::remove_dir_all(&staging);
       return Self::read_verified_entry(
         &entry,
@@ -543,6 +668,7 @@ impl Exporter {
         &input_blake3,
       );
     }
+    sync_path(&self.cache)?;
     Ok((layout, fixed))
   }
 }
@@ -1966,6 +2092,149 @@ mod tests {
     // Restoring the valid sentinel restores cache hit cleanly.
     std::fs::write(entry.join("complete"), &orig_complete).unwrap();
     assert_eq!(exporter.export(&req).unwrap(), (layout1, fixed1));
+
+    let _ = std::fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn exporter_artifact_validates_digest_prevents_traversal_and_matches_hit_miss_paths()
+   {
+    let base = std::env::temp_dir().join(format!(
+      "ix-compress-wrap-n4-n5-{}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // Use a relative cache path to prove hit & miss return identical absolute paths.
+    let rel_cache = PathBuf::from(format!(
+      "target/ix-compress-wrap-rel-cache-{}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&rel_cache);
+    let exporter =
+      Exporter { binary: base.join("unused"), cache: rel_cache.clone() };
+    let payload = b"sample-wrapper-artifact-bytes";
+    let digest = blake3::hash(payload).to_hex().to_string();
+
+    // Reject path traversal, short digests, non-hex ('+'), and wrong BLAKE3.
+    assert!(exporter.artifact(payload, "../escape").is_err());
+    assert!(exporter.artifact(payload, &format!("../{}", "a".repeat(61))).is_err());
+    let mut plus_digest = digest.clone();
+    plus_digest.replace_range(0..2, "+f");
+    assert!(exporter.artifact(payload, &plus_digest).is_err());
+    assert!(exporter.artifact(payload, &"00".repeat(32)).is_err());
+    assert!(!base.join("escape.ixa").exists());
+
+    // Miss and hit return the exact same absolute path.
+    let miss_path = exporter.artifact(payload, &digest).unwrap();
+    assert!(miss_path.is_absolute());
+    let hit_path = exporter.artifact(payload, &digest).unwrap();
+    assert!(hit_path.is_absolute());
+    assert_eq!(miss_path, hit_path);
+
+    // Concurrent same-PID threads calling artifact() on a fresh digest must not collide.
+    let payload2 = b"concurrent-wrapper-artifact-bytes";
+    let digest2 = blake3::hash(payload2).to_hex().to_string();
+    let shared_cache = base.join("concurrent-cache");
+    let handles: Vec<_> = (0..8)
+      .map(|_| {
+        let cache = shared_cache.clone();
+        let d = digest2.clone();
+        let bin = base.join("unused");
+        std::thread::spawn(move || {
+          let exp = Exporter { binary: bin, cache };
+          exp.artifact(payload2, &d).unwrap()
+        })
+      })
+      .collect();
+    let paths: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    for p in &paths {
+      assert_eq!(p, &paths[0]);
+      assert!(p.is_absolute());
+    }
+
+    let _ = std::fs::remove_dir_all(&rel_cache);
+    let _ = std::fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn exporter_export_pins_artifact_blake3_cleans_failed_staging_and_is_thread_safe()
+   {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = std::env::temp_dir().join(format!(
+      "ix-compress-wrap-n15-{}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let cache = base.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let ok_script = base.join("ok_wide_export.sh");
+    std::fs::write(
+      &ok_script,
+      "#!/bin/sh\nset -e\nprintf '{\"ok\":true}' > \"$2\"\nprintf 'FIXED_N15' > \"$3\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ok_script, std::fs::Permissions::from_mode(0o755))
+      .unwrap();
+
+    let fail_script = base.join("fail_wide_export.sh");
+    std::fs::write(&fail_script, "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(
+      &fail_script,
+      std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    let exporter =
+      Exporter { binary: ok_script.clone(), cache: cache.clone() };
+    let art_bytes = b"pinned-ixa-bytes";
+    let art_hex = blake3::hash(art_bytes).to_hex().to_string();
+    let art_path = exporter.artifact(art_bytes, &art_hex).unwrap();
+
+    // Unpinned artifact reference fails closed.
+    let unpinned = serde_json::json!({"artifact": art_path});
+    assert!(exporter.export(&unpinned).is_err());
+
+    // Pinned export succeeds concurrently across same-PID threads.
+    let pinned =
+      serde_json::json!({"artifact": art_path, "artifact_blake3": art_hex});
+    let handles: Vec<_> = (0..4)
+      .map(|_| {
+        let bin = ok_script.clone();
+        let c = cache.clone();
+        let req = pinned.clone();
+        std::thread::spawn(move || {
+          Exporter { binary: bin, cache: c }.export(&req).unwrap()
+        })
+      })
+      .collect();
+    for h in handles {
+      assert_eq!(
+        h.join().unwrap(),
+        (br#"{"ok":true}"#.to_vec(), b"FIXED_N15".to_vec())
+      );
+    }
+
+    // Tampering with the referenced artifact fails closed on cache hit.
+    std::fs::write(&art_path, b"corrupted-ixa-bytes").unwrap();
+    assert!(exporter.export(&pinned).is_err());
+    std::fs::write(&art_path, art_bytes).unwrap();
+    assert!(exporter.export(&pinned).is_ok());
+
+    // Failed export cleans up its .tmp-* staging directory.
+    let fail_exporter = Exporter { binary: fail_script, cache: cache.clone() };
+    let err = fail_exporter
+      .export(&serde_json::json!({"trigger": "fail"}))
+      .unwrap_err();
+    assert!(err.contains("boom"), "expected stderr in error: {err}");
+    let lingering_tmp = std::fs::read_dir(&cache)
+      .unwrap()
+      .filter_map(Result::ok)
+      .any(|e| e.file_name().to_string_lossy().starts_with(".tmp-"));
+    assert!(!lingering_tmp, "failed export left .tmp-* staging dir behind");
 
     let _ = std::fs::remove_dir_all(&base);
   }
