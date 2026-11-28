@@ -232,7 +232,8 @@ fn prepare_first_for<C: KzgCurve>(
         config,
         Some(staging_root),
       )?;
-      let (derived, _prepared) = prepared.ok_or("first stage was not cached")?;
+      let (derived, _prepared) =
+        prepared.ok_or("first stage was not cached")?;
       Ok((manifest, parts, derived))
     },
     |(_, _, derived)| {
@@ -452,7 +453,8 @@ mod tests {
       None,
       "failed pin check must never poison the shared FixedCache"
     );
-    let entries: Vec<_> = fs::read_dir(&root)?.collect::<std::io::Result<_>>()?;
+    let entries: Vec<_> =
+      fs::read_dir(&root)?.collect::<std::io::Result<_>>()?;
     assert!(
       entries.is_empty(),
       "failed stage_and_promote must leave cache root clean, found {}",

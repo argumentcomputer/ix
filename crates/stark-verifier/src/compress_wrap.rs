@@ -389,8 +389,8 @@ fn write_synced_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn blake3_file(path: &Path) -> Result<String, String> {
-  let mut file =
-    std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+  let mut file = std::fs::File::open(path)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
   let mut hasher = blake3::Hasher::new();
   std::io::copy(&mut file, &mut hasher)
     .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -470,7 +470,8 @@ impl Exporter {
     }
     std::fs::create_dir_all(&directory)
       .map_err(|e| format!("{}: {e}", directory.display()))?;
-    let seq = WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let seq =
+      WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging =
       directory.join(format!(".{actual}.{}.{seq}", std::process::id()));
     let write_res = write_synced_new(&staging, bytes).and_then(|()| {
@@ -504,12 +505,13 @@ impl Exporter {
         complete_path.display()
       ));
     }
-    let marker: WideCompleteMarker = serde_json::from_slice(&raw).map_err(|e| {
-      format!(
-        "{}: malformed complete marker ({e}); refusing cache entry",
-        complete_path.display()
-      )
-    })?;
+    let marker: WideCompleteMarker =
+      serde_json::from_slice(&raw).map_err(|e| {
+        format!(
+          "{}: malformed complete marker ({e}); refusing cache entry",
+          complete_path.display()
+        )
+      })?;
     if marker.format != WIDE_COMPLETE_FORMAT {
       return Err(format!(
         "{}: unsupported complete marker format {:?}",
@@ -594,7 +596,8 @@ impl Exporter {
     }
     std::fs::create_dir_all(&self.cache)
       .map_err(|e| format!("{}: {e}", self.cache.display()))?;
-    let seq = WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let seq =
+      WIDE_STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = self.cache.join(format!(
       ".tmp-{}-{seq}-{}",
       std::process::id(),
@@ -626,7 +629,9 @@ impl Exporter {
           })
           .filter(|s| !s.is_empty());
         return Err(match stderr_snippet {
-          Some(msg) => format!("{} failed ({status}): {msg}", self.binary.display()),
+          Some(msg) => {
+            format!("{} failed ({status}): {msg}", self.binary.display())
+          },
           None => format!("{} failed ({status})", self.binary.display()),
         });
       }
@@ -2020,10 +2025,8 @@ mod tests {
   fn exporter_cache_complete_sentinel_authenticates_layout_and_fixed() {
     use std::os::unix::fs::PermissionsExt;
 
-    let base = std::env::temp_dir().join(format!(
-      "ix-compress-wrap-exporter-m9-{}",
-      std::process::id()
-    ));
+    let base = std::env::temp_dir()
+      .join(format!("ix-compress-wrap-exporter-m9-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let cache = base.join("cache");
     std::fs::create_dir_all(&cache).unwrap();
@@ -2049,12 +2052,18 @@ mod tests {
     let (layout1, fixed1) = exporter.export(&req).unwrap();
     assert_eq!(layout1, br#"{"ok":true}"#);
     assert_eq!(fixed1, b"FIXED_BYTES");
-    assert_eq!(std::fs::read_to_string(&count_file).unwrap().lines().count(), 1);
+    assert_eq!(
+      std::fs::read_to_string(&count_file).unwrap().lines().count(),
+      1
+    );
 
     // Second export hits the verified cache without re-running the binary.
     let (layout2, fixed2) = exporter.export(&req).unwrap();
     assert_eq!((layout2, fixed2), (layout1.clone(), fixed1.clone()));
-    assert_eq!(std::fs::read_to_string(&count_file).unwrap().lines().count(), 1);
+    assert_eq!(
+      std::fs::read_to_string(&count_file).unwrap().lines().count(),
+      1
+    );
 
     // Locate the single cache entry directory.
     let entry = std::fs::read_dir(&cache)
@@ -2099,10 +2108,8 @@ mod tests {
   #[test]
   fn exporter_artifact_validates_digest_prevents_traversal_and_matches_hit_miss_paths()
    {
-    let base = std::env::temp_dir().join(format!(
-      "ix-compress-wrap-n4-n5-{}",
-      std::process::id()
-    ));
+    let base = std::env::temp_dir()
+      .join(format!("ix-compress-wrap-n4-n5-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
 
@@ -2119,7 +2126,9 @@ mod tests {
 
     // Reject path traversal, short digests, non-hex ('+'), and wrong BLAKE3.
     assert!(exporter.artifact(payload, "../escape").is_err());
-    assert!(exporter.artifact(payload, &format!("../{}", "a".repeat(61))).is_err());
+    assert!(
+      exporter.artifact(payload, &format!("../{}", "a".repeat(61))).is_err()
+    );
     let mut plus_digest = digest.clone();
     plus_digest.replace_range(0..2, "+f");
     assert!(exporter.artifact(payload, &plus_digest).is_err());
@@ -2148,7 +2157,8 @@ mod tests {
         })
       })
       .collect();
-    let paths: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let paths: Vec<_> =
+      handles.into_iter().map(|h| h.join().unwrap()).collect();
     for p in &paths {
       assert_eq!(p, &paths[0]);
       assert!(p.is_absolute());
@@ -2163,10 +2173,8 @@ mod tests {
    {
     use std::os::unix::fs::PermissionsExt;
 
-    let base = std::env::temp_dir().join(format!(
-      "ix-compress-wrap-n15-{}",
-      std::process::id()
-    ));
+    let base = std::env::temp_dir()
+      .join(format!("ix-compress-wrap-n15-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let cache = base.join("cache");
     std::fs::create_dir_all(&cache).unwrap();
@@ -2177,8 +2185,11 @@ mod tests {
       "#!/bin/sh\nset -e\nprintf '{\"ok\":true}' > \"$2\"\nprintf 'FIXED_N15' > \"$3\"\n",
     )
     .unwrap();
-    std::fs::set_permissions(&ok_script, std::fs::Permissions::from_mode(0o755))
-      .unwrap();
+    std::fs::set_permissions(
+      &ok_script,
+      std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
 
     let fail_script = base.join("fail_wide_export.sh");
     std::fs::write(&fail_script, "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
@@ -2188,8 +2199,7 @@ mod tests {
     )
     .unwrap();
 
-    let exporter =
-      Exporter { binary: ok_script.clone(), cache: cache.clone() };
+    let exporter = Exporter { binary: ok_script.clone(), cache: cache.clone() };
     let art_bytes = b"pinned-ixa-bytes";
     let art_hex = blake3::hash(art_bytes).to_hex().to_string();
     let art_path = exporter.artifact(art_bytes, &art_hex).unwrap();

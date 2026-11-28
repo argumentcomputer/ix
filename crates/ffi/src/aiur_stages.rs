@@ -324,10 +324,12 @@ mod tests {
       ],
     };
     let scs = ScsFile::<Bn254>::parse(&builder.encode()).unwrap();
-    let (_, vk_obj) = setup(&scs, &srs, &PlonkAccelerator::<Bn254>::cpu()).unwrap();
+    let (_, vk_obj) =
+      setup(&scs, &srs, &PlonkAccelerator::<Bn254>::cpu()).unwrap();
     let vk = vk_obj.to_bytes().unwrap();
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
-    let anchors = Bn254::encode_plonk_anchors(&vk_obj.g1, &vk_obj.g2, &vk_obj.tau_g2);
+    let anchors =
+      Bn254::encode_plonk_anchors(&vk_obj.g1, &vk_obj.g2, &vk_obj.tau_g2);
     let pins = L3VerifierPins {
       curve: Curve::Bn254,
       setup: SetupClass::Development,

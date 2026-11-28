@@ -34,9 +34,7 @@ static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn sync_path(path: &Path) -> Result<(), String> {
   let target = if path.as_os_str().is_empty() { Path::new(".") } else { path };
-  fs::File::open(target)
-    .and_then(|f| f.sync_all())
-    .map_err(io(target))
+  fs::File::open(target).and_then(|f| f.sync_all()).map_err(io(target))
 }
 
 fn write_synced_new(path: &Path, bytes: &[u8]) -> Result<(), String> {

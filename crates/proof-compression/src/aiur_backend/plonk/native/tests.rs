@@ -608,9 +608,10 @@ fn check_full_prove_verify_and_controls<C: KzgCurve>(num_outputs: usize) {
       assert!(sol_contract.contains(
         "mstore(add(state, STATE_SUCCESS), eq(mload(add(mPtr, 0x300)), 1))"
       ));
-      assert!(!sol_contract.contains(
-        "staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)"
-      ));
+      assert!(
+        !sol_contract
+          .contains("staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)")
+      );
     },
   }
 
@@ -927,8 +928,8 @@ fn prover_rejects_malformed_pk_commitment_row_at_runtime() {
   // Mismatched commitment_constraint_index must return Err (never rely on debug_assert!).
   let mut bad_idx_pk = pk.clone();
   bad_idx_pk.vk.commitment_constraint_indexes[0] += 1;
-  let err = prove(&scs, &bad_idx_pk, &input_wires, &public_inputs, &accel)
-    .unwrap_err();
+  let err =
+    prove(&scs, &bad_idx_pk, &input_wires, &public_inputs, &accel).unwrap_err();
   assert!(
     err.contains("commitment_constraint_index"),
     "unexpected error: {err}"
@@ -937,8 +938,8 @@ fn prover_rejects_malformed_pk_commitment_row_at_runtime() {
   // Colliding commit_row >= domain_size - 1 must return Err cleanly.
   let mut bad_dom_pk = pk;
   bad_dom_pk.vk.domain_size = scs.publics + scs.pre + scs.commits.len() + 1;
-  let err_dom = prove(&scs, &bad_dom_pk, &input_wires, &public_inputs, &accel)
-    .unwrap_err();
+  let err_dom =
+    prove(&scs, &bad_dom_pk, &input_wires, &public_inputs, &accel).unwrap_err();
   assert!(err_dom.contains("blinding row"), "unexpected error: {err_dom}");
 }
 
@@ -1048,14 +1049,12 @@ fn dev_srs_never_emits_unmarked_plonk_solidity_and_ceremony_emits_clean() {
   let fc_sol = export_solidity(&fc_vk).unwrap();
   assert!(!fc_sol.contains("DEV_INSECURE"));
   assert!(fc_sol.contains("contract PlonkVerifier {"));
-  assert_eq!(
-    solidity_filename_for_vk(&fc_vk),
-    "Bls12381PlonkVerifier.sol"
-  );
+  assert_eq!(solidity_filename_for_vk(&fc_vk), "Bls12381PlonkVerifier.sol");
 }
 
 #[test]
-fn curve_specific_solidity_exporters_and_vk_validate_structure_enforce_bounds() {
+fn curve_specific_solidity_exporters_and_vk_validate_structure_enforce_bounds()
+{
   // BN254 VK
   let (bn_scs_bytes, _, _) = build_rich_scs::<Bn254>(0);
   let bn_scs = ScsFile::<Bn254>::parse(&bn_scs_bytes).unwrap();
@@ -1256,9 +1255,9 @@ fn solver_handles_post_commitment_intra_unit_deps_and_false_singleton_cycles() {
     },
   ];
   let hints = vec![
-    WireHint::Input,            // 0: pub0
-    WireHint::Input,            // 1: x
-    WireHint::Challenge,        // 2: gamma
+    WireHint::Input,             // 0: pub0
+    WireHint::Input,             // 1: x
+    WireHint::Challenge,         // 2: gamma
     WireHint::Solve { gate: 2 }, // 3: q1
     WireHint::Solve { gate: 3 }, // 4: q2
     WireHint::Solve { gate: 1 }, // 5: a

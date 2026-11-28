@@ -734,7 +734,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
           "negative control failed: BN254 outputs == 18 accepted".into(),
         );
       }
-      println!("[bn254] deferred outputs=18 rejected fail-closed (negative control ok)");
+      println!(
+        "[bn254] deferred outputs=18 rejected fail-closed (negative control ok)"
+      );
     }
     if matches!(cli.curve, CurveChoice::Bls12381 | CurveChoice::Both) {
       let (bytes0, w0) = build_synthetic_scs::<Bls12381>(0);
@@ -758,7 +760,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
           "negative control failed: BLS12-381 outputs == 22 accepted".into(),
         );
       }
-      println!("[bls12-381] deferred outputs=22 rejected fail-closed (negative control ok)");
+      println!(
+        "[bls12-381] deferred outputs=22 rejected fail-closed (negative control ok)"
+      );
     }
     return Ok(());
   }

@@ -70,8 +70,8 @@ fn blake3_file(path: &Path) -> Result<[u8; 32], Error> {
   if meta.len() >= 1 << 20 {
     if hasher.update_mmap_rayon(path).is_err() {
       hasher = blake3::Hasher::new();
-      let mut file = fs::File::open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+      let mut file =
+        fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
       std::io::copy(&mut file, &mut hasher)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }

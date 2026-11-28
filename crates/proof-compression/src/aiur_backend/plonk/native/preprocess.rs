@@ -295,7 +295,9 @@ impl<C: KzgCurve> VerifyingKey<C> {
       return Err("VK coset_shift differs from curve standard".into());
     }
     if self.num_public_inputs >= self.domain_size {
-      return Err("VK num_public_inputs must be smaller than domain_size".into());
+      return Err(
+        "VK num_public_inputs must be smaller than domain_size".into(),
+      );
     }
     if self.qcp.len() != self.commitment_constraint_indexes.len() {
       return Err("VK qcp length differs from commitment index length".into());

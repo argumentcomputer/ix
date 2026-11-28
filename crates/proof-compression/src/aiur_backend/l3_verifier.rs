@@ -270,18 +270,18 @@ fn read_bounded_terminal_vk_path(
   }
   let raw_base = base_dir
     .ok_or("relative terminal_vk_path requires a bundle file base directory")?;
-  let base = if raw_base.as_os_str().is_empty() {
-    Path::new(".")
-  } else {
-    raw_base
-  };
+  let base =
+    if raw_base.as_os_str().is_empty() { Path::new(".") } else { raw_base };
   let mut cur = base.to_path_buf();
   for (idx, seg) in segments.iter().enumerate() {
     cur.push(seg);
     let lmeta = fs::symlink_metadata(&cur)
       .map_err(|e| format!("{}: {e}", cur.display()))?;
     if lmeta.file_type().is_symlink() {
-      return Err(format!("terminal_vk_path refuses symlink {}", cur.display()));
+      return Err(format!(
+        "terminal_vk_path refuses symlink {}",
+        cur.display()
+      ));
     }
     if idx + 1 < segments.len() {
       if !lmeta.is_dir() {
@@ -548,17 +548,17 @@ impl L3VerifierPins {
     }
     match self.curve {
       Curve::Bn254 => {
-        let vk = native::VerifyingKey::<Bn254Curve>::from_bytes(
-          &self.terminal_vk,
-        )
-        .map_err(|e| format!("L3 BN254 terminal VK decode failed: {e}"))?;
+        let vk =
+          native::VerifyingKey::<Bn254Curve>::from_bytes(&self.terminal_vk)
+            .map_err(|e| format!("L3 BN254 terminal VK decode failed: {e}"))?;
         vk.check_anchor_bytes(&self.anchors)?;
       },
       Curve::Bls12381 => {
-        let vk = native::VerifyingKey::<Bls12381Curve>::from_bytes(
-          &self.terminal_vk,
-        )
-        .map_err(|e| format!("L3 BLS12-381 terminal VK decode failed: {e}"))?;
+        let vk =
+          native::VerifyingKey::<Bls12381Curve>::from_bytes(&self.terminal_vk)
+            .map_err(|e| {
+              format!("L3 BLS12-381 terminal VK decode failed: {e}")
+            })?;
         vk.check_anchor_bytes(&self.anchors)?;
       },
     }
@@ -1155,7 +1155,8 @@ mod tests {
 
     let mut garbage_vk = pins.clone();
     garbage_vk.terminal_vk = vec![0x77u8; 64];
-    garbage_vk.terminal_vk_sha256 = Sha256::digest(&garbage_vk.terminal_vk).into();
+    garbage_vk.terminal_vk_sha256 =
+      Sha256::digest(&garbage_vk.terminal_vk).into();
     assert!(garbage_vk.validate(true).is_err());
 
     // Development setup refused by default, accepted only with explicit opt-in.
@@ -1279,10 +1280,7 @@ mod tests {
     let symdir_err =
       write_and_load(PathBuf::from("symdir/outside-vk.bin"), "symdir.json")
         .unwrap_err();
-    assert!(
-      symdir_err.contains("symlink"),
-      "unexpected error: {symdir_err}"
-    );
+    assert!(symdir_err.contains("symlink"), "unexpected error: {symdir_err}");
 
     // 6. Oversized terminal VK file is rejected before allocating unbounded memory.
     let big_vk_path = bundle_dir.join("big-vk.bin");

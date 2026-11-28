@@ -212,7 +212,7 @@ impl<C: KzgCurve> PlonkAccelerator<C> {
 
 #[cfg(feature = "cuda")]
 mod cuda_impl {
-  use crate::kzg::cuda::{CudaCurve, fft_host_columns, msm_columns};
+  use crate::kzg::cuda::{fft_host_columns, msm_columns};
   use crate::kzg::curve::{G1AffineOf, G1ProjectiveOf, KzgCurve};
   use ark_ff::PrimeField;
 

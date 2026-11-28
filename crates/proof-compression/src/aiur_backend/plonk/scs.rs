@@ -385,7 +385,9 @@ impl<'p, 'a, F: AiurField> Witness<'p, 'a, F> {
         let stop = u64::from(t.rows)
           .checked_mul(u64::from(t.width))
           .and_then(|span| t.cell_base.checked_add(span))
-          .ok_or_else(|| format!("{}: SCS table cell range overflow", t.name))?;
+          .ok_or_else(|| {
+            format!("{}: SCS table cell range overflow", t.name)
+          })?;
         Ok((t.cell_base, stop))
       })
       .collect::<Result<_, String>>()?;
@@ -866,7 +868,9 @@ where
         let stop = u64::from(t.rows)
           .checked_mul(u64::from(t.width))
           .and_then(|span| t.cell_base.checked_add(span))
-          .ok_or_else(|| format!("{}: SCS table cell range overflow", t.name))?;
+          .ok_or_else(|| {
+            format!("{}: SCS table cell range overflow", t.name)
+          })?;
         Ok((t.cell_base, stop))
       })
       .collect::<Result<_, String>>()?;
