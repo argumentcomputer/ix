@@ -723,4 +723,73 @@ def attachNames (namedMap : Std.HashMap String Ixon.Address) (proposals : Array 
     proposals.map fun p =>
       if p.name?.isSome then p else { p with name? := rev[p.subject]? }
 
+private def jsonStr (j : Lean.Json) (key : String) : Except String String := do
+  (← j.getObjVal? key).getStr?
+
+/-- Convert an `ix/compile-equations/2` JSON sidecar (emitted by `ix compile --equations`,
+keyed by Lean constant names without addresses or roots) into `Hints` by resolving all names
+against `env`'s §4/§5 metadata table (`extractNamedMap`) and resolving `roots` via
+`resolveRoots`. Fails cleanly on anonymous `.ixe` files that carry no metadata name table. -/
+def ofCompileEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String := []) :
+    Except String Hints := do
+  let fmt ← (jsonStr j "format").mapError fun e =>
+    s!"hints: compile-equations missing format: {e}"
+  unless fmt == "ix/compile-equations/2" do
+    throw s!"hints: unsupported format {fmt}"
+  let namedMap ← extractNamedMap env
+  if namedMap.isEmpty then
+    throw "hints: ix/compile-equations/2 sidecar requires a named .ixe closure (metadata table is empty); \
+      supply an address-resolved ixcc/k1-equations/1 sidecar or omit --equations for auto-discovery"
+  let chosenRoots ← resolveRoots env roots
+  let resolve (what nm : String) : Except String Ixon.Address :=
+    match namedMap[nm]? with
+    | some a => .ok a
+    | none => .error s!"hints: ix/compile-equations/2 {what} '{nm}' is absent from .ixe metadata"
+  let eqArr ← ((j.getObjVal? "equations") >>= (·.getArr?)).mapError fun e =>
+    s!"hints: compile-equations missing equations: {e}"
+  let mut proposals : Array Proposal := Array.mkEmpty eqArr.size
+  for e in eqArr do
+    let defName ← (jsonStr e "definition").mapError fun err =>
+      s!"hints: compile-equations entry missing definition: {err}"
+    let eqName ← (jsonStr e "equation").mapError fun err =>
+      s!"hints: compile-equations entry missing equation: {err}"
+    let defAddr ← resolve "definition" defName
+    let eqAddr ← resolve "equation" eqName
+    proposals := proposals.push {
+      kind := .eqn
+      subject := defAddr
+      theorem? := some eqAddr
+      name? := some defName }
+  let thmArr ← match j.getObjVal? "theorems" with
+    | .ok t => t.getArr?
+    | .error _ => pure #[]
+  for t in thmArr do
+    let kindStr ← (jsonStr t "kind").mapError fun err =>
+      s!"hints: compile-equations theorem missing kind: {err}"
+    let kind ← Hints.theoremKind kindStr
+    let subjName ← (jsonStr t "subject").mapError fun err =>
+      s!"hints: compile-equations theorem missing subject: {err}"
+    let thmName ← (jsonStr t "theorem").mapError fun err =>
+      s!"hints: compile-equations theorem missing theorem: {err}"
+    let subjAddr ← resolve "theorem subject" subjName
+    let thmAddr ← resolve "theorem" thmName
+    proposals := proposals.push {
+      kind
+      subject := subjAddr
+      theorem? := some thmAddr
+      name? := some subjName }
+  return { roots := chosenRoots, proposals }
+
+/-- Normalize an equations sidecar JSON for `env`: if `format` is `"ix/compile-equations/2"`,
+resolve names via `ofCompileEquationsJson` and serialize canonical `"ixcc/k1-equations/1"` JSON
+(returning `(k1Json, true)`). Otherwise return `(j, false)` unchanged so `"ixcc/k1-equations/1"`
+and unrecognized formats pass directly to `Hints.ofK1Json`. -/
+def normalizeEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String := []) :
+    Except String (Lean.Json × Bool) := do
+  if (jsonStr j "format").toOption == some "ix/compile-equations/2" then
+    let hints ← ofCompileEquationsJson env j roots
+    return (Hints.toK1Json hints "<ix/compile-equations/2>", true)
+  else
+    return (j, false)
+
 end IxCC.Src.AutoHints
