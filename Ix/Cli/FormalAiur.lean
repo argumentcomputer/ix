@@ -172,8 +172,8 @@ def artifactPath (p : Cli.Parsed) : IO String := targetPath p .ixvm
 /-- The certified aggregation program (`MultiStark::ix_aggr`) with its circuits. -/
 def aggregationArtifactPath (p : Cli.Parsed) : IO String := targetPath p .aggregation
 
-/-- The certified recursive verifier (`MultiStark::verify_multi_stark_proof`)
-with its circuits. -/
+/-- The compiled Aiur recursive verifier (`MultiStark::verify_multi_stark_proof`)
+with its circuits (not covered by an end-to-end Rust-binary soundness theorem). -/
 def verifierArtifactPath (p : Cli.Parsed) : IO String := targetPath p .verifier
 
 /-- A program a command selected, in the registry that prepares its system. -/
@@ -453,6 +453,21 @@ def rejectFlags (p : Cli.Parsed) (flags : Array String) : IO Unit := do
   for flag in flags do
     if p.hasFlag flag then
       throw (IO.userError s!"--{flag} is not supported")
+
+/-- Check that an IxVM verifying key, entry function index (`IxVM::verify_claim`),
+and call namespace match `tools/formal-aiur.keys` (IX-54). -/
+def checkPinnedIxvmIdentity (key : ByteArray) (index : Nat) (channel : Nat) : IO Unit := do
+  unless channel == Aiur.functionChannel.n do
+    throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
+  FormalKeys.checkEntry "ixvm" index
+  FormalKeys.check "ixvm" key
+
+/-- Check that `system` derives both the pinned IxVM verifying key and the pinned
+entry function index (`IxVM::verify_claim`) from `tools/formal-aiur.keys` (IX-54). -/
+def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
+  FormalKeys.checkSystem "ixvm" system
+  let (key, index, channel) ← system.identity false
+  checkPinnedIxvmIdentity key index channel
 
 def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
@@ -757,9 +772,10 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
         return (← one p selected options mode claim (fun _ => targetRequest env claim target) label).code)
       (p.hasFlag "assume-binding")
 
-def verify (p : Cli.Parsed)
-    (verifyShrunk : Address → Ixon.Proof → String → IO UInt32 :=
-      fun _ _ _ => throw (IO.userError "shrunk IXSTARK6 verification requires aggregate context")) :
+def verifyWith {Sys : Type} (p : Cli.Parsed)
+    (verifyShrunk : Address → Ixon.Proof → String → IO UInt32)
+    (loadIxvm : Cli.Parsed → IO (Sys × ByteArray × Nat × Nat))
+    (verifyOne : Sys → Ixon.Proof → IO Unit) :
     IO UInt32 := do
   rejectFlags p #["aggregate", "structural-above"]
   let proofs := p.variableArgsAs! String
@@ -801,8 +817,7 @@ def verify (p : Cli.Parsed)
   if ixe.isSome && expected.isEmpty then
     IO.eprintln "the manifest selects no nonempty shard, so no proof can be bound to one"
     return 1
-  let registry ← FormalProver.Registry.new
-  let mut system? : Option FormalProver.System := none
+  let mut system? : Option Sys := none
   -- the role table of the binding proof verified with the typing proofs: with
   -- --ixe/--ixes the environment's, otherwise the one the proof's binding claim
   -- names under this build's specification set
@@ -827,18 +842,18 @@ def verify (p : Cli.Parsed)
       let system ← match system? with
         | some system => pure system
         | none =>
-          let system ← (← artifact p registry).system
-          FormalKeys.checkSystem "ixvm" system
+          let (system, key, index, channel) ← loadIxvm p
+          checkPinnedIxvmIdentity key index channel
           system? := some system
           pure system
-      verifyWrapper system bWrapper
+      verifyOne system bWrapper
     catch e =>
       IO.eprintln s!"{bPath}: {e}"
       return 1
     IO.println s!"ok: binding proof {bPath} verifies claim \
       {Address.blake3 (Ix.Claim.ser bWrapper.claim)}"
     IO.println (← IO.ofExcept (ClaimPolicy.statement bWrapper.claim))
-  let mut result := 0
+  let mut result : UInt32 := 0
   let mut covered : Array Ix.Claim := #[]
   for hex in proofs do
     try
@@ -881,11 +896,11 @@ def verify (p : Cli.Parsed)
         let system ← match system? with
           | some system => pure system
           | none =>
-            let system ← (← artifact p registry).system
-            FormalKeys.checkSystem "ixvm" system
+            let (system, key, index, channel) ← loadIxvm p
+            checkPinnedIxvmIdentity key index channel
             system? := some system
             pure system
-        verifyWrapper system wrapper
+        verifyOne system wrapper
         covered := covered.push wrapper.claim
         if p.hasFlag "record" then ShardProofIndex.writeAddress (← shardIndex) digest addr
         IO.println s!"ok: proof {addr} verifies claim {digest}"
@@ -895,6 +910,19 @@ def verify (p : Cli.Parsed)
     IO.eprintln "proofs do not cover every requested nonempty shard"
     return 1
   return result
+
+def verify (p : Cli.Parsed)
+    (verifyShrunk : Address → Ixon.Proof → String → IO UInt32 :=
+      fun _ _ _ => throw (IO.userError "shrunk IXSTARK6 verification requires aggregate context")) :
+    IO UInt32 :=
+  verifyWith p verifyShrunk
+    (fun p => do
+      let registry ← FormalProver.Registry.new
+      let system ← (← artifact p registry).system
+      FormalKeys.checkSystem "ixvm" system
+      let (key, index, channel) ← system.identity false
+      pure (system, key, index, channel))
+    verifyWrapper
 
 end Ix.Cli.FormalAiur
 end
