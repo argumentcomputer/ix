@@ -76,6 +76,8 @@ import Tests.Ix.MetaEnv
 import Tests.Ix.Catalog
 import Tests.Ix.ClaimPolicy
 import Tests.Ix.ClaimPolicyCli
+import Tests.Ix.FormalEntryPin
+import Tests.Ix.Kernel.NatLiteralMemo
 import Tests.Ix.CatalogDedup
 import Tests.Ix.ImportIxe
 import Tests.Ix.TruthMinesRecords
@@ -105,6 +107,8 @@ def registry : List Entry := [
   .suite "meta-env" .primary Tests.Ix.MetaEnv.suite,
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
+  .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
+  .runner "nat-literal-memo" .primary Tests.Ix.Kernel.NatLiteralMemo.run,
   .suite "import-ixe" .primary Tests.Ix.ImportIxe.suite,
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
   .suite "truthmines-spec" .primary Tests.Ix.TruthMinesRecords.suite,

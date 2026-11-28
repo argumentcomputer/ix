@@ -75,8 +75,10 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- bounds add 63 compiled functions and one inherited extern, as for `Ix.RoleBinding.Artifact.check`.
 -- Tail-recursive `getTagN0ValuesFast` (`getTagN0Values_eq_fast` `@[csimp]`) adds 1 compiled function
 -- and 1 ruled csimp (`42 -> 43`).
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
+-- add 30 compiled functions, 1 inherited csimp (`9 -> 10`), and 6 ruled csimps (`43 -> 49`).
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 9137 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 43 -/
+ Ix.HostAdmission.verifyAddressed]: 9167 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]

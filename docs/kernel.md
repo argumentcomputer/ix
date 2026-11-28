@@ -15,7 +15,13 @@ where the kernel comes from, and how to check a whole compiled environment.
 This page is the contract: what an accept promises (a set-theoretic model,
 no constant of `False`'s role key, every record and blob and the role
 table's binding section stored under the hash of its bytes, the checked
-declarations are the ones the bytes encode, bounded resources), under which assumptions (an
+declarations are the ones the bytes encode, and the configured byte-stage
+preflight limits, per-record universe-parameter cap, saturating Géran
+level-comparison budget, memoized direct-`ByteArray` literal decoding, and
+decoded-representation resource-unit bound `checkBytes_resources` — note that
+`checkBytes_resources` bounds the decoded representation rather than wall-clock
+time or peak RSS directly, and the universe-parameter cap `1024` applies per
+member rather than across a whole stream), under which assumptions (an
 `Ix.Kernel.SetTheory V`; proofs on `propext`, `Classical.choice` and
 `Quot.sound` only), on which execution foundation ("Trust surface"), and
 with which outcomes (accept, reject, decline; only an accept carries the
@@ -1254,7 +1260,7 @@ out. IxVM rules each out by what it reads:
 
 The theorems are about the Lean functions. Trusted beneath them: Lean's
 kernel, compiler and runtime, and the inherited `Init`/`Std` primitives the
-compiled code reaches (the entry's closure reaches 113 inherited externs,
+compiled code reaches (the entry's closure reaches 115 inherited externs,
 for example `ByteArray` and `String` primitives and `lean_sarray_dec_eq`,
 which implements `ByteArray` equality and therefore `Address` equality).
 Among them are Lean's task primitives `Task.spawn` and `Task.get`
