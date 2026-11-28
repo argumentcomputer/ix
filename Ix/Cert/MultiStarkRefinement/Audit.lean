@@ -421,10 +421,11 @@ info: Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify : 
                                   ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
                                 Ix.Cert.MultiStark.memsegBoundary (ivlsOf w) x =
                               0) →
-                          ∀ (vkBytes claimsBytes : ByteArray)
-                              {result : Aiur.Value Ix.Cert.MultiStark.Fp}
-                              {wires : List (Aiur.WireValue Ix.Cert.MultiStark.Fp)}
-                              {output : Aiur.WireValue Ix.Cert.MultiStark.Fp},
+                          ∀ (vkBytes claimsBytes : ByteArray),
+                            Ix.Cert.MultiStarkRefinement.AdmissibleInnerKey vkBytes →
+                              ∀ {result : Aiur.Value Ix.Cert.MultiStark.Fp}
+                                {wires : List (Aiur.WireValue Ix.Cert.MultiStark.Fp)}
+                                {output : Aiur.WireValue Ix.Cert.MultiStark.Fp},
                                 Aiur.Circuit.Erasure.Signed compiled.circuit.system
                                     { channel := entry.resolved.name, args := wires, result := output } →
                                   ∀ {root : Aiur.Circuit.Message Ix.Cert.MultiStark.Fp},
