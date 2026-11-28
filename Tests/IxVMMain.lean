@@ -60,9 +60,10 @@ def registry : List Entry := [
   .env "ixvm-must-reject" (.ci .ixvm) Tests.Ix.IxVM.MustReject.run,
   -- The lean-kernel-arena tutorial fixtures: good + native_decide + bad smokes on PR.
   .env "ixvm-arena" (.ci .ixvm) Tests.Ix.Kernel.Arena.run,
-  -- Opt-in full 100+ `bad_*` arena sweep: PR `ixvm-arena` + `ixvm-exploits`
-  -- probe the `asm = some _` boundary while subject type-checking is proved in
-  -- `KernelCheck::check_const`.
+  -- Opt-in full 100+ `bad_*` arena sweep: `IxVM.Refinement.Endpoint.circuitComposed`
+  -- proves model existence for accepted in-scope claims (under a `binding` run)
+  -- rather than completeness against every `bad_*` input Lean rejects; PR
+  -- `ixvm-arena` + `ixvm-exploits` cover the `asm = some _` boundary and fast smokes.
   .env "ixvm-arena-full" (.manual "opt-in 100+ `bad_*` lean-kernel-arena sweep; PR `ixvm-arena` + `ixvm-exploits` probe `asm = some _`") Tests.Ix.Kernel.Arena.runFull,
   -- The program's TagN codec against the host's (`Ixon.putTagN`/`getTagN`).
   .runner "ixvm-tagn" (.ci .ixvm) Tests.Ix.IxVM.TagN.run,

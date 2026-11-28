@@ -10,9 +10,11 @@ certification stack alongside the Mathlib-free executable verifier
 (`Ix.Cert.MultiStark.{Preamble, Verifier}`):
 
 1. **Field Model & BLAKE3 Parity (`FieldModel`, `Blake3Parity`):** Concrete Goldilocks
-   (`p = 2^64 - 2^32 + 1`) quadratic-extension `Exec.FieldModel`, `WellFormed`, and byte-for-byte
-   parity of plain (unkeyed) `CertiFri.P3.Blake3` against `Blake3.Pure.hash` (not the keyed
-   `derive_key` hashers every v6 verifier uses).
+   (`p = 2^64 - 2^32 + 1`) cubic-extension (`K = Fp[X] / (X^3 - X - 1)`) `Exec.FieldModel`,
+   `WellFormed`, and byte-for-byte parity of `CertiFri.P3.Blake3` (plain, keyed, and all 11
+   `Blake3Domain` `derive_key` modes, separated Merkle hashers, salted rows, and challenger word
+   sampling) against `Blake3.Pure` (the in-circuit Aiur `StarkHash::b3_dk_*` gadgets remain
+   unproved).
 2. **Dynamic ROM (`DynamicRom`):** Shape-independent `DynChal`, exact uniform dynamic-height
    projection `fractionLE_projectQueryIndex`, dynamic Merkle `Settles`, adaptive batch ROM
    soundness `soundness_dynamic_rom`, and per-round `FractionLE` bounds (including
