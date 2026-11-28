@@ -70,6 +70,10 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.validatePreamble,
   ``Ix.Cert.MultiStark.verifyBatch,
   ``Ix.Cert.MultiStark.verifyBatchBytes,
+  ``Ix.Cert.MultiStark.checkLookupsPlain,
+  ``Ix.Cert.MultiStark.computeVkDigest,
+  ``Ix.Cert.MultiStark.checkSystem,
+  ``Ix.Cert.MultiStark.checkLookupsPlain_sound,
   ``Ix.Cert.MultiStarkRefinement.recursionSource_core_functions_present,
   ``Ix.Cert.MultiStarkRefinement.recursionSource_ast_pinned,
   ``Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned,
@@ -103,6 +107,8 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound,
   ``Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin,
   ``Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins,
+  ``Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin,
+  ``Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin,
   ``Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound,
   ``Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound,
   ``Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned,
@@ -148,6 +154,16 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Aggr.negative_control_a7_dropped_axiom,
   ``Ix.Cert.Aggr.negative_control_shape18_undischarged_eval,
   ``Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked,
+  ``Ix.Cert.Aggr.AcceptedAggrTree.rangeLeaf,
+  ``Ix.Cert.Aggr.rangeLeaf_childProofs,
+  ``Ix.Cert.Aggr.rangeLeaf_verificationCount,
+  ``Ix.Cert.Aggr.shardedModelConclusion_of_shardedComposedSpec,
+  ``Ix.Cert.Aggr.shardedModelConclusion_has_model,
+  ``Ix.Cert.Aggr.shardedModelConclusion_no_false,
+  ``Ix.Cert.Aggr.shardedModelConclusion_seeds_inhabited,
+  ``Ix.Cert.Aggr.shardedModelConclusion_selfHashed,
+  ``Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_no_axioms_model,
+  ``Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited,
   ``Ix.Cert.Compression.Plonkish.lowerToMultiStarkSharded_sound,
   ``Ix.Cert.Compression.Foreign.bn254FrModulus_prime,
   ``Ix.Cert.Compression.Foreign.foreign_compile_sound,
@@ -630,8 +646,132 @@ def roots : Array Lean.Name := #[
   ``Aiur.Library.IxVMRep.u64OfLeBytes_pair,
   ``Aiur.Library.IxVMRep.tagn_tail_two_byte_spec,
   ``Aiur.MultiStarkSpec.checkMemo_of_inspected_field_balance,
-  ``Aiur.MultiStarkSpec.depth_sound_of_inspected_field_balance_goldilocks
+  ``Aiur.MultiStarkSpec.depth_sound_of_inspected_field_balance_goldilocks,
+  ``Aiur.MultiStarkBridge.circuitRowSatisfied_retune_compile_iff,
+  ``Aiur.MultiStarkBridge.circuitRowLedger_retune_compile_eq,
+  ``Aiur.MultiStarkBridge.batch_stage2_logup_eq_trimmed_sum,
+  ``Aiur.MultiStarkBridge.trimmed_ledger_zero_of_logup_sum,
+  ``Aiur.MultiStarkBridge.card_stage2_logup_bad_beta_le,
+  ``Aiur.MultiStarkBridge.checkEnables_implies_unit_weight,
+  ``Aiur.MultiStarkBridge.extractWidthROM_valid_unsegmented,
+  ``Aiur.MultiStarkBridge.extractWidthROM_valid_segmented_zmod,
+  ``Aiur.MultiStarkBridge.lowerFullSystem_row_implies_inspectRow,
+  ``Aiur.MultiStarkBridge.lowerFullSystem_satisfied_implies_checkMemo,
+  ``Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_unsegmented_goldilocks,
+  ``Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_goldilocks,
+  ``Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_segmented_goldilocks,
+  ``Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks
 ]
+
+/-- The imported audit modules and their repository-relative source files, whose `#check`
+commands must match `roots` exactly (enforced at compile time by `#check_audit_roots`). -/
+def auditSources : Array (Lean.Name × System.FilePath) := #[
+  (`Ix.Cert.MultiStark.Audit, "Ix/Cert/MultiStark/Audit.lean"),
+  (`Ix.Cert.MultiStarkRefinement.Audit, "Ix/Cert/MultiStarkRefinement/Audit.lean"),
+  (`Ix.Cert.Aggr.Audit, "Ix/Cert/Aggr/Audit.lean"),
+  (`Ix.Cert.Compression.Audit, "Ix/Cert/Compression/Audit.lean"),
+  (`Ix.Cert.Compression.Bls12381.Audit, "Ix/Cert/Compression/Bls12381/Audit.lean"),
+  (`Ix.Cert.Compression.StarkShrinkerAudit, "Ix/Cert/Compression/StarkShrinkerAudit.lean"),
+  (`Aiur.Audit, "Aiur/Aiur/Audit.lean")
+]
+
+private def stripLeanCommentsAndStrings (s : String) : String := Id.run do
+  let chars := s.toList.toArray
+  let mut out : Array Char := Array.mkEmpty chars.size
+  let mut i := 0
+  let mut blockDepth : Nat := 0
+  let mut inLine := false
+  let mut inStr := false
+  let mut esc := false
+  for _ in [:chars.size] do
+    if h : i < chars.size then
+      let c := chars[i]
+      let next? := chars[i + 1]?
+      if inLine then
+        if c == '\n' then
+          inLine := false
+          out := out.push '\n'
+        else
+          out := out.push ' '
+        i := i + 1
+      else if inStr then
+        if esc then
+          esc := false
+          out := out.push ' '
+        else if c == '\\' then
+          esc := true
+          out := out.push ' '
+        else if c == '"' then
+          inStr := false
+          out := out.push ' '
+        else
+          out := out.push (if c == '\n' then '\n' else ' ')
+        i := i + 1
+      else if blockDepth > 0 then
+        if c == '/' && next? == some '-' then
+          blockDepth := blockDepth + 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '-' && next? == some '/' then
+          blockDepth := blockDepth - 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else
+          out := out.push (if c == '\n' then '\n' else ' ')
+          i := i + 1
+      else
+        if c == '-' && next? == some '-' then
+          inLine := true
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '/' && next? == some '-' then
+          blockDepth := 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '"' then
+          inStr := true
+          out := out.push ' '
+          i := i + 1
+        else
+          out := out.push c
+          i := i + 1
+    else
+      break
+  return String.ofList out.toList
+
+private def splitWhitespace (s : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  let mut cur : List Char := []
+  for c in s.toList do
+    if c.isWhitespace then
+      if !cur.isEmpty then
+        out := out.push (String.ofList cur.reverse)
+        cur := []
+    else
+      cur := c :: cur
+  if !cur.isEmpty then
+    out := out.push (String.ofList cur.reverse)
+  return out
+
+private def extractAuditCheckNames (text : String) : Array String := Id.run do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings text)
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < toks.size do
+    if toks[i]! == "#check" then
+      if h : i + 1 < toks.size then
+        let raw := toks[i + 1]
+        let name := match raw.toList with
+          | '@' :: cs => String.ofList cs
+          | _ => raw
+        if !name.isEmpty then
+          out := out.push name
+        i := i + 2
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return out
 
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/statement-closure-manifest.txt"
@@ -641,10 +781,52 @@ Regenerate with `IX_STATEMENT_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/statement-cl
 def pinnedDigest : String := "2f4a80ccfa432aa05b2794a74134055c7375ee458d88fb594c622ccc43962680"
 
 open Lean Elab Command in
+/-- Mechanical drift check (IX-51): verify that every imported audit module is listed in
+`auditSources` and that `roots` matches the exact set of constants `#check`ed across all
+imported audit modules (no missing roots, no stale extras, no duplicates). -/
+elab "#check_audit_roots" : command => do
+  let env ← getEnv
+  let trackedMods : Std.HashSet Lean.Name :=
+    auditSources.foldl (fun s p => s.insert p.1) {}
+  let mut untracked : Array String := #[]
+  for imp in env.header.imports do
+    if imp.module != `IxCK.Kernel.Audit.ClosureManifest && imp.module != `Init &&
+        !trackedMods.contains imp.module then
+      untracked := untracked.push imp.module.toString
+  if !untracked.isEmpty then
+    throwError "StatementClosureManifest: imported audit module(s) not listed in auditSources: {untracked.toList}"
+  let mut audited : Array String := #[]
+  let mut auditedSet : Std.HashSet String := {}
+  for (_, relPath) in auditSources do
+    let resolved ← Ix.Kernel.Audit.ClosureManifest.resolveManifestPath relPath
+    let text ← IO.FS.readFile resolved
+    for name in extractAuditCheckNames text do
+      audited := audited.push name
+      auditedSet := auditedSet.insert name
+  let mut rootSet : Std.HashSet String := {}
+  let mut dupRoots : Array String := #[]
+  for r in roots do
+    let s := r.toString
+    if rootSet.contains s then
+      dupRoots := dupRoots.push s
+    rootSet := rootSet.insert s
+  let missing := audited.filter (!rootSet.contains ·)
+  let extra := (roots.map (·.toString)).filter (!auditedSet.contains ·)
+  if !dupRoots.isEmpty || !missing.isEmpty || !extra.isEmpty then
+    let fmt (xs : Array String) : String := "\n  ".intercalate (xs.toList.take 40)
+    throwError (m!"StatementClosureManifest roots drifted from imported audit `#check` pins " ++
+      m!"(audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}, " ++
+      m!"missing={missing.size}, extra={extra.size}):\n" ++
+      m!"Missing from roots:\n  {fmt missing}\n" ++
+      m!"Extra in roots:\n  {fmt extra}\n" ++
+      m!"Duplicate roots:\n  {fmt dupRoots}")
+
+open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
   Ix.Kernel.Audit.ClosureManifest.checkClosureManifest
     roots manifestPath pinnedDigest "IX_STATEMENT_CLOSURE_MANIFEST_WRITE"
 
+#check_audit_roots
 #check_closure_manifest
 
 end Ix.Cert.StatementClosureManifest
