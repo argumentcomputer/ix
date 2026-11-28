@@ -8,8 +8,8 @@ reads a key's function from `keyIndex` and merges in one pass; `enrichFirContrac
 was proved, and kept: on each program given (`tests-own-owned` passes every corpus root with its
 source, then `synthetic`'s programs), the definition before 2026-11-13 written out here
 (`listEnrich`, the independent reference), the production list form and the definition must give
-the same enriched program (every function's contracts and result) and the same policy, and the
-key index must give `funList.find?`'s function for every key and every base key the
+the same enriched program (every function's contracts and result) and the same policy (each with
+the raw-word preference, `preferRawWords`), and the key index must give `funList.find?`'s function for every key and every base key the
 specialisation, worker and λ keys lead to. The synthetic programs cover every key constructor,
 a key held by two functions (the first in id order wins), a base key no function has, nested
 specialisations and workers, and contract lists shorter and longer than the parameters. -/
@@ -73,7 +73,7 @@ def checkProgram (t : Tally) (label : String) (src : Src.Program) (P : Fir.Progr
   let c := enrichFirContracts src P
   unless same a b do t := t.fail s!"{label}: enrichFirContractsList differs from the written-out list form"
   unless same a c do t := t.fail s!"{label}: enrichFirContracts differs from the list form"
-  unless selectRcPolicy a == selectRcPolicyForSrc src P do
+  unless preferRawWords P (selectRcPolicy a) == selectRcPolicyForSrc src P do
     t := t.fail s!"{label}: selectRcPolicyForSrc differs from the list form's policy"
   let ix := keyIndex P
   let fl := P.funList
