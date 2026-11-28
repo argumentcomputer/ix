@@ -1,10 +1,11 @@
 import Ix.Cert.AiurCompression.EndToEnd
 import Ix.Cert.AiurCompression.Consistency
 
-/-! # Aiur Compression Pipeline Soundness, Consistency & TCB Audit (`Ix.Cert.AiurCompression.Audit`)
+/-! # Aiur Compression Pipeline Soundness (Deferred-Output Model), Consistency & TCB Audit (`Ix.Cert.AiurCompression.Audit`)
 
 Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the non-vacuous
-end-to-end L3 BN254 Aiur proof-compression soundness theorem, its constructive satisfiability
+conditional L3 BN254 Aiur proof-compression soundness theorem for the **deferred-output**
+`CompressFinalNarrow::verify_accumulator_v1` model, its constructive satisfiability
 witnesses (proving non-vacuity and ruling out inconsistent hypothesis bundles), exact
 `MultiStark` AST pins, statement-binding and manifest integrity theorems, deferred KZG folding,
 exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
@@ -22,22 +23,38 @@ exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
   Stage 3: CompressNarrowFixed (compact narrow tiling: DepthBridge.narrow_heap_sound_compact_structural)
     │  packed policy digest + stage 1 + 8 u32 words + folded accumulator (cur₁ → cur₂)
     ▼
-  Stage 4: CompressFinalNarrow (shared-heap PLONK SCS: DepthBridge.plonk_shared_heap_sound_structural)
+  Stage 4: CompressFinalNarrow (deferred-output model: DepthBridge.plonk_shared_heap_sound_structural)
     │  (statement_low, statement_high) ∈ [0, 2^128)^2 + 18-word `affine-u80-v1` deferred pair
     ▼
-  Outer Verifier: pure-Rust native PLONK (`aiur_backend::plonk::native`, `ix-aiur-scs-v1`)
-                  & `contracts/plonk/src/IxL3PlonkVerifier.sol` (OuterRelation.aiur_scs_outer_sound)
+  Outer Model: deferred-output `ix-aiur-scs-v1` SCS + assumed external 2-pair pairing (`pairingHolds`)
+               (OuterRelation.aiur_scs_outer_sound — NOTE: differs from shipped `stages/terminal.rs`!)
 ```
 
+## Terminal Model Status (Post-`32a819797` / C-1)
+- `OuterRelation` and `aiur_compression_l3_bn254_sound` model the **deferred-output**
+  `CompressFinalNarrow::verify_accumulator_v1` external-pairing contract (18 output wires carrying
+  two `affine-u80-v1` BN254 `G1` points, with the pairing equation carried as the witness field
+  `AiurScsOuterAccepted.pairingHolds`).
+- Since `32a819797` (C-1), the shipped native Rust PLONK terminal
+  (`crates/proof-compression/src/aiur_backend/stages/terminal.rs`) **refuses** deferred outputs
+  (`check_bn254_native_outputs` / `check_bls12_381_native_outputs` reject `scs.outputs != 0`, and
+  `validate_terminal_entry` rejects `CompressFinalNarrow::verify_accumulator_v1` and
+  `CompressFinal::verify_accumulator_v1`), defaulting instead to the self-contained `outputs == 0`
+  entry `CompressFinal::verify_v1` (in-circuit `BN254Pairing::check_chunks`). Neither
+  `l3_verifier.rs` nor `IxL3PlonkVerifier.sol` performs an external pairing check on SCS outputs.
+- Thus `aiur_compression_l3_bn254_sound` does **not** currently model the shipped `outputs == 0`
+  in-circuit-pairing terminal; bridging to `CompressFinal::verify_v1` (and discharging the free
+  stage-program implicits `wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc`) remains tracked open work.
+
 ## Pinned Properties & Non-Vacuity Guarantee (Zero Custom Axioms)
-1. **End-to-End L3 BN254 Soundness (`EndToEnd.lean`)**:
-   `aiur_compression_l3_bn254_sound` composes the `ix-aiur-scs-v1` outer native PLONK verifier
-   with all four Aiur compression stages and `ix_aggr` certification under both the deployed
-   two-layer `WrapPolicy::statement_for` / `IxL3PlonkVerifier.sol` statement chain
-   (`StatementPolicy.twoLayerWrap`) and the single-layer fixed-wrapper policy
-   (`StatementPolicy.singleLayerDirect`). Stage 3 → Stage 4 accumulator handoff
-   (`prevAcc = acc₁`) and terminal 18-word `affine-u80-v1` outputs are decoded directly from each
-   execution's returned `SourceValue` via `DepthBridge.represents_field_tuple`.
+1. **Conditional L3 BN254 Model Soundness (`EndToEnd.lean`)**:
+   `aiur_compression_l3_bn254_sound` composes the deferred-output `ix-aiur-scs-v1` outer relation
+   with four abstract Aiur compression stages (`wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc`) and
+   `ix_aggr` certification under both the deployed two-layer `WrapPolicy::statement_for` /
+   `IxL3PlonkVerifier.sol` statement chain (`StatementPolicy.twoLayerWrap`) and the single-layer
+   fixed-wrapper policy (`StatementPolicy.singleLayerDirect`). Stage 3 → Stage 4 accumulator
+   handoff (`prevAcc = acc₁`) and terminal 18-word `affine-u80-v1` outputs are decoded directly
+   from each execution's returned `SourceValue` via `DepthBridge.represents_field_tuple`.
 2. **Constructive Satisfiability / Non-Vacuity Gate (`Consistency.lean`)**:
    `Consistency.bn254AiurCompression_consistent` (two-layer mode) and
    `Consistency.bn254AiurCompression_singleLayer_consistent` (single-layer mode) constructively
@@ -46,13 +63,13 @@ exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
    four stages (`GoldilocksWideStageWitness`, `Bn254GroupedWideStageWitness`,
    `NarrowCompactStageWitness`, `PlonkSharedTerminalWitness`), AND prove `¬ Bn254AiurEscape` so
    the main non-escape soundness conclusion is genuinely reachable.
-3. **Outer Native PLONK SCS Relation & Negative Controls (`OuterRelation.lean`, `EndToEnd.lean`)**:
-   `aiur_scs_outer_sound` models the pure-Rust `aiur_backend::plonk::native` `ix-aiur-scs-v1`
-   verifier and `contracts/plonk/src/IxL3PlonkVerifier.sol` (SHA-256 pinning of SCS and pairing
-   parameters, `[statement_low, statement_high]` public limbs, 18-word `affine-u80-v1` output
-   decoding, and BN254 deferred pairing check), backed by constructive negative controls rejecting
-   tampered public limbs, non-canonical infinity flags, wrong root key pins, tampered statement
-   words, unpinned manifests, policy/stage/header tampering, and BLS12-381 3-torsion points.
+3. **Outer Deferred-Output PLONK SCS Relation & Negative Controls (`OuterRelation.lean`, `EndToEnd.lean`)**:
+   `aiur_scs_outer_sound` models the deferred-output `ix-aiur-scs-v1` external-pairing contract
+   (SHA-256 pinning of SCS and pairing parameters, `[statement_low, statement_high]` public limbs,
+   18-word `affine-u80-v1` output decoding, and `pairingHolds`), backed by constructive negative
+   controls rejecting tampered public limbs, non-canonical infinity flags, wrong root key pins,
+   tampered statement words, unpinned manifests, policy/stage/header tampering, and BLS12-381
+   3-torsion points.
 4. **Exact Program AST & Export-Configuration Pins (`ProgramPins.lean`)**:
    Exact function-list AST equality (`moduleFunctionsExactPinned`, implying identical serialized
    pure-Lean BLAKE3 AST digests) for `MultiStark.compressWrapProgram`, `CompressGL.program`,
@@ -92,14 +109,22 @@ For Lean-compiled compression stages emitted through `IxCCAiur`:
   for all four stage entry signatures.
 
 ## Explicit Remaining TCB Gap Checklist (Satisfiable, Execution-Indexed Hypotheses)
-The open proof-engineering obligations factored cleanly into `Bn254AiurCompressionTcbGaps` are:
-1. **Program Functional-Refinement Contracts (4):**
+The open proof-engineering obligations and model boundaries are:
+0. **Shipped Terminal Mismatch (post-`32a819797` / C-1):**
+   `OuterRelation` and `aiur_compression_l3_bn254_sound` model the deferred-output
+   `CompressFinalNarrow::verify_accumulator_v1` external-pairing contract (`pairingHolds`),
+   whereas the shipped native Rust PLONK terminal (`stages/terminal.rs`) currently refuses
+   deferred outputs (`scs.outputs != 0`) and accumulator terminal entries, defaulting instead
+   to self-contained `CompressFinal::verify_v1` (in-circuit `BN254Pairing::check_chunks`).
+1. **Program Functional-Refinement Contracts (4) & Free Source Implicits:**
+   `wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc` are free implicits of
+   `aiur_compression_l3_bn254_sound` (not tied to `MultiStark`'s runtime generators), and
    `finalSemantic` (`CompressFinalNarrow::verify_accumulator_v1`),
    `narrowSemantic` (`CompressNarrowFixed::step_v1`),
    `glSemantic` (`CompressGL::verify_root`), and
-   `wrapSemantic` (`CompressWrap::verify_root`, in `twoLayerWrap` mode).
+   `wrapSemantic` (`CompressWrap::verify_root`, in `twoLayerWrap` mode) remain unproved.
 2. **Cryptographic / PCS Extraction Bridges (5):**
-   `outerToFinalScs` (native Rust PLONK `ix-aiur-scs-v1` ⇔ `PlonkSharedTerminalWitness`),
+   `outerToFinalScs` (outer `ix-aiur-scs-v1` ⇔ `PlonkSharedTerminalWitness`),
    `narrowKzgToTiling` (Stage 3 KZG pairing ⇔ `NarrowCompactStageWitness`),
    `glKzgToGroupedWide` (Stage 2 KZG pairing ⇔ `Bn254GroupedWideStageWitness`),
    `wrapFriToWideGoldilocks` (Stage 1 Goldilocks MultiSTARK ⇔ `GoldilocksWideStageWitness`), and

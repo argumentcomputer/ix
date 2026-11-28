@@ -2,14 +2,16 @@ import Ix.Cert.AiurCompression.StageBridge
 import Ix.Cert.Compression.Bls12381.CurveMsm
 import Ix.Cert.Compression.Bls12381.RecursiveKzg
 
-/-! # End-to-End L3 BN254 Aiur Compression Soundness, Statement Uniqueness & Negative Controls
+/-! # End-to-End L3 BN254 Aiur Compression Soundness (Deferred-Output Model), Statement Uniqueness & Negative Controls
 
-Proves the non-vacuous end-to-end soundness composition theorem `aiur_compression_l3_bn254_sound`
-for the deployed Lean-compiled L3 BN254 Aiur compression pipeline:
+Proves the non-vacuous conditional composition theorem `aiur_compression_l3_bn254_sound`
+for the **deferred-output** 4-stage L3 BN254 Aiur compression model, parameterized over free
+source-program implicits (`wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc`) and the execution-indexed
+TCB gap bundle `Bn254AiurCompressionTcbGaps`:
 
 ```text
-  Outer pure-Rust PLONK (`aiur_backend::plonk::native` + `IxL3PlonkVerifier.sol` +
-                         `ix-aiur-scs-v1` + 2-pair BN254 `PairingCheck` in `stages/terminal.rs`)
+  Outer deferred-output `ix-aiur-scs-v1` PLONK model (`OuterRelation`: SCS + external 2-pair
+                                                      BN254 `AiurScsPairingCheck` via `pairingHolds`)
     → Stage 4: `CompressFinalNarrow::verify_accumulator_v1` (`PlonkSharedTerminalWitness`)
     → Stage 3: `CompressNarrowFixed::step_v1` (`NarrowCompactStageWitness`)
     → Stage 2: `CompressGL::verify_root` (`Bn254GroupedWideStageWitness`)
@@ -17,7 +19,24 @@ for the deployed Lean-compiled L3 BN254 Aiur compression pipeline:
     → Stage 0: `ix_aggr` root (`RootAggrCertified` tied directly to `rootClaimsBytes`)
 ```
 
-Key architectural guarantees:
+**Terminal Status & Scope Honesty (post-`32a819797` / C-1):**
+- `OuterRelation` and Stage 4 here model the **deferred-output**
+  `CompressFinalNarrow::verify_accumulator_v1` external-pairing contract (18 output wires carrying
+  two `affine-u80-v1` BN254 `G1` points, with the two-pair pairing equation supplied via
+  `AiurScsOuterAccepted.pairingHolds`).
+- Since `32a819797` (C-1), the shipped native Rust PLONK terminal
+  (`crates/proof-compression/src/aiur_backend/stages/terminal.rs`) **refuses** deferred-output
+  circuits (`check_bn254_native_outputs` rejects `scs.outputs != 0`, and `validate_terminal_entry`
+  rejects `CompressFinalNarrow::verify_accumulator_v1` and `CompressFinal::verify_accumulator_v1`),
+  defaulting instead to the self-contained `outputs == 0` entry `CompressFinal::verify_v1`
+  (in-circuit `BN254Pairing::check_chunks`); neither `l3_verifier.rs` nor `IxL3PlonkVerifier.sol`
+  performs an external pairing check on SCS outputs.
+- In addition, `wrapSrc`, `glSrc`, `narrowSrc`, and `finalSrc` are free implicits of
+  `aiur_compression_l3_bn254_sound` (not tied to `MultiStark`'s runtime key-embedding generators
+  inside the theorem), and `sem`, `batchClaim`, and `claimsBindStmt` are caller-supplied
+  parameters.
+
+Key architectural properties proved for this model:
 1. **Execution-indexed & non-vacuous:** every stage contract and extraction bridge in
    `Bn254AiurCompressionTcbGaps` is indexed by actual `EvalFn` executions and decodes Stage 4's
    18-word `affine-u80-v1` output and Stage 3's 4-word `KzgAccumulator::pack` output directly
@@ -271,13 +290,16 @@ theorem bn254AiurEscape_false_on_honest
 
 /-! ## 3. Headline End-to-End Composition Theorem (`aiur_compression_l3_bn254_sound`) -/
 
-/-- **End-to-End Formal Soundness of the L3 BN254 Aiur Compression Pipeline
+/-- **Conditional End-to-End Soundness of the Deferred-Output L3 BN254 Aiur Compression Model
 (`aiur_compression_l3_bn254_sound`):**
 
-Given an accepted `ix-aiur-scs-v1` outer native Rust PLONK witness `acc` on `(stmtLow, stmtHigh)` and
-the execution-indexed bridge bundle `gaps` (parameterized cleanly over `stmtPolicy : StatementPolicy`,
-supporting both the deployed two-layer `WrapPolicy::statement_for` / `IxL3PlonkVerifier.sol` chain
-and a single-layer direct fixed-wrapper chain):
+Given an accepted deferred-output `ix-aiur-scs-v1` outer witness `acc` on `(stmtLow, stmtHigh)`
+(whose `pairingHolds` field models an external two-pair BN254 pairing check on Stage 4's 18
+`affine-u80-v1` outputs; note that shipped `stages/terminal.rs` currently refuses `scs.outputs != 0`
+and defaults to self-contained `CompressFinal::verify_v1`) and the execution-indexed bridge bundle
+`gaps` (over free source-program implicits `wrapSrc`, `glSrc`, `narrowSrc`, `finalSrc` and
+`stmtPolicy : StatementPolicy`, supporting both the deployed two-layer `WrapPolicy::statement_for` /
+`IxL3PlonkVerifier.sol` statement chain and a single-layer direct fixed-wrapper chain):
 
 Then EITHER an explicit cryptographic escape event occurred (`Bn254AiurEscape acc gaps`: a
 concrete SHA-256 collision on the SCS/pairing files, a concrete execution-indexed BLAKE3
