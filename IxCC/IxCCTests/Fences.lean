@@ -61,3 +61,4 @@ import IxCCTests.Fences.RtRcScalarTail
 import IxCCTests.Fences.BigNatWire
 import IxCCTests.Fences.LirOpt
 import IxCCTests.Fences.ArrayPrims
+import IxCCTests.Fences.VerifySound
