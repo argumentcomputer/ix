@@ -1,4 +1,5 @@
 import IxCC.Own.Plain.Proof.Owned.Reset
+import IxCC.Own.Plain.Proof.Owned.Array
 import IxCC.Own.Plain.Proof.Owned.Actions
 import IxCC.Own.Plain.Proof.Owned.Inversion
 import IxCC.Own.Plain.Proof.ResultCompose
@@ -663,14 +664,32 @@ theorem owned_eval {H : Heap} {external : Nat → Nat} {priv : Nat → Prop} {re
         (Fir.eval F k ρf Jf (.bind x r (eraseCode c'))) _
       rw [Fir.eval_bindRhs F k ρf Jf x r (eraseCode c') hn,
         eval_bindRhs _ k ρo Jo H x r c' hn]
-      rcases fir_rhs_pure F ρf r (bindStep_isArrPrim hbs) with hstuck | ⟨w, hw⟩
-      · rw [hstuck]; exact .stuck
-      · obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_step pins st hx hn hbs hw
-        rw [hw, Result.bind_ok]
-        change ResultRelFull H external priv F.ctors retUniq _
-          ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)
-        rw [hev, Result.bind_ok]
-        exact (owned_eval c' st' hc' typed').preheap hreach hpriv
+      cases ha : r.isArrPrim with
+      | false =>
+        rcases fir_rhs_pure F ρf r ha with hstuck | ⟨w, hw⟩
+        · rw [hstuck]; exact .stuck
+        · obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_step pins st hx hn hbs hw
+          rw [hw, Result.bind_ok]
+          change ResultRelFull H external priv F.ctors retUniq _
+            ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)
+          rw [hev, Result.bind_ok]
+          exact (owned_eval c' st' hc' typed').preheap hreach hpriv
+      | true =>
+        -- an array primitive: stuck, both trap (an index out of range), or both return
+        obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
+        rcases arr_step st hx (bindStep_prim hbs) with hstuck | ⟨hft, hot⟩ |
+            ⟨w, v, H', owned', hw, hev, st', hreach, hpriv⟩
+        · rw [hstuck]; exact .stuck
+        · rw [hft]
+          change ResultRelFull H external priv F.ctors retUniq _
+            ((evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args)).bind _)
+          rw [hot]
+          exact .trap
+        · rw [hw, Result.bind_ok]
+          change ResultRelFull H external priv F.ctors retUniq _
+            ((evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args)).bind _)
+          rw [hev, Result.bind_ok]
+          exact (owned_eval c' st' hc' typed').preheap hreach hpriv
   | .jp j ps captured rec body c' =>
     obtain ⟨hnd, hneed, htb, htk⟩ := checkCode_jp typed
     have parts : (stackArities Jf).lookup j = none ∧ fresh live ps = true ∧

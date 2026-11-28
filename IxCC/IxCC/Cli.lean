@@ -1102,8 +1102,18 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     match o.equations with
     | some _ =>
       let ((bytes, json, eqBytes), tRead) ← timed (readInputs o)
-      let (inp, tIngress) ← timed (lift fun _ => ingress bytes json o.roots limits)
-      pure (bytes, eqBytes, inp, tRead, tIngress, (none : Option (Nat × Nat)), o.roots)
+      let (json, eqBytes, ingressRoots, converted) ← lift fun _ => do
+        if ((json.getObjVal? "format") >>= (·.getStr?)).toOption == some "ix/compile-equations/2" then
+          let env ← (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
+            { stage := .ingress, code := "decode", message := m }
+          let (k1, _) ← (Src.AutoHints.normalizeEquationsJson env json o.roots).mapError fun m =>
+            { stage := .ingress, code := "hints", message := m }
+          pure (k1, (k1.compress ++ "\n").toUTF8, ([] : List String), true)
+        else
+          pure (json, eqBytes, o.roots, false)
+      let (inp, tIngress) ← timed (lift fun _ => ingress bytes json ingressRoots limits)
+      let certRoots := if converted then inp.names else o.roots
+      pure (bytes, eqBytes, inp, tRead, tIngress, (none : Option (Nat × Nat)), certRoots)
     | none =>
       let some closure := o.closure | throw (cliErr "cli.args" "no closure")
       let (bytes, tRead) ← timed (readBin closure)

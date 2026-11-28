@@ -351,7 +351,7 @@ def walk (a : Assert) : IO (Array String) := do
   let rec_ := fun (refs : Array Addr) => constantBytes ⟨.axio ⟨false, 0, .sort 0⟩, #[], refs, #[.zero], #[]⟩
   let x := addr 1
   let y := addr 2
-  let cyc : Env := { consts := ({} : Std.HashMap Addr ByteArray).insert x (rec_ #[y]) |>.insert y (rec_ #[x]) }
+  let cyc : Env := { consts := (Src.AddrMap.empty : Src.AddrMap ByteArray).insert x (rec_ #[y]) |>.insert y (rec_ #[x]) }
   expect a (match Src.Ingress.reach cyc { statement := #[x] } with
       | .ok rs => rs.size == 2
       | .error _ => false)
@@ -359,7 +359,7 @@ def walk (a : Assert) : IO (Array String) := do
   let n := 20000
   let f := fun (i : Nat) => addr (10 + 2 * i)
   let t := fun (i : Nat) => addr (11 + 2 * i)
-  let mut consts : Std.HashMap Addr ByteArray := {}
+  let mut consts : Src.AddrMap ByteArray := {}
   let mut eqns : Array (Addr × Addr) := #[]
   for i in [0:n] do
     consts := consts.insert (f i) (constantBytes ⟨defn (.sort 0) (.sort 0), #[], #[], #[.zero], #[]⟩)
@@ -379,8 +379,8 @@ def walk (a : Assert) : IO (Array String) := do
   -- copied its subject's group); the best of three runs each
   let fS := addr 3
   let tS := addr 4
-  let consts1 : Std.HashMap Addr ByteArray :=
-    (({} : Std.HashMap Addr ByteArray).insert fS
+  let consts1 : Src.AddrMap ByteArray :=
+    ((Src.AddrMap.empty : Src.AddrMap ByteArray).insert fS
       (constantBytes ⟨defn (.sort 0) (.sort 0), #[], #[], #[.zero], #[]⟩)).insert tS
       (constantBytes ⟨.defn ⟨.thm, .safe, {}, 0, .sort 0, .sort 0⟩, #[], #[], #[.zero], #[]⟩)
   let single : Env := { consts := consts1 }

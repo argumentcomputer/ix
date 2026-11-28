@@ -2,6 +2,8 @@ import IxCCCorrect.Claim
 import IxCCCorrect.Tiers
 import IxCCCorrect.AdmitsKernel
 import IxCCCorrect.Routes
+import IxCCCorrect.ReadClosure
+import IxCCCorrect.RefsLit
 import IxCCCorrect.Today
 import IxCCCorrect.Progress
 import IxCCCorrect.Shape
@@ -9,6 +11,7 @@ import IxCCCorrect.Shape1
 import IxCCCorrect.Shape1Check
 import IxCCCorrect.Compile
 import IxCCCorrect.CompileCertified
+import IxCCCorrect.CompileAdmitted
 import IxCCCorrect.GroundRoot
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.Compose
@@ -401,6 +404,20 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.compileCertified_seedClosure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.compileCertified_seedClosure
 
+/-! ## `IxCCCorrect.CompileAdmitted` -/
+
+/-- info: 'IxCC.Correct.seedClosure_of_obligation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.seedClosure_of_obligation
+
+/-- info: 'IxCC.Correct.compileCertified_eq_admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCertified_eq_admitted
+
+/-- info: 'IxCC.Correct.compileAdmittedCertified_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileAdmittedCertified_sound
+
+/-- info: 'IxCC.Correct.compileAdmittedCertified_of_compileCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileAdmittedCertified_of_compileCertified
+
 /-! ## `IxCCCorrect.GroundRoot` -/
 
 /-- info: 'IxCC.Correct.foArgs_nats' depends on axioms: [propext] -/
@@ -709,3 +726,227 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.agrees_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.agrees_unique
+
+
+/-! ### The install pass's closure (`IxCCCorrect.ReadClosure`) -/
+
+/-- info: 'IxCC.Correct.Closure.heldIn_of_find' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.heldIn_of_find
+
+/-- info: 'IxCC.Correct.Closure.find_of_heldIn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.find_of_heldIn
+
+/-- info: 'IxCC.Correct.Closure.refsIn_of_constsResolve' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.refsIn_of_constsResolve
+
+/-- info: 'IxCC.Correct.Closure.find_isSome_of_suffix' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.find_isSome_of_suffix
+
+/-- info: 'IxCC.Correct.Closure.constsResolve_of_suffix' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constsResolve_of_suffix
+
+/-- info: 'IxCC.Correct.Closure.ConstResolves.of_find' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.ConstResolves.of_find
+
+/-- info: 'IxCC.Correct.Closure.ConstResolves.of_suffix' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.ConstResolves.of_suffix
+
+/-- info: 'IxCC.Correct.Closure.constResolves_of_B' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constResolves_of_B
+
+/-- info: 'IxCC.Correct.Closure.resolves_empty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.resolves_empty
+
+/-- info: 'IxCC.Correct.Closure.Resolves.extend' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.Resolves.extend
+
+/-- info: 'IxCC.Correct.Closure.Resolves.push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.Resolves.push
+
+/-- info: 'IxCC.Correct.Closure.constsResolveFC_canon' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constsResolveFC_canon
+
+/-- info: 'IxCC.Correct.Closure.constsResolve_push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constsResolve_push
+
+/-- info: 'IxCC.Correct.Closure.annotConstantValC_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.annotConstantValC_resolves
+
+/-- info: 'IxCC.Correct.Closure.annotValC_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.annotValC_resolves
+
+/-- info: 'IxCC.Correct.Closure.annotValueC_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.annotValueC_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkConstantValC_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkConstantValC_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkDefnValC_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkDefnValC_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkThmValC_pushes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkThmValC_pushes
+
+/-- info: 'IxCC.Correct.Closure.checkOpaqueValC_pushes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkOpaqueValC_pushes
+
+/-- info: 'IxCC.Correct.Closure.constResolves_push_header' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constResolves_push_header
+
+/-- info: 'IxCC.Correct.Closure.Resolves.push_axiom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.Resolves.push_axiom
+
+/-- info: 'IxCC.Correct.Closure.Resolves.push_thm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.Resolves.push_thm
+
+/-- info: 'IxCC.Correct.Closure.Resolves.push_defn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.Resolves.push_defn
+
+/-- info: 'IxCC.Correct.Closure.checkDefnValC_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkDefnValC_keeps
+
+/-- info: 'IxCC.Correct.Closure.installBasisDeclF_pushes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.installBasisDeclF_pushes
+
+/-- info: 'IxCC.Correct.Closure.foldl_cons_rev' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.foldl_cons_rev
+
+/-- info: 'IxCC.Correct.Closure.basisFold_pushes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.basisFold_pushes
+
+/-- info: 'IxCC.Correct.Closure.basis_resolvesB' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.basis_resolvesB
+
+/-- info: 'IxCC.Correct.Closure.basisFold_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.basisFold_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkBasisDeclC_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkBasisDeclC_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkDeclC_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkDeclC_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkDeclStepC_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkDeclStepC_keeps
+
+/-- info: 'IxCC.Correct.Closure.canon_push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.canon_push
+
+/-- info: 'IxCC.Correct.Closure.constsResolveF_canon' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constsResolveF_canon
+
+/-- info: 'IxCC.Correct.Closure.find_isSome_push_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.find_isSome_push_same
+
+/-- info: 'IxCC.Correct.Closure.constsResolve_push_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.constsResolve_push_same
+
+/-- info: 'IxCC.Correct.Closure.checkConstantValF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkConstantValF_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkSumTeleF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkSumTeleF_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkSumIndF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkSumIndF_resolves
+
+/-- info: 'IxCC.Correct.Closure.normCtorValF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.normCtorValF_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkSumCtorF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkSumCtorF_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkSumCtorsF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkSumCtorsF_resolves
+
+/-- info: 'IxCC.Correct.Closure.consSumCtors_consts' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.consSumCtors_consts
+
+/-- info: 'IxCC.Correct.Closure.consSumCtorsF_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.consSumCtorsF_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkNativeRulesF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkNativeRulesF_resolves
+
+/-- info: 'IxCC.Correct.Closure.checkNativeRecF_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkNativeRecF_resolves
+
+/-- info: 'IxCC.Correct.Closure.sumRules_rhs_mem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.sumRules_rhs_mem
+
+/-- info: 'IxCC.Correct.Closure.checkStructProjTableF_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkStructProjTableF_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkNativeTableF_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkNativeTableF_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkNativePassS_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkNativePassS_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkNativeTailS_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkNativeTailS_keeps
+
+/-- info: 'IxCC.Correct.Closure.checkNativeS_keeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.checkNativeS_keeps
+
+/-- info: 'IxCC.Correct.Closure.nativeKeeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.nativeKeeps
+
+/-- info: 'IxCC.Correct.Closure.annotStepC_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.annotStepC_resolves
+
+/-- info: 'IxCC.Correct.Closure.installRun_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.installRun_resolves
+
+/-- info: 'IxCC.Correct.Closure.installDecls_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.installDecls_resolves
+
+/-- info: 'IxCC.Correct.Closure.stepResolves_of_routes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.stepResolves_of_routes
+
+/-- info: 'IxCC.Correct.Closure.installDecls_resolves_of_modeled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.installDecls_resolves_of_modeled
+
+/-- info: 'IxCC.Correct.Closure.except_bind_ok' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.except_bind_ok
+
+/-- info: 'IxCC.Correct.Closure.except_mapError_ok' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.except_mapError_ok
+
+/-- info: 'IxCC.Correct.Closure.readCore_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.readCore_installs
+
+/-- info: 'IxCC.Correct.Closure.readEnv_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.readEnv_installs
+
+/-- info: 'IxCC.Correct.Closure.readEnv_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.readEnv_resolves
+
+/-- info: 'IxCC.Correct.Closure.findProj_inv' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.findProj_inv
+
+/-- info: 'IxCC.Correct.Closure.closedTerms_of_resolves' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.closedTerms_of_resolves
+
+/-- info: 'IxCC.Correct.Closure.readEnv_closedTerms' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.readEnv_closedTerms
+
+/-! ### Literal-aware references (`IxCCCorrect.RefsLit`) -/
+
+/-- info: 'IxCC.Correct.Lit.refsIn_of_refsInL' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Correct.Lit.refsIn_of_refsInL
+
+/-- info: 'IxCC.Correct.Lit.refsInL_natLit' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Correct.Lit.refsInL_natLit
+
+/-- info: 'IxCC.Correct.Lit.refsInL_strLit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Lit.refsInL_strLit
+
+/-- info: 'IxCC.Correct.Lit.refsInL_instantiateLevelParams' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Lit.refsInL_instantiateLevelParams
+
+/-- info: 'IxCC.Correct.Lit.refsInL_getAppArgs' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Correct.Lit.refsInL_getAppArgs
+
+/-- info: 'IxCC.Correct.Closure.refsInL_of_constsResolve' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Closure.refsInL_of_constsResolve

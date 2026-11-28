@@ -303,9 +303,64 @@ def Program.funParamSigs (P : Program) (f : Fir.FunId) : List Own.PSig :=
     (fd.params.zipIdx).map fun ((_, rep), i) =>
       PSig.ofBinderMode (fd.contracts.getD i .many) rep
 
-/-- Contract-aware RC policy selection incorporating `src` contracts. -/
+mutual
+/-- Whether a body has a primitive on 64-bit words: an operation at width 64, or a conversion
+to it. -/
+def codeHasWord64 : Fir.Code → Bool
+  | .bind _ (.prim (.word w op) _) k => w == .w64 || op == .convert .w64 || codeHasWord64 k
+  | .bind _ _ k => codeHasWord64 k
+  | .jp _ _ _ b k => codeHasWord64 b || codeHasWord64 k
+  | .case _ alts d => altsHaveWord64 alts || optHasWord64 d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+def altsHaveWord64 : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeHasWord64 b || altsHaveWord64 rest
+def optHasWord64 : Option Fir.Code → Bool
+  | none => false
+  | some c => codeHasWord64 c
+end
+
+/-- Whether some function of `P` has a primitive on 64-bit words (`codeHasWord64`). -/
+def programHasWord64 (P : Fir.Program) : Bool :=
+  (List.range P.size).any fun f =>
+    match P.fun? f with
+    | some fd => codeHasWord64 fd.body
+    | none => false
+
+/-- The raw 64-bit layout of `P`'s plain-RC candidate under the liveness placement
+(`Live.liveMapFull`, the plain-RC producer's first proposal): `Cfg.Rc.Raw.withLayout`, which the
+producer and the replay compute alike. The empty layout when no candidate is generated. A choice
+of policy only, trusted for nothing: the replay recomputes the layout and the native lowering
+checks it (`Cfg.Rc.Raw.rawOk`). -/
+def rawLayout (P : Fir.Program) : Cfg.Rc.RawLayout :=
+  match Cfg.Rc.generate P (Live.liveMapFull P).1 with
+  | some c => (Cfg.Rc.Raw.withLayout P c).raw
+  | none => {}
+
+/-- Whether a raw layout holds a raw register or a raw result. -/
+def rawLayoutNonEmpty (L : Cfg.Rc.RawLayout) : Bool :=
+  !L.rets.isEmpty || L.vars.toList.any fun e => !e.2.isEmpty
+
+/-- Whether the plain-RC route holds raw 64-bit registers for `P`: `P` has a primitive on 64-bit
+words (`programHasWord64`, checked first) and its plain-RC candidate's raw layout is non-empty
+(`rawLayout`). -/
+def rawWords (P : Fir.Program) : Bool :=
+  programHasWord64 P && rawLayoutNonEmpty (rawLayout P)
+
+/-- `pol`, except that a program for which the plain-RC route holds raw 64-bit registers
+(`rawWords`) prefers plain RC to zero RC. Zero RC compiles to the immortal backend, where a
+64-bit word is a tagged immediate below `2^63` (a word with its top bit set exits
+`natOverflow`); plain RC holds it in a raw register. `rawWords` is computed only when `pol` is
+`.zeroRc`. -/
+def preferRawWords (P : Fir.Program) : RcPolicy → RcPolicy
+  | .zeroRc => if rawWords P then .plainRc else .zeroRc
+  | .plainRc => .plainRc
+
+/-- Contract-aware RC policy selection incorporating `src` contracts (`selectRcPolicy` of the
+enriched program), preferring plain RC when the plain-RC route holds raw 64-bit registers
+(`preferRawWords`). -/
 def selectRcPolicyForSrc (src : Src.Program) (P : Fir.Program) : RcPolicy :=
-  selectRcPolicy (enrichFirContracts src P)
+  preferRawWords P (selectRcPolicy (enrichFirContracts src P))
 
 end IxCC.Own.Plain
 

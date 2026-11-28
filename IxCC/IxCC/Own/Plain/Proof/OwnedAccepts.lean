@@ -355,10 +355,13 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
     ∀ (c : Fir.Code) {Γ : Ctx} {Δ : JCtx}
       {live : List Var} {joins : Joins} {imm : List Var} {arities : JoinArities},
       Canon Γ Δ live joins imm arities → scopeOk functions live arities c = true →
+      c.arrFree = true →
       checkCode Δ Γ (lowerCode live joins c imm) .leaf .leaf false ctors known = .ok ()
-  | .bind x r k, Γ, Δ, live, joins, imm, arities, h, hs => by
+  | .bind x r k, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeOk, Bool.and_eq_true, Bool.not_eq_true'] at hs
     obtain ⟨⟨hx, hr⟩, hk⟩ := hs
+    simp only [Fir.Code.arrFree, Bool.and_eq_true, Bool.not_eq_true'] at hfree
+    obtain ⟨hra, hfk⟩ := hfree
     have hx' : x ∉ live := by simpa using hx
     have hxi : Γ.isImm x = false := h.notImm hx'
     cases r with
@@ -383,7 +386,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             have hyi : imm.contains y = false := by simpa using h.notImmOfImm hiy
             rw [show nextImm imm x (.arg (.var y)) = imm by
               simp only [nextImm, isImmRhs, isImmArg, hyi, Bool.false_eq_true, ↓reduceIte]]
-            exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk
+            exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
           | false =>
             have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors = .ok (Γ₂.addOwn x 1) := by
               simp only [bindCtx, hy, hiy₁, hiy, h₁.pbrw y, hwu, Bool.and_false,
@@ -392,7 +395,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             have hyi : imm.contains y = false := by simpa using h.notImmOfImm hiy
             rw [show nextImm imm x (.arg (.var y)) = imm by
               simp only [nextImm, isImmRhs, isImmArg, hyi, Bool.false_eq_true, ↓reduceIte]]
-            exact lowerCode_checks functions k (canon_bindOwn h hx' h₂ h.immIn imm h.immSub) hk
+            exact lowerCode_checks functions k (canon_bindOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
         · have hΓ : Γ₁ = Γ₂ := by simp [Ctx.take, hiy₁, hiy] at hy; exact hy
           subst hΓ
           cases huy : Γ₁.isUniq y with
@@ -401,27 +404,27 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
               simp [bindCtx, hiy₁, hiy, huy]
             refine checkCode_bind_of hknown hb ?_
             exact lowerCode_checks functions k
-              (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk
+              (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk hfk
           | false =>
             have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors = .ok (Γ₁.setImm x) := by
               simp [bindCtx, hiy₁, hiy, huy]
             refine checkCode_bind_of hknown hb ?_
             exact lowerCode_checks functions k
-              (canon_bindImm h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk
+              (canon_bindImm h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk hfk
       | lit l =>
         have hb : bindCtx Γ₁ x (.arg (.lit l)) .leaf .leaf ctors = .ok (Γ₂.setImmUniq x) := by
           have hΓ : Γ₁ = Γ₂ := Except.ok.inj (ht : Except.ok Γ₁ = Except.ok Γ₂)
           rw [← hΓ]; rfl
         refine checkCode_bind_of hknown hb ?_
         exact lowerCode_checks functions k
-          (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk
+          (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk hfk
       | erased =>
         have hb : bindCtx Γ₁ x (.arg .erased) .leaf .leaf ctors = .ok (Γ₂.setImmUniq x) := by
           have hΓ : Γ₁ = Γ₂ := Except.ok.inj (ht : Except.ok Γ₁ = Except.ok Γ₂)
           rw [← hΓ]; rfl
         refine checkCode_bind_of hknown hb ?_
         exact lowerCode_checks functions k
-          (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk
+          (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk hfk
     | ctor c args =>
       obtain ⟨hlen, hall⟩ := rhsIn_ctor hr
       have hargs : ∀ y, y ∈ argVars args → y ∈ live := argVars_sub_live hall
@@ -434,7 +437,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
           simp only [bindCtx, hc, Bool.false_eq_true, ↓reduceIte, ht] <;> rfl
         refine checkCode_bind_of hknown hb ?_
         rw [show nextImm imm x (.ctor c args) = imm by simp [nextImm, isImmRhs, hc]]
-        exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk
+        exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
       · have hnil : args = [] := by
           rw [beq_iff_eq] at hc
           rw [hc] at hlen
@@ -447,13 +450,13 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             rw [← hΓ]; simp only [bindCtx, hc, hcv, ↓reduceIte]
           refine checkCode_bind_of hknown hb ?_
           exact lowerCode_checks functions k
-            (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk
+            (canon_bindImmUniq h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk hfk
         | false =>
           have hb : bindCtx Γ₁ x (.ctor c []) .leaf .leaf ctors = .ok (Γ₂.setImm x) := by
             rw [← hΓ]; simp only [bindCtx, hc, hcv, Bool.false_eq_true, ↓reduceIte]
           refine checkCode_bind_of hknown hb ?_
           exact lowerCode_checks functions k
-            (canon_bindImm h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk
+            (canon_bindImm h hx' h₂ h.immIn _ (h.nextImmOf x _ rfl)) hk hfk
     | call f args =>
       have hargs : ∀ y, y ∈ argVars args → y ∈ live := argVars_sub_live (rhsIn_args hr)
       simp only [lowerCode]
@@ -475,7 +478,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
       refine checkCode_bind_of hknown hb ?_
       rw [show nextImm imm x (.call f args) = imm by simp [nextImm, isImmRhs]]
       exact lowerCode_checks functions k
-        (canon_bindOwn h hx' h₂.release h.immIn imm h.immSub) hk
+        (canon_bindOwn h hx' h₂.release h.immIn imm h.immSub) hk hfk
     | proj y c i =>
       simp only [rhsIn] at hr
       have hy : y ∈ live := by simpa using hr
@@ -513,7 +516,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             simp only [Ctx.inc, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hix, htx',
               Nat.lt_irrefl, hpx, hbx]
           refine checkCode_inc_of hinc ?_
-          exact lowerCode_checks functions k (canon_bindOwn h hx' hs₂ h.immIn imm h.immSub) hk
+          exact lowerCode_checks functions k (canon_bindOwn h hx' hs₂ h.immIn imm h.immSub) hk hfk
         · have hb : bindCtx Γ x (.proj y c i) .leaf .leaf ctors =
               .ok ((Γ.setImmUniq x).setProj x y c i) := by
             simp only [bindCtx, hneed, hiy, ↓reduceIte] <;> rfl
@@ -523,7 +526,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             simp [Ctx.inc, Ctx.isImm_setImmUniq]
           refine checkCode_inc_of hinc ?_
           exact lowerCode_checks functions k
-            ((canon_bindImmUniq h hx' h.shape h.immIn imm (fun z hz => Or.inl (h.immSub z hz))).setProj x y c i) hk
+            ((canon_bindImmUniq h hx' h.shape h.immIn imm (fun z hz => Or.inl (h.immSub z hz))).setProj x y c i) hk hfk
       · simp only [lowerCode, hc, ↓reduceIte]
         have hiy : Γ.isImm y = true := h.immSub y (by simpa using hc)
         have hb : bindCtx Γ x (.proj y c i) .leaf .leaf ctors =
@@ -531,16 +534,14 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
           simp only [bindCtx, hneed, hiy, ↓reduceIte] <;> rfl
         refine checkCode_bind_of hknown hb ?_
         exact lowerCode_checks functions k
-          ((canon_bindImmUniq h hx' h.shape h.immIn _ (h.nextImmOf x _ rfl)).setProj x y c i) hk
+          ((canon_bindImmUniq h hx' h.shape h.immIn _ (h.nextImmOf x _ rfl)).setProj x y c i) hk hfk
     | prim op args =>
       have hall := rhsIn_args hr
       have hargs : ∀ y, y ∈ argVars args → y ∈ live := argVars_sub_live hall
       have hknown := shape_unknown h.shape hx' hxi
       have hneed : Γ.needArgs args = .ok () :=
         needArgs_ok (fun z hz => h.avail (all_argIn_var hall z hz))
-      have hna : op.isArr = false := by
-        simp only [rhsIn, Bool.and_eq_true, Bool.not_eq_true'] at hr
-        exact hr.1.2
+      have hna : op.isArr = false := hra
       have hb : bindCtx Γ x (.prim op args) .leaf .leaf ctors =
           .ok ((Ctx.immArgs Γ (List.replicate args.length true) args).setImmUniq x) := by
         simp only [bindCtx, hneed, primImmArgs_eq] <;> rfl
@@ -560,21 +561,22 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
         rcases hz with hz | hz
         · exact hargs z hz
         · exact h.immIn z hz
-      refine lowerCode_checks functions k (canon_bindImmUniq h hx' hs₂' hI _ (fun z hz => ?_)) hk
+      refine lowerCode_checks functions k (canon_bindImmUniq h hx' hs₂' hI _ (fun z hz => ?_)) hk hfk
       simp only [nextImm, List.mem_append, List.mem_singleton] at hz
       rcases hz with (hz | hz) | hz
       · left; simp [h.immSub z hz]
       · left; simp [hz]
       · right; exact hz
-  | .jp j ps rec body k, Γ, Δ, live, joins, imm, arities, h, hs => by
+  | .jp j ps rec body k, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeOk, Bool.and_eq_true, decide_eq_true_eq] at hs
     obtain ⟨⟨⟨_, hf⟩, hb⟩, hk⟩ := hs
+    simp only [Fir.Code.arrFree, Bool.and_eq_true] at hfree
     simp only [lowerCode]
     refine checkCode_jp_of (nodupFrom_of h.nodup (fun _ _ => rfl))
       (needCaptured_ok (fun c hc => h.avail hc)) ?_ ?_
-    · exact lowerCode_checks functions body (h.enter j ps rec hf) hb
-    · exact lowerCode_checks functions k (h.declare j ps.length) hk
-  | .jmp j args, Γ, Δ, live, joins, imm, arities, h, hs => by
+    · exact lowerCode_checks functions body (h.enter j ps rec hf) hb hfree.1
+    · exact lowerCode_checks functions k (h.declare j ps.length) hk hfree.2
+  | .jmp j args, Γ, Δ, live, joins, imm, arities, h, hs, _ => by
     simp only [scopeOk, Bool.and_eq_true, decide_eq_true_eq] at hs
     obtain ⟨ha, hall⟩ := hs
     have hargs : ∀ y, y ∈ argVars args → y ∈ live := argVars_sub_live hall
@@ -604,13 +606,14 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
       omega
     · have h0 : t' y = 0 := hs.immZero y hi
       simp only [hi, ↓reduceIte, Nat.sub_zero, h0]
-  | .case x alts d, Γ, Δ, live, joins, imm, arities, h, hs => by
+  | .case x alts d, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeOk, Bool.and_eq_true] at hs
     obtain ⟨⟨hx, ha⟩, hd⟩ := hs
+    simp only [Fir.Code.arrFree, Bool.and_eq_true] at hfree
     simp only [lowerCode]
     exact checkCode_case_of (need_ok (h.avail (by simpa using hx)) _)
-      (lowerAlts_checks functions x alts h ha) (lowerOpt_checks functions d h hd)
-  | .ret a, Γ, Δ, live, joins, imm, arities, h, hs => by
+      (lowerAlts_checks functions x alts h ha hfree.1) (lowerOpt_checks functions d h hd hfree.2)
+  | .ret a, Γ, Δ, live, joins, imm, arities, h, hs, _ => by
     simp only [scopeOk] at hs
     simp only [lowerCode]
     refine canonical_transfer h [] (List.nil_sublist _) [a] (argIn_live hs) _
@@ -626,7 +629,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
       simp
     · have h0 : t' y = 0 := hs'.immZero y hi
       simp only [hi, ↓reduceIte, Nat.sub_zero, h0]
-  | .tcall f args, Γ, Δ, live, joins, imm, arities, h, hs => by
+  | .tcall f args, Γ, Δ, live, joins, imm, arities, h, hs, _ => by
     simp only [scopeOk, Bool.and_eq_true, decide_eq_true_eq] at hs
     obtain ⟨_, hall⟩ := hs
     have hargs : ∀ y, y ∈ argVars args → y ∈ live := argVars_sub_live hall
@@ -642,7 +645,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
       simp
     · have h0 : t' y = 0 := hs'.immZero y hi
       simp only [hi, ↓reduceIte, Nat.sub_zero, h0]
-  | .trap, Γ, Δ, live, joins, imm, arities, h, _ => by
+  | .trap, Γ, Δ, live, joins, imm, arities, h, _, _ => by
     simp only [lowerCode]
     exact canonical_transfer h [] (List.nil_sublist _) [] (fun _ hy => by simp [argVars] at hy) _
       (fun _ _ _ _ => by simp only [checkCode])
@@ -651,24 +654,27 @@ theorem lowerAlts_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
     (x : Var) : ∀ (alts : List Fir.Alt) {Γ : Ctx} {Δ : JCtx}
       {live : List Var} {joins : Joins} {imm : List Var} {arities : JoinArities},
       Canon Γ Δ live joins imm arities → scopeAlts functions live arities alts = true →
+      Fir.Code.altsArrFree alts = true →
       checkAlts Δ Γ x (lowerAlts live joins alts imm) .leaf .leaf false ctors known = .ok ()
-  | [], _, _, _, _, _, _, _, _ => by simp only [lowerAlts, checkAlts]
-  | .mk key body :: rest, Γ, Δ, live, joins, imm, arities, h, hs => by
+  | [], _, _, _, _, _, _, _, _, _ => by simp only [lowerAlts, checkAlts]
+  | .mk key body :: rest, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeAlts, Bool.and_eq_true] at hs
     simp only [lowerAlts]
-    exact checkAlts_cons_of (lowerCode_checks functions body (h.setCtor x key) hs.1)
-      (lowerAlts_checks functions x rest h hs.2)
+    simp only [Fir.Code.altsArrFree, Bool.and_eq_true] at hfree
+    exact checkAlts_cons_of (lowerCode_checks functions body (h.setCtor x key) hs.1 hfree.1)
+      (lowerAlts_checks functions x rest h hs.2 hfree.2)
 
 theorem lowerOpt_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {known : Lam.Known} :
     ∀ (d : Option Fir.Code) {Γ : Ctx} {Δ : JCtx}
       {live : List Var} {joins : Joins} {imm : List Var} {arities : JoinArities},
       Canon Γ Δ live joins imm arities → scopeOpt functions live arities d = true →
+      Fir.Code.optArrFree d = true →
       checkOpt Δ Γ (lowerOpt live joins d imm) .leaf .leaf false ctors known = .ok ()
-  | none, _, _, _, _, _, _, _, _ => by simp only [lowerOpt, checkOpt]
-  | some c, Γ, Δ, live, joins, imm, arities, h, hs => by
+  | none, _, _, _, _, _, _, _, _, _ => by simp only [lowerOpt, checkOpt]
+  | some c, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeOpt] at hs
     simp only [lowerOpt, checkOpt]
-    exact lowerCode_checks functions c h hs
+    exact lowerCode_checks functions c h hs hfree
 end
 
 /-! ## Function entry and the whole map -/
@@ -746,7 +752,8 @@ theorem sameShape_map (g : Fir.Fun → Code) : ∀ m : Src.NatMap Fir.Fun, sameS
 
 /-- **The canonical map passes the ownership checker's map check** (every numbered function in
 the domain: fresh parameters, scoped body). -/
-theorem canonical_checkMapE {F : Fir.Program} (domain : contractProgramDomain F = true) :
+theorem canonical_checkMapE {F : Fir.Program} (domain : contractProgramDomain F = true)
+    (free : programArrFree F = true) :
     checkMapE F (Program.canonical F).bodies = .ok () := by
   unfold checkMapE
   simp only [Program.canonical, sameShape_map, ↓reduceIte, pure_bind]
@@ -770,6 +777,7 @@ theorem canonical_checkMapE {F : Fir.Program} (domain : contractProgramDomain F 
         rwa [erase_lowerCode] at this
       · exact lowerCode_checks (signatures F) fd.body
           (canon_entry _ (fresh_nodup_append List.nodup_nil hfresh)) hscope
+          (programArrFree_body free hf' hfd)
 
 /-- **The canonical map is accepted** (`checkPlainMap` → `checkOwned`): every map today's check
 accepts, the ownership checker accepts. -/
@@ -778,7 +786,8 @@ theorem checkPlainMap_checkOwned {F : Fir.Program} {candidate : Src.NatMap Code}
   obtain ⟨domain, pins, bound⟩ := checkPlainMap_parts h
   have hc : candidate = (Program.canonical F).bodies := congrArg Program.bodies bound
   simp only [checkOwned, Bool.and_eq_true, domain, pins, borrowsValid_leaf, uniqsValid_leaf,
-    true_and, hc, canonical_checkMapE (programDomain_implies_contractProgramDomain domain)]
+    true_and, hc, canonical_checkMapE (programDomain_implies_contractProgramDomain domain)
+      (checkPlainMap_arrFree h)]
   rfl
 
 /-- **The canonical map is accepted, contract domain** (`checkContractPlainMap` →
@@ -788,7 +797,7 @@ theorem checkContractPlainMap_checkContractOwned {F : Fir.Program} {candidate : 
   obtain ⟨domain, pins, bound⟩ := checkContractPlainMap_parts h
   have hc : candidate = (Program.canonical F).bodies := congrArg Program.bodies bound
   simp only [checkContractOwned, Bool.and_eq_true, domain, pins, borrowsValid_leaf, uniqsValid_leaf,
-    true_and, hc, canonical_checkMapE domain]
+    true_and, hc, canonical_checkMapE domain (checkContractPlainMap_arrFree h)]
   rfl
 
 /-! ## The landed statements, re-derived from the ownership checker's theorems -/

@@ -166,33 +166,40 @@ theorem primStep_conservative (Γ : Ctx) (op : Lam.Prim) (x : Var) (args : List 
   rw [markImm_eq_immArgs, ← primImmArgs_eq_sig]
   rfl
 
-/-- An accepted primitive step: the primitive is not an array one (`own.arrays`), and the step
-was `primStep` under `lamSig`. -/
+/-- A scalar primitive's signature is today's (`lamSig`). -/
+theorem primSig_of_not_arr (ctors : List Lam.CtorInfo) {op : Lam.Prim} (hp : op.isArr = false)
+    (arity : Nat) : primSig ctors op arity = lamSig op arity := by
+  cases op <;> first | rfl | cases hp
+
+/-- An array primitive's signature is `arrSig`'s, its unique-result claim kept when the table
+leaves the reserved key field-less. -/
+theorem primSig_arr (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) :
+    primSig ctors (.arr op) arity = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) :=
+  rfl
+
+/-- An accepted primitive step was `primStep` under the primitive's signature (`primSig`). -/
 theorem bindStep_prim {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : List Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo}
     (h : bindStep Γ x (.prim op args) borrows uniqs ctors = .ok Γ') :
-    op.isArr = false ∧ primStep Γ (lamSig op args.length) x args = .ok Γ' := by
-  unfold bindStep at h
-  cases hp : op.isArr
-  · simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
-    exact ⟨rfl, h⟩
-  · simp [hp, throw, throwThe, MonadExceptOf.throw] at h
+    primStep Γ (primSig ctors op args.length) x args = .ok Γ' := h
 
-/-- An accepted binding binds no array primitive. -/
-theorem bindStep_isArrPrim {Γ Γ' : Ctx} {x : Var} {r : Fir.Rhs} {borrows : BorrowSigs}
-    {uniqs : UniqSigs} {ctors : List Lam.CtorInfo}
-    (h : bindStep Γ x r borrows uniqs ctors = .ok Γ') : r.isArrPrim = false := by
-  cases r <;> first | exact (bindStep_prim h).1 | rfl
+/-- An accepted scalar primitive step was `primStep` under `lamSig`. -/
+theorem bindStep_prim_scalar {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : List Arg}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo}
+    (hp : op.isArr = false) (h : bindStep Γ x (.prim op args) borrows uniqs ctors = .ok Γ') :
+    primStep Γ (lamSig op args.length) x args = .ok Γ' := by
+  rw [← primSig_of_not_arr ctors hp]; exact bindStep_prim h
 
 /-- **The checker's binding step is `bindCtx`**, on every right-hand side but an array primitive
-(which it declines). -/
+(which it checks under the primitive's own signature, `arrSig`). -/
 theorem bindStep_eq_bindCtx (Γ : Ctx) (x : Var) (r : Fir.Rhs) (borrows : BorrowSigs)
     (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (hr : r.isArrPrim = false) :
     bindStep Γ x r borrows uniqs ctors = bindCtx Γ x r borrows uniqs ctors := by
   cases r with
   | prim op args =>
     have hp : op.isArr = false := hr
-    simp only [bindStep, hp, Bool.false_eq_true, ↓reduceIte]
+    simp only [bindStep]
+    rw [primSig_of_not_arr ctors hp]
     exact primStep_conservative Γ op x args
   | arg a => rfl
   | ctor c args => rfl

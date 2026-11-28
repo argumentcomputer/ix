@@ -110,6 +110,8 @@ import IxCC.Src.Pinned
 import IxCC.Src.Hints
 import IxCC.Src.Table.Check
 import IxCC.Src.Table.Guess
+import IxCC.Src.AddrMap
+import IxCC.Src.Sort
 import IxCC.Src.Table.Build
 import IxCC.Src.Runtime
 import IxCC.Src.Relevance.Syntax
@@ -520,6 +522,7 @@ import IxCC.Recheck.Proof.Soundness
 import IxCC.Cli
 import IxCC.Compile
 import IxCC.Compile.Proof
+import IxCC.Compile.Admitted
 import IxCC.CompileClaim
 import IxCC.Ring0
 import IxCC.Exe
@@ -563,6 +566,14 @@ import IxCC.Rt.Rc.Array.Proof.OpsExtract
 import IxCC.Rt.Rc.Array.Proof.OpsIncs
 import IxCC.Rt.Rc.Array.Proof.OpsBoxed
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
+import IxCC.Rt.Rc.Array.Proof.OpsStatic
+import IxCC.Rt.Rc.Array.Proof.OpsCopySlice
+import IxCC.Rt.Rc.Array.Proof.OpsList
+import IxCC.Rt.Rc.Array.Proof.OpsToList
+import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
+import IxCC.Rt.Rc.Array.Proof.OpsSetIf
+import IxCC.Rt.Rc.Array.Proof.OpsSwap
+import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
 import IxCC.Rt.Readback.Array
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Inline

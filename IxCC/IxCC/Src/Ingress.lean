@@ -3,6 +3,7 @@ import IxCC.Src.Pinned
 import IxCC.Src.Hints
 import IxCC.Ixon.V3.Keys
 import IxCC.Ixon.V3.Support
+import IxCC.Src.Sort
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -95,7 +96,7 @@ structure Layout where
   addrs : Array Ixon.Address := #[]
   items : Array Item := #[]
   sources : Array Source := #[]
-  byAddr : Std.HashMap Ixon.Address CId := {}
+  byAddr : AddrMap CId := {}
   deriving Inhabited
 
 namespace Layout
@@ -190,7 +191,7 @@ def binderNodeDatum : V3.BinderNode → Option PropWhen
 /-- Sorted, deduplicated universe parameter indices for semantic comparison of
 `PropWhen` conditions. -/
 def canonicalParams (ps : List Nat) : List Nat :=
-  (ps.toArray.qsort (· < ·)).toList.eraseDups
+  (msort (· < ·) ps).eraseDups
 
 /-- Whether two `PropWhen` conditions agree on every universe profile. -/
 def samePropWhen : PropWhen → PropWhen → Bool
@@ -258,10 +259,14 @@ structure BlockCtx where
 structure Ctx where
   env : V3.Env
   source : Source
-  byAddr : Std.HashMap Ixon.Address CId
+  byAddr : AddrMap CId
 
-/-- Per-constant share cache keyed by `(sharingIndex, variant)`. -/
-abbrev ShareCache := Std.HashMap (UInt64 × UInt64) (Term × Nat)
+/-- Per-constant share cache keyed by `(sharingIndex, variant)` (`shareKey`): a `NatMap`, which
+every kernel evaluates. -/
+abbrev ShareCache := NatMap (Term × Nat)
+
+/-- The share cache's key of `(sharingIndex, variant)` (injective: the variant is below `2^64`). -/
+def shareKey (k : UInt64 × UInt64) : Nat := k.1.toNat * 18446744073709551616 + k.2.toNat
 
 abbrev ConvM := StateT ShareCache (Except String)
 
@@ -363,7 +368,7 @@ def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (Term
         else
           pure (0, ord)
       let key : UInt64 × UInt64 := (i, variant)
-      if let some (t, h) := (← get)[key]? then
+      if let some (t, h) := (← get).get? (shareKey key) then
         if h > fuel then throw "src ingress: expression depth budget exhausted"
         return (t, h, nextOrd)
       let some expansion := ctx.source.constant.sharing[i.toNat]?
@@ -379,7 +384,7 @@ def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (Term
       let (t, h, subEnd) ← convH ctx subBlk fuel 0 expansion
       unless subEnd == subNodes.size do
         throw s!"src ingress: share block ({i}, {variant}) consumed {subEnd} of {subNodes.size} nodes"
-      modify (·.insert key (t, h))
+      modify (·.insert (shareKey key) (t, h))
       return (t, h, nextOrd)
 
 /-- Convert one root expression `e` at root index `rootIdx` in `V3.ConstantInfo.binderRoots`,
@@ -651,33 +656,55 @@ def readExprs (proofs : Bool) (c : V3.Constant) : List V3.Expr :=
     | .muts ms => ms.toList.flatMap fun | .defn d => defn d | m => m.exprs
     | i => i.exprs
 
+/-- The bound of the worklists' structural recursion (`uses`, `reach`): never reached (each
+step takes one entry off a finite worklist: `uses` expands each sharing entry once, `reach`
+reads each record at most twice); it only makes every step structural, so Lean's kernel and
+IxVM evaluate the walks (a `while` loop is `partial`, an opaque constant to both). -/
+def walkFuel : Nat := 2 ^ 64
+
+/-- `uses`'s worklist: what is left to visit, the sharing entries expanded (by index), and the
+results so far. -/
+structure UsesState where
+  todo : Array V3.Expr
+  seen : NatSet
+  shared : Array V3.Expr
+  refs : Array UInt64
+
+/-- One step of `uses`: the last expression left, visited; `none` when none is left. -/
+def usesStep (c : V3.Constant) (s : UsesState) : Option UsesState :=
+  match s.todo.back? with
+  | none => none
+  | some e =>
+    let s := { s with todo := s.todo.pop }
+    some <| match e with
+    | .ref i _ | .str i | .nat i => { s with refs := s.refs.push i }
+    | .prj i _ b => { s with refs := s.refs.push i, todo := s.todo.push b }
+    | .app f a => { s with todo := (s.todo.push f).push a }
+    | .lam t b | .all t b => { s with todo := (s.todo.push t).push b }
+    | .letE _ _ t v b => { s with todo := ((s.todo.push t).push v).push b }
+    | .share i =>
+      if s.seen.contains i.toNat then s
+      else
+        let s := { s with seen := s.seen.insert i.toNat }
+        match c.sharing[i.toNat]? with
+        | some e' => { s with shared := s.shared.push e', todo := s.todo.push e' }
+        | none => s
+    | _ => s
+
+/-- `uses`'s steps until the worklist is empty (or the unreached bound). -/
+def usesLoop (c : V3.Constant) : Nat → UsesState → UsesState
+  | 0, s => s
+  | fuel + 1, s =>
+    match usesStep c s with
+    | some s' => usesLoop c fuel s'
+    | none => s
+
 /-- The sharing entries and the reference indices that `es` use, through
 `share` nodes transitively: an explicit worklist, each sharing entry expanded
 once, so linear in the constant's size whatever its depth. -/
-def uses (c : V3.Constant) (es : List V3.Expr) : Array V3.Expr × Array UInt64 := Id.run do
-  let mut todo : Array V3.Expr := es.toArray
-  let mut seen : Std.HashSet UInt64 := {}
-  let mut shared : Array V3.Expr := #[]
-  let mut refs : Array UInt64 := #[]
-  while !todo.isEmpty do
-    let some e := todo.back? | break
-    todo := todo.pop
-    match e with
-    | .ref i _ | .str i | .nat i => refs := refs.push i
-    | .prj i _ b =>
-      refs := refs.push i
-      todo := todo.push b
-    | .app f a => todo := (todo.push f).push a
-    | .lam t b | .all t b => todo := (todo.push t).push b
-    | .letE _ _ t v b => todo := ((todo.push t).push v).push b
-    | .share i =>
-      unless seen.contains i do
-        seen := seen.insert i
-        if let some e' := c.sharing[i.toNat]? then
-          shared := shared.push e'
-          todo := todo.push e'
-    | _ => pure ()
-  return (shared, refs)
+def uses (c : V3.Constant) (es : List V3.Expr) : Array V3.Expr × Array UInt64 :=
+  let s := usesLoop c walkFuel { todo := es.toArray, seen := .leaf, shared := #[], refs := #[] }
+  (s.shared, s.refs)
 
 /-- IxCC's consumer budget on what it reads of a constant: with proofs, or for
 a constant holding no theorem, the whole constant (`V3.Constant.withinBudget`);
@@ -730,7 +757,7 @@ def edges (c : V3.Constant) (proofs : Bool) : Array Ixon.Address :=
     else (uses c (readExprs false c)).2.filterMap fun i => c.refs[i.toNat]?
 
 /-- At most eight addresses back from `a` along the walk, for diagnostics. -/
-def trail (parent : Std.HashMap Ixon.Address Ixon.Address) (a : Ixon.Address) : String := Id.run do
+def trail (parent : AddrMap Ixon.Address) (a : Ixon.Address) : String := Id.run do
   let mut out : Array String := #[]
   let mut cur := a
   for _ in [0:8] do
@@ -748,8 +775,8 @@ One pass; a theorem is pushed onto its group in place (`Array.modify` takes the
 group out of the array first, so it is never shared and never copied), so the
 grouping is linear in the proposals however many of them name one subject. -/
 def eqnsBySubject (eqns : Array (Ixon.Address × Ixon.Address)) :
-    Std.HashMap Ixon.Address Nat × Array (Array Ixon.Address) := Id.run do
-  let mut index : Std.HashMap Ixon.Address Nat := {}
+    AddrMap Nat × Array (Array Ixon.Address) := Id.run do
+  let mut index : AddrMap Nat := {}
   let mut groups : Array (Array Ixon.Address) := #[]
   for (f, t) in eqns do
     match index[f]? with
@@ -758,6 +785,45 @@ def eqnsBySubject (eqns : Array (Ixon.Address × Ixon.Address)) :
       index := index.insert f groups.size
       groups := groups.push #[t]
   return (index, groups)
+
+/-- The walk's state (`reach`): the records read, the first reader of each, the queue and
+its next entry. -/
+structure ReachState where
+  read : AddrMap Read
+  parent : AddrMap Ixon.Address
+  queue : Array (Ixon.Address × Bool × Ixon.Address)
+  qi : Nat
+
+/-- One step of the walk: the queue's next entry (the caller checks there is one). -/
+def reachStep (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address))
+    (st : ReachState) : Except String ReachState := do
+  let some (a, proofs, from_) := st.queue[st.qi]? | return st
+  let st := { st with qi := st.qi + 1 }
+  let prev := st.read[a]?
+  if prev.any (fun r => r.proofs || !proofs) then return st
+  let first := prev.isNone
+  let some bytes := env.consts[a]? | return st
+  let parent := if st.parent.contains a then st.parent else st.parent.insert a from_
+  let c ← (decodeRead bytes proofs).mapError fun m => s!"{m} (record {a}{trail parent a})"
+  let read := st.read.insert a { address := a, constant := c, proofs }
+  let mut queue := st.queue
+  for b in edges c proofs do queue := queue.push (b, proofs, a)
+  if first then
+    for k in definitionKeys a c do
+      for t in ((eqnIndex[k]?).bind (eqnGroups[·]?)).getD #[] do queue := queue.push (t, true, a)
+  return { read, parent, queue, qi := st.qi }
+
+/-- The walk's steps until the queue is exhausted (or the unreached bound). -/
+def reachLoop (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address)) :
+    Nat → ReachState → Except String ReachState
+  | 0, st =>
+    if st.qi < st.queue.size then .error "src ingress: the walk exceeded its bound" else .ok st
+  | fuel + 1, st =>
+    if st.qi < st.queue.size then
+      match reachStep env eqnIndex eqnGroups st with
+      | .ok st' => reachLoop env eqnIndex eqnGroups fuel st'
+      | .error e => .error e
+    else .ok st
 
 /-- **The records the seeds reach**, decoded, in address order (module
 note): the least set holding the seeds that are records of `env`, closed under
@@ -769,29 +835,18 @@ walk is linear in the records reached. An address that is not a record (a blob,
 or absent) is skipped; the conversion refuses a reference it cannot resolve.
 Refused: a reached record that does not decode, lacks a complete binder-data
 section, has non-canonical modes, or is over IxCC's consumer budget in what is
-read of it. -/
+read of it.
+
+The worklist runs by structural recursion on an unreached bound (`walkFuel`,
+`reachLoop`), its maps are `AddrMap`s: both kernels evaluate it. -/
 def reach (env : V3.Env) (s : Seeds) : Except String (Array Read) := do
   let (eqnIndex, eqnGroups) := eqnsBySubject s.eqns
-  let mut read : Std.HashMap Ixon.Address Read := {}
-  let mut parent : Std.HashMap Ixon.Address Ixon.Address := {}
-  let mut queue : Array (Ixon.Address × Bool × Ixon.Address) :=
-    s.statement.map (fun a => (a, false, a)) ++ s.proofs.map (fun a => (a, true, a))
-  let mut qi := 0
-  while qi < queue.size do
-    let some (a, proofs, from_) := queue[qi]? | break
-    qi := qi + 1
-    let prev := read[a]?
-    if prev.any (fun r => r.proofs || !proofs) then continue
-    let first := prev.isNone
-    let some bytes := env.consts[a]? | continue
-    unless parent.contains a do parent := parent.insert a from_
-    let c ← (decodeRead bytes proofs).mapError fun m => s!"{m} (record {a}{trail parent a})"
-    read := read.insert a { address := a, constant := c, proofs }
-    for b in edges c proofs do queue := queue.push (b, proofs, a)
-    if first then
-      for k in definitionKeys a c do
-        for t in ((eqnIndex[k]?).bind (eqnGroups[·]?)).getD #[] do queue := queue.push (t, true, a)
-  return (read.toArray.map (·.2)).qsort fun x y => x.address.cmpBytes y.address == .lt
+  let st ← reachLoop env eqnIndex eqnGroups walkFuel
+    { read := {}, parent := {}, qi := 0
+      queue := s.statement.map (fun a => (a, false, a)) ++ s.proofs.map (fun a => (a, true, a)) }
+  -- `msort`, structural (`Array.qsort` is not evaluable); addresses are distinct, so the order
+  -- is `qsort`'s
+  return (msort (fun x y => x.address.cmpBytes y.address == .lt) (st.read.toList.map (·.2))).toArray
 
 /-! ## Entry point -/
 
@@ -807,7 +862,7 @@ it) and the pins are the default (`Pins.fixed`); ingress sets the kernel's
 admitted role table's (`KernelFront.pinsOfTable`). -/
 def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address) :
     Except String Program := do
-  let sorted := records.qsort fun x y => x.address.cmpBytes y.address == .lt
+  let sorted := msort (fun x y => x.address.cmpBytes y.address == .lt) records.toList
   let mut layout : Layout := {}
   let mut projections : Array Ixon.Address := #[]
   for r in sorted do
@@ -831,12 +886,12 @@ def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address
     | _ => #[]
   let mut consts : Array ConstEntry := Array.mkEmpty layout.items.size
   let mut byStatement : NatSet := .leaf
-  let mut cache : ShareCache := {}
+  let mut cache : ShareCache := .leaf
   let mut currentSrc : Option Nat := none
   for h : id in [0:layout.items.size] do
     let item := layout.items[id]
     if currentSrc != some item.src then
-      cache := {}
+      cache := .leaf
       currentSrc := some item.src
     let source := layout.sources[item.src]?.getD default
     let ctx : Ctx := { env, source, byAddr }

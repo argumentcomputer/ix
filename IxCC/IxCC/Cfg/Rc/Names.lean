@@ -40,8 +40,13 @@ def varsBelowOpt (hi : Nat) : Option Own.Plain.Code → Bool
 end
 
 mutual
+/-- The code the counted Cfg takes: every `reset`/`reuse` names a table constructor with fields,
+and no binding is an array primitive. `Own.Plain.evalRhs` gives array primitives their meaning
+(`evalArr`), and `Cfg.Rc`'s step does not yet (its instructions run `Own.evalRhs`, which has no
+array case): the RC lowering of the array instructions replaces this refusal. -/
 def reuseCtorsOk (ctors : List Lam.CtorInfo) : Own.Plain.Code → Bool
-  | .act _ k | .bind _ _ k | .dropSlot _ k => reuseCtorsOk ctors k
+  | .act _ k | .dropSlot _ k => reuseCtorsOk ctors k
+  | .bind _ r k => !r.isArrPrim && reuseCtorsOk ctors k
   | .reset _ _ c _ _ k | .reuse _ _ c _ _ k =>
     decide (Fir.CtorInfo.ofKey ctors c.key = some c) && decide (0 < c.arity) && reuseCtorsOk ctors k
   | .jp _ _ _ _ b k => reuseCtorsOk ctors b && reuseCtorsOk ctors k

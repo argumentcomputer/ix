@@ -2,6 +2,7 @@ import IxCC.Src.Hints
 import IxCC.Src.Pinned
 import IxCC.Ixon.V3.Env
 import IxCC.Ixon.V3.Keys
+import IxCC.Src.Sort
 import Std.Data.HashMap
 
 /-! # Fast `.ixe` equation & word auto-discovery (`IxCC.Src.AutoHints`)
@@ -348,15 +349,17 @@ private def isTrivialSelfRhs (resolve : UInt64 → Option _root_.Ixon.Expr)
 
 private structure PinIndex where
   eqAddr? : Option Ixon.Address
-  wordOps : Std.HashMap Ixon.Address (Width × WordOp)
-  wordOfNat : Std.HashMap Width Ixon.Address
+  wordOps : AddrMap (Width × WordOp)
+  /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
+  replaces did). -/
+  wordOfNat : List (Width × Ixon.Address)
 
 private def PinIndex.of (pins : Pins) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
-  let wordOps := pins.wordOps.foldl (init := ({} : Std.HashMap Ixon.Address (Width × WordOp)))
+  let wordOps := pins.wordOps.foldl (init := (AddrMap.empty : AddrMap (Width × WordOp)))
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
-  let wordOfNat := pins.wordOps.foldl (init := ({} : Std.HashMap Width Ixon.Address))
-    fun m ((w, op), n) => if op == .ofNat then m.insert w (Pinned.addrOfNat n) else m
+  let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
+    fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
   { eqAddr?, wordOps, wordOfNat }
 
 /-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word` or `.eqn`
@@ -382,7 +385,7 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
   if lvls == 0 && fus.isEmpty then
     if let some (w, op) := pidx.wordOps[fAddr]? then
       if op.isPrimitive then
-        let ofNatAddr? := pidx.wordOfNat[w]?
+        let ofNatAddr? := pidx.wordOfNat.lookup w
         let wordMatch := match op with
           | .ofNat => k == 2 && lhsArgs.size == 1 && isVar resolve (lhsArgs[0]!) 1
           | _ =>
@@ -528,7 +531,11 @@ private def cmpProposal (a b : Proposal) : Ordering :=
 
 /-- **Fast `O(#theorems)` auto-discovery** over a decoded `Ixon.V3.Env`: scans theorem
 records inspecting ONLY their statement types (`d.typ`, never loading proof terms),
-emitting `.word` and `.eqn` proposals in canonical deterministic order. -/
+emitting `.word` and `.eqn` proposals in canonical deterministic order. The records are
+scanned in address order (`env.consts` lists them so: `Src.AddrMap`, "Order"), and the
+proposals are then sorted by kind, subject and theorem (`Src.msort`, structural: `Array.qsort`
+recursed well-foundedly, which no kernel evaluates; on proposals no two of which tie, the
+same order). -/
 def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
   let pidx := PinIndex.of pins
   if pidx.eqAddr?.isNone then return #[]
@@ -543,7 +550,7 @@ def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
       let ps := inspectMutsBlock env pidx addr bytes
       if !ps.isEmpty then
         found := found ++ ps
-  return found.qsort fun a b => cmpProposal a b == .lt
+  return (msort (fun a b => cmpProposal a b == .lt) found.toList).toArray
 
 /-! ## Named `.ixe` metadata table (§4 names + §5 named → §2 constant rank) -/
 
@@ -715,5 +722,74 @@ def attachNames (namedMap : Std.HashMap String Ixon.Address) (proposals : Array 
         | none => m.insert addr nm
     proposals.map fun p =>
       if p.name?.isSome then p else { p with name? := rev[p.subject]? }
+
+private def jsonStr (j : Lean.Json) (key : String) : Except String String := do
+  (← j.getObjVal? key).getStr?
+
+/-- Convert an `ix/compile-equations/2` JSON sidecar (emitted by `ix compile --equations`,
+keyed by Lean constant names without addresses or roots) into `Hints` by resolving all names
+against `env`'s §4/§5 metadata table (`extractNamedMap`) and resolving `roots` via
+`resolveRoots`. Fails cleanly on anonymous `.ixe` files that carry no metadata name table. -/
+def ofCompileEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String := []) :
+    Except String Hints := do
+  let fmt ← (jsonStr j "format").mapError fun e =>
+    s!"hints: compile-equations missing format: {e}"
+  unless fmt == "ix/compile-equations/2" do
+    throw s!"hints: unsupported format {fmt}"
+  let namedMap ← extractNamedMap env
+  if namedMap.isEmpty then
+    throw "hints: ix/compile-equations/2 sidecar requires a named .ixe closure (metadata table is empty); \
+      supply an address-resolved ixcc/k1-equations/1 sidecar or omit --equations for auto-discovery"
+  let chosenRoots ← resolveRoots env roots
+  let resolve (what nm : String) : Except String Ixon.Address :=
+    match namedMap[nm]? with
+    | some a => .ok a
+    | none => .error s!"hints: ix/compile-equations/2 {what} '{nm}' is absent from .ixe metadata"
+  let eqArr ← ((j.getObjVal? "equations") >>= (·.getArr?)).mapError fun e =>
+    s!"hints: compile-equations missing equations: {e}"
+  let mut proposals : Array Proposal := Array.mkEmpty eqArr.size
+  for e in eqArr do
+    let defName ← (jsonStr e "definition").mapError fun err =>
+      s!"hints: compile-equations entry missing definition: {err}"
+    let eqName ← (jsonStr e "equation").mapError fun err =>
+      s!"hints: compile-equations entry missing equation: {err}"
+    let defAddr ← resolve "definition" defName
+    let eqAddr ← resolve "equation" eqName
+    proposals := proposals.push {
+      kind := .eqn
+      subject := defAddr
+      theorem? := some eqAddr
+      name? := some defName }
+  let thmArr ← match j.getObjVal? "theorems" with
+    | .ok t => t.getArr?
+    | .error _ => pure #[]
+  for t in thmArr do
+    let kindStr ← (jsonStr t "kind").mapError fun err =>
+      s!"hints: compile-equations theorem missing kind: {err}"
+    let kind ← Hints.theoremKind kindStr
+    let subjName ← (jsonStr t "subject").mapError fun err =>
+      s!"hints: compile-equations theorem missing subject: {err}"
+    let thmName ← (jsonStr t "theorem").mapError fun err =>
+      s!"hints: compile-equations theorem missing theorem: {err}"
+    let subjAddr ← resolve "theorem subject" subjName
+    let thmAddr ← resolve "theorem" thmName
+    proposals := proposals.push {
+      kind
+      subject := subjAddr
+      theorem? := some thmAddr
+      name? := some subjName }
+  return { roots := chosenRoots, proposals }
+
+/-- Normalize an equations sidecar JSON for `env`: if `format` is `"ix/compile-equations/2"`,
+resolve names via `ofCompileEquationsJson` and serialize canonical `"ixcc/k1-equations/1"` JSON
+(returning `(k1Json, true)`). Otherwise return `(j, false)` unchanged so `"ixcc/k1-equations/1"`
+and unrecognized formats pass directly to `Hints.ofK1Json`. -/
+def normalizeEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String := []) :
+    Except String (Lean.Json × Bool) := do
+  if (jsonStr j "format").toOption == some "ix/compile-equations/2" then
+    let hints ← ofCompileEquationsJson env j roots
+    return (Hints.toK1Json hints "<ix/compile-equations/2>", true)
+  else
+    return (j, false)
 
 end IxCC.Src.AutoHints

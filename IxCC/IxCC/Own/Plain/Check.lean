@@ -83,7 +83,7 @@ def rhsIn (functions : Signatures) (live : List Var) : Rhs → Bool
       decide (c.nscalar = 0) && decide (c.fieldKinds.length = c.nobj) &&
       c.fieldKinds.all (fun k => decide (k = .shared))
   | .proj x _ _ => live.contains x
-  | .prim p args => decide (args.length = p.arity) && !p.isArr && args.all (argIn live)
+  | .prim p args => decide (args.length = p.arity) && args.all (argIn live)
   | .call f args => decide (functions.lookup f = some args.length) && args.all (argIn live)
 
 mutual
@@ -235,19 +235,41 @@ theorem bodyMapEq_iff (a b : Src.NatMap Code) : bodyMapEq a b = true ↔ a = b :
   | node v z o iz io =>
     cases b <;> simp [bodyMapEq, optEq_iff, iz, io, and_assoc]
 
+/-- No numbered function binds an array primitive (`Fir.Code.arrFree`). The canonical producer
+(`Program.canonical`, `lowerCode`) gives an array primitive no ownership transfer yet (copies of
+the arguments it consumes, the increment of `get`'s borrowed element), so the canonical route's
+checks (`checkPlainMap`, `checkContractPlainMap`) decline array programs; the ownership checker
+(`checkOwned`) takes them under their signatures (`primSig`). -/
+def programArrFree (P : Fir.Program) : Bool :=
+  (List.range P.size).all fun f =>
+    match P.fun? f with
+    | none => true
+    | some fd => fd.body.arrFree
+
+theorem programArrFree_body {P : Fir.Program} (h : programArrFree P = true) {f : FunId}
+    (hf : f < P.size) {fd : Fir.Fun} (hfd : P.fun? f = some fd) : fd.body.arrFree = true := by
+  have := List.all_eq_true.mp h f (List.mem_range.mpr hf)
+  simpa [hfd] using this
+
 def checkPlainMap (F : Fir.Program) (candidate : Src.NatMap Code) : Bool :=
-  programDomain F && checkBoolPins F && bodyMapEq (Program.canonical F).bodies candidate
+  programDomain F && checkBoolPins F && programArrFree F &&
+    bodyMapEq (Program.canonical F).bodies candidate
 
 theorem checkPlainMap_parts {F : Fir.Program} {candidate : Src.NatMap Code}
     (checked : checkPlainMap F candidate = true) :
     programDomain F = true ∧ checkBoolPins F = true ∧
       ({ source := F, bodies := candidate } : Program) = Program.canonical F := by
-  have hs : programDomain F = true ∧ checkBoolPins F = true ∧
+  have hs : programDomain F = true ∧ checkBoolPins F = true ∧ programArrFree F = true ∧
       (Program.canonical F).bodies = candidate := by
     simpa only [checkPlainMap, Bool.and_eq_true, bodyMapEq_iff, and_assoc] using checked
   refine ⟨hs.1, hs.2.1, ?_⟩
-  rw [← hs.2.2]
+  rw [← hs.2.2.2]
   rfl
+
+theorem checkPlainMap_arrFree {F : Fir.Program} {candidate : Src.NatMap Code}
+    (checked : checkPlainMap F candidate = true) : programArrFree F = true := by
+  simp only [checkPlainMap, Bool.and_eq_true] at checked
+  exact checked.1.2
 
 /-- Contract-aware function domain: all parameter representations are `.tobj`.
 Admits all Ixon v5 `BinderMode`, `ResultMode`, and `LetMode` annotations
@@ -283,25 +305,32 @@ theorem programDomain_implies_contractProgramDomain {P : Fir.Program} (h : progr
     exact ⟨funDomain_implies_contractFunDomain he.1, he.2.1, he.2.2⟩
 
 def checkContractPlainMap (F : Fir.Program) (candidate : Src.NatMap Code) : Bool :=
-  contractProgramDomain F && checkBoolPins F && bodyMapEq (Program.canonical F).bodies candidate
+  contractProgramDomain F && checkBoolPins F && programArrFree F &&
+    bodyMapEq (Program.canonical F).bodies candidate
 
 theorem checkContractPlainMap_parts {F : Fir.Program} {candidate : Src.NatMap Code}
     (checked : checkContractPlainMap F candidate = true) :
     contractProgramDomain F = true ∧ checkBoolPins F = true ∧
       ({ source := F, bodies := candidate } : Program) = Program.canonical F := by
-  have hs : contractProgramDomain F = true ∧ checkBoolPins F = true ∧
+  have hs : contractProgramDomain F = true ∧ checkBoolPins F = true ∧ programArrFree F = true ∧
       (Program.canonical F).bodies = candidate := by
     simpa only [checkContractPlainMap, Bool.and_eq_true, bodyMapEq_iff, and_assoc] using checked
   refine ⟨hs.1, hs.2.1, ?_⟩
-  rw [← hs.2.2]
+  rw [← hs.2.2.2]
   rfl
 
-/-- `checkContractPlainMap` of the canonical map is the domain and the pins alone: the comparison
-of the canonical map with itself always holds, so a caller that checks the canonical map (the
-zero-RC route, `Recheck.Artifact.checkContractOwn`) need not compute it. -/
+theorem checkContractPlainMap_arrFree {F : Fir.Program} {candidate : Src.NatMap Code}
+    (checked : checkContractPlainMap F candidate = true) : programArrFree F = true := by
+  simp only [checkContractPlainMap, Bool.and_eq_true] at checked
+  exact checked.1.2
+
+/-- `checkContractPlainMap` of the canonical map is the domain, the pins and the absence of array
+primitives alone: the comparison of the canonical map with itself always holds, so a caller that
+checks the canonical map (the zero-RC route, `Recheck.Artifact.checkContractOwn`) need not compute
+it. -/
 theorem checkContractPlainMap_canonical (F : Fir.Program) :
     checkContractPlainMap F (Program.canonical F).bodies =
-      (contractProgramDomain F && checkBoolPins F) := by
+      (contractProgramDomain F && checkBoolPins F && programArrFree F) := by
   rw [checkContractPlainMap, (bodyMapEq_iff _ _).mpr rfl, Bool.and_true]
 
 /-- Ownership / RC compilation policy: `.zeroRc` (no refcount actions needed)

@@ -130,11 +130,20 @@ theorem canonical_normalizeProgramContracts (P : Fir.Program) :
 theorem checkBoolPins_normalizeProgramContracts (P : Fir.Program) :
     checkBoolPins (normalizeProgramContracts P) = checkBoolPins P := rfl
 
+theorem programArrFree_normalizeProgramContracts (P : Fir.Program) :
+    programArrFree (normalizeProgramContracts P) = programArrFree P := by
+  unfold programArrFree
+  have hsz : (normalizeProgramContracts P).size = P.size := rfl
+  rw [hsz]
+  refine congrArg ((List.range P.size).all ·) (funext fun f => ?_)
+  rw [normalizeProgramContracts_fun?]
+  cases P.fun? f <;> rfl
+
 theorem checkPlainMap_normalizeProgramContracts (P : Fir.Program) (candidate : Src.NatMap Code) :
     checkPlainMap (normalizeProgramContracts P) candidate = checkContractPlainMap P candidate := by
   unfold checkPlainMap checkContractPlainMap
   rw [programDomain_normalizeProgramContracts, checkBoolPins_normalizeProgramContracts,
-    canonical_normalizeProgramContracts]
+    programArrFree_normalizeProgramContracts, canonical_normalizeProgramContracts]
 
 private theorem jump_measure_norm {j : Fir.JoinId} {J : List JEntry} {e : JEntry} {rest : List JEntry}
     (h : lookupJ j J = some (e, rest)) (hc : e.charged = false) :

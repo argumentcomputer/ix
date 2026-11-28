@@ -1,7 +1,7 @@
 import IxCC.Src.Table.Word
 import IxCC.Src.Table.Guess
 import IxCC.Src.Hints
-import Std.Data.HashMap
+import IxCC.Src.AddrMap
 
 /-! # Building the unfolding table
 
@@ -38,8 +38,8 @@ structure Stats where
 
 /-- The address index of a program (the producer's inverse of `consts`;
 later constants win, as in ingress). -/
-def addrIndex (p : Program) : Std.HashMap Ixon.Address CId :=
-  (List.range p.size).foldl (fun m c => m.insert (p.addr c) c) {}
+def addrIndex (p : Program) : AddrMap CId :=
+  (List.range p.size).foldl (fun m c => m.insert (p.addr c) c) AddrMap.empty
 
 /-- Why a proposal's address resolves to no constant: ingress reads only the
 records its seeds reach (`Ingress.reach`), so the address is either a record
@@ -48,13 +48,13 @@ def notRead : String :=
   "is not in the program read (not reached from the sidecar's roots and the other seeds of \
   ingress, or absent from the artifact)"
 
-private def resolveHint (index : Std.HashMap Ixon.Address CId) (a : Ixon.Address) (what : String) :
+private def resolveHint (index : AddrMap CId) (a : Ixon.Address) (what : String) :
     Except String CId :=
-  match index[a]? with
+  match index.get? a with
   | some c => .ok c
   | none => .error s!"{what} {((toString a).take 8).toString} {notRead}"
 
-def csimpProposal (p : Program) (index : Std.HashMap Ixon.Address CId) (prop : Proposal) :
+def csimpProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
     Except String (CId × Resolve) := do
   let f ← resolveHint index prop.subject "subject"
   let some ga := prop.target? | throw "csimp: missing target"
@@ -63,7 +63,7 @@ def csimpProposal (p : Program) (index : Std.HashMap Ixon.Address CId) (prop : P
   let thm ← resolveHint index ta "theorem"
   return (f, ← checkCsimp p f g thm)
 
-def eqnProposal (p : Program) (index : Std.HashMap Ixon.Address CId) (prop : Proposal) :
+def eqnProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
     Except String (CId × Resolve) := do
   let f ← resolveHint index prop.subject "subject"
   let some ta := prop.theorem? | throw "eqn: missing theorem"
@@ -72,7 +72,7 @@ def eqnProposal (p : Program) (index : Std.HashMap Ixon.Address CId) (prop : Pro
 
 /-- A `word` proposal (stage W1): its subject is a pinned word operation, its theorem the
 operation's stored equation (`checkWord`). -/
-def wordProposal (cfg : Config) (p : Program) (index : Std.HashMap Ixon.Address CId)
+def wordProposal (cfg : Config) (p : Program) (index : AddrMap CId)
     (prop : Proposal) : Except String (CId × Resolve) := do
   let f ← resolveHint index prop.subject "subject"
   let some ta := prop.theorem? | throw "word: missing theorem"
@@ -84,7 +84,7 @@ def wordProposal (cfg : Config) (p : Program) (index : Std.HashMap Ixon.Address 
 
 /-- A Phase 2.2 Tier-2 `guess` proposal (`guess f c θ [θc]`): resolves subject, checker,
 soundness theorem, and optional completeness theorem, checking them via `Guess.checkGuess`. -/
-def guessProposal (p : Program) (index : Std.HashMap Ixon.Address CId) (prop : Proposal) :
+def guessProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
     Except String (CId × GuessEntry) := do
   let f ← resolveHint index prop.subject "subject"
   let some ca := prop.checker? | throw "guess: missing checker"
@@ -110,7 +110,7 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
     Table × Array Diag × Stats := Id.run do
   let n := p.size
   let index := addrIndex p
-  let lookup := fun (a : Ixon.Address) => index[a]?
+  let lookup := fun (a : Ixon.Address) => index.get? a
   let mut resolve : NatMap Resolve := .leaf
   let mut diags : Array Diag := #[]
   let mut stats : Stats := {}

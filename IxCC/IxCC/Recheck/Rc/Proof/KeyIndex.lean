@@ -135,7 +135,7 @@ theorem enrichFirContracts_eq_list (src : Src.Program) (P : Fir.Program) :
 
 /-- RC policy selection, restated over the list form. -/
 theorem selectRcPolicyForSrc_eq_list (src : Src.Program) (P : Fir.Program) :
-    selectRcPolicyForSrc src P = selectRcPolicy (enrichFirContractsList src P) := by
+    selectRcPolicyForSrc src P = preferRawWords P (selectRcPolicy (enrichFirContractsList src P)) := by
   rw [selectRcPolicyForSrc, enrichFirContracts_eq_list]
 
 end IxCC.Own.Plain

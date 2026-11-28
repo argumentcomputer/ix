@@ -1,4 +1,5 @@
 import IxCC.Own.Plain.Program
+import IxCC.Own.Plain.PrimSig
 import IxCC.Own.Rc.Release
 import IxCC.Own.Rc.Reuse
 import IxCC.Own.Semantics
@@ -94,12 +95,148 @@ def evalAction (ρ : Own.Env) (H : Own.Heap) : Action → Result Own.Heap
     | some v => Result.ofOption (Rc.dropAll H [v])
     | none => .stuck
 
+/-! ## Array primitives under reference counting
+
+An array is a cell under `Fir.arrInfo n` holding its `n` elements, or the field-less immediate
+`ctor0 (Fir.arrInfo 0)` when empty (as on the immortal route, `Own.PVal.place`: no cell has zero
+fields). An array primitive computes `Src.ArrOp.eval` over the heap's arrays (`Own.pmodel`, as
+`Own.arrStep` does), then (`evalArr`):
+* a result that is an argument value or an element (`get`'s element, `size`'s `Nat`, `toList`'s
+  `□`) is returned as it is: `get`'s element is borrowed from the array (`arrSig`), not
+  incremented;
+* the empty array is the immediate;
+* a nonempty array is a fresh cell with one reference whose elements are retained:
+  - **in place** when the primitive is `set`, `push` or `pop` of a cell with one reference
+    (`inPlace`): the primitive consumes the caller's token, so nothing else refers to the cell
+    (`Own.Rc.reuse_exclusive`); the cell is reused for the new elements (`Own.Rc.reuseCell`: the
+    old cell dies, the new body is the newest), the stored value's token moves into it, and the
+    element it no longer holds is dropped (`set`'s overwritten one, `pop`'s last);
+  - **by copy** otherwise: every element is incremented (the result's references), the cell is
+    allocated, and the arguments the primitive consumes (`arrSig`) are released, so a stored
+    value's token moves into the cell and a shared array loses one reference.
+An index out of range traps (`get`, `set`), as at Fir; no array primitive times out or fails for
+a resource. -/
+
+/-- The body of a cell with one reference. -/
+def uniqueBody (H : Own.Heap) (l : Nat) : Option Own.Body :=
+  match H.cell? l with
+  | some (.live 1 .dyn b) => some b
+  | _ => none
+
+/-- **In place**: `set`, `push` and `pop` of a cell with one reference: the cell and the elements
+the new body no longer holds (`set`'s overwritten element, `pop`'s last). -/
+def inPlace (H : Own.Heap) : Src.ArrOp → List Own.RVal → Option (Nat × List Own.RVal)
+  | .set, [.loc l, .lit (.nat i), _] =>
+    match uniqueBody H l with
+    | some b =>
+      match b.fields[i]? with
+      | some old => some (l, [old])
+      | none => none
+    | none => none
+  | .push, [.loc l, _] =>
+    match uniqueBody H l with
+    | some _ => some (l, [])
+    | none => none
+  | .pop, [.loc l] =>
+    match uniqueBody H l with
+    | some b =>
+      match b.fields.getLast? with
+      | some last => some (l, [last])
+      | none => none
+    | none => none
+  | _, _ => none
+
+/-- The values of a computed array's elements: every array an operation builds holds argument
+values and elements of argument arrays (`Own.PVal.val`), never a pending array. -/
+def pvals : List Own.PVal → Option (List Own.RVal)
+  | [] => some []
+  | .val v :: ps => (pvals ps).map (v :: ·)
+  | .arr _ :: _ => none
+
+/-- The argument values a signature consumes, left to right. -/
+def consumedVals : List ArgUse → List Own.RVal → List Own.RVal
+  | .consume :: us, v :: vs => v :: consumedVals us vs
+  | _ :: us, _ :: vs => consumedVals us vs
+  | _, _ => []
+
+/-- The cell of an array of elements `us`. -/
+def arrBody (us : List Own.RVal) : Own.Body := { ctor := Fir.arrInfo us.length, fields := us }
+
+/-- The unique array's cell `l` reused for the elements `us`; `removed` dropped. -/
+def placeInPlace (H : Own.Heap) (us : List Own.RVal) (l : Nat) (removed : List Own.RVal) :
+    Result (Own.RVal × Own.Heap) :=
+  match Rc.reuseCell H l (arrBody us) with
+  | some (r, H₁) => Result.ofOption ((Rc.dropAll H₁ removed).map (r, ·))
+  | none => .stuck
+
+/-- A copy: every element retained, the cell allocated, the consumed arguments released. -/
+def placeCopy (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
+    Result (Own.RVal × Own.Heap) :=
+  match incList H us with
+  | some H₁ =>
+    Result.ofOption ((Rc.dropAll (H₁.alloc .rc (arrBody us)).2
+      (consumedVals (arrSig op).args vs)).map ((H₁.alloc .rc (arrBody us)).1, ·))
+  | none => .stuck
+
+/-- Place a computed array of elements `us` (`evalArr`): the empty array is the immediate (the
+consumed arguments released), a nonempty one is updated in place or copied. -/
+def placeArr (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
+    Result (Own.RVal × Own.Heap) :=
+  match us with
+  | [] =>
+    Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map
+      (.ctor0 (Fir.arrInfo 0), ·))
+  | _ :: _ =>
+    match inPlace H op vs with
+    | some (l, removed) => placeInPlace H us l removed
+    | none => placeCopy H op vs us
+
+/-- **An array primitive under reference counting**, on the argument values `vs`. -/
+def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal) : Result (Own.RVal × Own.Heap) :=
+  match op.eval (Own.pmodel H) (vs.map .val) with
+  | .ok (.val u) =>
+    Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·))
+  | .ok (.arr ps) =>
+    match pvals ps with
+    | some us => placeArr H op vs us
+    | none => .stuck
+  | .trap => .trap
+  | .stuck => .stuck
+  | .timeout => .timeout
+  | .resource r => .resource r
+
+/-- A right-hand side other than a call: an array primitive by `evalArr`, every other one by
+`Own.evalRhs` under the reference-counted policy. -/
 def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs) :
     Result (Own.RVal × Own.Heap) :=
-  Own.evalRhs .rc T ρ H (match r with
+  match r with
+  | .prim (.arr op) args =>
+    match Own.evalArgs ρ args with
+    | some vs => evalArr H op vs
+    | none => .stuck
+  | r => Own.evalRhs .rc T ρ H (match r with
     | .ctor c args => .alloc c args .shared
     | .proj x c i => .proj x c i
     | _ => .fir r)
+
+/-- Every right-hand side but an array primitive is `Own.evalRhs`'s, under the reference-counted
+policy. -/
+theorem evalRhs_of_not_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : Fir.Rhs}
+    (hr : r.isArrPrim = false) :
+    evalRhs T ρ H r = Own.evalRhs .rc T ρ H (match r with
+      | .ctor c args => .alloc c args .shared
+      | .proj x c i => .proj x c i
+      | _ => .fir r) := by
+  cases r with
+  | prim op args => cases op <;> first | rfl | cases hr
+  | _ => rfl
+
+theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (op : Src.ArrOp)
+    (args : List Fir.Arg) :
+    evalRhs T ρ H (.prim (.arr op) args) =
+      (Result.ofOption (Own.evalArgs ρ args)).bind (evalArr H op) := by
+  simp only [evalRhs]
+  cases Own.evalArgs ρ args <;> rfl
 
 structure JEntry where
   id : JoinId

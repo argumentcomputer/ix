@@ -135,6 +135,38 @@ def testRootResolution (a : Assert) : IO Unit := do
   match resolveRoots namedEnv [s!"custom={entryHex}"] with
   | .ok rs => expect a (rs == #[(entryAddr, some "custom")]) "resolveRoots named NAME=hex"
   | .error e => expect a false s!"resolveRoots named NAME=hex failed: {e}"
+  -- `ix/compile-equations/2` normalization against named `.ixe` metadata
+  if let some eqProp := fibSidecar.proposals.find? (·.kind == .eqn) then
+    if let some thmAddr := eqProp.theorem? then
+      let namedEqBytes ← IO.ofExcept (withNamedMetadata fibBytes
+        [("entry", entryAddr), ("My.def", eqProp.subject), ("My.def.eq_def", thmAddr)])
+      let namedEqEnv ← IO.ofExcept (V3.decodeAnonymousEnv namedEqBytes)
+      let rawV2 := Lean.Json.mkObj [
+        ("format", .str "ix/compile-equations/2"),
+        ("equations", .arr #[Lean.Json.mkObj [
+          ("definition", .str "My.def"),
+          ("equation", .str "My.def.eq_def")]]),
+        ("theorems", .arr #[]),
+        ("failures", .arr #[])]
+      match normalizeEquationsJson namedEqEnv rawV2 ["entry"] with
+      | .error e => expect a false s!"normalizeEquationsJson v2 failed: {e}"
+      | .ok (k1Json, converted) =>
+        expect a converted "normalizeEquationsJson v2 converted flag"
+        match Hints.ofK1Json k1Json with
+        | .error e => expect a false s!"normalizeEquationsJson v2 -> ofK1Json failed: {e}"
+        | .ok h =>
+          expect a (h.roots == #[(entryAddr, some "entry")]) "normalizeEquationsJson v2 roots"
+          expectEq a h.proposals.size 1 "normalizeEquationsJson v2 proposal count"
+          let okProp := h.proposals.any fun p =>
+            p.kind == .eqn && p.subject == eqProp.subject && p.theorem? == some thmAddr
+          expect a okProp "normalizeEquationsJson v2 resolved equation addresses"
+      -- Anonymous `.ixe` must fail cleanly on `ix/compile-equations/2`
+      expect a (!(normalizeEquationsJson fibEnv rawV2 ["entry"]).isOk)
+        "normalizeEquationsJson v2 on anonymous .ixe must fail"
+      -- `ixcc/k1-equations/1` passes through unchanged (`converted = false`)
+      match normalizeEquationsJson namedEqEnv fibEqJson [] with
+      | .error e => expect a false s!"normalizeEquationsJson k1 passthrough failed: {e}"
+      | .ok (_, converted) => expect a (!converted) "normalizeEquationsJson k1 passthrough flag"
 
 /-! ## 3. Synthetic competing theorems, `.share` handling, and `Table.build` non-shadowing -/
 
@@ -221,7 +253,7 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
     refs := #[natAddr, eqAddr, gAddr], univs := #[.succ .zero]
   }
   let (shareAddr, shareBytes) := mkConstRecord shareThm
-  let mut consts : Std.HashMap Ixon.Address ByteArray := {}
+  let mut consts : Src.AddrMap ByteArray := {}
   for (k, v) in [(fAddr, fBytes), (gAddr, gBytes), (partialAddr, partialBytes),
                  (reflAddr, reflBytes), (swapAddr, swapBytes), (nonEqAddr, nonEqBytes),
                  (realAddr, realBytes), (shareAddr, shareBytes)] do

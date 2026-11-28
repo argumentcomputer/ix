@@ -215,7 +215,7 @@ def proposals (a : Assert) (p : Program) (props : Array Proposal) : IO Unit := d
   | some add, some sub =>
     let swapped := others.push { sub with theorem? := add.theorem? } |>.push add
     let (t1, d1, _) := Table.build cfg p swapped
-    let subId := (Table.addrIndex p)[sub.subject]?
+    let subId := (Table.addrIndex p).get? sub.subject
     expect a (subId.isSome && (wordEntries p t1).all (some ·.1 != subId))
       "another operation's theorem is refused"
     expect a (d1.any (·.message.startsWith "word: the theorem does not state")) "with a diagnostic"
@@ -363,10 +363,10 @@ def tampered (a : Assert) : IO Unit := do
       q.kind == .word && q.name? == some n).bind (·.theorem?)
     let subjOf := fun (n : String) => (hints.proposals.find? fun q =>
       q.kind == .word && q.name? == some n).map (·.subject)
-    expect a ((subjOf "UInt64.add").all (index[·]?.isNone) &&
-        (thmOf "UInt64.add").all (index[·]?.isNone))
+    expect a ((subjOf "UInt64.add").all (fun x => (index.get? x).isNone) &&
+        (thmOf "UInt64.add").all (fun x => (index.get? x).isNone))
       "Words.u8 alone: UInt64.add and its theorem are not read"
-    expect a ((thmOf "UInt8.add").any fun x => match index[x]? with
+    expect a ((thmOf "UInt8.add").any fun x => match index.get? x with
         | some c => !p.byStatement.contains c
         | none => false)
       "Words.u8 alone: UInt8.add's theorem is read with its proof"
@@ -393,7 +393,7 @@ def tampered (a : Assert) : IO Unit := do
     let some add := hints.proposals.find? (fun q => q.kind == .word && q.name? == some "UInt64.add")
       | expect a false "the sidecar names UInt64.add"
     let index := Table.addrIndex p
-    let some thm := add.theorem?.bind fun x => index[x]?
+    let some thm := add.theorem?.bind fun x => index.get? x
       | expect a false "UInt64.add's theorem read"
     match p.decl? thm with
     | some (.defn .thm .safe 0 ty _) =>
@@ -407,7 +407,7 @@ def tampered (a : Assert) : IO Unit := do
         if q.kind == .word && q.name? == some "UInt64.add" then { q with theorem? := some (p2.addr bad) }
         else q
       let (t, d, _) := Table.build cfg.table p2 props
-      let addId := (Table.addrIndex p2)[add.subject]?
+      let addId := (Table.addrIndex p2).get? add.subject
       expect a (addId.isSome && (wordEntries p2 t).all (some ·.1 != addId))
         "checkWord refuses a proof by a non-standard axiom"
       expect a (d.any (·.message.startsWith "theorem depends on a non-standard axiom"))

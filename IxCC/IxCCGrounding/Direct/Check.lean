@@ -1,5 +1,5 @@
 import IxCCGrounding.Syntax
-import Std.Data.HashMap
+import IxCC.Src.NatMap
 
 /-!
 # The direct route, decided (`IxCCGrounding.Direct.Check`)
@@ -17,8 +17,8 @@ theorems, discharged where this check accepts (`IxCCGrounding.Direct.Sites`). De
   first refusal. A spine's width costs no fuel, nor does a telescope's (the arguments fitted
   against a `∀`-telescope, `fitsWith`; β through a λ-telescope, `betaStar`); a nested argument
   costs two levels (its check and its type's inference).
-* **The reading by key** (`KTab`): a hash map built once per closure; `Env.find?` walks the
-  reading's list of constants.
+* **The reading by key** (`KTab`): a `NatMap` of slots built once per closure; `Env.find?` walks
+  the reading's list of constants.
 * **Conversion** (`convD`): syntactic equality; equality up to what the denotation does not read
   (`eqUpTo`: levels by `lvlEq`, binder data at the profiles, a literal against its constructor
   form); β with each argument checked; δ (`Laws.defn_value`); the projection of a constructor whose
@@ -71,11 +71,37 @@ argument checked against its λ's domain), δ at a head (`defn_value`), the proj
 constructor whose arguments fit its type (`proj_ctor`) and a literal against its constructor
 form. Every function takes a fuel (a recursion depth) and is total. -/
 
-/-- **The kernel's reading by key**: a hash map from each key to its constant, built once per
-closure. `Env.find?` walks the reading's list of constants, so with it every lookup costs the
-reading's length (1,054 constants on `tags125`): half of the check's time, interpreted, before
-this table. The first constant of a key wins, as `Env.find?` reads it (`KTab.get_of`). -/
-abbrev KTab := Std.HashMap KKey (ConstantInfo .anon)
+/-- **The kernel's reading by key**: each key's constant in a slot of a `NatMap` (`KTab.slot`),
+built once per closure. `Env.find?` walks the reading's list of constants, so with it every lookup
+costs the reading's length (1,054 constants on `tags125`): half of the check's time, interpreted,
+before this table. The first constant of a key wins, as `Env.find?` reads it (`KTab.get_of`).
+A trie, not a `Std.HashMap` (whose bucket index is a `USize`, and whose key hash is the opaque
+`mixHash`/`String.hash`), so the decision reduces in a kernel. -/
+structure KTab where
+  /-- Each slot's entries, newest first (a newer entry of a key shadows an older one). -/
+  slots : IxCC.Src.NatMap (List (KKey × ConstantInfo .anon))
+
+/-- A key's slot: an input key by its address's first four bytes (a small `Nat`, so the trie stays
+shallow and its keys unboxed natively), every role key in slot `1`, a derived key in its base's slot
+(keys of one slot are told apart by `==`). -/
+def KTab.slot : KKey → Nat
+  | .id a => 3 * (a : _root_.Address).hash.data.foldl (fun n b => n * 256 + b.toNat) 0 (stop := 4)
+  | .role _ => 1
+  | .aux k _ => 3 * KTab.slot k + 2
+
+instance : EmptyCollection KTab := ⟨⟨.leaf⟩⟩
+
+/-- The constant of key `k` (the newest entry of `k` in its slot). -/
+def KTab.get? (t : KTab) (k : KKey) : Option (ConstantInfo .anon) :=
+  (t.slots.getD (KTab.slot k) []).lookup k
+
+/-- Add (or shadow) the entry of key `k`. -/
+def KTab.insert (t : KTab) (k : KKey) (ci : ConstantInfo .anon) : KTab :=
+  ⟨t.slots.insert (KTab.slot k) ((k, ci) :: t.slots.getD (KTab.slot k) [])⟩
+
+instance : GetElem? KTab KKey (ConstantInfo .anon) (fun t k => (t.get? k).isSome) where
+  getElem t k h := (t.get? k).get h
+  getElem? t k := t.get? k
 
 /-- The table of a reading. -/
 def KTab.of (env : KEnv) : KTab := env.consts.foldr (fun ci m => m.insert ci.name ci) {}

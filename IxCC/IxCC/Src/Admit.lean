@@ -1,5 +1,4 @@
 import IxCC.Src.Runtime
-import Std.Data.HashSet
 
 /-! # Src.Admit
 
@@ -11,7 +10,9 @@ per universe profile (D18): a constant is reached as an instance
 `(constant, profile)`, and a position is followed only where its class is
 relevant at that profile, so a sort-polymorphic body instantiated at
 `Sort 0` never reaches the proofs in its proof positions. `Admit` is not on
-the recheck path, so it keeps its hash set and queue array. Every
+the recheck path; its walk is a structural recursion over a queue array and a
+`NatMap` of the instances seen (`Admit.walkLoop`), so both kernels evaluate
+it (the evaluation certificate runs `compileAdmitted`, which runs it). Every
 reached reference is classified:
 
 | Code | Condition | Outcome |
@@ -100,60 +101,101 @@ def hasRelevantString (prof : Profile) : Term → Bool
   | .proj _ _ e => hasRelevantString prof e
   | _ => false
 
+/-- The reference path from a root to a reached constant, by address: the first readers
+(`parent`) of `cur`, at most `fuel` of them, prepended to `path`. -/
+def pathOf (p : Program) (parent : Array (Option CId)) :
+    Nat → Option CId → List Address → List Address
+  | 0, _, path => path
+  | _ + 1, none, path => path
+  | fuel + 1, some x, path => pathOf p parent fuel (parent[x]?).join (p.addr x :: path)
+
+/-- The bound of the closure walk's structural recursion (`walkLoop`): never reached (each step
+takes one entry off a finite queue, and each instance is expanded once); it only makes the walk
+structural, so Lean's kernel and IxVM evaluate it (a `while` loop is `partial`, an opaque
+constant to both). -/
+def walkFuel : Nat := 2 ^ 64
+
+/-- The closure walk's state (`admit`): each constant's first reader, which constants are
+reached and in what order, their runtime terms and node count, the diagnostics, the instances
+seen (by constant, its profiles), every instance in discovery order, the queue and its next
+entry, and whether the constant budget stopped the walk. -/
+structure WalkState where
+  parent : Array (Option CId)
+  reached : Array Bool
+  order : Array CId
+  keys : Array TermKey
+  diags : Array Diag
+  nodes : Nat
+  seen : NatMap (List Profile)
+  instances : Array Inst
+  queue : Array (Inst × Option CId)
+  qi : Nat
+  stopped : Bool
+
+/-- One step of the walk: the queue's next entry, visited (the caller checks there is one).
+An instance already seen, or out of range, is skipped; a constant reached for the first time
+is classified (a rejected one is not expanded) and its runtime terms are counted; the
+instances the visit reaches are queued. The constant budget stops the walk (`stopped`). -/
+def walkStep (p : Program) (names : Address → Option String) (cfg : AdmitConfig)
+    (s : WalkState) : WalkState := Id.run do
+  let some ((c, prof), from_) := s.queue[s.qi]? | return s
+  let s := { s with qi := s.qi + 1 }
+  let profs := s.seen.getD c []
+  if c ≥ p.size || profs.contains prof then return s
+  let mut s := { s with seen := s.seen.insert c (prof :: profs)
+                        instances := s.instances.push (c, prof) }
+  let first := !(s.reached[c]?.getD true)
+  if first then
+    s := { s with reached := s.reached.set! c true, parent := s.parent.set! c from_
+                  order := s.order.push c }
+    if s.order.size > cfg.maxConsts then
+      return { s with
+        diags := s.diags.push
+          (Diag.of "budget" s!"more than {cfg.maxConsts} runtime constants" (some (p.addr c)))
+        stopped := true }
+    if let some (code, message) := classify p c then
+      return { s with
+        diags := s.diags.push (Diag.of code message (some (p.addr c))
+          (pathOf p s.parent p.size (some c) []) (names (p.addr c))) }
+    s := (p.runtimeKeys c).foldl (init := s) fun s key =>
+      match p.termOf key with
+      | some t => { s with keys := s.keys.push key, nodes := s.nodes + t.nodes }
+      | none => s
+  else if (classify p c).isSome then return s
+  return { s with
+    queue := (p.instRefs c prof).foldl (init := s.queue) fun q (d, q') =>
+      q.push (p.instOf d q', some c) }
+
+/-- The walk's steps until the queue is exhausted or the budget stops it; past the unreached
+bound, a `budget` diagnostic declines. -/
+def walkLoop (p : Program) (names : Address → Option String) (cfg : AdmitConfig) :
+    Nat → WalkState → WalkState
+  | 0, s =>
+    if !s.stopped && s.qi < s.queue.size then
+      { s with diags := s.diags.push (Diag.of "budget" "the closure walk exceeded its bound") }
+    else s
+  | fuel + 1, s =>
+    if !s.stopped && s.qi < s.queue.size then walkLoop p names cfg fuel (walkStep p names cfg s)
+    else s
+
 end Admit
 
 open Admit in
 /-- Compute and classify the relevant closure. `names` supplies untrusted
-names (from a sidecar) for diagnostics. -/
+names (from a sidecar) for diagnostics. The walk runs by structural recursion on an unreached
+bound (`Admit.walkLoop`), so both kernels evaluate it. -/
 def admit (p : Program) (names : Address → Option String := fun _ => none)
     (cfg : AdmitConfig := {}) : Except (Array Diag) Admitted := Id.run do
   let n := p.size
-  let mut parent : Array (Option CId) := .replicate n none
-  let mut reached : Array Bool := .replicate n false
-  let mut order : Array CId := #[]
-  let mut keys : Array TermKey := #[]
-  let mut diags : Array Diag := #[]
-  let mut nodes := 0
-  let mut seen : Std.HashSet Inst := {}
-  let mut instances : Array Inst := #[]
-  let mut queue : Array (Inst × Option CId) :=
-    p.roots.toArray.map fun (_, c) => (p.instOf c [], none)
-  let mut qi := 0
-  let pathOf := fun (parent : Array (Option CId)) (c : CId) => Id.run do
-    let mut path : List Address := []
-    let mut cur := some c
-    for _ in [0:n] do
-      match cur with
-      | some x =>
-        path := p.addr x :: path
-        cur := (parent[x]?).join
-      | none => break
-    return path
-  while qi < queue.size do
-    let ((c, prof), from_) := queue[qi]!
-    qi := qi + 1
-    if c ≥ n || seen.contains (c, prof) then continue
-    seen := seen.insert (c, prof)
-    instances := instances.push (c, prof)
-    let first := !(reached[c]?.getD true)
-    if first then
-      reached := reached.set! c true
-      parent := parent.set! c from_
-      order := order.push c
-      if order.size > cfg.maxConsts then
-        diags := diags.push (Diag.of "budget" s!"more than {cfg.maxConsts} runtime constants" (some (p.addr c)))
-        break
-      if let some (code, message) := classify p c then
-        diags := diags.push (Diag.of code message (some (p.addr c)) (pathOf parent c) (names (p.addr c)))
-        continue
-    else if (classify p c).isSome then continue
-    for key in p.runtimeKeys c do
-      let some t := p.termOf key | continue
-      if first then
-        keys := keys.push key
-        nodes := nodes + t.nodes
-    for (d, q) in p.instRefs c prof do queue := queue.push (p.instOf d q, some c)
-  if nodes > cfg.maxNodes then
+  let s := walkLoop p names cfg walkFuel
+    { parent := .replicate n none, reached := .replicate n false, order := #[], keys := #[]
+      diags := #[], nodes := 0, seen := .leaf, instances := #[], qi := 0, stopped := false
+      queue := p.roots.toArray.map fun (_, c) => (p.instOf c [], none) }
+  let order := s.order
+  let instances := s.instances
+  let keys := s.keys
+  let mut diags := s.diags
+  if s.nodes > cfg.maxNodes then
     diags := diags.push (Diag.of "budget" s!"runtime terms exceed {cfg.maxNodes} nodes")
   if !diags.isEmpty then return .error diags
   let recursors := instances.filterMap fun (c, prof) =>

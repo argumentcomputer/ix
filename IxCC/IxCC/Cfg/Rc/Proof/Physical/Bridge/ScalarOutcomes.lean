@@ -108,10 +108,8 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
         (Own.Plain.stackArities sourceJoins) (Own.Plain.eraseCode k) = true := by
     simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] using before.scope
-  have notArr : op.isArr = false := by
-    have h := scope.2.1
-    simp only [Own.Plain.rhsIn, Bool.and_eq_true, Bool.not_eq_true'] at h
-    exact h.1.2
+  -- the counted Cfg takes no array primitive (`reuseCtorsOk`, `At.bind_not_arr`)
+  have notArr : op.isArr = false := At.bind_not_arr before.layout
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.prim op args) notArr with
     stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -119,7 +117,7 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
     obtain ⟨fresh, _, bodyScope⟩ := scope
     have pins := Own.Plain.checkBoolPins_sound
       (checkScopedProgram_ownedParts admission.scopedProgram).2.1
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed notArr
     obtain ⟨u, hneed, hΓ⟩ := Own.Plain.except_bind_ok hbind
     have hΓ := Own.Plain.except_pure_ok hΓ
     subst hΓ

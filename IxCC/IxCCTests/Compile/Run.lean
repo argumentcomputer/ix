@@ -37,7 +37,10 @@ and that it is the compiler the command line already runs:
 
 The cases: every root of the K1 benchmark closures (`fixtures/ixon-v4/bench-k1`)
 under `off`, `on` and `auto`, and every `step`-th root of the other registered
-corpus families under `off` and `auto` (the machines family as machines).
+corpus families under `off` and `auto` (the machines family as machines); and
+VS0 (`phase1-boundary/vs0`, a `UInt64` loop whose value has its top bit set)
+under `on` and `auto`, each a plain-RC executable that is also run on the
+fixture's cases and gives Lean's values.
 
 `tests-pure-compile [--step N] [--only LABEL-PREFIX]`. -/
 
@@ -402,6 +405,39 @@ def optionControls (r : IO.Ref Nat) (work : FilePath) (c : Case) : IO Unit := do
   expect r (a1 == a2 && !a1.error.isEmpty) s!"{c.label}: an absent target is not refused the same way twice"
   IO.println s!"  {c.label}: a target outside the environment: {a1.describe}"
 
+def boundaryManifest : FilePath := "fixtures/corpus/phase1-boundary/corpus.json"
+
+/-- **VS0** (`phase1-boundary/vs0`): under `on`, and under `auto`, which prefers plain RC for it
+(its plain-RC route holds raw 64-bit registers, `Own.Plain.preferRawWords`), each root is a case
+as every other, `compile`'s claim is plain RC, and the returned executable gives the manifest's
+value (Lean's) on each of the fixture's cases. -/
+def vs0 (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) : IO Unit := do
+  let m ← IxCCTests.Corpus.Family.read boundaryManifest
+  let some f := m.fixtures.find? (·.name == "vs0") | fail r "phase1-boundary: no fixture vs0"
+  let dir : FilePath := m.directory
+  let bytes ← IO.FS.readBinFile (dir / f.closure.path)
+  for root in f.roots do
+    let some target := Ixon.Address.fromString root.address
+      | fail r s!"vs0: root {root.name} has no address"
+    let c : Case := { label := s!"{m.family}/{f.name}/{root.name}", closure := dir / f.closure.path
+                      target, equations := some (dir / f.equations.path), root := root.name }
+    for rc in [Compile.Rc.on, .auto] do
+      let tag := s!"{c.label} [plain, rc {modeName rc}]"
+      let _ ← runCase r n work c { rc } true true true
+      match (compileRun 7 bytes target { rc }).2 with
+      | .error e => fail r s!"{tag}: refused: {e.render}"
+      | .ok out =>
+        expect r (out.claim.policy == .plainRc) s!"{tag}: the claim's policy is not plain RC"
+        let exe := work / "vs0.exe"
+        IO.FS.writeBinFile exe out.exe
+        IO.setAccessRights exe { user := { read := true, write := true, execution := true } }
+        for cs in root.cases do
+          let ran ← IO.Process.output { cmd := exe.toString, args := (cs.args.map toString).toArray }
+          let printed := if ran.stdout.endsWith "\n" then (ran.stdout.dropEnd 1).toString else ran.stdout
+          expect r (ran.exitCode == 0 && printed == cs.value)
+            s!"{tag}: {cs.args}: exit {ran.exitCode}, printed {printed}, expected {cs.value}"
+        IO.println s!"    the executable gives the manifest's value on its {root.cases.length} cases"
+
 def run (args : List String) : IO UInt32 := do
   let (step, only) ← match args with
     | [] => pure (4, none)
@@ -435,6 +471,10 @@ def run (args : List String) : IO UInt32 := do
       for c in (← familyCases path 0 step kind).filter keep do
         for rc in [Compile.Rc.off, .auto] do
           let _ ← runCase r n work c { rc, kind } (rc == .off) (rc == .auto) true
+    -- VS0 under on and auto, and its executable on the fixture's cases
+    if only.all ("phase1-boundary/vs0/".startsWith ·) || only.any (·.startsWith "phase1-boundary/vs0/") then
+      IO.println "VS0 (phase1-boundary/vs0): rc on and auto, and the executable on the fixture's cases"
+      vs0 r n work
   let k ← n.get
   IO.println s!"  {k.cases} compiles ({k.compiled} compiled, {k.refused} refused): {k.twice} evaluated twice, \
     {k.children} repeated in another process and environment, {k.cli} compared with the command line \
