@@ -80,6 +80,8 @@ structure AllocDone (mem mem' : Memory) (ctx base bump limit : Word) (lists : Na
     Allocated base bump' lists' a n ∧ (a.toNat + n ≤ addr.toNat ∨ addr.toNat + classBytes cls ≤ a.toNat)
   frame : MemFrame mem mem' (fun x => AllocBytes ctx lists x ∨
     (addr.toNat ≤ x ∧ x < addr.toNat + classBytes cls))
+  /-- The free cells after it were free before. -/
+  sub : ∀ c a, a ∈ lists' c → a ∈ lists c
 
 private theorem classBytes_ge_8 {c : Nat} (h : 1 ≤ c) : 8 ≤ classBytes c := by
   have := IxCC.Rt.Rc.classWords_pos h; unfold classBytes; omega
@@ -303,7 +305,7 @@ theorem alloc_returns {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
           unfold Span at hx; simp [X86.Width.bytes] at hx
           exact Or.inl ⟨by omega, by omega⟩)
     obtain ⟨hw1, hw2, hw3, hal3, hcell, hfr2⟩ := init_cell (k := k) halloc1 hlo hhi hA hin.2.2.1 hin.2.2.2
-    refine ⟨a, _, bump, _, ?_, ⟨hal3, hcell, hA, ?_, ?_⟩⟩
+    refine ⟨a, _, bump, _, ?_, ⟨hal3, hcell, hA, ?_, ?_, hmem_old⟩⟩
     · obtain ⟨e, h5, h6, h7, hpre⟩ := alloc_prefix hfn hcf hcw hn hhead
       obtain ⟨e', h13', htail⟩ := alloc_tail (t := t) hfn hlo hhi hw1 hw2 hw3
         (e := ((e.insert 8 (tail.headD 0)).insert 13 a)) (by env_lookup) (by env_lookup)
@@ -349,7 +351,7 @@ theorem alloc_returns {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
           exact Or.inl ⟨by omega, by omega⟩)
     obtain ⟨hw1, hw2, hw3, hal3, hcell, hfr2⟩ :=
       init_cell (k := k) halloc1 hlo hhi hA halloc.bump_aligned hnz
-    refine ⟨bump, _, _, lists, ?_, ⟨hal3, hcell, hA, ?_, ?_⟩⟩
+    refine ⟨bump, _, _, lists, ?_, ⟨hal3, hcell, hA, ?_, ?_, fun _ _ h => h⟩⟩
     · obtain ⟨e, h5, h6, h7, hpre⟩ := alloc_prefix hfn hcf hcw hn hhead
       obtain ⟨e', h13', htail⟩ := alloc_tail (t := t) hfn hlo hhi hw1 hw2 hw3
         (e := (((((e.insert 9 bump).insert 10 limit).insert 11

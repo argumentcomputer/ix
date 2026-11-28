@@ -563,6 +563,14 @@ import IxCC.Rt.Rc.Array.Proof.OpsExtract
 import IxCC.Rt.Rc.Array.Proof.OpsIncs
 import IxCC.Rt.Rc.Array.Proof.OpsBoxed
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
+import IxCC.Rt.Rc.Array.Proof.OpsStatic
+import IxCC.Rt.Rc.Array.Proof.OpsCopySlice
+import IxCC.Rt.Rc.Array.Proof.OpsList
+import IxCC.Rt.Rc.Array.Proof.OpsToList
+import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
+import IxCC.Rt.Rc.Array.Proof.OpsSetIf
+import IxCC.Rt.Rc.Array.Proof.OpsSwap
+import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
 import IxCC.Rt.Readback.Array
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Inline
