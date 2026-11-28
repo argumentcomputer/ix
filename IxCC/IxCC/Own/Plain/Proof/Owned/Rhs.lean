@@ -294,7 +294,7 @@ variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : Li
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
   {slots : Src.NatMap RVal} {slotVals : List RVal}
 
-private theorem taken_avoids_localPriv (st : OwnedState functions H external live Γ ρf ρo owned
+theorem taken_avoids_localPriv (st : OwnedState functions H external live Γ ρf ρo owned
     lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals)
     {Γ₁ : Ctx} {owned₁ taken : List RVal}
     (hwk : Ctx.Weaker Γ₁ Γ)
@@ -392,10 +392,13 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
       | lit _ | ctor0 _ | erased => trivial
     exact ⟨owned₂, pre₃.bindBorrow hx hd hbrw hbal, hs⟩
 
-theorem rhs_step {F : Fir.Program} (pins : BoolPinsOk F)
+/-- A binding that calls nothing and is not an array primitive, against the source's step (the
+array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/
+theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
+    (ha : r.isArrPrim = false)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
@@ -681,13 +684,15 @@ theorem rhs_step {F : Fir.Program} (pins : BoolPinsOk F)
       · simp only [hk, ↓reduceIte] at hw; cases hw
   | prim op args =>
     -- under the primitive's signature: the step is `primStep`, the facts are its contract's
-    obtain ⟨hpa, hc⟩ := bindStep_prim hc
+    have hpa : op.isArr = false := ha
+    replace hc := bindStep_prim_scalar hpa hc
     obtain ⟨_, hneed, _, _, _⟩ := primStep_ok hc
     obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
     simp only [Fir.evalRhs, hws] at hw
     obtain ⟨v, hres, hden, sound⟩ := lamSig_pureSound pins hds hpa hw args.length
     have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok (v, H) := by
-      simp [evalRhs, Own.evalRhs, hvs, hres, Result.map]
+      rw [evalRhs_of_not_arr _ _ _ (r := .prim op args) hpa]
+      simp [Own.evalRhs, hvs, hres, Result.map]
     obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden sound
     exact ⟨v, H, owned', hev, st', same, sameP⟩
 

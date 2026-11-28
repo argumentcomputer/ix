@@ -51,15 +51,17 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
   · simp only [hk, ↓reduceIte] at h
     cases h
 
-/-- The same through `bindCtx`, the rule `bindStep` equals on every right-hand side of today. -/
+/-- The same through `bindCtx`, the rule `bindStep` equals on every right-hand side but an array
+primitive. -/
 theorem checkCode_bind {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {known : Lam.Known}
-    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known = .ok ()) :
+    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known = .ok ())
+    (hr : r.isArrPrim = false := by rfl) :
     ∃ Γ', bindCtx Γ x r borrows uniqs ctors = .ok Γ' ∧
       checkCode Δ Γ' k borrows uniqs retUniq ctors known = .ok () := by
   obtain ⟨Γ', hb, hk⟩ := checkCode_bindStep h
-  exact ⟨Γ', by rw [← bindStep_eq_bindCtx _ _ _ _ _ _ (bindStep_isArrPrim hb)]; exact hb, hk⟩
+  exact ⟨Γ', by rw [← bindStep_eq_bindCtx _ _ _ _ _ _ hr]; exact hb, hk⟩
 
 /-- **What an accepted primitive step established**: every argument available; the consumed
 ones taken (`Γ₁`); the others still held in `Γ₁`; and the context is `Γ₁` with the marked

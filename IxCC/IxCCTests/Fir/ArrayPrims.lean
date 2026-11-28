@@ -1,6 +1,7 @@
 import IxCCTests.Fir.Support
 import IxCC.Own.Immortal
 import IxCC.Own.Plain.Owned
+import IxCC.Own.Plain.Semantics
 import IxCC.Fir.ShapeInfer
 
 /-! The array primitives at Fir and Own (`plans/ONE-PIPELINE.md`, lane prims-core, stage B).
@@ -17,7 +18,9 @@ hand-written Fir: one function `fun n => …` per root, its bindings numbered fr
   shapes (`ArrOk`: element shapes kept, static lengths tracked, `size` of a known length bounded),
   refuses two wrong ones, and accepts what the producer proposes for both programs; the typed
   function returns a value of its result shape at every argument, at Fir and at Own.
-* The ownership checker declines an array primitive (`own.arrays`). -/
+* The ownership checker takes an array primitive under its signature; on the reference-counted
+  route (`Own.Plain`), hand-placed candidates are accepted by `checkOwned`, agree with Fir (traps
+  included) and release to an empty heap. -/
 
 namespace IxCCTests.Fir.ArrayPrims
 
@@ -119,6 +122,59 @@ def args : List Nat := [0, 1, 2, 5, 9]
 
 def clock : Nat := 20
 
+/-! ## The reference-counted route: tokens placed by hand, checked, run and reclaimed
+
+Each candidate places the `inc`/`dec` its signatures ask for: a consumed argument's token
+moves into the result, a read argument's stays and is dropped by a `dec`, `get`'s borrowed
+element is incremented before its array is dropped. `set` and `push` of a fresh array run in
+place; the last root copies a shared one. -/
+
+def pb (x : Nat) (r : Rhs) (k : Own.Plain.Code) : Own.Plain.Code := .bind x r k
+def pdec (x : Nat) (k : Own.Plain.Code) : Own.Plain.Code := .act (.dec x) k
+def pinc (x : Nat) (k : Own.Plain.Code) : Own.Plain.Code := .act (.inc x 1) k
+def pret (x : Nat) : Own.Plain.Code := .ret (.var x)
+
+def rcRoots : List (String × Own.Plain.Code × (Nat → Option FVal)) :=
+  [("set (replicate 3 0) 1 n, in place",
+      pb 1 (arr .replicate [lit 3, lit 0]) (pb 2 (arr .set [v 1, lit 1, v 0]) (pret 2)),
+      fun n => some (nats ((List.replicate 3 0).set 1 n))),
+   ("push (replicate 2 n) 7, in place",
+      pb 1 (arr .replicate [lit 2, v 0]) (pb 2 (arr .push [v 1, lit 7]) (pret 2)),
+      fun n => some (nats [n, n, 7])),
+   ("pop (replicate n 4)",
+      pb 1 (arr .replicate [v 0, lit 4]) (pdec 0 (pb 2 (arr .pop [v 1]) (pret 2))),
+      fun n => some (nats (List.replicate n 4).dropLast)),
+   ("get (replicate n 5 ++ [n, 9]) n, the element incremented",
+      pb 1 (arr .replicate [v 0, lit 5]) (pinc 0 (pb 2 (arr .push [v 1, v 0])
+        (pb 3 (arr .push [v 2, lit 9]) (pb 4 (arr .get [v 3, v 0])
+          (pinc 4 (pdec 3 (pdec 0 (pret 4)))))))),
+      fun n => ((List.replicate n 5 ++ [n, 9])[n]?).map natV),
+   ("size (replicate n 3 ++ [n])",
+      pb 1 (arr .replicate [v 0, lit 3]) (pb 2 (arr .empty [lit 0]) (pb 3 (arr .push [v 2, v 0])
+        (pb 4 (arr .append [v 1, v 3]) (pdec 3 (pb 5 (arr .size [v 4]) (pdec 4 (pret 5))))))),
+      fun n => some (natV (List.replicate n 3 ++ [n]).length)),
+   ("set (replicate 2 0) n 1 of a shared array, copied (out of range from 2)",
+      pb 1 (arr .replicate [lit 2, lit 0]) (pinc 1 (pb 2 (arr .set [v 1, v 0, lit 1])
+        (pdec 1 (pdec 0 (pret 2))))),
+      fun n => if n < 2 then some (nats ((List.replicate 2 0).set n 1)) else none),
+   ("push (empty 0) (replicate n 1): an array of arrays",
+      pb 1 (arr .replicate [v 0, lit 1]) (pdec 0 (pb 2 (arr .empty [lit 0])
+        (pb 3 (arr .push [v 2, v 1]) (pret 3)))),
+      fun n => some (arrV [nats (List.replicate n 1)]))]
+
+def rcProgram : FProgram :=
+  let fs : List IxCC.Fir.Fun := rcRoots.zipIdx.map fun ((_, body, _), i) =>
+    { key := .const i [], params := [(0, .tobj)], body := Own.Plain.eraseCode body, vars := 16 }
+  { funs := Src.NatMap.ofList (fs.zipIdx.map fun (f, i) => (i, f)), size := fs.length
+    exports := List.range fs.length, ctors := [], known := {} }
+
+def rcBodies : Src.NatMap Own.Plain.Code :=
+  Src.NatMap.ofList (rcRoots.zipIdx.map fun ((_, body, _), i) => (i, body))
+
+/-- Every cell dead: what releasing the result leaves. -/
+def allDead (H : Own.Heap) : Bool :=
+  (List.range H.size).all fun l => match H.cell? l with | some .dead => true | _ => false
+
 def run (a : Assert) : IO (Array String) := do
   let F := program
   let O := IxCC.Own.immortal F
@@ -154,13 +210,48 @@ def run (a : Assert) : IO (Array String) := do
       s!"typed at {n}: {firOutcome rf} is not below 3"
     let ro ← runOwn .immortal To clock 0 [n]
     expect a (sameFirOwn rf ro) s!"typed at {n}: Own {ownOutcome ro}, Fir {firOutcome rf}"
-  let declined := match IxCC.Own.Plain.bindStep {} 1 (arr .size [v 0]) with
-    | .error e => e.startsWith "own.arrays"
-    | .ok _ => false
-  expect a declined "the ownership checker accepts an array primitive"
+  -- the ownership checker takes an array primitive under its signature (`primSig`, `arrSig`)
+  let own1 : IxCC.Own.Plain.Ctx := IxCC.Own.Plain.Ctx.entry [0]
+  let step (Γ : IxCC.Own.Plain.Ctx) (r : Rhs) := IxCC.Own.Plain.bindStep Γ 1 r
+  expect a (!(step {} (arr .size [v 0])).isOk) "an array primitive of an unavailable value is accepted"
+  expect a (match step own1 (arr .size [v 0]) with | .ok Γ => Γ.isImm 1 | .error _ => false)
+    "size of an owned array is refused, or its result is not an immediate"
+  expect a (match step own1 (arr .get [v 0, .lit (.nat 0)]) with
+      | .ok Γ => Γ.borrowed 1 && Γ.tokens 0 == 1 | .error _ => false)
+    "get of an owned array is refused, or its element is not borrowed with the array kept"
+  expect a (match step own1 (arr .set [v 0, .lit (.nat 0), .lit (.nat 5)]) with
+      | .ok Γ => Γ.tokens 1 == 1 && Γ.isUniq 1 && Γ.tokens 0 == 0 | .error _ => false)
+    "set of an owned array is refused, or does not consume it for a fresh unique result"
+  expect a (!(step own1 (arr .push [v 0, v 0])).isOk)
+    "push of an array onto itself is accepted with one token"
+  expect a (!(step own1 (arr .set [v 0, .lit (.nat 0), v 0])).isOk)
+    "set of an array into itself is accepted with one token"
+  -- the reference-counted route: checked, run against Fir, the result released
+  let RF := rcProgram
+  expect a (Own.Plain.checkOwned RF rcBodies)
+    "the ownership checker refuses the hand-placed array candidates"
+  let RP : Own.Plain.Program := { source := RF, bodies := rcBodies }
+  let mut rcRuns := 0
+  for ((label, _, meaning), r) in rcRoots.zipIdx do
+    for n in args do
+      let rf ← runFir RF clock r [n]
+      let ok := match meaning n, rf with
+        | some w, .ok w' => w' == w
+        | none, .trap => true
+        | _, _ => false
+      expect a ok s!"RC Fir: {label} at {n}: {firOutcome rf}"
+      let ro ← IO.lazyPure fun _ => Own.Plain.run RP clock r (rArgs [n])
+      expect a (sameFirOwn rf ro) s!"RC Own: {label} at {n}: {ownOutcome ro}, Fir {firOutcome rf}"
+      match ro with
+      | .ok (w, H') =>
+        expect a (match Own.Rc.dropAll H' [w] with | some H'' => allDead H'' | none => false)
+          s!"RC Own: {label} at {n}: releasing the result leaves a live cell"
+      | _ => pure ()
+      rcRuns := rcRuns + 1
   return #[s!"arrays at Fir: {roots.length} roots × {args.length} arguments agree with the list model ({runs} runs, {traps} traps)",
     s!"arrays at Own: the same outcomes and denoting values under both policies ({2 * runs} runs)",
     "arrays: the shape certificate accepts typed array shapes and refuses two wrong ones",
-    "arrays: the ownership checker declines with own.arrays"]
+    "arrays: the ownership checker takes array primitives under their signatures (read, consume, borrowed get)",
+    s!"arrays on the reference-counted route: {rcRoots.length} hand-placed candidates accepted by checkOwned; {rcRuns} runs agree with Fir, and releasing each result leaves no live cell"]
 
 end IxCCTests.Fir.ArrayPrims

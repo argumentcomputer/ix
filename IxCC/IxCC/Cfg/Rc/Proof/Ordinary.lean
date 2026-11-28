@@ -16,6 +16,16 @@ theorem generate_tables {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     subst P
     rfl
 
+/-- The counted Cfg takes no array primitive (`reuseCtorsOk`): a binding it runs is not one. -/
+theorem At.bind_not_arr {F : Fir.Program} {P : Program} {fr : Frame} {ρ : Own.Env}
+    {saved : List Own.Plain.JEntry} {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
+    {slots : Src.NatMap Own.RVal}
+    (stateRel : At F P fr ρ saved (.bind x rhs k) slots) : rhs.isArrPrim = false := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rc, _⟩ := stateRel
+  have parts : rhs.isArrPrim = false ∧ reuseCtorsOk F.ctors k = true := by
+    simpa [reuseCtorsOk] using rc
+  exact parts.1
+
 /-- All non-call computations reuse the existing counted Cfg RHS operation.
 Only real variable x is inserted, preserving saved join environments below the
 checked real-name bound. Allocation and borrowed projection are not erased. -/
@@ -44,8 +54,11 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
     cases rhs <;> simp_all [Own.immRhs, reserved]
   have nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs rhs)) = false := by
     cases rhs <;> simp_all [Own.immRhs, isReuseOp]
+  obtain ⟨notArr, rc⟩ : rhs.isArrPrim = false ∧ reuseCtorsOk F.ctors k = true := by
+    simpa [reuseCtorsOk] using rc
   have effectOwn : Own.evalRhs .rc { ctors := F.ctors, known := F.known } ρ H (Own.immRhs rhs) = .ok (v, H') := by
-    cases rhs <;> simpa only [Own.Plain.evalRhs, Own.immRhs] using effect
+    rw [Own.Plain.evalRhs_of_not_arr _ _ _ notArr] at effect
+    cases rhs <;> simpa only [Own.immRhs] using effect
   have tables := generate_tables (checkProgram_parts (checkScopedProgram_parts checked).1).2
   have targetEffect : Own.evalRhs .rc P.base.tables fr.env H (Own.immRhs rhs) = .ok (v, H') := by
     rw [tables]

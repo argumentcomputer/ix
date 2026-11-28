@@ -73,4 +73,68 @@ def PrimSig.bigNat (arity : Nat) (isPredicate : Bool) : PrimSig :=
 /-- Today's primitives under today's representation (`Nat` below `2^63`, words tagged). -/
 def lamSig (_op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.scalar arity
 
+/-- **The signatures of the array primitives** (design `Ownership.lean`, `arrSig`). An index, a
+count, an offset or a capacity is read (a `Nat`). An array is read by the operations that only
+look at it, and consumed by those that build their result from it; a value stored as an element
+is consumed (its token moves into the cell). The result of `get` is the element itself, borrowed
+from the array as a projection's field is; every array a primitive builds is a fresh cell with
+one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
+
+| Operation | Arguments | Result | Release |
+| --- | --- | --- | --- |
+| `empty` | read | fresh, unique | no |
+| `replicate` | read, consume | fresh, unique | yes (`replicate 0 v` drops `v`) |
+| `size` | read | immediate | no |
+| `get` | read, read | borrowed element of the array | no |
+| `set` | consume, read, consume | fresh, unique | yes |
+| `push` | consume, consume | fresh, unique | yes |
+| `pop` | consume | fresh, unique | yes |
+| `append` | consume, read | fresh, unique | yes |
+| `extract` | read, read, read | fresh, unique | no |
+| `copySlice` | read, read, consume, read, read | fresh, unique | yes |
+| `ofList` | read | fresh, unique | no |
+| `toList` | read | fresh | no |
+
+A primitive that consumes may release (its last token of an array or of a stored value goes), so
+every consuming signature releases; the design's table gives `replicate` no release, which is
+wrong when the count is `0`. The meaning these signatures are checked against is
+`Own.Plain.evalArr` (`Semantics.lean`): `set`, `push` and `pop` of an array with one reference
+update it in place, every other array result is a copy whose elements are retained. -/
+def arrSig : Src.ArrOp → PrimSig
+  | .empty => { args := [.read], result := .fresh true, release := false }
+  | .replicate => { args := [.read, .consume], result := .fresh true, release := true }
+  | .size => { args := [.read], result := .imm, release := false }
+  | .get => { args := [.read, .read], result := .borrowed 0, release := false }
+  | .set => { args := [.consume, .read, .consume], result := .fresh true, release := true }
+  | .push => { args := [.consume, .consume], result := .fresh true, release := true }
+  | .pop => { args := [.consume], result := .fresh true, release := true }
+  | .append => { args := [.consume, .read], result := .fresh true, release := true }
+  | .extract => { args := [.read, .read, .read], result := .fresh true, release := false }
+  | .copySlice =>
+    { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true }
+  | .ofList => { args := [.read], result := .fresh true, release := false }
+  | .toList => { args := [.read], result := .fresh false, release := false }
+
+/-- A signature lists one use per argument of the operation. -/
+theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by
+  cases op <;> rfl
+
+/-- An array signature marks no argument an immediate: an array is a heap value, and a `Nat` it
+reads stays the caller's. -/
+theorem arrSig_no_imm (op : Src.ArrOp) : ArgUse.imm ∉ (arrSig op).args := by
+  cases op <;> simp [arrSig]
+
+/-- A signature whose primitive consumes an argument releases. -/
+theorem arrSig_consume_release (op : Src.ArrOp) (h : ArgUse.consume ∈ (arrSig op).args) :
+    (arrSig op).release = true := by
+  cases op <;> simp_all [arrSig]
+
+/-- The signature with its unique-result claim kept only when `ok`: the empty array is the
+immediate `ctor0 (Fir.arrInfo 0)`, statically unique only when no constructor-table row gives the
+reserved key fields (`Own.Plain.primSig`). -/
+def PrimSig.uniqueIf (ok : Bool) (s : PrimSig) : PrimSig :=
+  { s with result := match s.result with
+                     | .fresh u => .fresh (u && ok)
+                     | r => r }
+
 end IxCC.Own.Plain

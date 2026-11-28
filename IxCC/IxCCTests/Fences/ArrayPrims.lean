@@ -10,6 +10,9 @@ import IxCC.Own.Proof.Immortal
 import IxCC.Own.Plain.Proof.Owned.PrimStep
 import IxCC.Cfg.Proof.Sim
 import IxCC.Fir.Proof.Shape
+import IxCC.Own.Plain.Proof.Arrays
+import IxCC.Own.Plain.Proof.Owned.Array
+import IxCC.Own.Plain.Proof.Admission
 
 /-! Required axiom fences for the array primitives on the certified pipeline
 (`plans/ONE-PIPELINE.md`, lane `prims-core`): the operations' meaning over a value model
@@ -205,14 +208,12 @@ relation covers it (`arrStep_lock`). -/
 /-- info: 'IxCC.Own.Proof.immOpt_arrFree' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Proof.immOpt_arrFree
 
-/-! The ownership checker declines an array primitive (`own.arrays`) until the reference-counted
-route gives it a meaning. -/
+/-! The ownership checker takes a primitive under its signature (`primSig`); the decline of array
+primitives (`own.arrays`) is gone (`arr_step`). -/
 
 /-- info: 'IxCC.Own.Plain.bindStep_prim' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.bindStep_prim
 
-/-- info: 'IxCC.Own.Plain.bindStep_isArrPrim' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.bindStep_isArrPrim
 
 /-! Cfg's instructions run `Own.evalRhs`, which has no array case: the immortal-route
 simulation carries `Code.arrFree` of every body and join body. -/
@@ -269,3 +270,92 @@ model whose arrays the reader reads back, and so at Fir's model and reader (`Fir
 
 /-- info: 'IxCC.Fir.Proof.Shape.primRhsOk_of_not_arr' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.Shape.primRhsOk_of_not_arr
+
+/-! The reference-counted meaning of the array primitives (`Own.Plain.evalArr`, milestone 2-RC):
+where a computed value comes from, the run's pieces, its outcomes and the heap shape it keeps;
+the signatures (`arrSig`, `primSig`). -/
+
+/-- info: 'IxCC.Own.Plain.arrSig_arity' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Own.Plain.arrSig_arity
+
+/-- info: 'IxCC.Own.Plain.arrSig_no_imm' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.arrSig_no_imm
+
+/-- info: 'IxCC.Own.Plain.arrSig_consume_release' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.arrSig_consume_release
+
+/-- info: 'IxCC.Own.Plain.primSig_of_not_arr' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.primSig_of_not_arr
+
+/-- info: 'IxCC.Own.Plain.evalRhs_of_not_arr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_of_not_arr
+
+/-- info: 'IxCC.Own.Plain.evalRhs_arr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_arr
+
+/-- info: 'IxCC.Own.Plain.eval_origin' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.eval_origin
+
+/-- info: 'IxCC.Own.Plain.eval_arr_vals' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.eval_arr_vals
+
+/-- info: 'IxCC.Own.Plain.evalArr_val' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_val
+
+/-- info: 'IxCC.Own.Plain.evalArr_arr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_arr
+
+/-- info: 'IxCC.Own.Plain.evalArr_of_trap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_of_trap
+
+/-- info: 'IxCC.Own.Plain.evalArr_outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_outcome
+
+/-- info: 'IxCC.Own.Plain.evalArr_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_shape
+
+/-- info: 'IxCC.Own.Plain.primSig_arr' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.primSig_arr
+
+/-! The ownership checker takes an array primitive under its signature (`bindStep`, `primSig`):
+the step against the source (`arr_step`) and its parts. -/
+
+/-- info: 'IxCC.Own.Plain.bindStep_prim_scalar' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.bindStep_prim_scalar
+
+/-- info: 'IxCC.Own.Plain.takeConsumed_vals' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.takeConsumed_vals
+
+/-- info: 'IxCC.Own.Plain.incList_held' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.incList_held
+
+/-- info: 'IxCC.Own.Plain.inPlace_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.inPlace_spec
+
+/-- info: 'IxCC.Own.Plain.release_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.release_step
+
+/-- info: 'IxCC.Own.Plain.arr_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.arr_step
+
+/-- info: 'IxCC.Own.Plain.rhs_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.rhs_step
+
+/-- info: 'IxCC.Own.Plain.rhs_step_scalar' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.rhs_step_scalar
+
+/-! The scope checks take array primitives (`rhsIn`, `rhsInSet`); the canonical producer gives
+them no ownership transfer yet, so the canonical route's checks decline array programs
+(`programArrFree`). -/
+
+/-- info: 'IxCC.Own.Plain.programArrFree_body' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.programArrFree_body
+
+/-- info: 'IxCC.Own.Plain.checkPlainMap_arrFree' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkPlainMap_arrFree
+
+/-- info: 'IxCC.Own.Plain.checkContractPlainMap_arrFree' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkContractPlainMap_arrFree
+
+/-- info: 'IxCC.Own.Plain.programArrFree_normalizeProgramContracts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.programArrFree_normalizeProgramContracts

@@ -104,7 +104,8 @@ theorem primitive_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry)
   refine ⟨v, ?_, hden, balance_immediate hb himm, himm⟩
   rw [eval_bindRhs P k ρ J H x (.prim op args) c (by intro f as h; cases h)]
   have he : evalRhs P.tables ρ H (.prim op args) = .ok (v, H) := by
-    simp [evalRhs, Own.evalRhs, ha, Program.tables, hv, Result.map]
+    rw [evalRhs_of_not_arr _ _ _ (r := .prim op args) hp]
+    simp [Own.evalRhs, ha, Program.tables, hv, Result.map]
   rw [he, Result.bind_ok]
 
 

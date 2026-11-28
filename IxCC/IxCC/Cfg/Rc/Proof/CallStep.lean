@@ -16,6 +16,8 @@ theorem At.bind_continuation {F : Fir.Program} {P : Program} {fr : Frame} {ρ : 
     env, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := stateRel
   simp only [names, Bool.and_eq_true, decide_eq_true_eq] at scopedNames
   simp only [varsBelow, Bool.and_eq_true, decide_eq_true_eq] at vb
+  replace rc := (show rhs.isArrPrim = false ∧ reuseCtorsOk F.ctors k = true by
+    simpa [reuseCtorsOk] using rc).2
   change Impl fd.block? fr.fn scope fr.blk params (.bind x (Own.immRhs rhs) :: acc) next
     (skeleton P.base.size first k F.ctors slotBase) at layout
   change fr.rest = .bind x (Own.immRhs rhs) :: spine (skeleton P.base.size first k F.ctors slotBase) at cursor

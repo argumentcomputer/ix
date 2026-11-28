@@ -38,7 +38,7 @@ theorem checkPlainMap_implies_checkContractPlainMap {F : Fir.Program} {candidate
     (h : checkPlainMap F candidate = true) :
     checkContractPlainMap F candidate = true := by
   simp only [checkPlainMap, checkContractPlainMap, Bool.and_eq_true, and_assoc] at h ⊢
-  exact ⟨programDomain_implies_contractProgramDomain h.1, h.2.1, h.2.2⟩
+  exact ⟨programDomain_implies_contractProgramDomain h.1, h.2.1, h.2.2.1, h.2.2.2⟩
 
 /-- Unannotated plain-RC candidate map check. -/
 def Program.check (F : Fir.Program) (candidate : Src.NatMap Code) : Bool :=
@@ -85,11 +85,14 @@ def Artifact.rcPolicy (a : Artifact) : Own.Plain.RcPolicy :=
   Own.Plain.selectRcPolicy a.fir
 
 /-- Contract-aware `Own.Plain` check on a rechecked artifact's lowered `Fir.Program`: the
-contract-aware source domain and the Boolean pins. That is `checkContractPlainMap` of the
-canonical map (`Artifact.checkContractOwn_iff`), whose comparison of the canonical map with itself
-always holds (`Own.Plain.checkContractPlainMap_canonical`), so the map is not computed. -/
+contract-aware source domain, the Boolean pins and the absence of array primitives (the canonical
+producer gives them no ownership transfer yet, `Own.Plain.programArrFree`). That is
+`checkContractPlainMap` of the canonical map (`Artifact.checkContractOwn_iff`), whose comparison of
+the canonical map with itself always holds (`Own.Plain.checkContractPlainMap_canonical`), so the
+map is not computed. -/
 def Artifact.checkContractOwn (a : Artifact) : Bool :=
-  Own.Plain.contractProgramDomain a.fir && Own.Plain.checkBoolPins a.fir
+  Own.Plain.contractProgramDomain a.fir && Own.Plain.checkBoolPins a.fir &&
+    Own.Plain.programArrFree a.fir
 
 theorem Artifact.checkContractOwn_iff (a : Artifact) :
     a.checkContractOwn = true ↔

@@ -1,4 +1,4 @@
-import IxCC.Own.Plain.Proof.ShapeOps
+import IxCC.Own.Plain.Proof.Arrays
 
 set_option autoImplicit false
 namespace IxCC.Own.Plain
@@ -91,17 +91,28 @@ theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} 
           exact ⟨hshape, by simp [Heap.size], by simpa [Heap.alloc, Heap.size, Bounded]⟩
       · simp [evalRhs, Own.evalRhs, ha, hl] at hop
   | prim op args =>
+    cases hpa : op.isArr with
+    | true =>
+      obtain ⟨a, rfl⟩ := Lam.Prim.isArr_eq_true hpa
+      rw [evalRhs_arr] at hop
+      cases ha : Own.evalArgs ρ args with
+      | none => simp [ha, Result.ofOption, Result.bind] at hop
+      | some values =>
+        simp only [ha, Result.ofOption, Result.bind_ok] at hop
+        exact evalArr_shape hh (henv.args args ha) hop
+    | false =>
+    rw [evalRhs_of_not_arr T ρ H (r := .prim op args) hpa] at hop
     cases ha : Own.evalArgs ρ args with
-    | none => simp [evalRhs, Own.evalRhs, ha] at hop
+    | none => simp [Own.evalRhs, ha] at hop
     | some values =>
       cases hp : Own.primResult T op values with
       | ok w =>
-        simp only [evalRhs, Own.evalRhs, ha, hp, Result.map, Result.bind,
+        simp only [Own.evalRhs, ha, hp, Result.map, Result.bind,
           Result.ok.injEq, Prod.mk.injEq] at hop
         rcases hop with ⟨rfl, rfl⟩
         exact ⟨hh, Nat.le_refl _, prim_bounded T H.size hp⟩
       | timeout | resource _ | trap | stuck =>
-        simp [evalRhs, Own.evalRhs, ha, hp, Result.map, Result.bind] at hop
+        simp [Own.evalRhs, ha, hp, Result.map, Result.bind] at hop
   | proj x key i =>
     cases hx : ρ.get? x with
     | none => simp [evalRhs, Own.evalRhs, hx] at hop
