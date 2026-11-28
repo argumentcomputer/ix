@@ -221,7 +221,7 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
     refs := #[natAddr, eqAddr, gAddr], univs := #[.succ .zero]
   }
   let (shareAddr, shareBytes) := mkConstRecord shareThm
-  let mut consts : Std.HashMap Ixon.Address ByteArray := {}
+  let mut consts : Src.AddrMap ByteArray := {}
   for (k, v) in [(fAddr, fBytes), (gAddr, gBytes), (partialAddr, partialBytes),
                  (reflAddr, reflBytes), (swapAddr, swapBytes), (nonEqAddr, nonEqBytes),
                  (realAddr, realBytes), (shareAddr, shareBytes)] do

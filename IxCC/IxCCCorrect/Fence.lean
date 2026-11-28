@@ -9,6 +9,7 @@ import IxCCCorrect.Shape1
 import IxCCCorrect.Shape1Check
 import IxCCCorrect.Compile
 import IxCCCorrect.CompileCertified
+import IxCCCorrect.CompileAdmitted
 import IxCCCorrect.GroundRoot
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.Compose
@@ -400,6 +401,20 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.compileCertified_seedClosure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.compileCertified_seedClosure
+
+/-! ## `IxCCCorrect.CompileAdmitted` -/
+
+/-- info: 'IxCC.Correct.seedClosure_of_obligation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.seedClosure_of_obligation
+
+/-- info: 'IxCC.Correct.compileCertified_eq_admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCertified_eq_admitted
+
+/-- info: 'IxCC.Correct.compileAdmittedCertified_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileAdmittedCertified_sound
+
+/-- info: 'IxCC.Correct.compileAdmittedCertified_of_compileCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileAdmittedCertified_of_compileCertified
 
 /-! ## `IxCCCorrect.GroundRoot` -/
 

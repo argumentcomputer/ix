@@ -97,6 +97,12 @@ def envelopes (root : System.FilePath) : IO Nat := do
   let some cb := cenv.binding | throw (IO.userError "role binding: bench-k1/fib is not role-bound")
   require (envelope cenv (some (cb.address, cb.bytes)) == committed)
     "the test writer does not reproduce the role-bound fixture"
+  -- the decoded records and blobs are listed in address order (`Src.AddrMap`, "Order")
+  let ascending := fun (ks : List IxCC.Ixon.Address) =>
+    (ks.zip ks.tail).all fun (x, y) => x.cmpBytes y == .lt
+  require (ascending cenv.consts.keys && ascending cenv.blobs.keys &&
+      cenv.consts.size > 1)
+    "the decoded records or blobs are not listed in address order"
   let raw := envelope cenv none
   let env ← IO.ofExcept (decodeAnonymousEnv raw)
   require (!env.isBound) "an unbound fixture read as role-bound"
@@ -144,7 +150,7 @@ def envelopes (root : System.FilePath) : IO Nat := do
   for header in [0xE3, 0xE6, 0xF5] do
     require (decodeAnonymousEnv (raw.set! 0 header.toUInt8)).toOption.isNone
       s!"envelope header {header}"
-  return 15
+  return 16
 
 
 /-- The pins of a role table, as ingress takes them from the table the kernel

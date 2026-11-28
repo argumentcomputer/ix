@@ -110,6 +110,8 @@ import IxCC.Src.Pinned
 import IxCC.Src.Hints
 import IxCC.Src.Table.Check
 import IxCC.Src.Table.Guess
+import IxCC.Src.AddrMap
+import IxCC.Src.Sort
 import IxCC.Src.Table.Build
 import IxCC.Src.Runtime
 import IxCC.Src.Relevance.Syntax
@@ -520,6 +522,7 @@ import IxCC.Recheck.Proof.Soundness
 import IxCC.Cli
 import IxCC.Compile
 import IxCC.Compile.Proof
+import IxCC.Compile.Admitted
 import IxCC.CompileClaim
 import IxCC.Ring0
 import IxCC.Exe

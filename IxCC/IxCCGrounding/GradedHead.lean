@@ -182,7 +182,9 @@ def HeadRegime (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → L
 /-- The bound on δ steps, bound-variable steps and λ steps per site. -/
 def headFuel : Nat := 16
 
-/-- `TyRead`, decided (the producer: whatever it returns is checked by `tyRead_of_check`). -/
+/-- `TyRead`, decided (the producer: whatever it returns is checked by `tyRead_of_check`). Its measure
+is the `Nat` `fuel + as.length` (every call lowers the fuel or drops an argument), so it compiles
+to `WellFounded.Nat.fix`, which a kernel unfolds, not to a lexicographic `WellFounded.fix`. -/
 def tyReadB (tab : KTab) : Nat → List KExpr → LChain → Bnd → KExpr → Option (List PropWhen)
   | _, [], ch, _, .forallE _ _ m => some [pwChain ch m.pw]
   | fuel, a :: as, ch, bnd, .forallE _ b m =>
@@ -217,7 +219,7 @@ def tyReadB (tab : KTab) : Nat → List KExpr → LChain → Bnd → KExpr → O
         | none => none
       | _ => none
     | _ => none
-termination_by fuel as => (fuel, as.length)
+termination_by fuel as => fuel + as.length
 
 /-- `SpineRead`, decided. -/
 def spineReadB (tab : KTab) : Nat → List KExpr → KExpr → List KExpr → Option (List PropWhen)

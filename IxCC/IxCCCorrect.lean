@@ -16,6 +16,7 @@ import IxCCCorrect.ShapeHook
 import IxCCCorrect.ShapeTree
 import IxCCCorrect.Compile
 import IxCCCorrect.CompileCertified
+import IxCCCorrect.CompileAdmitted
 import IxCCCorrect.GroundRoot
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.Compose

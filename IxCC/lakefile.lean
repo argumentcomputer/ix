@@ -276,6 +276,12 @@ required check, `ixcc-compile-certified` (it alone takes about half an hour). -/
 lean_exe «tests-compile-certified» where
   root := `IxCCTests.Compile.CertifiedMain
 
+/- Manual generator for the evaluation-certificate measurements: `compile` run natively on the fib
+closure, and its input and executable written as Lean terms (`IxCCTests/EvalCert/FibCompile.lean`)
+for Lean's kernel and for an IxVM `Eval` claim (`IxCCTests.EvalCert.Gen`). -/
+lean_exe «evalcert-gen» where
+  root := `IxCCTests.EvalCert.Gen
+
 /- Ground first-order readback discovery: source instances, emitted layouts,
 independent signature validation and malformed candidate rejection. -/
 lean_exe «tests-recheck-readback» where

@@ -1,4 +1,4 @@
-import IxCC.X86.Exe.Validate
+import IxCC.X86.Exe.ValidateK
 import IxCC.X86.Exe.Machine
 import IxCC.CompileClaim
 
@@ -7,9 +7,10 @@ import IxCC.CompileClaim
 
 `Exe.build` turns a compiled artifact into a static Linux x86-64 executable
 that runs its first root (the object's entry symbol) on decimal arguments
-and prints the result (`X86.Exe.writeChecked`; the shell's behaviour is in
-`X86/Exe/Code.lean`, the layout and the driver contract it keeps in
-`X86/Exe/Layout.lean`, the file in `X86/Exe/Write.lean`).
+and prints the result (`X86.Exe.writeCheckedK`, `writeChecked` in
+kernel-evaluable style; the shell's behaviour is in `X86/Exe/Code.lean`,
+the layout and the driver contract it keeps in `X86/Exe/Layout.lean`, the
+file in `X86/Exe/Write.lean`).
 
 **The fragment executables run.** A root whose parameters are all `Nat` and
 at most five (`CompileClaim.rootParamsAllNat`, the claims' own test), level
@@ -73,7 +74,7 @@ def input (a : Artifact) (layout : X86.Exe.Layout := {}) : Except Err X86.Exe.In
 def build (a : Artifact) (layout : X86.Exe.Layout := {}) :
     Except Err ((i : X86.Exe.Input) × X86.Exe.Certified i) := do
   let i ← input a layout
-  match X86.Exe.writeChecked i with
+  match X86.Exe.writeCheckedK i with
   | .ok c => pure ⟨i, c⟩
   | .error e => throw (err "exe.write" e.render)
 

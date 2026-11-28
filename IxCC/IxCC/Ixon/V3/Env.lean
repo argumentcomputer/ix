@@ -1,6 +1,7 @@
 import IxCC.Ixon.V3.Wire
 import IxCC.Ixon.Merkle
 import IxCC.Ixon.PureHash
+import IxCC.Src.AddrMap
 
 /-! Ixon environment ingress. The authenticated source boundary consists of
 the format header, addressed constants and blobs, assumptions, hints and, in a
@@ -68,9 +69,14 @@ evidence entries of 255 proofs each (the format of
 `IxCK/Kernel/Ixon/RoleTable.lean`). -/
 def Binding.maxBytes : Nat := 4 + 255 * 33 + 1 + 255 * (2 + 255 * 33)
 
+/-- A decoded environment. Its records and blobs are structural address-keyed maps
+(`Src.AddrMap`), not `Std.HashMap`s: every lookup reduces in Lean's kernel and IxVM, and a
+decoded environment can be written as a closed term that reduces (what a claim that evaluates
+the compiler on it carries). The decoder inserts each section in its (strictly ascending)
+address order, so `toList` lists records and blobs in address order (`Src.AddrMap`, "Order"). -/
 structure Env where
-  consts : Std.HashMap Address ByteArray := {}
-  blobs : Std.HashMap Address ByteArray := {}
+  consts : Src.AddrMap ByteArray := {}
+  blobs : Src.AddrMap ByteArray := {}
   root : Address := Merkle.zeroAddress
   main : Option Address := none
   assumptions : Array Address := #[]
@@ -177,7 +183,7 @@ def getAnonymousEnv : EnvM Env := do
   unless Merkle.rootCanonicalBy Address.blake3Pure (constants.map Prod.fst) == root do
     throw "ixon-v4: constant root mismatch"
   let consts := constants.foldl (fun table (address, bytes) => table.insert address bytes)
-    ({} : Std.HashMap Address ByteArray)
+    (Src.AddrMap.empty : Src.AddrMap ByteArray)
   if let some address := main then
     unless consts.contains address do throw "ixon-v4: main is absent from constants"
   let count ← getBoundedCount constants.size 2
@@ -196,7 +202,7 @@ def getAnonymousEnv : EnvM Env := do
   let state ← get
   let metadata ← _root_.Ixon.getBytes (state.bytes.size - state.idx)
   let blobs := blobs.foldl (fun table (address, bytes) => table.insert address bytes)
-    ({} : Std.HashMap Address ByteArray)
+    (Src.AddrMap.empty : Src.AddrMap ByteArray)
   return { consts, blobs, root, main, assumptions, hints, metadata, binding }
 
 /-- Decode the anonymous sections of either envelope (unbound `0xE4` or

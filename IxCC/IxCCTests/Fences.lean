@@ -22,6 +22,8 @@ import IxCCTests.Fences.RtRcGen
 import IxCCTests.Fences.RecheckReadback
 import IxCCTests.Fences.Compile
 import IxCCTests.Fences.PureCompile
+import IxCCTests.Fences.CompileAdmitted
+import IxCCTests.Fences.AddrMap
 import IxCCTests.Fences.Erase
 import IxCCTests.Fences.Anf
 import IxCCTests.Fences.Defun

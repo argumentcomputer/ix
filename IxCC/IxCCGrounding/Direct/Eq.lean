@@ -1,6 +1,6 @@
 import IxCCGrounding.Direct.Check
 import IxCCGrounding.Subst
-import Std.Data.HashMap.Lemmas
+import IxCC.Src.Proof.NatMap
 
 /-!
 # Profiles and equality up to what the denotation does not read (`IxCCGrounding.Direct.Eq`)
@@ -29,16 +29,35 @@ universe w
 
 /-! ## The reading's table -/
 
+/-- The empty table holds no key. -/
+theorem KTab.get?_empty (k : KKey) : ({} : KTab)[k]? = none := rfl
+
+/-- **A lookup after an insertion**: the inserted key's new constant, any other key's lookup
+unchanged (a key's slot is a function of the key, so keys of different slots differ). -/
+theorem KTab.get?_insert (t : KTab) (k' k : KKey) (ci : ConstantInfo .anon) :
+    (t.insert k' ci)[k]? = if k' == k then some ci else t[k]? := by
+  show (t.insert k' ci).get? k = if k' == k then some ci else t.get? k
+  unfold KTab.get? KTab.insert IxCC.Src.NatMap.getD
+  rw [IxCC.Src.NatMap.get?_insert]
+  by_cases hk : k' = k
+  · subst hk
+    simp
+  · have h1 : (k' == k) = false := beq_false_of_ne hk
+    have h2 : (k == k') = false := beq_false_of_ne (Ne.symm hk)
+    by_cases hs : KTab.slot k = KTab.slot k'
+    · simp only [hs, ↓reduceIte, Option.getD_some, List.lookup, h1, h2, Bool.false_eq_true]
+    · simp only [hs, ↓reduceIte, h1, Bool.false_eq_true]
+
 /-- **A lookup in the table is `Env.find?`**: the table is built from the end of the list, so the
 first constant of a key is inserted last and wins. -/
 theorem KTab.get_of (env : KEnv) (k : KKey) : (KTab.of env)[k]? = env.find? k := by
   obtain ⟨cs⟩ := env
   show (cs.foldr (fun ci m => m.insert ci.name ci) ({} : KTab))[k]? = cs.find? (·.name == k)
   induction cs with
-  | nil => simp
+  | nil => exact KTab.get?_empty k
   | cons ci cs ih =>
     simp only [List.foldr_cons, List.find?_cons]
-    rw [Std.HashMap.getElem?_insert, ih]
+    rw [KTab.get?_insert, ih]
     cases h : (ci.name == k) <;> simp
 
 /-- **A checker context reads `env`**: its table's lookups are `env`'s. -/

@@ -2,6 +2,7 @@ import IxCC.Src.Hints
 import IxCC.Src.Pinned
 import IxCC.Ixon.V3.Env
 import IxCC.Ixon.V3.Keys
+import IxCC.Src.Sort
 import Std.Data.HashMap
 
 /-! # Fast `.ixe` equation & word auto-discovery (`IxCC.Src.AutoHints`)
@@ -348,15 +349,17 @@ private def isTrivialSelfRhs (resolve : UInt64 → Option _root_.Ixon.Expr)
 
 private structure PinIndex where
   eqAddr? : Option Ixon.Address
-  wordOps : Std.HashMap Ixon.Address (Width × WordOp)
-  wordOfNat : Std.HashMap Width Ixon.Address
+  wordOps : AddrMap (Width × WordOp)
+  /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
+  replaces did). -/
+  wordOfNat : List (Width × Ixon.Address)
 
 private def PinIndex.of (pins : Pins) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
-  let wordOps := pins.wordOps.foldl (init := ({} : Std.HashMap Ixon.Address (Width × WordOp)))
+  let wordOps := pins.wordOps.foldl (init := (AddrMap.empty : AddrMap (Width × WordOp)))
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
-  let wordOfNat := pins.wordOps.foldl (init := ({} : Std.HashMap Width Ixon.Address))
-    fun m ((w, op), n) => if op == .ofNat then m.insert w (Pinned.addrOfNat n) else m
+  let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
+    fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
   { eqAddr?, wordOps, wordOfNat }
 
 /-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word` or `.eqn`
@@ -382,7 +385,7 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
   if lvls == 0 && fus.isEmpty then
     if let some (w, op) := pidx.wordOps[fAddr]? then
       if op.isPrimitive then
-        let ofNatAddr? := pidx.wordOfNat[w]?
+        let ofNatAddr? := pidx.wordOfNat.lookup w
         let wordMatch := match op with
           | .ofNat => k == 2 && lhsArgs.size == 1 && isVar resolve (lhsArgs[0]!) 1
           | _ =>
@@ -528,7 +531,11 @@ private def cmpProposal (a b : Proposal) : Ordering :=
 
 /-- **Fast `O(#theorems)` auto-discovery** over a decoded `Ixon.V3.Env`: scans theorem
 records inspecting ONLY their statement types (`d.typ`, never loading proof terms),
-emitting `.word` and `.eqn` proposals in canonical deterministic order. -/
+emitting `.word` and `.eqn` proposals in canonical deterministic order. The records are
+scanned in address order (`env.consts` lists them so: `Src.AddrMap`, "Order"), and the
+proposals are then sorted by kind, subject and theorem (`Src.msort`, structural: `Array.qsort`
+recursed well-foundedly, which no kernel evaluates; on proposals no two of which tie, the
+same order). -/
 def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
   let pidx := PinIndex.of pins
   if pidx.eqAddr?.isNone then return #[]
@@ -543,7 +550,7 @@ def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
       let ps := inspectMutsBlock env pidx addr bytes
       if !ps.isEmpty then
         found := found ++ ps
-  return found.qsort fun a b => cmpProposal a b == .lt
+  return (msort (fun a b => cmpProposal a b == .lt) found.toList).toArray
 
 /-! ## Named `.ixe` metadata table (§4 names + §5 named → §2 constant rank) -/
 

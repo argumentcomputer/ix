@@ -157,7 +157,7 @@ def v5Suite (a : Assert) : IO Unit := do
   let _ ← IO.ofExcept tbl.check
   let tblBytes := tbl.toBytes
   let tblAddr := Ixon.Address.blake3Pure tblBytes
-  let mut consts : Std.HashMap Ixon.Address ByteArray := {}
+  let mut consts : Src.AddrMap ByteArray := {}
   for (ka, kc) in preRecs do
     consts := consts.insert (kaddrToV3 ka) (_root_.Ixon.serConstant kc)
   let env0 : Ixon.V3.Env :=

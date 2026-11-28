@@ -14,6 +14,7 @@ import Tests.AggrToolchains
 import Tests.Ix.TableAdmissionCli
 import Tests.Ix.TruthMines
 import Tests.Registry
+import Tests.EvalCert
 import Ix.Meta
 
 /-!
@@ -48,7 +49,11 @@ def registry : List Entry := [
   .runner "aggregate-toolchains" (.manual "libraries from four Lean toolchains proven with one IxVM key and joined into one catalog root, end to end through the `ix` binary; tens of minutes of proving, needs `lake build ix` and `zstd`; IX_TOOLCHAINS_MAX_RAM sets the aggregate RAM budget in GiB (default 140)") Tests.Aggr.Toolchains.run,
   .runner "table-admission-cli" (.manual "ix verify on a claim under a generated artifact's role table, refused and admitted by the kernel's admission, through the `ix` binary; needs `lake build ix`") Tests.Ix.TableAdmissionCli.cli,
   .runner "table-admission-fixtures" (.manual "the kernel's admission of the role table of every .ixe under IX_TABLE_FIXTURES, over the artifact's own records, timed") Tests.Ix.TableAdmissionCli.fixtures,
-  .runner "closure-binding-diagnosis" (.manual "the role binding a closure's artifact is read under: three compiles of three closures with the certified checker's verdicts; needs `lake build kernel-check-ixe`") Tests.Ix.Compile.ClosureBinding.run
+  .runner "closure-binding-diagnosis" (.manual "the role binding a closure's artifact is read under: three compiles of three closures with the certified checker's verdicts; needs `lake build kernel-check-ixe`") Tests.Ix.Compile.ClosureBinding.run,
+  .runner "evalcert-claim" (.manual "an Eval claim between two constants of an .ixe in the context it carries (its role binding and user axioms), persisted to the store; IX_EVC_IXE, IX_EVC_INPUT, IX_EVC_OUTPUT, IX_EVC_ASM") Tests.EvalCert.run,
+  .runner "evalcert-bytes" (.manual "the bytes of a file against the literal byte list of a constant of an .ixe, beside an Eval claim from the store (the consumer's comparison); IX_EVC_IXE, IX_EVC_CLAIM, IX_EVC_LIST, IX_EVC_FILE") Tests.EvalCert.bytes,
+  .runner "evalcert-tamper" (.manual "a proof wrapper with its claim replaced by another (the verifier's negative control); IX_EVC_PROOF, IX_EVC_CLAIM") Tests.EvalCert.tamper,
+  .runner "evalcert-forge" (.manual "a theorem and its own proof constants with one referenced constant replaced by another, written to a new .ixe (the check claim's negative control); IX_EVC_IXE, IX_EVC_THM, IX_EVC_FROM, IX_EVC_TO, IX_EVC_KEEP, IX_EVC_OUT") Tests.EvalCert.forge
 ]
 
 def main (args : List String) : IO UInt32 :=
