@@ -362,8 +362,9 @@ columns. That depends only on the circuit and is cached across runs.
 | 6 | Terminal | Aiur PLONK terminal, fixed predecessor key via a verifier plan, gnark `PairingCheck` boundary | `CompressFinalNarrow`: complete contract, **23.37M constraints, `2^25`**; real Ignition PLONK proof verified (CPU, 131 s prove) |
 
 **Step 2 status (2026-11-14, `target/wrap-normalized/summary.json`).**
-FRI parameters are unchanged (`log_blowup` 2, 100 queries, 20 query PoW
-bits). The candidate is `crates/stark-verifier/compress-wrap/m16384w64-v2.layout.json`,
+Historical `v5` FRI parameters at that measurement (`log_blowup` 2, 100 queries,
+20 query PoW bits; production `v6` now uses 128 queries — see
+`docs/stark-parameters.md`). The candidate is `crates/stark-verifier/compress-wrap/m16384w64-v2.layout.json`,
 stored with its grouping policy and per-circuit row bounds. It pins the
 wrapper artifact and key and fixes 33 circuits in one shard, all active.
 `Wrapper::admit` runs on the wrap execution and rejects a root that exceeds

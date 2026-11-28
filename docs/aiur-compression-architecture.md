@@ -13,8 +13,10 @@ IxVM root (Goldilocks/BLAKE3 STARK)
   -> CompressWrap        normalized wrap of the root (Goldilocks FRI)
   -> CompressGL          FRI verifier over BN254, packed-SHPLONK KZG proof
   -> CompressNarrowFixed fixed-key narrow stage, stage 1, packed-SHPLONK proof
-  -> CompressFinalNarrow terminal Aiur relation, stage 2
-  -> gnark PLONK         2^25 Ignition circuit, Solidity verifier
+  -> CompressFinal       terminal Aiur relation, stage 2 (in-circuit BN254 pairing check;
+                         CompressFinalNarrow::verify_accumulator_v1 is refused by the
+                         native PLONK backend because its output is an unverified accumulator)
+  -> native Rust PLONK   2^25 Ignition circuit (crates/plonk-bn254), Solidity verifier
 ```
 
 | Stage | Lean source | Entry | Prover (Rust) |
@@ -22,7 +24,7 @@ IxVM root (Goldilocks/BLAKE3 STARK)
 | wrap | Goldilocks wrap program (`target/wrap-normalized/policies/m16384w64.ixa`) | CompressWrap | `stark-verifier wrap-prove` (`crates/stark-verifier/src/compress_wrap*.rs`) |
 | GL | `MultiStark/MultiStark/CompressGL*.lean` (`stark-export export-trace OUT --compress-gl`) | `CompressGL::verify_root` | `compress_gl_packed_chain --gl-only` (`PackedGlProver`, `aiur_backend/compress_gl.rs`) |
 | narrow | `MultiStark/MultiStark/CompressNarrowFixed.lean` (exe `compress_narrow_fixed_export GL_KEY OUT`) | `CompressNarrowFixed::step_v1` | `aiur_template_v2_init --fixed-key --config ... --prove --packed --save` (`aiur_backend/template/v2*.rs`) |
-| terminal | `MultiStark/MultiStark/CompressFinalNarrow.lean` (exe `compress_final_narrow_export`) | `CompressFinalNarrow::verify_accumulator_v1` | `aiur_narrow_terminal_prove --cuda` (`aiur_backend/plonk.rs`, `tools/gnark`) |
+| terminal | `MultiStark/MultiStark/CompressFinal.lean` (in-circuit pairing; `CompressFinalNarrow` deferred-accumulator mode is refused by native PLONK) | `CompressFinal::verify_v1` | `aiur_backend/plonk.rs` + native Rust PLONK (`crates/plonk-bn254`; Go/gnark has been removed) |
 
 Driver scripts: `target/e2e-l3/setup.sh` (cold: Lean exports, stage
 configuration, bootstrap and L3 policies, the narrow key, PLONK setup) and
@@ -41,11 +43,15 @@ program is laid out by the verified Lean tiling pass (`tiling_export2`, one
 `2^25` shard, compact map and ROM tables, `narrow_heap_sound_compact`), so
 its proof has three circuits and each owns its fixed matrix.
 
-**Terminal.** It embeds the narrow key, authenticates the policy against the
-configured digest, checks the narrow claim's chunk headers, verifies the
-narrow proof, folds, and returns the folded pair as eighteen affine words.
-The PLONK backend binds those words to gnark's constrained `PairingCheck`
-with the Ignition anchors.
+**Terminal.** The default native PLONK terminal entry is `CompressFinal::verify_v1`
+(`MultiStark/MultiStark/CompressFinal.lean`), which embeds the narrow key,
+authenticates the policy, verifies the narrow proof, folds, and checks the
+BN254 pairing in-circuit (`BN254Pairing::check_chunks`) with zero deferred
+outputs. The earlier deferred-output `CompressFinalNarrow::verify_accumulator_v1`
+contract (which returned eighteen affine words for an external gnark
+`PairingCheck`) is now refused fail-closed by native Rust PLONK
+(`aiur_backend/stages/terminal.rs:validate_terminal_entry` and
+`check_bn254_native_outputs` reject `scs.outputs != 0`).
 
 ## 2. Formats
 

@@ -100,7 +100,7 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     else
       "1-circuit Plonkish COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8, 141.39b classical Johnson query-phase estimate, ~361-405 KiB)"
     if opts.finalProof == 4 then
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128-zk, Protocol v6-zk, zero-knowledge by design, not formally stated, transparent, {paramsDesc})"
+      return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128, Protocol v6, transparent NON-ZK, {paramsDesc})"
   if opts.compact then
@@ -298,14 +298,14 @@ def compressCmd : Cli.Cmd := `[Cli|
     "max-ram" : Nat; "RAM budget in GiB for native root normalization; does not cap Aiur KZG workspaces (default MemTotal less 20%)."
     "gpu-device" : Nat; "Prove the normalized root or native STARK shrinker on this CUDA device (requires a CUDA build)."
     "dev-kzg-srs"; "Generate local development parameters for inner KZG. With --groth16 or --plonk, also requires --dev-final-srs."
-    "dev-final-srs"; "Generate and cache local development Groth16 or PLONK keys for the selected inner verifier. With --dev-kzg-srs, no ceremony parameters are required. NOT production-secure: development PLONK keys use an SRS whose trapdoor anyone can derive from a public seed, so anyone can forge final proofs, and the PlonkVerifier.sol written with them must never be deployed."
+    "dev-final-srs"; "Generate and cache local development Groth16 or PLONK keys for the selected inner verifier. With --dev-kzg-srs, no ceremony parameters are required. NOT production-secure: development PLONK keys use an SRS whose trapdoor anyone can derive from a public seed, so anyone can forge final proofs, and any PlonkVerifier.DEV_INSECURE.sol written with them must never be deployed."
     "curve" : String; "Pairing curve backend: bn254 (default, ~100b classical / 0b PQ, Ignition SRS) or bls12-381 (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS)."
     "bn254"; "Use the BN254 pairing curve backend (default, ~100b classical / 0b PQ, Ignition SRS)."
     "bls12-381"; "Use the BLS12-381 pairing curve backend (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS)."
     "plonk"; "Add a final PLONK proof using the selected curve and setup."
     "groth16"; "Add a final Groth16 proof using the selected curve and prepared, independently admitted circuit keys."
     "stark-128"; "Endpoint 1: shrink into a compact (~361 KiB) transparent 1-circuit Plonkish Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3."
-    "stark-128-zk"; "Endpoint 1: shrink into a compact (~405 KiB) 1-circuit Plonkish Protocol v6-zk (Fp^3) STARK (zero trusted setup), zero-knowledge by design; hiding is not formally stated. Security level as --stark-128."
+    "stark-128-zk"; "Endpoint 1: shrink into a compact (~405 KiB) 1-circuit Plonkish Protocol v6-zk (Fp^3) STARK (zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Security level as --stark-128."
     "compact"; "With --stark-128 or --stark-128-zk: use 1-circuit Plonkish ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, ~344-389 KiB; default COMPACT_400KB_BALANCED lb=4, q=58, qpow=28, mla=3, lfp=8, ~361-405 KiB)."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`)."
     "allow-custom-binding"; "Compress a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."

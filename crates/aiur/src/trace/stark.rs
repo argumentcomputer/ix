@@ -132,8 +132,10 @@ pub struct Parameters {
 }
 impl Parameters {
   /// Protocol v6 (Fp^3) default parameters: blowup 4, 128 queries and 20
-  /// query proof-of-work bits (142.24 bits finite-m Johnson with +14.24 bits
-  /// headroom, 106.78 bits provable UD, 276 bits conjectured). The Lean mirror
+  /// query proof-of-work bits (FRI query-phase terms: 142.24 bits finite-m
+  /// Johnson, 106.78 bits provable UD, 276 bits conjectured; query-phase terms
+  /// only, not overall soundness levels — 32-byte BLAKE3 caps collision
+  /// resistance around ~128 bits classical / ~85 bits quantum). The Lean mirror
   /// is `Aiur.defaultCommitmentParameters` and `Aiur.defaultFriParameters` in
   /// `Ix/Aiur/Parameters.lean`, checked by the test `lean_mirror_matches`.
   pub const DEFAULT: Self = Self {

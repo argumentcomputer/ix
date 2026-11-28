@@ -1133,7 +1133,7 @@ impl PlonkishVerifyReport {
           .to_owned()
       },
       ShrinkMode::Stark128Zk => format!(
-        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={}, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, {} outer circuit(s), min_log_degree={}; no hiding property is stated or proved)",
+        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={}, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, {} outer circuit(s), min_log_degree={}; CertiFRI proves Lean-model ROM HVZK, while no hiding property is proved for the shipped Rust prover)",
         self.header.zk_randomizer_width,
         self.outer_circuits,
         self.header.min_log_degree,
