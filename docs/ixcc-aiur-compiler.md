@@ -58,8 +58,16 @@ importing both `IxCC` and `Aiur`.
 
 Every headline theorem in `IxCCAiur` is pinned in
 `IxCCAiur/IxCCAiur/Audit.lean` via `#guard_msgs` signature checks and
-`#print axioms` checks, and independently re-verified by
-`lake -d IxCCAiur env leanchecker IxCCAiur.Audit`.
+`#print axioms` checks, and the full transitive project import closure of
+`IxCCAiur`, `IxCCAiur.Compression`, and `IxCCAiur.Examples` is independently
+replayed through Lean's kernel in CI via:
+
+```sh
+lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \
+  --tree IxCCAiur/IxCCAiur:IxCCAiur \
+  --tree IxCCAiur/Compression:IxCCAiur.Compression \
+  --tree IxCCAiur/Examples:IxCCAiur.Examples
+```
 
 | Layer | Proved theorems (Lean 4 standard axioms only) |
 |---|---|

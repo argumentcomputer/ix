@@ -343,6 +343,7 @@ jobs:
               - 'IxCK/lakefile.lean'
               - 'IxCK/lake-manifest.json'
               - 'IxCK/lean-toolchain'
+              - 'Scripts/KernelReplay.lean'
               - 'flake.nix'
               - 'flake.lock'
               - 'lean-toolchain'
@@ -409,6 +410,7 @@ jobs:
               - 'IxCC/lean-toolchain'
               - 'IxCK/**'
               - 'Models/KernelBridge/**'
+              - 'Scripts/KernelReplay.lean'
               - 'lean-toolchain'
               - 'lakefile.lean'
               - '.github/workflows/ci.yml'
@@ -1507,9 +1509,41 @@ jobs:
     if: needs.changes.outputs.run_ixcc == 'true'
     permissions:
       contents: read
-    uses: $/.github/workflows/ixcc.yml
+    uses: ./.github/workflows/ixcc.yml
     secrets:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  # Full-closure Lean kernel replay of IxCC's certified proof libraries
+  # (`IxCC`, `IxCCCorrect`, `IxCCGrounding`) and their transitive project
+  # import closure (`IxCK`, `Blake3`), closing the IX-49 gap for IxCC.
+  ixcc-kernel-replay:
+    name: IxCC full-closure kernel replay
+    needs: changes
+    if: needs.changes.outputs.run_ixcc == 'true'
+    permissions:
+      contents: read
+    runs-on: runs-on=${{ github.run_id }}-ixcc-replay-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-replay-x86-64-v4-100gb:100gb/extras=s3-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+        with:
+          sticky_cache: |
+            custom,path=.lake/kernel,path=IxCC/.lake
+      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Build IxCC certified proof libraries
+        run: lake -d IxCC build IxCC ixcc IxCCCorrect IxCCGrounding
+      - name: Full-closure kernel replay of IxCC, IxCCCorrect and IxCCGrounding
+        run: |
+          lake -d IxCC env lean --run Scripts/KernelReplay.lean --jobs 8 \
+            --tree IxCC/IxCCCorrect:IxCCCorrect \
+            --tree IxCC/IxCCGrounding:IxCCGrounding \
+            IxCC IxCC.Cli.Main IxCCCorrect IxCCGrounding
 
   # The certified Fir-to-Aiur lowering package (`IxCCAiur/`): builds the
   # library, compression specs, examples, audit fences, and `ixcc-aiur` driver
@@ -1554,7 +1588,8 @@ jobs:
             --tree IxCCAiur/Examples:IxCCAiur.Examples
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,
-  # whose modules treat warnings as errors, and its axiom-fence inventory).
+  # whose modules treat warnings as errors, its axiom-fence inventory, and
+  # full-closure Lean kernel replay).
   kernel-bridge:
     name: Kernel bridge model
     needs: changes
@@ -1582,7 +1617,7 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: false
-      - name: Check the kernel-bridge model and its fence inventory
+      - name: Check the kernel-bridge model, fence inventory, and kernel replay
         run: lake run check-kernel-bridge
 
   # Normalizer between path-filtered jobs and runs-on/spot-retry-gate:
@@ -1616,6 +1651,7 @@ jobs:
       - ixvm-tier-tests
       - binding-proof-cli
       - ixcc
+      - ixcc-kernel-replay
       - ixcc-aiur
       - kernel-bridge
     runs-on: ubuntu-latest
@@ -1658,6 +1694,7 @@ jobs:
           R_REFINEMENT: ${{ needs.ixvm-refinement.result }}
           E_IXCC: ${{ needs.changes.outputs.run_ixcc }}
           R_IXCC: ${{ needs.ixcc.result }}
+          R_IXCC_REPLAY: ${{ needs.ixcc-kernel-replay.result }}
           E_IXCC_AIUR: ${{ needs.changes.outputs.run_ixcc_aiur }}
           R_IXCC_AIUR: ${{ needs.ixcc-aiur.result }}
           E_KERNEL_BRIDGE: ${{ needs.changes.outputs.run_kernel_bridge }}
@@ -1703,6 +1740,7 @@ jobs:
           check_job binding-proof-cli "$E_FORMAL_TESTS" "$R_BINDING_PROOF"
           check_job ixvm-refinement "$E_REFINEMENT" "$R_REFINEMENT"
           check_job ixcc "$E_IXCC" "$R_IXCC"
+          check_job ixcc-kernel-replay "$E_IXCC" "$R_IXCC_REPLAY"
           check_job ixcc-aiur "$E_IXCC_AIUR" "$R_IXCC_AIUR"
           check_job kernel-bridge "$E_KERNEL_BRIDGE" "$R_KERNEL_BRIDGE"
           exit "$failed"
