@@ -260,6 +260,16 @@ mod tests {
 
   #[test]
   fn ffi_l3_bundle_refuses_unpinned_and_dev_keys_without_opt_in() {
+    use ix_proof_compression::aiur_backend::plonk::{
+      native::{
+        PlonkAccelerator, ScsBuilder, ScsFile, WireHint,
+        scs_file::{PackedGate, SEL_L, SEL_M, SEL_O, SEL_R},
+        setup,
+      },
+      scs::Table,
+    };
+    use ix_proof_compression::kzg::Srs;
+
     let tmp = std::env::temp_dir().join(format!(
       "ix-ffi-l3-test-{}-{}",
       std::process::id(),
@@ -269,8 +279,55 @@ mod tests {
         .as_nanos()
     ));
     std::fs::create_dir_all(&tmp).unwrap();
-    let vk = vec![0x44u8; 64];
+    let srs = Srs::<Bn254>::unsafe_dev_setup(16, b"ffi-l3-dev-test");
+    let builder = ScsBuilder::<Bn254> {
+      publics: 2,
+      wires: 5,
+      pre: 1,
+      gamma: 3,
+      beta: 4,
+      outputs: vec![],
+      coeffs: vec![Bn254::FR_ONE, Bn254::FR_NEG_ONE],
+      gates: vec![
+        PackedGate {
+          a: 0,
+          b: 1,
+          c: 2,
+          sel: SEL_L | SEL_R | SEL_O,
+          alpha_id: 0,
+          beta_id: 0,
+          omega_id: 1,
+          qc: 0,
+        },
+        PackedGate {
+          a: 3,
+          b: 2,
+          c: 4,
+          sel: SEL_M | SEL_O,
+          alpha_id: 0,
+          beta_id: 0,
+          omega_id: 1,
+          qc: 0,
+        },
+      ],
+      commits: vec![2],
+      hints: vec![
+        WireHint::Input,
+        WireHint::Input,
+        WireHint::Input,
+        WireHint::Challenge,
+        WireHint::Solve { gate: 1 },
+      ],
+      tables: vec![
+        Table { name: "root".into(), cell_base: 0, rows: 1, width: 2 },
+        Table { name: "witness".into(), cell_base: 2, rows: 1, width: 1 },
+      ],
+    };
+    let scs = ScsFile::<Bn254>::parse(&builder.encode()).unwrap();
+    let (_, vk_obj) = setup(&scs, &srs, &PlonkAccelerator::<Bn254>::cpu()).unwrap();
+    let vk = vk_obj.to_bytes().unwrap();
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
+    let anchors = Bn254::encode_plonk_anchors(&vk_obj.g1, &vk_obj.g2, &vk_obj.tau_g2);
     let pins = L3VerifierPins {
       curve: Curve::Bn254,
       setup: SetupClass::Development,
@@ -284,7 +341,7 @@ mod tests {
       },
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk,
-      anchors: vec![0x55; Bn254::PLONK_ANCHOR_BYTES],
+      anchors,
     };
     let bundle_bytes = serde_json::to_vec(&pins.to_bundle(None)).unwrap();
     let bundle_path = tmp.join("l3-verifier.json");
