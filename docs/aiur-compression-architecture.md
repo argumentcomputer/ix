@@ -16,7 +16,7 @@ IxVM root (Goldilocks/BLAKE3 STARK)
   -> CompressFinal       terminal Aiur relation, stage 2 (in-circuit BN254 pairing check;
                          CompressFinalNarrow::verify_accumulator_v1 is refused by the
                          native PLONK backend because its output is an unverified accumulator)
-  -> native Rust PLONK   2^25 Ignition circuit (crates/plonk-bn254), Solidity verifier
+  -> native Rust PLONK   2^25 Ignition circuit (crates/proof-compression/src/aiur_backend/plonk/native/), Solidity verifier
 ```
 
 | Stage | Lean source | Entry | Prover (Rust) |
@@ -24,7 +24,7 @@ IxVM root (Goldilocks/BLAKE3 STARK)
 | wrap | Goldilocks wrap program (`target/wrap-normalized/policies/m16384w64.ixa`) | CompressWrap | `stark-verifier wrap-prove` (`crates/stark-verifier/src/compress_wrap*.rs`) |
 | GL | `MultiStark/MultiStark/CompressGL*.lean` (`stark-export export-trace OUT --compress-gl`) | `CompressGL::verify_root` | `compress_gl_packed_chain --gl-only` (`PackedGlProver`, `aiur_backend/compress_gl.rs`) |
 | narrow | `MultiStark/MultiStark/CompressNarrowFixed.lean` (exe `compress_narrow_fixed_export GL_KEY OUT`) | `CompressNarrowFixed::step_v1` | `aiur_template_v2_init --fixed-key --config ... --prove --packed --save` (`aiur_backend/template/v2*.rs`) |
-| terminal | `MultiStark/MultiStark/CompressFinal.lean` (in-circuit pairing; `CompressFinalNarrow` deferred-accumulator mode is refused by native PLONK) | `CompressFinal::verify_v1` | `aiur_backend/plonk.rs` + native Rust PLONK (`crates/plonk-bn254`; Go/gnark has been removed) |
+| terminal | `MultiStark/MultiStark/CompressFinal.lean` (in-circuit pairing; `CompressFinalNarrow` deferred-accumulator mode is refused by native PLONK) | `CompressFinal::verify_v1` | `aiur_backend/plonk.rs` + native Rust PLONK (`crates/proof-compression/src/aiur_backend/plonk/native/`; Go/gnark has been removed) |
 
 Driver scripts: `target/e2e-l3/setup.sh` (cold: Lean exports, stage
 configuration, bootstrap and L3 policies, the narrow key, PLONK setup) and
