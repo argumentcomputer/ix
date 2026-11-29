@@ -44,3 +44,9 @@ moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]
 name = "argument-stored"
 root = "IxCCArgumentTests.StoredMain"
 moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]
+
+# The Bridge V3 aligned reading and grounding corpus measurement: same build as argument-corpus.
+[[lean_exe]]
+name = "argument-aligned"
+root = "IxCCArgumentTests.AlignedMain"
+moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]

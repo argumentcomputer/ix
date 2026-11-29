@@ -4,4 +4,6 @@ import IxCCArgument.ReadingBridge
 import IxCCArgument.RestrictFacts
 import IxCCArgument.ReadClosed
 import IxCCArgument.InertSilent
+import IxCCArgument.AlignedRead
 import IxCCArgument.Fence
+import IxCCArgument.AlignedFence
