@@ -1,10 +1,11 @@
-import IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers
+import IxCC.Rt.Rc.Array.Proof.UnifiedListOps
 
-/-! # End-to-End Soundness of the 10 Certified RC Array Wrappers (`IxCC.Rt.Rc.Array.Proof.UnifiedOps`)
+/-! # End-to-End Soundness of the Certified RC Array Wrappers (`IxCC.Rt.Rc.Array.Proof.UnifiedOps`)
 
-Proves that every wrapper procedure in `IxCC.Rt.Rc.Array.Wrappers` (`empty`, `replicate`, `size`,
-`get`, `set`, `push`, `pop`, `append`, `extract`, `copySlice`) refines `Own.Plain.evalArr` on the
-unified counted heap `UnifiedAllocatorReady`:
+Proves that every wrapper procedure in `IxCC.Rt.Rc.Array.Wrappers` refines `Own.Plain.evalArr` on
+the unified counted heap `UnifiedAllocatorReady` (11/12 ops via `arr_wrapper_spec` with `op ≠ .toList`;
+non-vacuous boxed list conversion specs for both `ofList` and `toList` are proved in
+`UnifiedListOps.lean` as `wrapOfList_boxed_unified` and `wrapToList_boxed_unified`):
 
 * If `Own.Plain.evalArr H op vs = .ok (res, H')`, the wrapper either returns a machine word
   representing `res` in a `UnifiedAllocatorReady` heap for the EXACT abstract heap `H'` (preserving
@@ -172,8 +173,8 @@ private theorem refused_of_not_can {bump limit : Word} {lists : Nat → List Wor
   · exact Or.inl hcap
   · exact refused_of_not_room (by omega) (fun hr => hno ⟨by omega, hr⟩)
 
-private theorem dec_noop_imm {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId)
+private theorem dec_noop_imm {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists) :
@@ -229,8 +230,8 @@ theorem wrapEmpty_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp →
 
 /-! ## 2. `wrapSize` -/
 
-theorem wrapSize_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSize w))
+theorem wrapSize_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSize w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -287,8 +288,8 @@ theorem wrapSize_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → 
 
 /-! ## 3. `wrapGet` (`.ok` and `.trap`) -/
 
-theorem wrapGet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet w))
+theorem wrapGet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -349,8 +350,8 @@ theorem wrapGet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
               (evalArgs2 (by unfold env2; arg_eval) (by arg_eval)) hok.get rfl hgetR (.refl _) rfl
   | [], heval | [_], heval | _ :: _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
-theorem wrapGet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet w))
+theorem wrapGet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet w))
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -416,8 +417,8 @@ theorem wrapGet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp 
 
 /-! ## 4. `wrapSet` (`.trap` and `.ok`) -/
 
-theorem wrapSet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet w))
+theorem wrapSet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet w))
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -494,8 +495,8 @@ theorem wrapSet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp 
   | [], heval | [_], heval | [_, _], heval | _ :: _ :: _ :: _ :: _, heval =>
     simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
-theorem wrapSet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet w))
+theorem wrapSet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -917,8 +918,8 @@ theorem wrapSet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
 
 /-! ## 5. `wrapPush` -/
 
-theorem wrapPush_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPush w))
+theorem wrapPush_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPush w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1435,8 +1436,8 @@ theorem wrapPush_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → 
 
 /-! ## 6. `wrapPop` -/
 
-theorem wrapPop_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPop w))
+theorem wrapPop_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPop w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1884,8 +1885,8 @@ private theorem memFrame_storeCount_both {m1 m2 : Memory} {t : Nat → Prop} {a 
 /-- `wrapReplicate` loop (blocks 3..4) unified over BOTH immediates and live heap values `v`!
 Tracks a parallel pre-allocation `UnifiedAllocatorReady H_j addresses mem0_j ...` related to the
 post-allocation loop memory `mem` by `MemFrame mem0_j mem (AllocBytes context lists ∨ CellBytes b cls)`. -/
-private theorem wrapReplicate_loop {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapReplicate w))
+private theorem wrapReplicate_loop {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapReplicate w))
     {addresses : AddressMap} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
     {b w1 : Word} {cls cap n : Nat} {v : RVal}
@@ -2238,8 +2239,8 @@ private theorem wrapReplicate_loop {P : Program} {w : ArrWrapperFns} {wrapId : S
       exact Sem.Reaches.star (c := 0) hpre
         (reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hok.fns.inc rfl hfailM)
 
-theorem wrapReplicate_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapReplicate w))
+theorem wrapReplicate_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapReplicate w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -2506,8 +2507,8 @@ theorem wrapReplicate_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp
 
 /-! ## 8. `wrapExtract` -/
 
-theorem wrapExtract_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapExtract w))
+theorem wrapExtract_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapExtract w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -2668,8 +2669,8 @@ theorem wrapExtract_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
 
 /-! ## 9. `wrapCopySlice` -/
 
-theorem wrapCopySlice_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapCopySlice w))
+theorem wrapCopySlice_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapCopySlice w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -3032,8 +3033,8 @@ theorem wrapCopySlice_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp
 
 /-! ## 10. `wrapAppend` -/
 
-theorem wrapAppend_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapAppend w))
+theorem wrapAppend_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapAppend w))
     {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -3307,14 +3308,19 @@ theorem wrapAppend_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
 
 /-! ## Master Dispatch Theorem (`arr_wrapper_spec`) -/
 
-/-- **Master soundness theorem for all 10 certified RC array wrappers.**
-For any `op` accepted by `supportedArrOp op = true` and installed in `P` via `ArrWrapperOk`:
+/-- **Master soundness theorem for the certified RC array wrappers against `Own.Plain.evalArr`.**
+Covers 11 of 12 `Src.ArrOp`s (`op ≠ .toList`, including `ofList`); `toList` (and non-vacuous
+`ofList` over boxed lists) are proved directly over `UnifiedAllocatorReady` in
+`UnifiedListOps.lean` (`wrapOfList_boxed_unified`, `wrapToList_boxed_unified`), pending `List`
+constructor pins in `Lam.Known` / `Own.pmodel`.
+For any `op ≠ .toList` accepted by `supportedArrOp op = true` and installed in `P` via `ArrWrapperOk`:
 1. If `Own.Plain.evalArr H op vs = .ok (res, H')`, calling `wrapId op` either returns a machine word
    representing `res` in a `UnifiedAllocatorReady` heap for the exact post-heap `H'`, OR halts with
    `.resource .heap`.
 2. If `Own.Plain.evalArr H op vs = .trap`, calling `wrapId op` halts with `.trap`. -/
-theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId) {op : Src.ArrOp} (hsup : supportedArrOp op = true)
+theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) {op : Src.ArrOp} (hsup : supportedArrOp op = true)
+    (hnotToList : op ≠ .toList)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -3324,7 +3330,7 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
     (hdup : ∀ v ∈ vs, CanDup H v)
     (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws) :
-    ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFunc w op = some wf ∧ P.funcs[fn]? = some wf ∧
+    ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFunc w ll op = some wf ∧ P.funcs[fn]? = some wf ∧
       (∀ {res H'}, Own.Plain.evalArr H op vs = .ok (res, H') →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrCallOutcome P fn entryEnv H H' res addresses mem
@@ -3336,7 +3342,8 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
   refine ⟨fn, wf, hwid, hwf, hfn, ?_, ?_⟩
   · intro res H' heval
     cases op with
-    | ofList | toList => cases hsup
+    | toList => exact absurd rfl hnotToList
+    | ofList => rw [wrapOfList_spec_stuck] at heval; cases heval
     | empty =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
       obtain ⟨w0, rfl, hout⟩ := wrapEmpty_spec (w := w) (wrapId := wrapId) hfn h hrel heval
@@ -3426,7 +3433,8 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
                 | none => simp [hi] at he
                 | some H₁ => simp only [hi] at he; exact hofOpt he
     cases op with
-    | ofList | toList => cases hsup
+    | toList => exact absurd rfl hnotToList
+    | ofList => rw [wrapOfList_spec_stuck] at htrap; cases htrap
     | empty | replicate | size | push | pop | append | extract | copySlice =>
       exact absurd htrap (hnoTrap rfl)
     | get =>

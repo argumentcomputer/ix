@@ -68,3 +68,4 @@ import IxCCTests.Fences.ArrayRcM3
 import IxCCTests.Fences.VerifySoundShipped
 import IxCCTests.Fences.X86PerfW3
 import IxCCTests.Fences.PolyShapeAbi
+import IxCCTests.Fences.ArrayRc12

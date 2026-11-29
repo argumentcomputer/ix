@@ -60,6 +60,7 @@ structure CellDone (mem mem' : Memory) (ctx base bump limit : Word) (lists : Nat
   frame : MemFrame mem mem' (fun x => AllocBytes ctx lists x ∨ (addr.toNat ≤ x ∧ x < addr.toNat + 8))
   avail : cellAvail lists' bump' limit cls + 1 = cellAvail lists bump limit cls
   sub : ∀ c a, a ∈ lists' c → a ∈ lists c
+  step : AllocStep bump lists cls addr bump' lists'
 
 private theorem classBytes_ge_24' {cls : Nat} (hlo : minArrayClass ≤ cls) (hhi : cls ≤ maxClass) :
     24 ≤ classBytes cls := by
@@ -139,7 +140,7 @@ theorem allocCell_returns {P : Program} {fn : FunId} {cls : Nat} {hdr : Word}
           exact Or.inl ⟨by omega, by omega⟩)
     obtain ⟨hw2, hal2, hhdr, hacc2, hfr2⟩ := header_store hlo hhi halloc1 hA hdr
     refine ⟨a, _, bump, _, ?_, ⟨hal2, hhdr, hacc2, hin.2.2.1, hin.2.2.2, by omega, hA, ?_, ?_, ?_,
-      hmem_old⟩⟩
+      hmem_old, Or.inl ⟨by simp [hlist], fun c hc => by simp [hc], rfl⟩⟩⟩
     · have hne0 : Cond.holds .eq .w64 a (UInt64.ofNat 0) = false := by
         rw [cond_eq_w64]; exact beq_false_of_ne hin.2.2.2
       refine returns1_of_star (lbl := 5) (env' := ?env) hfn rfl rfl ?ha (fun rest => ?run)
@@ -188,7 +189,7 @@ theorem allocCell_returns {P : Program} {fn : FunId} {cls : Nat} {hdr : Word}
           exact Or.inl ⟨by omega, by omega⟩)
     obtain ⟨hw2, hal2, hhdr, hacc2, hfr2⟩ := header_store hlo hhi halloc1 hA hdr
     refine ⟨bump, _, _, lists, ?_, ⟨hal2, hhdr, hacc2, halloc.bump_aligned, hnz, by omega, hA, ?_, ?_,
-      ?_, fun c b hb => hb⟩⟩
+      ?_, fun c b hb => hb, Or.inr ⟨hlist, rfl, rfl, rfl⟩⟩⟩
     · have hcbw : (UInt64.ofNat (classBytes cls)).toNat = classBytes cls :=
         u64_toNat_ofNat_lt (by omega)
       have hule : Cond.holds .ule .w64 (bump + UInt64.ofNat (classBytes cls)) limit = true := by

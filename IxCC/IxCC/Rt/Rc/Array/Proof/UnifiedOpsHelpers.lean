@@ -24,10 +24,10 @@ open Ops
 
 /-! ## Section 1: Program Table & Wrapper Outcome Contracts -/
 
-/-- All 12 underlying boxed-array procedures (`Ops.*`), `Gen.decArr`, `Procs.inc`, and the 10
+/-- All 15 underlying boxed-array procedures (`Ops.*`), `Gen.decArr`, `Procs.inc`, and the 12
 tagged-ABI wrapper procedures installed in a LIR program `P`. -/
-structure ArrWrapperOk (P : Program) (w : ArrWrapperFns) (wrapId : Src.ArrOp → Option FunId) :
-    Prop where
+structure ArrWrapperOk (P : Program) (w : ArrWrapperFns) (wrapId : Src.ArrOp → Option FunId)
+    (ll : ListLayout := {}) : Prop where
   fns : FnsOk P w.ops .boxed
   dec : P.funcs[w.ops.dec]? = some Gen.decArr
   size : P.funcs[w.size]? = some Ops.size
@@ -37,8 +37,11 @@ structure ArrWrapperOk (P : Program) (w : ArrWrapperFns) (wrapId : Src.ArrOp →
   pop : P.funcs[w.pop]? = some (Ops.pop w.ops .boxed)
   extract : P.funcs[w.extract]? = some (Ops.extract w.ops .boxed)
   copySlice : P.funcs[w.copySlice]? = some (Ops.copySlice w.ops .boxed)
+  ofList : P.funcs[w.ofList]? = some (Ops.ofList w.ops .boxed)
+  consCell : P.funcs[w.consCell]? = some (Ops.allocCell ListLayout.consCls ll.consHeader)
+  toList : P.funcs[w.toList]? = some (Ops.toList w.ops .boxed w.consCell ll.nilWord)
   wrapper : ∀ op, supportedArrOp op = true →
-    ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFunc w op = some wf ∧ P.funcs[fn]? = some wf
+    ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFunc w ll op = some wf ∧ P.funcs[fn]? = some wf
 
 /-- Tokens produced as fresh results by `op` (`[res]` for `.fresh _`, `[]` for `.imm`/`.borrowed`). -/
 def arrResTokens (op : Src.ArrOp) (res : RVal) : List RVal :=
@@ -1597,8 +1600,8 @@ theorem copySlice_boxed_inc_fails {P : Program} {fn : FunId} {t : Fns}
 either returns a fresh array cell matching `(H₁.alloc .rc (arrBody us)).2` (where `H₁ = incList H us`),
 or halts with `.resource .heap` (saturation or OOM). -/
 theorem UnifiedAllocatorReady.extract_boxed_unified
-    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId)
+    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1727,8 +1730,8 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
 matches `placeCopy` (increments `us`, allocates `us`, and releases `dst` via `Gen.decArr`),
 handling BOTH unique AND shared `dst`, including nested self-references! -/
 theorem UnifiedAllocatorReady.copySlice_boxed_unified
-    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
-    (hok : ArrWrapperOk P w wrapId)
+    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)

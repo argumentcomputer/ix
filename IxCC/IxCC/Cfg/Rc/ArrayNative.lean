@@ -17,9 +17,10 @@ Explicit, fail-closed admission gates:
 * `Rt.checkSwitches P.base = .ok ()`
 * `P.raw.vars.isEmpty && P.raw.rets.isEmpty` (all registers tagged on the certified RC array route)
 * `!P.base.ctors.any (·.key == .arr)` (the reserved array constructor key is never a user ctor)
+* `ll.ok = true` (the configured `List` constructor tags fit in the physical header)
 * No reset/reuse markers (`!isReuseOp`)
-* Only `Rt.Rc.Array.supportedArrOp op` (`empty`, `replicate`, `size`, `get`, `set`, `push`,
-  `pop`, `append`, `extract`, `copySlice`); `ofList` and `toList` are explicitly rejected. -/
+* All 12 `Src.ArrOp`s (`empty`, `replicate`, `size`, `get`, `set`, `push`, `pop`, `append`,
+  `extract`, `copySlice`, `ofList`, `toList`) with exact arity checking. -/
 
 set_option autoImplicit false
 
@@ -28,7 +29,7 @@ namespace IxCC.Cfg.Rc.ArrayNative
 open IxCC.Cfg.Rc.Native
 open IxCC.Rt.Rc.Array
 
-/-- Base `FunId` where the 12 `Ops` procedures and 10 array wrappers start in the lowered
+/-- Base `FunId` where the 15 `Ops` procedures and 12 array wrappers start in the lowered
 `Lir.Program` (immediately after `[cxInit, natPow, natGcd]`). -/
 def arrBase (l : Layout) : Nat := l.init + 3
 
@@ -52,9 +53,12 @@ def wrapperFns (l : Layout) : ArrWrapperFns where
   pop := arrBase l + 9
   extract := arrBase l + 10
   copySlice := arrBase l + 11
+  ofList := arrBase l + 12
+  consCell := arrBase l + 13
+  toList := arrBase l + 14
 
-/-- `FunId` of the wrapper for supported array operation `op` (indexed by `arrOpIndex`). -/
-def arrOpWrapperId (l : Layout) (idx : Nat) : Nat := arrBase l + 12 + idx
+/-- `FunId` of the wrapper for array operation `op` (indexed by `arrOpIndex`). -/
+def arrOpWrapperId (l : Layout) (idx : Nat) : Nat := arrBase l + 15 + idx
 
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
 * `inc1`/`dec` markers remain as reserved calls for `Rt.Lower`;
@@ -114,22 +118,24 @@ def procedures (l : Layout) : List Lir.Func :=
   [Rt.Rc.Procs.inc, Rt.Rc.Gen.decArr] ++
     l.ctors.map (fun c => Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag))
 
-/-- Array runtime procedures (12 `Ops` procs + 10 tagged-ABI wrappers). -/
-def arrayProcs (l : Layout) : List Lir.Func :=
-  arrBaseProcs (opsFns l) ++ arrWrapperFuncs (wrapperFns l)
+/-- Array runtime procedures (15 `Ops` procs + 12 tagged-ABI wrappers). -/
+def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
+  arrBaseProcs (opsFns l) (arrBase l + 13) ll ++ arrWrapperFuncs (wrapperFns l) ll
 
 /-- Unsplit lowered `Lir.Program` for the certified RC array route. -/
-def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) : Lir.Program :=
+def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayout := {}) :
+    Lir.Program :=
   { funcs := (funcs ++ wrappers l ++ procedures l ++
-      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ arrayProcs l).toArray
+      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ arrayProcs l ll).toArray
     main }
 
-/-- Lower a checked `Cfg.Rc.Program` (potentially containing supported array primitives) to a
+/-- Lower a checked `Cfg.Rc.Program` (potentially containing any of the 12 `Src.ArrOp`s) to a
 checked `Rt.Lowered` program using unified `Gen.decArr` and the verified `Rt.Rc.Array.Ops`
 procedures. -/
 def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Except String Rt.Lowered := do
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : ListLayout := {}) : Except String Rt.Lowered := do
   unless checkScopedProgram F bodies P borrows uniqs do
     throw "unchecked RC Cfg candidate"
   unless P.raw.vars.toList.isEmpty && P.raw.rets.isEmpty do
@@ -138,6 +144,8 @@ def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.
     throw "constructor table must not contain the reserved array key"
   unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
     throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
   (Rt.checkSwitches P.base).mapError (·.render)
   let some main := P.base.exports.head? | throw "no exports"
   let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
@@ -152,7 +160,7 @@ def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.
     { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 }
   let funcs ← (Rt.Lower.functions tables consumed roots (List.range P.base.size)).mapError
     Rt.Error.render
-  let program : Lir.Program := (rawProgram l funcs main).splitCriticalEdges
+  let program : Lir.Program := (rawProgram l funcs main ll).splitCriticalEdges
   program.check
   return {
     program

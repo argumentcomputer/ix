@@ -11,11 +11,13 @@ Representation invariant on the certified RC route:
 * Every `Nat` argument or result is a tagged immediate `2 * n + 1` (`n < 2^63`).
 * The empty array `.ctor0 (Fir.arrInfo 0)` is the odd tagged immediate `1` (`ctor0Word 0`).
 * Every non-empty array is an even heap pointer to an `ArrCell ... .boxed xs` with `0 < xs.length`.
+* Boxed `List` values follow `ListLayout` (defaulting to Lean's `List` constructor tags:
+  `nilTag = 0` → odd immediate `1`, `consTag = 1` → 2-field class-3 cell with head at `+8`,
+  tail at `+16`, header `dynamicHeader 2 3 consTag 1`).
 
-Supported array operations (`supportedArrOp`, 10 of 12 `Src.ArrOp`s):
-`empty`, `replicate`, `size`, `get`, `set`, `push`, `pop`, `append`, `extract`, `copySlice`.
-`ofList` and `toList` are explicitly rejected (fail-closed) because `Own.pmodel` does not yet pin
-`List` constructors at the Fir/Own boundary (`asList _ := none`). -/
+All 12 `Src.ArrOp`s are lowered on the certified RC array route:
+`empty`, `replicate`, `size`, `get`, `set`, `push`, `pop`, `append`, `extract`, `copySlice`,
+`ofList`, and `toList`. -/
 
 set_option autoImplicit false
 
@@ -24,18 +26,39 @@ namespace IxCC.Rt.Rc.Array
 open Lir
 open IxCC.Rt.Rc.Procs (v i to cellAddr)
 
-/-- Explicit, fail-closed gate of `Src.ArrOp`s lowered on the certified RC array route.
-Supports all 10 array primitives with non-trivial `Fir` / `Own.Plain.evalArr` semantics;
-explicitly declines `ofList` and `toList`. -/
-def supportedArrOp : Src.ArrOp → Bool
-  | .ofList | .toList => false
-  | _ => true
+/-- Constructor tag layout for boxed `List` cells used by `wrapOfList` and `wrapToList`.
+Defaults to Lean's standard `List` constructor tags (`nil = 0`, `cons = 1`). -/
+structure ListLayout where
+  nilTag : Nat := 0
+  consTag : Nat := 1
+  deriving DecidableEq, Repr, Inhabited
 
-/-- Ordered list of all supported `Src.ArrOp`s (matches wrapper table indexing). -/
+/-- Size class of a 2-field boxed `List.cons` cell (`smallClass 2 = 3 = minArrayClass`, 24 bytes). -/
+def ListLayout.consCls : Nat := 3
+
+/-- Tagged odd immediate representing `List.nil` (`2 * nilTag + 1`). -/
+def ListLayout.nilWord (ll : ListLayout) : Word := Rt.ctor0Word ll.nilTag
+
+/-- Initial physical header word of a freshly allocated `List.cons` cell (`scan = 2`,
+`cls = 3`, `tag = consTag`, `refs = 1`). -/
+def ListLayout.consHeader (ll : ListLayout) : Word :=
+  Rt.Rc.dynamicHeader 2 ListLayout.consCls ll.consTag 1
+
+/-- Whether both `List` constructor tags fit in the physical header and immediate encoding. -/
+def ListLayout.ok (ll : ListLayout) : Bool :=
+  decide (ll.nilTag ≤ Rt.maxTag ∧ ll.consTag ≤ Rt.maxTag)
+
+theorem ListLayout.ok_default : ({} : ListLayout).ok = true := by decide
+
+/-- All 12 `Src.ArrOp`s are supported on the certified RC array route. -/
+def supportedArrOp (_ : Src.ArrOp) : Bool := true
+
+/-- Ordered list of all 12 supported `Src.ArrOp`s (matches wrapper table indexing). -/
 def supportedArrOps : List Src.ArrOp :=
-  [.empty, .replicate, .size, .get, .set, .push, .pop, .append, .extract, .copySlice]
+  [ .empty, .replicate, .size, .get, .set, .push, .pop, .append, .extract, .copySlice,
+    .ofList, .toList ]
 
-/-- Index of a supported `Src.ArrOp` in `supportedArrOps`. -/
+/-- Index of a `Src.ArrOp` in `supportedArrOps`. -/
 def arrOpIndex : Src.ArrOp → Option Nat
   | .empty => some 0
   | .replicate => some 1
@@ -47,7 +70,8 @@ def arrOpIndex : Src.ArrOp → Option Nat
   | .append => some 7
   | .extract => some 8
   | .copySlice => some 9
-  | .ofList | .toList => none
+  | .ofList => some 10
+  | .toList => some 11
 
 theorem supportedArrOp_iff_arrOpIndex (op : Src.ArrOp) :
     supportedArrOp op = true ↔ (arrOpIndex op).isSome = true := by
@@ -71,6 +95,9 @@ structure ArrWrapperFns where
   pop : FunId
   extract : FunId
   copySlice : FunId
+  ofList : FunId
+  consCell : FunId
+  toList : FunId
   deriving DecidableEq, Repr, Inhabited
 
 /-- `arrEmpty(cap) -> 1` (the empty array immediate `.ctor0 (Fir.arrInfo 0)`). -/
@@ -292,8 +319,38 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
     -- 8: empty extract from src into empty dst
     { term := .ret [i 1] }]
 
-/-- The wrapper `Lir.Func` for a supported `Src.ArrOp`. -/
-def arrOpWrapperFunc (t : ArrWrapperFns) : Src.ArrOp → Option Func
+/-- `arrOfList(l) -> a`:
+reads boxed list `l` (odd = `nil`, even = `cons` cell with head at `+8`, tail at `+16`).
+* empty list (odd word) -> returns the empty array immediate `1`;
+* non-empty list (even pointer) -> delegates to `Ops.ofList .boxed`, returning a fresh non-empty
+  boxed `ArrCell` whose elements have each been incremented. -/
+def wrapOfList (t : ArrWrapperFns) : Func where
+  name := "rt_rc_arr_of_list"
+  params := [0]
+  results := 1
+  blocks := #[
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+    { term := .ret [i 1] },
+    { body := #[.call [1] t.ofList [v 0]]
+      term := .ret [v 1] }]
+
+/-- `arrToList(a) -> l`:
+reads boxed array `a` (odd `1` = empty immediate, even = non-empty `ArrCell`).
+* empty array immediate -> returns `ll.nilWord` (`List.nil`);
+* non-empty array -> delegates to `Ops.toList .boxed`, allocating fresh `cons` cells via
+  `Ops.allocCell ListLayout.consCls ll.consHeader` and incrementing every copied element. -/
+def wrapToList (t : ArrWrapperFns) (ll : ListLayout := {}) : Func where
+  name := "rt_rc_arr_to_list"
+  params := [0]
+  results := 1
+  blocks := #[
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+    { term := .ret [.imm ll.nilWord] },
+    { body := #[.call [1] t.toList [v 0]]
+      term := .ret [v 1] }]
+
+/-- The wrapper `Lir.Func` for a `Src.ArrOp`. -/
+def arrOpWrapperFunc (t : ArrWrapperFns) (ll : ListLayout := {}) : Src.ArrOp → Option Func
   | .empty => some wrapEmpty
   | .replicate => some (wrapReplicate t)
   | .size => some (wrapSize t)
@@ -304,30 +361,36 @@ def arrOpWrapperFunc (t : ArrWrapperFns) : Src.ArrOp → Option Func
   | .append => some (wrapAppend t)
   | .extract => some (wrapExtract t)
   | .copySlice => some (wrapCopySlice t)
-  | .ofList | .toList => none
+  | .ofList => some (wrapOfList t)
+  | .toList => some (wrapToList t ll)
 
-/-- The 10 wrapper functions in `supportedArrOps` order. -/
-def arrWrapperFuncs (t : ArrWrapperFns) : List Func :=
+/-- The 12 wrapper functions in `supportedArrOps` order. -/
+def arrWrapperFuncs (t : ArrWrapperFns) (ll : ListLayout := {}) : List Func :=
   [ wrapEmpty, wrapReplicate t, wrapSize t, wrapGet t, wrapSet t,
-    wrapPush t, wrapPop t, wrapAppend t, wrapExtract t, wrapCopySlice t ]
+    wrapPush t, wrapPop t, wrapAppend t, wrapExtract t, wrapCopySlice t,
+    wrapOfList t, wrapToList t ll ]
 
-theorem arrWrapperFuncs_length (t : ArrWrapperFns) :
-    (arrWrapperFuncs t).length = supportedArrOps.length := rfl
+theorem arrWrapperFuncs_length (t : ArrWrapperFns) (ll : ListLayout := {}) :
+    (arrWrapperFuncs t ll).length = supportedArrOps.length := rfl
 
-theorem arrWrapperFuncs_getElem? (t : ArrWrapperFns) {op : Src.ArrOp} {idx : Nat}
-    (h : arrOpIndex op = some idx) :
-    (arrWrapperFuncs t)[idx]? = arrOpWrapperFunc t op := by
+theorem arrWrapperFuncs_getElem? (t : ArrWrapperFns) (ll : ListLayout := {})
+    {op : Src.ArrOp} {idx : Nat} (h : arrOpIndex op = some idx) :
+    (arrWrapperFuncs t ll)[idx]? = arrOpWrapperFunc t ll op := by
   cases op <;> simp [arrOpIndex] at h <;> subst h <;> rfl
 
-/-- The 12 underlying `Ops` procedures installed before the 10 wrappers on the certified RC array
+/-- The 15 underlying `Ops` procedures installed before the 12 wrappers on the certified RC array
 route (`arrClassFor`, `arrClassWords`, `alloc .boxed`, `copy .boxed`, `incs`, `size`, `get .boxed`,
-`set .boxed`, `push .boxed`, `pop .boxed`, `extract .boxed`, `copySlice .boxed`). -/
-def arrBaseProcs (t : Ops.Fns) : List Func :=
+`set .boxed`, `push .boxed`, `pop .boxed`, `extract .boxed`, `copySlice .boxed`, `ofList .boxed`,
+`allocCell ListLayout.consCls ll.consHeader`, `toList .boxed`). -/
+def arrBaseProcs (t : Ops.Fns) (consCellFn : FunId) (ll : ListLayout := {}) : List Func :=
   [ arrClassFor, arrClassWords,
     Ops.alloc t .boxed, Ops.copy .boxed, Ops.incs t,
     Ops.size, Ops.get .boxed, Ops.set t .boxed, Ops.push t .boxed,
-    Ops.pop t .boxed, Ops.extract t .boxed, Ops.copySlice t .boxed ]
+    Ops.pop t .boxed, Ops.extract t .boxed, Ops.copySlice t .boxed,
+    Ops.ofList t .boxed, Ops.allocCell ListLayout.consCls ll.consHeader,
+    Ops.toList t .boxed consCellFn ll.nilWord ]
 
-theorem arrBaseProcs_length (t : Ops.Fns) : (arrBaseProcs t).length = 12 := rfl
+theorem arrBaseProcs_length (t : Ops.Fns) (consCellFn : FunId) (ll : ListLayout := {}) :
+    (arrBaseProcs t consCellFn ll).length = 15 := rfl
 
 end IxCC.Rt.Rc.Array

@@ -168,7 +168,8 @@ structure ArrFirArtifact where
   backend : Backend.Artifact
 
 /-- Front-half replay starting from `Fir.Program` with unified array/array-free dispatch. -/
-def runArrFirFront (cfg : Config) (fir : Fir.Program) (ownJson : Json) : Except Err ArrFirFront := do
+def runArrFirFront (cfg : Config) (fir : Fir.Program) (ownJson : Json)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err ArrFirFront := do
   let own ← (Own.Plain.Certificate.admit fir ownJson).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
@@ -177,14 +178,15 @@ def runArrFirFront (cfg : Config) (fir : Fir.Program) (ownJson : Json) : Except 
   unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs ll).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   return { fir, own, cfg := candidate, lowered := lowered.runtime, drop := lowered.drop }
 
 /-- Full FIR-level certified RC replay through selection, allocation validation, stacking,
 layout, encoding, and ELF generation. -/
-def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert) : Except Err ArrFirArtifact := do
-  let f ← runArrFirFront cfg fir c.own
+def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err ArrFirArtifact := do
+  let f ← runArrFirFront cfg fir c.own ll
   let provenance := cfg.provenance.getD (.ixir1Policy default 3 1)
   let rcEnv := f.env cfg.env
   let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
@@ -207,13 +209,14 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert) : Except Err A
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
   if f.fir.hasArrPrim then base else f.layout.env base
 
-/-- Source-level unified plain-RC front replay (`Cfg.Rc.Public.lowerUnified`).
-Identical to `runFront` on all array-free programs. -/
-def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := do
+/-- Source-level unified plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnified`).
+Identical to `runFront` on all array-free programs (`Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
+def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Front := do
   let (src, checked) ← Recheck.front cfg P c.base
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
-  let rawFir ← (Fir.lower anf).mapError Err.ofFir
+  let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
   let fir := Own.Plain.Sink.run rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
@@ -223,15 +226,16 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Fro
   unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate own.borrows own.uniqs ll).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   return {
     src, checked, lam, anf, fir, own, cfg := candidate
     lowered := lowered.runtime, drop := lowered.drop }
 
 /-- Source-level unified plain-RC replay. Identical to `run` on all array-free programs. -/
-def runUnified (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Artifact := do
-  let f ← runFrontUnified cfg P c
+def runUnified (cfg : Config) (P : Src.Program) (c : Cert)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Artifact := do
+  let f ← runFrontUnified cfg P c ll
   let root := (f.src.roots.head?.map (·.1)).getD default
   let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
   let cfg := { cfg with provenance := some provenance }

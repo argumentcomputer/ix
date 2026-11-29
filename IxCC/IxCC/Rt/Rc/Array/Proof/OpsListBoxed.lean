@@ -299,10 +299,8 @@ private theorem ofList_fill_boxed {P : Program} {fn : FunId} {t : Fns}
     refine star_jump_back hfn rfl rfl rfl rfl (evalArgs2 (by arg_eval) (by arg_eval)) rfl rfl ?_
     exact hstar rest
 
-/-- **`ofList`, boxed**: a fresh cell holding the list's heads, each incremented (in the list's
-order, `IncAll`); the list is read, not released. Memory after it is the increments' memory
-changed only in the allocator's bytes and the fresh cell. -/
-theorem ofList_boxed {P : Program} {fn : FunId} {t : Fns}
+/-- **`ofList`, boxed** with explicit `AllocStep` transition (for unified slot tracking). -/
+theorem ofList_boxed_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (ofList t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {l : Word} {xs cells : List Word}
@@ -327,7 +325,8 @@ theorem ofList_boxed {P : Program} {fn : FunId} {t : Fns}
       MemFrame memI mem' (fun y => AllocBytes ctx lists y ∨
         CellBytes b (allocClass .boxed xs.length) y) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass .boxed xs.length) y ∨ CountWords xs y) := by
+        CellBytes b (allocClass .boxed xs.length) y ∨ CountWords xs y) ∧
+      AllocStep bump lists (allocClass .boxed xs.length) b bump' lists' := by
   have hmc := ElemKind.boxed.maxCap_lt
   obtain ⟨e3, h0c, h2c, hcount⟩ := ofList_count (ctx := ctx) (l := l) hfn xs cells l 0
     (((({} : Env).insert 0 l).insert 1 l).insert 2 (UInt64.ofNat 0)) hl (by omega)
@@ -401,7 +400,7 @@ theorem ofList_boxed {P : Program} {fn : FunId} {t : Fns}
     (hfrI.mono (fun x hx => Or.inr (Or.inr hx))).trans (hMI3.mono (fun x hx => by
       rcases hx with hx | hx
       · exact Or.inl hx
-      · exact Or.inr (Or.inl hx)))⟩
+      · exact Or.inr (Or.inl hx))), hD.step⟩
   refine returns1_of_star (lbl := 6) (env' := e6) hfn rfl rfl (by arg_eval) (fun rest => ?_)
   unfold ofListEnv
   refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs2 (by arg_eval) (by arg_eval)) rfl rfl ?_
@@ -413,6 +412,271 @@ theorem ofList_boxed {P : Program} {fn : FunId} {t : Fns}
   refine star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 (by env_lookup)) (by arg_eval)
     hw3 ?_
   exact .refl _
+
+/-- **`ofList`, boxed**: a fresh cell holding the list's heads, each incremented (in the list's
+order, `IncAll`); the list is read, not released. Memory after it is the increments' memory
+changed only in the allocator's bytes and the fresh cell. -/
+theorem ofList_boxed {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (ofList t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {l : Word} {xs cells : List Word}
+    (hl : ListAt mem l xs cells)
+    (hap : ∀ c ∈ cells, SrcApart ctx base bump limit lists c 24)
+    (hn : xs.length ≤ ElemKind.boxed.maxCap)
+    (hroom : AllocRoom bump limit lists .boxed xs.length) {memI : Memory}
+    (hincs : IncAll mem xs memI)
+    (hptr : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hhd : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false →
+      SrcApart ctx base bump limit lists (y + 4) 4)
+    (hcl : ∀ x, CountWords xs x → ∀ c ∈ cells, ¬ (c.toNat + 8 ≤ x ∧ x < c.toNat + 24)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (ofListEnv l) mem ctx (3 * xs.length + 3) b mem' ∧
+      ArrCell mem' b 1 (allocClass .boxed xs.length)
+        (ElemKind.boxed.capOfClass (allocClass .boxed xs.length)) .boxed xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass .boxed xs.length)) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m ∧
+        (c.toNat + m ≤ b.toNat ∨
+          b.toNat + classBytes (allocClass .boxed xs.length) ≤ c.toNat)) ∧
+      MemFrame memI mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed xs.length) y) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed xs.length) y ∨ CountWords xs y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, _⟩ :=
+    ofList_boxed_step hfn hf halloc hl hap hn hroom hincs hptr hhd hcl
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7⟩
+
+/-- Pass 2 of `ofList .boxed` halts with `.resource .heap` if an element's increment fails
+(e.g. refcount saturation). -/
+private theorem ofList_fill_boxed_inc_fails {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (ofList t .boxed))
+    (hinc : P.funcs[t.inc]? = some IxCC.Rt.Rc.Procs.inc) {m1 : Memory} {ctx b : Word}
+    {cls cap : Nat} (hb : ArrShell m1 b 1 cls cap .boxed 0) {xs : List Word}
+    (hcap : xs.length ≤ cap) {T : Nat → Prop} {mem1 : Memory} {z : Word} {suf : List Word}
+    (hptr : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hcT : ∀ x, CountWords xs x → ¬ T x) (hbT : ∀ x, CellBytes b cls x → T x)
+    (hfail : ∀ m', MemFrame mem1 m' T → ∀ rest clock,
+      Sem.Reaches (semStep P)
+        (State.mk m' ctx ({ fn := t.inc, label := 0, pos := 0, env := incEnv z } :: rest))
+        clock (.resource .heap)) :
+    ∀ (pre : List Word) (j : Nat) (cur : Word) (cs : List Word) (m M : Memory) (e : Env),
+      j + (pre ++ z :: suf).length = xs.length →
+      xs.drop j = pre ++ z :: suf →
+      ListAt m cur (pre ++ z :: suf) cs →
+      (∀ c ∈ cs, c.toNat + 24 ≤ b.toNat ∨ b.toNat + classBytes cls ≤ c.toNat) →
+      (∀ x, CountWords xs x → ∀ c ∈ cs, ¬ (c.toNat + 8 ≤ x ∧ x < c.toNat + 24)) →
+      e[2]? = some (UInt64.ofNat xs.length) → e[5]? = some b → e[6]? = some cur →
+      e[7]? = some (UInt64.ofNat j) →
+      MemFrame m1 m (fun x => ElemRange b .boxed 0 j x ∨ CountWords xs x) →
+      IncAll M pre mem1 → MemFrame M m T →
+      ∀ (rest : List Frame) (clock : Nat),
+        Sem.Reaches (semStep P)
+          (State.mk m ctx ({ fn, label := 4, pos := 0, env := e } :: rest))
+          (clock + 2 * pre.length + 1) (.resource .heap) := by
+  have hbfit := hb.fit
+  have hpl : 24 + 8 * cap ≤ classBytes cls := hb.payload_le
+  have hcapm := Nat.mul_le_mul_left 8 hcap
+  have hn63 : xs.length < 2 ^ 63 := by omega
+  intro pre
+  induction pre with
+  | nil =>
+    intro j cur cs m M e hj hdrop hl _ _ h2 _ h6 h7 _ hall hMm rest clock
+    cases hall
+    have hjx : j < xs.length := by simp at hj; omega
+    simp only [List.nil_append] at hl hdrop
+    cases hl with
+    | cons hw hfitc he hn hrest =>
+    have hlt : Cond.holds .ult .w64 (UInt64.ofNat j) (UInt64.ofNat xs.length) = true := by
+      rw [cond_ult_w64, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]
+      exact decide_eq_true hjx
+    have hhead : loadWord m .w64 .zero (cur + 8) = some z := wordAt_load64 he
+    have hpre : Sem.Star (semStep P)
+        (State.mk m ctx ({ fn, label := 4, pos := 0, env := e } :: rest)) 0
+        (State.mk m ctx ({ fn, label := 5, pos := 1, env := e.insert 8 z } :: rest)) := by
+      refine star_br_true_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hlt
+        (evalArgs_nil _) rfl rfl ?_
+      exact star_assign hfn rfl (by body_pos) rfl
+        (rhs_load_eval (cellAddr_eval_8 (by env_lookup)) hhead) (.refl _)
+    have hcall := reaches_call (lbl := 5) (pos := 1) (env := e.insert 8 z) (rest := rest) (k := clock)
+      hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hinc rfl (hfail m hMm _ clock)
+    simpa using Sem.Reaches.star hpre hcall
+  | cons p ps ih =>
+    intro j cur cs m M e hj hdrop hl hcs hcl h2 h5 h6 h7 hfr hall hMm rest clock
+    have hjx : j < xs.length := by simp at hj; omega
+    obtain ⟨hp, hps⟩ : xs[j] = p ∧ xs.drop (j + 1) = ps ++ z :: suf := by
+      have := List.drop_eq_getElem_cons hjx
+      rw [hdrop] at this
+      exact ⟨(List.cons.inj this).1.symm, (List.cons.inj this).2.symm⟩
+    subst hp
+    have hzx : xs[j] ∈ xs := List.getElem_mem hjx
+    simp only [List.cons_append] at hl
+    cases hl with
+    | cons hw hfitc he hn hrest =>
+    rename_i next cells
+    cases hall with
+    | cons hstep hall' =>
+    rename_i M1
+    have hcur := hcs cur List.mem_cons_self
+    have hcs' : ∀ c ∈ cells, c.toNat + 24 ≤ b.toNat ∨ b.toNat + classBytes cls ≤ c.toNat :=
+      fun c hc => hcs c (List.mem_cons_of_mem _ hc)
+    have hcl' : ∀ x, CountWords xs x → ∀ c ∈ cells, ¬ (c.toNat + 8 ≤ x ∧ x < c.toNat + 24) :=
+      fun x hx c hc => hcl x hx c (List.mem_cons_of_mem _ hc)
+    have hsing : ∀ x, CountWords [xs[j]] x → CountWords xs x := fun x hx =>
+      CountWords.mono (fun y hy => by simp only [List.mem_singleton] at hy; subst hy; exact hzx) hx
+    obtain ⟨mA, hstepA, hfA⟩ := hstep.transport hMm (hptr _ hzx) (fun x hx => hcT x (hsing x hx))
+    have hfrA : MemFrame m mA (CountWords [xs[j]]) := hstepA.frame (hptr _ hzx)
+    have hlt : Cond.holds .ult .w64 (UInt64.ofNat j) (UInt64.ofNat xs.length) = true := by
+      rw [cond_ult_w64, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]
+      exact decide_eq_true hjx
+    have hjm := Nat.mul_le_mul_left 8 (show j + 1 ≤ xs.length by omega)
+    have hda : (elemAddr b .boxed j).toNat = b.toNat + (24 + 8 * j) :=
+      addr_toNat (by unfold arrayPayloadOffset; simp only [ElemKind.boxed_bytes]; omega)
+    have hhead : loadWord m .w64 .zero (cur + 8) = some xs[j] := wordAt_load64 he
+    have h16 : (cur + 16).toNat = cur.toNat + 16 := addr_toNat (a := cur) (i := 16) (by omega)
+    have hacc : ∀ c < 8, mA.readable (elemAddr b .boxed j + UInt64.ofNat c) = true ∧
+        mA.writable (elemAddr b .boxed j + UInt64.ofNat c) = true := by
+      intro c hc
+      have := hb.elem_access (lo := 0) (n := j + 1) (by omega) j (by omega) c (by simpa using hc)
+      rw [Nat.zero_add] at this
+      rw [hfrA.readable, hfrA.writable, hfr.readable, hfr.writable]; exact this
+    have hwr : mA.write? .w64 (elemAddr b .boxed j) xs[j] =
+        .ok (mA.write .w64 (elemAddr b .boxed j) xs[j]) :=
+      write?_ok (fun c hc => (hacc c (by simpa [X86.Width.bytes] using hc)).2)
+    let m' := mA.write .w64 (elemAddr b .boxed j) xs[j]
+    have hfw : MemFrame mA m' (Span (elemAddr b .boxed j).toNat X86.Width.w64.bytes) :=
+      MemFrame.write mA .w64 (elemAddr b .boxed j) xs[j] (by rw [hda]; simp [X86.Width.bytes]; omega)
+    have hspan : ∀ x, Span (elemAddr b .boxed j).toNat X86.Width.w64.bytes x →
+        b.toNat + (24 + 8 * j) ≤ x ∧ x < b.toNat + (24 + 8 * j) + 8 := by
+      intro x hx; unfold Span at hx; rw [hda] at hx; simp [X86.Width.bytes] at hx; omega
+    have hnext' : loadWord m' .w64 .zero (cur + 16) = some next := by
+      have hA : WordAt mA (cur + 16) next :=
+        hfrA.wordAt hn (by rw [h16]; omega) (fun x h1 h2 hx => by
+          rw [h16] at h1 h2
+          exact hcl x (hsing x hx) cur List.mem_cons_self ⟨by omega, by omega⟩)
+      exact wordAt_load64 (hfw.wordAt hA (by rw [h16]; omega) (fun x h1 h2 hx => by
+        have := hspan x hx; rw [h16] at h1 h2
+        rcases hcur with h | h <;> omega))
+    have hfr' : MemFrame m1 m' (fun x => ElemRange b .boxed 0 (j + 1) x ∨ CountWords xs x) :=
+      ((hfr.mono (fun x hx => by
+        rcases hx with hx | hx
+        · obtain ⟨hx1, hx2⟩ := elemRange_boxed.1 hx
+          exact Or.inl (elemRange_boxed.2 ⟨hx1, by omega⟩)
+        · exact Or.inr hx)).trans
+        (hfrA.mono (fun x hx => Or.inr (hsing x hx)))).trans
+        (hfw.mono (fun x hx => by
+          have := hspan x hx
+          exact Or.inl (elemRange_boxed.2 ⟨by omega, by omega⟩)))
+    have hl' : ListAt m' next (ps ++ z :: suf) cells :=
+      hfw.listAt (hfrA.listAt hrest (fun c hc x h1 h2 hx => hcl' x (hsing x hx) c hc ⟨h1, h2⟩))
+        (fun c hc x h1 h2 hx => by
+          have := hspan x hx
+          rcases hcs' c hc with h | h <;> omega)
+    have hMm' : MemFrame M1 m' T :=
+      hfA.trans (hfw.mono (fun x hx => hbT x (by have := hspan x hx; exact ⟨by omega, by omega⟩)))
+    have hiter : Sem.Star (semStep P)
+        (State.mk m ctx ({ fn, label := 4, pos := 0, env := e } :: rest)) 2
+        (State.mk m' ctx (Frame.mk fn 4 0
+          ((((((e.insert 8 xs[j]).insert 9 xs[j]).insert 10 next).insert 11
+            (UInt64.ofNat (j + 1))).insert 6 next).insert 7 (UInt64.ofNat (j + 1))) [] :: rest)) := by
+      refine star_br_true_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hlt
+        (evalArgs_nil _) rfl rfl ?_
+      refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_8 (by env_lookup))
+        hhead) ?_
+      refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
+        (evalArgs1 (by arg_eval)) hinc rfl (inc_returns hinc hstepA) ?_ (by omega)
+      refine star_assign hfn rfl (by body_pos) rfl (rhs_arg_eval (by arg_eval)) ?_
+      refine star_store hfn rfl (by body_pos) rfl
+        (elemAt_eval (by env_lookup) (by env_lookup) (by show 24 + 8 * j < 2 ^ 64; omega))
+        (by arg_eval) hwr ?_
+      refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_16 (by env_lookup))
+        hnext') ?_
+      refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval)
+        (binOp_add64 j 1 (by omega))) ?_
+      exact star_jump_back hfn rfl rfl rfl rfl (evalArgs2 (by arg_eval) (by arg_eval)) rfl rfl (.refl _)
+    have htail := ih (j + 1) next cells m' M1
+      ((((((e.insert 8 xs[j]).insert 9 xs[j]).insert 10 next).insert 11
+        (UInt64.ofNat (j + 1))).insert 6 next).insert 7 (UInt64.ofNat (j + 1)))
+      (by simp at hj ⊢; omega) hps hl' hcs' hcl' (by env_lookup) (by env_lookup) (by env_lookup)
+      (by env_lookup) hfr' hall' hMm' rest clock
+    have hcomb := Sem.Reaches.star hiter htail
+    simpa [List.length_cons, Nat.mul_add, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hcomb
+
+/-- **`ofList`, boxed, increment fails** (refcount saturation during pass 2): halts with
+`.resource .heap`. -/
+theorem ofList_boxed_inc_fails {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (ofList t .boxed)) (hf : FnsOk P t .boxed)
+    {mem mem1 : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {l : Word}
+    {xs cells pre suf : List Word} {z : Word}
+    (hl : ListAt mem l xs cells)
+    (hap : ∀ c ∈ cells, SrcApart ctx base bump limit lists c 24)
+    (hn : xs.length ≤ ElemKind.boxed.maxCap)
+    (hroom : AllocRoom bump limit lists .boxed xs.length)
+    (hsplit : xs = pre ++ z :: suf)
+    (hpre : IncAll mem pre mem1)
+    (hptr : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hhd : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false →
+      SrcApart ctx base bump limit lists (y + 4) 4)
+    (hcl : ∀ x, CountWords xs x → ∀ c ∈ cells, ¬ (c.toNat + 8 ≤ x ∧ x < c.toNat + 24))
+    (hfail : ∀ (m' : Memory) (b : Word) (cls : Nat),
+      MemFrame mem1 m' (fun y => AllocBytes ctx lists y ∨ CellBytes b cls y) →
+      (∀ x, CountWords [z] x → ¬ (AllocBytes ctx lists x ∨ CellBytes b cls x)) →
+      ∀ rest clock, Sem.Reaches (semStep P)
+        (State.mk m' ctx ({ fn := t.inc, label := 0, pos := 0, env := incEnv z } :: rest))
+        clock (.resource .heap))
+    (rest : List Frame) (clock : Nat) :
+    Sem.Reaches (semStep P)
+      (State.mk mem ctx ({ fn, label := 0, pos := 0, env := ofListEnv l } :: rest))
+      (clock + xs.length + 2 * pre.length + 4) (.resource .heap) := by
+  have hmc := ElemKind.boxed.maxCap_lt
+  obtain ⟨e3, h0c, h2c, hcount⟩ := ofList_count (ctx := ctx) (l := l) hfn xs cells l 0
+    (((({} : Env).insert 0 l).insert 1 l).insert 2 (UInt64.ofNat 0)) hl (by omega)
+    (by env_lookup) (by env_lookup) (by env_lookup)
+  rw [Nat.zero_add] at h2c
+  obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec .boxed hn
+  obtain ⟨b, m1, bump', lists', hret, hD⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
+    halloc hn hroom
+  generalize allocClass .boxed xs.length = cls at *
+  have hb1 : ArrShell m1 b 1 cls (ElemKind.boxed.capOfClass cls) .boxed 0 := by
+    have := hD.cell.shell; rwa [List.length_nil] at this
+  have hsep : ∀ c ∈ cells, c.toNat + 24 ≤ b.toNat ∨ b.toNat + classBytes cls ≤ c.toNat :=
+    fun c hc => (hap c hc).after hD
+  have hl1 : ListAt m1 l xs cells := hD.frame.listAt hl (fun c hc x h1 h2 ht => by
+    rcases ht with ht | ht
+    · exact (hap c hc).not_alloc x (by omega) h2 ht
+    · obtain ⟨t1, t2⟩ := ht; rcases hsep c hc with h | h <;> omega)
+  have hcT : ∀ x, CountWords xs x → ¬ (AllocBytes ctx lists x ∨ CellBytes b cls x) := by
+    intro x hx ht
+    obtain ⟨y, hy, hp, h1, h2⟩ := hx
+    have hcw := countWord_apart (hptr y hy) (hhd y hy) (x := x) ⟨y, by simp, hp, h1, h2⟩
+    rcases ht with ht | ht
+    · exact hcw.1 ht
+    · exact hcw.2 b (classBytes cls) (fun c m hc => (hD.keeps c m hc).2) hD.allocated.1
+        (by have := hD.allocated.2.1; have := hD.alloc.bump_le_limit; omega) ht
+  have hzIn : z ∈ xs := by rw [hsplit]; simp
+  have hczT : ∀ x, CountWords [z] x → ¬ (AllocBytes ctx lists x ∨ CellBytes b cls x) :=
+    fun x hx => hcT x (CountWords.mono (fun y hy => by simp only [List.mem_singleton] at hy; subst hy; exact hzIn) hx)
+  have hpreRun : Sem.Star (semStep P)
+      (State.mk mem ctx ({ fn, label := 0, pos := 0, env := ofListEnv l } :: rest))
+      (xs.length + 3)
+      (State.mk m1 ctx (Frame.mk fn 4 0
+        (((e3.insert 5 b).insert 6 l).insert 7 (UInt64.ofNat 0)) [] :: rest)) := by
+    unfold ofListEnv
+    refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs2 (by arg_eval) (by arg_eval)) rfl rfl ?_
+    refine star_cast ((hcount rest).trans (c' := 3) ?_) (by omega)
+    refine star_call1_eq (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval))
+      hf.alloc rfl hret ?_ (by omega)
+    exact star_jump_fwd hfn rfl rfl rfl rfl (evalArgs2 (by arg_eval) (by arg_eval)) rfl rfl (.refl _)
+  have hloopFail := ofList_fill_boxed_inc_fails hfn hf.inc hb1 hcap
+    (T := fun x => AllocBytes ctx lists x ∨ CellBytes b cls x) (mem1 := mem1) (z := z) (suf := suf)
+    hptr hcT (fun x hx => Or.inr hx)
+    (fun m' hmf => hfail m' b cls hmf hczT)
+    pre 0 l cells m1 mem (((e3.insert 5 b).insert 6 l).insert 7 (UInt64.ofNat 0))
+    (by simp [← hsplit]) (by simp [hsplit]) (by rwa [← hsplit]) hsep hcl
+    (by env_lookup) (by env_lookup) (by env_lookup) (by env_lookup)
+    (MemFrame.refl _ _) hpre (hD.frame.mono (fun x hx => hx)) rest clock
+  have hcomb := Sem.Reaches.star hpreRun hloopFail
+  rwa [show clock + 2 * pre.length + 1 + (xs.length + 3) = clock + xs.length + 2 * pre.length + 4 by omega] at hcomb
 
 /-! ## `toList` -/
 

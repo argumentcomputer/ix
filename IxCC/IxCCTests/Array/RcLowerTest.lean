@@ -1,15 +1,17 @@
 import IxCC.Recheck.Rc.Produce
 import IxCC.Fir.Semantics
+import IxCC.Anf.Semantics
 import IxCCTests.Exe.Session
 
-/-! # End-to-End Certified RC Array Lowering Tests (Native x86-64 + `Fir.run` Agreement)
+/-! # End-to-End Certified RC Array Lowering Tests (Native x86-64 + `Anf`/`Fir` Agreement)
 
-Compiles `Fir.Program`s using all 10 supported `Src.ArrOp`s (`empty`, `replicate`, `size`, `get`,
-`set`, `push`, `pop`, `append`, `extract`, `copySlice`) through the complete certified RC route
-(`Recheck.RcReplay.produceArrFir` → `Own.Plain.Certificate.admit` → `Cfg.Rc.checkScopedProgram` →
-`Cfg.Rc.Public.lowerUnified` → `Xv.Select` → `Xv.Validate` → `Backend.lay` → `Backend.finish` →
-`Recheck.RcReplay.runArrFir`), links each emitted ELF64 `.o` into a standalone seccomp-confined
-x86-64 executable via `TestShell.writeExe`, executes natively on the host x86-64 CPU, and checks:
+Compiles programs using ALL 12/12 `Src.ArrOp`s (`empty`, `replicate`, `size`, `get`,
+`set`, `push`, `pop`, `append`, `extract`, `copySlice`, `ofList`, `toList`) through the complete
+certified RC route (`Fir.lowerArr` → `Recheck.RcReplay.produceArrFir` →
+`Own.Plain.Certificate.admit` → `Cfg.Rc.checkScopedProgram` → `Cfg.Rc.Public.lowerUnified` →
+`Xv.Select` → `Xv.Validate` → `Backend.lay` → `Backend.finish` → `Recheck.RcReplay.runArrFir`),
+links each emitted ELF64 `.o` into a standalone seccomp-confined x86-64 executable via
+`TestShell.writeExe`, executes natively on the host x86-64 CPU, and checks:
 1. Core lifecycle (`empty`, `push`, `size`, `get`, `set`, `pop`, 2x class growth, empty `ctor0`);
 2. Shared COW aliasing (`set`, `push`, `pop` on aliased arrays + double-consume `push a a`, `set a 0 a`);
 3. Bulk operations (`replicate` including `replicate 0`, `append` including empty & self-append,
@@ -17,9 +19,15 @@ x86-64 executable via `TestShell.writeExe`, executes natively on the host x86-64
 4. Deep nested reclamation (`Array (Pair (Array Nat) (Array Nat))`) in a tight 16 KB arena +
    native `cx_drop` recycling check (zero bump growth on repeated allocation);
 5. Negative controls: out-of-bounds `get`/`set` trap natively (status 4) matching `Fir.run = .trap`;
-6. Negative controls: fail-closed rejection of unsupported ops (`ofList`, `toList`);
+6. Complete `ofList` & `toList` (12/12 `Src.ArrOp`s!): empty/singleton/multi-element round-trips,
+   shared/COW list inputs, `toList` after `push`/`set`/`pop`/`extract`, nested `List (Array Nat)`
+   and `Array (List Nat)`, 16 KB arena reclamation + `cx_drop` zero bump growth, heap exhaustion
+   OOM refusal (status 1), and invalid `ListLayout` fail-closed gate;
 7. Byte-identity control: array-free programs produce 100% byte-identical `Lir.Program` and ELF `.o`
-   bytes under `Cfg.Rc.Public.lowerUnified` vs `Cfg.Rc.Public.lower`. -/
+   bytes under `Cfg.Rc.Public.lowerUnified` vs `Cfg.Rc.Public.lower`;
+8. Full `Lam → Anf → Fir.lowerArr → produceArrAnf → runArrFir → ELF64 → native x86-64` pipeline
+   (verifying `Anf.run == Fir.run == native x86-64`, OOB trap agreement, `Fir.lower` `.arrays`
+   preservation, and `ofList`/`toList` through `Anf → Fir.lowerArr → x86-64`). -/
 
 set_option autoImplicit false
 
@@ -481,13 +489,329 @@ def progOobTraps : Fir.Program :=
     .ret (v 1)
   mkProg [mkFun 0 [0] f0Body, mkFun 1 [0] f1Body, mkFun 2 [] f2Body] [0, 1, 2]
 
-/-! ## Test 6: Fail-Closed Unsupported Op Gate (`ofList`, `toList`) -/
+/-! ## Test 6: Boxed `ofList` & `toList` (12/12 `Src.ArrOp`s) -/
 
-def progUnsupported (op : Src.ArrOp) : Fir.Program :=
-  let body : Fir.Code :=
-    .bind 1 (arr op [v 0]) <|
-    .ret (v 1)
-  mkProg [mkFun 0 [0] body] [0]
+def kNil  : Key.CtorKey := .src 13
+def kCons : Key.CtorKey := .src 14
+
+def listCtors : List Lam.CtorInfo :=
+  [{ key := kFalse, tag := 0, arity := 0 },
+   { key := kTrue,  tag := 1, arity := 0 },
+   { key := kPair,  tag := 2, arity := 2 },
+   { key := kNil,   tag := 0, arity := 0 },
+   { key := kCons,  tag := 1, arity := 2 }]
+
+def nilCtor : Fir.CtorInfo :=
+  { key := kNil, tag := 0, nobj := 0, nscalar := 0, fieldKinds := [] }
+
+def consCtor : Fir.CtorInfo :=
+  { key := kCons, tag := 1, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+
+def mkListProg (funs : List Fir.Fun) (exports : List Nat) : Fir.Program :=
+  { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+    size := funs.length
+    exports
+    ctors := listCtors
+    known := testKnown }
+
+/-- Positional weighted checksum matching `checkList` and `checkArr`:
+`10000 * xs.length + ∑ (i + 1) * xs[i]`. -/
+def expectedChecksum (xs : List Nat) : Nat :=
+  10000 * xs.length + (xs.zipIdx.foldl (fun acc (e, i) => acc + (i + 1) * e) 0)
+
+def progListOps : Fir.Program :=
+  -- fn 0: buildList(v0 = n) -> [1, 4, 7, ..., 3*(n-1)+1]
+  let buildListBody : Fir.Code :=
+    .bind 1 (.ctor nilCtor []) <|
+    .jp 0 [2, 3] true
+      ( .bind 4 (natOp .natBeq (v 2) (lit 0)) <|
+        ifBool 4
+          ( .ret (v 3) )
+          ( .bind 5 (natOp .natSub (v 2) (lit 1)) <|
+            .bind 6 (natOp .natMul (v 5) (lit 3)) <|
+            .bind 7 (natOp .natAdd (v 6) (lit 1)) <|
+            .bind 8 (.ctor consCtor [v 7, v 3]) <|
+            .jmp 0 [v 5, v 8] ) )
+      ( .jmp 0 [v 0, v 1] )
+  -- fn 1: checkList(v0 = xs) -> 10000 * len + sum (i+1)*xs[i]
+  let checkListBody : Fir.Code :=
+    .jp 0 [1, 2, 3] true
+      ( .case 1
+          [ .mk kNil
+              ( .bind 4 (natOp .natMul (v 2) (lit 10000)) <|
+                .bind 5 (natOp .natAdd (v 4) (v 3)) <|
+                .ret (v 5) ),
+            .mk kCons
+              ( .bind 6 (.proj 1 kCons 0) <|
+                .bind 7 (.proj 1 kCons 1) <|
+                .bind 8 (natOp .natAdd (v 2) (lit 1)) <|
+                .bind 9 (natOp .natMul (v 8) (v 6)) <|
+                .bind 10 (natOp .natAdd (v 3) (v 9)) <|
+                .jmp 0 [v 7, v 8, v 10] ) ]
+          none )
+      ( .jmp 0 [v 0, lit 0, lit 0] )
+  -- fn 2: checkArr(v0 = a) -> 10000 * size + sum (i+1)*a[i]
+  let checkArrBody : Fir.Code :=
+    .bind 1 (arr .size [v 0]) <|
+    .jp 0 [2, 3] true
+      ( .bind 4 (natOp .natBlt (v 2) (v 1)) <|
+        ifBool 4
+          ( .bind 5 (arr .get [v 0, v 2]) <|
+            .bind 6 (natOp .natAdd (v 2) (lit 1)) <|
+            .bind 7 (natOp .natMul (v 6) (v 5)) <|
+            .bind 8 (natOp .natAdd (v 3) (v 7)) <|
+            .jmp 0 [v 6, v 8] )
+          ( .bind 9 (natOp .natMul (v 1) (lit 10000)) <|
+            .bind 10 (natOp .natAdd (v 9) (v 3)) <|
+            .ret (v 10) ) )
+      ( .jmp 0 [lit 0, lit 0] )
+  -- fn 3 (export 0): roundtrip(v0 = n): xs -> ofList -> toList -> ofList; checks all 3 checksums
+  let roundtripBody : Fir.Code :=
+    .bind 1 (.call 0 [v 0]) <|
+    .bind 2 (arr .ofList [v 1]) <|
+    .bind 3 (arr .toList [v 2]) <|
+    .bind 4 (arr .ofList [v 3]) <|
+    .bind 5 (.call 2 [v 2]) <|
+    .bind 6 (.call 1 [v 3]) <|
+    .bind 7 (.call 2 [v 4]) <|
+    .bind 8 (natOp .natBeq (v 5) (v 6)) <|
+    ifBool 8
+      ( .bind 9 (natOp .natBeq (v 6) (v 7)) <|
+        ifBool 9 (.ret (v 6)) (.ret (lit 999999999)) )
+      ( .ret (lit 999999999) )
+  -- fn 4 (export 1): cowList(v0 = x): shared list input kept live across ofList + COW set/push/pop + toList
+  let cowListBody : Fir.Code :=
+    .bind 1 (.ctor nilCtor []) <|
+    .bind 2 (natOp .natAdd (v 0) (lit 30)) <|
+    .bind 3 (.ctor consCtor [v 2, v 1]) <|
+    .bind 4 (natOp .natAdd (v 0) (lit 20)) <|
+    .bind 5 (.ctor consCtor [v 4, v 3]) <|
+    .bind 6 (natOp .natAdd (v 0) (lit 10)) <|
+    .bind 7 (.ctor consCtor [v 6, v 5]) <|
+    .bind 8 (.ctor consCtor [v 0, v 7]) <|
+    .bind 9 (arr .ofList [v 8]) <|
+    .bind 10 (arr .set [v 9, lit 1, lit 999]) <|
+    .bind 11 (arr .push [v 9, lit 555]) <|
+    .bind 12 (arr .pop [v 9]) <|
+    .bind 13 (arr .toList [v 10]) <|
+    .bind 14 (.call 1 [v 8]) <|
+    .bind 15 (.call 2 [v 10]) <|
+    .bind 16 (.call 1 [v 13]) <|
+    .bind 17 (.call 2 [v 11]) <|
+    .bind 18 (.call 2 [v 12]) <|
+    .bind 19 (natOp .natBeq (v 15) (v 16)) <|
+    ifBool 19
+      ( .bind 20 (natOp .natAdd (v 14) (v 15)) <|
+        .bind 21 (natOp .natAdd (v 20) (v 17)) <|
+        .bind 22 (natOp .natAdd (v 21) (v 18)) <|
+        .ret (v 22) )
+      ( .ret (lit 999999999) )
+  -- fn 5 (export 2): toListAfterOps(v0 = x): toList on empty + after push/set/pop/extract
+  let toListAfterOpsBody : Fir.Code :=
+    .bind 1 (arr .empty [lit 0]) <|
+    .bind 2 (arr .toList [v 1]) <|
+    .bind 3 (.call 1 [v 2]) <|
+    .bind 4 (arr .empty [lit 0]) <|
+    .bind 5 (natOp .natAdd (v 0) (lit 1)) <|
+    .bind 6 (arr .push [v 4, v 5]) <|
+    .bind 7 (natOp .natAdd (v 0) (lit 2)) <|
+    .bind 8 (arr .push [v 6, v 7]) <|
+    .bind 9 (natOp .natAdd (v 0) (lit 3)) <|
+    .bind 10 (arr .push [v 8, v 9]) <|
+    .bind 11 (natOp .natAdd (v 0) (lit 4)) <|
+    .bind 12 (arr .push [v 10, v 11]) <|
+    .bind 13 (natOp .natAdd (v 0) (lit 5)) <|
+    .bind 14 (arr .push [v 12, v 13]) <|
+    .bind 15 (arr .set [v 14, lit 2, lit 88]) <|
+    .bind 16 (arr .pop [v 15]) <|
+    .bind 17 (arr .extract [v 16, lit 1, lit 4]) <|
+    .bind 18 (arr .toList [v 17]) <|
+    .bind 19 (.call 1 [v 18]) <|
+    .bind 20 (natOp .natAdd (v 3) (v 19)) <|
+    .ret (v 20)
+  -- fn 6 (export 3): nestedListArr(v0 = x): List (Array Nat) <-> Array (Array Nat) & Array (List Nat) -> List (List Nat)
+  let nestedListArrBody : Fir.Code :=
+    .bind 1 (arr .empty [lit 0]) <|
+    .bind 2 (natOp .natAdd (v 0) (lit 1)) <|
+    .bind 3 (arr .push [v 1, v 2]) <|
+    .bind 4 (natOp .natAdd (v 0) (lit 2)) <|
+    .bind 5 (arr .push [v 3, v 4]) <|
+    .bind 6 (arr .empty [lit 0]) <|
+    .bind 7 (natOp .natAdd (v 0) (lit 3)) <|
+    .bind 8 (arr .push [v 6, v 7]) <|
+    .bind 9 (natOp .natAdd (v 0) (lit 4)) <|
+    .bind 10 (arr .push [v 8, v 9]) <|
+    .bind 11 (natOp .natAdd (v 0) (lit 5)) <|
+    .bind 12 (arr .push [v 10, v 11]) <|
+    .bind 13 (.ctor nilCtor []) <|
+    .bind 14 (.ctor consCtor [v 12, v 13]) <|
+    .bind 15 (.ctor consCtor [v 5, v 14]) <|
+    .bind 16 (arr .ofList [v 15]) <|
+    .bind 17 (arr .toList [v 16]) <|
+    .bind 18 (arr .get [v 16, lit 0]) <|
+    .bind 19 (arr .get [v 18, lit 1]) <|
+    .bind 20 (arr .get [v 16, lit 1]) <|
+    .bind 21 (arr .get [v 20, lit 2]) <|
+    .case 17
+      [ .mk kNil (.ret (lit 999999999)),
+        .mk kCons
+          ( .bind 22 (.proj 17 kCons 0) <|
+            .bind 23 (.proj 17 kCons 1) <|
+            .bind 24 (.call 2 [v 22]) <|
+            .case 23
+              [ .mk kNil (.ret (lit 999999999)),
+                .mk kCons
+                  ( .bind 25 (.proj 23 kCons 0) <|
+                    .bind 26 (.call 2 [v 25]) <|
+                    .bind 27 (.ctor nilCtor []) <|
+                    .bind 28 (natOp .natAdd (v 0) (lit 20)) <|
+                    .bind 29 (.ctor consCtor [v 28, v 27]) <|
+                    .bind 30 (natOp .natAdd (v 0) (lit 10)) <|
+                    .bind 31 (.ctor consCtor [v 30, v 29]) <|
+                    .bind 32 (.ctor nilCtor []) <|
+                    .bind 33 (natOp .natAdd (v 0) (lit 40)) <|
+                    .bind 34 (.ctor consCtor [v 33, v 32]) <|
+                    .bind 35 (natOp .natAdd (v 0) (lit 30)) <|
+                    .bind 36 (.ctor consCtor [v 35, v 34]) <|
+                    .bind 37 (arr .empty [lit 0]) <|
+                    .bind 38 (arr .push [v 37, v 31]) <|
+                    .bind 39 (arr .push [v 38, v 36]) <|
+                    .bind 40 (arr .toList [v 39]) <|
+                    .case 40
+                      [ .mk kNil (.ret (lit 999999999)),
+                        .mk kCons
+                          ( .bind 41 (.proj 40 kCons 0) <|
+                            .bind 42 (.proj 40 kCons 1) <|
+                            .bind 43 (.call 1 [v 41]) <|
+                            .case 42
+                              [ .mk kNil (.ret (lit 999999999)),
+                                .mk kCons
+                                  ( .bind 44 (.proj 42 kCons 0) <|
+                                    .bind 45 (.call 1 [v 44]) <|
+                                    .bind 46 (natOp .natAdd (v 19) (v 21)) <|
+                                    .bind 47 (natOp .natAdd (v 46) (v 24)) <|
+                                    .bind 48 (natOp .natAdd (v 47) (v 26)) <|
+                                    .bind 49 (natOp .natAdd (v 48) (v 43)) <|
+                                    .bind 50 (natOp .natAdd (v 49) (v 45)) <|
+                                    .ret (v 50) ) ]
+                              none ) ]
+                      none ) ]
+              none ) ]
+      none
+  -- fn 7 (export 4): listReclaimLoop(v0 = iters): stress loop in tight 16KB arena
+  let listReclaimLoopBody : Fir.Code :=
+    .jp 0 [1, 2] true
+      ( .bind 3 (natOp .natBlt (v 1) (v 0)) <|
+        ifBool 3
+          ( .bind 4 (.call 0 [lit 8]) <|
+            .bind 5 (arr .ofList [v 4]) <|
+            .bind 6 (arr .push [v 5, lit 99]) <|
+            .bind 7 (arr .toList [v 6]) <|
+            .bind 8 (.call 1 [v 7]) <|
+            .bind 9 (natOp .natAdd (v 2) (v 8)) <|
+            .bind 10 (natOp .natAdd (v 1) (lit 1)) <|
+            .jmp 0 [v 10, v 9] )
+          ( .ret (v 2) ) )
+      ( .jmp 0 [lit 0, lit 0] )
+  -- fn 8 (export 5): makeNestedListArr(v0 = base): returns fresh List (Array Nat) for cx_drop recycling
+  let makeNestedListArrBody : Fir.Code :=
+    .bind 1 (arr .empty [lit 0]) <|
+    .bind 2 (arr .push [v 1, v 0]) <|
+    .bind 3 (natOp .natAdd (v 0) (lit 1)) <|
+    .bind 4 (arr .push [v 2, v 3]) <|
+    .bind 5 (arr .empty [lit 0]) <|
+    .bind 6 (natOp .natAdd (v 0) (lit 2)) <|
+    .bind 7 (arr .push [v 5, v 6]) <|
+    .bind 8 (natOp .natAdd (v 0) (lit 3)) <|
+    .bind 9 (arr .push [v 7, v 8]) <|
+    .bind 10 (.ctor nilCtor []) <|
+    .bind 11 (.ctor consCtor [v 9, v 10]) <|
+    .bind 12 (.ctor consCtor [v 4, v 11]) <|
+    .bind 13 (arr .ofList [v 12]) <|
+    .bind 14 (arr .toList [v 13]) <|
+    .ret (v 14)
+  mkListProg
+    [ mkFun 0 [0] buildListBody,
+      mkFun 1 [0] checkListBody,
+      mkFun 2 [0] checkArrBody,
+      mkFun 3 [0] roundtripBody,
+      mkFun 4 [0] cowListBody,
+      mkFun 5 [0] toListAfterOpsBody,
+      mkFun 6 [0] nestedListArrBody,
+      mkFun 7 [0] listReclaimLoopBody,
+      mkFun 8 [0] makeNestedListArrBody ]
+    [3, 4, 5, 6, 7, 8]
+
+/-! ## Test 8: Full `Lam → Anf → Fir.lowerArr → produceArrAnf → ELF64 → Native x86-64` -/
+
+def lamArrProg : Lam.Program :=
+  let lArr (op : Src.ArrOp) (as : List Lam.Term) : Lam.Term := .prim (.arr op) as
+  let lLit (n : Nat) : Lam.Term := .lit (.nat n)
+  let lFn (b : Lam.Term) : Lam.Term := .lam .strict .many b
+  let x0 : Lam.Term := .var 0
+  let bodies : List Lam.Term :=
+    [ -- r0(n): size (replicate n 3 ++ #[n])
+      lFn (lArr .size [lArr .append [lArr .replicate [x0, lLit 3], lArr .push [lArr .empty [lLit 0], x0]]]),
+      -- r1(n): get (set (extract #[n, n+10, n+20] 0 3) 1 77) 1 + get (pop #[n, 99]) 0
+      lFn (.prim .natAdd
+        [ lArr .get [lArr .set [lArr .extract
+            [lArr .push [lArr .push [lArr .push [lArr .empty [lLit 0], x0],
+              .prim .natAdd [x0, lLit 10]], .prim .natAdd [x0, lLit 20]], lLit 0, lLit 3],
+            lLit 1, lLit 77], lLit 1],
+          lArr .get [lArr .pop [lArr .push [lArr .push [lArr .empty [lLit 0], x0], lLit 99]], lLit 0] ]),
+      -- r2(n): size (copySlice (replicate 4 n) 1 (replicate 2 0) 1 3) * 100 + get ... 2
+      lFn (.letE Anf.freshLet
+        (lArr .copySlice [lArr .replicate [lLit 4, x0], lLit 1, lArr .replicate [lLit 2, lLit 0], lLit 1, lLit 3])
+        (.prim .natAdd [.prim .natMul [lArr .size [.var 0], lLit 100], lArr .get [.var 0, lLit 2]])),
+      -- r3(n): OOB get (replicate n 7) n -> trap
+      lFn (lArr .get [lArr .replicate [x0, lLit 7], x0]) ]
+  let gs : List Lam.Global := bodies.zipIdx.map fun (b, i) => { key := .const i [], body := b }
+  { globals := Src.NatMap.ofList (gs.zipIdx.map fun (g, i) => (i, g))
+    size := gs.length
+    roots := List.range gs.length
+    ctors := testCtors
+    known := testKnown }
+
+/-- Direct `Anf.Program` exercising `ofList` + `toList` + `push` through
+`Fir.lowerArr → produceArrAnf → ELF64 → native x86-64`.
+For parameter `x` (de Bruijn var 0): builds `[x, x+10]`, converts via `ofList`, pushes `x+20`,
+converts back via `toList`, pattern-matches the 3 elements and returns `a + 10*b + 100*c`. -/
+def anfListArrProg : Anf.Program :=
+  let b (r : Anf.Bind) (k : Anf.Exp) : Anf.Exp := .bind Anf.freshLet r k
+  let av (i : Nat) : Anf.Atom := .var i
+  let al (n : Nat) : Anf.Atom := .lit (.nat n)
+  let body : Anf.Exp :=
+    b (.con kNil []) <|                                  -- v0 = nil, x = v1
+    b (.prim .natAdd [av 1, al 10]) <|                   -- v0 = x+10, nil = v1, x = v2
+    b (.con kCons [av 0, av 1]) <|                       -- v0 = [x+10], x+10 = v1, nil = v2, x = v3
+    b (.con kCons [av 3, av 0]) <|                       -- v0 = [x, x+10], ..., x = v4
+    b (.prim (.arr .ofList) [av 0]) <|                   -- v0 = #[x, x+10], ..., x = v5
+    b (.prim .natAdd [av 5, al 20]) <|                   -- v0 = x+20, arr = v1
+    b (.prim (.arr .push) [av 1, av 0]) <|               -- v0 = #[x, x+10, x+20]
+    b (.prim (.arr .toList) [av 0]) <|                   -- v0 = [x, x+10, x+20]
+    .case (av 0)
+      [ .mk kNil 0 (.ret (al 999999999)),
+        .mk kCons 2 (                                    -- v1 = a, v0 = tl1
+          .case (av 0)
+            [ .mk kNil 0 (.ret (al 999999999)),
+              .mk kCons 2 (                              -- v1 = b, v0 = tl2, v3 = a
+                .case (av 0)
+                  [ .mk kNil 0 (.ret (al 999999999)),
+                    .mk kCons 2 (                        -- v1 = c, v0 = tl3, v3 = b, v5 = a
+                      b (.prim .natMul [av 3, al 10]) <| -- v0 = 10*b, v2 = c, v6 = a
+                      b (.prim .natAdd [av 6, av 0]) <|  -- v0 = a + 10*b, v3 = c
+                      b (.prim .natMul [av 3, al 100]) <| -- v0 = 100*c, v1 = a+10*b
+                      b (.prim .natAdd [av 1, av 0]) <|
+                      .ret (av 0) ) ]
+                  none ) ]
+            none ) ]
+      none
+  let g0 : Anf.GDef := { key := .const 0 [], ps := [.many], body }
+  { globals := Src.NatMap.ofList [(0, g0)]
+    size := 1
+    roots := [0]
+    ctors := listCtors
+    known := testKnown }
 
 /-! ## Test 7: Byte-Identity Control for Array-Free Programs -/
 
@@ -521,7 +845,7 @@ def run (logs : System.FilePath) : IO Nat := do
       checkNatAgree h progLifecycle 0 [n] s!"lifecycle({n})"
     checkNatAgree h progLifecycle 1 [] "pop_edge()"
   total := total + n1
-  IO.println s!"PASS RcLowerTest 1/7: core lifecycle (empty/push/size/get/set/pop + growth) [{n1} assertions]"
+  IO.println s!"PASS RcLowerTest 1/8: core lifecycle (empty/push/size/get/set/pop + growth) [{n1} assertions]"
 
   -- 2. Shared COW aliasing & self-consuming ops
   let n2 ← compileAndRun logs "cow" progCowAliasing ["cow_ops", "self_nest"] fun h => do
@@ -530,7 +854,7 @@ def run (logs : System.FilePath) : IO Nat := do
       checkNatAgree h progCowAliasing 0 [x] s!"cow_ops({x})"
       checkNatAgree h progCowAliasing 1 [x] s!"self_nest({x})"
   total := total + n2
-  IO.println s!"PASS RcLowerTest 2/7: shared COW aliasing & self-nesting (push a a, set b 0 b) [{n2} assertions]"
+  IO.println s!"PASS RcLowerTest 2/8: shared COW aliasing & self-nesting (push a a, set b 0 b) [{n2} assertions]"
 
   -- 3. Bulk ops (replicate, append, extract, copySlice)
   let n3 ← compileAndRun logs "bulk" progBulkOps
@@ -544,7 +868,7 @@ def run (logs : System.FilePath) : IO Nat := do
     for (lo, hi) in [(1, 4), (3, 3), (2, 100), (4, 2), (0, 5)] do
       checkNatAgree h progBulkOps 2 [lo, hi] s!"test_extract({lo},{hi})"
   total := total + n3
-  IO.println s!"PASS RcLowerTest 3/7: bulk ops (replicate/append/extract/copySlice) [{n3} assertions]"
+  IO.println s!"PASS RcLowerTest 3/8: bulk ops (replicate/append/extract/copySlice) [{n3} assertions]"
 
   -- 4. Deep nested reclamation in tight 16 KB arena + cx_drop recycling
   let n4 ← compileAndRun logs "reclaim" progNestedReclaim ["stress_loop", "make_nested"] fun h => do
@@ -567,7 +891,7 @@ def run (logs : System.FilePath) : IO Nat := do
     let (raxDrop2, _) ← invoke h 1 [ptr2]
     require h (raxDrop2 == 0) "cx_drop(ptr2) succeeds"
   total := total + n4
-  IO.println s!"PASS RcLowerTest 4/7: deep nested reclamation in 16KB arena + cx_drop recycling [{n4} assertions]"
+  IO.println s!"PASS RcLowerTest 4/8: deep nested reclamation in 16KB arena + cx_drop recycling [{n4} assertions]"
 
   -- 5. Negative controls: native OOB traps (status 4) matching Fir.run = .trap
   expectFirTrap progOobTraps 0 [3]
@@ -582,17 +906,73 @@ def run (logs : System.FilePath) : IO Nat := do
     let (rax2, _) ← invoke h 4 []
     require h (rax2 == 4) s!"get_empty() traps natively (expected status 4, got {rax2})"
   total := total + n5 + 3
-  IO.println s!"PASS RcLowerTest 5/7: negative controls OOB get/set traps (status 4 == Fir.run .trap) [{n5 + 3} assertions]"
+  IO.println s!"PASS RcLowerTest 5/8: negative controls OOB get/set traps (status 4 == Fir.run .trap) [{n5 + 3} assertions]"
 
-  -- 6. Negative controls: fail-closed gate rejects ofList and toList
-  for (op, name) in [(Src.ArrOp.ofList, "ofList"), (Src.ArrOp.toList, "toList")] do
-    match Recheck.RcReplay.produceArrFir { names := [name] } (progUnsupported op) with
-    | .ok _ => throw (IO.userError s!"FAIL RcLowerTest: unsupported op '{name}' was accepted!")
-    | .error e =>
-      unless e.stage == .rt && e.code == "rc.lower" do
-        throw (IO.userError s!"FAIL RcLowerTest: unexpected rejection for '{name}': {e.render}")
-  total := total + 2
-  IO.println "PASS RcLowerTest 6/7: fail-closed rejection of unsupported ops (ofList, toList) [2 assertions]"
+  -- 6. Complete ofList & toList native x86-64 tests (12/12 Src.ArrOp coverage!)
+  let n6 ← compileAndRun logs "list_ops" progListOps
+      ["roundtrip", "cow_list", "to_list_ops", "nested_list_arr", "list_reclaim", "make_list_arr"] fun h => do
+    let _ ← freshArena h
+    -- 6a. ofList / toList round-trips (empty, singleton, multi-element, growth)
+    for n in [0, 1, 2, 5, 16, 40] do
+      let xs := (List.range n).map (fun i => 3 * i + 1)
+      let expected := expectedChecksum xs
+      let (rax, rdx) ← invoke h 2 [n]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == expected)
+        s!"roundtrip({n}): got status={rax}, val={rdx / 2}, expected={expected}"
+    -- 6b. Shared/COW list inputs
+    for x in [0, 7, 42] do
+      let expected :=
+        expectedChecksum [x, x + 10, x + 20, x + 30] +
+        expectedChecksum [x, 999, x + 20, x + 30] +
+        expectedChecksum [x, x + 10, x + 20, x + 30, 555] +
+        expectedChecksum [x, x + 10, x + 20]
+      let (rax, rdx) ← invoke h 3 [x]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == expected)
+        s!"cow_list({x}): got status={rax}, val={rdx / 2}, expected={expected}"
+    -- 6c. toList on empty + after push/set/pop/extract
+    for x in [0, 15, 100] do
+      let expected := expectedChecksum [x + 2, 88, x + 4]
+      let (rax, rdx) ← invoke h 4 [x]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == expected)
+        s!"to_list_ops({x}): got status={rax}, val={rdx / 2}, expected={expected}"
+    -- 6d. Nested List (Array Nat) & Array (List Nat)
+    for x in [0, 11, 50] do
+      let expected := 90198 + 17 * x
+      let (rax, rdx) ← invoke h 5 [x]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == expected)
+        s!"nested_list_arr({x}): got status={rax}, val={rdx / 2}, expected={expected}"
+    -- 6e. Tight 16 KB arena stress loop (80 iters > 40 KB cumulative) + cx_drop zero bump growth
+    let _ ← freshArena h 16384
+    let iterExpected := 80 * expectedChecksum ((List.range 8).map (fun i => 3 * i + 1) ++ [99])
+    let (raxL, rdxL) ← invoke h 6 [80]
+    require h (raxL == 0 && rdxL % 2 == 1 && rdxL / 2 == iterExpected)
+      s!"list_reclaim(80) in 16KB arena: got status={raxL}, val={rdxL / 2}, expected={iterExpected}"
+    let _ ← freshArena h 16384
+    let (raxM1, ptrM1) ← invoke h 7 [19]
+    require h (raxM1 == 0 && ptrM1 % 2 == 0) "make_list_arr(19) returns live heap list pointer"
+    let bump1 ← ctxField h (-40)
+    let (raxD1, _) ← invoke h 1 [ptrM1]
+    require h (raxD1 == 0) "cx_drop(ptrM1) succeeds"
+    let (raxM2, ptrM2) ← invoke h 7 [73]
+    require h (raxM2 == 0 && ptrM2 % 2 == 0) "make_list_arr(73) succeeds after cx_drop"
+    let bump2 ← ctxField h (-40)
+    require h (bump2 == bump1)
+      s!"list/array nested reclamation reused all cells with ZERO bump growth ({bump1} == {bump2})"
+    let (raxD2, _) ← invoke h 1 [ptrM2]
+    require h (raxD2 == 0) "cx_drop(ptrM2) succeeds"
+    -- 6f. Heap exhaustion refusal (OOM status 1 in tiny 128-byte arena)
+    let _ ← freshArena h 128
+    let (raxOom, _) ← invoke h 2 [20]
+    require h (raxOom == 1) s!"roundtrip(20) in 128B arena refuses with heap OOM (expected status 1, got {raxOom})"
+  -- 6g. Fail-closed invalid ListLayout gate
+  let badLayout : Rt.Rc.Array.ListLayout := { nilTag := 1000000 }
+  match Recheck.RcReplay.produceArrFir { names := ["r", "c", "t", "n", "l", "m"] } progListOps badLayout with
+  | .ok _ => throw (IO.userError "FAIL RcLowerTest: invalid ListLayout was accepted!")
+  | .error e =>
+    unless e.stage == .rt && e.code == "rc.lower" do
+      throw (IO.userError s!"FAIL RcLowerTest: unexpected rejection for invalid ListLayout: {e.render}")
+  total := total + n6 + 1
+  IO.println s!"PASS RcLowerTest 6/8: 12/12 ofList/toList (roundtrip, COW, nested, 16KB reclaim, OOM, bad layout) [{n6 + 1} assertions]"
 
   -- 7. 100% byte-identity control for array-free programs
   if progArrayFree.hasArrPrim then
@@ -637,7 +1017,74 @@ def run (logs : System.FilePath) : IO Nat := do
     for n in [0, 5, 20] do
       checkNatAgree h progArrayFree 0 [n] s!"sum_pairs({n})"
   total := total + n7 + 3
-  IO.println s!"PASS RcLowerTest 7/7: array-free 100% byte-identity (Lir + ELF64) + native check [{n7 + 3} assertions]"
+  IO.println s!"PASS RcLowerTest 7/8: array-free 100% byte-identity (Lir + ELF64) + native check [{n7 + 3} assertions]"
+
+  -- 8. Full Anf -> Fir.lowerArr -> produceArrAnf -> runArrFir -> ELF64 -> native x86-64
+  let anfTrace ← IO.ofExcept ((Anf.Pipeline.produce {} lamArrProg).mapError ("anf.produce: " ++ ·))
+  let anfBase ← IO.ofExcept ((Anf.convert lamArrProg).mapError ("anf.convert: " ++ ·))
+  let anfFinal := (anfTrace.stages.getLast?.map (·.2)).getD anfBase
+  let anfClosed ← IO.ofExcept (Anf.Pipeline.closures (lamArrProg.roots.map fun _ => 1) anfFinal)
+  -- Confirm Fir.lower (immortal route) STILL refuses array ANF programs
+  match Fir.lower anfClosed with
+  | .error (.arrays _) => pure ()
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 8: expected Fir.lower .arrays, got {e.render}")
+  | .ok _ => throw (IO.userError "FAIL RcLowerTest 8: expected Fir.lower to refuse array ANF, got .ok")
+  -- Lower & compile through Fir.lowerArr -> produceArrAnf -> ELF64
+  let anfNames := ["anf_rep_app", "anf_ext_set_pop", "anf_copy_slice", "anf_oob_trap"]
+  let (anfFir, _, anfArt) ← match Recheck.RcReplay.produceArrAnf { names := anfNames } anfClosed with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"FAIL produceArrAnf(lamArrProg): {e.render}")
+  let anfExe := logs / "rc-arr-anf-pipeline"
+  let anfSyms := "cx_init" :: "cx_drop" :: anfNames.map (fun n => s!"cx_{n}")
+  match TestShell.writeExe mem anfSyms anfArt.backend.object with
+  | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(anf-pipeline): {err}")
+  | .ok exeBytes =>
+    IO.FS.writeBinFile anfExe exeBytes
+    IO.setAccessRights anfExe { user := { read := true, write := true, execution := true } }
+  let n8a ← Session.withSession anfExe (seconds := some 30) fun s => do
+    let h : Harness := { s, base := mem.base, assertions := ← IO.mkRef 0 }
+    require h mem.ok "anf-pipeline: guarded native stack & region"
+    let _ ← freshArena h
+    for n in [0, 1, 5, 12] do
+      for (r, name) in [(0, "anf_rep_app"), (1, "anf_ext_set_pop"), (2, "anf_copy_slice")] do
+        let anfRes := Anf.run anfClosed 100000 r [.lit (.nat n)]
+        let anfNat ← match anfRes with
+          | .ok (.lit (.nat v)) => pure v
+          | _ => throw (IO.userError s!"FAIL Anf.run({name},{n}): unexpected non-nat result")
+        let firNat ← evalFirNat anfFir r [n]
+        require h (anfNat == firNat) s!"{name}({n}): Anf.run={anfNat} == Fir.run={firNat}"
+        let (rax, rdx) ← invoke h (2 + r) [n]
+        require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == anfNat)
+          s!"{name}({n}): native={rdx / 2} == Anf.run={anfNat} == Fir.run={firNat}"
+    -- OOB trap agrees across Anf.run, Fir.run, and native x86-64 (status 4)
+    let anfTrap := Anf.run anfClosed 100000 3 [.lit (.nat 3)]
+    require h (anfTrap matches .trap) "anf_oob_trap(3): Anf.run == .trap"
+    expectFirTrap anfFir 3 [3]
+    let (raxT, _) ← invoke h 5 [3]
+    require h (raxT == 4) s!"anf_oob_trap(3): native trap status 4 (got {raxT})"
+    h.assertions.get
+  -- Also run direct Anf.Program with ofList + toList through Fir.lowerArr -> produceArrAnf -> native x86-64!
+  let (_, _, listAnfArt) ← match Recheck.RcReplay.produceArrAnf { names := ["anf_list_rt"] } anfListArrProg with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"FAIL produceArrAnf(anfListArrProg): {e.render}")
+  let listAnfExe := logs / "rc-arr-anf-list"
+  match TestShell.writeExe mem ["cx_init", "cx_drop", "cx_anf_list_rt"] listAnfArt.backend.object with
+  | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(anf-list): {err}")
+  | .ok exeBytes =>
+    IO.FS.writeBinFile listAnfExe exeBytes
+    IO.setAccessRights listAnfExe { user := { read := true, write := true, execution := true } }
+  let n8b ← Session.withSession listAnfExe (seconds := some 30) fun s => do
+    let h : Harness := { s, base := mem.base, assertions := ← IO.mkRef 0 }
+    require h mem.ok "anf-list: guarded native stack & region"
+    let _ ← freshArena h
+    for x in [0, 3, 25] do
+      let expected := x + 10 * (x + 10) + 100 * (x + 20)
+      let (rax, rdx) ← invoke h 2 [x]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == expected)
+        s!"anf_list_rt({x}): native={rdx / 2} == expected={expected}"
+    h.assertions.get
+  total := total + n8a + n8b + 1
+  IO.println s!"PASS RcLowerTest 8/8: Anf -> Fir.lowerArr -> produceArrAnf -> ELF64 -> native x86-64 [{n8a + n8b + 1} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total
