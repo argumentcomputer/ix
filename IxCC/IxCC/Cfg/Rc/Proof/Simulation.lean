@@ -58,11 +58,15 @@ theorem eval_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
       rcases rhs_outcome {ctors := F.ctors, known := F.known} ρ H rhs with
         effect | effect | ⟨value, effect⟩
       · rw [effect]; exact Reach.stuck
-      · -- A trap is an array primitive's (`rhs_outcome`), and the counted Cfg takes none yet
-        -- (`At.bind_not_arr`): the RC lowering of the array instructions makes this a trap step.
-        exfalso
-        rcases rhs_outcome_scalar {ctors := F.ctors, known := F.known} ρ H stateRel.bind_not_arr
-          with h | ⟨_, h⟩ <;> rw [h] at effect <;> cases effect
+      · -- An array primitive's out-of-range trap (`Own.Plain.evalArr`) traps in `Cfg.Rc.step`.
+        cases hArr : rhs.isArrPrim with
+        | false =>
+          exfalso
+          rcases rhs_outcome_scalar {ctors := F.ctors, known := F.known} ρ H hArr
+            with h | ⟨_, h⟩ <;> rw [h] at effect <;> cases effect
+        | true =>
+          rw [effect]; simp only [Result.bind]
+          exact ⟨0, _, .refl _, stateRel.bind_trap hArr effect⟩
       · rw [effect, Result.bind_ok]
         obtain ⟨after, step, frame⟩ := stateRel.bind checked noCall effect
         exact Reach.free step (eval_reach checked clock ihClock after (ρ.insert x value.1) saved value.2 body slots stk frame)

@@ -19,8 +19,7 @@ theorem bind_layout {F : Fir.Program} {P : Program} {source : Cfg.Frame} {ρ : O
     sub, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := before
   simp only [names, Bool.and_eq_true, decide_eq_true_eq] at scopedNames
   simp only [varsBelow, Bool.and_eq_true, decide_eq_true_eq] at vb
-  replace rc := (show rhs.isArrPrim = false ∧ reuseCtorsOk F.ctors code = true by
-    simpa [reuseCtorsOk] using rc).2
+  change reuseCtorsOk F.ctors code = true at rc
   change Impl fd.block? source.fn scope source.blk params (.bind x (Own.immRhs rhs) :: acc) next
     (skeleton P.base.size first code F.ctors slotBase) at layout
   change source.rest = .bind x (Own.immRhs rhs) :: spine (skeleton P.base.size first code F.ctors slotBase) at cursor

@@ -64,3 +64,4 @@ import IxCCTests.Fences.ArrayPrims
 import IxCCTests.Fences.VerifySound
 import IxCCTests.Fences.X86Codegen
 import IxCCTests.Fences.Trailer
+import IxCCTests.Fences.ArrayRcM3

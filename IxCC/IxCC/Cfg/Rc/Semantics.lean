@@ -18,6 +18,10 @@ def heapCtorAt (ctors : List Lam.CtorInfo) (idx : Nat) : Option Fir.CtorInfo := 
   let c ← (ctors.filter (fun c => c.arity > 0))[idx]?
   Fir.CtorInfo.ofKey ctors c.key
 
+def isArrInstr : Instr → Bool
+  | .bind _ (.fir (.prim (.arr _) _)) => true
+  | _ => false
+
 def step (P : Program) (s : State) : Sem.Step State (RVal × Heap) :=
   match s with
   | .run fr stk H =>
@@ -51,7 +55,17 @@ def step (P : Program) (s : State) : Sem.Step State (RVal × Heap) :=
             | .timeout | .stuck => .stuck
           | _, _ => .stuck
         | _, _ => .stuck
-      else Cfg.step .rc P.base s
+      else match i with
+      | .bind x (.fir (.prim (.arr op) args)) =>
+        match Own.evalArgs fr.env args with
+        | some vs =>
+          match Own.Plain.evalArr H op vs with
+          | .ok (v, H') => .next (.run { fr with rest, env := fr.env.insert x v } stk H') false
+          | .resource r => .fail r
+          | .trap => .trap
+          | .timeout | .stuck => .stuck
+        | none => .stuck
+      | _ => Cfg.step .rc P.base s
     | [] => Cfg.step .rc P.base s
   | _ => Cfg.step .rc P.base s
 

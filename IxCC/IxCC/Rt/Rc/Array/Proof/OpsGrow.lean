@@ -78,9 +78,8 @@ theorem ElemKind.maxCap_lt (k : ElemKind) : k.maxCap < 2 ^ 62 := by
   have := Nat.mul_le_mul_right (2 ^ 26 - 3) this
   omega
 
-/-- **`push`, growing**: a unique full array (size = capacity below `k.maxCap`) moves to a cell of
-`growCap k n` elements with `x` appended; the old cell is recycled. -/
-theorem push_grow {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
+/-- **`push`, growing** with exact `AllocStep` transition (for unified slot tracking). -/
+theorem push_grow_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
     (hfn : P.funcs[fn]? = some (push t k)) (hf : FnsOk P t k)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {cls : Nat}
@@ -98,7 +97,8 @@ theorem push_grow {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
         Allocated base bump' (pushFree lists' cls a) c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
         CellBytes b (allocClass k (growCap k xs.length)) y ∨ CellBytes a cls y ∨
-        AllocBytes ctx lists' y) := by
+        AllocBytes ctx lists' y) ∧
+      AllocStep bump lists (allocClass k (growCap k xs.length)) b bump' lists' := by
   obtain ⟨hg1, hg2⟩ := growCap_spec k hlt
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec k hg2
   obtain ⟨b, m1, bump', lists', hret, hd⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
@@ -185,7 +185,7 @@ theorem push_grow {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
         · exact Or.inr hs
       · exact hd.allocated.2.2 c d hdm
     · simp only [pushFree, hce, ite_false] at hdm; exact hd.allocated.2.2 c d hdm
-  refine ⟨b, m6, bump', lists', ?_, hb6, hal6, hA6, ?_, ?_⟩
+  refine ⟨b, m6, bump', lists', ?_, hb6, hal6, hA6, ?_, ?_, hd.step⟩
   · have hlen := h.arrRead.len_lt
     have hmc := k.maxCap_lt
     have hnlt : Cond.holds .ult .w64 (UInt64.ofNat xs.length) (UInt64.ofNat xs.length) = false := by
@@ -254,5 +254,30 @@ theorem push_grow {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
       (hfr5.mono (fun y hy => Or.inr (Or.inl hy)))).trans
       (hfr6.mono (fun y hy => by
         rcases hy with hy | hy; exact Or.inr (Or.inr (Or.inl hy)); exact Or.inr (Or.inr (Or.inr hy))))
+
+/-- **`push`, growing**: a unique full array (size = capacity below `k.maxCap`) moves to a cell of
+`growCap k n` elements with `x` appended; the old cell is recycled. -/
+theorem push_grow {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
+    (hfn : P.funcs[fn]? = some (push t k)) (hf : FnsOk P t k)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {cls : Nat}
+    {xs : List Word} (h : ArrCell mem a 1 cls xs.length k xs)
+    (ha : Allocated base bump lists a (classBytes cls)) (hlt : xs.length < k.maxCap)
+    (hx : k.Fits x) (hroom : AllocRoom bump limit lists k (growCap k xs.length)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 4) b mem' ∧
+      ArrCell mem' b 1 (allocClass k (growCap k xs.length))
+        (k.capOfClass (allocClass k (growCap k xs.length))) k (xs ++ [x]) ∧
+      ArrayAllocator mem' ctx base bump' limit (pushFree lists' cls a) ∧
+      Allocated base bump' (pushFree lists' cls a) b (classBytes (allocClass k (growCap k xs.length))) ∧
+      (∀ c m, Allocated base bump lists c m →
+        (c.toNat + m ≤ a.toNat ∨ a.toNat + classBytes cls ≤ c.toNat) →
+        Allocated base bump' (pushFree lists' cls a) c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass k (growCap k xs.length)) y ∨ CellBytes a cls y ∨
+        AllocBytes ctx lists' y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, _⟩ :=
+    push_grow_step hfn hf halloc h ha hlt hx hroom
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6⟩
 
 end IxCC.Rt.Rc.Array

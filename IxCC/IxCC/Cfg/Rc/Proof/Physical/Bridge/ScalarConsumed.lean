@@ -9,6 +9,15 @@ open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.Native.Spec
 open IxCC.Lir (Word)
 
+theorem consume_prim_not_arr {P : Program} {layout : Layout} {x : Nat}
+    {op : Lam.Prim} {args : List Fir.Arg} {actual : Cfg.Instr}
+    (accepted : consume P layout (.bind x (.fir (.prim op args))) = .ok actual) :
+    op.isArr = false := by
+  cases op with
+  | arr _ =>
+    simp [consume, reserved, isReuseOp, throw, throwThe, MonadExceptOf.throw] at accepted
+  | _ => rfl
+
 theorem consume_pure {P : Program} {layout : Layout} {x : Nat} {rhs : Own.Rhs}
     (pureRhs : PureRhs rhs) {actual : Cfg.Instr}
     (accepted : consume P layout (.bind x rhs) = .ok actual) : actual = .bind x rhs := by
@@ -16,7 +25,11 @@ theorem consume_pure {P : Program} {layout : Layout} {x : Nat} {rhs : Own.Rhs}
   | .fir (.arg a), _ =>
     simpa [consume, reserved, isReuseOp, pure, Except.pure] using accepted.symm
   | .fir (.prim op args), _ =>
-    simpa [consume, reserved, isReuseOp, pure, Except.pure] using accepted.symm
+    cases op with
+    | arr _ =>
+      simp [consume, reserved, isReuseOp, throw, throwThe, MonadExceptOf.throw] at accepted
+    | _ =>
+      simpa [consume, reserved, isReuseOp, pure, Except.pure] using accepted.symm
   | .alloc c args kind, fieldless =>
     change c.fieldless = true at fieldless
     have zero : c.arity = 0 := by simpa only [Fir.CtorInfo.fieldless, beq_iff_eq] using fieldless

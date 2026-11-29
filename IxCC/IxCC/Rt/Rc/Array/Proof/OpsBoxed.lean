@@ -59,7 +59,7 @@ theorem incs_keep {P : Program} {t : Fns} (hf : FnsOk P t .boxed)
         unfold arrayPayloadOffset at hp r2; omega⟩)
   simpa only [Nat.zero_add] using this
 
-theorem set_shared_boxed {P : Program} {fn : FunId} {t : Fns}
+theorem set_shared_boxed_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (set t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
@@ -79,7 +79,10 @@ theorem set_shared_boxed {P : Program} {fn : FunId} {t : Fns}
       Allocated base bump' lists' a (classBytes cls) ∧
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass .boxed xs.length) y ∨ CountWord a y ∨ CountWords xs y) := by
+        CellBytes b (allocClass .boxed xs.length) y ∨ CountWord a y ∨ CountWords xs y) ∧
+      MemFrame mem0 mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed xs.length) y ∨ CountWord a y) ∧
+      AllocStep bump lists (allocClass .boxed xs.length) b bump' lists' := by
   obtain ⟨hfr0, h0, halloc0, hincsR⟩ := incs_keep hf halloc h hincs hptr hcw
   have hn := h.len_le_maxCap
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec .boxed hn
@@ -129,8 +132,20 @@ theorem set_shared_boxed {P : Program} {fn : FunId} {t : Fns}
         unfold Span at hy; rw [hja] at hy
         exact hd.allocated.not_allocBytes hal3 y (by omega) (by omega))).frame hfr5
       (fun y hy => by unfold CountWord at hy; exact hA3.not_allocBytes hal3 y (by omega) (by omega))
+  have hpost : MemFrame mem0 m5 (fun y => AllocBytes ctx lists y ∨
+      CellBytes b (allocClass .boxed xs.length) y ∨ CountWord a y) := by
+    refine (hfr3.mono (fun y hy => by rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
+      ((hfw4.mono (fun y hy => Or.inr (Or.inl ?_))).trans (hfr5.mono (fun y hy => Or.inr (Or.inr hy))))
+    unfold Span at hy; rw [hja] at hy
+    exact ⟨by omega, by omega⟩
   refine ⟨b, m5, bump', lists', ?_, hb5, ha5, hal5, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, ?_⟩
+    fun c m hc => (hd.keeps c m hc).1,
+    (hfr0.mono (fun y hy => Or.inr (Or.inr (Or.inr hy)))).trans (hpost.mono (fun y hy => by
+      rcases hy with hy | hy | hy
+      · exact Or.inl hy
+      · exact Or.inr (Or.inl hy)
+      · exact Or.inr (Or.inr (Or.inl hy)))),
+    hpost, hd.step⟩
   · have hlen := h.arrRead.len_lt
     have hlt : Cond.holds .ult .w64 (UInt64.ofNat j) (UInt64.ofNat xs.length) = true := by
       rw [cond_ult_w64, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]
@@ -170,16 +185,36 @@ theorem set_shared_boxed {P : Program} {fn : FunId} {t : Fns}
       exact .refl _
     case ha => arg_eval
     case hb => arg_eval
-  · refine (hfr0.mono (fun y hy => Or.inr (Or.inr (Or.inr hy)))).trans ?_
-    refine (hfr3.mono (fun y hy => by rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
-      ((hfw4.mono (fun y hy => Or.inr (Or.inl ?_))).trans (hfr5.mono (fun y hy => Or.inr (Or.inr (Or.inl hy)))))
-    unfold Span at hy; rw [hja] at hy
-    exact ⟨by omega, by omega⟩
+
+theorem set_shared_boxed {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (set t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap .boxed xs) (hsh : 1 < refs)
+    (ha : Allocated base bump lists a (classBytes cls)) {j : Nat} (hj : j < xs.length)
+    (hroom : AllocRoom bump limit lists .boxed xs.length) {mem0 : Memory}
+    (hincs : IncAll mem xs mem0)
+    (hptr : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hcw : ∀ y, CountWords xs y → ¬ AllocBytes ctx lists y ∧ ¬ CellBytes a cls y) :
+    ∃ b mem' bump' lists',
+      Returns2 P fn (setEnv a j x) mem ctx (3 * xs.length + 6) b xs[j] mem' ∧
+      ArrCell mem' b 1 (allocClass .boxed xs.length)
+        (ElemKind.boxed.capOfClass (allocClass .boxed xs.length)) .boxed (xs.set j x) ∧
+      ArrCell mem' a (refs - 1) cls cap .boxed xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass .boxed xs.length)) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed xs.length) y ∨ CountWord a y ∨ CountWords xs y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _, _⟩ :=
+    set_shared_boxed_step hfn hf halloc h hsh ha hj hroom hincs hptr hcw
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 
 /-- **`push`, copying**: a shared boxed array below the largest capacity; the elements kept are
 incremented first. -/
-theorem push_shared_boxed {P : Program} {fn : FunId} {t : Fns}
+theorem push_shared_boxed_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (push t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
@@ -200,7 +235,10 @@ theorem push_shared_boxed {P : Program} {fn : FunId} {t : Fns}
       Allocated base bump' lists' a (classBytes cls) ∧
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass .boxed (xs.length + 1)) y ∨ CountWord a y ∨ CountWords xs y) := by
+        CellBytes b (allocClass .boxed (xs.length + 1)) y ∨ CountWord a y ∨ CountWords xs y) ∧
+      MemFrame mem0 mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed (xs.length + 1)) y ∨ CountWord a y) ∧
+      AllocStep bump lists (allocClass .boxed (xs.length + 1)) b bump' lists' := by
   obtain ⟨hfr0, h0, halloc0, hincsR⟩ := incs_keep hf halloc h hincs hptr hcw
   have hn : xs.length + 1 ≤ ElemKind.boxed.maxCap := by omega
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec .boxed hn
@@ -254,8 +292,19 @@ theorem push_shared_boxed {P : Program} {fn : FunId} {t : Fns}
     unfold CountWord at hy; rcases hsep with hs | hs <;> omega)
   have hal6 : ArrayAllocator m6 ctx base bump' limit lists' :=
     hal5.frame hfr6 (fun y hy => by unfold CountWord at hy; exact hA3.not_allocBytes hal5 y (by omega) (by omega))
+  have hpost : MemFrame mem0 m6 (fun y => AllocBytes ctx lists y ∨
+      CellBytes b (allocClass .boxed (xs.length + 1)) y ∨ CountWord a y) :=
+    ((hfr3.mono (fun y hy => by
+        rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
+      (hfr5.mono (fun y hy => Or.inr (Or.inl hy)))).trans (hfr6.mono (fun y hy => Or.inr (Or.inr hy)))
   refine ⟨b, m6, bump', lists', ?_, hb6, ha6, hal6, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, ?_⟩
+    fun c m hc => (hd.keeps c m hc).1,
+    (hfr0.mono (fun y hy => Or.inr (Or.inr (Or.inr hy)))).trans (hpost.mono (fun y hy => by
+      rcases hy with hy | hy | hy
+      · exact Or.inl hy
+      · exact Or.inr (Or.inl hy)
+      · exact Or.inr (Or.inr (Or.inl hy)))),
+    hpost, hd.step⟩
   · have hmax := h.shell.refs_le
     unfold maxCount at hmax
     have hne : Cond.holds .eq .w32 (UInt64.ofNat (refs - 1)) (UInt64.ofNat 0) = false := by
@@ -292,10 +341,32 @@ theorem push_shared_boxed {P : Program} {fn : FunId} {t : Fns}
         hdec ?_ rfl
       exact .refl _
     case ha => arg_eval
-  · refine (hfr0.mono (fun y hy => Or.inr (Or.inr (Or.inr hy)))).trans ?_
-    exact ((hfr3.mono (fun y hy => by
-        rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
-      (hfr5.mono (fun y hy => Or.inr (Or.inl hy)))).trans (hfr6.mono (fun y hy => Or.inr (Or.inr (Or.inl hy))))
+
+theorem push_shared_boxed {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (push t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap .boxed xs) (hsh : 1 < refs)
+    (ha : Allocated base bump lists a (classBytes cls)) (hlt : xs.length < ElemKind.boxed.maxCap)
+    (hroom : AllocRoom bump limit lists .boxed (xs.length + 1)) {mem0 : Memory}
+    (hincs : IncAll mem xs mem0)
+    (hptr : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hcw : ∀ y, CountWords xs y → ¬ AllocBytes ctx lists y ∧ ¬ CellBytes a cls y) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (pushEnv a x) mem ctx (3 * xs.length + 6) b mem' ∧
+      ArrCell mem' b 1 (allocClass .boxed (xs.length + 1))
+        (ElemKind.boxed.capOfClass (allocClass .boxed (xs.length + 1))) .boxed
+        (xs ++ [x]) ∧
+      ArrCell mem' a (refs - 1) cls cap .boxed xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass .boxed (xs.length + 1))) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed (xs.length + 1)) y ∨ CountWord a y ∨ CountWords xs y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _, _⟩ :=
+    push_shared_boxed_step hfn hf halloc h hsh ha hlt hroom hincs hptr hcw
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 
 /-- The increments of the first `n` elements of `a`. -/
@@ -332,7 +403,7 @@ theorem incs_keep_take {P : Program} {t : Fns} (hf : FnsOk P t .boxed)
 
 /-- **`pop`, copying**: a shared non-empty boxed array; the elements kept are incremented first,
 and there is nothing to drop (the second result is an immediate). -/
-theorem pop_shared_boxed {P : Program} {fn : FunId} {t : Fns}
+theorem pop_shared_boxed_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (pop t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
@@ -355,7 +426,10 @@ theorem pop_shared_boxed {P : Program} {fn : FunId} {t : Fns}
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
         CellBytes b (allocClass .boxed (xs.length - 1)) y ∨ CountWord a y ∨
-        CountWords (xs.take (xs.length - 1)) y) := by
+        CountWords (xs.take (xs.length - 1)) y) ∧
+      MemFrame mem0 mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed (xs.length - 1)) y ∨ CountWord a y) ∧
+      AllocStep bump lists (allocClass .boxed (xs.length - 1)) b bump' lists' := by
   obtain ⟨hfr0, h0, halloc0, hincsR⟩ := incs_keep_take hf halloc h (Nat.sub_le _ _) hincs hptr hcw
   have hpos : 0 < xs.length := List.length_pos_iff.mpr hne
   have hn : xs.length - 1 ≤ ElemKind.boxed.maxCap := by have := h.len_le_maxCap; omega
@@ -380,8 +454,19 @@ theorem pop_shared_boxed {P : Program} {fn : FunId} {t : Fns}
     unfold CountWord at hy; rcases hsep with hs | hs <;> omega)
   have hal4 : ArrayAllocator m4 ctx base bump' limit lists' :=
     hal3.frame hfr4 (fun y hy => by unfold CountWord at hy; exact hA3.not_allocBytes hal3 y (by omega) (by omega))
+  have hpost : MemFrame mem0 m4 (fun y => AllocBytes ctx lists y ∨
+      CellBytes b (allocClass .boxed (xs.length - 1)) y ∨ CountWord a y) :=
+    (hfr3.mono (fun y hy => by
+        rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
+      (hfr4.mono (fun y hy => Or.inr (Or.inr hy)))
   refine ⟨b, m4, bump', lists', ?_, hb4, ha4, hal4, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, ?_⟩
+    fun c m hc => (hd.keeps c m hc).1,
+    (hfr0.mono (fun y hy => Or.inr (Or.inr (Or.inr hy)))).trans (hpost.mono (fun y hy => by
+      rcases hy with hy | hy | hy
+      · exact Or.inl hy
+      · exact Or.inr (Or.inl hy)
+      · exact Or.inr (Or.inr (Or.inl hy)))),
+    hpost, hd.step⟩
   · have hmax := h.shell.refs_le
     unfold maxCount at hmax
     have hne' : Cond.holds .eq .w32 (UInt64.ofNat (refs - 1)) (UInt64.ofNat 0) = false := by
@@ -419,10 +504,34 @@ theorem pop_shared_boxed {P : Program} {fn : FunId} {t : Fns}
       exact .refl _
     case ha => arg_eval
     case hb => arg_eval
-  · refine (hfr0.mono (fun y hy => Or.inr (Or.inr (Or.inr hy)))).trans ?_
-    exact (hfr3.mono (fun y hy => by
-        rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
-      (hfr4.mono (fun y hy => Or.inr (Or.inr (Or.inl hy))))
+
+theorem pop_shared_boxed {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (pop t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap .boxed xs) (hsh : 1 < refs)
+    (ha : Allocated base bump lists a (classBytes cls)) (hne : xs ≠ [])
+    (hroom : AllocRoom bump limit lists .boxed (xs.length - 1)) {mem0 : Memory}
+    (hincs : IncAll mem (xs.take (xs.length - 1)) mem0)
+    (hptr : ∀ y ∈ xs.take (xs.length - 1), Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hcw : ∀ y, CountWords (xs.take (xs.length - 1)) y → ¬ AllocBytes ctx lists y ∧
+      ¬ CellBytes a cls y) :
+    ∃ b mem' bump' lists',
+      Returns2 P fn (({} : Env).insert 0 a) mem ctx (3 * xs.length + 3) b 1 mem' ∧
+      ArrCell mem' b 1 (allocClass .boxed (xs.length - 1))
+        (ElemKind.boxed.capOfClass (allocClass .boxed (xs.length - 1))) .boxed
+        xs.dropLast ∧
+      ArrCell mem' a (refs - 1) cls cap .boxed xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass .boxed (xs.length - 1))) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed (xs.length - 1)) y ∨ CountWord a y ∨
+        CountWords (xs.take (xs.length - 1)) y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _, _⟩ :=
+    pop_shared_boxed_step hfn hf halloc h hsh ha hne hroom hincs hptr hcw
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 
 /-- The increments of the elements `s ..< s + n` of `a`. -/
@@ -459,7 +568,7 @@ theorem incs_keep_range {P : Program} {t : Fns} (hf : FnsOk P t .boxed)
 
 /-- **`extract`** of a live boxed array: a fresh array of the run, whose elements are incremented
 first; the source is read, not released. -/
-theorem extract_boxed {P : Program} {fn : FunId} {t : Fns}
+theorem extract_boxed_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (extract t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
@@ -485,7 +594,10 @@ theorem extract_boxed {P : Program} {fn : FunId} {t : Fns}
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
         CellBytes b (allocClass .boxed (extractLen xs.length start stop)) y ∨
-        CountWords (IxCC.Src.ArraySpec.extractList xs start stop) y) := by
+        CountWords (IxCC.Src.ArraySpec.extractList xs start stop) y) ∧
+      MemFrame mem0 mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed (extractLen xs.length start stop)) y) ∧
+      AllocStep bump lists (allocClass .boxed (extractLen xs.length start stop)) b bump' lists' := by
   have hlen := h.arrRead.len_lt
   have hmaxc := h.len_le_maxCap
   have hle : extractStart xs.length start stop + extractLen xs.length start stop ≤ xs.length := by
@@ -505,7 +617,8 @@ theorem extract_boxed {P : Program} {fn : FunId} {t : Fns}
   refine ⟨b, _, bump', lists', ?_, hb3, ha3, hal3, hd.allocated, hA3,
     fun c m hc => (hd.keeps c m hc).1,
     (hfr0.mono (fun y hy => Or.inr (Or.inr hy))).trans (hfr3.mono (fun y hy => by
-      rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy)))⟩
+      rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))),
+    hfr3, hd.step⟩
   -- the arithmetic of block 0
   have hm : (if Cond.holds .ult .w64 (UInt64.ofNat stop) (UInt64.ofNat xs.length) then
       UInt64.ofNat stop else UInt64.ofNat xs.length) = UInt64.ofNat (min stop xs.length) := by
@@ -565,5 +678,36 @@ theorem extract_boxed {P : Program} {fn : FunId} {t : Fns}
       hw3 ?_
     exact .refl _
   case ha => arg_eval
+
+theorem extract_boxed {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (extract t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap .boxed xs)
+    (ha : Allocated base bump lists a (classBytes cls)) {start stop : Nat}
+    (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
+    (hroom : AllocRoom bump limit lists .boxed (extractLen xs.length start stop)) {mem0 : Memory}
+    (hincs : IncAll mem (IxCC.Src.ArraySpec.extractList xs start stop) mem0)
+    (hptr : ∀ y ∈ IxCC.Src.ArraySpec.extractList xs start stop, Cond.holds .tnz .w64 y 1 = false →
+      y.toNat + 8 ≤ 2 ^ 64)
+    (hcw : ∀ y, CountWords (IxCC.Src.ArraySpec.extractList xs start stop) y →
+      ¬ AllocBytes ctx lists y ∧ ¬ CellBytes a cls y) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (extractEnv a start stop) mem ctx (3 * extractLen xs.length start stop + 5) b
+        mem' ∧
+      ArrCell mem' b 1 (allocClass .boxed (extractLen xs.length start stop))
+        (ElemKind.boxed.capOfClass (allocClass .boxed (extractLen xs.length start stop)))
+        .boxed (IxCC.Src.ArraySpec.extractList xs start stop) ∧
+      ArrCell mem' a refs cls cap .boxed xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass .boxed (extractLen xs.length start stop))) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass .boxed (extractLen xs.length start stop)) y ∨
+        CountWords (IxCC.Src.ArraySpec.extractList xs start stop) y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _, _⟩ :=
+    extract_boxed_step hfn hf halloc h ha hs64 ht64 hroom hincs hptr hcw
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 end IxCC.Rt.Rc.Array

@@ -1,6 +1,7 @@
 import IxCCTests.Array.LirControls
 import IxCCTests.Array.NativeControls
 import IxCCTests.Array.WireTests
+import IxCCTests.Array.RcLowerTest
 
 /-! # Combined Array/ByteArray/LimbArray + `.rodata` + DR3/DR4 Wiring Test Driver -/
 
@@ -23,4 +24,5 @@ def main (args : List String) : IO Unit := do
   let nLir ← IxCCTests.Array.LirControls.run logs
   let nNat ← IxCCTests.Array.NativeControls.run logs
   let nWire ← IxCCTests.Array.WireTests.run logs cliIx requireIx
-  IO.println s!"ALL ARRAY TESTS PASSED: {nLir} Lir/.rodata/readback + {nNat} native Xeon + {nWire} DR3/DR4 wiring assertions"
+  let nRc ← IxCCTests.Array.RcLowerTest.run logs
+  IO.println s!"ALL ARRAY TESTS PASSED: {nLir} Lir/.rodata/readback + {nNat} native Xeon + {nWire} DR3/DR4 wiring + {nRc} certified RC array native assertions"

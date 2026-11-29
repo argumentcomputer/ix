@@ -660,4 +660,236 @@ def Artifact.toRecheckArtifact (c : Cert) (a : Artifact) : Except Err Recheck.Ar
     backend := a.backend
     roots := a.roots }
 
+/-! ## Array-Aware Ownership Placement & Certified RC Array Producers
+
+Extends the plain-RC producer with an untrusted array-aware backwards-liveness placer
+(`ArrLive.placeArrMap`) respecting `Own.Plain.arrSig` (checked by `Own.Plain.Certificate.admit`
+and `Cfg.Rc.checkScopedProgram`), plus:
+* `produceArrFir` — direct FIR-level producer + rechecker for array-using or array-free FIR
+  programs (`runArrFir`);
+* `finishPlainRcUnifiedCert` / `produceUnified` — unified source-level producer preserving
+  100% byte-identity for all array-free programs. -/
+
+namespace ArrLive
+
+open IxCC.Own.Plain
+open IxCC.Own.Plain.Live (VSet ACode AAlt annotate consume decs applyPrimImm)
+
+/-- Select arguments whose `arrSig` usage equals `target`. -/
+def selectArrUse (target : ArgUse) : List ArgUse → List Fir.Arg → List Fir.Arg
+  | [], _ | _, [] => []
+  | u :: us, a :: as =>
+    if u == target then a :: selectArrUse target us as
+    else selectArrUse target us as
+
+mutual
+/-- Array-aware forward ownership action placement over liveness-annotated `ACode`.
+Respects `Own.Plain.arrSig` for `.prim (.arr op)` bindings and matches `Own.Plain.Live.place`
+on every non-array node (no borrows, no uniqueness masks, no reset/reuse markers). -/
+def placeArr (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
+  | .bind x r k liveK =>
+    match r with
+    | .proj y _ _ =>
+      if imm.contains y then
+        .bind x r (placeArr Δ owned (Src.NatSet.insert imm x) k)
+      else
+        let (owned, incs) :=
+          if liveK.contains x then (Src.NatSet.insert owned x, [Action.inc x 1])
+          else (owned, [])
+        let dead := VSet.toSortedVars (VSet.diff owned liveK)
+        let owned' := VSet.inter owned liveK
+        .bind x r (actionPrefix (incs ++ decs dead) (placeArr Δ owned' imm k))
+    | .prim (.arr op) args =>
+      let sig := arrSig op
+      let consumeArgs := selectArrUse .consume sig.args args
+      let readArgs := selectArrUse .read sig.args args
+      let keepAfterConsume := VSet.union liveK (VSet.ofVars (argVars readArgs))
+      let (incs, ownedAfter) := consume owned imm keepAfterConsume consumeArgs
+      let dead := VSet.toSortedVars (VSet.diff ownedAfter liveK)
+      let ownedKeep := VSet.inter ownedAfter liveK
+      match sig.result with
+      | .imm =>
+        actionPrefix incs
+          (.bind x r (actionPrefix (decs dead)
+            (placeArr Δ ownedKeep (Src.NatSet.insert imm x) k)))
+      | .fresh _ =>
+        let (ownedNext, post) :=
+          if liveK.contains x then (Src.NatSet.insert ownedKeep x, decs dead)
+          else (ownedKeep, Action.dec x :: decs dead)
+        actionPrefix incs (.bind x r (actionPrefix post (placeArr Δ ownedNext imm k)))
+      | .borrowed _ =>
+        let (ownedNext, post) :=
+          if liveK.contains x then (Src.NatSet.insert ownedKeep x, Action.inc x 1 :: decs dead)
+          else (ownedKeep, decs dead)
+        actionPrefix incs (.bind x r (actionPrefix post (placeArr Δ ownedNext imm k)))
+    | .prim op args =>
+      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
+      let imm := Src.NatSet.insert imm x
+      let dead := VSet.toSortedVars (VSet.diff owned liveK)
+      let owned' := VSet.inter owned liveK
+      .bind x r (actionPrefix (decs dead) (placeArr Δ owned' imm k))
+    | .arg (.var y) =>
+      if imm.contains y then
+        .bind x r (placeArr Δ owned (Src.NatSet.insert imm x) k)
+      else
+        let (incs, owned) := consume owned imm liveK [.var y]
+        let (owned, post) :=
+          if liveK.contains x then (Src.NatSet.insert owned x, [])
+          else (owned, [Action.dec x])
+        actionPrefix incs (.bind x r (actionPrefix post (placeArr Δ owned imm k)))
+    | .arg _ =>
+      .bind x r (placeArr Δ owned (Src.NatSet.insert imm x) k)
+    | .ctor c args =>
+      if c.arity == 0 then
+        .bind x r (placeArr Δ owned (Src.NatSet.insert imm x) k)
+      else
+        let (incs, owned) := consume owned imm liveK args
+        let dead := VSet.toSortedVars (VSet.diff owned liveK)
+        let owned := VSet.inter owned liveK
+        let (owned, post) :=
+          if liveK.contains x then (Src.NatSet.insert owned x, [])
+          else (owned, [Action.dec x])
+        actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post (placeArr Δ owned imm k)))
+    | .call _ args =>
+      let (incs, owned) := consume owned imm liveK args
+      let dead := VSet.toSortedVars (VSet.diff owned liveK)
+      let owned := VSet.inter owned liveK
+      let (owned, post) :=
+        if liveK.contains x then (Src.NatSet.insert owned x, [])
+        else (owned, [Action.dec x])
+      actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post (placeArr Δ owned imm k)))
+  | .jp j ps rec body k captured liveBody liveK =>
+    let captured := captured.filter (!imm.contains ·)
+    let capturedSet := VSet.ofVars captured
+    let ownedBody := VSet.addVars capturedSet ps
+    let deadBody := VSet.toSortedVars (VSet.diff ownedBody liveBody)
+    let ownedBody' := VSet.inter ownedBody liveBody
+    let Δbody := if rec then Δ.insert j capturedSet else Δ
+    let bodyCode := actionPrefix (decs deadBody) (placeArr Δbody ownedBody' imm body)
+    let deadK := VSet.toSortedVars (VSet.diff owned liveK)
+    let ownedK := VSet.inter owned liveK
+    let kCode := actionPrefix (decs deadK) (placeArr (Δ.insert j capturedSet) ownedK imm k)
+    .jp j ps captured rec bodyCode kCode
+  | .jmp j args =>
+    let keep := Δ.getD j .leaf
+    let (incs, owned) := consume owned imm keep args
+    let dead := VSet.toSortedVars (VSet.diff owned keep)
+    actionPrefix (incs ++ decs dead) (.jmp j args)
+  | .case x alts d =>
+    .case x (placeArrAlts Δ owned imm alts) (placeArrOpt Δ owned imm d)
+  | .ret a =>
+    let (incs, owned) := consume owned imm .leaf [a]
+    actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.ret a)
+  | .tcall f args =>
+    let (incs, owned) := consume owned imm .leaf args
+    actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.tcall f args)
+  | .trap => .trap
+
+def placeArrAlts (Δ : Src.NatMap VSet) (owned imm : VSet) : List AAlt → List Alt
+  | [] => []
+  | .mk key ab lb :: rest =>
+    let dead := VSet.toSortedVars (VSet.diff owned lb)
+    let owned' := VSet.inter owned lb
+    .mk key (actionPrefix (decs dead) (placeArr Δ owned' imm ab)) ::
+      placeArrAlts Δ owned imm rest
+
+def placeArrOpt (Δ : Src.NatMap VSet) (owned imm : VSet) : Option (ACode × VSet) → Option Code
+  | none => none
+  | some (ad, ld) =>
+    let dead := VSet.toSortedVars (VSet.diff owned ld)
+    let owned' := VSet.inter owned ld
+    some (actionPrefix (decs dead) (placeArr Δ owned' imm ad))
+end
+
+/-- Place ownership actions on one FIR function body with full `arrSig` support. -/
+def placeArrBody (params : List Fir.Var) (body : Fir.Code) : Code :=
+  let (ab, lb) := annotate .leaf body
+  let owned := VSet.ofVars params
+  let dead := VSet.toSortedVars (VSet.diff owned lb)
+  let owned' := VSet.inter owned lb
+  actionPrefix (decs dead) (placeArr .leaf owned' .leaf ab)
+
+/-- Build a shape-preserving ownership body map for `F` with full `arrSig` support. -/
+def placeArrMap (F : Fir.Program) : Src.NatMap Code :=
+  F.funs.map fun fd => placeArrBody (fd.params.map (·.1)) fd.body
+
+end ArrLive
+
+/-- Produce and independently recheck a certified RC certificate and ELF artifact directly from
+a `Fir.Program` (handling both array-using and array-free FIR programs via
+`Cfg.Rc.Public.lowerUnified`). -/
+def produceArrFir (cfg : Config) (fir : Fir.Program) : Except Err (ArrFirCert × ArrFirArtifact) := do
+  let ownJson :=
+    if fir.hasArrPrim then
+      Own.Plain.Certificate.encode (ArrLive.placeArrMap fir)
+    else
+      let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapFull fir
+      Own.Plain.Certificate.encodeFull fir bodies borrows uniqs
+  let front ← runArrFirFront cfg fir ownJson
+  let rcEnv := front.env cfg.env
+  let (xv, _) ← (Xv.Select.run front.lowered.program).mapError Err.ofSelect
+  let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
+    { stage := .alloc, code := "alloc.fallback", message }
+  let frames := Xv.Stacking.produce allocated.program
+  let stacked ← (Xv.Stacking.run allocated.program frames front.reps rcEnv).mapError
+    (Err.ofBackend ∘ .stacking)
+  let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+  let cert : ArrFirCert := { own := ownJson, alloc := allocated.outs, frames, order }
+  let artifact ← runArrFir cfg fir cert
+  return (cert, artifact)
+
+/-- Unified plain-RC certificate finisher: dispatches array-free programs identically to
+`finishPlainRcCert` (100% byte-identical), and uses `ArrLive.placeArrMap` +
+`Cfg.Rc.Public.lowerUnified` on array-using programs. -/
+def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir) : Except Err Produced := do
+  if !front.fir.hasArrPrim then
+    finishPlainRcCert cfg front
+  else
+    (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
+      throw { stage := .cert, code := "own.plain",
+              message := "own.cert.check: ownership proposal or source domain refused" }
+    let enriched := Own.Plain.enrichFirContracts front.src front.fir
+    let bodies := ArrLive.placeArrMap front.fir
+    let arrOwn : Own.Plain.Program := { source := enriched, bodies }
+    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    let ownJson := Own.Plain.Certificate.encode bodies
+    unless ownJsonFitsLimits ownJson do
+      throw { stage := .cert, code := "cert.parse",
+              message := "array ownership exceeds certificate text/depth limits" }
+    let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
+      throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
+    unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
+      throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+    Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
+    let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
+      fun message => { stage := .rt, code := "rc.lower", message }
+    let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
+      (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
+    let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
+    let allocated ← (Xv.Alloc.runProducer cfg.env xv).mapError fun message =>
+      { stage := .alloc, code := "alloc.fallback", message }
+    let frames := Xv.Stacking.produce allocated.program
+    let stacked ← (Xv.Stacking.run allocated.program frames reps cfg.env).mapError
+      (Err.ofBackend ∘ .stacking)
+    let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+    let base : Recheck.Cert :=
+      { table := front.tableCert, relevance := front.relevance, mid := front.mid
+        alloc := allocated.outs, frames, order }
+    let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
+    pure { cert, text, read, front, own := arrOwn, alloc := allocated.outcomes }
+
+/-- Unified source-level RC producer and rechecker (`runUnified`).
+Identical to `produce` on all array-free programs. -/
+def produceUnified (cfg : Config) (input : Recheck.Input) : Except Err (Cert × Artifact) := do
+  let cfg := cfg.forInput input
+  let front ← produceFir cfg input
+  let p ← finishPlainRcUnifiedCert cfg front
+  let artifact ← runUnified cfg input.program p.cert
+  return (p.cert, artifact)
+
 end IxCC.Recheck.RcReplay

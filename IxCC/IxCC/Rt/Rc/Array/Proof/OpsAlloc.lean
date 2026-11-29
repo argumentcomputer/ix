@@ -70,6 +70,14 @@ theorem allocClass_spec (k : ElemKind) {n : Nat} (hn : n ≤ k.maxCap) :
     minArrayClass ≤ allocClass k n ∧ allocClass k n ≤ maxClass ∧ n ≤ k.capOfClass (allocClass k n) :=
   k.capOfClass_spec (classForFast_eq (by have := k.cellWords_ge_three n; omega) (k.cellWords_le_max hn))
 
+/-- Exact allocator transition performed by `Ops.alloc`: either popping the head of
+`lists cls` with `bump` unchanged, or advancing `bump` by `classBytes cls` when
+`lists cls = []`. -/
+def AllocStep (bump : Word) (lists : Nat → List Word) (cls : Nat) (addr bump' : Word)
+    (lists' : Nat → List Word) : Prop :=
+  (lists cls = addr :: lists' cls ∧ (∀ c, c ≠ cls → lists' c = lists c) ∧ bump' = bump) ∨
+  (lists cls = [] ∧ lists' = lists ∧ addr = bump ∧ bump' = bump + UInt64.ofNat (classBytes cls))
+
 /-- What an allocation leaves: the allocator after it, the fresh cell, and everything else kept. -/
 structure AllocDone (mem mem' : Memory) (ctx base bump limit : Word) (lists : Nat → List Word)
     (k : ElemKind) (cls : Nat) (addr bump' : Word) (lists' : Nat → List Word) : Prop where
@@ -82,6 +90,8 @@ structure AllocDone (mem mem' : Memory) (ctx base bump limit : Word) (lists : Na
     (addr.toNat ≤ x ∧ x < addr.toNat + classBytes cls))
   /-- The free cells after it were free before. -/
   sub : ∀ c a, a ∈ lists' c → a ∈ lists c
+  /-- Exact free-list pop or bump-pointer step performed. -/
+  step : AllocStep bump lists cls addr bump' lists'
 
 private theorem classBytes_ge_8 {c : Nat} (h : 1 ≤ c) : 8 ≤ classBytes c := by
   have := IxCC.Rt.Rc.classWords_pos h; unfold classBytes; omega
@@ -305,7 +315,7 @@ theorem alloc_returns {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
           unfold Span at hx; simp [X86.Width.bytes] at hx
           exact Or.inl ⟨by omega, by omega⟩)
     obtain ⟨hw1, hw2, hw3, hal3, hcell, hfr2⟩ := init_cell (k := k) halloc1 hlo hhi hA hin.2.2.1 hin.2.2.2
-    refine ⟨a, _, bump, _, ?_, ⟨hal3, hcell, hA, ?_, ?_, hmem_old⟩⟩
+    refine ⟨a, _, bump, _, ?_, ⟨hal3, hcell, hA, ?_, ?_, hmem_old, Or.inl ⟨by simp [hlist], fun c hc => by simp [hc], rfl⟩⟩⟩
     · obtain ⟨e, h5, h6, h7, hpre⟩ := alloc_prefix hfn hcf hcw hn hhead
       obtain ⟨e', h13', htail⟩ := alloc_tail (t := t) hfn hlo hhi hw1 hw2 hw3
         (e := ((e.insert 8 (tail.headD 0)).insert 13 a)) (by env_lookup) (by env_lookup)
@@ -351,7 +361,7 @@ theorem alloc_returns {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
           exact Or.inl ⟨by omega, by omega⟩)
     obtain ⟨hw1, hw2, hw3, hal3, hcell, hfr2⟩ :=
       init_cell (k := k) halloc1 hlo hhi hA halloc.bump_aligned hnz
-    refine ⟨bump, _, _, lists, ?_, ⟨hal3, hcell, hA, ?_, ?_, fun _ _ h => h⟩⟩
+    refine ⟨bump, _, _, lists, ?_, ⟨hal3, hcell, hA, ?_, ?_, fun _ _ h => h, Or.inr ⟨hlist, rfl, rfl, rfl⟩⟩⟩
     · obtain ⟨e, h5, h6, h7, hpre⟩ := alloc_prefix hfn hcf hcw hn hhead
       obtain ⟨e', h13', htail⟩ := alloc_tail (t := t) hfn hlo hhi hw1 hw2 hw3
         (e := (((((e.insert 9 bump).insert 10 limit).insert 11

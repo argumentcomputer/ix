@@ -108,8 +108,11 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
         (Own.Plain.stackArities sourceJoins) (Own.Plain.eraseCode k) = true := by
     simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] using before.scope
-  -- the counted Cfg takes no array primitive (`reuseCtorsOk`, `At.bind_not_arr`)
-  have notArr : op.isArr = false := At.bind_not_arr before.layout
+  -- the array-free native lowering (`Native.consume`) admits no array primitive
+  obtain ⟨tail, head, continuation⟩ := before.layout.bind_continuation
+  have notArr : op.isArr = false := by
+    obtain ⟨_, _, hcons, _, _⟩ := before.frame.cursor.next head
+    exact consume_prim_not_arr hcons
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.prim op args) notArr with
     stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -140,7 +143,6 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
     have lexicalEffect : Own.evalRhs .rc ({ctors := F.ctors, known := F.known} : Own.Tables)
         ownedEnv H (.fir (.prim op args)) = .ok (value, H) := by
       simp [Own.evalRhs, arguments, result, Sem.Result.map]
-    obtain ⟨tail, head, continuation⟩ := before.layout.bind_continuation
     have sub := before.lexical.1
     have fullEffect : Own.evalRhs .rc P.base.tables source.env H (.fir (.prim op args)) =
         .ok (value, H) := by
