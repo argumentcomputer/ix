@@ -247,9 +247,9 @@ def groupsOf (wrappers : List PlacedExport) (placed : List Placed) : List X86.La
 /-- Whether `f` mentions `rbp` in any parameter, instruction, or terminator. -/
 def usesRbp (f : Func Loc) : Bool :=
   f.params.contains (.reg .rbp) ||
-  f.blocks.any fun b =>
+  f.blocks.toList.any fun b =>
     b.params.contains (.reg .rbp) ||
-    b.body.any (fun i => i.uses.contains (.reg .rbp) || i.defs.contains (.reg .rbp)) ||
+    b.body.toList.any (fun i => i.uses.contains (.reg .rbp) || i.defs.contains (.reg .rbp)) ||
     b.term.uses.contains (.reg .rbp) || b.term.defs.contains (.reg .rbp) ||
     b.term.edgeUses.contains (.reg .rbp)
 
