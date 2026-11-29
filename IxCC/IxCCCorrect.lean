@@ -29,6 +29,7 @@ import IxCCCorrect.UniqueEnum
 import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
 import IxCCCorrect.Fence
+import IxCCCorrect.Trailer
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC

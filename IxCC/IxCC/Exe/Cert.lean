@@ -194,6 +194,119 @@ def optionToExcept {α : Type} (e : Err) : Option α → Except Err α
 def requireBool (cond : Bool) (e : Err) : Except Err Unit :=
   if cond then .ok () else .error e
 
+/-- Check the `CompileClaim` fields (`WellFormed`, target match, root shape,
+arity, and ELF object BLAKE3 hash) against an already-replayed immortal or
+zero-RC `Recheck.Artifact`. -/
+def checkImmortalClaimFields (prog : Src.Program) (claim : CompileClaim)
+    (a : Recheck.Artifact) : Bool :=
+  claim.checkWellFormed &&
+    match prog.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == claim.target then
+        match a.roots.head? with
+        | some root =>
+          CompileClaim.checkImmortalRoot a.src root &&
+            (root.params == claim.abiArity) &&
+            (Ixon.Address.blake3Pure a.object == claim.elfHash)
+        | none => false
+      else false
+    | none => false
+
+/-- Check the `CompileClaim` fields (`WellFormed`, target match, root shape,
+arity, and ELF object BLAKE3 hash) against an already-replayed plain-RC
+`Recheck.RcReplay.Artifact`. -/
+def checkPlainRcClaimFields (prog : Src.Program) (claim : CompileClaim)
+    (rcArt : Recheck.RcReplay.Artifact) : Bool :=
+  claim.checkWellFormed &&
+    match prog.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == claim.target then
+        match rcArt.roots.head? with
+        | some root =>
+          CompileClaim.checkPlainRcRoot rcArt.front.src root &&
+            (root.params == claim.abiArity) &&
+            (Ixon.Address.blake3Pure rcArt.backend.object == claim.elfHash)
+        | none => false
+      else false
+    | none => false
+
+/-- Single-parse, single-replay certificate verification for `verifyExeBytes`.
+Parses `certText` once and replays `Recheck.run` / `Recheck.runWithContracts` /
+`Recheck.RcReplay.run` once, while checking the exact same logical invariants as
+`checkCertSeedClosure`, `checkCertCanonicalRelevance`, `checkCertDefAsserts`,
+`replayArtifact`, and `CompileClaim.verifyProgram`
+(`verifyCertSinglePass_ok_iff`). -/
+def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err Recheck.Artifact :=
+  match claim.policy with
+  | .immortal => do
+    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.kf4" e.render
+    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+    let a ← Recheck.run cfg inp.program cert
+    let () ← requireBool
+      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+    let () ← requireBool (checkImmortalClaimFields inp.program claim a)
+      (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+    pure a
+  | .zeroRc => do
+    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.kf4" e.render
+    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+    let a ← Recheck.runWithContracts cfg inp.program cert
+    let () ← requireBool
+      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+    let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
+      (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+    let () ← requireBool (checkImmortalClaimFields inp.program claim a)
+      (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+    pure a
+  | .plainRc => do
+    let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+    let rcArt ← Recheck.RcReplay.run cfg inp.program cert
+    let () ← requireBool
+      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+    let a ← rcArt.toRecheckArtifact cert
+    let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
+      (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+    pure a
+
+/-- Reference five-pass certificate check (the five independent checks fused by
+`verifyCertSinglePass`). -/
+def verifyCertMultiPass (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err Recheck.Artifact := do
+  let _ ← (CompileClaim.checkCertSeedClosure inp claim.target claim.policy certText limits).mapError fun e =>
+    Exe.err "exe.cert.kf4" e
+  let () ← requireBool (CompileClaim.checkCertCanonicalRelevance cfg inp claim.policy certText)
+    (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+  let () ← requireBool (CompileClaim.checkCertDefAsserts cfg inp claim.policy certText)
+    (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+  let a ← replayArtifact cfg inp.program claim.policy certText
+  let () ← requireBool (CompileClaim.verifyProgram cfg inp.program claim certText)
+    (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+  pure a
+
 /-- Deterministically verify a hardened `.ix.cert` v1 certified executable from
 its raw file bytes (plus optional external `.ixe` closure and equations JSON
 bytes when omitted from or cross-checked against `.ix.cert`). -/
@@ -221,15 +334,7 @@ def verifyExeBytes (exeBytes : ByteArray)
   let cfg := Recheck.Config.forInput selCfg inp
   let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
     (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-  let _ ← (CompileClaim.checkCertSeedClosure inp claim.target claim.policy certText limits).mapError fun e =>
-    Exe.err "exe.cert.kf4" e
-  let () ← requireBool (CompileClaim.checkCertCanonicalRelevance cfg inp claim.policy certText)
-    (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-  let () ← requireBool (CompileClaim.checkCertDefAsserts cfg inp claim.policy certText)
-    (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-  let a ← replayArtifact cfg inp.program claim.policy certText
-  let () ← requireBool (CompileClaim.verifyProgram cfg inp.program claim certText)
-    (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+  let a ← verifyCertSinglePass cfg inp claim certText limits
   let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
   let expectedCore ← rebuildExpectedCore a payload.exeKind layout
   let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
