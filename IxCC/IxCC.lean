@@ -612,6 +612,10 @@ import IxCC.Rt.BigNat.LowerBig
 import IxCC.Rt.BigNat.LowerBigProof
 import IxCC.Cfg.Rc.Raw
 import IxCC.Cfg.Rc.Proof.Native.RawFacts
+import IxCC.X86.Compact
+import IxCC.X86.CompactProof
+import IxCC.X86.Layout.RelaxShort
+import IxCC.X86.Layout.Proof.RelaxShort
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

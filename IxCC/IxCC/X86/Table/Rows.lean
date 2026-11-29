@@ -588,6 +588,7 @@ def popDesc : OpDesc :=
     mnemonic := "pop" }
 
 def relSlot : Slot := ⟨[.rel32], .w64, .read⟩
+def rel8Slot : Slot := ⟨[.imm8], .w64, .read⟩
 
 def callDesc : OpDesc :=
   { slots := [relSlot]
@@ -596,11 +597,26 @@ def callDesc : OpDesc :=
     enc := { opcode := 0xe8, imm := .imm32 }
     mnemonic := "call" }
 
-def jmpDesc : OpDesc :=
-  { slots := [relSlot]
+/-- Direct `jmp rel32` (`E9 cd`), short `jmp rel8` (`EB cb`), and canonical
+multi-byte `nop` rows (`66 90`, `0F 1F /0`, `66 0F 1F /0`). All share
+`controlSem` definitionally. -/
+def jmpDesc (width src : Width) : OpDesc :=
+  { slots := match width, src with
+      | .w8, _ => [rel8Slot]
+      | .w16, .w16 => [rmSlot .w16 .address]
+      | .w16, _ => []
+      | .w32, _ => [rmSlot .w32 .address]
+      | .w64, _ => [relSlot]
     sem := controlSem
-    enc := { opcode := 0xe9, imm := .imm32 }
-    mnemonic := "jmp" }
+    enc := match width, src with
+      | .w8, _ => { opcode := 0xeb, imm := .imm8 }
+      | .w16, .w16 => { p66 := true, map := .x0F, opcode := 0x1f, modrm := .digit 0 }
+      | .w16, _ => { p66 := true, opcode := 0x90 }
+      | .w32, _ => { map := .x0F, opcode := 0x1f, modrm := .digit 0 }
+      | .w64, _ => { opcode := 0xe9, imm := .imm32 }
+    mnemonic := match width with
+      | .w8 | .w64 => "jmp"
+      | .w16 | .w32 => "nop" }
 
 def retDesc : OpDesc :=
   { slots := []
@@ -638,12 +654,14 @@ def Condition.suffix : Condition → String
 
 namespace Table
 
-def jccDesc (condition : Condition) : OpDesc :=
-  { slots := [relSlot]
+def jccDesc (condition : Condition) (width : Width := .w64) : OpDesc :=
+  { slots := [match width with | .w8 => rel8Slot | _ => relSlot]
     sem := jccSem condition
     flagsIn := condition.reads
     safe := fun input => (input.flags.test condition).isSome
-    enc := { map := .x0F, opcode := 0x80 + condition.code, imm := .imm32 }
+    enc := match width with
+      | .w8 => { opcode := 0x70 + condition.code, imm := .imm8 }
+      | _ => { map := .x0F, opcode := 0x80 + condition.code, imm := .imm32 }
     mnemonic := "j" ++ condition.suffix }
 
 /-- `setcc r/m8` (0F 90+cc /0). -/
@@ -702,8 +720,8 @@ def desc (o : Op) : OpDesc :=
   | .push => pushDesc
   | .pop => popDesc
   | .call => callDesc
-  | .jmp => jmpDesc
-  | .jcc condition => jccDesc condition
+  | .jmp => jmpDesc o.w o.src
+  | .jcc condition => jccDesc condition o.w
   | .ret => retDesc
 
 def Condition.all : List Condition :=
@@ -756,13 +774,27 @@ def Op.rows : List Op :=
     widths.map (fun w => { mn, w, form := .RM }) ++
     widths.map (fun w => { mn, w, form := .MI }) ++
     ([.w16, .w32, .w64] : List Width).map (fun w => { mn, w, form := .MI8 })) ++
-  [{ mn := .bsr, w := .w64, form := .RM }]
+  [{ mn := .bsr, w := .w64, form := .RM },
+    { mn := .jmp, w := .w8, form := .D32 }] ++
+  Condition.all.map (fun condition => { mn := .jcc condition, w := .w8, form := .D32 }) ++
+  [{ mn := .jmp, w := .w16, form := .D32, src := .w8 },
+    { mn := .jmp, w := .w32, form := .D32 },
+    { mn := .jmp, w := .w16, form := .D32 }]
 
 /-- Control rows. -/
 def Op.callRel32 : Op := { mn := .call, w := .w64, form := .D32 }
 def Op.jmpRel32 : Op := { mn := .jmp, w := .w64, form := .D32 }
 def Op.jccRel32 (condition : Condition) : Op := { mn := .jcc condition, w := .w64, form := .D32 }
+def Op.jmpRel8 : Op := { mn := .jmp, w := .w8, form := .D32 }
+def Op.jccRel8 (condition : Condition) : Op := { mn := .jcc condition, w := .w8, form := .D32 }
 def Op.retZO : Op := { mn := .ret, w := .w64, form := .ZO }
+
+/-- Canonical multi-byte NOP rows: 2-byte (`66 90`), 3–8-byte (`0F 1F /0`),
+and 4–9-byte (`66 0F 1F /0`). Single-byte `0x90` is intentionally omitted so
+the decoder rejects lone `0x90` bytes as unsupported. -/
+def Op.nop2 : Op := { mn := .jmp, w := .w16, form := .D32, src := .w8 }
+def Op.nopM32 : Op := { mn := .jmp, w := .w32, form := .D32 }
+def Op.nopM16 : Op := { mn := .jmp, w := .w16, form := .D32 }
 
 /-- Rows the backend selects by name. -/
 def Op.mulM (width : Width) : Op := { mn := .mul, w := width, form := .M }

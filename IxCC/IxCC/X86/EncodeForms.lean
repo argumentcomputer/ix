@@ -247,19 +247,63 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
   case D32 =>
     match slots, shape with
     | [first], shape =>
-      simp only [Bool.and_eq_true, beq_iff_eq] at shape
-      obtain ⟨⟨⟨hmodrm, hemb⟩, himm⟩, relKinds⟩ := shape
+      simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at shape
       obtain ⟨a, rfl, accA⟩ := slotsAccept_one rfl ok
-      have immOk : Table.immKinds .imm32 first = true := by simp [Table.immKinds, relKinds]
-      obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accA
+      rcases shape with ⟨⟨hmodrm, hemb⟩, ⟨himm, relKinds⟩ | ⟨himm, relKinds⟩⟩ |
+        ⟨⟨⟨⟨notNone, notReg⟩, hemb⟩, himm⟩, rmOk⟩
+      · have immOk : Table.immKinds .imm32 first = true := by simp [Table.immKinds, relKinds]
+        obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accA
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform]
+        · intro arg found; simp [fields, hform] at found
+        · simp [hmodrm, hemb, fields, hform]
+        · intro rest; simpa [himm, fields, hform] using immediate_some _ value canonical present rest
+      · have immOk : Table.immKinds .imm8 first = true := by simp [Table.immKinds, relKinds]
+        obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accA
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform]
+        · intro arg found; simp [fields, hform] at found
+        · simp [hmodrm, hemb, fields, hform]
+        · intro rest; simpa [himm, fields, hform] using immediate_some _ value canonical present rest
+      · have rm := accepts_rm rmOk accA
+        cases a with
+        | imm _ => simp [RMArg] at rm
+        | reg r =>
+          refine ⟨?_, ?_, ?_, ?_⟩
+          · simp [fields, Decode.assemble, hform]
+          · intro arg found
+            simp only [fields, hform, Option.some.injEq] at found
+            exact found ▸ rm
+          · cases hmodrm : (desc o).enc.modrm with
+            | none => exact absurd hmodrm notNone
+            | reg => exact absurd hmodrm notReg
+            | digit digit => simp [fields, hform]
+          · intro rest
+            simp [himm, fields, hform, immediate_none]
+        | mem m =>
+          refine ⟨?_, ?_, ?_, ?_⟩
+          · simp [fields, Decode.assemble, hform]
+          · intro arg found
+            simp only [fields, hform, Option.some.injEq] at found
+            exact found ▸ rm
+          · cases hmodrm : (desc o).enc.modrm with
+            | none => exact absurd hmodrm notNone
+            | reg => exact absurd hmodrm notReg
+            | digit digit => simp [fields, hform]
+          · intro rest
+            simp [himm, fields, hform, immediate_none]
+    | [], shape =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at shape
+      obtain ⟨⟨hmodrm, hemb⟩, himm⟩ := shape
+      have empty := slotsAccept_zero rfl ok
+      subst empty
       refine ⟨?_, ?_, ?_, ?_⟩
       · simp [fields, Decode.assemble, hform]
       · intro arg found
         simp [fields, hform] at found
       · simp [hmodrm, hemb, fields, hform]
       · intro rest
-        simpa [himm, fields, hform] using immediate_some _ value canonical present rest
-    | [], shape => simp at shape
+        simp [himm, fields, hform, immediate_none]
     | _ :: _ :: _, shape => simp at shape
   case ZO =>
     match slots, shape with

@@ -57,8 +57,8 @@ def tests : IO Unit := do
     sp := 2 ^ 40 + 8, ret := 2 ^ 46, init := fun _ => 0, flags := {}, other := fun _ => 0 }
   check "canonical driver text byte is inText and not mapped"
     (canonDriver.inText 4096 1024 && !canonDriver.mapped 1024)
-  -- Expanded x86-64 ISA subset reference vectors (274 total rows, including adc/sbb/bsr)
-  check "Op.rows total count is 274" (Op.rows.length == 274)
+  -- Expanded x86-64 ISA subset reference vectors (288 total rows, including short rel8 jumps/branches and multi-byte NOPs)
+  check "Op.rows total count is 288" (Op.rows.length == 288)
   let baseCore : Core := (driver.core [0] bytes).setReg .rax 0x0123456789abcdef
     |>.setReg .rbx 0x0000000080000080
     |>.setReg .rcx 8
@@ -189,4 +189,24 @@ def tests : IO Unit := do
         f.carry == none && f.sign == none && f.overflow == none
     | .error _ => false
   check "bsr .w64 .RM preserves dst and sets ZF on zero input" bsrZeroOk
+  -- 6. Short rel8 jumps/branches and multi-byte canonical NOPs
+  check "jmp rel8 encodes to EB ib"
+    (Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 5)] == ByteArray.mk #[0xeb, 0x05])
+  check "je rel8 encodes to 74 ib"
+    (Encode.encodeOp (Op.jccRel8 .eq) [.imm (signExtend8 0xfb)] == ByteArray.mk #[0x74, 0xfb])
+  check "nop2 encodes to 66 90 and preserves registers and flags"
+    (Encode.encodeOp Op.nop2 [] == ByteArray.mk #[0x66, 0x90] &&
+      match Op.nop2.exec [] baseCore sampleFlags with
+      | .ok (c, f) => c.readReg .rax == baseCore.readReg .rax && f == sampleFlags
+      | .error _ => false)
+  check "nopM32 encodes 3-byte 0F 1F 00 and preserves registers and flags"
+    (Encode.encodeOp Op.nopM32 [.mem { base := some .rax }] == ByteArray.mk #[0x0f, 0x1f, 0x00] &&
+      match Op.nopM32.exec [.mem { base := some .rax }] baseCore sampleFlags with
+      | .ok (c, f) => c.readReg .rax == baseCore.readReg .rax && f == sampleFlags
+      | .error _ => false)
+  check "nopM16 encodes 4-byte 66 0F 1F 00 and preserves registers and flags"
+    (Encode.encodeOp Op.nopM16 [.mem { base := some .rax }] == ByteArray.mk #[0x66, 0x0f, 0x1f, 0x00] &&
+      match Op.nopM16.exec [.mem { base := some .rax }] baseCore sampleFlags with
+      | .ok (c, f) => c.readReg .rax == baseCore.readReg .rax && f == sampleFlags
+      | .error _ => false)
 end IxCCTests.X86.DriverSession.Controls

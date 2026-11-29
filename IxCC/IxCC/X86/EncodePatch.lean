@@ -47,4 +47,29 @@ theorem signed32_checked (value : Int) (fits : fitsSigned32 value = true) :
   simp only [fitsSigned32, decide_eq_true_eq] at fits
   exact BitVec.toInt_ofInt_eq_self (by decide) (by omega) (by omega)
 
+theorem patchSigned8_splice (before after : ByteArray) (a : UInt8) (value : Int) :
+    patchSigned8 (before ++ bytes [a] ++ after) before.size value =
+      .ok (before ++ signed8Bytes value ++ after) := by
+  simp only [patchSigned8, ByteArray.size_append, bytes_size, List.length_cons, List.length_nil]
+  rw [ite_eq_left (by omega)]
+  congr 1
+  apply ByteArray.ext
+  apply Array.toList_inj.mp
+  simp only [ByteArray.set!, Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds, ByteArray.toList_data_append,
+    bytes_list, List.append_assoc, signed8Bytes, byte]
+  change (before.data.toList ++ a :: after.data.toList).set (before.data.toList.length + 0) (signed8Byte value) = _
+  simp only [list_set_after, List.set_cons_zero]
+  rfl
+
+theorem patchSigned8_reject (input : ByteArray) (offset : Nat) (value : Int)
+    (outside : input.size < offset + 1) :
+    patchSigned8 input offset value = .error (.invalidPatch offset input.size) := by
+  simp [patchSigned8, Nat.not_le.mpr outside]
+
+theorem signed8_checked (value : Int) (fits : fitsSigned8 value = true) :
+    (signExtend8 (signed8Byte value)).toBitVec.toInt = value := by
+  rw [signExtend8_ofInt _ fits]
+  simp only [fitsSigned8, decide_eq_true_eq] at fits
+  exact BitVec.toInt_ofInt_eq_self (by decide) (by omega) (by omega)
+
 end IxCC.X86.Encode

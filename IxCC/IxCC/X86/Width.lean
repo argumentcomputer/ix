@@ -101,6 +101,26 @@ theorem signExtend32_bits (value : Imm32) :
         BitVec.getLsbD_allOnes, BitVec.getLsbD_signExtend, msb] <;>
       simp (discharger := omega) [bound, inner] <;> omega
 
+theorem signExtend8_bits (value : UInt8) :
+    (signExtend8 value).toBitVec = value.toBitVec.signExtend 64 := by
+  have sign : value.toBitVec.msb = decide (128 ≤ value.toNat) := by
+    simp [BitVec.msb_eq_decide]
+  by_cases low : value.toNat < 128
+  · have msb : value.toBitVec.msb = false := by simp [sign, Nat.not_le.mpr low]
+    simp [signExtend8, UInt8.lt_iff_toNat_lt, low, UInt8.toBitVec_toUInt64,
+      BitVec.signExtend_eq_setWidth_of_msb_false msb]
+  · have msb : value.toBitVec.msb = true := by simp [sign, Nat.le_of_not_lt low]
+    simp only [signExtend8, UInt8.lt_iff_toNat_lt, UInt8.toNat_ofNat,
+      show (128 : Nat) % 2 ^ 8 = 128 from rfl, low, ↓reduceIte,
+      UInt64.toBitVec_or, UInt8.toBitVec_toUInt64]
+    change value.toBitVec.setWidth 64 ||| ((BitVec.allOnes 56).setWidth 64 <<< 8) = _
+    apply BitVec.eq_of_getLsbD_eq
+    intro index bound
+    by_cases inner : index < 8 <;>
+      simp only [BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_setWidth,
+        BitVec.getLsbD_allOnes, BitVec.getLsbD_signExtend, msb] <;>
+      simp (discharger := omega) [bound, inner] <;> omega
+
 theorem signExtend8_low (value : UInt8) : (signExtend8 value).toNat % 2 ^ 8 = value.toNat := by
   unfold signExtend8
   have bound := value.toNat_lt_size
@@ -150,6 +170,12 @@ theorem norm_low (kind : ImmKind) (value : Word) (present : kind ≠ .none) :
       rw [show (256 : Nat) ^ 4 = 2 ^ 32 from rfl, signExtend32_low, UInt64.toNat_toUInt32]
   | imm64 => rfl
 
+theorem norm_signExtend8 (value : UInt8) : ImmKind.imm8.norm (signExtend8 value) = signExtend8 value := by
+  simp only [ImmKind.norm]
+  congr 1
+  apply UInt8.toNat_inj.mp
+  rw [UInt64.toNat_toUInt8, signExtend8_low]
+
 theorem norm_signExtend32 (value : Imm32) : ImmKind.imm32.norm (signExtend32 value) = signExtend32 value := by
   simp only [ImmKind.norm]
   congr 1
@@ -188,6 +214,13 @@ theorem spill_bound (slot : StackSlot) : 0 < slot.displacement.toNat ∧ slot.di
   simp only [UInt16.size] at bound
   omega
 
+
+theorem signExtend8_ofInt_of_bounds (value : Int) (low : -(2 ^ 7 : Int) ≤ value) (high : value < 2 ^ 7) :
+    (signExtend8 (Int8.ofInt value).toUInt8).toBitVec = BitVec.ofInt 64 value := by
+  rw [signExtend8_bits]
+  change (BitVec.ofInt 8 value).signExtend 64 = _
+  unfold BitVec.signExtend
+  rw [BitVec.toInt_ofInt_eq_self (by decide : 0 < 8) low high]
 
 theorem signExtend32_ofInt_of_bounds (value : Int) (low : -(2 ^ 31 : Int) ≤ value) (high : value < 2 ^ 31) :
     (signExtend32 (Int32.ofInt value).toUInt32).toBitVec = BitVec.ofInt 64 value := by
