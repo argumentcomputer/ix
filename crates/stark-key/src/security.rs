@@ -1,4 +1,4 @@
-//! The security floor every Aiur verifying key must meet (Protocol v6, Fp^3).
+//! The query-phase security floor every Aiur verifying key must meet (Protocol v6, Fp^3).
 //!
 //! Every production key must simultaneously satisfy:
 //! - Conjectured ethSTARK query soundness >= `MIN_CONJECTURED_BITS` (220 bits),
@@ -13,7 +13,8 @@
 //! finite-`m` Johnson, 106.78 bits UD, and 276 bits conjectured. These are
 //! query terms only, not soundness levels (the weakest term decides; the
 //! 32-byte digest alone caps the level at about 128 bits), and no
-//! machine-checked theorem covers the tensor-batched v6 verifier.
+//! machine-checked theorem covers the shipped Rust tensor-batched v6 verifier
+//! (`CertiFRI` proves Lean-model FRI/STARK soundness separately).
 //!
 //! The Lean mirror lives in `Ix/Aiur/Parameters.lean`; a test in the `aiur`
 //! crate checks that they agree.
@@ -65,10 +66,11 @@ pub const MIN_PROVABLE_SECURITY_BITS_128: usize = 128;
 /// `85.3` BHT quantum bits).
 pub const DIGEST_BYTES_BLAKE3_256: usize = 32;
 
-/// Digest width in bytes for the certified 128-bit post-quantum RFC 7693
-/// `BLAKE2b-512` profile (`64` bytes = 512 bits, true 512-bit internal state,
-/// 128-byte block = single-block 2-to-1 Merkle compression; `255.7` classical
-/// BCS collision bits, `170.7` BHT quantum bits, `204.8` CNS bits, `256` Grover bits).
+/// Digest width in bytes for the optional 64-byte RFC 7693 `BLAKE2b-512`
+/// hash parameter constant (`64` bytes = 512 bits, 512-bit internal state,
+/// 128-byte block; ~256 classical / ~170.7 BHT quantum collision bits on the
+/// hash alone — not wired into the shipped BLAKE3-256 prover/verifier, and
+/// post-quantum STARK soundness also requires Grover-halved query-phase bounds).
 pub const DIGEST_BYTES_BLAKE2B512: usize = 64;
 
 /// Legacy 48-byte (384-bit) BLAKE3 XOF digest width constant, retained solely
@@ -205,9 +207,10 @@ pub const fn conjectured_bits(
 /// The numeric floors of [`check_with_shape`] count FRI query-phase bits
 /// only; they read `log_blowup`, `num_queries` and `query_proof_of_work_bits`
 /// and do not depend on the arity or the final-polynomial length. No term
-/// for the commit-phase cost of folding by more than two is counted, and no
-/// machine-checked theorem covers a shape other than [`ShapeLimits::BINARY`]
-/// (`CertiFRI`'s verifier folds by two only).
+/// for the commit-phase cost of folding by more than two is counted in this
+/// check, and no machine-checked theorem covers the shipped Rust verifier
+/// binary (`CertiFRI` proves Lean-model binary and multi-arity 2/4/8 FRI/STARK
+/// soundness separately).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShapeLimits {
   pub max_log_arity: usize,
@@ -216,7 +219,7 @@ pub struct ShapeLimits {
 
 impl ShapeLimits {
   /// Binary folding, constant final polynomial: the only shape [`check`]
-  /// admits, and the one `CertiFRI`'s verifier models.
+  /// admits (higher-arity shapes require [`check_with_shape`]).
   pub const BINARY: Self = Self { max_log_arity: 1, max_log_final_poly_len: 0 };
 }
 
@@ -323,7 +326,7 @@ pub fn check_with_shape(
   let johnson_mb = johnson_millibits(commitment, fri);
   if johnson_mb < MIN_JOHNSON_BITS * 1000 {
     return Err(format!(
-      "FRI parameters below the Johnson security floor: \
+      "FRI parameters below the Johnson query-phase security floor: \
        log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits, \
        at least {MIN_JOHNSON_BITS}.000 required",
       commitment.log_blowup,
@@ -422,7 +425,7 @@ pub fn check_128_johnson(
   let johnson_mb = johnson_millibits(commitment, fri);
   if johnson_mb < MIN_PROVABLE_SECURITY_BITS_128 * 1000 {
     return Err(format!(
-      "FRI parameters below the 128-bit Johnson security floor: \
+      "FRI parameters below the 128-bit Johnson query-phase security floor: \
        log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits, \
        at least {MIN_PROVABLE_SECURITY_BITS_128}.000 required",
       commitment.log_blowup,
@@ -598,7 +601,9 @@ mod tests {
     assert_eq!(johnson_millibits(&cp, &fp), 127_915);
     assert!(johnson_millibits(&cp, &fp) < MIN_JOHNSON_BITS * 1000);
 
-    // Protocol v6 default (2, 128, 0, 20): 142.240b finite-m Johnson (+14.24b headroom).
+    // Protocol v6 default (2, 128, 0, 20): 142.240b finite-m Johnson query-phase
+    // term (not an overall soundness level; 32-byte BLAKE3 caps collision
+    // resistance around ~128b classical).
     let (cp, fp) = parameters(2, 128, 0, 20);
     assert_eq!(johnson_millibits(&cp, &fp), 142_240);
   }

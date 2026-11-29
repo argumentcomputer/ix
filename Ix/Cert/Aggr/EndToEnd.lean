@@ -15,7 +15,9 @@ explicit `AcceptedAggrTree` witness tree down to:
   including every Shape `10` (`aggr_range_leaf`) shard verification,
 - Multi-node ROM tree error union bound (`tree_rom_error_bound`),
 - Inductive 19-shape soundness (`Aggr.aggrDerivation19_checkEnv_sound`,
-  `aggrDerivation19_linked_checkEnv_sound`, `catalog_sound`, `dynamicLink_sound`),
+  `Aggr.aggrDerivation19_linked_checkEnv_sound`, `Aggr.aggrDerivation19_catalog_sound`,
+  `Aggr.aggrDerivation19_dynamicLink_sound`, lifted here to `aggregated_root_catalog_sound` and
+  `aggregated_root_dynamicLink_sound`),
 - Tier 1 & Tier 2 dynamic linking (`Ix.DynamicLink.Soundness`): Mode 2 (`@Eq` `Claim.check`)
   discharges into distinct validators `14`/`15` (`10 → 14` / `11 → 15`, zero external circuits,
   never aliasing direct validators `3`/`4`), whereas Mode 3a

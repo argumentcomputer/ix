@@ -1,4 +1,4 @@
-# Ix: a zero-knowledge proof-carrying code platform
+# Ix: a succinct proof-carrying code platform
 
 > We have just folded space from Ix. Many machines on Ix. New machines.
 
@@ -7,8 +7,9 @@
 -----------
 
 The Ix platform enables the compilation of [Lean
-4](https://github.com/leanprover/lean4) programs into zero-knowledge succinct
-non-interactive arguments of knowledge (zk-SNARKs). This allows the execution
+4](https://github.com/leanprover/lean4) programs into succinct
+non-interactive cryptographic proofs (transparent multi-STARKs by default, with
+optional blinded STARK and KZG/PLONK compression targeting zk-SNARKs). This allows the execution
 and typechecking of any Lean program to be verified by performing a
 sub-100-millisecond operation against an approximately 1 kilobyte certificate,
 regardless of the size of the original Lean program. In fact, the correctness of
@@ -32,8 +33,11 @@ artifact that demonstrates some formal property to the user, in **zkPCC** this
 proof artifact may be kept private, which opens up new possibilities for economic
 transactions over proofs. Today this is a goal, not a property of the default
 proofs: the proofs `ix prove` writes are transparent (not zero-knowledge),
-hiding is designed only for `ix compress --stark-128-zk` and the final
-PLONK/Groth16 proofs, and no hiding property is formally stated for any of them.
+hiding is designed only for `ix compress --stark-128-zk` and final
+PLONK proofs; `CertiFRI` (`e815d47`) proves an honest-verifier zero-knowledge
+(HVZK) theorem in the random-oracle model for a Lean model of `v6-zk` (bound
+$N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$), while no hiding
+property is proved for the shipped Rust provers.
 
 > :warning: **This repository is a pre-alpha work in progress and should not be used for any purpose.**
 

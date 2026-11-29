@@ -1411,17 +1411,16 @@ mod tests {
     let mut bls_acc = Vec::with_capacity(bls12_381::ACCUMULATOR_WORDS);
     bls_acc.extend(bls12_381::encode_g1(bls_srs.g1[1]));
     bls_acc.extend(bls12_381::encode_g1(-bls_srs.g1[0]));
-    let err_bls = check_bls12_381_native_outputs(
-      bls12_381::ACCUMULATOR_WORDS,
-      &bls_acc,
-    )
-    .unwrap_err();
+    let err_bls =
+      check_bls12_381_native_outputs(bls12_381::ACCUMULATOR_WORDS, &bls_acc)
+        .unwrap_err();
     assert!(
       err_bls.contains("outputs == 0"),
       "unexpected BLS12-381 error: {err_bls}"
     );
     assert!(
-      check_bls12_381_native_outputs(bls12_381::ACCUMULATOR_WORDS, &[]).is_err()
+      check_bls12_381_native_outputs(bls12_381::ACCUMULATOR_WORDS, &[])
+        .is_err()
     );
     assert!(check_bls12_381_native_outputs(1, &[Bls12381.one()]).is_err());
   }

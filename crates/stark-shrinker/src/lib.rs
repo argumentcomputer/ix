@@ -138,7 +138,7 @@ impl VerifyReport {
           .to_owned()
       },
       ShrinkMode::Stark128Zk => format!(
-        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; no hiding property is stated or proved)",
+        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; CertiFRI proves Lean-model ROM HVZK, while no hiding property is proved for the shipped Rust prover)",
         self.zk_randomizer_width, self.min_log_degree
       ),
     };
@@ -1027,7 +1027,11 @@ mod tests {
       .expect("--stark-128-zk verify failed");
     assert_eq!(rep_zk.mode, ShrinkMode::Stark128Zk);
     assert!(rep_zk.banner().contains("BLINDED"));
-    assert!(rep_zk.banner().contains("no hiding property is stated"));
+    assert!(
+      rep_zk
+        .banner()
+        .contains("no hiding property is proved for the shipped Rust prover")
+    );
     assert!(rep_zk.banner().contains("W_R=4"));
     assert!(rep_zk.banner().contains("min_log_degree=8"));
     eprintln!(

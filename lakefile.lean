@@ -1118,10 +1118,10 @@ def kernelBridgeFences : List String := [
 own that requires `IxCK` and `IxCC` by path: a conditional simulation lemma
 between IxCC's source evaluator and the kernel's reduction; its README states
 the scope), whose modules treat warnings as errors and whose audit module
-holds the axiom fences, then check that the fenced theorems are exactly
-`kernelBridgeFences` and that no `#print axioms` is unguarded. Run from the
-repository root. The merge-queue kernel partition runs it beside
-`check-kernel --with-model`. -/
+holds the axiom fences, check that the fenced theorems are exactly
+`kernelBridgeFences` with no unguarded `#print axioms`, and replay the full
+project import closure through Lean's kernel (`Scripts/KernelReplay.lean`).
+Run from the repository root. -/
 script "check-kernel-bridge" (args) := do
   unless args.isEmpty do
     IO.eprintln "usage: lake run check-kernel-bridge"
@@ -1146,7 +1146,11 @@ script "check-kernel-bridge" (args) := do
       fenced.eraseDups.length == fenced.length do
     IO.eprintln s!"kernel-bridge fence inventory changed: missing {missing}, unlisted {extra}, unguarded {unguarded}, {fenced.length - fenced.eraseDups.length} duplicates"
     return 1
-  IO.println s!"Kernel bridge checks passed: {fenced.length} exact axiom fences."
+  runChecked "lake" #["-d", "Models/KernelBridge", "env", "lean", "--run",
+    "Scripts/KernelReplay.lean", "--jobs", "8",
+    "--tree", "Models/KernelBridge/IxKernelBridge:IxKernelBridge",
+    "IxKernelBridge", "IxKernelBridge.Audit"]
+  IO.println s!"Kernel bridge checks passed: {fenced.length} exact axiom fences and full-closure kernel replay."
   return 0
 
 end IxCK

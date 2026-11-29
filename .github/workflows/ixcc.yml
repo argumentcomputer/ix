@@ -2,8 +2,8 @@ name: IxCC
 
 # The certified compiler's required checks: every `ixcc-*` check of the flake
 # (IxCC/docs/ci.md). CI Jobs (ci.yml) calls this on pull requests and main
-# pushes whose changes reach IxCC; Merge tests (merge-tests.yml) calls it on
-# every merge group.
+# pushes whose changes reach IxCC, alongside `ixcc-kernel-replay` (full-closure
+# Lean kernel replay over `IxCC`, `IxCCCorrect`, and `IxCCGrounding`).
 #
 # IxCC's trust ledger (IxCC/docs/trusted-externs.json, policy.repository)
 # pins this file by its SHA-256 (integrity.repository_files) and audits the

@@ -19,13 +19,33 @@ use serde::{Deserialize, Serialize};
 use std::{
   collections::{HashMap, VecDeque},
   fs,
+  io::Write,
   path::{Path, PathBuf},
   process::Command,
-  sync::{Condvar, Mutex},
+  sync::{
+    Condvar, Mutex,
+    atomic::{AtomicU64, Ordering},
+  },
   time::Instant,
 };
 
 const COMPLETE_FORMAT: &str = "ix-aiur-export-complete-v1";
+static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn sync_path(path: &Path) -> Result<(), String> {
+  let target = if path.as_os_str().is_empty() { Path::new(".") } else { path };
+  fs::File::open(target).and_then(|f| f.sync_all()).map_err(io(target))
+}
+
+fn write_synced_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+  let mut file = fs::OpenOptions::new()
+    .write(true)
+    .create_new(true)
+    .open(path)
+    .map_err(io(path))?;
+  file.write_all(bytes).map_err(io(path))?;
+  file.sync_all().map_err(io(path))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -476,8 +496,8 @@ impl Exports {
     json_field: Option<Field>,
     input: &[u8],
   ) -> Result<Vec<u8>, String> {
-    match (&self.runner, effective, json_field) {
-      (Runner::Broker(_), Some(f), None) if f != Field::Bn254 => {
+    match (effective, json_field) {
+      (Some(f), None) if f != Field::Bn254 => {
         let mut value: serde_json::Value = serde_json::from_slice(input)
           .map_err(|e| format!("exporter input.json: {e}"))?;
         if let Some(obj) = value.as_object_mut() {
@@ -625,17 +645,17 @@ impl Exports {
     base: &Path,
   ) -> Result<(PathBuf, CompleteMarker), String> {
     fs::create_dir_all(base).map_err(io(base))?;
+    let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
     let staging = base.join(format!(
-      ".tmp-{}-{}",
+      ".tmp-{}-{seq}-{}",
       std::process::id(),
       std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos())
     ));
-    fs::create_dir_all(&staging).map_err(io(&staging))?;
+    fs::create_dir(&staging).map_err(io(&staging))?;
     let result = (|| -> Result<CompleteMarker, String> {
-      fs::write(staging.join("input.json"), staged_input)
-        .map_err(io(&staging))?;
+      write_synced_new(&staging.join("input.json"), staged_input)?;
       let _ = check_input_artifact(staged_input, &staging)?;
       match &self.runner {
         Runner::Binaries { wide, tiling2 } => {
@@ -670,10 +690,15 @@ impl Exports {
       }
       let marker =
         self.build_complete_marker(kind, key, staged_input, &staging)?;
+      sync_path(&staging.join("layout.json"))?;
+      sync_path(&staging.join("fixed.bin"))?;
+      if kind == Kind::Tiling2 {
+        sync_path(&staging.join("tables.bin"))?;
+      }
       let marker_bytes =
         serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?;
-      fs::write(staging.join("complete"), &marker_bytes)
-        .map_err(io(&staging))?;
+      write_synced_new(&staging.join("complete"), &marker_bytes)?;
+      sync_path(&staging)?;
       Ok(marker)
     })();
     match result {
@@ -683,6 +708,53 @@ impl Exports {
         Err(error)
       },
     }
+  }
+
+  fn export_with_field_and_marker(
+    &self,
+    kind: Kind,
+    field: Option<Field>,
+    input: &[u8],
+  ) -> Result<(Entry, CompleteMarker), String> {
+    let started = Instant::now();
+    let (effective, json_field) = resolve_export_field(field, input)?;
+    let key = self.key_with_field(kind, field, input)?;
+    let staged_input = self.staged_input_bytes(effective, json_field, input)?;
+    let base = self.root.join("exports").join(kind.name());
+    let dir = base.join(&key);
+    if dir.exists() {
+      let marker =
+        self.verify_complete_entry(kind, &key, &staged_input, &dir)?;
+      return Ok((
+        Entry {
+          dir,
+          key,
+          cached: true,
+          seconds: started.elapsed().as_secs_f64(),
+        },
+        marker,
+      ));
+    }
+    let (staging, marker) =
+      self.run_in_staging(kind, &key, effective, &staged_input, &base)?;
+    let marker = if fs::rename(&staging, &dir).is_err() {
+      // Another thread or process published the same entry first; verify its
+      // marker before adopting it.
+      let _ = fs::remove_dir_all(&staging);
+      self.verify_complete_entry(kind, &key, &staged_input, &dir)?
+    } else {
+      sync_path(&base)?;
+      marker
+    };
+    Ok((
+      Entry {
+        dir,
+        key,
+        cached: false,
+        seconds: started.elapsed().as_secs_f64(),
+      },
+      marker,
+    ))
   }
 
   /// The export of `input` (stored as `input.json` byte for byte), from the
@@ -704,35 +776,7 @@ impl Exports {
     field: Option<Field>,
     input: &[u8],
   ) -> Result<Entry, String> {
-    let started = Instant::now();
-    let (effective, json_field) = resolve_export_field(field, input)?;
-    let key = self.key_with_field(kind, field, input)?;
-    let staged_input = self.staged_input_bytes(effective, json_field, input)?;
-    let base = self.root.join("exports").join(kind.name());
-    let dir = base.join(&key);
-    if dir.exists() {
-      self.verify_complete_entry(kind, &key, &staged_input, &dir)?;
-      return Ok(Entry {
-        dir,
-        key,
-        cached: true,
-        seconds: started.elapsed().as_secs_f64(),
-      });
-    }
-    let (staging, _marker) =
-      self.run_in_staging(kind, &key, effective, &staged_input, &base)?;
-    if fs::rename(&staging, &dir).is_err() {
-      // Another process published the same entry first; verify its marker
-      // before adopting it.
-      let _ = fs::remove_dir_all(&staging);
-      self.verify_complete_entry(kind, &key, &staged_input, &dir)?;
-    }
-    Ok(Entry {
-      dir,
-      key,
-      cached: false,
-      seconds: started.elapsed().as_secs_f64(),
-    })
+    self.export_with_field_and_marker(kind, field, input).map(|(e, _)| e)
   }
 
   /// Clean-state export bypassing cache reuse: always runs the exporter into
@@ -791,6 +835,8 @@ impl Exports {
           dir.display()
         ));
       }
+    } else {
+      sync_path(&base)?;
     }
     Ok(Entry {
       dir,
@@ -807,6 +853,11 @@ impl Exports {
     bytes: &[u8],
     digest: &str,
   ) -> Result<PathBuf, String> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+      return Err(format!(
+        "export artifact digest must be 64 ASCII hex chars, got {digest:?}"
+      ));
+    }
     let actual = blake3::hash(bytes).to_hex().to_string();
     if actual != digest.to_ascii_lowercase() {
       return Err(format!(
@@ -819,10 +870,16 @@ impl Exports {
       return std::path::absolute(&path).map_err(|e| e.to_string());
     }
     fs::create_dir_all(&directory).map_err(io(&directory))?;
-    let staging = directory.join(format!(".{actual}.{}", std::process::id()));
-    fs::write(&staging, bytes)
-      .and_then(|()| fs::rename(&staging, &path))
-      .map_err(io(&path))?;
+    let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staging =
+      directory.join(format!(".{actual}.{}.{seq}", std::process::id()));
+    let write_res = write_synced_new(&staging, bytes)
+      .and_then(|()| fs::rename(&staging, &path).map_err(io(&path)));
+    if let Err(err) = write_res {
+      let _ = fs::remove_file(&staging);
+      return Err(err);
+    }
+    sync_path(&directory)?;
     std::path::absolute(&path).map_err(|e| e.to_string())
   }
 }
@@ -840,13 +897,29 @@ impl stark_verifier::compress_wrap::WideExporter for WideSource<'_> {
     input: &serde_json::Value,
   ) -> Result<(Vec<u8>, Vec<u8>), String> {
     let input = serde_json::to_vec_pretty(input).map_err(|e| e.to_string())?;
-    let entry = self.0.export(Kind::Wide, &input)?;
-    let layout = entry.layout();
-    let fixed = entry.fixed();
-    Ok((
-      fs::read(&layout).map_err(io(&layout))?,
-      fs::read(&fixed).map_err(io(&fixed))?,
-    ))
+    let (entry, marker) =
+      self.0.export_with_field_and_marker(Kind::Wide, None, &input)?;
+    let layout_path = entry.layout();
+    let fixed_path = entry.fixed();
+    let layout = fs::read(&layout_path).map_err(io(&layout_path))?;
+    let actual_layout = blake3::hash(&layout).to_hex().to_string();
+    if actual_layout != marker.layout_blake3 {
+      return Err(format!(
+        "{}: layout.json BLAKE3 {actual_layout} differs from complete marker {}",
+        layout_path.display(),
+        marker.layout_blake3
+      ));
+    }
+    let fixed = fs::read(&fixed_path).map_err(io(&fixed_path))?;
+    let actual_fixed = blake3::hash(&fixed).to_hex().to_string();
+    if actual_fixed != marker.fixed_blake3 {
+      return Err(format!(
+        "{}: fixed.bin BLAKE3 {actual_fixed} differs from complete marker {}",
+        fixed_path.display(),
+        marker.fixed_blake3
+      ));
+    }
+    Ok((layout, fixed))
   }
 }
 
@@ -1096,6 +1169,96 @@ mod tests {
     fs::write(entry.dir.join("complete"), &orig_complete).unwrap();
     fs::write(&artifact_path, b"corrupted-artifact").unwrap();
     assert!(exports.export(Kind::Tiling2, &input).is_err());
+
+    exports.close();
+    server.join().unwrap();
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn concurrent_same_pid_artifact_and_export_staging_never_collides() {
+    let tmp = temp_dir("concurrent-n5");
+    let broker = std::sync::Arc::new(Broker::default());
+    let server = spawn_mock_broker(
+      std::sync::Arc::clone(&broker),
+      b"fixed-n5-concurrent",
+      b"tables-n5-concurrent",
+    );
+    let exports = std::sync::Arc::new(
+      Exports::new(
+        &tmp.join("cache"),
+        Runner::Broker(std::sync::Arc::clone(&broker)),
+        Some([0x55; 32]),
+      )
+      .unwrap(),
+    );
+
+    let payload = b"shared-concurrent-ixa-payload";
+    let digest = blake3::hash(payload).to_hex().to_string();
+    let art_handles: Vec<_> = (0..8)
+      .map(|_| {
+        let exp = std::sync::Arc::clone(&exports);
+        let d = digest.clone();
+        std::thread::spawn(move || exp.artifact(payload, &d).unwrap())
+      })
+      .collect();
+    let art_paths: Vec<_> =
+      art_handles.into_iter().map(|h| h.join().unwrap()).collect();
+    for p in &art_paths {
+      assert_eq!(p, &art_paths[0]);
+      assert!(p.is_absolute());
+    }
+
+    let input = serde_json::to_vec(&json!({
+      "format": "ix-wide-input-1",
+      "artifact": &art_paths[0],
+      "artifact_blake3": digest,
+    }))
+    .unwrap();
+    let exp_handles: Vec<_> = (0..8)
+      .map(|_| {
+        let exp = std::sync::Arc::clone(&exports);
+        let inp = input.clone();
+        std::thread::spawn(move || exp.export(Kind::Wide, &inp).unwrap())
+      })
+      .collect();
+    let entries: Vec<_> =
+      exp_handles.into_iter().map(|h| h.join().unwrap()).collect();
+    for e in &entries {
+      assert_eq!(e.key, entries[0].key);
+    }
+
+    // Runner::Binaries and Runner::Broker share identical staged input & cache
+    // entry for explicit non-BN254 field even when "field" is absent from input.
+    let bin_dir = tmp.join("bins");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let wide = bin_dir.join("wide.sh");
+    let tiling2 = bin_dir.join("tiling2.sh");
+    write_mock_exporter(&wide);
+    write_mock_exporter(&tiling2);
+    let bin_cache = tmp.join("shared-field-cache");
+    let bin_exports = Exports::new(
+      &bin_cache,
+      Runner::Binaries { wide: wide.clone(), tiling2 },
+      None,
+    )
+    .unwrap();
+    let bls_input = br#"{"format":"ix-wide-input-1","width":4}"#;
+    let bin_entry = bin_exports
+      .export_with_field(Kind::Wide, Some(Field::Bls12381), bls_input)
+      .unwrap();
+    let wide_id = *blake3::hash(&fs::read(&wide).unwrap()).as_bytes();
+    let broker_exports = Exports::new(
+      &bin_cache,
+      Runner::Broker(std::sync::Arc::clone(&broker)),
+      Some(wide_id),
+    )
+    .unwrap();
+    let hit = broker_exports
+      .export_with_field(Kind::Wide, Some(Field::Bls12381), bls_input)
+      .unwrap();
+    assert!(hit.cached);
+    assert_eq!(hit.key, bin_entry.key);
 
     exports.close();
     server.join().unwrap();

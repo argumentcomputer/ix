@@ -232,12 +232,14 @@ fn prove_scs(run: Scs<'_, '_>) -> Result<(), Error> {
     statement,
   } = run;
   if entry == NARROW_ACCUMULATOR_ENTRY || entry == ACCUMULATOR_ENTRY {
-    return Err(format!(
-      "entry {entry:?} defers pairing checks to scs.outputs, which native \
+    return Err(
+      format!(
+        "entry {entry:?} defers pairing checks to scs.outputs, which native \
        PLONK-SCS does not constrain in-circuit; use a self-contained \
        outputs == 0 entry such as {ENTRY:?}"
-    )
-    .into());
+      )
+      .into(),
+    );
   }
   let started = Instant::now();
   let scs_sha256 = sha256.join().map_err(|_err| "SCS digest thread")??;
@@ -258,13 +260,15 @@ fn prove_scs(run: Scs<'_, '_>) -> Result<(), Error> {
     let scs_bytes = fs::read(path)?;
     let parsed = ScsFile::<Bn254Curve>::parse(&scs_bytes)?;
     if !parsed.outputs.is_empty() {
-      return Err(format!(
-        "native PLONK-SCS does not synthesize in-circuit pairing constraints \
+      return Err(
+        format!(
+          "native PLONK-SCS does not synthesize in-circuit pairing constraints \
          for deferred scs.outputs (got {} output wires); self-contained \
          outputs == 0 circuits are required",
-        parsed.outputs.len()
-      )
-      .into());
+          parsed.outputs.len()
+        )
+        .into(),
+      );
     }
     let domain = domain_size_for_scs(&parsed)?;
     eprintln!("{} gates, domain {domain}", parsed.gates_count);
@@ -416,12 +420,14 @@ fn main() -> Result<(), Error> {
   if !stage_only
     && (entry == NARROW_ACCUMULATOR_ENTRY || entry == ACCUMULATOR_ENTRY)
   {
-    return Err(format!(
-      "refusing to prove accumulator entry {entry:?}: native PLONK-SCS does \
+    return Err(
+      format!(
+        "refusing to prove accumulator entry {entry:?}: native PLONK-SCS does \
        not synthesize in-circuit pairing constraints for deferred scs.outputs \
        and requires self-contained outputs == 0 circuits (e.g. {ENTRY:?})"
-    )
-    .into());
+      )
+      .into(),
+    );
   }
   let narrow = Path::new(narrow);
   let out = Path::new(out);
@@ -521,12 +527,14 @@ fn main() -> Result<(), Error> {
     .with_map_overrides(&maps)?
     .execute(entry, arguments.clone())?;
   if !stage_only && !record.output.is_empty() {
-    return Err(format!(
-      "entry {entry:?} returned {} deferred output words; native PLONK-SCS \
+    return Err(
+      format!(
+        "entry {entry:?} returned {} deferred output words; native PLONK-SCS \
        requires self-contained outputs == 0 circuits",
-      record.output.len()
-    )
-    .into());
+        record.output.len()
+      )
+      .into(),
+    );
   }
   if stage_only
     && (entry == NARROW_ACCUMULATOR_ENTRY || entry == ACCUMULATOR_ENTRY)
@@ -537,7 +545,9 @@ fn main() -> Result<(), Error> {
     if ark_bn254::Bn254::multi_pairing(pair, [anchors[0], anchors[1]]).0
       != <ark_bn254::Bn254 as Pairing>::TargetField::from(1u8)
     {
-      return Err("terminal accumulator fails the Ignition pairing check".into());
+      return Err(
+        "terminal accumulator fails the Ignition pairing check".into(),
+      );
     }
   }
   phases.record("execute", started);

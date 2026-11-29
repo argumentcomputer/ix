@@ -171,10 +171,7 @@ impl<C: KzgCurve> PlonkAccelerator<C> {
     assert!(n.is_power_of_two() && polys.iter().all(|p| p.len() == n));
     #[cfg(feature = "cuda")]
     if self.use_cuda && (n.ilog2() as usize) >= CUDA_FFT_MIN_LOG {
-      let mut out: Vec<Vec<C::Fr>> =
-        polys.iter().map(|p| (*p).to_vec()).collect();
-      cuda_impl::fft_batch_in_place::<C>(&mut out, false, shift);
-      return out;
+      return cuda_impl::fft_batch::<C>(polys, false, shift);
     }
     let domain = Radix2EvaluationDomain::<C::Fr>::new(n)
       .expect("valid radix-2 domain")
@@ -215,25 +212,9 @@ impl<C: KzgCurve> PlonkAccelerator<C> {
 
 #[cfg(feature = "cuda")]
 mod cuda_impl {
-  use crate::kzg::cuda::{CudaCurve, FftJob};
+  use crate::kzg::cuda::{fft_host_columns, msm_columns};
   use crate::kzg::curve::{G1AffineOf, G1ProjectiveOf, KzgCurve};
-  use ark_ff::{Field, PrimeField};
-  use std::ffi::c_void;
-
-  #[repr(C)]
-  struct NativeFftJob {
-    input: *const [u64; 4],
-    resident_input: *const c_void,
-    output: *mut [u64; 4],
-    input_count: usize,
-    resident_output: *mut *mut c_void,
-  }
-
-  const _: () = {
-    assert!(size_of::<NativeFftJob>() == size_of::<FftJob>());
-    assert!(align_of::<NativeFftJob>() == align_of::<FftJob>());
-    assert!(size_of::<NativeFftJob>() == 40);
-  };
+  use ark_ff::PrimeField;
 
   pub(super) fn ensure_device<C: KzgCurve>() -> Result<i32, String> {
     let fq = C::fq_abi_triple();
@@ -263,86 +244,32 @@ mod cuda_impl {
     Ok(ordinal)
   }
 
-  /// RAII guard owning a GPU MSM context allocated by `C::ffi_msm_create`,
-  /// ensuring `C::ffi_msm_destroy` runs even if an invoke panics/unwinds.
-  struct MsmContextGuard<C: KzgCurve> {
-    device: i32,
-    context: *mut c_void,
-    _curve: std::marker::PhantomData<C>,
-  }
-
-  impl<C: KzgCurve> MsmContextGuard<C> {
-    fn create(device: i32, bases: &[G1AffineOf<C>]) -> Self {
-      let mut context: *mut c_void = std::ptr::null_mut();
-      let code = unsafe {
-        C::ffi_msm_create(
-          device,
-          &mut context,
-          bases.as_ptr().cast(),
-          bases.len(),
-        )
-      };
-      assert_eq!(code, 0, "native PLONK CUDA MSM upload failed ({code})");
-      assert!(!context.is_null());
-      Self { device, context, _curve: std::marker::PhantomData }
-    }
-
-    fn as_ptr(&self) -> *mut c_void {
-      self.context
-    }
-
-    fn destroy(mut self) {
-      let ctx = std::mem::replace(&mut self.context, std::ptr::null_mut());
-      if !ctx.is_null() {
-        let destroy_code = unsafe { C::ffi_msm_destroy(self.device, ctx) };
-        assert_eq!(
-          destroy_code, 0,
-          "native PLONK CUDA MSM destroy failed ({destroy_code})"
-        );
-      }
-    }
-  }
-
-  impl<C: KzgCurve> Drop for MsmContextGuard<C> {
-    fn drop(&mut self) {
-      let ctx = std::mem::replace(&mut self.context, std::ptr::null_mut());
-      if !ctx.is_null() {
-        // Best-effort cleanup during unwind without risking a double-panic.
-        let _ = unsafe { C::ffi_msm_destroy(self.device, ctx) };
-      }
-    }
-  }
-
+  /// Dispatches through `crate::kzg::cuda::msm_columns`, which acquires
+  /// exclusive per-device `Devices` leases (preventing `TransferRing` races
+  /// across concurrent KZG/PLONK/Groth16 callers) and chunks large MSMs to
+  /// stay within each device's VRAM budget.
   pub(super) fn msm_batch<C: KzgCurve>(
     bases: &[G1AffineOf<C>],
     columns: &[&[C::Fr]],
   ) -> Vec<G1ProjectiveOf<C>> {
-    let device = ensure_device::<C>().expect("CUDA device validated");
-    let guard = MsmContextGuard::<C>::create(device, bases);
+    msm_columns::<C>(bases, columns)
+  }
 
-    let mut results = Vec::with_capacity(columns.len());
-    for scalars in columns {
-      let mut out = [C::FqLimbs::default(); 3];
-      let code = unsafe {
-        C::ffi_msm_invoke(
-          device,
-          guard.as_ptr(),
-          &mut out,
-          scalars.as_ptr().cast(),
-          scalars.len(),
-          std::ptr::null(),
-        )
-      };
-      assert_eq!(code, 0, "native PLONK CUDA MSM invoke failed ({code})");
-      results.push(G1ProjectiveOf::<C>::new_unchecked(
-        C::fq_from_mont_limbs_unchecked(out[0]),
-        C::fq_from_mont_limbs_unchecked(out[1]),
-        C::fq_from_mont_limbs_unchecked(out[2]),
-      ));
+  /// Dispatches through `crate::kzg::cuda::fft_host_columns`, which acquires
+  /// exclusive per-device `Devices` leases and sizes the FFT queue to each
+  /// device's VRAM budget.
+  pub(super) fn fft_batch<C: KzgCurve>(
+    polys: &[&[C::Fr]],
+    inverse: bool,
+    shift: C::Fr,
+  ) -> Vec<Vec<C::Fr>> {
+    if polys.is_empty() {
+      return Vec::new();
     }
-
-    guard.destroy();
-    results
+    let n = polys[0].len();
+    let lg = n.ilog2() as usize;
+    assert!(lg <= C::MAX_FFT_LOG, "domain exceeds CUDA FFT limit");
+    fft_host_columns::<C>(polys, lg, inverse, shift)
   }
 
   pub(super) fn fft_batch_in_place<C: KzgCurve>(
@@ -350,38 +277,11 @@ mod cuda_impl {
     inverse: bool,
     shift: C::Fr,
   ) {
-    let device = ensure_device::<C>().expect("CUDA device validated");
-    let n = polys[0].len();
-    let lg = n.ilog2();
-    assert!((lg as usize) <= C::MAX_FFT_LOG, "domain exceeds CUDA FFT limit");
-    let effective_shift =
-      if inverse { shift.inverse().unwrap() } else { shift };
-    let mut outputs: Vec<Vec<C::Fr>> =
-      polys.iter().map(|_| vec![C::FR_ZERO; n]).collect();
-    let jobs: Vec<NativeFftJob> = polys
-      .iter()
-      .zip(&mut outputs)
-      .map(|(inp, out)| NativeFftJob {
-        input: inp.as_ptr().cast(),
-        resident_input: std::ptr::null(),
-        output: out.as_mut_ptr().cast(),
-        input_count: n,
-        resident_output: std::ptr::null_mut(),
-      })
-      .collect();
-    let slots = jobs.len().min(2);
-    let code = unsafe {
-      C::ffi_fft_batch(
-        device,
-        jobs.as_ptr().cast(),
-        jobs.len(),
-        lg,
-        inverse,
-        C::fr_mont_limbs_ref(&effective_shift),
-        slots,
-      )
-    };
-    assert_eq!(code, 0, "native PLONK CUDA FFT batch failed ({code})");
+    if polys.is_empty() {
+      return;
+    }
+    let refs: Vec<&[C::Fr]> = polys.iter().map(Vec::as_slice).collect();
+    let outputs = fft_batch::<C>(&refs, inverse, shift);
     for (dst, src) in polys.iter_mut().zip(outputs) {
       *dst = src;
     }

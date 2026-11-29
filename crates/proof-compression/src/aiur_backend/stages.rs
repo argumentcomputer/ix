@@ -811,9 +811,7 @@ impl Stages {
       "statement": hex(&derived_stmt),
     });
     if root_prefix.is_some() {
-      let abs_vk =
-        std::path::absolute(&meta.vk_path).map_err(|e| e.to_string())?;
-      let bundle = pins.to_bundle(Some(abs_vk));
+      let bundle = pins.to_bundle(None);
       let bundle_bytes =
         serde_json::to_vec_pretty(&bundle).map_err(|e| e.to_string())?;
       let bundle_path = self.out.join("l3-verifier.json");

@@ -2,34 +2,47 @@ import Aiur.Plonk.Scs
 import Ix.Cert.AiurCompression.DeferredFold
 import Ix.Cert.AiurCompression.StatementBinding
 
-/-! # Deployed `ix-aiur-scs-v1` Outer Native PLONK Relation & Two-Pair BN254 Pairing Check
+/-! # Deferred-Output `ix-aiur-scs-v1` Outer Native PLONK Relation & External Two-Pair BN254 Pairing Model
 
-Models the deployed L3 BN254 terminal pure-Rust PLONK + BSB22 verifier
+Models the **deferred-output** L3 BN254 terminal contract (`CompressFinalNarrow::verify_accumulator_v1`)
+composed over an `ix-aiur-scs-v1` PLONK + BSB22 constraint system
 (`crates/proof-compression/src/aiur_backend/plonk/native/{mod,scs_file,preprocess,prover,verifier,solidity}.rs`,
 `crates/proof-compression/src/aiur_backend/plonk/scs.rs`,
-`crates/proof-compression/src/aiur_backend/stages/terminal.rs`,
 `crates/proof-compression/src/aiur_backend/l3_verifier.rs`, and on-chain adapter
 `contracts/plonk/src/IxL3PlonkVerifier.sol`), replacing the legacy `"ix/outer-ir/v1"`
-`ρ`-folded four-point outer relation:
+`ρ`-folded four-point outer relation.
 
+**Terminal Model Status (post-`32a819797` / C-1):**
+This module models the deferred-output `CompressFinalNarrow::verify_accumulator_v1` external-pairing
+contract, in which the SCS emits `18` output wires (`2 × 9` `affine-u80-v1` words) and an external
+verifier enforces the two-pair BN254 pairing equation (`AiurScsOuterAccepted.pairingHolds`).
+In the shipped codebase, native Rust PLONK (`crates/proof-compression/src/aiur_backend/stages/terminal.rs`)
+currently **refuses** deferred-output circuits (`check_bn254_native_outputs` and
+`check_bls12_381_native_outputs` reject `scs.outputs != 0`, and `validate_terminal_entry` rejects
+`CompressFinalNarrow::verify_accumulator_v1` and `CompressFinal::verify_accumulator_v1`), defaulting
+instead to the self-contained `outputs == 0` terminal `CompressFinal::verify_v1` (which checks the
+BN254 pairing in-circuit via `BN254Pairing::check_chunks`). Neither `l3_verifier.rs` nor
+`IxL3PlonkVerifier.sol` checks an external pairing on SCS outputs.
+
+Modeled contract components:
 1. **Constraint system (`Aiur.Plonk.Scs BN254Fr`):**
    Every gate, selector, coefficient, BSB22 commitment wire list, and `γ` challenge wire is
    loaded verbatim from the SHA-256-pinned `ix-aiur-scs-v1` file (`aiurScsMagic = "ixscs001"`,
    parsed by `plonk::native::scs_file::ScsFile::parse`).
    Wires `0` and `1` carry the two 128-bit public statement limbs `(stmtLow, stmtHigh)`, derived
    from constructor-pinned keys/prefixes by `IxL3PlonkVerifier.sol` and `l3_verifier.rs`.
-2. **Two-pair BN254 `PairingCheck` (`check_bn254_native_outputs` in `stages/terminal.rs`):**
-   The `18` output wires (`2 × 9` `affine-u80-v1` words) are range-checked as canonical
-   `4 × u80/u14` `Fq` coordinates with canonical boolean infinity flags, checked on `G1`
-   via `Bn254AffineCodec`, and constrained by the plain two-pair pairing equation
-   `e(d0, anchors.1) · e(d1, anchors.2) = 1` (`bn254DeferredVal bp anchors (d0, d1) = 1`).
+2. **External two-pair BN254 `PairingCheck` (`AiurScsPairingCheck`):**
+   Models the deferred-output contract in which `18` output wires (`2 × 9` `affine-u80-v1` words)
+   are range-checked as canonical `4 × u80/u14` `Fq` coordinates with canonical boolean infinity
+   flags, decoded onto `G1` via `Bn254AffineCodec`, and constrained by
+   `e(d0, anchors.1) · e(d1, anchors.2) = 1` (`bn254DeferredVal bp anchors (d0, d1) = 1`) — carried
+   here as the witness field `AiurScsOuterAccepted.pairingHolds` (not enforced by the current
+   `outputs == 0` native PLONK terminal).
 3. **Verifying-key digest binding (`aiur_scs_outer_sound`):**
-   An accepted outer witness (`plonk::native::verifier::verify_native_bytes` /
-   `verify_solidity_bytes` with trusted VK SHA-256 pinning and `ix-aiur-native-plonk-v1`
-   `PreparedManifest`) either exhibits a concrete SHA-256 collision against the pinned
-   SCS or pairing configuration bytes, or yields satisfaction of the expected `Aiur.Plonk.Scs`
-   on `[(stmtLow : BN254Fr), (stmtHigh : BN254Fr)]` together with the decoded two-pair
-   pairing check.
+   An accepted deferred-output witness either exhibits a concrete SHA-256 collision against the
+   pinned SCS or pairing configuration bytes, or yields satisfaction of the expected
+   `Aiur.Plonk.Scs` on `[(stmtLow : BN254Fr), (stmtHigh : BN254Fr)]` together with the assumed
+   two-pair pairing check.
 
 Zero `sorry`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`.
 -/
@@ -46,8 +59,10 @@ def aiurScsMagic : List UInt8 :=
 /-- Exact BN254 terminal output width (`pairing::final_program::ACCUMULATOR_WORDS = 18`). -/
 def aiurTerminalOutputsBN254 : Nat := 18
 
-/-- Exact `ix-aiur-scs-v1` terminal circuit specification (`plonk::native::scs_file::ScsFile` +
-`check_bn254_native_outputs` in `stages/terminal.rs`). -/
+/-- Deferred-output `ix-aiur-scs-v1` terminal circuit specification (`plonk::native::scs_file::ScsFile`
+plus external 18-word `affine-u80-v1` deferred pairing outputs for
+`CompressFinalNarrow::verify_accumulator_v1`; note that shipped `stages/terminal.rs` currently
+refuses `scs.outputs != 0` and defaults to self-contained `CompressFinal::verify_v1`). -/
 structure AiurScsOuterSpec (bp : BilinearPairing) where
   /-- Sparse PLONK constraint system emitted by `plonk_export`. -/
   scs : Aiur.Plonk.Scs BN254Fr
@@ -58,7 +73,7 @@ structure AiurScsOuterSpec (bp : BilinearPairing) where
   outputWires_in_range : ∀ x ∈ outputWires, x < scs.wires
   /-- Wires `0` and `1` are public inputs `(statement_low, statement_high)`. -/
   publics_ge_two : 2 ≤ scs.publics
-  /-- Pinned BN254 `G2` pairing anchors `(g₂, τ·g₂)` checked in `stages/terminal.rs`. -/
+  /-- Pinned BN254 `G2` pairing anchors `(g₂, τ·g₂)` matching `configuration.anchors`. -/
   anchors : bp.G2 × bp.G2
   /-- Canonical 128-byte encoding of `anchors`, matching `configuration.anchors`. -/
   anchorsBytes : List UInt8
@@ -66,8 +81,8 @@ structure AiurScsOuterSpec (bp : BilinearPairing) where
   /-- Canonical `affine-u80-v1` BN254 `G1` decoder for the 18 output wires. -/
   affineCodec : Bn254AffineCodec bp
 
-/-- SHA-256-pinned verifying key for an `ix-aiur-scs-v1` native PLONK circuit
-(`plonk::native::prepare_to_dir` / `PreparedManifest` and `stages/terminal.rs`). -/
+/-- SHA-256-pinned verifying key for the modeled deferred-output `ix-aiur-scs-v1` terminal
+circuit. -/
 structure AiurScsVerifyingKey (bp : BilinearPairing) (sha256 : List UInt8 → List UInt8) where
   expectedSpec : AiurScsOuterSpec bp
   scsBytes : List UInt8
@@ -77,19 +92,22 @@ structure AiurScsVerifyingKey (bp : BilinearPairing) (sha256 : List UInt8 → Li
   scs_pin_ok : sha256 scsBytes = scsSha256Pin
   pairing_pin_ok : sha256 pairingBytes = pairingSha256Pin
 
-/-- Plain two-pair BN254 `PairingCheck` enforced by `check_bn254_native_outputs`
-(`stages/terminal.rs` / `ark_bn254::Bn254::multi_pairing`):
-the 18 output wires decode via `decodeBn254AffinePairWords` into `(d0, d1) ∈ bp.G1 × bp.G1`
-satisfying `e(d0, anchors.1) · e(d1, anchors.2) = 1`. -/
+/-- External two-pair BN254 `PairingCheck` for the deferred-output `CompressFinalNarrow::verify_accumulator_v1`
+contract: the 18 output wires decode via `decodeBn254AffinePairWords` into `(d0, d1) ∈ bp.G1 × bp.G1`
+satisfying `e(d0, anchors.1) · e(d1, anchors.2) = 1`.
+Note: since `32a819797` (C-1), `stages/terminal.rs` refuses `scs.outputs != 0` and neither
+`l3_verifier.rs` nor `IxL3PlonkVerifier.sol` performs an external pairing check on SCS outputs;
+this predicate is carried by `AiurScsOuterAccepted.pairingHolds` as part of the deferred-output
+model contract. -/
 def AiurScsPairingCheck {bp : BilinearPairing} (spec : AiurScsOuterSpec bp)
     (w : Nat → BN254Fr) : Prop :=
   ∃ d0 d1 : bp.G1,
     decodeBn254AffinePairWords spec.affineCodec (spec.outputWires.map w) = some (d0, d1) ∧
     bn254DeferredVal bp spec.anchors (d0, d1) = 1
 
-/-- Accepted `ix-aiur-scs-v1` native Rust PLONK verification witness on public statement limbs
+/-- Accepted deferred-output `ix-aiur-scs-v1` outer witness on public statement limbs
 `(stmtLow, stmtHigh)`: carries the SHA-256-checked SCS and pairing bytes, wire assignment `w`,
-and BSB22 commitment oracle `H`. -/
+BSB22 commitment oracle `H`, and external pairing-check hypothesis `pairingHolds`. -/
 structure AiurScsOuterAccepted {bp : BilinearPairing} {sha256 : List UInt8 → List UInt8}
     (vk : AiurScsVerifyingKey bp sha256) (stmtLow stmtHigh : Nat) where
   stmtLow_lt : stmtLow < 2 ^ 128
@@ -106,13 +124,14 @@ structure AiurScsOuterAccepted {bp : BilinearPairing} {sha256 : List UInt8 → L
   pairingHolds : provenScsBytes = vk.scsBytes → provenPairingBytes = vk.pairingBytes →
     AiurScsPairingCheck vk.expectedSpec wireAssignment
 
-/-- **Outer `ix-aiur-scs-v1` Soundness (`aiur_scs_outer_sound`):**
-An accepted outer native PLONK witness against `vk` on `(stmtLow, stmtHigh)` either exhibits
+/-- **Outer Deferred-Output `ix-aiur-scs-v1` Soundness (`aiur_scs_outer_sound`):**
+An accepted deferred-output outer witness against `vk` on `(stmtLow, stmtHigh)` either exhibits
 a concrete SHA-256 collision on the SCS or pairing configuration bytes, OR establishes:
 1. Satisfaction of `vk.expectedSpec.scs` on `[(stmtLow : BN254Fr), (stmtHigh : BN254Fr)]`;
 2. Exact public-wire binding `w 0 = (stmtLow : BN254Fr)` and `w 1 = (stmtHigh : BN254Fr)`; and
-3. The two-pair BN254 `PairingCheck` (`check_bn254_native_outputs` in `stages/terminal.rs`) on the
-   decoded 18-word `affine-u80-v1` outputs. -/
+3. The modeled external two-pair BN254 `PairingCheck` (`AiurScsPairingCheck`) on the
+   decoded 18-word `affine-u80-v1` outputs (discharged from `acc.pairingHolds`; not implemented
+   by the current `outputs == 0` native PLONK terminal in `stages/terminal.rs`). -/
 theorem aiur_scs_outer_sound {bp : BilinearPairing} {sha256 : List UInt8 → List UInt8}
     {vk : AiurScsVerifyingKey bp sha256} {stmtLow stmtHigh : Nat}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh) :

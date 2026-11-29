@@ -61,18 +61,163 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.AiurCompression.bls12381_kstage_deferred_fold_nonvacuous
 ]
 
+/-- The imported audit module and its repository-relative source file, whose `#check`
+commands must match `roots` exactly (enforced at compile time by `#check_audit_roots`). -/
+def auditSources : Array (Lean.Name × System.FilePath) := #[
+  (`Ix.Cert.AiurCompression.Audit, "Ix/Cert/AiurCompression/Audit.lean")
+]
+
+private def stripLeanCommentsAndStrings (s : String) : String := Id.run do
+  let chars := s.toList.toArray
+  let mut out : Array Char := Array.mkEmpty chars.size
+  let mut i := 0
+  let mut blockDepth : Nat := 0
+  let mut inLine := false
+  let mut inStr := false
+  let mut esc := false
+  for _ in [:chars.size] do
+    if h : i < chars.size then
+      let c := chars[i]
+      let next? := chars[i + 1]?
+      if inLine then
+        if c == '\n' then
+          inLine := false
+          out := out.push '\n'
+        else
+          out := out.push ' '
+        i := i + 1
+      else if inStr then
+        if esc then
+          esc := false
+          out := out.push ' '
+        else if c == '\\' then
+          esc := true
+          out := out.push ' '
+        else if c == '"' then
+          inStr := false
+          out := out.push ' '
+        else
+          out := out.push (if c == '\n' then '\n' else ' ')
+        i := i + 1
+      else if blockDepth > 0 then
+        if c == '/' && next? == some '-' then
+          blockDepth := blockDepth + 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '-' && next? == some '/' then
+          blockDepth := blockDepth - 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else
+          out := out.push (if c == '\n' then '\n' else ' ')
+          i := i + 1
+      else
+        if c == '-' && next? == some '-' then
+          inLine := true
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '/' && next? == some '-' then
+          blockDepth := 1
+          out := out.push ' ' |>.push ' '
+          i := i + 2
+        else if c == '"' then
+          inStr := true
+          out := out.push ' '
+          i := i + 1
+        else
+          out := out.push c
+          i := i + 1
+    else
+      break
+  return String.ofList out.toList
+
+private def splitWhitespace (s : String) : Array String := Id.run do
+  let mut out : Array String := #[]
+  let mut cur : List Char := []
+  for c in s.toList do
+    if c.isWhitespace then
+      if !cur.isEmpty then
+        out := out.push (String.ofList cur.reverse)
+        cur := []
+    else
+      cur := c :: cur
+  if !cur.isEmpty then
+    out := out.push (String.ofList cur.reverse)
+  return out
+
+private def extractAuditCheckNames (text : String) : Array String := Id.run do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings text)
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < toks.size do
+    if toks[i]! == "#check" then
+      if h : i + 1 < toks.size then
+        let raw := toks[i + 1]
+        let name := match raw.toList with
+          | '@' :: cs => String.ofList cs
+          | _ => raw
+        if !name.isEmpty then
+          out := out.push name
+        i := i + 2
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return out
+
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/aiur-compression-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/aiur-compression-closure-manifest.txt`. -/
-def pinnedDigest : String := "c4ee3d97cd3dd98bee4aca78833a1f498d055a7d999e06750b7d207d1a7c4d12"
+def pinnedDigest : String := "c2ce7bfd0e54b01f1498096bb5b03a6a2b89b7a4a4b6753cf094a8e64826566b"
+
+open Lean Elab Command in
+/-- Mechanical drift check (IX-51): verify that `roots` matches the exact set of constants
+`#check`ed in `Ix.Cert.AiurCompression.Audit`. -/
+elab "#check_audit_roots" : command => do
+  let env ← getEnv
+  let trackedMods : Std.HashSet Lean.Name :=
+    auditSources.foldl (fun s p => s.insert p.1) {}
+  let mut untracked : Array String := #[]
+  for imp in env.header.imports do
+    if imp.module != `IxCK.Kernel.Audit.ClosureManifest && imp.module != `Init &&
+        !trackedMods.contains imp.module then
+      untracked := untracked.push imp.module.toString
+  if !untracked.isEmpty then
+    throwError "AiurCompressionClosureManifest: imported audit module(s) not listed in auditSources: {untracked.toList}"
+  let mut audited : Array String := #[]
+  let mut auditedSet : Std.HashSet String := {}
+  for (_, relPath) in auditSources do
+    let resolved ← Ix.Kernel.Audit.ClosureManifest.resolveManifestPath relPath
+    let text ← IO.FS.readFile resolved
+    for name in extractAuditCheckNames text do
+      audited := audited.push name
+      auditedSet := auditedSet.insert name
+  let mut rootSet : Std.HashSet String := {}
+  let mut dupRoots : Array String := #[]
+  for r in roots do
+    let s := r.toString
+    if rootSet.contains s then
+      dupRoots := dupRoots.push s
+    rootSet := rootSet.insert s
+  let missing := audited.filter (!rootSet.contains ·)
+  let extra := (roots.map (·.toString)).filter (!auditedSet.contains ·)
+  if !dupRoots.isEmpty || !missing.isEmpty || !extra.isEmpty then
+    let fmt (xs : Array String) : String := "\n  ".intercalate (xs.toList.take 40)
+    throwError (m!"AiurCompressionClosureManifest roots drifted from `Ix.Cert.AiurCompression.Audit` `#check` pins " ++
+      m!"(audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}, " ++
+      m!"missing={missing.size}, extra={extra.size}):\n" ++
+      m!"Missing from roots:\n  {fmt missing}\n" ++
+      m!"Extra in roots:\n  {fmt extra}\n" ++
+      m!"Duplicate roots:\n  {fmt dupRoots}")
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
   Ix.Kernel.Audit.ClosureManifest.checkClosureManifest
     roots manifestPath pinnedDigest "IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE"
 
+#check_audit_roots
 #check_closure_manifest
 
 end Ix.Cert.AiurCompressionClosureManifest

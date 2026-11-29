@@ -30,6 +30,7 @@ def checkAcceptance : IO (Ix.FormalProver.System × ByteArray) := do
   let ixvm ← FormalAggregate.identity ixvmSystem false
   let aggr ← FormalAggregate.identity aggrSystem true
   let allowed ← FormalKeys.pinnedAllowed ixvm.key ixvm.index aggr.key aggr.index
+  FormalAiur.checkPinnedIxvmSystem ixvmSystem
   IO.println s!"pinned keys accepted: ixvm {FormalKeys.keyDigest ixvm.key} entry {ixvm.index}, \
     aggregation {FormalKeys.keyDigest aggr.key} entry {aggr.index}"
   for (label, ixvmKey, aggrKey) in
@@ -42,6 +43,15 @@ def checkAcceptance : IO (Ix.FormalProver.System × ByteArray) := do
       [("another IxVM entry index", ixvm.index + 1, aggr.index),
        ("another aggregation entry index", ixvm.index, aggr.index + 1)] do
     match ← (FormalKeys.pinnedAllowed ixvm.key ixvmIndex aggr.key aggrIndex).toBaseIO with
+    | .ok _ => throw (IO.userError s!"{label} was accepted")
+    | .error e => IO.println s!"rejected {label}: {e}"
+  -- IX-54: direct & binding-proof IxVM identity pin checks (key, entry index, call namespace)
+  FormalAiur.checkPinnedIxvmIdentity ixvm.key ixvm.index Aiur.functionChannel.n
+  for (label, key, idx, chan) in
+      [("direct IxVM with another entry index", ixvm.key, ixvm.index + 1, Aiur.functionChannel.n),
+       ("direct IxVM with wrong verifying key", aggr.key, ixvm.index, Aiur.functionChannel.n),
+       ("direct IxVM with wrong call namespace", ixvm.key, ixvm.index, Aiur.functionChannel.n + 1)] do
+    match ← (FormalAiur.checkPinnedIxvmIdentity key idx chan).toBaseIO with
     | .ok _ => throw (IO.userError s!"{label} was accepted")
     | .error e => IO.println s!"rejected {label}: {e}"
   return (aggrSystem, allowed)

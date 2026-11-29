@@ -122,9 +122,10 @@ parallel from `t=0` on their own sticky lineages (`ci-refinement`, `ci-kernel`).
 Valgrind runs `ffi-tests` (without Mathlib) whenever Rust/FFI files change. The
 certification statements' freeze, `Ix.Cert.Audit`, is built by `check-kernel`
 and `lake lint`, not by the test binary. `certified-kernel` (through
-`check-kernel`), `ixvm-refinement` and `formal-unit-tests` re-check every
+`check-kernel`), `ixvm-refinement`, `formal-unit-tests`, `ixcc-kernel-replay`,
+`ixcc-aiur`, and `kernel-bridge` (through `check-kernel-bridge`) re-check every
 project module in their roots' import closure with Lean's kernel
-(`Scripts/KernelReplay.lean`); their `leanchecker` calls replay only the
+(`Scripts/KernelReplay.lean`); leaf `leanchecker` calls replay only the
 modules they name.
 
 ## Path filtering, draft PRs, and required checks
@@ -187,9 +188,11 @@ to the flake fails it. CI Jobs calls it when a pull request or `main` push
 changes IxCC's inputs (the `Detect IxCC changes` path filter, covering `IxCC/**`,
 `IxCK/{Ixon,Address,Kernel,Host,Resource}/**`, `IxCK/lakefile.lean`,
 `IxCK/lake-manifest.json`, `IxCK/lean-toolchain`, and shared flake/workflow
-files) and reports to `ci-gate` through `IxCC result`, which also succeeds
-when the change does not reach IxCC. Merge tests calls it on every merge
-group, as the `IxCC (certified compiler)` partition of `merge-gate`. Nix CI
+files) and reports to `ci-gate` through `check-results`, which also succeeds
+when the change does not reach IxCC. Beside `ixcc`, `ci.yml` runs
+`ixcc-kernel-replay`, which builds `IxCC`, `IxCCCorrect`, and `IxCCGrounding`
+and replays their full transitive project import closure through Lean's kernel
+(`Scripts/KernelReplay.lean`). Nix CI
 evaluates the `ixcc-*` checks without building them. IxCC's trust ledger pins
 `ixcc.yml` by its SHA-256 and audits the local actions it uses, with every
 remote action pinned to a commit and listed in its `ci_actions`. It does not
@@ -226,13 +229,15 @@ evaluator and the kernel's reduction (its README states what it does and does
 not prove; it does not establish source adequacy). `lake run
 check-kernel-bridge`, from the root, builds it (its modules treat warnings as
 errors; `--wfail` is not used because IxCC's modules emit deprecation
-warnings) and checks that the 32 theorems its `Audit.lean` fences are exactly
-the root lakefile's `kernelBridgeFences`. Merge tests run it in the kernel
-partition on every merge group. CI Jobs runs it on pull requests and `main`
+warnings), checks that the 32 theorems its `Audit.lean` fences are exactly
+the root lakefile's `kernelBridgeFences`, and replays the full project import
+closure (`Models/KernelBridge/IxKernelBridge:IxKernelBridge`) through Lean's
+kernel (`Scripts/KernelReplay.lean`). CI Jobs runs it on pull requests and `main`
 pushes whose changes reach it (the `kernel-bridge` output of the same path
-filter: `IxCC/`'s Lean sources and Lake files, `IxCK/`, the model, the root
+filter: `IxCC/`'s Lean sources and Lake files, `IxCK/`, the model,
+`Scripts/KernelReplay.lean`, the root
 `lean-toolchain` and `lakefile.lean`, `ci.yml` and the local actions) and
-reports through `Kernel bridge result`, as `IxCC result` does. It shares
+reports through `check-results`. It shares
 IxCC's package directory, where Lake checks out and builds Blake3, and writes
 IxCK's objects to `.lake/kernel`; both workflows keep `IxCC/.lake` and
 `Models/KernelBridge/.lake` on the shared `ci-lean-test-x86-64-v4-100gb` sticky

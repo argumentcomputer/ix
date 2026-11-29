@@ -145,7 +145,7 @@ list fails just as loudly as one in a bare file.
 
   csimp in IxCK/Kernel/{Expr,Name,Key,Cached/CoreC,Cached/StateC,Canon,Core,
   CoreDefs,DeclCheck,ExprOps,FEnv,Inductives/NativeInstall,Inductives/Scope,
-  Inductives/StructParts,Level,StdAxioms,Units}.lean, IxCK/Ixon/Codec.lean and
+  Inductives/StructParts,Ixon/Reader,Level,StdAxioms,Units}.lean, IxCK/Ixon/Codec.lean and
   Ix/Cert/Compile.lean
       PROVED REPLACEMENTS: each `@[csimp] theorem f_eq : @f = @g` runs a
       faster `g` for the checker's (or the certified compile's) `f`, with
@@ -306,6 +306,7 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Inductives/NativeInstall.lean", ["csimp"]),
   ("IxCK/Kernel/Inductives/Scope.lean", ["csimp"]),
   ("IxCK/Kernel/Inductives/StructParts.lean", ["csimp"]),
+  ("IxCK/Kernel/Ixon/Reader.lean", ["csimp"]),
   ("IxCK/Kernel/Level.lean", ["csimp"]),
   ("IxCK/Kernel/StdAxioms.lean", ["csimp"]),
   ("IxCK/Kernel/Units.lean", ["csimp"]),

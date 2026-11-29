@@ -113,11 +113,11 @@ pub fn hex_digest(digest: &[u8; 32]) -> String {
   out
 }
 
-/// Parse a 64-character lowercase/uppercase hex string into a 32-byte digest.
+/// Parse a 64-character lowercase/uppercase ASCII hex string into a 32-byte digest.
 pub fn parse_hex_digest(hex: &str) -> Result<[u8; 32], String> {
-  if hex.len() != 64 {
+  if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
     return Err(format!(
-      "expected 64 hex chars for SHA-256, got {}",
+      "expected 64 ASCII hex chars for SHA-256, got {} bytes",
       hex.len()
     ));
   }

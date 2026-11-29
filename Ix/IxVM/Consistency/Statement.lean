@@ -11,11 +11,15 @@ import IxCK.Kernel.Rules.Rel
 import Aiur.WireMemory
 import Aiur.Memory.Partition
 
-/-! # `IxVM.consistent`: the IxVM circuit accepts only claims with a model
+/-! # `IxVM.consistent`: Uninstantiated Single-Run Reduction Interface (Superseded by `CircuitComposed`)
 
-The consistency of what the deployed IxVM circuit accepts, reduced to one
-obligation per layer of the verifier. Claims outside `InScope` (assumed leaves,
-user axioms, `eval`) are not covered.
+States the single-run consistency reduction `IxVM.consistent`, which reduces
+`CircuitConsistent` to eight named layer obligations. **Note:** `IxVM.consistent` is an
+uninstantiated reduction interface; the proved endpoint headline is
+`IxVM.Refinement.Endpoint.circuitComposed` (`CircuitComposed`, over a pair of runs — a
+`binding` run plus an in-scope `check`/`checkEnv` run — and
+`IxVM.Refinement.Endpoint.circuitShardedComposed` for closed conditional-shard partitions).
+Claims outside `InScope` (assumed leaves, user axioms, `eval`) are not covered.
 
 ## The statement (`CircuitConsistent`)
 
@@ -67,10 +71,11 @@ as laws and which hold in every model by the reading.
 Corollary (`ConsistentRead.seeds_not_false`): no claimed constant has type
 `False`.
 
-## The reduction (`IxVM.consistent`)
+## The uninstantiated reduction (`IxVM.consistent`, superseded by `CircuitComposed`)
 
-`IxVM.consistent` proves `CircuitConsistent` from eight named obligations, one per
-layer of the verifier:
+`IxVM.consistent` reduces `CircuitConsistent` to eight named obligations, one per
+layer of the verifier (these obligations are not instantiated here; the proved
+headline theorem is `IxVM.Refinement.Endpoint.circuitComposed`):
 
 | Layer | Obligation | Content |
 |---|---|---|
@@ -912,8 +917,8 @@ def AssemblyObligation : Prop :=
 end IxVM.Consistency
 
 open IxVM.Consistency in
-/-- **`IxVM.consistent`**: the deployed IxVM circuit accepts only claims whose
-claimed environment has a model (`CircuitConsistent`), from one obligation per
+/-- **`IxVM.consistent`** (uninstantiated reduction interface; superseded as the proved headline
+by `IxVM.Refinement.Endpoint.circuitComposed`): reduces `CircuitConsistent` to one obligation per
 layer, whatever the seams between them. -/
 theorem IxVM.consistent (S : Seams)
     (h0 : CircuitToSource) (h1 : RecordIngress S) (h2 : LevelsObligation)

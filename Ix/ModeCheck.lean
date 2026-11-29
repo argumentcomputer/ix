@@ -111,7 +111,10 @@ def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Ty
       (Ix.Typing.typeUncertified input unc env₀ limits).mapError fun e' =>
         s!"mode checking (uncertified): the typing it reads with failed: {e'}{note}"
       pure env₀
-  let v := IxCK.Resource.check {} env s
+  -- Use oracle depth 64 so standard-library `Init` definitions with >16-binder
+  -- telescopes (e.g. `Lean.Syntax.brecOn_1.go`, `LawfulGetElem.*`, up to 31 binders)
+  -- classify cleanly while keeping `OracleLimits.depth`'s default (`16`) intact.
+  let v := IxCK.Resource.check { oracle := { depth := 64 } } env s
   match v with
   | .accept .. => return describe v
   | _ => throw (describe v)

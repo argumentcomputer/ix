@@ -134,7 +134,10 @@ theorem bls12381_field_bounds :
   · unfold bls12381G1Cofactor
     norm_num
 
-/-- Endpoint 1 (`stark128Blake2b512`) satisfies the 128-bit post-quantum compression profile. -/
+/-- Endpoint 1 (`stark128Blake2b512`) satisfies the 64-byte 128-bit classical compression profile
+predicate (not a post-quantum soundness theorem: under Grover search on Fiat–Shamir grinding and
+queries, the query-phase bound halves to `(q · (-log₂ θ) + w) / 2`, and no theorem here models a
+quantum adversary). -/
 theorem stark128Blake2b512_profile_ok :
     CompressionProfile128Ok .stark128Blake2b512 :=
   v6_positive_128_profiles.1

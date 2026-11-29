@@ -623,8 +623,10 @@ by another verifier; the example's self-check does not grant that authority.
 [Recorded input and artifact identities](measurements/aiur-compression-goldilocks.json)
 identify the exact roots, FRI parameters, wrapper artifact and construction
 choices for these measurements. Each row compares verification of the same
-root key, claim rows and proof bytes. Both use the production FRI parameters
-(blowup four, 100 queries, 20 query proof-of-work bits).
+root key, claim rows and proof bytes. Both used the historical `v5` FRI
+parameters at measurement time (blowup four, 100 queries, 20 query
+proof-of-work bits; production `v6` now uses 128 queries — see
+`docs/stark-parameters.md`).
 
 | Input | Aiur stage-one advice | Aiur fixed | Hand-written stage-one advice | Hand-written fixed | Aiur / hand-written, combined |
 |---|---:|---:|---:|---:|---:|

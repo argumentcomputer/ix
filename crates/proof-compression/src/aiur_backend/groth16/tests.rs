@@ -426,3 +426,29 @@ fn fq_modulus_exact_boundary_rejected_in_evm_proof() {
   buf[160..192].copy_from_slice(&p_be);
   assert!(Proof::from_evm_bytes(&buf).is_err());
 }
+
+#[test]
+fn compressed_proof_rejects_non_canonical_infinity_aliases() {
+  use ark_bn254::G1Affine;
+
+  let inf = Proof {
+    a: G1Affine::identity(),
+    b: G2Affine::identity(),
+    c: G1Affine::identity(),
+  };
+  let canonical = inf.to_compressed_bytes();
+  assert_eq!(Proof::from_compressed_bytes(&canonical).unwrap(), inf);
+
+  // Arkworks compressed infinity sets flag bit 0x40 in the top byte of each
+  // point; setting any non-zero x-coordinate byte alongside it creates a
+  // non-canonical alias that must be rejected.
+  for byte_idx in [0usize, 32, 64, 96] {
+    let mut alias = canonical;
+    alias[byte_idx] ^= 0x01;
+    let err = Proof::from_compressed_bytes(&alias).unwrap_err();
+    assert!(
+      err.contains("non-canonical"),
+      "expected non-canonical error at byte {byte_idx}, got: {err}"
+    );
+  }
+}

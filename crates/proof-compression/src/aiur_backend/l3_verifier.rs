@@ -44,7 +44,8 @@ use sha2::{Digest, Sha256};
 use stark_verifier::compress_wrap::{self, Statement};
 use std::{
   fs,
-  path::{Path, PathBuf},
+  io::Read,
+  path::{Component, Path, PathBuf},
 };
 
 /// 4-byte family prefix shared by all Aiur L3 compressed proof payloads.
@@ -166,12 +167,16 @@ fn check_canonical_goldilocks(
 
 fn parse_hex_32(text: &str, label: &str) -> Result<[u8; 32], String> {
   let clean = text.strip_prefix("0x").unwrap_or(text);
-  if clean.len() != 64 || !clean.is_ascii() {
-    return Err(format!("{label}: expected 64 hexadecimal characters"));
+  parse_hex_32_raw(clean, label)
+}
+
+fn parse_hex_32_raw(text: &str, label: &str) -> Result<[u8; 32], String> {
+  if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+    return Err(format!("{label}: expected 64 ASCII hexadecimal characters"));
   }
   let mut out = [0u8; 32];
   for (i, slot) in out.iter_mut().enumerate() {
-    *slot = u8::from_str_radix(&clean[2 * i..2 * i + 2], 16)
+    *slot = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
       .map_err(|e| format!("{label}: invalid hex: {e}"))?;
   }
   Ok(out)
@@ -179,7 +184,9 @@ fn parse_hex_32(text: &str, label: &str) -> Result<[u8; 32], String> {
 
 fn parse_hex_bytes(text: &str, label: &str) -> Result<Vec<u8>, String> {
   let clean = text.strip_prefix("0x").unwrap_or(text);
-  if !clean.is_ascii() || !clean.len().is_multiple_of(2) {
+  if !clean.len().is_multiple_of(2)
+    || !clean.bytes().all(|b| b.is_ascii_hexdigit())
+  {
     return Err(format!("{label}: invalid hexadecimal byte string"));
   }
   (0..clean.len())
@@ -189,6 +196,119 @@ fn parse_hex_bytes(text: &str, label: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("{label}: invalid hex: {e}"))
     })
     .collect()
+}
+
+fn read_bounded_regular_file(
+  path: &Path,
+  max_bytes: usize,
+  label: &str,
+) -> Result<Vec<u8>, String> {
+  let meta =
+    fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+  if !meta.is_file() {
+    return Err(format!("{}: {label} is not a regular file", path.display()));
+  }
+  if meta.len() > max_bytes as u64 {
+    return Err(format!(
+      "{}: {label} exceeds maximum size limit ({max_bytes} bytes)",
+      path.display()
+    ));
+  }
+  let file =
+    fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+  let fmeta =
+    file.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+  if !fmeta.is_file() {
+    return Err(format!("{}: {label} is not a regular file", path.display()));
+  }
+  if fmeta.len() > max_bytes as u64 {
+    return Err(format!(
+      "{}: {label} exceeds maximum size limit ({max_bytes} bytes)",
+      path.display()
+    ));
+  }
+  let cap = usize::try_from(fmeta.len()).unwrap_or(0).min(max_bytes);
+  let mut buf = Vec::with_capacity(cap);
+  file
+    .take((max_bytes as u64).saturating_add(1))
+    .read_to_end(&mut buf)
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+  if buf.len() > max_bytes {
+    return Err(format!(
+      "{}: {label} exceeds maximum size limit ({max_bytes} bytes)",
+      path.display()
+    ));
+  }
+  Ok(buf)
+}
+
+fn read_bounded_terminal_vk_path(
+  base_dir: Option<&Path>,
+  path: &Path,
+) -> Result<Vec<u8>, String> {
+  if path.is_absolute() {
+    return Err(
+      "terminal_vk_path must be a relative path inside the bundle directory"
+        .into(),
+    );
+  }
+  let mut segments = Vec::new();
+  for comp in path.components() {
+    match comp {
+      Component::Normal(seg) => segments.push(seg),
+      Component::CurDir => {},
+      Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+        return Err(
+          "terminal_vk_path must not contain '..' or root path components"
+            .into(),
+        );
+      },
+    }
+  }
+  if segments.is_empty() {
+    return Err("terminal_vk_path must name a file".into());
+  }
+  let raw_base = base_dir
+    .ok_or("relative terminal_vk_path requires a bundle file base directory")?;
+  let base =
+    if raw_base.as_os_str().is_empty() { Path::new(".") } else { raw_base };
+  let mut cur = base.to_path_buf();
+  for (idx, seg) in segments.iter().enumerate() {
+    cur.push(seg);
+    let lmeta = fs::symlink_metadata(&cur)
+      .map_err(|e| format!("{}: {e}", cur.display()))?;
+    if lmeta.file_type().is_symlink() {
+      return Err(format!(
+        "terminal_vk_path refuses symlink {}",
+        cur.display()
+      ));
+    }
+    if idx + 1 < segments.len() {
+      if !lmeta.is_dir() {
+        return Err(format!(
+          "terminal_vk_path parent {} is not a directory",
+          cur.display()
+        ));
+      }
+    } else if !lmeta.is_file() {
+      return Err(format!(
+        "terminal_vk_path {} is not a regular file",
+        cur.display()
+      ));
+    }
+  }
+  let canon_base =
+    fs::canonicalize(base).map_err(|e| format!("{}: {e}", base.display()))?;
+  let canon_target =
+    fs::canonicalize(&cur).map_err(|e| format!("{}: {e}", cur.display()))?;
+  if !canon_target.starts_with(&canon_base) {
+    return Err("terminal_vk_path escapes bundle base directory".into());
+  }
+  read_bounded_regular_file(
+    &cur,
+    MAX_L3_PROOF_BYTES,
+    "L3 terminal verifying key",
+  )
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -202,10 +322,10 @@ fn encode_hex(bytes: &[u8]) -> String {
 
 fn validate_wrap_policy(policy: &WrapPolicy) -> Result<(), String> {
   let artifact =
-    parse_hex_32(&policy.artifact_blake3, "wrap_policy.artifact_blake3")?;
-  let key = parse_hex_32(&policy.key_blake3, "wrap_policy.key_blake3")?;
+    parse_hex_32_raw(&policy.artifact_blake3, "wrap_policy.artifact_blake3")?;
+  let key = parse_hex_32_raw(&policy.key_blake3, "wrap_policy.key_blake3")?;
   let layout =
-    parse_hex_32(&policy.layout_blake3, "wrap_policy.layout_blake3")?;
+    parse_hex_32_raw(&policy.layout_blake3, "wrap_policy.layout_blake3")?;
   if artifact == [0u8; 32] || key == [0u8; 32] || layout == [0u8; 32] {
     return Err("wrap_policy digests must be nonzero".into());
   }
@@ -426,6 +546,22 @@ impl L3VerifierPins {
           .into(),
       );
     }
+    match self.curve {
+      Curve::Bn254 => {
+        let vk =
+          native::VerifyingKey::<Bn254Curve>::from_bytes(&self.terminal_vk)
+            .map_err(|e| format!("L3 BN254 terminal VK decode failed: {e}"))?;
+        vk.check_anchor_bytes(&self.anchors)?;
+      },
+      Curve::Bls12381 => {
+        let vk =
+          native::VerifyingKey::<Bls12381Curve>::from_bytes(&self.terminal_vk)
+            .map_err(|e| {
+              format!("L3 BLS12-381 terminal VK decode failed: {e}")
+            })?;
+        vk.check_anchor_bytes(&self.anchors)?;
+      },
+    }
     Ok(())
   }
 
@@ -567,20 +703,7 @@ impl L3VerifierBundle {
     let terminal_vk = match (&bundle.terminal_vk_hex, &bundle.terminal_vk_path)
     {
       (Some(hex), None) => parse_hex_bytes(hex, "terminal_vk_hex")?,
-      (None, Some(path)) => {
-        let resolved = if path.is_absolute() {
-          path.clone()
-        } else if let Some(base) = base_dir {
-          base.join(path)
-        } else {
-          return Err(
-            "relative terminal_vk_path requires a bundle file base directory"
-              .into(),
-          );
-        };
-        fs::read(&resolved)
-          .map_err(|e| format!("{}: {e}", resolved.display()))?
-      },
+      (None, Some(path)) => read_bounded_terminal_vk_path(base_dir, path)?,
       (Some(_), Some(_)) => {
         return Err(
           "L3 verifier bundle must set exactly one of terminal_vk_hex or terminal_vk_path"
@@ -637,7 +760,7 @@ impl L3VerifierBundle {
   ) -> Result<L3VerifierPins, String> {
     let expected = parse_hex_32(expected_blake3_hex, "l3-verifier-blake3")?;
     let bytes =
-      fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+      read_bounded_regular_file(path, MAX_BUNDLE_BYTES, "L3 verifier bundle")?;
     Self::from_pinned_bytes(&bytes, &expected, path.parent())
   }
 }
@@ -970,14 +1093,24 @@ mod tests {
 
   #[test]
   fn pins_and_bundle_enforce_trust_policy_and_ceremony_anchors() {
-    let vk = vec![0x77u8; 64];
-    let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
+    let dev_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-pins-policy");
+    let dev_fixture = fx::NativeL3Fixture::<Bn254Curve>::new(&dev_srs);
+    let ignition_params = ignition_parameters().unwrap();
     let ignition_anchors =
       ceremony_anchors(SetupClass::Ignition, Curve::Bn254).unwrap();
     assert_eq!(ignition_anchors.len(), Bn254Curve::PLONK_ANCHOR_BYTES);
     let filecoin_anchors =
       ceremony_anchors(SetupClass::Filecoin, Curve::Bls12381).unwrap();
     assert_eq!(filecoin_anchors.len(), Bls12381Curve::PLONK_ANCHOR_BYTES);
+
+    // Construct a structurally valid BN254 VK carrying the compiled-in Ignition
+    // ceremony anchors so eager VK decode & anchor validation passes.
+    let mut ignition_vk = dev_fixture.vk.clone();
+    ignition_vk.g1 = ignition_params.g1[0];
+    ignition_vk.g2 = ignition_params.g2;
+    ignition_vk.tau_g2 = ignition_params.tau_g2;
+    let vk = ignition_vk.to_bytes().unwrap();
+    let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
 
     let pins = L3VerifierPins {
       curve: Curve::Bn254,
@@ -1012,10 +1145,26 @@ mod tests {
     bad_anchors.anchors[0] ^= 1;
     assert!(bad_anchors.validate(true).is_err());
 
+    // Eager N-14 validation: a bundle claiming Ignition setup with a dev VK
+    // (or malformed VK bytes) must fail inside `validate` / `from_pinned_bytes`
+    // without waiting until proof verification.
+    let mut dev_vk_under_ignition = pins.clone();
+    dev_vk_under_ignition.terminal_vk = dev_fixture.vk_bytes.clone();
+    dev_vk_under_ignition.terminal_vk_sha256 = dev_fixture.vk_sha256;
+    assert!(dev_vk_under_ignition.validate(true).is_err());
+
+    let mut garbage_vk = pins.clone();
+    garbage_vk.terminal_vk = vec![0x77u8; 64];
+    garbage_vk.terminal_vk_sha256 =
+      Sha256::digest(&garbage_vk.terminal_vk).into();
+    assert!(garbage_vk.validate(true).is_err());
+
     // Development setup refused by default, accepted only with explicit opt-in.
     let dev_pins = L3VerifierPins {
       setup: SetupClass::Development,
-      anchors: vec![0x99; Bn254Curve::PLONK_ANCHOR_BYTES],
+      terminal_vk_sha256: dev_fixture.vk_sha256,
+      terminal_vk: dev_fixture.vk_bytes.clone(),
+      anchors: dev_fixture.anchors.clone(),
       ..pins.clone()
     };
     assert!(dev_pins.validate(false).is_err());
@@ -1030,6 +1179,16 @@ mod tests {
     let mut bad_vk = pins.clone();
     bad_vk.terminal_vk[0] ^= 1;
     assert!(bad_vk.validate(true).is_err());
+
+    // WrapPolicy with "0x" prefix or '+' hex digit rejected consistently.
+    let mut prefixed_policy = pins.clone();
+    prefixed_policy.wrap_policy.key_blake3 =
+      format!("0x{}", prefixed_policy.wrap_policy.key_blake3);
+    assert!(prefixed_policy.validate(true).is_err());
+
+    let mut plus_policy = pins.clone();
+    plus_policy.wrap_policy.key_blake3.replace_range(0..2, "+f");
+    assert!(plus_policy.validate(true).is_err());
 
     // Envelope targeting wrong curve or wrong VK digest rejected before PLONK.
     let wrong_vk_env = L3ProofEnvelope {
@@ -1049,6 +1208,126 @@ mod tests {
     .encode()
     .unwrap();
     assert!(verify_l3_proof(b"claim", &wrong_curve_env, &pins).is_err());
+  }
+
+  #[test]
+  fn bundle_loader_bounds_file_reads_and_restricts_terminal_vk_path() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = std::env::temp_dir().join(format!(
+      "ix-l3-n3-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    let bundle_dir = tmp.join("bundle");
+    let outside_dir = tmp.join("outside");
+    fs::create_dir_all(bundle_dir.join("sub")).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+
+    let srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-n3-path-test");
+    let fixture = fx::NativeL3Fixture::<Bn254Curve>::new(&srs);
+    let pins = L3VerifierPins {
+      curve: Curve::Bn254,
+      setup: SetupClass::Development,
+      root_vk_blake3: [0x11; 32],
+      root_statement_prefix: RELEASE_05_PREFIX,
+      wrap_policy: sample_wrap_policy(0x22),
+      terminal_vk_sha256: fixture.vk_sha256,
+      terminal_vk: fixture.vk_bytes.clone(),
+      anchors: fixture.anchors.clone(),
+    };
+
+    let vk_rel = PathBuf::from("sub/vk.bin");
+    fs::write(bundle_dir.join(&vk_rel), &fixture.vk_bytes).unwrap();
+    let outside_vk = outside_dir.join("outside-vk.bin");
+    fs::write(&outside_vk, &fixture.vk_bytes).unwrap();
+
+    let write_and_load = |rel: PathBuf, name: &str| {
+      let bundle_bytes =
+        serde_json::to_vec(&pins.to_bundle(Some(rel))).unwrap();
+      let bundle_path = bundle_dir.join(name);
+      fs::write(&bundle_path, &bundle_bytes).unwrap();
+      let pin = blake3::hash(&bundle_bytes).to_hex().to_string();
+      L3VerifierBundle::from_pinned_file(&bundle_path, &pin)
+    };
+
+    // 1. Valid relative non-symlink path inside bundle_dir succeeds.
+    assert_eq!(write_and_load(vk_rel, "ok.json").unwrap(), pins);
+
+    // 2. Absolute path is rejected.
+    let abs_err = write_and_load(outside_vk.clone(), "abs.json").unwrap_err();
+    assert!(abs_err.contains("relative"), "unexpected error: {abs_err}");
+
+    // 3. Parent traversal ('..') is rejected.
+    let trav_err =
+      write_and_load(PathBuf::from("../outside/outside-vk.bin"), "trav.json")
+        .unwrap_err();
+    assert!(trav_err.contains(".."), "unexpected error: {trav_err}");
+
+    // 4. Symlink file pointing to a valid VK is rejected.
+    let sym_vk = bundle_dir.join("sym-vk.bin");
+    symlink(&outside_vk, &sym_vk).unwrap();
+    let sym_err =
+      write_and_load(PathBuf::from("sym-vk.bin"), "sym.json").unwrap_err();
+    assert!(sym_err.contains("symlink"), "unexpected error: {sym_err}");
+
+    // 5. Symlink intermediate directory is rejected.
+    let sym_dir = bundle_dir.join("symdir");
+    symlink(&outside_dir, &sym_dir).unwrap();
+    let symdir_err =
+      write_and_load(PathBuf::from("symdir/outside-vk.bin"), "symdir.json")
+        .unwrap_err();
+    assert!(symdir_err.contains("symlink"), "unexpected error: {symdir_err}");
+
+    // 6. Oversized terminal VK file is rejected before allocating unbounded memory.
+    let big_vk_path = bundle_dir.join("big-vk.bin");
+    let big_file = fs::File::create(&big_vk_path).unwrap();
+    big_file.set_len((MAX_L3_PROOF_BYTES as u64) + 1).unwrap();
+    drop(big_file);
+    let big_vk_err =
+      write_and_load(PathBuf::from("big-vk.bin"), "bigvk.json").unwrap_err();
+    assert!(
+      big_vk_err.contains("maximum size limit"),
+      "unexpected error: {big_vk_err}"
+    );
+
+    // 7. Oversized bundle file is rejected by from_pinned_file before reading.
+    let big_bundle = bundle_dir.join("big-bundle.json");
+    let big_bfile = fs::File::create(&big_bundle).unwrap();
+    big_bfile.set_len((MAX_BUNDLE_BYTES as u64) + 1).unwrap();
+    drop(big_bfile);
+    let big_b_err =
+      L3VerifierBundle::from_pinned_file(&big_bundle, &"aa".repeat(32))
+        .unwrap_err();
+    assert!(
+      big_b_err.contains("maximum size limit"),
+      "unexpected error: {big_b_err}"
+    );
+
+    // 8. Non-regular file (/dev/zero or directory) is rejected immediately.
+    let dir_err =
+      L3VerifierBundle::from_pinned_file(&bundle_dir, &"aa".repeat(32))
+        .unwrap_err();
+    assert!(
+      dir_err.contains("not a regular file"),
+      "unexpected error: {dir_err}"
+    );
+    if Path::new("/dev/zero").exists() {
+      let dev_err = L3VerifierBundle::from_pinned_file(
+        Path::new("/dev/zero"),
+        &"aa".repeat(32),
+      )
+      .unwrap_err();
+      assert!(
+        dev_err.contains("not a regular file"),
+        "unexpected error: {dev_err}"
+      );
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
   }
 
   fn check_native_plonk_l3_controls<C: AiurCurve>(

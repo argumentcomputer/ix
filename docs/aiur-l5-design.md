@@ -52,8 +52,9 @@ per shard, plus about 27 for the tables. The wrap opens 3,202 (layout v3).
 ### (a) Insert narrowGL: wrap → narrowGL → CompressGL′
 
 - **narrowGL** is a Goldilocks Aiur program verifying the normalized wrap
-  proof, laid out by the narrow template backend on Goldilocks FRI.
-  `log_blowup` 2, 100 queries and 20 PoW bits are unchanged.
+  proof, laid out by the narrow template backend on Goldilocks FRI
+  (historical `v5` study parameters: `log_blowup` 2, 100 queries, 20 PoW bits;
+  production `v6` now uses 128 queries — see `docs/stark-parameters.md`).
 - **Program.** `CompressWrap::verify_root` applied to the wrap proof works
   today with the wrap key as data (this is what was counted). A fixed-key
   form is `CompressGLFixed`'s template (L4) over the native Goldilocks

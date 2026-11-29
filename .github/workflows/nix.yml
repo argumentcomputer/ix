@@ -62,6 +62,7 @@ jobs:
               - 'Aiur/Aiur/Ixon/**'
               - 'IxVM/IxVM/Fixture.lean'
               - 'crates/**'
+              - 'contracts/plonk/**'
               - 'Tests/Fixtures/ixon/**'
               - 'Tests/Fixtures/host-admission-v1/**'
               - 'Tests/Fixtures/role-binding-v2/**'
@@ -147,7 +148,13 @@ jobs:
       # IxCC's `ixcc-*` checks have their own job (`ixcc.yml` from CI Jobs).
       - name: Evaluate flake checks
         if: needs.changes.outputs.run_flake_check == 'true'
-        run: nix flake check --no-build
+        run: |
+          # Materialize fileset/IFD source derivations (`IxCC`'s `ix-ck-src` and
+          # `ix-ck-proof-src`) before `nix flake check --no-build`, which in Nix 2.34+
+          # rejects uncached IFD/fileset store paths during read-only evaluation.
+          nix eval --json .#checks.x86_64-linux \
+            --apply 'checks: builtins.mapAttrs (_: v: v.drvPath) checks' >/dev/null
+          nix flake check --no-build
       - name: Build host flake checks (excluding ixcc-*)
         if: needs.changes.outputs.run_flake_check == 'true'
         shell: bash

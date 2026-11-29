@@ -8,17 +8,19 @@ matching `multi-stark/src/p3_adapter/{domain_blake3,zk}.rs` and `CertiFriProofs/
 byte-for-byte, in the **same pure Random Oracle Model** (ZERO elliptic curves, ZERO SRS,
 ZERO `gnark` assumptions).
 
-Scope: no hiding (zero-knowledge) property is defined or proved here — the results below are
-soundness-side (binding, blinding algebra, guardrail predicates) — and
+Scope: no hiding (zero-knowledge) property is defined or proved in this module — the results
+below are soundness-side and completeness-side facts (salted Merkle binding, blinding algebra,
+quotient slicing, tensor span bound) and Boolean guardrail predicates — and
 `starkShrinker_v6zk_sound_128` is a schema that assumes round-by-round soundness
 (`MultiRbrSound`), extraction and a 64-byte digest; it is not instantiated at the shipped
-verifier, which uses 32-byte BLAKE3. The items:
+verifier, which uses 32-byte BLAKE3.
 
-**Zero knowledge is not stated or proved here.** `v6-zk` is designed to be hiding, but no
-simulator, view or indistinguishability statement is defined in this module (or in CertiFRI):
-the theorems below are soundness-side and completeness-side facts (salted Merkle binding,
-blinding preserves trace values and degree bounds, quotient slices recombine, the tensor span
-bound) and Boolean guardrail predicates.
+**Zero-knowledge scope:** No simulator, view or hiding statement is defined in this module.
+Separately, `CertiFRI` (`e815d47`, `Proofs/CertiFriProofs/Exec/Zk/V6ZkHvzk.lean`) proves an
+honest-verifier zero-knowledge (HVZK) bound in the ROM (`v6Zk_hvzk`,
+`|Real − Sim| ≤ N_RO · L_unopened / |Salt|`, for `Salt16` and `Salt32`) for a Lean algebraic
+model of `v6-zk`; no hiding or zero-knowledge theorem covers the shipped Rust `stark-shrinker`
+or `multi-stark` prover. The items below:
 
 1. **16-Byte BLAKE3-CTR Leaf Salting & Strict `v6-zk` Domain Separation:**
    - `ZK_LEAF_SALT_BYTES = 16`, `PREPROCESSED_SALT_CONTEXT = "multi-stark/v6-zk/preprocessed-salt"`,

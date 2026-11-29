@@ -84,7 +84,7 @@ const GROTH16_VK_SHA256: &str =
 #[cfg(test)]
 fn groth16_setup(allow_development: bool) -> Result<SetupClass> {
   if !allow_development {
-    return Err("the release Groth16 key uses a development setup; use --dev-final-srs for compression or --dev-srs for verification (not production-secure)".into());
+    return Err("the archived test-only Groth16 development key uses a development setup (not production-secure; Groth16 verification is retired)".into());
   }
   Ok(SetupClass::Development)
 }

@@ -73,18 +73,23 @@ open CertiFri CertiFri.P3
 `127.71b` classical BCS / `85.3b` BHT quantum). -/
 def digestBytesBlake3_256 : Nat := 32
 
-/-- Certified 128-bit post-quantum digest width in bytes (RFC 7693 `BLAKE2b-512`:
+/-- 64-byte (512-bit) digest width used by the 64-byte profile (RFC 7693 `BLAKE2b-512`:
 64 bytes = 512 bits, true 512-bit internal state, 128-byte block = single-block 2-to-1
-Merkle compression; `255.71b` classical BCS / `170.7b` BHT / `204.8b` CNS / `256b` Grover). -/
+Merkle compression; arithmetic bounds `255.71b` classical BCS / `170.7b` BHT / `204.8b` CNS /
+`256b` Grover on `2 ^ 512` — no quantum adversary is modeled and no shipped prover or verifier
+uses `BLAKE2b-512`). -/
 def digestBytesBlake2b512 : Nat := 64
 
-/-- Formal 128-bit post-quantum `v6` Multi-STARK parameter profile:
+/-- 64-byte `v6` Multi-STARK parameter profile (classical query-phase floor + 64-byte digest
+width; NOT a post-quantum soundness theorem — under Grover search on Fiat–Shamir grinding and
+queries, the query-phase bound halves to `(q · (-log₂ θ) + w) / 2`, and no theorem here models
+a quantum adversary):
 * Cubic Goldilocks extension (`extensionDegree ≥ 3`, `p^3 ≥ 2^191`);
 * Protocol version `≥ 6` (domain-separated commitments and transcripts);
 * 64-byte (512-bit) RFC 7693 `BLAKE2b-512` digest (`digestBytes ≥ 64`, true 512-bit
-  internal state giving `255.71b` classical BCS, `170.7b` BHT quantum, `204.8b` CNS
-  quantum, and `256b` Grover preimage resistance — rejecting both 32-byte `BLAKE3-256`
-  and retired 48-byte `BLAKE3-XOF48` for concrete 128-bit PQ);
+  internal state giving arithmetic bounds `255.71b` classical BCS, `170.7b` BHT, `204.8b` CNS,
+  and `256b` Grover on `2 ^ 512` — rejecting both 32-byte `BLAKE3-256` and retired 48-byte
+  `BLAKE3-XOF48` from the 64-byte digest profile);
 * FRI parameters meeting `Aiur.meetsSecurityFloor128Ud` (when `requireUd = true`)
   or `Aiur.meetsSecurityFloor128Johnson` (when `requireUd = false`). -/
 def Security128Profile (extensionDegree protocolVersion digestBytes : Nat)
@@ -388,9 +393,9 @@ theorem negControl_deceptive_4_55_0_rejected_128 :
     exact absurd hok (by decide)
 
 /-- Negative control 4: 32-byte (256-bit) `BLAKE3-256` digests (production 128-bit classical)
-fail BOTH classical BCS at the exact `N = 2^128` boundary (`3/2 > 1`) AND BHT quantum
-collision resistance at `Q = 2^86` (`2^258 / 2^256 = 4 > 1`, i.e., `85.3b`), and are rejected
-by the 128-bit PQ `Security128Profile`. -/
+fail BOTH classical BCS at the exact `N = 2^128` boundary (`3/2 > 1`) AND the BHT arithmetic
+bound at `Q = 2^86` (`2^258 / 2^256 = 4 > 1`, i.e., `85.3b`), and are rejected by the 64-byte
+`Security128Profile`. -/
 theorem negControl_digest32_rejected_128 :
     (1 : ℝ) < (3 : ℝ) * ((2 ^ 128 : ℕ) : ℝ) ^ 2 / (2 * (2 : ℝ) ^ 256) ∧
     (1 : ℝ) < ((2 ^ 86 : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 ∧
@@ -412,10 +417,11 @@ theorem negControl_digest32_rejected_128 :
     linarith
   · intro h; exact absurd h.2.2.1 (by decide)
 
-/-- Negative control 5: Legacy 48-byte `BLAKE3-XOF48` digests are rejected by the 128-bit PQ
+/-- Negative control 5: Legacy 48-byte `BLAKE3-XOF48` digests are rejected by the 64-byte
 `Security128Profile` in BOTH UD and Johnson modes (BLAKE3's 256-bit internal `cv` caps
-concrete collision resistance at `128b` classical / `85.3b` BHT quantum on every `> 64`-byte
-input; 64-byte RFC 7693 `BLAKE2b-512` with a true 512-bit internal state is required). -/
+concrete collision resistance at `128b` classical / `85.3b` BHT on every `> 64`-byte
+input; the 64-byte profile requires 64-byte RFC 7693 `BLAKE2b-512` with a true 512-bit
+internal state). -/
 theorem negControl_digest48_xof_rejected_128 :
     ¬ Security128Profile 3 6 48 v6Ud160Params true ∧
     ¬ Security128Profile 3 6 48 v6Johnson128Params false := by

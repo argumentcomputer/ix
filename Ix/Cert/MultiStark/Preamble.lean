@@ -9,8 +9,9 @@ Enforces every semantic and cryptographic precondition required by
 `crates/stark-key/src/security.rs`, `crates/aiur/src/trace/stark/batch.rs`, and
 `MultiStark/MultiStark/Modules/StarkVerifier.lean`:
 1. Protocol parameters: `capHeight = 0`, `logFinalPolyLen = 0`, `maxLogArity = 1`, `1 ≤ logBlowup ≤ 4`,
-   and the production Aiur security floor (`Aiur.meetsSecurityFloor`: per-`logBlowup` query floor,
-   PoW ceiling `≤ 32`, `≥ 220` conjectured bits, `≥ 80` provable UD bits, `≥ 100` Johnson bits).
+   and the production Aiur query-phase security floor (`Aiur.meetsSecurityFloor`: per-`logBlowup`
+   query floor, PoW ceiling `≤ 32`, `≥ 220` conjectured bits, `≥ 80` provable UD bits, `≥ 128`
+   Johnson bits).
    (`checkParamsWithFloor ... true` is provided strictly as a test-harness waiver for toy fixtures.)
 2. Shard count: `1 ≤ headers.size ≤ 2^16` (`MAX_BATCH_SHARDS`) and `proofs.size = headers.size`.
 3. Per-circuit lookup bound: `circuit.lookups.size < 2^24` (`MAX_CIRCUIT_LOOKUPS`), and no

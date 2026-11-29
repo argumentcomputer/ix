@@ -2,9 +2,11 @@
 
 Ix is migrating default proof compression to the **Lean-compiled Aiur
 compression stages** (`ix compress run-stages`, `crates/proof-compression/src/aiur_backend/`,
-documented in [Aiur compression architecture](aiur-compression-architecture.md)),
-retiring the legacy hand-written `pipeline::compress` Rust circuits (hand-written
-Stage-0 FRI, `foreign.rs`, and `recursive/` gadgets).
+documented in [Aiur compression architecture](aiur-compression-architecture.md)).
+The hand-written `pipeline::compress` Rust circuits (Stage-0 FRI, `foreign.rs`,
+and `recursive/` gadgets) are scheduled for retirement once L3 release keys ship,
+and currently still back the only bundled release verifying key
+(`verifying-keys/0.6/recursive-vk.bin`).
 
 From a Protocol `v6` (`Fp^3`) aggregate root proof, Ix targets three
 cryptographic endpoints (see
@@ -27,9 +29,11 @@ cryptographic endpoints (see
    `2^28 - 2` public degree) with mandatory `G1` prime-order subgroup checks for
    ~126–128-bit classical security (0-bit post-quantum) and Pectra EIP-2537
    on-chain verification.
-3. **Endpoint 3 — BN254 KZG → Recursive KZG → Final PLONK / optional Groth16
-   (`--bn254`, opt-in pre-Pectra EVM compatibility):** uses Aztec Ignition
-   parameters (~100-bit classical exTNFS security, 0-bit post-quantum).
+3. **Endpoint 3 — BN254 KZG → Recursive KZG → Final PLONK
+   (`--bn254`, current default for pre-Pectra EVM compatibility and the only
+   endpoint with bundled release keys):** uses Aztec Ignition parameters
+   (~100-bit classical exTNFS security, 0-bit post-quantum; legacy hand-written
+   final PLONK & Groth16 are retired).
 
 ## Lean-compiled Aiur stages vs. retiring hand-written `pipeline::compress`
 
@@ -44,8 +48,8 @@ IxVM aggregate root (Protocol v6 Goldilocks Fp^3 / BLAKE3 STARK)
   -> CompressWrap        normalized wrap of the root (Goldilocks FRI)
   -> CompressGL          FRI verifier over curve Fr, packed-SHPLONK KZG proof
   -> CompressNarrowFixed fixed-key narrow tiled stage, packed-SHPLONK KZG proof
-  -> CompressFinalNarrow terminal Aiur relation (Lean-checked SCS)
-  -> Native Rust PLONK   final proof & Solidity verifier (EIP-2537 BLS12-381 or opt-in BN254)
+  -> CompressFinal       self-contained terminal Aiur relation (in-circuit pairing; native PLONK refuses deferred outputs)
+  -> Native Rust PLONK   final proof & Solidity verifier (BN254 current default or EIP-2537 BLS12-381)
 ```
 
 Because `CompressWrap` and `CompressGL` take verifying keys as authenticated
