@@ -244,6 +244,22 @@ def groupsOf (wrappers : List PlacedExport) (placed : List Placed) : List X86.La
       cold := coldBlocks pl }) ++
   [{ start := 0, count := exitBlocks, cold := (List.range exitBlocks).map (0 + ·) }]
 
+/-- Whether `f` mentions `rbp` in any parameter, instruction, or terminator. -/
+def usesRbp (f : Func Loc) : Bool :=
+  f.params.contains (.reg .rbp) ||
+  f.blocks.any fun b =>
+    b.params.contains (.reg .rbp) ||
+    b.body.any (fun i => i.uses.contains (.reg .rbp) || i.defs.contains (.reg .rbp)) ||
+    b.term.uses.contains (.reg .rbp) || b.term.defs.contains (.reg .rbp) ||
+    b.term.edgeUses.contains (.reg .rbp)
+
+/-- Reject `rbp` operands when `env.allowRbp` is false. -/
+def checkRbp (env : Xl.Env) (fns : List (Func Loc × FunId × FrameLayout × Facts)) : Except Error Unit :=
+  if env.allowRbp then pure ()
+  else match fns.find? (fun (f, _, _, _) => usesRbp f) with
+    | some (_, fn, _, _) => throw (.func fn "reserved register IxCC.X86.GPR.rbp")
+    | none => pure ()
+
 def run (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Option (List ArgRep) := fun _ => none)
     (env : Xl.Env := {}) : Except Error Stacked := do
   let funcs := p.funcs.toList.zipIdx
@@ -260,6 +276,7 @@ def run (p : LProgram) (layouts : List FrameLayout) (reps : FunId → Option (Li
   match checkedFns.find? (fun (f, _, _, _) => !aritiesOk p f) with
   | some (_, fn, _, _) => throw (.arity fn)
   | none => pure ()
+  checkRbp env checkedFns
   let exports := exportsOf reps checkedFns
   let (wrappers, next) := placeExports exports
   let (placed, total) := placeFuncs checkedFns next

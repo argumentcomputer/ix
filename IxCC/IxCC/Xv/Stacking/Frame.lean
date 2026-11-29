@@ -32,10 +32,12 @@ open IxCC.Lir (FunId Label)
 
 /-! ## Convention constants -/
 
-/-- The internal callee-saved registers an allocation may write. The
-frame pointer `rbp` and the context register `r15` are never written, so
-they are never saved. -/
-def calleeSaved : List X86.GPR := [.rbx, .r12, .r13, .r14]
+/-- The internal callee-saved registers an allocation may write (`rbx`, `rbp`,
+`r12`, `r13`, `r14`). The context register `r15` is never written, so it is
+never saved. -/
+def calleeSaved : List X86.GPR := [.rbx, .rbp, .r12, .r13, .r14]
+
+theorem mem_calleeSaved_rbp : X86.GPR.rbp ∈ calleeSaved := by decide
 
 /-- Bytes below a checked frame that code without its own check may use: a
 frameless leaf's return address, or a small leaf's frame with it.

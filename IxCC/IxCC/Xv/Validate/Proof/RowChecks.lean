@@ -164,8 +164,10 @@ theorem rowFacts_of_checks {c : Ctx} {fr : Xl.Frame} (hin : fr.inArgs.size = c.s
   have regOk : ∀ l, locCode c l = none → ∀ r, l = .reg r → Xl.reserved r = false := by
     intro l hl r e
     subst e
-    simp only [locCode, allocatable] at hl
-    cases h : Xl.reserved r <;> simp_all
+    simp only [locCode] at hl
+    split at hl
+    · rename_i ha; exact reserved_false_of_allocatableIn ha
+    · cases hl
   refine ⟨hshape, hstack, hwide, hnarrow, honly, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · -- placeable
     intro b hb

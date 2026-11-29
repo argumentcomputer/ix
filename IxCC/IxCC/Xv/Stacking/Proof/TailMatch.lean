@@ -19,10 +19,10 @@ open IxCC.X86 IxCC.X86.Stream
 
 /-- A saved register is one of the callee-saved registers stacking saves. -/
 theorem saved_mem {l : FrameLayout} {a : Facts} (hs : l.Sound a) {r : GPR} (h : r ∈ l.saved) :
-    r = .rbx ∨ r = .r12 ∨ r = .r13 ∨ r = .r14 := by
+    r = .rbx ∨ r = .rbp ∨ r = .r12 ∨ r = .r13 ∨ r = .r14 := by
   have := (hs.savesExact r).1 h
   simp only [saves, List.mem_filter, calleeSaved, List.mem_cons, List.not_mem_nil, or_false] at this
-  rcases this.1 with rfl | rfl | rfl | rfl <;> simp
+  rcases this.1 with rfl | rfl | rfl | rfl | rfl <;> simp
 
 /-- A stacked tail call: the epilogue, then a jump to the callee's entry. -/
 theorem term_tail {c : FnCtx} {g : Lir.FunId} {args : List Loc} {post : List Instr} {t : X86.Terminator}
@@ -190,7 +190,7 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       · exact hx (hInStack x h₁ h₂)
       · omega
   have hreg15 : core_f.readReg .r15 = W.ctx := by
-    rw [hf_regs _ (by decide) (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h <;> cases h)]
+    rw [hf_regs _ (by decide) (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
     exact htop.agree.ctxReg
   -- The global facts
   have hglob : Global W s.mem (inFrame core_f (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0))
@@ -213,7 +213,7 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       have hne1 : r ≠ .rsp := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
       have hne2 : r ≠ .r11 := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
       have hne3 : r ∉ l.saved := fun h => by
-        rcases saved_mem hs h with rfl | rfl | rfl | rfl <;> simp [Lir.Conv.argRegs] at hrmem
+        rcases saved_mem hs h with rfl | rfl | rfl | rfl | rfl <;> simp [Lir.Conv.argRegs] at hrmem
       show core_f.readReg r = v'
       rw [hf_regs r hne1 hne2 hne3]
       exact htop.agree.regsRel r hr v' hrd

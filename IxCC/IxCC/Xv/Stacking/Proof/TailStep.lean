@@ -100,7 +100,7 @@ theorem saved_not_allowed {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {f
   obtain ⟨_, _, hfg₀⟩ := fnAt_of S hgf₀
   rw [hallow₀] at ha
   have hcs : r ∈ SysV.calleeSaved.toList := by
-    rcases saved_mem gs hr with rfl | rfl | rfl | rfl <;> decide
+    rcases saved_mem gs hr with rfl | rfl | rfl | rfl | rfl <;> decide
   exact calleeSaved_not_callerSaved hcs (allowed_callerSaved hfg₀ ha)
 
 /-- From the tail callee's first label, with `rsp` at the tail caller's
@@ -269,7 +269,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       exact hasBlock_of hfound0
   have hjmp := tailCall_safe hcode hvalid Runtime.rejecting core₁ m.returns holes
   have h15 : core₁.readReg .r15 = W.ctx := by
-    rw [hk₁ _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h <;> cases h)]
+    rw [hk₁ _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
     exact htop.agree.ctxReg
   have hr11 : GPR.r11 ∈ allowedChanges S.env g gf → GPR.r11 ∈ a.allow := fun h =>
     hact.allowed _ (tail_allowed hf hbmem hterm hfg.func h)

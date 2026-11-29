@@ -66,6 +66,8 @@ structure ColorResult where
   deriving Inhabited
 
 private structure IrcSt where
+  numColors : Nat
+  allMask : UInt16
   preMask : Array UInt16
   adjList : Array (Array Nat)
   adjSet : Std.HashSet UInt64
@@ -114,11 +116,11 @@ private def enableMovesAround (s : IrcSt) (m : Nat) : IrcSt := Id.run do
   return s
 
 private def decrementDegree (s : IrcSt) (m : Nat) : IrcSt :=
-  if isPrecolored m || !s.status[m]!.isActive then s
+  if isPrecoloredK s.numColors m || !s.status[m]!.isActive then s
   else
     let d := s.deg[m]!
     let s := { s with deg := s.deg.set! m (d - 1) }
-    if d == K then
+    if d == s.numColors then
       let s := enableMovesAround s m
       if isMoveRelated s m then
         { s with status := s.status.set! m .freeze, freezeWL := s.freezeWL.push m }
@@ -127,15 +129,15 @@ private def decrementDegree (s : IrcSt) (m : Nat) : IrcSt :=
     else s
 
 private def addWorklist (s : IrcSt) (u : Nat) : IrcSt :=
-  if !isPrecolored u && s.status[u]! == .freeze && !isMoveRelated s u && s.deg[u]! < K then
+  if !isPrecoloredK s.numColors u && s.status[u]! == .freeze && !isMoveRelated s u && s.deg[u]! < s.numColors then
     { s with status := s.status.set! u .simplify, simplifyWL := s.simplifyWL.push u }
   else s
 
 private def ircInterferes (s : IrcSt) (u v : Nat) : Bool :=
   if u == v then true
-  else if isPrecolored u then
-    if isPrecolored v then true else (s.preMask[v]! &&& colorBit u) != 0
-  else if isPrecolored v then
+  else if isPrecoloredK s.numColors u then
+    if isPrecoloredK s.numColors v then true else (s.preMask[v]! &&& colorBit u) != 0
+  else if isPrecoloredK s.numColors v then
     (s.preMask[u]! &&& colorBit v) != 0
   else
     s.adjSet.contains (edgeKey u v)
@@ -144,26 +146,26 @@ private def ircInterferes (s : IrcSt) (u v : Nat) : Bool :=
 private def okGeorge (s : IrcSt) (c v : Nat) : Bool :=
   s.adjList[v]!.all fun t =>
     if !s.status[t]!.isActive then true
-    else (s.preMask[t]! &&& colorBit c) != 0 || s.deg[t]! < K
+    else (s.preMask[t]! &&& colorBit c) != 0 || s.deg[t]! < s.numColors
 
 /-- Exact Briggs criterion for coalescing two non-precolored nodes `u` and `v`
 (accounting for common neighbors whose degree drops by 1). -/
 private def conservativeBriggs (s : IrcSt) (u v : Nat) : Bool := Id.run do
-  let mut sig := popcount13 (s.preMask[u]! ||| s.preMask[v]!)
-  if sig ≥ K then return false
+  let mut sig := popcountK s.numColors s.allMask (s.preMask[u]! ||| s.preMask[v]!)
+  if sig ≥ s.numColors then return false
   for t in s.adjList[u]! do
     if s.status[t]!.isActive then
       let common := s.adjSet.contains (edgeKey v t)
       let eff := if common then s.deg[t]! - 1 else s.deg[t]!
-      if eff ≥ K then
+      if eff ≥ s.numColors then
         sig := sig + 1
-        if sig ≥ K then return false
+        if sig ≥ s.numColors then return false
   for t in s.adjList[v]! do
     if s.status[t]!.isActive && !s.adjSet.contains (edgeKey u t) then
-      if s.deg[t]! ≥ K then
+      if s.deg[t]! ≥ s.numColors then
         sig := sig + 1
-        if sig ≥ K then return false
-  return sig < K
+        if sig ≥ s.numColors then return false
+  return sig < s.numColors
 
 /-- Merge non-precolored `v` into `u` (which may be precolored or virtual). -/
 private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
@@ -173,7 +175,7 @@ private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
     coalescedCount := s.coalescedCount + 1 }
   -- Re-enable active moves of `v` so they are re-evaluated against `u`.
   s := enableNodeMoves s v
-  if !isPrecolored u then
+  if !isPrecoloredK s.numColors u then
     let mut uMoves := s.nodeMoves[u]!
     for mi in s.nodeMoves[v]! do
       let ms := s.moveStatus[mi]!
@@ -183,7 +185,7 @@ private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
       nodeMoves := s.nodeMoves.set! u uMoves
       weight := s.weight.modify u (· + s.weight[v]!) }
   let vAdj := s.adjList[v]!
-  if isPrecolored u then
+  if isPrecoloredK s.numColors u then
     for t in vAdj do
       if s.status[t]!.isActive then
         if (s.preMask[t]! &&& colorBit u) == 0 then
@@ -191,10 +193,10 @@ private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
         else
           s := decrementDegree s t
   else
-    let addedPre := s.preMask[v]! &&& (allColorsMask ^^^ s.preMask[u]!)
+    let addedPre := s.preMask[v]! &&& (s.allMask ^^^ s.preMask[u]!)
     s := { s with
       preMask := s.preMask.modify u (· ||| s.preMask[v]!)
-      deg := s.deg.modify u (· + popcount13 addedPre) }
+      deg := s.deg.modify u (· + popcountK s.numColors s.allMask addedPre) }
     for t in vAdj do
       if s.status[t]!.isActive && t != u then
         let k := edgeKey u t
@@ -205,7 +207,7 @@ private def combine (s : IrcSt) (u v : Nat) : IrcSt := Id.run do
             adjSet := s.adjSet.insert k
             adjList := (s.adjList.modify u (·.push t)).modify t (·.push u)
             deg := s.deg.modify u (· + 1) }
-    if s.deg[u]! ≥ K && (s.status[u]! == .freeze || s.status[u]! == .simplify) then
+    if s.deg[u]! ≥ s.numColors && (s.status[u]! == .freeze || s.status[u]! == .simplify) then
       s := { s with status := s.status.set! u .spill, spillWL := s.spillWL.push u }
   return s
 
@@ -221,7 +223,7 @@ private def freezeNode (s : IrcSt) (moves : Array MoveEdge) (u : Nat) : IrcSt :=
       let a := getAlias s.alias s.status m.u
       let b := getAlias s.alias s.status m.v
       let other := if a == u then b else a
-      if !isPrecolored other && s.status[other]! == .freeze && !isMoveRelated s other then
+      if !isPrecoloredK s.numColors other && s.status[other]! == .freeze && !isMoveRelated s other then
         s := { s with status := s.status.set! other .simplify, simplifyWL := s.simplifyWL.push other }
   return s
 
@@ -233,12 +235,14 @@ private def ircChance (rng : UInt64) (p : Nat) : Bool × UInt64 :=
 
 /-- Run George-Appel IRC and spill-slot coloring on `g`. -/
 def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.run do
+  let numColors := g.numColors
+  let allMask := g.allMask
   let n := g.numNodes
   let moves := g.moves
   let mut deg : Array Nat := Array.replicate n 0
-  for c in [:K] do deg := deg.set! c 1000000
-  for u in [K : n] do
-    deg := deg.set! u (popcount13 g.preMask[u]! + g.adjList[u]!.size)
+  for c in [:numColors] do deg := deg.set! c 1000000
+  for u in [numColors : n] do
+    deg := deg.set! u (popcountK numColors allMask g.preMask[u]! + g.adjList[u]!.size)
   let origDeg := deg
 
   let mut nodeMoves : Array (Array Nat) := Array.replicate n #[]
@@ -250,9 +254,9 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
   let mut simplifyWL : Array Nat := #[]
   let mut freezeWL : Array Nat := #[]
   let mut spillWL : Array Nat := #[]
-  for c in [:K] do status := status.set! c .precolored
-  for u in [K : n] do
-    if deg[u]! ≥ K then
+  for c in [:numColors] do status := status.set! c .precolored
+  for u in [numColors : n] do
+    if deg[u]! ≥ numColors then
       status := status.set! u .spill
       spillWL := spillWL.push u
     else if !nodeMoves[u]!.isEmpty then
@@ -266,6 +270,8 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
   let moveWL : Array Nat := Array.ofFn (n := moves.size) fun i => moves.size - 1 - i.val
   let alias : Array Nat := Array.ofFn (n := n) fun i => i.val
   let mut s : IrcSt := {
+    numColors
+    allMask
     preMask := g.preMask
     adjList := g.adjList
     adjSet := g.adjSet
@@ -313,13 +319,13 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
             let m := moves[mi]!
             let x := getAlias s.alias s.status m.u
             let y := getAlias s.alias s.status m.v
-            let (u, v) := if isPrecolored y then (y, x) else (x, y)
+            let (u, v) := if isPrecoloredK numColors y then (y, x) else (x, y)
             let (skipChaos, rng') := ircChance s.rng chaos.ignoreHint
             s := { s with rng := rng' }
             if u == v then
               s := { s with moveStatus := s.moveStatus.set! mi .coalesced }
               s := addWorklist s u
-            else if isPrecolored v || ircInterferes s u v then
+            else if isPrecoloredK numColors v || ircInterferes s u v then
               s := { s with moveStatus := s.moveStatus.set! mi .constrained }
               s := addWorklist s u
               s := addWorklist s v
@@ -327,7 +333,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
               s := { s with moveStatus := s.moveStatus.set! mi .frozen }
               s := addWorklist s u
               s := addWorklist s v
-            else if (isPrecolored u && okGeorge s u v) || (!isPrecolored u && conservativeBriggs s u v) then
+            else if (isPrecoloredK numColors u && okGeorge s u v) || (!isPrecoloredK numColors u && conservativeBriggs s u v) then
               s := { s with moveStatus := s.moveStatus.set! mi .coalesced }
               s := combine s u v
               s := addWorklist s u
@@ -396,27 +402,28 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
     break
 
   -- Safety net: if anything remained active (should not happen), push onto stack.
-  for u in [K : n] do
+  for u in [numColors : n] do
     if s.status[u]!.isActive then
       s := { s with status := s.status.set! u .stacked, selectStack := s.selectStack.push u }
 
   -- Color preference order: caller-saved (including RC-saved) first, then callee-saved.
   let prefOrder : List Nat :=
     if chaos.shuffle then
-      ((List.range K).toArray.qsort fun a b =>
+      ((List.range numColors).toArray.qsort fun a b =>
         let ha := mix64 (rng0 + UInt64.ofNat a)
         let hb := mix64 (rng0 + UInt64.ofNat b)
         ha < hb || (ha == hb && a < b)).toList
     else
-      List.range K
+      List.range numColors
 
-  -- Under chaos with `regLimit < K`, restrict preferred colors to stress spilling.
-  let limitOrder := prefOrder.take (max 1 chaos.regLimit)
+  -- Under chaos with `regLimit < numColors`, restrict preferred colors to stress spilling.
+  let effLimit := chaos.effectiveLimit numColors
+  let limitOrder := prefOrder.take (max 1 effLimit)
   let limitMask : UInt16 := limitOrder.foldl (fun m c => m ||| colorBit c) 0
 
   -- Select phase: pop `selectStack` LIFO with biased coloring.
   let mut color : Array (Option Nat) := Array.replicate n none
-  for c in [:K] do color := color.set! c (some c)
+  for c in [:numColors] do color := color.set! c (some c)
 
   for idx in [:s.selectStack.size] do
     let u := s.selectStack[s.selectStack.size - 1 - idx]!
@@ -449,12 +456,12 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
           match limitOrder.find? fun c => (used &&& colorBit c) == 0 with
           | some c => some c
           | none =>
-              if chaos.enabled && chaos.regLimit < K then none
+              if chaos.enabled && effLimit < numColors then none
               else prefOrder.find? fun c => (used &&& colorBit c) == 0
     color := color.set! u chosen
 
   -- Propagate colors to coalesced nodes.
-  for u in [K : n] do
+  for u in [numColors : n] do
     if s.status[u]! == .coalesced then
       let a := getAlias s.alias s.status u
       color := color.set! u color[a]!
@@ -464,7 +471,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
   -- with biased spill-slot coalescing across move-related spilled partners.
   let mut spilledNodes : Array Nat := #[]
   let mut isSpilled : Array Bool := Array.replicate n false
-  for u in [K : n] do
+  for u in [numColors : n] do
     if color[u]!.isNone && g.inArgIdx[u]!.isNone then
       spilledNodes := spilledNodes.push u
       isSpilled := isSpilled.set! u true
@@ -644,20 +651,21 @@ private def nextUse (b : Label) (i : Nat) (v : VReg) : M Nat := do
 /-- Preference order for picking a register when the IRC target color is unavailable. -/
 private def orderFor (acrossCall : Bool) (v : Option VReg := none) : M (List X86.GPR) := do
   let cfg ← read
+  let csRegs := calleeSavedRegsFor cfg.env.allowRbp
   let o := cfg.order
   if acrossCall then
     let base := if cfg.chaos.shuffle then
-        o.filter calleeSavedRegs.contains ++
+        o.filter csRegs.contains ++
           o.filter rcSavedRegs.contains ++
-          o.filter (fun r => !calleeSavedRegs.contains r && !rcSavedRegs.contains r)
-      else crossCallOrder
+          o.filter (fun r => !csRegs.contains r && !rcSavedRegs.contains r)
+      else crossCallOrderFor cfg.env.allowRbp
     let cm ← match v with
       | some u => clobMaskOf u
       | none => pure 0
     if cm == 0 then return base
     else
       let survives (r : X86.GPR) : Bool :=
-        match gprToColor r with | some c => (cm &&& colorBit c) == 0 | none => false
+        match gprToColorIn cfg.env.allowRbp r with | some c => (cm &&& colorBit c) == 0 | none => false
       return base.filter survives ++ base.filter (!survives ·)
   return o
 
@@ -667,13 +675,14 @@ private def pickReg (ok : X86.GPR → Bool) (hint : Option X86.GPR) (acrossCall 
   if let some h := hint then
     if ok h && !(← chance cfg.chaos.ignoreHint) then return some h
   let base ← orderFor acrossCall v
-  match (base.take cfg.chaos.regLimit).find? ok with
+  match (base.take (cfg.chaos.effectiveLimit base.length)).find? ok with
   | some r => return some r
   | none => return base.find? ok
 
 private def chooseScratch (free : List X86.GPR) (holding : X86.GPR → Bool) : M (List X86.GPR × X86.GPR) := do
   let cfg ← read
-  let victims := scratch.filter fun r => holding r && !free.contains r
+  let pool := allocScratch cfg.env.allowRbp
+  let victims := pool.filter fun r => holding r && !free.contains r
   let free := if !victims.isEmpty && (← chance cfg.chaos.noFreeScratch) then [] else free
   let victim ← match victims with
     | [] => pure (free.headD .r11)
@@ -706,8 +715,9 @@ private def addMove (dst src : Loc) : P Unit :=
 spilled or values already stored in their home cell. -/
 private def evict (ok : X86.GPR → Bool) : P (Option X86.GPR) := do
   let p ← get
+  let pool := allocScratch (← read).env.allowRbp
   let mut cands : Array (X86.GPR × VReg) := #[]
-  for r in scratch do
+  for r in pool do
     match p.after[ix r]!, p.needMid[ix r]! with
     | some u, some u' =>
         if u == u' && p.st.get r == some u && !p.usedHere.contains u && !p.fixedReg[ix r]! &&
@@ -753,8 +763,9 @@ private def grab (hint : Option X86.GPR) (acrossCall : Bool) (v : Option VReg :=
 private def grabLate (hint : Option X86.GPR) (acrossCall : Bool) (preferDying : Bool)
     (v : Option VReg := none) : P (Option X86.GPR) := do
   let p ← get
+  let pool := allocScratch (← read).env.allowRbp
   let ok (r : X86.GPR) : Bool := p.after[ix r]!.isNone && !p.blocked[ix r]! && !p.fixedReg[ix r]!
-  let dying := scratch.filter fun r => ok r && p.needMid[ix r]!.isSome
+  let dying := pool.filter fun r => ok r && p.needMid[ix r]!.isSome
   if preferDying && hint.isNone then
     if let some r := dying.head? then return some r
   match ← pickReg ok hint acrossCall v with
@@ -844,7 +855,8 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
           if o.kind == .use && !clob.isEmpty then locs := locs.set! j (some (Xl.argLoc j))
           else throw s!"block {b} instruction {i}: a stack operand outside call arguments"
       | _ => pure ()
-    for r in scratch do
+    let pool := allocScratch cfg.env.allowRbp
+    for r in pool do
       if let some v := (← get).fixedUse[ix r]! then
         modify fun p => { p with needMid := p.needMid.set! (ix r) (some v) }
         if st.reg[v]? != some r then addMove (.reg r) (← srcIn st v)
@@ -853,7 +865,7 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
 
     -- 2. Surviving values stay unless their register is needed/clobbered.
     let mut relocate : Array (VReg × X86.GPR) := #[]
-    for r in scratch do
+    for r in pool do
       if let some u := st.get r then
         let p ← get
         let readable := p.fixedUse[ix r]!.isNone || p.fixedUse[ix r]! == some u
@@ -1005,14 +1017,14 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
       | .stack => throw s!"block {b} instruction {i}: a stack definition (more than two results)"
 
     -- 6. A fixed use's register keeps its value afterwards when free.
-    for r in scratch do
+    for r in pool do
       let p ← get
       if let some v := p.fixedUse[ix r]! then
         if !p.blocked[ix r]! && p.after[ix r]!.isNone && !p.after.contains (some v) && (← liveAfter b i v) then
           modify fun p => { p with after := p.after.set! (ix r) (some v) }
 
     -- 7. Chaos perturbations.
-    for r in scratch do
+    for r in pool do
       let p ← get
       if let some u := p.after[ix r]! then
         if p.needMid[ix r]! == some u && p.st.get r == some u && !p.homeAfter.contains u &&
@@ -1026,14 +1038,15 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
     return ls
 
   let (ls, p) ← run.run plan
+  let pool := allocScratch cfg.env.allowRbp
   let isDst (r : X86.GPR) : Bool := p.moves.any (·.1 == .reg r)
-  let free := scratch.filter fun r => st.isFree r && p.needMid[ix r]!.isNone && !isDst r
+  let free := pool.filter fun r => st.isFree r && p.needMid[ix r]!.isNone && !isDst r
   let (free, victim) ← chooseScratch free fun r => !st.isFree r
   let edits ← resolveMoves p.moves free victim
   modify fun s => { s with edits := s.edits.modify b fun es => es ++ edits.map ((i, ·)) }
   let mut occ : Array (Option VReg) := Array.replicate 16 none
   let mut reg : Std.HashMap VReg X86.GPR := {}
-  for r in scratch do
+  for r in pool do
     if let some v := p.after[ix r]! then
       if ← liveAfter b i v then
         occ := occ.set! (ix r) (some v)
@@ -1075,7 +1088,8 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
       for ((p, a), pIdx) in (block.params.zip args).zipIdx do
         if !live.contains p then continue
         if let (some rIn, some qIrc) := (X.reg[a]?, ← targetRegOf p) then
-          if !calleeSavedRegs.contains rIn && calleeSavedRegs.contains qIrc then
+          let csRegs := calleeSavedRegsFor cfg.env.allowRbp
+          if !csRegs.contains rIn && csRegs.contains qIrc then
             -- Check if any OTHER incoming edge into `s` arrives in `qIrc` for param `pIdx`.
             let mut otherUsesQ := false
             for pred in cfg.g.preds[s]! do
@@ -1153,11 +1167,12 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
     return E
 
 private def edgeMoves (X E : RState) (params args : List VReg) : M (Array (Loc × Loc)) := do
+  let pool := allocScratch (← read).env.allowRbp
   let argOf (v : VReg) : VReg := match (params.zip args).find? (·.1 == v) with
     | some (_, a) => a
     | none => v
   let mut moves : Array (Loc × Loc) := #[]
-  for r in scratch do
+  for r in pool do
     if let some v := E.get r then
       let src := argOf v
       if X.reg[src]? != some r then moves := moves.push (.reg r, ← srcIn X src)
@@ -1188,8 +1203,9 @@ private def certFromExit (s : Label) (X : RState) (args : List VReg) : M (List (
   return facts
 
 private def certOf (E : RState) : M (List (Loc × List VReg)) := do
+  let pool := allocScratch (← read).env.allowRbp
   let mut facts : List (Loc × List VReg) := []
-  for r in scratch do
+  for r in pool do
     if let some v := E.get r then facts := (.reg r, [v]) :: facts
   for v in E.home.toList do facts := (← homeOf v, [v]) :: facts
   return facts
@@ -1214,7 +1230,7 @@ private def takeEdge (b : Label) (nEdges : Nat) (X : RState) (e : Edge VReg) : M
   let moves ← edgeMoves X E block.params e.args
   if moves.isEmpty then return
   let busy (r : X86.GPR) : Bool := !X.isFree r || !E.isFree r
-  let free := scratch.filter (!busy ·)
+  let free := (allocScratch cfg.env.allowRbp).filter (!busy ·)
   let (free, victim) ← chooseScratch free fun r => !X.isFree r
   let edits ← resolveMoves moves free victim
   if unique then
@@ -1249,12 +1265,13 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
   let n := f.blocks.size
   let rng0 := mix64 (chaos.seed + 0x9c010a)
   let col := colorGraph g chaos rng0
+  let baseOrder := defaultOrderFor env.allowRbp
   let order := if chaos.shuffle then
-      (defaultOrder.zipIdx.toArray.qsort fun (a, i) (b, j) =>
+      (baseOrder.zipIdx.toArray.qsort fun (a, i) (b, j) =>
         let ha := mix64 (rng0 + UInt64.ofNat (gprIndex a))
         let hb := mix64 (rng0 + UInt64.ofNat (gprIndex b))
         ha < hb || (ha == hb && i < j)).toList.map (·.1)
-    else defaultOrder
+    else baseOrder
   let cfg : MCfg := { f, g, col, env, chaos, order }
 
   -- Incoming stack parameters start with their `.inArg` homes; spill slots are materialized lazily via `slotRemap`.

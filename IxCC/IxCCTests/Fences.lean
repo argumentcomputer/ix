@@ -66,3 +66,4 @@ import IxCCTests.Fences.X86Codegen
 import IxCCTests.Fences.Trailer
 import IxCCTests.Fences.ArrayRcM3
 import IxCCTests.Fences.VerifySoundShipped
+import IxCCTests.Fences.X86PerfW3

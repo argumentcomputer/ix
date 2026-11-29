@@ -1054,7 +1054,8 @@ theorem parts2_run {ρ : Env} {mem : X86.Memory} {ctx : Word} {p c : X86.Op} {pb
         have : fixedRegs [(p, pb), (c, cb)] = [] := by
           simpa [fixedRegs, List.filterMap_append] using hfx
         rw [this]
-        simpa [scratch] using hneed)
+        have h14 : ((pb ++ cb).map Bound.need).sum ≤ 14 := Nat.le_trans hneed (by decide)
+        simpa [scratch] using h14)
       (by simpa using hdef)
       (by
         have : ((pb ++ cb).filterMap Bound.fixedUse?) = [] := by

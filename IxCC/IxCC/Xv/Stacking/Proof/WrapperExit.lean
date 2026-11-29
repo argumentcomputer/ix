@@ -153,7 +153,7 @@ theorem step_done {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       (fun x _ => by show core₂.memory.bytes x = _; simp [core₂, Core.setReg, hm₁]) (fun x hx => .inl hx) ?_ (.inl rfl)
     show core₂.readReg .r15 = W.ctx
     rw [Validate.readReg_setReg, if_neg (by decide),
-      hk _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h <;> cases h)]
+      hk _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
     exact htop.agree.ctxReg
   have hrsp₂ : core₂.readReg .rsp = W.entrySp := by
     rw [Validate.readReg_setReg, if_pos rfl, hsp]

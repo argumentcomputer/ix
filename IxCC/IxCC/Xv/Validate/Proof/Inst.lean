@@ -325,7 +325,12 @@ theorem move_sound {c : Ctx} {a a' : AState} {dst src : VReg} {ls : List Loc} {x
   have hloc := hf.loc (defAt .any dst, ld) (by simp)
   have hok : WriteOk fr ld := by
     cases ld with
-    | reg r => simp only [WriteOk]; simp only [locCode, allocatable] at hloc; cases h : Xl.reserved r <;> simp_all
+    | reg r =>
+      simp only [WriteOk]
+      simp only [locCode] at hloc
+      split at hloc
+      · rename_i ha; exact reserved_false_of_allocatableIn ha
+      · cases hloc
     | slot i => trivial
     | inArg i => simp only [locCode] at hloc; simp only [WriteOk, hin]; split at hloc <;> simp_all
     | outArg i => simp [locCode] at hloc
@@ -376,7 +381,10 @@ theorem zero_sound {c : Ctx} {a a' : AState} {y : VReg} {ls : List Loc} {x : Ins
   cases l with
   | reg r =>
     have hres : Xl.reserved r = false := by
-      simp only [locCode, allocatable] at hloc; cases h : Xl.reserved r <;> simp_all
+      simp only [locCode] at hloc
+      split at hloc
+      · rename_i ha; exact reserved_false_of_allocatableIn ha
+      · cases hloc
     obtain ⟨core₁, f₁, hrun₁, hr₁, hm₁⟩ := zeroRow_run { registers := fun _ => 0, memory := mem } .rax
     obtain ⟨core₂, f₂, hrun₂, hr₂, hm₂⟩ :=
       zeroRow_run { registers := fun q => (regs.get q).getD 0, memory := mem } r
@@ -435,8 +443,10 @@ theorem stepEdit_sound {c : Ctx} {a a' : AState} {dst src : Loc}
         cases dst with
         | reg r =>
           simp only [WriteOk]
-          simp only [editLocCode, locCode, allocatable] at hd
-          cases h : Xl.reserved r <;> simp_all
+          simp only [editLocCode, locCode] at hd
+          split at hd
+          · rename_i ha; exact reserved_false_of_allocatableIn ha
+          · cases hd
         | slot i => trivial
         | inArg i =>
           simp only [editLocCode, locCode] at hd

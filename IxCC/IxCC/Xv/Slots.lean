@@ -192,10 +192,14 @@ def jccTaken (c : X86.Condition) (flags : X86.ByteEval.Flags) : Option Bool :=
   | .error _ => none
 
 /-- The registers an Xv instruction's operands may occupy: every
-general-purpose register except `rsp`, `rbp` and the context register
-`r15`. -/
+general-purpose register except `rsp` and the context register `r15`
+(all 14 allocatable GPRs, including callee-saved `rbp`). -/
 def scratch : List X86.GPR :=
-  [.rax, .rcx, .rdx, .rbx, .rsi, .rdi, .r8, .r9, .r10, .r11, .r12, .r13, .r14]
+  [.rax, .rcx, .rdx, .rbx, .rsi, .rdi, .r8, .r9, .r10, .r11, .r12, .r13, .r14, .rbp]
+
+theorem scratch_length : scratch.length = 14 := rfl
+
+theorem rbp_mem_scratch : X86.GPR.rbp ∈ scratch := by decide
 
 /-- A register's position in `allGPRs` (its encoding number). -/
 def gprIndex : X86.GPR → Nat
