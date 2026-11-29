@@ -10,8 +10,11 @@ import IxCC.Fir.Proof.Mono
 Composes the step lemmas in `BasicSteps.lean` and `ControlSteps.lean` into the complete end-to-end
 soundness chain for the certified RC array route (`ArrayNative.lower` / `ArrayPublic.lower`):
 * `arr_bind_result`, `eval_physical_arr`, `checked_physical_arr`, `public_physical_arr`:
-  well-founded simulation over arbitrary checked `Own.Plain.Code` (including all 10 supported
-  `Src.ArrOp`s via `arr_wrapper_spec` and `Gen.decArr` via `decArr_release_unified`).
+  well-founded simulation over arbitrary checked `Own.Plain.Code` for all 11 `Src.ArrOp`s with
+  `op ≠ .toList` (including `ofList`) via `arr_wrapper_spec` and `Gen.decArr` via
+  `decArr_release_unified`. (`toList` and non-vacuous boxed `ofList` are certified directly over
+  `UnifiedAllocatorReady` in `Rt.Rc.Array.Proof.UnifiedListOps` via `wrapToList_boxed_unified`
+  and `wrapOfList_boxed_unified`, pending `List` constructor pins in `Lam.Known` / `Own.pmodel`.)
 * `arr_public_init_heap`: executing `cx_init` initializes `ArrHeapState` over the empty unified
   heap via `Gen.AllocatorReady.toUnified`.
 * `arr_public_drop_sound`: executing `cx_drop` (`Public.dropWrapper (layoutOf P).decProc`) runs
@@ -38,15 +41,15 @@ section BindDispatch
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
 
 /-- A binding, dispatched across all 5 `Fir.Rhs` forms (splitting `prim` on `op.isArr`). -/
 theorem arr_bind_result
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs)
-    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs)
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
     {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs := by
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs ll := by
   cases rhs with
   | arg arg => exact arr_argument_result admission arg next
   | ctor ctor args =>
@@ -67,10 +70,11 @@ end BindDispatch
 theorem eval_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs) (main clock : Nat)
-    (smaller : ∀ next, next < clock → ArrPhysicalAtClock F P config pairs main next borrows bodies uniqs)
+    {ll : ListLayout}
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) (main clock : Nat)
+    (smaller : ∀ next, next < clock → ArrPhysicalAtClock F P config pairs main next borrows bodies uniqs ll)
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs := by
+    ArrPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs ll := by
   match code with
   | .act (.inc x n) k =>
     exact arr_physical_inc admission (eval_physical_arr admission main clock smaller sourceJoins k)
@@ -120,8 +124,9 @@ decreasing_by
 theorem checked_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs) (main : Nat) :
-    ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs := by
+    {ll : ListLayout}
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) (main : Nat) :
+    ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
   intro clock
   induction clock using Nat.strongRecOn with
   | ind clock smaller => exact eval_physical_arr admission main clock smaller
@@ -129,18 +134,19 @@ theorem checked_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
 /-- Extract `ArrCodeAdmission` and all-clock simulation from accepted `ArrayPublic.lower`. -/
 theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {config : Rt.Config} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered) :
+    (hnoToList : F.hasToList = false)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ main pairs functions,
-      ArrCodeAdmission F bodies P config pairs functions borrows uniqs ∧
+      ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧
       P.base.exports.head? = some main ∧
-      ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs := by
+      ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
   obtain ⟨original, native, _, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main, pairs, functions, _, hnoArr, hnoZ, hnoS, switches, entry, _, consuming,
+  obtain ⟨main, pairs, functions, _, hnoArr, hnoZ, hnoS, hll, switches, entry, _, consuming,
     lowering, _⟩ := arrayNative_lower_parts native
-  have adm : ArrCodeAdmission F bodies P config pairs functions borrows uniqs :=
-    ⟨checked, hnoArr, hnoZ, hnoS, consuming, lowering, switches⟩
+  have adm : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll :=
+    ⟨checked, hnoArr, hnoZ, hnoS, hll, hnoToList, consuming, lowering, switches⟩
   exact ⟨main, pairs, functions, adm, entry, checked_physical_arr adm main⟩
 
 /-! ## Section 2: Heap Initialization (`arr_public_init_heap`) & Root Release (`arr_public_drop_sound`) -/
@@ -148,18 +154,18 @@ theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
 /-- The accepted `ArrayPublic.lower` program keeps `Rt.Procs.cxInit` at `lowered.runtime.init`. -/
 theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered) :
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
     lowered.runtime.program.funcs[lowered.runtime.init]? = some Rt.Procs.cxInit := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main, pairs, funcs, _, _, _, _, _, _, _, _, _, hlen, hprog, hinit, _⟩ :=
+  obtain ⟨main, pairs, funcs, _, _, _, _, _, _, _, _, _, _, hlen, hprog, hinit, _⟩ :=
     arrayNative_lower_parts native
   have lookup : original.program.funcs[original.init]? = some Rt.Procs.cxInit := by
     rw [hprog, hinit]
-    have hraw : (ArrayNative.rawProgram (layoutOf P) funcs main).funcs[(layoutOf P).init]? =
+    have hraw : (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
-      have h1 := arrRaw_init (l := layoutOf P) (funcs := funcs) hlen main
-      have hlt : (layoutOf P).init < (ArrayNative.rawProgram (layoutOf P) funcs main).funcs.size := by
+      have h1 := arrRaw_init (l := layoutOf P) (funcs := funcs) hlen main ll
+      have hlt : (layoutOf P).init < (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs.size := by
         simp only [ArrayNative.rawProgram, ArrayNative.wrappers, ArrayNative.procedures,
           ArrayNative.arrayProcs, Layout.init, Layout.incProc, List.size_toArray,
           List.length_append, List.length_cons, List.length_nil, List.length_map,
@@ -177,8 +183,8 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
 /-- Executing `cx_init` initializes an `ArrHeapState` over the empty unified heap. -/
 theorem arr_public_init_heap {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered)
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
     (pairs : List (Nat × Cfg.Fun))
     {size budget context : Lir.Word} {memory : X86.Memory}
     (region : Rt.Proof.RegionOk context size) (readable : Rt.Proof.LirRegion memory context size) :
@@ -199,9 +205,9 @@ theorem arr_public_init_heap {config : Rt.Config} {F : Fir.Program}
 `value` via `Own.Rc.dropAll`, and restores `ArrHeapState` over the remaining roots. -/
 theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
     (hca : ArrayNative.consumeAll P = .ok pairs)
     (hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
@@ -219,24 +225,24 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
         Lir.eval { lowered.runtime.program with main := lowered.drop }
           clock [word] memory context = .ok ([1], mem') := by
   obtain ⟨original, native, hlowEq, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
+  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
     arrayNative_lower_parts native
   rw [hca] at hca'; cases hca'
   rw [hfn] at hfn'; cases hfn'
-  have hdropIdx : lowered.drop = (ArrayNative.rawProgram (layoutOf P) funcs main').funcs.size := by
+  have hdropIdx : lowered.drop = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by
     rw [hlowEq]
     simp [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq]
-  let srcLp := arrSourceStage P (arrRawSource config P pairs) lowered.drop
+  let srcLp := arrSourceStage P (arrRawSource config P pairs) lowered.drop ll
   have hlenSrc := arr_source_stage_len P (arrRawSource config P pairs)
   have hdropRaw : srcLp.funcs[lowered.drop]? = some (Public.dropWrapper (layoutOf P).decProc) := by
     have hsz : (ArrayNative.rawProgram (layoutOf P)
-        (List.map (arrRawSource config P pairs) (List.range P.base.size)) lowered.drop).funcs.size =
-        (ArrayNative.rawProgram (layoutOf P) funcs main').funcs.size := by
+        (List.map (arrRawSource config P pairs) (List.range P.base.size)) lowered.drop ll).funcs.size =
+        (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by
       simp [ArrayNative.rawProgram, hlen]
     rw [hdropIdx, ← hsz]
-    exact arrRaw_drop hlenSrc lowered.drop
+    exact arrRaw_drop hlenSrc lowered.drop ll
   have hprocRaw : srcLp.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr :=
-    arrRaw_dec_proc hlenSrc lowered.drop
+    arrRaw_dec_proc hlenSrc lowered.drop ll
   have hreadySplit : UnifiedAllocatorReady H addresses memory
       (fun k => external k + refsIn k [value]) context base bump limit slots lists := by
     refine heap.ready.congr_external ?_
@@ -397,7 +403,7 @@ theorem arrResultAt_eval_sim_succ {P : Program} {pairs : List (Nat × Cfg.Fun)} 
 section EntrySim
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
-  {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+  {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
   {lowered : Public.Lowered} {root : Nat} {sourceFunction : Fir.Fun}
   {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
   {values : List Own.RVal} {logical : List Fir.Val} {words : List Lir.Word}
@@ -406,7 +412,7 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 
 /-- Entry simulation on the unsplit source stage `arrSourceStage`. -/
 theorem arr_entry_eval_sim
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs)
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
@@ -421,7 +427,7 @@ theorem arr_entry_eval_sim
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let lp := arrSourceStage P (arrRawSource config P pairs) root
+    let lp := arrSourceStage P (arrRawSource config P pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs lp H addresses external context base limit regionBytes)
       Nat.succ (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval lp clock words memory context) := by
@@ -433,9 +439,9 @@ theorem arr_entry_eval_sim
   · intro clock
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
       entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram
-      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq
+      admission.noToList admission.consuming admission.lowering root sourceLookup den balance hbrw huniq
       (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h)
-      represented compatible arity [] memory context []
+      represented compatible arity [] memory context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
       (sourceFunction.params.map Prod.fst)
@@ -451,10 +457,10 @@ theorem arr_entry_eval_sim
       memory context base bump limit regionBytes slots lists [] sourceLookup activation
       (by simpa only [List.append_nil] using heap)
     rw [erased] at body
-    have hinit : Lir.State.initial (arrSourceStage P (arrRawSource config P pairs) root)
+    have hinit : Lir.State.initial (arrSourceStage P (arrRawSource config P pairs) root ll)
         words memory context = some { mem := memory, ctx := context, stack := [callee] } := by
       simp only [Lir.State.initial]
-      rw [show (arrSourceStage P (arrRawSource config P pairs) root).main = root from rfl, entered]
+      rw [show (arrSourceStage P (arrRawSource config P pairs) root ll).main = root from rfl, entered]
       rfl
     have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
     refine ⟨_, hinit, ?_⟩
@@ -466,10 +472,13 @@ theorem arr_entry_eval_sim
         (HeapHistory.refl _ _) (by omega) body)
 
 /-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any exported root, retaining the
-complete physical `ArrReturned` witness (heap, denotation, balanced unified allocator). -/
+complete physical `ArrReturned` witness (heap, denotation, balanced unified allocator).
+Covers all 11 `Src.ArrOp`s with `op ≠ .toList` (`admission.noToList`); `toList` and non-vacuous
+boxed `ofList` are certified directly over `UnifiedAllocatorReady` in
+`Rt.Rc.Array.Proof.UnifiedListOps` (`wrapToList_boxed_unified`, `wrapOfList_boxed_unified`). -/
 theorem arr_public_entry_eval_sim
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs)
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered)
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
@@ -484,7 +493,7 @@ theorem arr_public_entry_eval_sim
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := arrSourceStage P (arrRawSource config P pairs) root
+    let raw := arrSourceStage P (arrRawSource config P pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
       Nat.succ (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
@@ -494,8 +503,8 @@ theorem arr_public_entry_eval_sim
 
 /-- Behavioral refinement corollary (`Sem.Behaviour.Refines`) for `ArrayPublic.lower`. -/
 theorem arr_public_entry_eval_refines
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs)
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered)
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
@@ -510,7 +519,7 @@ theorem arr_public_entry_eval_refines
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := arrSourceStage P (arrRawSource config P pairs) root
+    let raw := arrSourceStage P (arrRawSource config P pairs) root ll
     Sem.Behaviour.Refines
       (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
       (Sem.behaviour (fun clock => Fir.run F clock root logical))
@@ -521,8 +530,8 @@ theorem arr_public_entry_eval_refines
 /-- **Full end-to-end FIR → x86-64 object soundness** on the certified RC array route: composes
 `arr_public_entry_eval_sim` with `Backend.call_sim_export` into `X86.ObjectEval.call`. -/
 theorem arr_object_call_sound
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs)
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered)
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
@@ -548,7 +557,7 @@ theorem arr_object_call_sound
     {core₀ : X86.Core} {baseAddr retAddr : Lir.Word} {flags : X86.ByteEval.Flags}
     (inv : Xv.Stacking.Proof.EntryInv { l with main := root } bcfg.reps core₀ retAddr words memory context)
     (hout : art.encoded.text.size ≤ (retAddr - baseAddr).toNat) :
-    let raw := arrSourceStage P (arrRawSource config P pairs) root
+    let raw := arrSourceStage P (arrRawSource config P pairs) root ll
     Sem.Sim
       (fun lv objOut => ∃ lirOut,
         ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes lv lirOut ∧

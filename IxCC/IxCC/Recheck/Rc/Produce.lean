@@ -818,14 +818,15 @@ end ArrLive
 /-- Produce and independently recheck a certified RC certificate and ELF artifact directly from
 a `Fir.Program` (handling both array-using and array-free FIR programs via
 `Cfg.Rc.Public.lowerUnified`). -/
-def produceArrFir (cfg : Config) (fir : Fir.Program) : Except Err (ArrFirCert × ArrFirArtifact) := do
+def produceArrFir (cfg : Config) (fir : Fir.Program)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (ArrFirCert × ArrFirArtifact) := do
   let ownJson :=
     if fir.hasArrPrim then
       Own.Plain.Certificate.encode (ArrLive.placeArrMap fir)
     else
       let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapFull fir
       Own.Plain.Certificate.encodeFull fir bodies borrows uniqs
-  let front ← runArrFirFront cfg fir ownJson
+  let front ← runArrFirFront cfg fir ownJson ll
   let rcEnv := front.env cfg.env
   let (xv, _) ← (Xv.Select.run front.lowered.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
@@ -835,13 +836,58 @@ def produceArrFir (cfg : Config) (fir : Fir.Program) : Except Err (ArrFirCert ×
     (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let cert : ArrFirCert := { own := ownJson, alloc := allocated.outs, frames, order }
-  let artifact ← runArrFir cfg fir cert
+  let artifact ← runArrFir cfg fir cert ll
   return (cert, artifact)
+
+/-- Produce and independently recheck a certified RC certificate and ELF artifact directly from
+an `Anf.Program` via `Fir.lowerArr` → `Own.Plain.Sink.run` → `produceArrFir` (`runArrFir`). -/
+def produceArrAnf (cfg : Config) (anf : Anf.Program)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (Fir.Program × ArrFirCert × ArrFirArtifact) := do
+  let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
+  let fir := Own.Plain.Sink.run rawFir
+  let (cert, artifact) ← produceArrFir cfg fir ll
+  return (fir, cert, artifact)
+
+/-- Unified front-end producer using `Fir.lowerArr` (identical to `produceFir` on all array-free
+programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
+def produceFirUnified (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := do
+  let P := inp.program
+  let (table, tableDiags, tableStats) := Src.Table.build cfg.table P inp.hints.proposals
+  let p0 := { P with table }
+  (Src.Table.validate cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
+  let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
+    { stage := .relevance, code := "relevance-oracle", message := m }
+  let (src, checked) ← match Src.Recheck.annotation p0 ann with
+    | .ok r => pure r
+    | .error (.install m) => throw { stage := .relevance, code := "relevance-S1", message := m }
+    | .error (.relevance errs) =>
+      throw { stage := .relevance, code := s!"relevance-{(errs[0]?.map (·.rule)).getD "S1"}"
+              message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p0)) }
+    | .error (.table m) => throw { stage := .table, code := "table.entry", message := m }
+  let adm ← match Src.admit src (Recheck.sidecarName inp.hints) cfg.admit with
+    | .ok adm => pure adm
+    | .error diags =>
+      let d := diags[0]?.getD (Src.Diag.of "admit" "rejected")
+      throw { Err.ofDiag .admit d with message := "; ".intercalate (diags.toList.map fun d => (splitCode d.render).2) }
+  let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
+  let budgets := Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets
+  let trace ← (Anf.Pipeline.produce budgets lam).mapError fun m =>
+    { stage := .anf, code := "anf.produce", message := m }
+  let (anf, stages) ← Recheck.produceClosures src trace
+  let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
+  let fir := Own.Plain.Sink.run rawFir
+  pure { src, checked, lam, anf, fir, rawFir
+         tableCert := Src.Table.TableCert.ofTable table
+         relevance := ann
+         mid := trace.cert
+         tableDiags, tableStats, fires := trace.fires, stages
+         wordHints := Src.Table.wordHints src adm.reached }
 
 /-- Unified plain-RC certificate finisher: dispatches array-free programs identically to
 `finishPlainRcCert` (100% byte-identical), and uses `ArrLive.placeArrMap` +
 `Cfg.Rc.Public.lowerUnified` on array-using programs. -/
-def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir) : Except Err Produced := do
+def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced := do
   if !front.fir.hasArrPrim then
     finishPlainRcCert cfg front
   else
@@ -866,7 +912,7 @@ def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir) : Except Err P
     unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
       throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
     Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-    let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
+    let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs ll).mapError
       fun message => { stage := .rt, code := "rc.lower", message }
     let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
       (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
@@ -885,11 +931,12 @@ def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir) : Except Err P
 
 /-- Unified source-level RC producer and rechecker (`runUnified`).
 Identical to `produce` on all array-free programs. -/
-def produceUnified (cfg : Config) (input : Recheck.Input) : Except Err (Cert × Artifact) := do
+def produceUnified (cfg : Config) (input : Recheck.Input)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (Cert × Artifact) := do
   let cfg := cfg.forInput input
-  let front ← produceFir cfg input
-  let p ← finishPlainRcUnifiedCert cfg front
-  let artifact ← runUnified cfg input.program p.cert
+  let front ← produceFirUnified cfg input
+  let p ← finishPlainRcUnifiedCert cfg front ll
+  let artifact ← runUnified cfg input.program p.cert ll
   return (p.cert, artifact)
 
 end IxCC.Recheck.RcReplay

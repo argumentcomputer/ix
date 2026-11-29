@@ -688,23 +688,26 @@ theorem keyKind_arr_none {T : RTables}
   simp [hz, hs, hof]
 
 /-- All runtime procedures appended after user functions in `ArrayPublic.lower`. -/
-def arrRuntimeFunctions (l : Layout) : List Lir.Func :=
+def arrRuntimeFunctions (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   ArrayNative.wrappers l ++ ArrayNative.procedures l ++
     [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
-    ArrayNative.arrayProcs l ++ [Public.dropWrapper l.decProc]
+    ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]
 
 /-- Unsplit public Lir program for the certified RC array route (with `cx_drop` appended). -/
-def rawPublicArrProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) : Lir.Program :=
-  let base := ArrayNative.rawProgram l funcs main
+def rawPublicArrProgram (l : Layout) (funcs : List Lir.Func) (main : Nat)
+    (ll : ListLayout := {}) : Lir.Program :=
+  let base := ArrayNative.rawProgram l funcs main ll
   { base with funcs := base.funcs.push (Public.dropWrapper l.decProc) }
 
-theorem rawPublicArrProgram_funcs (l : Layout) (funcs : List Lir.Func) (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs.toList = funcs ++ arrRuntimeFunctions l := by
+theorem rawPublicArrProgram_funcs (l : Layout) (funcs : List Lir.Func) (main : Nat)
+    {ll : ListLayout} :
+    (rawPublicArrProgram l funcs main ll).funcs.toList = funcs ++ arrRuntimeFunctions l ll := by
   simp [rawPublicArrProgram, ArrayNative.rawProgram, arrRuntimeFunctions, List.append_assoc]
 
-theorem rawPublicArrProgram_get (l : Layout) (funcs : List Lir.Func) (main f : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[f]? =
-      if f < funcs.length then funcs[f]? else (arrRuntimeFunctions l)[f - funcs.length]? := by
+theorem rawPublicArrProgram_get (l : Layout) (funcs : List Lir.Func) (main f : Nat)
+    {ll : ListLayout} :
+    (rawPublicArrProgram l funcs main ll).funcs[f]? =
+      if f < funcs.length then funcs[f]? else (arrRuntimeFunctions l ll)[f - funcs.length]? := by
   rw [← Array.getElem?_toList, rawPublicArrProgram_funcs]
   split
   · next hf => exact List.getElem?_append_left hf
@@ -731,13 +734,15 @@ def arrPrunedSource (config : Rt.Config) (P : Program) (pairs : List (Nat × Cfg
       blocks := (Rt.Lower.pruneWith (Rt.Lower.reachable raw) raw).toArray
       conv := Rt.Proof.convOf (rootsOf config P) f }
 
-def arrSourceStage (P : Program) (source : Nat → Lir.Func) (main : Nat) : Lir.Program :=
-  rawPublicArrProgram (layoutOf P) ((List.range P.base.size).map source) main
+def arrSourceStage (P : Program) (source : Nat → Lir.Func) (main : Nat)
+    (ll : ListLayout := {}) : Lir.Program :=
+  rawPublicArrProgram (layoutOf P) ((List.range P.base.size).map source) main ll
 
-theorem arrSourceStage_get (P : Program) (source : Nat → Lir.Func) (main f : Nat) :
-    (arrSourceStage P source main).funcs[f]? =
+theorem arrSourceStage_get (P : Program) (source : Nat → Lir.Func) (main f : Nat)
+    {ll : ListLayout} :
+    (arrSourceStage P source main ll).funcs[f]? =
       if f < P.base.size then some (source f)
-      else (arrRuntimeFunctions (layoutOf P))[f - P.base.size]? := by
+      else (arrRuntimeFunctions (layoutOf P) ll)[f - P.base.size]? := by
   rw [arrSourceStage, rawPublicArrProgram_get]
   simp only [List.length_map, List.length_range]
   split
@@ -754,15 +759,18 @@ theorem arrWrappers_length (l : Layout) : (ArrayNative.wrappers l).length = 2 + 
 theorem arrProcedures_length (l : Layout) : (ArrayNative.procedures l).length = 2 + l.ctors.length := by
   simp [ArrayNative.procedures]; omega
 
-theorem arrBaseProcs_length (f : Ops.Fns) : (arrBaseProcs f).length = 12 := rfl
+theorem arrBaseProcs_length (f : Ops.Fns) (consCell : Lir.FunId) {ll : ListLayout} :
+    (arrBaseProcs f consCell ll).length = 15 := rfl
 
-theorem arrWrapperFuncs_length (w : ArrWrapperFns) : (arrWrapperFuncs w).length = 10 := rfl
+theorem arrWrapperFuncs_length (w : ArrWrapperFns) {ll : ListLayout} :
+    (arrWrapperFuncs w ll).length = 12 := rfl
 
-theorem arrProcs_length (l : Layout) : (ArrayNative.arrayProcs l).length = 22 := rfl
+theorem arrProcs_length (l : Layout) {ll : ListLayout} :
+    (ArrayNative.arrayProcs l ll).length = 27 := rfl
 
 theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.incWrapper]? =
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.incWrapper]? =
       some (incrementWrapper l.incProc) := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.incWrapper < l.sourceCount := by simp [Layout.incWrapper]
@@ -771,8 +779,8 @@ theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.le
     ArrayNative.wrappers, List.append_assoc, List.cons_append, List.getElem?_cons_zero]
 
 theorem arrRaw_dec_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.decWrapper]? =
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.decWrapper]? =
       some (decrementWrapper l.decProc) := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.decWrapper < l.sourceCount := by simp [Layout.decWrapper]
@@ -782,8 +790,8 @@ theorem arrRaw_dec_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.le
     List.getElem?_cons_zero]
 
 theorem arrRaw_alloc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) :
-    (rawPublicArrProgram l funcs main).funcs[l.allocWrapper i]? =
+    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.allocWrapper i]? =
       some (allocationWrapper (l.allocProc i) c.arity) := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.allocWrapper i < l.sourceCount := by simp [Layout.allocWrapper]; omega
@@ -799,8 +807,8 @@ theorem arrRaw_alloc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.
   simp [List.getElem?_zipIdx, hc]
 
 theorem arrRaw_inc_proc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.incProc]? = some Rt.Rc.Procs.inc := by
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.incProc]? = some Rt.Rc.Procs.inc := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.incProc < l.sourceCount := by simp [Layout.incProc]; omega
   simp only [hlt, ↓reduceIte, arrRuntimeFunctions, List.append_assoc]
@@ -809,8 +817,8 @@ theorem arrRaw_inc_proc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.lengt
   simp [ArrayNative.procedures]
 
 theorem arrRaw_dec_proc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.decProc]? = some Rt.Rc.Gen.decArr := by
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.decProc]? = some Rt.Rc.Gen.decArr := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.decProc < l.sourceCount := by simp [Layout.decProc, Layout.incProc]; omega
   simp only [hlt, ↓reduceIte, arrRuntimeFunctions, List.append_assoc]
@@ -819,8 +827,8 @@ theorem arrRaw_dec_proc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.lengt
   simp [ArrayNative.procedures]
 
 theorem arrRaw_alloc_proc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) :
-    (rawPublicArrProgram l funcs main).funcs[l.allocProc i]? =
+    (main i : Nat) {c : Lam.CtorInfo} (hc : l.ctors[i]? = some c) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.allocProc i]? =
       some (Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag)) := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.allocProc i < l.sourceCount := by simp [Layout.allocProc, Layout.incProc]; omega
@@ -835,10 +843,10 @@ theorem arrRaw_alloc_proc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.len
   simp [hc]
 
 private theorem arrRaw_after_procs {l : Layout} {funcs : List Lir.Func}
-    (hlen : funcs.length = l.sourceCount) (main k : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.init + k]? =
+    (hlen : funcs.length = l.sourceCount) (main k : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.init + k]? =
       ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
-        ArrayNative.arrayProcs l ++ [Public.dropWrapper l.decProc])[k]? := by
+        ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc])[k]? := by
   rw [rawPublicArrProgram_get, hlen]
   have hlt : ¬ l.init + k < l.sourceCount := by simp [Layout.init, Layout.incProc]; omega
   simp only [hlt, ↓reduceIte, arrRuntimeFunctions, List.append_assoc]
@@ -848,94 +856,102 @@ private theorem arrRaw_after_procs {l : Layout} {funcs : List Lir.Func}
     suffix_at, suffix_at]
 
 theorem arrRaw_init {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.init]? = some Rt.Procs.cxInit := by
-  simpa using arrRaw_after_procs hlen main 0
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.init]? = some Rt.Procs.cxInit := by
+  simpa using arrRaw_after_procs hlen main 0 ll
 
 theorem arrRaw_natPow {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.init + 1]? = some Rt.Procs.natPow := by
-  simpa using arrRaw_after_procs hlen main 1
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.init + 1]? = some Rt.Procs.natPow := by
+  simpa using arrRaw_after_procs hlen main 1 ll
 
 theorem arrRaw_natGcd {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[l.init + 2]? = some Rt.Procs.natGcd := by
-  simpa using arrRaw_after_procs hlen main 2
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[l.init + 2]? = some Rt.Procs.natGcd := by
+  simpa using arrRaw_after_procs hlen main 2 ll
 
 theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main k : Nat) (hk : k < 22) :
-    (rawPublicArrProgram l funcs main).funcs[ArrayNative.arrBase l + k]? =
-      (ArrayNative.arrayProcs l)[k]? := by
+    (main k : Nat) (hk : k < 27) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrBase l + k]? =
+      (ArrayNative.arrayProcs l ll)[k]? := by
   rw [show ArrayNative.arrBase l + k = l.init + (3 + k) by simp [ArrayNative.arrBase]; omega,
-    arrRaw_after_procs hlen main (3 + k)]
+    arrRaw_after_procs hlen main (3 + k) ll]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ++ [Public.dropWrapper l.decProc]))[3 + k]? = _
+    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + k]? = _
   rw [show 3 + k = ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + k from rfl,
     suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; exact hk)]
 
 theorem arrRaw_drop {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    (rawPublicArrProgram l funcs main).funcs[(ArrayNative.rawProgram l funcs main).funcs.size]? =
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[(ArrayNative.rawProgram l funcs main ll).funcs.size]? =
       some (Public.dropWrapper l.decProc) := by
   simp [rawPublicArrProgram, Array.getElem?_push_size]
 
-/-- The array-native Lir program satisfies `ArrWrapperOk` for all 12 `Ops` procedures and
-all 10 tagged-ABI array wrappers! -/
+/-- The array-native Lir program satisfies `ArrWrapperOk` for all 15 `Ops` procedures and
+all 12 tagged-ABI array wrappers! -/
 theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main : Nat) :
-    ArrWrapperOk (rawPublicArrProgram l funcs main) (ArrayNative.wrapperFns l)
-      (fun op => (arrOpIndex op).map (ArrayNative.arrOpWrapperId l)) where
+    (main : Nat) (ll : ListLayout := {}) :
+    ArrWrapperOk (rawPublicArrProgram l funcs main ll) (ArrayNative.wrapperFns l)
+      (fun op => (arrOpIndex op).map (ArrayNative.arrOpWrapperId l)) ll where
   fns := {
-    inc := arrRaw_inc_proc hlen main
-    dec := arrRaw_dec_proc hlen main
-    classFor := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 0 (by omega)
-    classWords := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 1 (by omega)
-    alloc := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 2 (by omega)
-    copy := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 3 (by omega)
-    incs := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 4 (by omega)
+    inc := arrRaw_inc_proc hlen main ll
+    dec := arrRaw_dec_proc hlen main ll
+    classFor := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 0 (by omega) ll
+    classWords := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 1 (by omega) ll
+    alloc := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 2 (by omega) ll
+    copy := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 3 (by omega) ll
+    incs := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 4 (by omega) ll
   }
-  dec := arrRaw_dec_proc hlen main
-  size := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 5 (by omega)
-  get := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 6 (by omega)
-  set := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 7 (by omega)
-  push := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 8 (by omega)
-  pop := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 9 (by omega)
-  extract := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 10 (by omega)
-  copySlice := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 11 (by omega)
+  dec := arrRaw_dec_proc hlen main ll
+  size := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 5 (by omega) ll
+  get := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 6 (by omega) ll
+  set := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 7 (by omega) ll
+  push := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 8 (by omega) ll
+  pop := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 9 (by omega) ll
+  extract := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 10 (by omega) ll
+  copySlice := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 11 (by omega) ll
+  ofList := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 12 (by omega) ll
+  consCell := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 13 (by omega) ll
+  toList := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 14 (by omega) ll
   wrapper := by
     intro op hsup
     cases op with
-    | ofList | toList => cases hsup
     | empty => exact ⟨ArrayNative.arrOpWrapperId l 0, wrapEmpty, rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 12 (by omega)⟩
+          arrRaw_arrayProc hlen main 15 (by omega) ll⟩
     | replicate => exact ⟨ArrayNative.arrOpWrapperId l 1, wrapReplicate (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 13 (by omega)⟩
+          arrRaw_arrayProc hlen main 16 (by omega) ll⟩
     | size => exact ⟨ArrayNative.arrOpWrapperId l 2, wrapSize (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 14 (by omega)⟩
+          arrRaw_arrayProc hlen main 17 (by omega) ll⟩
     | get => exact ⟨ArrayNative.arrOpWrapperId l 3, wrapGet (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 15 (by omega)⟩
+          arrRaw_arrayProc hlen main 18 (by omega) ll⟩
     | set => exact ⟨ArrayNative.arrOpWrapperId l 4, wrapSet (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 16 (by omega)⟩
+          arrRaw_arrayProc hlen main 19 (by omega) ll⟩
     | push => exact ⟨ArrayNative.arrOpWrapperId l 5, wrapPush (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 17 (by omega)⟩
+          arrRaw_arrayProc hlen main 20 (by omega) ll⟩
     | pop => exact ⟨ArrayNative.arrOpWrapperId l 6, wrapPop (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 18 (by omega)⟩
+          arrRaw_arrayProc hlen main 21 (by omega) ll⟩
     | append => exact ⟨ArrayNative.arrOpWrapperId l 7, wrapAppend (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 19 (by omega)⟩
+          arrRaw_arrayProc hlen main 22 (by omega) ll⟩
     | extract => exact ⟨ArrayNative.arrOpWrapperId l 8, wrapExtract (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 20 (by omega)⟩
+          arrRaw_arrayProc hlen main 23 (by omega) ll⟩
     | copySlice => exact ⟨ArrayNative.arrOpWrapperId l 9, wrapCopySlice (ArrayNative.wrapperFns l), rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 21 (by omega)⟩
+          arrRaw_arrayProc hlen main 24 (by omega) ll⟩
+    | ofList => exact ⟨ArrayNative.arrOpWrapperId l 10, wrapOfList (ArrayNative.wrapperFns l), rfl, rfl, by
+        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
+          arrRaw_arrayProc hlen main 25 (by omega) ll⟩
+    | toList => exact ⟨ArrayNative.arrOpWrapperId l 11, wrapToList (ArrayNative.wrapperFns l) ll, rfl, rfl, by
+        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
+          arrRaw_arrayProc hlen main 26 (by omega) ll⟩
 
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 
@@ -1170,12 +1186,13 @@ theorem arrConsume_alloc {P : Program} {l : Layout} {x : Nat} {c : Fir.CtorInfo}
 
 theorem arrayNative_lower_parts {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Rt.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : ArrayNative.lower config F bodies P borrows uniqs = .ok lowered) :
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    (accepted : ArrayNative.lower config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ main pairs funcs,
       checkScopedProgram F bodies P borrows uniqs = true ∧
       !P.base.ctors.any (·.key == .arr) = true ∧
       P.base.known.natZero ≠ some .arr ∧ P.base.known.natSucc ≠ some .arr ∧
+      ll.ok = true ∧
       Rt.checkSwitches P.base = .ok () ∧
       P.base.exports.head? = some main ∧
       (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) = true ∧
@@ -1183,7 +1200,7 @@ theorem arrayNative_lower_parts {config : Rt.Config} {F : Fir.Program}
       Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
         (List.range P.base.size) = .ok funcs ∧
       funcs.length = P.base.size ∧
-      lowered.program = (ArrayNative.rawProgram (layoutOf P) funcs main).splitCriticalEdges ∧
+      lowered.program = (ArrayNative.rawProgram (layoutOf P) funcs main ll).splitCriticalEdges ∧
       lowered.init = (layoutOf P).init ∧
       lowered.natPow = (layoutOf P).init + 1 ∧
       lowered.natGcd = (layoutOf P).init + 2 ∧
@@ -1207,55 +1224,59 @@ theorem arrayNative_lower_parts {config : Rt.Config} {F : Fir.Program}
         | true =>
           simp only [hkn, ↓reduceIte] at accepted
           simp only [Bool.and_eq_true, bne_iff_ne] at hkn
-          cases hsw : Rt.checkSwitches P.base with
-          | error _ => simp [hsw, Except.mapError] at accepted
-          | ok u =>
-            cases u
-            simp only [hsw, Except.mapError] at accepted
-            cases hm : P.base.exports.head? with
-            | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at accepted
-            | some main =>
-              simp only [hm] at accepted
-              split at accepted
-              · next hokProp =>
-                have hok : ((layoutOf P).ctors.all fun c => (CellLayout.ofFields c.arity c.tag).ok) = true := hokProp
-                cases hca : ArrayNative.consumeAll P with
-                | error _ => simp [hca] at accepted
-                | ok pairs =>
-                  simp only [hca] at accepted
-                  split at accepted
-                  · cases accepted
-                  · next funcs hmapOk =>
-                    split at hmapOk
-                    · cases hmapOk
-                    · next hfn' =>
-                      cases hmapOk
-                      have hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs)
-                          (rootsOf config P) (List.range P.base.size) = .ok funcs := by
-                        simpa [arrTablesOf, consumed, rootsOf, layoutOf, List.map_map] using hfn'
-                      split at accepted
-                      · cases accepted
-                      · next u' hchk' =>
-                        cases u'
-                        simp only [Except.ok.injEq] at accepted
-                        subst lowered
-                        have hchk : (ArrayNative.rawProgram (layoutOf P) funcs main).splitCriticalEdges.check = .ok () :=
-                          hchk'
-                        have hlen : funcs.length = P.base.size := by
-                          simpa using (Rt.Proof.functions_spec hfn).1
-                        exact ⟨main, pairs, funcs, rfl, by simpa using hna, hkn.1, hkn.2, rfl, rfl,
-                          hok, rfl, hfn, hlen, rfl, rfl, rfl, rfl, rfl, hchk⟩
-              · cases accepted
+          cases hll : ll.ok with
+          | false => simp [hll, throw, throwThe, MonadExceptOf.throw] at accepted
+          | true =>
+            simp only [hll, ↓reduceIte] at accepted
+            cases hsw : Rt.checkSwitches P.base with
+            | error _ => simp [hsw, Except.mapError] at accepted
+            | ok u =>
+              cases u
+              simp only [hsw, Except.mapError] at accepted
+              cases hm : P.base.exports.head? with
+              | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at accepted
+              | some main =>
+                simp only [hm] at accepted
+                split at accepted
+                · next hokProp =>
+                  have hok : ((layoutOf P).ctors.all fun c => (CellLayout.ofFields c.arity c.tag).ok) = true := hokProp
+                  cases hca : ArrayNative.consumeAll P with
+                  | error _ => simp [hca] at accepted
+                  | ok pairs =>
+                    simp only [hca] at accepted
+                    split at accepted
+                    · cases accepted
+                    · next funcs hmapOk =>
+                      split at hmapOk
+                      · cases hmapOk
+                      · next hfn' =>
+                        cases hmapOk
+                        have hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs)
+                            (rootsOf config P) (List.range P.base.size) = .ok funcs := by
+                          simpa [arrTablesOf, consumed, rootsOf, layoutOf, List.map_map] using hfn'
+                        split at accepted
+                        · cases accepted
+                        · next u' hchk' =>
+                          cases u'
+                          simp only [Except.ok.injEq] at accepted
+                          subst lowered
+                          have hchk : (ArrayNative.rawProgram (layoutOf P) funcs main ll).splitCriticalEdges.check = .ok () :=
+                            hchk'
+                          have hlen : funcs.length = P.base.size := by
+                            simpa using (Rt.Proof.functions_spec hfn).1
+                          exact ⟨main, pairs, funcs, rfl, by simpa using hna, hkn.1, hkn.2, rfl,
+                            rfl, rfl, hok, rfl, hfn, hlen, rfl, rfl, rfl, rfl, rfl, hchk⟩
+                · cases accepted
 
 theorem arrayPublic_lower_parts {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered) :
-    ∃ original, ArrayNative.lower config F bodies P borrows uniqs = .ok original ∧
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
+    ∃ original, ArrayNative.lower config F bodies P borrows uniqs ll = .ok original ∧
       lowered = Public.Spec.assemble original (layoutOf P) ∧
       lowered.runtime.program.check = .ok () := by
   unfold ArrayPublic.lower at accepted
-  cases hn : ArrayNative.lower config F bodies P borrows uniqs with
+  cases hn : ArrayNative.lower config F bodies P borrows uniqs ll with
   | error _ => simp [hn, bind, Except.bind] at accepted
   | ok original =>
     simp only [hn, bind, Except.bind, pure, Except.pure] at accepted
@@ -1305,12 +1326,13 @@ theorem arrSource_raw_layout {config : Rt.Config} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (consuming : ArrayNative.consumeAll P = .ok pairs)
     (lowered : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
-      (List.range P.base.size) = .ok funcs) (main : Nat) {f : Nat} (range : f < P.base.size) :
+      (List.range P.base.size) = .ok funcs) (main : Nat) {f : Nat} (range : f < P.base.size)
+    (ll : ListLayout := {}) :
     ∃ original fd starts,
       P.base.fun? f = some original ∧
       ArrayNative.consumeFunction P (layoutOf P) original = .ok fd ∧
       (consumed P pairs).fun? f = some fd ∧
-      (arrSourceStage P (arrRawSource config P pairs) main).funcs[f]? =
+      (arrSourceStage P (arrRawSource config P pairs) main ll).funcs[f]? =
         some (arrRawSource config P pairs f) ∧
       Rt.Proof.Lowered (arrTablesOf P pairs) f fd (arrRawSource config P pairs f) starts := by
   obtain ⟨original, fd, params, raw, _, starts, horiginal, hc, hfd, hraw, _, _, _, layout⟩ :=
@@ -1336,9 +1358,9 @@ def arrSourceSplitLabels (config : Rt.Config) (P : Program) (pairs : List (Nat �
 theorem arrSource_raw_pruned {config : Rt.Config} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (lowered : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
-      (List.range P.base.size) = .ok funcs) (main : Nat) :
-    Lir.ProgSim (arrSourceStage P (arrRawSource config P pairs) main)
-      (arrSourceStage P (arrPrunedSource config P pairs) main)
+      (List.range P.base.size) = .ok funcs) (main : Nat) (ll : ListLayout := {}) :
+    Lir.ProgSim (arrSourceStage P (arrRawSource config P pairs) main ll)
+      (arrSourceStage P (arrPrunedSource config P pairs) main ll)
       (arrSourcePruneLabels P pairs) where
   main := rfl
   funcs := by
@@ -1370,9 +1392,9 @@ theorem arrSource_raw_pruned {config : Rt.Config} {P : Program}
 theorem arrSource_pruned_split {config : Rt.Config} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (lowered : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
-      (List.range P.base.size) = .ok funcs) (main : Nat) :
-    Lir.ProgSim (arrSourceStage P (arrPrunedSource config P pairs) main)
-      (rawPublicArrProgram (layoutOf P) funcs main)
+      (List.range P.base.size) = .ok funcs) (main : Nat) (ll : ListLayout := {}) :
+    Lir.ProgSim (arrSourceStage P (arrPrunedSource config P pairs) main ll)
+      (rawPublicArrProgram (layoutOf P) funcs main ll)
       (arrSourceSplitLabels config P pairs) where
   main := rfl
   funcs := by
@@ -1400,37 +1422,37 @@ theorem arrSource_pruned_split {config : Rt.Config} {P : Program}
 program (composing source pruning, source critical-edge split, and whole-program split). -/
 theorem arr_accepted_eval_transfer {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered)
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
     (hca : ArrayNative.consumeAll P = .ok pairs)
     (hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
     (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word)
     (clock : Nat)
-    (regular : Lir.eval (arrSourceStage P (arrRawSource config P pairs) root)
+    (regular : Lir.eval (arrSourceStage P (arrRawSource config P pairs) root ll)
       clock words memory context ≠ .stuck) :
     Lir.eval { lowered.runtime.program with main := root } clock words memory context =
-      Lir.eval (arrSourceStage P (arrRawSource config P pairs) root)
+      Lir.eval (arrSourceStage P (arrRawSource config P pairs) root ll)
         clock words memory context := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, hca', hfn', _, hprog, _⟩ :=
+  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, hca', hfn', _, hprog, _⟩ :=
     arrayNative_lower_parts native
   rw [hca] at hca'; cases hca'
   rw [hfn] at hfn'; cases hfn'
-  have h1 := program_eval_transfer (arrSource_raw_pruned hfn root) clock words memory context regular
-  have h2 := program_eval_transfer (arrSource_pruned_split hfn root) clock words memory context
+  have h1 := program_eval_transfer (arrSource_raw_pruned hfn root ll) clock words memory context regular
+  have h2 := program_eval_transfer (arrSource_pruned_split hfn root ll) clock words memory context
     (by rw [h1]; exact regular)
   have hsplit : { (Public.Spec.assemble original (layoutOf P)).runtime.program with main := root } =
-      (rawPublicArrProgram (layoutOf P) funcs root).splitCriticalEdges := by
-    have hbase : original.program = (ArrayNative.rawProgram (layoutOf P) funcs main').splitCriticalEdges := hprog
+      (rawPublicArrProgram (layoutOf P) funcs root ll).splitCriticalEdges := by
+    have hbase : original.program = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).splitCriticalEdges := hprog
     have hdropSplit : (Public.dropWrapper (layoutOf P).decProc).splitCriticalEdges =
         Public.dropWrapper (layoutOf P).decProc :=
       Public.Spec.drop_split (layoutOf P).decProc
     simp only [Public.Spec.assemble, rawPublicArrProgram, hbase, Lir.Program.splitCriticalEdges_eq,
       ArrayNative.rawProgram, Array.map_push, hdropSplit]
   have h3 := program_eval_transfer
-    (hsplit ▸ Public.Spec.program_split (rawPublicArrProgram (layoutOf P) funcs root))
+    (hsplit ▸ Public.Spec.program_split (rawPublicArrProgram (layoutOf P) funcs root ll))
     clock words memory context (by rw [h2, h1]; exact regular)
   exact h3.trans (h2.trans h1)
 
@@ -1480,13 +1502,14 @@ theorem ArrConsumedCursor.head {config : Rt.Config} {P : Program}
       (List.range P.base.size) = .ok funcs)
     (main : Nat) {f i : Nat} (range : f < P.base.size)
     {fd : Cfg.Fun} {block : Cfg.Block} (lookup : P.base.fun? f = some fd)
-    (blockLookup : fd.blocks[i]? = some block) (sourceEnv : Own.Env) (targetEnv : Lir.Env) :
+    (blockLookup : fd.blocks[i]? = some block) (sourceEnv : Own.Env) (targetEnv : Lir.Env)
+    (ll : ListLayout := {}) :
     ∃ offset, ArrConsumedCursor P pairs
-      (arrSourceStage P (arrRawSource config P pairs) main)
+      (arrSourceStage P (arrRawSource config P pairs) main ll)
       { fn := f, blk := i, rest := block.body, env := sourceEnv }
       { fn := f, label := offset, pos := 0, env := targetEnv } := by
   obtain ⟨original, consumedFd, starts, originalLookup, receipt, consumedLookup, targetLookup, layout⟩ :=
-    arrSource_raw_layout consuming lowered main range
+    arrSource_raw_layout consuming lowered main range ll
   rw [lookup] at originalLookup; cases originalLookup
   obtain ⟨body, consumedBody, targetBlock⟩ := (arrConsume_function_parts receipt).2.2.2.2.2 blockLookup
   obtain ⟨offset, _, _, _, start, _⟩ := layout.chunk targetBlock
@@ -1552,6 +1575,64 @@ structure ArrHeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
   compatible : ArrHeapCtorOk (arrTablesOf P pairs) H
   extent : limit.toNat - base.toNat ≤ regionBytes
 
+/-- Helper lemmas for the `hasToList = false` static invariant across `Fir` and `Own.Plain`. -/
+theorem program_hasToList_fun {F : Fir.Program} (hno : F.hasToList = false)
+    {f : Nat} {fd : Fir.Fun} (hr : f < F.size) (hf : F.fun? f = some fd) :
+    fd.body.hasToList = false := by
+  unfold Fir.Program.hasToList at hno
+  cases h : fd.body.hasToList with
+  | false => rfl
+  | true =>
+    exfalso
+    have hany : (List.range F.size).any (fun f => match F.fun? f with
+        | some fd => fd.body.hasToList | none => false) = true :=
+      List.any_eq_true.mpr ⟨f, List.mem_range.mpr hr, by simp [hf, h]⟩
+    exact Bool.noConfusion (hany.symm.trans hno)
+
+theorem code_hasToList_bind {x : Fir.Var} {rhs : Fir.Rhs} {k : Fir.Code}
+    (h : (Fir.Code.bind x rhs k).hasToList = false) :
+    rhs.isToListPrim = false ∧ k.hasToList = false := by
+  simpa [Fir.Code.hasToList, Bool.or_eq_false_iff] using h
+
+theorem rhs_isToListPrim_ne {op : Src.ArrOp} {args : List Fir.Arg}
+    (h : (Fir.Rhs.prim (.arr op) args).isToListPrim = false) : op ≠ .toList := by
+  intro heq; subst heq; simp [Fir.Rhs.isToListPrim] at h
+
+theorem code_hasToList_jp {j : Fir.JoinId} {ps : List Fir.Var} {rec : Bool} {b k : Fir.Code}
+    (h : (Fir.Code.jp j ps rec b k).hasToList = false) :
+    b.hasToList = false ∧ k.hasToList = false := by
+  simpa [Fir.Code.hasToList, Bool.or_eq_false_iff] using h
+
+theorem code_hasToList_case {x : Fir.Var} {alts : List Fir.Alt} {d : Option Fir.Code}
+    (h : (Fir.Code.case x alts d).hasToList = false) :
+    Fir.altsHaveToList alts = false ∧ Fir.optHasToList d = false := by
+  simpa [Fir.Code.hasToList, Bool.or_eq_false_iff] using h
+
+theorem lookupJ_hasToList {j : Fir.JoinId} {js : List Fir.JEntry} {entry : Fir.JEntry}
+    {rest : List Fir.JEntry}
+    (hjs : ∀ je ∈ js, je.body.hasToList = false)
+    (hfind : Fir.lookupJ j js = some (entry, rest)) :
+    entry.body.hasToList = false ∧ ∀ je ∈ entry.after rest, je.body.hasToList = false := by
+  induction js with
+  | nil => simp [Fir.lookupJ] at hfind
+  | cons hd tl ih =>
+    simp only [Fir.lookupJ] at hfind
+    split at hfind
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hfind
+      obtain ⟨h1, h2⟩ := hfind
+      subst h1; subst h2
+      have hhd : hd.body.hasToList = false := hjs hd List.mem_cons_self
+      have htl : ∀ je ∈ tl, je.body.hasToList = false :=
+        fun je hje => hjs je (List.mem_cons_of_mem _ hje)
+      refine ⟨hhd, fun je hje => ?_⟩
+      unfold Fir.JEntry.after at hje
+      split at hje
+      · rcases List.mem_cons.mp hje with rfl | hmem
+        · exact hhd
+        · exact htl je hmem
+      · exact htl je hje
+    · exact ih (fun je hje => hjs je (List.mem_cons_of_mem _ hje)) hfind
+
 /-- Combined source/native activation invariant for the certified RC array route. -/
 structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (lp : Lir.Program) (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
@@ -1575,6 +1656,8 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
   running : target.dsts = []
   fused : ∀ block, function.blocks[source.blk]? = some block →
     Rt.Proof.FusedDone (arrTablesOf P pairs) function block source
+  noToList : (Own.Plain.eraseCode code).hasToList = false
+  joinsNoToList : ∀ je ∈ sourceJoins, je.body.hasToList = false
 
 theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
@@ -1619,9 +1702,14 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, decide_eq_true_eq,
     and_assoc] at scopeFacts
   obtain ⟨hnone, fresh, bodyScope, contScope⟩ := scopeFacts
+  obtain ⟨hbodyTL, hcontTL⟩ := code_hasToList_jp before.noToList
   refine ⟨before.owned.declare hnd hneed htyped hnone fresh bodyScope, hcont, before.layout.join,
-    before.frame, ?_, before.running, before.fused⟩
-  simpa only [Own.Plain.stackArities, List.map_cons] using contScope
+    before.frame, ?_, before.running, before.fused, hcontTL, ?_⟩
+  · simpa only [Own.Plain.stackArities, List.map_cons] using contScope
+  · intro je hje
+    rcases List.mem_cons.mp hje with rfl | hmem
+    · exact hbodyTL
+    · exact before.joinsNoToList je hmem
 
 /-- Returned physical state for the certified RC array route. -/
 structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
@@ -1798,15 +1886,21 @@ theorem ArrResultAt.charge {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
   | succ smaller =>
     exact ArrResultAt.prefix trace reachable hpriv history (by omega) (next smaller rfl)
 
-/-- Static admission contract for the certified RC array route. -/
+/-- Static admission contract for the certified RC array route.
+The `noToList : F.hasToList = false` guard pins the `Fir.run` ↔ `Own.Plain.evalArr` simulation
+to the 11 `Src.ArrOp`s whose semantics are pinned in `Own.pmodel` (including `ofList`); `toList`
+(and non-vacuous `ofList` over boxed lists) are proved directly over `UnifiedAllocatorReady` in
+`Rt.Rc.Array.Proof.UnifiedListOps` (`wrapToList_boxed_unified`, `wrapOfList_boxed_unified`). -/
 structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (config : Rt.Config) (pairs : List (Nat × Cfg.Fun))
     (functions : List Lir.Func) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Prop where
+    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) : Prop where
   scopedProgram : checkScopedProgram F bodies P borrows uniqs = true
   noArrCtor : !P.base.ctors.any (·.key == .arr) = true
   noArrNatZero : P.base.known.natZero ≠ some .arr
   noArrNatSucc : P.base.known.natSucc ≠ some .arr
+  listLayoutOk : ll.ok = true
+  noToList : F.hasToList = false
   consuming : ArrayNative.consumeAll P = .ok pairs
   lowering : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
     (List.range P.base.size) = .ok functions
@@ -1814,22 +1908,23 @@ structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
 
 theorem ArrCodeAdmission.of_public {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs = .ok lowered) :
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
+    (hnoToList : F.hasToList = false) :
     ∃ main pairs functions,
-      ArrCodeAdmission F bodies P config pairs functions borrows uniqs ∧
+      ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧
       P.base.exports.head? = some main := by
   obtain ⟨original, native, _, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main, pairs, functions, hsc, hna, hnz, hns, hsw, hmain, _, hca, hfn, _⟩ :=
+  obtain ⟨main, pairs, functions, hsc, hna, hnz, hns, hll, hsw, hmain, _, hca, hfn, _⟩ :=
     arrayNative_lower_parts native
-  exact ⟨main, pairs, functions, ⟨hsc, hna, hnz, hns, hca, hfn, hsw⟩, hmain⟩
+  exact ⟨main, pairs, functions, ⟨hsc, hna, hnz, hns, hll, hnoToList, hca, hfn, hsw⟩, hmain⟩
 
 /-- Inductive simulation hypothesis at a source clock on the certified RC array route. -/
 def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
     (pairs : List (Nat × Cfg.Fun)) (main clock : Nat)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Prop :=
+    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) : Prop :=
   ∀ (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
     (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
@@ -1841,13 +1936,13 @@ def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
     (context base bump limit : Lir.Word) (regionBytes : Nat)
     (slots : List Slot) (lists : Nat → List Lir.Word) (callers : List Lir.Frame),
     F.fun? source.fn = some sourceFunction →
-    ArrActivation F P pairs (arrSourceStage P (arrRawSource config P pairs) main)
+    ArrActivation F P pairs (arrSourceStage P (arrRawSource config P pairs) main ll)
       H addresses external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins
       code (funcFirst bodies source.fn sourceFunction) function source target
       borrows uniqs retUniq priv rslots slotVals →
     ArrHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
-    ArrResultAt P pairs (arrSourceStage P (arrRawSource config P pairs) main)
+    ArrResultAt P pairs (arrSourceStage P (arrRawSource config P pairs) main ll)
       H addresses external context base limit regionBytes clock
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
@@ -1859,7 +1954,7 @@ def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
     (code : Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Prop :=
+    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) : Prop :=
   ∀ (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
@@ -1870,13 +1965,13 @@ def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
     (context base bump limit : Lir.Word) (regionBytes : Nat)
     (slots : List Slot) (lists : Nat → List Lir.Word) (callers : List Lir.Frame),
     F.fun? source.fn = some sourceFunction →
-    ArrActivation F P pairs (arrSourceStage P (arrRawSource config P pairs) main)
+    ArrActivation F P pairs (arrSourceStage P (arrRawSource config P pairs) main ll)
       H addresses external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins
       code (funcFirst bodies source.fn sourceFunction) function source target
       borrows uniqs retUniq priv rslots slotVals →
     ArrHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
-    ArrResultAt P pairs (arrSourceStage P (arrRawSource config P pairs) main)
+    ArrResultAt P pairs (arrSourceStage P (arrRawSource config P pairs) main ll)
       H addresses external context base limit regionBytes clock
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
