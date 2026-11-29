@@ -185,6 +185,8 @@ def assemble (form : OpEn) (reg : Option GPR) (rm : Option Arg) (imm : Option Wo
   | .RMI, some reg, some rm, some imm | .RMI8, some reg, some rm, some imm =>
       some [.reg reg, rm, .imm imm]
   | .D32, none, none, some imm => some [.imm imm]
+  | .D32, none, some rm, none => some [rm]
+  | .D32, none, none, none => some []
   | .ZO, none, none, none => some []
   | _, _, _, _ => none
 

@@ -386,6 +386,7 @@ import IxCC.X86.ByteControl
 import IxCC.X86.ByteEval
 import IxCC.X86.ByteFlags
 import IxCC.X86.Decode
+import IxCC.X86.DecodeFast
 import IxCC.X86.DecodeWindow
 import IxCC.X86.ELF
 import IxCC.X86.ELFLink
@@ -624,6 +625,10 @@ import IxCC.Cfg.Rc.Raw
 import IxCC.Cfg.Rc.Proof.Native.RawFacts
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.VerifySound
+import IxCC.X86.Compact
+import IxCC.X86.CompactProof
+import IxCC.X86.Layout.RelaxShort
+import IxCC.X86.Layout.Proof.RelaxShort
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

@@ -120,4 +120,89 @@ theorem jump_bytes_execution (displacement : Imm32) (state : ByteEval.State) :
   simp only [ByteArray.empty_append, ByteArray.append_empty, ByteArray.size_empty] at decode
   simp [ByteEval.step, decode, ByteEval.execute, Decode.Operation.jump, Op.jmpRel32, ByteEval.relative]
 
+/-! ## Short `rel8` control rows and `nop` rows on the byte machine -/
+
+theorem execute_branch8 (condition : Condition) (displacement : UInt8) (length : Nat)
+    (state : ByteEval.State) :
+    ByteEval.execute ⟨.branch8 condition displacement, length⟩ state =
+      match state.flags.test condition with
+      | none => .error (.undefinedCondition condition)
+      | some take => .ok { state with
+          rip := if take then ByteEval.relative8 (state.rip + UInt64.ofNat length) displacement
+            else state.rip + UInt64.ofNat length } := by
+  simp only [ByteEval.execute, Decode.Operation.branch8, Op.jccRel8, desc, Table.jccDesc,
+    Table.jccSem, restrict_test]
+  cases state.flags.test condition with
+  | none => rfl
+  | some take => cases take <;> rfl
+
+theorem execute_jump8 (displacement : UInt8) (length : Nat) (state : ByteEval.State) :
+    ByteEval.execute ⟨.jump8 displacement, length⟩ state =
+      .ok { state with rip := ByteEval.relative8 (state.rip + UInt64.ofNat length) displacement } := rfl
+
+theorem execute_nop2 (state : ByteEval.State) :
+    ByteEval.execute ⟨.nop2, 2⟩ state = .ok { state with rip := state.rip + 2 } := by
+  simp [ByteEval.execute, Decode.Operation.nop2, Op.nop2, Op.exec, Op.run, Op.inputs, Op.stage,
+    desc, Table.jmpDesc, Table.controlSem, readSlots, writeSlots, ByteEval.Flags.merge,
+    FlagEffect.pick, Except.mapError]
+
+theorem execute_nopM32 (addr : MemAddr) (length : Nat) (state : ByteEval.State) :
+    ByteEval.execute ⟨.op Op.nopM32 [.mem addr], length⟩ state =
+      .ok { state with rip := state.rip + UInt64.ofNat length } := by
+  simp [ByteEval.execute, Op.nopM32, Op.exec, Op.run, Op.inputs, Op.stage,
+    desc, Table.jmpDesc, Table.rmSlot, Table.controlSem, readSlots, writeSlots,
+    ByteEval.Flags.merge, FlagEffect.pick, Except.mapError]
+
+theorem execute_nopM16 (addr : MemAddr) (length : Nat) (state : ByteEval.State) :
+    ByteEval.execute ⟨.op Op.nopM16 [.mem addr], length⟩ state =
+      .ok { state with rip := state.rip + UInt64.ofNat length } := by
+  simp [ByteEval.execute, Op.nopM16, Op.exec, Op.run, Op.inputs, Op.stage,
+    desc, Table.jmpDesc, Table.rmSlot, Table.controlSem, readSlots, writeSlots,
+    ByteEval.Flags.merge, FlagEffect.pick, Except.mapError]
+
+theorem jump8_decodeAt (displacement : UInt8) (before after : ByteArray) :
+    Decode.decodeAt (before ++ bytes [0xeb, displacement] ++ after) before.size =
+      some ⟨.jump8 displacement, 2⟩ :=
+  decodeAt_of_one (bytes [0xeb, displacement]) before after (.jump8 displacement)
+    (jump8_decode displacement after.data.toList) (by simp [bytes, ByteArray.size]) (by simp [bytes, ByteArray.size])
+
+theorem branch8_decodeAt (condition : Condition) (displacement : UInt8) (before after : ByteArray) :
+    Decode.decodeAt (before ++ bytes [shortOpcode condition, displacement] ++ after) before.size =
+      some ⟨.branch8 condition displacement, 2⟩ :=
+  decodeAt_of_one (bytes [shortOpcode condition, displacement]) before after (.branch8 condition displacement)
+    (branch8_decode condition displacement after.data.toList)
+    (by simp [bytes, ByteArray.size]) (by simp [bytes, ByteArray.size])
+
+theorem nop2_decodeAt (before after : ByteArray) :
+    Decode.decodeAt (before ++ bytes [0x66, 0x90] ++ after) before.size = some ⟨.nop2, 2⟩ :=
+  decodeAt_of_one (bytes [0x66, 0x90]) before after .nop2 (nop2_decode after.data.toList) (by decide) (by decide)
+
+theorem relative8_resolves (next target : Nat) (fits : fitsSigned8 ((target : Int) - next) = true) :
+    ByteEval.relative8 (UInt64.ofNat next) (signed8Byte ((target : Int) - next)) = UInt64.ofNat target := by
+  apply UInt64.toBitVec_inj.mp
+  simp only [ByteEval.relative8, UInt64.toBitVec_add, UInt64.toBitVec_ofNat', signExtend8_ofInt _ fits]
+  change BitVec.ofInt 64 (next : Int) + BitVec.ofInt 64 ((target : Int) - next) = BitVec.ofInt 64 (target : Int)
+  rw [← BitVec.ofInt_add]
+  congr 1
+  omega
+
+theorem relative8_resolves_base (base : Word) (next target : Nat)
+    (fits : fitsSigned8 ((target : Int) - next) = true) :
+    ByteEval.relative8 (base + UInt64.ofNat next) (signed8Byte ((target : Int) - next)) =
+      base + UInt64.ofNat target := by
+  simpa [ByteEval.relative8, UInt64.add_assoc] using congrArg (base + ·) (relative8_resolves next target fits)
+
+theorem jump8_bytes_execution (displacement : UInt8) (state : ByteEval.State) :
+    ByteEval.step (bytes [0xeb, displacement]) state.rip state =
+      .ok { state with rip := ByteEval.relative8 (state.rip + 2) displacement } := by
+  have decode := jump8_decodeAt displacement ByteArray.empty ByteArray.empty
+  simp only [ByteArray.empty_append, ByteArray.append_empty, ByteArray.size_empty] at decode
+  simp [ByteEval.step, decode, execute_jump8]
+
+theorem nop2_bytes_execution (state : ByteEval.State) :
+    ByteEval.step (bytes [0x66, 0x90]) state.rip state = .ok { state with rip := state.rip + 2 } := by
+  have decode := nop2_decodeAt ByteArray.empty ByteArray.empty
+  simp only [ByteArray.empty_append, ByteArray.append_empty, ByteArray.size_empty] at decode
+  simp [ByteEval.step, decode, execute_nop2]
+
 end IxCC.X86.Encode

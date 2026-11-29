@@ -20,6 +20,13 @@ def jump (displacement : Imm32) : Operation := .op Op.jmpRel32 [.imm (signExtend
 /-- `jcc rel32`. -/
 def branch (condition : Condition) (displacement : Imm32) : Operation :=
   .op (Op.jccRel32 condition) [.imm (signExtend32 displacement)]
+/-- `jmp rel8` (`EB ib`). -/
+def jump8 (displacement : UInt8) : Operation := .op Op.jmpRel8 [.imm (signExtend8 displacement)]
+/-- `jcc rel8` (`70+cc ib`). -/
+def branch8 (condition : Condition) (displacement : UInt8) : Operation :=
+  .op (Op.jccRel8 condition) [.imm (signExtend8 displacement)]
+/-- 2-byte `nop` (`66 90`). -/
+def nop2 : Operation := .op Op.nop2 []
 /-- `ret`. -/
 def ret : Operation := .op Op.retZO []
 
@@ -47,6 +54,9 @@ def Fault.ofExec : ExecFault → Fault
 
 /-- Arithmetic RIP addition wraps at 64 bits, as do effective addresses. -/
 def relative (next : Word) (displacement : Imm32) : Word := next + signExtend32 displacement
+
+/-- Short 8-bit PC-relative RIP addition. -/
+def relative8 (next : Word) (displacement : UInt8) : Word := next + signExtend8 displacement
 
 /-- Execute one decoded row. Control rows use their canonical rel32 value;
 a conditional row asks its semantics whether it is taken. -/

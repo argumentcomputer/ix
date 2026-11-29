@@ -45,6 +45,12 @@ def imm32Bytes (value : Imm32) : ByteArray :=
 def signed32Bytes (value : Int) : ByteArray :=
   imm32Bytes (Int32.ofInt value).toUInt32
 
+def signed8Byte (value : Int) : UInt8 :=
+  (Int8.ofInt value).toUInt8
+
+def signed8Bytes (value : Int) : ByteArray :=
+  byte (signed8Byte value)
+
 def gprCode : GPR → UInt8
   | .rax => 0
   | .rcx => 1
@@ -105,6 +111,7 @@ def fields (form : OpEn) (args : List Arg) : Fields :=
   | .RMI, [.reg reg, rm, .imm value] | .RMI8, [.reg reg, rm, .imm value] =>
       { reg := some reg, rm := some rm, imm := some value }
   | .D32, [.imm value] => { imm := some value }
+  | .D32, [rm] => { rm := some rm }
   | _, _ => {}
 
 /-- Bytes after the opcode that address the r/m operand, with the REX bits
@@ -269,6 +276,10 @@ def encodeCompare (comparison : Compare) : ByteArray :=
 def nearOpcode (condition : Condition) : UInt8 :=
   (desc (Op.jccRel32 condition)).enc.opcode
 
+/-- The opcode byte of `jcc rel8` (`0x70 + cc`). -/
+def shortOpcode (condition : Condition) : UInt8 :=
+  (desc (Op.jccRel8 condition)).enc.opcode
+
 def encodeTerminator : Terminator → Chunk
   | .jump target => rel32 Op.jmpRel32 (.block target)
   | .branch producer args condition ifTrue ifFalse .rel32 =>
@@ -319,6 +330,16 @@ inductive Error where
 
 def fitsSigned32 (value : Int) : Bool :=
   decide (-(2 ^ 31 : Int) ≤ value ∧ value < (2 ^ 31 : Int))
+
+def fitsSigned8 (value : Int) : Bool :=
+  decide (-(2 ^ 7 : Int) ≤ value ∧ value < (2 ^ 7 : Int))
+
+def patchSigned8 (input : ByteArray) (offset : Nat) (value : Int) :
+    Except Error ByteArray :=
+  if offset + 1 ≤ input.size then
+    .ok (input.set! offset (signed8Byte value))
+  else
+    .error (.invalidPatch offset input.size)
 
 def patchSigned32 (input : ByteArray) (offset : Nat) (value : Int) :
     Except Error ByteArray :=

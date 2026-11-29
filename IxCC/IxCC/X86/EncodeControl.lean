@@ -91,6 +91,63 @@ theorem ret_decode (rest : List UInt8) :
   rw [bytesEq]
   exact row_decode _ _ control_rows.2.2 (by decide) rest
 
+theorem le_signExtend8 (value : UInt8) : le 1 (signExtend8 value) = [value] := by
+  unfold le
+  rw [← leNat_mod 1 (signExtend8 value).toNat, show (256 : Nat) ^ 1 = 2 ^ 8 from rfl, signExtend8_low]
+  simp [leNat]
+
+theorem short_control_rows :
+    Op.jmpRel8 ∈ Op.rows ∧ Op.nop2 ∈ Op.rows ∧
+      Op.nopM32 ∈ Op.rows ∧ Op.nopM16 ∈ Op.rows := by
+  decide
+
+theorem jcc8_row (condition : Condition) : Op.jccRel8 condition ∈ Op.rows := by
+  cases condition <;> decide
+
+theorem rel8_ok (o : Op) (slots : (desc o).slots = [Table.rel8Slot]) (value : UInt8) :
+    o.argsOk [.imm (signExtend8 value)] = true := by
+  simp [Op.argsOk, slots, slotsAccept, Table.rel8Slot, ArgKind.accepts, norm_signExtend8]
+
+theorem jump8_bytes (displacement : UInt8) :
+    encodeList Op.jmpRel8 [.imm (signExtend8 displacement)] = [0xeb, displacement] := by
+  simp [encodeList, fields, Op.jmpRel8, desc, Table.jmpDesc, rexPrefix, rexR, tail, byteForce,
+    opcodeBytes, immBytes, le_signExtend8, ImmKind.bytes]
+
+theorem jump8_decode (displacement : UInt8) (rest : List UInt8) :
+    Decode.one ((bytes [0xeb, displacement]).data.toList ++ rest) = some (.jump8 displacement, rest) := by
+  have bytesEq : (bytes [0xeb, displacement]).data.toList =
+      encodeList Op.jmpRel8 [.imm (signExtend8 displacement)] := by
+    rw [jump8_bytes]; rfl
+  rw [bytesEq]
+  exact row_decode _ _ short_control_rows.1 (rel8_ok _ rfl _) rest
+
+theorem shortOpcode_eq (condition : Condition) : shortOpcode condition = 0x70 + condition.code := rfl
+
+theorem branch8_bytes (condition : Condition) (displacement : UInt8) :
+    encodeList (Op.jccRel8 condition) [.imm (signExtend8 displacement)] =
+      [shortOpcode condition, displacement] := by
+  simp [encodeList, fields, Op.jccRel8, desc, Table.jccDesc, rexPrefix, rexR, tail, byteForce,
+    opcodeBytes, immBytes, le_signExtend8, ImmKind.bytes, shortOpcode]
+
+theorem branch8_decode (condition : Condition) (displacement : UInt8) (rest : List UInt8) :
+    Decode.one ((bytes [shortOpcode condition, displacement]).data.toList ++ rest) =
+      some (.branch8 condition displacement, rest) := by
+  have bytesEq : (bytes [shortOpcode condition, displacement]).data.toList =
+      encodeList (Op.jccRel8 condition) [.imm (signExtend8 displacement)] := by
+    rw [branch8_bytes]; rfl
+  rw [bytesEq]
+  exact row_decode _ _ (jcc8_row condition) (rel8_ok _ rfl _) rest
+
+theorem nop2_bytes : encodeList Op.nop2 [] = [0x66, 0x90] := by
+  simp [encodeList, fields, Op.nop2, desc, Table.jmpDesc, rexPrefix, rexR, tail,
+    byteForce, opcodeBytes, immBytes]
+
+theorem nop2_decode (rest : List UInt8) :
+    Decode.one ((bytes [0x66, 0x90]).data.toList ++ rest) = some (.nop2, rest) := by
+  have bytesEq : (bytes [0x66, 0x90]).data.toList = encodeList Op.nop2 [] := by rw [nop2_bytes]; rfl
+  rw [bytesEq]
+  exact row_decode _ _ short_control_rows.2.1 (by decide) rest
+
 /-! ## Typed instructions -/
 
 /-- The operation the decoder recovers from a typed instruction's bytes;

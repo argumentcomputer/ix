@@ -102,7 +102,10 @@ def shaped (o : Op) : Bool :=
   | .RMI, [reg, rm, imm] | .RMI8, [reg, rm, imm] =>
       enc.modrm == .reg && enc.emb == .none && regKinds reg && rmKinds rm && immKinds enc.imm imm
   | .D32, [rel] =>
-      enc.modrm == .none && enc.emb == .none && enc.imm == .imm32 && rel.kinds == [.rel32]
+      (enc.modrm == .none && enc.emb == .none &&
+        ((enc.imm == .imm32 && rel.kinds == [.rel32]) || (enc.imm == .imm8 && rel.kinds == [.imm8]))) ||
+      (enc.modrm != .none && enc.modrm != .reg && enc.emb == .none && enc.imm == .none && rmKinds rel)
+  | .D32, [] => enc.modrm == .none && enc.emb == .none && enc.imm == .none
   | .ZO, [] => enc.modrm == .none && enc.emb == .none && enc.imm == .none
   | _, _ => false
 

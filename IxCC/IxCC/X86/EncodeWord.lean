@@ -13,6 +13,11 @@ theorem norm_idem (kind : ImmKind) (value : Word) : kind.norm (kind.norm value) 
       imm_decode kind value present]
 
 
+theorem signExtend8_ofInt (value : Int) (fits : fitsSigned8 value = true) :
+    (signExtend8 (signed8Byte value)).toBitVec = BitVec.ofInt 64 value := by
+  simp only [fitsSigned8, decide_eq_true_eq] at fits
+  exact signExtend8_ofInt_of_bounds value fits.1 fits.2
+
 theorem signExtend32_ofInt (value : Int) (fits : fitsSigned32 value = true) :
     (signExtend32 (Int32.ofInt value).toUInt32).toBitVec = BitVec.ofInt 64 value := by
   simp only [fitsSigned32, decide_eq_true_eq] at fits

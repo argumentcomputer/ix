@@ -1,4 +1,4 @@
-import IxCC.X86.Decode
+import IxCC.X86.DecodeFast
 
 /-! Bounded decoding with the same independent parser and exact acceptance
 as `Decode.decodeAt`. Every parser choice depends only on consumed bytes, so
@@ -170,6 +170,14 @@ private def decodedList (input : List UInt8) : Option Decoded := do
   let length := input.length - rest.length
   if 0 < length && length ≤ 15 then some ⟨operation, length⟩ else none
 
+private def decodedListFast (input : List UInt8) : Option Decoded := do
+  let (operation, rest) ← oneFast input
+  let length := input.length - rest.length
+  if 0 < length && length ≤ 15 then some ⟨operation, length⟩ else none
+
+private theorem decodedListFast_eq (input : List UInt8) : decodedListFast input = decodedList input := by
+  simp only [decodedListFast, decodedList, oneFast_eq]
+
 private theorem decodedList_prefix {input decoded}
     (accepted : decodedList input = some decoded) :
     ∃ consumed remaining, input = consumed ++ remaining ∧ consumed.length = decoded.length ∧
@@ -214,7 +222,7 @@ private theorem decodedList_take (input : List UInt8) : decodedList (input.take 
 of the text. The independent parser and rejection behavior are unchanged. -/
 def decodeWindowAt (text : ByteArray) (offset : Nat) : Option Decoded :=
   if offset ≥ text.size then none
-  else decodedList (text.extract offset (offset + 15)).data.toList
+  else decodedListFast (text.extract offset (offset + 15)).data.toList
 
 /-- Exact agreement includes malformed encodings, truncation, and arbitrary
 offsets. This theorem does not assume the bytes came from the encoder. -/
@@ -223,7 +231,7 @@ theorem decodeWindowAt_eq (text : ByteArray) (offset : Nat) :
   unfold decodeWindowAt decodeAt
   by_cases outside : offset ≥ text.size
   · simp [outside]
-  · simp only [outside, if_false]
+  · simp only [outside, ite_false, decodedListFast_eq]
     have window : (text.extract offset (offset + 15)).data.toList =
         (text.data.toList.drop offset).take 15 := by
       simp [List.extract_eq_take_drop]
