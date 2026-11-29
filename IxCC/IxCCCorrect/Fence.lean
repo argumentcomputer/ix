@@ -440,7 +440,7 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-! ## `IxCCCorrect.GroundCheck` -/
 
-/-- info: 'IxCC.Correct.viewTag_some' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.viewTag_some' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.viewTag_some
 
 /-- info: 'IxCC.Correct.ctorsListed_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -466,7 +466,7 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.admits_of_ingress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.admits_of_ingress
 
-/-- info: 'IxCC.Correct.obsOf_lit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Correct.obsOf_lit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.obsOf_lit
 
 /-- info: 'IxCC.Correct.obsOf_con' depends on axioms: [propext, Quot.sound] -/

@@ -63,7 +63,7 @@ def selDomB (tab : KTab) (a b : KExpr) : Bool :=
   a == b ||
   match a.getAppFn with
   | .const D vs =>
-    match tab[D]? with
+    match tab.get? D with
     | some (.defnInfo cv val _) =>
       vs.length == cv.levelParams.length &&
       match selIdx 0 val with
@@ -86,7 +86,7 @@ theorem selDom_of_check {env : KEnv} {a b : KExpr} (h : selDomB (KTab.of env) a 
   · right
     split at h
     · rename_i D vs hfn
-      rw [KTab.get_of] at h
+      rw [show (KTab.of env).get? D = env.find? D from KTab.get_of env D] at h
       split at h
       · rename_i cv val hint hD
         simp only [Bool.and_eq_true, beq_iff_eq] at h
@@ -247,7 +247,7 @@ def selEnv (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId) : KEnv
   let targets : List (KKey × KExpr) := Sl.filterMap fun c =>
     match p.table.resolveOf c with
     | some (.eqn thm _) =>
-      match eqnData? env (κ c) (κ thm), tab[κ c]? with
+      match eqnData? env (κ c) (κ thm), tab.get? (κ c) with
       | some d, some ci =>
         let T' := piTele (d.Ds.zipWith (fun b m => (b.1, m)) d.ms) d.R
         if selTeleB tab ci.toConstantVal.type T' then some (κ c, T') else none

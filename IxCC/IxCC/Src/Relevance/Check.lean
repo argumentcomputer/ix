@@ -189,7 +189,9 @@ def relOk (lvls : Nat) : Rel → Bool
 
 def relName : Rel → String
   | .rel => "relevant"
-  | .proof w => s!"proof ({repr w})"
+  | .proof .never => "proof (never)"
+  | .proof (.allZero []) => "proof (always)"
+  | .proof (.allZero ps) => "proof (allZero [" ++ ", ".intercalate (ps.map toString) ++ "])"
   | .type => "type"
 
 /-- The single constructor of a structure-like inductive. -/

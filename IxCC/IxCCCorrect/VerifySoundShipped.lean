@@ -1,0 +1,555 @@
+import IxCCCorrect.VerifySound
+import IxCCCorrect.Trailer
+
+/-! # End-to-end Shipped-File Soundness Verifier (`IxCCCorrect.VerifySoundShipped`)
+
+Composes the pure soundness verifier (`IxCCCorrect.VerifySound.verifySound`) with
+the hardened `.ix.cert` trailer transfer (`IxCCCorrect.Trailer`) and `Tier2`
+`Kept` (`IxCC.Exe.Plain.Kept`) across BOTH zero-RC/immortal (`Recheck.run`) and
+algebraic plain-RC (`Recheck.RcReplay.runRawFull`) certificates:
+
+```lean
+verifySoundShipped_sound :
+  verifySoundShipped claim r core payload shipped cfg P cert sc κ Sl Inst = some m →
+  ReadsClaim claim envBytes r →
+  HasModel r.kenv →
+  Admits claim envBytes r ∧
+  Tier1 claim envBytes shipped ∧
+  Tier2 claim shipped ∧
+  LayoutIs claim shipped ∧
+  ∃ rep, replayOne cfg P cert = some rep ∧ MetricsMatch rep.artifact core m
+```
+
+Also provides:
+- `Rc.tier2_plain_shipped`: full `Tier2` (`SysAllowed ∧ ¬ Unspecified ∧ Kept`)
+  directly on a shipped `.ix.cert` plain-RC executable.
+- `verifySoundShipped_binds`: connects `verifySoundShipped` to `Claim.Binds` and
+  `X86.Exe.Cert.coreHashOf`.
+- `verifySoundShippedMode02` and `verifySoundShippedMode02_sound`: binds a
+  decoded `.ix.cert` mode `0x02` payload (`CertMode02Payload`) — inner
+  `coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, and
+  `QualityMetrics` — directly to the shipped-file soundness theorem. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Correct
+
+open IxCC
+open IxCC.Src (Value Slot Term CId Program Levels)
+open IxCC.Sem (Obs Lang Result)
+open IxCC.Lam.Erase.Proof (CheckedProgram)
+open IxCC.Grounding
+open IxCC.X86.Exe
+open IxCC.X86.Exe.Process
+open IxCC.X86.Exe.Plain
+open IxCC.X86.Exe.Cert
+
+universe u
+
+/-! ## Checked-core ELF header bridge and plain-RC shipped `Tier2` -/
+
+/-- Any checked standalone executable core satisfies `CoreElfHeaderOk`, enabling
+`X86.Exe.Cert.extractTrailer_of_coreElfHeaderOk` and `coreHashOf_of_checkTrailer`. -/
+theorem coreElfHeaderOk_of_checked {f : Frame} {object : ByteArray} (c : Checked f object) :
+    CoreElfHeaderOk c.bytes := by
+  obtain ⟨parts, -, -, hf⟩ := c.valid
+  obtain ⟨view, hp, hhdr, hprogs⟩ := hf.header
+  have hpo : 64 ≤ view.header.programOffset := by
+    rw [congrArg X86.ELFRead.Header.programOffset hhdr]; exact Nat.le_refl 64
+  refine ⟨view, hp, hpo, ⟨1, 5, 0, fileBase, fileBase, c.bytes.size, c.bytes.size, 0x1000⟩,
+    ?_, rfl, rfl, rfl, rfl⟩
+  rw [hprogs, hf.size]
+  unfold expectedProgramsFor programHeadersFor
+  rfl
+
+/-- **`Tier2` for a shipped `.ix.cert` plain-RC executable** when the source is
+`NeverWrong` on all inputs of the executable's arity. -/
+theorem Rc.tier2_plain_shipped {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
+    (h : Recheck.RcReplay.run cfg P c = .ok rc)
+    {a' : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a')
+    {layout : X86.Exe.Layout} {inp' : X86.Exe.Input} {ce : X86.Exe.Certified inp'}
+    (hb : IxCC.Exe.build a' layout = .ok ⟨inp', ce⟩)
+    (hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong rc.front.source (0, ns))
+    {payload shipped : ByteArray} (hchk : checkTrailer ce.bytes payload shipped = true)
+    (claim : Claim) :
+    Tier2 claim shipped := by
+  have himg := execImage_trailer (Certified.checked ce) hchk
+  have hag := execAgree_trailer hchk
+  intro args hargs s₀ hload
+  obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+  constructor
+  · intro σ hσ
+    have hσ' : Trace (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
+      unfold FileTrace at hσ; rwa [himg] at hσ
+    have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
+      (IxCC.Exe.Plain.Rc.plain_exe_trailer_sound h hto hb hag hargs hcoreLoad hargCore heq hσ')
+    have hconv : claim.abi.sysAllowed = SysAllowed := by
+      cases claim.abi.convention; rfl
+    rw [hconv]
+    exact sysAllowed_of_outcome hout
+  · intro σ s hr
+    have hr' : Run (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ s := by
+      unfold FileRun at hr; rwa [himg] at hr
+    constructor
+    · intro hu
+      rw [himg] at hu
+      obtain ⟨hlen, ns, hparse, hgw, -⟩ :=
+        IxCC.Exe.Plain.Rc.plain_exe_trailer_unspecified h hto hb hag hargs hcoreLoad hargCore heq hr' hu
+      exact rc_not_goesWrong_iff.mpr (hp ns ((parseArgsList_ok_length hparse).trans hlen)) hgw
+    · intro addr hnw
+      have hout := (writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw
+      rcases IxCC.Exe.Plain.Rc.plain_exe_kept h hto hb hag hargs hcoreLoad hargCore heq hr' with
+        hk | ⟨hlen, ns, hparse, hgw, -⟩
+      · exact hk addr hout
+      · exact (rc_not_goesWrong_iff.mpr (hp ns ((parseArgsList_ok_length hparse).trans hlen)) hgw).elim
+
+/-! ## Shipped-file verifier definitions -/
+
+/-- **Pure shipped-file soundness verifier**: checks deterministic `.ix.cert`
+trailer assembly (`X86.Exe.Cert.checkTrailer core payload shipped = true`) and
+runs `verifySound` on `core`, returning deterministic `QualityMetrics`. -/
+def verifySoundShipped
+    (claim : Claim)
+    (r : EnvReading)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (κ : Src.NatMap KKey) (Sl : List CId) (Inst : List (CId × Levels)) :
+    Option QualityMetrics :=
+  verifySoundShippedCore claim.layout core payload shipped cfg P cert sc
+    (groundShapePred claim r sc κ Sl Inst)
+
+/-- Variant of `verifySoundShipped` taking the constant-key map as `List (CId × KKey)`. -/
+def verifySoundShippedList
+    (claim : Claim)
+    (r : EnvReading)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (κ : List (CId × KKey)) (Sl : List CId) (Inst : List (CId × Levels)) :
+    Option QualityMetrics :=
+  verifySoundShipped claim r core payload shipped cfg P cert sc (keyMapOfList κ) Sl Inst
+
+/-- **Mode `0x02` shipped-file soundness verifier**: checks `verifySoundShipped`
+AND decodes `payload` as a `.ix.cert` mode `0x02` envelope (`CertMode02Payload`)
+whose inner `coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`,
+and `metrics` match `core`, `claim`, and the computed `QualityMetrics`. -/
+def verifySoundShippedMode02
+    (claim : Claim)
+    (r : EnvReading)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (κ : Src.NatMap KKey) (Sl : List CId) (Inst : List (CId × Levels)) :
+    Option (CertMode02Payload × QualityMetrics) :=
+  match verifySoundShipped claim r core payload shipped cfg P cert sc κ Sl Inst with
+  | none => none
+  | some m =>
+    match decodeMode02Payload payload with
+    | .error _ => none
+    | .ok p =>
+      if p.coreHash == Ixon.Address.blake3Pure (zeroShdr core) &&
+         p.claimEnvAddr == claim.env &&
+         p.roleTableAddr == claim.roleTable &&
+         p.targetAddr == claim.target &&
+         p.layout.stack == claim.layout.stack &&
+         p.layout.region == claim.layout.region &&
+         p.metrics == m then
+        some (p, m)
+      else none
+
+/-! ## Arity and `NeverWrong` helpers on both replay paths -/
+
+private theorem shipped_recheck_arityR {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+    {a : Recheck.Artifact} (h : Recheck.run cfg P c = .ok a)
+    {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : IxCC.Exe.build a layout = .ok ⟨inp, ce⟩)
+    {claim : Claim} {r : EnvReading} {I : Lam.Erase.Input} {view : View}
+    (hok : GroundOkR r a.src I view claim.target claim.abi) :
+    claim.abi.arity = inp.arity := by
+  obtain ⟨rt, hf, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+  obtain ⟨hahead, -, hnat, -⟩ := IxCC.Exe.Plain.fragment_spec hf
+  obtain ⟨f, -, hsrc, -, -, -, -, -, -, -, hroots⟩ := Recheck.run_runLir h
+  rw [hroots, List.head?_eq_getElem?] at hahead
+  obtain ⟨j, addr, fx, fn, sym, hrow, -⟩ := Recheck.rootsOf_get_const hahead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  obtain ⟨κ, lpsOf, ann, Sl, Inst, root, res, hroot, -, -, hparams, -, -⟩ := hok
+  rw [hsrc, List.head?_eq_getElem?, hsrc0] at hroot
+  simp only [Option.some.injEq, Prod.mk.injEq] at hroot
+  obtain ⟨-, hrc⟩ := hroot
+  subst hrc
+  have harity : inp.arity = rt.params := by rw [hinp]
+  rw [harity]
+  unfold CompileClaim.rootParamsAllNat at hnat
+  cases hd : a.src.decl? rt.const with
+  | none => rw [hd] at hnat; cases hnat
+  | some d =>
+    rw [hd] at hnat
+    simp only [Bool.and_eq_true, beq_iff_eq] at hnat
+    simp [Abi.arity, hparams, arityOf, hd, hnat.1.2]
+
+private theorem shipped_rc_toRecheck_fields {rc : Recheck.RcReplay.Artifact}
+    {c : Recheck.RcReplay.Cert} {a' : Recheck.Artifact}
+    (hto : rc.toRecheckArtifact c = .ok a') :
+    a'.src = rc.front.src ∧ a'.roots = rc.roots := by
+  unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
+  simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at hto
+  cases hsel : Xv.Select.select rc.front.lowered.program with
+  | error e => simp [hsel] at hto
+  | ok xv' =>
+    simp only [hsel] at hto
+    cases happ : Xv.Alloc.applyProgram xv' c.base.alloc with
+    | error e => simp [happ] at hto
+    | ok xl' =>
+      simp only [happ, Except.ok.injEq] at hto
+      subst hto
+      exact ⟨rfl, rfl⟩
+
+private theorem shipped_rc_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
+    (h : Recheck.RcReplay.run cfg P c = .ok rc)
+    {a' : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a')
+    {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : IxCC.Exe.build a' layout = .ok ⟨inp, ce⟩)
+    {claim : Claim} {r : EnvReading} {I : Lam.Erase.Input} {view : View}
+    (hok : GroundOkR r rc.front.src I view claim.target claim.abi) :
+    claim.abi.arity = inp.arity := by
+  obtain ⟨hsrc', hroots'⟩ := shipped_rc_toRecheck_fields hto
+  obtain ⟨rt, hf, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+  obtain ⟨hahead, -, hnat, -⟩ := IxCC.Exe.Plain.fragment_spec hf
+  rw [hroots'] at hahead
+  rw [hsrc'] at hnat
+  have hhead : rc.roots.head? = some rt := hahead
+  rw [Recheck.RcReplay.run_roots h, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, -⟩ := Recheck.rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  obtain ⟨κ, lpsOf, ann, Sl, Inst, root, res, hroot, -, -, hparams, -, -⟩ := hok
+  rw [List.head?_eq_getElem?, hsrc0] at hroot
+  simp only [Option.some.injEq, Prod.mk.injEq] at hroot
+  obtain ⟨-, hrc⟩ := hroot
+  subst hrc
+  have harity : inp.arity = rt.params := by rw [hinp]
+  rw [harity]
+  unfold CompileClaim.rootParamsAllNat at hnat
+  cases hd : rc.front.src.decl? rt.const with
+  | none => rw [hd] at hnat; cases hnat
+  | some d =>
+    rw [hd] at hnat
+    simp only [Bool.and_eq_true, beq_iff_eq] at hnat
+    simp [Abi.arity, hparams, arityOf, hd, hnat.1.2]
+
+private theorem shipped_neverWrong_of_groundShapeR {r : EnvReading} {a : Recheck.Artifact}
+    {target : Ixon.Address} {abi : Abi}
+    (hok : GroundOkR r a.src (Lam.Erase.Input.ofProgram a.src a.checked) (a.front.view 0) target abi)
+    {sc : SrcShape.Cert} (hc : SrcShape.certOk a.src sc = true) {root : CId} {res : FoTy}
+    (hroot : a.src.roots.head? = some (target, root)) (hres : resTy a.src root = some res)
+    {ns : List Nat} (hs : shapeRootB a.src sc root ns.length res = true) :
+    NeverWrong a.front.source (0, ns) := by
+  have hroot0 : a.front.src.roots[0]? = some (target, root) := by
+    rw [← List.head?_eq_getElem?]; exact hroot
+  cases res with
+  | nat =>
+    simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
+    have h2 : Recheck.resultTy a.front.src root = some .nat := hs.2
+    have hty : a.front.tys 0 = some ({}, .nat) := by
+      simp [Recheck.Front.tys, hroot0, Recheck.rootTy, h2]
+    exact Shape2.neverWrong_of_cert_nat (f := a.front) hc hroot0 ns hs.1 (.inr hty)
+  | enum D =>
+    simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
+    obtain ⟨hinst, hB⟩ := hs
+    obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.1 hB
+    have hsig := Shape2.sigOk_of_cert hc
+    obtain ⟨κ, lpsOf, ann, Sl, Inst, root', res', hroot', hres', -, -, -, hRes⟩ := hok
+    have hrr : root' = root := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+    rw [hrr, hres] at hres'
+    have hD : FoTy.enum D = res' := Option.some.inj hres'
+    subst hD
+    obtain ⟨addrs, -, -, hall⟩ := hRes
+    refine Shape2.neverWrong_of_cert_enum (f := a.front) hc hroot0 ns hinst hcs ?_
+    intro c' hc'
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hc'
+    obtain ⟨s, lv, ty, hd, -, -⟩ := hsig.enums D cs hcs i c' hi
+    obtain ⟨hl, t, hv, -, -⟩ := hall c' s lv i ty hd
+    refine ⟨hl, ?_⟩
+    show a.front.view 0 (obsOf (Lam.Erase.Input.ofProgram a.src a.checked) (.con c' [] [] [])) ≠ none
+    rw [hv]
+    exact Option.some_ne_none _
+
+private theorem shipped_rc_neverWrong_of_groundShapeR {r : EnvReading}
+    {rc : Recheck.RcReplay.Artifact} {target : Ixon.Address} {abi : Abi}
+    (hok : GroundOkR r rc.front.src (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+      (rc.front.view 0) target abi)
+    {sc : SrcShape.Cert} (hc : SrcShape.certOk rc.front.src sc = true) {root : CId} {res : FoTy}
+    (hroot : rc.front.src.roots.head? = some (target, root))
+    (hres : resTy rc.front.src root = some res)
+    {ns : List Nat} (hs : shapeRootB rc.front.src sc root ns.length res = true) :
+    NeverWrong rc.front.source (0, ns) := by
+  have hroot0 : rc.front.src.roots[0]? = some (target, root) := by
+    rw [← List.head?_eq_getElem?]; exact hroot
+  have hsig := SrcShape.sigOk_of_cert hc
+  cases res with
+  | nat =>
+    simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
+    have hty := SrcShape.rc_tys_nat_of_resultTy (f := rc.front) hroot0 hs.2
+    exact SrcShape.neverWrong_of_shape_view (sig := sc.sig) (view := rc.front.view)
+      hsig hroot0 ns hs.1 (SrcShape.rc_view_nat_ok hty)
+  | enum D =>
+    simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
+    obtain ⟨hinst, hB⟩ := hs
+    obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.1 hB
+    obtain ⟨κ, lpsOf, ann, Sl, Inst, root', res', hroot', hres', -, -, -, hRes⟩ := hok
+    have hrr : root' = root := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+    rw [hrr, hres] at hres'
+    have hD : FoTy.enum D = res' := Option.some.inj hres'
+    subst hD
+    obtain ⟨addrs, -, -, hall⟩ := hRes
+    refine SrcShape.neverWrong_of_shape_view (sig := sc.sig) (view := rc.front.view)
+      hsig hroot0 ns hinst ?_
+    intro v hv
+    obtain ⟨c', ls, cs', rfl, hI, hcm⟩ := hv.enum_inv
+    have hcsEq : cs' = cs := Option.some.inj (hI.symm.trans hcs)
+    subst hcsEq
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hcm
+    obtain ⟨s, lv, ty, hd, -, -⟩ := hsig.enums D cs' hI i c' hi
+    obtain ⟨hl, t, hvt, -, -⟩ := hall c' s lv i ty hd
+    show rc.front.view 0 (obsOf (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+      (.con c' ls [] [])) ≠ none
+    rw [obsOf_con hl, hvt]
+    exact Option.some_ne_none _
+
+/-! ## Headline shipped-file soundness theorems -/
+
+/-- **Reading-parametric shipped-file soundness** (covering BOTH `.zero` and
+`.plainRc`, directly over disk bytes `shipped` with `LoadedFile shipped`,
+`FileTrace shipped`, `FileRun shipped`, and `Kept shipped`). -/
+theorem verifySoundShipped_tier12Core
+    {claim : Claim} {r : EnvReading} {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {m : QualityMetrics}
+    (h : verifySoundShipped claim r core payload shipped cfg P cert sc κ Sl Inst = some m) :
+    r.keyAt claim.target ≠ none ∧
+    Tier1OnFile.{u} claim r shipped ∧
+    Tier2 claim shipped ∧
+    LayoutIs claim shipped ∧
+    coreHashOf shipped = some (Ixon.Address.blake3Pure core) ∧
+    envelopeHashOf shipped = Ixon.Address.blake3Pure shipped ∧
+    ∃ (rep : Replayed), replayOne cfg P cert = some rep ∧ MetricsMatch rep.artifact core m := by
+  obtain ⟨hchk, hcore⟩ := verifySoundShippedCore_ok h
+  obtain ⟨rep, inp', ce, hrep, hb, hbytes, hcertOk, hground, -, hmetrics⟩ := verifySoundCore_ok hcore
+  obtain ⟨hok, root, res, hroot, hres, hshapeRoot⟩ := groundShapePred_sound hground
+  obtain ⟨rt, -, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+  have hlayEq : inp'.layout = claim.layout := by rw [hinp]
+  have hchkCe : checkTrailer ce.bytes payload shipped = true := by rw [hbytes]; exact hchk
+  have hlay : LayoutIs claim shipped := layoutIs_trailer hlayEq ce hchkCe
+  have hcoreHash : coreHashOf shipped = some (Ixon.Address.blake3Pure core) := by
+    rw [← hbytes]
+    exact coreHashOf_of_checkTrailer (coreElfHeaderOk_of_checked (Certified.checked ce)) hchkCe
+  have hag := execAgree_trailer hchkCe
+  have himg := execImage_trailer (Certified.checked ce) hchkCe
+  have htier12 : Tier1OnFile.{u} claim r shipped ∧ Tier2 claim shipped := by
+    cases cert with
+    | zero c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_zero hrep
+      have harity := shipped_recheck_arityR hrun hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => shipped_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      refine ⟨?_, tier2_plain_shipped hrun hb hp hchkCe claim⟩
+      intro args hargs s₀ hload σ hσ
+      have hσ' : Trace (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
+        unfold FileTrace at hσ; rwa [himg] at hσ
+      obtain ⟨hcoreLoad, hargCore, heq⟩ :=
+        loadedFile_trailer_to_core (Certified.checked ce) hchkCe hload
+      have hout0 := IxCC.Exe.Plain.plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ'
+      have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw) hout0
+      exact tier1Clauses_of_outcomeR (view := a.front.view) hok (viewNat_viewOf _ _ 0) harity
+        hcanon hout
+    | plainRc c =>
+      obtain ⟨full, hrunRaw, rfl⟩ := replayOne_plainRc hrep
+      obtain ⟨hrun, hto⟩ := Recheck.RcReplay.runRawFull_to_run hrunRaw
+      have harity := shipped_rc_recheck_arityR hrun hto hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB full.artifact.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf full.artifact.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity →
+          NeverWrong full.artifact.front.source (0, ns) :=
+        fun ns hns => shipped_rc_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity →
+          ReturnsCanon full.artifact.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      refine ⟨?_, Rc.tier2_plain_shipped hrun hto hb hp hchkCe claim⟩
+      intro args hargs s₀ hload σ hσ
+      have hσ' : Trace (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
+        unfold FileTrace at hσ; rwa [himg] at hσ
+      obtain ⟨hcoreLoad, hargCore, heq⟩ :=
+        loadedFile_trailer_to_core (Certified.checked ce) hchkCe hload
+      have hout0 := IxCC.Exe.Plain.Rc.plain_exe_trailer_sound hrun hto hb hag hargs hcoreLoad hargCore heq hσ'
+      have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw) hout0
+      exact tier1Clauses_of_outcomeR (view := full.artifact.front.view) hok
+        (viewNat_treeViewOf _ _ 0) harity hcanon hout
+  exact ⟨hok.target_key, htier12.1, htier12.2, hlay, hcoreHash, rfl, rep, hrep, hmetrics⟩
+
+/-- **Headline shipped-file soundness theorem (`verifySoundShipped_sound`)**:
+if `verifySoundShipped` accepts `(claim, r, core, payload, shipped, ...)` with
+static quality metrics `m` (for EITHER `.zero` or `.plainRc`), and `r` reads
+`envBytes` for `claim` with `HasModel r.kenv`, then directly on the shipped
+trailered ELF64 bytes `shipped` on disk:
+1. `Admits claim envBytes r`;
+2. `Tier1 claim envBytes shipped` (stdout prefix + exit-0 exact rendering);
+3. `Tier2 claim shipped` (`SysAllowed ∧ ¬ Unspecified ∧ Kept`);
+4. `LayoutIs claim shipped`;
+5. `MetricsMatch rep.artifact core m` for the single replayed artifact `rep`. -/
+theorem verifySoundShipped_sound
+    {claim : Claim} {envBytes core payload shipped : ByteArray} {r : EnvReading}
+    {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {m : QualityMetrics}
+    (h : verifySoundShipped claim r core payload shipped cfg P cert sc κ Sl Inst = some m)
+    (hread : ReadsClaim claim envBytes r)
+    (hmodel : HasModel.{u} r.kenv) :
+    Admits.{u} claim envBytes r ∧
+    Tier1.{u} claim envBytes shipped ∧
+    Tier2 claim shipped ∧
+    LayoutIs claim shipped ∧
+    ∃ (rep : Replayed), replayOne cfg P cert = some rep ∧ MetricsMatch rep.artifact core m := by
+  obtain ⟨hkey, htier1, htier2, hlay, -, -, rep, hrep, hmetrics⟩ :=
+    verifySoundShipped_tier12Core.{u} h
+  obtain ⟨env, hdec, hroot, hrole, hre⟩ := hread
+  have hadmits : Admits.{u} claim envBytes r := ⟨env, hdec, hroot, hrole, hre, hmodel, hkey⟩
+  exact ⟨hadmits, ⟨r, hadmits, htier1⟩, htier2, hlay, rep, hrep, hmetrics⟩
+
+/-- Convenience corollary for `verifySoundShippedList`. -/
+theorem verifySoundShippedList_sound
+    {claim : Claim} {envBytes core payload shipped : ByteArray} {r : EnvReading}
+    {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : List (CId × KKey)} {Sl : List CId} {Inst : List (CId × Levels)}
+    {m : QualityMetrics}
+    (h : verifySoundShippedList claim r core payload shipped cfg P cert sc κ Sl Inst = some m)
+    (hread : ReadsClaim claim envBytes r)
+    (hmodel : HasModel.{u} r.kenv) :
+    Admits.{u} claim envBytes r ∧
+    Tier1.{u} claim envBytes shipped ∧
+    Tier2 claim shipped ∧
+    LayoutIs claim shipped ∧
+    ∃ (rep : Replayed), replayOne cfg P cert = some rep ∧ MetricsMatch rep.artifact core m :=
+  verifySoundShipped_sound h hread hmodel
+
+/-- **`Claim.Binds` and `coreHashOf` from `verifySoundShipped`**: whenever the
+core's BLAKE3 digest equals `claim.exeCore`, the shipped file satisfies
+`claim.Binds shipped` and `coreHashOf shipped = some claim.exeCore`. -/
+theorem verifySoundShipped_binds
+    {claim : Claim} {r : EnvReading} {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {m : QualityMetrics}
+    (h : verifySoundShipped claim r core payload shipped cfg P cert sc κ Sl Inst = some m)
+    (hhash : Ixon.Address.blake3Pure core = claim.exeCore) :
+    claim.Binds shipped ∧ coreHashOf shipped = some claim.exeCore := by
+  obtain ⟨hchk, hcore⟩ := verifySoundShippedCore_ok h
+  obtain ⟨rep, inp', ce, -, -, hbytes, -, -, -, -⟩ := verifySoundCore_ok hcore
+  have hchkCe : checkTrailer ce.bytes payload shipped = true := by rw [hbytes]; exact hchk
+  have hhashCe : Ixon.Address.blake3Pure ce.bytes = claim.exeCore := by rw [hbytes]; exact hhash
+  have hbinds : claim.Binds shipped := binds_of_checkTrailer (Certified.checked ce) hchkCe hhashCe
+  have hch : coreHashOf shipped = some claim.exeCore := by
+    rw [← hhashCe]
+    exact coreHashOf_of_checkTrailer (coreElfHeaderOk_of_checked (Certified.checked ce)) hchkCe
+  exact ⟨hbinds, hch⟩
+
+/-- **Mode `0x02` shipped-file soundness theorem**: combines
+`verifySoundShipped_sound` with exact `.ix.cert` mode `0x02` payload binding
+(pinning `coreHashOf shipped = some p.coreHash`, `envelopeHashOf shipped`,
+`claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, and `metrics`). -/
+theorem verifySoundShippedMode02_sound
+    {claim : Claim} {envBytes core payload shipped : ByteArray} {r : EnvReading}
+    {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {p : CertMode02Payload} {m : QualityMetrics}
+    (h : verifySoundShippedMode02 claim r core payload shipped cfg P cert sc κ Sl Inst = some (p, m))
+    (hread : ReadsClaim claim envBytes r)
+    (hmodel : HasModel.{u} r.kenv) :
+    Admits.{u} claim envBytes r ∧
+    Tier1.{u} claim envBytes shipped ∧
+    Tier2 claim shipped ∧
+    LayoutIs claim shipped ∧
+    coreHashOf shipped = some p.coreHash ∧
+    envelopeHashOf shipped = Ixon.Address.blake3Pure shipped ∧
+    p.claimEnvAddr = claim.env ∧
+    p.roleTableAddr = claim.roleTable ∧
+    p.targetAddr = claim.target ∧
+    p.layout = claim.layout ∧
+    p.metrics = m ∧
+    ∃ (rep : Replayed), replayOne cfg P cert = some rep ∧ MetricsMatch rep.artifact core m := by
+  unfold verifySoundShippedMode02 at h
+  cases hvs : verifySoundShipped claim r core payload shipped cfg P cert sc κ Sl Inst with
+  | none => rw [hvs] at h; cases h
+  | some m' =>
+    rw [hvs] at h
+    dsimp only at h
+    cases hdec : decodeMode02Payload payload with
+    | error e => rw [hdec] at h; cases h
+    | ok p' =>
+      rw [hdec] at h
+      dsimp only at h
+      split at h
+      · rename_i hcond
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        obtain ⟨⟨⟨⟨⟨⟨hcoreH, henvA⟩, hroleA⟩, htgtA⟩, hstack⟩, hreg⟩, hmet⟩ := hcond
+        have hlayEq : p'.layout = claim.layout := by
+          cases hp : p'.layout; cases hc : claim.layout
+          simp only [hp, hc] at hstack hreg
+          rw [hstack, hreg]
+        obtain ⟨hadm, htier1, htier2, hlay, rep, hrep, hmetrics⟩ :=
+          verifySoundShipped_sound.{u} hvs hread hmodel
+        obtain ⟨-, -, -, -, hch, henvH, -⟩ := verifySoundShipped_tier12Core.{u} hvs
+        obtain ⟨hchk, -⟩ := verifySoundShippedCore_ok hvs
+        obtain ⟨-, hz, -, -, -, -⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer hchk)
+        rw [hz] at hcoreH
+        rw [← hcoreH] at hch
+        exact ⟨hadm, htier1, htier2, hlay, hch, henvH, henvA, hroleA, htgtA, hlayEq, hmet,
+          rep, hrep, hmetrics⟩
+      · cases h
+
+/-! ## Exact axiom fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
+
+/-- info: 'IxCC.Correct.coreElfHeaderOk_of_checked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.coreElfHeaderOk_of_checked
+
+/-- info: 'IxCC.Correct.Rc.tier2_plain_shipped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Rc.tier2_plain_shipped
+
+/-- info: 'IxCC.Correct.verifySoundShipped_tier12Core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundShipped_tier12Core
+
+/-- info: 'IxCC.Correct.verifySoundShipped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundShipped_sound
+
+/-- info: 'IxCC.Correct.verifySoundShippedList_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundShippedList_sound
+
+/-- info: 'IxCC.Correct.verifySoundShipped_binds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundShipped_binds
+
+/-- info: 'IxCC.Correct.verifySoundShippedMode02_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundShippedMode02_sound
+
+end IxCC.Correct

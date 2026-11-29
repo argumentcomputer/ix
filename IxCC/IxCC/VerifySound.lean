@@ -2,6 +2,7 @@ import IxCC.Recheck.Rc.RawReplay
 import IxCC.Shape.Src.Check
 import IxCC.Exe
 import IxCC.X86.ELFCheckK
+import IxCC.X86.Exe.Cert
 
 /-! # Pure soundness verifier core and deterministic quality metrics (`IxCC.VerifySound`)
 
@@ -25,22 +26,7 @@ set_option autoImplicit false
 
 namespace IxCC
 
-/-! ## Deterministic static quality metrics -/
-
-/-- Deterministic static quality metrics computed purely from a replayed
-artifact and its checked standalone core executable. -/
-structure QualityMetrics where
-  /-- Encoded x86-64 `.text` section length in bytes (`a.backend.encoded.text.size`). -/
-  codeBytes : Nat
-  /-- Static x86 instruction + terminator count across laid-out basic blocks. -/
-  staticCost : Nat
-  /-- Maximum single-function frame footprint in bytes (checked frame size + 8-byte return address). -/
-  maxStackBytes : Nat
-  /-- Standalone core ELF64 byte length (`core.size`). -/
-  elfBytes : Nat
-  /-- Numeric policy tier (`0` = zero-RC / immortal, `1` = plain-RC). -/
-  policyTier : Nat
-  deriving DecidableEq, Repr, Inhabited
+/-! ## Deterministic static quality metrics (`QualityMetrics` defined in `IxCC.X86.Exe.Cert`) -/
 
 /-- Static instruction + terminator count over the laid-out typed x86 program. -/
 def staticProgramCost (prog : X86.Program) : Nat :=
@@ -322,5 +308,37 @@ theorem replayOne_plainRc {cfg : Recheck.Config} {P : Src.Program}
   | ok full =>
     simp only [hrun, Option.some.injEq] at h
     exact ⟨full, rfl, h.symm⟩
+
+/-- **Shipped-file production core verifier**: checks exact deterministic
+`.ix.cert` trailer assembly (`X86.Exe.Cert.checkTrailer core payload shipped`)
+and runs `verifySoundCore` on `core`. -/
+def verifySoundShippedCore
+    (layout : X86.Exe.Layout)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool) : Option QualityMetrics :=
+  if X86.Exe.Cert.checkTrailer core payload shipped then
+    verifySoundCore layout core cfg P cert sc groundPred
+  else none
+
+/-- Decomposition of an accepting `verifySoundShippedCore` run. -/
+theorem verifySoundShippedCore_ok
+    {layout : X86.Exe.Layout} {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {m : QualityMetrics}
+    (h : verifySoundShippedCore layout core payload shipped cfg P cert sc groundPred = some m) :
+    X86.Exe.Cert.checkTrailer core payload shipped = true ∧
+    verifySoundCore layout core cfg P cert sc groundPred = some m := by
+  unfold verifySoundShippedCore at h
+  cases hchk : X86.Exe.Cert.checkTrailer core payload shipped with
+  | false => simp [hchk] at h
+  | true =>
+    simp only [hchk, ↓reduceIte] at h
+    exact ⟨rfl, h⟩
 
 end IxCC

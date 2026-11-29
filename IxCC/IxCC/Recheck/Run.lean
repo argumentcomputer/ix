@@ -138,13 +138,19 @@ def rootTy (p : Src.Program) (C : Cfg.Program) (c : CId) : Option (Rt.Sig × Rt.
   | some t => some (boolSig C, t)
   | none => (Readback.discover p C c).toOption
 
+/-- Total structural lookup in a root-name list (avoids `GetElem?` / `List.get!Internal`). -/
+private def nameAt : List String → Nat → Option String
+  | [], _ => none
+  | s :: _, 0 => some s
+  | _ :: rest, i + 1 => nameAt rest i
+
 /-- The roots: Src's roots, Cfg's exports and Rt's symbols correspond by
 position (erasure keeps the Src root order, Anf and Fir keep Lam's). -/
 def rootsOf (cfg : Config) (p : Src.Program) (C : Cfg.Program) (l : Rt.Lowered) :
     List (Nat × (Ixon.Address × CId) × Fir.FunId × (Lir.FunId × String)) → List Root
   | [] => []
   | (i, (addr, c), f, (fn, symbol)) :: rest =>
-    { name := (cfg.names[i]?).getD s!"root{i}", const := c, addr, fn, symbol, params := cfgParams C f
+    { name := (nameAt cfg.names i).getD s!"root{i}", const := c, addr, fn, symbol, params := cfgParams C f
       ty := rootTy p C c } ::
       rootsOf cfg p C l rest
 
@@ -378,6 +384,40 @@ def backendConfig (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cer
   { l.config (cfg.provenance.getD (defaultProvenance root)) with
     layouts := some c.frames, order := some c.order, env := cfg.env }
 
+/-- Total `Backend.Error → Err` conversion without `Repr` / `Std.Format.pretty`. -/
+private def ofBackendClean : Backend.Error → Err
+  | .select why => { stage := .select, code := "select", message := why }
+  | .alloc why => { stage := .alloc, code := "alloc", message := why }
+  | .stacking e =>
+    let msg := match e with
+      | .layouts expected given => s!"stacking: {given} frame layouts for {expected} functions"
+      | .layout fn => s!"stacking: the frame layout of function {fn} fails its check"
+      | .func fn why => s!"stacking: function {fn}: {why}"
+      | .export fn why => s!"stacking: the wrapper of function {fn}: {why}"
+      | .noEntry => "stacking: main is not a SysV export"
+      | .tooLarge blocks => s!"stacking: program has too many blocks ({blocks})"
+      | .clobbers fn _ => s!"stacking: function {fn} clobbers undeclared registers"
+      | .malformed => "stacking: emitted typed program is malformed"
+      | .arity fn => s!"stacking: arity mismatch in function {fn}"
+    { stage := .stacking, code := stackingCode e, message := msg }
+  | .layout why => { stage := .layout, code := "layout.order", message := why }
+  | .check e =>
+    let msg := match e with
+      | .malformedControl => "malformedControl"
+      | .malformedInstruction => "malformedInstruction"
+    { stage := .x86, code := "x86.check", message := msg }
+  | .stream e =>
+    let msg := match e with
+      | .encoder _ => "encoder error"
+      | .invalidStream => "invalidStream"
+    { stage := .x86, code := "x86.stream", message := msg }
+  | .elf e =>
+    let msg := match e with
+      | .writer _ => "elf writer error"
+      | .invalidObject => "invalidObject"
+    { stage := .elf, code := "elf.check", message := msg }
+  | .symbols s => { stage := .stacking, code := "stacking.symbols", message := s!"two exports share the symbol {s}" }
+
 /-- Lir to the laid-out typed program: selection, the allocation
 certificate, stacking and layout with the certificate's layouts and order. -/
 def backTyped (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) :
@@ -388,7 +428,7 @@ def backTyped (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) :
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
   let (stacked, program, exports) ← (Backend.lay xl (backendConfig cfg l root c)).mapError
-    Err.ofBackend
+    ofBackendClean
   pure (xv, xl, stacked, program, exports)
 
 /-- What the recheck path makes up to the laid-out typed x86 program, before
@@ -467,7 +507,7 @@ def run (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Artifact := do
   let t ← runTyped cfg P c
   checkSymbols t.stacked.exports
   let backend ← (Backend.finish t.xl.main t.stacked t.program t.exports t.provenance).mapError
-    Err.ofBackend
+    ofBackendClean
   pure { src := t.src, checked := t.checked, lam := t.lam, anf := t.anf, fir := t.fir
          own := t.own, cfg := t.cfg, lowered := t.lowered, xv := t.xv, xl := t.xl, backend
          roots := t.roots }

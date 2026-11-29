@@ -157,7 +157,7 @@ abbrev View := Option Obs → Option (Option Obs)
 
 /-- The compiler's observation of a SrcEval value (`Lang.obs` of the checked source). -/
 def obsOf (I : Lam.Erase.Input) (v : Value) : Option Obs :=
-  Lang.obs (S := CheckedProgram) ((I, v) : Lang.Val CheckedProgram)
+  (Lam.Erase.eraseVal I v).bind Lam.Erase.Proof.obsV
 
 /-- The index the root's view gives the field-less value of constructor `c`. -/
 def viewTag (I : Lam.Erase.Input) (view : View) (c : CId) : Option Nat :=
