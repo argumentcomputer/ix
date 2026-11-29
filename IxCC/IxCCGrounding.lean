@@ -53,3 +53,4 @@ import IxCCGrounding.StrLit
 import IxCCGrounding.BigNatBridge
 import IxCCGrounding.Guess
 import IxCCGrounding.Fence
+import IxCCGrounding.RootCheckExt

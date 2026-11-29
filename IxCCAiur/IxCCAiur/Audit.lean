@@ -10,6 +10,8 @@ import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.EvalAbi
+import IxCCAiur.PolySpec
+import IxCCAiur.TypedClaimExt
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -2847,5 +2849,710 @@ set_option pp.deepTerms true in
 /-- info: 'IxCC.AiurBackend.EvalAbi.evalAbi_deterministic_output' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms EvalAbi.evalAbi_deterministic_output
+
+end IxCC.AiurBackend.Audit
+
+namespace IxCC.AiurBackend.Audit
+
+open IxCC.Fir IxCC.Key IxCC.AiurBackend.Lower IxCC.AiurBackend.Gadgets
+open IxCC.Lam (Lit Prim)
+open IxCC.AiurBackend.Backward
+
+/-! ## 12. Certified Polyvariant Container Specialization (`PolySpec`) -/
+
+/--
+info: @PolySpec.poly_typed_entry_backward_sound : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F] {P P' : Program}
+  {plan : PolyShape.PolyPlan},
+  PolyShape.specializeFir P plan = Except.ok P' →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+      {world : Aiur.Generic.SourceSemantics.World F},
+      TypedGadgets.FieldCompatible64 F →
+        TypedBackward.TypedLoweredWorld P' cert sched lp world →
+          TypedBackward.natCoreProgram P' cert = true →
+            ∀ {i : ℕ} {g g' : FunId},
+              P.exports[i]? = some g →
+                P'.exports[i]? = some g' →
+                  ∀ {args : List (Aiur.SourceValue F)} {h' : Aiur.Heap F} {r : Aiur.SourceValue F},
+                    Aiur.Generic.SourceSemantics.EvalFn world (qualified (entryName i)) args [] r h' →
+                      ∃ ns k w',
+                        (∀ n ∈ ns, n < natLimit) ∧
+                          args = List.map (fun n => Aiur.Value.field ↑n) ns ∧
+                            run P k g (List.map (fun n => Val.lit (Lit.nat n)) ns) =
+                                Sem.Result.ok (PolyShape.erasePolyVal plan.instMap w') ∧
+                              lp.exportReps[i]? =
+                                  some (TypedRep.repOf P' cert (TypedRep.scanFeatures P') (cert.fn g').ret) ∧
+                                TypedBackward.TVR P' cert (TypedRep.scanFeatures P') h'
+                                  (TypedRep.repOf P' cert (TypedRep.scanFeatures P') (cert.fn g').ret) w' r
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @PolySpec.poly_typed_entry_backward_sound
+/-- info: 'IxCC.AiurBackend.PolySpec.poly_typed_entry_backward_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms PolySpec.poly_typed_entry_backward_sound
+
+/--
+info: @PolySpec.poly_typed_circuit_sound_goldilocks : ∀ {P P' : Program} {plan : PolyShape.PolyPlan},
+  PolyShape.specializeFir P plan = Except.ok P' →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+      {moduleProg : Aiur.Modules.Program Claim.G} {id : String → Except String ℕ}
+      (prepared : Aiur.Modules.Prepared moduleProg),
+      TypedBackward.TypedLoweredWorld P' cert sched lp prepared.environment.source.world →
+        TypedBackward.natCoreProgram P' cert = true →
+          ∀ (compiled : Aiur.Optimized.ModulesArtifact prepared)
+            (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+            {dcfg : Aiur.Optimized.Depth.Config},
+            Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg →
+              dcfg.bits ≤ 24 →
+                ∀ (planGrp : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id),
+                  planGrp.WellFormedActivation →
+                    ∀ {external : String}
+                      {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances},
+                      prepared.find? external = some entry →
+                        ∀ {i : ℕ} {g g' : FunId},
+                          entry.resolved.name = qualified (entryName i) →
+                            P.exports[i]? = some g →
+                              P'.exports[i]? = some g' →
+                                ∀ {rom : Aiur.WidthROM Claim.G},
+                                  rom.Valid →
+                                    ∀ {args : List (Aiur.SourceValue Claim.G)} {result : Aiur.Value Claim.G}
+                                      {wires : List (Aiur.WireValue Claim.G)} {output : Aiur.WireValue Claim.G},
+                                      Aiur.Circuit.Erasure.Signed compiled.circuit.system
+                                          { channel := entry.resolved.name, args := wires, result := output } →
+                                        ∀ {root : Aiur.Circuit.Message Claim.G},
+                                          Aiur.Optimized.Depth.erase dcfg root =
+                                              Aiur.Circuit.Erasure.message compiled.circuit.system
+                                                { channel := entry.resolved.name, args := wires, result := output } →
+                                            root.channel ∉ dcfg.names →
+                                              ∀ {rows : List (Aiur.Circuit.WeightedRow Claim.G)},
+                                                rows.length ≤ 2 ^ 39 →
+                                                  planGrp.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows =
+                                                      Except.ok () →
+                                                    Aiur.DecodesValues compiled.specialized.program.enums wires
+                                                        (Aiur.entryValues args) →
+                                                      Aiur.WireValue.decode compiled.specialized.program.enums output =
+                                                          some result →
+                                                        ∃ value heap ns k w',
+                                                          (∀ n ∈ ns, n < natLimit) ∧
+                                                            args = List.map (fun n => Aiur.Value.field ↑n) ns ∧
+                                                              run P k g (List.map (fun n => Val.lit (Lit.nat n)) ns) =
+                                                                  Sem.Result.ok
+                                                                    (PolyShape.erasePolyVal plan.instMap w') ∧
+                                                                lp.exportReps[i]? =
+                                                                    some
+                                                                      (TypedRep.repOf P' cert (TypedRep.scanFeatures P')
+                                                                        (cert.fn g').ret) ∧
+                                                                  TypedBackward.TVR P' cert (TypedRep.scanFeatures P')
+                                                                      heap
+                                                                      (TypedRep.repOf P' cert (TypedRep.scanFeatures P')
+                                                                        (cert.fn g').ret)
+                                                                      w' value ∧
+                                                                    Aiur.Represents
+                                                                      (Aiur.WireROM.decode
+                                                                        compiled.specialized.program.enums
+                                                                        (Aiur.Circuit.Erasure.typedROM
+                                                                          compiled.circuit.system rom))
+                                                                      heap value result
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @PolySpec.poly_typed_circuit_sound_goldilocks
+/-- info: 'IxCC.AiurBackend.PolySpec.poly_typed_circuit_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms PolySpec.poly_typed_circuit_sound_goldilocks
+
+/--
+info: @PolySpec.poly_typed_accepted_source_backward : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {plan : PolyShape.PolyPlan} {P' : Program},
+      PolyShape.specializeFir f.fir plan = Except.ok P' →
+        ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+          TypedBackward.natCoreProgram P' cert = true →
+            TypedLower.lowerProgram P' cert sched = Except.ok lp →
+              ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+                TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+                  ∀ {i : ℕ} {g : FunId},
+                    f.fir.exports[i]? = some g →
+                      ∀ {args : List (Aiur.SourceValue Claim.G)} {result : Aiur.Value Claim.G},
+                        Claim.Accepted prepared i args result →
+                          ∃ g' value heap rom ns w',
+                            P'.exports[i]? = some g' ∧
+                              (∀ n ∈ ns, n < natLimit) ∧
+                                args = List.map (fun n => Aiur.Value.field ↑n) ns ∧
+                                  lp.exportReps[i]? =
+                                      some (TypedRep.repOf P' cert (TypedRep.scanFeatures P') (cert.fn g').ret) ∧
+                                    TypedBackward.TVR P' cert (TypedRep.scanFeatures P') heap
+                                        (TypedRep.repOf P' cert (TypedRep.scanFeatures P') (cert.fn g').ret) w' value ∧
+                                      Aiur.Represents rom heap value result ∧
+                                        (f.Covered c (i, ns) →
+                                          (∃ k v,
+                                              Sem.Lang.run { p := f.src, ch := f.checked } (i, ns) k = Sem.Result.ok v ∧
+                                                Sem.Lang.ObsEq v (PolyShape.erasePolyVal plan.instMap w')) ∨
+                                            ∃ k,
+                                              Sem.Lang.run { p := f.src, ch := f.checked } (i, ns) k = Sem.Result.stuck)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @PolySpec.poly_typed_accepted_source_backward
+/-- info: 'IxCC.AiurBackend.PolySpec.poly_typed_accepted_source_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms PolySpec.poly_typed_accepted_source_backward
+
+/--
+info: @PolySpec.poly_typed_accepted_nat_backward : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {plan : PolyShape.PolyPlan} {P' : Program},
+      PolyShape.specializeFir f.fir plan = Except.ok P' →
+        ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+          TypedBackward.natCoreProgram P' cert = true →
+            TypedLower.lowerProgram P' cert sched = Except.ok lp →
+              ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+                TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+                  ∀ {i : ℕ} {g : FunId},
+                    f.fir.exports[i]? = some g →
+                      ∀ {retR : TypedRep.Rep},
+                        lp.exportReps[i]? = some retR →
+                          retR.isFieldNat = true →
+                            ∀ {as : List Claim.G} {y : Claim.G},
+                              Claim.Accepted prepared i (List.map Aiur.Value.field as) (Aiur.Value.field Claim.G y) →
+                                f.Covered c (i, List.map ZMod.val as) →
+                                  (∃ k v,
+                                      Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                          Sem.Result.ok v ∧
+                                        Sem.Lang.obs v = some (Sem.Obs.nat (ZMod.val y))) ∨
+                                    ∃ k,
+                                      Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                        Sem.Result.stuck
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @PolySpec.poly_typed_accepted_nat_backward
+/-- info: 'IxCC.AiurBackend.PolySpec.poly_typed_accepted_nat_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms PolySpec.poly_typed_accepted_nat_backward
+
+/--
+info: @PolySpec.poly_typed_accepted_nat : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {plan : PolyShape.PolyPlan} {P' : Program},
+      PolyShape.specializeFir f.fir plan = Except.ok P' →
+        ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+          TypedBackward.natCoreProgram P' cert = true →
+            TypedLower.lowerProgram P' cert sched = Except.ok lp →
+              ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+                TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+                  ∀ {i : ℕ} {g : FunId},
+                    f.fir.exports[i]? = some g →
+                      ∀ {retR : TypedRep.Rep},
+                        lp.exportReps[i]? = some retR →
+                          retR.isFieldNat = true →
+                            ∀ {as : List Claim.G} {y : Claim.G},
+                              Claim.Accepted prepared i (List.map Aiur.Value.field as) (Aiur.Value.field Claim.G y) →
+                                f.Covered c (i, List.map ZMod.val as) →
+                                  ∀ {shapes : SrcShape.Cert},
+                                    Progress.checkShape f.src shapes i as.length = true →
+                                      ∃ k v,
+                                        Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                            Sem.Result.ok v ∧
+                                          Sem.Lang.obs v = some (Sem.Obs.nat (ZMod.val y))
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @PolySpec.poly_typed_accepted_nat
+/-- info: 'IxCC.AiurBackend.PolySpec.poly_typed_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms PolySpec.poly_typed_accepted_nat
+
+/--
+info: @PolySpec.poly_typed_accepted_enum : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {plan : PolyShape.PolyPlan} {P' : Program},
+      PolyShape.specializeFir f.fir plan = Except.ok P' →
+        ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+          TypedBackward.natCoreProgram P' cert = true →
+            TypedLower.lowerProgram P' cert sched = Except.ok lp →
+              ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+                TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+                  ∀ {i : ℕ} {g : FunId},
+                    f.fir.exports[i]? = some g →
+                      ∀ {ind : Src.CId},
+                        lp.exportReps[i]? = some (TypedRep.Rep.enum ind) →
+                          ∀ {as : List Claim.G} {idx : ℕ} {entry : Lam.CtorInfo} {cid : Src.CId},
+                            P'.ctors[idx]? = some entry →
+                              plan.instMap.eraseKey entry.key = CtorKey.src cid →
+                                Claim.Accepted prepared i (List.map Aiur.Value.field as)
+                                    (Aiur.Value.construct Claim.G (TypedRep.enumQName ind) (ctorNameOf idx entry.key)
+                                      []) →
+                                  f.Covered c (i, List.map ZMod.val as) →
+                                    ∀ {shapes : SrcShape.Cert},
+                                      Progress.checkShape f.src shapes i as.length = true →
+                                        ∃ k v,
+                                          Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                              Sem.Result.ok v ∧
+                                            Sem.Lang.obs v = some (Sem.Obs.ctor cid [])
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @PolySpec.poly_typed_accepted_enum
+/-- info: 'IxCC.AiurBackend.PolySpec.poly_typed_accepted_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms PolySpec.poly_typed_accepted_enum
+
+/-! ## 13. Structured, Fixed-Width `Word`, Tuple, `Option`, and `ByteArray` Typed Claims (`TypedClaimExt`) -/
+
+/--
+info: @TypedClaimExt.result_typed_word_u8 : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {rom : Aiur.ROM F} {y : F},
+  TypedBackward.TVR P cert feat heap TypedRep.Rep.w8 w value →
+    Aiur.Represents rom heap value (Aiur.Value.field F y) → ∃ u, w = Val.lit (Lit.nat u.toNat) ∧ ↑u.toNat = y
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_word_u8
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u8' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_word_u8
+
+/--
+info: @TypedClaimExt.result_typed_word_u16 : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {rom : Aiur.ROM F} {y : F},
+  TypedBackward.TVR P cert feat heap TypedRep.Rep.w16 w value →
+    Aiur.Represents rom heap value (Aiur.Value.field F y) → ∃ u, w = Val.lit (Lit.nat u.toNat) ∧ ↑u.toNat = y
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_word_u16
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u16' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_word_u16
+
+/--
+info: @TypedClaimExt.result_typed_word_u32 : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {rom : Aiur.ROM F}
+  {b0 b1 b2 b3 : F},
+  TypedBackward.TVR P cert feat heap TypedRep.Rep.w32 w value →
+    Aiur.Represents rom heap value
+        (Aiur.Value.tuple F
+          [Aiur.Value.field F b0, Aiur.Value.field F b1, Aiur.Value.field F b2, Aiur.Value.field F b3]) →
+      ∃ u,
+        w = Val.lit (Lit.nat u.toNat) ∧
+          TypedGadgets.isU32Val u.toNat value ∧
+            value =
+              Aiur.Value.tuple [Aiur.Value.field b0, Aiur.Value.field b1, Aiur.Value.field b2, Aiur.Value.field b3]
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_word_u32
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u32' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_word_u32
+
+/--
+info: @TypedClaimExt.result_typed_word_u64 : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {rom : Aiur.ROM F}
+  {b0 b1 b2 b3 b4 b5 b6 b7 : F},
+  TypedBackward.TVR P cert feat heap TypedRep.Rep.w64 w value →
+    Aiur.Represents rom heap value
+        (Aiur.Value.tuple F
+          [Aiur.Value.field F b0, Aiur.Value.field F b1, Aiur.Value.field F b2, Aiur.Value.field F b3,
+            Aiur.Value.field F b4, Aiur.Value.field F b5, Aiur.Value.field F b6, Aiur.Value.field F b7]) →
+      ∃ u,
+        w = Val.lit (Lit.nat u.toNat) ∧
+          isU64Val u.toNat value ∧
+            value =
+              Aiur.Value.tuple
+                [Aiur.Value.field b0, Aiur.Value.field b1, Aiur.Value.field b2, Aiur.Value.field b3,
+                  Aiur.Value.field b4, Aiur.Value.field b5, Aiur.Value.field b6, Aiur.Value.field b7]
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_word_u64
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_word_u64' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_word_u64
+
+/--
+info: @TypedClaimExt.typed_accepted_word : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+      TypedBackward.natCoreProgram f.fir cert = true →
+        TypedLower.lowerProgram f.fir cert sched = Except.ok lp →
+          ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+            TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+              ∀ {i : ℕ} {g : FunId},
+                f.fir.exports[i]? = some g →
+                  ∀ {retR : TypedRep.Rep} {width : Src.Width},
+                    lp.exportReps[i]? = some retR →
+                      retR.isFieldNat = true →
+                        retR.fieldBound ≤ width.size →
+                          ∀ {as : List Claim.G} {y : Claim.G},
+                            Claim.Accepted prepared i (List.map Aiur.Value.field as) (Aiur.Value.field Claim.G y) →
+                              f.Covered c (i, List.map ZMod.val as) →
+                                ∀ {shapes : SrcShape.Cert},
+                                  Progress.checkShape f.src shapes i as.length = true →
+                                    ZMod.val y < width.size ∧
+                                      ∃ k v,
+                                        Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                            Sem.Result.ok v ∧
+                                          Sem.Lang.obs v = some (Sem.Obs.nat (ZMod.val y))
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.typed_accepted_word
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.typed_accepted_word
+
+/--
+info: @TypedClaimExt.result_typed_natTuple : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features},
+  (objCtorNames P).Nodup →
+    ∀ {idx : ℕ} {entry : Lam.CtorInfo},
+      P.ctors[idx]? = some entry →
+        ∀ {d : ℕ} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {rom : Aiur.ROM F} {ys : List F},
+          TypedBackward.TVR P cert feat heap (TypedRep.Rep.data d) w value →
+            Aiur.Represents rom heap value
+                (Aiur.Value.construct F (TypedRep.dataQName d) (ctorNameOf idx entry.key)
+                  (List.map Aiur.Value.field ys)) →
+              ∃ c ns,
+                w = Val.ctor c (List.map (fun n => Val.lit (Lit.nat n)) ns) ∧
+                  c.key = entry.key ∧ ns.length = ys.length ∧ (∀ n ∈ ns, n < natLimit) ∧ ys = List.map Nat.cast ns
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_natTuple
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_natTuple' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_natTuple
+
+/--
+info: @TypedClaimExt.typed_accepted_natTuple : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+      TypedBackward.natCoreProgram f.fir cert = true →
+        TypedLower.lowerProgram f.fir cert sched = Except.ok lp →
+          ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+            TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+              ∀ {i : ℕ} {g : FunId},
+                f.fir.exports[i]? = some g →
+                  ∀ {d : ℕ},
+                    lp.exportReps[i]? = some (TypedRep.Rep.data d) →
+                      ∀ {as : List Claim.G} {idx : ℕ} {entry : Lam.CtorInfo} {cid : Src.CId} {ys : List Claim.G},
+                        f.fir.ctors[idx]? = some entry →
+                          entry.key = CtorKey.src cid →
+                            Claim.Accepted prepared i (List.map Aiur.Value.field as)
+                                (Aiur.Value.construct Claim.G (TypedRep.dataQName d) (ctorNameOf idx entry.key)
+                                  (List.map Aiur.Value.field ys)) →
+                              f.Covered c (i, List.map ZMod.val as) →
+                                ∀ {shapes : SrcShape.Cert},
+                                  Progress.checkShape f.src shapes i as.length = true →
+                                    ∃ k v,
+                                      Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                          Sem.Result.ok v ∧
+                                        Sem.Lang.obs v = some (TypedClaimExt.obsNatTuple cid (List.map ZMod.val ys))
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.typed_accepted_natTuple
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_natTuple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.typed_accepted_natTuple
+
+/--
+info: @TypedClaimExt.typed_accepted_optionNat : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+      TypedBackward.natCoreProgram f.fir cert = true →
+        TypedLower.lowerProgram f.fir cert sched = Except.ok lp →
+          ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+            TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+              ∀ {i : ℕ} {g : FunId},
+                f.fir.exports[i]? = some g →
+                  ∀ {dOpt : ℕ},
+                    lp.exportReps[i]? = some (TypedRep.Rep.data dOpt) →
+                      ∀ {idxNone idxSome : ℕ} {noneEntry someEntry : Lam.CtorInfo} {noneCid someCid : Src.CId},
+                        f.fir.ctors[idxNone]? = some noneEntry →
+                          noneEntry.key = CtorKey.src noneCid →
+                            f.fir.ctors[idxSome]? = some someEntry →
+                              someEntry.key = CtorKey.src someCid →
+                                ∀ {as : List Claim.G} {res : Option Claim.G}
+                                  (acc :
+                                    Claim.Accepted prepared i (List.map Aiur.Value.field as)
+                                      (match res with
+                                      | none =>
+                                        Aiur.Value.construct Claim.G (TypedRep.dataQName dOpt)
+                                          (ctorNameOf idxNone noneEntry.key) []
+                                      | some y =>
+                                        Aiur.Value.construct Claim.G (TypedRep.dataQName dOpt)
+                                          (ctorNameOf idxSome someEntry.key) [Aiur.Value.field Claim.G y])),
+                                  f.Covered c (i, List.map ZMod.val as) →
+                                    ∀ {shapes : SrcShape.Cert},
+                                      Progress.checkShape f.src shapes i as.length = true →
+                                        ∃ k v,
+                                          Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                              Sem.Result.ok v ∧
+                                            Sem.Lang.obs v =
+                                              some
+                                                (match res, acc with
+                                                | none, acc => Sem.Obs.ctor noneCid []
+                                                | some y, acc => Sem.Obs.ctor someCid [Sem.Obs.nat (ZMod.val y)])
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.typed_accepted_optionNat
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_optionNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.typed_accepted_optionNat
+
+/--
+info: @TypedClaimExt.typed_accepted_optionTuple : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+      TypedBackward.natCoreProgram f.fir cert = true →
+        TypedLower.lowerProgram f.fir cert sched = Except.ok lp →
+          ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+            TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+              ∀ {i : ℕ} {g : FunId},
+                f.fir.exports[i]? = some g →
+                  ∀ {dOpt dTup : ℕ},
+                    lp.exportReps[i]? = some (TypedRep.Rep.data dOpt) →
+                      ∀ {idxNone idxSome idxTup : ℕ} {noneEntry someEntry tupEntry : Lam.CtorInfo}
+                        {noneCid someCid tupCid : Src.CId},
+                        f.fir.ctors[idxNone]? = some noneEntry →
+                          noneEntry.key = CtorKey.src noneCid →
+                            f.fir.ctors[idxSome]? = some someEntry →
+                              someEntry.key = CtorKey.src someCid →
+                                f.fir.ctors[idxTup]? = some tupEntry →
+                                  tupEntry.key = CtorKey.src tupCid →
+                                    ∀ {as : List Claim.G} {res : TypedClaimExt.OptionTupleResult Claim.G},
+                                      Claim.Accepted prepared i (List.map Aiur.Value.field as)
+                                          (TypedClaimExt.OptionTupleResult.toAiurValue dOpt dTup idxNone idxSome idxTup
+                                            noneEntry.key someEntry.key tupEntry.key res) →
+                                        f.Covered c (i, List.map ZMod.val as) →
+                                          ∀ {shapes : SrcShape.Cert},
+                                            Progress.checkShape f.src shapes i as.length = true →
+                                              ∃ k v,
+                                                Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as)
+                                                      k =
+                                                    Sem.Result.ok v ∧
+                                                  Sem.Lang.obs v =
+                                                    some
+                                                      (TypedClaimExt.OptionTupleResult.toObs noneCid someCid tupCid res)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.typed_accepted_optionTuple
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_optionTuple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.typed_accepted_optionTuple
+
+/--
+info: @TypedClaimExt.poly_typed_accepted_optionTuple : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {plan : PolyShape.PolyPlan} {P' : Program},
+      PolyShape.specializeFir f.fir plan = Except.ok P' →
+        ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+          TypedBackward.natCoreProgram P' cert = true →
+            TypedLower.lowerProgram P' cert sched = Except.ok lp →
+              ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+                TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+                  ∀ {i : ℕ} {g : FunId},
+                    f.fir.exports[i]? = some g →
+                      ∀ {dOpt dTup : ℕ},
+                        lp.exportReps[i]? = some (TypedRep.Rep.data dOpt) →
+                          ∀ {idxNone idxSome idxTup : ℕ} {noneEntry someEntry tupEntry : Lam.CtorInfo}
+                            {noneCid someCid tupCid : Src.CId},
+                            P'.ctors[idxNone]? = some noneEntry →
+                              plan.instMap.eraseKey noneEntry.key = CtorKey.src noneCid →
+                                P'.ctors[idxSome]? = some someEntry →
+                                  plan.instMap.eraseKey someEntry.key = CtorKey.src someCid →
+                                    P'.ctors[idxTup]? = some tupEntry →
+                                      plan.instMap.eraseKey tupEntry.key = CtorKey.src tupCid →
+                                        ∀ {as : List Claim.G} {res : TypedClaimExt.OptionTupleResult Claim.G},
+                                          Claim.Accepted prepared i (List.map Aiur.Value.field as)
+                                              (TypedClaimExt.OptionTupleResult.toAiurValue dOpt dTup idxNone idxSome
+                                                idxTup noneEntry.key someEntry.key tupEntry.key res) →
+                                            f.Covered c (i, List.map ZMod.val as) →
+                                              ∀ {shapes : SrcShape.Cert},
+                                                Progress.checkShape f.src shapes i as.length = true →
+                                                  ∃ k v,
+                                                    Sem.Lang.run { p := f.src, ch := f.checked }
+                                                          (i, List.map ZMod.val as) k =
+                                                        Sem.Result.ok v ∧
+                                                      Sem.Lang.obs v =
+                                                        some
+                                                          (TypedClaimExt.OptionTupleResult.toObs noneCid someCid tupCid
+                                                            res)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.poly_typed_accepted_optionTuple
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.poly_typed_accepted_optionTuple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.poly_typed_accepted_optionTuple
+
+/--
+info: @TypedClaimExt.result_typed_byteList : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features},
+  (List.map (fun x => x.key) P.ctors).Nodup →
+    ∀ {dList idxNil idxCons : ℕ} {nilEntry consEntry : Lam.CtorInfo} {nilCid consCid : Src.CId},
+      TypedClaimExt.DataByteListDecl P cert feat dList idxNil idxCons nilEntry consEntry nilCid consCid →
+        ∀ {rom : Aiur.ROM F} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {result : Aiur.Value F},
+          TypedBackward.TVR P cert feat heap (TypedRep.Rep.data dList) w value →
+            Aiur.Represents rom heap value result →
+              ∃ bs,
+                WitnessIO.DataByteListRel (TypedRep.dataQName dList) (ctorNameOf idxNil nilEntry.key)
+                    (ctorNameOf idxCons consEntry.key) heap bs value ∧
+                  WitnessIO.isValidByteList (List.map UInt8.toNat bs) ∧
+                    TypedClaimExt.DataByteListRomRel (TypedRep.dataQName dList) (ctorNameOf idxNil nilEntry.key)
+                        (ctorNameOf idxCons consEntry.key) rom bs result ∧
+                      obsV w = some (TypedClaimExt.obsByteList nilCid consCid bs)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_byteList
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteList' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_byteList
+
+/--
+info: @TypedClaimExt.result_typed_byteArray : ∀ {F : Type} [inst : Field F] {P : Program} {cert : Shape.ShapeCert}
+  {feat : TypedRep.Features},
+  (List.map (fun x => x.key) P.ctors).Nodup →
+    ∀ {dBA dArr dList idxBaMk idxArrMk idxNil idxCons : ℕ} {baMkEntry arrMkEntry nilEntry consEntry : Lam.CtorInfo}
+      {baMkCid arrMkCid nilCid consCid : Src.CId},
+      TypedClaimExt.DataByteArrayDecl P cert feat dBA dArr dList idxBaMk idxArrMk idxNil idxCons baMkEntry arrMkEntry
+          nilEntry consEntry baMkCid arrMkCid nilCid consCid →
+        ∀ {rom : Aiur.ROM F} {heap : Aiur.Heap F} {w : Val} {value : Aiur.SourceValue F} {result : Aiur.Value F},
+          TypedBackward.TVR P cert feat heap (TypedRep.Rep.data dBA) w value →
+            Aiur.Represents rom heap value result →
+              ∃ ba vList rList,
+                value =
+                    Aiur.Value.construct (TypedRep.dataQName dBA) (ctorNameOf idxBaMk baMkEntry.key)
+                      [Aiur.Value.construct (TypedRep.dataQName dArr) (ctorNameOf idxArrMk arrMkEntry.key) [vList]] ∧
+                  result =
+                      Aiur.Value.construct F (TypedRep.dataQName dBA) (ctorNameOf idxBaMk baMkEntry.key)
+                        [Aiur.Value.construct F (TypedRep.dataQName dArr) (ctorNameOf idxArrMk arrMkEntry.key)
+                            [rList]] ∧
+                    WitnessIO.DataByteListRel (TypedRep.dataQName dList) (ctorNameOf idxNil nilEntry.key)
+                        (ctorNameOf idxCons consEntry.key) heap ba.data.toList vList ∧
+                      WitnessIO.isValidByteList (List.map UInt8.toNat ba.data.toList) ∧
+                        TypedClaimExt.DataByteListRomRel (TypedRep.dataQName dList) (ctorNameOf idxNil nilEntry.key)
+                            (ctorNameOf idxCons consEntry.key) rom ba.data.toList rList ∧
+                          obsV w = some (TypedClaimExt.obsByteArray baMkCid arrMkCid nilCid consCid ba)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.result_typed_byteArray
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.result_typed_byteArray' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.result_typed_byteArray
+
+/--
+info: @TypedClaimExt.typed_accepted_byteList : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+      TypedBackward.natCoreProgram f.fir cert = true →
+        TypedLower.lowerProgram f.fir cert sched = Except.ok lp →
+          ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+            TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+              ∀ {i : ℕ} {g : FunId},
+                f.fir.exports[i]? = some g →
+                  ∀ {dList idxNil idxCons : ℕ} {nilEntry consEntry : Lam.CtorInfo} {nilCid consCid : Src.CId},
+                    lp.exportReps[i]? = some (TypedRep.Rep.data dList) →
+                      TypedClaimExt.DataByteListDecl f.fir cert (TypedRep.scanFeatures f.fir) dList idxNil idxCons
+                          nilEntry consEntry nilCid consCid →
+                        ∀ {as : List Claim.G} {result : Aiur.Value Claim.G},
+                          Claim.Accepted prepared i (List.map Aiur.Value.field as) result →
+                            f.Covered c (i, List.map ZMod.val as) →
+                              ∀ {shapes : SrcShape.Cert},
+                                Progress.checkShape f.src shapes i as.length = true →
+                                  ∃ bs heap rom value,
+                                    WitnessIO.DataByteListRel (TypedRep.dataQName dList)
+                                        (ctorNameOf idxNil nilEntry.key) (ctorNameOf idxCons consEntry.key) heap bs
+                                        value ∧
+                                      WitnessIO.dataByteListDecode (TypedRep.dataQName dList)
+                                            (ctorNameOf idxNil nilEntry.key) (ctorNameOf idxCons consEntry.key) ZMod.val
+                                            heap (bs.length + 1) value =
+                                          some bs ∧
+                                        WitnessIO.isValidByteList (List.map UInt8.toNat bs) ∧
+                                          TypedClaimExt.DataByteListRomRel (TypedRep.dataQName dList)
+                                              (ctorNameOf idxNil nilEntry.key) (ctorNameOf idxCons consEntry.key) rom bs
+                                              result ∧
+                                            ∃ k v,
+                                              Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as) k =
+                                                  Sem.Result.ok v ∧
+                                                Sem.Lang.obs v = some (TypedClaimExt.obsByteList nilCid consCid bs)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.typed_accepted_byteList
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_byteList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.typed_accepted_byteList
+
+/--
+info: @TypedClaimExt.typed_accepted_byteArray : ∀ {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+  {f : Recheck.FrontFir},
+  Recheck.runFir cfg P c = Except.ok f →
+    ∀ {cert : Shape.ShapeCert} {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram},
+      TypedBackward.natCoreProgram f.fir cert = true →
+        TypedLower.lowerProgram f.fir cert sched = Except.ok lp →
+          ∀ {moduleProg : Aiur.Modules.Program Claim.G} (prepared : Aiur.Modules.Prepared moduleProg),
+            TypedWorld.checkTypedWorld prepared.environment.source lp = true →
+              ∀ {i : ℕ} {g : FunId},
+                f.fir.exports[i]? = some g →
+                  ∀ {dBA dArr dList idxBaMk idxArrMk idxNil idxCons : ℕ}
+                    {baMkEntry arrMkEntry nilEntry consEntry : Lam.CtorInfo}
+                    {baMkCid arrMkCid nilCid consCid : Src.CId},
+                    lp.exportReps[i]? = some (TypedRep.Rep.data dBA) →
+                      TypedClaimExt.DataByteArrayDecl f.fir cert (TypedRep.scanFeatures f.fir) dBA dArr dList idxBaMk
+                          idxArrMk idxNil idxCons baMkEntry arrMkEntry nilEntry consEntry baMkCid arrMkCid nilCid
+                          consCid →
+                        ∀ {as : List Claim.G} {result : Aiur.Value Claim.G},
+                          Claim.Accepted prepared i (List.map Aiur.Value.field as) result →
+                            f.Covered c (i, List.map ZMod.val as) →
+                              ∀ {shapes : SrcShape.Cert},
+                                Progress.checkShape f.src shapes i as.length = true →
+                                  ∃ ba heap rom vList rList,
+                                    result =
+                                        Aiur.Value.construct Claim.G (TypedRep.dataQName dBA)
+                                          (ctorNameOf idxBaMk baMkEntry.key)
+                                          [Aiur.Value.construct Claim.G (TypedRep.dataQName dArr)
+                                              (ctorNameOf idxArrMk arrMkEntry.key) [rList]] ∧
+                                      WitnessIO.DataByteListRel (TypedRep.dataQName dList)
+                                          (ctorNameOf idxNil nilEntry.key) (ctorNameOf idxCons consEntry.key) heap
+                                          ba.data.toList vList ∧
+                                        WitnessIO.dataByteListDecode (TypedRep.dataQName dList)
+                                              (ctorNameOf idxNil nilEntry.key) (ctorNameOf idxCons consEntry.key)
+                                              ZMod.val heap (ba.data.toList.length + 1) vList =
+                                            some ba.data.toList ∧
+                                          WitnessIO.isValidByteList (List.map UInt8.toNat ba.data.toList) ∧
+                                            TypedClaimExt.DataByteListRomRel (TypedRep.dataQName dList)
+                                                (ctorNameOf idxNil nilEntry.key) (ctorNameOf idxCons consEntry.key) rom
+                                                ba.data.toList rList ∧
+                                              ∃ k v,
+                                                Sem.Lang.run { p := f.src, ch := f.checked } (i, List.map ZMod.val as)
+                                                      k =
+                                                    Sem.Result.ok v ∧
+                                                  Sem.Lang.obs v =
+                                                    some (TypedClaimExt.obsByteArray baMkCid arrMkCid nilCid consCid ba)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @TypedClaimExt.typed_accepted_byteArray
+/-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_byteArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedClaimExt.typed_accepted_byteArray
 
 end IxCC.AiurBackend.Audit
