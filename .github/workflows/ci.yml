@@ -1101,6 +1101,9 @@ jobs:
     name: Formal build & .ixa export
     needs: changes
     if: needs.changes.outputs.run_formal_build == 'true'
+    # Warm runs take up to about 40 minutes. Fail a stalled build well before
+    # GitHub's 6-hour limit.
+    timeout-minutes: 120
     runs-on: runs-on=${{ github.run_id }}-formal-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1194,6 +1197,7 @@ jobs:
     name: Formal unit tests, coverage & fixtures
     needs: [changes, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
+    timeout-minutes: 120
     runs-on: runs-on=${{ github.run_id }}-formal-unit-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1364,6 +1368,7 @@ jobs:
     name: Formal claims, recursion & aggregation
     needs: [changes, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
+    timeout-minutes: 120
     runs-on: runs-on=${{ github.run_id }}-formal-check-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

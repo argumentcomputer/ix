@@ -158,29 +158,24 @@ def runtimeArtifacts (archive : FilePath) : IO (Array (Bool × String)) := do
     | ["load", path] => pure (false, path)
     | _ => throw <| IO.userError s!"malformed runtime manifest line: {line}"
 
-/-- Acquire an atomic directory lock before running Cargo against the shared
-`target/release/libix_ffi.a` output, preventing races between `ix_rs`,
-`ix_rs_test`, and `ix_rs_net` without requiring `flock` (works on Linux and
-macOS). -/
-private def acquireCargoLock (lockDir : FilePath) : IO Unit := do
-  IO.FS.createDirAll lockDir.parent.get!
-  let mut acquired := false
-  while !acquired do
-    try
-      IO.FS.createDir lockDir
-      acquired := true
-    catch _ =>
-      IO.sleep 100
-
-private def releaseCargoLock (lockDir : FilePath) : IO Unit := do
-  try IO.FS.removeDir lockDir catch _ => pure ()
-
-def withCargoLock (lockDir : FilePath) (act : JobM α) : JobM α := do
-  acquireCargoLock lockDir
+/-- Run `act` holding an exclusive lock on `lockFile`, which serializes Cargo
+runs against the shared `target/release/libix_ffi.a` output between `ix_rs`,
+`ix_rs_test` and `ix_rs_net`. The lock is an advisory file lock
+(`IO.FS.Handle.lock`, `flock` on Linux and macOS), which the operating system
+releases when its holder exits. A build killed while Cargo runs therefore
+leaves no stale lock behind. The directory lock used before did: on a CI runner
+whose `.lake` is kept between jobs, every later build waited on it silently
+until the job timed out. -/
+def withCargoLock (lockFile : FilePath) (act : JobM α) : JobM α := do
+  IO.FS.createDirAll lockFile.parent.get!
+  let handle ← IO.FS.Handle.mk lockFile .append
+  unless ← handle.tryLock do
+    logVerbose s!"waiting for another Cargo run to release {lockFile}"
+    handle.lock
   try
     act
   finally
-    releaseCargoLock lockDir
+    handle.unlock
 
 /-- Whether a file under `crates/` can affect the `ix-ffi` static library. -/
 def isRustBuildInput (path : FilePath) : Bool :=
@@ -222,8 +217,8 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
 
 /-- One feature selection of the Rust static lib, as a target links it. Lake
 traces the Rust sources, manifests and build env vars so Cargo only runs when
-inputs change; when Cargo runs, an atomic lock serializes writes to Cargo's
-shared `target/release/libix_ffi.a` before snapshotting to `lib/libix_ffi_{tag}.a`.
+inputs change; when Cargo runs, a file lock (`withCargoLock`) serializes writes to
+Cargo's shared `target/release/libix_ffi.a` before snapshotting to `lib/libix_ffi_{tag}.a`.
 A static archive does not carry its shared-library dependencies to Lean's
 linker, so with CUDA this is an `ld` script naming the archive together with
 the libraries the build scripts report. -/
@@ -236,7 +231,9 @@ def buildRustStatic (pkg : Package) (features : Array String) (args : Array Stri
     | some dep => deps.zipWith (fun _ _ => ()) dep
     | none => deps
   let archiveJob ← buildFileAfterDep archive deps fun _ => do
-    withCargoLock (pkg.buildDir / "cargo-ffi.lock") do
+    -- Not `cargo-ffi.lock`: that is the directory lock of earlier lakefiles,
+    -- which a killed build can leave behind in a reused `.lake`.
+    withCargoLock (pkg.buildDir / "cargo-ffi.flock") do
       let result ← captureProc' {
         cmd := "cargo"
         args := args.push "--message-format=json-render-diagnostics"
