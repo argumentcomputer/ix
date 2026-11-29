@@ -66,19 +66,19 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.X86.Exe.Shell.instrStarts_getD' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.instrStarts_getD
 
-/-- info: 'IxCC.X86.Exe.Shell.targetsK_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Shell.targetsK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.targetsK_eq
 
-/-- info: 'IxCC.X86.Exe.Shell.instrMatchesK_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Shell.instrMatchesK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.instrMatchesK_eq
 
-/-- info: 'IxCC.X86.Exe.Shell.terminatorMatchesK_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Shell.terminatorMatchesK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.terminatorMatchesK_eq
 
 /-- info: 'IxCC.X86.Exe.Shell.all_range_congr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.all_range_congr
 
-/-- info: 'IxCC.X86.Exe.Shell.checkK_eq' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Shell.checkK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Shell.checkK_eq
 
 /-- info: 'IxCC.X86.Exe.shellOkK_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/

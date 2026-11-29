@@ -744,4 +744,8 @@ theorem encodeK_eq (checked : Checked) : encodeK checked = encode checked := by
     · rw [dite_eq_left (same.trans accepted), dite_eq_left accepted]
     · rw [dite_eq_right (by rw [same]; exact accepted), dite_eq_right accepted]
 
+theorem scanl_getElem? (sizes : List Nat) {index : Nat} (bound : index ≤ sizes.length) :
+    (sizes.scanl (· + ·) 0)[index]? = some (prefixSize sizes index) := by
+  simp [List.getElem?_scanl, bound, prefixSize, List.sum_eq_foldl_nat]
+
 end IxCC.X86.Stream
