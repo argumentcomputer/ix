@@ -3855,7 +3855,9 @@ run_cmd do
       unless allowed.contains a do
         throwError "unexpected axiom {a} in {r} (axioms: {axs.toList})"
   let env ← getEnv
-  let kernelAxs := Ix.Kernel.Audit.axiomsOf env roots.toArray
+  let kernelAxs ← match Ix.Kernel.Audit.axiomsOf env roots.toArray with
+    | .ok axs => pure axs
+    | .error e => throwError m!"{e}"
   for a in kernelAxs do
     unless allowed.contains a do
       throwError "unexpected kernel-closure axiom {a} across eval-soundness roots"

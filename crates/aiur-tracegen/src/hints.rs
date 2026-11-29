@@ -127,11 +127,8 @@ impl WordHint {
       },
       Self::BytesLe => bytes(s, &key[0], out),
       Self::Divmod => {
-        let _ = writeln!(
-          s,
-          "{{ const uint64_t x = ({}), y = ({});",
-          key[0], key[1]
-        );
+        let _ =
+          writeln!(s, "{{ const uint64_t x = ({}), y = ({});", key[0], key[1]);
         let _ = writeln!(s, "{} = (y == 0ull) ? 0ull : (x / y);", out[0]);
         let _ = writeln!(s, "{} = (y == 0ull) ? x : (x % y);", out[1]);
         s.push_str("}\n");
@@ -235,11 +232,7 @@ mod tests {
       None
     );
     assert_eq!(
-      WordHint::of(&site(
-        &format!("{GUESS_PREFIX}f1"),
-        fields(2),
-        fields(2)
-      )),
+      WordHint::of(&site(&format!("{GUESS_PREFIX}f1"), fields(2), fields(2))),
       None
     );
   }
@@ -266,8 +259,13 @@ mod tests {
     assert!(divmod64_cuda.contains("FAIL();"));
     assert!(divmod64_cuda.contains("const uint64_t x = "));
     assert!(divmod64_cuda.contains("const uint64_t y = "));
-    assert!(divmod64_cuda.contains("const uint64_t q = (y == 0ull) ? 0ull : (x / y);"));
-    assert!(divmod64_cuda.contains("const uint64_t r = (y == 0ull) ? x : (x % y);"));
+    assert!(
+      divmod64_cuda
+        .contains("const uint64_t q = (y == 0ull) ? 0ull : (x / y);")
+    );
+    assert!(
+      divmod64_cuda.contains("const uint64_t r = (y == 0ull) ? x : (x % y);")
+    );
     assert!(divmod64_cuda.contains("o0 = q & 0xffffffffull;"));
     assert!(divmod64_cuda.contains("o1 = q >> 32;"));
     assert!(divmod64_cuda.contains("o2 = r & 0xffffffffull;"));

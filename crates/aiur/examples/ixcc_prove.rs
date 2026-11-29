@@ -42,9 +42,7 @@ use aiur::{
   library::ixcc::{DIVMOD64, divmod_u64},
   trace::{
     TracePlan,
-    stark::{
-      Backend, BatchProof, Parameters, Proof, VerifyingKey, planning,
-    },
+    stark::{Backend, BatchProof, Parameters, Proof, VerifyingKey, planning},
   },
 };
 use multi_stark::{p3_field::PrimeField64, p3_matrix::Matrix};
@@ -309,8 +307,8 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   let mut program = program.check_field::<multi_stark::types::Val>()?;
   program.track_depth(&trace)?;
   let field = program.field();
-  let address = field
-    .decode(config.override_args.as_deref().unwrap_or(&embedded_args))?;
+  let address =
+    field.decode(config.override_args.as_deref().unwrap_or(&embedded_args))?;
   let divmod64_counter = Arc::new(AtomicUsize::new(0));
   let counter = divmod64_counter.clone();
   let mut channels = HintChannels::new();
@@ -364,7 +362,11 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   let parameters = Parameters::default();
   eprintln!(
     "Setting up {} circuits and committing fixed tables...",
-    if config.batch { "batch (Protocol v6 Fp^3, MEMSEG=16)" } else { "standalone" }
+    if config.batch {
+      "batch (Protocol v6 Fp^3, MEMSEG=16)"
+    } else {
+      "standalone"
+    }
   );
   let start = Instant::now();
   let backend = if config.batch {
@@ -411,12 +413,14 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     let batch_opts = planning::Options::default();
     let batch_plan = backend.plan_batch(&record, &batch_opts)?;
     if !batch_plan.fits {
-      return Err(format!(
-        "batch trace-shard plan does not fit host RAM budget \
+      return Err(
+        format!(
+          "batch trace-shard plan does not fit host RAM budget \
          (generation peak {}, proving peak {})",
-        batch_plan.generation_peak_bytes, batch_plan.proving_peak_bytes
-      )
-      .into());
+          batch_plan.generation_peak_bytes, batch_plan.proving_peak_bytes
+        )
+        .into(),
+      );
     }
     let layout = batch_plan
       .layout
@@ -431,8 +435,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
         value
       })
       .collect();
-    let rows: usize =
-      batch_plan.population.iter().map(|p| p.padded_rows).sum();
+    let rows: usize = batch_plan.population.iter().map(|p| p.padded_rows).sum();
     let rows_named = |prefix: &str| -> usize {
       statistics
         .iter()
@@ -594,22 +597,23 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
           Err(error) => {
             let record = hints.execute(entry, address.clone())?;
             let witness = backend.generate(&record, entry, &public_args)?;
-            let forged = match backend.prove(entry, &public_args, &wrong, witness) {
-              Err(refused) => format!("no proof: {refused}"),
-              Ok(forged) => {
-                match backend.verify(entry, &public_args, &wrong, &forged) {
-                  Ok(()) => {
-                    return Err(
-                      format!(
-                        "verifier accepted a forged output (word {index})"
-                      )
-                      .into(),
-                    );
-                  },
-                  Err(rejected) => format!("rejected: {rejected}"),
-                }
-              },
-            };
+            let forged =
+              match backend.prove(entry, &public_args, &wrong, witness) {
+                Err(refused) => format!("no proof: {refused}"),
+                Ok(forged) => {
+                  match backend.verify(entry, &public_args, &wrong, &forged) {
+                    Ok(()) => {
+                      return Err(
+                        format!(
+                          "verifier accepted a forged output (word {index})"
+                        )
+                        .into(),
+                      );
+                    },
+                    Err(rejected) => format!("rejected: {rejected}"),
+                  }
+                },
+              };
             rejections.push(json!({
               "changed": "output", "word": index, "claimed": wrong,
               "error": error, "forged": forged,
@@ -653,7 +657,8 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
             ) {
               Err(refused) => format!("no proof: {refused}"),
               Ok(forged) => {
-                match backend.verify_batch(entry, &public_args, &wrong, &forged) {
+                match backend.verify_batch(entry, &public_args, &wrong, &forged)
+                {
                   Ok(()) => {
                     return Err(
                       format!(
@@ -840,7 +845,12 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
                       bad_plan.retention(),
                     )
                     .and_then(|p| {
-                      backend.verify_batch(entry, &bad_public_args, &bad_out, &p)
+                      backend.verify_batch(
+                        entry,
+                        &bad_public_args,
+                        &bad_out,
+                        &p,
+                      )
                     })
                 } else {
                   let bad_witness =
@@ -1004,10 +1014,8 @@ mod tests {
 
   #[test]
   fn batch_mode_round_trip_with_memseg_and_verifying_key() {
-    let dir = std::env::temp_dir().join(format!(
-      "ixcc_prove_batch_test_{}",
-      std::process::id()
-    ));
+    let dir = std::env::temp_dir()
+      .join(format!("ixcc_prove_batch_test_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let proof_path = dir.join("proof.bin");
     let vk_path = dir.join("vk.bin");
@@ -1041,11 +1049,9 @@ mod tests {
     let vk_bytes = std::fs::read(&vk_path).unwrap();
     let proof = BatchProof::from_bytes(&proof_bytes).unwrap();
     let vk = VerifyingKey::from_bytes(&vk_bytes).unwrap();
-    assert!(
-      proof.preamble.messages.iter().all(|m| {
-        m.args.first().map(PrimeField64::as_canonical_u64) == Some(MEMSEG)
-      })
-    );
+    assert!(proof.preamble.messages.iter().all(|m| {
+      m.args.first().map(PrimeField64::as_canonical_u64) == Some(MEMSEG)
+    }));
     let claim: Vec<Val> = report["claim"]
       .as_array()
       .unwrap()

@@ -385,7 +385,12 @@ impl DynamicCircuitRegistry {
     if batch.to_bytes().map_err(|e| e.to_string())? != *proof.raw {
       return Err("noncanonical or trailing dynamic proof bytes".into());
     }
-    system.verifier().verify_batch(entry, &decoded_args, &decoded_output, &batch)
+    system.verifier().verify_batch(
+      entry,
+      &decoded_args,
+      &decoded_output,
+      &batch,
+    )
   }
 }
 
@@ -482,13 +487,11 @@ pub fn default_ixcc_hints(
 
 fn dynamic_cache_capacity() -> Result<usize, String> {
   match std::env::var("IX_PROVER_DYNAMIC_CACHE_SIZE") {
-    Ok(value) => value
-      .parse::<usize>()
-      .ok()
-      .filter(|&n| n > 0)
-      .ok_or_else(|| {
+    Ok(value) => {
+      value.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
         "IX_PROVER_DYNAMIC_CACHE_SIZE must be a positive integer".to_owned()
-      }),
+      })
+    },
     Err(std::env::VarError::NotPresent) => Ok(DEFAULT_DYNAMIC_CACHE_CAPACITY),
     Err(error) => Err(format!("IX_PROVER_DYNAMIC_CACHE_SIZE: {error}")),
   }
@@ -967,9 +970,7 @@ impl Formal {
       workspace,
     )?;
     if matches!(kind, ChildKind::Ixvm) {
-      self
-        .claim_trace_shards
-        .fetch_add(proof.proofs.len(), Ordering::Relaxed);
+      self.claim_trace_shards.fetch_add(proof.proofs.len(), Ordering::Relaxed);
     }
     FormalProof::new(kind, &proof)
   }
@@ -1161,11 +1162,8 @@ impl DynamicCircuitRegistry {
       .iter()
       .map(PrimeField64::as_canonical_u64)
       .collect();
-    let output: Vec<u64> = prepared
-      .output
-      .iter()
-      .map(PrimeField64::as_canonical_u64)
-      .collect();
+    let output: Vec<u64> =
+      prepared.output.iter().map(PrimeField64::as_canonical_u64).collect();
     DynamicProof::new(
       prepared.pkg_digest,
       &prepared.entry,
@@ -2006,10 +2004,8 @@ mod tests {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
     let feed = ShardFeed::new(1).unwrap();
     let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
-    let options = Options {
-      max_ram_bytes: Some(2 << 30),
-      ..Options::default()
-    };
+    let options =
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() };
     let workspace = 2 << 30;
 
     // 1. Prove & verify `Grouped::run([3]) = [140]` via dynamic registry.
@@ -2049,19 +2045,13 @@ mod tests {
     .unwrap();
     registry.verify(d_group, "Grouped::run", &[3], &[140], &decoded).unwrap();
     assert!(
-      registry
-        .verify(d_group, "Grouped::run", &[3], &[141], &decoded)
-        .is_err()
+      registry.verify(d_group, "Grouped::run", &[3], &[141], &decoded).is_err()
     );
     assert!(
-      registry
-        .verify(d_group, "Grouped::run", &[4], &[140], &decoded)
-        .is_err()
+      registry.verify(d_group, "Grouped::run", &[4], &[140], &decoded).is_err()
     );
     assert!(
-      registry
-        .verify(d_mem, "Grouped::run", &[3], &[140], &decoded)
-        .is_err()
+      registry.verify(d_mem, "Grouped::run", &[3], &[140], &decoded).is_err()
     );
 
     // 2. Prove & verify `root([3, 0, 7]) = [7]` on `memory.ixa` (with active ROM
@@ -2096,6 +2086,8 @@ mod tests {
     );
     // Previously proved `grouping` proof still verifies via `DynamicCircuitRegistry`
     // even after its prover was evicted from the lane cache.
-    registry.verify(d_group, "Grouped::run", &[3], &[140], &group_proof).unwrap();
+    registry
+      .verify(d_group, "Grouped::run", &[3], &[140], &group_proof)
+      .unwrap();
   }
 }
