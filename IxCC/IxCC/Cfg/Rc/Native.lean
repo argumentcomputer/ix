@@ -48,6 +48,8 @@ def consume (P : Program) (l : Layout) (i : Instr) : Except String Instr := do
     if c.arity > Rt.maxFields then throw "constructor exceeds the counted heap's scanned fields"
     let some index := ctorIndex l c.key | throw "missing allocation wrapper"
     return .bind x (.fir (.call (l.allocWrapper index) args))
+  | .bind _ (.fir (.prim (.arr _) _)) =>
+    throw "array primitives require the certified RC array lowering"
   | _ => return i
 
 def consumeFunction (P : Program) (l : Layout) (fd : Cfg.Fun) : Except String Cfg.Fun := do

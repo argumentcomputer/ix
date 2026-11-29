@@ -51,9 +51,38 @@ theorem step_action_success {P : Program} {fr : Frame} {stk : List (Frame × Fir
 theorem step_ordinary {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H : Heap}
     {i : Instr} {rest : List Instr} (hr : fr.rest = i :: rest)
     (ho : reserved P.base.size i = false)
-    (hnr : isReuseOp P.base.size i = false) :
+    (hnr : isReuseOp P.base.size i = false)
+    (hna : isArrInstr i = false := by rfl) :
     step P (.run fr stk H) = Cfg.step .rc P.base (.run fr stk H) := by
-  simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
+  cases i with
+  | bind x rhs =>
+    cases rhs with
+    | fir frhs =>
+      cases frhs with
+      | prim op args =>
+        cases op with
+        | arr _ => simp [isArrInstr] at hna
+        | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
+      | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
+    | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
+
+theorem step_arr_ok {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Heap}
+    {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {rest : List Instr}
+    {vs : List RVal} {v : RVal}
+    (hr : fr.rest = .bind x (.fir (.prim (.arr op) args)) :: rest)
+    (hargs : Own.evalArgs fr.env args = some vs)
+    (he : Own.Plain.evalArr H op vs = .ok (v, H')) :
+    step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert x v } stk H') false := by
+  simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
+
+theorem step_arr_trap {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H : Heap}
+    {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {rest : List Instr}
+    {vs : List RVal}
+    (hr : fr.rest = .bind x (.fir (.prim (.arr op) args)) :: rest)
+    (hargs : Own.evalArgs fr.env args = some vs)
+    (he : Own.Plain.evalArr H op vs = .trap) :
+    step P (.run fr stk H) = .trap := by
+  simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
 
 theorem step_reset {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Heap}
     {slotReg x ctorIdx mask : Nat} {uniq : Bool} {rest : List Instr}

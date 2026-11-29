@@ -53,9 +53,8 @@ theorem ElemsAt.take {m : Memory} {a : Word} {k : ElemKind} {off : Nat} {xs : Li
   rw [List.getElem_take]
   exact h j (by simp at hj; omega)
 
-/-- **`copySlice` from the allocation on** (any kind): the fresh cell holds the three runs, and
-for every run of the release of the destination, block 2 runs to its end. -/
-theorem copySlice_tail {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
+/-- **`copySlice` from the allocation on** with `AllocStep` transition. -/
+theorem copySlice_tail_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
     (hfn : P.funcs[fn]? = some (copySlice t k)) (hf : FnsOk P t k)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists)
@@ -80,6 +79,7 @@ theorem copySlice_tail {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
       (s.toNat + spanS ≤ b.toNat ∨ b.toNat + classBytes (allocClass k N) ≤ s.toNat) ∧
       (d.toNat + spanD ≤ b.toNat ∨ b.toNat + classBytes (allocClass k N) ≤ d.toNat) ∧
       MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b (allocClass k N) x) ∧
+      AllocStep bump lists (allocClass k N) b bump' lists' ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         ∀ rest : List Frame, Sem.Star (semStep P)
           (State.mk mem ctx ({ fn, label := 2, pos := 0, env := e } :: rest)) (N + 7 + cd)
@@ -237,7 +237,7 @@ theorem copySlice_tail {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
         unfold Span at hx; rw [h8] at hx; simp [X86.Width.bytes] at hx
         exact ⟨by omega, by omega⟩)))
   refine ⟨b, m4.write .w64 (b + 8) (UInt64.ofNat N), bump', lists', hcell5, hal5, hD.allocated,
-    hD.keeps, hsepS, hsepD, hframe, fun cd m6 hdec rest => ?_⟩
+    hD.keeps, hsepS, hsepD, hframe, hD.step, fun cd m6 hdec rest => ?_⟩
   refine star_call1_eq (c' := d0 + n + (zs.length - s3) + 4 + cd) hfn rfl (by body_pos) rfl
     (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
   refine star_call0_eq (c' := n + (zs.length - s3) + 3 + cd) hfn rfl (by body_pos) rfl
@@ -255,9 +255,44 @@ theorem copySlice_tail {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
     hdec ?_ (by omega)
   exact .refl _
 
-/-- **`copySlice`, boxed, up to the release.** The result's elements are incremented first (three
-`incs` runs); then as `copySlice_tail`. -/
-theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
+/-- **`copySlice` from the allocation on** (any kind): the fresh cell holds the three runs, and
+for every run of the release of the destination, block 2 runs to its end. -/
+theorem copySlice_tail {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
+    (hfn : P.funcs[fn]? = some (copySlice t k)) (hf : FnsOk P t k)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists)
+    {s d : Word} {spanS spanD : Nat} {ys zs : List Word}
+    (hs : RunSrc mem s spanS k ys) (hsA : SrcApart ctx base bump limit lists s spanS)
+    (hd : RunSrc mem d spanD k zs) (hdA : SrcApart ctx base bump limit lists d spanD)
+    {n s0 d0 s3 N : Nat} (hn0 : s0 + n ≤ ys.length) (hd0 : d0 ≤ zs.length) (hd0s3 : d0 ≤ s3)
+    (hs3L : s3 ≤ zs.length) (hsum : d0 + n + (zs.length - s3) = N)
+    (hc3 : zs.length - s3 = 0 ∨ s3 = d0 + n) (hLN : zs.length ≤ N) (hDN : d0 + n ≤ N)
+    (hN : N ≤ k.maxCap) (hroom : AllocRoom bump limit lists k N)
+    {e : Env} (h0 : e[0]? = some s) (h2 : e[2]? = some d) (h9 : e[9]? = some (UInt64.ofNat n))
+    (h10 : e[10]? = some (UInt64.ofNat d0)) (h12 : e[12]? = some (UInt64.ofNat N))
+    (h13 : e[13]? = some (UInt64.ofNat (zs.length - s3))) (h15 : e[15]? = some (UInt64.ofNat s0))
+    (h16 : e[16]? = some (UInt64.ofNat s3)) :
+    ∃ b mem3 bump' lists',
+      ArrCell mem3 b 1 (allocClass k N) (k.capOfClass (allocClass k N)) k
+        (zs.take d0 ++ (ys.drop s0).take n ++ (zs.drop s3).take (zs.length - s3)) ∧
+      ArrayAllocator mem3 ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass k N)) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m ∧
+        (c.toNat + m ≤ b.toNat ∨ b.toNat + classBytes (allocClass k N) ≤ c.toNat)) ∧
+      (s.toNat + spanS ≤ b.toNat ∨ b.toNat + classBytes (allocClass k N) ≤ s.toNat) ∧
+      (d.toNat + spanD ≤ b.toNat ∨ b.toNat + classBytes (allocClass k N) ≤ d.toNat) ∧
+      MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b (allocClass k N) x) ∧
+      ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
+        ∀ rest : List Frame, Sem.Star (semStep P)
+          (State.mk mem ctx ({ fn, label := 2, pos := 0, env := e } :: rest)) (N + 7 + cd)
+          (State.mk mem4 ctx ({ fn, label := 2, pos := 6, env := e.insert 18 b } :: rest)) := by
+  obtain ⟨b, mem3, bump', lists', h1, h2', h3, h4, h5, h6, h7, _, h8⟩ :=
+    copySlice_tail_step hfn hf halloc hs hsA hd hdA hn0 hd0 hd0s3 hs3L hsum hc3 hLN hDN hN hroom
+      h0 h2 h9 h10 h12 h13 h15 h16
+  exact ⟨b, mem3, bump', lists', h1, h2', h3, h4, h5, h6, h7, h8⟩
+
+/-- **`copySlice`, boxed, up to the release** with post-increment frame and `AllocStep`. -/
+theorem copySlice_boxed_run_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (copySlice t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists)
@@ -273,8 +308,8 @@ theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
     (hptr : ∀ y ∈ IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len,
       Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
     (hcw : ∀ x, CountWords (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) x →
-      ¬ AllocBytes ctx lists x ∧ ¬ (s.toNat ≤ x ∧ x < s.toNat + spanS) ∧
-        ¬ (d.toNat ≤ x ∧ x < d.toNat + spanD)) :
+      ¬ AllocBytes ctx lists x ∧ ¬ (s.toNat + 8 ≤ x ∧ x < s.toNat + spanS) ∧
+        ¬ (d.toNat + 8 ≤ x ∧ x < d.toNat + spanD)) :
     ∃ b mem3 bump' lists',
       ArrCell mem3 b 1 (allocClass .boxed (csNew ys.length zs.length srcOff destOff len))
         (ElemKind.boxed.capOfClass
@@ -291,6 +326,10 @@ theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
       MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
         (allocClass .boxed (csNew ys.length zs.length srcOff destOff len)) x ∨
         CountWords (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) x) ∧
+      MemFrame memI mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
+        (allocClass .boxed (csNew ys.length zs.length srcOff destOff len)) x) ∧
+      AllocStep bump lists (allocClass .boxed (csNew ys.length zs.length srcOff destOff len))
+        b bump' lists' ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
           (3 * csNew ys.length zs.length srcOff destOff len + 10 + cd) b mem4 := by
@@ -373,7 +412,7 @@ theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
       (fun y hy => hptr y (hsubA y hy))
       (fun x hx hr => by
         obtain ⟨r1, r2⟩ := hr
-        exact (hcw x (CountWords.mono hsubA hx)).2.2 ⟨by omega, by
+        exact (hcw x (CountWords.mono hsubA hx)).2.2 ⟨by unfold arrayPayloadOffset at r1; omega, by
           rw [hl1, hb8] at r2; unfold arrayPayloadOffset at hdsg r2; omega⟩)
     simpa only [hl1, Nat.zero_add] using this
   have hRB : Returns0 P t.incs (incsEnv s s0 (s0 + n)) mA ctx (2 * n) mAB := by
@@ -401,8 +440,8 @@ theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
           unfold arrayPayloadOffset at hdsg r2; omega⟩)
     rwa [hl3, show s3 + (zs.length - s3) = zs.length by omega] at this
   -- from the allocation on
-  obtain ⟨b, mem3, bump', lists', hcell, hal3, hAl, hkeep, _, hsepD, hfr3, htail⟩ :=
-    copySlice_tail hfn hf halI hsI hsA hdI hdA hn0 hd0 hd0s3 hs3L hsum hc3 hLN hDN hN hroom
+  obtain ⟨b, mem3, bump', lists', hcell, hal3, hAl, hkeep, _, hsepD, hfr3, hstep, htail⟩ :=
+    copySlice_tail_step hfn hf halI hsI hsA hdI hdA hn0 hd0 hd0s3 hs3L hsum hc3 hLN hDN hN hroom
       h0 h2 h9 h10 h12 h13 h15 h16
   have hframe : MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
       (allocClass .boxed N) x ∨ CountWords (zs.take d0 ++ (ys.drop s0).take n ++
@@ -414,7 +453,7 @@ theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
         rcases hx with hx | hx
         · exact Or.inl hx
         · exact Or.inr (Or.inl hx)))
-  refine ⟨b, mem3, bump', lists', hcell, hal3, hAl, hkeep, hsepD, hframe, fun cd m4 hdec => ?_⟩
+  refine ⟨b, mem3, bump', lists', hcell, hal3, hAl, hkeep, hsepD, hframe, hfr3, hstep, fun cd m4 hdec => ?_⟩
   refine returns1_of_star (lbl := 2) (env' := e.insert 18 b) hfn rfl rfl (by arg_eval)
     (fun rest => ?_)
   refine star_trans0 (hhead rest) ?_
@@ -426,6 +465,51 @@ theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
     (evalArgs3 (by arg_eval) (by arg_eval) (by arg_eval)) hf.incs rfl hRC ?_ (by omega)
   refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
   exact htail cd m4 hdec rest
+
+/-- **`copySlice`, boxed, up to the release.** The result's elements are incremented first (three
+`incs` runs); then as `copySlice_tail`. -/
+theorem copySlice_boxed_run {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (copySlice t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists)
+    {s d : Word} {spanS spanD : Nat} {ys zs : List Word}
+    (hs : RunSrc mem s spanS .boxed ys) (hsA : SrcApart ctx base bump limit lists s spanS)
+    (hd : RunSrc mem d spanD .boxed zs) (hdA : SrcApart ctx base bump limit lists d spanD)
+    {srcOff destOff len : Nat} (ho1 : srcOff < 2 ^ 64) (ho3 : destOff < 2 ^ 64)
+    (ho4 : len < 2 ^ 64)
+    (hN : csNew ys.length zs.length srcOff destOff len ≤ ElemKind.boxed.maxCap)
+    (hroom : AllocRoom bump limit lists .boxed (csNew ys.length zs.length srcOff destOff len))
+    {memI : Memory}
+    (hincs : IncAll mem (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) memI)
+    (hptr : ∀ y ∈ IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len,
+      Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hcw : ∀ x, CountWords (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) x →
+      ¬ AllocBytes ctx lists x ∧ ¬ (s.toNat ≤ x ∧ x < s.toNat + spanS) ∧
+        ¬ (d.toNat ≤ x ∧ x < d.toNat + spanD)) :
+    ∃ b mem3 bump' lists',
+      ArrCell mem3 b 1 (allocClass .boxed (csNew ys.length zs.length srcOff destOff len))
+        (ElemKind.boxed.capOfClass
+          (allocClass .boxed (csNew ys.length zs.length srcOff destOff len))) .boxed
+        (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) ∧
+      ArrayAllocator mem3 ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b
+        (classBytes (allocClass .boxed (csNew ys.length zs.length srcOff destOff len))) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m ∧
+        (c.toNat + m ≤ b.toNat ∨ b.toNat + classBytes (allocClass .boxed
+          (csNew ys.length zs.length srcOff destOff len)) ≤ c.toNat)) ∧
+      (d.toNat + spanD ≤ b.toNat ∨ b.toNat + classBytes (allocClass .boxed
+          (csNew ys.length zs.length srcOff destOff len)) ≤ d.toNat) ∧
+      MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
+        (allocClass .boxed (csNew ys.length zs.length srcOff destOff len)) x ∨
+        CountWords (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) x) ∧
+      ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
+        Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
+          (3 * csNew ys.length zs.length srcOff destOff len + 10 + cd) b mem4 := by
+  obtain ⟨b, mem3, bump', lists', h1, h2, h3, h4, h5, h6, _, _, h7⟩ :=
+    copySlice_boxed_run_step hfn hf halloc hs hsA hd hdA ho1 ho3 ho4 hN hroom hincs hptr
+      (fun x hx => let ⟨h1, h2, h3⟩ := hcw x hx
+        ⟨h1, fun ⟨a, b⟩ => h2 ⟨by omega, b⟩, fun ⟨a, b⟩ => h3 ⟨by omega, b⟩⟩)
+  exact ⟨b, mem3, bump', lists', h1, h2, h3, h4, h5, h6, h7⟩
 
 private theorem countFrameB {mem : Memory} {a : Word} (hfit : a.toNat + 8 ≤ 2 ^ 64) (c : Word) :
     MemFrame mem (storeCount mem a c) (CountWord a) := by
@@ -545,10 +629,8 @@ theorem copySlice_boxed_static {P : Program} {fn : FunId} {t : Fns}
   exact ⟨b, m3, bump', lists', hrun 0 m3 (hd3.decArr_returns hf.dec ctx), hb3, hd3, hal3, hA,
     fun c m hc => (hkeep c m hc).1, hfr3⟩
 
-/-- **`copySlice`, boxed, refused** (any destination: the refusal comes before the destination
-is released): the three runs of increments (they return, as `copySlice_boxed_run` assumes), then
-an allocation the arena cannot hold (or above the largest capacity). -/
-theorem copySlice_boxed_refuses {P : Program} {fn : FunId} {t : Fns}
+/-- **`copySlice`, boxed, refused** (any destination, allowing nested self-counts at `+4`). -/
+theorem copySlice_boxed_refuses_step {P : Program} {fn : FunId} {t : Fns}
     (hfn : P.funcs[fn]? = some (copySlice t .boxed)) (hf : FnsOk P t .boxed)
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists)
@@ -562,8 +644,8 @@ theorem copySlice_boxed_refuses {P : Program} {fn : FunId} {t : Fns}
     (hptr : ∀ y ∈ IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len,
       Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
     (hcw : ∀ x, CountWords (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) x →
-      ¬ AllocBytes ctx lists x ∧ ¬ (s.toNat ≤ x ∧ x < s.toNat + spanS) ∧
-        ¬ (d.toNat ≤ x ∧ x < d.toNat + spanD))
+      ¬ AllocBytes ctx lists x ∧ ¬ (s.toNat + 8 ≤ x ∧ x < s.toNat + spanS) ∧
+        ¬ (d.toNat + 8 ≤ x ∧ x < d.toNat + spanD))
     (rest : List Frame) (clock : Nat) :
     Sem.Reaches (semStep P) (State.mk mem ctx
       ({ fn, label := 0, pos := 0, env := copySliceEnv s srcOff d destOff len } :: rest))
@@ -637,7 +719,7 @@ theorem copySlice_boxed_refuses {P : Program} {fn : FunId} {t : Fns}
       (fun y hy => hptr y (hsubA y hy))
       (fun x hx hr => by
         obtain ⟨r1, r2⟩ := hr
-        exact (hcw x (CountWords.mono hsubA hx)).2.2 ⟨by omega, by
+        exact (hcw x (CountWords.mono hsubA hx)).2.2 ⟨by unfold arrayPayloadOffset at r1; omega, by
           rw [hl1, hb8] at r2; unfold arrayPayloadOffset at hdsg r2; omega⟩)
     simpa only [hl1, Nat.zero_add] using this
   have hRB : Returns0 P t.incs (incsEnv s s0 (s0 + n)) mA ctx (2 * n) mAB := by
@@ -679,5 +761,33 @@ theorem copySlice_boxed_refuses {P : Program} {fn : FunId} {t : Fns}
   case post =>
     exact reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hf.alloc rfl
       (alloc_refuses hf.alloc hf.classFor hf.classWords halI hN64 hno _ clock)
+
+/-- **`copySlice`, boxed, refused** (any destination: the refusal comes before the destination
+is released): the three runs of increments (they return, as `copySlice_boxed_run` assumes), then
+an allocation the arena cannot hold (or above the largest capacity). -/
+theorem copySlice_boxed_refuses {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (copySlice t .boxed)) (hf : FnsOk P t .boxed)
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists)
+    {s d : Word} {spanS spanD : Nat} {ys zs : List Word}
+    (hs : RunSrc mem s spanS .boxed ys) (hd : RunSrc mem d spanD .boxed zs)
+    {srcOff destOff len : Nat} (ho1 : srcOff < 2 ^ 64) (ho3 : destOff < 2 ^ 64)
+    (ho4 : len < 2 ^ 64)
+    (hno : Refused bump limit lists .boxed (csNew ys.length zs.length srcOff destOff len))
+    {memI : Memory}
+    (hincs : IncAll mem (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) memI)
+    (hptr : ∀ y ∈ IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len,
+      Cond.holds .tnz .w64 y 1 = false → y.toNat + 8 ≤ 2 ^ 64)
+    (hcw : ∀ x, CountWords (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) x →
+      ¬ AllocBytes ctx lists x ∧ ¬ (s.toNat ≤ x ∧ x < s.toNat + spanS) ∧
+        ¬ (d.toNat ≤ x ∧ x < d.toNat + spanD))
+    (rest : List Frame) (clock : Nat) :
+    Sem.Reaches (semStep P) (State.mk mem ctx
+      ({ fn, label := 0, pos := 0, env := copySliceEnv s srcOff d destOff len } :: rest))
+      (clock + 2 * csNew ys.length zs.length srcOff destOff len + 6) (.resource .heap) :=
+  copySlice_boxed_refuses_step hfn hf halloc hs hd ho1 ho3 ho4 hno hincs hptr
+    (fun x hx => let ⟨h1, h2, h3⟩ := hcw x hx
+      ⟨h1, fun ⟨a, b⟩ => h2 ⟨by omega, b⟩, fun ⟨a, b⟩ => h3 ⟨by omega, b⟩⟩)
+    rest clock
 
 end IxCC.Rt.Rc.Array
