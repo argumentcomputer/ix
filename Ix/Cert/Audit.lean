@@ -3677,9 +3677,16 @@ The component theorem takes canonical stored records, successful stream
 reading and final-state preservation (`keeps`) as premises. The compiler's
 composition supplies these facts from its emitted records and reading proofs. -/
 
+-- `Ix.Kernel.Reader.readRecords` runs as its proved-equal literal-memoizing `@[csimp]`
+-- replacement (`readRecordsFast` via `readRecords_eq_fast`, IX-39), verified by
+-- `checkReviewedCSimps` alongside the 10 unreplaced stream definitions.
 /-- info: [cert-audit] stream: 22 roots; axioms used: [propext, Classical.choice, Quot.sound]
 ---
-info: [cert-audit] stream: 11 safe definitions, no runtime substitution -/
+info: [cert-audit] stream: 10 safe definitions, no runtime substitution
+---
+info: [cert-audit] stream csimp proofs: 1 roots; axioms used: [propext, Classical.choice, Quot.sound]
+---
+info: [cert-audit] stream: 1 reviewed @[csimp] safe definitions verified -/
 #guard_msgs (whitespace := lax) in
 open Ix.CompileCert.UniverseAudit (checkRoots checkRuntime) in
 run_cmd do
@@ -3694,7 +3701,10 @@ run_cmd do
       ``Ix.Kernel.Admission.decodeRecords, ``Ix.Kernel.Admission.prepareWith,
       ``Ix.Kernel.Admission.readStream, ``Ix.Kernel.Admission.checkBytesWith,
       ``Ix.Kernel.Admission.checkBytesUsing, ``Ix.Kernel.Admission.checkBytes,
-      ``Ix.Kernel.Reader.readRecords, ``Ixon.Authenticated.checkBytes]
+      ``Ixon.Authenticated.checkBytes]
+  Ix.CompileCert.ReadingAudit.checkReviewedCSimps (tag := "cert-audit") "stream"
+    #[(``Ix.Kernel.Reader.readRecords, ``Ix.Kernel.Reader.readRecordsFast,
+        ``Ix.Kernel.Reader.readRecords_eq_fast)]
 
 /-- info: def Ix.Cert.Stream.StoredCanonical : Ixon.Env → List Address → Prop :=
 fun ixe order =>
