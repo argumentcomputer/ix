@@ -170,7 +170,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/aiur-compression-closure-m
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/aiur-compression-closure-manifest.txt`. -/
-def pinnedDigest : String := "c4ee3d97cd3dd98bee4aca78833a1f498d055a7d999e06750b7d207d1a7c4d12"
+def pinnedDigest : String := "c2ce7bfd0e54b01f1498096bb5b03a6a2b89b7a4a4b6753cf094a8e64826566b"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that `roots` matches the exact set of constants

@@ -3247,7 +3247,7 @@
       "IxCC/Recheck/Proof/RunFir.lean": "63bbd2f2bca745b11a5bdbf34ae1ff5c629f266e9fdd42bd33870b849c8824ec"
     },
     "repository_files": {
-      ".github/workflows/ixcc.yml": "457a376b2e4b245f54245af44a29dc91bd08f4b4cf33937aaf51c09a903aaa80"
+      ".github/workflows/ixcc.yml": "4ec34825052ad4e92ba580335e1f23471683050e9d1784ce8f3a41f490171db2"
     },
     "flake_nodes": {
       "blake3": "f3149ec5bb5449af877ba20377a11008ff499fa2",
@@ -3540,6 +3540,54 @@
           "theorem": "eraseFvarTypes_eq_eraseFvarTypesFast",
           "replaces": "eraseFvarTypes",
           "replacement": "eraseFvarTypesFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "canonicalNatural_eq_fast",
+          "replaces": "canonicalNatural",
+          "replacement": "canonicalNaturalFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "natural_eq_fast",
+          "replaces": "natural",
+          "replacement": "naturalFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "convExpr_eq_fast",
+          "replaces": "convExpr",
+          "replacement": "convExprFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "MemberReader.mk'_eq_fast",
+          "replaces": "MemberReader.mk'",
+          "replacement": "MemberReader.mk'Fast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "readRecord_eq_fast",
+          "replaces": "readRecord",
+          "replacement": "readRecordFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "readRecordBare_eq_fast",
+          "replaces": "readRecordBare",
+          "replacement": "readRecordBareFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "readRecords_eq_fast",
+          "replaces": "readRecords",
+          "replacement": "readRecordsFast"
+        },
+        {
+          "file": "IxCK/Kernel/Ixon/Reader.lean",
+          "theorem": "readRecordsBare_eq_fast",
+          "replaces": "readRecordsBare",
+          "replacement": "readRecordsBareFast"
         }
       ],
       "imported_modules": [
@@ -3627,7 +3675,7 @@
         "IxCK/Kernel/Inductives/SumParts.lean": "cecb9c76389d8a6695ae6178c585c010e8983e70e155b1947358a2af0b1e5a6d",
         "IxCK/Kernel/Ingress/Records.lean": "83efd16846e43e768946334e12fffa66e4d3910162c6ac95957042252bcd637c",
         "IxCK/Kernel/Ixon/Prelude.lean": "d30630647952dafc0b8ed798fc3e29f833d46999e03ed9afea8774d94f654531",
-        "IxCK/Kernel/Ixon/Reader.lean": "2b8c6e84f31e1c955c157e3513ed8237942d93e6dee8b7e3d6910bd7c6cb4e10",
+        "IxCK/Kernel/Ixon/Reader.lean": "3b7cbabd4d7fb2b87833f2cdfb13f1922cdc6146bacce0b83fb865a63b7b7a45",
         "IxCK/Kernel/Ixon/RoleData.lean": "c7434ecd75e753ce182f964ea7fbdf0f2216d81f9ef9f1f3df6c48cd8308bdad",
         "IxCK/Kernel/Ixon/RoleTable.lean": "6997572f3b38a65d03100a034a11c265094b353a29e8a111d1b5b1cebacb1755",
         "IxCK/Kernel/Ixon/Shape.lean": "a1706b5a33845c31a235eed59686216f3a0c769f97b90092014374c9cf494dfa",
@@ -3664,7 +3712,7 @@
         "IxCK/Resource/Check.lean": "816eac42cf58250dacb0ba601fd85d455548b653c0a7e7470c6edaf60f23a76a",
         "IxCK/Resource/Eval.lean": "d725be6604840a6c15690d1613c27d0898417a4ef31a05c9870ae977e9247f0f",
         "IxCK/Resource/ModeSource.lean": "e6734413e5928133b0be90f0792c56921ba1a52e8505f5d4fbdd933f3232141a",
-        "IxCK/Resource/Oracle.lean": "f209a34e001d6ce06e78e2b72136e77312476ca6472b5e1c9760b0bdf4f55fc7",
+        "IxCK/Resource/Oracle.lean": "ead4f863020b9aeb1a5cafa0ea77e1e4bc61009594a677aa57e45235f5840ee4",
         "IxCK/Resource/Read.lean": "172094a77b2946238a4049809d8aec10a1c0abf29c3db9077a6859bda9dbb671",
         "IxCK/Resource/Statement.lean": "1f69fbec66d1ac883da99c968d0f731043aebcedcfb7f4c706885dcd7f349b8e",
         "IxCK/Resource/Syntax.lean": "218b717cafea1cc372b8d5a76b4641ea1100f306e5703682b9e7a0a6321a996c"
