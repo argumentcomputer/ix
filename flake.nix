@@ -79,11 +79,14 @@
           craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
           # The Cargo files the workspace builds from.
           cargoSource = withoutIxcc (pkgs.lib.fileset.fromSource (craneLib.cleanCargoSource ./.));
-          # Profiles are embedded in the verifier; compression tests also read
-          # binary fixtures that Cargo's source filter does not retain.
+          # Profiles and PLONK Solidity verifier templates are embedded in the
+          # verifier/exporter via `include_bytes!` / `include_str!`; compression
+          # tests also read binary fixtures that Cargo's source filter does not retain.
           compressionData = pkgs.lib.fileset.unions [
             ./crates/proof-compression/tests/fixtures
             ./crates/proof-compression/verifying-keys
+            ./contracts/plonk/src/PlonkVerifier.sol
+            ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
           ];
           # Rust format, host-admission and kernel-boundary tests include
           # immutable fixtures that cleanCargoSource does not retain by extension.
