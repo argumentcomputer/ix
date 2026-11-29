@@ -251,10 +251,16 @@ def boolPrim : Lam.Prim → Bool
   | .natBeq | .natBle | .natBlt => true
   | _ => false
 
+/-- Transparent constructor key label for malformed-input diagnostics (avoids `Repr`). -/
+def ctorKeyName : Key.CtorKey → String
+  | .src c => s!"src#{c}"
+  | .clo _ n => s!"clo/{n}"
+  | .arr => "arr"
+
 mutual
 
-def exp (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (st : St) :
-    Anf.Exp → Except Error (Code × St)
+def expCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId)
+    (st : St) : Anf.Exp → Except Error (Code × St)
   | .bind c b e => do
     match b with
     | .call h as =>
@@ -263,7 +269,7 @@ def exp (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (
       if tailCall g h args.length e then pure (.tcall h args, st)
       else
         let (x, st) := st.bindFresh c
-        let (k, st) ← exp A g (x :: ρ) J st e
+        let (k, st) ← expCore allowArr A g (x :: ρ) J st e
         pure (.bind x (.call h args) k, st)
     | .glob h =>
       unless h < A.size do throw (.malformed g s!"glob of global {h} beyond the size {A.size}")
@@ -273,36 +279,36 @@ def exp (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (
           if returnsTop e then pure (.tcall h [], st)
           else
             let (x, st) := st.bindFresh c
-            let (k, st) ← exp A g (x :: ρ) J st e
+            let (k, st) ← expCore allowArr A g (x :: ρ) J st e
             pure (.bind x (.call h []) k, st)
         else throw (.closures [] [] [g])
       | none => throw (.malformed g s!"glob of a missing global {h}")
     | .atom a =>
       let arg ← atom g ρ a
       let (x, st) := st.bindFresh c
-      let (k, st) ← exp A g (x :: ρ) J st e
+      let (k, st) ← expCore allowArr A g (x :: ρ) J st e
       pure (.bind x (.arg arg) k, st)
     | .con key as =>
       let args ← atoms g ρ as
       match CtorInfo.ofKey A.ctors key with
       | some info =>
         unless as.length = info.arity do
-          throw (.malformed g s!"constructor {reprStr key} with {as.length} fields, the table has {info.arity}")
+          throw (.malformed g s!"constructor {ctorKeyName key} with {as.length} fields, the table has {info.arity}")
         let (x, st) := st.bindFresh c
-        let (k, st) ← exp A g (x :: ρ) J st e
+        let (k, st) ← expCore allowArr A g (x :: ρ) J st e
         pure (.bind x (.ctor info args) k, st)
-      | none => throw (.malformed g s!"constructor key {reprStr key} is not in the table")
+      | none => throw (.malformed g s!"constructor key {ctorKeyName key} is not in the table")
     | .proj key i a =>
       let (y, pre, st) ← atomVar g ρ st a
       let (x, st) := st.bindFresh c
-      let (k, st) ← exp A g (x :: ρ) J st e
+      let (k, st) ← expCore allowArr A g (x :: ρ) J st e
       pure (pre (.bind x (.proj y key i) k), st)
     | .prim p as =>
       let args ← atoms g ρ as
       if boolPrim p && !boolPinsOk A then throw .pins
-      if p.isArr then throw (.arrays g)
+      if !allowArr && p.isArr then throw (.arrays g)
       let (x, st) := st.bindFresh c
-      let (k, st) ← exp A g (x :: ρ) J st e
+      let (k, st) ← expCore allowArr A g (x :: ρ) J st e
       pure (.bind x (.prim p args) k, st)
     | .app .. => throw (.closures [] [g] [])
     | .fn .. => throw (.closures [g] [] [])
@@ -310,8 +316,8 @@ def exp (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (
     let j := st.joins
     let st := { st with joins := st.joins + 1 }
     let (ps, st) := st.freshN n
-    let (body, st) ← exp A g (ps.reverse ++ ρ) (if r then j :: J else J) st b
-    let (k, st) ← exp A g ρ (j :: J) st e
+    let (body, st) ← expCore allowArr A g (ps.reverse ++ ρ) (if r then j :: J else J) st b
+    let (k, st) ← expCore allowArr A g ρ (j :: J) st e
     pure (.jp j ps r body k, st)
   | .jump j as => do
     let args ← atoms g ρ as
@@ -320,63 +326,125 @@ def exp (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (
     | none => throw (.malformed g s!"join point #{j} out of scope")
   | .case x alts d => do
     let (y, pre, st) ← atomVar g ρ st x
-    let (alts', st) ← exps A g ρ J y st alts
-    let (d', st) ← opt A g ρ J st d
+    let (alts', st) ← expsCore allowArr A g ρ J y st alts
+    let (d', st) ← optCore allowArr A g ρ J st d
     pure (pre (.case y alts' d'), st)
   | .ret a => do
     let arg ← atom g ρ a
     pure (.ret arg, st)
-  | .tick e => exp A g ρ J st e
+  | .tick e => expCore allowArr A g ρ J st e
   | .trap => pure (.trap, st)
 
-def exps (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (y : Var)
-    (st : St) : List Anf.Alt → Except Error (List Alt × St)
+def expsCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var)
+    (J : List JoinId) (y : Var) (st : St) : List Anf.Alt → Except Error (List Alt × St)
   | [] => pure ([], st)
   | .mk key n body :: as => do
     unless (CtorInfo.ofKey A.ctors key).map (·.arity) = some n do
-      throw (.malformed g s!"alternative {reprStr key} binds {n} fields, not the table's")
+      throw (.malformed g s!"alternative {ctorKeyName key} binds {n} fields, not the table's")
     let (fs, st) := st.freshN n
-    let (b, st) ← exp A g (fs.reverse ++ ρ) J st body
-    let (rest, st) ← exps A g ρ J y st as
+    let (b, st) ← expCore allowArr A g (fs.reverse ++ ρ) J st body
+    let (rest, st) ← expsCore allowArr A g ρ J y st as
     pure (.mk key (projections y key body fs 0 b) :: rest, st)
 
-def opt (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (st : St) :
-    Option Anf.Exp → Except Error (Option Code × St)
+def optCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId)
+    (st : St) : Option Anf.Exp → Except Error (Option Code × St)
   | none => pure (none, st)
   | some e => do
-    let (c, st) ← exp A g ρ J st e
+    let (c, st) ← expCore allowArr A g ρ J st e
     pure (some c, st)
 
 end
 
 /-- One global as a function: parameters are variables `0 … n - 1`. -/
-def function (A : Anf.Program) (g : Anf.GlobalId) (gd : Anf.GDef) : Except Error Fun := do
+def functionCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (gd : Anf.GDef) :
+    Except Error Fun := do
   let n := gd.ps.length
   let params := List.range n
-  let (body, st) ← exp A g params.reverse [] { vars := n } gd.body
+  let (body, st) ← expCore allowArr A g params.reverse [] { vars := n } gd.body
   pure { key := gd.key, params := params.map (·, .tobj), body, result := gd.result
          contracts := gd.ps, letContracts := st.lets.reverse, vars := st.vars, joins := st.joins }
 
-def functions (A : Anf.Program) : List Anf.GlobalId → Except Error (List (FunId × Fun))
+def functionsCore (allowArr : Bool) (A : Anf.Program) :
+    List Anf.GlobalId → Except Error (List (FunId × Fun))
   | [] => pure []
   | g :: gs => do
     match A.global? g with
     | some gd =>
-      let f ← function A g gd
-      let fs ← functions A gs
+      let f ← functionCore allowArr A g gd
+      let fs ← functionsCore allowArr A gs
       pure ((g, f) :: fs)
     | none => throw (.missing g)
 
+/-- Array-free expression lowering (for the canonical immortal route). -/
+def exp (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (st : St)
+    (e : Anf.Exp) : Except Error (Code × St) :=
+  expCore false A g ρ J st e
+
+/-- Array-free alternative lowering (for the canonical immortal route). -/
+def exps (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (y : Var)
+    (st : St) (alts : List Anf.Alt) : Except Error (List Alt × St) :=
+  expsCore false A g ρ J y st alts
+
+/-- Array-free default-arm lowering (for the canonical immortal route). -/
+def opt (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (st : St)
+    (d : Option Anf.Exp) : Except Error (Option Code × St) :=
+  optCore false A g ρ J st d
+
+/-- Array-free function lowering (for the canonical immortal route). -/
+def function (A : Anf.Program) (g : Anf.GlobalId) (gd : Anf.GDef) : Except Error Fun :=
+  functionCore false A g gd
+
+/-- Array-free function-list lowering (for the canonical immortal route). -/
+def functions (A : Anf.Program) (gs : List Anf.GlobalId) : Except Error (List (FunId × Fun)) :=
+  functionsCore false A gs
+
+/-- Array-admitting expression lowering (lifts `Error.arrays` for the RC array route). -/
+def expArr (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (st : St)
+    (e : Anf.Exp) : Except Error (Code × St) :=
+  expCore true A g ρ J st e
+
+/-- Array-admitting alternative lowering. -/
+def expsArr (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (y : Var)
+    (st : St) (alts : List Anf.Alt) : Except Error (List Alt × St) :=
+  expsCore true A g ρ J y st alts
+
+/-- Array-admitting default-arm lowering. -/
+def optArr (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId) (st : St)
+    (d : Option Anf.Exp) : Except Error (Option Code × St) :=
+  optCore true A g ρ J st d
+
+/-- Array-admitting function lowering. -/
+def functionArr (A : Anf.Program) (g : Anf.GlobalId) (gd : Anf.GDef) : Except Error Fun :=
+  functionCore true A g gd
+
+/-- Array-admitting function-list lowering. -/
+def functionsArr (A : Anf.Program) (gs : List Anf.GlobalId) : Except Error (List (FunId × Fun)) :=
+  functionsCore true A gs
+
 end Lower
 
-/-- Anf → Fir: declines residual closures, rejects inconsistent
-pinned keys, else converts every global. -/
+/-- Anf → Fir: declines residual closures and array primitives (for the immortal route),
+rejects inconsistent pinned keys, else converts every global. -/
 def lower (A : Anf.Program) : Except Lower.Error Program := do
   let r := Lower.residual A
   unless r.isEmpty do throw (.closures r.fns r.apps r.globs)
   unless Lower.pinsOk A do throw .pins
   if let some r := A.roots.find? (A.size ≤ ·) then throw (.missing r)
   let fs ← Lower.functions A (List.range A.size)
+  pure { funs := Src.NatMap.ofList fs, size := A.size, exports := A.roots, ctors := A.ctors
+         known := A.known }
+
+/-- Anf → Fir with full array-primitive support (lifts `Error.arrays` for the certified RC route).
+Rejects a constructor table row using the reserved `Key.CtorKey.arr` key, and coincides
+identically with `Fir.lower` on every array-free program without that reserved row. -/
+def lowerArr (A : Anf.Program) : Except Lower.Error Program := do
+  let r := Lower.residual A
+  unless r.isEmpty do throw (.closures r.fns r.apps r.globs)
+  unless Lower.pinsOk A do throw .pins
+  if A.ctors.any (·.key == .arr) then
+    throw (.malformed 0 "reserved array key in constructor table")
+  if let some r := A.roots.find? (A.size ≤ ·) then throw (.missing r)
+  let fs ← Lower.functionsArr A (List.range A.size)
   pure { funs := Src.NatMap.ofList fs, size := A.size, exports := A.roots, ctors := A.ctors
          known := A.known }
 

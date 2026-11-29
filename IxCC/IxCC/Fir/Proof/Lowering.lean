@@ -120,7 +120,7 @@ theorem exp_call {c : Ixon.V3.LetMode} {h0 : Anf.GlobalId} {as : List Anf.Atom} 
         (tailCall g h0 args.length e = false ∧
           ∃ k, exp A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
           code = .bind st.vars (.call h0 args) k)) := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atoms g ρ as with
   | error => simp [ha] at h
   | ok args =>
@@ -140,7 +140,7 @@ theorem exp_call {c : Ixon.V3.LetMode} {h0 : Anf.GlobalId} {as : List Anf.Atom} 
         · rename_i p hk
           simp only [Except.ok.injEq] at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-          exact ⟨p.1, by simpa using hk, by simp⟩
+          exact ⟨p.1, by simpa [exp] using hk, by simp⟩
     · simp [hs, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem exp_glob {c : Ixon.V3.LetMode} {h0 : Anf.GlobalId} {e : Anf.Exp}
@@ -149,7 +149,7 @@ theorem exp_glob {c : Ixon.V3.LetMode} {h0 : Anf.GlobalId} {e : Anf.Exp}
       ((returnsTop e = true ∧ code = .tcall h0 [] ∧ st' = st) ∨
         (returnsTop e = false ∧ ∃ k, exp A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
           code = .bind st.vars (.call h0 []) k)) := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   by_cases hs : h0 < A.size
   · simp only [hs, ↓reduceIte] at h
     refine ⟨hs, ?_⟩
@@ -171,7 +171,7 @@ theorem exp_glob {c : Ixon.V3.LetMode} {h0 : Anf.GlobalId} {e : Anf.Exp}
           · rename_i p hk
             simp only [Except.ok.injEq] at h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-            exact ⟨p.1, by simpa using hk, by simp⟩
+            exact ⟨p.1, by simpa [exp] using hk, by simp⟩
       · simp [hp, throw, throwThe, MonadExceptOf.throw] at h
   · simp [hs, throw, throwThe, MonadExceptOf.throw] at h
 
@@ -179,7 +179,7 @@ theorem exp_atom {c : Ixon.V3.LetMode} {a : Anf.Atom} {e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.atom a) e) = .ok (code, st')) :
     ∃ arg k, atom g ρ a = .ok arg ∧ exp A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
       code = .bind st.vars (.arg arg) k := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atom g ρ a with
   | error => simp [ha] at h
   | ok arg =>
@@ -189,14 +189,14 @@ theorem exp_atom {c : Ixon.V3.LetMode} {a : Anf.Atom} {e : Anf.Exp}
     · rename_i p hk
       simp only [Except.ok.injEq] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-      exact ⟨arg, p.1, rfl, by simpa using hk, by simp⟩
+      exact ⟨arg, p.1, rfl, by simpa [exp] using hk, by simp⟩
 
 theorem exp_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom} {e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.con key as) e) = .ok (code, st')) :
     ∃ args info k, atoms g ρ as = .ok args ∧ CtorInfo.ofKey A.ctors key = some info ∧
       as.length = info.arity ∧ exp A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
       code = .bind st.vars (.ctor info args) k := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atoms g ρ as with
   | error => simp [ha] at h
   | ok args =>
@@ -212,7 +212,7 @@ theorem exp_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom} {
         · rename_i p hk
           simp only [Except.ok.injEq] at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-          exact ⟨args, info, p.1, rfl, rfl, hl, by simpa using hk, by simp⟩
+          exact ⟨args, info, p.1, rfl, rfl, hl, by simpa [exp] using hk, by simp⟩
       · simp [hl, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem exp_proj {c : Ixon.V3.LetMode} {key : Key.CtorKey} {i : Nat} {a : Anf.Atom} {e : Anf.Exp}
@@ -220,7 +220,7 @@ theorem exp_proj {c : Ixon.V3.LetMode} {key : Key.CtorKey} {i : Nat} {a : Anf.At
     ∃ y pre st₁ k, atomVar g ρ st a = .ok (y, pre, st₁) ∧
       exp A g (st₁.vars :: ρ) J (st₁.bindFresh c).2 e = .ok (k, st') ∧
       code = pre (.bind st₁.vars (.proj y key i) k) := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atomVar g ρ st a with
   | error => simp [ha] at h
   | ok p =>
@@ -231,21 +231,21 @@ theorem exp_proj {c : Ixon.V3.LetMode} {key : Key.CtorKey} {i : Nat} {a : Anf.At
     · rename_i q hk
       simp only [Except.ok.injEq] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-      exact ⟨y, pre, st₁, q.1, rfl, by simpa using hk, by simp⟩
+      exact ⟨y, pre, st₁, q.1, rfl, by simpa [exp] using hk, by simp⟩
 
 theorem exp_prim {c : Ixon.V3.LetMode} {p : Lam.Prim} {as : List Anf.Atom} {e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.prim p as) e) = .ok (code, st')) :
     ∃ args k, atoms g ρ as = .ok args ∧ (boolPrim p = true → boolPinsOk A = true) ∧
       exp A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
       code = .bind st.vars (.prim p args) k := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atoms g ρ as with
   | error => simp [ha] at h
   | ok args =>
     simp only [ha] at h
     by_cases hb : (boolPrim p && !boolPinsOk A) = true
     · simp [hb, throw, throwThe, MonadExceptOf.throw] at h
-    · simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+    · simp only [hb, Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.true_and] at h
       by_cases hr : p.isArr = true
       · simp [hr, throw, throwThe, MonadExceptOf.throw] at h
       simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
@@ -254,31 +254,31 @@ theorem exp_prim {c : Ixon.V3.LetMode} {p : Lam.Prim} {as : List Anf.Atom} {e : 
       · rename_i q hk
         simp only [Except.ok.injEq] at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-        refine ⟨args, q.1, rfl, fun hp => ?_, by simpa using hk, by simp⟩
+        refine ⟨args, q.1, rfl, fun hp => ?_, hk, by simp⟩
         simpa [hp] using hb
 
 /-- The lowering declines an array primitive (`fir.arrays`). -/
 theorem exp_prim_arr {c : Ixon.V3.LetMode} {p : Lam.Prim} {as : List Anf.Atom} {e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.prim p as) e) = .ok (code, st')) : p.isArr = false := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atoms g ρ as with
   | error => simp [ha] at h
   | ok args =>
     simp only [ha] at h
     by_cases hb : (boolPrim p && !boolPinsOk A) = true
     · simp [hb, throw, throwThe, MonadExceptOf.throw] at h
-    · simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+    · simp only [hb, Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.true_and] at h
       cases hr : p.isArr with
       | false => rfl
       | true => simp [hr, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem exp_app {c : Ixon.V3.LetMode} {f : Anf.Atom} {as : List Anf.Atom} {e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.app f as) e) = .ok (code, st')) : False := by
-  simp [exp, throw, throwThe, MonadExceptOf.throw] at h
+  simp [exp, expCore, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem exp_fn {c : Ixon.V3.LetMode} {ps : List Ixon.V3.BinderMode} {b e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.fn ps b) e) = .ok (code, st')) : False := by
-  simp [exp, throw, throwThe, MonadExceptOf.throw] at h
+  simp [exp, expCore, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem exp_join {n : Nat} {r : Bool} {b e : Anf.Exp}
     (h : exp A g ρ J st (.join n r b e) = .ok (code, st')) :
@@ -287,7 +287,7 @@ theorem exp_join {n : Nat} {r : Bool} {b e : Anf.Exp}
         .ok (body, st₁) ∧
       exp A g ρ (st.joins :: J) st₁ e = .ok (k, st') ∧
       code = .jp st.joins (List.range' st.vars n) r body k := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   split at h
   · simp at h
   · rename_i p hb
@@ -296,12 +296,12 @@ theorem exp_join {n : Nat} {r : Bool} {b e : Anf.Exp}
     · rename_i q hk
       simp only [Except.ok.injEq] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-      exact ⟨_, p.1, p.2, q.1, rfl, rfl, by simpa using hb, hk, by simp⟩
+      exact ⟨_, p.1, p.2, q.1, rfl, rfl, by simpa [exp] using hb, hk, by simp⟩
 
 theorem exp_jump {j : Nat} {as : List Anf.Atom}
     (h : exp A g ρ J st (.jump j as) = .ok (code, st')) :
     ∃ args j', atoms g ρ as = .ok args ∧ J[j]? = some j' ∧ code = .jmp j' args ∧ st' = st := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atoms g ρ as with
   | error => simp [ha] at h
   | ok args =>
@@ -317,7 +317,7 @@ theorem exp_case {x : Anf.Atom} {alts : List Anf.Alt} {d : Option Anf.Exp}
     ∃ y pre st₁ alts' st₂ d', atomVar g ρ st x = .ok (y, pre, st₁) ∧
       exps A g ρ J y st₁ alts = .ok (alts', st₂) ∧ opt A g ρ J st₂ d = .ok (d', st') ∧
       code = pre (.case y alts' d') := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   split at h
   · simp at h
   · rename_i p ha
@@ -334,7 +334,7 @@ theorem exp_case {x : Anf.Atom} {alts : List Anf.Alt} {d : Option Anf.Exp}
 
 theorem exp_ret {a : Anf.Atom} (h : exp A g ρ J st (.ret a) = .ok (code, st')) :
     ∃ arg, atom g ρ a = .ok arg ∧ code = .ret arg ∧ st' = st := by
-  simp only [exp, bind, Except.bind, pure, Except.pure] at h
+  simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
   cases ha : atom g ρ a with
   | error => simp [ha] at h
   | ok arg =>
@@ -343,15 +343,15 @@ theorem exp_ret {a : Anf.Atom} (h : exp A g ρ J st (.ret a) = .ok (code, st')) 
 
 theorem exp_tick {e : Anf.Exp} (h : exp A g ρ J st (.tick e) = .ok (code, st')) :
     exp A g ρ J st e = .ok (code, st') := by
-  simpa [exp] using h
+  simpa [exp, expCore] using h
 
 theorem exp_trap (h : exp A g ρ J st .trap = .ok (code, st')) : code = .trap ∧ st' = st := by
-  simp only [exp, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  simp only [exp, expCore, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact ⟨h.1.symm, h.2.symm⟩
 
 theorem exps_nil {y : Var} {alts' : List Alt} (h : exps A g ρ J y st [] = .ok (alts', st')) :
     alts' = [] ∧ st' = st := by
-  simp only [exps, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  simp only [exps, expsCore, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact ⟨h.1.symm, h.2.symm⟩
 
 theorem exps_cons {y : Var} {key : Key.CtorKey} {n : Nat} {body : Anf.Exp} {as : List Anf.Alt}
@@ -360,7 +360,7 @@ theorem exps_cons {y : Var} {key : Key.CtorKey} {n : Nat} {body : Anf.Exp} {as :
       exp A g ((List.range' st.vars n).reverse ++ ρ) J (st.freshN n).2 body = .ok (b, st₁) ∧
       exps A g ρ J y st₁ as = .ok (rest, st') ∧
       alts' = .mk key (projections y key body (List.range' st.vars n) 0 b) :: rest := by
-  simp only [exps, bind, Except.bind, pure, Except.pure] at h
+  simp only [exps, expsCore, bind, Except.bind, pure, Except.pure] at h
   by_cases hn : (CtorInfo.ofKey A.ctors key).map (·.arity) = some n
   · simp only [hn, ↓reduceIte] at h
     refine ⟨hn, ?_⟩
@@ -372,22 +372,22 @@ theorem exps_cons {y : Var} {key : Key.CtorKey} {n : Nat} {body : Anf.Exp} {as :
       · rename_i q hr
         simp only [Except.ok.injEq] at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-        exact ⟨p.1, p.2, q.1, by simpa using hb, hr, by simp⟩
+        exact ⟨p.1, p.2, q.1, by simpa [exp] using hb, hr, by simp⟩
   · simp [hn, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem opt_none {d' : Option Code} (h : opt A g ρ J st none = .ok (d', st')) : d' = none ∧ st' = st := by
-  simp only [opt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  simp only [opt, optCore, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact ⟨h.1.symm, h.2.symm⟩
 
 theorem opt_some {e : Anf.Exp} {d' : Option Code} (h : opt A g ρ J st (some e) = .ok (d', st')) :
     ∃ c, exp A g ρ J st e = .ok (c, st') ∧ d' = some c := by
-  simp only [opt, bind, Except.bind, pure, Except.pure] at h
-  cases hc : exp A g ρ J st e with
+  simp only [opt, optCore, bind, Except.bind, pure, Except.pure] at h
+  cases hc : expCore false A g ρ J st e with
   | error => simp [hc] at h
   | ok p =>
     simp only [hc, Except.ok.injEq] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-    exact ⟨p.1, rfl, rfl⟩
+    exact ⟨p.1, hc, rfl⟩
 
 end
 
@@ -481,23 +481,23 @@ theorem function_ok {A : Anf.Program} {g : Anf.GlobalId} {gd : Anf.GDef} {fd : F
     (h : function A g gd = .ok fd) :
     ∃ st, exp A g (List.range gd.ps.length).reverse [] { vars := gd.ps.length } gd.body = .ok (fd.body, st) ∧
       fd.params = (List.range gd.ps.length).map (·, .tobj) := by
-  simp only [function, bind, Except.bind, pure, Except.pure] at h
+  simp only [function, functionCore, bind, Except.bind, pure, Except.pure] at h
   split at h
   · simp at h
   · rename_i p hp
     simp only [Except.ok.injEq] at h
     subst h
-    exact ⟨p.2, by simpa using hp, rfl⟩
+    exact ⟨p.2, by simpa [exp] using hp, rfl⟩
 
 theorem functions_ok {A : Anf.Program} :
     ∀ {gs : List Anf.GlobalId} {fs : List (FunId × Fun)}, functions A gs = .ok fs →
       fs.map (·.1) = gs ∧ ∀ g fd, (g, fd) ∈ fs → ∃ gd, A.global? g = some gd ∧ function A g gd = .ok fd
   | [], fs, h => by
-    simp only [functions, pure, Except.pure, Except.ok.injEq] at h
+    simp only [functions, functionsCore, pure, Except.pure, Except.ok.injEq] at h
     subst h
     exact ⟨rfl, fun _ _ h => by cases h⟩
   | g :: gs, fs, h => by
-    simp only [functions, bind, Except.bind, pure, Except.pure] at h
+    simp only [functions, functionsCore, bind, Except.bind, pure, Except.pure] at h
     split at h
     · next gd hgd =>
       split at h

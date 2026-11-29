@@ -107,65 +107,65 @@ theorem exp_noClo (A : Anf.Program) (g : Anf.GlobalId) :
         cases hps : hd.ps with
         | nil => simp
         | cons p ps => simp [Anf.Bind.firstOrder, isFnOf, Anf.Program.arity?, hg, Anf.GDef.arity, hps] at hf
-      simp only [Lower.exp]
+      simp only [Lower.exp, Lower.expCore]
       noclo
       all_goals (exfalso; simp_all)
     | app f as => simp [Anf.Bind.firstOrder] at hfo
     | fn ps b => simp [Anf.Bind.firstOrder] at hfo
-    | atom a => simp only [Lower.exp]; noclo
-    | con k as => simp only [Lower.exp]; noclo
-    | proj k i a => simp only [Lower.exp]; noclo
-    | prim p as => simp only [Lower.exp]; noclo
-    | call h as => simp only [Lower.exp]; noclo
+    | atom a => simp only [Lower.exp, Lower.expCore]; noclo
+    | con k as => simp only [Lower.exp, Lower.expCore]; noclo
+    | proj k i a => simp only [Lower.exp, Lower.expCore]; noclo
+    | prim p as => simp only [Lower.exp, Lower.expCore]; noclo
+    | call h as => simp only [Lower.exp, Lower.expCore]; noclo
   | .join n r b e, hfo, ρ, J, st => by
     simp only [Anf.Exp.firstOrder, Bool.and_eq_true] at hfo
     have ih1 := exp_noClo A g b hfo.1
     have ih2 := exp_noClo A g e hfo.2
-    simp only [Lower.exp]
+    simp only [Lower.exp, Lower.expCore]
     noclo
   | .jump j as, _, ρ, J, st => by
-    simp only [Lower.exp]
+    simp only [Lower.exp, Lower.expCore]
     noclo
   | .case x alts d, hfo, ρ, J, st => by
     simp only [Anf.Exp.firstOrder, Bool.and_eq_true] at hfo
     have ih3 := exps_noClo A g alts hfo.1
     have ih2 := opt_noClo A g d hfo.2
-    simp only [Lower.exp]
+    simp only [Lower.exp, Lower.expCore]
     noclo
   | .ret a, _, ρ, J, st => by
-    simp only [Lower.exp]
+    simp only [Lower.exp, Lower.expCore]
     noclo
   | .tick e, hfo, ρ, J, st => by
     simp only [Anf.Exp.firstOrder] at hfo
-    simp only [Lower.exp]
+    simp only [Lower.exp, Lower.expCore]
     exact exp_noClo A g e hfo ρ J st
   | .trap, _, ρ, J, st => by
-    simp only [Lower.exp]
+    simp only [Lower.exp, Lower.expCore]
     noclo
 
 theorem exps_noClo (A : Anf.Program) (g : Anf.GlobalId) :
     ∀ (alts : List Anf.Alt), Anf.Exp.altsFirstOrder (isFnOf A) alts = true →
       ∀ (ρ : List Var) (J : List JoinId) (y : Var) (st : St), NoClo (Lower.exps A g ρ J y st alts)
   | [], _, ρ, J, y, st => by
-    simp only [Lower.exps]
+    simp only [Lower.exps, Lower.expsCore]
     noclo
   | .mk k n b :: as, hfo, ρ, J, y, st => by
     simp only [Anf.Exp.altsFirstOrder, Bool.and_eq_true] at hfo
     have ih1 := exp_noClo A g b hfo.1
     have ih3 := exps_noClo A g as hfo.2
-    simp only [Lower.exps]
+    simp only [Lower.exps, Lower.expsCore]
     noclo
 
 theorem opt_noClo (A : Anf.Program) (g : Anf.GlobalId) :
     ∀ (d : Option Anf.Exp), Anf.Exp.optFirstOrder (isFnOf A) d = true →
       ∀ (ρ : List Var) (J : List JoinId) (st : St), NoClo (Lower.opt A g ρ J st d)
   | none, _, ρ, J, st => by
-    simp only [Lower.opt]
+    simp only [Lower.opt, Lower.optCore]
     noclo
   | some e, hfo, ρ, J, st => by
     simp only [Anf.Exp.optFirstOrder] at hfo
     have ih1 := exp_noClo A g e hfo
-    simp only [Lower.opt]
+    simp only [Lower.opt, Lower.optCore]
     noclo
 
 end
@@ -183,15 +183,15 @@ theorem mem_globalList {P : Anf.Program} {g : Anf.GlobalId} {gd : Anf.GDef} :
 theorem functions_noClo (A : Anf.Program)
     (hfo : ∀ g gd, g < A.size → A.global? g = some gd → Anf.Exp.firstOrder (isFnOf A) gd.body = true) :
     ∀ gs : List Anf.GlobalId, (∀ g ∈ gs, g < A.size) → NoClo (Lower.functions A gs)
-  | [], _ => by simp only [Lower.functions]; exact noClo_pure _
+  | [], _ => by simp only [Lower.functions, Lower.functionsCore]; exact noClo_pure _
   | g :: gs, hlt => by
     have ih := functions_noClo A hfo gs fun g' hg' => hlt g' (List.mem_cons_of_mem _ hg')
-    simp only [Lower.functions]
+    simp only [Lower.functions, Lower.functionsCore]
     split
     · next gd hgd =>
       have ih1 := fun ρ J st => exp_noClo A g gd.body (hfo g gd (hlt g List.mem_cons_self) hgd) ρ J st
       refine noClo_bind ?_ fun _ => noClo_bind ih fun _ => noClo_pure _
-      simp only [Lower.function]
+      simp only [Lower.functionCore]
       noclo
     · exact noClo_throw rfl
 

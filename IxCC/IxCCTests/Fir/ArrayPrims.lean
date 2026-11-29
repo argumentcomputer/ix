@@ -3,6 +3,8 @@ import IxCC.Own.Immortal
 import IxCC.Own.Plain.Owned
 import IxCC.Own.Plain.Semantics
 import IxCC.Fir.ShapeInfer
+import IxCC.Fir.Lower
+import IxCC.Anf.Semantics
 
 /-! The array primitives at Fir and Own (`plans/ONE-PIPELINE.md`, lane prims-core, stage B).
 `Fir.lower` still refuses them (`fir.arrays`, `IxCCTests.Anf.ArrayPrims`), so the program here is
@@ -248,10 +250,66 @@ def run (a : Assert) : IO (Array String) := do
           s!"RC Own: {label} at {n}: releasing the result leaves a live cell"
       | _ => pure ()
       rcRuns := rcRuns + 1
+  -- `Fir.lowerArr`: lowers array-using `Anf.Program` cleanly, agrees with `Anf.run`, and
+  -- matches `Fir.lower` identically on array-free `Anf.Program`s while `Fir.lower` stays refused.
+  let b (r : IxCC.Anf.Bind) (k : IxCC.Anf.Exp) : IxCC.Anf.Exp := .bind IxCC.Anf.freshLet r k
+  let av (i : Nat) : IxCC.Anf.Atom := .var i
+  let al (n : Nat) : IxCC.Anf.Atom := .lit (.nat n)
+  let anfArrG0 : IxCC.Anf.GDef :=
+    { key := .const 0 [], ps := [.many]
+      body :=
+        b (.prim (.arr .replicate) [av 0, al 3]) <|        -- v0 = replicate n 3, n = v1
+        b (.prim (.arr .empty) [al 0]) <|                  -- v0 = #[], v1 = rep, v2 = n
+        b (.prim (.arr .push) [av 0, av 2]) <|             -- v0 = #[n], v2 = rep
+        b (.prim (.arr .append) [av 2, av 0]) <|           -- v0 = rep ++ #[n]
+        b (.prim (.arr .size) [av 0]) <|
+        .ret (av 0) }
+  let anfArrG1 : IxCC.Anf.GDef :=
+    { key := .const 1 [], ps := [.many]
+      body :=
+        b (.prim (.arr .replicate) [al 2, al 0]) <|        -- v0 = #[0, 0], v1 = n
+        b (.prim (.arr .set) [av 0, av 1, al 9]) <|        -- traps when n >= 2
+        b (.prim (.arr .get) [av 0, al 0]) <|
+        .ret (av 0) }
+  let anfArrProg : IxCC.Anf.Program :=
+    { globals := Src.NatMap.ofList [(0, anfArrG0), (1, anfArrG1)]
+      size := 2, roots := [0, 1], ctors := [], known := {} }
+  let anfFreeG0 : IxCC.Anf.GDef :=
+    { key := .const 0 [], ps := [.many]
+      body := b (.prim .natAdd [av 0, al 7]) (.ret (av 0)) }
+  let anfFreeProg : IxCC.Anf.Program :=
+    { globals := Src.NatMap.ofList [(0, anfFreeG0)]
+      size := 1, roots := [0], ctors := [], known := {} }
+  expect a (match IxCC.Fir.lower anfArrProg with | .error (.arrays _) => true | _ => false)
+    "Fir.lower must still reject array-using ANF programs"
+  let firFromAnf ← IO.ofExcept ((IxCC.Fir.lowerArr anfArrProg).mapError IxCC.Fir.Lower.Error.render)
+  let mut anfAgree := 0
+  for r in [0, 1] do
+    for n in args do
+      let ra := IxCC.Anf.run anfArrProg 200 r [.lit (.nat n)]
+      let rf ← runFir firFromAnf 200 r [n]
+      let ok := match ra, rf with
+        | .ok (.lit (.nat m)), .ok (.lit (.nat m')) => m == m'
+        | .trap, .trap => true
+        | _, _ => false
+      expect a ok s!"Fir.lowerArr agreement at root {r}, arg {n}: Fir={firOutcome rf}"
+      anfAgree := anfAgree + 1
+  let freeDirect ← IO.ofExcept ((IxCC.Fir.lower anfFreeProg).mapError IxCC.Fir.Lower.Error.render)
+  let freeArr ← IO.ofExcept ((IxCC.Fir.lowerArr anfFreeProg).mapError IxCC.Fir.Lower.Error.render)
+  expect a (freeDirect.size == freeArr.size && freeDirect.exports == freeArr.exports)
+    "Fir.lowerArr must agree with Fir.lower on array-free ANF programs"
+  for n in args do
+    let r1 ← runFir freeDirect 50 0 [n]
+    let r2 ← runFir freeArr 50 0 [n]
+    let eq := match r1, r2 with
+      | .ok v1, .ok v2 => v1 == v2
+      | _, _ => false
+    expect a eq s!"Fir.lowerArr vs Fir.lower on array-free at {n}"
   return #[s!"arrays at Fir: {roots.length} roots × {args.length} arguments agree with the list model ({runs} runs, {traps} traps)",
     s!"arrays at Own: the same outcomes and denoting values under both policies ({2 * runs} runs)",
     "arrays: the shape certificate accepts typed array shapes and refuses two wrong ones",
     "arrays: the ownership checker takes array primitives under their signatures (read, consume, borrowed get)",
-    s!"arrays on the reference-counted route: {rcRoots.length} hand-placed candidates accepted by checkOwned; {rcRuns} runs agree with Fir, and releasing each result leaves no live cell"]
+    s!"arrays on the reference-counted route: {rcRoots.length} hand-placed candidates accepted by checkOwned; {rcRuns} runs agree with Fir, and releasing each result leaves no live cell",
+    s!"Fir.lowerArr: lowers array ANF cleanly ({anfAgree} Anf/Fir agreement runs including OOB traps), keeps Fir.lower refused, matches Fir.lower on array-free"]
 
 end IxCCTests.Fir.ArrayPrims
