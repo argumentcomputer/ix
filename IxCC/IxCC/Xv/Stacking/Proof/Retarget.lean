@@ -132,19 +132,24 @@ theorem run_exports {p : LProgram} {layouts : List FrameLayout} {reps : FunId �
       · cases h
       · split at h
         · cases h
-        · split at h
-          · split at h
-            · cases h
+        · cases hrbp : checkRbp env (withLayouts p layouts) with
+          | error e => rw [hrbp] at h; cases h
+          | ok u =>
+            rw [hrbp] at h
+            dsimp only at h
+            split at h
             · split at h
               · cases h
               · split at h
-                · split at h
-                  · simp only [Except.ok.injEq] at h
-                    subst h
-                    exact ⟨rfl, rfl⟩
-                  · cases h
                 · cases h
-          · cases h
+                · split at h
+                  · split at h
+                    · simp only [Except.ok.injEq] at h
+                      subst h
+                      exact ⟨rfl, rfl⟩
+                    · cases h
+                  · cases h
+            · cases h
   · cases h
 
 /-- **The same run started at another export**: for the program whose
@@ -178,49 +183,56 @@ theorem run_withMain {p : LProgram} {layouts : List FrameLayout} {reps : FunId �
         · rename_i c4
           split
           case h_1 heq => exact absurd (heq.symm.trans c4) (by simp)
-          split at h
-          · rename_i c5
-            split
-            case isFalse hne => exact absurd c5 hne
+          cases hrbp : checkRbp env (withLayouts p layouts) with
+          | error e => rw [hrbp] at h; cases h
+          | ok u =>
+            rw [hrbp] at h
+            have hrbp' : checkRbp env (withLayouts { p with main := g } layouts) = .ok u := hrbp
+            rw [hrbp']
+            dsimp only at h ⊢
             split at h
-            · cases h
-            · rename_i wrapperCode c6
+            · rename_i c5
               split
-              case h_1 heq => exact absurd (heq.symm.trans c6) (by simp)
-              rename_i wc' c6'
-              obtain rfl : wc' = wrapperCode := Except.ok.inj (c6'.symm.trans c6)
+              case isFalse hne => exact absurd c5 hne
               split at h
               · cases h
-              · rename_i funcCode c7
+              · rename_i wrapperCode c6
                 split
-                case h_1 heq => exact absurd (heq.symm.trans c7) (by simp)
-                rename_i fc' c7'
-                obtain rfl : fc' = funcCode := Except.ok.inj (c7'.symm.trans c7)
+                case h_1 heq => exact absurd (heq.symm.trans c6) (by simp)
+                rename_i wc' c6'
+                obtain rfl : wc' = wrapperCode := Except.ok.inj (c6'.symm.trans c6)
                 split at h
-                · rename_i main c8
-                  split at h
-                  · rename_i c9
-                    split
-                    case h_1 =>
-                      rename_i main' c8'
-                      obtain rfl : main' = w := Option.some.inj (c8'.symm.trans hw)
-                      cases h
-                      have hsz : (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray.size < 2 ^ 32 := by
-                        have := c9
-                        simp only [X86.Program.wellFormedK, Bool.and_eq_true, decide_eq_true_eq] at this
-                        simpa using this.1.1.2
-                      have hb' : main'.start < (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray.size := hb
-                      have hwf' : ({ blocks := (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray, entry := UInt32.ofNat main'.start } : X86.Program).wellFormedK = true := by
-                        refine wellFormedK_withEntry c9 ?_
-                        show (UInt32.ofNat main'.start).toNat < _
-                        rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-                        exact hb'
-                      rw [ite_eq_left_iff.mpr (fun h => absurd hwf' h)]
-                      rfl
-                    case h_2 hne => exact (hne w hw).elim
-                  · cases h
                 · cases h
-          · cases h
+                · rename_i funcCode c7
+                  split
+                  case h_1 heq => exact absurd (heq.symm.trans c7) (by simp)
+                  rename_i fc' c7'
+                  obtain rfl : fc' = funcCode := Except.ok.inj (c7'.symm.trans c7)
+                  split at h
+                  · rename_i main c8
+                    split at h
+                    · rename_i c9
+                      split
+                      case h_1 =>
+                        rename_i main' c8'
+                        obtain rfl : main' = w := Option.some.inj (c8'.symm.trans hw)
+                        cases h
+                        have hsz : (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray.size < 2 ^ 32 := by
+                          have := c9
+                          simp only [X86.Program.wellFormedK, Bool.and_eq_true, decide_eq_true_eq] at this
+                          simpa using this.1.1.2
+                        have hb' : main'.start < (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray.size := hb
+                        have hwf' : ({ blocks := (exitGroup 0 ++ wc'.flatten ++ fc'.flatten).toArray, entry := UInt32.ofNat main'.start } : X86.Program).wellFormedK = true := by
+                          refine wellFormedK_withEntry c9 ?_
+                          show (UInt32.ofNat main'.start).toNat < _
+                          rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+                          exact hb'
+                        rw [ite_eq_left_iff.mpr (fun h => absurd hwf' h)]
+                        rfl
+                      case h_2 hne => exact (hne w hw).elim
+                    · cases h
+                  · cases h
+            · cases h
   · cases h
 
 /-- A SysV export function has a wrapper. -/

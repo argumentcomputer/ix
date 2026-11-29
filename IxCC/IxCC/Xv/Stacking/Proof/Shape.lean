@@ -153,35 +153,40 @@ theorem run_ok {p : LProgram} {layouts : List FrameLayout} {reps : FunId → Opt
         split at h
         · cases h
         · rename_i harity
-          split at h
-          · rename_i htotal
+          cases hrbp : checkRbp env (withLayouts p layouts) with
+          | error e => rw [hrbp] at h; cases h
+          | ok u =>
+            rw [hrbp] at h
+            dsimp only at h
             split at h
-            · cases h
-            · rename_i wrapperCode hwc
+            · rename_i htotal
               split at h
               · cases h
-              · rename_i funcCode hfc
+              · rename_i wrapperCode hwc
                 split at h
-                · rename_i main hmain
-                  split at h
-                  · rename_i hwf
-                    simp only [Except.ok.injEq] at h
-                    subst h
-                    refine ⟨hlen, ?_, ?_, ?_, by simpa using htotal, wrapperCode, funcCode, main, hwc, hfc, hmain,
-                      rfl, ?_⟩
-                    · intro x hx
-                      have := List.find?_eq_none.1 hcheck x hx
-                      simpa using this
-                    · intro x hx
-                      have := List.find?_eq_none.1 hclob x hx
-                      simpa using this
-                    · intro x hx
-                      have := List.find?_eq_none.1 harity x hx
-                      simpa using this
-                    · rw [← X86.Program.wellFormedK_eq]; simpa using hwf
-                  · cases h
                 · cases h
-          · cases h
+                · rename_i funcCode hfc
+                  split at h
+                  · rename_i main hmain
+                    split at h
+                    · rename_i hwf
+                      simp only [Except.ok.injEq] at h
+                      subst h
+                      refine ⟨hlen, ?_, ?_, ?_, by simpa using htotal, wrapperCode, funcCode, main, hwc, hfc, hmain,
+                        rfl, ?_⟩
+                      · intro x hx
+                        have := List.find?_eq_none.1 hcheck x hx
+                        simpa using this
+                      · intro x hx
+                        have := List.find?_eq_none.1 hclob x hx
+                        simpa using this
+                      · intro x hx
+                        have := List.find?_eq_none.1 harity x hx
+                        simpa using this
+                      · rw [← X86.Program.wellFormedK_eq]; simpa using hwf
+                    · cases h
+                  · cases h
+            · cases h
   · cases h
 
 /-! ## Lists of blocks -/

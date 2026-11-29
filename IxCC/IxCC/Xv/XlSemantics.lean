@@ -53,10 +53,19 @@ def Regs.set (rs : Regs) (r : X86.GPR) (v : Option Word) : Regs := rs.set! (gprI
 structure Env where
   /-- Registers a call to each function may change (besides its results). -/
   clobbers : FunId → List X86.GPR := fun _ => X86.SysV.callerSaved.toList
+  /-- Whether `rbp` is enabled as a 14th allocatable callee-saved GPR. -/
+  allowRbp : Bool := false
 
-/-- Registers no Xl operand may name: the stack pointer, the frame pointer
-(never written) and the context register. -/
-def reserved (r : X86.GPR) : Bool := r == .rsp || r == .rbp || r == .r15
+/-- Enable `rbp` as a 14th allocatable callee-saved GPR in `env`. -/
+def Env.withRbp (e : Env := {}) : Env := { e with allowRbp := true }
+
+/-- Registers no Xl operand may name: the stack pointer `rsp` and the
+context register `r15`. `rbp` is allocatable as a 14th callee-saved GPR. -/
+def reserved (r : X86.GPR) : Bool := r == .rsp || r == .r15
+
+theorem reserved_rbp : reserved .rbp = false := rfl
+theorem reserved_rsp : reserved .rsp = true := rfl
+theorem reserved_r15 : reserved .r15 = true := rfl
 
 /-- The internal convention.s argument registers (seven) and result registers (two). -/
 def nArgRegs : Nat := List.length Lir.Conv.argRegs

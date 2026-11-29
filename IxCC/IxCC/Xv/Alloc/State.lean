@@ -85,12 +85,16 @@ structure Chaos where
   the extra slot and the victim). -/
   noFreeScratch : Nat := 0
   /-- Prefer only the first `regLimit` registers of the order. -/
-  regLimit : Nat := 13
+  regLimit : Nat := 14
   deriving Repr, Inhabited
 
 def Chaos.enabled (c : Chaos) : Bool :=
   c.shuffle || c.ignoreHint + c.randomVictim + c.extraSpill + c.homeUse + c.homeDef + c.entryHome +
     c.spillAtDef + c.noFreeScratch > 0 || c.regLimit < 13
+
+/-- Effective register limit for an allocator pool of size `numRegs`. -/
+def Chaos.effectiveLimit (c : Chaos) (numRegs : Nat) : Nat :=
+  if c.enabled then min c.regLimit numRegs else numRegs
 
 /-- SplitMix64. -/
 def mix64 (z : UInt64) : UInt64 :=
@@ -114,8 +118,8 @@ def Chaos.ofSeed (seed : UInt64) : Chaos :=
     noFreeScratch := [0, 50, 100][r 9 3]!
     regLimit := [13, 8, 5, 3][r 10 4]! }
 
-/-- The default register preference: caller-saved first (no save cost),
-then callee-saved. -/
+/-- The default register preference (13 GPRs, without `rbp`): caller-saved first
+(no save cost), then callee-saved. -/
 def defaultOrder : List X86.GPR :=
   [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11, .rbx, .r12, .r13, .r14]
 
@@ -125,11 +129,34 @@ def calleeSavedRegs : List X86.GPR := [.rbx, .r12, .r13, .r14]
 (`rc_marker_inc1`, `rc_marker_dec`, `rc_publish_*`). -/
 def rcSavedRegs : List X86.GPR := [.r8, .r9, .r10]
 
-/-- Preference order for values live across calls: callee-saved first, then
-RC-wrapper-saved (`r8`, `r9`, `r10`), then `rcx`, `rdx` (preserved by
+/-- Preference order for values live across calls (13 GPRs): callee-saved first,
+then RC-wrapper-saved (`r8`, `r9`, `r10`), then `rcx`, `rdx` (preserved by
 `rc_marker_inc1`), then `rsi`, `rdi`, `rax`, `r11`. -/
 def crossCallOrder : List X86.GPR :=
   [.rbx, .r12, .r13, .r14, .r8, .r9, .r10, .rcx, .rdx, .rsi, .rdi, .rax, .r11]
+
+/-- Allocatable scratch pool for `allowRbp` (14 GPRs including `rbp` when true,
+the original 13 when false). -/
+def allocScratch (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then scratch
+  else [.rax, .rcx, .rdx, .rbx, .rsi, .rdi, .r8, .r9, .r10, .r11, .r12, .r13, .r14]
+
+/-- Register preference order parameterized by `allowRbp`. -/
+def defaultOrderFor (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then
+    [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11, .rbx, .r12, .r13, .r14, .rbp]
+  else defaultOrder
+
+/-- Callee-saved register list parameterized by `allowRbp`. -/
+def calleeSavedRegsFor (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then [.rbx, .r12, .r13, .r14, .rbp]
+  else calleeSavedRegs
+
+/-- Cross-call preference order parameterized by `allowRbp`. -/
+def crossCallOrderFor (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then
+    [.rbx, .r12, .r13, .r14, .rbp, .r8, .r9, .r10, .rcx, .rdx, .rsi, .rdi, .rax, .r11]
+  else crossCallOrder
 
 /-! ## Certificate facts in the validator's form -/
 

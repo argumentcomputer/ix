@@ -29,8 +29,14 @@ namespace IxCC.Xv.Alloc.GraphColor
 
 open IxCC.Lir (VReg Label Operand Kind Pos Con)
 
-/-- Number of allocatable GPR colors (`scratch.length`). -/
+/-- Number of allocatable GPR colors when `rbp` is disabled (default). -/
 def K : Nat := 13
+
+/-- Number of allocatable GPR colors for `allowRbp` (14 with `rbp`, 13 without). -/
+@[inline] def numColorsOf (allowRbp : Bool) : Nat := if allowRbp then 14 else 13
+
+/-- Bitmask of all allocatable color bits for `allowRbp` (14 bits with `rbp`, 13 without). -/
+@[inline] def allColorsMaskOf (allowRbp : Bool) : UInt16 := if allowRbp then 0x3FFF else 0x1FFF
 
 /-- Compile-time node budget for graph coloring (falls back to linear scan above). -/
 def maxVRegs : Nat := 2500
@@ -38,42 +44,59 @@ def maxVRegs : Nat := 2500
 /-- Compile-time virtual-virtual interference edge budget. -/
 def maxEdges : Nat := 150000
 
-/-- Color index `0..12` to allocatable GPR: caller-saved (`0..8`, with RC-saved
-`5..7`), then callee-saved (`9..12`). -/
+/-- Color index `0..13` to allocatable GPR: caller-saved (`0..8`, with RC-saved
+`5..7`), then callee-saved (`9..13`, with `rbp` at index `13`). -/
 def colorRegs : Array X86.GPR :=
-  #[.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11, .rbx, .r12, .r13, .r14]
+  #[.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11, .rbx, .r12, .r13, .r14, .rbp]
 
-/-- Allocatable GPR to color index `0..12`. Reserved registers return `none`. -/
-def gprToColor : X86.GPR → Option Nat
+/-- Allocatable GPR to color index (`0..13` with `allowRbp`, `0..12` without).
+Reserved registers return `none`. -/
+def gprToColorIn (allowRbp : Bool) : X86.GPR → Option Nat
   | .rax => some 0 | .rcx => some 1 | .rdx => some 2 | .rsi => some 3 | .rdi => some 4
   | .r8  => some 5 | .r9  => some 6 | .r10 => some 7 | .r11 => some 8
   | .rbx => some 9 | .r12 => some 10 | .r13 => some 11 | .r14 => some 12
-  | .rsp | .rbp | .r15 => none
+  | .rbp => if allowRbp then some 13 else none
+  | .rsp | .r15 => none
+
+/-- Allocatable GPR to color index `0..12` (13-register default). -/
+def gprToColor : X86.GPR → Option Nat := gprToColorIn false
+
+/-- Whether node ID `u` is a precolored GPR in a `numColors`-color graph. -/
+@[inline] def isPrecoloredK (numColors u : Nat) : Bool := u < numColors
 
 /-- Whether node ID `u` is a precolored GPR (`0..12`). -/
 @[inline] def isPrecolored (u : Nat) : Bool := u < K
 
+/-- Whether color index `c` is a callee-saved register (`rbx, r12, r13, r14`, plus `rbp` when enabled). -/
+@[inline] def isCalleeSavedColorK (numColors c : Nat) : Bool := c ≥ 9 && c < numColors
+
 /-- Whether color index `c` is a callee-saved register (`rbx, r12, r13, r14`). -/
 @[inline] def isCalleeSavedColor (c : Nat) : Bool := c ≥ 9 && c < K
 
-/-- Single-color bit in a 13-bit mask. -/
+/-- Single-color bit in a color bitmask. -/
 @[inline] def colorBit (c : Nat) : UInt16 := (1 : UInt16) <<< UInt16.ofNat c
 
-/-- Mask with all 13 allocatable color bits set. -/
+/-- Mask with all 13 default allocatable color bits set. -/
 def allColorsMask : UInt16 := 0x1FFF
 
-/-- Bitmask for a list of GPRs (ignoring reserved registers). -/
-def regsMask (rs : List X86.GPR) : UInt16 :=
-  rs.foldl (fun m r => match gprToColor r with | some c => m ||| colorBit c | none => m) 0
+/-- Bitmask for a list of GPRs under `allowRbp` (ignoring reserved registers). -/
+def regsMaskIn (allowRbp : Bool) (rs : List X86.GPR) : UInt16 :=
+  rs.foldl (fun m r => match gprToColorIn allowRbp r with | some c => m ||| colorBit c | none => m) 0
 
-/-- Population count of the low 13 bits of a `UInt16` mask. -/
-def popcount13 (m : UInt16) : Nat := Id.run do
-  let mut x := m &&& allColorsMask
+/-- Bitmask for a list of GPRs (ignoring reserved registers, 13-reg default). -/
+def regsMask (rs : List X86.GPR) : UInt16 := regsMaskIn false rs
+
+/-- Population count of the low `numColors` bits of a `UInt16` mask. -/
+def popcountK (numColors : Nat) (mask : UInt16) (m : UInt16) : Nat := Id.run do
+  let mut x := m &&& mask
   let mut c := 0
-  for _ in [:K] do
+  for _ in [:numColors] do
     if (x &&& 1) != 0 then c := c + 1
     x := x >>> 1
   return c
+
+/-- Population count of the low 13 bits of a `UInt16` mask. -/
+def popcount13 (m : UInt16) : Nat := popcountK K allColorsMask m
 
 /-- Canonical unordered edge key for two node IDs. -/
 @[inline] def edgeKey (u v : Nat) : UInt64 :=
@@ -99,6 +122,12 @@ structure DeferInfo where
 
 /-- Full analysis and interference graph for one function. -/
 structure Graph where
+  /-- Number of precolored GPRs (`14` when `env.allowRbp`, `13` otherwise). -/
+  numColors : Nat := K
+  /-- Bitmask of all `numColors` allocatable GPR bits. -/
+  allMask : UInt16 := allColorsMask
+  /-- Whether `rbp` is enabled in this graph. -/
+  allowRbp : Bool := false
   order : Array Label
   preds : Array (List Label)
   depth : Array Nat
@@ -138,17 +167,17 @@ def Graph.hasVirtualEdge (g : Graph) (u v : Nat) : Bool :=
 
 def Graph.interferes (g : Graph) (u v : Nat) : Bool :=
   if u == v then true
-  else if isPrecolored u then
-    if isPrecolored v then true
+  else if isPrecoloredK g.numColors u then
+    if isPrecoloredK g.numColors v then true
     else (g.preMask[v]! &&& colorBit u) != 0
-  else if isPrecolored v then
+  else if isPrecoloredK g.numColors v then
     (g.preMask[u]! &&& colorBit v) != 0
   else
     g.adjSet.contains (edgeKey u v)
 
 def Graph.interferesFull (g : Graph) (u v : Nat) : Bool :=
   if u == v then true
-  else if isPrecolored u || isPrecolored v then g.interferes u v
+  else if isPrecoloredK g.numColors u || isPrecoloredK g.numColors v then g.interferes u v
   else
     let k := edgeKey u v
     g.adjSet.contains k || g.extraFullAdj.contains k
@@ -192,14 +221,15 @@ private def moveWeight (d : Nat) (base : Nat) : Nat :=
   base * (4 ^ (min d 8))
 
 /-- Validate basic operand shapes that no allocation can satisfy, and collect all VRegs. -/
-private def collectVRegs (f : Func VReg) : Except String (Array VReg × Std.HashMap VReg Nat) := do
+private def collectVRegs (env : Xl.Env) (f : Func VReg) : Except String (Array VReg × Std.HashMap VReg Nat) := do
+  let numColors := numColorsOf env.allowRbp
   let mut vregs : Array VReg := #[]
   let mut map : Std.HashMap VReg Nat := {}
   let addV (vregs : Array VReg) (map : Std.HashMap VReg Nat) (v : VReg) :
       Array VReg × Std.HashMap VReg Nat :=
     if map.contains v then (vregs, map)
     else
-      let id := K + vregs.size
+      let id := numColors + vregs.size
       (vregs.push v, map.insert v id)
   for p in f.params do
     (vregs, map) := addV vregs map p
@@ -223,7 +253,7 @@ private def collectVRegs (f : Func VReg) : Except String (Array VReg × Std.Hash
             if !isCall then
               throw s!"block {b} instruction {i}: a stack operand outside call arguments"
         | .fixed r =>
-            if Xl.reserved r then
+            if Xl.reserved r || (!env.allowRbp && r == .rbp) then
               throw s!"block {b} instruction {i}: reserved fixed register {repr r}"
             if o.kind == .use then
               let ri := gprIndex r
@@ -256,7 +286,7 @@ private def computeDefers (f : Func VReg) (env : Xl.Env) (preds : Array (List La
       if let .call _ _ rets := block.body[i]! then
         for (x, idx) in rets.zipIdx do
           let some rFix := Lir.Conv.resultRegs[idx]? | continue
-          let some cFix := gprToColor rFix | continue
+          let some cFix := gprToColorIn env.allowRbp rFix | continue
           let some u := vregToNode[x]? | continue
           -- Only defer if `x` crosses a clobber of `rFix` (so it cannot stay in `rFix` forever).
           if (callClobMask[u]! &&& colorBit cFix) == 0 then continue
@@ -301,16 +331,19 @@ private def computeDefers (f : Func VReg) (env : Xl.Env) (preds : Array (List La
 
 /-- Build the exact interference graph and weighted move list for `f`. -/
 def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
+  let allowRbp := env.allowRbp
+  let numColors := numColorsOf allowRbp
+  let allMask := allColorsMaskOf allowRbp
   let n := f.blocks.size
   if n == 0 then throw "a function without blocks"
-  let (vregs, vregToNode) ← collectVRegs f
+  let (vregs, vregToNode) ← collectVRegs env f
   let g := f.skeleton
   let order := g.rpo
   if order.size != n then throw "unreachable blocks"
   let preds := g.preds
   let (depth, header) := loopDepth f preds
   let (liveIn, liveOut) ← exactLiveness f order
-  let numNodes := K + vregs.size
+  let numNodes := numColors + vregs.size
   let uses := f.blocks.map usePositions
 
   -- Incoming stack params (`i ≥ 7`).
@@ -338,11 +371,11 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let ops := opsAt block i
       for x in opDefs ops do live := live.erase x
       if let .call gId .. := block.body[i]! then
-        let mut cMask := regsMask (env.clobbers gId)
+        let mut cMask := regsMaskIn allowRbp (env.clobbers gId)
         for o in ops do
           if o.kind == .define then
             if let .fixed r := o.con then
-              if let some c := gprToColor r then cMask := cMask ||| colorBit c
+              if let some c := gprToColorIn allowRbp r then cMask := cMask ||| colorBit c
         for x in live do
           if let some u := vregToNode[x]? then
             crossCall := crossCall.set! u true
@@ -350,7 +383,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
             for o in ops do
               if o.kind == .use && o.v != x then
                 if let .fixed r := o.con then
-                  if let some c := gprToColor r then m := m ||| colorBit c
+                  if let some c := gprToColorIn allowRbp r then m := m ||| colorBit c
             callClobMask := callClobMask.modify u (· ||| m)
       for x in opUses ops do live := live.insert x
     -- Operand weights (treat `.reuse`-tied uses as register-preferring, same as `.reg`).
@@ -376,7 +409,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
           if let some ua := vregToNode[a]? then weight := weight.modify ua (· + ew)
 
   -- Give register-required values a 2x weight boost over `.any`-only values (which fold into memory).
-  for u in [K : numNodes] do
+  for u in [numColors : numNodes] do
     let w := max 1 weight[u]!
     weight := weight.set! u (if mustReg[u]! then w * 2 else w)
 
@@ -384,7 +417,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
   let (deferOf, parked) := computeDefers f env preds liveIn vregToNode numNodes callClobMask
   let mut crossTermDeferred : Array Bool := Array.replicate numNodes false
   let mut hasCrossTermDefer := false
-  for u in [K : numNodes] do
+  for u in [numColors : numNodes] do
     if let some d := deferOf[u]! then
       if d.splitPos > f.blocks[d.block]!.body.size then
         crossTermDeferred := crossTermDeferred.set! u true
@@ -392,28 +425,28 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
 
   -- Build interference graph and move map.
   let mut preMask : Array UInt16 := Array.replicate numNodes 0
-  for c in [:K] do
-    preMask := preMask.set! c (allColorsMask ^^^ colorBit c)
+  for c in [:numColors] do
+    preMask := preMask.set! c (allMask ^^^ colorBit c)
   let mut adjList : Array (Array Nat) := Array.replicate numNodes #[]
   let mut adjSet : Std.HashSet UInt64 := {}
   let mut extraFullAdj : Std.HashSet UInt64 := {}
   let mut moveWeights : Std.HashMap UInt64 Nat := {}
 
   let addPre (preMask : Array UInt16) (u c : Nat) : Array UInt16 :=
-    if u ≥ K && c < K then preMask.modify u (· ||| colorBit c) else preMask
+    if u ≥ numColors && c < numColors then preMask.modify u (· ||| colorBit c) else preMask
 
   let addPreMask (preMask : Array UInt16) (u : Nat) (m : UInt16) : Array UInt16 :=
-    if u ≥ K then preMask.modify u (· ||| m) else preMask
+    if u ≥ numColors then preMask.modify u (· ||| m) else preMask
 
   let addExtraFull (ef : Std.HashSet UInt64) (adjSet : Std.HashSet UInt64) (u v : Nat) : Std.HashSet UInt64 :=
-    if u == v || u < K || v < K then ef
+    if u == v || u < numColors || v < numColors then ef
     else
       let k := edgeKey u v
       if adjSet.contains k then ef else ef.insert k
 
   let addVEdge (adjList : Array (Array Nat)) (adjSet : Std.HashSet UInt64) (u v : Nat) :
       Array (Array Nat) × Std.HashSet UInt64 :=
-    if u == v || u < K || v < K then (adjList, adjSet)
+    if u == v || u < numColors || v < numColors then (adjList, adjSet)
     else
       let k := edgeKey u v
       if adjSet.contains k then (adjList, adjSet)
@@ -436,7 +469,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     return (al, as)
 
   let addMove (mw : Std.HashMap UInt64 Nat) (u v w : Nat) : Std.HashMap UInt64 Nat :=
-    if u == v || (isPrecolored u && isPrecolored v) then mw
+    if u == v || (isPrecoloredK numColors u && isPrecoloredK numColors v) then mw
     else
       let k := edgeKey u v
       mw.insert k (mw.getD k 0 + w)
@@ -445,7 +478,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
   for (p, idx) in f.params.zipIdx do
     if idx < Xl.nArgRegs && liveIn[0]!.contains p then
       if let some r := Lir.Conv.argRegs[idx]? then
-        if let some c := gprToColor r then
+        if let some c := gprToColorIn allowRbp r then
           if let some u := vregToNode[p]? then
             moveWeights := addMove moveWeights u c 1200
 
@@ -515,7 +548,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let clobMask : UInt16 :=
         if h : i < nb then
           match block.body[i] with
-          | .call gId .. => regsMask (env.clobbers gId)
+          | .call gId .. => regsMaskIn allowRbp (env.clobbers gId)
           | _ => 0
         else 0
       let isMoveInst : Bool :=
@@ -582,7 +615,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
                 (adjList, adjSet) := addVEdge adjList adjSet ud uu
         -- Fixed def: interferes with `activeAfter \ {ud}` and adds high-priority preference `(ud, c)`.
         if let .fixed r := od.con then
-          if let some c := gprToColor r then
+          if let some c := gprToColorIn allowRbp r then
             for ua in activeAfter do
               if ua != ud then preMask := addPre preMask ua c
             if activeD then
@@ -613,7 +646,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
               else
                 extraFullAdj := addExtraFull extraFullAdj adjSet uu ud
         if let .fixed r := ou.con then
-          if let some c := gprToColor r then
+          if let some c := gprToColorIn allowRbp r then
             if activeU then
               moveWeights := addMove moveWeights uu c (moveWeight db 2800)
             for ua in liveAcross do
@@ -661,8 +694,8 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     let u := (k >>> 32).toNat
     let v := (k &&& 0xFFFFFFFF).toNat
     let interferesAlready :=
-      if isPrecolored u then (preMask[v]! &&& colorBit u) != 0
-      else if isPrecolored v then (preMask[u]! &&& colorBit v) != 0
+      if isPrecoloredK numColors u then (preMask[v]! &&& colorBit u) != 0
+      else if isPrecoloredK numColors v then (preMask[u]! &&& colorBit v) != 0
       else adjSet.contains (edgeKey u v)
     if !interferesAlready then
       moves := moves.push { u, v, weight := w }
@@ -670,6 +703,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
     a.weight > b.weight || (a.weight == b.weight && (a.u < b.u || (a.u == b.u && a.v < b.v)))
 
   return {
+    numColors, allMask, allowRbp,
     order, preds, depth, header, liveIn, liveOut, uses,
     vregs, vregToNode, numNodes, inArgIdx,
     preMask, adjList, adjSet, extraFullAdj, weight, mustReg, crossCall, callClobMask, moves, deferOf

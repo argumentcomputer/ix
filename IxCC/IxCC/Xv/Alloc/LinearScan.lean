@@ -129,13 +129,14 @@ def weightOf (v : VReg) : M Nat := do return (← read).info.weight.getD v 1
 registers first for values live across calls. -/
 def orderFor (acrossCall : Bool) (v : Option VReg := none) : M (List X86.GPR) := do
   let cfg ← read
+  let csRegs := calleeSavedRegsFor cfg.env.allowRbp
   let o := cfg.order
   if acrossCall then
     let base := if cfg.chaos.shuffle then
-        o.filter calleeSavedRegs.contains ++
+        o.filter csRegs.contains ++
           o.filter rcSavedRegs.contains ++
-          o.filter (fun r => !calleeSavedRegs.contains r && !rcSavedRegs.contains r)
-      else crossCallOrder
+          o.filter (fun r => !csRegs.contains r && !rcSavedRegs.contains r)
+      else crossCallOrderFor cfg.env.allowRbp
     let clob := match v with
       | some u => cfg.info.callClobbers.getD u []
       | none => []
@@ -151,7 +152,7 @@ def pickReg (ok : X86.GPR → Bool) (hint : Option X86.GPR) (acrossCall : Bool)
   if let some h := hint then
     if ok h && !(← chance cfg.chaos.ignoreHint) then return some h
   let base ← orderFor acrossCall v
-  match (base.take cfg.chaos.regLimit).find? ok with
+  match (base.take (cfg.chaos.effectiveLimit base.length)).find? ok with
   | some r => return some r
   | none => return base.find? ok
 
@@ -161,7 +162,8 @@ read an undefined location, which Xl rejects). Chaos may withhold the free
 registers to exercise the extra slot and the victim. -/
 def chooseScratch (free : List X86.GPR) (holding : X86.GPR → Bool) : M (List X86.GPR × X86.GPR) := do
   let cfg ← read
-  let victims := scratch.filter fun r => holding r && !free.contains r
+  let pool := allocScratch cfg.env.allowRbp
+  let victims := pool.filter fun r => holding r && !free.contains r
   let free := if !victims.isEmpty && (← chance cfg.chaos.noFreeScratch) then [] else free
   let victim ← match victims with
     | [] => pure (free.headD .r11)
@@ -198,8 +200,9 @@ def addMove (dst src : Loc) : P Unit :=
 register free for the instruction. -/
 def evict (ok : X86.GPR → Bool) : P (Option X86.GPR) := do
   let p ← get
+  let pool := allocScratch (← read).env.allowRbp
   let mut cands : Array (X86.GPR × VReg) := #[]
-  for r in scratch do
+  for r in pool do
     match p.after[ix r]!, p.needMid[ix r]! with
     | some u, some u' =>
         -- Only a value already in `r` before the instruction: one this plan
@@ -249,8 +252,9 @@ holding a use that dies here. -/
 def grabLate (hint : Option X86.GPR) (acrossCall : Bool) (preferDying : Bool)
     (v : Option VReg := none) : P (Option X86.GPR) := do
   let p ← get
+  let pool := allocScratch (← read).env.allowRbp
   let ok (r : X86.GPR) : Bool := p.after[ix r]!.isNone && !p.blocked[ix r]! && !p.fixedReg[ix r]!
-  let dying := scratch.filter fun r => ok r && p.needMid[ix r]!.isSome
+  let dying := pool.filter fun r => ok r && p.needMid[ix r]!.isSome
   if preferDying && hint.isNone then
     if let some r := dying.head? then return some r
   match ← pickReg ok hint acrossCall v with
@@ -283,9 +287,10 @@ def vacate (h : X86.GPR) : P Unit := do
   unless p.st.get h == some u && !p.blocked[ix h]! && !p.fixedReg[ix h]! do return
   unless ← leavesBeforeCall p.b p.i u h do return
   let uClob := cfg.info.callClobbers.getD u []
+  let csRegs := calleeSavedRegsFor cfg.env.allowRbp
   let ok (q : X86.GPR) : Bool :=
     p.needMid[ix q]!.isNone && p.after[ix q]!.isNone && !p.blocked[ix q]! && !p.fixedReg[ix q]! &&
-      (calleeSavedRegs.contains q || !uClob.contains q)
+      (csRegs.contains q || !uClob.contains q)
   if let some q ← pickReg ok none true (some u) then
     addMove (.reg q) (.reg h)
     modify fun p =>
@@ -328,7 +333,8 @@ def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : List X86.G
           if o.kind == .use && !clob.isEmpty then locs := locs.set! j (some (Xl.argLoc j))
           else throw s!"block {b} instruction {i}: a stack operand outside call arguments"
       | _ => pure ()
-    for r in scratch do
+    let pool := allocScratch cfg.env.allowRbp
+    for r in pool do
       if let some v := (← get).fixedUse[ix r]! then
         modify fun p => { p with needMid := p.needMid.set! (ix r) (some v) }
         if st.reg[v]? != some r then addMove (.reg r) (← srcIn st v)
@@ -336,7 +342,7 @@ def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : List X86.G
       if o.kind == .use && o.con == .stack then addMove (Xl.argLoc j) (← srcIn st o.v)
     -- Surviving values stay unless their register is needed.
     let mut relocate : Array (VReg × X86.GPR) := #[]
-    for r in scratch do
+    for r in pool do
       if let some u := st.get r then
         let p ← get
         let readable := p.fixedUse[ix r]!.isNone || p.fixedUse[ix r]! == some u
@@ -458,13 +464,13 @@ def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : List X86.G
                 else throw s!"block {b} instruction {i}: no register for v{x}"
       | .stack => throw s!"block {b} instruction {i}: a stack definition (more than two results)"
     -- A fixed use's register keeps the value afterwards when nothing else needs it.
-    for r in scratch do
+    for r in pool do
       let p ← get
       if let some v := p.fixedUse[ix r]! then
         if !p.blocked[ix r]! && p.after[ix r]!.isNone && !p.after.contains (some v) && (← liveAfter b i v) then
           modify fun p => { p with after := p.after.set! (ix r) (some v) }
     -- Chaos: store survivors early, or evict one (a split before this point).
-    for r in scratch do
+    for r in pool do
       let p ← get
       if let some u := p.after[ix r]! then
         if p.needMid[ix r]! == some u && p.st.get r == some u && !p.homeAfter.contains u && (← chance cfg.chaos.spillAtDef) then
@@ -475,16 +481,17 @@ def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : List X86.G
     let some ls := locs.toList.mapM id | throw s!"block {b} instruction {i}: an operand has no location"
     return ls
   let (ls, p) ← run.run plan
+  let pool := allocScratch cfg.env.allowRbp
   -- Resolve the moves before the instruction.
   let isDst (r : X86.GPR) : Bool := p.moves.any (·.1 == .reg r)
-  let free := scratch.filter fun r => st.isFree r && p.needMid[ix r]!.isNone && !isDst r
+  let free := pool.filter fun r => st.isFree r && p.needMid[ix r]!.isNone && !isDst r
   let (free, victim) ← chooseScratch free fun r => !st.isFree r
   let edits ← resolveMoves p.moves free victim
   modify fun s => { s with edits := s.edits.modify b fun es => es ++ edits.map ((i, ·)) }
   -- The new state: survivors and definitions that are live.
   let mut occ : Array (Option VReg) := Array.replicate 16 none
   let mut reg : Std.HashMap VReg X86.GPR := {}
-  for r in scratch do
+  for r in pool do
     if let some v := p.after[ix r]! then
       if ← liveAfter b i v then
         occ := occ.set! (ix r) (some v)
@@ -568,11 +575,12 @@ def decideEntry (s : Label) (X : RState) (args : List VReg) : M RState := do
 /-- The parallel move from exit state `X` to entry state `E` along an edge
 binding `params := args`. -/
 def edgeMoves (X E : RState) (params args : List VReg) : M (Array (Loc × Loc)) := do
+  let pool := allocScratch (← read).env.allowRbp
   let argOf (v : VReg) : VReg := match (params.zip args).find? (·.1 == v) with
     | some (_, a) => a
     | none => v
   let mut moves : Array (Loc × Loc) := #[]
-  for r in scratch do
+  for r in pool do
     if let some v := E.get r then
       let src := argOf v
       if X.reg[src]? != some r then moves := moves.push (.reg r, ← srcIn X src)
@@ -602,8 +610,9 @@ def certFromExit (s : Label) (X : RState) (args : List VReg) : M (List (Loc × L
   return facts
 
 def certOf (E : RState) : M (List (Loc × List VReg)) := do
+  let pool := allocScratch (← read).env.allowRbp
   let mut facts : List (Loc × List VReg) := []
-  for r in scratch do
+  for r in pool do
     if let some v := E.get r then facts := (.reg r, [v]) :: facts
   for v in E.home.toList do facts := (← homeOf v, [v]) :: facts
   return facts
@@ -640,7 +649,7 @@ def takeEdge (b : Label) (nEdges : Nat) (X : RState) (e : Edge VReg) : M Unit :=
   let moves ← edgeMoves X E block.params e.args
   if moves.isEmpty then return
   let busy (r : X86.GPR) : Bool := !X.isFree r || !E.isFree r
-  let free := scratch.filter (!busy ·)
+  let free := (allocScratch cfg.env.allowRbp).filter (!busy ·)
   let (free, victim) ← chooseScratch free fun r => !X.isFree r
   let edits ← allocAt.resolveMoves moves free victim
   if unique then
@@ -678,11 +687,12 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
   let info := analyse f (some env)
   if info.order.size != n then throw "unreachable blocks"
   let rng0 := mix64 (chaos.seed + 0x5eed)
+  let baseOrder := defaultOrderFor env.allowRbp
   let order := if chaos.shuffle then
-      (defaultOrder.zipIdx.toArray.qsort fun (a, i) (b, j) =>
+      (baseOrder.zipIdx.toArray.qsort fun (a, i) (b, j) =>
         mix64 (rng0 + UInt64.ofNat (gprIndex a)) < mix64 (rng0 + UInt64.ofNat (gprIndex b)) ||
           (mix64 (rng0 + UInt64.ofNat (gprIndex a)) == mix64 (rng0 + UInt64.ofNat (gprIndex b)) && i < j)).toList.map (·.1)
-    else defaultOrder
+    else baseOrder
   let cfg : Cfg := { f, info, env, chaos, order, uses := f.blocks.map usePositions }
   -- The entry: parameters where the convention puts them.
   let mut homes : Std.HashMap VReg Loc := {}

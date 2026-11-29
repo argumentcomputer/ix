@@ -132,6 +132,24 @@ structure Ctx where
 
 def allocatable (r : X86.GPR) : Bool := !Xl.reserved r
 
+/-- Whether `r` is allocatable under `env` (`rbp` requires `env.allowRbp`). -/
+def allocatableIn (env : Xl.Env) (r : X86.GPR) : Bool :=
+  allocatable r && (env.allowRbp || r != .rbp)
+
+theorem allocatableIn_withRbp (env : Xl.Env) :
+    allocatableIn { env with allowRbp := true } .rbp = true := rfl
+
+theorem allocatableIn_rsp (env : Xl.Env) : allocatableIn env .rsp = false := by
+  simp [allocatableIn, allocatable, Xl.reserved]
+
+theorem allocatableIn_r15 (env : Xl.Env) : allocatableIn env .r15 = false := by
+  simp [allocatableIn, allocatable, Xl.reserved]
+
+theorem reserved_false_of_allocatableIn {env : Xl.Env} {r : X86.GPR}
+    (h : allocatableIn env r = true) : Xl.reserved r = false := by
+  simp only [allocatableIn, allocatable, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h.1
+
 def isOutArg : Loc → Bool
   | .outArg _ => true
   | _ => false
@@ -139,7 +157,7 @@ def isOutArg : Loc → Bool
 /-- A location an operand may name: an allocatable register, a slot, or an
 incoming cell of this function. -/
 def locCode (c : Ctx) : Loc → Option Code
-  | .reg r => if allocatable r then none else some .reserved
+  | .reg r => if allocatableIn c.env r then none else some .reserved
   | .slot i => if i < c.numSlots then none else some .cellRange
   | .inArg i => if i < c.stackParams then none else some .cellRange
   | .outArg _ => some .cellRange
