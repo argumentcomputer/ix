@@ -32,6 +32,7 @@ import IxCCCorrect.Unique
 import IxCCCorrect.ReadClosure
 import IxCCCorrect.VerifySound
 import IxCCCorrect.Fence
+import IxCCCorrect.Trailer
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC

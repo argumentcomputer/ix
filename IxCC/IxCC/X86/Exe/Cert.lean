@@ -565,7 +565,7 @@ theorem checkTrailer_eq_attachTrailer {core payload img : ByteArray}
     subst h
     rfl
 
-private theorem attachTrailer_parts {core payload img : ByteArray}
+theorem attachTrailer_parts {core payload img : ByteArray}
     (h : attachTrailer core payload = .ok img) :
     64 ≤ core.size ∧
     zeroShdr core = core ∧
@@ -704,5 +704,101 @@ theorem checkTrailer_flush_eof {core payload img : ByteArray}
   change core.size + (pageEnd - core.size) + payload.size + shstrtabBytes.size +
     (shoff - (pageEnd + payload.size + shstrtabBytes.size)) + shdrTableSize = shoff + shdrTableSize
   omega
+
+/-- Byte-level characterization of `patchShdr`: unchanged outside the 12 ELF64
+section-header pointer bytes `[40..48)`, `[60..62)`, `[62..64)`. -/
+theorem patchShdr_data_getElem? {core : ByteArray} (h64 : 64 ≤ core.size) (shoff j : Nat)
+    (hj : j < core.size) :
+    (patchShdr core shoff).data[j]? =
+      if j < 40 then core.data[j]?
+      else if j < 48 then (le64 shoff)[j - 40]?
+      else if j < 60 then core.data[j]?
+      else if j < 64 then (le16 shdrCount ++ le16 2)[j - 60]?
+      else core.data[j]? := by
+  have hlt : ¬ core.size < 64 := by omega
+  unfold patchShdr
+  rw [ite_eq_right hlt]
+  have s1 : (core.extract 0 40).size = 40 := byteArray_extract_size core 0 40 (by omega) (by omega)
+  have s2 : (core.extract 48 60).size = 12 := byteArray_extract_size core 48 60 (by omega) (by omega)
+  have h1 : (ByteArray.mk (le64 shoff).toArray).size = 8 := by
+    rw [byteArray_mk_size, List.size_toArray, size_le64]
+  have h2 : (ByteArray.mk (le16 shdrCount ++ le16 2).toArray).size = 4 := by
+    rw [byteArray_mk_size, List.size_toArray, List.length_append, size_le16, size_le16]
+  by_cases c1 : j < 40
+  · simp only [c1, ↓reduceIte]
+    rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2, h2]; omega)]
+    rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2]; omega)]
+    rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1]; omega)]
+    rw [byteArray_getElem_append_left (by omega)]
+    rw [byteArray_getElem?_extract (by omega) (by omega) (by omega)]
+    simp
+  · by_cases c2 : j < 48
+    · simp only [c1, c2, ↓reduceIte]
+      rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2, h2]; omega)]
+      rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2]; omega)]
+      rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1]; omega)]
+      rw [byteArray_getElem_append_right (by omega)]
+      rw [s1]; exact List.getElem?_toArray
+    · by_cases c3 : j < 60
+      · simp only [c1, c2, c3, ↓reduceIte]
+        rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2, h2]; omega)]
+        rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2]; omega)]
+        rw [byteArray_getElem_append_right (by simp only [byteArray_size_append, s1, h1]; omega)]
+        rw [byteArray_size_append, s1, h1]
+        rw [byteArray_getElem?_extract (by omega) (by omega) (by omega)]
+        have : 48 + (j - (40 + 8)) = j := by omega
+        rw [this]
+      · by_cases c4 : j < 64
+        · simp only [c1, c2, c3, c4, ↓reduceIte]
+          rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, s1, h1, s2, h2]; omega)]
+          rw [byteArray_getElem_append_right (by simp only [byteArray_size_append, s1, h1, s2]; omega)]
+          simp only [byteArray_size_append, s1, h1, s2]
+          have : j - (40 + 8 + 12) = j - 60 := by omega
+          rw [this]; exact List.getElem?_toArray
+        · simp only [c1, c2, c3, c4, ↓reduceIte]
+          rw [byteArray_getElem_append_right (by simp only [byteArray_size_append, s1, h1, s2, h2]; omega)]
+          simp only [byteArray_size_append, s1, h1, s2, h2]
+          rw [byteArray_getElem?_extract (by omega) (Nat.le_refl _) (by omega)]
+          have : 64 + (j - (40 + 8 + 12 + 4)) = j := by omega
+          rw [this]
+
+/-- In a trailered image passing `checkTrailer`, every byte of `[0..core.size)`
+equals `patchShdr core shoff`. -/
+theorem checkTrailer_getElem?_core {core payload img : ByteArray}
+    (h : checkTrailer core payload img = true) {i : Nat} (hi : i < core.size) :
+    let shoff := alignUp (alignUp core.size certPageSize + payload.size + shstrtabBytes.size) 8
+    img.data[i]? = (patchShdr core shoff).data[i]? := by
+  obtain ⟨h64, _, _, _, _, rfl⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer h)
+  unfold attachTrailerRaw
+  dsimp only
+  let pageEnd := alignUp core.size certPageSize
+  let shoff := alignUp (pageEnd + payload.size + shstrtabBytes.size) 8
+  let p := patchShdr core shoff
+  have hpSz : p.size = core.size := size_patchShdr h64 shoff
+  change (p ++ _ ++ payload ++ shstrtabBytes ++ _ ++ _).data[i]? = p.data[i]?
+  rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, hpSz]; omega)]
+  rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, hpSz]; omega)]
+  rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, hpSz]; omega)]
+  rw [byteArray_getElem_append_left (by simp only [byteArray_size_append, hpSz]; omega)]
+  rw [byteArray_getElem_append_left (by rw [hpSz]; exact hi)]
+
+/-- In a trailered image passing `checkTrailer`, every byte of `core` outside the
+12 ELF64 shdr pointer bytes `[40..48)` and `[60..64)` is preserved verbatim. -/
+theorem checkTrailer_bytes_eq {core payload img : ByteArray}
+    (h : checkTrailer core payload img = true) {i : Nat} (hi : i < core.size)
+    (hkeep : i < 40 ∨ (48 ≤ i ∧ i < 60) ∨ 64 ≤ i) :
+    img.data[i]? = core.data[i]? := by
+  obtain ⟨h64, _, _, _, _, _⟩ := attachTrailer_parts (checkTrailer_eq_attachTrailer h)
+  rw [checkTrailer_getElem?_core h hi, patchShdr_data_getElem? h64 _ i hi]
+  rcases hkeep with c1 | ⟨c2l, c2h⟩ | c3
+  · simp [c1]
+  · have h1 : ¬ i < 40 := by omega
+    have h2 : ¬ i < 48 := by omega
+    simp [h1, h2, c2h]
+  · have h1 : ¬ i < 40 := by omega
+    have h2 : ¬ i < 48 := by omega
+    have h3 : ¬ i < 60 := by omega
+    have h4 : ¬ i < 64 := by omega
+    simp [h1, h2, h3, h4]
 
 end IxCC.X86.Exe.Cert
