@@ -631,6 +631,7 @@ import IxCC.X86.Layout.RelaxShort
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
 import IxCC.Cfg.Rc.Proof.Array.Sound
+import IxCC.Fir.PolyShape
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

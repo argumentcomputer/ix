@@ -24,6 +24,8 @@ import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.InlineFuseProof
 import IxCCAiur.TypedBackward
 import IxCCAiur.TypedClaim
+import IxCCAiur.PolySpec
+import IxCCAiur.TypedClaimExt
 import IxCCAiur.GuessLower
 import IxCCAiur.GuessLowerProof
 import IxCCAiur.PartialEval
