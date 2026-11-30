@@ -79,15 +79,30 @@ def merge (ctx : Context F) (calls : ctx.CallsBounded) (cells : ctx.CellsBounded
   inputTypes := rfl
   outputType := rfl
 
-/-- Rejecting an optimization certificate leaves the already certified emitted
-chip alone. In particular branchless chips retain affine lookup payloads. -/
-def run (config : Config) (logical : ScopedChip F) (layout : ColumnLayout) :
+set_option synthInstance.maxSize 4096 in
+private def decidableAllBoolean (logical : ScopedChip F) :
+    Decidable (∀ scope ∈ List.range logical.scopes.size,
+      Control.ZeroEquation logical
+        (.mul (logical.activation scope) (.sub (logical.activation scope) (.const 1)))) := by
+  letI : BEq (Polynomial F) := instBEqOfDecidableEq
+  let index := Index.build EquationIndex.expressionKey (Control.globalNormalForms logical)
+  letI (polynomial : Polynomial F) : Decidable (Control.ZeroEquation logical polynomial) :=
+    decidable_of_iff
+      (polynomial.normalForm = (.const 0 : Polynomial F) ∨
+        polynomial.normalForm ∈ index.getD (EquationIndex.expressionKey polynomial.normalForm) [])
+      (Control.zeroEquation_iff_indexed logical polynomial).symm
+  infer_instance
+
+/-- Lookup merging reusing an already-certified `Control.Certificate logical`
+and hash-indexed `ZeroEquation` checks (`O(E + S)` instead of `O(S · E)`). -/
+def runWithControl (config : Config) (logical : ScopedChip F) (layout : ColumnLayout)
+    (control : Control.Certificate logical) :
     Propagation.Checked (emitChip logical layout) :=
   let original := emitChip logical layout
   if !config.mergeLookups || logical.choices.isEmpty then .identity original else
-  if control : Control.Certificate logical then
-    if boolean : ∀ scope ∈ List.range logical.scopes.size,
-        Control.ZeroEquation logical (.mul (logical.activation scope) (.sub (logical.activation scope) (.const 1))) then
+  match decidableAllBoolean logical with
+  | isFalse _ => .identity original
+  | isTrue boolean =>
       let ctx : Context F := ⟨logical, layout, control, boolean⟩
       if calls : ctx.CallsBounded then
         if cells : ctx.CellsBounded then
@@ -103,7 +118,15 @@ def run (config : Config) (logical : ScopedChip F) (layout : ColumnLayout) :
           else .identity original
         else .identity original
       else .identity original
-    else .identity original
+
+/-- Rejecting an optimization certificate leaves the already certified emitted
+chip alone. In particular branchless chips retain affine lookup payloads. -/
+def run (config : Config) (logical : ScopedChip F) (layout : ColumnLayout) :
+    Propagation.Checked (emitChip logical layout) :=
+  let original := emitChip logical layout
+  if !config.mergeLookups || logical.choices.isEmpty then .identity original else
+  if control : Control.Certificate logical then
+    runWithControl config logical layout control
   else .identity original
 
 end Aiur.Optimized.LookupMerging

@@ -47,6 +47,7 @@ def Compiled.checkMemo {p : Prepared program} (c : Compiled p) (rom : WireROM F)
 /-- Completeness from the module-denoted native environment to integer rows.
 Module aliases only rename the external entrypoint; they introduce no wrapper. -/
 theorem Compiled.check_complete [Fintype F] {p : Prepared program} (c : Compiled p)
+    (hfree : c.specialized.program.ptrEqFree = true)
     (wellFormed : c.circuit.system.WellFormed)
     (evaluated : p.EvalFn name args value heap) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
@@ -55,12 +56,13 @@ theorem Compiled.check_complete [Fintype F] {p : Prepared program} (c : Compiled
       c.check rom name wires output rows = .ok () := by
   obtain ⟨entry,selected,evaluated⟩ := evaluated
   obtain ⟨encode,wires,output,rom,rows,arguments,decoded,checked⟩ :=
-    c.circuit.checker_heap_complete (Prepared.entry_mem selected) wellFormed evaluated capacity
+    c.circuit.checker_heap_complete hfree (Prepared.entry_mem selected) wellFormed evaluated capacity
   refine ⟨encode,wires,output,rom,rows,arguments,decoded,?_⟩
   simp only [Compiled.check,selected]
   exact c.circuit.check_iff.mpr ⟨Prepared.entry_mem selected,checked⟩
 
 theorem Compiled.checkMemo_complete [Fintype F] {p : Prepared program} (c : Compiled p)
+    (hfree : c.specialized.program.ptrEqFree = true)
     (wellFormed : c.circuit.system.WellFormed)
     (evaluated : p.EvalFn name args value heap) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
@@ -69,28 +71,30 @@ theorem Compiled.checkMemo_complete [Fintype F] {p : Prepared program} (c : Comp
       c.checkMemo rom name wires output rows = .ok () := by
   obtain ⟨entry,selected,evaluated⟩ := evaluated
   obtain ⟨encode,wires,output,rom,rows,arguments,decoded,checked⟩ :=
-    c.circuit.checkerMemo_heap_complete (Prepared.entry_mem selected) wellFormed evaluated capacity
+    c.circuit.checkerMemo_heap_complete hfree (Prepared.entry_mem selected) wellFormed evaluated capacity
   refine ⟨encode,wires,output,rom,rows,arguments,decoded,?_⟩
   simp only [Compiled.checkMemo,selected]
   exact c.circuit.checkMemo_iff.mpr ⟨Prepared.entry_mem selected,checked⟩
 
 theorem Compiled.run_complete [Fintype F] {p : Prepared program} (c : Compiled p)
+    (hfree : c.specialized.program.ptrEqFree = true)
     (wellFormed : c.circuit.system.WellFormed) {hints : p.environment.source.HintProvider}
     (executed : p.run name args fuel hints = .ok (value,heap)) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
       DecodesValues c.circuit.system.enums wires (entryValues args) ∧
       output.decode c.circuit.system.enums = some (value.mapAddress encode) ∧
       c.check rom name wires output rows = .ok () :=
-  c.check_complete wellFormed (Prepared.run_heap_spec executed) capacity
+  c.check_complete hfree wellFormed (Prepared.run_heap_spec executed) capacity
 
 theorem Compiled.runMemo_complete [Fintype F] {p : Prepared program} (c : Compiled p)
+    (hfree : c.specialized.program.ptrEqFree = true)
     (wellFormed : c.circuit.system.WellFormed) {hints : p.environment.source.HintProvider}
     (executed : p.run name args fuel hints = .ok (value,heap)) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
       DecodesValues c.circuit.system.enums wires (entryValues args) ∧
       output.decode c.circuit.system.enums = some (value.mapAddress encode) ∧
       c.checkMemo rom name wires output rows = .ok () :=
-  c.checkMemo_complete wellFormed (Prepared.run_heap_spec executed) capacity
+  c.checkMemo_complete hfree wellFormed (Prepared.run_heap_spec executed) capacity
 
 theorem Compiled.check_sound {p : Prepared program} (c : Compiled p)
     {rom : WireROM F} {args : List (SourceValue F)} {result : Value F}
