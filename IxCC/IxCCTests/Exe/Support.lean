@@ -23,6 +23,25 @@ def run (exe : FilePath) (args : List String) : IO Run := do
   let out ← IO.Process.output { cmd := exe.toString, args := args.toArray }
   pure { code := out.exitCode, stdout := out.stdout, stderr := out.stderr }
 
+/-- Run `exe` on `args`, feeding `input` to standard input and closing stdin to signal EOF. -/
+def runStdin (exe : FilePath) (args : List String) (input : ByteArray) : IO Run := do
+  let child ← IO.Process.spawn {
+    cmd := exe.toString
+    args := args.toArray
+    stdin := .piped
+    stdout := .piped
+    stderr := .piped
+  }
+  let child ← do
+    let (stdin, child) ← child.takeStdin
+    stdin.write input
+    stdin.flush
+    pure child
+  let stdout ← child.stdout.readToEnd
+  let stderr ← child.stderr.readToEnd
+  let code ← child.wait
+  pure { code, stdout, stderr }
+
 /-- The outcome in the corpus suite's words: `ok`, a driver status (`status
 s` for exit `64 + s`, `s` from 1 to 4), or the exit code. -/
 def Run.outcome (r : Run) : String :=
