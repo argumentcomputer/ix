@@ -947,7 +947,7 @@ private theorem toList_loop_unified
       h hHok ⟨refsA, hcA⟩ haA hlist haccW haccBnd haccLive h0 h2 h3
     have hjx : j < bodyA.fields.length := by omega
     obtain ⟨_, slotA, hsmA, hskA, haA', _, _, capA, xs, hacA, hrelA⟩ :=
-      h.idle.live_arr hcA (by rw [hctorA]; rfl)
+      h.idle.live_arr hcA ⟨_, hctorA⟩
     have haEq : a = slotA.address := Option.some.inj (haA.symm.trans haA')
     subst haEq
     have hlenEq : bodyA.fields.length = xs.length := listRel_len hrelA

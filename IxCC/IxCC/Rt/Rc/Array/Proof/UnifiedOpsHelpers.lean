@@ -205,6 +205,7 @@ theorem arrCell_of_asArr
         have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
         cases hcell with
         | ctor hne _ _ => exact absurd hctor.1 hne
+        | nat n hb _ => rw [hb, Own.natCell?_natBody] at hctor; cases hctor.2
         | arr hctorEq hne cap xs hac hrel =>
           have heven : Cond.holds .tnz .w64 slot.address 1 = false := by
             have h0 : slot.address &&& 1 = 0 := by

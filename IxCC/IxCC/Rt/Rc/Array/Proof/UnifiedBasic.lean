@@ -1138,6 +1138,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
   have hclsA : slotA.cls = clsA := by
     cases hcellA with
     | ctor hne' _ _ => rw [hbodyA_arr.1] at hne'; exact absurd rfl hne'
+    | nat n hb _ => exact absurd hb (natBody_ne_of_arrInfo hbodyA_arr.1 n)
     | arr _ _ _ _ hac0 _ =>
       have h1 := hac0.shell.class_load
       have h2 := haca'.shell.class_load
@@ -1215,6 +1216,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
       have hhdr0 : WordAt mem0 slotA.address (ElemKind.boxed.header slotA.cls (refsA - 1)) := by
         cases hwcA with
         | ctor hne' _ _ => rw [hbodyA_arr.1] at hne'; exact absurd rfl hne'
+        | nat n hb _ => exact absurd hb (natBody_ne_of_arrInfo hbodyA_arr.1 n)
         | arr _ _ _ _ hac0' _ => exact hac0'.shell.header_word
       have hhdr' : WordAt mem' slotA.address (ElemKind.boxed.header slotA.cls (refsA - 1)) :=
         haca'.shell.header_word

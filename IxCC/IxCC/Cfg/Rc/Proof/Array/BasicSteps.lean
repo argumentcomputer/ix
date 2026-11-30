@@ -2098,6 +2098,8 @@ theorem arr_projection_step
       cases hlc with
       | arr hctorArr _ _ _ _ _ =>
         exfalso; apply hkeyNeArr; rw [← hkeyBd, hctorArr]; rfl
+      | nat n hb _ =>
+        exfalso; apply hkeyNeArr; rw [← hkeyBd, hb]; rfl
       | ctor _ _ hliveCtor =>
         have hsc : i < bd.ctor.nobj := by
           have := hliveCtor.arity
@@ -2459,7 +2461,8 @@ theorem arr_prim_result
       obtain ⟨argWords, hevalArgs, hrelWords, _⟩ :=
         fused_operands_words before.frame.words hop hliveArgs hframeArgs
       obtain ⟨wFn, wObj, hwid, _, hfnW, _, htrapSpec⟩ :=
-        arr_wrapper_spec hwrapOk hsup hnotToList heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelWords
+        arr_wrapper_spec hwrapOk hsup hnotToList heap.ready heap.ordered heap.compatible.noNat
+          hc0 hconsBound hdup hbnd hrelWords
       have hfnIdEq : wFn = ArrayNative.arrOpWrapperId (layoutOf P) idx := by
         simp [hidx] at hwid; exact hwid.symm
       subst hfnIdEq
@@ -2494,7 +2497,8 @@ theorem arr_prim_result
       obtain ⟨argWords, hevalArgs, hrelWords, _⟩ :=
         fused_operands_words before.frame.words hop hliveArgs hframeArgs
       obtain ⟨wFn, wObj, hwid, _, hfnW, hokSpec, _⟩ :=
-        arr_wrapper_spec hwrapOk hsup hnotToList heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelWords
+        arr_wrapper_spec hwrapOk hsup hnotToList heap.ready heap.ordered heap.compatible.noNat
+          hc0 hconsBound hdup hbnd hrelWords
       have hfnIdEq : wFn = ArrayNative.arrOpWrapperId (layoutOf P) idx := by
         simp [hidx] at hwid; exact hwid.symm
       subst hfnIdEq

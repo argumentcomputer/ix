@@ -784,6 +784,8 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
       cases hlc with
       | arr hctorArr _ _ _ _ _ =>
         exfalso; exact hneArr (by rw [hctorArr]; rfl)
+      | nat _ hb _ =>
+        exfalso; exact hneArr (by rw [hb]; rfl)
       | ctor _ _ hcellAt =>
         rw [equal] at hcellAt
         have heven := live_pointer_even hcellAt

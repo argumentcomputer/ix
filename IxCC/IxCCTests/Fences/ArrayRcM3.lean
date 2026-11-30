@@ -26,6 +26,21 @@ Every theorem depends strictly on subsets of `[propext, Classical.choice, Quot.s
 /-- info: 'IxCC.Rt.Rc.Array.decArr_release_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.decArr_release_unified
 
+/-- info: 'IxCC.Rt.Rc.Array.natBody_ne_of_arrInfo' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.natBody_ne_of_arrInfo
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedReleaseInvariant.live_nat' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedReleaseInvariant.live_nat
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.natVal_of_natIn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.natVal_of_natIn
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.natIn_lit_of_lt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.natIn_lit_of_lt
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.inc_or_fails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.inc_or_fails
+
 /-! ### Tagged-ABI Array Wrapper Specifications (10 Supported `Src.ArrOp`s) -/
 
 /-- info: 'IxCC.Rt.Rc.Array.wrapEmpty_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/

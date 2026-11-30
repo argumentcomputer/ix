@@ -1,5 +1,6 @@
 import IxCC.Rt.Rc.Array.Proof.Allocator
 import IxCC.Rt.Rc.Array.Proof.DecArrCell
+import IxCC.Rt.Rc.Array.Proof.NatCell
 import IxCC.Rt.Rc.Gen.Proof.AllocatorReady
 import IxCC.Rt.Rc.Gen.Proof.ProtectedFrame
 import IxCC.Rt.Rc.Gen.Proof.LiveHeader
@@ -65,9 +66,11 @@ private theorem memFrame_loadWord {m m' : Memory} {t : Nat → Prop} (hf : MemFr
 
 /-! ## Unified live cell -/
 
-/-- A live dynamic cell in the unified counted heap: either an ordinary
-constructor cell (`body.ctor.key ≠ .arr`) or a non-empty boxed array cell
-(`body.ctor = Fir.arrInfo body.fields.length`, `0 < body.fields.length`). -/
+/-- A live dynamic cell in the unified counted heap: an ordinary constructor cell
+(`body.ctor.key ≠ .arr`), a non-empty boxed array cell (`body.ctor = Fir.arrInfo
+body.fields.length`, `0 < body.fields.length`), or a natural's leaf cell (`body =
+Own.natBody n`, a packed 64-bit limb cell holding the canonical limbs of `n ≥ 2^63`,
+`NatCell`). -/
 inductive UnifiedLiveCell (addresses : AddressMap) (mem : Memory)
     (addr : Word) (refs cls : Nat) (body : Body) : Prop where
   | ctor
@@ -80,6 +83,18 @@ inductive UnifiedLiveCell (addresses : AddressMap) (mem : Memory)
       (cap : Nat) (xs : List Word)
       (hcell : ArrCell mem addr refs cls cap .boxed xs)
       (hwords : ListRel (fun v w => valueWord addresses v = some w) body.fields xs)
+  | nat
+      (n : Nat)
+      (hbody : body = Own.natBody n)
+      (hcell : NatCell mem addr refs cls n)
+
+/-- An array's body is not a natural's leaf body (their constructor infos differ in the tag). -/
+theorem natBody_ne_of_arrInfo {body : Body} {m : Nat} (hb : body.ctor = Fir.arrInfo m) (n : Nat) :
+    body ≠ Own.natBody n := by
+  intro he
+  have htag := congrArg Fir.CtorInfo.tag hb
+  rw [he] at htag
+  simp [Own.natBody, Own.natInfo, Fir.arrInfo] at htag
 
 namespace UnifiedLiveCell
 
@@ -89,21 +104,25 @@ theorem positive (h : UnifiedLiveCell addresses mem addr refs cls body) : 0 < re
   cases h with
   | ctor _ _ hc => exact hc.positive
   | arr _ _ _ _ hc _ => exact hc.shell.refs_pos
+  | nat _ _ hc => exact hc.positive
 
 theorem bounded (h : UnifiedLiveCell addresses mem addr refs cls body) : refs ≤ maxCount := by
   cases h with
   | ctor _ _ hc => exact hc.bounded
   | arr _ _ _ _ hc _ => exact hc.shell.refs_le
+  | nat _ _ hc => exact hc.bounded
 
 theorem nonzero (h : UnifiedLiveCell addresses mem addr refs cls body) : addr ≠ 0 := by
   cases h with
   | ctor _ _ hc => exact hc.nonzero
   | arr _ _ _ _ hc _ => exact hc.shell.nonzero
+  | nat _ _ hc => exact hc.nonzero
 
 theorem aligned (h : UnifiedLiveCell addresses mem addr refs cls body) : addr.toNat % 8 = 0 := by
   cases h with
   | ctor _ _ hc => exact hc.aligned
   | arr _ _ _ _ hc _ => exact hc.shell.aligned
+  | nat _ _ hc => exact hc.aligned
 
 theorem cls_bounds (h : UnifiedLiveCell addresses mem addr refs cls body) :
     1 ≤ cls ∧ cls ≤ maxClass := by
@@ -116,6 +135,7 @@ theorem cls_bounds (h : UnifiedLiveCell addresses mem addr refs cls body) :
     have hlo := hc.shell.cls_lo
     unfold minArrayClass at hlo
     exact ⟨by omega, hc.shell.cls_hi⟩
+  | nat _ _ hc => exact hc.cls_bounds
 
 theorem classBytes_ge_16 (h : UnifiedLiveCell addresses mem addr refs cls body) :
     16 ≤ classBytes cls := by
@@ -126,6 +146,9 @@ theorem classBytes_ge_16 (h : UnifiedLiveCell addresses mem addr refs cls body) 
   | arr _ _ _ _ hc _ =>
     have := hc.shell.classBytes_ge_24
     omega
+  | nat _ _ hc =>
+    have := hc.classBytes_ge_24
+    omega
 
 theorem fit (h : UnifiedLiveCell addresses mem addr refs cls body) :
     addr.toNat + classBytes cls < 2 ^ 63 := by
@@ -134,6 +157,7 @@ theorem fit (h : UnifiedLiveCell addresses mem addr refs cls body) :
     subst hcls
     exact hc.fit
   | arr _ _ _ _ hc _ => exact hc.shell.fit
+  | nat _ _ hc => exact hc.fit
 
 theorem access (h : UnifiedLiveCell addresses mem addr refs cls body) :
     ∀ j < classBytes cls,
@@ -144,6 +168,7 @@ theorem access (h : UnifiedLiveCell addresses mem addr refs cls body) :
     intro j hj
     exact ⟨hc.readable j hj, hc.writable j hj⟩
   | arr _ _ _ _ hc _ => exact hc.shell.access
+  | nat _ _ hc => exact hc.access
 
 theorem pointer_branch (h : UnifiedLiveCell addresses mem addr refs cls body) :
     Cond.holds .tnz .w64 addr 1 = false := by
@@ -160,6 +185,7 @@ theorem count_load (h : UnifiedLiveCell addresses mem addr refs cls body) :
   cases h with
   | ctor _ _ hc => exact hc.count_load
   | arr _ _ _ _ hc _ => exact hc.shell.count_load
+  | nat _ _ hc => exact hc.count_load
 
 theorem rc_not_slt_zero (h : UnifiedLiveCell addresses mem addr refs cls body) :
     Cond.holds .slt .w32 (UInt64.ofNat (refs - 1)) 0 = false := by
@@ -199,6 +225,7 @@ theorem class_load (h : UnifiedLiveCell addresses mem addr refs cls body) :
     rw [UInt8.toNat_toUInt64, toUInt8_toNat, u64_toNat_ofNat_lt (by omega)]
     exact Nat.mod_eq_of_lt hcl.1
   | arr _ _ _ _ hc _ => exact hc.shell.class_load
+  | nat _ _ hc => exact hc.class_load
 
 /-- Frame across any memory write disjoint from the cell's bytes. -/
 theorem frame {m' : Memory} {t : Nat → Prop} (h : UnifiedLiveCell addresses mem addr refs cls body)
@@ -233,6 +260,7 @@ theorem frame {m' : Memory} {t : Nat → Prop} (h : UnifiedLiveCell addresses me
         (fun x h1 h2 => hout x (by rw [hja] at h1; omega) (by rw [hja] at h2; omega))⟩
   | arr hctor hne cap xs hc hwords =>
     exact .arr hctor hne cap xs (hf.arrCell hc hout) hwords
+  | nat n hb hc => exact .nat n hb (hc.frame hf hout)
 
 /-- Updating the count word at `addr + 4` to `refs'` keeps `UnifiedLiveCell`. -/
 theorem withCount (h : UnifiedLiveCell addresses mem addr refs cls body)
@@ -272,6 +300,7 @@ theorem withCount (h : UnifiedLiveCell addresses mem addr refs cls body)
       exact ⟨w, hvw, storeCount_word hat (by omega) (by rw [hja]; omega) (by rw [hja]; omega)⟩
   | arr hctor hne cap xs hc hwords =>
     exact .arr hctor hne cap xs (hc.withCount hpos' hmax') hwords
+  | nat n hb hc => exact .nat n hb (hc.withCount hpos' hmax')
 
 /-- Address map updates at a fresh location (`≥ bound`) leave any cell whose
 fields are all bounded below `bound` unchanged. -/
@@ -294,6 +323,7 @@ theorem map_congr {addresses' : AddressMap} (h : UnifiedLiveCell addresses mem a
   | arr hctor hne cap xs hc hwords =>
     refine .arr hctor hne cap xs hc ?_
     exact listRel_mono hwords (fun v w hmem hvw => by rw [heq v hmem]; exact hvw)
+  | nat n hb hc => exact .nat n hb hc
 where
   listRel_mono {α β : Type} {R S : α → β → Prop} {as : List α} {bs : List β}
       (h : ListRel R as bs) (himp : ∀ a b, a ∈ as → R a b → S a b) : ListRel S as bs := by
@@ -631,19 +661,24 @@ theorem live_slot (h : UnifiedReleaseInvariant heap addresses mem external curre
   cases hc'
   exact ⟨rfl, slot, hsm, hsk, ha', hcell⟩
 
-/-- Look up a live location's `ArrCell` when `body.ctor = Fir.arrInfo body.fields.length`. -/
+/-- Look up a live location's `ArrCell` when `body.ctor` is an array's (`Fir.arrInfo m`). -/
 theorem live_arr (h : UnifiedReleaseInvariant heap addresses mem external current frames
     context base bump limit slots lists) {l refs : Nat} {mode : OMode} {body : Body}
-    (hc : heap.cell? l = some (.live refs mode body)) (hkey : body.ctor.key = .arr) :
+    (hc : heap.cell? l = some (.live refs mode body)) (hctor : ∃ m, body.ctor = Fir.arrInfo m) :
     mode = .dyn ∧ ∃ slot ∈ slots, slot.kind = .live l ∧ addresses l = some slot.address ∧
       body.ctor = Fir.arrInfo body.fields.length ∧ 0 < body.fields.length ∧
       ∃ cap xs, ArrCell mem slot.address refs slot.cls cap .boxed xs ∧
         ListRel (fun v w => valueWord addresses v = some w) body.fields xs := by
   obtain ⟨rfl, slot, hsm, hsk, ha, hcell⟩ := h.live_slot hc
+  obtain ⟨m, hm⟩ := hctor
   cases hcell with
-  | ctor hne _ _ => exact absurd hkey hne
+  | ctor hne _ _ => rw [hm] at hne; exact absurd rfl hne
   | arr hctor hne cap xs hac hw =>
     exact ⟨rfl, slot, hsm, hsk, ha, hctor, hne, cap, xs, hac, hw⟩
+  | nat n hb _ =>
+    subst hb
+    have htag := congrArg Fir.CtorInfo.tag hm
+    simp [Own.natBody, Own.natInfo, Fir.arrInfo] at htag
 
 /-- Look up a live location's `Gen.LiveCell` when `body.ctor.key ≠ .arr`. -/
 theorem live_ctor (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -657,6 +692,27 @@ theorem live_ctor (h : UnifiedReleaseInvariant heap addresses mem external curre
   | arr hctor _ _ _ _ _ =>
     rw [hctor] at hkey
     exact absurd rfl hkey
+  | nat n hb _ =>
+    subst hb
+    exact absurd rfl hkey
+
+/-- Look up a live natural cell's `NatCell` when `body = Own.natBody n`. -/
+theorem live_nat (h : UnifiedReleaseInvariant heap addresses mem external current frames
+    context base bump limit slots lists) {l refs : Nat} {mode : OMode} {n : Nat}
+    (hc : heap.cell? l = some (.live refs mode (Own.natBody n))) :
+    mode = .dyn ∧ ∃ slot ∈ slots, slot.kind = .live l ∧ addresses l = some slot.address ∧
+      NatCell mem slot.address refs slot.cls n := by
+  obtain ⟨rfl, slot, hsm, hsk, ha, hcell⟩ := h.live_slot hc
+  cases hcell with
+  | ctor hne _ _ => exact absurd rfl hne
+  | arr hctor _ _ _ _ _ => exact absurd rfl (natBody_ne_of_arrInfo hctor n)
+  | nat n' hb hnc =>
+    have hne : n = n' := by
+      have hfields := congrArg Body.fields hb
+      simp [Own.natBody] at hfields
+      exact hfields
+    subst hne
+    exact ⟨rfl, slot, hsm, hsk, ha, hnc⟩
 
 /-- Different live locations have disjoint physical slots. -/
 theorem live_disjoint (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -810,6 +866,58 @@ theorem UnifiedAllocatorReady.congr_external
     (heq : external = external') :
     UnifiedAllocatorReady heap addresses mem external' context base bump limit slots lists :=
   heq ▸ h
+
+/-- In a `UnifiedAllocatorReady` heap, any Own value reading as natural `n` (`Own.RVal.natIn`)
+whose physical word is `w` (`valueWord`) satisfies `Rt.BigNat.NatVal mem n w`. -/
+theorem UnifiedAllocatorReady.natVal_of_natIn
+    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
+    {v : RVal} {n : Nat} {w : Word}
+    (hn : v.natIn heap = some n) (hw : valueWord addresses v = some w) :
+    Rt.BigNat.NatVal mem n w := by
+  cases v with
+  | lit l =>
+    cases l with
+    | nat m =>
+      simp only [RVal.natIn, Option.some.injEq] at hn
+      subst hn
+      exact .small hw
+    | str _ => simp [RVal.natIn] at hn
+  | loc l =>
+    simp only [RVal.natIn] at hn
+    split at hn
+    · next r m b hc =>
+      obtain ⟨rfl, rfl⟩ := Own.natCell?_eq_some hn
+      obtain ⟨_, slot, _, _, ha, hnc⟩ := h.idle.live_nat hc
+      have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
+      rw [hweq]
+      exact hnc.natVal
+    · cases hn
+  | ctor0 _ | erased => simp [RVal.natIn] at hn
+
+/-- If a value reads as natural `n < Rt.natLimit` (`2^63`) in a `UnifiedAllocatorReady` heap,
+it must be the literal `.lit (.nat n)` (every live natural cell holds `n ≥ 2^63`). -/
+theorem UnifiedAllocatorReady.natIn_lit_of_lt
+    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
+    {v : RVal} {n : Nat} (hn : v.natIn heap = some n) (hlt : n < Rt.natLimit) :
+    v = .lit (.nat n) := by
+  cases v with
+  | lit l =>
+    cases l with
+    | nat m => simp [RVal.natIn] at hn; subst hn; rfl
+    | str _ => simp [RVal.natIn] at hn
+  | loc l =>
+    simp only [RVal.natIn] at hn
+    split at hn
+    · next r m b hc =>
+      obtain ⟨rfl, rfl⟩ := Own.natCell?_eq_some hn
+      obtain ⟨_, _, _, _, _, hnc⟩ := h.idle.live_nat hc
+      exact absurd hnc.big (Nat.not_le_of_lt hlt)
+    · cases hn
+  | ctor0 _ | erased => simp [RVal.natIn] at hn
 
 /-- Writing into a memory region outside `AllocBytes` and every other slot
 preserves all other live cells, free chains, and allocator metadata. -/
