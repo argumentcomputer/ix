@@ -440,11 +440,11 @@
   "IxCC.Ixon.V4.Convert",
   "IxCC.Key",
   "IxCC.Lam.Erase",
-  "IxCC.Lam.Erase.Array",
   "IxCC.Lam.Erase.Input",
   "IxCC.Lam.Erase.Limb",
   "IxCC.Lam.Erase.ProgWF",
   "IxCC.Lam.Erase.Proof.Apply",
+  "IxCC.Lam.Erase.Proof.ArrHead",
   "IxCC.Lam.Erase.Proof.Bind",
   "IxCC.Lam.Erase.Proof.Build",
   "IxCC.Lam.Erase.Proof.BuildArgs",
@@ -657,6 +657,7 @@
   "IxCC.Recheck.Run",
   "IxCC.Ring0",
   "IxCC.Ring0.Proof",
+  "IxCC.Rt.ArrayErase",
   "IxCC.Rt.Backend",
   "IxCC.Rt.BigNat.Cell",
   "IxCC.Rt.BigNat.Dispatch",
@@ -1956,7 +1957,7 @@
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
  "baseline":
- "jcb/ep1-src-prims: src-prims fences (Fences/SrcPrims) and the P1 F6a case",
+ "jcb/ep1-erase-prims: array heads erase to Lam.Prim.arr (F6a) on src-prims",
  "axiom_sha256":
- "b584e36ed7848f1994e2619a1b1ce9ae2ba289a150e9993d3b29e9129a161225",
- "axiom_count": 8350}
+ "fad6bfb484c08fabdab2c913f1cdc2a9f479aedb7305e9e3ea366f32a1a448d0",
+ "axiom_count": 8355}
