@@ -19,7 +19,7 @@ import IxCK.Host.Limits
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
     [--rc off|on|auto] [--cert FILE] [--emit-cert FILE] [--signatures FILE]
     [--dump-ir LEVEL]... [--stats]
-    [--exe FILE [--embed-cert] [--machine] [--stack BYTES] [--region BYTES]]
+    [--exe FILE [--embed-cert] [--machine | --stdin] [--stack BYTES] [--region BYTES]]
     [--uncertified --opt | --uncertified --bignat [--bignat-lib FILE] [--opt]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
     [-o OUT.o] [--signatures FILE] [--stats]
@@ -68,6 +68,9 @@ With `--machine` the first root is a numeric state machine
 (`Exe.buildMachine`): a step `Nat → Nat → Nat` run by a generic shell that
 parses and renders nothing; `FILE ARG…` runs the session the program's own
 Lean code parses and renders (`exe.machine` refuses another shape).
+With `--stdin` the first root takes one `ByteArray`, the whole of standard input
+(`Exe.buildBytes`, `X86/Exe/Bytes.lean`): `FILE < INPUT` reads the input to its end, calls
+the root on it and prints the result as `--exe` does (`exe.params` refuses another shape).
 
 `compile` refuses, right after ingress, a root with a relevant parameter of
 function type (`rt.fnparam`, `Recheck.checkFnParams`; the parameters refused
@@ -238,6 +241,8 @@ structure Options where
   layoutGiven : Bool := false
   /-- `--machine`: the executable runs a numeric state machine (`Exe.buildMachine`). -/
   machine : Bool := false
+  /-- `--stdin`: the root takes one `ByteArray`, the whole of standard input (`Exe.buildBytes`). -/
+  stdin : Bool := false
   /-- The kernel-limit flags as given, in order (`settingsOf`). -/
   kernel : List (Ix.Kernel.Host.Setting × String) := []
   deriving Inhabited
@@ -248,7 +253,7 @@ def usage : String :=
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
     "      [--rc off|on|auto] [--cert FILE] [--emit-cert FILE]",
     "      [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
-    "      [--exe FILE [--embed-cert] [--machine] [--stack BYTES] [--region BYTES]]",
+    "      [--exe FILE [--embed-cert] [--machine | --stdin] [--stack BYTES] [--region BYTES]]",
     "      [--uncertified --opt | --uncertified --bignat [--bignat-lib FILE] [--opt]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
@@ -316,6 +321,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--exe" :: f :: rest => parseRest { o with exe := some f } rest
   | "--embed-cert" :: rest => parseRest { o with embedCert := true } rest
   | "--machine" :: rest => parseRest { o with machine := true } rest
+  | "--stdin" :: rest => parseRest { o with stdin := true } rest
   | "--stack" :: n :: rest =>
     match n.toNat? with
     | some b => parseRest { o with layout := { o.layout with stack := b }, layoutGiven := true } rest
@@ -385,6 +391,9 @@ def parse : List String → Except String Options
       if cmd == "compile" && o.out.isNone && o.exe.isNone then throw "no -o or --exe output given"
       if o.layoutGiven && o.exe.isNone then throw "--stack and --region apply to --exe"
       if o.machine && o.exe.isNone then throw "--machine applies to --exe"
+      if o.stdin && o.exe.isNone then throw "--stdin applies to --exe"
+      if o.stdin && o.machine then throw "cannot combine --stdin with --machine"
+      if o.stdin && o.bignat then throw "cannot combine --stdin with --bignat"
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
       if o.opt && o.cert.isSome then throw "cannot combine --opt with --cert"
@@ -414,7 +423,7 @@ def parse : List String → Except String Options
       if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
           o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.opt ||
           o.bignat || o.bignatLib.isSome || o.uncertified || o.layoutGiven ||
-          o.machine || o.embedCert || !o.roots.isEmpty then
+          o.machine || o.stdin || o.embedCert || !o.roots.isEmpty then
         throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
           [--expect-target ADDR] [--expect-env ADDR] [--stats] and kernel limits"
       pure o
@@ -906,7 +915,7 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
     (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
-      fun b => Exe.Cert.verifyExeBytes b none none limits) :
+      fun b => Exe.Cert.verifyExeBytesAny b none none limits) :
     ExceptT Failure IO Exe.Cert.BuiltCertifiedExe := do
   let isPlainRc := match cc with | .plainRc _ => true | .zeroRc _ => false
   let policy ← phase .rejected (lift fun _ => Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
@@ -921,10 +930,11 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
 /-! ## The default path: the pure compiler -/
 
 /-- Whether a run takes the default path (`compile` with no `--equations` sidecar, no
-given certificate and no uncertified mode): its one root is compiled by
+given certificate, no uncertified mode and not `--stdin`, whose executable `compile` does not
+build yet): its one root is compiled by
 `IxCC.Compile.compile`. -/
 def Options.defaultPath (o : Options) : Bool :=
-  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.uncertified && !o.opt &&
+  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.uncertified && !o.opt && !o.stdin &&
     !o.bignat
 
 /-- The pure compiler's policy request for `--rc`. -/
@@ -973,7 +983,7 @@ executable, byte for byte. -/
 def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Checked)
     (out : Compile.Output) (limits : Ix.Kernel.Admission.Limits)
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
-      fun b => Exe.Cert.verifyExeBytes b none none limits) :
+      fun b => Exe.Cert.verifyExeBytesAny b none none limits) :
     ExceptT Failure IO (ByteArray × Nat × CompileClaim) := do
   let payload : X86.Exe.Cert.Payload := {
     exeKind := opts.kind
@@ -1011,7 +1021,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     (Src.AutoHints.resolveRoots env o.roots).mapError fun m => cliErr "cli.root" m)
   let #[(target, name)] := chosen | return none
   let opts : Compile.Options :=
-    { rc := o.rc.toCompile, kind := if o.machine then .machine else .plain, layout := o.layout
+    { rc := o.rc.toCompile, kind := if o.machine then .machine else if o.stdin then .bytes else .plain, layout := o.layout
       kernelLimits := limits, name }
   let t0 ← IO.monoMsNow
   let c ← compileStep fun _ => Compile.check bytes target opts
@@ -1071,7 +1081,7 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     | some ef => some <$> readBin ef
     | none => pure none)
   let (v, tVerify) ← phase .rejected (timed (lift fun _ =>
-    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits))
+    Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? limits))
   if let some t := o.expectTarget then
     unless v.claim.target == t do
       failure .rejected (Exe.err "exe.cert.expect"
@@ -1080,7 +1090,7 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
     unless v.claim.env == e do
       failure .rejected (Exe.err "exe.cert.expect"
         s!"the executable's claim names environment root {v.claim.env}, not {e} (--expect-env)")
-  let kindStr := match v.exeKind with | .plain => "plain" | .machine => "machine"
+  let kindStr := match v.exeKind with | .plain => "plain" | .machine => "machine" | .bytes => "stdin"
   let roleTable := match v.claim.roleTable with
     | some r => toString r
     | none => "none (an unbound environment)"
@@ -1088,6 +1098,10 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       arity {v.claim.abiArity}, core {v.coreSize} bytes, .ix.cert {v.payloadSize} bytes, \
       object {v.objectSize} bytes (blake3 {v.claim.elfHash})",
     s!"environment: root {v.claim.env}, role table {roleTable}"]
+  if v.exeKind == .bytes then
+    out := out.push "note: kind stdin: the certificate, the claim and the shell are checked; no theorem \
+      yet relates the root's answer to the source on byte input (lane L6 step 5), and the root's \
+      export wrapper still passes its argument as a tagged Nat"
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
@@ -1160,12 +1174,15 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     let (exeBytes, p, certInfo?) ← if o.embedCert then do
         let some cliCert := cliCert? | failure .usage (cliErr "cli.args" "cannot combine --embed-cert with --bignat")
         let some text := text? | failure .usage (cliErr "cli.args" "cannot combine --embed-cert with --bignat")
-        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else if o.stdin then .bytes else .plain
         let built ← embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes limits
         pure (built.bytes, built.placement, some (built.coreSize, built.payloadSize, built.claim))
       else if o.machine then do
         let L : X86.Exe.Machine.Layout := { stack := o.layout.stack, region := o.layout.region }
         let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.buildMachine a L)
+        pure (exe.checked.bytes, exe.checked.plan.placement, none)
+      else if o.stdin then do
+        let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.buildBytes a o.layout)
         pure (exe.checked.bytes, exe.checked.plan.placement, none)
       else do
         let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.build a o.layout)

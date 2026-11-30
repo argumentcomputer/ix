@@ -86,10 +86,10 @@ def modeOf : String → Option Compile.Rc
   | "off" => some .off | "on" => some .on | "auto" => some .auto | _ => none
 
 def kindName : X86.Exe.Cert.ExeKind → String
-  | .plain => "plain" | .machine => "machine"
+  | .plain => "plain" | .machine => "machine" | .bytes => "stdin"
 
 def kindOf : String → Option X86.Exe.Cert.ExeKind
-  | "plain" => some .plain | "machine" => some .machine | _ => none
+  | "plain" => some .plain | "machine" => some .machine | "stdin" => some .bytes | _ => none
 
 /-- One case: a closure, a target in it, and the executable's kind. -/
 structure Case where
@@ -189,6 +189,7 @@ def kindArgs (opts : Compile.Options) : List String :=
   match opts.kind with
   | .plain => []
   | .machine => ["--machine"]
+  | .bytes => ["--stdin"]
 
 /-- **The developer path's file from what `compile` returns**: the returned
 executable with the `.ix.cert` v1 trailer whose payload is the claim's six-field
