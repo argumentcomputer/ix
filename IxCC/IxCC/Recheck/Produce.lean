@@ -225,8 +225,8 @@ def produceArrayFir (src : Src.Program) (lam : Lam.Program)
     pure (trace, anf, fir, Fir.Rep.inferWithArrays fir info)
   let inlining := { budgets.inline with noInline := budgets.inline.noInline ++ info.noInline }
   let original@(_, _, fir, rep) ← attempt inlining
-  if info.arrayKind == .limbs && inlining.size > 0 && !Fir.Rep.checkWithArrays fir rep then
-    if let .ok retry@(_, _, fir', rep') := attempt { inlining with size := 0 } then
+  if info.arrayKind == .limbs && inlining.size > 48 && !Fir.Rep.checkWithArrays fir rep then
+    if let .ok retry@(_, _, fir', rep') := attempt { inlining with size := 48 } then
       if Fir.Rep.checkWithArrays fir' rep' then return retry
   return original
 
