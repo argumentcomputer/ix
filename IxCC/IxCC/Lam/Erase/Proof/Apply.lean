@@ -483,7 +483,8 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
       (xs := xs.drop np) (wrap_varVals fun i hi _ => by simp [headReads, hd, hi])
     match vsF, hlF, hevF, hkr with
     | [v'], _, hevF, hkr =>
-      refine (SimUpTo.ok (vr_unboxed wf hd (by rw [← Input.unbox?_prof S.I ind _]; exact hu)
+      refine (SimUpTo.okIf (b := S.p.arrMkOk c' (xs.drop np))
+        (vr_unboxed wf hd (by rw [← Input.unbox?_prof S.I ind _]; exact hu)
         (ls := ls) (ps := (xs.map .val).take np) (by simp; omega) hkr)).congr (fun k => ?_)
         (fun k => ?_)
       · conv => lhs; rw [← List.take_append_drop np (xs.map Src.Slot.val)]
@@ -499,8 +500,10 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
       (by rw [map_fst_pair]) ls (.con (S.I.ctorKey c') fields)
     obtain ⟨vsF, hevF, hkr, _⟩ := fields_vars (P := S.L) hfields he' hav (by rw [hprof]; rfl)
       (xs := xs.drop np) (wrap_varVals fun i hi _ => by simp [headReads, hd, hi])
-    refine (SimUpTo.ok (VR.con (ls := ls) (ps := (xs.map .val).take np) hd (by simp; omega)
-      (by rw [← Input.unbox?_prof S.I ind _]; exact hu) hkr (fun h => absurd h hna))).congr (fun k => ?_) (fun k => ?_)
+    refine (SimUpTo.okIf (b := S.p.arrMkOk c' (xs.drop np))
+      (VR.con (ls := ls) (ps := (xs.map .val).take np) hd (by simp; omega)
+      (by rw [← Input.unbox?_prof S.I ind _]; exact hu) hkr (fun h => absurd h hna))).congr
+      (fun k => ?_) (fun k => ?_)
     · conv => lhs; rw [← List.take_append_drop np (xs.map Src.Slot.val)]
       rw [S.fire_ctor_split hd k ls (by simp; omega), ← List.map_drop, forceAll_vals,
         Sem.Result.bind_ok, S.ctorResult_con hz hs]

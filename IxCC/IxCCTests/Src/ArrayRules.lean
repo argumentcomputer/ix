@@ -16,6 +16,8 @@ with `ix compile --equations --array-equations`).
   test). With arrays on SrcEval makes fewer charged steps than with the reference bodies.
 * **F6a directly**: on a tower, `get` and `set` out of range trap (decision D2); a marker among
   the forced values is stuck; the tower F6a builds reads back as the list it was built from.
+* **F1 at `Array.mk`**: stuck unless its field is a `List` value; `Array.toList` (a projection)
+  and case selection at `Array` are stuck off an `Array.mk` value.
 * **Wrong theorems are refused**: `checkArr` refuses another constant's theorem, the right theorem
   at another constant, and any proposal with arrays off.
 * **Erasure** accepts the program with and without array entries (lane `erase-prims`; `tests-lam`
@@ -80,6 +82,32 @@ def direct (a : Assert) (p : Program) : IO Unit := do
       | .stuck => true | _ => false) "an Array primitive does not read a ByteArray tower"
   | none => expect a false "the ByteArray family's model"
 
+/-- F1 at the pinned `Array.mk`: stuck unless its field is a `List` value; a projection and case
+selection at `Array` are stuck off an `Array.mk` value (what erasure's eager conversion uses). -/
+def arrayMk (a : Assert) (p : Program) : IO Unit := do
+  let (some amk, some nl, some cs) := (p.known.arrayMk, p.known.listNil, p.known.listCons)
+    | expect a false "Array.mk, List.nil and List.cons are pinned in the program"
+  let α := Slot.irrNone [0]
+  let mk := fun (f : Value) => fire p 10 (.ctor amk) [0] [α, .val f]
+  let l := mkListOf nl cs [0] α [.lit 1, .irr none [] [0]]
+  expect a (match mk l with | .ok (.con c _ _ [_]) => c == amk | _ => false)
+    "F1: Array.mk on a List value (a marker element included)"
+  expect a (match mk (.lit 3) with | .stuck => true | _ => false)
+    "F1: Array.mk on a literal is stuck"
+  expect a (match mk (.con cs [0] [α] [.lit 1, .lit 2]) with | .stuck => true | _ => false)
+    "F1: Array.mk on a cons whose tail is not a List value is stuck"
+  expect a (match mk (.con amk [0] [α] [mkListOf nl cs [0] α []]) with
+    | .stuck => true | _ => false) "F1: Array.mk on an array is stuck"
+  match p.decl? amk with
+  | some (.ctor _ _ arrTy _ np _ _) =>
+    expect a (match p.projectField arrTy 0 (.lit 3) with | .stuck => true | _ => false)
+      "Array.toList (a projection) of a non-array is stuck"
+    expect a (match mk l with
+      | .ok v => (match p.projectField arrTy 0 v with | .ok w => isListOf nl cs w | _ => false)
+      | _ => false) "Array.toList of an Array.mk value is its List"
+    expect a (p.selectRule arrTy np (.lit 3)).isNone "Array.casesOn of a non-array is stuck"
+  | _ => expect a false "Array.mk is a constructor"
+
 def run (a : Assert) : IO (List String) := do
   let mut lines : List String := []
   let off ← load false
@@ -115,6 +143,7 @@ def run (a : Assert) : IO (List String) := do
   expect a (stepsOn < stepsOff) s!"fewer steps with arrays ({stepsOn} < {stepsOff})"
   -- F6a directly
   direct a on.program
+  arrayMk a on.program
   -- wrong theorems
   let cfgOn : Table.Config := { arrays := true }
   let byB := fun (b : ArrConst) => entries.find? (·.2.1 == b)

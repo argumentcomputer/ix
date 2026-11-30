@@ -413,13 +413,15 @@ def enumOk (p : Program) (I : CId) : Nat → List CId → Bool
     (match p.decl? c with
       | some (.ctor _ _ ind cidx np nf _) =>
         decide (ind = I) && decide (cidx = i) && decide (np = 0) && decide (nf = 0) &&
-          !(some c == p.known.natZero) && !(some c == p.known.natSucc)
+          !(some c == p.known.natZero) && !(some c == p.known.natSucc) &&
+          !(some c == p.known.arrayMk)
       | _ => false) && enumOk p I (i + 1) cs
 
 theorem enumOk_sound {p : Program} {I : CId} : ∀ (cs : List CId) (i0 : Nat),
     enumOk p I i0 cs = true → ∀ (i : Nat) (c : CId), cs[i]? = some c →
     ∃ s lv ty, p.decl? c = some (.ctor s lv I (i0 + i) 0 0 ty) ∧
-      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false
+      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false ∧
+      (some c == p.known.arrayMk) = false
   | [], _, _, i, c, hi => by simp at hi
   | c0 :: cs, i0, h, i, c, hi => by
     simp only [enumOk, Bool.and_eq_true] at h
@@ -434,8 +436,8 @@ theorem enumOk_sound {p : Program} {I : CId} : ∀ (cs : List CId) (i0 : Nat),
         cases d with
         | ctor s lv ind cidx np nf ty =>
           simp only [hd, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
-          obtain ⟨⟨⟨⟨⟨h1a, h1b⟩, h1c⟩, h1d⟩, hz⟩, hs⟩ := h1
-          exact ⟨s, lv, ty, by rw [h1a, h1b, h1c, h1d, Nat.add_zero], hz, hs⟩
+          obtain ⟨⟨⟨⟨⟨⟨h1a, h1b⟩, h1c⟩, h1d⟩, hz⟩, hs⟩, ha⟩ := h1
+          exact ⟨s, lv, ty, by rw [h1a, h1b, h1c, h1d, Nat.add_zero], hz, hs, ha⟩
         | _ => simp [hd] at h1
     | succ i =>
       simp only [List.getElem?_cons_succ] at hi

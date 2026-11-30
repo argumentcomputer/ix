@@ -344,7 +344,8 @@ theorem case_ctor : CaseCtor p ann ch := by
               · cases hv
                 exact ⟨.lit _, fun _ _ _ he => nomatch he⟩
               · cases hv
-            · cases hv
+            · obtain ⟨-, hv⟩ := ite_stuck_ok hv
+              cases hv
               refine ⟨Live.con ?_ ?_ ⟨?_, ?_⟩, fun _ _ _ he => nomatch he⟩
               · intro i w hw hrd
                 obtain ⟨s, hs, hfw, hpath⟩ := hget i w hw

@@ -281,7 +281,8 @@ partial def tFire (x : TCx) (k : Nat) (h : Head) (ls : Levels) (args : List Slot
           match fields with
           | [.lit n] => pure (.ok (.lit (n + 1)))
           | _ => pure .stuck
-        else pure (.ok (.con c ls (args.take np) fields))
+        else if p.arrMkOk c fields then pure (.ok (.con c ls (args.take np) fields))
+        else pure .stuck
       | .timeout => pure .timeout
       | .resource r => pure (.resource r)
       | .trap => pure .trap

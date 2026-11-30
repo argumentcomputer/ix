@@ -210,7 +210,8 @@ partial def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List S
           match fields with
           | [.lit n] => return .ok (.lit (n + 1))
           | _ => return .stuck
-        else return .ok (.con c ls (args.take np) fields)
+        else if p.arrMkOk c fields then return .ok (.con c ls (args.take np) fields)
+        else return .stuck
       | o => return bail o
     | _ => return .stuck
   | .quotMk c =>

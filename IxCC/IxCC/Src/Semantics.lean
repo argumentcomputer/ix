@@ -23,7 +23,8 @@ meaning of a program. Rules:
   theorems, axioms, other opaques, unsafe and partial constants are stuck.
 * A1 β on a closure, guarded by `propWhen` (charged); A2 `pap` accumulation
   (free), firing at arity; A3 applying anything else is stuck.
-* F1 constructors force their fields (`Nat.zero`/`succ` give literals);
+* F1 constructors force their fields (`Nat.zero`/`succ` give literals; the pinned
+  `Array.mk` is stuck unless its field is a `List` value, `Program.arrMkOk`);
   F2 ordinary ι forces the major, peeling `Nat` literals (charged); F3
   subsingleton ι takes fields from index slots or `irr` without forcing the
   major (a `subsingleton when` recursor takes F3 where `when` holds at its
@@ -197,6 +198,23 @@ def asListFields (nil cons : CId) (c : CId) : List Value → Option (List Value)
 
 end
 
+mutual
+
+/-- A value that is a `List` spine of the constructors `nil` and `cons`, its elements any values
+(markers included): what F1 requires of `Array.mk`'s field (`Program.arrMkOk`). Parameter slots
+and levels are not read. -/
+def isListOf (nil cons : CId) : Value → Bool
+  | .con c _ _ fs => isListFields nil cons c fs
+  | _ => false
+
+/-- `isListOf` on the fields of a constructor value of `c`. -/
+def isListFields (nil cons : CId) (c : CId) : List Value → Bool
+  | [] => c == nil
+  | [_, rest] => c == cons && isListOf nil cons rest
+  | _ => false
+
+end
+
 /-- The `List` value of `xs`: the constructors `nil` and `cons` at levels `ls`, each with the
 parameter slot `sα`. -/
 def mkListOf (nil cons : CId) (ls : Levels) (sα : Slot) : List Value → Value
@@ -262,7 +280,32 @@ def arrValue (p : Program) (b : ArrConst) (ls : Levels) (args : List Slot) (vs :
     | some M => b.op.eval M vs
     | none => .stuck
 
+/-- **F1 at the pinned `Array.mk`** (lane `src-prims`; what erasure's eager conversion of
+`Array.mk`, `Array.toList` and `Array.casesOn` relies on): a constructor value of the pinned
+`Array.mk` is built only on one field that is a `List` value of the pinned `List.nil` and
+`List.cons` (`isListOf`, elements unconstrained); on any other fields, or where either `List`
+constructor is absent, F1 is stuck. Every other constructor is unconstrained. A well-typed
+`Array.mk`'s field is a `List` value, so only ill-typed runs change. Projections and case
+selection already require a constructor value of the structure's own constructor
+(`projectField`, `selectRule`), so `Array.toList` and `Array.casesOn` are stuck on a value
+other than such an `Array.mk` value. -/
+def arrMkOk (p : Program) (c : CId) (fields : List Value) : Bool :=
+  if some c == p.known.arrayMk then
+    match p.known.listNil, p.known.listCons, fields with
+    | some nl, some cs, [f] => isListOf nl cs f
+    | _, _, _ => false
+  else true
+
+theorem arrMkOk_of_ne {p : Program} {c : CId} (h : (some c == p.known.arrayMk) = false)
+    (fields : List Value) : p.arrMkOk c fields = true := by
+  simp only [arrMkOk, h, Bool.false_eq_true, ↓reduceIte]
+
 end Program
+
+/-- F1's constructor value, under its `Array.mk` condition (`Program.arrMkOk`). -/
+theorem ite_stuck_ok {α : Type} {b : Bool} {x v : α}
+    (h : (if b = true then (Result.ok x : Result α) else .stuck) = .ok v) : b = true ∧ x = v := by
+  cases b <;> simp_all
 
 /-- Literal arguments of a primitive. -/
 def litArgs : List Value → Option (List Nat)
@@ -400,7 +443,8 @@ def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List Slot) : R
           match fields with
           | [.lit n] => .ok (.lit (n + 1))
           | _ => .stuck
-        else .ok (.con c ls (args.take np) fields)
+        else if p.arrMkOk c fields then .ok (.con c ls (args.take np) fields)
+        else .stuck
       | .timeout => .timeout
       | .resource r => .resource r
       | .trap => .trap
@@ -571,7 +615,8 @@ end
 
 /-- The evaluator contract's version (`docs/evaluator-interface.md`, EV-1's versions so far): 1,
 the rules E1–E9, A1–A3 and F1–F8; 2, with F6w (stage W1, the fixed-width word operations); 3,
-with F6a (lane `src-prims`, the bound array constants). -/
+with F6a (lane `src-prims`, the bound array constants) and F1 stuck at an `Array.mk` whose field
+is not a `List` value. -/
 def contractVersion : Nat := 3
 
 /-- Run a root on argument values: δ on the root, then β per argument. -/
