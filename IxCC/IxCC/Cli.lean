@@ -24,7 +24,7 @@ ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
     [-o OUT.o] [--signatures FILE] [--stats]
 ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
-    [--expect-target ADDR] [--expect-env ADDR] [--stats]
+    [--expect-target ADDR] [--expect-env ADDR] [--experimental-stdin] [--stats]
 ```
 
 **The default path is the pure compiler.** `ixcc compile CLOSURE.ixe [--root R]` with no
@@ -243,6 +243,9 @@ structure Options where
   machine : Bool := false
   /-- `--stdin`: the root takes one `ByteArray`, the whole of standard input (`Exe.buildBytes`). -/
   stdin : Bool := false
+  /-- `--experimental-stdin` (`verify-exe` only): accept a standard-input executable, which no
+  proved statement covers yet; without it `verify-exe` refuses one (`notCertifiedStdin`). -/
+  experimentalStdin : Bool := false
   /-- The kernel-limit flags as given, in order (`settingsOf`). -/
   kernel : List (Ix.Kernel.Host.Setting × String) := []
   deriving Inhabited
@@ -258,7 +261,7 @@ def usage : String :=
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
-    "      [--expect-target ADDR] [--expect-env ADDR] [--stats]",
+    "      [--expect-target ADDR] [--expect-env ADDR] [--experimental-stdin] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
     "--opt and --bignat write objects no certificate replay covers (--opt rebuilds the replayed object",
     "      with Backend.compileOpt; --bignat checks no certificate at all): each needs --uncertified,",
@@ -322,6 +325,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--embed-cert" :: rest => parseRest { o with embedCert := true } rest
   | "--machine" :: rest => parseRest { o with machine := true } rest
   | "--stdin" :: rest => parseRest { o with stdin := true } rest
+  | "--experimental-stdin" :: rest => parseRest { o with experimentalStdin := true } rest
   | "--stack" :: n :: rest =>
     match n.toNat? with
     | some b => parseRest { o with layout := { o.layout with stack := b }, layoutGiven := true } rest
@@ -392,6 +396,7 @@ def parse : List String → Except String Options
       if o.layoutGiven && o.exe.isNone then throw "--stack and --region apply to --exe"
       if o.machine && o.exe.isNone then throw "--machine applies to --exe"
       if o.stdin && o.exe.isNone then throw "--stdin applies to --exe"
+      if o.experimentalStdin then throw "--experimental-stdin applies to verify-exe"
       if o.stdin && o.machine then throw "cannot combine --stdin with --machine"
       if o.stdin && o.bignat then throw "cannot combine --stdin with --bignat"
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
@@ -1070,6 +1075,13 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     for d in c.wordHints do stdout := stdout.push s!"hint: {d.message}"
   pure (some { outputs, stdout })
 
+/-- Why a standard-input executable is not certified (safety fix, lane L6): its calling
+convention `stdinBytes` has no proved statement yet (`IxCCCorrect.Tier1Stdin` is unproved, the
+root's export wrapper passes its argument as a tagged `Nat`), so an accepted exit status must not
+be read as "certified". -/
+def notCertifiedStdin : String :=
+  "not certified: the stdinBytes convention has no proved statement yet"
+
 /-- `verify-exe`, the kernel under `limits`. -/
 def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Failure IO Plan := do
   let some f := o.verifyExe | failure .usage (cliErr "cli.args" "no executable given")
@@ -1099,9 +1111,9 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       object {v.objectSize} bytes (blake3 {v.claim.elfHash})",
     s!"environment: root {v.claim.env}, role table {roleTable}"]
   if v.exeKind == .bytes then
-    out := out.push "note: kind stdin: the certificate, the claim and the shell are checked; no theorem \
-      yet relates the root's answer to the source on byte input (lane L6 step 5), and the root's \
-      export wrapper still passes its argument as a tagged Nat"
+    unless o.experimentalStdin do
+      failure .rejected (Exe.err "exe.cert.stdin" notCertifiedStdin)
+    out := out.push s!"warning: {notCertifiedStdin}; accepted only because of --experimental-stdin"
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
@@ -1170,6 +1182,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   let mut stdout : Array String := #[]
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let some f := o.exe then
+    if o.stdin then IO.eprintln s!"ixcc: warning: --stdin: {notCertifiedStdin}"
     -- the bytes and the placement of the executable `--exe` or `--machine` writes
     let (exeBytes, p, certInfo?) ← if o.embedCert then do
         let some cliCert := cliCert? | failure .usage (cliErr "cli.args" "cannot combine --embed-cert with --bignat")

@@ -1810,7 +1810,7 @@
       "IxCC/Cfg/Semantics.lean": "fe14c72ca586a32fe1177c62d44fa3e98c9524fdc07324ee05e2a266287adbbf",
       "IxCC/Cfg/Syntax.lean": "e32dc1ec49d2eeb431abfb67e53cf29a783a505899e9bec66ff1ab15e25f9038",
       "IxCC/Cfg/WellFormed.lean": "8ab908e8034a0924e727f2df6b97f87cf84a105787ffb5a736a1cdf0bab9a7a2",
-      "IxCC/Cli.lean": "5cc224f304b5463545ac0759cdef3314da7cdf54e076874ab246bdf7889cefb5",
+      "IxCC/Cli.lean": "ef22c22055b5561f51a3282af5282d650f07cbdf8b1e37dd149ad08163a8f533",
       "IxCC/Cli/Main.lean": "7be6236c6f8081f323107d574bf1663bd8aad86af8612cf1865762f81fd801ff",
       "IxCC/CompileClaim.lean": "2c154f36c99e92a3689828c8222df002c6ee4054a583552bbfc3467803cc0c5d",
       "IxCC/Compiler/Proof.lean": "ce2793b4d4f6765ca4cbd7a2b91bb3ebbe2259462ab27d556e0785a11667b17b",
