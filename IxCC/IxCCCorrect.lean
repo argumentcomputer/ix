@@ -34,6 +34,7 @@ import IxCCCorrect.VerifySound
 import IxCCCorrect.Fence
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.VerifySoundStdin
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC
