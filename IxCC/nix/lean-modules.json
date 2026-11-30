@@ -3751,6 +3751,9 @@
    "imports": ["IxCC.Exe.Machine.Exe", "IxCC.X86.Exe.Machine.Proof.Loaded"]},
   "IxCCTests.Fences.ExeCert":
   {"path": "IxCCTests/Fences/ExeCert.lean", "imports": ["IxCC.Exe.Plain.Exe"]},
+  "IxCCTests.Fences.ExeBytes":
+  {"path": "IxCCTests/Fences/ExeBytes.lean",
+   "imports": ["IxCC.X86.Exe.Bytes.Proof.Calls"]},
   "IxCCTests.Fences.Exe":
   {"path": "IxCCTests/Fences/Exe.lean",
    "imports":
@@ -4026,6 +4029,7 @@
     "IxCCTests.Fences.BackHalf",
     "IxCCTests.Fences.Exe",
     "IxCCTests.Fences.ExeShell",
+    "IxCCTests.Fences.ExeBytes",
     "IxCCTests.Fences.KernelFront",
     "IxCCTests.Fences.BigNat",
     "IxCCTests.Fences.ArrayElf",
@@ -5709,6 +5713,37 @@
   {"path": "IxCC/X86/Exe/Cert.lean",
    "imports":
    ["IxCC.X86.Exe.Write", "IxCC.X86.Exe.Read", "IxCC.Ixon.PureHash"]},
+  "IxCC.X86.Exe.Bytes.Proof.Spec":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Spec.lean",
+   "imports": ["IxCC.X86.Exe.Bytes", "IxCC.X86.Exe.Plain.Proof.Spec"]},
+  "IxCC.X86.Exe.Bytes.Proof.Shell":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Shell.lean",
+   "imports":
+   ["IxCC.X86.Exe.Bytes.Proof.Report", "IxCC.X86.Exe.Plain.Proof.Shell"]},
+  "IxCC.X86.Exe.Bytes.Proof.Report":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Report.lean",
+   "imports": ["IxCC.X86.Exe.Bytes.Proof.Blocks"]},
+  "IxCC.X86.Exe.Bytes.Proof.Cells":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Cells.lean",
+   "imports":
+   ["IxCC.X86.Exe.Bytes",
+    "IxCC.X86.Exe.Machine.Proof.Paths",
+    "IxCC.X86.ByteAgree"]},
+  "IxCC.X86.Exe.Bytes.Proof.Calls":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Calls.lean",
+   "imports":
+   ["IxCC.X86.Exe.Bytes.Proof.Shell", "IxCC.X86.Exe.Bytes.Proof.Build"]},
+  "IxCC.X86.Exe.Bytes.Proof.Build":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Build.lean",
+   "imports":
+   ["IxCC.X86.Exe.Bytes.Proof.Blocks", "IxCC.X86.Exe.Bytes.Proof.Cells"]},
+  "IxCC.X86.Exe.Bytes.Proof.Blocks":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Blocks.lean",
+   "imports":
+   ["IxCC.X86.Exe.Bytes.Proof.Spec", "IxCC.X86.Exe.Plain.Proof.Blocks"]},
+  "IxCC.X86.Exe.Bytes":
+  {"path": "IxCC/X86/Exe/Bytes.lean",
+   "imports": ["IxCC.X86.Exe.Validate", "IxCC.X86.Exe.Code", "IxCC.Rt.Layout"]},
   "IxCC.X86.ExactNat":
   {"path": "IxCC/X86/ExactNat.lean", "imports": ["IxCC.X86.Execution"]},
   "IxCC.X86.EvalExamples":
@@ -8808,7 +8843,10 @@
   "IxCC.Exe":
   {"path": "IxCC/Exe.lean",
    "imports":
-   ["IxCC.X86.Exe.ValidateK", "IxCC.X86.Exe.Machine", "IxCC.CompileClaim"]},
+   ["IxCC.X86.Exe.ValidateK",
+    "IxCC.X86.Exe.Machine",
+    "IxCC.X86.Exe.Bytes",
+    "IxCC.CompileClaim"]},
   "IxCC.Compiler.Proof":
   {"path": "IxCC/Compiler/Proof.lean",
    "imports":
@@ -11332,6 +11370,7 @@
     "IxCC.X86.Exe.Plain.Proof.Parse",
     "IxCC.X86.Exe.Plain.Proof.Shell",
     "IxCC.Exe.Plain.Exe",
+    "IxCC.X86.Exe.Bytes.Proof.Calls",
     "IxCC.Lir.Opt.DivMagic",
     "IxCC.Lir.Opt.Sym",
     "IxCC.Lir.Opt.Check",
