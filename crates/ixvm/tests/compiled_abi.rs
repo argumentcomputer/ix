@@ -12,9 +12,12 @@ use aiur::{
   value::IoType,
 };
 use multi_stark::types::Val;
-use std::sync::{
-  Arc,
-  atomic::{AtomicUsize, Ordering},
+use std::{
+  collections::HashSet,
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
 };
 
 const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
@@ -339,4 +342,226 @@ fn compiled_ixvm_hints_execute_and_reject_tampered_advice_and_streams() {
     .unwrap_err()
     .to_string();
   assert!(err.contains("constant byte mismatch"), "unexpected error: {err}");
+}
+
+fn channel8_probe_program() -> Program {
+  let pair = Type::Tuple { items: vec![Type::Field; 2] };
+  let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
+  let addr_key = Type::Tuple { items: vec![Type::Field, addr32] };
+
+  let mut code = vec![Instruction::Literal {
+    dest: 3,
+    value: ixvm::LAZY_ASSUMED_CHANNEL,
+  }];
+  for r in 4..36 {
+    code.push(Instruction::Literal { dest: r, value: 0 });
+  }
+  let mut sentinel_key = vec![3];
+  sentinel_key.extend(4..36);
+  let mut a_ch8_key = vec![3, 37];
+  a_ch8_key.extend(5..36);
+  let mut b_ch8_key = vec![3, 39];
+  b_ch8_key.extend(5..36);
+  let mut a_ch3_key = vec![41, 37];
+  a_ch3_key.extend(5..36);
+  let mut a_ch2_info_key = vec![44, 37];
+  a_ch2_info_key.extend(5..36);
+  let mut b_ch4_info_key = vec![47, 39];
+  b_ch4_info_key.extend(5..36);
+
+  code.extend([
+    Instruction::Hint {
+      channel: "ixvm.io.tag".into(),
+      key_type: addr_key.clone(),
+      r#type: Type::Field,
+      key: sentinel_key,
+      dest: vec![36],
+    },
+    Instruction::AssertEq {
+      left: vec![36],
+      right: vec![0],
+      message: Some("ch8 sentinel mismatch".into()),
+      runtime_check: true,
+    },
+    Instruction::Literal { dest: 37, value: 1 },
+    Instruction::Hint {
+      channel: "ixvm.io.tag".into(),
+      key_type: addr_key.clone(),
+      r#type: Type::Field,
+      key: a_ch8_key,
+      dest: vec![38],
+    },
+    Instruction::AssertEq {
+      left: vec![38],
+      right: vec![1],
+      message: Some("ch8 needed addr mismatch".into()),
+      runtime_check: true,
+    },
+    Instruction::Literal { dest: 39, value: 2 },
+    Instruction::Hint {
+      channel: "ixvm.io.tag".into(),
+      key_type: addr_key.clone(),
+      r#type: Type::Field,
+      key: b_ch8_key,
+      dest: vec![40],
+    },
+    Instruction::AssertEq {
+      left: vec![40],
+      right: vec![2],
+      message: Some("ch8 skipped addr mismatch".into()),
+      runtime_check: true,
+    },
+    Instruction::Literal { dest: 41, value: 3 },
+    Instruction::Hint {
+      channel: "ixvm.io.tag".into(),
+      key_type: addr_key.clone(),
+      r#type: Type::Field,
+      key: a_ch3_key,
+      dest: vec![42],
+    },
+    Instruction::Literal { dest: 43, value: 99 },
+    Instruction::AssertEq {
+      left: vec![42],
+      right: vec![43],
+      message: Some("ch3 tag mismatch".into()),
+      runtime_check: true,
+    },
+    Instruction::Literal { dest: 44, value: 2 },
+    Instruction::Hint {
+      channel: "ixvm.io.info".into(),
+      key_type: addr_key.clone(),
+      r#type: pair.clone(),
+      key: a_ch2_info_key,
+      dest: vec![45, 46],
+    },
+    Instruction::Literal { dest: 47, value: 4 },
+    Instruction::Hint {
+      channel: "ixvm.io.info".into(),
+      key_type: addr_key,
+      r#type: pair,
+      key: b_ch4_info_key,
+      dest: vec![48, 49],
+    },
+    Instruction::Ret { value: vec![] },
+  ]);
+
+  Program {
+    version: VERSION,
+    modulus: GOLDILOCKS,
+    functions: vec![Function {
+      name: "IxVM::verify_claim".into(),
+      params: vec![Type::Field; 3],
+      result: Type::Tuple { items: vec![] },
+      registers: 50,
+      code,
+    }],
+    enums: vec![],
+    tables: vec![],
+    maps: vec![],
+    entries: vec![Entry {
+      name: "IxVM::verify_claim".into(),
+      function: 0,
+      inputs: vec![IoType::Field; 3],
+      output: None,
+    }],
+  }
+}
+
+#[test]
+fn channel8_lazy_assumed_hints_and_info_key_observer() {
+  let field = NativeField::<Val>::new();
+  let prog = channel8_probe_program().check_field::<Val>().unwrap();
+
+  let mut unread = [0u8; 32];
+  unread[0] = 9;
+  let mut addr_a = [0u8; 32];
+  addr_a[0] = 1;
+  let mut addr_b = [0u8; 32];
+  addr_b[0] = 2;
+
+  let to_key = |a: [u8; 32]| a.into_iter().map(u64::from).collect::<Vec<_>>();
+  let streams = Streams(vec![
+    Stream { channel: 2, key: to_key(unread), values: vec![0x11] },
+    Stream { channel: 2, key: to_key(addr_a), values: vec![0xAB, 0xCD] },
+    Stream { channel: 3, key: to_key(addr_a), values: vec![99] },
+    Stream { channel: 4, key: to_key(addr_b), values: vec![0xEE] },
+  ]);
+  let advice = aiur::library::advice::Advice::from_streams(field, &streams)
+    .unwrap();
+
+  // 1. Unhinted default (`needed_assumed: None`): sentinel & all ch8 queries
+  //    return 0 (disabled / eager fallback), while InfoKeyObserver records
+  //    only actually queried channel-2 addresses.
+  let info_obs = Arc::new(ixvm::InfoKeyObserver::new());
+  let unhinted_args = field.decode(&[0, 0, 0]).unwrap();
+  let unhinted = ixvm::prepare_streams(&prog, &streams).unwrap();
+  let rec = unhinted
+    .execute("IxVM::verify_claim", unhinted_args.clone())
+    .unwrap();
+  assert!(rec.output.is_empty());
+
+  let observed_hints = ixvm::prepare_advice_with_shared_and_lazy(
+    &prog,
+    &advice,
+    None,
+    None,
+    Some(Arc::clone(&info_obs)),
+  )
+  .unwrap();
+  let rec = observed_hints
+    .execute("IxVM::verify_claim", unhinted_args)
+    .unwrap();
+  assert!(rec.output.is_empty());
+  assert_eq!(info_obs.len(), 1);
+  let captured = info_obs.snapshot_ch2();
+  assert!(captured.contains(&addr_a));
+  assert!(!captured.contains(&unread));
+  assert!(!captured.contains(&addr_b));
+
+  // 2. Hinted (`needed_assumed: Some({addr_a})`): sentinel -> 1 (enabled),
+  //    addr_a -> 0 (LOAD), addr_b -> 1 (SKIP), ch3 -> 99.
+  let needed = Arc::new(captured);
+  let hinted_args = field.decode(&[1, 0, 1]).unwrap();
+  let hinted_cfg = ixvm::AdviceConfig {
+    needed_assumed: Some(Arc::clone(&needed)),
+    ..ixvm::AdviceConfig::default()
+  };
+  let hinted =
+    ixvm::prepare_streams_with(&prog, &streams, &hinted_cfg).unwrap();
+  let rec =
+    hinted.hints.execute("IxVM::verify_claim", hinted_args.clone()).unwrap();
+  assert!(rec.output.is_empty());
+
+  let shared_hinted = ixvm::prepare_advice_with_shared_and_lazy(
+    &prog,
+    &advice,
+    None,
+    Some(needed),
+    None,
+  )
+  .unwrap();
+  let rec = shared_hinted
+    .execute("IxVM::verify_claim", hinted_args.clone())
+    .unwrap();
+  assert!(rec.output.is_empty());
+
+  // 3. Negative control (0 TCB): omitting `addr_a` from the allowlist tells
+  //    the circuit to skip a required constant (returns 1 instead of 0), which
+  //    fails closed.
+  let empty_needed = Arc::new(HashSet::new());
+  let bad_cfg = ixvm::AdviceConfig {
+    needed_assumed: Some(empty_needed),
+    ..ixvm::AdviceConfig::default()
+  };
+  let bad_hinted =
+    ixvm::prepare_streams_with(&prog, &streams, &bad_cfg).unwrap();
+  let err = bad_hinted
+    .hints
+    .execute("IxVM::verify_claim", hinted_args)
+    .unwrap_err()
+    .to_string();
+  assert!(
+    err.contains("ch8 needed addr mismatch"),
+    "unexpected error: {err}"
+  );
 }

@@ -77,8 +77,10 @@ fn cpu_verification_ignores_gpu_prover_environment() {
   }
   let (program, artifact) = fixture();
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
-  // A CPU prover must still reject a request for device-derived lookups.
-  assert!(Backend::for_batch(&plan, parameters()).is_err());
+  // CPU proving supports shape-only lookup witnesses when requested, and must
+  // produce byte-identical proofs to materialized host lookup buffers.
+  let shape_only = Backend::for_batch(&plan, parameters()).unwrap();
+  assert!(shape_only.gpu_lookup_only);
   let backend = Backend::for_batch_verification(&plan, parameters()).unwrap();
   assert!(!backend.gpu_lookup_only);
   let record = program.execute("root", vec![3]).unwrap();
@@ -93,6 +95,21 @@ fn cpu_verification_ignores_gpu_prover_environment() {
       multi_stark::batch::Retention::Regenerate,
     )
     .unwrap();
+  let shape_only_witness = shape_only.generate(&record, "root", &[3]).unwrap();
+  let shape_only_proof = shape_only
+    .prove_batch(
+      "root",
+      &[3],
+      &[9],
+      shape_only_witness,
+      1,
+      multi_stark::batch::Retention::Regenerate,
+    )
+    .unwrap();
+  assert_eq!(
+    shape_only_proof.to_bytes().unwrap(),
+    proof.to_bytes().unwrap()
+  );
   let key =
     VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap()).unwrap();
   key.verify(&[backend.claim("root", &[3], &[9]).unwrap()], &proof).unwrap();

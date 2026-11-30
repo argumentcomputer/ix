@@ -13,9 +13,11 @@ use aiur::{
     stark::{Backend, Parameters, VerifyingKey, planning::Options},
   },
 };
+use ixvm::fft::{FftSummary, mega, ms_per_gbfly, pct, ratio_u128};
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use serde_json::{Value, json};
 use std::{
+  collections::HashSet,
   error::Error,
   fmt::Write as _,
   path::{Path, PathBuf},
@@ -30,7 +32,7 @@ use std::{
 const USAGE: &str = "usage: ixvm-proof bench-compare COMPILED.ixa HANDWRITTEN.ixa \
   [--cases CASES.ixt] [--fixture FIXTURE.ixf] [--filter SUBSTR]... \
   [--prove SUBSTR]... [--prove-all] [--pin PIN.json] [--advice ADVICE.ixa] \
-  [--controls] [--wrap-check] [--ix-prover-bin PATH] \
+  [--lazy-assumed] [--controls] [--wrap-check] [--ix-prover-bin PATH] \
   [--single-circuit LAYOUT.json FIXED.bin] [--single-circuit-bin PATH] \
   [--exec-samples N] [--out-dir DIR] [--markdown-out PATH] [--report-out PATH]";
 
@@ -44,6 +46,7 @@ struct BenchConfig {
   prove_all: bool,
   pin: Option<String>,
   advice: Option<String>,
+  lazy_assumed: bool,
   controls: bool,
   wrap_check: bool,
   ix_prover_bin: Option<String>,
@@ -66,6 +69,7 @@ fn parse_config(
   let mut prove_all = false;
   let mut pin = None;
   let mut advice = None;
+  let mut lazy_assumed = false;
   let mut controls = false;
   let mut wrap_check = false;
   let mut ix_prover_bin = None;
@@ -97,6 +101,7 @@ fn parse_config(
       "--advice" => {
         advice = Some(raw.next().ok_or("--advice requires ADVICE.ixa")?);
       },
+      "--lazy-assumed" => lazy_assumed = true,
       "--controls" => controls = true,
       "--wrap-check" => wrap_check = true,
       "--ix-prover-bin" => {
@@ -160,6 +165,7 @@ fn parse_config(
     prove_all,
     pin,
     advice,
+    lazy_assumed,
     controls,
     wrap_check,
     ix_prover_bin,
@@ -258,7 +264,7 @@ fn verify_pin_with_control(
   }))
 }
 
-fn resolve_sibling_bin(
+pub(super) fn resolve_sibling_bin(
   explicit: Option<&str>,
   relative: &[&str],
   label: &str,
@@ -323,11 +329,15 @@ fn run_exec_case(
   program: &CheckedProgram<NativeField<Val>>,
   invocation: &Invocation,
   advice_program: Option<&Program>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  info_observer: Option<Arc<ixvm::InfoKeyObserver>>,
   exec_samples: usize,
 ) -> Result<ExecOutcome, Box<dyn Error>> {
   let args = program.field().decode(&invocation.args)?;
   let cfg = ixvm::AdviceConfig {
     program: advice_program,
+    needed_assumed,
+    info_observer,
     ..ixvm::AdviceConfig::default()
   };
   let prepared = ixvm::prepare_streams_with(program, &invocation.streams, &cfg)?;
@@ -397,6 +407,7 @@ struct ProveSideResult {
   shards: usize,
   security_bits: usize,
   key_digest: String,
+  fft: FftSummary,
   controls: Option<Value>,
   wrap_check: Option<Value>,
 }
@@ -419,6 +430,8 @@ impl ProveSideResult {
       "shards": self.shards,
       "conjectured_security_bits": self.security_bits,
       "key_digest": self.key_digest,
+      "ms_per_gbfly": ms_per_gbfly(self.prove_ms, self.fft.total_fft_butterflies),
+      "fft": self.fft.to_json_top(15),
       "controls": self.controls,
       "wrap_check": self.wrap_check,
     })
@@ -468,6 +481,7 @@ fn prove_one(
   backend: &Backend<'_, '_, NativeField<Val>>,
   invocation: &Invocation,
   advice_program: Option<&Program>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
   run_controls: bool,
   wrap_check_bin: Option<&Path>,
   out_prefix: &Path,
@@ -481,6 +495,8 @@ fn prove_one(
     divmod64_override: None,
     divmod64_calls: divmod64_counter.clone(),
     read_observer: read_observer.clone(),
+    needed_assumed,
+    info_observer: None,
   };
   let prepared = ixvm::prepare_streams_with(program, &invocation.streams, &cfg)?;
   let guess_channels = prepared.guess_channels;
@@ -505,6 +521,7 @@ fn prove_one(
     .ok_or("the proving plan has no incremental layout")?;
   let exec_stats = backend.execution_statistics(&record);
   let summary = super::summarize_statistics(&exec_stats);
+  let fft = FftSummary::from_layout(&exec_stats, layout);
   let run = backend.prove_incremental_timed(
     &record,
     &invocation.entry,
@@ -584,6 +601,7 @@ fn prove_one(
     shards: proof.proofs.len(),
     security_bits: backend.parameters().conjectured_bits(),
     key_digest: blake3::hash(&key).to_hex().to_string(),
+    fft,
     controls,
     wrap_check,
   })
@@ -804,11 +822,11 @@ fn render_markdown(
     let _ = writeln!(md, "\n### 2. Multi-Chip STARK Prove / Verify / Negative Controls / CompressWrap\n");
     let _ = writeln!(
       md,
-      "| Case | Impl | Active Circuits | Active S1 Cols | S1 Words | Exec (ms) | Trace (ms) | Prove (ms) | Verify (ms) | Proof (MB) | Controls | CompressWrap |"
+      "| Case | Impl | Active Circuits | Active S1 Cols | S1 Words | FFT (M-bfly) | LDE (M-cells) | Exec (ms) | Trace (ms) | Prove (ms) | ms/G-bfly | Verify (ms) | Proof (MB) | Controls | CompressWrap |"
     );
     let _ = writeln!(
       md,
-      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"
+      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"
     );
     for item in proved {
       for side in [&item.compiled, &item.handwritten] {
@@ -828,21 +846,123 @@ fn render_markdown(
         };
         let _ = writeln!(
           md,
-          "| {} | {} | {}/{} | {} | {} | {:.2} | {:.2} | {:.1} | {:.2} | {:.2} | {} | {} |",
+          "| {} | {} | {}/{} | {} | {} | {:.3} | {:.3} | {:.2} | {:.2} | {:.1} | {:.1} | {:.2} | {:.2} | {} | {} |",
           escape_md(&item.label),
           side.impl_label,
           side.active_circuits,
           side.total_circuits,
           side.active_stage1_cols,
           side.stage1_words,
+          mega(side.fft.total_fft_butterflies),
+          mega(side.fft.lde_cells),
           side.exec_ms,
           side.trace_ms,
           side.prove_ms,
+          ms_per_gbfly(side.prove_ms, side.fft.total_fft_butterflies),
           side.verify_ms,
           mb(side.proof_bytes),
           ctrl,
           wrap,
         );
+      }
+    }
+
+    let _ = writeln!(
+      md,
+      "\n### 2b. MultiSTARK v6 FFT/NTT Cost Breakdown & Top-15 Circuits\n"
+    );
+    let _ = writeln!(
+      md,
+      "| Case | Impl | S1 (M-bfly) | S2 (M-bfly) | Q (M-bfly) | Exact Total (M-bfly) | Full-Domain (M-bfly) | LDE Cells (M) | FRI LDE (M) | S1 / S2 / Q Words (M) | ms/G-bfly |"
+    );
+    let _ = writeln!(
+      md,
+      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+    );
+    for item in proved {
+      for side in [&item.compiled, &item.handwritten] {
+        let f = &side.fft;
+        let _ = writeln!(
+          md,
+          "| {} | {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} / {:.3} / {:.3} | {:.1} |",
+          escape_md(&item.label),
+          side.impl_label,
+          mega(f.s1_fft_butterflies),
+          mega(f.s2_fft_butterflies),
+          mega(f.q_fft_butterflies),
+          mega(f.total_fft_butterflies),
+          mega(f.full_domain_butterflies),
+          mega(f.lde_cells),
+          mega(f.fri_lde_cells),
+          mega(f.stage1_words),
+          mega(f.stage2_words),
+          mega(f.quotient_words),
+          ms_per_gbfly(side.prove_ms, f.total_fft_butterflies),
+        );
+      }
+      let cf = &item.compiled.fft;
+      let hf = &item.handwritten.fft;
+      let prove_ratio = if item.handwritten.prove_ms > 0.0 {
+        item.compiled.prove_ms / item.handwritten.prove_ms
+      } else {
+        0.0
+      };
+      let _ = writeln!(
+        md,
+        "| {} | **Ratio (Comp/Hand)** | {:.2}x | {:.2}x | {:.2}x | **{:.2}x** | {:.2}x | {:.2}x | {:.2}x | {:.2}x / {:.2}x / {:.2}x | prove {:.2}x |",
+        escape_md(&item.label),
+        ratio_u128(cf.s1_fft_butterflies, hf.s1_fft_butterflies),
+        ratio_u128(cf.s2_fft_butterflies, hf.s2_fft_butterflies),
+        ratio_u128(cf.q_fft_butterflies, hf.q_fft_butterflies),
+        ratio_u128(cf.total_fft_butterflies, hf.total_fft_butterflies),
+        ratio_u128(cf.full_domain_butterflies, hf.full_domain_butterflies),
+        ratio_u128(cf.lde_cells, hf.lde_cells),
+        ratio_u128(cf.fri_lde_cells, hf.fri_lde_cells),
+        ratio_u128(cf.stage1_words, hf.stage1_words),
+        ratio_u128(cf.stage2_words, hf.stage2_words),
+        ratio_u128(cf.quotient_words, hf.quotient_words),
+        prove_ratio,
+      );
+    }
+
+    for item in proved {
+      for side in [&item.compiled, &item.handwritten] {
+        let top = side.fft.top_circuits(15);
+        if top.is_empty() {
+          continue;
+        }
+        let _ = writeln!(
+          md,
+          "\n#### Top {} Circuits by FFT Cost — {} ({})\n",
+          top.len(),
+          escape_md(&item.label),
+          side.impl_label
+        );
+        let _ = writeln!(
+          md,
+          "| # | Circuit | Raw Rows | Padded H | W1 | W2 | Q | Exact FFT (M-bfly) | Share | Full-Domain (M-bfly) | LDE Cells (M) |"
+        );
+        let _ = writeln!(
+          md,
+          "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+        );
+        for (rank, c) in top.iter().enumerate() {
+          let _ = writeln!(
+            md,
+            "| {} | `{}` | {} | {} | {} | {} | {} | {:.3} | {:.1}% | {:.3} | {:.3} |",
+            rank + 1,
+            escape_md(&c.name),
+            c.raw_rows,
+            c.padded_rows,
+            c.stage1_cols,
+            c.stage2_cols,
+            c.quotient_degree,
+            mega(c.total_fft_butterflies),
+            pct(c.total_fft_ops, side.fft.total_fft_ops),
+            mega(c.full_domain_butterflies),
+            mega(c.lde_cells),
+          );
+        }
       }
     }
   }
@@ -956,19 +1076,32 @@ pub(super) fn run(
   }
 
   let mut parity_rows = Vec::with_capacity(cases.len());
+  let mut case_needed: Vec<Option<Arc<HashSet<[u8; 32]>>>> =
+    Vec::with_capacity(cases.len());
   for case in &cases {
-    let comp_exec = run_exec_case(
-      &compiled.program,
-      &case.invocation,
-      advice_program.as_ref(),
-      cfg.exec_samples,
-    )?;
+    let info_obs =
+      cfg.lazy_assumed.then(|| Arc::new(ixvm::InfoKeyObserver::new()));
     let hand_exec = run_exec_case(
       &handwritten.program,
       &case.invocation,
       None,
+      None,
+      info_obs.clone(),
       cfg.exec_samples,
     )?;
+    let needed_assumed = info_obs.and_then(|obs| {
+      (hand_exec.accepted && !obs.is_empty())
+        .then(|| Arc::new(obs.snapshot_ch2()))
+    });
+    let comp_exec = run_exec_case(
+      &compiled.program,
+      &case.invocation,
+      advice_program.as_ref(),
+      needed_assumed.clone(),
+      None,
+      cfg.exec_samples,
+    )?;
+    case_needed.push(needed_assumed);
     let parity_ok = comp_exec.accepted == hand_exec.accepted;
     let verdict_ok =
       comp_exec.accepted == case.accept && hand_exec.accepted == case.accept;
@@ -1059,6 +1192,7 @@ pub(super) fn run(
         &compiled_backend,
         &case.invocation,
         advice_program.as_ref(),
+        case_needed[idx].clone(),
         cfg.controls,
         wrap_bin.as_deref(),
         &comp_prefix,
@@ -1069,6 +1203,7 @@ pub(super) fn run(
         &hand_plan,
         &hand_backend,
         &case.invocation,
+        None,
         None,
         cfg.controls,
         wrap_bin.as_deref(),
@@ -1220,6 +1355,7 @@ mod tests {
         "Defn",
         "--pin",
         "comp.pin.json",
+        "--lazy-assumed",
         "--controls",
         "--wrap-check",
         "--exec-samples",
@@ -1235,6 +1371,7 @@ mod tests {
     assert_eq!(cfg.fixture.as_deref(), Some("nat-add-comm.ixf"));
     assert_eq!(cfg.filters, vec!["Reveal"]);
     assert_eq!(cfg.prove_filters, vec!["Defn"]);
+    assert!(cfg.lazy_assumed);
     assert!(cfg.controls);
     assert!(cfg.wrap_check);
     assert_eq!(cfg.exec_samples, 5);

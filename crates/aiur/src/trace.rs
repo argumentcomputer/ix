@@ -42,8 +42,16 @@ pub(crate) const DEVICE_MAPS: &[&str] = &[
 /// The hint channels device population evaluates, in the order of their
 /// kinds in `cuda/population.cu`.
 #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
-pub(crate) const DEVICE_HINTS: &[&str] =
-  &["u32.bytes", "u32.sub", "u32.add", "u32.add3", "u32.lt", "bytes_le"];
+pub(crate) const DEVICE_HINTS: &[&str] = &[
+  "u32.bytes",
+  "u32.sub",
+  "u32.add",
+  "u32.add3",
+  "u32.lt",
+  "bytes_le",
+  "ixcc.divmod",
+  "ixcc.divmod64",
+];
 
 /// Per function of `trace`: the other functions sharing its representative
 /// chip, in which a depth slot reading one of its rows also looks.
@@ -402,6 +410,8 @@ pub struct TracePlan<'a, B: FieldBackend = PrimeField> {
   callables: FxHashMap<String, usize>,
   members: Vec<usize>,
   fills: Vec<plan::FillPlan<B>>,
+  #[cfg(feature = "stark")]
+  gap_fills: Vec<Option<plan::FillPlan<B>>>,
   depth: depth::DepthPlan<B::Word>,
 }
 
@@ -767,7 +777,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
       &mut lookup_arities,
       group_lookups,
     )?;
-    let fills = artifact
+    let fills: Vec<_> = artifact
       .functions
       .iter()
       .map(|f| plan::FillPlan::compile(f, &callables, program))
@@ -775,6 +785,18 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
     let depth = depth::DepthPlan::compile(
       &artifact, &chips, &callables, &members, program,
     )?;
+    #[cfg(feature = "stark")]
+    let gap_fills = fills
+      .iter()
+      .enumerate()
+      .map(|(f, fill)| {
+        let chip = members[f];
+        let width = artifact.chips[chip].width;
+        depth
+          .gap_columns(chip, width)
+          .map(|needed| fill.prune_for_columns(&needed))
+      })
+      .collect();
     let sccs = depth::function_sccs(&artifact)?;
     if sccs.iter().any(|&s| s != depth::NO_SCC)
       && program.depth.as_deref() != Some(sccs.as_slice())
@@ -785,7 +807,16 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
           .into(),
       );
     }
-    Ok(Self { program: shared, artifact, callables, members, fills, depth })
+    Ok(Self {
+      program: shared,
+      artifact,
+      callables,
+      members,
+      fills,
+      #[cfg(feature = "stark")]
+      gap_fills,
+      depth,
+    })
   }
 
   pub fn artifact(&self) -> &TraceArtifact<B::Word> {
@@ -1109,7 +1140,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
                 row,
                 field,
                 &mut buffer,
-                &mut ranges,
+                Some(&mut ranges),
               )
             })
             .map_err(|e| format!("{} query {query}: {e}", plan.name))?;
@@ -1265,7 +1296,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
             row,
             field,
             &mut buffer,
-            &mut ranges,
+            Some(&mut ranges),
           )
           .map_err(|e| format!("{} query {query}, depth: {e}", plan.name))?;
         offsets[self.members[function]] += 1;
@@ -1314,7 +1345,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
                 row,
                 field,
                 &mut state.1,
-                &mut state.2,
+                Some(&mut state.2),
               )
             })
             .map_err(|error| format!("{} query {query}: {error}", plan.name))?;

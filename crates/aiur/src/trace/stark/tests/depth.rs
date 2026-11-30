@@ -476,3 +476,83 @@ fn unsegmented_vectorized_rom_row_weight_enforced() {
   .unwrap_err();
   assert!(err.contains("2^39"), "{err}");
 }
+
+#[test]
+fn deferred_depth_ranges_match_eager_single_and_multi_shard_proofs() {
+  let (program, trace) = depth_fixture();
+  let plan = TracePlan::new(&program, trace).unwrap();
+  let entry = "Depth::run";
+  let x = at(12);
+  let record = program.execute(entry, vec![x]).unwrap();
+  let batch = Backend::for_batch_below_floor(&plan, toy_parameters()).unwrap();
+  let stage = batch.generate_stage_1(&record, entry, &[x]).unwrap();
+
+  for rows in [64usize, 4usize] {
+    let expected = batch
+      .prove_batch_stage_1(
+        entry,
+        &[x],
+        &record.output,
+        stage.clone(),
+        rows,
+        Retention::Retain,
+      )
+      .unwrap()
+      .to_bytes()
+      .unwrap();
+    let layout = batch.uniform_layout(&record, rows).unwrap();
+    if rows == 4 {
+      assert!(layout.shards.len() > 1);
+    } else {
+      assert_eq!(layout.shards.len(), 1);
+    }
+    for retention in [Retention::Retain, Retention::Regenerate] {
+      for pipeline in [false, true] {
+        let actual = batch
+          .prove_incremental_timed(
+            &record,
+            entry,
+            &[x],
+            &record.output,
+            &layout,
+            retention,
+            pipeline,
+          )
+          .unwrap()
+          .proof
+          .to_bytes()
+          .unwrap();
+        assert_eq!(
+          actual, expected,
+          "rows={rows} retention={retention:?} pipeline={pipeline}"
+        );
+      }
+    }
+    // `prepare_host` + `prove_prepared` (called twice on the same handle) must
+    // also match byte-for-byte with deferred host gap-limb counting.
+    let host = batch.prepare_host(record.clone(), entry, &[x]).unwrap();
+    for pass in 0..2 {
+      let actual = batch
+        .prove_prepared(&host, &record.output, &layout, Retention::Regenerate, None)
+        .unwrap()
+        .proof
+        .to_bytes()
+        .unwrap();
+      assert_eq!(actual, expected, "prepare_host rows={rows} pass={pass}");
+    }
+  }
+  // Standalone `prepare_incremental` (using pruned `gap_fills` + `count_gaps`)
+  // must produce identical fixed-table counts for arbitrary-order shard builds.
+  let layout = batch.uniform_layout(&record, 4).unwrap();
+  let prepared = batch.prepare_incremental(&record, Some((entry, &[x]))).unwrap();
+  let mut shard0 =
+    batch.incremental_witness(&prepared, &layout.shards[0]).unwrap();
+  let range16 = batch
+    .names
+    .iter()
+    .position(|n| n == "<table:Depth::range16_inputs>")
+    .unwrap();
+  let table = shard0.traces.swap_remove(range16).materialize();
+  assert_eq!(table.values[0], Val::from_u64(12));
+  assert_eq!(table.values[1], Val::from_u64(10));
+}
