@@ -654,7 +654,7 @@ def arrTablesOf (P : Program) (pairs : List (Nat × Cfg.Fun)) : RTables :=
 
 theorem arrTablesOf_noRaw (P : Program) (pairs : List (Nat × Cfg.Fun)) :
     Rt.Lower.NoRaw (arrTablesOf P pairs) :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 theorem arrTablesOf_ctors (P : Program) (pairs : List (Nat × Cfg.Fun)) :
     (arrTablesOf P pairs).ctors = P.base.ctors := rfl

@@ -101,7 +101,7 @@ theorem frame_step {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Progr
     · exact .inr (rawPure_of_flows pureRhs raw
         (before.cursor.instrOk head accepted rawChecked range))
   obtain ⟨same, result⟩ := cursor_step (source := {source with rest := .bind x rhs :: rest})
-    (tablesOf_boolsOk P pairs) pow gcd before.lookup position
+    (tablesOf_boolsOk P pairs) (fun _ => rfl) pow gcd before.lookup position
     before.words before.raws before.compatible before.bounded supply rfl pureRhs real flows
     sourceEffect mem context callers
   refine ⟨same, ?_⟩

@@ -537,6 +537,138 @@ theorem rawPrimCode_mono {f : Fir.FunId} {T : Tables} {x : Nat} {op : Lam.Prim} 
         Mono.bind' (Mono.wordRaw64' _ _ _ _) (fun _ => Mono.checked64' _ _))
   · exact withOperands_mono (fun las => primitive_mono f T x _ las) h hl ho
 
+/-! ## Arbitrary-precision `Nat` code (`splice`) -/
+
+theorem putAll_get?_lt {d : NatMap PBlock} {k : Nat} :
+    ∀ {l : Nat} {bs : List PBlock}, k < l → (putAll d l bs).get? k = d.get? k := by
+  intro l bs
+  induction bs generalizing d l with
+  | nil => intro _; rfl
+  | cons b bs ih =>
+    intro hk
+    show (putAll (d.insert l b) (l + 1) bs).get? k = d.get? k
+    rw [ih (by omega), NatMap.get?_insert_ne _ _ (by omega)]
+
+theorem putAll_get?_ge {d : NatMap PBlock} {k : Nat} :
+    ∀ {l : Nat} {bs : List PBlock}, l + bs.length ≤ k → (putAll d l bs).get? k = d.get? k := by
+  intro l bs
+  induction bs generalizing d l with
+  | nil => intro _; rfl
+  | cons b bs ih =>
+    intro hk
+    simp only [List.length_cons] at hk
+    show (putAll (d.insert l b) (l + 1) bs).get? k = d.get? k
+    rw [ih (by omega), NatMap.get?_insert_ne _ _ (by omega)]
+
+theorem putAll_get?_some {d : NatMap PBlock} {k : Nat} {b : PBlock} :
+    ∀ {l : Nat} {bs : List PBlock}, (putAll d l bs).get? k = some b →
+      d.get? k = some b ∨ (l ≤ k ∧ k < l + bs.length) := by
+  intro l bs
+  induction bs generalizing d l with
+  | nil => intro h; exact .inl h
+  | cons c bs ih =>
+    intro h
+    change (putAll (d.insert l c) (l + 1) bs).get? k = some b at h
+    simp only [List.length_cons]
+    rcases ih h with h' | ⟨h1, h2⟩
+    · rw [NatMap.get?_insert] at h'
+      split at h'
+      · exact .inr ⟨by omega, by omega⟩
+      · exact .inl h'
+    · exact .inr ⟨by omega, by omega⟩
+
+/-- `splice` closes the open block and opens its join: it grows the chunk. -/
+theorem Mono.splice' (mk : Nat → PTerm × List PBlock) (ps : List Lir.VReg) : Mono (splice mk ps) := by
+  intro st a st' h hl ho
+  have hrun : (splice mk ps).run st = .ok ((), { st with
+      done := (putAll st.done st.next (mk st.next).2).insert st.cur
+        { params := st.params, body := st.acc.reverse, term := (mk st.next).1 }
+      cur := st.next + (mk st.next).2.length, params := ps, acc := []
+      next := st.next + (mk st.next).2.length + 1 }) := rfl
+  rw [hrun] at h
+  cases h
+  have hcur := hl.cur
+  refine ⟨⟨?_, Nat.le_refl _, fun {j b} hj => ?_, fun _ => .inr
+      ⟨{ params := st.params, body := st.acc.reverse, term := (mk st.next).1 }, ?_, rfl,
+        List.prefix_refl _⟩⟩,
+    ⟨?_, fun {j b} hj => ?_⟩, ?_⟩
+  · show st.next ≤ st.next + (mk st.next).2.length + 1
+    omega
+  · have hjn := hl.done hj
+    have hjc : j ≠ st.cur := by intro e; subst e; rw [ho] at hj; cases hj
+    show ((putAll st.done st.next (mk st.next).2).insert st.cur _).get? j = some b
+    rw [NatMap.get?_insert_ne _ _ hjc, putAll_get?_lt hjn]
+    exact hj
+  · exact NatMap.get?_insert_self _ _ _
+  · show st.next + (mk st.next).2.length < st.next + (mk st.next).2.length + 1
+    omega
+  · change ((putAll st.done st.next (mk st.next).2).insert st.cur _).get? j = some b at hj
+    show j < st.next + (mk st.next).2.length + 1
+    rw [NatMap.get?_insert] at hj
+    split at hj
+    · omega
+    · rcases putAll_get?_some hj with h' | ⟨_, h2⟩
+      · have := hl.done h'; omega
+      · omega
+  · show ((putAll st.done st.next (mk st.next).2).insert st.cur _).get?
+      (st.next + (mk st.next).2.length) = none
+    rw [NatMap.get?_insert_ne _ _ (by omega), putAll_get?_ge (Nat.le_refl _)]
+    cases hd : st.done.get? (st.next + (mk st.next).2.length) with
+    | none => rfl
+    | some b => have := hl.done hd; omega
+
+theorem natSafe2_mono (s : Fir.FunId) (x : Nat) (a b : Lir.Arg) (body : Lir.Arg → List Lir.Stmt)
+    (res : Lir.Arg → Lir.Arg) : Mono (natSafe2 s x a b body res) := by
+  unfold natSafe2
+  repeat (first
+    | with_reducible exact Mono.pure' _
+    | with_reducible exact Mono.emit' _
+    | with_reducible exact Mono.freshReg'
+    | with_reducible exact Mono.splice' _ _
+    | with_reducible apply Mono.bind'
+    | with_reducible intro _
+    | unfold assign
+    | unfold temp
+    | unfold bin)
+
+theorem natOvf2_mono (s : Fir.FunId) (x : Nat) (a b : Lir.Arg) (body : List Lir.Stmt)
+    (test : PEdge → PEdge → PTerm) (fin : List Lir.Stmt) (res : Lir.Arg) :
+    Mono (natOvf2 s x a b body test fin res) := by
+  unfold natOvf2
+  repeat (first
+    | with_reducible exact Mono.pure' _
+    | with_reducible exact Mono.emit' _
+    | with_reducible exact Mono.freshReg'
+    | with_reducible exact Mono.splice' _ _
+    | with_reducible apply Mono.bind'
+    | with_reducible intro _
+    | unfold assign
+    | unfold temp
+    | unfold bin)
+
+theorem natSlowCode_mono (f : Fir.FunId) (T : Tables) (s : Fir.FunId) (x : Nat) (op : Lam.Prim)
+    (las : List Lir.Arg) : Mono (natSlowCode f T s x op las) := by
+  unfold natSlowCode
+  split
+  all_goals
+    repeat (first
+      | with_reducible exact Mono.pure' _
+      | with_reducible exact Mono.freshReg'
+      | with_reducible exact Mono.throw' _
+      | with_reducible exact Mono.splice' _ _
+      | with_reducible exact natSafe2_mono _ _ _ _ _ _
+      | with_reducible exact natOvf2_mono _ _ _ _ _ _ _ _
+      | with_reducible apply Mono.bind'
+      | with_reducible intro _
+      | split)
+
+theorem primCode_mono (f : Fir.FunId) (T : Tables) (x : Nat) (op : Lam.Prim) (las : List Lir.Arg) :
+    Mono (primCode f T x op las) := by
+  unfold primCode
+  split
+  · exact natSlowCode_mono f T _ x op las
+  · exact primitive_mono f T x op las
+
 /-- **An instruction that continues its block keeps it open and grows the
 chunk.** -/
 theorem instr_mono {f : Fir.FunId} {T : Tables} {i : Cfg.Instr} {st st' : St}
@@ -551,7 +683,7 @@ theorem instr_mono {f : Fir.FunId} {T : Tables} {i : Cfg.Instr} {st st' : St}
   | .bind x (.fir (.prim op as)), h =>
     cases hr : rawPrim T f x op as
     · rw [instr_prim_tagged hr] at h
-      exact withOperands_mono (fun las => primitive_mono f T x op las) h hl ho
+      exact withOperands_mono (fun las => primCode_mono f T x op las) h hl ho
     · rw [instr_prim_raw hr] at h
       exact rawPrimCode_mono h hl ho
   | .bind x (.fir (.call g as)), h => exact withOperandsAt_mono (fun las => Mono.emit' _) h hl ho
