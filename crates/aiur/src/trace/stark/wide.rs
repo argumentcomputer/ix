@@ -551,11 +551,12 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
   }
 
   pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
-    Ok(stark_key::to_bytes(
+    stark_key::try_to_bytes_named(
       &self.system,
       self.parameters().commitment(),
       self.parameters().fri(),
-    ))
+      Some(&self.names),
+    )
   }
 
   /// Unpadded rows per exported circuit; a map table's are its height and a

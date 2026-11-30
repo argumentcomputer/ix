@@ -89,7 +89,8 @@ const POLY_MUL: u32 = 4;
 /// The hint kind of a read of a record's advice arenas, after the word
 /// hints of [`crate::trace::DEVICE_HINTS`] (`HINT_ARENA_READ` in
 /// `cuda/population.cu`).
-const HINT_ARENA_READ: u32 = 6;
+const HINT_ARENA_READ: u32 = 8;
+const _: () = assert!(crate::trace::DEVICE_HINTS.len() == HINT_ARENA_READ as usize);
 
 /// The depth column word of a circuit without one.
 const NO_COLUMN: u32 = u32::MAX;
@@ -1921,18 +1922,25 @@ impl Image {
   /// rows, with ROM ids for a shard image.
   fn bytes_with(&self, counts: &[usize], shard: bool) -> Result<u64, String> {
     let mut bytes = allocated(self.code.len() as u128 * 4)
-      + allocated(self.constants.len() as u128 * 8);
+      + allocated(self.constants.len() as u128 * 8)
+      + allocated(8);
     for (table, &count) in self.tables.iter().zip(counts) {
+      if count == 0 {
+        continue;
+      }
       bytes += allocated((count as u128 * table.stride as u128).max(1) * 8);
-      bytes += allocated(count.max(1) as u128 * 8);
+      bytes += allocated(count as u128 * 8);
       if table.depths {
-        bytes += allocated(count.max(1) as u128 * 8);
+        bytes += allocated(count as u128 * 8);
       }
       if shard && matches!(table.source, Source::Rom(_)) {
-        bytes += allocated(count.max(1) as u128 * 8);
+        bytes += allocated(count as u128 * 8);
       }
     }
     for &(table, _, _) in &self.callees {
+      if counts[table] == 0 {
+        continue;
+      }
       bytes += allocated(Self::index_slots(counts[table])? as u128 * 4);
     }
     bytes +=
@@ -1958,6 +1966,8 @@ impl Image {
   /// Allocates `counts[i]` rows of each table `i` on `device`, filled by
   /// `fill`. With `shard`, those are the rows its ids list, and members
   /// index them through its offsets; without, every row of the table.
+  /// Zero-row tables and callees skip device allocation and index builds,
+  /// sharing a single zeroed 8-byte sentinel (`index[0] == 0 == EMPTY`).
   fn upload_rows(
     &self,
     device: i32,
@@ -1967,17 +1977,23 @@ impl Image {
   ) -> Result<Resident, String> {
     let code = Buffer::upload(device, &self.code)?;
     let constants = Buffer::upload(device, &self.constants)?;
-    let mut tables = vec![];
+    let empty_zero = Buffer::upload(device, &[0u64])?;
+    let mut tables: Vec<Option<TableBuffers>> =
+      Vec::with_capacity(self.tables.len());
     for (i, table) in self.tables.iter().enumerate() {
       let count = counts[i];
+      if count == 0 {
+        tables.push(None);
+        continue;
+      }
       let words =
         count.checked_mul(table.stride).ok_or("table size overflow")?;
       let buffers = TableBuffers {
         rows: Buffer::new(device, words.max(1) * 8)?,
-        multiplicities: Buffer::new(device, count.max(1) * 8)?,
+        multiplicities: Buffer::new(device, count * 8)?,
         depths: table
           .depths
-          .then(|| Buffer::new(device, count.max(1) * 8))
+          .then(|| Buffer::new(device, count * 8))
           .transpose()?,
         ids: match (shard, table.source) {
           (Some(shard), Source::Rom(_)) => {
@@ -1989,18 +2005,33 @@ impl Image {
         },
       };
       fill(i, &buffers)?;
-      tables.push(buffers);
+      tables.push(Some(buffers));
     }
     let mut indexes = vec![];
-    let mut callees = vec![];
+    let mut callees = Vec::with_capacity(self.callees.len());
     for &(table, inputs, outputs) in &self.callees {
       let TableImage { stride, .. } = self.tables[table];
       let count = counts[table];
+      if count == 0 {
+        callees.push(AiurCallee {
+          rows: empty_zero.as_ptr(),
+          index: empty_zero.as_ptr(),
+          multiplicities: empty_zero.as_ptr(),
+          depths: std::ptr::null(),
+          ids: std::ptr::null(),
+          count: 0,
+          mask: 0,
+          inputs,
+          outputs,
+          stride: stride as u32,
+        });
+        continue;
+      }
       let size = Self::index_slots(count)?;
       let mask =
         u32::try_from(size - 1).map_err(|_| "callee index overflow")?;
       let index = Buffer::new(device, size * 4)?;
-      let buffers = &tables[table];
+      let buffers = tables[table].as_ref().expect("non-empty table uploaded");
       // SAFETY: `index` holds `size` words; `rows` holds the table rows.
       check(
         unsafe {
@@ -2048,14 +2079,29 @@ impl Image {
             let offset = shard
               .and_then(|s| s.offsets.get(ci)?.get(member).copied())
               .unwrap_or(0);
-            let buffers = &tables[m.table];
+            let (rows, multiplicities, depths): (
+              *const u64,
+              *const u64,
+              *const u64,
+            ) = match &tables[m.table] {
+              Some(buffers) => (
+                buffers.rows.as_ptr::<u64>(),
+                buffers.multiplicities.as_ptr::<u64>(),
+                buffers.depths_ptr(),
+              ),
+              None => (
+                empty_zero.as_ptr::<u64>(),
+                empty_zero.as_ptr::<u64>(),
+                std::ptr::null(),
+              ),
+            };
             AiurFunction {
               // SAFETY: offsets index the uploaded code.
               code: unsafe { code.as_ptr::<u32>().add(m.code_offset) },
               constants: constants.as_ptr(),
-              rows: buffers.rows.as_ptr(),
-              multiplicities: buffers.multiplicities.as_ptr(),
-              depths: buffers.depths_ptr(),
+              rows,
+              multiplicities,
+              depths,
               count: count as u64,
               first: m.first,
               offset,
@@ -2082,7 +2128,7 @@ impl Image {
         Ok(Some(descriptor))
       })
       .collect::<Result<_, String>>()?;
-    let mut buffers = vec![code, constants, callee_buffer];
+    let mut buffers = vec![code, constants, empty_zero, callee_buffer];
     buffers.extend(indexes);
     buffers.extend(descriptors);
     Ok(Resident { circuits, tables, _buffers: buffers })
@@ -2536,8 +2582,8 @@ impl ArenaBuffers {
 /// A record's device allocations.
 struct Resident {
   circuits: Vec<Option<AiurCircuit>>,
-  /// Each [`Image::tables`] entry's buffers.
-  tables: Vec<TableBuffers>,
+  /// Each [`Image::tables`] entry's buffers (`None` when `count == 0`).
+  tables: Vec<Option<TableBuffers>>,
   _buffers: Vec<Buffer>,
 }
 
@@ -3297,6 +3343,13 @@ impl DeviceRecord {
         .iter()
         .zip(&resident.tables)
         .map(|(table, buffers)| {
+          let Some(buffers) = buffers else {
+            return Ok(Spilled {
+              rows: vec![],
+              multiplicities: vec![],
+              depths: vec![],
+            });
+          };
           Ok(Spilled {
             rows: buffers.rows.read(table.count * table.stride)?,
             multiplicities: buffers.multiplicities.read(table.count)?,
@@ -3385,10 +3438,13 @@ impl DeviceRecord {
       // Compiled writers keep their slots in registers: the smallest
       // pooled workspace serves for its error and status words.
       let workspace = self.workspace(0)?;
+      let (arenas, arena_count) = ArenaBuffers::launch(state.arenas.as_ref());
       let launched = selection.populate(
         ci,
         self.device,
         (&raw const circuit).cast(),
+        arenas.cast(),
+        arena_count,
         output,
         base,
         first,

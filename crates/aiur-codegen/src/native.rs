@@ -202,6 +202,7 @@ fn op_writes(op: &NativeOp) -> &[usize] {
     NativeOp::Literal { dest, .. }
     | NativeOp::Neg { dest, .. }
     | NativeOp::Binary { dest, .. }
+    | NativeOp::PtrEq { dest, .. }
     | NativeOp::Store { dest, .. } => std::slice::from_ref(dest),
     NativeOp::Copy { dest, .. }
     | NativeOp::Call { dest, .. }
@@ -505,16 +506,26 @@ fn body(
           );
         },
         NativeOp::Assert { left, right, message } => {
-          let differs = left
-            .iter()
-            .zip(right)
-            .map(|(a, b)| format!("r[{a}] != r[{b}]"))
-            .collect::<Vec<_>>()
-            .join(" || ");
-          if !differs.is_empty() {
+          if let ([a], [b]) = (left.as_slice(), right.as_slice()) {
             let _ = writeln!(
               s,
-              "if {differs} {{ return Err(rt.fail({id}, {pc}, {message:?})); }}"
+              "if r[{a}] != r[{b}] {{ let l = fd.to_u64(r[{a}]); let rv = fd.to_u64(r[{b}]); \
+               let m = format!(\"{{}} (got=0x{{l:x}} ({{l}}), expected=0x{{rv:x}} ({{rv}}))\", {message:?}); \
+               return Err(rt.fail({id}, {pc}, &m)); }}"
+            );
+          } else if !left.is_empty() {
+            let pairs = left
+              .iter()
+              .zip(right)
+              .map(|(a, b)| format!("(r[{a}], r[{b}])"))
+              .collect::<Vec<_>>()
+              .join(", ");
+            let _ = writeln!(
+              s,
+              "for (idx, (lv, rv)) in [{pairs}].into_iter().enumerate() {{ \
+               if lv != rv {{ let l = fd.to_u64(lv); let r_val = fd.to_u64(rv); \
+               let m = format!(\"{{}} (word {{idx}}: got=0x{{l:x}} ({{l}}), expected=0x{{r_val:x}} ({{r_val}}))\", {message:?}); \
+               return Err(rt.fail({id}, {pc}, &m)); }} }}"
             );
           }
         },
@@ -563,4 +574,89 @@ fn body(
     s.push_str("}\n");
   }
   s.push_str("_ => unreachable!(\"invalid block\"),\n}\n}\n}\n");
+}
+
+#[cfg(test)]
+mod tests {
+  use aiur::{
+    bytecode::{Entry, Function, Instruction, Program, Type, VERSION},
+    value::IoType,
+  };
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  #[test]
+  fn assert_codegen_formats_mismatched_values_for_scalar_and_slice() {
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let io_pair = IoType::Tuple { items: vec![IoType::Field; 2] };
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![
+        Function {
+          name: "scalar".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0],
+              right: vec![1],
+              message: Some("verifier returned non-1".into()),
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+        Function {
+          name: "slice".into(),
+          params: vec![pair.clone(), pair],
+          result: Type::Field,
+          registers: 4,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0, 1],
+              right: vec![2, 3],
+              message: Some("pair mismatch".into()),
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![
+        Entry {
+          name: "scalar".into(),
+          function: 0,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "slice".into(),
+          function: 1,
+          inputs: vec![io_pair.clone(), io_pair],
+          output: Some(IoType::Field),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "AssertDiag").unwrap();
+    assert!(
+      source.contains(
+        "format!(\"{} (got=0x{l:x} ({l}), expected=0x{rv:x} ({rv}))\", \"verifier returned non-1\")"
+      ),
+      "{source}"
+    );
+    assert!(
+      source.contains(
+        "format!(\"{} (word {idx}: got=0x{l:x} ({l}), expected=0x{r_val:x} ({r_val}))\", \"pair mismatch\")"
+      ),
+      "{source}"
+    );
+  }
 }

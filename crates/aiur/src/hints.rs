@@ -3,6 +3,7 @@
 use crate::bytecode::{CheckedProgram, Instruction, Layout, Program, Type};
 use crate::field::{FieldBackend, PrimeField};
 use crate::host::{self, DirectHintKind, HintBinder, RegisterHint};
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -235,6 +236,9 @@ impl<F: Copy> HintSite<F> {
     output: &mut [F],
     field: B,
   ) -> Result<(), String> {
+    if let Some(direct) = self.direct {
+      return direct.eval_slice(field, key, output);
+    }
     output.fill(field.zero());
     (self.function)(key, output)?;
     if let Some(layout) = &self.output_layout {
@@ -265,7 +269,48 @@ pub struct PreparedHints<'a, B: FieldBackend = PrimeField> {
   pub(crate) program: &'a CheckedProgram<B>,
   pub(crate) bindings: Arc<BoundHints<B::Element, B::Word>>,
   pub(crate) maps: Vec<Arc<crate::maps::PreparedMap<B>>>,
-  pub(crate) dispatch: crate::execute::dispatch::DispatchProgram<B::Element>,
+  pub(crate) dispatch: Arc<crate::execute::dispatch::DispatchProgram<B::Element>>,
+}
+
+/// Owned counterpart of [`PreparedHints`] holding an [`Arc<CheckedProgram>`],
+/// so host advice providers (such as `ixcc.guess.*`) can prepare their hint
+/// bindings, map overrides, and dispatch table once and reuse them across every
+/// invocation without rebuilding on cache misses.
+pub(crate) struct OwnedPreparedHints<B: FieldBackend = PrimeField> {
+  program: Arc<CheckedProgram<B>>,
+  bindings: Arc<BoundHints<B::Element, B::Word>>,
+  maps: Vec<Arc<crate::maps::PreparedMap<B>>>,
+  dispatch: Arc<crate::execute::dispatch::DispatchProgram<B::Element>>,
+}
+
+impl<B: FieldBackend> OwnedPreparedHints<B> {
+  pub(crate) fn prepare(
+    program: Arc<CheckedProgram<B>>,
+    entries: &[HintEntry],
+    channels: &HintChannels<B::Element>,
+    overrides: Option<&crate::maps::MapOverrides<B::Element>>,
+  ) -> Result<Self, String> {
+    let mut prepared = program.prepare_hint_channels(entries, channels)?;
+    if let Some(overrides) = overrides {
+      prepared = prepared.with_map_overrides(overrides)?;
+    }
+    let PreparedHints { bindings, maps, dispatch, .. } = prepared;
+    Ok(Self { program, bindings, maps, dispatch })
+  }
+
+  pub(crate) fn execute_advice_only(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+  ) -> Result<Vec<B::Element>, crate::execute::ExecutionError> {
+    let prepared = PreparedHints {
+      program: &self.program,
+      bindings: Arc::clone(&self.bindings),
+      maps: self.maps.clone(),
+      dispatch: Arc::clone(&self.dispatch),
+    };
+    prepared.execute_advice_only(entry, args)
+  }
 }
 
 impl<B: FieldBackend> PreparedHints<'_, B> {
@@ -282,17 +327,17 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
   ) -> Result<Self, String> {
     self.maps = overrides.bind(self.program)?;
     let maps = overrides.bind_registers(self.program);
-    self.dispatch = crate::execute::dispatch::prepare(
+    self.dispatch = Arc::new(crate::execute::dispatch::prepare(
       self.program,
       &self.bindings.sites,
       Some(&maps),
-    );
+    ));
     Ok(self)
   }
 }
 
 type DataIndex<F> =
-  HashMap<(String, Type), Arc<HashMap<Vec<F>, (Type, Vec<F>)>>>;
+  HashMap<(String, Type), Arc<FxHashMap<Vec<F>, (Type, Vec<F>)>>>;
 
 impl<B: FieldBackend> CheckedProgram<B> {
   pub fn prepare_hints(
@@ -403,7 +448,8 @@ impl<B: FieldBackend> CheckedProgram<B> {
           .collect::<Result<Vec<_>, String>>()
       })
       .collect::<Result<Vec<_>, String>>()?;
-    let dispatch = crate::execute::dispatch::prepare(self, &sites, None);
+    let dispatch =
+      Arc::new(crate::execute::dispatch::prepare(self, &sites, None));
     Ok(PreparedHints {
       program: self,
       bindings: Arc::new(BoundHints { program: self.program.clone(), sites }),

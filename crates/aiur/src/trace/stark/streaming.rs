@@ -182,6 +182,9 @@ struct HostParts {
   /// The circuits the device was to populate, whose depth range uses
   /// `counts` leaves out.
   generated: Vec<bool>,
+  /// Whether host depth gap-limb counts were deferred to round-one shard
+  /// population instead of running a separate `depth_ranges` pre-pass.
+  deferred_ranges: bool,
   counts: Vec<Vec<u64>>,
   members: Vec<Vec<Member>>,
   rows: Vec<usize>,
@@ -247,6 +250,7 @@ pub struct PreparedRecord<'r, B: WitnessField> {
   record: &'r Execution<B>,
   backend_identity: std::sync::Arc<()>,
   counts: Vec<Vec<u64>>,
+  deferred_host_ranges: bool,
   members: Vec<Vec<Member>>,
   rows: Vec<usize>,
   #[cfg(feature = "cuda")]
@@ -589,7 +593,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   }
 
   /// Fill function `function`'s query `query` into its depth circuit's own
-  /// row `source`, depth columns included, counting its gap limbs in
+  /// row `source`, depth columns included, optionally counting its gap limbs in
   /// `ranges`. Depth columns are computed from the circuit's own columns,
   /// so the row is built here and placed by the caller.
   pub(super) fn fill_depth_source(
@@ -599,7 +603,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     query: usize,
     (scratch, buffer): (&mut Vec<B::Element>, &mut Vec<B::Element>),
     source: &mut Vec<B::Element>,
-    ranges: &mut RangeCounts,
+    ranges: Option<&mut RangeCounts>,
   ) -> Result<(), String> {
     let table = &record.queries.tables[function];
     let chip = self.plan.members[function];
@@ -626,11 +630,44 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     )
   }
 
+  /// Count only the gap limbs of function `function`'s query `query` using
+  /// its pruned gap-only fill plan.
+  fn count_depth_gaps(
+    &self,
+    record: &Execution<B>,
+    function: usize,
+    query: usize,
+    (scratch, buffer): (&mut Vec<B::Element>, &mut Vec<B::Element>),
+    source: &mut Vec<B::Element>,
+    ranges: &mut RangeCounts,
+  ) -> Result<(), String> {
+    let Some(gap_fill) = &self.plan.gap_fills[function] else {
+      return Ok(());
+    };
+    let table = &record.queries.tables[function];
+    let chip = self.plan.members[function];
+    let field = self.plan.program.field;
+    let activation = self.plan.artifact.chips[chip].activation;
+    source.clear();
+    source.resize(activation + 1, field.zero());
+    source[activation] = field.one();
+    gap_fill.fill(record, (table, query), scratch, buffer, source)?;
+    self.plan.depth.count_gaps(
+      chip,
+      record,
+      table.depth(query),
+      source,
+      field,
+      buffer,
+      ranges,
+    )
+  }
+
   /// The depth range tables' uses over the whole record: the gap limbs of
-  /// every row of a circuit with gap slots. Fixed tables are committed in
-  /// the first shard, before the rows that use them are populated, so their
-  /// counts come from this pass over the record. Circuits for which
-  /// `skip(ci)` holds are left out: the device counts their rows at upload.
+  /// every row of a circuit with gap slots. Used by standalone
+  /// [`Self::prepare_incremental`], where shards may be populated in any
+  /// order. Circuits for which `skip(ci)` holds are left out: the device
+  /// counts their rows at upload.
   fn depth_ranges(
     &self,
     record: &Execution<B>,
@@ -640,10 +677,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .filter(|&f| {
         let chip = self.plan.members[f];
         !skip(self.placements[chip].circuit)
-          && self.plan.depth.fills[chip]
-            .slots
-            .iter()
-            .any(|slot| matches!(slot.kind, crate::trace::depth::Kind::Gap(_)))
+          && self.plan.gap_fills[f].is_some()
       })
       .collect();
     // Counts are sums, so rows are counted in chunks across threads rather
@@ -664,7 +698,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         let name = &self.plan.artifact.functions[function].name;
         for query in first..rows.min(first + CHUNK) {
           self
-            .fill_depth_source(
+            .count_depth_gaps(
               record,
               function,
               query,
@@ -691,14 +725,16 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   }
 
   /// The host-only part of preparing `record`: validation, the root check,
-  /// member spans, circuit rows and fixed-table counts with the depth range
-  /// uses of every circuit the device will not populate. Which circuits the
-  /// device populates is decided here from the record as it stands; the
-  /// device part recounts on the host if planning later decides otherwise.
+  /// member spans, circuit rows and fixed-table counts. When
+  /// `defer_depth_ranges` is true (streaming proves where round 0 populates
+  /// shards `N-1..=1` before shard 0's fixed tables), host depth gap limbs
+  /// are counted during shard population itself instead of running a separate
+  /// pre-pass over every gap row.
   fn prepare_host_parts(
     &self,
     record: &Execution<B>,
     root: Option<(&str, &[B::Element])>,
+    defer_depth_ranges: bool,
   ) -> Result<HostParts, String> {
     let mut phases = Phases::default();
     self.plan.validate_record(record)?;
@@ -725,13 +761,18 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let generated: Vec<bool> = (0..self.system.circuits.len())
       .map(|ci| self.generated_circuit(record, ci))
       .collect();
-    let ranges = self.depth_ranges(record, |ci| generated[ci])?;
+    let ranges = if defer_depth_ranges {
+      RangeCounts::default()
+    } else {
+      self.depth_ranges(record, |ci| generated[ci])?
+    };
     phases.lap("depth ranges");
     let counts = self.auxiliary_counts(record, &ranges)?;
     phases.lap("auxiliary counts");
     Ok(HostParts {
       plan: self.plan_identity(),
       generated,
+      deferred_ranges: defer_depth_ranges,
       counts,
       members,
       rows,
@@ -787,7 +828,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     #[cfg(not(feature = "cuda"))]
     let generated = vec![false; self.system.circuits.len()];
     #[cfg_attr(not(feature = "cuda"), allow(unused_mut))]
-    let mut counts = if generated == host.generated {
+    let mut counts = if host.deferred_ranges || generated == host.generated {
       host.counts.clone()
     } else {
       // The device populates other circuits than the host assumed (the
@@ -819,6 +860,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       record,
       backend_identity: std::sync::Arc::clone(&self.preparation_identity),
       counts,
+      deferred_host_ranges: host.deferred_ranges,
       members: host.members.clone(),
       rows: host.rows.clone(),
       #[cfg(feature = "cuda")]
@@ -835,7 +877,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     record: &'r Execution<B>,
     root: Option<(&str, &[B::Element])>,
   ) -> Result<PreparedRecord<'r, B>, String> {
-    let host = self.prepare_host_parts(record, root)?;
+    let host = self.prepare_host_parts(record, root, false)?;
     self.prepare_device_parts(record, &host, None)
   }
 
@@ -878,7 +920,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     entry: &str,
     args: &[B::Element],
   ) -> Result<HostPrepared<B>, String> {
-    let parts = self.prepare_host_parts(&record, Some((entry, args)))?;
+    let parts = self.prepare_host_parts(&record, Some((entry, args)), true)?;
     Ok(HostPrepared {
       record,
       entry: entry.to_owned(),
@@ -914,13 +956,19 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     prepared: &PreparedRecord<'_, B>,
     shard: &ShardLayout,
   ) -> Result<PreparedWitness<Val>, String> {
-    self.timed_witness(prepared, shard).map(|(witness, _)| witness)
+    self.timed_witness_inner(prepared, shard, 0, None).map(|(witness, _)| witness)
   }
 
-  fn timed_witness(
+  #[allow(clippy::type_complexity)]
+  fn timed_witness_inner(
     &self,
     prepared: &PreparedRecord<'_, B>,
     shard: &ShardLayout,
+    round: usize,
+    deferred: Option<(
+      &std::sync::Mutex<RangeCounts>,
+      &std::sync::Mutex<Option<Vec<Vec<u64>>>>,
+    )>,
   ) -> Result<(PreparedWitness<Val>, ShardTime), String> {
     let start = Instant::now();
     if !std::sync::Arc::ptr_eq(
@@ -945,69 +993,193 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     };
     #[cfg(not(feature = "cuda"))]
     let rows = None::<()>;
-    let populate = |(ci, slice)| {
+    let lookup_ns = AtomicU64::new(0);
+    let collect_ranges = round == 0 && deferred.is_some();
+
+    let populate_one = |ci: usize,
+                        slice: CircuitSlice,
+                        counts: &[Vec<u64>],
+                        collect: bool| {
       let mut time = CircuitTime::default();
-      let trace = self.populate_slice(
+      let (trace, ranges) = self.populate_slice(
         prepared,
         shard,
         rows.as_ref(),
+        counts,
         ci,
         slice,
+        collect,
         &mut time,
       )?;
-      Ok::<_, String>((trace, time))
+      let (trace, lookup) = if self.gpu_lookup_only {
+        let circuit = &self.system.circuits[ci];
+        let widths: Vec<_> =
+          circuit.graph.lookups.iter().map(|l| l.args.len()).collect();
+        let lookup = multi_stark::lookup::LookupValues::shape_only(
+          trace.height(),
+          &widths,
+        );
+        (trace, lookup)
+      } else {
+        let matrix = trace.materialize();
+        let active = if self.lookup_plans[ci].zero_row_empty {
+          slice.rows.min(matrix.height())
+        } else {
+          matrix.height()
+        };
+        let lookup_start = Instant::now();
+        let lookup = self.auxiliary_lookups_rows(ci, &matrix, active);
+        lookup_ns.fetch_add(
+          u64::try_from(lookup_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+          Ordering::Relaxed,
+        );
+        (TraceSource::Host(matrix), lookup)
+      };
+      Ok::<_, String>((ci, trace, lookup, time, ranges))
     };
-    #[cfg(feature = "parallel")]
-    let populated = shard
-      .circuits
-      .par_iter()
-      .copied()
-      .enumerate()
-      .map(populate)
-      .collect::<Result<Vec<_>, _>>()?;
-    #[cfg(not(feature = "parallel"))]
-    let populated = shard
-      .circuits
-      .iter()
-      .copied()
-      .enumerate()
-      .map(populate)
-      .collect::<Result<Vec<_>, _>>()?;
-    let (traces, circuits): (Vec<_>, Vec<_>) = populated.into_iter().unzip();
-    let lookups = Instant::now();
-    let witness = if self.gpu_lookup_only {
-      let lookups = traces
+
+    let (traces, lookups, circuits) = if shard.fixed_counts
+      && let Some((host_ranges, final_counts)) = deferred
+      && collect_ranges
+    {
+      // Shard 0 runs last in round 0 (after shards `N-1..=1`). Populate all
+      // non-fixed circuits first so 100% of host depth gap limbs are counted,
+      // finalize the fixed-table counts, then populate the fixed tables.
+      let mut non_fixed = Vec::with_capacity(shard.circuits.len());
+      let mut fixed = Vec::new();
+      for (ci, &slice) in shard.circuits.iter().enumerate() {
+        if self.fixed_circuit(ci) {
+          fixed.push((ci, slice));
+        } else {
+          non_fixed.push((ci, slice));
+        }
+      }
+      #[cfg(feature = "parallel")]
+      let non_fixed_done = non_fixed
+        .par_iter()
+        .copied()
+        .map(|(ci, slice)| populate_one(ci, slice, &prepared.counts, true))
+        .collect::<Result<Vec<_>, _>>()?;
+      #[cfg(not(feature = "parallel"))]
+      let non_fixed_done = non_fixed
         .iter()
-        .zip(&self.system.circuits)
-        .map(|(trace, circuit)| {
-          let widths: Vec<_> =
-            circuit.graph.lookups.iter().map(|l| l.args.len()).collect();
-          multi_stark::lookup::LookupValues::shape_only(trace.height(), &widths)
-        })
-        .collect();
-      PreparedWitness { traces, lookups }
+        .copied()
+        .map(|(ci, slice)| populate_one(ci, slice, &prepared.counts, true))
+        .collect::<Result<Vec<_>, _>>()?;
+
+      let mut combined = {
+        let mut guard =
+          host_ranges.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+      };
+      let mut slots: Vec<Option<(TraceSource<Val>, _, CircuitTime)>> =
+        (0..shard.circuits.len()).map(|_| None).collect();
+      for (ci, trace, lookup, time, ranges) in non_fixed_done {
+        if !ranges.0.is_empty() {
+          combined = combined.merge(ranges);
+        }
+        slots[ci] = Some((trace, lookup, time));
+      }
+      let mut merged_counts = prepared.counts.clone();
+      self.add_range_counts(&mut merged_counts, &combined)?;
+      *final_counts.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(merged_counts.clone());
+
+      #[cfg(feature = "parallel")]
+      let fixed_done = fixed
+        .par_iter()
+        .copied()
+        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false))
+        .collect::<Result<Vec<_>, _>>()?;
+      #[cfg(not(feature = "parallel"))]
+      let fixed_done = fixed
+        .iter()
+        .copied()
+        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false))
+        .collect::<Result<Vec<_>, _>>()?;
+      for (ci, trace, lookup, time, _) in fixed_done {
+        slots[ci] = Some((trace, lookup, time));
+      }
+      let mut traces = Vec::with_capacity(slots.len());
+      let mut lookups = Vec::with_capacity(slots.len());
+      let mut circuits = Vec::with_capacity(slots.len());
+      for slot in slots {
+        let (trace, lookup, time) =
+          slot.expect("every circuit slice populated");
+        traces.push(trace);
+        lookups.push(lookup);
+        circuits.push(time);
+      }
+      (traces, lookups, circuits)
     } else {
-      self
-        .witness_from_main(
-          traces.into_iter().map(TraceSource::materialize).collect(),
-        )
-        .into()
+      let cached_counts = if shard.fixed_counts
+        && let Some((_, final_counts)) = deferred
+      {
+        final_counts.lock().unwrap_or_else(|e| e.into_inner()).clone()
+      } else {
+        None
+      };
+      let counts = cached_counts.as_deref().unwrap_or(&prepared.counts);
+      #[cfg(feature = "parallel")]
+      let populated = shard
+        .circuits
+        .par_iter()
+        .copied()
+        .enumerate()
+        .map(|(ci, slice)| populate_one(ci, slice, counts, collect_ranges))
+        .collect::<Result<Vec<_>, _>>()?;
+      #[cfg(not(feature = "parallel"))]
+      let populated = shard
+        .circuits
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(ci, slice)| populate_one(ci, slice, counts, collect_ranges))
+        .collect::<Result<Vec<_>, _>>()?;
+      let mut shard_ranges = RangeCounts::default();
+      let mut traces = Vec::with_capacity(populated.len());
+      let mut lookups = Vec::with_capacity(populated.len());
+      let mut circuits = Vec::with_capacity(populated.len());
+      for (_, trace, lookup, time, ranges) in populated {
+        if collect_ranges && !ranges.0.is_empty() {
+          shard_ranges = shard_ranges.merge(ranges);
+        }
+        traces.push(trace);
+        lookups.push(lookup);
+        circuits.push(time);
+      }
+      if collect_ranges
+        && !shard_ranges.0.is_empty()
+        && let Some((host_ranges, _)) = deferred
+      {
+        let mut guard = host_ranges.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::mem::take(&mut *guard);
+        *guard = prev.merge(shard_ranges);
+      }
+      (traces, lookups, circuits)
     };
-    let time =
-      ShardTime { circuits, lookups: lookups.elapsed(), wall: start.elapsed() };
+    let witness = PreparedWitness { traces, lookups };
+    let time = ShardTime {
+      circuits,
+      lookups: Duration::from_nanos(lookup_ns.into_inner()),
+      wall: start.elapsed(),
+    };
     Ok((witness, time))
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn populate_slice(
     &self,
     prepared: &PreparedRecord<'_, B>,
     shard: &ShardLayout,
     #[cfg(feature = "cuda")] rows: Option<&std::sync::Arc<gpu::ShardRows>>,
     #[cfg(not(feature = "cuda"))] _rows: Option<&()>,
+    counts: &[Vec<u64>],
     ci: usize,
     slice: CircuitSlice,
+    collect_ranges: bool,
     time: &mut CircuitTime,
-  ) -> Result<TraceSource<Val>, String> {
+  ) -> Result<(TraceSource<Val>, RangeCounts), String> {
     let circuit = &self.system.circuits[ci];
     let width = circuit.main_width;
     let available =
@@ -1023,16 +1195,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       && let Some(device) = &prepared.device
       && device.height(ci).is_some()
     {
-      return Ok(TraceSource::Generated(std::sync::Arc::new(
-        gpu::DeviceTrace {
+      return Ok((
+        TraceSource::Generated(std::sync::Arc::new(gpu::DeviceTrace {
           record: device.clone(),
           circuit: ci,
           base: slice.first,
           height: slice.height,
           real_rows: slice.rows,
           rows: rows.cloned(),
-        },
-      )));
+        })),
+        RangeCounts::default(),
+      ));
     }
     if self.fixed_circuit(ci) {
       if slice.height != circuit.preprocessed_height
@@ -1043,11 +1216,16 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       }
       if shard.fixed_counts {
         let fill = Instant::now();
-        let table =
-          self.tables[ci - self.members.len()].witness(&prepared.counts);
+        let table = self.tables[ci - self.members.len()].witness(counts);
         time.fill = fill.elapsed();
-        return Ok(TraceSource::Host(table));
+        return Ok((TraceSource::Host(table), RangeCounts::default()));
       }
+    }
+    if slice.height == 0 {
+      return Ok((
+        TraceSource::Host(RowMajorMatrix::new(vec![], width)),
+        RangeCounts::default(),
+      ));
     }
     let allocation = Instant::now();
     let mut values = Val::zero_vec(
@@ -1055,89 +1233,150 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     );
     time.allocation = allocation.elapsed();
     let filling = Instant::now();
+    let mut ranges = RangeCounts::default();
     if ci < self.members.len() {
-      let fill = |scratch: &mut Scratch<B::Element>,
-                  (offset, row): (usize, &mut [Val])| {
-        let index = slice.first + offset;
-        let members = prepared
-          .members
-          .get(ci)
-          .ok_or("prepared record grouping mismatch")?;
-        let member = members
-          .get(members.partition_point(|m| m.end <= index))
-          .ok_or("slice exceeds prepared member rows")?;
-        let query = index - member.first;
-        let table = &prepared.record.queries.tables[member.function];
-        let multiplicity = table.count(query);
-        if multiplicity >= Val::ORDER_U64 {
-          return Err("function count reaches field characteristic".into());
+      let members = prepared
+        .members
+        .get(ci)
+        .ok_or("prepared record grouping mismatch")?;
+      let slice_end = slice.first + slice.rows;
+      let start_member = members.partition_point(|m| m.end <= slice.first);
+      let real = &mut values[..slice.rows * width];
+      let mut covered = slice.first;
+      #[cfg(feature = "parallel")]
+      let mut fill_ns = 0u64;
+      let mut scratch = Scratch::default();
+      for member in &members[start_member..] {
+        if member.first >= slice_end {
+          break;
         }
+        let span_lo = slice.first.max(member.first);
+        if span_lo != covered {
+          return Err("slice exceeds prepared member rows".into());
+        }
+        let span_hi = slice_end.min(member.end);
+        let span_rows = span_hi - span_lo;
+        covered = span_hi;
+        if span_rows == 0 {
+          continue;
+        }
+        let table = &prepared.record.queries.tables[member.function];
         let chip = self.plan.members[member.function];
         let placement = &self.placements[chip];
         let name = &self.plan.artifact.functions[member.function].name;
-        if self.plan.depth.fills[chip].is_empty() {
-          self.plan.fills[member.function]
-            .fill_into(
-              prepared.record,
-              (table, query),
-              &mut scratch.scratch,
-              &mut scratch.buffer,
-              |column, value| {
-                row[placement.columns[column]] = B::into_stark(value)
-              },
-            )
-            .map_err(|error| format!("{name} query {query}: {error}"))?;
-        } else {
-          // `prepare_incremental` counted every gap limb already; this
-          // row's counts go to the thread's discarded sink.
-          let Scratch { scratch, buffer, source, ranges } = scratch;
-          self
-            .fill_depth_source(
-              prepared.record,
-              member.function,
-              query,
-              (scratch, buffer),
-              source,
-              ranges,
-            )
-            .map_err(|error| format!("{name} query {query}: {error}"))?;
-          for (&column, &value) in placement.columns.iter().zip(source.iter()) {
-            row[column] = B::into_stark(value);
+        let has_depth = !self.plan.depth.fills[chip].is_empty();
+        let count_member_gaps =
+          collect_ranges && self.plan.gap_fills[member.function].is_some();
+        let fill_plan = &self.plan.fills[member.function];
+        let query_base = span_lo - member.first;
+        let row_offset = span_lo - slice.first;
+        let span_cells =
+          &mut real[row_offset * width..(row_offset + span_rows) * width];
+        let fill_row = |scratch: &mut Scratch<B::Element>,
+                        local_idx: usize,
+                        row: &mut [Val]| {
+          let query = query_base + local_idx;
+          let multiplicity = table.count(query);
+          if multiplicity >= Val::ORDER_U64 {
+            return Err("function count reaches field characteristic".into());
           }
+          if !has_depth {
+            fill_plan
+              .fill_into(
+                prepared.record,
+                (table, query),
+                &mut scratch.scratch,
+                &mut scratch.buffer,
+                |column, value| {
+                  row[placement.columns[column]] = B::into_stark(value)
+                },
+              )
+              .map_err(|error| format!("{name} query {query}: {error}"))?;
+          } else {
+            let Scratch { scratch, buffer, source, ranges } = scratch;
+            self
+              .fill_depth_source(
+                prepared.record,
+                member.function,
+                query,
+                (scratch, buffer),
+                source,
+                count_member_gaps.then_some(ranges),
+              )
+              .map_err(|error| format!("{name} query {query}: {error}"))?;
+            for (&column, &value) in placement.columns.iter().zip(source.iter())
+            {
+              row[column] = B::into_stark(value);
+            }
+          }
+          placement.finish(row, multiplicity);
+          Ok::<_, String>(())
+        };
+        #[cfg(feature = "parallel")]
+        if span_rows >= 256 {
+          let busy = AtomicU64::new(0);
+          if count_member_gaps {
+            let span_ranges = span_cells
+              .par_chunks_mut(width * 64)
+              .enumerate()
+              .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
+                let start = Instant::now();
+                for (i, row) in cells.chunks_mut(width).enumerate() {
+                  fill_row(&mut scratch, batch * 64 + i, row)?;
+                }
+                busy.fetch_add(
+                  u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                  Ordering::Relaxed,
+                );
+                Ok::<_, String>(scratch)
+              })
+              .map(|folded| folded.map(|s| s.ranges))
+              .try_reduce(RangeCounts::default, |a, b| Ok(a.merge(b)))?;
+            ranges = ranges.merge(span_ranges);
+          } else {
+            span_cells.par_chunks_mut(width * 64).enumerate().try_for_each_init(
+              Scratch::default,
+              |scratch, (batch, cells)| {
+                let start = Instant::now();
+                for (i, row) in cells.chunks_mut(width).enumerate() {
+                  fill_row(scratch, batch * 64 + i, row)?;
+                }
+                busy.fetch_add(
+                  u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                  Ordering::Relaxed,
+                );
+                Ok::<_, String>(())
+              },
+            )?;
+          }
+          fill_ns = fill_ns.saturating_add(busy.into_inner());
+        } else {
+          let start = Instant::now();
+          for (i, row) in span_cells.chunks_mut(width).enumerate() {
+            fill_row(&mut scratch, i, row)?;
+          }
+          fill_ns = fill_ns.saturating_add(
+            u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+          );
         }
-        placement.finish(row, multiplicity);
-        Ok::<_, String>(())
-      };
-      let real = &mut values[..slice.rows * width];
-      // Rows are filled in parallel batches, and a thread waiting on this
-      // circuit's batches runs other circuits' work meanwhile, so only the
-      // batches' own durations are attributed to this circuit.
+        #[cfg(not(feature = "parallel"))]
+        for (i, row) in span_cells.chunks_mut(width).enumerate() {
+          fill_row(&mut scratch, i, row)?;
+        }
+      }
+      if covered != slice_end {
+        return Err("slice exceeds prepared member rows".into());
+      }
+      if collect_ranges && !scratch.ranges.0.is_empty() {
+        ranges = ranges.merge(scratch.ranges);
+      }
       #[cfg(feature = "parallel")]
       {
-        let busy = AtomicU64::new(0);
-        real.par_chunks_mut(width * 32).enumerate().try_for_each_init(
-          Scratch::default,
-          |scratch, (batch, cells)| {
-            let start = Instant::now();
-            for (i, row) in cells.chunks_mut(width).enumerate() {
-              fill(scratch, (batch * 32 + i, row))?;
-            }
-            busy.fetch_add(
-              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-              Ordering::Relaxed,
-            );
-            Ok::<_, String>(())
-          },
-        )?;
-        time.fill = Duration::from_nanos(busy.into_inner());
-        return Ok(TraceSource::Host(RowMajorMatrix::new(values, width)));
-      }
-      #[cfg(not(feature = "parallel"))]
-      {
-        let mut scratch = Scratch::default();
-        for row in real.chunks_mut(width).enumerate() {
-          fill(&mut scratch, row)?;
-        }
+        time.fill = Duration::from_nanos(fill_ns);
+        return Ok((
+          TraceSource::Host(RowMajorMatrix::new(values, width)),
+          ranges,
+        ));
       }
     } else if !self.fixed_circuit(ci) {
       let rom_index = ci - self.members.len() - self.tables.len();
@@ -1150,7 +1389,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       );
     }
     time.fill = filling.elapsed();
-    Ok(TraceSource::Host(RowMajorMatrix::new(values, width)))
+    Ok((TraceSource::Host(RowMajorMatrix::new(values, width)), ranges))
   }
 
   pub fn prove_incremental(
@@ -1210,7 +1449,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     feed: Option<&ShardFeed>,
   ) -> Result<IncrementalRun, String> {
     let preparation = Instant::now();
-    let host = self.prepare_host_parts(record, Some((entry, args)))?;
+    let host = self.prepare_host_parts(record, Some((entry, args)), true)?;
     self.prove_from_parts(
       record,
       &host,
@@ -1252,6 +1491,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .transpose()?;
     let preparation_seconds = preparation.elapsed().as_secs_f64();
     let times = std::sync::Mutex::new(Vec::new());
+    let host_ranges = std::sync::Mutex::new(RangeCounts::default());
+    let final_counts = std::sync::Mutex::new(None);
     // A pipelined supply of one shard overlaps the proving of the previous
     // one, and its witness prefetches its device image: reserve that image
     // before the previous witness is handed over.
@@ -1271,8 +1512,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       },
       feed,
       |round, shard| {
-        let (witness, time) =
-          self.timed_witness(&prepared, &layout.shards[shard])?;
+        let deferred = prepared
+          .deferred_host_ranges
+          .then_some((&host_ranges, &final_counts));
+        let (witness, time) = self.timed_witness_inner(
+          &prepared,
+          &layout.shards[shard],
+          round,
+          deferred,
+        )?;
         #[cfg(feature = "cuda")]
         if pipelined
           && let Some(device) = &prepared.device

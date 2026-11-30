@@ -42,10 +42,11 @@ constexpr uint32_t MAP_FROM_FIELD = 0, MAP_BITS = 1, MAP_RANGE_PAIR = 2,
                    MAP_XOR_SPLIT7 = 11, MAP_SUM_BYTE = 12;
 // Word hints.
 constexpr uint32_t HINT_U32_BYTES = 0, HINT_U32_SUB = 1, HINT_U32_ADD = 2,
-                   HINT_U32_ADD3 = 3, HINT_U32_LT = 4, HINT_BYTES_LE = 5;
+                   HINT_U32_ADD3 = 3, HINT_U32_LT = 4, HINT_BYTES_LE = 5,
+                   HINT_IXCC_DIVMOD = 6, HINT_IXCC_DIVMOD64 = 7;
 // A read of `width` consecutive values of advice arena `key[0]` from offset
 // `key[1]`, failing when they are not all present.
-constexpr uint32_t HINT_ARENA_READ = 6;
+constexpr uint32_t HINT_ARENA_READ = 8;
 // Polynomial tokens of group writes and depth sections.
 constexpr uint32_t POLY_CONST = 0, POLY_VAR = 1, POLY_ADD = 2, POLY_SUB = 3,
                    POLY_MUL = 4;
@@ -64,7 +65,7 @@ constexpr int32_t ERROR_ZERO_INVERSE = 1, ERROR_NO_ARM = 2,
 constexpr uint32_t CONSTANT = 0x80000000u;
 constexpr uint32_t EMPTY = 0;
 constexpr int POLY_STACK = 64;
-// Operands and results of byte maps and word hints (at most 12).
+// Operands and results of byte maps and word hints (at most 16).
 constexpr uint32_t SMALL = 16;
 
 }  // namespace
@@ -290,6 +291,30 @@ __device__ bool evaluate_hint(uint32_t kind, const uint64_t* in, uint32_t nargs,
     case HINT_BYTES_LE:
         for (int i = 0; i < 8; ++i) out[i] = (in[0] >> (8 * i)) & 255;
         return true;
+    case HINT_IXCC_DIVMOD: {
+        if (nargs != 2) return false;
+        const uint64_t x = in[0], y = in[1];
+        out[0] = y == 0 ? 0 : x / y;
+        out[1] = y == 0 ? x : x % y;
+        return true;
+    }
+    case HINT_IXCC_DIVMOD64: {
+        if (nargs != 16) return false;
+        uint64_t x = 0, y = 0;
+        for (int i = 0; i < 8; ++i) {
+            const uint64_t bx = in[i], by = in[8 + i];
+            if ((bx | by) > 255) return false;
+            x |= bx << (8 * i);
+            y |= by << (8 * i);
+        }
+        const uint64_t q = y == 0 ? 0 : x / y;
+        const uint64_t r = y == 0 ? x : x % y;
+        out[0] = q & 0xffffffffull;
+        out[1] = q >> 32;
+        out[2] = r & 0xffffffffull;
+        out[3] = r >> 32;
+        return true;
+    }
     default:
         return false;
     }
