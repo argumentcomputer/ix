@@ -202,17 +202,30 @@ private def lookupGuessAddr (nameToAddr : Std.HashMap Lean.Name Address)
 
 private def selectSortedByAddress (env : Lean.Environment)
     (nameToAddr : Std.HashMap Lean.Name Address) :
-    Array (Address × Lean.Name × Array CircuitAttrEntry) :=
+    Array (Address × Lean.Name × Array CircuitAttrEntry) × Array Lean.Name :=
   let reg := circuitAttrExtension.getState env
-  let selected := reg.fold (init := #[]) fun acc name entries =>
+  let (selected, missing) := reg.fold (init := (#[], #[])) fun (acc, miss) name entries =>
     match nameToAddr[name]? with
-    | some addr => acc.push (addr, name, entries)
-    | none => acc
-  selected.qsort fun a b =>
+    | some addr => (acc.push (addr, name, entries), miss)
+    | none => (acc, miss.push name)
+  let sortedSelected := selected.qsort fun a b =>
     match a.1.cmpBytes b.1 with
     | .lt => true
     | .gt => false
     | .eq => a.2.1.toString < b.2.1.toString
+  let sortedMissing := missing.qsort fun a b => a.toString < b.toString
+  (sortedSelected, sortedMissing)
+
+/-- Declarations carrying `Ix.Circuit` annotations in `env` that are absent
+    from the compiled closure's `nameToAddr` map (sorted deterministically). -/
+def missingAnnotatedDecls (env : Lean.Environment)
+    (nameToAddr : Std.HashMap Lean.Name Address) : Array Lean.Name :=
+  (selectSortedByAddress env nameToAddr).2
+
+private def formatMissingDecls (missing : Array Lean.Name) : String :=
+  let preview := (missing.extract 0 (min missing.size 20)).toList.map toString
+  let suffix := if missing.size > 20 then s!", ... (+{missing.size - 20} more)" else ""
+  s!"{", ".intercalate preview}{suffix}"
 
 private def isDefaultCircuitMeta (cm : Ixon.CircuitMeta) : Bool :=
   cm.rangeCheck == .auto &&
@@ -229,14 +242,19 @@ private def isDefaultCircuitMeta (cm : Ixon.CircuitMeta) : Bool :=
 
 /-- Strict fail-closed export of closure-scoped `Ix.Circuit` attributes and
     Tier-2 `guess` specifications directly into an `Ixon.CircuitMeta` payload
-    (always returning the payload even when all fields are default). -/
+    (always returning the payload even when all fields are default). When
+    `strict := true`, fails closed if any annotated symbol in `env` is missing
+    from `nameToAddr`. -/
 def exportCircuitMetaAlwaysChecked
     (env : Lean.Environment)
     (nameToAddr : Std.HashMap Lean.Name Address)
     (opts : ScheduleExportOptions := {})
-    (includeNames : Bool := true) :
+    (includeNames : Bool := true)
+    (strict : Bool := false) :
     Except String Ixon.CircuitMeta := do
-  let selected := selectSortedByAddress env nameToAddr
+  let (selected, missing) := selectSortedByAddress env nameToAddr
+  if strict && !missing.isEmpty then
+    throw s!"circuit_meta: {missing.size} annotated symbol(s) missing from compiled closure: {formatMissingDecls missing}"
   let mut byAddrMap : Std.HashMap Address EmittedFnSchedule := {}
   let mut guessByAddr : Std.HashMap Address (Lean.Name × Ixon.CircuitGuessMeta) := {}
   let mut rangeCheck : CircuitRangeCheckMode := opts.defaultRangeCheck
@@ -319,18 +337,35 @@ def exportCircuitMetaAlwaysChecked
 /-- Strict fail-closed export of closure-scoped `Ix.Circuit` attributes and
     Tier-2 `guess` specifications directly into an optional `Ixon.CircuitMeta`.
     Returns `.ok none` when no non-default circuit metadata applies to the
-    closure, keeping legacy `.ixe` outputs byte-for-byte unchanged. -/
+    closure, keeping legacy `.ixe` outputs byte-for-byte unchanged. When
+    `strict := true`, rejects any annotated symbol missing from `nameToAddr`. -/
 def exportCircuitMetaChecked
     (env : Lean.Environment)
     (nameToAddr : Std.HashMap Lean.Name Address)
     (opts : ScheduleExportOptions := {})
-    (includeNames : Bool := true) :
+    (includeNames : Bool := true)
+    (strict : Bool := false) :
     Except String (Option Ixon.CircuitMeta) := do
-  let cm ← exportCircuitMetaAlwaysChecked env nameToAddr opts includeNames
+  let cm ← exportCircuitMetaAlwaysChecked env nameToAddr opts includeNames strict
   if isDefaultCircuitMeta cm then
     return none
   else
     return some cm
+
+/-- `IO` wrapper around `exportCircuitMetaChecked` that warns to stderr when
+    annotated schedule symbols are absent from `nameToAddr` (or fails closed
+    when `strict := true`). -/
+def exportCircuitMetaCheckedIO
+    (env : Lean.Environment)
+    (nameToAddr : Std.HashMap Lean.Name Address)
+    (opts : ScheduleExportOptions := {})
+    (includeNames : Bool := true)
+    (strict : Bool := false) :
+    IO (Option Ixon.CircuitMeta) := do
+  let missing := missingAnnotatedDecls env nameToAddr
+  if !missing.isEmpty && !strict then
+    IO.eprintln s!"[circuit-meta] warning: {missing.size} annotated symbol(s) missing from compiled closure: {formatMissingDecls missing}"
+  IO.ofExcept (exportCircuitMetaChecked env nameToAddr opts includeNames strict)
 
 end Ix.Compile.CircuitContract
 

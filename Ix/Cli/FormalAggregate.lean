@@ -51,6 +51,30 @@ def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
 
+/-- Aggregation-only verification context: loads and checks only the
+aggregation STARK system, reading the pinned IxVM verifying-key digest and
+entry index directly from `FormalKeys` without compiling or loading IxVM. -/
+structure VerifyContext where
+  aggrArtifact : String
+  aggrSystem : FormalProver.System
+  aggr : Identity
+  allowed : ByteArray
+
+def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
+  { aggrArtifact := ctx.aggrArtifact, aggrSystem := ctx.aggrSystem,
+    aggr := ctx.aggr, allowed := ctx.allowed }
+
+def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
+  MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
+
+/-- Load only the aggregation system and bind `allowed` against the pinned IxVM
+key digest & entry index (`FormalKeys.pinnedAllowedForAggr`). -/
+def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
+  let registry ← FormalProver.Registry.new
+  let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+  let allowed ← FormalKeys.pinnedAllowedForAggr aggr.key aggr.index
+  return { aggrArtifact := aggrSelected.path, aggrSystem, aggr, allowed }
+
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowed`); the identity blob is
 built from the pins. -/
@@ -124,14 +148,17 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
-def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
-  if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError "aggregate must carry CheckEnv or Catalog")
   let raw ← rawProof .aggr wrapper.proof
   let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
     ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
+
+def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
+  if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+  verifyAggrWrapper (VerifyContext.ofContext ctx) wrapper
 
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
   let some envPath := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
@@ -375,9 +402,10 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
 pinned aggregate key and statement (v2 compact 1-circuit Plonkish `FixedRoot`
 envelope with zero `.ixa` artifact required, or v1 Aiur `.ixa` envelope for
 backwards compatibility and `Catalog` claims), then print the honest trust/ZK
-metadata banner and claim statement. -/
-def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (statement : String) (ctx? : Option Context := none) : IO UInt32 := do
+metadata banner and claim statement. Does not load or compile the IxVM system
+when `ctx?` is `none`. -/
+def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
+    (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError s!"shrunk STARK proof {addr} must bundle a CheckEnv or Catalog claim")
@@ -391,17 +419,17 @@ def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
       throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1 or 2)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
-  let ctx ← match ctx? with
+  let vctx ← match vctx? with
     | some c => pure c
-    | none => context p
-  let stmtBytes := statementBytes ctx.toKeys wrapper.claim
+    | none => verifyContext p
+  let stmtBytes := vctx.statementBytes wrapper.claim
   let banner ← if ver == 2 then
-      let layout ← Compression.releaseRootLayout ctx.aggr.key
-      StarkShrinker.verifyFixedRootRaw ctx.aggr.key layout wrapper.proof stmtBytes
+      let layout ← Compression.releaseRootLayout vctx.aggr.key
+      StarkShrinker.verifyFixedRootRaw vctx.aggr.key layout wrapper.proof stmtBytes
     else
       let verifierPath ← verifierArtifactPath p
       let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-      let expectedInnerVk := (Address.blake3 ctx.aggr.key).hash
+      let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
       let expectedClaim := (Address.blake3 stmtBytes).hash
       StarkShrinker.verifyRaw verifierPath pinnedDigest wrapper.proof
         expectedInnerVk expectedClaim
@@ -409,6 +437,10 @@ def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
   IO.println banner
   IO.println statement
   return 0
+
+def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
+    (statement : String) (ctx? : Option Context := none) : IO UInt32 :=
+  verifyShrunkProofWith p addr wrapper statement (ctx?.map VerifyContext.ofContext)
 
 /-- Recompute the optional expected root claim (and table-admission env list)
 from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification. -/
@@ -442,7 +474,14 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
   let (expected, tableEnvs) ← expectedClaimForVerify p
   let proofs := p.variableArgsAs! String
   if proofs.isEmpty then throw (IO.userError "expected an aggregate proof address")
-  let mut ctx? : Option Context := none
+  let vctxRef ← IO.mkRef (none : Option VerifyContext)
+  let getVerifyCtx : IO VerifyContext := do
+    match ← vctxRef.get with
+    | some c => pure c
+    | none =>
+      let c ← verifyContext p
+      vctxRef.set (some c)
+      pure c
   for hex in proofs do
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
@@ -456,37 +495,22 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
     if AiurCompression.selected p && !AiurCompression.isCompressed wrapper.proof then
       throw (IO.userError "expected an Aiur compression envelope for the supplied verifier")
     if StarkShrinker.isShrunk wrapper.proof then
-      let ctx ← match ctx? with
-        | some c => pure c
-        | none =>
-          let c ← context p
-          ctx? := some c
-          pure c
-      let rc ← verifyShrunkProof p addr wrapper statement (some ctx)
+      let vctx ← getVerifyCtx
+      let rc ← verifyShrunkProofWith p addr wrapper statement (some vctx)
       if rc != 0 then return rc
     else if Compression.isCompressed wrapper.proof then
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"aggregate proof {addr} does not bundle a CheckEnv claim")
       if AiurCompression.isCompressed wrapper.proof then
         let opts ← AiurCompression.options p
-        let ctx ← match ctx? with
-          | some c => pure c
-          | none =>
-            let c ← context p
-            ctx? := some c
-            pure c
-        AiurCompression.verifyProof opts addr wrapper ctx.aggr.key (statementBytes ctx.toKeys wrapper.claim) (p.hasFlag "dev-srs") statement
+        let vctx ← getVerifyCtx
+        AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
       else
         let rc ← Compression.verifyProof addr wrapper (p.hasFlag "dev-srs") statement
         if rc != 0 then return rc
     else
-      let ctx ← match ctx? with
-        | some c => pure c
-        | none =>
-          let c ← context p
-          ctx? := some c
-          pure c
-      verifyWrapper ctx .aggr wrapper
+      let vctx ← getVerifyCtx
+      verifyAggrWrapper vctx wrapper
       IO.println s!"ok: aggregate {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
       IO.println statement
   return 0

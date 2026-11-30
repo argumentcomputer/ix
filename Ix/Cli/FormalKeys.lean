@@ -60,35 +60,13 @@ def parse (text : String) : Except String (Array Pin) := do
   unless parameters do throw "the pins do not state their STARK parameters"
   return pins
 
-initialize formalKeysNoticeRef : IO.Ref (Option String) ← IO.mkRef none
-
-/-- Active pin file label and text. Defaults to the embedded
-`tools/formal-aiur.keys`; when `IX_FORMAL_KEYS` is set to a non-empty path,
-reads that file instead (fail-closed) and logs a one-time notice to stderr. -/
-private def loadPinsText : IO (String × String) := do
-  match ← IO.getEnv "IX_FORMAL_KEYS" with
-  | some path =>
-    if path.isEmpty then
-      return ("tools/formal-aiur.keys", Ix.FormalAiurKeys.text)
-    let text ← IO.FS.readFile path
-    if (← formalKeysNoticeRef.get) != some path then
-      formalKeysNoticeRef.set (some path)
-      IO.eprintln s!"[formal-keys] using IX_FORMAL_KEYS={path} (strict pin verification active)"
-    return (path, text)
-  | none =>
-    return ("tools/formal-aiur.keys", Ix.FormalAiurKeys.text)
-
-private def pinnedWithSource (program : String) : IO (String × Pin) := do
-  let (source, text) ← loadPinsText
-  let pins ← IO.ofExcept ((parse text).mapError fun e => s!"{source}: {e}")
-  let some pin := pins.find? (·.program == program)
-    | throw (IO.userError s!"{source} pins no {program} program")
-  return (source, pin)
-
-/-- The active pin of `program` (from `IX_FORMAL_KEYS` if set, otherwise the
-committed `tools/formal-aiur.keys`). -/
+/-- The committed pin of `program`. -/
 def pinned (program : String) : IO Pin := do
-  return (← pinnedWithSource program).2
+  let pins ← IO.ofExcept ((parse Ix.FormalAiurKeys.text).mapError
+    fun e => s!"tools/formal-aiur.keys: {e}")
+  let some pin := pins.find? (·.program == program)
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no {program} program")
+  return pin
 
 /-- The BLAKE3 digest of verifying-key bytes, as the pins state it. -/
 def keyDigest (key : ByteArray) : String :=
@@ -97,11 +75,11 @@ def keyDigest (key : ByteArray) : String :=
 /-- Require that `key`, derived from the loaded `program`, is the pinned
 verifying key. -/
 def check (program : String) (key : ByteArray) : IO Unit := do
-  let (source, pin) ← pinnedWithSource program
+  let pin ← pinned program
   let derived := keyDigest key
   unless derived == pin.key do
     throw (IO.userError s!"the {program} verifying key is not the pinned one: \
-      {source} pins {pin.key}, the loaded program derives {derived}. \
+      tools/formal-aiur.keys pins {pin.key}, the loaded program derives {derived}. \
       Proofs are accepted only against the pinned circuits.")
 
 /-- `check` for the key of `system`. -/
@@ -112,12 +90,12 @@ def checkSystem (program : String) (system : FormalProver.System) : IO Unit := d
 `program`, is the pinned one. A claim names its entry by this index into the
 artifact's function table, which the verifying key does not fix. -/
 def checkEntry (program : String) (index : Nat) : IO Unit := do
-  let (source, pin) ← pinnedWithSource program
+  let pin ← pinned program
   let some entry := pin.entry
-    | throw (IO.userError s!"{source} pins no entry index for {program}")
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {program}")
   unless index == entry do
     throw (IO.userError s!"the {program} entry function index is not the pinned one: \
-      {source} pins {entry}, the loaded program derives {index}. \
+      tools/formal-aiur.keys pins {entry}, the loaded program derives {index}. \
       Proofs are accepted only for the pinned entry function.")
 
 /-- The identity blob aggregate proofs commit to, built from the pinned
@@ -138,6 +116,26 @@ def pinnedAllowed (ixvmKey : ByteArray) (ixvmIndex : Nat) (aggrKey : ByteArray)
     throw (IO.userError "the aggregate identity blob differs from the pinned keys'")
   return allowed
 
+/-- The identity blob aggregate proofs commit to, built from the pinned IxVM
+verifying-key digest and entry index in `tools/formal-aiur.keys` and the loaded
+aggregation key and entry index (which are checked against their pins). Produces
+the exact same digest-bound identity blob as `pinnedAllowed` without loading or
+compiling the full IxVM STARK system. -/
+def pinnedAllowedForAggr (aggrKey : ByteArray) (aggrIndex : Nat) : IO ByteArray := do
+  check "aggregation" aggrKey
+  checkEntry "aggregation" aggrIndex
+  let ixvmPin ← pinned "ixvm"
+  let some ixvmIndex := ixvmPin.entry
+    | throw (IO.userError "tools/formal-aiur.keys pins no entry index for ixvm")
+  let some ixvmDigest := Address.fromString ixvmPin.key
+    | throw (IO.userError "malformed ixvm key pin")
+  let some aggrDigest := Address.fromString (← pinned "aggregation").key
+    | throw (IO.userError "malformed aggregation key pin")
+  let aggrActual := (Address.blake3 aggrKey).hash
+  unless aggrDigest.hash == aggrActual do
+    throw (IO.userError "the aggregation key digest differs from the pinned key's")
+  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
+
 /-- A pin file stating `pins`. -/
 def render (pins : Array Pin) : String :=
   let header := [
@@ -150,7 +148,7 @@ def render (pins : Array Pin) : String :=
     "# indices they derive to equal these, and aggregate proofs commit to the",
     "# IxVM and aggregation keys and entry indices.",
     "# A change means the compiled circuits changed: review it, then regenerate",
-    "# with tools/check-formal-keys.sh --update in a commit of its own.",
+    "# with `lake run check-formal-keys --update` in a commit of its own.",
     parametersLine]
   let line (p : Pin) : String :=
     match p.entry with

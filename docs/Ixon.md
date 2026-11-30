@@ -1435,8 +1435,10 @@ byte-level layout.
 
 The .ixe layout starts with an `N4(0xE, envelopeVersion)` header byte,
 a 32-byte canonical merkle root and the bundle header fields. Version 5
-then carries an artifact role binding. Six sections follow (hot data first,
-metadata last); nothing follows the last one.
+then carries an artifact role binding. Six core sections follow (hot data
+first, metadata last), optionally followed by an unhashed Section 7
+circuit-metadata trailer when operational `Ix.Circuit` directives or Tier-2
+`guess` specifications are present; nothing follows the final section.
 
 The checked constant grammar uses the wire format identifier `ixon-v5`.
 Environment readers accept these two envelope versions:
@@ -1634,8 +1636,37 @@ count (N0)
 [Address (32 bytes) + secret_addr (32 bytes) + payload_addr (32 bytes)]*
 ```
 
-Section 6 is the last section in both envelope versions. Full readers reject
-bytes after it.
+**Section 7 (optional): Circuit Metadata** (`Ix.Circuit` schedules & Tier-2 guesses)
+```
+section_tag:    N4(0xE, 24)                  -- wire bytes [0xE8, 0x10]
+payload_len:    N0                           -- exact byte length of payload below
+payload:
+  version:        1 byte (0x01)
+  flags:          1 byte (bits 0..1 rangeCheck: 0=auto, 1=smallTable, 2=pairTable;
+                          bit 2 autoInline; bit 3 filterJpCaptures; bit 4 demandLink)
+  inlineMaxNodes: N0
+  aiurConfig:     maxDegree (N0) + flags (1 byte, 7 optimizer toggles)
+  budget:         mask (1 byte, bits 0..4) + present ceilings (N0 each)
+  byAddress:      count (N0) + [Address (32 bytes) + FnSchedule]*  -- strictly ascending
+  byFun:          count (N0) + [funId (N0) + FnSchedule]*          -- strictly ascending
+  groups:         count (N0) + [name (len N0 + UTF-8) + chipCount (N0) + [chip]*]*
+  guesses:        count (N0) + [subject (32B) + checker (32B) + theorem (32B)
+                                + gflags (1B) + opt compAddr (32B) + opt name]*
+```
+
+Section 7 is **strictly optional and unhashed**: it never enters any constant's
+bytes, constant content address, or the environment's §2 constant merkle root.
+When a closure carries no non-default `Ix.Circuit` attributes or Tier-2 guess
+specifications, Section 7 is omitted completely so plain `.ixe` files end
+immediately after Section 6 and remain byte-for-byte identical. Full readers
+validate Section 7 when present (rejecting trailing bytes after it), while
+anonymous readers (`Env::get_anon`) stop after Section 3 and `IxCC.Ixon.V3.Env`
+retains post-§3 sections as opaque untrusted metadata bytes decoded fail-closed
+by `IxCCAiur.IxonSchedule`. The wire format is kept in bit-exact lockstep
+across Lean ([`Ix/Ixon/CircuitMeta.lean`](../Ix/Ixon/CircuitMeta.lean) +
+[`Ix/Compile/CircuitContract/IxonMeta.lean`](../Ix/Compile/CircuitContract/IxonMeta.lean)),
+Rust ([`crates/ixon/src/circuit_meta.rs`](../crates/ixon/src/circuit_meta.rs)),
+and `IxCCAiur` ([`IxCCAiur/IxCCAiur/IxonSchedule.lean`](../IxCCAiur/IxCCAiur/IxonSchedule.lean)).
 
 ### Anonymous-only loading
 

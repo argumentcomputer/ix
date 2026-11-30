@@ -86,6 +86,32 @@ def formatLineDiff (committed actual : String) : String := Id.run do
 def ensure (cond : Bool) (msg : String) : IO Unit :=
   unless cond do throw <| IO.userError msg
 
+/-- Environment overrides that must never leak into `formal-keys` derivation
+(a developer shell with custom `IX_*_ARTIFACT` or `IX_FORMAL_KEYS` overrides
+would otherwise poison `tools/formal-aiur.keys`). -/
+def scrubbedEnvVars : Array String := #[
+  "IX_AIUR_ARTIFACT",
+  "IX_AIUR_ARTIFACT_DIGEST",
+  "IX_VERIFIER_ARTIFACT",
+  "IX_VERIFIER_ARTIFACT_DIGEST",
+  "IX_AGGR_ARTIFACT",
+  "IX_AGGR_ARTIFACT_DIGEST",
+  "IX_FORMAL_KEYS"
+]
+
+/-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
+equal to the toolchain sysroot, which differs from an outer shell where
+`LEAN_SYSROOT` is unset and would invalidate `rustInputDeps` / `lean-ffi`.
+Clear it for child `lake` calls when `lake env` injected it, and always scrub
+artifact/key override env vars so dev shells never poison `tools/formal-aiur.keys`. -/
+def lakeChildEnv : IO (Array (String × Option String)) := do
+  let mut env : Array (String × Option String) := scrubbedEnvVars.map (·, none)
+  if (← IO.getEnv "LEAN_RECURSION_COUNT").isSome then
+    let sysroot := (← Lean.findSysroot).toString
+    if (← IO.getEnv "LEAN_SYSROOT") == some sysroot then
+      env := env.push ("LEAN_SYSROOT", none)
+  return env
+
 def selfTest : IO Unit := do
   ensure ((parseArgs []).toOption == some .check) "default mode is check"
   ensure ((parseArgs ["--check"]).toOption == some .check) "explicit --check mode"
@@ -98,18 +124,10 @@ def selfTest : IO Unit := do
   let diff := formatLineDiff "a\nb\nc\n" "a\nB\nc\n"
   ensure (diff == "- (line 2) b\n+ (line 2) B") s!"unexpected diff output: {diff}"
   ensure (formatLineDiff "same\n" "same\n" == "") "identical inputs yield empty diff"
+  let childEnv ← lakeChildEnv
+  for k in #["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT", "IX_FORMAL_KEYS"] do
+    ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
   IO.println "[check-formal-keys] self-tests passed."
-
-/-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
-equal to the toolchain sysroot, which differs from an outer shell where
-`LEAN_SYSROOT` is unset and would invalidate `rustInputDeps` / `lean-ffi`.
-Clear it for child `lake` calls when `lake env` injected it. -/
-def lakeChildEnv : IO (Array (String × Option String)) := do
-  if (← IO.getEnv "LEAN_RECURSION_COUNT").isSome then
-    let sysroot := (← Lean.findSysroot).toString
-    if (← IO.getEnv "LEAN_SYSROOT") == some sysroot then
-      return #[("LEAN_SYSROOT", none)]
-  return #[]
 
 def run (mode : Mode) : IO UInt32 := do
   let repoRoot ← findRepoRoot (← IO.currentDir)
