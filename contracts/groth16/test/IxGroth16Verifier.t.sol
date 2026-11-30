@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {IxGroth16Verifier, IGroth16Verifier} from "../src/IxGroth16Verifier.sol";
 import {Verifier as PlainVerifier} from "../testdata/plain/Verifier.sol";
 import {Verifier as WrapperVerifier} from "../testdata/wrapper/Verifier.sol";
+import {Groth16Verifier_DEV_INSECURE_DO_NOT_DEPLOY as FltPlonkWrapperVerifier} from "../testdata/flt_plonk_wrapper/Verifier.sol";
 
 interface Vm {
     function readFile(string calldata path) external view returns (string memory);
@@ -101,6 +102,36 @@ contract IxGroth16VerifierTest {
     function testRawVerifierNegativeControls() public {
         _assertRawBn254NegativeControls(IGroth16Verifier(address(new PlainVerifier())), "plain");
         _assertRawBn254NegativeControls(IGroth16Verifier(address(new WrapperVerifier())), "wrapper");
+        _assertRawBn254NegativeControls(IGroth16Verifier(address(new FltPlonkWrapperVerifier())), "flt_plonk_wrapper");
+    }
+
+    function testRealFltPlonkWrapper256B() public {
+        IGroth16Verifier raw = IGroth16Verifier(address(new FltPlonkWrapperVerifier()));
+        IxGroth16Verifier verifier = facade(address(raw));
+        (bytes memory proof, bytes32 claim) = vector("flt_plonk_wrapper");
+        require(proof.length == 256, "unexpected plain PLONK-wrapper encoding");
+
+        uint256[2] memory inputs = _digestToInputs(claim);
+        uint256 rawBefore = gasleft();
+        raw.verifyProof(proof, inputs);
+        uint256 rawUsed = rawBefore - gasleft();
+        emit log_named_uint("FLT 256B PLONK-wrapper raw verification gas", rawUsed);
+
+        uint256 facadeBefore = gasleft();
+        require(verifier.verify(proof, claim), "valid FLT 256B PLONK-wrapper proof rejected");
+        uint256 facadeUsed = facadeBefore - gasleft();
+        emit log_named_uint("FLT 256B PLONK-wrapper facade verification gas", facadeUsed);
+        require(facadeUsed < verifier.VERIFICATION_GAS(), "FLT wrapper verification exceeds gas budget");
+
+        // 1-bit claim & proof tamper negative controls
+        require(!verifier.verify(proof, bytes32(uint256(claim) ^ 1)), "wrong claim low half accepted");
+        require(!verifier.verify(proof, bytes32(uint256(claim) ^ (1 << 128))), "wrong claim high half accepted");
+        require(!verifier.verify(bytes.concat(proof, hex"00"), claim), "trailing byte accepted");
+        proof[255] ^= bytes1(0x01);
+        require(!verifier.verify(proof, claim), "1-bit proof tail tamper accepted");
+        proof[255] ^= bytes1(0x01);
+        proof[0] ^= bytes1(0x01);
+        require(!verifier.verify(proof, claim), "1-bit proof head tamper accepted");
     }
 
     function _assertRawBn254NegativeControls(IGroth16Verifier raw, string memory name) private {

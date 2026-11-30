@@ -667,3 +667,34 @@ fn real_aztec_ignition_phase1_prefix_loads_when_present() {
     path.display()
   );
 }
+
+#[test]
+fn dev_phase1_initial_pk_supports_verified_phase2_transcript() {
+  use super::setup::{Phase2Transcript, setup_dev_phase1_initial_pk};
+
+  let r1cs = fermat_demo_r1cs();
+  let (pk_init, _seed_digest) =
+    setup_dev_phase1_initial_pk(&r1cs, b"dev-p1-p2-unit-test")
+      .expect("dev phase1 initial pk");
+  let mut pk = pk_init.clone();
+  let mut transcript = Phase2Transcript::new(&pk_init);
+  transcript
+    .contribute(&mut pk, Fr::from(1009u64), "unit-c1")
+    .expect("contrib 1");
+  transcript
+    .contribute(&mut pk, Fr::from(2017u64), "unit-c2")
+    .expect("contrib 2");
+  transcript.verify(&pk_init, &pk).expect("phase2 transcript verify");
+
+  let digest = default_fermat_claim_digest();
+  let (assignment, publics) = fermat_demo_assignment(
+    &digest,
+    Fr::from(3u64),
+    Fr::from(4u64),
+    Fr::from(5u64),
+  )
+  .expect("assignment");
+  let proof = prove(&pk, &assignment).expect("prove");
+  verify_evm_bytes(&pk.vk, &publics, &proof.to_evm_bytes())
+    .expect("verify 256B evm proof");
+}

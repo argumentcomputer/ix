@@ -463,6 +463,119 @@ pub fn setup_dev_with_provenance(
   Ok((pk, vk, provenance))
 }
 
+/// Deterministic **DEV / UNSAFE** Phase-1 specialization (`γ = 1, δ = 1`),
+/// matching [`specialize_phase1_to_initial_pk`] so a verifiable Bowe–Gabizon–
+/// Miers [`Phase2Transcript`] can be applied and pairing-verified directly on
+/// large (`N = 2^23`) R1CS circuits without knowing `δ`.
+///
+/// **WARNING (NO TRUSTED PHASE-1 CEREMONY):** Derives `(τ, α, β)`
+/// deterministically from `seed`. Callers MUST tag the resulting provenance as
+/// non-production (`is_production_ceremony = false`).
+pub fn setup_dev_phase1_initial_pk(
+  r1cs: &R1cs,
+  seed: &[u8],
+) -> Result<(ProvingKey, [u8; 32]), String> {
+  r1cs.validate()?;
+  let domain_size = r1cs.domain_size();
+  let domain =
+    Radix2EvaluationDomain::<Fr>::new(domain_size).ok_or_else(|| {
+      format!("domain size {domain_size} exceeds BN254 2-adicity")
+    })?;
+
+  let mut hasher = blake3::Hasher::new();
+  hasher.update(PHASE1_DEV_DOMAIN);
+  hasher.update(&(u64::try_from(domain_size).expect("u64")).to_le_bytes());
+  hasher.update(&(u64::try_from(r1cs.num_wires).expect("u64")).to_le_bytes());
+  hasher.update(&(u64::try_from(r1cs.num_public).expect("u64")).to_le_bytes());
+  hasher.update(
+    &(u64::try_from(r1cs.constraints.len()).expect("u64")).to_le_bytes(),
+  );
+  hasher.update(&(u64::try_from(seed.len()).expect("u64")).to_le_bytes());
+  hasher.update(seed);
+  let mut xof = hasher.finalize_xof();
+
+  let tau = sample_tau_outside_domain(&mut xof, domain_size);
+  let alpha = sample_nonzero_fr(&mut xof);
+  let beta = sample_nonzero_fr(&mut xof);
+
+  let lagrange = domain.evaluate_all_lagrange_coefficients(tau);
+
+  let mut u_eval = vec![Fr::ZERO; r1cs.num_wires];
+  let mut v_eval = vec![Fr::ZERO; r1cs.num_wires];
+  let mut w_eval = vec![Fr::ZERO; r1cs.num_wires];
+
+  for (k, con) in r1cs.constraints.iter().enumerate() {
+    let lk = lagrange[k];
+    for &(wire, coeff) in con.a.terms() {
+      u_eval[wire] += coeff * lk;
+    }
+    for &(wire, coeff) in con.b.terms() {
+      v_eval[wire] += coeff * lk;
+    }
+    for &(wire, coeff) in con.c.terms() {
+      w_eval[wire] += coeff * lk;
+    }
+  }
+
+  let num_instance = r1cs.num_instance_wires();
+  let anchor_base = r1cs.constraints.len();
+  for i in 0..num_instance {
+    u_eval[i] += lagrange[anchor_base + i];
+  }
+
+  // γ = 1, δ = 1 (initial Phase-1 specialization before Phase-2 contributions).
+  let ic_scalars: Vec<Fr> = (0..num_instance)
+    .map(|i| beta * u_eval[i] + alpha * v_eval[i] + w_eval[i])
+    .collect();
+  let l_scalars: Vec<Fr> = (num_instance..r1cs.num_wires)
+    .map(|j| beta * u_eval[j] + alpha * v_eval[j] + w_eval[j])
+    .collect();
+
+  let z_h_tau = tau
+    .pow([u64::try_from(domain_size).expect("domain_size fits u64")])
+    - Fr::ONE;
+  let mut h_scalars = Vec::with_capacity(domain_size - 1);
+  let mut term = z_h_tau;
+  for _ in 0..(domain_size - 1) {
+    h_scalars.push(term);
+    term *= tau;
+  }
+
+  let g1 = G1Projective::generator();
+  let g2 = G2Projective::generator();
+  let g1_aff = g1.into_affine();
+  let g2_aff = g2.into_affine();
+  let alpha_g1 = (g1 * alpha).into_affine();
+  let beta_g1 = (g1 * beta).into_affine();
+  let beta_g2 = (g2 * beta).into_affine();
+
+  let ic = scale_g1_batch(&ic_scalars);
+  let a_query = scale_g1_batch(&u_eval);
+  let b_g1_query = scale_g1_batch(&v_eval);
+  let b_g2_query = scale_g2_batch(&v_eval);
+  let l_query = scale_g1_batch(&l_scalars);
+  let h_query = scale_g1_batch(&h_scalars);
+
+  let vk =
+    VerifyingKey { alpha_g1, beta_g2, gamma_g2: g2_aff, delta_g2: g2_aff, ic };
+  vk.validate()?;
+
+  let pk = ProvingKey {
+    vk,
+    beta_g1,
+    delta_g1: g1_aff,
+    a_query,
+    b_g1_query,
+    b_g2_query,
+    l_query,
+    h_query,
+    domain_size,
+    r1cs: r1cs.clone(),
+  };
+  let seed_digest = *blake3::hash(seed).as_bytes();
+  Ok((pk, seed_digest))
+}
+
 // ---------------------------------------------------------------------------
 // Phase-1 / Phase-2 Ceremony Provenance & Trapdoor-Free Specialization
 // ---------------------------------------------------------------------------

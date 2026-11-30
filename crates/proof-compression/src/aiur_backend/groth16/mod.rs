@@ -42,8 +42,8 @@ pub use setup::{
   IgnitionPhase1Prefix, Phase1Powers, Phase2Contribution, Phase2Transcript,
   ProvingKey, SetupProvenance, VerifyingKey, load_aztec_ignition_phase1_prefix,
   load_release_aztec_ignition_phase1_prefix, setup_dev,
-  setup_dev_with_provenance, setup_from_phase1_phase2,
-  specialize_phase1_to_initial_pk,
+  setup_dev_phase1_initial_pk, setup_dev_with_provenance,
+  setup_from_phase1_phase2, specialize_phase1_to_initial_pk,
 };
 pub use solidity::{
   export_solidity, export_solidity_with_provenance, export_solidity_with_setup,
