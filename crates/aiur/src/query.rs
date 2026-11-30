@@ -769,6 +769,9 @@ impl<B: FieldBackend> QueryTable<B> {
   #[inline(always)]
   pub(crate) fn bump(&mut self, row: usize) -> Option<()> {
     if let Some(map) = &mut self.static_map {
+      if !map.track_counts {
+        return Some(());
+      }
       let count = &mut map.counts[row];
       *count = count.checked_add(1)?;
       return Some(());
@@ -899,6 +902,19 @@ impl<B: FieldBackend> QueryMap<B> {
   pub fn callable_rows(&self, callable: usize) -> Option<usize> {
     self.tables.get(callable).map(QueryTable::len)
   }
+  /// Iterate over the recorded `(args, output)` rows of one callable without
+  /// scanning other tables. Fixed maps omit unused rows.
+  pub fn callable_iter(
+    &self,
+    callable: usize,
+  ) -> impl Iterator<Item = (Cow<'_, [B::Element]>, QueryOutputRef<'_, B::Element>)>
+  {
+    self.tables.get(callable).into_iter().flat_map(|table| {
+      (0..table.len())
+        .filter(move |&row| table.static_map.is_none() || table.count(row) != 0)
+        .map(move |row| (table.input(row), table.output(row)))
+    })
+  }
   pub fn get(
     &self,
     key: &QueryInput<B::Element>,
@@ -928,6 +944,18 @@ impl<B: FieldBackend> QueryMap<B> {
     let offset = self.tables.len() - maps.len();
     for (table, binding) in self.tables[offset..].iter_mut().zip(maps) {
       table.static_map = Some(crate::maps::MapRecord::new(binding.clone()));
+    }
+  }
+  /// Bind static maps without allocating multiplicity count buffers (used by
+  /// pure advice evaluation where only the return value is consumed).
+  pub(crate) fn bind_maps_uncounted(
+    &mut self,
+    maps: &[Arc<crate::maps::PreparedMap<B>>],
+  ) {
+    let offset = self.tables.len() - maps.len();
+    for (table, binding) in self.tables[offset..].iter_mut().zip(maps) {
+      table.static_map =
+        Some(crate::maps::MapRecord::new_uncounted(binding.clone()));
     }
   }
   pub fn iter(

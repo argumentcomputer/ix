@@ -1,8 +1,9 @@
-//! Hint sites a compiled writer evaluates itself, under
-//! [`aiur::trace::describe::WORD_HINT_CONTRACT`]: the word providers of
-//! `aiur::library::{u32, u64, ixcc}`, identified by channel and by the exact
-//! key and output types they are registered with. Each implementation mirrors
-//! the registered closure, including its errors.
+//! Hint sites a compiled writer evaluates itself: the word providers of
+//! `aiur::library::{u32, u64, ixcc}` under
+//! [`aiur::trace::describe::WORD_HINT_CONTRACT`], and device advice-arena reads
+//! (two-field `(channel, offset)` key with field outputs, mirroring
+//! `HINT_ARENA_READ` in `crates/aiur/cuda/population.cu`). Each implementation
+//! mirrors the registered host/device behavior, including its errors.
 use aiur::{bytecode::Type, trace::describe::HintSite};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,9 @@ pub(crate) enum WordHint {
   /// returned as 32-bit halves `(q_lo, q_hi, r_lo, r_hi)`; a key byte above
   /// 255 is an error.
   IxccDivMod64,
+  /// Advice arena read (`HINT_ARENA_READ`): reads `outputs` consecutive values
+  /// of `arenas[channel]` starting at `offset` (e.g. `ixvm.io.read`).
+  ArenaRead { outputs: usize },
 }
 
 fn fields(n: usize) -> Type {
@@ -51,7 +55,19 @@ impl WordHint {
         Type::Tuple { items: vec![word8.clone(), word8] },
         bytes,
       ),
-      _ => return None,
+      _ => {
+        if site.channel.starts_with("ixcc.guess.") || site.key_type != pair {
+          return None;
+        }
+        let outputs = match &site.r#type {
+          Type::Field => 1,
+          Type::Tuple { items } if items.iter().all(|t| *t == Type::Field) => {
+            items.len()
+          },
+          _ => return None,
+        };
+        return Some(Self::ArenaRead { outputs });
+      },
     };
     (site.key_type == key && site.r#type == output).then_some(hint)
   }
@@ -59,7 +75,7 @@ impl WordHint {
   pub(crate) fn key_width(self) -> usize {
     match self {
       Self::Bytes | Self::BytesLe => 1,
-      Self::Sub | Self::Lt | Self::IxccDivMod => 2,
+      Self::Sub | Self::Lt | Self::IxccDivMod | Self::ArenaRead { .. } => 2,
       Self::Sum { words } => 4 * words,
       Self::IxccDivMod64 => 16,
     }
@@ -71,6 +87,7 @@ impl WordHint {
       Self::IxccDivMod => 2,
       Self::Lt => 12,
       Self::BytesLe => 8,
+      Self::ArenaRead { outputs } => outputs,
     }
   }
 
@@ -160,6 +177,32 @@ impl WordHint {
           out[0], out[1], out[2], out[3]
         );
       },
+      Self::ArenaRead { outputs } => {
+        let _ = writeln!(
+          s,
+          "{{ const uint64_t channel = {}, offset = {};\n\
+           const AiurArena* arena = channel < arenas.count ? &arenas.arenas[channel] : nullptr;",
+          key[0], key[1]
+        );
+        if outputs == 0 {
+          let _ = writeln!(s, "if (!arena || offset > arena->len) {{ {fail} }}");
+        } else {
+          let _ = writeln!(
+            s,
+            "if (!arena || offset > arena->len || {outputs}ull > arena->len - offset) {{ {fail} }}"
+          );
+          s.push_str("if (arena->words) {\n");
+          for (i, o) in out.iter().enumerate() {
+            let _ = writeln!(s, "{o} = arena->words[offset + {i}u];");
+          }
+          s.push_str("} else {\n");
+          for (i, o) in out.iter().enumerate() {
+            let _ = writeln!(s, "{o} = uint64_t(arena->bytes[offset + {i}u]);");
+          }
+          s.push_str("}\n");
+        }
+        s.push_str("}\n");
+      },
     }
   }
 }
@@ -214,5 +257,76 @@ mod tests {
     // Wrong signature must be rejected.
     let bad = HintSite { r#type: fields(2), ..divmod64_site };
     assert!(WordHint::of(&bad).is_none());
+  }
+
+  #[test]
+  fn arena_read_hints_match_shape_and_emit_cuda() {
+    let pair = fields(2);
+    let read1_site = HintSite {
+      function: "IxVMIO::read_byte".into(),
+      instruction: 0,
+      channel: "ixvm.io.read".into(),
+      key_type: pair.clone(),
+      r#type: Type::Field,
+    };
+    let read1 = WordHint::of(&read1_site).unwrap();
+    assert_eq!(read1, WordHint::ArenaRead { outputs: 1 });
+    assert_eq!((read1.key_width(), read1.output_width()), (2, 1));
+    let mut code1 = String::new();
+    read1.emit(&["k0".into(), "k1".into()], &["o0".into()], &mut code1, "FAIL;");
+    assert!(code1.contains("arenas.arenas[channel]"), "{code1}");
+    assert!(code1.contains("1ull > arena->len - offset"), "{code1}");
+    assert!(code1.contains("arena->words[offset + 0u]"), "{code1}");
+    assert!(code1.contains("arena->bytes[offset + 0u]"), "{code1}");
+    assert!(code1.contains("FAIL;"), "{code1}");
+
+    let read4_site = HintSite {
+      channel: "ixvm.io.read4".into(),
+      r#type: fields(4),
+      ..read1_site.clone()
+    };
+    let read4 = WordHint::of(&read4_site).unwrap();
+    assert_eq!(read4, WordHint::ArenaRead { outputs: 4 });
+    assert_eq!((read4.key_width(), read4.output_width()), (2, 4));
+    let mut code4 = String::new();
+    let outs: Vec<String> = (0..4).map(|i| format!("o{i}")).collect();
+    read4.emit(&["k0".into(), "k1".into()], &outs, &mut code4, "FAIL;");
+    assert!(code4.contains("4ull > arena->len - offset"), "{code4}");
+    assert!(code4.contains("offset + 3u"), "{code4}");
+
+    let empty_site = HintSite {
+      channel: "read0".into(),
+      r#type: Type::Tuple { items: vec![] },
+      ..read1_site.clone()
+    };
+    let read0 = WordHint::of(&empty_site).unwrap();
+    assert_eq!(read0, WordHint::ArenaRead { outputs: 0 });
+    let mut code0 = String::new();
+    read0.emit(&["k0".into(), "k1".into()], &[], &mut code0, "FAIL;");
+    assert!(code0.contains("!arena || offset > arena->len"), "{code0}");
+    assert!(!code0.contains("arena->words"), "{code0}");
+
+    // Non-arena key width and mismatched word-hint channels must be rejected.
+    let info_site = HintSite {
+      channel: "ixvm.io.info".into(),
+      key_type: fields(33),
+      r#type: pair.clone(),
+      ..read1_site.clone()
+    };
+    assert!(WordHint::of(&info_site).is_none());
+    let bad_divmod = HintSite {
+      channel: "ixcc.divmod".into(),
+      key_type: pair.clone(),
+      r#type: Type::Field,
+      ..read1_site.clone()
+    };
+    assert!(WordHint::of(&bad_divmod).is_none());
+    let guess_site = HintSite {
+      channel: "ixcc.guess.split".into(),
+      key_type: pair,
+      r#type: Type::Field,
+      ..read1_site
+    };
+    assert!(WordHint::of(&guess_site).is_none());
   }
 }

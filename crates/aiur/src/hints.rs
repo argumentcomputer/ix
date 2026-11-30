@@ -3,6 +3,7 @@
 use crate::bytecode::{CheckedProgram, Instruction, Layout, Program, Type};
 use crate::field::{FieldBackend, PrimeField};
 use crate::host::{self, DirectHintKind, HintBinder, RegisterHint};
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -297,18 +298,18 @@ impl<B: FieldBackend> OwnedPreparedHints<B> {
     Ok(Self { program, bindings, maps, dispatch })
   }
 
-  pub(crate) fn execute(
+  pub(crate) fn execute_advice_only(
     &self,
     entry: &str,
     args: Vec<B::Element>,
-  ) -> Result<crate::execute::Execution<B>, crate::execute::ExecutionError> {
+  ) -> Result<Vec<B::Element>, crate::execute::ExecutionError> {
     let prepared = PreparedHints {
       program: &self.program,
       bindings: Arc::clone(&self.bindings),
       maps: self.maps.clone(),
       dispatch: Arc::clone(&self.dispatch),
     };
-    prepared.execute(entry, args)
+    prepared.execute_advice_only(entry, args)
   }
 }
 
@@ -336,7 +337,7 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
 }
 
 type DataIndex<F> =
-  HashMap<(String, Type), Arc<HashMap<Vec<F>, (Type, Vec<F>)>>>;
+  HashMap<(String, Type), Arc<FxHashMap<Vec<F>, (Type, Vec<F>)>>>;
 
 impl<B: FieldBackend> CheckedProgram<B> {
   pub fn prepare_hints(

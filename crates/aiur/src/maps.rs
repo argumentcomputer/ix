@@ -328,11 +328,25 @@ impl<B: FieldBackend> PreparedMap<B> {
 pub(crate) struct MapRecord<B: FieldBackend = PrimeField> {
   pub(crate) binding: Arc<PreparedMap<B>>,
   pub(crate) counts: Box<[u64]>,
+  pub(crate) track_counts: bool,
 }
 
 impl<B: FieldBackend> MapRecord<B> {
   pub(crate) fn new(binding: Arc<PreparedMap<B>>) -> Self {
-    Self { counts: vec![0; binding.rows()].into_boxed_slice(), binding }
+    Self {
+      counts: vec![0; binding.rows()].into_boxed_slice(),
+      binding,
+      track_counts: true,
+    }
+  }
+  /// Uncounted map record for pure advice evaluation: evaluates map rows with
+  /// zero multiplicity-buffer allocation (`0` bytes instead of `rows * 8`).
+  pub(crate) fn new_uncounted(binding: Arc<PreparedMap<B>>) -> Self {
+    Self { counts: Box::new([]), binding, track_counts: false }
+  }
+  #[inline(always)]
+  pub(crate) fn counts_mut(&mut self) -> Option<&mut [u64]> {
+    self.track_counts.then_some(&mut self.counts)
   }
   pub(crate) fn call(
     &mut self,
@@ -340,6 +354,9 @@ impl<B: FieldBackend> MapRecord<B> {
     output: &mut [B::Element],
   ) -> Result<(), String> {
     let row = self.binding.evaluate(args, output)?;
-    host::bump(&mut self.counts, row)
+    if self.track_counts {
+      host::bump(&mut self.counts, row)?;
+    }
+    Ok(())
   }
 }

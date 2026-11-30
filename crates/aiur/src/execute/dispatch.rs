@@ -49,8 +49,18 @@ impl DirectMapOp {
     field: B,
     regs: &mut [B::Element],
     reg_lists: &[u32],
-    counts: &mut [u64],
+    counts: Option<&mut [u64]>,
   ) -> Result<(), String> {
+    #[inline(always)]
+    fn maybe_bump(
+      counts: Option<&mut [u64]>,
+      row: usize,
+    ) -> Result<(), String> {
+      if let Some(counts) = counts {
+        host::bump(counts, row)?;
+      }
+      Ok(())
+    }
     macro_rules! pair {
       ($a:expr, $b:expr) => {{
         let va = field.try_to_u64(regs[$a as usize]).unwrap_or(u64::MAX);
@@ -68,63 +78,63 @@ impl DirectMapOp {
         if row >= 256 {
           return Err("no table entry for map input".into());
         }
-        host::bump(counts, row as usize)?;
+        maybe_bump(counts, row as usize)?;
         regs[dst as usize] = val;
       },
       Self::RangePair { a, b } => {
         let (_, _, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
       },
       Self::RawXor { a, b, dst } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         regs[dst as usize] = field.from_u64(va ^ vb);
       },
       Self::RawAnd { a, b, dst } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         regs[dst as usize] = field.from_u64(va & vb);
       },
       Self::RawOr { a, b, dst } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         regs[dst as usize] = field.from_u64(va | vb);
       },
       Self::RawLt { a, b, dst } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         regs[dst as usize] = field.from_u64(u64::from(va < vb));
       },
       Self::RawAdd { a, b, dst0, dst1 } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         let sum = va + vb;
         regs[dst0 as usize] = field.from_u64(sum & 255);
         regs[dst1 as usize] = field.from_u64(sum >> 8);
       },
       Self::RawSub { a, b, dst0, dst1 } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         regs[dst0 as usize] = field.from_u64(va.wrapping_sub(vb) & 255);
         regs[dst1 as usize] = field.from_u64(u64::from(va < vb));
       },
       Self::RawMul { a, b, dst0, dst1 } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         let product = va * vb;
         regs[dst0 as usize] = field.from_u64(product & 255);
         regs[dst1 as usize] = field.from_u64(product >> 8);
       },
       Self::RawXorSplit4 { a, b, dst0, dst1 } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         let xor = va ^ vb;
         regs[dst0 as usize] = field.from_u64(xor >> 4);
         regs[dst1 as usize] = field.from_u64((xor & 15) << 4);
       },
       Self::RawXorSplit7 { a, b, dst0, dst1 } => {
         let (va, vb, row) = pair!(a, b);
-        host::bump(counts, row)?;
+        maybe_bump(counts, row)?;
         let xor = va ^ vb;
         regs[dst0 as usize] = field.from_u64(xor >> 7);
         regs[dst1 as usize] = field.from_u64((xor & 127) << 1);
@@ -134,7 +144,7 @@ impl DirectMapOp {
         if row >= 768 {
           return Err("no table entry for map input".into());
         }
-        host::bump(counts, row as usize)?;
+        maybe_bump(counts, row as usize)?;
         regs[dst as usize] = field.from_u64(row & 255);
       },
       Self::RawBitDecomp { src, dst_off } => {
@@ -142,7 +152,7 @@ impl DirectMapOp {
         if row >= 256 {
           return Err("no table entry for map input".into());
         }
-        host::bump(counts, row as usize)?;
+        maybe_bump(counts, row as usize)?;
         let dsts = &reg_lists[dst_off as usize..dst_off as usize + 8];
         for (i, &dst) in dsts.iter().enumerate() {
           regs[dst as usize] = field.from_u64((row >> i) & 1);

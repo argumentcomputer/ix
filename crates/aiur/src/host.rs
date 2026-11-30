@@ -6,7 +6,7 @@ use std::sync::Arc;
 type Validator<F> = dyn Fn(&[F]) -> Result<(), String> + Send + Sync;
 pub(crate) type OutputCheck<F> = Option<Arc<Validator<F>>>;
 pub(crate) type RegisterMap<F> =
-  dyn Fn(&mut [F], &mut [u64]) -> Result<(), String> + Send + Sync;
+  dyn Fn(&mut [F], Option<&mut [u64]>) -> Result<(), String> + Send + Sync;
 
 #[derive(Clone, Copy)]
 pub(crate) enum DirectMapKind {
@@ -231,7 +231,9 @@ where
       if let Some(check) = &check {
         check(&output)?;
       }
-      bump(counts, row)?;
+      if let Some(counts) = counts {
+        bump(counts, row)?;
+      }
       for i in 0..OUTPUTS {
         registers[dest[i]] = output[i];
       }
@@ -277,24 +279,28 @@ mod tests {
     let call = binder(&[0, 1], &[0, 1], None).unwrap();
     let mut registers = [2, 5];
     let mut counts = [0; 8];
-    call(&mut registers, &mut counts).unwrap();
+    call(&mut registers, Some(&mut counts)).unwrap();
     assert_eq!(registers, [5, 2]);
     assert_eq!(counts[7], 1);
     counts[7] = u64::MAX;
     assert!(
-      call(&mut registers, &mut counts).unwrap_err().contains("overflow")
+      call(&mut registers, Some(&mut counts)).unwrap_err().contains("overflow")
     );
     assert_eq!(registers, [5, 2]);
     assert_eq!(counts[7], u64::MAX);
     assert!(
-      call(&mut registers, &mut []).unwrap_err().contains("out of bounds")
+      call(&mut registers, Some(&mut [])).unwrap_err().contains("out of bounds")
     );
     assert_eq!(registers, [5, 2]);
+    // Uncounted evaluation skips multiplicity updates while preserving outputs.
+    call(&mut registers, None).unwrap();
+    assert_eq!(registers, [2, 5]);
+    assert_eq!(counts[7], u64::MAX);
 
     let binder = hint_binder(Arc::new(|[a, b]: [u64; 2]| Ok([b, a])));
     let call = binder(&[0, 1], &[0, 1], None).unwrap();
     call(&mut registers).unwrap();
-    assert_eq!(registers, [2, 5]);
+    assert_eq!(registers, [5, 2]);
   }
 
   #[test]

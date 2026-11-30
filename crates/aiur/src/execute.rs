@@ -303,6 +303,33 @@ fn write_dest<F: Copy>(regs: &mut [F], dest: FrameDest<'_>, values: &[F]) {
     FrameDest::Wide(dest) => write_wide(regs, dest, values),
   }
 }
+
+fn format_field_value<B: FieldBackend>(field: B, value: B::Element) -> String {
+  if let Ok(n) = field.try_to_u64(value) {
+    format!("0x{n:x} ({n})")
+  } else {
+    field.to_word(value).to_string()
+  }
+}
+
+#[cold]
+#[inline(never)]
+fn format_assert_eq_mismatch<B: FieldBackend>(
+  field: B,
+  message: &str,
+  left: B::Element,
+  right: B::Element,
+  word_index: Option<usize>,
+) -> String {
+  let got = format_field_value(field, left);
+  let expected = format_field_value(field, right);
+  match word_index {
+    None => format!("{message} (got={got}, expected={expected})"),
+    Some(index) => {
+      format!("{message} (word {index}: got={got}, expected={expected})")
+    },
+  }
+}
 impl<B: FieldBackend> CheckedProgram<B> {
   /// A fresh execution session. No cache or pointer can leak across sessions.
   pub fn execute(
@@ -421,6 +448,59 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     profile: &mut crate::function_profile::FunctionProfiler,
   ) -> Result<Execution<B>, ExecutionError> {
     self.execute_inner(entry, args, None, Some(profile))
+  }
+
+  /// Execute for pure host-advice evaluation, returning only the output words.
+  /// Skips allocating static-map multiplicity buffers (`~5 MiB` across all U8
+  /// maps), depth tracking, row-reference recording, and index-size hints.
+  pub fn execute_advice_only(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+  ) -> Result<Vec<B::Element>, ExecutionError> {
+    let error = |message| ExecutionError {
+      function: entry.into(),
+      instruction: 0,
+      resource: None,
+      message,
+    };
+    let selected = self.program.entry(entry).map_err(error)?;
+    self.program.inputs[selected.function]
+      .validate(&args, self.program.field)
+      .map_err(error)?;
+    let root = QueryInput { function: selected.function, args };
+    let mut queries = QueryMap::from_templates(
+      &self.program.query_templates,
+      self.program.field,
+    );
+    queries.bind_maps_uncounted(&self.maps);
+    let memory = Memory::from_layout(self.program.memory_layout.clone());
+    let mut machine = Machine {
+      #[cfg(feature = "function-profile")]
+      profile: None,
+      _profile_lifetime: std::marker::PhantomData,
+      program: self.program,
+      frames: vec![],
+      reg_stack: vec![],
+      arguments: vec![],
+      output_buffer: vec![],
+      hints: &self.bindings.sites,
+      dispatch: &self.dispatch,
+      sccs: None,
+      refs: None,
+      pending: crate::refs::Pending::default(),
+      record: Execution {
+        hints: self.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+    machine.run_query(root)?;
+    Ok(machine.record.output)
   }
 
   /// Empty query tables and ROM for one session, charged to `reservation`.
@@ -1017,7 +1097,9 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("assert_eq");
               }
-              if regs[*left as usize] != regs[*right as usize] {
+              let lhs = regs[*left as usize];
+              let rhs = regs[*right as usize];
+              if lhs != rhs {
                 let message = match &program.execution_functions[cur_fn].code
                   [step.pc]
                 {
@@ -1026,7 +1108,12 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   },
                   _ => "equality assertion failed",
                 };
-                return Err(site_error(program, cur_fn, step.pc, message));
+                return Err(site_error(
+                  program,
+                  cur_fn,
+                  step.pc,
+                  format_assert_eq_mismatch(field, message, lhs, rhs, None),
+                ));
               }
               cursor = step.next;
             },
@@ -1040,10 +1127,11 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 &reg_lists[*left_off as usize..*left_off as usize + len];
               let rhs =
                 &reg_lists[*right_off as usize..*right_off as usize + len];
-              if lhs
+              if let Some((idx, (&l, &r))) = lhs
                 .iter()
                 .zip(rhs)
-                .any(|(&l, &r)| regs[l as usize] != regs[r as usize])
+                .enumerate()
+                .find(|&(_, (&l, &r))| regs[l as usize] != regs[r as usize])
               {
                 let message = match &program.execution_functions[cur_fn].code
                   [step.pc]
@@ -1053,7 +1141,18 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   },
                   _ => "equality assertion failed",
                 };
-                return Err(site_error(program, cur_fn, step.pc, message));
+                return Err(site_error(
+                  program,
+                  cur_fn,
+                  step.pc,
+                  format_assert_eq_mismatch(
+                    field,
+                    message,
+                    regs[l as usize],
+                    regs[r as usize],
+                    (len > 1).then_some(idx),
+                  ),
+                ));
               }
               cursor = step.next;
             },
@@ -1200,7 +1299,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               }
               let map = tables[*function as usize].static_map.as_mut().unwrap();
               if let Err(message) =
-                op.eval(field, regs, reg_lists, &mut map.counts)
+                op.eval(field, regs, reg_lists, map.counts_mut())
               {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
@@ -1227,7 +1326,7 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 profile.operation("table");
               }
               let map = tables[*function].static_map.as_mut().unwrap();
-              if let Err(message) = call(regs, &mut map.counts) {
+              if let Err(message) = call(regs, map.counts_mut()) {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -1722,11 +1821,22 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             AssertEq { left, right, message, runtime_check } => {
               let regs = &self.reg_stack[reg_base..reg_end];
               if *runtime_check
-                && left.iter().zip(right).any(|(a, b)| regs[*a] != regs[*b])
+                && let Some((idx, (&a, &b))) = left
+                  .iter()
+                  .zip(right)
+                  .enumerate()
+                  .find(|&(_, (&a, &b))| regs[a] != regs[b])
               {
-                return Err(self.error(
-                  message.as_deref().unwrap_or("equality assertion failed"),
-                ));
+                let base =
+                  message.as_deref().unwrap_or("equality assertion failed");
+                let detail = format_assert_eq_mismatch(
+                  field,
+                  base,
+                  regs[a],
+                  regs[b],
+                  (left.len() > 1).then_some(idx),
+                );
+                return Err(self.error(detail));
               }
             },
             Ret { value } => {
@@ -1749,5 +1859,129 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
       }
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{
+    bytecode::{Entry, Function, Program, VERSION},
+    value::IoType,
+  };
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  #[test]
+  fn assert_eq_single_word_mismatch_reports_hex_and_decimal_values() {
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![
+        Function {
+          name: "check_code".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0],
+              right: vec![1],
+              message: Some("verifier returned non-1".into()),
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+        Function {
+          name: "check_default".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0],
+              right: vec![1],
+              message: None,
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![
+        Entry {
+          name: "check_code".into(),
+          function: 0,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "check_default".into(),
+          function: 1,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let err = prog.execute("check_code", vec![0x1020_0042, 1]).unwrap_err();
+    assert_eq!(
+      err.message,
+      "verifier returned non-1 (got=0x10200042 (270532674), expected=0x1 (1))"
+    );
+
+    let err = prog.execute("check_default", vec![42, 7]).unwrap_err();
+    assert_eq!(
+      err.message,
+      "equality assertion failed (got=0x2a (42), expected=0x7 (7))"
+    );
+  }
+
+  #[test]
+  fn assert_eq_slice_mismatch_reports_first_differing_word() {
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let io_pair = IoType::Tuple { items: vec![IoType::Field; 2] };
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![Function {
+        name: "check_pair".into(),
+        params: vec![pair.clone(), pair],
+        result: Type::Field,
+        registers: 4,
+        code: vec![
+          Instruction::AssertEq {
+            left: vec![0, 1],
+            right: vec![2, 3],
+            message: Some("pair mismatch".into()),
+            runtime_check: true,
+          },
+          Instruction::Ret { value: vec![0] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "check_pair".into(),
+        function: 0,
+        inputs: vec![io_pair.clone(), io_pair],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let err = prog.execute("check_pair", vec![7, 0x1a, 7, 0x2b]).unwrap_err();
+    assert_eq!(
+      err.message,
+      "pair mismatch (word 1: got=0x1a (26), expected=0x2b (43))"
+    );
   }
 }

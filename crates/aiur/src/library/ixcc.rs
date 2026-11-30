@@ -23,14 +23,49 @@ use crate::{
   host::DirectHintKind,
   maps::MapOverrides,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use std::{
   collections::BTreeMap,
+  hash::{Hash, Hasher},
   sync::{
-    Arc, Mutex,
+    Arc, RwLock,
     atomic::{AtomicUsize, Ordering},
   },
 };
+
+const ADVICE_CACHE_SHARDS: usize = 16;
+
+/// Maximum memoized entries retained per shard of the 16-shard `"ixcc.guess.*"`
+/// advice cache (`16 * 16_384 = 262_144` entries per channel). When a shard
+/// reaches this cap and receives a new key, it is cleared before inserting so
+/// memory cannot grow unbounded on high-cardinality `@[circuit_guess]`
+/// workloads (e.g. BLS12-381).
+pub const MAX_CACHE_ENTRIES_PER_SHARD: usize = 16_384;
+
+type AdviceCacheShard<F> = RwLock<FxHashMap<Vec<F>, Vec<F>>>;
+
+#[inline]
+#[allow(clippy::cast_possible_truncation)]
+fn advice_cache_shard<F: Hash>(key: &[F]) -> usize {
+  let mut hasher = FxHasher::default();
+  key.hash(&mut hasher);
+  (hasher.finish() as usize) & (ADVICE_CACHE_SHARDS - 1)
+}
+
+fn insert_bounded_cache_entry<F: Eq + Hash>(
+  map: &mut FxHashMap<Vec<F>, Vec<F>>,
+  key: Vec<F>,
+  value: Vec<F>,
+  max_entries: usize,
+) {
+  if max_entries == 0 || map.contains_key(&key) {
+    return;
+  }
+  if map.len() >= max_entries {
+    map.clear();
+  }
+  map.insert(key, value);
+}
 
 pub const DIVMOD: &str = "ixcc.divmod";
 pub const DIVMOD64: &str = "ixcc.divmod64";
@@ -266,11 +301,25 @@ impl<B: FieldBackend> PreparedAdviceProgram<B> {
   }
 
   /// Bind all resolved `"ixcc.guess.*"` channels into `channels`, sharing the
-  /// pre-prepared advice executor with a fresh per-execution memoization cache.
+  /// pre-prepared advice executor with a fresh per-execution memoization cache
+  /// capped at [`MAX_CACHE_ENTRIES_PER_SHARD`] entries per shard.
   pub fn register_into(
     &self,
     channels: &mut HintChannels<B::Element>,
     tamper_channel: Option<&str>,
+  ) -> Result<(Vec<String>, Arc<AtomicUsize>), String> {
+    self.register_into_with_cap(
+      channels,
+      tamper_channel,
+      MAX_CACHE_ENTRIES_PER_SHARD,
+    )
+  }
+
+  fn register_into_with_cap(
+    &self,
+    channels: &mut HintChannels<B::Element>,
+    tamper_channel: Option<&str>,
+    max_entries_per_shard: usize,
   ) -> Result<(Vec<String>, Arc<AtomicUsize>), String> {
     let tamper_hits = Arc::new(AtomicUsize::new(0));
     if let Some(target) = tamper_channel
@@ -288,8 +337,8 @@ impl<B: FieldBackend> PreparedAdviceProgram<B> {
     let mut registered = Vec::with_capacity(self.channels.len());
     for spec in &self.channels {
       let advice = Arc::clone(prepared_advice);
-      let cache: Arc<Mutex<FxHashMap<Vec<B::Element>, Vec<B::Element>>>> =
-        Arc::new(Mutex::new(FxHashMap::default()));
+      let cache: Arc<[AdviceCacheShard<B::Element>; ADVICE_CACHE_SHARDS]> =
+        Arc::new(std::array::from_fn(|_| RwLock::new(FxHashMap::default())));
       let should_tamper = tamper_channel == Some(spec.channel.as_str());
       let hits = Arc::clone(&tamper_hits);
       let channel_label = spec.channel.clone();
@@ -303,27 +352,27 @@ impl<B: FieldBackend> PreparedAdviceProgram<B> {
           if should_tamper {
             hits.fetch_add(1, Ordering::Relaxed);
           }
-          if let Some(cached) = {
-            let guard = cache.lock().map_err(|e| {
+          let shard = &cache[advice_cache_shard(key)];
+          {
+            let guard = shard.read().map_err(|e| {
               format!("advice cache poisoned on {channel_label}: {e}")
             })?;
-            guard.get(key).cloned()
-          } {
-            if cached.len() != output.len() {
-              return Err(format!(
-                "advice width mismatch on {channel_label}: got {}, expected {}",
-                cached.len(),
-                output.len()
-              ));
+            if let Some(cached) = guard.get(key) {
+              if cached.len() != output.len() {
+                return Err(format!(
+                  "advice width mismatch on {channel_label}: got {}, expected {}",
+                  cached.len(),
+                  output.len()
+                ));
+              }
+              output.copy_from_slice(cached);
+              return Ok(());
             }
-            output.copy_from_slice(&cached);
-            return Ok(());
           }
 
-          let record = advice
-            .execute(&entry_name, key.to_vec())
+          let mut answer = advice
+            .execute_advice_only(&entry_name, key.to_vec())
             .map_err(|e| e.to_string())?;
-          let mut answer = record.output;
           if answer.len() != output.len() {
             return Err(format!(
               "advice entrypoint {entry_name:?} returned {} words, expected {}",
@@ -336,13 +385,18 @@ impl<B: FieldBackend> PreparedAdviceProgram<B> {
             // while the mathematical witness fails the circuit's verified checker.
             *word = field.add(*word, field.one());
           }
+          output.copy_from_slice(&answer);
           {
-            let mut guard = cache.lock().map_err(|e| {
+            let mut guard = shard.write().map_err(|e| {
               format!("advice cache poisoned on {channel_label}: {e}")
             })?;
-            guard.insert(key.to_vec(), answer.clone());
+            insert_bounded_cache_entry(
+              &mut guard,
+              key.to_vec(),
+              answer,
+              max_entries_per_shard,
+            );
           }
-          output.copy_from_slice(&answer);
           Ok(())
         },
       )?;
@@ -615,5 +669,89 @@ mod tests {
     bad_args.extend(u64_le_fields(7));
     let err = hints.execute("Prog::dm64", bad_args).unwrap_err().to_string();
     assert!(err.contains("not below 256"), "unexpected error: {err}");
+  }
+
+  #[test]
+  fn advice_only_and_sharded_cache_match_full_execution_under_concurrency() {
+    let (main_prog, advice_prog) = sample_guess_and_advice();
+    let shared = PreparedAdviceProgram::prepare(&main_prog, advice_prog).unwrap();
+    let mut channels = HintChannels::new();
+    let (names, _) = shared.register_into(&mut channels, None).unwrap();
+    assert_eq!(names, vec!["ixcc.guess.f1"]);
+    let hints = Arc::new(main_prog.prepare_hint_channels(&[], &channels).unwrap());
+
+    std::thread::scope(|scope| {
+      for t in 0u64..8 {
+        let hints = Arc::clone(&hints);
+        scope.spawn(move || {
+          for i in 0u64..64 {
+            let x = (i + t * 13) % 48;
+            let expected = vec![x + 7];
+            let full = hints.execute("Prog::main0", vec![x]).unwrap();
+            assert_eq!(full.output, expected);
+            let fast =
+              hints.execute_advice_only("Prog::main0", vec![x]).unwrap();
+            assert_eq!(fast, expected);
+          }
+        });
+      }
+    });
+  }
+
+  #[test]
+  fn bounded_cache_evicts_shard_on_overflow_and_preserves_existing_keys() {
+    let mut map: FxHashMap<Vec<u64>, Vec<u64>> = FxHashMap::default();
+
+    // Zero cap never retains entries.
+    insert_bounded_cache_entry(&mut map, vec![0], vec![10], 0);
+    assert!(map.is_empty());
+
+    // Fill up to cap = 4.
+    for k in 0u64..4 {
+      insert_bounded_cache_entry(&mut map, vec![k], vec![k + 100], 4);
+    }
+    assert_eq!(map.len(), 4);
+
+    // Re-inserting an existing key at capacity does not evict the shard.
+    insert_bounded_cache_entry(&mut map, vec![2], vec![999], 4);
+    assert_eq!(map.len(), 4);
+    assert_eq!(
+      map.get([2].as_slice()).map(Vec::as_slice),
+      Some([102].as_slice())
+    );
+
+    // Inserting a new key at capacity clears the shard and inserts only it.
+    insert_bounded_cache_entry(&mut map, vec![4], vec![104], 4);
+    assert_eq!(map.len(), 1);
+    assert_eq!(
+      map.get([4].as_slice()).map(Vec::as_slice),
+      Some([104].as_slice())
+    );
+    assert!(!map.contains_key([0].as_slice()));
+
+    // Repeated insertions never exceed the cap.
+    for k in 5u64..100 {
+      insert_bounded_cache_entry(&mut map, vec![k], vec![k + 100], 4);
+      assert!(map.len() <= 4);
+    }
+  }
+
+  #[test]
+  fn guess_cache_cap_recomputes_evicted_entries_accurately() {
+    let (main_prog, advice_prog) = sample_guess_and_advice();
+    let shared = PreparedAdviceProgram::prepare(&main_prog, advice_prog).unwrap();
+    let mut channels = HintChannels::new();
+    let (names, _) = shared.register_into_with_cap(&mut channels, None, 2).unwrap();
+    assert_eq!(names, vec!["ixcc.guess.f1"]);
+    let hints = main_prog.prepare_hint_channels(&[], &channels).unwrap();
+
+    // More than 16 * 2 = 32 distinct keys forces evictions across shards;
+    // re-running must recompute evicted answers identically.
+    for pass in 0..2 {
+      for x in 0u64..128 {
+        let rec = hints.execute("Prog::main0", vec![x]).unwrap();
+        assert_eq!(rec.output, vec![x + 7], "pass {pass}, x {x}");
+      }
+    }
   }
 }

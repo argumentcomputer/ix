@@ -302,6 +302,13 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     &mut self.buckets[cell.bucket].cells.row_mut(cell.address)[COUNT]
   }
 
+  /// The cell stored at width-local `address` in the `width`-word ROM bucket,
+  /// without mutating multiplicities.
+  #[inline]
+  pub fn cell_words(&self, width: usize, address: usize) -> Option<&[F]> {
+    self.words_by_width(width, address)
+  }
+
   /// The cells of `width`, consecutive from address zero. The caller may
   /// have an unused circuit width absent from this execution's type layouts.
   pub(crate) fn width_cells(&self, width: usize) -> WidthCells<'_, F> {
