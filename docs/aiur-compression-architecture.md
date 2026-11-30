@@ -1026,10 +1026,10 @@ full architecture, soundness chain, and benchmarks in
     Protocol `v6` `CompressWrap`/`CompressGL` verifier),
   - `KzgWire.lean` + `KzgPackedPure.lean` (single-source BN254 & BLS12-381
     packed-SHPLONK KZG verifier),
-  - `PairingPure.lean` (single-source BN254 & BLS12-381 optimal Ate
-    `PairingCheck` exporting self-contained `outputs = 0` `ix-aiur-scs-v1`
-    circuits — live-proved and verified on Foundry EVM in `292,118` gas BN254
-    and `374,413` gas BLS12-381 Prague EIP-2537),
+  - `PairingPure.lean` (optimal Ate pairing checks. The historical EVM measurements of
+    `292,118` and `374,413` gas used outer BN254 and BLS12-381 PLONK proofs
+    of inner pairings over fields of order 103 and 727, respectively. Export
+    of the real 381-bit terminal is still pending),
   - `Groth16X86.lean` + `crates/proof-compression/src/aiur_backend/groth16/`
     (pure-Ix 256-byte BN254 Groth16 Fermat Margin Note demo — dev setup,
     `199,785` gas via `IxGroth16Verifier.sol`, cross-verified in `40 ms` by a

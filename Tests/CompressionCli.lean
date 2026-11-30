@@ -6,13 +6,15 @@ public import Ix.Cli.FormalAggregate
 public section
 namespace Tests.CompressionCli
 
+private def storeFile (home : System.FilePath) (hex : String) : System.FilePath :=
+  home / ".ix/store" / (hex.take 2).toString / ((hex.drop 2).take 2).toString /
+    ((hex.drop 4).take 2).toString / (hex.drop 6).toString
+
 private def putProof (home : System.FilePath) (bytes : ByteArray) : IO Address := do
   let addr := Address.blake3 bytes
-  let hex := toString addr
-  let path := home / ".ix/store" / (hex.take 2).toString /
-    ((hex.drop 2).take 2).toString / ((hex.drop 4).take 2).toString
-  IO.FS.createDirAll path
-  IO.FS.writeBinFile (path / (hex.drop 6).toString) bytes
+  let file := storeFile home (toString addr)
+  IO.FS.createDirAll file.parent.get!
+  IO.FS.writeBinFile file bytes
   return addr
 
 private def invoke (home : System.FilePath) (args : Array String)
@@ -147,6 +149,14 @@ public def runHost : IO Unit := do
     let old ← putProof home (Ixon.Proof.ser native)
     let addr ← putProof home (Ixon.Proof.ser compressed)
     let otherAddr ← putProof home (Ixon.Proof.ser other)
+    let partialManifest := home / "partial.json"
+    let partialJson := Lean.Json.mkObj [("format", .str "ix-aiur-stages-v1"),
+      ("curve", .str "bls12-381"), ("stages", .arr #[Lean.Json.mkObj [
+        ("name", .str "wrap"), ("kind", .str "fri")]])]
+    IO.FS.writeFile partialManifest partialJson.compress
+    rejects home #["compress", toString old, "--bls12-381", "--aiur-stages",
+      partialManifest.toString, "--aiur-stages-blake3",
+      toString (Address.blake3 partialJson.compress.toUTF8)] "compression requires a final plonk stage"
     rejects home #["compress", toString old, "--groth16", "--plonk"]
       "choose at most one"
     rejects home #["compress", toString old, "--stark-128", "--stark-128-zk"]
@@ -252,6 +262,25 @@ public def runHost : IO Unit := do
         && !Ix.Cli.FormalAggregate.isL3Proof "IXCMP".toUTF8
         && !Ix.Cli.FormalAggregate.isL3Proof "IXAGGR2\x00".toUTF8 do
       throw <| IO.userError "FormalAggregate.isL3Proof tag classification failed"
+    let checkOutput := fun summary => Ix.Cli.CompressCmd.readStageEnvelope summary home.toString "bls12-381"
+    let summaryFor := fun (bytes : ByteArray) (verified : Bool) =>
+      (Lean.Json.mkObj [("checks", Lean.Json.mkObj [("l3_envelope_verified", .bool verified)]),
+        ("l3", Lean.Json.mkObj [("envelope_blake3", .str (toString (Address.blake3 bytes)))])]).compress
+    let expectError := fun summary (message : String) => do
+      match ← (checkOutput summary).toBaseIO with
+      | .error e => unless (toString e).contains message do throw e
+      | .ok _ => throw (IO.userError s!"expected stage output error: {message}")
+    let blsTag := Ix.Cli.FormalAggregate.l3Bls12381ProofTag
+    let bnTag := Ix.Cli.FormalAggregate.l3Bn254ProofTag
+    let envelopeFile := home / "l3-proof.bin"
+    IO.FS.writeBinFile envelopeFile bnTag
+    expectError "{}" "without producing an L3 proof"
+    expectError (summaryFor bnTag false) "did not verify the L3 envelope"
+    expectError (summaryFor blsTag true) "differs from the envelope verified by this run"
+    expectError (summaryFor bnTag true) "does not carry the bls12-381 L3 proof tag"
+    IO.FS.writeBinFile envelopeFile blsTag
+    let (_, bytes) ← checkOutput (summaryFor blsTag true)
+    unless bytes == blsTag do throw (IO.userError "stage envelope bytes changed")
     -- Structurally valid minimal BN254 `native::VerifyingKey` (`IXNPVK01`) and
     -- matching KZG setup anchors from the 2-gate SCS +
     -- `Srs::<Bn254>::unsafe_dev_setup(16, b"ffi-l3-dev-test")` fixture in
@@ -364,6 +393,113 @@ public def runRelease : IO Unit := do
     releaseAccepts home
   finally
     IO.FS.removeDirAll home
+
+private def natAddCommClaimDigest : String :=
+  "7276777b46265570e99e572d223026bcab0647c82ed340b7790c6033433e7763"
+
+private def blsWorkDir : IO System.FilePath := do
+  return System.FilePath.mk ((← IO.getEnv "IX_BLS_WORK").getD ".lake/bls-release-input")
+
+/-- Reconstruct the release environment and shard partition, then compare their
+aggregate statement with the checked-in claim before spending time proving. -/
+public def runBlsReleaseInput : IO Unit := do
+  let dir ← blsWorkDir
+  IO.FS.createDirAll dir
+  let file := dir / "NatAddComm.lean"
+  let seeds := dir / "seeds.txt"
+  let envFile := dir / "nat.ixe"
+  let manifest := dir / "nat2.ixes"
+  IO.FS.writeFile file "import Init\n"
+  let names := "Nat.add_comm" :: Ix.Kernel.Role.all.map (fun role => role.leanName.toString)
+  IO.FS.writeFile seeds (String.intercalate "\n" names ++ "\n")
+  let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  for args in #[#["compile", "--no-build", "--consts-file", seeds.toString, "--out",
+      envFile.toString, file.toString], #["shard", envFile.toString, "--shards", "2",
+      "--out", manifest.toString]] do
+    let res ← IO.Process.output { cmd := ix.toString, args }
+    unless res.exitCode == 0 do throw (IO.userError s!"{res.stdout}\n{res.stderr}")
+  let env ← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile envFile))
+  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding env)
+  let result ← Ix.Cli.FormalAggregate.expected default env manifest.toString
+  let claim := result.root.claim
+  let digest := toString (Address.blake3 (Ix.Claim.ser claim))
+  let fixture ← IO.ofExcept (Ixon.Proof.de (← IO.FS.readBinFile compressedFixture))
+  unless fixture.claim == claim && digest == natAddCommClaimDigest do
+    throw (IO.userError s!"reconstructed aggregate has unexpected claim {digest}")
+  IO.println s!"{manifest} commits to Nat.add_comm claim {digest}"
+
+/-- Release integration test for a real Nat.add_comm aggregate and a separately
+pinned Filecoin L3 verifier. The producer and verifier have separate stores. -/
+public def runBlsRelease : IO Unit := do
+  let rootInput ← match ← IO.getEnv "IX_BLS_ROOT" with
+    | some input => pure input
+    | none => do
+      let report := (← blsWorkDir) / "root.json"
+      if ← report.pathExists then
+        let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile report))
+        let addr ← IO.ofExcept (json.getObjValAs? String "root")
+        unless (Address.fromString addr).isSome do throw (IO.userError s!"invalid root address in {report}")
+        pure addr
+      else pure "936b7f95176dfee4d992bab9c1544b30a6e433125694370e34d1d9f349354819"
+  let rawFile ← if (Address.fromString rootInput).isSome then do
+      let some home ← IO.getEnv "HOME" | throw (IO.userError "HOME is unset")
+      pure (storeFile home rootInput)
+    else pure (System.FilePath.mk rootInput)
+  unless ← rawFile.pathExists do
+    throw <| IO.userError s!"raw aggregate missing at {rawFile}; set IX_BLS_ROOT to its file or store address"
+  let (actual, root) ← Ix.Cli.Compression.readProofInput rawFile.toString
+  if let some expectedAddr := Address.fromString rootInput then
+    unless actual == expectedAddr do throw (IO.userError s!"aggregate store address mismatch: {actual}")
+  unless Ix.Cli.FormalCompress.isFormalRoot root.proof do
+    throw <| IO.userError "expected the raw IXAGGR2 Nat.add_comm aggregate"
+  let expected := natAddCommClaimDigest
+  unless toString (Address.blake3 (Ix.Claim.ser root.claim)) == expected do
+    throw <| IO.userError "aggregate does not carry the release Nat.add_comm claim"
+  let required := fun name => do
+    let some value ← IO.getEnv name | throw (IO.userError s!"set {name} for the BLS release test")
+    pure value
+  let dir ← IO.FS.createTempDir
+  try
+    let producer := dir / "producer"
+    let consumer := dir / "consumer"
+    IO.FS.createDirAll consumer
+    let addr ← putProof producer (Ixon.Proof.ser root)
+    let requireOk := fun (res : IO.Process.Output) => do
+      unless res.exitCode == 0 do throw (IO.userError s!"{res.stdout}\n{res.stderr}")
+    requireOk (← invoke producer #["verify", "--aggregate", toString addr])
+    IO.println s!"Verified raw aggregate {addr} for claim {expected}"
+    let stages ← required "IX_BLS_STAGES"
+    let stagesPin ← required "IX_BLS_STAGES_BLAKE3"
+    let verifier ← required "IX_BLS_VERIFIER"
+    let verifierPin ← required "IX_BLS_VERIFIER_BLAKE3"
+    let out := dir / "stages"
+    let compressArgs := fun (input : Address) (dest : System.FilePath) =>
+      #["compress", toString input, "--bls12-381", "--aiur-stages", stages,
+        "--aiur-stages-blake3", stagesPin, "--out", dest.toString]
+    requireOk (← invoke producer (compressArgs addr out))
+    let file := out / "proof.ixon-proof"
+    let proof ← IO.ofExcept (Ixon.Proof.de (← IO.FS.readBinFile file))
+    unless proof.claim == root.claim &&
+        proof.proof.extract 0 8 == Ix.Cli.FormalAggregate.l3Bls12381ProofTag do
+      throw <| IO.userError "compress produced the wrong claim or proof family"
+    let flags := #["--l3-verifier", verifier, "--l3-verifier-blake3", verifierPin]
+    let verified ← invoke consumer (#["verify", file.toString] ++ flags)
+    requireOk verified
+    unless verified.stdout.contains expected && verified.stdout.contains "Filecoin" do
+      throw <| IO.userError s!"unexpected release verification result: {verified.stdout}"
+    let ctx ← IO.ofExcept Ix.ClaimContext.ofDefaultTable
+    let wrongClaim := Ix.Claim.checkEnv ctx (Address.blake3 "different root".toUTF8) none
+    let moved ← putProof consumer (Ixon.Proof.ser { proof with claim := wrongClaim })
+    rejects consumer (#["verify", toString moved] ++ flags) "PLONK verification failed"
+    rejects consumer #["verify", file.toString, "--l3-verifier", verifier,
+      "--l3-verifier-blake3", String.ofList (List.replicate 64 '0')] "differs from pinned"
+    let truncated ← putProof producer (Ixon.Proof.ser { root with proof := root.proof.extract 0 8 })
+    let invalidOut := dir / "truncated-input"
+    let rejected ← invoke producer (compressArgs truncated invalidOut)
+    unless rejected.exitCode != 0 && !(← (invalidOut / "proof.ixon-proof").pathExists) do
+      throw (IO.userError "compression accepted an aggregate with its proof payload removed")
+  finally
+    IO.FS.removeDirAll dir
 
 /-- Default entry used by `ci:cli` (`host-test-cli`): runs host-only checks. -/
 public def run : IO Unit := runHost

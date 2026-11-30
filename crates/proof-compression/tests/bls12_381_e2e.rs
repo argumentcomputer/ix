@@ -1,5 +1,4 @@
-//! End-to-end CPU verification of the full BLS12-381 multi-stage proof
-//! compression pipeline:
+//! CPU tests for individual stages of BLS12-381 proof compression.
 //!
 //! 1. **GL Stage (`PackedShplonkConfig<Bls12381>`)**: Aiur `TracePlan<Bls12381>`
 //!    compiled, proved, and verified over BLS12-381 packed-SHPLONK with
@@ -12,8 +11,8 @@
 //!    `[x^2]P = -psi(P)` prime-order G1 subgroup enforcement rejecting `(0, 2)`
 //!    and `(4, y)` torsion points.
 //! 3. **Terminal PLONK-SCS Stage (`NativeProver<Bls12381>`, `outputs == 0`) &
-//!    `Bls12381PlonkVerifier.sol` Export**: normalized 32-byte root claim digest
-//!    carried from the narrow stage into a self-contained BLS12-381 `WidePackage`
+//!    `Bls12381PlonkVerifier.sol` Export**: a fixed 32-byte test digest
+//!    supplies two public limbs for a self-contained sum-check `WidePackage`
 //!    + `ScsFile<Bls12381>`, proved and verified on CPU under both a dev SRS and
 //!    the checked-in Filecoin `challenge_19` SRS fixture, asserting exact proof
 //!    sizes (`749 B` native / `1,184 B` EVM EIP-2537), exporting
@@ -672,7 +671,7 @@ fn bls12_381_narrow_stage_template_v2_packed_shplonk_policy_and_bowe_subgroup()
 
 #[test]
 fn bls12_381_terminal_plonk_scs_e2e_filecoin_and_dev_srs_and_solidity_export() {
-  // Normalized 32-byte root claim digest bound from the narrow stage.
+  // Fixed input to this standalone terminal backend test.
   let statement: [u8; 32] =
     *blake3::hash(b"ix/bls12-381/e2e/normalized-root-claim/v1").as_bytes();
   let args = bls12_381::statement_arguments(&statement);

@@ -99,10 +99,9 @@ partial def serve (stages : Stages) : IO Unit := do
 bundled release L3 verifying key yet, so verification requires an independently
 pinned `ix-l3-verifier-v1` bundle or deployed `IxL3PlonkVerifier.sol`. -/
 def l3VerificationNotice : String :=
-  "Note: --aiur-stages / run-stages emits an IXL3BN1/IXL3BL1 proof whose two-layer \
-  terminal statement is verified off-chain via `ix verify --l3-verifier <bundle> \
-  --l3-verifier-blake3 <pin>` and on-chain via IxL3PlonkVerifier.sol (no bundled \
-  release L3 verifying key is shipped yet)."
+  "Manifests ending in terminal PLONK can produce an IXL3BN1/IXL3BL1 proof. \
+  For independent verification use `ix verify --l3-verifier <bundle> \
+  --l3-verifier-blake3 <trusted pin>`. This release requires an external L3 verifier bundle."
 
 /-- Run the single-process Aiur compression stages on an unpacked `rootDir`
 (`root-vk.bin`, `root-claims.bin`, `root-proof.bin`) and return the JSON summary. -/
@@ -129,9 +128,17 @@ def runStages (manifest pin rootDir out : String)
   | .ok summary => return summary
   | .error e => throw e
 
-private def manifestCurve (manifestPath : String) : IO String := do
-  let text ← IO.FS.readFile manifestPath
+private def compressionManifestCurve (manifestPath pin : String) : IO String := do
+  let bytes ← IO.FS.readBinFile manifestPath
+  let digest := toString (Address.blake3 bytes)
+  unless digest == pin.toLower do
+    throw (IO.userError s!"stages manifest digest {digest} differs from the pin {pin}")
+  let some text := String.fromUTF8? bytes | throw (IO.userError "invalid UTF-8 in stages manifest")
   let json ← IO.ofExcept (Lean.Json.parse text)
+  let stages ← IO.ofExcept (json.getObjValAs? (Array Lean.Json) "stages")
+  let lastKind := stages.back?.bind fun stage => (stage.getObjValAs? String "kind").toOption
+  unless lastKind == some "plonk" do
+    throw (IO.userError "compression requires a final plonk stage; use ix compress run-stages for a partial manifest")
   match json.getObjVal? "curve" with
   | .error _ | .ok .null => return "bn254"
   | .ok (.str "bn254") => return "bn254"
@@ -171,7 +178,7 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
         throw (IO.userError s!"--{flag} cannot be combined with --aiur-stages")
     if Ix.Cli.AiurCompression.selected p then
       throw (IO.userError "--aiur-stages cannot be combined with --aiur-gl or --aiur-chain")
-    let curve ← manifestCurve manifest
+    let curve ← compressionManifestCurve manifest pin
     if p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
       let requested ← IO.ofExcept (Ix.Cli.CompressCmd.resolveCurve p)
       if requested != curve then
@@ -204,26 +211,18 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
       ((p.flag? "memory-gb").map (·.as! Nat))
       ((p.flag? "cache").map (·.as! String))
       (!(p.hasFlag "no-gpu-lock"))
-    let envelopePath : System.FilePath := System.FilePath.mk out / "l3-proof.bin"
-    if ← envelopePath.pathExists then
-      let l3ProofBytes ← IO.FS.readBinFile envelopePath
-      unless Ix.Cli.FormalAggregate.isL3Proof l3ProofBytes do
-        throw (IO.userError s!"{envelopePath} does not carry an IXL3 proof envelope")
-      let compressed : Ixon.Proof := { claim := wrapper.claim, proof := l3ProofBytes }
-      let serialized := Ixon.Proof.ser compressed
-      let artifactPath : System.FilePath := System.FilePath.mk out / "proof.ixon-proof"
-      IO.FS.writeBinFile artifactPath serialized
-      let proofAddr ← StoreIO.toIO (Store.write serialized)
-      IO.eprintln s!"Wrote verifiable L3 Ixon.Proof to {artifactPath} (store address {proofAddr})."
-      if let .ok json := Lean.Json.parse summary then
-        if let .ok l3 := json.getObjVal? "l3" then
-          if let (.ok bPath, .ok bPin) :=
-              (l3.getObjValAs? String "verifier_bundle_path",
-               l3.getObjValAs? String "verifier_bundle_blake3") then
-            IO.eprintln s!"Verify with: ix verify {proofAddr} --l3-verifier {bPath} --l3-verifier-blake3 {bPin}"
-      IO.println (toString proofAddr)
-    else
-      IO.println summary
+    let (l3, l3ProofBytes) ← Ix.Cli.CompressCmd.readStageEnvelope summary out curve
+    let compressed : Ixon.Proof := { claim := wrapper.claim, proof := l3ProofBytes }
+    let serialized := Ixon.Proof.ser compressed
+    let artifactPath := System.FilePath.mk out / "proof.ixon-proof"
+    IO.FS.writeBinFile artifactPath serialized
+    let proofAddr ← StoreIO.toIO (Store.write serialized)
+    IO.eprintln s!"Wrote verifiable L3 Ixon.Proof to {artifactPath} (store address {proofAddr})."
+    if let (.ok bPath, .ok bPin) :=
+        (l3.getObjValAs? String "verifier_bundle_path",
+         l3.getObjValAs? String "verifier_bundle_blake3") then
+      IO.eprintln s!"Verifier bundle from this run: {bPath} (BLAKE3 {bPin})."
+    IO.println (toString proofAddr)
     return 0
   catch e =>
     IO.eprintln s!"compress: {e}"

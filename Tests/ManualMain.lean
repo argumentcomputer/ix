@@ -9,6 +9,7 @@ import Tests.Ix.IxVM.InductiveDeclBench
 import Tests.Ix.IxVM.Differential
 import Tests.Ix.IxVM.BinderAnnotators
 import Tests.Ix.IxVM.IndVariations
+import Tests.CompressionCli
 import Tests.AggrBindingReuse
 import Tests.AggrToolchains
 import Tests.Ix.TableAdmissionCli
@@ -45,6 +46,12 @@ def registry : List Entry := [
   .suite "kernel-check-tauceti" (.manual "needs tauceti.ixe") Tests.Ix.Kernel.CheckTauCeti.suite,
   .suite "kernel-check-tauceti-reduction" (.manual "self-contained, but in no gate yet") Tests.Ix.Kernel.CheckTauCetiReduction.suite,
   .suite "rust-kernel-build-primitives" (.manual "dumps the primitive content-address table for PrimAddrs::new") Tests.Ix.Kernel.BuildPrimitives.suite,
+  .runner "bls-release-input" (.manual "regenerate the release Nat.add_comm environment and two-shard manifest under IX_BLS_WORK") (do
+    Tests.CompressionCli.runBlsReleaseInput
+    return 0),
+  .runner "bls-release-compression" (.manual "prove and verify the release Nat.add_comm aggregate via the BLS Aiur stages; requires independent IX_BLS_STAGES and IX_BLS_VERIFIER pins") (do
+    Tests.CompressionCli.runBlsRelease
+    return 0),
   .runner "aggregate-binding-reuse" (.manual "one binding proof file discharges two aggregates, end to end through the `ix` binary; minutes of recursion and about 190 GB, needs `lake build ix`; `binding-proof-cli` runs it without the aggregates") Tests.Aggr.BindingReuse.run,
   .runner "aggregate-toolchains" (.manual "libraries from four Lean toolchains proven with one IxVM key and joined into one catalog root, end to end through the `ix` binary; tens of minutes of proving, needs `lake build ix` and `zstd`; IX_TOOLCHAINS_MAX_RAM sets the aggregate RAM budget in GiB (default 140)") Tests.Aggr.Toolchains.run,
   .runner "table-admission-cli" (.manual "ix verify on a claim under a generated artifact's role table, refused and admitted by the kernel's admission, through the `ix` binary; needs `lake build ix`") Tests.Ix.TableAdmissionCli.cli,

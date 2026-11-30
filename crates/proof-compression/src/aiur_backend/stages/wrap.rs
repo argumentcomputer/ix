@@ -42,8 +42,9 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
     .as_i64()
     .map_or(Ok(0), i32::try_from)
     .map_err(|e| e.to_string())?;
+  let artifact_digest = blake3::hash(&package_file.bytes);
+  config.check_pins(artifact_digest.as_bytes())?;
   let package = Package::decode(&package_file.bytes)?;
-  let artifact_digest = blake3::hash(&package_file.bytes).to_hex().to_string();
   let mut wrapper = Wrapper::for_layout_with_entry(
     package,
     Parameters::default(),
@@ -92,7 +93,7 @@ pub(super) fn run(stage: &Stage<'_>) -> Result<Handoff, Error> {
   stage.write("out/claims.bin", &result.claims)?;
   stage.write("out/proof.bin", &result.proof)?;
   let mut wrapper_report = json!({
-    "artifact_blake3": artifact_digest,
+    "artifact_blake3": artifact_digest.to_hex().as_str(),
     "key_blake3": key_blake3,
     "entry": wrapper.entry(),
     "lowering": wrapper.lowering(),

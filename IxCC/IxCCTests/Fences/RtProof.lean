@@ -1785,6 +1785,12 @@ preserved verbatim. -/
 /-- info: 'IxCC.Rt.Proof.LowerRep.rawCmp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.LowerRep.rawCmp_sound
 
+/-- info: 'IxCC.Rt.Proof.LowerRep.objToTobjNat_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.LowerRep.objToTobjNat_sound
+
+/-- info: 'IxCC.Rt.Proof.LowerRep.objToTobjNat_overflow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.LowerRep.objToTobjNat_overflow
+
 /-! DR4 static string hoisting (`Rt.Proof.StrHoist`) and string-hoisted program lowering (`Rt.Proof.Program`). -/
 
 /-- info: 'IxCC.Rt.Proof.strLit_heapAt' depends on axioms: [propext, Quot.sound] -/

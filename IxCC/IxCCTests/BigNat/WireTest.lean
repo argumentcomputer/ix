@@ -307,11 +307,7 @@ def compileUserProgram (label : String) (lib : CompiledBigNatLib)
   let ps ← IO.ofExcept ((Recheck.produceSource {} inp).mapError (·.render))
   let (lam, _, info) ← IO.ofExcept
     ((Lam.Erase.Array.eraseWithArrays ps.src ps.checked .fixed [] none).mapError toString)
-  let budgets : Anf.Pipeline.Budgets := { inline := { noInline := info.noInline } }
-  let trace ← IO.ofExcept (Anf.Pipeline.produce budgets lam)
-  let (anf, _) ← IO.ofExcept ((Recheck.produceClosures ps.src trace).mapError (·.render))
-  let fir ← IO.ofExcept ((Fir.lower anf).mapError (·.render))
-  let cert := Fir.Rep.inferWithArrays fir info
+  let (_, _, fir, cert) ← IO.ofExcept ((Recheck.produceArrayFir ps.src lam info).mapError (·.render))
   unless Fir.Rep.checkWithArrays fir cert do
     throw (IO.userError s!"FAIL WireTest ({label}): Fir.Rep.checkWithArrays failed")
   let own := Own.immortal fir

@@ -199,6 +199,12 @@ def wordPrimArgOk (fc : FunCert) : Arg → Bool
   | .lit (.nat _) => true
   | _ => false
 
+/-- Whether an operand is a tagged or uniform-object value (`.tobj`, `.obj`, literal, or erased;
+never an unboxed raw `.word`). Lowering normalizes `.obj` via `objToTobjNat` / `objToNatVal`. -/
+def isTaggedOrObjArg (fc : FunCert) : Arg → Bool
+  | .var y => let r := fc.varRep y; r == .tobj || r == .obj
+  | .lit _ | .erased => true
+
 /-- Check a single constructor's `CtorRep` override against the program's table and pinned keys. -/
 def checkCtorRep (P : Program) (cr : CtorRep) : Bool :=
   (cr.objRep == .tobj || cr.objRep == .obj) &&
@@ -225,7 +231,7 @@ def checkRhs (P : Program) (cert : Cert) (fc : FunCert) (x : Var) (rhs : Fir.Rhs
   | .proj y c i =>
     let ry := fc.varRep y
     if P.known.natSucc == some c then
-      ry == .tobj && (rx == .tobj || rx == .obj)
+      (ry == .tobj || ry == .obj) && (rx == .tobj || rx == .obj)
     else if P.known.natZero == some c then
       false
     else
@@ -249,7 +255,7 @@ def checkRhs (P : Program) (cert : Cert) (fc : FunCert) (x : Var) (rhs : Fir.Rhs
         (argCompat fc a .tobj && argCompat fc b .tobj)
       | _ => false
     else
-      as.all (argCompat fc · .tobj))
+      as.all (isTaggedOrObjArg fc))
   | .call g as =>
     decide (g < P.size) &&
     let gc := cert.funCert g
@@ -278,8 +284,7 @@ def checkCode (P : Program) (cert : Cert) (fc : FunCert) : Code → Bool
   | .jmp j as => argsCompat fc as (fc.joinReps j)
   | .case x alts d =>
     let rx := fc.varRep x
-    let isNat := alts.any fun a => P.known.natZero == some a.key || P.known.natSucc == some a.key
-    let scrOk := if isNat then rx == .tobj else (rx == .tobj || rx == .obj)
+    let scrOk := rx == .tobj || rx == .obj
     scrOk && checkAlts P cert fc alts && checkOpt P cert fc d
   | .ret a => argCompat fc a fc.ret
   | .tcall g as =>
@@ -724,6 +729,12 @@ def checkArrayPrimSpec (fd : Fun) (fc : FunCert) (spec : ArrayPrimSpec) : Bool :
   inBounds && arityOk && isValidRep fc.ret && retOk &&
   checkParams fc (fd.params.map (·.1)) fc.params
 
+/-- Check one function using its pinned array operation, when present. -/
+def checkFunWithArrays (P : Program) (cert : Cert) (f : FunId) (fd : Fun) : Bool :=
+  match cert.arrayPrims.get? f with
+  | some spec => checkArrayPrimSpec fd (cert.funCert f) spec
+  | none => checkFun P cert f fd
+
 /-- **The frozen side path's consistency test of its own layout** (`inferWithArrays`'s
 output; `compileBigNat`, the big-number wire tests): constructor scalar-tail overrides, every
 pinned array/bytearray binding by `checkArrayPrimSpec` (arity and index bounds only: any
@@ -734,10 +745,7 @@ def checkWithArrays (P : Program) (cert : Cert) : Bool :=
   cert.ctors.all (checkCtorRep P) &&
   (List.range P.size).all fun f =>
     match P.fun? f with
-    | some fd =>
-      match cert.arrayPrims.get? f with
-      | some spec => checkArrayPrimSpec fd (cert.funCert f) spec
-      | none => checkFun P cert f fd
+    | some fd => checkFunWithArrays P cert f fd
     | none => true
 
 /-- Recover the originating `Src.CId` and surviving original parameter positions from a
@@ -819,8 +827,9 @@ private def repJoinOpt : Option Fir.Rep → Option Fir.Rep → Option Fir.Rep
 /-- Infer the lattice representation of an argument: `< 2^63` literals are polymorphic bottom
 (`none`), `[2^63, 2^64)` literals are raw 64-bit `.word`, and `≥ 2^64` literals are `.tobj`
 (they do not satisfy `argCompat _ _ .word`, so they must join with `.word` to `.obj`). -/
-private def argRepOpt (vars : Src.NatMap (Option Fir.Rep)) : Arg → Option Fir.Rep
-  | .var y => vars.getD y none
+private def argRepOpt (defaultVar : Option Fir.Rep) (vars : Src.NatMap (Option Fir.Rep)) :
+    Arg → Option Fir.Rep
+  | .var y => (vars.getD y none).orElse fun _ => defaultVar
   | .lit (.nat n) => if n < 2 ^ 63 then none else if n < 2 ^ 64 then some .word else some .tobj
   | .lit (.str _) | .erased => some .tobj
 
@@ -834,6 +843,10 @@ private structure InferState where
   funParams : Src.NatMap (List (Option Fir.Rep)) := .leaf
   funRet : Src.NatMap (Option Fir.Rep) := .leaf
   objCtors : List Key.CtorKey := []
+  /-- A literal can adapt to its consumer. Once stored in an unresolved variable it
+  will be tagged when we emit the layout. The second pass propagates that choice. -/
+  defaultVar : Option Fir.Rep := none
+  deriving BEq
 
 private def InferState.joinVar (st : InferState) (f : FunId) (x : Var) (r : Option Fir.Rep) : InferState :=
   let vm := st.vars.getD f .leaf
@@ -886,11 +899,11 @@ private def propForwardCode (P : Program) (arrayPrims : Src.NatMap ArrayPrimSpec
         if isWord64Prim op then st.joinVar f x (some .word)
         else st.joinVar f x (some .tobj)
       | .arg a =>
-        st.joinVar f x (argRepOpt vm a)
+        st.joinVar f x (argRepOpt st.defaultVar vm a)
       | .ctor c as =>
         let st' := st.joinVar f x (some .tobj)
         let needsObj := as.any fun a =>
-          match argRepOpt vm a with
+          match argRepOpt st.defaultVar vm a with
           | some .word | some .obj => true
           | _ => false
         if needsObj then st'.markObjCtor P c.key else st'
@@ -899,7 +912,7 @@ private def propForwardCode (P : Program) (arrayPrims : Src.NatMap ArrayPrimSpec
         else if st.objCtors.contains c then st.joinVar f x (some .obj)
         else st.joinVar f x (some .tobj)
       | .call g as =>
-        let argReps := as.map (argRepOpt vm)
+        let argReps := as.map (argRepOpt st.defaultVar vm)
         let st' := if (arrayPrims.get? g).isSome then st else st.joinParams g argReps
         let gr := st'.funRet.getD g none
         st'.joinVar f x gr
@@ -911,16 +924,16 @@ private def propForwardCode (P : Program) (arrayPrims : Src.NatMap ArrayPrimSpec
     let vm := st.vars.getD f .leaf
     let ps := jpParams.getD j []
     (as.zip ps).foldl (init := st) fun acc (a, p) =>
-      acc.joinVar f p (argRepOpt vm a)
+      acc.joinVar f p (argRepOpt st.defaultVar vm a)
   | .case _ alts d =>
     let st1 := propForwardAlts P arrayPrims f jpParams st alts
     propForwardOpt P arrayPrims f jpParams st1 d
   | .ret a =>
     let vm := st.vars.getD f .leaf
-    st.joinRet f (argRepOpt vm a)
+    st.joinRet f (argRepOpt st.defaultVar vm a)
   | .tcall g as =>
     let vm := st.vars.getD f .leaf
-    let argReps := as.map (argRepOpt vm)
+    let argReps := as.map (argRepOpt st.defaultVar vm)
     let st1 := if (arrayPrims.get? g).isSome then st else st.joinParams g argReps
     let rf := st1.funRet.getD f none
     let rg := st1.funRet.getD g none
@@ -973,7 +986,7 @@ from `Lam.Erase.Array.ArrayEraseInfo`:
 * for `Array UInt64` (`.limbs`), runs a forward monotone fixed-point over `{⊥ < .tobj, .word < .obj}`
   so 64-bit limbs stay raw `.word` (unboxed in registers and `LimbArray`), containers holding limbs
   receive `objRep := .obj`, and `Nat` arithmetic/indices stay `.tobj` without spurious boxing;
-* always produces a certificate validated by `checkWithArrays`. -/
+* returns a candidate layout that the caller must validate with `checkWithArrays`. -/
 def inferWithArrays (P : Program) (info : Lam.Erase.Array.ArrayEraseInfo) : Cert :=
   -- 1. Identify all pinned array/bytearray primitives in P.
   let arrayPrims : Src.NatMap ArrayPrimSpec :=
@@ -1040,7 +1053,7 @@ def inferWithArrays (P : Program) (info : Lam.Erase.Array.ArrayEraseInfo) : Cert
               funParams := st.funParams.insert f pReps
               funRet := st.funRet.insert f none }
         | none => st
-    -- 4. Run monotone forward fixed-point (16 rounds).
+    -- 4. Propagate possible representations along calls and local flows.
     let stepOnce (st : InferState) : InferState :=
       (List.range P.size).foldl (init := st) fun acc f =>
         match P.fun? f with
@@ -1053,38 +1066,51 @@ def inferWithArrays (P : Program) (info : Lam.Erase.Array.ArrayEraseInfo) : Cert
               s.joinVar f v r
             propForwardCode P arrayPrims f (jpMap.getD f .leaf) acc1 fd.body
         | none => acc
-    let stFinal := (List.range 16).foldl (fun s _ => stepOnce s) st0
+    -- Each variable, signature parameter and return can grow twice. A constructor
+    -- can gain an object layout once. Stop as soon as a sweep adds no information.
+    let fuel := 1 + P.ctors.length + 2 * P.funList.foldl (init := 0)
+      (fun n (_, fd) => n + fd.vars + fd.params.length + 1)
+    let rec converge : Nat → InferState → InferState
+      | 0, st => st
+      | n + 1, st =>
+        let next := stepOnce st
+        if next == st then st else converge n next
+    let inferred := converge fuel st0
     -- 5. Materialize final `CtorRep`s and `FunCert`s (defaulting `none` → `.tobj`).
-    let ctors : List CtorRep :=
-      P.ctors.filterMap fun ci =>
-        if stFinal.objCtors.contains ci.key && !isSpecialKey P ci.key then
-          some { key := ci.key, nobj := ci.arity, nscalar := 0, objRep := .obj }
-        else none
-    let funs : Src.NatMap FunCert :=
-      (List.range P.size).foldl (init := .leaf) fun m f =>
-        match P.fun? f with
-        | some fd =>
-          let vmOpt := stFinal.vars.getD f .leaf
-          let vm : Src.NatMap Fir.Rep :=
-            vmOpt.toList.foldl (init := .leaf) fun acc (v, rOpt) =>
-              acc.insert v (rOpt.getD .tobj)
-          let pReps : List Fir.Rep :=
-            match arrayPrims.get? f with
-            | some _ => List.replicate fd.params.length .obj
-            | none => (stFinal.funParams.getD f (List.replicate fd.params.length none)).map (·.getD .tobj)
-          let vmWithParams : Src.NatMap Fir.Rep :=
-            (fd.params.zip pReps).foldl (init := vm) fun acc ((v, _), r) => acc.insert v r
-          let retRep : Fir.Rep := (stFinal.funRet.getD f none).getD .tobj
-          let joins := buildJoinsCode vmWithParams .leaf fd.body
-          m.insert f { params := pReps, ret := retRep, vars := vmWithParams, joins }
-        | none => m
-    { funs
-      ctors
-      arrayPrims
-      arrayMkKey := if hasArrMk then info.arrayMkKey else none
-      arrayMkKind := info.arrayKind
-      byteArrayMkKey := if hasBaMk then info.byteArrayMkKey else none
-      listNilTag
-      listConsTag }
+    let layout (stFinal : InferState) : Cert :=
+      let ctors : List CtorRep :=
+        P.ctors.filterMap fun ci =>
+          if stFinal.objCtors.contains ci.key && !isSpecialKey P ci.key then
+            some { key := ci.key, nobj := ci.arity, nscalar := 0, objRep := .obj }
+          else none
+      let funs : Src.NatMap FunCert :=
+        (List.range P.size).foldl (init := .leaf) fun m f =>
+          match P.fun? f with
+          | some fd =>
+            let vmOpt := stFinal.vars.getD f .leaf
+            let vm : Src.NatMap Fir.Rep :=
+              vmOpt.toList.foldl (init := .leaf) fun acc (v, rOpt) =>
+                acc.insert v (rOpt.getD .tobj)
+            let pReps : List Fir.Rep :=
+              match arrayPrims.get? f with
+              | some _ => List.replicate fd.params.length .obj
+              | none => (stFinal.funParams.getD f (List.replicate fd.params.length none)).map (·.getD .tobj)
+            let vmWithParams : Src.NatMap Fir.Rep :=
+              (fd.params.zip pReps).foldl (init := vm) fun acc ((v, _), r) => acc.insert v r
+            let retRep : Fir.Rep := (stFinal.funRet.getD f none).getD .tobj
+            let joins := buildJoinsCode vmWithParams .leaf fd.body
+            m.insert f { params := pReps, ret := retRep, vars := vmWithParams, joins }
+          | none => m
+      { funs
+        ctors
+        arrayPrims
+        arrayMkKey := if hasArrMk then info.arrayMkKey else none
+        arrayMkKind := info.arrayKind
+        byteArrayMkKey := if hasBaMk then info.byteArrayMkKey else none
+        listNilTag
+        listConsTag }
+    let candidate := layout inferred
+    if checkWithArrays P candidate then candidate
+    else layout (converge fuel { inferred with defaultVar := some .tobj })
 
 end IxCC.Fir.Rep
