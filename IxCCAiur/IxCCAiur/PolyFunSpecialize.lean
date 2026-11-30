@@ -191,7 +191,7 @@ private theorem evalRhs_eq_of_known_ctors {P P' : Program}
   | prim _ _ =>
     have hbv : ∀ b, boolVal P' b = boolVal P b := fun b => by
       simp [boolVal, Program.ctorInfo?, hknown, hctors]
-    simp only [evalRhs, primResult, hbv]
+    simp only [evalRhs, primResult, hbv, hknown, hctors]
 
 private abbrev SimCloneIH (P P' : Program) (origOf : Array FunId) (k : Nat) : Prop :=
   ∀ j < k,
