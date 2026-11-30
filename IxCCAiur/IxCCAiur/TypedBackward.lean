@@ -58,10 +58,11 @@ open IxCC.AiurBackend.Backward
    EvalExprN EvalArgsN EvalFnN EvalExitN EvalArgsExitN
    evalFnN_plain_inv evalExprN_literal_inv evalExprN_var_inv evalExprN_let_bind_inv
    evalExprN_let_wildcard_inv evalExprN_call_inv evalExprN_construct_inv
-   evalExprN_store_inv evalExprN_load_inv evalExprN_binary_inv evalArgsN_append_inv
+   evalExprN_store_inv evalExprN_load_inv evalExprN_ptrEq_inv evalExprN_binary_inv evalArgsN_append_inv
    eval_bytesE eval_projE EvalCapArgs find?_eq_of_evalCapArgs eval_capNames
    firstPerKey_nil_find?)
 open IxCC.AiurBackend.TypedRep
+open IxCC.AiurBackend.PtrEqReflect
 open IxCC.AiurBackend.TypedLower
 open IxCC.AiurBackend.TypedWorld
 open IxCC.AiurBackend.TypedGadgets
@@ -381,6 +382,7 @@ inductive TVR (P : Program) (cert : ShapeCert) (feat : Features) (h : Heap F) :
   | dataVal {d : Nat} {D : DataDecl CtorKey} {c : CtorInfo}
       {fl : List Shape} {idx : Nat} {entry : Lam.CtorInfo}
       {fs : List Fir.Val} {ws : List (SourceValue F)}
+      (hnoPtr : dataIsPtr P cert feat d = false)
       (hdata : cert.data? d = some D)
       (hctor : (c.key, fl) ∈ D.ctors)
       (atIdx : P.ctors[idx]? = some entry)
@@ -390,6 +392,20 @@ inductive TVR (P : Program) (cert : ShapeCert) (feat : Features) (h : Heap F) :
       (fields : TVRDataFields P cert feat h d fl fs ws) :
       TVR P cert feat h (.data d) (.ctor c fs)
         (.construct (dataQName d) (ctorNameOf idx c.key) ws)
+  | dataPtrVal {d : Nat} {D : DataDecl CtorKey} {c : CtorInfo}
+      {fl : List Shape} {idx : Nat} {entry : Lam.CtorInfo}
+      {fs : List Fir.Val} {ws : List (SourceValue F)} {addr : Nat}
+      (hptr : dataIsPtr P cert feat d = true)
+      (atAddr : h[addr]? = some (.construct (dataQName d) (ctorNameOf idx c.key) ws))
+      (hdata : cert.data? d = some D)
+      (hctor : (c.key, fl) ∈ D.ctors)
+      (atIdx : P.ctors[idx]? = some entry)
+      (keyEq : entry.key = c.key)
+      (arityEq : fs.length = entry.arity)
+      (flLen : fl.length = entry.arity)
+      (fields : TVRDataFields P cert feat h d fl fs ws) :
+      TVR P cert feat h (.data d) (.ctor c fs)
+        (.ptr (.enum (dataQName d)) addr)
   | obj {v : Fir.Val} {w : SourceValue F}
       (hvr : VR P objQName bytesQName h v w) :
       TVR P cert feat h .obj v w
@@ -429,8 +445,10 @@ theorem TVR.extend {P : Program} {cert : ShapeCert} {feat : Features}
   | _, _, _, .w32 hw => .w32 hw
   | _, _, _, .w64 hw => .w64 hw
   | _, _, _, .enumVal he hm hi hk ha => .enumVal he hm hi hk ha
-  | _, _, _, .dataVal hd hc hi hk ha hfl hfs =>
-    .dataVal hd hc hi hk ha hfl (TVRDataFields.extend ext hfs)
+  | _, _, _, .dataVal hnp hd hc hi hk ha hfl hfs =>
+    .dataVal hnp hd hc hi hk ha hfl (TVRDataFields.extend ext hfs)
+  | _, _, _, .dataPtrVal hp hat hd hc hi hk ha hfl hfs =>
+    .dataPtrVal hp (ext.getElem?_eq hat) hd hc hi hk ha hfl (TVRDataFields.extend ext hfs)
   | _, _, _, .obj hvr => .obj (hvr.extend ext)
 
 theorem TVRDataFields.extend {P : Program} {cert : ShapeCert} {feat : Features}
@@ -534,17 +552,62 @@ theorem TVR_enum_inv {P : Program} {cert : ShapeCert} {feat : Features} {h : Hea
   cases hr with
   | enumVal he hm hi hk ha => exact ⟨_, _, _, _, he, hm, hi, hk, ha, rfl, rfl⟩
 
-theorem TVR_data_inv {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+/-- Unboxed `D<d>` constructor node relation (before optional `&D<d>` pointer indirection):
+holds for both unboxed `dataVal` values and dereferenced `dataPtrVal` heap nodes. -/
+def TVRDataNode (P : Program) (cert : ShapeCert) (feat : Features) (h : Heap F)
+    (d : Nat) (v : Fir.Val) (node : SourceValue F) : Prop :=
+  ∃ D c fl idx entry fs ws,
+    cert.data? d = some D ∧ (c.key, fl) ∈ D.ctors ∧ P.ctors[idx]? = some entry ∧
+    entry.key = c.key ∧ fs.length = entry.arity ∧ fl.length = entry.arity ∧
+    TVRDataFields P cert feat h d fl fs ws ∧
+    v = .ctor c fs ∧ node = .construct (dataQName d) (ctorNameOf idx c.key) ws
+
+theorem TVRDataNode.extend {P : Program} {cert : ShapeCert} {feat : Features}
+    {h h' : Heap F} (ext : Heap.Extends h h') {d : Nat} {v : Fir.Val} {node : SourceValue F}
+    (hn : TVRDataNode P cert feat h d v node) :
+    TVRDataNode P cert feat h' d v node := by
+  obtain ⟨D, c, fl, idx, entry, fs, ws, hd, hc, hi, hk, ha, hfl, hfs, hv, hnd⟩ := hn
+  exact ⟨D, c, fl, idx, entry, fs, ws, hd, hc, hi, hk, ha, hfl, hfs.extend ext, hv, hnd⟩
+
+/-- Scrutinee value relation for `tCaseE`: for `.data d`, holds on the unboxed `D<d>` node
+(`TVRDataNode`, since `tCodeE` dereferences `&D<d>` before calling `tCaseE`); for all other
+representations, coincides with `TVR`. -/
+def TVRScrut (P : Program) (cert : ShapeCert) (feat : Features) (h : Heap F) :
+    Rep → Fir.Val → SourceValue F → Prop
+  | .data d, v, w => TVRDataNode P cert feat h d v w
+  | r, v, w => TVR P cert feat h r v w
+
+theorem TVR_data_unbox {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
     {d : Nat} {v : Fir.Val} {w : SourceValue F}
     (hr : TVR P cert feat h (.data d) v w) :
-    ∃ D c fl idx entry fs ws,
-      cert.data? d = some D ∧ (c.key, fl) ∈ D.ctors ∧ P.ctors[idx]? = some entry ∧
-      entry.key = c.key ∧ fs.length = entry.arity ∧ fl.length = entry.arity ∧
-      TVRDataFields P cert feat h d fl fs ws ∧
-      v = .ctor c fs ∧ w = .construct (dataQName d) (ctorNameOf idx c.key) ws := by
+    (dataIsPtr P cert feat d = false ∧ TVRDataNode P cert feat h d v w) ∨
+    (dataIsPtr P cert feat d = true ∧
+      ∃ addr node, w = .ptr (.enum (dataQName d)) addr ∧ h[addr]? = some node ∧
+        TVRDataNode P cert feat h d v node) := by
   cases hr with
-  | dataVal hd hc hi hk ha hfl hfs =>
-    exact ⟨_, _, _, _, _, _, _, hd, hc, hi, hk, ha, hfl, hfs, rfl, rfl⟩
+  | dataVal hnp hd hc hi hk ha hfl hfs =>
+    exact Or.inl ⟨hnp, _, _, _, _, _, _, _, hd, hc, hi, hk, ha, hfl, hfs, rfl, rfl⟩
+  | dataPtrVal hp hat hd hc hi hk ha hfl hfs =>
+    exact Or.inr ⟨hp, _, _, rfl, hat, _, _, _, _, _, _, _, hd, hc, hi, hk, ha, hfl, hfs, rfl, rfl⟩
+
+theorem TVR_data_noPtr_inv {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    {d : Nat} {v : Fir.Val} {w : SourceValue F}
+    (hnp : dataIsPtr P cert feat d = false)
+    (hr : TVR P cert feat h (.data d) v w) :
+    TVRDataNode P cert feat h d v w := by
+  rcases TVR_data_unbox hr with ⟨_, hnd⟩ | ⟨hp, _⟩
+  · exact hnd
+  · rw [hnp] at hp; cases hp
+
+theorem TVR_data_ptr_inv {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    {d : Nat} {v : Fir.Val} {w : SourceValue F}
+    (hp : dataIsPtr P cert feat d = true)
+    (hr : TVR P cert feat h (.data d) v w) :
+    ∃ addr node, w = .ptr (.enum (dataQName d)) addr ∧ h[addr]? = some node ∧
+      TVRDataNode P cert feat h d v node := by
+  rcases TVR_data_unbox hr with ⟨hnp, _⟩ | ⟨_, hrest⟩
+  · rw [hp] at hnp; cases hnp
+  · exact hrest
 
 theorem TVR_obj_inv {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
     {v : Fir.Val} {w : SourceValue F} (hr : TVR P cert feat h .obj v w) :
@@ -576,6 +639,293 @@ theorem TVR.of_fieldNat {P : Program} {cert : ShapeCert} {feat : Features} {h : 
   | w8 => exact .w8 hlt
   | w16 => exact .w16 hlt
   | irr | w32 | w64 | «enum» _ | data _ | obj => simp [Rep.isFieldNat] at hfn
+
+/-! ### `HeapValueEq` Injectivity on `BytesRep`, `VR`, and `TVR` -/
+
+omit [Field F] in
+private theorem byteArray_toList_loop (bs : ByteArray) :
+    ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
+      ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i
+  | 0, i, r, h => by
+    unfold ByteArray.toList.loop
+    rw [ite_eq_right (show ¬ i < bs.size by omega)]
+    rw [List.drop_eq_nil_of_le (by rw [Array.length_toList]; change bs.size ≤ i; omega),
+      List.append_nil]
+  | k + 1, i, r, h => by
+    have hi : i < bs.size := by omega
+    unfold ByteArray.toList.loop
+    rw [ite_eq_left hi, byteArray_toList_loop bs k (i + 1) _ (by omega),
+      List.drop_eq_getElem_cons (i := i) (by rw [Array.length_toList]; exact hi)]
+    simp only [List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append]
+    congr 2
+    simp [ByteArray.get!, getElem!_pos bs.data i hi]
+
+omit [Field F] in
+private theorem byteArray_toList_eq_data (bs : ByteArray) : bs.toList = bs.data.toList := by
+  unfold ByteArray.toList
+  rw [byteArray_toList_loop bs _ 0 [] rfl]
+  simp
+
+omit [Field F] in
+private theorem str_toUTF8_toList_inj {s₁ s₂ : String} (h : s₁.toUTF8.toList = s₂.toUTF8.toList) :
+    s₁ = s₂ := by
+  rw [byteArray_toList_eq_data, byteArray_toList_eq_data] at h
+  have hd : s₁.toUTF8.data = s₂.toUTF8.data := Array.toList_inj.mp h
+  have hba : s₁.toByteArray = s₂.toByteArray := by
+    cases h1 : s₁.toByteArray
+    cases h2 : s₂.toByteArray
+    have : s₁.toUTF8 = s₁.toByteArray := rfl
+    have : s₂.toUTF8 = s₂.toByteArray := rfl
+    simp_all
+  exact String.toByteArray_inj.mp hba
+
+omit [Field F] in
+theorem heapValueEq_field_inv {h : Heap F} {a b : F}
+    (heq : HeapValueEq h (.field a) (.field b)) : a = b := by
+  cases heq; rfl
+
+omit [Field F] in
+theorem heapValueEq_tuple_inv {h : Heap F} {xs ys : List (SourceValue F)}
+    (heq : HeapValueEq h (.tuple xs) (.tuple ys)) :
+    List.Forall₂ (HeapValueEq h) xs ys := by
+  cases heq with
+  | refl => exact List.forall₂_same.mpr (fun v _ => .refl v)
+  | tuple items => exact items
+
+omit [Field F] in
+theorem heapValueEq_construct_inv {h : Heap F} {n₁ n₂ c₁ c₂ : String}
+    {xs ys : List (SourceValue F)}
+    (heq : HeapValueEq h (.construct n₁ c₁ xs) (.construct n₂ c₂ ys)) :
+    n₁ = n₂ ∧ c₁ = c₂ ∧ List.Forall₂ (HeapValueEq h) xs ys := by
+  cases heq with
+  | refl => exact ⟨rfl, rfl, List.forall₂_same.mpr (fun v _ => .refl v)⟩
+  | construct items => exact ⟨rfl, rfl, items⟩
+
+omit [Field F] in
+theorem heapValueEq_ptr_inv {h : Heap F} {ty₁ ty₂ : Aiur.Ty} {a₁ a₂ : Nat}
+    {s₁ s₂ : SourceValue F}
+    (heq : HeapValueEq h (.ptr ty₁ a₁) (.ptr ty₂ a₂))
+    (h1 : h[a₁]? = some s₁) (h2 : h[a₂]? = some s₂) :
+    ty₁ = ty₂ ∧ HeapValueEq h s₁ s₂ := by
+  cases heq with
+  | refl =>
+    rw [h1, Option.some.injEq] at h2; subst h2
+    exact ⟨rfl, .refl s₁⟩
+  | ptr hp1 hp2 _ _ contents =>
+    rw [h1, Option.some.injEq] at hp1; subst hp1
+    rw [h2, Option.some.injEq] at hp2; subst hp2
+    exact ⟨rfl, contents⟩
+
+theorem isU32Val_heapValueEq_unique (fc : FieldCompatible F) {h : Heap F}
+    {n₁ n₂ : Nat} {w₁ w₂ : SourceValue F}
+    (h1 : isU32Val n₁ w₁) (h2 : isU32Val n₂ w₂) (heq : HeapValueEq h w₁ w₂) : n₁ = n₂ := by
+  obtain ⟨a0, a1, a2, a3, ha0, ha1, ha2, ha3, rfl, rfl⟩ := h1
+  obtain ⟨b0, b1, b2, b3, hb0, hb1, hb2, hb3, rfl, rfl⟩ := h2
+  have hfor := heapValueEq_tuple_inv heq
+  cases hfor with | cons e0 hfor =>
+  cases hfor with | cons e1 hfor =>
+  cases hfor with | cons e2 hfor =>
+  cases hfor with | cons e3 hfor =>
+  cases hfor
+  have inj : ∀ {x y : Nat}, x < 256 → y < 256 → HeapValueEq h (.field (x : F)) (.field (y : F)) → x = y := by
+    intro x y hx hy he
+    exact fc (lt_trans hx (by decide)) (lt_trans hy (by decide)) (heapValueEq_field_inv he)
+  rw [inj ha0 hb0 e0, inj ha1 hb1 e1, inj ha2 hb2 e2, inj ha3 hb3 e3]
+
+theorem isU64Val_heapValueEq_unique (fc : FieldCompatible F) {h : Heap F}
+    {n₁ n₂ : Nat} {w₁ w₂ : SourceValue F}
+    (h1 : isU64Val n₁ w₁) (h2 : isU64Val n₂ w₂) (heq : HeapValueEq h w₁ w₂) : n₁ = n₂ := by
+  obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7, ha0, ha1, ha2, ha3, ha4, ha5, ha6, ha7, rfl, rfl⟩ := h1
+  obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, rfl, rfl⟩ := h2
+  have hfor := heapValueEq_tuple_inv heq
+  cases hfor with | cons e0 hfor =>
+  cases hfor with | cons e1 hfor =>
+  cases hfor with | cons e2 hfor =>
+  cases hfor with | cons e3 hfor =>
+  cases hfor with | cons e4 hfor =>
+  cases hfor with | cons e5 hfor =>
+  cases hfor with | cons e6 hfor =>
+  cases hfor with | cons e7 hfor =>
+  cases hfor
+  have inj : ∀ {x y : Nat}, x < 256 → y < 256 → HeapValueEq h (.field (x : F)) (.field (y : F)) → x = y := by
+    intro x y hx hy he
+    exact fc (lt_trans hx (by decide)) (lt_trans hy (by decide)) (heapValueEq_field_inv he)
+  rw [inj ha0 hb0 e0, inj ha1 hb1 e1, inj ha2 hb2 e2, inj ha3 hb3 e3,
+      inj ha4 hb4 e4, inj ha5 hb5 e5, inj ha6 hb6 e6, inj ha7 hb7 e7]
+
+private theorem BytesRep_heapValueEq_inj (fc : FieldCompatible F) {be : String} {h : Heap F} :
+    ∀ {bs₁ bs₂ : List UInt8} {w₁ w₂ : SourceValue F},
+      BytesRep be h bs₁ w₁ → BytesRep be h bs₂ w₂ → HeapValueEq h w₁ w₂ → bs₁ = bs₂
+  | _, _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, _, .nil, .cons _ _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .cons _ _, .nil, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .cons (b := b1) at1 tl1, .cons (b := b2) at2 tl2, heq => by
+    obtain ⟨_, _, hfor⟩ := heapValueEq_construct_inv heq
+    cases hfor with | cons hb hfor =>
+    cases hfor with | cons hp hfor =>
+    cases hfor
+    have hbn : b1.toNat = b2.toNat :=
+      fc (lt_trans b1.toBitVec.isLt (by decide)) (lt_trans b2.toBitVec.isLt (by decide))
+        (heapValueEq_field_inv hb)
+    have hbeq : b1 = b2 := UInt8.toNat_inj.mp hbn
+    have htl : _ = _ := BytesRep_heapValueEq_inj fc tl1 tl2 (heapValueEq_ptr_inv hp at1 at2).2
+    rw [hbeq, htl]
+
+mutual
+
+theorem VR_heapValueEq_inj (fc : FieldCompatible F) {P : Program} {e be : String} {h : Heap F}
+    (hnd : (objCtorNames P).Nodup) :
+    ∀ {v₁ v₂ : Fir.Val} {w₁ w₂ : SourceValue F},
+      VR P e be h v₁ w₁ → VR P e be h v₂ w₂ → HeapValueEq h w₁ w₂ → FirValKeyEq v₁ v₂
+  | _, _, _, _, .nat hsm1, .nat hsm2, heq => by
+    obtain ⟨_, _, hfor⟩ := heapValueEq_construct_inv heq
+    cases hfor with | cons hf hnil =>
+    cases hnil
+    have hEq := fc (lt_trans hsm1 (by decide)) (lt_trans hsm2 (by decide)) (heapValueEq_field_inv hf)
+    rw [hEq]; exact .lit (.nat _)
+  | _, _, _, _, .erased, .erased, _ => .erased
+  | _, _, _, _, .str hb1, .str hb2, heq => by
+    obtain ⟨_, _, hfor⟩ := heapValueEq_construct_inv heq
+    cases hfor with | cons hbw hnil =>
+    cases hnil
+    have hEq := str_toUTF8_toList_inj (BytesRep_heapValueEq_inj fc hb1 hb2 hbw)
+    rw [hEq]; exact .lit (.str _)
+  | _, _, _, _, .ctor at1 key1 _ fs1, .ctor at2 key2 _ fs2, heq => by
+    obtain ⟨_, hc, hfor⟩ := heapValueEq_construct_inv heq
+    rw [← key1, ← key2] at hc
+    obtain ⟨rfl, rfl⟩ := ctorNameOf_inj_of_nodup hnd at1 at2 hc
+    exact .ctor (key1.symm.trans key2) (VRs_heapValueEq_inj fc hnd fs1 fs2 hfor)
+  | _, _, _, _, .nat _, .erased, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .nat _, .str _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .nat _, .ctor (c := c) (idx := idx) _ _ _ _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact False.elim (Lower.ctorNameOf_ne_N idx c.key hc.symm)
+  | _, _, _, _, .erased, .nat _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .erased, .str _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .erased, .ctor (c := c) (idx := idx) _ _ _ _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact False.elim (Lower.ctorNameOf_ne_E idx c.key hc.symm)
+  | _, _, _, _, .str _, .nat _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .str _, .erased, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; exact absurd hc (by decide)
+  | _, _, _, _, .str _, .ctor (c := c) (idx := idx) _ _ _ _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact False.elim (Lower.ctorNameOf_ne_S idx c.key hc.symm)
+  | _, _, _, _, .ctor (c := c) (idx := idx) _ _ _ _, .nat _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact False.elim (Lower.ctorNameOf_ne_N idx c.key hc)
+  | _, _, _, _, .ctor (c := c) (idx := idx) _ _ _ _, .erased, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact False.elim (Lower.ctorNameOf_ne_E idx c.key hc)
+  | _, _, _, _, .ctor (c := c) (idx := idx) _ _ _ _, .str _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact False.elim (Lower.ctorNameOf_ne_S idx c.key hc)
+
+theorem VRs_heapValueEq_inj (fc : FieldCompatible F) {P : Program} {e be : String} {h : Heap F}
+    (hnd : (objCtorNames P).Nodup) :
+    ∀ {vs₁ vs₂ : List Fir.Val} {ps₁ ps₂ : List (SourceValue F)},
+      VRs P e be h vs₁ ps₁ → VRs P e be h vs₂ ps₂ →
+      List.Forall₂ (HeapValueEq h) ps₁ ps₂ → List.Forall₂ FirValKeyEq vs₁ vs₂
+  | _, _, _, _, .nil, .nil, _ => .nil
+  | _, _, _, _, .cons at1 hd1 tl1, .cons at2 hd2 tl2, hfor => by
+    cases hfor with
+    | cons hp hrest =>
+      exact .cons (VR_heapValueEq_inj fc hnd hd1 hd2 (heapValueEq_ptr_inv hp at1 at2).2)
+        (VRs_heapValueEq_inj fc hnd tl1 tl2 hrest)
+
+end
+
+mutual
+
+/-- **Heap-Equality Injectivity on `TVR`**: if two `Fir.Val` values `v₁, v₂` are both
+related by `TVR` at the same representation `r` to Aiur values `w₁, w₂` satisfying
+`HeapValueEq h w₁ w₂`, then `v₁` and `v₂` are structurally key-equivalent (`FirValKeyEq`). -/
+theorem TVR_heapValueEq_inj (fc : FieldCompatible F)
+    {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    (hnd : (objCtorNames P).Nodup) (hwf : cert.WF) :
+    ∀ {r : Rep} {v₁ v₂ : Fir.Val} {w₁ w₂ : SourceValue F},
+      TVR P cert feat h r v₁ w₁ → TVR P cert feat h r v₂ w₂ →
+      HeapValueEq h w₁ w₂ → FirValKeyEq v₁ v₂
+  | _, _, _, _, _, .irr, .irr, _ => .erased
+  | _, _, _, _, _, .nat hsm1, .nat hsm2, heq => by
+    have hlt1 : _ < natLimit := lt_of_lt_of_le hsm1 (Nat.min_le_right _ _)
+    have hlt2 : _ < natLimit := lt_of_lt_of_le hsm2 (Nat.min_le_right _ _)
+    have hEq := fc (lt_trans hlt1 (by decide)) (lt_trans hlt2 (by decide)) (heapValueEq_field_inv heq)
+    rw [hEq]; exact .lit (.nat _)
+  | _, _, _, _, _, .w8 hsm1, .w8 hsm2, heq => by
+    have hEq := fc (lt_trans hsm1 (by decide)) (lt_trans hsm2 (by decide)) (heapValueEq_field_inv heq)
+    rw [hEq]; exact .lit (.nat _)
+  | _, _, _, _, _, .w16 hsm1, .w16 hsm2, heq => by
+    have hEq := fc (lt_trans hsm1 (by decide)) (lt_trans hsm2 (by decide)) (heapValueEq_field_inv heq)
+    rw [hEq]; exact .lit (.nat _)
+  | _, _, _, _, _, .w32 hw1, .w32 hw2, heq => by
+    rw [isU32Val_heapValueEq_unique fc hw1 hw2 heq]; exact .lit (.nat _)
+  | _, _, _, _, _, .w64 hw1, .w64 hw2, heq => by
+    rw [isU64Val_heapValueEq_unique fc hw1 hw2 heq]; exact .lit (.nat _)
+  | _, _, _, _, _, .enumVal _ _ at1 key1 _, .enumVal _ _ at2 key2 _, heq => by
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    rw [← key1, ← key2] at hc
+    obtain ⟨rfl, rfl⟩ := ctorNameOf_inj_of_nodup hnd at1 at2 hc
+    exact .ctor (key1.symm.trans key2) .nil
+  | _, _, _, _, _, .dataVal _ hd1 hc1 at1 key1 _ _ fs1, .dataVal _ hd2 hc2 at2 key2 _ _ fs2, heq => by
+    obtain ⟨_, hcn, hfor⟩ := heapValueEq_construct_inv heq
+    rw [← key1, ← key2] at hcn
+    obtain ⟨rfl, rfl⟩ := ctorNameOf_inj_of_nodup hnd at1 at2 hcn
+    have hck : _ = _ := key1.symm.trans key2
+    rw [hd1, Option.some.injEq] at hd2; subst hd2
+    have hflEq : _ = _ := hwf _ _ hd1 _ _ _ hc1 (hck.symm ▸ hc2)
+    subst hflEq
+    exact .ctor hck (TVRDataFields_heapValueEq_inj fc hnd hwf fs1 fs2 hfor)
+  | _, _, _, _, _, .dataVal hnp _ _ _ _ _ _ _, .dataPtrVal hp _ _ _ _ _ _ _ _, _ => by
+    rw [hnp] at hp; cases hp
+  | _, _, _, _, _, .dataPtrVal hp _ _ _ _ _ _ _ _, .dataVal hnp _ _ _ _ _ _ _, _ => by
+    rw [hnp] at hp; cases hp
+  | _, _, _, _, _, .dataPtrVal _ atA1 hd1 hc1 at1 key1 _ _ fs1,
+      .dataPtrVal _ atA2 hd2 hc2 at2 key2 _ _ fs2, heq => by
+    have hndEq := (heapValueEq_ptr_inv heq atA1 atA2).2
+    obtain ⟨_, hcn, hfor⟩ := heapValueEq_construct_inv hndEq
+    rw [← key1, ← key2] at hcn
+    obtain ⟨rfl, rfl⟩ := ctorNameOf_inj_of_nodup hnd at1 at2 hcn
+    have hck : _ = _ := key1.symm.trans key2
+    rw [hd1, Option.some.injEq] at hd2; subst hd2
+    have hflEq : _ = _ := hwf _ _ hd1 _ _ _ hc1 (hck.symm ▸ hc2)
+    subst hflEq
+    exact .ctor hck (TVRDataFields_heapValueEq_inj fc hnd hwf fs1 fs2 hfor)
+  | _, _, _, _, _, .obj hvr1, .obj hvr2, heq =>
+    VR_heapValueEq_inj fc hnd hvr1 hvr2 heq
+
+theorem TVRDataFields_heapValueEq_inj (fc : FieldCompatible F)
+    {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    (hnd : (objCtorNames P).Nodup) (hwf : cert.WF) :
+    ∀ {owner : Nat} {fl : List Shape} {fs₁ fs₂ : List Fir.Val} {ws₁ ws₂ : List (SourceValue F)},
+      TVRDataFields P cert feat h owner fl fs₁ ws₁ →
+      TVRDataFields P cert feat h owner fl fs₂ ws₂ →
+      List.Forall₂ (HeapValueEq h) ws₁ ws₂ →
+      List.Forall₂ FirValKeyEq fs₁ fs₂
+  | _, _, _, _, _, _, .nil, .nil, _ => .nil
+  | _, _, _, _, _, _, .consInline _ hd1 tl1, .consInline _ hd2 tl2, hfor => by
+    cases hfor with
+    | cons he hrest =>
+      exact .cons (TVR_heapValueEq_inj fc hnd hwf hd1 hd2 he)
+        (TVRDataFields_heapValueEq_inj fc hnd hwf tl1 tl2 hrest)
+  | _, _, _, _, _, _, .consInline hnp _ _, .consPtr hp _ _ _, _ => by
+    rw [hnp] at hp; cases hp
+  | _, _, _, _, _, _, .consPtr hp _ _ _, .consInline hnp _ _, _ => by
+    rw [hnp] at hp; cases hp
+  | _, _, _, _, _, _, .consPtr _ at1 hd1 tl1, .consPtr _ at2 hd2 tl2, hfor => by
+    cases hfor with
+    | cons hp hrest =>
+      exact .cons (TVR_heapValueEq_inj fc hnd hwf hd1 hd2 (heapValueEq_ptr_inv hp at1 at2).2)
+        (TVRDataFields_heapValueEq_inj fc hnd hwf tl1 tl2 hrest)
+
+end
 
 end TypedValueRel
 
@@ -614,6 +964,21 @@ private theorem natDigits_no_colon : ∀ n c, c ∈ natDigits n → c ≠ ':' :=
     rcases hc with rfl | hd
     · decide
     · exact natDigits_no_colon ind c hd
+  simp [h]
+
+@[simp] theorem qualifyName_slowFunName (fid : FunId) :
+    qualifyName (slowFunName fid) = qualified (slowFunName fid) := by
+  unfold qualifyName
+  have h : Lower.hasDoubleColon (slowFunName fid).toList = false := by
+    apply Lower.hasDoubleColon_false_of_no_colon
+    intro c hc
+    simp only [slowFunName, String.toList_ofList, List.cons_append, List.mem_cons,
+      List.mem_append] at hc
+    rcases hc with rfl | (hd | hsuf)
+    · decide
+    · exact natDigits_no_colon fid c hd
+    · simp only [List.not_mem_nil, or_false] at hsuf
+      rcases hsuf with rfl | rfl | rfl | rfl | rfl <;> decide
   simp [h]
 
 @[simp] theorem qualifyName_dataName (d : Nat) :
@@ -668,9 +1033,11 @@ structure DemandLe (d1 d2 : Demand) : Prop where
   needU64Bitwise : d1.needU64Bitwise = true → d2.needU64Bitwise = true
   needU64Shl : d1.needU64Shl = true → d2.needU64Shl = true
   needU64Shr : d1.needU64Shr = true → d2.needU64Shr = true
+  needU64DivMod : d1.needU64DivMod = true → d2.needU64DivMod = true
+  needDataCoerce : d1.needDataCoerce = true → d2.needDataCoerce = true
 
 theorem DemandLe.refl (d : Demand) : DemandLe d d :=
-  ⟨id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id⟩
+  ⟨id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id⟩
 
 theorem DemandLe.trans {d1 d2 d3 : Demand} (h12 : DemandLe d1 d2) (h23 : DemandLe d2 d3) :
     DemandLe d1 d3 :=
@@ -695,7 +1062,9 @@ theorem DemandLe.trans {d1 d2 d3 : Demand} (h12 : DemandLe d1 d2) (h23 : DemandL
    fun h => h23.needU32OfField (h12.needU32OfField h),
    fun h => h23.needU64Bitwise (h12.needU64Bitwise h),
    fun h => h23.needU64Shl (h12.needU64Shl h),
-   fun h => h23.needU64Shr (h12.needU64Shr h)⟩
+   fun h => h23.needU64Shr (h12.needU64Shr h),
+   fun h => h23.needU64DivMod (h12.needU64DivMod h),
+   fun h => h23.needDataCoerce (h12.needDataCoerce h)⟩
 
 /-- World hypothesis for a typed lowered program `lp`:
 * `TypedLower.lowerProgram P cert sched = .ok lp`;
@@ -707,6 +1076,7 @@ structure TypedLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSch
   lowered : TypedLower.lowerProgram P cert sched = .ok lp
   byteCheck : lp.tier ≠ .none → ByteCheckSpec world (lp.tier == .u32 || lp.tier == .u64)
   u64 : lp.tier = .u64 → U64Contracts world
+  u32Lib : lp.tier = .u64 → TypedWorld.U32LibraryContracts world
   hasFn : ∀ g ∈ lp.program.functions,
     WorldHasFn world (Lower.qualified g.name) (g.params.map Prod.fst) (qualifyExprF F g.body)
 
@@ -723,7 +1093,7 @@ theorem typedLoweredWorld_of_check (fc : FieldCompatible64 F)
   simp only [Bool.and_eq_true] at hchk
   obtain ⟨htables, hfuncs⟩ := hchk
   have hall : ∀ g ∈ lp.program.functions, checkFunction s g = true := List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_⟩
+  refine ⟨hlow, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)
@@ -745,6 +1115,10 @@ theorem typedLoweredWorld_of_check (fc : FieldCompatible64 F)
     exact U64Contracts.ofLibraryWorld
       (u64LibraryWorld_of_check s (u8TablesMatch_of_check htables.1.1) htables.2)
       fc.toFieldCompatible
+  · intro hu64
+    rw [hu64] at htables
+    simp only [Bool.and_eq_true] at htables
+    exact TypedWorld.u32Contracts_of_check fc.toU32Compatible htables.1.1 htables.1.2
   · intro g hg
     obtain ⟨f, hfind, htp, hparams, hbody⟩ := checkFunction_sound (hall g hg)
     have hnoDollar : (Lower.qualified g.name).toList.head? ≠ some '$' := by
@@ -764,7 +1138,7 @@ theorem typedLoweredWorld_of_check_all (fc : FieldCompatible64 F)
   simp only [Bool.and_eq_true] at hchk
   obtain ⟨htables, hfuncs⟩ := hchk
   have hall : ∀ g ∈ lp.program.functions, checkFunction s g = true := List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_⟩
+  refine ⟨hlow, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)
@@ -786,6 +1160,10 @@ theorem typedLoweredWorld_of_check_all (fc : FieldCompatible64 F)
     exact U64Contracts.ofLibraryWorld
       (u64LibraryWorld_of_check s (u8TablesMatch_of_check htables.1.1) htables.2)
       fc.toFieldCompatible
+  · intro hu64
+    rw [hu64] at htables
+    simp only [Bool.and_eq_true] at htables
+    exact TypedWorld.u32Contracts_of_check fc.toU32Compatible htables.1.1 htables.1.2
   · intro g hg
     obtain ⟨f, hfind, htp, hparams, hbody⟩ := checkFunction_sound (hall g hg)
     have hnoDollar : (Lower.qualified g.name).toList.head? ≠ some '$' := by
@@ -810,12 +1188,14 @@ theorem typedLoweredWorld_of_check_noU32 (fc : FieldCompatible64 F)
 theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} (h : TypedLower.lowerProgram P cert sched = .ok lp) :
     let feat := scanFeatures P
+    let ptrEqPlan := discoverPtrEqPlan P cert feat sched
     let cx : TCx := { P, cert, feat, sched }
     (P.ctors.map (·.key)).Nodup ∧
     (objCtorNames P).Nodup ∧
     ∃ (stDatas stFuns stFinal : TState) (fnGroups : List (List Fn)) (entries : List (Fn × Rep)),
       stDatas.lifted = [] ∧
-      P.funList.mapM (m := TLowerM) (fun (f, fd) => tFunE cx f fd) stDatas = .ok (fnGroups, stFuns) ∧
+      P.funList.mapM (m := TLowerM)
+        (fun (f, fd) => tFunE cx f fd (ptrEqPlan.wraps.find? (·.fid == f))) stDatas = .ok (fnGroups, stFuns) ∧
       ((List.range P.exports.length).zip P.exports).mapM (m := TLowerM) (fun (i, f) => tEntryE cx i f) stFuns =
         .ok (entries, stFinal) ∧
       lp.demand = stFinal.demand ∧
@@ -832,7 +1212,8 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
       lp.program.functions =
         entries.map Prod.fst ++
         fnGroups.flatten.map IxCC.AiurBackend.Peephole.rewriteFn ++
-        demandedHelpers stFinal.demand (lp.tier == .u32 || lp.tier == .u64) := by
+        (demandedHelpers stFinal.demand (lp.tier == .u32 || lp.tier == .u64) ++
+          demandedDataCoerceFns cx stFinal.demand) := by
   have hStep :
       ∀ (fMark : Rep → TLowerM Unit),
         (∀ r s, ∃ s', fMark r s = .ok ((), s') ∧ s'.lifted = s.lifted) →
@@ -842,6 +1223,7 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
           unless allDistinct (objCtorNames P) do
             throw "duplicate constructor name in constructor table"
           let feat := scanFeatures P
+          let ptrEqPlan := discoverPtrEqPlan P cert feat sched
           let cx : TCx := { P, cert, feat, sched }
           let ((fns, entriesWithReps), st) ← (do
             for entry in cx.cert.datas.zipIdx do
@@ -851,7 +1233,8 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
                 for (_, fl) in D.ctors do
                   for sh in fl do
                     fMark (cx.rep sh)
-            let fnGroups ← P.funList.mapM fun (f, fd) => tFunE cx f fd
+            let fnGroups ← P.funList.mapM fun (f, fd) =>
+              tFunE cx f fd (ptrEqPlan.wraps.find? (·.fid == f))
             let entries ← ((List.range P.exports.length).zip P.exports).mapM fun (i, f) => tEntryE cx i f
             pure (fnGroups.flatten, entries) : TLowerM _).run {}
           let d := st.demand
@@ -863,7 +1246,7 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
             else if d.needU64Bitwise then .u64
             else tableTier feat sched usesRangeCheck
           let usePair := tier == .u32 || tier == .u64
-          let helpers := demandedHelpers d usePair
+          let helpers := demandedHelpers d usePair ++ demandedDataCoerceFns cx d
           let enums :=
             enumDecls cx ++
             dataDecls cx ++
@@ -878,12 +1261,14 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
             cert
           } : Except String LoweredProgram) = .ok lp →
         let feat := scanFeatures P
+        let ptrEqPlan := discoverPtrEqPlan P cert feat sched
         let cx : TCx := { P, cert, feat, sched }
         (P.ctors.map (·.key)).Nodup ∧
         (objCtorNames P).Nodup ∧
         ∃ (stDatas stFuns stFinal : TState) (fnGroups : List (List Fn)) (entries : List (Fn × Rep)),
           stDatas.lifted = [] ∧
-          P.funList.mapM (m := TLowerM) (fun (f, fd) => tFunE cx f fd) stDatas = .ok (fnGroups, stFuns) ∧
+          P.funList.mapM (m := TLowerM)
+            (fun (f, fd) => tFunE cx f fd (ptrEqPlan.wraps.find? (·.fid == f))) stDatas = .ok (fnGroups, stFuns) ∧
           ((List.range P.exports.length).zip P.exports).mapM (m := TLowerM) (fun (i, f) => tEntryE cx i f) stFuns =
             .ok (entries, stFinal) ∧
           lp.demand = stFinal.demand ∧
@@ -900,7 +1285,8 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
           lp.program.functions =
             entries.map Prod.fst ++
             fnGroups.flatten.map IxCC.AiurBackend.Peephole.rewriteFn ++
-            demandedHelpers stFinal.demand (lp.tier == .u32 || lp.tier == .u64) := by
+            (demandedHelpers stFinal.demand (lp.tier == .u32 || lp.tier == .u64) ++
+              demandedDataCoerceFns cx stFinal.demand) := by
     intro fMark hMark hrun
     by_cases hk : allDistinct (P.ctors.map (·.key)) = true
     · simp only [hk, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hrun
@@ -908,6 +1294,7 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
       · simp only [hn, ↓reduceIte] at hrun
         set feat := scanFeatures P
         set cx : TCx := { P, cert, feat, sched }
+        set ptrEqPlan := discoverPtrEqPlan P cert feat sched
         have hDatas : ∃ stDatas : TState,
             (forIn (cert.datas.zipIdx) PUnit.unit fun entry _ =>
               if validData P cert entry.2 = true then
@@ -963,7 +1350,8 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
         simp only [StateT.run, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure] at hrun
         rw [hDatasEq] at hrun
         simp only at hrun
-        cases hfg : P.funList.mapM (m := TLowerM) (fun (f, fd) => tFunE cx f fd) stDatas with
+        cases hfg : P.funList.mapM (m := TLowerM)
+            (fun (f, fd) => tFunE cx f fd (ptrEqPlan.wraps.find? (·.fid == f))) stDatas with
         | error err => simp [hfg] at hrun
         | ok res1 =>
           rcases res1 with ⟨fnGroups, stFuns⟩
@@ -1051,6 +1439,7 @@ private theorem mem_demandedHelpers_of_flag {d : Demand} {usePair : Bool} {g : F
   apply lw.hasFn g
   rw [hfuncs]
   apply List.mem_append_right
+  apply List.mem_append_left
   rw [← hdem', hdem, hpair]
   exact h
 
@@ -1118,6 +1507,28 @@ theorem TypedLoweredWorld.hasSubBorrow56 {P : Program} {cert : ShapeCert}
     simp [hd]
   simpa [subBorrow56Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
 
+theorem TypedLoweredWorld.hasSubBorrowU8 {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needSubBorrow56 = true) :
+    WorldHasFn world (Lower.qualified "sub_borrow_u8") ["x", "y"]
+      (qualifyExprF F (subBorrowU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) := by
+  have hmem : subBorrowU8Fn (lp.tier == .u32 || lp.tier == .u64) ∈
+      demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64) := by
+    unfold demandedHelpers
+    simp [hd]
+  simpa [subBorrowU8Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
+
+theorem TypedLoweredWorld.hasSubBorrowU16 {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needSubBorrow56 = true) :
+    WorldHasFn world (Lower.qualified "sub_borrow_u16") ["x", "y"]
+      (qualifyExprF F (subBorrowU16Fn (lp.tier == .u32 || lp.tier == .u64)).body) := by
+  have hmem : subBorrowU16Fn (lp.tier == .u32 || lp.tier == .u64) ∈
+      demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64) := by
+    unfold demandedHelpers
+    simp [hd]
+  simpa [subBorrowU16Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
+
 theorem TypedLoweredWorld.hasSplit32_24 {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
     (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needMul56 = true) :
@@ -1144,6 +1555,36 @@ theorem TypedLoweredWorld.hasDivMod56 {P : Program} {cert : ShapeCert}
   have hmem : divmod56Fn ∈ demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64) := by
     unfold demandedHelpers; simp [hd]
   simpa [divmod56Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
+
+theorem TypedLoweredWorld.hasDivModU8 {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needDivMod56 = true) :
+    WorldHasFn world (Lower.qualified "divmod_u8") ["x", "y"]
+      (qualifyExprF F (divmodU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) := by
+  have hmem : divmodU8Fn (lp.tier == .u32 || lp.tier == .u64) ∈
+      demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64) := by
+    unfold demandedHelpers; simp [hd]
+  simpa [divmodU8Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
+
+theorem TypedLoweredWorld.hasDivMod256_56 {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needDivMod56 = true) :
+    WorldHasFn world (Lower.qualified "divmod_256_56") ["x"]
+      (qualifyExprF F (divmod256_56Fn (lp.tier == .u32 || lp.tier == .u64)).body) := by
+  have hmem : divmod256_56Fn (lp.tier == .u32 || lp.tier == .u64) ∈
+      demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64) := by
+    unfold demandedHelpers; simp [hd]
+  simpa [divmod256_56Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
+
+theorem TypedLoweredWorld.hasDivModSmall56 {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needDivMod56 = true) :
+    WorldHasFn world (Lower.qualified "divmod_small_56") ["x", "y"]
+      (qualifyExprF F (divmodSmall56Fn (lp.tier == .u32 || lp.tier == .u64)).body) := by
+  have hmem : divmodSmall56Fn (lp.tier == .u32 || lp.tier == .u64) ∈
+      demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64) := by
+    unfold demandedHelpers; simp [hd]
+  simpa [divmodSmall56Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
 
 theorem TypedLoweredWorld.hasPow56Loop {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
@@ -1186,6 +1627,66 @@ theorem TypedLoweredWorld.hasShr56 {P : Program} {cert : ShapeCert}
     unfold demandedHelpers; simp [hd]
   simpa [shr56Fn] using mem_demandedHelpers_of_flag hmem lw rfl rfl
 
+theorem TypedLoweredWorld.hasDataToObj {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needDataCoerce = true)
+    {d : Nat} {D : DataDecl CtorKey}
+    (hD : cert.data? d = some D) (hv : validData P cert d = true) :
+    WorldHasFn world (Lower.qualified (dataToObjFnName d)) ["x"]
+      (qualifyExprF F (dataToObjFn { P, cert, feat := scanFeatures P, sched } d D).body) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv lw.lowered
+  let cx : TCx := { P, cert, feat := scanFeatures P, sched }
+  have hmemZip : (D, d) ∈ cert.datas.zipIdx := by
+    have hget : (cert.datas.zipIdx)[d]? = some (D, d) := by
+      rw [List.getElem?_zipIdx]
+      change (cert.data? d).map (fun x => (x, 0 + d)) = some (D, d)
+      rw [hD]
+      simp
+    exact List.mem_of_getElem? hget
+  have hmem : dataToObjFn cx d D ∈ demandedDataCoerceFns cx lp.demand := by
+    unfold demandedDataCoerceFns
+    simp only [hd, ↓reduceIte, List.mem_flatten]
+    refine ⟨[dataToObjFn cx d D, objToDataFn cx d D], ?_, List.mem_cons_self⟩
+    rw [List.mem_filterMap]
+    exact ⟨(D, d), hmemZip, by simp [cx, hv]⟩
+  have hwf := lw.hasFn (dataToObjFn cx d D) (by
+    rw [hfuncs]
+    apply List.mem_append_right
+    apply List.mem_append_right
+    rw [← hdem']
+    exact hmem)
+  simpa [dataToObjFn] using hwf
+
+theorem TypedLoweredWorld.hasObjToData {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world) (hd : lp.demand.needDataCoerce = true)
+    {d : Nat} {D : DataDecl CtorKey}
+    (hD : cert.data? d = some D) (hv : validData P cert d = true) :
+    WorldHasFn world (Lower.qualified (objToDataFnName d)) ["x"]
+      (qualifyExprF F (objToDataFn { P, cert, feat := scanFeatures P, sched } d D).body) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv lw.lowered
+  let cx : TCx := { P, cert, feat := scanFeatures P, sched }
+  have hmemZip : (D, d) ∈ cert.datas.zipIdx := by
+    have hget : (cert.datas.zipIdx)[d]? = some (D, d) := by
+      rw [List.getElem?_zipIdx]
+      change (cert.data? d).map (fun x => (x, 0 + d)) = some (D, d)
+      rw [hD]
+      simp
+    exact List.mem_of_getElem? hget
+  have hmem : objToDataFn cx d D ∈ demandedDataCoerceFns cx lp.demand := by
+    unfold demandedDataCoerceFns
+    simp only [hd, ↓reduceIte, List.mem_flatten]
+    refine ⟨[dataToObjFn cx d D, objToDataFn cx d D], ?_, List.mem_cons_of_mem _ List.mem_cons_self⟩
+    rw [List.mem_filterMap]
+    exact ⟨(D, d), hmemZip, by simp [cx, hv]⟩
+  have hwf := lw.hasFn (objToDataFn cx d D) (by
+    rw [hfuncs]
+    apply List.mem_append_right
+    apply List.mem_append_right
+    rw [← hdem']
+    exact hmem)
+  simpa [objToDataFn] using hwf
+
 end WorldAndDemand
 
 /-! ## Section 4: `Peephole.rewriteExpr` Backward Simulation on `noU32Calls` Expressions -/
@@ -1199,6 +1700,50 @@ def isPeepholeU32Name (nm : String) : Bool :=
   nm == "u32_of_field" || nm == "Prog::u32_of_field" ||
   nm == "u32_shr" || nm == "Prog::u32_shr" ||
   nm == "u32_shl" || nm == "Prog::u32_shl"
+
+private theorem isPeepholeU32Name_of_head_c {s : String} (h : s.toList.head? = some 'c') :
+    isPeepholeU32Name s = false := by
+  have hne : ∀ t : String, t.toList.head? ≠ some 'c' → (s == t) = false := by
+    intro t ht
+    apply beq_false_of_ne
+    intro heq
+    subst heq
+    exact ht h
+  unfold isPeepholeU32Name
+  rw [hne "UInt32::add" (by decide), hne "UInt32::sub" (by decide),
+      hne "UInt32::or" (by decide), hne "UInt32::xor" (by decide),
+      hne "UInt32::from_field" (by decide), hne "UInt32::from_fields" (by decide),
+      hne "u32_of_field" (by decide), hne "Prog::u32_of_field" (by decide),
+      hne "u32_shr" (by decide), hne "Prog::u32_shr" (by decide),
+      hne "u32_shl" (by decide), hne "Prog::u32_shl" (by decide)]
+  rfl
+
+private theorem isPeepholeU32Name_dataToObj (d : Nat) :
+    isPeepholeU32Name (dataToObjFnName d) = false :=
+  isPeepholeU32Name_of_head_c (by simp [dataToObjFnName])
+
+private theorem isPeepholeU32Name_objToData (d : Nat) :
+    isPeepholeU32Name (objToDataFnName d) = false :=
+  isPeepholeU32Name_of_head_c (by simp [objToDataFnName])
+
+private theorem isPeepholeU32Name_slowFunName (fid : FunId) :
+    isPeepholeU32Name (slowFunName fid) = false := by
+  have h : (slowFunName fid).toList.head? = some 'f' := by
+    simp [slowFunName]
+  have hne : ∀ t : String, t.toList.head? ≠ some 'f' → (slowFunName fid == t) = false := by
+    intro t ht
+    apply beq_false_of_ne
+    intro heq
+    rw [heq] at h
+    exact ht h
+  unfold isPeepholeU32Name
+  rw [hne "UInt32::add" (by decide), hne "UInt32::sub" (by decide),
+      hne "UInt32::or" (by decide), hne "UInt32::xor" (by decide),
+      hne "UInt32::from_field" (by decide), hne "UInt32::from_fields" (by decide),
+      hne "u32_of_field" (by decide), hne "Prog::u32_of_field" (by decide),
+      hne "u32_shr" (by decide), hne "Prog::u32_shr" (by decide),
+      hne "u32_shl" (by decide), hne "Prog::u32_shl" (by decide)]
+  rfl
 
 mutual
 
@@ -1261,6 +1806,23 @@ theorem isCleanNoU32Arms_iff {arms : List (Lower.Pat × Lower.Expr)} :
   | cons a tl ih =>
     rcases a with ⟨p, b⟩
     simp only [isCleanNoU32Arms, Bool.and_eq_true, List.mem_cons, forall_eq_or_imp, ih]
+
+theorem isCleanNoU32List_map_vE : ∀ xs : List String, isCleanNoU32List (xs.map vE) = true
+  | [] => rfl
+  | _ :: tl => by simp [isCleanNoU32List, vE, isCleanNoU32, isCleanNoU32List_map_vE tl]
+
+theorem isCleanNoU32_ptrEqWrapperBody (w : PtrEqWrapSpec) (allParams : List String)
+    (p0 p1 : String) :
+    isCleanNoU32 (ptrEqWrapperBody w allParams p0 p1) = true := by
+  simp [ptrEqWrapperBody, matchE, callE, vE, isCleanNoU32, isCleanNoU32List, isCleanNoU32Arms,
+    isSimplePat, isPeepholeU32Name_slowFunName, isCleanNoU32List_map_vE]
+
+theorem isPeepholeU32Name_subBorrowFnName (ra rb : Rep) :
+    isPeepholeU32Name (subBorrowFnName ra rb) = false := by
+  unfold subBorrowFnName
+  split
+  · rfl
+  · split <;> rfl
 
 mutual
 
@@ -3029,7 +3591,8 @@ private theorem dummySpec_poly
                   return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store dv else dv) st with
                 | .error err => .error err
                 | .ok (args, st') =>
-                  .ok (.construct (dataName d) (some []) (ctorNameOf idx e.key) args, st')
+                  let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
+                  .ok (if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.store node else node, st')
       | .obj => fun st => .ok (erasedE, { st with demand := { st.demand with needObj := true } })) :
     ∀ fuel cx r st e st',
       fDummy fuel cx r st = .ok (e, st') →
@@ -3153,7 +3716,8 @@ private theorem dummySpec_poly
             change (match (fl.mapM (m := TLowerM) stepFn) st with
               | Except.error err => Except.error err
               | Except.ok (args, st') =>
-                Except.ok (Aiur.Generic.Expr.construct (dataName d) (some []) (ctorNameOf ie.1 ie.2.key) args, st')) =
+                let node : Lower.Expr := Aiur.Generic.Expr.construct (dataName d) (some []) (ctorNameOf ie.1 ie.2.key) args
+                Except.ok (if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.store node else node, st')) =
                 Except.ok (e, st') at h
             cases hmap : (fl.mapM (m := TLowerM) stepFn) st with
             | error _ => rw [hmap] at h; cases h
@@ -3200,7 +3764,7 @@ private theorem dummySpec_poly
                         simp [isCleanNoU32List, hcl1 hdatas (hsub s0' List.mem_cons_self),
                           hcl2 hdatas]⟩
               obtain ⟨hle, hcl⟩ := hlist fl st st1 args (fun _ hx => hx) hmap
-              exact ⟨hle, fun _ hdatas => by simpa [isCleanNoU32] using hcl hdatas⟩
+              exact ⟨hle, fun _ hdatas => by split <;> simpa [isCleanNoU32] using hcl hdatas⟩
 
 private theorem trapSpec_poly
     (fTrap : TCx → Rep → String → TLowerM Lower.Expr)
@@ -3240,15 +3804,14 @@ private theorem tBind_step_inv {α β : Type} {m : TLowerM α} {f : α → TLowe
   | error _ => simp [h1] at h
   | ok r1 => rcases r1 with ⟨a, st1⟩; simp only [h1] at h; exact ⟨a, st1, rfl, h⟩
 
-private theorem coerceEAux_spec_zero :
-    ∀ cx fromR toR e st res st',
-      coerceEAux 0 cx fromR toR e st = .ok (res, st') →
-      TStateLe st st' ∧
-      (isNatCoreRep fromR = true → isNatCoreRep toR = true →
-        datasNatCoreReps cx.P cx.cert cx.feat = true →
-        isCleanNoU32 e = true → isCleanNoU32 res = true) := by
-  intro cx fromR toR e st res st' h
-  unfold coerceEAux at h
+theorem coerceE_spec {cx : TCx} {fromR toR : Rep} {e : Lower.Expr}
+    {st st' : TState} {res : Lower.Expr}
+    (h : coerceE cx fromR toR e st = .ok (res, st')) :
+    TStateLe st st' ∧
+    (isNatCoreRep fromR = true → isNatCoreRep toR = true →
+      datasNatCoreReps cx.P cx.cert cx.feat = true →
+      isCleanNoU32 e = true → isCleanNoU32 res = true) := by
+  unfold coerceE at h
   by_cases heq : (fromR == toR) = true
   · simp only [heq, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -3309,7 +3872,11 @@ private theorem coerceEAux_spec_zero :
               let nm := ctorNameOf idx entry.key
               return (Aiur.Generic.Pattern.construct (.named (enumName ind) []) nm [], mk nm [])
             return matchE e arms
-          | .data d, .obj => fL (throw s!"coerce: recursive data {d} → Obj exceeded depth")
+          | .data d, .obj =>
+            if validData cx.P cx.cert d then do
+              fM fun d0 => { d0 with needObj := true, needDataCoerce := true, needU32OfField := d0.needU32OfField || datasHasW32 cx }
+              return callE (dataToObjFnName d) [e]
+            else fL (throw s!"coerce: invalid data {d}")
           | .obj, .irr => do
             fM fun d => { d with needObj := true }; return matchE e [(pC "E" [], .tuple [])]
           | .obj, .nat _ | .obj, .w8 | .obj, .w16 => do
@@ -3329,7 +3896,11 @@ private theorem coerceEAux_spec_zero :
               let nm := ctorNameOf idx entry.key
               return (pC nm [], Aiur.Generic.Expr.construct (enumName ind) (some []) nm [])
             return matchE e arms
-          | .obj, .data d => fL (throw s!"coerce: recursive Obj → data {d} exceeded depth")
+          | .obj, .data d =>
+            if validData cx.P cx.cert d then do
+              fM fun d0 => { d0 with needObj := true, needDataCoerce := true, needU32OfField := d0.needU32OfField || datasHasW32 cx }
+              return callE (objToDataFnName d) [e]
+            else fL (throw s!"coerce: invalid data {d}")
           | _, _ => fL (throw s!"unsupported coercion from {reprStr fromR} to {reprStr toR}")) st =
             .ok (res, st') →
           TStateLe st st' ∧
@@ -3422,6 +3993,17 @@ private theorem coerceEAux_spec_zero :
             refine ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl,
               by constructor <;> first | exact id | (intro _; rfl)⟩, fun _ _ _ he => ?_⟩
             simp [matchE, isCleanNoU32, he, hcl]
+        · -- .data d, .obj
+          rename_i d
+          split at h0
+          · simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+              hfM, Except.ok.injEq, Prod.mk.injEq] at h0
+            obtain ⟨rfl, rfl⟩ := h0
+            refine ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl,
+              by constructor <;> first | exact id | (intro _; rfl) | (intro h'; simp [h'])⟩,
+              fun _ _ _ he => ?_⟩
+            simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name_dataToObj, he]
+          · rw [hfL] at h0; cases h0
         · -- .obj, .enum ind
           rename_i ind
           cases henum : cx.cert.enum? ind with
@@ -3464,359 +4046,18 @@ private theorem coerceEAux_spec_zero :
             refine ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl,
               by constructor <;> first | exact id | (intro _; rfl)⟩, fun _ _ _ he => ?_⟩
             simp [matchE, isCleanNoU32, he, hcl]
+        · -- .obj, .data d
+          rename_i d
+          split at h0
+          · simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+              hfM, Except.ok.injEq, Prod.mk.injEq] at h0
+            obtain ⟨rfl, rfl⟩ := h0
+            refine ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl,
+              by constructor <;> first | exact id | (intro _; rfl) | (intro h'; simp [h'])⟩,
+              fun _ _ _ he => ?_⟩
+            simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name_objToData, he]
+          · rw [hfL] at h0; cases h0
     exact go _ _ _ (fun _ _ => rfl) (fun _ => rfl) (fun _ _ => rfl) h
-
-theorem coerceEAux_spec :
-    ∀ fuel cx fromR toR e st res st',
-      coerceEAux fuel cx fromR toR e st = .ok (res, st') →
-      TStateLe st st' ∧
-      (isNatCoreRep fromR = true → isNatCoreRep toR = true →
-        datasNatCoreReps cx.P cx.cert cx.feat = true →
-        isCleanNoU32 e = true → isCleanNoU32 res = true) := by
-  intro fuel
-  induction fuel with
-  | zero => exact coerceEAux_spec_zero
-  | succ fuel' ih =>
-    intro cx fromR toR e st res st' h
-    unfold coerceEAux at h
-    by_cases heq : (fromR == toR) = true
-    · simp only [heq, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨TStateLe.refl _, fun _ _ _ he => he⟩
-    · simp only [heq, Bool.false_eq_true, ↓reduceIte] at h
-      -- For non-(.data/.obj) pairs, fuel' + 1 behaves identically to fuel = 0!
-      cases fromR with
-      | data d =>
-        cases toR with
-        | obj =>
-          have go : ∀ (fFL : Nat → TLowerM (List String)) (fL : ∀ {α : Type}, Except String α → TLowerM α)
-              (fM : (Demand → Demand) → TLowerM Unit),
-              (∀ n s, fFL n s = .ok ((List.range n).map (fun i => localName (s.nextLocal + i)),
-                { s with nextLocal := s.nextLocal + n })) →
-              (∀ {α} (r : Except String α) s, fL r s = match r with | .ok a => .ok (a, s) | .error err => .error err) →
-              (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
-              (do fM fun d0 => { d0 with needObj := true }
-                  let some D := cx.cert.data? d | fL (throw s!"coerce: unknown data {d}")
-                  let arms ← D.ctors.mapM fun ((k, fl) : CtorKey × List Shape) => do
-                    let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce data: missing ctor")
-                    let nm := ctorNameOf idx entry.key
-                    let fvars ← fFL fl.length
-                    let fieldExprs ← (fl.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let raw : Lower.Expr :=
-                        if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      return Aiur.Generic.Expr.store asObj
-                    return (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
-                      mk nm fieldExprs)
-                  return matchE e arms) st = .ok (res, st') →
-              TStateLe st st' ∧
-              (datasNatCoreReps cx.P cx.cert cx.feat = true → isCleanNoU32 e = true →
-                isCleanNoU32 res = true) := by
-            intro fFL fL fM hfFL hfL hfM h0
-            simp only [bind, StateT.bind, pure, Except.bind, hfM] at h0
-            cases hD : cx.cert.data? d with
-            | none => simp [hD, hfL, throw, throwThe, MonadExceptOf.throw] at h0
-            | some D =>
-              simp only [hD] at h0
-              have hle0 : TStateLe st { st with demand := { st.demand with needObj := true } } :=
-                ⟨Nat.le_refl _, Nat.le_refl _, rfl,
-                  by constructor <;> first | exact id | (intro _; rfl)⟩
-              let armFn : CtorKey × List Shape → TLowerM (Lower.Pat × Lower.Expr) :=
-                fun (k, fl) => do
-                  let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce data: missing ctor")
-                  let nm := ctorNameOf idx entry.key
-                  let fvars ← fFL fl.length
-                  let fieldExprs ← (fl.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                    let fr := cx.rep sh
-                    let raw : Lower.Expr :=
-                      if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
-                    let asObj ← coerceEAux fuel' cx fr .obj raw
-                    return Aiur.Generic.Expr.store asObj
-                  return (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
-                    mk nm fieldExprs)
-              have hfields : ∀ (fl : List Shape) (c : CtorKey), (c, fl) ∈ D.ctors →
-                  ∀ (pairs : List (Shape × String)) (s0 s1 : TState) (es : List Lower.Expr),
-                    (∀ p ∈ pairs, p.1 ∈ fl) →
-                    (pairs.mapM (m := TLowerM) fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let raw : Lower.Expr :=
-                        if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      return Aiur.Generic.Expr.store asObj) s0 = .ok (es, s1) →
-                    TStateLe s0 s1 ∧ (datasNatCoreReps cx.P cx.cert cx.feat = true →
-                      isCleanNoU32List es = true) := by
-                intro fl c hc pairs
-                induction pairs with
-                | nil =>
-                  intro s0 s1 es _ hm
-                  simp only [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure,
-                    Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm; exact ⟨TStateLe.refl _, fun _ => rfl⟩
-                | cons p pt ihp =>
-                  intro s0 s1 es hsub hm
-                  rcases p with ⟨sh, fv⟩
-                  rw [List.mapM_cons] at hm
-                  obtain ⟨e1, sa, h1, hm⟩ := tBind_step_inv hm
-                  obtain ⟨es', sb, h2, hm⟩ := tBind_step_inv hm
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm
-                  obtain ⟨asObj, sa', hco, h1⟩ := tBind_step_inv h1
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-                  obtain ⟨rfl, rfl⟩ := h1
-                  obtain ⟨hle1, hcl1⟩ := ih cx (cx.rep sh) .obj _ s0 asObj sa' hco
-                  obtain ⟨hle2, hcl2⟩ := ihp sa' sb es'
-                    (fun q hq => hsub q (List.mem_cons_of_mem _ hq)) h2
-                  refine ⟨hle1.trans hle2, fun hdatas => ?_⟩
-                  have hcore := datasNatCoreReps_field hdatas hD hc (hsub (sh, fv) List.mem_cons_self)
-                  have hraw : isCleanNoU32
-                      (if dataFieldNeedsPtr cx.P cx.cert cx.feat d (cx.rep sh)
-                       then .load (vE fv) else vE fv) = true := by
-                    split <;> rfl
-                  simp [isCleanNoU32List, isCleanNoU32, hcl1 hcore rfl hdatas hraw, hcl2 hdatas]
-              have harms : ∀ (cs : List (CtorKey × List Shape)) (s0 s1 : TState)
-                  (arms : List (Lower.Pat × Lower.Expr)),
-                  (∀ x ∈ cs, x ∈ D.ctors) →
-                  (cs.mapM (m := TLowerM) fun (k, fl) => do
-                    let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce data: missing ctor")
-                    let nm := ctorNameOf idx entry.key
-                    let fvars ← fFL fl.length
-                    let fieldExprs ← (fl.zip fvars).mapM fun (sh, fv) => do
-                      let fr := cx.rep sh
-                      let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      return .store asObj
-                    return (.construct (.named (dataName d) []) nm (fvars.map .bind), mk nm fieldExprs)) s0 =
-                    .ok (arms, s1) →
-                  TStateLe s0 s1 ∧ (datasNatCoreReps cx.P cx.cert cx.feat = true →
-                    isCleanNoU32Arms arms = true) := by
-                intro cs; induction cs with
-                | nil =>
-                  intro s0 s1 arms _ hm
-                  simp only [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure,
-                    Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm; exact ⟨TStateLe.refl _, fun _ => rfl⟩
-                | cons cf ct ihc =>
-                  intro s0 s1 arms hsub hm
-                  rcases cf with ⟨k, fl⟩
-                  rw [List.mapM_cons] at hm
-                  obtain ⟨arm1, sA, h1, hm⟩ := tBind_step_inv hm
-                  obtain ⟨at_, sc, hf2, hm⟩ := tBind_step_inv hm
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm
-                  cases hce : cx.ctorEntry? k with
-                  | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at h1
-                  | some ie =>
-                    simp only [hce] at h1
-                    obtain ⟨fvars, sa, hfv, h1⟩ := tBind_step_inv h1
-                    rw [hfFL] at hfv
-                    simp only [Except.ok.injEq, Prod.mk.injEq] at hfv
-                    obtain ⟨rfl, rfl⟩ := hfv
-                    obtain ⟨fes, sb, hf1, h1⟩ := tBind_step_inv h1
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-                    obtain ⟨rfl, rfl⟩ := h1
-                    have hleA : TStateLe s0 { s0 with nextLocal := s0.nextLocal + fl.length } :=
-                      ⟨Nat.le_add_right _ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
-                    obtain ⟨hleB, hclB⟩ := hfields fl k (hsub (k, fl) List.mem_cons_self)
-                      _ _ sb fes (fun p hp => (List.of_mem_zip hp).1) hf1
-                    obtain ⟨hleC, hclC⟩ := ihc sb sc at_
-                      (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hf2
-                    have hsp : ∀ vs : List String, isSimplePatList (vs.map .bind) = true := by
-                      intro vs; induction vs with
-                      | nil => rfl | cons _ _ ihv => simp [isSimplePatList, isSimplePat, ihv]
-                    exact ⟨(hleA.trans hleB).trans hleC, fun hdatas => by
-                      have hsp' := hsp ((List.range fl.length).map fun i => localName (s0.nextLocal + i))
-                      rw [List.map_map] at hsp'
-                      simp [isCleanNoU32Arms, isSimplePat, mk, isCleanNoU32,
-                        hclB hdatas, hclC hdatas, hsp']⟩
-              change (do let arms ← D.ctors.mapM (m := TLowerM) armFn; pure (matchE e arms))
-                  { st with demand := { st.demand with needObj := true } } = .ok (res, st') at h0
-              simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure] at h0
-              cases hm : (D.ctors.mapM (m := TLowerM) armFn)
-                  { st with demand := { st.demand with needObj := true } } with
-              | error _ => rw [hm] at h0; cases h0
-              | ok r1 =>
-                rcases r1 with ⟨arms, s1⟩
-                rw [hm] at h0
-                simp only [Except.ok.injEq, Prod.mk.injEq] at h0
-                obtain ⟨rfl, rfl⟩ := h0
-                obtain ⟨hle1, hcl1⟩ := harms D.ctors _ s1 arms (fun _ hx => hx) hm
-                exact ⟨hle0.trans hle1, fun hdatas he => by simp [matchE, isCleanNoU32, he, hcl1 hdatas]⟩
-          have ⟨hle, hcl⟩ := go _ _ _ (freshLocals_poly _ (fun _ => rfl) (fun _ _ => rfl))
-            (fun _ _ => rfl) (fun _ _ => rfl) h
-          exact ⟨hle, fun _ _ hdatas he => hcl hdatas he⟩
-        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-          exact coerceEAux_spec_zero cx (.data d) _ e st res st'
-            (by unfold coerceEAux; simp only [heq, Bool.false_eq_true, ↓reduceIte]; exact h)
-      | obj =>
-        cases toR with
-        | data d =>
-          have go : ∀ (fFL : Nat → TLowerM (List String)) (fL : ∀ {α : Type}, Except String α → TLowerM α)
-              (fM : (Demand → Demand) → TLowerM Unit),
-              (∀ n s, fFL n s = .ok ((List.range n).map (fun i => localName (s.nextLocal + i)),
-                { s with nextLocal := s.nextLocal + n })) →
-              (∀ {α} (r : Except String α) s, fL r s = match r with | .ok a => .ok (a, s) | .error err => .error err) →
-              (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
-              (do fM fun d0 => { d0 with needObj := true }
-                  let some D := cx.cert.data? d | fL (throw s!"coerce: unknown data {d}")
-                  let arms ← D.ctors.mapM fun ((k, fl) : CtorKey × List Shape) => do
-                    let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce obj→data: missing ctor")
-                    let nm := ctorNameOf idx entry.key
-                    let fvars ← fFL fl.length
-                    let fieldExprs ← (fl.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed
-                    return (pC nm (fvars.map .bind),
-                      Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs)
-                  return matchE e arms) st = .ok (res, st') →
-              TStateLe st st' ∧
-              (datasNatCoreReps cx.P cx.cert cx.feat = true → isCleanNoU32 e = true →
-                isCleanNoU32 res = true) := by
-            intro fFL fL fM hfFL hfL hfM h0
-            simp only [bind, StateT.bind, pure, Except.bind, hfM] at h0
-            cases hD : cx.cert.data? d with
-            | none => simp [hD, hfL, throw, throwThe, MonadExceptOf.throw] at h0
-            | some D =>
-              simp only [hD] at h0
-              have hle0 : TStateLe st { st with demand := { st.demand with needObj := true } } :=
-                ⟨Nat.le_refl _, Nat.le_refl _, rfl,
-                  by constructor <;> first | exact id | (intro _; rfl)⟩
-              have hfields : ∀ (fl : List Shape) (c : CtorKey), (c, fl) ∈ D.ctors →
-                  ∀ (pairs : List (Shape × String)) (s0 s1 : TState) (es : List Lower.Expr),
-                    (∀ p ∈ pairs, p.1 ∈ fl) →
-                    (pairs.mapM (m := TLowerM) fun (sh, fv) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store typed else typed) s0 =
-                      .ok (es, s1) →
-                    TStateLe s0 s1 ∧ (datasNatCoreReps cx.P cx.cert cx.feat = true →
-                      isCleanNoU32List es = true) := by
-                intro fl c hc pairs
-                induction pairs with
-                | nil =>
-                  intro s0 s1 es _ hm
-                  simp only [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure,
-                    Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm; exact ⟨TStateLe.refl _, fun _ => rfl⟩
-                | cons p pt ihp =>
-                  intro s0 s1 es hsub hm
-                  rcases p with ⟨sh, fv⟩
-                  rw [List.mapM_cons] at hm
-                  obtain ⟨e1, sa, h1, hm⟩ := tBind_step_inv hm
-                  obtain ⟨es', sb, h2, hm⟩ := tBind_step_inv hm
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm
-                  obtain ⟨typed, sa', hco, h1⟩ := tBind_step_inv h1
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-                  obtain ⟨rfl, rfl⟩ := h1
-                  obtain ⟨hle1, hcl1⟩ := ih cx .obj (cx.rep sh) _ s0 typed sa' hco
-                  obtain ⟨hle2, hcl2⟩ := ihp sa' sb es'
-                    (fun q hq => hsub q (List.mem_cons_of_mem _ hq)) h2
-                  refine ⟨hle1.trans hle2, fun hdatas => ?_⟩
-                  have hcore := datasNatCoreReps_field hdatas hD hc (hsub (sh, fv) List.mem_cons_self)
-                  have hty := hcl1 rfl hcore hdatas rfl
-                  have hfld : isCleanNoU32
-                      (if dataFieldNeedsPtr cx.P cx.cert cx.feat d (cx.rep sh)
-                       then .store typed else typed) = true := by
-                    split <;> simpa [isCleanNoU32] using hty
-                  simp [isCleanNoU32List, hfld, hcl2 hdatas]
-              have harms : ∀ (cs : List (CtorKey × List Shape)) (s0 s1 : TState)
-                  (arms : List (Lower.Pat × Lower.Expr)),
-                  (∀ x ∈ cs, x ∈ D.ctors) →
-                  (cs.mapM (m := TLowerM) fun (k, fl) => do
-                    let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce obj→data: missing ctor")
-                    let nm := ctorNameOf idx entry.key
-                    let fvars ← fFL fl.length
-                    let fieldExprs ← (fl.zip fvars).mapM fun (sh, fv) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store typed else typed
-                    return (pC nm (fvars.map .bind), .construct (dataName d) (some []) nm fieldExprs)) s0 =
-                    .ok (arms, s1) →
-                  TStateLe s0 s1 ∧ (datasNatCoreReps cx.P cx.cert cx.feat = true →
-                    isCleanNoU32Arms arms = true) := by
-                intro cs; induction cs with
-                | nil =>
-                  intro s0 s1 arms _ hm
-                  simp only [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure,
-                    Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm; exact ⟨TStateLe.refl _, fun _ => rfl⟩
-                | cons cf ct ihc =>
-                  intro s0 s1 arms hsub hm
-                  rcases cf with ⟨k, fl⟩
-                  rw [List.mapM_cons] at hm
-                  obtain ⟨arm1, sA, h1, hm⟩ := tBind_step_inv hm
-                  obtain ⟨at_, sc, hf2, hm⟩ := tBind_step_inv hm
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, rfl⟩ := hm
-                  cases hce : cx.ctorEntry? k with
-                  | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at h1
-                  | some ie =>
-                    simp only [hce] at h1
-                    obtain ⟨fvars, sa, hfv, h1⟩ := tBind_step_inv h1
-                    rw [hfFL] at hfv
-                    simp only [Except.ok.injEq, Prod.mk.injEq] at hfv
-                    obtain ⟨rfl, rfl⟩ := hfv
-                    obtain ⟨fes, sb, hf1, h1⟩ := tBind_step_inv h1
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-                    obtain ⟨rfl, rfl⟩ := h1
-                    have hleA : TStateLe s0 { s0 with nextLocal := s0.nextLocal + fl.length } :=
-                      ⟨Nat.le_add_right _ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
-                    obtain ⟨hleB, hclB⟩ := hfields fl k (hsub (k, fl) List.mem_cons_self)
-                      _ _ sb fes (fun p hp => (List.of_mem_zip hp).1) hf1
-                    obtain ⟨hleC, hclC⟩ := ihc sb sc at_
-                      (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hf2
-                    have hsp : ∀ vs : List String, isSimplePatList (vs.map .bind) = true := by
-                      intro vs; induction vs with
-                      | nil => rfl | cons _ _ ihv => simp [isSimplePatList, isSimplePat, ihv]
-                    exact ⟨(hleA.trans hleB).trans hleC, fun hdatas => by
-                      have hsp' := hsp ((List.range fl.length).map fun i => localName (s0.nextLocal + i))
-                      rw [List.map_map] at hsp'
-                      simp [isCleanNoU32Arms, pC, isSimplePat, isCleanNoU32,
-                        hclB hdatas, hclC hdatas, hsp']⟩
-              let armFn : CtorKey × List Shape → TLowerM (Lower.Pat × Lower.Expr) :=
-                fun (k, fl) => do
-                  let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce obj→data: missing ctor")
-                  let nm := ctorNameOf idx entry.key
-                  let fvars ← fFL fl.length
-                  let fieldExprs ← (fl.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                    let fr := cx.rep sh
-                    let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                    return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed
-                  return (pC nm (fvars.map .bind),
-                    Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs)
-              change (do let arms ← D.ctors.mapM (m := TLowerM) armFn; pure (matchE e arms))
-                  { st with demand := { st.demand with needObj := true } } = .ok (res, st') at h0
-              simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure] at h0
-              cases hm : (D.ctors.mapM (m := TLowerM) armFn)
-                  { st with demand := { st.demand with needObj := true } } with
-              | error _ => rw [hm] at h0; cases h0
-              | ok r1 =>
-                rcases r1 with ⟨arms, s1⟩
-                rw [hm] at h0
-                simp only [Except.ok.injEq, Prod.mk.injEq] at h0
-                obtain ⟨rfl, rfl⟩ := h0
-                obtain ⟨hle1, hcl1⟩ := harms D.ctors _ s1 arms (fun _ hx => hx) hm
-                exact ⟨hle0.trans hle1, fun hdatas he => by simp [matchE, isCleanNoU32, he, hcl1 hdatas]⟩
-          have ⟨hle, hcl⟩ := go _ _ _ (freshLocals_poly _ (fun _ => rfl) (fun _ _ => rfl))
-            (fun _ _ => rfl) (fun _ _ => rfl) h
-          exact ⟨hle, fun _ _ hdatas he => hcl hdatas he⟩
-        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | obj =>
-          exact coerceEAux_spec_zero cx .obj _ e st res st'
-            (by unfold coerceEAux; simp only [heq, Bool.false_eq_true, ↓reduceIte]; exact h)
-      | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ =>
-        exact coerceEAux_spec_zero cx _ toR e st res st'
-          (by unfold coerceEAux; simp only [heq, Bool.false_eq_true, ↓reduceIte]; cases toR <;> exact h)
-
-theorem coerceE_spec {cx : TCx} {fromR toR : Rep} {e : Lower.Expr}
-    {st st' : TState} {res : Lower.Expr}
-    (h : coerceE cx fromR toR e st = .ok (res, st')) :
-    TStateLe st st' ∧
-    (isNatCoreRep fromR = true → isNatCoreRep toR = true →
-      datasNatCoreReps cx.P cx.cert cx.feat = true →
-      isCleanNoU32 e = true → isCleanNoU32 res = true) :=
-  coerceEAux_spec _ cx fromR toR e st res st' h
 
 private theorem mem_of_lookup_eq_some {α β : Type} [BEq α] [LawfulBEq α] :
     ∀ {l : List (α × β)} {k : α} {v : β}, l.lookup k = some v → (k, v) ∈ l
@@ -3882,6 +4123,20 @@ theorem tArgRaw_spec {cx : TCx} {vm : TVarMap} {a : Arg} {st st' : TState}
       exact ⟨TStateLe.refl _, rfl, fun _ => rfl⟩
   exact go _ _ (fun _ _ => rfl) (fun _ _ => rfl) h
 
+private theorem argIsW64Var_eq_false {vm : TVarMap} (hvm : ∀ p ∈ vm, isNatCoreRep p.2.2 = true)
+    (a : Arg) : argIsW64Var vm a = false := by
+  cases a with
+  | var x =>
+    unfold argIsW64Var
+    cases hl : vm.lookup x with
+    | none => simp [hl]
+    | some nr =>
+      rcases nr with ⟨nx, rx⟩
+      have hcore := hvm (x, nx, rx) (mem_of_lookup_eq_some hl)
+      simp only [hl]
+      cases rx <;> first | rfl | cases hcore
+  | lit _ | erased => rfl
+
 theorem tArgE_spec {cx : TCx} {vm : TVarMap} {a : Arg} {target : Rep}
     {st st' : TState} {e : Lower.Expr}
     (h : tArgE cx vm a target st = .ok (e, st')) :
@@ -3889,15 +4144,47 @@ theorem tArgE_spec {cx : TCx} {vm : TVarMap} {a : Arg} {target : Rep}
     ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) → isNatCoreRep target = true →
       datasNatCoreReps cx.P cx.cert cx.feat = true → isCleanNoU32 e = true) := by
   unfold tArgE at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  cases hr : tArgRaw cx vm a st with
-  | error _ => simp [hr] at h
-  | ok r1 =>
-    rcases r1 with ⟨⟨ea, ra⟩, st1⟩
-    simp only [hr] at h
-    obtain ⟨hle1, hcl1, hcore1⟩ := tArgRaw_spec hr
-    obtain ⟨hle2, hcl2⟩ := coerceE_spec h
-    exact ⟨hle1.trans hle2, fun hvm ht hdatas => hcl2 (hcore1 hvm) ht hdatas hcl1⟩
+  have hFallback : (tArgRaw cx vm a >>= fun (ea, ra) => coerceE cx ra target ea) st = .ok (e, st') →
+      TStateLe st st' ∧
+      ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) → isNatCoreRep target = true →
+        datasNatCoreReps cx.P cx.cert cx.feat = true → isCleanNoU32 e = true) := by
+    intro hf
+    simp only [bind, StateT.bind, Except.bind] at hf
+    cases hr : tArgRaw cx vm a st with
+    | error _ => simp [hr] at hf
+    | ok r1 =>
+      rcases r1 with ⟨⟨ea, ra⟩, st1⟩
+      simp only [hr] at hf
+      obtain ⟨hle1, hcl1, hcore1⟩ := tArgRaw_spec hr
+      obtain ⟨hle2, hcl2⟩ := coerceE_spec hf
+      exact ⟨hle1.trans hle2, fun hvm ht hdatas => hcl2 (hcore1 hvm) ht hdatas hcl1⟩
+  cases a with
+  | var _ | erased => exact hFallback h
+  | lit l =>
+    cases l with
+    | str _ => exact hFallback h
+    | nat n =>
+      cases target with
+      | w64 =>
+        have goW64 : ∀ (fL : ∀ {α : Type}, Except String α → TLowerM α)
+            (fM : (Demand → Demand) → TLowerM Unit),
+            (∀ {α} (r : Except String α) s, fL r s = match r with | .ok a => .ok (a, s) | .error err => .error err) →
+            (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
+            (if n < 2 ^ 64 then do fM fun d => { d with needU64Bitwise := true }; return u64LitExpr n
+             else fL (throw s!"UInt64 literal {n} ≥ 2^64")) st = .ok (e, st') →
+            TStateLe st st' := by
+          intro fL fM hfL hfM h0
+          split at h0
+          · simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
+              hfM, Except.ok.injEq, Prod.mk.injEq] at h0
+            obtain ⟨_, rfl⟩ := h0
+            exact ⟨Nat.le_refl _, Nat.le_refl _, rfl,
+              by constructor <;> first | exact id | (intro _; rfl)⟩
+          · simp only [hfL, throw, throwThe, MonadExceptOf.throw] at h0
+            cases h0
+        exact ⟨goW64 _ _ (fun _ _ => rfl) (fun _ _ => rfl) h, fun _ ht _ => by cases ht⟩
+      | irr | nat _ | w8 | w16 | w32 | «enum» _ | data _ | obj =>
+        exact hFallback h
 
 private def TLowerLe {α : Type} (m : TLowerM α) : Prop :=
   ∀ st a st', m st = .ok (a, st') → TStateLe st st'
@@ -3941,105 +4228,94 @@ private theorem TLowerLe.lift_throw {α : Type} {fL : Except String α → TLowe
   rw [heq] at h
   simp [throw, throwThe, MonadExceptOf.throw] at h
 
+private theorem TLowerLe.tArgRaw_le (cx : TCx) (vm : TVarMap) (a : Arg) :
+    TLowerLe (tArgRaw cx vm a) := fun _ _ _ h => (tArgRaw_spec h).1
+
 private theorem TLowerLe.tArgE_le (cx : TCx) (vm : TVarMap) (a : Arg) (r : Rep) :
     TLowerLe (tArgE cx vm a r) := fun _ _ _ h => (tArgE_spec h).1
 
 private theorem TLowerLe.coerceE_le (cx : TCx) (r1 r2 : Rep) (e : Lower.Expr) :
     TLowerLe (coerceE cx r1 r2 e) := fun _ _ _ h => (coerceE_spec h).1
 
-private theorem tPrimE_word_le (cx : TCx) (vm : TVarMap) (w : Src.Width) (wop : Src.WordOp)
-    (as : List Arg) (target : Rep) : TLowerLe (tPrimE cx vm (.word w wop) as target) := by
-  unfold tPrimE
-  cases w with
-  | w32 =>
-    dsimp only
-    cases wop <;> rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try dsimp only
-    all_goals
-      repeat any_goals first
+private theorem tPrimE_w32_le (cx : TCx) (vm : TVarMap) (wop : Src.WordOp)
+    (as : List Arg) (target : Rep) : TLowerLe (tPrimE cx vm (.word .w32 wop) as target) := by
+  unfold tPrimE; dsimp only
+  cases wop <;>
+    repeat any_goals (
+      try dsimp only
+      first
+        | refine TLowerLe.bind_le ?_ (fun _ => ?_)
         | apply TLowerLe.tArgE_le
         | apply TLowerLe.coerceE_le
         | apply TLowerLe.pure_le
+        | split
         | (apply TLowerLe.fresh_eq; intro _; rfl)
         | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-        | (apply TLowerLe.lift_throw; intro _ _; rfl)
-        | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-        | (cases ‹Src.Width›; try dsimp only)
-  | w64 =>
-    dsimp only
-    apply TLowerLe.bind_le
-    · apply TLowerLe.mark_fn
-      · intro _ _; rfl
-      · intro _; constructor <;> first | exact id | (intro _; rfl)
-    · intro _
-      cases wop <;> rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try dsimp only
-      all_goals
-        repeat any_goals first
+        | (apply TLowerLe.lift_throw; intro _ _; rfl))
+
+set_option maxHeartbeats 400000 in
+private theorem tPrimE_w64_le (cx : TCx) (vm : TVarMap) (wop : Src.WordOp)
+    (as : List Arg) (target : Rep) : TLowerLe (tPrimE cx vm (.word .w64 wop) as target) := by
+  unfold tPrimE; dsimp only
+  apply TLowerLe.bind_le
+  · apply TLowerLe.mark_fn
+    · intro _ _; rfl
+    · intro _; constructor <;> first | exact id | (intro _; rfl)
+  · intro _
+    cases wop <;>
+      repeat any_goals (
+        try dsimp only
+        first
+          | refine TLowerLe.bind_le ?_ (fun _ => ?_)
           | apply TLowerLe.tArgE_le
           | apply TLowerLe.coerceE_le
           | apply TLowerLe.pure_le
+          | split
           | (apply TLowerLe.fresh_eq; intro _; rfl)
           | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-          | (apply TLowerLe.lift_throw; intro _ _; rfl)
-          | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-          | (cases ‹Src.Width›; try dsimp only)
-      all_goals
-        (cases b with
-         | var _ | erased =>
-           try dsimp only
-           repeat any_goals first
-             | apply TLowerLe.tArgE_le
-             | apply TLowerLe.coerceE_le
-             | apply TLowerLe.pure_le
-             | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-             | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-         | lit l =>
-           cases l with
-           | str _ =>
-             try dsimp only
-             repeat any_goals first
-               | apply TLowerLe.tArgE_le
-               | apply TLowerLe.coerceE_le
-               | apply TLowerLe.pure_le
-               | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-               | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-           | nat n =>
-             split
-             · repeat any_goals first
-                 | apply TLowerLe.tArgE_le
-                 | apply TLowerLe.coerceE_le
-                 | apply TLowerLe.pure_le
-                 | (apply TLowerLe.fresh_eq; intro _; rfl)
-                 | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-             · repeat any_goals first
-                 | apply TLowerLe.tArgE_le
-                 | apply TLowerLe.coerceE_le
-                 | apply TLowerLe.pure_le
-                 | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-                 | (refine TLowerLe.bind_le ?_ (fun _ => ?_)))
-  | w8 =>
-    dsimp only
-    cases wop <;> rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try dsimp only
-    all_goals
-      repeat any_goals first
+          | (apply TLowerLe.lift_throw; intro _ _; rfl))
+
+private theorem tPrimE_w8_le (cx : TCx) (vm : TVarMap) (wop : Src.WordOp)
+    (as : List Arg) (target : Rep) : TLowerLe (tPrimE cx vm (.word .w8 wop) as target) := by
+  unfold tPrimE; dsimp only
+  cases wop <;> rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;>
+    repeat any_goals (
+      try dsimp only
+      first
+        | refine TLowerLe.bind_le ?_ (fun _ => ?_)
+        | apply TLowerLe.tArgRaw_le
         | apply TLowerLe.tArgE_le
         | apply TLowerLe.coerceE_le
         | apply TLowerLe.pure_le
+        | split
+        | (apply TLowerLe.fresh_eq; intro _; rfl)
         | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-        | (apply TLowerLe.lift_throw; intro _ _; rfl)
-        | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-        | (cases ‹Src.Width›; try dsimp only)
-  | w16 =>
-    dsimp only
-    cases wop <;> rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try dsimp only
-    all_goals
-      repeat any_goals first
+        | (apply TLowerLe.lift_throw; intro _ _; rfl))
+
+private theorem tPrimE_w16_le (cx : TCx) (vm : TVarMap) (wop : Src.WordOp)
+    (as : List Arg) (target : Rep) : TLowerLe (tPrimE cx vm (.word .w16 wop) as target) := by
+  unfold tPrimE; dsimp only
+  cases wop <;> rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;>
+    repeat any_goals (
+      try dsimp only
+      first
+        | refine TLowerLe.bind_le ?_ (fun _ => ?_)
+        | apply TLowerLe.tArgRaw_le
         | apply TLowerLe.tArgE_le
         | apply TLowerLe.coerceE_le
         | apply TLowerLe.pure_le
+        | split
+        | (apply TLowerLe.fresh_eq; intro _; rfl)
         | (apply TLowerLe.mark_fn <;> [ (intro _ _; rfl); (intro _; constructor <;> first | exact id | (intro _; rfl)) ])
-        | (apply TLowerLe.lift_throw; intro _ _; rfl)
-        | (refine TLowerLe.bind_le ?_ (fun _ => ?_))
-        | (cases ‹Src.Width›; try dsimp only)
+        | (apply TLowerLe.lift_throw; intro _ _; rfl))
+
+private theorem tPrimE_word_le (cx : TCx) (vm : TVarMap) (w : Src.Width) (wop : Src.WordOp)
+    (as : List Arg) (target : Rep) : TLowerLe (tPrimE cx vm (.word w wop) as target) := by
+  cases w with
+  | w32 => exact tPrimE_w32_le cx vm wop as target
+  | w64 => exact tPrimE_w64_le cx vm wop as target
+  | w8 => exact tPrimE_w8_le cx vm wop as target
+  | w16 => exact tPrimE_w16_le cx vm wop as target
 
 private theorem tMark_step_inv {fM : (Demand → Demand) → TLowerM Unit} {u : Demand → Demand}
     {α : Type} {f : Unit → TLowerM α} {st st' : TState} {a : α}
@@ -4066,6 +4342,148 @@ private theorem tLift_throw_elim {α : Type} {fL : Except String α → TLowerM 
     (heq : ∀ r s, fL r s = match r with | .ok a => .ok (a, s) | .error e => .error e) : False := by
   rw [heq] at h
   simp [throw, throwThe, MonadExceptOf.throw] at h
+
+theorem tDivModE_spec {isMod : Bool} {cx : TCx} {vm : TVarMap} {a b : Arg} {target : Rep}
+    {st st' : TState} {e : Lower.Expr}
+    (h : tDivModE isMod cx vm a b target st = .ok (e, st')) :
+    TStateLe st st' ∧
+    ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
+      isNatCoreRep target = true → datasNatCoreReps cx.P cx.cert cx.feat = true →
+      isCleanNoU32 e = true) := by
+  unfold tDivModE at h
+  obtain ⟨⟨ea, ra⟩, st1, h1, h⟩ := tBind_step_inv h
+  obtain ⟨xa, st2, h2, h⟩ := tBind_step_inv h
+  obtain ⟨hle1, hcl1, hcore1⟩ := tArgRaw_spec h1
+  obtain ⟨hle2, hcl2⟩ := coerceE_spec h2
+  have hDyn :
+      ∀ (fM : (Demand → Demand) → TLowerM Unit) (fF : TLowerM String)
+        (dmName : String) (outBound : Nat),
+      (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
+      (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+      isPeepholeU32Name dmName = false →
+      (do let (eb, rb) ← tArgRaw cx vm b
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          fM fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                               needCheckU24 := true, needSubBorrow56 := true }
+          let tx ← fF
+          let ty ← fF
+          let res := letE tx xa <| letE ty xb <|
+            matchE (vE ty)
+              [(.literal 0, if isMod then vE tx else litE 0),
+               (.wildcard, .project (callE dmName [vE tx, vE ty]) (if isMod then 1 else 0))]
+          coerceE cx (.nat outBound) target res) st2 = .ok (e, st') →
+      TStateLe st st' ∧
+      ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
+        isNatCoreRep target = true → datasNatCoreReps cx.P cx.cert cx.feat = true →
+        isCleanNoU32 e = true) := by
+    intro fM fF dmName outBound hfM hfF hnm h0
+    obtain ⟨⟨eb, rb⟩, st3, h3, h0⟩ := tBind_step_inv h0
+    obtain ⟨xb, st4, h4, h0⟩ := tBind_step_inv h0
+    obtain ⟨s5, hle5, _, h0⟩ := tMark_step_inv h0 hfM
+      (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+    obtain ⟨hle6, h0⟩ := tFreshLocal_step_inv h0 hfF
+    obtain ⟨hle7, h0⟩ := tFreshLocal_step_inv h0 hfF
+    obtain ⟨hle3, hcl3, hcore3⟩ := tArgRaw_spec h3
+    obtain ⟨hle4, hcl4⟩ := coerceE_spec h4
+    obtain ⟨hle8, hcl8⟩ := coerceE_spec h0
+    refine ⟨((((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7).trans hle8,
+      fun hvm ht hdatas => ?_⟩
+    have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+    have hxb := hcl4 (hcore3 hvm) rfl hdatas hcl3
+    apply hcl8 rfl ht hdatas
+    cases isMod <;> simp [letE, matchE, callE, vE, litE, isCleanNoU32, isCleanNoU32List,
+      isCleanNoU32Arms, isSimplePat, hnm, hxa, hxb]
+  have hDynPoly :
+      ∀ (fM : (Demand → Demand) → TLowerM Unit) (fF : TLowerM String),
+      (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
+      (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+      (do let (eb, rb) ← tArgRaw cx vm b
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          fM fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                               needCheckU24 := true, needSubBorrow56 := true }
+          let tx ← fF
+          let ty ← fF
+          let dmName :=
+            if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then "divmod_u8"
+            else if rb.isFieldNat && rb.fieldBound ≤ 256 then "divmod_small_56"
+            else "divmod_56"
+          let outBound := if ra.isFieldNat && ra.fieldBound ≤ 256 then 256 else natLimit
+          let res := letE tx xa <| letE ty xb <|
+            matchE (vE ty)
+              [(.literal 0, if isMod then vE tx else litE 0),
+               (.wildcard, .project (callE dmName [vE tx, vE ty]) (if isMod then 1 else 0))]
+          coerceE cx (.nat outBound) target res) st2 = .ok (e, st') →
+      TStateLe st st' ∧
+      ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
+        isNatCoreRep target = true → datasNatCoreReps cx.P cx.cert cx.feat = true →
+        isCleanNoU32 e = true) := by
+    intro fM fF hfM hfF h0
+    obtain ⟨⟨eb, rb⟩, st3, h3, h0⟩ := tBind_step_inv h0
+    obtain ⟨xb, st4, h4, h0⟩ := tBind_step_inv h0
+    obtain ⟨s5, hle5, _, h0⟩ := tMark_step_inv h0 hfM
+      (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+    obtain ⟨hle6, h0⟩ := tFreshLocal_step_inv h0 hfF
+    obtain ⟨hle7, h0⟩ := tFreshLocal_step_inv h0 hfF
+    obtain ⟨hle3, hcl3, hcore3⟩ := tArgRaw_spec h3
+    obtain ⟨hle4, hcl4⟩ := coerceE_spec h4
+    obtain ⟨hle8, hcl8⟩ := coerceE_spec h0
+    refine ⟨((((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7).trans hle8,
+      fun hvm ht hdatas => ?_⟩
+    have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+    have hxb := hcl4 (hcore3 hvm) rfl hdatas hcl3
+    apply hcl8 rfl ht hdatas
+    cases isMod <;> (
+      simp only [letE, matchE, callE, vE, litE, isCleanNoU32, isCleanNoU32List,
+        isCleanNoU32Arms, isSimplePat, hxa, hxb, Bool.and_true, Bool.true_and,
+        Bool.false_eq_true, ↓reduceIte]
+      split
+      · rfl
+      · split <;> rfl)
+  cases b with
+  | lit l =>
+    cases l with
+    | nat k =>
+      dsimp only at h
+      split at h
+      · split at h
+        · cases isMod <;> simp only [↓reduceIte, Bool.false_eq_true] at h
+          · obtain ⟨hle3, hcl3⟩ := coerceE_spec h
+            exact ⟨(hle1.trans hle2).trans hle3, fun hvm ht hdatas =>
+              hcl3 rfl ht hdatas (hcl2 (hcore1 hvm) rfl hdatas hcl1)⟩
+          · obtain ⟨hle3, hcl3⟩ := coerceE_spec h
+            refine ⟨(hle1.trans hle2).trans hle3, fun hvm ht hdatas => ?_⟩
+            have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+            exact hcl3 rfl ht hdatas (by simp [seqE, litE, isCleanNoU32, isSimplePat, hxa])
+        · split at h
+          · obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+              (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+            obtain ⟨hle4, hcl4⟩ := coerceE_spec h
+            refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hdatas => ?_⟩
+            have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+            exact hcl4 rfl ht hdatas (by simp [callE, litE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa])
+          · split at h
+            · obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+                (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+              obtain ⟨hle4, hcl4⟩ := coerceE_spec h
+              refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hdatas => ?_⟩
+              have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+              exact hcl4 rfl ht hdatas (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa])
+            · split at h
+              · obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+                  (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+                obtain ⟨hle4, hcl4⟩ := coerceE_spec h
+                refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hdatas => ?_⟩
+                have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+                exact hcl4 rfl ht hdatas (by simp [callE, litE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa])
+              · obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+                  (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+                obtain ⟨hle4, hcl4⟩ := coerceE_spec h
+                refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hdatas => ?_⟩
+                have hxa := hcl2 (hcore1 hvm) rfl hdatas hcl1
+                exact hcl4 rfl ht hdatas (by simp [callE, litE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa])
+      · exact hDyn _ _ "divmod_56" natLimit (fun _ _ => rfl) (fun _ => rfl) rfl h
+    | str _ => exact hDynPoly _ _ (fun _ _ => rfl) (fun _ => rfl) h
+  | var _ | erased => exact hDynPoly _ _ (fun _ _ => rfl) (fun _ => rfl) h
 
 theorem tPrimE_spec {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg} {target : Rep}
     {st st' : TState} {e : Lower.Expr}
@@ -4169,17 +4587,36 @@ theorem tPrimE_spec {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg} {targe
         have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
         exact hcl5 rfl ht hdatas (by simp [addE, isCleanNoU32, hxa, hxb])
       · simp only [hfast, Bool.false_eq_true, ↓reduceIte] at h
-        obtain ⟨s5, hle5, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
-          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-        obtain ⟨hle6, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
-        obtain ⟨hle7, hcl7⟩ := coerceE_spec h
-        refine ⟨(((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7,
-          fun _ hvm ht hdatas => ?_⟩
-        have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
-        have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
-        apply hcl7 rfl ht hdatas
-        simp [letE, seqE, addE, callE, vE, isCleanNoU32, isCleanNoU32List, isSimplePat,
-          isPeepholeU32Name, hxa, hxb]
+        by_cases hlit0 : (isLitNat 0 a || isLitNat 0 b) = true
+        · simp only [hlit0, ↓reduceIte] at h
+          obtain ⟨hle5, hcl5⟩ := coerceE_spec h
+          refine ⟨(((hle1.trans hle2).trans hle3).trans hle4).trans hle5, fun _ hvm ht hdatas => ?_⟩
+          have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+          have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+          exact hcl5 rfl ht hdatas (by simp [addE, isCleanNoU32, hxa, hxb])
+        · simp only [hlit0, Bool.false_eq_true, ↓reduceIte] at h
+          by_cases hlit1 : (isLitNat 1 a || isLitNat 1 b) = true
+          · simp only [hlit1, ↓reduceIte] at h
+            obtain ⟨hle5, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
+            obtain ⟨hle6, hcl6⟩ := coerceE_spec h
+            refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
+              fun _ hvm ht hdatas => ?_⟩
+            have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+            have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+            apply hcl6 rfl ht hdatas
+            simp [letE, seqE, addE, subE, vE, litE, isCleanNoU32, isSimplePat, hxa, hxb]
+          · simp only [hlit1, Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨s5, hle5, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+              (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+            obtain ⟨hle6, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
+            obtain ⟨hle7, hcl7⟩ := coerceE_spec h
+            refine ⟨(((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7,
+              fun _ hvm ht hdatas => ?_⟩
+            have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+            have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+            apply hcl7 rfl ht hdatas
+            simp [letE, seqE, addE, callE, vE, isCleanNoU32, isCleanNoU32List, isSimplePat,
+              isPeepholeU32Name, hxa, hxb]
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
   | natSub =>
     unfold tPrimE at h
@@ -4195,7 +4632,8 @@ theorem tPrimE_spec {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg} {targe
           (do let (eb, rb) ← tArgRaw cx vm b
               let xb ← coerceE cx rb (.nat natLimit) eb
               fM fun d => { d with needSubBorrow56 := true }
-              coerceE cx (.nat ra.fieldBound) target (.project (callE "sub_borrow_56" [xa, xb]) 0)) st2 =
+              let sbName := subBorrowFnName ra rb
+              coerceE cx (.nat ra.fieldBound) target (.project (callE sbName [xa, xb]) 0)) st2 =
             .ok (e, st') →
           TStateLe st2 st' ∧
           ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) → isNatCoreRep target = true →
@@ -4212,7 +4650,7 @@ theorem tPrimE_spec {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg} {targe
         refine ⟨((hle3.trans hle4).trans hle5).trans hle6, fun hvm ht hdatas hxa => ?_⟩
         have hxb := hcl4 (hcore3 hvm) rfl hdatas hcl3
         apply hcl6 rfl ht hdatas
-        simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa, hxb]
+        simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name_subBorrowFnName, hxa, hxb]
       cases b with
       | lit l =>
         cases l with
@@ -4284,44 +4722,16 @@ theorem tPrimE_spec {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg} {targe
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at h
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
-    · obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
-      obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
-      obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
-        (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      obtain ⟨hle4, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
-      obtain ⟨hle5, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
-      obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
-      obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
-      obtain ⟨hle6, hcl6⟩ := coerceE_spec h
-      refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
-        fun _ hvm ht hdatas => ?_⟩
-      have hxa := hcl1 hvm rfl hdatas
-      have hxb := hcl2 hvm rfl hdatas
-      apply hcl6 rfl ht hdatas
-      simp [letE, matchE, callE, vE, litE, isCleanNoU32, isCleanNoU32List, isCleanNoU32Arms,
-        isSimplePat, isPeepholeU32Name, hxa, hxb]
+    · obtain ⟨hle, hcl⟩ := tDivModE_spec h
+      exact ⟨hle, fun _ hvm ht hdatas => hcl hvm ht hdatas⟩
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
   | natMod =>
     unfold tPrimE at h
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at h
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
-    · obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
-      obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
-      obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
-        (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      obtain ⟨hle4, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
-      obtain ⟨hle5, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
-      obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
-      obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
-      obtain ⟨hle6, hcl6⟩ := coerceE_spec h
-      refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
-        fun _ hvm ht hdatas => ?_⟩
-      have hxa := hcl1 hvm rfl hdatas
-      have hxb := hcl2 hvm rfl hdatas
-      apply hcl6 rfl ht hdatas
-      simp [letE, matchE, callE, vE, isCleanNoU32, isCleanNoU32List, isCleanNoU32Arms,
-        isSimplePat, isPeepholeU32Name, hxa, hxb]
+    · obtain ⟨hle, hcl⟩ := tDivModE_spec h
+      exact ⟨hle, fun _ hvm ht hdatas => hcl hvm ht hdatas⟩
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
   | natPow | natGcd | natShl | natShr =>
     unfold tPrimE at h
@@ -4346,70 +4756,129 @@ theorem tPrimE_spec {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg} {targe
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at h
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
-    · obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
-      obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
-      obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
-      obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
-      obtain ⟨hle3, hcl3⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
-      refine ⟨(hle1.trans hle2).trans hle3, fun _ hvm _ hdatas => ?_⟩
-      have hxa := hcl1 hvm rfl hdatas
-      have hxb := hcl2 hvm rfl hdatas
-      apply hcl3
-      simp [matchE, subE, litE, isCleanNoU32, isCleanNoU32Arms, isSimplePat, hxa, hxb]
+    · by_cases hw64 : (argIsW64Var vm a || argIsW64Var vm b) = true
+      · simp only [hw64, ↓reduceIte] at h
+        obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
+        obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
+        obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+        obtain ⟨hle1, _⟩ := tArgE_spec h1
+        obtain ⟨hle2, _⟩ := tArgE_spec h2
+        obtain ⟨hle4, _⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun _ hvm _ _ => ?_⟩
+        simp [argIsW64Var_eq_false hvm] at hw64
+      · simp only [hw64, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
+        obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
+        obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
+        obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
+        obtain ⟨hle3, hcl3⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨(hle1.trans hle2).trans hle3, fun _ hvm _ hdatas => ?_⟩
+        have hxa := hcl1 hvm rfl hdatas
+        have hxb := hcl2 hvm rfl hdatas
+        apply hcl3
+        simp [matchE, subE, litE, isCleanNoU32, isCleanNoU32Arms, isSimplePat, hxa, hxb]
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
   | natBle =>
     unfold tPrimE at h
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at h
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
-    · obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
-      obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
-      obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
-        (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
-      obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
-      obtain ⟨hle4, hcl4⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
-      refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun _ hvm _ hdatas => ?_⟩
-      have hxa := hcl1 hvm rfl hdatas
-      have hxb := hcl2 hvm rfl hdatas
-      apply hcl4
-      simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa, hxb]
+    · by_cases hw64 : (argIsW64Var vm a || argIsW64Var vm b) = true
+      · simp only [hw64, ↓reduceIte] at h
+        obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
+        obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
+        obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+        obtain ⟨hle1, _⟩ := tArgE_spec h1
+        obtain ⟨hle2, _⟩ := tArgE_spec h2
+        obtain ⟨hle4, _⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun _ hvm _ _ => ?_⟩
+        simp [argIsW64Var_eq_false hvm] at hw64
+      · simp only [hw64, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨⟨ea, ra⟩, st1, h1, h⟩ := tBind_step_inv h
+        obtain ⟨⟨eb, rb⟩, st2, h2, h⟩ := tBind_step_inv h
+        obtain ⟨xa, st3, h3, h⟩ := tBind_step_inv h
+        obtain ⟨xb, st4, h4, h⟩ := tBind_step_inv h
+        obtain ⟨s5, hle5, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+        obtain ⟨hle1, hcl1, hcore1⟩ := tArgRaw_spec h1
+        obtain ⟨hle2, hcl2, hcore2⟩ := tArgRaw_spec h2
+        obtain ⟨hle3, hcl3⟩ := coerceE_spec h3
+        obtain ⟨hle4, hcl4⟩ := coerceE_spec h4
+        obtain ⟨hle6, hcl6⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
+          fun _ hvm _ hdatas => ?_⟩
+        have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+        have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+        apply hcl6
+        simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name_subBorrowFnName, hxa, hxb]
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
   | natBlt =>
     unfold tPrimE at h
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at h
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
-    · obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
-      obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
-      obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
-        (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
-      obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
-      obtain ⟨hle4, hcl4⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
-      refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun _ hvm _ hdatas => ?_⟩
-      have hxa := hcl1 hvm rfl hdatas
-      have hxb := hcl2 hvm rfl hdatas
-      apply hcl4
-      simp [subE, callE, litE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa, hxb]
+    · by_cases hw64 : (argIsW64Var vm a || argIsW64Var vm b) = true
+      · simp only [hw64, ↓reduceIte] at h
+        obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
+        obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
+        obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+        obtain ⟨hle1, _⟩ := tArgE_spec h1
+        obtain ⟨hle2, _⟩ := tArgE_spec h2
+        obtain ⟨hle4, _⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun _ hvm _ _ => ?_⟩
+        simp [argIsW64Var_eq_false hvm] at hw64
+      · simp only [hw64, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨⟨ea, ra⟩, st1, h1, h⟩ := tBind_step_inv h
+        obtain ⟨⟨eb, rb⟩, st2, h2, h⟩ := tBind_step_inv h
+        obtain ⟨xa, st3, h3, h⟩ := tBind_step_inv h
+        obtain ⟨xb, st4, h4, h⟩ := tBind_step_inv h
+        obtain ⟨s5, hle5, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+        obtain ⟨hle1, hcl1, hcore1⟩ := tArgRaw_spec h1
+        obtain ⟨hle2, hcl2, hcore2⟩ := tArgRaw_spec h2
+        obtain ⟨hle3, hcl3⟩ := coerceE_spec h3
+        obtain ⟨hle4, hcl4⟩ := coerceE_spec h4
+        obtain ⟨hle6, hcl6⟩ := hwrap h (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+        refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
+          fun _ hvm _ hdatas => ?_⟩
+        have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+        have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+        apply hcl6
+        simp [subE, callE, litE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name_subBorrowFnName, hxa, hxb]
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
   | natLand | natLor | natXor =>
     unfold tPrimE at h
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at h
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
-    · obtain ⟨xa, st1, h1, h⟩ := tBind_step_inv h
-      obtain ⟨xb, st2, h2, h⟩ := tBind_step_inv h
-      obtain ⟨s3, hle3, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
+    · obtain ⟨⟨ea, ra⟩, st1, h1, h⟩ := tBind_step_inv h
+      obtain ⟨⟨eb, rb⟩, st2, h2, h⟩ := tBind_step_inv h
+      obtain ⟨xa, st3, h3, h⟩ := tBind_step_inv h
+      obtain ⟨xb, st4, h4, h⟩ := tBind_step_inv h
+      obtain ⟨s5, hle5, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      obtain ⟨hle1, hcl1⟩ := tArgE_spec h1
-      obtain ⟨hle2, hcl2⟩ := tArgE_spec h2
-      obtain ⟨hle4, hcl4⟩ := coerceE_spec h
-      refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun _ hvm ht hdatas => ?_⟩
-      have hxa := hcl1 hvm rfl hdatas
-      have hxb := hcl2 hvm rfl hdatas
-      apply hcl4 rfl ht hdatas
-      simp [callE, wordE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa, hxb]
+      obtain ⟨hle1, hcl1, hcore1⟩ := tArgRaw_spec h1
+      obtain ⟨hle2, hcl2, hcore2⟩ := tArgRaw_spec h2
+      obtain ⟨hle3, hcl3⟩ := coerceE_spec h3
+      obtain ⟨hle4, hcl4⟩ := coerceE_spec h4
+      split at h
+      · obtain ⟨hle6, hcl6⟩ := coerceE_spec h
+        refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
+          fun _ hvm ht hdatas => ?_⟩
+        have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+        have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+        apply hcl6 rfl ht hdatas
+        simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa, hxb]
+      · obtain ⟨hle6, hcl6⟩ := coerceE_spec h
+        refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6,
+          fun _ hvm ht hdatas => ?_⟩
+        have hxa := hcl3 (hcore1 hvm) rfl hdatas hcl1
+        have hxb := hcl4 (hcore2 hvm) rfl hdatas hcl2
+        apply hcl6 rfl ht hdatas
+        simp [callE, wordE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hxa, hxb]
     · exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
 
 /-! ### `tTrapE`, `stepDownNat`, `tRhsE`, `tCaseE`, `tCodeE`, `tFunE`, `tEntryE` Specs -/
@@ -4446,7 +4915,8 @@ private theorem tTrapE_ok_inv
             let fr := cx.rep s
             let dv ← fDummy fuel' cx fr
             pure (if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store dv else dv)
-          pure (.construct (dataName d) (some []) (ctorNameOf idx e.key) args)
+          let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
+          pure (if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.store node else node)
       | .obj => do fM fun d => { d with needObj := true }; pure erasedE)
     (hfL : ∀ {α : Type} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e)
     (hfM : ∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) :
@@ -4486,7 +4956,8 @@ private theorem tTrapE_ok_inv
                   return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store dv else dv) st with
                 | .error err => .error err
                 | .ok (args, st') =>
-                  .ok (.construct (dataName d) (some []) (ctorNameOf idx e.key) args, st')
+                  let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
+                  .ok (if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.store node else node, st')
       | .obj => fun st => .ok (erasedE, { st with demand := { st.demand with needObj := true } }) := by
     intro fuel cx' r'
     funext s
@@ -4606,9 +5077,9 @@ theorem funCoreRepsOk_of_natCoreProgram {P : Program} {cert : ShapeCert}
   obtain ⟨_, _, _, hret, hparams, _⟩ := natCoreProgram_funInfo h hfun hsz
   exact ⟨hret, hparams⟩
 
-theorem tRhsE_spec {cx : TCx} {vm : TVarMap} {nz : List Var} {offs : OffMap}
+theorem tRhsE_spec {cx : TCx} {vm : TVarMap} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
     {r : Rhs} {target : Rep} {st st' : TState} {e : Lower.Expr} {off? : Option (String × Nat)}
-    (h : tRhsE cx vm nz offs r target st = .ok ((e, off?), st')) :
+    (h : tRhsE cx vm nz offs loaded r target st = .ok ((e, off?), st')) :
     TStateLe st st' ∧
     ((match r with | .prim op _ => !op.isWord | _ => true) = true →
      (∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
@@ -4706,7 +5177,7 @@ theorem tRhsE_spec {cx : TCx} {vm : TVarMap} {nz : List Var} {offs : OffMap}
                     split <;> simpa [isCleanNoU32] using haec
                   simp [isCleanNoU32List, hcl1', hcl2 hvm hdatas]
               obtain ⟨hle, hcl⟩ := hlist (as.zip fl) st st1 fes (fun p hp => (List.of_mem_zip hp).2) hmap
-              refine ⟨hle, fun _ hvm _ hdatas _ => by simpa [isCleanNoU32] using hcl hvm hdatas,
+              refine ⟨hle, fun _ hvm _ hdatas _ => by split <;> simpa [isCleanNoU32] using hcl hvm hdatas,
                 fun _ _ ho => by cases ho⟩
         | irr | nat _ | w8 | w16 | w32 | w64 | obj =>
           obtain ⟨s1, hle1, _, hm⟩ := tMark_step_inv h (fun _ _ => rfl)
@@ -4859,7 +5330,16 @@ theorem tRhsE_spec {cx : TCx} {vm : TVarMap} {nz : List Var} {offs : OffMap}
                   | cons hd tl ih =>
                     simp only [List.map_cons, isSimplePatList, ih, Bool.and_true]
                     split <;> rfl
-                simp [matchE, vE, isCleanNoU32, isCleanNoU32Arms, isSimplePat, hsp, hbody]
+                have hscrut : isCleanNoU32 (if dataIsPtr cx.P cx.cert cx.feat d then
+                    match lookupLoaded loaded x d with
+                    | some vx => vE vx
+                    | none => Aiur.Generic.Expr.load (vE nx)
+                  else vE nx) = true := by
+                  split
+                  · cases lookupLoaded loaded x d <;> rfl
+                  · rfl
+                simp [matchE, isCleanNoU32, isCleanNoU32Arms, isSimplePat, hsp, hbody]
+                exact hscrut
       | obj =>
         obtain ⟨s1, hle1, _, h⟩ := tMark_step_inv h (fun _ _ => rfl)
           (fun _ => by constructor <;> first | exact id | (intro _; rfl))
@@ -5172,7 +5652,9 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
              | none => pure none
            else pure none
          let dfltArm : List (Lower.Pat × Lower.Expr) := Option.rec [] (fun de => [(Aiur.Generic.Pattern.wildcard, de)]) d
-         return matchE (vE nx) (arms ++ dfltArm)
+         let allArms := arms ++ dfltArm
+         if allArms.isEmpty then fTrap cx retR "empty enum case"
+         else return matchE (vE nx) allArms
        | .data did => do
          let some D := cx.cert.data? did | fL (throw s!"case: unknown data {did}")
          let arms ← firsts.filterMapM (m := TLowerM) fun ((k, body) : CtorKey × Lower.Expr) =>
@@ -5184,19 +5666,24 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
              | none => pure none
            else pure none
          let dfltArm : List (Lower.Pat × Lower.Expr) := Option.rec [] (fun de => [(Aiur.Generic.Pattern.wildcard, de)]) d
-         return matchE (vE nx) (arms ++ dfltArm)
+         let allArms := arms ++ dfltArm
+         if allArms.isEmpty then fTrap cx retR "empty data case"
+         else return matchE (vE nx) allArms
        | .obj => do
          fM fun dm => { dm with needObj := true }
          let arms := Lower.ctorArms ⟨cx.P⟩ firsts
-         let q ← fF
-         let zBody ← pick cx.P.known.natZero
-         let sBody ← pick cx.P.known.natSucc
-         let natArm : Lower.Pat × Lower.Expr :=
-           (pN (.bind q), matchE (vE q) [(.literal 0, zBody), (.wildcard, sBody)])
          let erasedArm : Lower.Pat × Lower.Expr := (pC "E" [], ← fTrap cx retR "case on an erased value")
          let strArm : Lower.Pat × Lower.Expr := (pC "S" [.wildcard], ← fTrap cx retR "case on a string literal")
          let dfltArm : List (Lower.Pat × Lower.Expr) := Option.rec [] (fun de => [(Aiur.Generic.Pattern.wildcard, de)]) d
-         return matchE (vE nx) (arms ++ [natArm, erasedArm, strArm] ++ dfltArm)
+         if skipObjNatArm cx.P firsts then
+           return matchE (vE nx) (arms ++ [erasedArm, strArm] ++ dfltArm)
+         else do
+           let q ← fF
+           let zBody ← pick cx.P.known.natZero
+           let sBody ← pick cx.P.known.natSucc
+           let natArm : Lower.Pat × Lower.Expr :=
+             (pN (.bind q), matchE (vE q) [(.literal 0, zBody), (.wildcard, sBody)])
+           return matchE (vE nx) (arms ++ [natArm, erasedArm, strArm] ++ dfltArm)
        | .irr => fTrap cx retR "case on erased value"
        | _ => fL (throw s!"case on unsupported rep {reprStr rx}")) s1 = .ok (e, st') →
       (∀ cx r msg st e st', fTrap cx r msg st = .ok (e, st') →
@@ -5289,27 +5776,30 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
         obtain ⟨arms, s2, hmap, hc⟩ := tBind_step_inv hc
         rw [hfm, Except.ok.injEq, Prod.mk.injEq] at hmap
         obtain ⟨rfl, rfl⟩ := hmap
-        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
-        obtain ⟨rfl, rfl⟩ := hc
-        refine ⟨hleFb, fun _ _ halts hd => ?_⟩
-        have harms : isCleanNoU32Arms ((Lower.firstPerKey [] alts).filterMap armFn) = true := by
-          rw [isCleanNoU32Arms_iff]
-          intro a ha
-          obtain ⟨⟨k, body⟩, hmem, hfa⟩ := List.mem_filterMap.mp ha
-          have hbClean : isCleanNoU32 body = true := by
-            rcases firstPerKey_mem [] alts (k, body) hmem with hnil | hm'
-            · cases hnil
-            · exact halts (k, body) hm'
-          dsimp only [armFn] at hfa
-          split at hfa
-          · cases hce : cx.ctorEntry? k with
-            | none => simp [hce] at hfa
-            | some ie =>
-              simp only [hce, Option.some.injEq] at hfa
-              subst hfa
-              exact ⟨rfl, hbClean⟩
-          · cases hfa
-        simp [matchE, vE, isCleanNoU32, isCleanNoU32Arms_append harms (hdfltClean hd)]
+        split at hc
+        · obtain ⟨hleT, hclT⟩ := hTrap cx retR "empty enum case" s1 e st' hc
+          exact ⟨hleFb.trans hleT, fun hr hdatas _ _ => hclT hr hdatas⟩
+        · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
+          obtain ⟨rfl, rfl⟩ := hc
+          refine ⟨hleFb, fun _ _ halts hd => ?_⟩
+          have harms : isCleanNoU32Arms ((Lower.firstPerKey [] alts).filterMap armFn) = true := by
+            rw [isCleanNoU32Arms_iff]
+            intro a ha
+            obtain ⟨⟨k, body⟩, hmem, hfa⟩ := List.mem_filterMap.mp ha
+            have hbClean : isCleanNoU32 body = true := by
+              rcases firstPerKey_mem [] alts (k, body) hmem with hnil | hm'
+              · cases hnil
+              · exact halts (k, body) hm'
+            dsimp only [armFn] at hfa
+            split at hfa
+            · cases hce : cx.ctorEntry? k with
+              | none => simp [hce] at hfa
+              | some ie =>
+                simp only [hce, Option.some.injEq] at hfa
+                subst hfa
+                exact ⟨rfl, hbClean⟩
+            · cases hfa
+          simp [matchE, vE, isCleanNoU32, isCleanNoU32Arms_append harms (hdfltClean hd)]
     | data did =>
       cases hD : cx.cert.data? did with
       | none => simp [hD, hfL, throw, throwThe, MonadExceptOf.throw] at hc
@@ -5349,64 +5839,87 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
         obtain ⟨arms, s2, hmap, hc⟩ := tBind_step_inv hc
         rw [hfm, Except.ok.injEq, Prod.mk.injEq] at hmap
         obtain ⟨rfl, rfl⟩ := hmap
-        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
-        obtain ⟨rfl, rfl⟩ := hc
-        refine ⟨hleFb, fun _ _ halts hd => ?_⟩
-        have hrep : ∀ n, isSimplePatList (List.replicate n (.wildcard : Lower.Pat)) = true := by
-          intro n; induction n with
-          | zero => rfl
-          | succ n ih => simp [List.replicate_succ, isSimplePatList, isSimplePat, ih]
-        have harms : isCleanNoU32Arms ((Lower.firstPerKey [] alts).filterMap armFn) = true := by
-          rw [isCleanNoU32Arms_iff]
-          intro a ha
-          obtain ⟨⟨k, body⟩, hmem, hfa⟩ := List.mem_filterMap.mp ha
-          have hbClean : isCleanNoU32 body = true := by
-            rcases firstPerKey_mem [] alts (k, body) hmem with hnil | hm'
-            · cases hnil
-            · exact halts (k, body) hm'
-          dsimp only [armFn] at hfa
-          split at hfa
-          · cases hce : cx.ctorEntry? k with
-            | none => simp [hce] at hfa
-            | some ie =>
-              simp only [hce, Option.some.injEq] at hfa
-              subst hfa
-              exact ⟨by simp [isSimplePat, hrep], hbClean⟩
-          · cases hfa
-        simp [matchE, vE, isCleanNoU32, isCleanNoU32Arms_append harms (hdfltClean hd)]
+        split at hc
+        · obtain ⟨hleT, hclT⟩ := hTrap cx retR "empty data case" s1 e st' hc
+          exact ⟨hleFb.trans hleT, fun hr hdatas _ _ => hclT hr hdatas⟩
+        · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
+          obtain ⟨rfl, rfl⟩ := hc
+          refine ⟨hleFb, fun _ _ halts hd => ?_⟩
+          have hrep : ∀ n, isSimplePatList (List.replicate n (.wildcard : Lower.Pat)) = true := by
+            intro n; induction n with
+            | zero => rfl
+            | succ n ih => simp [List.replicate_succ, isSimplePatList, isSimplePat, ih]
+          have harms : isCleanNoU32Arms ((Lower.firstPerKey [] alts).filterMap armFn) = true := by
+            rw [isCleanNoU32Arms_iff]
+            intro a ha
+            obtain ⟨⟨k, body⟩, hmem, hfa⟩ := List.mem_filterMap.mp ha
+            have hbClean : isCleanNoU32 body = true := by
+              rcases firstPerKey_mem [] alts (k, body) hmem with hnil | hm'
+              · cases hnil
+              · exact halts (k, body) hm'
+            dsimp only [armFn] at hfa
+            split at hfa
+            · cases hce : cx.ctorEntry? k with
+              | none => simp [hce] at hfa
+              | some ie =>
+                simp only [hce, Option.some.injEq] at hfa
+                subst hfa
+                exact ⟨by simp [isSimplePat, hrep], hbClean⟩
+            · cases hfa
+          simp [matchE, vE, isCleanNoU32, isCleanNoU32Arms_append harms (hdfltClean hd)]
     | obj =>
       obtain ⟨s2, hle2, _, hc⟩ := tMark_step_inv hc hfM
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      obtain ⟨hle3, hc⟩ := tFreshLocal_step_inv hc hfF
-      obtain ⟨zBody, s4, hz, hc⟩ := tBind_step_inv hc
-      obtain ⟨sBody, s5, hs, hc⟩ := tBind_step_inv hc
-      obtain ⟨eTr, s6, heTr, hc⟩ := tBind_step_inv hc
-      obtain ⟨sTr, s7, hsTr, hc⟩ := tBind_step_inv hc
-      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
-      obtain ⟨rfl, rfl⟩ := hc
-      obtain ⟨hle4, hcl4⟩ := hpick cx.P.known.natZero _ s4 zBody hz
-      obtain ⟨hle5, hcl5⟩ := hpick cx.P.known.natSucc s4 s5 sBody hs
-      obtain ⟨hle6, hcl6⟩ := hTrap cx retR "case on an erased value" s5 eTr s6 heTr
-      obtain ⟨hle7, hcl7⟩ := hTrap cx retR "case on a string literal" s6 sTr s7 hsTr
-      refine ⟨(((((hleFb.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7,
-        fun hr hdatas halts hd => ?_⟩
-      have hfbc := hclFb hr hdatas hd
-      have hca : isCleanNoU32Arms (Lower.ctorArms ⟨cx.P⟩ (Lower.firstPerKey [] alts)) = true := by
-        apply isCleanNoU32Arms_ctorArms
-        intro p hp
-        rcases firstPerKey_mem [] alts p hp with hnil | hm'
-        · cases hnil
-        · exact halts p hm'
-      have hmid : isCleanNoU32Arms
-          [(pN (.bind (localName s2.nextLocal)),
-              matchE (vE (localName s2.nextLocal)) [(.literal 0, zBody), (.wildcard, sBody)]),
-           (pC "E" [], eTr),
-           (pC "S" [.wildcard], sTr)] = true := by
-        simp [isCleanNoU32Arms, pN, pC, matchE, vE, isSimplePat, isSimplePatList, isCleanNoU32,
-          hcl4 hr hdatas halts hfbc, hcl5 hr hdatas halts hfbc,
-          hcl6 hr hdatas, hcl7 hr hdatas]
-      simp only [matchE, vE, isCleanNoU32, Bool.true_and]
-      exact isCleanNoU32Arms_append (isCleanNoU32Arms_append hca hmid) (hdfltClean hd)
+      obtain ⟨eTr, s3, heTr, hc⟩ := tBind_step_inv hc
+      obtain ⟨sTr, s4, hsTr, hc⟩ := tBind_step_inv hc
+      obtain ⟨hle3, hcl3⟩ := hTrap cx retR "case on an erased value" s2 eTr s3 heTr
+      obtain ⟨hle4, hcl4⟩ := hTrap cx retR "case on a string literal" s3 sTr s4 hsTr
+      cases hskip : skipObjNatArm cx.P (Lower.firstPerKey [] alts) with
+      | true =>
+        simp only [hskip, ↓reduceIte] at hc
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
+        obtain ⟨rfl, rfl⟩ := hc
+        refine ⟨((hleFb.trans hle2).trans hle3).trans hle4,
+          fun hr hdatas halts hd => ?_⟩
+        have hca : isCleanNoU32Arms (Lower.ctorArms ⟨cx.P⟩ (Lower.firstPerKey [] alts)) = true := by
+          apply isCleanNoU32Arms_ctorArms
+          intro p hp
+          rcases firstPerKey_mem [] alts p hp with hnil | hm'
+          · cases hnil
+          · exact halts p hm'
+        have hmid : isCleanNoU32Arms [(pC "E" [], eTr), (pC "S" [.wildcard], sTr)] = true := by
+          simp [isCleanNoU32Arms, pC, isSimplePat, isSimplePatList,
+            hcl3 hr hdatas, hcl4 hr hdatas]
+        simp only [matchE, vE, isCleanNoU32, Bool.true_and]
+        exact isCleanNoU32Arms_append (isCleanNoU32Arms_append hca hmid) (hdfltClean hd)
+      | false =>
+        simp only [hskip, Bool.false_eq_true, ↓reduceIte] at hc
+        obtain ⟨hle5, hc⟩ := tFreshLocal_step_inv hc hfF
+        obtain ⟨zBody, s6, hz, hc⟩ := tBind_step_inv hc
+        obtain ⟨sBody, s7, hs, hc⟩ := tBind_step_inv hc
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
+        obtain ⟨rfl, rfl⟩ := hc
+        obtain ⟨hle6, hcl6⟩ := hpick cx.P.known.natZero _ s6 zBody hz
+        obtain ⟨hle7, hcl7⟩ := hpick cx.P.known.natSucc s6 s7 sBody hs
+        refine ⟨(((((hleFb.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7,
+          fun hr hdatas halts hd => ?_⟩
+        have hfbc := hclFb hr hdatas hd
+        have hca : isCleanNoU32Arms (Lower.ctorArms ⟨cx.P⟩ (Lower.firstPerKey [] alts)) = true := by
+          apply isCleanNoU32Arms_ctorArms
+          intro p hp
+          rcases firstPerKey_mem [] alts p hp with hnil | hm'
+          · cases hnil
+          · exact halts p hm'
+        have hmid : isCleanNoU32Arms
+            [(pN (.bind (localName s4.nextLocal)),
+                matchE (vE (localName s4.nextLocal)) [(.literal 0, zBody), (.wildcard, sBody)]),
+             (pC "E" [], eTr),
+             (pC "S" [.wildcard], sTr)] = true := by
+          simp [isCleanNoU32Arms, pN, pC, matchE, vE, isSimplePat, isSimplePatList, isCleanNoU32,
+            hcl6 hr hdatas halts hfbc, hcl7 hr hdatas halts hfbc,
+            hcl3 hr hdatas, hcl4 hr hdatas]
+        simp only [matchE, vE, isCleanNoU32, Bool.true_and]
+        exact isCleanNoU32Arms_append (isCleanNoU32Arms_append hca hmid) (hdfltClean hd)
     | irr =>
       obtain ⟨hle, hcl⟩ := hTrap cx retR "case on erased value" s1 e st' hc
       exact ⟨hleFb.trans hle, fun hr hdatas _ _ => hcl hr hdatas⟩
@@ -5547,9 +6060,9 @@ private theorem isCleanNoU32List_append {a b : List Lower.Expr}
 mutual
 
 theorem tCodeE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
-    ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
+    ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
       {c : Code} {st st' : TState} {e : Lower.Expr},
-      tCodeE cx fid fsh retR vm jenv nz offs c st = .ok (e, st') →
+      tCodeE cx fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
       TCodeStateLe st st' ∧
       (codeNoWordPrims c = true →
        codeNatCoreReps cx.P cx.cert cx.feat fsh c = true →
@@ -5560,34 +6073,63 @@ theorem tCodeE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
        FunCoreRepsOk cx →
        (∀ g ∈ st.lifted, isCleanNoU32 g.body = true) →
        isCleanNoU32 e = true ∧ ∀ g ∈ st'.lifted, isCleanNoU32 g.body = true)
-  | vm, jenv, nz, offs, .bind x r k, st, st', e, h => by
+  | vm, jenv, nz, offs, loaded, .bind x r k, st, st', e, h => by
     unfold tCodeE at h
     obtain ⟨s1, hle1, _, _, h⟩ := markRep_step_inv h
       (fun _ => rfl) (fun _ => rfl)
       (fun r _ h1 h2 => by cases r <;> first | rfl | exact absurd rfl h1 | exact absurd rfl h2)
-    obtain ⟨⟨re, xOff?⟩, s2, hr, h⟩ := tBind_step_inv h
-    obtain ⟨hle3, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
-    obtain ⟨ke, s4, hk, h⟩ := tBind_step_inv h
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨hle2, hcl2, _⟩ := tRhsE_spec hr
-    obtain ⟨hle4, hcl4⟩ := tCodeE_spec hk
-    refine ⟨((hle1.trans hle2).trans hle3).toCodeLe.trans hle4,
-      fun hnw hcore hvm hj hret hdatas hfc hlift => ?_⟩
-    simp only [codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hnw hcore
-    have hre := hcl2 (by cases r <;> exact hnw.1) hvm hcore.1 hdatas hfc
-    have hvm' : ∀ p ∈ ((x, localName s2.nextLocal, cx.rep (fsh.var x)) :: vm), isNatCoreRep p.2.2 = true := by
-      intro p hp
-      rcases List.mem_cons.mp hp with rfl | htl
-      · exact hcore.1
-      · exact hvm p htl
-    have hlift3 : ∀ g ∈ ({ s2 with nextLocal := s2.nextLocal + 1 }).lifted, isCleanNoU32 g.body = true := by
-      intro g hg
-      have hg' : g ∈ st.lifted := by simpa [hle2.lifted, hle1.lifted] using hg
-      exact hlift g hg'
-    obtain ⟨hke, hlift'⟩ := hcl4 hnw.2 hcore.2 hvm' hj hret hdatas hfc hlift3
-    exact ⟨isCleanNoU32_letE hre hke, hlift'⟩
-  | vm, jenv, nz, offs, .jp j ps isRec body k, st, st', e, h => by
+    cases hpre : preloadProj? cx vm loaded x r k with
+    | some znd =>
+      rcases znd with ⟨z, nzNm, d⟩
+      simp only [hpre] at h
+      obtain ⟨hleVx, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
+      obtain ⟨⟨re, xOff?⟩, s2, hr, h⟩ := tBind_step_inv h
+      obtain ⟨hle3, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
+      obtain ⟨ke, s4, hk, h⟩ := tBind_step_inv h
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hle2, hcl2, _⟩ := tRhsE_spec hr
+      obtain ⟨hle4, hcl4⟩ := tCodeE_spec hk
+      refine ⟨(((hle1.trans hleVx).trans hle2).trans hle3).toCodeLe.trans hle4,
+        fun hnw hcore hvm hj hret hdatas hfc hlift => ?_⟩
+      simp only [codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hnw hcore
+      have hre := hcl2 (by cases r <;> exact hnw.1) hvm hcore.1 hdatas hfc
+      have hvm' : ∀ p ∈ ((x, localName s2.nextLocal, cx.rep (fsh.var x)) :: vm), isNatCoreRep p.2.2 = true := by
+        intro p hp
+        rcases List.mem_cons.mp hp with rfl | htl
+        · exact hcore.1
+        · exact hvm p htl
+      have hlift3 : ∀ g ∈ ({ s2 with nextLocal := s2.nextLocal + 1 }).lifted, isCleanNoU32 g.body = true := by
+        intro g hg
+        have hg' : g ∈ st.lifted := by simpa [hle2.lifted, hleVx.lifted, hle1.lifted] using hg
+        exact hlift g hg'
+      obtain ⟨hke, hlift'⟩ := hcl4 hnw.2 hcore.2 hvm' hj hret hdatas hfc hlift3
+      exact ⟨isCleanNoU32_letE rfl (isCleanNoU32_letE hre hke), hlift'⟩
+    | none =>
+      simp only [hpre] at h
+      obtain ⟨⟨re, xOff?⟩, s2, hr, h⟩ := tBind_step_inv h
+      obtain ⟨hle3, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
+      obtain ⟨ke, s4, hk, h⟩ := tBind_step_inv h
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hle2, hcl2, _⟩ := tRhsE_spec hr
+      obtain ⟨hle4, hcl4⟩ := tCodeE_spec hk
+      refine ⟨((hle1.trans hle2).trans hle3).toCodeLe.trans hle4,
+        fun hnw hcore hvm hj hret hdatas hfc hlift => ?_⟩
+      simp only [codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hnw hcore
+      have hre := hcl2 (by cases r <;> exact hnw.1) hvm hcore.1 hdatas hfc
+      have hvm' : ∀ p ∈ ((x, localName s2.nextLocal, cx.rep (fsh.var x)) :: vm), isNatCoreRep p.2.2 = true := by
+        intro p hp
+        rcases List.mem_cons.mp hp with rfl | htl
+        · exact hcore.1
+        · exact hvm p htl
+      have hlift3 : ∀ g ∈ ({ s2 with nextLocal := s2.nextLocal + 1 }).lifted, isCleanNoU32 g.body = true := by
+        intro g hg
+        have hg' : g ∈ st.lifted := by simpa [hle2.lifted, hle1.lifted] using hg
+        exact hlift g hg'
+      obtain ⟨hke, hlift'⟩ := hcl4 hnw.2 hcore.2 hvm' hj hret hdatas hfc hlift3
+      exact ⟨isCleanNoU32_letE hre hke, hlift'⟩
+  | vm, jenv, nz, offs, loaded, .jp j ps isRec body k, st, st', e, h => by
     unfold tCodeE at h
     obtain ⟨hle1, h⟩ := tFreshJp_step_inv h (fun _ => rfl)
     obtain ⟨s2, hle2, _, _, h⟩ := forIn_markRep_step_inv (g := Prod.snd) h
@@ -5655,7 +6197,7 @@ theorem tCodeE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
     rcases List.mem_append.mp hg with h1 | h2
     · exact hlift6 g h1
     · simp only [List.mem_singleton] at h2; subst h2; exact hbodyClean
-  | vm, jenv, nz, offs, .jmp j as, st, st', e, h => by
+  | vm, jenv, nz, offs, loaded, .jmp j as, st, st', e, h => by
     unfold tCodeE at h
     cases hf : jenv.find? (·.id == j) with
     | none => simp only [hf] at h; exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
@@ -5682,30 +6224,78 @@ theorem tCodeE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
         simp only [harf, Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨_, _, h1, _⟩ := tBind_step_inv h
         exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
-  | vm, jenv, nz, offs, .case x alts d, st, st', e, h => by
+  | vm, jenv, nz, offs, loaded, .case x alts d, st, st', e, h => by
     unfold tCodeE at h
     cases hlook : vm.lookup x with
     | none => simp only [hlook] at h; exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       simp only [hlook] at h
-      obtain ⟨altExprs, s1, halts, h⟩ := tBind_step_inv h
-      obtain ⟨dExpr, s2, hd, h⟩ := tBind_step_inv h
-      obtain ⟨hle1, hcl1⟩ := tAltsE_spec halts
-      obtain ⟨hle2, hcl2⟩ := tOptE_spec hd
-      obtain ⟨hle3, hcl3⟩ := tCaseE_spec h
-      refine ⟨(hle1.trans hle2).trans hle3.toCodeLe,
-        fun hnw hcore hvm hj hret hdatas hfc hlift => ?_⟩
-      simp only [codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hnw hcore
-      obtain ⟨haltsClean, hlift1⟩ := hcl1 hnw.1 hcore.1 hvm hj hret hdatas hfc hlift
-      obtain ⟨hdClean, hlift2⟩ := hcl2 hnw.2 hcore.2 hvm hj hret hdatas hfc hlift1
-      exact ⟨hcl3 hret hdatas haltsClean hdClean, fun g hg => hlift2 g (hle3.lifted ▸ hg)⟩
-  | vm, jenv, nz, offs, .ret a, st, st', e, h => by
+      have hPlainCase : ∀ (scrutNm : String) (ld : LoadedMap) (s0 : TState) (e0 : Lower.Expr) (sOut : TState),
+          (do let altExprs ← tAltsE cx fid fsh retR vm jenv nz offs ld x rx alts
+              let dExpr ← tOptE cx fid fsh retR vm jenv nz offs ld d
+              tCaseE cx scrutNm rx retR altExprs dExpr) s0 = .ok (e0, sOut) →
+          TCodeStateLe s0 sOut ∧
+          (codeNoWordPrims (.case x alts d) = true →
+           codeNatCoreReps cx.P cx.cert cx.feat fsh (.case x alts d) = true →
+           (∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
+           JEnvCoreOk jenv →
+           isNatCoreRep retR = true →
+           datasNatCoreReps cx.P cx.cert cx.feat = true →
+           FunCoreRepsOk cx →
+           (∀ g ∈ s0.lifted, isCleanNoU32 g.body = true) →
+           isCleanNoU32 e0 = true ∧ ∀ g ∈ sOut.lifted, isCleanNoU32 g.body = true) := by
+        intro scrutNm ld s0 e0 sOut hc
+        obtain ⟨altExprs, s1, halts, hc⟩ := tBind_step_inv hc
+        obtain ⟨dExpr, s2, hd, hc⟩ := tBind_step_inv hc
+        obtain ⟨hle1, hcl1⟩ := tAltsE_spec halts
+        obtain ⟨hle2, hcl2⟩ := tOptE_spec hd
+        obtain ⟨hle3, hcl3⟩ := tCaseE_spec hc
+        refine ⟨(hle1.trans hle2).trans hle3.toCodeLe,
+          fun hnw hcore hvm hj hret hdatas hfc hlift => ?_⟩
+        simp only [codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hnw hcore
+        obtain ⟨haltsClean, hlift1⟩ := hcl1 hnw.1 hcore.1 hvm hj hret hdatas hfc hlift
+        obtain ⟨hdClean, hlift2⟩ := hcl2 hnw.2 hcore.2 hvm hj hret hdatas hfc hlift1
+        exact ⟨hcl3 hret hdatas haltsClean hdClean, fun g hg => hlift2 g (hle3.lifted ▸ hg)⟩
+      cases rx with
+      | data did =>
+        by_cases hptr : dataIsPtr cx.P cx.cert cx.feat did = true
+        · simp only [hptr, ↓reduceIte] at h
+          cases hll : lookupLoaded loaded x did with
+          | some vx =>
+            simp only [hll] at h
+            exact hPlainCase vx loaded st e st' h
+          | none =>
+            simp only [hll] at h
+            obtain ⟨hleVx, h⟩ := tFreshLocal_step_inv h (fun _ => rfl)
+            obtain ⟨altExprs, s1, halts, h⟩ := tBind_step_inv h
+            obtain ⟨dExpr, s2, hd, h⟩ := tBind_step_inv h
+            obtain ⟨ce, s3, hcase, h⟩ := tBind_step_inv h
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨hle1, hcl1⟩ := tAltsE_spec halts
+            obtain ⟨hle2, hcl2⟩ := tOptE_spec hd
+            obtain ⟨hle3, hcl3⟩ := tCaseE_spec hcase
+            refine ⟨((hleVx.toCodeLe.trans hle1).trans hle2).trans hle3.toCodeLe,
+              fun hnw hcore hvm hj hret hdatas hfc hlift => ?_⟩
+            simp only [codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hnw hcore
+            have hliftVx : ∀ g ∈ ({ st with nextLocal := st.nextLocal + 1 }).lifted, isCleanNoU32 g.body = true :=
+              fun g hg => hlift g (hleVx.lifted ▸ hg)
+            obtain ⟨haltsClean, hlift1⟩ := hcl1 hnw.1 hcore.1 hvm hj hret hdatas hfc hliftVx
+            obtain ⟨hdClean, hlift2⟩ := hcl2 hnw.2 hcore.2 hvm hj hret hdatas hfc hlift1
+            exact ⟨isCleanNoU32_letE rfl (hcl3 hret hdatas haltsClean hdClean),
+              fun g hg => hlift2 g (hle3.lifted ▸ hg)⟩
+        · have hptrf : dataIsPtr cx.P cx.cert cx.feat did = false := Bool.eq_false_iff.mpr hptr
+          simp only [hptrf, Bool.false_eq_true, ↓reduceIte] at h
+          exact hPlainCase nx loaded st e st' h
+      | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | obj =>
+        exact hPlainCase nx loaded st e st' h
+  | vm, jenv, nz, offs, loaded, .ret a, st, st', e, h => by
     unfold tCodeE at h
     obtain ⟨hle, hcl⟩ := tArgE_spec h
     exact ⟨hle.toCodeLe, fun _ _ hvm _ hret hdatas _ hlift =>
       ⟨hcl hvm hret hdatas, fun g hg => hlift g (hle.lifted ▸ hg)⟩⟩
-  | vm, jenv, nz, offs, .tcall f as, st, st', e, h => by
+  | vm, jenv, nz, offs, loaded, .tcall f as, st, st', e, h => by
     unfold tCodeE at h
     cases hfun : cx.P.fun? f with
     | none => simp only [hfun] at h; exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
@@ -5734,7 +6324,7 @@ theorem tCodeE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
       · simp only [hsz, ↓reduceIte] at h
         obtain ⟨_, _, h1, _⟩ := tBind_step_inv h
         exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
-  | vm, jenv, nz, offs, .trap, st, st', e, h => by
+  | vm, jenv, nz, offs, loaded, .trap, st, st', e, h => by
     unfold tCodeE at h
     obtain ⟨_, hle, hcl⟩ := tTrapE_ok_inv h (fun _ _ _ => rfl)
       (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
@@ -5743,10 +6333,10 @@ theorem tCodeE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
       ⟨hcl hret hdatas, fun g hg => hlift g (hle.lifted ▸ hg)⟩⟩
 
 theorem tAltsE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
-    ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
+    ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
       {scrut : Var} {scrutR : Rep} {alts : List Alt} {st st' : TState}
       {res : List (CtorKey × Lower.Expr)},
-      tAltsE cx fid fsh retR vm jenv nz offs scrut scrutR alts st = .ok (res, st') →
+      tAltsE cx fid fsh retR vm jenv nz offs loaded scrut scrutR alts st = .ok (res, st') →
       TCodeStateLe st st' ∧
       (altsNoWordPrims alts = true →
        altsNatCoreReps cx.P cx.cert cx.feat fsh alts = true →
@@ -5757,11 +6347,11 @@ theorem tAltsE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
        FunCoreRepsOk cx →
        (∀ g ∈ st.lifted, isCleanNoU32 g.body = true) →
        (∀ p ∈ res, isCleanNoU32 p.2 = true) ∧ ∀ g ∈ st'.lifted, isCleanNoU32 g.body = true)
-  | _, _, _, _, _, _, [], st, st', res, h => by
+  | _, _, _, _, _, _, _, [], st, st', res, h => by
     simp only [tAltsE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨TCodeStateLe.refl _, fun _ _ _ _ _ _ _ hlift => ⟨(fun _ hm => by cases hm), hlift⟩⟩
-  | vm, jenv, nz, offs, scrut, scrutR, .mk k b :: rest, st, st', res, h => by
+  | vm, jenv, nz, offs, loaded, scrut, scrutR, .mk k b :: rest, st, st', res, h => by
     unfold tAltsE at h
     obtain ⟨be, s1, hb, h⟩ := tBind_step_inv h
     obtain ⟨re, s2, hr, h⟩ := tBind_step_inv h
@@ -5779,9 +6369,9 @@ theorem tAltsE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
     · exact hre p htl
 
 theorem tOptE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
-    ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
+    ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
       {d : Option Code} {st st' : TState} {res : Option Lower.Expr},
-      tOptE cx fid fsh retR vm jenv nz offs d st = .ok (res, st') →
+      tOptE cx fid fsh retR vm jenv nz offs loaded d st = .ok (res, st') →
       TCodeStateLe st st' ∧
       (optNoWordPrims d = true →
        optNatCoreReps cx.P cx.cert cx.feat fsh d = true →
@@ -5792,11 +6382,11 @@ theorem tOptE_spec {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
        FunCoreRepsOk cx →
        (∀ g ∈ st.lifted, isCleanNoU32 g.body = true) →
        (∀ de, res = some de → isCleanNoU32 de = true) ∧ ∀ g ∈ st'.lifted, isCleanNoU32 g.body = true)
-  | _, _, _, _, none, st, st', res, h => by
+  | _, _, _, _, _, none, st, st', res, h => by
     simp only [tOptE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨TCodeStateLe.refl _, fun _ _ _ _ _ _ _ hlift => ⟨(fun _ hm => by cases hm), hlift⟩⟩
-  | vm, jenv, nz, offs, some c, st, st', res, h => by
+  | vm, jenv, nz, offs, loaded, some c, st, st', res, h => by
     unfold tOptE at h
     obtain ⟨ce, s1, hc, h⟩ := tBind_step_inv h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -5810,8 +6400,9 @@ end
 
 /-! ### `tFunE_spec`, `tEntryE_spec`, and `TypedLoweredWorld.hasFun` / `hasEntry` -/
 
-theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun} {st st' : TState} {fns : List Lower.Fn}
-    (h : tFunE cx fid fd st = .ok (fns, st')) :
+theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun}
+    {ptrEqWrap? : Option PtrEqWrapSpec} {st st' : TState} {fns : List Lower.Fn}
+    (h : tFunE cx fid fd ptrEqWrap? st = .ok (fns, st')) :
     TStateLe st st' ∧
     let fsh := cx.funShapes fid
     let paramReps := (fd.params.map Prod.fst).map fun p => cx.rep (fsh.var p)
@@ -5825,13 +6416,9 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun} {st st' : TState} {fns : 
       stBodyIn.lifted = [] ∧
       DemandLe st.demand stBodyIn.demand ∧
       tCodeE cx fid fsh retR (bindTVm [] (fd.params.map Prod.fst) (pns.zip paramReps))
-        [] [] initOffs fd.body stBodyIn = .ok (body, stBodyOut) ∧
+        [] [] initOffs [] fd.body stBodyIn = .ok (body, stBodyOut) ∧
       DemandLe stBodyOut.demand st'.demand ∧
-      fns = { name := funName fid
-              params := (pns.zip paramReps).map fun (nm, r) => (nm, r.aiurTy)
-              result := retR.aiurTy
-              body := body
-              isInline := shouldInlineFun cx.P cx.sched fid fd } :: stBodyOut.lifted ∧
+      fns = tFunBuildFns cx fid fd ptrEqWrap? pns paramReps retR body stBodyOut.lifted ∧
       (natCoreProgram cx.P cx.cert = true → cx.feat = scanFeatures cx.P →
         cx.P.fun? fid = some fd → fid < cx.P.size →
         isCleanNoU32 body = true ∧ ∀ g ∈ stBodyOut.lifted, isCleanNoU32 g.body = true) := by
@@ -5863,23 +6450,29 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun} {st st' : TState} {fns : 
       ∀ {fBV : TVarMap → List Var → List (String × Rep) → TVarMap}
         {β : Type} {f : Lower.Expr → TLowerM β} {b : β} {sA sB : TState},
         (tCodeE cx fid (cx.funShapes fid) (cx.rep (cx.funShapes fid).ret)
-          (fBV [] (fd.params.map Prod.fst) (pns.zip preps)) [] [] initOffs fd.body >>= f) sA = .ok (b, sB) →
+          (fBV [] (fd.params.map Prod.fst) (pns.zip preps)) [] [] initOffs [] fd.body >>= f) sA = .ok (b, sB) →
         (∀ vm x xs nr nrs, fBV vm (x :: xs) (nr :: nrs) = fBV ((x, nr) :: vm) xs nrs) →
         (∀ vm nrs, fBV vm [] nrs = vm) →
         (∀ vm x xs, fBV vm (x :: xs) [] = vm) →
         ∃ body stOut,
           tCodeE cx fid (cx.funShapes fid) (cx.rep (cx.funShapes fid).ret)
-            (bindTVm [] (fd.params.map Prod.fst) (pns.zip preps)) [] [] initOffs fd.body sA = .ok (body, stOut) ∧
+            (bindTVm [] (fd.params.map Prod.fst) (pns.zip preps)) [] [] initOffs [] fd.body sA = .ok (body, stOut) ∧
           f body stOut = .ok (b, sB) := by
     intro fBV β f b sA sB hstep h1 h2 h3
     rw [bindTVm_poly fBV h1 h2 h3] at hstep
     exact tBind_step_inv hstep
   obtain ⟨body, stOut, hcode, h⟩ := hCodeStep h
     (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
-  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get,
-    modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-    pure, StateT.pure, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨_, s5, hget2, h⟩ := tBind_step_inv h
+  simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq] at hget2
+  obtain ⟨rfl, rfl⟩ := hget2
+  obtain ⟨_, s6, hmod2, h⟩ := tBind_step_inv h
+  simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq] at hmod2
+  obtain ⟨_, rfl⟩ := hmod2
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨hfnsEq, rfl⟩ := h
   obtain ⟨hleCode, hclCode⟩ := tCodeE_spec hcode
   have hlePre : TStateLe st { s2 with nextLocal := st.nextLocal + fd.params.length } := by
     have h3' : TStateLe s2 { s2 with nextLocal := st.nextLocal + fd.params.length } := by
@@ -5890,7 +6483,7 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun} {st st' : TState} {fns : 
            rfl,
            hlePre.demand.trans hleCode.demand⟩,
           { s2 with nextLocal := st.nextLocal + fd.params.length, lifted := [] },
-          stOut, body, rfl, rfl, hlePre.demand, hcode, DemandLe.refl _, rfl, ?_⟩
+          stOut, body, rfl, rfl, hlePre.demand, hcode, DemandLe.refl _, hfnsEq.symm, ?_⟩
   intro hnc hfeat hfun hsz
   obtain ⟨_, _, hnw, hretCore, hparamCore, hcodeCore⟩ := natCoreProgram_funInfo hnc hfun hsz
   have hdatas := natCoreProgram_datasNatCoreReps hnc
@@ -5911,6 +6504,73 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun} {st st' : TState} {fns : 
     (by simp only [TCx.rep, TCx.funShapes, hfeat]; exact hretCore)
     (by rw [hfeat]; exact hdatas) hfc (fun _ hm => by cases hm)
 
+private theorem tFunBuildFns_mem_lifted (cx : TCx) (fid : FunId) (fd : Fun)
+    (ptrEqWrap? : Option PtrEqWrapSpec) (pns : List String) (paramReps : List Rep)
+    (retR : Rep) (body : Lower.Expr) (liftedHere : List Lower.Fn)
+    {g : Lower.Fn} (hg : g ∈ liftedHere) :
+    g ∈ tFunBuildFns cx fid fd ptrEqWrap? pns paramReps retR body liftedHere := by
+  unfold tFunBuildFns
+  cases ptrEqWrap? with
+  | none => exact List.mem_cons_of_mem _ hg
+  | some w =>
+    dsimp only
+    split
+    · cases pns.drop w.prefixLen with
+      | nil => exact List.mem_cons_of_mem _ hg
+      | cons _ r0 =>
+        cases r0 with
+        | nil => exact List.mem_cons_of_mem _ hg
+        | cons _ r1 =>
+          cases r1 with
+          | nil => exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hg)
+          | cons _ _ => exact List.mem_cons_of_mem _ hg
+    · exact List.mem_cons_of_mem _ hg
+
+private theorem tFunBuildFns_mem_main_or_wrap (cx : TCx) (fid : FunId) (fd : Fun)
+    (ptrEqWrap? : Option PtrEqWrapSpec) (pns : List String) (paramReps : List Rep)
+    (retR : Rep) (body : Lower.Expr) (liftedHere : List Lower.Fn) :
+    ({ name := funName fid
+       params := (pns.zip paramReps).map fun (nm, r) => (nm, cx.aiurTy r)
+       result := cx.aiurTy retR
+       body := body
+       isInline := shouldInlineFun cx.P cx.sched fid fd } : Lower.Fn) ∈
+        tFunBuildFns cx fid fd ptrEqWrap? pns paramReps retR body liftedHere ∨
+    (∃ w p0 p1,
+      ptrEqWrap? = some w ∧
+      pns.length = w.prefixLen + 2 ∧
+      pns.drop w.prefixLen = [p0, p1] ∧
+      ({ name := funName fid
+         params := (pns.zip paramReps).map fun (nm, r) => (nm, cx.aiurTy r)
+         result := cx.aiurTy retR
+         body := ptrEqWrapperBody w pns p0 p1
+         isInline := false } : Lower.Fn) ∈
+          tFunBuildFns cx fid fd ptrEqWrap? pns paramReps retR body liftedHere ∧
+      ({ name := slowFunName fid
+         params := (pns.zip paramReps).map fun (nm, r) => (nm, cx.aiurTy r)
+         result := cx.aiurTy retR
+         body := body
+         isInline := false } : Lower.Fn) ∈
+          tFunBuildFns cx fid fd ptrEqWrap? pns paramReps retR body liftedHere) := by
+  unfold tFunBuildFns
+  cases ptrEqWrap? with
+  | none => exact Or.inl List.mem_cons_self
+  | some w =>
+    dsimp only
+    split
+    · rename_i hlen
+      cases hdrop : pns.drop w.prefixLen with
+      | nil => exact Or.inl List.mem_cons_self
+      | cons p0 r0 =>
+        cases r0 with
+        | nil => exact Or.inl List.mem_cons_self
+        | cons p1 r1 =>
+          cases r1 with
+          | nil =>
+            exact Or.inr ⟨w, p0, p1, rfl, beq_iff_eq.mp hlen, hdrop, List.mem_cons_self,
+              List.mem_cons_of_mem _ List.mem_cons_self⟩
+          | cons _ _ => exact Or.inl List.mem_cons_self
+    · exact Or.inl List.mem_cons_self
+
 theorem tEntryE_spec {cx : TCx} {i : Nat} {f : FunId} {st st' : TState}
     {ef : Lower.Fn} {retR : Rep}
     (h : tEntryE cx i f st = .ok ((ef, retR), st')) :
@@ -5929,7 +6589,7 @@ theorem tEntryE_spec {cx : TCx} {i : Nat} {f : FunId} {st st' : TState}
         .ok (argEs, st') ∧
       ef = { name := entryName i
              params := (List.range fd.params.length).map fun j => (entryParamName j, (.field : Lower.Ty))
-             result := retR.aiurTy
+             result := cx.aiurTy retR
              body := callE (funName f) argEs
              isInline := false } := by
   unfold tEntryE at h
@@ -5992,13 +6652,15 @@ theorem TypedLoweredWorld.ctors_names_nodup {F : Type} [Field F] [DecidableEq F]
   (typedLowerProgram_inv lw.lowered).2.1
 
 /-- Extract lowered function body, lifted join points, cleanliness, and `WorldHasFn`
-from `TypedLoweredWorld` for any function `f` in `P`. -/
+from `TypedLoweredWorld` for any function `f` in `P` (covering both direct lowering
+and certified `ptrEq` wrapper splitting). -/
 theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     {world : World F} (lw : TypedLoweredWorld P cert sched lp world)
     (hnc : natCoreProgram P cert = true)
     {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size) :
     let feat := scanFeatures P
+    let ptrEqPlan := discoverPtrEqPlan P cert feat sched
     let cx : TCx := { P, cert, feat, sched }
     let fsh := cx.funShapes f
     let paramReps := (fd.params.map Prod.fst).map fun p => cx.rep (fsh.var p)
@@ -6011,11 +6673,20 @@ theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
       stIn.nextLocal = baseIdx + fd.params.length ∧
       stIn.lifted = [] ∧
       tCodeE cx f fsh retR (bindTVm [] (fd.params.map Prod.fst) (pns.zip paramReps))
-        [] [] initOffs fd.body stIn = .ok (body, stOut) ∧
+        [] [] initOffs [] fd.body stIn = .ok (body, stOut) ∧
       DemandLe stOut.demand lp.demand ∧
       isCleanNoU32 body = true ∧
-      WorldHasFn world (qualified (funName f)) pns
-        (qualifyExprF F (Peephole.rewriteExpr body)) ∧
+      (WorldHasFn world (qualified (funName f)) pns
+          (qualifyExprF F (Peephole.rewriteExpr body)) ∨
+        ∃ w p0 p1,
+          pns.length = w.prefixLen + 2 ∧
+          pns.drop w.prefixLen = [p0, p1] ∧
+          w ∈ ptrEqPlan.wraps ∧
+          w.fid = f ∧
+          WorldHasFn world (qualified (funName f)) pns
+            (qualifyExprF F (Peephole.rewriteExpr (ptrEqWrapperBody w pns p0 p1))) ∧
+          WorldHasFn world (qualified (slowFunName f)) pns
+            (qualifyExprF F (Peephole.rewriteExpr body))) ∧
       (∀ g ∈ stOut.lifted,
         isCleanNoU32 g.body = true ∧
         WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
@@ -6034,42 +6705,45 @@ theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
     rw [hdem]
     exact (hdOut2.trans hle2Funs.demand).trans hleEnt.demand
   set feat := scanFeatures P
+  set ptrEqPlan := discoverPtrEqPlan P cert feat sched
   set cx : TCx := { P, cert, feat, sched }
   set fsh := cx.funShapes f
   set paramReps := (fd.params.map Prod.fst).map fun p => cx.rep (fsh.var p)
   set retR := cx.rep fsh.ret
   set pns := (List.range fd.params.length).map (fun k => localName (st1.nextLocal + k))
   have hlenPns : pns.length = paramReps.length := by simp [pns, paramReps]
-  have hparamsFst : ((pns.zip paramReps).map fun (nm, r) => (nm, r.aiurTy)).map Prod.fst = pns := by
+  have hparamsFst : ((pns.zip paramReps).map fun (nm, r) => (nm, cx.aiurTy r)).map Prod.fst = pns := by
     rw [List.map_map]
     change (pns.zip paramReps).map Prod.fst = pns
     exact List.map_fst_zip (Nat.le_of_eq hlenPns)
+  have hInProg : ∀ g : Lower.Fn, g ∈ fns → Peephole.rewriteFn g ∈ lp.program.functions := by
+    intro g hg
+    rw [hfuncs]
+    apply List.mem_append_left
+    apply List.mem_append_right
+    apply List.mem_map_of_mem
+    rw [List.mem_flatten]
+    exact ⟨fns, hfnsMem, hg⟩
   refine ⟨st1.nextLocal, stIn, stOut, body, hnl, hlf, hcode, hdemLp, hbodyClean, ?_, ?_⟩
-  · let mainFn : Lower.Fn := {
-      name := funName f
-      params := (pns.zip paramReps).map fun (nm, r) => (nm, r.aiurTy)
-      result := retR.aiurTy
-      body := body
-      isInline := shouldInlineFun P sched f fd
-    }
-    have hmemMain : Peephole.rewriteFn mainFn ∈ lp.program.functions := by
-      rw [hfuncs]
-      apply List.mem_append_left
-      apply List.mem_append_right
-      apply List.mem_map_of_mem
-      rw [List.mem_flatten]
-      exact ⟨fns, hfnsMem, by rw [hfnsEq]; exact List.mem_cons_self⟩
-    have hwf := lw.hasFn (Peephole.rewriteFn mainFn) hmemMain
-    simpa [Peephole.rewriteFn, mainFn, hparamsFst] using hwf
+  · rcases tFunBuildFns_mem_main_or_wrap cx f fd (ptrEqPlan.wraps.find? (·.fid == f))
+        pns paramReps retR body stOut.lifted with hMain | ⟨w, p0, p1, hfind, hpnsLen, hpnsDrop, hWrap, hSlow⟩
+    · left
+      have hIn := hInProg _ (by rw [hfnsEq]; exact hMain)
+      simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn
+    · right
+      have hwMem : w ∈ ptrEqPlan.wraps := List.mem_of_find?_eq_some hfind
+      have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
+      have hInW := hInProg _ (by rw [hfnsEq]; exact hWrap)
+      have hInS := hInProg _ (by rw [hfnsEq]; exact hSlow)
+      exact ⟨w, p0, p1, hpnsLen, hpnsDrop, hwMem, hwFid,
+        by simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hInW,
+        by simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hInS⟩
   · intro g hg
-    have hmemG : Peephole.rewriteFn g ∈ lp.program.functions := by
-      rw [hfuncs]
-      apply List.mem_append_left
-      apply List.mem_append_right
-      apply List.mem_map_of_mem
-      rw [List.mem_flatten]
-      exact ⟨fns, hfnsMem, by rw [hfnsEq]; exact List.mem_cons_of_mem _ hg⟩
-    exact ⟨hliftClean g hg, lw.hasFn (Peephole.rewriteFn g) hmemG⟩
+    have hgMem : g ∈ fns := by
+      rw [hfnsEq]
+      exact tFunBuildFns_mem_lifted cx f fd (ptrEqPlan.wraps.find? (·.fid == f))
+        pns paramReps retR body stOut.lifted hg
+    exact ⟨hliftClean g hg, lw.hasFn (Peephole.rewriteFn g) (hInProg g hgMem)⟩
 
 /-- Extract lowered entry wrapper `Prog::main<i>`, its `exportReps[i]?`, `needCheckU56` demand,
 and `WorldHasFn` from `TypedLoweredWorld` for export `i`. -/
@@ -6778,6 +7452,13 @@ theorem TVRs.length_eq {P : Program} {cert : ShapeCert} {feat : Features} {h : H
     let ⟨h1, h2⟩ := tl.length_eq
     ⟨congrArg Nat.succ h1, congrArg Nat.succ h2⟩
 
+theorem TVRs.drop {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F} :
+    ∀ (n : Nat) {rs : List Rep} {vs : List Fir.Val} {ws : List (SourceValue F)},
+      TVRs P cert feat h rs vs ws → TVRs P cert feat h (rs.drop n) (vs.drop n) (ws.drop n)
+  | 0, _, _, _, htv => htv
+  | _ + 1, _, _, _, .nil => .nil
+  | n + 1, _, _, _, .cons _ tl => tl.drop n
+
 /-- Typed lexical environment relation: every variable in `vm` carries its exact
 `repOf (fsh.var x)`, and whenever its Aiur local name is bound in `locals` (including
 after capture filtering), `ρ` maps `x` to a `TVR`-related `Fir.Val`. -/
@@ -7147,6 +7828,141 @@ theorem OffsRel.of_initOffs {P : Program} {cert : ShapeCert} {feat : Features} {
         | irr | w8 | w16 | w32 | w64 | «enum» _ | data _ | obj =>
           exact htail'
 
+theorem lookupLoaded_eq_some {loaded : LoadedMap} {x : Var} {d : Nat} {vx : String}
+    (h : lookupLoaded loaded x d = some vx) :
+    loaded.lookup x = some (vx, d) := by
+  unfold lookupLoaded at h
+  cases hl : loaded.lookup x with
+  | none => simp [hl] at h
+  | some p =>
+    rcases p with ⟨vx', d'⟩
+    simp only [hl] at h
+    by_cases hd : (d' == d) = true
+    · simp only [hd, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      have hdEq : d' = d := beq_iff_eq.mp hd
+      subst hdEq
+      rfl
+    · simp [hd] at h
+
+theorem preloadProj?_some {cx : TCx} {vm : TVarMap} {loaded : LoadedMap} {x : Var}
+    {r : Rhs} {k : Code} {z : Var} {nzNm : String} {d : Nat}
+    (h : preloadProj? cx vm loaded x r k = some (z, nzNm, d)) :
+    vm.lookup z = some (nzNm, .data d) ∧ dataIsPtr cx.P cx.cert cx.feat d = true := by
+  unfold preloadProj? at h
+  cases r with
+  | arg _ | ctor _ _ | prim _ _ | call _ _ => simp at h
+  | proj z0 _ _ =>
+    simp only at h
+    split at h
+    · cases hlook : vm.lookup z0 with
+      | none => simp [hlook] at h
+      | some nr =>
+        rcases nr with ⟨nm, rep⟩
+        cases rep with
+        | data d0 =>
+          simp only [hlook] at h
+          split at h
+          · rename_i hcond
+            simp only [Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            simp only [Bool.and_eq_true] at hcond
+            exact ⟨hlook, hcond.1⟩
+          · cases h
+        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | obj => simp [hlook] at h
+    · cases h
+
+/-- Loaded-node cache invariant for `loaded : LoadedMap`: if `loaded.lookup x = some (vx, d)`,
+then `x` is bound in `vm` to a pointer-boxed `.data d` value and local `vx` holds its
+dereferenced unboxed `D<d>` constructor node satisfying `TVRDataNode`. -/
+def LoadedRel (P : Program) (cert : ShapeCert) (feat : Features) (h : Heap F)
+    (ρ : Env) (vm : TVarMap) (locals : Environment F Nat) (loaded : LoadedMap) : Prop :=
+  ∀ x vx d, loaded.lookup x = some (vx, d) →
+    ∃ nx v node,
+      vm.lookup x = some (nx, .data d) ∧
+      dataIsPtr P cert feat d = true ∧
+      ρ.get? x = some v ∧
+      locals.find? (·.1 == vx) = some (vx, node) ∧
+      TVRDataNode P cert feat h d v node
+
+theorem LoadedRel.nil {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    {ρ : Env} {vm : TVarMap} {locals : Environment F Nat} :
+    LoadedRel P cert feat h ρ vm locals [] :=
+  fun _ _ _ hl => by cases hl
+
+theorem LoadedRel.extend {P : Program} {cert : ShapeCert} {feat : Features}
+    {h h' : Heap F} {ρ : Env} {vm : TVarMap} {locals : Environment F Nat} {loaded : LoadedMap}
+    (hld : LoadedRel P cert feat h ρ vm locals loaded) (ext : Heap.Extends h h') :
+    LoadedRel P cert feat h' ρ vm locals loaded := by
+  intro x vx d hl
+  obtain ⟨nx, v, node, hvm, hptr, hρ, hloc, hnode⟩ := hld x vx d hl
+  exact ⟨nx, v, node, hvm, hptr, hρ, hloc, hnode.extend ext⟩
+
+theorem LoadedRel.cons_unused {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    {ρ : Env} {vm : TVarMap} {locals : Environment F Nat} {loaded : LoadedMap}
+    {nm : String} {w0 : SourceValue F}
+    (hld : LoadedRel P cert feat h ρ vm locals loaded)
+    (hfresh : nm ∉ loaded.map (fun p => p.2.1)) :
+    LoadedRel P cert feat h ρ vm ((nm, w0) :: locals) loaded := by
+  intro x vx d hl
+  obtain ⟨nx, v, node, hvm, hptr, hρ, hloc, hnode⟩ := hld x vx d hl
+  have hmem : vx ∈ loaded.map (fun p => p.2.1) :=
+    List.mem_map.mpr ⟨(x, (vx, d)), mem_of_lookup_eq_some hl, rfl⟩
+  have hne : nm ≠ vx := fun heq => hfresh (heq ▸ hmem)
+  have hneB : (nm == vx) = false := beq_false_of_ne hne
+  refine ⟨nx, v, node, hvm, hptr, hρ, ?_, hnode⟩
+  simp only [List.find?_cons, hneB]
+  exact hloc
+
+theorem LoadedRel.filter_bind {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    {ρ : Env} {vm : TVarMap} {locals : Environment F Nat} {loaded : LoadedMap}
+    {x : Var} {nx : String} {rx : Rep} {v : Fir.Val} {w1 : SourceValue F}
+    (hld : LoadedRel P cert feat h ρ vm locals loaded)
+    (hfresh : nx ∉ loaded.map (fun p => p.2.1)) :
+    LoadedRel P cert feat h (ρ.insert x v) ((x, nx, rx) :: vm) ((nx, w1) :: locals)
+      (loaded.filter (·.1 != x)) := by
+  intro y vx d hl
+  obtain ⟨hne, hlOld⟩ := lookup_filter_ne_inv hl
+  obtain ⟨ny, vy, node, hvm, hptr, hρ, hloc, hnode⟩ := hld y vx d hlOld
+  have hmem : vx ∈ loaded.map (fun p => p.2.1) :=
+    List.mem_map.mpr ⟨(y, (vx, d)), mem_of_lookup_eq_some hlOld, rfl⟩
+  have hneNx : nx ≠ vx := fun heq => hfresh (heq ▸ hmem)
+  have hneNxB : (nx == vx) = false := beq_false_of_ne hneNx
+  have hneYB : (y == x) = false := beq_false_of_ne hne
+  refine ⟨ny, vy, node, ?_, hptr, ?_, ?_, hnode⟩
+  · simp only [List.lookup, hneYB]; exact hvm
+  · rw [FirFacts.get?_insert_ne ρ v (Ne.symm hne)]; exact hρ
+  · simp only [List.find?_cons, hneNxB]; exact hloc
+
+theorem LoadedRel.insert {P : Program} {cert : ShapeCert} {feat : Features} {h : Heap F}
+    {ρ : Env} {vm : TVarMap} {locals : Environment F Nat} {loaded : LoadedMap}
+    {x : Var} {nx vx : String} {d : Nat} {v : Fir.Val} {node : SourceValue F}
+    (hld : LoadedRel P cert feat h ρ vm locals loaded)
+    (hlook : vm.lookup x = some (nx, .data d))
+    (hptr : dataIsPtr P cert feat d = true)
+    (hρ : ρ.get? x = some v)
+    (hnode : TVRDataNode P cert feat h d v node)
+    (hfresh : vx ∉ loaded.map (fun p => p.2.1)) :
+    LoadedRel P cert feat h ρ vm ((vx, node) :: locals)
+      ((x, (vx, d)) :: loaded.filter (·.1 != x)) := by
+  intro y vy d' hl
+  by_cases hyx : y = x
+  · subst hyx
+    simp only [List.lookup, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl
+    obtain ⟨rfl, rfl⟩ := hl
+    exact ⟨nx, v, node, hlook, hptr, hρ, by simp, hnode⟩
+  · have hneB : (y == x) = false := beq_false_of_ne hyx
+    simp only [List.lookup, hneB] at hl
+    obtain ⟨_, hlOld⟩ := lookup_filter_ne_inv hl
+    obtain ⟨ny, vyVal, nd, hvm, hptrY, hρY, hloc, hnd⟩ := hld y vy d' hlOld
+    have hmem : vy ∈ loaded.map (fun p => p.2.1) :=
+      List.mem_map.mpr ⟨(y, (vy, d')), mem_of_lookup_eq_some hlOld, rfl⟩
+    have hneVx : vx ≠ vy := fun heq => hfresh (heq ▸ hmem)
+    have hneVxB : (vx == vy) = false := beq_false_of_ne hneVx
+    refine ⟨ny, vyVal, nd, hvm, hptrY, hρY, ?_, hnd⟩
+    simp only [List.find?_cons, hneVxB]
+    exact hloc
+
 /-- Capture agreement between a join point's definition environment `localsDef` and a current
 environment `localsCur`: every captured name bound in `localsCur` maps to the same value as in
 `localsDef`. Works identically for both unfiltered and `filterJpCaptures`-filtered join points! -/
@@ -7408,27 +8224,877 @@ def TFunSoundN (P : Program) (cert : ShapeCert) (feat : Features) (world : World
       ∃ k v, Fir.evalCall P k f vs = .ok v ∧
         TVR P cert feat h' (repOf P cert feat (cert.fn f).ret) v r
 
-/-! ### Backward Simulation of `coerceEAux`, `coerceE`, `tArgRaw`, `tArgE`, `tArgEs`, `wrapBool` -/
+/-! ### Backward Simulation of `coerceE`, `tArgRaw`, `tArgE`, `tArgEs`, `wrapBool` -/
 
-private theorem eval_coerceEAux_zero {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+private theorem repOf_eq_data_valid {P : Program} {cert : ShapeCert} {feat : Features}
+    {s : Shape} {d : Nat} (h : repOf P cert feat s = .data d) :
+    validData P cert d = true := by
+  cases s with
+  | data d' =>
+    simp only [repOf] at h
+    by_cases hv : validData P cert d' = true
+    · simp only [hv, ↓reduceIte, Rep.data.injEq] at h
+      exact h ▸ hv
+    · simp [hv] at h
+  | natLt b =>
+    simp only [repOf] at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h <;> cases h
+  | «enum» _ =>
+    simp only [repOf] at h
+    split at h <;> cases h
+  | word w => cases w <;> cases h
+  | _ => cases h
+
+/-- Certified backward simulation for the demanded recursive data coercion helpers
+`Prog::coerce_d<d>_to_obj` and `Prog::coerce_obj_to_d<d>`, proved simultaneously by
+strong induction on `EvalExprN` call depth `dDepth` (supporting arbitrary recursive
+and mutually recursive inductive types with zero depth cap). -/
+private theorem eval_dataCoerce_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (lw : TypedLoweredWorld P cert sched lp world)
+    (hwf : cert.WF) (hnd : (objCtorNames P).Nodup)
+    (hdatas : datasNatCoreReps P cert (scanFeatures P) = true)
+    (hdemDC : lp.demand.needDataCoerce = true) :
+    ∀ (dDepth : Nat),
+      (∀ (d : Nat) (w r : SourceValue F) (h h' : Heap F) (v : Fir.Val),
+        validData P cert d = true →
+        TVR P cert (scanFeatures P) h (.data d) v w →
+        EvalFnN world dDepth (Lower.qualified (dataToObjFnName d)) [w] h r h' →
+        TVR P cert (scanFeatures P) h' .obj v r ∧ Heap.Extends h h') ∧
+      (∀ (d : Nat) (w r : SourceValue F) (h h' : Heap F) (v : Fir.Val),
+        validData P cert d = true →
+        TVR P cert (scanFeatures P) h .obj v w →
+        CoerceTargetOk P cert (scanFeatures P) (.data d) v →
+        EvalFnN world dDepth (Lower.qualified (objToDataFnName d)) [w] h r h' →
+        TVR P cert (scanFeatures P) h' (.data d) v r ∧ Heap.Extends h h') := by
+  intro dDepth
+  induction dDepth using Nat.strongRecOn with
+  | _ dDepth ih =>
+    let cx : TCx := { P, cert, feat := scanFeatures P, sched }
+    -- One-level field helper: `dataToObjFieldExpr`
+    have hFieldToObj :
+        ∀ (fr : Rep) (raw : Lower.Expr) (loc' : Environment F Nat)
+          (hA hMid : Heap F) (wObj : SourceValue F) (v1 : Fir.Val),
+          isNatCoreRep fr = true →
+          (∀ d', fr = .data d' → validData P cert d' = true) →
+          EvalExprN world dDepth [] loc' (qualifyExprF F (dataToObjFieldExpr cx fr raw)) hA wObj hMid →
+          (∀ w1 hm1, EvalExprN world dDepth [] loc' (qualifyExprF F raw) hA w1 hm1 →
+            TVR P cert (scanFeatures P) hm1 fr v1 w1 ∧ Heap.Extends hA hm1) →
+          TVR P cert (scanFeatures P) hMid .obj v1 wObj ∧ Heap.Extends hA hMid := by
+      intro fr raw loc' hA hMid wObj v1 hcore hvData evF hraw
+      cases fr with
+      | irr =>
+        simp only [dataToObjFieldExpr, seqE, erasedE, mk, qualifyExprF, qualifyExpr, qualifyPat,
+          qualifyName_obj, Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+          List.map] at evF
+        obtain ⟨w0, hm, evR, evEr⟩ := evalExprN_let_wildcard_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        obtain ⟨rfl, rfl⟩ := TVR_irr_inv htvr
+        obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evEr
+        cases hargs
+        exact ⟨.obj .erased, ext1⟩
+      | nat b =>
+        simp only [dataToObjFieldExpr, natE, mk, qualifyExprF, qualifyExpr, qualifyName_obj,
+          Option.map_some, Aiur.Generic.Expr.map, List.map] at evF
+        obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evF
+        cases hargs with | cons evR htl =>
+        cases htl
+        obtain ⟨htvr, ext1⟩ := hraw _ hMid evR
+        obtain ⟨n, _, hn, rfl, rfl⟩ := TVR_nat_inv htvr
+        exact ⟨.obj (.nat hn), ext1⟩
+      | w8 =>
+        simp only [dataToObjFieldExpr, natE, mk, qualifyExprF, qualifyExpr, qualifyName_obj,
+          Option.map_some, Aiur.Generic.Expr.map, List.map] at evF
+        obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evF
+        cases hargs with | cons evR htl =>
+        cases htl
+        obtain ⟨htvr, ext1⟩ := hraw _ hMid evR
+        obtain ⟨n, hn8, rfl, rfl⟩ := TVR_w8_inv htvr
+        exact ⟨.obj (.nat (lt_trans hn8 (by decide))), ext1⟩
+      | w16 =>
+        simp only [dataToObjFieldExpr, natE, mk, qualifyExprF, qualifyExpr, qualifyName_obj,
+          Option.map_some, Aiur.Generic.Expr.map, List.map] at evF
+        obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evF
+        cases hargs with | cons evR htl =>
+        cases htl
+        obtain ⟨htvr, ext1⟩ := hraw _ hMid evR
+        obtain ⟨n, hn16, rfl, rfl⟩ := TVR_w16_inv htvr
+        exact ⟨.obj (.nat (lt_trans hn16 (by decide))), ext1⟩
+      | w32 | w64 => exact absurd hcore (by decide)
+      | «enum» ind =>
+        simp only [dataToObjFieldExpr, matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evF
+        obtain ⟨w0, hm, bs, body, evR, hsel, evB⟩ := evalExprN_match_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        obtain ⟨_, c, idx, entry, _, _, hget, hkey, har, rfl, rfl⟩ := TVR_enum_inv htvr
+        have hselInv : ∀ (ls : List CtorKey) (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
+            SourceSemantics.selectArm world [] hm (.construct (enumQName ind) (ctorNameOf idx c.key) [])
+              ((ls.filterMap fun k =>
+                (cx.ctorEntry? k).map fun (idx', entry') =>
+                  (Aiur.Generic.Pattern.construct (.named (enumName ind) []) (ctorNameOf idx' entry'.key) [],
+                    mk (ctorNameOf idx' entry'.key) [])).map
+                fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok (some (bs, body)) →
+            bs = [] ∧ body = qualifyExprF F (mk (ctorNameOf idx c.key) []) := by
+          intro ls; induction ls with
+          | nil => intro _ _ hs; cases hs
+          | cons k kt ihk =>
+            intro bs body hs
+            simp only [List.filterMap_cons] at hs
+            cases hce : cx.ctorEntry? k with
+            | none => simp only [hce, Option.map_none] at hs; exact ihk bs body hs
+            | some ie =>
+              rcases ie with ⟨idx', entry'⟩
+              simp only [hce, Option.map_some, List.map_cons, SourceSemantics.selectArm,
+                qualifyPatF, qualifyPat, qualifyTy, qualifyName_enumName, Aiur.Generic.Pattern.map,
+                World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
+                Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte,
+                bne_self_eq_false, Bool.false_or, List.length_nil, Bool.or_false,
+                bind, Except.bind, pure, Except.pure] at hs
+              by_cases hnm : ctorNameOf idx c.key = ctorNameOf idx' entry'.key
+              · have hbf : (ctorNameOf idx c.key != ctorNameOf idx' entry'.key) = false :=
+                  bne_eq_false_iff_eq.mpr hnm
+                simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hs
+                obtain ⟨rfl, rfl⟩ := hs
+                exact ⟨rfl, by rw [← hnm]⟩
+              · have hbt : (ctorNameOf idx c.key != ctorNameOf idx' entry'.key) = true :=
+                  bne_iff_ne.mpr hnm
+                simp only [hbt, ↓reduceIte] at hs
+                exact ihk bs body hs
+        have hmap' : ∀ (l : List (Lower.Pat × Lower.Expr)),
+            List.map
+              ((fun a => (Aiur.Generic.Pattern.map Nat.cast a.1, Aiur.Generic.Expr.map Nat.cast a.2)) ∘
+                fun a => (qualifyPat a.1, qualifyExpr a.2)) l =
+            List.map (fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) l := fun _ => rfl
+        rw [List.map_map, hmap'] at hsel
+        obtain ⟨rfl, rfl⟩ := hselInv ((cx.cert.enum? ind).getD []) _ _ hsel
+        simp only [mk, qualifyExprF, qualifyExpr, qualifyName_obj, Option.map_some,
+          Aiur.Generic.Expr.map, List.map_nil] at evB
+        obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evB
+        cases hargs
+        exact ⟨.obj (.ctor hget hkey (by simp [har]) .nil), ext1⟩
+      | data d' =>
+        simp only [dataToObjFieldExpr, callE, qualifyExprF, qualifyExpr, qualifyName_dataToObjFnName,
+          Option.map_some, Aiur.Generic.Expr.map, List.map] at evF
+        obtain ⟨d'Depth, w0, hm, hlt, evR, evCal⟩ := evalExprN_call1_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        obtain ⟨htvrObj, ext2⟩ := (ih d'Depth hlt).1 d' w0 wObj hm hMid v1 (hvData d' rfl) htvr evCal
+        exact ⟨htvrObj, ext1.trans ext2⟩
+      | obj =>
+        simp only [dataToObjFieldExpr] at evF
+        exact hraw wObj hMid evF
+    -- One-level field helper: `objToDataFieldExpr`
+    have hFieldToData :
+        ∀ (fr : Rep) (raw : Lower.Expr) (loc' : Environment F Nat)
+          (hA hMid : Heap F) (wOut : SourceValue F) (v1 : Fir.Val),
+          isNatCoreRep fr = true →
+          (∀ d', fr = .data d' → validData P cert d' = true) →
+          CoerceTargetOk P cert (scanFeatures P) fr v1 →
+          EvalExprN world dDepth [] loc' (qualifyExprF F (objToDataFieldExpr cx fr raw)) hA wOut hMid →
+          (∀ w1 hm1, EvalExprN world dDepth [] loc' (qualifyExprF F raw) hA w1 hm1 →
+            TVR P cert (scanFeatures P) hm1 .obj v1 w1 ∧ Heap.Extends hA hm1) →
+          TVR P cert (scanFeatures P) hMid fr v1 wOut ∧ Heap.Extends hA hMid := by
+      intro fr raw loc' hA hMid wOut v1 hcore hvData htok evF hraw
+      cases fr with
+      | irr =>
+        simp only [objToDataFieldExpr, matchE, pC, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy,
+          objTy, qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evF
+        obtain ⟨w0, hm, bs, body, evR, hsel, evB⟩ := evalExprN_match_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        have hvr := TVR_obj_inv htvr
+        cases w0 with
+        | field _ | tuple _ | ptr _ _ =>
+          simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, bind, Except.bind,
+            pure, Except.pure] at hsel
+        | construct en cn args =>
+          simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+            constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil, List.isEmpty_nil,
+            ↓reduceIte, List.length_nil, bind, Except.bind, pure, Except.pure] at hsel
+          by_cases hcond : (en != objQName || cn != "E" || 0 != args.length) = true
+          · simp [hcond] at hsel
+          · have hcf0 : (en != objQName || cn != "E" || 0 != args.length) = false :=
+              Bool.eq_false_iff.mpr hcond
+            rw [hcf0] at hsel
+            simp only [Bool.false_eq_true, ↓reduceIte] at hsel
+            simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+            obtain ⟨⟨rfl, rfl⟩, hlen0⟩ := hcf0
+            cases args with
+            | cons _ _ => simp at hlen0
+            | nil =>
+              simp [matchListWith] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel
+              have hvEq := VR_E_inv hvr
+              subst hvEq
+              obtain ⟨rfl, rfl⟩ := evalExprN_tuple0_inv evB
+              exact ⟨.irr, ext1⟩
+      | nat b =>
+        simp only [objToDataFieldExpr, matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat,
+          qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+          List.map] at evF
+        obtain ⟨w0, hm, bs, body, evR, hsel, evB⟩ := evalExprN_match_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        have hvr := TVR_obj_inv htvr
+        cases w0 with
+        | field _ | tuple _ | ptr _ _ =>
+          simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, bind, Except.bind,
+            pure, Except.pure] at hsel
+        | construct en cn args =>
+          simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+            constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil, List.isEmpty_nil,
+            ↓reduceIte, List.length_cons, List.length_nil, bind, Except.bind, pure, Except.pure] at hsel
+          by_cases hcond : (en != objQName || cn != "N" || 1 != args.length) = true
+          · simp [hcond] at hsel
+          · have hcf0 : (en != objQName || cn != "N" || 1 != args.length) = false :=
+              Bool.eq_false_iff.mpr hcond
+            rw [hcf0] at hsel
+            simp only [Bool.false_eq_true, ↓reduceIte] at hsel
+            simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+            obtain ⟨⟨rfl, rfl⟩, hlen1⟩ := hcf0
+            rcases args with _ | ⟨x, _ | _⟩ <;> try (simp at hlen1)
+            simp [matchListWith, matchPatternWith] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel
+            obtain ⟨n, hn, rfl, rfl⟩ := VR_N_inv hvr
+            obtain ⟨hl, rfl⟩ := evalExprN_var_inv evB
+            simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
+              Option.some.injEq, Prod.mk.injEq] at hl
+            obtain ⟨_, rfl⟩ := hl
+            exact ⟨.nat (htok.nat_bound hn), ext1⟩
+      | w8 =>
+        simp only [objToDataFieldExpr, matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat,
+          qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+          List.map] at evF
+        obtain ⟨w0, hm, bs, body, evR, hsel, evB⟩ := evalExprN_match_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        have hvr := TVR_obj_inv htvr
+        cases w0 with
+        | field _ | tuple _ | ptr _ _ =>
+          simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, bind, Except.bind,
+            pure, Except.pure] at hsel
+        | construct en cn args =>
+          simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+            constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil, List.isEmpty_nil,
+            ↓reduceIte, List.length_cons, List.length_nil, bind, Except.bind, pure, Except.pure] at hsel
+          by_cases hcond : (en != objQName || cn != "N" || 1 != args.length) = true
+          · simp [hcond] at hsel
+          · have hcf0 : (en != objQName || cn != "N" || 1 != args.length) = false :=
+              Bool.eq_false_iff.mpr hcond
+            rw [hcf0] at hsel
+            simp only [Bool.false_eq_true, ↓reduceIte] at hsel
+            simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+            obtain ⟨⟨rfl, rfl⟩, hlen1⟩ := hcf0
+            rcases args with _ | ⟨x, _ | _⟩ <;> try (simp at hlen1)
+            simp [matchListWith, matchPatternWith] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel
+            obtain ⟨n, _, rfl, rfl⟩ := VR_N_inv hvr
+            obtain ⟨hl, rfl⟩ := evalExprN_var_inv evB
+            simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
+              Option.some.injEq, Prod.mk.injEq] at hl
+            obtain ⟨_, rfl⟩ := hl
+            exact ⟨.w8 htok.w8_bound, ext1⟩
+      | w16 =>
+        simp only [objToDataFieldExpr, matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat,
+          qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+          List.map] at evF
+        obtain ⟨w0, hm, bs, body, evR, hsel, evB⟩ := evalExprN_match_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        have hvr := TVR_obj_inv htvr
+        cases w0 with
+        | field _ | tuple _ | ptr _ _ =>
+          simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, bind, Except.bind,
+            pure, Except.pure] at hsel
+        | construct en cn args =>
+          simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+            constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil, List.isEmpty_nil,
+            ↓reduceIte, List.length_cons, List.length_nil, bind, Except.bind, pure, Except.pure] at hsel
+          by_cases hcond : (en != objQName || cn != "N" || 1 != args.length) = true
+          · simp [hcond] at hsel
+          · have hcf0 : (en != objQName || cn != "N" || 1 != args.length) = false :=
+              Bool.eq_false_iff.mpr hcond
+            rw [hcf0] at hsel
+            simp only [Bool.false_eq_true, ↓reduceIte] at hsel
+            simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+            obtain ⟨⟨rfl, rfl⟩, hlen1⟩ := hcf0
+            rcases args with _ | ⟨x, _ | _⟩ <;> try (simp at hlen1)
+            simp [matchListWith, matchPatternWith] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel
+            obtain ⟨n, _, rfl, rfl⟩ := VR_N_inv hvr
+            obtain ⟨hl, rfl⟩ := evalExprN_var_inv evB
+            simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
+              Option.some.injEq, Prod.mk.injEq] at hl
+            obtain ⟨_, rfl⟩ := hl
+            exact ⟨.w16 htok.w16_bound, ext1⟩
+      | w32 | w64 => exact absurd hcore (by decide)
+      | «enum» ind =>
+        obtain ⟨ks, _, hE, _, _⟩ := htok.enum_inv
+        simp only [objToDataFieldExpr, matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evF
+        obtain ⟨w0, hm, bs, body, evR, hsel, evB⟩ := evalExprN_match_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        have hvr := TVR_obj_inv htvr
+        have hselInv : ∀ (ls : List CtorKey) (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
+            (∀ k ∈ ls, k ∈ ks) →
+            SourceSemantics.selectArm world [] hm w0
+              ((ls.filterMap fun k =>
+                (cx.ctorEntry? k).map fun (idx', entry') =>
+                  (pC (ctorNameOf idx' entry'.key) [],
+                    Aiur.Generic.Expr.construct (enumName ind) (some []) (ctorNameOf idx' entry'.key) [])).map
+                fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok (some (bs, body)) →
+            ∃ k idx' entry', k ∈ ks ∧ P.ctors[idx']? = some entry' ∧ entry'.key = k ∧
+              w0 = .construct objQName (ctorNameOf idx' entry'.key) [] ∧
+              bs = [] ∧
+              body = qualifyExprF F (.construct (enumName ind) (some []) (ctorNameOf idx' entry'.key) []) := by
+          intro ls; induction ls with
+          | nil => intro _ _ _ hs; cases hs
+          | cons k kt ihk =>
+            intro bs body hsub hs
+            simp only [List.filterMap_cons] at hs
+            cases hce : cx.ctorEntry? k with
+            | none =>
+              simp only [hce, Option.map_none] at hs
+              exact ihk bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+            | some ie =>
+              rcases ie with ⟨idx', entry'⟩
+              simp only [hce, Option.map_some, List.map_cons] at hs
+              cases w0 with
+              | field _ | tuple _ | ptr _ _ =>
+                simp only [SourceSemantics.selectArm, pC, qualifyPatF, qualifyPat, qualifyTy, objTy,
+                  qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith,
+                  bind, Except.bind, pure, Except.pure] at hs
+                exact ihk bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+              | construct en cn args =>
+                simp only [SourceSemantics.selectArm, pC, qualifyPatF, qualifyPat, qualifyTy, objTy,
+                  qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith,
+                  constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil,
+                  List.isEmpty_nil, ↓reduceIte, List.length_nil, bind, Except.bind, pure,
+                  Except.pure] at hs
+                by_cases hcond : (en != objQName || cn != ctorNameOf idx' entry'.key || 0 != args.length) = true
+                · simp only [hcond, ↓reduceIte] at hs
+                  exact ihk bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+                · have hcf0 : (en != objQName || cn != ctorNameOf idx' entry'.key || 0 != args.length) = false :=
+                    Bool.eq_false_iff.mpr hcond
+                  rw [hcf0] at hs
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hs
+                  simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+                  obtain ⟨⟨rfl, rfl⟩, hlen0⟩ := hcf0
+                  cases args with
+                  | cons _ _ => simp at hlen0
+                  | nil =>
+                    simp [matchListWith] at hs
+                    obtain ⟨rfl, rfl⟩ := hs
+                    obtain ⟨hget', hkey'⟩ := ctorEntry?_sound hce
+                    exact ⟨k, idx', entry', hsub k List.mem_cons_self, hget', hkey', rfl, rfl, rfl⟩
+        have hmap' : ∀ (l : List (Lower.Pat × Lower.Expr)),
+            List.map
+              ((fun a => (Aiur.Generic.Pattern.map Nat.cast a.1, Aiur.Generic.Expr.map Nat.cast a.2)) ∘
+                fun a => (qualifyPat a.1, qualifyExpr a.2)) l =
+            List.map (fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) l := fun _ => rfl
+        rw [List.map_map, hmap'] at hsel
+        have hgetD : (cx.cert.enum? ind).getD [] = ks := by simp [cx, hE]
+        rw [hgetD] at hsel
+        obtain ⟨k, idx', entry', hkMem, hget', hkey', rfl, rfl, rfl⟩ :=
+          hselInv ks _ _ (fun _ hx => hx) hsel
+        obtain ⟨c, fs, rfl, hckey, hflen, hvrs⟩ := VR_ctor_inv hnd hget' hvr
+        cases hvrs
+        simp only [qualifyExprF, qualifyExpr, qualifyName_enumName, Option.map_some,
+          Aiur.Generic.Expr.map, List.map_nil] at evB
+        obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evB
+        cases hargs
+        have har0 : entry'.arity = 0 := by simpa using hflen.symm
+        have hkeyEq : entry'.key = c.key := hckey.symm
+        refine ⟨?_, ext1⟩
+        rw [hkeyEq]
+        exact .enumVal hE (by rw [← hkeyEq, hkey']; exact hkMem) hget' hkeyEq har0
+      | data d' =>
+        simp only [objToDataFieldExpr, callE, qualifyExprF, qualifyExpr, qualifyName_objToDataFnName,
+          Option.map_some, Aiur.Generic.Expr.map, List.map] at evF
+        obtain ⟨d'Depth, w0, hm, hlt, evR, evCal⟩ := evalExprN_call1_inv evF
+        obtain ⟨htvr, ext1⟩ := hraw w0 hm evR
+        obtain ⟨htvrD, ext2⟩ :=
+          (ih d'Depth hlt).2 d' w0 wOut hm hMid v1 (hvData d' rfl) htvr htok evCal
+        exact ⟨htvrD, ext1.trans ext2⟩
+      | obj =>
+        simp only [objToDataFieldExpr] at evF
+        exact hraw wOut hMid evF
+    constructor
+    · -- Part 1: `coerce_d<d>_to_obj`
+      intro d w r h h' v hv htvr evFn
+      have ⟨node, hscrutEq, hnode⟩ : ∃ node,
+          (∀ w0 hm, EvalExprN world dDepth [] [("x", w)]
+            (qualifyExprF F (if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.load (vE "x") else vE "x"))
+            h w0 hm → w0 = node ∧ hm = h) ∧
+          TVRDataNode P cert (scanFeatures P) h d v node := by
+        rcases TVR_data_unbox htvr with ⟨hnp, hnd0⟩ | ⟨hp, addr, nd0, rfl, hatA, hnd0⟩
+        · refine ⟨w, fun w0 hm evX => ?_, hnd0⟩
+          dsimp only [cx] at evX
+          simp only [hnp, Bool.false_eq_true, ↓reduceIte, vE, qualifyExprF, qualifyExpr,
+            Aiur.Generic.Expr.map] at evX
+          obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
+          simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hlx
+          exact ⟨hlx.2.symm, rfl⟩
+        · refine ⟨nd0, fun w0 hm evX => ?_, hnd0⟩
+          dsimp only [cx] at evX
+          simp only [hp, ↓reduceIte, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evX
+          obtain ⟨vp, evV, hload⟩ := evalExprN_load_inv evX
+          obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evV
+          simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hlx
+          obtain ⟨_, rfl⟩ := hlx
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hndEq⟩ := hnd0
+          have htyEq : nd0.type = .enum (dataQName d) := by rw [hndEq]; simp only [Value.type]
+          simp [loadValue, hatA, htyEq] at hload
+          exact ⟨hload.symm, rfl⟩
+      obtain ⟨D, c, fl, idx, entry, fs, ws, hD, hcMem, hget, hkey, hflen, _, hfields, rfl, rfl⟩ :=
+        hnode
+      obtain ⟨_, evBody⟩ := evalFnN_plain_inv (lw.hasDataToObj hdemDC hD hv)
+        (by rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_dataToObjFn cx d D) evFn
+      simp only [List.zip_cons_cons, List.zip_nil_right] at evBody
+      simp only [dataToObjFn, matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evBody
+      obtain ⟨w0, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv evBody
+      obtain ⟨rfl, hhm⟩ := hscrutEq w0 hm evX
+      subst hm
+      -- Invert `selectArm` over `D.ctors.filterMap`
+      have harmsInv : ∀ (cs : List (CtorKey × List Shape)) (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
+          (∀ x ∈ cs, x ∈ D.ctors) →
+          SourceSemantics.selectArm world [] h (.construct (dataQName d) (ctorNameOf idx c.key) ws)
+            ((cs.filterMap fun (k, fl') =>
+              (cx.ctorEntry? k).map fun (idx', entry') =>
+                let nm := ctorNameOf idx' entry'.key
+                let fvars := (List.range fl'.length).map localName
+                let fieldExprs := (fl'.zip fvars).map fun (sh, fv) =>
+                  let fr := cx.rep sh
+                  let raw : Lower.Expr :=
+                    if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
+                  Aiur.Generic.Expr.store (dataToObjFieldExpr cx fr raw)
+                (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
+                  mk nm fieldExprs)).map
+              fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok (some (bs, body)) →
+          let fvars := (List.range fl.length).map localName
+          let fes := (fl.zip fvars).map fun (sh, fv) =>
+            let fr := cx.rep sh
+            let raw : Lower.Expr :=
+              if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
+            Aiur.Generic.Expr.store (dataToObjFieldExpr cx fr raw)
+          bs = fvars.zip ws ∧ body = qualifyExprF F (mk (ctorNameOf idx c.key) fes) := by
+        intro cs; induction cs with
+        | nil => intro _ _ _ hs; cases hs
+        | cons cf ct ihc =>
+          intro bs body hsub hs
+          rcases cf with ⟨k, fl'⟩
+          simp only [List.filterMap_cons] at hs
+          cases hce : cx.ctorEntry? k with
+          | none =>
+            simp only [hce, Option.map_none] at hs
+            exact ihc bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+          | some ie =>
+            rcases ie with ⟨idx', entry'⟩
+            simp only [hce, Option.map_some, List.map_cons] at hs
+            set fvs := (List.range fl'.length).map localName
+            have hpatMap :
+                List.map (Aiur.Generic.Pattern.map Nat.cast)
+                  (List.map qualifyPat (fvs.map Aiur.Generic.Pattern.bind)) =
+                fvs.map (Aiur.Generic.Pattern.bind : String → Aiur.Generic.Pattern F) := by
+              induction fvs with
+              | nil => rfl
+              | cons _ _ _ => simp [qualifyPat, Aiur.Generic.Pattern.map]
+            simp only [SourceSemantics.selectArm, qualifyPatF, qualifyPat, qualifyTy,
+              qualifyName_dataName, Aiur.Generic.Pattern.map, World.matchPattern,
+              matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
+              List.map_nil, List.isEmpty_nil, ↓reduceIte, bne_self_eq_false, Bool.false_or,
+              hpatMap, List.length_map, bind, Except.bind, pure, Except.pure] at hs
+            by_cases hcond : (ctorNameOf idx c.key != ctorNameOf idx' entry'.key || fvs.length != ws.length) = true
+            · simp only [hcond, ↓reduceIte] at hs
+              exact ihc bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+            · have hcf0 : (ctorNameOf idx c.key != ctorNameOf idx' entry'.key || fvs.length != ws.length) = false :=
+                Bool.eq_false_iff.mpr hcond
+              rw [hcf0] at hs
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs
+              simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+              obtain ⟨hnmEq, hlenEq⟩ := hcf0
+              rw [matchListWith_attach_eq_t, matchListWith_binds fvs ws hlenEq.symm] at hs
+              obtain ⟨rfl, rfl⟩ := hs
+              obtain ⟨hget', hkey'⟩ := ctorEntry?_sound hce
+              have hnmEq' : ctorNameOf idx entry.key = ctorNameOf idx' entry'.key := by
+                rwa [hkey]
+              obtain ⟨rfl, hentryEq⟩ := ctorNameOf_inj_of_nodup hnd hget hget' hnmEq'
+              subst hentryEq
+              have hkEq : k = c.key := hkey'.symm.trans hkey
+              subst hkEq
+              have hflEq : fl' = fl := hwf d D hD c.key fl' fl (hsub (c.key, fl') List.mem_cons_self) hcMem
+              subst hflEq
+              exact ⟨rfl, by rw [hkey]⟩
+      have hmap' : ∀ (l : List (Lower.Pat × Lower.Expr)),
+          List.map
+            ((fun a => (Aiur.Generic.Pattern.map Nat.cast a.1, Aiur.Generic.Expr.map Nat.cast a.2)) ∘
+              fun a => (qualifyPat a.1, qualifyExpr a.2)) l =
+          List.map (fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) l := fun _ => rfl
+      rw [List.map_map, hmap'] at hsel
+      obtain ⟨rfl, rfl⟩ := harmsInv D.ctors _ _ (fun _ hx => hx) hsel
+      simp only [mk, qualifyExprF, qualifyExpr, qualifyName_obj, Option.map_some,
+        Aiur.Generic.Expr.map, List.map_map] at evB
+      obtain ⟨ps, hargsEv, rfl⟩ := evalExprN_construct_inv evB
+      set fvars := (List.range fl.length).map localName
+      have hwsLen : ws.length = fl.length := by
+        have ⟨h1, h2⟩ := hfields.length_eq; omega
+      have hfvNd : fvars.Nodup :=
+        List.Nodup.map (fun _ _ heq => localName_inj heq) List.nodup_range
+      have hcapWs : EvalCapArgs (fvars.zip ws ++ [("x", w)]) fvars ws :=
+        EvalCapArgs.of_zip_nodup hfvNd (by simp [fvars, hwsLen])
+      -- Evaluate field list back to `VRs`
+      have hfieldEv :
+          ∀ (fl' : List Shape) (fvs' : List String) (fs' : List Fir.Val) (ws' : List (SourceValue F))
+            (loc' : Environment F Nat) (hA hB : Heap F) (ps' : List (SourceValue F)),
+            (∀ sh ∈ fl', sh ∈ fl) →
+            TVRDataFields P cert (scanFeatures P) hA d fl' fs' ws' →
+            EvalCapArgs loc' fvs' ws' →
+            EvalArgsN world dDepth [] loc'
+              (((fl'.zip fvs').map fun (sh, fv) =>
+                let fr := cx.rep sh
+                let raw : Lower.Expr :=
+                  if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
+                Aiur.Generic.Expr.store (dataToObjFieldExpr cx fr raw)).map (qualifyExprF F)) hA ps' hB →
+            VRs P objQName bytesQName hB fs' ps' ∧ Heap.Extends hA hB := by
+        intro fl'; induction fl' with
+        | nil =>
+          intro fvs' fs' ws' loc' hA hB ps' _ hdf hcap hargs
+          cases hdf
+          cases fvs' with
+          | nil => cases hargs; exact ⟨.nil, Heap.Extends.refl _⟩
+          | cons _ _ => exact False.elim hcap
+        | cons sh sht ihf =>
+          intro fvs' fs' ws' loc' hA hB ps' hsub hdf hcap hargs
+          cases fvs' with
+          | nil => cases hdf <;> exact False.elim hcap
+          | cons fv fvt =>
+            cases hcap_eq : ws' with
+            | nil => rw [hcap_eq] at hdf; cases hdf
+            | cons wRaw wRest =>
+              rw [hcap_eq] at hdf hcap
+              obtain ⟨hlocFv, hcapRest⟩ := hcap
+              simp only [List.zip_cons_cons, List.map_cons] at hargs
+              cases hargs with
+              | cons evSt evRest =>
+                rename_i p1 hMid psRest
+                simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evSt
+                obtain ⟨wObj, hPre, evObj, rfl, rfl⟩ := evalExprN_store_inv evSt
+                have hcoreSh : isNatCoreRep (cx.rep sh) = true :=
+                  datasNatCoreReps_field hdatas hD hcMem (hsub sh List.mem_cons_self)
+                have hvDataSh : ∀ d', cx.rep sh = .data d' → validData P cert d' = true :=
+                  fun d' hrep => repOf_eq_data_valid hrep
+                cases hdf with
+                | consInline hnp htvr1 hdfRest =>
+                  rename_i v1 vsRest
+                  obtain ⟨htvrObj, extObj⟩ :=
+                    hFieldToObj (cx.rep sh) _ loc' hA hPre wObj v1 hcoreSh hvDataSh evObj
+                      (fun w1 hm1 evRaw => by
+                        dsimp only [cx, TCx.rep] at evRaw
+                        simp only [hnp, Bool.false_eq_true, ↓reduceIte, vE, qualifyExprF,
+                          qualifyExpr, Aiur.Generic.Expr.map] at evRaw
+                        obtain ⟨hl', rfl⟩ := evalExprN_var_inv evRaw
+                        rw [hlocFv, Option.some.injEq, Prod.mk.injEq] at hl'
+                        obtain ⟨_, rfl⟩ := hl'
+                        exact ⟨htvr1, Heap.Extends.refl _⟩)
+                  have hvr1 := TVR_obj_inv htvrObj
+                  have extSt : Heap.Extends hA (hPre ++ [wObj]) :=
+                    extObj.trans (Heap.Extends.append_right hPre [wObj])
+                  obtain ⟨hvrsRest, extRest⟩ :=
+                    ihf fvt vsRest wRest loc' (hPre ++ [wObj]) hB psRest
+                      (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
+                      (hdfRest.extend extSt) hcapRest evRest
+                  have htype : wObj.type = .enum objQName := hvr1.type_eq
+                  have hatAddr : hB[hPre.length]? = some wObj := extRest.getElem?_eq (by simp)
+                  rw [htype]
+                  exact ⟨.cons hatAddr (hvr1.extend ((Heap.Extends.append_right hPre [wObj]).trans extRest)) hvrsRest,
+                    extSt.trans extRest⟩
+                | consPtr hp hatA htvr1 hdfRest =>
+                  rename_i v1 vsRest addr1 wDeref
+                  obtain ⟨htvrObj, extObj⟩ :=
+                    hFieldToObj (cx.rep sh) _ loc' hA hPre wObj v1 hcoreSh hvDataSh evObj
+                      (fun w1 hm1 evRaw => by
+                        dsimp only [cx, TCx.rep] at evRaw
+                        simp only [hp, ↓reduceIte, vE, qualifyExprF, qualifyExpr,
+                          Aiur.Generic.Expr.map] at evRaw
+                        obtain ⟨vp, evVar, hload⟩ := evalExprN_load_inv evRaw
+                        obtain ⟨hl', rfl⟩ := evalExprN_var_inv evVar
+                        rw [hlocFv, Option.some.injEq, Prod.mk.injEq] at hl'
+                        obtain ⟨_, rfl⟩ := hl'
+                        simp [loadValue, hatA] at hload
+                        subst hload
+                        exact ⟨htvr1, Heap.Extends.refl _⟩)
+                  have hvr1 := TVR_obj_inv htvrObj
+                  have extSt : Heap.Extends hA (hPre ++ [wObj]) :=
+                    extObj.trans (Heap.Extends.append_right hPre [wObj])
+                  obtain ⟨hvrsRest, extRest⟩ :=
+                    ihf fvt vsRest wRest loc' (hPre ++ [wObj]) hB psRest
+                      (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
+                      (hdfRest.extend extSt) hcapRest evRest
+                  have htype : wObj.type = .enum objQName := hvr1.type_eq
+                  have hatAddr : hB[hPre.length]? = some wObj := extRest.getElem?_eq (by simp)
+                  rw [htype]
+                  exact ⟨.cons hatAddr (hvr1.extend ((Heap.Extends.append_right hPre [wObj]).trans extRest)) hvrsRest,
+                    extSt.trans extRest⟩
+      have hargsEv' : EvalArgsN world dDepth []
+          (fvars.zip ws ++ [("x", w)])
+          (((fl.zip fvars).map fun (sh, fv) =>
+            let fr := cx.rep sh
+            let raw : Lower.Expr :=
+              if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
+            Aiur.Generic.Expr.store (dataToObjFieldExpr cx fr raw)).map (qualifyExprF F)) h ps h' := by
+        simpa only [List.map_map, qualifyExprF, Function.comp_def] using hargsEv
+      obtain ⟨hvrs, ext2⟩ :=
+        hfieldEv fl fvars fs ws _ h h' ps (fun _ hx => hx) hfields hcapWs hargsEv'
+      exact ⟨.obj (.ctor hget hkey hflen hvrs), ext2⟩
+    · -- Part 2: `coerce_obj_to_d<d>`
+      intro d w r h h' v hv htvr htok evFn
+      have hvr := TVR_obj_inv htvr
+      obtain ⟨D, c', fl', fs', hD, hmemD', hvalsOk', hvEq⟩ := htok.data_inv
+      obtain ⟨_, evBody⟩ := evalFnN_plain_inv (lw.hasObjToData hdemDC hD hv)
+        (by rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_objToDataFn cx d D) evFn
+      simp only [List.zip_cons_cons, List.zip_nil_right] at evBody
+      simp only [objToDataFn, matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evBody
+      obtain ⟨w0, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv evBody
+      obtain ⟨hlx, hhm⟩ := evalExprN_var_inv evX
+      subst hm
+      simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hlx
+      obtain ⟨_, rfl⟩ := hlx
+      -- Invert `selectArm` over `D.ctors.filterMap`
+      have harmsInv : ∀ (cs : List (CtorKey × List Shape)) (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
+          (∀ x ∈ cs, x ∈ D.ctors) →
+          SourceSemantics.selectArm world [] h w
+            ((cs.filterMap fun (k, fl0) =>
+              (cx.ctorEntry? k).map fun (idx', entry') =>
+                let nm := ctorNameOf idx' entry'.key
+                let fvars := (List.range fl0.length).map localName
+                let fieldExprs := (fl0.zip fvars).map fun (sh, fv) =>
+                  let fr := cx.rep sh
+                  let typed : Lower.Expr := objToDataFieldExpr cx fr (.load (vE fv))
+                  if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed
+                let node : Lower.Expr := Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs
+                (pC nm (fvars.map .bind),
+                  if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.store node else node)).map
+              fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok (some (bs, body)) →
+          ∃ k fl0 idx' entry' ps,
+            (k, fl0) ∈ D.ctors ∧ P.ctors[idx']? = some entry' ∧ entry'.key = k ∧
+            w = .construct objQName (ctorNameOf idx' entry'.key) ps ∧
+            ps.length = fl0.length ∧
+            bs = ((List.range fl0.length).map localName).zip ps ∧
+            body = qualifyExprF F (
+              let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx' entry'.key)
+                ((fl0.zip ((List.range fl0.length).map localName)).map fun (sh, fv) =>
+                  let fr := cx.rep sh
+                  let typed : Lower.Expr := objToDataFieldExpr cx fr (.load (vE fv))
+                  if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed)
+              if dataIsPtr cx.P cx.cert cx.feat d then Aiur.Generic.Expr.store node else node) := by
+        intro cs; induction cs with
+        | nil => intro _ _ _ hs; cases hs
+        | cons cf ct ihc =>
+          intro bs body hsub hs
+          rcases cf with ⟨k, fl0⟩
+          simp only [List.filterMap_cons] at hs
+          cases hce : cx.ctorEntry? k with
+          | none =>
+            simp only [hce, Option.map_none] at hs
+            exact ihc bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+          | some ie =>
+            rcases ie with ⟨idx', entry'⟩
+            simp only [hce, Option.map_some, List.map_cons] at hs
+            set fvs := (List.range fl0.length).map localName
+            have hpatMap :
+                List.map (Aiur.Generic.Pattern.map Nat.cast)
+                  (List.map qualifyPat (fvs.map Aiur.Generic.Pattern.bind)) =
+                fvs.map (Aiur.Generic.Pattern.bind : String → Aiur.Generic.Pattern F) := by
+              induction fvs with
+              | nil => rfl
+              | cons _ _ _ => simp [qualifyPat, Aiur.Generic.Pattern.map]
+            cases w with
+            | field _ | tuple _ | ptr _ _ =>
+              simp only [SourceSemantics.selectArm, pC, qualifyPatF, qualifyPat, qualifyTy, objTy,
+                qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith,
+                bind, Except.bind, pure, Except.pure] at hs
+              exact ihc bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+            | construct en cn ps =>
+              simp only [SourceSemantics.selectArm, pC, qualifyPatF, qualifyPat, qualifyTy, objTy,
+                qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith,
+                constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil,
+                List.isEmpty_nil, ↓reduceIte, hpatMap, List.length_map,
+                bind, Except.bind, pure, Except.pure] at hs
+              by_cases hcond : (en != objQName || cn != ctorNameOf idx' entry'.key || fvs.length != ps.length) = true
+              · simp only [hcond, ↓reduceIte] at hs
+                exact ihc bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hs
+              · have hcf0 : (en != objQName || cn != ctorNameOf idx' entry'.key || fvs.length != ps.length) = false :=
+                  Bool.eq_false_iff.mpr hcond
+                rw [hcf0] at hs
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs
+                simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
+                obtain ⟨⟨rfl, rfl⟩, hlenEq⟩ := hcf0
+                rw [matchListWith_attach_eq_t, matchListWith_binds fvs ps hlenEq.symm] at hs
+                obtain ⟨rfl, rfl⟩ := hs
+                obtain ⟨hget', hkey'⟩ := ctorEntry?_sound hce
+                exact ⟨k, fl0, idx', entry', ps, hsub (k, fl0) List.mem_cons_self, hget', hkey',
+                  rfl, by simpa [fvs] using hlenEq.symm, rfl, rfl⟩
+      have hmap' : ∀ (l : List (Lower.Pat × Lower.Expr)),
+          List.map
+            ((fun a => (Aiur.Generic.Pattern.map Nat.cast a.1, Aiur.Generic.Expr.map Nat.cast a.2)) ∘
+              fun a => (qualifyPat a.1, qualifyExpr a.2)) l =
+          List.map (fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) l := fun _ => rfl
+      rw [List.map_map, hmap'] at hsel
+      obtain ⟨k, fl, idx, entry, ps, hmemD, hget, hkey, hwEq, hpsLen, rfl, rfl⟩ :=
+        harmsInv D.ctors _ _ (fun _ hx => hx) hsel
+      subst hwEq
+      obtain ⟨c, fs, hvEq2, hckey, hflen, hvrs⟩ := VR_ctor_inv hnd hget hvr
+      subst hvEq2
+      obtain ⟨hcEq, hfsEq⟩ := Fir.Val.ctor.inj hvEq
+      subst c'; subst fs'
+      have hck : c.key = k := hckey.trans hkey
+      have hflEq : fl' = fl := hwf d D hD c.key fl' fl hmemD' (hck ▸ hmemD)
+      subst fl'
+      set fvars := (List.range fl.length).map localName
+      have ⟨hPre, wsOut, hargsEv', hwrap⟩ : ∃ hPre wsOut,
+          EvalArgsN world dDepth []
+            (fvars.zip ps ++ [("x", .construct objQName (ctorNameOf idx entry.key) ps)])
+            (((fl.zip fvars).map fun (sh, fv) =>
+              let fr := cx.rep sh
+              let typed : Lower.Expr := objToDataFieldExpr cx fr (.load (vE fv))
+              if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed).map (qualifyExprF F))
+            h wsOut hPre ∧
+          ((dataIsPtr P cert (scanFeatures P) d = false ∧ h' = hPre ∧
+              r = .construct (dataQName d) (ctorNameOf idx entry.key) wsOut) ∨
+           (dataIsPtr P cert (scanFeatures P) d = true ∧
+              h' = hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) wsOut] ∧
+              r = .ptr (.enum (dataQName d)) hPre.length)) := by
+        cases hptr : dataIsPtr P cert (scanFeatures P) d with
+        | false =>
+          dsimp only [cx] at evB
+          simp only [hptr, Bool.false_eq_true, ↓reduceIte, qualifyExprF, qualifyExpr,
+            qualifyName_dataName, Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evB
+          obtain ⟨wsOut, hargsEv, rfl⟩ := evalExprN_construct_inv evB
+          exact ⟨h', wsOut, by simpa only [fvars, List.map_map, qualifyExprF, Function.comp_def] using hargsEv,
+            Or.inl ⟨rfl, rfl, rfl⟩⟩
+        | true =>
+          dsimp only [cx] at evB
+          simp only [hptr, ↓reduceIte, qualifyExprF, qualifyExpr, qualifyName_dataName,
+            Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evB
+          obtain ⟨wNode, hPre, evNode, rfl, rfl⟩ := evalExprN_store_inv evB
+          obtain ⟨wsOut, hargsEv, rfl⟩ := evalExprN_construct_inv evNode
+          exact ⟨hPre, wsOut, by simpa only [fvars, List.map_map, qualifyExprF, Function.comp_def] using hargsEv,
+            Or.inr ⟨rfl, rfl, by simp only [Value.type]⟩⟩
+      have hfvNd : fvars.Nodup :=
+        List.Nodup.map (fun _ _ heq => localName_inj heq) List.nodup_range
+      have hcapPs : EvalCapArgs (fvars.zip ps ++ [("x", .construct objQName (ctorNameOf idx entry.key) ps)]) fvars ps :=
+        EvalCapArgs.of_zip_nodup hfvNd (by simp [fvars, hpsLen])
+      -- Evaluate field list back to `TVRDataFields`
+      have hfieldEv :
+          ∀ (fl0 : List Shape) (fvs' : List String) (fs0 : List Fir.Val) (ps0 : List (SourceValue F))
+            (loc' : Environment F Nat) (hA hB : Heap F) (ws0 : List (SourceValue F)),
+            (∀ sh ∈ fl0, sh ∈ fl) →
+            VRs P objQName bytesQName hA fs0 ps0 →
+            Fir.Shape.ValsOk cert dummyEnc fl0 fs0 →
+            EvalCapArgs loc' fvs' ps0 →
+            EvalArgsN world dDepth [] loc'
+              (((fl0.zip fvs').map fun (sh, fv) =>
+                let fr := cx.rep sh
+                let typed : Lower.Expr := objToDataFieldExpr cx fr (.load (vE fv))
+                if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed).map (qualifyExprF F))
+              hA ws0 hB →
+            TVRDataFields P cert (scanFeatures P) hB d fl0 fs0 ws0 ∧ Heap.Extends hA hB := by
+        intro fl0; induction fl0 with
+        | nil =>
+          intro fvs' fs0 ps0 loc' hA hB ws0 _ hvrs0 hvok hcap hargs
+          cases hvok; cases hvrs0
+          cases fvs' with
+          | nil => cases hargs; exact ⟨.nil, Heap.Extends.refl _⟩
+          | cons _ _ => exact False.elim hcap
+        | cons sh sht ihf =>
+          intro fvs' fs0 ps0 loc' hA hB ws0 hsub hvrs0 hvok hcap hargs
+          cases hvok with | @cons _ v1 _ vsRest hv1 hvRest =>
+          cases hvrs0 with | @cons _ _ addr1 wObj1 psRest hatA hvr1 hvrsRest =>
+          cases fvs' with
+          | nil => exact False.elim hcap
+          | cons fv fvt =>
+            obtain ⟨hlocFv, hcapRest⟩ := hcap
+            simp only [List.zip_cons_cons, List.map_cons] at hargs
+            cases hargs with
+            | cons ev1 evRest =>
+              rename_i wOut1 hMid wsRest
+              have hcoreSh : isNatCoreRep (cx.rep sh) = true :=
+                datasNatCoreReps_field hdatas hD (hck ▸ hmemD) (hsub sh List.mem_cons_self)
+              have hvDataSh : ∀ d', cx.rep sh = .data d' → validData P cert d' = true :=
+                fun d' hrep => repOf_eq_data_valid hrep
+              have hloadCb : ∀ w1 hm1,
+                  EvalExprN world dDepth [] loc' (qualifyExprF F (.load (vE fv))) hA w1 hm1 →
+                  TVR P cert (scanFeatures P) hm1 .obj v1 w1 ∧ Heap.Extends hA hm1 := by
+                intro w1 hm1 evLd
+                simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evLd
+                obtain ⟨vp, evV, hload⟩ := evalExprN_load_inv evLd
+                obtain ⟨hl', rfl⟩ := evalExprN_var_inv evV
+                rw [hlocFv, Option.some.injEq, Prod.mk.injEq] at hl'
+                obtain ⟨_, rfl⟩ := hl'
+                have htyEq : wObj1.type = .enum objQName := hvr1.type_eq
+                simp [loadValue, hatA, htyEq] at hload
+                subst hload
+                exact ⟨.obj hvr1, Heap.Extends.refl _⟩
+              cases hp : dataFieldNeedsPtr P cert (scanFeatures P) d (repOf P cert (scanFeatures P) sh) with
+              | false =>
+                dsimp only [cx, TCx.rep] at ev1
+                simp only [hp, Bool.false_eq_true, ↓reduceIte] at ev1
+                obtain ⟨htvr1, ext1'⟩ :=
+                  hFieldToData (cx.rep sh) (.load (vE fv)) loc' hA hMid wOut1 v1 hcoreSh hvDataSh
+                    (CoerceTargetOk.of_valOk hv1) ev1 hloadCb
+                obtain ⟨hdfRest, extRest⟩ :=
+                  ihf fvt vsRest psRest loc' hMid hB wsRest
+                    (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
+                    (hvrsRest.extend ext1') hvRest hcapRest evRest
+                exact ⟨.consInline hp (htvr1.extend extRest) hdfRest, ext1'.trans extRest⟩
+              | true =>
+                dsimp only [cx, TCx.rep] at ev1
+                simp only [hp, ↓reduceIte, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev1
+                obtain ⟨wTyped, hPre, evTy, rfl, rfl⟩ := evalExprN_store_inv ev1
+                obtain ⟨htvr1, ext1'⟩ :=
+                  hFieldToData (cx.rep sh) (.load (vE fv)) loc' hA hPre wTyped v1 hcoreSh hvDataSh
+                    (CoerceTargetOk.of_valOk hv1) evTy hloadCb
+                have extSt : Heap.Extends hA (hPre ++ [wTyped]) :=
+                  ext1'.trans (Heap.Extends.append_right hPre [wTyped])
+                obtain ⟨hdfRest, extRest⟩ :=
+                  ihf fvt vsRest psRest loc' (hPre ++ [wTyped]) hB wsRest
+                    (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
+                    (hvrsRest.extend extSt) hvRest hcapRest evRest
+                have hatAddr : hB[hPre.length]? = some wTyped := extRest.getElem?_eq (by simp)
+                exact ⟨.consPtr hp hatAddr
+                  (htvr1.extend ((Heap.Extends.append_right hPre [wTyped]).trans extRest)) hdfRest,
+                  extSt.trans extRest⟩
+      obtain ⟨hdf, ext2⟩ :=
+        hfieldEv fl fvars fs ps _ h hPre wsOut (fun _ hx => hx) hvrs hvalsOk' hcapPs hargsEv'
+      have hflLen : fl.length = entry.arity := by
+        have := hvrs.length_eq; omega
+      rcases hwrap with ⟨hnp, rfl, rfl⟩ | ⟨hp, rfl, rfl⟩
+      · refine ⟨?_, ext2⟩
+        rw [hkey, ← hck]
+        exact .dataVal hnp hD (hck ▸ hmemD) hget (hkey.trans hck.symm) hflen hflLen hdf
+      · have extSt : Heap.Extends hPre (hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) wsOut]) :=
+          Heap.Extends.append_right hPre _
+        have hat : (hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) wsOut])[hPre.length]? =
+            some (.construct (dataQName d) (ctorNameOf idx entry.key) wsOut) := by simp
+        refine ⟨?_, ext2.trans extSt⟩
+        exact .dataPtrVal hp (by rw [hck, ← hkey]; exact hat) hD (hck ▸ hmemD)
+          hget (hkey.trans hck.symm) hflen hflLen (hdf.extend extSt)
+
+theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
     (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
-    (hnd : (objCtorNames P).Nodup)
-    (fromR toR : Rep) (e : Lower.Expr) (st st' : TState) (res : Lower.Expr)
+    (hwf : cert.WF) (_hkeys : (P.ctors.map (·.key)).Nodup) (hnd : (objCtorNames P).Nodup)
+    (hdatas : datasNatCoreReps P cert (scanFeatures P) = true)
+    {fromR toR : Rep} {e : Lower.Expr} {st st' : TState} {res : Lower.Expr}
     {dDepth : Nat} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
-    {Q : Fir.Val → Prop} :
-    let cx : TCx := { P, cert, feat := scanFeatures P, sched }
-    coerceEAux 0 cx fromR toR e st = .ok (res, st') →
-    isNatCoreRep fromR = true →
-    isNatCoreRep toR = true →
-    DemandLe st'.demand lp.demand →
-    EvalExprN world dDepth [] locals (qualifyExprF F res) h r h' →
-    (∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
-      ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm) →
-    (∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) →
+    {Q : Fir.Val → Prop}
+    (hco : coerceE { P, cert, feat := scanFeatures P, sched } fromR toR e st = .ok (res, st'))
+    (hcf : isNatCoreRep fromR = true) (hct : isNatCoreRep toR = true)
+    (hdem : DemandLe st'.demand lp.demand)
+    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
+    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+      ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm)
+    (hTarget : ∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) :
     ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' := by
-  intro cx hco hcf hct hdem ev he hTarget
-  unfold coerceEAux at hco
+  let cx : TCx := { P, cert, feat := scanFeatures P, sched }
+  unfold coerceE at hco
   by_cases heq : (fromR == toR) = true
   · simp only [heq, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
     obtain ⟨rfl, rfl⟩ := hco
@@ -7492,7 +9158,11 @@ private theorem eval_coerceEAux_zero {P : Program} {cert : ShapeCert} {sched : C
             let nm := ctorNameOf idx entry.key
             return (Aiur.Generic.Pattern.construct (.named (enumName ind) []) nm [], mk nm [])
           return matchE e arms
-        | .data d, .obj => fL (throw s!"coerce: recursive data {d} → Obj exceeded depth")
+        | .data d, .obj =>
+          if validData cx.P cx.cert d then do
+            fM fun d0 => { d0 with needObj := true, needDataCoerce := true, needU32OfField := d0.needU32OfField || datasHasW32 cx }
+            return callE (dataToObjFnName d) [e]
+          else fL (throw s!"coerce: invalid data {d}")
         | .obj, .irr => do
           fM fun d => { d with needObj := true }; return matchE e [(pC "E" [], .tuple [])]
         | .obj, .nat _ | .obj, .w8 | .obj, .w16 => do
@@ -7512,7 +9182,11 @@ private theorem eval_coerceEAux_zero {P : Program} {cert : ShapeCert} {sched : C
             let nm := ctorNameOf idx entry.key
             return (pC nm [], Aiur.Generic.Expr.construct (enumName ind) (some []) nm [])
           return matchE e arms
-        | .obj, .data d => fL (throw s!"coerce: recursive Obj → data {d} exceeded depth")
+        | .obj, .data d =>
+          if validData cx.P cx.cert d then do
+            fM fun d0 => { d0 with needObj := true, needDataCoerce := true, needU32OfField := d0.needU32OfField || datasHasW32 cx }
+            return callE (objToDataFnName d) [e]
+          else fL (throw s!"coerce: invalid data {d}")
         | _, _ => fL (throw s!"unsupported coercion from {reprStr fromR} to {reprStr toR}")) st = .ok (res, st') →
         (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error err => .error err) →
         (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
@@ -7741,6 +9415,22 @@ private theorem eval_coerceEAux_zero {P : Program} {cert : ShapeCert} {sched : C
             obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evB
             cases hargs
             exact ⟨.ctor c [], hvQ, .obj (.ctor hget hkey (by simp [har]) .nil), ext1⟩
+        · -- .data d, .obj
+          rename_i d
+          by_cases hv : validData cx.P cx.cert d = true
+          · simp only [hv, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.bind,
+              Except.pure, hfM, Except.ok.injEq, Prod.mk.injEq] at h0
+            obtain ⟨rfl, rfl⟩ := h0
+            have hdemDC : lp.demand.needDataCoerce = true := hdem.needDataCoerce rfl
+            simp only [callE, qualifyExprF, qualifyExpr, qualifyName_dataToObjFnName,
+              Option.map_some, Aiur.Generic.Expr.map, List.map] at ev
+            obtain ⟨d', w0, hm, _, evE, evCal⟩ := evalExprN_call1_inv ev
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨htvrObj, ext2⟩ :=
+              (eval_dataCoerce_sound_N lw hwf hnd hdatas hdemDC d').1 d w0 r hm h' v hv htvr evCal
+            exact ⟨v, hvQ, htvrObj, ext1.trans ext2⟩
+          · have hvf : validData cx.P cx.cert d = false := Bool.eq_false_iff.mpr hv
+            simp [hvf, hfL, throw, throwThe, MonadExceptOf.throw] at h0
         · -- .obj, .irr
           simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
             Except.ok.injEq, Prod.mk.injEq] at h0
@@ -7972,770 +9662,24 @@ private theorem eval_coerceEAux_zero {P : Program} {cert : ShapeCert} {sched : C
             refine ⟨.ctor c [], hvQ, ?_, ext1⟩
             rw [hkeyEq]
             exact .enumVal hE (by rw [← hkeyEq, hkey']; exact hkMem) hget' hkeyEq har0
+        · -- .obj, .data d
+          rename_i d
+          by_cases hv : validData cx.P cx.cert d = true
+          · simp only [hv, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.bind,
+              Except.pure, hfM, Except.ok.injEq, Prod.mk.injEq] at h0
+            obtain ⟨rfl, rfl⟩ := h0
+            have hdemDC : lp.demand.needDataCoerce = true := hdem.needDataCoerce rfl
+            simp only [callE, qualifyExprF, qualifyExpr, qualifyName_objToDataFnName,
+              Option.map_some, Aiur.Generic.Expr.map, List.map] at ev
+            obtain ⟨d', w0, hm, _, evE, evCal⟩ := evalExprN_call1_inv ev
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨htvrD, ext2⟩ :=
+              (eval_dataCoerce_sound_N lw hwf hnd hdatas hdemDC d').2 d w0 r hm h' v hv htvr
+                (hTarget v hvQ) evCal
+            exact ⟨v, hvQ, htvrD, ext1.trans ext2⟩
+          · have hvf : validData cx.P cx.cert d = false := Bool.eq_false_iff.mpr hv
+            simp [hvf, hfL, throw, throwThe, MonadExceptOf.throw] at h0
     exact go fromR toR hco (fun _ _ => rfl) (fun _ => rfl) (fun _ _ => rfl) hcf hct he hTarget
-
-theorem eval_coerceEAux {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {world : World F}
-    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
-    (hwf : cert.WF) (_hkeys : (P.ctors.map (·.key)).Nodup) (hnd : (objCtorNames P).Nodup)
-    (hdatas : datasNatCoreReps P cert (scanFeatures P) = true) :
-    ∀ (fuel : Nat) (fromR toR : Rep) (e : Lower.Expr) (st st' : TState) (res : Lower.Expr)
-      {dDepth : Nat} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
-      {Q : Fir.Val → Prop},
-      let cx : TCx := { P, cert, feat := scanFeatures P, sched }
-      coerceEAux fuel cx fromR toR e st = .ok (res, st') →
-      isNatCoreRep fromR = true →
-      isNatCoreRep toR = true →
-      DemandLe st'.demand lp.demand →
-      EvalExprN world dDepth [] locals (qualifyExprF F res) h r h' →
-      (∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
-        ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm) →
-      (∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) →
-      ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' := by
-  intro fuel
-  induction fuel with
-  | zero => exact eval_coerceEAux_zero fc lw hnd
-  | succ fuel' ih =>
-    intro fromR toR e st st' res dDepth locals h h' r Q cx hco hcf hct hdem ev he hTarget
-    unfold coerceEAux at hco
-    by_cases heq : (fromR == toR) = true
-    · simp only [heq, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
-      obtain ⟨rfl, rfl⟩ := hco
-      have hfrEq : fromR = toR := beq_iff_eq.mp heq
-      subst hfrEq
-      exact he r h' ev
-    · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hco
-      -- Split on the two recursive `.data d ↔ .obj` cases; all other cases delegate directly to `fuel = 0`!
-      cases fromR with
-      | data d =>
-        cases toR with
-        | obj =>
-          have go : ∀ {fFL : Nat → TLowerM (List String)}
-              {fL : {α : Type} → Except String α → TLowerM α}
-              {fM : (Demand → Demand) → TLowerM Unit},
-              (do fM fun d0 => { d0 with needObj := true }
-                  let some D := cx.cert.data? d | fL (throw s!"coerce: unknown data {d}")
-                  let arms ← D.ctors.mapM fun ((k, fl) : CtorKey × List Shape) => do
-                    let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce data: missing ctor")
-                    let nm := ctorNameOf idx entry.key
-                    let fvars ← fFL fl.length
-                    let fieldExprs ← (fl.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let raw : Lower.Expr := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      return Aiur.Generic.Expr.store asObj
-                    return (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
-                      mk nm fieldExprs)
-                  return matchE e arms) st = .ok (res, st') →
-              (∀ n s, fFL n s = .ok ((List.range n).map (fun i => localName (s.nextLocal + i)),
-                { s with nextLocal := s.nextLocal + n })) →
-              (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error err => .error err) →
-              (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
-              ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' .obj v r ∧ Heap.Extends h h' := by
-            intro fFL fL fM h0 hfFL hfL hfM
-            obtain ⟨s1, _, _, h0⟩ := tMark_step_inv h0 hfM
-              (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-            cases hD : cx.cert.data? d with
-            | none => simp [hD, hfL, throw, throwThe, MonadExceptOf.throw] at h0
-            | some D =>
-              simp only [hD] at h0
-              obtain ⟨arms, s2, hmap, h0⟩ := tBind_step_inv h0
-              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
-              obtain ⟨rfl, rfl⟩ := h0
-              simp only [matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-              obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-              obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
-              obtain ⟨D', c, fl, idx, entry, fs, ws, hD', hcMem, hget, hkey, hflen, hfllen, hfields, rfl, rfl⟩ :=
-                TVR_data_inv htvr
-              rw [hD, Option.some.injEq] at hD'; subst hD'
-              have hwsLen : ws.length = fl.length := by
-                have ⟨h1, h2⟩ := hfields.length_eq; omega
-              -- Step 1: evaluate the per-field `mapM` back to `VRs`.
-              have hfieldEv :
-                  ∀ (fl' : List Shape) (fvars : List String) (fs' : List Fir.Val) (ws' : List (SourceValue F))
-                    (sA sB : TState) (fes : List Lower.Expr)
-                    (loc' : Environment F Nat) (hA hB : Heap F) (ps : List (SourceValue F)),
-                    (∀ sh ∈ fl', sh ∈ fl) →
-                    TVRDataFields P cert (scanFeatures P) hA d fl' fs' ws' →
-                    EvalCapArgs loc' fvars ws' →
-                    ((fl'.zip fvars).mapM (m := TLowerM) fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      pure (Aiur.Generic.Expr.store asObj)) sA = .ok (fes, sB) →
-                    DemandLe sB.demand lp.demand →
-                    EvalArgsN world dDepth [] loc' (fes.map (qualifyExprF F)) hA ps hB →
-                    VRs P objQName bytesQName hB fs' ps ∧ Heap.Extends hA hB := by
-                intro fl'; induction fl' with
-                | nil =>
-                  intro fvars fs' ws' sA sB fes loc' hA hB ps _ hdf hcap hfm _ hargs
-                  cases hdf
-                  cases fvars with
-                  | nil =>
-                    simp only [List.zip_nil_left, List.mapM, List.mapM.loop, pure, StateT.pure,
-                      Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm
-                    obtain ⟨rfl, rfl⟩ := hfm
-                    cases hargs
-                    exact ⟨.nil, Heap.Extends.refl _⟩
-                  | cons _ _ => exact False.elim hcap
-                | cons sh sht ihf =>
-                  intro fvars fs' ws' sA sB fes loc' hA hB ps hsub hdf hcap hfm hdemB hargs
-                  cases fvars with
-                  | nil => cases hdf <;> exact False.elim hcap
-                  | cons fv fvt =>
-                    cases hcap_eq : ws' with
-                    | nil => rw [hcap_eq] at hdf; cases hdf
-                    | cons wRaw wRest =>
-                      rw [hcap_eq] at hdf hcap
-                      obtain ⟨hlocFv, hcapRest⟩ := hcap
-                      simp only [List.zip_cons_cons, List.mapM_cons] at hfm
-                      obtain ⟨fe1, sMid, hfe1, hfm⟩ := tBind_step_inv hfm
-                      obtain ⟨fet, sEnd, hfet, hfm⟩ := tBind_step_inv hfm
-                      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm
-                      obtain ⟨rfl, rfl⟩ := hfm
-                      obtain ⟨asObj, sMid', hco1, hfe1⟩ := tBind_step_inv hfe1
-                      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfe1
-                      obtain ⟨rfl, rfl⟩ := hfe1
-                      have hleRest : TStateLe sMid' sEnd := by
-                        have aux : ∀ (prs : List (Shape × String)) (x0 x1 : TState) (es0 : List Lower.Expr),
-                            (prs.mapM (m := TLowerM) fun ((s0, f0) : Shape × String) => do
-                              let fr := cx.rep s0
-                              let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE f0) else vE f0
-                              let asObj ← coerceEAux fuel' cx fr .obj raw
-                              pure (Aiur.Generic.Expr.store asObj)) x0 = .ok (es0, x1) →
-                            TStateLe x0 x1 := by
-                          intro prs; induction prs with
-                          | nil =>
-                            intro x0 x1 es0 hm'; simp only [List.mapM, List.mapM.loop, pure,
-                              StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                            obtain ⟨_, rfl⟩ := hm'; exact TStateLe.refl _
-                          | cons p0 pt0 ihp0 =>
-                            intro x0 x1 es0 hm'; rw [List.mapM_cons] at hm'
-                            obtain ⟨_, xa, ha, hm'⟩ := tBind_step_inv hm'
-                            obtain ⟨_, xb, hb, hm'⟩ := tBind_step_inv hm'
-                            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                            obtain ⟨_, rfl⟩ := hm'
-                            obtain ⟨_, xa', hca, ha⟩ := tBind_step_inv ha
-                            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-                            obtain ⟨_, rfl⟩ := ha
-                            exact (coerceEAux_spec _ _ _ _ _ _ _ _ hca).1.trans (ihp0 xa' xb _ hb)
-                        exact aux _ sMid' sEnd fet hfet
-                      simp only [List.map_cons] at hargs
-                      cases hargs with
-                      | cons evSt evRest =>
-                        rename_i p1 hMid psRest
-                        simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evSt
-                        obtain ⟨wObj, hPre, evObj, rfl, rfl⟩ := evalExprN_store_inv evSt
-                        have hcoreSh : isNatCoreRep (cx.rep sh) = true :=
-                          datasNatCoreReps_field hdatas hD hcMem (hsub sh List.mem_cons_self)
-                        cases hdf with
-                        | consInline hnp htvr1 hdfRest =>
-                          rename_i v1 vsRest
-                          obtain ⟨v1', hv1Eq, htvrObj, extObj⟩ :=
-                            ih (cx.rep sh) .obj _ sA sMid' asObj hco1 hcoreSh rfl
-                              (hleRest.demand.trans hdemB) evObj
-                              (Q := fun v' => v' = v1)
-                              (fun w1 hm1 evRaw => by
-                                dsimp only [cx, TCx.rep] at evRaw
-                                simp only [hnp, Bool.false_eq_true, ↓reduceIte, vE, qualifyExprF,
-                                  qualifyExpr, Aiur.Generic.Expr.map] at evRaw
-                                obtain ⟨hl', rfl⟩ := evalExprN_var_inv evRaw
-                                rw [hlocFv, Option.some.injEq, Prod.mk.injEq] at hl'
-                                obtain ⟨_, rfl⟩ := hl'
-                                exact ⟨v1, rfl, htvr1, Heap.Extends.refl _⟩)
-                              (fun _ _ => Or.inl rfl)
-                          subst hv1Eq
-                          have hvr1 := TVR_obj_inv htvrObj
-                          have extSt : Heap.Extends hA (hPre ++ [wObj]) :=
-                            extObj.trans (Heap.Extends.append_right hPre [wObj])
-                          obtain ⟨hvrsRest, extRest⟩ :=
-                            ihf fvt vsRest wRest sMid' sEnd fet loc' (hPre ++ [wObj]) hB psRest
-                              (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
-                              (hdfRest.extend extSt) hcapRest hfet hdemB evRest
-                          have htype : wObj.type = .enum objQName := hvr1.type_eq
-                          have hatAddr : hB[hPre.length]? = some wObj :=
-                            extRest.getElem?_eq (by simp)
-                          rw [htype]
-                          exact ⟨.cons hatAddr (hvr1.extend ((Heap.Extends.append_right hPre [wObj]).trans extRest)) hvrsRest,
-                            extSt.trans extRest⟩
-                        | consPtr hp hatA htvr1 hdfRest =>
-                          rename_i v1 vsRest addr1 wDeref
-                          obtain ⟨v1', hv1Eq, htvrObj, extObj⟩ :=
-                            ih (cx.rep sh) .obj _ sA sMid' asObj hco1 hcoreSh rfl
-                              (hleRest.demand.trans hdemB) evObj
-                              (Q := fun v' => v' = v1)
-                              (fun w1 hm1 evRaw => by
-                                dsimp only [cx, TCx.rep] at evRaw
-                                simp only [hp, ↓reduceIte, vE, qualifyExprF, qualifyExpr,
-                                  Aiur.Generic.Expr.map] at evRaw
-                                obtain ⟨vp, evVar, hload⟩ := evalExprN_load_inv evRaw
-                                obtain ⟨hl', rfl⟩ := evalExprN_var_inv evVar
-                                rw [hlocFv, Option.some.injEq, Prod.mk.injEq] at hl'
-                                obtain ⟨_, rfl⟩ := hl'
-                                simp [loadValue, hatA] at hload
-                                subst hload
-                                exact ⟨v1, rfl, htvr1, Heap.Extends.refl _⟩)
-                              (fun _ _ => Or.inl rfl)
-                          subst hv1Eq
-                          have hvr1 := TVR_obj_inv htvrObj
-                          have extSt : Heap.Extends hA (hPre ++ [wObj]) :=
-                            extObj.trans (Heap.Extends.append_right hPre [wObj])
-                          obtain ⟨hvrsRest, extRest⟩ :=
-                            ihf fvt vsRest wRest sMid' sEnd fet loc' (hPre ++ [wObj]) hB psRest
-                              (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
-                              (hdfRest.extend extSt) hcapRest hfet hdemB evRest
-                          have htype : wObj.type = .enum objQName := hvr1.type_eq
-                          have hatAddr : hB[hPre.length]? = some wObj :=
-                            extRest.getElem?_eq (by simp)
-                          rw [htype]
-                          exact ⟨.cons hatAddr (hvr1.extend ((Heap.Extends.append_right hPre [wObj]).trans extRest)) hvrsRest,
-                            extSt.trans extRest⟩
-              -- Step 2: invert `selectArm` over `D.ctors` to find the matched constructor arm.
-              have harmsInv : ∀ (cs : List (CtorKey × List Shape)) (sA sB : TState)
-                  (as_ : List (Lower.Pat × Lower.Expr)) (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
-                  (∀ x ∈ cs, x ∈ D.ctors) →
-                  (cs.mapM (m := TLowerM) fun ((k, fl') : CtorKey × List Shape) => do
-                    let some (idx', entry') := cx.ctorEntry? k | fL (throw "coerce data: missing ctor")
-                    let nm := ctorNameOf idx' entry'.key
-                    let fvars ← fFL fl'.length
-                    let fieldExprs ← (fl'.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      return Aiur.Generic.Expr.store asObj
-                    return (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
-                      mk nm fieldExprs)) sA = .ok (as_, sB) →
-                  DemandLe sB.demand lp.demand →
-                  SourceSemantics.selectArm world [] hm (.construct (dataQName d) (ctorNameOf idx c.key) ws)
-                    (as_.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok (some (bs, body)) →
-                  ∃ fvars fes sF1 sF2,
-                    fvars.Nodup ∧ fvars.length = fl.length ∧
-                    bs = fvars.zip ws ∧
-                    body = qualifyExprF F (mk (ctorNameOf idx c.key) fes) ∧
-                    DemandLe sF2.demand lp.demand ∧
-                    ((fl.zip fvars).mapM (m := TLowerM) fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE fv) else vE fv
-                      let asObj ← coerceEAux fuel' cx fr .obj raw
-                      pure (Aiur.Generic.Expr.store asObj)) sF1 = .ok (fes, sF2) := by
-                intro cs; induction cs with
-                | nil =>
-                  intro sA sB as_ bs body _ hm0 _ hs
-                  simp only [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure,
-                    Except.ok.injEq, Prod.mk.injEq] at hm0
-                  obtain ⟨rfl, rfl⟩ := hm0; cases hs
-                | cons cf ct ihc =>
-                  intro sA sB as_ bs body hsub hm0 hdemB hs
-                  rcases cf with ⟨k, fl'⟩
-                  rw [List.mapM_cons] at hm0
-                  obtain ⟨arm1, sArm, h1, hm0⟩ := tBind_step_inv hm0
-                  obtain ⟨at_, sEnd, htl, hm0⟩ := tBind_step_inv hm0
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm0
-                  obtain ⟨rfl, rfl⟩ := hm0
-                  -- Monotonicity of tail `htl`
-                  have hleTail : TStateLe sArm sEnd := by
-                    have aux : ∀ (l0 : List (CtorKey × List Shape)) (x0 x1 : TState) (a0 : List (Lower.Pat × Lower.Expr)),
-                        (l0.mapM (m := TLowerM) fun ((k0, fl0) : CtorKey × List Shape) => do
-                          let some (idx', entry') := cx.ctorEntry? k0 | fL (throw "coerce data: missing ctor")
-                          let nm := ctorNameOf idx' entry'.key
-                          let fvars ← fFL fl0.length
-                          let fieldExprs ← (fl0.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                            let fr := cx.rep sh
-                            let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE fv) else vE fv
-                            let asObj ← coerceEAux fuel' cx fr .obj raw
-                            return Aiur.Generic.Expr.store asObj
-                          return (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
-                            mk nm fieldExprs)) x0 = .ok (a0, x1) → TStateLe x0 x1 := by
-                      intro l0; induction l0 with
-                      | nil =>
-                        intro x0 x1 a0 hm'; simp only [List.mapM, List.mapM.loop, pure, StateT.pure,
-                          Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                        obtain ⟨_, rfl⟩ := hm'; exact TStateLe.refl _
-                      | cons c0 ct0 ih0 =>
-                        intro x0 x1 a0 hm'; rw [List.mapM_cons] at hm'
-                        obtain ⟨_, xa, ha, hm'⟩ := tBind_step_inv hm'
-                        obtain ⟨_, xb, hb, hm'⟩ := tBind_step_inv hm'
-                        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                        obtain ⟨_, rfl⟩ := hm'
-                        cases hce0 : cx.ctorEntry? c0.1 with
-                        | none => simp [hce0, hfL, throw, throwThe, MonadExceptOf.throw] at ha
-                        | some _ =>
-                          simp only [hce0] at ha
-                          obtain ⟨_, xa1, hfv0, ha⟩ := tBind_step_inv ha
-                          rw [hfFL] at hfv0; simp only [Except.ok.injEq, Prod.mk.injEq] at hfv0
-                          obtain ⟨rfl, rfl⟩ := hfv0
-                          obtain ⟨_, xa2, hfe0, ha⟩ := tBind_step_inv ha
-                          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-                          obtain ⟨_, rfl⟩ := ha
-                          have hleA : TStateLe x0 { x0 with nextLocal := x0.nextLocal + c0.2.length } :=
-                            ⟨Nat.le_add_right _ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
-                          have hleB : TStateLe { x0 with nextLocal := x0.nextLocal + c0.2.length } xa2 := by
-                            have auxF : ∀ (prs : List (Shape × String)) (y0 y1 : TState) (es0 : List Lower.Expr),
-                                (prs.mapM (m := TLowerM) fun ((s0, f0) : Shape × String) => do
-                                  let fr := cx.rep s0
-                                  let raw := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE f0) else vE f0
-                                  let asObj ← coerceEAux fuel' cx fr .obj raw
-                                  pure (Aiur.Generic.Expr.store asObj)) y0 = .ok (es0, y1) → TStateLe y0 y1 := by
-                              intro prs; induction prs with
-                              | nil =>
-                                intro y0 y1 es0 hfm'; simp only [List.mapM, List.mapM.loop, pure,
-                                  StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm'
-                                obtain ⟨_, rfl⟩ := hfm'; exact TStateLe.refl _
-                              | cons p0 pt0 ihp0 =>
-                                intro y0 y1 es0 hfm'; rw [List.mapM_cons] at hfm'
-                                obtain ⟨_, ya, hya, hfm'⟩ := tBind_step_inv hfm'
-                                obtain ⟨_, yb, hyb, hfm'⟩ := tBind_step_inv hfm'
-                                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm'
-                                obtain ⟨_, rfl⟩ := hfm'
-                                obtain ⟨_, ya', hca, hya⟩ := tBind_step_inv hya
-                                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hya
-                                obtain ⟨_, rfl⟩ := hya
-                                exact (coerceEAux_spec _ _ _ _ _ _ _ _ hca).1.trans (ihp0 ya' yb _ hyb)
-                            exact auxF _ _ xa2 _ hfe0
-                          exact (hleA.trans hleB).trans (ih0 xa2 xb _ hb)
-                    exact aux ct sArm sEnd at_ htl
-                  cases hce : cx.ctorEntry? k with
-                  | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at h1
-                  | some ie =>
-                    rcases ie with ⟨idx', entry'⟩
-                    simp only [hce] at h1
-                    obtain ⟨fvars, sFv, hfv, h1⟩ := tBind_step_inv h1
-                    rw [hfFL] at hfv
-                    simp only [Except.ok.injEq, Prod.mk.injEq] at hfv
-                    obtain ⟨rfl, rfl⟩ := hfv
-                    obtain ⟨fes, sFe, hfe, h1⟩ := tBind_step_inv h1
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-                    obtain ⟨rfl, rfl⟩ := h1
-                    set fvs := (List.range fl'.length).map fun i => localName (sA.nextLocal + i)
-                    have hpatMap :
-                        List.map (Aiur.Generic.Pattern.map Nat.cast)
-                          (List.map qualifyPat (fvs.map Aiur.Generic.Pattern.bind)) =
-                        fvs.map (Aiur.Generic.Pattern.bind : String → Aiur.Generic.Pattern F) := by
-                      induction fvs with
-                      | nil => rfl
-                      | cons _ _ _ => simp [qualifyPat, Aiur.Generic.Pattern.map]
-                    simp only [List.map_cons, SourceSemantics.selectArm, qualifyPatF, qualifyPat,
-                      qualifyTy, qualifyName_dataName, Aiur.Generic.Pattern.map, World.matchPattern,
-                      matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
-                      List.map_nil, List.isEmpty_nil, ↓reduceIte, hpatMap, List.length_map,
-                      bne_self_eq_false, Bool.false_or, bind, Except.bind, pure, Except.pure] at hs
-                    by_cases hcond : (ctorNameOf idx c.key != ctorNameOf idx' entry'.key || fvs.length != ws.length) = true
-                    · simp only [hcond, ↓reduceIte] at hs
-                      exact ihc sFe sEnd at_ bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) htl hdemB hs
-                    · have hcf0 : (ctorNameOf idx c.key != ctorNameOf idx' entry'.key || fvs.length != ws.length) = false :=
-                        Bool.eq_false_iff.mpr hcond
-                      rw [hcf0] at hs
-                      simp only [Bool.false_eq_true, ↓reduceIte] at hs
-                      simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
-                      obtain ⟨hnmEq, hlenEq⟩ := hcf0
-                      obtain ⟨hget', hkey'⟩ := ctorEntry?_sound hce
-                      rw [← hkey] at hnmEq
-                      obtain ⟨rfl, hentryEq⟩ := ctorNameOf_inj_of_nodup hnd hget hget' hnmEq
-                      subst hentryEq
-                      have hkEq : k = c.key := hkey'.symm.trans hkey
-                      have hflEq : fl' = fl := hwf d D hD c.key fl' fl (hkEq ▸ hsub (k, fl') List.mem_cons_self) hcMem
-                      subst hkEq hflEq
-                      have hndFvs : fvs.Nodup :=
-                        List.Nodup.map (fun _ _ heq => by have := localName_inj heq; omega) List.nodup_range
-                      rw [matchListWith_attach_eq_t, matchListWith_binds fvs ws hlenEq.symm] at hs
-                      obtain ⟨rfl, rfl⟩ := hs
-                      exact ⟨fvs, fes, _, sFe, hndFvs, by simp [fvs], rfl, by rw [hkey],
-                        hleTail.demand.trans hdemB, hfe⟩
-              have hmap' : List.map
-                  ((fun a => (Aiur.Generic.Pattern.map Nat.cast a.1, Aiur.Generic.Expr.map Nat.cast a.2)) ∘
-                    fun a => (qualifyPat a.1, qualifyExpr a.2)) arms =
-                  arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2) := rfl
-              rw [List.map_map, hmap'] at hsel
-              obtain ⟨fvars, fes, sF1, sF2, hfvNd, hfvLen, rfl, rfl, hdemF, hfe⟩ :=
-                harmsInv D.ctors s1 s2 arms _ _ (fun _ hx => hx) hmap hdem hsel
-              simp only [mk, qualifyExprF, qualifyExpr, qualifyName_obj, Option.map_some,
-                Aiur.Generic.Expr.map, List.map_map] at evB
-              obtain ⟨ps, hargsEv, rfl⟩ := evalExprN_construct_inv evB
-              have hargsEv' : EvalArgsN world dDepth [] (fvars.zip ws ++ locals)
-                  (fes.map (qualifyExprF F)) hm ps h' := hargsEv
-              have hcapWs : EvalCapArgs (fvars.zip ws ++ locals) fvars ws :=
-                EvalCapArgs.of_zip_nodup hfvNd (by omega)
-              obtain ⟨hvrs, ext2⟩ :=
-                hfieldEv fl fvars fs ws sF1 sF2 fes (fvars.zip ws ++ locals) hm h' ps
-                  (fun _ hx => hx) hfields hcapWs hfe hdemF hargsEv'
-              exact ⟨.ctor c fs, hvQ, .obj (.ctor hget hkey hflen hvrs), ext1.trans ext2⟩
-          exact go hco (freshLocals_poly _ (fun _ => rfl) (fun _ _ => rfl))
-            (fun _ _ => rfl) (fun _ _ => rfl)
-        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-          exact eval_coerceEAux_zero fc lw hnd (.data d) _ e st st' res
-            (by unfold coerceEAux; simp only [heq, Bool.false_eq_true, ↓reduceIte]; exact hco)
-            hcf hct hdem ev he hTarget
-      | obj =>
-        cases toR with
-        | data d =>
-          have go : ∀ {fFL : Nat → TLowerM (List String)}
-              {fL : {α : Type} → Except String α → TLowerM α}
-              {fM : (Demand → Demand) → TLowerM Unit},
-              (do fM fun d0 => { d0 with needObj := true }
-                  let some D := cx.cert.data? d | fL (throw s!"coerce: unknown data {d}")
-                  let arms ← D.ctors.mapM fun ((k, fl) : CtorKey × List Shape) => do
-                    let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce obj→data: missing ctor")
-                    let nm := ctorNameOf idx entry.key
-                    let fvars ← fFL fl.length
-                    let fieldExprs ← (fl.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed
-                    return (pC nm (fvars.map .bind),
-                      Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs)
-                  return matchE e arms) st = .ok (res, st') →
-              (∀ n s, fFL n s = .ok ((List.range n).map (fun i => localName (s.nextLocal + i)),
-                { s with nextLocal := s.nextLocal + n })) →
-              (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error err => .error err) →
-              (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
-              ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' (.data d) v r ∧ Heap.Extends h h' := by
-            intro fFL fL fM h0 hfFL hfL hfM
-            obtain ⟨s1, _, _, h0⟩ := tMark_step_inv h0 hfM
-              (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-            cases hD : cx.cert.data? d with
-            | none => simp [hD, hfL, throw, throwThe, MonadExceptOf.throw] at h0
-            | some D =>
-              simp only [hD] at h0
-              obtain ⟨arms, s2, hmap, h0⟩ := tBind_step_inv h0
-              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
-              obtain ⟨rfl, rfl⟩ := h0
-              simp only [matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-              obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-              obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
-              have hvr := TVR_obj_inv htvr
-              -- Invert `selectArm` over `D.ctors`
-              have harmsInv : ∀ (cs : List (CtorKey × List Shape)) (sA sB : TState)
-                  (as_ : List (Lower.Pat × Lower.Expr)) (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
-                  (∀ x ∈ cs, x ∈ D.ctors) →
-                  (cs.mapM (m := TLowerM) fun ((k, fl') : CtorKey × List Shape) => do
-                    let some (idx', entry') := cx.ctorEntry? k | fL (throw "coerce obj→data: missing ctor")
-                    let nm := ctorNameOf idx' entry'.key
-                    let fvars ← fFL fl'.length
-                    let fieldExprs ← (fl'.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed
-                    return (pC nm (fvars.map .bind),
-                      Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs)) sA = .ok (as_, sB) →
-                  DemandLe sB.demand lp.demand →
-                  SourceSemantics.selectArm world [] hm w0
-                    (as_.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok (some (bs, body)) →
-                  ∃ k fl' idx' entry' ps fvars fes sF1 sF2,
-                    (k, fl') ∈ D.ctors ∧ P.ctors[idx']? = some entry' ∧ entry'.key = k ∧
-                    w0 = .construct objQName (ctorNameOf idx' entry'.key) ps ∧
-                    ps.length = fl'.length ∧ fvars.Nodup ∧ fvars.length = fl'.length ∧
-                    bs = fvars.zip ps ∧
-                    body = qualifyExprF F (.construct (dataName d) (some []) (ctorNameOf idx' entry'.key) fes) ∧
-                    DemandLe sF2.demand lp.demand ∧
-                    ((fl'.zip fvars).mapM (m := TLowerM) fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      pure (if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed)) sF1 =
-                      .ok (fes, sF2) := by
-                intro cs; induction cs with
-                | nil =>
-                  intro sA sB as_ bs body _ hm0 _ hs
-                  simp only [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure,
-                    Except.ok.injEq, Prod.mk.injEq] at hm0
-                  obtain ⟨rfl, rfl⟩ := hm0; cases hs
-                | cons cf ct ihc =>
-                  intro sA sB as_ bs body hsub hm0 hdemB hs
-                  rcases cf with ⟨k, fl'⟩
-                  rw [List.mapM_cons] at hm0
-                  obtain ⟨arm1, sArm, h1, hm0⟩ := tBind_step_inv hm0
-                  obtain ⟨at_, sEnd, htl, hm0⟩ := tBind_step_inv hm0
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm0
-                  obtain ⟨rfl, rfl⟩ := hm0
-                  have hleTail : TStateLe sArm sEnd := by
-                    have aux : ∀ (l0 : List (CtorKey × List Shape)) (x0 x1 : TState) (a0 : List (Lower.Pat × Lower.Expr)),
-                        (l0.mapM (m := TLowerM) fun ((k0, fl0) : CtorKey × List Shape) => do
-                          let some (idx', entry') := cx.ctorEntry? k0 | fL (throw "coerce obj→data: missing ctor")
-                          let nm := ctorNameOf idx' entry'.key
-                          let fvars ← fFL fl0.length
-                          let fieldExprs ← (fl0.zip fvars).mapM fun ((sh, fv) : Shape × String) => do
-                            let fr := cx.rep sh
-                            let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                            return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed
-                          return (pC nm (fvars.map .bind),
-                            Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs)) x0 = .ok (a0, x1) →
-                          TStateLe x0 x1 := by
-                      intro l0; induction l0 with
-                      | nil =>
-                        intro x0 x1 a0 hm'; simp only [List.mapM, List.mapM.loop, pure, StateT.pure,
-                          Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                        obtain ⟨_, rfl⟩ := hm'; exact TStateLe.refl _
-                      | cons c0 ct0 ih0 =>
-                        intro x0 x1 a0 hm'; rw [List.mapM_cons] at hm'
-                        obtain ⟨_, xa, ha, hm'⟩ := tBind_step_inv hm'
-                        obtain ⟨_, xb, hb, hm'⟩ := tBind_step_inv hm'
-                        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                        obtain ⟨_, rfl⟩ := hm'
-                        cases hce0 : cx.ctorEntry? c0.1 with
-                        | none => simp [hce0, hfL, throw, throwThe, MonadExceptOf.throw] at ha
-                        | some _ =>
-                          simp only [hce0] at ha
-                          obtain ⟨_, xa1, hfv0, ha⟩ := tBind_step_inv ha
-                          rw [hfFL] at hfv0; simp only [Except.ok.injEq, Prod.mk.injEq] at hfv0
-                          obtain ⟨rfl, rfl⟩ := hfv0
-                          obtain ⟨_, xa2, hfe0, ha⟩ := tBind_step_inv ha
-                          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-                          obtain ⟨_, rfl⟩ := ha
-                          have hleA : TStateLe x0 { x0 with nextLocal := x0.nextLocal + c0.2.length } :=
-                            ⟨Nat.le_add_right _ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
-                          have hleB : TStateLe { x0 with nextLocal := x0.nextLocal + c0.2.length } xa2 := by
-                            have auxF : ∀ (prs : List (Shape × String)) (y0 y1 : TState) (es0 : List Lower.Expr),
-                                (prs.mapM (m := TLowerM) fun ((s0, f0) : Shape × String) => do
-                                  let fr := cx.rep s0
-                                  let typed ← coerceEAux fuel' cx .obj fr (.load (vE f0))
-                                  pure (if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed)) y0 =
-                                  .ok (es0, y1) → TStateLe y0 y1 := by
-                              intro prs; induction prs with
-                              | nil =>
-                                intro y0 y1 es0 hfm'; simp only [List.mapM, List.mapM.loop, pure,
-                                  StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm'
-                                obtain ⟨_, rfl⟩ := hfm'; exact TStateLe.refl _
-                              | cons p0 pt0 ihp0 =>
-                                intro y0 y1 es0 hfm'; rw [List.mapM_cons] at hfm'
-                                obtain ⟨_, ya, hya, hfm'⟩ := tBind_step_inv hfm'
-                                obtain ⟨_, yb, hyb, hfm'⟩ := tBind_step_inv hfm'
-                                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm'
-                                obtain ⟨_, rfl⟩ := hfm'
-                                obtain ⟨_, ya', hca, hya⟩ := tBind_step_inv hya
-                                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hya
-                                obtain ⟨_, rfl⟩ := hya
-                                exact (coerceEAux_spec _ _ _ _ _ _ _ _ hca).1.trans (ihp0 ya' yb _ hyb)
-                            exact auxF _ _ xa2 _ hfe0
-                          exact (hleA.trans hleB).trans (ih0 xa2 xb _ hb)
-                    exact aux ct sArm sEnd at_ htl
-                  cases hce : cx.ctorEntry? k with
-                  | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at h1
-                  | some ie =>
-                    rcases ie with ⟨idx', entry'⟩
-                    simp only [hce] at h1
-                    obtain ⟨fvars, sFv, hfv, h1⟩ := tBind_step_inv h1
-                    rw [hfFL] at hfv
-                    simp only [Except.ok.injEq, Prod.mk.injEq] at hfv
-                    obtain ⟨rfl, rfl⟩ := hfv
-                    obtain ⟨fes, sFe, hfe, h1⟩ := tBind_step_inv h1
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-                    obtain ⟨rfl, rfl⟩ := h1
-                    set fvs := (List.range fl'.length).map fun i => localName (sA.nextLocal + i)
-                    have hpatMap :
-                        List.map (Aiur.Generic.Pattern.map Nat.cast)
-                          (List.map qualifyPat (fvs.map Aiur.Generic.Pattern.bind)) =
-                        fvs.map (Aiur.Generic.Pattern.bind : String → Aiur.Generic.Pattern F) := by
-                      induction fvs with
-                      | nil => rfl
-                      | cons _ _ _ => simp [qualifyPat, Aiur.Generic.Pattern.map]
-                    cases w0 with
-                    | field _ | tuple _ | ptr _ _ =>
-                      simp only [List.map_cons, SourceSemantics.selectArm, pC, qualifyPatF, qualifyPat,
-                        qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern,
-                        matchPatternWith, bind, Except.bind, pure, Except.pure] at hs
-                      exact ihc sFe sEnd at_ bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) htl hdemB hs
-                    | construct en cn ps =>
-                      simp only [List.map_cons, SourceSemantics.selectArm, pC, qualifyPatF, qualifyPat,
-                        qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern,
-                        matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
-                        List.map_nil, List.isEmpty_nil, ↓reduceIte, hpatMap, List.length_map,
-                        bind, Except.bind, pure, Except.pure] at hs
-                      by_cases hcond : (en != objQName || cn != ctorNameOf idx' entry'.key || fvs.length != ps.length) = true
-                      · simp only [hcond, ↓reduceIte] at hs
-                        exact ihc sFe sEnd at_ bs body (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) htl hdemB hs
-                      · have hcf0 : (en != objQName || cn != ctorNameOf idx' entry'.key || fvs.length != ps.length) = false :=
-                          Bool.eq_false_iff.mpr hcond
-                        rw [hcf0] at hs
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hs
-                        simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hcf0
-                        obtain ⟨⟨rfl, rfl⟩, hlenEq⟩ := hcf0
-                        rw [matchListWith_attach_eq_t, matchListWith_binds fvs ps hlenEq.symm] at hs
-                        obtain ⟨rfl, rfl⟩ := hs
-                        obtain ⟨hget', hkey'⟩ := ctorEntry?_sound hce
-                        have hndFvs : fvs.Nodup :=
-                          List.Nodup.map (fun _ _ heq => by have := localName_inj heq; omega) List.nodup_range
-                        exact ⟨k, fl', idx', entry', ps, fvs, fes, _, sFe,
-                          hsub (k, fl') List.mem_cons_self, hget', hkey', rfl, by simpa [fvs] using hlenEq.symm,
-                          hndFvs, by simp [fvs], rfl, rfl, hleTail.demand.trans hdemB, hfe⟩
-              have hmap' : List.map
-                  ((fun a => (Aiur.Generic.Pattern.map Nat.cast a.1, Aiur.Generic.Expr.map Nat.cast a.2)) ∘
-                    fun a => (qualifyPat a.1, qualifyExpr a.2)) arms =
-                  arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2) := rfl
-              rw [List.map_map, hmap'] at hsel
-              obtain ⟨k, fl, idx, entry, ps, fvars, fes, sF1, sF2, hmemD, hget, hkey, rfl, hpsLen,
-                hfvNd, hfvLen, rfl, rfl, hdemF, hfe⟩ :=
-                harmsInv D.ctors s1 s2 arms _ _ (fun _ hx => hx) hmap hdem hsel
-              obtain ⟨c, fs, rfl, hckey, hflen, hvrs⟩ := VR_ctor_inv hnd hget hvr
-              have hck : c.key = k := hckey.trans hkey
-              -- Use `CoerceTargetOk` + `cert.WF` to recover `ValsOk cert dummyEnc fl fs`!
-              obtain ⟨D', c', fl', fs', hD', hmemD', hvalsOk', hcEq⟩ := (hTarget _ hvQ).data_inv
-              cases hcEq
-              rw [hD, Option.some.injEq] at hD'; subst hD'
-              have hflEq : fl' = fl := hwf d D hD c.key fl' fl hmemD' (hck ▸ hmemD)
-              subst fl'
-              -- Evaluate `fes` back to `TVRDataFields`
-              have hfieldEv :
-                  ∀ (fl' : List Shape) (fvars' : List String) (fs' : List Fir.Val) (ps' : List (SourceValue F))
-                    (sA sB : TState) (fes' : List Lower.Expr)
-                    (loc' : Environment F Nat) (hA hB : Heap F) (wsOut : List (SourceValue F)),
-                    (∀ sh ∈ fl', sh ∈ fl) →
-                    VRs P objQName bytesQName hA fs' ps' →
-                    Fir.Shape.ValsOk cert dummyEnc fl' fs' →
-                    EvalCapArgs loc' fvars' ps' →
-                    ((fl'.zip fvars').mapM (m := TLowerM) fun ((sh, fv) : Shape × String) => do
-                      let fr := cx.rep sh
-                      let typed ← coerceEAux fuel' cx .obj fr (.load (vE fv))
-                      pure (if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed)) sA =
-                      .ok (fes', sB) →
-                    DemandLe sB.demand lp.demand →
-                    EvalArgsN world dDepth [] loc' (fes'.map (qualifyExprF F)) hA wsOut hB →
-                    TVRDataFields P cert (scanFeatures P) hB d fl' fs' wsOut ∧ Heap.Extends hA hB := by
-                intro fl'; induction fl' with
-                | nil =>
-                  intro fvars' fs' ps' sA sB fes' loc' hA hB wsOut _ hvrs' hvok hcap hfm _ hargs
-                  cases hvok; cases hvrs'
-                  cases fvars' with
-                  | nil =>
-                    simp only [List.zip_nil_left, List.mapM, List.mapM.loop, pure, StateT.pure,
-                      Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm
-                    obtain ⟨rfl, rfl⟩ := hfm
-                    cases hargs
-                    exact ⟨.nil, Heap.Extends.refl _⟩
-                  | cons _ _ => exact False.elim hcap
-                | cons sh sht ihf =>
-                  intro fvars' fs' ps' sA sB fes' loc' hA hB wsOut hsub hvrs' hvok hcap hfm hdemB hargs
-                  cases hvok with | @cons _ v1 _ vsRest hv1 hvRest =>
-                  cases hvrs' with | @cons _ _ addr1 wObj1 psRest hatA hvr1 hvrsRest =>
-                  cases fvars' with
-                  | nil => exact False.elim hcap
-                  | cons fv fvt =>
-                    obtain ⟨hlocFv, hcapRest⟩ := hcap
-                    simp only [List.zip_cons_cons, List.mapM_cons] at hfm
-                    obtain ⟨fe1, sMid, hfe1, hfm⟩ := tBind_step_inv hfm
-                    obtain ⟨fet, sEnd, hfet, hfm⟩ := tBind_step_inv hfm
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfm
-                    obtain ⟨rfl, rfl⟩ := hfm
-                    obtain ⟨typed, sMid', hco1, hfe1⟩ := tBind_step_inv hfe1
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfe1
-                    obtain ⟨rfl, rfl⟩ := hfe1
-                    have hleRest : TStateLe sMid' sEnd := by
-                      have aux : ∀ (prs : List (Shape × String)) (x0 x1 : TState) (es0 : List Lower.Expr),
-                          (prs.mapM (m := TLowerM) fun ((s0, f0) : Shape × String) => do
-                            let fr := cx.rep s0
-                            let typed ← coerceEAux fuel' cx .obj fr (.load (vE f0))
-                            pure (if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then Aiur.Generic.Expr.store typed else typed)) x0 =
-                            .ok (es0, x1) → TStateLe x0 x1 := by
-                        intro prs; induction prs with
-                        | nil =>
-                          intro x0 x1 es0 hm'; simp only [List.mapM, List.mapM.loop, pure,
-                            StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                          obtain ⟨_, rfl⟩ := hm'; exact TStateLe.refl _
-                        | cons p0 pt0 ihp0 =>
-                          intro x0 x1 es0 hm'; rw [List.mapM_cons] at hm'
-                          obtain ⟨_, xa, ha, hm'⟩ := tBind_step_inv hm'
-                          obtain ⟨_, xb, hb, hm'⟩ := tBind_step_inv hm'
-                          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm'
-                          obtain ⟨_, rfl⟩ := hm'
-                          obtain ⟨_, xa', hca, ha⟩ := tBind_step_inv ha
-                          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-                          obtain ⟨_, rfl⟩ := ha
-                          exact (coerceEAux_spec _ _ _ _ _ _ _ _ hca).1.trans (ihp0 xa' xb _ hb)
-                      exact aux _ sMid' sEnd fet hfet
-                    simp only [List.map_cons] at hargs
-                    cases hargs with
-                    | cons ev1 evRest =>
-                      rename_i wOut1 hMid wsRest
-                      have hcoreSh : isNatCoreRep (cx.rep sh) = true :=
-                        datasNatCoreReps_field hdatas hD (hck ▸ hmemD) (hsub sh List.mem_cons_self)
-                      have hloadCb : ∀ w1 hm1,
-                          EvalExprN world dDepth [] loc' (qualifyExprF F (.load (vE fv))) hA w1 hm1 →
-                          ∃ v', v' = v1 ∧ TVR P cert (scanFeatures P) hm1 .obj v' w1 ∧ Heap.Extends hA hm1 := by
-                        intro w1 hm1 evLd
-                        simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evLd
-                        obtain ⟨vp, evV, hload⟩ := evalExprN_load_inv evLd
-                        obtain ⟨hl', rfl⟩ := evalExprN_var_inv evV
-                        rw [hlocFv, Option.some.injEq, Prod.mk.injEq] at hl'
-                        obtain ⟨_, rfl⟩ := hl'
-                        have htyEq : wObj1.type = .enum objQName := hvr1.type_eq
-                        simp [loadValue, hatA, htyEq] at hload
-                        subst hload
-                        exact ⟨v1, rfl, .obj hvr1, Heap.Extends.refl _⟩
-                      cases hp : dataFieldNeedsPtr P cert (scanFeatures P) d (repOf P cert (scanFeatures P) sh) with
-                      | false =>
-                        dsimp only [cx, TCx.rep] at ev1
-                        simp only [hp, Bool.false_eq_true, ↓reduceIte] at ev1
-                        obtain ⟨v1', hv1Eq, htvr1, ext1'⟩ :=
-                          ih .obj (cx.rep sh) _ sA sMid' typed hco1 rfl hcoreSh
-                            (hleRest.demand.trans hdemB) ev1 hloadCb
-                            (fun v' hEq => hEq ▸ CoerceTargetOk.of_valOk hv1)
-                        subst hv1Eq
-                        obtain ⟨hdfRest, extRest⟩ :=
-                          ihf fvt vsRest psRest sMid' sEnd fet loc' hMid hB wsRest
-                            (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
-                            (hvrsRest.extend ext1') hvRest hcapRest hfet hdemB evRest
-                        exact ⟨.consInline hp (htvr1.extend extRest) hdfRest, ext1'.trans extRest⟩
-                      | true =>
-                        dsimp only [cx, TCx.rep] at ev1
-                        simp only [hp, ↓reduceIte, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev1
-                        obtain ⟨wTyped, hPre, evTy, rfl, rfl⟩ := evalExprN_store_inv ev1
-                        obtain ⟨v1', hv1Eq, htvr1, ext1'⟩ :=
-                          ih .obj (cx.rep sh) _ sA sMid' typed hco1 rfl hcoreSh
-                            (hleRest.demand.trans hdemB) evTy hloadCb
-                            (fun v' hEq => hEq ▸ CoerceTargetOk.of_valOk hv1)
-                        subst hv1Eq
-                        have extSt : Heap.Extends hA (hPre ++ [wTyped]) :=
-                          ext1'.trans (Heap.Extends.append_right hPre [wTyped])
-                        obtain ⟨hdfRest, extRest⟩ :=
-                          ihf fvt vsRest psRest sMid' sEnd fet loc' (hPre ++ [wTyped]) hB wsRest
-                            (fun s' hs' => hsub s' (List.mem_cons_of_mem _ hs'))
-                            (hvrsRest.extend extSt) hvRest hcapRest hfet hdemB evRest
-                        have hatAddr : hB[hPre.length]? = some wTyped :=
-                          extRest.getElem?_eq (by simp)
-                        exact ⟨.consPtr hp hatAddr
-                          (htvr1.extend ((Heap.Extends.append_right hPre [wTyped]).trans extRest)) hdfRest,
-                          extSt.trans extRest⟩
-              simp only [qualifyExprF, qualifyExpr, qualifyName_dataName, Option.map_some,
-                Aiur.Generic.Expr.map, List.map_map] at evB
-              obtain ⟨wsOut, hargsEv, rfl⟩ := evalExprN_construct_inv evB
-              have hargsEv' : EvalArgsN world dDepth [] (fvars.zip ps ++ locals)
-                  (fes.map (qualifyExprF F)) hm wsOut h' := hargsEv
-              have hcapPs : EvalCapArgs (fvars.zip ps ++ locals) fvars ps :=
-                EvalCapArgs.of_zip_nodup hfvNd (by omega)
-              obtain ⟨hdf, ext2⟩ :=
-                hfieldEv fl fvars fs ps sF1 sF2 fes (fvars.zip ps ++ locals) hm h' wsOut
-                  (fun _ hx => hx) hvrs hvalsOk' hcapPs hfe hdemF hargsEv'
-              have hflLen : fl.length = entry.arity := by
-                have := hvrs.length_eq; omega
-              refine ⟨.ctor c fs, hvQ, ?_, ext1.trans ext2⟩
-              rw [hkey, ← hck]
-              exact .dataVal hD (hck ▸ hmemD) hget (hkey.trans hck.symm) hflen hflLen hdf
-          exact go hco (freshLocals_poly _ (fun _ => rfl) (fun _ _ => rfl))
-            (fun _ _ => rfl) (fun _ _ => rfl)
-        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | obj =>
-          exact eval_coerceEAux_zero fc lw hnd .obj _ e st st' res
-            (by unfold coerceEAux; simp only [heq, Bool.false_eq_true, ↓reduceIte]; exact hco)
-            hcf hct hdem ev he hTarget
-      | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ =>
-        exact eval_coerceEAux_zero fc lw hnd _ toR e st st' res
-          (by unfold coerceEAux; simp only [heq, Bool.false_eq_true, ↓reduceIte]; cases toR <;> exact hco)
-          hcf hct hdem ev he hTarget
-
-theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {world : World F}
-    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
-    (hwf : cert.WF) (hkeys : (P.ctors.map (·.key)).Nodup) (hnd : (objCtorNames P).Nodup)
-    (hdatas : datasNatCoreReps P cert (scanFeatures P) = true)
-    {fromR toR : Rep} {e : Lower.Expr} {st st' : TState} {res : Lower.Expr}
-    {dDepth : Nat} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
-    {Q : Fir.Val → Prop}
-    (hco : coerceE { P, cert, feat := scanFeatures P, sched } fromR toR e st = .ok (res, st'))
-    (hcf : isNatCoreRep fromR = true) (hct : isNatCoreRep toR = true)
-    (hdem : DemandLe st'.demand lp.demand)
-    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
-    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
-      ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm)
-    (hTarget : ∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) :
-    ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' :=
-  eval_coerceEAux fc lw hwf hkeys hnd hdatas _ fromR toR e st st' res hco hcf hct hdem ev he hTarget
 
 theorem eval_tArgRaw {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {world : World F} {dDepth : Nat} {fsh : FunShapes} {vm : TVarMap}
@@ -8807,7 +9751,19 @@ theorem eval_tArgE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     (hTarget : ∀ v, a.eval ρ = some v → CoerceTargetOk P cert (scanFeatures P) target v) :
     ∃ v, a.eval ρ = some v ∧ TVR P cert (scanFeatures P) h' target v w ∧ Heap.Extends h h' := by
   unfold tArgE at ha
-  obtain ⟨⟨ea, ra⟩, s1, hraw, hco⟩ := tBind_step_inv ha
+  have hNotW64 : target ≠ .w64 := by intro h; subst h; cases htCore
+  have ha' : (tArgRaw { P, cert, feat := scanFeatures P, sched } vm a >>=
+      fun (ea, ra) => coerceE { P, cert, feat := scanFeatures P, sched } ra target ea) st = .ok (e, st') := by
+    cases a with
+    | var _ | erased => exact ha
+    | lit l =>
+      cases l with
+      | str _ => exact ha
+      | nat _ =>
+        cases target with
+        | w64 => exact False.elim (hNotW64 rfl)
+        | irr | nat _ | w8 | w16 | w32 | «enum» _ | data _ | obj => exact ha
+  obtain ⟨⟨ea, ra⟩, s1, hraw, hco⟩ := tBind_step_inv ha'
   have hraCore : isNatCoreRep ra = true := (tArgRaw_spec hraw).2.2 hvmCore
   exact eval_coerceE fc lw hwf hkeys hnd hdatas hco hraCore htCore hdem ev
     (fun w0 hm ev0 => eval_tArgRaw hraw henv ev0) hTarget
@@ -9091,119 +10047,395 @@ private theorem eval_tPrimE_divmod {P : Program} {cert : ShapeCert} {sched : Cir
     (htCore : isNatCoreRep target = true)
     (hdem : DemandLe st'.demand lp.demand)
     (henv : TEnvRel P cert (scanFeatures P) h fsh vm ρ locals)
-    {fM : (Demand → Demand) → TLowerM Unit} {fF : TLowerM String}
-    (h0 : (let cx : TCx := { P, cert, feat := scanFeatures P, sched }
-           do let xa ← tArgE cx vm a (.nat natLimit)
-              let xb ← tArgE cx vm b (.nat natLimit)
-              fM fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                                   needCheckU24 := true, needSubBorrow56 := true }
-              let tx ← fF
-              let ty ← fF
-              let body := letE tx xa <| letE ty xb <|
-                matchE (vE ty)
-                  [(.literal 0, if isMod then vE tx else litE 0),
-                   (.wildcard, .project (callE "divmod_56" [vE tx, vE ty]) (if isMod then 1 else 0))]
-              coerceE cx (.nat natLimit) target body) st = .ok (res, st'))
-    (hfM : ∀ u s, fM u s = .ok ((), { s with demand := u s.demand }))
-    (hfF : ∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 }))
+    (hDivMod : tDivModE isMod { P, cert, feat := scanFeatures P, sched } vm a b target st = .ok (res, st'))
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
     (hTarget : ∀ v, evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, b]) = .ok v →
       CoerceTargetOk P cert (scanFeatures P) target v) :
     ∃ v, evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, b]) = .ok v ∧
       TVR P cert (scanFeatures P) h' target v r ∧ Heap.Extends h h' := by
-  obtain ⟨xa, s1, h1, h0⟩ := tBind_step_inv h0
-  obtain ⟨xb, s2, h2, h0⟩ := tBind_step_inv h0
-  obtain ⟨s3, hle3, hdem3, h0⟩ := tMark_step_inv h0 hfM
-    (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-  obtain ⟨tx, s4, htx, h0⟩ := tBind_step_inv h0
-  rw [hfF] at htx; simp only [Except.ok.injEq, Prod.mk.injEq] at htx
-  obtain ⟨rfl, rfl⟩ := htx
-  obtain ⟨ty, s5, hty, hco⟩ := tBind_step_inv h0
-  rw [hfF] at hty; simp only [Except.ok.injEq, Prod.mk.injEq] at hty
-  obtain ⟨rfl, rfl⟩ := hty
-  have hle1 := (tArgE_spec h1).1
-  have hle2 := (tArgE_spec h2).1
-  have hleCo := (coerceE_spec hco).1
-  have hle45 : TStateLe s3 { s3 with nextLocal := s3.nextLocal + 1 + 1 } :=
-    ⟨by dsimp only; omega, Nat.le_refl _, rfl, DemandLe.refl _⟩
-  have hdemS3 : DemandLe s3.demand lp.demand := (hle45.trans hleCo).demand.trans hdem
-  have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
-  have hdemS1 : DemandLe s1.demand lp.demand := hle2.demand.trans hdemS2
-  have hfreshTx : localName s3.nextLocal ∉ vm.map (fun p => p.2.1) :=
-    hlocVm.not_mem ((hle1.trans hle2).trans hle3).nextLocal
-  have htxNeTy : localName (s3.nextLocal + 1) ≠ localName s3.nextLocal := fun heq => by
-    have := localName_inj heq; omega
-  have htxNeTyB : (localName (s3.nextLocal + 1) == localName s3.nextLocal) = false :=
-    beq_false_of_ne htxNeTy
-  refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
-    (Q := fun v => evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, b]) = .ok v)
-    (fun w0 hm evBody => ?_) hTarget
-  simp only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-    Aiur.Generic.Pattern.map] at evBody
-  obtain ⟨wx, hm1, evXa, evK1⟩ := evalExprN_let_bind_inv evBody
-  obtain ⟨n1, haEv, hn1, rfl, ext1⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 henv evXa
-  obtain ⟨wy, hm2, evXb, evK2⟩ := evalExprN_let_bind_inv evK1
-  have henv1 := (henv.extend ext1).cons_unused (nm := localName s3.nextLocal) (w := .field (n1 : F)) hfreshTx
-  obtain ⟨n2, hbEv, hn2, rfl, ext2⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 henv1 evXb
-  obtain ⟨vy, hm3, evY, hbr⟩ := evalExprN_match_lit_wild_inv evK2
-  simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evY
-  obtain ⟨hly, rfl⟩ := evalExprN_var_inv evY
-  simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hly
-  obtain ⟨_, rfl⟩ := hly
-  have hneedDm : lp.demand.needDivMod56 = true := hdemS3.needDivMod56 (by rw [hdem3])
-  have hneedMul : lp.demand.needMul56 = true := hdemS3.needMul56 (by rw [hdem3])
-  have hneedU56 : lp.demand.needCheckU56 = true := hdemS3.needCheckU56 (by rw [hdem3])
-  have hneedU24 : lp.demand.needCheckU24 = true := hdemS3.needCheckU24 (by rw [hdem3])
-  have hneedSub : lp.demand.needSubBorrow56 = true := hdemS3.needSubBorrow56 (by rw [hdem3])
-  have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedDm])
-  rcases hbr with ⟨hn2zF, evZero⟩ | ⟨hn2nzF, evNz⟩
-  · have hn2z : n2 = 0 := fc.natCast_inj56 hn2 (by unfold natLimit; omega) (by simpa using Value.field.inj hn2zF)
-    subst hn2z
-    cases isMod with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, litE, qualifyExprF, qualifyExpr,
-        Aiur.Generic.Expr.map] at evZero
-      obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evZero
-      refine ⟨.lit (.nat 0), ?_, .nat (by unfold natLimit; omega), ext1.trans ext2⟩
-      simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs]
-    | true =>
-      simp only [↓reduceIte, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evZero
-      obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evZero
+  set cx : TCx := { P, cert, feat := scanFeatures P, sched }
+  unfold tDivModE at hDivMod
+  obtain ⟨⟨ea, ra⟩, s1, hrawA, h0a⟩ := tBind_step_inv hDivMod
+  dsimp only at h0a
+  obtain ⟨xa, s2, hcoA, h0⟩ := tBind_step_inv h0a
+  have hle12 : TStateLe st s2 := (tArgRaw_spec hrawA).1.trans (coerceE_spec hcoA).1
+  have hDyn :
+      ∀ (fM : (Demand → Demand) → TLowerM Unit) (fF : TLowerM String)
+        (pickDm : Rep → String) (outBound : Nat),
+      (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
+      (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+      (∀ rb, pickDm rb = "divmod_56" ∨
+        (pickDm rb = "divmod_u8" ∧ ra.fieldBound ≤ 256 ∧ rb.fieldBound ≤ 256) ∨
+        (pickDm rb = "divmod_small_56" ∧ rb.fieldBound ≤ 256)) →
+      (outBound = natLimit ∨ (outBound = 256 ∧ ra.fieldBound ≤ 256)) →
+      (do let (eb, rb) ← tArgRaw cx vm b
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          fM fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                               needCheckU24 := true, needSubBorrow56 := true }
+          let tx ← fF
+          let ty ← fF
+          let res := letE tx xa <| letE ty xb <|
+            matchE (vE ty)
+              [(.literal 0, if isMod then vE tx else litE 0),
+               (.wildcard, .project (callE (pickDm rb) [vE tx, vE ty]) (if isMod then 1 else 0))]
+          coerceE cx (.nat outBound) target res) s2 = .ok (res, st') →
+      ∃ v, evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, b]) = .ok v ∧
+        TVR P cert (scanFeatures P) h' target v r ∧ Heap.Extends h h' := by
+    intro fM fF pickDm outBound hfM hfF hPick hOut hd0
+    obtain ⟨⟨eb, rb⟩, s3, hrawB, hd0⟩ := tBind_step_inv hd0
+    dsimp only at hd0
+    obtain ⟨xb, s4, hcoB, hd0⟩ := tBind_step_inv hd0
+    obtain ⟨s5, hle5, hdem5, hd0⟩ := tMark_step_inv hd0 hfM
+      (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+    obtain ⟨tx, s6, htx, hd0⟩ := tBind_step_inv hd0
+    rw [hfF] at htx; simp only [Except.ok.injEq, Prod.mk.injEq] at htx
+    obtain ⟨rfl, rfl⟩ := htx
+    obtain ⟨ty, s7, hty, hco⟩ := tBind_step_inv hd0
+    rw [hfF] at hty; simp only [Except.ok.injEq, Prod.mk.injEq] at hty
+    obtain ⟨rfl, rfl⟩ := hty
+    have hle34 : TStateLe s2 s4 := (tArgRaw_spec hrawB).1.trans (coerceE_spec hcoB).1
+    have hleCo := (coerceE_spec hco).1
+    have hle67 : TStateLe s5 { s5 with nextLocal := s5.nextLocal + 1 + 1 } :=
+      ⟨by dsimp only; omega, Nat.le_refl _, rfl, DemandLe.refl _⟩
+    have hdemS5 : DemandLe s5.demand lp.demand := (hle67.trans hleCo).demand.trans hdem
+    have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
+    have hdemS2 : DemandLe s2.demand lp.demand := hle34.demand.trans hdemS4
+    have hfreshTx : localName s5.nextLocal ∉ vm.map (fun p => p.2.1) :=
+      hlocVm.not_mem ((hle12.trans hle34).trans hle5).nextLocal
+    have htxNeTy : localName (s5.nextLocal + 1) ≠ localName s5.nextLocal := fun heq => by
+      have := localName_inj heq; omega
+    have htxNeTyB : (localName (s5.nextLocal + 1) == localName s5.nextLocal) = false :=
+      beq_false_of_ne htxNeTy
+    refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
+      (Q := fun v => evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, b]) = .ok v)
+      (fun w0 hm evBody => ?_) hTarget
+    simp only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+      Aiur.Generic.Pattern.map] at evBody
+    obtain ⟨wx, hm1, evXa, evK1⟩ := evalExprN_let_bind_inv evBody
+    obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
+      eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+    obtain ⟨wy, hm2, evXb, evK2⟩ := evalExprN_let_bind_inv evK1
+    have henv1 := (henv.extend ext1).cons_unused (nm := localName s5.nextLocal) (w := .field (n1 : F)) hfreshTx
+    obtain ⟨n2, hbEv, hfb2, hn2, rfl, ext2⟩ :=
+      eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 henv1 evXb
+    obtain ⟨vy, hm3, evY, hbr⟩ := evalExprN_match_lit_wild_inv evK2
+    simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evY
+    obtain ⟨hly, rfl⟩ := evalExprN_var_inv evY
+    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hly
+    obtain ⟨_, rfl⟩ := hly
+    have hneedDm : lp.demand.needDivMod56 = true := hdemS5.needDivMod56 (by rw [hdem5])
+    have hneedMul : lp.demand.needMul56 = true := hdemS5.needMul56 (by rw [hdem5])
+    have hneedU56 : lp.demand.needCheckU56 = true := hdemS5.needCheckU56 (by rw [hdem5])
+    have hneedU24 : lp.demand.needCheckU24 = true := hdemS5.needCheckU24 (by rw [hdem5])
+    have hneedSub : lp.demand.needSubBorrow56 = true := hdemS5.needSubBorrow56 (by rw [hdem5])
+    have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedDm])
+    have hn1Out : n1 < min outBound natLimit := by
+      rcases hOut with rfl | ⟨rfl, hra⟩ <;> omega
+    rcases hbr with ⟨hn2zF, evZero⟩ | ⟨hn2nzF, evNz⟩
+    · have hn2z : n2 = 0 := fc.natCast_inj56 hn2 (by unfold natLimit; omega) (by simpa using Value.field.inj hn2zF)
+      subst hn2z
+      cases isMod with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, litE, qualifyExprF, qualifyExpr,
+          Aiur.Generic.Expr.map] at evZero
+        obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evZero
+        have h0Lt : 0 < min outBound natLimit := by
+          rcases hOut with rfl | ⟨rfl, _⟩ <;> (unfold natLimit; omega)
+        refine ⟨.lit (.nat 0), ?_, .nat h0Lt, ext1.trans ext2⟩
+        simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs]
+      | true =>
+        simp only [↓reduceIte, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evZero
+        obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evZero
+        simp only [List.find?_cons, htxNeTyB, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hlx
+        obtain ⟨_, rfl⟩ := hlx
+        refine ⟨.lit (.nat n1), ?_, .nat hn1Out, ext1.trans ext2⟩
+        simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs]
+    · simp only [callE, vE, qualifyExprF, qualifyExpr, Option.map_some,
+        Aiur.Generic.Expr.map, List.map] at evNz
+      obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evNz
+      obtain ⟨_, vx', vy', _, hm2, _, evVx, evVy, hcal⟩ := evalExprN_call2_inv evCall
+      obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evVx
       simp only [List.find?_cons, htxNeTyB, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hlx
       obtain ⟨_, rfl⟩ := hlx
-      refine ⟨.lit (.nat n1), ?_, .nat (Nat.lt_min.mpr ⟨hn1, hn1⟩), ext1.trans ext2⟩
-      simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs]
-  · simp only [callE, vE, qualifyExprF, qualifyExpr, qualifyName_divmod_56, Option.map_some,
-      Aiur.Generic.Expr.map, List.map] at evNz
-    obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evNz
-    obtain ⟨_, vx', vy', _, _, _, evVx, evVy, hcal⟩ := evalExprN_call2_inv evCall
-    obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evVx
-    simp only [List.find?_cons, htxNeTyB, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hlx
-    obtain ⟨_, rfl⟩ := hlx
-    obtain ⟨hly', rfl⟩ := evalExprN_var_inv evVy
-    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hly'
-    obtain ⟨_, rfl⟩ := hly'
-    obtain ⟨rfl, hn2Pos, hvtEq⟩ :=
-      eval_divmod_56 fc (lw.byteCheck hneNone) (lw.hasSplit32_24 hneedMul)
-        (lw.hasCheckU24 (Or.inl hneedU24)) (lw.hasCheckU56 (Or.inl hneedU56))
-        (lw.hasSubBorrow56 hneedSub) (lw.hasMul56 hneedMul) (lw.hasDivMod56 hneedDm)
-        hn1 hn2 hcal.toEvalFn
-    have hvt := Value.tuple.inj hvtEq; subst hvt
-    have hdivLt : n1 / n2 < natLimit := lt_of_le_of_lt (Nat.div_le_self n1 n2) hn1
-    have hmodLt : n1 % n2 < natLimit := lt_of_le_of_lt (Nat.mod_le n1 n2) hn1
-    cases isMod with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero,
-        Option.some.injEq] at hproj
-      subst hproj
-      refine ⟨.lit (.nat (n1 / n2)), ?_, .nat (Nat.lt_min.mpr ⟨hdivLt, hdivLt⟩), ext1.trans ext2⟩
-      simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, Nat.ne_of_gt hn2Pos]
-    | true =>
-      simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero,
-        Option.some.injEq] at hproj
-      subst hproj
-      refine ⟨.lit (.nat (n1 % n2)), ?_, .nat (Nat.lt_min.mpr ⟨hmodLt, hmodLt⟩), ext1.trans ext2⟩
-      simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, Nat.ne_of_gt hn2Pos]
+      obtain ⟨hly', rfl⟩ := evalExprN_var_inv evVy
+      simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hly'
+      obtain ⟨_, rfl⟩ := hly'
+      have hdmRes : hm = hm2 ∧ 0 < n2 ∧
+          Value.tuple vt = .tuple [.field ((n1 / n2 : Nat) : F), .field ((n1 % n2 : Nat) : F)] := by
+        rcases hPick rb with h56 | ⟨hu8, hra256, hrb256⟩ | ⟨hsm, hrb256⟩
+        · rw [h56, qualifyName_divmod_56] at hcal
+          exact eval_divmod_56 fc (lw.byteCheck hneNone) (lw.hasSplit32_24 hneedMul)
+            (lw.hasCheckU24 (Or.inl hneedU24)) (lw.hasCheckU56 (Or.inl hneedU56))
+            (lw.hasSubBorrow56 hneedSub) (lw.hasMul56 hneedMul) (lw.hasDivMod56 hneedDm)
+            hn1 hn2 hcal.toEvalFn
+        · rw [hu8, qualifyName_divmod_u8] at hcal
+          exact eval_divmod_u8 fc (lw.byteCheck hneNone) (lw.hasDivModU8 hneedDm)
+            (lt_trans hn1 (by unfold natLimit fieldBound64; omega)) (by omega) hcal.toEvalFn
+        · rw [hsm, qualifyName_divmod_small_56] at hcal
+          exact eval_divmod_small_56 fc (lw.byteCheck hneNone) (lw.hasCheckU56 (Or.inl hneedU56))
+            (lw.hasDivModSmall56 hneedDm) hn1 (by omega) hcal.toEvalFn
+      obtain ⟨rfl, hn2Pos, hvtEq⟩ := hdmRes
+      have hvt := Value.tuple.inj hvtEq; subst hvt
+      have hdivOut : n1 / n2 < min outBound natLimit := lt_of_le_of_lt (Nat.div_le_self n1 n2) hn1Out
+      have hmodOut : n1 % n2 < min outBound natLimit := lt_of_le_of_lt (Nat.mod_le n1 n2) hn1Out
+      cases isMod with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero,
+          Option.some.injEq] at hproj
+        subst hproj
+        refine ⟨.lit (.nat (n1 / n2)), ?_, .nat hdivOut, ext1.trans ext2⟩
+        simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, Nat.ne_of_gt hn2Pos]
+      | true =>
+        simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.some.injEq] at hproj
+        subst hproj
+        refine ⟨.lit (.nat (n1 % n2)), ?_, .nat hmodOut, ext1.trans ext2⟩
+        simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, Nat.ne_of_gt hn2Pos]
+  cases b with
+  | lit l =>
+    cases l with
+    | nat k =>
+      dsimp only at h0
+      split at h0
+      · rename_i hkr
+        have hkGe1 : 1 ≤ k := by simp only [Bool.and_eq_true, decide_eq_true_eq] at hkr; exact hkr.1
+        have hkLt : k < natLimit := by simp only [Bool.and_eq_true, decide_eq_true_eq] at hkr; exact hkr.2
+        split at h0
+        · rename_i hk1
+          have hkEq1 : k = 1 := beq_iff_eq.mp hk1
+          subst hkEq1
+          cases isMod with
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h0
+            have hdemS2 : DemandLe s2.demand lp.demand := (coerceE_spec h0).1.demand.trans hdem
+            refine eval_coerceE fc lw hwf hkeys hnd hdatas h0 rfl htCore hdem ev
+              (Q := fun v => evalRhs P ρ (.prim .natDiv [a, .lit (.nat 1)]) = .ok v)
+              (fun w0 hm evXa => ?_) hTarget
+            obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+            refine ⟨.lit (.nat n1), ?_, .nat (Nat.lt_min.mpr ⟨hfb1, hn1⟩), ext1⟩
+            simp only [evalRhs, evalArgs, haEv]
+            simp [Arg.eval, primResult, natArgs]
+          | true =>
+            simp only [↓reduceIte] at h0
+            have hdemS2 : DemandLe s2.demand lp.demand := (coerceE_spec h0).1.demand.trans hdem
+            refine eval_coerceE fc lw hwf hkeys hnd hdatas h0 rfl htCore hdem ev
+              (Q := fun v => evalRhs P ρ (.prim .natMod [a, .lit (.nat 1)]) = .ok v)
+              (fun w0 hm evSeq => ?_) hTarget
+            simp only [seqE, litE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+              Aiur.Generic.Pattern.map] at evSeq
+            obtain ⟨_, _, evXa, ev0⟩ := evalExprN_let_wildcard_inv evSeq
+            obtain ⟨n1, haEv, _, _, _, ext1⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+            obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0
+            refine ⟨.lit (.nat 0), ?_, .nat (by unfold natLimit; omega), ext1⟩
+            simp only [evalRhs, evalArgs, haEv]
+            simp [Arg.eval, primResult, natArgs, Nat.mod_one]
+        · split at h0
+          · rename_i hu8
+            have hra256 : ra.fieldBound ≤ 256 := by
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hu8; exact hu8.1.2
+            have hk256 : k ≤ 256 := by
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at hu8; exact hu8.2
+            obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv h0 (fun _ _ => rfl)
+              (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+            have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
+            have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
+            have hneedDm : lp.demand.needDivMod56 = true := hdemS3.needDivMod56 (by rw [hdem3])
+            have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedDm])
+            refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
+              (Q := fun v => evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, .lit (.nat k)]) = .ok v)
+              (fun w0 hm evBody => ?_) hTarget
+            simp only [callE, litE, qualifyExprF, qualifyExpr, qualifyName_divmod_u8, Option.map_some,
+              Aiur.Generic.Expr.map, List.map] at evBody
+            obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evBody
+            obtain ⟨_, vx', vk', _, _, _, evXa, evK, hcal⟩ := evalExprN_call2_inv evCall
+            obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+            obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evK
+            obtain ⟨rfl, _, hvtEq⟩ := eval_divmod_u8 fc (lw.byteCheck hneNone) (lw.hasDivModU8 hneedDm)
+              (lt_trans hn1 (by unfold natLimit fieldBound64; omega)) hk256 hcal.toEvalFn
+            have hvt := Value.tuple.inj hvtEq; subst hvt
+            have hkNe0 : k ≠ 0 := by omega
+            cases isMod with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+              subst hproj
+              have hdivLt : n1 / k < min 256 natLimit := by
+                have := Nat.div_le_self n1 k; unfold natLimit; omega
+              refine ⟨.lit (.nat (n1 / k)), ?_, .nat hdivLt, ext1⟩
+              simp only [evalRhs, evalArgs, haEv]
+              simp [Arg.eval, primResult, natArgs, hkNe0]
+            | true =>
+              simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+              subst hproj
+              have hmodLt : n1 % k < min (min k 256) natLimit := by
+                have := Nat.mod_lt n1 (by omega : 0 < k); unfold natLimit; omega
+              refine ⟨.lit (.nat (n1 % k)), ?_, .nat hmodLt, ext1⟩
+              simp only [evalRhs, evalArgs, haEv]
+              simp [Arg.eval, primResult, natArgs, hkNe0]
+          · split at h0
+            · rename_i hk256eq
+              have hkEq256 : k = 256 := beq_iff_eq.mp hk256eq
+              subst hkEq256
+              obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv h0 (fun _ _ => rfl)
+                (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+              have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
+              have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
+              have hneedDm : lp.demand.needDivMod56 = true := hdemS3.needDivMod56 (by rw [hdem3])
+              have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedDm])
+              refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
+                (Q := fun v => evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, .lit (.nat 256)]) = .ok v)
+                (fun w0 hm evBody => ?_) hTarget
+              simp only [callE, qualifyExprF, qualifyExpr, qualifyName_divmod_256_56, Option.map_some,
+                Aiur.Generic.Expr.map, List.map] at evBody
+              obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evBody
+              obtain ⟨_, vx', _, _, evXa, hcal⟩ := evalExprN_call1_inv evCall
+              obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+                eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+              obtain ⟨rfl, hvtEq⟩ := eval_divmod_256_56 fc (lw.byteCheck hneNone)
+                (lw.hasDivMod256_56 hneedDm) hn1 hcal.toEvalFn
+              have hvt := Value.tuple.inj hvtEq; subst hvt
+              cases isMod with
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                subst hproj
+                have hdivLt : n1 / 256 < min natLimit natLimit := by
+                  have := Nat.div_le_self n1 256; omega
+                refine ⟨.lit (.nat (n1 / 256)), ?_, .nat hdivLt, ext1⟩
+                simp only [evalRhs, evalArgs, haEv]
+                simp [Arg.eval, primResult, natArgs]
+              | true =>
+                simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                subst hproj
+                have hmodLt : n1 % 256 < min 256 natLimit := by unfold natLimit; omega
+                refine ⟨.lit (.nat (n1 % 256)), ?_, .nat hmodLt, ext1⟩
+                simp only [evalRhs, evalArgs, haEv]
+                simp [Arg.eval, primResult, natArgs]
+            · split at h0
+              · rename_i hk255
+                obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv h0 (fun _ _ => rfl)
+                  (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+                have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
+                have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
+                have hneedDm : lp.demand.needDivMod56 = true := hdemS3.needDivMod56 (by rw [hdem3])
+                have hneedU56 : lp.demand.needCheckU56 = true := hdemS3.needCheckU56 (by rw [hdem3])
+                have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedDm])
+                refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
+                  (Q := fun v => evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, .lit (.nat k)]) = .ok v)
+                  (fun w0 hm evBody => ?_) hTarget
+                simp only [callE, litE, qualifyExprF, qualifyExpr, qualifyName_divmod_small_56, Option.map_some,
+                  Aiur.Generic.Expr.map, List.map] at evBody
+                obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evBody
+                obtain ⟨_, vx', vk', _, _, _, evXa, evK, hcal⟩ := evalExprN_call2_inv evCall
+                obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+                  eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+                obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evK
+                obtain ⟨rfl, _, hvtEq⟩ := eval_divmod_small_56 fc (lw.byteCheck hneNone)
+                  (lw.hasCheckU56 (Or.inl hneedU56)) (lw.hasDivModSmall56 hneedDm) hn1 hk255 hcal.toEvalFn
+                have hvt := Value.tuple.inj hvtEq; subst hvt
+                have hkNe0 : k ≠ 0 := by omega
+                cases isMod with
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
+                  have hdivLt : n1 / k < min natLimit natLimit := by
+                    have := Nat.div_le_self n1 k; omega
+                  refine ⟨.lit (.nat (n1 / k)), ?_, .nat hdivLt, ext1⟩
+                  simp only [evalRhs, evalArgs, haEv]
+                  simp [Arg.eval, primResult, natArgs, hkNe0]
+                | true =>
+                  simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
+                  have hmodLt : n1 % k < min k natLimit := by
+                    have := Nat.mod_lt n1 (by omega : 0 < k); omega
+                  refine ⟨.lit (.nat (n1 % k)), ?_, .nat hmodLt, ext1⟩
+                  simp only [evalRhs, evalArgs, haEv]
+                  simp [Arg.eval, primResult, natArgs, hkNe0]
+              · obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv h0 (fun _ _ => rfl)
+                  (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+                have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
+                have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
+                have hneedDm : lp.demand.needDivMod56 = true := hdemS3.needDivMod56 (by rw [hdem3])
+                have hneedMul : lp.demand.needMul56 = true := hdemS3.needMul56 (by rw [hdem3])
+                have hneedU56 : lp.demand.needCheckU56 = true := hdemS3.needCheckU56 (by rw [hdem3])
+                have hneedU24 : lp.demand.needCheckU24 = true := hdemS3.needCheckU24 (by rw [hdem3])
+                have hneedSub : lp.demand.needSubBorrow56 = true := hdemS3.needSubBorrow56 (by rw [hdem3])
+                have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedDm])
+                refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
+                  (Q := fun v => evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, .lit (.nat k)]) = .ok v)
+                  (fun w0 hm evBody => ?_) hTarget
+                simp only [callE, litE, qualifyExprF, qualifyExpr, qualifyName_divmod_56, Option.map_some,
+                  Aiur.Generic.Expr.map, List.map] at evBody
+                obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evBody
+                obtain ⟨_, vx', vk', _, _, _, evXa, evK, hcal⟩ := evalExprN_call2_inv evCall
+                obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+                  eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evXa
+                obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evK
+                obtain ⟨rfl, _, hvtEq⟩ :=
+                  eval_divmod_56 fc (lw.byteCheck hneNone) (lw.hasSplit32_24 hneedMul)
+                    (lw.hasCheckU24 (Or.inl hneedU24)) (lw.hasCheckU56 (Or.inl hneedU56))
+                    (lw.hasSubBorrow56 hneedSub) (lw.hasMul56 hneedMul) (lw.hasDivMod56 hneedDm)
+                    hn1 hkLt hcal.toEvalFn
+                have hvt := Value.tuple.inj hvtEq; subst hvt
+                have hkNe0 : k ≠ 0 := by omega
+                cases isMod with
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
+                  have hdivLt : n1 / k < min natLimit natLimit := by
+                    have := Nat.div_le_self n1 k; omega
+                  refine ⟨.lit (.nat (n1 / k)), ?_, .nat hdivLt, ext1⟩
+                  simp only [evalRhs, evalArgs, haEv]
+                  simp [Arg.eval, primResult, natArgs, hkNe0]
+                | true =>
+                  simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
+                  have hmodLt : n1 % k < min natLimit natLimit := by
+                    have := Nat.mod_le n1 k; omega
+                  refine ⟨.lit (.nat (n1 % k)), ?_, .nat hmodLt, ext1⟩
+                  simp only [evalRhs, evalArgs, haEv]
+                  simp [Arg.eval, primResult, natArgs, hkNe0]
+      · exact hDyn _ _ (fun _ => "divmod_56") natLimit (fun _ _ => rfl) (fun _ => rfl)
+          (fun _ => Or.inl rfl) (Or.inl rfl) h0
+    | str _ =>
+      exact hDyn _ _
+        (fun rb => if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then "divmod_u8"
+          else if rb.isFieldNat && rb.fieldBound ≤ 256 then "divmod_small_56" else "divmod_56")
+        (if ra.isFieldNat && ra.fieldBound ≤ 256 then 256 else natLimit)
+        (fun _ _ => rfl) (fun _ => rfl)
+        (fun rb => by
+          split
+          · rename_i h1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+            exact Or.inr (Or.inl ⟨rfl, h1.1.2, h1.2⟩)
+          · split
+            · rename_i h2; simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+              exact Or.inr (Or.inr ⟨rfl, h2.2⟩)
+            · exact Or.inl rfl)
+        (by split
+            · rename_i h1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+              exact Or.inr ⟨rfl, h1.2⟩
+            · exact Or.inl rfl)
+        h0
+  | var _ | erased =>
+    exact hDyn _ _
+      (fun rb => if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then "divmod_u8"
+        else if rb.isFieldNat && rb.fieldBound ≤ 256 then "divmod_small_56" else "divmod_56")
+      (if ra.isFieldNat && ra.fieldBound ≤ 256 then 256 else natLimit)
+      (fun _ _ => rfl) (fun _ => rfl)
+      (fun rb => by
+        split
+        · rename_i h1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+          exact Or.inr (Or.inl ⟨rfl, h1.1.2, h1.2⟩)
+        · split
+          · rename_i h2; simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+            exact Or.inr (Or.inr ⟨rfl, h2.2⟩)
+          · exact Or.inl rfl)
+      (by split
+          · rename_i h1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+            exact Or.inr ⟨rfl, h1.2⟩
+          · exact Or.inl rfl)
+      h0
 
 private theorem eval_tPrimE_bitwise {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
@@ -9220,88 +10452,154 @@ private theorem eval_tPrimE_bitwise {P : Program} {cert : ShapeCert} {sched : Ci
     (henv : TEnvRel P cert (scanFeatures P) h fsh vm ρ locals)
     {fM : (Demand → Demand) → TLowerM Unit}
     (h0 : (let cx : TCx := { P, cert, feat := scanFeatures P, sched }
-           do let xa ← tArgE cx vm a (.nat natLimit)
-              let xb ← tArgE cx vm b (.nat natLimit)
+           do let (ea, ra) ← tArgRaw cx vm a
+              let (eb, rb) ← tArgRaw cx vm b
+              let xa ← coerceE cx ra (.nat natLimit) ea
+              let xb ← coerceE cx rb (.nat natLimit) eb
               fM fun d => { d with needU64Bitwise := true }
-              let u64Op := match op with
-                | .natLand => "UInt64::and" | .natLor => "UInt64::or" | _ => "UInt64::xor"
-              let body := callE "UInt64::to_field" [callE u64Op [wordE xa, wordE xb]]
-              coerceE cx (.nat natLimit) target body) st = .ok (res, st'))
+              if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then
+                let u8Op := match op with
+                  | .natLand => "UInt8::raw_and" | .natLor => "UInt8::raw_or" | _ => "UInt8::raw_xor"
+                let res := callE "UInt8::to_field" [callE u8Op [xa, xb]]
+                coerceE cx (.nat 256) target res
+              else
+                let u64Op := match op with
+                  | .natLand => "UInt64::and" | .natLor => "UInt64::or" | _ => "UInt64::xor"
+                let res := callE "UInt64::to_field" [callE u64Op [wordE xa, wordE xb]]
+                coerceE cx (.nat natLimit) target res) st = .ok (res, st'))
     (hfM : ∀ u s, fM u s = .ok ((), { s with demand := u s.demand }))
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
     (hTarget : ∀ v, evalRhs P ρ (.prim op [a, b]) = .ok v →
       CoerceTargetOk P cert (scanFeatures P) target v) :
     ∃ v, evalRhs P ρ (.prim op [a, b]) = .ok v ∧
       TVR P cert (scanFeatures P) h' target v r ∧ Heap.Extends h h' := by
-  obtain ⟨xa, s1, h1, h0⟩ := tBind_step_inv h0
-  obtain ⟨xb, s2, h2, h0⟩ := tBind_step_inv h0
-  obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv h0 hfM
+  obtain ⟨⟨ea, ra⟩, s1, hrawA, h0⟩ := tBind_step_inv h0
+  dsimp only at h0
+  obtain ⟨⟨eb, rb⟩, s2, hrawB, h0⟩ := tBind_step_inv h0
+  dsimp only at h0
+  obtain ⟨xa, s3, hcoA, h0⟩ := tBind_step_inv h0
+  obtain ⟨xb, s4, hcoB, h0⟩ := tBind_step_inv h0
+  obtain ⟨s5, hle5, hdem5, h0⟩ := tMark_step_inv h0 hfM
     (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-  have hle2 := (tArgE_spec h2).1
-  have hleCo := (coerceE_spec hco).1
-  have hdemS3 : DemandLe s3.demand lp.demand := hleCo.demand.trans hdem
-  have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
-  have hdemS1 : DemandLe s1.demand lp.demand := hle2.demand.trans hdemS2
-  have hneedU64 : lp.demand.needU64Bitwise = true := hdemS3.needU64Bitwise (by rw [hdem3])
-  have hu64 : U64Contracts world := lw.u64 (tier_eq_u64_of_needU64Bitwise lw.lowered hneedU64)
-  refine eval_coerceE fc lw hwf hkeys hnd hdatas hco rfl htCore hdem ev
-    (Q := fun v => evalRhs P ρ (.prim op [a, b]) = .ok v)
-    (fun w0 hm evBody => ?_) hTarget
-  simp only [callE, wordE, qualifyExprF, qualifyExpr, qualifyName_u64_to_field,
-    qualifyName_u64_from_field, Option.map_some, Aiur.Generic.Expr.map, List.map] at evBody
-  obtain ⟨_, wRes, hPre, _, evOp, hToF⟩ := evalExprN_call1_inv evBody
-  rcases hop with rfl | rfl | rfl
-  · simp only [qualifyName_u64_and] at evOp
-    obtain ⟨_, wa, wb, hm1, hm2, _, evWa, evWb, hAnd⟩ := evalExprN_call2_inv evOp
-    obtain ⟨_, v1, hm1', _, ev1, hFrom1⟩ := evalExprN_call1_inv evWa
-    obtain ⟨n1, haEv, hn1, rfl, ext1⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 henv ev1
-    obtain ⟨n1', hn1', hEq1, hu1, rfl⟩ := hu64.from_field _ _ _ _ hFrom1.toEvalFn
-    have h1eq : n1 = n1' := fc.natCast_inj56 hn1 hn1' (Value.field.inj hEq1)
-    subst h1eq
-    obtain ⟨_, v2, hm2', _, ev2, hFrom2⟩ := evalExprN_call1_inv evWb
-    obtain ⟨n2, hbEv, hn2, rfl, ext2⟩ :=
-      eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 (henv.extend ext1) ev2
-    obtain ⟨n2', hn2', hEq2, hu2, rfl⟩ := hu64.from_field _ _ _ _ hFrom2.toEvalFn
-    have h2eq : n2 = n2' := fc.natCast_inj56 hn2 hn2' (Value.field.inj hEq2)
-    subst h2eq
-    obtain ⟨huRes, rfl⟩ := hu64.and n1 n2 wa wb _ _ _ hu1 hu2 hAnd.toEvalFn
-    obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 &&& n2) wRes _ _ _ huRes hToF.toEvalFn
-    exact ⟨.lit (.nat (n1 &&& n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
-      .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
-  · simp only [qualifyName_u64_or] at evOp
-    obtain ⟨_, wa, wb, hm1, hm2, _, evWa, evWb, hOr⟩ := evalExprN_call2_inv evOp
-    obtain ⟨_, v1, hm1', _, ev1, hFrom1⟩ := evalExprN_call1_inv evWa
-    obtain ⟨n1, haEv, hn1, rfl, ext1⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 henv ev1
-    obtain ⟨n1', hn1', hEq1, hu1, rfl⟩ := hu64.from_field _ _ _ _ hFrom1.toEvalFn
-    have h1eq : n1 = n1' := fc.natCast_inj56 hn1 hn1' (Value.field.inj hEq1)
-    subst h1eq
-    obtain ⟨_, v2, hm2', _, ev2, hFrom2⟩ := evalExprN_call1_inv evWb
-    obtain ⟨n2, hbEv, hn2, rfl, ext2⟩ :=
-      eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 (henv.extend ext1) ev2
-    obtain ⟨n2', hn2', hEq2, hu2, rfl⟩ := hu64.from_field _ _ _ _ hFrom2.toEvalFn
-    have h2eq : n2 = n2' := fc.natCast_inj56 hn2 hn2' (Value.field.inj hEq2)
-    subst h2eq
-    obtain ⟨huRes, rfl⟩ := hu64.or n1 n2 wa wb _ _ _ hu1 hu2 hOr.toEvalFn
-    obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 ||| n2) wRes _ _ _ huRes hToF.toEvalFn
-    exact ⟨.lit (.nat (n1 ||| n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
-      .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
-  · simp only [qualifyName_u64_xor] at evOp
-    obtain ⟨_, wa, wb, hm1, hm2, _, evWa, evWb, hXor⟩ := evalExprN_call2_inv evOp
-    obtain ⟨_, v1, hm1', _, ev1, hFrom1⟩ := evalExprN_call1_inv evWa
-    obtain ⟨n1, haEv, hn1, rfl, ext1⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 henv ev1
-    obtain ⟨n1', hn1', hEq1, hu1, rfl⟩ := hu64.from_field _ _ _ _ hFrom1.toEvalFn
-    have h1eq : n1 = n1' := fc.natCast_inj56 hn1 hn1' (Value.field.inj hEq1)
-    subst h1eq
-    obtain ⟨_, v2, hm2', _, ev2, hFrom2⟩ := evalExprN_call1_inv evWb
-    obtain ⟨n2, hbEv, hn2, rfl, ext2⟩ :=
-      eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 (henv.extend ext1) ev2
-    obtain ⟨n2', hn2', hEq2, hu2, rfl⟩ := hu64.from_field _ _ _ _ hFrom2.toEvalFn
-    have h2eq : n2 = n2' := fc.natCast_inj56 hn2 hn2' (Value.field.inj hEq2)
-    subst h2eq
-    obtain ⟨huRes, rfl⟩ := hu64.xor n1 n2 wa wb _ _ _ hu1 hu2 hXor.toEvalFn
-    obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 ^^^ n2) wRes _ _ _ huRes hToF.toEvalFn
-    exact ⟨.lit (.nat (n1 ^^^ n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
-      .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
+  by_cases hu8 : (ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256) = true
+  · simp only [hu8, ↓reduceIte] at h0
+    have hra256 : ra.fieldBound ≤ 256 := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hu8; exact hu8.1.2
+    have hrb256 : rb.fieldBound ≤ 256 := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hu8; exact hu8.2
+    have hleCo := (coerceE_spec h0).1
+    have hdemS5 : DemandLe s5.demand lp.demand := hleCo.demand.trans hdem
+    have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
+    have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+    have hneedU64 : lp.demand.needU64Bitwise = true := hdemS5.needU64Bitwise (by rw [hdem5])
+    have hu32 : TypedWorld.U32LibraryContracts world :=
+      lw.u32Lib (tier_eq_u64_of_needU64Bitwise lw.lowered hneedU64)
+    refine eval_coerceE fc lw hwf hkeys hnd hdatas h0 rfl htCore hdem ev
+      (Q := fun v => evalRhs P ρ (.prim op [a, b]) = .ok v)
+      (fun w0 hm evBody => ?_) hTarget
+    simp only [callE, qualifyExprF, qualifyExpr, qualifyName_u8_to_field,
+      Option.map_some, Aiur.Generic.Expr.map, List.map] at evBody
+    obtain ⟨_, wRes, _, _, evOp, hToF⟩ := evalExprN_call1_inv evBody
+    obtain ⟨rfl, rfl⟩ := hu32.u8_to_field _ _ _ _ hToF.toEvalFn
+    rcases hop with rfl | rfl | rfl
+    · simp only [qualifyName_u8_raw_and] at evOp
+      obtain ⟨_, va, vb, _, _, _, evA, evB, hAnd⟩ := evalExprN_call2_inv evOp
+      obtain ⟨n1, haEv, hfb1, _, rfl, ext1⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evA
+      obtain ⟨n2, hbEv, hfb2, _, rfl, ext2⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evB
+      obtain ⟨rfl, rfl⟩ := hu32.u8_raw_and n1 n2 _ _ _ (by omega) (by omega) hAnd.toEvalFn
+      have hlt : n1 &&& n2 < 256 := TypedWorld.land_lt_256 (by omega) (by omega)
+      exact ⟨.lit (.nat (n1 &&& n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+        .nat (by unfold natLimit; omega), ext1.trans ext2⟩
+    · simp only [qualifyName_u8_raw_or] at evOp
+      obtain ⟨_, va, vb, _, _, _, evA, evB, hOr⟩ := evalExprN_call2_inv evOp
+      obtain ⟨n1, haEv, hfb1, _, rfl, ext1⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evA
+      obtain ⟨n2, hbEv, hfb2, _, rfl, ext2⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evB
+      obtain ⟨rfl, rfl⟩ := hu32.u8_raw_or n1 n2 _ _ _ (by omega) (by omega) hOr.toEvalFn
+      have hlt : n1 ||| n2 < 256 := TypedWorld.lor_lt_256 (by omega) (by omega)
+      exact ⟨.lit (.nat (n1 ||| n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+        .nat (by unfold natLimit; omega), ext1.trans ext2⟩
+    · simp only [qualifyName_u8_raw_xor] at evOp
+      obtain ⟨_, va, vb, _, _, _, evA, evB, hXor⟩ := evalExprN_call2_inv evOp
+      obtain ⟨n1, haEv, hfb1, _, rfl, ext1⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evA
+      obtain ⟨n2, hbEv, hfb2, _, rfl, ext2⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evB
+      obtain ⟨rfl, rfl⟩ := hu32.u8_raw_xor n1 n2 _ _ _ (by omega) (by omega) hXor.toEvalFn
+      have hlt : n1 ^^^ n2 < 256 := U8Facts.xor_lt_256 (by omega) (by omega)
+      exact ⟨.lit (.nat (n1 ^^^ n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+        .nat (by unfold natLimit; omega), ext1.trans ext2⟩
+  · simp only [hu8, Bool.false_eq_true, ↓reduceIte] at h0
+    have hleCo := (coerceE_spec h0).1
+    have hdemS5 : DemandLe s5.demand lp.demand := hleCo.demand.trans hdem
+    have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
+    have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+    have hneedU64 : lp.demand.needU64Bitwise = true := hdemS5.needU64Bitwise (by rw [hdem5])
+    have hu64 : U64Contracts world := lw.u64 (tier_eq_u64_of_needU64Bitwise lw.lowered hneedU64)
+    refine eval_coerceE fc lw hwf hkeys hnd hdatas h0 rfl htCore hdem ev
+      (Q := fun v => evalRhs P ρ (.prim op [a, b]) = .ok v)
+      (fun w0 hm evBody => ?_) hTarget
+    simp only [callE, wordE, qualifyExprF, qualifyExpr, qualifyName_u64_to_field,
+      qualifyName_u64_from_field, Option.map_some, Aiur.Generic.Expr.map, List.map] at evBody
+    obtain ⟨_, wRes, hPre, _, evOp, hToF⟩ := evalExprN_call1_inv evBody
+    rcases hop with rfl | rfl | rfl
+    · simp only [qualifyName_u64_and] at evOp
+      obtain ⟨_, wa, wb, hm1, hm2, _, evWa, evWb, hAnd⟩ := evalExprN_call2_inv evOp
+      obtain ⟨_, v1, hm1', _, ev1, hFrom1⟩ := evalExprN_call1_inv evWa
+      obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv ev1
+      obtain ⟨n1', hn1', hEq1, hu1, rfl⟩ := hu64.from_field _ _ _ _ hFrom1.toEvalFn
+      have h1eq : n1 = n1' := fc.natCast_inj56 hn1 hn1' (Value.field.inj hEq1)
+      subst h1eq
+      obtain ⟨_, v2, hm2', _, ev2, hFrom2⟩ := evalExprN_call1_inv evWb
+      obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) ev2
+      obtain ⟨n2', hn2', hEq2, hu2, rfl⟩ := hu64.from_field _ _ _ _ hFrom2.toEvalFn
+      have h2eq : n2 = n2' := fc.natCast_inj56 hn2 hn2' (Value.field.inj hEq2)
+      subst h2eq
+      obtain ⟨huRes, rfl⟩ := hu64.and n1 n2 wa wb _ _ _ hu1 hu2 hAnd.toEvalFn
+      obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 &&& n2) wRes _ _ _ huRes hToF.toEvalFn
+      exact ⟨.lit (.nat (n1 &&& n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+        .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
+    · simp only [qualifyName_u64_or] at evOp
+      obtain ⟨_, wa, wb, hm1, hm2, _, evWa, evWb, hOr⟩ := evalExprN_call2_inv evOp
+      obtain ⟨_, v1, hm1', _, ev1, hFrom1⟩ := evalExprN_call1_inv evWa
+      obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv ev1
+      obtain ⟨n1', hn1', hEq1, hu1, rfl⟩ := hu64.from_field _ _ _ _ hFrom1.toEvalFn
+      have h1eq : n1 = n1' := fc.natCast_inj56 hn1 hn1' (Value.field.inj hEq1)
+      subst h1eq
+      obtain ⟨_, v2, hm2', _, ev2, hFrom2⟩ := evalExprN_call1_inv evWb
+      obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) ev2
+      obtain ⟨n2', hn2', hEq2, hu2, rfl⟩ := hu64.from_field _ _ _ _ hFrom2.toEvalFn
+      have h2eq : n2 = n2' := fc.natCast_inj56 hn2 hn2' (Value.field.inj hEq2)
+      subst h2eq
+      obtain ⟨huRes, rfl⟩ := hu64.or n1 n2 wa wb _ _ _ hu1 hu2 hOr.toEvalFn
+      obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 ||| n2) wRes _ _ _ huRes hToF.toEvalFn
+      exact ⟨.lit (.nat (n1 ||| n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+        .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
+    · simp only [qualifyName_u64_xor] at evOp
+      obtain ⟨_, wa, wb, hm1, hm2, _, evWa, evWb, hXor⟩ := evalExprN_call2_inv evOp
+      obtain ⟨_, v1, hm1', _, ev1, hFrom1⟩ := evalExprN_call1_inv evWa
+      obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv ev1
+      obtain ⟨n1', hn1', hEq1, hu1, rfl⟩ := hu64.from_field _ _ _ _ hFrom1.toEvalFn
+      have h1eq : n1 = n1' := fc.natCast_inj56 hn1 hn1' (Value.field.inj hEq1)
+      subst h1eq
+      obtain ⟨_, v2, hm2', _, ev2, hFrom2⟩ := evalExprN_call1_inv evWb
+      obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+        eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) ev2
+      obtain ⟨n2', hn2', hEq2, hu2, rfl⟩ := hu64.from_field _ _ _ _ hFrom2.toEvalFn
+      have h2eq : n2 = n2' := fc.natCast_inj56 hn2 hn2' (Value.field.inj hEq2)
+      subst h2eq
+      obtain ⟨huRes, rfl⟩ := hu64.xor n1 n2 wa wb _ _ _ hu1 hu2 hXor.toEvalFn
+      obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 ^^^ n2) wRes _ _ _ huRes hToF.toEvalFn
+      exact ⟨.lit (.nat (n1 ^^^ n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+        .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
 
 private theorem eval_wrapBool_poly {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {world : World F} (hkeys : (P.ctors.map (·.key)).Nodup)
@@ -9447,6 +10745,36 @@ private theorem eval_constSubMatch_poly {world : World F} {d : Nat} {locals : En
   rw [hdef] at ev
   exact evalExprN_constSubMatch fc hn hk hloc ev
 
+private theorem eval_subBorrowFnName {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
+    (hneNone : lp.tier ≠ .none) (hneedSub : lp.demand.needSubBorrow56 = true)
+    {ra rb : Rep} {n1 n2 : Nat} {d : Nat} {r : SourceValue F} {h h' : Heap F}
+    (hfb : (n1 < ra.fieldBound ∧ n2 < rb.fieldBound) ∨ (n1 < rb.fieldBound ∧ n2 < ra.fieldBound))
+    (hn1 : n1 < natLimit) (hn2 : n2 < natLimit)
+    (hcal : EvalFnN world d (qualifyName (subBorrowFnName ra rb))
+      [.field (n1 : F), .field (n2 : F)] h r h') :
+    h' = h ∧
+    r = .tuple [.field ((n1 - n2 : Nat) : F), .field (if n2 ≤ n1 then (1 : F) else 0)] := by
+  unfold subBorrowFnName at hcal
+  split at hcal
+  · rename_i hu8
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hu8
+    rw [qualifyName_sub_borrow_u8] at hcal
+    exact eval_sub_borrow_u8 fc (lw.byteCheck hneNone) (lw.hasSubBorrowU8 hneedSub)
+      (by rcases hfb with ⟨_, _⟩ | ⟨_, _⟩ <;> omega)
+      (by rcases hfb with ⟨_, _⟩ | ⟨_, _⟩ <;> omega) hcal.toEvalFn
+  · split at hcal
+    · rename_i hu16
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hu16
+      rw [qualifyName_sub_borrow_u16] at hcal
+      exact eval_sub_borrow_u16 fc (lw.byteCheck hneNone) (lw.hasSubBorrowU16 hneedSub)
+        (by rcases hfb with ⟨_, _⟩ | ⟨_, _⟩ <;> omega)
+        (by rcases hfb with ⟨_, _⟩ | ⟨_, _⟩ <;> omega) hcal.toEvalFn
+    · rw [qualifyName_sub_borrow_56] at hcal
+      exact eval_sub_borrow_56 fc (lw.byteCheck hneNone) (lw.hasSubBorrow56 hneedSub)
+        hn1 hn2 hcal.toEvalFn
+
 /-- Backward simulation of `TypedLower.tPrimE` for all 16 non-word `Nat` primitives. -/
 theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
@@ -9558,57 +10886,153 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
         refine ⟨.lit (.nat (n1 + n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
           .nat (Nat.lt_min.mpr ⟨hltSum, Nat.lt_of_lt_of_le hltSum hsumBound⟩), ext1.trans ext2⟩
       · simp only [hfast, Bool.false_eq_true, ↓reduceIte] at hprim
-        obtain ⟨s5, hle5, hdem5, hprim⟩ := tMark_step_inv hprim (fun _ _ => rfl)
-          (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-        obtain ⟨tmp, s6, htmp, hco2⟩ := tBind_step_inv hprim
-        have htmpEq : tmp = localName s5.nextLocal ∧ s6 = { s5 with nextLocal := s5.nextLocal + 1 } := by
-          have hstep : ∀ (fF : TLowerM String), fF s5 = .ok (tmp, s6) →
-              (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
-              tmp = localName s5.nextLocal ∧ s6 = { s5 with nextLocal := s5.nextLocal + 1 } := by
-            intro fF hf hdef; rw [hdef] at hf; simp only [Except.ok.injEq, Prod.mk.injEq] at hf
-            exact ⟨hf.1.symm, hf.2.symm⟩
-          exact hstep _ htmp (fun _ => rfl)
-        obtain ⟨rfl, rfl⟩ := htmpEq
-        have hle56 : TStateLe s5 { s5 with nextLocal := s5.nextLocal + 1 } :=
-          ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
-        have hdemS5 : DemandLe s5.demand lp.demand := (hle56.trans (coerceE_spec hco2).1).demand.trans hdem
-        have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
-        have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
-        have hneed56 : lp.demand.needCheckU56 = true := hdemS5.needCheckU56 (by rw [hdem5])
-        have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneed56])
-        refine eval_coerceE fc lw hwf hkeys hnd hdatas hco2 rfl htCore hdem ev
-          (Q := fun v => evalRhs P ρ (.prim .natAdd [a, b]) = .ok v)
-          (fun w0 hm evBody => ?_) hTarget
-        simp only [letE, addE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat,
-          qualifyName_check_u56, Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-          List.map] at evBody
-        obtain ⟨wSum, hm1, evAdd, evSeq⟩ := evalExprN_let_bind_inv evBody
-        obtain ⟨vl, vr, hm0, evL, evR, hadd⟩ := evalExprN_binary_inv evAdd
-        obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
-          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evL
-        obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
-          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evR
-        simp only [evalBinOp, Except.ok.injEq] at hadd
-        obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evSeq
-        obtain ⟨_, vChk, _, _, evV1, hcal⟩ := evalExprN_call1_inv evChk
-        obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evV1
-        simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl1
-        obtain ⟨_, rfl⟩ := hl1
-        obtain ⟨_, rfl, m, hmLt, hmEq⟩ :=
-          eval_check_u56 (lw.byteCheck hneNone) (lw.hasCheckU56 (Or.inl hneed56)) hcal.toEvalFn
-        have hsumEq : n1 + n2 = m := by
-          apply fc.natCast_inj
-          · unfold fieldBound64 natLimit at *; omega
-          · unfold fieldBound64 natLimit at *; omega
-          · rw [Nat.cast_add]
-            exact Value.field.inj (hadd.trans hmEq)
-        obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
-        simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
-        obtain ⟨_, rfl⟩ := hl2
-        rw [hmEq, ← hsumEq]
-        have hsumLt : n1 + n2 < natLimit := hsumEq ▸ hmLt
-        exact ⟨.lit (.nat (n1 + n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
-          .nat (Nat.lt_min.mpr ⟨hsumLt, hsumLt⟩), ext1.trans ext2⟩
+        have hArgLit : ∀ {k : Nat} {x : Arg} {n : Nat},
+            isLitNat k x = true → x.eval ρ = some (.lit (.nat n)) → n = k := by
+          intro k x n hlit hev
+          cases x with
+          | var _ | erased => simp [isLitNat] at hlit
+          | lit l =>
+            cases l with
+            | str _ => simp [isLitNat] at hlit
+            | nat m =>
+              simp only [isLitNat, beq_iff_eq] at hlit
+              simp only [Arg.eval] at hev
+              injection hev with h1
+              injection h1 with h2
+              injection h2 with h3
+              exact h3.symm.trans hlit
+        by_cases hlit0 : (isLitNat 0 a || isLitNat 0 b) = true
+        · simp only [hlit0, ↓reduceIte] at hprim
+          have hdemS4 : DemandLe s4.demand lp.demand := (coerceE_spec hprim).1.demand.trans hdem
+          have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+          refine eval_coerceE fc lw hwf hkeys hnd hdatas hprim rfl htCore hdem ev
+            (Q := fun v => evalRhs P ρ (.prim .natAdd [a, b]) = .ok v)
+            (fun w0 hm evAdd => ?_) hTarget
+          simp only [addE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evAdd
+          obtain ⟨vl, vr, hm1, evL, evR, hadd⟩ := evalExprN_binary_inv evAdd
+          obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+            eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evL
+          obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+            eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evR
+          simp only [evalBinOp, Except.ok.injEq] at hadd
+          rw [← hadd, ← Nat.cast_add]
+          have hsumLt : n1 + n2 < natLimit := by
+            simp only [Bool.or_eq_true] at hlit0
+            rcases hlit0 with h0 | h0
+            · have := hArgLit h0 haEv; omega
+            · have := hArgLit h0 hbEv; omega
+          exact ⟨.lit (.nat (n1 + n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+            .nat (Nat.lt_min.mpr ⟨hsumLt, hsumLt⟩), ext1.trans ext2⟩
+        · simp only [hlit0, Bool.false_eq_true, ↓reduceIte] at hprim
+          by_cases hlit1 : (isLitNat 1 a || isLitNat 1 b) = true
+          · simp only [hlit1, ↓reduceIte] at hprim
+            obtain ⟨tmp, s5, htmp, hco2⟩ := tBind_step_inv hprim
+            have htmpEq : tmp = localName s4.nextLocal ∧ s5 = { s4 with nextLocal := s4.nextLocal + 1 } := by
+              have hstep : ∀ (fF : TLowerM String), fF s4 = .ok (tmp, s5) →
+                  (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+                  tmp = localName s4.nextLocal ∧ s5 = { s4 with nextLocal := s4.nextLocal + 1 } := by
+                intro fF hf hdef; rw [hdef] at hf; simp only [Except.ok.injEq, Prod.mk.injEq] at hf
+                exact ⟨hf.1.symm, hf.2.symm⟩
+              exact hstep _ htmp (fun _ => rfl)
+            obtain ⟨rfl, rfl⟩ := htmpEq
+            have hle45 : TStateLe s4 { s4 with nextLocal := s4.nextLocal + 1 } :=
+              ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
+            have hdemS4 : DemandLe s4.demand lp.demand := (hle45.trans (coerceE_spec hco2).1).demand.trans hdem
+            have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+            refine eval_coerceE fc lw hwf hkeys hnd hdatas hco2 rfl htCore hdem ev
+              (Q := fun v => evalRhs P ρ (.prim .natAdd [a, b]) = .ok v)
+              (fun w0 hm evBody => ?_) hTarget
+            simp only [letE, addE, seqE, subE, vE, litE, qualifyExprF, qualifyExpr, qualifyPat,
+              Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map] at evBody
+            obtain ⟨wSum, hm1, evAdd, evSeq⟩ := evalExprN_let_bind_inv evBody
+            obtain ⟨vl, vr, hm0, evL, evR, hadd⟩ := evalExprN_binary_inv evAdd
+            obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evL
+            obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evR
+            simp only [evalBinOp, Except.ok.injEq] at hadd
+            obtain ⟨_, hm2, evDiv, evRet⟩ := evalExprN_let_wildcard_inv evSeq
+            obtain ⟨vOne, vDiff, hmDiv, evOne, evDiff, hdiv⟩ := evalExprN_binary_inv evDiv
+            obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evOne
+            obtain ⟨vT, vLim, hmSub, evT, evLim, hsub⟩ := evalExprN_binary_inv evDiff
+            obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evT
+            simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl1
+            obtain ⟨_, rfl⟩ := hl1
+            obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evLim
+            rw [← hadd] at hsub
+            simp only [evalBinOp, Except.ok.injEq] at hsub
+            rw [← hsub] at hdiv
+            simp only [evalBinOp] at hdiv
+            have hne0 : (n1 : F) + (n2 : F) - (natLimit : F) ≠ 0 := by
+              intro h0; simp [h0] at hdiv
+            have hsumLe : n1 + n2 ≤ natLimit := by
+              simp only [Bool.or_eq_true] at hlit1
+              rcases hlit1 with h1 | h1
+              · have := hArgLit h1 haEv; omega
+              · have := hArgLit h1 hbEv; omega
+            have hsumLt : n1 + n2 < natLimit := by
+              by_cases heq : n1 + n2 = natLimit
+              · exfalso; apply hne0
+                rw [← Nat.cast_add, heq, sub_self]
+              · omega
+            obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
+            simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
+            obtain ⟨_, rfl⟩ := hl2
+            rw [← hadd, ← Nat.cast_add]
+            exact ⟨.lit (.nat (n1 + n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+              .nat (Nat.lt_min.mpr ⟨hsumLt, hsumLt⟩), ext1.trans ext2⟩
+          · simp only [hlit1, Bool.false_eq_true, ↓reduceIte] at hprim
+            obtain ⟨s5, hle5, hdem5, hprim⟩ := tMark_step_inv hprim (fun _ _ => rfl)
+              (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+            obtain ⟨tmp, s6, htmp, hco2⟩ := tBind_step_inv hprim
+            have htmpEq : tmp = localName s5.nextLocal ∧ s6 = { s5 with nextLocal := s5.nextLocal + 1 } := by
+              have hstep : ∀ (fF : TLowerM String), fF s5 = .ok (tmp, s6) →
+                  (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+                  tmp = localName s5.nextLocal ∧ s6 = { s5 with nextLocal := s5.nextLocal + 1 } := by
+                intro fF hf hdef; rw [hdef] at hf; simp only [Except.ok.injEq, Prod.mk.injEq] at hf
+                exact ⟨hf.1.symm, hf.2.symm⟩
+              exact hstep _ htmp (fun _ => rfl)
+            obtain ⟨rfl, rfl⟩ := htmpEq
+            have hle56 : TStateLe s5 { s5 with nextLocal := s5.nextLocal + 1 } :=
+              ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
+            have hdemS5 : DemandLe s5.demand lp.demand := (hle56.trans (coerceE_spec hco2).1).demand.trans hdem
+            have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
+            have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+            have hneed56 : lp.demand.needCheckU56 = true := hdemS5.needCheckU56 (by rw [hdem5])
+            have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneed56])
+            refine eval_coerceE fc lw hwf hkeys hnd hdatas hco2 rfl htCore hdem ev
+              (Q := fun v => evalRhs P ρ (.prim .natAdd [a, b]) = .ok v)
+              (fun w0 hm evBody => ?_) hTarget
+            simp only [letE, addE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat,
+              qualifyName_check_u56, Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+              List.map] at evBody
+            obtain ⟨wSum, hm1, evAdd, evSeq⟩ := evalExprN_let_bind_inv evBody
+            obtain ⟨vl, vr, hm0, evL, evR, hadd⟩ := evalExprN_binary_inv evAdd
+            obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evL
+            obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+              eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evR
+            simp only [evalBinOp, Except.ok.injEq] at hadd
+            obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evSeq
+            obtain ⟨_, vChk, _, _, evV1, hcal⟩ := evalExprN_call1_inv evChk
+            obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evV1
+            simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl1
+            obtain ⟨_, rfl⟩ := hl1
+            obtain ⟨_, rfl, m, hmLt, hmEq⟩ :=
+              eval_check_u56 (lw.byteCheck hneNone) (lw.hasCheckU56 (Or.inl hneed56)) hcal.toEvalFn
+            have hsumEq : n1 + n2 = m := by
+              apply fc.natCast_inj
+              · unfold fieldBound64 natLimit at *; omega
+              · unfold fieldBound64 natLimit at *; omega
+              · rw [Nat.cast_add]
+                exact Value.field.inj (hadd.trans hmEq)
+            obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
+            simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
+            obtain ⟨_, rfl⟩ := hl2
+            rw [hmEq, ← hsumEq]
+            have hsumLt : n1 + n2 < natLimit := hsumEq ▸ hmLt
+            exact ⟨.lit (.nat (n1 + n2)), by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs],
+              .nat (Nat.lt_min.mpr ⟨hsumLt, hsumLt⟩), ext1.trans ext2⟩
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
   | natSub =>
     unfold tPrimE at hprim
@@ -9622,7 +11046,8 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           (do let (eb, rb) ← tArgRaw cx vm b
               let xb ← coerceE cx rb (.nat natLimit) eb
               let _ ← (fun s => .ok ((), { s with demand := { s.demand with needSubBorrow56 := true } }) : TLowerM Unit)
-              coerceE cx (.nat ra.fieldBound) target (.project (callE "sub_borrow_56" [xa, xb]) 0)) s2 = .ok (res, st') →
+              let sbName := subBorrowFnName ra rb
+              coerceE cx (.nat ra.fieldBound) target (.project (callE sbName [xa, xb]) 0)) s2 = .ok (res, st') →
           ∃ v, evalRhs P ρ (.prim .natSub [a, b]) = .ok v ∧
             TVR P cert (scanFeatures P) h' target v r ∧ Heap.Extends h h' := by
         intro hslow
@@ -9643,16 +11068,16 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
         refine eval_coerceE fc lw hwf hkeys hnd hdatas hco2 rfl htCore hdem ev
           (Q := fun v => evalRhs P ρ (.prim .natSub [a, b]) = .ok v)
           (fun w0 hm evBody => ?_) hTarget
-        simp only [callE, qualifyExprF, qualifyExpr, qualifyName_sub_borrow_56, Option.map_some,
+        simp only [callE, qualifyExprF, qualifyExpr, Option.map_some,
           Aiur.Generic.Expr.map, List.map] at evBody
         obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evBody
         obtain ⟨_, va, vb, hm1, hm2, _, evA, evB, hcal⟩ := evalExprN_call2_inv evCall
         obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
           eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evA
-        obtain ⟨n2, hbEv, _, hn2, rfl, ext2⟩ :=
+        obtain ⟨n2, hbEv, hfb2, hn2, rfl, ext2⟩ :=
           eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend ext1) evB
         obtain ⟨rfl, hvtEq⟩ :=
-          eval_sub_borrow_56 fc (lw.byteCheck hneNone) (lw.hasSubBorrow56 hneedSub) hn1 hn2 hcal.toEvalFn
+          eval_subBorrowFnName fc lw hneNone hneedSub (Or.inl ⟨hfb1, hfb2⟩) hn1 hn2 hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
         simp only [List.getElem?_cons_zero, Option.some.injEq] at hproj
         subst hproj
@@ -9662,7 +11087,8 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           (do let (eb, rb) ← tArgRaw cx vm b
               let xb ← coerceE cx rb (.nat natLimit) eb
               fM fun d => { d with needSubBorrow56 := true }
-              coerceE cx (.nat ra.fieldBound) target (.project (callE "sub_borrow_56" [xa, xb]) 0)) s2 = .ok (res, st') →
+              let sbName := subBorrowFnName ra rb
+              coerceE cx (.nat ra.fieldBound) target (.project (callE sbName [xa, xb]) 0)) s2 = .ok (res, st') →
           (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
           ∃ v, evalRhs P ρ (.prim .natSub [a, b]) = .ok v ∧
             TVR P cert (scanFeatures P) h' target v r ∧ Heap.Extends h h' := by
@@ -9785,7 +11211,7 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact eval_tPrimE_divmod (isMod := false) fc lw hwf hkeys hnd hdatas hvmCore hlocVm htCore
-        hdem henv hprim (fun _ _ => rfl) (fun _ => rfl) ev hTarget
+        hdem henv hprim ev hTarget
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
   | natMod =>
     unfold tPrimE at hprim
@@ -9793,7 +11219,7 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact eval_tPrimE_divmod (isMod := true) fc lw hwf hkeys hnd hdatas hvmCore hlocVm htCore
-        hdem henv hprim (fun _ _ => rfl) (fun _ => rfl) ev hTarget
+        hdem henv hprim ev hTarget
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
   | natPow =>
     unfold tPrimE at hprim
@@ -9961,7 +11387,10 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
-    · obtain ⟨xa, s1, h1, hprim⟩ := tBind_step_inv hprim
+    · have hw64 : (argIsW64Var vm a || argIsW64Var vm b) = false := by
+        simp [argIsW64Var_eq_false hvmCore]
+      simp only [hw64, Bool.false_eq_true, ↓reduceIte] at hprim
+      obtain ⟨xa, s1, h1, hprim⟩ := tBind_step_inv hprim
       obtain ⟨xb, s2, h2, hwrap⟩ := tBind_step_inv hprim
       have hleWrap : TStateLe s2 st' :=
         wrapBool_stateLe_poly hwrap (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
@@ -10011,40 +11440,52 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
-    · obtain ⟨xa, s1, h1, hprim⟩ := tBind_step_inv hprim
-      obtain ⟨xb, s2, h2, hprim⟩ := tBind_step_inv hprim
-      obtain ⟨s3, hle3, hdem3, hwrap⟩ := tMark_step_inv hprim (fun _ _ => rfl)
+    · have hw64 : (argIsW64Var vm a || argIsW64Var vm b) = false := by
+        simp [argIsW64Var_eq_false hvmCore]
+      simp only [hw64, Bool.false_eq_true, ↓reduceIte] at hprim
+      obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv hprim
+      dsimp only at hprim
+      obtain ⟨⟨eb, rb⟩, s2, hrawB, hprim⟩ := tBind_step_inv hprim
+      dsimp only at hprim
+      obtain ⟨xa, s3, hcoA, hprim⟩ := tBind_step_inv hprim
+      obtain ⟨xb, s4, hcoB, hprim⟩ := tBind_step_inv hprim
+      obtain ⟨s5, hle5, hdem5, hwrap⟩ := tMark_step_inv hprim (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      have hleWrap : TStateLe s3 st' :=
+      have hleWrap : TStateLe s5 st' :=
         wrapBool_stateLe_poly hwrap (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
-      have hdemS3 : DemandLe s3.demand lp.demand := hleWrap.demand.trans hdem
-      have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
-      have hdemS1 : DemandLe s1.demand lp.demand := (tArgE_spec h2).1.demand.trans hdemS2
-      have hneedSub : lp.demand.needSubBorrow56 = true := hdemS3.needSubBorrow56 (by rw [hdem3])
+      have hdemS5 : DemandLe s5.demand lp.demand := hleWrap.demand.trans hdem
+      have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
+      have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+      have hneedSub : lp.demand.needSubBorrow56 = true := hdemS5.needSubBorrow56 (by rw [hdem5])
       have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedSub])
+      set sbName := subBorrowFnName ra rb
       have hcondExist : ∃ n1 n2, a.eval ρ = some (.lit (.nat n1)) ∧ b.eval ρ = some (.lit (.nat n2)) ∧
           ∀ v hm, EvalExprN world dDepth [] locals
-            (qualifyExprF F (.project (callE "sub_borrow_56" [xb, xa]) 1)) h v hm →
+            (qualifyExprF F (.project (callE sbName [xb, xa]) 1)) h v hm →
             v = .field (if decide (n1 ≤ n2) then (1 : F) else 0) ∧ Heap.Extends h hm := by
         obtain ⟨v0, hm0, ev0⟩ :=
           wrapBool_scrutinee_eval_poly hwrap (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) ev
-        simp only [callE, qualifyExprF, qualifyExpr, qualifyName_sub_borrow_56, Option.map_some,
+        simp only [callE, qualifyExprF, qualifyExpr, Option.map_some,
           Aiur.Generic.Expr.map, List.map] at ev0
         obtain ⟨_, evCall0, _⟩ := evalExprN_project_inv ev0
         obtain ⟨_, _, _, _, _, _, evB0, evA0, _⟩ := evalExprN_call2_inv evCall0
-        obtain ⟨n2, hbEv, hn2, _, extB0⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 henv evB0
-        obtain ⟨n1, haEv, hn1, _, _⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 (henv.extend extB0) evA0
+        obtain ⟨n2, hbEv, _, hn2, _, extB0⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 henv evB0
+        obtain ⟨n1, haEv, _, hn1, _, _⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 (henv.extend extB0) evA0
         refine ⟨n1, n2, haEv, hbEv, fun v hm evC => ?_⟩
-        simp only [callE, qualifyExprF, qualifyExpr, qualifyName_sub_borrow_56, Option.map_some,
+        simp only [callE, qualifyExprF, qualifyExpr, Option.map_some,
           Aiur.Generic.Expr.map, List.map] at evC
         obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evC
-        obtain ⟨_, vb, va, _, _, _, evB, evA, hcal⟩ := evalExprN_call2_inv evCall
-        obtain ⟨n2', hbEv', hn2', rfl, extB⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 henv evB
-        obtain ⟨n1', haEv', hn1', rfl, extA⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 (henv.extend extB) evA
+        obtain ⟨_, vb, va, _, hm2, _, evB, evA, hcal⟩ := evalExprN_call2_inv evCall
+        obtain ⟨n2', hbEv', hfb2, hn2', rfl, extB⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 henv evB
+        obtain ⟨n1', haEv', hfb1, hn1', rfl, extA⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 (henv.extend extB) evA
         rw [haEv, Option.some.injEq] at haEv'; cases haEv'
         rw [hbEv, Option.some.injEq] at hbEv'; cases hbEv'
         obtain ⟨rfl, hvtEq⟩ :=
-          eval_sub_borrow_56 fc (lw.byteCheck hneNone) (lw.hasSubBorrow56 hneedSub) hn2 hn1 hcal.toEvalFn
+          eval_subBorrowFnName fc lw hneNone hneedSub (Or.inr ⟨hfb2, hfb1⟩) hn2' hn1' hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
         subst hproj
@@ -10060,44 +11501,56 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
     · exact False.elim (tLift_throw_elim hprim (fun _ _ => rfl))
-    · obtain ⟨xa, s1, h1, hprim⟩ := tBind_step_inv hprim
-      obtain ⟨xb, s2, h2, hprim⟩ := tBind_step_inv hprim
-      obtain ⟨s3, hle3, hdem3, hwrap⟩ := tMark_step_inv hprim (fun _ _ => rfl)
+    · have hw64 : (argIsW64Var vm a || argIsW64Var vm b) = false := by
+        simp [argIsW64Var_eq_false hvmCore]
+      simp only [hw64, Bool.false_eq_true, ↓reduceIte] at hprim
+      obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv hprim
+      dsimp only at hprim
+      obtain ⟨⟨eb, rb⟩, s2, hrawB, hprim⟩ := tBind_step_inv hprim
+      dsimp only at hprim
+      obtain ⟨xa, s3, hcoA, hprim⟩ := tBind_step_inv hprim
+      obtain ⟨xb, s4, hcoB, hprim⟩ := tBind_step_inv hprim
+      obtain ⟨s5, hle5, hdem5, hwrap⟩ := tMark_step_inv hprim (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-      have hleWrap : TStateLe s3 st' :=
+      have hleWrap : TStateLe s5 st' :=
         wrapBool_stateLe_poly hwrap (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
-      have hdemS3 : DemandLe s3.demand lp.demand := hleWrap.demand.trans hdem
-      have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
-      have hdemS1 : DemandLe s1.demand lp.demand := (tArgE_spec h2).1.demand.trans hdemS2
-      have hneedSub : lp.demand.needSubBorrow56 = true := hdemS3.needSubBorrow56 (by rw [hdem3])
+      have hdemS5 : DemandLe s5.demand lp.demand := hleWrap.demand.trans hdem
+      have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
+      have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hcoB).1.demand.trans hdemS4
+      have hneedSub : lp.demand.needSubBorrow56 = true := hdemS5.needSubBorrow56 (by rw [hdem5])
       have hneNone : lp.tier ≠ .none := tier_ne_none_of_usesRangeCheck lw.lowered (by simp [hneedSub])
+      set sbName := subBorrowFnName ra rb
       have hcondExist : ∃ n1 n2, a.eval ρ = some (.lit (.nat n1)) ∧ b.eval ρ = some (.lit (.nat n2)) ∧
           ∀ v hm, EvalExprN world dDepth [] locals
-            (qualifyExprF F (subE (litE 1) (.project (callE "sub_borrow_56" [xa, xb]) 1))) h v hm →
+            (qualifyExprF F (subE (litE 1) (.project (callE sbName [xa, xb]) 1))) h v hm →
             v = .field (if decide (n1 < n2) then (1 : F) else 0) ∧ Heap.Extends h hm := by
         obtain ⟨v0, hm0, ev0⟩ :=
           wrapBool_scrutinee_eval_poly hwrap (fun _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) ev
-        simp only [subE, litE, callE, qualifyExprF, qualifyExpr, qualifyName_sub_borrow_56,
+        simp only [subE, litE, callE, qualifyExprF, qualifyExpr,
           Option.map_some, Aiur.Generic.Expr.map, List.map] at ev0
         obtain ⟨_, _, _, ev10, evPr0, _⟩ := evalExprN_binary_inv ev0
         obtain ⟨_, rfl⟩ := evalExprN_literal_inv ev10
         obtain ⟨_, evCall0, _⟩ := evalExprN_project_inv evPr0
         obtain ⟨_, _, _, _, _, _, evA0, evB0, _⟩ := evalExprN_call2_inv evCall0
-        obtain ⟨n1, haEv, hn1, _, extA0⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 henv evA0
-        obtain ⟨n2, hbEv, hn2, _, _⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 (henv.extend extA0) evB0
+        obtain ⟨n1, haEv, _, hn1, _, extA0⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evA0
+        obtain ⟨n2, hbEv, _, hn2, _, _⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend extA0) evB0
         refine ⟨n1, n2, haEv, hbEv, fun v hm evC => ?_⟩
-        simp only [subE, litE, callE, qualifyExprF, qualifyExpr, qualifyName_sub_borrow_56,
+        simp only [subE, litE, callE, qualifyExprF, qualifyExpr,
           Option.map_some, Aiur.Generic.Expr.map, List.map] at evC
         obtain ⟨v1, vge, _, ev1, evPr, hsub⟩ := evalExprN_binary_inv evC
         obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1
         obtain ⟨vt, evCall, hproj⟩ := evalExprN_project_inv evPr
-        obtain ⟨_, va, vb, _, _, _, evA, evB, hcal⟩ := evalExprN_call2_inv evCall
-        obtain ⟨n1', haEv', hn1', rfl, extA⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h1 hvmCore hdemS1 henv evA
-        obtain ⟨n2', hbEv', hn2', rfl, extB⟩ := eval_tArgE_to_nat fc lw hwf hkeys hnd hdatas h2 hvmCore hdemS2 (henv.extend extA) evB
+        obtain ⟨_, va, vb, _, hm2, _, evA, evB, hcal⟩ := evalExprN_call2_inv evCall
+        obtain ⟨n1', haEv', hfb1, hn1', rfl, extA⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS3 henv evA
+        obtain ⟨n2', hbEv', hfb2, hn2', rfl, extB⟩ :=
+          eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawB hcoB hvmCore hdemS4 (henv.extend extA) evB
         rw [haEv, Option.some.injEq] at haEv'; cases haEv'
         rw [hbEv, Option.some.injEq] at hbEv'; cases hbEv'
         obtain ⟨rfl, hvtEq⟩ :=
-          eval_sub_borrow_56 fc (lw.byteCheck hneNone) (lw.hasSubBorrow56 hneedSub) hn1 hn2 hcal.toEvalFn
+          eval_subBorrowFnName fc lw hneNone hneedSub (Or.inl ⟨hfb1, hfb2⟩) hn1' hn2' hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
         subst hproj
@@ -10302,6 +11755,29 @@ def noWordRhs : Rhs → Bool
   | .prim op _ => !op.isWord
   | _ => true
 
+/-- Evaluating `.load (vE nx)` for a pointer-boxed `.data d` local dereferences cleanly to
+its unboxed `D<d>` node (`TVRDataNode`) at the unchanged heap `h`. -/
+private theorem evalExprN_load_ptr_data {world : World F} {dDepth : Nat}
+    {P : Program} {cert : ShapeCert} {feat : Features}
+    {fsh : FunShapes} {vm : TVarMap} {ρ : Env} {locals : Environment F Nat}
+    {h h' : Heap F} {x : Var} {nx : String} {d : Nat} {node : SourceValue F}
+    (hlook : vm.lookup x = some (nx, .data d))
+    (hptr : dataIsPtr P cert feat d = true)
+    (henv : TEnvRel P cert feat h fsh vm ρ locals)
+    (ev : EvalExprN world dDepth [] locals (qualifyExprF F (Aiur.Generic.Expr.load (vE nx))) h node h') :
+    h' = h ∧ ∃ v, ρ.get? x = some v ∧ TVRDataNode P cert feat h d v node := by
+  simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+  obtain ⟨vp, evV, hload⟩ := evalExprN_load_inv ev
+  obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evV
+  obtain ⟨v, hρx, htvr⟩ := henv.rel x nx (.data d) vp hlook hloc
+  obtain ⟨addr, nd0, rfl, hatA, hnd0⟩ := TVR_data_ptr_inv hptr htvr
+  have htyEq : nd0.type = .enum (dataQName d) := by
+    rcases hnd0 with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    simp only [Value.type]
+  simp [loadValue, hatA, htyEq] at hload
+  subst hload
+  exact ⟨rfl, v, hρx, hnd0⟩
+
 /-- Backward simulation of `TypedLower.tRhsE` for non-call right-hand sides (`.arg`, `.ctor`,
 `.proj`, `.prim`), plus `OffsRel` witness for `xOff?`. -/
 theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
@@ -10310,7 +11786,7 @@ theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSche
     (hwf : cert.WF) (hkeys : (P.ctors.map (·.key)).Nodup) (hnd : (objCtorNames P).Nodup)
     (hdatas : datasNatCoreReps P cert (scanFeatures P) = true)
     {dDepth : Nat} {fsh : FunShapes} {vm : TVarMap} {nz : List Var} {offs : OffMap}
-    {rhs : Rhs} {σ : Shape}
+    {loaded : LoadedMap} {rhs : Rhs} {σ : Shape}
     {st st' : TState} {res : Lower.Expr} {xOff? : Option (String × Nat)}
     {ρ : Env} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
     (hnoW : noWordRhs rhs = true)
@@ -10319,12 +11795,13 @@ theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSche
     (hvmCore : ∀ p ∈ vm, isNatCoreRep p.2.2 = true)
     (hlocVm : AllLocalLt st.nextLocal (vm.map fun p => p.2.1))
     (htCore : isNatCoreRep (repOf P cert (scanFeatures P) σ) = true)
-    (hrhs : tRhsE { P, cert, feat := scanFeatures P, sched } vm nz offs rhs
+    (hrhs : tRhsE { P, cert, feat := scanFeatures P, sched } vm nz offs loaded rhs
       (repOf P cert (scanFeatures P) σ) st = .ok ((res, xOff?), st'))
     (hdem : DemandLe st'.demand lp.demand)
     (henv : TEnvRel P cert (scanFeatures P) h fsh vm ρ locals)
     (hnz : NzRel ρ nz)
     (hoffs : OffsRel ρ locals offs)
+    (hloaded : LoadedRel P cert (scanFeatures P) h ρ vm locals loaded)
     (hnotCall : ∀ f as, rhs ≠ .call f as)
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h') :
     ∃ v, evalRhs P ρ rhs = .ok v ∧
@@ -10424,9 +11901,27 @@ theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSche
               have hflMem : (c.key, fl) ∈ D.ctors := hk'Eq ▸ List.mem_of_find?_eq_some hfind
               have hflEq : fl' = fl := hwf d D hD c.key fl' fl hcMem' hflMem
               rcases hflEq.symm with rfl
-              simp only [qualifyExprF, qualifyExpr, qualifyName_dataName, Option.map_some,
-                Aiur.Generic.Expr.map, List.map_map] at ev
-              obtain ⟨ws, hargsEv, rfl⟩ := evalExprN_construct_inv ev
+              have ⟨hPre, ws, hargsEv, hwrap⟩ : ∃ hPre ws,
+                  EvalArgsN world dDepth [] locals (fes.map (qualifyExprF F)) h ws hPre ∧
+                  ((dataIsPtr P cert (scanFeatures P) d = false ∧ h' = hPre ∧
+                      r = .construct (dataQName d) (ctorNameOf idx entry.key) ws) ∨
+                   (dataIsPtr P cert (scanFeatures P) d = true ∧
+                      h' = hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) ws] ∧
+                      r = .ptr (.enum (dataQName d)) hPre.length)) := by
+                cases hptr : dataIsPtr P cert (scanFeatures P) d with
+                | false =>
+                  dsimp only [cx] at ev
+                  simp only [hptr, Bool.false_eq_true, ↓reduceIte, qualifyExprF, qualifyExpr,
+                    qualifyName_dataName, Option.map_some, Aiur.Generic.Expr.map, List.map_map] at ev
+                  obtain ⟨ws, hargsEv, rfl⟩ := evalExprN_construct_inv ev
+                  exact ⟨h', ws, hargsEv, Or.inl ⟨rfl, rfl, rfl⟩⟩
+                | true =>
+                  dsimp only [cx] at ev
+                  simp only [hptr, ↓reduceIte, qualifyExprF, qualifyExpr, qualifyName_dataName,
+                    Option.map_some, Aiur.Generic.Expr.map, List.map_map] at ev
+                  obtain ⟨wNode, hPre, evNode, rfl, rfl⟩ := evalExprN_store_inv ev
+                  obtain ⟨ws, hargsEv, rfl⟩ := evalExprN_construct_inv evNode
+                  exact ⟨hPre, ws, hargsEv, Or.inr ⟨rfl, rfl, by simp only [Value.type]⟩⟩
               have hfieldEv :
                   ∀ (as' : List Arg) (fl0 : List Shape) (sA sB : TState) (es' : List Lower.Expr)
                     (hA hB : Heap F) (ws' : List (SourceValue F)),
@@ -10524,7 +12019,7 @@ theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSche
                       extSt.trans extRest⟩
                     rw [Fir.evalArgs_cons, hv1Ev, hvsRest]; rfl
               obtain ⟨vs, hvsEv, hdf, ext⟩ :=
-                hfieldEv as fl st sF fes h h' ws (fun _ hx => hx) hargsOk hmap hdem henv hargsEv
+                hfieldEv as fl st sF fes h hPre ws (fun _ hx => hx) hargsOk hmap hdem henv hargsEv
               have ⟨hvsFl, _⟩ := hdf.length_eq
               have hvsLen : vs.length = as.length := by
                 have auxLen : ∀ (as0 : List Arg) (vs0 : List Fir.Val), evalArgs ρ as0 = some vs0 → vs0.length = as0.length := by
@@ -10537,10 +12032,19 @@ theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSche
                 exact auxLen as vs hvsEv
               have hEval : evalRhs P ρ (.ctor c as) = .ok (.ctor c vs) := by
                 simp [evalRhs, hvsEv, hvsLen, hasLen, hcAr]
-              refine ⟨.ctor c vs, hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval, ?_, ext,
-                fun _ _ ho => by cases ho⟩
-              rw [hkey]
-              exact .dataVal hD hflMem hget hkey (by omega) (by omega) hdf
+              rcases hwrap with ⟨hnp, rfl, rfl⟩ | ⟨hp, rfl, rfl⟩
+              · refine ⟨.ctor c vs, hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval, ?_, ext,
+                  fun _ _ ho => by cases ho⟩
+                rw [hkey]
+                exact .dataVal hnp hD hflMem hget hkey (by omega) (by omega) hdf
+              · have extSt : Heap.Extends hPre (hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) ws]) :=
+                  Heap.Extends.append_right hPre _
+                have hat : (hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) ws])[hPre.length]? =
+                    some (.construct (dataQName d) (ctorNameOf idx entry.key) ws) := by simp
+                refine ⟨.ctor c vs, hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval, ?_,
+                  ext.trans extSt, fun _ _ ho => by cases ho⟩
+                exact .dataPtrVal hp (by rw [← hkey]; exact hat) hD hflMem hget hkey
+                  (by omega) (by omega) (hdf.extend extSt)
         | irr | nat _ | w8 | w16 | w32 | w64 | obj =>
           simp only [htg] at hrhs
           obtain ⟨sM, hleM, _, hrhs⟩ := tMark_step_inv hrhs (fun _ _ => rfl)
@@ -10770,13 +12274,37 @@ theorem eval_tRhsE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSche
                 obtain ⟨body, sB, hco, hrhs⟩ := tBind_step_inv hrhs
                 simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
                 obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
-                simp only [matchE, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy,
+                simp only [matchE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy,
                   qualifyName_dataName, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
                 obtain ⟨wx, hm, bs, armB, evX, hsel, evB⟩ := evalExprN_match_inv ev
-                obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evX
-                obtain ⟨vxFir, hρx, htvrX⟩ := henv.rel x nx (.data d) wx hlook hloc
+                have ⟨hmEq, vxFir, hρx, hnode⟩ : hm = h ∧ ∃ vxFir, ρ.get? x = some vxFir ∧
+                    TVRDataNode P cert (scanFeatures P) h d vxFir wx := by
+                  cases hptr : dataIsPtr P cert (scanFeatures P) d with
+                  | false =>
+                    dsimp only [cx] at evX
+                    simp only [hptr, Bool.false_eq_true, ↓reduceIte, vE, qualifyExpr,
+                      Aiur.Generic.Expr.map] at evX
+                    obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evX
+                    obtain ⟨vxFir, hρx, htvrX⟩ := henv.rel x nx (.data d) wx hlook hloc
+                    exact ⟨rfl, vxFir, hρx, TVR_data_noPtr_inv hptr htvrX⟩
+                  | true =>
+                    dsimp only [cx] at evX
+                    simp only [hptr, ↓reduceIte] at evX
+                    cases hll : lookupLoaded loaded x d with
+                    | some vx =>
+                      simp only [hll, vE, qualifyExpr, Aiur.Generic.Expr.map] at evX
+                      obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evX
+                      obtain ⟨_, vxFir, nd0, _, _, hρx, hloc0, hnd0⟩ :=
+                        hloaded x vx d (lookupLoaded_eq_some hll)
+                      rw [hloc0, Option.some.injEq, Prod.mk.injEq] at hloc
+                      obtain ⟨_, rfl⟩ := hloc
+                      exact ⟨rfl, vxFir, hρx, hnd0⟩
+                    | none =>
+                      simp only [hll] at evX
+                      exact evalExprN_load_ptr_data hlook hptr henv evX
+                subst hmEq
                 obtain ⟨D', c', fl', idx', entry', fs, ws, hD', hc'Mem, hget', hkey', hflen, hfllen, hfields, rfl, rfl⟩ :=
-                  TVR_data_inv htvrX
+                  hnode
                 rw [hD, Option.some.injEq] at hD'; subst hD'
                 have hpatMap :
                     List.map (Aiur.Generic.Pattern.map Nat.cast)
@@ -11412,6 +12940,11 @@ private theorem selectArm_dataCase_t {P : Program} {cert : ShapeCert} {sched : C
               simp [hneB, ih.2 hs]
         · cases hfa
 
+private theorem ite_tlower_inv {c : Bool} {t f : TLowerM Lower.Expr} {s st' : TState} {e : Lower.Expr}
+    (h : (if c = true then t else f) s = .ok (e, st')) :
+    t s = .ok (e, st') ∨ f s = .ok (e, st') := by
+  cases c <;> simp_all
+
 /-- Backward simulation of `TypedLower.tCaseE`: connects an `EvalExprN` derivation of a
 specialized typed `case` (on `.nat`/`.w8`/`.w16`, `.enum`, `.data`, `.obj`, `.irr`)
 directly to `v.asCtor P.known` and the matched arm (or default) expression. -/
@@ -11426,7 +12959,7 @@ theorem eval_tCaseE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     (hrxCore : isNatCoreRep rx = true)
     (hcase : tCaseE { P, cert, feat := scanFeatures P, sched } nx rx retR altEs dE st = .ok (res, st'))
     (hloc : locals.find? (·.1 == nx) = some (nx, w))
-    (htvr : TVR P cert (scanFeatures P) h rx v w)
+    (htvr : TVRScrut P cert (scanFeatures P) h rx v w)
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h') :
     ∃ k fs be loc',
       v.asCtor P.known = some (k, fs) ∧
@@ -11541,53 +13074,112 @@ theorem eval_tCaseE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     | some ks =>
       simp only [hE] at hcase
       obtain ⟨arms, sA, hmap, hcase⟩ := tBind_step_inv hcase
-      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
-      obtain ⟨rfl, rfl⟩ := hcase
-      obtain ⟨ks', c, idx, entry, hE', hcMem, hget, hkey, har, rfl, rfl⟩ := TVR_enum_inv htvr
-      rw [hE, Option.some.injEq] at hE'; subst hE'
-      simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-      obtain ⟨wx, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv ev
-      obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
-      rw [hloc, Option.some.injEq, Prod.mk.injEq] at hlx
-      obtain ⟨_, rfl⟩ := hlx
-      have hmapApp :
-          List.map (fun arm => (Aiur.Generic.Pattern.map Nat.cast arm.1, Aiur.Generic.Expr.map Nat.cast arm.2))
-            (List.map (fun arm => (qualifyPat arm.1, qualifyExpr arm.2))
-              (arms ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
-          (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
-            (match dE with | some e => [(.wildcard, qualifyExprF F e)] | none => []) := by
-        rw [List.map_append, List.map_append]
-        congr 1
-        · rw [List.map_map]; rfl
-        · cases dE <;> simp [qualifyPat, Aiur.Generic.Pattern.map, qualifyExprF]
-      have hsel := hmapApp ▸ hsel
-      obtain ⟨hHit, hMiss⟩ :=
-        selectArm_enumCase_t (world := world) (h := hm) hkeys hnd hcMem hget hkey firsts sFb sA arms hmap
-      rcases selectArm_append_inv_t hsel with h1 | ⟨h1, h2⟩
-      · obtain ⟨be, hff, rfl, rfl⟩ := hHit bs body h1
-        rw [firstPerKey_nil_find?] at hff
-        exact ⟨c.key, [], be, locals, rfl, Or.inl hff, evB, Or.inl rfl⟩
-      · have hffNone := hMiss h1
-        rw [firstPerKey_nil_find?] at hffNone
-        cases hd : dE with
-        | none => rw [hd] at h2; cases h2
-        | some de =>
-          rw [hd] at h2
-          simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h2
-          obtain ⟨rfl, rfl⟩ := h2
-          exact ⟨c.key, [], de, locals, rfl, Or.inr ⟨hffNone, rfl⟩, evB, Or.inl rfl⟩
+      rcases ite_tlower_inv hcase with hcase | hcase
+      · have htrp := (tTrapE_ok_inv hcase (fun _ _ _ => rfl)
+          (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
+          (fun _ _ => rfl) (fun _ _ => rfl)).1
+        exact False.elim (evalExprN_of_isTrapExpr htrp ev)
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+        obtain ⟨rfl, rfl⟩ := hcase
+        obtain ⟨ks', c, idx, entry, hE', hcMem, hget, hkey, har, rfl, rfl⟩ := TVR_enum_inv htvr
+        rw [hE, Option.some.injEq] at hE'; subst hE'
+        simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+        obtain ⟨wx, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv ev
+        obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
+        rw [hloc, Option.some.injEq, Prod.mk.injEq] at hlx
+        obtain ⟨_, rfl⟩ := hlx
+        have hmapApp :
+            List.map (fun arm => (Aiur.Generic.Pattern.map Nat.cast arm.1, Aiur.Generic.Expr.map Nat.cast arm.2))
+              (List.map (fun arm => (qualifyPat arm.1, qualifyExpr arm.2))
+                (arms ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+              (match dE with | some e => [(.wildcard, qualifyExprF F e)] | none => []) := by
+          rw [List.map_append, List.map_append]
+          congr 1
+          · rw [List.map_map]; rfl
+          · cases dE <;> simp [qualifyPat, Aiur.Generic.Pattern.map, qualifyExprF]
+        have hsel := hmapApp ▸ hsel
+        obtain ⟨hHit, hMiss⟩ :=
+          selectArm_enumCase_t (world := world) (h := hm) hkeys hnd hcMem hget hkey firsts sFb sA arms hmap
+        rcases selectArm_append_inv_t hsel with h1 | ⟨h1, h2⟩
+        · obtain ⟨be, hff, rfl, rfl⟩ := hHit bs body h1
+          rw [firstPerKey_nil_find?] at hff
+          exact ⟨c.key, [], be, locals, rfl, Or.inl hff, evB, Or.inl rfl⟩
+        · have hffNone := hMiss h1
+          rw [firstPerKey_nil_find?] at hffNone
+          cases hd : dE with
+          | none => rw [hd] at h2; cases h2
+          | some de =>
+            rw [hd] at h2
+            simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h2
+            obtain ⟨rfl, rfl⟩ := h2
+            exact ⟨c.key, [], de, locals, rfl, Or.inr ⟨hffNone, rfl⟩, evB, Or.inl rfl⟩
   | data did =>
     cases hD : cx.cert.data? did with
     | none => simp only [hD] at hcase; exact False.elim (tLift_throw_elim hcase (fun _ _ => rfl))
     | some D =>
       simp only [hD] at hcase
       obtain ⟨arms, sA, hmap, hcase⟩ := tBind_step_inv hcase
+      rcases ite_tlower_inv hcase with hcase | hcase
+      · have htrp := (tTrapE_ok_inv hcase (fun _ _ _ => rfl)
+          (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
+          (fun _ _ => rfl) (fun _ _ => rfl)).1
+        exact False.elim (evalExprN_of_isTrapExpr htrp ev)
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+        obtain ⟨rfl, rfl⟩ := hcase
+        obtain ⟨D', c, fl, idx, entry, fs, ws, hD', hcMem, hget, hkey, hflen, hfllen, hfields, rfl, rfl⟩ :=
+          htvr
+        rw [hD, Option.some.injEq] at hD'; subst hD'
+        have hwsLen : ws.length = entry.arity := by have ⟨h1, h2⟩ := hfields.length_eq; omega
+        simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+        obtain ⟨wx, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv ev
+        obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
+        rw [hloc, Option.some.injEq, Prod.mk.injEq] at hlx
+        obtain ⟨_, rfl⟩ := hlx
+        have hmapApp :
+            List.map (fun arm => (Aiur.Generic.Pattern.map Nat.cast arm.1, Aiur.Generic.Expr.map Nat.cast arm.2))
+              (List.map (fun arm => (qualifyPat arm.1, qualifyExpr arm.2))
+                (arms ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+              (match dE with | some e => [(.wildcard, qualifyExprF F e)] | none => []) := by
+          rw [List.map_append, List.map_append]
+          congr 1
+          · rw [List.map_map]; rfl
+          · cases dE <;> simp [qualifyPat, Aiur.Generic.Pattern.map, qualifyExprF]
+        have hsel := hmapApp ▸ hsel
+        obtain ⟨hHit, hMiss⟩ :=
+          selectArm_dataCase_t (world := world) (h := hm) hkeys hnd hcMem hget hkey hwsLen firsts sFb sA arms hmap
+        rcases selectArm_append_inv_t hsel with h1 | ⟨h1, h2⟩
+        · obtain ⟨be, hff, rfl, rfl⟩ := hHit bs body h1
+          rw [firstPerKey_nil_find?] at hff
+          exact ⟨c.key, fs, be, locals, rfl, Or.inl hff, evB, Or.inl rfl⟩
+        · have hffNone := hMiss h1
+          rw [firstPerKey_nil_find?] at hffNone
+          cases hd : dE with
+          | none => rw [hd] at h2; cases h2
+          | some de =>
+            rw [hd] at h2
+            simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h2
+            obtain ⟨rfl, rfl⟩ := h2
+            exact ⟨c.key, fs, de, locals, rfl, Or.inr ⟨hffNone, rfl⟩, evB, Or.inl rfl⟩
+  | obj =>
+    obtain ⟨sM, hleM, _, hcase⟩ := tMark_step_inv hcase (fun _ _ => rfl)
+      (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+    obtain ⟨erTr, sE, herTr, hcase⟩ := tBind_step_inv hcase
+    obtain ⟨stTr, sSt, hstTr, hcase⟩ := tBind_step_inv hcase
+    obtain ⟨herTrap, hleE, _⟩ := tTrapE_ok_inv herTr (fun _ _ _ => rfl)
+      (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl)) (fun _ _ => rfl) (fun _ _ => rfl)
+    obtain ⟨hstTrap, hleSt, _⟩ := tTrapE_ok_inv hstTr (fun _ _ _ => rfl)
+      (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl)) (fun _ _ => rfl) (fun _ _ => rfl)
+    have hvr := TVR_obj_inv htvr
+    set arms := Lower.ctorArms ⟨P⟩ firsts
+    set erasedArm : Lower.Pat × Lower.Expr := (pC "E" [], erTr)
+    set strArm : Lower.Pat × Lower.Expr := (pC "S" [.wildcard], stTr)
+    cases hskip : skipObjNatArm cx.P (Lower.firstPerKey [] altEs) with
+    | true =>
+      simp only [hskip, ↓reduceIte] at hcase
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
       obtain ⟨rfl, rfl⟩ := hcase
-      obtain ⟨D', c, fl, idx, entry, fs, ws, hD', hcMem, hget, hkey, hflen, hfllen, hfields, rfl, rfl⟩ :=
-        TVR_data_inv htvr
-      rw [hD, Option.some.injEq] at hD'; subst hD'
-      have hwsLen : ws.length = entry.arity := by have ⟨h1, h2⟩ := hfields.length_eq; omega
       simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
       obtain ⟨wx, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv ev
       obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
@@ -11596,288 +13188,438 @@ theorem eval_tCaseE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
       have hmapApp :
           List.map (fun arm => (Aiur.Generic.Pattern.map Nat.cast arm.1, Aiur.Generic.Expr.map Nat.cast arm.2))
             (List.map (fun arm => (qualifyPat arm.1, qualifyExpr arm.2))
-              (arms ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
+              (arms ++ [erasedArm, strArm] ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
           (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+            ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
             (match dE with | some e => [(.wildcard, qualifyExprF F e)] | none => []) := by
-        rw [List.map_append, List.map_append]
+        rw [List.map_append, List.map_append, List.map_append, List.map_append]
         congr 1
-        · rw [List.map_map]; rfl
+        · congr 1; rw [List.map_map]; rfl
         · cases dE <;> simp [qualifyPat, Aiur.Generic.Pattern.map, qualifyExprF]
       have hsel := hmapApp ▸ hsel
-      obtain ⟨hHit, hMiss⟩ :=
-        selectArm_dataCase_t (world := world) (h := hm) hkeys hnd hcMem hget hkey hwsLen firsts sFb sA arms hmap
-      rcases selectArm_append_inv_t hsel with h1 | ⟨h1, h2⟩
-      · obtain ⟨be, hff, rfl, rfl⟩ := hHit bs body h1
-        rw [firstPerKey_nil_find?] at hff
-        exact ⟨c.key, fs, be, locals, rfl, Or.inl hff, evB, Or.inl rfl⟩
-      · have hffNone := hMiss h1
-        rw [firstPerKey_nil_find?] at hffNone
-        cases hd : dE with
-        | none => rw [hd] at h2; cases h2
-        | some de =>
-          rw [hd] at h2
-          simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h2
-          obtain ⟨rfl, rfl⟩ := h2
-          exact ⟨c.key, fs, de, locals, rfl, Or.inr ⟨hffNone, rfl⟩, evB, Or.inl rfl⟩
-  | obj =>
-    obtain ⟨sM, hleM, _, hcase⟩ := tMark_step_inv hcase (fun _ _ => rfl)
-      (fun _ => by constructor <;> first | exact id | (intro _; rfl))
-    obtain ⟨q, sQ, hq, hcase⟩ := tBind_step_inv hcase
-    have hqEq : q = localName sM.nextLocal ∧ sQ = { sM with nextLocal := sM.nextLocal + 1 } := by
-      have hstep : ∀ (fF : TLowerM String), fF sM = .ok (q, sQ) →
-          (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
-          q = localName sM.nextLocal ∧ sQ = { sM with nextLocal := sM.nextLocal + 1 } := by
-        intro fF hf hdef; rw [hdef] at hf; simp only [Except.ok.injEq, Prod.mk.injEq] at hf
-        exact ⟨hf.1.symm, hf.2.symm⟩
-      exact hstep _ hq (fun _ => rfl)
-    obtain ⟨rfl, rfl⟩ := hqEq
-    obtain ⟨zBody, sZ, hz, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨sBody, sS, hs, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨erTr, sE, herTr, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨stTr, sSt, hstTr, hcase⟩ := tBind_step_inv hcase
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
-    obtain ⟨rfl, rfl⟩ := hcase
-    have herTrap := (tTrapE_ok_inv herTr (fun _ _ _ => rfl) (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl)) (fun _ _ => rfl) (fun _ _ => rfl)).1
-    have hstTrap := (tTrapE_ok_inv hstTr (fun _ _ _ => rfl) (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl)) (fun _ _ => rfl) (fun _ _ => rfl)).1
-    have hvr := TVR_obj_inv htvr
-    simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-    obtain ⟨wx, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv ev
-    obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
-    rw [hloc, Option.some.injEq, Prod.mk.injEq] at hlx
-    obtain ⟨_, rfl⟩ := hlx
-    set arms := Lower.ctorArms ⟨P⟩ firsts
-    set natArm : Lower.Pat × Lower.Expr :=
-      (pN (.bind (localName sM.nextLocal)), matchE (vE (localName sM.nextLocal)) [(.literal 0, zBody), (.wildcard, sBody)])
-    set erasedArm : Lower.Pat × Lower.Expr := (pC "E" [], erTr)
-    set strArm : Lower.Pat × Lower.Expr := (pC "S" [.wildcard], stTr)
-    have hmapApp :
-        List.map (fun arm => (Aiur.Generic.Pattern.map Nat.cast arm.1, Aiur.Generic.Expr.map Nat.cast arm.2))
-          (List.map (fun arm => (qualifyPat arm.1, qualifyExpr arm.2))
-            (arms ++ [natArm, erasedArm, strArm] ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
-        (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
-          ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
-          (match dE with | some e => [(.wildcard, qualifyExprF F e)] | none => []) := by
-      rw [List.map_append, List.map_append, List.map_append, List.map_append]
-      congr 1
-      · congr 1; rw [List.map_map]; rfl
-      · cases dE <;> simp [qualifyPat, Aiur.Generic.Pattern.map, qualifyExprF]
-    have hsel := hmapApp ▸ hsel
-    have hleStM : st.nextLocal ≤ sM.nextLocal := (hfbSpec.1.trans hleM).nextLocal
-    cases hvr with
-    | @nat n hn =>
-      have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)])
-          (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
-        selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_N firsts
-      rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
-      · rcases selectArm_append_inv_t h12 with h1 | ⟨_, h2⟩
-        · rw [hmissArms] at h1; cases h1
-        · simp only [natArm, List.map_cons, SourceSemantics.selectArm, pN, qualifyPatF, qualifyPat,
+      cases hvr with
+      | @nat n _ =>
+        dsimp only [cx, skipObjNatArm] at hskip
+        cases hkz : P.known.natZero with
+        | none => simp [hkz] at hskip
+        | some kz =>
+          cases hks : P.known.natSucc with
+          | none => simp [hkz, hks] at hskip
+          | some ks =>
+            simp only [hkz, hks, Bool.and_eq_true, Option.isNone_iff_eq_none] at hskip
+            obtain ⟨hfindZ, hfindS⟩ := hskip
+            rw [firstPerKey_nil_find?] at hfindZ hfindS
+            have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)])
+                (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
+              selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_N firsts
+            have hmissMid : SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)])
+                ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none := by
+              have hNE : ("N" != "E") = true := by decide
+              have hNS : ("N" != "S") = true := by decide
+              simp only [erasedArm, strArm, List.map_cons, List.map_nil, SourceSemantics.selectArm, pC,
+                qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
+                World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
+                Instance.symbol, List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil,
+                bne_self_eq_false, Bool.false_or, hNE, hNS, Bool.true_or,
+                bind, Except.bind, pure, Except.pure]
+            rcases selectArm_append_inv_t hsel with h12 | ⟨_, h3⟩
+            · rcases selectArm_append_inv_t h12 with h1 | ⟨_, h2⟩
+              · rw [hmissArms] at h1; cases h1
+              · rw [hmissMid] at h2; cases h2
+            · cases hd : dE with
+              | none => rw [hd] at h3; cases h3
+              | some de =>
+                rw [hd] at h3
+                simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h3
+                obtain ⟨rfl, rfl⟩ := h3
+                cases n with
+                | zero =>
+                  exact ⟨kz, [], de, locals, by simp [Fir.Val.asCtor, hkz], Or.inr ⟨hfindZ, rfl⟩, evB, Or.inl rfl⟩
+                | succ m =>
+                  exact ⟨ks, [.lit (.nat m)], de, locals, by simp [Fir.Val.asCtor, hks], Or.inr ⟨hfindS, rfl⟩, evB, Or.inl rfl⟩
+      | erased =>
+        have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
+          selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_E firsts
+        have hselMid : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
+            ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
+            .ok (some ([], qualifyExprF F erTr)) := by
+          simp only [erasedArm, List.map_cons, SourceSemantics.selectArm, pC,
+            qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
+            World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
+            Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_nil,
+            bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
+            bind, Except.bind, pure, Except.pure]
+          simp [matchListWith, pure, Except.pure]
+        have hsel12 : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
+            ((arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+             ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2))) =
+            .ok (some ([], qualifyExprF F erTr)) := by
+          have aux : ∀ l1 l2 res,
+              SourceSemantics.selectArm world [] hm (.construct objQName "E" []) l1 = .ok none →
+              SourceSemantics.selectArm world [] hm (.construct objQName "E" []) l2 = res →
+              SourceSemantics.selectArm world [] hm (.construct objQName "E" []) (l1 ++ l2) = res := by
+            intro l1; induction l1 with
+            | nil => intro _ _ _ h2; exact h2
+            | cons a1 tl1 ih1 =>
+              intro l2 res h1 h2
+              simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h1 ⊢
+              cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "E" []) with
+              | error _ => simp [hm0] at h1
+              | ok o => cases o with
+                | some _ => simp [hm0, pure, Except.pure] at h1
+                | none => simp only [hm0] at h1 ⊢; exact ih1 l2 res h1 h2
+          exact aux _ _ _ hmissArms hselMid
+        rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
+        · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
+          obtain ⟨rfl, rfl⟩ := h12
+          exact False.elim (evalExprN_of_isTrapExpr herTrap evB)
+        · rw [hsel12] at h12; cases h12
+      | @str s bw _ =>
+        have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
+          selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_S firsts
+        have hselMid : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
+            ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
+            .ok (some ([], qualifyExprF F stTr)) := by
+          simp only [erasedArm, strArm, List.map_cons, SourceSemantics.selectArm, pC,
+            qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
+            World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
+            Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons,
+            List.length_nil, bne_self_eq_false, Bool.false_or, Bool.or_self, Bool.false_eq_true,
+            bind, Except.bind, pure, Except.pure]
+          have hSE : ("S" != "E") = true := by decide
+          simp [hSE, matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure]
+        have hsel12 : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
+            ((arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+             ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2))) =
+            .ok (some ([], qualifyExprF F stTr)) := by
+          have aux : ∀ l1 l2 res,
+              SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) l1 = .ok none →
+              SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) l2 = res →
+              SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) (l1 ++ l2) = res := by
+            intro l1; induction l1 with
+            | nil => intro _ _ _ h2; exact h2
+            | cons a1 tl1 ih1 =>
+              intro l2 res h1 h2
+              simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h1 ⊢
+              cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "S" [bw]) with
+              | error _ => simp [hm0] at h1
+              | ok o => cases o with
+                | some _ => simp [hm0, pure, Except.pure] at h1
+                | none => simp only [hm0] at h1 ⊢; exact ih1 l2 res h1 h2
+          exact aux _ _ _ hmissArms hselMid
+        rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
+        · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
+          obtain ⟨rfl, rfl⟩ := h12
+          exact False.elim (evalExprN_of_isTrapExpr hstTrap evB)
+        · rw [hsel12] at h12; cases h12
+      | @ctor ci idx entry fs ps hget hkey hflen hvrs =>
+        have hpsLen : ps.length = entry.arity := by have := hvrs.length_eq; omega
+        have hctorSel := selectArm_ctorArms_ctor_t (world := world) (h := hm) hnd hkeys hget hpsLen firsts
+        rw [firstPerKey_nil_find?, hkey] at hctorSel
+        have hmissMid : SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps)
+            ([erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none := by
+          have hE : (ctorNameOf idx ci.key != "E") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_E idx ci.key)
+          have hS : (ctorNameOf idx ci.key != "S") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_S idx ci.key)
+          simp only [erasedArm, strArm, List.map_cons, List.map_nil, SourceSemantics.selectArm,
+            pC, qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj,
+            Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith, constructorName,
+            Ty.subst, Ty.toCore, Instance.symbol, List.isEmpty_nil, ↓reduceIte, List.length_cons,
+            List.length_nil, bne_self_eq_false, Bool.false_or, hE, hS, Bool.true_or,
+            bind, Except.bind, pure, Except.pure]
+        cases hf : altEs.find? (·.1 == ci.key) with
+        | some kb =>
+          rcases kb with ⟨k', be⟩
+          have hk'Eq : k' = ci.key := beq_iff_eq.mp (by simpa using List.find?_some hf)
+          subst hk'Eq
+          rw [hf] at hctorSel
+          simp only [Option.map_some] at hctorSel
+          rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
+          · rcases selectArm_append_inv_t h12 with h1 | ⟨h1, _⟩
+            · rw [hctorSel, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h1
+              obtain ⟨rfl, rfl⟩ := h1
+              exact ⟨ci.key, fs, be, locals, rfl, Or.inl hf, evB, Or.inl rfl⟩
+            · rw [hctorSel] at h1; cases h1
+          · exfalso
+            have aux : ∀ l1 l2,
+                SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps) (l1 ++ l2) = .ok none →
+                SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps) l1 = .ok none := by
+              intro l1; induction l1 with
+              | nil => intro _ _; rfl
+              | cons a1 tl1 ih1 =>
+                intro l2 h0
+                simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h0 ⊢
+                cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName (ctorNameOf idx ci.key) ps) with
+                | error _ => simp [hm0] at h0
+                | ok o => cases o with
+                  | some _ => simp [hm0, pure, Except.pure] at h0
+                  | none => simp only [hm0] at h0 ⊢; exact ih1 l2 h0
+            have := aux _ _ h12; rw [hctorSel] at this; cases this
+        | none =>
+          rw [hf] at hctorSel
+          simp only [Option.map_none] at hctorSel
+          rcases selectArm_append_inv_t hsel with h12 | ⟨_, h3⟩
+          · rcases selectArm_append_inv_t h12 with h1 | ⟨_, h2⟩
+            · rw [hctorSel] at h1; cases h1
+            · rw [hmissMid] at h2; cases h2
+          · cases hd : dE with
+            | none => rw [hd] at h3; cases h3
+            | some de =>
+              rw [hd] at h3
+              simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h3
+              obtain ⟨rfl, rfl⟩ := h3
+              exact ⟨ci.key, fs, de, locals, rfl, Or.inr ⟨hf, rfl⟩, evB, Or.inl rfl⟩
+    | false =>
+      simp only [hskip, Bool.false_eq_true, ↓reduceIte] at hcase
+      obtain ⟨q, sQ, hq, hcase⟩ := tBind_step_inv hcase
+      have hqEq : q = localName sSt.nextLocal ∧ sQ = { sSt with nextLocal := sSt.nextLocal + 1 } := by
+        have hstep : ∀ (fF : TLowerM String), fF sSt = .ok (q, sQ) →
+            (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+            q = localName sSt.nextLocal ∧ sQ = { sSt with nextLocal := sSt.nextLocal + 1 } := by
+          intro fF hf hdef; rw [hdef] at hf; simp only [Except.ok.injEq, Prod.mk.injEq] at hf
+          exact ⟨hf.1.symm, hf.2.symm⟩
+        exact hstep _ hq (fun _ => rfl)
+      obtain ⟨rfl, rfl⟩ := hqEq
+      obtain ⟨zBody, sZ, hz, hcase⟩ := tBind_step_inv hcase
+      obtain ⟨sBody, sS, hs, hcase⟩ := tBind_step_inv hcase
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+      obtain ⟨rfl, rfl⟩ := hcase
+      simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+      obtain ⟨wx, hm, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv ev
+      obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
+      rw [hloc, Option.some.injEq, Prod.mk.injEq] at hlx
+      obtain ⟨_, rfl⟩ := hlx
+      set natArm : Lower.Pat × Lower.Expr :=
+        (pN (.bind (localName sSt.nextLocal)), matchE (vE (localName sSt.nextLocal)) [(.literal 0, zBody), (.wildcard, sBody)])
+      have hmapApp :
+          List.map (fun arm => (Aiur.Generic.Pattern.map Nat.cast arm.1, Aiur.Generic.Expr.map Nat.cast arm.2))
+            (List.map (fun arm => (qualifyPat arm.1, qualifyExpr arm.2))
+              (arms ++ [natArm, erasedArm, strArm] ++ match dE with | some e => [(.wildcard, e)] | none => [])) =
+          (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+            ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+            (match dE with | some e => [(.wildcard, qualifyExprF F e)] | none => []) := by
+        rw [List.map_append, List.map_append, List.map_append, List.map_append]
+        congr 1
+        · congr 1; rw [List.map_map]; rfl
+        · cases dE <;> simp [qualifyPat, Aiur.Generic.Pattern.map, qualifyExprF]
+      have hsel := hmapApp ▸ hsel
+      have hleStM : st.nextLocal ≤ sSt.nextLocal := (((hfbSpec.1.trans hleM).trans hleE).trans hleSt).nextLocal
+      cases hvr with
+      | @nat n hn =>
+        have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)])
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
+          selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_N firsts
+        rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
+        · rcases selectArm_append_inv_t h12 with h1 | ⟨_, h2⟩
+          · rw [hmissArms] at h1; cases h1
+          · simp only [natArm, List.map_cons, SourceSemantics.selectArm, pN, qualifyPatF, qualifyPat,
+              qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern,
+              matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
+              List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil,
+              bne_self_eq_false, Bool.or_self, Bool.false_eq_true, bind, Except.bind,
+              pure, Except.pure] at h2
+            simp [matchListWith, matchPatternWith] at h2
+            obtain ⟨rfl, rfl⟩ := h2
+            obtain ⟨vq, hm1, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB
+            simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evQ
+            obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
+            simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
+              Option.some.injEq, Prod.mk.injEq] at hlq
+            obtain ⟨_, rfl⟩ := hlq
+            rcases hbr with ⟨hn0F, evZ⟩ | ⟨hnNeF, evS⟩
+            · have hn0 : n = 0 := fc.natCast_inj56 hn (by unfold natLimit; omega) (by simpa using Value.field.inj hn0F)
+              subst hn0
+              cases hkz : P.known.natZero with
+              | none =>
+                dsimp only [cx] at hz; simp only [hkz] at hz
+                exact False.elim (evalExprN_of_isTrapExpr
+                  (tTrapE_ok_inv hz (fun _ _ _ => rfl) (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
+                    (fun _ _ => rfl) (fun _ _ => rfl)).1 evZ)
+              | some kz =>
+                dsimp only [cx] at hz
+                simp only [hkz, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hz
+                obtain ⟨rfl, rfl⟩ := hz
+                simp only [List.cons_append, List.nil_append, Nat.cast_zero] at evZ
+                exact ⟨kz, [], _, (localName sSt.nextLocal, .field (0 : F)) :: locals,
+                  by simp [Fir.Val.asCtor, hkz], hpickSome kz evZ, evZ, Or.inr ⟨rfl, sSt.nextLocal, 0, hleStM, by simp⟩⟩
+            · cases n with
+              | zero => exact False.elim (hnNeF (by simp))
+              | succ m =>
+                cases hks : P.known.natSucc with
+                | none =>
+                  dsimp only [cx] at hs; simp only [hks] at hs
+                  exact False.elim (evalExprN_of_isTrapExpr
+                    (tTrapE_ok_inv hs (fun _ _ _ => rfl) (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
+                      (fun _ _ => rfl) (fun _ _ => rfl)).1 evS)
+                | some ks =>
+                  dsimp only [cx] at hs
+                  simp only [hks, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hs
+                  obtain ⟨rfl, rfl⟩ := hs
+                  simp only [List.cons_append, List.nil_append] at evS
+                  exact ⟨ks, [.lit (.nat m)], _, (localName sSt.nextLocal, .field ((m + 1 : Nat) : F)) :: locals,
+                    by simp [Fir.Val.asCtor, hks], hpickSome ks evS, evS, Or.inr ⟨rfl, sSt.nextLocal, m + 1, hleStM, by simp⟩⟩
+        · exfalso
+          have hstep : SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)])
+              ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none := by
+            have aux : ∀ l1 l2,
+                SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)]) (l1 ++ l2) = .ok none →
+                SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)]) l1 = .ok none →
+                SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)]) l2 = .ok none := by
+              intro l1; induction l1 with
+              | nil => intro _ h0 _; exact h0
+              | cons a1 tl1 ih1 =>
+                intro l2 h0 h1
+                simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h0 h1
+                cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "N" [.field (n : F)]) with
+                | error _ => simp [hm0] at h1
+                | ok o => cases o with
+                  | some _ => simp [hm0, pure, Except.pure] at h1
+                  | none => simp only [hm0] at h0 h1; exact ih1 l2 h0 h1
+            exact aux _ _ h12 hmissArms
+          simp only [natArm, List.map_cons, SourceSemantics.selectArm, pN, qualifyPatF, qualifyPat,
             qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern,
             matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
             List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil,
             bne_self_eq_false, Bool.or_self, Bool.false_eq_true, bind, Except.bind,
-            pure, Except.pure] at h2
-          simp [matchListWith, matchPatternWith] at h2
-          obtain ⟨rfl, rfl⟩ := h2
-          obtain ⟨vq, hm1, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB
-          simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evQ
-          obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
-          simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
-            Option.some.injEq, Prod.mk.injEq] at hlq
-          obtain ⟨_, rfl⟩ := hlq
-          rcases hbr with ⟨hn0F, evZ⟩ | ⟨hnNeF, evS⟩
-          · have hn0 : n = 0 := fc.natCast_inj56 hn (by unfold natLimit; omega) (by simpa using Value.field.inj hn0F)
-            subst hn0
-            cases hkz : P.known.natZero with
-            | none =>
-              dsimp only [cx] at hz; simp only [hkz] at hz
-              exact False.elim (evalExprN_of_isTrapExpr
-                (tTrapE_ok_inv hz (fun _ _ _ => rfl) (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
-                  (fun _ _ => rfl) (fun _ _ => rfl)).1 evZ)
-            | some kz =>
-              dsimp only [cx] at hz
-              simp only [hkz, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hz
-              obtain ⟨rfl, rfl⟩ := hz
-              simp only [List.cons_append, List.nil_append, Nat.cast_zero] at evZ
-              exact ⟨kz, [], _, (localName sM.nextLocal, .field (0 : F)) :: locals,
-                by simp [Fir.Val.asCtor, hkz], hpickSome kz evZ, evZ, Or.inr ⟨rfl, sM.nextLocal, 0, hleStM, by simp⟩⟩
-          · cases n with
-            | zero => exact False.elim (hnNeF (by simp))
-            | succ m =>
-              cases hks : P.known.natSucc with
-              | none =>
-                dsimp only [cx] at hs; simp only [hks] at hs
-                exact False.elim (evalExprN_of_isTrapExpr
-                  (tTrapE_ok_inv hs (fun _ _ _ => rfl) (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
-                    (fun _ _ => rfl) (fun _ _ => rfl)).1 evS)
-              | some ks =>
-                dsimp only [cx] at hs
-                simp only [hks, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hs
-                obtain ⟨rfl, rfl⟩ := hs
-                simp only [List.cons_append, List.nil_append] at evS
-                exact ⟨ks, [.lit (.nat m)], _, (localName sM.nextLocal, .field ((m + 1 : Nat) : F)) :: locals,
-                  by simp [Fir.Val.asCtor, hks], hpickSome ks evS, evS, Or.inr ⟨rfl, sM.nextLocal, m + 1, hleStM, by simp⟩⟩
-      · exfalso
-        have hstep : SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)])
-            ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none := by
-          have aux : ∀ l1 l2,
-              SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)]) (l1 ++ l2) = .ok none →
-              SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)]) l1 = .ok none →
-              SourceSemantics.selectArm world [] hm (.construct objQName "N" [.field (n : F)]) l2 = .ok none := by
+            pure, Except.pure] at hstep
+          simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure] at hstep
+      | erased =>
+        have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
+          selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_E firsts
+        have hselMid : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
+            ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
+            .ok (some ([], qualifyExprF F erTr)) := by
+          simp only [natArm, erasedArm, List.map_cons, SourceSemantics.selectArm, pN, pC,
+            qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
+            World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
+            Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons,
+            List.length_nil, bne_self_eq_false, Bool.false_or, Bool.or_self, Bool.false_eq_true,
+            bind, Except.bind, pure, Except.pure]
+          have hEN : ("E" != "N") = true := by decide
+          simp [hEN, matchListWith, pure, Except.pure]
+        have hsel12 : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
+            ((arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+             ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2))) =
+            .ok (some ([], qualifyExprF F erTr)) := by
+          have aux : ∀ l1 l2 res,
+              SourceSemantics.selectArm world [] hm (.construct objQName "E" []) l1 = .ok none →
+              SourceSemantics.selectArm world [] hm (.construct objQName "E" []) l2 = res →
+              SourceSemantics.selectArm world [] hm (.construct objQName "E" []) (l1 ++ l2) = res := by
             intro l1; induction l1 with
-            | nil => intro _ h0 _; exact h0
+            | nil => intro _ _ _ h2; exact h2
             | cons a1 tl1 ih1 =>
-              intro l2 h0 h1
-              simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h0 h1
-              cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "N" [.field (n : F)]) with
+              intro l2 res h1 h2
+              simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h1 ⊢
+              cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "E" []) with
               | error _ => simp [hm0] at h1
               | ok o => cases o with
                 | some _ => simp [hm0, pure, Except.pure] at h1
-                | none => simp only [hm0] at h0 h1; exact ih1 l2 h0 h1
-          exact aux _ _ h12 hmissArms
-        simp only [natArm, List.map_cons, SourceSemantics.selectArm, pN, qualifyPatF, qualifyPat,
-          qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map, World.matchPattern,
-          matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
-          List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil,
-          bne_self_eq_false, Bool.or_self, Bool.false_eq_true, bind, Except.bind,
-          pure, Except.pure] at hstep
-        simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure] at hstep
-    | erased =>
-      have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
-          (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
-        selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_E firsts
-      have hselMid : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
-          ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
-          .ok (some ([], qualifyExprF F erTr)) := by
-        simp only [natArm, erasedArm, List.map_cons, SourceSemantics.selectArm, pN, pC,
-          qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
-          World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
-          Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons,
-          List.length_nil, bne_self_eq_false, Bool.false_or, Bool.or_self, Bool.false_eq_true,
-          bind, Except.bind, pure, Except.pure]
-        have hEN : ("E" != "N") = true := by decide
-        simp [hEN, matchListWith, pure, Except.pure]
-      have hsel12 : SourceSemantics.selectArm world [] hm (.construct objQName "E" [])
-          ((arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
-           ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2))) =
-          .ok (some ([], qualifyExprF F erTr)) := by
-        have aux : ∀ l1 l2 res,
-            SourceSemantics.selectArm world [] hm (.construct objQName "E" []) l1 = .ok none →
-            SourceSemantics.selectArm world [] hm (.construct objQName "E" []) l2 = res →
-            SourceSemantics.selectArm world [] hm (.construct objQName "E" []) (l1 ++ l2) = res := by
-          intro l1; induction l1 with
-          | nil => intro _ _ _ h2; exact h2
-          | cons a1 tl1 ih1 =>
-            intro l2 res h1 h2
-            simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h1 ⊢
-            cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "E" []) with
-            | error _ => simp [hm0] at h1
-            | ok o => cases o with
-              | some _ => simp [hm0, pure, Except.pure] at h1
-              | none => simp only [hm0] at h1 ⊢; exact ih1 l2 res h1 h2
-        exact aux _ _ _ hmissArms hselMid
-      rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
-      · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
-        obtain ⟨rfl, rfl⟩ := h12
-        exact False.elim (evalExprN_of_isTrapExpr herTrap evB)
-      · rw [hsel12] at h12; cases h12
-    | @str s bw _ =>
-      have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
-          (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
-        selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_S firsts
-      have hselMid : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
-          ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
-          .ok (some ([], qualifyExprF F stTr)) := by
-        simp only [natArm, erasedArm, strArm, List.map_cons, SourceSemantics.selectArm, pN, pC,
-          qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
-          World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
-          Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons,
-          List.length_nil, bne_self_eq_false, Bool.false_or, Bool.or_self, Bool.false_eq_true,
-          bind, Except.bind, pure, Except.pure]
-        have hSN : ("S" != "N") = true := by decide
-        have hSE : ("S" != "E") = true := by decide
-        simp [hSN, hSE, matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure]
-      have hsel12 : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
-          ((arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
-           ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2))) =
-          .ok (some ([], qualifyExprF F stTr)) := by
-        have aux : ∀ l1 l2 res,
-            SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) l1 = .ok none →
-            SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) l2 = res →
-            SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) (l1 ++ l2) = res := by
-          intro l1; induction l1 with
-          | nil => intro _ _ _ h2; exact h2
-          | cons a1 tl1 ih1 =>
-            intro l2 res h1 h2
-            simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h1 ⊢
-            cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "S" [bw]) with
-            | error _ => simp [hm0] at h1
-            | ok o => cases o with
-              | some _ => simp [hm0, pure, Except.pure] at h1
-              | none => simp only [hm0] at h1 ⊢; exact ih1 l2 res h1 h2
-        exact aux _ _ _ hmissArms hselMid
-      rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
-      · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
-        obtain ⟨rfl, rfl⟩ := h12
-        exact False.elim (evalExprN_of_isTrapExpr hstTrap evB)
-      · rw [hsel12] at h12; cases h12
-    | @ctor ci idx entry fs ps hget hkey hflen hvrs =>
-      have hpsLen : ps.length = entry.arity := by have := hvrs.length_eq; omega
-      have hctorSel := selectArm_ctorArms_ctor_t (world := world) (h := hm) hnd hkeys hget hpsLen firsts
-      rw [firstPerKey_nil_find?, hkey] at hctorSel
-      have hmissMid : SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps)
-          ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none := by
-        have hN : (ctorNameOf idx ci.key != "N") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_N idx ci.key)
-        have hE : (ctorNameOf idx ci.key != "E") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_E idx ci.key)
-        have hS : (ctorNameOf idx ci.key != "S") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_S idx ci.key)
-        simp only [natArm, erasedArm, strArm, List.map_cons, List.map_nil, SourceSemantics.selectArm,
-          pN, pC, qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj,
-          Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith, constructorName,
-          Ty.subst, Ty.toCore, Instance.symbol, List.isEmpty_nil, ↓reduceIte, List.length_cons,
-          List.length_nil, bne_self_eq_false, Bool.false_or, hN, hE, hS, Bool.true_or,
-          bind, Except.bind, pure, Except.pure]
-      cases hf : altEs.find? (·.1 == ci.key) with
-      | some kb =>
-        rcases kb with ⟨k', be⟩
-        have hk'Eq : k' = ci.key := beq_iff_eq.mp (by simpa using List.find?_some hf)
-        subst hk'Eq
-        rw [hf] at hctorSel
-        simp only [Option.map_some] at hctorSel
+                | none => simp only [hm0] at h1 ⊢; exact ih1 l2 res h1 h2
+          exact aux _ _ _ hmissArms hselMid
         rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
-        · rcases selectArm_append_inv_t h12 with h1 | ⟨h1, _⟩
-          · rw [hctorSel, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h1
-            obtain ⟨rfl, rfl⟩ := h1
-            exact ⟨ci.key, fs, be, locals, rfl, Or.inl hf, evB, Or.inl rfl⟩
-          · rw [hctorSel] at h1; cases h1
-        · exfalso
-          have aux : ∀ l1 l2,
-              SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps) (l1 ++ l2) = .ok none →
-              SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps) l1 = .ok none := by
+        · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
+          obtain ⟨rfl, rfl⟩ := h12
+          exact False.elim (evalExprN_of_isTrapExpr herTrap evB)
+        · rw [hsel12] at h12; cases h12
+      | @str s bw _ =>
+        have hmissArms : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
+            (arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none :=
+          selectArm_ctorArms_miss_t Lower.ctorNameOf_ne_S firsts
+        have hselMid : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
+            ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
+            .ok (some ([], qualifyExprF F stTr)) := by
+          simp only [natArm, erasedArm, strArm, List.map_cons, SourceSemantics.selectArm, pN, pC,
+            qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj, Aiur.Generic.Pattern.map,
+            World.matchPattern, matchPatternWith, constructorName, Ty.subst, Ty.toCore,
+            Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons,
+            List.length_nil, bne_self_eq_false, Bool.false_or, Bool.or_self, Bool.false_eq_true,
+            bind, Except.bind, pure, Except.pure]
+          have hSN : ("S" != "N") = true := by decide
+          have hSE : ("S" != "E") = true := by decide
+          simp [hSN, hSE, matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure]
+        have hsel12 : SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw])
+            ((arms.map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) ++
+             ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2))) =
+            .ok (some ([], qualifyExprF F stTr)) := by
+          have aux : ∀ l1 l2 res,
+              SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) l1 = .ok none →
+              SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) l2 = res →
+              SourceSemantics.selectArm world [] hm (.construct objQName "S" [bw]) (l1 ++ l2) = res := by
             intro l1; induction l1 with
-            | nil => intro _ _; rfl
+            | nil => intro _ _ _ h2; exact h2
             | cons a1 tl1 ih1 =>
-              intro l2 h0
-              simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h0 ⊢
-              cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName (ctorNameOf idx ci.key) ps) with
-              | error _ => simp [hm0] at h0
+              intro l2 res h1 h2
+              simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h1 ⊢
+              cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName "S" [bw]) with
+              | error _ => simp [hm0] at h1
               | ok o => cases o with
-                | some _ => simp [hm0, pure, Except.pure] at h0
-                | none => simp only [hm0] at h0 ⊢; exact ih1 l2 h0
-          have := aux _ _ h12; rw [hctorSel] at this; cases this
-      | none =>
-        rw [hf] at hctorSel
-        simp only [Option.map_none] at hctorSel
-        rcases selectArm_append_inv_t hsel with h12 | ⟨_, h3⟩
-        · rcases selectArm_append_inv_t h12 with h1 | ⟨_, h2⟩
-          · rw [hctorSel] at h1; cases h1
-          · rw [hmissMid] at h2; cases h2
-        · cases hd : dE with
-          | none => rw [hd] at h3; cases h3
-          | some de =>
-            rw [hd] at h3
-            simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h3
-            obtain ⟨rfl, rfl⟩ := h3
-            exact ⟨ci.key, fs, de, locals, rfl, Or.inr ⟨hf, rfl⟩, evB, Or.inl rfl⟩
+                | some _ => simp [hm0, pure, Except.pure] at h1
+                | none => simp only [hm0] at h1 ⊢; exact ih1 l2 res h1 h2
+          exact aux _ _ _ hmissArms hselMid
+        rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
+        · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
+          obtain ⟨rfl, rfl⟩ := h12
+          exact False.elim (evalExprN_of_isTrapExpr hstTrap evB)
+        · rw [hsel12] at h12; cases h12
+      | @ctor ci idx entry fs ps hget hkey hflen hvrs =>
+        have hpsLen : ps.length = entry.arity := by have := hvrs.length_eq; omega
+        have hctorSel := selectArm_ctorArms_ctor_t (world := world) (h := hm) hnd hkeys hget hpsLen firsts
+        rw [firstPerKey_nil_find?, hkey] at hctorSel
+        have hmissMid : SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps)
+            ([natArm, erasedArm, strArm].map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) = .ok none := by
+          have hN : (ctorNameOf idx ci.key != "N") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_N idx ci.key)
+          have hE : (ctorNameOf idx ci.key != "E") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_E idx ci.key)
+          have hS : (ctorNameOf idx ci.key != "S") = true := bne_iff_ne.mpr (Lower.ctorNameOf_ne_S idx ci.key)
+          simp only [natArm, erasedArm, strArm, List.map_cons, List.map_nil, SourceSemantics.selectArm,
+            pN, pC, qualifyPatF, qualifyPat, qualifyTy, objTy, qualifyName_obj,
+            Aiur.Generic.Pattern.map, World.matchPattern, matchPatternWith, constructorName,
+            Ty.subst, Ty.toCore, Instance.symbol, List.isEmpty_nil, ↓reduceIte, List.length_cons,
+            List.length_nil, bne_self_eq_false, Bool.false_or, hN, hE, hS, Bool.true_or,
+            bind, Except.bind, pure, Except.pure]
+        cases hf : altEs.find? (·.1 == ci.key) with
+        | some kb =>
+          rcases kb with ⟨k', be⟩
+          have hk'Eq : k' = ci.key := beq_iff_eq.mp (by simpa using List.find?_some hf)
+          subst hk'Eq
+          rw [hf] at hctorSel
+          simp only [Option.map_some] at hctorSel
+          rcases selectArm_append_inv_t hsel with h12 | ⟨h12, _⟩
+          · rcases selectArm_append_inv_t h12 with h1 | ⟨h1, _⟩
+            · rw [hctorSel, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h1
+              obtain ⟨rfl, rfl⟩ := h1
+              exact ⟨ci.key, fs, be, locals, rfl, Or.inl hf, evB, Or.inl rfl⟩
+            · rw [hctorSel] at h1; cases h1
+          · exfalso
+            have aux : ∀ l1 l2,
+                SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps) (l1 ++ l2) = .ok none →
+                SourceSemantics.selectArm world [] hm (.construct objQName (ctorNameOf idx ci.key) ps) l1 = .ok none := by
+              intro l1; induction l1 with
+              | nil => intro _ _; rfl
+              | cons a1 tl1 ih1 =>
+                intro l2 h0
+                simp only [List.cons_append, SourceSemantics.selectArm, bind, Except.bind] at h0 ⊢
+                cases hm0 : world.matchPattern [] hm a1.1 (.construct objQName (ctorNameOf idx ci.key) ps) with
+                | error _ => simp [hm0] at h0
+                | ok o => cases o with
+                  | some _ => simp [hm0, pure, Except.pure] at h0
+                  | none => simp only [hm0] at h0 ⊢; exact ih1 l2 h0
+            have := aux _ _ h12; rw [hctorSel] at this; cases this
+        | none =>
+          rw [hf] at hctorSel
+          simp only [Option.map_none] at hctorSel
+          rcases selectArm_append_inv_t hsel with h12 | ⟨_, h3⟩
+          · rcases selectArm_append_inv_t h12 with h1 | ⟨_, h2⟩
+            · rw [hctorSel] at h1; cases h1
+            · rw [hmissMid] at h2; cases h2
+          · cases hd : dE with
+            | none => rw [hd] at h3; cases h3
+            | some de =>
+              rw [hd] at h3
+              simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at h3
+              obtain ⟨rfl, rfl⟩ := h3
+              exact ⟨ci.key, fs, de, locals, rfl, Or.inr ⟨hf, rfl⟩, evB, Or.inl rfl⟩
 
 end TypedEnvsDec
 
@@ -11982,6 +13724,24 @@ private theorem AllLocalLt_offs_update {n m : Nat} {vm : TVarMap} {offs : OffMap
       · exact hoffs.mono hle _ hm2
     · exact hfilt s htl
 
+omit [Field F] [DecidableEq F] in
+private theorem AllLocalLt_loaded_filter {n m : Nat} {loaded : LoadedMap} {x : Var}
+    (hld : AllLocalLt n (loaded.map fun p => p.2.1)) (hle : n ≤ m) :
+    AllLocalLt m ((loaded.filter (·.1 != x)).map fun p => p.2.1) := by
+  intro s hs
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hs
+  exact hld.mono hle _ (List.mem_map.mpr ⟨q, List.mem_of_mem_filter hq, rfl⟩)
+
+omit [Field F] [DecidableEq F] in
+private theorem AllLocalLt_loaded_insert {n k m : Nat} {loaded : LoadedMap} {x : Var} {d : Nat}
+    (hld : AllLocalLt n (loaded.map fun p => p.2.1)) (hk : k < m) (hle : n ≤ m) :
+    AllLocalLt m (((x, (localName k, d)) :: loaded.filter (·.1 != x)).map fun p => p.2.1) := by
+  intro s hs
+  simp only [List.map_cons, List.mem_cons] at hs
+  rcases hs with rfl | htl
+  · exact ⟨k, hk, rfl⟩
+  · exact AllLocalLt_loaded_filter hld hle s htl
+
 private theorem eval_capNames_any {world : World F} {d : Nat} {locals : Environment F Nat} :
     ∀ {nms : List String} {capWs : List (SourceValue F)} {h h' : Heap F},
       EvalArgsN world d [] locals (nms.map fun nm => qualifyExprF F (vE nm)) h capWs h' →
@@ -12040,17 +13800,52 @@ private theorem eval_tCaseE_scrut_loc {P : Program} {cert : ShapeCert} {sched : 
     | some ks =>
       simp only [he] at hcase
       obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
+      rcases ite_tlower_inv hcase with hcase | hcase
+      · have htrp := (tTrapE_ok_inv hcase (fun _ _ _ => rfl)
+          (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
+          (fun _ _ => rfl) (fun _ _ => rfl)).1
+        exact False.elim (evalExprN_of_isTrapExpr htrp ev)
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+        obtain ⟨rfl, rfl⟩ := hcase
+        simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+        obtain ⟨w, _, _, _, evX, _, _⟩ := evalExprN_match_inv ev
+        obtain ⟨hlx, _⟩ := evalExprN_var_inv evX
+        exact ⟨w, hlx⟩
+  | data did =>
+    cases hd : cert.data? did with
+    | none => simp only [hd] at hcase; exact False.elim (tLift_throw_elim hcase (fun _ _ => rfl))
+    | some D =>
+      simp only [hd] at hcase
+      obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
+      rcases ite_tlower_inv hcase with hcase | hcase
+      · have htrp := (tTrapE_ok_inv hcase (fun _ _ _ => rfl)
+          (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
+          (fun _ _ => rfl) (fun _ _ => rfl)).1
+        exact False.elim (evalExprN_of_isTrapExpr htrp ev)
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+        obtain ⟨rfl, rfl⟩ := hcase
+        simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+        obtain ⟨w, _, _, _, evX, _, _⟩ := evalExprN_match_inv ev
+        obtain ⟨hlx, _⟩ := evalExprN_var_inv evX
+        exact ⟨w, hlx⟩
+  | obj =>
+    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
+    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
+    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
+    dsimp only at hcase
+    cases hskip : skipObjNatArm P (Lower.firstPerKey [] altEs) with
+    | true =>
+      simp only [hskip, ↓reduceIte] at hcase
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
       obtain ⟨rfl, rfl⟩ := hcase
       simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
       obtain ⟨w, _, _, _, evX, _, _⟩ := evalExprN_match_inv ev
       obtain ⟨hlx, _⟩ := evalExprN_var_inv evX
       exact ⟨w, hlx⟩
-  | data did =>
-    cases hd : cert.data? did with
-    | none => simp only [hd] at hcase; exact False.elim (tLift_throw_elim hcase (fun _ _ => rfl))
-    | some D =>
-      simp only [hd] at hcase
+    | false =>
+      simp only [hskip, Bool.false_eq_true, ↓reduceIte] at hcase
+      obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
+      obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
       obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
       obtain ⟨rfl, rfl⟩ := hcase
@@ -12058,26 +13853,13 @@ private theorem eval_tCaseE_scrut_loc {P : Program} {cert : ShapeCert} {sched : 
       obtain ⟨w, _, _, _, evX, _, _⟩ := evalExprN_match_inv ev
       obtain ⟨hlx, _⟩ := evalExprN_var_inv evX
       exact ⟨w, hlx⟩
-  | obj =>
-    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
-    obtain ⟨_, _, _, hcase⟩ := tBind_step_inv hcase
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
-    obtain ⟨rfl, rfl⟩ := hcase
-    simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-    obtain ⟨w, _, _, _, evX, _, _⟩ := evalExprN_match_inv ev
-    obtain ⟨hlx, _⟩ := evalExprN_var_inv evX
-    exact ⟨w, hlx⟩
 
 omit [Field F] [DecidableEq F] in
 private theorem tAltsE_find_sound {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep}
-    {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
+    {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
     {scrut : Var} {scrutR : Rep} :
     ∀ {alts : List Alt} {st st1 : TState} {altEs : List (CtorKey × Lower.Expr)} {k : CtorKey},
-      tAltsE cx fid fsh retR vm jenv nz offs scrut scrutR alts st = .ok (altEs, st1) →
+      tAltsE cx fid fsh retR vm jenv nz offs loaded scrut scrutR alts st = .ok (altEs, st1) →
       (∀ p, altEs.find? (·.1 == k) = some p →
         ∃ b stA stB,
           b.size ≤ Code.altsSize alts ∧
@@ -12085,7 +13867,7 @@ private theorem tAltsE_find_sound {cx : TCx} {fid : FunId} {fsh : FunShapes} {re
             (if scrutR.isFieldNat && cx.P.known.natSucc == some k then
               if nz.contains scrut then nz else scrut :: nz
              else nz)
-            offs b stA = .ok (p.2, stB) ∧
+            offs loaded b stA = .ok (p.2, stB) ∧
           st.nextLocal ≤ stA.nextLocal ∧
           (∀ g ∈ stB.lifted, g ∈ st1.lifted) ∧
           DemandLe stB.demand st1.demand ∧
@@ -12150,19 +13932,19 @@ private theorem tAltsE_find_sound {cx : TCx} {fid : FunId} {fsh : FunShapes} {re
 
 omit [Field F] [DecidableEq F] in
 private theorem tOptE_none_inv {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep}
-    {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
+    {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
     {st st' : TState} {res : Option Lower.Expr}
-    (h : tOptE cx fid fsh retR vm jenv nz offs none st = .ok (res, st')) :
+    (h : tOptE cx fid fsh retR vm jenv nz offs loaded none st = .ok (res, st')) :
     res = none ∧ st' = st := by
   simp only [tOptE, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact ⟨h.1.symm, h.2.symm⟩
 
 omit [Field F] [DecidableEq F] in
 private theorem tOptE_some_inv {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep}
-    {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
+    {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
     {c : Code} {st st' : TState} {res : Option Lower.Expr}
-    (h : tOptE cx fid fsh retR vm jenv nz offs (some c) st = .ok (res, st')) :
-    ∃ ce, tCodeE cx fid fsh retR vm jenv nz offs c st = .ok (ce, st') ∧ res = some ce := by
+    (h : tOptE cx fid fsh retR vm jenv nz offs loaded (some c) st = .ok (res, st')) :
+    ∃ ce, tCodeE cx fid fsh retR vm jenv nz offs loaded c st = .ok (ce, st') ∧ res = some ce := by
   unfold tOptE at h
   obtain ⟨ce, s1, hc, h⟩ := tBind_step_inv h
   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -12173,7 +13955,7 @@ private theorem tOptE_some_inv {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR 
 def TCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (world : World F) (d : Nat) : Prop :=
   ∀ (fid : FunId) (fsh : FunShapes) (retR : Rep)
-    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap)
+    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
     (c : Code) (st st' : TState) (e : Lower.Expr)
     (ρ : Env) (J : List Fir.JEntry) (locals : Environment F Nat)
     (h : Heap F) (r : SourceValue F) (h' : Heap F),
@@ -12186,11 +13968,12 @@ def TCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     codeNatCoreReps P cert feat fsh c = true →
     (∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
     (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isNatCoreRep pr = true) →
-    tCodeE { P, cert, feat, sched } fid fsh retR vm jenv nz offs c st = .ok (e, st') →
+    tCodeE { P, cert, feat, sched } fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
     DemandLe st'.demand lp.demand →
     AllLocalLt st.nextLocal (vm.map fun p => p.2.1) →
     AllLocalLt st.nextLocal (jenv.flatMap fun je => je.capVars.map Prod.fst) →
     AllLocalLt st.nextLocal (offs.map fun p => p.2.1) →
+    AllLocalLt st.nextLocal (loaded.map fun p => p.2.1) →
     (∀ g ∈ st'.lifted,
       isCleanNoU32 g.body = true ∧
       WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
@@ -12200,14 +13983,150 @@ def TCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     TJEnvRel P cert feat world d h fsh jenv J locals →
     NzRel ρ nz →
     OffsRel ρ locals offs →
+    LoadedRel P cert feat h ρ vm locals loaded →
     EvalExprN world d [] locals (qualifyExprF F e) h r h' →
     ∃ k v, Fir.eval P k ρ J c = .ok v ∧
       TVR P cert feat h' retR v r
 
+theorem find?_zip_of_nodup {α : Type} :
+    ∀ {ks : List String} {vs : List α} {k : String} {v : α},
+      ks.Nodup → (k, v) ∈ ks.zip vs →
+      (ks.zip vs).find? (·.1 == k) = some (k, v)
+  | [], _, _, _, _, hmem => by cases hmem
+  | _ :: _, [], _, _, _, hmem => by cases hmem
+  | k0 :: ks, v0 :: vs, k, v, hnd, hmem => by
+    rw [List.nodup_cons] at hnd
+    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hmem
+    rcases hmem with ⟨rfl, rfl⟩ | htl
+    · simp
+    · have hne : k0 ≠ k := fun heq => hnd.1 (heq ▸ (List.of_mem_zip htl).1)
+      have hb : (k0 == k) = false := beq_false_of_ne hne
+      simp only [List.zip_cons_cons, List.find?, hb]
+      exact find?_zip_of_nodup hnd.2 htl
+
+omit [DecidableEq F] in
+theorem map_qualifyExprF_vE (xs : List String) :
+    ((xs.map vE).map qualifyExpr).map (Aiur.Generic.Expr.map (Nat.cast (R := F))) =
+      xs.map Aiur.Generic.Expr.var := by
+  induction xs with
+  | nil => rfl
+  | cons _ _ ih => simp only [List.map_cons, vE, qualifyExpr, Aiur.Generic.Expr.map, ih]
+
+theorem evalArgsN_map_var {world : World F} {d : Nat} {locals : Environment F Nat}
+    {h h' : Heap F} :
+    ∀ {ks : List String} {ws vals : List (SourceValue F)},
+      ks.length = ws.length →
+      (∀ p ∈ ks.zip ws, locals.find? (·.1 == p.1) = some p) →
+      EvalArgsN world d [] locals (ks.map Aiur.Generic.Expr.var) h vals h' →
+      vals = ws ∧ h' = h
+  | [], [], vals, _, _, ev => by cases ev; exact ⟨rfl, rfl⟩
+  | _ :: _, [], _, hlen, _, _ => by cases hlen
+  | [], _ :: _, _, hlen, _, _ => by cases hlen
+  | k :: ks, w :: ws, vals, hlen, hloc, ev => by
+    cases ev with
+    | cons evHead evTail =>
+      obtain ⟨hfind, rfl⟩ := evalExprN_var_inv evHead
+      have hkp : locals.find? (·.1 == k) = some (k, w) := hloc (k, w) (by simp)
+      rw [hkp, Option.some.injEq, Prod.mk.injEq] at hfind
+      obtain ⟨_, rfl⟩ := hfind
+      obtain ⟨rfl, rfl⟩ := evalArgsN_map_var (Nat.succ.inj hlen)
+        (fun p hp => hloc p (by simp [hp])) evTail
+      exact ⟨rfl, rfl⟩
+
+/-- **Operational Soundness of `TypedLower.ptrEqWrapperBody`**:
+evaluating `ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1` on `pfxWs ++ [w1, w2]`
+(with `w1, w2` related by `TVR` to `v1, v2` and `pfxVs.length = w.prefixLen`)
+under a certified `checkReflEqProgram` / `checkWrapSpec` either:
+* short-circuits on `ptrEq = 1`, proving `h' = h` and `∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧ TVR P cert feat h' (.enum w.retEnumId) v r` via `TVR_heapValueEq_inj` + `evalCall_refl_of_checkReflEq`; OR
+* falls through on `ptrEq = 0` to `EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h'` at strictly smaller call depth `d'' < d`. -/
+theorem eval_ptrEqWrapperBody_sound
+    (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {feat : Features}
+    {world : World F} {d : Nat}
+    {cands : List PtrEqCand} {w : PtrEqWrapSpec} {pfxNames : List String} {p0 p1 : String}
+    {pfxVs : List Fir.Val} {v1 v2 : Fir.Val}
+    {pfxWs : List (SourceValue F)} {w1 w2 r : SourceValue F} {h h' : Heap F}
+    (hchk : Checked P cert) (hnd : (objCtorNames P).Nodup)
+    (hrefl : checkReflEqProgram P cert cands = true)
+    (hwrap : checkWrapSpec P cert feat cands w = true)
+    (hpnsNd : (pfxNames ++ [p0, p1]).Nodup)
+    (hpfxVLen : pfxVs.length = w.prefixLen)
+    (hpfxWLen : pfxNames.length = pfxWs.length)
+    (htvr1 : TVR P cert feat h (.data w.dataId) v1 w1)
+    (htvr2 : TVR P cert feat h (.data w.dataId) v2 w2)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVs ++ [v1, v2]))
+    (ev : EvalExprN world d [] ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2]))
+      (qualifyExprF F (ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1)) h r h') :
+    (h' = h ∧ ∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
+      TVR P cert feat h' (.enum w.retEnumId) v r) ∨
+    (∃ d'', d'' < d ∧
+      EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h') := by
+  unfold ptrEqWrapperBody at ev
+  obtain ⟨_, hmid, evPtr, hArm⟩ := evalExprN_match_lit_wild_inv ev
+  simp only [qualifyExprF, qualifyExpr, vE, Aiur.Generic.Expr.map, List.map] at evPtr
+  obtain ⟨_, _, _, hm, equal, evL, evR, _, _, rfl, hsound⟩ := evalExprN_ptrEq_inv evPtr
+  obtain ⟨hloc1, hhm⟩ := evalExprN_var_inv evL
+  subst hm
+  obtain ⟨hloc2, hhmid⟩ := evalExprN_var_inv evR
+  subst hmid
+  have hzipEq : (pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2]) =
+      pfxNames.zip pfxWs ++ [(p0, w1), (p1, w2)] := by
+    rw [List.zip_append hpfxWLen]; rfl
+  have hfind0 : ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2])).find? (·.1 == p0) = some (p0, w1) :=
+    find?_zip_of_nodup hpnsNd (by rw [hzipEq]; simp)
+  have hfind1 : ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2])).find? (·.1 == p1) = some (p1, w2) :=
+    find?_zip_of_nodup hpnsNd (by rw [hzipEq]; simp)
+  rw [hfind0, Option.some.injEq, Prod.mk.injEq] at hloc1
+  obtain ⟨_, hw1Eq⟩ := hloc1
+  rw [hfind1, Option.some.injEq, Prod.mk.injEq] at hloc2
+  obtain ⟨_, hw2Eq⟩ := hloc2
+  rcases hArm with ⟨hv1, evArm1⟩ | ⟨_, evArm2⟩
+  · left
+    have heqTrue : equal = true := by
+      cases equal with
+      | true => rfl
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, Value.field.injEq, Nat.cast_one] at hv1
+        exact absurd hv1 (zero_ne_one (α := F))
+    have hveq : HeapValueEq h w1 w2 := by rw [hw1Eq, hw2Eq]; exact hsound heqTrue
+    have hkeq : FirValKeyEq v1 v2 := TVR_heapValueEq_inj fc hnd hchk.wf htvr1 htvr2 hveq
+    unfold checkWrapSpec at hwrap
+    simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hwrap
+    obtain ⟨⟨⟨⟨⟨cand, hcandMem, ⟨hcandFid, hcandTc⟩, hcandPfx⟩, _⟩, _⟩, henumCheck⟩, hctorCheck⟩ := hwrap
+    cases henum : cert.enum? w.retEnumId with
+    | none => simp [henum] at henumCheck
+    | some ks =>
+      simp only [henum, List.contains_iff_mem] at henumCheck
+      cases hatIdx : P.ctors[w.trueIdx]? with
+      | none => simp [hatIdx] at hctorCheck
+      | some entry =>
+        simp only [hatIdx, Bool.and_eq_true, beq_iff_eq] at hctorCheck
+        obtain ⟨⟨hentryKey, hentryAr⟩, hnmEq⟩ := hctorCheck
+        have hvsOk' : ValsOk cert Fir.Shape.arrEnc (cert.fn cand.fid).params (pfxVs ++ [v1, v2]) :=
+          hcandFid.symm ▸ hvsOk
+        obtain ⟨k, ci, hcall, hkci⟩ :=
+          evalCall_refl_of_checkReflEq hchk hrefl hcandMem (hpfxVLen.trans hcandPfx.symm) hvsOk' hkeq
+        simp only [qualifyExprF, qualifyExpr, qualifyName_enumName, Option.map_some, List.map_nil,
+          Aiur.Generic.Expr.map] at evArm1
+        obtain ⟨_, evArgs, rfl⟩ := evalExprN_construct_inv evArm1
+        cases evArgs
+        refine ⟨rfl, k, .ctor ci [], hcandFid ▸ hcall, ?_⟩
+        have hciKey : ci.key = w.trueCtor := hkci.trans hcandTc
+        rw [hnmEq, ← hciKey]
+        exact .enumVal henum (hciKey.symm ▸ henumCheck) hatIdx (hentryKey.trans hciKey.symm) hentryAr
+  · right
+    simp only [callE, qualifyExprF, qualifyExpr, qualifyName_slowFunName, Option.map_some,
+      Aiur.Generic.Expr.map, map_qualifyExprF_vE] at evArm2
+    obtain ⟨d'', _, _, hd'', evArgs, evSlow⟩ := evalExprN_call_inv evArm2
+    have hallLen : (pfxNames ++ [p0, p1]).length = (pfxWs ++ [w1, w2]).length := by
+      simp [hpfxWLen]
+    obtain ⟨rfl, rfl⟩ := evalArgsN_map_var hallLen
+      (fun p hp => find?_zip_of_nodup hpnsNd hp) evArgs
+    exact ⟨d'', hd'', evSlow⟩
+
 /-- Derive `TFunSoundN P cert (scanFeatures P) world d` from `∀ d' < d, TCodeSoundAt ... d'`. -/
 theorem tFunSoundN_of_tCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
-    (lw : TypedLoweredWorld P cert sched lp world)
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
     (hnc : natCoreProgram P cert = true) {d : Nat}
     (hCode : ∀ d' < d, TCodeSoundAt P cert sched lp world d') :
     TFunSoundN P cert (scanFeatures P) world d := by
@@ -12226,7 +14145,6 @@ theorem tFunSoundN_of_tCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
   set initOffs : OffMap :=
     (ps.zip (pns.zip paramReps)).filterMap fun (p, nm, r) =>
       match r with | .nat _ => some (p, (nm, 0)) | _ => none
-  obtain ⟨hwslen, evBody⟩ := evalFnN_rewritten_clean_inv hwfMain hbodyClean evFn
   have hpnsLen : ps.length = pns.length := by simp [ps, pns]
   have hpnsNodup : pns.Nodup :=
     List.Nodup.map (fun _ _ heq => by have := localName_inj heq; omega) List.nodup_range
@@ -12265,16 +14183,95 @@ theorem tFunSoundN_of_tCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
   have hoffs : OffsRel (Fir.bindAll .leaf ps vs) (pns.zip ws) initOffs := by
     simpa using OffsRel.of_initOffs (base := ([] : Environment F Nat))
       hpsNodup hpnsLen hpnsNodup (by simp) htvrs
+  have hlocLoaded : AllLocalLt stIn.nextLocal (([] : LoadedMap).map fun p => p.2.1) := by
+    intro s hs; simp at hs
   have hnz : NzRel (Fir.bindAll .leaf ps vs) [] := fun _ hx => by cases hx
-  obtain ⟨k, v, heval, htvr⟩ := hCode d' hd' f fsh (repOf P cert feat fsh.ret)
-    (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs fd.body stIn stOut body
-    (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h r h'
-    rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore hvmCore (fun _ hm => by cases hm)
-    hcode hdemLp hlocVm hlocJ hlocOffs hwfLifted hEnvOk henv .nil hnz hoffs evBody
-  refine ⟨k + 1, v, ?_, htvr⟩
-  rw [Fir.evalCall_of P (k + 1) hfun]
-  simp only [Fir.callFun, hvslen, ↓reduceIte, Sem.later]
-  exact heval
+  have hRunBody : ∀ (dBody : Nat), dBody < d →
+      EvalExprN world dBody [] (pns.zip ws) (qualifyExprF F body) h r h' →
+      ∃ k v, Fir.evalCall P k f vs = .ok v ∧ TVR P cert feat h' (repOf P cert feat fsh.ret) v r := by
+    intro dBody hdBody evBody
+    obtain ⟨k, v, heval, htvr⟩ := hCode dBody hdBody f fsh (repOf P cert feat fsh.ret)
+      (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
+      (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h r h'
+      rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore hvmCore (fun _ hm => by cases hm)
+      hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
+    refine ⟨k + 1, v, ?_, htvr⟩
+    rw [Fir.evalCall_of P (k + 1) hfun]
+    simp only [Fir.callFun, hvslen, ↓reduceIte, Sem.later]
+    exact heval
+  rcases hwfMain with hwfDirect | ⟨w, p0, p1, _, hpnsDrop, hwMem, hwFid, hwfWrap, hwfSlow⟩
+  · obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfDirect hbodyClean evFn
+    exact hRunBody d' hd' evBody
+  · obtain ⟨_, evWrap⟩ :=
+      evalFnN_rewritten_clean_inv hwfWrap (isCleanNoU32_ptrEqWrapperBody w pns p0 p1) evFn
+    have hPlanOk := discoverPtrEqPlan_checked P cert feat sched
+    unfold checkPtrEqPlan at hPlanOk
+    simp only [Bool.and_eq_true, List.all_eq_true] at hPlanOk
+    obtain ⟨hrefl, hallWraps⟩ := hPlanOk
+    have hwrap : checkWrapSpec P cert feat (discoverPtrEqPlan P cert feat sched).cands w = true :=
+      hallWraps w hwMem
+    have hwrap' := hwrap
+    unfold checkWrapSpec at hwrap'
+    simp only [Bool.and_eq_true, hwFid, hfun, beq_iff_eq] at hwrap'
+    obtain ⟨⟨⟨⟨_, _⟩, hsigCheck⟩, _⟩, _⟩ := hwrap'
+    obtain ⟨hfdLen, hdropCheck⟩ := hsigCheck
+    have hpsDropEq : (fd.params.map Prod.fst).drop w.prefixLen = ps.drop w.prefixLen := rfl
+    rw [hpsDropEq] at hdropCheck
+    cases hpsDrop : ps.drop w.prefixLen with
+    | nil => simp [hpsDrop] at hdropCheck
+    | cons pa r0 =>
+      cases r0 with
+      | nil => simp [hpsDrop] at hdropCheck
+      | cons pb r1 =>
+        cases r1 with
+        | cons _ _ => simp [hpsDrop] at hdropCheck
+        | nil =>
+          simp only [hpsDrop, Bool.and_eq_true, beq_iff_eq] at hdropCheck
+          obtain ⟨⟨hrepA, hrepB⟩, hrepRet⟩ := hdropCheck
+          have hparamRepsDrop : paramReps.drop w.prefixLen = [.data w.dataId, .data w.dataId] := by
+            simp only [paramReps, ← List.map_drop, hpsDrop, List.map_cons, List.map_nil, fsh]
+            rw [hrepA, hrepB]
+          have htvrsDrop := htvrs.drop w.prefixLen
+          rw [hparamRepsDrop] at htvrsDrop
+          generalize hvsDrop : vs.drop w.prefixLen = vsD at htvrsDrop
+          generalize hwsDrop : ws.drop w.prefixLen = wsD at htvrsDrop
+          cases htvrsDrop with
+          | cons htvr1 rest1 =>
+            cases rest1 with
+            | cons htvr2 rest2 =>
+              cases rest2
+              rename_i v1 w1 v2 w2
+              have hpnsSplit : pns.take w.prefixLen ++ [p0, p1] = pns := by
+                rw [← hpnsDrop, List.take_append_drop]
+              have hvsSplit : vs.take w.prefixLen ++ [v1, v2] = vs := by
+                rw [← hvsDrop, List.take_append_drop]
+              have hwsSplit : ws.take w.prefixLen ++ [w1, w2] = ws := by
+                rw [← hwsDrop, List.take_append_drop]
+              have hpfxVLen : (vs.take w.prefixLen).length = w.prefixLen := by
+                rw [List.length_take]; omega
+              have hwsLen : ws.length = pns.length := by
+                have := htvrs.length_eq
+                simp only [pns, paramReps, ps, List.length_map] at *
+                omega
+              have hpfxWLen : (pns.take w.prefixLen).length = (ws.take w.prefixLen).length := by
+                simp [List.length_take, hwsLen]
+              have hpnsNd' : (pns.take w.prefixLen ++ [p0, p1]).Nodup :=
+                hpnsSplit.symm ▸ hpnsNodup
+              have hvsOk' : ValsOk cert dummyEnc (cert.fn w.fid).params (vs.take w.prefixLen ++ [v1, v2]) := by
+                rw [hwFid, hvsSplit]; exact hvsOk
+              have evWrap' : EvalExprN world d' []
+                  ((pns.take w.prefixLen ++ [p0, p1]).zip (ws.take w.prefixLen ++ [w1, w2]))
+                  (qualifyExprF F (ptrEqWrapperBody w (pns.take w.prefixLen ++ [p0, p1]) p0 p1)) h r h' := by
+                rw [hpnsSplit, hwsSplit]; exact evWrap
+              have hres := eval_ptrEqWrapperBody_sound fc.toFieldCompatible hchk lw.ctors_names_nodup
+                hrefl hwrap hpnsNd' hpfxVLen hpfxWLen htvr1 htvr2 hvsOk' evWrap'
+              rcases hres with ⟨_, k, v, hcall, htvrRet⟩ | ⟨d'', hd'', evSlow⟩
+              · exact ⟨k, v, by rw [← hwFid, ← hvsSplit]; exact hcall,
+                  by rw [show repOf P cert feat fsh.ret = .enum w.retEnumId from hrepRet]; exact htvrRet⟩
+              · rw [hwsSplit] at evSlow
+                obtain ⟨_, evBody⟩ :=
+                  evalFnN_rewritten_clean_inv hwfSlow hbodyClean (hwFid ▸ evSlow)
+                exact hRunBody d'' (Nat.lt_trans hd'' hd') evBody
 
 /-- **Master Backward Simulation Theorem for `TypedLower.tCodeE`** across all call depths `d`. -/
 theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
@@ -12292,9 +14289,9 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
   intro d
   induction d using Nat.strongRecOn with
   | _ d ihD =>
-    have hFunSound : TFunSoundN P cert feat world d := tFunSoundN_of_tCodeSound lw hnc ihD
+    have hFunSound : TFunSoundN P cert feat world d := tFunSoundN_of_tCodeSound fc lw hnc ihD
     have bySize : ∀ (n : Nat) (c : Code), c.size = n →
-        ∀ fid fsh retR vm jenv nz offs st st' e ρ J locals h r h',
+        ∀ fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h',
           retR = repOf P cert feat fsh.ret →
           isNatCoreRep retR = true →
           CodeOk P cert fsh c →
@@ -12303,11 +14300,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
           codeNatCoreReps P cert feat fsh c = true →
           (∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
           (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isNatCoreRep pr = true) →
-          tCodeE cx fid fsh retR vm jenv nz offs c st = .ok (e, st') →
+          tCodeE cx fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
           DemandLe st'.demand lp.demand →
           AllLocalLt st.nextLocal (vm.map fun p => p.2.1) →
           AllLocalLt st.nextLocal (jenv.flatMap fun je => je.capVars.map Prod.fst) →
           AllLocalLt st.nextLocal (offs.map fun p => p.2.1) →
+          AllLocalLt st.nextLocal (loaded.map fun p => p.2.1) →
           (∀ g ∈ st'.lifted,
             isCleanNoU32 g.body = true ∧
             WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
@@ -12317,14 +14315,15 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
           TJEnvRel P cert feat world d h fsh jenv J locals →
           NzRel ρ nz →
           OffsRel ρ locals offs →
+          LoadedRel P cert feat h ρ vm locals loaded →
           EvalExprN world d [] locals (qualifyExprF F e) h r h' →
           ∃ k v, Fir.eval P k ρ J c = .ok v ∧ TVR P cert feat h' retR v r := by
       intro n
       induction n using Nat.strongRecOn with
       | _ n ihS =>
-        intro c hcsz fid fsh retR vm jenv nz offs st st' e ρ J locals h r h'
+        intro c hcsz fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h'
           hretEq hretCore hCodeOk hcpNd hnoW hcore hvmCore hjCore hcode hdemLp
-          hlocVm hlocJ hlocOffs hLifted hEnvOk henv hjenv hnz hoffs ev
+          hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev
         cases c with
         | bind x rhs k =>
           cases hCodeOk with
@@ -12333,155 +14332,233 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
             obtain ⟨s1, hle1, _, _, hcode⟩ := markRep_step_inv hcode
               (fun _ => rfl) (fun _ => rfl)
               (fun r _ h1 h2 => by cases r <;> first | rfl | exact absurd rfl h1 | exact absurd rfl h2)
-            obtain ⟨⟨re, xOff?⟩, s2, hrhs, hcode⟩ := tBind_step_inv hcode
-            obtain ⟨hle3, hcode⟩ := tFreshLocal_step_inv hcode (fun _ => rfl)
-            obtain ⟨ke, s4, hk, hcode⟩ := tBind_step_inv hcode
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcode
-            obtain ⟨rfl, rfl⟩ := hcode
-            simp only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-              Aiur.Generic.Pattern.map] at ev
-            obtain ⟨w1, hm, evRhs, evK⟩ := evalExprN_let_bind_inv ev
-            have hle2 := (tRhsE_spec hrhs).1
-            have hle4 := (tCodeE_spec hk).1
-            have hdemS2 : DemandLe s2.demand lp.demand :=
-              ((hle3.demand.trans hle4.demand).trans hdemLp)
-            have hstLeS2 : st.nextLocal ≤ s2.nextLocal := (hle1.trans hle2).nextLocal
-            have hfreshVm : localName s2.nextLocal ∉ vm.map (fun p => p.2.1) :=
-              (hlocVm.mono hstLeS2).not_mem (Nat.le_refl _)
-            have hfreshJ : localName s2.nextLocal ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
-              (hlocJ.mono hstLeS2).not_mem (Nat.le_refl _)
-            have hfreshOffs : localName s2.nextLocal ∉ offs.map (fun p => p.2.1) :=
-              (hlocOffs.mono hstLeS2).not_mem (Nat.le_refl _)
             simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcore
             have hrxCore : isNatCoreRep (repOf P cert feat (fsh.var x)) = true := hcore.1
-            have hvmCore' : ∀ p ∈ ((x, localName s2.nextLocal, repOf P cert feat (fsh.var x)) :: vm),
-                isNatCoreRep p.2.2 = true := by
-              intro p hp
-              rcases List.mem_cons.mp hp with rfl | htl
-              · exact hrxCore
-              · exact hvmCore p htl
-            have hlocVm' : AllLocalLt (s2.nextLocal + 1)
-                (((x, localName s2.nextLocal, repOf P cert feat (fsh.var x)) :: vm).map fun p => p.2.1) := by
-              intro s hs
-              simp only [List.map_cons, List.mem_cons] at hs
-              rcases hs with rfl | htl
-              · exact ⟨s2.nextLocal, by omega, rfl⟩
-              · exact hlocVm.mono (by omega) s htl
-            have hlocJ' : AllLocalLt (s2.nextLocal + 1)
-                (jenv.flatMap fun je => je.capVars.map Prod.fst) :=
-              hlocJ.mono (by omega)
             have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
-            by_cases hcall : ∃ g as, rhs = .call g as
-            · obtain ⟨g, as, rfl⟩ := hcall
-              unfold tRhsE at hrhs
-              dsimp only [cx] at hrhs
-              cases hfun : P.fun? g with
-              | none => simp only [hfun] at hrhs; exact False.elim (tLift_throw_elim hrhs (fun _ _ => rfl))
-              | some gd =>
-                simp only [hfun] at hrhs
-                by_cases hsz : g < P.size
-                · simp only [hsz, ↓reduceIte] at hrhs
-                  by_cases har : (as.length == gd.params.length) = true
-                  · simp only [har, ↓reduceIte] at hrhs
-                    obtain ⟨argEs, s2a, hmap, hrhs⟩ := tBind_step_inv hrhs
-                    obtain ⟨eCo, s2b, hco, hrhs⟩ := tBind_step_inv hrhs
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
-                    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
-                    obtain ⟨hArgsOk, hRetImp⟩ := Fir.Proof.Shape.rhsOk_call_inv dummyEnc hrhsOk
-                    obtain ⟨hgParamsOk, _⟩ := hchk.funs g gd hfun
-                    have hgParamsEq : (cert.fn g).params = (gd.params.map Prod.fst).map (cert.fn g).var :=
-                      paramsOk_eq_map hgParamsOk
-                    obtain ⟨_, _, _, hgRetCore, hgParamCore, _⟩ := natCoreProgram_funInfo hnc hfun hsz
-                    have hσsCore : ∀ σ ∈ (cert.fn g).params, isNatCoreRep (repOf P cert feat σ) = true := by
-                      intro σ hσ
-                      rw [hgParamsEq] at hσ
-                      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hσ
-                      exact hgParamCore p hp
-                    have hmap' : ((as.zip ((cert.fn g).params.map fun σ => repOf P cert feat σ)).mapM
-                        (m := TLowerM) fun (a, pr) => tArgE cx vm a pr) s1 = .ok (argEs, s2a) := by
-                      have hrepsEq : ((cert.fn g).params.map fun σ => repOf P cert feat σ) =
-                          (gd.params.map Prod.fst).map (fun p => cx.rep ((cx.funShapes g).var p)) := by
-                        rw [hgParamsEq, List.map_map]; rfl
-                      rwa [hrepsEq]
-                    have hdemS2a : DemandLe s2a.demand lp.demand :=
-                      (coerceE_spec hco).1.demand.trans hdemS2
-                    obtain ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext12⟩ :=
-                      eval_coerceE fc lw hwf hkeys hnd hdatas hco hgRetCore hrxCore hdemS2 evRhs
-                        (Q := fun v => ∃ vs, evalArgs ρ as = some vs ∧
-                          ∃ k1, Fir.evalCall P k1 g vs = .ok v ∧ ValOk cert dummyEnc (fsh.var x) v)
-                        (fun w0 hm0 evCall => by
-                          simp only [callE, qualifyExprF, qualifyExpr, qualifyName_funName,
-                            Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
-                          obtain ⟨d', ws, hm1, hd', hargsEv, hcal⟩ := evalExprN_call_inv evCall
-                          have hargsEv' : EvalArgsN world d [] locals (argEs.map (qualifyExprF F)) h ws hm1 :=
-                            hargsEv
-                          obtain ⟨vs, hvs, hvsOk, htvrs, ext1⟩ :=
-                            eval_tArgEs fc lw hwf hkeys hnd hdatas hvmCore hEnvOk
-                              hArgsOk hσsCore hmap' hdemS2a henv hargsEv'
-                          have htvrs' : TVRs P cert feat hm1
-                              ((gd.params.map Prod.fst).map fun p => repOf P cert feat ((cert.fn g).var p))
-                              vs ws := by
-                            simpa [feat, hgParamsEq, List.map_map, Function.comp_def] using htvrs
-                          obtain ⟨k1, v1, hcall1, htvr1⟩ :=
-                            hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 htvrs' hvsOk hcal
-                          have hv1Ok := hRetImp v1 (evalCall_valOk hchk hsz hvsOk hcall1)
-                          exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext1.trans hcal.heap_extends⟩)
-                        (fun _ ⟨_, _, _, _, hvOk⟩ => CoerceTargetOk.of_valOk hvOk)
-                    have henv' := (henv.extend ext12).cons_fresh hfreshVm rfl htvr1
-                    have hjenv' := (hjenv.extend ext12).cons_unused (wx := w1) hfreshJ
-                    have hnz' := hnz.filter_ne x v1
-                    have hoffs' := hoffs.update (x := x) (nx := localName s2b.nextLocal) (v := v1)
-                      (w1 := w1) (xOff? := none) hfreshOffs (fun _ _ h0 => by cases h0)
-                    have hlocOffs' := AllLocalLt_offs_update (m := s2b.nextLocal + 1) hlocVm hlocOffs
-                      (x := x) (xOff? := none) (fun _ _ h0 => by cases h0) (by omega)
-                    have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
-                    obtain ⟨k2, v2, heval2, htvr2⟩ :=
-                      ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ s4 ke
-                        (ρ.insert x v1) J ((localName s2b.nextLocal, w1) :: locals) hm r h'
-                        hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
-                        hlocVm' hlocJ' hlocOffs' hLifted hEnvOk' henv' hjenv' hnz' hoffs' evK
-                    refine ⟨max k1 k2, v2, ?_, htvr2⟩
-                    rw [Fir.eval_bindCall, hvs]
-                    simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                    rw [FirFacts.evalCall_mono P hcall1 (Nat.le_max_left k1 k2)]
-                    simp only [Sem.Result.bind_ok]
-                    exact FirFacts.eval_mono P heval2 (Nat.le_max_right k1 k2)
-                  · have harf : (as.length == gd.params.length) = false := Bool.eq_false_iff.mpr har
-                    simp only [harf, Bool.false_eq_true, ↓reduceIte] at hrhs
+            have hBindCore :
+                ∀ (sPre : TState) (loc0 : Environment F Nat) (ld0 : LoadedMap)
+                  (re : Lower.Expr) (xOff? : Option (String × Nat)) (s2 s4 : TState) (ke : Lower.Expr),
+                  tRhsE cx vm nz offs ld0 rhs (cx.rep (fsh.var x)) sPre = .ok ((re, xOff?), s2) →
+                  tCodeE cx fid fsh retR ((x, localName s2.nextLocal, cx.rep (fsh.var x)) :: vm) jenv
+                    (nz.filter (· != x))
+                    (match xOff? with
+                      | some off => (x, off) :: offs.filter (·.1 != x)
+                      | none => offs.filter (·.1 != x))
+                    (ld0.filter (·.1 != x)) k { s2 with nextLocal := s2.nextLocal + 1 } = .ok (ke, s4) →
+                  s4 = st' →
+                  AllLocalLt sPre.nextLocal (vm.map fun p => p.2.1) →
+                  AllLocalLt sPre.nextLocal (jenv.flatMap fun je => je.capVars.map Prod.fst) →
+                  AllLocalLt sPre.nextLocal (offs.map fun p => p.2.1) →
+                  AllLocalLt sPre.nextLocal (ld0.map fun p => p.2.1) →
+                  TEnvRel P cert feat h fsh vm ρ loc0 →
+                  TJEnvRel P cert feat world d h fsh jenv J loc0 →
+                  OffsRel ρ loc0 offs →
+                  LoadedRel P cert feat h ρ vm loc0 ld0 →
+                  EvalExprN world d [] loc0 (qualifyExprF F (letE (localName s2.nextLocal) re ke)) h r h' →
+                  ∃ k' v', Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧ TVR P cert feat h' retR v' r := by
+              intro sPre loc0 ld0 re xOff? s2 s4 ke hrhs hk hs4Eq
+                hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evLet
+              subst hs4Eq
+              simp only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+                Aiur.Generic.Pattern.map] at evLet
+              obtain ⟨w1, hm, evRhs, evK⟩ := evalExprN_let_bind_inv evLet
+              have hle2 := (tRhsE_spec hrhs).1
+              have hle4 := (tCodeE_spec hk).1
+              have hle3 : TStateLe s2 { s2 with nextLocal := s2.nextLocal + 1 } :=
+                ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
+              have hdemS2 : DemandLe s2.demand lp.demand :=
+                ((hle3.demand.trans hle4.demand).trans hdemLp)
+              have hPreLeS2 : sPre.nextLocal ≤ s2.nextLocal := hle2.nextLocal
+              have hfreshVm : localName s2.nextLocal ∉ vm.map (fun p => p.2.1) :=
+                (hlocVm0.mono hPreLeS2).not_mem (Nat.le_refl _)
+              have hfreshJ : localName s2.nextLocal ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
+                (hlocJ0.mono hPreLeS2).not_mem (Nat.le_refl _)
+              have hfreshOffs : localName s2.nextLocal ∉ offs.map (fun p => p.2.1) :=
+                (hlocOffs0.mono hPreLeS2).not_mem (Nat.le_refl _)
+              have hfreshLoaded : localName s2.nextLocal ∉ ld0.map (fun p => p.2.1) :=
+                (hlocLoaded0.mono hPreLeS2).not_mem (Nat.le_refl _)
+              have hvmCore' : ∀ p ∈ ((x, localName s2.nextLocal, repOf P cert feat (fsh.var x)) :: vm),
+                  isNatCoreRep p.2.2 = true := by
+                intro p hp
+                rcases List.mem_cons.mp hp with rfl | htl
+                · exact hrxCore
+                · exact hvmCore p htl
+              have hlocVm' : AllLocalLt (s2.nextLocal + 1)
+                  (((x, localName s2.nextLocal, repOf P cert feat (fsh.var x)) :: vm).map fun p => p.2.1) := by
+                intro s hs
+                simp only [List.map_cons, List.mem_cons] at hs
+                rcases hs with rfl | htl
+                · exact ⟨s2.nextLocal, by omega, rfl⟩
+                · exact hlocVm0.mono (by omega) s htl
+              have hlocJ' : AllLocalLt (s2.nextLocal + 1)
+                  (jenv.flatMap fun je => je.capVars.map Prod.fst) :=
+                hlocJ0.mono (by omega)
+              have hlocLoaded' : AllLocalLt (s2.nextLocal + 1)
+                  ((ld0.filter (·.1 != x)).map fun p => p.2.1) :=
+                AllLocalLt_loaded_filter hlocLoaded0 (by omega)
+              by_cases hcall : ∃ g as, rhs = .call g as
+              · obtain ⟨g, as, rfl⟩ := hcall
+                unfold tRhsE at hrhs
+                dsimp only [cx] at hrhs
+                cases hfun : P.fun? g with
+                | none => simp only [hfun] at hrhs; exact False.elim (tLift_throw_elim hrhs (fun _ _ => rfl))
+                | some gd =>
+                  simp only [hfun] at hrhs
+                  by_cases hsz : g < P.size
+                  · simp only [hsz, ↓reduceIte] at hrhs
+                    by_cases har : (as.length == gd.params.length) = true
+                    · simp only [har, ↓reduceIte] at hrhs
+                      obtain ⟨argEs, s2a, hmap, hrhs⟩ := tBind_step_inv hrhs
+                      obtain ⟨eCo, s2b, hco, hrhs⟩ := tBind_step_inv hrhs
+                      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
+                      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
+                      obtain ⟨hArgsOk, hRetImp⟩ := Fir.Proof.Shape.rhsOk_call_inv dummyEnc hrhsOk
+                      obtain ⟨hgParamsOk, _⟩ := hchk.funs g gd hfun
+                      have hgParamsEq : (cert.fn g).params = (gd.params.map Prod.fst).map (cert.fn g).var :=
+                        paramsOk_eq_map hgParamsOk
+                      obtain ⟨_, _, _, hgRetCore, hgParamCore, _⟩ := natCoreProgram_funInfo hnc hfun hsz
+                      have hσsCore : ∀ σ ∈ (cert.fn g).params, isNatCoreRep (repOf P cert feat σ) = true := by
+                        intro σ hσ
+                        rw [hgParamsEq] at hσ
+                        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hσ
+                        exact hgParamCore p hp
+                      have hmap' : ((as.zip ((cert.fn g).params.map fun σ => repOf P cert feat σ)).mapM
+                          (m := TLowerM) fun (a, pr) => tArgE cx vm a pr) sPre = .ok (argEs, s2a) := by
+                        have hrepsEq : ((cert.fn g).params.map fun σ => repOf P cert feat σ) =
+                            (gd.params.map Prod.fst).map (fun p => cx.rep ((cx.funShapes g).var p)) := by
+                          rw [hgParamsEq, List.map_map]; rfl
+                        rwa [hrepsEq]
+                      have hdemS2a : DemandLe s2a.demand lp.demand :=
+                        (coerceE_spec hco).1.demand.trans hdemS2
+                      obtain ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext12⟩ :=
+                        eval_coerceE fc lw hwf hkeys hnd hdatas hco hgRetCore hrxCore hdemS2 evRhs
+                          (Q := fun v => ∃ vs, evalArgs ρ as = some vs ∧
+                            ∃ k1, Fir.evalCall P k1 g vs = .ok v ∧ ValOk cert dummyEnc (fsh.var x) v)
+                          (fun w0 hm0 evCall => by
+                            simp only [callE, qualifyExprF, qualifyExpr, qualifyName_funName,
+                              Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
+                            obtain ⟨d', ws, hm1, hd', hargsEv, hcal⟩ := evalExprN_call_inv evCall
+                            have hargsEv' : EvalArgsN world d [] loc0 (argEs.map (qualifyExprF F)) h ws hm1 :=
+                              hargsEv
+                            obtain ⟨vs, hvs, hvsOk, htvrs, ext1⟩ :=
+                              eval_tArgEs fc lw hwf hkeys hnd hdatas hvmCore hEnvOk
+                                hArgsOk hσsCore hmap' hdemS2a henv0 hargsEv'
+                            have htvrs' : TVRs P cert feat hm1
+                                ((gd.params.map Prod.fst).map fun p => repOf P cert feat ((cert.fn g).var p))
+                                vs ws := by
+                              simpa [feat, hgParamsEq, List.map_map, Function.comp_def] using htvrs
+                            obtain ⟨k1, v1, hcall1, htvr1⟩ :=
+                              hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 htvrs' hvsOk hcal
+                            have hv1Ok := hRetImp v1 (evalCall_valOk hchk hsz hvsOk hcall1)
+                            exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext1.trans hcal.heap_extends⟩)
+                          (fun _ ⟨_, _, _, _, hvOk⟩ => CoerceTargetOk.of_valOk hvOk)
+                      have henv' := (henv0.extend ext12).cons_fresh hfreshVm rfl htvr1
+                      have hjenv' := (hjenv0.extend ext12).cons_unused (wx := w1) hfreshJ
+                      have hnz' := hnz.filter_ne x v1
+                      have hoffs' := hoffs0.update (x := x) (nx := localName s2b.nextLocal) (v := v1)
+                        (w1 := w1) (xOff? := none) hfreshOffs (fun _ _ h0 => by cases h0)
+                      have hloaded' := (hloaded0.extend ext12).filter_bind (x := x) (nx := localName s2b.nextLocal)
+                        (rx := repOf P cert feat (fsh.var x)) (v := v1) (w1 := w1) hfreshLoaded
+                      have hlocOffs' := AllLocalLt_offs_update (m := s2b.nextLocal + 1) hlocVm0 hlocOffs0
+                        (x := x) (xOff? := none) (fun _ _ h0 => by cases h0) (by omega)
+                      have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
+                      obtain ⟨k2, v2, heval2, htvr2⟩ :=
+                        ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
+                          (ρ.insert x v1) J ((localName s2b.nextLocal, w1) :: loc0) hm r h'
+                          hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
+                          hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
+                      refine ⟨max k1 k2, v2, ?_, htvr2⟩
+                      rw [Fir.eval_bindCall, hvs]
+                      simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                      rw [FirFacts.evalCall_mono P hcall1 (Nat.le_max_left k1 k2)]
+                      simp only [Sem.Result.bind_ok]
+                      exact FirFacts.eval_mono P heval2 (Nat.le_max_right k1 k2)
+                    · have harf : (as.length == gd.params.length) = false := Bool.eq_false_iff.mpr har
+                      simp only [harf, Bool.false_eq_true, ↓reduceIte] at hrhs
+                      obtain ⟨_, _, h1, _⟩ := tBind_step_inv hrhs
+                      exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
+                  · simp only [hsz, ↓reduceIte] at hrhs
                     obtain ⟨_, _, h1, _⟩ := tBind_step_inv hrhs
                     exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
-                · simp only [hsz, ↓reduceIte] at hrhs
-                  obtain ⟨_, _, h1, _⟩ := tBind_step_inv hrhs
-                  exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
-            · have hnotCall : ∀ g as, rhs ≠ .call g as := fun g as heq => hcall ⟨g, as, heq⟩
-              have hnoWR : noWordRhs rhs = true := by cases rhs <;> exact hnoW.1
-              obtain ⟨v1, hEvalRhs, hv1Ok, htvr1, ext1, hxOff⟩ :=
-                eval_tRhsE_noncall fc lw hwf hkeys hnd hdatas hnoWR hrhsOk hEnvOk hvmCore
-                  (hlocVm.mono hle1.nextLocal) hrxCore hrhs hdemS2 henv hnz hoffs hnotCall evRhs
-              have henv' := (henv.extend ext1).cons_fresh hfreshVm rfl htvr1
-              have hjenv' := (hjenv.extend ext1).cons_unused (wx := w1) hfreshJ
-              have hnz' := hnz.filter_ne x v1
-              have hoffs' := hoffs.update (x := x) (nx := localName s2.nextLocal) (v := v1)
-                (w1 := w1) (xOff? := xOff?) hfreshOffs (fun baseNm d0 ho => by
-                  obtain ⟨hmem, n0, hvEq, hn0, hbase⟩ := hxOff baseNm d0 ho
-                  have hneNx : localName s2.nextLocal ≠ baseNm := by
-                    intro heq; subst heq
-                    rcases hmem with hm1 | hm2
-                    · exact hfreshVm hm1
-                    · exact hfreshOffs hm2
-                  exact ⟨hneNx, n0, hvEq, hn0, hbase⟩)
-              have hlocOffs' := AllLocalLt_offs_update (m := s2.nextLocal + 1) hlocVm hlocOffs
-                (x := x) (xOff? := xOff?) (fun baseNm d0 ho => (hxOff baseNm d0 ho).1) (by omega)
-              have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
-              cases xOff? <;>
-                (obtain ⟨k2, v2, heval2, htvr2⟩ :=
-                  ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ s4 ke
-                    (ρ.insert x v1) J ((localName s2.nextLocal, w1) :: locals) hm r h'
-                    hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
-                    hlocVm' hlocJ' hlocOffs' hLifted hEnvOk' henv' hjenv' hnz' hoffs' evK;
-                 refine ⟨k2, v2, ?_, htvr2⟩;
-                 rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
-                 exact heval2)
+              · have hnotCall : ∀ g as, rhs ≠ .call g as := fun g as heq => hcall ⟨g, as, heq⟩
+                have hnoWR : noWordRhs rhs = true := by cases rhs <;> exact hnoW.1
+                obtain ⟨v1, hEvalRhs, hv1Ok, htvr1, ext1, hxOff⟩ :=
+                  eval_tRhsE_noncall fc lw hwf hkeys hnd hdatas hnoWR hrhsOk hEnvOk hvmCore
+                    hlocVm0 hrxCore hrhs hdemS2 henv0 hnz hoffs0 hloaded0 hnotCall evRhs
+                have henv' := (henv0.extend ext1).cons_fresh hfreshVm rfl htvr1
+                have hjenv' := (hjenv0.extend ext1).cons_unused (wx := w1) hfreshJ
+                have hnz' := hnz.filter_ne x v1
+                have hoffs' := hoffs0.update (x := x) (nx := localName s2.nextLocal) (v := v1)
+                  (w1 := w1) (xOff? := xOff?) hfreshOffs (fun baseNm d0 ho => by
+                    obtain ⟨hmem, n0, hvEq, hn0, hbase⟩ := hxOff baseNm d0 ho
+                    have hneNx : localName s2.nextLocal ≠ baseNm := by
+                      intro heq; subst heq
+                      rcases hmem with hm1 | hm2
+                      · exact hfreshVm hm1
+                      · exact hfreshOffs hm2
+                    exact ⟨hneNx, n0, hvEq, hn0, hbase⟩)
+                have hloaded' := (hloaded0.extend ext1).filter_bind (x := x) (nx := localName s2.nextLocal)
+                  (rx := repOf P cert feat (fsh.var x)) (v := v1) (w1 := w1) hfreshLoaded
+                have hlocOffs' := AllLocalLt_offs_update (m := s2.nextLocal + 1) hlocVm0 hlocOffs0
+                  (x := x) (xOff? := xOff?) (fun baseNm d0 ho => (hxOff baseNm d0 ho).1) (by omega)
+                have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
+                cases xOff? <;>
+                  (obtain ⟨k2, v2, heval2, htvr2⟩ :=
+                    ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
+                      (ρ.insert x v1) J ((localName s2.nextLocal, w1) :: loc0) hm r h'
+                      hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
+                      hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK;
+                   refine ⟨k2, v2, ?_, htvr2⟩;
+                   rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
+                   exact heval2)
+            cases hpre : preloadProj? cx vm loaded x rhs k with
+            | some znd =>
+              rcases znd with ⟨z, nzNm, dZ⟩
+              simp only [hpre] at hcode
+              obtain ⟨_, hcode⟩ := tFreshLocal_step_inv hcode (fun _ => rfl)
+              obtain ⟨⟨re, xOff?⟩, s2, hrhs, hcode⟩ := tBind_step_inv hcode
+              obtain ⟨_, hcode⟩ := tFreshLocal_step_inv hcode (fun _ => rfl)
+              obtain ⟨ke, s4, hk, hcode⟩ := tBind_step_inv hcode
+              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcode
+              obtain ⟨rfl, rfl⟩ := hcode
+              simp only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+                Aiur.Generic.Pattern.map] at ev
+              obtain ⟨wNode, hm0, evLoad, evInner⟩ := evalExprN_let_bind_inv ev
+              obtain ⟨hlookZ, hptrZ⟩ := preloadProj?_some hpre
+              obtain ⟨rfl, vz, hρz, hnodeZ⟩ := evalExprN_load_ptr_data hlookZ hptrZ henv
+                (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] using evLoad)
+              have hle1Nl : st.nextLocal ≤ s1.nextLocal := hle1.nextLocal
+              have hle1Succ : st.nextLocal ≤ s1.nextLocal + 1 := Nat.le_trans hle1Nl (Nat.le_succ _)
+              have hfreshVm0 : localName s1.nextLocal ∉ vm.map (fun p => p.2.1) :=
+                (hlocVm.mono hle1Nl).not_mem (Nat.le_refl _)
+              have hfreshJ0 : localName s1.nextLocal ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
+                (hlocJ.mono hle1Nl).not_mem (Nat.le_refl _)
+              have hfreshOffs0 : localName s1.nextLocal ∉ offs.map (fun p => p.2.1) :=
+                (hlocOffs.mono hle1Nl).not_mem (Nat.le_refl _)
+              have hfreshLoaded0 : localName s1.nextLocal ∉ loaded.map (fun p => p.2.1) :=
+                (hlocLoaded.mono hle1Nl).not_mem (Nat.le_refl _)
+              exact hBindCore { s1 with nextLocal := s1.nextLocal + 1 }
+                ((localName s1.nextLocal, wNode) :: locals)
+                ((z, (localName s1.nextLocal, dZ)) :: loaded.filter (·.1 != z))
+                re xOff? s2 s4 ke hrhs hk rfl
+                (hlocVm.mono hle1Succ) (hlocJ.mono hle1Succ) (hlocOffs.mono hle1Succ)
+                (AllLocalLt_loaded_insert hlocLoaded (Nat.lt_succ_self _) hle1Succ)
+                (henv.cons_unused hfreshVm0) (hjenv.cons_unused hfreshJ0)
+                (hoffs.cons_unused hfreshOffs0)
+                (hloaded.insert hlookZ hptrZ hρz hnodeZ hfreshLoaded0)
+                (by simpa only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+                  Aiur.Generic.Pattern.map] using evInner)
+            | none =>
+              simp only [hpre] at hcode
+              obtain ⟨⟨re, xOff?⟩, s2, hrhs, hcode⟩ := tBind_step_inv hcode
+              obtain ⟨_, hcode⟩ := tFreshLocal_step_inv hcode (fun _ => rfl)
+              obtain ⟨ke, s4, hk, hcode⟩ := tBind_step_inv hcode
+              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcode
+              obtain ⟨rfl, rfl⟩ := hcode
+              exact hBindCore s1 locals loaded re xOff? s2 s4 ke hrhs hk rfl
+                (hlocVm.mono hle1.nextLocal) (hlocJ.mono hle1.nextLocal)
+                (hlocOffs.mono hle1.nextLocal) (hlocLoaded.mono hle1.nextLocal)
+                henv hjenv hoffs hloaded ev
         | jp j ps isRec body k =>
           cases hCodeOk with
           | jp hpsOk hbodyOk hkOk =>
@@ -12524,15 +14601,15 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                     match r with | .nat _ => some (p, (nm, 0)) | _ => none
                 let liftedFn : Lower.Fn := {
                   name := jpName
-                  params := capVars.map (fun (nm, r) => (nm, r.aiurTy)) ++
-                    (pns.zip paramReps).map (fun (nm, r) => (nm, r.aiurTy))
-                  result := retR.aiurTy
+                  params := capVars.map (fun (nm, r) => (nm, cx.aiurTy r)) ++
+                    (pns.zip paramReps).map (fun (nm, r) => (nm, cx.aiurTy r))
+                  result := cx.aiurTy retR
                   body := bodyExpr
-                  isInline := shouldInlineJp cx.sched j isRec body k
+                  isInline := shouldInlineJp cx.sched j isRec body k (cx.sched.forFun fid).splitFastpath
                 }
-                tCodeE cx fid fsh retR bodyVm bodyJenv bodyNz bodyOffs body
+                tCodeE cx fid fsh retR bodyVm bodyJenv bodyNz bodyOffs [] body
                   { s4 with nextLocal := s4.nextLocal + ps.length } = .ok (bodyExpr, s6) →
-                tCodeE cx fid fsh retR vm (ji :: jenv) nz offs k
+                tCodeE cx fid fsh retR vm (ji :: jenv) nz offs loaded k
                   { s6 with lifted := s6.lifted ++ [liftedFn] } = .ok (e, st') →
                 ∃ kOut vOut, Fir.eval P kOut ρ J (.jp j ps isRec body k) = .ok vOut ∧
                   TVR P cert feat h' retR vOut r := by
@@ -12693,12 +14770,14 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   have hoffsBody : OffsRel (Fir.bindAll ρ ps vs)
                       ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) bodyOffs :=
                     OffsRel.of_initOffs hpsNodup hpnsLen hpnsNodup hpnsDisjBase htvrs
-                  obtain ⟨k', v', hevB, htvrB⟩ := ihD m hmLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs
+                  have hlocLoadedBody : AllLocalLt (s4.nextLocal + ps.length) (([] : LoadedMap).map fun p => p.2.1) := by
+                    intro s hs; simp at hs
+                  obtain ⟨k', v', hevB, htvrB⟩ := ihD m hmLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ ps vs) (je.after J)
                     ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 r1 h2
                     hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcore.1.2 hbodyVmCore hjCoreBody
-                    hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody hwfLiftedBody
-                    hEnvOkBody henvBody hjenvBody hnzBody hoffsBody evBody
+                    hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
+                    hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
                   exact ⟨k', v', hevB, hretEq ▸ htvrB⟩
               -- Step into continuation `k` with `ji :: jenv` and `je :: J`.
               have hst6Ge : st.nextLocal ≤ s6.nextLocal :=
@@ -12711,14 +14790,15 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                 · exact hlocCap.mono hst6Ge s h1
                 · exact hlocJ.mono hst6Ge s h2
               have hlocOffsK : AllLocalLt s6.nextLocal (offs.map fun p => p.2.1) := hlocOffs.mono hst6Ge
+              have hlocLoadedK : AllLocalLt s6.nextLocal (loaded.map fun p => p.2.1) := hlocLoaded.mono hst6Ge
               have hjenvK : TJEnvRel P cert feat world d h fsh (ji :: jenv) (je :: J) locals :=
                 .cons rfl (qualifyName_jpFunName fid st.nextJp) hpsOk rfl hretEq
                   (CapAgree.refl _ locals) jiSound hjenv
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
               obtain ⟨kOut, vOut, hevalK, htvrOut⟩ := ihS k.size hkSize k rfl fid fsh retR vm
-                (ji :: jenv) nz offs _ st' e ρ (je :: J) locals h r h'
+                (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
                 hretEq hretCore hkOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCoreCons
-                hk' hdemLp hlocVmK hlocJK hlocOffsK hLifted hEnvOk henv hjenvK hnz hoffs ev
+                hk' hdemLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
               exact ⟨kOut, vOut, by rw [Fir.eval_jp]; exact hevalK, htvrOut⟩
             exact hCapSpec _ (collectJpCaptures_poly _ _ fun _ _ _ _ _ _ _ => rfl)
               _ (bindTVm_poly _ (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl))
@@ -12793,108 +14873,194 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
             | some nr =>
               rcases nr with ⟨nx, rx⟩
               simp only [hlook] at hcode
-              obtain ⟨altEs, s1, halts, hcode⟩ := tBind_step_inv hcode
-              obtain ⟨dE, s2, hdOpt, hcase⟩ := tBind_step_inv hcode
-              have hleAlts := (tAltsE_spec halts).1
-              have hleOpt := (tOptE_spec hdOpt).1
-              have hleCase := (tCaseE_spec hcase).1
               have hrxCore : isNatCoreRep rx = true := hvmCore (x, (nx, rx)) (mem_of_lookup_eq_some hlook)
-              obtain ⟨wx, hlocx⟩ := eval_tCaseE_scrut_loc hrxCore hcase ev
-              obtain ⟨vx, hρx, htvrX⟩ := henv.rel x nx rx wx hlook hlocx
-              obtain ⟨ck, fs, be, loc', hasCtor, hbranch, evBe, hlocRel⟩ :=
-                eval_tCaseE fc hkeys hnd hrxCore hcase hlocx htvrX ev
-              have hdemS2 : DemandLe s2.demand lp.demand := hleCase.demand.trans hdemLp
-              have hdemS1 : DemandLe s1.demand lp.demand := hleOpt.demand.trans hdemS2
-              have hlifS2 : ∀ g ∈ s2.lifted,
-                  isCleanNoU32 g.body = true ∧
-                  WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
-                    (qualifyExprF F (Peephole.rewriteExpr g.body)) :=
-                fun g hg => hLifted g (hleCase.lifted ▸ hg)
-              have hlifS1 : ∀ g ∈ s1.lifted,
-                  isCleanNoU32 g.body = true ∧
-                  WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
-                    (qualifyExprF F (Peephole.rewriteExpr g.body)) :=
-                fun g hg => hlifS2 g (hleOpt.lifted g hg)
-              have hLocPres :
-                  TEnvRel P cert feat h fsh vm ρ loc' ∧
-                  TJEnvRel P cert feat world d h fsh jenv J loc' ∧
-                  OffsRel ρ loc' offs := by
-                rcases hlocRel with rfl | ⟨_, kq, nq, hkqGe, rfl⟩
-                · exact ⟨henv, hjenv, hoffs⟩
-                · have hstLeKq : st.nextLocal ≤ kq :=
-                    Nat.le_trans (hleAlts.trans hleOpt).nextLocal hkqGe
-                  exact ⟨henv.cons_unused (hlocVm.not_mem hstLeKq),
-                         hjenv.cons_unused (hlocJ.not_mem hstLeKq),
-                         hoffs.cons_unused (hlocOffs.not_mem hstLeKq)⟩
-              obtain ⟨henv', hjenv', hoffs'⟩ := hLocPres
-              obtain ⟨hSome, hNone⟩ := tAltsE_find_sound (k := ck) halts
-              rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
-              · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNd, hbNoW, hbCore, hevAlts⟩ :=
-                  hSome (ck, be) hfindSome
-                have hnzB : NzRel ρ (if rx.isFieldNat && P.known.natSucc == some ck then
-                    if nz.contains x then nz else x :: nz else nz) := by
-                  by_cases hcond : (rx.isFieldNat && P.known.natSucc == some ck) = true
-                  · simp only [hcond, ↓reduceIte]
-                    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-                    obtain ⟨hfnat, hks⟩ := hcond
-                    have hpos : ∃ n, vx = .lit (.nat n) ∧ 0 < n := by
-                      cases rx with
-                      | nat _ | w8 | w16 =>
-                        cases htvrX
-                        rename_i n0 _
-                        cases n0 with
-                        | zero =>
-                          simp only [Fir.Val.asCtor] at hasCtor
-                          cases hkz : P.known.natZero with
-                          | none => simp [hkz] at hasCtor
-                          | some kz =>
-                            simp only [hkz] at hasCtor
-                            cases hasCtor
-                            have hnp := natCoreProgram_natPinsDistinct hnc
-                            simp [natPinsDistinct, hkz, hks] at hnp
-                        | succ m0 => exact ⟨m0 + 1, rfl, Nat.succ_pos m0⟩
-                      | irr | w32 | w64 | «enum» _ | data _ | obj =>
-                        simp [Rep.isFieldNat] at hfnat
-                    obtain ⟨n0, rfl, hn0Pos⟩ := hpos
-                    split
-                    · exact hnz
-                    · exact hnz.cons hρx hn0Pos
-                  · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
-                    exact hnz
-                have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
-                obtain ⟨k1, v1, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs
-                  stA stB be ρ J loc' h r h'
-                  hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbNoW hnoW.1) (hbCore hcore.1)
-                  hvmCore hjCore hbCode (hdemB.trans hdemS1) (hlocVm.mono hleA) (hlocJ.mono hleA)
-                  (hlocOffs.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
-                  hEnvOk henv' hjenv' hnzB hoffs' evBe
-                refine ⟨k1, v1, ?_, htvr1⟩
-                rw [Fir.eval_case, hρx]
-                simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
-                rw [hevAlts k1 ρ J dOpt]
-                exact hevalB
-              · cases dOpt with
-                | none =>
-                  obtain ⟨hdNone, _⟩ := tOptE_none_inv hdOpt
-                  rw [hdNone] at hdEq; cases hdEq
-                | some dc =>
-                  obtain ⟨de, hcodeD, hdSome⟩ := tOptE_some_inv hdOpt
-                  rw [hdSome, Option.some.injEq] at hdEq
-                  subst hdEq
-                  cases hOptOk with
-                  | present hdcOk =>
-                    have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
-                    obtain ⟨k1, v1, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
-                      nz offs s1 s2 de ρ J loc' h r h'
-                      hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCore hcodeD hdemS2
-                      (hlocVm.mono hleAlts.nextLocal) (hlocJ.mono hleAlts.nextLocal)
-                      (hlocOffs.mono hleAlts.nextLocal) hlifS2
-                      hEnvOk henv' hjenv' hnz hoffs' evBe
-                    refine ⟨k1, v1, ?_, htvr1⟩
-                    rw [Fir.eval_case, hρx]
-                    simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
-                    rw [hNone hfindNone k1 ρ J (some dc)]
-                    exact hevalD
+              have hCaseCore :
+                  ∀ (scrutNm : String) (ld0 : LoadedMap) (s0 s1 s2 : TState)
+                    (altEs : List (CtorKey × Lower.Expr)) (dE : Option Lower.Expr) (ce : Lower.Expr)
+                    (loc0 : Environment F Nat) (wx : SourceValue F) (vx : Fir.Val),
+                    tAltsE cx fid fsh retR vm jenv nz offs ld0 x rx alts s0 = .ok (altEs, s1) →
+                    tOptE cx fid fsh retR vm jenv nz offs ld0 dOpt s1 = .ok (dE, s2) →
+                    tCaseE cx scrutNm rx retR altEs dE s2 = .ok (ce, st') →
+                    ρ.get? x = some vx →
+                    loc0.find? (·.1 == scrutNm) = some (scrutNm, wx) →
+                    TVRScrut P cert feat h rx vx wx →
+                    AllLocalLt s0.nextLocal (vm.map fun p => p.2.1) →
+                    AllLocalLt s0.nextLocal (jenv.flatMap fun je => je.capVars.map Prod.fst) →
+                    AllLocalLt s0.nextLocal (offs.map fun p => p.2.1) →
+                    AllLocalLt s0.nextLocal (ld0.map fun p => p.2.1) →
+                    TEnvRel P cert feat h fsh vm ρ loc0 →
+                    TJEnvRel P cert feat world d h fsh jenv J loc0 →
+                    OffsRel ρ loc0 offs →
+                    LoadedRel P cert feat h ρ vm loc0 ld0 →
+                    EvalExprN world d [] loc0 (qualifyExprF F ce) h r h' →
+                    ∃ k' v', Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧ TVR P cert feat h' retR v' r := by
+                intro scrutNm ld0 s0 s1 s2 altEs dE ce loc0 wx vx
+                  halts hdOpt hcase hρx hlocx htvrX
+                  hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evCase
+                have hleAlts := (tAltsE_spec halts).1
+                have hleOpt := (tOptE_spec hdOpt).1
+                have hleCase := (tCaseE_spec hcase).1
+                obtain ⟨ck, fs, be, loc', hasCtor, hbranch, evBe, hlocRel⟩ :=
+                  eval_tCaseE fc hkeys hnd hrxCore hcase hlocx htvrX evCase
+                have hdemS2 : DemandLe s2.demand lp.demand := hleCase.demand.trans hdemLp
+                have hdemS1 : DemandLe s1.demand lp.demand := hleOpt.demand.trans hdemS2
+                have hlifS2 : ∀ g ∈ s2.lifted,
+                    isCleanNoU32 g.body = true ∧
+                    WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
+                      (qualifyExprF F (Peephole.rewriteExpr g.body)) :=
+                  fun g hg => hLifted g (hleCase.lifted ▸ hg)
+                have hlifS1 : ∀ g ∈ s1.lifted,
+                    isCleanNoU32 g.body = true ∧
+                    WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
+                      (qualifyExprF F (Peephole.rewriteExpr g.body)) :=
+                  fun g hg => hlifS2 g (hleOpt.lifted g hg)
+                have hLocPres :
+                    TEnvRel P cert feat h fsh vm ρ loc' ∧
+                    TJEnvRel P cert feat world d h fsh jenv J loc' ∧
+                    OffsRel ρ loc' offs ∧
+                    LoadedRel P cert feat h ρ vm loc' ld0 := by
+                  rcases hlocRel with rfl | ⟨_, kq, nq, hkqGe, rfl⟩
+                  · exact ⟨henv0, hjenv0, hoffs0, hloaded0⟩
+                  · have hs0LeKq : s0.nextLocal ≤ kq :=
+                      Nat.le_trans (hleAlts.trans hleOpt).nextLocal hkqGe
+                    exact ⟨henv0.cons_unused (hlocVm0.not_mem hs0LeKq),
+                           hjenv0.cons_unused (hlocJ0.not_mem hs0LeKq),
+                           hoffs0.cons_unused (hlocOffs0.not_mem hs0LeKq),
+                           hloaded0.cons_unused (hlocLoaded0.not_mem hs0LeKq)⟩
+                obtain ⟨henv', hjenv', hoffs', hloaded'⟩ := hLocPres
+                obtain ⟨hSome, hNone⟩ := tAltsE_find_sound (k := ck) halts
+                rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
+                · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNd, hbNoW, hbCore, hevAlts⟩ :=
+                    hSome (ck, be) hfindSome
+                  have hnzB : NzRel ρ (if rx.isFieldNat && P.known.natSucc == some ck then
+                      if nz.contains x then nz else x :: nz else nz) := by
+                    by_cases hcond : (rx.isFieldNat && P.known.natSucc == some ck) = true
+                    · simp only [hcond, ↓reduceIte]
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                      obtain ⟨hfnat, hks⟩ := hcond
+                      have hpos : ∃ n, vx = .lit (.nat n) ∧ 0 < n := by
+                        cases rx with
+                        | nat _ | w8 | w16 =>
+                          cases htvrX
+                          rename_i n0 _
+                          cases n0 with
+                          | zero =>
+                            simp only [Fir.Val.asCtor] at hasCtor
+                            cases hkz : P.known.natZero with
+                            | none => simp [hkz] at hasCtor
+                            | some kz =>
+                              simp only [hkz] at hasCtor
+                              cases hasCtor
+                              have hnp := natCoreProgram_natPinsDistinct hnc
+                              simp [natPinsDistinct, hkz, hks] at hnp
+                          | succ m0 => exact ⟨m0 + 1, rfl, Nat.succ_pos m0⟩
+                        | irr | w32 | w64 | «enum» _ | data _ | obj =>
+                          simp [Rep.isFieldNat] at hfnat
+                      obtain ⟨n0, rfl, hn0Pos⟩ := hpos
+                      split
+                      · exact hnz
+                      · exact hnz.cons hρx hn0Pos
+                    · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+                      exact hnz
+                  have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
+                  obtain ⟨k1, v1, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0
+                    stA stB be ρ J loc' h r h'
+                    hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbNoW hnoW.1) (hbCore hcore.1)
+                    hvmCore hjCore hbCode (hdemB.trans hdemS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
+                    (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
+                    hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
+                  refine ⟨k1, v1, ?_, htvr1⟩
+                  rw [Fir.eval_case, hρx]
+                  simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
+                  rw [hevAlts k1 ρ J dOpt]
+                  exact hevalB
+                · cases dOpt with
+                  | none =>
+                    obtain ⟨hdNone, _⟩ := tOptE_none_inv hdOpt
+                    rw [hdNone] at hdEq; cases hdEq
+                  | some dc =>
+                    obtain ⟨de, hcodeD, hdSome⟩ := tOptE_some_inv hdOpt
+                    rw [hdSome, Option.some.injEq] at hdEq
+                    subst hdEq
+                    cases hOptOk with
+                    | present hdcOk =>
+                      have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
+                      obtain ⟨k1, v1, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
+                        nz offs ld0 s1 s2 de ρ J loc' h r h'
+                        hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCore hcodeD hdemS2
+                        (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
+                        (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal) hlifS2
+                        hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe
+                      refine ⟨k1, v1, ?_, htvr1⟩
+                      rw [Fir.eval_case, hρx]
+                      simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
+                      rw [hNone hfindNone k1 ρ J (some dc)]
+                      exact hevalD
+              cases rx with
+              | data did =>
+                by_cases hptr : dataIsPtr P cert feat did = true
+                · dsimp only [cx] at hcode
+                  simp only [hptr, ↓reduceIte] at hcode
+                  cases hll : lookupLoaded loaded x did with
+                  | some vx =>
+                    simp only [hll] at hcode
+                    obtain ⟨altEs, s1, halts, hcode⟩ := tBind_step_inv hcode
+                    obtain ⟨dE, s2, hdOpt, hcase⟩ := tBind_step_inv hcode
+                    obtain ⟨_, vxFir, nd0, _, _, hρx, hlocVx, hnd0⟩ :=
+                      hloaded x vx did (lookupLoaded_eq_some hll)
+                    exact hCaseCore vx loaded st s1 s2 altEs dE e locals nd0 vxFir
+                      halts hdOpt hcase hρx hlocVx hnd0
+                      hlocVm hlocJ hlocOffs hlocLoaded henv hjenv hoffs hloaded ev
+                  | none =>
+                    simp only [hll] at hcode
+                    obtain ⟨_, hcode⟩ := tFreshLocal_step_inv hcode (fun _ => rfl)
+                    obtain ⟨altEs, s1, halts, hcode⟩ := tBind_step_inv hcode
+                    obtain ⟨dE, s2, hdOpt, hcode⟩ := tBind_step_inv hcode
+                    obtain ⟨ce, s3, hcase, hcode⟩ := tBind_step_inv hcode
+                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcode
+                    obtain ⟨rfl, rfl⟩ := hcode
+                    simp only [letE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+                      Aiur.Generic.Pattern.map] at ev
+                    obtain ⟨wNode, hm0, evLoad, evCase⟩ := evalExprN_let_bind_inv ev
+                    obtain ⟨rfl, vxFir, hρx, hnd0⟩ := evalExprN_load_ptr_data hlook hptr henv
+                      (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] using evLoad)
+                    have hfreshVm0 : localName st.nextLocal ∉ vm.map (fun p => p.2.1) :=
+                      hlocVm.not_mem (Nat.le_refl _)
+                    have hfreshJ0 : localName st.nextLocal ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
+                      hlocJ.not_mem (Nat.le_refl _)
+                    have hfreshOffs0 : localName st.nextLocal ∉ offs.map (fun p => p.2.1) :=
+                      hlocOffs.not_mem (Nat.le_refl _)
+                    have hfreshLoaded0 : localName st.nextLocal ∉ loaded.map (fun p => p.2.1) :=
+                      hlocLoaded.not_mem (Nat.le_refl _)
+                    exact hCaseCore (localName st.nextLocal)
+                      ((x, (localName st.nextLocal, did)) :: loaded.filter (·.1 != x))
+                      { st with nextLocal := st.nextLocal + 1 } s1 s2 altEs dE ce
+                      ((localName st.nextLocal, wNode) :: locals) wNode vxFir
+                      halts hdOpt hcase hρx (by simp) hnd0
+                      (hlocVm.mono (Nat.le_succ _)) (hlocJ.mono (Nat.le_succ _))
+                      (hlocOffs.mono (Nat.le_succ _))
+                      (AllLocalLt_loaded_insert hlocLoaded (Nat.lt_succ_self _) (Nat.le_succ _))
+                      (henv.cons_unused hfreshVm0) (hjenv.cons_unused hfreshJ0)
+                      (hoffs.cons_unused hfreshOffs0)
+                      (hloaded.insert hlook hptr hρx hnd0 hfreshLoaded0) evCase
+                · have hptrf : dataIsPtr P cert feat did = false := Bool.eq_false_iff.mpr hptr
+                  dsimp only [cx] at hcode
+                  simp only [hptrf, Bool.false_eq_true, ↓reduceIte] at hcode
+                  obtain ⟨altEs, s1, halts, hcode⟩ := tBind_step_inv hcode
+                  obtain ⟨dE, s2, hdOpt, hcase⟩ := tBind_step_inv hcode
+                  obtain ⟨wx, hlocx⟩ := eval_tCaseE_scrut_loc hrxCore hcase ev
+                  obtain ⟨vxFir, hρx, htvrX⟩ := henv.rel x nx (.data did) wx hlook hlocx
+                  exact hCaseCore nx loaded st s1 s2 altEs dE e locals wx vxFir
+                    halts hdOpt hcase hρx hlocx (TVR_data_noPtr_inv hptrf htvrX)
+                    hlocVm hlocJ hlocOffs hlocLoaded henv hjenv hoffs hloaded ev
+              | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | obj =>
+                obtain ⟨altEs, s1, halts, hcode⟩ := tBind_step_inv hcode
+                obtain ⟨dE, s2, hdOpt, hcase⟩ := tBind_step_inv hcode
+                obtain ⟨wx, hlocx⟩ := eval_tCaseE_scrut_loc hrxCore hcase ev
+                obtain ⟨vxFir, hρx, htvrX⟩ := henv.rel x nx _ wx hlook hlocx
+                exact hCaseCore nx loaded st s1 s2 altEs dE e locals wx vxFir
+                  halts hdOpt hcase hρx hlocx htvrX
+                  hlocVm hlocJ hlocOffs hlocLoaded henv hjenv hoffs hloaded ev
         | ret a =>
           cases hCodeOk with
           | ret hArgOk =>
@@ -12972,8 +15138,8 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
             (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
             (fun _ _ => rfl) (fun _ _ => rfl)).1
           exact False.elim (evalExprN_of_isTrapExpr htrp ev)
-    intro fid fsh retR vm jenv nz offs c st st' e ρ J locals h r h'
-    exact bySize c.size c rfl fid fsh retR vm jenv nz offs st st' e ρ J locals h r h'
+    intro fid fsh retR vm jenv nz offs loaded c st st' e ρ J locals h r h'
+    exact bySize c.size c rfl fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h'
 
 end MainTypedProof
 
@@ -13001,7 +15167,7 @@ theorem typed_backward_sound {P : Program} {cert : ShapeCert} {sched : CircuitSc
       TVR P cert (scanFeatures P) h' (repOf P cert (scanFeatures P) (cert.fn f).ret) v r := by
   obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
   obtain ⟨k, v, hcall, htvr⟩ :=
-    tFunSoundN_of_tCodeSound lw hnc (fun d' _ => eval_tCodeE_sound_N fc lw hnc d')
+    tFunSoundN_of_tCodeSound fc lw hnc (fun d' _ => eval_tCodeE_sound_N fc lw hnc d')
       d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' htvrs hvsOk evN
   exact ⟨k, v, by rw [Fir.run_eq]; exact hcall, htvr⟩
 

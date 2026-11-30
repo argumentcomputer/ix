@@ -648,7 +648,7 @@ private def fnUsesPrefix (pfx : String) (f : Fn) : Bool :=
 Downgrades to `.none` (**0 fixed table rows!**) when no surviving function
 references `UInt64::*`, `UInt32::*`, `UInt8::*`, or `U8Byte::*`. -/
 def computeTier (fns : List Fn) : TableTier :=
-  if fns.any (fnUsesPrefix "UInt64::") then .u64
+  if fns.any (fun f => fnUsesPrefix "UInt64::" f || fnUsesPrefix "KernelPrim::" f) then .u64
   else if fns.any (fun f => fnUsesPrefix "UInt32::" f || fnUsesPrefix "UInt8::" f) then .u32
   else if fns.any (fnUsesPrefix "U8Byte::") then .byte256
   else .none

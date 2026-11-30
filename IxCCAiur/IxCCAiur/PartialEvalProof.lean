@@ -1557,6 +1557,138 @@ theorem EnvValEq.find?_some {hOpt hOrig : Heap F} {b : Nat}
         rw [hkx] at hf
         exact ih hf hkeysTl hvals.2
 
+mutual
+
+private theorem ValEq.heapValueEq_refl {hOpt hOrig : Heap F} :
+    ∀ {b : Nat} {v x y : SourceValue F},
+      ValEq hOpt hOrig b v x → ValEq hOpt hOrig b v y → HeapValueEq hOrig x y
+  | _, .field _, .field _, .field _, hx, hy => by
+    rw [ValEq] at hx hy; subst hx; subst hy; exact .refl _
+  | _, .tuple xs, .tuple ys, .tuple zs, hx, hy => by
+    rw [ValEq] at hx hy
+    exact .tuple (ValEqList.heapValueEq_refl hx hy)
+  | _, .construct en1 c1 xs, .construct en2 c2 ys, .construct en3 c3 zs, hx, hy => by
+    rw [ValEq] at hx hy
+    obtain ⟨rfl, rfl, hxs⟩ := hx
+    obtain ⟨rfl, rfl, hys⟩ := hy
+    exact .construct (ValEqList.heapValueEq_refl hxs hys)
+  | _, .ptr t a, .ptr tx ax, .ptr ty ay, hx, hy => by
+    rw [ValEq] at hx hy
+    obtain ⟨rfl, hlt, w1, wx, h1, h2x, _, htyx, hwx⟩ := hx
+    obtain ⟨rfl, _, w1', wy, h1', h2y, _, htyy, hwy⟩ := hy
+    rw [h1, Option.some.injEq] at h1'; subst h1'
+    exact .ptr h2x h2y htyx htyy (ValEq.heapValueEq_refl hwx hwy)
+  | _, .field _, .tuple _, _, hx, _ | _, .field _, .construct _ _ _, _, hx, _ | _, .field _, .ptr _ _, _, hx, _
+  | _, .field _, .field _, .tuple _, _, hy | _, .field _, .field _, .construct _ _ _, _, hy | _, .field _, .field _, .ptr _ _, _, hy
+  | _, .tuple _, .field _, _, hx, _ | _, .tuple _, .construct _ _ _, _, hx, _ | _, .tuple _, .ptr _ _, _, hx, _
+  | _, .tuple _, .tuple _, .field _, _, hy | _, .tuple _, .tuple _, .construct _ _ _, _, hy | _, .tuple _, .tuple _, .ptr _ _, _, hy
+  | _, .construct _ _ _, .field _, _, hx, _ | _, .construct _ _ _, .tuple _, _, hx, _ | _, .construct _ _ _, .ptr _ _, _, hx, _
+  | _, .construct _ _ _, .construct _ _ _, .field _, _, hy | _, .construct _ _ _, .construct _ _ _, .tuple _, _, hy | _, .construct _ _ _, .construct _ _ _, .ptr _ _, _, hy
+  | _, .ptr _ _, .field _, _, hx, _ | _, .ptr _ _, .tuple _, _, hx, _ | _, .ptr _ _, .construct _ _ _, _, hx, _
+  | _, .ptr _ _, .ptr _ _, .field _, _, hy | _, .ptr _ _, .ptr _ _, .tuple _, _, hy | _, .ptr _ _, .ptr _ _, .construct _ _ _, _, hy => by
+    first | simp [ValEq] at hx | simp [ValEq] at hy
+termination_by b v _ _ _ _ => (b, sizeOf v)
+
+private theorem ValEqList.heapValueEq_refl {hOpt hOrig : Heap F} :
+    ∀ {b : Nat} {vs xs ys : List (SourceValue F)},
+      ValEqList hOpt hOrig b vs xs → ValEqList hOpt hOrig b vs ys →
+      List.Forall₂ (HeapValueEq hOrig) xs ys
+  | _, [], [], [], _, _ => .nil
+  | _, v :: vs, x :: xs, y :: ys, hx, hy => by
+    rw [ValEqList] at hx hy
+    exact .cons (ValEq.heapValueEq_refl hx.1 hy.1) (ValEqList.heapValueEq_refl hx.2 hy.2)
+  | _, [], _ :: _, _, hx, _ | _, [], [], _ :: _, _, hy
+  | _, _ :: _, [], _, hx, _ | _, _ :: _, _ :: _, [], _, hy => by
+    first | simp [ValEqList] at hx | simp [ValEqList] at hy
+termination_by b vs _ _ _ _ => (b, sizeOf vs)
+
+end
+
+private def HeapTransferVal (hOpt hOrig : Heap F) (x1 y1 : SourceValue F) : Prop :=
+  ∀ {b1 b2 : Nat} {x2 y2 : SourceValue F},
+    ValEq hOpt hOrig b1 x1 x2 → ValEq hOpt hOrig b2 y1 y2 → HeapValueEq hOrig x2 y2
+
+private def HeapTransferList (hOpt hOrig : Heap F) (xs1 ys1 : List (SourceValue F)) : Prop :=
+  ∀ {b1 b2 : Nat} {xs2 ys2 : List (SourceValue F)},
+    ValEqList hOpt hOrig b1 xs1 xs2 → ValEqList hOpt hOrig b2 ys1 ys2 →
+    List.Forall₂ (HeapValueEq hOrig) xs2 ys2
+
+private theorem ValEq.heapValueEq_transfer {hOpt hOrig : Heap F} {x1 y1 : SourceValue F}
+    (heq : HeapValueEq hOpt x1 y1) :
+    ∀ {b1 b2 : Nat} {x2 y2 : SourceValue F},
+      ValEq hOpt hOrig b1 x1 x2 → ValEq hOpt hOrig b2 y1 y2 → HeapValueEq hOrig x2 y2 := by
+  change HeapTransferVal hOpt hOrig x1 y1
+  induction heq using HeapValueEq.rec
+    (motive_2 := fun xs1 ys1 _ => HeapTransferList hOpt hOrig xs1 ys1) with
+  | refl _ =>
+    unfold HeapTransferVal
+    intro b1 b2 x2 y2 hx hy
+    exact ValEq.heapValueEq_refl
+      (hx.mono_bound (Nat.le_max_left b1 b2))
+      (hy.mono_bound (Nat.le_max_right b1 b2))
+  | tuple _ ih =>
+    unfold HeapTransferVal
+    unfold HeapTransferList at ih
+    intro b1 b2 x2 y2 hx hy
+    cases x2 with
+    | field _ | construct _ _ _ | ptr _ _ => simp [ValEq] at hx
+    | tuple xs2 =>
+      cases y2 with
+      | field _ | construct _ _ _ | ptr _ _ => simp [ValEq] at hy
+      | tuple ys2 =>
+        rw [ValEq] at hx hy
+        exact .tuple (ih hx hy)
+  | construct _ ih =>
+    unfold HeapTransferVal
+    unfold HeapTransferList at ih
+    intro b1 b2 x2 y2 hx hy
+    cases x2 with
+    | field _ | tuple _ | ptr _ _ => simp [ValEq] at hx
+    | construct _ _ xs2 =>
+      cases y2 with
+      | field _ | tuple _ | ptr _ _ => simp [ValEq] at hy
+      | construct _ _ ys2 =>
+        rw [ValEq] at hx hy
+        obtain ⟨rfl, rfl, hxs⟩ := hx
+        obtain ⟨rfl, rfl, hys⟩ := hy
+        exact .construct (ih hxs hys)
+  | ptr h1 h2 _ _ _ ih =>
+    unfold HeapTransferVal at ih ⊢
+    intro b1 b2 x2 y2 hx hy
+    cases x2 with
+    | field _ | tuple _ | construct _ _ _ => simp [ValEq] at hx
+    | ptr _ _ =>
+      cases y2 with
+      | field _ | tuple _ | construct _ _ _ => simp [ValEq] at hy
+      | ptr _ _ =>
+        rw [ValEq] at hx hy
+        obtain ⟨rfl, _, _, _, h1', h2x, _, htyx, hwx⟩ := hx
+        obtain ⟨rfl, _, _, _, h2', h2y, _, htyy, hwy⟩ := hy
+        rw [h1, Option.some.injEq] at h1'; subst h1'
+        rw [h2, Option.some.injEq] at h2'; subst h2'
+        exact .ptr h2x h2y htyx htyy (ih hwx hwy)
+  | nil =>
+    unfold HeapTransferList
+    intro b1 b2 xs2 ys2 hx hy
+    cases xs2 with
+    | cons _ _ => simp [ValEqList] at hx
+    | nil =>
+      cases ys2 with
+      | cons _ _ => simp [ValEqList] at hy
+      | nil => exact .nil
+  | cons _ _ ih1 ih2 =>
+    unfold HeapTransferVal at ih1
+    unfold HeapTransferList at ih2 ⊢
+    intro b1 b2 xs2 ys2 hx hy
+    cases xs2 with
+    | nil => simp [ValEqList] at hx
+    | cons _ _ =>
+      cases ys2 with
+      | nil => simp [ValEqList] at hy
+      | cons _ _ =>
+        rw [ValEqList] at hx hy
+        exact .cons (ih1 hx.1 hy.1) (ih2 hx.2 hy.2)
+
 end ValEqPure
 
 section ValEqOps
@@ -1717,18 +1849,17 @@ theorem loadValue_valEq {hOpt hOrig : Heap F} {b : Nat} {v1 v2 r1 : SourceValue 
     | _ => simp [ValEq] at hv
   | _ => simp [loadValue] at hl
 
-omit [Field F] in
 theorem builtin_apply_valEq {hOpt hOrig : Heap F} {b : Nat} {op : Builtin}
     {vs1 vs2 : List (SourceValue F)} {r1 : SourceValue F}
-    (hvs : ValEqList hOpt hOrig b vs1 vs2) (ha : op.apply vs1 = .ok r1) :
-    ∃ r2, op.apply vs2 = .ok r2 ∧ ValEq hOpt hOrig b r1 r2 := by
+    (hvs : ValEqList hOpt hOrig b vs1 vs2) (ha : op.eval hOpt vs1 r1) :
+    ∃ r2, op.eval hOrig vs2 r2 ∧ ValEq hOpt hOrig b r1 r2 := by
   cases op with
   | ascribe _ =>
     cases vs1 with
-    | nil => simp [Builtin.apply] at ha
+    | nil => simp [Builtin.eval, Builtin.apply] at ha
     | cons x1 tl1 =>
       cases tl1 with
-      | cons _ _ => simp [Builtin.apply] at ha
+      | cons _ _ => simp [Builtin.eval, Builtin.apply] at ha
       | nil =>
         cases vs2 with
         | nil => simp [ValEqList] at hvs
@@ -1737,20 +1868,20 @@ theorem builtin_apply_valEq {hOpt hOrig : Heap F} {b : Nat} {op : Builtin}
           | cons _ _ => rw [ValEqList] at hvs; have h2 := hvs.2; simp [ValEqList] at h2
           | nil =>
             rw [ValEqList] at hvs
-            simp only [Builtin.apply, Except.ok.injEq] at ha; subst ha
+            simp only [Builtin.eval, Builtin.apply, Except.ok.injEq] at ha; subst ha
             exact ⟨x2, rfl, hvs.1⟩
   | debug _ =>
-    simp only [Builtin.apply, Except.ok.injEq] at ha; subst ha
+    simp only [Builtin.eval, Builtin.apply, Except.ok.injEq] at ha; subst ha
     exact ⟨.tuple [], rfl, by simp [ValEq, ValEqList]⟩
   | assertEq msg =>
     cases vs1 with
-    | nil => simp [Builtin.apply] at ha
+    | nil => simp [Builtin.eval, Builtin.apply] at ha
     | cons x1 tl1 =>
       cases tl1 with
-      | nil => simp [Builtin.apply] at ha
+      | nil => simp [Builtin.eval, Builtin.apply] at ha
       | cons y1 tl1' =>
         cases tl1' with
-        | cons _ _ => simp [Builtin.apply] at ha
+        | cons _ _ => simp [Builtin.eval, Builtin.apply] at ha
         | nil =>
           cases vs2 with
           | nil => simp [ValEqList] at hvs
@@ -1766,7 +1897,7 @@ theorem builtin_apply_valEq {hOpt hOrig : Heap F} {b : Nat} {op : Builtin}
               | nil =>
                 rw [ValEqList] at hvs
                 have h2 := hvs.2; rw [ValEqList] at h2
-                simp only [Builtin.apply] at ha ⊢
+                simp only [Builtin.eval, Builtin.apply] at ha ⊢
                 obtain ⟨hpf, heq, rfl⟩ := evalAssertEq_ok.mp ha
                 subst heq
                 have hx := hvs.1.eq_of_pointerFree hpf
@@ -1774,6 +1905,55 @@ theorem builtin_apply_valEq {hOpt hOrig : Heap F} {b : Nat} {op : Builtin}
                 subst hx; subst hy
                 exact ⟨.tuple [], evalAssertEq_ok.mpr ⟨hpf, rfl, rfl⟩,
                   by simp [ValEq, ValEqList]⟩
+  | ptrEq =>
+    cases vs1 with
+    | nil => simp [Builtin.eval, Builtin.ptrEqEval] at ha
+    | cons x1 tl1 =>
+      cases tl1 with
+      | nil => simp [Builtin.eval, Builtin.ptrEqEval] at ha
+      | cons y1 tl1' =>
+        cases tl1' with
+        | cons _ _ => simp [Builtin.eval, Builtin.ptrEqEval] at ha
+        | nil =>
+          cases vs2 with
+          | nil => simp [ValEqList] at hvs
+          | cons x2 tl2 =>
+            cases tl2 with
+            | nil => rw [ValEqList] at hvs; have h2 := hvs.2; simp [ValEqList] at h2
+            | cons y2 tl2' =>
+              cases tl2' with
+              | cons _ _ =>
+                rw [ValEqList] at hvs
+                have h2 := hvs.2; rw [ValEqList] at h2
+                have h3 := h2.2; simp [ValEqList] at h3
+              | nil =>
+                rw [ValEqList] at hvs
+                have h2 := hvs.2; rw [ValEqList] at h2
+                cases x1 with
+                | field _ | tuple _ | construct _ _ _ => simp [Builtin.eval, Builtin.ptrEqEval] at ha
+                | ptr _ _ =>
+                  cases y1 with
+                  | field _ | tuple _ | construct _ _ _ => simp [Builtin.eval, Builtin.ptrEqEval] at ha
+                  | ptr _ _ =>
+                    obtain ⟨rfl, _, _, equal, rfl, hsound⟩ := ha
+                    have hx := hvs.1
+                    have hy := h2.1
+                    cases x2 with
+                    | field _ | tuple _ | construct _ _ _ => simp [ValEq] at hx
+                    | ptr _ _ =>
+                      cases y2 with
+                      | field _ | tuple _ | construct _ _ _ => simp [ValEq] at hy
+                      | ptr _ _ =>
+                        have hx' := hx
+                        have hy' := hy
+                        rw [ValEq] at hx' hy'
+                        obtain ⟨rfl, _, _, _, _, h2x, _, _, _⟩ := hx'
+                        obtain ⟨rfl, _, _, _, _, h2y, _, _, _⟩ := hy'
+                        exact ⟨.field (if equal then 1 else 0),
+                          ⟨rfl, (List.getElem?_eq_some_iff.mp h2x).1,
+                            (List.getElem?_eq_some_iff.mp h2y).1, equal, rfl,
+                            fun heq => ValEq.heapValueEq_transfer (hsound heq) hx hy⟩,
+                          by rw [ValEq]⟩
 
 omit [Field F] [DecidableEq F] in
 theorem recordHead_order_valEq {hOpt hOrig : Heap F} {b : Nat} (head : RecordHead)

@@ -1,4 +1,6 @@
 import IxCCAiur.Peephole
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-! # Pre-Peephole Inlining & Known-Constructor Folding (`IxCCAiur.InlineFuse`)
 
@@ -443,10 +445,10 @@ pre-peephole inlining (excluding self-recursive functions and functions larger t
 `maxInlineNodes`). -/
 def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256) : List (String × Fn) :=
   fns.filterMap fun f =>
-    -- Only inline lowered user functions (`f*`, `jp*`), never arithmetic helpers like
+    -- Only inline lowered user functions (`f*`, `j*`), never arithmetic helpers like
     -- `u32_of_field` (whose constant calls are matched directly by `Peephole.rewriteExpr`).
     if f.isInline && f.typeParams.isEmpty &&
-        (f.name.startsWith "f" || f.name.startsWith "jp") &&
+        (f.name.startsWith "f" || f.name.startsWith "j") &&
         !Lower.hasDoubleColon f.name.toList &&
         Lower.allDistinct (f.params.map Prod.fst) &&
         !callsAny [f.name] f.body && exprNodes f.body ≤ maxInlineNodes then
@@ -577,21 +579,47 @@ def optimizeFns (fns : List Fn) : List Fn :=
     let flat := flattenLets 4096 (simpExpr 32 [] [] [] f.body)
     { f with body := foldConstU32OfField (rewriteExpr (simpExpr 32 [] [] [] flat)) }
 
+mutual
+
+private def collectCalledNames (acc : Std.HashSet String) : Expr → Std.HashSet String
+  | .call nm _ xs => collectCalledNamesList (acc.insert nm) xs
+  | .literal _ | .var _ | .global _ _ | .control _ _ => acc
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => collectCalledNamesList acc xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x => collectCalledNames acc x
+  | .letValue _ x b | .binary _ x b => collectCalledNames (collectCalledNames acc x) b
+  | .matchValue x arms => collectCalledNamesArms (collectCalledNames acc x) arms
+
+private def collectCalledNamesList (acc : Std.HashSet String) : List Expr → Std.HashSet String
+  | [] => acc
+  | x :: xs => collectCalledNamesList (collectCalledNames acc x) xs
+
+private def collectCalledNamesArms (acc : Std.HashSet String) : List (Pat × Expr) → Std.HashSet String
+  | [] => acc
+  | (_, b) :: rest => collectCalledNamesArms (collectCalledNames acc b) rest
+
+end
+
 /-- Keep only functions transitively reachable from `roots` (plus `roots` themselves).
-Eliminates dead inlined helpers (`f2`..`f8`, `u32_shr`, `u32_shl`, `divmod_56`, etc.)
-after `InlineFuse` + `Peephole` have fused them away! -/
+Linear-time `O(F + |AST|)` BFS via `HashMap`/`HashSet`; eliminates dead inlined helpers
+(`f2`..`f8`, `u32_shr`, `u32_shl`, `divmod_56`, etc.) after `InlineFuse` + `Peephole`. -/
 def pruneUnreachable (roots : List String) (fns : List Fn) : List Fn :=
-  let rec go (fuel : Nat) (visited : List String) (work : List String) : List String :=
+  let fnMap : Std.HashMap String Fn :=
+    fns.foldl (init := {}) fun m f => if m.contains f.name then m else m.insert f.name f
+  let rec go (fuel : Nat) (visited : Std.HashSet String) (work : List String) : Std.HashSet String :=
     match fuel, work with
     | 0, _ | _, [] => visited
     | fuel' + 1, nm :: rest =>
-      match fns.find? (·.name == nm) with
+      match fnMap[nm]? with
       | none => go fuel' visited rest
       | some f =>
-        let callees := fns.filterMap fun g =>
-          if !visited.contains g.name && callsAny [g.name] f.body then some g.name else none
-        go fuel' (visited ++ callees) (rest ++ callees)
-  let reachable := go (fns.length * 2 + 4) roots roots
+        let calls := collectCalledNames {} f.body
+        let (visited', rest') := calls.fold (init := (visited, rest)) fun (vis, w) g =>
+          if vis.contains g || !fnMap.contains g then (vis, w) else (vis.insert g, g :: w)
+        go fuel' visited' rest'
+  let initVisited : Std.HashSet String := roots.foldl (init := {}) fun s r => s.insert r
+  let reachable := go (fns.length * 2 + roots.length + 4) initVisited roots
   fns.filter fun f => reachable.contains f.name
 
 /-! ## Plainness Preservation Proofs (Zero `sorry`) -/

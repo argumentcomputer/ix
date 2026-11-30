@@ -86,6 +86,10 @@ structure FnSchedule where
   intrinsic : Option String := none
   /-- Enable split fast-path chip lowering (`@[circuit_split_fastpath]`). -/
   splitFastpath : Bool := false
+  /-- Nominated fuel parameter name (`@[circuit_fuel]` / `@[circuit_fuel paramName]`). -/
+  fuelParam : Option String := none
+  /-- Opt out of automatic certified fuel erasure (`@[circuit_nofuel]`). -/
+  noFuel : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Fail-closed circuit compilation budget. `none` leaves a bound unchecked. -/

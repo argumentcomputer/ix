@@ -240,11 +240,14 @@ def fnScheduleToJson (fs : FnSchedule) : Json :=
     (if fs.isStatic then [("static", .bool true)] else []) ++
     (match fs.repr with | some r => [("repr", circuitReprToJson r)] | none => []) ++
     (match fs.intrinsic with | some i => [("intrinsic", .str i)] | none => []) ++
-    (if fs.splitFastpath then [("splitFastpath", .bool true)] else [])
+    (if fs.splitFastpath then [("splitFastpath", .bool true)] else []) ++
+    (match fs.fuelParam with | some fp => [("fuelParam", .str fp)] | none => []) ++
+    (if fs.noFuel then [("noFuel", .bool true)] else [])
   Json.mkObj fields
 
 private def fnScheduleAllowedKeys : List String :=
-  ["inline", "group", "unroll", "lanes", "static", "repr", "intrinsic", "splitFastpath"]
+  ["inline", "group", "unroll", "lanes", "static", "repr", "intrinsic", "splitFastpath",
+   "fuelParam", "noFuel"]
 
 def fnScheduleFromJson (j : Json) : Except String FnSchedule := do
   let entries ← expectObjEntries "FnSchedule" j
@@ -261,7 +264,15 @@ def fnScheduleFromJson (j : Json) : Except String FnSchedule := do
       throw "circuit-schedule: FnSchedule.intrinsic must be non-empty"
     return s
   let splitFastpath ← optField entries "splitFastpath" false (expectBool "FnSchedule.splitFastpath")
-  return { inline, group, unroll, lanes, isStatic, repr, intrinsic, splitFastpath }
+  let fuelParam ← optNullableField entries "fuelParam" fun v => do
+    let s ← expectStr "FnSchedule.fuelParam" v
+    if s.isEmpty then
+      throw "circuit-schedule: FnSchedule.fuelParam must be non-empty"
+    return s
+  let noFuel ← optField entries "noFuel" false (expectBool "FnSchedule.noFuel")
+  if fuelParam.isSome && noFuel then
+    throw "circuit-schedule: FnSchedule cannot set both 'fuelParam' and 'noFuel'"
+  return { inline, group, unroll, lanes, isStatic, repr, intrinsic, splitFastpath, fuelParam, noFuel }
 
 def budgetToJson (b : Budget) : Json :=
   let fields : List (String × Json) :=
