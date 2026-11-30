@@ -2681,7 +2681,7 @@ private theorem degree_reduce_subConstPoly (v : Nat) (c : F) (st : Degree.State 
       stateT_pure_run, simplify_sub_var_const, bind, pure]
 
 private theorem degree_boundState_eq (s : FlatAssertSpec F) :
-    Degree.boundState minimalConfig s.scopedChipAfterAlias = .ok ⟨s.scopedChipNorm, []⟩ := by
+    Degree.boundState minimalConfig s.scopedChipAfterAlias = .ok ⟨s.scopedChipNorm, [], {}⟩ := by
   unfold Degree.boundState
   simp only [minimalConfig, show ¬ (3 < 3) by omega, ↓reduceIte, scopedChipAfterAlias,
     scopedChipRaw, ← Array.forIn_toList, List.forIn_cons, List.forIn_nil,
@@ -2840,46 +2840,28 @@ private theorem allocateColumns_eq (s : FlatAssertSpec F) :
   have h1 := hLoop1 s.numVars le_rfl
   simp only [Nat.sub_self, List.replicate_zero, List.append_nil] at h1
   -- Rewrite loop 1 and loop 2
-  have h2 : ∀ (xs : List Nat) (_hxs : ∀ id ∈ xs, id < s.numVars) (acc : ColumnLayout) (live : Std.HashSet Witness),
-      (forIn (m := Id) xs acc fun id layout =>
-        match s.scopedChipNorm.roles[id]? with
-        | some (Optimized.Role.auxiliary _) =>
-          if !live.contains id then ForInStep.yield layout
-          else
-            if (if minimalConfig.shareAuxiliaries then
-                layout.occupants.toList.findIdx (fun occupants => occupants.all (s.scopedChipNorm.canShare id))
-                else layout.occupants.size) < layout.occupants.size then
-              ForInStep.yield {
-                columnOf := layout.columnOf.set! id (some (if minimalConfig.shareAuxiliaries then
-                  layout.occupants.toList.findIdx (fun occupants => occupants.all (s.scopedChipNorm.canShare id))
-                  else layout.occupants.size))
-                occupants := layout.occupants.modify (if minimalConfig.shareAuxiliaries then
-                  layout.occupants.toList.findIdx (fun occupants => occupants.all (s.scopedChipNorm.canShare id))
-                  else layout.occupants.size) (id :: ·) }
-            else
-              ForInStep.yield {
-                columnOf := layout.columnOf.set! id (some layout.occupants.size)
-                occupants := layout.occupants.push [id] }
-        | _ => ForInStep.yield layout) = acc := by
-    intro xs
+  have h2 : ∀ {α : Type} (xs : List Nat) (acc : α)
+      (f : Nat → α → Id (ForInStep α)),
+      (∀ x ∈ xs, f x acc = ForInStep.yield acc) →
+      forIn (m := Id) xs acc f = acc := by
+    intro α xs acc f hf
     induction xs with
-    | nil => intro _ acc _; rfl
+    | nil => rfl
     | cons x rest ih =>
-      intro hxs acc live
-      have hx := hNotAux x (hxs x List.mem_cons_self)
-      simp only [List.forIn_cons, hx, bind, pure]
-      by_cases hlt : x < s.inConsts.length
-      · simp only [hlt, ↓reduceIte]
-        exact ih (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) acc live
-      · simp only [hlt, ↓reduceIte]
-        exact ih (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) acc live
+      simp only [List.forIn_cons, hf x List.mem_cons_self, bind, pure]
+      exact ih (fun y hy => hf y (List.mem_cons_of_mem _ hy))
   simp only [bind]
   erw [h1]
-  erw [h2 (List.range s.numVars) (fun _ h => List.mem_range.mp h)]
-  unfold colLayout
-  congr 1
-  apply Array.toList_inj.mp
-  simp
+  rw [h2]
+  · dsimp only
+    unfold colLayout
+    congr 1
+    apply Array.toList_inj.mp
+    simp
+  · intro x hx
+    have hx' := hNotAux x (List.mem_range.mp hx)
+    by_cases hlt : x < s.inConsts.length <;>
+      (simp only [hx', hlt, ↓reduceIte]; rfl)
 
 omit [Field F] [DecidableEq F] in
 private theorem colLayout_column (s : FlatAssertSpec F) {i : Nat} (hi : i < s.numVars) :
@@ -3000,7 +2982,7 @@ private theorem degreeChecked_eq {src : ScopedChip F} {a b : Degree.Checked src}
 
 private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
     layOut minimalConfig s.scopedChipRaw = .ok ⟨s.scopedChipNorm, s.colLayout, s.physChip⟩ := by
-  unfold layOut checkedLayOut
+  unfold layOut checkedLayOut preDegree checkedLayOutFromPreWithReplay
   have hAliasCert : Alias.Certificate s.scopedChipRaw
       ((List.range s.numVars).toArray.map Aiur.Optimized.Polynomial.var) := by
     have hSz : s.scopedChipRaw.roles.size = s.numVars := by
@@ -3078,10 +3060,10 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
       · simp only [scopedChipNorm, scopedChipAfterAlias, List.toList_toArray] at heq ⊢
         exact List.mem_append_left _ heq
       · rw [hSubVar]; rfl
-  have hDeg : Degree.checkedBound minimalConfig s.scopedChipAfterAlias =
+  have hDegCertify : Degree.certify s.scopedChipAfterAlias ⟨s.scopedChipNorm, [], {}⟩ =
       .ok ⟨s.scopedChipNorm, hDegCert.equivalent, rfl, rfl, rfl⟩ := by
-    unfold Degree.checkedBound Degree.certify
-    simp only [degree_boundState_eq, bind, Except.bind, pure, Except.pure, hDegCert, ↓reduceDIte]
+    unfold Degree.certify
+    simp only [hDegCert, ↓reduceDIte, pure, Except.pure]
   have hWellScoped : s.scopedChipNorm.wellScoped = true := by
     have hNotAux : ∀ id (hid : id < s.numVars),
         s.scopedChipNorm.roles[id]? = some (if id < s.inConsts.length then Optimized.Role.input else Optimized.Role.output) := by
@@ -3180,32 +3162,19 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
       exact Or.inl hcol
   have hwf := s.physChip_wellFormed
   have hdeg := s.physChip_degree_bounds
-  have hLook : LookupMerging.run minimalConfig s.scopedChipNorm s.colLayout =
-      Propagation.Checked.identity (emitChip s.scopedChipNorm s.colLayout) := by
-    unfold LookupMerging.run
+  have hLook : ∀ hctrl : Control.Certificate s.scopedChipNorm,
+      LookupMerging.runWithControl minimalConfig s.scopedChipNorm s.colLayout hctrl =
+        Propagation.Checked.identity (emitChip s.scopedChipNorm s.colLayout) := by
+    intro _
+    unfold LookupMerging.runWithControl
     simp [minimalConfig]
   have hps : minimalConfig.propagateScopes = false := rfl
+  have hsc : minimalConfig.simplifyConstraints = false := rfl
   have hpv : minimalConfig.propagateValues = false := rfl
   have hml : minimalConfig.mergeLookups = false := rfl
   have hmd : minimalConfig.maxDegree = 3 := rfl
-  have hPropIdChip : (Propagation.Checked.identity (emitChip s.scopedChipNorm s.colLayout)).chip =
-      emitChip s.scopedChipNorm s.colLayout := rfl
-  have hDeg' : ∃ d : Degree.Checked
-      (if minimalConfig.simplifyConstraints = true then
-          ConstraintElimination.run (ScopedPropagation.identity s.scopedChipAfterAlias).chip
-        else ScopedPropagation.identity (ScopedPropagation.identity s.scopedChipAfterAlias).chip).chip,
-      Degree.checkedBound minimalConfig
-        (if minimalConfig.simplifyConstraints = true then
-            ConstraintElimination.run (ScopedPropagation.identity s.scopedChipAfterAlias).chip
-          else ScopedPropagation.identity (ScopedPropagation.identity s.scopedChipAfterAlias).chip).chip = .ok d ∧
-      d.chip = s.scopedChipNorm :=
-    ⟨_, hDeg, rfl⟩
-  obtain ⟨dg, hdg, hdgChip⟩ := hDeg'
-  have hFinalChip :
-      (Propagation.Checked.identity
-        (LookupMerging.run minimalConfig dg.chip (allocateColumns minimalConfig dg.chip)).chip).chip =
-      s.physChip := by
-    rw [hdgChip, allocateColumns_eq, hLook, hPropIdChip, emitChip_eq]; rfl
+  have hScId : ∀ c : ScopedChip F, (ScopedPropagation.identity c).chip = c := fun _ => rfl
+  have hPrId : ∀ c : Circuit.Chip F, (Propagation.Checked.identity c).chip = c := fun _ => rfl
   have hDegFalse :
       (decide (s.physChip.stats.maxConstraintDegree > 3) ||
        decide (s.physChip.stats.maxLookupDegree > 1) ||
@@ -3214,32 +3183,24 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
     simp [show ¬ (s.physChip.stats.maxConstraintDegree > 3) by omega,
       show ¬ (s.physChip.stats.maxLookupDegree > 1) by omega,
       show ¬ (s.physChip.maxLookupGuardDegree > 1) by omega]
-  simp only [hAlias, hps, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure]
-  rw [hdg]
-  simp only [hdgChip, hpv, hml, hmd, hWellScoped, allocateColumns_eq,
-    emitChip_eq, hAllocCert, hFinalChip, hwf, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-    ↓reduceDIte, hDegFalse, Except.map]
+  simp only [hAlias, hps, hsc, hScId, Bool.false_eq_true, ↓reduceIte,
+    bind, Except.bind, pure, Except.pure, degree_boundState_eq, hDegCertify,
+    hWellScoped, allocateColumns_eq, hAllocCert, ↓reduceDIte, hLook, hpv, hml, hmd,
+    hPrId, emitChip_eq, hwf, Bool.false_and, hDegFalse, Except.map]
 
 omit [Field F] [DecidableEq F] in
-private theorem chip_rename_self (chip : Circuit.Chip F) :
-    chip.rename (Dedup.rename [(chip.name, chip.name)]) = chip := by
+private theorem chip_rename_nil (chip : Circuit.Chip F) :
+    chip.rename (Dedup.rename []) = chip := by
   cases chip with
   | mk name inputs output numVars constraints sends memory =>
-    have hren : Dedup.rename [(name, name)] name = name := by simp [Dedup.rename]
-    simp only [Circuit.Chip.rename, hren]
+    simp only [Circuit.Chip.rename, Dedup.rename, List.find?_nil, Option.map_none,
+      Option.getD_none]
     congr 1
     induction sends with
     | nil => rfl
     | cons sd rest ih =>
-      simp only [List.map_cons, List.cons.injEq]
-      refine ⟨?_, ih⟩
-      cases sd with
-      | mk channel args result enable =>
-        simp only [Circuit.Send.mk.injEq, and_true]
-        by_cases h : channel = name
-        · simp [Dedup.rename, h]
-        · have hne : (name == channel) = false := beq_false_of_ne (Ne.symm h)
-          simp [Dedup.rename, hne]
+      cases sd
+      simp [ih]
 
 omit [DecidableEq F] in
 private theorem dedup_identity_cert (sys : Circuit.System F) (chip : Circuit.Chip F)
@@ -3247,30 +3208,27 @@ private theorem dedup_identity_cert (sys : Circuit.System F) (chip : Circuit.Chi
     Dedup.Certificate sys sys (Dedup.identity sys).representatives [chip.name] := by
   subst hSys
   refine ⟨?_, ?_, ?_, rfl, (fun _ h => nomatch h), rfl, ?_, ?_, ?_⟩
-  · intro p hp
-    simp only [Dedup.identity, List.map_cons, List.map_nil, List.mem_singleton] at hp
-    subst hp; simp [Circuit.System.findChip?]
+  · intro _ hp
+    simp [Dedup.identity] at hp
   · intro c hc
     simp only [List.mem_singleton] at hc
     rw [hc]
-    have hren : Dedup.rename [(chip.name, chip.name)] chip.name = chip.name := by
-      simp [Dedup.rename]
-    simp [Dedup.identity, hren, chip_rename_self, Circuit.System.findChip?]
+    simp only [Dedup.identity, chip_rename_nil]
+    simp [Dedup.rename, Circuit.System.findChip?]
   · intro c hc
     simp only [List.mem_singleton] at hc
     rw [hc]; simp [Circuit.System.findChip?]
   · simp [Circuit.checkChips, hWf, bind, Except.bind, pure, Except.pure]
   · simp [Circuit.checkChips, hWf, bind, Except.bind, pure, Except.pure]
-  · intro e he
-    simp only [List.mem_singleton] at he
-    subst he; simp [Dedup.identity, Dedup.rename]
+  · intro _ _
+    simp [Dedup.identity, Dedup.rename]
 
 def artifact (s : FlatAssertSpec F) : Optimized.Artifact F where
   config := minimalConfig
   entries := [s.fnName]
   layouts := [⟨s.scopedChipNorm, s.colLayout, s.physChip⟩]
   system := ⟨[s.physChip], [], [], []⟩
-  representatives := [(s.fnName, s.fnName)]
+  representatives := []
   unmerged := ⟨[s.physChip], [], [], []⟩
   deduplication := dedup_identity_cert ⟨[s.physChip], [], [], []⟩ s.physChip rfl s.physChip_wellFormed
   degreeBound := by
@@ -3373,10 +3331,8 @@ def prepared (s : FlatAssertSpec F)
     intro chip hchip
     simp only [Dedup.identity, List.mem_singleton] at hchip
     subst hchip
-    have hren : Dedup.rename [(s.fnName, s.fnName)] s.fnName = s.fnName := by
-      simp [Dedup.rename]
     simp [compiled, artifact, Erasure.system, erasedChip, Circuit.System.findChip?,
-      Circuit.Chip.rename, Dedup.identity, physChip, Erasure.chip, hren]
+      Circuit.Chip.rename, Dedup.identity, Dedup.rename, physChip, Erasure.chip]
   mapShaped := ⟨(fun _ h => nomatch h), (fun _ _ _ _ _ h => nomatch h)⟩
 
 theorem depthSystem_eq (s : FlatAssertSpec F)
@@ -5110,7 +5066,7 @@ def mkToyNarrowWitness (policyWords targetWords : List Nat)
       simp [hLen1]
     ν := ZMod.val
     tables := []
-    tablesOk := by simp [Periodic.checkTables, fastNodup, ascending]
+    tablesOk := by simp [Periodic.checkTables, Periodic.fastNodup, Periodic.ascending]
     mapsIn := fun _ h => absurd h List.not_mem_nil
     capacity := by
       simp [Bridge.capacityRowsU, Bridge.unitBodies, System.cap, S, Periodic.Sharded.system,
