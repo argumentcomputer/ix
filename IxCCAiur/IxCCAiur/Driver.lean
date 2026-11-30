@@ -2023,30 +2023,68 @@ private def removeFromGroups (groups : List (String × List String)) (chipName :
    non-inlined chip `Prog::f<fid>` under group `g`. -/
 def resolveSchedule (src : Src.Program) (P : Fir.Program)
     (sched : Schedule.CircuitSchedule) : Schedule.CircuitSchedule :=
-  let resolvedByFun :=
-    P.funList.foldl (init := sched.byFun) fun acc (fid, fd) =>
-      if acc.any (·.1 == fid) then acc
-      else
-        match (funAddress? src fd).bind (fun a => sched.byAddress.find? (·.1 == a)) with
-        | some (_, fs) => acc ++ [(fid, fs)]
-        | none => acc
+  let byAddrMap : Std.HashMap Ixon.Address Schedule.FnSchedule :=
+    sched.byAddress.foldl (init := {}) fun m (a, fs) =>
+      if m.contains a then m else m.insert a fs
+  let byFunMap0 : Std.HashMap Fir.FunId Schedule.FnSchedule :=
+    sched.byFun.foldl (init := {}) fun m (fid, fs) =>
+      if m.contains fid then m else m.insert fid fs
+  let (newByFunRev, byFunMap) :=
+    P.funList.foldl (init := (([] : List (Fir.FunId × Schedule.FnSchedule)), byFunMap0))
+      fun (accRev, fm) (fid, fd) =>
+        if fm.contains fid then (accRev, fm)
+        else
+          match (funAddress? src fd).bind (fun a => byAddrMap[a]?) with
+          | some fs => ((fid, fs) :: accRev, fm.insert fid fs)
+          | none => (accRev, fm)
+  let resolvedByFun := sched.byFun ++ newByFunRev.reverse
   let sched1 : Schedule.CircuitSchedule := { sched with byFun := resolvedByFun }
-  let resolvedGroups :=
-    P.funList.foldl (init := sched.groups) fun acc (fid, fd) =>
-      let fs := sched1.forFun fid (funGroupAddress? src fd)
+  let (grpOrderRev0, grpMap0) :=
+    sched.groups.foldl
+      (init := (([] : List String), ({} : Std.HashMap String (Std.HashSet String × List String))))
+      fun (ordRev, gm) (g, ms) =>
+        let (seen, rev) :=
+          match gm[g]? with
+          | some pair => pair
+          | none => ({}, [])
+        let (seen', rev') := ms.foldl (init := (seen, rev)) fun (s, r) m =>
+          if s.contains m then (s, r) else (s.insert m, m :: r)
+        let ordRev' := if gm.contains g then ordRev else g :: ordRev
+        (ordRev', gm.insert g (seen', rev'))
+  let (grpOrderRev, grpMap) :=
+    P.funList.foldl (init := (grpOrderRev0, grpMap0)) fun (ordRev, gm) (fid, fd) =>
+      let fs : Schedule.FnSchedule :=
+        match byFunMap[fid]? with
+        | some f => f
+        | none =>
+          match (funGroupAddress? src fd).bind (fun a => byAddrMap[a]?) with
+          | some f => f
+          | none => {}
       match fs.group with
       | some grp =>
-        if TypedRep.shouldInlineFun P sched1 fid fd then acc
-        else addToGroup acc grp (qualified (funName fid))
-      | none => acc
+        if TypedRep.shouldInlineFun P sched1 fid fd then (ordRev, gm)
+        else
+          let chip := qualified (funName fid)
+          match gm[grp]? with
+          | some (seen, rev) =>
+            if seen.contains chip then (ordRev, gm)
+            else (ordRev, gm.insert grp (seen.insert chip, chip :: rev))
+          | none =>
+            (grp :: ordRev, gm.insert grp (({} : Std.HashSet String).insert chip, [chip]))
+      | none => (ordRev, gm)
+  let resolvedGroups :=
+    grpOrderRev.reverse.filterMap fun g =>
+      grpMap[g]?.map fun (_, rev) => (g, rev.reverse)
   { sched1 with groups := resolvedGroups }
 
 /-- Propagate `fs.group` from every grouped `Fir.FunId` (including `.lam` /
-`.recStar`) onto all surviving non-inlined lifted join points `Prog::j<fid>_<uid>`,
-`Prog::f<fid>_slow`, and `Prog::f<fid>` in `fns`. Any `ptrEq` fast-path wrapper
-`Prog::f<fid>` (identified by the presence of `f<fid>_slow`) is isolated in the
-narrow `"ixvm_ptreq_fast"` group so `ptrEq` hits never pay slow-path width, while
-`Prog::f<fid>_slow` inherits `fid`'s original scheduled group. -/
+`.recStar`) onto surviving non-inlined `Prog::f<fid>`, `Prog::f<fid>_slow`, and
+non-hot lifted join points `Prog::j<fid>_<uid>` in `fns`. Any `ptrEq` fast-path
+wrapper `Prog::f<fid>` (identified by `f<fid>_slow`) is isolated in the narrow
+`"ixvm_ptreq_fast"` group so `ptrEq` hits never pay slow-path width, while
+`Prog::f<fid>_slow` inherits `fid`'s original scheduled group. Lifted join points
+of `ixvm_hot_*` or single-owner pinned groups stay ungrouped so cold outlined arms
+never contaminate pinned hot singletons. -/
 def propagateGroupsToLiftedJps (src : Src.Program) (P : Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Lower.Fn) :
     List (String × List String) :=
@@ -2055,12 +2093,26 @@ def propagateGroupsToLiftedJps (src : Src.Program) (P : Fir.Program)
       match parseSlowFunFid? func.name with
       | some fid => s.insert fid
       | none => s
+  let byFunMap : Std.HashMap Fir.FunId Schedule.FnSchedule :=
+    resolvedSched.byFun.foldl (init := {}) fun m (fid, fs) =>
+      if m.contains fid then m else m.insert fid fs
+  let byAddrMap : Std.HashMap Ixon.Address Schedule.FnSchedule :=
+    resolvedSched.byAddress.foldl (init := {}) fun m (a, fs) =>
+      if m.contains a then m else m.insert a fs
   let fidToGroup : Std.HashMap Nat String :=
     P.funList.foldl (init := {}) fun m (fid, fd) =>
-      let fs := resolvedSched.forFun fid (funGroupAddress? src fd)
+      let fs : Schedule.FnSchedule :=
+        match byFunMap[fid]? with
+        | some f => f
+        | none =>
+          match (funGroupAddress? src fd).bind (fun a => byAddrMap[a]?) with
+          | some f => f
+          | none => {}
       match fs.group with
       | some grp => m.insert fid grp
       | none => m
+  let grpOwnerCount : Std.HashMap String Nat :=
+    fidToGroup.fold (init := {}) fun m _ grp => m.insert grp (m.getD grp 0 + 1)
   let baseGroups :=
     wrappedFids.fold (init := resolvedSched.groups) fun acc fid =>
       removeFromGroups acc (qualified (funName fid))
@@ -2082,6 +2134,8 @@ def propagateGroupsToLiftedJps (src : Src.Program) (P : Fir.Program)
         match (parseOwnerFid? func.name).bind (fun fid => fidToGroup[fid]?.map (fun g => (fid, g))) with
         | some (fid, grp) =>
           if func.name == funName fid && wrappedFids.contains fid then acc
+          else if func.name.startsWith "j" &&
+              (grp.startsWith "ixvm_hot_" || grpOwnerCount.getD grp 0 ≤ 1) then acc
           else addToGroup acc grp (qualified func.name)
         | none => acc
 
@@ -2271,7 +2325,7 @@ def splitOversizedGroups
         pinnedSingles := pinnedSingles.insert nm
         let lk := calls + mem
         let cm := metricsOf chipMetrics nm cols
-        if lk ≥ 2 && cm.shared + cm.privLifted ≤ (135 * cols) / 100 + 16 then
+        if cm.maxDeg ≤ 3 && lk ≥ 2 && cm.shared + cm.privLifted ≤ (135 * cols) / 100 + 16 then
           out := out ++ [(gName, [nm])]
       continue
     let totalNodes := present.foldl (fun acc (nm, cols, _, _) => acc + (metricsOf chipMetrics nm cols).nodes) 0
@@ -2293,7 +2347,7 @@ def splitOversizedGroups
       (calls + mem == 0) == (minPresentLk == 0)
     let keepCap := effectiveGroupMemberCap maxMembers minPresentCols
     if present.length ≤ keepCap &&
-       present.all (fun (_, cols, _, _) => cols ≤ maxColsPerMember) &&
+       present.all (fun (nm, cols, _, _) => cols ≤ maxColsPerMember && (metricsOf chipMetrics nm cols).maxDeg ≤ 3) &&
        totalNodes ≤ maxGroupNodes &&
        totalZeros ≤ maxGroupZeros &&
        totalLookups ≤ maxGroupLookups &&
@@ -2306,8 +2360,8 @@ def splitOversizedGroups
     else
       let eligible := present.filter fun (nm, cols, calls, mem) =>
         let cm := metricsOf chipMetrics nm cols
-        cols ≤ maxColsPerMember && cm.nodes ≤ maxGroupNodes && cm.zeros ≤ maxGroupZeros &&
-          calls + mem ≤ maxGroupLookups
+        cm.maxDeg ≤ 3 && cols ≤ maxColsPerMember && cm.nodes ≤ maxGroupNodes &&
+          cm.zeros ≤ maxGroupZeros && calls + mem ≤ maxGroupLookups
       if eligible.length < 2 then
         continue
       let sorted := eligible.toArray.qsort fun a b =>
@@ -2420,7 +2474,7 @@ def buildAutoGroups (entries : List String)
     for c in cs do used := used.insert c
   let cands := (chips.filter fun (nm, cols, calls, mem) =>
     let cm := metricsOf chipMetrics nm cols
-    nm.startsWith "Prog::" && cols ≤ maxColsPerMember &&
+    nm.startsWith "Prog::" && cm.maxDeg ≤ 3 && cols ≤ maxColsPerMember &&
       cm.nodes ≤ maxGroupNodes && cm.zeros ≤ maxGroupZeros &&
       calls + mem ≤ maxGroupLookups && !used.contains nm).toArray.qsort fun a b =>
       let ma := metricsOf chipMetrics a.1 a.2.1
@@ -3579,28 +3633,86 @@ def typedAiurRunForPrime (p : Nat) [Fact (Nat.Prime p)]
       typedReadbackBigP P lp.cert feat bigNatPlan heap 10000 topRep value
   return (reprStr value, obs)
 
+private def ptreqFastMembers (groups : List (String × List String)) : List String :=
+  ((groups.find? (·.1 == "ixvm_ptreq_fast")).map Prod.snd).getD []
+
+private def chipMaxDegMapOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip FieldTy)) :
+    Std.HashMap String Nat :=
+  chips.foldl (init := {}) fun m c =>
+    m.insert c.name (c.constraints.foldl (fun acc p => max acc p.degree) 2)
+
 /-- Filter an explicit external group plan (`--group-plan PATH`) to present non-entry
-chips with deduplicated membership (retaining only groups with `≥ 2` members). -/
+chips with deduplicated membership and constraint degree `≤ maxMemberConstraintDeg`
+(matching `Aiur.Optimized.Grouping.candidate`'s initial cap-3 check), preserving eligible
+1-member `C2` lookup-compaction groups (`calls + mem ≥ 2`, non-colliding group name) and
+re-wrapping leftover ungrouped non-entry `Prog::*` singletons with `calls + mem ≥ 2`
+(within normal size and degree bounds) so `Aiur.Trace.exportTraceSection` applies
+profitable `C2` intra-chip compaction to every surviving singleton instead of silently
+bypassing `Grouping.compile`. -/
 def sanitizeGroupPlan (entries : List String)
     (chips : List (String × Nat × Nat × Nat))
-    (plan : List (String × List String)) : List (String × List String) :=
-  let present : Std.HashSet String :=
-    chips.foldl (init := {}) fun s (nm, _, _, _) => s.insert nm
+    (plan : List (String × List String))
+    (maxColsPerMember : Nat := 1024)
+    (maxGroupLookups : Nat := 512)
+    (ptreqFastGroup : List String := [])
+    (chipMaxDeg : Std.HashMap String Nat := {})
+    (maxMemberConstraintDeg : Nat := 3) : List (String × List String) :=
+  let chipInfo : Std.HashMap String (Nat × Nat) :=
+    chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls + mem)
   let entrySet : Std.HashSet String :=
     entries.foldl (init := {}) fun s nm => s.insert nm
-  let (groupsRev, _, _) := plan.foldl
-    (init := ([], ({} : Std.HashSet String), ({} : Std.HashSet String)))
+  let degOk (nm : String) : Bool :=
+    chipMaxDeg.getD nm 2 ≤ maxMemberConstraintDeg
+  let (groupsRev0, usedChips0, usedNames0) := plan.foldl
+    (init := (([] : List (String × List String)), ({} : Std.HashSet String), ({} : Std.HashSet String)))
     fun (acc, usedChips, usedNames) (gName, ms) =>
       if usedNames.contains gName then (acc, usedChips, usedNames)
       else
-        let (keptRev, usedChips') := ms.foldl (init := ([], usedChips)) fun (kAcc, u) nm =>
-          if present.contains nm && !entrySet.contains nm && !u.contains nm then
+        let (keptRev, usedChips') := ms.foldl (init := (([] : List String), usedChips)) fun (kAcc, u) nm =>
+          if chipInfo.contains nm && !entrySet.contains nm && !u.contains nm && degOk nm then
             (nm :: kAcc, u.insert nm)
           else (kAcc, u)
         let kept := keptRev.reverse
-        if kept.length ≥ 2 then ((gName, kept) :: acc, usedChips', usedNames.insert gName)
-        else (acc, usedChips, usedNames)
-  groupsRev.reverse
+        if kept.length ≥ 2 then
+          ((gName, kept) :: acc, usedChips', usedNames.insert gName)
+        else
+          match kept with
+          | [nm] =>
+            let lk := (chipInfo[nm]?.map Prod.snd).getD 0
+            let gName' :=
+              if gName == nm || chipInfo.contains gName then s!"{gName}_c2" else gName
+            if lk ≥ 2 && gName' != nm && !chipInfo.contains gName' && !usedNames.contains gName' then
+              ((gName', [nm]) :: acc, usedChips', usedNames.insert gName')
+            else (acc, usedChips, usedNames)
+          | _ => (acc, usedChips, usedNames)
+  -- Keep leftover ungrouped `ptrEq` fast-path wrappers together in `"ixvm_ptreq_fast"`
+  -- so Pass 2 plans never dissolve narrow 1-cmp wrappers into standalone circuits.
+  let (leftoverPtreqRev, usedChipsPtreq) :=
+    ptreqFastGroup.foldl (init := (([] : List String), usedChips0)) fun (kAcc, u) nm =>
+      if chipInfo.contains nm && !entrySet.contains nm && !u.contains nm && degOk nm then
+        (nm :: kAcc, u.insert nm)
+      else (kAcc, u)
+  let leftoverPtreq := leftoverPtreqRev.reverse
+  let (groupsRev, usedChips, usedNames) :=
+    if leftoverPtreq.length ≥ 2 then
+      let ptName := if usedNames0.contains "ixvm_ptreq_fast" || chipInfo.contains "ixvm_ptreq_fast" then
+        "Prog::ixvm_ptreq_fast_plan" else "ixvm_ptreq_fast"
+      if !usedNames0.contains ptName && !chipInfo.contains ptName then
+        ((ptName, leftoverPtreq) :: groupsRev0, usedChipsPtreq, usedNames0.insert ptName)
+      else (groupsRev0, usedChips0, usedNames0)
+    else (groupsRev0, usedChips0, usedNames0)
+  let (finalRev, _, _) := chips.foldl
+    (init := (groupsRev, usedNames, (0 : Nat)))
+    fun (acc, uNames, idx) (nm, cols, calls, mem) =>
+      let lk := calls + mem
+      if nm.startsWith "Prog::" && !entrySet.contains nm && !usedChips.contains nm && degOk nm &&
+          lk ≥ 2 && cols ≤ maxColsPerMember && lk ≤ maxGroupLookups then
+        let candName := s!"Prog::c2_plan_{idx}"
+        if !chipInfo.contains candName && !uNames.contains candName then
+          ((candName, [nm]) :: acc, uNames.insert candName, idx + 1)
+        else (acc, uNames, idx + 1)
+      else (acc, uNames, idx)
+  finalRev.reverse
 
 /-- Compile a typed linked Goldilocks program in a single parallel pass
 (`Trace.compileAndReplayPar`, with optional per-chip `DegreeBudget.layOutQuotientAware`,
@@ -3626,7 +3738,10 @@ def compileTypedPackage (l : TypedLinked)
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
   let finalGroups := match groupPlan? with
-    | some plan => sanitizeGroupPlan artifact.entries chips plan
+    | some plan =>
+      sanitizeGroupPlan artifact.entries chips plan
+        (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
+        (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -3681,7 +3796,19 @@ def compileTypedPackageIO (l : TypedLinked)
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   IO.ofExcept (summary.checkBudget sched.budget)
   let finalGroups ← match groupPlan? with
-    | some plan => pure (sanitizeGroupPlan artifact.entries chips plan)
+    | some plan => do
+      let maxDegMap := chipMaxDegMapOf artifact.system.chips
+      let overDeg :=
+        plan.flatMap fun (gName, ms) =>
+          ms.filterMap fun nm =>
+            let d := maxDegMap.getD nm 2
+            if d > 3 then some s!"{nm}({gName},deg={d})" else none
+      unless overDeg.isEmpty do
+        IO.println s!"group-plan: left {overDeg.length} member(s) standalone \
+          (constraint degree > 3 exceeds Grouping.compile cap=3): {", ".intercalate overDeg}"
+      pure (sanitizeGroupPlan artifact.entries chips plan
+        (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
+        (chipMaxDeg := maxDegMap))
     | none => do
       let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -3760,7 +3887,10 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
   let finalGroups := match groupPlan? with
-    | some plan => sanitizeGroupPlan artifact.entries chips plan
+    | some plan =>
+      sanitizeGroupPlan artifact.entries chips plan
+        (ptreqFastGroup := ptreqFastMembers resolvedGroups)
+        (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := resolvedGroups) fun acc (g, cs) =>
