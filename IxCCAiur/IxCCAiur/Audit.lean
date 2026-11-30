@@ -10,6 +10,15 @@ import IxCCAiur.WitnessIO
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.CompressionIntrinsicsProof
+import IxCCAiur.KernelPrimLink
+import IxCCAiur.BytesPrimLink
+import IxCCAiur.ContainerPrimLink
+import IxCCAiur.BigNatProof
+import IxCCAiur.FuelErase
+import IxCCAiur.DeadFieldErase
+import IxCCAiur.SplitFastpath
+import IxCCAiur.PolyFunSpecialize
+import IxCCAiur.PtrEqReflect
 import IxCCAiur.IxVM.Soundness
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
@@ -1544,7 +1553,7 @@ info: 'IxCC.AiurBackend.TypedBackward.typed_circuit_sound_goldilocks' depends on
 #guard_msgs (whitespace := lax) in #print axioms TypedBackward.typed_circuit_sound_goldilocks
 
 /--
-info: 'IxCC.AiurBackend.TypedClaim.check_of_inferCheckedShapes' depends on axioms: [propext]
+info: 'IxCC.AiurBackend.TypedClaim.check_of_inferCheckedShapes' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.check_of_inferCheckedShapes
 
@@ -1554,12 +1563,12 @@ info: 'IxCC.AiurBackend.TypedClaim.shapeSound_of_inferCheckedShapes' depends on 
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.shapeSound_of_inferCheckedShapes
 
 /--
-info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_fieldNat
 
 /--
-info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_typed_enum
 
@@ -1706,7 +1715,7 @@ info: 'IxCC.AiurBackend.CompressionIntrinsics.compressionOpBody_plain' depends o
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.compressionOpBody_plain
 
 /--
-info: 'IxCC.AiurBackend.CompressionIntrinsics.lowerCompressionOps_plain' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.AiurBackend.CompressionIntrinsics.lowerCompressionOps_plain' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsics.lowerCompressionOps_plain
 
@@ -1868,8 +1877,250 @@ info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64SubStep' depends on axiom
 #guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.eval_foldWord64SubStep
 
 /--
+info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64VarSubStep' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.eval_foldWord64VarSubStep
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64VarSubStep_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.eval_foldWord64VarSubStep_ofNat
+
+/--
+info: 'IxCC.AiurBackend.FuelErase.evalCall_fuelErase_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FuelErase.evalCall_fuelErase_exact
+
+/--
+info: 'IxCC.AiurBackend.FuelErase.evalCall_fuelErase_erased' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FuelErase.evalCall_fuelErase_erased
+
+/--
+info: 'IxCC.AiurBackend.TypedGadgets.eval_sub_borrow_u8' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedGadgets.eval_sub_borrow_u8
+
+/--
+info: 'IxCC.AiurBackend.TypedGadgets.eval_sub_borrow_u16' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedGadgets.eval_sub_borrow_u16
+
+/--
+info: 'IxCC.AiurBackend.TypedGadgets.eval_divmod_u8' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedGadgets.eval_divmod_u8
+
+/--
+info: 'IxCC.AiurBackend.TypedGadgets.eval_divmod_256_56' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedGadgets.eval_divmod_256_56
+
+/--
+info: 'IxCC.AiurBackend.TypedGadgets.eval_divmod_small_56' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedGadgets.eval_divmod_small_56
+
+/--
+info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms DeadFieldErase.evalCall_deadFieldErase
+
+/--
+info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase_lit' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms DeadFieldErase.evalCall_deadFieldErase_lit
+
+/--
+info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase_nullary' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms DeadFieldErase.evalCall_deadFieldErase_nullary
+
+/--
+info: 'IxCC.AiurBackend.SplitFastpath.evalCall_splitFastpath' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms SplitFastpath.evalCall_splitFastpath
+
+/--
+info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PolyFunSpecialize.evalCall_polyFunSpecialize
+
+/--
+info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize_export' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PolyFunSpecialize.evalCall_polyFunSpecialize_export
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_info_words_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_info_words_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_tag_words_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_read_tag_words_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_cons2_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_stream_cons2_sound
+
+/--
+info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_cons4_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_stream_cons4_sound
+
+/--
 info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.evalExprN_bigNatLit_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.evalExprN_bigNatLit_sound
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.bigNatLower_sound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.bigNatLower_sound_of_check
+
+/--
+info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_refl_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PtrEqReflect.evalCall_refl_of_checkReflEq
+
+/--
+info: 'IxCC.AiurBackend.TypedBackward.TVR_heapValueEq_inj' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedBackward.TVR_heapValueEq_inj
+
+/--
+info: 'IxCC.AiurBackend.TypedBackward.eval_ptrEqWrapperBody_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedBackward.eval_ptrEqWrapperBody_sound
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.RepLimbsC_heapValueEq_inj' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.RepLimbsC_heapValueEq_inj
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.eval_bigPtrEq_wrapper_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.eval_bigPtrEq_wrapper_sound
+
+/-! ## 11. Certified Bytes, Fixed-Size BLAKE3, and Pure Container Precompiles -/
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimSpec.bytesPrimFunctions_plain' depends on axioms: [propext]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimSpec.bytesPrimFunctions_plain
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimSpec.BytesPrimContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimSpec.BytesPrimContracts.ofCheck
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimSpec.BytesPrimContracts.ofCheckBN254' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimSpec.BytesPrimContracts.ofCheckBN254
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimSpec.BytesPrimContracts.ofCheckBLS12381' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimSpec.BytesPrimContracts.ofCheckBLS12381
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimLink.lowerBytesPrimOps_plain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimLink.lowerBytesPrimOps_plain
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimLink.checkBytesPrimLinkedWorld_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimLink.checkBytesPrimLinkedWorld_sound
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimLink.evalFn_bytesPrimOp_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimLink.evalFn_bytesPrimOp_sound
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimLink.lowerBytesPrimOps_backward' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimLink.lowerBytesPrimOps_backward
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimLink.lowerBytesPrimOps_backward_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimLink.lowerBytesPrimOps_backward_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.BytesPrimLink.accepted_bytesPrim_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BytesPrimLink.accepted_bytesPrim_nat
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimSpec.ContainerPrimContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimSpec.ContainerPrimContracts.ofCheck
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimSpec.ContainerPrimContracts.ofCheckGoldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimSpec.ContainerPrimContracts.ofCheckGoldilocks
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimSpec.ContainerPrimContracts.ofCheckBN254' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimSpec.ContainerPrimContracts.ofCheckBN254
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimSpec.ContainerPrimContracts.ofCheckBLS12381' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimSpec.ContainerPrimContracts.ofCheckBLS12381
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.lowerContainerPrimOps_plain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.lowerContainerPrimOps_plain
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.evalFn_containerPrimOp_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.evalFn_containerPrimOp_sound
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.lowerContainerPrimOps_backward' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.lowerContainerPrimOps_backward
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.accepted_containerPrim_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.accepted_containerPrim_nat
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.containerPrimCert_assertOk_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.containerPrimCert_assertOk_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.containerPrimCert_assertOk_bn254' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.containerPrimCert_assertOk_bn254
+
+/--
+info: 'IxCC.AiurBackend.ContainerPrimLink.containerPrimCert_assertOk_bls12381' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ContainerPrimLink.containerPrimCert_assertOk_bls12381
 
 end IxCC.AiurBackend.Audit

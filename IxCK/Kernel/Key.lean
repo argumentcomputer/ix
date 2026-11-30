@@ -745,4 +745,61 @@ def compilerTrustKeys : List (Key md) :=
     (k.map f).isCompilerTrust = k.isCompilerTrust := by
   cases k <;> rfl
 
+/-- Whether `k` is the `Lean.trustCompiler` role key. -/
+def Key.isTrustCompiler : Key md → Bool
+  | .role .trustCompiler => true
+  | _ => false
+
+theorem Key.isTrustCompiler_iff {k : Key md} :
+    k.isTrustCompiler = true ↔ k = roleKey .trustCompiler := by
+  cases k with
+  | role r => cases r <;> simp [Key.isTrustCompiler, roleKey]
+  | _ => simp [Key.isTrustCompiler, roleKey]
+
+/-- Pure 0-based index of each `Role` in `Role.all` (`0..107 < 128`), for
+7-bit radix trie indexing without hashing. -/
+def Role.toIdx : Role → Nat
+  | .nat => 0 | .natZero => 1 | .natSucc => 2 | .natRec => 3
+  | .bool => 4 | .boolFalse => 5 | .boolTrue => 6 | .boolRec => 7
+  | .eq => 8 | .eqRefl => 9 | .eqRec => 10
+  | .punit => 11 | .punitUnit => 12 | .punitRec => 13
+  | .empty => 14 | .emptyRec => 15 | .false => 16 | .falseRec => 17
+  | .true => 18 | .trueIntro => 19 | .and => 20 | .andIntro => 21 | .andRec => 22
+  | .iff => 23 | .iffIntro => 24 | .iffRec => 25
+  | .nonempty => 26 | .nonemptyIntro => 27 | .nonemptyRec => 28
+  | .list => 29 | .listNil => 30 | .listCons => 31
+  | .quot => 32 | .quotMk => 33 | .quotLift => 34 | .quotInd => 35 | .quotSound => 36
+  | .string => 37 | .stringOfList => 38 | .char => 39 | .charOfNat => 40
+  | .natPred => 41 | .natAdd => 42 | .natSub => 43 | .natMul => 44
+  | .natPow => 45 | .natBeq => 46 | .natBle => 47
+  | .natDiv => 48 | .natMod => 49 | .natGcd => 50
+  | .natLand => 51 | .natLor => 52 | .natXor => 53
+  | .natShiftLeft => 54 | .natShiftRight => 55
+  | .propext => 56 | .choice => 57 | .sorryAx => 58
+  | .decidable => 59 | .decidableIsTrue => 60 | .decidableIsFalse => 61
+  | .notProp => 62 | .ofDecideEqTrue => 63 | .ofDecideEqFalse => 64
+  | .decidableDecide => 65 | .natLe => 66 | .natDecEq => 67 | .natDecLe => 68 | .natDecLt => 69
+  | .int => 70 | .intOfNat => 71 | .intNegSucc => 72 | .intNegOfNat => 73
+  | .intSubNatNat => 74 | .intNeg => 75 | .intAdd => 76 | .intSub => 77 | .intMul => 78
+  | .intNatAbs => 79 | .intEdiv => 80 | .intEmod => 81 | .intPow => 82
+  | .bitVec => 83 | .bitVecOfNat => 84 | .bitVecToNat => 85 | .bitVecUlt => 86
+  | .stringDecEq => 87 | .byteArray => 88 | .byteArrayEmpty => 89
+  | .stringToByteArray => 90 | .listAppend => 91 | .stringAppend => 92
+  | .ifThenElse => 93 | .intLe => 94 | .intDecEq => 95 | .intDecLe => 96
+  | .intDecLt => 97 | .intBmod => 98 | .intBdiv => 99
+  | .charUtf8Size => 100 | .stringUtf8ByteSize => 101 | .stringBack => 102
+  | .trustCompiler => 103 | .reduceBool => 104 | .reduceNat => 105
+  | .ofReduceBool => 106 | .ofReduceNat => 107
+
+theorem Role.toIdx_lt (r : Role) : r.toIdx < 128 := by
+  cases r <;> decide
+
+theorem Role.all_getElem?_toIdx (r : Role) : Role.all[r.toIdx]? = some r := by
+  cases r <;> rfl
+
+theorem Role.toIdx_inj {r₁ r₂ : Role} (h : r₁.toIdx = r₂.toIdx) : r₁ = r₂ := by
+  have h1 := Role.all_getElem?_toIdx r₁
+  rw [h, Role.all_getElem?_toIdx] at h1
+  exact (Option.some.inj h1).symm
+
 end Ix.Kernel

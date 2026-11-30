@@ -34,7 +34,12 @@ mutual
         (sliced : sliceValue input start stop = .ok result) :
         EvalExpr world calls types locals (.slice expr start stop) before result after
     | builtin (items : EvalArgs world calls types locals exprs before values after)
-        (applied : operation.apply values = .ok result) :
+        (applied : Builtin.rec (motive := fun _ => Prop)
+          (fun t => (Builtin.ascribe t).apply values = .ok result)
+          (fun l => (Builtin.debug l).apply values = .ok result)
+          (fun a => (Builtin.assertEq a).apply values = .ok result)
+          (Builtin.ptrEqEval after values result)
+          operation) :
         EvalExpr world calls types locals (.builtin operation exprs) before result after
     | update (items : EvalArgs world calls types locals exprs before values after)
         (updated : Update.value types paths values = .ok result) :

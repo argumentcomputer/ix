@@ -250,7 +250,12 @@ inductive EvalExprN (world : World F) :
       (sliced : sliceValue value start stop = .ok result) :
       EvalExprN world d types locals (.slice expr start stop) before result after
   | builtin (items : EvalArgsN world d types locals exprs before values after)
-      (applied : operation.apply values = .ok result) :
+      (applied : Aiur.Generic.Builtin.rec (motive := fun _ => Prop)
+        (fun t => (Aiur.Generic.Builtin.ascribe t).apply values = .ok result)
+        (fun l => (Aiur.Generic.Builtin.debug l).apply values = .ok result)
+        (fun a => (Aiur.Generic.Builtin.assertEq a).apply values = .ok result)
+        (Aiur.Generic.Builtin.ptrEqEval after values result)
+        operation) :
       EvalExprN world d types locals (.builtin operation exprs) before result after
   | update (items : EvalArgsN world d types locals exprs before values after)
       (updated : Update.value types paths values = .ok result) :
@@ -831,6 +836,32 @@ theorem evalExprN_load_inv {world : World F} {d : Nat} {types : Types}
     (ev : EvalExprN world d types locals (.load e) h r h') :
     ∃ vp, EvalExprN world d types locals e h vp h' ∧ loadValue h' vp = .ok r := by
   cases ev with | load hv hl => exact ⟨_, hv, hl⟩
+
+theorem evalExprN_ptrEq_inv {world : World F} {d : Nat} {types : Types}
+    {locals : Environment F Nat} {lhs rhs : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExprN world d types locals (.builtin .ptrEq [lhs, rhs]) h r h') :
+    ∃ (target : Aiur.Ty) (a₁ a₂ : Nat) (hm : Heap F) (equal : Bool),
+      EvalExprN world d types locals lhs h (.ptr target a₁) hm ∧
+      EvalExprN world d types locals rhs hm (.ptr target a₂) h' ∧
+      a₁ < h'.length ∧ a₂ < h'.length ∧
+      r = .field (if equal then 1 else 0) ∧
+      (equal = true → HeapValueEq h' (.ptr target a₁) (.ptr target a₂)) := by
+  cases ev with
+  | builtin items applied =>
+    cases items with
+    | cons evL rest =>
+      cases rest with
+      | cons evR tail =>
+        cases tail
+        rename_i vl hm vr
+        cases vl with
+        | field _ | tuple _ | construct _ _ _ => simp [Aiur.Generic.Builtin.ptrEqEval] at applied
+        | ptr target₁ a₁ =>
+          cases vr with
+          | field _ | tuple _ | construct _ _ _ => simp [Aiur.Generic.Builtin.ptrEqEval] at applied
+          | ptr target₂ a₂ =>
+            obtain ⟨rfl, h1, h2, equal, rfl, hsound⟩ := applied
+            exact ⟨target₁, a₁, a₂, hm, equal, evL, evR, h1, h2, rfl, hsound⟩
 
 theorem evalExprN_binary_inv {world : World F} {d : Nat} {types : Types}
     {locals : Environment F Nat} {op : BinOp} {lhs rhs : Aiur.Generic.Expr F}

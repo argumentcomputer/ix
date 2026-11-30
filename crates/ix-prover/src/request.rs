@@ -63,6 +63,16 @@ impl Environment {
     Self { env, owners: OnceLock::new(), inert: OnceLock::new() }
   }
 
+  /// Attach prover-side model advice (`IXVMMDL\0`,
+  /// [`ixon::model_advice::ModelAdvice`]) for mutual/nested inductive blocks.
+  pub fn with_models(
+    mut self,
+    models: Arc<ixon::model_advice::ModelAdvice>,
+  ) -> Self {
+    self.env.models = models;
+    self
+  }
+
   pub fn env(&self) -> &ixon::Env {
     &self.env
   }

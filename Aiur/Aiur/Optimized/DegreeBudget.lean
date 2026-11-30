@@ -428,15 +428,16 @@ def chooseConfig {F : Type} [Field F] [DecidableEq F]
 
 /-- Per-chip quotient-aware layout: evaluates `layOut` across all
 quotient-compatible `maxDegree` budgets for a single `ScopedChip F` and selects
-the lowest-cost physical `LaidOutChip F`. -/
+the lowest-cost physical `LaidOutChip F`. Short-circuits after the lowest
+candidate degree (`3`) when `Degree.bound` introduces zero extra auxiliary
+roles (`laid.logical.roles.size ≤ chip.roles.size`), since no higher degree
+budget can save any columns. -/
 def layOutQuotientAware {F : Type} [Field F] [DecidableEq F]
     (chip : ScopedChip F) (logBlowup : Nat := 2) (base : Config := {})
     (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
     Except String (Config × LaidOutChip F × ChipBudgetReport) :=
   let cands := candidateMaxDegrees logBlowup isZk
-  let init : Except String (Config × LaidOutChip F × ChipBudgetReport) :=
-    .error "no candidate degree budgets"
-  cands.foldl (fun acc d =>
+  let step := fun (acc : Except String (Config × LaidOutChip F × ChipBudgetReport)) (d : Nat) =>
     let cfg : Config := { base with maxDegree := d }
     match acc, layOut cfg chip with
     | .error _, .error err => .error err
@@ -446,7 +447,56 @@ def layOutQuotientAware {F : Type} [Field F] [DecidableEq F]
     | .ok (bestCfg, bestLaid, bestRep), .ok laid =>
         let rep := analyzeChip laid.chip logBlowup extDegree
         if betterChipReport rep bestRep then .ok (cfg, laid, rep)
-        else .ok (bestCfg, bestLaid, bestRep)) init
+        else .ok (bestCfg, bestLaid, bestRep)
+  match cands with
+  | [] => .error "no candidate degree budgets"
+  | d0 :: rest =>
+      let cfg0 : Config := { base with maxDegree := d0 }
+      match layOut cfg0 chip with
+      | .ok laid0 =>
+          let rep0 := analyzeChip laid0.chip logBlowup extDegree
+          if laid0.logical.roles.size ≤ chip.roles.size then
+            .ok (cfg0, laid0, rep0)
+          else
+            rest.foldl step (.ok (cfg0, laid0, rep0))
+      | .error err0 =>
+          rest.foldl step (.error err0)
+
+/-- Per-chip quotient-aware layout sharing `preDegree` (`Alias` +
+`ScopedPropagation` + `ConstraintElimination`) once across all candidate
+`maxDegree` budgets and returning the certified `CheckedLayoutWithReplay` so
+trace export builds its companion replay directly without duplicate passes. -/
+def layOutQuotientAwareWithReplay {F : Type} [Field F] [DecidableEq F]
+    (chip : ScopedChip F) (logBlowup : Nat := 2) (base : Config := {})
+    (extDegree : Nat := v6ExtDegree) (isZk : Bool := false) :
+    Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport) := do
+  let pre ← preDegree base chip
+  let cands := candidateMaxDegrees logBlowup isZk
+  let step := fun (acc : Except String (Config × CheckedLayoutWithReplay chip × ChipBudgetReport))
+      (d : Nat) =>
+    let cfg : Config := { base with maxDegree := d }
+    match acc, checkedLayOutFromPreWithReplay cfg chip pre with
+    | .error _, .error err => .error err
+    | .error _, .ok laid =>
+        .ok (cfg, laid, analyzeChip laid.chip logBlowup extDegree)
+    | .ok best, .error _ => .ok best
+    | .ok (bestCfg, bestLaid, bestRep), .ok laid =>
+        let rep := analyzeChip laid.chip logBlowup extDegree
+        if betterChipReport rep bestRep then .ok (cfg, laid, rep)
+        else .ok (bestCfg, bestLaid, bestRep)
+  match cands with
+  | [] => .error "no candidate degree budgets"
+  | d0 :: rest =>
+      let cfg0 : Config := { base with maxDegree := d0 }
+      match checkedLayOutFromPreWithReplay cfg0 chip pre with
+      | .ok laid0 =>
+          let rep0 := analyzeChip laid0.chip logBlowup extDegree
+          if laid0.logical.roles.size ≤ pre.chip.roles.size then
+            .ok (cfg0, laid0, rep0)
+          else
+            rest.foldl step (.ok (cfg0, laid0, rep0))
+      | .error err0 =>
+          rest.foldl step (.error err0)
 
 /-! ## 4. Certified Soundness, Completeness & Degree-Budget Invariance -/
 
@@ -603,6 +653,7 @@ theorem compileQuotientAware_check_complete {F : Type} [Field F] [DecidableEq F]
     {logBlowup extDegree : Nat} {base : Config} {isZk : Bool}
     {res : BudgetedArtifact prepared logBlowup isZk}
     (_hcomp : compileQuotientAware prepared logBlowup base extDegree isZk = .ok res)
+    (ptrEqFree : res.artifact.specialized.program.ptrEqFree = true)
     {name : String} {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
     (evaluated : prepared.EvalFn name args value heap)
     (capacity : heap.length ≤ Fintype.card F) :
@@ -610,7 +661,7 @@ theorem compileQuotientAware_check_complete {F : Type} [Field F] [DecidableEq F]
       DecodesValues res.artifact.circuit.system.enums wires (entryValues args) ∧
       output.decode res.artifact.circuit.system.enums = some (value.mapAddress encode) ∧
       res.artifact.check rom name wires output rows = .ok () :=
-  res.artifact.check_complete evaluated capacity
+  res.artifact.check_complete ptrEqFree evaluated capacity
 
 /-- Memo-checker completeness for `compileQuotientAware`. -/
 theorem compileQuotientAware_checkMemo_complete {F : Type} [Field F] [DecidableEq F] [Fintype F]
@@ -618,6 +669,7 @@ theorem compileQuotientAware_checkMemo_complete {F : Type} [Field F] [DecidableE
     {logBlowup extDegree : Nat} {base : Config} {isZk : Bool}
     {res : BudgetedArtifact prepared logBlowup isZk}
     (_hcomp : compileQuotientAware prepared logBlowup base extDegree isZk = .ok res)
+    (ptrEqFree : res.artifact.specialized.program.ptrEqFree = true)
     {name : String} {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
     (evaluated : prepared.EvalFn name args value heap)
     (capacity : heap.length ≤ Fintype.card F) :
@@ -625,7 +677,7 @@ theorem compileQuotientAware_checkMemo_complete {F : Type} [Field F] [DecidableE
       DecodesValues res.artifact.circuit.system.enums wires (entryValues args) ∧
       output.decode res.artifact.circuit.system.enums = some (value.mapAddress encode) ∧
       res.artifact.checkMemo rom name wires output rows = .ok () :=
-  res.artifact.checkMemo_complete evaluated capacity
+  res.artifact.checkMemo_complete ptrEqFree evaluated capacity
 
 /-- **Degree-Budget Semantic Invariance**: any two optimizer configurations
 (e.g. `maxDegree = 3` vs `maxDegree = 5` vs `maxDegree = 9`) accepted by
@@ -651,58 +703,79 @@ theorem layOutQuotientAware_correct {F : Type} [Field F] [DecidableEq F]
     (hrun : layOutQuotientAware source logBlowup base extDegree isZk = .ok (cfg, laid, rep)) :
     source.Realizes laid.chip := by
   unfold layOutQuotientAware at hrun
-  suffices hinv : ∀ (ds : List Nat) (acc : Except String (Config × LaidOutChip F × ChipBudgetReport)),
+  let step (a : Except String (Config × LaidOutChip F × ChipBudgetReport)) (d : Nat) :
+      Except String (Config × LaidOutChip F × ChipBudgetReport) :=
+    let cfg' : Config := { base with maxDegree := d }
+    match a, layOut cfg' source with
+    | .error _, .error err => .error err
+    | .error _, .ok laid' => .ok (cfg', laid', analyzeChip laid'.chip logBlowup extDegree)
+    | .ok best, .error _ => .ok best
+    | .ok (bestCfg, bestLaid, bestRep), .ok laid' =>
+        let rep' := analyzeChip laid'.chip logBlowup extDegree
+        if betterChipReport rep' bestRep then .ok (cfg', laid', rep')
+        else .ok (bestCfg, bestLaid, bestRep)
+  have hinv : ∀ (ds : List Nat) (acc : Except String (Config × LaidOutChip F × ChipBudgetReport)),
       (∀ c l r, acc = .ok (c, l, r) → source.Realizes l.chip) →
-      ∀ c l r,
-        ds.foldl (fun a d =>
-          let cfg' : Config := { base with maxDegree := d }
-          match a, layOut cfg' source with
-          | .error _, .error err => .error err
-          | .error _, .ok laid' => .ok (cfg', laid', analyzeChip laid'.chip logBlowup extDegree)
-          | .ok best, .error _ => .ok best
-          | .ok (bestCfg, bestLaid, bestRep), .ok laid' =>
-              let rep' := analyzeChip laid'.chip logBlowup extDegree
-              if betterChipReport rep' bestRep then .ok (cfg', laid', rep')
-              else .ok (bestCfg, bestLaid, bestRep)) acc = .ok (c, l, r) →
-        source.Realizes l.chip by
-    exact hinv (candidateMaxDegrees logBlowup isZk) (.error "no candidate degree budgets")
-      (fun _ _ _ h => by cases h) cfg laid rep hrun
-  intro ds
-  induction ds with
-  | nil =>
-      intro acc hacc c l r hfold
-      exact hacc c l r hfold
-  | cons d rest ih =>
-      intro acc hacc c l r hfold
-      simp only [List.foldl_cons] at hfold
-      apply ih _ _ c l r hfold
-      intro c' l' r' hstep
-      cases haccEq : acc with
-      | error e =>
-          rw [haccEq] at hstep
-          cases hlay : layOut { base with maxDegree := d } source with
-          | error _ => simp [hlay] at hstep
-          | ok laid' =>
-              simp only [hlay, Except.ok.injEq, Prod.mk.injEq] at hstep
-              rcases hstep with ⟨_, rfl, _⟩
-              exact layOut_correct hlay
-      | ok best =>
-          rcases best with ⟨bestCfg, bestLaid, bestRep⟩
-          rw [haccEq] at hstep
-          cases hlay : layOut { base with maxDegree := d } source with
-          | error _ =>
-              simp only [hlay, Except.ok.injEq, Prod.mk.injEq] at hstep
-              rcases hstep with ⟨_, rfl, _⟩
-              exact hacc bestCfg bestLaid bestRep haccEq
-          | ok laid' =>
-              simp only [hlay] at hstep
-              split_ifs at hstep
-              · simp only [Except.ok.injEq, Prod.mk.injEq] at hstep
+      ∀ c l r, ds.foldl step acc = .ok (c, l, r) → source.Realizes l.chip := by
+    intro ds
+    induction ds with
+    | nil =>
+        intro acc hacc c l r hfold
+        exact hacc c l r hfold
+    | cons d rest ih =>
+        intro acc hacc c l r hfold
+        simp only [List.foldl_cons] at hfold
+        apply ih _ _ c l r hfold
+        intro c' l' r' hstep
+        dsimp only [step] at hstep
+        cases haccEq : acc with
+        | error e =>
+            rw [haccEq] at hstep
+            cases hlay : layOut { base with maxDegree := d } source with
+            | error _ => simp [hlay] at hstep
+            | ok laid' =>
+                simp only [hlay, Except.ok.injEq, Prod.mk.injEq] at hstep
                 rcases hstep with ⟨_, rfl, _⟩
                 exact layOut_correct hlay
-              · simp only [Except.ok.injEq, Prod.mk.injEq] at hstep
+        | ok best =>
+            rcases best with ⟨bestCfg, bestLaid, bestRep⟩
+            rw [haccEq] at hstep
+            cases hlay : layOut { base with maxDegree := d } source with
+            | error _ =>
+                simp only [hlay, Except.ok.injEq, Prod.mk.injEq] at hstep
                 rcases hstep with ⟨_, rfl, _⟩
                 exact hacc bestCfg bestLaid bestRep haccEq
+            | ok laid' =>
+                simp only [hlay] at hstep
+                split_ifs at hstep
+                · simp only [Except.ok.injEq, Prod.mk.injEq] at hstep
+                  rcases hstep with ⟨_, rfl, _⟩
+                  exact layOut_correct hlay
+                · simp only [Except.ok.injEq, Prod.mk.injEq] at hstep
+                  rcases hstep with ⟨_, rfl, _⟩
+                  exact hacc bestCfg bestLaid bestRep haccEq
+  cases hcands : candidateMaxDegrees logBlowup isZk with
+  | nil =>
+      rw [hcands] at hrun
+      cases hrun
+  | cons d0 rest =>
+      rw [hcands] at hrun
+      cases hlay0 : layOut { base with maxDegree := d0 } source with
+      | error err0 =>
+          simp only [hlay0] at hrun
+          exact hinv rest (.error err0) (fun _ _ _ h => by cases h) cfg laid rep hrun
+      | ok laid0 =>
+          simp only [hlay0] at hrun
+          split_ifs at hrun with hshort
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at hrun
+            rcases hrun with ⟨_, rfl, _⟩
+            exact layOut_correct hlay0
+          · apply hinv rest (.ok ({ base with maxDegree := d0 }, laid0,
+              analyzeChip laid0.chip logBlowup extDegree)) _ cfg laid rep hrun
+            intro c l r heq
+            simp only [Except.ok.injEq, Prod.mk.injEq] at heq
+            rcases heq with ⟨_, rfl, _⟩
+            exact layOut_correct hlay0
 
 /-! ## 5. Executable Smoke Tests (`#guard`) & Axiom Pins -/
 

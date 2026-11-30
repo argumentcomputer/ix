@@ -357,6 +357,7 @@ jobs:
               - 'IxCC/lean-toolchain'
               - 'Aiur/**'
               - 'IxCK/**'
+              - 'Ix/Ixon/CircuitMeta.lean'
               - 'Ix/Compile/CircuitContract.lean'
               - 'Ix/Compile/CircuitContract/**'
               - 'Scripts/CheckCiFilters.lean'
@@ -978,6 +979,10 @@ jobs:
           printf '%s  Tests/Fixtures/compile-correct-closure-manifest.txt\n' "$pinned_cc" | sha256sum -c -
           lake env leanchecker \
             IxCK.Kernel.Audit.Roots \
+            IxCK.Kernel.Audit.RebaseAudit \
+            IxCK.Kernel.Audit.SilentAudit \
+            IxCK.Kernel.Audit.IndexedAudit \
+            IxCK.Kernel.Audit.TrieAudit \
             IxCK.Kernel.Admission.Audit \
             Ix.Ixon.Authenticated.Audit \
             Ix.Ixon.BlockOrder.Audit \
@@ -1471,8 +1476,8 @@ jobs:
 
   # The certified Fir-to-Aiur lowering package (`IxCCAiur/`): builds the
   # library, IxVM fixture guards, audit fences, and `ixcc-aiur` driver,
-  # checks CI filter coverage, and kernel-checks `IxCCAiur.Audit` and
-  # `IxCCAiur.IxVM.Soundness`.
+  # checks CI filter coverage, and kernel-checks `IxCCAiur.Audit`,
+  # `IxCCAiur.IxVM.Soundness`, and every certified optimization/spec root.
   ixcc-aiur:
     name: IxCCAiur lowering & audit
     needs: changes
@@ -1507,7 +1512,19 @@ jobs:
           lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures ixcc-aiur
           if [ "$IS_PUSH" != "true" ]; then
             lean --run Scripts/CheckCiFilters.lean
-            lake -d IxCCAiur env leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness
+            lake -d IxCCAiur env leanchecker \
+              IxCCAiur.Audit \
+              IxCCAiur.IxVM.Soundness \
+              IxCCAiur.FuelErase \
+              IxCCAiur.DeadFieldErase \
+              IxCCAiur.SplitFastpath \
+              IxCCAiur.PolyFunSpecialize \
+              IxCCAiur.PtrEqReflect \
+              IxCCAiur.BigNatProof \
+              IxCCAiur.KernelPrimSpec \
+              IxCCAiur.KernelPrimLink \
+              IxCCAiur.CompressionIntrinsicsProof \
+              IxCCAiur.Blake3KeyedSpec
           fi
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,

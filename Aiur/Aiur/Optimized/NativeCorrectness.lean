@@ -15,7 +15,8 @@ theorem GenericArtifact.native_entry_iff {prepared : Generic.Specialized source 
 Specialization, mandatory inlining, scoped compilation, physical layout, and
 deduplication are all included. -/
 theorem GenericArtifact.heap_complete {prepared : Generic.Specialized source entries}
-    (compiled : GenericArtifact prepared) {name : String} (selected : name ∈ entries)
+    (compiled : GenericArtifact prepared) (hfree : prepared.program.ptrEqFree = true)
+    {name : String} (selected : name ∈ entries)
     {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
     (evaluated : Generic.SourceSemantics.EvalFn source.world name args [] value heap)
     (encode : Nat → F) (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j) :
@@ -27,7 +28,7 @@ theorem GenericArtifact.heap_complete {prepared : Generic.Specialized source ent
   have coreEval := (compiled.native_entry_iff selected).mp evaluated
   obtain ⟨wires, output, arguments, decoded, formed, free, rom, valid, derived⟩ :=
     model.heap_complete stages.1 stages.2.1 originalEnums (compiled.inlined.valid.2.2 name selected).2
-      (coreEval.toExact_of_ptrEqFree (compiled.inlined.program_ptrEqFree prepared.program_ptrEqFree))
+      (coreEval.toExact_of_ptrEqFree (compiled.inlined.program_ptrEqFree hfree))
       encode distinct
   have sameEnums : compiled.system.enums = compiled.artifact.unmerged.enums :=
     compiled.artifact.deduplication.2.2.2.2.2.1
@@ -55,7 +56,8 @@ theorem GenericArtifact.heap_sound {prepared : Generic.Specialized source entrie
   exact ⟨value, heap, (compiled.native_entry_iff selected).mpr evaluated, related⟩
 
 theorem GenericArtifact.checker_heap_complete [Fintype F] {prepared : Generic.Specialized source entries}
-    (compiled : GenericArtifact prepared) {name : String} (selected : name ∈ entries)
+    (compiled : GenericArtifact prepared) (hfree : prepared.program.ptrEqFree = true)
+    {name : String} (selected : name ∈ entries)
     {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
     (evaluated : Generic.SourceSemantics.EvalFn source.world name args [] value heap)
     (capacity : heap.length ≤ Fintype.card F) :
@@ -64,12 +66,13 @@ theorem GenericArtifact.checker_heap_complete [Fintype F] {prepared : Generic.Sp
       output.decode compiled.system.enums = some (value.mapAddress encode) ∧
       compiled.system.check rom ⟨name, wires, output⟩ rows = .ok () := by
   obtain ⟨encode, distinct⟩ := heap_address_embedding heap capacity
-  obtain ⟨wires, output, arguments, decoded, derived⟩ := compiled.heap_complete selected evaluated encode distinct
+  obtain ⟨wires, output, arguments, decoded, derived⟩ := compiled.heap_complete hfree selected evaluated encode distinct
   obtain ⟨rom, rows, checked⟩ := (compiled.system.check_entry_iff compiled.artifact.wellFormed).mpr derived
   exact ⟨encode, wires, output, rom, rows, arguments, decoded, checked⟩
 
 theorem GenericArtifact.checkerMemo_heap_complete [Fintype F] {prepared : Generic.Specialized source entries}
-    (compiled : GenericArtifact prepared) {name : String} (selected : name ∈ entries)
+    (compiled : GenericArtifact prepared) (hfree : prepared.program.ptrEqFree = true)
+    {name : String} (selected : name ∈ entries)
     {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
     (evaluated : Generic.SourceSemantics.EvalFn source.world name args [] value heap)
     (capacity : heap.length ≤ Fintype.card F) :
@@ -79,7 +82,7 @@ theorem GenericArtifact.checkerMemo_heap_complete [Fintype F] {prepared : Generi
       compiled.system.checkMemo rom ⟨name, wires, output⟩ rows = .ok () := by
   obtain ⟨encode, distinct⟩ := heap_address_embedding heap capacity
   obtain ⟨wires, output, arguments, decoded, derived⟩ :=
-    (compiled.heap_complete selected evaluated encode distinct).memo
+    (compiled.heap_complete hfree selected evaluated encode distinct).memo
   obtain ⟨rom, rows, checked⟩ := (compiled.system.checkMemo_entry_iff compiled.artifact.wellFormed).mpr derived
   exact ⟨encode, wires, output, rom, rows, arguments, decoded, checked⟩
 
@@ -128,6 +131,7 @@ theorem GenericArtifact.check_sound {prepared : Generic.Specialized source entri
 integer checker. No reference-compiler run is required. -/
 theorem ModulesArtifact.check_complete [Fintype F] {program : Modules.Program F}
     {prepared : Modules.Prepared program} (compiled : ModulesArtifact prepared)
+    (hfree : compiled.specialized.program.ptrEqFree = true)
     (evaluated : prepared.EvalFn name args value heap) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
       DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
@@ -135,7 +139,7 @@ theorem ModulesArtifact.check_complete [Fintype F] {program : Modules.Program F}
       compiled.check rom name wires output rows = .ok () := by
   obtain ⟨entry, selected, evaluated⟩ := evaluated
   obtain ⟨encode, wires, output, rom, rows, arguments, decoded, checked⟩ :=
-    compiled.circuit.checker_heap_complete (Modules.Prepared.entry_mem selected) evaluated capacity
+    compiled.circuit.checker_heap_complete hfree (Modules.Prepared.entry_mem selected) evaluated capacity
   refine ⟨encode, wires, output, rom, rows, arguments, decoded, ?_⟩
   simp only [ModulesArtifact.check, selected]
   exact Artifact.check_iff.mpr ⟨by
@@ -143,6 +147,7 @@ theorem ModulesArtifact.check_complete [Fintype F] {program : Modules.Program F}
 
 theorem ModulesArtifact.checkMemo_complete [Fintype F] {program : Modules.Program F}
     {prepared : Modules.Prepared program} (compiled : ModulesArtifact prepared)
+    (hfree : compiled.specialized.program.ptrEqFree = true)
     (evaluated : prepared.EvalFn name args value heap) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
       DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
@@ -150,7 +155,7 @@ theorem ModulesArtifact.checkMemo_complete [Fintype F] {program : Modules.Progra
       compiled.checkMemo rom name wires output rows = .ok () := by
   obtain ⟨entry, selected, evaluated⟩ := evaluated
   obtain ⟨encode, wires, output, rom, rows, arguments, decoded, checked⟩ :=
-    compiled.circuit.checkerMemo_heap_complete (Modules.Prepared.entry_mem selected) evaluated capacity
+    compiled.circuit.checkerMemo_heap_complete hfree (Modules.Prepared.entry_mem selected) evaluated capacity
   refine ⟨encode, wires, output, rom, rows, arguments, decoded, ?_⟩
   simp only [ModulesArtifact.checkMemo, selected]
   exact Artifact.checkMemo_iff.mpr ⟨by
@@ -158,23 +163,25 @@ theorem ModulesArtifact.checkMemo_complete [Fintype F] {program : Modules.Progra
 
 theorem ModulesArtifact.run_complete [Fintype F] {program : Modules.Program F}
     {prepared : Modules.Prepared program} (compiled : ModulesArtifact prepared)
+    (hfree : compiled.specialized.program.ptrEqFree = true)
     {hints : prepared.environment.source.HintProvider}
     (executed : prepared.run name args fuel hints = .ok (value, heap)) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
       DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
       output.decode compiled.circuit.system.enums = some (value.mapAddress encode) ∧
       compiled.check rom name wires output rows = .ok () :=
-  compiled.check_complete (Modules.Prepared.run_heap_spec executed) capacity
+  compiled.check_complete hfree (Modules.Prepared.run_heap_spec executed) capacity
 
 theorem ModulesArtifact.runMemo_complete [Fintype F] {program : Modules.Program F}
     {prepared : Modules.Prepared program} (compiled : ModulesArtifact prepared)
+    (hfree : compiled.specialized.program.ptrEqFree = true)
     {hints : prepared.environment.source.HintProvider}
     (executed : prepared.run name args fuel hints = .ok (value, heap)) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
       DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
       output.decode compiled.circuit.system.enums = some (value.mapAddress encode) ∧
       compiled.checkMemo rom name wires output rows = .ok () :=
-  compiled.checkMemo_complete (Modules.Prepared.run_heap_spec executed) capacity
+  compiled.checkMemo_complete hfree (Modules.Prepared.run_heap_spec executed) capacity
 
 theorem ModulesArtifact.check_sound {program : Modules.Program F} {prepared : Modules.Prepared program}
     (compiled : ModulesArtifact prepared)

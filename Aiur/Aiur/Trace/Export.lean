@@ -4,6 +4,7 @@ import Aiur.Optimized.Activation
 import Aiur.Optimized.Physical
 import Aiur.Optimized.Grouping.Plan
 import Aiur.Optimized.EndToEnd
+import Aiur.Optimized.DegreeBudget
 import Aiur.Optimized.Depth.Basic
 import Aiur.Optimized.Depth.Classify
 import Aiur.Optimized.Depth.Grouped
@@ -174,23 +175,25 @@ structure Replay (F : Type) where
   chip : Circuit.Chip F
   columns : List Nat
 
-def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
-    (func : Function F) (validateInputs : Bool := true) : Except String (Replay F) := do
-  let source ← Compiler.function program config func validateInputs
+def replayFunctionFromSource [Field F] [DecidableEq F] (config : Config)
+    (source : Compiler.Result F) : Except String (Replay F) := do
   let aliases ← resolveAliases source.chip
-  let propagatedScopes := if config.propagateScopes then ScopedPropagation.transform aliases else aliases
+  let propagatedScopes := if config.propagateScopes then ScopedPropagation.transformIndexed aliases else aliases
   let simplified := if config.simplifyConstraints then (ConstraintElimination.run propagatedScopes).chip
     else propagatedScopes
   let degree ← Degree.boundState config simplified
   let layout := allocateColumns config degree.chip
   let merged := (LookupMerging.run config degree.chip layout).chip
   if config.propagateValues then
-    let propagated := Propagation.propagate merged merged.numVars (.identity merged)
-    let used := propagated.chip.variables
-    let columns := (List.range propagated.chip.numVars).filter (used.contains ·)
-    return ⟨source, degree, layout, Propagation.compact propagated.chip columns, columns⟩
+    let (propagated, columns) ← Propagation.runWithColumns merged
+    return ⟨source, degree, layout, propagated.chip, columns⟩
   else
     return ⟨source, degree, layout, merged, List.range merged.numVars⟩
+
+def replayFunction [Field F] [DecidableEq F] (program : Program F) (config : Config)
+    (func : Function F) (validateInputs : Bool := true) : Except String (Replay F) := do
+  let source ← Compiler.function program config func validateInputs
+  replayFunctionFromSource config source
 
 /-- Check a replay against the certified layout and write its population
 plan. Equality checks fail closed if either compiler evolves without updating
@@ -380,11 +383,49 @@ def exportSafetyError [Field F] [DecidableEq F]
     | some c => s!"non-boolean lookup enable in exported circuit {c.name}"
     | none => "exported trace section failed safety gate"
 
+/-- Serialize the population plans, activated depth chips, and checked function
+groups into the format-v3 trace section byte array. Shared by pure
+`exportTraceSection` and `exportPreparedPlanTimedIO` so output is byte-identical. -/
+private def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (original : Execution.Bytecode F) (cfg : Depth.Config)
+    (system : Circuit.System F) {id : String → Except String Nat}
+    (plan : Grouping.Plan system id)
+    (replays : Option (List (Except String (Replay F))) := none) : Except String ByteArray := do
+  let replaysArr := replays.map List.toArray
+  Ixon.run do
+    nat planVersion
+    encoding.putModulus modulus
+    nats cfg.limbs
+    withNodesWithEncoding encoding (modulus := some modulus) do
+      listP ((program.functions.zip artifact.layouts).zip original.functions).zipIdx
+          fun (((func, layout), code), index) => do
+        unless func.name == code.name do throw "trace bytecode function order mismatch"
+        let replay ← match replaysArr with
+          | some arr => MonadExcept.ofExcept (arr[index]?.getD (throw "missing trace replay"))
+          | none => MonadExcept.ofExcept (replayFunction program artifact.config func
+              (artifact.entries.contains func.name))
+        putFunctionOf encode artifact.config func replay layout (physical.representative func.name) code
+      listP (system.chips.zip physical.system.chips) fun (chip, source) => do
+        putChip encode chip
+        putDepth cfg source
+      listP plan.groups fun p => putGroup encode p.checked.layout
+
+/-- True when single-chip `C2` lookup-slot compaction strictly reduces the
+lookup count of `c` without inflating chip width beyond one column per two
+saved lookup slots. -/
+private def singletonC2Profitable (c : Circuit.Chip F) (layout : Grouping.Layout F) : Bool :=
+  let origLookups := c.sends.length + c.memory.length
+  layout.sends.length < origLookups &&
+    layout.width ≤ c.numVars + 1 + (origLookups - layout.sends.length) / 2
+
 /-- The trace section for the depth configuration `cfg`, exempt-SCC measures
 `measures`, and the package bytecode `bytecode` (`exportBytecode`): population
 plans for every function of `original`, the activated depth circuits
 (`Depth.system` of the physical circuits), and the checked function groups over
-them. -/
+them. Supports both multi-member groups and profitable singleton `C2` lookup
+compaction groups (`chips.length == 1` with `singletonC2Profitable`). -/
 def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (modulus : Nat) (encode : F → Nat)
     (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
@@ -394,20 +435,37 @@ def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
     (replays : Option (List (Except String (Replay F))) := none) : Except String ByteArray := do
   let system := Depth.system cfg physical.system
   let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
-  let id := fun name => if callableNames.contains name then pure (callableNames.idxOf name)
-    else throw s!"unknown grouped callable {name}"
+  let callableMap : Std.HashMap String Nat :=
+    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
+      if m.contains nm then m else m.insert nm idx
+  let id := fun name => match callableMap[name]? with
+    | some idx => pure idx
+    | none => throw s!"unknown grouped callable {name}"
   let mut used : List String := []
   let mut selected : List (String × List (Circuit.Chip F)) := []
   for (name, names) in groups do
     let names := (names.map physical.representative).dedup
     let chips := system.chips.filter fun c =>
       names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
-    if chips.length < 2 then continue
-    used := used ++ chips.map (·.name)
-    selected := selected ++ [(name, chips)]
-  let packed ← selected.parMapM fun (name, chips) => do
-    return (⟨chips, ← Grouping.compile name id chips⟩ : Grouping.Packed F id)
-  let plan ← Grouping.preparePlan system id packed
+    match chips with
+    | [] => continue
+    | [c] =>
+      if name == c.name || c.sends.length + c.memory.length < 2 then continue
+      used := used ++ [c.name]
+      selected := selected ++ [(name, [c])]
+    | _ =>
+      used := used ++ chips.map (·.name)
+      selected := selected ++ [(name, chips)]
+  let packedOpt ← selected.parMapM fun (name, chips) => do
+    let res ← Grouping.compile name id chips
+    match chips with
+    | [c] =>
+      if singletonC2Profitable c res.layout then
+        return some (⟨[c], res⟩ : Grouping.Packed F id)
+      else
+        return none
+    | cs => return some (⟨cs, res⟩ : Grouping.Packed F id)
+  let plan ← Grouping.preparePlan system id (packedOpt.filterMap _root_.id)
   -- Enforce all executable exporter safety certificates (`PlanCertificate`, both
   -- halves of the depth certificate, `cfg.bits ≤ 24`, `Plan.WellFormedActivation`,
   -- callable/circuit/group name distinctness, and boolean lookup enables) before
@@ -434,6 +492,134 @@ def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
         putDepth cfg source
       listP plan.groups fun p => putGroup encode p.checked.layout
   return trace
+
+/-- Timed `IO` mirror of `exportPreparedPlanWithEncoding` that runs the exact
+same pure steps, emits byte-identical output, and reports per-substep
+millisecond timings (`depth`, `depthSys`, `group`, `preparePlan`, `planCert`,
+`enables`, `depthPlan`, `serialize`). -/
+def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (exported : Execution.Export F) (groups : List (String × List String) := [])
+    (replays : Option (List (Except String (Replay F))) := none) :
+    IO (Execution.Export F × ByteArray) := do
+  let t0 ← IO.monoMsNow
+  let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
+  let t1 ← IO.monoMsNow
+  let system := Depth.system cfg physical.system
+  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  let callableMap : Std.HashMap String Nat :=
+    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
+      if m.contains nm then m else m.insert nm idx
+  let id := fun name => match callableMap[name]? with
+    | some idx => pure idx
+    | none => throw s!"unknown grouped callable {name}"
+  let mut used : List String := []
+  let mut selected : List (String × List (Circuit.Chip F)) := []
+  for (name, names) in groups do
+    let names := (names.map physical.representative).dedup
+    let chips := system.chips.filter fun c =>
+      names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
+    match chips with
+    | [] => continue
+    | [c] =>
+      if name == c.name || c.sends.length + c.memory.length < 2 then continue
+      used := used ++ [c.name]
+      selected := selected ++ [(name, [c])]
+    | _ =>
+      used := used ++ chips.map (·.name)
+      selected := selected ++ [(name, chips)]
+  let t2 ← IO.monoMsNow
+  let groupTasks ← selected.mapM fun (name, chips) =>
+    IO.asTask (prio := .default) do
+      let gs ← IO.monoMsNow
+      let res ← IO.ofExcept (Grouping.compile name id chips)
+      let ge ← IO.monoMsNow
+      let kept : Option (Grouping.Packed F id) := match chips with
+        | [c] =>
+          if singletonC2Profitable c res.layout then some ⟨[c], res⟩
+          else none
+        | cs => some ⟨cs, res⟩
+      pure (kept, name, chips.length, ge - gs)
+  let mut packed : List (Grouping.Packed F id) := []
+  let mut keptSingles : Nat := 0
+  let mut maxGrpMs : Nat := 0
+  let mut maxGrpDesc : String := "none"
+  for task in groupTasks do
+    let (p?, gname, gsz, gms) ← match ← IO.wait task with
+      | .ok v => pure v
+      | .error err => throw err
+    if let some p := p? then
+      packed := packed ++ [p]
+      if gsz == 1 then keptSingles := keptSingles + 1
+    if gms > maxGrpMs then
+      maxGrpMs := gms
+      maxGrpDesc := s!"{gname}({gsz}m,{gms}ms)"
+  let t3 ← IO.monoMsNow
+  IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
+    c2Singles={keptSingles}, slowest={maxGrpDesc})"
+  let plan ← IO.ofExcept (Grouping.preparePlan system id packed)
+  let t4 ← IO.monoMsNow
+  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
+    throw (IO.userError "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)")
+  let t5 ← IO.monoMsNow
+  let enableOrder := system.chips.toArray.qsort fun a b => a.constraints.length > b.constraints.length
+  let mut enableTasks : Array (Task (Except IO.Error (String × Bool × Nat))) :=
+    Array.emptyWithCapacity enableOrder.size
+  for c in enableOrder do
+    let t ← IO.asTask (prio := .default) do
+      let es ← IO.monoMsNow
+      let ok ← IO.lazyPure fun _ => Tiling.Bridge.checkChipEnables c
+      let ee ← IO.monoMsNow
+      let dt := ee - es
+      if dt ≥ 5000 then
+        IO.println s!"[slow-enables] {c.name}: {dt}ms \
+          (cs={c.constraints.length} sends={c.sends.length} mem={c.memory.length} ok={ok})"
+      pure (c.name, ok, dt)
+    enableTasks := enableTasks.push t
+  let mut enablesChecked : List (String × Bool) := []
+  let mut maxEnMs : Nat := 0
+  let mut maxEnDesc : String := "none"
+  for task in enableTasks do
+    let (cname, ok, ems) ← match ← IO.wait task with
+      | .ok v => pure v
+      | .error err => throw err
+    enablesChecked := (cname, ok) :: enablesChecked
+    if ems > maxEnMs then
+      maxEnMs := ems
+      maxEnDesc := s!"{cname}({ems}ms)"
+  let t6 ← IO.monoMsNow
+  IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
+  let safetyOk :=
+    physical.checkDepthPlan program cfg measures plan &&
+      allDistinctNames callableNames &&
+      allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) &&
+      enablesChecked.all (·.2)
+  unless safetyOk do
+    let badList := enablesChecked.filter (!·.2)
+    match badList with
+    | (badName, _) :: _ =>
+        if physical.checkDepthPlan program cfg measures plan &&
+            allDistinctNames callableNames &&
+            allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) then
+          IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
+          for (nm, _) in badList.take 3 do
+            if let some badChip := system.chips.find? (·.name == nm) then
+              IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
+          throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
+        else
+          throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+    | [] =>
+        throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+  let t7 ← IO.monoMsNow
+  let trace ← IO.ofExcept (serializeTraceSection encoding modulus encode program artifact physical
+    exported.bytecode cfg system plan replays)
+  let t8 ← IO.monoMsNow
+  IO.println s!"export-plan: depth={t1 - t0}ms, depthSys={t2 - t1}ms, \
+    group={t3 - t2}ms (n={selected.length}, kept={packed.length}, c2Singles={keptSingles}, slowest={maxGrpDesc}), \
+    preparePlan={t4 - t3}ms, planCert={t5 - t4}ms, enables={t6 - t5}ms, \
+    depthPlan={t7 - t6}ms, serialize={t8 - t7}ms"
+  return ({ exported with bytecode }, trace)
 
 /-- The trace section of an artifact (`exportTraceSection`), with `exported`
 carrying the range maps (`exportBytecode`), which the package must carry. -/
@@ -526,6 +712,212 @@ def exportPlanParallelWide [Field F] [DecidableEq F] (modulus : Nat) (encode : F
     (groups : List (String × List String) := []) (config : Config := {}) :
     IO (Execution.Export F × ByteArray) :=
   exportPlanParallelWithEncoding .wide modulus encode source entries exported groups config
+
+private def exprWeight : Expr F → Nat
+  | .literal _ | .var _ => 1
+  | .tuple xs | .construct _ _ xs | .call _ xs => 1 + (xs.map exprWeight).sum
+  | .project x _ | .store x | .load x | .hint _ x _ | .neg x => 1 + exprWeight x
+  | .letValue _ x b | .binary _ x b | .assertEq _ x b | .ptrEq x b => 1 + exprWeight x + exprWeight b
+  | .matchValue x arms => 1 + exprWeight x + (arms.map fun a => exprWeight a.2).sum
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | have h := List.sizeOf_lt_of_mem ‹_ ∈ _›; first | omega | cases ‹_ × _›; simp_all only [Prod.mk.sizeOf_spec]; omega
+
+private def parMapMLpt {α β : Type} (weight : α → Nat) (xs : List α)
+    (f : α → Except String β) : Except String (List β) := do
+  let indexed := xs.zipIdx.toArray
+  let order := indexed.qsort fun a b => weight a.1 > weight b.1
+  let tasks := order.map fun (x, i) =>
+    (i, Task.spawn (prio := .default) fun _ => f x)
+  let mut out : Array (Option β) := Array.replicate indexed.size none
+  for (i, t) in tasks do
+    let v ← t.get
+    out := out.set! i (some v)
+  out.toList.mapM fun
+    | some v => .ok v
+    | none => .error "internal LPT task ordering error"
+
+/-- Result of `compileAndReplayPar`, carrying the already-proved `typecheck`
+certificate so downstream execution bytecode compilation skips re-checking. -/
+structure CompiledPar (F : Type) [Field F] [DecidableEq F] where
+  program : Program F
+  typechecked : typecheck program = .ok ()
+  artifact : Artifact F
+  replays : List (Except String (Replay F))
+  maxChosenDegree : Nat
+
+private def layoutAndReplayFromSrc [Field F] [DecidableEq F]
+    (config : Config) (perChipDegreeBudget : Bool) (logBlowup extDegree : Nat) (isZk : Bool)
+    (src : Compiler.Result F) : Except String (LaidOutChip F × Replay F × Nat) := do
+  if perChipDegreeBudget then
+    let (chosenCfg, laid, _) ←
+      DegreeBudget.layOutQuotientAwareWithReplay src.chip logBlowup config extDegree isZk
+    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
+    pure (laid.toCheckedLayout.toLaidOutChip, replay, chosenCfg.maxDegree)
+  else
+    let pre ← preDegree config src.chip
+    let laid ← checkedLayOutFromPreWithReplay config src.chip pre
+    let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
+    pure (laid.toCheckedLayout.toLaidOutChip, replay, config.maxDegree)
+
+private def layoutAndReplayOne [Field F] [DecidableEq F]
+    (ctx : Optimized.Compiler.Ctx F) (entries : List String) (config : Config)
+    (perChipDegreeBudget : Bool) (logBlowup extDegree : Nat) (isZk : Bool)
+    (func : Function F) : Except String (LaidOutChip F × Replay F × Nat) := do
+  let src ← Compiler.functionFast ctx config func (entries.contains func.name)
+  layoutAndReplayFromSrc config perChipDegreeBudget logBlowup extDegree isZk src
+
+private def finishCompiledPar [Field F] [DecidableEq F]
+    (program : Program F) (htc : typecheck program = .ok ()) (entries : List String)
+    (config : Config) (perChipDegreeBudget : Bool)
+    (pairs : List (LaidOutChip F × Replay F × Nat)) : Except String (CompiledPar F) := do
+  let layouts := pairs.map (·.1)
+  let replays := pairs.map (fun p => Except.ok p.2.1)
+  let maxChosenDeg := pairs.foldl (fun acc p => max acc p.2.2) 3
+  let artifactConfig : Config :=
+    { config with maxDegree := if perChipDegreeBudget then maxChosenDeg else config.maxDegree }
+  let initial : Circuit.System F := ⟨layouts.map (·.chip), program.enums, program.tables, program.maps⟩
+  let deduplicate : Except String (Dedup.CheckedResult initial entries) :=
+    if config.deduplicate then Dedup.run initial entries
+    else Dedup.certify initial entries (Dedup.identity initial)
+  let result ← deduplicate
+  let _ ← (Circuit.checkChips [] result.system.chips).mapError reprStr
+  if h : result.system.chips.all (fun chip => decide
+      (chip.stats.maxConstraintDegree ≤ artifactConfig.maxDegree ∧
+       chip.stats.maxLookupDegree ≤ 2 ∧
+       chip.maxLookupGuardDegree ≤ 1)) = true then
+    let artifact : Artifact F := {
+      config := artifactConfig, entries, layouts, system := result.system
+      representatives := result.representatives, unmerged := initial
+      deduplication := result.certificate
+      degreeBound := by
+        intro chip member
+        exact of_decide_eq_true (List.all_eq_true.mp h chip member)
+    }
+    return { program, typechecked := htc, artifact, replays, maxChosenDegree := maxChosenDeg }
+  else throw "optimized degree bound failed"
+
+/-- Single-pass parallel compilation + population replay, with optional per-chip
+quotient-aware degree budgeting (`DegreeBudget.layOutQuotientAware`).
+Runs `Trace.Compiler.function` once per function (LPT-ordered by AST weight),
+lays out each chip via either fixed `config` or per-chip
+`DegreeBudget.layOutQuotientAware`, and constructs both the certified
+`Optimized.Artifact F` and the matching `Replay F` list in one parallel pass. -/
+def compileAndReplayPar [Field F] [DecidableEq F]
+    (source : Generic.Source F) (entries : List String)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := false)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    Except String (CompiledPar F) := do
+  let specialized ← Generic.specialize source entries
+  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1 specialized.inlineNames entries
+  let program := inlined.program
+  let effectiveMaxDeg :=
+    if perChipDegreeBudget then DegreeBudget.effectiveMaxDegree logBlowup isZk
+    else config.maxDegree
+  if effectiveMaxDeg < 3 then
+    throw "the optimized compiler requires a degree cap of at least three"
+  for entry in entries do
+    if (program.findFunction? entry).isNone then throw s!"unknown entrypoint {entry}"
+    let _ ← (checkEntry program entry).mapError reprStr
+  for declaration in program.enums do
+    let _ ← (Circuit.checkEnumTags F declaration).mapError reprStr
+  let ctx := Optimized.Compiler.Ctx.ofProgram program
+  let pairs ← parMapMLpt (fun f => exprWeight f.body) program.functions
+    (layoutAndReplayOne ctx entries config perChipDegreeBudget logBlowup extDegree isZk)
+  finishCompiledPar program inlined.valid.1 entries config perChipDegreeBudget pairs
+
+/-- Timed IO wrapper around `compileAndReplayPar` reporting exact per-stage
+milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
+`checkChips`). -/
+def compileAndReplayParTimedIO [Field F] [DecidableEq F]
+    (source : Generic.Source F) (entries : List String)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := false)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    IO (CompiledPar F) := do
+  let t0 ← IO.monoMsNow
+  let specialized ← IO.ofExcept (Generic.specialize source entries)
+  let t1 ← IO.monoMsNow
+  let inlined ← IO.ofExcept (Inlining.prepareChecked specialized.program specialized.valid.1
+    specialized.inlineNames entries)
+  let t2 ← IO.monoMsNow
+  let program := inlined.program
+  let effectiveMaxDeg :=
+    if perChipDegreeBudget then DegreeBudget.effectiveMaxDegree logBlowup isZk
+    else config.maxDegree
+  if effectiveMaxDeg < 3 then
+    throw (IO.userError "the optimized compiler requires a degree cap of at least three")
+  for entry in entries do
+    if (program.findFunction? entry).isNone then throw (IO.userError s!"unknown entrypoint {entry}")
+    let _ ← IO.ofExcept ((checkEntry program entry).mapError reprStr)
+  for declaration in program.enums do
+    let _ ← IO.ofExcept ((Circuit.checkEnumTags F declaration).mapError reprStr)
+  let ctx := Optimized.Compiler.Ctx.ofProgram program
+  let indexed := program.functions.zipIdx.toArray
+  let order := indexed.qsort fun a b => exprWeight a.1.body > exprWeight b.1.body
+  let mut tasks : Array (Nat × String × Task (Except IO.Error (LaidOutChip F × Replay F × Nat × Nat))) :=
+    Array.emptyWithCapacity order.size
+  for (func, i) in order do
+    let t ← IO.asTask (prio := .default) do
+      let s0 ← IO.monoMsNow
+      let src ← IO.ofExcept (Compiler.functionFast ctx config func (entries.contains func.name))
+      let s1 ← IO.monoMsNow
+      let res ← IO.ofExcept (layoutAndReplayFromSrc config perChipDegreeBudget
+        logBlowup extDegree isZk src)
+      let s2 ← IO.monoMsNow
+      if s2 - s0 ≥ 10000 then
+        IO.println s!"[slow-chip] {func.name}: src={s1 - s0}ms layout={s2 - s1}ms \
+          (eqs={src.chip.equations.size} roles={src.chip.roles.size} choices={src.chip.choices.size})"
+      return (res.1, res.2.1, res.2.2, s2 - s0)
+    tasks := tasks.push (i, func.name, t)
+  let mut out : Array (Option (LaidOutChip F × Replay F × Nat)) := Array.replicate indexed.size none
+  let mut slowestName := "none"
+  let mut slowestMs : Nat := 0
+  for (i, fname, t) in tasks do
+    let (laid, replay, deg, dt) ← IO.ofExcept t.get
+    if dt > slowestMs then
+      slowestMs := dt
+      slowestName := fname
+    out := out.set! i (some (laid, replay, deg))
+  let pairs ← IO.ofExcept (out.toList.mapM fun
+    | some v => .ok v
+    | none => .error "internal LPT task ordering error")
+  let t3 ← IO.monoMsNow
+  let layouts := pairs.map (·.1)
+  let replays := pairs.map (fun p => Except.ok p.2.1)
+  let maxChosenDeg := pairs.foldl (fun acc p => max acc p.2.2) 3
+  let artifactConfig : Config :=
+    { config with maxDegree := if perChipDegreeBudget then maxChosenDeg else config.maxDegree }
+  let initial : Circuit.System F := ⟨layouts.map (·.chip), program.enums, program.tables, program.maps⟩
+  let result ← IO.ofExcept (
+    if config.deduplicate then Dedup.run initial entries
+    else Dedup.certify initial entries (Dedup.identity initial))
+  let t4 ← IO.monoMsNow
+  let _ ← IO.ofExcept ((Circuit.checkChips [] result.system.chips).mapError reprStr)
+  let t5 ← IO.monoMsNow
+  IO.println s!"compile-par: specialize={t1 - t0}ms, inline={t2 - t1}ms, \
+    parLayoutReplay={t3 - t2}ms (n={indexed.size}, slowest={slowestName}({slowestMs}ms)), \
+    dedup={t4 - t3}ms, checkChips={t5 - t4}ms"
+  if h : result.system.chips.all (fun chip => decide
+      (chip.stats.maxConstraintDegree ≤ artifactConfig.maxDegree ∧
+       chip.stats.maxLookupDegree ≤ 2 ∧
+       chip.maxLookupGuardDegree ≤ 1)) = true then
+    let artifact : Artifact F := {
+      config := artifactConfig, entries, layouts, system := result.system
+      representatives := result.representatives, unmerged := initial
+      deduplication := result.certificate
+      degreeBound := by
+        intro chip member
+        exact of_decide_eq_true (List.all_eq_true.mp h chip member)
+    }
+    return { program, typechecked := inlined.valid.1, artifact, replays, maxChosenDegree := maxChosenDeg }
+  else throw (IO.userError "optimized degree bound failed")
 
 section SelfTests
 

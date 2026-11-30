@@ -671,6 +671,7 @@ def nodeTag : Expr F → String
   | .builtin (.assertEq _) _ => "assert"
   | .builtin (.ascribe _) _ => "ascribe"
   | .builtin (.debug _) _ => "debug"
+  | .builtin .ptrEq _ => "ptr_eq"
   | .project _ i => s!"project {i}"
   | .letValue _ _ _ => "let"
   | .store _ => "store"

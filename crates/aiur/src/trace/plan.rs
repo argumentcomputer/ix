@@ -338,6 +338,7 @@ impl<F: Copy + Eq> Arithmetic<F> {
   }
 }
 
+#[derive(Clone)]
 enum Node<F> {
   Arithmetic(Arithmetic<F>),
   Inverse(Value<F>),
@@ -362,12 +363,14 @@ impl<F: Copy + Eq> Node<F> {
     }
   }
 }
+#[derive(Clone)]
 struct Kernel<F> {
   guard: Value<F>,
   start: usize,
   width: usize,
   node: Node<F>,
 }
+#[derive(Clone)]
 struct Write<F> {
   guard: Value<F>,
   column: usize,
@@ -564,6 +567,51 @@ impl<B: FieldBackend> FillPlan<B> {
     b.plan
   }
 
+  /// Clone this fill plan keeping only the writes into `needed` columns and
+  /// the live kernels that feed them. Used by `depth_ranges` to avoid
+  /// populating dead non-gap columns when counting depth gap limbs upfront.
+  #[cfg(feature = "stark")]
+  pub(super) fn prune_for_columns(&self, needed: &[bool]) -> Self {
+    let writes: Vec<Write<B::Element>> = self
+      .writes
+      .iter()
+      .filter(|w| needed.get(w.column).copied().unwrap_or(false))
+      .cloned()
+      .collect();
+    let mut live = vec![false; self.scratch];
+    for w in &writes {
+      for v in [w.guard, w.value] {
+        if let Value::Slot(i) = v {
+          live[i] = true;
+        }
+      }
+    }
+    for k in self.kernels.iter().rev() {
+      if live[k.start..k.start + k.width].iter().any(|v| *v) {
+        for v in k.node.sources().into_iter().chain([k.guard]) {
+          if let Value::Slot(i) = v {
+            live[i] = true;
+          }
+        }
+      }
+    }
+    let kernels = self
+      .kernels
+      .iter()
+      .filter(|k| live[k.start..k.start + k.width].iter().any(|v| *v))
+      .cloned()
+      .collect();
+    Self {
+      function: self.function,
+      field: self.field,
+      inputs: self.inputs,
+      output: self.output,
+      scratch: self.scratch,
+      kernels,
+      writes,
+    }
+  }
+
   pub(super) fn fill(
     &self,
     record: &Execution<B>,
@@ -669,15 +717,14 @@ impl<B: FieldBackend> FillPlan<B> {
           )
           .ok()
           .ok_or("ROM address overflow")?;
-          let cell = &record
+          let words = record
             .memory
-            .get_by_width(k.width, address)
-            .ok_or("missing recorded load")?
-            .cell;
-          if cell.value.len() != k.width {
+            .words_by_width(k.width, address)
+            .ok_or("missing recorded load")?;
+          if words.len() != k.width {
             return Err("ROM load shape mismatch".into());
           }
-          scratch[k.start..k.start + k.width].copy_from_slice(cell.value);
+          scratch[k.start..k.start + k.width].copy_from_slice(words);
         },
         Node::Hint { instruction, key } => {
           let site = record.hints.sites[self.function][*instruction]

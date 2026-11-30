@@ -1,4 +1,5 @@
 import IxCCAiur.TypedRep
+import IxCCAiur.PtrEqReflect
 import IxCCAiur.Peephole
 import Aiur.Library.U32
 
@@ -168,6 +169,41 @@ def subBorrow56Fn (usePair : Bool) : Fn :=
         [addE (vE "lo") (mulE (litE natLimit) (vE "b7")), vE "z"]) <|
       .tuple [mulE (vE "b7") (vE "lo"), vE "b7"] }
 
+/-- `sub_borrow_u8(x y : Field) -> (Field, Field)`: for `x, y < 256`, returns
+`(x - y, 1)` when `x ≥ y`, and `(0, 0)` when `x < y`.
+Uses `z = x - y + 256 ∈ [1, 511]` with `bytes_le` + 1 byte lookup (7× fewer lookups
+than `sub_borrow_56`). -/
+def subBorrowU8Fn (usePair : Bool) : Fn :=
+  { name := "sub_borrow_u8", params := [("x", .field), ("y", .field)],
+    result := .tuple [.field, .field], isInline := false
+    body :=
+      letE "z" (addE (subE (vE "x") (vE "y")) (litE 256)) <|
+      .letValue (bytePat8 "b") (.hint (.array .field 8) (vE "z") "bytes_le") <|
+      byteCheckSeq usePair "b" 1 <|
+      seqE (.builtin (.assertEq (assertion "sub_borrow_u8: b1 not boolean"))
+        [mulE (vE "b1") (subE (vE "b1") (litE 1)), litE 0]) <|
+      seqE (.builtin (.assertEq (assertion "sub_borrow_u8: recomposition failed"))
+        [addE (vE "b0") (mulE (litE 256) (vE "b1")), vE "z"]) <|
+      .tuple [mulE (vE "b1") (vE "b0"), vE "b1"] }
+
+/-- `sub_borrow_u16(x y : Field) -> (Field, Field)`: for `x, y < 65536`, returns
+`(x - y, 1)` when `x ≥ y`, and `(0, 0)` when `x < y`.
+Uses `z = x - y + 65536 ∈ [1, 131071]` with `bytes_le` + 2 byte checks (1 pair lookup
+in `u32`/`u64` mode vs 4 pair lookups for `sub_borrow_56`). -/
+def subBorrowU16Fn (usePair : Bool) : Fn :=
+  { name := "sub_borrow_u16", params := [("x", .field), ("y", .field)],
+    result := .tuple [.field, .field], isInline := false
+    body :=
+      letE "z" (addE (subE (vE "x") (vE "y")) (litE 65536)) <|
+      .letValue (bytePat8 "b") (.hint (.array .field 8) (vE "z") "bytes_le") <|
+      byteCheckSeq usePair "b" 2 <|
+      seqE (.builtin (.assertEq (assertion "sub_borrow_u16: b2 not boolean"))
+        [mulE (vE "b2") (subE (vE "b2") (litE 1)), litE 0]) <|
+      letE "lo" (addE (vE "b0") (mulE (litE 256) (vE "b1"))) <|
+      seqE (.builtin (.assertEq (assertion "sub_borrow_u16: recomposition failed"))
+        [addE (vE "lo") (mulE (litE 65536) (vE "b2")), vE "z"]) <|
+      .tuple [mulE (vE "b2") (vE "lo"), vE "b2"] }
+
 /-- `split_32_24(x : Field) -> (Field, Field)`: decomposes `x < 2^56` into
 `(lo < 2^32, hi < 2^24)` such that `x = lo + 2^32 * hi`. -/
 def split32_24Fn (usePair : Bool) : Fn :=
@@ -217,6 +253,72 @@ def divmod56Fn : Fn :=
       .letValue (.tuple [.wildcard, .bind "ge"]) (callE "sub_borrow_56" [vE "r", vE "y"]) <|
       seqE (.builtin (.assertEq (assertion "divmod_56: r < y")) [vE "ge", litE 0]) <|
       .tuple [vE "q", vE "r"] }
+
+/-- `divmod_u8(x y : Field) -> (Field, Field)`: for `x < 256 * y` and `1 ≤ y ≤ 256`,
+returns `(x / y, x % y)` verified via `ixcc.divmod` + 2 pair lookups (13× fewer lookups
+than `divmod_56`). Checking `d = r + 256 - y < 256` simultaneously proves `0 < y` and `r < y`. -/
+def divmodU8Fn (usePair : Bool) : Fn :=
+  { name := "divmod_u8", params := [("x", .field), ("y", .field)],
+    result := .tuple [.field, .field], isInline := false
+    body :=
+      .letValue (.tuple [.bind "q", .bind "r"])
+        (.hint (.tuple [.field, .field]) (.tuple [vE "x", vE "y"]) "ixcc.divmod") <|
+      letE "d" (subE (addE (vE "r") (litE 256)) (vE "y")) <|
+      let tail :=
+        seqE (.builtin (.assertEq (assertion "divmod_u8: q*y + r = x"))
+          [addE (mulE (vE "q") (vE "y")) (vE "r"), vE "x"]) <|
+        .tuple [vE "q", vE "r"]
+      if usePair then
+        seqE (callE "UInt8::from_fields" [vE "q", vE "r"]) <|
+        seqE (callE "UInt8::from_fields" [vE "d", litE 0]) tail
+      else
+        seqE (callE "U8Byte::check" [vE "q"]) <|
+        seqE (callE "U8Byte::check" [vE "r"]) <|
+        seqE (callE "U8Byte::check" [vE "d"]) tail }
+
+/-- `divmod_256_56(x : Field) -> (Field, Field)`: for `x < 2^56`, returns `(x / 256, x % 256)`
+directly from `bytes_le` + 4 pair lookups and a degree-1 recomposition check (6.5× fewer
+lookups than `divmod_56`). -/
+def divmod256_56Fn (usePair : Bool) : Fn :=
+  { name := "divmod_256_56", params := [("x", .field)],
+    result := .tuple [.field, .field], isInline := false
+    body :=
+      .letValue (bytePat8 "b") (.hint (.array .field 8) (vE "x") "bytes_le") <|
+      byteCheckSeq usePair "b" 7 <|
+      seqE (.builtin (.assertEq (assertion "divmod_256_56: top byte must be zero"))
+        [vE "b7", litE 0]) <|
+      letE "q"
+        (addE (vE "b1")
+          (addE (mulE (litE 256) (vE "b2"))
+            (addE (mulE (litE 65536) (vE "b3"))
+              (addE (mulE (litE 16777216) (vE "b4"))
+                (addE (mulE (litE 4294967296) (vE "b5"))
+                  (mulE (litE 1099511627776) (vE "b6"))))))) <|
+      seqE (.builtin (.assertEq (assertion "divmod_256_56: recomposition failed"))
+        [addE (vE "b0") (mulE (litE 256) (vE "q")), vE "x"]) <|
+      .tuple [vE "q", vE "b0"] }
+
+/-- `divmod_small_56(x y : Field) -> (Field, Field)`: for `x < 2^56` and `1 ≤ y ≤ 255`,
+returns `(x / y, x % y)` verified via `ixcc.divmod` + `check_u56(q)` + 1 pair lookup
+for `(r, r + 256 - y)` (5 pair lookups total vs 26 in `divmod_56`, safe against Goldilocks
+wraparound since `(2^56 - 1) * 255 + 254 < 2^64 - 2^32 + 1`). -/
+def divmodSmall56Fn (usePair : Bool) : Fn :=
+  { name := "divmod_small_56", params := [("x", .field), ("y", .field)],
+    result := .tuple [.field, .field], isInline := false
+    body :=
+      .letValue (.tuple [.bind "q", .bind "r"])
+        (.hint (.tuple [.field, .field]) (.tuple [vE "x", vE "y"]) "ixcc.divmod") <|
+      seqE (callE "check_u56" [vE "q"]) <|
+      letE "d" (subE (addE (vE "r") (litE 256)) (vE "y")) <|
+      let tail :=
+        seqE (.builtin (.assertEq (assertion "divmod_small_56: q*y + r = x"))
+          [addE (mulE (vE "q") (vE "y")) (vE "r"), vE "x"]) <|
+        .tuple [vE "q", vE "r"]
+      if usePair then
+        seqE (callE "UInt8::from_fields" [vE "r", vE "d"]) tail
+      else
+        seqE (callE "U8Byte::check" [vE "r"]) <|
+        seqE (callE "U8Byte::check" [vE "d"]) tail }
 
 /-- `pow_56_loop(base exp acc : Field) -> Field`: binary exponentiation `acc * base^exp < 2^56`. -/
 def pow56LoopFn : Fn :=
@@ -468,6 +570,10 @@ def TCx.funShapes (cx : TCx) (f : FunId) : FunShapes := cx.cert.fn f
 def TCx.ctorEntry? (cx : TCx) (k : CtorKey) : Option (Nat × Lam.CtorInfo) :=
   Lower.ctorEntry? cx.P k
 
+/-- Formal Aiur type of `r` under `cx` (`&D<d>` when `dataIsPtr` holds, unboxed otherwise). -/
+def TCx.aiurTy (cx : TCx) (r : Rep) : Ty :=
+  r.aiurTyOf cx.P cx.cert cx.feat
+
 /-- Dedicated `Bool` enum in `cert`, if both pinned `Bool` ctors are in a valid enum. -/
 def TCx.boolEnum? (cx : TCx) : Option (Src.CId × String × String) := do
   let tt ← cx.P.known.boolTrue
@@ -607,7 +713,7 @@ def objToDataFieldExpr (cx : TCx) (fr : Rep) (raw : Expr) : Expr :=
   | .data d' => callE (objToDataFnName d') [raw]
   | .obj => raw
 
-/-- Non-inline recursive helper `coerce_d<d>_to_obj(x : D<d>) -> Obj`. -/
+/-- Non-inline recursive helper `coerce_d<d>_to_obj(x : D<d> | &D<d>) -> Obj`. -/
 def dataToObjFn (cx : TCx) (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Fn :=
   let arms := D.ctors.filterMap fun (k, fl) =>
     (cx.ctorEntry? k).map fun (idx, entry) =>
@@ -619,13 +725,14 @@ def dataToObjFn (cx : TCx) (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Fn :=
         Aiur.Generic.Expr.store (dataToObjFieldExpr cx fr raw)
       (Aiur.Generic.Pattern.construct (.named (dataName d) []) nm (fvars.map .bind),
         mk nm fieldExprs)
+  let scrut : Expr := if dataIsPtr cx.P cx.cert cx.feat d then .load (vE "x") else vE "x"
   { name := dataToObjFnName d
-    params := [("x", .named (dataName d) [])]
+    params := [("x", cx.aiurTy (.data d))]
     result := objTy
     isInline := false
-    body := matchE (vE "x") arms }
+    body := matchE scrut arms }
 
-/-- Non-inline recursive helper `coerce_obj_to_d<d>(x : Obj) -> D<d>`. -/
+/-- Non-inline recursive helper `coerce_obj_to_d<d>(x : Obj) -> D<d> | &D<d>`. -/
 def objToDataFn (cx : TCx) (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Fn :=
   let arms := D.ctors.filterMap fun (k, fl) =>
     (cx.ctorEntry? k).map fun (idx, entry) =>
@@ -635,11 +742,12 @@ def objToDataFn (cx : TCx) (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Fn :=
         let fr := cx.rep sh
         let typed := objToDataFieldExpr cx fr (.load (vE fv))
         if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store typed else typed
+      let node : Expr := Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs
       (pC nm (fvars.map .bind),
-        Aiur.Generic.Expr.construct (dataName d) (some []) nm fieldExprs)
+        if dataIsPtr cx.P cx.cert cx.feat d then .store node else node)
   { name := objToDataFnName d
     params := [("x", objTy)]
-    result := .named (dataName d) []
+    result := cx.aiurTy (.data d)
     isInline := false
     body := matchE (vE "x") arms }
 
@@ -837,6 +945,82 @@ private def wrapBool (cx : TCx) (condExpr : Expr) (target : Rep) : TLowerM Expr 
     return matchE condExpr [(.literal 0, mk ff []), (.wildcard, mk tt [])]
   | _ => tLift (throw s!"wrapBool: unexpected target rep {reprStr target}")
 
+/-- Lower `Nat.div` (`isMod = false`) or `Nat.mod` (`isMod = true`) selecting the narrowest
+sound divmod gadget (`divmod_u8`, `divmod_256_56`, `divmod_small_56`, or `divmod_56`) and
+eliding the zero-divisor `match` on nonzero literal divisors. -/
+def tDivModE (isMod : Bool) (cx : TCx) (vm : TVarMap) (a b : Arg) (target : Rep) : TLowerM Expr := do
+  let (ea, ra) ← tArgRaw cx vm a
+  let xa ← coerceE cx ra (.nat natLimit) ea
+  let projIdx := if isMod then 1 else 0
+  match b with
+  | .lit (.nat k) =>
+    if 1 ≤ k && k < natLimit then
+      if k == 1 then
+        if isMod then coerceE cx (.nat 1) target (seqE xa (litE 0))
+        else coerceE cx (.nat ra.fieldBound) target xa
+      else if ra.isFieldNat && ra.fieldBound ≤ 256 && k ≤ 256 then
+        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                needCheckU24 := true, needSubBorrow56 := true }
+        let outBound := if isMod then min k 256 else 256
+        coerceE cx (.nat outBound) target (.project (callE "divmod_u8" [xa, litE k]) projIdx)
+      else if k == 256 then
+        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                needCheckU24 := true, needSubBorrow56 := true }
+        let outBound := if isMod then 256 else natLimit
+        coerceE cx (.nat outBound) target (.project (callE "divmod_256_56" [xa]) projIdx)
+      else if k ≤ 255 then
+        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                needCheckU24 := true, needSubBorrow56 := true }
+        let outBound := if isMod then k else natLimit
+        coerceE cx (.nat outBound) target (.project (callE "divmod_small_56" [xa, litE k]) projIdx)
+      else
+        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                needCheckU24 := true, needSubBorrow56 := true }
+        coerceE cx (.nat natLimit) target (.project (callE "divmod_56" [xa, litE k]) projIdx)
+    else
+      let (eb, rb) ← tArgRaw cx vm b
+      let xb ← coerceE cx rb (.nat natLimit) eb
+      tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                              needCheckU24 := true, needSubBorrow56 := true }
+      let tx ← tFreshLocal
+      let ty ← tFreshLocal
+      let res := letE tx xa <| letE ty xb <|
+        matchE (vE ty)
+          [(.literal 0, if isMod then vE tx else litE 0),
+           (.wildcard, .project (callE "divmod_56" [vE tx, vE ty]) projIdx)]
+      coerceE cx (.nat natLimit) target res
+  | _ =>
+    let (eb, rb) ← tArgRaw cx vm b
+    let xb ← coerceE cx rb (.nat natLimit) eb
+    tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                            needCheckU24 := true, needSubBorrow56 := true }
+    let tx ← tFreshLocal
+    let ty ← tFreshLocal
+    let dmName :=
+      if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then "divmod_u8"
+      else if rb.isFieldNat && rb.fieldBound ≤ 256 then "divmod_small_56"
+      else "divmod_56"
+    let outBound :=
+      if ra.isFieldNat && ra.fieldBound ≤ 256 then 256 else natLimit
+    let res := letE tx xa <| letE ty xb <|
+      matchE (vE ty)
+        [(.literal 0, if isMod then vE tx else litE 0),
+         (.wildcard, .project (callE dmName [vE tx, vE ty]) projIdx)]
+    coerceE cx (.nat outBound) target res
+
+/-- Check whether a FIR argument is the exact natural-number literal `k`. -/
+def isLitNat (k : Nat) : Arg → Bool
+  | .lit (.nat n) => n == k
+  | _ => false
+
+/-- Select the narrowest `sub_borrow_*` gadget sound for field-nat operands `ra, rb`. -/
+def subBorrowFnName (ra rb : Rep) : String :=
+  if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then
+    "sub_borrow_u8"
+  else if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 65536 && rb.fieldBound ≤ 65536 then
+    "sub_borrow_u16"
+  else "sub_borrow_56"
+
 /-- Lower a `Nat` or fixed-width `Word` primitive into target representation `target`. -/
 def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) : TLowerM Expr := do
   match op with
@@ -856,6 +1040,16 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
     -- Interval-tracked lazy range check: ZERO check when `ra + rb ≤ 2^56`!
     if ra.isFieldNat && rb.isFieldNat && ra.fieldBound + rb.fieldBound ≤ natLimit then
       coerceE cx (.nat (ra.fieldBound + rb.fieldBound)) target (addE xa xb)
+    else if isLitNat 0 a || isLitNat 0 b then
+      -- Adding literal `0` to a `< 2^56` field cannot overflow `2^56`.
+      coerceE cx (.nat natLimit) target (addE xa xb)
+    else if isLitNat 1 a || isLitNat 1 b then
+      -- Lookup-free `x + 1` / `1 + x`: since `x < 2^56`, `x + 1 < 2^56 ↔ x + 1 ≠ 2^56`
+      -- (1 inverse column via `.div`, 0 byte lookups, 0 `check_u56` calls).
+      let tmp ← tFreshLocal
+      let res := letE tmp (addE xa xb)
+        (seqE (.binary .div (litE 1) (subE (vE tmp) (litE natLimit))) (vE tmp))
+      coerceE cx (.nat natLimit) target res
     else
       tMark fun d => { d with needCheckU56 := true }
       let tmp ← tFreshLocal
@@ -878,13 +1072,15 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
         let (eb, rb) ← tArgRaw cx vm b
         let xb ← coerceE cx rb (.nat natLimit) eb
         tMark fun d => { d with needSubBorrow56 := true }
-        let res := .project (callE "sub_borrow_56" [xa, xb]) 0
+        let sbName := subBorrowFnName ra rb
+        let res := .project (callE sbName [xa, xb]) 0
         coerceE cx (.nat ra.fieldBound) target res
     | _ =>
       let (eb, rb) ← tArgRaw cx vm b
       let xb ← coerceE cx rb (.nat natLimit) eb
       tMark fun d => { d with needSubBorrow56 := true }
-      let res := .project (callE "sub_borrow_56" [xa, xb]) 0
+      let sbName := subBorrowFnName ra rb
+      let res := .project (callE sbName [xa, xb]) 0
       coerceE cx (.nat ra.fieldBound) target res
   | .natMul =>
     let [a, b] := as | tLift (throw "natMul: arity mismatch")
@@ -899,30 +1095,10 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       coerceE cx (.nat natLimit) target (callE "mul_56" [xa, xb])
   | .natDiv =>
     let [a, b] := as | tLift (throw "natDiv: arity mismatch")
-    let xa ← tArgE cx vm a (.nat natLimit)
-    let xb ← tArgE cx vm b (.nat natLimit)
-    tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                            needCheckU24 := true, needSubBorrow56 := true }
-    let tx ← tFreshLocal
-    let ty ← tFreshLocal
-    let res := letE tx xa <| letE ty xb <|
-      matchE (vE ty)
-        [(.literal 0, litE 0),
-         (.wildcard, .project (callE "divmod_56" [vE tx, vE ty]) 0)]
-    coerceE cx (.nat natLimit) target res
+    tDivModE false cx vm a b target
   | .natMod =>
     let [a, b] := as | tLift (throw "natMod: arity mismatch")
-    let xa ← tArgE cx vm a (.nat natLimit)
-    let xb ← tArgE cx vm b (.nat natLimit)
-    tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                            needCheckU24 := true, needSubBorrow56 := true }
-    let tx ← tFreshLocal
-    let ty ← tFreshLocal
-    let res := letE tx xa <| letE ty xb <|
-      matchE (vE ty)
-        [(.literal 0, vE tx),
-         (.wildcard, .project (callE "divmod_56" [vE tx, vE ty]) 1)]
-    coerceE cx (.nat natLimit) target res
+    tDivModE true cx vm a b target
   | .natPow =>
     let [a, b] := as | tLift (throw "natPow: arity mismatch")
     let xa ← tArgE cx vm a (.nat natLimit)
@@ -974,10 +1150,13 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       let lt := .project (callE "UInt64::sub_with_borrow" [xb, xa]) 1
       wrapBool cx (subE (litE 1) lt) target
     else
-      let xa ← tArgE cx vm a (.nat natLimit)
-      let xb ← tArgE cx vm b (.nat natLimit)
+      let (ea, ra) ← tArgRaw cx vm a
+      let (eb, rb) ← tArgRaw cx vm b
+      let xa ← coerceE cx ra (.nat natLimit) ea
+      let xb ← coerceE cx rb (.nat natLimit) eb
       tMark fun d => { d with needSubBorrow56 := true }
-      let ge := .project (callE "sub_borrow_56" [xb, xa]) 1
+      let sbName := subBorrowFnName ra rb
+      let ge := .project (callE sbName [xb, xa]) 1
       wrapBool cx ge target
   | .natBlt =>
     let [a, b] := as | tLift (throw "natBlt: arity mismatch")
@@ -988,20 +1167,31 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       let lt := .project (callE "UInt64::sub_with_borrow" [xa, xb]) 1
       wrapBool cx lt target
     else
-      let xa ← tArgE cx vm a (.nat natLimit)
-      let xb ← tArgE cx vm b (.nat natLimit)
+      let (ea, ra) ← tArgRaw cx vm a
+      let (eb, rb) ← tArgRaw cx vm b
+      let xa ← coerceE cx ra (.nat natLimit) ea
+      let xb ← coerceE cx rb (.nat natLimit) eb
       tMark fun d => { d with needSubBorrow56 := true }
-      let ge := .project (callE "sub_borrow_56" [xa, xb]) 1
+      let sbName := subBorrowFnName ra rb
+      let ge := .project (callE sbName [xa, xb]) 1
       wrapBool cx (subE (litE 1) ge) target
   | .natLand | .natLor | .natXor =>
     let [a, b] := as | tLift (throw s!"{op.name}: arity mismatch")
-    let xa ← tArgE cx vm a (.nat natLimit)
-    let xb ← tArgE cx vm b (.nat natLimit)
+    let (ea, ra) ← tArgRaw cx vm a
+    let (eb, rb) ← tArgRaw cx vm b
+    let xa ← coerceE cx ra (.nat natLimit) ea
+    let xb ← coerceE cx rb (.nat natLimit) eb
     tMark fun d => { d with needU64Bitwise := true }
-    let u64Op := match op with
-      | .natLand => "UInt64::and" | .natLor => "UInt64::or" | _ => "UInt64::xor"
-    let res := callE "UInt64::to_field" [callE u64Op [wordE xa, wordE xb]]
-    coerceE cx (.nat natLimit) target res
+    if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then
+      let u8Op := match op with
+        | .natLand => "UInt8::raw_and" | .natLor => "UInt8::raw_or" | _ => "UInt8::raw_xor"
+      let res := callE "UInt8::to_field" [callE u8Op [xa, xb]]
+      coerceE cx (.nat 256) target res
+    else
+      let u64Op := match op with
+        | .natLand => "UInt64::and" | .natLor => "UInt64::or" | _ => "UInt64::xor"
+      let res := callE "UInt64::to_field" [callE u64Op [wordE xa, wordE xb]]
+      coerceE cx (.nat natLimit) target res
   | .word .w32 wop =>
     match wop, as with
     | .add, [a, b] =>
@@ -1213,53 +1403,77 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       match a with
       | .lit (.nat n) => coerceE cx .w8 target (litE (n % 256))
       | _ =>
-        let xa ← tArgE cx vm a (.nat natLimit)
-        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                                needCheckU24 := true, needSubBorrow56 := true }
-        coerceE cx .w8 target (.project (callE "divmod_56" [xa, litE 256]) 1)
+        let (ea, ra) ← tArgRaw cx vm a
+        let xa ← coerceE cx ra (.nat natLimit) ea
+        if ra.isFieldNat && ra.fieldBound ≤ 256 then
+          coerceE cx .w8 target xa
+        else
+          tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                  needCheckU24 := true, needSubBorrow56 := true }
+          coerceE cx .w8 target (.project (callE "divmod_256_56" [xa]) 1)
     | .toNat, [a] => tArgE cx vm a .w8 >>= coerceE cx .w8 target
     | .add, [a, b] =>
       let xa ← tArgE cx vm a .w8
       let xb ← tArgE cx vm b .w8
       tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                               needCheckU24 := true, needSubBorrow56 := true }
-      coerceE cx .w8 target (.project (callE "divmod_56" [addE xa xb, litE 256]) 1)
+      coerceE cx .w8 target (.project (callE "divmod_u8" [addE xa xb, litE 256]) 1)
     | .sub, [a, b] =>
       let xa ← tArgE cx vm a .w8
       let xb ← tArgE cx vm b .w8
       tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                               needCheckU24 := true, needSubBorrow56 := true }
-      coerceE cx .w8 target (.project (callE "divmod_56" [addE (subE (addE xa (litE 256)) xb) (litE 0), litE 256]) 1)
+      coerceE cx .w8 target (.project (callE "divmod_u8" [subE (addE xa (litE 256)) xb, litE 256]) 1)
     | .mul, [a, b] =>
       let xa ← tArgE cx vm a .w8
       let xb ← tArgE cx vm b .w8
       tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                               needCheckU24 := true, needSubBorrow56 := true }
-      coerceE cx .w8 target (.project (callE "divmod_56" [mulE xa xb, litE 256]) 1)
+      coerceE cx .w8 target (.project (callE "divmod_u8" [mulE xa xb, litE 256]) 1)
     | .div, [a, b] =>
       let xa ← tArgE cx vm a .w8
-      let xb ← tArgE cx vm b .w8
-      tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                              needCheckU24 := true, needSubBorrow56 := true }
-      let tx ← tFreshLocal
-      let ty ← tFreshLocal
-      let res := letE tx xa <| letE ty xb <|
-        matchE (vE ty)
-          [(.literal 0, litE 0),
-           (.wildcard, .project (callE "divmod_56" [vE tx, vE ty]) 0)]
-      coerceE cx .w8 target res
+      match b with
+      | .lit (.nat k) =>
+        let m := k % 256
+        if m == 0 then coerceE cx .w8 target (seqE xa (litE 0))
+        else if m == 1 then coerceE cx .w8 target xa
+        else
+          tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                  needCheckU24 := true, needSubBorrow56 := true }
+          coerceE cx .w8 target (.project (callE "divmod_u8" [xa, litE m]) 0)
+      | _ =>
+        let xb ← tArgE cx vm b .w8
+        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                needCheckU24 := true, needSubBorrow56 := true }
+        let tx ← tFreshLocal
+        let ty ← tFreshLocal
+        let res := letE tx xa <| letE ty xb <|
+          matchE (vE ty)
+            [(.literal 0, litE 0),
+             (.wildcard, .project (callE "divmod_u8" [vE tx, vE ty]) 0)]
+        coerceE cx .w8 target res
     | .mod, [a, b] =>
       let xa ← tArgE cx vm a .w8
-      let xb ← tArgE cx vm b .w8
-      tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                              needCheckU24 := true, needSubBorrow56 := true }
-      let tx ← tFreshLocal
-      let ty ← tFreshLocal
-      let res := letE tx xa <| letE ty xb <|
-        matchE (vE ty)
-          [(.literal 0, vE tx),
-           (.wildcard, .project (callE "divmod_56" [vE tx, vE ty]) 1)]
-      coerceE cx .w8 target res
+      match b with
+      | .lit (.nat k) =>
+        let m := k % 256
+        if m == 0 then coerceE cx .w8 target xa
+        else if m == 1 then coerceE cx .w8 target (seqE xa (litE 0))
+        else
+          tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                  needCheckU24 := true, needSubBorrow56 := true }
+          coerceE cx .w8 target (.project (callE "divmod_u8" [xa, litE m]) 1)
+      | _ =>
+        let xb ← tArgE cx vm b .w8
+        tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                                needCheckU24 := true, needSubBorrow56 := true }
+        let tx ← tFreshLocal
+        let ty ← tFreshLocal
+        let res := letE tx xa <| letE ty xb <|
+          matchE (vE ty)
+            [(.literal 0, vE tx),
+             (.wildcard, .project (callE "divmod_u8" [vE tx, vE ty]) 1)]
+        coerceE cx .w8 target res
     | .land, [a, b] =>
       let xa ← tArgE cx vm a .w8
       let xb ← tArgE cx vm b .w8
@@ -1286,7 +1500,7 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
           else
             tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                                     needCheckU24 := true, needSubBorrow56 := true }
-            coerceE cx .w8 target (.project (callE "divmod_56" [mulE xa (litE (2 ^ shift)), litE 256]) 1)
+            coerceE cx .w8 target (.project (callE "divmod_u8" [mulE xa (litE (2 ^ shift)), litE 256]) 1)
         else
           let xb ← tArgE cx vm b .w8
           tMark fun d => { d with needPow56 := true, needDivMod56 := true, needMul56 := true,
@@ -1294,9 +1508,9 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
           let tk ← tFreshLocal
           let tp ← tFreshLocal
           let res :=
-            .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_56" [xb, litE 8]) <|
+            .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_u8" [xb, litE 8]) <|
             letE tp (callE "pow_56" [litE 2, vE tk]) <|
-            .project (callE "divmod_56" [mulE xa (vE tp), litE 256]) 1
+            .project (callE "divmod_u8" [mulE xa (vE tp), litE 256]) 1
           coerceE cx .w8 target res
       | _ =>
         let xb ← tArgE cx vm b .w8
@@ -1305,9 +1519,9 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
         let tk ← tFreshLocal
         let tp ← tFreshLocal
         let res :=
-          .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_56" [xb, litE 8]) <|
+          .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_u8" [xb, litE 8]) <|
           letE tp (callE "pow_56" [litE 2, vE tk]) <|
-          .project (callE "divmod_56" [mulE xa (vE tp), litE 256]) 1
+          .project (callE "divmod_u8" [mulE xa (vE tp), litE 256]) 1
         coerceE cx .w8 target res
     | .shiftRight, [a, b] =>
       let xa ← tArgE cx vm a .w8
@@ -1320,7 +1534,7 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
           else
             tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                                     needCheckU24 := true, needSubBorrow56 := true }
-            coerceE cx .w8 target (.project (callE "divmod_56" [xa, litE (2 ^ shift)]) 0)
+            coerceE cx .w8 target (.project (callE "divmod_u8" [xa, litE (2 ^ shift)]) 0)
         else
           let xb ← tArgE cx vm b .w8
           tMark fun d => { d with needPow56 := true, needDivMod56 := true, needMul56 := true,
@@ -1328,9 +1542,9 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
           let tk ← tFreshLocal
           let tp ← tFreshLocal
           let res :=
-            .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_56" [xb, litE 8]) <|
+            .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_u8" [xb, litE 8]) <|
             letE tp (callE "pow_56" [litE 2, vE tk]) <|
-            .project (callE "divmod_56" [xa, vE tp]) 0
+            .project (callE "divmod_u8" [xa, vE tp]) 0
           coerceE cx .w8 target res
       | _ =>
         let xb ← tArgE cx vm b .w8
@@ -1339,9 +1553,9 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
         let tk ← tFreshLocal
         let tp ← tFreshLocal
         let res :=
-          .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_56" [xb, litE 8]) <|
+          .letValue (.tuple [.wildcard, .bind tk]) (callE "divmod_u8" [xb, litE 8]) <|
           letE tp (callE "pow_56" [litE 2, vE tk]) <|
-          .project (callE "divmod_56" [xa, vE tp]) 0
+          .project (callE "divmod_u8" [xa, vE tp]) 0
         coerceE cx .w8 target res
     | .complement, [a] =>
       let xa ← tArgE cx vm a .w8
@@ -1425,8 +1639,8 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       let u8Op := match wop with
         | .land => "UInt8::raw_and" | .lor => "UInt8::raw_or" | _ => "UInt8::raw_xor"
       let res :=
-        .letValue (.tuple [.bind ahi, .bind alo]) (callE "divmod_56" [xa, litE 256]) <|
-        .letValue (.tuple [.bind bhi, .bind blo]) (callE "divmod_56" [xb, litE 256]) <|
+        .letValue (.tuple [.bind ahi, .bind alo]) (callE "divmod_u8" [xa, litE 256]) <|
+        .letValue (.tuple [.bind bhi, .bind blo]) (callE "divmod_u8" [xb, litE 256]) <|
         addE (callE "UInt8::to_field" [callE u8Op [vE alo, vE blo]])
           (mulE (litE 256) (callE "UInt8::to_field" [callE u8Op [vE ahi, vE bhi]]))
       coerceE cx .w16 target res
@@ -1513,7 +1727,7 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       | .w8 =>
         tMark fun d => { d with needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                                 needCheckU24 := true, needSubBorrow56 := true }
-        coerceE cx .w8 target (.project (callE "divmod_56" [xa, litE 256]) 1)
+        coerceE cx .w8 target (.project (callE "divmod_u8" [xa, litE 256]) 1)
       | .w16 => coerceE cx .w16 target xa
       | .w32 => coerceE cx .w16 .w32 xa >>= coerceE cx .w32 target
       | .w64 => coerceE cx .w16 .w64 xa >>= coerceE cx .w64 target
@@ -1547,7 +1761,8 @@ private def dummyOfRepAux (fuel : Nat) (cx : TCx) : Rep → TLowerM Expr
         let fr := cx.rep s
         let dv ← dummyOfRepAux fuel' cx fr
         return if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store dv else dv
-      return .construct (dataName d) (some []) (ctorNameOf idx e.key) args
+      let node : Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
+      return if dataIsPtr cx.P cx.cert cx.feat d then .store node else node
   | .obj => do
     tMark fun d => { d with needObj := true }
     pure erasedE
@@ -1571,6 +1786,46 @@ increment came from a `nz`-checked predecessor) so nested `Nat.succ` peeling and
 the 65,536-row `range16` depth table! -/
 abbrev OffMap := List (Var × (String × Nat))
 
+/-- Track already-dereferenced `&D<d>` pointers `(x, (vx, d))` in the current straight-line scope
+so `case x` + `proj x` and multi-field projections of `x` share a single ROM `.load`. -/
+abbrev LoadedMap := List (Var × (String × Nat))
+
+/-- Look up an already-loaded unboxed local name for pointer-boxed `(x, .data d)`. -/
+def lookupLoaded (loaded : LoadedMap) (x : Var) (d : Nat) : Option String :=
+  match loaded.lookup x with
+  | some (vx, d') => if d' == d then some vx else none
+  | none => none
+
+/-- Whether straight-line continuation `c` projects or scrutinizes `x` before shadowing `x`
+(used to hoist a single `let vx = *nx` load across multi-field projections of `&D<d>`). -/
+def codeProjectsVar (x : Var) : Code → Bool
+  | .bind y r k =>
+    let uses := match r with
+      | .proj z _ _ => z == x
+      | _ => false
+    if uses then true
+    else if y == x then false
+    else codeProjectsVar x k
+  | .jp _ _ _ _ k => codeProjectsVar x k
+  | .case z _ _ => z == x
+  | _ => false
+
+/-- Check whether `.bind x r k` should hoist a single `let vx = *nzNm` load for a
+pointer-boxed `.proj z c i` whose continuation `k` also projects or scrutinizes `z`. -/
+def preloadProj? (cx : TCx) (vm : TVarMap) (loaded : LoadedMap)
+    (x : Var) (r : Rhs) (k : Code) : Option (Var × String × Nat) :=
+  match r with
+  | .proj z _ _ =>
+    if x != z && codeProjectsVar z k then
+      match vm.lookup z with
+      | some (nzNm, .data d) =>
+        if dataIsPtr cx.P cx.cert cx.feat d && (lookupLoaded loaded z d).isNone then
+          some (z, nzNm, d)
+        else none
+      | _ => none
+    else none
+  | _ => none
+
 private def stepDownNat (cx : TCx) (offs : OffMap) (x : Var) (nx : String) (rx target : Rep) :
     TLowerM (Expr × Option (String × Nat)) := do
   match offs.lookup x with
@@ -1588,7 +1843,8 @@ private def stepDownNat (cx : TCx) (offs : OffMap) (x : Var) (nx : String) (rx t
     let off? := match target with | .nat _ => some (nx, 1) | _ => none
     return (e, off?)
 
-def tRhsE (cx : TCx) (vm : TVarMap) (nz : List Var) (offs : OffMap) (r : Rhs) (target : Rep) :
+def tRhsE (cx : TCx) (vm : TVarMap) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
+    (r : Rhs) (target : Rep) :
     TLowerM (Expr × Option (String × Nat)) := do
   match r with
   | .arg a =>
@@ -1614,7 +1870,8 @@ def tRhsE (cx : TCx) (vm : TVarMap) (nz : List Var) (offs : OffMap) (r : Rhs) (t
           let fr := cx.rep sh
           let ae ← tArgE cx vm a fr
           pure (if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .store ae else ae)
-        pure (.construct (dataName d) (some []) nm fieldExprs)
+        let node : Expr := .construct (dataName d) (some []) nm fieldExprs
+        pure (if dataIsPtr cx.P cx.cert cx.feat d then .store node else node)
       | _ => do
         tMark fun d => { d with needObj := true }
         let argEs ← as.mapM fun a => do pure (.store (← tArgE cx vm a .obj))
@@ -1646,8 +1903,14 @@ def tRhsE (cx : TCx) (vm : TVarMap) (nz : List Var) (offs : OffMap) (r : Rhs) (t
           let q ← tFreshLocal
           let body0 := if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .load (vE q) else vE q
           let body ← coerceE cx fr target body0
+          let scrut : Expr :=
+            if dataIsPtr cx.P cx.cert cx.feat d then
+              match lookupLoaded loaded x d with
+              | some vx => vE vx
+              | none => .load (vE nx)
+            else vE nx
           let pats := (List.range entry.arity).map fun j => if j = i then .bind q else .wildcard
-          return (matchE (vE nx) [(.construct (.named (dataName d) []) nm pats, body)], none)
+          return (matchE scrut [(.construct (.named (dataName d) []) nm pats, body)], none)
         | _, _ => return (← tTrapE cx target "projection of missing data field", none)
       | none => return (← tTrapE cx target "projection of missing data ctor", none)
     | .obj =>
@@ -1848,18 +2111,34 @@ private def collectJpCaptures (vm : TVarMap) (jenv : List TJEntry) (ps : List Va
 mutual
 
 def tCodeE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
-    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) : Code → TLowerM Expr
+    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap) :
+    Code → TLowerM Expr
   | .bind x r k => do
     let rx := cx.rep (fsh.var x)
     markRep rx
-    let (re, xOff?) ← tRhsE cx vm nz offs r rx
-    let nx ← tFreshLocal
-    let nz' := nz.filter (· != x)
-    let offs' := match xOff? with
-      | some off => (x, off) :: offs.filter (·.1 != x)
-      | none => offs.filter (·.1 != x)
-    let ke ← tCodeE cx fid fsh retR ((x, nx, rx) :: vm) jenv nz' offs' k
-    return letE nx re ke
+    match preloadProj? cx vm loaded x r k with
+    | some (z, nzNm, d) =>
+      let vx ← tFreshLocal
+      let loaded0 : LoadedMap := (z, (vx, d)) :: loaded.filter (·.1 != z)
+      let (re, xOff?) ← tRhsE cx vm nz offs loaded0 r rx
+      let nx ← tFreshLocal
+      let nz' := nz.filter (· != x)
+      let offs' := match xOff? with
+        | some off => (x, off) :: offs.filter (·.1 != x)
+        | none => offs.filter (·.1 != x)
+      let loaded' := loaded0.filter (·.1 != x)
+      let ke ← tCodeE cx fid fsh retR ((x, nx, rx) :: vm) jenv nz' offs' loaded' k
+      return letE vx (.load (vE nzNm)) (letE nx re ke)
+    | none =>
+      let (re, xOff?) ← tRhsE cx vm nz offs loaded r rx
+      let nx ← tFreshLocal
+      let nz' := nz.filter (· != x)
+      let offs' := match xOff? with
+        | some off => (x, off) :: offs.filter (·.1 != x)
+        | none => offs.filter (·.1 != x)
+      let loaded' := loaded.filter (·.1 != x)
+      let ke ← tCodeE cx fid fsh retR ((x, nx, rx) :: vm) jenv nz' offs' loaded' k
+      return letE nx re ke
   | .jp j ps isRec body k => do
     let capVars := collectJpCaptures vm jenv ps j isRec body cx.sched.filterJpCaptures
     let uid ← tFreshJp
@@ -1876,17 +2155,17 @@ def tCodeE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
     let bodyOffs : OffMap :=
       (ps.zip (paramNames.zip paramReps)).filterMap fun (p, nm, r) =>
         match r with | .nat _ => some (p, (nm, 0)) | _ => none
-    let bodyExpr ← tCodeE cx fid fsh retR bodyVm bodyJenv bodyNz bodyOffs body
-    let inlineFlag := shouldInlineJp cx.sched j isRec body k
+    let bodyExpr ← tCodeE cx fid fsh retR bodyVm bodyJenv bodyNz bodyOffs [] body
+    let inlineFlag := shouldInlineJp cx.sched j isRec body k (cx.sched.forFun fid).splitFastpath
     tEmitLifted {
       name := jpName
-      params := capVars.map (fun (nm, r) => (nm, r.aiurTy)) ++
-        (paramNames.zip paramReps).map (fun (nm, r) => (nm, r.aiurTy))
-      result := retR.aiurTy
+      params := capVars.map (fun (nm, r) => (nm, cx.aiurTy r)) ++
+        (paramNames.zip paramReps).map (fun (nm, r) => (nm, cx.aiurTy r))
+      result := cx.aiurTy retR
       body := bodyExpr
       isInline := inlineFlag
     }
-    tCodeE cx fid fsh retR vm (ji :: jenv) nz offs k
+    tCodeE cx fid fsh retR vm (ji :: jenv) nz offs loaded k
   | .jmp j as => do
     let some ji := jenv.find? (·.id == j) | tLift (throw s!"unbound join point {j}")
     unless as.length == ji.paramReps.length do
@@ -1896,9 +2175,29 @@ def tCodeE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
     return callE ji.fnName (capExprs ++ argExprs)
   | .case x alts d => do
     let some (nx, rx) := vm.lookup x | tLift (throw s!"unbound variable {x}")
-    let altExprs ← tAltsE cx fid fsh retR vm jenv nz offs x rx alts
-    let dExpr ← tOptE cx fid fsh retR vm jenv nz offs d
-    tCaseE cx nx rx retR altExprs dExpr
+    match rx with
+    | .data did =>
+      if dataIsPtr cx.P cx.cert cx.feat did then
+        match lookupLoaded loaded x did with
+        | some vx =>
+          let altExprs ← tAltsE cx fid fsh retR vm jenv nz offs loaded x rx alts
+          let dExpr ← tOptE cx fid fsh retR vm jenv nz offs loaded d
+          tCaseE cx vx rx retR altExprs dExpr
+        | none =>
+          let vx ← tFreshLocal
+          let loaded' : LoadedMap := (x, (vx, did)) :: loaded.filter (·.1 != x)
+          let altExprs ← tAltsE cx fid fsh retR vm jenv nz offs loaded' x rx alts
+          let dExpr ← tOptE cx fid fsh retR vm jenv nz offs loaded' d
+          let ce ← tCaseE cx vx rx retR altExprs dExpr
+          return letE vx (.load (vE nx)) ce
+      else
+        let altExprs ← tAltsE cx fid fsh retR vm jenv nz offs loaded x rx alts
+        let dExpr ← tOptE cx fid fsh retR vm jenv nz offs loaded d
+        tCaseE cx nx rx retR altExprs dExpr
+    | _ =>
+      let altExprs ← tAltsE cx fid fsh retR vm jenv nz offs loaded x rx alts
+      let dExpr ← tOptE cx fid fsh retR vm jenv nz offs loaded d
+      tCaseE cx nx rx retR altExprs dExpr
   | .ret a => tArgE cx vm a retR
   | .tcall f as => do
     let some fd := cx.P.fun? f | tLift (throw s!"unknown function {f}")
@@ -1912,7 +2211,8 @@ def tCodeE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
   | .trap => tTrapE cx retR "trap"
 
 def tAltsE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
-    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) (scrut : Var) (scrutR : Rep) :
+    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
+    (scrut : Var) (scrutR : Rep) :
     List Alt → TLowerM (List (CtorKey × Expr))
   | [] => pure []
   | .mk k b :: rest => do
@@ -1921,21 +2221,71 @@ def tAltsE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
       if scrutR.isFieldNat && cx.P.known.natSucc == some k then
         if nz.contains scrut then nz else scrut :: nz
       else nz
-    let be ← tCodeE cx fid fsh retR vm jenv nz' offs b
-    let re ← tAltsE cx fid fsh retR vm jenv nz offs scrut scrutR rest
+    let be ← tCodeE cx fid fsh retR vm jenv nz' offs loaded b
+    let re ← tAltsE cx fid fsh retR vm jenv nz offs loaded scrut scrutR rest
     return (k, be) :: re
 
 def tOptE (cx : TCx) (fid : FunId) (fsh : FunShapes) (retR : Rep)
-    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) :
+    (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap) :
     Option Code → TLowerM (Option Expr)
   | none => pure none
-  | some c => do return some (← tCodeE cx fid fsh retR vm jenv nz offs c)
+  | some c => do return some (← tCodeE cx fid fsh retR vm jenv nz offs loaded c)
 
 end
 
 /-! ## Lowering Functions, Entries, Dedicated Enums, and Demand-Linked Module -/
 
-def tFunE (cx : TCx) (fid : FunId) (fd : Fun) : TLowerM (List Fn) := do
+/-- O(1) pointer-equality wrapper body for a certified reflexive equality function `w`
+whose last two parameters are `p0`, `p1` (preceded by `w.prefixLen` leading parameters
+in `allParams`): checks `ptrEq(p0, p1)` first and short-circuits directly to `w.trueNm`
+on equal heap pointers, falling through to `slowFunName w.fid` with `allParams` otherwise. -/
+def ptrEqWrapperBody (w : PtrEqReflect.PtrEqWrapSpec) (allParams : List String)
+    (p0 p1 : String) : Expr :=
+  matchE (.builtin .ptrEq [vE p0, vE p1])
+    [ (.literal 1, .construct (enumName w.retEnumId) (some []) w.trueNm [])
+    , (.wildcard, callE (PtrEqReflect.slowFunName w.fid) (allParams.map vE)) ]
+
+/-- Assemble the lowered Aiur function list for `fid` (either a `[wrapperFn, slowFn]`
+pair when `ptrEqWrap?` applies with `paramNames.length == w.prefixLen + 2`, or a single
+`mainFn`), followed by any lifted join-point helpers. -/
+def tFunBuildFns (cx : TCx) (fid : FunId) (fd : Fun)
+    (ptrEqWrap? : Option PtrEqReflect.PtrEqWrapSpec)
+    (paramNames : List String) (paramReps : List Rep) (retR : Rep)
+    (body : Expr) (liftedHere : List Fn) : List Fn :=
+  let params := (paramNames.zip paramReps).map fun (nm, r) => (nm, cx.aiurTy r)
+  let mainFn : Fn := {
+    name := funName fid
+    params
+    result := cx.aiurTy retR
+    body
+    isInline := shouldInlineFun cx.P cx.sched fid fd
+  }
+  match ptrEqWrap? with
+  | some w =>
+    if paramNames.length == w.prefixLen + 2 then
+      match paramNames.drop w.prefixLen with
+      | [p0, p1] =>
+        let wrapperFn : Fn := {
+          name := funName fid
+          params
+          result := cx.aiurTy retR
+          body := ptrEqWrapperBody w paramNames p0 p1
+          isInline := false
+        }
+        let slowFn : Fn := {
+          name := PtrEqReflect.slowFunName fid
+          params
+          result := cx.aiurTy retR
+          body
+          isInline := false
+        }
+        wrapperFn :: slowFn :: liftedHere
+      | _ => mainFn :: liftedHere
+    else mainFn :: liftedHere
+  | none => mainFn :: liftedHere
+
+def tFunE (cx : TCx) (fid : FunId) (fd : Fun)
+    (ptrEqWrap? : Option PtrEqReflect.PtrEqWrapSpec := none) : TLowerM (List Fn) := do
   let fsh := cx.funShapes fid
   let paramReps := (fd.params.map (·.1)).map fun p => cx.rep (fsh.var p)
   let retR := cx.rep fsh.ret
@@ -1948,17 +2298,10 @@ def tFunE (cx : TCx) (fid : FunId) (fd : Fun) : TLowerM (List Fn) := do
       match r with | .nat _ => some (p, (nm, 0)) | _ => none
   let prevLifted := (← get).lifted
   modify fun st => { st with lifted := [] }
-  let body ← tCodeE cx fid fsh retR vm [] [] initOffs fd.body
+  let body ← tCodeE cx fid fsh retR vm [] [] initOffs [] fd.body
   let liftedHere := (← get).lifted
   modify fun st => { st with lifted := prevLifted }
-  let mainFn : Fn := {
-    name := funName fid
-    params := (paramNames.zip paramReps).map fun (nm, r) => (nm, r.aiurTy)
-    result := retR.aiurTy
-    body
-    isInline := shouldInlineFun cx.P cx.sched fid fd
-  }
-  return mainFn :: liftedHere
+  return tFunBuildFns cx fid fd ptrEqWrap? paramNames paramReps retR body liftedHere
 
 /-- Entry wrapper `main<i>(x0 … : Field) -> <unboxed retTy>`: range-checks each
 `Field` input once to `< 2^56` (via `check_u56`) and invokes `f<f>` directly
@@ -1979,7 +2322,7 @@ def tEntryE (cx : TCx) (i : Nat) (f : FunId) : TLowerM (Fn × Rep) := do
   return ({
     name := entryName i
     params := (List.range n).map fun j => (entryParamName j, (.field : Ty))
-    result := retR.aiurTy
+    result := cx.aiurTy retR
     body := callE (funName f) argExprs
     isInline := false
   }, retR)
@@ -1995,7 +2338,7 @@ def enumDecls (cx : TCx) : List Aiur.Generic.EnumDecl :=
     else none
 
 /-- Dedicated Aiur enum declarations for all valid `ShapeCert` data entries
-(inline unboxed non-recursive fields; `&D<d>` pointers only on cyclic fields). -/
+(inline unboxed non-recursive fields; `&D<d>` pointers on cyclic/pointer-boxed fields). -/
 def dataDecls (cx : TCx) : List Aiur.Generic.EnumDecl :=
   cx.cert.datas.zipIdx.filterMap fun (D, d) =>
     if validData cx.P cx.cert d then
@@ -2003,7 +2346,7 @@ def dataDecls (cx : TCx) : List Aiur.Generic.EnumDecl :=
         (cx.ctorEntry? k).map fun (idx, e) =>
           let fieldTys := fl.map fun sh =>
             let fr := cx.rep sh
-            if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .ptr fr.aiurTy else fr.aiurTy
+            if dataFieldNeedsPtr cx.P cx.cert cx.feat d fr then .ptr (cx.aiurTy fr) else cx.aiurTy fr
           ({ name := ctorNameOf idx e.key, fields := fieldTys } : Aiur.Generic.ConstructorDecl)
       some { name := dataName d, constructors := cs }
     else none
@@ -2016,10 +2359,10 @@ def demandedHelpers (d : Demand) (usePair : Bool) : List Fn :=
   (if needU56 then [checkU8Fn usePair, checkU56Fn usePair] else []) ++
   (if d.needCheckU16 then [checkU16Fn usePair] else []) ++
   (if needU24 then [checkU24Fn usePair] else []) ++
-  (if d.needSubBorrow56 then [subBorrow56Fn usePair] else []) ++
+  (if d.needSubBorrow56 then [subBorrow56Fn usePair, subBorrowU8Fn usePair, subBorrowU16Fn usePair] else []) ++
   (if needSplit then [split32_24Fn usePair] else []) ++
   (if d.needMul56 then [mul56Fn] else []) ++
-  (if d.needDivMod56 then [divmod56Fn] else []) ++
+  (if d.needDivMod56 then [divmod56Fn, divmodU8Fn usePair, divmod256_56Fn usePair, divmodSmall56Fn usePair] else []) ++
   (if d.needPow56 then [pow56LoopFn, pow56Fn] else []) ++
   (if d.needGcd56 then [gcd56Fn] else []) ++
   (if d.needShl56 then [shl56Fn] else []) ++
@@ -2053,6 +2396,7 @@ def lowerProgram (P : Program) (cert : ShapeCert) (sched : CircuitSchedule := {}
   unless allDistinct (objCtorNames P) do
     throw "duplicate constructor name in constructor table"
   let feat := scanFeatures P
+  let ptrEqPlan := PtrEqReflect.discoverPtrEqPlan P cert feat sched
   let cx : TCx := { P, cert, feat, sched }
   let ((fns, entriesWithReps), st) ← (do
     for entry in cx.cert.datas.zipIdx do
@@ -2062,7 +2406,8 @@ def lowerProgram (P : Program) (cert : ShapeCert) (sched : CircuitSchedule := {}
         for (_, fl) in D.ctors do
           for sh in fl do
             markRep (cx.rep sh)
-    let fnGroups ← P.funList.mapM fun (f, fd) => tFunE cx f fd
+    let fnGroups ← P.funList.mapM fun (f, fd) =>
+      tFunE cx f fd (ptrEqPlan.wraps.find? (·.fid == f))
     let entries ← ((List.range P.exports.length).zip P.exports).mapM fun (i, f) => tEntryE cx i f
     pure (fnGroups.flatten, entries) : TLowerM _).run {}
   let d := st.demand

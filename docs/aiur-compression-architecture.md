@@ -937,7 +937,7 @@ CompressGL's single-threaded execution (30 s), CompressGL's GPU-bound
 commitments and openings (35 s), the narrow stage's GPU work and its
 mostly single-threaded witness (4.8 s), and gnark (23 s).
 
-## 9. Multi-endpoint, single-source `IxVM` & compiled verifier extensions (2026-11-27)
+## 9. Multi-endpoint, single-source `IxVM` & compiled verifier extensions (2026-11-29)
 
 Beyond the historical BN254 L3 pipeline above, the external PLONK bridge has
 been completely replaced with a 100% pure-Ix stack (Lean + Rust + Ix-CUDA;
@@ -945,24 +945,36 @@ full architecture, soundness chain, and benchmarks in
 [docs/ixcc-aiur-compiler.md](ixcc-aiur-compiler.md)):
 
 - **Single-source `IxCK` → `IxVM::verify_claim` circuit (`IxCCAiur/IxCCAiur/IxVM/`):**
-  - Compiles the **unmodified** certified kernel (`IxCK/Kernel`, zero edits to
-    `IxCK/**`) to the exact 8-field Goldilocks `IxVM::verify_claim` ABI
-    (`--entry-name IxVM::verify_claim --assert-ok`, unit `()` output, claim row
-    `[1, fn_idx, d0..d7]`) via out-of-band `Schedule.lean` (`open scoped
-    Ix.Circuit`, zero Ixon address mutation), certified `IxVMIO`
-    (`ixvm.io.{claim,info,read,tag}`) + `Aiur.Library.Blake3` (`Blake3Spec`)
-    linking, and certified `IxCC` middle-end extensions (`Anf.Specialize.Def.pap`,
+  - Compiles the certified kernel (`IxCK/Kernel` — keeping `Admission.checkBytes`,
+    `Cached.checkDecls`, and `Audit.Roots` unmodified while adding certified
+    fast-checker modules and 4 standalone `leanchecker` audit roots
+    `IxCK.Kernel.Audit.{RebaseAudit, SilentAudit, IndexedAudit, TrieAudit}`) to
+    the exact 8-field Goldilocks `IxVM::verify_claim` ABI (`--entry-name
+    IxVM::verify_claim --assert-ok`, unit `()` output, claim row `[1, fn_idx,
+    d0..d7]`) via out-of-band `Schedule.lean` (`open scoped Ix.Circuit`, zero
+    Ixon address mutation, optionally embedded in Ixon §7 binary `CircuitMeta`
+    `TagN(4, 0xE, 24)` = `[0xE8, 0x10]` via `IxCCAiur.IxonSchedule`), certified
+    `IxVMIO` (`ixvm.io.{claim,info,read,tag}`) + `Aiur.Library.Blake3`
+    (`Blake3Spec`, `Blake3KeyedSpec`) + `KernelPrimSpec`/`KernelPrimLink` +
+    `CompressionIntrinsicsProof` linking, certified `IxCCAiur` FIR & lowering
+    passes (`FuelErase`, `DeadFieldErase`, `SplitFastpath`, `PolyFunSpecialize`,
+    `PolyShapeInfer`, `PtrEqReflect`, `BigNatLower`/`BigNatProof`), and
+    certified `IxCC` middle-end extensions (`Anf.Specialize.Def.pap`,
     `classifyDomain` depth `64`, configurable `Recheck.Config.maxBackWork`).
   - End-to-end soundness (`IxCCAiur.IxVM.Soundness`) composes
-    `CompiledCert.{TypedCert, AliasedTypedCert}` directly with
-    `Ix.Kernel.Cached.AcceptsRef.{strongModel, model_values, no_proof_of_False}`
-    and `no_proof_of_Empty_pure` (pinned in `IxCCAiur.Audit`, verified by
-    `leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness`).
-  - `ixvm-proof` (`--pin`, `--advice`, `--controls`), `ix-prover wrap-check`
-    (`stark_verifier::compress_wrap::Input::from_bytes` + tampered claim/proof/key-pin
-    controls), and Endpoint 1 `single_circuit_prove --ixvm-io --pin --controls`
-    consume compiled `.ixa` artifacts as drop-in replacements for hand-written
-    `IxVM`:
+    `CompiledCert.{TypedCert, AliasedTypedCert}` and
+    `CompressionIntrinsics.aliasEntry_sound_of_check` directly with `IxCK`'s
+    `AcceptsRef` / `SilentRef` / `TrieRef` capstones (`strongModel`,
+    `model_values`, `no_proof_of_False`, `no_proof_of_Empty`) — pinned in
+    `IxCCAiur.Audit` and replayed independently across all 12 `IxCCAiur` and 4
+    additive `IxCK` `leanchecker` roots in CI.
+  - `ixvm-proof` (`--pin`, `--advice`, `--controls`, `vk-audit`, `bench-compare`),
+    `ix-prover wrap-check` (`stark_verifier::compress_wrap::Input::from_bytes` +
+    tampered claim/proof/key-pin controls), `ix-prover fft-compare`
+    (`crates/ixvm/src/fft.rs`, `crates/ix-prover/src/fft_compare.rs` for
+    MultiSTARK `v6` FFT/LDE & proving parity), and Endpoint 1
+    `single_circuit_prove --ixvm-io --pin --controls` consume compiled `.ixa`
+    artifacts as drop-in replacements for hand-written `IxVM`:
     - `verifyContains.ixa`: `573,592` S1 words (`-6.1%` vs. hand-written `IxVM`),
       `164.4 ms` prove / `20.7 ms` verify (`-3.8%`), `4,950,549 B` proof (`-7.1%`),
       `300.9 MB` peak RSS (`-45.6%`), `CompressWrap` PASS; Endpoint 1 single-circuit
@@ -974,9 +986,11 @@ full architecture, soundness chain, and benchmarks in
       `560`-chip export; `Def.pap` reduced chip count to `319–383` chips),
       `CompressWrap` PASS, `--pin` & multi-entry channel-2 `--controls` PASS
       (exact queried ch0 offset `0` + ch2 offset `1,054,817`).
-    - Full `verifyClaim.ixa`: `IxCCAiur.IxVM.Fixtures` 16/16 `#guard`s and
-      `leanchecker IxCCAiur.IxVM.Soundness` PASS; live full-circuit benchmark
-      numbers pending final export.
+    - Full `verifyClaim.ixa` & `InitStd`: `IxCCAiur.IxVM.Fixtures` 82 `#guard`s
+      and `leanchecker` across all 12 `IxCCAiur` + 4 additive `IxCK` audit roots
+      PASS; live full-circuit `verifyClaim.ixa` and `InitStd` MultiSTARK `v6`
+      FFT/LDE & proving benchmark numbers pending final export
+      ([docs/ixcc-aiur-compiler.md §8](ixcc-aiur-compiler.md#8-measured-cpu-benchmarks--relative-comparisons)).
 - **Endpoint 1 — Certified single-circuit (`num_circuits == 1`) Goldilocks STARK:**
   `Aiur.Tiling.SingleCircuit` packs multiple row-local circuits horizontally
   into a single uniform-height circuit (`wide_export --goldilocks --single-circuit --pow2-rows [--vector-rom K]`

@@ -7,7 +7,10 @@ import IxCCAiur.CompressionIntrinsics
 import IxCK.Kernel.Ixon.Values
 import IxCK.Kernel.Verify.Cached.Reference
 import IxCK.Kernel.Verify.Cached.ReferenceUnder
+import IxCK.Kernel.Verify.Cached.SilentRef
+import IxCK.Kernel.Verify.Cached.FinalRef
 import IxCK.Kernel.Model.Fold
+import IxCK.Kernel.Model.Capstone
 
 /-! # End-to-End Soundness Bridge: `IxCCAiur.CompiledCert` × `IxCK` (`IxCCAiur.IxVM.Soundness`)
 
@@ -446,32 +449,491 @@ theorem aliasedTypedCert_ixvm_slice_sound (V : Type w) [SetTheory V]
   obtain ⟨ev, ds, env, ⟨rfl, rfl⟩, hbundle⟩ := hgen
   exact ⟨env, hbundle⟩
 
-/-! ## Section 4: Milestone 2 Full `ClaimVerify` Kernel Soundness Bridge -/
+/-! ## Section 4: Milestone 2 & Phase 3 Full `ClaimVerify` Kernel Soundness Bridge -/
 
-/-- Whenever `ClaimVerify.runCertifiedKernel ev ds = some env`, the unmodified
-certified kernel `Ix.Kernel.checkDeclsPure` accepts `ds` in `.verified` mode. -/
-theorem runCertifiedKernel_acceptsRef {ev : Evidences .anon}
-    {ds : List (Declaration .anon)} {env : Env .anon}
-    (h : ClaimVerify.runCertifiedKernel ev ds = some env) :
-    AcceptsRef .verified ev ds env := by
-  unfold ClaimVerify.runCertifiedKernel at h
-  cases hchk : checkDeclsPure .verified (fueledOps .verified ClaimVerify.claimKernelFuel) ev ds with
-  | ok env' =>
-    rw [hchk] at h
-    cases h
-    exact ⟨ClaimVerify.claimKernelFuel, hchk⟩
-  | error _ =>
-    rw [hchk] at h
-    cases h
+/-- Model and consistency soundness bundle for any accepted certified-kernel
+environment `env` in set theory `V` (covering both `preAnnotated = false` and
+Ixon v5 `BinderBlock` `preAnnotated = true` runs via `FinalCheck`). -/
+def KernelModelBundle (V : Type w) [SetTheory V] (env : Env .anon) : Prop :=
+  Nonempty (StrongModel V env) ∧
+  (∃ M : Ix.Kernel.Model V env, ValueClauses M) ∧
+  (∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False) ∧
+  (∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False)
 
-/-- Any accepted `ClaimVerify.runCertifiedKernel` yields the full `IxCK`
-soundness bundle (`AcceptsRef`, `StrongModel`, `ValueClauses`,
-`no_proof_of_False`, `no_proof_of_Empty`) in every set theory `V`. -/
+/-- Any `Model.EnvModelT V .verified env` discharges `KernelModelBundle V env`. -/
+theorem kernelModelBundle_of_envModelT (V : Type w) [SetTheory V]
+    {env : Env .anon} (h : EnvModelT V .verified env) :
+    KernelModelBundle V env := by
+  obtain ⟨⟨mp, _⟩, _⟩ := h
+  let sm : StrongModel V env := ⟨mp⟩
+  exact ⟨⟨sm⟩, ⟨sm.model, sm.valueClauses⟩,
+    fun c hc hty => no_constant_of_False mp c hc hty,
+    fun c hc hty => no_constant_of_Empty mp c hc hty⟩
+
+/-- Whenever `ClaimVerify.runCertifiedKernelTrie pre ev ds = some (ctx, env)`,
+the shard-immutable `FinalEnv` kernel establishes `FinalTrieInv ctx.trie ∧
+FinalEnvAgree env ctx ∧ RecCtorsResolved env ∧ EnvModelT V .verified env`. -/
+theorem runCertifiedKernelTrie_envModelT (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
+    FinalTrieInv ctx.trie ∧ FinalEnvAgree env ctx ∧ RecCtorsResolved env ∧
+    EnvModelT V .verified env := by
+  unfold ClaimVerify.runCertifiedKernelTrie at h
+  cases hplan : ClaimVerify.planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
+  | none => rw [hplan] at h; cases h
+  | some planned =>
+    rw [hplan] at h
+    dsimp only at h
+    cases hchk : checkDeclsTrieFinalWithFinal ClaimVerify.claimKernelFuel pre ev planned ds with
+    | error _ => rw [hchk] at h; cases h
+    | ok res =>
+      rw [hchk] at h
+      cases h
+      exact checkDeclsTrieFinalWithFinal_envModelT hchk
+
+/-- Any accepted `ClaimVerify.runCertifiedKernelTrie` yields the full `IxCK`
+model & consistency soundness bundle (`StrongModel`, `ValueClauses`,
+`no_proof_of_False`, `no_proof_of_Empty`) in every set theory `V`, for any
+`preAnnotated : Bool`. -/
+theorem runCertifiedKernelTrie_bundle (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {res : FinalEnv .anon × Env .anon}
+    (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some res) :
+    KernelModelBundle V res.2 := by
+  cases res with
+  | mk _ env =>
+    exact kernelModelBundle_of_envModelT V (runCertifiedKernelTrie_envModelT V h).2.2.2
+
+/-- **Compositional assumption-step soundness predicate**: every assumed-frontier
+installation step (`ClaimVerify.stepAssumedAtCircuit`) along `st.order` preserves
+the certified kernel's graded set-theoretic model invariant `EnvModelT V .verified`
+under idempotent installation (`installIdempSpec`). -/
+def AssumedStepsSound (V : Type w) [SetTheory V]
+    (rt : IxonWire.WRoleTable) (st : ClaimVerify.LoadedEnv) : Prop :=
+  ∀ (addr : Wire.DigestWords) (emitted emitted' : IxonWire.AddrNatTrie)
+    (planTrie : FinalTrie .anon) (env : Env .anon) (cis : List (ConstantInfo .anon)),
+    addr ∈ st.order →
+    ClaimVerify.stepAssumedAtCircuit rt st emitted addr planTrie = some (emitted', cis) →
+    EnvModelT V .verified env →
+    EnvModelT V .verified (installIdempSpec env cis)
+
+/-- Predicate: every `.assumed cis` step in `steps` is witnessed by a `stepAssumedAtCircuit`
+call at some `addr ∈ st.order`. -/
+def StepsAssumedWitnessed (rt : IxonWire.WRoleTable) (st : ClaimVerify.LoadedEnv)
+    (steps : List ClaimVerify.InterleavedStep) : Prop :=
+  ∀ cis, ClaimVerify.InterleavedStep.assumed cis ∈ steps →
+    ∃ addr ∈ st.order, ∃ emitted emitted' planTrie,
+      ClaimVerify.stepAssumedAtCircuit rt st emitted addr planTrie = some (emitted', cis)
+
+private theorem listReverseInterleavedStepAux_mem :
+    ∀ (xs acc : List ClaimVerify.InterleavedStep) (s : ClaimVerify.InterleavedStep),
+      s ∈ ClaimVerify.listReverseInterleavedStepAux xs acc ↔ s ∈ xs ∨ s ∈ acc
+  | [], acc, s => by
+    simp only [ClaimVerify.listReverseInterleavedStepAux, List.not_mem_nil, false_or]
+  | x :: xs, acc, s => by
+    simp only [ClaimVerify.listReverseInterleavedStepAux]
+    rw [listReverseInterleavedStepAux_mem xs (x :: acc) s, List.mem_cons, List.mem_cons]
+    exact ⟨fun h => by
+        rcases h with hxs | (rfl | hacc)
+        · exact Or.inl (Or.inr hxs)
+        · exact Or.inl (Or.inl rfl)
+        · exact Or.inr hacc,
+      fun h => by
+        rcases h with (rfl | hxs) | hacc
+        · exact Or.inr (Or.inl rfl)
+        · exact Or.inl hxs
+        · exact Or.inr (Or.inr hacc)⟩
+
+private theorem planInterleavedLoopCircuit_steps_witnessed
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {evPreOk : Bool} :
+    ∀ (addrs : List Wire.DigestWords) (emitted : IxonWire.AddrNatTrie)
+      (acc : ClaimVerify.PlanAcc) (revSteps : List ClaimVerify.InterleavedStep)
+      (planned : List (ConstantInfo .anon)) (steps : List ClaimVerify.InterleavedStep),
+      (∀ a ∈ addrs, a ∈ st.order) →
+      StepsAssumedWitnessed rt st revSteps →
+      ClaimVerify.planInterleavedLoopCircuit rt st evPreOk emitted acc revSteps addrs =
+        some (planned, steps) →
+      StepsAssumedWitnessed rt st steps
+  | [], _, _, revSteps, _, steps, _, hrev, h => by
+    unfold ClaimVerify.planInterleavedLoopCircuit at h
+    cases h
+    intro cis hmem
+    unfold ClaimVerify.listReverseInterleavedStep at hmem
+    rw [listReverseInterleavedStepAux_mem] at hmem
+    rcases hmem with h1 | h2
+    · exact hrev cis h1
+    · exact nomatch h2
+  | addr :: rest, emitted, acc, revSteps, planned, steps, hsub, hrev, h => by
+    unfold ClaimVerify.planInterleavedLoopCircuit at h
+    dsimp only at h
+    have hmem : addr ∈ st.order := hsub addr List.mem_cons_self
+    have hsub' : ∀ a ∈ rest, a ∈ st.order := fun a ha => hsub a (List.mem_cons_of_mem addr ha)
+    cases his : ClaimVerify.isAssumedOrOrphanRecCircuit rt st addr with
+    | true =>
+      rw [his] at h; dsimp only at h
+      cases hstep : ClaimVerify.stepAssumedAtCircuit rt st emitted addr acc.trie with
+      | none => rw [hstep] at h; cases h
+      | some p =>
+        obtain ⟨emitted', cis⟩ := p
+        rw [hstep] at h; dsimp only at h
+        cases cis with
+        | nil =>
+          dsimp only at h
+          exact planInterleavedLoopCircuit_steps_witnessed rest emitted'
+            (ClaimVerify.planPushCisIdemp acc []) revSteps planned steps hsub' hrev h
+        | cons c cs =>
+          dsimp only at h
+          have hrev' : StepsAssumedWitnessed rt st (.assumed (c :: cs) :: revSteps) := by
+            intro cis' hm'
+            rcases List.mem_cons.mp hm' with heq | hold
+            · cases heq
+              exact ⟨addr, hmem, emitted, emitted', acc.trie, hstep⟩
+            · exact hrev cis' hold
+          exact planInterleavedLoopCircuit_steps_witnessed rest emitted'
+            (ClaimVerify.planPushCisIdemp acc (c :: cs)) (.assumed (c :: cs) :: revSteps)
+            planned steps hsub' hrev' h
+    | false =>
+      rw [his] at h; dsimp only at h
+      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr with
+      | none => rw [hbuild] at h; cases h
+      | some q =>
+        obtain ⟨emitted', ds, preOk⟩ := q
+        rw [hbuild] at h; dsimp only at h
+        cases hpl : ClaimVerify.planDeclsFinalLoop (preOk && evPreOk) acc ds with
+        | none => rw [hpl] at h; cases h
+        | some acc' =>
+          rw [hpl] at h; dsimp only at h
+          cases ds with
+          | nil =>
+            dsimp only at h
+            exact planInterleavedLoopCircuit_steps_witnessed rest emitted' acc'
+              revSteps planned steps hsub' hrev h
+          | cons d ds' =>
+            dsimp only at h
+            have hrev' : StepsAssumedWitnessed rt st
+                (.owned (d :: ds') (preOk && evPreOk) :: revSteps) := by
+              intro cis' hm'
+              rcases List.mem_cons.mp hm' with heq | hold
+              · cases heq
+              · exact hrev cis' hold
+            exact planInterleavedLoopCircuit_steps_witnessed rest emitted' acc'
+              (.owned (d :: ds') (preOk && evPreOk) :: revSteps)
+              planned steps hsub' hrev' h
+
+private theorem indexedFind?_isNone_of_le_ixvm {final : FinalTrie .anon} {limit limit' : Nat}
+    (hle : limit ≤ limit') {k : Key .anon}
+    (h : (indexedFind? final limit' k).isNone = true) :
+    (indexedFind? final limit k).isNone = true := by
+  unfold indexedFind? at h ⊢
+  cases hf : final.find? k with
+  | none => rfl
+  | some p =>
+    obtain ⟨c, _⟩ := p
+    rw [hf] at h
+    dsimp only at h ⊢
+    by_cases h1 : c ≤ limit
+    · have h2 : c ≤ limit' := Nat.le_trans h1 hle
+      simp only [h2, ↓reduceIte] at h; exact nomatch h
+    · simp only [h1, ↓reduceIte]; rfl
+
+private theorem refreshFinalEnvCaps_trie_ixvm (ctx : FinalEnv .anon) (limit : Nat) :
+    (refreshFinalEnvCaps ctx limit).trie = ctx.trie := by
+  unfold refreshFinalEnvCaps
+  split
+  · rfl
+  · dsimp only
+    split <;> rfl
+
+private theorem advanceAssumedIdempLoop_noLateAux {final : FinalTrie .anon}
+    (hinv : FinalTrieInv final) (limit0 : Nat) :
+    ∀ {cis : List (ConstantInfo .anon)} {limit limit' : Nat} {env env' : Env .anon},
+      advanceAssumedIdempLoop final limit0 limit env cis = some (limit', env') →
+      limit ≤ limit' ∧
+      (∀ k c ci', final.find? k = some (c, ci') → limit < c → c ≤ limit' →
+        addedNoBackAuxOneIdx final limit0 ci' = true)
+  | [], limit, limit', env, env', h => by
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+    exact ⟨Nat.le_refl _, fun _ _ _ _ h1 h2 => by omega⟩
+  | ci :: rest, limit, limit', _, _, h => by
+    unfold advanceAssumedIdempLoop at h
+    cases hf : indexedFind? final limit ci.name with
+    | some _ =>
+      rw [hf] at h
+      exact advanceAssumedIdempLoop_noLateAux hinv limit0 h
+    | none =>
+      rw [hf] at h
+      by_cases hnb : addedNoBackAuxOneIdx final limit0 ci = true
+      · simp only [hnb, ↓reduceIte] at h
+        cases hsl : slotAdvance? final limit ci with
+        | none => rw [hsl] at h; exact nomatch h
+        | some lim1 =>
+          rw [hsl] at h
+          have h1 : lim1 = limit + 1 := slotAdvance?_eq_succ hsl
+          subst h1
+          obtain ⟨hle1, hno1⟩ := advanceAssumedIdempLoop_noLateAux hinv limit0 h
+          refine ⟨Nat.le_trans (Nat.le_succ limit) hle1, ?_⟩
+          intro k c ci' hk hgt hle'
+          by_cases hceq : c = limit + 1
+          · subst hceq
+            unfold slotAdvance? at hsl
+            cases hfi : final.find? ci.name with
+            | none => rw [hfi] at hsl; exact nomatch hsl
+            | some p =>
+              obtain ⟨c0, ci0⟩ := p
+              rw [hfi] at hsl
+              dsimp only at hsl
+              by_cases hcond : (Nat.beq c0 (limit + 1) && constantInfoEqFO ci0 ci) = true
+              · simp only [hcond, ↓reduceIte] at hsl
+                simp only [Bool.and_eq_true, natBeq_eq_true, constantInfoEqFO_eq,
+                  beq_iff_eq] at hcond
+                have hkEq : k = ci.name :=
+                  hinv.unique k ci.name (limit + 1) ci' ci0 hk (hcond.1 ▸ hfi)
+                subst hkEq
+                rw [hfi] at hk
+                obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hk)
+                rw [hcond.2]
+                exact hnb
+              · simp only [hcond] at hsl; exact nomatch hsl
+          · exact hno1 k c ci' hk (by omega) hle'
+      · simp only [hnb] at h; exact nomatch h
+
+private theorem advanceAssumedListFinal_noLateAux {ctx ctx' : FinalEnv .anon}
+    {limit limit' : Nat} {env env' : Env .anon} {cis : List (ConstantInfo .anon)}
+    (hinv : FinalTrieInv ctx.trie)
+    (h : advanceAssumedListFinal (ctx, limit, env) cis = some (ctx', limit', env')) :
+    ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
+    (NoLateAux ctx.trie limit' → NoLateAux ctx.trie limit) := by
+  unfold advanceAssumedListFinal at h
+  dsimp only at h
+  cases hl : advanceAssumedIdempLoop ctx.trie limit limit env cis with
+  | none => rw [hl] at h; exact nomatch h
+  | some res =>
+    obtain ⟨lim1, _⟩ := res
+    rw [hl] at h
+    dsimp only at h
+    by_cases hrcOk : addedRecCtorsOkIdx ctx.trie lim1 cis = true
+    · simp only [hrcOk, ↓reduceIte] at h
+      have ht := Option.some.inj h
+      have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst ht
+      have hlEq : lim1 = limit' := congrArg (fun p => p.2.1) ht
+      subst hcEq; subst hlEq
+      obtain ⟨hle, hno⟩ := advanceAssumedIdempLoop_noLateAux hinv limit hl
+      refine ⟨refreshFinalEnvCaps_trie_ixvm ctx lim1, hle, fun hnext k c ci' hk hgt => ?_⟩
+      by_cases hc : c ≤ lim1
+      · exact addedNoBackAuxOneIdx_spec (hno k c ci' hk hgt hc)
+      · have hn := hnext k c ci' hk (by omega)
+        exact ⟨fun tbl heq => indexedFind?_isNone_of_le_ixvm hle (hn.1 tbl heq),
+          fun cv mI rP rules T j h1 h2 =>
+            indexedFind?_isNone_of_le_ixvm hle (hn.2 cv mI rP rules T j h1 h2)⟩
+    · simp only [hrcOk] at h; exact nomatch h
+
+private theorem execInterleavedFinalLoop_noLateAux {ev : Evidences .anon} :
+    ∀ (steps : List ClaimVerify.InterleavedStep)
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon},
+      FinalTrieInv ctx.trie →
+      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = some (ctx', limit', env') →
+      ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
+      (NoLateAux ctx.trie limit' → NoLateAux ctx.trie limit)
+  | [], ctx, ctx', limit, limit', _, _, _, h => by
+    have ht := Option.some.inj h
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    subst hcEq; subst hlEq
+    exact ⟨rfl, Nat.le_refl _, id⟩
+  | step :: rest, ctx, ctx', limit, limit', env, env', hinv, h => by
+    unfold ClaimVerify.execInterleavedFinalLoop at h
+    cases step with
+    | assumed cis =>
+      dsimp only at h
+      cases hadv : advanceAssumedListFinal (ctx, limit, env) cis with
+      | none => rw [hadv] at h; exact nomatch h
+      | some st1 =>
+        obtain ⟨ctx1, limit1, env1⟩ := st1
+        rw [hadv] at h
+        obtain ⟨ht1, hle1, hnla1⟩ := advanceAssumedListFinal_noLateAux hinv hadv
+        have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+        obtain ⟨ht2, hle2, hnla2⟩ := execInterleavedFinalLoop_noLateAux rest hinv1 h
+        refine ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, fun hn => ?_⟩
+        rw [← ht1] at hn
+        exact hnla1 (ht1 ▸ hnla2 hn)
+    | owned ds effPre =>
+      dsimp only at h
+      cases hchk : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel effPre ev (ctx, limit, env) ds with
+      | error _ => rw [hchk] at h; exact nomatch h
+      | ok st1 =>
+        obtain ⟨ctx1, limit1, env1⟩ := st1
+        rw [hchk] at h
+        obtain ⟨ht1, hle1, hnla1⟩ := checkDeclsTrieFinalLoop_noLateAux hinv hchk
+        have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+        obtain ⟨ht2, hle2, hnla2⟩ := execInterleavedFinalLoop_noLateAux rest hinv1 h
+        refine ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, fun hn => ?_⟩
+        rw [← ht1] at hn
+        exact hnla1 (ht1 ▸ hnla2 hn)
+
+/-- Unified shard-immutable interleaved loop preserves `FinalTrieInv`, `EnvAgree`,
+`FinalCapsMatch`, `RecCtorsResolved`, `FinalEnvAgree`, and `EnvModelT V .verified` across
+arbitrary interleaved assumed installations (`advanceAssumedListFinal`) and kernel-checked owned
+declarations (`checkDeclsTrieFinalLoop`), supporting non-convex shards (`C → B → A`). -/
+theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {ev : Evidences .anon}
+    (hAsm : AssumedStepsSound V rt st) :
+    ∀ (steps : List ClaimVerify.InterleavedStep)
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon},
+      StepsAssumedWitnessed rt st steps →
+      FinalTrieInv ctx.trie →
+      EnvAgree ctx.trie limit env →
+      NoLateAux ctx.trie limit' →
+      FinalCapsMatch ctx env →
+      RecCtorsResolved env →
+      EnvModelT V .verified env →
+      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = some (ctx', limit', env') →
+      ctx'.trie = ctx.trie ∧
+      limit ≤ limit' ∧
+      EnvAgree ctx.trie limit' env' ∧
+      FinalCapsMatch ctx' env' ∧
+      RecCtorsResolved env' ∧
+      FinalEnvAgree env' ctx' ∧
+      EnvModelT V .verified env'
+  | [], ctx, ctx', limit, limit', env, env', _, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
+    have ht := Option.some.inj h
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    have heEq : env = env' := congrArg (fun p => p.2.2) ht
+    subst hcEq; subst hlEq; subst heEq
+    exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc,
+      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hm⟩
+  | step :: rest, ctx, ctx', limit, limit', env, env', hwit, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
+    unfold ClaimVerify.execInterleavedFinalLoop at h
+    have hwitRest : StepsAssumedWitnessed rt st rest :=
+      fun cis hm' => hwit cis (List.mem_cons_of_mem step hm')
+    cases step with
+    | assumed cis =>
+      dsimp only at h
+      cases hadv : advanceAssumedListFinal (ctx, limit, env) cis with
+      | none => rw [hadv] at h; exact nomatch h
+      | some st1 =>
+        obtain ⟨ctx1, limit1, env1⟩ := st1
+        rw [hadv] at h
+        obtain ⟨ht1, hle1, hag1, hcaps1, hrc1, henv1, _⟩ :=
+          advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
+        obtain ⟨addr, haddrMem, emitted, emitted', planTrie, hstep⟩ :=
+          hwit cis List.mem_cons_self
+        have hm1 : EnvModelT V .verified env1 :=
+          henv1 ▸ hAsm addr emitted emitted' planTrie env cis haddrMem hstep hm
+        have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+        have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+        have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+        obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
+          execInterleavedFinalLoop_envModelT V hAsm rest hwitRest hinv1 hag1' hnlaEnd1
+            hcaps1 hrc1 hm1 h
+        exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+    | owned ds effPre =>
+      dsimp only at h
+      cases hchk : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel effPre ev (ctx, limit, env) ds with
+      | error _ => rw [hchk] at h; exact nomatch h
+      | ok st1 =>
+        obtain ⟨ctx1, limit1, env1⟩ := st1
+        rw [hchk] at h
+        obtain ⟨ht1, _, _⟩ := checkDeclsTrieFinalLoop_noLateAux hinv hchk
+        have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+        obtain ⟨_, _, hnlaRest⟩ := execInterleavedFinalLoop_noLateAux rest hinv1 h
+        have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+        have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
+        obtain ⟨_, hle1, hag1, hcaps1, hrc1, _, hm1⟩ :=
+          checkDeclsTrieFinalLoop_envModelT hinv hag hnlaLim1 hcaps hrc hm hchk
+        have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+        obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
+          execInterleavedFinalLoop_envModelT V hAsm rest hwitRest hinv1 hag1' hnlaEnd1
+            hcaps1 hrc1 hm1 h
+        exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+
+/-- **Unified interleaved compositional soundness (`3.6`)**: given `AssumedStepsSound V rt st`,
+any accepted `ClaimVerify.runInterleavedCircuit rt st = some res` establishes the full `IxCK`
+model & consistency soundness bundle `KernelModelBundle V res.2` in every set theory `V`. -/
+theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+    {res : FinalEnv .anon × Env .anon}
+    (hAsm : AssumedStepsSound V rt st)
+    (h : ClaimVerify.runInterleavedCircuit rt st = some res) :
+    KernelModelBundle V res.2 := by
+  unfold ClaimVerify.runInterleavedCircuit at h
+  dsimp only at h
+  cases hplan : ClaimVerify.planInterleavedLoopCircuit rt st
+      (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).2 .empty
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+  | none => rw [hplan] at h; exact nomatch h
+  | some ps =>
+    obtain ⟨planned, steps⟩ := ps
+    rw [hplan] at h
+    dsimp only at h
+    cases hexec : ClaimVerify.execInterleavedFinalLoop
+        (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+        (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) steps with
+    | none => rw [hexec] at h; exact nomatch h
+    | some fin =>
+      obtain ⟨ctx', limit', env'⟩ := fin
+      rw [hexec] at h
+      dsimp only at h
+      cases hlim : Nat.beq limit' planned.length with
+      | false => rw [hlim] at h; exact nomatch h
+      | true =>
+        rw [hlim] at h
+        cases h
+        have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+        have hwit : StepsAssumedWitnessed rt st steps :=
+          planInterleavedLoopCircuit_steps_witnessed st.order .empty
+            { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
+            (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
+        have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie := mkFinalTrie_inv planned
+        have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
+          mkFinalTrie_agree planned
+        have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
+          FinalCapsMatch.mkFinalEnv hag0
+        have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+        have hres := execInterleavedFinalLoop_envModelT V hAsm steps hwit
+          hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty EnvModelT.empty hexec
+        exact kernelModelBundle_of_envModelT V hres.2.2.2.2.2.2
+
+/-- **Compositional assumption-frontier soundness (`3.6`)**: given any
+authenticated frontier environment `env₀` with `EnvModelT V .verified env₀`,
+an accepted `ClaimVerify.runCertifiedKernelTrieFrom pre ev env₀ ds = some res`
+preserves `KernelModelBundle V res.2` without re-checking assumed bodies. -/
+theorem runCertifiedKernelTrieFrom_bundle (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {env₀ : Env .anon}
+    {ds : List (Declaration .anon)} {res : FinalEnv .anon × Env .anon}
+    (h0 : EnvModelT V .verified env₀)
+    (h : ClaimVerify.runCertifiedKernelTrieFrom pre ev env₀ ds = some res) :
+    KernelModelBundle V res.2 := by
+  cases res with
+  | mk _ env =>
+    unfold ClaimVerify.runCertifiedKernelTrieFrom at h
+    cases hplan : ClaimVerify.planDeclsFinalFrom pre (mkTrieOfEnv env₀) env₀ ds with
+    | none => rw [hplan] at h; cases h
+    | some plannedNew =>
+      rw [hplan] at h
+      dsimp only at h
+      cases hchk : checkDeclsTrieFinalFromWithFinal ClaimVerify.claimKernelFuel pre ev env₀ plannedNew ds with
+      | error _ => rw [hchk] at h; cases h
+      | ok r =>
+        rw [hchk] at h
+        cases h
+        exact kernelModelBundle_of_envModelT V (checkDeclsTrieFinalFromWithFinal_envModelT h0 hchk).2.2.2
+
+/-- Any accepted `ClaimVerify.runCertifiedKernel` yields `KernelModelBundle V env`
+in every set theory `V`. -/
 theorem runCertifiedKernel_bundle (V : Type w) [SetTheory V]
     {ev : Evidences .anon} {ds : List (Declaration .anon)} {env : Env .anon}
     (h : ClaimVerify.runCertifiedKernel ev ds = some env) :
-    KernelAcceptedBundle V ev ds env :=
-  kernelAcceptedBundle_of_acceptsRef V (runCertifiedKernel_acceptsRef h)
+    KernelModelBundle V env := by
+  unfold ClaimVerify.runCertifiedKernel at h
+  cases ht : ClaimVerify.runCertifiedKernelTrie false ev ds with
+  | none => rw [ht] at h; cases h
+  | some p =>
+    rw [ht] at h
+    cases h
+    exact runCertifiedKernelTrie_bundle V ht
 
 private theorem absurd_none_eq_some {α : Type} {x : α} {P : Prop}
     (h : (none : Option α) = some x) : P :=
@@ -481,136 +943,235 @@ private theorem absurd_zero_eq_one {P : Prop} (h : (0 : Nat) = 1) : P :=
   nomatch h
 
 /-- **Pure host `Check` verifier soundness (`ClaimVerify.verifyCheckPure`)**:
-whenever `verifyCheckPure` returns `some env`, there exist `ev` and `ds`
-satisfying the full `IxCK` soundness bundle for `env` in every set theory `V`. -/
+whenever `verifyCheckPure` returns `some env`, `env` satisfies the full `IxCK`
+model & consistency bundle in every set theory `V`. -/
 theorem verifyCheckPure_sound (V : Type w) [SetTheory V]
     {store : ClaimVerify.PureStore} {hashFn : Wire.ByteList → Wire.ByteList}
     {bindingAddr targetAddr : Wire.ByteList} {env : Env .anon}
     (h : ClaimVerify.verifyCheckPure store hashFn bindingAddr targetAddr = some env) :
-    ∃ ev ds, KernelAcceptedBundle V ev ds env := by
+    KernelModelBundle V env := by
   unfold ClaimVerify.verifyCheckPure at h
-  repeat any_goals (first | split at h | exact absurd_none_eq_some h)
-  all_goals exact ⟨_, _, runCertifiedKernel_bundle V h⟩
+  repeat any_goals (first | split at h | exact absurd_none_eq_some h | (dsimp only at h; split at h))
+  all_goals
+    cases h
+    exact runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›
 
 /-- **Pure host `CheckEnv` verifier soundness (`ClaimVerify.verifyCheckEnvPure`)**:
-whenever `verifyCheckEnvPure` returns `some env`, there exist `ev` and `ds`
-satisfying the full `IxCK` soundness bundle for `env` in every set theory `V`. -/
+whenever `verifyCheckEnvPure` returns `some env`, `env` satisfies the full `IxCK`
+model & consistency bundle in every set theory `V`. -/
 theorem verifyCheckEnvPure_sound (V : Type w) [SetTheory V]
     {store : ClaimVerify.PureStore} {hashFn : Wire.ByteList → Wire.ByteList}
     {bindingAddr ownedRootAddr : Wire.ByteList} {env : Env .anon}
     (h : ClaimVerify.verifyCheckEnvPure store hashFn bindingAddr ownedRootAddr = some env) :
-    ∃ ev ds, KernelAcceptedBundle V ev ds env := by
+    KernelModelBundle V env := by
   unfold ClaimVerify.verifyCheckEnvPure at h
   repeat any_goals (first | split at h | exact absurd_none_eq_some h | (dsimp only at h; split at h))
-  all_goals exact ⟨_, _, runCertifiedKernel_bundle V h⟩
+  all_goals
+    cases h
+    exact runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›
 
 /-- **Pure host `Eval` verifier soundness (`ClaimVerify.verifyEvalPure`)**:
-whenever `verifyEvalPure` returns `some env`, there exist `ev` and `ds`
-satisfying the full `IxCK` soundness bundle for `env` in every set theory `V`. -/
+whenever `verifyEvalPure` returns `some env`, `env` satisfies the full `IxCK`
+model & consistency bundle in every set theory `V`. -/
 theorem verifyEvalPure_sound (V : Type w) [SetTheory V]
     {store : ClaimVerify.PureStore} {hashFn : Wire.ByteList → Wire.ByteList}
     {bindingAddr inAddr outAddr : Wire.ByteList} {env : Env .anon}
     (h : ClaimVerify.verifyEvalPure store hashFn bindingAddr inAddr outAddr = some env) :
-    ∃ ev ds, KernelAcceptedBundle V ev ds env := by
+    KernelModelBundle V env := by
   unfold ClaimVerify.verifyEvalPure at h
   repeat any_goals (first | split at h | exact absurd_none_eq_some h | (dsimp only at h; split at h))
   all_goals
     cases h
-    exact ⟨_, _, runCertifiedKernel_bundle V ‹ClaimVerify.runCertifiedKernel _ _ = some _›⟩
+    exact runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›
 
 /-- **Pure host `Binding` verifier soundness (`ClaimVerify.verifyBindingPure`)**:
-whenever `verifyBindingPure` returns `some env`, there exist `ev` and `ds`
-satisfying the full `IxCK` soundness bundle for `env` in every set theory `V`. -/
+whenever `verifyBindingPure` returns `some env`, `env` satisfies the full `IxCK`
+model & consistency bundle in every set theory `V`. -/
 theorem verifyBindingPure_sound (V : Type w) [SetTheory V]
     {store : ClaimVerify.PureStore} {hashFn : Wire.ByteList → Wire.ByteList}
     {bindingAddr : Wire.ByteList} {env : Env .anon}
     (h : ClaimVerify.verifyBindingPure store hashFn bindingAddr = some env) :
-    ∃ ev ds, KernelAcceptedBundle V ev ds env := by
+    KernelModelBundle V env := by
   unfold ClaimVerify.verifyBindingPure at h
   repeat any_goals (first | split at h | exact absurd_none_eq_some h | (dsimp only at h; split at h))
   all_goals
     cases h
-    exact ⟨_, _, runCertifiedKernel_bundle V ‹ClaimVerify.runCertifiedKernel _ _ = some _›⟩
+    exact runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›
 
-/-- **Circuit `Check` verifier soundness (Variant 4)**: whenever
+/-- **Circuit `Check` verifier soundness (Variant 4, compositional `3.6`)**: whenever
 `ClaimVerify.verifyCheckCircuit validator payload = 1` (without unfolding any
-witness-IO or BLAKE3 intrinsic), there exist `ev`, `ds`, and `env` satisfying
-the full `IxCK` soundness bundle in every set theory `V`. -/
+witness-IO or BLAKE3 intrinsic) and any non-empty assumption frontier extracted by
+`ClaimVerify.checkFrontier` satisfies `AssumedStepsSound V rt st`, there exists `env`
+satisfying the full `IxCK` model & consistency bundle in every set theory `V`. -/
 theorem verifyCheckCircuit_sound (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
-    (h : ClaimVerify.verifyCheckCircuit validator payload = 1) :
-    ∃ ev ds env, KernelAcceptedBundle V ev ds env := by
+    (h : ClaimVerify.verifyCheckCircuit validator payload = 1)
+    (hAsm : ∀ rt st, ClaimVerify.checkFrontier validator payload = some (rt, st) →
+      AssumedStepsSound V rt st) :
+    ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyCheckCircuit at h
-  repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
-  all_goals exact ⟨_, _, _, runCertifiedKernel_bundle V ‹ClaimVerify.runCertifiedKernel _ _ = some _›⟩
+  cases hp : ClaimVerify.prepareCheckCircuit validator payload with
+  | none => rw [hp] at h; exact absurd_zero_eq_one h
+  | some p =>
+    cases p with
+    | selfContained ds ev preOk =>
+      rw [hp] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st =>
+      rw [hp] at h; dsimp only at h
+      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res =>
+        have hstep : AssumedStepsSound V rt st :=
+          hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
+        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
 
-/-- **Circuit `CheckEnv` verifier soundness (Variant 5)**: whenever
-`ClaimVerify.verifyCheckEnvCircuit validator payload = 1` (without unfolding any
-witness-IO or BLAKE3 intrinsic), there exist `ev`, `ds`, and `env` satisfying
-the full `IxCK` soundness bundle in every set theory `V`. -/
+/-- Unconditional self-contained `Check` corollary (when `checkFrontier = none`). -/
+theorem verifyCheckCircuit_selfContained_sound (V : Type w) [SetTheory V]
+    {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyCheckCircuit validator payload = 1)
+    (hNoAsm : ClaimVerify.checkFrontier validator payload = none) :
+    ∃ env, KernelModelBundle V env :=
+  verifyCheckCircuit_sound V h (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
+
+/-- **Circuit `CheckEnv` verifier soundness (Variant 5, compositional `3.6`)**: whenever
+`ClaimVerify.verifyCheckEnvCircuit validator payload = 1` and any non-empty assumption frontier
+extracted by `ClaimVerify.checkEnvFrontier` satisfies `AssumedStepsSound V rt st`,
+there exists `env` satisfying the full `IxCK` model & consistency bundle in every set theory `V`. -/
 theorem verifyCheckEnvCircuit_sound (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
-    (h : ClaimVerify.verifyCheckEnvCircuit validator payload = 1) :
-    ∃ ev ds env, KernelAcceptedBundle V ev ds env := by
+    (h : ClaimVerify.verifyCheckEnvCircuit validator payload = 1)
+    (hAsm : ∀ rt st, ClaimVerify.checkEnvFrontier validator payload = some (rt, st) →
+      AssumedStepsSound V rt st) :
+    ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyCheckEnvCircuit at h
-  repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
-  all_goals exact ⟨_, _, _, runCertifiedKernel_bundle V ‹ClaimVerify.runCertifiedKernel _ _ = some _›⟩
+  cases hp : ClaimVerify.prepareCheckEnvCircuit validator payload with
+  | none => rw [hp] at h; exact absurd_zero_eq_one h
+  | some p =>
+    cases p with
+    | selfContained ds ev preOk =>
+      rw [hp] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st =>
+      rw [hp] at h; dsimp only at h
+      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res =>
+        have hstep : AssumedStepsSound V rt st :=
+          hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
+        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
 
-/-- **Circuit `Eval` verifier soundness (Variant 3)**: whenever
-`ClaimVerify.verifyEvalCircuit validator payload = 1` (without unfolding any
-witness-IO or BLAKE3 intrinsic), there exist `ev`, `ds`, and `env` satisfying
-the full `IxCK` soundness bundle in every set theory `V`. -/
+/-- Unconditional self-contained `CheckEnv` corollary (when `checkEnvFrontier = none`). -/
+theorem verifyCheckEnvCircuit_selfContained_sound (V : Type w) [SetTheory V]
+    {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyCheckEnvCircuit validator payload = 1)
+    (hNoAsm : ClaimVerify.checkEnvFrontier validator payload = none) :
+    ∃ env, KernelModelBundle V env :=
+  verifyCheckEnvCircuit_sound V h (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
+
+/-- **Circuit `Eval` verifier soundness (Variant 3, compositional `3.6`)**: whenever
+`ClaimVerify.verifyEvalCircuit validator payload = 1` and any non-empty assumption frontier
+extracted by `ClaimVerify.evalFrontier` satisfies `AssumedStepsSound V rt st`,
+there exists `env` satisfying the full `IxCK` model & consistency bundle in every set theory `V`. -/
 theorem verifyEvalCircuit_sound (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
-    (h : ClaimVerify.verifyEvalCircuit validator payload = 1) :
-    ∃ ev ds env, KernelAcceptedBundle V ev ds env := by
+    (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
+    (hAsm : ∀ rt st, ClaimVerify.evalFrontier validator payload = some (rt, st) →
+      AssumedStepsSound V rt st) :
+    ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyEvalCircuit at h
-  repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
-  all_goals exact ⟨_, _, _, runCertifiedKernel_bundle V ‹ClaimVerify.runCertifiedKernel _ _ = some _›⟩
+  cases hp : ClaimVerify.prepareEvalCircuit validator payload with
+  | none => rw [hp] at h; exact absurd_zero_eq_one h
+  | some p =>
+    rw [hp] at h; dsimp only at h
+    cases hk0 : p.kernel with
+    | selfContained ds ev preOk =>
+      rw [hk0] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st =>
+      rw [hk0] at h; dsimp only at h
+      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res =>
+        have hstep : AssumedStepsSound V rt st :=
+          hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
+        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+
+/-- Unconditional self-contained `Eval` corollary (when `evalFrontier = none`). -/
+theorem verifyEvalCircuit_selfContained_sound (V : Type w) [SetTheory V]
+    {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
+    (hNoAsm : ClaimVerify.evalFrontier validator payload = none) :
+    ∃ env, KernelModelBundle V env :=
+  verifyEvalCircuit_sound V h (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
 
 /-- **Circuit `Binding` verifier soundness (Variant 10)**: whenever
 `ClaimVerify.verifyBindingCircuit validator payload = 1` (without unfolding any
-witness-IO or BLAKE3 intrinsic), there exist `ev`, `ds`, and `env` satisfying
-the full `IxCK` soundness bundle in every set theory `V`. -/
+witness-IO or BLAKE3 intrinsic), there exists `env` satisfying the full `IxCK`
+model & consistency bundle in every set theory `V`. -/
 theorem verifyBindingCircuit_sound (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
     (h : ClaimVerify.verifyBindingCircuit validator payload = 1) :
-    ∃ ev ds env, KernelAcceptedBundle V ev ds env := by
+    ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyBindingCircuit at h
   repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
-  all_goals exact ⟨_, _, _, runCertifiedKernel_bundle V ‹ClaimVerify.runCertifiedKernel _ _ = some _›⟩
+  all_goals exact ⟨_, runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›⟩
 
-/-- **Unified `Entry.verifyClaim` kernel-claim soundness**: whenever
+/-- **Unified `Entry.verifyClaim` kernel-claim soundness (compositional `3.6`)**: whenever
 `Entry.verifyClaim d0..d7 = 1` on any kernel-checked claim variant (`Eval`,
-`Check`, `CheckEnv`, or `Binding`), there exist `ev`, `ds`, and `env`
-satisfying the full `IxCK` soundness bundle (`AcceptsRef`, `StrongModel V env`,
-`ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty`) in every set
-theory `V`. -/
+`Check`, `CheckEnv`, or `Binding`) and any assumption frontier extracted by
+`ClaimVerify.claimFrontier` satisfies `AssumedStepsSound V rt st`, there exists `env`
+satisfying the full `IxCK` model & consistency bundle (`StrongModel V env`, `ValueClauses`,
+`no_proof_of_False`, and `no_proof_of_Empty`) in every set theory `V`. -/
 theorem verifyClaim_kernel_sound (V : Type w) [SetTheory V]
     (d0 d1 d2 d3 d4 d5 d6 d7 : Nat)
     (h : Entry.verifyClaim d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hKind :
-      let hdr := Wire.parseClaimHeader (Wire.ioReadClaim d0 d1 d2 d3 d4 d5 d6 d7)
-      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding) :
-    ∃ ev ds env, KernelAcceptedBundle V ev ds env := by
+      let hdr := Wire.parseClaimHeader (Wire.ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7)
+      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
+    (hAsm : ∀ rt st, ClaimVerify.claimFrontier d0 d1 d2 d3 d4 d5 d6 d7 = some (rt, st) →
+      AssumedStepsSound V rt st) :
+    ∃ env, KernelModelBundle V env := by
   unfold Entry.verifyClaim ClaimVerify.verifyClaimCircuit at h
   dsimp only at h hKind
-  split at h
-  · exfalso; exact Nat.zero_ne_one h
-  · split at h
-    · exfalso; exact Nat.zero_ne_one h
-    · rcases hKind with hk | hk | hk | hk <;> rw [hk] at h
-      · exact verifyEvalCircuit_sound V h
-      · exact verifyCheckCircuit_sound V h
-      · exact verifyCheckEnvCircuit_sound V h
-      · exact verifyBindingCircuit_sound V h
+  cases hok : (Wire.parseClaimHeader (Wire.ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7)).ok with
+  | false => rw [hok] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hok] at h; dsimp only at h
+    rcases hKind with hk | hk | hk | hk <;> (rw [hk] at h; dsimp only at h)
+    · exact verifyEvalCircuit_sound V h (fun rt st he =>
+        hAsm rt st (by unfold ClaimVerify.claimFrontier; dsimp only; rw [hok]; dsimp only; rw [hk]; exact he))
+    · exact verifyCheckCircuit_sound V h (fun rt st hc =>
+        hAsm rt st (by unfold ClaimVerify.claimFrontier; dsimp only; rw [hok]; dsimp only; rw [hk]; exact hc))
+    · exact verifyCheckEnvCircuit_sound V h (fun rt st hce =>
+        hAsm rt st (by unfold ClaimVerify.claimFrontier; dsimp only; rw [hok]; dsimp only; rw [hk]; exact hce))
+    · exact verifyBindingCircuit_sound V h
 
-/-- **Concrete M3 specialization to aliased full `Entry.verifyClaim`**:
+/-- Unconditional self-contained `Entry.verifyClaim` corollary (when `claimFrontier = none`). -/
+theorem verifyClaim_selfContained_sound (V : Type w) [SetTheory V]
+    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat)
+    (h : Entry.verifyClaim d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind :
+      let hdr := Wire.parseClaimHeader (Wire.ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7)
+      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
+    (hNoAsm : ClaimVerify.claimFrontier d0 d1 d2 d3 d4 d5 d6 d7 = none) :
+    ∃ env, KernelModelBundle V env :=
+  verifyClaim_kernel_sound V d0 d1 d2 d3 d4 d5 d6 d7 h hKind
+    (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
+
+/-- **Concrete M3 specialization to aliased full `Entry.verifyClaim` (compositional `3.6`)**:
 accepted trace rows for an `AliasedTypedCert` (`--entry-name IxVM::verify_claim --assert-ok`)
 whose source corresponds to `Entry.verifyClaim` on any kernel-checked claim variant
-(`Eval`, `Check`, `CheckEnv`, or `Binding`) directly imply `AcceptsRef`,
-`StrongModel V env`, `ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty`
-in every set theory `V` (zero `sorry`, standard Lean axioms only). -/
+(`Eval`, `Check`, `CheckEnv`, or `Binding`), given `AssumedStepsSound V rt st` for any
+extracted assumption frontier (`ClaimVerify.claimFrontier`), directly imply
+`StrongModel V env`, `ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty` in every
+set theory `V` (zero `sorry`, standard Lean axioms only). -/
 theorem aliasedTypedCert_ixvm_verifyClaim_sound (V : Type w) [SetTheory V]
     {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
     {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
@@ -645,16 +1206,33 @@ theorem aliasedTypedCert_ixvm_verifyClaim_sound (V : Type w) [SetTheory V]
       Entry.verifyClaim d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val = 1)
     (hKind :
       let hdr := Wire.parseClaimHeader
-        (Wire.ioReadClaim d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val)
-      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding) :
-    ∃ ev ds env, KernelAcceptedBundle V ev ds env := by
+        (Wire.ioReadAuthClaim d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val)
+      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
+    (hAsm : ∀ rt st, ClaimVerify.claimFrontier d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val = some (rt, st) →
+      AssumedStepsSound V rt st) :
+    ∃ env, KernelModelBundle V env := by
   obtain ⟨k, v, hk, hobs⟩ :=
     cert.accepted_assertOk_nat hf hAssert hexp hret hfn valid signed rooted outside bound
       checked arguments decoded hcov hshape
   exact verifyClaim_kernel_sound V d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val
-    (hClaim k v hk hobs) hKind
+    (hClaim k v hk hobs) hKind hAsm
 
 /-! ## Section 5: Axiom Hygiene Guards (`[propext, Classical.choice, Quot.sound]` only) -/
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.runCertifiedKernelTrie_bundle' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms runCertifiedKernelTrie_bundle
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.runInterleavedCircuit_bundle' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms runInterleavedCircuit_bundle
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.runCertifiedKernelTrieFrom_bundle' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms runCertifiedKernelTrieFrom_bundle
 
 /--
 info: 'IxCCAiur.IxVM.Soundness.runCertifiedKernel_bundle' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -705,6 +1283,26 @@ info: 'IxCCAiur.IxVM.Soundness.verifyBindingCircuit_sound' depends on axioms: [p
 info: 'IxCCAiur.IxVM.Soundness.verifyClaim_kernel_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms verifyClaim_kernel_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyCheckCircuit_selfContained_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyCheckCircuit_selfContained_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyCheckEnvCircuit_selfContained_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyCheckEnvCircuit_selfContained_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyEvalCircuit_selfContained_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalCircuit_selfContained_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyClaim_selfContained_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyClaim_selfContained_sound
 
 /--
 info: 'IxCCAiur.IxVM.Soundness.entryCheckSlice_acceptsRef' depends on axioms: [propext, Classical.choice, Quot.sound]

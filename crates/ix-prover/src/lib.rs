@@ -7,6 +7,7 @@
 pub mod aggregate;
 pub mod codegen;
 mod executor;
+pub mod fft_compare;
 mod output;
 pub mod protocol;
 pub mod request;

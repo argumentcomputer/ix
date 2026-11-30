@@ -163,9 +163,9 @@ impl<B: FieldBackend> Execution<B> {
     table.lookup(args).1.map(|row| table.depth(row))
   }
 
-  /// Rows of each query table (zero for fixed tables), then ROM cells, as
-  /// whitespace-separated text: the `AIUR_INDEX_SIZES` file that sizes a
-  /// later execution's indexes.
+  /// Rows of each query table (zero for fixed tables), then ROM cells per
+  /// width bucket, as whitespace-separated text: the `AIUR_INDEX_SIZES` file
+  /// that sizes a later execution's indexes.
   pub fn index_sizes(&self) -> String {
     let rows = self
       .queries
@@ -173,7 +173,7 @@ impl<B: FieldBackend> Execution<B> {
       .iter()
       .map(|table| if table.static_map.is_some() { 0 } else { table.len() });
     rows
-      .chain([self.memory.len()])
+      .chain(self.memory.width_counts().map(|(_, n)| n))
       .map(|n| n.to_string())
       .collect::<Vec<_>>()
       .join(" ")
@@ -455,8 +455,15 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
           .map(str::parse)
           .collect::<Result<Vec<usize>, _>>()
       }) {
+        Ok(Ok(sizes))
+          if sizes.len() == queries.tables.len() + memory.bucket_count() =>
+        {
+          memory.reserve_bucket_indexes(&sizes[queries.tables.len()..])?;
+          for (table, &rows) in queries.tables.iter_mut().zip(&sizes) {
+            table.reserve_index(rows)?;
+          }
+        },
         Ok(Ok(sizes)) if sizes.len() == queries.tables.len() + 1 => {
-          memory.reserve_index(sizes[queries.tables.len()])?;
           for (table, &rows) in queries.tables.iter_mut().zip(&sizes) {
             table.reserve_index(rows)?;
           }
@@ -1644,25 +1651,30 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                   .validate_registers(&self.arguments, field)
                   .map_err(|e| self.error(e))?;
               }
-              let cell = self
-                .record
-                .memory
-                .intern(memory_type, &self.arguments, field.modulus())
-                .map_err(|e| match e {
-                  crate::budget::StorageError::Resource(e) => {
-                    ExecutionError::from(e)
-                  },
-                  crate::budget::StorageError::Invalid(e) => self.error(e),
-                })?;
-              let address = cell.address as u64;
-              self.note(cell.address)?;
-              let count = self.record.memory.count_mut(cell);
-              *count = count.checked_add(1).ok_or_else(|| ExecutionError {
-                function: "<ROM>".into(),
-                instruction: 0,
-                resource: None,
-                message: "ROM multiplicity overflow".into(),
-              })?;
+              let address = match self.record.memory.intern_and_bump(
+                memory_type,
+                &self.arguments,
+                field.modulus(),
+              ) {
+                Ok(address) => address,
+                Err(InternBumpError::Storage(
+                  crate::budget::StorageError::Resource(e),
+                )) => return Err(ExecutionError::from(e)),
+                Err(InternBumpError::Storage(
+                  crate::budget::StorageError::Invalid(e),
+                )) => return Err(self.error(e)),
+                Err(InternBumpError::MultiplicityOverflow) => {
+                  return Err(ExecutionError {
+                    function: "<ROM>".into(),
+                    instruction: 0,
+                    resource: None,
+                    message: "ROM multiplicity overflow".into(),
+                  });
+                },
+              };
+              let address_usize = usize::try_from(address)
+                .map_err(|_err| self.error("ROM address overflow"))?;
+              self.note(address_usize)?;
               self.reg_stack[reg_base + *dest] = field.from_u64(address);
             },
             Load { pointer, dest, .. } => {
@@ -1675,20 +1687,23 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               )
               .ok()
               .ok_or_else(|| self.error("ROM address overflow"))?;
-              let Some(cell) = self.record.memory.cell(memory_type, address)
-              else {
-                return Err(self.error("dangling pointer"));
-              };
-              self.note(address)?;
-              let count = self.record.memory.count_mut(cell);
-              *count = count.checked_add(1).ok_or_else(|| ExecutionError {
-                function: "<ROM>".into(),
-                instruction: 0,
-                resource: None,
-                message: "ROM multiplicity overflow".into(),
-              })?;
-              let value = self.record.memory.words(cell);
+              let value =
+                match self.record.memory.load_and_bump(memory_type, address) {
+                  Ok(value) => value,
+                  Err(LoadError::Dangling) => {
+                    return Err(self.error("dangling pointer"));
+                  },
+                  Err(LoadError::MultiplicityOverflow) => {
+                    return Err(ExecutionError {
+                      function: "<ROM>".into(),
+                      instruction: 0,
+                      resource: None,
+                      message: "ROM multiplicity overflow".into(),
+                    });
+                  },
+                };
               write_wide(&mut self.reg_stack[reg_base..reg_end], dest, value);
+              self.note(address)?;
             },
             Hint { key, dest, .. } => {
               let site = self.hints[cur_fn][pc].as_ref().unwrap();

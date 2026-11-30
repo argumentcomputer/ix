@@ -60,6 +60,7 @@ pub use batch::{
   ShardFeed, StreamPlan, Streamed, VerifyingKey, fri_parameter_bytes,
 };
 pub use rom::{RomLayout, rom_lanes};
+pub use stark_key::CircuitWireStats;
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
 pub use witness::ValidatedRecord;
 pub use zk::{ZkBackend, ZkProof};
@@ -212,21 +213,22 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   device_plans: Option<gpu::DevicePlans>,
 }
 
-/// Whether lookup witnesses are shape-only, leaving the CUDA prover to
-/// derive every lookup message from the committed trace. This is the CUDA
-/// default: multi-stark rebuilds the values from the commitment on the rare
-/// paths that need them on the host, so it changes no proof byte. Set
-/// `AIUR_TRACE_ONLY_LOOKUPS=0` to build host lookup buffers anyway; CPU
-/// builds always build them and reject `AIUR_TRACE_ONLY_LOOKUPS=1`.
+/// Whether lookup witnesses are shape-only, leaving the prover to derive
+/// every lookup message from the committed trace instead of materializing
+/// host lookup buffers during trace generation. Enabled by default on both
+/// CUDA and CPU (supported via `multi-stark`'s `stage_2_trace_from_trace`,
+/// cutting CPU tracegen ~40% and avoiding lookup buffer RAM without changing
+/// any proof byte). Set `AIUR_TRACE_ONLY_LOOKUPS=0` to materialize host
+/// lookup buffers explicitly.
 fn device_lookups() -> Result<bool, String> {
   match std::env::var("AIUR_TRACE_ONLY_LOOKUPS") {
     Ok(value) if value == "1" => Ok(true),
     Ok(value) if value == "0" => Ok(false),
-    Ok(value) if value.is_empty() => Ok(cfg!(feature = "cuda")),
+    Ok(value) if value.is_empty() => Ok(true),
     Ok(value) => {
       Err(format!("AIUR_TRACE_ONLY_LOOKUPS must be 0 or 1, not {value:?}"))
     },
-    Err(_) => Ok(cfg!(feature = "cuda")),
+    Err(_) => Ok(true),
   }
 }
 
@@ -544,6 +546,19 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     Self::build(plan, parameters, true, rom_layout, None, false)
   }
 
+  /// Per-circuit Protocol v6 verifying-key wire-format sizes (works on
+  /// [`Self::for_statistics`] as well as committed proving backends).
+  pub fn vk_wire_stats(&self) -> Vec<CircuitWireStats> {
+    stark_key::circuit_wire_stats(&self.system, Some(&self.names))
+  }
+
+  /// Verify that every circuit fits within the Protocol v6 verifying-key wire
+  /// format (`u16`/`u8` fields), returning exact per-circuit overflow details
+  /// if any circuit exceeds `65535`.
+  pub fn check_vk_wire_limits(&self) -> Result<(), String> {
+    stark_key::check_wire_limits(&self.system, Some(&self.names))
+  }
+
   fn with_memory_policy(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -622,9 +637,6 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       return Err(
         "expected log_blowup in 1..=4 and positive num_queries".into(),
       );
-    }
-    if gpu_lookup_only && !cfg!(feature = "cuda") {
-      return Err("AIUR_TRACE_ONLY_LOOKUPS=1 requires a CUDA build".into());
     }
     if device.is_some_and(|d| d < 0) {
       return Err("negative CUDA device".into());
@@ -928,9 +940,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     SystemWitness { traces, lookups }
   }
 
-  /// CUDA's graph evaluator derives lookup messages from committed rows.
-  /// Shape-only buffers deliberately fail closed if a CPU fallback tries to
-  /// consume them. Full host buffers remain the default for fallback support.
+  /// With `gpu_lookup_only` (`AIUR_TRACE_ONLY_LOOKUPS=1`), emit shape-only
+  /// lookup witnesses and let multi-stark derive lookup messages from the
+  /// committed stage-one trace (supported on both CUDA and CPU). Otherwise
+  /// build materialized host lookup buffers via the compiled lookup plans.
   fn witness_from_main(
     &self,
     traces: Vec<RowMajorMatrix<Val>>,

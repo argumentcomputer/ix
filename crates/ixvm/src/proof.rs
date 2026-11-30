@@ -366,9 +366,196 @@ pub(crate) fn run_prove_controls(
   }))
 }
 
+fn run_fft_compare(
+  mut args: impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
+  let mut ix_prover_bin = None;
+  let mut forwarded = Vec::new();
+  while let Some(arg) = args.next() {
+    if arg == "--ix-prover-bin" {
+      let path = args.next().ok_or("--ix-prover-bin requires PATH")?;
+      ix_prover_bin = Some(path);
+    } else {
+      forwarded.push(arg);
+    }
+  }
+  let bin = bench_compare::resolve_sibling_bin(
+    ix_prover_bin.as_deref(),
+    &["ix-prover"],
+    "ix-prover",
+  )?;
+  let status = std::process::Command::new(&bin)
+    .arg("fft-compare")
+    .args(forwarded)
+    .status()?;
+  if !status.success() {
+    return Err(
+      format!("{} fft-compare exited with {status}", bin.display()).into(),
+    );
+  }
+  Ok(())
+}
+
+fn vk_wire_stat_json(s: &aiur::trace::stark::CircuitWireStats) -> Value {
+  let violations = s.violations();
+  json!({
+    "index": s.index,
+    "name": s.name,
+    "main_width": s.main_width,
+    "preprocessed_width": s.preprocessed_width,
+    "preprocessed_height": s.preprocessed_height,
+    "max_constraint_degree": s.max_constraint_degree,
+    "lookup_group_size": s.lookup_group_size,
+    "nodes": s.nodes,
+    "lookup_prefix_len": s.lookup_prefix_len,
+    "zeros": s.zeros,
+    "lookups": s.lookups,
+    "max_lookup_args": s.max_lookup_args,
+    "max_col_index": s.max_col_index,
+    "max_public_index": s.max_public_index,
+    "max_node_id": s.max_node_id,
+    "max_u16_field": s.max_u16_field(),
+    "violations": violations,
+  })
+}
+
+fn run_vk_audit(
+  mut args: impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
+  let usage = "usage: ixvm-proof vk-audit ARTIFACT.ixa [--top N] [--json]";
+  let mut artifact_path = None;
+  let mut top = 25usize;
+  let mut as_json = false;
+  while let Some(arg) = args.next() {
+    match arg.as_str() {
+      "--top" => {
+        let s = args.next().ok_or("--top requires a positive integer")?;
+        top = s
+          .parse::<usize>()
+          .map_err(|e| format!("invalid --top {s:?}: {e}"))?;
+        if top == 0 {
+          return Err("--top must be at least 1".into());
+        }
+      },
+      "--json" => as_json = true,
+      "-h" | "--help" => return Err(usage.into()),
+      other if other.starts_with("--") => {
+        return Err(format!("unknown vk-audit option {other}\n{usage}").into());
+      },
+      other => {
+        if artifact_path.is_some() {
+          return Err(usage.into());
+        }
+        artifact_path = Some(other.to_owned());
+      },
+    }
+  }
+  let path = artifact_path.ok_or(usage)?;
+  let (raw, digest) = aiur::artifact::read(path.as_ref())?;
+  let package = Package::decode(&raw)?;
+  drop(raw);
+  let (program_raw, trace) = package.traced()?;
+  let mut program = program_raw.check_field::<Val>()?;
+  program.track_depth(&trace)?;
+  let plan = TracePlan::new(&program, trace)?;
+  let backend = Backend::for_statistics(&plan, Parameters::default())?;
+  let mut stats = backend.vk_wire_stats();
+  stats.sort_by(|a, b| {
+    b.max_u16_field()
+      .cmp(&a.max_u16_field())
+      .then_with(|| b.nodes.cmp(&a.nodes))
+      .then_with(|| a.index.cmp(&b.index))
+  });
+  let overflowing: Vec<_> =
+    stats.iter().filter(|s| !s.violations().is_empty()).collect();
+  let u16_max = usize::from(u16::MAX);
+  let total_circuits = stats.len();
+  let circuit_count_overflow = total_circuits > u16_max;
+
+  if as_json {
+    let report = json!({
+      "artifact": path,
+      "blake3": digest.to_string(),
+      "u16_max": u16_max,
+      "total_circuits": total_circuits,
+      "circuit_count_overflow": circuit_count_overflow,
+      "overflowing_count": overflowing.len(),
+      "overflowing": overflowing.iter().map(|s| vk_wire_stat_json(s)).collect::<Vec<_>>(),
+      "top_circuits": stats.iter().take(top).map(vk_wire_stat_json).collect::<Vec<_>>(),
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+  } else {
+    println!("## Protocol v6 Verifying-Key Wire-Format Audit (`{path}`)");
+    println!(
+      "- **Artifact blake3:** `{}` | **Total circuits:** `{total_circuits}` (limit `{u16_max}`)",
+      digest
+    );
+    println!(
+      "- **Overflowing circuits (`> {u16_max}` or `> 255`):** **{}**",
+      overflowing.len()
+    );
+    if !overflowing.is_empty() {
+      println!("\n### Overflowing Circuits ({})\n", overflowing.len());
+      println!("| Index | Circuit | Main W | Nodes | Zeros | Lookup Prefix | Lookups | Max Deg | Violations |");
+      println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+      for s in &overflowing {
+        println!(
+          "| {} | `{}` | {} | {} | {} | {} | {} | {} | {} |",
+          s.index,
+          s.name.as_deref().unwrap_or("-"),
+          s.main_width,
+          s.nodes,
+          s.zeros,
+          s.lookup_prefix_len,
+          s.lookups,
+          s.max_constraint_degree,
+          s.violations().join("; "),
+        );
+      }
+    }
+    let show = stats.len().min(top);
+    println!("\n### Top {show} Circuits by Largest `u16` Wire Field\n");
+    println!("| # | Index | Circuit | Main W | Nodes | Zeros | Lookup Prefix | Lookups | Max Deg | Status |");
+    println!("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+    for (rank, s) in stats.iter().take(show).enumerate() {
+      let status = if s.violations().is_empty() { "OK" } else { "OVERFLOW" };
+      println!(
+        "| {} | {} | `{}` | {} | {} | {} | {} | {} | {} | {} |",
+        rank + 1,
+        s.index,
+        s.name.as_deref().unwrap_or("-"),
+        s.main_width,
+        s.nodes,
+        s.zeros,
+        s.lookup_prefix_len,
+        s.lookups,
+        s.max_constraint_degree,
+        status,
+      );
+    }
+  }
+
+  if circuit_count_overflow || !overflowing.is_empty() {
+    return Err(
+      format!(
+        "vk-audit failed: {} circuit(s) exceed stark-key v6 u16/u8 wire limits",
+        overflowing.len()
+      )
+      .into(),
+    );
+  }
+  Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
   if std::env::args().nth(1).is_some_and(|s| s == "bench-compare") {
     return bench_compare::run(std::env::args().skip(2));
+  }
+  if std::env::args().nth(1).is_some_and(|s| s == "fft-compare") {
+    return run_fft_compare(std::env::args().skip(2));
+  }
+  if std::env::args().nth(1).is_some_and(|s| s == "vk-audit") {
+    return run_vk_audit(std::env::args().skip(2));
   }
   let (cli, flags) = parse_args()?;
   if cli.get(1).is_some_and(|s| s == "resources") {

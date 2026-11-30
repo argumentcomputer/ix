@@ -19,11 +19,13 @@
 use crate::{
   bytecode::{CheckedProgram, Instruction, Type},
   field::FieldBackend,
-  hints::HintChannels,
+  hints::{HintChannels, OwnedPreparedHints},
   host::DirectHintKind,
+  maps::MapOverrides,
 };
+use rustc_hash::FxHashMap;
 use std::{
-  collections::{BTreeMap, HashMap},
+  collections::BTreeMap,
   sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -169,121 +171,196 @@ pub fn collect_guess_channels<B: FieldBackend>(
   Ok(found)
 }
 
+#[derive(Clone)]
+struct PreparedGuessChannel {
+  channel: String,
+  key_type: Type,
+  output_type: Type,
+  entry_name: String,
+}
+
+/// Pre-checked, pre-dispatched `"ixcc.guess.*"` advice program ready to bind
+/// cheaply into any number of per-shard [`HintChannels`] (across threads)
+/// without re-checking or re-preparing the advice bytecode.
+pub struct PreparedAdviceProgram<B: FieldBackend> {
+  field: B,
+  prepared: Option<Arc<OwnedPreparedHints<B>>>,
+  channels: Vec<PreparedGuessChannel>,
+}
+
+impl<B: FieldBackend> Clone for PreparedAdviceProgram<B> {
+  fn clone(&self) -> Self {
+    Self {
+      field: self.field,
+      prepared: self.prepared.clone(),
+      channels: self.channels.clone(),
+    }
+  }
+}
+
+impl<B: FieldBackend> PreparedAdviceProgram<B> {
+  /// Check `advice_program` against `main_program`, resolve every
+  /// `"ixcc.guess.*"` channel entrypoint, and prepare the advice hints and
+  /// dispatch table once.
+  pub fn prepare(
+    main_program: &CheckedProgram<B>,
+    advice_program: CheckedProgram<B>,
+  ) -> Result<Self, String> {
+    let field = main_program.field();
+    if advice_program.field().modulus() != field.modulus() {
+      return Err("advice program field modulus mismatch".into());
+    }
+    let guess_channels = collect_guess_channels(main_program)?;
+    if guess_channels.is_empty() {
+      return Ok(Self { field, prepared: None, channels: Vec::new() });
+    }
+
+    let mut resolved = Vec::with_capacity(guess_channels.len());
+    for (channel, (key_type, output_type)) in guess_channels {
+      let fn_name = channel
+        .strip_prefix(GUESS_PREFIX)
+        .ok_or_else(|| format!("invalid guess channel {channel:?}"))?;
+      let adapter = format!("Prog::{fn_name}_advice");
+      let direct = format!("Prog::{fn_name}");
+      let entry_name = if advice_program.entry(&adapter).is_ok() {
+        adapter
+      } else if advice_program.entry(&direct).is_ok() {
+        direct
+      } else {
+        return Err(format!(
+          "advice program missing entrypoint for guess channel {channel:?} \
+           (expected {direct:?} or {adapter:?})"
+        ));
+      };
+      resolved.push(PreparedGuessChannel {
+        channel,
+        key_type,
+        output_type,
+        entry_name,
+      });
+    }
+
+    let mut base_channels = HintChannels::new();
+    crate::library::u32::register(&mut base_channels, field)?;
+    crate::library::u64::register(&mut base_channels, field)?;
+    register(&mut base_channels, field)?;
+    let mut maps = MapOverrides::new();
+    crate::library::u8::register_maps(&advice_program, &mut maps)?;
+
+    let advice_program = Arc::new(advice_program);
+    // Prepare bindings, U8 map overrides, and dispatch table ONCE up front so
+    // cache misses and multi-shard executions never rebuild `PreparedHints` /
+    // `DispatchProgram`.
+    let prepared = Arc::new(OwnedPreparedHints::prepare(
+      advice_program,
+      &[],
+      &base_channels,
+      Some(&maps),
+    )?);
+    Ok(Self { field, prepared: Some(prepared), channels: resolved })
+  }
+
+  /// Names of the bound `"ixcc.guess.*"` channels.
+  pub fn channel_names(&self) -> Vec<String> {
+    self.channels.iter().map(|c| c.channel.clone()).collect()
+  }
+
+  /// Bind all resolved `"ixcc.guess.*"` channels into `channels`, sharing the
+  /// pre-prepared advice executor with a fresh per-execution memoization cache.
+  pub fn register_into(
+    &self,
+    channels: &mut HintChannels<B::Element>,
+    tamper_channel: Option<&str>,
+  ) -> Result<(Vec<String>, Arc<AtomicUsize>), String> {
+    let tamper_hits = Arc::new(AtomicUsize::new(0));
+    if let Some(target) = tamper_channel
+      && !self.channels.iter().any(|c| c.channel == target)
+    {
+      return Err(format!(
+        "cannot tamper channel {target:?}: not referenced by circuit program"
+      ));
+    }
+    let Some(prepared_advice) = &self.prepared else {
+      return Ok((Vec::new(), tamper_hits));
+    };
+
+    let field = self.field;
+    let mut registered = Vec::with_capacity(self.channels.len());
+    for spec in &self.channels {
+      let advice = Arc::clone(prepared_advice);
+      let cache: Arc<Mutex<FxHashMap<Vec<B::Element>, Vec<B::Element>>>> =
+        Arc::new(Mutex::new(FxHashMap::default()));
+      let should_tamper = tamper_channel == Some(spec.channel.as_str());
+      let hits = Arc::clone(&tamper_hits);
+      let channel_label = spec.channel.clone();
+      let entry_name = spec.entry_name.clone();
+
+      channels.insert(
+        spec.channel.clone(),
+        spec.key_type.clone(),
+        spec.output_type.clone(),
+        move |key, output| {
+          if should_tamper {
+            hits.fetch_add(1, Ordering::Relaxed);
+          }
+          if let Some(cached) = {
+            let guard = cache.lock().map_err(|e| {
+              format!("advice cache poisoned on {channel_label}: {e}")
+            })?;
+            guard.get(key).cloned()
+          } {
+            if cached.len() != output.len() {
+              return Err(format!(
+                "advice width mismatch on {channel_label}: got {}, expected {}",
+                cached.len(),
+                output.len()
+              ));
+            }
+            output.copy_from_slice(&cached);
+            return Ok(());
+          }
+
+          let record = advice
+            .execute(&entry_name, key.to_vec())
+            .map_err(|e| e.to_string())?;
+          let mut answer = record.output;
+          if answer.len() != output.len() {
+            return Err(format!(
+              "advice entrypoint {entry_name:?} returned {} words, expected {}",
+              answer.len(),
+              output.len()
+            ));
+          }
+          if should_tamper && let Some(word) = answer.last_mut() {
+            // Perturb the last payload word (+1 mod p) so enum tags remain valid
+            // while the mathematical witness fails the circuit's verified checker.
+            *word = field.add(*word, field.one());
+          }
+          {
+            let mut guard = cache.lock().map_err(|e| {
+              format!("advice cache poisoned on {channel_label}: {e}")
+            })?;
+            guard.insert(key.to_vec(), answer.clone());
+          }
+          output.copy_from_slice(&answer);
+          Ok(())
+        },
+      )?;
+      registered.push(spec.channel.clone());
+    }
+
+    Ok((registered, tamper_hits))
+  }
+}
+
 fn register_advice_program_inner<B: FieldBackend>(
   channels: &mut HintChannels<B::Element>,
   main_program: &CheckedProgram<B>,
   advice_program: CheckedProgram<B>,
   tamper_channel: Option<&str>,
 ) -> Result<(Vec<String>, Arc<AtomicUsize>), String> {
-  let field = main_program.field();
-  if advice_program.field().modulus() != field.modulus() {
-    return Err("advice program field modulus mismatch".into());
-  }
-  let guess_channels = collect_guess_channels(main_program)?;
-  let tamper_hits = Arc::new(AtomicUsize::new(0));
-  if let Some(target) = tamper_channel
-    && !guess_channels.contains_key(target)
-  {
-    return Err(format!(
-      "cannot tamper channel {target:?}: not referenced by circuit program"
-    ));
-  }
-  if guess_channels.is_empty() {
-    return Ok((Vec::new(), tamper_hits));
-  }
-
-  let mut base_channels = HintChannels::new();
-  crate::library::u32::register(&mut base_channels, field)?;
-  crate::library::u64::register(&mut base_channels, field)?;
-  register(&mut base_channels, field)?;
-  // Validate the advice program's own hint bindings upfront.
-  advice_program.prepare_hint_channels(&[], &base_channels)?;
-
-  let advice_program = Arc::new(advice_program);
-  let base_channels = Arc::new(base_channels);
-  let mut registered = Vec::with_capacity(guess_channels.len());
-
-  for (channel, (key_type, output_type)) in guess_channels {
-    let fn_name = channel
-      .strip_prefix(GUESS_PREFIX)
-      .ok_or_else(|| format!("invalid guess channel {channel:?}"))?;
-    let adapter = format!("Prog::{fn_name}_advice");
-    let direct = format!("Prog::{fn_name}");
-    let entry_name = if advice_program.entry(&adapter).is_ok() {
-      adapter
-    } else if advice_program.entry(&direct).is_ok() {
-      direct
-    } else {
-      return Err(format!(
-        "advice program missing entrypoint for guess channel {channel:?} \
-         (expected {direct:?} or {adapter:?})"
-      ));
-    };
-
-    let advice = Arc::clone(&advice_program);
-    let advice_channels = Arc::clone(&base_channels);
-    let cache: Arc<Mutex<HashMap<Vec<B::Element>, Vec<B::Element>>>> =
-      Arc::new(Mutex::new(HashMap::new()));
-    let should_tamper = tamper_channel == Some(channel.as_str());
-    let hits = Arc::clone(&tamper_hits);
-    let channel_label = channel.clone();
-
-    channels.insert(
-      channel.clone(),
-      key_type,
-      output_type,
-      move |key, output| {
-        if should_tamper {
-          hits.fetch_add(1, Ordering::Relaxed);
-        }
-        if let Some(cached) = {
-          let guard = cache.lock().map_err(|e| {
-            format!("advice cache poisoned on {channel_label}: {e}")
-          })?;
-          guard.get(key).cloned()
-        } {
-          if cached.len() != output.len() {
-            return Err(format!(
-              "advice width mismatch on {channel_label}: got {}, expected {}",
-              cached.len(),
-              output.len()
-            ));
-          }
-          output.copy_from_slice(&cached);
-          return Ok(());
-        }
-
-        let prepared = advice.prepare_hint_channels(&[], &advice_channels)?;
-        let record = prepared
-          .execute(&entry_name, key.to_vec())
-          .map_err(|e| e.to_string())?;
-        let mut answer = record.output;
-        if answer.len() != output.len() {
-          return Err(format!(
-            "advice entrypoint {entry_name:?} returned {} words, expected {}",
-            answer.len(),
-            output.len()
-          ));
-        }
-        if should_tamper && let Some(word) = answer.last_mut() {
-          // Perturb the last payload word (+1 mod p) so enum tags remain valid
-          // while the mathematical witness fails the circuit's verified checker.
-          *word = field.add(*word, field.one());
-        }
-        {
-          let mut guard = cache.lock().map_err(|e| {
-            format!("advice cache poisoned on {channel_label}: {e}")
-          })?;
-          guard.insert(key.to_vec(), answer.clone());
-        }
-        output.copy_from_slice(&answer);
-        Ok(())
-      },
-    )?;
-    registered.push(channel);
-  }
-
-  Ok((registered, tamper_hits))
+  PreparedAdviceProgram::prepare(main_program, advice_program)?
+    .register_into(channels, tamper_channel)
 }
 
 /// Automatically discover every `"ixcc.guess.<fn>"` hint channel in

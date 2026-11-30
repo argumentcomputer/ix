@@ -383,7 +383,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             query,
             (&mut Vec::new(), &mut Vec::new()),
             &mut source,
-            &mut RangeCounts::default(),
+            None,
           )
           .map(|()| {
             for (&column, &value) in placement.columns.iter().zip(&source) {

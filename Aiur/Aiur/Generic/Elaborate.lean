@@ -319,6 +319,12 @@ private def infer (p : Program α) (rigid : List String) :
           | .debug message =>
               let pairs ← operands.mapM fun value => infer p rigid fuel locals value none
               pure (.tuple [], .builtin (.debug message) (pairs.map Prod.snd))
+          | .ptrEq =>
+              let [left, right] := operands | throw "ptr_eq takes two operands"
+              let target ← fresh
+              let (_, left) ← infer p rigid fuel locals left (some (.ptr target))
+              let (_, right) ← infer p rigid fuel locals right (some (.ptr target))
+              pure (.field, .builtin .ptrEq [left, right])
       | .update paths operands => do
           let base :: replacements := operands | throw "update requires a base value"
           if paths.length != replacements.length then throw "update path/replacement count mismatch"

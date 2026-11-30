@@ -59,6 +59,12 @@ mutual
     | .slice e a b, h, hs =>
       (execExpr world fuel types locals e h hs).bind fun (v, h, hs) =>
         (sliceValue v a b).toOption.map fun r => (r, h, hs)
+    | .builtin .ptrEq es, h, hs =>
+      (execArgs world fuel types locals es h hs).bind fun (vs, h, hs) =>
+        match vs, hs with
+        | [.ptr _ a1, .ptr _ a2], .field b :: hs' =>
+          if a1 < h.length && a2 < h.length then some (.field b, h, hs') else none
+        | _, _ => none
     | .builtin op es, h, hs =>
       (execArgs world fuel types locals es h hs).bind fun (vs, h, hs) =>
         (op.apply vs).toOption.map fun r => (r, h, hs)
@@ -263,10 +269,21 @@ theorem EvalExpr.exec (free : ControlFree world) {types : Types} {locals : Envir
     intro h
     obtain ⟨hs, k0, run⟩ := ih (by simpa only [ControlLower.hasControl] using h)
     exact ⟨hs, k0, fun k hk rest => by simp [execExpr, run k hk rest, op, Except.toOption]⟩
-  | builtin _ op ih =>
+  | builtin _ applied ih =>
     intro h
     obtain ⟨hs, k0, run⟩ := ih (by simpa [ControlLower.hasControl, List.any_eq_false] using h)
-    exact ⟨hs, k0, fun k hk rest => by simp [execExpr, run k hk rest, op, Except.toOption]⟩
+    cases ‹Builtin› with
+    | ptrEq =>
+      unfold Builtin.ptrEqEval at applied
+      split at applied
+      · obtain ⟨rfl, h1, h2, equal, rfl, _⟩ := applied
+        let b : Constant F := .field (if equal then 1 else 0)
+        refine ⟨hs ++ [b], k0, fun k hk rest => ?_⟩
+        rw [execExpr, List.append_assoc, run k hk ([b] ++ rest)]
+        simp [b, h1, h2]
+      · cases applied
+    | ascribe _ | debug _ | assertEq _ =>
+      exact ⟨hs, k0, fun k hk rest => by simp [execExpr, run k hk rest, applied, Except.toOption]⟩
   | update _ op ih =>
     intro h
     obtain ⟨hs, k0, run⟩ := ih (by simpa [ControlLower.hasControl, List.any_eq_false] using h)

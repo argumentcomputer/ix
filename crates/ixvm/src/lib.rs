@@ -8,7 +8,7 @@ use aiur::{
   library::{
     advice::{Advice, ReadChannelObserver},
     io::{StreamAdvice, Streams},
-    ixcc::divmod_u64,
+    ixcc::{PreparedAdviceProgram, divmod_u64},
   },
   maps::MapOverrides,
 };
@@ -20,6 +20,8 @@ use std::{
   },
 };
 
+#[cfg(feature = "stark")]
+pub mod fft;
 pub mod fixture;
 mod io;
 pub mod pin;
@@ -142,6 +144,29 @@ pub fn prepare_advice_with<'a, B: FieldBackend<Word = u64>>(
   config: &AdviceConfig<'_>,
 ) -> Result<PreparedAdvice<'a, B>, String> {
   bind_streams_with(program, advice, config)
+}
+
+/// Bind a production claim witness with an optional pre-prepared Tier-2
+/// `"ixcc.guess.*"` [`PreparedAdviceProgram`] (reusable across shards/threads
+/// without re-checking or re-dispatching the advice bytecode).
+pub fn prepare_advice_with_shared<'a, B: FieldBackend<Word = u64>>(
+  program: &'a CheckedProgram<B>,
+  advice: &Advice<B>,
+  shared_advice: Option<&PreparedAdviceProgram<B>>,
+) -> Result<PreparedHints<'a, B>, String> {
+  let mut channels = HintChannels::new();
+  aiur::library::u32::register(&mut channels, program.field())?;
+  aiur::library::u64::register(&mut channels, program.field())?;
+  aiur::library::ixcc::register(&mut channels, program.field())?;
+  advice.register_read::<1>(io::READ_CHANNEL, true, &mut channels)?;
+  if let Some(shared) = shared_advice {
+    shared.register_into(&mut channels, None)?;
+  }
+  let data = stream_metadata(advice)?;
+  let hints = program.prepare_hint_channels(&data, &channels)?;
+  let mut maps = MapOverrides::new();
+  aiur::library::u8::register_maps(program, &mut maps)?;
+  hints.with_map_overrides(&maps)
 }
 
 /// Reference binding through field-element arenas decoded from JSON.

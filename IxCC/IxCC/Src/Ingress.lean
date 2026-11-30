@@ -683,8 +683,9 @@ def uses (c : V3.Constant) (es : List V3.Expr) : Array V3.Expr × Array UInt64 :
 a constant holding no theorem, the whole constant (`V3.Constant.withinBudget`);
 otherwise its payload's counts and every expression read, with the sharing
 entries they use (a theorem's unread proof may be of any size). -/
-def withinReadBudget (proofs : Bool) (c : V3.Constant) : Bool :=
-  if proofs || !hasTheorem c then c.withinBudget
+def withinReadBudget (proofs : Bool) (c : V3.Constant)
+    (maxSharing : Nat := V3.countLimit) : Bool :=
+  if proofs || !hasTheorem c then c.withinBudget maxSharing
   else
     let es := readExprs false c
     c.info.withinCounts && (es ++ (uses c es).1.toList).all V3.Expr.withinBudget
@@ -694,14 +695,16 @@ binder-data section and canonical mode checks (`bindersComplete`,
 `modesCanonical`), IxCC's conversion, IxCC's consumer budget on what is read
 (`withinReadBudget`), and, when the whole constant is read, the canonicity of
 the converted value (`V3.constantBytes c = bytes`). -/
-def decodeRead (bytes : ByteArray) (proofs : Bool) : Except String V3.Constant := do
-  let decoded ← _root_.Ixon.Canonical.deConstant (1024 * 1024) V3.univNodeLimit bytes
+def decodeRead (bytes : ByteArray) (proofs : Bool)
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    Except String V3.Constant := do
+  let decoded ← _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes
   unless decoded.bindersComplete do
     throw "ixon-v5: binder-data section is not complete"
   unless decoded.modesCanonical do
     throw "ixon-v5: record modes are not canonical"
   let c ← V4.constantOfIx decoded
-  unless withinReadBudget proofs c do throw "ixon-v5: constant exceeds the consumer budget"
+  unless withinReadBudget proofs c maxSharing do throw "ixon-v5: constant exceeds the consumer budget"
   if proofs || !hasTheorem c then
     unless V3.constantBytes c = bytes do throw "ixon-v5: noncanonical constant"
   return c
@@ -770,7 +773,9 @@ or absent) is skipped; the conversion refuses a reference it cannot resolve.
 Refused: a reached record that does not decode, lacks a complete binder-data
 section, has non-canonical modes, or is over IxCC's consumer budget in what is
 read of it. -/
-def reach (env : V3.Env) (s : Seeds) : Except String (Array Read) := do
+def reach (env : V3.Env) (s : Seeds)
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    Except String (Array Read) := do
   let (eqnIndex, eqnGroups) := eqnsBySubject s.eqns
   let mut read : Std.HashMap Ixon.Address Read := {}
   let mut parent : Std.HashMap Ixon.Address Ixon.Address := {}
@@ -785,7 +790,8 @@ def reach (env : V3.Env) (s : Seeds) : Except String (Array Read) := do
     let first := prev.isNone
     let some bytes := env.consts[a]? | continue
     unless parent.contains a do parent := parent.insert a from_
-    let c ← (decodeRead bytes proofs).mapError fun m => s!"{m} (record {a}{trail parent a})"
+    let c ← (decodeRead bytes proofs maxObjectBytes maxSharing).mapError fun m =>
+      s!"{m} (record {a}{trail parent a})"
     read := read.insert a { address := a, constant := c, proofs }
     for b in edges c proofs do queue := queue.push (b, proofs, a)
     if first then

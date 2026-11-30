@@ -89,6 +89,8 @@ structure CircuitAttrEntry where
   repr : Option CircuitRepr := none
   intrinsic : Option String := none
   splitFastpath : Option Bool := none
+  fuelParam : Option String := none
+  noFuel : Option Bool := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Errors raised when registering or exporting conflicting circuit schedule directives. -/
@@ -110,6 +112,10 @@ inductive CircuitContractError where
   | duplicateIntrinsic (name : Lean.Name) (prev next : String)
   | emptyIntrinsicName (name : Lean.Name)
   | duplicateSplitFastpath (name : Lean.Name)
+  | duplicateFuel (name : Lean.Name) (prev next : String)
+  | emptyFuelParam (name : Lean.Name)
+  | duplicateNoFuel (name : Lean.Name)
+  | conflictingFuel (name : Lean.Name)
   | missingGuessTarget (subject target : Lean.Name) (role : String)
   | invalidAddress (name : Lean.Name) (addr : String)
   | conflictingAddressSchedule (addr : String) (detail : String)
@@ -153,6 +159,14 @@ instance : ToString CircuitContractError where
       s!"circuit contract: @[circuit_intrinsic] on '{name}' requires a non-empty intrinsic name"
     | .duplicateSplitFastpath name =>
       s!"circuit contract: duplicate @[circuit_split_fastpath] on '{name}'"
+    | .duplicateFuel name prev next =>
+      s!"circuit contract: duplicate @[circuit_fuel] on '{name}' (\"{prev}\" vs \"{next}\")"
+    | .emptyFuelParam name =>
+      s!"circuit contract: @[circuit_fuel] on '{name}' requires a non-empty parameter name"
+    | .duplicateNoFuel name =>
+      s!"circuit contract: duplicate @[circuit_nofuel] on '{name}'"
+    | .conflictingFuel name =>
+      s!"circuit contract: conflicting @[circuit_fuel] and @[circuit_nofuel] on '{name}'"
     | .missingGuessTarget subject target role =>
       s!"circuit contract: guess {role} '{target}' for '{subject}' is missing from the compiled closure or environment"
     | .invalidAddress name addr =>
@@ -188,7 +202,8 @@ def mergeBudget (a b : CircuitBudget) : CircuitBudget :=
 /-- True iff `e` sets at least one per-function scheduling directive emitted under `byAddress`. -/
 def CircuitAttrEntry.hasFnDirective (e : CircuitAttrEntry) : Bool :=
   e.inline.isSome || e.group.isSome || e.unroll.isSome || e.lanes.isSome ||
-  e.isStatic.getD false || e.repr.isSome || e.intrinsic.isSome || e.splitFastpath.getD false
+  e.isStatic.getD false || e.repr.isSome || e.intrinsic.isSome || e.splitFastpath.getD false ||
+  e.fuelParam.isSome || e.noFuel.getD false
 
 /-- Validate a single attribute patch before adding it to the extension. -/
 def validateAttrEntry (entry : CircuitAttrEntry) : Except CircuitContractError Unit := do
@@ -210,6 +225,10 @@ def validateAttrEntry (entry : CircuitAttrEntry) : Except CircuitContractError U
     | _ => pure ()
   if let some intr := entry.intrinsic then
     if intr.isEmpty then throw (.emptyIntrinsicName entry.declName)
+  if let some fp := entry.fuelParam then
+    if fp.isEmpty then throw (.emptyFuelParam entry.declName)
+  if entry.fuelParam.isSome && entry.noFuel.getD false then
+    throw (.conflictingFuel entry.declName)
 
 /-- Merge two disjoint attribute patches targeting the same declaration, rejecting
 duplicate or conflicting directives. -/
@@ -259,9 +278,19 @@ def mergeAttrEntry (name : Lean.Name) (acc next : CircuitAttrEntry) :
     | none, v => pure v
     | v, none => pure v
     | some _, some _ => throw (.duplicateSplitFastpath name)
+  let fuelParam ← match acc.fuelParam, next.fuelParam with
+    | none, v => pure v
+    | v, none => pure v
+    | some prev, some cur => throw (.duplicateFuel name prev cur)
+  let noFuel ← match acc.noFuel, next.noFuel with
+    | none, v => pure v
+    | v, none => pure v
+    | some _, some _ => throw (.duplicateNoFuel name)
+  if fuelParam.isSome && noFuel.getD false then
+    throw (.conflictingFuel name)
   return {
     declName := name, inline, group, unroll, lanes, budget, rangeCheck, checked,
-    isStatic, repr, intrinsic, splitFastpath
+    isStatic, repr, intrinsic, splitFastpath, fuelParam, noFuel
   }
 
 /-- Fold and validate all accumulated patches for declaration `name`. -/

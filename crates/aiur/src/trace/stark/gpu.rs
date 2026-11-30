@@ -89,7 +89,8 @@ const POLY_MUL: u32 = 4;
 /// The hint kind of a read of a record's advice arenas, after the word
 /// hints of [`crate::trace::DEVICE_HINTS`] (`HINT_ARENA_READ` in
 /// `cuda/population.cu`).
-const HINT_ARENA_READ: u32 = 6;
+const HINT_ARENA_READ: u32 = 8;
+const _: () = assert!(crate::trace::DEVICE_HINTS.len() == HINT_ARENA_READ as usize);
 
 /// The depth column word of a circuit without one.
 const NO_COLUMN: u32 = u32::MAX;
