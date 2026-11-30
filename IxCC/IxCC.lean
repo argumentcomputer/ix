@@ -637,6 +637,7 @@ import IxCC.Fir.Proof.ArrayLower
 import IxCC.Cfg.Rc.NatLower
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.NatChunk
 import IxCC.Rt.Rc.Array.Proof.NatCell
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.NatSlow
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and
