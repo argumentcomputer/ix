@@ -1,0 +1,16 @@
+{"source_sha256":
+ "aa73a0b50b0bc93a4eecd1d1c0c1a009c7e22971adbca281c0b0691def3f8337",
+ "producer_version": "4.34.1|0.0.1",
+ "producer":
+ "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
+ "named_env_sha256":
+ "1604181cb4f4a047fbe7f2ae76239e43d4fe412d0a29ca6678bb756535c1dda1",
+ "files":
+ {"arrays.ixe":
+  "5f34293e9f4e285791cdd8b47a4e21cd4116a9de51c3a6abd12c4139960982bf",
+  "arrays.equations.json":
+  "d764b2e93ba2b49c9f7b9bb636b1f233440eae2338e973802a2da4824a7e9328"},
+ "commands":
+ ["ix compile --no-build --consts <roots> --equations --word-equations --array-equations --anon --out arrays.ixe SrcArrays.lean",
+  "ix compile --no-build --consts <roots> --equations --word-equations --array-equations --out arrays.named.ixe SrcArrays.lean",
+  "ix addr-of --ixe arrays.named.ixe NAME, for every root and every name of the equations output"]}

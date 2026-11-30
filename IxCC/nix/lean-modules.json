@@ -91,6 +91,8 @@
   "certified-census":
   {"roots": ["IxCCTests.Corpus.CertifiedCensusMain"], "kind": "lean_exe"},
   "census": {"roots": ["IxCCTests.Scripts.Census"], "kind": "lean_exe"},
+  "bignat-unit-probe":
+  {"roots": ["IxCCTests.BigNat.UnitProbe"], "kind": "lean_exe"},
   "backend-probe":
   {"roots": ["IxCCTests.Backend.ProbeMain"], "kind": "lean_exe"},
   "IxCCTests": {"roots": ["IxCCTests"], "kind": "lean_lib"},
@@ -1155,6 +1157,7 @@
     "IxCCTests.Lam.Differential",
     "IxCCTests.Lam.Mutation",
     "IxCCTests.Lam.KernelEval",
+    "IxCCTests.Lam.Arrays",
     "IxCCTests.Lam.KernelK1.Fib"]},
   "IxCCTests.Lam.Mutation":
   {"path": "IxCCTests/Lam/Mutation.lean",
@@ -1200,6 +1203,9 @@
     "IxCCTests.Src.SortPoly",
     "IxCCTests.Fixtures.K1",
     "IxCCTests.Fixtures.SortPoly"]},
+  "IxCCTests.Lam.Arrays":
+  {"path": "IxCCTests/Lam/Arrays.lean",
+   "imports": ["IxCCTests.Lam.Support", "IxCCTests.Src.ArrayRules"]},
   "IxCCTests.KernelFront.Run":
   {"path": "IxCCTests/KernelFront/Run.lean",
    "imports":
@@ -4307,7 +4313,7 @@
     "IxCC.Rt.BigNat.LowerBig",
     "IxCC.Backend",
     "IxCC.Recheck",
-    "IxCC.Lam.Erase.Array",
+    "IxCC.Rt.ArrayErase",
     "IxCC.Anf.Pipeline",
     "IxCC.Fir.Lower",
     "IxCC.Fir.Rep",
@@ -4316,6 +4322,15 @@
     "IxCC.X86.ELFRodata",
     "IxCCTests.Exe.Session",
     "IxCCTests.BigNat.NativeDiffCore"]},
+  "IxCCTests.BigNat.UnitProbe":
+  {"path": "IxCCTests/BigNat/UnitProbe.lean",
+   "imports":
+   ["IxCC.Recheck.Rc.Produce",
+    "IxCC.Fir.ShapeInfer",
+    "IxCC.Fir.Print",
+    "IxCC.Src.AutoHints",
+    "IxCC.Anf.Budget",
+    "IxCC.BigNat.NatEntry"]},
   "IxCCTests.BigNat.SlowPathTest":
   {"path": "IxCCTests/BigNat/SlowPathTest.lean",
    "imports":
@@ -4390,7 +4405,7 @@
   {"path": "IxCCTests/Array/WireTests.lean",
    "imports":
    ["IxCC.Recheck",
-    "IxCC.Lam.Erase.Array",
+    "IxCC.Rt.ArrayErase",
     "IxCC.Fir.Rep",
     "IxCC.Rt.Rc.Array.Wire",
     "IxCC.Rt.Readback.Array",
@@ -6105,7 +6120,7 @@
   "IxCC.Src.ArraySpec": {"path": "IxCC/Src/ArraySpec.lean", "imports": []},
   "IxCC.Src.ArrayOp":
   {"path": "IxCC/Src/ArrayOp.lean",
-   "imports": ["IxCC.Src.ArraySpec", "IxCC.Sem.Result"]},
+   "imports": ["IxCC.Src.ArraySpec", "IxCC.Sem.Result", "IxCC.Nat.Rep"]},
   "IxCC.Src.ArrayConst":
   {"path": "IxCC/Src/ArrayConst.lean", "imports": ["IxCC.Src.ArrayOp"]},
   "IxCC.Src.ArrayConservative":
@@ -7598,7 +7613,7 @@
     "IxCC.Rt.Procs.Entry",
     "IxCC.Rt.Procs.Nat",
     "IxCC.Rt.Rc.Array.Wire",
-    "IxCC.Lam.Erase.Array",
+    "IxCC.Rt.ArrayErase",
     "IxCC.Anf.Pipeline",
     "IxCC.Fir.Lower",
     "IxCC.Fir.Rep",
@@ -7621,6 +7636,10 @@
   "IxCC.Rt.Backend":
   {"path": "IxCC/Rt/Backend.lean",
    "imports": ["IxCC.Rt.Lower", "IxCC.Backend"]},
+  "IxCC.Rt.ArrayErase":
+  {"path": "IxCC/Rt/ArrayErase.lean",
+   "imports":
+   ["IxCC.Lam.Erase", "IxCC.Lam.Erase.Limb", "IxCC.Src.Table.Array"]},
   "IxCC.Ring0.Proof":
   {"path": "IxCC/Ring0/Proof.lean",
    "imports":
@@ -8539,7 +8558,10 @@
    ["IxCC.Lam.Erase", "IxCC.Src.Proof.NatMap", "IxCC.Lam.Erase.Proof.Rel"]},
   "IxCC.Lam.Erase.Proof.SimTerm":
   {"path": "IxCC/Lam/Erase/Proof/SimTerm.lean",
-   "imports": ["IxCC.Lam.Erase.Proof.Proj", "IxCC.Lam.Erase.Proof.Word"]},
+   "imports":
+   ["IxCC.Lam.Erase.Proof.Proj",
+    "IxCC.Lam.Erase.Proof.Word",
+    "IxCC.Lam.Erase.Proof.ArrHead"]},
   "IxCC.Lam.Erase.Proof.SimBase":
   {"path": "IxCC/Lam/Erase/Proof/SimBase.lean",
    "imports":
@@ -8617,6 +8639,16 @@
   "IxCC.Lam.Erase.Proof.Bind":
   {"path": "IxCC/Lam/Erase/Proof/Bind.lean",
    "imports": ["IxCC.Lam.Erase.Proof.RecStar"]},
+  "IxCC.Lam.Erase.Proof.ArrHead":
+  {"path": "IxCC/Lam/Erase/Proof/ArrHead.lean",
+   "imports":
+   ["IxCC.Lam.Erase.Proof.Word",
+    "IxCC.Sem.ValModel",
+    "IxCC.Src.Proof.ArrayFire"]},
+  "IxCC.Lam.Erase.Proof.ArrConv":
+  {"path": "IxCC/Lam/Erase/Proof/ArrConv.lean",
+   "imports":
+   ["IxCC.Lam.Erase.Term", "IxCC.Lam.Proof.Spine", "IxCC.Lam.Proof.Mono"]},
   "IxCC.Lam.Erase.Proof.Apply":
   {"path": "IxCC/Lam/Erase/Proof/Apply.lean",
    "imports": ["IxCC.Lam.Erase.Proof.SimTerm"]},
@@ -8628,10 +8660,6 @@
   "IxCC.Lam.Erase.Input":
   {"path": "IxCC/Lam/Erase/Input.lean",
    "imports": ["IxCC.Src.Relevance.Check", "IxCC.Lam.Syntax"]},
-  "IxCC.Lam.Erase.Array":
-  {"path": "IxCC/Lam/Erase/Array.lean",
-   "imports":
-   ["IxCC.Lam.Erase", "IxCC.Lam.Erase.Limb", "IxCC.Src.Table.Array"]},
   "IxCC.Lam.Erase":
   {"path": "IxCC/Lam/Erase.lean",
    "imports":
@@ -8726,7 +8754,7 @@
     "IxCC.Fir.Shape",
     "IxCC.Lam.WordSem",
     "IxCC.Lam.Erase.Limb",
-    "IxCC.Lam.Erase.Array"]},
+    "IxCC.Rt.ArrayErase"]},
   "IxCC.Fir.Proof.Unfold":
   {"path": "IxCC/Fir/Proof/Unfold.lean",
    "imports": ["IxCC.Fir.Semantics", "IxCC.Sem.Agrees"]},
@@ -11110,6 +11138,7 @@
     "IxCC.Lam.Erase.Proof.Rel",
     "IxCC.Lam.Erase.Proof.Layout",
     "IxCC.Lam.Erase.Proof.Values",
+    "IxCC.Lam.Erase.Proof.ArrConv",
     "IxCC.Lam.Erase.Proof.SimBase",
     "IxCC.Lam.Erase.Proof.Forms",
     "IxCC.Lam.Erase.Proof.Select",
@@ -11359,7 +11388,7 @@
     "IxCC.Rt.BigNat.Proof",
     "IxCC.Xv.Alloc.Interference",
     "IxCC.Xv.Alloc.GraphColor",
-    "IxCC.Lam.Erase.Array",
+    "IxCC.Rt.ArrayErase",
     "IxCC.Rt.Rc.Array.Wire",
     "IxCC.Rt.Proof.StrHoist",
     "IxCC.Rt.Proof.ArrayWire",
