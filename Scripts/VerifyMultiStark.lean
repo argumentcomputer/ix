@@ -1,14 +1,23 @@
 import Ix.Cert.MultiStark.Verifier
 
-/-! # Standalone Mathlib-Free Native Lean Multi-STARK Endpoint 1 Verifier (`Scripts.VerifyMultiStark`)
+/-! # Standalone Mathlib-Free Native Lean Inner Aiur Protocol `v6` Verifier (`Scripts.VerifyMultiStark`)
 
-Pure Lean 4 executable verifier for Protocol `v6` (`Fp^3 = Fp[X] / (X^3 - X - 1)`,
-`FriBatching::Tensor`, BLAKE3 `derive_key` domain separation) batch proofs via
-`Ix.Cert.MultiStark.verifyBatchBytes` / `verifyBatchBytesWithFloor`.
+Pure Lean 4 executable verifier for **inner Aiur Protocol `v6` batch proofs**
+(`Fp^3 = Fp[X] / (X^3 - X - 1)`, `FriBatching::Tensor`, BLAKE3 `derive_key` domain separation,
+`logFinalPolyLen = 0`, `maxLogArity = 1`) via `Ix.Cert.MultiStark.verifyBatchBytes` /
+`verifyBatchBytesWithFloor` / `verifyBatchBytesTensorCapped`.
 
 Imports **zero** Mathlib and calls **zero** Rust FFI (pure Lean BLAKE3 + Goldilocks +
-`CertiFri` verifier). Every accepted batch is proved in
-`Ix.Cert.MultiStark.VerifierRefinement` to refine `CertiFri.Stark.verifyBatchTensor`.
+`CertiFri` verifier). In `Ix.Cert.MultiStark.VerifierRefinement`, `verifyBatch` /
+`verifyBatchBytes` are proved to refine `CertiFri.Stark.verifyBatchTensor` with **C1
+(`shapeOk`) and C6 (`verifyClaimsFromTensor`, `widthsOk`, `logMaxHeight ≤ 32`) discharged**
+(requiring only the explicit Tier-2 arithmetic challenge cap `kCol + kOpen ≤ 32`), and the
+capped wrappers `verifyBatchTensorCapped` / `verifyBatchBytesTensorCapped` refine
+`CertiFri.Stark.verifyBatchTensor` with **zero** residual hypotheses.
+
+Note: multi-arity Endpoint 1 shrunk proofs (`maxLogArity = 3`, `logFinalPolyLen = 8`) and
+`v6-zk` hiding-PCS proofs require the multi-arity verifier extension and are outside the scope
+of this binary Protocol `v6` batch verifier.
 
 Usage:
 - `verify-multistark <system.bin> <claims.bin> <proof.bin> [--allow-below-floor] [--allow-inactive-prep]`
@@ -68,13 +77,16 @@ private def runSelfTest : IO UInt32 := do
       none true hasInactivePrep
     let strictOk := !hasInactivePrep ||
       !verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true false
+    let capOk := match StarkSystem.fromBytes sysBytes, BatchProof.fromBytes prfBytes with
+      | .ok sys, .ok batch => batch.proofs.all (shardTensorChallengeCapOk sys)
+      | _, _ => false
     let dt := (← IO.monoMsNow) - t0
-    if acc && rejPrf && rejClm && rejVk && strictOk then
+    if acc && rejPrf && rejClm && rejVk && strictOk && capOk then
       passed := passed + 1
-      IO.println s!"[PASS] {name} ({dt} ms): accept=true, tamper(proof/claims/vk)=reject"
+      IO.println s!"[PASS] {name} ({dt} ms): accept=true, capOk=true, tamper(proof/claims/vk)=reject"
     else
       failed := failed + 1
-      IO.eprintln s!"[FAIL] {name}: acc={acc} rejPrf={rejPrf} rejClm={rejClm} rejVk={rejVk} strictOk={strictOk}"
+      IO.eprintln s!"[FAIL] {name}: acc={acc} rejPrf={rejPrf} rejClm={rejClm} rejVk={rejVk} strictOk={strictOk} capOk={capOk}"
   IO.println s!"Native Lean Multi-STARK verifier self-test: {passed} passed, {failed} failed"
   return if failed == 0 then 0 else 1
 

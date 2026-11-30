@@ -816,4 +816,208 @@ def decodeClaims (bytes : ByteArray) : Except String (Array (Array F)) := do
   ).run { bytes, pos := 0 }
   pure claims
 
+private theorem forIn_except_trajectory {α σ : Type} (R : σ → α → σ → Prop) :
+    ∀ (l : List α) (init res : σ) (body : α → σ → Except String (ForInStep σ)),
+    forIn l init body = .ok res →
+    (∀ a s r, body a s = .ok r → ∃ s', r = .yield s' ∧ R s a s') →
+    ∃ st : Nat → σ, st 0 = init ∧ st l.length = res ∧
+      ∀ i (hi : i < l.length), R (st i) l[i] (st (i + 1))
+  | [], init, res, _, h, _ =>
+    ⟨fun _ => init, rfl, Except.ok.inj h, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
+  | a :: rest, init, res, body, h, hstep => by
+    rw [List.forIn_cons] at h
+    obtain ⟨r, hr, h⟩ := except_bind_ok h
+    obtain ⟨s', rfl, hR⟩ := hstep a init r hr
+    obtain ⟨st, h0, hlen, hall⟩ := forIn_except_trajectory R rest s' res body h hstep
+    refine ⟨fun i => if i = 0 then init else st (i - 1), rfl, ?_, ?_⟩
+    · simp [hlen]
+    · intro i hi
+      cases i with
+      | zero => simpa [h0] using hR
+      | succ j =>
+        have := hall j (by simp at hi; omega)
+        simpa using this
+
+private theorem forIn_range_eq_list_range_except {β : Type}
+    (n : Nat) (init : β) (f : Nat → β → Except String (ForInStep β)) :
+    forIn [:n] init f = forIn (List.range n) init f := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  have h : ([:n]).start = 0 ∧ ([:n]).size = n ∧ ([:n]).step = 1 :=
+    ⟨rfl, by simp [Std.Legacy.Range.size], rfl⟩
+  rw [h.1, h.2.1, h.2.2, ← List.range_eq_range']
+
+private theorem checkPreprocessedTrailer_sound {sys : StarkSystem}
+    (h : checkPreprocessedTrailer sys = .ok ()) :
+    sys.preprocessedIndices.size = sys.circuits.size ∧
+      (∀ ci, ci < sys.circuits.size →
+        (sys.preprocessedIndices.getD ci none).isSome =
+          decide (0 < (sys.circuits.getD ci default).preprocessedHeight)) ∧
+      (sys.preprocessedCommit.isNone =
+        ((sys.preprocessedIndices.toList.filter Option.isSome).length == 0)) ∧
+      (∀ cap, sys.preprocessedCommit = some cap → 0 < cap.size) := by
+  unfold checkPreprocessedTrailer at h
+  have hsz : sys.preprocessedIndices.size = sys.circuits.size := by
+    cases he : (sys.preprocessedIndices.size == sys.circuits.size) with
+    | true => exact beq_iff_eq.mp he
+    | false =>
+      simp only [he, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  have hszB : (sys.preprocessedIndices.size == sys.circuits.size) = true := beq_iff_eq.mpr hsz
+  simp only [hszB, ↓reduceIte] at h
+  obtain ⟨⟨ranked, maxPrepLog⟩, hloop, htail⟩ := except_bind_ok h
+  rw [forIn_range_eq_list_range_except] at hloop
+  obtain ⟨st, hst0, hstn, hR⟩ := forIn_except_trajectory
+    (fun (s : Nat × Nat) (ci : Nat) (s' : Nat × Nat) =>
+      (sys.preprocessedIndices.getD ci none).isSome =
+        decide (0 < (sys.circuits.getD ci default).preprocessedHeight) ∧
+      s'.1 = s.1 + if (sys.preprocessedIndices.getD ci none).isSome then 1 else 0)
+    (List.range sys.circuits.size) (0, 0) (ranked, maxPrepLog) _ hloop (by
+      intro ci s r hb
+      split at hb
+      · rename_i c hc
+        split at hb
+        · rename_i idxOpt hidx
+          have hcD : sys.circuits.getD ci default = c := by
+            rw [Array.getD_eq_getD_getElem?, hc]; rfl
+          have hidxD : sys.preprocessedIndices.getD ci none = idxOpt := by
+            rw [Array.getD_eq_getD_getElem?, hidx]; rfl
+          cases idxOpt with
+          | none =>
+            dsimp only at hb
+            by_cases hp : c.preprocessedHeight > 0
+            · simp only [hp, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+                bind, Except.bind] at hb
+              cases hb
+            · simp only [hp, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hb
+              refine ⟨s, hb.symm, ?_, ?_⟩
+              · rw [hcD, hidxD]; simp [hp]
+              · rw [hidxD]; simp
+          | some v =>
+            dsimp only at hb
+            by_cases hp : c.preprocessedHeight > 0
+            · have hnp : (!decide (c.preprocessedHeight > 0)) = false := by simp [hp]
+              simp only [hnp, Bool.false_eq_true, ↓reduceIte] at hb
+              cases hv : (v == s.1) with
+              | true =>
+                simp only [hv, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hb
+                refine ⟨(s.1 + 1, max s.2 (Nat.log2 c.preprocessedHeight)), hb.symm, ?_, ?_⟩
+                · rw [hcD, hidxD]; simp [hp]
+                · rw [hidxD]; simp
+              | false =>
+                simp only [hv, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+                  bind, Except.bind] at hb
+                cases hb
+            · have hnp : (!decide (c.preprocessedHeight > 0)) = true := by simp [hp]
+              simp only [hnp, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+                  bind, Except.bind] at hb
+              cases hb
+        · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hb
+          cases hb
+      · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hb
+        cases hb)
+  have hmatch : ∀ ci, ci < sys.circuits.size →
+      (sys.preprocessedIndices.getD ci none).isSome =
+        decide (0 < (sys.circuits.getD ci default).preprocessedHeight) := by
+    intro ci hci
+    have := (hR ci (by simpa using hci)).1
+    simpa [List.getElem_range] using this
+  have hcount : ∀ k, k ≤ sys.circuits.size →
+      (st k).1 = ((sys.preprocessedIndices.toList.take k).filter Option.isSome).length := by
+    intro k
+    induction k with
+    | zero => intro _; simp [hst0]
+    | succ k ih =>
+      intro hk
+      have hk' : k < sys.circuits.size := by omega
+      have hstep := (hR k (by simpa using hk')).2
+      simp only [List.getElem_range] at hstep
+      have hki : k < sys.preprocessedIndices.size := by omega
+      have htake : sys.preprocessedIndices.toList.take (k + 1) =
+          sys.preprocessedIndices.toList.take k ++ [sys.preprocessedIndices[k]] := by
+        rw [List.take_add_one, List.getElem?_eq_getElem (by simpa using hki)]
+        simp
+      have hgetD : sys.preprocessedIndices.getD k none = sys.preprocessedIndices[k] := by
+        rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hki]; rfl
+      rw [hstep, ih (by omega), htake, List.filter_append, List.length_append, hgetD]
+      cases sys.preprocessedIndices[k] <;> simp
+  have hranked : ranked = (sys.preprocessedIndices.toList.filter Option.isSome).length := by
+    have h1 := hcount sys.circuits.size (Nat.le_refl _)
+    have h2 : (st sys.circuits.size).1 = ranked := by
+      have : st sys.circuits.size = (ranked, maxPrepLog) := by
+        simpa [List.length_range] using hstn
+      rw [this]
+    rw [← h2, h1, ← hsz, List.take_of_length_le (by simp)]
+  refine ⟨hsz, hmatch, ?_, ?_⟩
+  · cases hpc : sys.preprocessedCommit with
+    | none =>
+      cases hnz : (ranked != 0) with
+      | false =>
+        have hzr : (ranked == 0) = true := by
+          cases hz : (ranked == 0)
+          · simp [bne, hz] at hnz
+          · rfl
+        simp [← hranked, hzr]
+      | true =>
+        simp [hpc, hnz, throw, throwThe, MonadExceptOf.throw] at htail
+    | some cap =>
+      cases hnz : (ranked != 0) with
+      | false =>
+        simp [hpc, hnz, throw, throwThe, MonadExceptOf.throw] at htail
+      | true =>
+        have hzr : (ranked == 0) = false := by
+          cases hz : (ranked == 0)
+          · rfl
+          · simp [bne, hz] at hnz
+        simp [← hranked, hzr]
+  · intro cap hpc
+    cases hnz : (ranked != 0) with
+    | false =>
+      simp [hpc, hnz, throw, throwThe, MonadExceptOf.throw] at htail
+    | true =>
+      simp only [hpc, hnz] at htail
+      cases hpos : (decide (cap.size > 0) && (cap.size &&& (cap.size - 1) == 0)) with
+      | true => exact of_decide_eq_true (Bool.and_eq_true _ _ |>.mp hpos).1
+      | false =>
+        simp only [hpos, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+          bind, Except.bind] at htail
+        cases htail
+
+/-- Preprocessed-trailer structural invariants certified by `validateStarkSystemStructural`:
+`preprocessedIndices.size = circuits.size`, each circuit has a preprocessed slot iff
+`preprocessedHeight > 0`, `preprocessedCommit` is `none` iff zero circuits have a
+preprocessed slot, and any present `preprocessedCommit` cap is nonempty. -/
+theorem validateStarkSystemStructural_preprocessed_sound {sys : StarkSystem}
+    (h : validateStarkSystemStructural sys = .ok ()) :
+    sys.preprocessedIndices.size = sys.circuits.size ∧
+      (∀ ci, ci < sys.circuits.size →
+        (sys.preprocessedIndices.getD ci none).isSome =
+          decide (0 < (sys.circuits.getD ci default).preprocessedHeight)) ∧
+      (sys.preprocessedCommit.isNone =
+        ((sys.preprocessedIndices.toList.filter Option.isSome).length == 0)) ∧
+      (∀ cap, sys.preprocessedCommit = some cap → 0 < cap.size) := by
+  unfold validateStarkSystemStructural at h
+  have hcp : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hc : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hc
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      cases h
+  simp only [hcp, ↓reduceIte] at h
+  have hqp : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
+    by_cases hq : sys.params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS
+    · exact hq
+    · simp only [hq, ↓reduceIte, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      cases h
+  simp only [hqp, ↓reduceIte] at h
+  obtain ⟨_, _, h1⟩ := except_bind_ok h
+  have hvk : (sys.vkDigest == computeVkDigest sys.circuits) = true := by
+    cases hv : (sys.vkDigest == computeVkDigest sys.circuits) with
+    | true => rfl
+    | false =>
+      simp only [hv, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h1
+      cases h1
+  simp only [hvk, ↓reduceIte] at h1
+  exact checkPreprocessedTrailer_sound h1
+
 end Ix.Cert.MultiStark

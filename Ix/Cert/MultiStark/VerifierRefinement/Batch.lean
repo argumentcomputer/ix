@@ -1,57 +1,51 @@
 import Ix.Cert.MultiStark.VerifierRefinement.Ood
 import Ix.Cert.MultiStark.VerifierRefinement.Transcript
+import Ix.Cert.MultiStark.VerifierRefinement.Shape
+import Ix.Cert.MultiStark.VerifierRefinement.Pcs
 
-/-! # Endpoint 1 verifier refinement, part 4: shards and batches
+/-! # Inner Aiur Protocol `v6` verifier refinement, part 4: shards and batches
 
-This file compares the per-shard verifier `verifyShardWithOpts` and the batch verifier
-`verifyBatch` of `Ix.Cert.MultiStark.Verifier` with CertiFRI's `shardOkTensor` and
-`verifyBatchTensor`. The CertiFRI side is instantiated with
+This file compares the per-shard verifier `verifyShardWithOpts` and the batch verifiers
+`verifyBatch` / `verifyBatchTensorCapped` of `Ix.Cert.MultiStark.Verifier` with CertiFRI's
+`shardOkTensor` and `verifyBatchTensor`. The CertiFRI side is instantiated with
 `prunedMmcs (baseHasherSep .v6Batch)`, `prunedMmcs (ext3HasherSep .v6Batch)` and
 `challenger3V6Batch`, starting from the `v6` preamble state `v6BatchInit sys`.
 
-* `verifyShard_refines_shardOkTensor`: an accepted shard satisfies `shardOkTensor` and returns
-  CertiFRI's `residual`.
-* `verifyBatch_refines_verifyBatchTensor`: `verifyBatch sys batch maxLogDeg = some claims`
-  implies `verifyBatchTensor … (v6BatchInit sys) sys.toCertiFri batch.toCertiFri = true`.
-* `verifyBatchBytes_refines_verifyBatchTensor`: the same statement starting from
-  `verifyBatchBytes`, after byte decoding.
+This verifier targets **inner Aiur Protocol `v6` batch proofs** (`logFinalPolyLen = 0`,
+`maxLogArity = 1`, binary folding). Multi-arity Endpoint 1 shrunk proofs
+(`maxLogArity = 3`, `logFinalPolyLen = 8`) and `v6-zk` proofs require the multi-arity
+verifier extension.
 
-**Proved, with no hypotheses beyond acceptance:**
+* `verifyShard_refines_shardOkTensor`: an accepted shard (under `checkSystemWithFloor` and
+  `shardTensorChallengeCapOk`) satisfies `shardOkTensor` and returns CertiFRI's `residual`.
+* `verifyBatch_refines_verifyBatchTensor`: `verifyBatch sys batch maxLogDeg = some claims`
+  plus the explicit arithmetic challenge-count cap `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`)
+  for each shard implies `verifyBatchTensor … (v6BatchInit sys) sys.toCertiFri batch.toCertiFri = true`.
+* `verifyBatchBytes_refines_verifyBatchTensor`: the byte-level corollary for `verifyBatchBytes`.
+* `verifyBatchTensorCapped_refines_verifyBatchTensor` and
+  `verifyBatchBytesTensorCapped_refines_verifyBatchTensor`: **zero-residual-hypothesis**
+  refinements for the capped wrappers `verifyBatchTensorCapped` / `verifyBatchBytesTensorCapped`,
+  which enforce `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`) at runtime while leaving the
+  closure-manifest-pinned `verifyBatch` / `verifyBatchBytes` definitions unchanged.
+
+**Discharged from verifier acceptance:**
 * the batch transcript, i.e. the lookup challenges (`batchChallenger_refines`);
 * the batch size checks and the message accumulator;
 * for each shard:
+  * **C1 (`CertiFri.Stark.shapeOk`)** (`shard_shapeOk` in `VerifierRefinement.Shape`);
   * the per-shard transcript, i.e. `mainChallenges` (`shardAirChallenges_refines`);
   * the header equalities and the claims accumulator;
+  * **C6 PCS (`CertiFri.Fri.verifyClaimsFromTensor`, including `widthsUniform`,
+    `openingClaims` equivalence, `shardFriChallenges` = `transcriptFromTensor`, `widthsOk`
+    derived from `prunedMmcs` Merkle openings, and `logMaxHeight ≤ 32`)**
+    (`shard_verifyClaimsFromTensor` in `VerifierRefinement.Pcs`);
   * `zetaOk` and `constraintsOk`, via `checkCircuitOod_refines_circuitOk` on every active circuit;
   * the residual;
 * the final residual sum.
 
-**Residual hypotheses, stated explicitly:**
-* **C1**: `CertiFri.Stark.shapeOk sys.toCertiFri p.toCertiFri = true` for every shard proof `p`.
-* **C6**: `ShardPcsOk`, i.e. CertiFRI's `tensorCapOk` shape cap (`logMaxHeight ≤ 32 ∧ kCol + kOpen ≤ 32`)
-  and `Fri.verifyClaimsFromTensor` on `openingClaims` at the shard's transcript state, for every shard.
-
-The native verifier does check the opening proof and the shape, through `buildPcsInputsWithOpts?`,
-`Fri.shapeOk`, `shardFriChallenges` and `verifyFriTensorWith`. What is not yet proved is that
-those executable checks refine C1 and C6.
-
-What remains to prove for each residual:
-* **C1** follows from three sources. The rest of `shapeOk` is already established above.
-  * From the loops of `buildPcsInputsWithOpts?`: opened-row counts and widths, the
-    preprocessed slots, and `prepOpened.size`.
-  * From `checkPreprocessedTrailer` in `validateStarkSystemStructural`: the preprocessed
-    commitment is present exactly when some circuit is preprocessed.
-  * From `checkSystemWithFloor_sound` together with `Fri.shapeOk`: the bound
-    `quotientDegree ≤ 2 ^ logBlowup`.
-* **C6** splits into three steps.
-  * (a) `buildPcsInputsWithOpts?` yields `claimShape`/`claimPoints`/`claimValues` of
-    `openingClaims`, and `widthsUniform` holds.
-  * (b) `shardFriChallenges` equals `transcriptFromTensor`. This includes the
-    `maxOpeningsPerHeight` and `maxWidth` equalities and `commitPhase`.
-  * (c) `verifyFriTensorWith` implies `verifyWithTensor`. CertiFRI's `checkQueryTensor` also
-    checks `widthsOk`, i.e. that each opened row has the claimed width, and
-    `verifyFriTensorWith` does not. So in (c) `widthsOk` must be derived from the
-    `prunedMmcs` Merkle opening checks in `Fri.inputChecks`.
+The sole remaining arithmetic check between `verifyBatch` and `CertiFri.Stark.tensorCapOk` is
+`shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`), which is enforced explicitly at runtime by
+`verifyBatchTensorCapped` / `verifyBatchBytesTensorCapped`.
 -/
 
 namespace Ix.Cert.MultiStark
@@ -66,34 +60,8 @@ private theorem array_getD_of_getElem?_some' {α : Type} {a : Array α} {i : Nat
 
 private theorem forIn_range_eq_list_range' {m : Type → Type} [Monad m] {β : Type}
     (n : Nat) (init : β) (f : Nat → β → m (ForInStep β)) :
-    forIn [:n] init f = forIn (List.range n) init f := by
-  rw [Std.Legacy.Range.forIn_eq_forIn_range']
-  have h : ([:n]).start = 0 ∧ ([:n]).size = n ∧ ([:n]).step = 1 :=
-    ⟨rfl, by simp [Std.Legacy.Range.size], rfl⟩
-  rw [h.1, h.2.1, h.2.2, ← List.range_eq_range']
-
-/-- The trajectory of a `for` loop in `Option` whose body only ever yields. -/
-theorem forIn_option_trajectory {α σ : Type} (R : σ → α → σ → Prop) :
-    ∀ (l : List α) (init res : σ) (body : α → σ → Option (ForInStep σ)),
-    forIn l init body = some res →
-    (∀ a s r, body a s = some r → ∃ s', r = .yield s' ∧ R s a s') →
-    ∃ st : Nat → σ, st 0 = init ∧ st l.length = res ∧
-      ∀ i (hi : i < l.length), R (st i) l[i] (st (i + 1))
-  | [], init, res, _, h, _ =>
-    ⟨fun _ => init, rfl, Option.some.inj h, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
-  | a :: rest, init, res, body, h, hstep => by
-    rw [List.forIn_cons] at h
-    obtain ⟨r, hr, h⟩ := option_bind_eq_some' h
-    obtain ⟨s', rfl, hR⟩ := hstep a init r hr
-    obtain ⟨st, h0, hlen, hall⟩ := forIn_option_trajectory R rest s' res body h hstep
-    refine ⟨fun i => if i = 0 then init else st (i - 1), rfl, ?_, ?_⟩
-    · simp [hlen]
-    · intro i hi
-      cases i with
-      | zero => simpa [h0] using hR
-      | succ j =>
-        have := hall j (by simp at hi; omega)
-        simpa using this
+    forIn [:n] init f = forIn (List.range n) init f :=
+  forIn_range_eq_list_range_vr n init f
 
 private theorem bne3_false {α β γ : Type} [BEq α] [BEq β] [BEq γ] {a a' : α} {b b' : β}
     {c c' : γ} (h : ¬ ((a != a' || b != b' || c != c') = true)) :
@@ -164,27 +132,18 @@ private theorem shard_step_finish {sys : StarkSystem} {p : ShardProof}
   have hne1' : (!(CertiFri.fieldPowTwo zeta ld == 1)) = true := by simpa using hne1
   exact ⟨rfl, hne1', hok⟩
 
-/-- **Residual C6** for one shard: CertiFRI's tensor-batched PCS check plus its runtime
-`tensorCapOk` shape cap (`logMaxHeight ≤ 32 ∧ kCol + kOpen ≤ 32`) at the transcript state
-the shard derives. -/
-def ShardPcsOk (sys : StarkSystem) (bs : ChallengerState) (shardIdx : Nat) (p : ShardProof) :
-    Bool :=
-  let ch := CertiFri.Stark.mainChallenges challenger3V6Batch
-    (challenger3V6Batch.observe bs (CertiFri.Stark.observeNat shardIdx)) p.toCertiFri
-  let claims := CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri ch.zeta
-  CertiFri.Stark.tensorCapOk sys.toCertiFri.fri (CertiFri.Fri.claimShape claims) &&
-    CertiFri.Fri.verifyClaimsFromTensor (prunedMmcs (baseHasherSep .v6Batch))
-      (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch ch.state sys.toCertiFri.fri
-      claims p.toCertiFri.openingProof
-
-/-- **Shard refinement.** An accepted shard passes CertiFRI's `shardOkTensor` under the shared
-batch state and lookup challenges, given CertiFRI's `shapeOk` (residual C1) and the PCS check
-(residual C6), and its residual is CertiFRI's `residual`. -/
+/-- **Shard refinement.** An accepted shard under a structurally valid system
+(`checkSystemWithFloor`) and the Tier-2 tensor challenge cap `shardTensorChallengeCapOk`
+(`kCol + kOpen ≤ 32`) passes CertiFRI's `shardOkTensor` under the shared batch state and
+lookup challenges, and its residual is CertiFRI's `residual`. Both C1 (`shapeOk`) and C6's
+PCS verification (`verifyClaimsFromTensor`, `widthsOk`, `logMaxHeight ≤ 32`) are fully
+discharged from acceptance. -/
 theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} {shardIdx : Nat}
-    {p : ShardProof} {bs : ChallengerState} {beta gamma r : EF} (hbs : bs.exhausted = false)
+    {p : ShardProof} {bs : ChallengerState} {beta gamma r : EF} {allowBelowFloor : Bool}
+    (hbs : bs.exhausted = false)
+    (hsys : checkSystemWithFloor sys allowBelowFloor = true)
     (hv : verifyShardWithOpts sys h shardIdx p bs beta gamma false = some r)
-    (hshape : CertiFri.Stark.shapeOk sys.toCertiFri p.toCertiFri = true)
-    (hpcs : ShardPcsOk sys bs shardIdx p = true) :
+    (hcap : shardTensorChallengeCapOk sys p = true) :
     CertiFri.Stark.shardOkTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch sys.toCertiFri bs beta gamma
         shardIdx h.toCertiFri p.toCertiFri = true ∧
@@ -195,12 +154,17 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
   obtain ⟨hnum, hv⟩ := ite_none_bind_eq_some hv
   obtain ⟨⟨alpha, zeta, post⟩, hair, hv⟩ := option_bind_eq_some' hv
   obtain ⟨hz, hv⟩ := ite_none_bind_eq_some hv
-  obtain ⟨⟨shape, commits, points, values⟩, _, hv⟩ := option_bind_eq_some' hv
-  obtain ⟨_, hv⟩ := ite_none_bind_eq_some hv
-  obtain ⟨friCh, _, hv⟩ := option_bind_eq_some' hv
-  obtain ⟨_, hv⟩ := ite_none_bind_eq_some hv
+  obtain ⟨⟨shape, commits, points, values⟩, hpcsIn, hv⟩ := option_bind_eq_some' hv
+  obtain ⟨hfriShape', hv⟩ := ite_none_bind_eq_some hv
+  obtain ⟨friCh, hfriCh, hv⟩ := option_bind_eq_some' hv
+  obtain ⟨hvFri', hv⟩ := ite_none_bind_eq_some hv
   obtain ⟨acc0, hacc0, hv⟩ := option_bind_eq_some' hv
   obtain ⟨accF, hloop, hv⟩ := option_bind_eq_some' hv
+  have hfriShape : Fri.shapeOk (F := F) sys.params.toFriParams shape commits points values
+      p.openingProof = true := true_of_not_not hfriShape'
+  have hvFri : verifyFriTensorWith (prunedMmcs (baseHasherSep .v6Batch))
+      (prunedMmcs (ext3HasherSep .v6Batch)) sys.params.toFriParams shape commits points values
+      p.openingProof friCh = true := true_of_not_not hvFri'
   have hr : accF = r := Option.some.inj hv
   rw [forIn_range_eq_list_range'] at hloop
   have traj := forIn_option_trajectory (ShardStepOk sys p beta gamma alpha zeta) _ _ _ _ hloop
@@ -254,10 +218,17 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
         (by rw [hrows]; rfl) (by rw [hrows]; rfl) (true_of_not_not hck)
     · obtain ⟨_, hnone, _⟩ := option_bind_eq_some' hb
       cases hnone)
-  -- Facts from the guards.
+  -- Facts from the guards + discharged C1 (`shapeOk`) and C6 (`verifyClaimsFromTensor` + `tensorCapOk`).
   obtain ⟨hactB, hstageB, hldB⟩ := bne3_false hhdr
   obtain ⟨hn0, hIA⟩ := num_ok hnum
-  obtain ⟨hmain, _, _, _⟩ := shardAirChallenges_refines hbs hair
+  obtain ⟨hmain, hpostEx, _, _⟩ := shardAirChallenges_refines hbs hair
+  have hshape : CertiFri.Stark.shapeOk sys.toCertiFri p.toCertiFri = true :=
+    shard_shapeOk hsys hn0 hIA hpcsIn hfriShape
+  obtain ⟨hpcs'', hlogH, hshardSh⟩ :=
+    shard_verifyClaimsFromTensor hpostEx hn0 hpcsIn hfriShape hfriCh hvFri
+  have hcap' : CertiFri.Stark.tensorCapOk sys.toCertiFri.fri
+      (Fri.claimShape (CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) = true :=
+    shard_tensorCapOk hlogH hshardSh hcap
   have hlen : (CertiFri.Stark.activeIndices p.toCertiFri.active).length =
       (activeCircuitIndices p.active).size := by
     show (CertiFri.Stark.activeIndices p.active).length = _
@@ -306,9 +277,6 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
       obtain ⟨hnext, _, hok⟩ := hRat pos hpos
       rw [hciD, hprev pos hpos, hnext] at hok
       exact hok
-    have hpcs' := hpcs
-    simp only [ShardPcsOk, hmain, Bool.and_eq_true] at hpcs'
-    obtain ⟨hcap', hpcs''⟩ := hpcs'
     have hcl : CertiFri.Stark.claimsAccumulator beta gamma h.toCertiFri.claims = (true, acc0) :=
       claimsAccumulator?_refines beta gamma h.claims hacc0
     have hact' : (h.toCertiFri.active == p.toCertiFri.active) = true := hactB
@@ -339,14 +307,15 @@ private theorem ite_false_eq_true {c : Prop} [Decidable c] {rest : Bool}
   · simp [hc] at h
   · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
 
-private theorem validatePreamble_sizes {sys : StarkSystem} {batch : BatchProof} {m : Nat}
+private theorem validatePreamble_facts {sys : StarkSystem} {batch : BatchProof} {m : Nat}
     {a b : Bool} (h : validatePreambleWithFloor sys batch m a b = true) :
-    batch.preamble.headers.size ≠ 0 ∧ batch.proofs.size = batch.preamble.headers.size := by
+    checkSystemWithFloor sys a = true ∧
+      batch.preamble.headers.size ≠ 0 ∧ batch.proofs.size = batch.preamble.headers.size := by
   unfold validatePreambleWithFloor at h
-  obtain ⟨_, h⟩ := ite_false_eq_true h
+  obtain ⟨h1, h⟩ := ite_false_eq_true h
   obtain ⟨h2, h⟩ := ite_false_eq_true h
   obtain ⟨h3, _⟩ := ite_false_eq_true h
-  constructor
+  refine ⟨true_of_not_not h1, ?_, ?_⟩
   · intro h0; exact h2 (by simp [h0])
   · by_contra hne; exact h3 (by simp [bne, hne])
 
@@ -368,16 +337,15 @@ private theorem foldl_eq_of_steps {α β : Type} (f : β → α → β) (L : Lis
     rw [List.take_add_one, List.foldl_append, ih (by omega), List.getElem?_eq_getElem (by omega)]
     simp [h k (by omega)]
 
-/-- **Batch refinement.** If the native Lean `v6` batch verifier accepts, CertiFRI's tensor-batched
-multi-STARK batch verifier accepts the translated batch from the `v6` preamble state, given the
-two residuals: CertiFRI's `shapeOk` for every shard proof (C1) and CertiFRI's tensor PCS check for
-every shard at the transcript state it derives (C6). -/
+/-- **Batch refinement.** If the native Lean inner-Aiur `v6` batch verifier `verifyBatch` accepts
+and every shard satisfies the Tier-2 arithmetic tensor challenge cap `shardTensorChallengeCapOk`
+(`kCol + kOpen ≤ 32`), CertiFRI's tensor-batched multi-STARK batch verifier `verifyBatchTensor`
+accepts the translated batch from `v6BatchInit sys`. Both C1 (`shapeOk`) and C6's PCS checks
+(`verifyClaimsFromTensor`, `widthsOk`, `logMaxHeight ≤ 32`) are fully discharged. -/
 theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : BatchProof}
     {maxLogDeg : Nat} {claims : Array (Array F)}
     (hv : verifyBatch sys batch maxLogDeg = some claims)
-    (hshape : ∀ p ∈ batch.proofs, CertiFri.Stark.shapeOk sys.toCertiFri p.toCertiFri = true)
-    (hpcs : ∀ bs beta gamma, batchChallenger sys batch.preamble = some (bs, beta, gamma) →
-      ∀ (i : Nat) (hi : i < batch.proofs.size), ShardPcsOk sys bs i batch.proofs[i] = true) :
+    (hcap : ∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) :
     CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
       sys.toCertiFri batch.toCertiFri = true := by
@@ -388,7 +356,7 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
   obtain ⟨total0, hmsg, hv⟩ := option_bind_eq_some' hv
   obtain ⟨stF, hloop, hv⟩ := option_bind_eq_some' hv
   obtain ⟨htot, _⟩ := ite_none_bind_eq_some hv
-  obtain ⟨hH0, hPH⟩ := validatePreamble_sizes (true_of_not_not hpre)
+  obtain ⟨hSysOk, hH0, hPH⟩ := validatePreamble_facts (true_of_not_not hpre)
   obtain ⟨hlc, hbsEx⟩ := batchChallenger_refines hbc
   have hmsgs := messagesAccumulator?_refines beta gamma batch.preamble.messages hmsg
   rw [forIn_range_eq_list_range'] at hloop
@@ -435,12 +403,8 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
       (st (s + 1)).1 = (st s).1 + CertiFri.Stark.residual prf.toCertiFri := by
     intro s hs
     obtain ⟨hdr, prf, res, hh, hp, hres, hst⟩ := hH s hs
-    obtain ⟨hlt, hget⟩ := Array.getElem?_eq_some_iff.mp hp
-    have hpc : ShardPcsOk sys bs s prf = true := by
-      have := hpcs bs beta gamma hbc s hlt
-      rwa [hget] at this
-    obtain ⟨hok, hresid⟩ := verifyShard_refines_shardOkTensor hbsEx hres
-      (hshape prf (array_mem_of_getElem? hp)) hpc
+    obtain ⟨hok, hresid⟩ := verifyShard_refines_shardOkTensor hbsEx hSysOk hres
+      (hcap prf (array_mem_of_getElem? hp))
     refine ⟨hdr, prf, hh, hp, hok, ?_⟩
     rw [hst, hresid]
     rfl
@@ -494,8 +458,8 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
 
 /-- **Byte-level corollary.** If `verifyBatchBytes` accepts, the three byte strings decode to a
 system, a batch and the expected claims; the native verifier returns claims equal (`==`) to the
-expected ones; and, under residuals C1 and C6, CertiFRI's `verifyBatchTensor` accepts the decoded
-batch from the `v6` preamble state. -/
+expected ones; and, given only the arithmetic cap `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`)
+per shard, CertiFRI's `verifyBatchTensor` accepts the decoded batch from `v6BatchInit sys`. -/
 theorem verifyBatchBytes_refines_verifyBatchTensor {vkBytes claimsBytes proofBytes : ByteArray}
     {maxLogDeg? : Option Nat}
     (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
@@ -503,9 +467,7 @@ theorem verifyBatchBytes_refines_verifyBatchTensor {vkBytes claimsBytes proofByt
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
       (found == expected) = true ∧
-      ((∀ p ∈ batch.proofs, CertiFri.Stark.shapeOk sys.toCertiFri p.toCertiFri = true) →
-        (∀ bs beta gamma, batchChallenger sys batch.preamble = some (bs, beta, gamma) →
-          ∀ (i : Nat) (hi : i < batch.proofs.size), ShardPcsOk sys bs i batch.proofs[i] = true) →
+      ((∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) →
         CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
           (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
           sys.toCertiFri batch.toCertiFri = true) := by
@@ -516,7 +478,53 @@ theorem verifyBatchBytes_refines_verifyBatchTensor {vkBytes claimsBytes proofByt
     split at h
     · rename_i found hfound
       exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h,
-        fun hs hp => verifyBatch_refines_verifyBatchTensor hfound hs hp⟩
+        fun hcap => verifyBatch_refines_verifyBatchTensor hfound hcap⟩
+    · cases h
+  · cases h
+
+/-- **Zero-residual batch refinement.** If `verifyBatchTensorCapped` accepts (running
+`verifyBatch` plus the explicit `kCol + kOpen ≤ 32` Tier-2 tensor challenge cap per shard),
+CertiFRI's `CertiFri.Stark.verifyBatchTensor` accepts the translated batch from
+`v6BatchInit sys` with **zero** residual hypotheses. -/
+theorem verifyBatchTensorCapped_refines_verifyBatchTensor {sys : StarkSystem} {batch : BatchProof}
+    {maxLogDeg : Nat} {claims : Array (Array F)}
+    (hv : verifyBatchTensorCapped sys batch maxLogDeg = some claims) :
+    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+      sys.toCertiFri batch.toCertiFri = true := by
+  unfold verifyBatchTensorCapped at hv
+  by_cases hc : batch.proofs.all (shardTensorChallengeCapOk sys) = true
+  · simp only [hc, ↓reduceIte] at hv
+    refine verifyBatch_refines_verifyBatchTensor hv ?_
+    intro p hp
+    rw [Array.mem_iff_getElem] at hp
+    obtain ⟨i, hi, rfl⟩ := hp
+    exact Array.all_eq_true.mp hc i hi
+  · simp only [hc] at hv
+    cases hv
+
+/-- **Zero-residual byte-level corollary.** If `verifyBatchBytesTensorCapped` accepts, the three
+byte strings decode to a system, a batch and the expected claims; the verifier returns claims
+equal (`==`) to the expected ones; and CertiFRI's `verifyBatchTensor` accepts the decoded batch
+from `v6BatchInit sys` with **zero** residual hypotheses. -/
+theorem verifyBatchBytesTensorCapped_refines_verifyBatchTensor
+    {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
+      decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
+      verifyBatchTensorCapped sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      (found == expected) = true ∧
+      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+        (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+        sys.toCertiFri batch.toCertiFri = true := by
+  unfold verifyBatchBytesTensorCapped at h
+  split at h
+  · rename_i sys expected batch hsys hcl hb
+    dsimp only at h
+    split at h
+    · rename_i found hfound
+      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h,
+        verifyBatchTensorCapped_refines_verifyBatchTensor hfound⟩
     · cases h
   · cases h
 
