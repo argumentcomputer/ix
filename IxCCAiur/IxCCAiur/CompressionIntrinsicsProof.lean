@@ -12062,6 +12062,84 @@ theorem OracleLog.exists_authStore {L : OracleLog}
   | blake3Hash _ _ _ hout => exact hout
   | blake3HashWords _ _ _ hout => exact hout
 
+/-! #### 8.2.1 Deriving consistency on authenticated channels modulo a BLAKE3 collision -/
+
+/-- The content-addressed (BLAKE3-authenticated) `IxVM` byte channels: claim `0`, consts `2`,
+blobs `4`, roles `6`. -/
+def isAuthChannel (ch : Nat) : Prop := ch = 0 ∨ ch = 2 ∨ ch = 4 ∨ ch = 6
+
+/-- An explicit BLAKE3-256 collision on `blake3PureWords8`. -/
+def Blake3Collision8 : Prop :=
+  ∃ bs1 bs2 : List UInt8, bs1 ≠ bs2 ∧ blake3PureWords8 bs1 = blake3PureWords8 bs2
+
+/-- Byte-response consistency of a log restricted to channels satisfying `P`. -/
+def OracleLog.ByteConsistentOn (L : OracleLog) (P : Nat → Prop) : Prop :=
+  ∀ e1 ∈ L, ∀ e2 ∈ L, ∀ ch k bs1 bs2, P ch →
+    e1.byteResp? = some (ch, k, bs1) → e2.byteResp? = some (ch, k, bs2) → bs1 = bs2
+
+/-- Tag-response consistency of a log. -/
+def OracleLog.TagConsistent (L : OracleLog) : Prop :=
+  ∀ e1 ∈ L, ∀ e2 ∈ L, ∀ ch k t1 t2,
+    e1.tagResp? = some (ch, k, t1) → e2.tagResp? = some (ch, k, t2) → t1 = t2
+
+/-- Per-event authenticity: every byte response on an authenticated channel carries
+`blake3PureWords8 bs = k`. Holds for every `readAuthClaim` / `readAuthChannel` event and for
+every non-byte event; fails only for raw reads on channels `0, 2, 4, 6` with a mismatching key. -/
+def OracleEvent.AuthOk (ev : OracleEvent) : Prop :=
+  ∀ ch k bs, ev.byteResp? = some (ch, k, bs) → isAuthChannel ch → blake3PureWords8 bs = k
+
+theorem OracleEvent.authOk_readAuthClaim {k : DigestWords8} {bs : List UInt8}
+    (hNat : Blake3.Pure.NativeInput bs) (hAuth : blake3PureWords8 bs = k) :
+    (OracleEvent.readAuthClaim k bs hNat hAuth).AuthOk := by
+  intro ch k' bs' hr _
+  simp only [OracleEvent.byteResp?, Option.some.injEq, Prod.mk.injEq] at hr
+  obtain ⟨_, rfl, rfl⟩ := hr
+  exact hAuth
+
+theorem OracleEvent.authOk_readAuthChannel {ch : Nat} {k : DigestWords8} {bs : List UInt8}
+    (hNat : Blake3.Pure.NativeInput bs) (hAuth : blake3PureWords8 bs = k) :
+    (OracleEvent.readAuthChannel ch k bs hNat hAuth).AuthOk := by
+  intro ch' k' bs' hr _
+  simp only [OracleEvent.byteResp?, Option.some.injEq, Prod.mk.injEq] at hr
+  obtain ⟨_, rfl, rfl⟩ := hr
+  exact hAuth
+
+theorem OracleLog.rawAuthOk_of_forall_authOk {L : OracleLog}
+    (h : ∀ e ∈ L, e.AuthOk) : L.RawAuthOk :=
+  fun e he ch k bs hr hch => h e he ch k bs hr hch
+
+/-- **Consistency on authenticated channels, modulo a BLAKE3 collision**: any authentic log is
+byte-consistent on channels `0, 2, 4, 6`, or it exhibits an explicit BLAKE3-256 collision. -/
+theorem OracleLog.authConsistent_or_collision {L : OracleLog} (hAuth : L.RawAuthOk) :
+    L.ByteConsistentOn isAuthChannel ∨ Blake3Collision8 := by
+  by_cases hcol : Blake3Collision8
+  · exact Or.inr hcol
+  · refine Or.inl fun e1 h1 e2 h2 ch k bs1 bs2 hch hr1 hr2 => ?_
+    by_contra hne
+    exact hcol ⟨bs1, bs2, hne,
+      (hAuth e1 h1 ch k bs1 hr1 hch).trans (hAuth e2 h2 ch k bs2 hr2 hch).symm⟩
+
+theorem OracleLog.channelConsistent_of_parts {L : OracleLog}
+    (hA : L.ByteConsistentOn isAuthChannel)
+    (hN : L.ByteConsistentOn (fun ch => ¬ isAuthChannel ch))
+    (hT : L.TagConsistent) : L.ChannelConsistent := by
+  refine ⟨fun e1 h1 e2 h2 ch k bs1 bs2 hr1 hr2 => ?_, hT⟩
+  by_cases hch : isAuthChannel ch
+  · exact hA e1 h1 e2 h2 ch k bs1 bs2 hch hr1 hr2
+  · exact hN e1 h1 e2 h2 ch k bs1 bs2 hch hr1 hr2
+
+/-- **Store condensation, modulo a BLAKE3 collision**: an authentic log that is consistent on the
+non-authenticated byte channels and on tags condenses to a finite `IxVMOracleStore` matching every
+event, unless it exhibits an explicit BLAKE3-256 collision. -/
+theorem OracleLog.exists_authStore_or_collision {L : OracleLog}
+    (hAuth : L.RawAuthOk)
+    (hN : L.ByteConsistentOn (fun ch => ¬ isAuthChannel ch))
+    (hT : L.TagConsistent) :
+    (∃ S : IxVMOracleStore, ∀ e ∈ L, e.MatchesStore S) ∨ Blake3Collision8 := by
+  rcases OracleLog.authConsistent_or_collision hAuth with hA | hcol
+  · exact Or.inl (OracleLog.exists_authStore (OracleLog.channelConsistent_of_parts hA hN hT) hAuth)
+  · exact Or.inr hcol
+
 /-! ### 8.3 Per-Op Lowered Soundness for All 10 IxVM / BLAKE3 Intrinsics -/
 
 /-- Certified soundness of `ixvm.io.read_auth_claim` (zero-copy `Bytes::Stream` return):
@@ -12664,6 +12742,113 @@ theorem oracleBackwardSim_pruned_exists_store {wPruned wMid wOrig : World F}
     pruneUnreachable_backward hauxPM hPrunedHas hMidProv hExtPM ev
   exact oracleBackwardSim_exists_store hSpec hLogOk evMid
 
+/-! #### 8.4.1 Every recorded event comes from the oracle step relation -/
+
+/-- Every event of `L` is produced by one `step` instance. -/
+def StepLog (step : OracleStepRel F) (L : OracleLog) : Prop :=
+  ∀ ev ∈ L, ∃ nm args h r h', step nm args h r h' ev
+
+omit [Field F] [DecidableEq F] in
+theorem StepLog.nil (step : OracleStepRel F) : StepLog step [] := fun _ h => nomatch h
+
+omit [Field F] [DecidableEq F] in
+theorem StepLog.append {step : OracleStepRel F} {L1 L2 : OracleLog}
+    (h1 : StepLog step L1) (h2 : StepLog step L2) : StepLog step (L1 ++ L2) := by
+  intro ev hev
+  rcases List.mem_append.mp hev with h | h
+  · exact h1 ev h
+  · exact h2 ev h
+
+mutual
+
+theorem EvalOracleExpr.stepLog {wOrig : World F} {step : OracleStepRel F} :
+    ∀ {ts : Aiur.Generic.SourceSemantics.Types} {loc : Environment F Nat}
+      {e : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {L : OracleLog},
+      EvalOracleExpr wOrig step ts loc e h r h' L → StepLog step L
+  | _, _, _, _, _, _, _, .literal => StepLog.nil step
+  | _, _, _, _, _, _, _, .var _ => StepLog.nil step
+  | _, _, _, _, _, _, _, .global _ _ d => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .tuple d => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .array d => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .«repeat» d => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .index d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .slice d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .builtin d _ => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .update d _ => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .record d => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .member d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .construct d => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .constructAs d => EvalOracleArgs.stepLog d
+  | _, _, _, _, _, _, _, .project d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .letValue d1 _ d2 =>
+    StepLog.append (EvalOracleExpr.stepLog d1) (EvalOracleExpr.stepLog d2)
+  | _, _, _, _, _, _, _, .store d => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .load d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .hint d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .neg d _ => EvalOracleExpr.stepLog d
+  | _, _, _, _, _, _, _, .binary d1 d2 _ =>
+    StepLog.append (EvalOracleExpr.stepLog d1) (EvalOracleExpr.stepLog d2)
+  | _, _, _, _, _, _, _, .call d1 d2 =>
+    StepLog.append (EvalOracleArgs.stepLog d1) (EvalOracleFn.stepLog d2)
+  | _, _, _, _, _, _, _, .matchValue d1 _ d2 =>
+    StepLog.append (EvalOracleExpr.stepLog d1) (EvalOracleExpr.stepLog d2)
+
+theorem EvalOracleArgs.stepLog {wOrig : World F} {step : OracleStepRel F} :
+    ∀ {ts : Aiur.Generic.SourceSemantics.Types} {loc : Environment F Nat}
+      {es : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)} {L : OracleLog},
+      EvalOracleArgs wOrig step ts loc es h vs h' L → StepLog step L
+  | _, _, _, _, _, _, _, .nil => StepLog.nil step
+  | _, _, _, _, _, _, _, .cons d1 d2 =>
+    StepLog.append (EvalOracleExpr.stepLog d1) (EvalOracleArgs.stepLog d2)
+
+theorem EvalOracleFn.stepLog {wOrig : World F} {step : OracleStepRel F} :
+    ∀ {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+      {L : OracleLog},
+      EvalOracleFn wOrig step nm args h r h' L → StepLog step L
+  | _, _, _, _, _, _, .oracle hs => fun ev hev => by
+    simp only [List.mem_singleton] at hev
+    subst hev
+    exact ⟨_, _, _, _, _, hs⟩
+  | _, _, _, _, _, _, .intro _ d => EvalOracleExpr.stepLog d
+
+end
+
+/-- The oracle step relation only emits authentic events (`OracleEvent.AuthOk`): every byte
+response on channels `0, 2, 4, 6` is BLAKE3-bound to its key. -/
+def StepAuthOk (step : OracleStepRel F) : Prop :=
+  ∀ nm args h r h' ev, step nm args h r h' ev → ev.AuthOk
+
+omit [Field F] [DecidableEq F] in
+theorem StepLog.rawAuthOk {step : OracleStepRel F} {L : OracleLog}
+    (hStep : StepAuthOk step) (hL : StepLog step L) : L.RawAuthOk :=
+  OracleLog.rawAuthOk_of_forall_authOk fun ev hev => by
+    obtain ⟨_, _, _, _, _, hs⟩ := hL ev hev
+    exact hStep _ _ _ _ _ _ hs
+
+/-- **Relational `OracleBackwardSim` with `RawAuthOk` derived and authenticated-channel consistency
+replaced by a BLAKE3-collision disjunct**: compared with `oracleBackwardSim_exists_store`, the
+hypothesis `hLogOk` is replaced by (i) `StepAuthOk step` (a per-step property of the oracle
+handler) and (ii) consistency on the *non-authenticated* byte channels (`1, 3, 5, 7, …`) and on
+tags. Authentication (`RawAuthOk`) of every recorded log is derived; consistency on channels
+`0, 2, 4, 6` is derived modulo an explicit BLAKE3-256 collision. -/
+theorem oracleBackwardSim_exists_store_or_collision {wMid wOrig : World F}
+    {oracleFns : List String} {step : OracleStepRel F}
+    (hSpec : OracleWorldSpec wMid wOrig oracleFns step)
+    (hStep : StepAuthOk step)
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hOff : ∀ L, EvalOracleFn wOrig step nm args h r h' L →
+      L.ByteConsistentOn (fun ch => ¬ isAuthChannel ch) ∧ L.TagConsistent)
+    (ev : EvalFn wMid nm args h r h') :
+    (∃ (S : IxVMOracleStore) (L : OracleLog),
+      EvalOracleFn wOrig step nm args h r h' L ∧
+      ∀ e ∈ L, e.MatchesStore S) ∨ Blake3Collision8 := by
+  obtain ⟨L, hEval⟩ := oracleBackwardSim_core hSpec ev
+  have hAuth := (EvalOracleFn.stepLog hEval).rawAuthOk hStep
+  obtain ⟨hN, hT⟩ := hOff L hEval
+  rcases OracleLog.exists_authStore_or_collision hAuth hN hT with ⟨S, hMatch⟩ | hcol
+  · exact Or.inl ⟨S, L, hEval, hMatch⟩
+  · exact Or.inr hcol
+
 /-! ### 8.5 Whole-Program `lowerCompressionProgram` Backward Soundness (Both Branches) -/
 
 /-- Structural bridge covering BOTH branches of `lowerCompressionProgram cfg lp`:
@@ -12777,6 +12962,18 @@ section OracleAxiomFences
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_pruned_exists_store' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms oracleBackwardSim_pruned_exists_store
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authConsistent_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms OracleLog.authConsistent_or_collision
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.exists_authStore_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms OracleLog.exists_authStore_or_collision
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms oracleBackwardSim_exists_store_or_collision
 
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionProgram_backward_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
