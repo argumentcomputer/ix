@@ -4,7 +4,8 @@
 # step under GNU time (wall time and peak RSS) and a wall-clock limit.
 #
 #   measure.sh compile IXCC FROZEN_DIR OUT_DIR RC LIMIT_S [exe|obj]
-#   measure.sh run     EXE OUT_DIR N LIMIT_S [HARNESS_ENV]
+#   measure.sh run     EXE OUT_DIR N LIMIT_S
+#   measure.sh verify  IXCC EXE OUT_DIR LIMIT_S
 #
 # `compile` runs `ixcc compile FROZEN/closure.ixe --equations FROZEN/equations.json
 # --root entry -o OUT/obj.o [--exe OUT/exe --stack 4 GiB --region 32 GiB] --rc RC --stats`
@@ -12,6 +13,8 @@
 # OUT/compile.{stdout,stderr,time,status}. `run` runs EXE N and writes
 # OUT/run.N.{stdout,stderr,time,status}. A step past its limit is killed
 # (`timeout`, SIGTERM then SIGKILL 30 s later) and its status is 124.
+# `compile` adds the flags in B0_COMPILE_FLAGS (for example `--embed-cert`);
+# `verify` runs `ixcc verify-exe EXE` into OUT/verify.*.
 # Run under `flock -s ~/runs/heavy.lock` and a memory cap.
 set -uo pipefail
 stack=4294967296; region=34359738368
@@ -32,11 +35,17 @@ case "$1" in
     args=(compile "$frz/closure.ixe" --equations "$frz/equations.json" --root entry -o "$out/obj.o")
     [ "$kind" = exe ] && args+=(--exe "$out/exe" --stack $stack --region $region)
     args+=(--rc "$rc" --stats)
+    # shellcheck disable=SC2206
+    [ -n "${B0_COMPILE_FLAGS:-}" ] && args+=($B0_COMPILE_FLAGS)
     echo "$ixcc ${args[*]}" > "$out/compile.cmd"
     timed "$out/compile" "$lim" "$ixcc" "${args[@]}" ;;
   run)
     exe=$2; out=$3; n=$4; lim=$5
     mkdir -p "$out"
     timed "$out/run.$n" "$lim" "$exe" "$n" ;;
-  *) echo "usage: measure.sh compile|run ..." >&2; exit 2 ;;
+  verify)
+    ixcc=$2; exe=$3; out=$4; lim=$5
+    mkdir -p "$out"
+    timed "$out/verify" "$lim" "$ixcc" verify-exe "$exe" ;;
+  *) echo "usage: measure.sh compile|run|verify ..." >&2; exit 2 ;;
 esac

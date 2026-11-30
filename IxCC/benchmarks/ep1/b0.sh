@@ -12,6 +12,9 @@
 #                   bench-peers' C harness, ROOT/scratch/ixcc_harness.c)
 #   gl, gl-small, gl-pfree, gl-pfree-small
 #                   ep1-goldilocks[-pfree][-small] under --rc off, on, auto
+#   gate-gl         the L1b gate: ep1-goldilocks (verbatim CertiFRI, full range) with
+#                   --rc on --embed-cert, then verify-exe, then n = 0..31, 10^3..10^8
+#                   checked against ROOT/oracle/ep1-goldilocks.twin when present
 # Limits: compile 30 min, run 10 min; a size ladder stops after the first run
 # that fails or takes over 60 s.
 set -uo pipefail
@@ -71,6 +74,22 @@ case "$stream" in
     for rc in off on auto; do
       fixture ep1-goldilocks-pfree-small "$rc" ladder 1000 100000 1000000 10000000 100000000
     done ;;
+  gate-gl)
+    f=ep1-goldilocks; out="$root/out/gate/$f"
+    echo "== gate $f --rc on --embed-cert $(date -Is)"
+    B0_COMPILE_FLAGS=--embed-cert capped "$m" compile "$root/bin/ixcc" "$root/frz/$f" "$out" on 1800 exe
+    if [ -x "$out/exe" ]; then
+      capped "$m" verify "$root/bin/ixcc" "$out/exe" "$out" 600
+      ns=($(seq 0 31) 1000 100000 1000000 10000000 100000000)
+      sweep "$out/exe" "$out" "${ns[@]}"
+      twin="$root/oracle/$f.twin"
+      if [ -x "$twin" ]; then
+        for n in "${ns[@]}"; do
+          got=$(cat "$out/run.$n.stdout"); want=$("$twin" "$n")
+          if [ "$got" = "$want" ]; then echo "oracle n=$n OK"; else echo "oracle n=$n MISMATCH got=$got want=$want"; fi
+        done
+      fi
+    fi ;;
   *) echo "unknown stream $stream" >&2; exit 2 ;;
 esac
 echo "== done $stream $(date -Is)"
