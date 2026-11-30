@@ -116,6 +116,26 @@ def pinnedAllowed (ixvmKey : ByteArray) (ixvmIndex : Nat) (aggrKey : ByteArray)
     throw (IO.userError "the aggregate identity blob differs from the pinned keys'")
   return allowed
 
+/-- The identity blob aggregate proofs commit to, built from the pinned IxVM
+verifying-key digest and entry index in `tools/formal-aiur.keys` and the loaded
+aggregation key and entry index (which are checked against their pins). Produces
+the exact same digest-bound identity blob as `pinnedAllowed` without loading or
+compiling the full IxVM STARK system. -/
+def pinnedAllowedForAggr (aggrKey : ByteArray) (aggrIndex : Nat) : IO ByteArray := do
+  check "aggregation" aggrKey
+  checkEntry "aggregation" aggrIndex
+  let ixvmPin ← pinned "ixvm"
+  let some ixvmIndex := ixvmPin.entry
+    | throw (IO.userError "tools/formal-aiur.keys pins no entry index for ixvm")
+  let some ixvmDigest := Address.fromString ixvmPin.key
+    | throw (IO.userError "malformed ixvm key pin")
+  let some aggrDigest := Address.fromString (← pinned "aggregation").key
+    | throw (IO.userError "malformed aggregation key pin")
+  let aggrActual := (Address.blake3 aggrKey).hash
+  unless aggrDigest.hash == aggrActual do
+    throw (IO.userError "the aggregation key digest differs from the pinned key's")
+  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
+
 /-- A pin file stating `pins`. -/
 def render (pins : Array Pin) : String :=
   let header := [
@@ -128,7 +148,7 @@ def render (pins : Array Pin) : String :=
     "# indices they derive to equal these, and aggregate proofs commit to the",
     "# IxVM and aggregation keys and entry indices.",
     "# A change means the compiled circuits changed: review it, then regenerate",
-    "# with tools/check-formal-keys.sh --update in a commit of its own.",
+    "# with `lake run check-formal-keys --update` in a commit of its own.",
     parametersLine]
   let line (p : Pin) : String :=
     match p.entry with

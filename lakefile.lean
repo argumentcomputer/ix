@@ -79,10 +79,15 @@ section FFI
 def enabled (name : String) : IO Bool :=
   return (← IO.getEnv name) matches some "1" | some "true" | some "yes"
 
+/-- Whether compiled formal CUDA trace writers are enabled
+(`IX_FORMAL_COMPILED_TRACE=1`). -/
+def formalCompiledTraceEnabled : IO Bool :=
+  return (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1"
+
 /-- Whether the Rust archives are built with CUDA: IX_CUDA, or
 IX_FORMAL_COMPILED_TRACE=1, which implies it. -/
 def cudaEnabled : IO Bool := do
-  return (← enabled "IX_CUDA") || (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1"
+  return (← enabled "IX_CUDA") || (← formalCompiledTraceEnabled)
 
 /-- Whether `ix` links the native executors generated from the certified
 programs (`formal_generated`). -/
@@ -104,7 +109,7 @@ def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool
   if ← cudaEnabled then features := features.push "cuda"
   if native then
     features := features.push "native-executors"
-    if (← IO.getEnv "IX_FORMAL_COMPILED_TRACE") == some "1" then
+    if ← formalCompiledTraceEnabled then
       features := features.push "formal-compiled-trace"
   if net && !System.Platform.isOSX then features := features.push "net"
   if testFfi then features := features.push "test-ffi"
@@ -183,7 +188,7 @@ def isRustBuildInput (path : FilePath) : Bool :=
   !comps.contains "target" &&
     (path.fileName == some "Cargo.toml" ||
      match path.extension with
-     | some "rs" | some "cu" | some "c" | some "cpp" | some "h" | some "json" | some "bin" | some "ixl" => true
+     | some "rs" | some "cu" | some "cuh" | some "c" | some "cpp" | some "h" | some "json" | some "bin" | some "ixl" => true
      | _ => false)
 
 /-- Input trace for `buildRustStatic`: Rust sources, manifests, CUDA/C sources,
@@ -280,24 +285,39 @@ lean_exe «formal-codegen» where
   root := `FormalCodegen
 
 /-- The generated sources of the certified programs in
-`.lake/build/formal-generated`: the native executors, and in a CUDA build
-(`cudaEnabled`) the trace writers. `formal-codegen` writes them, compiling
-programs missing from the artifact cache first; it reruns only when it (and so
-the programs and compiler it links) or the CUDA selection changed, and rewrites
-only files whose contents changed. A CPU build removes any CUDA output. -/
+`.lake/build/formal-generated`: the native executors, and when both CUDA and
+`IX_FORMAL_COMPILED_TRACE=1` are enabled, the CUDA trace writers.
+`formal-codegen` writes them, compiling programs missing from the artifact
+cache first; it reruns whenever it, the CUDA trace selection, or the actual
+bytes of any `IX_*_ARTIFACT` override changed, and rewrites only files whose
+contents changed. A build without compiled CUDA traces removes any CUDA
+output. -/
 target formal_generated pkg : FilePath := do
   let codegen ← «formal-codegen».fetch
   let cuda ← cudaEnabled
+  let compiledTrace ← formalCompiledTraceEnabled
+  let genCuda := cuda && compiledTrace
   let directory := pkg.buildDir / "formal-generated"
   buildFileAfterDep (directory / "inputs") codegen (extraDepTrace := do
-      let envKey := s!"cuda={cuda};compiledTrace={(← IO.getEnv "IX_FORMAL_COMPILED_TRACE").getD ""};" ++
-        s!"aiur={(← IO.getEnv "IX_AIUR_ARTIFACT").getD ""};" ++
-        s!"verifier={(← IO.getEnv "IX_VERIFIER_ARTIFACT").getD ""};" ++
-        s!"aggr={(← IO.getEnv "IX_AGGR_ARTIFACT").getD ""}"
+      let artifactTrace (envVar : String) : IO String := do
+        match ← IO.getEnv envVar with
+        | none | some "" => return ""
+        | some path =>
+          let fp := FilePath.mk path
+          if ← fp.pathExists then
+            let h := Hash.ofByteArray (← IO.FS.readBinFile fp)
+            return s!"{path}@{h}"
+          else
+            return s!"{path}@missing"
+      let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
+      let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
+      let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
+      let envKey := s!"cuda={cuda};compiledTrace={compiledTrace};genCuda={genCuda};" ++
+        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
       cmd := exe.toString
-      args := #[directory.toString] ++ (if cuda then #["--cuda"] else #[])
+      args := #[directory.toString] ++ (if genCuda then #["--cuda"] else #[])
       cwd := pkg.dir
       env := #[("IX_ROOT", some pkg.dir.toString)]
     }
@@ -308,7 +328,7 @@ target formal_generated pkg : FilePath := do
         if entry != inputsPath && !(← entry.isDir) then
           files := files.push entry
     files := files.qsort (·.toString < ·.toString)
-    let mut manifest := s!"cuda {cuda}\n"
+    let mut manifest := s!"cuda {genCuda}\n"
     for f in files do
       let h := Hash.ofByteArray (← IO.FS.readBinFile f)
       manifest := manifest ++ s!"{f.toString} {h}\n"
@@ -996,7 +1016,13 @@ audit and freeze modules (the modules CI's kernel job also names to
 project module in their import closure, so a lemma below them that entered an
 `.olean` without a kernel check fails the gate. -/
 def kernelReplayRoots : Array String := #[
-  "IxCK.Kernel.Audit.Roots", "IxCK.Kernel.Admission.Audit",
+  "IxCK.Kernel.Audit.Roots",
+  "IxCK.Kernel.Audit.RebaseAudit",
+  "IxCK.Kernel.Audit.SilentAudit",
+  "IxCK.Kernel.Audit.IndexedAudit",
+  "IxCK.Kernel.Audit.TrieAudit",
+  "IxCK.Kernel.Audit.FinalAudit",
+  "IxCK.Kernel.Admission.Audit",
   "Ix.Ixon.Projection.Audit", "Ix.Ixon.BlockOrder.Audit", "Ix.Ixon.Authenticated.Audit",
   "Ix.HostAdmission.Audit", "Ix.Cert.RuntimeAudit", "Ix.Cert.ModuleAudit", "Ix.Cert.Audit",
   "Ix.Cert.ClosureManifest", "Ix.SpecDigest",
