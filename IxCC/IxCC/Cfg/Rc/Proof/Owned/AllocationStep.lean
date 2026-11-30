@@ -121,11 +121,8 @@ theorem fused_allocation_instruction_of
     (position : caller.pos < block.body.size)
     (statement : block.body[caller.pos] = .call [x] wrapper operands)
     (lowered : Lower.operands caller.fn args = .ok (some operands))
-    {lowerTables : Lower.Tables} {consumedFunction : Cfg.Fun}
-    {consumedIndex : Nat} {consumedBlock : Cfg.Block}
-    (consumedLookup : consumedFunction.blocks[consumedIndex]? = some consumedBlock)
-    (consumedInstruction : Cfg.Instr.bind x (.fir (.call wrapper args)) ∈ consumedBlock.body)
-    (related : FusedWords addresses (Rt.Proof.Fused lowerTables consumedFunction) bound ρo caller.env)
+    {D : Nat → Prop} (related : FusedWords addresses D bound ρo caller.env)
+    (liveArgs : ∀ a ∈ args, Rt.Proof.LiveArg D a)
     (real : x < bound)
     (bounded : Own.Plain.EnvBounded H.size ρo) :
     let allocated := H.alloc .rc {ctor, fields}
@@ -141,13 +138,13 @@ theorem fused_allocation_instruction_of
         {mem, ctx := context, stack := caller :: callers} 2
         {mem := finalMem, ctx := context,
           stack := {caller with pos := caller.pos+1, env := caller.env.insert x address, dsts := []} :: callers} ∧
-      FusedWords (placeFresh addresses H.size address) (Rt.Proof.Fused lowerTables consumedFunction) bound
+      FusedWords (placeFresh addresses H.size address) D bound
         (ρo.insert x allocated.1) (caller.env.insert x address)) ∨
     Sem.Reaches (Lir.semStep P)
       {mem, ctx := context, stack := caller :: callers} 2 (.resource .heap)) := by
   dsimp only
   obtain ⟨words, wordArgs, wordValues, _⟩ :=
-    fused_call_operands_words related consumedLookup consumedInstruction lowered arguments
+    fused_operands_words related lowered liveArgs arguments
   obtain ⟨env, binding, registers, values⟩ := allocation_bind_arguments wordValues
   let entry : Lir.Frame := {fn := wrapper, label := 0, pos := 0, env}
   let suspended : Lir.Frame := {caller with pos := caller.pos+1, dsts := [x]}
@@ -188,7 +185,8 @@ theorem allocation_step_of
     (ready : Gen.AllocatorReady maxClass H addresses mem (holdRoots external (fields ++ held))
       context base bump limit slots lists)
     {bound : Nat}
-    (registers : FusedWords addresses (Rt.Proof.Fused (tablesOf P pairs) function) bound ρo target.env)
+    (registers : FusedWords addresses (Omit (tablesOf P pairs) source.fn function) bound ρo target.env)
+    (tagged : ∀ a ∈ args, Raw.argFits ((tablesOf P pairs).rawVar source.fn) false a = true)
     (real : x < bound) (bounded : Own.Plain.EnvBounded H.size ρo)
     (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ address next mem' slots' lists',
@@ -208,7 +206,7 @@ theorem allocation_step_of
         {source with rest := tail, env := source.env.insert x allocated.1}
         {target with pos := target.pos+1, env := target.env.insert x address, dsts := []} ∧
       FusedWords (placeFresh addresses H.size address)
-        (Rt.Proof.Fused (tablesOf P pairs) function) bound
+        (Omit (tablesOf P pairs) source.fn function) bound
         (ρo.insert x allocated.1) (target.env.insert x address)) ∨
     Sem.Fails (Lir.semStep (Public.Spec.sourceStage P functions main))
       {mem, ctx := context, stack := target :: callers} := by
@@ -241,7 +239,8 @@ theorem allocation_step_of
       fused_allocation_instruction_of tables ctor args x arguments den balance arity positive
         (by omega) tagBound nobj nscalar shared ready
         (raw_public_runtime wrapperLookup) (raw_public_runtime procedureLookup) target callers
-        nativeLookup nativeBlockLookup nativePosition statement lowered' blockLookup member registers
+        nativeLookup nativeBlockLookup nativePosition statement lowered' registers
+        (fun a member' => live_omit (fused_call_live blockLookup member a member') (tagged a member'))
         real bounded
     rcases outcome with ⟨address, next, mem', slots', lists', restored, trace, words⟩ | failed
     · exact .inl ⟨address, next, mem', slots', lists', effect, result, counts, preserve,

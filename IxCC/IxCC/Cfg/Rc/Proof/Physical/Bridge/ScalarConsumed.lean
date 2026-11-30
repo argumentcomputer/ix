@@ -57,7 +57,11 @@ theorem rawPure_of_flows {P : Program} {pairs : List (Nat × Cfg.Fun)} {f x : Na
     all_goals (first | (simp [Raw.rawFnInstr] at raw; done) | skip)
     all_goals (cases ‹Src.Width› <;>
       first | exact raw | simpa [rawPrim, Raw.rawFnInstr] using raw | simp [Raw.rawFnInstr] at raw)
-  | .alloc c args kind, _ => simp [Raw.rawFnInstr] at raw
+  | .alloc c args kind, fieldless =>
+    have fieldless : (c.arity == 0) = true := fieldless
+    have admitted : (!(c.arity == 0)) = true := raw
+    rw [fieldless] at admitted
+    exact absurd admitted (by decide)
   | .fir (.call ..), impossible | .fir (.ctor ..), impossible | .fir (.proj ..), impossible
   | .proj .., impossible => exact False.elim impossible
 

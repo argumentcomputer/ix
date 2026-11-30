@@ -411,12 +411,13 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
       .ok (.bind first (.fir (.call (P.base.size + 1) [.var (slotBase + s)]))) :=
     IxCC.Cfg.Rc.Proof.Physical.Bridge.consume_decrement P (layoutOf P) first (slotBase + s)
   have outside : P.base.size ≤ P.base.size + 1 := Nat.le_add_right _ 1
-  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime outside)
+  have tagged := before.frame.cursor.runtimeTagged admission.consuming head consuming admission.rawOk
+    (consumed_lookup_lt admission.consuming before.frame.lookup) outside
   have liveOperand : ¬ Rt.Proof.Fused (tablesOf P pairs) function (slotBase + s) :=
     consumed_call_live before.frame.cursor head consuming before.frame.lookup (.var (slotBase + s))
       (by simp) (slotBase + s) rfl
-  obtain ⟨svWord, hsvWord, hreg⟩ := (before.frame.fused noRaw).word frameLookup liveOperand
+  obtain ⟨svWord, hsvWord, hreg⟩ := before.frame.words.word frameLookup
+    (omit_live liveOperand (by simpa [Raw.argFits] using tagged.2 (.var (slotBase + s)) (by simp)))
   -- Lower the call instruction via `cursor.call`.
   let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main
   rcases before.frame.cursor.call head consuming memory context callers with success | failure
@@ -500,7 +501,7 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
         borrows uniqs retUniq priv (rslots.erase s) slotVals' :=
       ⟨state, typed, afterLayout,
         ⟨before.frame.lookup, continuation.withEnvs source.env (target.env.insert first 1) [],
-          ((before.frame.fused noRaw).marker markerBound 1).ofFused, RawWords.of_noRaw noRaw, by rw [hsize]; exact before.frame.bounded,
+          before.frame.words.marker markerBound 1, before.frame.raws.temp before.frame.words.dom markerBound 1, by rw [hsize]; exact before.frame.bounded,
           before.frame.compatible⟩,
         before.scope, rfl,
         consumed_call_done before.frame.lookup before.frame.cursor head consuming source.env⟩
@@ -597,8 +598,8 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
   have outside : P.base.size ≤ callee := by
     cases uniq <;> simp only [callee, ↓reduceIte, Bool.false_eq_true, Layout.reuseUWrapper,
       Layout.reuseWrapper, Layout.init, Layout.incProc, layoutOf] <;> omega
-  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime outside)
+  have tagged := before.frame.cursor.runtimeTagged admission.consuming head consuming admission.rawOk
+    (consumed_lookup_lt admission.consuming before.frame.lookup) outside
   have liveArgs := consumed_call_live before.frame.cursor head consuming before.frame.lookup
   -- Evaluate `.var (slotBase + s) :: args` in `source.env`.
   have hframeArgs : Own.evalArgs source.env (.var (slotBase + s) :: args) = some (sv :: vs) := by
@@ -618,7 +619,8 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
       position, statement, continuation⟩ := success
     rw [operandsAt_runtime admission.consuming outside] at lowered
     obtain ⟨words, hevalWords, hrelWords, _⟩ :=
-      fused_operands_words (before.frame.fused noRaw) lowered liveArgs hframeArgs
+      fused_operands_words before.frame.words lowered
+        (fun a member => live_omit (liveArgs a member) (tagged.2 a member)) hframeArgs
     obtain ⟨hwlen, hgetWord⟩ := listRel_getElem hrelWords
     have hwsLen : words.length = ctor.arity + 1 := by simp at hwlen; omega
     obtain ⟨wrapEnv, hbindWrap, hwrapGet⟩ := bindParams_range (ctor.arity + 1) words hwsLen
@@ -751,7 +753,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
             borrows uniqs retUniq priv (rslots.erase s) slotVals' :=
           ⟨state, typed, afterLayout,
             ⟨before.frame.lookup, continuation.withEnvs _ _ [],
-              ((before.frame.fused noRaw).publish xReal before.frame.bounded address).ofFused, RawWords.of_noRaw noRaw, hbounds',
+              before.frame.words.publish xReal before.frame.bounded address, before.frame.raws.insert_tagged before.frame.words.dom tagged.1 _ (fun _ _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)), hbounds',
               before.frame.compatible.bind x (by show ValueCtorOk (tablesOf P pairs) (.loc H.size); trivial)⟩,
             bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
         have history := HeapHistory.allocate H { ctor, fields := vs } addresses address
@@ -841,7 +843,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
           borrows uniqs retUniq priv (rslots.erase s) slotVals' :=
         ⟨state, typed, afterLayout,
           ⟨before.frame.lookup, continuation.withEnvs _ _ [],
-            ((before.frame.fused noRaw).publish xReal before.frame.bounded (words[0]'(by omega))).ofFused, RawWords.of_noRaw noRaw, hbounds',
+            before.frame.words.publish xReal before.frame.bounded (words[0]'(by omega)), before.frame.raws.insert_tagged before.frame.words.dom tagged.1 _ (fun _ _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)), hbounds',
             before.frame.compatible.bind x (by show ValueCtorOk (tablesOf P pairs) (.loc H.size); trivial)⟩,
           bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
       exact ResultAt.prefix htrace hreach hpriv history (by omega)
@@ -914,11 +916,12 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
   have outside : P.base.size ≤ callee := by
     cases uniq <;> simp only [callee, ↓reduceIte, Bool.false_eq_true, Layout.resetUWrapper,
       Layout.resetWrapper, Layout.init, Layout.incProc, layoutOf] <;> omega
-  have noRaw := before.frame.cursor.noRaw head consuming admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime outside)
+  have tagged := before.frame.cursor.runtimeTagged admission.consuming head consuming admission.rawOk
+    (consumed_lookup_lt admission.consuming before.frame.lookup) outside
   have liveX : ¬ Rt.Proof.Fused (tablesOf P pairs) function x :=
     consumed_call_live before.frame.cursor head consuming before.frame.lookup (.var x) (by simp) x rfl
-  obtain ⟨vxWord, hvxWord, hregX⟩ := (before.frame.fused noRaw).word (sub x vx hvx) liveX
+  obtain ⟨vxWord, hvxWord, hregX⟩ := before.frame.words.word (sub x vx hvx)
+    (omit_live liveX (by simpa [Raw.argFits] using tagged.2 (.var x) (by simp)))
   have hmaskLt : mask < 2 ^ 61 :=
     Nat.lt_of_lt_of_le (fieldsMask_lt fields) (Nat.pow_le_pow_right (by omega) (by omega))
   have hmaskNat := natWord_fieldsMask (fs := fields) (by omega)
@@ -1031,7 +1034,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
           borrows uniqs retUniq priv (rslots.insert s .erased) slotVals' :=
         ⟨state, typed, mkAfterLayout .erased,
           ⟨before.frame.lookup, continuation.withEnvs _ _ [],
-            ((before.frame.fused noRaw).bind slotReal (show valueWord addresses .erased = some 1 from rfl)).ofFused, RawWords.of_noRaw noRaw,
+            before.frame.words.bind slotReal (show valueWord addresses .erased = some 1 from rfl), before.frame.raws.insert_tagged before.frame.words.dom tagged.1 _ (fun _ _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)),
             envBounded_insert before.frame.bounded (show Own.Plain.Bounded H.size .erased from trivial),
             before.frame.compatible.bind (slotBase + s) trivial⟩,
           before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
@@ -1152,7 +1155,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                 borrows uniqs retUniq priv (rslots.insert s (.loc H.size)) slotVals' :=
               ⟨state, typed, mkAfterLayout (.loc H.size),
                 ⟨before.frame.lookup, continuation.withEnvs _ _ [],
-                  ((before.frame.fused noRaw).publish slotReal before.frame.bounded vxWord).ofFused, RawWords.of_noRaw noRaw, hbounds',
+                  before.frame.words.publish slotReal before.frame.bounded vxWord, before.frame.raws.insert_tagged before.frame.words.dom tagged.1 _ (fun _ _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)), hbounds',
                   before.frame.compatible.bind (slotBase + s)
                     (by show ValueCtorOk (tablesOf P pairs) (.loc H.size); trivial)⟩,
                 before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
@@ -1247,7 +1250,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                   borrows uniqs retUniq priv (rslots.insert s .erased) slotVals' :=
                 ⟨state, typed, mkAfterLayout .erased,
                   ⟨before.frame.lookup, continuation.withEnvs _ _ [],
-                    ((before.frame.fused noRaw).bind slotReal (show valueWord addresses .erased = some 1 from rfl)).ofFused, RawWords.of_noRaw noRaw,
+                    before.frame.words.bind slotReal (show valueWord addresses .erased = some 1 from rfl), before.frame.raws.insert_tagged before.frame.words.dom tagged.1 _ (fun _ _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)),
                     hbounds', before.frame.compatible.bind (slotBase + s) trivial⟩,
                   before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
               have history : HeapHistory H.size addresses H₂.size addresses :=

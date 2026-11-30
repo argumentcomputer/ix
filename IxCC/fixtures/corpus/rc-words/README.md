@@ -9,6 +9,7 @@ in [`corpus.json`](corpus.json)); on the reference-counted route they are raw 64
 | Closure | Source | Roots | Contents |
 | --- | --- | ---: | --- |
 | `vs0r` | [`src/Vs0r.lean`](src/Vs0r.lean) | 1 | step S1: `UInt64` results with their top bit set returned through a non-tail recursive call (`iter`) and from a tail-recursive loop (`twist`), `UInt64` parameters across calls |
+| `s2list` | [`src/S2List.lean`](src/S2List.lean) | 1 | step S2: a function that allocates a list cell per iteration (`build`) while it carries a `UInt64` with its top bit set in raw registers across each allocation |
 
 **Not a registered family.** It is not in `Corpus.families`, so `corpus check` (without a
 manifest) and `tests-corpus` do not read it, and the grounding suites' family lists do not name

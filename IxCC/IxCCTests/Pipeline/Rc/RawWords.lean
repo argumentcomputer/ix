@@ -15,9 +15,13 @@ their top bit set returned through a non-tail recursive call and from a tail-rec
 passed as parameters across calls. Its layout must hold raw results (`RawLayout.rets`); before raw
 results every case past `0` failed `natOverflow` at a function's result.
 
-Under `--rc auto` (`RcReplay.produceAuto`) each program qualifies for zero RC (it allocates
-nothing), and its raw registers make the selection prefer plain RC (`Own.Plain.preferRawWords`):
-auto compiles it to the object `--rc on` makes. -/
+`rc-words`'s `s2list` (`S2List.s2`, step S2): a function that allocates a list cell per iteration
+while it carries a `UInt64` with its top bit set in raw registers across each allocation. Its
+layout must name raw registers; before step S2 a function with a heap construct held none.
+
+Under `--rc auto` (`RcReplay.produceAuto`) `vs0` and `vs0r` qualify for zero RC (they allocate
+nothing), and their raw registers make the selection prefer plain RC (`Own.Plain.preferRawWords`);
+for every fixture `--rc auto` selects plain RC and makes the object `--rc on` makes. -/
 
 set_option autoImplicit false
 namespace IxCCTests.Pipeline.Rc.RawWords
@@ -31,6 +35,9 @@ structure Fixture where
   cases : List (List Nat × Nat)
   /-- The replayed layout must hold a raw result. -/
   rawResults : Bool := false
+  /-- The program allocates nothing, so it qualifies for zero RC before the raw registers make
+  `--rc auto` prefer plain RC. -/
+  zeroRc : Bool := true
 
 def fixtures : List Fixture :=
   [{ dir := "fixtures/corpus/phase1-boundary", name := "vs0", root := "Vs0.vs0"
@@ -38,7 +45,10 @@ def fixtures : List Fixture :=
        ([100], 6003660798864633857), ([1000], 3519181292577463013)] },
    { dir := "fixtures/corpus/rc-words", name := "vs0r", root := "Vs0r.vs0r", rawResults := true
      cases := [([0], 3), ([1], 7411120505570298944), ([2], 274288525229210671),
-       ([5], 5038675628753356308), ([100], 2607130922989611268), ([1000], 6193558318985740592)] }]
+       ([5], 5038675628753356308), ([100], 2607130922989611268), ([1000], 6193558318985740592)] },
+   { dir := "fixtures/corpus/rc-words", name := "s2list", root := "S2List.s2", zeroRc := false
+     cases := [([0], 0), ([1], 700590601), ([2], 2253161696), ([5], 4682341647),
+       ([100], 101752951404), ([1000], 1082447275766)] }]
 
 def check (label : String) (ok : Bool) : IO Unit :=
   unless ok do throw (IO.userError s!"FAIL: {label}")
@@ -61,8 +71,9 @@ def runOne (f : Fixture) (work : Option System.FilePath) : IO Unit := do
     IO.println s!"PASS {f.name}: --rc on compiles {f.root} to plain RC with {raws} raw registers and {layout.rets.length} raw results, replay accepted"
     -- `--rc auto`: zero RC qualifies, and the raw registers make it prefer plain RC
     let front ← IO.ofExcept ((Recheck.RcReplay.produceFir (cfg.forInput inp) inp).mapError (·.render))
-    check s!"{f.name}: the program does not qualify for zero RC"
-      (Own.Plain.selectRcPolicy (Own.Plain.enrichFirContracts front.src front.fir) == .zeroRc)
+    if f.zeroRc then
+      check s!"{f.name}: the program does not qualify for zero RC"
+        (Own.Plain.selectRcPolicy (Own.Plain.enrichFirContracts front.src front.fir) == .zeroRc)
     check s!"{f.name}: the program's plain-RC route holds no raw register" (Own.Plain.rawWords front.fir)
     check s!"{f.name}: the selection is not plain RC" (Own.Plain.selectRcPolicyForSrc front.src front.fir == .plainRc)
     match Recheck.RcReplay.produceAuto cfg inp with

@@ -94,54 +94,27 @@ def blockOk (L : RawLayout) (C : Cfg.Program) (f : Nat) (b : Cfg.Block) : Bool :
 def exportOk (L : RawLayout) (C : Cfg.Program) (f : Nat) : Bool :=
   (paramsOf L C f 0).all (· == false) && !L.retRaw f
 
-/-- An instruction that touches a heap cell: an allocation of a constructor with fields, a
-projection other than the `Nat` successor's, or a call of a runtime procedure past the
-increment and decrement markers (`size`, `size + 1`): before consumption the reset and reuse
-markers (`size + 2`, `size + 3`), after it the allocation, reset and reuse wrappers. -/
-def heapInstr (C : Cfg.Program) : Cfg.Instr → Bool
-  | .bind _ (.alloc c _ _) => c.arity != 0
-  | .bind _ (.proj _ c _) => C.known.natSucc != some c
-  | .bind _ (.fir (.call g _)) => decide (C.size + 2 ≤ g)
-  | _ => false
-
 /-- Whether the layout gives function `f` a raw register or a raw result. -/
 def hasRaw (L : RawLayout) (f : Nat) : Bool := !(L.vars.getD f []).isEmpty || L.retRaw f
 
-/-- A function with a raw register or result has no heap-cell instruction. (Raw registers in
-functions that allocate are a later step: their proofs would thread the raw relation through
-every heap construct.) -/
-def heapFree (C : Cfg.Program) (fd : Cfg.Fun) : Bool :=
-  fd.blocks.all fun b => b.body.all fun i => !heapInstr C i
-
-/-- An instruction a function with a raw register may hold, in this step: a 64-bit word
-operation on the raw path (a raw destination or a raw operand), a copy into a raw register, the
-`Nat` successor's projection, a call of a program function. Everything else (a heap-cell
-instruction, an increment or decrement marker, a tagged copy, a tagged primitive) is excluded,
-so the physical proofs need no agreement of raw registers across `instr_sim` (a widening for
-later). -/
-def rawFnInstr (L : RawLayout) (C : Cfg.Program) (f : Nat) : Cfg.Instr → Bool
+/-- An instruction a function with a raw register may hold: a 64-bit word operation on the raw
+path (a raw destination or a raw operand), a copy into a raw register, a projection, a call (of a
+program function, of a runtime procedure, or an increment, decrement, reset or reuse marker), an
+allocation of a constructor with fields (a call of its wrapper once consumed). The heap
+constructs read and write tagged registers only (`instrOk`; a runtime procedure has no raw
+parameter and no raw result, `rawOk`), and their proofs keep every raw register (step S2 of
+`docs/raw-words-design.md`). Excluded, for a later step (S2b): a tagged copy, a tagged primitive
+and a field-less allocation, pure bindings whose simulation (`Rt.Proof.instr_sim`) says nothing
+of the registers it does not write. -/
+def rawFnInstr (L : RawLayout) (_C : Cfg.Program) (f : Nat) : Cfg.Instr → Bool
   | .bind x (.fir (.prim (.word .w64 _) as)) => L.isRaw f x || as.any fun
     | .var y => L.isRaw f y
     | _ => false
   | .bind x (.fir (.arg _)) => L.isRaw f x
-  | .bind _ (.proj _ c _) => C.known.natSucc == some c
-  | .bind _ (.fir (.call g _)) => decide (g < C.size)
+  | .bind _ (.proj _ _ _) => true
+  | .bind _ (.fir (.call _ _)) => true
+  | .bind _ (.alloc c _ _) => c.arity != 0
   | _ => false
-
-/-- A heap-cell instruction is never one a function with a raw register may hold. -/
-theorem rawFnInstr_heap {L : RawLayout} {C : Cfg.Program} {f : Nat} :
-    ∀ {i : Cfg.Instr}, heapInstr C i = true → rawFnInstr L C f i = false
-  | .bind _ (.alloc _ _ _), _ => rfl
-  | .bind _ (.proj _ c _), h => by
-    cases hc : C.known.natSucc == some c <;> simp_all [heapInstr, rawFnInstr, bne]
-  | .bind _ (.fir (.call g _)), h => by
-    simp only [heapInstr, decide_eq_true_eq] at h
-    simp only [rawFnInstr]
-    exact decide_eq_false (Nat.not_lt.mpr (Nat.le_trans (Nat.le_add_right C.size 2) h))
-  | .bind _ (.fir (.arg _)), h => by simp [heapInstr] at h
-  | .bind _ (.fir (.prim _ _)), h => by simp [heapInstr] at h
-  | .bind _ (.fir (.ctor _ _)), h => by simp [heapInstr] at h
-  | .bind _ (.fir (.proj _ _ _)), h => by simp [heapInstr] at h
 
 /-- Every instruction of the function is one a function with a raw register may hold. -/
 def rawFree (L : RawLayout) (C : Cfg.Program) (f : Nat) (fd : Cfg.Fun) : Bool :=
@@ -154,14 +127,16 @@ def funOk (L : RawLayout) (C : Cfg.Program) (f : Nat) (fd : Cfg.Fun) : Bool :=
 /-- **The native flow check of a raw layout over the program it lowers.** A function in `rets`
 returns its result as a raw word: every `ret` of it returns a raw register or a literal
 (`termOk`), every call of it binds a raw destination (`instrOk`), every tail call between
-functions keeps the flag (`termOk`), and it is not exported (`exportOk`). Like a function with
-a raw register, it has no heap-cell instruction (`funOk`, `hasRaw`). -/
+functions keeps the flag (`termOk`), and it is not exported (`exportOk`). Only a function of the
+program returns a raw word: a runtime procedure (a marker or a wrapper, `size` and above)
+returns a tagged one, so a heap construct's destination is tagged. A function with a raw
+register or result holds only the instructions `rawFnInstr` admits (`funOk`, `hasRaw`). -/
 def rawOk (L : RawLayout) (C : Cfg.Program) : Bool :=
   (List.range C.size).all (fun f =>
     match C.fun? f with
     | some fd => funOk L C f fd
     | none => true) &&
-  C.exports.all (exportOk L C)
+  C.exports.all (exportOk L C) && L.rets.all (fun g => decide (g < C.size))
 
 
 /-! ## The untrusted producer -/

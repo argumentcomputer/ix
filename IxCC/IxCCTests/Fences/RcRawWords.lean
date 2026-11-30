@@ -92,9 +92,6 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Rc.rawEq_iff' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.rawEq_iff
 
-/-- info: 'IxCC.Cfg.Rc.Raw.rawFnInstr_heap' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Raw.rawFnInstr_heap
-
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.tablesOf_rawVar' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.tablesOf_rawVar
 
@@ -140,17 +137,11 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.blockOk_termOk' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.blockOk_termOk
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.funOk_heap' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.funOk_heap
-
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.instrOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.instrOk
 
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.termOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.termOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.noRaw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.noRaw
 
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.instrOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.instrOk
@@ -313,9 +304,6 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.operandsAt_runtime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.operandsAt_runtime
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawFnInstr_runtime' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawFnInstr_runtime
-
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.FrameState.fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.FrameState.fused
 
@@ -352,3 +340,25 @@ flag. -/
 
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.Returned.represented_tagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Returned.represented_tagged
+
+/-! Raw registers in functions that use the heap (lane L5, step S2): a runtime procedure's call
+reads and writes tagged registers, so a heap construct's proof runs over the omitted registers
+and keeps the raw ones. -/
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_retRaw_runtime' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_retRaw_runtime
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.argsFit_nil' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.argsFit_nil
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.runtime_call_tagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.runtime_call_tagged
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.runtimeTagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.runtimeTagged
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.RawWords.insert_absent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.RawWords.insert_absent
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.omit_live' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.omit_live

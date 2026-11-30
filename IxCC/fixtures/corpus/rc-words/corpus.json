@@ -171,6 +171,113 @@
           ]
         }
       ]
+    },
+    {
+      "name": "s2list",
+      "source": {
+        "path": "S2List.lean",
+        "sha256": "0b4809af987d2963f0c0b695617fab31c398c600ed1cf1c2dc5fb05852d6b98c",
+        "license": "Apache-2.0 OR MIT",
+        "variant": "original",
+        "origins": []
+      },
+      "consts": [
+        "S2List.s2"
+      ],
+      "protocol": "stdin",
+      "closure": {
+        "path": "s2list.ixe",
+        "sha256": "6a6912a5b352bd646863d68350edb19b4d48e95ef23ef2f3cf45691585f412cb",
+        "bytes": 593748
+      },
+      "equations": {
+        "path": "s2list.equations.json",
+        "sha256": "8c1f5cce5a93427b942dd557ba93f5f047beb87987b77d7a0953a6692e9a7aba",
+        "equations": 16,
+        "failures": 0
+      },
+      "named_env_sha256": "d1ad43498199753511249e8e698b39882641c1469f5d13a044306baccee5e877",
+      "census": {
+        "path": "s2list.census.json",
+        "sha256": "82696c17721b39d4702fdef9337fc37dee5339a2522d8dcfa354f076d83bd6b4"
+      },
+      "roots": [
+        {
+          "name": "S2List.s2",
+          "address": "cf30fbcd7b84252ab3251a48b1c7b4792ee407c14ff14b0c04466cda0d8d78d9",
+          "params": 1,
+          "result": "nat",
+          "oracles": [
+            "lean-run"
+          ],
+          "decline": null,
+          "note": "S2 of lane L5: UInt64 words with their top bit set in raw 64-bit registers of a function that allocates a list cell per iteration; raw registers across allocations on the RC route, so no status 3",
+          "cases": [
+            {
+              "args": [
+                0
+              ],
+              "value": "0",
+              "machine": true
+            },
+            {
+              "args": [
+                1
+              ],
+              "value": "700590601",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the list is built with UInt64 words whose top bit is set: no tagged word on the immortal route; the RC route holds them in raw 64-bit registers across the allocations and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                2
+              ],
+              "value": "2253161696",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the list is built with UInt64 words whose top bit is set: no tagged word on the immortal route; the RC route holds them in raw 64-bit registers across the allocations and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                5
+              ],
+              "value": "4682341647",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the list is built with UInt64 words whose top bit is set: no tagged word on the immortal route; the RC route holds them in raw 64-bit registers across the allocations and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                100
+              ],
+              "value": "101752951404",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the list is built with UInt64 words whose top bit is set: no tagged word on the immortal route; the RC route holds them in raw 64-bit registers across the allocations and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                1000
+              ],
+              "value": "1082447275766",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the list is built with UInt64 words whose top bit is set: no tagged word on the immortal route; the RC route holds them in raw 64-bit registers across the allocations and gives the value (tests-pipeline-rc, raw words)"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

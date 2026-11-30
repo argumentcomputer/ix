@@ -8,10 +8,11 @@ import IxCC.Cfg.Rc.Raw
 A register the lowering's tables name raw (`Rt.Lower.Tables.rawVar fn`) holds the untagged word
 `n` of a `Nat` literal `n < 2^64` (`RawVal`), not the tagged word `valueWord` gives. The tagged
 relation (`FusedWords`) omits it, with the fused comparisons (`Omit`); `RawWords` states what
-it holds. A function the flow check lets hold a raw register has no heap-cell instruction
-(`Cfg.Rc.Raw.rawOk`), so in a function with a heap-cell instruction `RawWords` is vacuous
-(`RawWords.of_noRaw`) and `Omit` is the fused comparisons alone (`FusedWords.toFused`,
-`FusedWords.ofFused`).
+it holds. A heap construct (an allocation, a marker, a reset or reuse wrapper call) reads and
+writes tagged registers only (`Cfg.Rc.Raw.rawOk`, `Native.Spec.runtime_call_tagged`), so its
+proof runs over `Omit` (`omit_live`) and keeps `RawWords` (`insert_tagged`, `insert_absent`,
+`temp`). A pure binding off the raw path still needs every register tagged (`RawWords.of_noRaw`,
+`FusedWords.toFused`, `FusedWords.ofFused`).
 -/
 
 set_option autoImplicit false
@@ -108,7 +109,21 @@ theorem insert_dead (related : RawWords R source target) {x : Nat} (notRaw : R x
   · rename_i e; subst e; rw [notRaw] at raw; cases raw
   · exact related.word lookup raw
 
+/-- A register the source does not hold (a marker's destination, a temporary) changes nothing. -/
+theorem insert_absent (related : RawWords R source target) {t : Nat}
+    (absent : source.get? t = none) (u : Lir.Word) : RawWords R source (target.insert t u) :=
+  related.agree fun {x _} lookup _ => Lir.env_insert_ne _ _ (fun equal => by
+    subst equal
+    rw [absent] at lookup
+    cases lookup)
+
 end RawWords
+
+/-- A register the fused analysis keeps and the layout holds tagged is kept by the tagged
+relation over the omitted registers. -/
+theorem omit_live {T : Tables} {fn : Nat} {fd : Cfg.Fun} {y : Nat} (live : ¬ Fused T fd y)
+    (tagged : T.rawVar fn y = false) : ¬ Omit T fn fd y :=
+  fun omitted => omitted.elim live fun raw => by rw [tagged] at raw; cases raw
 
 /-! ## The tagged relation over omitted registers -/
 

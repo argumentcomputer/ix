@@ -46,7 +46,8 @@ theorem copy_marker_step_of
     (ready : Gen.AllocatorReady maxClass H addresses mem (holdRoots external (roots ++ held))
       context base bump limit slots lists)
     {bound : Nat}
-    (registers : FusedWords addresses (Rt.Proof.Fused (tablesOf P pairs) function) bound ρo target.env)
+    (registers : FusedWords addresses (Omit (tablesOf P pairs) source.fn function) bound ρo target.env)
+    (tagged : (tablesOf P pairs).rawVar source.fn x = false)
     (absent : ρo.get? dummy = none) (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ H' mem',
       Own.Plain.evalAction ρo H (.inc x 1) = .ok H' ∧
@@ -59,15 +60,15 @@ theorem copy_marker_step_of
           stack := {target with pos := target.pos+1, env := target.env.insert dummy 1, dsts := []} :: callers} ∧
       ConsumedCursor P pairs (Public.Spec.sourceStage P functions main) {source with rest := tail}
         {target with pos := target.pos+1, env := target.env.insert dummy 1, dsts := []} ∧
-      FusedWords addresses (Rt.Proof.Fused (tablesOf P pairs) function) bound ρo (target.env.insert dummy 1) ∧
+      FusedWords addresses (Omit (tablesOf P pairs) source.fn function) bound ρo (target.env.insert dummy 1) ∧
       (∀ root, H.value? root = H'.value? root)) ∨
     Sem.Fails (Lir.semStep (Public.Spec.sourceStage P functions main))
       {mem, ctx := context, stack := target :: callers} := by
   have consuming : consume P (layoutOf P) (marker P.base.size dummy (.inc x 1)) =
       .ok (.bind dummy (.fir (.call P.base.size [.var x, .lit (.nat 1)]))) :=
     IxCC.Cfg.Rc.Proof.Physical.Bridge.consume_increment P (layoutOf P) dummy x
-  have liveOperand : ¬ Rt.Proof.Fused (tablesOf P pairs) function x :=
-    consumed_call_live cursor head consuming sourceLookup (.var x) (by simp) x rfl
+  have liveOperand : ¬ Omit (tablesOf P pairs) source.fn function x :=
+    omit_live (consumed_call_live cursor head consuming sourceLookup (.var x) (by simp) x rfl) tagged
   rcases cursor.call head consuming mem context callers with success | failure
   · obtain ⟨operands, nativeFunction, block, lowered, functionLookup, blockLookup,
       position, statement, continuation⟩ := success
@@ -139,12 +140,14 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
       List.nodup_nil⟩
   have ready : Gen.AllocatorReady maxClass H addresses memory (holdRoots external ([] ++ (roots ++ slotVals)))
       context base bump limit slots lists := by simpa using heap.ready
-  have noRaw := before.frame.cursor.noRaw head'
+  have tagged := before.frame.cursor.runtimeTagged admission.consuming head'
     (IxCC.Cfg.Rc.Proof.Physical.Bridge.consume_increment P (layoutOf P) first x) admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup) (rawFnInstr_runtime (Nat.le_refl _))
+    (consumed_lookup_lt admission.consuming before.frame.lookup) (Nat.le_refl _)
+  have taggedX : (tablesOf P pairs).rawVar source.fn x = false := by
+    simpa [Raw.argFits] using tagged.2 (.var x) (by simp)
   rcases copy_marker_step_of (Public.Spec.rawSource config P pairs) main admission.consuming
       before.frame.cursor head'
-      before.frame.lookup tokens frameLookup permission ready (before.frame.fused noRaw)
+      before.frame.lookup tokens frameLookup permission ready before.frame.words taggedX
       (absent first (Nat.le_refl _)) before.running callers with stepped | failed
   · obtain ⟨H₂, mem', action, _, ready', trace, cursor', words', values⟩ := stepped
     have same : Own.Plain.evalAction source.env H (.inc x 1) =
@@ -174,9 +177,9 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []}
         borrows uniqs retUniq priv rslots slotVals :=
       ⟨state, typed, after,
-        FrameState.ofFused before.frame.lookup cursor' words' noRaw
-          (by rw [size]; exact before.frame.bounded)
-          before.frame.compatible,
+        ⟨before.frame.lookup, cursor', words',
+          before.frame.raws.insert_absent (absent first (Nat.le_refl _)) 1,
+          by rw [size]; exact before.frame.bounded, before.frame.compatible⟩,
         before.scope, rfl,
         consumed_call_done before.frame.lookup before.frame.cursor head' consuming source.env⟩
     have history : HeapHistory H.size addresses H'.size addresses := ⟨by omega, fun _ _ => rfl⟩
@@ -230,12 +233,13 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
   have ready : Gen.AllocatorReady maxClass H addresses memory (holdRoots external ([value] ++ (owned' ++ slotVals)))
       context base bump limit slots lists := by
     rw [List.singleton_append, ← holdRoots_sameRefs refsAll]; exact heap.ready
-  have noRaw := before.frame.cursor.noRaw head'
+  have tagged := before.frame.cursor.runtimeTagged admission.consuming head'
     (IxCC.Cfg.Rc.Proof.Physical.Bridge.consume_decrement P (layoutOf P) first x) admission.rawOk
-    (consumed_lookup_lt admission.consuming before.frame.lookup)
-    (rawFnInstr_runtime (Nat.le_add_right _ 1))
+    (consumed_lookup_lt admission.consuming before.frame.lookup) (Nat.le_add_right _ 1)
+  have taggedX : (tablesOf P pairs).rawVar source.fn x = false := by
+    simpa [Raw.argFits] using tagged.2 (.var x) (by simp)
   rcases drop_marker_step (Public.Spec.rawSource config P pairs) main before.frame.cursor head'
-      before.frame.lookup tokens ready (before.frame.fused noRaw)
+      before.frame.lookup tokens ready before.frame.words taggedX
       (absent first (Nat.le_refl _)) before.running callers with stepped | failed
   · obtain ⟨value', remaining, H₂, mem', slots', lists', charges, lookup', equal, action, _,
       ready', trace, cursor', words', _⟩ := stepped
@@ -265,9 +269,9 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []}
         borrows uniqs retUniq priv rslots slotVals :=
       ⟨state, typed, after,
-        FrameState.ofFused before.frame.lookup cursor' words' noRaw
-          (by rw [size]; exact before.frame.bounded)
-          before.frame.compatible,
+        ⟨before.frame.lookup, cursor', words',
+          before.frame.raws.insert_absent (absent first (Nat.le_refl _)) 1,
+          by rw [size]; exact before.frame.bounded, before.frame.compatible⟩,
         before.scope, rfl,
         consumed_call_done before.frame.lookup before.frame.cursor head' consuming source.env⟩
     have history : HeapHistory H.size addresses H'.size addresses := ⟨by omega, fun _ _ => rfl⟩

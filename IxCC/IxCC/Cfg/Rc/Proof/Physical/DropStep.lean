@@ -35,7 +35,8 @@ theorem drop_marker_step
     (ready : Gen.AllocatorReady maxClass H addresses mem (holdRoots external (roots ++ held))
       context base bump limit slots lists)
     {bound : Nat}
-    (registers : FusedWords addresses (Rt.Proof.Fused (tablesOf P pairs) function) bound ρo target.env)
+    (registers : FusedWords addresses (Omit (tablesOf P pairs) source.fn function) bound ρo target.env)
+    (tagged : (tablesOf P pairs).rawVar source.fn x = false)
     (absent : ρo.get? dummy = none) (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ value remaining H' mem' slots' lists' charges,
       ρo.get? x = some value ∧ roots = value :: remaining ∧
@@ -49,15 +50,15 @@ theorem drop_marker_step
           stack := {target with pos := target.pos+1, env := target.env.insert dummy 1, dsts := []} :: callers} ∧
       ConsumedCursor P pairs (Public.Spec.sourceStage P functions main) {source with rest := tail}
         {target with pos := target.pos+1, env := target.env.insert dummy 1, dsts := []} ∧
-      FusedWords addresses (Rt.Proof.Fused (tablesOf P pairs) function) bound ρo (target.env.insert dummy 1) ∧
+      FusedWords addresses (Omit (tablesOf P pairs) source.fn function) bound ρo (target.env.insert dummy 1) ∧
       (∀ root ∈ held, H.value? root = H'.value? root)) ∨
     Sem.Fails (Lir.semStep (Public.Spec.sourceStage P functions main))
       {mem, ctx := context, stack := target :: callers} := by
   have consuming : consume P (layoutOf P) (marker P.base.size dummy (.dec x)) =
       .ok (.bind dummy (.fir (.call (P.base.size+1) [.var x]))) :=
     IxCC.Cfg.Rc.Proof.Physical.Bridge.consume_decrement P (layoutOf P) dummy x
-  have liveOperand : ¬ Rt.Proof.Fused (tablesOf P pairs) function x :=
-    consumed_call_live cursor head consuming sourceLookup (.var x) (by simp) x rfl
+  have liveOperand : ¬ Omit (tablesOf P pairs) source.fn function x :=
+    omit_live (consumed_call_live cursor head consuming sourceLookup (.var x) (by simp) x rfl) tagged
   rcases cursor.call head consuming mem context callers with success | failure
   · obtain ⟨operands, nativeFunction, block, lowered, functionLookup, blockLookup,
       position, statement, continuation⟩ := success
