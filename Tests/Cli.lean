@@ -606,6 +606,162 @@ private def Tests.Cli.testCompileEquations : IO Unit := do
       for the anonymous and named compiles; no word equation for an omega proof; the --no- forms \
       turn them off; contradictory flags refused"
 
+/-- `ix compile` automatically embeds closure-scoped `Ix.Circuit` attributes and
+Tier-2 `checked def` guess specs into unhashed Ixon §7 binary metadata without
+requiring `--circuit-schedule-out` or `--circuit-guesses-out`, without mutating
+any constant content address or the constant Merkle root, and keeping both named
+and `--anon` `.ixe` artifacts accepted by `ix check-lean` and Lean/Rust readers. -/
+private def Tests.Cli.testCompileCircuitMeta : IO Unit := do
+  let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  IO.FS.withTempDir fun dir => do
+    -- Bare file (zero imports) verifies per-declaration content addresses never mutate.
+    let bareSrc := dir / "Bare.lean"
+    IO.FS.writeFile bareSrc <| String.intercalate "\n"
+      [ "def cmAdd (x y : Nat) : Nat := x + y"
+      , "def cmMul (x y : Nat) : Nat := x * y"
+      , "def cmEntry (x y : Nat) : Nat := cmAdd x (cmMul x y)", "" ]
+    -- Same-import unannotated file (same `alwaysBoundFor` compiler-trust roles)
+    -- verifies bit-identical Merkle root and Header + §1..§6 prefix.
+    let plainSrc := dir / "Plain.lean"
+    IO.FS.writeFile plainSrc <| String.intercalate "\n"
+      [ "import Ix.Compile.CircuitContract"
+      , "def cmAdd (x y : Nat) : Nat := x + y"
+      , "def cmMul (x y : Nat) : Nat := x * y"
+      , "def cmEntry (x y : Nat) : Nat := cmAdd x (cmMul x y)", "" ]
+    let annotSrc := dir / "Annotated.lean"
+    IO.FS.writeFile annotSrc <| String.intercalate "\n"
+      [ "import Ix.Compile.CircuitContract"
+      , "open scoped Ix.Circuit"
+      , "@[circuit_inline, circuit_static, circuit_repr(u64), circuit_intrinsic \"arith.add\", circuit_fuel]"
+      , "def cmAdd (x y : Nat) : Nat := x + y"
+      , "@[circuit_noinline, circuit_group \"arith\", circuit_unroll 4, circuit_lanes 2, circuit_split_fastpath, circuit_nofuel]"
+      , "def cmMul (x y : Nat) : Nat := x * y"
+      , "@[circuit_range_table pair, circuit_budget 16 256 64 128 4096]"
+      , "def cmEntry (x y : Nat) : Nat := cmAdd x (cmMul x y)"
+      , "checked def cmDouble (x : Nat) : Nat :="
+      , "  hint x + x"
+      , "  where check fun r => r == x + x"
+      , "  by"
+      , "    intro r hr"
+      , "    simp [cmDouble.check, cmDouble] at hr"
+      , "    exact hr"
+      , "  complete by"
+      , "    simp [cmDouble.check, cmDouble]"
+      , "def cmGuessEntry (x : Nat) : Nat := cmDouble x + 1", "" ]
+    let runIx (args : Array String) (label : String) : IO IO.Process.Output := do
+      let out ← IO.Process.output { cmd := ix.toString, args }
+      unless out.exitCode == 0 do
+        throw <| IO.userError s!"{label} failed (exit {out.exitCode}):\n{out.stdout}\n{out.stderr}"
+      return out
+    let bareIxe := dir / "bare.ixe"
+    let plainIxe := dir / "plain.ixe"
+    let annotIxe := dir / "annotated.ixe"
+    let guessIxe := dir / "guess.ixe"
+    let guessAnonIxe := dir / "guess-anon.ixe"
+    discard <| runIx #["compile", bareSrc.toString, "--no-build", "--no-equations",
+      "--consts", "cmEntry", "--out", bareIxe.toString] "compile Bare.lean"
+    discard <| runIx #["compile", plainSrc.toString, "--no-build", "--no-equations",
+      "--consts", "cmEntry", "--out", plainIxe.toString] "compile Plain.lean"
+    discard <| runIx #["compile", annotSrc.toString, "--no-build", "--no-equations",
+      "--consts", "cmEntry", "--out", annotIxe.toString] "compile Annotated.lean (cmEntry)"
+    let bareBytes ← IO.FS.readBinFile bareIxe
+    let plainBytes ← IO.FS.readBinFile plainIxe
+    let annotBytes ← IO.FS.readBinFile annotIxe
+    let (bareEnv, bareMeta?) ← IO.ofExcept (Ixon.deEnvWithCircuitMeta bareBytes)
+    let (plainEnv, plainMeta?) ← IO.ofExcept (Ixon.deEnvWithCircuitMeta plainBytes)
+    let (annotEnv, annotMeta?) ← IO.ofExcept (Ixon.deEnvWithCircuitMeta annotBytes)
+    unless bareMeta?.isNone && plainMeta?.isNone do
+      throw <| IO.userError "Unannotated file unexpectedly embedded §7 circuit metadata"
+    let some cm := annotMeta?
+      | throw <| IO.userError "Annotated.lean did not auto-embed §7 circuit metadata"
+    -- Hard invariant: ZERO constant address or Merkle root mutation, and exact
+    -- byte-for-byte identical Header + §1..§6 prefix!
+    unless plainEnv.merkleRoot == annotEnv.merkleRoot do
+      throw <| IO.userError s!"Merkle root mutated by circuit metadata: {repr plainEnv.merkleRoot} vs {repr annotEnv.merkleRoot}"
+    unless plainEnv.consts.size == annotEnv.consts.size do
+      throw <| IO.userError s!"const count mutated: {plainEnv.consts.size} vs {annotEnv.consts.size}"
+    unless annotBytes.size > plainBytes.size && annotBytes.extract 0 plainBytes.size == plainBytes do
+      throw <| IO.userError "Header + §1..§6 bytes mutated by §7 circuit metadata"
+    let lookupAddr (env : Ixon.Env) (s : String) : IO Address := do
+      let nm := Ix.Name.mkStr Ix.Name.mkAnon s
+      match env.getAddr? nm with
+      | some a => pure a
+      | none => throw <| IO.userError s!"missing constant '{s}' in compiled env"
+    let addAddrBare ← lookupAddr bareEnv "cmAdd"
+    let addAddrPlain ← lookupAddr plainEnv "cmAdd"
+    let addAddrAnnot ← lookupAddr annotEnv "cmAdd"
+    let mulAddrBare ← lookupAddr bareEnv "cmMul"
+    let mulAddrPlain ← lookupAddr plainEnv "cmMul"
+    let mulAddrAnnot ← lookupAddr annotEnv "cmMul"
+    let entryAddrBare ← lookupAddr bareEnv "cmEntry"
+    let entryAddrPlain ← lookupAddr plainEnv "cmEntry"
+    let entryAddrAnnot ← lookupAddr annotEnv "cmEntry"
+    unless addAddrBare == addAddrPlain && addAddrPlain == addAddrAnnot &&
+           mulAddrBare == mulAddrPlain && mulAddrPlain == mulAddrAnnot &&
+           entryAddrBare == entryAddrPlain && entryAddrPlain == entryAddrAnnot do
+      throw <| IO.userError "constant content addresses changed under @[circuit_*] attributes"
+    unless cm.rangeCheck == .pairTable do
+      throw <| IO.userError s!"expected rangeCheck=.pairTable, got {repr cm.rangeCheck}"
+    let expectedBudget : Ixon.CircuitBudget := {
+      maxChips := some 16, maxColumns := some 256, maxCallsPerChip := some 64,
+      maxMemoryPerChip := some 128, maxTotalColumns := some 4096
+    }
+    unless cm.budget == expectedBudget do
+      throw <| IO.userError s!"budget mismatch: {repr cm.budget}"
+    unless cm.byAddress.size == 2 && cm.guesses.isEmpty do
+      throw <| IO.userError s!"expected 2 fn schedules and 0 closure-scoped guesses, got {cm.byAddress.size} / {cm.guesses.size}"
+    let some (_, addFs) := cm.byAddress.find? (·.1 == addAddrAnnot)
+      | throw <| IO.userError "missing cmAdd in §7 byAddress"
+    let some (_, mulFs) := cm.byAddress.find? (·.1 == mulAddrAnnot)
+      | throw <| IO.userError "missing cmMul in §7 byAddress"
+    unless addFs.inline == .always && addFs.isStatic && addFs.repr == some .u64 &&
+           addFs.intrinsic == some "arith.add" && addFs.fuelParam == some "fuel" && !addFs.noFuel do
+      throw <| IO.userError s!"cmAdd schedule mismatch: {repr addFs}"
+    unless mulFs.inline == .never && mulFs.group == some "arith" && mulFs.unroll == some 4 &&
+           mulFs.lanes == some 2 && mulFs.splitFastpath && mulFs.noFuel && mulFs.fuelParam.isNone do
+      throw <| IO.userError s!"cmMul schedule mismatch: {repr mulFs}"
+    -- Lean lazy verifier, Rust FFI readers, and `ix check-lean` all accept the §7 `.ixe`
+    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy annotBytes)
+    unless parts.circuitMeta == some cm do
+      throw <| IO.userError "deEnvVerifiedLazy did not return matching §7 circuit metadata"
+    let rsFull ← IO.ofExcept (Ixon.rsDeEnv annotBytes)
+    let rsLazy ← IO.ofExcept (Ixon.deEnvAnon annotBytes)
+    unless rsFull.merkleRoot == plainEnv.merkleRoot && rsLazy.merkleRoot == plainEnv.merkleRoot do
+      throw <| IO.userError "Rust readers disagreed on Merkle root for §7 .ixe"
+    discard <| runIx #["check-lean", annotIxe.toString] "check-lean annotated.ixe"
+
+    -- Tier-2 `checked def` guess auto-embedding with ZERO extra flags (named + `--anon`)
+    discard <| runIx #["compile", annotSrc.toString, "--no-build", "--no-equations",
+      "--consts", "cmGuessEntry", "--out", guessIxe.toString] "compile Annotated.lean (cmGuessEntry)"
+    discard <| runIx #["compile", annotSrc.toString, "--no-build", "--no-equations", "--anon",
+      "--consts", "cmGuessEntry", "--out", guessAnonIxe.toString] "compile Annotated.lean (cmGuessEntry --anon)"
+    let guessBytes ← IO.FS.readBinFile guessIxe
+    let guessAnonBytes ← IO.FS.readBinFile guessAnonIxe
+    let (guessEnv, guessMeta?) ← IO.ofExcept (Ixon.deEnvWithCircuitMeta guessBytes)
+    let (guessAnonEnv, guessAnonMeta?) ← IO.ofExcept (Ixon.deEnvWithCircuitMeta guessAnonBytes)
+    let some gcm := guessMeta?
+      | throw <| IO.userError "cmGuessEntry did not auto-embed §7 guess metadata"
+    let some gacm := guessAnonMeta?
+      | throw <| IO.userError "cmGuessEntry --anon did not auto-embed §7 guess metadata"
+    unless guessEnv.merkleRoot == guessAnonEnv.merkleRoot && guessAnonEnv.named.isEmpty do
+      throw <| IO.userError "named vs --anon guess compile Merkle root mismatch or non-empty names"
+    unless gcm.guesses.size == 1 && gacm.guesses.size == 1 do
+      throw <| IO.userError s!"expected 1 embedded guess, got {gcm.guesses.size} / {gacm.guesses.size}"
+    let g := gcm.guesses[0]!
+    let ga := gacm.guesses[0]!
+    unless g.name == some "cmDouble" && ga.name.isNone do
+      throw <| IO.userError s!"unexpected guess diagnostic names: named={repr g.name}, anon={repr ga.name}"
+    unless g.subject == ga.subject && g.checker == ga.checker &&
+           g.theoremAddr == ga.theoremAddr && g.compAddr == ga.compAddr && g.compAddr.isSome do
+      throw <| IO.userError "named vs --anon guess 32-byte addresses disagreed"
+    for addr in [g.subject, g.checker, g.theoremAddr] ++ g.compAddr.toList do
+      unless guessEnv.consts.contains addr do
+        throw <| IO.userError s!"embedded guess address {addr} missing from compiled consts"
+    discard <| runIx #["check-lean", guessIxe.toString] "check-lean guess.ixe"
+    discard <| runIx #["check-lean", "--anon", guessAnonIxe.toString] "check-lean --anon guess-anon.ixe"
+    IO.println "compile circuit-meta: auto-embedded §7 schedules & Tier-2 guesses (named + --anon), \
+      zero address/Merkle-root mutation, verified by Lean/Rust readers and check-lean"
+
 public def Tests.Cli.suite : IO UInt32 := do
   Tests.Cli.run "lake" (#["exe", "ix", "--help"]) none
   Tests.Cli.testCompileNoBuild
@@ -618,6 +774,7 @@ public def Tests.Cli.suite : IO UInt32 := do
   Tests.Cli.testDeepRecordExits
   Tests.Cli.testKernelLimits
   Tests.Cli.testCompileEquations
+  Tests.Cli.testCompileCircuitMeta
   --Tests.Cli.run "ix" (#["store", "ix_test/IxTest.lean"]) none
   --Tests.Cli.run "ix" (#["prove", "ix_test/IxTest.lean", "one"]) none
   return 0
