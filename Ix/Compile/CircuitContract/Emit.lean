@@ -71,6 +71,8 @@ structure EmittedFnSchedule where
   repr : Option CircuitRepr := none
   intrinsic : Option String := none
   splitFastpath : Bool := false
+  fuelParam : Option String := none
+  noFuel : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-! ## Hex address validation and normalization -/
@@ -120,7 +122,9 @@ def fnScheduleToJson (fs : EmittedFnSchedule) : Json :=
     (if fs.isStatic then [("static", .bool true)] else []) ++
     (match fs.repr with | some r => [("repr", circuitReprToJson r)] | none => []) ++
     (match fs.intrinsic with | some i => [("intrinsic", .str i)] | none => []) ++
-    (if fs.splitFastpath then [("splitFastpath", .bool true)] else [])
+    (if fs.splitFastpath then [("splitFastpath", .bool true)] else []) ++
+    (match fs.fuelParam with | some fp => [("fuelParam", .str fp)] | none => []) ++
+    (if fs.noFuel then [("noFuel", .bool true)] else [])
   Json.mkObj fields
 
 def budgetToJson (b : CircuitBudget) : Json :=
@@ -157,7 +161,9 @@ private def fnScheduleOfEntry (e : CircuitAttrEntry) : EmittedFnSchedule :=
     isStatic := e.isStatic.getD false
     repr := e.repr
     intrinsic := e.intrinsic
-    splitFastpath := e.splitFastpath.getD false }
+    splitFastpath := e.splitFastpath.getD false
+    fuelParam := e.fuelParam
+    noFuel := e.noFuel.getD false }
 
 /-- Strict merge of two per-address function schedules (used when two alpha-equivalent
 Lean declarations share one Ixon content address). -/
@@ -199,7 +205,16 @@ private def mergeFnScheduleChecked (addr : String) (a b : EmittedFnSchedule) :
       if x == y then pure (some x)
       else throw (.conflictingAddressSchedule addr s!"intrinsic \"{x}\" vs \"{y}\"")
   let splitFastpath := a.splitFastpath || b.splitFastpath
-  return { inline, group, unroll, lanes, isStatic, repr, intrinsic, splitFastpath }
+  let fuelParam ← match a.fuelParam, b.fuelParam with
+    | none, v => pure v
+    | v, none => pure v
+    | some x, some y =>
+      if x == y then pure (some x)
+      else throw (.conflictingAddressSchedule addr s!"fuelParam \"{x}\" vs \"{y}\"")
+  let noFuel := a.noFuel || b.noFuel
+  if fuelParam.isSome && noFuel then
+    throw (.conflictingAddressSchedule addr "conflicting fuelParam and noFuel")
+  return { inline, group, unroll, lanes, isStatic, repr, intrinsic, splitFastpath, fuelParam, noFuel }
 
 /-- Total deterministic merge of two per-address function schedules. -/
 private def mergeFnScheduleTotal (a b : EmittedFnSchedule) : EmittedFnSchedule :=
@@ -210,7 +225,9 @@ private def mergeFnScheduleTotal (a b : EmittedFnSchedule) : EmittedFnSchedule :
     isStatic := a.isStatic || b.isStatic
     repr := a.repr.orElse fun _ => b.repr
     intrinsic := a.intrinsic.orElse fun _ => b.intrinsic
-    splitFastpath := a.splitFastpath || b.splitFastpath }
+    splitFastpath := a.splitFastpath || b.splitFastpath
+    fuelParam := a.fuelParam.orElse fun _ => b.fuelParam
+    noFuel := a.noFuel || b.noFuel }
 
 /-- Strict closure-wide merge of `@[circuit_range_table]` directives. -/
 private def mergeRangeCheckChecked (acc next : CircuitRangeCheckMode) :
@@ -251,7 +268,9 @@ private def foldEntriesTotal (name : Lean.Name) (entries : Array CircuitAttrEntr
       isStatic := acc.isStatic.orElse fun _ => e.isStatic
       repr := acc.repr.orElse fun _ => e.repr
       intrinsic := acc.intrinsic.orElse fun _ => e.intrinsic
-      splitFastpath := acc.splitFastpath.orElse fun _ => e.splitFastpath }
+      splitFastpath := acc.splitFastpath.orElse fun _ => e.splitFastpath
+      fuelParam := acc.fuelParam.orElse fun _ => e.fuelParam
+      noFuel := acc.noFuel.orElse fun _ => e.noFuel }
 
 private def assembleScheduleJson (opts : ScheduleExportOptions)
     (rangeCheck : CircuitRangeCheckMode) (byAddr : List (String × EmittedFnSchedule))

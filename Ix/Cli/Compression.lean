@@ -24,10 +24,33 @@ remain reusable. A nonempty `fixedRoot` is the layout (`.ixl` bytes) of `proof`.
 opaque compress (vk proof claim statement fixedRoot : @& ByteArray) (dir cacheRoot : @& String)
   (devKzgSrs devFinalSrs : Bool) (finalProof : UInt8) (fresh : Bool := false) : IO ByteArray
 
-/-- The versioned normalization layout (`.ixl` bytes) for the aggregation
-backend's key. -/
+/-- The bundled release normalization layout (`.ixl` bytes) for the release
+aggregation backend's key. -/
 @[extern "rs_compression_release_root_layout"]
-opaque releaseRootLayout (vk : @& ByteArray) : IO ByteArray
+private opaque releaseRootLayoutBundled (vk : @& ByteArray) : IO ByteArray
+
+initialize rootLayoutNoticeRef : IO.Ref (Option String) ← IO.mkRef none
+
+/-- The versioned normalization layout (`.ixl` bytes) for the aggregation
+backend's key. Defaults to the bundled release layout pinned for the release
+aggregation verifying key; when `IX_ROOT_LAYOUT` is set to a non-empty path,
+reads that `.ixl` file instead (fail-closed) and logs a one-time notice to
+stderr. -/
+def releaseRootLayout (vk : ByteArray) : IO ByteArray := do
+  match ← IO.getEnv "IX_ROOT_LAYOUT" with
+  | some path =>
+    if path.isEmpty then
+      releaseRootLayoutBundled vk
+    else
+      let bytes ← IO.FS.readBinFile path
+      if bytes.isEmpty then
+        throw <| IO.userError s!"IX_ROOT_LAYOUT={path}: empty root layout file"
+      if (← rootLayoutNoticeRef.get) != some path then
+        rootLayoutNoticeRef.set (some path)
+        IO.eprintln s!"[compression] using IX_ROOT_LAYOUT={path}"
+      return bytes
+  | none =>
+    releaseRootLayoutBundled vk
 
 /-- Check that `statement` belongs to `claim` and to the aggregation backend the
 bundled verifying keys were derived for, as the default verifier requires. -/
