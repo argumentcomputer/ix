@@ -186,8 +186,10 @@ in
       # the same cases on the Nat library unit's image at Fir (fixtures/nat-unit): NatLib.Spec
       # required, NatLib.TotalBig reported (required once toLimbs/ofLimbs are primitives); fails if
       # a library source changed since the image was made, so a library change cannot break the
-      # link silently
-      launch tests-nat-unit $bin/tests-nat-unit ${auditSrc}/fixtures/nat-unit/image.bin \
+      # link silently. 20,000 cases (the 12,334 boundary and adversarial ones and random ones), about
+      # 2 min on one core today; the 100,000 take 16 min while every instrumented run regresses to
+      # its clock bound, and are the manual run until toLimbs/ofLimbs are primitives
+      launch tests-nat-unit $bin/tests-nat-unit ${auditSrc}/fixtures/nat-unit/image.bin --count 20000 \
         --digest-file ${auditSrc}/fixtures/nat-unit/image.bin.blake3 \
         --sources ${auditSrc}/fixtures/nat-unit/image.bin.sources --root ${auditSrc}
       ${pkgs.lib.optionalString native ''launch tests-array $bin/tests-array suite-logs/array''}
