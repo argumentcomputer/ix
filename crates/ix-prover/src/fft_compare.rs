@@ -3,7 +3,7 @@
 //!
 //! Builds exact `CheckEnv` shard witnesses directly from an `.ixe` environment
 //! (and optional `.ixes` [`ShardManifest`]), executes BOTH artifacts on every
-//! non-empty shard in parallel asserting 100% parity, computes exact
+//! non-empty shard in parallel checking accept/reject parity, computes exact
 //! `multi-stark` Goldilocks v6 FFT/NTT butterflies (`S1`, `S2`, `Q`, full-domain
 //! `H log2 H + L log2 L`, LDE + FRI Merkle cells, and per-circuit totals) via
 //! [`ixvm::fft`], and optionally calibrates wall-clock `ms / G-bfly` and
@@ -33,8 +33,8 @@ use ixon::{
   shard_claim::{outside_logic_at, shard_check_env_claim},
   witness::{
     AdviceStream, CLAIM_CHANNEL, ClaimWitness, Payload, ROLE_CHANNEL,
-    StreamKey, WitnessError, binding_roots, claim_context, model_streams,
-    scope_streams, tree_stream, witness_scope,
+    StreamKey, WitnessError, claim_context, model_streams, scope_streams,
+    tree_stream, witness_scope,
   },
 };
 use ixvm::fft::{
@@ -46,7 +46,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use serde_json::{Value, json};
 use std::{
-  collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+  collections::{BTreeMap, BTreeSet, HashMap, HashSet},
   fmt::Write as _,
   fs,
   path::Path,
@@ -63,8 +63,8 @@ const USAGE: &str = "usage: ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa \
   [--shard-range LO..HI] [--sample-stride K] [--drill-shard ID]... \
   [--drill-only] [--drill-block-rss-cap G] [--drill-top N] \
   [--no-names] [--jobs J] [--assume-binding] [--no-lazy-assumed] \
-  [--heal-max-probes N] [--prove-sample K] [--top N] [--dump-vk-overflow] \
-  [--continue-on-error] [--dump-profile PATH] [--dump-lazy-assumed PATH] \
+  [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] \
+  [--dump-profile PATH] [--dump-lazy-assumed PATH] \
   [--markdown-out PATH] [--report-out PATH]";
 
 struct FftCompareConfig {
@@ -94,8 +94,6 @@ struct FftCompareConfig {
   jobs: Option<usize>,
   assume_binding: bool,
   lazy_assumed: bool,
-  /// Max group-testing oracle probes per shard when self-healing Channel-8 misses.
-  heal_max_probes: usize,
   prove_sample: usize,
   top: usize,
   dump_vk_overflow: bool,
@@ -159,7 +157,6 @@ fn parse_config(
   let mut jobs = None;
   let mut assume_binding = false;
   let mut lazy_assumed = true;
-  let mut heal_max_probes = None;
   let mut prove_sample = 0usize;
   let mut top = 15usize;
   let mut dump_vk_overflow = false;
@@ -269,17 +266,6 @@ fn parse_config(
       },
       "--assume-binding" => assume_binding = true,
       "--no-lazy-assumed" => lazy_assumed = false,
-      "--heal-max-probes" => {
-        let s =
-          raw.next().ok_or("--heal-max-probes requires a positive integer")?;
-        let n = s
-          .parse::<usize>()
-          .map_err(|e| format!("invalid --heal-max-probes {s:?}: {e}"))?;
-        if n == 0 {
-          return Err("--heal-max-probes must be at least 1".into());
-        }
-        heal_max_probes = Some(n);
-      },
       "--prove-sample" => {
         let s = raw.next().ok_or("--prove-sample requires an integer >= 0")?;
         prove_sample = s
@@ -329,22 +315,6 @@ fn parse_config(
   if drill_only && drill_shards.is_empty() {
     return Err("--drill-only requires at least one --drill-shard ID".into());
   }
-  let heal_max_probes = match heal_max_probes {
-    Some(n) => n,
-    None => match std::env::var("IX_HEAL_MAX_PROBES") {
-      Ok(s) if !s.trim().is_empty() => {
-        let n = s
-          .trim()
-          .parse::<usize>()
-          .map_err(|e| format!("invalid IX_HEAL_MAX_PROBES {s:?}: {e}"))?;
-        if n == 0 {
-          return Err("IX_HEAL_MAX_PROBES must be at least 1".into());
-        }
-        n
-      },
-      _ => MAX_LAZY_HEAL_PROBES,
-    },
-  };
   let mut iter = pos.into_iter();
   Ok(FftCompareConfig {
     compiled: iter.next().unwrap(),
@@ -366,7 +336,6 @@ fn parse_config(
     jobs,
     assume_binding,
     lazy_assumed,
-    heal_max_probes,
     prove_sample,
     top,
     dump_vk_overflow,
@@ -469,6 +438,8 @@ struct ShardExecRow {
   claim_digest_bytes: [u8; 32],
   compiled_fft: FftSummary,
   handwritten_fft: FftSummary,
+  compiled_demand_exec_ms: f64,
+  compiled_lean_exec_ms: f64,
   compiled_exec_ms: f64,
   handwritten_exec_ms: f64,
   compiled_queries: usize,
@@ -481,9 +452,6 @@ struct ShardExecRow {
   compiled_fn_rows: Vec<usize>,
   /// Sorted Channel-8 allowlist addresses (populated only when `--dump-lazy-assumed` is set).
   lazy_assumed_addrs: Vec<[u8; 32]>,
-  /// Extra assumed constant addresses healed via binary search when the
-  /// structural Channel-8 closure was incomplete (reused by `--prove-sample`).
-  healed_assumed: Vec<[u8; 32]>,
   /// Up to 4 representative Lean declaration names owned by this shard.
   decl_sample: Vec<String>,
 }
@@ -510,6 +478,8 @@ struct DrillBlockRow {
   owned_constants: usize,
   compiled_fft: FftSummary,
   handwritten_fft: FftSummary,
+  compiled_demand_exec_ms: f64,
+  compiled_lean_exec_ms: f64,
   compiled_exec_ms: f64,
   handwritten_exec_ms: f64,
   compiled_ch2_constants: usize,
@@ -707,6 +677,8 @@ fn vk_side_audit_json(audit: &VkSideAudit) -> Value {
 
 struct ProveSideSample {
   fft: FftSummary,
+  demand_exec_ms: f64,
+  lean_exec_ms: f64,
   exec_ms: f64,
   trace_ms: f64,
   prove_ms: f64,
@@ -747,19 +719,6 @@ fn owned_for_task(
       Ok(all)
     },
   }
-}
-
-/// Default maximum group-testing oracle executions per shard when self-healing
-/// a Channel-8 lazy-assumed allowlist miss (overridable via `--heal-max-probes`
-/// or `IX_HEAL_MAX_PROBES`).
-const MAX_LAZY_HEAL_PROBES: usize = 64;
-
-/// Maximum healed constant names printed per shard on stderr (confirmed items
-/// are always listed first).
-const MAX_HEAL_LOG_ITEMS: usize = 64;
-
-fn const_exists(env: &ixon::Env, addr: &Address) -> bool {
-  env.consts.contains_key(addr) || env.models.records.contains_key(addr)
 }
 
 fn describe_const_kind(env: &ixon::Env, raw: &[u8; 32]) -> &'static str {
@@ -943,14 +902,6 @@ impl NameIndex {
     None
   }
 
-  fn describe_const(&self, env: &ixon::Env, raw: &[u8; 32]) -> String {
-    let kind = describe_const_kind(env, raw);
-    match self.label(raw) {
-      Some(lbl) => format!("{}({kind}: {lbl})", short_addr_hex(raw)),
-      None => format!("{}({kind})", short_addr_hex(raw)),
-    }
-  }
-
   fn sample_decl_names(
     &self,
     blocks: Option<&[Address]>,
@@ -978,18 +929,11 @@ impl NameIndex {
 /// parallel shard loop so every shard (and every drilled block) executes in
 /// strict `O(|shard|)` with zero `O(|env|)` per-shard scans.
 struct PrecomputedEnv {
-  ctx: Option<ClaimContext>,
+  ctx: ClaimContext,
   user_axiom_tree: Option<AssumptionTree>,
   user_axioms: Vec<Address>,
   role_binding: Option<(Address, Arc<[u8]>)>,
   roles: crate::lazy_assumed::RoleMaps,
-  role_by_addr: HashMap<[u8; 32], ixon::role_table::Role>,
-  addr_by_role: HashMap<ixon::role_table::Role, [u8; 32]>,
-  ev_proofs_by_role: HashMap<ixon::role_table::Role, Vec<[u8; 32]>>,
-  /// Precomputed static role-table & evidence closure used ONLY as a 1-probe
-  /// candidate-set partitioner if a shard triggers Channel-8 self-healing
-  /// (never added to the default per-shard closure).
-  static_role_hint: HashSet<[u8; 32]>,
 }
 
 impl PrecomputedEnv {
@@ -1010,58 +954,15 @@ impl PrecomputedEnv {
       .as_ref()
       .map(|b| (b.address.clone(), Arc::clone(&b.bytes)));
     let roles = crate::lazy_assumed::RoleMaps::extract(env);
-    let (role_by_addr, addr_by_role, ev_proofs_by_role) = (
-      roles.role_by_addr.clone(),
-      roles.addr_by_role.clone(),
-      roles.ev_proofs_by_role.clone(),
-    );
-    let mut pre = Self {
-      ctx: Some(ctx),
-      user_axiom_tree,
-      user_axioms,
-      role_binding,
-      roles,
-      role_by_addr,
-      addr_by_role,
-      ev_proofs_by_role,
-      static_role_hint: HashSet::new(),
-    };
-    pre.static_role_hint = build_static_role_hint(env, &pre);
+    let pre = Self { ctx, user_axiom_tree, user_axioms, role_binding, roles };
     eprintln!(
-      "[fft-compare] precomputed env context: {} user axiom(s), {} bound role(s), {} role evidence group(s), {} static role-hint const(s) ({:.2}s)",
+      "[fft-compare] precomputed env context: {} user axiom(s), {} bound role(s), {} role evidence group(s) ({:.2}s)",
       pre.user_axioms.len(),
-      pre.role_by_addr.len(),
-      pre.ev_proofs_by_role.len(),
-      pre.static_role_hint.len(),
+      pre.roles.role_by_addr.len(),
+      pre.roles.ev_proofs_by_role.len(),
       t0.elapsed().as_secs_f64(),
     );
     Ok(pre)
-  }
-
-  #[cfg(test)]
-  fn for_closure_only(env: &ixon::Env) -> Self {
-    let roles = crate::lazy_assumed::RoleMaps::extract(env);
-    let (role_by_addr, addr_by_role, ev_proofs_by_role) = (
-      roles.role_by_addr.clone(),
-      roles.addr_by_role.clone(),
-      roles.ev_proofs_by_role.clone(),
-    );
-    let mut pre = Self {
-      ctx: None,
-      user_axiom_tree: None,
-      user_axioms: Vec::new(),
-      role_binding: env
-        .role_binding
-        .as_ref()
-        .map(|b| (b.address.clone(), Arc::clone(&b.bytes))),
-      roles,
-      role_by_addr,
-      addr_by_role,
-      ev_proofs_by_role,
-      static_role_hint: HashSet::new(),
-    };
-    pre.static_role_hint = build_static_role_hint(env, &pre);
-    pre
   }
 }
 
@@ -1075,7 +976,7 @@ fn build_shard_witness(
   inert: &FxHashSet<Address>,
   owned: &[Address],
 ) -> Result<ClaimWitness, WitnessError> {
-  let ctx = pre.ctx.as_ref().ok_or(WitnessError::Unbound)?;
+  let ctx = &pre.ctx;
   let (binding_addr, binding_bytes) =
     pre.role_binding.as_ref().ok_or(WitnessError::Unbound)?;
   let claimable: Vec<Address> = owned
@@ -1130,1144 +1031,6 @@ fn build_shard_witness(
   Ok(ClaimWitness { claim, claim_bytes, digest, streams })
 }
 
-/// Implicit prerequisite roles required ahead of an owned role constant
-/// (1-to-1 mirror of `ClaimVerify.roleImplicitRoles`).
-fn role_implicit_roles(
-  role: ixon::role_table::Role,
-) -> &'static [ixon::role_table::Role] {
-  use ixon::role_table::Role;
-  match role {
-    Role::Quot => &[Role::Eq],
-    Role::QuotMk | Role::QuotLift | Role::QuotInd | Role::QuotSound => {
-      &[Role::Eq, Role::Quot]
-    },
-    Role::NatDiv | Role::NatMod => &[
-      Role::Nat,
-      Role::NatPred,
-      Role::NatSub,
-      Role::NatBle,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatGcd => &[
-      Role::Nat,
-      Role::NatBle,
-      Role::NatMod,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatLand | Role::NatLor | Role::NatXor => &[
-      Role::Nat,
-      Role::NatAdd,
-      Role::NatMul,
-      Role::NatSub,
-      Role::NatBle,
-      Role::NatDiv,
-      Role::NatMod,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatShiftLeft => &[
-      Role::Nat,
-      Role::NatSub,
-      Role::NatMul,
-      Role::NatBle,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::NatShiftRight => &[
-      Role::Nat,
-      Role::NatSub,
-      Role::NatBle,
-      Role::NatDiv,
-      Role::NatMod,
-      Role::Bool,
-      Role::BoolTrue,
-      Role::BoolFalse,
-      Role::Eq,
-    ],
-    Role::Propext => &[Role::Iff, Role::IffIntro, Role::IffRec, Role::Eq],
-    Role::Choice => &[Role::Nonempty, Role::NonemptyIntro, Role::NonemptyRec],
-    _ => &[],
-  }
-}
-
-/// Exact mirror of `ClaimVerify.litImplicitRoles` (`ClaimVerify.lean:2682`):
-/// roles required by `constsResolve` when a constant contains `.nat`/`.str`
-/// literal nodes.
-fn lit_implicit_roles(
-  has_nat_lit: bool,
-  has_str_lit: bool,
-) -> &'static [ixon::role_table::Role] {
-  use ixon::role_table::Role;
-  if has_str_lit {
-    &[
-      Role::Nat,
-      Role::String,
-      Role::StringOfList,
-      Role::List,
-      Role::ListNil,
-      Role::ListCons,
-      Role::Char,
-      Role::CharOfNat,
-    ]
-  } else if has_nat_lit {
-    &[Role::Nat]
-  } else {
-    &[]
-  }
-}
-
-/// Linear-time O(|DAG|) scan of `constant`'s sharing table and root expressions
-/// for `.nat` and `.str` literal nodes (no recursion, no `Expr::Share` expansion).
-fn const_has_lits(constant: &ixon::constant::Constant) -> (bool, bool) {
-  let mut stack: Vec<&ixon::expr::Expr> =
-    Vec::with_capacity(constant.sharing.len() + 4);
-  for shared in &constant.sharing {
-    stack.push(shared.as_ref());
-  }
-  match &constant.info {
-    ixon::constant::ConstantInfo::Defn(d) => {
-      stack.push(d.typ.as_ref());
-      stack.push(d.value.as_ref());
-    },
-    ixon::constant::ConstantInfo::Recr(r) => {
-      stack.push(r.typ.as_ref());
-      for rule in &r.rules {
-        stack.push(rule.rhs.as_ref());
-      }
-    },
-    ixon::constant::ConstantInfo::Axio(a) => stack.push(a.typ.as_ref()),
-    ixon::constant::ConstantInfo::Quot(q) => stack.push(q.typ.as_ref()),
-    ixon::constant::ConstantInfo::Muts(ms) => {
-      for m in ms {
-        match m {
-          ixon::constant::MutConst::Defn(d) => {
-            stack.push(d.typ.as_ref());
-            stack.push(d.value.as_ref());
-          },
-          ixon::constant::MutConst::Indc(ind) => {
-            stack.push(ind.typ.as_ref());
-            for ctor in &ind.ctors {
-              stack.push(ctor.typ.as_ref());
-            }
-          },
-          ixon::constant::MutConst::Recr(r) => {
-            stack.push(r.typ.as_ref());
-            for rule in &r.rules {
-              stack.push(rule.rhs.as_ref());
-            }
-          },
-        }
-      }
-    },
-    ixon::constant::ConstantInfo::CPrj(_)
-    | ixon::constant::ConstantInfo::RPrj(_)
-    | ixon::constant::ConstantInfo::IPrj(_)
-    | ixon::constant::ConstantInfo::DPrj(_) => {},
-  }
-  let mut has_nat = false;
-  let mut has_str = false;
-  while let Some(e) = stack.pop() {
-    match e {
-      ixon::expr::Expr::Nat(_) => has_nat = true,
-      ixon::expr::Expr::Str(_) => has_str = true,
-      ixon::expr::Expr::Prj(_, _, x) => stack.push(x.as_ref()),
-      ixon::expr::Expr::App(a, b)
-      | ixon::expr::Expr::Lam(a, b)
-      | ixon::expr::Expr::All(a, b) => {
-        stack.push(a.as_ref());
-        stack.push(b.as_ref());
-      },
-      ixon::expr::Expr::Let(_, _, t, v, b) => {
-        stack.push(t.as_ref());
-        stack.push(v.as_ref());
-        stack.push(b.as_ref());
-      },
-      ixon::expr::Expr::Sort(_)
-      | ixon::expr::Expr::Var(_)
-      | ixon::expr::Expr::Ref(_, _)
-      | ixon::expr::Expr::Rec(_, _)
-      | ixon::expr::Expr::Share(_) => {},
-    }
-    if has_nat && has_str {
-      break;
-    }
-  }
-  (has_nat, has_str)
-}
-
-/// Mirror of `Ix.Kernel.Level.evalOne`: evaluates a universe level with all
-/// level parameters substituted by `1` (`Var _ => 1`). Returns `0` iff the
-/// sort is strictly `Prop` (`Sort 0`).
-fn univ_eval_one(u: &ixon::univ::Univ) -> u64 {
-  match u {
-    ixon::univ::Univ::Zero => 0,
-    ixon::univ::Univ::Var(_) => 1,
-    ixon::univ::Univ::Succ(inner) => univ_eval_one(inner).saturating_add(1),
-    ixon::univ::Univ::Max(a, b) => univ_eval_one(a).max(univ_eval_one(b)),
-    ixon::univ::Univ::IMax(a, b) => {
-      let vb = univ_eval_one(b);
-      if vb == 0 { 0 } else { univ_eval_one(a).max(vb) }
-    },
-  }
-}
-
-fn unwrap_share<'a>(
-  sharing: &'a [Arc<ixon::expr::Expr>],
-  mut e: &'a ixon::expr::Expr,
-) -> &'a ixon::expr::Expr {
-  let mut steps = 0usize;
-  while let ixon::expr::Expr::Share(idx) = e {
-    steps += 1;
-    if steps > sharing.len() + 1 {
-      break;
-    }
-    let Ok(i) = usize::try_from(*idx) else {
-      break;
-    };
-    let Some(next) = sharing.get(i) else {
-      break;
-    };
-    e = next.as_ref();
-  }
-  e
-}
-
-/// True iff an assumed 1-ctor zero-index inductive requires `FinalTrie` lookups
-/// during `ClaimVerify.buildAssumedMutsIndCisCircuit`:
-/// - `piResultSortAssumed` must unfold a non-`Sort` return type alias, OR
-/// - its result sort has `evalOne == 0` (`Prop`), so `inferStructFieldSortsAssumed`
-///   runs to compute `structProjGuardsFO`.
-///
-/// `Type`-valued structures (`evalOne > 0`) skip `inferStructFieldSortsAssumed`.
-fn indc_needs_env_lookup(
-  constant: &ixon::constant::Constant,
-  ind: &ixon::constant::Inductive,
-) -> bool {
-  if ind.ctors.len() != 1 || ind.indices != 0 {
-    return false;
-  }
-  let mut cur = unwrap_share(&constant.sharing, ind.typ.as_ref());
-  let mut rem = ind.params;
-  while rem > 0 {
-    match cur {
-      ixon::expr::Expr::All(_, body) => {
-        cur = unwrap_share(&constant.sharing, body.as_ref());
-        rem -= 1;
-      },
-      _ => return true,
-    }
-  }
-  match cur {
-    ixon::expr::Expr::Sort(uidx) => usize::try_from(*uidx)
-      .ok()
-      .and_then(|i| constant.univs.get(i))
-      .is_none_or(|u| univ_eval_one(u) == 0),
-    _ => true,
-  }
-}
-
-fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
-  env
-    .consts
-    .get(addr)
-    .and_then(|lazy| lazy.value().get().ok())
-    .is_some_and(|c| matches!(c.info, ixon::constant::ConstantInfo::IPrj(_)))
-}
-
-/// Roles that hand-written `IxVM` (`KernelWhnf::prim_family` / `try_prim_dispatch`,
-/// families 2 `String`/`Char`, 3 `BitVec`, 6 `Int`) reduces natively BEFORE
-/// `Ingress::get_ci`, whereas compiled `IxCK` (`CoreFinal`) unfolds them.
-fn is_ixvm_only_native_op(role: ixon::role_table::Role) -> bool {
-  use ixon::role_table::Role;
-  matches!(
-    role,
-    Role::StringOfList
-      | Role::StringUtf8ByteSize
-      | Role::StringBack
-      | Role::StringToByteArray
-      | Role::StringDecEq
-      | Role::StringAppend
-      | Role::CharUtf8Size
-      | Role::BitVecToNat
-      | Role::BitVecUlt
-      | Role::IntNeg
-      | Role::IntNatAbs
-      | Role::IntBmod
-      | Role::IntBdiv
-      | Role::IntPow
-      | Role::IntAdd
-      | Role::IntSub
-      | Role::IntMul
-      | Role::IntEmod
-      | Role::IntEdiv
-  )
-}
-
-/// Every role handled natively by `KernelWhnf::prim_family` (families 1, 2, 3, 6)
-/// before `Ingress::get_ci`, so hand-written `IxVM` can reduce it without loading
-/// its Channel-2 record when reached by unfolding an assumed wrapper.
-fn is_ixvm_native_op(role: ixon::role_table::Role) -> bool {
-  is_ixvm_only_native_op(role)
-    || role == ixon::role_table::Role::NatSucc
-    || (41..=55).contains(&role.index())
-}
-
-/// Linear-time O(|DAG|) extraction of `constant.refs` addresses reachable from
-/// the *type* expressions of `constant` ONLY (skipping `Defn.value` proof bodies).
-fn collect_const_typ_refs(constant: &ixon::constant::Constant) -> Vec<Address> {
-  if constant.refs.is_empty() {
-    return Vec::new();
-  }
-  let mut stack: Vec<&ixon::expr::Expr> = Vec::new();
-  match &constant.info {
-    ixon::constant::ConstantInfo::Defn(d) => stack.push(d.typ.as_ref()),
-    ixon::constant::ConstantInfo::Axio(a) => stack.push(a.typ.as_ref()),
-    ixon::constant::ConstantInfo::Quot(q) => stack.push(q.typ.as_ref()),
-    ixon::constant::ConstantInfo::Recr(r) => stack.push(r.typ.as_ref()),
-    ixon::constant::ConstantInfo::Muts(ms) => {
-      for m in ms {
-        match m {
-          ixon::constant::MutConst::Defn(d) => stack.push(d.typ.as_ref()),
-          ixon::constant::MutConst::Indc(ind) => {
-            stack.push(ind.typ.as_ref());
-            for ctor in &ind.ctors {
-              stack.push(ctor.typ.as_ref());
-            }
-          },
-          ixon::constant::MutConst::Recr(r) => stack.push(r.typ.as_ref()),
-        }
-      }
-    },
-    ixon::constant::ConstantInfo::CPrj(_)
-    | ixon::constant::ConstantInfo::RPrj(_)
-    | ixon::constant::ConstantInfo::IPrj(_)
-    | ixon::constant::ConstantInfo::DPrj(_) => return Vec::new(),
-  }
-  let mut visited_share = vec![false; constant.sharing.len()];
-  let mut seen_ref = vec![false; constant.refs.len()];
-  let mut out = Vec::new();
-  while let Some(e) = stack.pop() {
-    match e {
-      ixon::expr::Expr::Ref(idx, _) => {
-        if let Ok(i) = usize::try_from(*idx)
-          && let Some(slot) = seen_ref.get_mut(i)
-          && !*slot
-        {
-          *slot = true;
-          out.push(constant.refs[i].clone());
-        }
-      },
-      ixon::expr::Expr::Prj(idx, _, x) => {
-        if let Ok(i) = usize::try_from(*idx)
-          && let Some(slot) = seen_ref.get_mut(i)
-          && !*slot
-        {
-          *slot = true;
-          out.push(constant.refs[i].clone());
-        }
-        stack.push(x.as_ref());
-      },
-      ixon::expr::Expr::Share(idx) => {
-        if let Ok(i) = usize::try_from(*idx)
-          && let Some(slot) = visited_share.get_mut(i)
-          && !*slot
-        {
-          *slot = true;
-          stack.push(constant.sharing[i].as_ref());
-        }
-      },
-      ixon::expr::Expr::App(a, b)
-      | ixon::expr::Expr::Lam(a, b)
-      | ixon::expr::Expr::All(a, b) => {
-        stack.push(a.as_ref());
-        stack.push(b.as_ref());
-      },
-      ixon::expr::Expr::Let(_, _, t, v, b) => {
-        stack.push(t.as_ref());
-        stack.push(v.as_ref());
-        stack.push(b.as_ref());
-      },
-      ixon::expr::Expr::Sort(_)
-      | ixon::expr::Expr::Var(_)
-      | ixon::expr::Expr::Rec(_, _)
-      | ixon::expr::Expr::Str(_)
-      | ixon::expr::Expr::Nat(_) => {},
-    }
-  }
-  out
-}
-
-fn lookup_const_typ_refs(env: &ixon::Env, addr: &Address) -> Vec<Address> {
-  if let Some(lazy) = env.consts.get(addr)
-    && let Ok(c) = lazy.value().get()
-  {
-    return collect_const_typ_refs(&c);
-  }
-  if let Some(lazy) = env.models.records.get(addr)
-    && let Ok(c) = lazy.get()
-  {
-    return collect_const_typ_refs(&c);
-  }
-  Vec::new()
-}
-
-struct ConstClosureMeta {
-  owner_block: Option<Address>,
-  refs: Vec<Address>,
-  closure_edges: Vec<Address>,
-  is_recr_or_has_recr: bool,
-  has_prop_struct_indc: bool,
-  has_undecided_binders: bool,
-  is_unfoldable_defn: bool,
-  is_dprj: bool,
-  is_rprj: bool,
-  is_model_record: bool,
-  has_nat_lit: bool,
-  has_str_lit: bool,
-}
-
-fn extract_closure_meta(
-  addr: &Address,
-  lazy: &ixon::lazy::LazyConstant,
-  is_model_record: bool,
-  want_full_edges: bool,
-) -> ConstClosureMeta {
-  let owner_block = ixon::shard_claim::check_block(addr, lazy).ok();
-  let Ok(constant) = lazy.get() else {
-    return ConstClosureMeta {
-      owner_block,
-      refs: Vec::new(),
-      closure_edges: Vec::new(),
-      is_recr_or_has_recr: false,
-      has_prop_struct_indc: false,
-      has_undecided_binders: false,
-      is_unfoldable_defn: false,
-      is_dprj: false,
-      is_rprj: false,
-      is_model_record,
-      has_nat_lit: false,
-      has_str_lit: false,
-    };
-  };
-  let is_recr_or_has_recr = match &constant.info {
-    ixon::constant::ConstantInfo::Recr(_) => true,
-    ixon::constant::ConstantInfo::Muts(members) => {
-      members.iter().any(|m| matches!(m, ixon::constant::MutConst::Recr(_)))
-    },
-    _ => false,
-  };
-  let has_prop_struct_indc = match &constant.info {
-    ixon::constant::ConstantInfo::Muts(members) => members.iter().any(|m| {
-      matches!(
-        m,
-        ixon::constant::MutConst::Indc(ind)
-          if indc_needs_env_lookup(&constant, ind)
-      )
-    }),
-    _ => false,
-  };
-  let has_undecided_binders = constant.binders.iter().any(|block| {
-    block
-      .nodes
-      .iter()
-      .any(|n| matches!(n, ixon::constant::BinderNode::Undecided(_)))
-  });
-  let is_unfoldable_defn = match &constant.info {
-    ixon::constant::ConstantInfo::Defn(d) => {
-      d.kind == ixon::constant::DefKind::Definition
-    },
-    ixon::constant::ConstantInfo::Muts(members) => members.iter().any(|m| {
-      matches!(
-        m,
-        ixon::constant::MutConst::Defn(d)
-          if d.kind == ixon::constant::DefKind::Definition
-      )
-    }),
-    _ => false,
-  };
-  let is_dprj =
-    matches!(&constant.info, ixon::constant::ConstantInfo::DPrj(_));
-  let is_rprj =
-    matches!(&constant.info, ixon::constant::ConstantInfo::RPrj(_));
-  let mut closure_edges = Vec::new();
-  let (has_nat_lit, has_str_lit) = if want_full_edges || is_model_record {
-    ixon::Env::closure_edges(addr, &constant, &mut closure_edges);
-    const_has_lits(&constant)
-  } else {
-    (false, false)
-  };
-  let refs = if closure_edges.is_empty()
-    && (is_recr_or_has_recr
-      || has_prop_struct_indc
-      || has_undecided_binders
-      || is_unfoldable_defn)
-  {
-    if is_unfoldable_defn
-      && matches!(&constant.info, ixon::constant::ConstantInfo::Muts(_))
-    {
-      let mut edges = Vec::new();
-      ixon::Env::closure_edges(addr, &constant, &mut edges);
-      edges
-    } else {
-      constant.refs.clone()
-    }
-  } else {
-    Vec::new()
-  };
-  ConstClosureMeta {
-    owner_block,
-    refs,
-    closure_edges,
-    is_recr_or_has_recr,
-    has_prop_struct_indc,
-    has_undecided_binders,
-    is_unfoldable_defn,
-    is_dprj,
-    is_rprj,
-    is_model_record,
-    has_nat_lit,
-    has_str_lit,
-  }
-}
-
-fn lookup_closure_meta(
-  env: &ixon::Env,
-  addr: &Address,
-  want_full_edges: bool,
-) -> Option<ConstClosureMeta> {
-  if let Some(lazy) = env.consts.get(addr) {
-    return Some(extract_closure_meta(
-      addr,
-      lazy.value(),
-      false,
-      want_full_edges,
-    ));
-  }
-  env
-    .models
-    .records
-    .get(addr)
-    .map(|lazy| extract_closure_meta(addr, lazy, true, want_full_edges))
-}
-
-fn run_closure_worklist(
-  env: &ixon::Env,
-  pre: &PrecomputedEnv,
-  needed: &mut HashSet<[u8; 32]>,
-  queue: &mut Vec<[u8; 32]>,
-  full_ref_roots: &mut HashSet<[u8; 32]>,
-  model_roots: &mut HashSet<[u8; 32]>,
-  ev_roots: &mut HashSet<[u8; 32]>,
-) {
-  let mut defn_queue: Vec<([u8; 32], u8)> = Vec::new();
-  let mut defn_best_depth: HashMap<[u8; 32], u8> = HashMap::new();
-  let mut expanded: HashSet<[u8; 32]> = HashSet::new();
-
-  let push_needed = |raw: [u8; 32],
-                     needed: &mut HashSet<[u8; 32]>,
-                     queue: &mut Vec<[u8; 32]>| {
-    if needed.insert(raw) {
-      queue.push(raw);
-    }
-  };
-  let promote = |raw: [u8; 32],
-                 set: &mut HashSet<[u8; 32]>,
-                 expanded: &mut HashSet<[u8; 32]>,
-                 needed: &mut HashSet<[u8; 32]>,
-                 queue: &mut Vec<[u8; 32]>| {
-    if set.insert(raw) && expanded.remove(&raw) {
-      queue.push(raw);
-    }
-    if needed.insert(raw) {
-      queue.push(raw);
-    }
-  };
-  let push_defn = |raw: [u8; 32],
-                   depth: u8,
-                   defn_best_depth: &mut HashMap<[u8; 32], u8>,
-                   defn_queue: &mut Vec<([u8; 32], u8)>| {
-    if depth == 0 {
-      return;
-    }
-    let prev = defn_best_depth.get(&raw).copied().unwrap_or(0);
-    if depth > prev {
-      defn_best_depth.insert(raw, depth);
-      defn_queue.push((raw, depth));
-    }
-  };
-
-  loop {
-    while let Some(raw) = queue.pop() {
-      if !expanded.insert(raw) {
-        continue;
-      }
-      let Ok(addr) = Address::from_slice(&raw) else {
-        continue;
-      };
-      let is_full_root = full_ref_roots.contains(&raw);
-      let is_ev_root = ev_roots.contains(&raw);
-      let is_model_root = model_roots.contains(&raw);
-      let role_opt = pre.role_by_addr.get(&raw).copied();
-      let is_ixvm_only_op = role_opt.is_some_and(is_ixvm_only_native_op);
-      if (is_full_root || is_model_root || is_ev_root)
-        && let Some(deps) = env.models.deps.get(&addr)
-      {
-        for dep in deps {
-          if const_exists(env, dep) {
-            promote(
-              *dep.as_bytes(),
-              model_roots,
-              &mut expanded,
-              needed,
-              queue,
-            );
-          }
-        }
-      }
-      let Some(meta) = lookup_closure_meta(
-        env,
-        &addr,
-        is_full_root || is_ev_root || is_model_root || is_ixvm_only_op,
-      ) else {
-        continue;
-      };
-      let is_model = is_model_root || meta.is_model_record;
-      if let Some(block) = meta.owner_block {
-        let block_raw = *block.as_bytes();
-        if is_ev_root && (meta.is_dprj || meta.is_rprj) {
-          promote(block_raw, ev_roots, &mut expanded, needed, queue);
-        } else if is_model
-          || (is_full_root && env.models.deps.contains_key(&block))
-        {
-          promote(block_raw, model_roots, &mut expanded, needed, queue);
-        } else if is_full_root {
-          promote(block_raw, full_ref_roots, &mut expanded, needed, queue);
-        } else if !meta.is_dprj || is_ixvm_only_op {
-          // Assumed `.dPrj` loads its parent block lazily via
-          // `loadBlockCachedCircuit` without emitting sibling members.
-          push_needed(block_raw, needed, queue);
-        } else if let Some(lazy_blk) = env.consts.get(&block)
-          && let Ok(blk_c) = lazy_blk.value().get()
-        {
-          for r in &blk_c.refs {
-            let r_raw = *r.as_bytes();
-            if pre
-              .role_by_addr
-              .get(&r_raw)
-              .copied()
-              .is_some_and(is_ixvm_native_op)
-              && const_exists(env, r)
-            {
-              push_needed(r_raw, needed, queue);
-            }
-          }
-        }
-      }
-      if is_full_root || is_ev_root || is_model || is_ixvm_only_op {
-        for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
-          if let Some(&imp_raw) = pre.addr_by_role.get(&imp) {
-            push_needed(imp_raw, needed, queue);
-          }
-        }
-        let abbrev_depth = if is_ev_root || is_ixvm_only_op {
-          16
-        } else if is_model {
-          4
-        } else if meta.has_prop_struct_indc {
-          2
-        } else {
-          0
-        };
-        for edge in &meta.closure_edges {
-          if const_exists(env, edge) {
-            let e_raw = *edge.as_bytes();
-            if env.models.records.contains_key(edge) {
-              promote(e_raw, model_roots, &mut expanded, needed, queue);
-            } else {
-              push_needed(e_raw, needed, queue);
-            }
-            if abbrev_depth > 0 {
-              push_defn(
-                e_raw,
-                abbrev_depth,
-                &mut defn_best_depth,
-                &mut defn_queue,
-              );
-            }
-          }
-        }
-      } else if meta.has_prop_struct_indc || meta.has_undecided_binders {
-        let abbrev_depth = if meta.has_prop_struct_indc { 2 } else { 0 };
-        for r in &meta.refs {
-          if const_exists(env, r) {
-            let r_raw = *r.as_bytes();
-            push_needed(r_raw, needed, queue);
-            if abbrev_depth > 0 {
-              push_defn(
-                r_raw,
-                abbrev_depth,
-                &mut defn_best_depth,
-                &mut defn_queue,
-              );
-            }
-          }
-        }
-      } else if meta.is_recr_or_has_recr {
-        // Assumed recursors only need their major inductive `IPrj` (and its
-        // parent block) for `majorIndInfoCircuit`.
-        for r in &meta.refs {
-          if is_iprj_const(env, r) {
-            push_needed(*r.as_bytes(), needed, queue);
-          }
-        }
-      } else if role_opt.is_some_and(|r| (48..=55).contains(&r.index())) {
-        // Assumed `Nat.div..Nat.shiftRight` op (e.g. `Nat.div` -> `Nat.div.go`
-        // -> `WellFounded.Nat.fix` -> `WellFounded.Nat.fix.go`, `Nat.xor` ->
-        // `Nat.bitwise` -> `Nat.bitwise._unary`): expand ONLY its unfoldable
-        // body up to 6 hops without pulling `.proof` evidence theorems.
-        push_defn(raw, 6, &mut defn_best_depth, &mut defn_queue);
-      } else if meta.is_unfoldable_defn {
-        // Assumed unfoldable wrapper (e.g. `instAddInt` -> `Int.add`,
-        // `String.length` -> `String.utf8ByteSize`): hand-written `IxVM` can
-        // reduce a referenced `prim_family` op natively before `Ingress::get_ci`.
-        for r in &meta.refs {
-          let r_raw = *r.as_bytes();
-          if pre
-            .role_by_addr
-            .get(&r_raw)
-            .copied()
-            .is_some_and(is_ixvm_native_op)
-            && const_exists(env, r)
-          {
-            push_needed(r_raw, needed, queue);
-          }
-        }
-      }
-    }
-
-    let Some((raw, depth)) = defn_queue.pop() else {
-      break;
-    };
-    if depth == 0 {
-      continue;
-    }
-    if defn_best_depth.get(&raw).copied().unwrap_or(0) > depth {
-      continue;
-    }
-    let Ok(addr) = Address::from_slice(&raw) else {
-      continue;
-    };
-    let Some(meta) = lookup_closure_meta(env, &addr, false) else {
-      continue;
-    };
-    if meta.is_dprj || meta.is_rprj {
-      if let Some(block) = meta.owner_block {
-        let block_raw = *block.as_bytes();
-        push_needed(block_raw, needed, queue);
-        push_defn(block_raw, depth, &mut defn_best_depth, &mut defn_queue);
-      }
-    } else if meta.is_unfoldable_defn || meta.is_recr_or_has_recr {
-      let targets = if meta.closure_edges.is_empty() {
-        &meta.refs
-      } else {
-        &meta.closure_edges
-      };
-      for r in targets {
-        if const_exists(env, r) {
-          let r_raw = *r.as_bytes();
-          push_needed(r_raw, needed, queue);
-          if depth > 1 {
-            push_defn(
-              r_raw,
-              depth - 1,
-              &mut defn_best_depth,
-              &mut defn_queue,
-            );
-          }
-        }
-      }
-    } else {
-      // Assumed theorem / opaque / axiom reached inside an unfolded body:
-      // follow ONLY its type-signature refs (skipping proof bodies) so
-      // helper types like `Ne` -> `Not` -> `False` resolve cleanly.
-      for r in lookup_const_typ_refs(env, &addr) {
-        if const_exists(env, &r) {
-          let r_raw = *r.as_bytes();
-          push_needed(r_raw, needed, queue);
-          if depth > 1 {
-            push_defn(
-              r_raw,
-              depth - 1,
-              &mut defn_best_depth,
-              &mut defn_queue,
-            );
-          }
-        }
-      }
-    }
-  }
-}
-
-/// Precompute the static role-table & evidence closure (`binding_roots` +
-/// `roleIdx >= 40` + `.proof` evidence). NEVER added to the default per-shard
-/// allowlist; used ONLY as a 1-probe candidate partitioner during healing.
-fn build_static_role_hint(
-  env: &ixon::Env,
-  pre: &PrecomputedEnv,
-) -> HashSet<[u8; 32]> {
-  let roots = binding_roots(env);
-  if roots.is_empty() {
-    return HashSet::new();
-  }
-  let mut needed: HashSet<[u8; 32]> = HashSet::with_capacity(roots.len() * 4);
-  let mut queue: Vec<[u8; 32]> = Vec::with_capacity(roots.len() * 4);
-  let mut full_ref_roots: HashSet<[u8; 32]> = HashSet::new();
-  let mut model_roots: HashSet<[u8; 32]> = HashSet::new();
-  let mut ev_roots: HashSet<[u8; 32]> = HashSet::new();
-  for addr in &roots {
-    let raw = *addr.as_bytes();
-    if needed.insert(raw) {
-      queue.push(raw);
-    }
-    if let Some(&role) = pre.role_by_addr.get(&raw) {
-      if (48..=55).contains(&role.index()) {
-        ev_roots.insert(raw);
-        if let Some(proofs) = pre.ev_proofs_by_role.get(&role) {
-          for &p_raw in proofs {
-            ev_roots.insert(p_raw);
-            if needed.insert(p_raw) {
-              queue.push(p_raw);
-            }
-          }
-        }
-      } else if role.index() >= 40 {
-        ev_roots.insert(raw);
-      }
-    } else {
-      ev_roots.insert(raw);
-    }
-  }
-  run_closure_worklist(
-    env,
-    pre,
-    &mut needed,
-    &mut queue,
-    &mut full_ref_roots,
-    &mut model_roots,
-    &mut ev_roots,
-  );
-  needed
-}
-
-/// Close the observed minimal channel-2 constant set with structural
-/// dependencies that compiled `ClaimVerify` / `FinalCheck` inspects beyond
-/// hand-written `IxVM`:
-/// - direct `closure_edges` + literal implicit roles (`litImplicitRoles`) of
-///   every owned constant (required upfront by `constsResolveIdx`),
-/// - parent `blockAddr` for projections (`.iPrj`/`.cPrj`/`.rPrj`; assumed
-///   `.dPrj` skips its parent block to match `loadBlockCachedCircuit`),
-/// - `IPrj` major-inductive refs on assumed recursors (`majorIndInfoCircuit`),
-/// - direct `refs` of constants with `BinderNode::Undecided`
-///   (`finalizeAssumedExpr`) and `Prop`-valued 1-ctor zero-index structs
-///   (`evalOne == 0`, + 2 hops for `inferStructFieldSortsAssumed`; `Type`
-///   structs are skipped),
-/// - unfoldable body (+ theorem-type) closure ONLY of actually observed /
-///   wrapper-referenced `IxVM`-only native ops (`String`/`Char`, `BitVec`,
-///   `Int` families 2/3/6) and 2-hop body of observed `Nat.div..Nat.shiftRight`
-///   ops (without pulling `.proof` evidence theorems),
-/// - model-advice closure (`env.models.deps` / `env.models.records`) ONLY for
-///   owned modeled inductive blocks (`loadModelAdviceCircuit`),
-/// - `roleImplicitRoles` + role `.proof` evidence closure ONLY when `owned`
-///   actually contains that bound role (`evProofAddrsForDivMod` / `certifyNatEqsFinal`).
-fn expand_lazy_assumed_closure(
-  env: &ixon::Env,
-  pre: &PrecomputedEnv,
-  owned: &[Address],
-  observed: &HashSet<[u8; 32]>,
-) -> HashSet<[u8; 32]> {
-  let mut needed = HashSet::with_capacity(observed.len() + owned.len());
-  let mut queue: Vec<[u8; 32]> = Vec::with_capacity(observed.len() + owned.len());
-  for &raw in observed {
-    if needed.insert(raw) {
-      queue.push(raw);
-    }
-  }
-  let mut full_ref_roots: HashSet<[u8; 32]> =
-    HashSet::with_capacity(owned.len());
-  let mut model_roots: HashSet<[u8; 32]> = HashSet::new();
-  let mut ev_roots: HashSet<[u8; 32]> = HashSet::new();
-
-  for addr in owned {
-    let raw = *addr.as_bytes();
-    full_ref_roots.insert(raw);
-    if needed.insert(raw) {
-      queue.push(raw);
-    }
-    if let Some(&role) = pre.role_by_addr.get(&raw) {
-      for &imp in role_implicit_roles(role) {
-        if let Some(&imp_raw) = pre.addr_by_role.get(&imp)
-          && needed.insert(imp_raw)
-        {
-          queue.push(imp_raw);
-        }
-      }
-      if (48..=55).contains(&role.index()) {
-        ev_roots.insert(raw);
-        if let Some(proofs) = pre.ev_proofs_by_role.get(&role) {
-          for &p_raw in proofs {
-            ev_roots.insert(p_raw);
-            if needed.insert(p_raw) {
-              queue.push(p_raw);
-            }
-          }
-        }
-      } else if role.index() >= 40 {
-        ev_roots.insert(raw);
-      }
-    }
-  }
-
-  run_closure_worklist(
-    env,
-    pre,
-    &mut needed,
-    &mut queue,
-    &mut full_ref_roots,
-    &mut model_roots,
-    &mut ev_roots,
-  );
-  needed
-}
-
-struct HealOutcome {
-  /// Extra addresses discovered to be required beyond `base`, ordered with
-  /// individually isolated `confirmed` items first, followed by any unpruned
-  /// surviving chunks if `max_probes` was reached.
-  added: Vec<[u8; 32]>,
-  /// Number of items at the front of `added` individually confirmed minimal.
-  confirmed_count: usize,
-  /// Total oracle probes executed.
-  probes: usize,
-  /// True when every returned item was individually isolated within `max_probes`;
-  /// false when `max_probes` was reached after breadth-first chunk pruning
-  /// (returning the pruned surviving chunks so the set still passes).
-  minimal: bool,
-}
-
-fn find_missing_assumed_chunks<F>(
-  base: &HashSet<[u8; 32]>,
-  initial_chunks: Vec<Vec<[u8; 32]>>,
-  max_probes: usize,
-  mut oracle: F,
-) -> HealOutcome
-where
-  F: FnMut(&HashSet<[u8; 32]>) -> bool,
-{
-  let mut confirmed: Vec<[u8; 32]> = Vec::new();
-  let mut active: VecDeque<Vec<[u8; 32]>> = VecDeque::new();
-  for chunk in initial_chunks {
-    if chunk.len() == 1 {
-      confirmed.push(chunk[0]);
-    } else if !chunk.is_empty() {
-      active.push_back(chunk);
-    }
-  }
-  let mut probes = 0usize;
-
-  let probe_without = |confirmed: &[[u8; 32]],
-                       active: &VecDeque<Vec<[u8; 32]>>,
-                       extra: &[[u8; 32]],
-                       probes: &mut usize,
-                       oracle: &mut F|
-   -> bool {
-    let active_len: usize = active.iter().map(Vec::len).sum();
-    let mut trial = HashSet::with_capacity(
-      base.len() + confirmed.len() + active_len + extra.len(),
-    );
-    trial.extend(base.iter().copied());
-    trial.extend(confirmed.iter().copied());
-    for chunk in active {
-      trial.extend(chunk.iter().copied());
-    }
-    trial.extend(extra.iter().copied());
-    *probes += 1;
-    oracle(&trial)
-  };
-
-  while let Some(chunk) = active.pop_front() {
-    if chunk.len() <= 1 {
-      confirmed.extend(chunk);
-      continue;
-    }
-    if probes >= max_probes {
-      active.push_front(chunk);
-      break;
-    }
-    let mid = chunk.len() / 2;
-    let (left, right) = chunk.split_at(mid);
-    // Probe 1: try discarding `right` completely.
-    if probe_without(&confirmed, &active, left, &mut probes, &mut oracle) {
-      if left.len() == 1 {
-        confirmed.push(left[0]);
-      } else {
-        active.push_back(left.to_vec());
-      }
-      continue;
-    }
-    // `right` is needed. If budget exhausted, keep both halves intact.
-    if probes >= max_probes {
-      active.push_back(left.to_vec());
-      active.push_back(right.to_vec());
-      break;
-    }
-    // Probe 2: try discarding `left` completely.
-    if probe_without(&confirmed, &active, right, &mut probes, &mut oracle) {
-      if right.len() == 1 {
-        confirmed.push(right[0]);
-      } else {
-        active.push_back(right.to_vec());
-      }
-    } else {
-      // Both `left` and `right` contain at least one required element.
-      if left.len() == 1 {
-        confirmed.push(left[0]);
-      } else {
-        active.push_back(left.to_vec());
-      }
-      if right.len() == 1 {
-        confirmed.push(right[0]);
-      } else {
-        active.push_back(right.to_vec());
-      }
-    }
-  }
-
-  let minimal = active.is_empty();
-  confirmed.sort_unstable();
-  confirmed.dedup();
-  let confirmed_count = confirmed.len();
-  let mut surviving: Vec<[u8; 32]> = Vec::new();
-  for chunk in active {
-    surviving.extend(chunk);
-  }
-  surviving.sort_unstable();
-  surviving.dedup();
-  let confirmed_set: HashSet<[u8; 32]> = confirmed.iter().copied().collect();
-  let mut added = confirmed;
-  for raw in surviving {
-    if !confirmed_set.contains(&raw) {
-      added.push(raw);
-    }
-  }
-  HealOutcome { added, confirmed_count, probes, minimal }
-}
-
-/// Breadth-first group-testing divide-and-conquer delta debugger for an
-/// incomplete Channel-8 lazy-assumed allowlist. Assumes `oracle(base) == false`,
-/// `oracle(base ∪ candidates) == true`, and monotonicity under set inclusion.
-///
-/// Unlike one-by-one binary search, splitting active chunks in BFS order prunes
-/// empty halves/quarters/eighths across the ENTIRE candidate range simultaneously
-/// so even when `max_probes` is reached on a shard with many misses, the
-/// surviving set stays compact instead of dumping unbisected candidates.
-fn find_missing_assumed<F>(
-  base: &HashSet<[u8; 32]>,
-  candidates: &[[u8; 32]],
-  max_probes: usize,
-  oracle: F,
-) -> HealOutcome
-where
-  F: FnMut(&HashSet<[u8; 32]>) -> bool,
-{
-  if candidates.is_empty() {
-    return HealOutcome {
-      added: Vec::new(),
-      confirmed_count: 0,
-      probes: 0,
-      minimal: false,
-    };
-  }
-  find_missing_assumed_chunks(base, vec![candidates.to_vec()], max_probes, oracle)
-}
-
-/// Two-partition delta debugger that tests whether `hint_cands` alone suffices
-/// in 1 probe (discarding `rest_cands` immediately when true) before falling
-/// back to BFS over the necessary partition(s). Returns `(outcome, shrunk_to_hint)`.
-fn find_missing_assumed_partitioned<F>(
-  base: &HashSet<[u8; 32]>,
-  hint_cands: &[[u8; 32]],
-  rest_cands: &[[u8; 32]],
-  max_probes: usize,
-  mut oracle: F,
-) -> (HealOutcome, bool)
-where
-  F: FnMut(&HashSet<[u8; 32]>) -> bool,
-{
-  if hint_cands.is_empty() {
-    return (find_missing_assumed(base, rest_cands, max_probes, oracle), false);
-  }
-  if rest_cands.is_empty() {
-    return (find_missing_assumed(base, hint_cands, max_probes, oracle), false);
-  }
-
-  let mut used_probes = 0usize;
-  let mut initial_chunks: Vec<Vec<[u8; 32]>> = Vec::with_capacity(2);
-  let mut shrunk_to_hint = false;
-
-  if used_probes < max_probes {
-    let mut trial = HashSet::with_capacity(base.len() + hint_cands.len());
-    trial.extend(base.iter().copied());
-    trial.extend(hint_cands.iter().copied());
-    used_probes += 1;
-    if oracle(&trial) {
-      shrunk_to_hint = true;
-      initial_chunks.push(hint_cands.to_vec());
-    } else if used_probes < max_probes {
-      let mut trial_rest = HashSet::with_capacity(base.len() + rest_cands.len());
-      trial_rest.extend(base.iter().copied());
-      trial_rest.extend(rest_cands.iter().copied());
-      used_probes += 1;
-      if oracle(&trial_rest) {
-        initial_chunks.push(rest_cands.to_vec());
-      } else {
-        // Both probes returned false -> BOTH partitions strictly contain at
-        // least one required item, preserving the chunk invariant.
-        initial_chunks.push(hint_cands.to_vec());
-        initial_chunks.push(rest_cands.to_vec());
-      }
-    } else {
-      let mut combined = Vec::with_capacity(hint_cands.len() + rest_cands.len());
-      combined.extend_from_slice(hint_cands);
-      combined.extend_from_slice(rest_cands);
-      initial_chunks.push(combined);
-    }
-  } else {
-    let mut combined = Vec::with_capacity(hint_cands.len() + rest_cands.len());
-    combined.extend_from_slice(hint_cands);
-    combined.extend_from_slice(rest_cands);
-    initial_chunks.push(combined);
-  }
-
-  let mut outcome = find_missing_assumed_chunks(
-    base,
-    initial_chunks,
-    max_probes.saturating_sub(used_probes),
-    oracle,
-  );
-  outcome.probes += used_probes;
-  (outcome, shrunk_to_hint)
-}
-
 struct CompiledCtx<'a, 'b, 'c> {
   shard_id: u32,
   program: &'a CheckedProgram<NativeField<Val>>,
@@ -2283,6 +1046,8 @@ type CompiledExecPayload = (FftSummary, usize, u64, Vec<usize>);
 
 struct CompiledExecResult {
   outcome: Result<CompiledExecPayload, String>,
+  demand_exec_ms: f64,
+  lean_exec_ms: f64,
   exec_ms: f64,
   ch2_constants: usize,
 }
@@ -2358,251 +1123,131 @@ fn run_compiled_exec(
   };
   drop(hints);
   release_host_memory();
-  Ok(CompiledExecResult { outcome, exec_ms, ch2_constants: obs.len() })
+  Ok(CompiledExecResult {
+    outcome,
+    demand_exec_ms: 0.0,
+    lean_exec_ms: exec_ms,
+    exec_ms,
+    ch2_constants: obs.len(),
+  })
 }
 
-fn probe_compiled_pass(
-  ctx: &CompiledCtx<'_, '_, '_>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
-  observe_ch2: bool,
-) -> (bool, HashSet<[u8; 32]>) {
-  let obs = observe_ch2.then(|| Arc::new(ixvm::InfoKeyObserver::new()));
-  let Ok(hints) = ixvm::prepare_advice_with_shared_and_lazy(
-    ctx.program,
-    ctx.advice,
-    ctx.shared_advice,
-    needed_assumed,
-    obs.as_ref().map(Arc::clone),
-  ) else {
-    return (false, HashSet::new());
-  };
-  let passed = matches!(
-    execute_hints_with_budget(&hints, ctx.args.to_vec(), ctx.budget_bytes),
-    Ok(rec) if rec.output.is_empty()
-  );
-  drop(hints);
-  release_host_memory();
-  let observed = obs.map_or_else(HashSet::new, |o| o.snapshot_ch2());
-  (passed, observed)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_compiled_with_healing(
+/// Run the compiled `IxVM` artifact on one shard/block.
+///
+/// - When `lazy_assumed == false` (`--no-lazy-assumed`), executes a single
+///   eager pass (`demand_exec_ms = 0`, `lean_exec_ms = exec_ms`).
+/// - When `lazy_assumed == true`, executes Pass 1 (eager demand extraction via
+///   [`crate::lazy_assumed::FinalTrieLocator`], timed as `demand_exec_ms`)
+///   followed by a single Pass 2 lean run under the extracted allowlist (timed
+///   as `lean_exec_ms`), with `exec_ms = demand_exec_ms + lean_exec_ms`.
+///   There is zero probe-healing and zero fallback to eager or hand-written
+///   `IxVM`: any lean rejection fails loudly.
+fn run_compiled_shard(
   env: &ixon::Env,
   pre: &PrecomputedEnv,
-  names: &NameIndex,
-  label: &str,
   owned: &[Address],
-  hand_obs: &ixvm::InfoKeyObserver,
   lazy_assumed: bool,
-  heal_max_probes: usize,
-  hand_succeeded: bool,
   collect_fn_rows: bool,
   collect_lazy_cache: bool,
-  global_healed: &Mutex<HashSet<[u8; 32]>>,
   comp_ctx: &CompiledCtx<'_, '_, '_>,
-) -> Result<(CompiledExecResult, Vec<[u8; 32]>, Vec<[u8; 32]>), String> {
-  let mut pre_eager_ch2: Option<HashSet<[u8; 32]>> = None;
-  let mut closed_opt: Option<HashSet<[u8; 32]>> = if lazy_assumed {
-    if let Some(locator) = comp_ctx.locator {
-      // Self-contained compiled Channel-8 demand extraction: run ONE eager
-      // compiled execution, inspect `KeyTrie.find?` directly on compiled
-      // `IxCK`, and derive the closed allowlist with ZERO hand-written `IxVM`
-      // dependency!
-      let eager_obs = Arc::new(ixvm::InfoKeyObserver::new());
-      let eager_hints = ixvm::prepare_advice_with_shared_and_lazy(
-        comp_ctx.program,
-        comp_ctx.advice,
-        comp_ctx.shared_advice,
-        None,
-        Some(Arc::clone(&eager_obs)),
-      )
-      .map_err(|e| {
-        format!("shard {}: compiled eager hint prep failed: {e}", comp_ctx.shard_id)
-      })?;
-      let t_eager = Instant::now();
-      let eager_res = execute_hints_with_budget(
-        &eager_hints,
-        comp_ctx.args.to_vec(),
-        comp_ctx.budget_bytes,
-      );
-      let eager_ms = t_eager.elapsed().as_secs_f64() * 1_000.0;
-      let eager_rec = match eager_res {
-        Ok(rec) if rec.output.is_empty() => rec,
-        Ok(rec) => {
-          drop(rec);
-          drop(eager_hints);
-          release_host_memory();
-          return Ok((
-            CompiledExecResult {
-              outcome: Err(
-                "compiled verifier returned non-empty output".to_owned(),
-              ),
-              exec_ms: eager_ms,
-              ch2_constants: eager_obs.len(),
-            },
-            Vec::new(),
-            Vec::new(),
-          ));
-        },
-        Err(err) => {
-          drop(eager_hints);
-          release_host_memory();
-          return Ok((
-            CompiledExecResult {
-              outcome: Err(err),
-              exec_ms: eager_ms,
-              ch2_constants: eager_obs.len(),
-            },
-            Vec::new(),
-            Vec::new(),
-          ));
-        },
-      };
-      let extracted = locator.extract_needed_assumed(
-        comp_ctx.program.field(),
-        env,
-        &pre.roles,
-        owned,
-        &eager_rec,
-      );
-      drop(eager_rec);
+) -> Result<(CompiledExecResult, Vec<[u8; 32]>), String> {
+  if !lazy_assumed {
+    let res = run_compiled_exec(comp_ctx, None, collect_fn_rows)?;
+    return Ok((res, Vec::new()));
+  }
+  let locator = comp_ctx.locator.ok_or_else(|| {
+    format!(
+      "shard {}: lazy_assumed enabled without self-contained FinalTrieLocator",
+      comp_ctx.shard_id
+    )
+  })?;
+
+  let eager_obs = Arc::new(ixvm::InfoKeyObserver::new());
+  let eager_hints = ixvm::prepare_advice_with_shared_and_lazy(
+    comp_ctx.program,
+    comp_ctx.advice,
+    comp_ctx.shared_advice,
+    None,
+    Some(Arc::clone(&eager_obs)),
+  )
+  .map_err(|e| {
+    format!(
+      "shard {}: compiled eager hint prep failed: {e}",
+      comp_ctx.shard_id
+    )
+  })?;
+  let t_demand = Instant::now();
+  let eager_res = execute_hints_with_budget(
+    &eager_hints,
+    comp_ctx.args.to_vec(),
+    comp_ctx.budget_bytes,
+  );
+  let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+  let eager_rec = match eager_res {
+    Ok(rec) if rec.output.is_empty() => rec,
+    Ok(rec) => {
+      drop(rec);
       drop(eager_hints);
       release_host_memory();
-      pre_eager_ch2 = Some(eager_obs.snapshot_ch2());
-      let mut closed = extracted.needed;
-      if let Ok(shared) = global_healed.lock() {
-        closed.extend(shared.iter().copied());
-      }
-      Some(closed)
-    } else if hand_succeeded {
-      let observed = hand_obs.snapshot_ch2();
-      let mut closed =
-        expand_lazy_assumed_closure(env, pre, owned, &observed);
-      if let Ok(shared) = global_healed.lock() {
-        closed.extend(shared.iter().copied());
-      }
-      Some(closed)
-    } else {
-      None
-    }
-  } else {
-    None
+      return Ok((
+        CompiledExecResult {
+          outcome: Err(
+            "compiled verifier returned non-empty output (demand pass)"
+              .to_owned(),
+          ),
+          demand_exec_ms,
+          lean_exec_ms: 0.0,
+          exec_ms: demand_exec_ms,
+          ch2_constants: eager_obs.len(),
+        },
+        Vec::new(),
+      ));
+    },
+    Err(err) => {
+      drop(eager_hints);
+      release_host_memory();
+      return Ok((
+        CompiledExecResult {
+          outcome: Err(err),
+          demand_exec_ms,
+          lean_exec_ms: 0.0,
+          exec_ms: demand_exec_ms,
+          ch2_constants: eager_obs.len(),
+        },
+        Vec::new(),
+      ));
+    },
   };
-  let mut healed_assumed: Vec<[u8; 32]> = Vec::new();
+  let extracted = locator.extract_needed_assumed(
+    comp_ctx.program.field(),
+    env,
+    &pre.roles,
+    owned,
+    &eager_rec,
+  );
+  drop(eager_rec);
+  drop(eager_hints);
+  release_host_memory();
 
-  let mut comp_run = run_compiled_exec(
-    comp_ctx,
-    closed_opt.as_ref().map(|s| Arc::new(s.clone())),
-    collect_fn_rows,
-  )?;
-
-  if comp_run.outcome.is_err()
-    && let Some(mut closed) = closed_opt.take()
-  {
-    let mut added_from_global = false;
-    if let Ok(shared) = global_healed.lock() {
-      for &raw in shared.iter() {
-        if closed.insert(raw) {
-          added_from_global = true;
-        }
-      }
-    }
-    if added_from_global {
-      comp_run = run_compiled_exec(
-        comp_ctx,
-        Some(Arc::new(closed.clone())),
-        collect_fn_rows,
-      )?;
-    }
-    if comp_run.outcome.is_err() {
-      let (eager_ok, eager_ch2) = match pre_eager_ch2.take() {
-        Some(ch2) => (true, ch2),
-        None => probe_compiled_pass(comp_ctx, None, true),
-      };
-      if eager_ok {
-        let mut candidates: Vec<[u8; 32]> =
-          eager_ch2.into_iter().filter(|a| !closed.contains(a)).collect();
-        candidates.sort_unstable();
-        if !candidates.is_empty() {
-          let mut hint_cands: Vec<[u8; 32]> = Vec::new();
-          let mut rest_cands: Vec<[u8; 32]> = Vec::new();
-          for &raw in &candidates {
-            if pre.static_role_hint.contains(&raw) {
-              hint_cands.push(raw);
-            } else {
-              rest_cands.push(raw);
-            }
-          }
-          let (heal, shrunk_to_hint) = find_missing_assumed_partitioned(
-            &closed,
-            &hint_cands,
-            &rest_cands,
-            heal_max_probes,
-            |trial| {
-              probe_compiled_pass(
-                comp_ctx,
-                Some(Arc::new(trial.clone())),
-                false,
-              )
-              .0
-            },
-          );
-          let show_n = heal.added.len().min(MAX_HEAL_LOG_ITEMS);
-          let summary: Vec<String> = heal
-            .added
-            .iter()
-            .take(show_n)
-            .map(|raw| names.describe_const(env, raw))
-            .collect();
-          let suffix = if heal.added.len() > show_n {
-            format!(", ... (+{} more)", heal.added.len() - show_n)
-          } else {
-            String::new()
-          };
-          let shrink_note = if shrunk_to_hint {
-            format!(" hint_shrunk={}->{}", candidates.len(), hint_cands.len())
-          } else {
-            String::new()
-          };
-          eprintln!(
-            "[fft-compare] {label}: healed +{} missing assumed constant(s) in {} probe(s) (minimal={}, confirmed={}, candidates={}, max_probes={heal_max_probes}{shrink_note}): {}{suffix}",
-            heal.added.len(),
-            heal.probes,
-            heal.minimal,
-            heal.confirmed_count,
-            candidates.len(),
-            summary.join(", "),
-          );
-          closed.extend(heal.added.iter().copied());
-          if heal.minimal
-            && let Ok(mut shared) = global_healed.lock()
-          {
-            shared.extend(heal.added.iter().copied());
-          }
-          healed_assumed = heal.added;
-          comp_run = run_compiled_exec(
-            comp_ctx,
-            Some(Arc::new(closed.clone())),
-            collect_fn_rows,
-          )?;
-        }
-      }
-    }
-    closed_opt = Some(closed);
-  }
-
-  let lazy_assumed_addrs = if collect_lazy_cache
-    && let Some(closed) = closed_opt
-  {
-    let mut list: Vec<[u8; 32]> = closed.into_iter().collect();
+  let lazy_assumed_addrs = if collect_lazy_cache {
+    let mut list: Vec<[u8; 32]> = extracted.needed.iter().copied().collect();
     list.sort_unstable();
     list
   } else {
     Vec::new()
   };
 
-  Ok((comp_run, lazy_assumed_addrs, healed_assumed))
+  let mut comp_run = run_compiled_exec(
+    comp_ctx,
+    Some(Arc::new(extracted.needed)),
+    collect_fn_rows,
+  )?;
+  comp_run.demand_exec_ms = demand_exec_ms;
+  comp_run.exec_ms = demand_exec_ms + comp_run.lean_exec_ms;
+  if let Err(err) = comp_run.outcome {
+    comp_run.outcome = Err(format!("self-contained ch8 lean pass failed: {err}"));
+  }
+  Ok((comp_run, lazy_assumed_addrs))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2612,11 +1257,9 @@ fn execute_shard(
   names: &NameIndex,
   task: &ShardTask,
   lazy_assumed: bool,
-  heal_max_probes: usize,
   continue_on_error: bool,
   collect_fn_rows: bool,
   collect_lazy_cache: bool,
-  global_healed: &Mutex<HashSet<[u8; 32]>>,
   compiled_prog: &CheckedProgram<NativeField<Val>>,
   compiled_backend: &Backend<'_, '_, NativeField<Val>>,
   compiled_advice: Option<&PreparedAdviceProgram<NativeField<Val>>>,
@@ -2695,26 +1338,20 @@ fn execute_shard(
     advice: &advice,
     args: &args,
   };
-  let shard_label = format!("shard {}", task.shard_id);
-  let (comp_run, lazy_assumed_addrs, healed_assumed) =
-    run_compiled_with_healing(
-      env.env(),
-      pre,
-      names,
-      &shard_label,
-      &owned,
-      &hand_info_obs,
-      lazy_assumed,
-      heal_max_probes,
-      hand_ok.is_ok(),
-      collect_fn_rows,
-      collect_lazy_cache,
-      global_healed,
-      &comp_ctx,
-    )?;
+  let (comp_run, lazy_assumed_addrs) = run_compiled_shard(
+    env.env(),
+    pre,
+    &owned,
+    lazy_assumed,
+    collect_fn_rows,
+    collect_lazy_cache,
+    &comp_ctx,
+  )?;
 
   let CompiledExecResult {
     outcome: comp_ok,
+    demand_exec_ms: compiled_demand_exec_ms,
+    lean_exec_ms: compiled_lean_exec_ms,
     exec_ms: compiled_exec_ms,
     ch2_constants: compiled_ch2_constants,
   } = comp_run;
@@ -2741,6 +1378,8 @@ fn execute_shard(
       claim_digest_bytes,
       compiled_fft,
       handwritten_fft,
+      compiled_demand_exec_ms,
+      compiled_lean_exec_ms,
       compiled_exec_ms,
       handwritten_exec_ms,
       compiled_queries,
@@ -2751,7 +1390,6 @@ fn execute_shard(
       handwritten_ch2_constants,
       compiled_fn_rows,
       lazy_assumed_addrs,
-      healed_assumed,
       decl_sample,
     }))),
     (comp_res, hand_res) => Ok(ShardExecStatus::Failed(Box::new(ShardFailRow {
@@ -2772,9 +1410,7 @@ fn execute_drill_block(
   shard_id: u32,
   block: &Address,
   lazy_assumed: bool,
-  heal_max_probes: usize,
   drill_block_budget_bytes: Option<usize>,
-  global_healed: &Mutex<HashSet<[u8; 32]>>,
   compiled_prog: &CheckedProgram<NativeField<Val>>,
   compiled_backend: &Backend<'_, '_, NativeField<Val>>,
   compiled_advice: Option<&PreparedAdviceProgram<NativeField<Val>>>,
@@ -2801,7 +1437,8 @@ fn execute_drill_block(
   let block_hex = block.hex();
   let kind = describe_const_kind(env.env(), &raw);
   let label = names.label(&raw).unwrap_or_else(|| short_addr_hex(&raw));
-  let is_modeled = env.env().models.payloads.contains_key(block);
+  let is_modeled =
+    env.env().models.payloads.get(block).is_some_and(|v| !v.is_empty());
   eprintln!(
     "[fft-compare] [drill s{shard_id}] START {label} ({}, {kind}, modeled={is_modeled}, owned={})",
     short_hex(&block_hex),
@@ -2856,24 +1493,19 @@ fn execute_drill_block(
     advice: &advice,
     args: &args,
   };
-  let block_label = format!("drill s{shard_id} {label}");
-  let (comp_run, _, _) = run_compiled_with_healing(
+  let (comp_run, _) = run_compiled_shard(
     env.env(),
     pre,
-    names,
-    &block_label,
     &owned,
-    &hand_obs,
     lazy_assumed,
-    heal_max_probes,
-    hand_ok.is_ok(),
     false,
     false,
-    global_healed,
     &comp_ctx,
   )?;
   let CompiledExecResult {
     outcome: comp_ok,
+    demand_exec_ms: compiled_demand_exec_ms,
+    lean_exec_ms: compiled_lean_exec_ms,
     exec_ms: compiled_exec_ms,
     ch2_constants: compiled_ch2_constants,
   } = comp_run;
@@ -2887,7 +1519,7 @@ fn execute_drill_block(
         |(rss, hwm)| format!(" rss={rss:.1}G/{hwm:.1}G"),
       );
       eprintln!(
-        "[fft-compare] [drill s{shard_id}] DONE {label}: comp={compiled_exec_ms:.1}ms hw={handwritten_exec_ms:.1}ms ch2={compiled_ch2_constants}/{handwritten_ch2_constants}{mem_str}"
+        "[fft-compare] [drill s{shard_id}] DONE {label}: comp={compiled_exec_ms:.1}ms (dem={compiled_demand_exec_ms:.1}ms+lean={compiled_lean_exec_ms:.1}ms) hw={handwritten_exec_ms:.1}ms ch2={compiled_ch2_constants}/{handwritten_ch2_constants}{mem_str}"
       );
       Ok(DrillBlockStatus::Executed(Box::new(DrillBlockRow {
         block_hex,
@@ -2897,6 +1529,8 @@ fn execute_drill_block(
         owned_constants: owned.len(),
         compiled_fft,
         handwritten_fft,
+        compiled_demand_exec_ms,
+        compiled_lean_exec_ms,
         compiled_exec_ms,
         handwritten_exec_ms,
         compiled_ch2_constants,
@@ -2934,9 +1568,7 @@ fn run_drill_shard(
   shard_id: u32,
   blocks: &[Address],
   lazy_assumed: bool,
-  heal_max_probes: usize,
   drill_block_budget_bytes: Option<usize>,
-  global_healed: &Mutex<HashSet<[u8; 32]>>,
   compiled_prog: &CheckedProgram<NativeField<Val>>,
   compiled_backend: &Backend<'_, '_, NativeField<Val>>,
   compiled_advice: Option<&PreparedAdviceProgram<NativeField<Val>>>,
@@ -2960,9 +1592,7 @@ fn run_drill_shard(
       shard_id,
       block,
       lazy_assumed,
-      heal_max_probes,
       drill_block_budget_bytes,
-      global_healed,
       compiled_prog,
       compiled_backend,
       compiled_advice,
@@ -3013,6 +1643,7 @@ fn prove_side(
   backend: &Backend<'_, '_, NativeField<Val>>,
   shared_advice: Option<&PreparedAdviceProgram<NativeField<Val>>>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  demand_exec_ms: f64,
   advice: &aiur::library::advice::Advice<NativeField<Val>>,
   args: &[Val],
   options: &Options,
@@ -3028,7 +1659,8 @@ fn prove_side(
   let record = hints
     .execute(IXVM_ENTRY, args.to_vec())
     .map_err(|e| format!("shard {shard_id} ({label}): exec failed: {e}"))?;
-  let exec_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+  let lean_exec_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+  let exec_ms = demand_exec_ms + lean_exec_ms;
   if !record.output.is_empty() {
     return Err(format!(
       "shard {shard_id} ({label}): verifier returned non-empty output"
@@ -3069,6 +1701,8 @@ fn prove_side(
   let verify_ms = v0.elapsed().as_secs_f64() * 1_000.0;
   Ok(ProveSideSample {
     fft,
+    demand_exec_ms,
+    lean_exec_ms,
     exec_ms,
     trace_ms: run.trace_seconds * 1_000.0,
     prove_ms: run.proving_seconds * 1_000.0,
@@ -3356,6 +1990,8 @@ fn drill_block_json(b: &DrillBlockRow) -> Value {
     "delta_fft_butterflies": signed_delta(comp_b, hand_b),
     "compiled_fft_butterflies": comp_b,
     "handwritten_fft_butterflies": hand_b,
+    "compiled_demand_exec_ms": b.compiled_demand_exec_ms,
+    "compiled_lean_exec_ms": b.compiled_lean_exec_ms,
     "compiled_exec_ms": b.compiled_exec_ms,
     "handwritten_exec_ms": b.handwritten_exec_ms,
     "compiled_ch2_constants": b.compiled_ch2_constants,
@@ -3420,6 +2056,14 @@ fn shard_row_json(r: &ShardExecRow) -> Value {
   map.insert(
     "handwritten_stage1_words".into(),
     json!(r.handwritten_fft.stage1_words),
+  );
+  map.insert(
+    "compiled_demand_exec_ms".into(),
+    json!(r.compiled_demand_exec_ms),
+  );
+  map.insert(
+    "compiled_lean_exec_ms".into(),
+    json!(r.compiled_lean_exec_ms),
   );
   map.insert("compiled_exec_ms".into(), json!(r.compiled_exec_ms));
   map.insert("handwritten_exec_ms".into(), json!(r.handwritten_exec_ms));
@@ -3523,6 +2167,8 @@ fn drill_report_json(rep: &ShardDrillReport, drill_top: usize) -> Value {
 fn prove_side_json(side: &ProveSideSample, top: usize) -> Value {
   json!({
     "trace_shards": side.trace_shards,
+    "demand_exec_ms": side.demand_exec_ms,
+    "lean_exec_ms": side.lean_exec_ms,
     "exec_ms": side.exec_ms,
     "trace_ms": side.trace_ms,
     "prove_ms": side.prove_ms,
@@ -3624,6 +2270,10 @@ fn aggregate_interpreter_json(rows: &[ShardExecRow]) -> Value {
     .iter()
     .map(|r| u64::try_from(r.handwritten_ch2_constants).unwrap_or(u64::MAX))
     .fold(0u64, u64::saturating_add);
+  let comp_demand_exec_ms_sum: f64 =
+    rows.iter().map(|r| r.compiled_demand_exec_ms).sum();
+  let comp_lean_exec_ms_sum: f64 =
+    rows.iter().map(|r| r.compiled_lean_exec_ms).sum();
   let comp_exec_ms_sum: f64 = rows.iter().map(|r| r.compiled_exec_ms).sum();
   let hand_exec_ms_sum: f64 = rows.iter().map(|r| r.handwritten_exec_ms).sum();
   json!({
@@ -3633,6 +2283,8 @@ fn aggregate_interpreter_json(rows: &[ShardExecRow]) -> Value {
     "handwritten_queries": hand_queries,
     "compiled_instructions": comp_insns,
     "handwritten_instructions": hand_insns,
+    "compiled_demand_exec_ms_sum": comp_demand_exec_ms_sum,
+    "compiled_lean_exec_ms_sum": comp_lean_exec_ms_sum,
     "compiled_exec_ms_sum": comp_exec_ms_sum,
     "handwritten_exec_ms_sum": hand_exec_ms_sum,
   })
@@ -3933,22 +2585,45 @@ fn render_markdown(
       m.blobs,
     );
   }
-  let parity_desc = if failed_rows.is_empty() {
-    "**100% parity** (both accepted)".to_owned()
+  let total_non_empty = rows.len() + failed_rows.len();
+  let drill_passed_blocks: usize =
+    drill_reports.iter().map(|r| r.blocks.len()).sum();
+  let drill_failed_blocks: usize =
+    drill_reports.iter().map(|r| r.failed.len()).sum();
+  let parity_desc = if total_non_empty == 0 {
+    let drill_total = drill_passed_blocks + drill_failed_blocks;
+    if drill_failed_blocks == 0 {
+      format!(
+        "**drill accept parity** ({drill_passed_blocks}/{drill_total} drilled blocks accepted by both)"
+      )
+    } else {
+      format!(
+        "**{drill_passed_blocks}/{drill_total} drilled blocks passed**, **{drill_failed_blocks} failed/OOM**"
+      )
+    }
+  } else if failed_rows.is_empty() && drill_failed_blocks == 0 {
+    format!(
+      "**accept parity** ({}/{total_non_empty} non-empty shards accepted by both; positive-claim accept check)",
+      rows.len()
+    )
+  } else if drill_failed_blocks == 0 {
+    format!(
+      "**{}/{total_non_empty} shards passed**, **{} failed/OOM**",
+      rows.len(),
+      failed_rows.len()
+    )
   } else {
     format!(
-      "**{}/{} passed**, **{} failed** (`--continue-on-error`)",
+      "**{}/{total_non_empty} shards passed**, **{} shard(s) + {drill_failed_blocks} drilled block(s) failed/OOM**",
       rows.len(),
-      rows.len() + failed_rows.len(),
       failed_rows.len()
     )
   };
   let _ = writeln!(
     md,
-    "- **Shards Executed:** **{}/{}** non-empty ({shards_skipped_empty} empty skipped), {parity_desc}, sweep wall time **{:.2} s**",
+    "- **Shards Attempted:** **{total_non_empty}/{shards_selected}** non-empty ({} passed, {} failed/OOM, {shards_skipped_empty} empty skipped), {parity_desc}, sweep wall time **{sweep_wall_seconds:.2} s**",
     rows.len(),
-    shards_selected,
-    sweep_wall_seconds
+    failed_rows.len(),
   );
   let _ = writeln!(
     md,
@@ -3992,7 +2667,12 @@ fn render_markdown(
     .iter()
     .map(|r| u64::try_from(r.handwritten_ch2_constants).unwrap_or(u64::MAX))
     .fold(0u64, u64::saturating_add);
-  let comp_exec_s: f64 = rows.iter().map(|r| r.compiled_exec_ms).sum::<f64>() / 1_000.0;
+  let comp_demand_s: f64 =
+    rows.iter().map(|r| r.compiled_demand_exec_ms).sum::<f64>() / 1_000.0;
+  let comp_lean_s: f64 =
+    rows.iter().map(|r| r.compiled_lean_exec_ms).sum::<f64>() / 1_000.0;
+  let comp_exec_s: f64 =
+    rows.iter().map(|r| r.compiled_exec_ms).sum::<f64>() / 1_000.0;
   let hand_exec_s: f64 =
     rows.iter().map(|r| r.handwritten_exec_ms).sum::<f64>() / 1_000.0;
   let exec_ratio = if hand_exec_s > 0.0 { comp_exec_s / hand_exec_s } else { 0.0 };
@@ -4132,9 +2812,18 @@ fn render_markdown(
   );
   let _ = writeln!(
     md,
-    "| Sum CPU Execution Time (s) | {:.2} | {:.2} | {:.2}x |",
-    comp_exec_s, hand_exec_s, exec_ratio,
+    "| Sum CPU Execution Time — Total (s) | {comp_exec_s:.2} | {hand_exec_s:.2} | {exec_ratio:.2}x |",
   );
+  if cfg.lazy_assumed {
+    let _ = writeln!(
+      md,
+      "| Sum CPU Execution Time — Compiled Demand Pass (s) | {comp_demand_s:.2} | - | - |",
+    );
+    let _ = writeln!(
+      md,
+      "| Sum CPU Execution Time — Compiled Lean Pass (s) | {comp_lean_s:.2} | - | - |",
+    );
+  }
 
   write_top_circuits_md(
     &mut md,
@@ -4179,7 +2868,7 @@ fn render_markdown(
     );
     let _ = writeln!(
       md,
-      "| Shard ID | Owned Consts | Comp FFT (M-bfly) | Hand FFT (M-bfly) | Ratio | Comp LDE (M) | Hand LDE (M) | Comp Exec (ms) | Hand Exec (ms) |"
+      "| Shard ID | Owned Consts | Comp FFT (M-bfly) | Hand FFT (M-bfly) | Ratio | Comp LDE (M) | Hand LDE (M) | Comp Exec Total (ms) | Hand Exec (ms) |"
     );
     let _ = writeln!(
       md,
@@ -4187,9 +2876,19 @@ fn render_markdown(
     );
     for &idx in &by_comp_fft[..show] {
       let r = &rows[idx];
+      let comp_exec_str = if cfg.lazy_assumed {
+        format!(
+          "{:.1} ({:.1}+{:.1})",
+          r.compiled_exec_ms,
+          r.compiled_demand_exec_ms,
+          r.compiled_lean_exec_ms
+        )
+      } else {
+        format!("{:.1}", r.compiled_exec_ms)
+      };
       let _ = writeln!(
         md,
-        "| {} | {} | {:.2} | {:.2} | {:.2}x | {:.2} | {:.2} | {:.1} | {:.1} |",
+        "| {} | {} | {:.2} | {:.2} | {:.2}x | {:.2} | {:.2} | {} | {:.1} |",
         r.shard_id,
         r.owned_constants,
         mega(r.compiled_fft.total_fft_butterflies),
@@ -4200,7 +2899,7 @@ fn render_markdown(
         ),
         mega(r.compiled_fft.lde_cells),
         mega(r.handwritten_fft.lde_cells),
-        r.compiled_exec_ms,
+        comp_exec_str,
         r.handwritten_exec_ms,
       );
     }
@@ -4236,24 +2935,33 @@ fn render_markdown(
     );
     let _ = writeln!(
       md,
-      "| Shard ID | Owned | Impl | Trace Shards | Exact FFT (M-bfly) | Trace (ms) | Prove (ms) | ms/G-bfly | Verify (ms) | Proof (MB) |"
+      "| Shard ID | Owned | Impl | Trace Shards | Exact FFT (M-bfly) | Exec (ms) | Trace (ms) | Prove (ms) | ms/G-bfly | Verify (ms) | Proof (MB) |"
     );
     let _ = writeln!(
       md,
-      "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+      "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     );
     for s in &cal.samples {
       for (label, side) in
         [("Compiled (IxCK)", &s.compiled), ("Hand-written", &s.handwritten)]
       {
+        let exec_str = if side.demand_exec_ms > 0.0 {
+          format!(
+            "{:.1} ({:.1}+{:.1})",
+            side.exec_ms, side.demand_exec_ms, side.lean_exec_ms
+          )
+        } else {
+          format!("{:.1}", side.exec_ms)
+        };
         let _ = writeln!(
           md,
-          "| {} | {} | {} | {} | {:.2} | {:.1} | {:.1} | {:.1} | {:.2} | {:.2} |",
+          "| {} | {} | {} | {} | {:.2} | {} | {:.1} | {:.1} | {:.1} | {:.2} | {:.2} |",
           s.shard_id,
           s.owned_constants,
           label,
           side.trace_shards,
           mega(side.fft.total_fft_butterflies),
+          exec_str,
           side.trace_ms,
           side.prove_ms,
           ms_per_gbfly(side.prove_ms, side.fft.total_fft_butterflies),
@@ -4644,23 +3352,30 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     || cfg.shard_range.is_some()
     || cfg.sample_stride > 1
     || cfg.max_shards.is_some();
-  let compiled_locator =
+  let compiled_locator = if cfg.lazy_assumed {
     match crate::lazy_assumed::FinalTrieLocator::locate_verbose(
       &compiled.program,
     ) {
       Ok(loc) => {
         eprintln!(
-          "[fft-compare] self-contained Channel-8 demand locator: enabled (zero hand-written IxVM dependency)"
+          "[fft-compare] self-contained Channel-8 demand locator: enabled ({} KeyTrie handle(s); zero hand-written IxVM dependency)",
+          loc.handle_count()
         );
         Some(loc)
       },
       Err(reason) => {
-        eprintln!(
-          "[fft-compare] self-contained Channel-8 demand locator: unavailable ({reason}; fallback to hand-written ch2)"
-        );
-        None
+        return Err(format!(
+          "self-contained Channel-8 demand locator failed for compiled artifact `{}`: {reason} (pass --no-lazy-assumed for explicit eager mode)",
+          cfg.compiled
+        ));
       },
-    };
+    }
+  } else {
+    eprintln!(
+      "[fft-compare] lazy_assumed disabled (--no-lazy-assumed): running compiled artifact in explicit eager mode"
+    );
+    None
+  };
 
   let tasks: Vec<ShardTask> = if cfg.drill_only {
     eprintln!(
@@ -4711,7 +3426,6 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   let collect_lazy_cache = cfg.dump_lazy_assumed.is_some();
   let sweep_t0 = Instant::now();
   let progress = Mutex::new(SweepProgress::default());
-  let global_healed: Mutex<HashSet<[u8; 32]>> = Mutex::new(HashSet::new());
   let run_sweep_and_drill =
     || -> Result<(Vec<ShardExecStatus>, Vec<ShardDrillReport>), String> {
       let statuses: Vec<ShardExecStatus> = if tasks.is_empty() {
@@ -4728,11 +3442,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
               &names,
               task,
               cfg.lazy_assumed,
-              cfg.heal_max_probes,
               allow_err,
               collect_fn_rows,
               collect_lazy_cache,
-              &global_healed,
               &compiled.program,
               &compiled_stats_backend,
               prepared_advice.as_ref(),
@@ -4821,9 +3533,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
           *drill_id,
           blocks,
           cfg.lazy_assumed,
-          cfg.heal_max_probes,
           cfg.drill_block_budget_bytes,
-          &global_healed,
           &compiled.program,
           &compiled_stats_backend,
           prepared_advice.as_ref(),
@@ -4931,58 +3641,48 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       let args = field.decode(&raw_args)?;
       drop(claim_witness);
 
-      let sample_needed = if cfg.lazy_assumed {
-        let mut closed = if let Some(locator) = &compiled_locator {
-          let eager_hints = ixvm::prepare_advice_with_shared_and_lazy(
-            &compiled.program,
-            &advice,
-            prepared_advice.as_ref(),
-            None,
-            None,
-          )?;
-          let eager_rec = eager_hints
-            .execute(IXVM_ENTRY, args.clone())
-            .map_err(|e| {
-              format!(
-                "shard {}: compiled eager observe failed: {e}",
-                row.shard_id
-              )
-            })?;
-          let extracted = locator.extract_needed_assumed(
-            compiled.program.field(),
-            env.env(),
-            &pre.roles,
-            &owned,
-            &eager_rec,
-          );
-          drop(eager_rec);
-          drop(eager_hints);
-          extracted.needed
-        } else {
-          let obs = Arc::new(ixvm::InfoKeyObserver::new());
-          let hand_obs_hints = ixvm::prepare_advice_with_shared_and_lazy(
-            &handwritten.program,
-            &advice,
-            None,
-            None,
-            Some(Arc::clone(&obs)),
-          )?;
-          let obs_rec = hand_obs_hints
-            .execute(IXVM_ENTRY, args.clone())
-            .map_err(|e| {
-              format!("shard {}: observe exec failed: {e}", row.shard_id)
-            })?;
-          drop(obs_rec);
-          let observed = obs.snapshot_ch2();
-          expand_lazy_assumed_closure(env.env(), &pre, &owned, &observed)
-        };
-        if let Ok(shared) = global_healed.lock() {
-          closed.extend(shared.iter().copied());
+      let (sample_needed, sample_demand_ms) = if cfg.lazy_assumed {
+        let locator = compiled_locator.as_ref().ok_or_else(|| {
+          format!(
+            "shard {}: lazy_assumed enabled without self-contained FinalTrieLocator",
+            row.shard_id
+          )
+        })?;
+        let eager_hints = ixvm::prepare_advice_with_shared_and_lazy(
+          &compiled.program,
+          &advice,
+          prepared_advice.as_ref(),
+          None,
+          None,
+        )?;
+        let t_demand = Instant::now();
+        let eager_rec =
+          eager_hints.execute(IXVM_ENTRY, args.clone()).map_err(|e| {
+            format!(
+              "shard {}: compiled demand pass failed: {e}",
+              row.shard_id
+            )
+          })?;
+        let demand_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        if !eager_rec.output.is_empty() {
+          return Err(format!(
+            "shard {}: compiled demand pass returned non-empty output",
+            row.shard_id
+          ));
         }
-        closed.extend(row.healed_assumed.iter().copied());
-        Some(Arc::new(closed))
+        let extracted = locator.extract_needed_assumed(
+          compiled.program.field(),
+          env.env(),
+          &pre.roles,
+          &owned,
+          &eager_rec,
+        );
+        drop(eager_rec);
+        drop(eager_hints);
+        release_host_memory();
+        (Some(Arc::new(extracted.needed)), demand_ms)
       } else {
-        None
+        (None, 0.0)
       };
 
       eprintln!(
@@ -4998,6 +3698,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         &comp_prove_backend,
         prepared_advice.as_ref(),
         sample_needed,
+        sample_demand_ms,
         &advice,
         &args,
         &options,
@@ -5009,6 +3710,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         &hand_prove_backend,
         None,
         None,
+        0.0,
         &advice,
         &args,
         &options,
@@ -5100,6 +3802,12 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   }
   print!("{markdown}");
 
+  let drill_failed_blocks: usize =
+    drill_reports.iter().map(|r| r.failed.len()).sum();
+  let all_accept_parity = failed_rows.is_empty()
+    && drill_failed_blocks == 0
+    && (!rows_only.is_empty() || !drill_reports.is_empty());
+
   if let Some(report_path) = &cfg.report_out {
     let by_ratio = rank_indices_by_ratio(&rows_only);
     let by_delta = rank_indices_by_delta(&rows_only);
@@ -5169,11 +3877,17 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     report.insert("lazy_assumed".into(), json!(cfg.lazy_assumed));
     report.insert("total_env_constants".into(), json!(total_env_constants));
     report.insert("shards_selected".into(), json!(shards_selected));
+    report.insert(
+      "shards_attempted".into(),
+      json!(rows_only.len() + failed_rows.len()),
+    );
     report.insert("shards_executed".into(), json!(rows_only.len()));
     report.insert("shards_failed".into(), json!(failed_rows.len()));
     report.insert("shards_skipped_empty".into(), json!(skipped_empty));
+    report.insert("drill_failed_blocks".into(), json!(drill_failed_blocks));
     report.insert("sweep_wall_seconds".into(), json!(sweep_wall_seconds));
-    report.insert("all_parity".into(), json!(failed_rows.is_empty()));
+    report.insert("all_accept_parity".into(), json!(all_accept_parity));
+    report.insert("all_parity".into(), json!(all_accept_parity));
     report.insert("aggregate".into(), agg_json);
     report.insert(
       "outliers".into(),
@@ -5192,13 +3906,14 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     fs::write(report_path, encoded).map_err(|e| e.to_string())?;
   }
 
-  if !cfg.continue_on_error && !failed_rows.is_empty() {
+  if !cfg.continue_on_error && (!failed_rows.is_empty() || drill_failed_blocks > 0) {
     let ids: Vec<String> =
       failed_rows.iter().map(|f| f.shard_id.to_string()).collect();
     return Err(format!(
-      "fft-compare detected {} failed shard(s): [{}] (see report above)",
+      "fft-compare detected {} failed shard(s) [{}] and {} failed drill block(s) (see report above)",
       failed_rows.len(),
-      ids.join(", ")
+      ids.join(", "),
+      drill_failed_blocks,
     ));
   }
 
@@ -5252,8 +3967,6 @@ mod tests {
         "--jobs",
         "8",
         "--assume-binding",
-        "--heal-max-probes",
-        "256",
         "--prove-sample",
         "3",
         "--top",
@@ -5292,7 +4005,6 @@ mod tests {
     assert_eq!(cfg.jobs, Some(8));
     assert!(cfg.assume_binding);
     assert!(cfg.lazy_assumed);
-    assert_eq!(cfg.heal_max_probes, 256);
     assert_eq!(cfg.prove_sample, 3);
     assert_eq!(cfg.top, 20);
     assert!(cfg.dump_vk_overflow);
@@ -5343,6 +4055,7 @@ mod tests {
       )
       .is_err()
     );
+    // Deleted healing option must be rejected as an unknown option.
     assert!(
       parse_config(
         [
@@ -5351,7 +4064,7 @@ mod tests {
           "--ixe",
           "initstd.ixe",
           "--heal-max-probes",
-          "0",
+          "64",
         ]
         .into_iter()
         .map(str::to_owned),
@@ -5377,63 +4090,32 @@ mod tests {
   }
 
   #[test]
-  fn expand_lazy_assumed_closure_includes_projection_owner_struct_recr_models_and_evidence()
-  {
+  fn build_shard_witness_matches_reference_and_name_index_resolves_labels() {
     use ix_common::env::DefinitionSafety;
     use ixon::{
       constant::{
         Axiom, Constant, ConstantInfo, Constructor, DefKind, Definition,
-        Inductive, InductiveProj, MutConst, Recursor,
+        Inductive, InductiveProj, MutConst,
       },
       env::RoleBinding,
       expr::Expr,
       lazy::LazyConstant,
       modes::{DefAsserts, FieldModes},
-      role_table::{Evidence, Role, RoleTable},
+      role_table::RoleTable,
       univ::Univ,
     };
 
     let mut env = ixon::Env::new();
 
-    // 2nd-hop target referenced by an unfoldable abbrev used as a Prop-struct field type.
-    let hop2_c = Constant::new(ConstantInfo::Axio(Axiom {
+    let field_ty_c = Constant::new(ConstantInfo::Axio(Axiom {
       is_unsafe: false,
       lvls: 0,
-      typ: Arc::new(Expr::Sort(1)),
+      typ: Arc::new(Expr::Sort(0)),
     }));
-    let hop2_lazy = LazyConstant::from_constant(hop2_c);
-    let hop2_addr = Address::hash(hop2_lazy.raw_bytes());
-    env.consts.insert(hop2_addr.clone(), hop2_lazy);
-
-    // 1st-hop unfoldable Definition referencing `hop2_addr`.
-    let field_ty_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Definition,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Sort(1)),
-        value: Arc::new(Expr::Ref(0, vec![])),
-      }),
-      vec![],
-      vec![hop2_addr.clone()],
-      vec![],
-    );
     let field_ty_lazy = LazyConstant::from_constant(field_ty_c);
     let field_ty_addr = Address::hash(field_ty_lazy.raw_bytes());
     env.consts.insert(field_ty_addr.clone(), field_ty_lazy);
 
-    // Unrelated constant (must NOT be pulled in).
-    let unused_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 1,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let unused_lazy = LazyConstant::from_constant(unused_c);
-    let unused_addr = Address::hash(unused_lazy.raw_bytes());
-    env.consts.insert(unused_addr.clone(), unused_lazy);
-
-    // 1-ctor zero-index Prop-valued inductive block (`Sort 0` = Prop) referencing `field_ty_addr`.
     let block_c = Constant::with_tables(
       ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
         is_unsafe: false,
@@ -5452,14 +4134,13 @@ mod tests {
         }],
       })]),
       vec![],
-      vec![field_ty_addr.clone()],
+      vec![field_ty_addr],
       vec![Univ::zero()],
     );
     let block_lazy = LazyConstant::from_constant(block_c);
     let block_addr = Address::hash(block_lazy.raw_bytes());
     env.consts.insert(block_addr.clone(), block_lazy);
 
-    // Inductive projection pointing to `block_addr`.
     let iprj_c = Constant::new(ConstantInfo::IPrj(InductiveProj {
       idx: 0,
       block: block_addr.clone(),
@@ -5468,275 +4149,25 @@ mod tests {
     let iprj_addr = Address::hash(iprj_lazy.raw_bytes());
     env.consts.insert(iprj_addr.clone(), iprj_lazy);
 
-    // 1-ctor zero-index Type-valued struct (`Sort 1` = Type 0): its unused
-    // field-type ref must NOT be pulled in (ClaimVerify skips `inferStructFieldSortsAssumed`).
-    let type_field_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 4,
+    let model_dep_c = Constant::new(ConstantInfo::Defn(Definition {
+      kind: DefKind::Theorem,
+      safety: DefinitionSafety::Safe,
+      asserts: DefAsserts::default(),
+      lvls: 0,
       typ: Arc::new(Expr::Sort(0)),
+      value: Arc::new(Expr::Sort(0)),
     }));
-    let type_field_lazy = LazyConstant::from_constant(type_field_c);
-    let type_field_addr = Address::hash(type_field_lazy.raw_bytes());
-    env.consts.insert(type_field_addr.clone(), type_field_lazy);
-
-    let type_block_c = Constant::with_tables(
-      ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
-        is_unsafe: false,
-        lvls: 0,
-        params: 0,
-        indices: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        ctors: vec![Constructor {
-          is_unsafe: false,
-          lvls: 0,
-          cidx: 0,
-          params: 0,
-          fields: 1,
-          field_modes: FieldModes::Inherited,
-          typ: Arc::new(Expr::Ref(0, vec![])),
-        }],
-      })]),
-      vec![],
-      vec![type_field_addr.clone()],
-      vec![Univ::succ(Univ::zero())],
-    );
-    let type_block_lazy = LazyConstant::from_constant(type_block_c);
-    let type_block_addr = Address::hash(type_block_lazy.raw_bytes());
-    env.consts.insert(type_block_addr.clone(), type_block_lazy);
-
-    // Standalone recursor referencing both an `IPrj` (`major_iprj_addr`, MUST
-    // be pulled in with its parent block) and a non-`IPrj` rule ref (`rule_ref_addr`,
-    // must NOT be pulled in).
-    let major_block_c = Constant::with_tables(
-      ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
-        is_unsafe: false,
-        lvls: 0,
-        params: 0,
-        indices: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        ctors: vec![],
-      })]),
-      vec![],
-      vec![],
-      vec![Univ::succ(Univ::zero())],
-    );
-    let major_block_lazy = LazyConstant::from_constant(major_block_c);
-    let major_block_addr = Address::hash(major_block_lazy.raw_bytes());
-    env.consts.insert(major_block_addr.clone(), major_block_lazy);
-
-    let major_iprj_c = Constant::new(ConstantInfo::IPrj(InductiveProj {
-      idx: 0,
-      block: major_block_addr.clone(),
-    }));
-    let major_iprj_lazy = LazyConstant::from_constant(major_iprj_c);
-    let major_iprj_addr = Address::hash(major_iprj_lazy.raw_bytes());
-    env.consts.insert(major_iprj_addr.clone(), major_iprj_lazy);
-
-    let rule_ref_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 2,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let rule_ref_lazy = LazyConstant::from_constant(rule_ref_c);
-    let rule_ref_addr = Address::hash(rule_ref_lazy.raw_bytes());
-    env.consts.insert(rule_ref_addr.clone(), rule_ref_lazy);
-
-    let recr_c = Constant::with_tables(
-      ConstantInfo::Recr(Recursor {
-        k: false,
-        is_unsafe: false,
-        lvls: 0,
-        params: 0,
-        indices: 0,
-        motives: 1,
-        minors: 0,
-        typ: Arc::new(Expr::Ref(0, vec![])),
-        rules: vec![],
-      }),
-      vec![],
-      vec![major_iprj_addr.clone(), rule_ref_addr.clone()],
-      vec![],
-    );
-    let recr_lazy = LazyConstant::from_constant(recr_c);
-    let recr_addr = Address::hash(recr_lazy.raw_bytes());
-    env.consts.insert(recr_addr.clone(), recr_lazy);
-
-    // Role-bound `Nat.div` + `.proof` evidence theorem referencing `ev_dep_addr`
-    // + implicit `Role::Nat` prerequisite: MUST be pulled in ONLY on shards
-    // that own `Nat.div`, NEVER on unrelated shards!
-    let nat_div_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 6,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let nat_div_lazy = LazyConstant::from_constant(nat_div_c);
-    let nat_div_addr = Address::hash(nat_div_lazy.raw_bytes());
-    env.consts.insert(nat_div_addr.clone(), nat_div_lazy);
-
-    let nat_role_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 7,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let nat_role_lazy = LazyConstant::from_constant(nat_role_c);
-    let nat_role_addr = Address::hash(nat_role_lazy.raw_bytes());
-    env.consts.insert(nat_role_addr.clone(), nat_role_lazy);
-
-    let ev_dep_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 3,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let ev_dep_lazy = LazyConstant::from_constant(ev_dep_c);
-    let ev_dep_addr = Address::hash(ev_dep_lazy.raw_bytes());
-    env.consts.insert(ev_dep_addr.clone(), ev_dep_lazy);
-
-    let ev_proof_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Theorem,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        value: Arc::new(Expr::Ref(0, vec![])),
-      }),
-      vec![],
-      vec![ev_dep_addr.clone()],
-      vec![],
-    );
-    let ev_proof_lazy = LazyConstant::from_constant(ev_proof_c);
-    let ev_proof_addr = Address::hash(ev_proof_lazy.raw_bytes());
-    env.consts.insert(ev_proof_addr.clone(), ev_proof_lazy);
-
-    let char_of_nat_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 8,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let char_of_nat_lazy = LazyConstant::from_constant(char_of_nat_c);
-    let char_of_nat_addr = Address::hash(char_of_nat_lazy.raw_bytes());
-    env.consts.insert(char_of_nat_addr.clone(), char_of_nat_lazy);
-
-    // Owned theorem containing a string literal (`Expr::Str`) and a direct ref.
-    let str_user_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Theorem,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Ref(0, vec![])),
-        value: Arc::new(Expr::Str(0)),
-      }),
-      vec![],
-      vec![hop2_addr.clone()],
-      vec![],
-    );
-    let str_user_lazy = LazyConstant::from_constant(str_user_c);
-    let str_user_addr = Address::hash(str_user_lazy.raw_bytes());
-    env.consts.insert(str_user_addr.clone(), str_user_lazy);
-
-    // IxVM-only native op chain (`int_wrapper` -> `Role::IntAdd` -> `int_helper`
-    // -> `int_thm` whose `typ` refs `int_thm_ty_ref` and `value` refs `int_thm_proof_ref`).
-    let int_thm_ty_ref_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 9,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let int_thm_ty_ref_lazy = LazyConstant::from_constant(int_thm_ty_ref_c);
-    let int_thm_ty_ref_addr = Address::hash(int_thm_ty_ref_lazy.raw_bytes());
-    env.consts.insert(int_thm_ty_ref_addr.clone(), int_thm_ty_ref_lazy);
-
-    let int_thm_proof_ref_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 10,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let int_thm_proof_ref_lazy =
-      LazyConstant::from_constant(int_thm_proof_ref_c);
-    let int_thm_proof_ref_addr =
-      Address::hash(int_thm_proof_ref_lazy.raw_bytes());
-    env.consts.insert(int_thm_proof_ref_addr.clone(), int_thm_proof_ref_lazy);
-
-    let int_thm_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Theorem,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Ref(0, vec![])),
-        value: Arc::new(Expr::Ref(1, vec![])),
-      }),
-      vec![],
-      vec![int_thm_ty_ref_addr.clone(), int_thm_proof_ref_addr.clone()],
-      vec![],
-    );
-    let int_thm_lazy = LazyConstant::from_constant(int_thm_c);
-    let int_thm_addr = Address::hash(int_thm_lazy.raw_bytes());
-    env.consts.insert(int_thm_addr.clone(), int_thm_lazy);
-
-    let int_helper_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Definition,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        value: Arc::new(Expr::Ref(0, vec![])),
-      }),
-      vec![],
-      vec![int_thm_addr.clone()],
-      vec![],
-    );
-    let int_helper_lazy = LazyConstant::from_constant(int_helper_c);
-    let int_helper_addr = Address::hash(int_helper_lazy.raw_bytes());
-    env.consts.insert(int_helper_addr.clone(), int_helper_lazy);
-
-    let int_add_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Definition,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        value: Arc::new(Expr::Ref(0, vec![])),
-      }),
-      vec![],
-      vec![int_helper_addr.clone()],
-      vec![],
-    );
-    let int_add_lazy = LazyConstant::from_constant(int_add_c);
-    let int_add_addr = Address::hash(int_add_lazy.raw_bytes());
-    env.consts.insert(int_add_addr.clone(), int_add_lazy);
-
-    let int_wrapper_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Definition,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        value: Arc::new(Expr::Ref(0, vec![])),
-      }),
-      vec![],
-      vec![int_add_addr.clone()],
-      vec![],
-    );
-    let int_wrapper_lazy = LazyConstant::from_constant(int_wrapper_c);
-    let int_wrapper_addr = Address::hash(int_wrapper_lazy.raw_bytes());
-    env.consts.insert(int_wrapper_addr.clone(), int_wrapper_lazy);
+    let model_dep_lazy = LazyConstant::from_constant(model_dep_c);
+    let model_dep_addr = Address::hash(model_dep_lazy.raw_bytes());
+    let mut models = ModelAdvice::default();
+    models.records.insert(model_dep_addr.clone(), model_dep_lazy);
+    models.deps.insert(block_addr.clone(), vec![model_dep_addr.clone()]);
+    env.models = Arc::new(models);
 
     let table_bytes = RoleTable {
       version: 5,
-      bound: vec![
-        (Role::Nat, nat_role_addr.clone()),
-        (Role::CharOfNat, char_of_nat_addr.clone()),
-        (Role::NatDiv, nat_div_addr.clone()),
-        (Role::IntAdd, int_add_addr.clone()),
-      ],
-      evidence: vec![(
-        Role::NatDiv,
-        vec![Evidence::Proof(ev_proof_addr.clone())],
-      )],
+      bound: vec![],
+      evidence: vec![],
     }
     .to_bytes()
     .unwrap();
@@ -5745,112 +4176,7 @@ mod tests {
       bytes: Arc::from(table_bytes),
     });
 
-    // Modeled block dependency (`env.models.deps` + `env.models.records` + its refs).
-    let model_dep_ref_c = Constant::new(ConstantInfo::Axio(Axiom {
-      is_unsafe: false,
-      lvls: 5,
-      typ: Arc::new(Expr::Sort(0)),
-    }));
-    let model_dep_ref_lazy = LazyConstant::from_constant(model_dep_ref_c);
-    let model_dep_ref_addr = Address::hash(model_dep_ref_lazy.raw_bytes());
-    env.consts.insert(model_dep_ref_addr.clone(), model_dep_ref_lazy);
-
-    let model_dep_c = Constant::with_tables(
-      ConstantInfo::Defn(Definition {
-        kind: DefKind::Theorem,
-        safety: DefinitionSafety::Safe,
-        asserts: DefAsserts::default(),
-        lvls: 0,
-        typ: Arc::new(Expr::Sort(0)),
-        value: Arc::new(Expr::Ref(0, vec![])),
-      }),
-      vec![],
-      vec![model_dep_ref_addr.clone()],
-      vec![],
-    );
-    let model_dep_lazy = LazyConstant::from_constant(model_dep_c);
-    let model_dep_addr = Address::hash(model_dep_lazy.raw_bytes());
-    let mut models = ModelAdvice::default();
-    models.records.insert(model_dep_addr.clone(), model_dep_lazy);
-    models.deps.insert(block_addr.clone(), vec![model_dep_addr.clone()]);
-    env.models = Arc::new(models);
-
-    let pre = PrecomputedEnv::for_closure_only(&env);
-    let observed =
-      HashSet::from([*recr_addr.as_bytes(), *type_block_addr.as_bytes()]);
     let owned = vec![iprj_addr.clone()];
-    let closed = expand_lazy_assumed_closure(&env, &pre, &owned, &observed);
-    assert!(closed.contains(iprj_addr.as_bytes()));
-    assert!(closed.contains(block_addr.as_bytes()));
-    assert!(closed.contains(field_ty_addr.as_bytes()));
-    assert!(closed.contains(hop2_addr.as_bytes()));
-    assert!(closed.contains(major_iprj_addr.as_bytes()));
-    assert!(closed.contains(major_block_addr.as_bytes()));
-    assert!(closed.contains(model_dep_addr.as_bytes()));
-    assert!(closed.contains(model_dep_ref_addr.as_bytes()));
-    // Tightness assertions: Type-valued 1-ctor structs skip field-type expansion,
-    // assumed recursors skip non-IPrj rule refs, non-role shards skip Nat.div
-    // evidence & unobserved IxVM-only native ops & unused literal roles.
-    assert!(!closed.contains(type_field_addr.as_bytes()));
-    assert!(!closed.contains(rule_ref_addr.as_bytes()));
-    assert!(!closed.contains(unused_addr.as_bytes()));
-    assert!(!closed.contains(ev_proof_addr.as_bytes()));
-    assert!(!closed.contains(ev_dep_addr.as_bytes()));
-    assert!(!closed.contains(nat_role_addr.as_bytes()));
-    assert!(!closed.contains(char_of_nat_addr.as_bytes()));
-    assert!(!closed.contains(int_add_addr.as_bytes()));
-    assert!(!closed.contains(int_helper_addr.as_bytes()));
-
-    // Static role hint precomputes role/evidence closure for healing without
-    // polluting the default per-shard closure.
-    assert!(pre.static_role_hint.contains(ev_proof_addr.as_bytes()));
-    assert!(pre.static_role_hint.contains(int_add_addr.as_bytes()));
-    assert!(pre.static_role_hint.contains(int_helper_addr.as_bytes()));
-
-    // On a shard observing an unfoldable wrapper referencing `Role::IntAdd`,
-    // `IntAdd`, its unfoldable body (`int_helper`), reached theorem (`int_thm`),
-    // and theorem type ref (`int_thm_ty_ref`) MUST be pulled in, while the
-    // theorem's proof-body ref (`int_thm_proof_ref`) stays out.
-    let int_obs = HashSet::from([*int_wrapper_addr.as_bytes()]);
-    let int_closed = expand_lazy_assumed_closure(&env, &pre, &[], &int_obs);
-    assert!(int_closed.contains(int_add_addr.as_bytes()));
-    assert!(int_closed.contains(int_helper_addr.as_bytes()));
-    assert!(int_closed.contains(int_thm_addr.as_bytes()));
-    assert!(int_closed.contains(int_thm_ty_ref_addr.as_bytes()));
-    assert!(!int_closed.contains(int_thm_proof_ref_addr.as_bytes()));
-    assert!(!int_closed.contains(ev_proof_addr.as_bytes()));
-
-    // On a shard owning `str_user_addr` (contains `Expr::Str` + direct ref `hop2_addr`),
-    // both direct `closure_edges` (`constsResolveIdx`) AND `litImplicitRoles`
-    // (`Role::Nat`, `Role::CharOfNat`) MUST be pulled in, while `NatDiv` evidence stays out.
-    let str_closed = expand_lazy_assumed_closure(
-      &env,
-      &pre,
-      std::slice::from_ref(&str_user_addr),
-      &HashSet::new(),
-    );
-    assert!(str_closed.contains(str_user_addr.as_bytes()));
-    assert!(str_closed.contains(hop2_addr.as_bytes()));
-    assert!(str_closed.contains(nat_role_addr.as_bytes()));
-    assert!(str_closed.contains(char_of_nat_addr.as_bytes()));
-    assert!(!str_closed.contains(ev_proof_addr.as_bytes()));
-    assert!(!str_closed.contains(unused_addr.as_bytes()));
-
-    // On a shard owning `Role::NatDiv`, its `.proof` evidence closure + implicit
-    // `Role::Nat` prerequisite MUST be pulled in.
-    let div_closed = expand_lazy_assumed_closure(
-      &env,
-      &pre,
-      std::slice::from_ref(&nat_div_addr),
-      &HashSet::new(),
-    );
-    assert!(div_closed.contains(nat_div_addr.as_bytes()));
-    assert!(div_closed.contains(nat_role_addr.as_bytes()));
-    assert!(div_closed.contains(ev_proof_addr.as_bytes()));
-    assert!(div_closed.contains(ev_dep_addr.as_bytes()));
-    assert!(!div_closed.contains(unused_addr.as_bytes()));
-
-    // Verify `build_shard_witness` matches `ixon::witness::witness` bit-for-bit.
     let pre_full = PrecomputedEnv::build(&env, true).unwrap();
     let inert = ixon::shard_claim::inert_users(&env);
     let fast_w = build_shard_witness(&pre_full, &env, &inert, &owned).unwrap();
@@ -5872,7 +4198,6 @@ mod tests {
       assert_eq!(a.payload.values(), b.payload.values());
     }
 
-    // Verify `NameIndex` resolves direct addrs, anonymous `Muts` blocks, and model records.
     env.register_name(
       ix_common::env::Name::str(
         ix_common::env::Name::anon(),
@@ -5890,79 +4215,6 @@ mod tests {
       idx.label(model_dep_addr.as_bytes()).as_deref(),
       Some("model(MyStruct)")
     );
-  }
-
-  #[test]
-  fn find_missing_assumed_group_testing_isolates_and_prunes_under_cap() {
-    let mk = |n: u8| -> [u8; 32] {
-      let mut out = [0u8; 32];
-      out[0] = n;
-      out
-    };
-    let base = HashSet::from([mk(200), mk(201)]);
-    let candidates: Vec<[u8; 32]> = (0u8..64).map(mk).collect();
-    let required = [mk(7), mk(51)];
-
-    let heal = find_missing_assumed(&base, &candidates, 64, |trial| {
-      required.iter().all(|r| trial.contains(r))
-    });
-    assert!(heal.minimal);
-    assert_eq!(heal.added, required.to_vec());
-    assert!(heal.probes <= 24, "expected <= 24 probes, got {}", heal.probes);
-
-    // Single hidden element at index 0 finishes cleanly.
-    let first_only = find_missing_assumed(&base, &candidates, 64, |trial| {
-      trial.contains(&mk(0))
-    });
-    assert!(first_only.minimal);
-    assert_eq!(first_only.added, vec![mk(0)]);
-    assert!(first_only.probes <= 12);
-
-    // Tight probe budget with 4 scattered items prunes empty chunks across the
-    // full range (strictly smaller than all 64 candidates) and still passes!
-    let scattered = [mk(3), mk(19), mk(35), mk(59)];
-    let capped = find_missing_assumed(&base, &candidates, 12, |trial| {
-      scattered.iter().all(|r| trial.contains(r))
-    });
-    assert!(!capped.minimal);
-    assert!(capped.probes <= 12);
-    assert!(
-      capped.added.len() < candidates.len(),
-      "expected BFS chunk pruning to discard unneeded items, got {}",
-      capped.added.len()
-    );
-    assert!(scattered.iter().all(|r| capped.added.contains(r)));
-
-    // Partitioned healing shrinks 64 -> 8 in 1 probe when all misses lie in hint.
-    let hint_cands: Vec<[u8; 32]> = (0u8..8).map(mk).collect();
-    let rest_cands: Vec<[u8; 32]> = (8u8..64).map(mk).collect();
-    let hint_req = [mk(2), mk(6)];
-    let (h_res, shrunk) = find_missing_assumed_partitioned(
-      &base,
-      &hint_cands,
-      &rest_cands,
-      64,
-      |trial| hint_req.iter().all(|r| trial.contains(r)),
-    );
-    assert!(shrunk);
-    assert!(h_res.minimal);
-    assert_eq!(h_res.confirmed_count, 2);
-    assert_eq!(h_res.added, hint_req.to_vec());
-    assert!(h_res.probes <= 12, "expected <= 12 probes, got {}", h_res.probes);
-
-    // Mixed required elements across BOTH hint and rest partitions isolate cleanly.
-    let mixed_req = [mk(3), mk(45)];
-    let (m_res, m_shrunk) = find_missing_assumed_partitioned(
-      &base,
-      &hint_cands,
-      &rest_cands,
-      64,
-      |trial| mixed_req.iter().all(|r| trial.contains(r)),
-    );
-    assert!(!m_shrunk);
-    assert!(m_res.minimal);
-    assert_eq!(m_res.confirmed_count, 2);
-    assert_eq!(m_res.added, mixed_req.to_vec());
   }
 
   #[test]
@@ -6050,6 +4302,8 @@ mod tests {
       claim_digest_bytes: [0u8; 32],
       compiled_fft: comp,
       handwritten_fft: hand,
+      compiled_demand_exec_ms: 4.5,
+      compiled_lean_exec_ms: 8.0,
       compiled_exec_ms: 12.5,
       handwritten_exec_ms: 10.0,
       compiled_queries: 100,
@@ -6060,12 +4314,18 @@ mod tests {
       handwritten_ch2_constants: 7,
       compiled_fn_rows: Vec::new(),
       lazy_assumed_addrs: Vec::new(),
-      healed_assumed: Vec::new(),
       decl_sample: vec!["Nat.add".into()],
     };
     let sj = shard_row_json(&row);
     assert_eq!(sj["shard_id"], 42);
     assert_eq!(sj["delta_fft_butterflies"], -200);
+    assert_eq!(sj["compiled_demand_exec_ms"], 4.5);
+    assert_eq!(sj["compiled_lean_exec_ms"], 8.0);
+    assert_eq!(sj["compiled_exec_ms"], 12.5);
+    let agg_interp = aggregate_interpreter_json(std::slice::from_ref(&row));
+    assert_eq!(agg_interp["compiled_demand_exec_ms_sum"], 4.5);
+    assert_eq!(agg_interp["compiled_lean_exec_ms_sum"], 8.0);
+    assert_eq!(agg_interp["compiled_exec_ms_sum"], 12.5);
     let oj = outlier_shard_json(&row);
     assert_eq!(oj["top_compiled_circuits"].as_array().unwrap().len(), 5);
     #[cfg(target_os = "linux")]

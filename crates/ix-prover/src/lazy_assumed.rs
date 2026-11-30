@@ -109,10 +109,9 @@ pub struct DemandExtract {
   pub overlay_hits: usize,
 }
 
-/// Structural handles into a compiled `IxVM` program's `KeyTrie.find?`,
-/// `AddrTrie.findGo`, and `RoleTrie.findGo` tables.
+/// One matched `(KeyTrie.find?, RoleTrie.findGo)` specialization handle.
 #[derive(Clone, Debug)]
-pub struct FinalTrieLocator {
+struct KeyTrieHandle {
   key_find_fn: usize,
   role_find_fn: usize,
   key_find_prefix_width: usize,
@@ -127,6 +126,18 @@ pub struct FinalTrieLocator {
   role_find_idx_width: usize,
   role_find_role_width: usize,
   role_find_trie_width: usize,
+}
+
+/// Structural handles into a compiled `IxVM` program's `KeyTrie.find?`,
+/// `AddrTrie.findGo`, and `RoleTrie.findGo` tables.
+///
+/// Polymorphic specialization can emit multiple `(KeyTrie.find?, RoleTrie.findGo)`
+/// copies (e.g. a generic copy alongside a monomorphized copy). Non-`Unit`
+/// `FinalTrie` handles are retained and aggregated in
+/// [`Self::extract_needed_assumed`].
+#[derive(Clone, Debug)]
+pub struct FinalTrieLocator {
+  handles: Vec<KeyTrieHandle>,
   enums: Vec<Enum>,
   enum_index: FxHashMap<String, usize>,
   enum_widths: Vec<usize>,
@@ -138,11 +149,11 @@ enum RootKey {
   Role(u8),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum DecodedKey {
   Id([u8; 32]),
   Role(u8),
-  Aux { base: Box<DecodedKey> },
+  Aux { base: Box<DecodedKey>, derived: Option<(u64, Option<u64>)> },
 }
 
 impl DecodedKey {
@@ -150,7 +161,7 @@ impl DecodedKey {
     match self {
       Self::Id(raw) => RootKey::Id(*raw),
       Self::Role(r) => RootKey::Role(*r),
-      Self::Aux { base } => base.root(),
+      Self::Aux { base, .. } => base.root(),
     }
   }
 }
@@ -213,6 +224,68 @@ fn type_width_with(
       enum_index.get(name).map_or(1, |&i| enum_widths[i])
     },
   }
+}
+
+/// Maximum live payload width across constructors of an `Option`-like result
+/// type. Returns `0` for `Option Unit` (whose `some` payload is 0-width `Unit`,
+/// or a tag-only `Field`) and `>= 1` for `Option (Nat × ConstantInfo)` / boxed
+/// payloads.
+fn option_some_payload_width(
+  mut ty: &Type,
+  enums: &[Enum],
+  enum_index: &FxHashMap<String, usize>,
+  enum_widths: &[usize],
+) -> usize {
+  for _ in 0..16 {
+    match ty {
+      Type::Ptr { target } => ty = target.as_ref(),
+      Type::Tuple { items } => {
+        let mut live = items
+          .iter()
+          .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
+        match (live.next(), live.next()) {
+          (Some(only), None) => ty = only,
+          _ => return type_width_with(ty, enum_index, enum_widths),
+        }
+      },
+      Type::Enum { name } => {
+        let Some(&idx) = enum_index.get(name) else {
+          return 1;
+        };
+        let def = &enums[idx];
+        if def.constructors.len() == 1 {
+          let mut live = def.constructors[0]
+            .fields
+            .iter()
+            .filter(|t| type_width_with(t, enum_index, enum_widths) > 0);
+          match (live.next(), live.next()) {
+            (Some(only), None) => ty = only,
+            _ => {
+              return def.constructors[0]
+                .fields
+                .iter()
+                .map(|t| type_width_with(t, enum_index, enum_widths))
+                .sum();
+            },
+          }
+        } else {
+          return def
+            .constructors
+            .iter()
+            .map(|c| {
+              c.fields
+                .iter()
+                .map(|t| type_width_with(t, enum_index, enum_widths))
+                .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0);
+        }
+      },
+      Type::Field => return 0,
+    }
+  }
+  type_width_with(ty, enum_index, enum_widths)
 }
 
 /// Ascend from a lifted join-point (`Prog::j*`) or `*_slow` helper to its
@@ -540,9 +613,31 @@ impl FinalTrieLocator {
       if pairs.len() > 1 && pairs.iter().any(|&(_, _, d)| d) {
         pairs.retain(|&(_, _, d)| d);
       }
+      // Exclude `KeyTrie md Unit` (e.g. `EvidencePure`) whose `Option Unit`
+      // result has a 0-width `some` payload when at least one non-Unit
+      // `FinalTrie` `KeyTrie.find?` pair is present.
+      if pairs.len() > 1
+        && pairs.iter().any(|&(k, _, _)| {
+          option_some_payload_width(
+            &functions[k].result,
+            &enums,
+            &enum_index,
+            &enum_widths,
+          ) > 0
+        })
+      {
+        pairs.retain(|&(k, _, _)| {
+          option_some_payload_width(
+            &functions[k].result,
+            &enums,
+            &enum_index,
+            &enum_widths,
+          ) > 0
+        });
+      }
     }
 
-    if pairs.len() != 1 {
+    if pairs.is_empty() {
       let addr_desc: Vec<String> = addr_candidates
         .iter()
         .map(|&f| {
@@ -554,74 +649,64 @@ impl FinalTrieLocator {
           )
         })
         .collect();
-      let pair_desc: Vec<String> = pairs
-        .iter()
-        .map(|&(k, r, d)| {
-          format!(
-            "{}({}/{})->{}({}/{}:direct={d})",
-            functions[k].name,
-            live_params(k).len(),
-            functions[k].params.len(),
-            functions[r].name,
-            live_params(r).len(),
-            functions[r].params.len()
-          )
-        })
-        .collect();
       return Err(format!(
-        "expected 1 (KeyTrie.find?, RoleTrie.findGo) pair, got {} (addr=[{}], pairs=[{}])",
-        pairs.len(),
+        "0 (KeyTrie.find?, RoleTrie.findGo) pairs found (addr=[{}])",
         addr_desc.join(", "),
-        pair_desc.join(", ")
       ));
     }
-    let (key_find_fn, role_find_fn, _) = pairs[0];
 
-    let key_live = live_params(key_find_fn);
-    let n_kp = key_live.len();
-    let key_find_prefix_width = if n_kp == 3 {
-      type_width_with(key_live[0], &enum_index, &enum_widths)
-    } else {
-      0
-    };
-    let key_find_trie_ty = key_live[n_kp - 2].clone();
-    let key_find_key_ty = key_live[n_kp - 1].clone();
-    let key_find_result_ty = functions[key_find_fn].result.clone();
-    let key_find_trie_width =
-      type_width_with(&key_find_trie_ty, &enum_index, &enum_widths);
-    let key_find_key_width =
-      type_width_with(&key_find_key_ty, &enum_index, &enum_widths);
+    let mut handles = Vec::with_capacity(pairs.len());
+    for (key_find_fn, role_find_fn, _) in pairs {
+      let key_live = live_params(key_find_fn);
+      let n_kp = key_live.len();
+      let key_find_prefix_width = if n_kp == 3 {
+        type_width_with(key_live[0], &enum_index, &enum_widths)
+      } else {
+        0
+      };
+      let key_find_trie_ty = key_live[n_kp - 2].clone();
+      let key_find_key_ty = key_live[n_kp - 1].clone();
+      let key_find_result_ty = functions[key_find_fn].result.clone();
+      let key_find_trie_width =
+        type_width_with(&key_find_trie_ty, &enum_index, &enum_widths);
+      let key_find_key_width =
+        type_width_with(&key_find_key_ty, &enum_index, &enum_widths);
 
-    let role_live = live_params(role_find_fn);
-    let role_find_idx_ty = role_live[0].clone();
-    let role_find_role_ty = role_live[1].clone();
-    let role_find_trie_ty = role_live[2].clone();
-    let role_find_idx_width =
-      type_width_with(&role_find_idx_ty, &enum_index, &enum_widths);
-    let role_find_role_width =
-      type_width_with(&role_find_role_ty, &enum_index, &enum_widths);
-    let role_find_trie_width =
-      type_width_with(&role_find_trie_ty, &enum_index, &enum_widths);
+      let role_live = live_params(role_find_fn);
+      let role_find_idx_ty = role_live[0].clone();
+      let role_find_role_ty = role_live[1].clone();
+      let role_find_trie_ty = role_live[2].clone();
+      let role_find_idx_width =
+        type_width_with(&role_find_idx_ty, &enum_index, &enum_widths);
+      let role_find_role_width =
+        type_width_with(&role_find_role_ty, &enum_index, &enum_widths);
+      let role_find_trie_width =
+        type_width_with(&role_find_trie_ty, &enum_index, &enum_widths);
 
-    Ok(Self {
-      key_find_fn,
-      role_find_fn,
-      key_find_prefix_width,
-      key_find_trie_ty,
-      key_find_key_ty,
-      key_find_result_ty,
-      key_find_trie_width,
-      key_find_key_width,
-      role_find_idx_ty,
-      role_find_role_ty,
-      role_find_trie_ty,
-      role_find_idx_width,
-      role_find_role_width,
-      role_find_trie_width,
-      enums,
-      enum_index,
-      enum_widths,
-    })
+      handles.push(KeyTrieHandle {
+        key_find_fn,
+        role_find_fn,
+        key_find_prefix_width,
+        key_find_trie_ty,
+        key_find_key_ty,
+        key_find_result_ty,
+        key_find_trie_width,
+        key_find_key_width,
+        role_find_idx_ty,
+        role_find_role_ty,
+        role_find_trie_ty,
+        role_find_idx_width,
+        role_find_role_width,
+        role_find_trie_width,
+      });
+    }
+
+    Ok(Self { handles, enums, enum_index, enum_widths })
+  }
+
+  /// Number of matched non-`Unit` `(KeyTrie.find?, RoleTrie.findGo)` handles.
+  pub fn handle_count(&self) -> usize {
+    self.handles.len()
   }
 
   fn type_width(&self, ty: &Type) -> usize {
@@ -832,6 +917,55 @@ impl FinalTrieLocator {
     }
   }
 
+  /// Decode a `Derived` (or scalar aux tag) into `(tag, optional_nat_arg)` so
+  /// `.aux` key multiplicities can be summed accurately across multiple
+  /// specialized `KeyTrie.find?` handles without conflating distinct tags
+  /// under the same base key.
+  fn decode_derived<B: FieldBackend<Word = u64>>(
+    &self,
+    field: B,
+    mem: &Memory<B::Element>,
+    ty: &Type,
+    words: &[B::Element],
+  ) -> Option<(u64, Option<u64>)> {
+    let (ty, words) = self.deref_and_unwrap(field, mem, ty, words)?;
+    match ty {
+      Type::Field => {
+        let v = field.try_to_u64(*words.first()?).ok()?;
+        Some((v, None))
+      },
+      Type::Enum { name } => {
+        let def = self.enum_def(name)?;
+        let (tag, ctor, payload) = if def.constructors.len() == 1 {
+          (0u64, &def.constructors[0], words)
+        } else {
+          let raw_tag = field.try_to_u64(*words.first()?).ok()?;
+          let idx = usize::try_from(raw_tag).ok()?;
+          (raw_tag, def.constructors.get(idx)?, words.get(1..)?)
+        };
+        let live: Vec<&Type> = ctor
+          .fields
+          .iter()
+          .filter(|t| self.type_width(t) > 0)
+          .collect();
+        match live.as_slice() {
+          [] => Some((tag, None)),
+          [only] => {
+            let w0 = self.type_width(only);
+            if payload.len() < w0 {
+              return None;
+            }
+            let arg =
+              self.decode_scalar_u64(field, mem, only, &payload[..w0])?;
+            Some((tag, Some(arg)))
+          },
+          _ => None,
+        }
+      },
+      _ => None,
+    }
+  }
+
   /// Decode an `Ix.Kernel.Key .anon` value (`.id`, `.role`, or `.aux`) using
   /// `role_map` (learned directly from `RoleTrie.findGo` root calls).
   fn decode_key<B: FieldBackend<Word = u64>>(
@@ -885,7 +1019,8 @@ impl FinalTrieLocator {
       },
       2 => {
         let w0 = self.type_width(live_fields[0]);
-        if payload.len() < w0 {
+        let w1 = self.type_width(live_fields[1]);
+        if payload.len() < w0 + w1 {
           return None;
         }
         let base = self.decode_key(
@@ -896,7 +1031,13 @@ impl FinalTrieLocator {
           role_map,
           depth + 1,
         )?;
-        Some(DecodedKey::Aux { base: Box::new(base) })
+        let derived = self.decode_derived(
+          field,
+          mem,
+          live_fields[1],
+          &payload[w0..w0 + w1],
+        );
+        Some(DecodedKey::Aux { base: Box::new(base), derived })
       },
       _ => None,
     }
@@ -907,10 +1048,10 @@ impl FinalTrieLocator {
     &self,
     field: B,
     mem: &Memory<B::Element>,
+    result_ty: &Type,
     out_words: &[B::Element],
   ) -> Option<bool> {
-    let (ty, words) =
-      self.deref_and_unwrap(field, mem, &self.key_find_result_ty, out_words)?;
+    let (ty, words) = self.deref_and_unwrap(field, mem, result_ty, out_words)?;
     let Type::Enum { name } = ty else {
       return None;
     };
@@ -929,10 +1070,11 @@ impl FinalTrieLocator {
     &self,
     field: B,
     mem: &Memory<B::Element>,
+    handle: &KeyTrieHandle,
     trie_words: &[B::Element],
   ) -> Option<Vec<B::Element>> {
     let (ty, words) =
-      self.deref_and_unwrap(field, mem, &self.key_find_trie_ty, trie_words)?;
+      self.deref_and_unwrap(field, mem, &handle.key_find_trie_ty, trie_words)?;
     let fields: &[Type] = match ty {
       Type::Tuple { items } => items.as_slice(),
       Type::Enum { name } => {
@@ -947,7 +1089,7 @@ impl FinalTrieLocator {
           let mut off = 0usize;
           for fty in &ctor.fields {
             let fw = self.type_width(fty);
-            if *fty == self.role_find_trie_ty && payload.len() >= off + fw {
+            if *fty == handle.role_find_trie_ty && payload.len() >= off + fw {
               return Some(payload[off..off + fw].to_vec());
             }
             off += fw;
@@ -962,7 +1104,7 @@ impl FinalTrieLocator {
     let mut off = 0usize;
     for fty in fields {
       let fw = self.type_width(fty);
-      if *fty == self.role_find_trie_ty && words.len() >= off + fw {
+      if *fty == handle.role_find_trie_ty && words.len() >= off + fw {
         return Some(words[off..off + fw].to_vec());
       }
       off += fw;
@@ -982,25 +1124,31 @@ impl FinalTrieLocator {
     owned: &[Address],
     record: &Execution<B>,
   ) -> DemandExtract {
-    let prefix_w = self.key_find_prefix_width;
-    let trie_w = self.key_find_trie_width;
-    let key_w = self.key_find_key_width;
-    let total_key_args = prefix_w + trie_w + key_w;
-
-    // Pass 1: find the shard-wide immutable `FinalTrie` pointer (highest total
-    // `KeyTrie.find?` multiplicity).
-    let mut trie_totals: FxHashMap<Vec<B::Element>, u64> = FxHashMap::default();
-    for (args, out) in record.queries.callable_iter(self.key_find_fn) {
-      if args.len() != total_key_args {
-        continue;
+    // Pass 1: for each active `KeyTrie.find?` handle, find its shard-wide
+    // immutable `FinalTrie` pointer (highest total `KeyTrie.find?` multiplicity).
+    let mut active_handles: Vec<(usize, Vec<B::Element>, u64)> = Vec::new();
+    for (h_idx, handle) in self.handles.iter().enumerate() {
+      let prefix_w = handle.key_find_prefix_width;
+      let trie_w = handle.key_find_trie_width;
+      let key_w = handle.key_find_key_width;
+      let total_key_args = prefix_w + trie_w + key_w;
+      let mut trie_totals: FxHashMap<Vec<B::Element>, u64> =
+        FxHashMap::default();
+      for (args, out) in record.queries.callable_iter(handle.key_find_fn) {
+        if args.len() != total_key_args {
+          continue;
+        }
+        *trie_totals
+          .entry(args[prefix_w..prefix_w + trie_w].to_vec())
+          .or_default() += out.multiplicity;
       }
-      *trie_totals
-        .entry(args[prefix_w..prefix_w + trie_w].to_vec())
-        .or_default() += out.multiplicity;
+      if let Some((final_trie_words, handle_lookups)) =
+        trie_totals.into_iter().max_by_key(|(_, total)| *total)
+      {
+        active_handles.push((h_idx, final_trie_words, handle_lookups));
+      }
     }
-    let Some((final_trie_words, final_lookups)) =
-      trie_totals.into_iter().max_by_key(|(_, total)| *total)
-    else {
+    if active_handles.is_empty() {
       let needed = close_compiled_demanded(env, roles, owned, &HashSet::new());
       return DemandExtract {
         needed,
@@ -1009,50 +1157,91 @@ impl FinalTrieLocator {
         final_lookups: 0,
         overlay_hits: 0,
       };
-    };
+    }
+    let final_lookups: u64 = active_handles
+      .iter()
+      .map(|(_, _, n)| *n)
+      .fold(0u64, u64::saturating_add);
 
     // Pass 2: learn the exact `role_enum_word -> Role::toIdx (0..107)` map
-    // directly from `RoleTrie.findGo(r.toIdx, r, final.roles)` root calls.
-    let final_roles_words = self
-      .extract_roles_trie_words(field, &record.memory, &final_trie_words)
-      .or_else(|| {
-        let mut totals: FxHashMap<Vec<B::Element>, u64> = FxHashMap::default();
-        let off = self.role_find_idx_width + self.role_find_role_width;
-        for (args, out) in record.queries.callable_iter(self.role_find_fn) {
-          if args.len() == off + self.role_find_trie_width {
-            *totals.entry(args[off..].to_vec()).or_default() +=
-              out.multiplicity;
-          }
-        }
-        totals.into_iter().max_by_key(|(_, total)| *total).map(|(k, _)| k)
-      });
-
-    let mut role_map: FxHashMap<u64, u8> = FxHashMap::default();
-    if let Some(final_roles) = final_roles_words {
-      let idx_w = self.role_find_idx_width;
-      let role_w = self.role_find_role_width;
-      let off = idx_w + role_w;
-      for (args, _) in record.queries.callable_iter(self.role_find_fn) {
-        if args.len() != off + self.role_find_trie_width
-          || args[off..] != final_roles[..]
-        {
-          continue;
-        }
-        if let Some(idx_u64) = self.decode_scalar_u64(
+    // directly from each active handle's `RoleTrie.findGo` root calls, sharing
+    // mappings across handles that share the same `role_find_role_ty`.
+    let mut handle_role_maps: Vec<FxHashMap<u64, u8>> =
+      Vec::with_capacity(active_handles.len());
+    for (h_idx, final_trie_words, _) in &active_handles {
+      let handle = &self.handles[*h_idx];
+      let final_roles_words = self
+        .extract_roles_trie_words(
           field,
           &record.memory,
-          &self.role_find_idx_ty,
-          &args[..idx_w],
-        ) && let Ok(idx_u8) = u8::try_from(idx_u64)
-          && idx_u8 < 108
-          && let Some(role_word) = self.decode_scalar_u64(
+          handle,
+          final_trie_words,
+        )
+        .or_else(|| {
+          let mut totals: FxHashMap<Vec<B::Element>, u64> =
+            FxHashMap::default();
+          let off = handle.role_find_idx_width + handle.role_find_role_width;
+          for (args, out) in record.queries.callable_iter(handle.role_find_fn)
+          {
+            if args.len() == off + handle.role_find_trie_width {
+              *totals.entry(args[off..].to_vec()).or_default() +=
+                out.multiplicity;
+            }
+          }
+          totals.into_iter().max_by_key(|(_, total)| *total).map(|(k, _)| k)
+        });
+
+      let mut role_map: FxHashMap<u64, u8> = FxHashMap::default();
+      if let Some(final_roles) = final_roles_words {
+        let idx_w = handle.role_find_idx_width;
+        let role_w = handle.role_find_role_width;
+        let off = idx_w + role_w;
+        for (args, _) in record.queries.callable_iter(handle.role_find_fn) {
+          if args.len() != off + handle.role_find_trie_width
+            || args[off..] != final_roles[..]
+          {
+            continue;
+          }
+          if let Some(idx_u64) = self.decode_scalar_u64(
             field,
             &record.memory,
-            &self.role_find_role_ty,
-            &args[idx_w..off],
-          )
-        {
-          role_map.insert(role_word, idx_u8);
+            &handle.role_find_idx_ty,
+            &args[..idx_w],
+          ) && let Ok(idx_u8) = u8::try_from(idx_u64)
+            && idx_u8 < 108
+            && let Some(role_word) = self.decode_scalar_u64(
+              field,
+              &record.memory,
+              &handle.role_find_role_ty,
+              &args[idx_w..off],
+            )
+          {
+            role_map.insert(role_word, idx_u8);
+          }
+        }
+      }
+      handle_role_maps.push(role_map);
+    }
+    let mut merged_role_maps: Vec<(&Type, FxHashMap<u64, u8>)> = Vec::new();
+    for (pos, (h_idx, _, _)) in active_handles.iter().enumerate() {
+      let role_ty = &self.handles[*h_idx].role_find_role_ty;
+      if let Some((_, dst)) =
+        merged_role_maps.iter_mut().find(|(ty, _)| *ty == role_ty)
+      {
+        for (&k, &v) in &handle_role_maps[pos] {
+          dst.entry(k).or_insert(v);
+        }
+      } else {
+        merged_role_maps.push((role_ty, handle_role_maps[pos].clone()));
+      }
+    }
+    for (pos, (h_idx, _, _)) in active_handles.iter().enumerate() {
+      let role_ty = &self.handles[*h_idx].role_find_role_ty;
+      if let Some((_, src)) =
+        merged_role_maps.iter().find(|(ty, _)| *ty == role_ty)
+      {
+        for (&k, &v) in src {
+          handle_role_maps[pos].entry(k).or_insert(v);
         }
       }
     }
@@ -1072,77 +1261,114 @@ impl FinalTrieLocator {
         })
     });
 
-    // Pass 3: collect multiplicities on `final_trie_words` (and overlay hits
-    // when owned inductives are checked).
+    // Pass 3: collect multiplicities on each active handle's `final_trie_words`
+    // (summing base/aux multiplicities across specialized handles, and unioning
+    // overlay hits when owned inductives are checked).
     let mut base_counts: FxHashMap<RootKey, u64> = FxHashMap::default();
+    let mut aux_counts: FxHashMap<DecodedKey, u64> = FxHashMap::default();
     let mut aux_demanded: FxHashSet<RootKey> = FxHashSet::default();
     let mut direct_aux_installed: FxHashMap<RootKey, u64> =
       FxHashMap::default();
     let mut overlay_demanded: FxHashSet<RootKey> = FxHashSet::default();
 
-    for (args, out) in record.queries.callable_iter(self.key_find_fn) {
-      if args.len() != total_key_args {
-        continue;
-      }
-      if self.option_is_some(field, &record.memory, &out.output) != Some(true) {
-        continue;
-      }
-      let on_final =
-        args[prefix_w..prefix_w + trie_w] == final_trie_words[..];
-      if !on_final && !has_owned_indc {
-        continue;
-      }
-      let Some(key) = self.decode_key(
-        field,
-        &record.memory,
-        &self.key_find_key_ty,
-        &args[prefix_w + trie_w..],
-        &role_map,
-        0,
-      ) else {
-        continue;
-      };
-      if on_final {
-        match &key {
-          DecodedKey::Id(raw) => {
-            *base_counts.entry(RootKey::Id(*raw)).or_default() +=
-              out.multiplicity;
-          },
-          DecodedKey::Role(r) => {
-            *base_counts.entry(RootKey::Role(*r)).or_default() +=
-              out.multiplicity;
-          },
-          DecodedKey::Aux { base } => {
-            let root = base.root();
-            if out.multiplicity >= 3 {
-              aux_demanded.insert(root.clone());
-            }
-            if matches!(base.as_ref(), DecodedKey::Id(_) | DecodedKey::Role(_))
-            {
-              *direct_aux_installed.entry(root).or_default() += 1;
-            }
-          },
+    for (pos, (h_idx, final_trie_words, _)) in
+      active_handles.iter().enumerate()
+    {
+      let handle = &self.handles[*h_idx];
+      let role_map = &handle_role_maps[pos];
+      let prefix_w = handle.key_find_prefix_width;
+      let trie_w = handle.key_find_trie_width;
+      let key_w = handle.key_find_key_width;
+      let total_key_args = prefix_w + trie_w + key_w;
+      let mut handle_direct_aux: FxHashMap<RootKey, u64> = FxHashMap::default();
+
+      for (args, out) in record.queries.callable_iter(handle.key_find_fn) {
+        if args.len() != total_key_args {
+          continue;
         }
-      } else {
-        // Temporary overlay trie (`checkNativeFast` / `checkModeledFO`).
-        // Exclude single-hit `CPrj`/`IPrj` lookups that `buildAssumedRecRules`
-        // performs on `acc.trie` during planning.
-        let root = key.root();
-        let is_planning_ctor_probe = out.multiplicity == 1
-          && root_to_addr(&root, roles).is_some_and(|raw| {
-            Address::from_slice(&raw).ok().is_some_and(|a| {
-              env
-                .consts
-                .get(&a)
-                .and_then(|l| l.value().get().ok())
-                .is_some_and(|c| {
-                  matches!(c.info, ConstantInfo::CPrj(_) | ConstantInfo::IPrj(_))
-                })
-            })
-          });
-        if !is_planning_ctor_probe {
-          overlay_demanded.insert(root);
+        if self.option_is_some(
+          field,
+          &record.memory,
+          &handle.key_find_result_ty,
+          &out.output,
+        ) != Some(true)
+        {
+          continue;
         }
+        let on_final =
+          args[prefix_w..prefix_w + trie_w] == final_trie_words[..];
+        if !on_final && !has_owned_indc {
+          continue;
+        }
+        let Some(key) = self.decode_key(
+          field,
+          &record.memory,
+          &handle.key_find_key_ty,
+          &args[prefix_w + trie_w..],
+          role_map,
+          0,
+        ) else {
+          continue;
+        };
+        if on_final {
+          match &key {
+            DecodedKey::Id(raw) => {
+              *base_counts.entry(RootKey::Id(*raw)).or_default() +=
+                out.multiplicity;
+            },
+            DecodedKey::Role(r) => {
+              *base_counts.entry(RootKey::Role(*r)).or_default() +=
+                out.multiplicity;
+            },
+            DecodedKey::Aux { base, derived } => {
+              let root = base.root();
+              if derived.is_some() {
+                *aux_counts.entry(key.clone()).or_default() += out.multiplicity;
+              } else if out.multiplicity >= 3 {
+                aux_demanded.insert(root.clone());
+              }
+              if matches!(
+                base.as_ref(),
+                DecodedKey::Id(_) | DecodedKey::Role(_)
+              ) {
+                *handle_direct_aux.entry(root).or_default() += 1;
+              }
+            },
+          }
+        } else {
+          // Temporary overlay trie (`checkNativeFast` / `checkModeledFO`).
+          // Exclude single-hit `CPrj`/`IPrj` lookups that `buildAssumedRecRules`
+          // performs on `acc.trie` during planning.
+          let root = key.root();
+          let is_planning_ctor_probe = out.multiplicity == 1
+            && root_to_addr(&root, roles).is_some_and(|raw| {
+              Address::from_slice(&raw).ok().is_some_and(|a| {
+                env
+                  .consts
+                  .get(&a)
+                  .and_then(|l| l.value().get().ok())
+                  .is_some_and(|c| {
+                    matches!(
+                      c.info,
+                      ConstantInfo::CPrj(_) | ConstantInfo::IPrj(_)
+                    )
+                  })
+              })
+            });
+          if !is_planning_ctor_probe {
+            overlay_demanded.insert(root);
+          }
+        }
+      }
+
+      for (root, count) in handle_direct_aux {
+        let slot = direct_aux_installed.entry(root).or_default();
+        *slot = (*slot).max(count);
+      }
+    }
+    for (key, mult) in &aux_counts {
+      if *mult >= 3 {
+        aux_demanded.insert(key.root());
       }
     }
 
@@ -1167,8 +1393,8 @@ impl FinalTrieLocator {
     for (&raw, (root, mult)) in &installed_addrs {
       let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
         env.models.records.contains_key(&addr)
-          || env.models.payloads.contains_key(&addr)
-          || env.models.deps.contains_key(&addr)
+          || env.models.payloads.get(&addr).is_some_and(|v| !v.is_empty())
+          || env.models.deps.get(&addr).is_some_and(|v| !v.is_empty())
       });
       // For a non-modeled assumed 1-ctor structure, `.projTable` is the only
       // direct `.aux` key `ClaimVerify` installs, contributing +1 lookup via
@@ -2249,8 +2475,9 @@ mod tests {
       synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
     let locator = FinalTrieLocator::locate(&program)
       .expect("locator must find KeyTrie.find? and RoleTrie.findGo");
-    assert_eq!(locator.key_find_fn, 4);
-    assert_eq!(locator.role_find_fn, 3);
+    assert_eq!(locator.handle_count(), 1);
+    assert_eq!(locator.handles[0].key_find_fn, 4);
+    assert_eq!(locator.handles[0].role_find_fn, 3);
 
     let record = program.execute("IxVM::verify_claim", vec![]).unwrap();
     let mut roles = RoleMaps::default();
@@ -2649,9 +2876,10 @@ mod tests {
 
     let locator = FinalTrieLocator::locate_verbose(&program)
       .expect("locator must handle byteCrumbs4 adapter + IdTrie hop + 3-param Mode");
-    assert_eq!(locator.key_find_fn, 7);
-    assert_eq!(locator.role_find_fn, 5);
-    assert_eq!(locator.key_find_prefix_width, 1);
+    assert_eq!(locator.handle_count(), 1);
+    assert_eq!(locator.handles[0].key_find_fn, 7);
+    assert_eq!(locator.handles[0].role_find_fn, 5);
+    assert_eq!(locator.handles[0].key_find_prefix_width, 1);
 
     let record = program.execute("IxVM::verify_claim", vec![]).unwrap();
     let mut roles = RoleMaps::default();
@@ -2670,5 +2898,503 @@ mod tests {
     assert!(extracted.needed.contains(&addr_used));
     assert!(!extracted.needed.contains(&addr_unused));
     assert!(extracted.needed.contains(&addr_role_nat_add));
+  }
+
+  #[test]
+  fn locator_handles_multiple_specialized_key_trie_pairs_and_filters_unit_tries()
+  {
+    let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
+    let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
+    let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
+    let ty_mode = Type::Enum { name: "E_Mode".into() };
+    let ty_cur = Type::Enum { name: "D_Cur".into() };
+    let ty_cur_ptr = Type::Ptr { target: Box::new(ty_cur.clone()) };
+    let ty_atrie = Type::Enum { name: "D_ATrie".into() };
+    let ty_atrie_ptr = Type::Ptr { target: Box::new(ty_atrie.clone()) };
+    let ty_rtrie = Type::Enum { name: "D_RTrie".into() };
+    let ty_rtrie_ptr = Type::Ptr { target: Box::new(ty_rtrie.clone()) };
+    let ty_role = Type::Enum { name: "E_Role".into() };
+    let ty_ktrie = Type::Enum { name: "D_KTrie".into() };
+    let ty_key = Type::Enum { name: "D_Key".into() };
+    let ty_key_ptr = Type::Ptr { target: Box::new(ty_key.clone()) };
+    let ty_opt = Type::Enum { name: "D_Opt".into() };
+    let ty_irr = Type::Tuple { items: vec![] };
+    let ty_opt_unit = Type::Enum { name: "D_OptUnit".into() };
+
+    let enums = vec![
+      Enum {
+        name: "UInt8::U8".into(),
+        constructors: vec![Constructor {
+          name: "U8".into(),
+          fields: vec![Type::Field],
+        }],
+      },
+      Enum {
+        name: "E_Mode".into(),
+        constructors: vec![
+          Constructor { name: "Anon".into(), fields: vec![] },
+          Constructor { name: "Meta".into(), fields: vec![] },
+          Constructor { name: "Source".into(), fields: vec![] },
+        ],
+      },
+      Enum {
+        name: "D_Cur".into(),
+        constructors: vec![Constructor {
+          name: "Done".into(),
+          fields: vec![ty_addr_ptr.clone()],
+        }],
+      },
+      Enum {
+        name: "D_ATrie".into(),
+        constructors: vec![
+          Constructor { name: "Empty".into(), fields: vec![] },
+          Constructor { name: "Leaf".into(), fields: vec![Type::Field] },
+        ],
+      },
+      Enum {
+        name: "D_RTrie".into(),
+        constructors: vec![
+          Constructor { name: "Empty".into(), fields: vec![] },
+          Constructor { name: "Leaf".into(), fields: vec![Type::Field] },
+        ],
+      },
+      Enum {
+        name: "E_Role".into(),
+        constructors: (0..8)
+          .map(|i| Constructor { name: format!("R{i}"), fields: vec![] })
+          .collect(),
+      },
+      Enum {
+        name: "D_KTrie".into(),
+        constructors: vec![Constructor {
+          name: "Mk".into(),
+          fields: vec![ty_rtrie_ptr.clone(), ty_atrie_ptr.clone()],
+        }],
+      },
+      Enum {
+        name: "D_Key".into(),
+        constructors: vec![
+          Constructor { name: "Id".into(), fields: vec![ty_addr_ptr.clone()] },
+          Constructor { name: "Role".into(), fields: vec![ty_role.clone()] },
+          Constructor {
+            name: "Aux".into(),
+            fields: vec![ty_key_ptr.clone(), Type::Field],
+          },
+        ],
+      },
+      Enum {
+        name: "D_Opt".into(),
+        constructors: vec![
+          Constructor { name: "None".into(), fields: vec![] },
+          Constructor { name: "Some".into(), fields: vec![Type::Field] },
+        ],
+      },
+      Enum {
+        name: "D_OptUnit".into(),
+        constructors: vec![
+          Constructor { name: "None".into(), fields: vec![] },
+          Constructor { name: "Some".into(), fields: vec![ty_irr.clone()] },
+        ],
+      },
+    ];
+
+    let f0 = Function {
+      name: "BytesPrim::byte_crumbs4".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 1,
+      code: vec![Instruction::Ret { value: vec![0] }],
+    };
+    let f1 = Function {
+      name: "Prog::f1".into(),
+      params: vec![ty_cur_ptr.clone()],
+      result: Type::Field,
+      registers: 3,
+      code: vec![
+        Instruction::Literal { dest: 1, value: 0 },
+        Instruction::Call { function: 0, args: vec![1], dest: vec![2] },
+        Instruction::Ret { value: vec![2] },
+      ],
+    };
+    // Specialized FinalTrie pair A: 3/3 live params (md, t, k) -> D_Opt
+    let f2 = Function {
+      name: "Prog::f2".into(),
+      params: vec![
+        ty_cur_ptr.clone(),
+        ty_addr_ptr.clone(),
+        ty_atrie_ptr.clone(),
+      ],
+      result: ty_opt.clone(),
+      registers: 7,
+      code: vec![
+        Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call { function: 2, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Literal { dest: 6, value: 1 },
+        Instruction::Ret { value: vec![6, 6] },
+      ],
+    };
+    let f3 = Function {
+      name: "Prog::f3".into(),
+      params: vec![Type::Field, ty_role.clone(), ty_rtrie_ptr.clone()],
+      result: ty_opt.clone(),
+      registers: 7,
+      code: vec![
+        Instruction::Literal { dest: 3, value: 0 },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call { function: 3, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Literal { dest: 6, value: 1 },
+        Instruction::Ret { value: vec![6, 6] },
+      ],
+    };
+    let f4 = Function {
+      name: "Prog::f4".into(),
+      params: vec![ty_mode.clone(), ty_ktrie.clone(), ty_key_ptr.clone()],
+      result: ty_opt.clone(),
+      registers: 11,
+      code: vec![
+        Instruction::Load {
+          r#type: ty_key.clone(),
+          pointer: 3,
+          dest: vec![4, 5, 6],
+        },
+        Instruction::Branch { tests: vec![(4, 1)], otherwise: 5 },
+        Instruction::Literal { dest: 7, value: 42 },
+        Instruction::Call { function: 3, args: vec![7, 5, 1], dest: vec![8, 9] },
+        Instruction::Ret { value: vec![8, 9] },
+        Instruction::Store { r#type: ty_cur.clone(), value: vec![5], dest: 10 },
+        Instruction::Call {
+          function: 2,
+          args: vec![10, 5, 2],
+          dest: vec![8, 9],
+        },
+        Instruction::Ret { value: vec![8, 9] },
+      ],
+    };
+    // Polymorphic FinalTrie pair B: 2/4 live params (irr, irr, t, k) -> D_Opt
+    let f5 = Function {
+      name: "Prog::f5".into(),
+      params: vec![
+        ty_irr.clone(),
+        ty_cur_ptr.clone(),
+        ty_addr_ptr.clone(),
+        ty_atrie_ptr.clone(),
+      ],
+      result: ty_opt.clone(),
+      registers: 7,
+      code: vec![
+        Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call { function: 5, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Literal { dest: 6, value: 1 },
+        Instruction::Ret { value: vec![6, 6] },
+      ],
+    };
+    let f6 = Function {
+      name: "Prog::f6".into(),
+      params: vec![
+        ty_irr.clone(),
+        Type::Field,
+        ty_role.clone(),
+        ty_rtrie_ptr.clone(),
+      ],
+      result: ty_opt.clone(),
+      registers: 7,
+      code: vec![
+        Instruction::Literal { dest: 3, value: 0 },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call { function: 6, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Literal { dest: 6, value: 1 },
+        Instruction::Ret { value: vec![6, 6] },
+      ],
+    };
+    let f7 = Function {
+      name: "Prog::f7".into(),
+      params: vec![
+        ty_irr.clone(),
+        ty_irr,
+        ty_ktrie.clone(),
+        ty_key_ptr.clone(),
+      ],
+      result: ty_opt,
+      registers: 10,
+      code: vec![
+        Instruction::Load {
+          r#type: ty_key.clone(),
+          pointer: 2,
+          dest: vec![3, 4, 5],
+        },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 5 },
+        Instruction::Literal { dest: 6, value: 42 },
+        Instruction::Call { function: 6, args: vec![6, 4, 0], dest: vec![7, 8] },
+        Instruction::Ret { value: vec![7, 8] },
+        Instruction::Store { r#type: ty_cur.clone(), value: vec![4], dest: 9 },
+        Instruction::Call {
+          function: 5,
+          args: vec![9, 4, 1],
+          dest: vec![7, 8],
+        },
+        Instruction::Ret { value: vec![7, 8] },
+      ],
+    };
+    // KeyTrie Unit pair C (`Option Unit` -> 0-width payload, filtered out)
+    let f8 = Function {
+      name: "Prog::f8".into(),
+      params: vec![ty_cur_ptr, ty_addr_ptr, ty_atrie_ptr],
+      result: ty_opt_unit.clone(),
+      registers: 6,
+      code: vec![
+        Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call { function: 8, args: vec![0, 1, 2], dest: vec![4] },
+        Instruction::Literal { dest: 5, value: 1 },
+        Instruction::Ret { value: vec![5] },
+      ],
+    };
+    let f9 = Function {
+      name: "Prog::f9".into(),
+      params: vec![Type::Field, ty_role, ty_rtrie_ptr],
+      result: ty_opt_unit.clone(),
+      registers: 6,
+      code: vec![
+        Instruction::Literal { dest: 3, value: 0 },
+        Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
+        Instruction::Call { function: 9, args: vec![0, 1, 2], dest: vec![4] },
+        Instruction::Literal { dest: 5, value: 1 },
+        Instruction::Ret { value: vec![5] },
+      ],
+    };
+    let f10 = Function {
+      name: "Prog::f10".into(),
+      params: vec![ty_mode, ty_ktrie, ty_key_ptr],
+      result: ty_opt_unit,
+      registers: 10,
+      code: vec![
+        Instruction::Load {
+          r#type: ty_key.clone(),
+          pointer: 3,
+          dest: vec![4, 5, 6],
+        },
+        Instruction::Branch { tests: vec![(4, 1)], otherwise: 5 },
+        Instruction::Literal { dest: 7, value: 42 },
+        Instruction::Call { function: 9, args: vec![7, 5, 1], dest: vec![8] },
+        Instruction::Ret { value: vec![8] },
+        Instruction::Store { r#type: ty_cur, value: vec![5], dest: 9 },
+        Instruction::Call { function: 8, args: vec![9, 5, 2], dest: vec![8] },
+        Instruction::Ret { value: vec![8] },
+      ],
+    };
+
+    let addr_split: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
+    let addr_unused: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(41));
+    let addr_aux_base: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(81));
+    let addr_empty_payload: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(121));
+    let addr_unit_only: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(161));
+
+    let mut code = Vec::new();
+    let mut next_reg = 0usize;
+    let alloc = |n: &mut usize| {
+      let r = *n;
+      *n += 1;
+      r
+    };
+    let r_zero = alloc(&mut next_reg);
+    let r_one = alloc(&mut next_reg);
+    let r_two = alloc(&mut next_reg);
+    let r_seven = alloc(&mut next_reg);
+    code.push(Instruction::Literal { dest: r_zero, value: 0 });
+    code.push(Instruction::Literal { dest: r_one, value: 1 });
+    code.push(Instruction::Literal { dest: r_two, value: 2 });
+    code.push(Instruction::Literal { dest: r_seven, value: 7 });
+
+    let r_rtrie = alloc(&mut next_reg);
+    let r_atrie = alloc(&mut next_reg);
+    code.push(Instruction::Store {
+      r#type: ty_rtrie,
+      value: vec![r_zero, r_zero],
+      dest: r_rtrie,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_atrie,
+      value: vec![r_one, r_one],
+      dest: r_atrie,
+    });
+
+    let store_addr = |bytes: [u8; 32],
+                      code: &mut Vec<Instruction>,
+                      next_reg: &mut usize|
+     -> usize {
+      let mut regs = Vec::with_capacity(32);
+      for b in bytes {
+        let rb = alloc(next_reg);
+        code.push(Instruction::Literal { dest: rb, value: u64::from(b) });
+        regs.push(rb);
+      }
+      let ptr = alloc(next_reg);
+      code.push(Instruction::Store {
+        r#type: ty_addr.clone(),
+        value: regs,
+        dest: ptr,
+      });
+      ptr
+    };
+
+    let a_split = store_addr(addr_split, &mut code, &mut next_reg);
+    let a_unused = store_addr(addr_unused, &mut code, &mut next_reg);
+    let a_aux_base = store_addr(addr_aux_base, &mut code, &mut next_reg);
+    let a_empty_payload =
+      store_addr(addr_empty_payload, &mut code, &mut next_reg);
+    let a_unit_only = store_addr(addr_unit_only, &mut code, &mut next_reg);
+
+    let k_split = alloc(&mut next_reg);
+    let k_unused = alloc(&mut next_reg);
+    let k_aux_base = alloc(&mut next_reg);
+    let k_aux = alloc(&mut next_reg);
+    let k_empty_payload = alloc(&mut next_reg);
+    let k_aux_empty = alloc(&mut next_reg);
+    let k_unit_only = alloc(&mut next_reg);
+    code.push(Instruction::Store {
+      r#type: ty_key.clone(),
+      value: vec![r_zero, a_split, r_zero],
+      dest: k_split,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_key.clone(),
+      value: vec![r_zero, a_unused, r_zero],
+      dest: k_unused,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_key.clone(),
+      value: vec![r_zero, a_aux_base, r_zero],
+      dest: k_aux_base,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_key.clone(),
+      value: vec![r_two, k_aux_base, r_seven],
+      dest: k_aux,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_key.clone(),
+      value: vec![r_zero, a_empty_payload, r_zero],
+      dest: k_empty_payload,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_key.clone(),
+      value: vec![r_two, k_empty_payload, r_seven],
+      dest: k_aux_empty,
+    });
+    code.push(Instruction::Store {
+      r#type: ty_key,
+      value: vec![r_zero, a_unit_only, r_zero],
+      dest: k_unit_only,
+    });
+
+    let call_find = |code: &mut Vec<Instruction>,
+                     next_reg: &mut usize,
+                     function: usize,
+                     args: &[usize],
+                     n_dest: usize,
+                     times: usize| {
+      for _ in 0..times {
+        let mut dest = Vec::with_capacity(n_dest);
+        for _ in 0..n_dest {
+          dest.push(alloc(next_reg));
+        }
+        code.push(Instruction::Call { function, args: args.to_vec(), dest });
+      }
+    };
+
+    // Split across pair A (2x) + pair B (1x) -> total 3x > 2 (demanded!)
+    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_split], 2, 2);
+    call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_split], 2, 1);
+    // Unused baseline-only on pair A (2x) -> skipped!
+    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_unused], 2, 2);
+    // Aux split across pair A (2x) + pair B (1x) -> total 3x >= 3 (promotes base!)
+    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux_base], 2, 2);
+    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux], 2, 2);
+    call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_aux], 2, 1);
+    // Non-modeled struct with empty `models.payloads` entry: 1 direct aux ->
+    // baseline = 2 + 1 = 3, so 3x base + 2x aux must stay pruned!
+    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_empty_payload], 2, 3);
+    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux_empty], 2, 2);
+    // Unit-trie key queried 5x on filtered-out pair C -> ignored!
+    call_find(&mut code, &mut next_reg, 10, &[r_zero, r_rtrie, r_atrie, k_unit_only], 1, 5);
+    code.push(Instruction::Ret { value: vec![] });
+
+    let f11 = Function {
+      name: "IxVM::verify_claim".into(),
+      params: vec![],
+      result: Type::Tuple { items: vec![] },
+      registers: next_reg,
+      code,
+    };
+
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11],
+      enums,
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "IxVM::verify_claim".into(),
+        function: 11,
+        inputs: vec![],
+        output: Some(IoType::Tuple { items: vec![] }),
+      }],
+    }
+    .check_field::<Val>()
+    .unwrap();
+
+    let locator = FinalTrieLocator::locate_verbose(&program)
+      .expect("locator must accept multiple FinalTrie specializations");
+    assert_eq!(locator.handle_count(), 2);
+    assert_eq!(locator.handles[0].key_find_fn, 4);
+    assert_eq!(locator.handles[0].role_find_fn, 3);
+    assert_eq!(locator.handles[0].key_find_prefix_width, 1);
+    assert_eq!(locator.handles[1].key_find_fn, 7);
+    assert_eq!(locator.handles[1].role_find_fn, 6);
+    assert_eq!(locator.handles[1].key_find_prefix_width, 0);
+
+    let record = program.execute("IxVM::verify_claim", vec![]).unwrap();
+    let roles = RoleMaps::default();
+    let mut env = ixon::Env::default();
+    let mut models = ixon::model_advice::ModelAdvice::default();
+    models
+      .payloads
+      .insert(Address::from_slice(&addr_empty_payload).unwrap(), Vec::new());
+    env.models = std::sync::Arc::new(models);
+
+    let extracted = locator.extract_needed_assumed(
+      program.field(),
+      &env,
+      &roles,
+      &[],
+      &record,
+    );
+    assert_eq!(extracted.installed_count, 4);
+    assert_eq!(extracted.demanded_raw, 2);
+    assert!(
+      extracted.needed.contains(&addr_split),
+      "2x on handle A + 1x on handle B must sum to 3x (demanded)"
+    );
+    assert!(
+      extracted.needed.contains(&addr_aux_base),
+      "2x + 1x aux lookups across handles must sum to 3x and promote base"
+    );
+    assert!(!extracted.needed.contains(&addr_unused));
+    assert!(
+      !extracted.needed.contains(&addr_empty_payload),
+      "empty models.payloads entry must not suppress aux_bump"
+    );
+    assert!(
+      !extracted.needed.contains(&addr_unit_only),
+      "filtered KeyTrie Unit pair must not pollute needed set"
+    );
   }
 }

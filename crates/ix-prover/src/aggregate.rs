@@ -14,6 +14,7 @@ use std::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
   },
+  time::Instant,
 };
 
 use aggregate_controller::{
@@ -1392,12 +1393,14 @@ impl Backend for Formal {
       )
       .map_err(prep_failure)?;
       let pre_eager_bytes = reservation.bytes();
+      let t_demand = Instant::now();
       let (eager_res, _) = self.systems[0].program().executor().execute(
         &bound_eager.hints,
         &bound_eager.entry,
         bound_eager.args.clone(),
         reservation,
       );
+      let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
       let eager_record = match eager_res {
         Ok(rec) => rec,
         Err(error) => {
@@ -1431,12 +1434,9 @@ impl Backend for Formal {
         && extracted.needed.len().saturating_mul(100)
           < extracted.installed_count.saturating_mul(95)
       {
-        eprintln!(
-          "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (lean re-exec)",
-          extracted.demanded_raw,
-          extracted.installed_count,
-          extracted.needed.len()
-        );
+        let demanded_raw = extracted.demanded_raw;
+        let installed_count = extracted.installed_count;
+        let closed_count = extracted.needed.len();
         drop(eager_record);
         let eager_exec_bytes =
           reservation.bytes().saturating_sub(pre_eager_bytes);
@@ -1452,22 +1452,27 @@ impl Backend for Formal {
           &args,
           &advice,
           reservation,
-          report.clone(),
+          report,
         )
         .map_err(prep_failure)?;
-        let pre_lean_bytes = reservation.bytes();
+        drop(advice);
+        let t_lean = Instant::now();
         let (lean_res, _) = self.systems[0].program().executor().execute(
           &bound_lean.hints,
           &bound_lean.entry,
           bound_lean.args.clone(),
           reservation,
         );
+        let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+        let total_exec_ms = demand_exec_ms + lean_exec_ms;
         match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
+            eprintln!(
+              "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+            );
             let lean_args = bound_lean.args.clone();
             let charged = bound_lean.charged;
             drop(bound_lean);
-            drop(advice);
             reservation.release(charged);
             (lean_args, lean_rec)
           },
@@ -1475,7 +1480,6 @@ impl Backend for Formal {
             let budget = error.resource.expect("checked");
             let charged = bound_lean.charged;
             drop(bound_lean);
-            drop(advice);
             reservation.release(charged);
             return Err(resource(budget));
           },
@@ -1487,31 +1491,21 @@ impl Backend for Formal {
               },
               Err(e) => e.to_string(),
             };
-            eprintln!(
-              "[lanes] self-contained ch8 lean re-exec fell back to eager: {msg}"
-            );
-            let lean_exec_bytes =
-              reservation.bytes().saturating_sub(pre_lean_bytes);
-            let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
+            let charged = bound_lean.charged;
             drop(bound_lean);
-            reservation.release(lean_exec_bytes.saturating_add(lean_meta));
-            let bound_fallback = bind_advice(
-              program,
-              self.systems[0].program().prepared_advice(),
-              None,
-              Kind::Ixvm,
-              IXVM_ENTRY.to_owned(),
-              &args,
-              &advice,
-              reservation,
-              report,
-            )
-            .map_err(prep_failure)?;
-            drop(advice);
-            self.execute_bound(0, bound_fallback, reservation)?
+            reservation.release(charged);
+            return Err(PrepareFailure::Other(format!(
+              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+            )));
           },
         }
       } else {
+        eprintln!(
+          "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+          extracted.demanded_raw,
+          extracted.installed_count,
+          extracted.needed.len(),
+        );
         let eager_args = bound_eager.args.clone();
         let charged = bound_eager.charged;
         drop(bound_eager);

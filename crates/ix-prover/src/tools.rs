@@ -287,7 +287,7 @@ fn bind_and_run(
         });
       }
       let locator = auto_locator.expect("checked");
-      let bound_eager = bind_advice(
+      let mut bound_eager = bind_advice(
         program.checked(),
         program.prepared_advice(),
         None,
@@ -299,8 +299,13 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
+      let t_demand = Instant::now();
       let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+      let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
       if !eager_rec.output.is_empty() {
+        bound_eager
+          .report
+          .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
         return Ok(ExecutedRequest {
           entry: bound_eager.entry,
           args: bound_eager.args,
@@ -321,15 +326,12 @@ fn bind_and_run(
         && extracted.needed.len().saturating_mul(100)
           < extracted.installed_count.saturating_mul(95)
       {
-        eprintln!(
-          "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (lean re-exec)",
-          extracted.demanded_raw,
-          extracted.installed_count,
-          extracted.needed.len()
-        );
+        let demanded_raw = extracted.demanded_raw;
+        let installed_count = extracted.installed_count;
+        let closed_count = extracted.needed.len();
         drop(eager_rec);
         drop(bound_eager);
-        let bound_lean = bind_advice(
+        let mut bound_lean = bind_advice(
           program.checked(),
           program.prepared_advice(),
           Some(Arc::new(extracted.needed)),
@@ -338,11 +340,36 @@ fn bind_and_run(
           &args,
           &advice,
           &Uncharged,
-          report.clone(),
+          report,
         )
         .map_err(bind_error)?;
-        match run(program, &bound_lean) {
+        let t_lean = Instant::now();
+        let lean_res = run(program, &bound_lean);
+        let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+        let total_exec_ms = demand_exec_ms + lean_exec_ms;
+        match lean_res {
           Ok((lean_rec, lean_ran)) if lean_rec.output.is_empty() => {
+            eprintln!(
+              "[ix-prover] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+            );
+            bound_lean
+              .report
+              .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+            bound_lean
+              .report
+              .insert("ch8_lean_exec_ms".into(), json!(lean_exec_ms));
+            bound_lean
+              .report
+              .insert("ch8_total_exec_ms".into(), json!(total_exec_ms));
+            bound_lean
+              .report
+              .insert("ch8_demanded_raw".into(), json!(demanded_raw));
+            bound_lean
+              .report
+              .insert("ch8_installed_count".into(), json!(installed_count));
+            bound_lean
+              .report
+              .insert("ch8_closed_count".into(), json!(closed_count));
             return Ok(ExecutedRequest {
               entry: bound_lean.entry,
               args: bound_lean.args,
@@ -356,33 +383,34 @@ fn bind_and_run(
               Ok(_) => "claim verifier returned a value".to_owned(),
               Err(e) => e,
             };
-            eprintln!(
-              "[ix-prover] self-contained ch8 lean re-exec fell back to eager: {msg}"
-            );
-            drop(bound_lean);
-            let bound_fallback = bind_advice(
-              program.checked(),
-              program.prepared_advice(),
-              None,
-              Kind::Ixvm,
-              IXVM_ENTRY.to_owned(),
-              &args,
-              &advice,
-              &Uncharged,
-              report,
-            )
-            .map_err(bind_error)?;
-            let (rec, ran) = run(program, &bound_fallback)?;
-            return Ok(ExecutedRequest {
-              entry: bound_fallback.entry,
-              args: bound_fallback.args,
-              report: bound_fallback.report,
-              record: rec,
-              ran,
-            });
+            return Err(format!(
+              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+            ));
           },
         }
       }
+      eprintln!(
+        "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+        extracted.demanded_raw,
+        extracted.installed_count,
+        extracted.needed.len(),
+      );
+      bound_eager
+        .report
+        .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+      bound_eager.report.insert("ch8_lean_exec_ms".into(), json!(0.0));
+      bound_eager
+        .report
+        .insert("ch8_total_exec_ms".into(), json!(demand_exec_ms));
+      bound_eager
+        .report
+        .insert("ch8_demanded_raw".into(), json!(extracted.demanded_raw));
+      bound_eager
+        .report
+        .insert("ch8_installed_count".into(), json!(extracted.installed_count));
+      bound_eager
+        .report
+        .insert("ch8_closed_count".into(), json!(extracted.needed.len()));
       return Ok(ExecutedRequest {
         entry: bound_eager.entry,
         args: bound_eager.args,
