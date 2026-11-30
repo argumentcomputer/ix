@@ -3,7 +3,7 @@ import IxCC.Rt.BigNat.Link
 import IxCC.Rt.BigNat.LowerBig
 import IxCC.Backend
 import IxCC.Recheck
-import IxCC.Lam.Erase.Array
+import IxCC.Rt.ArrayErase
 import IxCC.Anf.Pipeline
 import IxCC.Fir.Lower
 import IxCC.Fir.Rep
@@ -297,7 +297,7 @@ def runBootstrap (cnt : IO.Ref Nat) (ixBin : String) : IO BuiltBigNat := do
 /-! ## Part 2: User Program Compilation Through `Rt.BigNat.lowerRepBig` -/
 
 /-- Compile any frozen `(ixeBytes, eqJson, rootNames)` closure end-to-end through
-`Src → Lam.Erase.Array → Anf → Fir → Fir.Rep → Own → Cfg → Rt.BigNat.lowerRepBig →
+`Src → Rt.ArrayErase → Anf → Fir → Fir.Rep → Own → Cfg → Rt.BigNat.lowerRepBig →
 Backend.compile (GraphColor IRC)` and verify `Lir.Program.check` + zero user/runtime/wrapper
 `.fail .natOverflow`. -/
 def compileUserProgram (label : String) (lib : CompiledBigNatLib)
@@ -306,7 +306,7 @@ def compileUserProgram (label : String) (lib : CompiledBigNatLib)
   let inp ← IO.ofExcept ((Recheck.ingress ixeBytes eqJson rootNames).mapError (·.render))
   let ps ← IO.ofExcept ((Recheck.produceSource {} inp).mapError (·.render))
   let (lam, _, info) ← IO.ofExcept
-    ((Lam.Erase.Array.eraseWithArrays ps.src ps.checked .fixed [] none).mapError toString)
+    ((Rt.ArrayErase.eraseWithArrays ps.src ps.checked .fixed [] none).mapError toString)
   let budgets : Anf.Pipeline.Budgets := { inline := { noInline := info.noInline } }
   let trace ← IO.ofExcept (Anf.Pipeline.produce budgets lam)
   let (anf, _) ← IO.ofExcept ((Recheck.produceClosures ps.src trace).mapError (·.render))

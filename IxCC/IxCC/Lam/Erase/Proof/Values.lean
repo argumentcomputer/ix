@@ -18,11 +18,46 @@ variable {I : Input} {G : Key.GKey → GlobalId → Prop}
 
 /-! ## Constructors -/
 
+/-- The pinned `Array.mk` is a constructor of the pinned `Array` (`Input.arrInd?`). -/
+theorem arrInd?_of {c : CId} (hk : I.arrayMk = some c) {sf : Bool} {lv : Nat} {ind : CId}
+    {cidx np nf : Nat} {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) :
+    I.arrInd? = some ind := by
+  unfold Input.arrInd?
+  rw [hk]
+  show (match I.decl? c with | some (.ctor _ _ ind _ _ _ _) => some ind | _ => none) = some ind
+  rw [hd]
+
+/-- The pinned `Array` does not unbox. -/
+theorem unbox?_of_arrInd {t : CId} (h : I.arrInd? = some t) (q : Profile) : I.unbox? t q = none := by
+  have hc : (I.noUnbox.contains t || I.arrInd? == some t) = true := by
+    rw [h]
+    cases I.noUnbox.contains t <;> first | rfl | exact show (t == t) = true from decide_eq_true rfl
+  unfold Input.unbox?
+  revert hc
+  cases I.noUnbox.contains t || I.arrInd? == some t with
+  | true => intro _; rfl
+  | false => intro hc; cases hc
+
+/-- A constructor whose inductive unboxes is not the pinned `Array.mk`. -/
+theorem arrayMk_ne_of_unbox {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
+    {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) {q : Profile} {j : Nat}
+    (hu : I.unbox? ind q = some j) : I.arrayMk ≠ some c := by
+  intro hk
+  rw [unbox?_of_arrInd (arrInd?_of hk hd)] at hu
+  cases hu
+
+/-- A constructor of an inductive other than the pinned `Array` is not the pinned `Array.mk`. -/
+theorem arrayMk_ne_of_arrInd {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
+    {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty))
+    (ha : I.arrInd? ≠ some ind) : I.arrayMk ≠ some c :=
+  fun hk => ha (arrInd?_of hk hd)
+
 /-- A related constructor value is its unboxed field, or its kept fields
-under its key. -/
+under its key (a constructor other than the pinned `Array.mk`). -/
 theorem VR.con_inv {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.Value} {v' : Val}
     (h : VR I G (.con c ls ps fs) v') {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
-    {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) :
+    {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty))
+    (hna : I.arrayMk ≠ some c) :
     fs.length = nf ∧
       ((∃ j a, I.unbox? ind [] = some j ∧ fs[j]? = some a ∧ VR I G a v' ∧
           ∀ i f, fs[i]? = some f → i ≠ j → f.isIrr = true) ∨
@@ -33,10 +68,11 @@ theorem VR.con_inv {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.V
     rw [hd] at hd'
     cases hd'
     exact ⟨hl, .inl ⟨_, _, hu, hj, ha, hirr⟩⟩
-  | con hd' hl hu hk =>
+  | con hd' hl hu hk _ =>
     rw [hd] at hd'
     cases hd'
     exact ⟨hl, .inr ⟨hu, _, rfl, hk⟩⟩
+  | arr _ hk _ => exact absurd hk hna
 
 theorem KeptR.get_drop {c : CId} :
     ∀ {i : Nat} {fs : List Src.Value} {fs' : List Val}, KeptR I G c i fs fs' →
@@ -139,7 +175,7 @@ theorem unbox?_spec {t : CId} {q : Profile} {j : Nat} (h : I.unbox? t q = some j
     ∃ k, I.ctorsOf t = [k] ∧ I.kept k q j = true ∧ ∀ i, i ≠ j → I.kept k q i = false := by
   revert h
   unfold Input.unbox?
-  cases I.noUnbox.contains t with
+  cases I.noUnbox.contains t || I.arrInd? == some t with
   | true => intro h; cases h
   | false =>
   simp only [Bool.false_eq_true, ↓reduceIte]

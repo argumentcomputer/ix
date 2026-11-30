@@ -186,6 +186,16 @@ theorem reg_quotMkForm (cx : Cx) (args : List Src.Term.Arg) :
   exact CSound.bind (reg_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
     CSound.bind (reg_refTerm hrec cx' _) fun e => CSound.pure fun _ he hb => RegT.wrapLets hb he
 
+theorem reg_arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (args : List Src.Term.Arg) :
+    CSound I (arrForm I rec cx c b args) fun t T => RegT T t := by
+  unfold arrForm
+  dsimp only
+  refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
+  exact CSound.bind (reg_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
+    CSound.pure fun _ hb => RegT.wrapLets hb (.prim fun a ha => by
+      obtain ⟨i, _, rfl⟩ := List.mem_map.1 ha
+      cases refs.getD i .box <;> first | exact .box | exact .var _)
+
 theorem reg_quotLiftForm (cx : Cx) (args : List Src.Term.Arg) :
     CSound I (quotLiftForm rec cx args) fun t T => RegT T t := by
   unfold quotLiftForm
@@ -227,7 +237,8 @@ theorem reg_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg
             · next f =>
               exact CSound.pure fun _ hF hb => RegT.wrapLets hb (hF f List.mem_cons_self)
             · exact CSound.decline
-          · exact CSound.bind (csound_registerCtor I _ _ _
+          · refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
+            exact CSound.bind (csound_registerCtor I _ _ _
               ⟨c, sf, lv, ind, cidx, np, nf, ty, hd, rfl, Input.keptCount_prof I _ _ _⟩)
               fun _ => CSound.pure fun _ hk hF hb => RegT.wrapLets hb (.con ⟨_, hk⟩ hF)
   · exact CSound.decline
@@ -250,7 +261,8 @@ theorem reg_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.
       · split
         · exact CSound.bind (reg_minorApp hrec cx' _ _) fun body =>
             CSound.pure fun _ hm hb => RegT.wrapLets hb (.tick hm)
-        · refine CSound.bind (reg_refTerm hrec cx' _) fun scrut =>
+        · refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
+          refine CSound.bind (reg_refTerm hrec cx' _) fun scrut =>
             CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
               CSound.bind (CSound.pure (R := fun b _ => b = (scrut.case alts none).tick)
                 fun _ => rfl) fun body => CSound.pure fun _ hbody halts hsc hb => ?_
@@ -314,7 +326,7 @@ theorem reg_saturated (wf : ProgWF I) (cx : Cx) (h : Head) (q : Profile)
   cases h with
   | prim op => exact reg_primForm hrec wf cx op args
   | word w op => exact reg_wordForm hrec cx w op args
-  | arr c b => exact CSound.decline
+  | arr c b => exact reg_arrForm hrec cx c b args
   | ctor c => exact reg_ctorForm hrec cx c q args
   | quotMk c => exact reg_quotMkForm hrec cx args
   | quotLift c => exact reg_quotLiftForm hrec cx args
@@ -376,7 +388,7 @@ theorem reg_constSpine (wf : ProgWF I) (cx : Cx) (c : CId) (us : List Ixon.Univ)
   split
   · exact reg_special hrec wf cx _ _ args
   · exact reg_special hrec wf cx _ _ args
-  · exact CSound.decline
+  · exact reg_special hrec wf cx _ _ args
   · exact reg_special hrec wf cx _ _ args
   · exact reg_plainConst hrec cx c _ args
   · exact reg_plainConst hrec cx c _ args
@@ -399,6 +411,7 @@ theorem reg_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
   · next k hk =>
     split
     · next fields hf =>
+      refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
       split
       · next cls hcls =>
         refine CSound.ite (fun _ => CSound.pure fun _ he => .letE he .box) fun _ => ?_

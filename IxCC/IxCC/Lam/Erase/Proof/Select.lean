@@ -246,6 +246,7 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
     {r : CId} {q : Profile} {base : Nat} {ind : CId} {rules : List Src.Rule} {alts : List Alt}
     (h : AltsFor S.I Body r q base ind 0 rules alts)
     (hcount : (S.I.ctorsOf ind).length ≤ rules.length) (hu : S.I.unbox? ind [] = none)
+    (hna : S.I.arrInd? ≠ some ind)
     {v : Src.Value} {v' : Val} (hv : VR S.I S.G v v') {np jr : Nat} {flds : List Src.Slot}
     (hsel : S.p.selectRule ind np v = some (jr, flds)) (ρ : Env) (hbase : base = ρ.length) :
     ∃ rule key n fields body vals, rules[jr]? = some rule ∧ Body jr rule fields n body ∧
@@ -315,7 +316,7 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
         simp only [Option.some.injEq, Prod.mk.injEq] at hsel
         obtain ⟨rfl, rfl⟩ := hsel
         have hd' : S.I.decl? c = some (.ctor sf lv ind' cidx np' nf ty) := hd
-        obtain ⟨hlenf, hvr⟩ := hv.con_inv hd'
+        obtain ⟨hlenf, hvr⟩ := hv.con_inv hd' (arrayMk_ne_of_arrInd hd' hna)
         rcases hvr with ⟨j, a, hu', _⟩ | ⟨_, fs', rfl, hkr⟩
         · rw [hu] at hu'; cases hu'
         have hcl := wf.ctorIn hd'

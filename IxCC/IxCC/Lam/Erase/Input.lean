@@ -32,17 +32,29 @@ structure Input where
   ctors : NatMap CtorRel := .leaf
   known : Src.Known := {}
   roots : List CId := []
-  /-- Inductives whose single-field unboxing is suppressed (DR3 `Array` and
-  `ByteArray` when lowered to native contiguous cells). Empty by default. -/
+  /-- Inductives whose single-field unboxing is suppressed: the hook of the frozen side path's
+  eraser (`Rt.ArrayErase`, DR3 `Array` and `ByteArray` as native cells). Empty for `Lam.erase`;
+  it goes with the side path. -/
   noUnbox : List CId := []
+  /-- The pinned `Array.mk` when the program binds array primitives (rule F6a): from erasure on
+  its towers are one array value (decision D1). `none` (the default) keeps `Array` a structure
+  over its `List`, as before arrays were primitives. -/
+  arrayMk : Option CId := none
   deriving Inhabited
 
+/-- The table binds an array primitive (an `arr` entry, rule F6a). -/
+def arraysOn (p : Src.Program) : Bool :=
+  p.table.resolve.toList.any fun e => match e.2 with
+    | .arr .. => true
+    | _ => false
+
 /-- The input of a program and its checked annotation: their maps as they
-are. -/
+are (and `Array.mk`'s pin where the table binds array primitives). -/
 def Input.ofProgram (p : Src.Program) (c : Checked) : Input :=
   { decls := p.consts, resolve := p.table.resolve, recKind := p.table.recKind
     lazy := p.table.lazy, opaqueByValue := p.table.opaqueByValue
-    consts := c.consts, ctors := c.ctors, known := p.known, roots := p.roots.map (·.2) }
+    consts := c.consts, ctors := c.ctors, known := p.known, roots := p.roots.map (·.2)
+    arrayMk := if arraysOn p then p.known.arrayMk else none }
 
 namespace Input
 
@@ -103,6 +115,17 @@ def ctorsOf (t : CId) : List CId :=
 
 def isOpaqueByValue (c : CId) : Bool := I.opaqueByValue.contains c
 
+/-- The inductive of the pinned `Array.mk` (`Array`). From erasure on an array is one value
+(`con Key.CtorKey.arr elems`, decision D1 of `plans/ONE-PIPELINE.md`), so this inductive does not
+unbox (`unbox?`). -/
+def arrInd? : Option CId :=
+  match I.arrayMk with
+  | some c =>
+    match I.decl? c with
+    | some (.ctor _ _ ind _ _ _ _) => some ind
+    | _ => none
+  | none => none
+
 /-- Every field of `k` is dropped at every profile. -/
 def fieldless (k : CId) : Bool :=
   match I.fields? k with
@@ -134,12 +157,13 @@ def deltaBody (c : CId) : Option Src.Term :=
     | _ => none
 
 /-- The special head a constant is, as SrcEval's δ dispatches (E8): a
-primitive, word or `case` entry, else a constructor, recursor or quotient
+primitive, word, array (`arr`) or `case` entry, else a constructor, recursor or quotient
 declaration. -/
 def headOf (c : CId) : Option Head :=
   match I.resolve.get? c with
   | some (.prim op) => some (.prim op)
   | some (.word w op _) => some (.word w op)
+  | some (.arr b _) => some (.arr c b)
   | some (.case _) => some (.cases c)
   | some _ => none
   | none =>
@@ -202,9 +226,10 @@ def resultContract (c : CId) : Ixon.V3.ResultMode :=
 
 /-- S3 `unbox?` at a profile, on lists: the one constructor of `t` keeps
 exactly one field at `prof`, `t`'s result is not literally `sort 0`, and
-the kept field's type does not mention `t`. -/
+the kept field's type does not mention `t`. The pinned `Array` (`arrInd?`) is never unboxed: an
+array is one value from erasure on. -/
 def unbox? (t : CId) (prof : Profile) : Option Nat := do
-  if I.noUnbox.contains t then none
+  if I.noUnbox.contains t || I.arrInd? == some t then none
   let .induct _ _ np _ ty _ ← I.decl? t | none
   let [k] := I.ctorsOf t | none
   let fields ← I.fields? k
@@ -229,6 +254,20 @@ operation's width and at its result width. -/
 def wordUnboxAtB (w : Src.Width) : Bool :=
   (I.known.wordCtors.lookup w).any (I.unboxesAt0B · 1) &&
   I.known.bitVecOfFin.any (I.unboxesAt0B · 1) && I.known.finMk.any (I.unboxesAt0B · 2)
+
+/-- `c` is a constructor. -/
+def isCtorB (c : CId) : Bool :=
+  match I.decl? c with
+  | some (.ctor ..) => true
+  | _ => false
+
+/-- **What erasure checks before it emits an array primitive of family `fam`** (rule F6a): the
+pinned `Array.mk` is a constructor (so its towers relate to one array value, `VR.arr`), and for
+`ByteArray` the pinned `ByteArray.mk` has one field and its inductive unboxes at field 0 (so a
+byte array erases to its array). -/
+def arrTowerB : Src.ArrFamily → Bool
+  | .array => I.arrayMk.any I.isCtorB
+  | .byteArray => I.arrayMk.any I.isCtorB && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
 
 end Input
 

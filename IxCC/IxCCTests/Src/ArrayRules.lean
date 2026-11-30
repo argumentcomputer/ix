@@ -18,8 +18,8 @@ with `ix compile --equations --array-equations`).
   the forced values is stuck; the tower F6a builds reads back as the list it was built from.
 * **Wrong theorems are refused**: `checkArr` refuses another constant's theorem, the right theorem
   at another constant, and any proposal with arrays off.
-* **Erasure** declines an `arr` head (`erase-arr`) until lane `erase-prims` lands, and accepts the
-  program without array entries. -/
+* **Erasure** accepts the program with and without array entries (lane `erase-prims`; `tests-lam`
+  checks the erased program's array primitives and runs it). -/
 
 namespace IxCCTests.Src.ArrayRules
 
@@ -129,10 +129,9 @@ def run (a : Assert) : IO (List String) := do
     expect a (Table.checkArr {} on.program push .arrayPush pushThm matches .error _)
       "checkArr refuses with arrays off"
   | _, _ => expect a false "push and pop entries"
-  -- erasure: declines an arr head until erase-prims, accepts the program without
-  match IxCC.Lam.erase on.program on.checked with
-  | .ok _ => expect a false "erasure declines an arr head (lane erase-prims)"
-  | .error e => expect a (e.code == "erase-arr") s!"erasure declines with erase-arr, not {e.code}"
+  -- erasure (lane erase-prims; `tests-lam` checks the erased program): accepts both
+  expect a (IxCC.Lam.erase on.program on.checked).toOption.isSome
+    "erasure accepts the program with array entries"
   expect a (IxCC.Lam.erase off.program off.checked).toOption.isSome
     "erasure accepts the program without array entries"
   return lines

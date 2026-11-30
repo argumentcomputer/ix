@@ -131,7 +131,7 @@ theorem recStarR_wf {r : CId} {q : Profile} {t : Term} (h : RecStarR I G r q t) 
           | empty => cases hk
       have := E.wf.recKindIdx hd hkind i hsrc
       omega
-  | ord hd _ _ halts =>
+  | ord hd _ _ _ halts =>
     refine wf_lams ?_
     rw [Nat.zero_add, recModes_length]
     have hrb := RegT.lams_inv hr

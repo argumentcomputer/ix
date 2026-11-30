@@ -1,5 +1,6 @@
 import IxCC.Lam.Erase.Proof.Proj
 import IxCC.Lam.Erase.Proof.Word
+import IxCC.Lam.Erase.Proof.ArrHead
 
 /-! # The erasure simulation on terms
 
@@ -69,24 +70,24 @@ theorem tr_sim : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR S.I S.G cx t t' �
       (tr_sim hv he hag) fun x x' hx => tr_sim hb (he.bind (SR.val hx)) hag).congr
       (fun k => ?_) (fun k => Lam.eval_letE S.L k ρ' _ _ _)
     simp only [Src.eval_letE, hr', Bool.false_eq_true, ↓reduceIte]
-  | _, _, _, .projDrop (s := s) (i := i) (k := k) hte hk hf hcls hdrop, ρ, ρ', ls, he, hag => by
+  | _, _, _, .projDrop (s := s) (i := i) (k := k) hte hk hf hna hcls hdrop, ρ, ρ', ls, he, hag => by
     have hkept : S.I.kept k [] i = false := by rw [kept_of_cls hf hcls, hdrop]; rfl
     refine (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun _ => ClockMono.const _) (tr_sim hte he hag)
-      fun v v' hv => proj_drop_cont wf hk hkept hv).congr
+      fun v v' hv => proj_drop_cont wf hk hna hkept hv).congr
       (fun k => Src.eval_proj S.p k ls ρ s i _) (fun k => ?_)
     rw [Lam.eval_letE]
     exact Sem.Result.bind_congr _ fun x => Lam.eval_box' S.L k _
-  | _, _, _, .projUnbox (s := s) (i := i) (k := k) hte hk hf hcls hdrop hu, ρ, ρ', ls, he,
+  | _, _, _, .projUnbox (s := s) (i := i) (k := k) hte hk hf hna hcls hdrop hu, ρ, ρ', ls, he,
       hag => by
     have hkept : S.I.kept k [] i = true := by rw [kept_of_cls hf hcls, hdrop]; rfl
     refine (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun _ => ClockMono.const _) (tr_sim hte he hag)
-      fun v v' hv => proj_unbox_cont wf hk hu hkept hv).congr
+      fun v v' hv => proj_unbox_cont wf hk hna hu hkept hv).congr
       (fun k => Src.eval_proj S.p k ls ρ s i _) (fun k => (Sem.Result.bind_pure _).symm)
-  | _, _, _, .projKey (s := s) (i := i) (k := k) hte hk hf hcls hdrop hu _, ρ, ρ', ls, he,
+  | _, _, _, .projKey (s := s) (i := i) (k := k) hte hk hf hna hcls hdrop hu _, ρ, ρ', ls, he,
       hag => by
     have hkept : S.I.kept k [] i = true := by rw [kept_of_cls hf hcls, hdrop]; rfl
     exact (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun _ => ClockMono.const _) (tr_sim hte he hag)
-      fun v v' hv => proj_key_cont wf hk hu hkept hv).congr
+      fun v v' hv => proj_key_cont wf hk hna hu hkept hv).congr
       (fun k => Src.eval_proj S.p k ls ρ s i _) (fun k => S.eval_proj_key k ρ' _ _ _)
   | _, _, _, .app _ _ hh ha, ρ, ρ', ls, he, hag =>
     (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun f => Lam.applyArgs_mono S.L _ f _)
@@ -433,7 +434,7 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
     · rw [Sem.Result.bind_assoc]
       exact Sem.Result.bind_congr _ fun fss => S.fire_ctor_split hd k ls' hpl fss
   | _, _, _, _, _, .ctorBox (c := c) (q := q) (args := args) (ind := ind) (np := np) (nf := nf)
-      (fields := fields) hd hz hs hbind hfields hu, _, _, hlen, ρ, ρ', ls, ls', he, hag, _ => by
+      (fields := fields) hd hz hs hbind hfields hu hna, _, _, hlen, ρ, ρ', ls, ls', he, hag, _ => by
     have hlen' : args.length = np + nf := by simpa [headArity, hd] using hlen
     refine (bind_sim hbind he hag
       (K := fun pss k => (Src.slotsOf S.p k ls ρ (args.drop np)).bind fun fss =>
@@ -449,7 +450,7 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       (fun k => ?_) (fun k => Lam.eval_con S.L k _ _ _)
     · obtain ⟨hkr, hl1, _⟩ := hr
       exact (SimUpTo.ok (VR.con hd (by rw [hl1]; simp; omega)
-        (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hkr)).congr
+        (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hkr (fun h => absurd h hna))).congr
         (fun _ => S.ctorResult_con hz hs ls' pss fvs) (fun _ => rfl)
     · rw [Sem.Result.bind_assoc]
       exact Sem.Result.bind_congr _ fun fss => S.fire_ctor_split hd k ls' hpl fss
@@ -464,6 +465,16 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
     | [_, _, _], _, hrs =>
       exact S.quotMk_form hq he'.depth (hrs.getD_refSlot (i := 2) (by simp)) hre
         (hbind.getD_ne_name 2)
+  | _, _, _, _, _, .arr (cx' := cx') (c := c) (b := b) (args := args) (refs := refs) ht hbind, _, _,
+      hlen, ρ, ρ', ls, ls', he, hag, _ => by
+    refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.arr c b) ls' ss)
+      (X := .prim (.arr b.op) (b.vals.map fun i => refLvl cx' (refs.getD i .box)))
+      fun ss ys hrs he' => ?_).congr (fun k => by rw [map_fst_pair]) (fun k => rfl)
+    have hl : ss.length = b.arity := by
+      rw [← hrs.length, hbind.refs_length]; simpa [headArity] using hlen
+    exact S.arr_form ht he'.depth
+      (fun i hi => hrs.getD_refSlot (by rw [hl]; exact b.vals_lt i hi))
+      (fun i a => hbind.getD_ne_name i a)
   | _, _, _, _, _, .quotLift (c := c) (args := args) (f := f) (x := x) hbind hrf hrq, _, _, hlen,
       ρ, ρ', ls, ls', he, hag, _ => by
     refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.quotLift c) ls' ss)
@@ -522,13 +533,13 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
     rw [hbind.cx_eq]
     exact he.minorsLt.lookup_none hge sig
   | _, _, _, _, _, .casesOrd (cx' := cx') (c := c) (r := r) (np := np) (nmin := nmin) (ni := ni) (l := l)
-      (alts := alts) hres hd hbind hk hl hu halts, _, _, hlen, ρ, ρ', ls, ls', he, hag, hag' => by
+      (alts := alts) hres hd hbind hk hl hu hna halts, _, _, hlen, ρ, ρ', ls, ls', he, hag, hag' => by
     refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.cases c) ls' ss)
       (X := .tick (.case (cx'.lvl l) alts none)) fun ss ys hrs he' => ?_).congr
       (fun k => by rw [map_fst_zipIdx _ (fun ⟨_, _⟩ => rfl)]) (fun k => rfl)
     have hl' : ss.length = np + 1 + ni + 1 + nmin := by
       rw [← hrs.length, hbind.refs_length]; simpa [headArity, hres, hd] using hlen
-    exact cases_ord_form wf hlt hres hd hk hu he' (by rw [hbind.cx_eq]; exact hag) hag'
+    exact cases_ord_form wf hlt hres hd hk hu hna he' (by rw [hbind.cx_eq]; exact hag) hag'
       (FormArgs.of_forall2 hrs) hl' hl halts
   | _, _, _, _, _, .recr (r := r) (np := np) (nmot := nmot) (nmin := nmin) (ni := ni)
       (argTerms := argTerms) (g := g) hd hbind _ hargs hg, _, _, hlen, ρ, ρ', ls, ls', he, hag,

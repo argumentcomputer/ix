@@ -57,12 +57,51 @@ theorem eraseVal_con (c : CId) (ls : Levels) (ps : List Src.Slot) (fs : List Src
       match I.decl? c with
       | some (.quot .ctor ..) => eraseNth I 0 fs
       | some (.ctor _ _ ind _ _ _ _) =>
-        match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
-        | some j => eraseNth I j fs
-        | none => (eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map
-            (.con (I.ctorKey c))
+        if I.arrayMk == some c && fs.length == 1 then (eraseArr I fs).map (.con .arr)
+        else
+          match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
+          | some j => eraseNth I j fs
+          | none => (eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map
+              (.con (I.ctorKey c))
       | _ => none := by
   rw [eraseVal]; rfl
+
+/-- The erasure of a constructor value that is not an array. -/
+theorem eraseVal_ctor {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.Value}
+    {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
+    (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty))
+    (hna : I.arrayMk = some c → fs.length ≠ 1) :
+    eraseVal I (.con c ls ps fs) =
+      match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
+      | some j => eraseNth I j fs
+      | none => (eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map
+          (.con (I.ctorKey c)) := by
+  rw [eraseVal_con, hd]
+  dsimp only
+  have hc : (I.arrayMk == some c && fs.length == 1) = false := by
+    cases hb : (I.arrayMk == some c) with
+    | false => rfl
+    | true =>
+      show (fs.length == 1) = false
+      exact beq_false_of_ne (hna (eq_of_beq hb))
+  rw [hc]
+  rfl
+
+/-- The erasure of an array: one array value of its spine's erased elements. -/
+theorem eraseVal_arr {c : CId} {ls : Levels} {ps : List Src.Slot} {l : Src.Value}
+    {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
+    (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) (hk : I.arrayMk = some c) :
+    eraseVal I (.con c ls ps [l]) = (eraseSpine I l).map (.con .arr) := by
+  rw [eraseVal_con, hd]
+  have hc : (I.arrayMk == some c && [l].length == 1) = true := by
+    rw [hk]
+    show ((c == c) && ([l].length == 1)) = true
+    rw [show (c == c) = true from decide_eq_true rfl]
+    rfl
+  dsimp only
+  rw [hc]
+  show (eraseArr I [l]).map (Val.con .arr) = _
+  rw [eraseArr]
 
 mutual
 
@@ -76,20 +115,23 @@ theorem vr_eraseVal : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → ∀ {w : V
     rw [eraseVal_con, hd] at h
     exact vr_eraseVal ha (by simpa [eraseNth] using h)
   | _, _, .unboxed hd _ hu hj ha _, w, h => by
-    rw [eraseVal_con, hd] at h
-    dsimp only at h
+    rw [eraseVal_ctor hd (fun hk => absurd hk (arrayMk_ne_of_unbox hd hu))] at h
     rw [Input.unbox?_prof, hu] at h
     dsimp only at h
     rw [eraseNth_of_getElem? hj] at h
     exact vr_eraseVal ha h
-  | _, _, .con (c := c) hd _ hu hk, w, h => by
-    rw [eraseVal_con, hd] at h
-    dsimp only at h
+  | _, _, .con (c := c) hd _ hu hk hna, w, h => by
+    rw [eraseVal_ctor hd hna] at h
     rw [Input.unbox?_prof, hu] at h
     dsimp only at h
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨fs'', hfs, rfl⟩ := h
     rw [keptR_eraseKept hk hfs]
+  | _, _, .arr hd hk hs, w, h => by
+    rw [eraseVal_arr hd hk] at h
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨ys, hys, rfl⟩ := h
+    rw [spineR_eraseSpine hs hys]
   | _, _, .clo .., _, h => by rw [eraseVal] at h; cases h
   | _, _, .pap .., _, h => by rw [eraseVal] at h; cases h
 
@@ -122,6 +164,26 @@ theorem keptR_eraseKept : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : L
       simp [hk'] at h
       subst h
       exact keptR_eraseKept hr hrest
+
+/-- A spine's related elements are its erased elements. -/
+theorem spineR_eraseSpine : ∀ {l : Src.Value} {xs' : List Val}, SpineR I G l xs' →
+    ∀ {ys : List Val}, eraseSpine I l = some ys → ys = xs'
+  | _, _, .nil hn, ys, h => by
+    rw [eraseSpine, eraseSpineFs, if_pos hn] at h
+    exact (Option.some.inj h).symm
+  | _, _, .cons hc hv hs, ys, h => by
+    rw [eraseSpine, eraseSpineFs, if_pos hc] at h
+    cases hx : eraseVal I _ with
+    | none => rw [hx] at h; cases h
+    | some x =>
+      rw [hx] at h
+      cases hr : eraseSpine I _ with
+      | none => rw [hr] at h; cases h
+      | some rest =>
+        rw [hr] at h
+        have h' : x :: rest = ys := Option.some.inj h
+        subst h'
+        rw [vr_eraseVal hv hx, spineR_eraseSpine hs hr]
 
 end
 
@@ -179,15 +241,13 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
     rw [eraseVal_con, hd]
     exact vr_obs ha
   | _, _, .unboxed hd _ hu hj ha _ => by
-    rw [eraseVal_con, hd]
-    dsimp only
+    rw [eraseVal_ctor hd (fun hk => absurd hk (arrayMk_ne_of_unbox hd hu))]
     rw [Input.unbox?_prof, hu]
     dsimp only
     rw [eraseNth_of_getElem? hj]
     exact vr_obs ha
-  | _, _, .con (c := c) (ls := ls) hd _ hu hk => by
-    rw [eraseVal_con, hd]
-    dsimp only
+  | _, _, .con (c := c) (ls := ls) hd _ hu hk hna => by
+    rw [eraseVal_ctor hd hna]
     rw [Input.unbox?_prof, hu]
     dsimp only
     have := keptR_obs hk (q := Profile.normalize (Src.profileOf ls) (I.lvls c))
@@ -202,6 +262,9 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
       simp only [Option.map_some, Option.bind_some, Input.ctorKey, obsV]
       rw [← this]
       rfl
+  | _, _, .arr hd hk _ => by
+    rw [eraseVal_arr hd hk]
+    cases eraseSpine I _ <;> rfl
   | _, _, .clo .. => by rw [eraseVal]; rfl
   | _, _, .pap .. => by rw [eraseVal]; rfl
 

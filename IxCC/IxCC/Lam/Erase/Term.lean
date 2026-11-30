@@ -275,6 +275,54 @@ def registerBool : M Unit := do
 
 end
 
+/-! ## Array conversions
+
+From erasure on an array is one value, `con Key.CtorKey.arr elems` (decision D1 of
+`plans/ONE-PIPELINE.md`), so `Array.mk l` and `Array.toList a` are conversions. They are two loop
+globals over operations every level below already runs (the array primitives `empty`, `push`,
+`size`, `get`, the `List` constructors and the `Nat` peel), not the primitives `ArrOp.ofList`/
+`toList`, whose `List` reading no value model below Src has (`Lam.model.asList` is `none`). Each
+loop iteration costs Lam clock that SrcEval does not charge, which the clocked simulation allows
+(a target-only charge). -/
+
+/-- The body of `ofListLoop` after its two binders `l` (index 1) and `acc` (index 0):
+`case l of nil ⇒ acc | cons h t ⇒ ofListLoop t (push acc h)`. Under the `cons` alternative the
+fields are `h` (1) and `t` (0), `acc` is 2 and `l` is 3. -/
+def ofListCase (self : GlobalId) (nilK consK : Key.CtorKey) : Term :=
+  .case (.var 1)
+    [.mk nilK 0 (.var 0),
+     .mk consK 2 (Term.apps (.glob self)
+        [(.var 0, .strict), (.prim (.arr .push) [.var 2, .var 1], .strict)])]
+    none
+
+/-- `ofListLoop = λ l acc. ofListCase`. -/
+def ofListBody (self : GlobalId) (nilK consK : Key.CtorKey) : Term :=
+  Term.lams [.strict, .strict] (ofListCase self nilK consK)
+
+/-- The body of `toListLoop` after its binders `a` (2), `i` (1) and `acc` (0):
+`case i of 0 ⇒ acc | j+1 ⇒ toListLoop a j (cons (get a j) acc)`. Under the successor
+alternative `j` is 0, `acc` 1, `i` 2 and `a` 3. -/
+def toListCase (self : GlobalId) (zeroK succK consK : Key.CtorKey) : Term :=
+  .case (.var 1)
+    [.mk zeroK 0 (.var 0),
+     .mk succK 1 (Term.apps (.glob self)
+        [(.var 3, .strict), (.var 0, .strict),
+         (.con consK [.prim (.arr .get) [.var 3, .var 0], .var 1], .strict)])]
+    none
+
+/-- `toListLoop = λ a i acc. toListCase`. -/
+def toListBody (self : GlobalId) (zeroK succK consK : Key.CtorKey) : Term :=
+  Term.lams [.strict, .strict, .strict] (toListCase self zeroK succK consK)
+
+/-- `Array.mk`'s conversion of the list `x` (a variable): `ofListLoop x (empty 0)`. -/
+def ofListCall (g : GlobalId) (x : Term) : Term :=
+  Term.apps (.glob g) [(x, .strict), (.prim (.arr .empty) [.lit (.nat 0)], .strict)]
+
+/-- `Array.toList`'s conversion of the array `x` (a variable): `toListLoop x (size x) nil`. -/
+def toListCall (g : GlobalId) (nilK : Key.CtorKey) (x : Term) : Term :=
+  Term.apps (.glob g)
+    [(x, .strict), (.prim (.arr .size) [x], .strict), (.con nilK [], .strict)]
+
 /-! ## Saturated special heads -/
 
 section
@@ -294,6 +342,22 @@ def wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Src.Term.A
   unless I.wordUnboxAtB w && I.wordUnboxAtB (op.resultWidth w) do
     decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
   return .prim (.word w op) ((← strictArgs rec cx args).map (·.1))
+
+/-- A bound reference as a term, for a form whose references are never by name: a level's
+variable, else □. -/
+def refLvl (cx : Cx) : Ref → Term
+  | .lvl l => cx.lvl l
+  | _ => .box
+
+/-- A saturated bound array constant (rule F6a, lane `src-prims`; decision D1): its relevant
+strict arguments `let`-bound in order (SrcEval evaluates them, E7), then the array primitive over
+the references at the constant's value positions; declined (`erase-arr`) unless the family's
+towers erase to one array value (`Input.arrTowerB`). -/
+def arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (args : List Src.Term.Arg) : M Term := do
+  unless I.arrTowerB b.family do
+    decline "erase-arr" s!"{b.leanName}: the array towers do not erase to one array value" c
+  let (lets, refs, cx') ← bindArgs rec cx (args.map (·, false))
+  return wrapLets lets (.prim (.arr b.op) (b.vals.map fun i => refLvl cx' (refs.getD i .box)))
 
 /-- A saturated constructor: relevant strict parameters `let`-bound and
 discarded (SrcEval evaluates them, E7); kept fields in order (S2: dropped
@@ -319,6 +383,8 @@ def ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) : M Te
     | [f] => return wrapLets lets f
     | _ => decline "erase-S2" s!"unboxed {ind} with {fields.length} kept fields" c
   | none =>
+    if I.arrayMk == some c then
+      decline "erase-array" "Array.mk: the conversion to an array value is not wired yet" c
     registerCtor (I.alias c) cidx (I.keptCount c q nf)
     return wrapLets lets (.con (I.ctorKey c) fields)
 
@@ -360,6 +426,8 @@ def casesForm (cx : Cx) (key r : CId) (q : Profile) (args : List Src.Term.Arg) :
         let fields := (List.range (unboxFields I ind)).map fun i =>
           if i == j then major.level? else none
         return wrapLets lets (.tick (← minorApp rec cx' (minor 0) fields))
+      if I.arrInd? == some ind then
+        decline "erase-array" "Array.casesOn: the conversion to a List is not wired yet" r
       let scrut ← refTerm rec cx' major
       let alts ← (rules.zipIdx).mapM fun (rule, j) => do
         let (k, arity, fields) ← ruleAlt I r q cx'.depth ind j rule
@@ -474,8 +542,7 @@ def saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term.Arg) : M 
   match h with
   | .prim op => primForm I rec cx op args
   | .word w op => wordForm I rec cx w op args
-  -- F6a's heads are erased by lane `erase-prims`; until then a program with one declines
-  | .arr c _ => decline "erase-arr" "an array primitive (lane erase-prims)" c
+  | .arr c b => arrForm I rec cx c b args
   | .ctor c => ctorForm I rec cx c q args
   | .quotMk _ => quotMkForm rec cx args
   | .quotLift _ => quotLiftForm rec cx args
@@ -531,7 +598,7 @@ def constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List Src.Term.A
   match I.resolve.get? c with
   | some (.prim op) => special I rec cx (.prim op) q args
   | some (.word w op _) => special I rec cx (.word w op) q args
-  | some (.arr _ _) => decline "erase-arr" "an array primitive (lane erase-prims)" c
+  | some (.arr b _) => special I rec cx (.arr c b) q args
   | some (.case _) => special I rec cx (.cases c) q args
   | some (.csimp ..) | some (.eqn ..) => plainConst I rec cx c q args
   | none =>
@@ -556,6 +623,8 @@ def projForm (cx : Cx) (s i : Nat) (e : Src.Term) : M Term := do
   let e' ← rec cx e
   let [k] := I.ctorsOf s | decline "erase-proj" s!"projection out of {s}, not a structure" s
   let some fields := I.fields? k | decline "erase-record" "a structure without field classes" k
+  if I.arrayMk == some k then
+    decline "erase-array" "Array.toList: the conversion to a List is not wired yet" k
   let some cls := fields[i]? | decline "erase-proj" s!"projection of field {i} beyond the fields" s
   if cls.dropP [] then return .letE letC e' .box
   if (I.unbox? s []).isSome then return e'

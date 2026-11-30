@@ -348,6 +348,7 @@ import IxCC.Lam.Erase.Proof.Spec
 import IxCC.Lam.Erase.Proof.Rel
 import IxCC.Lam.Erase.Proof.Layout
 import IxCC.Lam.Erase.Proof.Values
+import IxCC.Lam.Erase.Proof.ArrConv
 import IxCC.Lam.Erase.Proof.SimBase
 import IxCC.Lam.Erase.Proof.Forms
 import IxCC.Lam.Erase.Proof.Select
@@ -597,7 +598,7 @@ import IxCC.Rt.BigNat.ProofProcs
 import IxCC.Rt.BigNat.Proof
 import IxCC.Xv.Alloc.Interference
 import IxCC.Xv.Alloc.GraphColor
-import IxCC.Lam.Erase.Array
+import IxCC.Rt.ArrayErase
 import IxCC.Rt.Rc.Array.Wire
 import IxCC.Rt.Proof.StrHoist
 import IxCC.Rt.Proof.ArrayWire

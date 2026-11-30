@@ -688,7 +688,7 @@ def loadBigNatLib (o : Options) : ExceptT Err IO Rt.BigNat.CompiledBigNatLib := 
     throw { stage := .rt, code := "rt.internal", message := s!"the BigNat runtime library does not compile: {e}" }
 
 /-- Compile `inp` via the DR1/DR2/DR3/DR4 + Phase 4 arbitrary-precision `Nat` pipeline
-(`Lam.Erase.Array → Anf → Fir → Fir.Rep → Own → Cfg → Rt.BigNat.lowerRepBig → Backend`),
+(`Rt.ArrayErase → Anf → Fir → Fir.Rep → Own → Cfg → Rt.BigNat.lowerRepBig → Backend`),
 optionally running the validated `Lir.Opt` SSA optimizer when `opt = true`. No certificate covers
 the object (`compile --uncertified --bignat`): its provenance is `uncertifiedProvenance` (lowering
 `bigNatLowering`, pass policy 1, or `optPassPolicy` with `opt`). The array analyses run to their
@@ -696,7 +696,7 @@ fixpoints first (`Rt.LowerRep.checkArrayAnalyses`), or the program is refused (`
 def compileBigNat (opt : Bool) (lib : Rt.BigNat.CompiledBigNatLib) (cfg : Config) (inp : Input) :
     Except Err (Artifact × List Xv.Alloc.Outcome × Array Src.Diag) := do
   let ps ← produceSource cfg inp
-  let (lam, _, info) ← (Lam.Erase.Array.eraseWithArrays ps.src ps.checked .fixed [] none).mapError Err.ofErase
+  let (lam, _, info) ← (Rt.ArrayErase.eraseWithArrays ps.src ps.checked .fixed [] none).mapError Err.ofErase
   let budgets : Anf.Pipeline.Budgets :=
     { cfg.budgets with inline := { cfg.budgets.inline with noInline := info.noInline } }
   let trace ← produceAnf budgets lam

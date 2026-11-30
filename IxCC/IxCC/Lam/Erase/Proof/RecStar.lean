@@ -722,7 +722,7 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
     rw [show min (np + nmot + nmin) ss.length + srcs.length = np + nmot + nmin + rule.fields by
       omega, hpeel]
     rfl
-  | ord hd' hk hu halts =>
+  | ord hd' hk hu hna halts =>
     rename_i alts
     rw [hd] at hd'
     cases hd'
@@ -754,7 +754,7 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
       obtain ⟨jr, flds⟩ := jf
       obtain ⟨rule, key, n, fields, body, vals, hrule, hbody, hasc, hn, hev, hfs, hge⟩ :=
         select_alt wf (RecAltsR.altsFor halts) hcount
-          (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hvv hsel slots.reverse
+          (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hna hvv hsel slots.reverse
           (by simp [hsl])
       have henv := ruleEnv (depth := np + nmot + nmin + ni + 1 + n) (hpre (vals.reverse.map .val))
         (Forall2.imp (fun _ _ h => FieldSlot.slotAt h) hfs)

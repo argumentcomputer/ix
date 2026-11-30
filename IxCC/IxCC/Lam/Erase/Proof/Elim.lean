@@ -90,6 +90,7 @@ theorem cases_ord_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind
     (hres : S.I.resolve.get? c = some (.case r))
     (hd : S.I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty))
     (hk : S.I.kindAt r q = some .ordinary) (hu : S.I.unbox? ind q = none)
+    (hna : S.I.arrInd? ≠ some ind)
     {cx : Cx} {ρ : Src.Env} {ρ'' : Env} {ls ls' : Levels} (he : EnvR S.I S.G cx ρ ρ'')
     (hag : Agree ls cx.prof) (hag' : Agree ls' q) {refs : List Ref} {ss : List Src.Slot}
     (hfa : FormArgs S.I S.G (.cases c) ls ρ ρ'' refs ss) (hlen : ss.length = np + 1 + ni + 1 + nmin)
@@ -125,7 +126,7 @@ theorem cases_ord_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind
         obtain ⟨jr, flds⟩ := jf
         obtain ⟨rule, key, n, fields, body, vals, hrule, hbody, hasc, hn, hev, hfs, hge⟩ :=
           select_alt wf (AltsR.altsFor halts) hcount
-            (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hvm hsel ρ'' he.depth
+            (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hna hvm hsel ρ'' he.depth
         have hjr : jr < nmin := by have := lt_of_getElem?_eq_some hrule; omega
         have hmin := S.formArgs_getD hfa (i := np + 1 + ni + 1 + jr) (by omega)
           (S.headReads_cases hres hd (by omega))
@@ -231,7 +232,7 @@ theorem cases_unbox_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {i
               have hd_c' : S.I.decl? c_v = some (.ctor sf' lv' ind' cidx np' nf ty') := hd_c
               obtain ⟨hunf, hcidx0⟩ := S.unboxFields_eq wf hu hd_c'
               subst hcidx0
-              obtain ⟨hlenf, hvr⟩ := hvm.con_inv hd_c'
+              obtain ⟨hlenf, hvr⟩ := hvm.con_inv hd_c' (arrayMk_ne_of_unbox hd_c' hu)
               have hu0 : S.I.unbox? ind' [] = some u := by
                 rw [← Input.unbox?_prof S.I ind' q]; exact hu
               rcases hvr with ⟨u', a, hu0', hfu, hva, hirr⟩ | ⟨hu0', _⟩

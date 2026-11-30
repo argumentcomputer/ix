@@ -178,6 +178,33 @@ theorem sound_wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (q : Profile)
   exact Sound.bind (sound_strictArgs hrec cx args) fun _ =>
     Sound.pure fun _ h => .word (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2) h
 
+/-- `arrTowerB` decides `ArrTower`. -/
+theorem arrTower_of_B {fam : Src.ArrFamily} (h : I.arrTowerB fam = true) : ArrTower I fam := by
+  have hmk : (I.arrayMk.any I.isCtorB) = true →
+      ∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
+        I.decl? m = some (.ctor sf lv ind cidx np nf ty) := by
+    intro hm
+    obtain ⟨m, hm, hc⟩ := (Option.any_eq_true _ _).1 hm
+    unfold Input.isCtorB at hc
+    split at hc
+    · next sf lv ind cidx np nf ty hd => exact ⟨m, sf, lv, ind, cidx, np, nf, ty, hm, hd⟩
+    · cases hc
+  cases fam with
+  | array => exact hmk h
+  | byteArray =>
+    simp only [Input.arrTowerB, Bool.and_eq_true] at h
+    obtain ⟨bm, hbm, hu⟩ := (Option.any_eq_true _ _).1 h.2
+    exact ⟨hmk h.1, bm, hbm, unboxesAt0_of_B hu⟩
+
+theorem sound_arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (q : Profile)
+    (args : List Src.Term.Arg) :
+    Sound (arrForm I rec cx c b args) fun t G => SatR I G cx (.arr c b) q args t := by
+  unfold arrForm
+  dsimp only
+  refine Sound.ite (fun ht' => ?_) fun _ => Sound.decline_bind
+  exact Sound.bind (sound_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
+    Sound.pure fun _ hb => .arr (arrTower_of_B hrec ht') hb
+
 theorem sound_quotMkForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) :
     Sound (quotMkForm rec cx args) fun t G => SatR I G cx (.quotMk c) q args t := by
   unfold quotMkForm
@@ -234,8 +261,10 @@ theorem sound_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.A
               exact Sound.pure fun _ hF hb => .ctorUnbox hd hz' hs' hb hF hu
             · exact Sound.decline
           · next hu =>
+            refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
+            have hna : I.arrayMk ≠ some c := by simpa using ha
             exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
-              Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hb hF hu
+              Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hb hF hu hna
   · exact Sound.decline
 
 theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.Arg)
@@ -275,6 +304,8 @@ theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Ter
             cases h : I.unbox? ind q with
             | none => rfl
             | some j => exact (hu j h).elim
+          refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
+          have hna : I.arrInd? ≠ some ind := by simpa using ha
           refine Sound.bind (sound_refTerm hrec cx' _) fun scrut =>
             Sound.bind (sound_alts (I := I) (cx := cx') (r := r) (q := q) (ind := ind) (refs := refs)
               (mbase := np + 1 + ni + 1) (fun rule j => ?_) rules 0) fun alts =>
@@ -288,7 +319,7 @@ theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Ter
             generalize hmj : refs.getD (np + 1 + ni) Ref.box = major at hsc hmaj
             cases hsc with
             | box => exact absurd rfl hmaj
-            | lvl => exact .casesOrd hres hd hb hk hmj hu' halts
+            | lvl => exact .casesOrd hres hd hb hk hmj hu' hna halts
             | name _ =>
               obtain ⟨x, hx⟩ := hb.getD_name_zipIdx hmj
               simp only [decide_eq_true_eq] at hx
@@ -372,7 +403,7 @@ theorem sound_saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term
   cases h with
   | prim op => exact sound_primForm hrec cx op q args
   | word w op => exact sound_wordForm hrec cx w op q args
-  | arr c b => exact Sound.decline
+  | arr c b => exact sound_arrForm hrec cx c b q args
   | ctor c => exact sound_ctorForm hrec cx c q args
   | quotMk c => exact sound_quotMkForm hrec cx c q args
   | quotLift c => exact sound_quotLiftForm hrec cx c q args

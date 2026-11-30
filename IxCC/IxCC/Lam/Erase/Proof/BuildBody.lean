@@ -162,10 +162,12 @@ theorem sound_recStarBody (r : CId) (q : Profile) :
     · next hk =>
       refine Sound.ite (fun _ => Sound.decline_bind) fun hu => ?_
       have hu' : I.unbox? ind q = none := by simpa using hu
+      refine Sound.ite (fun _ => Sound.decline_bind) fun hna => ?_
+      have hna' : I.arrInd? ≠ some ind := by simpa using hna
       refine Sound.bind (sound_recAlts I (r := r) (q := q) (pre := np + nmot + nmin)
         (arity := np + nmot + nmin + ni + 1) (ind := ind) (fun rule j => ?_) rules 0) fun alts =>
           Sound.bind (Sound.pure (Q := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
-            fun body => Sound.pure fun _ hb ha => by subst hb; exact .ord hd hk hu' ha
+            fun body => Sound.pure fun _ hb ha => by subst hb; exact .ord hd hk hu' hna' ha
       dsimp only
       exact Sound.bind (sound_ruleAlt I r q _ ind j rule) fun ⟨key, n, fields⟩ =>
         Sound.bind (sound_ruleBody I r q _ _ _ rule fields) fun body =>
@@ -237,7 +239,12 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
     simp only [Bool.and_eq_true] at hc
     exact Sound.pure fun _ => .word rfl (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2)
-  | arr c b => first | exact Sound.decline | (dsimp only; exact Sound.decline)
+  | arr c b =>
+    dsimp only
+    refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind
+    exact Sound.bind (sound_saturated (recSound_rec_ I) _ _ q _) fun t =>
+      Sound.pure fun _ hs =>
+        .other (.inr (.inr (.inr (.inr (.inr ⟨b, rfl⟩))))) (Head.opt_eq_of_beq hh) hs
   | ctor c =>
     dsimp only
     refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind
@@ -262,7 +269,7 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     dsimp only
     refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind
     exact Sound.bind (sound_saturated (recSound_rec_ I) _ _ q _) fun t =>
-      Sound.pure fun _ hs => .other (.inr (.inr (.inr (.inr rfl)))) (Head.opt_eq_of_beq hh) hs
+      Sound.pure fun _ hs => .other (.inr (.inr (.inr (.inr (.inl rfl))))) (Head.opt_eq_of_beq hh) hs
 
 theorem sound_keyBody (key : Key.GKey) :
     Sound (keyBody I key) fun t G => BodyR I G key t.1 := by

@@ -158,6 +158,8 @@ theorem sound_rootId (c : CId) :
     exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
   · next w op _ hr =>
     exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
+  · next b _ hr =>
+    exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
   · next r' _ hr =>
     exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
   · next hr hd =>

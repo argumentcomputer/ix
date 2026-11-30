@@ -125,6 +125,8 @@ def recStarBody (r : CId) (q : Profile) : M Term := do
     | some .ordinary =>
       if (I.unbox? ind q).isSome then
         decline "erase-unbox-elim" "an eliminator of an unboxed structure" r
+      if I.arrInd? == some ind then
+        decline "erase-array" "an eliminator of Array (Array.casesOn is supported)" r
       let alts ← (rules.zipIdx).mapM fun (rule, j) => do
         let (k, n, fields) ← ruleAlt I r q arity ind j rule
         return Alt.mk k n (← ruleBody I r q pre (arity + n) minors rule fields)
@@ -149,8 +151,7 @@ def wrapperBody (h : Head) (q : Profile) : M Term := do
     unless I.wordUnboxAtB w && I.wordUnboxAtB (op.resultWidth w) do
       decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
     return Term.lams modes (.prim (.word w op) ((List.range a).map fun i => cx.lvl i))
-  | .arr c _ => decline "erase-arr" "an array primitive (lane erase-prims)" c
-  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c =>
+  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c | .arr c _ =>
     unless I.headOf c == some h do
       decline "erase-key" s!"a wrapper of a head that {c} is not" c
     let args := (List.range a).map fun i =>
@@ -279,6 +280,7 @@ def rootId (c : CId) : M GlobalId := do
     else decline "erase-root" "an opaque root" c
   | some (.prim op), _ => globalId (.wrapper (.prim op) q)
   | some (.word w op _), _ => globalId (.wrapper (.word w op) q)
+  | some (.arr b _), _ => globalId (.wrapper (.arr c b) q)
   | some (.case _), _ => globalId (.wrapper (.cases c) q)
   | none, some (.ctor ..) => globalId (.wrapper (.ctor c) q)
   | none, some (.recr ..) => globalId (.wrapper (.recr c) q)
@@ -319,28 +321,6 @@ def erase (p : Src.Program) (c : Src.Relevance.Checked) : Except EraseError (Pro
     -- A by-name binder's dispatches depend on how the δ body of a `lazy`
     -- constant applies its parameters, which erasure does not constrain, so
     -- ANF's precondition is checked here.
-    if !modesOk L then
-      .error { code := "erase-modes", message := "the erased program is not ModesOk" }
-    else
-      .ok (L, { globals := s.next, nodes := s.nodes, ctors := ctors.length })
-
-open Erase in
-/-- Erase a checked Src program, suppressing single-field unboxing for specified
-inductives (`noUnbox`, used by DR3 native `Array` and `ByteArray` lowering so
-`Array.mk`/`Array.toList` and `ByteArray.mk`/`ByteArray.data` stay distinct from
-`List` and boxed `Array UInt8`). -/
-def eraseWithNoUnbox (noUnbox : List Src.CId) (p : Src.Program) (c : Src.Relevance.Checked) :
-    Except EraseError (Program × Stats) :=
-  let I := { Input.ofProgram p c with noUnbox }
-  if !I.progWF then
-    .error { code := "erase-progwf",
-             message := "the declarations are not structurally well formed (ProgWF)" }
-  else
-  match (run I).run {} with
-  | .error e => .error e
-  | .ok (roots, s) =>
-    let ctors := s.ctorOrder.reverse.filterMap s.ctors.get?
-    let L : Program := { globals := s.globals, size := s.next, roots, ctors, known := I.lamKnown }
     if !modesOk L then
       .error { code := "erase-modes", message := "the erased program is not ModesOk" }
     else

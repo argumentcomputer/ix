@@ -77,7 +77,7 @@ def ctorReads (I : IxCC.Lam.Erase.Input) (T : List Lam.CtorInfo) (G : Rt.Sig)
     (m : List (Nat × Nat)) (ls : Levels) (i : Nat) (c : CId) (fl : List Shape) : Bool :=
   match I.decl? c with
   | some (.ctor _ _ ind _ _ _ _) =>
-    (I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c))).isNone &&
+    (I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c))).isNone && I.arrayMk != some c &&
       match Fir.CtorInfo.ofKey T (.src (I.alias c)) with
       | some info =>
         match G.ctor? i info.tag with
@@ -131,11 +131,12 @@ theorem fieldsView_cons {T : List Lam.CtorInfo} {G : Rt.Sig} {ty : Rt.FoTy}
 theorem eraseVal_con {I : IxCC.Lam.Erase.Input} {c : CId} {ls : Levels} {ps : List Src.Slot}
     {fs : List Value} {s : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Term}
     (hd : I.decl? c = some (.ctor s lv ind cidx np nf ty))
-    (hu : I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c)) = none) :
+    (hu : I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c)) = none)
+    (hna : I.arrayMk ≠ some c) :
     eraseVal I (.con c ls ps fs) =
       (eraseKept I c (Profile.normalize (profileOf ls) (I.lvls c)) 0 fs).map
         (.con (I.ctorKey c)) := by
-  simp only [eraseVal, hd, hu]
+  rw [IxCC.Lam.Erase.Proof.eraseVal_ctor hd (fun h => absurd h hna), hu]
 
 /-! ## The lemma
 
@@ -216,7 +217,7 @@ theorem reads_lt {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
           cases decl with
           | ctor s lv ind cidx np nf ty' =>
             simp only [hd, Bool.and_eq_true] at hcr'
-            obtain ⟨hu, hrest⟩ := hcr'
+            obtain ⟨⟨hu, hna⟩, hrest⟩ := hcr'
             cases hinfo : Fir.CtorInfo.ofKey T (.src (I.alias c)) with
             | none => simp [hinfo] at hrest
             | some info =>
@@ -230,7 +231,7 @@ theorem reads_lt {p : Src.Program} {cert : Cert} {I : IxCC.Lam.Erase.Input}
                     tys hfn hfs hrest
                 refine ⟨.con (I.ctorKey c) ws, .ctor (I.alias c) os, ?_, ?_,
                   treeView_ctor hinfo htys hfv⟩
-                · rw [eraseVal_con hd (Option.isNone_iff_eq_none.1 hu), hk]
+                · rw [eraseVal_con hd (Option.isNone_iff_eq_none.1 hu) (by simpa using hna), hk]
                   rfl
                 · simp [obsV, IxCC.Lam.Erase.Input.ctorKey, ho]
           | _ => simp [hd] at hcr'
