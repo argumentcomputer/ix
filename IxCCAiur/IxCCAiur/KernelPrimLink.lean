@@ -68,7 +68,7 @@ open IxCC.AiurBackend.Gadgets
    evalExpr_call1_inv evalExpr_call2_inv evalExpr_tuple2_inv evalExpr_let_bind_inv
    evalExpr_let_tuple2_inv)
 open IxCC.AiurBackend.TypedGadgets (FieldCompatible64 fieldCompatible64_goldilocks)
-open IxCC.AiurBackend.TypedRep (u64Ty Rep)
+open IxCC.AiurBackend.TypedRep (u32Ty u64Ty Rep)
 open IxCC.AiurBackend.TypedLower (LoweredProgram)
 open IxCC.AiurBackend.InlineFuse (pruneUnreachable)
 open IxCC.AiurBackend.InlineFuseProof
@@ -859,6 +859,9 @@ private def unwrapLimbsParam (enums : List Aiur.Generic.EnumDecl)
     (p : String × Lower.Ty) : Option (Expr × (Expr → Expr)) :=
   if p.2 == limbsTy then some (vE p.1, id)
   else if p.2 == .field then some (callE "KernelPrim::klimbs_of_field" [vE p.1], id)
+  else if p.2 == u32Ty then
+    some (callE "KernelPrim::klimbs_of_field"
+      [callE "UInt32::compact_field" [callE "UInt32::compact" [vE p.1]]], id)
   else if p.2 == u64Ty then some (callE "KernelPrim::klimbs_of_u64" [vE p.1], id)
   else if p.2 == Lower.objTy then
     let raw := "_kp_f_" ++ p.1
@@ -873,6 +876,8 @@ private def wrapLimbsResult (enums : List Aiur.Generic.EnumDecl) (resultTy : Low
     (raw : Expr) : Option Expr :=
   if resultTy == limbsTy then some raw
   else if resultTy == .field then some (callE "KernelPrim::klimbs_to_field" [raw])
+  else if resultTy == u32Ty then
+    some (callE "UInt32::from_field" [callE "KernelPrim::klimbs_to_field" [raw]])
   else if resultTy == u64Ty then some (callE "KernelPrim::klimbs_to_u64" [raw])
   else if resultTy == Lower.objTy then some (Lower.natE (callE "KernelPrim::klimbs_to_field" [raw]))
   else
@@ -1091,6 +1096,10 @@ def kernelPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (op : KernelPrimO
     match unwrapStreamParam enums pa with
     | some aE =>
       if resultTy == .field then some (callE op.qualifiedCall [aE])
+      else if resultTy == u32Ty then
+        some (callE "UInt32::from_field" [callE op.qualifiedCall [aE]])
+      else if resultTy == u64Ty then
+        some (callE "UInt64::from_field" [callE op.qualifiedCall [aE]])
       else if resultTy == limbsTy then
         some (callE "KernelPrim::klimbs_of_field" [callE op.qualifiedCall [aE]])
       else if resultTy == Lower.objTy then some (Lower.natE (callE op.qualifiedCall [aE]))
@@ -1105,6 +1114,13 @@ def kernelPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (op : KernelPrimO
     | some tE =>
       if cpTy == .field then
         wrapStreamResult enums resultTy (callE op.qualifiedCall [vE cp, tE])
+      else if cpTy == u32Ty then
+        wrapStreamResult enums resultTy
+          (callE op.qualifiedCall
+            [callE "UInt32::compact_field" [callE "UInt32::compact" [vE cp]], tE])
+      else if cpTy == u64Ty then
+        wrapStreamResult enums resultTy
+          (callE op.qualifiedCall [callE "UInt64::to_field" [vE cp], tE])
       else if cpTy == limbsTy then
         wrapStreamResult enums resultTy
           (callE op.qualifiedCall [callE "KernelPrim::klimbs_to_field" [vE cp], tE])
@@ -1423,6 +1439,7 @@ private theorem unwrapLimbsParam_plain {enums : List Aiur.Generic.EnumDecl}
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
+  · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
     exact ⟨rfl, fun body hb => by simp [isPlainExpr, vE, hb]⟩
   · injection h with h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj h; exact ⟨rfl, fun _ hb => hb⟩
@@ -1435,6 +1452,7 @@ private theorem wrapLimbsResult_plain {enums : List Aiur.Generic.EnumDecl} {ty :
   unfold wrapLimbsResult at h
   repeat any_goals split at h
   · injection h with h; subst h; exact hraw
+  · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
   · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
   · injection h with h; subst h; simp [callE, isPlainExpr, isPlainList, hraw]
   · injection h with h; subst h; simp [Lower.natE, Lower.mk, callE, isPlainExpr, isPlainList, hraw]
@@ -1745,8 +1763,14 @@ private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
             simp [callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
           · split at h
             · injection h with h; subst h
-              simp [Lower.natE, Lower.mk, callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
-            · cases h
+              simp [callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
+            · split at h
+              · injection h with h; subst h
+                simp [callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
+              · split at h
+                · injection h with h; subst h
+                  simp [Lower.natE, Lower.mk, callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
+                · cases h
     · cases h
   | strUtf8Valid =>
     rcases params with _ | ⟨pa, _ | _⟩ <;> simp only [kernelPrimAdaptedBody] at h
@@ -1775,11 +1799,17 @@ private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
           · exact wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
               unwrapStreamParam_plain ht]) h
           · split at h
-            · rcases Option.map_eq_some_iff.mp h with ⟨out, hr, rfl⟩
-              have ho := wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
-                unwrapStreamParam_plain ht]) hr
-              simp [isPlainExpr, vE, ho]
-            · cases h
+            · exact wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
+                unwrapStreamParam_plain ht]) h
+            · split at h
+              · exact wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
+                  unwrapStreamParam_plain ht]) h
+              · split at h
+                · rcases Option.map_eq_some_iff.mp h with ⟨out, hr, rfl⟩
+                  have ho := wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
+                    unwrapStreamParam_plain ht]) hr
+                  simp [isPlainExpr, vE, ho]
+                · cases h
     · cases h
 
 /-- Every function body produced by `kernelPrimOpBody` is strictly plain (`isPlainExpr = true`). -/
