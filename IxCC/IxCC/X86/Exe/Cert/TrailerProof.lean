@@ -4959,4 +4959,144 @@ theorem Rc.machine_exe_trailer_unspecified {cfg : Recheck.Config} {P : Src.Progr
   Outcome.wrong_of_other
     (Rc.machine_exe_trailer_sound h h' hm ce hchk hargs hload hnh heq (Run.other_of_unspecified hr hu 0))
 
+/-- **Machine executable `Kept` (certified `--opt` zero-RC / immortal)** on core or shipped images. -/
+theorem Opt.machine_exe_kept {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a)
+    {r : Recheck.Root} (hm : IxCC.Exe.machine a.toRecheckArtifact = .ok r) {L : Machine.Layout}
+    (ce : Machine.Certified L r.symbol a.toRecheckArtifact.object) {args : List (List Nat)} (hargs : ArgsOk args)
+    {s₀ s_img t : ByteEval.State} (hload : Loaded ce.checked args s₀)
+    (hnh : ArgBlock s₀.core.memory (s₀.core.readReg .rsp) args
+      (fun a => OutsideSegments L.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    {img : ByteArray} (hag : ExecAgree ce.checked.bytes img)
+    (heq : HeaderEquiv s₀ s_img) {σ : List Sys} (hr : Run img s_img σ t) :
+    (∀ x, OutsideSegments L.segments x → t.core.memory.bytes x = s_img.core.memory.bytes x) ∨
+    ∃ t₀ c' ρ₀, IxCC.Exe.Machine.Reaches (IxCC.Exe.Machine.Opt.srcCall a)
+        (IxCC.Exe.Machine.Config.initial args) t₀ c' ∧
+      a.front.GoesWrong (0, [c'.state, c'.event]) ∧ DenotesAll t₀ ρ₀ ∧
+      started (fileBase + ce.checked.plan.placement.dataOffset) ++ ρ₀ <+: σ := by
+  obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
+  have hhead' : a.roots.head? = some r := hhead
+  rw [Recheck.OptReplay.runOpt_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.exports :=
+    (Rt.lower_shape (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).2.2.2.2.2.2.2).2
+  have h0 := head_linkedRoot hfst hhead'
+  have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
+    rw [← hp, ← hty]; exact h0
+  rcases machine_shell_kept ce hroot hargs hload hnh hag heq hr with hk | ⟨t₀, c', ρ₀, hre, hst, hd, hpre⟩
+  · exact .inl hk
+  · obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOpt_parts h
+    have hcall : IxCC.Exe.Machine.objCallAtOf (linkedOf a.backend.object a.linkedRoots)
+        ce.checked.plan.placement.textSize = IxCC.Exe.Machine.Opt.objCallAt a := by
+      rw [textSize_of_emit hemit ce]; rfl
+    have hshows : Shows (IxCC.Exe.Machine.Opt.objCallAt a)
+        (fileBase + ce.checked.plan.placement.dataOffset) args (σ ++ [.other 0]) := by
+      rw [← hcall]
+      exact .inr (.inl ⟨t₀, c', ρ₀, hre, hst, hd, hpre.trans (List.prefix_append _ _)⟩)
+    have hmr : IxCC.Exe.Machine.MachineRoot a.front.src := IxCC.Exe.Machine.machine_root hm
+    exact .inr (Outcome.wrong_of_other (Shows.refines (IxCC.Exe.Machine.Opt.callRefines_at h hmr) hshows))
+
+/-- **Shipped-file trailer transfer for machine executables (certified `--opt` zero-RC / immortal)**. -/
+theorem Opt.machine_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a)
+    {r : Recheck.Root} (hm : IxCC.Exe.machine a.toRecheckArtifact = .ok r) {L : Machine.Layout}
+    (ce : Machine.Certified L r.symbol a.toRecheckArtifact.object) {payload shipped : ByteArray}
+    (hchk : checkTrailer ce.checked.bytes payload shipped = true)
+    {args : List (List Nat)} (hargs : ArgsOk args) {s₀ s_img : ByteEval.State}
+    (hload : Loaded ce.checked args s₀)
+    (hnh : ArgBlock s₀.core.memory (s₀.core.readReg .rsp) args
+      (fun a => OutsideSegments L.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s₀ s_img) {σ : List Sys}
+    (hσ : Trace (shipped.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s_img σ) :
+    Outcome (IxCC.Exe.Machine.Opt.srcCall a) (fun s e => a.front.GoesWrong (0, [s, e]))
+      (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+  obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
+  have hhead' : a.roots.head? = some r := hhead
+  rw [Recheck.OptReplay.runOpt_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.exports :=
+    (Rt.lower_shape (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).2.2.2.2.2.2.2).2
+  have h0 := head_linkedRoot hfst hhead'
+  have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
+    rw [← hp, ← hty]; exact h0
+  have hs := machine_shell_trailer_sound ce hroot hargs hload hnh (execAgree_trailer hchk) heq hσ
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOpt_parts h
+  have hcall : IxCC.Exe.Machine.objCallAtOf (linkedOf a.backend.object a.linkedRoots)
+      ce.checked.plan.placement.textSize = IxCC.Exe.Machine.Opt.objCallAt a := by
+    rw [textSize_of_emit hemit ce]; rfl
+  have hs' : Shows (IxCC.Exe.Machine.Opt.objCallAt a)
+      (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+    rw [← hcall]; exact hs
+  exact Shows.refines (IxCC.Exe.Machine.Opt.callRefines_at h (IxCC.Exe.Machine.machine_root hm)) hs'
+
+/-- **Machine executable `Kept` (certified `--opt` plain-RC)** on core or shipped images. -/
+theorem RcOpt.machine_exe_kept {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {r : Recheck.Root} (hm : IxCC.Exe.machine a.toRecheckArtifact = .ok r) {L : Machine.Layout}
+    (ce : Machine.Certified L r.symbol a.toRecheckArtifact.object) {args : List (List Nat)} (hargs : ArgsOk args)
+    {s₀ s_img t : ByteEval.State} (hload : Loaded ce.checked args s₀)
+    (hnh : ArgBlock s₀.core.memory (s₀.core.readReg .rsp) args
+      (fun a => OutsideSegments L.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    {img : ByteArray} (hag : ExecAgree ce.checked.bytes img)
+    (heq : HeaderEquiv s₀ s_img) {σ : List Sys} (hr : Run img s_img σ t) :
+    (∀ x, OutsideSegments L.segments x → t.core.memory.bytes x = s_img.core.memory.bytes x) ∨
+    ∃ t₀ c' ρ₀, IxCC.Exe.Machine.Reaches (IxCC.Exe.Machine.RcOpt.srcCall a)
+        (IxCC.Exe.Machine.Config.initial args) t₀ c' ∧
+      a.front.GoesWrong (0, [c'.state, c'.event]) ∧ DenotesAll t₀ ρ₀ ∧
+      started (fileBase + ce.checked.plan.placement.dataOffset) ++ ρ₀ <+: σ := by
+  obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
+  have hhead' : a.roots.head? = some r := hhead
+  rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
+    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+  have h0 := head_linkedRoot hfst hhead'
+  have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
+    rw [← hp, ← hty]; exact h0
+  rcases machine_shell_kept ce hroot hargs hload hnh hag heq hr with hk | ⟨t₀, c', ρ₀, hre, hst, hd, hpre⟩
+  · exact .inl hk
+  · obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOptRc_parts h
+    have hcall : IxCC.Exe.Machine.objCallAtOf (linkedOf a.backend.object a.linkedRoots)
+        ce.checked.plan.placement.textSize = IxCC.Exe.Machine.RcOpt.objCallAt a := by
+      rw [textSize_of_emit hemit ce]; rfl
+    have hshows : Shows (IxCC.Exe.Machine.RcOpt.objCallAt a)
+        (fileBase + ce.checked.plan.placement.dataOffset) args (σ ++ [.other 0]) := by
+      rw [← hcall]
+      exact .inr (.inl ⟨t₀, c', ρ₀, hre, hst, hd, hpre.trans (List.prefix_append _ _)⟩)
+    have hmr : IxCC.Exe.Machine.MachineRoot a.front.src := IxCC.Exe.Machine.machine_root hm
+    exact .inr (Outcome.wrong_of_other (Shows.refines (IxCC.Exe.Machine.RcOpt.callRefines_at h hmr) hshows))
+
+/-- **Shipped-file trailer transfer for machine executables (certified `--opt` plain-RC)**. -/
+theorem RcOpt.machine_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {r : Recheck.Root} (hm : IxCC.Exe.machine a.toRecheckArtifact = .ok r) {L : Machine.Layout}
+    (ce : Machine.Certified L r.symbol a.toRecheckArtifact.object) {payload shipped : ByteArray}
+    (hchk : checkTrailer ce.checked.bytes payload shipped = true)
+    {args : List (List Nat)} (hargs : ArgsOk args) {s₀ s_img : ByteEval.State}
+    (hload : Loaded ce.checked args s₀)
+    (hnh : ArgBlock s₀.core.memory (s₀.core.readReg .rsp) args
+      (fun a => OutsideSegments L.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s₀ s_img) {σ : List Sys}
+    (hσ : Trace (shipped.extract 0 (alignUp ce.checked.bytes.size certPageSize)) s_img σ) :
+    Outcome (IxCC.Exe.Machine.RcOpt.srcCall a) (fun s e => a.front.GoesWrong (0, [s, e]))
+      (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+  obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
+  have hhead' : a.roots.head? = some r := hhead
+  rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
+    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+  have h0 := head_linkedRoot hfst hhead'
+  have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
+    rw [← hp, ← hty]; exact h0
+  have hs := machine_shell_trailer_sound ce hroot hargs hload hnh (execAgree_trailer hchk) heq hσ
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOptRc_parts h
+  have hcall : IxCC.Exe.Machine.objCallAtOf (linkedOf a.backend.object a.linkedRoots)
+      ce.checked.plan.placement.textSize = IxCC.Exe.Machine.RcOpt.objCallAt a := by
+    rw [textSize_of_emit hemit ce]; rfl
+  have hs' : Shows (IxCC.Exe.Machine.RcOpt.objCallAt a)
+      (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+    rw [← hcall]; exact hs
+  exact Shows.refines (IxCC.Exe.Machine.RcOpt.callRefines_at h (IxCC.Exe.Machine.machine_root hm)) hs'
+
 end IxCC.X86.Exe.Cert

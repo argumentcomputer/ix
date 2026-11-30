@@ -678,54 +678,93 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
     hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
-  have htarget := verifyProgram_target hvp
+  have htarget := IxCC.Exe.Cert.verifyProgramAny_target hvp
   have hag := execAgree_trailer hchk
   have himg := execImage_trailer (Certified.checked ce) hchk
   have hco := coreOf_of_checkTrailer (Certified.checked ce) hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    obtain ⟨cert, -, hrun⟩ := hImmRun (.inl hpol)
-    refine ⟨envBytes, equations, v.rootNames, inp,
-      srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
-      ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
-      hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
-    obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
-    refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
-    · unfold FileTrace at hσ; rw [himg] at hσ
-      exact plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
-    · unfold FileRun at hr; rw [himg] at hr
-      rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
-      · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
-      · exact .inr hgw
+    rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    · refine ⟨envBytes, equations, v.rootNames, inp,
+        srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
+        ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
+        hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
+        · exact .inr hgw
+    · refine ⟨envBytes, equations, v.rootNames, inp,
+        srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
+        fun ns => optArt.front.GoesWrong (0, ns),
+        ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
+        hing, henv, hrole, htarget, .optReplay hrun, hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact Opt.plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases Opt.plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
+        · exact .inr hgw
   | zeroRc =>
-    obtain ⟨cert, -, hrun⟩ := hImmRun (.inr hpol)
-    refine ⟨envBytes, equations, v.rootNames, inp,
-      srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
-      ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
-      hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
-    obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
-    refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
-    · unfold FileTrace at hσ; rw [himg] at hσ
-      exact plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
-    · unfold FileRun at hr; rw [himg] at hr
-      rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
-      · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
-      · exact .inr hgw
+    rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    · refine ⟨envBytes, equations, v.rootNames, inp,
+        srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
+        ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
+        hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
+        · exact .inr hgw
+    · refine ⟨envBytes, equations, v.rootNames, inp,
+        srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
+        fun ns => optArt.front.GoesWrong (0, ns),
+        ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
+        hing, henv, hrole, htarget, .optReplay hrun, hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact Opt.plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases Opt.plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
+        · exact .inr hgw
   | plainRc =>
-    obtain ⟨cert, rcArt, -, hrun, hto⟩ := hRcRun hpol
-    refine ⟨envBytes, equations, v.rootNames, inp,
-      srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
-      fun ns => rcArt.front.GoesWrong (0, ns),
-      ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
-      hing, henv, hrole, htarget, .rcReplay hrun, hco, fun args hargs s₀ hload => ?_⟩
-    obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
-    refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
-    · unfold FileTrace at hσ; rw [himg] at hσ
-      exact Rc.plain_exe_trailer_sound hrun hto hb hag hargs hcoreLoad hargCore heq hσ
-    · unfold FileRun at hr; rw [himg] at hr
-      rcases Rc.plain_exe_kept hrun hto hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
-      · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
-      · exact .inr hgw
+    rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
+    · refine ⟨envBytes, equations, v.rootNames, inp,
+        srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
+        fun ns => rcArt.front.GoesWrong (0, ns),
+        ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
+        hing, henv, hrole, htarget, .rcReplay hrun, hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact Rc.plain_exe_trailer_sound hrun hto hb hag hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases Rc.plain_exe_kept hrun hto hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
+        · exact .inr hgw
+    · refine ⟨envBytes, equations, v.rootNames, inp,
+        srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
+        fun ns => rcOptArt.front.GoesWrong (0, ns),
+        ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
+        hing, henv, hrole, htarget, .rcOptReplay hrun, hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact RcOpt.plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases RcOpt.plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
+        · exact .inr hgw
 
 /-! ## Machine Executables on Shipped `.ix.cert` Files -/
 
@@ -834,18 +873,54 @@ theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
   have hco := coreOf_of_checkTrailer ce.checked hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    obtain ⟨cert, -, hrun⟩ := hImmRun (.inl hpol)
-    exact ⟨root, a, ce, IxCC.Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
-      hco, machine_exe_file_shipped hrun hm ce hchk⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    · exact ⟨root, a, ce, IxCC.Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
+        hco, machine_exe_file_shipped hrun hm ce hchk⟩
+    · have hag := execAgree_trailer hchk
+      have himg := execImage_trailer ce.checked hchk
+      refine ⟨root, optArt.toRecheckArtifact, ce, IxCC.Exe.Machine.Opt.srcCall optArt,
+        fun s e => optArt.front.GoesWrong (0, [s, e]), hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hcoreLoad hargCore hag heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff ce.checked hchk addr).mp hnw)
+        · exact .inr hgw
   | zeroRc =>
-    obtain ⟨cert, -, hrun⟩ := hImmRun (.inr hpol)
-    exact ⟨root, a, ce, IxCC.Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
-      hco, machine_exe_file_shipped hrun hm ce hchk⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    · exact ⟨root, a, ce, IxCC.Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
+        hco, machine_exe_file_shipped hrun hm ce hchk⟩
+    · have hag := execAgree_trailer hchk
+      have himg := execImage_trailer ce.checked hchk
+      refine ⟨root, optArt.toRecheckArtifact, ce, IxCC.Exe.Machine.Opt.srcCall optArt,
+        fun s e => optArt.front.GoesWrong (0, [s, e]), hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hcoreLoad hargCore hag heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff ce.checked hchk addr).mp hnw)
+        · exact .inr hgw
   | plainRc =>
-    obtain ⟨cert, rcArt, -, hrun, hto⟩ := hRcRun hpol
-    exact ⟨root, a, ce, IxCC.Exe.Machine.Rc.srcCall rcArt,
-      fun s e => rcArt.front.GoesWrong (0, [s, e]),
-      hco, Rc.machine_exe_file_shipped hrun hto hm ce hchk⟩
+    rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
+    · exact ⟨root, a, ce, IxCC.Exe.Machine.Rc.srcCall rcArt,
+        fun s e => rcArt.front.GoesWrong (0, [s, e]),
+        hco, Rc.machine_exe_file_shipped hrun hto hm ce hchk⟩
+    · have hag := execAgree_trailer hchk
+      have himg := execImage_trailer ce.checked hchk
+      refine ⟨root, rcOptArt.toRecheckArtifact, ce, IxCC.Exe.Machine.RcOpt.srcCall rcOptArt,
+        fun s e => rcOptArt.front.GoesWrong (0, [s, e]), hco, fun args hargs s₀ hload => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+      refine ⟨fun σ hσ => ?_, fun σ s hr => ?_⟩
+      · unfold FileTrace at hσ; rw [himg] at hσ
+        exact X86.Exe.Cert.RcOpt.machine_exe_trailer_sound hrun hm ce hchk hargs hcoreLoad hargCore heq hσ
+      · unfold FileRun at hr; rw [himg] at hr
+        rcases X86.Exe.Cert.RcOpt.machine_exe_kept hrun hm ce hargs hcoreLoad hargCore hag heq hr with hk | hgw
+        · exact .inl fun addr hnw => hk addr ((writable_trailer_iff ce.checked hchk addr).mp hnw)
+        · exact .inr hgw
 
 end IxCC.Correct
 

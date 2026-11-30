@@ -267,8 +267,9 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   n := n + 1
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
-     ("--opt without --uncertified", #["--opt"], 2, "--uncertified"),
-     ("--uncertified --opt", #["--uncertified", "--opt"], 0, "ixcc: uncertified (--opt)")]
+     ("--opt certified", #["--opt", "--stats"], 0, "lir.opt: enabled"),
+     ("--bignat without --uncertified", #["--bignat"], 2, "--uncertified"),
+     ("--uncertified --opt refused", #["--uncertified", "--opt"], 2, "--uncertified")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain
     check (r.exitCode == status && has r needle) s!"{label}: exit {r.exitCode}, expected {status}\n{r.stderr}"

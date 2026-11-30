@@ -1,12 +1,8 @@
-import IxCC.Recheck.Run
-import IxCC.Recheck.Produce
+import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.Proof.Object
 import IxCC.Recheck.Proof.Soundness
-import IxCC.Recheck.Rc.Replay
-import IxCC.Recheck.Rc.Produce
 import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.FrontParts
-import IxCC.Lir.Opt.Driver
 import IxCC.Lir.Proof.Opt.Backend
 import IxCC.Backend.Proof.Exports
 import IxCC.Backend.Proof.Driver
@@ -53,43 +49,7 @@ open IxCC.X86 (Driver)
 open IxCC.X86.ObjectEval (Lifted call call_mono)
 open IxCC.Xv.Stacking.Proof (EntryInv mainReps)
 
-/-! ## Certificates and Lir SSA optimization certificate validation -/
-
-/-- Certified `--opt` replay certificate for the zero-RC / immortal route:
-front-half and post-opt backend decisions (`base`), the externally supplied
-optimized `Lir.Program` (`optLir`), and an optional explicit verification plan
-(`optPlan`). When `optPlan = none`, replay runs `Lir.Opt.validateCert`; when
-`optPlan = some plan`, replay checks `Lir.Opt.checkProgramWithPlan` directly. -/
-structure OptReplayCert where
-  base : Recheck.Cert
-  optLir : Lir.Program
-  optPlan : Option Lir.Opt.ProgPlan := none
-  deriving Inhabited
-
-/-- Certified `--opt` replay certificate for the plain-RC route. -/
-structure RcOptReplayCert where
-  rc : RcReplay.Cert
-  optLir : Lir.Program
-  optPlan : Option Lir.Opt.ProgPlan := none
-
-/-- Validate an externally supplied optimized `Lir.Program` (and optional
-explicit proof plan) against lowered program `p`. -/
-def checkOptCert (p optLir : Lir.Program) (optPlan : Option Lir.Opt.ProgPlan) :
-    Except Err Lir.Program :=
-  match optPlan with
-  | none =>
-      (Lir.Opt.validateCert p optLir).mapError fun msg =>
-        { stage := .select, code := "lir.opt", message := msg }
-  | some plan =>
-      if !Lir.Opt.checkProgramWithPlan p optLir plan then
-        .error { stage := .select, code := "lir.opt",
-                 message := "lir.opt: translation validator rejected optimized program plan" }
-      else
-        match optLir.check with
-        | .error msg =>
-            .error { stage := .select, code := "lir.opt",
-                     message := s!"lir.opt: optimized program not well-formed: {msg}" }
-        | .ok () => .ok optLir
+/-! ## Lir SSA optimization certificate validation lemmas -/
 
 /-- `checkProgramWithPlan` validates every function independently of `main`, so
 retargeting both programs to any entry function `g` preserves acceptance. -/
@@ -205,20 +165,7 @@ theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt
   have h2 := Backend.call_sim_export hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
   exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
-/-! ## Zero-RC / Immortal Certified `--opt` Replay -/
-
-/-- Artifact produced by certified `--opt` replay (`runOpt`). -/
-structure OptArtifact where
-  front : Recheck.Front
-  optLir : Lir.Program
-  xv : Xv.VProgram
-  xl : Xv.LProgram
-  backend : Backend.Artifact
-  roots : List Recheck.Root
-
-def OptArtifact.object (a : OptArtifact) : ByteArray := a.backend.object
-def OptArtifact.bytes (a : OptArtifact) : List UInt8 := a.object.data.toList
-abbrev OptArtifact.blocks (a : OptArtifact) : Nat := a.backend.stacked.program.blocks.size
+/-! ## Zero-RC / Immortal Certified `--opt` Replay Proofs -/
 
 /-- The roots the optimized object exports, as the driver calls them. -/
 def OptArtifact.linkedRoots (a : OptArtifact) : List X86.Linked.Root :=
@@ -232,36 +179,6 @@ def OptArtifact.linked (a : OptArtifact) (D : Driver) : X86.Linked :=
 /-- The optimized object run with `cx_init` under `D` and roots from site `s`. -/
 def OptArtifact.linkedAt (a : OptArtifact) (D : Driver) (s : Driver.Site) : X86.LinkedAt :=
   ⟨a.linked D, s⟩
-
-/-- Certified `--opt` provenance for zero-RC (lowering 1, pass policy 2, covered). -/
-def optProvenance (cfg : Config) (f : Recheck.Front) : X86.ELF.Provenance :=
-  cfg.provenance.getD (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 1 Recheck.optPassPolicy)
-
-/-- Backend configuration for certified `--opt` replay. -/
-def optBackendConfig (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) : Backend.Config :=
-  { f.lowered.config (optProvenance cfg f) with
-    layouts := some c.frames, order := some c.order, env := cfg.env }
-
-/-- **Certified `--opt` replay (zero-RC / immortal)**: replays `Recheck.runLir`,
-validates the Lir SSA optimization certificate via `checkOptCert`
-(`Lir.Opt.validateCert` / `checkProgramWithPlan`), selects Xv, validates and
-applies the post-opt allocation certificate, and emits the checked ELF64 object. -/
-def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
-  let f ← Recheck.runLir cfg P cert.base
-  let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
-  (Xv.Validate.program cfg.env xv cert.base.alloc).mapError Err.ofValidate
-  let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
-    { stage := .alloc, code := "alloc.apply", message := msg }
-  let bcfg := optBackendConfig cfg f cert.base
-  let (stacked, program, exports) ← (Backend.lay xl bcfg).mapError Err.ofBackend
-  Recheck.checkSymbols stacked.exports
-  let backend ← (Backend.finish xl.main stacked program exports (optProvenance cfg f)).mapError
-    Err.ofBackend
-  let rows := (List.range f.src.roots.length).zip
-    (f.src.roots.zip (f.cfg.exports.zip f.lowered.roots))
-  let roots := Recheck.rootsOf cfg f.src f.cfg f.lowered rows
-  pure { front := f, optLir, xv, xl, backend, roots }
 
 theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
     (h : runOpt cfg P cert = .ok a) :
@@ -655,16 +572,7 @@ theorem runOpt_sound_of_eval {cfg : Config} {P : Src.Program} {cert : OptReplayC
     exact (Option.some.inj hview').symm
   · exact absurd hgw hngw
 
-/-! ## Direct `Backend.compileWithOptCert` Entrypoint & Composition -/
-
-/-- Direct replay calling `Recheck.runLir` followed by `Backend.compileWithOptCert`
-(using `Backend.compile`'s validated allocator and `cert.base` frame/order hints). -/
-def runOptWithBackend (cfg : Config) (P : Src.Program) (cert : OptReplayCert) :
-    Except Err (Recheck.Front × Backend.Artifact) := do
-  let f ← Recheck.runLir cfg P cert.base
-  let bcfg := optBackendConfig cfg f cert.base
-  let art ← (Backend.compileWithOptCert cert.optLir f.lowered.program bcfg).mapError Err.ofBackend
-  pure (f, art)
+/-! ## Direct `Backend.compileWithOptCert` Composition -/
 
 /-- Direct composition of `Recheck.front_refines` with
 `Backend.compileWithOptCert_refines_main` for `runOptWithBackend`. -/
@@ -701,20 +609,7 @@ theorem runOptWithBackend_refines_main {cfg : Config} {P : Src.Program} {cert : 
       exact ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
         fun M hok hreg => Recheck.front_refines hf hok hreg, href⟩
 
-/-! ## Plain-RC Certified `--opt` Replay -/
-
-/-- Artifact produced by plain-RC certified `--opt` replay (`runOptRc`). -/
-structure RcOptArtifact where
-  front : RcReplay.Front
-  optLir : Lir.Program
-  xv : Xv.VProgram
-  xl : Xv.LProgram
-  backend : Backend.Artifact
-  roots : List Recheck.Root
-
-def RcOptArtifact.object (a : RcOptArtifact) : ByteArray := a.backend.object
-def RcOptArtifact.bytes (a : RcOptArtifact) : List UInt8 := a.object.data.toList
-abbrev RcOptArtifact.blocks (a : RcOptArtifact) : Nat := a.backend.stacked.program.blocks.size
+/-! ## Plain-RC Certified `--opt` Replay Proofs -/
 
 def RcOptArtifact.linkedRoots (a : RcOptArtifact) : List X86.Linked.Root :=
   a.front.lowered.roots.zipIdx.map fun (p, r) =>
@@ -725,42 +620,6 @@ def RcOptArtifact.linked (a : RcOptArtifact) (D : Driver) : X86.Linked :=
 
 def RcOptArtifact.linkedAt (a : RcOptArtifact) (D : Driver) (s : Driver.Site) : X86.LinkedAt :=
   ⟨a.linked D, s⟩
-
-/-- Plain-RC clobber environment preserving `cfg.env.allowRbp`. -/
-def rcOptEnv (cfg : Config) (f : RcReplay.Front) : Xv.Xl.Env :=
-  { f.env cfg.env with allowRbp := cfg.env.allowRbp }
-
-/-- Certified `--opt` provenance for plain-RC (lowering 3, pass policy 2, covered). -/
-def rcOptProvenance (cfg : Config) (f : RcReplay.Front) : X86.ELF.Provenance :=
-  cfg.provenance.getD (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 3 Recheck.optPassPolicy)
-
-/-- Backend configuration for plain-RC certified `--opt` replay. -/
-def rcOptBackendConfig (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : Backend.Config :=
-  { f.lowered.config (rcOptProvenance cfg f) with
-    layouts := some c.frames, order := some c.order, reps := f.reps, env := rcOptEnv cfg f }
-
-/-- **Certified `--opt` replay (plain-RC)**: replays `RcReplay.runFront`,
-validates the Lir SSA optimization certificate via `checkOptCert`, selects Xv,
-validates and applies the post-opt allocation certificate under `rcOptEnv`,
-and emits the checked ELF64 object. -/
-def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
-    Except Err RcOptArtifact := do
-  let f ← RcReplay.runFront cfg P cert.rc
-  let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
-  let rcEnv := rcOptEnv cfg f
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
-  (Xv.Validate.program rcEnv xv cert.rc.base.alloc).mapError Err.ofValidate
-  let xl ← (Xv.Alloc.applyProgram xv cert.rc.base.alloc).mapError fun msg =>
-    { stage := .alloc, code := "alloc.apply", message := msg }
-  let bcfg := rcOptBackendConfig cfg f cert.rc.base
-  let (stacked, program, exports) ← (Backend.lay xl bcfg).mapError Err.ofBackend
-  Recheck.checkSymbols stacked.exports
-  let backend ← (Backend.finish xl.main stacked program exports (rcOptProvenance cfg f)).mapError
-    Err.ofBackend
-  let rows := (List.range f.src.roots.length).zip
-    (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  let roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows
-  pure { front := f, optLir, xv, xl, backend, roots }
 
 theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} {a : RcOptArtifact}
     (h : runOptRc cfg P cert = .ok a) :
@@ -1129,15 +988,6 @@ theorem runOpt_rc_sound_bytes {cfg : Config} {P : Src.Program} {cert : RcOptRepl
     simp only [Except.map, Except.ok.injEq] at h
     exact ⟨a, rfl, h, fun _ => h⟩
 
-/-- Direct plain-RC replay calling `RcReplay.runFront` followed by
-`Backend.compileWithOptCert`. -/
-def runOptRcWithBackend (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
-    Except Err (RcReplay.Front × Backend.Artifact) := do
-  let f ← RcReplay.runFront cfg P cert.rc
-  let bcfg := rcOptBackendConfig cfg f cert.rc.base
-  let art ← (Backend.compileWithOptCert cert.optLir f.lowered.program bcfg).mapError Err.ofBackend
-  pure (f, art)
-
 /-- Direct composition of `RcReplay.front_refines_lir` with
 `Backend.compileWithOptCert_refines_main` for `runOptRcWithBackend`. -/
 theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
@@ -1173,151 +1023,112 @@ theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
       exact ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
         fun M hok hreg => RcReplay.front_refines_lir hf hok hreg, href⟩
 
-/-! ## Untrusted Producers (`produceOpt`, `produceOptRc`, `compileOpt`, `compileOptRc`) -/
+/-! ## Helper lemmas for `runOptWithContracts`, `roots`, and `Covered` -/
 
-/-- Untrusted producer for zero-RC / immortal certified `--opt` replay.
-Runs the front end, lowers to `Lir`, runs validated `Lir.Opt.runLocal`,
-allocates registers under `cfg.env` (using 14 GPRs when `cfg.env.allowRbp`),
-computes frame layouts and block order, and returns the `OptReplayCert`. -/
-def produceOpt (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
-    Except Err OptReplayCert := do
-  let cfg := cfg.forInput inp
-  let ⟨table, _, _, ann, src, checked, _⟩ ← Recheck.produceSource cfg inp
-  let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let trace ← Recheck.produceAnf (Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets) lam
-  let (anf, _) ← Recheck.produceClosures src trace
-  let fir ← (Fir.lower anf).mapError Err.ofFir
-  let C := Cfg.lower (Own.immortal fir)
-  Recheck.checkParams cfg C (C.exports.zipIdx.map fun (f, i) => (i, f))
-  if !(Rt.lowerStrs C).isEmpty then
-    throw { stage := .rt, code := "rt.string",
-            message := "surviving string literal on the immortal Rt.lower path" }
-  let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let optLir := Lir.Opt.runLocal lowered.program
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan lowered.program optLir) else none
-  let _ ← checkOptCert lowered.program optLir optPlan
-  let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
-  let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
-    { stage := .alloc, code := "alloc.fallback", message := m }
-  let layouts := Xv.Stacking.produce r.program
-  let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError
-    (Err.ofBackend ∘ .stacking)
-  let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  let built : Recheck.Cert :=
-    { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert,
-      alloc := r.outs, frames := layouts, order }
-  let ⟨_, base, _⟩ ← Recheck.Cert.readBack built
-  pure { base, optLir, optPlan }
+theorem runOptWithContracts_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert}
+    {a : OptArtifact} (h : runOptWithContracts cfg P cert = .ok a) :
+    runOpt cfg P cert = .ok a ∧
+    Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal a.front.fir = .ok () ∧
+    a.toRecheckArtifact.checkContractOwn = true := by
+  unfold runOptWithContracts at h
+  simp only [bind, Except.bind, Except.mapError] at h
+  cases hr : runOpt cfg P cert with
+  | error e => simp [hr] at h
+  | ok a' =>
+    simp only [hr] at h
+    cases hp : Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal a'.front.fir with
+    | error e => simp [hp] at h
+    | ok u =>
+      simp only [hp] at h
+      split at h
+      · rename_i hc
+        simp only [pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        exact ⟨rfl, hp, hc⟩
+      · cases h
 
-/-- Produce and replay a zero-RC certified `--opt` artifact. -/
-def compileOpt (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
-    Except Err (OptReplayCert × OptArtifact) := do
-  let cfg := cfg.forInput inp
-  let cert ← produceOpt cfg inp withPlan
-  let art ← runOpt cfg inp.program cert
-  pure (cert, art)
+theorem runOpt_roots {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
+    (h : runOpt cfg P cert = .ok a) :
+    a.roots = Recheck.rootsOf cfg a.front.src a.front.cfg a.front.lowered
+      ((List.range a.front.src.roots.length).zip
+        (a.front.src.roots.zip (a.front.cfg.exports.zip a.front.lowered.roots))) := by
+  unfold runOpt at h
+  simp only [bind, Except.bind, Except.mapError] at h
+  cases hf : Recheck.runLir cfg P cert.base with
+  | error _ => simp [hf] at h
+  | ok f =>
+    simp only [hf] at h
+    cases ho : checkOptCert f.lowered.program cert.optLir cert.optPlan with
+    | error _ => simp [ho] at h
+    | ok optLir =>
+      simp only [ho] at h
+      cases hs : Xv.Select.select optLir with
+      | error _ => simp [hs] at h
+      | ok xv =>
+        simp only [hs] at h
+        cases hv : Xv.Validate.program cfg.env xv cert.base.alloc with
+        | error _ => simp [hv] at h
+        | ok _ =>
+          simp only [hv] at h
+          cases ha : Xv.Alloc.applyProgram xv cert.base.alloc with
+          | error _ => simp [ha] at h
+          | ok xl =>
+            simp only [ha] at h
+            cases hl : Backend.lay xl (optBackendConfig cfg f cert.base) with
+            | error _ => simp [hl] at h
+            | ok r =>
+              simp only [hl] at h
+              cases hsym : Recheck.checkSymbols r.1.exports with
+              | error _ => simp [hsym] at h
+              | ok _ =>
+                simp only [hsym] at h
+                cases hfin : Backend.finish xl.main r.1 r.2.1 r.2.2 (optProvenance cfg f) with
+                | error _ => simp [hfin] at h
+                | ok backend =>
+                  simp only [hfin, pure, Except.pure, Except.ok.injEq] at h
+                  subst h
+                  rfl
 
-private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
-    (own : Own.Plain.Program) (encoded? : Option Lean.Json) (withPlan : Bool) :
-    Except Err RcOptReplayCert := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
-    throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := Cfg.Rc.Raw.withLayout front.fir candidate₀
-  unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
-    throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
-  Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  if !(Rt.lowerStrs candidate.base).isEmpty then
-    throw { stage := .rt, code := "rt.string",
-            message := "surviving string literal on the plain-RC path" }
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } front.fir admittedOwn.bodies
-      candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
-    { stage := .rt, code := "rc.lower", message }
-  let optLir := Lir.Opt.runLocal lowered.runtime.program
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan lowered.runtime.program optLir) else none
-  let _ ← checkOptCert lowered.runtime.program optLir optPlan
-  let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
-    (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
-  let layout : Cfg.Rc.Native.Layout :=
-    ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv : Xv.Xl.Env := { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
-  let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
-  let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
-    { stage := .alloc, code := "alloc.fallback", message }
-  let frames := Xv.Stacking.produce allocated.program
-  let stacked ← (Xv.Stacking.run allocated.program frames reps rcEnv).mapError
-    (Err.ofBackend ∘ .stacking)
-  let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  let base : Recheck.Cert :=
-    { table := front.tableCert, relevance := front.relevance, mid := front.mid,
-      alloc := allocated.outs, frames, order }
-  let ⟨_, rc, _⟩ ← RcReplay.Cert.readBack { base, own := ownJson }
-  pure { rc, optLir, optPlan }
-
-/-- Untrusted producer for plain-RC certified `--opt` replay. -/
-def produceOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
-    Except Err RcOptReplayCert := do
-  let cfg := cfg.forInput inp
-  let front ← RcReplay.produceFir cfg inp
-  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
-    throw { stage := .cert, code := "own.plain",
-            message := "own.cert.check: ownership proposal or source domain refused" }
-  let enriched := Own.Plain.enrichFirContracts front.src front.fir
-  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
-  let fbipOwn : Own.Plain.Program :=
-    { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
-  let fbipAttempt : Except Err RcOptReplayCert := do
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
-      { stage := .cert, code := "own.plain", message }
-    let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-    unless RcReplay.ownJsonFitsLimits ownJson do
-      throw { stage := .cert, code := "cert.parse",
-              message := "FBIP ownership exceeds certificate text/depth limits" }
-    finishPlainRcOptWith cfg front fbipOwn (some ownJson) withPlan
-  match fbipAttempt with
-  | .ok cert => pure cert
-  | .error _ =>
-    let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith front.fir
-    let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
-    let borrowAttempt : Except Err RcOptReplayCert := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
-        { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-      unless RcReplay.ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-      finishPlainRcOptWith cfg front borrowOwn (some ownJson) withPlan
-    match borrowAttempt with
-    | .ok cert => pure cert
-    | .error _ =>
-      let liveOwn : Own.Plain.Program :=
-        { source := enriched, bodies := Own.Plain.Live.liveMap front.fir }
-      let liveAttempt : Except Err RcOptReplayCert := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
-          { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-        unless RcReplay.ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcOptWith cfg front liveOwn (some ownJson) withPlan
-      match liveAttempt with
-      | .ok cert => pure cert
-      | .error _ =>
-        let canonicalOwn : Own.Plain.Program :=
-          { source := enriched
-            bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-        finishPlainRcOptWith cfg front canonicalOwn none withPlan
-
-/-- Produce and replay a plain-RC certified `--opt` artifact. -/
-def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
-    Except Err (RcOptReplayCert × RcOptArtifact) := do
-  let cfg := cfg.forInput inp
-  let cert ← produceOptRc cfg inp withPlan
-  let art ← runOptRc cfg inp.program cert
-  pure (cert, art)
+theorem runOptRc_roots {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} {a : RcOptArtifact}
+    (h : runOptRc cfg P cert = .ok a) :
+    a.roots = Recheck.rootsOf cfg a.front.src a.front.cfg.base a.front.lowered
+      ((List.range a.front.src.roots.length).zip
+        (a.front.src.roots.zip (a.front.cfg.base.exports.zip a.front.lowered.roots))) := by
+  unfold runOptRc at h
+  simp only [bind, Except.bind, Except.mapError] at h
+  cases hf : RcReplay.runFront cfg P cert.rc with
+  | error _ => simp [hf] at h
+  | ok f =>
+    simp only [hf] at h
+    cases ho : checkOptCert f.lowered.program cert.optLir cert.optPlan with
+    | error _ => simp [ho] at h
+    | ok optLir =>
+      simp only [ho] at h
+      cases hs : Xv.Select.select optLir with
+      | error _ => simp [hs] at h
+      | ok xv =>
+        simp only [hs] at h
+        cases hv : Xv.Validate.program (rcOptEnv cfg f) xv cert.rc.base.alloc with
+        | error _ => simp [hv] at h
+        | ok _ =>
+          simp only [hv] at h
+          cases ha : Xv.Alloc.applyProgram xv cert.rc.base.alloc with
+          | error _ => simp [ha] at h
+          | ok xl =>
+            simp only [ha] at h
+            cases hl : Backend.lay xl (rcOptBackendConfig cfg f cert.rc.base) with
+            | error _ => simp [hl] at h
+            | ok r =>
+              simp only [hl] at h
+              cases hsym : Recheck.checkSymbols r.1.exports with
+              | error _ => simp [hsym] at h
+              | ok _ =>
+                simp only [hsym] at h
+                cases hfin : Backend.finish xl.main r.1 r.2.1 r.2.2 (rcOptProvenance cfg f) with
+                | error _ => simp [hfin] at h
+                | ok backend =>
+                  simp only [hfin, pure, Except.pure, Except.ok.injEq] at h
+                  subst h
+                  rfl
 
 end IxCC.Recheck.OptReplay

@@ -1,4 +1,5 @@
 import IxCC.Recheck
+import IxCC.Recheck.OptReplayCore
 import IxCC.Compile
 import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
@@ -212,15 +213,15 @@ structure Options where
   /-- `--rc`: reference-counting mode (`off`, `on`, `auto`). -/
   rc : RcMode := .off
   rcExplicit : Bool := false
-  /-- `--opt`: rebuild the replayed object with the Lir SSA optimizer (`Backend.compileOpt`,
-  default OFF; not covered by certificate replay, so it needs `--uncertified`). -/
+  /-- `--opt`: optimize lowered Lir via validated SSA optimization (`OptReplay`,
+  certified by `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"`, default OFF). -/
   opt : Bool := false
   /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat` (`Rt.BigNat.lowerRepBig`,
   default OFF; no certificate at all, so it needs `--uncertified`). -/
   bignat : Bool := false
   /-- `--bignat-lib FILE`: pre-frozen `ixcc/bignat-bootstrap/1` JSON for `--bignat`. -/
   bignatLib : Option FilePath := none
-  /-- `--uncertified`: accept `--opt` or `--bignat`, whose objects no certificate replay covers
+  /-- `--uncertified`: accept `--bignat`, whose objects no certificate replay covers
   (they are marked so in their provenance note, `Recheck.uncertifiedProvenance`). -/
   uncertified : Bool := false
   /-- `verify-exe --expect-target ADDR`: the target the claim must name. -/
@@ -246,17 +247,17 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc off|on|auto] [--cert FILE] [--emit-cert FILE]",
+    "      [--rc off|on|auto] [--opt] [--cert FILE] [--emit-cert FILE]",
     "      [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert] [--machine] [--stack BYTES] [--region BYTES]]",
-    "      [--uncertified --opt | --uncertified --bignat [--bignat-lib FILE] [--opt]]",
+    "      [--uncertified --bignat [--bignat-lib FILE] [--opt]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--expect-target ADDR] [--expect-env ADDR] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
-    "--opt and --bignat write objects no certificate replay covers (--opt rebuilds the replayed object",
-    "      with Backend.compileOpt; --bignat checks no certificate at all): each needs --uncertified,",
+    "--opt runs certified validated Lir SSA optimization (OptReplay, ixcc/opt-cert/1 or ixcc/rc-opt-cert/1);",
+    "--bignat writes objects no certificate replay covers: it needs --uncertified,",
     "      which marks the object's provenance note and prints a line on standard error",
     "--embed-cert writes the executable only once verify-exe's verifier accepts its bytes;",
     "      verify-exe prints the claim's target and environment, --expect-target/--expect-env",
@@ -339,14 +340,13 @@ def Options.outputs (o : Options) : List FilePath := [o.out, o.exe, o.emitCert, 
 def Options.inputs (o : Options) : List FilePath :=
   [o.closure, o.equations, o.cert, o.bignatLib].filterMap id
 
-/-- The uncertified mode a run is in (`--opt`, `--bignat` or both), as its flags spell it. -/
+/-- The uncertified mode a run is in (`--bignat`, with or without `--opt`), as its flags spell it. -/
 def Options.uncertifiedMode (o : Options) : Option String :=
   if o.bignat && o.opt then some "--bignat --opt"
   else if o.bignat then some "--bignat"
-  else if o.opt then some "--opt"
   else none
 
-/-- Why `--opt` or `--bignat` needs `--uncertified`: what certificate replay does not cover. -/
+/-- Why `--bignat` needs `--uncertified`: what certificate replay does not cover. -/
 def uncoveredWhy (o : Options) : Option String :=
   if o.bignat then some "--bignat writes an object no certificate covers: it produces and checks \
     no certificate, builds the object through Rt.BigNat.lowerRepBig and a fresh back end, loads \
@@ -354,11 +354,6 @@ def uncoveredWhy (o : Options) : Option String :=
     external ix (IX_BIN, ../.lake/build/bin/ix, .lake/build/bin/ix, or ix on PATH) into /tmp, \
     and checks no definition assertion; pass --uncertified as well to write it, marked \
     uncertified in its provenance note"
-  else if o.opt then some "--opt writes an object no certificate covers: it replays the \
-    certificate and then rebuilds the object from the replayed Lir with Backend.compileOpt \
-    (the Lir SSA optimizer, then selection, allocation, stacking and encoding afresh), which \
-    no certificate or replay checks; pass --uncertified as well to write it, marked uncertified \
-    in its provenance note"
   else none
 
 /-- A path as written, without its `.` components and repeated separators: two outputs, or an
@@ -388,8 +383,6 @@ def parse : List String → Except String Options
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
       if o.opt && o.cert.isSome then throw "cannot combine --opt with --cert"
-      if o.opt && o.emitCert.isSome then throw "cannot combine --opt with --emit-cert"
-      if o.opt && o.embedCert then throw "cannot combine --opt with --embed-cert"
       if o.bignat && cmd == "check-cert" then throw "--bignat applies only to compile"
       if o.bignat && o.cert.isSome then throw "cannot combine --bignat with --cert"
       if o.bignat && o.emitCert.isSome then throw "cannot combine --bignat with --emit-cert"
@@ -397,8 +390,8 @@ def parse : List String → Except String Options
       if o.bignat && o.machine then throw "cannot combine --bignat with --machine"
       if o.bignat && o.rc != .off then throw "--bignat requires --rc off"
       if o.bignatLib.isSome && !o.bignat then throw "--bignat-lib applies to --bignat"
-      if o.uncertified && !(o.opt || o.bignat) then
-        throw "--uncertified applies to --opt and --bignat"
+      if o.uncertified && !o.bignat then
+        throw "--uncertified applies to --bignat"
       if let some why := uncoveredWhy o then
         unless o.uncertified do throw why
       if o.expectTarget.isSome || o.expectEnv.isSome then
@@ -501,28 +494,43 @@ def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json × ByteArr
     | .error e => throw { stage := .ingress, code := "hints", message := s!"{eqs}: {e}" }
   pure (bytes, json, text.toUTF8)
 
-/-- Either a zero-RC (`ixcc/cert/1`) or plain-RC (`ixcc/rc-cert/2`) certificate. -/
+/-- A certified CLI certificate: zero-RC (`ixcc/cert/1`), plain-RC (`ixcc/rc-cert/2`),
+certified `--opt` zero-RC (`ixcc/opt-cert/1`), or certified `--opt` plain-RC
+(`ixcc/rc-opt-cert/1`). -/
 inductive CliCert where
   | zeroRc (cert : Cert)
   | plainRc (cert : RcReplay.Cert)
+  | zeroRcOpt (cert : OptReplay.OptReplayCert)
+  | plainRcOpt (cert : OptReplay.RcOptReplayCert)
 
 def CliCert.base : CliCert → Cert
   | .zeroRc c => c
   | .plainRc c => c.base
+  | .zeroRcOpt c => c.base
+  | .plainRcOpt c => c.rc.base
 
-/-- The certificate a text is, by the format its envelope names: `RcReplay.Cert.parse` for a
-plain-RC envelope (`["ixcc/rc-cert/2", …]`), `Cert.ofText` otherwise. The reader of `check-cert`
-and `compile --cert`, with every text and decode limit. -/
+def CliCert.isPlainRc : CliCert → Bool
+  | .plainRc _ | .plainRcOpt _ => true
+  | .zeroRc _ | .zeroRcOpt _ => false
+
+/-- The certificate a text is, by the format its envelope names: `OptReplay.RcOptReplayCert.parse`
+for `["ixcc/rc-opt-cert/1", …]`, `OptReplay.OptReplayCert.parse` for `["ixcc/opt-cert/1", …]`,
+`RcReplay.Cert.parse` for `["ixcc/rc-cert/2", …]`, `Cert.ofText` otherwise. The reader of
+`check-cert` and `compile --cert`, with every text and decode limit. -/
 def CliCert.ofText (text : String) : Except Err CliCert :=
-  if text.trimAscii.toString.startsWith "[\"ixcc/rc-cert/2\"" then .plainRc <$> RcReplay.Cert.parse text
+  if OptReplay.isRcOptCertText text then .plainRcOpt <$> OptReplay.RcOptReplayCert.parse text
+  else if OptReplay.isOptCertText text then .zeroRcOpt <$> OptReplay.OptReplayCert.parse text
+  else if text.trimAscii.toString.startsWith "[\"ixcc/rc-cert/2\"" then .plainRc <$> RcReplay.Cert.parse text
   else .zeroRc <$> Cert.ofText text
 
-/-- **`check-cert`'s verifier**, on a certificate's text, and with `opt` (`compile --uncertified
---opt`) the replayed object rebuilt by `Backend.compileOpt` (the Lir SSA optimizer and a fresh back
-end), which no certificate covers: its provenance is `uncertifiedProvenance` (pass policy
-`optPassPolicy`, on the replay's lowering, 1 or 3). -/
-def checkTextWith (opt : Bool) (cfg : Config) (inp : Input) (text : String) :
-    Except Err (CliCert × Artifact) := do
+/-- **`check-cert`'s verifier**, on a certificate's text: the text read (`CliCert.ofText`), its
+relevance annotation checked to be the annotator's (Stage A, `checkCanonicalRelevance`), the
+certificate replayed (`Recheck.run`, `RcReplay.run`, `OptReplay.runOpt`, or `OptReplay.runOptRc`),
+and decoded Ixon v5 `Definition.asserts` enforced (`DefAsserts.checkWithReading` /
+`checkRcWithReading` / `OptReplay.checkOptWithReading` / `OptReplay.checkRcOptWithReading`).
+`compile` runs it on the text it is about to write, so a successful compile is one whose written
+certificate this accepts. -/
+def checkText (cfg : Config) (inp : Input) (text : String) : Except Err (CliCert × Artifact) := do
   let cc ← CliCert.ofText text
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
@@ -530,67 +538,82 @@ def checkTextWith (opt : Bool) (cfg : Config) (inp : Input) (text : String) :
   match cc with
   | .zeroRc cert =>
     let a ← DefAsserts.runWithReading cfg inp.program inp.kernel.rd cert
-    if !opt then
-      let _ ← Compile.zeroPolicy a
-      return (cc, a)
-    else
-      let root := (a.src.roots.head?.map (·.1)).getD default
-      let bcfg : Backend.Config :=
-        { a.lowered.config (uncertifiedProvenance root 1 optPassPolicy) with env := cfg.env }
-      let backend ← (Backend.compileOpt a.lowered.program bcfg).mapError Err.ofBackend
-      return (cc, { a with backend })
+    let _ ← Compile.zeroPolicy a
+    return (cc, a)
   | .plainRc cert =>
     let rcArt ← DefAsserts.runRcWithReading cfg inp.program inp.kernel.rd cert
     let a ← rcArt.toRecheckArtifact cert
-    if !opt then
-      return (cc, a)
-    else
-      let root := (rcArt.front.src.roots.head?.map (·.1)).getD default
-      let provenance := uncertifiedProvenance root 3 optPassPolicy
-      let bcfg : Backend.Config :=
-        { rcArt.front.lowered.config provenance with
-          reps := rcArt.front.reps, env := rcArt.front.env cfg.env }
-      let backend ← (Backend.compileOpt rcArt.front.lowered.program bcfg).mapError Err.ofBackend
-      return (cc, { a with backend })
+    return (cc, a)
+  | .zeroRcOpt cert =>
+    let optArt ← OptReplay.runOpt cfg inp.program cert
+    OptReplay.checkOptWithReading inp.kernel.rd optArt cert
+    let a := optArt.toRecheckArtifact
+    let _ ← Compile.zeroPolicy a
+    return (cc, a)
+  | .plainRcOpt cert =>
+    let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
+    OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
+    return (cc, rcOptArt.toRecheckArtifact)
 
-/-- **`check-cert`'s verifier**, on a certificate's text: the text read (`CliCert.ofText`), its
-relevance annotation checked to be the annotator's (Stage A, `checkCanonicalRelevance`), the
-certificate replayed (`run`, or `RcReplay.run` for a plain-RC certificate), and decoded Ixon v5
-`Definition.asserts` enforced (`DefAsserts.checkWithReading` / `checkRcWithReading`). `compile`
-runs it on the text it is about to write, so a successful compile is one whose written certificate
-this accepts. -/
-def checkText (cfg : Config) (inp : Input) (text : String) : Except Err (CliCert × Artifact) :=
-  checkTextWith false cfg inp text
-
-/-- The certificate text `compile` writes under `--rc` mode `rc` (the producer's file text, read
-back through the verifier's reader inside the producer), with the allocation outcomes and, for
-`--rc auto`, the policy it compiled under, and the word hints after admission (stage W1). `--rc auto` follows `RcReplay.produceAuto`: plain RC when
-it is selected and its certificate is produced and replayed, else the immortal policy. -/
-def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
+/-- The certificate text `compile` writes under `--opt` flag `opt` and `--rc` mode `rc` (the
+producer's file text, read back through the verifier's reader inside the producer), with the
+allocation outcomes and, for `--rc auto`, the policy it compiled under, and the word hints after
+admission (stage W1). -/
+def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
     Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
-  match rc with
-  | .off =>
-    let p ← produceWith cfg inp
-    pure (p.text, p.alloc, none, p.wordHints)
-  | .on =>
-    let p ← RcReplay.produceWith cfg inp
-    pure (p.text, p.alloc, none, p.front.wordHints)
-  | .auto =>
-    let front ← RcReplay.produceFir cfg inp
-    match Own.Plain.selectRcPolicyForSrc front.src front.fir with
-    | .zeroRc =>
-      let p ← RcReplay.finishZeroRcCert cfg front
-      pure (p.text, p.alloc, some "zero-rc", front.wordHints)
-    | .plainRc =>
-      match RcReplay.producePlain cfg inp front with
-      | .ok (p, _) => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
-      | .error reason =>
-        if reason.code.startsWith "assert." then
-          throw reason
+  if opt then
+    match rc with
+    | .off =>
+      let p ← OptReplay.produceOptWith cfg inp
+      pure (p.text, p.alloc, none, p.wordHints)
+    | .on =>
+      let p ← OptReplay.produceOptRcWith cfg inp
+      pure (p.text, p.alloc, none, p.front.wordHints)
+    | .auto =>
+      let front ← RcReplay.produceFir cfg inp
+      match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+      | .zeroRc =>
+        let p ← OptReplay.finishZeroRcOptCert cfg front
+        pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+      | .plainRc =>
+        match OptReplay.produceOptPlain cfg inp front with
+        | .ok (p, _) => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
+        | .error reason =>
+          if reason.code.startsWith "assert." then
+            throw reason
+          let p ← OptReplay.finishZeroRcOptCert cfg front
+          pure (p.text, p.alloc,
+            some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
+            front.wordHints)
+  else
+    match rc with
+    | .off =>
+      let p ← produceWith cfg inp
+      pure (p.text, p.alloc, none, p.wordHints)
+    | .on =>
+      let p ← RcReplay.produceWith cfg inp
+      pure (p.text, p.alloc, none, p.front.wordHints)
+    | .auto =>
+      let front ← RcReplay.produceFir cfg inp
+      match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+      | .zeroRc =>
         let p ← RcReplay.finishZeroRcCert cfg front
-        pure (p.text, p.alloc,
-          some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
-          front.wordHints)
+        pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+      | .plainRc =>
+        match RcReplay.producePlain cfg inp front with
+        | .ok (p, _) => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
+        | .error reason =>
+          if reason.code.startsWith "assert." then
+            throw reason
+          let p ← RcReplay.finishZeroRcCert cfg front
+          pure (p.text, p.alloc,
+            some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
+            front.wordHints)
+
+/-- The certificate text `compile` writes without `--opt` under `--rc` mode `rc`. -/
+def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
+    Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) :=
+  produceTextWith false rc cfg inp
 
 /-- An attempt at a configuration with the middle end's inline-round retry and, if that fails at
 any stage, again without it (each run is the proved composition at its own configuration). -/
@@ -869,20 +892,15 @@ structure Plan where
 
 /-- The line `ixcc compile --uncertified` prints on standard error at every run. -/
 def uncertifiedLine (o : Options) : Option String :=
-  if !o.uncertified then none
-  else if o.bignat then
+  if !(o.uncertified && o.bignat) then none
+  else
     some s!"ixcc: uncertified ({(o.uncertifiedMode).getD "--bignat"}): what this run writes is not \
       covered by certificate replay (no certificate is produced or checked); its provenance note \
       says so (lowering {bigNatLowering}, pass policy 0x8000000{if o.opt then optPassPolicy else 1})"
-  else
-    some s!"ixcc: uncertified (--opt): what this run writes is not covered by certificate replay \
-      (Backend.compileOpt rebuilds the object after the replay); its provenance note says so \
-      (pass policy 0x8000000{optPassPolicy})"
 
-/-- Under `--opt` or `--bignat` (`mode`), a program any of whose constants carries a definition
-assertion (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) is declined: neither mode checks them on
-the object it writes (`--opt` would check the replayed object, not the one rebuilt; `--bignat`
-nothing). -/
+/-- Under `--bignat` (`mode`), a program any of whose constants carries a definition
+assertion (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) is declined: `--bignat` does not
+check them on the object it writes. -/
 def refuseAsserts (mode : String) (inp : Input) : Except Err Unit :=
   match (inp.kernel.rd.assertsMap inp.program).toList with
   | [] => .ok ()
@@ -908,7 +926,7 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
       fun b => Exe.Cert.verifyExeBytes b none none limits) :
     ExceptT Failure IO Exe.Cert.BuiltCertifiedExe := do
-  let isPlainRc := match cc with | .plainRc _ => true | .zeroRc _ => false
+  let isPlainRc := cc.isPlainRc
   let policy ← phase .rejected (lift fun _ => Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
   let built ← phase .declined (lift fun _ =>
     Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes)
@@ -1143,12 +1161,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           match o.cert with
           | some f => pure (← phase .usage (readText f), none, none, #[])
           | none =>
-            let (text, outcomes, policy, hints) ← phase .declined (lift fun _ => produceText o.rc cfg inp)
+            let (text, outcomes, policy, hints) ← phase .declined (lift fun _ => produceTextWith o.opt o.rc cfg inp)
             pure (text, some outcomes, policy, hints)
-        let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ => checkTextWith o.opt cfg inp text))
-        if !o.opt then
-          for (target, _) in inp.program.roots do
-            phase .rejected (lift fun _ => Compile.seedClosure inp target cliCert.base.table limits)
+        let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ => checkText cfg inp text))
+        for (target, _) in inp.program.roots do
+          phase .rejected (lift fun _ => Compile.seedClosure inp target cliCert.base.table limits)
         pure (some text, some cliCert, outcomes, policy, tProduce, a, tRun, hints)
       if o.cert.isNone then withRetry cfg produceRun else produceRun cfg
   if let some l := Src.Table.wordHintLine hints then IO.eprintln l
@@ -1213,7 +1230,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       stdout := stdout.push s!"time: read {tRead} ms, ingress {tIngress} ms (the kernel's acceptance included), \
         bignat-lib {tProduce} ms, compile {tRun} ms"
       stdout := stdout.push "bignat: enabled (DR1/DR2/DR3/DR4 + Phase 4 arbitrary-precision Nat, zero C/GMP)"
-    if o.opt then stdout := stdout.push "lir.opt: enabled (Backend.compileOpt; not covered by certificate replay)"
+    if o.opt then
+      stdout := stdout.push (if o.bignat then
+        "lir.opt: enabled (Lir.Opt.run; uncertified --bignat)"
+      else
+        "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
     for l in statsLines a outcomes do stdout := stdout.push l
     for d in hints do stdout := stdout.push s!"hint: {d.message}"
   pure { outputs, stdout }

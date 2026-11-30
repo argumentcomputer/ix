@@ -1,6 +1,7 @@
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.CompileClaim
+import IxCC.Recheck.OptReplayCore
 
 /-! # End-to-End Certified Executable Builder & Verifier (`ixcc verify-exe`)
 
@@ -48,6 +49,16 @@ is a certificate that does not parse (its reader's error). -/
 def policyOfArtifact (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
     (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
   if isPlainRc then .ok .plainRc
+  else if OptReplay.isOptCertText certText then do
+    let cert ← OptReplay.OptReplayCert.parse certText
+    if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
+      match OptReplay.runOptWithContracts cfg inp.program cert with
+      | .ok _ => pure .zeroRc
+      | .error e =>
+        throw (Exe.err "exe.cert.policy"
+          s!"the program selects the zero-RC policy, and the contract recheck its claim stands on \
+            refused the certificate ({e.render})")
+    else pure .immortal
   else do
     let cert ← Recheck.Cert.ofText certText
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
@@ -154,24 +165,212 @@ def parseEquationsJson (eqRaw : ByteArray) : Except Err Lean.Json :=
     | .ok j => .ok j
     | .error e => .error (Exe.err "exe.cert.eq" s!"invalid equations JSON: {e}")
 
-/-- Replay the certificate according to `policy` to obtain the checked `Recheck.Artifact`. -/
+/-- Extract the `TableCert` from any certified certificate format (`ixcc/cert/1`,
+`ixcc/rc-cert/2`, `ixcc/opt-cert/1`, `ixcc/rc-opt-cert/1`). -/
+def tableCertOfText (policy : CompilePolicy) (certText : String) :
+    Except String Src.Table.TableCert :=
+  match policy with
+  | .immortal | .zeroRc =>
+    if OptReplay.isOptCertText certText then
+      (·.base.table) <$> OptReplay.OptReplayCert.ofText certText
+    else
+      CompileClaim.tableCertOfText policy certText
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then
+      (·.rc.base.table) <$> OptReplay.RcOptReplayCert.ofText certText
+    else
+      CompileClaim.tableCertOfText policy certText
+
+/-- Verify the seed closure `S = {target} ∪ theorems(table)` for any certified
+certificate format (including `"ixcc/opt-cert/1"` and `"ixcc/rc-opt-cert/1"`). -/
+def checkCertSeedClosure (inp : Recheck.Input) (target : Ixon.Address)
+    (policy : CompilePolicy) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except String (Σ tc : Src.Table.TableCert, CompileClaim.ClosureAccepted inp target tc limits) := do
+  let tc ← tableCertOfText policy certText
+  let acc ← CompileClaim.checkSeedClosure inp target tc limits
+  pure ⟨tc, acc⟩
+
+/-- Verify canonical relevance (`Stage A`) for any certified certificate format. -/
+def checkCertCanonicalRelevance (cfg : Recheck.Config) (inp : Recheck.Input)
+    (policy : CompilePolicy) (certText : String) : Bool :=
+  match policy with
+  | .immortal | .zeroRc =>
+    if OptReplay.isOptCertText certText then
+      match OptReplay.OptReplayCert.ofText certText with
+      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance
+      | .error _ => false
+    else
+      CompileClaim.checkCertCanonicalRelevance cfg inp policy certText
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then
+      match OptReplay.RcOptReplayCert.ofText certText with
+      | .ok cert => Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance
+      | .error _ => false
+    else
+      CompileClaim.checkCertCanonicalRelevance cfg inp policy certText
+
+/-- Verify decoded Ixon v5 `Definition.asserts` (`EM-0`) for any certified certificate format. -/
+def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
+    (policy : CompilePolicy) (certText : String) : Bool :=
+  if (inp.kernel.rd.assertsMap inp.program).toList.isEmpty then true
+  else
+    match policy with
+    | .immortal | .zeroRc =>
+      if OptReplay.isOptCertText certText then
+        match OptReplay.OptReplayCert.ofText certText with
+        | .ok cert =>
+          match OptReplay.runOpt cfg inp.program cert with
+          | .ok a => (OptReplay.checkOptWithReading inp.kernel.rd a cert).isOk
+          | .error _ => false
+        | .error _ => false
+      else
+        CompileClaim.checkCertDefAsserts cfg inp policy certText
+    | .plainRc =>
+      if OptReplay.isRcOptCertText certText then
+        match OptReplay.RcOptReplayCert.ofText certText with
+        | .ok cert =>
+          match OptReplay.runOptRc cfg inp.program cert with
+          | .ok a => (OptReplay.checkRcOptWithReading inp.kernel.rd a cert).isOk
+          | .error _ => false
+        | .error _ => false
+      else
+        CompileClaim.checkCertDefAsserts cfg inp policy certText
+
+/-- Verify a `CompileClaim` against `P` for any certified certificate format
+(`"ixcc/cert/1"`, `"ixcc/rc-cert/2"`, `"ixcc/opt-cert/1"`, `"ixcc/rc-opt-cert/1"`). -/
+def verifyProgramAny (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
+    (certText : String) : Bool :=
+  c.checkWellFormed &&
+    match P.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == c.target then
+        match c.policy with
+        | .immortal =>
+          if OptReplay.isOptCertText certText then
+            match OptReplay.OptReplayCert.ofText certText with
+            | .ok cert =>
+              match OptReplay.runOpt cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  CompileClaim.checkImmortalRoot a.front.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == c.elfHash)
+                | none => false
+              | .error _ => false
+            | .error _ => false
+          else
+            match Recheck.Cert.ofText certText with
+            | .ok cert =>
+              match Recheck.run cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  CompileClaim.checkImmortalRoot a.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == c.elfHash)
+                | none => false
+              | .error _ => false
+            | .error _ => false
+        | .zeroRc =>
+          if OptReplay.isOptCertText certText then
+            match OptReplay.OptReplayCert.ofText certText with
+            | .ok cert =>
+              match OptReplay.runOptWithContracts cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  CompileClaim.checkImmortalRoot a.front.src root &&
+                    (Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir == .zeroRc) &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == c.elfHash)
+                | none => false
+              | .error _ => false
+            | .error _ => false
+          else
+            match Recheck.Cert.ofText certText with
+            | .ok cert =>
+              match Recheck.runWithContracts cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  CompileClaim.checkImmortalRoot a.src root &&
+                    (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.object == c.elfHash)
+                | none => false
+              | .error _ => false
+            | .error _ => false
+        | .plainRc =>
+          if OptReplay.isRcOptCertText certText then
+            match OptReplay.RcOptReplayCert.ofText certText with
+            | .ok cert =>
+              match OptReplay.runOptRc cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  CompileClaim.checkPlainRcRoot a.front.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
+                | none => false
+              | .error _ => false
+            | .error _ => false
+          else
+            match Recheck.RcReplay.Cert.ofText certText with
+            | .ok cert =>
+              match Recheck.RcReplay.run cfg P cert with
+              | .ok a =>
+                match a.roots.head? with
+                | some root =>
+                  CompileClaim.checkPlainRcRoot a.front.src root &&
+                    (root.params == c.abiArity) &&
+                    (Ixon.Address.blake3Pure a.backend.object == c.elfHash)
+                | none => false
+              | .error _ => false
+            | .error _ => false
+      else false
+    | none => false
+
+/-- Replay the certificate according to `policy` (and certificate format tag) to
+obtain the checked `Recheck.Artifact`. -/
 def replayArtifact (cfg : Recheck.Config) (prog : Src.Program)
     (policy : CompilePolicy) (certText : String) : Except Err Recheck.Artifact :=
   match policy with
-  | .immortal => do
-    let cert ← Recheck.Cert.ofText certText
-    Recheck.run cfg prog cert
-  | .zeroRc => do
-    let cert ← Recheck.Cert.ofText certText
-    let art ← Recheck.runWithContracts cfg prog cert
-    unless Own.Plain.selectRcPolicyForSrc art.src art.front.fir == .zeroRc do
-      throw (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-    pure art
-  | .plainRc => do
-    let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.parse" e
-    let rcArt ← Recheck.RcReplay.run cfg prog cert
-    rcArt.toRecheckArtifact cert
+  | .immortal =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.parse" e
+      let optArt ← OptReplay.runOpt cfg prog cert
+      pure optArt.toRecheckArtifact
+    else do
+      let cert ← Recheck.Cert.ofText certText
+      Recheck.run cfg prog cert
+  | .zeroRc =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.parse" e
+      let optArt ← OptReplay.runOptWithContracts cfg prog cert
+      unless Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc do
+        throw (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      pure optArt.toRecheckArtifact
+    else do
+      let cert ← Recheck.Cert.ofText certText
+      let art ← Recheck.runWithContracts cfg prog cert
+      unless Own.Plain.selectRcPolicyForSrc art.src art.front.fir == .zeroRc do
+        throw (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      pure art
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then do
+      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.parse" e
+      let rcOptArt ← OptReplay.runOptRc cfg prog cert
+      pure rcOptArt.toRecheckArtifact
+    else do
+      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.parse" e
+      let rcArt ← Recheck.RcReplay.run cfg prog cert
+      rcArt.toRecheckArtifact cert
 
 /-- Deterministically re-assemble the checked ELF core bytes for `kind` and `layout`. -/
 def rebuildExpectedCore (a : Recheck.Artifact) (kind : ExeKind)
@@ -230,65 +429,151 @@ def checkPlainRcClaimFields (prog : Src.Program) (claim : CompileClaim)
       else false
     | none => false
 
+/-- Check the `CompileClaim` fields (`WellFormed`, target match, root shape,
+arity, and ELF object BLAKE3 hash) against an already-replayed optimized
+immortal or zero-RC `OptReplay.OptArtifact`. -/
+def checkOptImmortalClaimFields (prog : Src.Program) (claim : CompileClaim)
+    (a : OptReplay.OptArtifact) : Bool :=
+  claim.checkWellFormed &&
+    match prog.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == claim.target then
+        match a.roots.head? with
+        | some root =>
+          CompileClaim.checkImmortalRoot a.front.src root &&
+            (root.params == claim.abiArity) &&
+            (Ixon.Address.blake3Pure a.object == claim.elfHash)
+        | none => false
+      else false
+    | none => false
+
+/-- Check the `CompileClaim` fields (`WellFormed`, target match, root shape,
+arity, and ELF object BLAKE3 hash) against an already-replayed optimized
+plain-RC `OptReplay.RcOptArtifact`. -/
+def checkRcOptClaimFields (prog : Src.Program) (claim : CompileClaim)
+    (rcOptArt : OptReplay.RcOptArtifact) : Bool :=
+  claim.checkWellFormed &&
+    match prog.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == claim.target then
+        match rcOptArt.roots.head? with
+        | some root =>
+          CompileClaim.checkPlainRcRoot rcOptArt.front.src root &&
+            (root.params == claim.abiArity) &&
+            (Ixon.Address.blake3Pure rcOptArt.backend.object == claim.elfHash)
+        | none => false
+      else false
+    | none => false
+
 /-- Single-parse, single-replay certificate verification for `verifyExeBytes`.
 Parses `certText` once and replays `Recheck.run` / `Recheck.runWithContracts` /
-`Recheck.RcReplay.run` once, while checking the exact same logical invariants as
+`Recheck.RcReplay.run` / `OptReplay.runOpt` / `OptReplay.runOptWithContracts` /
+`OptReplay.runOptRc` once, while checking the exact same logical invariants as
 `checkCertSeedClosure`, `checkCertCanonicalRelevance`, `checkCertDefAsserts`,
-`replayArtifact`, and `CompileClaim.verifyProgram`
-(`verifyCertSinglePass_ok_iff`). -/
+`replayArtifact`, and `verifyProgramAny` (`verifyCertSinglePass_ok_iff`). -/
 def verifyCertSinglePass (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err Recheck.Artifact :=
   match claim.policy with
-  | .immortal => do
-    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.kf4" e.render
-    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
-      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let a ← Recheck.run cfg inp.program cert
-    let () ← requireBool
-      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
-      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-    let () ← requireBool (checkImmortalClaimFields inp.program claim a)
-      (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-    pure a
-  | .zeroRc => do
-    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.kf4" e.render
-    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
-      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let a ← Recheck.runWithContracts cfg inp.program cert
-    let () ← requireBool
-      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
-      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-    let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
-      (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-    let () ← requireBool (checkImmortalClaimFields inp.program claim a)
-      (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-    pure a
-  | .plainRc => do
-    let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let rcArt ← Recheck.RcReplay.run cfg inp.program cert
-    let () ← requireBool
-      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
-      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-    let a ← rcArt.toRecheckArtifact cert
-    let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
-      (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
-    pure a
+  | .immortal =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let optArt ← OptReplay.runOpt cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure optArt.toRecheckArtifact
+    else do
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e.render
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let a ← Recheck.run cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkImmortalClaimFields inp.program claim a)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure a
+  | .zeroRc =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let optArt ← OptReplay.runOptWithContracts cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc)
+        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      let () ← requireBool (checkOptImmortalClaimFields inp.program claim optArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure optArt.toRecheckArtifact
+    else do
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e.render
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let a ← Recheck.runWithContracts cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
+        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      let () ← requireBool (checkImmortalClaimFields inp.program claim a)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure a
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then do
+      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkRcOptClaimFields inp.program claim rcOptArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure rcOptArt.toRecheckArtifact
+    else do
+      let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let rcArt ← Recheck.RcReplay.run cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let a ← rcArt.toRecheckArtifact cert
+      let () ← requireBool (checkPlainRcClaimFields inp.program claim rcArt)
+        (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
+      pure a
 
 /-- Reference five-pass certificate check (the five independent checks fused by
 `verifyCertSinglePass`). -/
@@ -296,14 +581,14 @@ def verifyCertMultiPass (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err Recheck.Artifact := do
-  let _ ← (CompileClaim.checkCertSeedClosure inp claim.target claim.policy certText limits).mapError fun e =>
+  let _ ← (checkCertSeedClosure inp claim.target claim.policy certText limits).mapError fun e =>
     Exe.err "exe.cert.kf4" e
-  let () ← requireBool (CompileClaim.checkCertCanonicalRelevance cfg inp claim.policy certText)
+  let () ← requireBool (checkCertCanonicalRelevance cfg inp claim.policy certText)
     (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-  let () ← requireBool (CompileClaim.checkCertDefAsserts cfg inp claim.policy certText)
+  let () ← requireBool (checkCertDefAsserts cfg inp claim.policy certText)
     (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
   let a ← replayArtifact cfg inp.program claim.policy certText
-  let () ← requireBool (CompileClaim.verifyProgram cfg inp.program claim certText)
+  let () ← requireBool (verifyProgramAny cfg inp.program claim certText)
     (Exe.err "exe.cert.claim" "CompileClaim.verifyProgram failed")
   pure a
 

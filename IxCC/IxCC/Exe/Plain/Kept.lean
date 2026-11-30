@@ -2832,6 +2832,226 @@ theorem Rc.plain_exe_trailer_unspecified {cfg : Recheck.Config} {P : Src.Program
   PlainExeOutcome.goesWrong_of_other
     (Rc.plain_exe_trailer_sound h h' hb hag hargs hload habNH heq (Run.other_of_unspecified hr hu 0))
 
+private theorem stuck_implies_goesWrong_opt {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a)
+    {layout : Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {ns : List Nat} (hlen : ns.length = inp.arity)
+    (hst : objPlainCall (linkedOf inp.object a.linkedRoots) ce.plan.placement.textSize inp.result ns .stuck) :
+    a.front.GoesWrong (0, ns) := by
+  obtain ⟨r, hf, hinp⟩ := build_spec hb
+  obtain ⟨hahead, _, hnatParams, _⟩ := fragment_spec hf
+  have hhead' : a.roots.head? = some r := hahead
+  rw [Recheck.OptReplay.runOpt_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.exports :=
+    (Rt.lower_shape (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).2.2.2.2.2.2.2).2
+  have hroot0 : a.linkedRoots[0]? = some { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    head_linkedRoot hfst hhead'
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOpt_parts h
+  have hts : ce.plan.placement.textSize = a.backend.encoded.text.size :=
+    plain_textSize_of_emit hemit (by rw [hinp]; rfl) ce
+  have hobjEq : inp.object = a.backend.object := by rw [hinp]; rfl
+  have hrp : ({ symbol := r.symbol, params := r.params, ty := r.ty } : Linked.Root).params = inp.arity := by rw [hinp]
+  obtain ⟨Drv, site, r', k, hr0, hD, hR, hcm⟩ := hst
+  have hrEq : r' = { symbol := r.symbol, params := r.params, ty := r.ty } := Option.some.inj (hr0.symm.trans hroot0)
+  subst hrEq
+  rw [hobjEq] at hcm
+  have hcall : Sem.Lang.run (linkedOf a.backend.object a.linkedRoots Drv site) (0, ns) k = .stuck := by
+    show LinkedAt.run (linkedOf a.backend.object a.linkedRoots Drv site) (0, ns) k = .stuck
+    unfold LinkedAt.run; dsimp only
+    rw [show (linkedOf a.backend.object a.linkedRoots Drv site).linked.roots[0]? =
+      some { symbol := r.symbol, params := r.params, ty := r.ty } from hroot0]
+    dsimp only; rw [Sem.entryRun_exact (hlen.trans hrp.symm) k]; exact hcm
+  have hcov : a.front.Covered c.base (0, ns) := opt_covered_head h hahead hnatParams (hlen.trans hrp.symm)
+  exact Classical.byContradiction fun hngw =>
+    (Recheck.OptReplay.runOpt_sound_at h Drv (hts ▸ hD) site (hts ▸ hR) (0, ns) hcov).2.1 hngw k
+      (by change (Sem.Lang.run (linkedOf a.backend.object a.linkedRoots Drv site) (0, ns) k).GoesWrong
+          rw [hcall]; exact Result.goesWrong_stuck)
+
+private theorem stuck_implies_goesWrong_rcOpt {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {layout : Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {ns : List Nat} (hlen : ns.length = inp.arity)
+    (hst : objPlainCall (linkedOf inp.object a.linkedRoots) ce.plan.placement.textSize inp.result ns .stuck) :
+    a.front.GoesWrong (0, ns) := by
+  obtain ⟨r, hf, hinp⟩ := build_spec hb
+  obtain ⟨hahead, _, hnatParams, _⟩ := fragment_spec hf
+  have hhead' : a.roots.head? = some r := hahead
+  rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
+    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+  have hroot0 : a.linkedRoots[0]? = some { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    head_linkedRoot hfst hhead'
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOptRc_parts h
+  have hts : ce.plan.placement.textSize = a.backend.encoded.text.size :=
+    plain_textSize_of_emit hemit (by rw [hinp]; rfl) ce
+  have hobjEq : inp.object = a.backend.object := by rw [hinp]; rfl
+  have hrp : ({ symbol := r.symbol, params := r.params, ty := r.ty } : Linked.Root).params = inp.arity := by rw [hinp]
+  obtain ⟨Drv, site, r', k, hr0, hD, hR, hcm⟩ := hst
+  have hrEq : r' = { symbol := r.symbol, params := r.params, ty := r.ty } := Option.some.inj (hr0.symm.trans hroot0)
+  subst hrEq
+  rw [hobjEq] at hcm
+  have hcall : Sem.Lang.run (linkedOf a.backend.object a.linkedRoots Drv site) (0, ns) k = .stuck := by
+    show LinkedAt.run (linkedOf a.backend.object a.linkedRoots Drv site) (0, ns) k = .stuck
+    unfold LinkedAt.run; dsimp only
+    rw [show (linkedOf a.backend.object a.linkedRoots Drv site).linked.roots[0]? =
+      some { symbol := r.symbol, params := r.params, ty := r.ty } from hroot0]
+    dsimp only; rw [Sem.entryRun_exact (hlen.trans hrp.symm) k]; exact hcm
+  have hcov : a.front.Covered c.rc (0, ns) := rcOpt_covered_head h hahead hnatParams (hlen.trans hrp.symm)
+  exact Classical.byContradiction fun hngw =>
+    (Recheck.OptReplay.runOpt_rc_sound_at h Drv (hts ▸ hD) site (hts ▸ hR) (0, ns) hcov).2.1 hngw k
+      (by change (Sem.Lang.run (linkedOf a.backend.object a.linkedRoots Drv site) (0, ns) k).GoesWrong
+          rw [hcall]; exact Result.goesWrong_stuck)
+
+theorem Opt.plain_exe_kept {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a)
+    {layout : Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s_core s_img : ByteEval.State}
+    (hload : Loaded (Certified.checked ce) args s_core)
+    (habNH : ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+      (fun a => OutsideSegments inp.layout.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s_core s_img)
+    {σ : List Sys} {t_img : ByteEval.State} (hr : Run img s_img σ t_img) :
+    (∀ addr, OutsideSegments inp.layout.segments addr → t_img.core.memory.bytes addr = s_img.core.memory.bytes addr) ∨
+    (args.length = inp.arity ∧
+     ∃ ns, parseArgsList args = .ok ns ∧ a.front.GoesWrong (0, ns) ∧
+       started (fileBase + ce.plan.placement.dataOffset) <+: σ) := by
+  obtain ⟨r, hf, hinp⟩ := build_spec hb
+  obtain ⟨hahead, _, _, htySpec⟩ := fragment_spec hf
+  have hhead' : a.roots.head? = some r := hahead
+  rw [Recheck.OptReplay.runOpt_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.exports :=
+    (Rt.lower_shape (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).2.2.2.2.2.2.2).2
+  have hroot0 : a.linkedRoots[0]? = some { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    head_linkedRoot hfst hhead'
+  have hrm : PlainRootMatches inp { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    ⟨by rw [hinp], by rw [hinp], htySpec⟩
+  rcases plain_shell_kept ce hroot0 hrm hag hargs hload habNH heq hr with hkept | ⟨hlen, ns, hp, hst, hpre⟩
+  · exact .inl hkept
+  · exact .inr ⟨hlen, ns, hp, stuck_implies_goesWrong_opt h hb ((parseArgsList_ok_length hp).trans hlen) hst, hpre⟩
+
+theorem Opt.plain_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a)
+    {layout : Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s_core s_img : ByteEval.State}
+    (hload : Loaded (Certified.checked ce) args s_core)
+    (habNH : ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+      (fun a => OutsideSegments inp.layout.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s_core s_img)
+    {σ : List Sys} (hσ : Trace img s_img σ) :
+    PlainExeOutcome (srcPlainEval a.front.src a.front.checked a.front.view)
+      (fun ns => a.front.GoesWrong (0, ns))
+      inp.arity inp.result (fileBase + ce.plan.placement.dataOffset) args σ := by
+  obtain ⟨r, hf, hinp⟩ := build_spec hb
+  obtain ⟨hahead, _, hnatParams, htySpec⟩ := fragment_spec hf
+  have hhead' : a.roots.head? = some r := hahead
+  rw [Recheck.OptReplay.runOpt_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.exports :=
+    (Rt.lower_shape (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).2.2.2.2.2.2.2).2
+  have hroot0 : a.linkedRoots[0]? = some { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    head_linkedRoot hfst hhead'
+  have hrm : PlainRootMatches inp { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    ⟨by rw [hinp], by rw [hinp], htySpec⟩
+  have hs := plain_shell_trailer_sound ce hroot0 hrm hag hargs hload habNH heq hσ
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOpt_parts h
+  have hts : ce.plan.placement.textSize = a.backend.encoded.text.size :=
+    plain_textSize_of_emit hemit (by rw [hinp]; rfl) ce
+  have hobjEq : inp.object = a.backend.object := by rw [hinp]; rfl
+  have hrp : ({ symbol := r.symbol, params := r.params, ty := r.ty } : Linked.Root).params = inp.arity := by rw [hinp]
+  rw [hobjEq, hts] at hs
+  exact PlainShows.refines_exe hroot0 hrp
+    (fun ns D site k o hlen hD hR hrun => by
+      have hcov : a.front.Covered c.base (0, ns) := opt_covered_head h hahead hnatParams (hlen.trans hrp.symm)
+      exact (Recheck.OptReplay.runOpt_sound_at h D hD site hR (0, ns) hcov).1 k o hrun)
+    (fun ns D site k hlen hD hR hngw => by
+      have hcov : a.front.Covered c.base (0, ns) := opt_covered_head h hahead hnatParams (hlen.trans hrp.symm)
+      exact (Recheck.OptReplay.runOpt_sound_at h D hD site hR (0, ns) hcov).2.1 hngw k)
+    hs
+
+theorem RcOpt.plain_exe_kept {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {layout : Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s_core s_img : ByteEval.State}
+    (hload : Loaded (Certified.checked ce) args s_core)
+    (habNH : ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+      (fun a => OutsideSegments inp.layout.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s_core s_img)
+    {σ : List Sys} {t_img : ByteEval.State} (hr : Run img s_img σ t_img) :
+    (∀ addr, OutsideSegments inp.layout.segments addr → t_img.core.memory.bytes addr = s_img.core.memory.bytes addr) ∨
+    (args.length = inp.arity ∧
+     ∃ ns, parseArgsList args = .ok ns ∧ a.front.GoesWrong (0, ns) ∧
+       started (fileBase + ce.plan.placement.dataOffset) <+: σ) := by
+  obtain ⟨r, hf, hinp⟩ := build_spec hb
+  obtain ⟨hahead, _, _, htySpec⟩ := fragment_spec hf
+  have hhead' : a.roots.head? = some r := hahead
+  rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
+    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+  have hroot0 : a.linkedRoots[0]? = some { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    head_linkedRoot hfst hhead'
+  have hrm : PlainRootMatches inp { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    ⟨by rw [hinp], by rw [hinp], htySpec⟩
+  rcases plain_shell_kept ce hroot0 hrm hag hargs hload habNH heq hr with hkept | ⟨hlen, ns, hp, hst, hpre⟩
+  · exact .inl hkept
+  · exact .inr ⟨hlen, ns, hp, stuck_implies_goesWrong_rcOpt h hb ((parseArgsList_ok_length hp).trans hlen) hst, hpre⟩
+
+theorem RcOpt.plain_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {layout : Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s_core s_img : ByteEval.State}
+    (hload : Loaded (Certified.checked ce) args s_core)
+    (habNH : ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+      (fun a => OutsideSegments inp.layout.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s_core s_img)
+    {σ : List Sys} (hσ : Trace img s_img σ) :
+    PlainExeOutcome (srcPlainEval a.front.src a.front.checked a.front.view)
+      (fun ns => a.front.GoesWrong (0, ns))
+      inp.arity inp.result (fileBase + ce.plan.placement.dataOffset) args σ := by
+  obtain ⟨r, hf, hinp⟩ := build_spec hb
+  obtain ⟨hahead, _, hnatParams, htySpec⟩ := fragment_spec hf
+  have hhead' : a.roots.head? = some r := hahead
+  rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
+    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+  have hroot0 : a.linkedRoots[0]? = some { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    head_linkedRoot hfst hhead'
+  have hrm : PlainRootMatches inp { symbol := r.symbol, params := r.params, ty := r.ty } :=
+    ⟨by rw [hinp], by rw [hinp], htySpec⟩
+  have hs := plain_shell_trailer_sound ce hroot0 hrm hag hargs hload habNH heq hσ
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOptRc_parts h
+  have hts : ce.plan.placement.textSize = a.backend.encoded.text.size :=
+    plain_textSize_of_emit hemit (by rw [hinp]; rfl) ce
+  have hobjEq : inp.object = a.backend.object := by rw [hinp]; rfl
+  have hrp : ({ symbol := r.symbol, params := r.params, ty := r.ty } : Linked.Root).params = inp.arity := by rw [hinp]
+  rw [hobjEq, hts] at hs
+  exact PlainShows.refines_exe hroot0 hrp
+    (fun ns D site k o hlen hD hR hrun => by
+      have hcov : a.front.Covered c.rc (0, ns) := rcOpt_covered_head h hahead hnatParams (hlen.trans hrp.symm)
+      exact (Recheck.OptReplay.runOpt_rc_sound_at h D hD site hR (0, ns) hcov).1 k o hrun)
+    (fun ns D site k hlen hD hR hngw => by
+      have hcov : a.front.Covered c.rc (0, ns) := rcOpt_covered_head h hahead hnatParams (hlen.trans hrp.symm)
+      exact (Recheck.OptReplay.runOpt_rc_sound_at h D hD site hR (0, ns) hcov).2.1 hngw k)
+    hs
+
 /-- **End-to-end certified plain executable theorem on the SHIPPED `.ix.cert` file on disk**:
 from raw trailered bytes `exeBytes` accepted by `Exe.Cert.verifyExeBytes` with `v.exeKind = .plain`,
 establishes `PlainExeOutcome`, `¬ Unspecified`, and `Kept` directly on the shipped file's
@@ -2874,30 +3094,51 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
   have hag := execAgree_trailer hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    obtain ⟨cert, _, hrun⟩ := hImmRun (.inl hpol)
-    exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
-      srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
-      hacc, hrest, hmod, hb, hchk,
-      fun {_} hargs {_ _} hload habNH heq =>
-        ⟨fun {_} hσ => plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
-         fun {_ _} hr => plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
+        srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
+           fun {_ _} hr => plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
+    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, inpExe, ce,
+        srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
+        fun ns => optArt.front.GoesWrong (0, ns),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => Opt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
+           fun {_ _} hr => Opt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
   | zeroRc =>
-    obtain ⟨cert, _, hrun⟩ := hImmRun (.inr hpol)
-    exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
-      srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
-      hacc, hrest, hmod, hb, hchk,
-      fun {_} hargs {_ _} hload habNH heq =>
-        ⟨fun {_} hσ => plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
-         fun {_ _} hr => plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
+        srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
+           fun {_ _} hr => plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
+    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, inpExe, ce,
+        srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
+        fun ns => optArt.front.GoesWrong (0, ns),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => Opt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
+           fun {_ _} hr => Opt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
   | plainRc =>
-    obtain ⟨cert, rcArt, _, hrun, hto⟩ := hRcRun hpol
-    exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
-      srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
-      fun ns => rcArt.front.GoesWrong (0, ns),
-      hacc, hrest, hmod, hb, hchk,
-      fun {_} hargs {_ _} hload habNH heq =>
-        ⟨fun {_} hσ => Rc.plain_exe_trailer_sound hrun hto hb hag hargs hload habNH heq hσ,
-         fun {_ _} hr => Rc.plain_exe_kept hrun hto hb hag hargs hload habNH heq hr⟩⟩
+    rcases hRcRun hpol with ⟨cert, rcArt, _, hrun, hto⟩ | ⟨cert, rcOptArt, _, hrun, rfl⟩
+    · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce,
+        srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
+        fun ns => rcArt.front.GoesWrong (0, ns),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => Rc.plain_exe_trailer_sound hrun hto hb hag hargs hload habNH heq hσ,
+           fun {_ _} hr => Rc.plain_exe_kept hrun hto hb hag hargs hload habNH heq hr⟩⟩
+    · exact ⟨payloadBytes, inp, tc, cl, rcOptArt.toRecheckArtifact, inpExe, ce,
+        srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
+        fun ns => rcOptArt.front.GoesWrong (0, ns),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => RcOpt.plain_exe_trailer_sound hrun hb hag hargs hload habNH heq hσ,
+           fun {_ _} hr => RcOpt.plain_exe_kept hrun hb hag hargs hload habNH heq hr⟩⟩
 
 /-- **End-to-end certified machine executable theorem on the shipped `.ix.cert` file on disk**:
 from raw trailered bytes `exeBytes` accepted by `Exe.Cert.verifyExeBytes` with `v.exeKind = .machine`,
@@ -2958,28 +3199,46 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
   have hag := execAgree_trailer hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    obtain ⟨cert, _, hrun⟩ := hImmRun (.inl hpol)
-    exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
-      Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
-      hacc, hrest, hmod, hb, hchk,
-      fun {_} hargs {_ _} hload habNH heq =>
-        ⟨fun {_} hσ => X86.Exe.Cert.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
-         fun {_ _} hr => X86.Exe.Cert.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
+        Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => X86.Exe.Cert.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
+           fun {_ _} hr => X86.Exe.Cert.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
+    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, root, ce,
+        Exe.Machine.Opt.srcCall optArt, fun s e => optArt.front.GoesWrong (0, [s, e]),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
+           fun {_ _} hr => X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
   | zeroRc =>
-    obtain ⟨cert, _, hrun⟩ := hImmRun (.inr hpol)
-    exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
-      Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
-      hacc, hrest, hmod, hb, hchk,
-      fun {_} hargs {_ _} hload habNH heq =>
-        ⟨fun {_} hσ => X86.Exe.Cert.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
-         fun {_ _} hr => X86.Exe.Cert.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
+        Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => X86.Exe.Cert.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
+           fun {_ _} hr => X86.Exe.Cert.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
+    · exact ⟨payloadBytes, inp, tc, cl, optArt.toRecheckArtifact, root, ce,
+        Exe.Machine.Opt.srcCall optArt, fun s e => optArt.front.GoesWrong (0, [s, e]),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => X86.Exe.Cert.Opt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
+           fun {_ _} hr => X86.Exe.Cert.Opt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
   | plainRc =>
-    obtain ⟨cert, rcArt, _, hrun, hto⟩ := hRcRun hpol
-    exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
-      Exe.Machine.Rc.srcCall rcArt, fun s e => rcArt.front.GoesWrong (0, [s, e]),
-      hacc, hrest, hmod, hb, hchk,
-      fun {_} hargs {_ _} hload habNH heq =>
-        ⟨fun {_} hσ => X86.Exe.Cert.Rc.machine_exe_trailer_sound hrun hto hm ce hchk hargs hload habNH heq hσ,
-         fun {_ _} hr => X86.Exe.Cert.Rc.machine_exe_kept hrun hto hm ce hargs hload habNH hag heq hr⟩⟩
+    rcases hRcRun hpol with ⟨cert, rcArt, _, hrun, hto⟩ | ⟨cert, rcOptArt, _, hrun, rfl⟩
+    · exact ⟨payloadBytes, inp, tc, cl, a, root, ce,
+        Exe.Machine.Rc.srcCall rcArt, fun s e => rcArt.front.GoesWrong (0, [s, e]),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => X86.Exe.Cert.Rc.machine_exe_trailer_sound hrun hto hm ce hchk hargs hload habNH heq hσ,
+           fun {_ _} hr => X86.Exe.Cert.Rc.machine_exe_kept hrun hto hm ce hargs hload habNH hag heq hr⟩⟩
+    · exact ⟨payloadBytes, inp, tc, cl, rcOptArt.toRecheckArtifact, root, ce,
+        Exe.Machine.RcOpt.srcCall rcOptArt, fun s e => rcOptArt.front.GoesWrong (0, [s, e]),
+        hacc, hrest, hmod, hb, hchk,
+        fun {_} hargs {_ _} hload habNH heq =>
+          ⟨fun {_} hσ => X86.Exe.Cert.RcOpt.machine_exe_trailer_sound hrun hm ce hchk hargs hload habNH heq hσ,
+           fun {_ _} hr => X86.Exe.Cert.RcOpt.machine_exe_kept hrun hm ce hargs hload habNH hag heq hr⟩⟩
 
 end IxCC.Exe.Plain

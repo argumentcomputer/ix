@@ -7908,18 +7908,21 @@
     "IxCC.Xv.Alloc.Driver",
     "IxCC.Xv.Stacking.Run",
     "IxCC.X86.Layout.Tunnel"]},
+  "IxCC.Recheck.OptReplayCore":
+  {"path": "IxCC/Recheck/OptReplayCore.lean",
+   "imports":
+   ["IxCC.Recheck",
+    "IxCC.Recheck.Rc.Replay",
+    "IxCC.Recheck.Rc.Produce",
+    "IxCC.Lir.Opt.Driver"]},
   "IxCC.Recheck.OptReplay":
   {"path": "IxCC/Recheck/OptReplay.lean",
    "imports":
-   ["IxCC.Recheck.Run",
-    "IxCC.Recheck.Produce",
+   ["IxCC.Recheck.OptReplayCore",
     "IxCC.Recheck.Proof.Object",
     "IxCC.Recheck.Proof.Soundness",
-    "IxCC.Recheck.Rc.Replay",
-    "IxCC.Recheck.Rc.Produce",
     "IxCC.Recheck.Rc.Proof.ObjectSound",
     "IxCC.Recheck.Rc.Proof.FrontParts",
-    "IxCC.Lir.Opt.Driver",
     "IxCC.Lir.Proof.Opt.Backend",
     "IxCC.Backend.Proof.Exports",
     "IxCC.Backend.Proof.Driver",
@@ -8842,7 +8845,8 @@
    ["IxCC.Exe",
     "IxCC.Exe.Machine",
     "IxCC.Recheck.Proof.Soundness",
-    "IxCC.Recheck.Rc.Proof.ObjectSound"]},
+    "IxCC.Recheck.Rc.Proof.ObjectSound",
+    "IxCC.Recheck.OptReplay"]},
   "IxCC.Exe.Machine.Exe":
   {"path": "IxCC/Exe/Machine/Exe.lean",
    "imports":
@@ -8860,10 +8864,15 @@
    "imports": ["IxCC.Sem.Result", "IxCC.Sem.Simulation"]},
   "IxCC.Exe.Cert.Proof":
   {"path": "IxCC/Exe/Cert/Proof.lean",
-   "imports": ["IxCC.Exe.Cert", "IxCC.CompileClaim.Proof"]},
+   "imports":
+   ["IxCC.Exe.Cert", "IxCC.CompileClaim.Proof", "IxCC.Recheck.OptReplay"]},
   "IxCC.Exe.Cert":
   {"path": "IxCC/Exe/Cert.lean",
-   "imports": ["IxCC.Exe", "IxCC.X86.Exe.Cert", "IxCC.CompileClaim"]},
+   "imports":
+   ["IxCC.Exe",
+    "IxCC.X86.Exe.Cert",
+    "IxCC.CompileClaim",
+    "IxCC.Recheck.OptReplayCore"]},
   "IxCC.Exe":
   {"path": "IxCC/Exe.lean",
    "imports":
@@ -8917,6 +8926,7 @@
   {"path": "IxCC/Cli.lean",
    "imports":
    ["IxCC.Recheck",
+    "IxCC.Recheck.OptReplayCore",
     "IxCC.Compile",
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Src.AutoHints",

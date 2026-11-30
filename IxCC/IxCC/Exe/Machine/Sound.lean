@@ -2,6 +2,7 @@ import IxCC.Exe
 import IxCC.Exe.Machine
 import IxCC.Recheck.Proof.Soundness
 import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.OptReplay
 
 /-!
 # The session theorem of numeric state machines
@@ -270,5 +271,61 @@ theorem session_sound_at (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : Mac
   Performs.refines_prefix (callRefines_at h hroot) ho
 
 end Rc
+
+namespace Opt
+variable {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.OptReplayCert}
+  {a : Recheck.OptReplay.OptArtifact}
+
+def srcCall (a : Recheck.OptReplay.OptArtifact) : Call :=
+  srcCallOf a.front.src a.front.checked a.front.view
+
+def objCallAt (a : Recheck.OptReplay.OptArtifact) : Call :=
+  objCallAtOf a.linkedAt a.backend.encoded.text.size
+
+theorem callRefines_at (h : Recheck.OptReplay.runOpt cfg P c = .ok a) (hroot : MachineRoot a.front.src) :
+    CallRefines (objCallAt a) (srcCall a) (fun s e => a.front.GoesWrong (0, [s, e])) where
+  ok := by
+    intro s e o ho
+    obtain ⟨D, site, k, hD, hs, hr⟩ := ho
+    have hcov : a.front.Covered c.base (0, [s, e]) := .inl (hroot.exact s e)
+    rcases (Recheck.OptReplay.runOpt_sound_at h D hD site hs (0, [s, e]) hcov).1 k o hr with ⟨k', v, hv, hview⟩ | hb
+    · exact .inl ⟨k', v, o, hv, hview, rfl⟩
+    · exact .inr hb
+  wrong := by
+    intro s e r ho hw
+    obtain ⟨D, site, k, hD, hs, hr⟩ := ho
+    have hcov : a.front.Covered c.base (0, [s, e]) := .inl (hroot.exact s e)
+    refine Classical.byContradiction fun hg => ?_
+    exact (Recheck.OptReplay.runOpt_sound_at h D hD site hs (0, [s, e]) hcov).2.1 hg k (hr ▸ hw)
+
+end Opt
+
+namespace RcOpt
+variable {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.RcOptReplayCert}
+  {a : Recheck.OptReplay.RcOptArtifact}
+
+def srcCall (a : Recheck.OptReplay.RcOptArtifact) : Call :=
+  srcCallOf a.front.src a.front.checked a.front.view
+
+def objCallAt (a : Recheck.OptReplay.RcOptArtifact) : Call :=
+  objCallAtOf a.linkedAt a.backend.encoded.text.size
+
+theorem callRefines_at (h : Recheck.OptReplay.runOptRc cfg P c = .ok a) (hroot : MachineRoot a.front.src) :
+    CallRefines (objCallAt a) (srcCall a) (fun s e => a.front.GoesWrong (0, [s, e])) where
+  ok := by
+    intro s e o ho
+    obtain ⟨D, site, k, hD, hs, hr⟩ := ho
+    have hcov : a.front.Covered c.rc (0, [s, e]) := .inl (hroot.exact s e)
+    rcases (Recheck.OptReplay.runOpt_rc_sound_at h D hD site hs (0, [s, e]) hcov).1 k o hr with ⟨k', v, hv, hview⟩ | hb
+    · exact .inl ⟨k', v, o, hv, hview, rfl⟩
+    · exact .inr hb
+  wrong := by
+    intro s e r ho hw
+    obtain ⟨D, site, k, hD, hs, hr⟩ := ho
+    have hcov : a.front.Covered c.rc (0, [s, e]) := .inl (hroot.exact s e)
+    refine Classical.byContradiction fun hg => ?_
+    exact (Recheck.OptReplay.runOpt_rc_sound_at h D hD site hs (0, [s, e]) hcov).2.1 hg k (hr ▸ hw)
+
+end RcOpt
 
 end IxCC.Exe.Machine

@@ -261,4 +261,64 @@ theorem Rc.machine_exe_unspecified {cfg : Recheck.Config} {P : Src.Program} {c :
       started (fileBase + ce.checked.plan.placement.dataOffset) ++ ρ₀ <+: σ :=
   Outcome.wrong_of_other (Rc.machine_exe_sound h h' hm ce hargs hload (Run.other_of_unspecified hr hu 0))
 
+/-- **The executable theorem for certified `--opt` zero-RC / immortal objects**. -/
+theorem Opt.machine_exe_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a) {r : Recheck.Root}
+    (hm : IxCC.Exe.machine a.toRecheckArtifact = .ok r)
+    {L : Machine.Layout} (ce : Machine.Certified L r.symbol a.toRecheckArtifact.object)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s₀ : ByteEval.State} (hload : Loaded ce.checked args s₀) {σ : List Sys}
+    (hσ : Trace ce.checked.bytes s₀ σ) :
+    Outcome (IxCC.Exe.Machine.Opt.srcCall a) (fun s e => a.front.GoesWrong (0, [s, e]))
+      (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+  obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
+  have hhead' : a.roots.head? = some r := hhead
+  rw [Recheck.OptReplay.runOpt_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.exports :=
+    (Rt.lower_shape (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).2.2.2.2.2.2.2).2
+  have h0 := head_linkedRoot hfst hhead'
+  have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
+    rw [← hp, ← hty]
+    exact h0
+  have hs := shell_sound ce hroot hargs hload hσ
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOpt_parts h
+  have hcall : objCallAtOf (linkedOf a.backend.object a.linkedRoots) ce.checked.plan.placement.textSize =
+      IxCC.Exe.Machine.Opt.objCallAt a := by
+    rw [textSize_of_emit hemit ce]; rfl
+  have hs' : Shows (IxCC.Exe.Machine.Opt.objCallAt a) (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+    rw [← hcall]; exact hs
+  have hmr : IxCC.Exe.Machine.MachineRoot a.front.src := IxCC.Exe.Machine.machine_root hm
+  exact Shows.refines (IxCC.Exe.Machine.Opt.callRefines_at h hmr) hs'
+
+/-- **The executable theorem for certified `--opt` plain-RC objects**. -/
+theorem RcOpt.machine_exe_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a) {r : Recheck.Root}
+    (hm : IxCC.Exe.machine a.toRecheckArtifact = .ok r)
+    {L : Machine.Layout} (ce : Machine.Certified L r.symbol a.toRecheckArtifact.object)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s₀ : ByteEval.State} (hload : Loaded ce.checked args s₀) {σ : List Sys}
+    (hσ : Trace ce.checked.bytes s₀ σ) :
+    Outcome (IxCC.Exe.Machine.RcOpt.srcCall a) (fun s e => a.front.GoesWrong (0, [s, e]))
+      (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+  obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
+  have hhead' : a.roots.head? = some r := hhead
+  rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
+  have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
+    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+  have h0 := head_linkedRoot hfst hhead'
+  have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
+    rw [← hp, ← hty]
+    exact h0
+  have hs := shell_sound ce hroot hargs hload hσ
+  obtain ⟨-, -, -, -, hemit, -⟩ := Recheck.OptReplay.runOptRc_parts h
+  have hcall : objCallAtOf (linkedOf a.backend.object a.linkedRoots) ce.checked.plan.placement.textSize =
+      IxCC.Exe.Machine.RcOpt.objCallAt a := by
+    rw [textSize_of_emit hemit ce]; rfl
+  have hs' : Shows (IxCC.Exe.Machine.RcOpt.objCallAt a) (fileBase + ce.checked.plan.placement.dataOffset) args σ := by
+    rw [← hcall]; exact hs
+  have hmr : IxCC.Exe.Machine.MachineRoot a.front.src := IxCC.Exe.Machine.machine_root hm
+  exact Shows.refines (IxCC.Exe.Machine.RcOpt.callRefines_at h hmr) hs'
+
 end IxCC.X86.Exe.Process
