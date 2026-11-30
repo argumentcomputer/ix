@@ -131,6 +131,7 @@ def paramsOf (kind : X86.Exe.Cert.ExeKind) (arity : Nat) : Nat :=
   match kind with
   | .plain => arity
   | .machine => 2
+  | .bytes => 1
 
 /-- **The certified route's compiler.** `Compile.check`, `Compile.build`, then the
 shape decision on the checked source at the executable's parameter count. -/
@@ -302,6 +303,7 @@ def ExecutableSound (kind : X86.Exe.Cert.ExeKind) (cfg : Recheck.Config) (P : Sr
       SourceMachineToday cfg P srcCall goesWrong ∧ (∀ s e, ¬ goesWrong s e) ∧
       ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →
         Outcome srcCall (fun _ _ => False) data args σ
+  | .bytes => False
 
 /-- **`CompiledSound claim envBytes exe`**: `CompiledAs` (the input is `compile`'s
 ingress of `envBytes` for the claim's target at the claim's limits, the kernel accepted
@@ -361,6 +363,7 @@ theorem executable_sound {cfg : Recheck.Config} {P : Src.Program} {text : String
       rw [harity] at hw
       exact plainExeOutcome_mono (fun ns hlen hg => hw ns hlen hg)
         (plain_file_sound_rc hrun hto hb hargs hload hσ)
+  | bytes => simp [Compile.executable] at hx
   | machine =>
     show ∃ (srcCall : IxCC.Exe.Machine.Call) (goesWrong : Nat → Nat → Prop) (data : Nat),
       SourceMachineToday cfg P srcCall goesWrong ∧ (∀ s e, ¬ goesWrong s e) ∧
