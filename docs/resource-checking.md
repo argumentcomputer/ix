@@ -11,13 +11,13 @@ about their modes.
 
 Two things are in this repository:
 
-* **The model and its statement** (`IxC/Resource/`, a library of the `IxC`
+* **The model and its statement** (`IxCK/Resource/`, a library of the `IxCK`
   package that no kernel module imports): run programs read from records
   (`Read.lean`), the reference evaluator `runR` with its four monitors
   (`Eval.lean`), and `ModeSafe` (`Statement.lean`), the statement a modes claim
   would carry. It is a definition: nothing in this repository proves it of any
   checker.
-* **The mode checker**, `IxC.Resource.check` (`Check.lean`): an abstract run of
+* **The mode checker**, `IxCK.Resource.check` (`Check.lean`): an abstract run of
   `runR`, **uncertified**. `ix compile` runs it on every artifact compiled from
   annotated source (`Ix.ModeCheck.checkArtifact`, which the compile commands
   pass to `Ix.CompileM.compileAndFinalize`) and says so; a compile with no
@@ -27,7 +27,7 @@ Two things are in this repository:
 
 ## The model
 
-A **run program** (`IxC.Resource.Prog`) has one definition per constant of a
+A **run program** (`IxCK.Resource.Prog`) has one definition per constant of a
 closure: a run body (a definition's value under its leading λs, or the right
 side of an equation of the run table), a constructor, an inductive type, a case
 shape, a `Nat` primitive, an extern, or a stuck constant (an axiom or opaque

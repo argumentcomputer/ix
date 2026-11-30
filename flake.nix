@@ -169,8 +169,8 @@
             fileset = pkgs.lib.fileset.unions [
               # What `lake build` reads: Lean sources, manifests, FFI shims.
               (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.))
-              ./IxC/lake-manifest.json
-              ./IxC/lean-toolchain
+              ./IxCK/lake-manifest.json
+              ./IxCK/lean-toolchain
               # The pinned verifying keys `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
             ];

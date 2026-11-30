@@ -2,7 +2,7 @@ import IxVMRefinement.Claim.RoleTable
 import IxVM.Obs.IxVM
 import IxVM.Obs.KernelClaim
 import IxVM.Obs.IxonSerialize
-import IxC.Ixon.Verify.ConstantTables
+import IxCK.Ixon.Verify.ConstantTables
 
 /-! # Claim decoding, assumption-tree verification, and entry dispatch
 

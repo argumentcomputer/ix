@@ -6,7 +6,7 @@ import IxVMRefinement.Subst.Spine
 import IxVM.Obs.KernelCheck
 import IxVM.Obs.KernelDefEq
 import IxVM.Obs.KernelTypes
-import IxC.Kernel.Verify.PropWhen
+import IxCK.Kernel.Verify.PropWhen
 
 /-! # Native one-type inductive front stages and recursor-less route
 

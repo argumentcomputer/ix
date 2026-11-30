@@ -108,7 +108,7 @@ private def Tests.Cli.testCompileContracts : IO Unit := do
       unless result.exitCode == 0 && (← output.pathExists) do
         throw <| IO.userError s!"CLI failed on valid annotated source cliLocal {flags}:\n{result.stderr}\n{result.stdout}"
       let said := result.stderr ++ result.stdout
-      unless (said.splitOn "mode checking: accepted by IxC.Resource.check").length > 1 do
+      unless (said.splitOn "mode checking: accepted by IxCK.Resource.check").length > 1 do
         throw <| IO.userError s!"CLI did not report uncertified mode-check acceptance for cliLocal {flags}"
       let env ← IO.ofExcept (Ixon.deEnv (← IO.FS.readBinFile output))
       unless env.roleBinding.isSome do
