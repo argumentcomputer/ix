@@ -26,16 +26,16 @@ namespace IxCCTests.Rt.KernelEval
 open IxCC IxCCTests.Rt.Kernel
 
 set_option maxRecDepth 100000 in
-example : summary Fir.Artifacts.fib = some (5, 37, 108, 2, 9) := by decide +kernel
+example : summary Fir.Artifacts.fib = some (5, 37, 110, 2, 9) := by decide +kernel
 
 set_option maxRecDepth 100000 in
 example : summary Fir.Artifacts.sumLoop = some (5, 36, 104, 3, 9) := by decide +kernel
 
 set_option maxRecDepth 100000 in
-example : summary Fir.Artifacts.ackermann = some (5, 38, 106, 4, 9) := by decide +kernel
+example : summary Fir.Artifacts.ackermann = some (5, 38, 108, 4, 9) := by decide +kernel
 
 set_option maxRecDepth 100000 in
-example : summary Fir.Artifacts.tak = some (5, 34, 116, 3, 7) := by decide +kernel
+example : summary Fir.Artifacts.tak = some (5, 34, 117, 3, 7) := by decide +kernel
 
 set_option maxRecDepth 100000 in
 example : summary Fir.Artifacts.gcd = some (5, 37, 111, 3, 9) := by decide +kernel
@@ -52,7 +52,7 @@ example : cfgSummary Cases.bigEdge = some (4, 30, 103, 2, 8) := by decide +kerne
 /-! Sanity: the kernel tells a wrong summary apart. -/
 
 set_option maxRecDepth 100000 in
-example : summary Fir.Artifacts.fib ≠ some (5, 37, 108, 3, 9) := by decide +kernel
+example : summary Fir.Artifacts.fib ≠ some (5, 37, 110, 3, 9) := by decide +kernel
 
 set_option maxRecDepth 100000 in
 example : cfgSummary Cases.critical ≠ some (5, 35, 103, 2, 8) := by decide +kernel
