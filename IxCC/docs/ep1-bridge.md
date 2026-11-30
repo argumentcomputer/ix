@@ -448,10 +448,10 @@ Why it is dominated:
 | # | Gap | Approach | Effort |
 |---|---|---|---|
 | G2 | Tier 1 for the byte root: `GroundOkR` with a `.byteArray` parameter (wire `RootCheckExt`), the `arr` fact family, `SrcShape` arrays, `argTerms` = `byteArrayE`; **export** `⟦argTerm⟧ ∈ ⟦ByteArray⟧` (`foValExt_denotes`) for G6 | B6 (§9 lists what to expose) | L–XL (P4) |
-| G3 | `Bool` readback: `Tier1`, exit 0 and stdout `#1` give `⟦target · a⟧ = ⟦Bool.true⟧` in every model | **done in §7.1** (`agrees_true_of_render`, `tier1_true_of_exit`), type-checked on the box | S, done |
+| G3 | `Bool` readback: `Tier1`, exit 0 and stdout `#1` give `⟦target · a⟧ = ⟦Bool.true⟧` in every model | **done (§7.1)** (`agrees_true_of_render`, `tier1_true_of_exit`, `parse_one`) | done |
 | G4 | Build `E_thm`: `ix compile` of `{verifyEp1, T, T'}`; IxCK host check; pin its digest | engineering. **Spike done (§5.1): IxCK accepts** the closure of `goldilocksExt3_compact400KBBalanced_sponge_blake3_full` (44,349 constants, 98 MB) in about 2 min | M (spike done) |
-| G5 | `SubReading r rT`: every constant of `r.kenv` is in `rT.kenv` with the same entry; key agreement on `E_bin`'s addresses; `E_bin` closed under the keys its stored terms mention (`Expr.RefsIn`, `LitKeys`) | executed decidable check. Soundness via `Model.restrict` and `Denotes.mono_env` (`Restrict.lean:67,228`). **Finding (§5.1):** both take projection-table agreement for *every* structure (`hproj`), which fails when `E_thm` has structures `E_bin` lacks. Fix: a key-local variant whose `RefsIn` also names `projTableName T` at `.proj` nodes, with agreement then from `hfind` (`findProj?` reads `find? (projTableName T)`, `X:IxCK/Kernel/Env.lean:715`) | M |
-| G6 | Deep modus ponens: `thmInfo` with type `∀ x : ByteArray, @Eq Bool (verifyEp1 x) Bool.true → Acc x` in `rT.kenv`, `⟦a⟧ ∈ ⟦ByteArray⟧` and `⟦verifyEp1 a⟧ = ⟦Bool.true⟧` in `N` give `⟦Acc⟧` nonempty at `⟦a⟧` | **core proved (§7.1b)**, read under `push`, with no instantiation lemma. Left: discharge the lemma's typing premises (`⟦Bool⟧ ∈ univ 1`, `⟦Bool.true⟧ ∈ ⟦Bool⟧` from `Model.mem` at the stored constants; `⟦a⟧ ∈ ⟦ByteArray⟧` from P4) and the level-free constants' `Level.substFn` (`cval_params`) | S left |
+| G5 | `SubReading r rT`: every constant of `r.kenv` is in `rT.kenv` with the same entry; key agreement on `E_bin`'s addresses; `E_bin` closed under the keys its stored terms mention (`Expr.RefsIn`, `LitKeys`) | **done (§7.1)**: `SubReading` decided (`subReadingB`), `transfers_of_subReading` through a copy of `IxCCArgument.RestrictLit`. IxCK's `Model.restrict` does not apply: it needs projection tables to agree at every structure (§5.1). IxCK is not edited | done |
+| G6 | Deep modus ponens: `thmInfo` with type `∀ x : ByteArray, @Eq Bool (verifyEp1 x) Bool.true → Acc x` in `rT.kenv`, `⟦a⟧ ∈ ⟦ByteArray⟧` and `⟦verifyEp1 a⟧ = ⟦Bool.true⟧` in `N` give `⟦Acc⟧` nonempty at `⟦a⟧` | **done (§7.1)**: `holds_of_stored_true`, read under `push`, with no instantiation lemma. The typing premises are discharged from the records (`VerifierRecords`, decided). Argument membership is a premise: done for `Nat` (`natArg_of_basis`); for `ByteArray` it comes from P4's export | done (bytes: P4) |
 | G9 | Readability: `CompileCorrect.checked` on the compile that produced `E_thm`, so `T`'s stored type is the Lean statement renamed (`RenamesSource`). Formally conjoining it needs the IxCK host reading of `E_thm` to equal `IxonAcceptsRef`'s `envA` (both come from IxCK's `prepareWith` + fold; `ixonAccepts_ref`, `X:Ix/Cert/Statement.lean:1201`) | paper-level citation first; a formal conjunct optional | M (optional) |
 | G13 | Non-vacuity: `OmegaInaccessibles` | standing IxCK assumption; ledger | — |
 
@@ -526,8 +526,10 @@ The fix is a key-local variant:
 - the agreement then follows from `hfind`, because `findProj?` reads
   `find? (projTableName T)` (`X:IxCK/Kernel/Env.lean:715`).
 
-This change belongs in IxCK (or a local copy in the bridge's module). It is
-M, not the S–M first estimated.
+**Resolved, without editing IxCK.** `IxCCArgument.RestrictLit` already had
+this variant (literal-aware `RefsInL`, which names a projection's
+structure). A copy of it is in `IxCCCorrect/Ep1Bridge/RestrictLit.lean`
+(§7.1).
 
 ## 6. Order of work
 
@@ -545,15 +547,14 @@ M, not the S–M first estimated.
    
    This proves the machinery (§7.1's lemmas, restriction, deep modus ponens)
    before any EP1 code exists.
-   - **Status:** G6's core is proved (§7.1b).
-   - **Next:** the key-local restriction for G5 (§5.1); then the
-     demonstrator fixture (`isEven` and its theorem, compiled by `ix
-     compile`, read by IxCC and by IxCK).
+   - **Status: done.** G5 and G6 are proved and integrated into
+     `IxCCCorrect` (§7.1). The `isEven` demonstrator passes end to end on
+     the box (§7.2).
 
 **After P3/P4 (G1, G2):**
 
-4. Restate §7.2 over the byte root. G3's lemma is unchanged; G6's argument
-   membership comes from P4's export.
+4. Restate `endToEnd_of` (§7.1) over the byte root. G3's lemma is unchanged;
+   G6's argument membership comes from P4's export.
 
 **After T1.5/T1.6/M4 (G10, G11):**
 
@@ -564,322 +565,102 @@ M, not the S–M first estimated.
 **Route L instead:** L1 (after G1), then L2 (the long pole), then L3/L4.
 P4 is then off EP1's critical path.
 
-## 7. Candidate top-level statements
+## 7. Top-level statements
 
-### 7.1 Type-checked on the box: the `Bool` readback (G3) and the Route D statement
+### 7.1 Route D in `IxCCCorrect` (integrated, checked on the box)
 
-The file is in the gitignored scratch area
-(`IxCC/plans/ep1-bridge/Ep1BridgeStatement.lean`, sha256 `0837073a…2f70`).
+The bridge is in the target statements' library. Every theorem below is fenced in
+`IxCCCorrect/Fence.lean` and uses at most `propext`, `Classical.choice` and `Quot.sound`. None
+has a `sorry`.
 
-**How it was checked.** On the box against `X`: `lake env lean` after
-`lake build IxCCCorrect.VerifySound`.
-- Box logs: `~/runs/ep1-l7/logs/base.log` and `stmt.log`.
-- Exit 0.
-- `#print axioms` gives `[propext, Classical.choice, Quot.sound]` for both
-  `agrees_true_of_render` and `ep1EndToEndD_of`.
+| Module | Contents |
+|---|---|
+| `IxCCCorrect/Ep1Bridge/RestrictLit.lean` | A copy of `IxCCArgument.RestrictLit` (`restrictLit`, `denotes_monoL` and three twins). It restricts a model to a sub-environment with projection tables agreeing only at the sub-environment's structures. The target statements cannot import `IxCCArgument`, which depends on them |
+| `IxCCCorrect/Ep1Bridge/SubReading.lean` (G5) | `SubReading r rT` and its decision `subReadingB`/`subReading_of_B`. `transfers_of_subReading`: every model of `rT.kenv` restricts to a model of `r.kenv` with the same constant values, and a denotation there of a term over `r`'s keys is one in the larger model |
+| `IxCCCorrect/Ep1Bridge/DeepMP.lean` (G6) | `holds_of_stored_impl` (the implication step), `pt_mem_eq_of_same` (the `Eq` law), `holds_of_verifier_true`, and `holds_of_stored_true`. The last discharges the typing premises from the records (`VerifierRecords`, decided by `verifierRecordsB`/`verifierRecords_of_B`) |
+| `IxCCCorrect/Ep1Bridge.lean` | G3 (`agrees_true_of_render`, `tier1_true_of_exit`, `parse_one`) and the composed theorems `endToEnd_of`, `endToEnd_nat_of`, `endToEnd_nat_of_decided` |
 
-**Why it is here.** It is reproduced verbatim so that it can move into
-`IxCCCorrect`, with the ledger update, once Route D is chosen. It has no
-`sorry`.
+**`endToEnd_of`.** The premises:
+- `verifySound` accepted the binary `core` against the reading `r`;
+- the result is the enumeration `[Bool.false, Bool.true]` by address;
+- the root takes one `Nat` (`claim.abi.params = [.nat]`);
+- `SubReading r rT`, and `HasModel rT.kenv`;
+- `rT` stores `T : ∀ x : A, @Eq.{u} B (f x) t → P`, with `f` and `t` the keys `r` gives the
+  target and `Bool.true`, and `VerifierRecords rT.kenv`;
+- every literal argument denotes a member of `⟦A⟧`.
 
-**What it contains:**
-- `agrees_true_of_render` and `tier1_true_of_exit` close G3.
-- `Ep1EndToEndD` is the candidate top-level proposition.
-- `ep1EndToEndD_of` is the **residual theorem**: the statement with its open
-  obligations as hypotheses. They are:
-  - `h1`: `Tier1` for the byte root (G1, G2);
-  - `hsub`, `htransfer`: G5;
-  - `himplies`: G6;
-  - `hmodel`: IxCK's acceptance of `E_thm` (G4).
-
-The argument there is plain composition, so the remaining work is exactly
-those hypotheses.
+The conclusion is `HasModel rT.kenv`, and:
 
 ```lean
-import IxCCCorrect.VerifySound
-
-/-!
-# EP1 bridge, Route D: the `Bool` readback and the top-level statement (lane L7, design)
-
-Statement file for `IxCC/docs/ep1-bridge.md` §7.1. Two proved lemmas (gap G3), the top-level
-proposition `Ep1EndToEndD`, and the residual theorem `ep1EndToEndD_of`, whose hypotheses are
-the open obligations: `Tier1` for the byte root (P3/P4: G1, G2), the sub-reading check and its
-transfer (G5), and the deep modus ponens at the stored theorem (G6). No `sorry`.
--/
-
-set_option autoImplicit false
-
-namespace IxCC.Correct.Ep1Bridge
-
-open IxCC.X86.Exe.Process
-open IxCC.Grounding (KEnv KKey KExpr)
-open Ix.Kernel.SetTheory
-
-universe w
-
-/-! ## G3: a `#1` answer of a `Bool` root agrees with `Bool.true` -/
-
-/-- **A `Bool` answer rendered `#1` is `Bool.true`'s constant.** With the result listed as the
-enumeration `[Bool.false, Bool.true]` (by address), an answer that agrees with the kernel meaning
-and renders as `#1` makes the target applied to the argument terms denote, in every model, what
-the constant at `Bool.true`'s address denotes. -/
-theorem agrees_true_of_render {claim : Claim} {r : EnvReading} {xs : List Nat}
-    {answer : Answer} {aF aT : Ixon.Address}
-    (hres : claim.abi.result = .enum [aF, aT])
-    (hout : claim.abi.render answer = claim.abi.render (.node 1 []))
-    (hag : Agrees.{w} claim r xs answer) :
-    ∃ target kT, r.keyAt claim.target = some target ∧ r.keyAt aT = some kT ∧
-      SameDenotation.{w} r.kenv
-        (Ix.Kernel.Expr.mkAppN (.const target []) (argTerms claim.abi.params xs))
-        (.const kT []) := by
-  obtain ⟨target, out, ht, hans, hsame⟩ := hag
-  have hrender : ∀ a : Answer, claim.abi.render a =
-      match a with
-      | .nat n => X86.Exe.Plain.renderPlain (.enum 2) n
-      | .node k _ => X86.Exe.Plain.renderPlain (.enum 2) k := by
-    intro a
-    cases a <;> simp [Abi.render, Abi.resultKind, hres]
-  cases answer with
-  | nat n => simp [answerTerm, hres] at hans
-  | node t fs =>
-    cases fs with
-    | cons f fs => simp [answerTerm, hres] at hans
-    | nil =>
-      have hr : X86.Exe.Plain.renderPlain (.enum 2) t =
-          X86.Exe.Plain.renderPlain (.enum 2) 1 := by
-        have h := hout
-        rw [hrender, hrender] at h
-        exact h
-      simp only [answerTerm, hres] at hans
-      match t, hans, hr with
-      | 0, _, hr => exact absurd hr (by decide)
-      | 1, hans, _ =>
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.bind_some,
-          Option.map_eq_some_iff] at hans
-        obtain ⟨kT, hk, rfl⟩ := hans
-        exact ⟨target, kT, ht, hk, hsame⟩
-      | _ + 2, hans, _ => simp at hans
-
-/-- **`Tier1`, a run that exits 0 after writing `#1`, and a `Bool` result** give the reading,
-the arguments, and `⟦target args⟧ = ⟦Bool.true⟧` in every model of the reading. -/
-theorem tier1_true_of_exit {claim : Claim} {envBytes exe : ByteArray} {aF aT : Ixon.Address}
-    (h1 : Tier1.{w} claim envBytes exe) (hres : claim.abi.result = .enum [aF, aT])
-    {args : List (List Nat)} (hargs : ArgsOk args) {s₀ : X86.ByteEval.State}
-    (hload : LoadedFile exe args s₀) {σ : List Sys} (hσ : FileTrace exe s₀ σ)
-    (hexit : exitStatus σ = some 0) (hout : stdout σ = claim.abi.render (.node 1 [])) :
-    ∃ r xs target kT, Admits.{w} claim envBytes r ∧ claim.abi.parse args = some xs ∧
-      r.keyAt claim.target = some target ∧ r.keyAt aT = some kT ∧
-      SameDenotation.{w} r.kenv
-        (Ix.Kernel.Expr.mkAppN (.const target []) (argTerms claim.abi.params xs))
-        (.const kT []) := by
-  obtain ⟨r, hadm, hall⟩ := h1
-  obtain ⟨-, hex⟩ := hall args hargs s₀ hload σ hσ
-  obtain ⟨xs, answer, hparse, hstd, hag⟩ := hex hexit
-  obtain ⟨target, kT, ht, hk, hsame⟩ := agrees_true_of_render hres (hstd.symm.trans hout) hag
-  exact ⟨r, xs, target, kT, hadm, hparse, ht, hk, hsame⟩
-
-/-! ## The top-level statement (Route D) -/
-
-/-- **A closed proposition term holds in a model**: at every level and variable assignment it
-denotes a truth value that contains the proof point. -/
-def Holds {V : Type w} [Ix.Kernel.SetTheory V] {kenv : KEnv} (M : Ix.Kernel.Model V kenv)
-    (p : KExpr) : Prop :=
-  ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → V),
-    ∃ S, Ix.Kernel.Denotes M.cval kenv φ ρ p S ∧ (pt : V) ∈ˢ S
-
-/-- **G5, the executed check**: the binary's reading is a sub-reading of the theorem
-environment's: every constant it installed is installed alike there, and every key it gives an
-address the other gives too. (The executed check also decides that the binary's stored terms
-mention only its own keys, the premise `Ix.Kernel.Model.restrict` needs.) -/
-def SubReading (r rT : EnvReading) : Prop :=
-  (∀ c ∈ r.kenv.consts, rT.kenv.find? c.name = some c) ∧
-  (∀ a k, r.keyAt a = some k → rT.keyAt a = some k)
-
-/-- **G5, what its proof gives** (`Ix.Kernel.Model.restrict`, `Denotes.mono_env`): every model
-of the theorem environment restricts to a model of the binary's environment whose equal
-denotations stay equal in the larger model. -/
-def Transfers (r rT : EnvReading) : Prop :=
-  ∀ (V : Type w) [Ix.Kernel.SetTheory V] (N : Ix.Kernel.Model V rT.kenv),
-    ∃ M : Ix.Kernel.Model V r.kenv, ∀ (e₁ e₂ : KExpr) φ ρ (X : V),
-      Ix.Kernel.Denotes M.cval r.kenv φ ρ e₁ X → Ix.Kernel.Denotes M.cval r.kenv φ ρ e₂ X →
-        Ix.Kernel.Denotes N.cval rT.kenv φ ρ e₁ X ∧ Ix.Kernel.Denotes N.cval rT.kenv φ ρ e₂ X
-
-/-- **G6, what the deep modus ponens gives** at the stored theorem
-`T : ∀ x, verifyEp1 x = true → Acc x` of the theorem environment: in every model, if the target
-applied to the argument terms denotes what `Bool.true` denotes, the accepted proposition
-`acc args` holds. -/
-def Implies (rT : EnvReading) (target kTrue : KKey) (acc : List KExpr → KExpr)
-    (args : List KExpr) : Prop :=
-  ∀ (V : Type w) [Ix.Kernel.SetTheory V] (N : Ix.Kernel.Model V rT.kenv),
-    (∀ φ ρ, ∃ X, Ix.Kernel.Denotes N.cval rT.kenv φ ρ
-        (Ix.Kernel.Expr.mkAppN (.const target []) args) X ∧
-      Ix.Kernel.Denotes N.cval rT.kenv φ ρ (.const kTrue []) X) →
-    Holds N (acc args)
-
-/-- **EP1 end to end, kernel meaning (Route D).** The theorem environment `rT` has a model in
-every set theory; and for every invocation, loader state and finite trace of the shipped core on
-which the process exits 0 after writing `#1`, the invocation denotes arguments `xs`, the
-committed environment is read (`Admits`) as a sub-reading of `rT`, and in every model of `rT` the
-accepted proposition `acc` (the compiled `Acc`: CertiFRI's model verifier accepts the decoded
-proof) holds of the argument terms. `T'` (the soundness bound) holds in the same models because
-it is a stored theorem of `rT` (`Model.mem`). -/
-def Ep1EndToEndD (claim : Claim) (envBytes core : ByteArray) (rT : EnvReading)
-    (acc : List KExpr → KExpr) : Prop :=
-  HasModel.{w} rT.kenv ∧
-  ∀ args, ArgsOk args → ∀ s₀, LoadedFile core args s₀ → ∀ σ, FileTrace core s₀ σ →
-    exitStatus σ = some 0 → stdout σ = claim.abi.render (.node 1 []) →
-    ∃ xs, claim.abi.parse args = some xs ∧
-      ∃ r, Admits.{w} claim envBytes r ∧ SubReading r rT ∧
-        ∀ (V : Type w) [Ix.Kernel.SetTheory V] (N : Ix.Kernel.Model V rT.kenv),
-          Holds N (acc (argTerms claim.abi.params xs))
-
-/-- **The residual theorem**: `Ep1EndToEndD` from `Tier1` of the shipped core (today
-`verifySound_sound`; for EP1 its byte-root restatement, P3/P4), the `Bool` result, the theorem
-environment's models (IxCK's acceptance), and gaps G5 and G6 as hypotheses. -/
-theorem ep1EndToEndD_of {claim : Claim} {envBytes core : ByteArray} {rT : EnvReading}
-    {acc : List KExpr → KExpr} {aF aT : Ixon.Address}
-    (h1 : Tier1.{w} claim envBytes core) (hres : claim.abi.result = .enum [aF, aT])
-    (hmodel : HasModel.{w} rT.kenv)
-    (hsub : ∀ r, Admits.{w} claim envBytes r → SubReading r rT)
-    (htransfer : ∀ r, SubReading r rT → Transfers.{w} r rT)
-    (himplies : ∀ r xs target kT, Admits.{w} claim envBytes r →
-      r.keyAt claim.target = some target → r.keyAt aT = some kT →
-      Implies.{w} rT target kT acc (argTerms claim.abi.params xs)) :
-    Ep1EndToEndD.{w} claim envBytes core rT acc := by
-  refine ⟨hmodel, fun args hargs s₀ hload σ hσ hexit hout => ?_⟩
-  obtain ⟨r, xs, target, kT, hadm, hparse, ht, hk, hsame⟩ :=
-    tier1_true_of_exit h1 hres hargs hload hσ hexit hout
-  refine ⟨xs, hparse, r, hadm, hsub r hadm, ?_⟩
-  intro V _ N
-  obtain ⟨M, hmono⟩ := htransfer r (hsub r hadm) V N
-  refine himplies r xs target kT hadm ht hk V N ?_
-  intro φ ρ
-  obtain ⟨X, hX₁, hX₂⟩ := hsame V M φ ρ
-  exact ⟨X, (hmono _ _ φ ρ X hX₁ hX₂).1, (hmono _ _ φ ρ X hX₁ hX₂).2⟩
-
-end IxCC.Correct.Ep1Bridge
-
-#print axioms IxCC.Correct.Ep1Bridge.ep1EndToEndD_of
-
-#print axioms IxCC.Correct.Ep1Bridge.agrees_true_of_render
+∀ args, ArgsOk args → ∀ s₀, LoadedFile core args s₀ → ∀ σ, FileTrace core s₀ σ →
+  exitStatus σ = some 0 → stdout σ = claim.abi.render (.node 1 []) →
+  ∃ x, claim.abi.parse args = some [x] ∧
+    ∀ (V : Type w) [SetTheory V] (N : Model V rT.kenv) φ ρ,
+      ∃ X S z, Denotes N.cval rT.kenv φ ρ (litE x) X ∧
+        Denotes N.cval rT.kenv φ (push pt (push X ρ)) P S ∧ z ∈ˢ S
 ```
 
-### 7.1b Type-checked on the box: the deep modus ponens (G6 core)
+That is: `P` holds of the input in every model of the theorem environment.
 
-The file is `IxCC/plans/ep1-bridge/Ep1BridgeG6.lean` (gitignored scratch,
-sha256 `c3ba8f87…ba28`).
+The other two forms:
+- `endToEnd_nat_of` discharges argument membership for `A = Nat` from the `Nat` basis.
+- `endToEnd_nat_of_decided` takes only decided premises: `verifySound`, IxCK's `accept` of the
+  theorem environment, `subReadingB`, `natBasisB`, `verifierRecordsB`, lookups, keys, and the
+  stored theorem's shape.
 
-**How it was checked.** On the box against `X`, with `lake env lean`
-(log `~/runs/ep1-l7/logs/g6.log`): exit 0. `#print axioms` gives
-`[propext, Classical.choice, Quot.sound]` for `holds_of_stored_impl` and
-`holds_of_verifier_true`.
+**EP1's form** replaces the one `Nat` parameter by the byte input when P3/P4 restate link 1.
+Argument membership then comes from P4's export (`foValExt_denotes` at `.byteArray`).
 
-**What it proves.** The conclusion is read under `push pt (push X ρ)` (the
-argument's denotation `X`), so no instantiation lemma for `Denotes` is
-needed. In `Ep1EndToEndD` (§7.1), `Holds N (acc args)` is to be replaced by
-this form when §7.1 moves into a library.
+**What changed from the gate-1 sketch.** The residual theorem's abstract hypotheses
+(`Transfers`, `Implies`) are now theorems (`transfers_of_subReading`, `holds_of_stored_true`).
+The conclusion reads `P` under `push` (at the argument's denotation) rather than through
+instantiation.
 
-**What it leaves.** The typing premises (`hBu`, `htB`, `hX`) and the
-constant-level facts (`hE`, `hB`, `hfd`, `ht` at every `ρ'`).
+**Integration** (the shared files are listed in the lane notes):
+- the import in `IxCCCorrect.lean`;
+- fence lines in `IxCCCorrect/Fence.lean`;
+- `nix/lean-modules.json` and `nix/ci-coverage.json` (`check-build-graph --write`,
+  `--write-coverage`);
+- the ledger pins (`check-trusted-externs --record`).
 
-**Where it can live.** It needs only modules already in IxCC's pinned IxCK
-closure (`Denotes`, `SetModel.Ops`, `SetTheory`). It can move into
-`IxCCCorrect` with the usual integration: an import in `IxCCCorrect.lean`,
-fence lines in `IxCCCorrect/Fence.lean`, `nix/ci-coverage.json`,
-`nix/lean-modules.json` (`check-build-graph --write`) and the ledger pins.
-That integration is left to the integrator.
+**Box gates:**
+- `lake build IxCCCorrect`, which builds the fence;
+- `check-build-graph`;
+- `check-trusted-externs`;
+- `check-tools-tests`.
 
-```lean
-import IxCCCorrect.VerifySound
+### 7.2 The `isEven` demonstrator (Route D end to end, on the box)
 
-set_option autoImplicit false
+**The source** is `plans/ep1-bridge/demo/IsEven.lean` (gitignored):
+`isEven (n : Nat) : Bool := n % 2 == 0` and
+`isEven_spec : ∀ n, isEven n = true → n % 2 = 0`.
 
-namespace IxCC.Correct.Ep1Bridge
+**The environments**, compiled with `ix compile`:
+- `E_bin`, seeds `isEven`: 448 constants, 406,356 bytes;
+- `E_thm`, seeds `isEven, isEven_spec`: 495 constants, 447,200 bytes.
 
-open Ix.Kernel Ix.Kernel.SetTheory Ix.Kernel.SetModel
-open IxCC.Grounding (KEnv KKey KExpr)
+`isEven` has the same address in both (`499d7bd6…d4c0`).
 
-universe w
+**The runner** (`plans/ep1-bridge/demo/Ep1BridgeDemo.lean`, run with `lake env lean --run`; log
+`~/runs/ep1-l7/logs/demo-run.log`):
+1. It compiles `E_bin`'s `isEven` with IxCC's certified route (zero-RC, a 3,015-byte ELF).
+2. `verifySound` accepts the binary.
+3. IxCK accepts `E_thm` (472 installed constants).
+4. Then it decides each remaining premise of `endToEnd_nat_of_decided`. All hold:
+   - `subReadingB` (432 constants of the binary's reading inside the 472);
+   - `natBasisB`;
+   - the keys and lookups;
+   - `isEven_spec`'s stored type is
+     `∀ x : Nat, @Eq Bool (isEven x) Bool.true → P`, with `P` its `n % 2 = 0`;
+   - `verifierRecordsB`.
 
-variable {V : Type w} [SetTheory V]
+**The binary itself** prints `#1` on 0, 4 and 10, and `#0` on 7 and 13.
 
-/-- **Inversion at a `∀`**: what a `∀` denotes is the `piR` of its domain's and body's
-denotations. -/
-theorem denotes_pi_inv {kenv : KEnv} {cval : KKey → (LevelParam → Nat) → V}
-    {φ : LevelParam → Nat} {ρ : BVarIdx → V} {ty body : KExpr} {m : BinderMeta} {T : V}
-    (h : Denotes cval kenv φ ρ (.forallE ty body m) T) :
-    ∃ A B, T = piR (regime φ m.pw) A B ∧ Denotes cval kenv φ ρ ty A ∧
-      (∀ x, x ∈ˢ A → Denotes cval kenv φ (push x ρ) body (B x)) ∧
-      (regime φ m.pw = 0 → ∀ x, x ∈ˢ A → B x ∈ˢ univ 0) := by
-  cases h with
-  | pi hA hB hP => exact ⟨_, _, rfl, hA, hB, hP⟩
+So, by `endToEnd_nat_of_decided`: on every run of that binary that exits 0 after writing `#1`,
+`n % 2 = 0` holds of the input in every model of `E_thm`'s reading. `E_thm` has a model in
+every set theory.
 
-/-- **The implication step.** A stored theorem whose type is `∀ x : A, ∀ h : H, P`, an
-argument `X ∈ ⟦A⟧`, and `pt ∈ ⟦H⟧` at `X`: `⟦P⟧` at `(pt, X)` is nonempty. -/
-theorem holds_of_stored_impl {kenv : KEnv} (M : Model V kenv)
-    {cv : ConstantVal .anon} {pf : KExpr} (hT : ConstantInfo.thmInfo cv pf ∈ kenv.consts)
-    {A H P : KExpr} {m₁ m₂ : BinderMeta} (hty : cv.type = .forallE A (.forallE H P m₂) m₁)
-    (φ : LevelParam → Nat) (ρ : BVarIdx → V) {X TA TH : V}
-    (hA : Denotes M.cval kenv φ ρ A TA) (hX : X ∈ˢ TA)
-    (hH : Denotes M.cval kenv φ (push X ρ) H TH) (hpt : (pt : V) ∈ˢ TH) :
-    ∃ S z, Denotes M.cval kenv φ (push pt (push X ρ)) P S ∧ z ∈ˢ S := by
-  obtain ⟨T, hden, hmem⟩ := M.mem _ hT φ ρ
-  change Denotes M.cval kenv φ ρ cv.type T at hden
-  rw [hty] at hden
-  obtain ⟨A', B, rfl, hA', hB, hP⟩ := denotes_pi_inv hden
-  have hAeq := Denotes_functional hA' hA
-  subst hAeq
-  have h1 := app_mem_piR hmem hX (fun h0 x hx => univ_zero (V := V) ▸ hP h0 x hx)
-  obtain ⟨H', C, hBX, hH', hC, hP'⟩ := denotes_pi_inv (hB X hX)
-  rw [hBX] at h1
-  have hHeq := Denotes_functional hH' hH
-  subst hHeq
-  have h2 := app_mem_piR h1 hpt (fun h0 y hy => univ_zero (V := V) ▸ hP' h0 y hy)
-  exact ⟨_, _, hC pt hpt, h2⟩
-
-/-- **The equation step.** `@Eq.{u} B a b` with `⟦a⟧ = ⟦b⟧ = Y`, `⟦B⟧` in the universe `u`
-names and `Y ∈ ⟦B⟧`, holds: it denotes a set containing `pt` (the model's `Eq` law). -/
-theorem pt_mem_eq_of_same {kenv : KEnv} (M : Model V kenv) (u : Level)
-    (φ : LevelParam → Nat) (ρ : BVarIdx → V) {B a b : KExpr} {E TB Y : V}
-    (hE : Denotes M.cval kenv φ ρ (.const eqName [u]) E)
-    (hB : Denotes M.cval kenv φ ρ B TB) (hBu : TB ∈ˢ univ (Level.eval φ u))
-    (ha : Denotes M.cval kenv φ ρ a Y) (hb : Denotes M.cval kenv φ ρ b Y) (hY : Y ∈ˢ TB) :
-    ∃ TH, Denotes M.cval kenv φ ρ (.app (.app (.app (.const eqName [u]) B) a) b) TH ∧
-      (pt : V) ∈ˢ TH := by
-  refine ⟨_, .app (.app (.app hE hB) ha) hb, ?_⟩
-  rw [M.eq_equality u φ ρ E TB Y Y hE hBu hY hY]
-  exact pt_mem_eqv_self Y
-
-/-- **The deep modus ponens for a `Bool` verifier.** Let the environment store
-`T : ∀ x : A, @Eq.{u} B (f x) t → P x` (`f`, `t` closed). If the argument's denotation `X` is in
-`⟦A⟧`, `⟦f⟧` applied to `X` denotes what `⟦t⟧` denotes (`Tier1` with `t = Bool.true`), `⟦B⟧` is
-in the universe `u` names and `⟦t⟧ ∈ ⟦B⟧`, then `⟦P⟧` holds at `X`. -/
-theorem holds_of_verifier_true {kenv : KEnv} (M : Model V kenv)
-    {cv : ConstantVal .anon} {pf : KExpr} (hT : ConstantInfo.thmInfo cv pf ∈ kenv.consts)
-    {A B f t P : KExpr} {u : Level} {m₁ m₂ : BinderMeta}
-    (hty : cv.type =
-      .forallE A (.forallE (.app (.app (.app (.const eqName [u]) B) (.app f (.bvar 0))) t)
-        P m₂) m₁)
-    (φ : LevelParam → Nat) (ρ : BVarIdx → V) {X TA TB Tt E F : V}
-    (hA : Denotes M.cval kenv φ ρ A TA) (hX : X ∈ˢ TA)
-    (hE : ∀ ρ', Denotes M.cval kenv φ ρ' (.const eqName [u]) E)
-    (hB : ∀ ρ', Denotes M.cval kenv φ ρ' B TB) (hBu : TB ∈ˢ univ (Level.eval φ u))
-    (hfd : ∀ ρ', Denotes M.cval kenv φ ρ' f F)
-    (ht : ∀ ρ', Denotes M.cval kenv φ ρ' t Tt) (htB : Tt ∈ˢ TB)
-    (htrue : app F X = Tt) :
-    ∃ S z, Denotes M.cval kenv φ (push pt (push X ρ)) P S ∧ z ∈ˢ S := by
-  have hfx : Denotes M.cval kenv φ (push X ρ) (.app f (.bvar 0)) Tt := by
-    rw [← htrue]
-    exact .app (hfd _) .bvar
-  obtain ⟨TH, hH, hpt⟩ := pt_mem_eq_of_same M u φ (push X ρ) (hE _) (hB _) hBu hfx (ht _) htB
-  exact holds_of_stored_impl M hT hty φ ρ hA hX hH hpt
-
-end IxCC.Correct.Ep1Bridge
-```
-
-(The scratch file also has the module docstring and two `#print axioms` lines.)
-
-### 7.2 Route L (plan; needs root Ix and CertiFRI, so it cannot live in IxCC)
+### 7.3 Route L (plan; needs root Ix and CertiFRI, so it cannot live in IxCC)
 
 It would live in a package beside `Models/KernelBridge` that requires `ix`,
 `ix-cc` and `certifri-proofs`:
@@ -993,10 +774,9 @@ For Route L:
 3. **G4 spike outcome: answered yes for the PCS theorem (§5.1).** Still open:
    the same for the Milestone 4 STARK theorem once it is committed, and for
    T1.6's `decide` discharges on the pinned VK.
-4. **Where §7.1 lands:**
-   - `IxCCCorrect` (it needs only `IxCCCorrect.VerifySound`; the ledger
-     update goes with it);
-   - or a bridge package beside `Models/KernelBridge`, which G6 likely needs
-     because it imports IxCK's `Denote` lemmas.
+4. **Where the bridge lands: decided, `IxCCCorrect`** (§7.1). G6 needed no
+   IxCK proof-tree lemma.
+   - Open for the integrator: whether `IxCCArgument` should import
+     `IxCCCorrect.Ep1Bridge.RestrictLit` instead of keeping its own copy.
 5. **ZK profile:** `T` must split on the envelope mode. The ZK branch needs
    L8's v6-zk verifier, its refinement, and full-STARK v6-zk soundness (D2).
