@@ -2848,7 +2848,7 @@ private theorem allocateColumns_eq (s : FlatAssertSpec F) :
     induction xs with
     | nil => rfl
     | cons x rest ih =>
-      simp only [List.forIn_cons, hf x List.mem_cons_self, bind, pure]
+      simp only [List.forIn_cons, hf x List.mem_cons_self, bind]
       exact ih (fun y hy => hf y (List.mem_cons_of_mem _ hy))
   simp only [bind]
   erw [h1]
@@ -2860,8 +2860,7 @@ private theorem allocateColumns_eq (s : FlatAssertSpec F) :
     simp
   · intro x hx
     have hx' := hNotAux x (List.mem_range.mp hx)
-    by_cases hlt : x < s.inConsts.length <;>
-      (simp only [hx', hlt, ↓reduceIte]; rfl)
+    by_cases hlt : x < s.inConsts.length <;> simp only [hx', hlt, ↓reduceIte]
 
 omit [Field F] [DecidableEq F] in
 private theorem colLayout_column (s : FlatAssertSpec F) {i : Nat} (hi : i < s.numVars) :
@@ -3162,12 +3161,12 @@ private theorem layOut_minimalConfig_eq (s : FlatAssertSpec F) :
       exact Or.inl hcol
   have hwf := s.physChip_wellFormed
   have hdeg := s.physChip_degree_bounds
-  have hLook : ∀ hctrl : Control.Certificate s.scopedChipNorm,
-      LookupMerging.runWithControl minimalConfig s.scopedChipNorm s.colLayout hctrl =
-        Propagation.Checked.identity (emitChip s.scopedChipNorm s.colLayout) := by
-    intro _
+  have hLook : ∀ (lay : ColumnLayout) (hctrl : Control.Certificate s.scopedChipNorm),
+      (LookupMerging.runWithControl minimalConfig s.scopedChipNorm lay hctrl).chip =
+        emitChip s.scopedChipNorm lay := by
+    intro lay _
     unfold LookupMerging.runWithControl
-    simp [minimalConfig]
+    simp [minimalConfig, Propagation.Checked.identity]
   have hps : minimalConfig.propagateScopes = false := rfl
   have hsc : minimalConfig.simplifyConstraints = false := rfl
   have hpv : minimalConfig.propagateValues = false := rfl
