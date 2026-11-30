@@ -3165,6 +3165,46 @@ theorem kernelPrimWorld_of_check (fc : FieldCompatible F) {s : Generic.Source F}
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hent
   exact worldHasFn_of_check s hent.1 hent.2
 
+/-- Soundness of the base checks alone (`checkKernelPrimBaseTables` + `checkKernelPrimBaseFns`):
+builds `KernelPrimBaseContracts s.world` (including `UInt64::{add,from_fields,eq}`) without
+requiring any `KernelPrim::*` function. Used for typed word programs, whose lowering emits
+`UInt64::add` / `UInt64::from_fields`, which `TypedWorld.checkTypedWorld` does not pin. -/
+theorem kernelPrimBaseContracts_of_check (fc : FieldCompatible F) {s : Generic.Source F}
+    (hT : checkKernelPrimBaseTables s = true) (hF : checkKernelPrimBaseFns s = true) :
+    KernelPrimBaseContracts s.world := by
+  simp only [checkKernelPrimBaseTables, checkKernelPrimBaseFns, Bool.and_eq_true, and_assoc] at hT hF
+  obtain ⟨hTabs, hNoFF, hMapFF, hInFF, hOutFF⟩ := hT
+  obtain ⟨hU64, hU64FF, hAdd, hEq, hU32FromB, hU32ToB, hU32Comp, hU32FF, hU32FromF, hU32Ltf⟩ := hF
+  have tables := u8TablesMatch_of_check hTabs
+  have u64Lib := u64LibraryWorld_of_check s tables hU64
+  have u64C := U64Contracts.ofLibraryWorld u64Lib fc
+  have hwU64FF := worldHasFn_of_check s (by decide) hU64FF
+  have hwAdd := worldHasFn_of_check s (by decide) hAdd
+  have hwEq := worldHasFn_of_check s (by decide) hEq
+  have hwFromB := worldHasFn_of_check s (by decide) hU32FromB
+  have hwToB := worldHasFn_of_check s (by decide) hU32ToB
+  have hwComp := worldHasFn_of_check s (by decide) hU32Comp
+  have hwFF := worldHasFn_of_check s (by decide) hU32FF
+  have hwFromF := worldHasFn_of_check s (by decide) hU32FromF
+  have hwLtf := worldHasFn_of_check s (by decide) hU32Ltf
+  exact {
+    u64 := u64C
+    u8_to_field := fun _ _ _ _ ev => Gadgets.u8_to_field_spec u64Lib ev
+    u8_from_field := u8_from_field_of_check hNoFF hMapFF hInFF hOutFF
+    u64_from_fields := fun _ _ _ _ _ _ _ _ _ _ _ ev =>
+      eval_u64_from_fields_of_lib u64Lib hwU64FF ev
+    u64_add := fun _ _ _ _ _ _ _ ha hb ev => eval_u64_add_of_lib fc u64Lib hwAdd ha hb ev
+    u64_eq := fun _ _ _ _ _ _ _ ha hb ev => eval_u64_eq_of_lib fc u64Lib hwEq ha hb ev
+    u32_from_bytes := fun _ _ _ _ ev => by
+      obtain ⟨_, body⟩ := evalFn_plain_inv hwFromB rfl ev
+      exact evalExpr_var_eq (by simp) body
+    u32_to_bytes := fun _ _ _ _ _ _ ev => by
+      obtain ⟨_, body⟩ := evalFn_plain_inv hwToB rfl ev
+      exact evalExpr_var_eq (by simp) body
+    u32_from_field := fun _ _ _ _ ev => eval_u32_from_field_of_lib u64Lib hwComp hwFF hwFromF ev
+    u32_less_than_fields := fun _ _ _ _ _ ev =>
+      eval_u32_less_than_fields_of_lib fc u64Lib hwComp hwFF hwLtf ev }
+
 end WorldAndChecker
 
 /-! ## Section 4: Complete Operational `EvalFn` Contracts for All 55 `KernelPrim` Chips -/

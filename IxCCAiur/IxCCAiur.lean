@@ -53,6 +53,7 @@ import IxCCAiur.ContainerPrimSpec
 import IxCCAiur.ContainerPrimLink
 import IxCCAiur.BigNatLower
 import IxCCAiur.BigNatProof
+import IxCCAiur.TypedWordBackward
 import IxCCAiur.CompiledCert
 import IxCCAiur.EvalAbi
 import IxCCAiur.Driver
