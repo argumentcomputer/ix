@@ -642,8 +642,12 @@ import IxCC.Rt.Rc.Array.Proof.OpsLimbs
 import IxCC.Rt.Rc.Pool
 import IxCC.Rt.Rc.Proof.InitPool
 import IxCC.Cfg.Rc.Proof.Array.PoolInit
+import IxCC.Cfg.Rc.ArrayNatLower
 import IxCC.Cfg.Rc.Proof.Array.NatSlowStep
 import IxCC.Cfg.Rc.Proof.Array.NatSwitchProj
+import IxCC.Cfg.Rc.Proof.Array.NatActivation
+import IxCC.Cfg.Rc.Proof.Array.NatSteps
+import IxCC.Cfg.Rc.Proof.Array.NatSound
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.NatSlow
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
