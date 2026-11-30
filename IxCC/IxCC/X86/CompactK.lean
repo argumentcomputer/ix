@@ -63,86 +63,144 @@ def encodeTerminatorKWith (enc : BlockEnc) : Terminator → ChunkK
       (ChunkK.mk (encodeList producer args) []).append jcc
   | .ret => ⟨encodeList Op.retZO [], []⟩
 
+private def appendRevBytes : List UInt8 → List UInt8 → List UInt8
+  | [], acc => acc
+  | b :: bs, acc => appendRevBytes bs (b :: acc)
+
+private def prependShiftedFixups (base : Nat) : List Encode.Fixup → List Fixup → List Fixup
+  | [], acc => acc
+  | f :: fs, acc =>
+      prependShiftedFixups base fs ({ offset := base + f.offset, width := .rel32, target := f.target } :: acc)
+
+private def prependShiftedCompactFixups (base : Nat) : List Fixup → List Fixup → List Fixup
+  | [], acc => acc
+  | f :: fs, acc =>
+      prependShiftedCompactFixups base fs ({ f with offset := base + f.offset } :: acc)
+
+private def encodeInstrsKAux : List Instr → Nat → List UInt8 → List Fixup →
+    Nat × List UInt8 × List Fixup
+  | [], len, bytesRev, fixupsRev => (len, bytesRev, fixupsRev)
+  | instr :: rest, len, bytesRev, fixupsRev =>
+      let c := Encode.encodeInstrK instr
+      encodeInstrsKAux rest (len + c.bytes.length)
+        (appendRevBytes c.bytes bytesRev)
+        (prependShiftedFixups len c.fixups fixupsRev)
+
+/-- Linear `O(blockBytes)` compact block encoder using reversed byte/fixup accumulators. -/
 def encodeBlockKWith (enc : BlockEnc) (block : Block) : ChunkK :=
-  let pad : ChunkK := ⟨nopPadList enc.padBefore, []⟩
-  let instructions := block.instructions.toList.foldl
-    (fun (output : ChunkK) instruction => output.append (ChunkK.ofEncodeK (Encode.encodeInstrK instruction)))
-    pad
-  instructions.append (encodeTerminatorKWith enc block.terminator)
+  let pad := nopPadList enc.padBefore
+  let (len1, bytesRev1, fixupsRev1) :=
+    encodeInstrsKAux block.instructions.toList pad.length (appendRevBytes pad []) []
+  let term := encodeTerminatorKWith enc block.terminator
+  let bytesRev2 := appendRevBytes term.bytes bytesRev1
+  let fixupsRev2 := prependShiftedCompactFixups len1 term.fixups fixupsRev1
+  { bytes := bytesRev2.reverse, fixups := fixupsRev2.reverse }
+
+/-- Tail-recursive slot offset computation for `chunks`. -/
+private def layoutSlotsKAux : List ChunkK → Nat → List Nat → List Nat
+  | [], _, accRev => accRev.reverse
+  | chunk :: chunks, cursor, accRev =>
+      layoutSlotsKAux chunks (cursor + chunk.bytes.length) (cursor :: accRev)
 
 /-- Slot offset of each chunk. -/
-def layoutSlotsK : List ChunkK → Nat → List Nat
-  | [], _ => []
-  | chunk :: chunks, cursor => cursor :: layoutSlotsK chunks (cursor + chunk.bytes.length)
+def layoutSlotsK (chunks : List ChunkK) (cursor : Nat) : List Nat :=
+  layoutSlotsKAux chunks cursor []
+
+/-- Tail-recursive per-block entry offset (`slot + padBefore`) aligned with `chunks`. -/
+private def blockStartsKAux : List Nat → List BlockEnc → List Nat → List Nat
+  | [], _, accRev => accRev.reverse
+  | slot :: slots, enc :: encs, accRev => blockStartsKAux slots encs ((slot + enc.padBefore) :: accRev)
+  | slot :: slots, [], accRev => blockStartsKAux slots [] (slot :: accRev)
 
 /-- Per-block entry offset (`slot + padBefore`) aligned with `chunks`. -/
-def blockStartsK : List Nat → List BlockEnc → List Nat
-  | [], _ => []
-  | slot :: slots, enc :: encs => (slot + enc.padBefore) :: blockStartsK slots encs
-  | slot :: slots, [] => slot :: blockStartsK slots []
+def blockStartsK (slots : List Nat) (encs : List BlockEnc) : List Nat :=
+  blockStartsKAux slots encs []
 
-/-- Fixups relocated to absolute text offsets, walking chunks and slot offsets in lockstep. -/
-def locatedCompactFixupsK : List ChunkK → List Nat → List Fixup
-  | [], _ | _, [] => []
-  | chunk :: chunks, base :: bases =>
-      (chunk.fixups.map fun f => { f with offset := base + f.offset }) ++
-        locatedCompactFixupsK chunks bases
+/-- Split off `n` bytes from `xs`, pushing them in reverse onto `accRev` in `O(n)`. -/
+private def splitAtRevK : Nat → List UInt8 → List UInt8 → List UInt8 × List UInt8
+  | 0, xs, accRev => (accRev, xs)
+  | _, [], accRev => (accRev, [])
+  | n + 1, x :: xs, accRev => splitAtRevK n xs (x :: accRev)
 
-/-- Single-byte signed-8 patch over a list. -/
-def patchK8 (input : List UInt8) (offset : Nat) (value : Int) : Except Encode.Error (List UInt8) :=
-  if offset < input.length then
-    .ok (input.set offset (signed8Byte value))
-  else
-    .error (.invalidPatch offset input.length)
+/-- Single-pass `O(chunkBytes + fixups * log B)` compact fixup resolver for one chunk:
+patches sorted non-overlapping `rel32`/`rel8` fixups directly while emitting reversed text
+bytes onto `outRev`, avoiding `O(F * N)` full-buffer `List.set` and list flattening. -/
+private def patchChunkLinearK (starts : Stream.OffsetTree) (base : Nat) :
+    Nat → List UInt8 → List Fixup → List UInt8 → List Relocation →
+    Except Encode.Error (List UInt8 × List Relocation)
+  | _, restBytes, [], outRev, relocsRev =>
+      .ok (appendRevBytes restBytes outRev, relocsRev)
+  | pos, bytes, fixup :: fixups, outRev, relocsRev =>
+      let absOff := base + fixup.offset
+      match fixup.target with
+      | .intrinsic intrinsic =>
+          patchChunkLinearK starts base pos bytes fixups outRev
+            ({ offset := absOff, symbol := intrinsicSymbol intrinsic } :: relocsRev)
+      | .block target =>
+          match starts.get? target.toNat with
+          | none => .error (.missingBlock target)
+          | some targetOffset =>
+              if fixup.offset < pos then
+                .error (.invalidPatch absOff (base + pos + bytes.length))
+              else
+                let (prefixRev, afterSkip) := splitAtRevK (fixup.offset - pos) bytes outRev
+                match fixup.width with
+                | .rel32 =>
+                    match afterSkip with
+                    | _ :: _ :: _ :: _ :: tail =>
+                        let afterPatch := absOff + 4
+                        let displacement := Int.ofNat targetOffset - Int.ofNat afterPatch
+                        if fitsSigned32 displacement then
+                          patchChunkLinearK starts base (fixup.offset + 4) tail fixups
+                            (appendRevBytes (Encode.signed32List displacement) prefixRev) relocsRev
+                        else .error (.displacementOutOfRange afterPatch targetOffset)
+                    | _ => .error (.invalidPatch absOff (base + pos + bytes.length))
+                | .rel8 =>
+                    match afterSkip with
+                    | _ :: tail =>
+                        let afterPatch := absOff + 1
+                        let displacement := Int.ofNat targetOffset - Int.ofNat afterPatch
+                        if fitsSigned8 displacement then
+                          patchChunkLinearK starts base (fixup.offset + 1) tail fixups
+                            (signed8Byte displacement :: prefixRev) relocsRev
+                        else .error (.displacementOutOfRange afterPatch targetOffset)
+                    | _ => .error (.invalidPatch absOff (base + pos + bytes.length))
 
-/-- Resolve compact `rel32`/`rel8` fixups over a list using `OffsetTree` for `O(log n)` block lookup. -/
-def resolveKWith (starts : Stream.OffsetTree) :
-    List Fixup → List UInt8 → List Relocation → Except Encode.Error (List UInt8 × List Relocation)
-  | [], text, relocsRev => .ok (text, relocsRev.reverse)
-  | fixup :: fixups, text, relocsRev =>
-    match fixup.target with
-    | .intrinsic intrinsic =>
-      resolveKWith starts fixups text
-        ({ offset := fixup.offset, symbol := intrinsicSymbol intrinsic } :: relocsRev)
-    | .block target =>
-      match starts.get? target.toNat with
-      | none => .error (.missingBlock target)
-      | some targetOffset =>
-        match fixup.width with
-        | .rel32 =>
-          let afterPatch := fixup.offset + 4
-          let displacement := Int.ofNat targetOffset - Int.ofNat afterPatch
-          if fitsSigned32 displacement then
-            match Encode.patchK text fixup.offset displacement with
-            | .ok text' => resolveKWith starts fixups text' relocsRev
-            | .error e => .error e
-          else .error (.displacementOutOfRange afterPatch targetOffset)
-        | .rel8 =>
-          let afterPatch := fixup.offset + 1
-          let displacement := Int.ofNat targetOffset - Int.ofNat afterPatch
-          if fitsSigned8 displacement then
-            match patchK8 text fixup.offset displacement with
-            | .ok text' => resolveKWith starts fixups text' relocsRev
-            | .error e => .error e
-          else .error (.displacementOutOfRange afterPatch targetOffset)
+/-- Linear `O(N + F log B)` resolution across all chunks, emitting one reversed byte list. -/
+private def resolveChunksKAux (starts : Stream.OffsetTree) :
+    List ChunkK → List Nat → List UInt8 → List Relocation →
+    Except Encode.Error (List UInt8 × List Relocation)
+  | [], _, outRev, relocsRev => .ok (outRev.reverse, relocsRev.reverse)
+  | _, [], outRev, relocsRev => .ok (outRev.reverse, relocsRev.reverse)
+  | chunk :: chunks, base :: bases, outRev, relocsRev =>
+      match patchChunkLinearK starts base 0 chunk.bytes chunk.fixups outRev relocsRev with
+      | .error e => .error e
+      | .ok (outRev', relocsRev') => resolveChunksKAux starts chunks bases outRev' relocsRev'
+
+private def planListForAux (plan : EncodingPlan) : Nat → List Block → List BlockEnc → List BlockEnc
+  | _, [], accRev => accRev.reverse
+  | i, _ :: rest, accRev => planListForAux plan (i + 1) rest (plan.at i :: accRev)
 
 /-- Extract the per-block `BlockEnc` list for `blocks` from `plan`. -/
-def planListFor (plan : EncodingPlan) : Nat → List Block → List BlockEnc
-  | _, [] => []
-  | i, _ :: rest => plan.at i :: planListFor plan (i + 1) rest
+def planListFor (plan : EncodingPlan) (start : Nat) (blocks : List Block) : List BlockEnc :=
+  planListForAux plan start blocks []
 
-/-- Kernel-evaluable list-based compact encoder (`rel8` jumps/branches and canonical NOP pads). -/
+private def encodeChunksKAux : List Block → List BlockEnc → List ChunkK → List ChunkK
+  | [], _, accRev | _, [], accRev => accRev.reverse
+  | b :: bs, e :: es, accRev => encodeChunksKAux bs es (encodeBlockKWith e b :: accRev)
+
+/-- Kernel-evaluable linear `O(N + F log B)` list-based compact encoder
+(`rel8` jumps/branches and canonical NOP pads). -/
 def encodeKWith (checked : Checked) (plan : EncodingPlan) : Except Encode.Error Encode.Output := do
   let blocks := checked.program.blocks.toList
   let encs := planListFor plan 0 blocks
   if encs.any (fun e => e.padBefore == 1) then
     throw .malformedControl
-  let chunks := (blocks.zip encs).map fun (b, e) => encodeBlockKWith e b
+  let chunks := encodeChunksKAux blocks encs []
   let slotOffsets := layoutSlotsK chunks 0
   let blockOffsets := blockStartsK slotOffsets encs
   let startTree := Stream.OffsetTree.ofList blockOffsets
-  let (text, relocations) ←
-    resolveKWith startTree (locatedCompactFixupsK chunks slotOffsets) (chunks.flatMap (·.bytes)) []
+  let (text, relocations) ← resolveChunksKAux startTree chunks slotOffsets [] []
   pure (Output.ofLists text blockOffsets relocations)
 
 end IxCC.X86.EncodeCompact

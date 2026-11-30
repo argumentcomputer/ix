@@ -100,9 +100,15 @@ def layWith (p : LProgram) (cfg : Config) :
   let exports := stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))
   pure (stacked, program, exports, plan)
 
-/-- Stacking and layout: the typed program an object is made of. Delegates to `layWith`. -/
+/-- Stacking and layout: the typed program an object is made of (skips computing
+the compact encoding plan since `finish` computes it once from `program`). -/
 def lay (p : LProgram) (cfg : Config) : Except Error (Stacking.Stacked × X86.Program × List (String × X86.BlockId)) := do
-  let (stacked, program, exports, _) ← layWith p cfg
+  let layouts := cfg.layouts.getD (Stacking.produce p)
+  let stacked ← (Stacking.run p layouts cfg.reps cfg.env).mapError .stacking
+  let tunnelled := X86.Layout.tunnel stacked.program
+  let order := cfg.order.getD (X86.Layout.Order.produce tunnelled stacked.shape)
+  let (program, pos) ← (X86.Layout.run tunnelled stacked.shape order).mapError .layout
+  let exports := stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))
   pure (stacked, program, exports)
 
 /-- The laid-out typed program to a checked ELF object: `Program.checkK`, compact E1

@@ -166,7 +166,7 @@ def mkCert (cfg : Recheck.Config) (P : Src.Program) (tc : Src.Table.TableCert)
   let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError
     (Recheck.Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  pure { table := tc, relevance := ann, mid := trace.cert, alloc := r.outs, frames := layouts, order }
+  pure { table := tc, relevance := ann, mid := trace.cert, alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
 
 /-- The object `Recheck.run` would make from `c` if the front end did not run
 `checkCanonical`: `Recheck.run` with `Src.Recheck.annotation` replaced by

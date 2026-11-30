@@ -327,7 +327,7 @@ def withBackend (cfg : Recheck.Config) (P : Src.Program) (c : Recheck.Cert) : Ex
   let stacked ← (Xv.Stacking.run r.program layouts f.lowered.reps cfg.env).mapError fun e =>
     (Recheck.Err.ofBackend (.stacking e)).render
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  return { c with alloc := r.outs, frames := layouts, order }
+  return { c with alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
 
 /-- Run the recheck path on `bytes` up to `stage`; the outcome as a line. -/
 def stage (name : String) (bs : ByteArray) (json : Lean.Json)

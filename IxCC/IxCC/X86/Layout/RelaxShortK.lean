@@ -18,35 +18,65 @@ open IxCC.X86 IxCC.X86.Compact IxCC.X86.Stream IxCC.X86.StreamCompact
 private def fits8AtK (nextOffset targetOffset : Nat) : Bool :=
   Encode.fitsSigned8 ((targetOffset : Int) - (nextOffset : Int))
 
-private def instrListSizeK : List Instr → Nat
-  | [] => 0
-  | i :: rest => instructionSizeK i + instrListSizeK rest
+private def instrListSizeKAux : List Instr → Nat → Nat
+  | [], acc => acc
+  | i :: rest, acc => instrListSizeKAux rest (acc + instructionSizeK i)
 
 private def blockBodySizeK (block : Block) : Nat :=
-  instrListSizeK block.instructions.toList
+  instrListSizeKAux block.instructions.toList 0
 
-private def blockSlotSizeK (enc : BlockEnc) (block : Block) : Nat :=
-  enc.padBefore + (blockBodySizeK block + terminatorSizeWith enc block.terminator)
+/-- Precomputed per-block size metadata: avoids re-encoding instructions or
+branch producers across `rel8` relaxation and alignment iterations. -/
+private structure BlockMetaK where
+  bodySize : Nat
+  term : Terminator
+  prodSize : Nat
 
-private def defaultEncsK : Nat → List BlockEnc
-  | 0 => []
-  | n + 1 => ({} : BlockEnc) :: defaultEncsK n
+private def termProdSizeK : Terminator → Nat
+  | .branch producer args _ _ _ _ => (Encode.encodeList producer args).length
+  | _ => 0
 
-private def scanPlanKAux : List Block → List BlockEnc → Nat → List Nat → List Nat → List Nat × List Nat
-  | [], _, _, startsRev, bodiesRev => (startsRev.reverse, bodiesRev.reverse)
-  | block :: blocks, encs, cursor, startsRev, bodiesRev =>
+private def terminatorSizeFastK (enc : BlockEnc) (prodSize : Nat) : Terminator → Nat
+  | .jump _ | .tailCall _ => if enc.jmpShort then 2 else 5
+  | .branch _ _ _ _ _ .rel32 =>
+      prodSize + (if enc.jccShort then 2 else 6) + (if enc.jmpShort then 2 else 5)
+  | .branch _ _ _ _ _ .fall =>
+      prodSize + (if enc.jccShort then 2 else 6)
+  | .ret => 1
+
+private def precomputeMetaKAux : List Block → List BlockMetaK → List BlockMetaK
+  | [], accRev => accRev.reverse
+  | b :: bs, accRev =>
+      let m : BlockMetaK :=
+        { bodySize := blockBodySizeK b
+          term := b.terminator
+          prodSize := termProdSizeK b.terminator }
+      precomputeMetaKAux bs (m :: accRev)
+
+private def precomputeMetaK (blocks : List Block) : List BlockMetaK :=
+  precomputeMetaKAux blocks []
+
+private def defaultEncsKAux : Nat → List BlockEnc → List BlockEnc
+  | 0, acc => acc
+  | n + 1, acc => defaultEncsKAux n (({} : BlockEnc) :: acc)
+
+private def defaultEncsK (n : Nat) : List BlockEnc :=
+  defaultEncsKAux n []
+
+private def scanPlanKAux : List BlockMetaK → List BlockEnc → Nat → List Nat → List Nat
+  | [], _, _, startsRev => startsRev.reverse
+  | m :: metas, encs, cursor, startsRev =>
       let (enc, restEncs) := match encs with
         | e :: es => (e, es)
         | [] => ({}, [])
       let start := cursor + enc.padBefore
-      let bodySz := blockBodySizeK block
-      let slotSz := enc.padBefore + (bodySz + terminatorSizeWith enc block.terminator)
-      scanPlanKAux blocks restEncs (cursor + slotSz) (start :: startsRev) (bodySz :: bodiesRev)
+      let slotSz := enc.padBefore + (m.bodySize + terminatorSizeFastK enc m.prodSize m.term)
+      scanPlanKAux metas restEncs (cursor + slotSz) (start :: startsRev)
 
-private def shrinkBlockNoAlignK (startTree : OffsetTree) (block : Block) (enc : BlockEnc)
-    (start bodyBytes : Nat) : BlockEnc :=
-  let termOff := start + bodyBytes
-  match block.terminator with
+private def shrinkBlockNoAlignK (startTree : OffsetTree) (m : BlockMetaK) (enc : BlockEnc)
+    (start : Nat) : BlockEnc :=
+  let termOff := start + m.bodySize
+  match m.term with
   | .jump target | .tailCall target =>
       let jmpS :=
         if enc.jmpShort then true
@@ -55,8 +85,8 @@ private def shrinkBlockNoAlignK (startTree : OffsetTree) (block : Block) (enc : 
           | some tgt => fits8AtK (termOff + 2) tgt
           | none => false
       { jccShort := false, jmpShort := jmpS, padBefore := 0 }
-  | .branch producer args _ yes no .rel32 =>
-      let pSize := (Encode.encodeList producer args).length
+  | .branch _ _ _ yes no .rel32 =>
+      let pSize := m.prodSize
       let jccS :=
         if enc.jccShort then true
         else
@@ -71,8 +101,8 @@ private def shrinkBlockNoAlignK (startTree : OffsetTree) (block : Block) (enc : 
           | some tgt => fits8AtK (termOff + pSize + jccLen + 2) tgt
           | none => false
       { jccShort := jccS, jmpShort := jmpS, padBefore := 0 }
-  | .branch producer args _ yes _ .fall =>
-      let pSize := (Encode.encodeList producer args).length
+  | .branch _ _ _ yes _ .fall =>
+      let pSize := m.prodSize
       let jccS :=
         if enc.jccShort then true
         else
@@ -83,27 +113,27 @@ private def shrinkBlockNoAlignK (startTree : OffsetTree) (block : Block) (enc : 
   | .ret => { jccShort := false, jmpShort := false, padBefore := 0 }
 
 private def shrinkStepNoAlignKAux (startTree : OffsetTree) :
-    List Block → List BlockEnc → List Nat → List Nat → Bool → List BlockEnc → List BlockEnc × Bool
-  | [], _, _, _, changed, accRev => (accRev.reverse, changed)
-  | block :: blocks, enc :: encs, start :: starts, bodySz :: bodies, changed, accRev =>
-      let enc' := shrinkBlockNoAlignK startTree block enc start bodySz
-      shrinkStepNoAlignKAux startTree blocks encs starts bodies (changed || enc' != enc) (enc' :: accRev)
-  | _, _, _, _, changed, accRev => (accRev.reverse, changed)
+    List BlockMetaK → List BlockEnc → List Nat → Bool → List BlockEnc → List BlockEnc × Bool
+  | [], _, _, changed, accRev => (accRev.reverse, changed)
+  | m :: metas, enc :: encs, start :: starts, changed, accRev =>
+      let enc' := shrinkBlockNoAlignK startTree m enc start
+      shrinkStepNoAlignKAux startTree metas encs starts (changed || enc' != enc) (enc' :: accRev)
+  | _, _, _, changed, accRev => (accRev.reverse, changed)
 
-private def shrinkStepNoAlignK (blocks : List Block) (encs : List BlockEnc) : List BlockEnc × Bool :=
-  let (starts, bodies) := scanPlanKAux blocks encs 0 [] []
-  shrinkStepNoAlignKAux (OffsetTree.ofList starts) blocks encs starts bodies false []
+private def shrinkStepNoAlignK (metas : List BlockMetaK) (encs : List BlockEnc) : List BlockEnc × Bool :=
+  let starts := scanPlanKAux metas encs 0 []
+  shrinkStepNoAlignKAux (OffsetTree.ofList starts) metas encs starts false []
 
-private def relaxShortNoAlignLoopK (blocks : List Block) : Nat → List BlockEnc → List BlockEnc
+private def relaxShortNoAlignLoopK (metas : List BlockMetaK) : Nat → List BlockEnc → List BlockEnc
   | 0, encs => encs
   | fuel + 1, encs =>
-      let (encs', changed) := shrinkStepNoAlignK blocks encs
-      if changed then relaxShortNoAlignLoopK blocks fuel encs' else encs'
+      let (encs', changed) := shrinkStepNoAlignK metas encs
+      if changed then relaxShortNoAlignLoopK metas fuel encs' else encs'
 
 /-- Kernel-evaluable monotonic short `rel8` relaxation without alignment padding. -/
 def relaxShortNoAlignK (program : Program) (maxIters : Nat := 16) : EncodingPlan :=
-  let blocks := program.blocks.toList
-  { blocks := (relaxShortNoAlignLoopK blocks maxIters (defaultEncsK blocks.length)).toArray }
+  let metas := precomputeMetaK program.blocks.toList
+  { blocks := (relaxShortNoAlignLoopK metas maxIters (defaultEncsK metas.length)).toArray }
 
 private def markBackEdge (n src : Nat) (t : BlockId) (m : NatMap Bool) : NatMap Bool :=
   let ti := t.toNat
@@ -158,32 +188,32 @@ private def entryMapForLayoutK (program : Program) (shape : Shape) (pos : NatMap
   insertGroupEntries n pos shape.groups (insertPosList n pos shape.roots (callEntryMapK program))
 
 private def alignLoopKAux (aligned : Nat → Bool) (alignBytes : Nat) :
-    Nat → Nat → List Block → List BlockEnc → List BlockEnc → List BlockEnc
+    Nat → Nat → List BlockMetaK → List BlockEnc → List BlockEnc → List BlockEnc
   | _, _, [], _, accRev => accRev.reverse
-  | i, cursor, block :: blocks, encs, accRev =>
+  | i, cursor, m :: metas, encs, accRev =>
       let (enc, restEncs) := match encs with
         | e :: es => (e, es)
         | [] => ({}, [])
       let pad := if aligned i then padForAlign cursor alignBytes else 0
       let enc' : BlockEnc := { enc with padBefore := pad }
-      let nextCursor := cursor + blockSlotSizeK enc' block
-      alignLoopKAux aligned alignBytes (i + 1) nextCursor blocks restEncs (enc' :: accRev)
+      let nextCursor := cursor + (enc'.padBefore + (m.bodySize + terminatorSizeFastK enc' m.prodSize m.term))
+      alignLoopKAux aligned alignBytes (i + 1) nextCursor metas restEncs (enc' :: accRev)
 
-private def computeAlignmentK (blocks : List Block) (aligned : Nat → Bool) (alignBytes : Nat)
+private def computeAlignmentK (metas : List BlockMetaK) (aligned : Nat → Bool) (alignBytes : Nat)
     (encs : List BlockEnc) : List BlockEnc :=
-  alignLoopKAux aligned alignBytes 0 0 blocks encs []
+  alignLoopKAux aligned alignBytes 0 0 metas encs []
 
-private def relaxBlockGeneralK (startTree : OffsetTree) (block : Block) (enc : BlockEnc)
-    (start bodyBytes : Nat) : BlockEnc :=
-  let termOff := start + bodyBytes
-  match block.terminator with
+private def relaxBlockGeneralK (startTree : OffsetTree) (m : BlockMetaK) (enc : BlockEnc)
+    (start : Nat) : BlockEnc :=
+  let termOff := start + m.bodySize
+  match m.term with
   | .jump target | .tailCall target =>
       let jmpS := match startTree.get? target.toNat with
         | some tgt => fits8AtK (termOff + 2) tgt
         | none => false
       { enc with jccShort := false, jmpShort := jmpS }
-  | .branch producer args _ yes no .rel32 =>
-      let pSize := (Encode.encodeList producer args).length
+  | .branch _ _ _ yes no .rel32 =>
+      let pSize := m.prodSize
       let jccS := match startTree.get? yes.toNat with
         | some tgt => fits8AtK (termOff + pSize + 2) tgt
         | none => false
@@ -192,8 +222,8 @@ private def relaxBlockGeneralK (startTree : OffsetTree) (block : Block) (enc : B
         | some tgt => fits8AtK (termOff + pSize + jccLen + 2) tgt
         | none => false
       { enc with jccShort := jccS, jmpShort := jmpS }
-  | .branch producer args _ yes _ .fall =>
-      let pSize := (Encode.encodeList producer args).length
+  | .branch _ _ _ yes _ .fall =>
+      let pSize := m.prodSize
       let jccS := match startTree.get? yes.toNat with
         | some tgt => fits8AtK (termOff + pSize + 2) tgt
         | none => false
@@ -201,24 +231,24 @@ private def relaxBlockGeneralK (startTree : OffsetTree) (block : Block) (enc : B
   | .ret => { enc with jccShort := false, jmpShort := false }
 
 private def relaxGeneralKAux (startTree : OffsetTree) :
-    List Block → List BlockEnc → List Nat → List Nat → List BlockEnc → List BlockEnc
-  | [], _, _, _, accRev => accRev.reverse
-  | block :: blocks, enc :: encs, start :: starts, bodySz :: bodies, accRev =>
-      let enc' := relaxBlockGeneralK startTree block enc start bodySz
-      relaxGeneralKAux startTree blocks encs starts bodies (enc' :: accRev)
-  | _, _, _, _, accRev => accRev.reverse
+    List BlockMetaK → List BlockEnc → List Nat → List BlockEnc → List BlockEnc
+  | [], _, _, accRev => accRev.reverse
+  | m :: metas, enc :: encs, start :: starts, accRev =>
+      let enc' := relaxBlockGeneralK startTree m enc start
+      relaxGeneralKAux startTree metas encs starts (enc' :: accRev)
+  | _, _, _, accRev => accRev.reverse
 
-private def widenBlockK (startTree : OffsetTree) (block : Block) (enc : BlockEnc)
-    (start bodyBytes : Nat) : BlockEnc :=
-  let termOff := start + bodyBytes
-  match block.terminator with
+private def widenBlockK (startTree : OffsetTree) (m : BlockMetaK) (enc : BlockEnc)
+    (start : Nat) : BlockEnc :=
+  let termOff := start + m.bodySize
+  match m.term with
   | .jump target | .tailCall target =>
       let jmpS := enc.jmpShort && match startTree.get? target.toNat with
         | some tgt => fits8AtK (termOff + 2) tgt
         | none => false
       { enc with jmpShort := jmpS }
-  | .branch producer args _ yes no .rel32 =>
-      let pSize := (Encode.encodeList producer args).length
+  | .branch _ _ _ yes no .rel32 =>
+      let pSize := m.prodSize
       let jccS := enc.jccShort && match startTree.get? yes.toNat with
         | some tgt => fits8AtK (termOff + pSize + 2) tgt
         | none => false
@@ -227,8 +257,8 @@ private def widenBlockK (startTree : OffsetTree) (block : Block) (enc : BlockEnc
         | some tgt => fits8AtK (termOff + pSize + jccLen + 2) tgt
         | none => false
       { enc with jccShort := jccS, jmpShort := jmpS }
-  | .branch producer args _ yes _ .fall =>
-      let pSize := (Encode.encodeList producer args).length
+  | .branch _ _ _ yes _ .fall =>
+      let pSize := m.prodSize
       let jccS := enc.jccShort && match startTree.get? yes.toNat with
         | some tgt => fits8AtK (termOff + pSize + 2) tgt
         | none => false
@@ -236,32 +266,32 @@ private def widenBlockK (startTree : OffsetTree) (block : Block) (enc : BlockEnc
   | .ret => enc
 
 private def widenKAux (startTree : OffsetTree) :
-    List Block → List BlockEnc → List Nat → List Nat → Bool → List BlockEnc → List BlockEnc × Bool
-  | [], _, _, _, changed, accRev => (accRev.reverse, changed)
-  | block :: blocks, enc :: encs, start :: starts, bodySz :: bodies, changed, accRev =>
-      let enc' := widenBlockK startTree block enc start bodySz
-      widenKAux startTree blocks encs starts bodies (changed || enc' != enc) (enc' :: accRev)
-  | _, _, _, _, changed, accRev => (accRev.reverse, changed)
+    List BlockMetaK → List BlockEnc → List Nat → Bool → List BlockEnc → List BlockEnc × Bool
+  | [], _, _, changed, accRev => (accRev.reverse, changed)
+  | m :: metas, enc :: encs, start :: starts, changed, accRev =>
+      let enc' := widenBlockK startTree m enc start
+      widenKAux startTree metas encs starts (changed || enc' != enc) (enc' :: accRev)
+  | _, _, _, changed, accRev => (accRev.reverse, changed)
 
-private def relaxAlignPhase1K (blocks : List Block) (aligned : Nat → Bool) (alignBytes : Nat) :
+private def relaxAlignPhase1K (metas : List BlockMetaK) (aligned : Nat → Bool) (alignBytes : Nat) :
     Nat → List BlockEnc → List BlockEnc
   | 0, encs => encs
   | fuel + 1, encs =>
-      let (starts, bodies) := scanPlanKAux blocks encs 0 [] []
-      let shrunk := relaxGeneralKAux (OffsetTree.ofList starts) blocks encs starts bodies []
-      let next := computeAlignmentK blocks aligned alignBytes shrunk
+      let starts := scanPlanKAux metas encs 0 []
+      let shrunk := relaxGeneralKAux (OffsetTree.ofList starts) metas encs starts []
+      let next := computeAlignmentK metas aligned alignBytes shrunk
       if next == encs then next
-      else relaxAlignPhase1K blocks aligned alignBytes fuel next
+      else relaxAlignPhase1K metas aligned alignBytes fuel next
 
-private def relaxAlignPhase2K (blocks : List Block) (aligned : Nat → Bool) (alignBytes : Nat) :
+private def relaxAlignPhase2K (metas : List BlockMetaK) (aligned : Nat → Bool) (alignBytes : Nat) :
     Nat → List BlockEnc → List BlockEnc
   | 0, encs => encs
   | fuel + 1, encs =>
-      let (starts, bodies) := scanPlanKAux blocks encs 0 [] []
-      let (widened, changed) := widenKAux (OffsetTree.ofList starts) blocks encs starts bodies false []
+      let starts := scanPlanKAux metas encs 0 []
+      let (widened, changed) := widenKAux (OffsetTree.ofList starts) metas encs starts false []
       if changed then
-        let next := computeAlignmentK blocks aligned alignBytes widened
-        relaxAlignPhase2K blocks aligned alignBytes fuel next
+        let next := computeAlignmentK metas aligned alignBytes widened
+        relaxAlignPhase2K metas aligned alignBytes fuel next
       else encs
 
 /-- Kernel-evaluable compact & aligned `EncodingPlan` computation. -/
@@ -272,15 +302,15 @@ def planCompactK (program : Program) (aligned : Nat → Bool) (opts : LayoutOpts
   else if opts.relaxShort && !wantAlign then
     relaxShortNoAlignK program
   else if !opts.relaxShort && wantAlign then
-    let blocks := program.blocks.toList
-    { blocks := (computeAlignmentK blocks aligned opts.alignBytes (defaultEncsK blocks.length)).toArray }
+    let metas := precomputeMetaK program.blocks.toList
+    { blocks := (computeAlignmentK metas aligned opts.alignBytes (defaultEncsK metas.length)).toArray }
   else
-    let blocks := program.blocks.toList
-    let base := relaxShortNoAlignLoopK blocks 16 (defaultEncsK blocks.length)
-    let init := computeAlignmentK blocks aligned opts.alignBytes base
-    let p1 := relaxAlignPhase1K blocks aligned opts.alignBytes 8 init
-    let p2 := relaxAlignPhase2K blocks aligned opts.alignBytes (2 * blocks.length + 1) p1
-    { blocks := (computeAlignmentK blocks aligned opts.alignBytes p2).toArray }
+    let metas := precomputeMetaK program.blocks.toList
+    let base := relaxShortNoAlignLoopK metas 16 (defaultEncsK metas.length)
+    let init := computeAlignmentK metas aligned opts.alignBytes base
+    let p1 := relaxAlignPhase1K metas aligned opts.alignBytes 8 init
+    let p2 := relaxAlignPhase2K metas aligned opts.alignBytes (2 * metas.length + 1) p1
+    { blocks := (computeAlignmentK metas aligned opts.alignBytes p2).toArray }
 
 /-- Kernel-evaluable `EncodingPlan` directly from a linearized program. -/
 def planForProgramK (program : Program) (opts : LayoutOpts := {}) : EncodingPlan :=

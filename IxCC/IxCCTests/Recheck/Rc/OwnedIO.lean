@@ -58,7 +58,7 @@ def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
   let own := if useFull then Own.Plain.Certificate.encodeFull front.fir bodies borrows uniqs
     else Own.Plain.Certificate.encodeWith bodies borrows
   pure { base := { table := front.tableCert, relevance := front.relevance, mid := front.mid
-                   alloc := allocated.outs, frames, order }
+                   alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
          own }
 
 /-! ## Edits at the first site the checker's context allows (threaded as `Mutate` threads it) -/

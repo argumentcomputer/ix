@@ -41,33 +41,29 @@ theorem emit_of_lay_finish {l : LProgram} {cfg : Config} {stacked : Stacking.Sta
     (hsym : checkSymbols stacked.exports = .ok ())
     (hfin : finish l.main stacked program exports cfg.provenance = .ok art) :
     emit l cfg = .ok art := by
-  unfold lay layWith at hlay
+  unfold lay at hlay
   simp only [bind, Except.bind, Except.mapError] at hlay
   cases hs : Stacking.run l (cfg.layouts.getD (Stacking.produce l)) cfg.reps cfg.env with
   | error e => simp [hs] at hlay
   | ok st =>
     simp only [hs] at hlay
-    cases hr : X86.Layout.runWithK (X86.Layout.tunnel st.program) st.shape
-        (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel st.program) st.shape)) cfg.layoutOpts with
-    | error e => simp [hr] at hlay
-    | ok res =>
-      obtain ⟨prog, pos, plan⟩ := res
-      simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hlay
+    cases hl : X86.Layout.run (X86.Layout.tunnel st.program) st.shape
+        (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel st.program) st.shape)) with
+    | error e => simp [hl] at hlay
+    | ok rp =>
+      obtain ⟨prog, pos⟩ := rp
+      simp only [hl, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hlay
       obtain ⟨rfl, rfl, rfl⟩ := hlay
-      have hplan : plan = X86.Layout.planForProgramK prog { relaxShort := true } := by
-        rw [hopts] at hr
-        unfold X86.Layout.runWithK at hr
-        cases hl : X86.Layout.run (X86.Layout.tunnel st.program) st.shape
-            (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel st.program) st.shape)) with
-        | error e => simp [hl, bind, Except.bind] at hr
-        | ok rp =>
-          obtain ⟨prog', pos'⟩ := rp
-          simp only [hl, bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
-          obtain ⟨rfl, rfl, rfl⟩ := hr
-          rfl
+      have hr : X86.Layout.runWithK (X86.Layout.tunnel st.program) st.shape
+          (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel st.program) st.shape))
+          cfg.layoutOpts =
+          .ok (prog, pos, X86.Layout.planForProgramK prog { relaxShort := true }) := by
+        rw [hopts]
+        unfold X86.Layout.runWithK
+        simp only [hl, bind, Except.bind, pure, Except.pure]
+        rfl
       unfold emit layWith
       simp only [bind, Except.bind, Except.mapError, hs, hr, pure, Except.pure, hsym]
-      rw [hplan]
       exact hfin
 
 /-- An emitted object is the stacked, laid-out, checked, compact-encoded and written

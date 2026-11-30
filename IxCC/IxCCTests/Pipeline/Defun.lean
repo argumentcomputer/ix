@@ -118,7 +118,7 @@ def compile (cfg : Config) (inp : Input) (mid : Lam.Program → Except String An
   let layouts := Xv.Stacking.produce r.program
   let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  let c : Cert := { alloc := r.outs, frames := layouts, order }
+  let c : Cert := { alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let root := (src.roots.head?.map (·.1)).getD default
   let (_, xl, stacked, program, exports) ← backTyped cfg lowered root c
   checkSymbols stacked.exports
@@ -557,7 +557,7 @@ def produceUnchecked (cfg : Config) (inp : Input) : Except Err Cert := do
   let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   pure { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert
-         alloc := r.outs, frames := layouts, order }
+         alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
 
 /-- What a user sees for `Decline.applyArg`, a root with a parameter of
 function type, at each surface. Closures do not cross a program boundary, so
