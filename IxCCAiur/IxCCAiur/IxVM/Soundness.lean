@@ -600,7 +600,8 @@ private theorem planInterleavedLoopCircuit_steps_witnessed
       | some q =>
         obtain ⟨emitted', ds, preOk⟩ := q
         rw [hbuild] at h; dsimp only at h
-        cases hpl : ClaimVerify.planDeclsFinalLoop (preOk && evPreOk) acc ds with
+        cases hpl : ClaimVerify.planDeclsFinalLoop
+            (ClaimVerify.effPreForDecls preOk evPreOk ds) acc ds with
         | none => rw [hpl] at h; cases h
         | some acc' =>
           rw [hpl] at h; dsimp only at h
@@ -612,13 +613,13 @@ private theorem planInterleavedLoopCircuit_steps_witnessed
           | cons d ds' =>
             dsimp only at h
             have hrev' : StepsAssumedWitnessed rt st
-                (.owned (d :: ds') (preOk && evPreOk) :: revSteps) := by
+                (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps) := by
               intro cis' hm'
               rcases List.mem_cons.mp hm' with heq | hold
               · cases heq
               · exact hrev cis' hold
             exact planInterleavedLoopCircuit_steps_witnessed rest emitted' acc'
-              (.owned (d :: ds') (preOk && evPreOk) :: revSteps)
+              (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
               planned steps hsub' hrev' h
 
 private theorem indexedFind?_isNone_of_le_ixvm {final : FinalTrie .anon} {limit limit' : Nat}
@@ -732,11 +733,11 @@ private theorem execInterleavedFinalLoop_noLateAux {ev : Evidences .anon} :
     ∀ (steps : List ClaimVerify.InterleavedStep)
       {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon},
       FinalTrieInv ctx.trie →
-      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = some (ctx', limit', env') →
+      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
       (NoLateAux ctx.trie limit' → NoLateAux ctx.trie limit)
   | [], ctx, ctx', limit, limit', _, _, _, h => by
-    have ht := Option.some.inj h
+    have ht := Except.ok.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     subst hcEq; subst hlEq
@@ -787,7 +788,7 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
       EnvModelT V .verified env →
-      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = some (ctx', limit', env') →
+      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
       limit ≤ limit' ∧
       EnvAgree ctx.trie limit' env' ∧
@@ -796,7 +797,7 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
       FinalEnvAgree env' ctx' ∧
       EnvModelT V .verified env'
   | [], ctx, ctx', limit, limit', env, env', _, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
-    have ht := Option.some.inj h
+    have ht := Except.ok.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     have heEq : env = env' := congrArg (fun p => p.2.2) ht
@@ -849,13 +850,13 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
         exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
 
 /-- **Unified interleaved compositional soundness (`3.6`)**: given `AssumedStepsSound V rt st`,
-any accepted `ClaimVerify.runInterleavedCircuit rt st = some res` establishes the full `IxCK`
+any accepted `ClaimVerify.runInterleavedCircuit rt st = .ok res` establishes the full `IxCK`
 model & consistency soundness bundle `KernelModelBundle V res.2` in every set theory `V`. -/
 theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
     {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
     {res : FinalEnv .anon × Env .anon}
     (hAsm : AssumedStepsSound V rt st)
-    (h : ClaimVerify.runInterleavedCircuit rt st = some res) :
+    (h : ClaimVerify.runInterleavedCircuit rt st = .ok res) :
     KernelModelBundle V res.2 := by
   unfold ClaimVerify.runInterleavedCircuit at h
   dsimp only at h
@@ -870,8 +871,8 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
     cases hexec : ClaimVerify.execInterleavedFinalLoop
         (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
         (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) steps with
-    | none => rw [hexec] at h; exact nomatch h
-    | some fin =>
+    | error _ => rw [hexec] at h; exact nomatch h
+    | ok fin =>
       obtain ⟨ctx', limit', env'⟩ := fin
       rw [hexec] at h
       dsimp only at h
@@ -939,8 +940,15 @@ private theorem absurd_none_eq_some {α : Type} {x : α} {P : Prop}
     (h : (none : Option α) = some x) : P :=
   nomatch h
 
-private theorem absurd_zero_eq_one {P : Prop} (h : (0 : Nat) = 1) : P :=
-  nomatch h
+private theorem absurd_diagErr_eq_one {stage detail : Nat} {P : Prop}
+    (hs : 0 < stage) (h : ClaimVerify.diagErr stage detail = 1) : P := by
+  cases stage with
+  | zero => exact absurd hs (Nat.lt_irrefl 0)
+  | succ k =>
+    unfold ClaimVerify.diagErr at h
+    have h2 : (k + 1) * 16777216 + detail = 1 := h
+    rw [Nat.succ_mul] at h2
+    omega
 
 /-- **Pure host `Check` verifier soundness (`ClaimVerify.verifyCheckPure`)**:
 whenever `verifyCheckPure` returns `some env`, `env` satisfies the full `IxCK`
@@ -1011,19 +1019,19 @@ theorem verifyCheckCircuit_sound (V : Type w) [SetTheory V]
     ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyCheckCircuit at h
   cases hp : ClaimVerify.prepareCheckCircuit validator payload with
-  | none => rw [hp] at h; exact absurd_zero_eq_one h
-  | some p =>
+  | error _ => rw [hp] at h; exact absurd_diagErr_eq_one (by decide) h
+  | ok p =>
     cases p with
     | selfContained ds ev preOk =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | none => rw [hk] at h; exact absurd_diagErr_eq_one (by decide) h
       | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res =>
+      | error _ => rw [hk] at h; exact absurd_diagErr_eq_one (by decide) h
+      | ok res =>
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
         exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
@@ -1048,19 +1056,19 @@ theorem verifyCheckEnvCircuit_sound (V : Type w) [SetTheory V]
     ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyCheckEnvCircuit at h
   cases hp : ClaimVerify.prepareCheckEnvCircuit validator payload with
-  | none => rw [hp] at h; exact absurd_zero_eq_one h
-  | some p =>
+  | error _ => rw [hp] at h; exact absurd_diagErr_eq_one (by decide) h
+  | ok p =>
     cases p with
     | selfContained ds ev preOk =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | none => rw [hk] at h; exact absurd_diagErr_eq_one (by decide) h
       | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res =>
+      | error _ => rw [hk] at h; exact absurd_diagErr_eq_one (by decide) h
+      | ok res =>
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
         exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
@@ -1085,20 +1093,20 @@ theorem verifyEvalCircuit_sound (V : Type w) [SetTheory V]
     ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyEvalCircuit at h
   cases hp : ClaimVerify.prepareEvalCircuit validator payload with
-  | none => rw [hp] at h; exact absurd_zero_eq_one h
-  | some p =>
+  | error _ => rw [hp] at h; exact absurd_diagErr_eq_one (by decide) h
+  | ok p =>
     rw [hp] at h; dsimp only at h
     cases hk0 : p.kernel with
     | selfContained ds ev preOk =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | none => rw [hk] at h; exact absurd_diagErr_eq_one (by decide) h
       | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res =>
+      | error _ => rw [hk] at h; exact absurd_diagErr_eq_one (by decide) h
+      | ok res =>
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
         exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
@@ -1120,7 +1128,7 @@ theorem verifyBindingCircuit_sound (V : Type w) [SetTheory V]
     (h : ClaimVerify.verifyBindingCircuit validator payload = 1) :
     ∃ env, KernelModelBundle V env := by
   unfold ClaimVerify.verifyBindingCircuit at h
-  repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
+  repeat any_goals (first | split at h | exact absurd_diagErr_eq_one (by decide) h | (dsimp only at h; split at h))
   all_goals exact ⟨_, runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›⟩
 
 /-- **Unified `Entry.verifyClaim` kernel-claim soundness (compositional `3.6`)**: whenever
@@ -1141,7 +1149,7 @@ theorem verifyClaim_kernel_sound (V : Type w) [SetTheory V]
   unfold Entry.verifyClaim ClaimVerify.verifyClaimCircuit at h
   dsimp only at h hKind
   cases hok : (Wire.parseClaimHeader (Wire.ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7)).ok with
-  | false => rw [hok] at h; exact absurd_zero_eq_one h
+  | false => rw [hok] at h; exact absurd_diagErr_eq_one (by decide) h
   | true =>
     rw [hok] at h; dsimp only at h
     rcases hKind with hk | hk | hk | hk <;> (rw [hk] at h; dsimp only at h)

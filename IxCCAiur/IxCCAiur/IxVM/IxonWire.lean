@@ -193,6 +193,28 @@ def quadAt (r : SplitRadix6) : Nat → Quad
   | 4 => r.d4
   | _ => r.d5
 
+/-- Map a 2-bit crumb (`0..3`) from `Ix.Kernel.byteCrumbs4` to a `Wire.Quad` digit. -/
+def quadOfCrumb : Nat → Quad
+  | 0 => .q0
+  | 1 => .q1
+  | 2 => .q2
+  | _ => .q3
+
+/-- 6-digit base-4 radix splitter (`4^6 = 4,096` buckets) lowered via `divmod_256_56`
+(`bytes_le` device hint) and `Ix.Kernel.byteCrumbs4` (`ixvm.bytes.byte_crumbs4`, single
+`UInt8::raw_bit_decomposition` lookup, ≤256 globally memoized rows). Matches `Wire.splitRadix6`
+on `d0..d5` with zero `ixcc.guess.*` channels and compiled CUDA writers. -/
+def splitRadix6Fast (w : Nat) : SplitRadix6 :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w)
+  let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w 256))
+  { d0 := quadOfCrumb c0.c0,
+    d1 := quadOfCrumb c0.c1,
+    d2 := quadOfCrumb c0.c2,
+    d3 := quadOfCrumb c0.c3,
+    d4 := quadOfCrumb c1.c0,
+    d5 := quadOfCrumb c1.c1,
+    hi := 0 }
+
 /-- Collision bucket for `AddrNatTrie` (rare 12-bit `w0` collisions, verified via `digestWordsEq`). -/
 inductive AddrNatBucket where
   | nil
@@ -245,7 +267,7 @@ def addrNatLookup (t : AddrNatTrie) (k : DigestWords) : Nat :=
     match digestWordsEq ek k with
     | true => ev
     | false => 0
-  | .branch .. => addrNatLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => addrNatLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => addrNatBucketLookup k es
 
 def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
@@ -266,7 +288,7 @@ def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -289,7 +311,7 @@ def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
 def addrNatInsert (t : AddrNatTrie) (k : DigestWords) (v : Nat) : AddrNatTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Membership check using `AddrNatTrie` as an address set (`0` = absent, `> 0` = present). -/
 def addrSetContains (t : AddrNatTrie) (k : DigestWords) : Bool :=
@@ -354,7 +376,7 @@ def blobTrieLookup (t : BlobTrie) (k : DigestWords) : Option ByteList :=
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => blobTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => blobTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => blobBucketLookup k es
 
 def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
@@ -375,7 +397,7 @@ def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -398,7 +420,7 @@ def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
 def blobTrieInsert (t : BlobTrie) (k : DigestWords) (v : ByteList) : BlobTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Model-advice key override entry: maps a channel-2 model record address to its
 `IxCK` `auxKey ... .model` / `auxKey (auxKey ... .model) (.iota j)` key, plus
@@ -461,7 +483,7 @@ def addrModelLookup (t : AddrModelTrie) (k : DigestWords) : Option ModelKeyEntry
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => addrModelLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => addrModelLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => addrModelBucketLookup k es
 
 def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
@@ -482,7 +504,7 @@ def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -505,7 +527,7 @@ def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
 def addrModelInsert (t : AddrModelTrie) (k : DigestWords) (v : ModelKeyEntry) : AddrModelTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrModelInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrModelInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Bucket list for 6-level radix `DigestWords → DigestWords` trie (`blockAddr → recBlock`). -/
 inductive AddrDigestBucket where
@@ -558,7 +580,7 @@ def addrDigestLookup (t : AddrDigestTrie) (k : DigestWords) : Option DigestWords
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => addrDigestLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => addrDigestLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => addrDigestBucketLookup k es
 
 def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
@@ -579,7 +601,7 @@ def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -602,7 +624,7 @@ def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
 def addrDigestInsert (t : AddrDigestTrie) (k : DigestWords) (v : DigestWords) : AddrDigestTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrDigestInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrDigestInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- 4-way radix index set `Nat → Bool` (`O(log_4 N)` via Tier-2 `splitQuad`). -/
 inductive IdxBoolTree where
@@ -1154,8 +1176,8 @@ mutual
 
 /-- First-order structurally recursive Ixon v5 expression decoder (`IxCK/Ixon/Codec.lean:783-848`)
 with fused 1-pass `WConstRefs` collection, zero `&&` join points, and cold arms (`3` `.recur`,
-`4` `.prj`, `10` `.letE`) out-of-lined into `parseWExprColdFuel` so the hot chip stays compact
-below `SplitFastpath`'s auto-split threshold. -/
+`4` `.prj`, `5` `.str`, `6` `.nat`, `10` `.letE`) out-of-lined into `parseWExprColdFuel` so the
+hot chip stays compact below `SplitFastpath`'s auto-split threshold. -/
 def parseWExprFuel : Nat → WConstRefs → ByteList → ParseWExpr
   | 0, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
   | fuel + 1, acc, s =>
@@ -1182,8 +1204,6 @@ def parseWExprFuel : Nat → WConstRefs → ByteList → ParseWExpr
               match pUs.ok with
               | true => { ok := true, val := .ref pRef.val pUs.vals, refs := acc', rest := pUs.rest }
               | false => { ok := false, val := .sort 0, refs := acc, rest := s }
-        | 5 => { ok := true, val := .str t.lo32, refs := recordStrBlobRefIdx acc t.lo32, rest := t.rest }
-        | 6 => { ok := true, val := .nat t.lo32, refs := recordNatBlobRefIdx acc t.lo32, rest := t.rest }
         | 7 =>
           match t.lo32 with
           | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
@@ -1206,7 +1226,8 @@ def parseWExprFuel : Nat → WConstRefs → ByteList → ParseWExpr
         | 11 => { ok := true, val := .share t.lo32, refs := acc, rest := t.rest }
         | _ => parseWExprColdFuel fuel t.flag t.lo32 acc t.rest
 
-/-- Out-of-line cold expression decoder handling `.recur` (`3`), `.prj` (`4`), and `.letE` (`10`). -/
+/-- Out-of-line cold expression decoder handling `.recur` (`3`), `.prj` (`4`), `.str` (`5`),
+`.nat` (`6`), and `.letE` (`10`). -/
 def parseWExprColdFuel : Nat → Nat → Nat → WConstRefs → ByteList → ParseWExpr
   | 0, _, _, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
   | fuel + 1, flag, lo32, acc, s =>
@@ -1229,6 +1250,8 @@ def parseWExprColdFuel : Nat → Nat → Nat → WConstRefs → ByteList → Par
         match pVal.ok with
         | true => { ok := true, val := .prj pTy.val lo32 pVal.val, refs := pVal.refs, rest := pVal.rest }
         | false => { ok := false, val := .sort 0, refs := acc, rest := s }
+    | 5 => { ok := true, val := .str lo32, refs := recordStrBlobRefIdx acc lo32, rest := s }
+    | 6 => { ok := true, val := .nat lo32, refs := recordNatBlobRefIdx acc lo32, rest := s }
     | 10 =>
       match Nat.blt lo32 16 with
       | false => { ok := false, val := .sort 0, refs := acc, rest := s }
@@ -4354,41 +4377,50 @@ mutual
 
 /-- Pre-order `BinderBlock` attachment (`IxVM/IxVM/Source/Convert.lean:388-494`):
 consumes 1 `WBinderNode` per `.lam`/`.all` and 1 `.share variant` per binder-bearing `.share`,
-reusing pre-converted `actx.st.exprTree` in O(1) for every binder-free `.share`. Cold arms
-(`.sort`, `.recur`, `.prj`, `.nat`, `.str`, `.letE`) and binder-bearing `.share` slow-paths are
-out-of-lined to keep the hot chip narrow and below `SplitFastpath`'s auto-split threshold. -/
+reusing pre-converted `actx.st.exprTree` in O(1) for every binder-free `.share`. When `nodes`
+is empty (every binder-free body/tail after the last binder), immediately delegates to narrower
+`wExprToKernelExprConvFuel` so identical binder-free subtrees share memoization with
+`buildShareTablesAux`. Cold arms (`.sort`, `.recur`, `.prj`, `.nat`, `.str`, `.letE`) and
+binder-bearing `.share` slow-paths are out-of-lined to keep the hot chip narrow. -/
 def annotateWExprWithBindersFuel
     (actx : AnnotCtx) :
     Nat → WExpr → List WBinderNode → AnnotExprRes
   | 0, _, nodes => { ok := false, expr := .bvar 0, restNodes := nodes }
   | fuel + 1, e, nodes =>
-    match e with
-    | .var i => { ok := true, expr := .bvar i, restNodes := nodes }
-    | .ref rIdx us =>
-      let conv := actx.conv
-      match idxKeyLookup conv.refKeysTree rIdx with
-      | none => { ok := false, expr := .bvar 0, restNodes := nodes }
-      | some k =>
-        match resolveUnivIdxsTree conv.univsTree us with
-        | some ls => { ok := true, expr := .const k ls, restNodes := nodes }
-        | none => { ok := false, expr := .bvar 0, restNodes := nodes }
-    | .app f a =>
-      let rF := annotateWExprWithBindersFuel actx fuel f nodes
-      match rF.ok with
-      | false => { ok := false, expr := .bvar 0, restNodes := nodes }
+    match nodes with
+    | [] =>
+      let r := wExprToKernelExprConvFuel actx.st actx.conv wExprDepthFuel e
+      match r.ok with
+      | false => { ok := false, expr := .bvar 0, restNodes := [] }
       | true =>
-        let rA := annotateWExprWithBindersFuel actx fuel a rF.restNodes
-        match rA.ok with
+        match r.hasBinder with
+        | true => { ok := false, expr := .bvar 0, restNodes := [] }
+        | false => { ok := true, expr := r.expr, restNodes := [] }
+    | nd :: nTail =>
+      match e with
+      | .var i => { ok := true, expr := .bvar i, restNodes := nodes }
+      | .ref rIdx us =>
+        let conv := actx.conv
+        match idxKeyLookup conv.refKeysTree rIdx with
+        | none => { ok := false, expr := .bvar 0, restNodes := nodes }
+        | some k =>
+          match resolveUnivIdxsTree conv.univsTree us with
+          | some ls => { ok := true, expr := .const k ls, restNodes := nodes }
+          | none => { ok := false, expr := .bvar 0, restNodes := nodes }
+      | .app f a =>
+        let rF := annotateWExprWithBindersFuel actx fuel f nodes
+        match rF.ok with
         | false => { ok := false, expr := .bvar 0, restNodes := nodes }
-        | true => { ok := true, expr := .app rF.expr rA.expr, restNodes := rA.restNodes }
-    | .lam ty body =>
-      match nodes with
-      | [] => { ok := false, expr := .bvar 0, restNodes := nodes }
-      | nd :: n0 =>
+        | true =>
+          let rA := annotateWExprWithBindersFuel actx fuel a rF.restNodes
+          match rA.ok with
+          | false => { ok := false, expr := .bvar 0, restNodes := nodes }
+          | true => { ok := true, expr := .app rF.expr rA.expr, restNodes := rA.restNodes }
+      | .lam ty body =>
         match wBinderNodeToMetaWith? actx.remapLarge actx.indLvls nd with
         | none => { ok := false, expr := .bvar 0, restNodes := nodes }
         | some mb =>
-          let rT := annotateWExprWithBindersFuel actx fuel ty n0
+          let rT := annotateWExprWithBindersFuel actx fuel ty nTail
           match rT.ok with
           | false => { ok := false, expr := .bvar 0, restNodes := nodes }
           | true =>
@@ -4396,14 +4428,11 @@ def annotateWExprWithBindersFuel
             match rB.ok with
             | false => { ok := false, expr := .bvar 0, restNodes := nodes }
             | true => { ok := true, expr := .lam rT.expr rB.expr mb, restNodes := rB.restNodes }
-    | .all ty body =>
-      match nodes with
-      | [] => { ok := false, expr := .bvar 0, restNodes := nodes }
-      | nd :: n0 =>
+      | .all ty body =>
         match wBinderNodeToMetaWith? actx.remapLarge actx.indLvls nd with
         | none => { ok := false, expr := .bvar 0, restNodes := nodes }
         | some mb =>
-          let rT := annotateWExprWithBindersFuel actx fuel ty n0
+          let rT := annotateWExprWithBindersFuel actx fuel ty nTail
           match rT.ok with
           | false => { ok := false, expr := .bvar 0, restNodes := nodes }
           | true =>
@@ -4411,15 +4440,15 @@ def annotateWExprWithBindersFuel
             match rB.ok with
             | false => { ok := false, expr := .bvar 0, restNodes := nodes }
             | true => { ok := true, expr := .forallE rT.expr rB.expr mb, restNodes := rB.restNodes }
-    | .share idx =>
-      let st := actx.st
-      match idxBoolLookup st.hasBinderTree idx with
-      | false =>
-        match idxExprLookup st.exprTree idx with
-        | none => { ok := false, expr := .bvar 0, restNodes := nodes }
-        | some ke => { ok := true, expr := ke, restNodes := nodes }
-      | true => annotShareBinderFuel actx fuel idx nodes
-    | _ => annotateWExprColdFuel actx fuel e nodes
+      | .share idx =>
+        let st := actx.st
+        match idxBoolLookup st.hasBinderTree idx with
+        | false =>
+          match idxExprLookup st.exprTree idx with
+          | none => { ok := false, expr := .bvar 0, restNodes := nodes }
+          | some ke => { ok := true, expr := ke, restNodes := nodes }
+        | true => annotShareBinderFuel actx fuel idx nodes
+      | _ => annotateWExprColdFuel actx fuel e nodes
 
 /-- Out-of-line binder-bearing `.share` attachment helper for `annotateWExprWithBindersFuel`. -/
 def annotShareBinderFuel
@@ -4521,13 +4550,16 @@ def convertRootExprCtx (actx : AnnotCtx) (rootIdx : Nat) (e : WExpr) : RootConvR
     match lookupBinderTree actx.binders.rootTree rootIdx 0 with
     | none => fail
     | some rootNodes =>
-      let rAnn := annotateWExprWithBindersFuel actx wExprDepthFuel e rootNodes
-      match rAnn.ok with
-      | false => fail
-      | true =>
-        match rAnn.restNodes with
-        | [] => { ok := true, expr := rAnn.expr, preAnnotated := true }
-        | _ :: _ => fail
+      match rootNodes with
+      | [] => fail
+      | _ :: _ =>
+        let rAnn := annotateWExprWithBindersFuel actx wExprDepthFuel e rootNodes
+        match rAnn.ok with
+        | false => fail
+        | true =>
+          match rAnn.restNodes with
+          | [] => { ok := true, expr := rAnn.expr, preAnnotated := true }
+          | _ :: _ => fail
   match annRes.ok with
   | true => annRes
   | false =>
@@ -4854,5 +4886,36 @@ private def sampleAssumedThmBytes : ByteList :=
 #guard Role.all.length == 108
 #guard Role.all.zipIdx.all (fun p => roleIdx p.1 == p.2 && roleOfIdx? p.2 == some p.1)
 #guard (roleOfIdx? 108).isNone
+
+-- splitRadix6Fast exact d0..d5 parity with Wire.splitRadix6 (zero ixcc.guess.*)
+#guard
+  let ws : List Nat :=
+    [0, 1, 2, 3, 4, 15, 16, 63, 64, 255, 256, 1023, 1024, 4095, 4096, 65535,
+     0x12345678, 0xCAFEBABE, 0xFFFFFFFF]
+  ws.all fun w =>
+    let a := splitRadix6Fast w
+    let b := Wire.splitRadix6 w
+    a.d0 == b.d0 && a.d1 == b.d1 && a.d2 == b.d2 &&
+    a.d3 == b.d3 && a.d4 == b.d4 && a.d5 == b.d5
+
+-- annotateWExprWithBindersFuel empty-nodes fast path parity (binder-free, binder-bearing, malformed)
+#guard
+  let conv : ConvCtx :=
+    { refsTree := .empty, refKeysTree := .empty, recurKeysTree := .empty,
+      univsTree := idxLevelInsert .empty 0 (.param 0), blobs := .empty }
+  let st : ShareTables := { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
+  let actx : AnnotCtx := { st, conv, binders := buildBinderTables [], remapLarge := false, indLvls := 0 }
+  let bfExpr : WExpr := .app (.var 0) (.sort 0)
+  let rBf := annotateWExprWithBindersFuel actx 16 bfExpr []
+  let rMiss := annotateWExprWithBindersFuel actx 16 sampleIdTy []
+  let rTail := annotateWExprWithBindersFuel actx 16 (.lam (.sort 0) bfExpr) [.never 0]
+  let rEmptyBlk := convertRootExprCtx
+    { st, conv, binders := buildBinderTables [{ shared := false, index := 0, variant := 0, nodes := [] }],
+      remapLarge := false, indLvls := 0 } 0 bfExpr
+  rBf.ok && rBf.restNodes.isEmpty && rBf.expr == .app (.bvar 0) (.sort (.param 0)) &&
+  !rMiss.ok &&
+  rTail.ok && rTail.restNodes.isEmpty &&
+  rTail.expr == .lam (.sort (.param 0)) (.app (.bvar 0) (.sort (.param 0))) BinderMeta.leanNever &&
+  rEmptyBlk.ok && rEmptyBlk.preAnnotated && rEmptyBlk.expr == .app (.bvar 0) (.sort (.param 0))
 
 end IxCCAiur.IxVM.IxonWire

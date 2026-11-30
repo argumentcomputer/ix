@@ -52,6 +52,21 @@ def claimKernelFuel : Nat := 1099511627776
 /-- DFS / transitive-collection step fuel (`2^40 ≥ 2^39`, `< 2^56`, enables exact `FuelErase`). -/
 def claimWalkFuel : Nat := 1099511627776
 
+/-- Encode a structured non-1 diagnostic error code `0xSSDDDDDD = (stage << 24) + detail`
+(`stage ≥ 1`, so always `≥ 0x01000000 ≠ 1`). Preserves `assert_eq!(res, 1)` identically with
+zero extra constraints on accepted proofs while surfacing the exact failing stage & constant
+index on `AssertEq` mismatch:
+- `0x01`: claim header / kind dispatch (`1` header, `2` retired/unknown, `3` wrong entry kind)
+- `0x02`: `Contains` (`1` validator, `2` treeAddr, `3` targetAddr, `4` trailing, `5` tree, `6` missing)
+- `0x03`: `Reveal` (`1` validator, `2` commAddr, `3` info, `4` binding, `5` trailing, `6` stream check)
+- `0x04`: `Check` prepare (`1..14`) / self-contained kernel (`15`)
+- `0x05`: `CheckEnv` prepare (`1..15`) / self-contained kernel (`16`)
+- `0x06`: `Eval` prepare (`1..14`) / self-contained kernel (`15`) / NF compare (`17..22`)
+- `0x07`: `Binding` (`1` validator, `2` spec, `3` bindingAddr, `4` trailing, `5` roleTable, `6` collect, `7` buildDecls, `8` kernel, `9` roleEqns)
+- `0x10`: `runInterleavedCircuit` (`0x10000001` plan, `0x10100000+limit` assumed, `0x10200000+limit` owned kernel, `0x10300000+limit'` ceiling) -/
+def diagErr (stage detail : Nat) : Nat :=
+  Nat.add (Nat.mul stage 16777216) detail
+
 /-! ## Section 1: Claim Context & `Contains` (Variant 7) -/
 
 /-- Parsed common claim context (`spec`, `binding`, optional `axioms`) as flat 8-word `DigestWords`. -/
@@ -162,26 +177,26 @@ def loadAssumptionTreeCircuit (rootAddr : DigestWords) : ParseATreeLoad :=
 in the circuit (`KernelClaim.lean:1939-1944`). Strictly first-order, flat `DigestWords`. -/
 def verifyContainsCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match Nat.beq validator 0 with
-  | false => 0
+  | false => diagErr 2 1
   | true =>
     let pTree := parseAddrWords payload
     match pTree.ok with
-    | false => 0
+    | false => diagErr 2 2
     | true =>
       let pTarget := parseAddrWords pTree.rest
       match pTarget.ok with
-      | false => 0
+      | false => diagErr 2 3
       | true =>
         match pTarget.rest with
-        | .cons _ _ => 0
+        | .cons _ _ => diagErr 2 4
         | .nil =>
           let tRes := loadAssumptionTreeCircuit pTree.addr
           match tRes.ok with
-          | false => 0
+          | false => diagErr 2 5
           | true =>
             match digestWordsInList pTarget.addr tRes.leaves with
             | true => 1
-            | false => 0
+            | false => diagErr 2 6
 
 /-! ## Section 2: `Reveal` Claim Decoder & Checker (Variant 6) -/
 
@@ -1551,27 +1566,27 @@ zero `_D_to_stream` copy) & `Wire.blake3HashWords` directly via zero-allocation 
 byte-skip (`verifyRevealStreamCircuit`). -/
 def verifyRevealCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match Nat.beq validator 0 with
-  | false => 0
+  | false => diagErr 3 1
   | true =>
     let pComm := parseAddrWords payload
     match pComm.ok with
-    | false => 0
+    | false => diagErr 3 2
     | true =>
       let pInfo := parseRevealInfo pComm.rest
       match pInfo.ok with
-      | false => 0
+      | false => diagErr 3 3
       | true =>
         let pBind := parseOptAddrWords pInfo.rest
         match pBind.ok with
-        | false => 0
+        | false => diagErr 3 4
         | true =>
           match pBind.rest with
-          | .cons _ _ => 0
+          | .cons _ _ => diagErr 3 5
           | .nil =>
             let cBytes := ioReadAuthChannel 2 pComm.addr
             match verifyRevealStreamCircuit cBytes pInfo.val pBind.hasAddr pBind.addr with
             | true => 1
-            | false => 0
+            | false => diagErr 3 6
 
 /-! ### Pure Host-Testable `Reveal` Twins (For `Fixtures.lean` Cross-Checks) -/
 
@@ -1957,7 +1972,7 @@ def constTrieLookup (t : ConstTrie) (k : DigestWords) : Option LoadedConst :=
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => constTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => constTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => constBucketLookup k es
 
 def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
@@ -1978,7 +1993,7 @@ def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -2001,7 +2016,7 @@ def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
 def constTrieInsert (t : ConstTrie) (k : DigestWords) (v : LoadedConst) : ConstTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Collision bucket for `RecsTrie` (`indProjAddr ↦ List LoadedConst`). -/
 inductive RecsBucket where
@@ -2054,7 +2069,7 @@ def recsTrieLookup (t : RecsTrie) (k : DigestWords) : List LoadedConst :=
     match digestWordsEq ek k with
     | true => ev
     | false => []
-  | .branch .. => recsTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => recsTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => recsBucketLookup k es
 
 def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
@@ -2075,7 +2090,7 @@ def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek (lc :: ev)
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -2098,7 +2113,7 @@ def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
 def recsTrieCons (t : RecsTrie) (k : DigestWords) (lc : LoadedConst) : RecsTrie :=
   match t with
   | .empty => .leaf k [lc]
-  | .leaf .. | .branch .. | .bucket .. => recsTrieConsAux k lc (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => recsTrieConsAux k lc (splitRadix6Fast k.w0) 6 0 t
 
 /-- Accumulated loaded environment (pure radix tries, zero `Std.HashMap`, zero $O(N^2)$ scans). -/
 structure LoadedEnv where
@@ -4119,6 +4134,29 @@ def resolveEvEntries (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) 
       ((r, items.1) :: tail.1, items.2 && tail.2)
     | none => tail
 
+/-- True iff `ds` contains any `Nat` div/mod/pow/shift role definition (`natDivModNames`)
+that calls `checkDivModEvidenceFinal` and therefore inspects evidence proof `BinderMeta`. -/
+def declsNeedEvPreOk : List (Declaration .anon) → Bool
+  | [] => false
+  | d :: rest =>
+    match d with
+    | .defnDecl cv _ _ =>
+      match keyListContainsFO natDivModNames cv.name with
+      | true => true
+      | false => declsNeedEvPreOk rest
+    | _ => declsNeedEvPreOk rest
+
+/-- Effective `preAnnotated` flag for owned declaration batch `ds`: only gates on `evPreOk`
+when `ds` contains a `natDivModNames` definition, preventing a missing evidence `BinderBlock`
+from tainting every other declaration in the shard. -/
+def effPreForDecls (preOk evPreOk : Bool) (ds : List (Declaration .anon)) : Bool :=
+  match preOk with
+  | false => false
+  | true =>
+    match evPreOk with
+    | true => true
+    | false => !declsNeedEvPreOk ds
+
 /-- Concrete circuit `buildDeclsFromLoaded` calling `Wire.blake3HashWords` directly
 (`O(1)` `ConstTrie` & `AddrNatTrie` lookups, returning `(ds, ev, preAnnotated)`).
 Used for self-contained claims (`optAsm = none`). -/
@@ -4170,7 +4208,7 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntriesCircuit rt st rt.evidence
-    some (ds, evRes.1, preOk && evRes.2)
+    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
 
 /-- Host-parameterized `buildDeclsFromLoaded` (`PureStore` twin for `Fixtures.lean`). -/
 def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -4215,7 +4253,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntries rt hashWordsFn st rt.evidence
-    some (ds, evRes.1, preOk && evRes.2)
+    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
 
 /-! ### Section 3b: Compositional Assumption-Frontier Environment Builder (`3.6`) -/
 
@@ -5463,7 +5501,7 @@ def planInterleavedLoopCircuit (rt : WRoleTable) (st : LoadedEnv) (evPreOk : Boo
       match buildOwnedDeclsAtCircuit rt st emitted addr with
       | none => none
       | some (emitted', ds, preOk) =>
-        let effPre := preOk && evPreOk
+        let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
@@ -5475,40 +5513,41 @@ def planInterleavedLoopCircuit (rt : WRoleTable) (st : LoadedEnv) (evPreOk : Boo
 /-- **Phase 2 of unified interleaved checking (shard-immutable `FinalEnv` executor)**:
 executes pre-planned `.assumed` (`advanceAssumedListFinal`) and `.owned`
 (`checkDeclsTrieFinalLoop`) steps against ONE shard-wide immutable `FinalEnv` pointer
-(zero `limit` column inside `CoreFinal`, full cross-declaration trace memoization). -/
+(zero `limit` column inside `CoreFinal`, full cross-declaration trace memoization).
+On failure returns `0x100000 + limit` (assumed) or `0x200000 + limit` (owned). -/
 def execInterleavedFinalLoop (ev : Evidences .anon) :
     FinalEnv .anon × Nat × Env .anon → List InterleavedStep →
-    Option (FinalEnv .anon × Nat × Env .anon)
-  | acc, [] => some acc
+    Except Nat (FinalEnv .anon × Nat × Env .anon)
+  | acc, [] => .ok acc
   | acc, step :: rest =>
     match step with
     | .assumed cis =>
       match advanceAssumedListFinal acc cis with
-      | none => none
+      | none => .error (Nat.add 1048576 acc.2.1)
       | some acc' => execInterleavedFinalLoop ev acc' rest
     | .owned ds effPre =>
       match checkDeclsTrieFinalLoop claimKernelFuel effPre ev acc ds with
-      | .error _ => none
+      | .error _ => .error (Nat.add 2097152 acc.2.1)
       | .ok acc' => execInterleavedFinalLoop ev acc' rest
 
 /-- Unified interleaved compositional kernel runner (circuit version) over ONE shard-wide
 immutable `FinalEnv` (`mkFinalTrie planned` + `execInterleavedFinalLoop` + exact final ceiling
 check `Nat.beq limit' planned.length` discharging `NoLateAux`). -/
 def runInterleavedCircuit (rt : WRoleTable) (st : LoadedEnv) :
-    Option (FinalEnv .anon × Env .anon) :=
+    Except Nat (FinalEnv .anon × Env .anon) :=
   let evRes := resolveEvEntriesCircuit rt st rt.evidence
   match planInterleavedLoopCircuit rt st evRes.2 .empty
           { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
-  | none => none
+  | none => .error 1
   | some (planned, steps) =>
     let final := mkFinalTrie planned
     let ctx0 := mkFinalEnv final 0
     match execInterleavedFinalLoop evRes.1 (ctx0, 0, Env.empty) steps with
-    | none => none
-    | some (ctx', limit', env') =>
+    | .error code => .error code
+    | .ok (ctx', limit', env') =>
       match Nat.beq limit' planned.length with
-      | true => some (ctx', env')
-      | false => none
+      | true => .ok (ctx', env')
+      | false => .error (Nat.add 3145728 limit')
 
 /-- Host-parameterized twin of `buildAssumedStandaloneRecCisCircuit`. -/
 def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -6051,7 +6090,7 @@ def planInterleavedLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
       match buildOwnedDeclsAt rt hashWordsFn st emitted addr with
       | none => none
       | some (emitted', ds, preOk) =>
-        let effPre := preOk && evPreOk
+        let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
@@ -6071,8 +6110,8 @@ def runInterleaved (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     let final := mkFinalTrie planned
     let ctx0 := mkFinalEnv final 0
     match execInterleavedFinalLoop evRes.1 (ctx0, 0, Env.empty) steps with
-    | none => none
-    | some (ctx', limit', env') =>
+    | .error _ => none
+    | .ok (ctx', limit', env') =>
       match Nat.beq limit' planned.length with
       | true => some (ctx', env')
       | false => none
@@ -6308,89 +6347,92 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
       match blockIsModeledCircuit st blockAddr lc.c ms with
       | false => { ok := true, st := st, nextWork := [] }
       | true =>
-        let payloadBytes := ioReadChannelWords 7 blockAddr
-        match payloadBytes with
-        | .nil => fail
-        | .cons _ _ =>
-          let pHead := parseModelPayloadHead payloadBytes
-          match pHead.ok with
-          | false => fail
-          | true =>
-            let recBlock := pHead.recBlock
-            let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
-              match constTrieLookup st.consts recBlock with
-              | some existing =>
-                let rRefInfo := match existing.refsExact with
-                  | true => existing.usedRefs
-                  | false => usedRefIdxsOfWConst existing.c
-                let rRefsTree := buildIdxDigestTree existing.c.refs
-                match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                | none => none
-                | some rcDeps =>
-                  let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                  some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-              | none =>
-                let recBytes := ioReadAuthChannel 2 recBlock
-                match parseWConstantWithRefs recBytes with
-                | none => none
-                | some recPC =>
-                  let recC := recPC.c
-                  match wConstIsUnsafe recC with
-                  | true => none
-                  | false =>
-                    let rRefInfo := recPC.usedRefs
-                    let rRefsTree := buildIdxDigestTree recC.refs
-                    match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                    | none => none
-                    | some rcDeps =>
-                      match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
+        match addrDigestLookup st.modelRecBlocks blockAddr with
+        | some _ => { ok := true, st := st, nextWork := [] }
+        | none =>
+          let payloadBytes := ioReadChannelWords 7 blockAddr
+          match payloadBytes with
+          | .nil => fail
+          | .cons _ _ =>
+            let pHead := parseModelPayloadHead payloadBytes
+            match pHead.ok with
+            | false => fail
+            | true =>
+              let recBlock := pHead.recBlock
+              let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
+                match constTrieLookup st.consts recBlock with
+                | some existing =>
+                  let rRefInfo := match existing.refsExact with
+                    | true => existing.usedRefs
+                    | false => usedRefIdxsOfWConst existing.c
+                  let rRefsTree := buildIdxDigestTree existing.c.refs
+                  match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+                  | none => none
+                  | some rcDeps =>
+                    let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                    some (existing.c, st, listAppendDigestWords rcDeps rImpl)
+                | none =>
+                  let recBytes := ioReadAuthChannel 2 recBlock
+                  match parseWConstantWithRefs recBytes with
+                  | none => none
+                  | some recPC =>
+                    let recC := recPC.c
+                    match wConstIsUnsafe recC with
+                    | true => none
+                    | false =>
+                      let rRefInfo := recPC.usedRefs
+                      let rRefsTree := buildIdxDigestTree recC.refs
+                      match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
                       | none => none
-                      | some rbDeps =>
-                        match loadBlobsCircuit rbDeps st.blobs with
+                      | some rcDeps =>
+                        match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
                         | none => none
-                        | some blobs' =>
-                          let recLC : LoadedConst :=
-                            { addr := recBlock, c := recC, hintTag := 0,
-                              usedRefs := rRefInfo, refsExact := true }
-                          let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                          let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                          some (recC, st1, listAppendDigestWords rcDeps rImpl)
-            match recLoad with
-            | none => fail
-            | some (recC, st1, recDeps) =>
-              match findFirstIndc 0 ms with
+                        | some rbDeps =>
+                          match loadBlobsCircuit rbDeps st.blobs with
+                          | none => none
+                          | some blobs' =>
+                            let recLC : LoadedConst :=
+                              { addr := recBlock, c := recC, hintTag := 0,
+                                usedRefs := rRefInfo, refsExact := true }
+                            let st1 := recordLoadedConst recLC { st with blobs := blobs' }
+                            let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                            some (recC, st1, listAppendDigestWords rcDeps rImpl)
+              match recLoad with
               | none => fail
-              | some (_, firstInd) =>
-                let indLvls := firstInd.lvls
-                match collectRecBlockMetaCircuit rt recBlock indLvls recC with
+              | some (recC, st1, recDeps) =>
+                match findFirstIndc 0 ms with
                 | none => fail
-                | some recMetas =>
-                  let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysCircuit rt blockAddr 0 ms
-                  let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
-                    recMetas.length (sumModelRecRules recMetas) pHead.tail
-                  match pTail.ok with
-                  | false => fail
-                  | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
-                    | none => fail
-                    | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                | some (_, firstInd) =>
+                  let indLvls := firstInd.lvls
+                  match collectRecBlockMetaCircuit rt recBlock indLvls recC with
+                  | none => fail
+                  | some recMetas =>
+                    let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysCircuit rt blockAddr 0 ms
+                    let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                      recMetas.length (sumModelRecRules recMetas) pHead.tail
+                    match pTail.ok with
+                    | false => fail
+                    | true =>
+                      match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
                       | none => fail
-                      | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                      | some mk1 =>
+                        match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
                         | none => fail
-                        | some mk3 =>
-                          match insertProjModelsIfPresent mk3 typeKeys ms pTail.tail with
+                        | some mk2 =>
+                          match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
                           | none => fail
-                          | some mk4 =>
-                            let st2 : LoadedEnv :=
-                              { st1 with
-                                adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
-                                modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-                            let nextW := listAppendWorkItem (mkWorkItems false recDeps)
-                              (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                          | some mk3 =>
+                            match insertProjModelsIfPresent mk3 typeKeys ms pTail.tail with
+                            | none => fail
+                            | some mk4 =>
+                              let st2 : LoadedEnv :=
+                                { st1 with
+                                  adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                  modelKeys := mk4
+                                  modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+                              let nextW := listAppendWorkItem (mkWorkItems false recDeps)
+                                (mkWorkItems false pHead.advice)
+                              { ok := true, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 /-- Monomorphic result of loading/expanding one DFS node in `collectCircuitFuel`. -/
@@ -6606,14 +6648,13 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
                   | none => fail
                   | some recurDeps =>
                     let st1 : LoadedEnv :=
-                      match d.kind with
-                      | .defn =>
-                        let hintTag := ioReadTagWords 3 addr
+                      match alreadyCached with
+                      | true => { st0 with blobs := blobs' }
+                      | false =>
+                        let hintTag := match d.kind with
+                          | .defn => ioReadTagWords 3 addr
+                          | .thm | .opaq => 0
                         recordLoadedConst { addr, c, hintTag } { st0 with blobs := blobs' }
-                      | .thm | .opaq =>
-                        match alreadyCached with
-                        | true => { st0 with blobs := blobs' }
-                        | false => recordLoadedConst { addr, c, hintTag := 0 } { st0 with blobs := blobs' }
                     let implDeps := implicitDepsForAssumedConst rt addr fs.refs.hasNatLit fs.refs.hasStrLit
                     let nextTodo :=
                       listAppendWorkItem (mkWorkItems false cDeps)
@@ -7276,45 +7317,46 @@ inductive PreparedKernelClaim where
   | compositional (rt : WRoleTable) (st : LoadedEnv)
 
 /-- Prepare a Variant 4 (`Check`) claim: authenticate context/role table/optional
-assumption tree, collect owned vs. assumed constants, and return `PreparedKernelClaim`. -/
-def prepareCheckCircuit (validator : Nat) (payload : ByteList) : Option PreparedKernelClaim :=
+assumption tree, collect owned vs. assumed constants, and return `PreparedKernelClaim`
+(or a sub-stage code `1..14` on failure). -/
+def prepareCheckCircuit (validator : Nat) (payload : ByteList) : Except Nat PreparedKernelClaim :=
   match isCheckValidator validator with
-  | false => none
+  | false => .error 1
   | true =>
     let pCtx := parseClaimContext payload
     match pCtx.ok with
-    | false => none
+    | false => .error 2
     | true =>
       let pTarget := parseAddrWords pCtx.rest
       match pTarget.ok with
-      | false => none
+      | false => .error 3
       | true =>
         let pAsm := parseOptAddrWords pTarget.rest
         match pAsm.ok with
-        | false => none
+        | false => .error 4
         | true =>
           match checkTrailingRest validator pAsm.rest with
-          | false => none
+          | false => .error 5
           | true =>
             match axiomsTreeOkCircuit pCtx.hasAxioms pCtx.axiomsAddr with
-            | false => none
+            | false => .error 6
             | true =>
               match loadRoleTableCircuit pCtx.bindingAddr with
-              | none => none
+              | none => .error 7
               | some rt =>
                 match addrIsInertRole rt pTarget.addr with
-                | true => none
+                | true => .error 8
                 | false =>
                   let asmRes : ParseATreeLoad :=
                     match pAsm.hasAddr with
                     | true => loadAssumptionTreeCircuit pAsm.addr
                     | false => { ok := true, leaves := .nil }
                   match asmRes.ok with
-                  | false => none
+                  | false => .error 9
                   | true =>
                     let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
                     match addrSetContains asmSet pTarget.addr with
-                    | true => none
+                    | true => .error 10
                     | false =>
                       let prepOwned : Option (AddrNatTrie × LoadedEnv) :=
                         match pAsm.hasAddr with
@@ -7322,7 +7364,7 @@ def prepareCheckCircuit (validator : Nat) (payload : ByteList) : Option Prepared
                         | true =>
                           collectOwnedSetCircuitFuel rt asmSet claimWalkFuel [pTarget.addr] .empty default
                       match prepOwned with
-                      | none => none
+                      | none => .error 11
                       | some (ownedSet, st0) =>
                         let useAsmSkipHint : Bool :=
                           match pAsm.hasAddr with
@@ -7330,87 +7372,88 @@ def prepareCheckCircuit (validator : Nat) (payload : ByteList) : Option Prepared
                           | true => Nat.beq (ioReadTagWords 8 zeroDigestWords) 1
                         match collectCircuitFuel rt pAsm.hasAddr false useAsmSkipHint asmSet ownedSet claimWalkFuel
                                 [.enter pTarget.addr false] .empty st0 with
-                        | none => none
+                        | none => .error 12
                         | some st =>
                           match addrSetContains st.assumedSet pTarget.addr with
-                          | true => none
+                          | true => .error 13
                           | false =>
                             match pAsm.hasAddr with
                             | false =>
                               match buildDeclsFromLoadedCircuit rt st with
-                              | none => none
-                              | some (ds, ev, preOk) => some (.selfContained ds ev preOk)
-                            | true => some (.compositional rt st)
+                              | none => .error 14
+                              | some (ds, ev, preOk) => .ok (.selfContained ds ev preOk)
+                            | true => .ok (.compositional rt st)
 
 /-- Deterministic assumption-frontier extractor for Variant 4 (`Check`):
 returns `some (rt, st)` iff `optAsm = some _` and preparation succeeds, else `none`. -/
 def checkFrontier (validator : Nat) (payload : ByteList) : Option (WRoleTable × LoadedEnv) :=
   match prepareCheckCircuit validator payload with
-  | some (.compositional rt st) => some (rt, st)
-  | some (.selfContained _ _ _) | none => none
+  | .ok (.compositional rt st) => some (rt, st)
+  | .ok (.selfContained _ _ _) | .error _ => none
 
 /-- Variant 4 (`Check`) circuit verifier (strictly first-order, flat `DigestWords` + radix tries;
 unified interleaved compositional checking via `runInterleavedCircuit` when `optAsm = some _`). -/
 def verifyCheckCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match prepareCheckCircuit validator payload with
-  | none => 0
-  | some (.selfContained ds ev preOk) =>
+  | .error sub => diagErr 4 sub
+  | .ok (.selfContained ds ev preOk) =>
     match runCertifiedKernelTrie preOk ev ds with
     | some _ => 1
-    | none => 0
-  | some (.compositional rt st) =>
+    | none => diagErr 4 15
+  | .ok (.compositional rt st) =>
     match runInterleavedCircuit rt st with
-    | some _ => 1
-    | none => 0
+    | .ok _ => 1
+    | .error sub => diagErr 16 sub
 
 /-- Prepare a Variant 5 (`CheckEnv`) claim: authenticate context/role table/owned tree/optional
-assumption tree, enforce strict owned ∪ assumed containment, and return `PreparedKernelClaim`. -/
-def prepareCheckEnvCircuit (validator : Nat) (payload : ByteList) : Option PreparedKernelClaim :=
+assumption tree, enforce strict owned ∪ assumed containment, and return `PreparedKernelClaim`
+(or a sub-stage code `1..15` on failure). -/
+def prepareCheckEnvCircuit (validator : Nat) (payload : ByteList) : Except Nat PreparedKernelClaim :=
   match isCheckValidator validator with
-  | false => none
+  | false => .error 1
   | true =>
     let pCtx := parseClaimContext payload
     match pCtx.ok with
-    | false => none
+    | false => .error 2
     | true =>
       let pRoot := parseAddrWords pCtx.rest
       match pRoot.ok with
-      | false => none
+      | false => .error 3
       | true =>
         let pAsm := parseOptAddrWords pRoot.rest
         match pAsm.ok with
-        | false => none
+        | false => .error 4
         | true =>
           match checkTrailingRest validator pAsm.rest with
-          | false => none
+          | false => .error 5
           | true =>
             match axiomsTreeOkCircuit pCtx.hasAxioms pCtx.axiomsAddr with
-            | false => none
+            | false => .error 6
             | true =>
               match loadRoleTableCircuit pCtx.bindingAddr with
-              | none => none
+              | none => .error 7
               | some rt =>
                 let rootRes := loadAssumptionTreeCircuit pRoot.addr
                 match rootRes.ok with
-                | false => none
+                | false => .error 8
                 | true =>
                   match rootRes.leaves with
-                  | .nil => none
+                  | .nil => .error 9
                   | ownedLeaves =>
                     let ownedList := digestWordsListToList ownedLeaves
                     match anyAddrIsInertRole rt ownedList with
-                    | true => none
+                    | true => .error 10
                     | false =>
                       let asmRes : ParseATreeLoad :=
                         match pAsm.hasAddr with
                         | true => loadAssumptionTreeCircuit pAsm.addr
                         | false => { ok := true, leaves := .nil }
                       match asmRes.ok with
-                      | false => none
+                      | false => .error 11
                       | true =>
                         let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
                         match anyDigestInSet asmSet ownedList with
-                        | true => none
+                        | true => .error 12
                         | false =>
                           let ownedSet := addrSetOfDigestWordsList .empty ownedLeaves
                           let useAsmSkipHint : Bool :=
@@ -7419,38 +7462,38 @@ def prepareCheckEnvCircuit (validator : Nat) (payload : ByteList) : Option Prepa
                             | true => Nat.beq (ioReadTagWords 8 zeroDigestWords) 1
                           match collectCircuitFuel rt pAsm.hasAddr pAsm.hasAddr useAsmSkipHint asmSet ownedSet claimWalkFuel
                                   (mkWorkItems pAsm.hasAddr ownedList) .empty default with
-                          | none => none
+                          | none => .error 13
                           | some st =>
                             match anyDigestInSet st.assumedSet ownedList with
-                            | true => none
+                            | true => .error 14
                             | false =>
                               match pAsm.hasAddr with
                               | false =>
                                 match buildDeclsFromLoadedCircuit rt st with
-                                | none => none
-                                | some (ds, ev, preOk) => some (.selfContained ds ev preOk)
-                              | true => some (.compositional rt st)
+                                | none => .error 15
+                                | some (ds, ev, preOk) => .ok (.selfContained ds ev preOk)
+                              | true => .ok (.compositional rt st)
 
 /-- Deterministic assumption-frontier extractor for Variant 5 (`CheckEnv`):
 returns `some (rt, st)` iff `optAsm = some _` and preparation succeeds, else `none`. -/
 def checkEnvFrontier (validator : Nat) (payload : ByteList) : Option (WRoleTable × LoadedEnv) :=
   match prepareCheckEnvCircuit validator payload with
-  | some (.compositional rt st) => some (rt, st)
-  | some (.selfContained _ _ _) | none => none
+  | .ok (.compositional rt st) => some (rt, st)
+  | .ok (.selfContained _ _ _) | .error _ => none
 
 /-- Variant 5 (`CheckEnv`) circuit verifier (strictly first-order, flat `DigestWords` + radix tries;
 unified interleaved compositional checking via `runInterleavedCircuit` when `optAsm = some _`). -/
 def verifyCheckEnvCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match prepareCheckEnvCircuit validator payload with
-  | none => 0
-  | some (.selfContained ds ev preOk) =>
+  | .error sub => diagErr 5 sub
+  | .ok (.selfContained ds ev preOk) =>
     match runCertifiedKernelTrie preOk ev ds with
     | some _ => 1
-    | none => 0
-  | some (.compositional rt st) =>
+    | none => diagErr 5 16
+  | .ok (.compositional rt st) =>
     match runInterleavedCircuit rt st with
-    | some _ => 1
-    | none => 0
+    | .ok _ => 1
+    | .error sub => diagErr 16 sub
 
 /-- Extract `(cv, val)` from an `Eval` input constant (defn or thm), pure 1-arg `match`. -/
 def evalInputConst? : Option (ConstantInfo .anon) → Option (ConstantVal .anon × Ix.Kernel.Expr .anon)
@@ -7482,23 +7525,23 @@ def evalOutputConst? : Option (ConstantInfo .anon) → Option (ConstantVal .anon
 (O(log N) `finalFind?` lookup, FuelErase-ready `whnfFinal`) modulo binder metadata (`exprErasePwEqFO`). -/
 def checkEvalEnvPair (ctx : FinalEnv .anon) (inKey outKey : Key .anon) : Nat :=
   match evalInputConst? (finalFind? ctx.trie inKey) with
-  | none => 0
+  | none => diagErr 6 17
   | some pIn =>
     match evalOutputConst? (finalFind? ctx.trie outKey) with
-    | none => 0
+    | none => diagErr 6 18
     | some pOut =>
       match Nat.beq pIn.1.levelParams.length pOut.1.levelParams.length with
-      | false => 0
+      | false => diagErr 6 19
       | true =>
         match exprErasePwEqFO pIn.1.type pOut.1.type with
-        | false => 0
+        | false => diagErr 6 20
         | true =>
           match evalNfFuel ctx claimKernelFuel 0 pIn.2 with
-          | none => 0
+          | none => diagErr 6 21
           | some nf =>
             match exprErasePwEqFO nf pOut.2 with
             | true => 1
-            | false => 0
+            | false => diagErr 6 22
 
 /-- Prepared payload of a Variant 3 (`Eval`) claim. -/
 structure PreparedEvalClaim where
@@ -7506,45 +7549,45 @@ structure PreparedEvalClaim where
   inKey : Key .anon
   outKey : Key .anon
 
-def prepareEvalCircuit (validator : Nat) (payload : ByteList) : Option PreparedEvalClaim :=
+def prepareEvalCircuit (validator : Nat) (payload : ByteList) : Except Nat PreparedEvalClaim :=
   match Nat.beq validator 3 with
-  | false => none
+  | false => .error 1
   | true =>
     let pCtx := parseClaimContext payload
     match pCtx.ok with
-    | false => none
+    | false => .error 2
     | true =>
       let pIn := parseAddrWords pCtx.rest
       match pIn.ok with
-      | false => none
+      | false => .error 3
       | true =>
         let pOut := parseAddrWords pIn.rest
         match pOut.ok with
-        | false => none
+        | false => .error 4
         | true =>
           let pAsm := parseOptAddrWords pOut.rest
           match pAsm.ok with
-          | false => none
+          | false => .error 5
           | true =>
             match pAsm.rest with
-            | .cons _ _ => none
+            | .cons _ _ => .error 6
             | .nil =>
               match axiomsTreeOkCircuit pCtx.hasAxioms pCtx.axiomsAddr with
-              | false => none
+              | false => .error 7
               | true =>
                 match loadRoleTableCircuit pCtx.bindingAddr with
-                | none => none
+                | none => .error 8
                 | some rt =>
                   let asmRes : ParseATreeLoad :=
                     match pAsm.hasAddr with
                     | true => loadAssumptionTreeCircuit pAsm.addr
                     | false => { ok := true, leaves := .nil }
                   match asmRes.ok with
-                  | false => none
+                  | false => .error 9
                   | true =>
                     let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
                     match addrSetContains asmSet pIn.addr || addrSetContains asmSet pOut.addr with
-                    | true => none
+                    | true => .error 10
                     | false =>
                       let prepOwned : Option (AddrNatTrie × LoadedEnv) :=
                         match pAsm.hasAddr with
@@ -7553,7 +7596,7 @@ def prepareEvalCircuit (validator : Nat) (payload : ByteList) : Option PreparedE
                           collectOwnedSetCircuitFuel rt asmSet claimWalkFuel
                             [pIn.addr, pOut.addr] .empty default
                       match prepOwned with
-                      | none => none
+                      | none => .error 11
                       | some (ownedSet, st0) =>
                         let useAsmSkipHint : Bool :=
                           match pAsm.hasAddr with
@@ -7561,83 +7604,83 @@ def prepareEvalCircuit (validator : Nat) (payload : ByteList) : Option PreparedE
                           | true => Nat.beq (ioReadTagWords 8 zeroDigestWords) 1
                         match collectCircuitFuel rt pAsm.hasAddr false useAsmSkipHint asmSet ownedSet claimWalkFuel
                                 [.enter pIn.addr false, .enter pOut.addr false] .empty st0 with
-                        | none => none
+                        | none => .error 12
                         | some st =>
                           match addrSetContains st.assumedSet pIn.addr ||
                                 addrSetContains st.assumedSet pOut.addr with
-                          | true => none
+                          | true => .error 13
                           | false =>
                             let inKey := keyOfAddr rt pIn.addr
                             let outKey := keyOfAddr rt pOut.addr
                             match pAsm.hasAddr with
                             | false =>
                               match buildDeclsFromLoadedCircuit rt st with
-                              | none => none
+                              | none => .error 14
                               | some (ds, ev, preOk) =>
-                                some { kernel := .selfContained ds ev preOk, inKey, outKey }
+                                .ok { kernel := .selfContained ds ev preOk, inKey, outKey }
                             | true =>
-                              some { kernel := .compositional rt st, inKey, outKey }
+                              .ok { kernel := .compositional rt st, inKey, outKey }
 
 /-- Deterministic assumption-frontier extractor for Variant 3 (`Eval`). -/
 def evalFrontier (validator : Nat) (payload : ByteList) : Option (WRoleTable × LoadedEnv) :=
   match prepareEvalCircuit validator payload with
-  | some p =>
+  | .ok p =>
     match p.kernel with
     | .compositional rt st => some (rt, st)
     | .selfContained _ _ _ => none
-  | none => none
+  | .error _ => none
 
 /-- Variant 3 (`Eval`, `validator == 3`) circuit verifier (strictly first-order, flat `DigestWords`;
 unified interleaved compositional checking via `runInterleavedCircuit` when `optAsm = some _`). -/
 def verifyEvalCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match prepareEvalCircuit validator payload with
-  | none => 0
-  | some p =>
+  | .error sub => diagErr 6 sub
+  | .ok p =>
     match p.kernel with
     | .selfContained ds ev preOk =>
       match runCertifiedKernelTrie preOk ev ds with
-      | none => 0
+      | none => diagErr 6 15
       | some res => checkEvalEnvPair res.1 p.inKey p.outKey
     | .compositional rt st =>
       match runInterleavedCircuit rt st with
-      | none => 0
-      | some res => checkEvalEnvPair res.1 p.inKey p.outKey
+      | .error sub => diagErr 16 sub
+      | .ok res => checkEvalEnvPair res.1 p.inKey p.outKey
 
 /-- Variant 10 (`Binding`, `validator == 3`) circuit verifier (strictly first-order, flat `DigestWords`). -/
 def verifyBindingCircuit (validator : Nat) (payload : ByteList) : Nat :=
   match Nat.beq validator 3 with
-  | false => 0
+  | false => diagErr 7 1
   | true =>
     let pSpec := parseAddrWords payload
     match pSpec.ok && digestWordsEq pSpec.addr specDigestWords with
-    | false => 0
+    | false => diagErr 7 2
     | true =>
       let pBind := parseAddrWords pSpec.rest
       match pBind.ok with
-      | false => 0
+      | false => diagErr 7 3
       | true =>
         match pBind.rest with
-        | .cons _ _ => 0
+        | .cons _ _ => diagErr 7 4
         | .nil =>
           match loadRoleTableCircuit pBind.addr with
-          | none => 0
+          | none => diagErr 7 5
           | some rt =>
             let roleAddrs := bindingAddrs rt.bound
             let evAddrs := collectEvProofAddrs rt.evidence
             match collectCircuitFuel rt false false false .empty .empty claimWalkFuel
                     (listAppendWorkItem (mkWorkItems false roleAddrs) (mkWorkItems false evAddrs))
                     .empty default with
-            | none => 0
+            | none => diagErr 7 6
             | some st =>
               match buildDeclsFromLoadedCircuit rt st with
-              | none => 0
+              | none => diagErr 7 7
               | some (ds, ev, preOk) =>
                 match runCertifiedKernelTrie preOk ev ds with
-                | none => 0
+                | none => diagErr 7 8
                 | some res =>
                   match checkRoleEquationsPure res.1 rt ev with
                   | true => 1
-                  | false => 0
+                  | false => diagErr 7 9
 
 /-- Deterministic assumption-frontier extractor for `verifyClaimCircuit`:
 returns `some (rt, st)` iff the claim carries an `optAsm = some _` frontier and preparation
@@ -7659,12 +7702,12 @@ def claimFrontier (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Option (WRoleTable × Loaded
 reads & authenticates the claim stream against `[d0..d7]` via fused `Wire.ioReadAuthClaim`
 (zero `_D_to_stream` copy), parses the exact TagN(4) header, dispatches all 6 valid claim
 variants (`3=Eval`, `4=Check`, `5=CheckEnv`, `6=Reveal`, `7=Contains`, `10=Binding`), and
-rejects variant `9` and any malformed/unauthenticated claim with `0`. -/
+rejects variant `9` and any malformed/unauthenticated claim with a structured non-1 `diagErr`. -/
 def verifyClaimCircuit (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   let claimBytes := ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7
   let hdr := parseClaimHeader claimBytes
   match hdr.ok with
-  | false => 0
+  | false => diagErr 1 1
   | true =>
     match hdr.kind with
     | .eval => verifyEvalCircuit hdr.validator hdr.rest
@@ -7673,7 +7716,7 @@ def verifyClaimCircuit (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
     | .reveal => verifyRevealCircuit hdr.validator hdr.rest
     | .contains => verifyContainsCircuit hdr.validator hdr.rest
     | .binding => verifyBindingCircuit hdr.validator hdr.rest
-    | .retired | .unknown => 0
+    | .retired | .unknown => diagErr 1 2
 
 /-- **Standalone `Contains`-only `IxVM::verify_claim` ABI entrypoint** (strictly first-order,
 fused `ioReadAuthClaim`, flat `DigestWords`, zero `byteListLen` pre-walk). -/
@@ -7681,11 +7724,11 @@ def verifyContainsEntry (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   let claimBytes := ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7
   let hdr := parseClaimHeader claimBytes
   match hdr.ok with
-  | false => 0
+  | false => diagErr 1 1
   | true =>
     match hdr.kind with
     | .contains => verifyContainsCircuit hdr.validator hdr.rest
-    | _ => 0
+    | _ => diagErr 1 3
 
 /-- **Standalone `Reveal`-only `IxVM::verify_claim` ABI entrypoint** (fused `ioReadAuthClaim` +
 `ioReadAuthChannel`, zero-allocation streaming byte-skip, flat `DigestWords`, Tier-2 `unpackBits9`). -/
@@ -7693,11 +7736,11 @@ def verifyRevealEntry (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   let claimBytes := ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7
   let hdr := parseClaimHeader claimBytes
   match hdr.ok with
-  | false => 0
+  | false => diagErr 1 1
   | true =>
     match hdr.kind with
     | .reveal => verifyRevealCircuit hdr.validator hdr.rest
-    | _ => 0
+    | _ => diagErr 1 3
 
 /-! ## Section 7: Pure Host-Testable Witness Store Twin (For Real Fixture `#guard` Tests) -/
 
@@ -7825,84 +7868,87 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
       match blockIsModeled hashWordsFn st blockAddr lc.c ms with
       | false => { ok := true, st := st, nextWork := [] }
       | true =>
-        match storeLookupBytesWords blockAddr store.models with
-        | none => fail
-        | some .nil => fail
-        | some payloadBytes =>
-          let pHead := parseModelPayloadHead payloadBytes
-          match pHead.ok with
-          | false => fail
-          | true =>
-            let recBlock := pHead.recBlock
-            let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
-              match constTrieLookup st.consts recBlock with
-              | some existing =>
-                let rRefInfo := usedRefIdxsOfWConst existing.c
-                let rRefsTree := buildIdxDigestTree existing.c.refs
-                match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                | none => none
-                | some rcDeps =>
-                  let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                  some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-              | none =>
-                match storeLookupBytesWords recBlock store.consts with
-                | none => none
-                | some recBytes =>
-                  if !digestWordsEq (hashWordsFn recBytes) recBlock then none
-                  else match parseWConstantExact recBytes with
+        match addrDigestLookup st.modelRecBlocks blockAddr with
+        | some _ => { ok := true, st := st, nextWork := [] }
+        | none =>
+          match storeLookupBytesWords blockAddr store.models with
+          | none => fail
+          | some .nil => fail
+          | some payloadBytes =>
+            let pHead := parseModelPayloadHead payloadBytes
+            match pHead.ok with
+            | false => fail
+            | true =>
+              let recBlock := pHead.recBlock
+              let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
+                match constTrieLookup st.consts recBlock with
+                | some existing =>
+                  let rRefInfo := usedRefIdxsOfWConst existing.c
+                  let rRefsTree := buildIdxDigestTree existing.c.refs
+                  match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
                   | none => none
-                  | some recC =>
-                    if wConstIsUnsafe recC then none
-                    else
-                      let rRefInfo := usedRefIdxsOfWConst recC
-                      let rRefsTree := buildIdxDigestTree recC.refs
-                      match resolveRefAddrsTree rRefsTree rRefInfo.constRefs,
-                            resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
-                      | some rcDeps, some rbDeps =>
-                        match loadBlobsPure store hashWordsFn rbDeps st.blobs with
-                        | none => none
-                        | some blobs' =>
-                          let recLC : LoadedConst := { addr := recBlock, c := recC, hintTag := 0 }
-                          let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                          let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                          some (recC, st1, listAppendDigestWords rcDeps rImpl)
-                      | _, _ => none
-            match recLoad with
-            | none => fail
-            | some (recC, st1, recDeps) =>
-              match findFirstIndc 0 ms with
+                  | some rcDeps =>
+                    let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                    some (existing.c, st, listAppendDigestWords rcDeps rImpl)
+                | none =>
+                  match storeLookupBytesWords recBlock store.consts with
+                  | none => none
+                  | some recBytes =>
+                    if !digestWordsEq (hashWordsFn recBytes) recBlock then none
+                    else match parseWConstantExact recBytes with
+                    | none => none
+                    | some recC =>
+                      if wConstIsUnsafe recC then none
+                      else
+                        let rRefInfo := usedRefIdxsOfWConst recC
+                        let rRefsTree := buildIdxDigestTree recC.refs
+                        match resolveRefAddrsTree rRefsTree rRefInfo.constRefs,
+                              resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
+                        | some rcDeps, some rbDeps =>
+                          match loadBlobsPure store hashWordsFn rbDeps st.blobs with
+                          | none => none
+                          | some blobs' =>
+                            let recLC : LoadedConst := { addr := recBlock, c := recC, hintTag := 0 }
+                            let st1 := recordLoadedConst recLC { st with blobs := blobs' }
+                            let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                            some (recC, st1, listAppendDigestWords rcDeps rImpl)
+                        | _, _ => none
+              match recLoad with
               | none => fail
-              | some (_, firstInd) =>
-                let indLvls := firstInd.lvls
-                match collectRecBlockMeta rt hashWordsFn recBlock indLvls recC with
+              | some (recC, st1, recDeps) =>
+                match findFirstIndc 0 ms with
                 | none => fail
-                | some recMetas =>
-                  let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt hashWordsFn blockAddr 0 ms
-                  let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
-                    recMetas.length (sumModelRecRules recMetas) pHead.tail
-                  match pTail.ok with
-                  | false => fail
-                  | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
-                    | none => fail
-                    | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                | some (_, firstInd) =>
+                  let indLvls := firstInd.lvls
+                  match collectRecBlockMeta rt hashWordsFn recBlock indLvls recC with
+                  | none => fail
+                  | some recMetas =>
+                    let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt hashWordsFn blockAddr 0 ms
+                    let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                      recMetas.length (sumModelRecRules recMetas) pHead.tail
+                    match pTail.ok with
+                    | false => fail
+                    | true =>
+                      match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
                       | none => fail
-                      | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                      | some mk1 =>
+                        match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
                         | none => fail
-                        | some mk3 =>
-                          match insertProjModelsIfPresent mk3 typeKeys ms pTail.tail with
+                        | some mk2 =>
+                          match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
                           | none => fail
-                          | some mk4 =>
-                            let st2 : LoadedEnv :=
-                              { st1 with
-                                adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
-                                modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-                            let nextW := listAppendWorkItem (mkWorkItems false recDeps)
-                              (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                          | some mk3 =>
+                            match insertProjModelsIfPresent mk3 typeKeys ms pTail.tail with
+                            | none => fail
+                            | some mk4 =>
+                              let st2 : LoadedEnv :=
+                                { st1 with
+                                  adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                  modelKeys := mk4
+                                  modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+                              let nextW := listAppendWorkItem (mkWorkItems false recDeps)
+                                (mkWorkItems false pHead.advice)
+                              { ok := true, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def loadBlockCachedPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)
@@ -8034,13 +8080,12 @@ def collectAssumedNodePure (store : PureStore) (hashWordsFn : ByteList → Diges
               | none => fail
               | some recurDeps =>
                 let st1 : LoadedEnv :=
-                  match d.kind with
-                  | .defn =>
-                    let hintTag := storeLookupTagWords addr store.tags
+                  if alreadyCached then { st0 with blobs := blobs' }
+                  else
+                    let hintTag := match d.kind with
+                      | .defn => storeLookupTagWords addr store.tags
+                      | .thm | .opaq => 0
                     recordLoadedConst { addr, c, hintTag } { st0 with blobs := blobs' }
-                  | .thm | .opaq =>
-                    if alreadyCached then { st0 with blobs := blobs' }
-                    else recordLoadedConst { addr, c, hintTag := 0 } { st0 with blobs := blobs' }
                 let implDeps := implicitDepsForAssumedConst rt addr fs.refs.hasNatLit fs.refs.hasStrLit
                 let nextTodo :=
                   listAppendWorkItem (mkWorkItems false cDeps)
@@ -8420,5 +8465,21 @@ def verifyBindingPure (store : PureStore) (hashFn : ByteList → ByteList)
                 match checkRoleEquationsPure ctx rt ev with
                 | true => some env
                 | false => none
+
+-- effPreForDecls: missing evidence BinderBlock (evPreOk = false) only taints natDivModNames decls
+#guard
+  let dOther : Declaration .anon :=
+    .defnDecl { name := natAddName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
+  let dDiv : Declaration .anon :=
+    .defnDecl { name := natDivName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
+  effPreForDecls true false [dOther] == true &&
+  effPreForDecls true false [dDiv] == false &&
+  effPreForDecls true true [dDiv] == true &&
+  effPreForDecls false true [dOther] == false
+
+-- diagErr structured hex failure codes (always ≠ 1)
+#guard diagErr 1 1 == 0x01000001 &&
+       diagErr 5 13 == 0x0500000D &&
+       diagErr 16 (2097152 + 42) == 0x1020002A
 
 end IxCCAiur.IxVM.ClaimVerify
