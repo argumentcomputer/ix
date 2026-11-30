@@ -444,6 +444,7 @@
   "IxCC.Lam.Erase.Limb",
   "IxCC.Lam.Erase.ProgWF",
   "IxCC.Lam.Erase.Proof.Apply",
+  "IxCC.Lam.Erase.Proof.ArrConv",
   "IxCC.Lam.Erase.Proof.ArrHead",
   "IxCC.Lam.Erase.Proof.Bind",
   "IxCC.Lam.Erase.Proof.Build",
@@ -1956,8 +1957,7 @@
  "correct_axiom_sha256":
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
- "baseline":
- "jcb/ep1-erase-prims: array heads erase to Lam.Prim.arr (F6a) on src-prims",
+ "baseline": "jcb/ep1-erase-prims",
  "axiom_sha256":
  "fad6bfb484c08fabdab2c913f1cdc2a9f479aedb7305e9e3ea366f32a1a448d0",
  "axiom_count": 8355}

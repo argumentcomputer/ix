@@ -1205,7 +1205,10 @@
     "IxCCTests.Fixtures.SortPoly"]},
   "IxCCTests.Lam.Arrays":
   {"path": "IxCCTests/Lam/Arrays.lean",
-   "imports": ["IxCCTests.Lam.Support", "IxCCTests.Src.ArrayRules"]},
+   "imports":
+   ["IxCCTests.Lam.Support",
+    "IxCCTests.Src.ArrayRules",
+    "IxCCTests.Src.Relevance.Checker"]},
   "IxCCTests.KernelFront.Run":
   {"path": "IxCCTests/KernelFront/Run.lean",
    "imports":
@@ -8608,7 +8611,7 @@
    "imports": ["IxCC.Lam.Erase.Proof.SimBase", "IxCC.Lam.Erase.Proof.Values"]},
   "IxCC.Lam.Erase.Proof.Elim":
   {"path": "IxCC/Lam/Erase/Proof/Elim.lean",
-   "imports": ["IxCC.Lam.Erase.Proof.Select"]},
+   "imports": ["IxCC.Lam.Erase.Proof.Select", "IxCC.Lam.Erase.Proof.ArrConv"]},
   "IxCC.Lam.Erase.Proof.Correct":
   {"path": "IxCC/Lam/Erase/Proof/Correct.lean",
    "imports":
