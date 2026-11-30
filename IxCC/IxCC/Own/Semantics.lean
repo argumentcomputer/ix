@@ -121,9 +121,10 @@ inductive PVal where
   | arr (xs : List PVal)
   deriving Inhabited
 
-def PVal.asNat : PVal → Option Nat
-  | .val (.lit (.nat n)) => some n
-  | _ => none
+/-- A pending value as a natural: a literal or a natural's leaf cell (`RVal.natIn`). -/
+def PVal.asNat (H : Heap) : PVal → Option Nat
+  | .val v => v.natIn H
+  | .arr _ => none
 
 def PVal.asArr (H : Heap) : PVal → Option (List PVal)
   | .val v => (v.asArr H).map (·.map .val)
@@ -132,7 +133,7 @@ def PVal.asArr (H : Heap) : PVal → Option (List PVal)
 /-- The array primitives' value model over pending values in heap `H`. -/
 def pmodel (H : Heap) : Sem.ValModel PVal where
   nat n := .val (.lit (.nat n))
-  asNat := PVal.asNat
+  asNat := PVal.asNat H
   arr := .arr
   asArr := PVal.asArr H
   list _ := .val .erased

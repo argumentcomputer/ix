@@ -8,13 +8,12 @@ returned (`imm`), read (`read`) or consumed (`consume`); the result is an immedi
 value the caller owns (`fresh`) or a field of an argument not yet incremented (`borrowed`); and
 `release` says whether the primitive may free a cell.
 
-A signature replaces the rule "every argument and the result of a primitive is an immediate",
-which is true of the primitives of today (`Lam.Prim`: `Nat` and fixed-width word operations, read
-as `Nat` literals) and of no primitive over a heap value. Today's rule is the signature
-`PrimSig.scalar`, which `lamSig` gives every primitive: the checker's step under it is the old
-step (`primStep_conservative`, `Proof/Owned/PrimStep.lean`), and the semantic contract a
-signature has to meet is `PrimSig.PureSound` (`Proof/Owned/Rhs.lean`), met by `lamSig`
-(`lamSig_pureSound`). Design: `plans/ONE-PIPELINE.md`, section 3.2. -/
+A signature replaces the rule "every argument and the result of a primitive is an immediate"
+(`PrimSig.scalar`), which held while every natural was a literal below `2^63`. With `Nat`
+arbitrary precision a natural at or above `2^63` that a primitive computes is a counted leaf cell
+(`Own.natBody`, design section 4.1), so `lamSig` gives every scalar primitive `PrimSig.bigNat`:
+operands read, a `Nat`-valued result owned (`Own.Plain.evalPrim` is the meaning it is checked
+against). Design: `plans/ONE-PIPELINE.md`, sections 3.2 and 4. -/
 
 set_option autoImplicit false
 
@@ -79,8 +78,12 @@ def scalarImmResult : Lam.Prim → Bool
   | .word .. => true
   | _ => false
 
-/-- Today's primitives under today's representation (`Nat` below `2^63`, words tagged). -/
-def lamSig (_op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.scalar arity
+/-- **The signature of a scalar primitive** with `Nat` arbitrary precision (design section 4.1):
+every operand is read (it may be a natural's leaf cell); a `Nat`-valued result is owned and
+statically unique (it may be a fresh cell), a `Bool` or a word an immediate. The signature
+`PrimSig.scalar` of the earlier representation (every operand and result a literal below `2^63`)
+is no longer given: a primitive that succeeded need not have read literals. -/
+def lamSig (op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.bigNat arity (scalarImmResult op)
 
 /-- **The signatures of the array primitives** (design `Ownership.lean`, `arrSig`). An index, a
 count, an offset or a capacity is read (a `Nat`). An array is read by the operations that only

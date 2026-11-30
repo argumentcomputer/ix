@@ -126,14 +126,44 @@ section
 
 variable {H : Heap}
 
-theorem den_lit_inv {v : RVal} {l : Lam.Lit} (h : Den H v (.lit l)) : v = .lit l := by
+private theorem all_zipIdx_get {p : Cell × Nat → Bool} :
+    ∀ (l : List Cell) (k : Nat), (l.zipIdx k).all p = true →
+      ∀ (i : Nat) (c : Cell), l[i]? = some c → p (c, k + i) = true
+  | [], _, _, i, c, h => by simp at h
+  | x :: xs, k, hall, i, c, h => by
+    simp only [List.zipIdx_cons, List.all_cons, Bool.and_eq_true] at hall
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      subst h
+      simpa using hall.1
+    | succ i =>
+      have := all_zipIdx_get xs (k + 1) hall.2 i c (by simpa using h)
+      rw [show k + (i + 1) = k + 1 + i by omega]
+      exact this
+
+/-- Every cell of an immortal heap is static. -/
+theorem immortalOk_static (hH : H.immortalOk = true) {ℓ r : Nat} {m : OMode} {b : Body}
+    (hc : H.cell? ℓ = some (.live r m b)) : m = .static := by
+  unfold Heap.immortalOk at hH
+  have h := all_zipIdx_get H.cells.toList 0 hH ℓ _ (by simpa [Heap.cell?] using hc)
+  cases m with
+  | static => rfl
+  | dyn => simp at h
+
+/-- In an immortal heap (no natural's leaf cell) a value denoting a literal is that literal. -/
+theorem den_lit_inv (hH : H.immortalOk = true) {v : RVal} {l : Lam.Lit} (h : Den H v (.lit l)) :
+    v = .lit l := by
   cases v with
   | lit l' => simp only [Den, Heap.value?, toFir, Option.some.injEq, Fir.Val.lit.injEq] at h; rw [h]
   | ctor0 c => simp [Den, Heap.value?, toFir] at h
   | erased => simp [Den, Heap.value?, toFir] at h
   | loc ℓ =>
-    obtain ⟨_, _, _, _, _, hw, _⟩ := den_loc h
-    cases hw
+    obtain ⟨_, _, _, hc, ⟨_, hn, _⟩ | ⟨_, _, hw, _⟩⟩ := den_loc h
+    · have hm := immortalOk_static hH hc
+      subst hm
+      simp at hn
+    · cases hw
 
 theorem den_erased_inv {v : RVal} (h : Den H v .erased) : v = .erased := by
   cases v with
@@ -141,8 +171,7 @@ theorem den_erased_inv {v : RVal} (h : Den H v .erased) : v = .erased := by
   | ctor0 c => simp [Den, Heap.value?, toFir] at h
   | erased => rfl
   | loc ℓ =>
-    obtain ⟨_, _, _, _, _, hw, _⟩ := den_loc h
-    cases hw
+    obtain ⟨_, _, _, _, ⟨_, _, hw⟩ | ⟨_, _, hw, _⟩⟩ := den_loc h <;> cases hw
 
 theorem dens_of_toFirList {fuel : Nat} (hf : fuel ≤ H.size + 1) :
     ∀ {vs : List RVal} {ws : List Fir.Val}, toFirList H fuel vs = some ws → Forall2 (Den H) vs ws
@@ -160,6 +189,25 @@ theorem dens_of_toFirList {fuel : Nat} (hf : fuel ≤ H.size + 1) :
         subst h
         exact .cons (toFir_ext (Ext.refl H) hf hv) (dens_of_toFirList hf hvs)
 
+theorem asCtor_den_lit (K : Lam.Known) (l : Lam.Lit) :
+    (∀ key fs, (Fir.Val.lit l).asCtor K = some (key, fs) →
+      ∃ vs, (RVal.lit l).asCtor K H = some (key, vs) ∧ Forall2 (Den H) vs fs) ∧
+      ((Fir.Val.lit l).asCtor K = none → (RVal.lit l).asCtor K H = none) := by
+  rcases l with (_ | n) | s
+  · refine ⟨fun key fs hk => ?_, fun hk => ?_⟩
+    · simp only [Fir.Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hk
+      obtain ⟨c, hc, rfl, rfl⟩ := hk
+      exact ⟨[], by simp [RVal.asCtor, hc], .nil⟩
+    · simp only [Fir.Val.asCtor, Option.map_eq_none_iff] at hk
+      simp [RVal.asCtor, hk]
+  · refine ⟨fun key fs hk => ?_, fun hk => ?_⟩
+    · simp only [Fir.Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hk
+      obtain ⟨c, hc, rfl, rfl⟩ := hk
+      exact ⟨[.lit (.nat n)], by simp [RVal.asCtor, hc], .cons (den_lit H _) .nil⟩
+    · simp only [Fir.Val.asCtor, Option.map_eq_none_iff] at hk
+      simp [RVal.asCtor, hk]
+  · exact ⟨fun _ _ hk => by simp [Fir.Val.asCtor] at hk, fun _ => rfl⟩
+
 theorem asCtor_den (K : Lam.Known) {v : RVal} {w : Fir.Val} (h : Den H v w) :
     (∀ key fs, w.asCtor K = some (key, fs) → ∃ vs, v.asCtor K H = some (key, vs) ∧ Forall2 (Den H) vs fs) ∧
       (w.asCtor K = none → v.asCtor K H = none) := by
@@ -167,20 +215,7 @@ theorem asCtor_den (K : Lam.Known) {v : RVal} {w : Fir.Val} (h : Den H v w) :
   | lit l =>
     have : w = .lit l := by simp only [Den, Heap.value?, toFir, Option.some.injEq] at h; exact h.symm
     subst this
-    rcases l with (_ | n) | s
-    · refine ⟨fun key fs hk => ?_, fun hk => ?_⟩
-      · simp only [Fir.Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hk
-        obtain ⟨c, hc, rfl, rfl⟩ := hk
-        exact ⟨[], by simp [RVal.asCtor, hc], .nil⟩
-      · simp only [Fir.Val.asCtor, Option.map_eq_none_iff] at hk
-        simp [RVal.asCtor, hk]
-    · refine ⟨fun key fs hk => ?_, fun hk => ?_⟩
-      · simp only [Fir.Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hk
-        obtain ⟨c, hc, rfl, rfl⟩ := hk
-        exact ⟨[.lit (.nat n)], by simp [RVal.asCtor, hc], .cons (den_lit H _) .nil⟩
-      · simp only [Fir.Val.asCtor, Option.map_eq_none_iff] at hk
-        simp [RVal.asCtor, hk]
-    · exact ⟨fun _ _ hk => by simp [Fir.Val.asCtor] at hk, fun _ => rfl⟩
+    exact asCtor_den_lit K l
   | ctor0 c =>
     have : w = .ctor c [] := by simp only [Den, Heap.value?, toFir, Option.some.injEq] at h; exact h.symm
     subst this
@@ -193,21 +228,23 @@ theorem asCtor_den (K : Lam.Known) {v : RVal} {w : Fir.Val} (h : Den H v w) :
     subst this
     exact ⟨fun _ _ hk => by simp [Fir.Val.asCtor] at hk, fun _ => rfl⟩
   | loc ℓ =>
-    obtain ⟨r, m, b, ws, hc, rfl, hws⟩ := den_loc h
-    refine ⟨fun key fs hk => ?_, fun hk => by simp [Fir.Val.asCtor] at hk⟩
-    simp only [Fir.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hk
-    obtain ⟨rfl, rfl⟩ := hk
-    exact ⟨b.fields, by simp [RVal.asCtor, hc], dens_of_toFirList (by omega) hws⟩
+    obtain ⟨r, m, b, hc, ⟨n, hn, rfl⟩ | ⟨hn, ws, rfl, hws⟩⟩ := den_loc h
+    · rw [asCtor_natCell K hc hn]
+      exact asCtor_den_lit K (.nat n)
+    · refine ⟨fun key fs hk => ?_, fun hk => by simp [Fir.Val.asCtor] at hk⟩
+      simp only [Fir.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hk
+      obtain ⟨rfl, rfl⟩ := hk
+      exact ⟨b.fields, asCtor_cell K hc hn, dens_of_toFirList (by omega) hws⟩
 
-theorem natArgs_den : ∀ {vs : List RVal} {ws : List Fir.Val}, Forall2 (Den H) vs ws →
-    Own.natArgs vs = Fir.natArgs ws
+theorem natArgs_den (hH : H.immortalOk = true) : ∀ {vs : List RVal} {ws : List Fir.Val},
+    Forall2 (Den H) vs ws → Own.natArgs vs = Fir.natArgs ws
   | _, _, .nil => rfl
   | v :: _, w :: _, .cons hd hvs => by
     cases w with
     | lit l =>
-      rw [den_lit_inv hd]
+      rw [den_lit_inv hH hd]
       rcases l with n | s
-      · simp [Own.natArgs, Fir.natArgs, natArgs_den hvs]
+      · simp [Own.natArgs, Fir.natArgs, natArgs_den hH hvs]
       · rfl
     | ctor c fs =>
       cases v with
@@ -298,7 +335,7 @@ theorem immortalOk_alloc (hH : H.immortalOk = true) {c : Fir.CtorInfo} {vs : Lis
     intro ℓ' hm
     obtain ⟨i, hi⟩ := List.getElem?_of_mem hm
     obtain ⟨w, -, hd⟩ := hds.get hi
-    obtain ⟨_, _, _, _, hcell, _, _⟩ := den_loc hd
+    obtain ⟨_, _, _, hcell⟩ := den_loc_live hd
     exact cell?_some hcell
   have zip_append : ∀ (l : List Cell) (x : Cell) (i : Nat),
       (l ++ [x]).zipIdx i = l.zipIdx i ++ [(x, i + l.length)] := by
@@ -385,7 +422,7 @@ theorem modelRel_pden (H : Heap) : ModelRel Fir.model (pmodel H) (fun w p => PDe
         simp only [Fir.model, Fir.Val.asNat, Option.some.injEq] at hw
         subst hw
         cases h with
-        | val hd => rw [den_lit_inv hd]; rfl
+        | val hd => exact (natIn_den hd).trans rfl
       | str _ => simp [Fir.model, Fir.Val.asNat] at hw
     | ctor _ _ => simp [Fir.model, Fir.Val.asNat] at hw
     | erased => simp [Fir.model, Fir.Val.asNat] at hw
@@ -403,7 +440,7 @@ theorem modelRel_pden (H : Heap) : ModelRel Fir.model (pmodel H) (fun w p => PDe
           rename_i v
           cases v with
           | loc ℓ =>
-            obtain ⟨r, m, b, ws', hcell, hw', hl⟩ := den_loc hd
+            obtain ⟨r, m, b, ws', hcell, -, hw', hl⟩ := den_loc_ctor hd (fun _ h => by cases h)
             cases hw'
             refine ⟨b.fields.map PVal.val, ?_,
               forall2_val_of_dens (dens_of_toFirList (Nat.le_succ _) hl)⟩
@@ -449,7 +486,7 @@ theorem place_den {H : Heap} (hH : H.immortalOk = true) :
         have hlen := hds.length
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
         rw [← hlen]
-        refine ⟨den_alloc .immortal H' _ hds, hx.trans (Ext.alloc .immortal H' _), ?_⟩
+        refine ⟨den_alloc .immortal H' _ hds rfl, hx.trans (Ext.alloc .immortal H' _), ?_⟩
         refine immortalOk_alloc hok hds ?_ ?_
         · simp [Fir.CtorInfo.arity, Fir.arrInfo]
         · simp [Fir.CtorInfo.fieldless, Fir.CtorInfo.arity, Fir.arrInfo]
@@ -559,7 +596,7 @@ theorem rhs_lock (hb : BoolsOk F) (hH : H.immortalOk = true) (ρf : Fir.Env) (ρ
           exact .ok (den_ctor0 H c) hH (Ext.refl H)
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte]
-          exact .ok (den_alloc .immortal H c hds) (immortalOk_alloc hH hds (by omega) hf) (Ext.alloc _ _ _)
+          exact .ok (den_alloc .immortal H c hds rfl) (immortalOk_alloc hH hds (by omega) hf) (Ext.alloc _ _ _)
       · simp only [hl, hlen, ↓reduceIte]; exact .stuck
   | proj x c i =>
     simp only [Fir.evalRhs, immRhs, evalRhs]
@@ -593,7 +630,7 @@ theorem rhs_lock (hb : BoolsOk F) (hH : H.immortalOk = true) (ρf : Fir.Env) (ρ
     | none => exact .stuck
     | some ws =>
       obtain ⟨vs, hvs, hds⟩ := evalArgs_den henv as hws
-      simp only [hvs, Fir.primResult, primResult, natArgs_den hds, immortal, Program.tables,
+      simp only [hvs, Fir.primResult, primResult, natArgs_den hH hds, immortal, Program.tables,
         Fir.arrResult_of_not_arr (show op.isArr = false from ha)]
       cases hn : Fir.natArgs ws with
       | none => dsimp only; exact .stuck

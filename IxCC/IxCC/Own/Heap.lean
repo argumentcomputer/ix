@@ -13,7 +13,10 @@ the runtime refinement:
 
 A `ctor0` carries its constructor info (key and tag), so `case` still
 selects by key, as Fir does; the runtime represents it by its tag (`2·tag + 1`).
-Reserved cells (credits) and region cells are planned. -/
+Reserved cells (credits) and region cells are planned.
+
+A natural is a literal, or on the reference-counted route a counted leaf cell (`natBody`) that
+reads back as its literal (`toFir`) and peels as it (`RVal.asCtor`). -/
 
 namespace IxCC.Own
 
@@ -100,11 +103,59 @@ def natBody (n : Nat) : Body := { ctor := natInfo, fields := [.lit (.nat n)] }
 /-- **The natural a live cell holds**, if it is a natural's leaf cell: a counted (`dyn`) cell whose
 body is `natBody n`. -/
 def natCell? : OMode → Body → Option Nat
-  | .dyn, b =>
-    match b.fields with
-    | [.lit (.nat n)] => if b.ctor = natInfo then some n else none
-    | _ => none
-  | .static, _ => none
+  | .dyn, ⟨c, [.lit (.nat n)]⟩ => if c = natInfo then some n else none
+  | _, _ => none
+
+/-! ### Facts about `natCell?` -/
+
+@[simp] theorem natCell?_static (b : Body) : natCell? .static b = none := by
+  unfold natCell?; split <;> simp_all
+
+theorem natCell?_natBody (n : Nat) : natCell? .dyn (natBody n) = some n := by
+  simp [natCell?, natBody]
+
+/-- A cell under another constructor info is not a natural's. -/
+theorem natCell?_of_ne {m : OMode} {c : Fir.CtorInfo} (fs : List RVal) (h : c ≠ natInfo) :
+    natCell? m { ctor := c, fields := fs } = none := by
+  unfold natCell?
+  split <;> simp_all
+
+/-- A cell whose constructor is not `natInfo` is not a natural's. -/
+theorem natCell?_of_ctor_ne {m : OMode} {b : Body} (h : b.ctor ≠ natInfo) : natCell? m b = none := by
+  cases b with
+  | mk c fs => exact natCell?_of_ne fs h
+
+/-- A table constructor (`Fir.CtorInfo.ofKey`) has no scalar field. -/
+theorem ofKey_nscalar {ctors : List Lam.CtorInfo} {k : Key.CtorKey} {c : Fir.CtorInfo}
+    (h : Fir.CtorInfo.ofKey ctors k = some c) : c.nscalar = 0 := by
+  unfold Fir.CtorInfo.ofKey at h
+  cases hf : ctors.find? (·.key == k) with
+  | none => simp [hf] at h
+  | some r => simp only [hf, Option.map_some, Option.some.injEq] at h; subst h; rfl
+
+/-- A constructor with no scalar field (every table constructor, every array) is not `natInfo`. -/
+theorem ne_natInfo_of_nscalar {c : Fir.CtorInfo} (h : c.nscalar = 0) : c ≠ natInfo := by
+  intro he; subst he; simp [natInfo] at h
+
+/-- A cell under a constructor with no scalar field is not a natural's. -/
+theorem natCell?_of_nscalar {m : OMode} {c : Fir.CtorInfo} (fs : List RVal) (h : c.nscalar = 0) :
+    natCell? m { ctor := c, fields := fs } = none :=
+  natCell?_of_ne fs (ne_natInfo_of_nscalar h)
+
+/-- A cell under a table constructor is not a natural's. -/
+theorem natCell?_of_table {ctors : List Lam.CtorInfo} {m : OMode} {b : Body}
+    (h : Fir.CtorInfo.ofKey ctors b.ctor.key = some b.ctor) : natCell? m b = none :=
+  natCell?_of_ctor_ne (ne_natInfo_of_nscalar (ofKey_nscalar h))
+
+/-- A natural's leaf cell is counted and its body is `natBody n`. -/
+theorem natCell?_eq_some {m : OMode} {b : Body} {n : Nat} (h : natCell? m b = some n) :
+    m = .dyn ∧ b = natBody n := by
+  unfold natCell? at h
+  split at h
+  · split at h
+    · next hc => cases h; subst hc; exact ⟨rfl, rfl⟩
+    · cases h
+  · cases h
 
 /-- The constructor view of the natural `n`, as `case` and `proj` read it: `0` is the pinned
 `Nat.zero` with no field, `n + 1` the pinned `Nat.succ` with field `n`. -/
@@ -120,11 +171,15 @@ def isImm : RVal → Bool
   | _ => true
 
 /-- A value as a constructor: a live cell's body, a field-less constructor,
-or a `Nat` literal peeling with the pinned keys; a dead cell is stuck. -/
+or a `Nat` literal peeling with the pinned keys; a dead cell is stuck. A natural's leaf cell
+peels as its literal does (`natPeel`). -/
 def asCtor (K : Lam.Known) (H : Heap) : RVal → Option (Key.CtorKey × List RVal)
   | .loc ℓ =>
     match H.cell? ℓ with
-    | some (.live _ _ b) => some (b.ctor.key, b.fields)
+    | some (.live _ m b) =>
+      match natCell? m b with
+      | some n => natPeel K n
+      | none => some (b.ctor.key, b.fields)
     | _ => none
   | .ctor0 c => some (c.key, [])
   | .lit (.nat 0) => K.natZero.map (·, [])
@@ -154,7 +209,7 @@ end RVal
 mutual
 
 /-- The Fir value a heap value denotes (`fuel` bounds the depth; cells only
-point to older cells, so the heap size suffices). -/
+point to older cells, so the heap size suffices). A natural's leaf cell denotes its literal. -/
 def toFir (H : Heap) : Nat → RVal → Option Fir.Val
   | _, .lit l => some (.lit l)
   | _, .ctor0 c => some (.ctor c [])
@@ -162,7 +217,10 @@ def toFir (H : Heap) : Nat → RVal → Option Fir.Val
   | 0, .loc _ => none
   | fuel + 1, .loc ℓ =>
     match H.cell? ℓ with
-    | some (.live _ _ b) => (toFirList H fuel b.fields).map (.ctor b.ctor)
+    | some (.live _ m b) =>
+      match natCell? m b with
+      | some n => some (.lit (.nat n))
+      | none => (toFirList H fuel b.fields).map (.ctor b.ctor)
     | _ => none
 
 def toFirList (H : Heap) (fuel : Nat) : List RVal → Option (List Fir.Val)

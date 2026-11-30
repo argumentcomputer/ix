@@ -691,6 +691,7 @@ theorem arr_step {F : Fir.Program}
           exact Proof.den_alloc .rc H₁ (Fir.arrInfo (u :: us).length)
             (Sem.Forall2.mono (fun v w hd => by
               unfold Proof.Den at hd ⊢; rw [← hval₁ v]; exact hd) hdus)
+            (natCell?_of_nscalar _ rfl)
         have hden₃ : Proof.Den H₃ (H₁.alloc .rc (arrBody (u :: us))).1
             (.ctor (Fir.arrInfo ws'.length) ws') := by
           refine hrp₃.den ?_ hden₂
@@ -753,7 +754,7 @@ theorem arr_step {F : Fir.Program}
           exact pre₁.release.call (release_borrowed pre₁.epochs) hrpHold (hpriv₁.trans hpriv₂)
         -- the result: the reused cell, with the new elements
         have hden₁ : Proof.Den H₁ (.loc H.size) (.ctor (Fir.arrInfo (u :: us).length) ws') :=
-          ReachablePreserved.reuseCell_den hcl hb_loc hrc hdus (fun v hv => by
+          ReachablePreserved.reuseCell_den hcl hb_loc hrc (natCell?_of_nscalar _ rfl) hdus (fun v hv => by
             simp only [arrBody] at hv
             cases v with
             | loc k =>
@@ -787,28 +788,117 @@ theorem arr_step {F : Fir.Program}
         · cases hEq
           exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₂ hk)) (Nat.lt_irrefl _)
 
+/-- **A scalar primitive under its signature (`lamSig`), against the source's step**: the result
+is an immediate in the same heap (`prim_step_pure`), or a fresh natural's leaf cell
+(`evalPrim_sound`), bound as an owned, statically unique value. The operands are only read. -/
+theorem scalar_prim_step {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals)
+    {x : Var} (hx : x ∉ live) {op : Lam.Prim} {args : List Arg} (hpa : op.isArr = false)
+    {Γ' : Ctx} (hc : primStep Γ (lamSig op args.length) x args = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf (.prim op args) = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
+  obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
+  simp only [Fir.evalRhs, hws] at hw
+  have hev : ∀ p, evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok p →
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok p := by
+    intro p hp
+    rw [evalRhs_prim _ _ _ hpa, hvs]
+    exact hp
+  rcases evalPrim_sound pins hds hpa hw with ⟨v, hres, hden, himm⟩ | ⟨n, rfl, _, hsi, hres⟩
+  · obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden (lamSig_pureSound himm)
+    exact ⟨v, H, owned', hev _ hres, st', ReachablePreserved.refl H external,
+      PrivPreserved.refl st.privNoEdge⟩
+  · -- a fresh natural's leaf cell: nothing taken, nothing marked, no release
+    have hsig : lamSig op args.length = PrimSig.bigNat args.length false := by
+      simp [lamSig, hsi]
+    rw [hsig] at htake hΓ'
+    rw [takeConsumed_noConsume Γ args (fun u hu => by
+      simp only [PrimSig.bigNat] at hu
+      rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
+    cases htake
+    have hΓ : Γ' = Γ.addUniqOwn x := by
+      rw [hΓ']
+      simp only [PrimSig.bigNat, Bool.false_eq_true, ↓reduceIte]
+      rw [markImm_noImm Γ args (by simp)]
+      rfl
+    subst hΓ
+    have hx' := Proof.Ext.alloc .rc H (natBody n)
+    have hreach := ReachablePreserved.alloc H external (natBody n)
+    have hden : Proof.Den (H.alloc .rc (natBody n)).2 (H.alloc .rc (natBody n)).1 (.lit (.nat n)) := by
+      rw [Proof.alloc_fst]
+      exact Proof.den_natCell (Proof.alloc_cell .rc H (natBody n)) (natCell?_natBody n)
+    have hfields0 : ∀ l, refsIn l (natBody n).fields = 0 := by intro l; simp [natBody, refsIn]
+    have hprivLoc : PrivPreserved H (H.alloc .rc (natBody n)).2 st.pre.localPriv :=
+      PrivPreserved.alloc (fun l hl => (st.pre.localPriv_facts hl).1)
+        (fun l hl => (st.pre.localPriv_facts hl).2) (fun l _ => hfields0 l)
+    have pre₂ := st.pre.transport (fun _ _ h => Proof.Den.ext hx' h) (fun v hv => hv.alloc _)
+      hreach (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
+    have h0 : Balance H (holdRoots external (owned ++ slotVals)) (natBody n).fields := by
+      apply balance_hold.mp
+      refine SameRefs.balance ?_ st.counts
+      intro k; simp only [refsIn_append, hfields0 k, Nat.zero_add]
+    have hbal' : Balance (H.alloc .rc (natBody n)).2 external
+        (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) := by
+      refine SameRefs.balance ?_ (balance_resume (balance_alloc h0))
+      intro k; simp only [List.cons_append, refsIn_append, refsIn]; omega
+    have hfresh0 := st.counts H.size
+    rw [dynCount_fresh] at hfresh0
+    have hfreshExt : external H.size = 0 := by omega
+    have hfreshOwned : refsIn H.size (owned ++ slotVals) = 0 := by omega
+    have hfreshEdge : edgeCount H H.size = 0 := by omega
+    have hvU : UniqVal F.ctors (H.alloc .rc (natBody n)).2 external
+        (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) (H.alloc .rc (natBody n)).1 := by
+      show ∃ b', (H.alloc .rc (natBody n)).2.cell? H.size = some (.live 1 .dyn b') ∧
+        external H.size = 0 ∧ edgeCount (H.alloc .rc (natBody n)).2 H.size = 0 ∧
+        refsIn H.size ((.loc H.size :: owned) ++ slotVals) = 1
+      refine ⟨natBody n, ?_, hfreshExt, ?_, ?_⟩
+      · simpa [AllocPol.mode] using Proof.alloc_cell .rc H (natBody n)
+      · simp only [edgeCount_alloc, hfields0]; omega
+      · simp only [List.cons_append, refsIn, ↓reduceIte]; omega
+    have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc (natBody n)).1 ≠ .loc l := by
+      intro l hl hEq
+      have hlt : l < H.size := (st.pre.localPriv_facts hl).1
+      simp only [Heap.alloc, Heap.size] at hEq hlt
+      cases hEq; omega
+    refine ⟨(H.alloc .rc (natBody n)).1, (H.alloc .rc (natBody n)).2,
+      (H.alloc .rc (natBody n)).1 :: owned, hev _ hres, ?_, hreach,
+      hprivLoc.mono (fun _ h => Or.inl h)⟩
+    exact pre₂.bindUniqOwned hx hden hbal' hvU hpvNew
+
 /-- **One binding that calls nothing, against the source's step**: `rhs_step_scalar` for every
-right-hand side but an array primitive, `arr_step` for one. -/
+right-hand side but a primitive, `scalar_prim_step` for a scalar primitive and `arr_step` for an
+array one. A constructor allocation has no scalar field (`rhsIn`). -/
 theorem rhs_step {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
+    (hns : ∀ c args, r = .ctor c args → c.nscalar = 0)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
-  cases ha : r.isArrPrim with
-  | false => exact rhs_step_scalar pins st hx hn ha hc hw
+  cases hp : rhsIsPrim r with
+  | false => exact rhs_step_scalar pins st hx hn hp hns hc hw
   | true =>
-    obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
-    rcases arr_step st hx (bindStep_prim hc) with hs | ⟨ht, _⟩ |
-        ⟨w', v, H', owned', hw', hev, st', hrp, hpv⟩
-    · rw [hs] at hw; cases hw
-    · rw [ht] at hw; cases hw
-    · rw [hw'] at hw; cases hw
-      exact ⟨v, H', owned', hev, st', hrp, hpv⟩
+    obtain ⟨op, args, rfl⟩ : ∃ op args, r = .prim op args := by
+      cases r <;> first | exact ⟨_, _, rfl⟩ | cases hp
+    cases ha : op.isArr with
+    | false => exact scalar_prim_step pins st hx ha (bindStep_prim_scalar ha hc) hw
+    | true =>
+      obtain ⟨a, rfl⟩ := Lam.Prim.isArr_eq_true ha
+      rcases arr_step st hx (bindStep_prim hc) with hs | ⟨ht, _⟩ |
+          ⟨w', v, H', owned', hw', hev, st', hrp, hpv⟩
+      · rw [hs] at hw; cases hw
+      · rw [ht] at hw; cases hw
+      · rw [hw'] at hw; cases hw
+        exact ⟨v, H', owned', hev, st', hrp, hpv⟩
 
 end
 

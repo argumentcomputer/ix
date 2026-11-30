@@ -108,7 +108,9 @@ theorem asCtor_field {H : Heap} {external : Nat → Nat} {K : Lam.Known}
       cases cell with
       | dead => simp [RVal.asCtor, hl] at hc
       | live rc m b =>
-        have he : b.ctor.key = key ∧ b.fields = fields := by simpa [RVal.asCtor, hl] using hc
+        rcases Proof.asCtor_live_inv hl hc with ⟨n, -, hpeel⟩ | ⟨-, he⟩
+        · obtain ⟨k, rfl⟩ := Proof.natPeel_fields hpeel v hm
+          exact .imm (fun _ h => by cases h)
         rw [← he.2] at hm
         exact .field hr hl hm
   | lit lit =>
@@ -193,13 +195,16 @@ private theorem toFir_preserved {H₀ H₁ : Heap} {external : Nat → Nat}
         | dead => simp [toFir, hc] at hw
         | live rc m b =>
           obtain ⟨rc', hc'⟩ := hp.2 l rc m b hr hc
-          cases hfs : toFirList H₀ fuel b.fields with
-          | none => simp [toFir, hc, hfs] at hw
-          | some ws =>
-            have hw' : Fir.Val.ctor b.ctor ws = w := by simpa [toFir, hc, hfs] using hw
-            subst hw'
-            have hfs' := hlist b.fields ws (fun u hu => .field hr hc hu) hfs
-            simp [toFir, hc', hfs']
+          cases hn : natCell? m b with
+          | some n => simpa [toFir, hc, hc', hn] using hw
+          | none =>
+            cases hfs : toFirList H₀ fuel b.fields with
+            | none => simp [toFir, hc, hfs, hn] at hw
+            | some ws =>
+              have hw' : Fir.Val.ctor b.ctor ws = w := by simpa [toFir, hc, hfs, hn] using hw
+              subst hw'
+              have hfs' := hlist b.fields ws (fun u hu => .field hr hc hu) hfs
+              simp [toFir, hc', hfs', hn]
 
 /-- Any reachable value keeps its full FIR denotation. -/
 theorem den {H₀ H₁ : Heap} {external : Nat → Nat} (hp : ReachablePreserved H₀ H₁ external)
@@ -359,7 +364,7 @@ theorem reuseCell_hold {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : 
 theorem reuseCell_den {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest : List RVal} {r : RVal} {ws : List Fir.Val}
     (hc : H.cell? l = some (.live 1 .dyn b)) (hb : Balance H external (.loc l :: rest))
-    (hr : Rc.reuseCell H l b' = some (r, H'))
+    (hr : Rc.reuseCell H l b' = some (r, H')) (hn : natCell? .dyn b' = none)
     (hds : Sem.Forall2 (Proof.Den H) b'.fields ws)
     (hreach : ∀ u, u ∈ b'.fields → ReachableFrom H (holdRoots external (b.fields ++ rest)) u) :
     Proof.Den H' r (.ctor b'.ctor ws) := by
@@ -385,7 +390,7 @@ theorem reuseCell_den {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : B
         simp [toFirList, hu', hus']
   show toFir (reusedHeap H l b') ((reusedHeap H l b').size + 1) (.loc H.size) = some (.ctor b'.ctor ws)
   rw [hsz]
-  simp only [toFir, hnew, hlist b'.fields ws hds hreach, Option.map_some]
+  simp only [toFir, hnew, hn, hlist b'.fields ws hds hreach, Option.map_some]
 
 /-- `asCtor` of a reachable value is preserved verbatim. -/
 theorem asCtor {H₀ H₁ : Heap} {external : Nat → Nat} {K : Lam.Known}
@@ -521,7 +526,9 @@ theorem asCtor_field {H : Heap} {K : Lam.Known} {parent v : RVal} {key : Key.Cto
       cases cell with
       | dead => simp [RVal.asCtor, hl] at hc
       | live rc m b =>
-        have he : b.ctor.key = key ∧ b.fields = fields := by simpa [RVal.asCtor, hl] using hc
+        rcases Proof.asCtor_live_inv hl hc with ⟨n, -, hpeel⟩ | ⟨-, he⟩
+        · obtain ⟨k, rfl⟩ := Proof.natPeel_fields hpeel v hm
+          trivial
         rw [← he.2] at hm
         cases v with
         | loc k =>

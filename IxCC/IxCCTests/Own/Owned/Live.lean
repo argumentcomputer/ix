@@ -102,8 +102,8 @@ example : codeEq (liveBody [0] (liveProjDeadSrcProg.fun? 0 |>.get!.body))
     (.bind 1 (.proj 0 consKey 0) (.act (.inc 1 1) (.act (.dec 0) (.ret (.var 1))))) = true := by
   decide +kernel
 
--- 6. Immediate propagation through `prim`: `v0` becomes immediate after `natAdd`, so no `inc`/`dec`
---    is emitted for `v0` when returned or captured afterwards.
+-- 6. No immediate propagation through `prim`: `natAdd` only reads `v0` (a natural may be a leaf
+--    cell, `Own.Plain.lamSig`), so `v0` stays owned and the join captures it.
 private def primImmProg : Fir.Program :=
   mkProg [0, 1]
     (.bind 2 (.prim .natAdd [.var 0, .var 1])
@@ -112,7 +112,7 @@ private def primImmProg : Fir.Program :=
     5
 
 example : checkOwned primImmProg (liveMap primImmProg) = true := by decide +kernel
-example : firstJoinCaptured (liveBody [0, 1] (primImmProg.fun? 0 |>.get!.body)) = some [] := by
+example : firstJoinCaptured (liveBody [0, 1] (primImmProg.fun? 0 |>.get!.body)) = some [0] := by
   decide +kernel
 
 /-- Build a synthetic large-arity program (`n` parameters in reverse order, recursive join capturing

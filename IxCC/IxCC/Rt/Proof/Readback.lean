@@ -111,7 +111,8 @@ theorem readback_toFir {T : Tables} {P : List Word} {H : Own.Heap} {ctx : Word} 
         omega
       rw [readback_cell hw hca.header.read64 hca.small hca.ctor.tag hc hlen hpos]
       rw [fields_readback tys b.fields 0 hlen fun j t f ht hf => ?_]
-      · simp only [Own.toFir, Own.Heap.cell?, hcell]
+      · simp only [Own.toFir, Own.Heap.cell?, hcell,
+          Own.natCell?_of_table (m := mode) hca.ctor.table]
         cases hfs' : Own.toFirList H k b.fields with
         | none => simp
         | some fs =>

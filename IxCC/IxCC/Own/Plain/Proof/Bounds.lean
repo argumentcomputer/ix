@@ -75,7 +75,7 @@ theorem EnvBounded.args {n : Nat} {ρ : Own.Env} (h : EnvBounded n ρ)
 theorem den_bounded {H : Heap} {v : RVal} {w : Fir.Val} (h : Proof.Den H v w) : Bounded H.size v := by
   cases v with
   | loc l =>
-    obtain ⟨rc, mode, body, fields, hc, _, _⟩ := Proof.den_loc h
+    obtain ⟨rc, mode, body, hc⟩ := Proof.den_loc_live h
     exact Proof.cell?_some hc
   | _ => trivial
 

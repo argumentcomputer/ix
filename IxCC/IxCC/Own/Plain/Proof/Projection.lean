@@ -25,8 +25,9 @@ theorem asCtor_field_canDup {H : Heap} {external : Nat → Nat} {roots : List RV
       cases cell with
       | dead => simp [RVal.asCtor, hl] at hc
       | live rc m b =>
-        have he : b.ctor.key = key ∧ b.fields = fields := by
-          simpa [RVal.asCtor, hl] using hc
+        rcases Proof.asCtor_live_inv hl hc with ⟨n, -, hpeel⟩ | ⟨-, he⟩
+        · obtain ⟨k, rfl⟩ := Proof.natPeel_fields hpeel v hm
+          trivial
         rw [← he.2] at hm
         exact canDup_field hb hl hm
   | lit lit =>

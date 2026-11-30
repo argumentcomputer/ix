@@ -723,11 +723,17 @@ def placeArr (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
           else (ownedKeep, decs dead)
         actionPrefix incs (.bind x r (actionPrefix post (placeArr Δ ownedNext imm k)))
     | .prim op args =>
-      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
-      let imm := Src.NatSet.insert imm x
+      -- A scalar primitive under `lamSig`: operands read, a `Nat` result owned (`Live.place`).
+      let (owned, imm) := applyPrimImm (Live.primArgImms op args.length) args (owned, imm)
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
       let owned' := VSet.inter owned liveK
-      .bind x r (actionPrefix (decs dead) (placeArr Δ owned' imm k))
+      if Live.primOwnsResult op then
+        let (ownedNext, post) :=
+          if liveK.contains x then (Src.NatSet.insert owned' x, decs dead)
+          else (owned', Action.dec x :: decs dead)
+        .bind x r (actionPrefix post (placeArr Δ ownedNext imm k))
+      else
+        .bind x r (actionPrefix (decs dead) (placeArr Δ owned' (Src.NatSet.insert imm x) k))
     | .arg (.var y) =>
       if imm.contains y then
         .bind x r (placeArr Δ owned (Src.NatSet.insert imm x) k)

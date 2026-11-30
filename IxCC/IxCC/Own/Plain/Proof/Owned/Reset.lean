@@ -1116,6 +1116,7 @@ theorem reuse_step {F : Fir.Program}
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, hct, hnz, hns, cls, slotUniq, hvc, halen, hrs, huq, Γ₂, ht, rfl⟩ := reuse_inv hreuse
   obtain ⟨hpos, hnotfl⟩ := validReuseCtor_props hvc
+  have hsc0 : ctor.nscalar = 0 := ofKey_nscalar hct
   obtain ⟨sv, hsv, hsvCase⟩ := st.rsetOk s cls slotUniq hrs
   obtain ⟨skeys, hsk, hsroots⟩ := st.slotRoots
   have hscont : Γ.rset.contains s = true := by simp [Src.NatMap.contains, hrs]
@@ -1283,7 +1284,7 @@ theorem reuse_step {F : Fir.Program}
       have h1 := hs k; have h2 := hssame k
       simp only [refsIn_append, refsIn, reduceCtorEq, ↓reduceIte] at h1 h2 ⊢; omega
     obtain ⟨hr, hb, hresult, hpreserve⟩ :=
-      evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+      evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds hsc0
     have hreach := ReachablePreserved.alloc H external { ctor, fields := vs }
     have hprivLoc : PrivPreserved H (H.alloc .rc { ctor, fields := vs }).2 pre₂.localPriv :=
       PrivPreserved.alloc (fun k hk => (pre₂.localPriv_facts hk).1)
@@ -1333,7 +1334,8 @@ theorem reuse_step {F : Fir.Program}
       refine SameRefs.balance ?_ hbal'_raw
       intro k; simp only [List.cons_append, refsIn_append, refsIn]
     have hresult : Proof.Den H' (.loc H.size) (.ctor ctor ws) := by
-      refine ReachablePreserved.reuseCell_den hcl hb_loc hrc hds (fun u hu => ?_)
+      refine ReachablePreserved.reuseCell_den hcl hb_loc hrc (natCell?_of_nscalar _ hsc0) hds
+        (fun u hu => ?_)
       cases u with
       | lit _ => exact .imm (fun _ h => by cases h)
       | ctor0 _ => exact .imm (fun _ h => by cases h)
