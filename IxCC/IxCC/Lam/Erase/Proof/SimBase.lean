@@ -31,6 +31,8 @@ structure Setting where
   known : L.known = (Input.ofProgram p ch).lamKnown
   /-- Erasure's `erase-pin` check: `Nat.succ`'s field is kept. -/
   succKept : ∀ s, p.known.natSucc = some s → (Input.ofProgram p ch).kept s [] 0 = true
+  /-- The key table names each key once (erasure's final table). -/
+  gfun : ∀ key g g', G key g → G key g' → g = g'
 
 namespace Setting
 

@@ -105,6 +105,41 @@ theorem reg_wrapperBody (h : Head) (q : Profile) :
     exact CSound.bind (reg_saturated (reg_rec_ I wf) wf _ _ q _) fun t =>
       CSound.pure fun _ hs => RegT.lams hs
 
+theorem reg_convBody (r : CId) : CSound I (convBody I r) fun t T => RegT T t := by
+  unfold convBody
+  dsimp only
+  refine CSound.ite (fun hc => ?_) fun _ => CSound.decline_bind
+  have hA := arrConv_of_B hc
+  obtain ⟨n, hn, sfn, lvn, indn, cidxn, npn, tyn, hdn, -⟩ := hA.nil
+  obtain ⟨c, hc', ⟨sfc, lvc, indc, cidxc, npc, tyc, hdc, -⟩, -⟩ := hA.cons
+  split
+  · next nil hnil =>
+    rw [hn] at hnil
+    cases hnil
+    split
+    · next cons hcons =>
+      rw [hc'] at hcons
+      cases hcons
+      refine CSound.bind (csound_registerPin I _) fun _ =>
+        CSound.bind (csound_registerPin I _) fun _ => CSound.bind (csound_globalId I _) fun g => ?_
+      refine CSound.ite (fun _ => CSound.pure fun _ _ hrc hrn =>
+        RegT.ofListBody g (hrn sfn lvn indn cidxn npn 0 tyn hdn)
+          (hrc sfc lvc indc cidxc npc 2 tyc hdc)) fun _ => ?_
+      split
+      · next z hz =>
+        split
+        · next s hs =>
+          obtain ⟨sfz, lvz, Nz, cidxz, tyz, hdz⟩ := wf.zeroPin hz
+          obtain ⟨sfs, lvs, Ns, cidxs, tys, hds⟩ := wf.succPin hs
+          exact CSound.bind (csound_registerPin I _) fun _ =>
+            CSound.bind (csound_registerPin I _) fun _ => CSound.pure fun _ hrs hrz _ hrc _ =>
+              RegT.toListBody g (hrz sfz lvz Nz cidxz 0 0 tyz hdz) (hrs sfs lvs Ns cidxs 0 1 tys hds)
+                (hrc sfc lvc indc cidxc npc 2 tyc hdc)
+        · exact CSound.decline
+      · exact CSound.decline
+    · exact CSound.decline
+  · exact CSound.decline
+
 theorem reg_keyBody (key : Key.GKey) :
     CSound I (keyBody I key) fun t T => RegT T t.1 := by
   unfold keyBody
@@ -118,7 +153,9 @@ theorem reg_keyBody (key : Key.GKey) :
       · next t hs => exact CSound.pure fun _ h => RegT.setModes hs h
       · exact CSound.decline
     · exact CSound.decline
-  · exact CSound.bind (reg_recStarBody I wf _ _) fun body => CSound.pure fun _ h => h
+  · refine CSound.ite (fun _ => CSound.bind (reg_convBody I wf _) fun body =>
+      CSound.pure fun _ h => h) fun _ => ?_
+    exact CSound.bind (reg_recStarBody I wf _ _) fun body => CSound.pure fun _ h => h
   · exact CSound.bind (reg_wrapperBody I wf _ _) fun body => CSound.pure fun _ h => h
   · exact CSound.decline
 

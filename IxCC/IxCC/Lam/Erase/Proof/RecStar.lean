@@ -591,7 +591,22 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
   obtain ⟨slots, hfree, hrs⟩ := recArgs_slots he hag S.L hargs hrefs (by simpa using hnn)
   have hsl : slots.length = np + nmot + nmin + ni + 1 := by rw [← hrs.length, hlen]
   obtain ⟨gl, hgl, _, hbody⟩ := S.prog _ _ hg
-  have hstar : RecStarR S.I S.G r q gl.body := by cases hbody; assumption
+  have hstar : RecStarR S.I S.G r q gl.body := by
+    generalize hgb : gl.body = body at hbody
+    cases hbody with
+    | recStar h => exact h
+    | ofList hk hA _ _ _ =>
+      obtain ⟨m, sf', lv', ind', cidx', np', ty', hm, hdm⟩ := hA.mk
+      rw [hk] at hm
+      cases hm
+      rw [hd] at hdm
+      cases hdm
+    | toList hc _ hA _ _ _ =>
+      obtain ⟨c, hc', ⟨sf', lv', ind', cidx', np', ty', hdc, -⟩, -⟩ := hA.cons
+      rw [hc] at hc'
+      cases hc'
+      rw [hd] at hdc
+      cases hdc
   -- Lam: the global's tick, then its telescope entered.
   have hlam : ∀ inner, gl.body = Term.lams (recModes S.I r q np nmot nmin ni) inner →
       ∀ j, Lam.eval S.L j ρ'' (Term.apps (.glob g) argTerms) =

@@ -149,6 +149,18 @@ end RecArgs
 
 /-! ## The forms -/
 
+section Conv
+
+variable {I : Input}
+
+theorem sound_registerPin (I : Input) (c : CId) : Sound (registerPin I c) fun _ _ => True := by
+  unfold registerPin
+  split
+  · exact sound_registerCtor _ _ _
+  · exact Sound.pure fun _ => trivial
+
+end Conv
+
 section Forms
 
 variable {I : Input} {rec : Rec} (hrec : RecSound I rec)
@@ -264,10 +276,17 @@ theorem sound_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.A
               exact Sound.pure fun _ hF hb => .ctorUnbox hd hz' hs' hb hF hu
             · exact Sound.decline
           · next hu =>
-            refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
-            have hna : I.arrayMk ≠ some c := by simpa using ha
-            exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
-              Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hb hF hu hna
+            refine Sound.ite (fun ha => ?_) fun ha => ?_
+            · have hk : I.arrayMk = some c := by simpa using ha
+              refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+              split
+              · next f =>
+                exact Sound.bind (sound_globalId _) fun g =>
+                  Sound.pure fun _ hg hF hb => .ctorArr hd hz' hs' hb hF hu hk (arrConv_of_B hc) hg
+              · exact Sound.decline
+            · have hna : I.arrayMk ≠ some c := by simpa using ha
+              exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
+                Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hb hF hu hna
   · exact Sound.decline
 
 theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.Arg)
@@ -307,7 +326,30 @@ theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Ter
             cases h : I.unbox? ind q with
             | none => rfl
             | some j => exact (hu j h).elim
-          refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
+          refine Sound.ite (fun ha => ?_) fun ha => ?_
+          · have hai : I.arrInd? = some ind := by simpa using ha
+            refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+            split
+            · next nil hnil =>
+              split
+              · next cons hcons =>
+                split
+                · next l hl =>
+                  refine Sound.bind (sound_registerPin I nil) fun _ =>
+                    Sound.bind (sound_globalId _) fun g =>
+                      Sound.bind (sound_minorApp hrec _ _ _) fun body =>
+                        Sound.pure fun _ hm hg _ hb => ?_
+                  generalize hmj : refs.getD (np + 1 + ni) Ref.box = major at hl hmaj
+                  cases major with
+                  | lvl l' =>
+                    simp only [Ref.level?, Option.some.injEq] at hl
+                    subst hl
+                    exact .casesArr hres hd hb hk hmj hai (arrConv_of_B hc) hnil hcons hg hm
+                  | box => simp [Ref.level?] at hl
+                  | name _ => simp [Ref.level?] at hl
+                · exact Sound.decline
+              · exact Sound.decline
+            · exact Sound.decline
           have hna : I.arrInd? ≠ some ind := by simpa using ha
           refine Sound.bind (sound_refTerm hrec cx' _) fun scrut =>
             Sound.bind (sound_alts (I := I) (cx := cx') (r := r) (q := q) (ind := ind) (refs := refs)

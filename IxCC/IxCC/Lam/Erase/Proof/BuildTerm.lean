@@ -169,7 +169,20 @@ theorem sound_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
   · next k hk =>
     split
     · next fields hf =>
-      refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
+      refine Sound.ite (fun ha => ?_) fun ha => ?_
+      · have hak : I.arrayMk = some k := by simpa using ha
+        refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+        refine Sound.ite (fun hi => ?_) fun _ => Sound.decline_bind
+        have hi' : i = 0 := by simpa using hi
+        subst hi'
+        split
+        · next nil hnil =>
+          split
+          · next cons hcons =>
+            exact Sound.bind (sound_registerPin I nil) fun _ => Sound.bind (sound_globalId _) fun g =>
+              Sound.pure fun _ hg _ he => .projArr he hk hf hak (arrConv_of_B hc) hnil hcons hg
+          · exact Sound.decline
+        · exact Sound.decline
       have hna : I.arrayMk ≠ some k := by simpa using ha
       split
       · next cls hcls =>
