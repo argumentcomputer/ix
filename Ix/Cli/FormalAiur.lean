@@ -131,7 +131,8 @@ def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver
   if let some path := (p.flag? flag).map (·.as! String) then
     let _ ← AiurArtifact.admit name path expected; return path
   if let some path ← IO.getEnv env then
-    let _ ← AiurArtifact.admit name path expected; return path
+    if !path.isEmpty then
+      let _ ← AiurArtifact.admit name path expected; return path
   let root ← repoRoot
   let cache := root / ".lake" / "aiur"
   if let some compiler ← FormalProver.compiler? then
@@ -213,9 +214,10 @@ def checkExecutor (target : FormalProver.Target) (s : Selected) : IO Unit := do
   IO.eprintln s!"[aiur] {name} executor {executor}"
   unless (← FormalProver.executors).contains s!"native-{name}" do return
   if executor == s!"native-{name}" then return
-  let message := s!"the linked native {name} executor was generated from a different \
-    program than {s.path} (native fingerprint {fingerprint}), so it runs on the interpreter. \
-    Rebuild `ix` (`lake build ix`) to generate it for the current programs."
+  let message := s!"WARNING: the linked native {name} executor was generated from a different \
+    program than {s.path} (native fingerprint {fingerprint}), so it is falling back to the \
+    bytecode interpreter. Rebuild `ix` (`lake build ix`) with the matching artifact to use \
+    the native executor (or set IX_FORMAL_NATIVE=1 to make this a hard error)."
   if (← IO.getEnv "IX_FORMAL_NATIVE") == some "1" then
     throw (IO.userError s!"IX_FORMAL_NATIVE=1: {message}")
   IO.eprintln s!"[aiur] {message}"

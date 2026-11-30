@@ -7,7 +7,7 @@
 # indices they derive to equal these, and aggregate proofs commit to the
 # IxVM and aggregation keys and entry indices.
 # A change means the compiled circuits changed: review it, then regenerate
-# with tools/check-formal-keys.sh --update in a commit of its own.
+# with `lake run check-formal-keys --update` in a commit of its own.
 parameters log_blowup 2 num_queries 128
 ixvm 5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e 49069013194a6f0ef0a14ca0840a2ca356dd43adb9a4abd822d1911716ee590b 0
 verifier 808269dc2d2732e043b86f34978d309af1b2989e88668cfad24f171d4e11cd19 874eb75d11c3bc89dc5831b84191b0d14b4c00a8f9030d7fea8231c6f850deb5
