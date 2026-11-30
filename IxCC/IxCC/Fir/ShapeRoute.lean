@@ -82,9 +82,11 @@ def inferIndOf (P : Program) : Src.CId → Option Src.CId :=
     | _ => none
 
 /-- **The route's shape certificate** (module docstring): typed by `inferIndOf` when the checker
-accepts it, else the default configuration's. -/
-def cert (P : Program) : Fir.Shape.ShapeCert :=
-  let typed := ShapeInfer.infer P { indOf := inferIndOf P }
-  if Fir.Shape.check P typed then typed else (ShapeInfer.run P).1
+accepts it, else the default configuration's. `rootParam` defaults to `.any` (sound for every
+export ABI, including non-`Nat` roots such as `ByteArray`); callers whose exports take `Nat`
+arguments exclusively may pass `.nat`. -/
+def cert (P : Program) (rootParam : IxCC.Shape.Shape := .any) : Fir.Shape.ShapeCert :=
+  let typed := ShapeInfer.infer P { indOf := inferIndOf P, rootParam }
+  if Fir.Shape.check P typed then typed else (ShapeInfer.run P { rootParam }).1
 
 end IxCC.Fir.ShapeRoute

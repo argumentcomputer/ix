@@ -23,10 +23,13 @@ Runs a closure through the certified route's front half exactly as `ixcc compile
 
 For each: functions, data entries, `any` fields of data entries, variables whose native slot is a
 64-bit word (`Cfg.Rc.Raw.raw64`), the checker's verdict and the time. With `--dump`, every data
-entry of every mode, constructor names from the closure's metadata (a named closure). Exits 1 when
-the closure does not reach `Fir` or when a checked mode's certificate is refused.
+entry of every mode, constructor names from the closure's metadata (a named closure). With
+`--nat-root`, pass `rootParam := .nat` for `Nat`-rooted exports. With `--eval N`, run `Fir.run`
+on the original and specialized programs at argument `N` and require agreement modulo
+`erasePolyVal`. Exits 1 when the closure does not reach `Fir`, when a checked mode's certificate
+is refused, or when `--eval` disagrees.
 
-    fir-poly-probe CLOSURE.ixe EQUATIONS.json [--root NAME]... [--dump] -/
+    fir-poly-probe CLOSURE.ixe EQUATIONS.json [--root NAME]... [--dump] [--nat-root] [--eval N]... -/
 
 namespace IxCCTests.Fir.PolyProbe
 
@@ -126,12 +129,14 @@ def timedPure {α : Type} (x : Unit → α) (probe : α → Bool) : IO (α × Na
   if probe a then IO.print ""
   return (a, (← IO.monoMsNow) - t0)
 
-def mono (name : String) (P : Fir.Program) (indOf : Src.CId → Option Src.CId) : IO Mode := do
-  let (cert, ms) ← timedPure (fun _ => infer P { indOf }) (·.datas.length == 1000000007)
+def mono (name : String) (P : Fir.Program) (indOf : Src.CId → Option Src.CId)
+    (rootParam : Shape := .any) : IO Mode := do
+  let (cert, ms) ← timedPure (fun _ => infer P { indOf, rootParam }) (·.datas.length == 1000000007)
   let (ok, cms) ← timedPure (fun _ => Fir.Shape.check P cert) (· && false)
   return { name, program := P, cert, produceMs := ms, checked := ok, checkMs := cms }
 
-def poly (name : String) (P : Fir.Program) (base : Src.CId → Option Src.CId) : IO Mode := do
+def poly (name : String) (P : Fir.Program) (base : Src.CId → Option Src.CId)
+    (rootParam : Shape := .any) : IO Mode := do
   let (r, ms) ← timedPure (fun _ => Fir.PolyShape.specializeWithInfer P base)
     (fun r => match r with | .ok (P', _, _) => P'.funList.length == 1000000007 | .error _ => false)
   match r with
@@ -139,7 +144,7 @@ def poly (name : String) (P : Fir.Program) (base : Src.CId → Option Src.CId) :
     return { name, program := P, cert := Fir.ShapeInfer.trivial P, produceMs := ms, checked := false, checkMs := 0
              note := s!" (specialization refused: {repr e})" }
   | .ok (P', plan, indOf') =>
-    let (cert, ims) ← timedPure (fun _ => infer P' { indOf := indOf' }) (·.datas.length == 1000000007)
+    let (cert, ims) ← timedPure (fun _ => infer P' { indOf := indOf', rootParam }) (·.datas.length == 1000000007)
     let (ok, cms) ← timedPure (fun _ => Fir.Shape.check P' cert) (· && false)
     return { name, program := P', cert, instMap := plan.instMap, produceMs := ms + ims, checked := ok
              checkMs := cms
@@ -156,24 +161,58 @@ def dumpData (n : Names) (m : Mode) : Array String := Id.run do
       s!"{n.key m.instMap k} {fl.map render}"}"
   return out
 
-def usage : String :=
-  "usage: fir-poly-probe CLOSURE.ixe EQUATIONS.json [--root NAME]... [--dump]"
+def evalCheck (P : Fir.Program) (m : Mode) (ns : List Nat) : IO Bool := do
+  let some f0 := P.exports.head? | return true
+  let some f0' := m.program.exports.head? | return false
+  let mut ok := true
+  for n in ns do
+    let rOrig := Fir.run P 1000000 f0 [.lit (.nat n)]
+    let rSpec := Fir.run m.program 1000000 f0' [.lit (.nat n)]
+    match rOrig, rSpec with
+    | .ok v, .ok v' =>
+      let vErased := Fir.PolyShape.erasePolyVal m.instMap v'
+      if vErased == v then
+        IO.println s!"  eval {m.name} n={n}: MATCH ({repr (Fir.obsV v)})"
+      else
+        IO.println s!"  eval {m.name} n={n}: MISMATCH orig={repr (Fir.obsV v)} spec={repr (Fir.obsV vErased)}"
+        ok := false
+    | .ok v, other =>
+      IO.println s!"  eval {m.name} n={n}: DIVERGED orig=ok({repr (Fir.obsV v)}) spec={repr (other.map Fir.obsV)}"
+      ok := false
+    | _, _ =>
+      IO.println s!"  eval {m.name} n={n}: orig non-ok (skipped)"
+  return ok
 
-def parse : List String → List String → Bool → Option (List String × Bool)
-  | [], roots, d => some (roots, d)
-  | "--root" :: r :: rest, roots, d => parse rest (roots ++ [r]) d
-  | "--dump" :: rest, roots, _ => parse rest roots true
-  | _, _, _ => none
+def usage : String :=
+  "usage: fir-poly-probe CLOSURE.ixe EQUATIONS.json [--root NAME]... [--dump] [--nat-root] [--eval N]..."
+
+structure Opts where
+  roots : List String := []
+  dump : Bool := false
+  natRoot : Bool := false
+  evals : List Nat := []
+
+def parse : List String → Opts → Option Opts
+  | [], o => some o
+  | "--root" :: r :: rest, o => parse rest { o with roots := o.roots ++ [r] }
+  | "--dump" :: rest, o => parse rest { o with dump := true }
+  | "--nat-root" :: rest, o => parse rest { o with natRoot := true }
+  | "--eval" :: n :: rest, o =>
+    match n.toNat? with
+    | some k => parse rest { o with evals := o.evals ++ [k] }
+    | none => none
+  | _, _ => none
 
 def main (args : List String) : IO UInt32 := do
   let closure :: eqFile :: rest := args | IO.eprintln usage; return 2
-  let some (roots, dump) := parse rest [] false | IO.eprintln usage; return 2
+  let some opts := parse rest {} | IO.eprintln usage; return 2
+  let rootParam : Shape := if opts.natRoot then .nat else .any
   let bytes ← IO.FS.readBinFile closure
   let eqs ← match Json.parse (← IO.FS.readFile eqFile) with
     | .ok j => pure j
     | .error e => IO.eprintln s!"equations: {e}"; return 2
   let t0 ← IO.monoMsNow
-  let (env, produced) ← match ← front bytes eqs roots with
+  let (env, produced) ← match ← front bytes eqs opts.roots with
     | .ok r => pure r
     | .error e => IO.eprintln s!"front half: {e}"; return 1
   let t1 ← IO.monoMsNow
@@ -181,25 +220,27 @@ def main (args : List String) : IO UInt32 := do
   let names := Names.build env produced.src
   IO.println s!"front half: {P.funList.length} functions, {P.ctors.length} constructors, \
     {P.exports.length} exports in {t1 - t0} ms"
-  let (today, tms) ← timedPure (fun _ => Fir.ShapeInfer.run P) (·.2 && false)
+  let (today, tms) ← timedPure (fun _ => Fir.ShapeInfer.run P { rootParam }) (·.2 && false)
   let todayMode : Mode := { name := "route-today", program := P, cert := today.1, produceMs := tms
                             checked := today.2, checkMs := 0
                             note := if today.2 then "" else " (the route falls back to the trivial certificate)" }
-  let (newCert, nms) ← timedPure (fun _ => Fir.ShapeRoute.cert P) (·.datas.length == 1000000007)
+  let (newCert, nms) ← timedPure (fun _ => Fir.ShapeRoute.cert P rootParam) (·.datas.length == 1000000007)
   let (newOk, ncms) ← timedPure (fun _ => Fir.Shape.check P newCert) (· && false)
   let newMode : Mode := { name := "route-new", program := P, cert := newCert, produceMs := nms
                           checked := newOk, checkMs := ncms
                           note := " (Fir.ShapeRoute.cert, what Cfg.Rc.Raw.withLayout now reads)" }
   let modes := [todayMode, newMode,
-    ← mono "mono-src" P (indOfSrc produced.src),
-    ← mono "mono-fir" P (Fir.PolyShape.inferIndOf P),
-    ← poly "poly-src" P (indOfSrc produced.src),
-    ← poly "poly-fir" P (Fir.PolyShape.inferIndOf P)]
+    ← mono "mono-src" P (indOfSrc produced.src) rootParam,
+    ← mono "mono-fir" P (Fir.PolyShape.inferIndOf P) rootParam,
+    ← poly "poly-src" P (indOfSrc produced.src) rootParam,
+    ← poly "poly-fir" P (Fir.PolyShape.inferIndOf P) rootParam]
   let mut failed := false
   for m in modes do
     IO.println m.line
-    if dump then
+    if opts.dump then
       for l in dumpData names m do IO.println l
+    if !opts.evals.isEmpty && (m.name == "poly-src" || m.name == "poly-fir") then
+      if !(← evalCheck P m opts.evals) then failed := true
     if m.name != "route-today" && !m.checked then failed := true
   return if failed then 1 else 0
 

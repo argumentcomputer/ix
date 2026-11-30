@@ -1846,12 +1846,34 @@ private structure InfState where
   funClones : List (FunId × List PolyRepTag × FunId × Nat) := []
   /-- Inferred return tag for each function clone `newFunId`. -/
   funRets : Src.NatMap PolyRepTag := .leaf
+  /-- Inductives whose values mixed distinct instantiations or collapsed to `.any`, so cloning
+  them would leave unresolved `case`/`proj` sites. -/
+  tainted : List Src.CId := []
   deriving Inhabited
 
-/-- Join two coarse `PolyRepTag`s. -/
+/-- Record `ind` as tainted (not safe to split). -/
+private def markTainted (st : InfState) (ind : Src.CId) : InfState :=
+  if st.tainted.contains ind then st else { st with tainted := ind :: st.tainted }
+
+/-- Record any inductive whose instantiation tag collides at a join. -/
+private def taintOfJoin (a b : PolyRepTag) (st : InfState) : InfState :=
+  match a, b with
+  | .unknown, _ | _, .unknown => st
+  | .inst i1 id1, .inst i2 id2 =>
+    if i1 == i2 && id1 == id2 then st
+    else markTainted (markTainted st i1) i2
+  | .inst i1 _, _ => markTainted st i1
+  | _, .inst i2 _ => markTainted st i2
+  | _, _ => st
+
+/-- Join two coarse `PolyRepTag`s. Machine words widen to `.nat` (matching `Shape.le`), and
+distinct container instantiations collapse to `.any` (recorded by `taintOfJoin`). -/
 private def joinTag : PolyRepTag → PolyRepTag → PolyRepTag
   | .unknown, t => t
   | t, .unknown => t
+  | .word _, .nat => .nat
+  | .nat, .word _ => .nat
+  | .word w1, .word w2 => .word (if w1.bits ≤ w2.bits then w2 else w1)
   | a, b => if a == b then a else .any
 
 /-- Lookup or allocate a specialized container instantiation `(ind, sig)` in `InfState`.
@@ -1906,16 +1928,20 @@ private def internFun (origFun : FunId) (paramTags : List PolyRepTag)
     let st' := { st with funClones := st.funClones ++ [(origFun, paramTags, newId, count)] }
     (newId, st')
 
-/-- Coarse tag of an `Arg` under `vm`. -/
+/-- Coarse tag of an `Arg` under `vm`. Machine-word literals (`< 2^64`) share `.word .w64` with
+word primitives so structures initialized with literals (e.g. `GoldilocksExt3.one`, `Digest.mk`)
+unify with word-computed updates while `ShapeInfer` still recovers exact `natLt` bounds. -/
 private def argTag (vm : Src.NatMap PolyRepTag) : Arg → PolyRepTag
   | .var x => vm.getD x .unknown
-  | .lit (.nat _) => .nat
+  | .lit (.nat n) => if n < 2 ^ 64 then .word .w64 else .nat
   | .lit (.str _) => .any
   | .erased => .irr
 
-/-- Coarse tag of a primitive result. -/
+/-- Coarse tag of a primitive result. All fixed-width word primitives map to `.word .w64` so
+small-width literals and operations unify; `ShapeInfer` recovers exact per-width `natLt` bounds
+on the specialized program. -/
 private def primTag (P : Program) (indOf : Src.CId → Option Src.CId) : Lam.Prim → PolyRepTag
-  | .word w op => .word (op.resultWidth w)
+  | .word _ _ => .word .w64
   | .natBeq | .natBle | .natBlt =>
     match P.known.boolTrue with
     | some (.src c) => match indOf c with | some ind => .enum ind | none => .any
@@ -1982,6 +2008,12 @@ private def analyzeCode (P : Program) (indOf : Src.CId → Option Src.CId)
             else
               let sig := [(c.key, atags)]
               let (iid, st') := internInst g sig st
+              -- Taint `g.ind` if a self-recursive field already carries a different `instId`
+              -- (e.g. `0 :: [n]` mixing a word-tagged head with a `Nat`-tagged tail).
+              let st'' := as.foldl (init := st') fun s a =>
+                match argTag ls.vm a with
+                | .inst ind' iid' => if ind' == g.ind && iid' != iid then markTainted s g.ind else s
+                | _ => s
               -- Back-propagate `.inst g.ind iid` to any pending nullary arg of `g.ind` (e.g. `nil`)!
               let vm' := as.foldl (init := ls.vm) fun (vm : Src.NatMap PolyRepTag) (a : Arg) =>
                 match a with
@@ -1990,7 +2022,7 @@ private def analyzeCode (P : Program) (indOf : Src.CId → Option Src.CId)
                     vm.insert v (.inst g.ind iid)
                   else vm
                 | _ => vm
-              (.inst g.ind iid, { ls with vm := vm' }, st')
+              (.inst g.ind iid, { ls with vm := vm' }, st'')
         | none =>
           match c.key with
           | .src cid =>
@@ -2016,16 +2048,19 @@ private def analyzeCode (P : Program) (indOf : Src.CId → Option Src.CId)
         else
           let (gid, st') := internFun g ptags st
           (st'.funRets.getD gid .unknown, ls, st')
+    let st2 := taintOfJoin (ls1.vm.getD x .unknown) tag st1
     let ls2 := { ls1 with vm := updateVarTag ls1.vm x tag }
-    analyzeCode P indOf gs fuel k ls2 st1
+    analyzeCode P indOf gs fuel k ls2 st2
   | .jp j ps _ b k, ls, st =>
     let jtags := ls.jps.getD j (List.replicate ps.length .unknown)
-    let vmB := (ps.zip jtags).foldl (fun m (p, t) => updateVarTag m p t) ls.vm
-    let (lsB, st1) := analyzeCode P indOf gs fuel b { ls with vm := vmB } st
+    let (vmB, st0) := (ps.zip jtags).foldl (init := (ls.vm, st)) fun (m, s) (p, t) =>
+      (updateVarTag m p t, taintOfJoin (m.getD p .unknown) t s)
+    let (lsB, st1) := analyzeCode P indOf gs fuel b { ls with vm := vmB } st0
     analyzeCode P indOf gs fuel k lsB st1
   | .jmp j as, ls, st =>
     let atags := as.map (argTag ls.vm)
     let cur := ls.jps.getD j (List.replicate as.length .unknown)
+    let st1 := (cur.zip atags).foldl (init := st) fun s (a, b) => taintOfJoin a b s
     let merged := mergeTagList cur atags
     -- Back-propagate merged join parameter tags to any pending nullary arg variables!
     let vm' := (as.zip merged).foldl (init := ls.vm) fun vm (a, t) =>
@@ -2035,12 +2070,13 @@ private def analyzeCode (P : Program) (indOf : Src.CId → Option Src.CId)
           vm.insert v (.inst ind iid)
         else vm
       | _, _ => vm
-    ({ ls with vm := vm', jps := ls.jps.insert j merged }, st)
+    ({ ls with vm := vm', jps := ls.jps.insert j merged }, st1)
   | .case _ alts d, ls, st =>
     let (ls1, st1) := analyzeAlts P indOf gs fuel alts ls st
     analyzeOpt P indOf gs fuel d ls1 st1
   | .ret a, ls, st =>
     let t := argTag ls.vm a
+    let st1 := taintOfJoin ls.ret t st
     let r' := joinTag ls.ret t
     let vm' := match a, r' with
       | .var v, .inst ind iid =>
@@ -2048,14 +2084,15 @@ private def analyzeCode (P : Program) (indOf : Src.CId → Option Src.CId)
           ls.vm.insert v (.inst ind iid)
         else ls.vm
       | _, _ => ls.vm
-    ({ ls with vm := vm', ret := r' }, st)
+    ({ ls with vm := vm', ret := r' }, st1)
   | .tcall g as, ls, st =>
     let ptags := as.map (argTag ls.vm)
     if ptags.any (· == .unknown) then (ls, st)
     else
       let (gid, st') := internFun g ptags st
       let rt := st'.funRets.getD gid .unknown
-      ({ ls with ret := joinTag ls.ret rt }, st')
+      let st'' := taintOfJoin ls.ret rt st'
+      ({ ls with ret := joinTag ls.ret rt }, st'')
   | .trap, ls, st => (ls, st)
 
 private def analyzeAlts (P : Program) (indOf : Src.CId → Option Src.CId)
@@ -2180,6 +2217,76 @@ private def rewriteOpt (gs : List IndGroup) (m : PolyInstMap)
 
 end
 
+mutual
+
+/-- Collect every inductive group in `gs` that has an unresolved constructor, projection, case arm,
+or fallback call site under `vm`, so half-specialized inductives are excluded cleanly. -/
+private def taintUnresolvedCode (gs : List IndGroup) (vm : Src.NatMap PolyRepTag)
+    (st : InfState) : Code → List Src.CId → List Src.CId
+  | .bind x r k, acc =>
+    let acc1 := match r with
+      | .ctor c _ =>
+        match findGroup gs c.key with
+        | some g =>
+          match vm.get? x with
+          | some (.inst ind _) => if ind == g.ind then acc else g.ind :: acc
+          | _ => g.ind :: acc
+        | none => acc
+      | .proj y k _ =>
+        match findGroup gs k with
+        | some g =>
+          match vm.get? y with
+          | some (.inst ind _) => if ind == g.ind then acc else g.ind :: acc
+          | _ => g.ind :: acc
+        | none => acc
+      | .call gFun as =>
+        let ptags := as.map (argTag vm)
+        match st.funClones.find? fun e => e.1 == gFun && e.2.1 == ptags with
+        | some _ => acc
+        | none =>
+          let fromArgs := ptags.filterMap fun | .inst ind _ => some ind | _ => none
+          let fromFallback := match st.funClones.find? fun e => e.1 == gFun with
+            | some e => e.2.1.filterMap fun | .inst ind _ => some ind | _ => none
+            | none => []
+          fromArgs ++ fromFallback ++ acc
+      | _ => acc
+    taintUnresolvedCode gs vm st k acc1
+  | .jp _ _ _ b k, acc =>
+    taintUnresolvedCode gs vm st k (taintUnresolvedCode gs vm st b acc)
+  | .case scrut alts d, acc =>
+    let acc1 := alts.foldl (init := acc) fun a alt =>
+      match findGroup gs alt.key with
+      | some g =>
+        match vm.get? scrut with
+        | some (.inst ind _) => if ind == g.ind then a else g.ind :: a
+        | _ => g.ind :: a
+      | none => a
+    taintUnresolvedOpt gs vm st d (taintUnresolvedAlts gs vm st alts acc1)
+  | .tcall gFun as, acc =>
+    let ptags := as.map (argTag vm)
+    match st.funClones.find? fun e => e.1 == gFun && e.2.1 == ptags with
+    | some _ => acc
+    | none =>
+      let fromArgs := ptags.filterMap fun | .inst ind _ => some ind | _ => none
+      let fromFallback := match st.funClones.find? fun e => e.1 == gFun with
+        | some e => e.2.1.filterMap fun | .inst ind _ => some ind | _ => none
+        | none => []
+      fromArgs ++ fromFallback ++ acc
+  | .jmp .., acc | .ret _, acc | .trap, acc => acc
+
+private def taintUnresolvedAlts (gs : List IndGroup) (vm : Src.NatMap PolyRepTag)
+    (st : InfState) : List Alt → List Src.CId → List Src.CId
+  | [], acc => acc
+  | .mk _ b :: rest, acc =>
+    taintUnresolvedAlts gs vm st rest (taintUnresolvedCode gs vm st b acc)
+
+private def taintUnresolvedOpt (gs : List IndGroup) (vm : Src.NatMap PolyRepTag)
+    (st : InfState) : Option Code → List Src.CId → List Src.CId
+  | none, acc => acc
+  | some c, acc => taintUnresolvedCode gs vm st c acc
+
+end
+
 /-- Run `rounds` passes of local + interprocedural polyvariant analysis over `st.funClones`. -/
 private def runRounds (P : Program) (indOf : Src.CId → Option Src.CId) (gs : List IndGroup) :
     Nat → Src.NatMap LocalSt → InfState → Src.NatMap LocalSt × InfState
@@ -2191,11 +2298,60 @@ private def runRounds (P : Program) (indOf : Src.CId → Option Src.CId) (gs : L
       | none => (locMap, s)
       | some fd =>
         let ls0 := locMap.getD fid {}
-        let vm0 := ((fd.params.map (·.1)).zip ptags).foldl (fun m (p, t) => updateVarTag m p t) ls0.vm
-        let (ls1, s1) := analyzeCode P indOf gs fuel fd.body { ls0 with vm := vm0 } s
-        let s2 := { s1 with funRets := s1.funRets.insert fid (joinTag (s1.funRets.getD fid .unknown) ls1.ret) }
-        (locMap.insert fid ls1, s2)
+        let (vm0, s0) := ((fd.params.map (·.1)).zip ptags).foldl (init := (ls0.vm, s)) fun (m, sAcc) (p, t) =>
+          (updateVarTag m p t, taintOfJoin (m.getD p .unknown) t sAcc)
+        let (ls1, s1) := analyzeCode P indOf gs fuel fd.body { ls0 with vm := vm0 } s0
+        let s2 := taintOfJoin (s1.funRets.getD fid .unknown) ls1.ret s1
+        let s3 := { s2 with funRets := s2.funRets.insert fid (joinTag (s2.funRets.getD fid .unknown) ls1.ret) }
+        (locMap.insert fid ls1, s3)
     runRounds P indOf gs fuel locals' st'
+
+/-- Run the untrusted polyvariant analysis on candidate inductive groups `gs`, dropping any
+tainted or unresolved inductive groups and retrying (bounded by `retry`). -/
+private def inferGroups (P : Program) (indOf : Src.CId → Option Src.CId) (rounds : Nat)
+    (maxId maxInd : Nat) : Nat → List IndGroup → PolyPlan
+  | 0, _ => PolyPlan.identity P
+  | retry + 1, gs =>
+    if gs.isEmpty then PolyPlan.identity P
+    else
+      let initSt : InfState := { nextCId := maxId + 1, nextInd := maxInd + 1 }
+      -- Seed all exports with `.nat` parameter tags (root ABI).
+      let (exportIds, st0) := P.exports.foldl (init := ([], initSt)) fun (exps, s) f =>
+        let arity := match P.fun? f with | some fd => fd.params.length | none => 0
+        let (fid, s') := internFun f (List.replicate arity .nat) s
+        (exps ++ [fid], s')
+      let (locals, stFinal) := runRounds P indOf gs rounds .leaf st0
+      let bad := stFinal.funClones.foldl (init := stFinal.tainted) fun acc (origF, _, fid, _) =>
+        match P.fun? origF with
+        | some fd =>
+          let vm := resolvePending (locals.getD fid {}) stFinal
+          taintUnresolvedCode gs vm stFinal fd.body acc
+        | none => acc
+      let gsClean := gs.filter fun g => !bad.contains g.ind
+      if gsClean.length < gs.length then
+        inferGroups P indOf rounds maxId maxInd retry gsClean
+      else
+        -- Only clone inductives that actually split into ≥ 2 distinct instantiations;
+        -- monomorphic inductives already get exact shapes from monovariant `ShapeInfer`.
+        let multiInds := gsClean.filterMap fun g =>
+          if (stFinal.insts.filter (·.1 == g.ind)).length ≥ 2 then some g.ind else none
+        if multiInds.isEmpty then PolyPlan.identity P
+        else
+          let multiGs := gsClean.filter fun g => multiInds.contains g.ind
+          let clones := stFinal.clones.filter fun cl =>
+            match stFinal.insts.find? (·.2.2.2.1 == cl.specInd) with
+            | some e => multiInds.contains e.1
+            | none => false
+          let instMap : PolyInstMap := { clones }
+          let funSpecs : List FunSpec := stFinal.funClones.map fun (origF, _, fid, instId) =>
+            match P.fun? origF with
+            | some fd =>
+              let ls := locals.getD fid {}
+              let vm := resolvePending ls stFinal
+              { origFun := origF, instId, body := rewriteCode multiGs instMap vm stFinal fd.body }
+            | none => { origFun := origF, instId, body := .trap }
+          let candidate : PolyPlan := { instMap, funs := funSpecs, exports := exportIds }
+          if checkPolyPlan P candidate then candidate else PolyPlan.identity P
 
 /-- **Untrusted polyvariant plan producer** given an inductive-family classifier `indOf`.
 Automatically discovers concrete container instantiations and clones polymorphic functions
@@ -2208,23 +2364,7 @@ def inferPolyPlanWith (P : Program) (indOf : Src.CId → Option Src.CId)
   else
     let maxId := maxCtorCId P
     let maxInd := gs.foldl (fun acc g => max acc g.ind) maxId
-    let initSt : InfState := { nextCId := maxId + 1, nextInd := maxInd + 1 }
-    -- Seed all exports with `.nat` parameter tags (root ABI).
-    let (exportIds, st0) := P.exports.foldl (init := ([], initSt)) fun (exps, s) f =>
-      let arity := match P.fun? f with | some fd => fd.params.length | none => 0
-      let (fid, s') := internFun f (List.replicate arity .nat) s
-      (exps ++ [fid], s')
-    let (locals, stFinal) := runRounds P indOf gs rounds .leaf st0
-    let instMap : PolyInstMap := { clones := stFinal.clones }
-    let funSpecs : List FunSpec := stFinal.funClones.map fun (origF, _, fid, instId) =>
-      match P.fun? origF with
-      | some fd =>
-        let ls := locals.getD fid {}
-        let vm := resolvePending ls stFinal
-        { origFun := origF, instId, body := rewriteCode gs instMap vm stFinal fd.body }
-      | none => { origFun := origF, instId, body := .trap }
-    let candidate : PolyPlan := { instMap, funs := funSpecs, exports := exportIds }
-    if checkPolyPlan P candidate then candidate else PolyPlan.identity P
+    inferGroups P indOf rounds maxId maxInd (gs.length + 1) gs
 
 /-- **Untrusted polyvariant plan producer** (`Fir.Program → PolyPlan`): infers inductive
 groups directly from `P` via `inferIndOf P` and runs `inferPolyPlanWith`. -/
