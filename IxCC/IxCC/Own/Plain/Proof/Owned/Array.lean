@@ -103,6 +103,56 @@ theorem asArr_borrowVal {H : Heap} {a u : RVal} {fs : List RVal} (h : a.asArr H 
     · cases h
   | lit _ | erased => simp [RVal.asArr] at h
 
+/-- An element of a pinned boxed list in `H` is backed by an edge of its `cons` cell. -/
+theorem asListAux_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} :
+    ∀ (fuel : Nat) {v u : RVal} {fs : List RVal},
+      RVal.asListAux nilC consC H fuel v = some fs → u ∈ fs → BorrowVal H u
+  | _, .ctor0 _, _, _, h, hu => by
+    simp only [RVal.asListAux] at h
+    split at h
+    · cases h; cases hu
+    · cases h
+  | _, .lit _, _, _, h, _ => by simp [RVal.asListAux] at h
+  | _, .erased, _, _, h, _ => by simp [RVal.asListAux] at h
+  | 0, .loc _, _, _, h, _ => by simp [RVal.asListAux] at h
+  | fuel + 1, .loc l, u, fs, h, hu => by
+    simp only [RVal.asListAux] at h
+    cases hc : H.cell? l with
+    | none => simp [hc] at h
+    | some cell =>
+      cases cell with
+      | dead => simp [hc] at h
+      | live rc m b =>
+        simp only [hc] at h
+        split at h
+        · cases h; cases hu
+        · split at h
+          · cases hbf : b.fields with
+            | nil => simp [hbf] at h
+            | cons hd tl0 =>
+              cases tl0 with
+              | nil => simp [hbf] at h
+              | cons tl rest =>
+                cases rest with
+                | cons _ _ => simp [hbf] at h
+                | nil =>
+                  simp only [hbf, Option.map_eq_some_iff] at h
+                  obtain ⟨fs', hfs', rfl⟩ := h
+                  rcases List.mem_cons.mp hu with rfl | hu'
+                  · cases u with
+                    | loc k =>
+                      change 0 < edgeCount H k
+                      have h1 := refsIn_fields_le hc k
+                      have h2 : 0 < refsIn k b.fields := by rw [hbf]; simp [refsIn]; omega
+                      omega
+                    | lit _ | ctor0 _ | erased => trivial
+                  · exact asListAux_borrowVal fuel hfs' hu'
+          · cases h
+
+theorem asList_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} {l u : RVal} {fs : List RVal}
+    (h : l.asList nilC consC H = some fs) (hu : u ∈ fs) : BorrowVal H u :=
+  asListAux_borrowVal (H.size + 1) h hu
+
 theorem asArr_cell {H : Heap} {l rc : Nat} {m : OMode} {b : Body} {fs : List RVal}
     (hc : H.cell? l = some (.live rc m b)) (h : (RVal.loc l).asArr H = some fs) : fs = b.fields := by
   simp only [RVal.asArr, hc] at h
@@ -149,9 +199,10 @@ theorem refsIn_set (k : Nat) : ∀ {fs : List RVal} {i : Nat} {old : RVal} (v : 
 /-- **What an in-place update is**: `set`, `push` or `pop` of a cell with one reference, whose
 token the primitive consumes first; the old elements and the other consumed values are, location
 by location, the new elements and the ones the update drops, which were the cell's. -/
-theorem inPlace_spec {H : Heap} {op : Src.ArrOp} {vs us removed : List RVal} {l : Nat}
+theorem inPlace_spec {H : Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
+    {vs us removed : List RVal} {l : Nat}
     (hin : inPlace H op vs = some (l, removed))
-    (he : op.eval (Own.pmodel H) (vs.map .val) = .ok (.arr (us.map .val))) :
+    (he : op.eval (Own.pmodel H lc) (vs.map .val) = .ok (.arr (us.map .val))) :
     ∃ b others, H.cell? l = some (.live 1 .dyn b) ∧
       consumedVals (arrSig op).args vs = .loc l :: others ∧
       (∀ k, refsIn k b.fields + refsIn k others = refsIn k us + refsIn k removed) ∧
@@ -453,14 +504,110 @@ end
 
 /-! ## The step -/
 
-theorem dens_of_pdens_map {H : Heap} : ∀ {us : List RVal} {ws : List Fir.Val},
-    Own.Proof.PDens H (us.map .val) ws → Sem.Forall2 (Proof.Den H) us ws
+theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap} :
+    ∀ {us : List RVal} {ws : List Fir.Val},
+      Own.Proof.PDens lc H (us.map .val) ws → Sem.Forall2 (Proof.Den H) us ws
   | [], _, h => by cases h; exact .nil
   | _ :: _, _, h => by
     cases h with
     | cons hp hps =>
       cases hp with
       | val hd => exact .cons hd (dens_of_pdens_map hps)
+
+/-- **Allocating a boxed linked list spine (`allocListStep`) under ownership balance**:
+increments each borrowed element `x ∈ xs`, allocates a fresh `consC` cell `[x, acc]`, and
+preserves `Balance`, `Den`, `BorrowVal`, `ReachablePreserved`, `asCtor`, and `PrivPreserved`. -/
+theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
+    {roots : List RVal} :
+    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap} {acc : RVal},
+      Sem.Forall2 (Proof.Den H) xs wsHead →
+      Balance H external (acc :: roots) →
+      Proof.Den H acc (Fir.Val.ofList nilC consC wsTail) →
+      (∀ u, u ∈ xs → BorrowVal H u) →
+      (∀ l, P l → l < H.size ∧ edgeCount H l = 0) →
+      (∀ l, P l → refsIn l xs = 0) →
+      (∀ l, P l → acc ≠ .loc l) →
+      ∃ r H', allocListStep consC H acc xs = some (r, H') ∧
+        Balance H' external (r :: roots) ∧
+        Proof.Den H' r (Fir.Val.ofList nilC consC (wsHead.reverse ++ wsTail)) ∧
+        (∀ v w, Proof.Den H v w → Proof.Den H' v w) ∧
+        (∀ v, BorrowVal H v → BorrowVal H' v) ∧
+        ReachablePreserved H H' external ∧
+        (∀ (K : Lam.Known) (v : RVal) (key : Key.CtorKey) (fs : List RVal),
+          v.asCtor K H = some (key, fs) → v.asCtor K H' = some (key, fs)) ∧
+        PrivPreserved H H' P ∧
+        (∀ l, P l → r ≠ .loc l)
+  | [], [], wsTail, H, acc, .nil, hb, haccD, _, hPl, _, haccP =>
+    ⟨acc, H, rfl, hb, by simpa using haccD, fun _ _ h => h, fun _ h => h,
+      ReachablePreserved.refl H external, fun _ _ _ _ h => h,
+      PrivPreserved.refl (fun l hl => (hPl l hl).2), haccP⟩
+  | x :: xs, wx :: wsHead, wsTail, H, acc, .cons hxD hxsD, hb, haccD, hbrw, hPl, hxsP, haccP => by
+    have hcu : CanDup H x := (hbrw x List.mem_cons_self).canDup hb
+    obtain ⟨H₁, hi, hb₁, hval₁⟩ := inc_root hb hcu
+    have hedge₁ : ∀ k, edgeCount H₁ k = edgeCount H k := inc_edgeCount hi
+    have hsz₁ : H₁.size = H.size := (changeCount_sameBodies hi).1.symm
+    have hxP : ∀ l, P l → x ≠ .loc l := fun l hl hEq => by
+      have h0 := hxsP l hl; subst hEq; simp [refsIn] at h0
+    have hxsP' : ∀ l, P l → refsIn l xs = 0 := fun l hl => by
+      have h0 := hxsP l hl; simp only [refsIn] at h0; omega
+    have hpriv₁ : PrivPreserved H H₁ P := PrivPreserved.inc (fun l hl => (hPl l hl).2) hxP hi
+    let bCons : Body := { ctor := consC, fields := [x, acc] }
+    let loc := (H₁.alloc .rc bCons).1
+    let H₂ := (H₁.alloc .rc bCons).2
+    have hbal₂ : Balance H₂ external (loc :: roots) := by
+      have hb1' : Balance H₁ (holdRoots external roots) bCons.fields := by
+        apply balance_hold.mp
+        refine SameRefs.balance ?_ hb₁
+        intro k; simp only [bCons, refsIn_append, refsIn]; omega
+      have hb2' := balance_alloc (b := bCons) hb1'
+      exact balance_hold.mpr (by simpa only [loc, H₂] using hb2')
+    have hden₁ : ∀ v w, Proof.Den H v w → Proof.Den H₁ v w := fun v w hd => by
+      unfold Proof.Den at hd ⊢; rw [← hval₁ v]; exact hd
+    have hden₂ : ∀ v w, Proof.Den H v w → Proof.Den H₂ v w := fun v w hd =>
+      (hden₁ v w hd).ext (Proof.Ext.alloc .rc H₁ bCons)
+    have hlocD : Proof.Den H₂ loc (Fir.Val.ofList nilC consC (wx :: wsTail)) := by
+      simpa only [Fir.Val.ofList, loc, H₂, bCons] using
+        Proof.den_alloc .rc H₁ consC (.cons (hden₁ x wx hxD) (.cons (hden₁ acc _ haccD) .nil))
+    have hbrw₂ : ∀ v, BorrowVal H v → BorrowVal H₂ v := fun v hv => (hv.inc hi).alloc bCons
+    have hrp₂ : ReachablePreserved H H₂ external :=
+      (ReachablePreserved.inc hi).trans (ReachablePreserved.alloc H₁ external bCons)
+    have hac₂ : ∀ (K : Lam.Known) (v : RVal) (key : Key.CtorKey) (fs : List RVal),
+        v.asCtor K H = some (key, fs) → v.asCtor K H₂ = some (key, fs) := fun K v key fs hac =>
+      asCtor_alloc (asCtor_inc hi hac)
+    have hpriv₂ : PrivPreserved H H₂ P :=
+      hpriv₁.trans (PrivPreserved.alloc
+        (fun l hl => by rw [hsz₁]; exact (hPl l hl).1)
+        (fun l hl => by rw [hedge₁]; exact (hPl l hl).2)
+        (fun l hl => by
+          have h1 := hxP l hl
+          have h2 := haccP l hl
+          simp [bCons, refsIn, h1, h2]))
+    have hlocP : ∀ l, P l → loc ≠ .loc l := fun l hl hEq => by
+      have hlt : l < H.size := (hPl l hl).1
+      simp only [loc, Proof.alloc_fst, RVal.loc.injEq] at hEq
+      omega
+    have hPl₂ : ∀ l, P l → l < H₂.size ∧ edgeCount H₂ l = 0 := fun l hl => by
+      have h1 := (hPl l hl).1
+      have hsz2 : H₂.size = H.size + 1 := by rw [Proof.alloc_size, hsz₁]
+      exact ⟨by omega, (hpriv₂ l hl).2⟩
+    obtain ⟨r, H', hal', hb', hrD', hden', hbrw', hrp', hac', hpriv', hrP'⟩ :=
+      allocListStep_owned (nilC := nilC) (consC := consC) (external := external) (P := P)
+        (roots := roots) (wsTail := wx :: wsTail)
+        (Sem.Forall2.mono hden₂ hxsD) hbal₂ hlocD
+        (fun u hu => hbrw₂ u (hbrw u (List.mem_cons_of_mem _ hu))) hPl₂ hxsP' hlocP
+    refine ⟨r, H', ?_, hb', ?_, fun v w hd => hden' v w (hden₂ v w hd),
+      fun v hv => hbrw' v (hbrw₂ v hv), hrp₂.trans hrp',
+      fun K v k fs h => hac' K v k fs (hac₂ K v k fs h), hpriv₂.trans hpriv', hrP'⟩
+    · simp only [allocListStep, hi, bind, Option.bind]
+      exact hal'
+    · simpa only [List.reverse_cons, List.append_assoc, List.singleton_append] using hrD'
+
+theorem forall2_reverse {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, Sem.Forall2 R xs ys → Sem.Forall2 R xs.reverse ys.reverse
+  | [], [], .nil => .nil
+  | _ :: _, _ :: _, .cons h hs => by
+    simp only [List.reverse_cons]
+    exact (forall2_reverse hs).append (.cons h .nil)
 
 theorem uniqueIf_fresh {s : PrimSig} {ok : Bool} (h : s.result = .fresh true) :
     (s.uniqueIf ok).result = .fresh ok := by
@@ -505,10 +652,11 @@ theorem arr_step {F : Fir.Program}
   obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
   have hav := Ctx.needArgs_avail hneed
   obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den hav
-  have hfir : Fir.evalRhs F ρf (.prim (.arr op) args) = op.eval Fir.model ws := by
+  let lc := Fir.listCtors F.ctors F.known
+  have hfir : Fir.evalRhs F ρf (.prim (.arr op) args) = op.eval (Fir.modelOf lc) ws := by
     simp only [Fir.evalRhs, hws]; exact Fir.primResult_arr F op ws
   have hown : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) =
-      evalArr H op vs := by
+      evalArr H op vs lc := by
     rw [evalRhs_arr, hvs]; rfl
   rw [hfir, hown]
   -- the signature: `arrSig`'s uses and release; no argument is an immediate
@@ -542,10 +690,11 @@ theorem arr_step {F : Fir.Program}
       refsIn H.size owned₁ = 0 ∧ refsIn H.size slotVals = 0 := by
     rw [refsIn_append, hs₁ H.size, refsIn_append] at hfreshOwned; omega
   -- Fir and Own compute the same operation
-  have hR := Src.ArrOp.eval_refines (Own.Proof.modelRel_pden H) op
-    (Own.Proof.forall2_val_of_dens hds)
-  generalize op.eval Fir.model ws = s at hR ⊢
-  generalize ht : op.eval (Own.pmodel H) (vs.map .val) = t at hR
+  have hR := Src.ArrOp.eval_refines
+    (Own.Proof.modelRel_pden (lc := lc) (fun n c h => let s := Fir.listCtors_spec h; ⟨s.2.2.1, s.2.2.2.1⟩) H)
+    op (Own.Proof.forall2_val_of_dens (lc := lc) hds)
+  generalize op.eval (Fir.modelOf lc) ws = s at hR ⊢
+  generalize ht : op.eval (Own.pmodel H lc) (vs.map .val) = t at hR
   cases hR with
   | stuck => exact Or.inl rfl
   | trap => exact Or.inr (Or.inl ⟨rfl, evalArr_of_trap ht⟩)
@@ -553,14 +702,14 @@ theorem arr_step {F : Fir.Program}
   | resource f => exact absurd ht (Src.ArrOp.eval_ne_resource _ op _ f)
   | @ok wf pv hp =>
   refine Or.inr (Or.inr ?_)
-  change Own.Proof.PDen H pv wf at hp
+  change Own.Proof.PDen lc H pv wf at hp
   cases pv with
   | val u =>
-    obtain ⟨hnil, hu⟩ : ResultOrigin H op vs (.val u) := eval_origin ht
+    obtain ⟨hnil, hu⟩ : ResultOrigin H lc op vs (.val u) := eval_origin ht
     have hd : Proof.Den H u wf := by cases hp with | val h => exact h
-    have hev : evalArr H op vs = .ok (u, H) := by
+    have hev : evalArr H op vs lc = .ok (u, H) := by
       rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
-    rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩
+    rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩
     · -- `size`: an immediate
       have sound : (primSig F.ctors (.arr .size) args.length).PureSound F.ctors vs
           (.lit (.nat n)) :=
@@ -571,7 +720,7 @@ theorem arr_step {F : Fir.Program}
       obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
         PrivPreserved.refl st.privNoEdge⟩
-    · -- `toList`: `□`
+    · -- `toList` (unpinned): `□`
       have sound : (primSig F.ctors (.arr .toList) args.length).PureSound F.ctors vs .erased :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .toList),
          fun _ _ hi _ => by
@@ -590,8 +739,47 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, u, H, owned, rfl, hev,
         st.pre.bindBorrow hx hd (asArr_borrowVal hfs hmem) st.counts,
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
+  | list ps =>
+    obtain ⟨rfl, hlcSome, us, rfl, horig⟩ := eval_list_vals ht
+    cases hp with
+    | @list nilC consC _ ws' hEq hps =>
+      have hdus : Sem.Forall2 (Proof.Den H) us ws' := dens_of_pdens_map hps
+      have hΓ₁ : Γ₁ = Γ := by
+        rw [takeConsumed_noConsume Γ args (by simp [arrSig])] at htake
+        exact (Except.ok.inj htake).symm
+      have hconsNil : consumedVals (arrSig .toList).args vs = [] :=
+        consumedVals_nil_of vs (by simp [arrSig])
+      have hΓres : Γ' = bindResult Γ₁ x (.fresh false) := by
+        rw [hΓ', primSig_arr]; rfl
+      have hbalNil : Balance H external (.ctor0 nilC :: (owned₁ ++ slotVals)) := by
+        rw [hconsNil, List.nil_append] at hbal₀
+        exact (SameRefs.imm_cons (fun _ h => by cases h) _).symm.balance hbal₀
+      have hbrwUs : ∀ u, u ∈ us.reverse → BorrowVal H u := fun u hu => by
+        rcases horig u (List.mem_reverse.mp hu) with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
+        · rw [hconsNil] at hcm; cases hcm
+        · exact asArr_borrowVal hfs hm
+        · exact asList_borrowVal hfs hm
+      have husLoc : ∀ l, pre₁.localPriv l → refsIn l us.reverse = 0 := fun l hl =>
+        refsIn_zero_of_avoid (fun u hu hEq' => by
+          subst hEq'
+          have h1 : 0 < edgeCount H l := hbrwUs (.loc l) hu
+          have h2 := (pre₁.localPriv_facts hl).2; omega)
+      obtain ⟨r, H', hal, hb', hrD, hden', hbrw', hrp', hac', hpriv', hrP⟩ :=
+        allocListStep_owned (nilC := nilC) (consC := consC) (external := external)
+          (P := pre₁.localPriv) (roots := owned₁ ++ slotVals) (wsTail := [])
+          (forall2_reverse hdus) hbalNil (Proof.den_ctor0 H nilC) hbrwUs
+          (fun _ hl => pre₁.localPriv_facts hl) husLoc (fun _ _ h => by cases h)
+      have hev : evalArr H .toList vs lc = .ok (r, H') := by
+        rw [hEq, evalArr_list (hEq ▸ ht)]
+        simp only [allocList, hal, hconsNil, Rc.dropAll, Option.map_some, Result.ofOption]
+      have hpre' := pre₁.transport hden' hbrw' hrp'
+        (fun _ key v fs _ _ hac => hac' F.known v key fs hac) hpriv'
+      rw [List.reverse_reverse, List.append_nil] at hrD
+      refine ⟨_, r, H', r :: owned₁, rfl, hev, ?_, hrp', hpriv'.mono (fun _ h => Or.inl h)⟩
+      rw [hΓres]
+      exact bind_fresh_arr hpre' hx hrD hb' false (fun h => by cases h) hrP
   | arr ps =>
-    obtain ⟨hres, _⟩ : ResultOrigin H op vs (.arr ps) := eval_origin ht
+    obtain ⟨hres, _⟩ : ResultOrigin H lc op vs (.arr ps) := eval_origin ht
     obtain ⟨us, rfl, horig⟩ := eval_arr_vals ht
     obtain ⟨ws', rfl, hdus⟩ : ∃ ws' : List Fir.Val, wf = .ctor (Fir.arrInfo ws'.length) ws' ∧
         Sem.Forall2 (Proof.Den H) us ws' := by
@@ -601,25 +789,29 @@ theorem arr_step {F : Fir.Program}
     -- the result: a fresh array, unique when the table leaves `.arr` field-less
     rw [primSig_arr, uniqueIf_fresh hres] at hΓ'
     subst hΓ'
-    -- the elements: consumed values, or fields of an argument array
+    -- the elements: consumed values, or fields of an argument array/list
     have helemHeld : ∀ u, u ∈ us →
         u ∈ consumedVals (arrSig op).args vs ++ (owned₁ ++ slotVals) ∨ BorrowVal H u :=
       fun u hu => by
-        rcases horig u hu with hcm | ⟨_, _, _, hfs, hm⟩
+        rcases horig u hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
         · exact Or.inl (List.mem_append_left _ hcm)
         · exact Or.inr (asArr_borrowVal hfs hm)
+        · exact Or.inr (asList_borrowVal hfs hm)
     have helemLoc : ∀ l, pre₁.localPriv l → refsIn l us = 0 := fun l hl =>
       refsIn_zero_of_avoid (fun u hu hEq => by
         subst hEq
-        rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩
+        rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
         · have h1 := hconsLoc l hl; have h2 := refsIn_pos hcm; omega
         · have h1 : 0 < edgeCount H l := asArr_borrowVal hfs hm
+          have h2 := (pre₁.localPriv_facts hl).2; omega
+        · have h1 : 0 < edgeCount H l := asList_borrowVal hfs hm
           have h2 := (pre₁.localPriv_facts hl).2; omega)
     have hfreshUs : refsIn H.size us = 0 := refsIn_zero_of_avoid (fun u hu hEq => by
       subst hEq
-      rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩
+      rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
       · have := refsIn_pos hcm; omega
-      · have h1 : 0 < edgeCount H H.size := asArr_borrowVal hfs hm; omega)
+      · have h1 : 0 < edgeCount H H.size := asArr_borrowVal hfs hm; omega
+      · have h1 : 0 < edgeCount H H.size := asList_borrowVal hfs hm; omega)
     have hlocLt : ∀ l, pre₁.localPriv l → l < H.size := fun l hl => (pre₁.localPriv_facts hl).1
     cases us with
     | nil =>

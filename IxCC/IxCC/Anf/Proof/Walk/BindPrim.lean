@@ -137,13 +137,13 @@ theorem walkBind_prim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
     -- an array primitive: never folded; kept when dead and trapping; its result on the walk's
     -- related arguments is related by parametricity (`Src.ArrOp.eval_refines` at `WV`)
     obtain ⟨op, rfl⟩ := Lam.Prim.isArr_eq_true hpa
-    have hR := Src.ArrOp.eval_refines structural.toBase.modelRel op (pw_of hvws).toForall2
-    have hsrcA : ∀ k, evalBind P k ρ (.prim (.arr op) as) = op.eval model vs := fun k => by
+    have hR := Src.ArrOp.eval_refines (structural.toBase.modelRel P.known) op (pw_of hvws).toForall2
+    have hsrcA : ∀ k, evalBind P k ρ (.prim (.arr op) as) = op.eval (modelOf P.known) vs := fun k => by
       rw [hsrc, primResult_arr]
-    have htgtA : ∀ k, evalBind Q k ρ' (.prim (.arr op) (Walk.atoms here.d os)) = op.eval model ws := by
+    have htgtA : ∀ k, evalBind Q k ρ' (.prim (.arr op) (Walk.atoms here.d os)) = op.eval (modelOf P.known) ws := by
       intro k
       rw [evalBind_prim, hd, Walk.atoms, opds_eval hws]
-      simp only [Result.ofOption, Result.bind_ok, primResult_arr]
+      simp only [Result.ofOption, Result.bind_ok, primResult_arr, hctx.known]
     split at h2
     · next m0 hfold =>
       exfalso
@@ -162,10 +162,10 @@ theorem walkBind_prim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
           · exact hkp
           · cases hkp
         obtain ⟨w, hw, hpr⟩ := knownPrim_sound hf hws hkp'
-        rw [primResult_arr] at hpr
+        rw [primResult_arr, hctx.known] at hpr
         rw [hpr] at hR
         refine skip_sim hW (run_fire_then h2) (hctx.push hV) henv hJ hd hdj hf hnd hk ?_
-        generalize hs : op.eval model vs = s at hR
+        generalize hs : op.eval (modelOf P.known) vs = s at hR
         cases hR with
         | ok hvw => exact .inr ⟨_, fun k => by rw [hsrcA, hs], .inl (.opd hw hvw)⟩
         | stuck => exact .inl fun k => by rw [hsrcA, hs]
@@ -173,7 +173,7 @@ theorem walkBind_prim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
         · next hc =>
           simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
           refine skip_sim hW (run_fire_then h2) (hctx.push hV) henv hJ hd hdj hf hnd hk ?_
-          rcases Src.ArrOp.eval_pure hc.2 model vs with hst | ⟨u, hu⟩
+          rcases Src.ArrOp.eval_pure hc.2 (modelOf P.known) vs with hst | ⟨u, hu⟩
           · exact .inl fun k => by rw [hsrcA, hst]
           · exact .inr ⟨u, fun k => by rw [hsrcA, hu], .inr ⟨rfl, hc.1.2⟩⟩
         · split at h2
@@ -190,7 +190,7 @@ theorem walkBind_prim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
               (Src.ArrOp.eval_ne_timeout _ _ _)).congr (fun k => hsrcA k) (fun k => htgtA k)
             rw [hpf]
             exact hf.insert' hd ⟨w, ws, lvl_top hd w, opds_suffix (List.suffix_cons _ _) hws, by
-              rw [primResult_arr]; exact hw⟩
+              rw [primResult_arr, hctx.known]; exact hw⟩
   have hnat : natArgs ws = natArgs vs := Rel.natArgs_rel structural.toBase (pw_of hvws)
   have htgt : ∀ k, evalBind Q k ρ' (.prim p (Walk.atoms here.d os)) = primResult P.known p vs := by
     intro k

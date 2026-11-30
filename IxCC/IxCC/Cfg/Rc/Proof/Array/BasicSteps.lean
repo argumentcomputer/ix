@@ -1050,7 +1050,7 @@ theorem arr_argument_result
           { source with rest := tail, env := source.env.insert x value } after
           borrows uniqs retUniq priv rslots slotVals :=
         ⟨state, typed, continuation value, frame, bodyScope, running, fused,
-          (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+          fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
       have refsAll : Own.Plain.SameRefs (owned' ++ slotVals) (roots ++ slotVals) :=
         Own.Plain.SameRefs.append refs (Own.Plain.SameRefs.refl slotVals)
       have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
@@ -1142,7 +1142,7 @@ theorem arr_fieldless_result
           function { source with rest := tail, env := source.env.insert x (.ctor0 ctor) } after
           borrows uniqs retUniq priv rslots slotVals :=
         ⟨state, typed, continuation (.ctor0 ctor), frame, bodyScope, running, fused,
-          (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+          fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
       exact ArrResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
         (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
         (HeapHistory.refl _ _) (by omega)
@@ -1228,7 +1228,7 @@ theorem arr_scalar_prim_result
           { source with rest := tail, env := source.env.insert x value } after
           borrows uniqs retUniq priv rslots slotVals :=
         ⟨state, typed, continuation value, frame, bodyScope, running, fused,
-          (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+          fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
       have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
           context base bump limit regionBytes slots lists :=
         ⟨by rw [← holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
@@ -1923,7 +1923,7 @@ theorem arr_allocation_result
           { target with pos := target.pos + 1, env := target.env.insert x address, dsts := [] }
           borrows uniqs retUniq priv rslots slotVals :=
         ⟨state, typed, actualLayout, hframe', bodyScope, rfl, hfused',
-          (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+          fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
       have htrace := (Sem.Star.single (Lir.semStep_next.mpr hcall1)).trans hwrapStar
       have hhist : HeapHistory H.size addresses allocated.2.size (placeAddr addresses H.size address) :=
         ⟨by rw [Own.Proof.alloc_size]; omega, fun l hl => by simp [placeAddr, Nat.ne_of_lt hl]⟩
@@ -2320,7 +2320,7 @@ theorem arr_projection_result
             { source with rest := tail, env := source.env.insert x value } after
             borrows uniqs retUniq priv rslots slotVals :=
           ⟨state, typed, continuation value, frame', bodyScope, afterRun, fused',
-            (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+            fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
         exact ArrResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
           (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
           (HeapHistory.refl _ _) (by omega)
@@ -2363,10 +2363,9 @@ private theorem arr_reaches_trap_star {lp : Lir.Program} {s : Lir.State} {fuel :
     ∃ cost final, Sem.Star (Lir.semStep lp) s cost final ∧ Lir.step lp final = .trap :=
   arr_reaches_trap_star_aux hr rfl
 
-/-- **`.bind x (.prim (.arr op) args) k`** for all 11 `Src.ArrOp`s with `op ≠ .toList` (including
-`ofList`) on the certified RC array route: connects `Own.Plain.arr_step` directly to
-`arr_wrapper_spec`! (`toList` and non-vacuous boxed `ofList` are certified directly over
-`UnifiedAllocatorReady` in `Rt.Rc.Array.Proof.UnifiedListOps`.) -/
+/-- **`.bind x (.prim (.arr op) args) k`** for all 12/12 `Src.ArrOp`s (including boxed `ofList`
+and `toList`) on the certified RC array route: connects `Own.Plain.arr_step` directly to
+`arr_wrapper_spec`! -/
 theorem arr_prim_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} (op : Src.ArrOp) (args : List Fir.Arg) {k : Own.Plain.Code}
@@ -2385,8 +2384,50 @@ theorem arr_prim_result
         (Own.Plain.stackArities sourceJoins) (Own.Plain.eraseCode k) = true := by
     simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] using before.scope
   obtain ⟨fresh, _, bodyScope⟩ := scope
-  obtain ⟨hrhsTL, hkTL⟩ := code_hasToList_bind before.noToList
-  have hnotToList : op ≠ .toList := rhs_isToListPrim_ne hrhsTL
+  have hkTL : F.hasToList = false → (Own.Plain.eraseCode k).hasToList = false :=
+    fun hno => (code_hasToList_bind (before.noToList hno)).2
+  have htables := generate_tables (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+  have hctorsEq : P.base.ctors = F.ctors := congrArg Own.Tables.ctors htables
+  have hknownEq : P.base.known = F.known := congrArg Own.Tables.known htables
+  let lc := Fir.listCtors F.ctors F.known
+  have hlcEq : Fir.listCtors P.base.ctors P.base.known = lc := by rw [hctorsEq, hknownEq]
+  have hlcMatch : ListCtorsMatch ll lc := by
+    intro nilC consC hEq
+    have hneNone : (Fir.listCtors P.base.ctors P.base.known).isNone = false := by
+      rw [hlcEq, hEq]; rfl
+    have hm : ArrayNative.listLayoutMatches P.base.ctors P.base.known ll = true := by
+      have hlm := admission.listMatch
+      simp only [hneNone, Bool.and_false, Bool.false_or] at hlm
+      exact hlm
+    obtain ⟨n', c', hlc', hmat', _, _⟩ := listLayoutMatches_spec (pairs := pairs) admission.listLayoutOk hm
+    rw [hlcEq, hEq] at hlc'; cases hlc'
+    exact hmat' nilC consC rfl
+  have hlcCtorOk : ∀ nilC consC, lc = some (nilC, consC) →
+      (CtorOk (arrTablesOf P pairs) nilC ∧ nilC.fieldless = true) ∧
+      (CtorOk (arrTablesOf P pairs) consC ∧ consC.fieldless = false) := by
+    intro nilC consC hEq
+    have hneNone : (Fir.listCtors P.base.ctors P.base.known).isNone = false := by
+      rw [hlcEq, hEq]; rfl
+    have hm : ArrayNative.listLayoutMatches P.base.ctors P.base.known ll = true := by
+      have hlm := admission.listMatch
+      simp only [hneNone, Bool.and_false, Bool.false_or] at hlm
+      exact hlm
+    obtain ⟨n', c', hlc', _, hnilOk, hconsOk⟩ := listLayoutMatches_spec (pairs := pairs) admission.listLayoutOk hm
+    rw [hlcEq, hEq] at hlc'; cases hlc'
+    exact ⟨hnilOk, hconsOk⟩
+  have htoListPin : op = .toList → lc.isSome = true := by
+    intro hopEq; subst hopEq
+    have hhasTL : F.hasToList = true := by
+      cases htl : F.hasToList with
+      | true => rfl
+      | false =>
+        exact absurd rfl (rhs_isToListPrim_ne (code_hasToList_bind (before.noToList htl)).1)
+    have hm : ArrayNative.listLayoutMatches P.base.ctors P.base.known ll = true := by
+      have hlm := admission.listMatch
+      simp only [hhasTL, Bool.not_true, Bool.false_and, Bool.false_or] at hlm
+      exact hlm
+    obtain ⟨nilC, consC, hlc', _, _, _⟩ := listLayoutMatches_spec (pairs := pairs) admission.listLayoutOk hm
+    rw [hlcEq] at hlc'; simp [hlc']
   obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bindStep before.typed
   change Own.Plain.primStep Γ (Own.Plain.primSig F.ctors (.arr op) args.length) x args = .ok Γ' at hbind
   obtain ⟨Γ₁, hneed, htake, _, _⟩ := Own.Plain.primStep_ok hbind
@@ -2454,14 +2495,15 @@ theorem arr_prim_result
   · rw [hstuck]; trivial
   · -- Out-of-bounds trap (`get` or `set`)
     rw [hfirTrap]; simp only [Sem.Result.bind]
-    have hevalTrap : Own.Plain.evalArr H op vs = .trap := by
-      simpa [Own.Plain.evalRhs_arr, hvs, Sem.Result.ofOption, Sem.Result.bind_ok] using hownTrap
+    have hevalTrap : Own.Plain.evalArr H op vs lc = .trap := by
+      simpa [lc, Own.Plain.evalRhs_arr, hvs, Sem.Result.ofOption, Sem.Result.bind_ok] using hownTrap
     rcases before.frame.cursor.call head hcons memory context callers with success | failure
     · obtain ⟨operands, fnObj, block, hop, hfn, hblk, hpos, hstmt, _⟩ := success
       obtain ⟨argWords, hevalArgs, hrelWords, _⟩ :=
         fused_operands_words before.frame.words hop hliveArgs hframeArgs
       obtain ⟨wFn, wObj, hwid, _, hfnW, _, htrapSpec⟩ :=
-        arr_wrapper_spec hwrapOk hsup hnotToList heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelWords
+        arr_wrapper_spec hwrapOk admission.listLayoutOk hlcMatch hsup htoListPin
+          heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelWords
       have hfnIdEq : wFn = ArrayNative.arrOpWrapperId (layoutOf P) idx := by
         simp [hidx] at hwid; exact hwid.symm
       subst hfnIdEq
@@ -2489,14 +2531,15 @@ theorem arr_prim_result
     · exact ArrResultAt.of_fails (by rw [arr_state_eq before.running]; exact failure)
   · -- Successful array operation
     rw [hfirOk, Sem.Result.bind_ok]
-    have hevalOk : Own.Plain.evalArr H op vs = .ok (res, H') := by
-      simpa [Own.Plain.evalRhs_arr, hvs, Sem.Result.ofOption, Sem.Result.bind_ok] using hownOk
+    have hevalOk : Own.Plain.evalArr H op vs lc = .ok (res, H') := by
+      simpa [lc, Own.Plain.evalRhs_arr, hvs, Sem.Result.ofOption, Sem.Result.bind_ok] using hownOk
     rcases before.frame.cursor.call head hcons memory context callers with success | failure
     · obtain ⟨operands, fnObj, block, hop, hfn, hblk, hpos, hstmt, cont⟩ := success
       obtain ⟨argWords, hevalArgs, hrelWords, _⟩ :=
         fused_operands_words before.frame.words hop hliveArgs hframeArgs
       obtain ⟨wFn, wObj, hwid, _, hfnW, hokSpec, _⟩ :=
-        arr_wrapper_spec hwrapOk hsup hnotToList heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelWords
+        arr_wrapper_spec hwrapOk admission.listLayoutOk hlcMatch hsup htoListPin
+          heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelWords
       have hfnIdEq : wFn = ArrayNative.arrOpWrapperId (layoutOf P) idx := by
         simp [hidx] at hwid; exact hwid.symm
       subst hfnIdEq
@@ -2535,8 +2578,9 @@ theorem arr_prim_result
         -- Preserve `ArrHeapCtorOk`, `ArrValueCtorOk`, `HeapOk`, `Bounded`, and `FusedWords`
         have hvsOk : ∀ v ∈ vs, ArrValueCtorOk (arrTablesOf P pairs) v :=
           before.frame.compatible.args hliveArgs hframeArgs
-        obtain ⟨hheapOkCtor', hresOkCtor⟩ := heap.compatible.evalArr hvsOk hevalOk
-        obtain ⟨hHok', hgrow, hresBnd⟩ := Own.Plain.evalArr_shape heap.ordered hbnd hevalOk
+        obtain ⟨hheapOkCtor', hresOkCtor⟩ := heap.compatible.evalArr hlcCtorOk hvsOk hevalOk
+        obtain ⟨hHok', hgrow, hresBnd⟩ :=
+          Own.Plain.evalArr_shape (fun _ _ h => (Fir.listCtors_spec h).2.1) heap.ordered hbnd hevalOk
         have hhist : HeapHistory H.size addresses H'.size addrs' := ⟨hgrow, holdAddr⟩
         have hwords' : FusedWords addrs' (Rt.Proof.Fused (arrTablesOf P pairs) function)
             (funcFirst bodies source.fn sourceFunction)

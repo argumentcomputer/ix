@@ -21,7 +21,7 @@ theorem ofOption_pure {α : Type} (o : Option α) : PureOutcome (Result.ofOption
 theorem fir_primitive_pure (F : Fir.Program) (op : Lam.Prim) (vs : List Fir.Val)
     (hp : op.isArr = false) :
     PureOutcome (Fir.primResult F op vs) := by
-  have ha := Fir.arrResult_of_not_arr hp vs
+  have ha := Fir.arrResult_of_not_arr (lc := Fir.listCtors F.ctors F.known) hp vs
   cases hn : Fir.natArgs vs with
   | none => simp [Fir.primResult, hn, ha, PureOutcome]
   | some ns =>

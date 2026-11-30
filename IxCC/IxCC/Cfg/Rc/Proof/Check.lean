@@ -26,8 +26,8 @@ theorem rawEq_iff (a b : RawLayout) : rawEq a b = true ↔ a = b := by
     (fun x y => decide_eq_true_iff) av bv, decide_eq_true_eq, RawLayout.mk.injEq]
 
 theorem programEq_iff (a b : Program) : programEq a b = true ↔ a = b := by
-  rcases a with ⟨⟨af, az, ae, ac, ⟨an, as, ab, atrue⟩⟩, aa, ar⟩
-  rcases b with ⟨⟨bf, bz, be, bc, ⟨bn, bs, bb, btrue⟩⟩, ba, br⟩
+  rcases a with ⟨⟨af, az, ae, ac, ⟨an, as, ab, atrue, aln, alc⟩⟩, aa, ar⟩
+  rcases b with ⟨⟨bf, bz, be, bc, ⟨bn, bs, bb, btrue, bln, blc⟩⟩, ba, br⟩
   simp [programEq, mapEq_iff _ funEq_iff, mapEq_iff _ tableEq_iff, rawEq_iff, and_assoc]
 
 /-- The generated program carries the layout it was given. -/

@@ -329,77 +329,186 @@ heap (`place_den`). -/
 mutual
 
 /-- A pending Own value denotes a Fir value in `H`. -/
-inductive PDen (H : Heap) : PVal → Fir.Val → Prop
-  | val {v : RVal} {w : Fir.Val} : Den H v w → PDen H (.val v) w
+inductive PDen (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) (H : Heap) : PVal → Fir.Val → Prop
+  | val {v : RVal} {w : Fir.Val} : Den H v w → PDen lc H (.val v) w
   | arr {ps : List PVal} {ws : List Fir.Val} :
-      PDens H ps ws → PDen H (.arr ps) (.ctor (Fir.arrInfo ws.length) ws)
+      PDens lc H ps ws → PDen lc H (.arr ps) (.ctor (Fir.arrInfo ws.length) ws)
+  | list {nilC consC : Fir.CtorInfo} {ps : List PVal} {ws : List Fir.Val} :
+      lc = some (nilC, consC) →
+      PDens lc H ps ws → PDen lc H (.list ps) (Fir.Val.ofList nilC consC ws)
 
 /-- Pending values denote Fir values, one by one. -/
-inductive PDens (H : Heap) : List PVal → List Fir.Val → Prop
-  | nil : PDens H [] []
+inductive PDens (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) (H : Heap) :
+    List PVal → List Fir.Val → Prop
+  | nil : PDens lc H [] []
   | cons {p : PVal} {w : Fir.Val} {ps : List PVal} {ws : List Fir.Val} :
-      PDen H p w → PDens H ps ws → PDens H (p :: ps) (w :: ws)
+      PDen lc H p w → PDens lc H ps ws → PDens lc H (p :: ps) (w :: ws)
 
 end
 
 mutual
 
-theorem PDen.ext {H H' : Heap} (hx : Ext H H') :
-    ∀ (p : PVal) {w : Fir.Val}, PDen H p w → PDen H' p w
+theorem PDen.ext {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H H' : Heap} (hx : Ext H H') :
+    ∀ (p : PVal) {w : Fir.Val}, PDen lc H p w → PDen lc H' p w
   | .val _, _, h => by cases h with | val hd => exact .val (hd.ext hx)
   | .arr ps, _, h => by cases h with | arr hps => exact .arr (PDens.ext hx ps hps)
+  | .list ps, _, h => by cases h with | list hlc hps => exact .list hlc (PDens.ext hx ps hps)
 
-theorem PDens.ext {H H' : Heap} (hx : Ext H H') :
-    ∀ (ps : List PVal) {ws : List Fir.Val}, PDens H ps ws → PDens H' ps ws
+theorem PDens.ext {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H H' : Heap} (hx : Ext H H') :
+    ∀ (ps : List PVal) {ws : List Fir.Val}, PDens lc H ps ws → PDens lc H' ps ws
   | [], _, h => by cases h; exact .nil
   | p :: ps, _, h => by
     cases h with | cons hp hps => exact .cons (PDen.ext hx p hp) (PDens.ext hx ps hps)
 
 end
 
-theorem pdens_of_forall2 {H : Heap} :
-    ∀ {ws : List Fir.Val} {ps : List PVal}, Forall2 (fun w p => PDen H p w) ws ps → PDens H ps ws
+theorem pdens_of_forall2 {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap} :
+    ∀ {ws : List Fir.Val} {ps : List PVal}, Forall2 (fun w p => PDen lc H p w) ws ps → PDens lc H ps ws
   | _, _, .nil => .nil
   | _, _, .cons h hs => .cons h (pdens_of_forall2 hs)
 
-theorem forall2_of_pdens {H : Heap} :
-    ∀ {ps : List PVal} {ws : List Fir.Val}, PDens H ps ws → Forall2 (fun w p => PDen H p w) ws ps
+theorem forall2_of_pdens {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap} :
+    ∀ {ps : List PVal} {ws : List Fir.Val}, PDens lc H ps ws → Forall2 (fun w p => PDen lc H p w) ws ps
   | _, _, .nil => .nil
   | _, _, .cons h hs => .cons h (forall2_of_pdens hs)
 
-theorem forall2_val_of_dens {H : Heap} :
+theorem forall2_val_of_dens {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap} :
     ∀ {vs : List RVal} {ws : List Fir.Val}, Forall2 (Den H) vs ws →
-      Forall2 (fun w p => PDen H p w) ws (vs.map PVal.val)
+      Forall2 (fun w p => PDen lc H p w) ws (vs.map PVal.val)
   | _, _, .nil => .nil
   | _, _, .cons h hs => .cons (.val h) (forall2_val_of_dens hs)
 
+theorem asList_ofList_fir (nilC consC : Fir.CtorInfo) :
+    ∀ (ws : List Fir.Val), Fir.Val.asList nilC consC (Fir.Val.ofList nilC consC ws) = some ws
+  | [] => by simp [Fir.Val.ofList, Fir.Val.asList]
+  | w :: ws => by simp [Fir.Val.ofList, Fir.Val.asList, asList_ofList_fir nilC consC ws]
+
+theorem asListAux_of_toFir {H : Heap} {nilC consC : Fir.CtorInfo} :
+    ∀ (fuel : Nat) {v : RVal} {w : Fir.Val} {ws : List Fir.Val},
+      fuel ≤ H.size + 1 →
+      toFir H fuel v = some w →
+      Fir.Val.asList nilC consC w = some ws →
+      ∃ vs, RVal.asListAux nilC consC H fuel v = some vs ∧ Forall2 (Den H) vs ws
+  | _, .ctor0 c, _, ws, _, htf, hlist => by
+    simp only [toFir, Option.some.injEq] at htf; subst htf
+    simp only [Fir.Val.asList] at hlist
+    split at hlist
+    · next hc => cases hlist; exact ⟨[], by simp [RVal.asListAux, hc], .nil⟩
+    · cases hlist
+  | _, .lit _, _, _, _, htf, hlist => by
+    simp only [toFir, Option.some.injEq] at htf; subst htf; simp [Fir.Val.asList] at hlist
+  | _, .erased, _, _, _, htf, hlist => by
+    simp only [toFir, Option.some.injEq] at htf; subst htf; simp [Fir.Val.asList] at hlist
+  | 0, .loc _, _, _, _, htf, _ => by simp [toFir] at htf
+  | fuel + 1, .loc ℓ, _, ws, hle, htf, hlist => by
+    simp only [toFir] at htf
+    cases hc : H.cell? ℓ with
+    | none => simp [hc] at htf
+    | some cell =>
+      cases cell with
+      | dead => simp [hc] at htf
+      | live r m b =>
+        simp only [hc, Option.map_eq_some_iff] at htf
+        obtain ⟨wfs, hwfs, rfl⟩ := htf
+        cases hbf : b.fields with
+        | nil =>
+          rw [hbf] at hwfs
+          simp only [toFirList, Option.some.injEq] at hwfs; subst hwfs
+          simp only [Fir.Val.asList] at hlist
+          split at hlist
+          · next hceq =>
+            cases hlist
+            exact ⟨[], by simp [RVal.asListAux, hc, hbf, hceq], .nil⟩
+          · cases hlist
+        | cons hd tl0 =>
+          cases tl0 with
+          | nil =>
+            rw [hbf] at hwfs
+            cases hhd : toFir H fuel hd with
+            | none => simp [toFirList, hhd] at hwfs
+            | some whd =>
+              simp only [toFirList, hhd, Option.some.injEq] at hwfs; subst hwfs
+              simp [Fir.Val.asList] at hlist
+          | cons tl rest =>
+            cases rest with
+            | cons r0 rs0 =>
+              rw [hbf] at hwfs
+              cases hhd : toFir H fuel hd with
+              | none => simp [toFirList, hhd] at hwfs
+              | some whd =>
+                cases htl : toFir H fuel tl with
+                | none => simp [toFirList, hhd, htl] at hwfs
+                | some wtl =>
+                  cases hrest : toFirList H fuel (r0 :: rs0) with
+                  | none => simp [toFirList, hhd, htl, hrest] at hwfs
+                  | some wrest =>
+                    have hne : wrest ≠ [] := by
+                      cases hr0 : toFir H fuel r0 with
+                      | none => simp [toFirList, hr0] at hrest
+                      | some wr0 =>
+                        cases hrs0 : toFirList H fuel rs0 with
+                        | none => simp [toFirList, hr0, hrs0] at hrest
+                        | some wrs0 =>
+                          simp only [toFirList, hr0, hrs0, Option.some.injEq] at hrest
+                          subst hrest; simp
+                    simp only [toFirList, hhd, htl, hrest, Option.some.injEq] at hwfs
+                    subst hwfs
+                    cases wrest with
+                    | nil => exact absurd rfl hne
+                    | cons _ _ => simp [Fir.Val.asList] at hlist
+            | nil =>
+              rw [hbf] at hwfs
+              cases hhd : toFir H fuel hd with
+              | none => simp [toFirList, hhd] at hwfs
+              | some whd =>
+                cases htl : toFir H fuel tl with
+                | none => simp [toFirList, hhd, htl] at hwfs
+                | some wtl =>
+                  simp only [toFirList, hhd, htl, Option.some.injEq] at hwfs; subst hwfs
+                  simp only [Fir.Val.asList] at hlist
+                  split at hlist
+                  · next hceq =>
+                    obtain ⟨ws', hws', rfl⟩ := Option.map_eq_some_iff.mp hlist
+                    obtain ⟨vs', hvs', hdens'⟩ := asListAux_of_toFir fuel (by omega) htl hws'
+                    have hdenHd : Den H hd whd := toFir_ext (Ext.refl H) (by omega) hhd
+                    refine ⟨hd :: vs', ?_, .cons hdenHd hdens'⟩
+                    simp [RVal.asListAux, hc, hbf, hceq, hvs']
+                  · cases hlist
+
 /-- **Denotation respects the two array models**, Fir's as the source and Own's pending one as
 the target. -/
-theorem modelRel_pden (H : Heap) : ModelRel Fir.model (pmodel H) (fun w p => PDen H p w) where
+theorem modelRel_pden {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hlc : ∀ nilC consC, lc = some (nilC, consC) → nilC.key ≠ .arr ∧ consC.key ≠ .arr) (H : Heap) :
+    ModelRel (Fir.modelOf lc) (pmodel H lc) (fun w p => PDen lc H p w) where
   nat _ := .val (den_lit H _)
   asNat {w p n} h hw := by
-    cases w with
-    | lit l =>
-      cases l with
-      | nat m =>
-        simp only [Fir.model, Fir.Val.asNat, Option.some.injEq] at hw
-        subst hw
-        cases h with
-        | val hd => rw [den_lit_inv hd]; rfl
-      | str _ => simp [Fir.model, Fir.Val.asNat] at hw
-    | ctor _ _ => simp [Fir.model, Fir.Val.asNat] at hw
-    | erased => simp [Fir.model, Fir.Val.asNat] at hw
+    cases h with
+    | val hd =>
+      cases w with
+      | lit l =>
+        cases l with
+        | nat m =>
+          simp only [Fir.modelOf, Fir.Val.asNat, Option.some.injEq] at hw
+          subst hw
+          rw [den_lit_inv hd]; rfl
+        | str _ => simp [Fir.modelOf, Fir.Val.asNat] at hw
+      | ctor _ _ => simp [Fir.modelOf, Fir.Val.asNat] at hw
+      | erased => simp [Fir.modelOf, Fir.Val.asNat] at hw
+    | arr _ => simp [Fir.modelOf, Fir.Val.asNat] at hw
+    | list _ _ =>
+      rename_i nilC consC _ ws _ _
+      cases ws <;> simp [Fir.modelOf, Fir.Val.ofList, Fir.Val.asNat] at hw
   arr h := .arr (pdens_of_forall2 h)
   asArr {w p ws} h hw := by
-    cases w with
-    | ctor c ws0 =>
-      simp only [Fir.model, Fir.Val.asArr] at hw
-      split at hw
-      · next hc =>
-        simp only [Option.some.injEq] at hw
-        subst hw
-        cases h with
-        | val hd =>
+    cases h with
+    | val hd =>
+      cases w with
+      | ctor c ws0 =>
+        simp only [Fir.modelOf, Fir.Val.asArr] at hw
+        split at hw
+        · next hc =>
+          simp only [Option.some.injEq] at hw
+          subst hw
           rename_i v
           cases v with
           | loc ℓ =>
@@ -414,21 +523,91 @@ theorem modelRel_pden (H : Heap) : ModelRel Fir.model (pmodel H) (fun w p => PDe
             exact ⟨[], by simp [pmodel, PVal.asArr, RVal.asArr, hc], .nil⟩
           | lit _ => simp [Den, Heap.value?, toFir] at hd
           | erased => simp [Den, Heap.value?, toFir] at hd
-        | arr hps => exact ⟨_, rfl, forall2_of_pdens hps⟩
-      · cases hw
-    | lit _ => simp [Fir.model, Fir.Val.asArr] at hw
-    | erased => simp [Fir.model, Fir.Val.asArr] at hw
-  list _ := .val (den_erased H)
-  asList _ hw := by simp [Fir.model] at hw
+        · cases hw
+      | lit _ => simp [Fir.modelOf, Fir.Val.asArr] at hw
+      | erased => simp [Fir.modelOf, Fir.Val.asArr] at hw
+    | arr hps =>
+      simp only [Fir.modelOf, Fir.Val.asArr, Fir.arrInfo, ↓reduceIte, Option.some.injEq] at hw
+      subst hw
+      exact ⟨_, rfl, forall2_of_pdens hps⟩
+    | list hEq _ =>
+      rename_i nilC consC _ ws0 _
+      obtain ⟨hneN, hneC⟩ := hlc nilC consC hEq
+      cases ws0 <;> simp [Fir.modelOf, Fir.Val.ofList, Fir.Val.asArr, hneN, hneC] at hw
+  list h := by
+    simp only [Fir.modelOf, pmodel]
+    cases hEq : lc with
+    | none => exact .val (den_erased H)
+    | some nc =>
+      subst hEq
+      exact .list rfl (pdens_of_forall2 h)
+  asList {w p ws} h hw := by
+    simp only [Fir.modelOf, pmodel] at hw ⊢
+    cases hEq : lc with
+    | none => simp [hEq] at hw
+    | some nc =>
+      subst hEq
+      obtain ⟨nilC, consC⟩ := nc
+      simp only at hw
+      obtain ⟨hneN, hneC⟩ := hlc nilC consC rfl
+      cases h with
+      | val hd =>
+        obtain ⟨vs, hvs, hdens⟩ := asListAux_of_toFir (H.size + 1) (Nat.le_refl _) hd hw
+        exact ⟨vs.map PVal.val, by simp [PVal.asList, RVal.asList, hvs], forall2_val_of_dens hdens⟩
+      | arr hps =>
+        rename_i ps0 ws0
+        cases ws0 with
+        | nil =>
+          simp only [Fir.Val.asList] at hw
+          split at hw
+          · next hce => exact absurd (congrArg Fir.CtorInfo.key hce).symm hneN
+          · cases hw
+        | cons w0 ws1 =>
+          cases ws1 with
+          | nil => simp [Fir.Val.asList] at hw
+          | cons w1 ws2 =>
+            cases ws2 with
+            | nil =>
+              simp only [Fir.Val.asList] at hw
+              split at hw
+              · next hce => exact absurd (congrArg Fir.CtorInfo.key hce).symm hneC
+              · cases hw
+            | cons _ _ => simp [Fir.Val.asList] at hw
+      | list hEq' hps =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at hEq'
+        obtain ⟨rfl, rfl⟩ := hEq'
+        rw [asList_ofList_fir] at hw
+        cases hw
+        exact ⟨_, rfl, forall2_of_pdens hps⟩
+
+theorem placeListSpine_den {nilC consC : Fir.CtorInfo} (haC : consC.arity = 2)
+    {H : Heap} (hH : H.immortalOk = true) :
+    ∀ {vs : List RVal} {ws : List Fir.Val}, Forall2 (Den H) vs ws →
+      Den (placeListSpine .immortal nilC consC H vs).2
+        (placeListSpine .immortal nilC consC H vs).1 (Fir.Val.ofList nilC consC ws) ∧
+      Ext H (placeListSpine .immortal nilC consC H vs).2 ∧
+      (placeListSpine .immortal nilC consC H vs).2.immortalOk = true
+  | [], [], .nil => ⟨den_ctor0 H nilC, Ext.refl H, hH⟩
+  | v :: vs, w :: ws, .cons hd hds => by
+    obtain ⟨htl, hx, hok⟩ := placeListSpine_den haC hH hds
+    simp only [placeListSpine, Fir.Val.ofList]
+    have hfields : Forall2 (Den (placeListSpine .immortal nilC consC H vs).2)
+        [v, (placeListSpine .immortal nilC consC H vs).1] [w, Fir.Val.ofList nilC consC ws] :=
+      .cons (hd.ext hx) (.cons htl .nil)
+    refine ⟨den_alloc .immortal _ consC hfields, hx.trans (Ext.alloc .immortal _ _), ?_⟩
+    exact immortalOk_alloc hok hfields (by simp [haC]) (by simp [Fir.CtorInfo.fieldless, haC])
 
 mutual
 
 /-- Placing a denoting pending value under the immortal policy: a denoting value in an extended
 immortal heap. -/
-theorem place_den {H : Heap} (hH : H.immortalOk = true) :
-    ∀ (p : PVal) {w : Fir.Val}, PDen H p w →
-      Den (p.place .immortal H).2 (p.place .immortal H).1 w ∧ Ext H (p.place .immortal H).2 ∧
-        (p.place .immortal H).2.immortalOk = true
+theorem place_den {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hlc : ∀ nilC consC, lc = some (nilC, consC) → consC.arity = 2)
+    {H : Heap} (hH : H.immortalOk = true) :
+    ∀ (p : PVal) {w : Fir.Val}, PDen lc H p w →
+      Den (p.place .immortal H lc).2 (p.place .immortal H lc).1 w ∧
+      Ext H (p.place .immortal H lc).2 ∧
+      (p.place .immortal H lc).2.immortalOk = true
   | .val _, _, h => by
     cases h with
     | val hd => exact ⟨hd, Ext.refl H, hH⟩
@@ -436,9 +615,9 @@ theorem place_den {H : Heap} (hH : H.immortalOk = true) :
     cases h with
     | arr hps =>
       rename_i ws
-      obtain ⟨hds, hx, hok⟩ := placeList_den hH ps hps
+      obtain ⟨hds, hx, hok⟩ := placeList_den hlc hH ps hps
       simp only [PVal.place]
-      generalize PVal.placeList .immortal H ps = r at hds hx hok ⊢
+      generalize PVal.placeList .immortal H lc ps = r at hds hx hok ⊢
       obtain ⟨vs, H'⟩ := r
       dsimp only at hds hx hok ⊢
       cases vs with
@@ -453,37 +632,54 @@ theorem place_den {H : Heap} (hH : H.immortalOk = true) :
         refine immortalOk_alloc hok hds ?_ ?_
         · simp [Fir.CtorInfo.arity, Fir.arrInfo]
         · simp [Fir.CtorInfo.fieldless, Fir.CtorInfo.arity, Fir.arrInfo]
+  | .list ps, _, h => by
+    cases h with
+    | list hEq hps =>
+      subst hEq
+      rename_i nilC consC ws
+      obtain ⟨hds, hx, hok⟩ := placeList_den hlc hH ps hps
+      simp only [PVal.place]
+      generalize PVal.placeList .immortal H (some (nilC, consC)) ps = r at hds hx hok ⊢
+      obtain ⟨vs, H'⟩ := r
+      obtain ⟨hd, hx', hok'⟩ := placeListSpine_den (nilC := nilC) (hlc nilC consC rfl) hok hds
+      exact ⟨hd, hx.trans hx', hok'⟩
 
-theorem placeList_den {H : Heap} (hH : H.immortalOk = true) :
-    ∀ (ps : List PVal) {ws : List Fir.Val}, PDens H ps ws →
-      Forall2 (Den (PVal.placeList .immortal H ps).2) (PVal.placeList .immortal H ps).1 ws ∧
-        Ext H (PVal.placeList .immortal H ps).2 ∧
-        (PVal.placeList .immortal H ps).2.immortalOk = true
+theorem placeList_den {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hlc : ∀ nilC consC, lc = some (nilC, consC) → consC.arity = 2)
+    {H : Heap} (hH : H.immortalOk = true) :
+    ∀ (ps : List PVal) {ws : List Fir.Val}, PDens lc H ps ws →
+      Forall2 (Den (PVal.placeList .immortal H lc ps).2) (PVal.placeList .immortal H lc ps).1 ws ∧
+        Ext H (PVal.placeList .immortal H lc ps).2 ∧
+        (PVal.placeList .immortal H lc ps).2.immortalOk = true
   | [], _, h => by
     cases h
     exact ⟨.nil, Ext.refl H, hH⟩
   | p :: ps, _, h => by
     cases h with
     | cons hp hps =>
-      obtain ⟨hd1, hx1, hok1⟩ := place_den hH p hp
-      obtain ⟨hds2, hx2, hok2⟩ := placeList_den hok1 ps (PDens.ext hx1 ps hps)
+      obtain ⟨hd1, hx1, hok1⟩ := place_den hlc hH p hp
+      obtain ⟨hds2, hx2, hok2⟩ := placeList_den hlc hok1 ps (PDens.ext hx1 ps hps)
       simp only [PVal.placeList]
       exact ⟨.cons (hd1.ext hx2) hds2, hx1.trans hx2, hok2⟩
 
 end
 
 /-- **An array primitive in lock step**: Fir's `Src.ArrOp.eval` against Own's `arrStep`. -/
-theorem arrStep_lock {vs : List RVal} {ws : List Fir.Val} (hH : H.immortalOk = true)
+theorem arrStep_lock {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hlc : ∀ nilC consC, lc = some (nilC, consC) →
+      consC.arity = 2 ∧ nilC.key ≠ .arr ∧ consC.key ≠ .arr)
+    {vs : List RVal} {ws : List Fir.Val} (hH : H.immortalOk = true)
     (hds : Forall2 (Den H) vs ws) (op : Src.ArrOp) :
-    Lock H (op.eval Fir.model ws) (arrStep .immortal H op vs) := by
-  have hR := Src.ArrOp.eval_refines (modelRel_pden H) op (forall2_val_of_dens hds)
+    Lock H (op.eval (Fir.modelOf lc) ws) (arrStep .immortal H op vs lc) := by
+  have hR := Src.ArrOp.eval_refines
+    (modelRel_pden (fun n c h => (hlc n c h).2) H) op (forall2_val_of_dens (lc := lc) hds)
   unfold arrStep
-  generalize op.eval Fir.model ws = r at hR ⊢
-  generalize hs : op.eval (pmodel H) (vs.map PVal.val) = s at hR ⊢
+  generalize op.eval (Fir.modelOf lc) ws = r at hR ⊢
+  generalize hs : op.eval (pmodel H lc) (vs.map PVal.val) = s at hR ⊢
   have hns : ∀ f, s ≠ .resource f := fun f h => Src.ArrOp.eval_ne_resource _ op _ f (hs.trans h)
   cases hR with
   | ok hp =>
-    obtain ⟨hd, hx, hok⟩ := place_den hH _ hp
+    obtain ⟨hd, hx, hok⟩ := place_den (fun n c h => (hlc n c h).1) hH _ hp
     exact .ok hd hok hx
   | timeout => exact .timeout
   | trap => exact .trap
@@ -695,7 +891,9 @@ theorem eval_lock (ρf : Fir.Env) (Jf : List Fir.JEntry) (c : Fir.Code) (ρo : E
         | some ws =>
           obtain ⟨vs, hvs, hds⟩ := evalArgs_den henv as hws
           simp only [hvs, Result.ofOption, Result.bind_ok, Fir.primResult_arr]
-          refine (arrStep_lock hH hds op).bind fun w v H' hd hok hx => ?_
+          refine (arrStep_lock (lc := Fir.listCtors F.ctors F.known)
+            (fun n c h => let s := Fir.listCtors_spec h; ⟨s.2.1, s.2.2.1, s.2.2.2.1⟩)
+            hH hds op).bind fun w v H' hd hok hx => ?_
           exact eval_lock _ Jf c' _ Jo H' ((henv.ext hx).insert x hd) (hJ.ext hx) hok
   | .jp j ps r b c' =>
     rw [Fir.eval_jp]

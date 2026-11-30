@@ -507,12 +507,15 @@ def nilCtor : Fir.CtorInfo :=
 def consCtor : Fir.CtorInfo :=
   { key := kCons, tag := 1, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
 
+def listKnown : Lam.Known :=
+  { testKnown with listNil := some kNil, listCons := some kCons }
+
 def mkListProg (funs : List Fir.Fun) (exports : List Nat) : Fir.Program :=
   { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
     size := funs.length
     exports
     ctors := listCtors
-    known := testKnown }
+    known := listKnown }
 
 /-- Positional weighted checksum matching `checkList` and `checkArr`:
 `10000 * xs.length + ∑ (i + 1) * xs[i]`. -/
@@ -811,7 +814,7 @@ def anfListArrProg : Anf.Program :=
     size := 1
     roots := [0]
     ctors := listCtors
-    known := testKnown }
+    known := listKnown }
 
 /-! ## Test 7: Byte-Identity Control for Array-Free Programs -/
 

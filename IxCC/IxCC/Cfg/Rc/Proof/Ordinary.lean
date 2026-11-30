@@ -83,6 +83,10 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
     | some vs =>
       simp only [hvs, Result.ofOption, Result.bind_ok] at effect
       have hargs : Own.evalArgs fr.env args = some vs := Cfg.Proof.evalArgs_sub env hvs
+      have tables := generate_tables (checkProgram_parts (checkScopedProgram_parts checked).1).2
+      have hct : P.base.ctors = F.ctors := congrArg Own.Tables.ctors tables
+      have hkn : P.base.known = F.known := congrArg Own.Tables.known tables
+      rw [← hct, ← hkn] at effect
       exact ⟨after, step_arr_ok cursor hargs effect, afterAt⟩
   | false =>
     have ordinary : ∀ f args, Own.immRhs rhs ≠ .fir (.call f args) := by
@@ -109,10 +113,12 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
     rw [step_ordinary cursor unreserved nonReuse nonArr, Cfg.Proof.step_run_bind cursor ordinary, targetEffect]
 
 /-- An array primitive whose index is out of range traps in the counted Cfg. -/
-theorem At.bind_trap {F : Fir.Program} {P : Program}
+theorem At.bind_trap {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {fr : Frame} {ρ : Own.Env}
     {saved : List Own.Plain.JEntry} {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
     {slots : Src.NatMap Own.RVal}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
     (stateRel : At F P fr ρ saved (.bind x rhs k) slots)
     {stk : List (Frame × Fir.Var)} {H : Own.Heap}
     (hArr : rhs.isArrPrim = true)
@@ -126,6 +132,10 @@ theorem At.bind_trap {F : Fir.Program} {P : Program}
   | none => simp [hvs, Result.ofOption, Result.bind] at effect
   | some vs =>
     simp only [hvs, Result.ofOption, Result.bind_ok] at effect
+    have tables := generate_tables (checkProgram_parts (checkScopedProgram_parts checked).1).2
+    have hct : P.base.ctors = F.ctors := congrArg Own.Tables.ctors tables
+    have hkn : P.base.known = F.known := congrArg Own.Tables.known tables
+    rw [← hct, ← hkn] at effect
     exact step_arr_trap cursor (Cfg.Proof.evalArgs_sub env hvs) effect
 
 

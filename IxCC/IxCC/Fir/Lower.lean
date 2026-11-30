@@ -234,12 +234,23 @@ def pinOk (A : Anf.Program) (n : Nat) (must : Bool) : Option Key.CtorKey → Boo
     | none => !must
   | none => true
 
+/-- The `List` pins, when both are present, are listed with arities 0 (`nil`) and 2 (`cons`) and
+neither uses the reserved `.arr` key. -/
+def listPinsOk (A : Anf.Program) : Bool :=
+  match A.known.listNil, A.known.listCons with
+  | some nilK, some consK =>
+    nilK != .arr && consK != .arr &&
+    pinOk A 0 true (some nilK) && pinOk A 2 true (some consK)
+  | _, _ => true
+
 /-- The pinned keys, where the table lists them, have the field counts both
 levels read them with: `Nat.zero` 0, `Nat.succ` 1 (literals peel into
-them), the `Bool` constructors 0 (`Anf.knownConsistent`). -/
+them), the `Bool` constructors 0 (`Anf.knownConsistent`), and the `List`
+constructors 0 and 2 when both are pinned. -/
 def pinsOk (A : Anf.Program) : Bool :=
   pinOk A 0 false A.known.natZero && pinOk A 1 false A.known.natSucc &&
-    pinOk A 0 false A.known.boolFalse && pinOk A 0 false A.known.boolTrue
+    pinOk A 0 false A.known.boolFalse && pinOk A 0 false A.known.boolTrue &&
+    listPinsOk A
 
 /-- The `Bool` pins are listed: Anf's Boolean primitives return `con c []`
 whatever the table says, and Fir builds the value from the table. -/

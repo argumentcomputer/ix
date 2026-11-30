@@ -227,7 +227,7 @@ theorem prim_sim {n : Nat} {K : Lam.Known} (p : Lam.Prim) {vs : List Lam.Val} {w
   case true =>
     obtain ⟨op, rfl⟩ := Lam.Prim.isArr_eq_true hp
     simp only [Lam.primResult_arr, Anf.primResult_arr]
-    exact Src.ArrOp.sim vr_modelRel op (VRs.toForall2 h)
+    exact Src.ArrOp.sim (vr_modelRel K) op (VRs.toForall2 h)
   unfold Lam.primResult Anf.primResult
   simp only [Lam.arrResult_of_not_arr hp, Anf.arrResult_of_not_arr hp]
   rw [natArgs_rel h]

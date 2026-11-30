@@ -145,35 +145,121 @@ theorem arrVR_natArgs_rel {vs : List Anf.Val} {ws : List Val} (h : ArrVRs A vs w
     | con => rfl
     | arr => rfl
 
-/-- **`ArrVR A` relates `Anf.model` to `Fir.model`**, giving every array primitive by
-`Src.ArrOp.parametric`. -/
-theorem arrVR_modelRel : ModelRel Anf.model Fir.model (ArrVR A) where
+private theorem arrVR_ofList {nilK consK : Key.CtorKey} {nilC consC : CtorInfo}
+    (hneN : nilK ≠ .arr) (hneC : consK ≠ .arr)
+    (hN : CtorInfo.ofKey A.ctors nilK = some nilC) (haN : nilC.arity = 0)
+    (hC : CtorInfo.ofKey A.ctors consK = some consC) (haC : consC.arity = 2) :
+    ∀ {xs : List Anf.Val} {ys : List Val}, Forall2 (ArrVR A) xs ys →
+      ArrVR A (Anf.Val.ofList nilK consK xs) (Val.ofList nilC consC ys)
+  | [], [], .nil => .con hneN hN .nil (by simp [haN])
+  | _ :: _, _ :: _, .cons h hs =>
+    .con hneC hC (.cons h (.cons (arrVR_ofList hneN hneC hN haN hC haC hs) .nil)) (by simp [haC])
+
+private theorem arrVR_asList {nilK consK : Key.CtorKey} {nilC consC : CtorInfo}
+    (hneN : nilK ≠ .arr) (hneC : consK ≠ .arr)
+    (hN : CtorInfo.ofKey A.ctors nilK = some nilC)
+    (hC : CtorInfo.ofKey A.ctors consK = some consC) :
+    ∀ {v : Anf.Val} {w : Val} {xs : List Anf.Val}, ArrVR A v w →
+      Anf.Val.asList nilK consK v = some xs →
+      ∃ ys, Val.asList nilC consC w = some ys ∧ Forall2 (ArrVR A) xs ys
+  | .con k [], w, xs, h, hv => by
+    simp only [Anf.Val.asList] at hv
+    split at hv
+    · next heq =>
+      subst heq; cases hv
+      cases h with
+      | con _ hk hws _ =>
+        cases hws
+        rw [hN] at hk; cases hk
+        exact ⟨[], by simp [Val.asList], .nil⟩
+      | arr _ => exact absurd rfl hneN
+    · cases hv
+  | .con k [hd, tl], w, xs, h, hv => by
+    simp only [Anf.Val.asList] at hv
+    split at hv
+    · next heq =>
+      subst heq
+      obtain ⟨xs', hxs', rfl⟩ := Option.map_eq_some_iff.mp hv
+      cases h with
+      | con _ hk hws _ =>
+        cases hws with
+        | cons hhd htl =>
+          cases htl with
+          | cons htl' hnil =>
+            cases hnil
+            rw [hC] at hk; cases hk
+            obtain ⟨ys', hys', hrel'⟩ := arrVR_asList hneN hneC hN hC htl' hxs'
+            exact ⟨_ :: ys', by simp [Val.asList, hys'], .cons hhd hrel'⟩
+      | arr _ => exact absurd rfl hneC
+    · cases hv
+  | .con _ [_], _, _, _, hv => by simp [Anf.Val.asList] at hv
+  | .con _ (_ :: _ :: _ :: _), _, _, _, hv => by simp [Anf.Val.asList] at hv
+  | .lit _, _, _, _, hv => by simp [Anf.Val.asList] at hv
+  | .box, _, _, _, hv => by simp [Anf.Val.asList] at hv
+  | .clos .., _, _, _, hv => by simp [Anf.Val.asList] at hv
+
+/-- **`ArrVR A` relates `Anf.modelOf A.known` to `Fir.modelOf (listCtors A.ctors A.known)`**,
+giving all 12 array primitives (including boxed `ofList` and `toList`) by `Src.ArrOp.parametric`. -/
+theorem arrVR_modelRel (hp : Lower.listPinsOk A = true) :
+    ModelRel (Anf.modelOf A.known) (Fir.modelOf (Fir.listCtors A.ctors A.known)) (ArrVR A) where
   nat n := .lit (.nat n)
   asNat {v w n} h hv := by
     cases h with
-    | lit l => cases l <;> simp_all [Anf.model, Fir.model, Anf.Val.asNat, Val.asNat]
-    | box => simp [Anf.model, Anf.Val.asNat] at hv
-    | con => simp [Anf.model, Anf.Val.asNat] at hv
-    | arr => simp [Anf.model, Anf.Val.asNat] at hv
+    | lit l => cases l <;> simp_all [Anf.modelOf, Fir.modelOf, Anf.Val.asNat, Val.asNat]
+    | box => simp [Anf.modelOf, Anf.Val.asNat] at hv
+    | con => simp [Anf.modelOf, Anf.Val.asNat] at hv
+    | arr => simp [Anf.modelOf, Anf.Val.asNat] at hv
   arr h := .arr h
   asArr {v w xs} h hv := by
     cases h with
     | arr hvs =>
-      simp only [Anf.model, Anf.Val.asArr, Option.some.injEq] at hv
+      simp only [Anf.modelOf, Anf.Val.asArr, Option.some.injEq] at hv
       subst hv
-      exact ⟨_, by simp [Fir.model, Val.asArr, arrInfo], hvs⟩
+      exact ⟨_, by simp [Fir.modelOf, Val.asArr, arrInfo], hvs⟩
     | con hne _ _ _ =>
       cases ‹Key.CtorKey› with
       | arr => exact absurd rfl hne
-      | src _ | clo _ _ => simp [Anf.model, Anf.Val.asArr] at hv
-    | lit _ => simp [Anf.model, Anf.Val.asArr] at hv
-    | box => simp [Anf.model, Anf.Val.asArr] at hv
-  list _ := .box
-  asList _ hv := by simp [Anf.model] at hv
+      | src _ | clo _ _ => simp [Anf.modelOf, Anf.Val.asArr] at hv
+    | lit _ => simp [Anf.modelOf, Anf.Val.asArr] at hv
+    | box => simp [Anf.modelOf, Anf.Val.asArr] at hv
+  list h := by
+    simp only [Anf.modelOf, Fir.modelOf, Fir.listCtors]
+    cases hn : A.known.listNil with
+    | none => exact .box
+    | some nilK =>
+      cases hc : A.known.listCons with
+      | none => exact .box
+      | some consK =>
+        simp only [Lower.listPinsOk, hn, hc, Bool.and_eq_true, bne_iff_ne] at hp
+        obtain ⟨⟨⟨hneN, hneC⟩, hpN⟩, hpC⟩ := hp
+        obtain ⟨nilC, hN, haN⟩ := pinOk_listed hpN
+        obtain ⟨consC, hC, haC⟩ := pinOk_listed hpC
+        have hcond : (nilK != Key.CtorKey.arr && consK != Key.CtorKey.arr) = true := by
+          simp [hneN, hneC]
+        simp only [hcond, ↓reduceIte, hN, hC, haN, haC, beq_self_eq_true, Bool.and_self]
+        exact arrVR_ofList hneN hneC hN haN hC haC h
+  asList {v w xs} h hv := by
+    simp only [Anf.modelOf, Fir.modelOf, Fir.listCtors] at hv ⊢
+    cases hn : A.known.listNil with
+    | none => simp [hn] at hv
+    | some nilK =>
+      cases hc : A.known.listCons with
+      | none => simp [hn, hc] at hv
+      | some consK =>
+        simp only [hn, hc] at hv
+        simp only [Lower.listPinsOk, hn, hc, Bool.and_eq_true, bne_iff_ne] at hp
+        obtain ⟨⟨⟨hneN, hneC⟩, hpN⟩, hpC⟩ := hp
+        obtain ⟨nilC, hN, haN⟩ := pinOk_listed hpN
+        obtain ⟨consC, hC, haC⟩ := pinOk_listed hpC
+        have hcond : (nilK != Key.CtorKey.arr && consK != Key.CtorKey.arr) = true := by
+          simp [hneN, hneC]
+        simp only [hcond, ↓reduceIte, hN, hC, haN, haC, beq_self_eq_true, Bool.and_self]
+        exact arrVR_asList hneN hneC hN hC h hv
 
 /-- **Every primitive (scalar OR array) on `ArrVR`-related arguments**: a value gives a related
 value, a trap gives a trap, and Anf never times out or fails for a resource. -/
 theorem arrPrimResult_rel {F : Program} (hk : F.known = A.known) (hc : F.ctors = A.ctors)
+    (hp : Lower.pinsOk A = true)
     (hno : A.ctors.any (·.key == .arr) = false)
     {op : Lam.Prim} (hb : Lower.boolPrim op = true → Lower.boolPinsOk A = true)
     {vs : List Anf.Val} {ws : List Val} (h : ArrVRs A vs ws) :
@@ -183,25 +269,25 @@ theorem arrPrimResult_rel {F : Program} (hk : F.known = A.known) (hc : F.ctors =
       ∃ v, Anf.primResult A.known op vs = .ok v) := by
   cases op with
   | arr aop =>
-    rw [Anf.primResult_arr, Fir.primResult_arr]
-    have href := Src.ArrOp.parametric _ _ _ _ _ arrVR_modelRel aop vs ws h
+    rw [Anf.primResult_arr, Fir.primResult_arr, hk, hc]
+    have href := Src.ArrOp.parametric _ _ _ _ _ (arrVR_modelRel (pinsOk_listPinsOk hp)) aop vs ws h
     refine ⟨?_, ?_, ?_⟩
     · intro v hv
       rw [hv] at href
-      cases hf : aop.eval Fir.model ws with
+      cases hf : aop.eval (Fir.modelOf (Fir.listCtors A.ctors A.known)) ws with
       | ok w =>
         rw [hf] at href
         cases href with
         | ok hvw => exact ⟨w, rfl, hvw⟩
-      | resource r => exact absurd hf (Src.ArrOp.eval_ne_resource Fir.model aop ws r)
+      | resource r => exact absurd hf (Src.ArrOp.eval_ne_resource _ aop ws r)
       | timeout | trap | stuck => rw [hf] at href; cases href
     · intro ht
       rw [ht] at href
-      cases hf : aop.eval Fir.model ws with
+      cases hf : aop.eval (Fir.modelOf (Fir.listCtors A.ctors A.known)) ws with
       | trap => rfl
-      | resource r => exact absurd hf (Src.ArrOp.eval_ne_resource Fir.model aop ws r)
+      | resource r => exact absurd hf (Src.ArrOp.eval_ne_resource _ aop ws r)
       | ok _ | timeout | stuck => rw [hf] at href; cases href
-    · rcases Src.ArrOp.eval_cases Anf.model aop vs with ⟨v, hv⟩ | ht | hs
+    · rcases Src.ArrOp.eval_cases (Anf.modelOf A.known) aop vs with ⟨v, hv⟩ | ht | hs
       · exact .inr (.inr ⟨v, hv⟩)
       · exact .inr (.inl ht)
       · exact .inl hs
@@ -1790,7 +1876,7 @@ theorem arrStep_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List J
       rw [Anf.evalBind_prim, Result.bind_assoc]
       refine ArrCorr.ofOption fun vs hvs => ?_
       obtain ⟨ws, hws, hvws⟩ := arrAtoms_rel henv hargs (fun i hi => by simp only [Anf.Exp.occ, Anf.Bind.occ]; fir_omega) hvs
-      obtain ⟨hpv, htr, hcases⟩ := arrPrimResult_rel S.known S.ctors S.noArrCtor hb hvws
+      obtain ⟨hpv, htr, hcases⟩ := arrPrimResult_rel S.known S.ctors S.pins S.noArrCtor hb hvws
       rcases hcases with hst | htrap | ⟨v, hv⟩
       · rw [hst]; exact ArrCorr.stuck _
       · rw [htrap]

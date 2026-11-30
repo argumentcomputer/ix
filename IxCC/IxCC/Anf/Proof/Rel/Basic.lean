@@ -178,37 +178,87 @@ theorem Pw.ofForall2 {α β : Type} {R : α → β → Prop} :
   | _, _, .nil => .nil
   | _, _, .cons h hs => .cons h (Pw.ofForall2 hs)
 
+private theorem base_ofList (hS : Base R) (nilK consK : Key.CtorKey) :
+    ∀ {xs ys : List Val}, Sem.Forall2 R xs ys →
+      R (Val.ofList nilK consK xs) (Val.ofList nilK consK ys)
+  | [], [], .nil => hS.con nilK [] [] .nil
+  | _ :: _, _ :: _, .cons h hs => hS.con consK _ _ (.cons h (.cons (base_ofList hS nilK consK hs) .nil))
+
+private theorem base_asList (hS : Base R) (nilK consK : Key.CtorKey) :
+    ∀ {v w : Val} {xs : List Val}, R v w →
+      Val.asList nilK consK v = some xs →
+      ∃ ys, Val.asList nilK consK w = some ys ∧ Sem.Forall2 R xs ys
+  | .con k [], w, xs, h, hv => by
+    obtain ⟨ws, rfl, hws⟩ := hS.invCon k [] w h
+    cases hws
+    simp only [Val.asList] at hv
+    split at hv
+    · next heq => cases hv; exact ⟨[], by simp [Val.asList, heq], .nil⟩
+    · cases hv
+  | .con k [hd, tl], w, xs, h, hv => by
+    obtain ⟨ws, rfl, hws⟩ := hS.invCon k [hd, tl] w h
+    cases hws with
+    | cons hhd htl =>
+      cases htl with
+      | cons htl' hnil =>
+        cases hnil
+        simp only [Val.asList] at hv
+        split at hv
+        · next heq =>
+          obtain ⟨xs', hxs', rfl⟩ := Option.map_eq_some_iff.mp hv
+          obtain ⟨ys', hys', hrel'⟩ := base_asList hS nilK consK htl' hxs'
+          exact ⟨_ :: ys', by simp [Val.asList, heq, hys'], .cons hhd hrel'⟩
+        · cases hv
+  | .con _ [_], _, _, _, hv => by simp [Val.asList] at hv
+  | .con _ (_ :: _ :: _ :: _), _, _, _, hv => by simp [Val.asList] at hv
+  | .lit _, _, _, _, hv => by simp [Val.asList] at hv
+  | .box, _, _, _, hv => by simp [Val.asList] at hv
+  | .clos .., _, _, _, hv => by simp [Val.asList] at hv
+
 /-- **Every `Base` relation respects Anf's value model** (decision D1: an array is a constructor
 value under the reserved key `Key.CtorKey.arr`, which `Base` already relates pointwise), so the
 array primitives are parametric in it (`Src.ArrOp.parametric`). -/
-theorem Base.modelRel (hS : Base R) : Sem.ModelRel model model R where
+theorem Base.modelRel (K : Lam.Known) (hS : Base R) : Sem.ModelRel (modelOf K) (modelOf K) R where
   nat _ := hS.lit _
   asNat {v w n} h hv := by
     cases v with
     | lit l =>
       cases l with
       | nat m => rw [hS.invLit _ w h]; exact hv
-      | str _ => simp [model, Val.asNat] at hv
-    | clos => simp [model, Val.asNat] at hv
-    | con => simp [model, Val.asNat] at hv
-    | box => simp [model, Val.asNat] at hv
+      | str _ => simp [modelOf, Val.asNat] at hv
+    | clos => simp [modelOf, Val.asNat] at hv
+    | con => simp [modelOf, Val.asNat] at hv
+    | box => simp [modelOf, Val.asNat] at hv
   arr h := hS.con _ _ _ (Pw.ofForall2 h)
   asArr {v w xs} h hv := by
     cases v with
     | con c fs =>
       cases c with
       | arr =>
-        simp only [model, Val.asArr, Option.some.injEq] at hv
+        simp only [modelOf, Val.asArr, Option.some.injEq] at hv
         subst hv
         obtain ⟨ws, rfl, hws⟩ := hS.invCon _ _ w h
         exact ⟨ws, rfl, Pw.toForall2 hws⟩
-      | src _ => simp [model, Val.asArr] at hv
-      | clo _ _ => simp [model, Val.asArr] at hv
-    | clos => simp [model, Val.asArr] at hv
-    | lit => simp [model, Val.asArr] at hv
-    | box => simp [model, Val.asArr] at hv
-  list _ := hS.box
-  asList _ hv := by simp [model] at hv
+      | src _ => simp [modelOf, Val.asArr] at hv
+      | clo _ _ => simp [modelOf, Val.asArr] at hv
+    | clos => simp [modelOf, Val.asArr] at hv
+    | lit => simp [modelOf, Val.asArr] at hv
+    | box => simp [modelOf, Val.asArr] at hv
+  list h := by
+    simp only [modelOf]
+    cases K.listNil <;> cases K.listCons
+    · exact hS.box
+    · exact hS.box
+    · exact hS.box
+    · exact base_ofList hS _ _ h
+  asList {v w xs} h hv := by
+    simp only [modelOf] at hv ⊢
+    cases hn : K.listNil <;> cases hc : K.listCons
+    · simp [hn] at hv
+    · simp [hn] at hv
+    · simp [hn, hc] at hv
+    · simp only [hn, hc] at hv ⊢
+      exact base_asList hS _ _ h hv
 
 /-- A primitive on related arguments: a scalar primitive's meaning is on equal literals, an
 array primitive's is `Src.ArrOp.sim` at `R` (`Base.modelRel`). -/
@@ -218,7 +268,7 @@ theorem prim_rel (hS : Base R) {n : Nat} (K : Lam.Known) (p : Lam.Prim) {vs ws :
   case true =>
     obtain ⟨op, rfl⟩ := Lam.Prim.isArr_eq_true hp
     simp only [primResult_arr]
-    exact Src.ArrOp.sim hS.modelRel op (Pw.toForall2 h)
+    exact Src.ArrOp.sim (hS.modelRel K) op (Pw.toForall2 h)
   unfold primResult
   simp only [arrResult_of_not_arr hp]
   rw [natArgs_rel hS h]

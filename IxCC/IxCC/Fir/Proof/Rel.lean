@@ -99,7 +99,11 @@ theorem pinsOk_parts (h : Lower.pinsOk A = true) :
     Lower.pinOk A 0 false A.known.natZero = true ∧ Lower.pinOk A 1 false A.known.natSucc = true ∧
       Lower.pinOk A 0 false A.known.boolFalse = true ∧ Lower.pinOk A 0 false A.known.boolTrue = true := by
   simp only [Lower.pinsOk, Bool.and_eq_true] at h
-  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2⟩
+
+theorem pinsOk_listPinsOk (h : Lower.pinsOk A = true) : Lower.listPinsOk A = true := by
+  simp only [Lower.pinsOk, Bool.and_eq_true] at h
+  exact h.2
 
 /-- A related value read as a listed constructor has the table's field
 count (the `Nat` pins, where listed, have 0 and 1 fields). -/

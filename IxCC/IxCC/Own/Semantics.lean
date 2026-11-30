@@ -114,11 +114,32 @@ def RVal.asArr (H : Heap) : RVal → Option (List RVal)
   | .ctor0 c => if c.key = .arr then some [] else none
   | _ => none
 
-/-- A value an array primitive computes before it is placed: an Own value, or an array of
-pending values. -/
+/-- Read a finite boxed `List` constructor spine in heap `H` under pinned `nilCtor`/`consCtor`
+with depth fuel `fuel`. -/
+def RVal.asListAux (nilCtor consCtor : Fir.CtorInfo) (H : Heap) : Nat → RVal → Option (List RVal)
+  | _, .ctor0 c => if c = nilCtor then some [] else none
+  | fuel + 1, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ _ b) =>
+      if b.ctor = nilCtor && b.fields.isEmpty then some []
+      else if b.ctor = consCtor then
+        match b.fields with
+        | [hd, tl] => (RVal.asListAux nilCtor consCtor H fuel tl).map (hd :: ·)
+        | _ => none
+      else none
+    | _ => none
+  | _, _ => none
+
+/-- Read a finite boxed `List` constructor spine in heap `H` under pinned `nilCtor`/`consCtor`. -/
+def RVal.asList (nilCtor consCtor : Fir.CtorInfo) (H : Heap) (v : RVal) : Option (List RVal) :=
+  RVal.asListAux nilCtor consCtor H (H.size + 1) v
+
+/-- A value an array primitive computes before it is placed: an Own value, a pending array, or a
+pending boxed `List` of pending values. -/
 inductive PVal where
   | val (v : RVal)
   | arr (xs : List PVal)
+  | list (xs : List PVal)
   deriving Inhabited
 
 def PVal.asNat : PVal → Option Nat
@@ -128,40 +149,68 @@ def PVal.asNat : PVal → Option Nat
 def PVal.asArr (H : Heap) : PVal → Option (List PVal)
   | .val v => (v.asArr H).map (·.map .val)
   | .arr xs => some xs
+  | .list _ => none
 
-/-- The array primitives' value model over pending values in heap `H`. -/
-def pmodel (H : Heap) : Sem.ValModel PVal where
+def PVal.asList (nilCtor consCtor : Fir.CtorInfo) (H : Heap) : PVal → Option (List PVal)
+  | .val v => (v.asList nilCtor consCtor H).map (·.map .val)
+  | .list xs => some xs
+  | .arr _ => none
+
+/-- The array primitives' value model over pending values in heap `H`, parameterized by optional
+pinned `List` constructors `lc`. -/
+def pmodel (H : Heap) (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) : Sem.ValModel PVal where
   nat n := .val (.lit (.nat n))
   asNat := PVal.asNat
   arr := .arr
   asArr := PVal.asArr H
-  list _ := .val .erased
-  asList _ := none
+  list := match lc with
+    | some _ => .list
+    | none => fun _ => .val .erased
+  asList := match lc with
+    | some (nilC, consC) => PVal.asList nilC consC H
+    | none => fun _ => none
+
+/-- Allocate a boxed `List` spine for placed element values `xs` under policy `pol`. -/
+def placeListSpine (pol : AllocPol) (nilC consC : Fir.CtorInfo) (H : Heap) : List RVal → RVal × Heap
+  | [] => (.ctor0 nilC, H)
+  | x :: xs =>
+    let r := placeListSpine pol nilC consC H xs
+    r.2.alloc pol { ctor := consC, fields := [x, r.1] }
 
 mutual
 
 /-- Place a pending value in the heap: an array becomes a cell under `Fir.arrInfo n` (the empty
-one the immediate `ctor0 (Fir.arrInfo 0)`), its elements placed first. -/
-def PVal.place (pol : AllocPol) (H : Heap) : PVal → RVal × Heap
+one the immediate `ctor0 (Fir.arrInfo 0)`), and a pending `List` allocates its boxed `cons` spine,
+with elements placed first. -/
+def PVal.place (pol : AllocPol) (H : Heap) (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) :
+    PVal → RVal × Heap
   | .val v => (v, H)
   | .arr xs =>
-    let r := PVal.placeList pol H xs
+    let r := PVal.placeList pol H lc xs
     if r.1.isEmpty then (.ctor0 (Fir.arrInfo 0), r.2)
     else r.2.alloc pol { ctor := Fir.arrInfo r.1.length, fields := r.1 }
+  | .list xs =>
+    match lc with
+    | some (nilC, consC) =>
+      let r := PVal.placeList pol H lc xs
+      placeListSpine pol nilC consC r.2 r.1
+    | none => (.erased, H)
 
-def PVal.placeList (pol : AllocPol) (H : Heap) : List PVal → List RVal × Heap
+def PVal.placeList (pol : AllocPol) (H : Heap) (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) :
+    List PVal → List RVal × Heap
   | [] => ([], H)
   | x :: xs =>
-    let a := PVal.place pol H x
-    let b := PVal.placeList pol a.2 xs
+    let a := PVal.place pol H lc x
+    let b := PVal.placeList pol a.2 lc xs
     (a.1 :: b.1, b.2)
 
 end
 
-/-- An array primitive on Own values: `Src.ArrOp.eval` over the heap's arrays, then the result
-placed. -/
-def arrStep (pol : AllocPol) (H : Heap) (op : Src.ArrOp) (vs : List RVal) : Result (RVal × Heap) :=
-  (op.eval (pmodel H) (vs.map .val)).map (PVal.place pol H)
+/-- An array primitive on Own values: `Src.ArrOp.eval` over the heap's arrays/lists, then the
+result placed. -/
+def arrStep (pol : AllocPol) (H : Heap) (op : Src.ArrOp) (vs : List RVal)
+    (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) : Result (RVal × Heap) :=
+  (op.eval (pmodel H lc) (vs.map .val)).map (PVal.place pol H lc)
 
 /-! ## Join points (as in Fir) -/
 
@@ -225,7 +274,7 @@ def eval (pol : AllocPol) (P : Program) (k : Nat) (ρ : Env) (J : List JEntry) (
   | .bind x (.fir (.prim (.arr op) as)) c' =>
     match evalArgs ρ as with
     | some vs =>
-      match arrStep pol H op vs with
+      match arrStep pol H op vs (Fir.listCtors P.ctors P.known) with
       | .ok (v, H') => eval pol P k (ρ.insert x v) J H' c'
       | .timeout => .timeout
       | .resource r => .resource r

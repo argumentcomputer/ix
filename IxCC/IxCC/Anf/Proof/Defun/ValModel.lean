@@ -26,32 +26,84 @@ theorem DVs.ofForall2 : ∀ {vs ws : List Val}, Forall2 (DV X) vs ws → DVs X v
   | _, _, .nil => .nil
   | _, _, .cons h hs => .cons h (DVs.ofForall2 hs)
 
+private theorem dv_ofList (nilK consK : Key.CtorKey) :
+    ∀ {xs ys : List Val}, Forall2 (DV X) xs ys →
+      DV X (Val.ofList nilK consK xs) (Val.ofList nilK consK ys)
+  | [], [], .nil => .con .nil
+  | _ :: _, _ :: _, .cons h hs => .con (.cons h (.cons (dv_ofList nilK consK hs) .nil))
+
+private theorem dv_asList (nilK consK : Key.CtorKey) :
+    ∀ {v w : Val} {xs : List Val}, DV X v w →
+      Val.asList nilK consK v = some xs →
+      ∃ ys, Val.asList nilK consK w = some ys ∧ Forall2 (DV X) xs ys
+  | .con k [], w, xs, h, hv => by
+    cases h with
+    | con hvs =>
+      cases hvs
+      simp only [Val.asList] at hv
+      split at hv
+      · next heq => cases hv; exact ⟨[], by simp [Val.asList, heq], .nil⟩
+      · cases hv
+  | .con k [hd, tl], w, xs, h, hv => by
+    cases h with
+    | con hvs =>
+      cases hvs with
+      | cons hhd htl =>
+        cases htl with
+        | cons htl' hnil =>
+          cases hnil
+          simp only [Val.asList] at hv
+          split at hv
+          · next heq =>
+            obtain ⟨xs', hxs', rfl⟩ := Option.map_eq_some_iff.mp hv
+            obtain ⟨ys', hys', hrel'⟩ := dv_asList nilK consK htl' hxs'
+            exact ⟨_ :: ys', by simp [Val.asList, heq, hys'], .cons hhd hrel'⟩
+          · cases hv
+  | .con _ [_], _, _, _, hv => by simp [Val.asList] at hv
+  | .con _ (_ :: _ :: _ :: _), _, _, _, hv => by simp [Val.asList] at hv
+  | .lit _, _, _, _, hv => by simp [Val.asList] at hv
+  | .box, _, _, _, hv => by simp [Val.asList] at hv
+  | .clos .., _, _, _, hv => by simp [Val.asList] at hv
+
 /-- **Closure conversion's value relation respects Anf's value model.** -/
-theorem dv_modelRel : ModelRel model model (DV X) where
+theorem dv_modelRel (K : Lam.Known) : ModelRel (modelOf K) (modelOf K) (DV X) where
   nat _ := .lit
   asNat {v w n} h hv := by
     cases h with
     | lit => exact hv
-    | box => simp [model, Val.asNat] at hv
-    | con _ => simp [model, Val.asNat] at hv
-    | lam => simp [model, Val.asNat] at hv
-    | glob => simp [model, Val.asNat] at hv
+    | box => simp [modelOf, Val.asNat] at hv
+    | con _ => simp [modelOf, Val.asNat] at hv
+    | lam => simp [modelOf, Val.asNat] at hv
+    | glob => simp [modelOf, Val.asNat] at hv
   arr h := .con (DVs.ofForall2 h)
   asArr {v w xs} h hv := by
     cases h with
     | @con c vs ws hvs =>
       cases c with
       | arr =>
-        simp only [model, Val.asArr, Option.some.injEq] at hv
+        simp only [modelOf, Val.asArr, Option.some.injEq] at hv
         subst hv
         exact ⟨ws, rfl, DVs.toForall2 hvs⟩
-      | src _ => simp [model, Val.asArr] at hv
-      | clo _ _ => simp [model, Val.asArr] at hv
-    | lit => simp [model, Val.asArr] at hv
-    | box => simp [model, Val.asArr] at hv
-    | lam => simp [model, Val.asArr] at hv
-    | glob => simp [model, Val.asArr] at hv
-  list _ := .box
-  asList _ hv := by simp [model] at hv
+      | src _ => simp [modelOf, Val.asArr] at hv
+      | clo _ _ => simp [modelOf, Val.asArr] at hv
+    | lit => simp [modelOf, Val.asArr] at hv
+    | box => simp [modelOf, Val.asArr] at hv
+    | lam => simp [modelOf, Val.asArr] at hv
+    | glob => simp [modelOf, Val.asArr] at hv
+  list h := by
+    simp only [modelOf]
+    cases K.listNil <;> cases K.listCons
+    · exact .box
+    · exact .box
+    · exact .box
+    · exact dv_ofList _ _ h
+  asList {v w xs} h hv := by
+    simp only [modelOf] at hv ⊢
+    cases hn : K.listNil <;> cases hc : K.listCons
+    · simp [hn] at hv
+    · simp [hn] at hv
+    · simp [hn, hc] at hv
+    · simp only [hn, hc] at hv ⊢
+      exact dv_asList _ _ h hv
 
 end IxCC.Anf.Defun.Proof

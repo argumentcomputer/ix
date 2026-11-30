@@ -118,6 +118,64 @@ reserved key `Key.CtorKey.arr`, one object field per element, no table row. -/
 def arrInfo (n : Nat) : CtorInfo :=
   { key := .arr, tag := 0, nobj := n, fieldKinds := List.replicate n .shared }
 
+/-- Resolve the pinned `List.nil` (arity 0) and `List.cons` (arity 2) constructor rows from a
+constructor table and `Lam.Known`, excluding the reserved array key `.arr`. -/
+def listCtors (ctors : List Lam.CtorInfo) (known : Lam.Known) : Option (CtorInfo × CtorInfo) :=
+  match known.listNil, known.listCons with
+  | some nilK, some consK =>
+    if nilK != .arr && consK != .arr then
+      match CtorInfo.ofKey ctors nilK, CtorInfo.ofKey ctors consK with
+      | some nilC, some consC =>
+        if nilC.arity == 0 && consC.arity == 2 then some (nilC, consC) else none
+      | _, _ => none
+    else none
+  | _, _ => none
+
+theorem listCtors_spec {ctors : List Lam.CtorInfo} {known : Lam.Known} {nilC consC : CtorInfo}
+    (h : listCtors ctors known = some (nilC, consC)) :
+    nilC.arity = 0 ∧ consC.arity = 2 ∧ nilC.key ≠ .arr ∧ consC.key ≠ .arr ∧
+      CtorInfo.ofKey ctors nilC.key = some nilC ∧ CtorInfo.ofKey ctors consC.key = some consC := by
+  unfold listCtors at h
+  cases hn : known.listNil with
+  | none => simp [hn] at h
+  | some nilK =>
+    cases hc : known.listCons with
+    | none => simp [hn, hc] at h
+    | some consK =>
+      simp only [hn, hc] at h
+      split at h
+      · next hne =>
+        simp only [Bool.and_eq_true, bne_iff_ne] at hne
+        cases hN : CtorInfo.ofKey ctors nilK with
+        | none => simp [hN] at h
+        | some nc =>
+          cases hC : CtorInfo.ofKey ctors consK with
+          | none => simp [hN, hC] at h
+          | some cc =>
+            simp only [hN, hC] at h
+            split at h
+            · next har =>
+              simp only [Bool.and_eq_true, beq_iff_eq] at har
+              simp only [Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              have hkN : nc.key = nilK := by
+                unfold CtorInfo.ofKey at hN
+                cases hf : ctors.find? (·.key == nilK) with
+                | none => simp [hf] at hN
+                | some e =>
+                  simp only [hf, Option.map_some, Option.some.injEq] at hN
+                  rw [← hN]
+              have hkC : cc.key = consK := by
+                unfold CtorInfo.ofKey at hC
+                cases hf : ctors.find? (·.key == consK) with
+                | none => simp [hf] at hC
+                | some e =>
+                  simp only [hf, Option.map_some, Option.some.injEq] at hC
+                  rw [← hC]
+              exact ⟨har.1, har.2, hkN ▸ hne.1, hkC ▸ hne.2, hkN ▸ hN, hkC ▸ hC⟩
+            · cases h
+      · cases h
+
 namespace Val
 
 /-- An array value's elements: a constructor value under the reserved key. -/
@@ -130,23 +188,41 @@ def asNat : Val → Option Nat
   | .lit (.nat n) => some n
   | _ => none
 
+/-- Build a boxed `List` constructor spine under `nilC`/`consC`. -/
+def ofList (nilC consC : CtorInfo) : List Val → Val
+  | [] => .ctor nilC []
+  | x :: xs => .ctor consC [x, ofList nilC consC xs]
+
+/-- Read a finite boxed `List` constructor spine under `nilC`/`consC`. -/
+def asList (nilC consC : CtorInfo) : Val → Option (List Val)
+  | .ctor c [] => if c = nilC then some [] else none
+  | .ctor c [hd, tl] => if c = consC then (asList nilC consC tl).map (hd :: ·) else none
+  | _ => none
+
 end Val
 
-/-- **Fir's value model** for the array primitives (`Src.ArrOp.eval`), as Anf's (`Anf.model`): a
-`Nat` is a literal, an array is `ctor (arrInfo n) elems`. A `List` value is not readable yet
-(`Lam.model`): `ofList` is stuck, `toList` returns □. -/
-def model : Sem.ValModel Val where
+/-- **Fir's value model** for the array primitives (`Src.ArrOp.eval`) under optional pinned `List`
+constructors `lc`: a `Nat` is a literal, an array is `ctor (arrInfo n) elems`, and when `lc` is
+`some (nilC, consC)`, `ofList`/`toList` read and build the `List` constructor spine. -/
+def modelOf (lc : Option (CtorInfo × CtorInfo)) : Sem.ValModel Val where
   nat n := .lit (.nat n)
   asNat := Val.asNat
   arr xs := .ctor (arrInfo xs.length) xs
   asArr := Val.asArr
-  list _ := .erased
-  asList _ := none
+  list := match lc with
+    | some (nilC, consC) => Val.ofList nilC consC
+    | none => fun _ => .erased
+  asList := match lc with
+    | some (nilC, consC) => Val.asList nilC consC
+    | none => fun _ => none
+
+/-- Default Fir value model with no `List` constructor pins (`modelOf none`). -/
+def model : Sem.ValModel Val := modelOf none
 
 /-- An array primitive on evaluated arguments: `Src.ArrOp.eval` at Fir's value model. Any other
 primitive is stuck here. -/
-def arrResult : Lam.Prim → List Val → Result Val
-  | .arr op, vs => op.eval model vs
+def arrResult (lc : Option (CtorInfo × CtorInfo)) : Lam.Prim → List Val → Result Val
+  | .arr op, vs => op.eval (modelOf lc) vs
   | _, _ => .stuck
 
 /-- A saturated primitive on evaluated arguments (as Anf's `primResult`): a scalar primitive's
@@ -157,16 +233,17 @@ def primResult (P : Program) (p : Lam.Prim) (vs : List Val) : Result Val :=
     match p.sem ns with
     | some (.nat n) => .ok (.lit (.nat n))
     | some (.bool b) => Result.ofOption (boolVal P b)
-    | none => arrResult p vs
-  | none => arrResult p vs
+    | none => arrResult (listCtors P.ctors P.known) p vs
+  | none => arrResult (listCtors P.ctors P.known) p vs
 
-theorem arrResult_of_not_arr {p : Lam.Prim} (hp : p.isArr = false) (vs : List Val) :
-    arrResult p vs = .stuck := by
+theorem arrResult_of_not_arr {lc : Option (CtorInfo × CtorInfo)} {p : Lam.Prim}
+    (hp : p.isArr = false) (vs : List Val) :
+    arrResult lc p vs = .stuck := by
   cases p <;> first | rfl | cases hp
 
 /-- An array primitive's meaning is `Src.ArrOp.eval` at Fir's value model. -/
 theorem primResult_arr (P : Program) (op : Src.ArrOp) (vs : List Val) :
-    primResult P (.arr op) vs = op.eval model vs := by
+    primResult P (.arr op) vs = op.eval (modelOf (listCtors P.ctors P.known)) vs := by
   unfold primResult
   split <;> rfl
 

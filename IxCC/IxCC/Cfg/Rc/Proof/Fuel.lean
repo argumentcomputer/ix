@@ -35,7 +35,7 @@ theorem step_next_cases {P : Program} {s s' : State} {charge : Bool}
                   | none => simp [hva] at h
                   | some vs =>
                     simp only [hva] at h
-                    cases he : Own.Plain.evalArr H aop vs with
+                    cases he : Own.Plain.evalArr H aop vs (Fir.listCtors P.base.ctors P.base.known) with
                     | ok res =>
                       simp only [he, Sem.Step.next.injEq] at h
                       exact Or.inr ⟨fr, stk, H, res.2, fr.env.insert x res.1, i, rest, rfl, cursor, h.1.symm, h.2.symm⟩

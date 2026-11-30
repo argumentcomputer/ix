@@ -146,12 +146,29 @@ def inPlace (H : Own.Heap) : Src.ArrOp → List Own.RVal → Option (Nat × List
     | none => none
   | _, _ => none
 
-/-- The values of a computed array's elements: every array an operation builds holds argument
-values and elements of argument arrays (`Own.PVal.val`), never a pending array. -/
+/-- The values of a computed array's or list's elements: every array/list an operation builds holds
+argument values and elements of argument arrays/lists (`Own.PVal.val`), never a pending container. -/
 def pvals : List Own.PVal → Option (List Own.RVal)
   | [] => some []
   | .val v :: ps => (pvals ps).map (v :: ·)
   | .arr _ :: _ => none
+  | .list _ :: _ => none
+
+/-- Walk `xs` (passed in reverse by `allocList`), incrementing each element by 1 and allocating
+a fresh `consCtor` cell `[x, acc]`. Matches `Rt.Rc.Array.Ops.toList .boxed`. -/
+def allocListStep (consCtor : Fir.CtorInfo) (H : Own.Heap) (acc : Own.RVal) :
+    List Own.RVal → Option (Own.RVal × Own.Heap)
+  | [] => some (acc, H)
+  | x :: xs => do
+    let H₁ ← Rc.inc H x 1
+    let (loc, H₂) := H₁.alloc .rc { ctor := consCtor, fields := [x, acc] }
+    allocListStep consCtor H₂ loc xs
+
+/-- Allocate a fresh boxed linked list representing `xs` in `H` (`nil` when `xs = []`, else
+`allocListStep` over `xs.reverse`). -/
+def allocList (nilCtor consCtor : Fir.CtorInfo) (H : Own.Heap) (xs : List Own.RVal) :
+    Option (Own.RVal × Own.Heap) :=
+  allocListStep consCtor H (.ctor0 nilCtor) xs.reverse
 
 /-- The argument values a signature consumes, left to right. -/
 def consumedVals : List ArgUse → List Own.RVal → List Own.RVal
@@ -191,15 +208,25 @@ def placeArr (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
     | some (l, removed) => placeInPlace H us l removed
     | none => placeCopy H op vs us
 
-/-- **An array primitive under reference counting**, on the argument values `vs`. -/
-def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal) : Result (Own.RVal × Own.Heap) :=
-  match op.eval (Own.pmodel H) (vs.map .val) with
+/-- **An array primitive under reference counting**, on the argument values `vs`, with optional
+pinned `List` constructors `lc` for `ofList`/`toList`. -/
+def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal)
+    (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) : Result (Own.RVal × Own.Heap) :=
+  match op.eval (Own.pmodel H lc) (vs.map .val) with
   | .ok (.val u) =>
     Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·))
   | .ok (.arr ps) =>
     match pvals ps with
     | some us => placeArr H op vs us
     | none => .stuck
+  | .ok (.list ps) =>
+    match lc, pvals ps with
+    | some (nilC, consC), some us =>
+      match allocList nilC consC H us with
+      | some (r, H₁) =>
+        Result.ofOption ((Rc.dropAll H₁ (consumedVals (arrSig op).args vs)).map (r, ·))
+      | none => .stuck
+    | _, _ => .stuck
   | .trap => .trap
   | .stuck => .stuck
   | .timeout => .timeout
@@ -212,7 +239,7 @@ def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs) :
   match r with
   | .prim (.arr op) args =>
     match Own.evalArgs ρ args with
-    | some vs => evalArr H op vs
+    | some vs => evalArr H op vs (Fir.listCtors T.ctors T.known)
     | none => .stuck
   | r => Own.evalRhs .rc T ρ H (match r with
     | .ctor c args => .alloc c args .shared
@@ -234,7 +261,8 @@ theorem evalRhs_of_not_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : F
 theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (op : Src.ArrOp)
     (args : List Fir.Arg) :
     evalRhs T ρ H (.prim (.arr op) args) =
-      (Result.ofOption (Own.evalArgs ρ args)).bind (evalArr H op) := by
+      (Result.ofOption (Own.evalArgs ρ args)).bind
+        (fun vs => evalArr H op vs (Fir.listCtors T.ctors T.known)) := by
   simp only [evalRhs]
   cases Own.evalArgs ρ args <;> rfl
 

@@ -418,7 +418,6 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
-    (hnoToList : F.hasToList = false)
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (consuming : ArrayNative.consumeAll P = .ok pairs)
     (lowered : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
@@ -505,8 +504,8 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     ⟨consumedLookup, cursor, registers,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
       (ArrFusedCtorOk.empty (arrTablesOf P pairs) _).bindAll _ _ compatible⟩,
-    scope, rfl, ?_, by rw [erased]; exact program_hasToList_fun hnoToList range sourceLookup,
-    fun _ h => nomatch h⟩
+    scope, rfl, ?_, fun hno => by rw [erased]; exact program_hasToList_fun hno range sourceLookup,
+    fun _ _ h => nomatch h⟩
   intro actualBlock actualBlockLookup
   have sameBlock : actualBlock = { block with body := body' } :=
     Option.some.inj (actualBlockLookup.symm.trans entryBlock)
@@ -1188,7 +1187,7 @@ theorem arr_case_result
               borrows uniqs retUniq priv rslots slotVals :=
             ⟨ownedB, typed, layout, by simpa only [sameFn] using frame,
               by rw [erased]; exact firCase_scope parts.2.1 parts.2.2 selected, running, fused,
-              by rw [erased]; obtain ⟨hal, hd⟩ := code_hasToList_case before.noToList; exact firCase_hasToList hal hd selected,
+              fun hno => by rw [erased]; obtain ⟨hal, hd⟩ := code_hasToList_case (before.noToList hno); exact firCase_hasToList hal hd selected,
               before.joinsNoToList⟩
           have smaller : (Own.Plain.eraseCode body).size <
               (Own.Plain.eraseCode (.case x alts dflt)).size := by
@@ -1386,7 +1385,6 @@ theorem arr_jump_result
           nativeRange realParams before.running memory context callers with entered | failure
       · obtain ⟨after, final, cost, afterLayout, afterFrame, trace, costBound, running, sameFn,
           fused⟩ := entered
-        obtain ⟨hentryTL, hafterTL⟩ := lookupJ_hasToList before.joinsNoToList found
         have activation : ArrActivation F P pairs
             (arrSourceStage P (arrRawSource config P pairs) main ll) H addresses
             external (lexd ++ entry.params) Γb Δb (Fir.bindAll entry.env entry.params ws)
@@ -1394,7 +1392,9 @@ theorem arr_jump_result
             eo.body (funcFirst bodies after.fn sourceFunction) function after final
             borrows uniqs retUniq priv .leaf [] :=
           ⟨state, typed, afterLayout, by simpa only [sameFn] using afterFrame,
-            by rw [erased]; exact scope, running, fused, by rw [erased]; exact hentryTL, hafterTL⟩
+            by rw [erased]; exact scope, running, fused,
+            fun hno => by rw [erased]; exact (lookupJ_hasToList (before.joinsNoToList hno) found).1,
+            fun hno => (lookupJ_hasToList (before.joinsNoToList hno) found).2⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ [])
             context base bump limit regionBytes slots lists :=
           ⟨by simpa only [List.append_nil] using (by rw [← holdRoots_sameRefs refs]; simpa using heap.ready),
@@ -1442,7 +1442,6 @@ end JumpStep
 theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
-    (hnoToList : F.hasToList = false)
     {pairs : List (Nat × Cfg.Fun)} (consuming : ArrayNative.consumeAll P = .ok pairs)
     {lp : Lir.Program}
     {H : Heap} {addresses : AddressMap} {external : Nat → Nat} {priv : Nat → Prop}
@@ -1548,8 +1547,8 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
       typed, entryAt', ⟨frame.lookup, entered, registers,
         frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
         frame.compatible.bindAll _ _ compatible⟩, sourceScope, rfl, ?_,
-      by rw [erased]; exact program_hasToList_fun hnoToList range sourceLookup,
-      fun _ h => nomatch h⟩
+      fun hno => by rw [erased]; exact program_hasToList_fun hno range sourceLookup,
+      fun _ _ h => nomatch h⟩
     intro consumedTarget foundTarget
     obtain ⟨entryBody, mapping, actualTarget⟩ :=
       (arrConsume_function_parts receipt).2.2.2.2.2 entryBlockLookup
@@ -1814,7 +1813,7 @@ theorem arr_call_result
     let saved : Lir.Frame := { target with pos := target.pos + 1, dsts := [x] }
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
       entered, traceEntry, _, activation⟩ :=
-      arr_entry_activation admission.scopedProgram admission.noToList admission.consuming admission.lowering main
+      arr_entry_activation admission.scopedProgram admission.consuming admission.lowering main
         calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq
         (fun l hl => (pre₂.localPriv_facts hl).1) (fun l hl => (pre₂.localPriv_facts hl).2)
         hprivArgs represented compatible fieldsArity
@@ -1950,7 +1949,7 @@ theorem arr_call_result
                 (funcFirst bodies source.fn sourceFunction) function
                 finalSource finalTarget borrows uniqs retUniq priv rslots slotVals :=
               ⟨state, typed, resume returned.value, resumedFrame, bodyScope, rfl,
-                fused returned.value, (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+                fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
             exact ArrResultAt.prefix allTrace hreach hpriv' returned.history (by omega)
               (next returned.heap returned.addresses external retUniq priv rslots slotVals
                 (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x) Δ
@@ -1970,7 +1969,7 @@ theorem arr_call_result
                 (funcFirst bodies source.fn sourceFunction) function
                 finalSource finalTarget borrows uniqs retUniq priv rslots slotVals :=
               ⟨state, typed, resume returned.value, resumedFrame, bodyScope, rfl,
-                fused returned.value, (code_hasToList_bind before.noToList).2, before.joinsNoToList⟩
+                fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList⟩
             exact ArrResultAt.prefix allTrace hreach hpriv' returned.history (by omega)
               (next returned.heap returned.addresses external retUniq priv rslots slotVals
                 (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
@@ -2072,7 +2071,7 @@ theorem arr_tail_result
     have sameCallee : calleeSource = sourceFunction :=
       Option.some.inj (calleeLookup.symm.trans sourceLookup)
     subst calleeSource
-    rcases arr_self_entry_activation admission.scopedProgram admission.noToList admission.consuming sourceLookup
+    rcases arr_self_entry_activation admission.scopedProgram admission.consuming sourceLookup
         entryLayout before.frame ownArgs den balance hbrw huniq
         before.owned.privBound before.owned.privNoEdge hprivArgs fieldsArity before.running
         memory context [] callers with entered | failure
@@ -2129,7 +2128,7 @@ theorem arr_tail_result
         SlotsRel.to_tagged (by simp [hnoRaw.params f 0]) represented
       obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
         calleeBlockLookup, erased, entered, traceEntry, _, activation⟩ :=
-        arr_entry_activation admission.scopedProgram admission.noToList admission.consuming admission.lowering main
+        arr_entry_activation admission.scopedProgram admission.consuming admission.lowering main
           calleeLookup (priv := priv) den balance hbrw huniq
           before.owned.privBound before.owned.privNoEdge hprivArgs hrepTagged compatible
           fieldsArity [] memory context callers ll

@@ -10,11 +10,9 @@ import IxCC.Fir.Proof.Mono
 Composes the step lemmas in `BasicSteps.lean` and `ControlSteps.lean` into the complete end-to-end
 soundness chain for the certified RC array route (`ArrayNative.lower` / `ArrayPublic.lower`):
 * `arr_bind_result`, `eval_physical_arr`, `checked_physical_arr`, `public_physical_arr`:
-  well-founded simulation over arbitrary checked `Own.Plain.Code` for all 11 `Src.ArrOp`s with
-  `op ≠ .toList` (including `ofList`) via `arr_wrapper_spec` and `Gen.decArr` via
-  `decArr_release_unified`. (`toList` and non-vacuous boxed `ofList` are certified directly over
-  `UnifiedAllocatorReady` in `Rt.Rc.Array.Proof.UnifiedListOps` via `wrapToList_boxed_unified`
-  and `wrapOfList_boxed_unified`, pending `List` constructor pins in `Lam.Known` / `Own.pmodel`.)
+  well-founded simulation over arbitrary checked `Own.Plain.Code` for all 12/12 `Src.ArrOp`s
+  (including boxed `ofList` and `toList`) via `arr_wrapper_spec` and `Gen.decArr` via
+  `decArr_release_unified`.
 * `arr_public_init_heap`: executing `cx_init` initializes `ArrHeapState` over the empty unified
   heap via `Gen.AllocatorReady.toUnified`.
 * `arr_public_drop_sound`: executing `cx_drop` (`Public.dropWrapper (layoutOf P).decProc`) runs
@@ -136,17 +134,16 @@ theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
     {P : Program} {config : Rt.Config} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
-    (hnoToList : F.hasToList = false)
     (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ main pairs functions,
       ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧
       P.base.exports.head? = some main ∧
       ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
   obtain ⟨original, native, _, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main, pairs, functions, _, hnoArr, hnoZ, hnoS, hll, switches, entry, _, consuming,
+  obtain ⟨main, pairs, functions, _, hnoArr, hnoZ, hnoS, hll, hlm, switches, entry, _, consuming,
     lowering, _⟩ := arrayNative_lower_parts native
   have adm : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll :=
-    ⟨checked, hnoArr, hnoZ, hnoS, hll, hnoToList, consuming, lowering, switches⟩
+    ⟨checked, hnoArr, hnoZ, hnoS, hll, hlm, consuming, lowering, switches⟩
   exact ⟨main, pairs, functions, adm, entry, checked_physical_arr adm main⟩
 
 /-! ## Section 2: Heap Initialization (`arr_public_init_heap`) & Root Release (`arr_public_drop_sound`) -/
@@ -158,7 +155,7 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
     (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
     lowered.runtime.program.funcs[lowered.runtime.init]? = some Rt.Procs.cxInit := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main, pairs, funcs, _, _, _, _, _, _, _, _, _, _, hlen, hprog, hinit, _⟩ :=
+  obtain ⟨main, pairs, funcs, _, _, _, _, _, _, _, _, _, _, _, hlen, hprog, hinit, _⟩ :=
     arrayNative_lower_parts native
   have lookup : original.program.funcs[original.init]? = some Rt.Procs.cxInit := by
     rw [hprog, hinit]
@@ -225,7 +222,7 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
         Lir.eval { lowered.runtime.program with main := lowered.drop }
           clock [word] memory context = .ok ([1], mem') := by
   obtain ⟨original, native, hlowEq, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
+  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
     arrayNative_lower_parts native
   rw [hca] at hca'; cases hca'
   rw [hfn] at hfn'; cases hfn'
@@ -439,7 +436,7 @@ theorem arr_entry_eval_sim
   · intro clock
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
       entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram
-      admission.noToList admission.consuming admission.lowering root sourceLookup den balance hbrw huniq
+      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq
       (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h)
       represented compatible arity [] memory context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
@@ -472,10 +469,8 @@ theorem arr_entry_eval_sim
         (HeapHistory.refl _ _) (by omega) body)
 
 /-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any exported root, retaining the
-complete physical `ArrReturned` witness (heap, denotation, balanced unified allocator).
-Covers all 11 `Src.ArrOp`s with `op ≠ .toList` (`admission.noToList`); `toList` and non-vacuous
-boxed `ofList` are certified directly over `UnifiedAllocatorReady` in
-`Rt.Rc.Array.Proof.UnifiedListOps` (`wrapToList_boxed_unified`, `wrapOfList_boxed_unified`). -/
+complete physical `ArrReturned` witness (heap, denotation, balanced unified allocator), covering
+all 12/12 `Src.ArrOp`s (including boxed `ofList` and `toList`). -/
 theorem arr_public_entry_eval_sim
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)

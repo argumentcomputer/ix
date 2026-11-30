@@ -130,20 +130,76 @@ theorem ListInHeap.alloc {H : Heap} {nilCtor consCtor : Fir.CtorInfo} {b : Body}
     exact .cons hc' ih
 
 /-- Abstract boxed list allocation matching `Ops.toList .boxed`: walks elements in reverse order,
-incrementing each element by 1 and allocating a fresh `consCtor` cell `[x, acc]`. -/
-def allocListStep (consCtor : Fir.CtorInfo) (H : Heap) (acc : RVal) :
-    List RVal → Option (RVal × Heap)
-  | [] => some (acc, H)
-  | x :: xs => do
-    let H₁ ← Own.Rc.inc H x 1
-    let (loc, H₂) := H₁.alloc .rc { ctor := consCtor, fields := [x, acc] }
-    allocListStep consCtor H₂ loc xs
+incrementing each element by 1 and allocating a fresh `consCtor` cell `[x, acc]`.
+Aliased directly to `Own.Plain.allocListStep` for definitional equality with `Own.Plain.evalArr`. -/
+abbrev allocListStep := Own.Plain.allocListStep
 
 /-- Allocate a fresh boxed linked list representing `xs` in `H` (`nil` when `xs = []`, else
-`allocListStep` over `xs.reverse`). -/
-def allocList (nilCtor consCtor : Fir.CtorInfo) (H : Heap) (xs : List RVal) :
-    Option (RVal × Heap) :=
-  allocListStep consCtor H (.ctor0 nilCtor) xs.reverse
+`allocListStep` over `xs.reverse`). Aliased directly to `Own.Plain.allocList`. -/
+abbrev allocList := Own.Plain.allocList
+
+/-- Compatibility predicate between the pinned `(nilC, consC)` constructors and `ListLayout`. -/
+def ListCtorsMatch (ll : ListLayout) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) : Prop :=
+  ∀ nilC consC, lc = some (nilC, consC) →
+    nilC.nobj = 0 ∧ nilC.nscalar = 0 ∧ nilC.tag = ll.nilTag ∧
+    consC.key ≠ .arr ∧ consC.nobj = 2 ∧ consC.nscalar = 0 ∧
+    consC.tag = ll.consTag ∧ consC.fieldKinds = [.shared, .shared]
+
+/-- Under `HeapOk H`, `RVal.asListAux` always corresponds to a dynamic `ListInHeap`. -/
+theorem listInHeap_of_asListAux {H : Heap} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo} :
+    ∀ (fuel : Nat) {v : RVal} {vs : List RVal},
+      RVal.asListAux nilC consC H fuel v = some vs →
+      ∃ locs, ListInHeap H nilC consC v vs locs
+  | _, .ctor0 c, vs, h => by
+    simp only [RVal.asListAux] at h
+    split at h
+    · rename_i hc; simp only [Option.some.injEq] at h; subst hc; subst h; exact ⟨[], .nil⟩
+    · cases h
+  | _, .lit _, _, h => by simp [RVal.asListAux] at h
+  | _, .erased, _, h => by simp [RVal.asListAux] at h
+  | 0, .loc _, _, h => by simp [RVal.asListAux] at h
+  | fuel + 1, .loc l, vs, h => by
+    simp only [RVal.asListAux] at h
+    cases hc : H.cell? l with
+    | none => simp [hc] at h
+    | some cell =>
+      cases cell with
+      | dead => simp [hc] at h
+      | live rc m b =>
+        simp only [hc] at h
+        have hok := hHok l rc m b hc
+        have hneEmpty : b.fields.isEmpty = false := by
+          cases hbf : b.fields with
+          | nil =>
+            have h1 := hok.2.2.1; have h2 := hok.2.2.2.1
+            rw [hbf] at h1; simp at h1; omega
+          | cons _ _ => rfl
+        simp only [hneEmpty, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at h
+        split at h
+        · rename_i hct
+          cases hbf : b.fields with
+          | nil => simp [hbf] at h
+          | cons hd tl0 =>
+            cases tl0 with
+            | nil => simp [hbf] at h
+            | cons tl rest =>
+              cases rest with
+              | cons _ _ => simp [hbf] at h
+              | nil =>
+                simp only [hbf, Option.map_eq_some_iff] at h
+                obtain ⟨vs', hvs', rfl⟩ := h
+                obtain ⟨locs', hrest⟩ := listInHeap_of_asListAux hHok fuel hvs'
+                have hbEq : b = { ctor := consC, fields := [hd, tl] } := by
+                  cases b; simp only at hct hbf; subst hct; subst hbf; rfl
+                have hmEq : m = .dyn := hok.1
+                subst hmEq; subst hbEq
+                exact ⟨l :: locs', .cons hc hrest⟩
+        · cases h
+
+theorem listInHeap_of_asList {H : Heap} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo}
+    {v : RVal} {vs : List RVal} (h : v.asList nilC consC H = some vs) :
+    ∃ locs, ListInHeap H nilC consC v vs locs :=
+  listInHeap_of_asListAux hHok (H.size + 1) h
 
 /-- Extracting all physical `OpsListBoxed.ofList_boxed` invariants from `ListInHeap` inside a
 `UnifiedAllocatorReady` heap. -/
@@ -1148,7 +1204,7 @@ private theorem toList_loop_unified
             hwr'.trans (hfrCell.writable.trans hprot1.writable),
             he3', fun rest => star_cast ((hstepOne rest).trans (hrunTail rest)) (by omega)⟩
           · rw [hrevStep]
-            simp only [allocListStep, hinc1, bind, Option.bind]
+            simp only [Own.Plain.allocListStep, hinc1, bind, Option.bind]
             exact hstepTail
           · intro l hl
             rw [holdAddr' l (by omega)]
@@ -1296,5 +1352,130 @@ theorem wrapToList_boxed_unified
         (evalArgs1 (by unfold env1; arg_eval)) hok.toList rfl htoListFail
       have hcomb := Sem.Reaches.star hbr hcall
       simpa [Nat.add_assoc] using hcomb
+
+/-! ## Section 6: `Own.Plain.evalArr` Bridges (`wrapOfList_spec`, `wrapToList_spec`) -/
+
+/-- Unified `ArrCallOutcome` bridge for `wrapOfList` against `Own.Plain.evalArr H .ofList vs lc`. -/
+theorem wrapOfList_spec
+    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) (hll : ll.ok = true)
+    {fn : FunId} (hfn : P.funcs[fn]? = some (wrapOfList w))
+    {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} (hlc : ListCtorsMatch ll lc)
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (heval : Own.Plain.evalArr H .ofList vs lc = .ok (res, H')) :
+    ∃ w0, ws = [w0] ∧
+      ArrCallOutcome P fn (env1 w0) H H' res addresses mem
+        (arrNextExternal external .ofList vs res) context base bump limit := by
+  cases hlcEq : lc with
+  | none =>
+    subst hlcEq; rw [wrapOfList_spec_stuck] at heval; cases heval
+  | some nc =>
+    obtain ⟨nilC, consC⟩ := nc
+    subst hlcEq
+    obtain ⟨hn1, hn2, hn3, hc1, hc2, hc3, hc4, hc5⟩ := hlc nilC consC rfl
+    match vs, heval with
+    | [vL], heval =>
+      cases hrel with
+      | cons hw0 ht =>
+        cases ht
+        rename_i w0
+        simp only [Own.Plain.evalArr, List.map, Src.ArrOp.eval] at heval
+        cases hasP : (Own.pmodel H (some (nilC, consC))).asList (.val vL) with
+        | none => simp [hasP] at heval
+        | some ps =>
+          obtain ⟨_, _, fs, hEq, has, rfl⟩ := Own.Plain.pmodel_asList_val hasP
+          cases hEq
+          rw [hasP] at heval
+          simp only [Own.pmodel, Own.Plain.pvals_map] at heval
+          obtain ⟨locs, hlist⟩ := listInHeap_of_asList hHok has
+          rcases wrapOfList_boxed_unified hok hll hfn h hHok ⟨hn1, hn2, hn3⟩
+              ⟨hc1, hc2, hc3, hc4, hc5⟩ hlist hw0 with
+            ⟨rfl, hret0, hvw0⟩ |
+            ⟨hpos, ⟨H₁, b, mem', bump', slots', lists', charges, hinc, hsz1, hret1,
+              hready', hvw', _, holdAddr, hrd', hwr'⟩ | hfail⟩
+          · simp only [Own.Plain.placeArr, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll,
+              Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+            obtain ⟨rfl, rfl⟩ := heval
+            have hext : arrNextExternal external .ofList [vL] (.ctor0 (Fir.arrInfo 0)) = external := by
+              funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig,
+                arrResTokens, refsIn]
+            exact ⟨w0, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, hret0,
+              h.congr_external hext.symm, hvw0, fun _ _ => rfl, rfl, rfl⟩⟩
+          · obtain ⟨u0, us', husEq⟩ := List.exists_cons_of_ne_nil (l := fs)
+              (by intro e; rw [e] at hpos; simp at hpos)
+            have hplace : Own.Plain.placeCopy H .ofList [vL] fs = .ok (res, H') := by
+              have h1 : Own.Plain.placeArr H .ofList [vL] fs = .ok (res, H') := heval
+              rw [husEq] at h1
+              simpa [Own.Plain.placeArr, ← husEq, Own.Plain.inPlace] using h1
+            unfold Own.Plain.placeCopy at hplace
+            simp only [hinc, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll, Option.map_some,
+              Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
+            obtain ⟨rfl, rfl⟩ := hplace
+            have hresEq : (H₁.alloc .rc (Own.Plain.arrBody fs)).1 = .loc H.size := by
+              simp only [Own.Heap.alloc, RVal.loc.injEq]; exact hsz1
+            rw [hresEq]
+            have hext : (fun k => external k + refsIn k [.loc H.size]) =
+                arrNextExternal external .ofList [vL] (.loc H.size) := by
+              funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig,
+                arrResTokens, refsIn]
+            exact ⟨w0, rfl, Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists',
+              charges, hret1, hready'.congr_external hext, hvw', holdAddr, hrd', hwr'⟩⟩
+          · exact ⟨w0, rfl, Or.inr hfail⟩
+    | [], heval | _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
+
+/-- Unified `ArrCallOutcome` bridge for `wrapToList` against `Own.Plain.evalArr H .toList vs (some (nilC, consC))`. -/
+theorem wrapToList_spec
+    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P w wrapId ll) (hll : ll.ok = true)
+    {fn : FunId} (hfn : P.funcs[fn]? = some (wrapToList w ll))
+    {nilC consC : Fir.CtorInfo} (hlc : ListCtorsMatch ll (some (nilC, consC)))
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (heval : Own.Plain.evalArr H .toList vs (some (nilC, consC)) = .ok (res, H')) :
+    ∃ w0, ws = [w0] ∧
+      ArrCallOutcome P fn (env1 w0) H H' res addresses mem
+        (arrNextExternal external .toList vs res) context base bump limit := by
+  obtain ⟨hn1, hn2, hn3, hc1, hc2, hc3, hc4, hc5⟩ := hlc nilC consC rfl
+  match vs, heval with
+  | [a], heval =>
+    cases hrel with
+    | cons hw0 ht =>
+      cases ht
+      rename_i w0
+      simp only [Own.Plain.evalArr, List.map, Src.ArrOp.eval] at heval
+      cases hasP : (Own.pmodel H (some (nilC, consC))).asArr (.val a) with
+      | none => simp [hasP] at heval
+      | some ps =>
+        obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
+        rw [hasP] at heval
+        simp only [Own.pmodel, Own.Plain.pvals_map] at heval
+        cases hal : allocList nilC consC H fs with
+        | none => simp [hal] at heval
+        | some pr =>
+          simp only [hal, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll, Option.map_some,
+            Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          obtain ⟨rfl, rfl⟩ := heval
+          rcases wrapToList_boxed_unified hok hll hfn h hHok ⟨hn1, hn2, hn3⟩
+              ⟨hc1, hc2, hc3, hc4, hc5⟩ (hc0 a List.mem_cons_self) hw0 has with
+            ⟨resVal, H₁, _, resW, mem', bump', addrs', slots', lists', charges,
+              hal', _, hret1, hready', hresW, _, _, holdAddr, hrd', hwr'⟩ | hfail
+          · have hpr : (resVal, H₁) = pr := Option.some.inj (hal'.symm.trans hal)
+            cases hpr
+            have hext : (fun k => external k + refsIn k [resVal]) =
+                arrNextExternal external .toList [a] resVal := by
+              funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig,
+                arrResTokens, refsIn]
+            exact ⟨w0, rfl, Or.inl ⟨resW, mem', bump', addrs', slots', lists', charges,
+              hret1, hready'.congr_external hext, hresW, holdAddr, hrd', hwr'⟩⟩
+          · exact ⟨w0, rfl, Or.inr hfail⟩
+  | [], heval | _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
 end IxCC.Rt.Rc.Array

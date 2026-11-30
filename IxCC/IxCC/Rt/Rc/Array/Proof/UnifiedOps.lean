@@ -3,16 +3,15 @@ import IxCC.Rt.Rc.Array.Proof.UnifiedListOps
 /-! # End-to-End Soundness of the Certified RC Array Wrappers (`IxCC.Rt.Rc.Array.Proof.UnifiedOps`)
 
 Proves that every wrapper procedure in `IxCC.Rt.Rc.Array.Wrappers` refines `Own.Plain.evalArr` on
-the unified counted heap `UnifiedAllocatorReady` (11/12 ops via `arr_wrapper_spec` with `op ≠ .toList`;
-non-vacuous boxed list conversion specs for both `ofList` and `toList` are proved in
-`UnifiedListOps.lean` as `wrapOfList_boxed_unified` and `wrapToList_boxed_unified`):
+the unified counted heap `UnifiedAllocatorReady` for all 12/12 `Src.ArrOp`s via `arr_wrapper_spec`
+(including boxed `ofList` and `toList` via `UnifiedListOps.wrapOfList_spec` and `wrapToList_spec`):
 
-* If `Own.Plain.evalArr H op vs = .ok (res, H')`, the wrapper either returns a machine word
+* If `Own.Plain.evalArr H op vs lc = .ok (res, H')`, the wrapper either returns a machine word
   representing `res` in a `UnifiedAllocatorReady` heap for the EXACT abstract heap `H'` (preserving
   all prior `addresses` at `l < H.size`, readable/writable domains, and updating `external` to
   `arrNextExternal external op vs res`), OR halts with `.resource .heap` (OOM, capacity overflow,
   or refcount saturation).
-* If `Own.Plain.evalArr H op vs = .trap` (out-of-bounds `get` or `set`), the wrapper halts with
+* If `Own.Plain.evalArr H op vs lc = .trap` (out-of-bounds `get` or `set`), the wrapper halts with
   `.trap`. -/
 
 set_option autoImplicit false
@@ -3306,21 +3305,54 @@ theorem wrapAppend_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
               rwa [show clock + c + 1 + 2 = clock + (c + 3) by omega] at this
   | [], heval | [_], heval | _ :: _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
-/-! ## Master Dispatch Theorem (`arr_wrapper_spec`) -/
+/-! ## Master Dispatch Theorem (`arr_wrapper_spec` — 12/12 `Src.ArrOp`s) -/
 
-/-- **Master soundness theorem for the certified RC array wrappers against `Own.Plain.evalArr`.**
-Covers 11 of 12 `Src.ArrOp`s (`op ≠ .toList`, including `ofList`); `toList` (and non-vacuous
-`ofList` over boxed lists) are proved directly over `UnifiedAllocatorReady` in
-`UnifiedListOps.lean` (`wrapOfList_boxed_unified`, `wrapToList_boxed_unified`), pending `List`
-constructor pins in `Lam.Known` / `Own.pmodel`.
-For any `op ≠ .toList` accepted by `supportedArrOp op = true` and installed in `P` via `ArrWrapperOk`:
-1. If `Own.Plain.evalArr H op vs = .ok (res, H')`, calling `wrapId op` either returns a machine word
-   representing `res` in a `UnifiedAllocatorReady` heap for the exact post-heap `H'`, OR halts with
-   `.resource .heap`.
-2. If `Own.Plain.evalArr H op vs = .trap`, calling `wrapId op` halts with `.trap`. -/
-theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
-    (hok : ArrWrapperOk P w wrapId ll) {op : Src.ArrOp} (hsup : supportedArrOp op = true)
-    (hnotToList : op ≠ .toList)
+/-- The 10 non-list array operations do not inspect `lc`. -/
+private theorem evalArr_lc_irrel {H : Heap} {op : Src.ArrOp} {vs : List RVal}
+    {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hne1 : op ≠ .ofList) (hne2 : op ≠ .toList) :
+    Own.Plain.evalArr H op vs lc = Own.Plain.evalArr H op vs none := by
+  have hev : op.eval (Own.pmodel H lc) (vs.map .val) = op.eval (Own.pmodel H none) (vs.map .val) := by
+    cases op with
+    | ofList => exact absurd rfl hne1
+    | toList => exact absurd rfl hne2
+    | empty => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | replicate => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | size => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | get => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | set => match vs with | [_, _, _] => rfl | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
+    | push => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | pop => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | append => match vs with | [_, _] => rfl | [] | [_] | _ :: _ :: _ :: _ => rfl
+    | extract => match vs with | [_, _, _] => rfl | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => rfl
+    | copySlice =>
+      match vs with
+      | [_, _, _, _, _] => rfl
+      | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => rfl
+  unfold Own.Plain.evalArr
+  cases h : op.eval (Own.pmodel H lc) (vs.map .val) with
+  | trap | stuck | timeout | resource _ => rw [← hev, h]
+  | ok pv =>
+    rw [← hev, h]
+    cases pv with
+    | val _ | arr _ => rfl
+    | list ps =>
+      have hop := (Own.Plain.eval_list_vals h).1
+      exact absurd hop hne2
+
+/-- **Master soundness theorem for the certified RC array wrappers against `Own.Plain.evalArr`
+(12/12 `Src.ArrOp`s).**
+For any `op` accepted by `supportedArrOp op = true` and installed in `P` via `ArrWrapperOk`
+with matching `ListLayout` (`hll`, `hlc`, and `htoListPin` when `op = .toList`):
+1. If `Own.Plain.evalArr H op vs lc = .ok (res, H')`, calling `wrapId op` either returns a machine
+   word representing `res` in a `UnifiedAllocatorReady` heap for the exact post-heap `H'`, OR halts
+   with `.resource .heap`.
+2. If `Own.Plain.evalArr H op vs lc = .trap`, calling `wrapId op` halts with `.trap`. -/
+theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId}
+    {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hok : ArrWrapperOk P w wrapId ll) (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
+    {op : Src.ArrOp} (hsup : supportedArrOp op = true)
+    (htoListPin : op = .toList → lc.isSome = true)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -3331,82 +3363,104 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
     (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws) :
     ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFunc w ll op = some wf ∧ P.funcs[fn]? = some wf ∧
-      (∀ {res H'}, Own.Plain.evalArr H op vs = .ok (res, H') →
+      (∀ {res H'}, Own.Plain.evalArr H op vs lc = .ok (res, H') →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrCallOutcome P fn entryEnv H H' res addresses mem
             (arrNextExternal external op vs res) context base bump limit) ∧
-      (Own.Plain.evalArr H op vs = .trap →
+      (Own.Plain.evalArr H op vs lc = .trap →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by
   obtain ⟨fn, wf, hwid, hwf, hfn⟩ := hok.wrapper op hsup
   refine ⟨fn, wf, hwid, hwf, hfn, ?_, ?_⟩
   · intro res H' heval
     cases op with
-    | toList => exact absurd rfl hnotToList
-    | ofList => rw [wrapOfList_spec_stuck] at heval; cases heval
+    | toList =>
+      simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      have hsome := htoListPin rfl
+      cases hlcEq : lc with
+      | none => simp [hlcEq] at hsome
+      | some nc =>
+        obtain ⟨nilC, consC⟩ := nc
+        subst hlcEq
+        obtain ⟨w0, rfl, hout⟩ := wrapToList_spec hok hll hfn hlc h hHok hc0 hrel heval
+        exact ⟨env1 w0, bindParams_1, hout⟩
+    | ofList =>
+      simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      obtain ⟨w0, rfl, hout⟩ := wrapOfList_spec hok hll hfn hlc h hHok hrel heval
+      exact ⟨env1 w0, bindParams_1, hout⟩
     | empty =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, rfl, hout⟩ := wrapEmpty_spec (w := w) (wrapId := wrapId) hfn h hrel heval
       exact ⟨env1 w0, bindParams_1, hout⟩
     | replicate =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, rfl, hout⟩ := wrapReplicate_spec hok hfn h hHok hcons hdup hbnd hrel heval
       exact ⟨env2 w0 w1, bindParams_2, hout⟩
     | size =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, rfl, hout⟩ := wrapSize_spec hok hfn h hHok hc0 hrel heval
       exact ⟨env1 w0, bindParams_1, hout⟩
     | get =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_ok hok hfn h hHok hc0 hrel heval
       exact ⟨env2 w0 w1, bindParams_2, hout⟩
     | set =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_ok hok hfn h hHok hc0 hcons hdup hbnd hrel heval
       exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
     | push =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, rfl, hout⟩ := wrapPush_spec hok hfn h hHok hc0 hcons hdup hbnd hrel heval
       exact ⟨env2 w0 w1, bindParams_2, hout⟩
     | pop =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, rfl, hout⟩ := wrapPop_spec hok hfn h hHok hc0 hcons hrel heval
       exact ⟨env1 w0, bindParams_1, hout⟩
     | append =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, rfl, hout⟩ := wrapAppend_spec hok hfn h hHok hc0 hcons hrel heval
       exact ⟨env2 w0 w1, bindParams_2, hout⟩
     | extract =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapExtract_spec hok hfn h hHok hc0 hrel heval
       exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
     | copySlice =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at heval
       obtain ⟨w0, w1, w2, w3, w4, rfl, hout⟩ := wrapCopySlice_spec hok hfn h hHok hc0 hcons hrel heval
       exact ⟨env5 w0 w1 w2 w3 w4, bindParams_5, hout⟩
   · intro htrap
     have hofOpt : ∀ {α : Type} {o : Option α}, Sem.Result.ofOption o ≠ .trap := by
       intro α o; cases o <;> simp [Sem.Result.ofOption]
     have hevalNeTrap : ∀ {op' : Src.ArrOp}, op'.mayTrap = false →
-        ∀ args, op'.eval (Own.pmodel H) args ≠ .trap := by
+        ∀ args, op'.eval (Own.pmodel H lc) args ≠ .trap := by
       intro op' hmt args
       cases op' with
       | get | set => cases hmt
-      | empty => match args with | [c] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asNat c <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | replicate => match args with | [n, v] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asNat n <;> simp | [] | [_] | _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | size => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | push => match args with | [a, v] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> simp | [] | [_] | _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | pop => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | append => match args with | [a, b] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> cases (Own.pmodel H).asArr b <;> simp | [] | [_] | _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | extract => match args with | [a, s, t] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> cases (Own.pmodel H).asNat s <;> cases (Own.pmodel H).asNat t <;> simp | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | copySlice => match args with | [a, s, d, t, l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> cases (Own.pmodel H).asNat s <;> cases (Own.pmodel H).asArr d <;> cases (Own.pmodel H).asNat t <;> cases (Own.pmodel H).asNat l <;> simp | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | ofList => match args with | [l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asList l <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
-      | toList => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | empty => match args with | [c] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asNat c <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | replicate => match args with | [n, v] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asNat n <;> simp | [] | [_] | _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | size => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | push => match args with | [a, v] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> simp | [] | [_] | _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | pop => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | append => match args with | [a, b] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> cases (Own.pmodel H lc).asArr b <;> simp | [] | [_] | _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | extract => match args with | [a, s, t] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> cases (Own.pmodel H lc).asNat s <;> cases (Own.pmodel H lc).asNat t <;> simp | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | copySlice => match args with | [a, s, d, t, l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> cases (Own.pmodel H lc).asNat s <;> cases (Own.pmodel H lc).asArr d <;> cases (Own.pmodel H lc).asNat t <;> cases (Own.pmodel H lc).asNat l <;> simp | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | ofList => match args with | [l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asList l <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | toList => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
     have hnoTrap : ∀ {op' : Src.ArrOp}, op'.mayTrap = false →
-        Own.Plain.evalArr H op' vs ≠ .trap := by
+        Own.Plain.evalArr H op' vs lc ≠ .trap := by
       intro op' hmt he
       unfold Own.Plain.evalArr at he
-      cases hop : op'.eval (Own.pmodel H) (vs.map .val) with
+      cases hop : op'.eval (Own.pmodel H lc) (vs.map .val) with
       | trap => exact hevalNeTrap hmt _ hop
       | stuck | timeout | resource _ => simp [hop] at he
       | ok pv =>
@@ -3432,17 +3486,29 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
                 cases hi : Own.Plain.incList H (u :: us') with
                 | none => simp [hi] at he
                 | some H₁ => simp only [hi] at he; exact hofOpt he
+        | list ps =>
+          cases hlc' : lc with
+          | none => simp [hlc'] at he
+          | some nc =>
+            simp only [hlc'] at he
+            cases hpv : Own.Plain.pvals ps with
+            | none => simp [hpv] at he
+            | some us =>
+              simp only [hpv] at he
+              cases hal : allocList nc.1 nc.2 H us with
+              | none => simp [hal] at he
+              | some pr => simp only [hal] at he; exact hofOpt he
     cases op with
-    | toList => exact absurd rfl hnotToList
-    | ofList => rw [wrapOfList_spec_stuck] at htrap; cases htrap
-    | empty | replicate | size | push | pop | append | extract | copySlice =>
+    | empty | replicate | size | push | pop | append | extract | copySlice | ofList | toList =>
       exact absurd htrap (hnoTrap rfl)
     | get =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at htrap
       obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_trap hok hfn h hHok hc0 hrel htrap
       exact ⟨env2 w0 w1, bindParams_2, hout⟩
     | set =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
+      rw [evalArr_lc_irrel (by decide) (by decide)] at htrap
       obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_trap hok hfn h hHok hc0 hrel htrap
       exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
 

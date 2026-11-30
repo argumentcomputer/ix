@@ -24,6 +24,63 @@ Explicit, fail-closed admission gates:
 
 set_option autoImplicit false
 
+namespace IxCC.Fir
+
+mutual
+/-- Whether a `Fir.Code` term contains any array primitive (`Lam.Prim.arr`). -/
+def Code.hasArrPrim : Code → Bool
+  | .bind _ rhs k => rhs.isArrPrim || k.hasArrPrim
+  | .jp _ _ _ b k => b.hasArrPrim || k.hasArrPrim
+  | .case _ alts d => altsHaveArrPrim alts || optHasArrPrim d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+def altsHaveArrPrim : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => b.hasArrPrim || altsHaveArrPrim rest
+
+def optHasArrPrim : Option Code → Bool
+  | none => false
+  | some c => c.hasArrPrim
+end
+
+/-- Whether any function in `F` contains an array primitive (`Lam.Prim.arr`). -/
+def Program.hasArrPrim (F : Program) : Bool :=
+  (List.range F.size).any fun f =>
+    match F.fun? f with
+    | some fd => fd.body.hasArrPrim
+    | none => false
+
+/-- Whether a `Fir.Rhs` is a `toList` array primitive. -/
+def Rhs.isToListPrim : Rhs → Bool
+  | .prim (.arr .toList) _ => true
+  | _ => false
+
+mutual
+/-- Whether a `Fir.Code` term contains a `toList` array primitive (`Lam.Prim.arr .toList`). -/
+def Code.hasToList : Code → Bool
+  | .bind _ rhs k => rhs.isToListPrim || k.hasToList
+  | .jp _ _ _ b k => b.hasToList || k.hasToList
+  | .case _ alts d => altsHaveToList alts || optHasToList d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+def altsHaveToList : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => b.hasToList || altsHaveToList rest
+
+def optHasToList : Option Code → Bool
+  | none => false
+  | some c => c.hasToList
+end
+
+/-- Whether any function in `F` contains a `toList` array primitive (`Lam.Prim.arr .toList`). -/
+def Program.hasToList (F : Program) : Bool :=
+  (List.range F.size).any fun f =>
+    match F.fun? f with
+    | some fd => fd.body.hasToList
+    | none => false
+
+end IxCC.Fir
+
 namespace IxCC.Cfg.Rc.ArrayNative
 
 open IxCC.Cfg.Rc.Native
@@ -129,6 +186,20 @@ def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayou
       [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ arrayProcs l ll).toArray
     main }
 
+/-- Check that the pinned `List` constructors (`known.listNil` / `known.listCons`) resolve to
+a 0-arity `nil` constructor and a 2-object-field shared `cons` constructor whose tags match `ll`
+and which do not collide with `.arr` or `Nat` keys. -/
+def listLayoutMatches (ctors : List Lam.CtorInfo) (known : Lam.Known) (ll : ListLayout) : Bool :=
+  match Fir.listCtors ctors known with
+  | some (nilC, consC) =>
+    nilC.key != .arr && consC.key != .arr &&
+    nilC.nobj == 0 && nilC.nscalar == 0 && nilC.tag == ll.nilTag &&
+    consC.nobj == 2 && consC.nscalar == 0 && consC.tag == ll.consTag &&
+    consC.fieldKinds == [.shared, .shared] &&
+    known.natZero != some nilC.key && known.natSucc != some nilC.key &&
+    known.natZero != some consC.key && known.natSucc != some consC.key
+  | none => false
+
 /-- Lower a checked `Cfg.Rc.Program` (potentially containing any of the 12 `Src.ArrOp`s) to a
 checked `Rt.Lowered` program using unified `Gen.decArr` and the verified `Rt.Rc.Array.Ops`
 procedures. -/
@@ -146,6 +217,9 @@ def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.
     throw "known Nat constructors must not use the reserved array key"
   unless ll.ok do
     throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
   (Rt.checkSwitches P.base).mapError (·.render)
   let some main := P.base.exports.head? | throw "no exports"
   let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩

@@ -793,15 +793,25 @@ theorem arrOkSound (cert : ShapeCert) (enc : ArrEnc) (M : Sem.ValModel Val) :
     ArrOkSound cert enc M :=
   fun hM henc hnat => arrOk_sound cert enc M hM.asArr_arr henc hnat
 
-theorem model_asArr_arr (xs : List Val) : Fir.model.asArr (Fir.model.arr xs) = some xs := by
-  simp [Fir.model, Val.asArr, arrInfo]
+theorem modelOf_asArr_arr (lc : Option (CtorInfo × CtorInfo)) (xs : List Val) :
+    (Fir.modelOf lc).asArr ((Fir.modelOf lc).arr xs) = some xs := by
+  simp [Fir.modelOf, Val.asArr, arrInfo]
+
+theorem model_asArr_arr (xs : List Val) : Fir.model.asArr (Fir.model.arr xs) = some xs :=
+  modelOf_asArr_arr none xs
 
 /-- **The array rules are sound at Fir's model and reader.** -/
+theorem arrOkSound_fir_of (cert : ShapeCert) (lc : Option (CtorInfo × CtorInfo)) :
+    ∀ (op : Src.ArrOp) (σs : List Shape) (τ : Shape) (vs : List Val) (v : Val),
+      ArrOk op σs τ → ValsOk cert arrEnc σs vs → op.eval (Fir.modelOf lc) vs = .ok v →
+      ValOk cert arrEnc τ v :=
+  arrOk_sound cert arrEnc (Fir.modelOf lc) (modelOf_asArr_arr lc) rfl rfl
+
 theorem arrOkSound_fir (cert : ShapeCert) :
     ∀ (op : Src.ArrOp) (σs : List Shape) (τ : Shape) (vs : List Val) (v : Val),
       ArrOk op σs τ → ValsOk cert arrEnc σs vs → op.eval Fir.model vs = .ok v →
       ValOk cert arrEnc τ v :=
-  arrOk_sound cert arrEnc Fir.model model_asArr_arr rfl rfl
+  arrOkSound_fir_of cert none
 
 /-- An array primitive that returns, returns a value of its rule's shape at Fir's reader: the
 fact the `arr` case of `rhsSound` will read. -/
@@ -809,7 +819,7 @@ theorem primResult_arrOk (P : Program) (cert : ShapeCert) {op : Src.ArrOp} {σs 
     {τ : Shape} {vs : List Val} {v : Val} (hok : ArrOk op σs τ) (hvs : ValsOk cert arrEnc σs vs)
     (h : primResult P (.arr op) vs = .ok v) : ValOk cert arrEnc τ v := by
   rw [primResult_arr] at h
-  exact arrOkSound_fir cert op σs τ vs v hok hvs h
+  exact arrOkSound_fir_of cert (listCtors P.ctors P.known) op σs τ vs v hok hvs h
 
 /-! ## Right-hand sides -/
 
@@ -1009,7 +1019,8 @@ theorem rhsSound {P : Program} {cert : ShapeCert} {fs : FunShapes} {ρ : Env}
     exact primOkSound cert arrEnc P _ _ _ _ _ hprim (argsSound hρ _ _ _ hargs hvs) hres
   | @primBool op _ _ _ _ _ hbp hE htt hff httm hffm =>
     obtain ⟨vs, _, hres⟩ := evalRhs_prim_ok hv
-    have hna : arrResult op vs = .stuck := by cases op <;> simp [isBoolPrim, arrResult] at hbp ⊢
+    have hna : arrResult (listCtors P.ctors P.known) op vs = .stuck := by
+      cases op <;> simp [isBoolPrim, arrResult] at hbp ⊢
     simp only [primResult] at hres
     cases hns : natArgs vs with
     | none => simp [hns, hna] at hres

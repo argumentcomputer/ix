@@ -10,63 +10,6 @@ and provides `Cfg.Rc.Public.lowerUnified`, which dispatches:
 
 set_option autoImplicit false
 
-namespace IxCC.Fir
-
-mutual
-/-- Whether a `Fir.Code` term contains any array primitive (`Lam.Prim.arr`). -/
-def Code.hasArrPrim : Code → Bool
-  | .bind _ rhs k => rhs.isArrPrim || k.hasArrPrim
-  | .jp _ _ _ b k => b.hasArrPrim || k.hasArrPrim
-  | .case _ alts d => altsHaveArrPrim alts || optHasArrPrim d
-  | .jmp .. | .ret _ | .tcall .. | .trap => false
-
-def altsHaveArrPrim : List Alt → Bool
-  | [] => false
-  | .mk _ b :: rest => b.hasArrPrim || altsHaveArrPrim rest
-
-def optHasArrPrim : Option Code → Bool
-  | none => false
-  | some c => c.hasArrPrim
-end
-
-/-- Whether any function in `F` contains an array primitive (`Lam.Prim.arr`). -/
-def Program.hasArrPrim (F : Program) : Bool :=
-  (List.range F.size).any fun f =>
-    match F.fun? f with
-    | some fd => fd.body.hasArrPrim
-    | none => false
-
-/-- Whether a `Fir.Rhs` is a `toList` array primitive. -/
-def Rhs.isToListPrim : Rhs → Bool
-  | .prim (.arr .toList) _ => true
-  | _ => false
-
-mutual
-/-- Whether a `Fir.Code` term contains a `toList` array primitive (`Lam.Prim.arr .toList`). -/
-def Code.hasToList : Code → Bool
-  | .bind _ rhs k => rhs.isToListPrim || k.hasToList
-  | .jp _ _ _ b k => b.hasToList || k.hasToList
-  | .case _ alts d => altsHaveToList alts || optHasToList d
-  | .jmp .. | .ret _ | .tcall .. | .trap => false
-
-def altsHaveToList : List Alt → Bool
-  | [] => false
-  | .mk _ b :: rest => b.hasToList || altsHaveToList rest
-
-def optHasToList : Option Code → Bool
-  | none => false
-  | some c => c.hasToList
-end
-
-/-- Whether any function in `F` contains a `toList` array primitive (`Lam.Prim.arr .toList`). -/
-def Program.hasToList (F : Program) : Bool :=
-  (List.range F.size).any fun f =>
-    match F.fun? f with
-    | some fd => fd.body.hasToList
-    | none => false
-
-end IxCC.Fir
-
 namespace IxCC.Cfg.Rc.ArrayPublic
 
 open IxCC.Cfg.Rc.Native

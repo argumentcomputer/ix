@@ -307,15 +307,88 @@ theorem ArrHeapCtorOk.evalAction {tables : RTables} {ρ : Own.Env} {H H' : Heap}
         simp only [hd, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
         subst he; exact before.dropAll H [v] hd
 
+theorem ArrHeapCtorOk.asListAux {tables : RTables} {H : Heap} (before : ArrHeapCtorOk tables H)
+    {nilC consC : Fir.CtorInfo} :
+    ∀ (fuel : Nat) {v : RVal} {fs : List RVal},
+      RVal.asListAux nilC consC H fuel v = some fs → ∀ u ∈ fs, ArrValueCtorOk tables u
+  | _, .ctor0 _, _, h => by
+    simp only [RVal.asListAux] at h
+    split at h
+    · cases h; intro _ hu; cases hu
+    · cases h
+  | _, .lit _, _, h => by simp [RVal.asListAux] at h
+  | _, .erased, _, h => by simp [RVal.asListAux] at h
+  | 0, .loc _, _, h => by simp [RVal.asListAux] at h
+  | fuel + 1, .loc l, _, h => by
+    simp only [RVal.asListAux] at h
+    cases hc : H.cell? l with
+    | none => simp [hc] at h
+    | some cell =>
+      cases cell with
+      | dead => simp [hc] at h
+      | live rc m bd =>
+        simp only [hc] at h
+        split at h
+        · cases h; intro _ hu; cases hu
+        · split at h
+          · cases hbf : bd.fields with
+            | nil => simp [hbf] at h
+            | cons hd tl0 =>
+              cases tl0 with
+              | nil => simp [hbf] at h
+              | cons tl rest =>
+                cases rest with
+                | cons _ _ => simp [hbf] at h
+                | nil =>
+                  simp only [hbf, Option.map_eq_some_iff] at h
+                  obtain ⟨fs', hfs', rfl⟩ := h
+                  intro u hu
+                  rcases List.mem_cons.mp hu with rfl | hu'
+                  · exact (before l rc m bd hc).2 u (by simp [hbf])
+                  · exact before.asListAux fuel hfs' u hu'
+          · cases h
+
+theorem ArrHeapCtorOk.allocListStep {tables : RTables} {consC : Fir.CtorInfo}
+    (hcons : CtorOk tables consC ∧ consC.fieldless = false) :
+    ∀ {xs : List RVal} {H H' : Heap} {acc r : RVal},
+      ArrHeapCtorOk tables H → ArrValueCtorOk tables acc →
+      (∀ u ∈ xs, ArrValueCtorOk tables u) →
+      Own.Plain.allocListStep consC H acc xs = some (r, H') →
+      ArrHeapCtorOk tables H' ∧ ArrValueCtorOk tables r
+  | [], H, H', acc, r, before, hacc, _, h => by
+    simp only [Own.Plain.allocListStep, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨before, hacc⟩
+  | x :: xs, H, H', acc, r, before, hacc, hxs, h => by
+    simp only [Own.Plain.allocListStep, bind, Option.bind] at h
+    cases hi : Own.Rc.inc H x 1 with
+    | none => simp [hi] at h
+    | some H₁ =>
+      simp only [hi] at h
+      have hbody : ArrBodyCtorOk tables { ctor := consC, fields := [x, acc] } :=
+        ⟨Or.inl hcons, fun u hu => by
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+          rcases hu with rfl | rfl
+          · exact hxs u List.mem_cons_self
+          · exact hacc⟩
+      exact ArrHeapCtorOk.allocListStep hcons
+        ((before.changeCount hi).alloc hbody)
+        (acc := (H₁.alloc .rc { ctor := consC, fields := [x, acc] }).1) trivial
+        (fun u hu => hxs u (List.mem_cons_of_mem _ hu)) h
+
 /-- Every `Own.Plain.evalArr` preserves `ArrHeapCtorOk` and returns an `ArrValueCtorOk` value. -/
-theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
-    {vs : List RVal} {res : RVal}
+theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap}
+    {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hlc : ∀ nilC consC, lc = some (nilC, consC) →
+      (CtorOk tables nilC ∧ nilC.fieldless = true) ∧
+      (CtorOk tables consC ∧ consC.fieldless = false))
+    {op : Src.ArrOp} {vs : List RVal} {res : RVal}
     (before : ArrHeapCtorOk tables H) (hvs : ∀ v ∈ vs, ArrValueCtorOk tables v)
-    (he : Own.Plain.evalArr H op vs = .ok (res, H')) :
+    (he : Own.Plain.evalArr H op vs lc = .ok (res, H')) :
     ArrHeapCtorOk tables H' ∧ ArrValueCtorOk tables res := by
-  have horigOk : ∀ u, Own.Plain.ElemOrigin H op vs u → ArrValueCtorOk tables u := by
+  have horigOk : ∀ u, Own.Plain.ElemOrigin H lc op vs u → ArrValueCtorOk tables u := by
     intro u hor
-    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩
+    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩ | ⟨nilC, consC, _, l, _, fs, has, hu⟩
     · exact hvs u (Own.Plain.mem_consumedVals hcons)
     · cases a with
       | loc l =>
@@ -336,8 +409,9 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
         · simp only [Option.some.injEq] at has; subst has; cases hu
         · simp at has
       | lit _ | erased => simp [Own.RVal.asArr] at has
+    · exact before.asListAux (H.size + 1) has u hu
   unfold Own.Plain.evalArr at he
-  cases hop : op.eval (Own.pmodel H) (vs.map .val) with
+  cases hop : op.eval (Own.pmodel H lc) (vs.map .val) with
   | trap | stuck | timeout | resource _ => simp [hop] at he
   | ok pv =>
     simp only [hop] at he
@@ -352,10 +426,33 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
           Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩
+        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩
         · trivial
         · trivial
-        · exact horigOk u (Or.inr ⟨a, ha, fs, has, hu⟩)
+        · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
+    | list ps =>
+      obtain ⟨hopEq, hlcSome, us, rfl, husOrig⟩ := Own.Plain.eval_list_vals hop
+      cases hlcEq : lc with
+      | none => simp [hlcEq] at hlcSome
+      | some nc =>
+        obtain ⟨nilC, consC⟩ := nc
+        subst hlcEq; subst hopEq
+        simp only [Own.Plain.pvals_map] at he
+        cases hal : Own.Plain.allocList nilC consC H us with
+        | none => simp [hal] at he
+        | some pr =>
+          obtain ⟨r, H₁⟩ := pr
+          simp only [hal] at he
+          cases hd : Own.Rc.dropAll H₁ (Own.Plain.consumedVals (Own.Plain.arrSig .toList).args vs) with
+          | none => simp [hd, Sem.Result.ofOption] at he
+          | some H₂ =>
+            simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq,
+              Prod.mk.injEq] at he
+            obtain ⟨rfl, rfl⟩ := he
+            obtain ⟨hnilOk, hconsOk⟩ := hlc nilC consC rfl
+            obtain ⟨hheap₁, hrOk⟩ := before.allocListStep hconsOk (acc := .ctor0 nilC) (Or.inl hnilOk)
+              (fun u hu => horigOk u (husOrig u (List.mem_reverse.mp hu))) hal
+            exact ⟨hheap₁.dropAll H₁ _ hd, hrOk⟩
     | arr ps =>
       obtain ⟨us, rfl, husOrig⟩ := Own.Plain.eval_arr_vals hop
       simp only [Own.Plain.pvals_map] at he
@@ -1193,6 +1290,8 @@ theorem arrayNative_lower_parts {config : Rt.Config} {F : Fir.Program}
       !P.base.ctors.any (·.key == .arr) = true ∧
       P.base.known.natZero ≠ some .arr ∧ P.base.known.natSucc ≠ some .arr ∧
       ll.ok = true ∧
+      ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+        ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) = true ∧
       Rt.checkSwitches P.base = .ok () ∧
       P.base.exports.head? = some main ∧
       (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) = true ∧
@@ -1228,45 +1327,83 @@ theorem arrayNative_lower_parts {config : Rt.Config} {F : Fir.Program}
           | false => simp [hll, throw, throwThe, MonadExceptOf.throw] at accepted
           | true =>
             simp only [hll, ↓reduceIte] at accepted
-            cases hsw : Rt.checkSwitches P.base with
-            | error _ => simp [hsw, Except.mapError] at accepted
-            | ok u =>
-              cases u
-              simp only [hsw, Except.mapError] at accepted
-              cases hm : P.base.exports.head? with
-              | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at accepted
-              | some main =>
-                simp only [hm] at accepted
-                split at accepted
-                · next hokProp =>
-                  have hok : ((layoutOf P).ctors.all fun c => (CellLayout.ofFields c.arity c.tag).ok) = true := hokProp
-                  cases hca : ArrayNative.consumeAll P with
-                  | error _ => simp [hca] at accepted
-                  | ok pairs =>
-                    simp only [hca] at accepted
-                    split at accepted
-                    · cases accepted
-                    · next funcs hmapOk =>
-                      split at hmapOk
-                      · cases hmapOk
-                      · next hfn' =>
-                        cases hmapOk
-                        have hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs)
-                            (rootsOf config P) (List.range P.base.size) = .ok funcs := by
-                          simpa [arrTablesOf, consumed, rootsOf, layoutOf, List.map_map] using hfn'
-                        split at accepted
-                        · cases accepted
-                        · next u' hchk' =>
-                          cases u'
-                          simp only [Except.ok.injEq] at accepted
-                          subst lowered
-                          have hchk : (ArrayNative.rawProgram (layoutOf P) funcs main ll).splitCriticalEdges.check = .ok () :=
-                            hchk'
-                          have hlen : funcs.length = P.base.size := by
-                            simpa using (Rt.Proof.functions_spec hfn).1
-                          exact ⟨main, pairs, funcs, rfl, by simpa using hna, hkn.1, hkn.2, rfl,
-                            rfl, rfl, hok, rfl, hfn, hlen, rfl, rfl, rfl, rfl, rfl, hchk⟩
-                · cases accepted
+            cases hlm : ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+                ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) with
+            | false => simp [hlm, throw, throwThe, MonadExceptOf.throw] at accepted
+            | true =>
+              simp only [hlm, ↓reduceIte] at accepted
+              cases hsw : Rt.checkSwitches P.base with
+              | error _ => simp [hsw, Except.mapError] at accepted
+              | ok u =>
+                cases u
+                simp only [hsw, Except.mapError] at accepted
+                cases hm : P.base.exports.head? with
+                | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at accepted
+                | some main =>
+                  simp only [hm] at accepted
+                  split at accepted
+                  · next hokProp =>
+                    have hok : ((layoutOf P).ctors.all fun c => (CellLayout.ofFields c.arity c.tag).ok) = true := hokProp
+                    cases hca : ArrayNative.consumeAll P with
+                    | error _ => simp [hca] at accepted
+                    | ok pairs =>
+                      simp only [hca] at accepted
+                      split at accepted
+                      · cases accepted
+                      · next funcs hmapOk =>
+                        split at hmapOk
+                        · cases hmapOk
+                        · next hfn' =>
+                          cases hmapOk
+                          have hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs)
+                              (rootsOf config P) (List.range P.base.size) = .ok funcs := by
+                            simpa [arrTablesOf, consumed, rootsOf, layoutOf, List.map_map] using hfn'
+                          split at accepted
+                          · cases accepted
+                          · next u' hchk' =>
+                            cases u'
+                            simp only [Except.ok.injEq] at accepted
+                            subst lowered
+                            have hchk : (ArrayNative.rawProgram (layoutOf P) funcs main ll).splitCriticalEdges.check = .ok () :=
+                              hchk'
+                            have hlen : funcs.length = P.base.size := by
+                              simpa using (Rt.Proof.functions_spec hfn).1
+                            exact ⟨main, pairs, funcs, rfl, by simpa using hna, hkn.1, hkn.2, rfl,
+                              rfl, rfl, rfl, hok, rfl, hfn, hlen, rfl, rfl, rfl, rfl, rfl, hchk⟩
+                  · cases accepted
+
+/-- Extract `ListCtorsMatch` and `CtorOk` for both pinned `List` constructors from
+`ArrayNative.listLayoutMatches` and `ll.ok`. -/
+theorem listLayoutMatches_spec {P : Program} {pairs : List (Nat × Cfg.Fun)} {ll : ListLayout}
+    (hll : ll.ok = true)
+    (hm : ArrayNative.listLayoutMatches P.base.ctors P.base.known ll = true) :
+    ∃ nilC consC,
+      Fir.listCtors P.base.ctors P.base.known = some (nilC, consC) ∧
+      ListCtorsMatch ll (some (nilC, consC)) ∧
+      (CtorOk (arrTablesOf P pairs) nilC ∧ nilC.fieldless = true) ∧
+      (CtorOk (arrTablesOf P pairs) consC ∧ consC.fieldless = false) := by
+  unfold ArrayNative.listLayoutMatches at hm
+  cases hlc : Fir.listCtors P.base.ctors P.base.known with
+  | none => simp [hlc] at hm
+  | some nc =>
+    obtain ⟨nilC, consC⟩ := nc
+    simp only [hlc, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hm
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hconsNeArr⟩, hn0⟩, hns0⟩, hnt⟩, hc2⟩, hcs0⟩, hct⟩, hcfk⟩, hnz⟩, hns⟩, hcz⟩, hcs⟩ := hm
+    have hsp := Fir.listCtors_spec hlc
+    have htags := ListLayout.ok_bounds hll
+    have hnilTab : Fir.CtorInfo.ofKey (arrTablesOf P pairs).ctors nilC.key = some nilC := by
+      rw [arrTablesOf_ctors]; exact hsp.2.2.2.2.1
+    have hconsTab : Fir.CtorInfo.ofKey (arrTablesOf P pairs).ctors consC.key = some consC := by
+      rw [arrTablesOf_ctors]; exact hsp.2.2.2.2.2
+    have hnilNotNat : Rt.Lower.isNatKey (arrTablesOf P pairs) nilC.key = false := by
+      simp [Rt.Lower.isNatKey, arrTablesOf_known, hnz, hns]
+    have hconsNotNat : Rt.Lower.isNatKey (arrTablesOf P pairs) consC.key = false := by
+      simp [Rt.Lower.isNatKey, arrTablesOf_known, hcz, hcs]
+    refine ⟨nilC, consC, rfl, ?_, ?_, ?_⟩
+    · intro n c hEq; cases hEq
+      exact ⟨hn0, hns0, hnt, hconsNeArr, hc2, hcs0, hct, hcfk⟩
+    · exact ⟨⟨hnilTab, hnilNotNat, hnt ▸ htags.1⟩, by simp [Fir.CtorInfo.fieldless, Fir.CtorInfo.arity, hn0, hns0]⟩
+    · exact ⟨⟨hconsTab, hconsNotNat, hct ▸ htags.2⟩, by simp [Fir.CtorInfo.fieldless, Fir.CtorInfo.arity, hc2, hcs0]⟩
 
 theorem arrayPublic_lower_parts {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
@@ -1436,7 +1573,7 @@ theorem arr_accepted_eval_transfer {config : Rt.Config} {F : Fir.Program}
       Lir.eval (arrSourceStage P (arrRawSource config P pairs) root ll)
         clock words memory context := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, hca', hfn', _, hprog, _⟩ :=
+  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, _, hca', hfn', _, hprog, _⟩ :=
     arrayNative_lower_parts native
   rw [hca] at hca'; cases hca'
   rw [hfn] at hfn'; cases hfn'
@@ -1656,8 +1793,8 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
   running : target.dsts = []
   fused : ∀ block, function.blocks[source.blk]? = some block →
     Rt.Proof.FusedDone (arrTablesOf P pairs) function block source
-  noToList : (Own.Plain.eraseCode code).hasToList = false
-  joinsNoToList : ∀ je ∈ sourceJoins, je.body.hasToList = false
+  noToList : F.hasToList = false → (Own.Plain.eraseCode code).hasToList = false
+  joinsNoToList : F.hasToList = false → ∀ je ∈ sourceJoins, je.body.hasToList = false
 
 theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
@@ -1702,14 +1839,14 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, decide_eq_true_eq,
     and_assoc] at scopeFacts
   obtain ⟨hnone, fresh, bodyScope, contScope⟩ := scopeFacts
-  obtain ⟨hbodyTL, hcontTL⟩ := code_hasToList_jp before.noToList
   refine ⟨before.owned.declare hnd hneed htyped hnone fresh bodyScope, hcont, before.layout.join,
-    before.frame, ?_, before.running, before.fused, hcontTL, ?_⟩
+    before.frame, ?_, before.running, before.fused,
+    fun hno => (code_hasToList_jp (before.noToList hno)).2, ?_⟩
   · simpa only [Own.Plain.stackArities, List.map_cons] using contScope
-  · intro je hje
+  · intro hno je hje
     rcases List.mem_cons.mp hje with rfl | hmem
-    · exact hbodyTL
-    · exact before.joinsNoToList je hmem
+    · exact (code_hasToList_jp (before.noToList hno)).1
+    · exact before.joinsNoToList hno je hmem
 
 /-- Returned physical state for the certified RC array route. -/
 structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
@@ -1886,11 +2023,10 @@ theorem ArrResultAt.charge {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
   | succ smaller =>
     exact ArrResultAt.prefix trace reachable hpriv history (by omega) (next smaller rfl)
 
-/-- Static admission contract for the certified RC array route.
-The `noToList : F.hasToList = false` guard pins the `Fir.run` ↔ `Own.Plain.evalArr` simulation
-to the 11 `Src.ArrOp`s whose semantics are pinned in `Own.pmodel` (including `ofList`); `toList`
-(and non-vacuous `ofList` over boxed lists) are proved directly over `UnifiedAllocatorReady` in
-`Rt.Rc.Array.Proof.UnifiedListOps` (`wrapToList_boxed_unified`, `wrapOfList_boxed_unified`). -/
+/-- Static admission contract for the certified RC array route (all 12/12 `Src.ArrOp`s).
+When `F.hasToList = true` or `Fir.listCtors P.base.ctors P.base.known` is pinned, `listMatch`
+forces `ArrayNative.listLayoutMatches P.base.ctors P.base.known ll = true` so `ofList` and `toList`
+use the exact `ListLayout` constructor tags and layouts. -/
 structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (config : Rt.Config) (pairs : List (Nat × Cfg.Fun))
     (functions : List Lir.Func) (borrows : Own.Plain.BorrowSigs := .leaf)
@@ -1900,7 +2036,8 @@ structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
   noArrNatZero : P.base.known.natZero ≠ some .arr
   noArrNatSucc : P.base.known.natSucc ≠ some .arr
   listLayoutOk : ll.ok = true
-  noToList : F.hasToList = false
+  listMatch : ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+    ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) = true
   consuming : ArrayNative.consumeAll P = .ok pairs
   lowering : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
     (List.range P.base.size) = .ok functions
@@ -1909,15 +2046,14 @@ structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
 theorem ArrCodeAdmission.of_public {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
-    (hnoToList : F.hasToList = false) :
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ main pairs functions,
       ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧
       P.base.exports.head? = some main := by
   obtain ⟨original, native, _, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main, pairs, functions, hsc, hna, hnz, hns, hll, hsw, hmain, _, hca, hfn, _⟩ :=
+  obtain ⟨main, pairs, functions, hsc, hna, hnz, hns, hll, hlm, hsw, hmain, _, hca, hfn, _⟩ :=
     arrayNative_lower_parts native
-  exact ⟨main, pairs, functions, ⟨hsc, hna, hnz, hns, hll, hnoToList, hca, hfn, hsw⟩, hmain⟩
+  exact ⟨main, pairs, functions, ⟨hsc, hna, hnz, hns, hll, hlm, hca, hfn, hsw⟩, hmain⟩
 
 /-- Inductive simulation hypothesis at a source clock on the certified RC array route. -/
 def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)

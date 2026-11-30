@@ -71,7 +71,7 @@ theorem step_arr_ok {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {
     {vs : List RVal} {v : RVal}
     (hr : fr.rest = .bind x (.fir (.prim (.arr op) args)) :: rest)
     (hargs : Own.evalArgs fr.env args = some vs)
-    (he : Own.Plain.evalArr H op vs = .ok (v, H')) :
+    (he : Own.Plain.evalArr H op vs (Fir.listCtors P.base.ctors P.base.known) = .ok (v, H')) :
     step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert x v } stk H') false := by
   simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
 
@@ -80,7 +80,7 @@ theorem step_arr_trap {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)}
     {vs : List RVal}
     (hr : fr.rest = .bind x (.fir (.prim (.arr op) args)) :: rest)
     (hargs : Own.evalArgs fr.env args = some vs)
-    (he : Own.Plain.evalArr H op vs = .trap) :
+    (he : Own.Plain.evalArr H op vs (Fir.listCtors P.base.ctors P.base.known) = .trap) :
     step P (.run fr stk H) = .trap := by
   simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
 

@@ -74,7 +74,7 @@ theorem prim_dv {n : Nat} (K : Lam.Known) (p : Lam.Prim) {vs ws : List Val} (h :
   case true =>
     obtain ⟨op, rfl⟩ := Lam.Prim.isArr_eq_true hp
     simp only [primResult_arr]
-    exact Src.ArrOp.sim dv_modelRel op h.toForall2
+    exact Src.ArrOp.sim (dv_modelRel K) op h.toForall2
   unfold primResult
   simp only [arrResult_of_not_arr hp]
   rw [natArgs_dv h]

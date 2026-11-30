@@ -82,20 +82,37 @@ def asNat : Val → Option Nat
   | .lit (.nat n) => some n
   | _ => none
 
+/-- Build a boxed `List` constructor spine under pinned keys `nilK`/`consK`. -/
+def ofList (nilK consK : Key.CtorKey) : List Val → Val
+  | [] => .con nilK []
+  | x :: xs => .con consK [x, ofList nilK consK xs]
+
+/-- Read a finite boxed `List` constructor spine under pinned keys `nilK`/`consK`. -/
+def asList (nilK consK : Key.CtorKey) : Val → Option (List Val)
+  | .con k [] => if k = nilK then some [] else none
+  | .con k [hd, tl] => if k = consK then (asList nilK consK tl).map (hd :: ·) else none
+  | _ => none
+
 end Val
 
-/-- **Lam's value model** for the array primitives (`Src.ArrOp.eval`): a `Nat` is a literal and an
-array is a constructor value under the reserved key `Key.CtorKey.arr` with one field per element
-(decision D1). A `List` value is not readable yet: `Known` does not pin the `List` constructors, so
-`ofList` is stuck and `toList` returns □ (stuck under any use). Pinning them is the first step of
-the lane that produces `ofList`/`toList` (erasure of `Array.mk`/`Array.toList`). -/
-def model : Sem.ValModel Val where
+/-- **Lam's value model** for the array primitives (`Src.ArrOp.eval`) under pinned keys `K`:
+a `Nat` is a literal, an array is a constructor value under `Key.CtorKey.arr` (decision D1),
+and when `K.listNil`/`K.listCons` are pinned, `ofList`/`toList` read and build the boxed `List`
+constructor spine (otherwise `ofList` is stuck and `toList` returns □). -/
+def modelOf (K : Known) : Sem.ValModel Val where
   nat n := .lit (.nat n)
   asNat := Val.asNat
   arr xs := .con .arr xs
   asArr := Val.asArr
-  list _ := .box
-  asList _ := none
+  list := match K.listNil, K.listCons with
+    | some nilK, some consK => Val.ofList nilK consK
+    | _, _ => fun _ => .box
+  asList := match K.listNil, K.listCons with
+    | some nilK, some consK => Val.asList nilK consK
+    | _, _ => fun _ => none
+
+/-- Default value model with no `List` constructor pins (`modelOf {}`). -/
+def model : Sem.ValModel Val := modelOf {}
 
 /-- Literal arguments of a primitive. -/
 def natArgs : List Val → Option (List Nat)
@@ -105,8 +122,8 @@ def natArgs : List Val → Option (List Nat)
 
 /-- An array primitive on evaluated arguments: `Src.ArrOp.eval` at Lam's value model. Any other
 primitive is stuck here (its meaning is on literals, `Prim.sem`). -/
-def arrResult : Prim → List Val → Result Val
-  | .arr op, vs => op.eval model vs
+def arrResult (K : Known) : Prim → List Val → Result Val
+  | .arr op, vs => op.eval (modelOf K) vs
   | _, _ => .stuck
 
 /-- A saturated primitive on evaluated arguments: a scalar primitive's meaning on literals
@@ -121,16 +138,16 @@ def primResult (K : Known) (p : Prim) (vs : List Val) : Result Val :=
       match (if b then K.boolTrue else K.boolFalse) with
       | some c => .ok (.con c [])
       | none => .stuck
-    | none => arrResult p vs
-  | none => arrResult p vs
+    | none => arrResult K p vs
+  | none => arrResult K p vs
 
-theorem arrResult_of_not_arr {p : Prim} (hp : p.isArr = false) (vs : List Val) :
-    arrResult p vs = .stuck := by
+theorem arrResult_of_not_arr {K : Known} {p : Prim} (hp : p.isArr = false) (vs : List Val) :
+    arrResult K p vs = .stuck := by
   cases p <;> first | rfl | cases hp
 
 /-- An array primitive's meaning is `Src.ArrOp.eval` at Lam's value model. -/
 theorem primResult_arr (K : Known) (op : Src.ArrOp) (vs : List Val) :
-    primResult K (.arr op) vs = op.eval model vs := by
+    primResult K (.arr op) vs = op.eval (modelOf K) vs := by
   unfold primResult
   split <;> rfl
 

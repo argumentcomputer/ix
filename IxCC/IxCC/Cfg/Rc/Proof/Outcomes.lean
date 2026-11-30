@@ -50,7 +50,8 @@ theorem rhs_outcome (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs)
     cases Own.evalArgs ρ args with
     | none => exact Or.inl rfl
     | some vs =>
-      simpa only [Sem.Result.ofOption, Sem.Result.bind_ok] using Own.Plain.evalArr_outcome H op vs
+      simpa only [Sem.Result.ofOption, Sem.Result.bind_ok] using
+        Own.Plain.evalArr_outcome H op vs (Fir.listCtors T.ctors T.known)
 
 theorem resetMask_outcome (ρ : Own.Env) (H : Own.Heap) (x : Fir.Var) (ctor : Fir.CtorInfo)
     (mask : Nat) (uniq : Bool) :

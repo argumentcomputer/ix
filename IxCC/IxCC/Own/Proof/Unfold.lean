@@ -104,11 +104,14 @@ theorem eval_bindRhs (x : Var) (r : Rhs) (c : Code) (hr : ∀ f as, r ≠ .fir (
 theorem eval_bindArr (x : Var) (op : Src.ArrOp) (as : List Arg) (c : Code) :
     eval pol P k ρ J H (.bind x (.fir (.prim (.arr op) as)) c) =
       (Result.ofOption (evalArgs ρ as)).bind fun vs =>
-        (arrStep pol H op vs).bind fun p => eval pol P k (ρ.insert x p.1) J p.2 c := by
+        (arrStep pol H op vs (Fir.listCtors P.ctors P.known)).bind fun p =>
+          eval pol P k (ρ.insert x p.1) J p.2 c := by
   rw [eval]
   cases evalArgs ρ as with
   | none => rfl
-  | some vs => simp only [Result.ofOption, Result.bind_ok]; cases arrStep pol H op vs <;> rfl
+  | some vs =>
+    simp only [Result.ofOption, Result.bind_ok]
+    cases arrStep pol H op vs (Fir.listCtors P.ctors P.known) <;> rfl
 
 theorem eval_jp (j : JoinId) (ps : List (Var × PSig)) (φ : List (Var × Nat)) (r : Bool) (b c : Code) :
     eval pol P k ρ J H (.jp j ps φ r b c) =

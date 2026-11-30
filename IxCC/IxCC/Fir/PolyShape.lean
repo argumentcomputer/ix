@@ -255,9 +255,10 @@ theorem nodup_of_allDistinct {α : Type} [DecidableEq α] :
     simp only [allDistinct, Bool.and_eq_true, Bool.not_eq_true'] at h
     exact List.nodup_cons.mpr ⟨(contains_eq_false_iff x xs).mp h.1, nodup_of_allDistinct h.2⟩
 
-/-- Check whether `k` is one of the four pinned `Nat`/`Bool` keys of `P`. -/
+/-- Check whether `k` is one of the pinned `Nat`/`Bool`/`List` keys of `P`. -/
 def isPinnedKey (K : Lam.Known) (k : Key.CtorKey) : Bool :=
-  K.natZero == some k || K.natSucc == some k || K.boolFalse == some k || K.boolTrue == some k
+  K.natZero == some k || K.natSucc == some k || K.boolFalse == some k || K.boolTrue == some k ||
+    K.listNil == some k || K.listCons == some k
 
 /-- Validate `PolyInstMap` against `P`:
 * every clone's `specKey` is distinct from all other clone `specKey`s;
@@ -832,9 +833,86 @@ theorem asCtor_rel {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = true
     | str s => simp [Val.asCtor] at has
   | erased => simp [Val.asCtor] at has
 
+private theorem listCtors_eq {P P' : Program} {plan : PolyPlan}
+    (hspec : specializeFir P plan = .ok P') :
+    Fir.listCtors P'.ctors P'.known = Fir.listCtors P.ctors P.known := by
+  obtain ⟨hchk, rfl⟩ := (specializeFir_ok_iff P plan P').mp hspec
+  simp only [checkPolyPlan, Bool.and_eq_true] at hchk
+  have hm := hchk.1.1
+  unfold Fir.listCtors
+  have hkn : (buildSpecializedProgram P plan).known = P.known := rfl
+  rw [hkn]
+  cases hn : P.known.listNil with
+  | none => rfl
+  | some nilK =>
+    cases hc : P.known.listCons with
+    | none => rfl
+    | some consK =>
+      have hnilNot : nilK ∉ plan.instMap.specKeys := by
+        intro hmem
+        obtain ⟨cl, hcl, heq⟩ := List.mem_map.mp hmem
+        have hnp := ((checkInstMap_spec hm).2 cl hcl).2.2.1
+        rw [heq] at hnp
+        simp [isPinnedKey, hn] at hnp
+      have hconsNot : consK ∉ plan.instMap.specKeys := by
+        intro hmem
+        obtain ⟨cl, hcl, heq⟩ := List.mem_map.mp hmem
+        have hnp := ((checkInstMap_spec hm).2 cl hcl).2.2.1
+        rw [heq] at hnp
+        simp [isPinnedKey, hc] at hnp
+      have h1 : CtorInfo.ofKey (buildSpecializedProgram P plan).ctors nilK = CtorInfo.ofKey P.ctors nilK :=
+        ctorInfo?_of_not_specKey hspec hnilNot
+      have h2 : CtorInfo.ofKey (buildSpecializedProgram P plan).ctors consK = CtorInfo.ofKey P.ctors consK :=
+        ctorInfo?_of_not_specKey hspec hconsNot
+      simp only [h1, h2]
+
+private theorem eraseCtorInfo_of_pinned {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = true)
+    {c : CtorInfo} (hp : isPinnedKey P.known c.key = true) :
+    m.eraseCtorInfo c = c := by
+  simp [PolyInstMap.eraseCtorInfo, eraseKey_of_pinned hm hp]
+
+private theorem erasePolyVal_ofList {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = true)
+    {nilC consC : CtorInfo}
+    (hpN : isPinnedKey P.known nilC.key = true) (hpC : isPinnedKey P.known consC.key = true) :
+    ∀ {xs ys : List Val}, Forall2 (fun x' x => erasePolyVal m x' = x) xs ys →
+      erasePolyVal m (Val.ofList nilC consC xs) = Val.ofList nilC consC ys
+  | [], [], .nil => by
+    simp [Val.ofList, erasePolyVal_ctor, eraseCtorInfo_of_pinned hm hpN]
+  | _ :: _, _ :: _, .cons h hs => by
+    simp [Val.ofList, erasePolyVal_ctor, eraseCtorInfo_of_pinned hm hpC, h,
+      erasePolyVal_ofList hm hpN hpC hs]
+
+private theorem erasePolyVal_asList {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = true)
+    {nilC consC : CtorInfo}
+    (hpN : isPinnedKey P.known nilC.key = true) (hpC : isPinnedKey P.known consC.key = true) :
+    ∀ {v' : Val} {xs : List Val},
+      Val.asList nilC consC v' = some xs →
+      Val.asList nilC consC (erasePolyVal m v') = some (xs.map (erasePolyVal m))
+  | .ctor c [], xs, h => by
+    simp only [Val.asList] at h
+    split at h
+    · next heq =>
+      subst heq; cases h
+      simp [erasePolyVal_ctor, eraseCtorInfo_of_pinned hm hpN, Val.asList]
+    · cases h
+  | .ctor c [hd, tl], xs, h => by
+    simp only [Val.asList] at h
+    split at h
+    · next heq =>
+      subst heq
+      obtain ⟨xs', hxs', rfl⟩ := Option.map_eq_some_iff.mp h
+      have ih := erasePolyVal_asList hm hpN hpC hxs'
+      simp [erasePolyVal_ctor, eraseCtorInfo_of_pinned hm hpC, Val.asList, ih]
+    · cases h
+  | .ctor _ [_], _, h => by simp [Val.asList] at h
+  | .ctor _ (_ :: _ :: _ :: _), _, h => by simp [Val.asList] at h
+  | .lit _, _, h => by simp [Val.asList] at h
+  | .erased, _, h => by simp [Val.asList] at h
+
 /-- Array-primitive value-model relation for `erasePolyVal`. -/
 theorem arrModelRel {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = true) :
-    ModelRel Fir.model Fir.model (fun v' v => erasePolyVal m v' = v) where
+    ModelRel (Fir.modelOf (Fir.listCtors P.ctors P.known))
+      (Fir.modelOf (Fir.listCtors P.ctors P.known)) (fun v' v => erasePolyVal m v' = v) where
   nat _ := rfl
   asNat := by
     intro v' v n hrel has
@@ -842,10 +920,10 @@ theorem arrModelRel {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = tru
     cases v' with
     | lit l =>
       cases l with
-      | nat m' => simpa [Fir.model, Val.asNat] using has
-      | str _ => simp [Fir.model, Val.asNat] at has
-    | ctor _ _ => simp [Fir.model, Val.asNat] at has
-    | erased => simp [Fir.model, Val.asNat] at has
+      | nat m' => simpa [Fir.modelOf, Val.asNat] using has
+      | str _ => simp [Fir.modelOf, Val.asNat] at has
+    | ctor _ _ => simp [Fir.modelOf, Val.asNat] at has
+    | erased => simp [Fir.modelOf, Val.asNat] at has
   arr := by
     intro xs ys hfor
     have hmap : xs.map (erasePolyVal m) = ys := by
@@ -853,7 +931,7 @@ theorem arrModelRel {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = tru
       | nil => rfl
       | cons hd _ ih => simp [hd, ih]
     have hlen : xs.length = ys.length := by rw [← hmap, List.length_map]
-    simp only [Fir.model, erasePolyVal_ctor, hmap, hlen]
+    simp only [Fir.modelOf, erasePolyVal_ctor, hmap, hlen]
     congr 1
     simp [PolyInstMap.eraseCtorInfo, Fir.arrInfo, eraseKey_arr hm]
   asArr := by
@@ -861,21 +939,107 @@ theorem arrModelRel {P : Program} {m : PolyInstMap} (hm : checkInstMap P m = tru
     subst hrel
     cases v' with
     | ctor c fs =>
-      simp only [Fir.model, Val.asArr] at has
+      simp only [Fir.modelOf, Val.asArr] at has
       split at has
       · rename_i hkey
         simp only [Option.some.injEq] at has
         subst has
         refine ⟨fs.map (erasePolyVal m), ?_, ?_⟩
-        · simp [Fir.model, Val.asArr, erasePolyVal_ctor, PolyInstMap.eraseCtorInfo, hkey,
+        · simp [Fir.modelOf, Val.asArr, erasePolyVal_ctor, PolyInstMap.eraseCtorInfo, hkey,
             eraseKey_arr hm]
         · induction fs with
           | nil => exact .nil
           | cons a tl ih => exact .cons rfl ih
       · cases has
-    | lit _ | erased => simp [Fir.model, Val.asArr] at has
-  list := by intro _ _ _; rfl
-  asList := by intro _ _ _ _ h; cases h
+    | lit _ | erased => simp [Fir.modelOf, Val.asArr] at has
+  list := by
+    intro xs ys hfor
+    simp only [Fir.modelOf]
+    cases hlc : Fir.listCtors P.ctors P.known with
+    | none => rfl
+    | some nc =>
+      obtain ⟨nilC, consC⟩ := nc
+      have hpin : isPinnedKey P.known nilC.key = true ∧ isPinnedKey P.known consC.key = true := by
+        unfold Fir.listCtors at hlc
+        cases hn : P.known.listNil with
+        | none => simp [hn] at hlc
+        | some nilK =>
+          cases hc : P.known.listCons with
+          | none => simp [hn, hc] at hlc
+          | some consK =>
+            simp only [hn, hc] at hlc
+            split at hlc
+            · cases hN : CtorInfo.ofKey P.ctors nilK with
+              | none => simp [hN] at hlc
+              | some nc0 =>
+                cases hC : CtorInfo.ofKey P.ctors consK with
+                | none => simp [hN, hC] at hlc
+                | some cc0 =>
+                  simp only [hN, hC] at hlc
+                  split at hlc
+                  · simp only [Option.some.injEq, Prod.mk.injEq] at hlc
+                    obtain ⟨rfl, rfl⟩ := hlc
+                    have hkN : nc0.key = nilK := by
+                      unfold CtorInfo.ofKey at hN
+                      cases hf : P.ctors.find? (·.key == nilK) with
+                      | none => simp [hf] at hN
+                      | some e => simp only [hf, Option.map_some, Option.some.injEq] at hN; rw [← hN]
+                    have hkC : cc0.key = consK := by
+                      unfold CtorInfo.ofKey at hC
+                      cases hf : P.ctors.find? (·.key == consK) with
+                      | none => simp [hf] at hC
+                      | some e => simp only [hf, Option.map_some, Option.some.injEq] at hC; rw [← hC]
+                    exact ⟨by simp [isPinnedKey, hkN, hn], by simp [isPinnedKey, hkC, hc]⟩
+                  · cases hlc
+            · cases hlc
+      exact erasePolyVal_ofList hm hpin.1 hpin.2 hfor
+  asList := by
+    intro v' v xs hrel has
+    subst hrel
+    simp only [Fir.modelOf] at has ⊢
+    cases hlc : Fir.listCtors P.ctors P.known with
+    | none => simp [hlc] at has
+    | some nc =>
+      obtain ⟨nilC, consC⟩ := nc
+      simp only [hlc] at has
+      have hpin : isPinnedKey P.known nilC.key = true ∧ isPinnedKey P.known consC.key = true := by
+        unfold Fir.listCtors at hlc
+        cases hn : P.known.listNil with
+        | none => simp [hn] at hlc
+        | some nilK =>
+          cases hc : P.known.listCons with
+          | none => simp [hn, hc] at hlc
+          | some consK =>
+            simp only [hn, hc] at hlc
+            split at hlc
+            · cases hN : CtorInfo.ofKey P.ctors nilK with
+              | none => simp [hN] at hlc
+              | some nc0 =>
+                cases hC : CtorInfo.ofKey P.ctors consK with
+                | none => simp [hN, hC] at hlc
+                | some cc0 =>
+                  simp only [hN, hC] at hlc
+                  split at hlc
+                  · simp only [Option.some.injEq, Prod.mk.injEq] at hlc
+                    obtain ⟨rfl, rfl⟩ := hlc
+                    have hkN : nc0.key = nilK := by
+                      unfold CtorInfo.ofKey at hN
+                      cases hf : P.ctors.find? (·.key == nilK) with
+                      | none => simp [hf] at hN
+                      | some e => simp only [hf, Option.map_some, Option.some.injEq] at hN; rw [← hN]
+                    have hkC : cc0.key = consK := by
+                      unfold CtorInfo.ofKey at hC
+                      cases hf : P.ctors.find? (·.key == consK) with
+                      | none => simp [hf] at hC
+                      | some e => simp only [hf, Option.map_some, Option.some.injEq] at hC; rw [← hC]
+                    exact ⟨by simp [isPinnedKey, hkN, hn], by simp [isPinnedKey, hkC, hc]⟩
+                  · cases hlc
+            · cases hlc
+      refine ⟨xs.map (erasePolyVal m), erasePolyVal_asList hm hpin.1 hpin.2 has, ?_⟩
+      clear has
+      induction xs with
+      | nil => exact .nil
+      | cons _ _ ih => exact .cons rfl ih
 
 theorem primResult_rel {P P' : Program} {plan : PolyPlan}
     (hspec : specializeFir P plan = .ok P')
@@ -886,10 +1050,12 @@ theorem primResult_rel {P P' : Program} {plan : PolyPlan}
   obtain ⟨hchk, _⟩ := (specializeFir_ok_iff P plan P').mp hspec
   simp only [checkPolyPlan, Bool.and_eq_true] at hchk
   have hm := hchk.1.1
-  have harr : ∀ (op' : Lam.Prim), Fir.arrResult op' vs' = .ok v' →
-      Fir.arrResult op' (vs'.map (erasePolyVal plan.instMap)) =
+  have hlc := listCtors_eq hspec
+  have harr : ∀ (op' : Lam.Prim), Fir.arrResult (Fir.listCtors P'.ctors P'.known) op' vs' = .ok v' →
+      Fir.arrResult (Fir.listCtors P.ctors P.known) op' (vs'.map (erasePolyVal plan.instMap)) =
         .ok (erasePolyVal plan.instMap v') := by
     intro op' ha
+    rw [hlc] at ha
     cases op' with
     | arr aop =>
       simp only [Fir.arrResult] at ha ⊢
@@ -901,7 +1067,8 @@ theorem primResult_rel {P P' : Program} {plan : PolyPlan}
         | cons _ _ ih => exact .cons rfl ih
       have href := Src.ArrOp.eval_refines (arrModelRel hm) aop (hfor vs')
       rw [ha] at href
-      cases hres : Src.ArrOp.eval Fir.model aop (vs'.map (erasePolyVal plan.instMap)) with
+      cases hres : Src.ArrOp.eval (Fir.modelOf (Fir.listCtors P.ctors P.known)) aop
+          (vs'.map (erasePolyVal plan.instMap)) with
       | ok w =>
         rw [hres] at href
         cases href with
@@ -1369,12 +1536,12 @@ private theorem eval_and_call_backward_aux {P P' : Program} {plan : PolyPlan}
                     | some vs =>
                       rw [h1] at he1; dsimp only at he1
                       unfold Fir.primResult at he1
-                      have harrT : ∀ (op' : Lam.Prim), Fir.arrResult op' vs ≠ .timeout := by
+                      have harrT : ∀ (op' : Lam.Prim), Fir.arrResult (Fir.listCtors P'.ctors P'.known) op' vs ≠ .timeout := by
                         intro op' ht
                         cases op' with
                         | arr aop =>
                           unfold Fir.arrResult at ht
-                          exact Src.ArrOp.eval_ne_timeout Fir.model aop vs ht
+                          exact Src.ArrOp.eval_ne_timeout _ aop vs ht
                         | _ => simp [Fir.arrResult] at ht
                       cases h2 : Fir.natArgs vs with
                       | none => rw [h2] at he1; exact harrT op he1

@@ -99,7 +99,7 @@ theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} 
       | none => simp [ha, Result.ofOption, Result.bind] at hop
       | some values =>
         simp only [ha, Result.ofOption, Result.bind_ok] at hop
-        exact evalArr_shape hh (henv.args args ha) hop
+        exact evalArr_shape (fun _ _ h => (Fir.listCtors_spec h).2.1) hh (henv.args args ha) hop
     | false =>
     rw [evalRhs_of_not_arr T ρ H (r := .prim op args) hpa] at hop
     cases ha : Own.evalArgs ρ args with

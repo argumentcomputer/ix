@@ -66,7 +66,7 @@ theorem eval_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
             with h | ⟨_, h⟩ <;> rw [h] at effect <;> cases effect
         | true =>
           rw [effect]; simp only [Result.bind]
-          exact ⟨0, _, .refl _, stateRel.bind_trap hArr effect⟩
+          exact ⟨0, _, .refl _, stateRel.bind_trap checked hArr effect⟩
       · rw [effect, Result.bind_ok]
         obtain ⟨after, step, frame⟩ := stateRel.bind checked noCall effect
         exact Reach.free step (eval_reach checked clock ihClock after (ρ.insert x value.1) saved value.2 body slots stk frame)

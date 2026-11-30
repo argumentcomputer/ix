@@ -209,12 +209,15 @@ structure CtorInfo where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Keys the semantics needs: `Nat` literals peel into the pinned `Nat`
-constructors, and Boolean primitives return the pinned `Bool` ones. -/
+constructors, Boolean primitives return the pinned `Bool` ones, and list-array
+conversions (`ofList`/`toList`) read and build the pinned `List` ones. -/
 structure Known where
   natZero : Option Key.CtorKey := none
   natSucc : Option Key.CtorKey := none
   boolFalse : Option Key.CtorKey := none
   boolTrue : Option Key.CtorKey := none
+  listNil : Option Key.CtorKey := none
+  listCons : Option Key.CtorKey := none
   deriving Inhabited
 
 structure Program where

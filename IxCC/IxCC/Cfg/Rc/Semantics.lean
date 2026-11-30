@@ -59,7 +59,7 @@ def step (P : Program) (s : State) : Sem.Step State (RVal × Heap) :=
       | .bind x (.fir (.prim (.arr op) args)) =>
         match Own.evalArgs fr.env args with
         | some vs =>
-          match Own.Plain.evalArr H op vs with
+          match Own.Plain.evalArr H op vs (Fir.listCtors P.base.ctors P.base.known) with
           | .ok (v, H') => .next (.run { fr with rest, env := fr.env.insert x v } stk H') false
           | .resource r => .fail r
           | .trap => .trap

@@ -27,7 +27,9 @@ def programEq (a b : Program) : Bool :=
   decide (a.base.known.natZero = b.base.known.natZero ∧
     a.base.known.natSucc = b.base.known.natSucc ∧
     a.base.known.boolFalse = b.base.known.boolFalse ∧
-    a.base.known.boolTrue = b.base.known.boolTrue) && mapEq tableEq a.actions b.actions &&
+    a.base.known.boolTrue = b.base.known.boolTrue ∧
+    a.base.known.listNil = b.base.known.listNil ∧
+    a.base.known.listCons = b.base.known.listCons) && mapEq tableEq a.actions b.actions &&
   rawEq a.raw b.raw
 
 /-- Reject a missing numbered source/candidate function, unsafe variable
