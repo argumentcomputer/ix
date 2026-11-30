@@ -275,6 +275,54 @@ def registerBool : M Unit := do
 
 end
 
+/-! ## Array conversions
+
+From erasure on an array is one value, `con Key.CtorKey.arr elems` (decision D1 of
+`plans/ONE-PIPELINE.md`), so `Array.mk l` and `Array.toList a` are conversions. They are two loop
+globals over operations every level below already runs (the array primitives `empty`, `push`,
+`size`, `get`, the `List` constructors and the `Nat` peel), not the primitives `ArrOp.ofList`/
+`toList`, whose `List` reading no value model below Src has (`Lam.model.asList` is `none`). Each
+loop iteration costs Lam clock that SrcEval does not charge, which the clocked simulation allows
+(a target-only charge). -/
+
+/-- The body of `ofListLoop` after its two binders `l` (index 1) and `acc` (index 0):
+`case l of nil ⇒ acc | cons h t ⇒ ofListLoop t (push acc h)`. Under the `cons` alternative the
+fields are `h` (1) and `t` (0), `acc` is 2 and `l` is 3. -/
+def ofListCase (self : GlobalId) (nilK consK : Key.CtorKey) : Term :=
+  .case (.var 1)
+    [.mk nilK 0 (.var 0),
+     .mk consK 2 (Term.apps (.glob self)
+        [(.var 0, .strict), (.prim (.arr .push) [.var 2, .var 1], .strict)])]
+    none
+
+/-- `ofListLoop = λ l acc. ofListCase`. -/
+def ofListBody (self : GlobalId) (nilK consK : Key.CtorKey) : Term :=
+  Term.lams [.strict, .strict] (ofListCase self nilK consK)
+
+/-- The body of `toListLoop` after its binders `a` (2), `i` (1) and `acc` (0):
+`case i of 0 ⇒ acc | j+1 ⇒ toListLoop a j (cons (get a j) acc)`. Under the successor
+alternative `j` is 0, `acc` 1, `i` 2 and `a` 3. -/
+def toListCase (self : GlobalId) (zeroK succK consK : Key.CtorKey) : Term :=
+  .case (.var 1)
+    [.mk zeroK 0 (.var 0),
+     .mk succK 1 (Term.apps (.glob self)
+        [(.var 3, .strict), (.var 0, .strict),
+         (.con consK [.prim (.arr .get) [.var 3, .var 0], .var 1], .strict)])]
+    none
+
+/-- `toListLoop = λ a i acc. toListCase`. -/
+def toListBody (self : GlobalId) (zeroK succK consK : Key.CtorKey) : Term :=
+  Term.lams [.strict, .strict, .strict] (toListCase self zeroK succK consK)
+
+/-- `Array.mk`'s conversion of the list `x` (a variable): `ofListLoop x (empty 0)`. -/
+def ofListCall (g : GlobalId) (x : Term) : Term :=
+  Term.apps (.glob g) [(x, .strict), (.prim (.arr .empty) [.lit (.nat 0)], .strict)]
+
+/-- `Array.toList`'s conversion of the array `x` (a variable): `toListLoop x (size x) nil`. -/
+def toListCall (g : GlobalId) (nilK : Key.CtorKey) (x : Term) : Term :=
+  Term.apps (.glob g)
+    [(x, .strict), (.prim (.arr .size) [x], .strict), (.con nilK [], .strict)]
+
 /-! ## Saturated special heads -/
 
 section

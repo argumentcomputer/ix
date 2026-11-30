@@ -348,6 +348,7 @@ import IxCC.Lam.Erase.Proof.Spec
 import IxCC.Lam.Erase.Proof.Rel
 import IxCC.Lam.Erase.Proof.Layout
 import IxCC.Lam.Erase.Proof.Values
+import IxCC.Lam.Erase.Proof.ArrConv
 import IxCC.Lam.Erase.Proof.SimBase
 import IxCC.Lam.Erase.Proof.Forms
 import IxCC.Lam.Erase.Proof.Select
