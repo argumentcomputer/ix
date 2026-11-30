@@ -106,14 +106,17 @@ one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
 | `copySlice` | read, read, consume, read, read | fresh, unique | yes |
 | `ofList` | read | fresh, unique | no |
 | `toList` | read | fresh | no |
-| `toLimbs` | read | fresh, unique (of word immediates) | no |
-| `ofLimbs` | read | fresh, unique (a `Nat`, which may be a natural's leaf cell, `PrimSig.bigNat`) | no |
+| `toLimbs` | consume | fresh, unique (of word immediates) | yes |
+| `ofLimbs` | consume | fresh, unique (a `Nat`, which may be a natural's leaf cell, `PrimSig.bigNat`) | yes |
 
 A primitive that consumes may release (its last token of an array or of a stored value goes), so
 every consuming signature releases; the design's table gives `replicate` no release, which is
 wrong when the count is `0`. The meaning these signatures are checked against is
 `Own.Plain.evalArr` (`Semantics.lean`): `set`, `push` and `pop` of an array with one reference
-update it in place, every other array result is a copy whose elements are retained. -/
+update it in place, every other array result is a copy whose elements are retained. `toLimbs` and
+`ofLimbs` consume their operand: the runtime (`Rt/Rc/Array/Limbs.lean`) changes a cell with one
+reference from one kind to the other in place and copies a shared one; here the operand is released
+after the result is read off it. -/
 def arrSig : Src.ArrOp → PrimSig
   | .empty => { args := [.read], result := .fresh true, release := false }
   | .replicate => { args := [.read, .consume], result := .fresh true, release := true }
@@ -128,8 +131,8 @@ def arrSig : Src.ArrOp → PrimSig
     { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true }
   | .ofList => { args := [.read], result := .fresh true, release := false }
   | .toList => { args := [.read], result := .fresh false, release := false }
-  | .toLimbs => { args := [.read], result := .fresh true, release := false }
-  | .ofLimbs => { args := [.read], result := .fresh true, release := false }
+  | .toLimbs => { args := [.consume], result := .fresh true, release := true }
+  | .ofLimbs => { args := [.consume], result := .fresh true, release := true }
 
 /-- A signature lists one use per argument of the operation. -/
 theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by

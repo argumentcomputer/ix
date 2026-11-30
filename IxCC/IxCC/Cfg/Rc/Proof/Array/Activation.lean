@@ -360,12 +360,12 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
     cases pv with
     | val u =>
       dsimp only at he
-      have ⟨_, hvalOrig⟩ := Own.Plain.eval_origin hop
+      have hvalOrig := Own.Plain.eval_origin hop
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
       | none => simp [hd, Sem.Result.ofOption] at he
       | some H₁ =>
         simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
-        rcases hvalOrig with ⟨rfl, n, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, a, ha, fs, has, hu⟩ | ⟨rfl, n, rfl⟩
+        rcases hvalOrig with ⟨-, ⟨rfl, n, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, a, ha, fs, has, hu⟩⟩ | ⟨rfl, n, rfl⟩
         · simp only [Own.Plain.placeVal, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           exact ⟨before.dropAll H _ hd, trivial⟩
