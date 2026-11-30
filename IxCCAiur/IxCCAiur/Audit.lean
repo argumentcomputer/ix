@@ -2390,31 +2390,32 @@ set_option pp.deepTerms true in
 info: @CompressionIntrinsicsProof.lowerCompressionOps_backward : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F]
   {wPruned wMid wOrig : Aiur.Generic.SourceSemantics.World F} {cfg : CompressionIntrinsics.CompressionConfig}
   {fns : List Lower.Fn},
-  InlineFuseProof.SameAuxWorld wPruned wMid →
-    InlineFuseProof.SameAuxWorld wMid wOrig →
-      (List.map (fun x => x.name) fns).Nodup →
-        (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
-          (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
-            InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
-              InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                  InlineFuseProof.WorldHasFns wOrig fns →
-                    InlineFuseProof.WorldProvidesFns wOrig fns →
-                      (∀ (nm : String) (args : List (Aiur.SourceValue F))
-                          (res : Aiur.Generic.SourceSemantics.Types × Aiur.Environment F ℕ × Aiur.Generic.Expr F),
-                          (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
-                            wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+  cfg.enums = [] →
+    InlineFuseProof.SameAuxWorld wPruned wMid →
+      InlineFuseProof.SameAuxWorld wMid wOrig →
+        (List.map (fun x => x.name) fns).Nodup →
+          (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
+            (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
+              InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
+                InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                  InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                    InlineFuseProof.WorldHasFns wOrig fns →
+                      InlineFuseProof.WorldProvidesFns wOrig fns →
                         (∀ (nm : String) (args : List (Aiur.SourceValue F))
                             (res : Aiur.Generic.SourceSemantics.Types × Aiur.Environment F ℕ × Aiur.Generic.Expr F),
-                            (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
-                                Lower.qualified f'.name ≠ nm) →
-                              wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
-                          CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
-                              (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
-                            ∀ {nm : String} {args : List (Aiur.SourceValue F)} {h h' : Aiur.Heap F}
-                              {r : Aiur.SourceValue F},
-                              Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
-                                Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
+                            (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
+                              wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+                          (∀ (nm : String) (args : List (Aiur.SourceValue F))
+                              (res : Aiur.Generic.SourceSemantics.Types × Aiur.Environment F ℕ × Aiur.Generic.Expr F),
+                              (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
+                                  Lower.qualified f'.name ≠ nm) →
+                                wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
+                            CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
+                                (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
+                              ∀ {nm : String} {args : List (Aiur.SourceValue F)} {h h' : Aiur.Heap F}
+                                {r : Aiur.SourceValue F},
+                                Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
+                                  Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
 -/
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
@@ -2427,38 +2428,39 @@ set_option pp.deepTerms true in
 info: @CompressionIntrinsicsProof.lowerCompressionOps_backward_goldilocks : ∀
   {wPruned wMid wOrig : Aiur.Generic.SourceSemantics.World CompressionIntrinsicsProof.GLF}
   {cfg : CompressionIntrinsics.CompressionConfig} {fns : List Lower.Fn},
-  InlineFuseProof.SameAuxWorld wPruned wMid →
-    InlineFuseProof.SameAuxWorld wMid wOrig →
-      (List.map (fun x => x.name) fns).Nodup →
-        (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
-          (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
-            InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
-              InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                  InlineFuseProof.WorldHasFns wOrig fns →
-                    InlineFuseProof.WorldProvidesFns wOrig fns →
-                      (∀ (nm : String) (args : List (Aiur.SourceValue CompressionIntrinsicsProof.GLF))
-                          (res :
-                            Aiur.Generic.SourceSemantics.Types ×
-                              Aiur.Environment CompressionIntrinsicsProof.GLF ℕ ×
-                                Aiur.Generic.Expr CompressionIntrinsicsProof.GLF),
-                          (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
-                            wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+  cfg.enums = [] →
+    InlineFuseProof.SameAuxWorld wPruned wMid →
+      InlineFuseProof.SameAuxWorld wMid wOrig →
+        (List.map (fun x => x.name) fns).Nodup →
+          (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
+            (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
+              InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
+                InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                  InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                    InlineFuseProof.WorldHasFns wOrig fns →
+                      InlineFuseProof.WorldProvidesFns wOrig fns →
                         (∀ (nm : String) (args : List (Aiur.SourceValue CompressionIntrinsicsProof.GLF))
                             (res :
                               Aiur.Generic.SourceSemantics.Types ×
                                 Aiur.Environment CompressionIntrinsicsProof.GLF ℕ ×
                                   Aiur.Generic.Expr CompressionIntrinsicsProof.GLF),
-                            (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
-                                Lower.qualified f'.name ≠ nm) →
-                              wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
-                          CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
-                              (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
-                            ∀ {nm : String} {args : List (Aiur.SourceValue CompressionIntrinsicsProof.GLF)}
-                              {h h' : Aiur.Heap CompressionIntrinsicsProof.GLF}
-                              {r : Aiur.SourceValue CompressionIntrinsicsProof.GLF},
-                              Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
-                                Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
+                            (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
+                              wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+                          (∀ (nm : String) (args : List (Aiur.SourceValue CompressionIntrinsicsProof.GLF))
+                              (res :
+                                Aiur.Generic.SourceSemantics.Types ×
+                                  Aiur.Environment CompressionIntrinsicsProof.GLF ℕ ×
+                                    Aiur.Generic.Expr CompressionIntrinsicsProof.GLF),
+                              (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
+                                  Lower.qualified f'.name ≠ nm) →
+                                wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
+                            CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
+                                (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
+                              ∀ {nm : String} {args : List (Aiur.SourceValue CompressionIntrinsicsProof.GLF)}
+                                {h h' : Aiur.Heap CompressionIntrinsicsProof.GLF}
+                                {r : Aiur.SourceValue CompressionIntrinsicsProof.GLF},
+                                Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
+                                  Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
 -/
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
@@ -2471,38 +2473,39 @@ set_option pp.deepTerms true in
 info: @CompressionIntrinsicsProof.lowerCompressionOps_backward_bn254 : ∀
   {wPruned wMid wOrig : Aiur.Generic.SourceSemantics.World Aiur.Library.Field.BN254.F}
   {cfg : CompressionIntrinsics.CompressionConfig} {fns : List Lower.Fn},
-  InlineFuseProof.SameAuxWorld wPruned wMid →
-    InlineFuseProof.SameAuxWorld wMid wOrig →
-      (List.map (fun x => x.name) fns).Nodup →
-        (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
-          (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
-            InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
-              InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                  InlineFuseProof.WorldHasFns wOrig fns →
-                    InlineFuseProof.WorldProvidesFns wOrig fns →
-                      (∀ (nm : String) (args : List (Aiur.SourceValue Aiur.Library.Field.BN254.F))
-                          (res :
-                            Aiur.Generic.SourceSemantics.Types ×
-                              Aiur.Environment Aiur.Library.Field.BN254.F ℕ ×
-                                Aiur.Generic.Expr Aiur.Library.Field.BN254.F),
-                          (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
-                            wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+  cfg.enums = [] →
+    InlineFuseProof.SameAuxWorld wPruned wMid →
+      InlineFuseProof.SameAuxWorld wMid wOrig →
+        (List.map (fun x => x.name) fns).Nodup →
+          (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
+            (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
+              InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
+                InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                  InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                    InlineFuseProof.WorldHasFns wOrig fns →
+                      InlineFuseProof.WorldProvidesFns wOrig fns →
                         (∀ (nm : String) (args : List (Aiur.SourceValue Aiur.Library.Field.BN254.F))
                             (res :
                               Aiur.Generic.SourceSemantics.Types ×
                                 Aiur.Environment Aiur.Library.Field.BN254.F ℕ ×
                                   Aiur.Generic.Expr Aiur.Library.Field.BN254.F),
-                            (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
-                                Lower.qualified f'.name ≠ nm) →
-                              wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
-                          CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
-                              (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
-                            ∀ {nm : String} {args : List (Aiur.SourceValue Aiur.Library.Field.BN254.F)}
-                              {h h' : Aiur.Heap Aiur.Library.Field.BN254.F}
-                              {r : Aiur.SourceValue Aiur.Library.Field.BN254.F},
-                              Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
-                                Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
+                            (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
+                              wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+                          (∀ (nm : String) (args : List (Aiur.SourceValue Aiur.Library.Field.BN254.F))
+                              (res :
+                                Aiur.Generic.SourceSemantics.Types ×
+                                  Aiur.Environment Aiur.Library.Field.BN254.F ℕ ×
+                                    Aiur.Generic.Expr Aiur.Library.Field.BN254.F),
+                              (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
+                                  Lower.qualified f'.name ≠ nm) →
+                                wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
+                            CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
+                                (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
+                              ∀ {nm : String} {args : List (Aiur.SourceValue Aiur.Library.Field.BN254.F)}
+                                {h h' : Aiur.Heap Aiur.Library.Field.BN254.F}
+                                {r : Aiur.SourceValue Aiur.Library.Field.BN254.F},
+                                Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
+                                  Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
 -/
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
@@ -2515,38 +2518,39 @@ set_option pp.deepTerms true in
 info: @CompressionIntrinsicsProof.lowerCompressionOps_backward_bls12381 : ∀
   {wPruned wMid wOrig : Aiur.Generic.SourceSemantics.World Aiur.Library.Field.BLS12381.F}
   {cfg : CompressionIntrinsics.CompressionConfig} {fns : List Lower.Fn},
-  InlineFuseProof.SameAuxWorld wPruned wMid →
-    InlineFuseProof.SameAuxWorld wMid wOrig →
-      (List.map (fun x => x.name) fns).Nodup →
-        (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
-          (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
-            InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
-              InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
-                  InlineFuseProof.WorldHasFns wOrig fns →
-                    InlineFuseProof.WorldProvidesFns wOrig fns →
-                      (∀ (nm : String) (args : List (Aiur.SourceValue Aiur.Library.Field.BLS12381.F))
-                          (res :
-                            Aiur.Generic.SourceSemantics.Types ×
-                              Aiur.Environment Aiur.Library.Field.BLS12381.F ℕ ×
-                                Aiur.Generic.Expr Aiur.Library.Field.BLS12381.F),
-                          (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
-                            wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+  cfg.enums = [] →
+    InlineFuseProof.SameAuxWorld wPruned wMid →
+      InlineFuseProof.SameAuxWorld wMid wOrig →
+        (List.map (fun x => x.name) fns).Nodup →
+          (∀ f ∈ fns, (List.map Prod.fst f.params).Nodup) →
+            (∀ f ∈ fns, Lower.isPlainExpr f.body = true) →
+              InlineFuseProof.WorldHasFns wPruned (CompressionIntrinsics.lowerCompressionOps cfg fns) →
+                InlineFuseProof.WorldHasFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                  InlineFuseProof.WorldProvidesFns wMid (CompressionIntrinsics.lowerCompressionOpsCore cfg fns) →
+                    InlineFuseProof.WorldHasFns wOrig fns →
+                      InlineFuseProof.WorldProvidesFns wOrig fns →
                         (∀ (nm : String) (args : List (Aiur.SourceValue Aiur.Library.Field.BLS12381.F))
                             (res :
                               Aiur.Generic.SourceSemantics.Types ×
                                 Aiur.Environment Aiur.Library.Field.BLS12381.F ℕ ×
                                   Aiur.Generic.Expr Aiur.Library.Field.BLS12381.F),
-                            (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
-                                Lower.qualified f'.name ≠ nm) →
-                              wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
-                          CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
-                              (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
-                            ∀ {nm : String} {args : List (Aiur.SourceValue Aiur.Library.Field.BLS12381.F)}
-                              {h h' : Aiur.Heap Aiur.Library.Field.BLS12381.F}
-                              {r : Aiur.SourceValue Aiur.Library.Field.BLS12381.F},
-                              Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
-                                Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
+                            (∀ f ∈ CompressionIntrinsics.lowerCompressionOps cfg fns, Lower.qualified f.name ≠ nm) →
+                              wPruned.prepare nm args = Except.ok res → wMid.prepare nm args = Except.ok res) →
+                          (∀ (nm : String) (args : List (Aiur.SourceValue Aiur.Library.Field.BLS12381.F))
+                              (res :
+                                Aiur.Generic.SourceSemantics.Types ×
+                                  Aiur.Environment Aiur.Library.Field.BLS12381.F ℕ ×
+                                    Aiur.Generic.Expr Aiur.Library.Field.BLS12381.F),
+                              (∀ f' ∈ CompressionIntrinsics.lowerCompressionOpsCore cfg fns,
+                                  Lower.qualified f'.name ≠ nm) →
+                                wMid.prepare nm args = Except.ok res → wOrig.prepare nm args = Except.ok res) →
+                            CompressionIntrinsicsProof.CompressionIntrinsicWorld wOrig
+                                (CompressionIntrinsicsProof.activeCompressionBindings cfg) →
+                              ∀ {nm : String} {args : List (Aiur.SourceValue Aiur.Library.Field.BLS12381.F)}
+                                {h h' : Aiur.Heap Aiur.Library.Field.BLS12381.F}
+                                {r : Aiur.SourceValue Aiur.Library.Field.BLS12381.F},
+                                Aiur.Generic.SourceSemantics.EvalFn wPruned nm args h r h' →
+                                  Aiur.Generic.SourceSemantics.EvalFn wOrig nm args h r h'
 -/
 #guard_msgs (whitespace := lax) in
 set_option pp.deepTerms true in
