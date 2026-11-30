@@ -939,9 +939,9 @@ theorem arr_switch_reaches {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
         { source with rest := [] } := by
       have hsEq : { source with rest := [] } = source := by cases source; simp_all
       rw [hsEq]; exact done { block with body := body' } actualBlockLookup
-    rcases fused_switch hF held actualBlockLookup fused rfl hdone lowering0 labels opened
-        (Grows.refl _) extension frame.words terminal lookup constructor selected with
-        success | failure
+    rcases fused_switch ((arrTablesOf_noRaw P pairs).1 source.fn) hF held actualBlockLookup fused rfl
+        hdone lowering0 labels opened (Grows.refl _) extension frame.words terminal lookup
+        constructor selected with success | failure
     · obtain ⟨pe, le, targetEnv, edgeOk, back, resolved, reached, words⟩ := success
       refine .inl ⟨F, starts, off, C, off + state.cur, pe, le, targetEnv, hF, layout,
         start, held, Nat.le_add_right _ _, edgeOk, back, resolved, ?_, words⟩

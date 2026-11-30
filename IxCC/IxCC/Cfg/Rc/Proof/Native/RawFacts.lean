@@ -4,8 +4,7 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawSlots
 
 /-! What the accepted native flow check (`Cfg.Rc.Raw.rawOk` over the consumed program) says at
 a cursor: the current instruction's and terminator's flows, the raw flags of a block's
-parameters, that a runtime procedure's call reads and writes tagged registers, and that an
-instruction the check excludes from a function with a raw register leaves it none. -/
+parameters, and that a runtime procedure's call reads and writes tagged registers. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs IxCC.Rt.Lower
@@ -129,8 +128,8 @@ theorem termOk_ret {f : Nat} {a : Fir.Arg} (h : Raw.termOk L C f (.ret a) = true
 
 theorem funOk_blockOk {f : Nat} {fd : Cfg.Fun} (h : Raw.funOk L C f fd = true) {i : Nat}
     {b : Cfg.Block} (lookup : fd.blocks[i]? = some b) : Raw.blockOk L C f b = true := by
-  simp only [Raw.funOk, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1 b (List.mem_of_getElem? lookup)
+  simp only [Raw.funOk, List.all_eq_true] at h
+  exact h b (List.mem_of_getElem? lookup)
 
 theorem blockOk_instrOk {f : Nat} {b : Cfg.Block} (h : Raw.blockOk L C f b = true) {i : Cfg.Instr}
     (member : i ∈ b.body) : Raw.instrOk L C f i = true := by
@@ -142,45 +141,7 @@ theorem blockOk_termOk {f : Nat} {b : Cfg.Block} (h : Raw.blockOk L C f b = true
   simp only [Raw.blockOk, Bool.and_eq_true] at h
   exact h.2
 
-/-- An instruction of a function: either the function has no raw register, or the instruction
-is one a function with a raw register may hold. -/
-theorem funOk_raw {f : Nat} {fd : Cfg.Fun} (h : Raw.funOk L C f fd = true) {j : Nat}
-    {b : Cfg.Block} (lookup : fd.blocks[j]? = some b) {i : Cfg.Instr} (member : i ∈ b.body) :
-    (∀ y, L.isRaw f y = false) ∨ Raw.rawFnInstr L C f i = true := by
-  simp only [Raw.funOk, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
-  rcases h.2 with noRaw | free
-  · simp only [Raw.hasRaw, Bool.or_eq_false_iff, Bool.not_eq_false', List.isEmpty_iff] at noRaw
-    exact .inl fun y => by simp [RawLayout.isRaw, noRaw.1]
-  · simp only [Raw.rawFree, List.all_eq_true] at free
-    exact .inr (free b (List.mem_of_getElem? lookup) i member)
-
-/-- A block whose last comparison is fused holds a `Nat` comparison, which a function with a raw
-register may not hold: its function has no raw register. -/
-theorem fusable_noRaw {T : Tables} {uses : Src.NatMap Nat} {f : Nat} {fd : Cfg.Fun}
-    (h : Raw.funOk L C f fd = true) {j : Nat} {b : Cfg.Block} (lookup : fd.blocks[j]? = some b)
-    (row : List Cfg.Instr × Lir.Cond × Fir.Arg × Fir.Arg) (fused : fusable T uses b = some row) :
-    ∀ y, L.isRaw f y = false := by
-  obtain ⟨init, c, a, a'⟩ := row
-  obtain ⟨x, op, alts, d, body, comparison, _⟩ := Rt.Proof.fusable_some fused
-  rcases funOk_raw h lookup (i := .bind x (.fir (.prim op [a, a']))) (by rw [body]; simp)
-    with noRaw | raw
-  · exact noRaw
-  · exfalso
-    cases op
-    case word w o => simp [compareOf] at comparison
-    all_goals simp [Raw.rawFnInstr] at raw
-
 /-! ## At a cursor -/
-
-/-- The current instruction: its function has no raw register, or it is one a function with a
-raw register may hold. -/
-theorem Cursor.rawCases {T : Tables} {lp : Lir.Program} {source : Cfg.Frame} {target : Lir.Frame}
-    (cursor : Cursor T C lp source target) {i : Cfg.Instr} {tail : List Cfg.Instr}
-    (head : source.rest = i :: tail) (h : Raw.rawOk L C = true) (range : source.fn < C.size) :
-    (∀ y, L.isRaw source.fn y = false) ∨ Raw.rawFnInstr L C source.fn i = true := by
-  obtain ⟨fd, block, _, _, _, _, _, _, lookup, blockLookup, _, _, _, _, _, _, _, _, _,
-    ⟨pre, body⟩, _⟩ := cursor
-  exact funOk_raw (rawOk_funOk h range lookup) blockLookup (by rw [← body, head]; simp)
 
 /-- The current instruction's flows. -/
 theorem Cursor.instrOk {T : Tables} {lp : Lir.Program} {source : Cfg.Frame} {target : Lir.Frame}
@@ -211,31 +172,6 @@ theorem ConsumedCursor.instrOk {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp
   rw [consuming] at hc
   cases hc
   exact position.instrOk (tail := rest) rfl h range
-
-/-- The consumed instruction at a consumed cursor: its function has no raw register, or it is
-one a function with a raw register may hold. -/
-theorem ConsumedCursor.rawCases {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {source : Cfg.Frame} {target : Lir.Frame} (cursor : ConsumedCursor P pairs lp source target)
-    {i : Cfg.Instr} {tail : List Cfg.Instr} (head : source.rest = i :: tail) {actual : Cfg.Instr}
-    (consuming : consume P (layoutOf P) i = .ok actual)
-    (h : Raw.rawOk P.raw (consumed P pairs) = true) (range : source.fn < P.base.size) :
-    (∀ y, P.raw.isRaw source.fn y = false) ∨
-      Raw.rawFnInstr P.raw (consumed P pairs) source.fn actual = true := by
-  obtain ⟨actual', rest, hc, _, position⟩ := cursor.next head
-  rw [consuming] at hc
-  cases hc
-  exact position.rawCases (tail := rest) rfl h range
-
-/-- **A consumed instruction a function with a raw register may not hold**: its function has
-no raw register. -/
-theorem ConsumedCursor.noRaw {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {source : Cfg.Frame} {target : Lir.Frame} (cursor : ConsumedCursor P pairs lp source target)
-    {i : Cfg.Instr} {tail : List Cfg.Instr} (head : source.rest = i :: tail) {actual : Cfg.Instr}
-    (consuming : consume P (layoutOf P) i = .ok actual)
-    (h : Raw.rawOk P.raw (consumed P pairs) = true) (range : source.fn < P.base.size)
-    (excluded : Raw.rawFnInstr P.raw (consumed P pairs) source.fn actual = false) :
-    ∀ y, (tablesOf P pairs).rawVar source.fn y = false :=
-  (cursor.rawCases head consuming h range).resolve_right (by rw [excluded]; simp)
 
 /-- **A call of a runtime procedure reads and writes tagged registers** (a marker or a wrapper,
 `size` and above): its destination is tagged (a runtime procedure returns a tagged word) and its

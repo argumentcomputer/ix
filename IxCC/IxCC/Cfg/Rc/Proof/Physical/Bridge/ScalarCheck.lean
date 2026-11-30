@@ -21,7 +21,7 @@ theorem check_br_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
         ∃ ρl₁ wa wb, Lir.execList ρl mem ctx ss1 = some (ρl₁, mem) ∧ ca.eval ρl₁ = some wa ∧
           cb.eval ρl₁ = some wb ∧
           (c.holds .w64 wa wb = false → ∃ ρl', Lir.execList ρl₁ mem ctx ss2 = some (ρl', mem) ∧
-            EnvRel T P D sup (ρ.insert x v) ρl')) :
+            EnvRel T P D sup (ρ.insert x v) ρl' ∧ ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?)) :
     RhsSim T lp ctx D sup fn (off + st.cur) st.acc.length (off + (st.next + 1)) ss2.length x rhs := by
   obtain ⟨⟨lb, hlb, hbody, hterm⟩, hbad, ⟨cbk, post, hcb, hcp, hcbody⟩⟩ := check_code hH hC hl ho
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hterm
@@ -34,13 +34,13 @@ theorem check_br_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     rw [← Array.length_toList, hbody]; simp
   cases hz : c.holds .w64 wa wb with
   | false =>
-    obtain ⟨ρl', hx2, hρ'⟩ := hok hz
+    obtain ⟨ρl', hx2, hρ', hfr⟩ := hok hz
     have h2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl₁) (ρ' := ρl₁)
       (e := ⟨off + (st.next + 1), []⟩) (vals := []) (va := wa) (vb := wb) hF hlb hpos hterm.symm hca hcbv
       (by simp [hz]) rfl hcb (by simp [hcp, Lir.bindParams])
     have h3 := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest) (pre := []) (post := post) hF hcb
       (by simpa using hcbody) hnc2 hx2
-    refine .inl ⟨_, ρl', h1.trans ((Lir.star_of_step h2).trans (by simpa using h3)), hρ'⟩
+    refine .inl ⟨_, ρl', h1.trans ((Lir.star_of_step h2).trans (by simpa using h3)), hρ', hfr⟩
   | true =>
     have h2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl₁) (ρ' := ρl₁)
       (e := ⟨off + st.next, []⟩) (vals := []) (va := wa) (vb := wb) hF hlb hpos hterm.symm hca hcbv
@@ -59,7 +59,8 @@ theorem check_ovf_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
         Own.evalRhs .rc (ownTables T) ρ H rhs = .ok (v, H') →
         H' = H ∧ ∃ ρl₁ wa wb, Lir.execList ρl mem ctx ss1 = some (ρl₁, mem) ∧ ca.eval ρl₁ = some wa ∧
           cb.eval ρl₁ = some wb ∧
-          (¬ (wa + wb < wa) → EnvRel T P D sup (ρ.insert x v) (ρl₁.insert x (wa + wb)))) :
+          (¬ (wa + wb < wa) → EnvRel T P D sup (ρ.insert x v) (ρl₁.insert x (wa + wb)) ∧
+            ∀ y, y < sup → y ≠ x → (ρl₁.insert x (wa + wb))[y]? = ρl[y]?)) :
     RhsSim T lp ctx D sup fn (off + st.cur) st.acc.length (off + (st.next + 1)) ([] : List Lir.Stmt).length x rhs := by
   obtain ⟨⟨lb, hlb, hbody, hterm⟩, hbad, ⟨cbk, post, hcb, hcp, -⟩⟩ := check_code hH hC hl ho
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hterm
@@ -81,7 +82,7 @@ theorem check_ovf_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
       (ρ' := ρl₁.insert x (wa + wb)) (e := ⟨off + (st.next + 1), []⟩) (vals := []) (va := wa) (vb := wb) hF hlb
       hpos hterm.symm hca hcbv (by simp [Lir.Ovf.eval, hcar]) rfl hcb
       (by simp [Lir.Ovf.eval, Lir.bindParams, hcp])
-    exact .inl ⟨_, ρl₁.insert x (wa + wb), h1.trans (Lir.star_of_step h2), hok hcar⟩
+    exact .inl ⟨_, ρl₁.insert x (wa + wb), h1.trans (Lir.star_of_step h2), (hok hcar).1, (hok hcar).2⟩
 
 /-- `natMul`'s check on the plain-RC route: `brOvf mulOvf p u t ok bad` followed by `ss2`. -/
 theorem check_mulOvf_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {D : Nat → Prop} {sup : Nat}
@@ -97,7 +98,7 @@ theorem check_mulOvf_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : 
           cb.eval ρl₁ = some wb ∧
           (¬ (2 ^ 64 ≤ wa.toNat * wb.toNat) →
             ∃ ρl', Lir.execList (ρl₁.insert p (wa * wb)) mem ctx ss2 = some (ρl', mem) ∧
-              EnvRel T P D sup (ρ.insert x v) ρl')) :
+              EnvRel T P D sup (ρ.insert x v) ρl' ∧ ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?)) :
     RhsSim T lp ctx D sup fn (off + st.cur) st.acc.length (off + (st.next + 1)) ss2.length x rhs := by
   obtain ⟨⟨lb, hlb, hbody, hterm⟩, hbad, ⟨cbk, post, hcb, hcp, hcbody⟩⟩ := check_code hH hC hl ho
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hterm
@@ -115,14 +116,14 @@ theorem check_mulOvf_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : 
     have h3 := Lir.fail_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (pos := 0)
       (ρ := ρl₁.insert p (wa * wb)) hF hbad rfl rfl
     exact .inr (Lir.fails_of_star (h1.trans (Lir.star_of_step h2)) h3)
-  · obtain ⟨ρl', hx2, hρ'⟩ := hok hovf
+  · obtain ⟨ρl', hx2, hρ', hfr⟩ := hok hovf
     have h2 := Lir.brOvf_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl₁)
       (ρ' := ρl₁.insert p (wa * wb)) (e := ⟨off + (st.next + 1), []⟩) (vals := []) (va := wa) (vb := wb) hF hlb
       hpos hterm.symm hca hcbv (by simp [Lir.Ovf.eval, hovf]) rfl hcb
       (by simp [Lir.Ovf.eval, Lir.bindParams, hcp])
     have h3 := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest) (pre := []) (post := post) hF hcb
       (by simpa using hcbody) hnc2 hx2
-    exact .inl ⟨_, ρl', h1.trans ((Lir.star_of_step h2).trans (by simpa using h3)), hρ'⟩
+    exact .inl ⟨_, ρl', h1.trans ((Lir.star_of_step h2).trans (by simpa using h3)), hρ', hfr⟩
 
 
 end IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar

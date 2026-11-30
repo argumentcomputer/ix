@@ -27,7 +27,7 @@ theorem prim_natSub {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hsem; omega
   subst hn
   refine ⟨rfl, ((ρl.insert st.fresh (wa - wb)).insert (st.fresh + 1) ((wa - wb) ||| 1)).insert x
-    (if wa < wb then 1 else (wa - wb) ||| 1), ?_, ?_⟩
+    (if wa < wb then 1 else (wa - wb) ||| 1), ?_, ?_, fun y hy hyx => by regs_ne⟩
   · simp only [lir_eval, ha, hb, arg_eval_temp hra (t := st.fresh) hsup, arg_eval_temp hrb (t := st.fresh) hsup,
       arg_eval_temp hra (t := st.fresh + 1) (by omega), arg_eval_temp hrb (t := st.fresh + 1) (by omega),
       ↓reduceIte, Nat.add_one_ne_zero]
@@ -56,7 +56,7 @@ theorem prim2_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   rw [hg] at hsem
   cases hsem
   obtain ⟨ρl', w, hx', hw, hρx, hρy⟩ := hexec ρl mem p q wa wb ha hb hwa hwb hra hrb
-  refine ⟨rfl, ρl', hx', ?_, ?_⟩
+  refine ⟨rfl, ρl', hx', ⟨?_, ?_⟩, hρy⟩
   · intro y v' hy
     rw [Src.NatMap.get?_insert] at hy
     split at hy
@@ -171,7 +171,7 @@ theorem prim_cmp {T : Tables} (hT : BoolsOk T) {f : Fir.FunId} {lp : Lir.Program
           obtain ⟨p, q, rfl, rfl, rfl⟩ := natArgs_two hn
           simp only [hn] at hres
           rw [cmp_sem hc hva hvb] at hres
-          refine ⟨rfl, ρl.insert x (if c.holds .w64 wa wb then t else e), ?_, ?_⟩
+          refine ⟨rfl, ρl.insert x (if c.holds .w64 wa wb then t else e), ?_, ?_, fun y _ hyx => by regs_ne⟩
           · rcases compareOf_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
               simp only [lir_eval, ha, hb, ↓reduceIte]
           · exact hρ.insert hx (bool_rel hT hte hres)
@@ -210,7 +210,8 @@ theorem prim_natPred {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
       simp only [hn, Lam.Prim.sem, Src.PrimOp.eval2, Sem.Result.ok.injEq] at hres
       subst hres
       have hra := hreads la (by simp)
-      refine ⟨rfl, (ρl.insert st.fresh (wa - 2)).insert x (if wa = 1 then 1 else wa - 2), ?_, ?_⟩
+      refine ⟨rfl, (ρl.insert st.fresh (wa - 2)).insert x (if wa = 1 then 1 else wa - 2), ?_, ?_,
+        fun y hy hyx => by regs_ne⟩
       · simp only [lir_eval, ha, arg_eval_temp hra (t := st.fresh) hsup, ↓reduceIte]
       · exact (hρ.temp hsup _).insert hx (natPred_word hva)
 

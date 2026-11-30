@@ -44,7 +44,8 @@ theorem procCall_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     ⟨c, L, B, a, ρ', w, hB, hterm, hstar, hev, hw⟩ | hfail
   · have := call_proc (p := lp) (mem := mem) (ctx := ctx) (cf := cf) (rest := rest) (x := x) (w := w)
       (frEnd := { fn := g, label := L, pos := B.body.size, env := ρ' }) hstep hstar hg hB rfl hterm hev
-    refine .inl ⟨1 + c + 0, ρl.insert x w, ?_, hρ.insert hx hw⟩
+    refine .inl ⟨1 + c + 0, ρl.insert x w, ?_, hρ.insert hx hw,
+      fun y _ hyx => Lir.env_insert_ne _ _ (Ne.symm hyx)⟩
     simpa [cf] using this
   · exact .inr (fails_prepend (Lir.star_of_step hstep) hfail)
 

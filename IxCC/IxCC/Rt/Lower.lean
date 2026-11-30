@@ -783,12 +783,17 @@ def untagAt (T : Tables) (f : FunId) : List Fir.Arg → List Lir.Arg → M (List
     pure (u :: us)
   | _, _ => pure []
 
+/-- Whether any argument is a raw register of function `f`. -/
+def hasRawVar (T : Tables) (f : FunId) : List Fir.Arg → Bool
+  | [] => false
+  | .var y :: as => T.rawVar f y || hasRawVar T f as
+  | _ :: as => hasRawVar T f as
+
 /-- Whether a primitive binding takes the raw path: a 64-bit word operation with a raw
-destination or a raw operand. -/
+destination or a raw operand, or a `Nat` comparison with a raw operand. -/
 def rawPrim (T : Tables) (f : FunId) (x : VReg) : Lam.Prim → List Fir.Arg → Bool
-  | .word .w64 _, as => T.rawVar f x || as.any fun
-    | .var y => T.rawVar f y
-    | _ => false
+  | .word .w64 _, as => T.rawVar f x || hasRawVar T f as
+  | .natBeq, as | .natBle, as | .natBlt, as => hasRawVar T f as
   | _, _ => false
 
 /-- The raw path of a 64-bit word operation: the operation on raw operands, its result raw, or
@@ -803,9 +808,23 @@ def rawWord (f : FunId) (T : Tables) (x : VReg) (op : Src.WordOp) (as : List Fir
       LowerRep.wordRaw64 f r op us
       checked64 x (.v r)
 
+/-- The raw path of a `Nat` comparison: operands at `rawFlag`, tagged ones untagged (`untagAt`),
+then the unsigned comparison selecting the tagged `Bool` word. -/
+def rawCmp (f : FunId) (T : Tables) (x : VReg) (op : Lam.Prim) (c : Lir.Cond) (as : List Fir.Arg) :
+    M Bool :=
+  withOperandsAt f (as.map (rawFlag T f)) as fun las => do
+    match ← untagAt T f as las with
+    | [a, b] =>
+      let some (t, e) := T.bools | throw (.noBool f)
+      assign x (.select c .w64 a b (.imm t) (.imm e))
+    | _ => throw (.prim f op)
+
 /-- A primitive binding's code: the raw path where `rawPrim` says, today's otherwise. -/
 def rawPrimCode (f : FunId) (T : Tables) (x : VReg) : Lam.Prim → List Fir.Arg → M Bool
   | .word .w64 op, as => rawWord f T x op as
+  | .natBeq, as => rawCmp f T x .natBeq .eq as
+  | .natBle, as => rawCmp f T x .natBle .ule as
+  | .natBlt, as => rawCmp f T x .natBlt .ult as
   | op, as => withOperands f as (primitive f T x op)
 
 /-! ## Allocation and projection -/
@@ -1053,14 +1072,26 @@ def fusable (T : Tables) (uses : Src.NatMap Nat) (b : Cfg.Block) :
     | none => none
   | _, _ => none
 
-/-- A fused block's end: the comparison's operands, then the branch. -/
+/-- A fused block's end: the comparison's operands (at `rawFlag` with `untagAt` when either is a
+raw register, tagged otherwise), then the branch. -/
 def fusedEnd (f : FunId) (T : Tables) (src : Nat) (b : Cfg.Block) (c : Lir.Cond) (a a' : Fir.Arg) : M Unit := do
-  match ← operands f [a, a'] with
-  | some [a, a'] =>
-    match b.term with
-    | .switch _ alts d => fusedSwitch f T src c a a' alts d
-    | t => term f T src t
-  | _ => close (.fail .natOverflow)
+  if hasRawVar T f [a, a'] then
+    match ← operandsAt f ([a, a'].map (rawFlag T f)) [a, a'] with
+    | some las =>
+      match ← untagAt T f [a, a'] las with
+      | [u, u'] =>
+        match b.term with
+        | .switch _ alts d => fusedSwitch f T src c u u' alts d
+        | t => term f T src t
+      | _ => close (.fail .natOverflow)
+    | none => close (.fail .natOverflow)
+  else
+    match ← operands f [a, a'] with
+    | some [a, a'] =>
+      match b.term with
+      | .switch _ alts d => fusedSwitch f T src c a a' alts d
+      | t => term f T src t
+    | _ => close (.fail .natOverflow)
 
 /-- A Cfg block's code, in the open block. -/
 def blockCode (f : FunId) (T : Tables) (uses : Src.NatMap Nat) (src : Nat) (b : Cfg.Block) : M Unit :=

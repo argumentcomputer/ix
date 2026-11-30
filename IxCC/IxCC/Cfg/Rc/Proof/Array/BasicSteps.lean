@@ -896,7 +896,8 @@ theorem arr_scalar_frame_step
     (source := { source with rest := .bind x rhs :: rest, env := maskEmptyArrEnv source.env })
     (arrTablesOf_boolsOk P pairs) pow gcd before.lookup
     (position.withEnvs (maskEmptyArrEnv source.env) target.env target.dsts)
-    hwordsMask hrawsMask hctorMask hboundMask supply rfl pureRhs real (.inl (hnoRaw.1 source.fn))
+    hwordsMask hrawsMask hctorMask hboundMask supply rfl pureRhs real
+    (.inl (Scalar.taggedPure_of_noRaw (hnoRaw.1 source.fn) x rhs))
     hmaskEff mem context callers
   have hinit := arr_state_eq (mem := mem) (context := context) (callers := callers) running
   rcases result with ⟨charge, after, afterRun, trace, nextCur, words', _, ctors', bounded', done⟩ | failed

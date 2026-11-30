@@ -2070,6 +2070,7 @@
     "IxCC.Cfg.Rc.Proof.Native.CodeContract",
     "IxCC.Cfg.Rc.Proof.Owned.Admission",
     "IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarConsumed",
+    "IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedSwitch",
     "IxCC.Cfg.Rc.Proof.Physical.TailCall",
     "IxCC.Cfg.Rc.Proof.Physical.Edge",
     "IxCC.Cfg.Rc.Proof.Check"]},
@@ -9537,6 +9538,7 @@
   {"path": "IxCC/Cfg/Rc/Proof/Physical/Bridge/FusedSwitch.lean",
    "imports":
    ["IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedCompletion",
+    "IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarRaw",
     "IxCC.Rt.Proof.StepTerm"]},
   "IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedOperands":
   {"path": "IxCC/Cfg/Rc/Proof/Physical/Bridge/FusedOperands.lean",

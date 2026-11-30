@@ -115,20 +115,43 @@ theorem fusedEnd_grows {f : Fir.FunId} {T : Tables} {src : Nat} {b : Cfg.Block} 
     {st st' : St} (h : (fusedEnd f T src b c a a').run st = .ok ((), st')) (hl : Labels st) (ho : Open st) :
     Grows st st' := by
   unfold fusedEnd at h
-  obtain ⟨o, st₁, h₁, h₂⟩ := run_bind h
-  have hst : st₁ = st := by
-    simp only [StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, bind, Except.bind] at h₁
-    split at h₁
-    · cases h₁
-    · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h₁; exact h₁.2.symm
-  subst hst
-  split at h₂
-  · split at h₂
-    · exact fusedSwitch_grows h₂ hl ho
-    · exact term_grows h₂ hl ho
-  · rw [close_run] at h₂
-    cases h₂
-    exact grows_close ho _
+  split at h
+  · obtain ⟨o, st₁, h₁, h₂⟩ := run_bind h
+    have hst : st₁ = st := by
+      simp only [StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, bind, Except.bind] at h₁
+      split at h₁
+      · cases h₁
+      · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h₁; exact h₁.2.symm
+    subst hst
+    cases o with
+    | none =>
+      rw [close_run] at h₂
+      cases h₂
+      exact grows_close ho _
+    | some las =>
+      obtain ⟨us, st₂, hu, h₃⟩ := run_bind h₂
+      obtain ⟨hg, hl₂, ho₂⟩ := Mono.untagAt' T f [a, a'] las hu hl ho
+      split at h₃
+      · split at h₃
+        · exact hg.trans (fusedSwitch_grows h₃ hl₂ ho₂)
+        · exact hg.trans (term_grows h₃ hl₂ ho₂)
+      · rw [close_run] at h₃
+        cases h₃
+        exact hg.trans (grows_close ho₂ _)
+  · obtain ⟨o, st₁, h₁, h₂⟩ := run_bind h
+    have hst : st₁ = st := by
+      simp only [StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, bind, Except.bind] at h₁
+      split at h₁
+      · cases h₁
+      · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h₁; exact h₁.2.symm
+    subst hst
+    split at h₂
+    · split at h₂
+      · exact fusedSwitch_grows h₂ hl ho
+      · exact term_grows h₂ hl ho
+    · rw [close_run] at h₂
+      cases h₂
+      exact grows_close ho _
 
 /-- **Whatever remains of a block's lowering grows the chunk.** -/
 theorem rest_grows {f : Fir.FunId} {T : Tables} {uses : NatMap Nat} {src : Nat} {b : Cfg.Block}

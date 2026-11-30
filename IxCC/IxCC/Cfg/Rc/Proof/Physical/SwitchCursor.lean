@@ -25,8 +25,6 @@ theorem Cursor.switch_reaches {T : Tables} {P : Cfg.Program} {lp : Lir.Program}
     (registers : FusedWords addresses (Omit T source.fn fd) bound source.env target.env)
     (raws : RawWords (T.rawVar source.fn) source.env target.env)
     (scrutinee : T.rawVar source.fn x = false)
-    (fusedNoRaw : ∀ row, fusable T (useCounts fd) block = some row →
-      ∀ y, T.rawVar source.fn y = false)
     (compatibleEnv : FusedCtorOk T (Fused T fd) source.env)
     (real : bound ≤ supOf fd) (done : FusedDone T fd block source)
     (pins : pinsApart T.known = true) (accepted : switchOk T alts default = true)
@@ -56,16 +54,14 @@ theorem Cursor.switch_reaches {T : Tables} {P : Cfg.Program} {lp : Lir.Program}
   have code := rest_nil lowering
   cases fused : fusable T (useCounts fd) block with
   | some row =>
-    have noRaw := fusedNoRaw row fused
     obtain ⟨init, condition, left, right⟩ := row
     simp only [fused] at code
-    rcases fused_switch hF held blockLookup fused finished done code labels opened
-        (Grows.refl _) extension (registers.toFused noRaw) terminal lookup constructor selected
-        with success | failure
-    · obtain ⟨pe, le, targetEnv, edgeOk, back, resolved, reached, words⟩ := success
+    rcases fused_switch_omit hF held blockLookup fused finished done code labels opened
+        (Grows.refl _) extension (Nat.le_trans real supply) registers raws terminal lookup
+        constructor selected with success | failure
+    · obtain ⟨pe, le, targetEnv, edgeOk, back, resolved, reached, words, raws'⟩ := success
       refine .inl ⟨F, starts, off, C, off+state.cur, pe, le, targetEnv, hF, layout,
-        start, held, Nat.le_add_right _ _, edgeOk, back, resolved, ?_, words.ofFused,
-        RawWords.of_noRaw noRaw⟩
+        start, held, Nat.le_add_right _ _, edgeOk, back, resolved, ?_, words, raws'⟩
       simpa only [fn, label, pos] using reached
     · exact .inr (by simpa only [fn, label, pos] using failure)
   | none =>

@@ -22,20 +22,84 @@ open IxCC.Rt.Rc.Procs
 open IxCC.Lir (Word)
 open IxCC.Src (NatMap)
 
-/-- A pure binding on the raw path: a 64-bit word operation `rawPrim` takes, or a copy into a raw
-register of a raw register or a literal. -/
+/-- A pure binding off the raw path: tagged destination, every variable read is tagged, and no
+primitive takes the raw path. -/
+def TaggedPure (T : Tables) (f x : Nat) (rhs : Own.Rhs) : Prop :=
+  T.rawVar f x = false ∧
+  (∀ y ∈ Cfg.Check.rhsVars rhs, T.rawVar f y = false) ∧
+  (∀ op as, rhs = .fir (.prim op as) → rawPrim T f x op as = false)
+
+theorem taggedPure_of_noRaw {T : Tables} {f : Fir.FunId} (noRaw : ∀ y, T.rawVar f y = false)
+    (x : Nat) (rhs : Own.Rhs) : TaggedPure T f x rhs :=
+  ⟨noRaw x, fun y _ => noRaw y, fun op as _ => rawPrim_of_noRaw noRaw x op as⟩
+
+/-- A pure binding on the raw path: a 64-bit word operation or `Nat` comparison `rawPrim` takes
+(with a tagged destination for a comparison), or a copy into a raw register of a raw register or
+a literal. -/
 def RawPure (T : Tables) (f x : Nat) : Own.Rhs → Prop
-  | .fir (.prim op as) => rawPrim T f x op as = true
+  | .fir (.prim op as) => rawPrim T f x op as = true ∧ ((compareOf op).isSome = true → T.rawVar f x = false)
   | .fir (.arg a) => T.rawVar f x = true ∧ Cfg.Rc.Raw.argFits (T.rawVar f) true a = true
   | _ => False
 
-/-- The raw path is a 64-bit word operation's. -/
-theorem rawPrim_word {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
-    (h : rawPrim T f x op as = true) : ∃ o, op = .word .w64 o := by
-  unfold rawPrim at h
-  split at h
-  · exact ⟨_, rfl⟩
-  · cases h
+/-- The raw path is a 64-bit word operation's or a `Nat` comparison's. -/
+theorem rawPrim_cases {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
+    (h : rawPrim T f x op as = true) :
+    (∃ o, op = .word .w64 o) ∨ (∃ c, compareOf op = some c) := by
+  cases op with
+  | word w o => cases w <;> first | exact .inl ⟨o, rfl⟩ | simp [rawPrim] at h
+  | natBeq => exact .inr ⟨.eq, rfl⟩
+  | natBle => exact .inr ⟨.ule, rfl⟩
+  | natBlt => exact .inr ⟨.ult, rfl⟩
+  | _ => simp [rawPrim] at h
+
+/-- A `Nat` comparison's meaning on raw 64-bit words, and the Lir condition that decides it. -/
+theorem cmp_sem_raw {op : Lam.Prim} {c : Lir.Cond} (h : compareOf op = some c)
+    {p q : Nat} {wa wb : Word} (hwa : wa.toNat = p) (hwb : wb.toNat = q) :
+    op.sem [p, q] = some (.bool (c.holds .w64 wa wb)) := by
+  have heq : wa = wb ↔ p = q := by rw [← UInt64.toNat_inj, hwa, hwb]
+  have hle : wa ≤ wb ↔ p ≤ q := by rw [UInt64.le_iff_toNat_le, hwa, hwb]
+  have hlt : wa < wb ↔ p < q := by rw [UInt64.lt_iff_toNat_lt, hwa, hwb]
+  rcases compareOf_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · simp only [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.holds_eq, heq]
+    cases hpq : (p == q) <;> simp_all
+  · simp only [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.holds_ule, hle]
+  · simp only [Lam.Prim.sem, Lir.holds_ult, hlt]
+
+/-- Two evaluated arguments came from a two-element argument list. -/
+theorem evalArgs_two_inv {ρ : Lir.Env} {us : List Lir.Arg} {wa wb : Word}
+    (h : Lir.evalArgs ρ us = some [wa, wb]) :
+    ∃ u v, us = [u, v] ∧ u.eval ρ = some wa ∧ v.eval ρ = some wb := by
+  match us with
+  | [u, v] =>
+    simp only [Lir.evalArgs_cons, Lir.evalArgs_nil, Option.bind_eq_bind] at h
+    cases hu : u.eval ρ with
+    | none => simp [hu] at h
+    | some wa' =>
+      cases hv : v.eval ρ with
+      | none => simp [hu, hv] at h
+      | some wb' =>
+        simp only [hu, hv, Option.bind_some, Option.pure_def, Option.some.injEq, List.cons.injEq,
+          and_true] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨u, v, rfl, hu, hv⟩
+  | [] => simp [Lir.evalArgs] at h
+  | [u] =>
+    simp only [Lir.evalArgs_cons, Lir.evalArgs_nil, Option.bind_eq_bind] at h
+    cases hu : u.eval ρ <;> simp [hu] at h
+  | u :: v :: w :: rest =>
+    simp only [Lir.evalArgs_cons, Option.bind_eq_bind] at h
+    cases hu : u.eval ρ with
+    | none => simp [hu] at h
+    | some _ =>
+      cases hv : v.eval ρ with
+      | none => simp [hu, hv] at h
+      | some _ =>
+        cases hw : w.eval ρ with
+        | none => simp [hu, hv, hw] at h
+        | some _ =>
+          cases hrest : Lir.evalArgs ρ rest with
+          | none => simp [hu, hv, hw, hrest] at h
+          | some _ => simp [hu, hv, hw, hrest] at h
 
 /-- An operand's word as the raw core reads it: a raw word as it is, a tagged one untagged. -/
 def untagWord (raw : Bool) (w : Word) : Word := if raw then w else w >>> 1
@@ -411,9 +475,114 @@ theorem rawCopy_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
   obtain ⟨n, rfl, _, _⟩ := (SlotVal.raw.1 slot).lit
   exact ⟨ρl.insert x w, star, afterWords, afterRaws, trivial⟩
 
+/-- **The raw path of a `Nat` comparison simulates it**: operands at `rawFlag`, tagged ones
+untagged (`untagAt`), then the unsigned comparison selecting the tagged `Bool` word. Every other
+register below the supply keeps its word. -/
+theorem rawCmp_sim {T : Tables} (bools : BoolsOk T) {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {fd : Cfg.Fun} {sup : Nat} {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat}
+    {C : List PBlock} (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {op : Lam.Prim} {c : Lir.Cond} {as : List Fir.Arg}
+    (hc : compareOf op = some c) (taggedX : T.rawVar f x = false)
+    (hrun : (rawCmp f T x op c as).run st = .ok (true, st')) (hC : Ext C st') (ho : Open st)
+    (hsup : sup ≤ st.fresh) (hx : x < sup) (hlive : ∀ a ∈ as, LiveArg (Fused T fd) a)
+    {addresses : AddressMap} {H H' : Own.Heap} {ρ : Own.Env} {ρl : Lir.Env} {mem : X86.Memory}
+    {rest : List Lir.Frame} {v : Own.RVal}
+    (words : FusedWords addresses (Omit T f fd) sup ρ ρl) (raws : RawWords (T.rawVar f) ρ ρl)
+    (effect : Own.evalRhs .rc (ownTables T) ρ H (.fir (.prim op as)) = .ok (v, H')) :
+    ∃ after,
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length after rest) ∧
+      FusedWords addresses (Omit T f fd) sup (ρ.insert x v) after ∧
+      RawWords (T.rawVar f) (ρ.insert x v) after ∧ ValueCtorOk T v := by
+  unfold rawCmp at hrun
+  obtain ⟨las, hops, _, hk⟩ := (withOperandsAt_run hrun).resolve_right fun failed => by
+    obtain ⟨_, impossible, _⟩ := failed
+    cases impossible
+  obtain ⟨us, st₁, hu, hk'⟩ := run_bind hk
+  obtain ⟨ss, state, _, noCall, untagged⟩ := untagAt_run (mem := mem) (ctx := ctx) hu
+  obtain ⟨rfl, vs, hvs, hres⟩ := evalRhs_prim effect
+  obtain ⟨ws, hws, slots, reads⟩ :=
+    slot_operands_words words raws hops (argsFit_rawFlag T f as) hlive hvs
+  simp only [Own.primResult] at hres
+  cases hn : Own.natArgs vs with
+  | none => simp [hn] at hres
+  | some ns =>
+    have hns2 : ∃ p q, ns = [p, q] := by
+      simp only [hn] at hres
+      rcases compareOf_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      · cases ns with
+        | nil => simp [Lam.Prim.sem] at hres
+        | cons p rest =>
+          cases rest with
+          | nil => simp [Lam.Prim.sem] at hres
+          | cons q tail =>
+            cases tail with
+            | nil => exact ⟨p, q, rfl⟩
+            | cons _ _ => simp [Lam.Prim.sem] at hres
+    obtain ⟨p, q, rfl⟩ := hns2
+    have nums := slots_untag slots (by simp [Own.evalArgs_length ρ hvs]) hn
+    obtain ⟨wu, wv, hzip, hwu, hwv⟩ :
+        ∃ wu wv, List.zipWith untagWord (as.map (rawFlag T f)) ws = [wu, wv] ∧
+          wu.toNat = p ∧ wv.toNat = q := by
+      generalize hzs : List.zipWith untagWord (as.map (rawFlag T f)) ws = zs at nums
+      rcases nums with _ | ⟨hp, rest⟩
+      rcases rest with _ | ⟨hq, hnil⟩
+      cases hnil
+      exact ⟨_, _, rfl, hp, hq⟩
+    obtain ⟨ρl₁, exec, keep₁, evalUs, _⟩ := untagged ρl ws hws
+      (fun la member y equal => Nat.lt_of_lt_of_le (reads la member y equal) hsup)
+    rw [hzip] at evalUs
+    obtain ⟨ua, ub, rfl, hua, hub⟩ := evalArgs_two_inv evalUs
+    cases hte : T.bools with
+    | none =>
+      simp [hte, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Except.bind, bind] at hk'
+    | some te =>
+      obtain ⟨t, e⟩ := te
+      simp only [hte, assign_run, Except.ok.injEq, Prod.mk.injEq, true_and] at hk'
+      subst hk'
+      simp only [hn] at hres
+      rw [cmp_sem_raw hc hwu hwv] at hres
+      simp only at hres
+      have hval := bool_rel (P := addresses) bools hte hres
+      have hcur : st₁.cur = st.cur := by rw [state]
+      have hacc : st₁.acc = ss.reverse ++ st.acc := by rw [state]
+      let sel := Lir.Stmt.assign x (.select c .w64 ua ub (.imm t) (.imm e))
+      have hst' : { st₁ with acc := sel :: st₁.acc } =
+          { st with acc := (ss ++ [sel]).reverse ++ st.acc, fresh := st₁.fresh } := by
+        rw [state]; simp [List.reverse_append]
+      have execSel : sel.exec ρl₁ mem ctx =
+          some (ρl₁.insert x (if c.holds .w64 wu wv then t else e), mem) := by
+        rcases compareOf_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+          simp only [sel, lir_eval, hua, hub]
+      have execAll : Lir.execList ρl mem ctx (ss ++ [sel]) =
+          some (ρl₁.insert x (if c.holds .w64 wu wv then t else e), mem) := by
+        rw [execList_append, exec]
+        simp [Lir.execList, execSel]
+      have noCallAll : ∀ s ∈ ss ++ [sel], s.isCall = false := by
+        intro s hs
+        rcases List.mem_append.mp hs with hs | hs
+        · exact noCall s hs
+        · simp only [List.mem_singleton] at hs; subst hs; rfl
+      have hC' : Ext C { st with acc := (ss ++ [sel]).reverse ++ st.acc, fresh := st₁.fresh } := by
+        rw [← hst']; exact hC
+      have star := straight_star (rest := rest) hF hH hC' ho noCallAll execAll
+      have hstar : Sem.Star (Lir.semStep lp)
+          (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+          (Lir.atState mem ctx fn (off + st₁.cur) (sel :: st₁.acc).length
+            (ρl₁.insert x (if c.holds .w64 wu wv then t else e)) rest) := by
+        rw [hcur, hacc]
+        simpa [List.reverse_append] using star
+      have same : ∀ y, y < sup → y ≠ x →
+          (ρl₁.insert x (if c.holds .w64 wu wv then t else e))[y]? = ρl[y]? := fun y below ne =>
+        (Lir.env_insert_ne _ _ (Ne.symm ne)).trans (keep₁ y (Nat.lt_of_lt_of_le below hsup))
+      obtain ⟨afterWords, afterRaws⟩ := omit_insert_frame words raws hx (Lir.env_insert_self ..) same
+        (v := v) (by rw [taggedX]; exact SlotVal.tagged.2 hval.words.1)
+      exact ⟨ρl₁.insert x (if c.holds .w64 wu wv then t else e), hstar, afterWords, afterRaws,
+        hval.words.2⟩
+
 /-- **A pure binding on the raw path simulates it**, over the tagged relation (which omits raw
 registers) and the raw one. -/
-theorem raw_pure_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+theorem raw_pure_sim {T : Tables} (bools : BoolsOk T) {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     {fd : Cfg.Fun} {sup : Nat} {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat}
     {C : List PBlock} (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     {st st' : St} {x : Nat} {r : Own.Rhs} (raw : RawPure T f x r)
@@ -431,16 +600,20 @@ theorem raw_pure_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
       RawWords (T.rawVar f) (ρ.insert x v) after ∧ ValueCtorOk T v) ∨
     Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   match r, raw, hrun, hlive, effect with
-  | .fir (.prim op as), raw, hrun, hlive, effect =>
-    obtain ⟨o, rfl⟩ := rawPrim_word raw
-    simp only [instr] at hrun
-    have raw' : rawPrim T f x (.word .w64 o) as = true := raw
-    simp only [raw', ↓reduceIte] at hrun
-    change (rawWord f T x o as).run st = .ok (true, st') at hrun
-    rcases rawWord_sim hF hH hrun hC hl ho hsup hx (liveArgs_of hlive) words raws effect with
-      ⟨charge, after, n, rfl, trace, afterWords, afterRaws⟩ | failed
-    · exact .inl ⟨charge, after, trace, afterWords, afterRaws, trivial⟩
-    · exact .inr failed
+  | .fir (.prim op as), ⟨rawP, cmpTagged⟩, hrun, hlive, effect =>
+    rw [instr_prim_raw rawP] at hrun
+    rcases rawPrim_cases rawP with ⟨o, rfl⟩ | ⟨c, hc⟩
+    · change (rawWord f T x o as).run st = .ok (true, st') at hrun
+      rcases rawWord_sim hF hH hrun hC hl ho hsup hx (liveArgs_of hlive) words raws effect with
+        ⟨charge, after, n, rfl, trace, afterWords, afterRaws⟩ | failed
+      · exact .inl ⟨charge, after, trace, afterWords, afterRaws, trivial⟩
+      · exact .inr failed
+    · have taggedX : T.rawVar f x = false := cmpTagged (by simp [hc])
+      have hcmpRun : (rawCmp f T x op c as).run st = .ok (true, st') := by
+        rcases compareOf_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact hrun
+      obtain ⟨after, trace, afterWords, afterRaws, compatible⟩ :=
+        rawCmp_sim bools hF hH hc taggedX hcmpRun hC ho hsup hx (liveArgs_of hlive) words raws effect
+      exact .inl ⟨0, after, trace, afterWords, afterRaws, compatible⟩
   | .fir (.arg a), ⟨rawX, fits⟩, hrun, hlive, effect =>
     obtain ⟨after, trace, afterWords, afterRaws, compatible⟩ := rawCopy_sim hF hH rawX fits hrun hC ho
       hx (liveArgs_of hlive a (by simp)) words raws effect

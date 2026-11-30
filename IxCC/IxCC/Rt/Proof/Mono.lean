@@ -522,6 +522,18 @@ theorem withOperandsAt_mono {f : Fir.FunId} {raw : List Bool} {as : List Fir.Arg
   · exact hk las hr hl ho
   · cases hb
 
+/-- The raw comparison path, where it continues its block. -/
+theorem rawCmp_mono {f : Fir.FunId} {T : Tables} {x : Nat} {op : Lam.Prim} {c : Lir.Cond}
+    {as : List Fir.Arg} {st st' : St}
+    (h : (rawCmp f T x op c as).run st = .ok (true, st')) (hl : Labels st) (ho : Open st) :
+    Grows st st' ∧ Labels st' ∧ Open st' := by
+  unfold rawCmp at h
+  refine withOperandsAt_mono (fun las => ?_) h hl ho
+  refine Mono.bind' (Mono.untagAt' T f as las) (fun us => ?_)
+  split
+  · split <;> first | (unfold assign; exact Mono.emit' _) | exact Mono.throw' _
+  · exact Mono.throw' _
+
 /-- The raw path of a primitive binding, where it continues its block. -/
 theorem rawPrimCode_mono {f : Fir.FunId} {T : Tables} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
     {st st' : St} (h : (rawPrimCode f T x op as).run st = .ok (true, st')) (hl : Labels st) (ho : Open st) :
@@ -535,6 +547,9 @@ theorem rawPrimCode_mono {f : Fir.FunId} {T : Tables} {x : Nat} {op : Lam.Prim} 
     · exact Mono.wordRaw64' _ _ _ _
     · exact Mono.bind' Mono.freshReg' (fun _ =>
         Mono.bind' (Mono.wordRaw64' _ _ _ _) (fun _ => Mono.checked64' _ _))
+  · exact rawCmp_mono h hl ho
+  · exact rawCmp_mono h hl ho
+  · exact rawCmp_mono h hl ho
   · exact withOperands_mono (fun las => primitive_mono f T x _ las) h hl ho
 
 /-- **An instruction that continues its block keeps it open and grows the

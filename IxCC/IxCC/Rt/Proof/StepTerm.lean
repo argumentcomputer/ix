@@ -153,6 +153,9 @@ theorem step_term_sel {P : Cfg.Program} {lp : Lir.Program} {ctx : Word} (ht : Ta
               by simpa [instrUses, Cfg.Check.rhsVars] using argVars_of_mem hy⟩
         -- the fused branch's code
         unfold fusedEnd at hcode
+        have hnr : hasRawVar (tables P) fr.fn [a, a'] = false :=
+          hasRawVar_false ((noRaw_tables P).var fr.fn) _
+        simp only [hnr, Bool.false_eq_true, ↓reduceIte] at hcode
         obtain ⟨o, st₁, h₁, h₂⟩ := run_bind hcode
         have hst₁ : st₁ = st ∧ operands fr.fn [a, a'] = .ok o := by
           simp only [StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, bind, Except.bind] at h₁

@@ -18,7 +18,8 @@ def RhsSim (T : Tables) (lp : Lir.Program) (ctx : Word) (D : Nat → Prop) (sup 
     EnvRel T P D sup ρ ρl →
     Own.evalRhs .rc (ownTables T) ρ H r = .ok (v, H') →
     (∃ charge after, Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn L p ρl rest) charge
-      (Lir.atState mem ctx fn L' p' after rest) ∧ EnvRel T P D sup (ρ.insert x v) after) ∨
+      (Lir.atState mem ctx fn L' p' after rest) ∧ EnvRel T P D sup (ρ.insert x v) after ∧
+      ∀ y, y < sup → y ≠ x → after[y]? = ρl[y]?) ∨
     Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn L p ρl rest)
 
 theorem straight_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {D : Nat → Prop} {sup : Nat}
@@ -28,11 +29,12 @@ theorem straight_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     (hnc : ∀ s ∈ ss, s.isCall = false) {x : Nat} {r : Own.Rhs}
     (hsem : ∀ (P : AddressMap) (H : Own.Heap) (ρ : Own.Env) (ρl : Lir.Env) (mem : X86.Memory) (v : Own.RVal)
         (H' : Own.Heap), EnvRel T P D sup ρ ρl → Own.evalRhs .rc (ownTables T) ρ H r = .ok (v, H') →
-        H' = H ∧ ∃ ρl', Lir.execList ρl mem ctx ss = some (ρl', mem) ∧ EnvRel T P D sup (ρ.insert x v) ρl') :
+        H' = H ∧ ∃ ρl', Lir.execList ρl mem ctx ss = some (ρl', mem) ∧ EnvRel T P D sup (ρ.insert x v) ρl' ∧
+          ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) :
     RhsSim T lp ctx D sup fn (off + st.cur) st.acc.length (off + st.cur) (ss.reverse ++ st.acc).length x r := by
   intro P H ρ ρl mem rest v H' hρ hr
-  obtain ⟨rfl, ρl', hx, hρ'⟩ := hsem P H ρ ρl mem v H' hρ hr
-  exact .inl ⟨0, ρl', straight_star hF hH hC ho hnc hx, hρ'⟩
+  obtain ⟨rfl, ρl', hx, hρ', hfr⟩ := hsem P H ρ ρl mem v H' hρ hr
+  exact .inl ⟨0, ρl', straight_star hF hH hC ho hnc hx, hρ', hfr⟩
 
 theorem bin2_of {T : Tables} {P : AddressMap} {D : Nat → Prop} {sup : Nat} {ρ : Own.Env} {ρl : Lir.Env}
     (hρ : EnvRel T P D sup ρ ρl) {f : Fir.FunId} {as : List Fir.Arg} {la lb : Lir.Arg}

@@ -59,7 +59,6 @@ theorem ConsumedCursor.switch_reaches {P : Program} {pairs : List (Nat × Cfg.Fu
     exact flows.1
   exact cursor.switch_reaches frame.lookup actualBlock finished terminal liveHeap compatibleHeap
     frame.words frame.raws scrutinee
-    (fun row fused => fusable_noRaw (rawOk_funOk rawChecked range frame.lookup) actualBlock row fused)
     frame.compatible real (done _ actualBlock) admitted.1 admitted.2 lookup constructor selected context callers
 
 

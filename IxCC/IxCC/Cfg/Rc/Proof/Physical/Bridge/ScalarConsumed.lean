@@ -41,27 +41,61 @@ theorem tablesOf_boolsOk (P : Program) (pairs : List (Nat × Cfg.Fun)) :
     BoolsOk (tablesOf P pairs) := by
   exact tables_boolsOk (consumed P pairs)
 
-/-- A pure binding of a function with a raw register is on the raw path, by the accepted flow
-check: a 64-bit word operation `rawPrim` takes, or a copy into a raw register. -/
-theorem rawPure_of_flows {P : Program} {pairs : List (Nat × Cfg.Fun)} {f x : Nat} {rhs : Own.Rhs}
-    (pureRhs : PureRhs rhs) (raw : Raw.rawFnInstr P.raw (consumed P pairs) f (.bind x rhs) = true)
+/-- Every pure binding accepted by the flow check is either tagged (`TaggedPure`) or on the raw
+path (`RawPure`). -/
+theorem pure_cases_of_flows {P : Program} {pairs : List (Nat × Cfg.Fun)} {f x : Nat} {rhs : Own.Rhs}
+    (pureRhs : PureRhs rhs)
     (flows : Raw.instrOk P.raw (consumed P pairs) f (.bind x rhs) = true) :
-    RawPure (tablesOf P pairs) f x rhs := by
+    TaggedPure (tablesOf P pairs) f x rhs ∨ RawPure (tablesOf P pairs) f x rhs := by
   match rhs, pureRhs with
   | .fir (.arg a), _ =>
-    simp only [Raw.rawFnInstr] at raw
-    simp only [Raw.instrOk, raw] at flows
-    exact ⟨raw, flows⟩
+    cases hrx : P.raw.isRaw f x with
+    | true =>
+      have flows' : Raw.argFits (P.raw.isRaw f) true a = true := by
+        simpa [Raw.instrOk, hrx] using flows
+      exact .inr ⟨hrx, flows'⟩
+    | false =>
+      have flows' : Raw.argFits (P.raw.isRaw f) false a = true := by
+        simpa [Raw.instrOk, hrx] using flows
+      refine .inl ⟨hrx, ?_, fun _ _ h => by cases h⟩
+      intro y hy
+      cases a with
+      | var z =>
+        simp only [Cfg.Check.rhsVars, Cfg.Check.argVars, List.mem_singleton] at hy
+        subst hy
+        simpa [Raw.argFits, tablesOf_rawVar] using flows'
+      | lit _ | erased => simp [Cfg.Check.rhsVars, Cfg.Check.argVars] at hy
   | .fir (.prim op as), _ =>
-    cases op
-    all_goals (first | (simp [Raw.rawFnInstr] at raw; done) | skip)
-    all_goals (cases ‹Src.Width› <;>
-      first | exact raw | simpa [rawPrim, Raw.rawFnInstr] using raw | simp [Raw.rawFnInstr] at raw)
-  | .alloc c args kind, fieldless =>
-    have fieldless : (c.arity == 0) = true := fieldless
-    have admitted : (!(c.arity == 0)) = true := raw
-    rw [fieldless] at admitted
-    exact absurd admitted (by decide)
+    cases hr : rawPrim (tablesOf P pairs) f x op as with
+    | true =>
+      refine .inr ⟨hr, fun hcmp => ?_⟩
+      cases op <;> simp [compareOf] at hcmp
+      all_goals simpa [Raw.instrOk, tablesOf_rawVar] using flows
+    | false =>
+      have hvars : (tablesOf P pairs).rawVar f x = false ∧
+          ∀ y ∈ Cfg.Check.argVars as, (tablesOf P pairs).rawVar f y = false := by
+        cases op with
+        | word w o =>
+          cases w with
+          | w64 =>
+            simp only [rawPrim, Bool.or_eq_false_iff] at hr
+            exact ⟨hr.1, hasRawVar_arg_false hr.2⟩
+          | w8 | w16 | w32 =>
+            simp only [Raw.instrOk, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
+              Cfg.Check.rhsVars] at flows
+            exact flows
+        | natBeq | natBle | natBlt =>
+          simp only [Raw.instrOk, Bool.not_eq_true'] at flows
+          simp only [rawPrim] at hr
+          exact ⟨flows, hasRawVar_arg_false hr⟩
+        | _ =>
+          simp only [Raw.instrOk, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
+            Cfg.Check.rhsVars] at flows
+          exact flows
+      exact .inl ⟨hvars.1, hvars.2, fun op' as' h => by cases h; exact hr⟩
+  | .alloc c args kind, _ =>
+    simp only [Raw.instrOk, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at flows
+    exact .inl ⟨flows.1, flows.2, fun _ _ h => by cases h⟩
   | .fir (.call ..), impossible | .fir (.ctor ..), impossible | .fir (.proj ..), impossible
   | .proj .., impossible => exact False.elim impossible
 
@@ -98,12 +132,9 @@ theorem frame_step {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Progr
   have sourceEffect : Own.evalRhs .rc (ownTables (tablesOf P pairs)) source.env H rhs =
       .ok (value, H') := effect
   have range := consumed_lookup_lt consuming before.lookup
-  have flows : (∀ y, (tablesOf P pairs).rawVar source.fn y = false) ∨
-      RawPure (tablesOf P pairs) source.fn x rhs := by
-    rcases before.cursor.rawCases head accepted rawChecked range with noRaw | raw
-    · exact .inl noRaw
-    · exact .inr (rawPure_of_flows pureRhs raw
-        (before.cursor.instrOk head accepted rawChecked range))
+  have flows : TaggedPure (tablesOf P pairs) source.fn x rhs ∨
+      RawPure (tablesOf P pairs) source.fn x rhs :=
+    pure_cases_of_flows pureRhs (before.cursor.instrOk head accepted rawChecked range)
   obtain ⟨same, result⟩ := cursor_step (source := {source with rest := .bind x rhs :: rest})
     (tablesOf_boolsOk P pairs) pow gcd before.lookup position
     before.words before.raws before.compatible before.bounded supply rfl pureRhs real flows

@@ -148,14 +148,38 @@ theorem Tagged.operandAt_ret {T : Tables} (h : Tagged T) (f g : Fir.FunId) (a : 
     operandAt f (T.rawRet g) a = operand f a := by
   rw [h.ret]; exact operandAt_false f a
 
+/-- When no register of function `f` is raw, no argument list holds one. -/
+theorem hasRawVar_false {T : Tables} {f : Fir.FunId} (noRaw : ∀ y, T.rawVar f y = false) :
+    ∀ as : List Fir.Arg, hasRawVar T f as = false
+  | [] => rfl
+  | .var y :: as => by simp [hasRawVar, noRaw, hasRawVar_false noRaw as]
+  | .lit _ :: as => hasRawVar_false noRaw as
+  | .erased :: as => hasRawVar_false noRaw as
+
+/-- When `hasRawVar` is false, every variable argument is tagged. -/
+theorem hasRawVar_arg_false {T : Tables} {f : Fir.FunId} {as : List Fir.Arg}
+    (h : hasRawVar T f as = false) :
+    ∀ y ∈ Cfg.Check.argVars as, T.rawVar f y = false := by
+  induction as with
+  | nil => intro y hy; simp [Cfg.Check.argVars] at hy
+  | cons a as ih =>
+    cases a with
+    | var z =>
+      simp only [hasRawVar, Bool.or_eq_false_iff] at h
+      intro y hy
+      simp only [Cfg.Check.argVars, List.mem_cons] at hy
+      rcases hy with rfl | hy
+      · exact h.1
+      · exact ih h.2 y hy
+    | lit _ => exact ih h
+    | erased => exact ih h
+
 theorem Tagged.rawPrim {T : Tables} (h : Tagged T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
     (as : List Fir.Arg) : Lower.rawPrim T f x op as = false := by
-  unfold Lower.rawPrim
-  split
-  · simp only [h.var, Bool.false_or, List.any_eq_false]
-    intro a _
-    split <;> simp
-  · rfl
+  cases op with
+  | word w _ => cases w <;> simp [Lower.rawPrim, h.var, hasRawVar_false (h.var f)]
+  | natBeq | natBle | natBlt => exact hasRawVar_false (h.var f) as
+  | _ => rfl
 
 theorem Tagged.instr_prim {T : Tables} (h : Tagged T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
     (as : List Fir.Arg) :
@@ -165,12 +189,10 @@ theorem Tagged.instr_prim {T : Tables} (h : Tagged T) (f : Fir.FunId) (x : Nat) 
 /-- On tables with no raw position, a primitive binding takes today's path. -/
 theorem rawPrim_noRaw {T : Tables} (hR : NoRaw T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
     (as : List Fir.Arg) : rawPrim T f x op as = false := by
-  unfold rawPrim
-  split
-  · simp only [hR.var, Bool.false_or, List.any_eq_false]
-    intro a _
-    split <;> simp
-  · rfl
+  cases op with
+  | word w _ => cases w <;> simp [rawPrim, hR.var, hasRawVar_false (hR.var f)]
+  | natBeq | natBle | natBlt => exact hasRawVar_false (hR.var f) as
+  | _ => rfl
 
 theorem instr_prim_noRaw {T : Tables} (hR : NoRaw T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
     (as : List Fir.Arg) :
@@ -305,6 +327,15 @@ theorem instr_prim_raw {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {a
     instr f T (.bind x (.fir (.prim op as))) = rawPrimCode f T x op as := by
   simp only [instr, h, ↓reduceIte]
 
+theorem rawCmp_false {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {c : Lir.Cond}
+    {as : List Fir.Arg} {st st' : St}
+    (hrun : (rawCmp f T x op c as).run st = .ok (false, st')) :
+    st' = closeSt st (.fail .natOverflow) := by
+  unfold rawCmp at hrun
+  rcases withOperandsAt_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
+  · cases h
+  · exact h
+
 /-- The raw path, where it ends the block, ends it with `fail natOverflow`. -/
 theorem rawPrimCode_false {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
     {st st' : St} (hrun : (rawPrimCode f T x op as).run st = .ok (false, st')) :
@@ -315,6 +346,9 @@ theorem rawPrimCode_false {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim}
     rcases withOperandsAt_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
     · cases h
     · exact h
+  · exact rawCmp_false hrun
+  · exact rawCmp_false hrun
+  · exact rawCmp_false hrun
   · rcases withOperands_run hrun with ⟨_, _, h, _⟩ | ⟨-, -, h⟩
     · cases h
     · exact h

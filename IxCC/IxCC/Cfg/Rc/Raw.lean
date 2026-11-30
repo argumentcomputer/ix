@@ -70,6 +70,9 @@ def argsFit (R : Nat → Bool) : List Bool → List Arg → Bool
 /-- A binding's flows. -/
 def instrOk (L : RawLayout) (C : Cfg.Program) (f : Nat) : Cfg.Instr → Bool
   | .bind _ (.fir (.prim (.word .w64 _) _)) => true
+  | .bind x (.fir (.prim .natBeq _)) => !L.isRaw f x
+  | .bind x (.fir (.prim .natBle _)) => !L.isRaw f x
+  | .bind x (.fir (.prim .natBlt _)) => !L.isRaw f x
   | .bind x (.fir (.arg a)) => argFits (L.isRaw f) (L.isRaw f x) a
   | .bind x (.fir (.call g as)) =>
     argsFit (L.isRaw f) (paramsOf L C g 0) as && (L.isRaw f x == L.retRaw g)
@@ -94,43 +97,16 @@ def blockOk (L : RawLayout) (C : Cfg.Program) (f : Nat) (b : Cfg.Block) : Bool :
 def exportOk (L : RawLayout) (C : Cfg.Program) (f : Nat) : Bool :=
   (paramsOf L C f 0).all (· == false) && !L.retRaw f
 
-/-- Whether the layout gives function `f` a raw register or a raw result. -/
-def hasRaw (L : RawLayout) (f : Nat) : Bool := !(L.vars.getD f []).isEmpty || L.retRaw f
-
-/-- An instruction a function with a raw register may hold: a 64-bit word operation on the raw
-path (a raw destination or a raw operand), a copy into a raw register, a projection, a call (of a
-program function, of a runtime procedure, or an increment, decrement, reset or reuse marker), an
-allocation of a constructor with fields (a call of its wrapper once consumed). The heap
-constructs read and write tagged registers only (`instrOk`; a runtime procedure has no raw
-parameter and no raw result, `rawOk`), and their proofs keep every raw register (step S2 of
-`docs/raw-words-design.md`). Excluded, for a later step (S2b): a tagged copy, a tagged primitive
-and a field-less allocation, pure bindings whose simulation (`Rt.Proof.instr_sim`) says nothing
-of the registers it does not write. -/
-def rawFnInstr (L : RawLayout) (_C : Cfg.Program) (f : Nat) : Cfg.Instr → Bool
-  | .bind x (.fir (.prim (.word .w64 _) as)) => L.isRaw f x || as.any fun
-    | .var y => L.isRaw f y
-    | _ => false
-  | .bind x (.fir (.arg _)) => L.isRaw f x
-  | .bind _ (.proj _ _ _) => true
-  | .bind _ (.fir (.call _ _)) => true
-  | .bind _ (.alloc c _ _) => c.arity != 0
-  | _ => false
-
-/-- Every instruction of the function is one a function with a raw register may hold. -/
-def rawFree (L : RawLayout) (C : Cfg.Program) (f : Nat) (fd : Cfg.Fun) : Bool :=
-  fd.blocks.all fun b => b.body.all (rawFnInstr L C f)
-
 /-- One function's part of the check. -/
 def funOk (L : RawLayout) (C : Cfg.Program) (f : Nat) (fd : Cfg.Fun) : Bool :=
-  fd.blocks.all (blockOk L C f) && (!hasRaw L f || rawFree L C f fd)
+  fd.blocks.all (blockOk L C f)
 
 /-- **The native flow check of a raw layout over the program it lowers.** A function in `rets`
 returns its result as a raw word: every `ret` of it returns a raw register or a literal
 (`termOk`), every call of it binds a raw destination (`instrOk`), every tail call between
 functions keeps the flag (`termOk`), and it is not exported (`exportOk`). Only a function of the
 program returns a raw word: a runtime procedure (a marker or a wrapper, `size` and above)
-returns a tagged one, so a heap construct's destination is tagged. A function with a raw
-register or result holds only the instructions `rawFnInstr` admits (`funOk`, `hasRaw`). -/
+returns a tagged one, so a heap construct's destination is tagged. -/
 def rawOk (L : RawLayout) (C : Cfg.Program) : Bool :=
   (List.range C.size).all (fun f =>
     match C.fun? f with
@@ -208,6 +184,9 @@ def paramNames (P : Program) (g b : Nat) : List Nat :=
 
 def demoteInstr (P : Program) (f : Nat) : Cfg.Instr → Demote
   | .bind _ (.fir (.prim (.word .w64 _) _)) => {}
+  | .bind x (.fir (.prim .natBeq _)) => if P.raw.isRaw f x then { vars := [(f, x)] } else {}
+  | .bind x (.fir (.prim .natBle _)) => if P.raw.isRaw f x then { vars := [(f, x)] } else {}
+  | .bind x (.fir (.prim .natBlt _)) => if P.raw.isRaw f x then { vars := [(f, x)] } else {}
   | .bind x (.fir (.arg a)) =>
     let r := P.raw.isRaw f x
     if argFits (P.raw.isRaw f) r a then {} else
@@ -244,18 +223,12 @@ def demoteExport (P : Program) (f : Nat) : Demote :=
   { vars := (paramNames P f 0).filter (P.raw.isRaw f) |>.map (f, ·)
     rets := if P.raw.retRaw f then [f] else [] }
 
-/-- A function with an instruction `rawFnInstr` excludes loses every raw register and its raw
-result. -/
-def demoteHeap (P : Program) (f : Nat) (fd : Cfg.Fun) : Demote :=
-  if rawFree P.raw P.base f fd then {} else
-    { vars := (P.raw.vars.getD f []).map (f, ·), rets := if P.raw.retRaw f then [f] else [] }
-
 def demotions (P : Program) : Demote :=
   let funs := (List.range P.base.size).foldl (fun acc f =>
     match P.base.fun? f with
-    | some fd => (fd.blocks.foldl (fun acc b =>
+    | some fd => fd.blocks.foldl (fun acc b =>
         (b.body.foldl (fun acc i => acc.append (demoteInstr P f i)) acc).append (demoteTerm P f b.term))
-          acc).append (demoteHeap P f fd)
+          acc
     | none => acc) {}
   P.base.exports.foldl (fun acc f => acc.append (demoteExport P f)) funs
 

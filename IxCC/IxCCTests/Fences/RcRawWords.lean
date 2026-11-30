@@ -3,6 +3,7 @@ import IxCC.Cfg.Rc.Proof.Native.RawFacts
 import IxCC.Cfg.Rc.Proof.Native.CodeContract
 import IxCC.Cfg.Rc.Proof.Owned.Admission
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarConsumed
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedSwitch
 import IxCC.Cfg.Rc.Proof.Physical.TailCall
 import IxCC.Cfg.Rc.Proof.Physical.Edge
 import IxCC.Cfg.Rc.Proof.Check
@@ -47,16 +48,22 @@ verbatim. -/
 /-- info: 'IxCC.Rt.Proof.Tagged.operandAt_ret' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.Tagged.operandAt_ret
 
-/-- info: 'IxCC.Rt.Proof.Tagged.rawPrim' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.hasRawVar_false' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.hasRawVar_false
+
+/-- info: 'IxCC.Rt.Proof.hasRawVar_arg_false' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.hasRawVar_arg_false
+
+/-- info: 'IxCC.Rt.Proof.Tagged.rawPrim' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.Tagged.rawPrim
 
-/-- info: 'IxCC.Rt.Proof.Tagged.instr_prim' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.Tagged.instr_prim' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.Tagged.instr_prim
 
-/-- info: 'IxCC.Rt.Proof.rawPrim_noRaw' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.rawPrim_noRaw' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.rawPrim_noRaw
 
-/-- info: 'IxCC.Rt.Proof.instr_prim_noRaw' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Rt.Proof.instr_prim_noRaw' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.instr_prim_noRaw
 
 /-- info: 'IxCC.Rt.Proof.instr_prim_tagged' depends on axioms: [propext] -/
@@ -64,6 +71,9 @@ verbatim. -/
 
 /-- info: 'IxCC.Rt.Proof.instr_prim_raw' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.instr_prim_raw
+
+/-- info: 'IxCC.Rt.Proof.rawCmp_false' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.rawCmp_false
 
 /-- info: 'IxCC.Rt.Proof.rawPrimCode_false' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.rawPrimCode_false
@@ -82,6 +92,9 @@ verbatim. -/
 
 /-- info: 'IxCC.Rt.Proof.withOperandsAt_mono' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.withOperandsAt_mono
+
+/-- info: 'IxCC.Rt.Proof.rawCmp_mono' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.rawCmp_mono
 
 /-- info: 'IxCC.Rt.Proof.rawPrimCode_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.rawPrimCode_mono
@@ -223,8 +236,14 @@ verbatim. -/
 
 /-! The physical proofs over raw registers (session 3): the raw path of a 64-bit word operation and a raw copy (`Bridge.Scalar`), the flow check at a cursor, a runtime procedure, an entry and an edge (`Native.Spec`), and the candidate at its layout. -/
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_word' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_word
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_cases' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_cases
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.cmp_sem_raw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.cmp_sem_raw
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.evalArgs_two_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.evalArgs_two_inv
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.argsFit_rawFlag' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.argsFit_rawFlag
@@ -253,32 +272,26 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawWord_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawWord_sim
 
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawCmp_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawCmp_sim
+
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawCopy_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawCopy_sim
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.raw_pure_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.raw_pure_sim
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_of_noRaw' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_of_noRaw' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_of_noRaw
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPure_of_flows' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPure_of_flows
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.taggedPure_of_noRaw' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.taggedPure_of_noRaw
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.funOk_raw' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.funOk_raw
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.pure_cases_of_flows' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.pure_cases_of_flows
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.fusable_noRaw' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.fusable_noRaw
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.rawCases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.rawCases
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.rawCases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.rawCases
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.noRaw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.noRaw
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_switch_omit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.fused_switch_omit
 
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.termOk_source' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.termOk_source

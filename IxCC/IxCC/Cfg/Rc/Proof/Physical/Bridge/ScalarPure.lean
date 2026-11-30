@@ -20,7 +20,8 @@ theorem arg_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {D 
   intro P H ρ ρl mem v H' hρ hr
   obtain ⟨rfl, hv⟩ := evalRhs_arg (T := ownTables T) hr
   obtain ⟨w, hw, hrel, -⟩ := operand_rel hρ hop hlive hv
-  exact ⟨rfl, ρl.insert x w, by simp only [lir_eval, hw], hρ.insert hx hrel⟩
+  exact ⟨rfl, ρl.insert x w, by simp only [lir_eval, hw], hρ.insert hx hrel,
+    fun y _ hyx => Lir.env_insert_ne _ _ (Ne.symm hyx)⟩
 
 theorem fieldless_alloc_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {D : Nat → Prop} {sup : Nat}
     {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock} (hF : lp.funcs[fn]? = some F)
@@ -39,7 +40,8 @@ theorem fieldless_alloc_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx
     have pureEffect : Own.evalRhs .immortal (ownTables T) ρ H (.alloc c as κ) = .ok (v, H') := by
       simpa only [Own.evalRhs, fieldless, ↓reduceIte] using hr
     obtain ⟨vs, hvs, hvlen, ⟨-, rfl, rfl⟩ | ⟨hfl', -⟩⟩ := evalRhs_alloc pureEffect
-    · refine ⟨rfl, ρl.insert x (ctor0Word c.tag), by simp only [lir_eval], ?_⟩
+    · refine ⟨rfl, ρl.insert x (ctor0Word c.tag), by simp only [lir_eval], ?_,
+        fun y _ hyx => Lir.env_insert_ne _ _ (Ne.symm hyx)⟩
       exact hρ.insert hx ⟨rfl, hok, hfl⟩
     · rw [hfl] at hfl'; cases hfl'
   · simp [fieldless] at hfl

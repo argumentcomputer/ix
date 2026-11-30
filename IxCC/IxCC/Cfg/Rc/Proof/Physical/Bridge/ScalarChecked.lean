@@ -29,7 +29,7 @@ theorem prim_natAdd {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     cases hs
     simp only [Lir.Arg.eval_imm, Option.some.injEq] at hb
     subst hb
-    refine ⟨rfl, ρl, wa, wbi - 1, rfl, ha, rfl, fun hc => hρ.insert hx ?_⟩
+    refine ⟨rfl, ρl, wa, wbi - 1, rfl, ha, rfl, fun hc => ⟨hρ.insert hx ?_, fun y _ hyx => by regs_ne⟩⟩
     exact natAdd_word (natAdd_operands hwa hwb).2 hc
   | v yb =>
     cases la with
@@ -43,7 +43,7 @@ theorem prim_natAdd {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
       cases hs
       simp only [Lir.Arg.eval_imm, Option.some.injEq] at ha
       subst ha
-      refine ⟨rfl, ρl, wb, wai - 1, rfl, hb, rfl, fun hc => hρ.insert hx ?_⟩
+      refine ⟨rfl, ρl, wb, wai - 1, rfl, hb, rfl, fun hc => ⟨hρ.insert hx ?_, fun y _ hyx => by regs_ne⟩⟩
       have := (natAdd_operands hwa hwb).1
       exact natAdd_word (by omega) hc
     | v ya =>
@@ -59,7 +59,7 @@ theorem prim_natAdd {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
       have hb' : ρl[yb]? = some wb := hb
       have hya := hra ya rfl
       refine ⟨rfl, ρl.insert st.fresh (wb - 1), wa, wb - 1, by simp only [lir_eval, hb'], ?_, by simp,
-        fun hc => (hρ.temp hsup _).insert hx ?_⟩
+        fun hc => ⟨(hρ.temp hsup _).insert hx ?_, fun y hy hyx => by regs_ne⟩⟩
       · simp (disch := omega) only [Lir.Arg.eval_v, Lir.env_insert_get, if_neg, ha']
       · exact natAdd_word (natAdd_operands hwa hwb).2 hc
 
@@ -105,7 +105,8 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl,
         by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
       intro hovf
-      refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
+      refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_,
+        fun y hy hyx => by regs_ne⟩
       refine (((hρ.temp hsup _).temp (by omega) _).temp (by omega) _).insert hx ?_
       exact natMul_ovf_word hwa hwb hovf
     cases lb with
@@ -134,7 +135,8 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         refine ⟨ρl, wa, 0x16a09e667, rfl, ha, rfl, ?_⟩
         intro hfl
         simp only [Lir.holds_ugt, decide_eq_false_iff_not] at hfl
-        refine ⟨_, by simp (disch := omega) only [lir_eval, ha', ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
+        refine ⟨_, by simp (disch := omega) only [lir_eval, ha', ↓reduceIte, if_neg, f0]; try rfl, ?_,
+          fun y hy hyx => by regs_ne⟩
         refine (((hρ.temp hsup _).temp (by omega) _).temp (by omega) _).insert hx ?_
         have hwab : wa = wb := Option.some.inj (ha'.symm.trans hb')
         exact natMulSq_word hwa hwb hwab hfl
@@ -166,7 +168,7 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         refine ⟨ρl, wb, 0x7fffffffffffffff, rfl, hb, rfl, ?_⟩
         intro hfl
         simp only [Lir.holds_ugt, decide_eq_false_iff_not] at hfl
-        refine ⟨_, by simp only [lir_eval, hb']; try rfl, hρ.insert hx ?_⟩
+        refine ⟨_, by simp only [lir_eval, hb']; try rfl, hρ.insert hx ?_, fun y _ hyx => by regs_ne⟩
         exact natMul2_addr_word hwb hfl
       | imm wbi =>
         lower_run at hrun
@@ -187,7 +189,7 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         refine ⟨ρl, wbi, 0x7fffffffffffffff, rfl, rfl, rfl, ?_⟩
         intro hfl
         simp only [Lir.holds_ugt, decide_eq_false_iff_not] at hfl
-        refine ⟨_, by simp only [lir_eval]; try rfl, hρ.insert hx ?_⟩
+        refine ⟨_, by simp only [lir_eval]; try rfl, hρ.insert hx ?_, fun y _ hyx => by regs_ne⟩
         exact natMul2_word hwb hfl
     · have hw5' : (wai == 5) = false := by simpa using hw5
       by_cases hw7 : wai = 7
@@ -213,7 +215,7 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
           refine ⟨ρl, wb, 0x5555555555555555, rfl, hb, rfl, ?_⟩
           intro hfl
           simp only [Lir.holds_ugt, decide_eq_false_iff_not] at hfl
-          refine ⟨_, by simp only [lir_eval, hb']; try rfl, hρ.insert hx ?_⟩
+          refine ⟨_, by simp only [lir_eval, hb']; try rfl, hρ.insert hx ?_, fun y _ hyx => by regs_ne⟩
           exact natMul3_addr_word hwb hfl
         | imm wbi =>
           lower_run at hrun
@@ -234,7 +236,7 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
           refine ⟨ρl, wbi, 0x5555555555555555, rfl, rfl, rfl, ?_⟩
           intro hfl
           simp only [Lir.holds_ugt, decide_eq_false_iff_not] at hfl
-          refine ⟨_, by simp only [lir_eval]; try rfl, hρ.insert hx ?_⟩
+          refine ⟨_, by simp only [lir_eval]; try rfl, hρ.insert hx ?_, fun y _ hyx => by regs_ne⟩
           exact natMul3_word hwb hfl
       · have hw7' : (wai == 7) = false := by simpa using hw7
         lower_run at hrun
@@ -255,7 +257,8 @@ theorem prim_natMul {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
           simp (disch := omega) only [lir_eval, hb, ↓reduceIte, if_neg, f0]; try rfl,
           rfl, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
         intro hovf
-        refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
+        refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_,
+          fun y hy hyx => by regs_ne⟩
         refine ((hρ.temp hsup _).temp (by omega) _).insert hx ?_
         exact natMul_ovf_word hwa hwb hovf
 
@@ -299,7 +302,8 @@ theorem prim_natShl {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
         f0]; try rfl, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, rfl, ?_⟩
     intro hfl
     simp only [Lir.holds_ne, decide_eq_false_iff_not, Decidable.not_not] at hfl
-    refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
+    refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_,
+      fun y hy hyx => by repeat rw [Lir.env_insert_ne _ _ (by omega)]⟩
     refine (((((((((hρ.temp hsup _).temp (by omega) _).temp (by omega) _).temp (by omega) _).temp (by omega) _).temp
       (by omega) _).temp (by omega) _).temp (by omega) _).temp (by omega) _).insert hx ?_
     show natWord (p * 2 ^ q) = some _
@@ -331,7 +335,8 @@ theorem prim_natShl {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
       by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, rfl, ?_⟩
     intro hfl
     simp only [Lir.holds_ne, decide_eq_false_iff_not, Decidable.not_not] at hfl
-    refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_⟩
+    refine ⟨_, by simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg, f0]; try rfl, ?_,
+      fun y hy hyx => by repeat rw [Lir.env_insert_ne _ _ (by omega)]⟩
     refine ((((((((hρ.temp hsup _).temp (by omega) _).temp (by omega) _).temp (by omega) _).temp (by omega) _).temp
       (by omega) _).temp (by omega) _).temp (by omega) _).insert hx ?_
     show natWord (p * 2 ^ q) = some _

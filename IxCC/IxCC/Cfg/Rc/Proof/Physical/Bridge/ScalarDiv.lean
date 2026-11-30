@@ -146,7 +146,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     rw [hsem] at hs; cases hs
     obtain ⟨c, ρl', hstar, hx', hfr⟩ := divModVar_star hF hH (.inl rfl) hrun' hC hl ho hsup ha hb hwa hwb hra
       (hrb yb rfl) (wz := 1) rfl
-    refine .inl ⟨c, ρl', hstar, ?_⟩
+    refine .inl ⟨c, ρl', hstar, ?_, hfr⟩
     have hwn : natWord (if q = 0 then 0 else p / q) = some (if q = 0 then (1 : Word) else
         (wa >>> 1) / (wb >>> 1) + (wa >>> 1) / (wb >>> 1) + 1) := by
       by_cases hq : q = 0
@@ -279,7 +279,7 @@ theorem prim_natMod {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     rw [hsem] at hs; cases hs
     obtain ⟨c, ρl', hstar, hx', hfr⟩ := divModVar_star hF hH (.inr rfl) hrun' hC hl ho hsup ha hb hwa hwb hra
       (hrb yb rfl) (wz := wa) ha
-    refine .inl ⟨c, ρl', hstar, ?_⟩
+    refine .inl ⟨c, ρl', hstar, ?_, hfr⟩
     have hwn : natWord (if q = 0 then p else p % q) = some (if q = 0 then wa else
         (wa >>> 1) % (wb >>> 1) + (wa >>> 1) % (wb >>> 1) + 1) := by
       by_cases hq : q = 0

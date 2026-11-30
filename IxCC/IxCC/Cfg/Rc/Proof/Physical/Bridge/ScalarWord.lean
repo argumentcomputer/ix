@@ -67,7 +67,7 @@ theorem rhsSim_of_core {T : Tables} {lp : Lir.Program} {ctx : Word} {D : Nat →
         subst hres
         rcases hc ρl mem rest ns ws n hws (Rt.Proof.natArgs_words (fun h => h) hrel hn) hreads hs with
           ⟨c, ρl', w, hstar, hw, hρx, hρy⟩ | hfail
-        · exact .inl ⟨c, ρl', hstar, envRel_insert_frame hρ hx hρx hw hρy⟩
+        · exact .inl ⟨c, ρl', hstar, envRel_insert_frame hρ hx hρx hw hρy, hρy⟩
         · exact .inr hfail
 
 /-- **The `Nat` code transfers** on this route, as `Rt.Proof.rhsSim_of_nat` on the immortal one. -/

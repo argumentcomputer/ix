@@ -4,9 +4,9 @@ import IxCC.Cfg.Rc.Proof.Native.Cursor
 
 /-! Execute the actual lowering receipt at the current source instruction.
 The dynamic environment covers the full source map; fusion may omit the last
-comparison. No emitted-code or successful-operand hypothesis is required. A function with a raw
-register holds only pure bindings on the raw path (`RawPure`, from the accepted flow check); a
-function without one takes the tagged lowering. -/
+comparison. No emitted-code or successful-operand hypothesis is required. A pure binding
+is either tagged (`TaggedPure`, simulated over `Omit` with its frame condition keeping raw
+registers) or on the raw path (`RawPure`). -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar
 open IxCC IxCC.Rt IxCC.Rt.Proof IxCC.Rt.Lower
@@ -28,7 +28,7 @@ theorem cursor_step {T : Tables} (bools : BoolsOk T) {P : Cfg.Program}
     (supply : bound ≤ supOf fd)
     {x : Nat} {rhs : Own.Rhs} {tail : List Cfg.Instr}
     (head : source.rest = .bind x rhs :: tail) (pureRhs : PureRhs rhs) (real : x < bound)
-    (flows : (∀ y, T.rawVar source.fn y = false) ∨ RawPure T source.fn x rhs)
+    (flows : TaggedPure T source.fn x rhs ∨ RawPure T source.fn x rhs)
     {H H' : Own.Heap} {value : Own.RVal}
     (effect : Own.evalRhs .rc (ownTables T) source.env H rhs = .ok (value, H'))
     (mem : X86.Memory) (context : Word) (callers : List Lir.Frame) :
@@ -61,12 +61,10 @@ theorem cursor_step {T : Tables} (bools : BoolsOk T) {P : Cfg.Program}
     obtain ⟨y, op, alts, default, equal, rfl, comparison, term⟩ := fused_last fused body
     simp only [Cfg.Instr.bind.injEq] at equal
     obtain ⟨rfl, rfl⟩ := equal
-    have noRaw : ∀ y, T.rawVar source.fn y = false := by
-      rcases flows with noRaw | rawPure
-      · exact noRaw
-      · obtain ⟨o, rfl⟩ := rawPrim_word rawPure
-        simp [compareOf] at comparison
-    have related := EnvRel.of_fused (words.toFused noRaw) ctors
+    have taggedX : T.rawVar source.fn x = false := by
+      rcases flows with taggedPure | rawPure
+      · exact taggedPure.1
+      · exact rawPure.2 (by simp [comparison])
     have omitted : Fused T fd x :=
       ⟨source.blk, block, pre, cond, a, b, alts, default, blockLookup, fused, term⟩
     obtain ⟨_, values, args, result⟩ := evalRhs_prim effect
@@ -76,9 +74,14 @@ theorem cursor_step {T : Tables} (bools : BoolsOk T) {P : Cfg.Program}
       subst y
       exact live x (by simpa [Cfg.Check.rhsVars] using member) omitted
     let after : Lir.Frame := { target with dsts := [] }
-    obtain ⟨afterWords, afterCtors⟩ := (related.insert_dead real omitted (v := value)).to_fused
-    refine .inl ⟨0, after, rfl, .refl _, ?_, afterWords.ofFused, RawWords.of_noRaw noRaw,
-      afterCtors, bounded.insert x valueBound, ?_⟩
+    have afterCtors : FusedCtorOk T (Fused T fd) (source.env.insert x value) := by
+      intro z v found notFused
+      rw [Src.NatMap.get?_insert] at found
+      split at found
+      · rename_i eq; subst eq; exact absurd omitted notFused
+      · exact ctors z v found notFused
+    refine .inl ⟨0, after, rfl, .refl _, ?_, words.bind_omitted real (.inl omitted) value,
+      raws.insert_dead taggedX value, afterCtors, bounded.insert x valueBound, ?_⟩
     · refine ⟨fd, block, function, starts, off, chunk, state, final,
         lookup, blockLookup, targetLookup, layout, start, held, ?_, extension, labeled, opened, fresh,
         ⟨pre ++ [.bind x (.fir (.prim op [a, b]))], by simpa using body⟩, fn, label, pos⟩
@@ -108,17 +111,30 @@ theorem cursor_step {T : Tables} (bools : BoolsOk T) {P : Cfg.Program}
           FusedCtorOk T (Fused T fd) (source.env.insert x value)) ∨
           Sem.Fails (Lir.semStep lp)
             (Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers) := by
-        rcases flows with noRaw | rawPure
-        · have related := EnvRel.of_fused (words.toFused noRaw) ctors
-          have simulation := instr_sim bools noRaw targetLookup held pow gcd pureRhs lowered nextExt
-            labeled opened (Nat.le_trans supply fresh) real live (ctx := context)
+        rcases flows with ⟨taggedX, taggedVars, notRawPrim⟩ | rawPure
+        · have omitCtors : FusedCtorOk T (Omit T source.fn fd) source.env :=
+            fun z v found notOmitted => ctors z v found (fun omitted => notOmitted (.inl omitted))
+          have related := EnvRel.of_fused words omitCtors
+          have liveOmit : ∀ y ∈ Cfg.Check.rhsVars rhs, ¬ Omit T source.fn fd y :=
+            fun y member => omit_live (live y member) (taggedVars y member)
+          have simulation := instr_sim bools targetLookup held pow gcd pureRhs taggedX notRawPrim
+            lowered nextExt labeled opened (Nat.le_trans supply fresh) real liveOmit (ctx := context)
           rcases simulation addresses H source.env target.env mem callers value H' related effect with
-            ⟨charge, registers, trace, afterRelated⟩ | failed
-          · obtain ⟨afterWords, afterCtors⟩ := afterRelated.to_fused
-            exact .inl ⟨charge, registers, trace, afterWords.ofFused, RawWords.of_noRaw noRaw,
-              afterCtors⟩
+            ⟨charge, registers, trace, afterRelated, frame⟩ | failed
+          · obtain ⟨afterWords, afterOmitCtors⟩ := afterRelated.to_fused
+            have afterCtors : FusedCtorOk T (Fused T fd) (source.env.insert x value) := by
+              intro z v found notFused
+              rw [Src.NatMap.get?_insert] at found
+              split at found
+              · rename_i eq
+                subst eq
+                refine afterOmitCtors z v (by rw [Src.NatMap.get?_insert_self]; exact found) ?_
+                exact omit_live notFused taggedX
+              · exact ctors z v found notFused
+            exact .inl ⟨charge, registers, trace, afterWords,
+              raws.insert_tagged words.dom taggedX value frame, afterCtors⟩
           · exact .inr failed
-        · rcases raw_pure_sim targetLookup held rawPure lowered nextExt labeled opened
+        · rcases raw_pure_sim bools targetLookup held rawPure lowered nextExt labeled opened
               (Nat.le_trans supply fresh) real live words raws effect with
             ⟨charge, registers, trace, afterWords, afterRaws, compatible⟩ | failed
           · exact .inl ⟨charge, registers, trace, afterWords, afterRaws, ctors.bind x compatible⟩
