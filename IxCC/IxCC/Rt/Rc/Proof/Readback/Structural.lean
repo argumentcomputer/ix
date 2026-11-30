@@ -62,7 +62,9 @@ theorem readback_toFir {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory
         (by omega) (by omega) (by omega) (by omega)
         signature (length.trans hlen) hpos]
       rw [fields_readback tys body.fields 0 length fun j t v ht hv => ?_]
-      · simp only [Own.toFir, Own.Heap.cell?, cell]
+      · have notNat : Own.natCell? mode body = none :=
+          Own.natCell?_of_ctor_ne (fun he => by rw [he] at hpos; simp [Own.natInfo] at hpos)
+        simp only [Own.toFir, Own.Heap.cell?, cell, notNat]
         cases hfs : Own.toFirList H fuel body.fields with
         | none => simp
         | some fs =>

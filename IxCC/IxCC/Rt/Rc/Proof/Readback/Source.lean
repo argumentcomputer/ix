@@ -99,7 +99,7 @@ theorem toFirList_rel {H : Heap} {fuel : Nat} :
         subst logical
         exact .cons hv (toFirList_rel ht)
 
-theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
+theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} (scanned : Scanned H) :
     ∀ fuel {v : RVal} {value : Fir.Val} {ty : FoTy} {source target : Sem.Obs},
       Own.toFir H fuel v = some value → SourceTree table sig ty value source target →
       Typed sig H ty v := by
@@ -148,6 +148,8 @@ theorem typed_of_tree {table : List Lam.CtorInfo} {sig : Sig} {H : Heap} :
       simp only [Own.toFir] at den
       split at den
       · next refs mode body cell =>
+        simp only [Own.natCell?_of_ctor_ne (m := mode)
+          (Own.ne_natInfo_of_nscalar (scanned _ _ _ _ cell))] at den
         obtain ⟨values, hv, he⟩ := Option.map_eq_some_iff.mp den
         subst value
         cases tree with
@@ -176,7 +178,7 @@ theorem source_readback_region {table : List Lam.CtorInfo} {sig : Sig}
     Fir.obsV logical = some source ∧ Rt.readback sig (regionBytes/8) mem ty word = some target := by
   have observations := tree.observations
   refine ⟨observations.1, ?_⟩
-  rw [readback_region heap scanned partition ordered region den (typed_of_tree _ den tree) represented]
+  rw [readback_region heap scanned partition ordered region den (typed_of_tree scanned _ den tree) represented]
   exact observations.2
 
 

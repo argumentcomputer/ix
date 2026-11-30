@@ -67,8 +67,9 @@ private theorem proj_asCtor_field_noPriv {H : Own.Heap} {K : Lam.Known} {priv : 
       cases cell with
       | dead => simp [Own.RVal.asCtor, hk] at hc
       | live rc m b =>
-        have hbf : b.fields = fields :=
-          (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor, hk] using hc))).2
+        rcases Own.Proof.asCtor_live_inv hk hc with ⟨n, -, hpeel⟩ | ⟨-, -, hbf⟩
+        · obtain ⟨_, hv⟩ := Own.Proof.natPeel_fields hpeel _ hm
+          cases hv
         rw [← hbf] at hm
         exact Own.Rc.fields_avoid (he l hl) hk hm
   | lit lit =>

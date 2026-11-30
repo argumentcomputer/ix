@@ -26,13 +26,39 @@ theorem action_outcome (ρ : Own.Env) (H : Own.Heap) (a : Action) :
       | none => exact Or.inl (by simp [Own.Plain.evalAction, hx, he, Sem.Result.ofOption])
       | some H' => exact Or.inr ⟨H', by simp [Own.Plain.evalAction, hx, he, Sem.Result.ofOption]⟩
 
+/-- A scalar primitive (`Own.Plain.evalPrim`) returns a value or is stuck. -/
+theorem evalPrim_outcome (T : Own.Tables) (H : Own.Heap) (op : Lam.Prim) (vs : List Own.RVal) :
+    Own.Plain.evalPrim T H op vs = .stuck ∨ ∃ p, Own.Plain.evalPrim T H op vs = .ok p := by
+  unfold Own.Plain.evalPrim
+  split
+  · split
+    · split
+      · exact Or.inr ⟨_, rfl⟩
+      · exact Or.inr ⟨_, rfl⟩
+    · split
+      · generalize Own.ctor0Of _ _ = o
+        cases o with
+        | none => exact Or.inl rfl
+        | some u => exact Or.inr ⟨_, rfl⟩
+      · exact Or.inl rfl
+    · exact Or.inl rfl
+  · exact Or.inl rfl
+
 /-- A right-hand side other than an array primitive returns a value or is stuck. -/
 theorem rhs_outcome_scalar (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : Fir.Rhs}
     (hr : r.isArrPrim = false) :
     Own.Plain.evalRhs T ρ H r = .stuck ∨ ∃ p, Own.Plain.evalRhs T ρ H r = .ok p := by
-  have outcomes := Cfg.Proof.evalRhs_cases .rc T ρ H (Own.immRhs r)
-  rw [Own.Plain.evalRhs_of_not_arr T ρ H hr]
-  cases r <;> simpa only [Own.immRhs] using outcomes
+  cases r with
+  | prim op args =>
+    have hna : op.isArr = false := hr
+    rw [Own.Plain.evalRhs_prim T ρ H hna]
+    cases Own.evalArgs ρ args with
+    | none => exact Or.inl rfl
+    | some vs =>
+      simpa only [Sem.Result.ofOption, Sem.Result.bind_ok] using evalPrim_outcome T H op vs
+  | _ =>
+    rw [Own.Plain.evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)]
+    exact Cfg.Proof.evalRhs_cases .rc T ρ H _
 
 /-- A right-hand side returns a value, is stuck, or traps: an array primitive's index out of
 range (`Own.Plain.evalArr`). -/

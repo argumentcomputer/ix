@@ -85,28 +85,39 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
       have hargs : Own.evalArgs fr.env args = some vs := Cfg.Proof.evalArgs_sub env hvs
       exact ⟨after, step_arr_ok cursor hargs effect, afterAt⟩
   | false =>
-    have ordinary : ∀ f args, Own.immRhs rhs ≠ .fir (.call f args) := by
-      cases rhs <;> simp_all [Own.immRhs]
-    have unreserved : reserved P.base.size (.bind x (Own.immRhs rhs)) = false := by
-      cases rhs <;> simp_all [Own.immRhs, reserved]
-    have nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs rhs)) = false := by
-      cases rhs <;> simp_all [Own.immRhs, isReuseOp]
-    have nonArr : isArrInstr (.bind x (Own.immRhs rhs)) = false := by
-      cases rhs with
-      | prim op args =>
-        cases op with
-        | arr _ => simp [Fir.Rhs.isArrPrim, Lam.Prim.isArr] at hArr
-        | _ => rfl
-      | _ => rfl
-    have effectOwn : Own.evalRhs .rc { ctors := F.ctors, known := F.known } ρ H (Own.immRhs rhs) = .ok (v, H') := by
-      rw [Own.Plain.evalRhs_of_not_arr _ _ _ hArr] at effect
-      cases rhs <;> simpa only [Own.immRhs] using effect
     have tables := generate_tables (checkProgram_parts (checkScopedProgram_parts checked).1).2
-    have targetEffect : Own.evalRhs .rc P.base.tables fr.env H (Own.immRhs rhs) = .ok (v, H') := by
-      rw [tables]
-      exact Cfg.Proof.evalRhs_sub_ok env effectOwn
-    refine ⟨after, ?_, afterAt⟩
-    rw [step_ordinary cursor unreserved nonReuse nonArr, Cfg.Proof.step_run_bind cursor ordinary, targetEffect]
+    cases hprim : isPrimInstr (.bind x (Own.immRhs rhs)) with
+    | true =>
+      -- a scalar primitive: `primStep` (`Own.Plain.evalPrim`)
+      obtain ⟨op, args, rfl⟩ : ∃ op args, rhs = .prim op args := by
+        cases rhs <;> first | exact ⟨_, _, rfl⟩ | simp [isPrimInstr, Own.immRhs] at hprim
+      have hna : op.isArr = false := hArr
+      rw [Own.Plain.evalRhs_prim _ _ _ hna] at effect
+      cases hvs : Own.evalArgs ρ args with
+      | none => simp [hvs, Result.ofOption, Result.bind] at effect
+      | some vs =>
+        simp only [hvs, Result.ofOption, Result.bind_ok] at effect
+        have hargs : Own.evalArgs fr.env args = some vs := Cfg.Proof.evalArgs_sub env hvs
+        rw [← tables] at effect
+        exact ⟨after, step_prim_ok cursor hna hargs effect, afterAt⟩
+    | false =>
+      have hnp : ∀ op args, rhs ≠ .prim op args := fun op args h => by
+        subst h; simp [isPrimInstr, Own.immRhs] at hprim
+      have ordinary : ∀ f args, Own.immRhs rhs ≠ .fir (.call f args) := by
+        cases rhs <;> simp_all [Own.immRhs]
+      have unreserved : reserved P.base.size (.bind x (Own.immRhs rhs)) = false := by
+        cases rhs <;> simp_all [Own.immRhs, reserved]
+      have nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs rhs)) = false := by
+        cases rhs <;> simp_all [Own.immRhs, isReuseOp]
+      have nonPrim : isPrimInstr (.bind x (Own.immRhs rhs)) = false := hprim
+      have effectOwn : Own.evalRhs .rc { ctors := F.ctors, known := F.known } ρ H (Own.immRhs rhs) = .ok (v, H') := by
+        rw [Own.Plain.evalRhs_of_not_prim _ _ _ hnp] at effect
+        cases rhs <;> simpa only [Own.immRhs] using effect
+      have targetEffect : Own.evalRhs .rc P.base.tables fr.env H (Own.immRhs rhs) = .ok (v, H') := by
+        rw [tables]
+        exact Cfg.Proof.evalRhs_sub_ok env effectOwn
+      refine ⟨after, ?_, afterAt⟩
+      rw [step_ordinary cursor unreserved nonReuse nonPrim, Cfg.Proof.step_run_bind cursor ordinary, targetEffect]
 
 /-- An array primitive whose index is out of range traps in the counted Cfg. -/
 theorem At.bind_trap {F : Fir.Program} {P : Program}

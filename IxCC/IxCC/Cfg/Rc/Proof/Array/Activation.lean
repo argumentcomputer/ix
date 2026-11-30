@@ -48,6 +48,21 @@ def ArrHeapCtorOk (tables : RTables) (heap : Heap) : Prop :=
   ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
     ArrBodyCtorOk tables body
 
+/-- No live cell of an `ArrHeapCtorOk` heap is a natural's leaf cell: a table constructor is not
+`Own.natInfo` (`natCell?_of_table`), nor is an array's `Fir.arrInfo`. -/
+theorem ArrHeapCtorOk.ne_natInfo {tables : RTables} {heap : Heap} (h : ArrHeapCtorOk tables heap) :
+    ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
+      body.ctor ≠ Own.natInfo := by
+  intro location refs mode body hc he
+  rcases (h location refs mode body hc).1 with ⟨hok, _⟩ | ⟨hctor, _⟩
+  · exact Own.ne_natInfo_of_nscalar (Own.ofKey_nscalar hok.table) he
+  · rw [he] at hctor; simp [Own.natInfo, Fir.arrInfo] at hctor
+
+theorem ArrHeapCtorOk.noNat {tables : RTables} {heap : Heap} (h : ArrHeapCtorOk tables heap) :
+    ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
+      Own.natCell? mode body = none := fun location refs mode body hc =>
+  Own.natCell?_of_ctor_ne (h.ne_natInfo location refs mode body hc)
+
 /-- Environment compatibility for non-fused variables on the certified RC array route. -/
 def ArrFusedCtorOk (tables : RTables) (F : Nat → Prop) (env : Own.Env) : Prop :=
   ∀ x value, env.get? x = some value → ¬ F x → ArrValueCtorOk tables value
@@ -309,7 +324,7 @@ theorem ArrHeapCtorOk.evalAction {tables : RTables} {ρ : Own.Env} {H H' : Heap}
 
 /-- Every `Own.Plain.evalArr` preserves `ArrHeapCtorOk` and returns an `ArrValueCtorOk` value. -/
 theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
-    {vs : List RVal} {res : RVal}
+    {vs : List RVal} {res : RVal} (supported : supportedArrOp op = true)
     (before : ArrHeapCtorOk tables H) (hvs : ∀ v ∈ vs, ArrValueCtorOk tables v)
     (he : Own.Plain.evalArr H op vs = .ok (res, H')) :
     ArrHeapCtorOk tables H' ∧ ArrValueCtorOk tables res := by
@@ -349,15 +364,18 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
       | none => simp [hd, Sem.Result.ofOption] at he
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq,
-          Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl⟩ := he
-        refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩ | ⟨_, n, rfl⟩
-        · trivial
-        · trivial
-        · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
-        · trivial
+        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
+        rcases hvalOrig with ⟨rfl, n, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, a, ha, fs, has, hu⟩ | ⟨rfl, n, rfl⟩
+        · simp only [Own.Plain.placeVal, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          exact ⟨before.dropAll H _ hd, trivial⟩
+        · simp only [Own.Plain.placeVal, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          exact ⟨before.dropAll H _ hd, trivial⟩
+        · simp only [Own.Plain.placeVal, Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          exact ⟨before.dropAll H _ hd, horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))⟩
+        · simp [supportedArrOp] at supported
     | arr ps =>
       obtain ⟨us, rfl, husOrig⟩ := Own.Plain.eval_arr_vals hop
       simp only [Own.Plain.pvals_map] at he

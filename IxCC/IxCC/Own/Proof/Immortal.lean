@@ -440,11 +440,11 @@ theorem modelRel_pden (H : Heap) : ModelRel Fir.model (pmodel H) (fun w p => PDe
           rename_i v
           cases v with
           | loc ℓ =>
-            obtain ⟨r, m, b, ws', hcell, -, hw', hl⟩ := den_loc_ctor hd (fun _ h => by cases h)
+            obtain ⟨r, m, b, ws', hcell, hn, hw', hl⟩ := den_loc_ctor hd (fun _ h => by cases h)
             cases hw'
             refine ⟨b.fields.map PVal.val, ?_,
               forall2_val_of_dens (dens_of_toFirList (Nat.le_succ _) hl)⟩
-            simp [pmodel, PVal.asArr, RVal.asArr, hcell, hc]
+            simp [pmodel, PVal.asArr, RVal.asArr, hcell, hc, hn]
           | ctor0 c' =>
             simp only [Den, Heap.value?, toFir, Option.some.injEq, Fir.Val.ctor.injEq] at hd
             obtain ⟨rfl, rfl⟩ := hd
