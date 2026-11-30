@@ -103,8 +103,7 @@ structure AppSpineRev (md : Mode) where
   argsRev : List (Expr md)
 
 /-- 1-argument memoized spine decomposition collecting arguments in last-to-first
-order (zero reversal, shared across `sameHeadMatchFO`, `classifyStuckFO`, and
-`closedCtorHead*`). -/
+order (zero reversal, shared across `classifyStuckFO` and `closedCtorHead*`). -/
 def collectAppSpineRev (e : Expr md) : AppSpineRev md :=
   match e with
   | .app f a =>
@@ -173,24 +172,6 @@ def iotaApplyRhsFO (rhsInst : Expr md) (rhsArgs : List (Expr md)) : Expr md :=
     | [] => body'
     | r :: rs => Expr.mkAppN body' (r :: rs)
   else Expr.mkAppN rhsInst rhsArgs
-
-/-- Cheap head equality test on already-extracted spine heads (`const`/`fvar`). -/
-@[inline] def sameHeadConstOrFvarFO (fn₁ fn₂ : Expr md) : Bool :=
-  match fn₁ with
-  | .const n₁ _ =>
-    match fn₂ with
-    | .const n₂ _ => keyEqFO n₁ n₂
-    | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .app _ _ => false
-    | .lam _ _ _ => false | .forallE _ _ _ => false | .letE _ _ _ _ => false
-    | .lit _ => false | .proj _ _ _ => false
-  | .fvar i _ =>
-    match fn₂ with
-    | .fvar j _ => Nat.beq i j
-    | .bvar _ => false | .sort _ => false | .const _ _ => false | .app _ _ => false
-    | .lam _ _ _ => false | .forallE _ _ _ => false | .letE _ _ _ _ => false
-    | .lit _ => false | .proj _ _ _ => false
-  | .bvar _ => false | .sort _ => false | .app _ _ => false | .lam _ _ _ => false
-  | .forallE _ _ _ => false | .letE _ _ _ _ => false | .lit _ => false | .proj _ _ _ => false
 
 /-- Cheap O(1) syntactic filter for the only expression shapes that
 `reduceNatFast` can ever reduce (1-arg or 2-arg level-0 `.role` op),
@@ -936,41 +917,43 @@ def structUnitHeadIdx (final : FinalTrie md) (limit : Nat) (wta : Expr md) :
           some ⟨hd.levels, ip.cv, sp.args⟩
         else none
 
-/-- Non-mutual classification of `defeqCoreFast`'s pre-`propIrrel` same-head spine step. -/
+/-- First-order `ReducibilityHint.sameRegular` (nested single-scrutinee `match`,
+zero 2-tuple matcher): `true` iff both hints are `.regular` at the same height. -/
+@[inline] def reducibilityHintSameRegularFO (a b : ReducibilityHint) : Bool :=
+  match a with
+  | .regular h₁ =>
+    match b with
+    | .regular h₂ => Nat.beq h₁ h₂
+    | .opaque => false
+    | .abbrev => false
+  | .opaque => false
+  | .abbrev => false
+
+/-- Non-mutual classification of `defeqCoreFast`'s equal-`regular`-hint same-head spine step. -/
 inductive SameHeadAction (md : Mode) where
   | constEq (us us' : List Level) (as bs : List (Expr md))
   | fvarEq (as bs : List (Expr md))
   | none
 
 def sameHeadMatchFO (a' b' : Expr md) : SameHeadAction md :=
-  match a' with
-  | .app _ _ =>
-    match b' with
-    | .app _ _ =>
-      let spA := collectAppSpineRev a'
-      let spB := collectAppSpineRev b'
-      match spA.fn with
-      | .const n us =>
-        match exprAsConst? spB.fn with
-        | some hd =>
-          if keyEqFO n hd.name && Nat.beq spA.argsRev.length spB.argsRev.length then
-            .constEq us hd.levels spA.argsRev spB.argsRev
-          else .none
-        | none => .none
-      | .fvar i _ =>
-        match exprAsFvarIdx? spB.fn with
-        | some j =>
-          if Nat.beq i j && Nat.beq spA.argsRev.length spB.argsRev.length then
-            .fvarEq spA.argsRev spB.argsRev
-          else .none
-        | none => .none
-      | .bvar _ => .none | .sort _ => .none | .app _ _ => .none
-      | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
-      | .lit _ => .none | .proj _ _ _ => .none
-    | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
-    | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
-    | .lit _ => .none | .proj _ _ _ => .none
-  | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
+  let spA := collectAppSpineAcc a' []
+  let spB := collectAppSpineAcc b' []
+  match spA.fn with
+  | .const n us =>
+    match exprAsConst? spB.fn with
+    | some hd =>
+      if keyEqFO n hd.name && Nat.beq spA.args.length spB.args.length then
+        .constEq us hd.levels spA.args spB.args
+      else .none
+    | none => .none
+  | .fvar i _ =>
+    match exprAsFvarIdx? spB.fn with
+    | some j =>
+      if Nat.beq i j && Nat.beq spA.args.length spB.args.length then
+        .fvarEq spA.args spB.args
+      else .none
+    | none => .none
+  | .bvar _ => .none | .sort _ => .none | .app _ _ => .none
   | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
   | .lit _ => .none | .proj _ _ _ => .none
 
@@ -1089,8 +1072,7 @@ def classifyStuckFO (a' b' : Expr md) : StuckAction md :=
     | .app f₂ a₂ =>
       let sp1 := collectAppSpineRev (.app f₁ a₁)
       let sp2 := collectAppSpineRev (.app f₂ a₂)
-      if sameHeadConstOrFvarFO sp1.fn sp2.fn then .irrel
-      else if Nat.beq sp1.argsRev.length sp2.argsRev.length then
+      if Nat.beq sp1.argsRev.length sp2.argsRev.length then
         .appApp sp1.fn sp2.fn sp1.argsRev sp2.argsRev
       else .irrel
     | .lam ty₂ body₂ m₂ => .etaR ty₂ body₂ m₂
@@ -1490,112 +1472,115 @@ def defeqCoreFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md �
           proofFastIsYesFO (proofFastPairIdx final limit a' b') then
         .ok true
       else
-      let sameHeadStep : SilentM md Bool :=
-        match sameHeadMatchFO a' b' with
-        | .constEq us us' as bs =>
-          match Level.isEquivListPure fuel us us' with
-          | some blv =>
-            match blv with
-            | true => defEqListFast fuel final limit depth as bs
-            | false => .ok false
-          | none => .ok false
-        | .fvarEq as bs => defEqListFast fuel final limit depth as bs
-        | .none => .ok false
-      match sameHeadStep with
-      | .error _ => .error ()
-      | .ok bsh =>
-        match bsh with
-        | true => .ok true
-        | false =>
-          let propStep : SilentM md Bool :=
-            if pi && !exprQuickPairFO a' b' then
-              propIrrelFast fuel final limit depth a' b'
-            else .ok false
-          match propStep with
-          | .error _ => .error ()
-          | .ok bpr =>
-            match bpr with
-            | true => .ok true
-            | false =>
-              let redL : SilentM md (Option (Expr md)) :=
-                if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                  reduceNatFast fuel final limit 0 a'
-                else .ok none
-              match redL with
-              | .error _ => .error ()
-              | .ok resL =>
-                match resL with
-                | some a₂ =>
-                  if exprIsLitFO a₂ then defeqCoreFast fuel final limit depth true a₂ b'
-                  else
-                    match whnfCoreFast fuel final limit depth a₂ with
-                    | .error _ => .error ()
-                    | .ok a₂' => defeqCoreFast fuel final limit depth true a₂' b'
-                | none =>
-                  let redR : SilentM md (Option (Expr md)) :=
-                    if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                      reduceNatFast fuel final limit 0 b'
-                    else .ok none
-                  match redR with
+        let propStep : SilentM md Bool :=
+          if pi && !exprQuickPairFO a' b' then
+            propIrrelFast fuel final limit depth a' b'
+          else .ok false
+        match propStep with
+        | .error _ => .error ()
+        | .ok bpr =>
+          match bpr with
+          | true => .ok true
+          | false =>
+            let redL : SilentM md (Option (Expr md)) :=
+              if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                reduceNatFast fuel final limit 0 a'
+              else .ok none
+            match redL with
+            | .error _ => .error ()
+            | .ok resL =>
+              match resL with
+              | some a₂ =>
+                if exprIsLitFO a₂ then defeqCoreFast fuel final limit depth true a₂ b'
+                else
+                  match whnfCoreFast fuel final limit depth a₂ with
                   | .error _ => .error ()
-                  | .ok resR =>
-                    match resR with
-                    | some b₂ =>
-                      if exprIsLitFO b₂ then defeqCoreFast fuel final limit depth true a' b₂
-                      else
-                        match whnfCoreFast fuel final limit depth b₂ with
-                        | .error _ => .error ()
-                        | .ok b₂' => defeqCoreFast fuel final limit depth true a' b₂'
-                    | none =>
-                      let offStep : SilentM md Bool :=
-                        match matchNatOffsetPairFO a' b' with
-                        | .none => .ok false
-                        | .eq ba bb needsAdd =>
-                          if natLitSupportedIdx final limit &&
-                              (!needsAdd || natAddTyOkIdx final limit) then
-                            defeqFast fuel final limit depth true ba bb
-                          else .ok false
-                        | .zeroL ba =>
-                          if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
-                            defeqFast fuel final limit depth true ba b'
-                          else .ok false
-                        | .zeroR bb =>
-                          if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
-                            defeqFast fuel final limit depth true a' bb
-                          else .ok false
-                      match offStep with
+                  | .ok a₂' => defeqCoreFast fuel final limit depth true a₂' b'
+              | none =>
+                let redR : SilentM md (Option (Expr md)) :=
+                  if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                    reduceNatFast fuel final limit 0 b'
+                  else .ok none
+                match redR with
+                | .error _ => .error ()
+                | .ok resR =>
+                  match resR with
+                  | some b₂ =>
+                    if exprIsLitFO b₂ then defeqCoreFast fuel final limit depth true a' b₂
+                    else
+                      match whnfCoreFast fuel final limit depth b₂ with
                       | .error _ => .error ()
-                      | .ok boff =>
-                        match boff with
-                        | true => .ok true
-                        | false =>
-                          match unfoldInfoIdx final limit a' with
-                          | some infoA =>
-                            match unfoldInfoIdx final limit b' with
-                            | some infoB =>
-                              if reducibilityHintLtFO infoB.hint infoA.hint then
-                                match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
-                                | .error _ => .error ()
-                                | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
-                              else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
-                                | .error _ => .error ()
-                                | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
-                              else
-                                defeqFast fuel final limit depth false
-                                  (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                            | none =>
+                      | .ok b₂' => defeqCoreFast fuel final limit depth true a' b₂'
+                  | none =>
+                    let offStep : SilentM md Bool :=
+                      match matchNatOffsetPairFO a' b' with
+                      | .none => .ok false
+                      | .eq ba bb needsAdd =>
+                        if natLitSupportedIdx final limit &&
+                            (!needsAdd || natAddTyOkIdx final limit) then
+                          defeqFast fuel final limit depth true ba bb
+                        else .ok false
+                      | .zeroL ba =>
+                        if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                          defeqFast fuel final limit depth true ba b'
+                        else .ok false
+                      | .zeroR bb =>
+                        if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                          defeqFast fuel final limit depth true a' bb
+                        else .ok false
+                    match offStep with
+                    | .error _ => .error ()
+                    | .ok boff =>
+                      match boff with
+                      | true => .ok true
+                      | false =>
+                        match unfoldInfoIdx final limit a' with
+                        | some infoA =>
+                          match unfoldInfoIdx final limit b' with
+                          | some infoB =>
+                            if reducibilityHintLtFO infoB.hint infoA.hint then
                               match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
                               | .error _ => .error ()
                               | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
-                          | none =>
-                            match unfoldInfoIdx final limit b' with
-                            | some infoB =>
+                            else if reducibilityHintLtFO infoA.hint infoB.hint then
                               match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
                               | .error _ => .error ()
                               | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
-                            | none =>
-                              defeqStuckFast fuel final limit depth a' b'
+                            else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
+                              let sameHeadStep : SilentM md Bool :=
+                                match sameHeadMatchFO a' b' with
+                                | .constEq us us' as bs =>
+                                  match Level.isEquivListPure fuel us us' with
+                                  | some blv =>
+                                    match blv with
+                                    | true => defEqListFast fuel final limit depth as bs
+                                    | false => .ok false
+                                  | none => .ok false
+                                | .fvarEq _ _ => .ok false
+                                | .none => .ok false
+                              match sameHeadStep with
+                              | .error _ => .error ()
+                              | .ok bsh =>
+                                match bsh with
+                                | true => .ok true
+                                | false =>
+                                  defeqFast fuel final limit depth false
+                                    (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                            else
+                              defeqFast fuel final limit depth false
+                                (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                          | none =>
+                            match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
+                            | .error _ => .error ()
+                            | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
+                        | none =>
+                          match unfoldInfoIdx final limit b' with
+                          | some infoB =>
+                            match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
+                            | .error _ => .error ()
+                            | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
+                          | none =>
+                            defeqStuckFast fuel final limit depth a' b'
 
 /-- Spine-based `whnfCoreFast`: decomposes application spines once via
 `collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFast`,

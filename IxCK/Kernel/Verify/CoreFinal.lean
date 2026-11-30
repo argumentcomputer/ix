@@ -1233,48 +1233,38 @@ private theorem sameHeadMatchFO_res {env : Env md} {a' b' : Expr md}
       (∀ x ∈ as, x.constsResolve env = true) ∧ (∀ y ∈ bs, y.constsResolve env = true)
     | .none => True := by
   unfold sameHeadMatchFO
-  cases a' with
-  | app fa aa =>
-    cases b' with
-    | app fb ab =>
-      dsimp only
-      have hspA := collectAppSpineRev_eq (.app fa aa)
-      have hspB := collectAppSpineRev_eq (.app fb ab)
-      have hargsA : ∀ x ∈ (collectAppSpineRev (.app fa aa)).argsRev, x.constsResolve env = true := by
-        rw [hspA.2]; intro x hx
-        exact constsResolve_getAppArgs ha x (List.mem_reverse.mp hx)
-      have hargsB : ∀ y ∈ (collectAppSpineRev (.app fb ab)).argsRev, y.constsResolve env = true := by
-        rw [hspB.2]; intro y hy
-        exact constsResolve_getAppArgs hb y (List.mem_reverse.mp hy)
-      cases (collectAppSpineRev (.app fa aa)).fn with
-      | const n us =>
-        try dsimp only
-        cases exprAsConst? (collectAppSpineRev (.app fb ab)).fn with
-        | none => trivial
-        | some hd =>
-          try dsimp only
-          by_cases hc : (keyEqFO n hd.name &&
-              Nat.beq (collectAppSpineRev (.app fa aa)).argsRev.length
-                (collectAppSpineRev (.app fb ab)).argsRev.length) = true
-          · rw [if_pos hc]; exact ⟨hargsA, hargsB⟩
-          · rw [if_neg hc]; trivial
-      | fvar i _ =>
-        try dsimp only
-        cases exprAsFvarIdx? (collectAppSpineRev (.app fb ab)).fn with
-        | none => trivial
-        | some j =>
-          try dsimp only
-          by_cases hc : (Nat.beq i j &&
-              Nat.beq (collectAppSpineRev (.app fa aa)).argsRev.length
-                (collectAppSpineRev (.app fb ab)).argsRev.length) = true
-          · rw [if_pos hc]; exact ⟨hargsA, hargsB⟩
-          · rw [if_neg hc]; trivial
-      | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
-        trivial
-    | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _
-    | proj _ _ _ => trivial
-  | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _
-  | proj _ _ _ => trivial
+  dsimp only
+  have hspA := collectAppSpineAcc_eq a' []
+  have hspB := collectAppSpineAcc_eq b' []
+  have hargsA : ∀ x ∈ (collectAppSpineAcc a' []).args, x.constsResolve env = true := by
+    rw [hspA.2, List.append_nil]; exact constsResolve_getAppArgs ha
+  have hargsB : ∀ y ∈ (collectAppSpineAcc b' []).args, y.constsResolve env = true := by
+    rw [hspB.2, List.append_nil]; exact constsResolve_getAppArgs hb
+  cases (collectAppSpineAcc a' []).fn with
+  | const n us =>
+    try dsimp only
+    cases exprAsConst? (collectAppSpineAcc b' []).fn with
+    | none => trivial
+    | some hd =>
+      try dsimp only
+      by_cases hc : (keyEqFO n hd.name &&
+          Nat.beq (collectAppSpineAcc a' []).args.length
+            (collectAppSpineAcc b' []).args.length) = true
+      · rw [if_pos hc]; exact ⟨hargsA, hargsB⟩
+      · rw [if_neg hc]; trivial
+  | fvar i _ =>
+    try dsimp only
+    cases exprAsFvarIdx? (collectAppSpineAcc b' []).fn with
+    | none => trivial
+    | some j =>
+      try dsimp only
+      by_cases hc : (Nat.beq i j &&
+          Nat.beq (collectAppSpineAcc a' []).args.length
+            (collectAppSpineAcc b' []).args.length) = true
+      · rw [if_pos hc]; exact ⟨hargsA, hargsB⟩
+      · rw [if_neg hc]; trivial
+  | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+    trivial
 
 private theorem classifyStuckFO_res {env : Env md} {a' b' : Expr md}
     (ha : a'.constsResolve env = true) (hb : b'.constsResolve env = true) :
@@ -1453,21 +1443,17 @@ private theorem classifyStuckFO_res {env : Env md} {a' b' : Expr md}
             · rw [if_neg hc]; trivial
     | app f₂ a₂ =>
       try dsimp only
-      by_cases hsh : sameHeadConstOrFvarFO (collectAppSpineRev (.app f₁ a₁)).fn
-          (collectAppSpineRev (.app f₂ a₂)).fn = true
-      · rw [if_pos hsh]; trivial
-      · rw [if_neg hsh]; try dsimp only
-        by_cases hlen : Nat.beq (collectAppSpineRev (.app f₁ a₁)).argsRev.length
-            (collectAppSpineRev (.app f₂ a₂)).argsRev.length = true
-        · rw [if_pos hlen]
-          have hsp1 := collectAppSpineRev_eq (.app f₁ a₁)
-          have hsp2 := collectAppSpineRev_eq (.app f₂ a₂)
-          refine ⟨?_, ?_, ?_, ?_⟩
-          · rw [hsp1.1]; exact constsResolve_getAppFn ha
-          · rw [hsp2.1]; exact constsResolve_getAppFn hb
-          · rw [hsp1.2]; intro x hx; exact constsResolve_getAppArgs ha x (List.mem_reverse.mp hx)
-          · rw [hsp2.2]; intro y hy; exact constsResolve_getAppArgs hb y (List.mem_reverse.mp hy)
-        · rw [if_neg hlen]; trivial
+      by_cases hlen : Nat.beq (collectAppSpineRev (.app f₁ a₁)).argsRev.length
+          (collectAppSpineRev (.app f₂ a₂)).argsRev.length = true
+      · rw [if_pos hlen]
+        have hsp1 := collectAppSpineRev_eq (.app f₁ a₁)
+        have hsp2 := collectAppSpineRev_eq (.app f₂ a₂)
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · rw [hsp1.1]; exact constsResolve_getAppFn ha
+        · rw [hsp2.1]; exact constsResolve_getAppFn hb
+        · rw [hsp1.2]; intro x hx; exact constsResolve_getAppArgs ha x (List.mem_reverse.mp hx)
+        · rw [hsp2.2]; intro y hy; exact constsResolve_getAppArgs hb y (List.mem_reverse.mp hy)
+      · rw [if_neg hlen]; trivial
     | lam ty₂ body₂ _ => simp only [Expr.constsResolve, Bool.and_eq_true] at hb; exact hb
     | bvar _ | fvar _ _ | sort _ | const _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
   | proj s₁ i₁ e₁ =>
@@ -3063,470 +3049,336 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                 proofFastIsYesFO (proofFastPairIdx (mkTrieOfEnv env) 0 a' b')) = true
             · (rw [if_pos hfp] <;> try rw [if_pos hfp])
             (rw [if_neg hfp] <;> try rw [if_neg hfp])
-            have hsh := sameHeadMatchFO_res ha' hb'
-            have hafterSH :
-                (let propStep : SilentM md Bool :=
-                  if r && !exprQuickPairFO a' b' then propIrrelFinal fuel ctx d a' b' else SilentM.ok false
-                match propStep with
-                | .error _ => SilentM.error ()
-                | .ok bpr =>
-                  match bpr with
-                  | true => SilentM.ok true
-                  | false =>
-                    let redL : SilentM md (Option (Expr md)) :=
-                      if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                        reduceNatFinal fuel ctx 0 a'
-                      else SilentM.ok none
-                    match redL with
-                    | .error _ => SilentM.error ()
-                    | .ok resL =>
-                      match resL with
-                      | some a₂ =>
-                        if exprIsLitFO a₂ then defeqCoreFinal fuel ctx d true a₂ b'
-                        else
-                          match whnfCoreFinal fuel ctx d a₂ with
-                          | .error _ => SilentM.error ()
-                          | .ok a₂' => defeqCoreFinal fuel ctx d true a₂' b'
-                      | none =>
-                        let redR : SilentM md (Option (Expr md)) :=
-                          if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                            reduceNatFinal fuel ctx 0 b'
-                          else SilentM.ok none
-                        match redR with
-                        | .error _ => SilentM.error ()
-                        | .ok resR =>
-                          match resR with
-                          | some b₂ =>
-                            if exprIsLitFO b₂ then defeqCoreFinal fuel ctx d true a' b₂
-                            else
-                              match whnfCoreFinal fuel ctx d b₂ with
-                              | .error _ => SilentM.error ()
-                              | .ok b₂' => defeqCoreFinal fuel ctx d true a' b₂'
-                          | none =>
-                            let offStep : SilentM md Bool :=
-                              match matchNatOffsetPairFO a' b' with
-                              | .none => SilentM.ok false
-                              | .eq ba bb needsAdd =>
-                                if ctx.hasNat && (!needsAdd || natAddTyOkFinal ctx) then
-                                  defeqFinal fuel ctx d true ba bb
-                                else SilentM.ok false
-                              | .zeroL ba =>
-                                if ctx.hasNat && natAddTyOkFinal ctx then
-                                  defeqFinal fuel ctx d true ba b'
-                                else SilentM.ok false
-                              | .zeroR bb =>
-                                if ctx.hasNat && natAddTyOkFinal ctx then
-                                  defeqFinal fuel ctx d true a' bb
-                                else SilentM.ok false
-                            match offStep with
-                            | .error _ => SilentM.error ()
-                            | .ok boff =>
-                              match boff with
-                              | true => SilentM.ok true
-                              | false =>
-                                match unfoldInfoFinal ctx a' with
-                                | some infoA =>
-                                  match unfoldInfoFinal ctx b' with
-                                  | some infoB =>
-                                    if reducibilityHintLtFO infoB.hint infoA.hint then
-                                      match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoA a') with
-                                      | .error _ => SilentM.error ()
-                                      | .ok a₂' => defeqCoreFinal fuel ctx d false a₂' b'
-                                    else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                      match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoB b') with
-                                      | .error _ => SilentM.error ()
-                                      | .ok b₂' => defeqCoreFinal fuel ctx d false a' b₂'
-                                    else
-                                      defeqFinal fuel ctx d false (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                                  | none =>
-                                    match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoA a') with
-                                    | .error _ => SilentM.error ()
-                                    | .ok a₂' => defeqCoreFinal fuel ctx d false a₂' b'
-                                | none =>
-                                  match unfoldInfoFinal ctx b' with
-                                  | some infoB =>
-                                    match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoB b') with
-                                    | .error _ => SilentM.error ()
-                                    | .ok b₂' => defeqCoreFinal fuel ctx d false a' b₂'
-                                  | none => defeqStuckFinal fuel ctx d a' b') =
-                (let propStep : SilentM md Bool :=
-                  if r && !exprQuickPairFO a' b' then propIrrelFast fuel (mkTrieOfEnv env) 0 d a' b' else SilentM.ok false
-                match propStep with
-                | .error _ => SilentM.error ()
-                | .ok bpr =>
-                  match bpr with
-                  | true => SilentM.ok true
-                  | false =>
-                    let redL : SilentM md (Option (Expr md)) :=
-                      if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                        reduceNatFast fuel (mkTrieOfEnv env) 0 0 a'
-                      else SilentM.ok none
-                    match redL with
-                    | .error _ => SilentM.error ()
-                    | .ok resL =>
-                      match resL with
-                      | some a₂ =>
-                        if exprIsLitFO a₂ then defeqCoreFast fuel (mkTrieOfEnv env) 0 d true a₂ b'
-                        else
-                          match whnfCoreFast fuel (mkTrieOfEnv env) 0 d a₂ with
-                          | .error _ => SilentM.error ()
-                          | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d true a₂' b'
-                      | none =>
-                        let redR : SilentM md (Option (Expr md)) :=
-                          if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                            reduceNatFast fuel (mkTrieOfEnv env) 0 0 b'
-                          else SilentM.ok none
-                        match redR with
-                        | .error _ => SilentM.error ()
-                        | .ok resR =>
-                          match resR with
-                          | some b₂ =>
-                            if exprIsLitFO b₂ then defeqCoreFast fuel (mkTrieOfEnv env) 0 d true a' b₂
-                            else
-                              match whnfCoreFast fuel (mkTrieOfEnv env) 0 d b₂ with
-                              | .error _ => SilentM.error ()
-                              | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d true a' b₂'
-                          | none =>
-                            let offStep : SilentM md Bool :=
-                              match matchNatOffsetPairFO a' b' with
-                              | .none => SilentM.ok false
-                              | .eq ba bb needsAdd =>
-                                if natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                                    (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0) then
-                                  defeqFast fuel (mkTrieOfEnv env) 0 d true ba bb
-                                else SilentM.ok false
-                              | .zeroL ba =>
-                                if natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                                    natAddTyOkIdx (mkTrieOfEnv env) 0 then
-                                  defeqFast fuel (mkTrieOfEnv env) 0 d true ba b'
-                                else SilentM.ok false
-                              | .zeroR bb =>
-                                if natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                                    natAddTyOkIdx (mkTrieOfEnv env) 0 then
-                                  defeqFast fuel (mkTrieOfEnv env) 0 d true a' bb
-                                else SilentM.ok false
-                            match offStep with
-                            | .error _ => SilentM.error ()
-                            | .ok boff =>
-                              match boff with
-                              | true => SilentM.ok true
-                              | false =>
-                                match unfoldInfoIdx (mkTrieOfEnv env) 0 a' with
-                                | some infoA =>
-                                  match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
-                                  | some infoB =>
-                                    if reducibilityHintLtFO infoB.hint infoA.hint then
-                                      match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
-                                      | .error _ => SilentM.error ()
-                                      | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a₂' b'
-                                    else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                      match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
-                                      | .error _ => SilentM.error ()
-                                      | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a' b₂'
-                                    else
-                                      defeqFast fuel (mkTrieOfEnv env) 0 d false (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                                  | none =>
-                                    match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
-                                    | .error _ => SilentM.error ()
-                                    | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a₂' b'
-                                | none =>
-                                  match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
-                                  | some infoB =>
-                                    match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
-                                    | .error _ => SilentM.error ()
-                                    | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a' b₂'
-                                  | none => defeqStuckFast fuel (mkTrieOfEnv env) 0 d a' b') := by
-                have hpi : (if r && !exprQuickPairFO a' b' then propIrrelFinal fuel ctx d a' b'
-                    else .ok false) =
-                    (if r && !exprQuickPairFO a' b' then propIrrelFast fuel (mkTrieOfEnv env) 0 d a' b'
-                    else .ok false) := by
-                  by_cases hp : (r && !exprQuickPairFO a' b') = true
-                  · (rw [if_pos hp] <;> try rw [if_pos hp]); exact ih.propIrrel d a' b' ha' hb'
-                  · (rw [if_neg hp] <;> try rw [if_neg hp])
+            have hpi : (if r && !exprQuickPairFO a' b' then propIrrelFinal fuel ctx d a' b'
+                else .ok false) =
+                (if r && !exprQuickPairFO a' b' then propIrrelFast fuel (mkTrieOfEnv env) 0 d a' b'
+                else .ok false) := by
+              by_cases hp : (r && !exprQuickPairFO a' b') = true
+              · (rw [if_pos hp] <;> try rw [if_pos hp]); exact ih.propIrrel d a' b' ha' hb'
+              · (rw [if_neg hp] <;> try rw [if_neg hp])
+            try dsimp only
+            rw [hpi]
+            cases (if r && !exprQuickPairFO a' b' then propIrrelFast fuel (mkTrieOfEnv env) 0 d a' b'
+                else .ok false) with
+            | error _ => rfl
+            | ok bpr =>
+              try dsimp only
+              cases bpr with
+              | true => rfl
+              | false =>
                 try dsimp only
-                rw [hpi]
-                cases (if r && !exprQuickPairFO a' b' then propIrrelFast fuel (mkTrieOfEnv env) 0 d a' b'
-                    else .ok false) with
+                have hredL : (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                      reduceNatFinal fuel ctx 0 a'
+                    else .ok none) =
+                    (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                      reduceNatFast fuel (mkTrieOfEnv env) 0 0 a'
+                    else .ok none) ∧
+                    ∀ a₂, (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                        reduceNatFinal fuel ctx 0 a'
+                      else .ok none) = .ok (some a₂) → a₂.constsResolve env = true := by
+                  by_cases hc : (isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0) = true
+                  · (rw [if_pos hc] <;> try rw [if_pos hc]); exact ih.reduceNat 0 a' ha'
+                  · (rw [if_neg hc] <;> try rw [if_neg hc]); exact ⟨rfl, fun _ h => nomatch (SilentM.ok.inj h)⟩
+                try dsimp only
+                rw [hredL.1]
+                cases hrl : (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                    reduceNatFast fuel (mkTrieOfEnv env) 0 0 a' else .ok none) with
                 | error _ => rfl
-                | ok bpr =>
+                | ok resL =>
                   try dsimp only
-                  cases bpr with
-                  | true => rfl
-                  | false =>
+                  cases resL with
+                  | some a₂ =>
                     try dsimp only
-                    have hredL : (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                          reduceNatFinal fuel ctx 0 a'
+                    have ha₂ := hredL.2 a₂ (hredL.1.trans hrl)
+                    by_cases hlit : exprIsLitFO a₂ = true
+                    · (rw [if_pos hlit] <;> try rw [if_pos hlit])
+                      exact ih.defeqCore d true a₂ b' ha₂ hb'
+                    · (rw [if_neg hlit] <;> try rw [if_neg hlit])
+                      obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d a₂ ha₂
+                      rw [hwEq]
+                      cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d a₂ with
+                      | error _ => rfl
+                      | ok a₂' => exact ih.defeqCore d true a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
+                  | none =>
+                    try dsimp only
+                    have hredR : (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                          reduceNatFinal fuel ctx 0 b'
                         else .ok none) =
-                        (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                          reduceNatFast fuel (mkTrieOfEnv env) 0 0 a'
+                        (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                          reduceNatFast fuel (mkTrieOfEnv env) 0 0 b'
                         else .ok none) ∧
-                        ∀ a₂, (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                            reduceNatFinal fuel ctx 0 a'
-                          else .ok none) = .ok (some a₂) → a₂.constsResolve env = true := by
-                      by_cases hc : (isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0) = true
-                      · (rw [if_pos hc] <;> try rw [if_pos hc]); exact ih.reduceNat 0 a' ha'
+                        ∀ b₂, (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                            reduceNatFinal fuel ctx 0 b'
+                          else .ok none) = .ok (some b₂) → b₂.constsResolve env = true := by
+                      by_cases hc : (isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0) = true
+                      · (rw [if_pos hc] <;> try rw [if_pos hc]); exact ih.reduceNat 0 b' hb'
                       · (rw [if_neg hc] <;> try rw [if_neg hc]); exact ⟨rfl, fun _ h => nomatch (SilentM.ok.inj h)⟩
                     try dsimp only
-                    rw [hredL.1]
-                    cases hrl : (if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                        reduceNatFast fuel (mkTrieOfEnv env) 0 0 a' else .ok none) with
+                    rw [hredR.1]
+                    cases hrr : (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                        reduceNatFast fuel (mkTrieOfEnv env) 0 0 b' else .ok none) with
                     | error _ => rfl
-                    | ok resL =>
+                    | ok resR =>
                       try dsimp only
-                      cases resL with
-                      | some a₂ =>
+                      cases resR with
+                      | some b₂ =>
                         try dsimp only
-                        have ha₂ := hredL.2 a₂ (hredL.1.trans hrl)
-                        by_cases hlit : exprIsLitFO a₂ = true
+                        have hb₂ := hredR.2 b₂ (hredR.1.trans hrr)
+                        by_cases hlit : exprIsLitFO b₂ = true
                         · (rw [if_pos hlit] <;> try rw [if_pos hlit])
-                          exact ih.defeqCore d true a₂ b' ha₂ hb'
+                          exact ih.defeqCore d true a' b₂ ha' hb₂
                         · (rw [if_neg hlit] <;> try rw [if_neg hlit])
-                          obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d a₂ ha₂
+                          obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d b₂ hb₂
                           rw [hwEq]
-                          cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d a₂ with
+                          cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d b₂ with
                           | error _ => rfl
-                          | ok a₂' => exact ih.defeqCore d true a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
+                          | ok b₂' => exact ih.defeqCore d true a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
                       | none =>
                         try dsimp only
-                        have hredR : (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                              reduceNatFinal fuel ctx 0 b'
-                            else .ok none) =
-                            (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                              reduceNatFast fuel (mkTrieOfEnv env) 0 0 b'
-                            else .ok none) ∧
-                            ∀ b₂, (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                                reduceNatFinal fuel ctx 0 b'
-                              else .ok none) = .ok (some b₂) → b₂.constsResolve env = true := by
-                          by_cases hc : (isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0) = true
-                          · (rw [if_pos hc] <;> try rw [if_pos hc]); exact ih.reduceNat 0 b' hb'
-                          · (rw [if_neg hc] <;> try rw [if_neg hc]); exact ⟨rfl, fun _ h => nomatch (SilentM.ok.inj h)⟩
-                        try dsimp only
-                        rw [hredR.1]
-                        cases hrr : (if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                            reduceNatFast fuel (mkTrieOfEnv env) 0 0 b' else .ok none) with
-                        | error _ => rfl
-                        | ok resR =>
-                          try dsimp only
-                          cases resR with
-                          | some b₂ =>
-                            try dsimp only
-                            have hb₂ := hredR.2 b₂ (hredR.1.trans hrr)
-                            by_cases hlit : exprIsLitFO b₂ = true
-                            · (rw [if_pos hlit] <;> try rw [if_pos hlit])
-                              exact ih.defeqCore d true a' b₂ ha' hb₂
-                            · (rw [if_neg hlit] <;> try rw [if_neg hlit])
-                              obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d b₂ hb₂
-                              rw [hwEq]
-                              cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d b₂ with
-                              | error _ => rfl
-                              | ok b₂' => exact ih.defeqCore d true a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
+                        have hmpRes := matchNatOffsetPairFO_res ha' hb'
+                        have hAfterOff :
+                            (match unfoldInfoFinal ctx a' with
+                             | some infoA =>
+                               match unfoldInfoFinal ctx b' with
+                               | some infoB =>
+                                 if reducibilityHintLtFO infoB.hint infoA.hint then
+                                   match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoA a') with
+                                   | .error _ => SilentM.error ()
+                                   | .ok a₂' => defeqCoreFinal fuel ctx d false a₂' b'
+                                 else if reducibilityHintLtFO infoA.hint infoB.hint then
+                                   match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoB b') with
+                                   | .error _ => SilentM.error ()
+                                   | .ok b₂' => defeqCoreFinal fuel ctx d false a' b₂'
+                                 else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
+                                   let sameHeadStep : SilentM md Bool :=
+                                     match sameHeadMatchFO a' b' with
+                                     | .constEq us us' as bs =>
+                                       match Level.isEquivListPure fuel us us' with
+                                       | some blv =>
+                                         match blv with
+                                         | true => defEqListFinal fuel ctx d as bs
+                                         | false => SilentM.ok false
+                                       | none => SilentM.ok false
+                                     | .fvarEq _ _ => SilentM.ok false
+                                     | .none => SilentM.ok false
+                                   match sameHeadStep with
+                                   | .error _ => SilentM.error ()
+                                   | .ok bsh =>
+                                     match bsh with
+                                     | true => SilentM.ok true
+                                     | false =>
+                                       defeqFinal fuel ctx d false
+                                         (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                                 else
+                                   defeqFinal fuel ctx d false
+                                     (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                               | none =>
+                                 match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoA a') with
+                                 | .error _ => SilentM.error ()
+                                 | .ok a₂' => defeqCoreFinal fuel ctx d false a₂' b'
+                             | none =>
+                               match unfoldInfoFinal ctx b' with
+                               | some infoB =>
+                                 match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoB b') with
+                                 | .error _ => SilentM.error ()
+                                 | .ok b₂' => defeqCoreFinal fuel ctx d false a' b₂'
+                               | none => defeqStuckFinal fuel ctx d a' b') =
+                            (match unfoldInfoIdx (mkTrieOfEnv env) 0 a' with
+                             | some infoA =>
+                               match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
+                               | some infoB =>
+                                 if reducibilityHintLtFO infoB.hint infoA.hint then
+                                   match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                                   | .error _ => SilentM.error ()
+                                   | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a₂' b'
+                                 else if reducibilityHintLtFO infoA.hint infoB.hint then
+                                   match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                                   | .error _ => SilentM.error ()
+                                   | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a' b₂'
+                                 else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
+                                   let sameHeadStep : SilentM md Bool :=
+                                     match sameHeadMatchFO a' b' with
+                                     | .constEq us us' as bs =>
+                                       match Level.isEquivListPure fuel us us' with
+                                       | some blv =>
+                                         match blv with
+                                         | true => defEqListFast fuel (mkTrieOfEnv env) 0 d as bs
+                                         | false => SilentM.ok false
+                                       | none => SilentM.ok false
+                                     | .fvarEq _ _ => SilentM.ok false
+                                     | .none => SilentM.ok false
+                                   match sameHeadStep with
+                                   | .error _ => SilentM.error ()
+                                   | .ok bsh =>
+                                     match bsh with
+                                     | true => SilentM.ok true
+                                     | false =>
+                                       defeqFast fuel (mkTrieOfEnv env) 0 d false
+                                         (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                                 else
+                                   defeqFast fuel (mkTrieOfEnv env) 0 d false
+                                     (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                               | none =>
+                                 match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                                 | .error _ => SilentM.error ()
+                                 | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a₂' b'
+                             | none =>
+                               match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
+                               | some infoB =>
+                                 match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                                 | .error _ => SilentM.error ()
+                                 | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a' b₂'
+                               | none => defeqStuckFast fuel (mkTrieOfEnv env) 0 d a' b') := by
+                          have hua : unfoldInfoFinal ctx a' = unfoldInfoIdx (mkTrieOfEnv env) 0 a' := by
+                            unfold unfoldInfoFinal unfoldInfoIdx
+                            have hfnA := constsResolve_getAppFn ha'
+                            cases hf : a'.getAppFn with
+                            | const n us => dsimp only; rw [hf] at hfnA; rw [hfa.find_of_isSome hfnA, hag n]; close_at0
+                            | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
+                            | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+                          have hub : unfoldInfoFinal ctx b' = unfoldInfoIdx (mkTrieOfEnv env) 0 b' := by
+                            unfold unfoldInfoFinal unfoldInfoIdx
+                            have hfnB := constsResolve_getAppFn hb'
+                            cases hf : b'.getAppFn with
+                            | const n us => dsimp only; rw [hf] at hfnB; rw [hfa.find_of_isSome hfnB, hag n]; close_at0
+                            | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
+                            | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+                          rw [hua, hub]
+                          cases huA : unfoldInfoIdx (mkTrieOfEnv env) 0 a' with
                           | none =>
                             try dsimp only
-                            have hmpRes := matchNatOffsetPairFO_res ha' hb'
-                            have hAfterOff :
-                                (match unfoldInfoFinal ctx a' with
-                                 | some infoA =>
-                                   match unfoldInfoFinal ctx b' with
-                                   | some infoB =>
-                                     if reducibilityHintLtFO infoB.hint infoA.hint then
-                                       match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoA a') with
-                                       | .error _ => SilentM.error ()
-                                       | .ok a₂' => defeqCoreFinal fuel ctx d false a₂' b'
-                                     else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                       match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoB b') with
-                                       | .error _ => SilentM.error ()
-                                       | .ok b₂' => defeqCoreFinal fuel ctx d false a' b₂'
-                                     else
-                                       defeqFinal fuel ctx d false (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                                   | none =>
-                                     match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoA a') with
-                                     | .error _ => SilentM.error ()
-                                     | .ok a₂' => defeqCoreFinal fuel ctx d false a₂' b'
-                                 | none =>
-                                   match unfoldInfoFinal ctx b' with
-                                   | some infoB =>
-                                     match whnfCoreFinal fuel ctx d (applyUnfoldInfo infoB b') with
-                                     | .error _ => SilentM.error ()
-                                     | .ok b₂' => defeqCoreFinal fuel ctx d false a' b₂'
-                                   | none => defeqStuckFinal fuel ctx d a' b') =
-                                (match unfoldInfoIdx (mkTrieOfEnv env) 0 a' with
-                                 | some infoA =>
-                                   match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
-                                   | some infoB =>
-                                     if reducibilityHintLtFO infoB.hint infoA.hint then
-                                       match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
-                                       | .error _ => SilentM.error ()
-                                       | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a₂' b'
-                                     else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                       match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
-                                       | .error _ => SilentM.error ()
-                                       | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a' b₂'
-                                     else
-                                       defeqFast fuel (mkTrieOfEnv env) 0 d false (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                                   | none =>
-                                     match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
-                                     | .error _ => SilentM.error ()
-                                     | .ok a₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a₂' b'
-                                 | none =>
-                                   match unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
-                                   | some infoB =>
-                                     match whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
-                                     | .error _ => SilentM.error ()
-                                     | .ok b₂' => defeqCoreFast fuel (mkTrieOfEnv env) 0 d false a' b₂'
-                                   | none => defeqStuckFast fuel (mkTrieOfEnv env) 0 d a' b') := by
-                              have hua : unfoldInfoFinal ctx a' = unfoldInfoIdx (mkTrieOfEnv env) 0 a' := by
-                                unfold unfoldInfoFinal unfoldInfoIdx
-                                have hfnA := constsResolve_getAppFn ha'
-                                cases hf : a'.getAppFn with
-                                | const n us => dsimp only; rw [hf] at hfnA; rw [hfa.find_of_isSome hfnA, hag n]; close_at0
-                                | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
-                                | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
-                              have hub : unfoldInfoFinal ctx b' = unfoldInfoIdx (mkTrieOfEnv env) 0 b' := by
-                                unfold unfoldInfoFinal unfoldInfoIdx
-                                have hfnB := constsResolve_getAppFn hb'
-                                cases hf : b'.getAppFn with
-                                | const n us => dsimp only; rw [hf] at hfnB; rw [hfa.find_of_isSome hfnB, hag n]; close_at0
-                                | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
-                                | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
-                              rw [hua, hub]
-                              cases huA : unfoldInfoIdx (mkTrieOfEnv env) 0 a' with
-                              | none =>
-                                try dsimp only
-                                cases huB : unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
-                                | none => exact ih.defeqStuck d a' b' ha' hb'
-                                | some infoB =>
-                                  try dsimp only
-                                  have hb₂ := constsResolve_unfoldDefinition hwf hb' (unfoldInfoIdx_unfold_eq hag huB)
+                            cases huB : unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
+                            | none => exact ih.defeqStuck d a' b' ha' hb'
+                            | some infoB =>
+                              try dsimp only
+                              have hb₂ := constsResolve_unfoldDefinition hwf hb' (unfoldInfoIdx_unfold_eq hag huB)
+                              obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoB b') hb₂
+                              rw [hwEq]
+                              cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
+                              | error _ => rfl
+                              | ok b₂' => exact ih.defeqCore d false a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
+                          | some infoA =>
+                            try dsimp only
+                            have ha₂ := constsResolve_unfoldDefinition hwf ha' (unfoldInfoIdx_unfold_eq hag huA)
+                            cases huB : unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
+                            | none =>
+                              try dsimp only
+                              obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoA a') ha₂
+                              rw [hwEq]
+                              cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                              | error _ => rfl
+                              | ok a₂' => exact ih.defeqCore d false a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
+                            | some infoB =>
+                              try dsimp only
+                              have hb₂ := constsResolve_unfoldDefinition hwf hb' (unfoldInfoIdx_unfold_eq hag huB)
+                              by_cases hgt : reducibilityHintLtFO infoB.hint infoA.hint = true
+                              · (rw [if_pos hgt] <;> try rw [if_pos hgt])
+                                obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoA a') ha₂
+                                rw [hwEq]
+                                cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
+                                | error _ => rfl
+                                | ok a₂' => exact ih.defeqCore d false a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
+                              · (rw [if_neg hgt] <;> try rw [if_neg hgt])
+                                by_cases hgt2 : reducibilityHintLtFO infoA.hint infoB.hint = true
+                                · (rw [if_pos hgt2] <;> try rw [if_pos hgt2])
                                   obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoB b') hb₂
                                   rw [hwEq]
                                   cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
                                   | error _ => rfl
                                   | ok b₂' => exact ih.defeqCore d false a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
-                              | some infoA =>
-                                try dsimp only
-                                have ha₂ := constsResolve_unfoldDefinition hwf ha' (unfoldInfoIdx_unfold_eq hag huA)
-                                cases huB : unfoldInfoIdx (mkTrieOfEnv env) 0 b' with
-                                | none =>
-                                  try dsimp only
-                                  obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoA a') ha₂
-                                  rw [hwEq]
-                                  cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
-                                  | error _ => rfl
-                                  | ok a₂' => exact ih.defeqCore d false a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
-                                | some infoB =>
-                                  try dsimp only
-                                  have hb₂ := constsResolve_unfoldDefinition hwf hb' (unfoldInfoIdx_unfold_eq hag huB)
-                                  by_cases hgt : reducibilityHintLtFO infoB.hint infoA.hint = true
-                                  · (rw [if_pos hgt] <;> try rw [if_pos hgt])
-                                    obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoA a') ha₂
-                                    rw [hwEq]
-                                    cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoA a') with
-                                    | error _ => rfl
-                                    | ok a₂' => exact ih.defeqCore d false a₂' b' (hwRes a₂' (hwEq.trans hw)) hb'
-                                  · (rw [if_neg hgt] <;> try rw [if_neg hgt])
-                                    by_cases hgt2 : reducibilityHintLtFO infoA.hint infoB.hint = true
-                                    · (rw [if_pos hgt2] <;> try rw [if_pos hgt2])
-                                      obtain ⟨hwEq, hwRes⟩ := ih.whnfCore d (applyUnfoldInfo infoB b') hb₂
-                                      rw [hwEq]
-                                      cases hw : whnfCoreFast fuel (mkTrieOfEnv env) 0 d (applyUnfoldInfo infoB b') with
-                                      | error _ => rfl
-                                      | ok b₂' => exact ih.defeqCore d false a' b₂' ha' (hwRes b₂' (hwEq.trans hw))
-                                    · (rw [if_neg hgt2] <;> try rw [if_neg hgt2])
-                                      exact ih.defeq d false (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b') ha₂ hb₂
-                            cases hmp : matchNatOffsetPairFO a' b' with
-                            | none => try dsimp only; exact hAfterOff
-                            | eq ba bb needsAdd =>
-                              try dsimp only
-                              rw [hmp] at hmpRes; dsimp only at hmpRes
-                              rw [hnatE]
-                              have hnaEq : (!needsAdd || natAddTyOkFinal ctx) =
-                                  (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0) := by
-                                cases needsAdd with
-                                | false => rfl
-                                | true =>
-                                  simp only [Bool.not_true, Bool.false_or]
-                                  exact (natAddTyOkFinal_eq hfa (hmpRes.2 rfl)).trans
-                                    (natAddTyOkIdx_eq hag).symm
-                              rw [hnaEq]
-                              by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                                  (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0)) = true
-                              · (rw [if_pos hg] <;> try rw [if_pos hg])
-                                have hsup : natLitSupported env = true :=
-                                  (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
-                                obtain ⟨hba, hbb⟩ := hmpRes.1 hsup
-                                rw [ih.defeq d true ba bb hba hbb]
-                                cases defeqFast fuel (mkTrieOfEnv env) 0 d true ba bb with
-                                | error _ => rfl
-                                | ok boff => cases boff with | true => rfl | false => exact hAfterOff
-                              · (rw [if_neg hg] <;> try rw [if_neg hg])
-                                exact hAfterOff
-                            | zeroL ba =>
-                              try dsimp only
-                              rw [hmp] at hmpRes; dsimp only at hmpRes
-                              have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
-                                (natAddTyOkFinal_eq hfa hmpRes.2).trans (natAddTyOkIdx_eq hag).symm
-                              rw [hnatE, htyE]
-                              by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                                  natAddTyOkIdx (mkTrieOfEnv env) 0) = true
-                              · (rw [if_pos hg] <;> try rw [if_pos hg])
-                                have hsup : natLitSupported env = true :=
-                                  (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
-                                rw [ih.defeq d true ba b' (hmpRes.1 hsup) hb']
-                                cases defeqFast fuel (mkTrieOfEnv env) 0 d true ba b' with
-                                | error _ => rfl
-                                | ok boff => cases boff with | true => rfl | false => exact hAfterOff
-                              · (rw [if_neg hg] <;> try rw [if_neg hg])
-                                exact hAfterOff
-                            | zeroR bb =>
-                              try dsimp only
-                              rw [hmp] at hmpRes; dsimp only at hmpRes
-                              have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
-                                (natAddTyOkFinal_eq hfa hmpRes.2).trans (natAddTyOkIdx_eq hag).symm
-                              rw [hnatE, htyE]
-                              by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
-                                  natAddTyOkIdx (mkTrieOfEnv env) 0) = true
-                              · (rw [if_pos hg] <;> try rw [if_pos hg])
-                                have hsup : natLitSupported env = true :=
-                                  (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
-                                rw [ih.defeq d true a' bb ha' (hmpRes.1 hsup)]
-                                cases defeqFast fuel (mkTrieOfEnv env) 0 d true a' bb with
-                                | error _ => rfl
-                                | ok boff => cases boff with | true => rfl | false => exact hAfterOff
-                              · (rw [if_neg hg] <;> try rw [if_neg hg])
-                                exact hAfterOff
-            try dsimp only
-            cases hsm : sameHeadMatchFO a' b' with
-            | none => exact hafterSH
-            | fvarEq as bs =>
-              try dsimp only
-              rw [hsm] at hsh
-              rw [ih.defEqList d as bs hsh.1 hsh.2]
-              cases defEqListFast fuel (mkTrieOfEnv env) 0 d as bs with
-              | error _ => rfl
-              | ok bsh =>
-                try dsimp only
-                cases bsh with
-                | true => rfl
-                | false => exact hafterSH
-            | constEq us us' as bs =>
-              try dsimp only
-              rw [hsm] at hsh
-              cases Level.isEquivListPure fuel us us' with
-              | none => exact hafterSH
-              | some blv =>
-                try dsimp only
-                cases blv with
-                | false => exact hafterSH
-                | true =>
-                  try dsimp only
-                  rw [ih.defEqList d as bs hsh.1 hsh.2]
-                  cases defEqListFast fuel (mkTrieOfEnv env) 0 d as bs with
-                  | error _ => rfl
-                  | ok bsh =>
-                    try dsimp only
-                    cases bsh with
-                    | true => rfl
-                    | false => exact hafterSH
+                                · (rw [if_neg hgt2] <;> try rw [if_neg hgt2])
+                                  by_cases hsr : reducibilityHintSameRegularFO infoA.hint infoB.hint = true
+                                  · (rw [if_pos hsr] <;> try rw [if_pos hsr])
+                                    try dsimp only
+                                    have hsh := sameHeadMatchFO_res ha' hb'
+                                    have hboth := ih.defeq d false
+                                      (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b') ha₂ hb₂
+                                    cases hsm : sameHeadMatchFO a' b' with
+                                    | none => try dsimp only; exact hboth
+                                    | fvarEq _ _ => try dsimp only; exact hboth
+                                    | constEq us us' as bs =>
+                                      try dsimp only
+                                      rw [hsm] at hsh
+                                      cases Level.isEquivListPure fuel us us' with
+                                      | none => try dsimp only; exact hboth
+                                      | some blv =>
+                                        try dsimp only
+                                        cases blv with
+                                        | false => try dsimp only; exact hboth
+                                        | true =>
+                                          try dsimp only
+                                          rw [ih.defEqList d as bs hsh.1 hsh.2]
+                                          cases defEqListFast fuel (mkTrieOfEnv env) 0 d as bs with
+                                          | error _ => rfl
+                                          | ok bsh =>
+                                            try dsimp only
+                                            cases bsh with
+                                            | true => rfl
+                                            | false => exact hboth
+                                  · (rw [if_neg hsr] <;> try rw [if_neg hsr])
+                                    exact ih.defeq d false
+                                      (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b') ha₂ hb₂
+                        cases hmp : matchNatOffsetPairFO a' b' with
+                        | none => try dsimp only; exact hAfterOff
+                        | eq ba bb needsAdd =>
+                          try dsimp only
+                          rw [hmp] at hmpRes; dsimp only at hmpRes
+                          rw [hnatE]
+                          have hnaEq : (!needsAdd || natAddTyOkFinal ctx) =
+                              (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0) := by
+                            cases needsAdd with
+                            | false => rfl
+                            | true =>
+                              simp only [Bool.not_true, Bool.false_or]
+                              exact (natAddTyOkFinal_eq hfa (hmpRes.2 rfl)).trans
+                                (natAddTyOkIdx_eq hag).symm
+                          rw [hnaEq]
+                          by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
+                              (!needsAdd || natAddTyOkIdx (mkTrieOfEnv env) 0)) = true
+                          · (rw [if_pos hg] <;> try rw [if_pos hg])
+                            have hsup : natLitSupported env = true :=
+                              (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
+                            obtain ⟨hba, hbb⟩ := hmpRes.1 hsup
+                            rw [ih.defeq d true ba bb hba hbb]
+                            cases defeqFast fuel (mkTrieOfEnv env) 0 d true ba bb with
+                            | error _ => rfl
+                            | ok boff => cases boff with | true => rfl | false => exact hAfterOff
+                          · (rw [if_neg hg] <;> try rw [if_neg hg])
+                            exact hAfterOff
+                        | zeroL ba =>
+                          try dsimp only
+                          rw [hmp] at hmpRes; dsimp only at hmpRes
+                          have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
+                            (natAddTyOkFinal_eq hfa hmpRes.2).trans (natAddTyOkIdx_eq hag).symm
+                          rw [hnatE, htyE]
+                          by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
+                              natAddTyOkIdx (mkTrieOfEnv env) 0) = true
+                          · (rw [if_pos hg] <;> try rw [if_pos hg])
+                            have hsup : natLitSupported env = true :=
+                              (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
+                            rw [ih.defeq d true ba b' (hmpRes.1 hsup) hb']
+                            cases defeqFast fuel (mkTrieOfEnv env) 0 d true ba b' with
+                            | error _ => rfl
+                            | ok boff => cases boff with | true => rfl | false => exact hAfterOff
+                          · (rw [if_neg hg] <;> try rw [if_neg hg])
+                            exact hAfterOff
+                        | zeroR bb =>
+                          try dsimp only
+                          rw [hmp] at hmpRes; dsimp only at hmpRes
+                          have htyE : natAddTyOkFinal ctx = natAddTyOkIdx (mkTrieOfEnv env) 0 :=
+                            (natAddTyOkFinal_eq hfa hmpRes.2).trans (natAddTyOkIdx_eq hag).symm
+                          rw [hnatE, htyE]
+                          by_cases hg : (natLitSupportedIdx (mkTrieOfEnv env) 0 &&
+                              natAddTyOkIdx (mkTrieOfEnv env) 0) = true
+                          · (rw [if_pos hg] <;> try rw [if_pos hg])
+                            have hsup : natLitSupported env = true :=
+                              (natLitSupportedIdx_eq hag).symm.trans ((Bool.and_eq_true _ _).mp hg).1
+                            rw [ih.defeq d true a' bb ha' (hmpRes.1 hsup)]
+                            cases defeqFast fuel (mkTrieOfEnv env) 0 d true a' bb with
+                            | error _ => rfl
+                            | ok boff => cases boff with | true => rfl | false => exact hAfterOff
+                          · (rw [if_neg hg] <;> try rw [if_neg hg])
+                            exact hAfterOff
       whnfCore := fun d e he => by
         unfold whnfCoreFinal whnfCoreFast
         cases e with

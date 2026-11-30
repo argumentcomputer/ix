@@ -648,111 +648,114 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
           proofFastIsYesFO (proofFastPairFinal ctx a' b') then
         .ok true
       else
-      let sameHeadStep : SilentM md Bool :=
-        match sameHeadMatchFO a' b' with
-        | .constEq us us' as bs =>
-          match Level.isEquivListPure fuel us us' with
-          | some blv =>
-            match blv with
-            | true => defEqListFinal fuel ctx depth as bs
-            | false => .ok false
-          | none => .ok false
-        | .fvarEq as bs => defEqListFinal fuel ctx depth as bs
-        | .none => .ok false
-      match sameHeadStep with
-      | .error _ => .error ()
-      | .ok bsh =>
-        match bsh with
-        | true => .ok true
-        | false =>
-          let propStep : SilentM md Bool :=
-            if pi && !exprQuickPairFO a' b' then
-              propIrrelFinal fuel ctx depth a' b'
-            else .ok false
-          match propStep with
-          | .error _ => .error ()
-          | .ok bpr =>
-            match bpr with
-            | true => .ok true
-            | false =>
-              let redL : SilentM md (Option (Expr md)) :=
-                if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
-                  reduceNatFinal fuel ctx 0 a'
-                else .ok none
-              match redL with
-              | .error _ => .error ()
-              | .ok resL =>
-                match resL with
-                | some a₂ =>
-                  if exprIsLitFO a₂ then defeqCoreFinal fuel ctx depth true a₂ b'
-                  else
-                    match whnfCoreFinal fuel ctx depth a₂ with
-                    | .error _ => .error ()
-                    | .ok a₂' => defeqCoreFinal fuel ctx depth true a₂' b'
-                | none =>
-                  let redR : SilentM md (Option (Expr md)) :=
-                    if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
-                      reduceNatFinal fuel ctx 0 b'
-                    else .ok none
-                  match redR with
+        let propStep : SilentM md Bool :=
+          if pi && !exprQuickPairFO a' b' then
+            propIrrelFinal fuel ctx depth a' b'
+          else .ok false
+        match propStep with
+        | .error _ => .error ()
+        | .ok bpr =>
+          match bpr with
+          | true => .ok true
+          | false =>
+            let redL : SilentM md (Option (Expr md)) :=
+              if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                reduceNatFinal fuel ctx 0 a'
+              else .ok none
+            match redL with
+            | .error _ => .error ()
+            | .ok resL =>
+              match resL with
+              | some a₂ =>
+                if exprIsLitFO a₂ then defeqCoreFinal fuel ctx depth true a₂ b'
+                else
+                  match whnfCoreFinal fuel ctx depth a₂ with
                   | .error _ => .error ()
-                  | .ok resR =>
-                    match resR with
-                    | some b₂ =>
-                      if exprIsLitFO b₂ then defeqCoreFinal fuel ctx depth true a' b₂
-                      else
-                        match whnfCoreFinal fuel ctx depth b₂ with
-                        | .error _ => .error ()
-                        | .ok b₂' => defeqCoreFinal fuel ctx depth true a' b₂'
-                    | none =>
-                      let offStep : SilentM md Bool :=
-                        match matchNatOffsetPairFO a' b' with
-                        | .none => .ok false
-                        | .eq ba bb needsAdd =>
-                          if ctx.hasNat && (!needsAdd || natAddTyOkFinal ctx) then
-                            defeqFinal fuel ctx depth true ba bb
-                          else .ok false
-                        | .zeroL ba =>
-                          if ctx.hasNat && natAddTyOkFinal ctx then
-                            defeqFinal fuel ctx depth true ba b'
-                          else .ok false
-                        | .zeroR bb =>
-                          if ctx.hasNat && natAddTyOkFinal ctx then
-                            defeqFinal fuel ctx depth true a' bb
-                          else .ok false
-                      match offStep with
+                  | .ok a₂' => defeqCoreFinal fuel ctx depth true a₂' b'
+              | none =>
+                let redR : SilentM md (Option (Expr md)) :=
+                  if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                    reduceNatFinal fuel ctx 0 b'
+                  else .ok none
+                match redR with
+                | .error _ => .error ()
+                | .ok resR =>
+                  match resR with
+                  | some b₂ =>
+                    if exprIsLitFO b₂ then defeqCoreFinal fuel ctx depth true a' b₂
+                    else
+                      match whnfCoreFinal fuel ctx depth b₂ with
                       | .error _ => .error ()
-                      | .ok boff =>
-                        match boff with
-                        | true => .ok true
-                        | false =>
-                          match unfoldInfoFinal ctx a' with
-                          | some infoA =>
-                            match unfoldInfoFinal ctx b' with
-                            | some infoB =>
-                              if reducibilityHintLtFO infoB.hint infoA.hint then
-                                match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoA a') with
-                                | .error _ => .error ()
-                                | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
-                              else if reducibilityHintLtFO infoA.hint infoB.hint then
-                                match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoB b') with
-                                | .error _ => .error ()
-                                | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
-                              else
-                                defeqFinal fuel ctx depth false
-                                  (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                            | none =>
+                      | .ok b₂' => defeqCoreFinal fuel ctx depth true a' b₂'
+                  | none =>
+                    let offStep : SilentM md Bool :=
+                      match matchNatOffsetPairFO a' b' with
+                      | .none => .ok false
+                      | .eq ba bb needsAdd =>
+                        if ctx.hasNat && (!needsAdd || natAddTyOkFinal ctx) then
+                          defeqFinal fuel ctx depth true ba bb
+                        else .ok false
+                      | .zeroL ba =>
+                        if ctx.hasNat && natAddTyOkFinal ctx then
+                          defeqFinal fuel ctx depth true ba b'
+                        else .ok false
+                      | .zeroR bb =>
+                        if ctx.hasNat && natAddTyOkFinal ctx then
+                          defeqFinal fuel ctx depth true a' bb
+                        else .ok false
+                    match offStep with
+                    | .error _ => .error ()
+                    | .ok boff =>
+                      match boff with
+                      | true => .ok true
+                      | false =>
+                        match unfoldInfoFinal ctx a' with
+                        | some infoA =>
+                          match unfoldInfoFinal ctx b' with
+                          | some infoB =>
+                            if reducibilityHintLtFO infoB.hint infoA.hint then
                               match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoA a') with
                               | .error _ => .error ()
                               | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
-                          | none =>
-                            match unfoldInfoFinal ctx b' with
-                            | some infoB =>
+                            else if reducibilityHintLtFO infoA.hint infoB.hint then
                               match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoB b') with
                               | .error _ => .error ()
                               | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
-                            | none =>
-                              defeqStuckFinal fuel ctx depth a' b'
+                            else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
+                              let sameHeadStep : SilentM md Bool :=
+                                match sameHeadMatchFO a' b' with
+                                | .constEq us us' as bs =>
+                                  match Level.isEquivListPure fuel us us' with
+                                  | some blv =>
+                                    match blv with
+                                    | true => defEqListFinal fuel ctx depth as bs
+                                    | false => .ok false
+                                  | none => .ok false
+                                | .fvarEq _ _ => .ok false
+                                | .none => .ok false
+                              match sameHeadStep with
+                              | .error _ => .error ()
+                              | .ok bsh =>
+                                match bsh with
+                                | true => .ok true
+                                | false =>
+                                  defeqFinal fuel ctx depth false
+                                    (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                            else
+                              defeqFinal fuel ctx depth false
+                                (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                          | none =>
+                            match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoA a') with
+                            | .error _ => .error ()
+                            | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
+                        | none =>
+                          match unfoldInfoFinal ctx b' with
+                          | some infoB =>
+                            match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoB b') with
+                            | .error _ => .error ()
+                            | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
+                          | none =>
+                            defeqStuckFinal fuel ctx depth a' b'
 
 /-- Spine-based `whnfCoreFinal`: decomposes application spines once via
 `collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFinal`,

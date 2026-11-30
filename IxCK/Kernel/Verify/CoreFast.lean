@@ -2199,92 +2199,36 @@ private theorem sameHeadMatchFO_const {a' b' : Expr md} {us us' : List Level}
     {as bs : List (Expr md)}
     (h : sameHeadMatchFO a' b' = .constEq us us' as bs) :
     ∃ n, a'.getAppFn = .const n us ∧ b'.getAppFn = .const n us' ∧
-      as = a'.getAppArgs.reverse ∧ bs = b'.getAppArgs.reverse := by
+      as = a'.getAppArgs ∧ bs = b'.getAppArgs := by
   unfold sameHeadMatchFO at h
-  cases a' with
-  | app fa aa =>
-    cases b' with
-    | app fb ab =>
-      dsimp only at h
-      have hsa := collectAppSpineRev_eq (.app fa aa)
-      have hsb := collectAppSpineRev_eq (.app fb ab)
-      rw [hsa.1, hsa.2, hsb.1, hsb.2] at h
-      cases haf : (Expr.app fa aa).getAppFn with
-      | const n us₀ =>
-        simp only [haf] at h
-        cases hbf : exprAsConst? (Expr.app fb ab).getAppFn with
-        | none => simp only [hbf] at h; exact nomatch h
-        | some hd =>
-          simp only [hbf, keyEqFO_eq, natBeq_eq_beq] at h
-          have hbf' := exprAsConst?_eq_some hbf
-          by_cases hnl : (n == hd.name &&
-              (Expr.app fa aa).getAppArgs.reverse.length ==
-                (Expr.app fb ab).getAppArgs.reverse.length) = true
-          · rw [if_pos hnl] at h
-            obtain ⟨rfl, rfl, rfl, rfl⟩ := SameHeadAction.constEq.inj h
-            obtain ⟨hnn, _⟩ := Bool.and_eq_true _ _ |>.mp hnl
-            have hname := eq_of_beq hnn
-            rw [← hname] at hbf'
-            exact ⟨n, rfl, hbf', rfl, rfl⟩
-          · rw [if_neg hnl] at h; exact nomatch h
-      | fvar i ty₁ =>
-        simp only [haf] at h
-        cases hbf : exprAsFvarIdx? (Expr.app fb ab).getAppFn with
-        | none => simp only [hbf] at h; exact nomatch h
-        | some j =>
-          simp only [hbf] at h
-          split at h <;> exact nomatch h
-      | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-      | lit _ | proj _ _ _ => simp only [haf] at h; exact nomatch h
-    | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-    | lit _ | proj _ _ _ => exact nomatch h
-  | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-  | lit _ | proj _ _ _ => exact nomatch h
-
-private theorem sameHeadMatchFO_fvar {a' b' : Expr md} {as bs : List (Expr md)}
-    (h : sameHeadMatchFO a' b' = .fvarEq as bs) :
-    ∃ i ty₁ ty₂, a'.getAppFn = .fvar i ty₁ ∧ b'.getAppFn = .fvar i ty₂ ∧
-      as = a'.getAppArgs.reverse ∧ bs = b'.getAppArgs.reverse := by
-  unfold sameHeadMatchFO at h
-  cases a' with
-  | app fa aa =>
-    cases b' with
-    | app fb ab =>
-      dsimp only at h
-      have hsa := collectAppSpineRev_eq (.app fa aa)
-      have hsb := collectAppSpineRev_eq (.app fb ab)
-      rw [hsa.1, hsa.2, hsb.1, hsb.2] at h
-      cases haf : (Expr.app fa aa).getAppFn with
-      | const n us₀ =>
-        simp only [haf] at h
-        cases hbf : exprAsConst? (Expr.app fb ab).getAppFn with
-        | none => simp only [hbf] at h; exact nomatch h
-        | some hd =>
-          simp only [hbf] at h
-          split at h <;> exact nomatch h
-      | fvar i ty₁ =>
-        simp only [haf] at h
-        cases hbf : exprAsFvarIdx? (Expr.app fb ab).getAppFn with
-        | none => simp only [hbf] at h; exact nomatch h
-        | some j =>
-          simp only [hbf, natBeq_eq_beq] at h
-          obtain ⟨ty₂, hbf'⟩ := exprAsFvarIdx?_eq_some hbf
-          by_cases hij : (i == j &&
-              (Expr.app fa aa).getAppArgs.reverse.length ==
-                (Expr.app fb ab).getAppArgs.reverse.length) = true
-          · rw [if_pos hij] at h
-            obtain ⟨rfl, rfl⟩ := SameHeadAction.fvarEq.inj h
-            obtain ⟨hij', _⟩ := Bool.and_eq_true _ _ |>.mp hij
-            have heq := eq_of_beq hij'
-            rw [← heq] at hbf'
-            exact ⟨i, ty₁, ty₂, rfl, hbf', rfl, rfl⟩
-          · rw [if_neg hij] at h; exact nomatch h
-      | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-      | lit _ | proj _ _ _ => simp only [haf] at h; exact nomatch h
-    | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-    | lit _ | proj _ _ _ => exact nomatch h
-  | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-  | lit _ | proj _ _ _ => exact nomatch h
+  dsimp only at h
+  simp only [collectAppSpineAcc_nil_fn, collectAppSpineAcc_nil_args] at h
+  cases haf : a'.getAppFn with
+  | const n us₀ =>
+    simp only [haf] at h
+    cases hbf : exprAsConst? b'.getAppFn with
+    | none => simp only [hbf] at h; exact nomatch h
+    | some hd =>
+      simp only [hbf, keyEqFO_eq, natBeq_eq_beq] at h
+      have hbf' := exprAsConst?_eq_some hbf
+      by_cases hnl : (n == hd.name &&
+          a'.getAppArgs.length == b'.getAppArgs.length) = true
+      · rw [if_pos hnl] at h
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := SameHeadAction.constEq.inj h
+        obtain ⟨hnn, _⟩ := Bool.and_eq_true _ _ |>.mp hnl
+        have hname := eq_of_beq hnn
+        rw [← hname] at hbf'
+        exact ⟨n, rfl, hbf', rfl, rfl⟩
+      · rw [if_neg hnl] at h; exact nomatch h
+  | fvar i ty₁ =>
+    simp only [haf] at h
+    cases hbf : exprAsFvarIdx? b'.getAppFn with
+    | none => simp only [hbf] at h; exact nomatch h
+    | some j =>
+      simp only [hbf] at h
+      split at h <;> exact nomatch h
+  | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+  | lit _ | proj _ _ _ => simp only [haf] at h; exact nomatch h
 
 private def StuckActionSpec (env : Env md) (d : Nat) (a' b' : Expr md) : StuckAction md → Prop
   | .okTrue => DefEq env d a' b'
@@ -2477,11 +2421,9 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
     | app f₂ a₂ =>
       dsimp only
       split
+      · exact ⟨(collectAppSpineRev_eq _).1, (collectAppSpineRev_eq _).1,
+          (collectAppSpineRev_eq _).2, (collectAppSpineRev_eq _).2⟩
       · trivial
-      · split
-        · exact ⟨(collectAppSpineRev_eq _).1, (collectAppSpineRev_eq _).1,
-            (collectAppSpineRev_eq _).2, (collectAppSpineRev_eq _).2⟩
-        · trivial
     | lam ty₂ body₂ m₂ => rfl
     | bvar _ | fvar _ _ | sort _ | const _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
 
@@ -4395,296 +4337,285 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
       exact .proofFast ha hb
     | no | slow => simp only [hpf, proofFastIsYesFO] at hy; exact nomatch hy
   rw [if_neg hfp] at h
-  have hAfterSH :
-      (match (if pi && !a'.quickPair b' then
-           propIrrelFast fuel final limit d a' b' else .ok false : SilentM md Bool) with
-       | .error _ => .error ()
-       | .ok bpr =>
-         match bpr with
-         | true => .ok true
-         | false =>
-           match (if isNatRedCandidate a' && (a'.fvarRange == 0) then
-               reduceNatFast fuel final limit 0 a' else .ok none : SilentM md (Option (Expr md))) with
-           | .error _ => .error ()
-           | .ok resL =>
-             match resL with
-             | some a₂ =>
-               if exprIsLitFO a₂ then defeqCoreFast fuel final limit d true a₂ b'
-               else
-                 match whnfCoreFast fuel final limit d a₂ with
-                 | .error _ => .error ()
-                 | .ok a₂' => defeqCoreFast fuel final limit d true a₂' b'
-             | none =>
-               match (if isNatRedCandidate b' && (b'.fvarRange == 0) then
-                   reduceNatFast fuel final limit 0 b' else .ok none : SilentM md (Option (Expr md))) with
-               | .error _ => .error ()
-               | .ok resR =>
-                 match resR with
-                 | some b₂ =>
-                   if exprIsLitFO b₂ then defeqCoreFast fuel final limit d true a' b₂
-                   else
-                     match whnfCoreFast fuel final limit d b₂ with
-                     | .error _ => .error ()
-                     | .ok b₂' => defeqCoreFast fuel final limit d true a' b₂'
-                 | none =>
-                   let offStep : SilentM md Bool :=
-                     match matchNatOffsetPairFO a' b' with
-                     | .none => .ok false
-                     | .eq ba bb needsAdd =>
-                       if natLitSupportedIdx final limit &&
-                           (!needsAdd || natAddTyOkIdx final limit) then
-                         defeqFast fuel final limit d true ba bb
-                       else .ok false
-                     | .zeroL ba =>
-                       if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
-                         defeqFast fuel final limit d true ba b'
-                       else .ok false
-                     | .zeroR bb =>
-                       if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
-                         defeqFast fuel final limit d true a' bb
-                       else .ok false
-                   match offStep with
-                   | .error _ => .error ()
-                   | .ok boff =>
-                     match boff with
-                     | true => .ok true
-                     | false =>
-                       match unfoldInfoIdx final limit a' with
-                       | some infoA =>
-                         match unfoldInfoIdx final limit b' with
-                         | some infoB =>
-                           if ReducibilityHint.lt infoB.hint infoA.hint then
-                             match whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
-                             | .error _ => .error ()
-                             | .ok a₂' => defeqCoreFast fuel final limit d false a₂' b'
-                           else if ReducibilityHint.lt infoA.hint infoB.hint then
-                             match whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
-                             | .error _ => .error ()
-                             | .ok b₂' => defeqCoreFast fuel final limit d false a' b₂'
-                           else
+  try dsimp only at h
+  cases hpr : (if pi && !a'.quickPair b' then
+      propIrrelFast fuel final limit d a' b' else .ok false) with
+  | error _ => simp only [hpr] at h; exact nomatch h
+  | ok bpr =>
+    simp only [hpr] at h
+    cases bpr with
+    | true =>
+      by_cases hpc : (pi && !a'.quickPair b') = true
+      · rw [if_pos hpc] at hpr; exact ih.propIrrel d a' b' hpr
+      · rw [if_neg hpc] at hpr; exact nomatch hpr
+    | false =>
+      try dsimp only at h
+      cases hrl : (if isNatRedCandidate a' && (a'.fvarRange == 0) then
+          reduceNatFast fuel final limit 0 a' else .ok none) with
+      | error _ => simp only [hrl] at h; exact nomatch h
+      | ok resL =>
+        simp only [hrl] at h
+        cases resL with
+        | some a₂ =>
+          dsimp only at h
+          by_cases hcl : (isNatRedCandidate a' && (a'.fvarRange == 0)) = true
+          · rw [if_pos hcl] at hrl
+            have ha'F : a'.hasFvar = false :=
+              Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
+            have hredD : Red env d a' a₂ :=
+              red_lift_closed hSC ha'F (reduceNatFast_closed ha'F hrl) (ih.reduceNat 0 a' a₂ hrl)
+            by_cases hlit : exprIsLitFO a₂ = true
+            · rw [if_pos hlit] at h
+              exact .redL hredD (ih.defeqCore d true a₂ b' h)
+            · rw [if_neg hlit] at h
+              cases hwa : whnfCoreFast fuel final limit d a₂ with
+              | error _ => simp only [hwa] at h; exact nomatch h
+              | ok a₂' =>
+                simp only [hwa] at h
+                exact .redL (.trans hredD (ih.whnfCore d a₂ a₂' hwa))
+                  (ih.defeqCore d true a₂' b' h)
+          · rw [if_neg hcl] at hrl; exact nomatch hrl
+        | none =>
+          try dsimp only at h
+          cases hrr : (if isNatRedCandidate b' && (b'.fvarRange == 0) then
+              reduceNatFast fuel final limit 0 b' else .ok none) with
+          | error _ => simp only [hrr] at h; exact nomatch h
+          | ok resR =>
+            simp only [hrr] at h
+            cases resR with
+            | some b₂ =>
+              dsimp only at h
+              by_cases hcl : (isNatRedCandidate b' && (b'.fvarRange == 0)) = true
+              · rw [if_pos hcl] at hrr
+                have hb'F : b'.hasFvar = false :=
+                  Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
+                have hredD : Red env d b' b₂ :=
+                  red_lift_closed hSC hb'F (reduceNatFast_closed hb'F hrr) (ih.reduceNat 0 b' b₂ hrr)
+                by_cases hlit : exprIsLitFO b₂ = true
+                · rw [if_pos hlit] at h
+                  exact .redR hredD (ih.defeqCore d true a' b₂ h)
+                · rw [if_neg hlit] at h
+                  cases hwb : whnfCoreFast fuel final limit d b₂ with
+                  | error _ => simp only [hwb] at h; exact nomatch h
+                  | ok b₂' =>
+                    simp only [hwb] at h
+                    exact .redR (.trans hredD (ih.whnfCore d b₂ b₂' hwb))
+                      (ih.defeqCore d true a' b₂' h)
+              · rw [if_neg hcl] at hrr; exact nomatch hrr
+            | none =>
+              try dsimp only at h
+              have hAfterOff :
+                  (match unfoldInfoIdx final limit a' with
+                   | some infoA =>
+                     match unfoldInfoIdx final limit b' with
+                     | some infoB =>
+                       if ReducibilityHint.lt infoB.hint infoA.hint then
+                         match whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                         | .error _ => .error ()
+                         | .ok a₂' => defeqCoreFast fuel final limit d false a₂' b'
+                       else if ReducibilityHint.lt infoA.hint infoB.hint then
+                         match whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                         | .error _ => .error ()
+                         | .ok b₂' => defeqCoreFast fuel final limit d false a' b₂'
+                       else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
+                         let sameHeadStep : SilentM md Bool :=
+                           match sameHeadMatchFO a' b' with
+                           | .constEq us us' as bs =>
+                             match Level.isEquivListPure fuel us us' with
+                             | some blv =>
+                               match blv with
+                               | true => defEqListFast fuel final limit d as bs
+                               | false => .ok false
+                             | none => .ok false
+                           | .fvarEq _ _ => .ok false
+                           | .none => .ok false
+                         match sameHeadStep with
+                         | .error _ => .error ()
+                         | .ok bsh =>
+                           match bsh with
+                           | true => .ok true
+                           | false =>
                              defeqFast fuel final limit d false
                                (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                         | none =>
-                           match whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
-                           | .error _ => .error ()
-                           | .ok a₂' => defeqCoreFast fuel final limit d false a₂' b'
-                       | none =>
-                         match unfoldInfoIdx final limit b' with
-                         | some infoB =>
-                           match whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
-                           | .error _ => .error ()
-                           | .ok b₂' => defeqCoreFast fuel final limit d false a' b₂'
-                         | none =>
-                           defeqStuckFast fuel final limit d a' b' : SilentM md Bool) = .ok true →
-      DefEq env d a' b' := by
-    intro h
-    cases hpr : (if pi && !a'.quickPair b' then
-        propIrrelFast fuel final limit d a' b' else .ok false) with
-    | error _ => simp only [hpr] at h; exact nomatch h
-    | ok bpr =>
-      simp only [hpr] at h
-      cases bpr with
-      | true =>
-        by_cases hpc : (pi && !a'.quickPair b') = true
-        · rw [if_pos hpc] at hpr; exact ih.propIrrel d a' b' hpr
-        · rw [if_neg hpc] at hpr; exact nomatch hpr
-      | false =>
-        cases hrl : (if isNatRedCandidate a' && (a'.fvarRange == 0) then
-            reduceNatFast fuel final limit 0 a' else .ok none) with
-        | error _ => simp only [hrl] at h; exact nomatch h
-        | ok resL =>
-          simp only [hrl] at h
-          cases resL with
-          | some a₂ =>
-            dsimp only at h
-            by_cases hcl : (isNatRedCandidate a' && (a'.fvarRange == 0)) = true
-            · rw [if_pos hcl] at hrl
-              have ha'F : a'.hasFvar = false :=
-                Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
-              have hredD : Red env d a' a₂ :=
-                red_lift_closed hSC ha'F (reduceNatFast_closed ha'F hrl) (ih.reduceNat 0 a' a₂ hrl)
-              by_cases hlit : exprIsLitFO a₂ = true
-              · rw [if_pos hlit] at h
-                exact .redL hredD (ih.defeqCore d true a₂ b' h)
-              · rw [if_neg hlit] at h
-                cases hwa : whnfCoreFast fuel final limit d a₂ with
-                | error _ => simp only [hwa] at h; exact nomatch h
-                | ok a₂' =>
-                  simp only [hwa] at h
-                  exact .redL (.trans hredD (ih.whnfCore d a₂ a₂' hwa))
-                    (ih.defeqCore d true a₂' b' h)
-            · rw [if_neg hcl] at hrl; exact nomatch hrl
-          | none =>
-            cases hrr : (if isNatRedCandidate b' && (b'.fvarRange == 0) then
-                reduceNatFast fuel final limit 0 b' else .ok none) with
-            | error _ => simp only [hrr] at h; exact nomatch h
-            | ok resR =>
-              simp only [hrr] at h
-              cases resR with
-              | some b₂ =>
-                dsimp only at h
-                by_cases hcl : (isNatRedCandidate b' && (b'.fvarRange == 0)) = true
-                · rw [if_pos hcl] at hrr
-                  have hb'F : b'.hasFvar = false :=
-                    Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
-                  have hredD : Red env d b' b₂ :=
-                    red_lift_closed hSC hb'F (reduceNatFast_closed hb'F hrr) (ih.reduceNat 0 b' b₂ hrr)
-                  by_cases hlit : exprIsLitFO b₂ = true
-                  · rw [if_pos hlit] at h
-                    exact .redR hredD (ih.defeqCore d true a' b₂ h)
-                  · rw [if_neg hlit] at h
-                    cases hwb : whnfCoreFast fuel final limit d b₂ with
+                       else
+                         defeqFast fuel final limit d false
+                           (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                     | none =>
+                       match whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                       | .error _ => .error ()
+                       | .ok a₂' => defeqCoreFast fuel final limit d false a₂' b'
+                   | none =>
+                     match unfoldInfoIdx final limit b' with
+                     | some infoB =>
+                       match whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                       | .error _ => .error ()
+                       | .ok b₂' => defeqCoreFast fuel final limit d false a' b₂'
+                     | none =>
+                       defeqStuckFast fuel final limit d a' b' : SilentM md Bool) = .ok true →
+                  DefEq env d a' b' := by
+                intro h
+                cases hua : unfoldInfoIdx final limit a' with
+                | some infoA =>
+                  simp only [hua] at h
+                  have hda := unfoldInfoIdx_unfold_eq hag hua
+                  cases hub : unfoldInfoIdx final limit b' with
+                  | some infoB =>
+                    simp only [hub] at h
+                    have hdb := unfoldInfoIdx_unfold_eq hag hub
+                    by_cases hlt1 : ReducibilityHint.lt infoB.hint infoA.hint = true
+                    · rw [if_pos hlt1] at h
+                      cases hwa : whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                      | error _ => simp only [hwa] at h; exact nomatch h
+                      | ok a₂' =>
+                        simp only [hwa] at h
+                        exact .redL (.trans (.delta hda) (ih.whnfCore d _ a₂' hwa))
+                          (ih.defeqCore d false a₂' b' h)
+                    rw [if_neg hlt1] at h
+                    by_cases hlt2 : ReducibilityHint.lt infoA.hint infoB.hint = true
+                    · rw [if_pos hlt2] at h
+                      cases hwb : whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                      | error _ => simp only [hwb] at h; exact nomatch h
+                      | ok b₂' =>
+                        simp only [hwb] at h
+                        exact .redR (.trans (.delta hdb) (ih.whnfCore d _ b₂' hwb))
+                          (ih.defeqCore d false a' b₂' h)
+                    rw [if_neg hlt2] at h
+                    by_cases hsr : reducibilityHintSameRegularFO infoA.hint infoB.hint = true
+                    · rw [if_pos hsr] at h
+                      try dsimp only at h
+                      cases hsm : sameHeadMatchFO a' b' with
+                      | none =>
+                        simp only [hsm] at h
+                        exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                      | fvarEq _ _ =>
+                        simp only [hsm] at h
+                        exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                      | constEq us us' as bs =>
+                        simp only [hsm] at h
+                        obtain ⟨n, haf, hbf, rfl, rfl⟩ := sameHeadMatchFO_const hsm
+                        cases hlv : Level.isEquivListPure fuel us us' with
+                        | none =>
+                          simp only [hlv] at h
+                          exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                        | some blv =>
+                          simp only [hlv] at h
+                          cases blv with
+                          | false =>
+                            try dsimp only at h
+                            exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                          | true =>
+                            try dsimp only at h
+                            cases hdl : defEqListFast fuel final limit d a'.getAppArgs b'.getAppArgs with
+                            | error _ => simp only [hdl] at h; exact nomatch h
+                            | ok bsh =>
+                              simp only [hdl] at h
+                              cases bsh with
+                              | true =>
+                                exact .constSpine haf hbf (Level.isEquivListPure_sound hlv)
+                                  (ih.defEqList d _ _ hdl)
+                              | false =>
+                                try dsimp only at h
+                                exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                    · rw [if_neg hsr] at h
+                      exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                  | none =>
+                    simp only [hub] at h
+                    cases hwa : whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                    | error _ => simp only [hwa] at h; exact nomatch h
+                    | ok a₂' =>
+                      simp only [hwa] at h
+                      exact .redL (.trans (.delta hda) (ih.whnfCore d _ a₂' hwa))
+                        (ih.defeqCore d false a₂' b' h)
+                | none =>
+                  simp only [hua] at h
+                  cases hub : unfoldInfoIdx final limit b' with
+                  | some infoB =>
+                    simp only [hub] at h
+                    have hdb := unfoldInfoIdx_unfold_eq hag hub
+                    cases hwb : whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
                     | error _ => simp only [hwb] at h; exact nomatch h
                     | ok b₂' =>
                       simp only [hwb] at h
-                      exact .redR (.trans hredD (ih.whnfCore d b₂ b₂' hwb))
-                        (ih.defeqCore d true a' b₂' h)
-                · rw [if_neg hcl] at hrr; exact nomatch hrr
+                      exact .redR (.trans (.delta hdb) (ih.whnfCore d _ b₂' hwb))
+                        (ih.defeqCore d false a' b₂' h)
+                  | none =>
+                    simp only [hub] at h
+                    exact ih.defeqStuck d a' b' h
+              cases hmp : matchNatOffsetPairFO a' b' with
               | none =>
-                cases hoff : (match matchNatOffsetPairFO a' b' with
-                    | .none => .ok false
-                    | .eq ba bb needsAdd =>
-                      if natLitSupportedIdx final limit &&
-                          (!needsAdd || natAddTyOkIdx final limit) then
-                        defeqFast fuel final limit d true ba bb
-                      else .ok false
-                    | .zeroL ba =>
-                      if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
-                        defeqFast fuel final limit d true ba b'
-                      else .ok false
-                    | .zeroR bb =>
-                      if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
-                        defeqFast fuel final limit d true a' bb
-                      else .ok false : SilentM md Bool) with
-                | error _ => simp only [hoff] at h; exact nomatch h
-                | ok boff =>
-                  simp only [hoff] at h
-                  cases boff with
-                  | true =>
-                    cases hmp : matchNatOffsetPairFO a' b' with
-                    | none => simp only [hmp] at hoff; exact nomatch hoff
-                    | eq ba bb needsAdd =>
-                      rw [hmp] at hoff; dsimp only at hoff
-                      by_cases hg : (natLitSupportedIdx final limit &&
-                          (!needsAdd || natAddTyOkIdx final limit)) = true
-                      · rw [if_pos hg] at hoff
-                        obtain ⟨hsup, htyB⟩ := (Bool.and_eq_true _ _).mp hg
-                        rw [natLitSupportedIdx_eq hag] at hsup
-                        obtain ⟨k, hoa, hob, hna⟩ := matchNatOffsetPairFO_eq hmp
-                        have htyImp : Rules.natOffsetAdd a' = true ∨ Rules.natOffsetAdd b' = true →
-                            Rules.natAddTyOk (env.find? natAddName) = true := by
-                          intro hor
-                          have hnt := hna hor
-                          rw [hnt] at htyB
-                          simp only [Bool.not_true, Bool.false_or, natAddTyOkIdx_eq hag,
-                            natAddTyOkFO_eq] at htyB
-                          exact htyB
-                        exact .natOffset hsup htyImp hoa hob (ih.defeq d true ba bb hoff)
-                      · rw [if_neg hg] at hoff; exact nomatch hoff
-                    | zeroL ba =>
-                      rw [hmp] at hoff; dsimp only at hoff
-                      by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
-                      · rw [if_pos hg] at hoff
-                        obtain ⟨hsup, hty⟩ := (Bool.and_eq_true _ _).mp hg
-                        rw [natLitSupportedIdx_eq hag] at hsup
-                        rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
-                        exact .redL (natOffsetViewFO_zero_red hsup hty a' ba
-                          (matchNatOffsetPairFO_zeroL hmp)) (ih.defeq d true ba b' hoff)
-                      · rw [if_neg hg] at hoff; exact nomatch hoff
-                    | zeroR bb =>
-                      rw [hmp] at hoff; dsimp only at hoff
-                      by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
-                      · rw [if_pos hg] at hoff
-                        obtain ⟨hsup, hty⟩ := (Bool.and_eq_true _ _).mp hg
-                        rw [natLitSupportedIdx_eq hag] at hsup
-                        rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
-                        exact .redR (natOffsetViewFO_zero_red hsup hty b' bb
-                          (matchNatOffsetPairFO_zeroR hmp)) (ih.defeq d true a' bb hoff)
-                      · rw [if_neg hg] at hoff; exact nomatch hoff
-                  | false =>
-                    cases hua : unfoldInfoIdx final limit a' with
-                    | some infoA =>
-                      simp only [hua] at h
-                      have hda := unfoldInfoIdx_unfold_eq hag hua
-                      cases hub : unfoldInfoIdx final limit b' with
-                      | some infoB =>
-                        simp only [hub] at h
-                        have hdb := unfoldInfoIdx_unfold_eq hag hub
-                        by_cases hlt1 : ReducibilityHint.lt infoB.hint infoA.hint = true
-                        · rw [if_pos hlt1] at h
-                          cases hwa : whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
-                          | error _ => simp only [hwa] at h; exact nomatch h
-                          | ok a₂' =>
-                            simp only [hwa] at h
-                            exact .redL (.trans (.delta hda) (ih.whnfCore d _ a₂' hwa))
-                              (ih.defeqCore d false a₂' b' h)
-                        rw [if_neg hlt1] at h
-                        by_cases hlt2 : ReducibilityHint.lt infoA.hint infoB.hint = true
-                        · rw [if_pos hlt2] at h
-                          cases hwb : whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
-                          | error _ => simp only [hwb] at h; exact nomatch h
-                          | ok b₂' =>
-                            simp only [hwb] at h
-                            exact .redR (.trans (.delta hdb) (ih.whnfCore d _ b₂' hwb))
-                              (ih.defeqCore d false a' b₂' h)
-                        rw [if_neg hlt2] at h
-                        exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
-                      | none =>
-                        simp only [hub] at h
-                        cases hwa : whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
-                        | error _ => simp only [hwa] at h; exact nomatch h
-                        | ok a₂' =>
-                          simp only [hwa] at h
-                          exact .redL (.trans (.delta hda) (ih.whnfCore d _ a₂' hwa))
-                            (ih.defeqCore d false a₂' b' h)
-                    | none =>
-                      simp only [hua] at h
-                      cases hub : unfoldInfoIdx final limit b' with
-                      | some infoB =>
-                        simp only [hub] at h
-                        have hdb := unfoldInfoIdx_unfold_eq hag hub
-                        cases hwb : whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
-                        | error _ => simp only [hwb] at h; exact nomatch h
-                        | ok b₂' =>
-                          simp only [hwb] at h
-                          exact .redR (.trans (.delta hdb) (ih.whnfCore d _ b₂' hwb))
-                            (ih.defeqCore d false a' b₂' h)
-                      | none =>
-                        simp only [hub] at h
-                        exact ih.defeqStuck d a' b' h
-  cases hsm : sameHeadMatchFO a' b' with
-  | none => simp only [hsm] at h; exact hAfterSH h
-  | constEq us us' as bs =>
-    simp only [hsm] at h
-    obtain ⟨n, haf, hbf, rfl, rfl⟩ := sameHeadMatchFO_const hsm
-    cases hlv : Level.isEquivListPure fuel us us' with
-    | none => simp only [hlv] at h; exact hAfterSH h
-    | some blv =>
-      simp only [hlv] at h
-      cases blv with
-      | false => exact hAfterSH h
-      | true =>
-        cases hdl : defEqListFast fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
-        | error _ => simp only [hdl] at h; exact nomatch h
-        | ok bsh =>
-          simp only [hdl] at h
-          cases bsh with
-          | true =>
-            exact .constSpine haf hbf (Level.isEquivListPure_sound hlv)
-              (defEqList_of_reverse (ih.defEqList d _ _ hdl))
-          | false => exact hAfterSH h
-  | fvarEq as bs =>
-    simp only [hsm] at h
-    obtain ⟨i, ty₁, ty₂, haf, hbf, rfl, rfl⟩ := sameHeadMatchFO_fvar hsm
-    cases hdl : defEqListFast fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
-    | error _ => simp only [hdl] at h; exact nomatch h
-    | ok bsh =>
-      simp only [hdl] at h
-      cases bsh with
-      | true =>
-        exact .spine (by rw [haf, hbf]; exact .fvar)
-          (defEqList_of_reverse (ih.defEqList d _ _ hdl))
-      | false => exact hAfterSH h
+                simp only [hmp] at h
+                exact hAfterOff h
+              | eq ba bb needsAdd =>
+                simp only [hmp] at h
+                by_cases hg : (natLitSupportedIdx final limit &&
+                    (!needsAdd || natAddTyOkIdx final limit)) = true
+                · rw [if_pos hg] at h
+                  cases hoff : defeqFast fuel final limit d true ba bb with
+                  | error _ => simp only [hoff] at h; exact nomatch h
+                  | ok boff =>
+                    simp only [hoff] at h
+                    cases boff with
+                    | true =>
+                      obtain ⟨hsup, htyB⟩ := (Bool.and_eq_true _ _).mp hg
+                      rw [natLitSupportedIdx_eq hag] at hsup
+                      obtain ⟨k, hoa, hob, hna⟩ := matchNatOffsetPairFO_eq hmp
+                      have htyImp : Rules.natOffsetAdd a' = true ∨ Rules.natOffsetAdd b' = true →
+                          Rules.natAddTyOk (env.find? natAddName) = true := by
+                        intro hor
+                        have hnt := hna hor
+                        rw [hnt] at htyB
+                        simp only [Bool.not_true, Bool.false_or, natAddTyOkIdx_eq hag,
+                          natAddTyOkFO_eq] at htyB
+                        exact htyB
+                      exact .natOffset hsup htyImp hoa hob (ih.defeq d true ba bb hoff)
+                    | false =>
+                      try dsimp only at h
+                      exact hAfterOff h
+                · rw [if_neg hg] at h
+                  try dsimp only at h
+                  exact hAfterOff h
+              | zeroL ba =>
+                simp only [hmp] at h
+                by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
+                · rw [if_pos hg] at h
+                  cases hoff : defeqFast fuel final limit d true ba b' with
+                  | error _ => simp only [hoff] at h; exact nomatch h
+                  | ok boff =>
+                    simp only [hoff] at h
+                    cases boff with
+                    | true =>
+                      obtain ⟨hsup, hty⟩ := (Bool.and_eq_true _ _).mp hg
+                      rw [natLitSupportedIdx_eq hag] at hsup
+                      rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
+                      exact .redL (natOffsetViewFO_zero_red hsup hty a' ba
+                        (matchNatOffsetPairFO_zeroL hmp)) (ih.defeq d true ba b' hoff)
+                    | false =>
+                      try dsimp only at h
+                      exact hAfterOff h
+                · rw [if_neg hg] at h
+                  try dsimp only at h
+                  exact hAfterOff h
+              | zeroR bb =>
+                simp only [hmp] at h
+                by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
+                · rw [if_pos hg] at h
+                  cases hoff : defeqFast fuel final limit d true a' bb with
+                  | error _ => simp only [hoff] at h; exact nomatch h
+                  | ok boff =>
+                    simp only [hoff] at h
+                    cases boff with
+                    | true =>
+                      obtain ⟨hsup, hty⟩ := (Bool.and_eq_true _ _).mp hg
+                      rw [natLitSupportedIdx_eq hag] at hsup
+                      rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
+                      exact .redR (natOffsetViewFO_zero_red hsup hty b' bb
+                        (matchNatOffsetPairFO_zeroR hmp)) (ih.defeq d true a' bb hoff)
+                    | false =>
+                      try dsimp only at h
+                      exact hAfterOff h
+                · rw [if_neg hg] at h
+                  try dsimp only at h
+                  exact hAfterOff h
 
 private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed env)
     (ih : CoreFastSound final limit env fuel) :
