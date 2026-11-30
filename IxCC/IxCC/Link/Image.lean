@@ -133,6 +133,7 @@ end
 def arrOpCode : Src.ArrOp → Nat
   | .empty => 0 | .replicate => 1 | .size => 2 | .get => 3 | .set => 4 | .push => 5
   | .pop => 6 | .append => 7 | .extract => 8 | .copySlice => 9 | .ofList => 10 | .toList => 11
+  | .toLimbs => 12 | .ofLimbs => 13
 
 def putPrim : Lam.Prim → PutM Unit
   | .natAdd => putNat 0 | .natSub => putNat 1 | .natMul => putNat 2 | .natDiv => putNat 3
@@ -372,7 +373,7 @@ def getPrim : GetM Lam.Prim := do
     return .word w (← getWordOp)
   | 17 => do
     let arrOps : List Src.ArrOp := [.empty, .replicate, .size, .get, .set, .push, .pop, .append,
-      .extract, .copySlice, .ofList, .toList]
+      .extract, .copySlice, .ofList, .toList, .toLimbs, .ofLimbs]
     match arrOps[← getNat]? with
     | some op => pure (.arr op)
     | none => throw "nat-unit: bad array operation"
