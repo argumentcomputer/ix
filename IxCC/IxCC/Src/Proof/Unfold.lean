@@ -164,11 +164,6 @@ def ctorResult (c : CId) (ls : Levels) (params : List Slot) (fields : List Value
   else if p.arrMkOk c fields then .ok (.con c ls params fields)
   else .stuck
 
-/-- F1's constructor value, under its `Array.mk` condition (`Program.arrMkOk`). -/
-theorem ite_stuck_ok {α : Type} {b : Bool} {x v : α}
-    (h : (if b = true then (Result.ok x : Result α) else .stuck) = .ok v) : b = true ∧ x = v := by
-  cases b <;> simp_all
-
 /-- F1's result where the pinned `Array.mk` is not `c` (or is absent). -/
 theorem ctorResult_of_ne {c : CId} (hz : (some c == p.known.natZero) = false)
     (hs : (some c == p.known.natSucc) = false) (ha : (some c == p.known.arrayMk) = false)

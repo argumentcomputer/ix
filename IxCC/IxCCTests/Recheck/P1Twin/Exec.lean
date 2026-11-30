@@ -102,7 +102,7 @@ def instAt (x : ECx) (c : CId) (ls : Levels) : Bool :=
   (x.insts.getD c []).any (agreeB ls)
 
 def headConst? : Head → Option CId
-  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => some c
+  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c | .arr c _ => some c
   | .prim _ | .word .. => none
 
 def headSeenB (x : ECx) (ls : Levels) (h : Head) : Bool :=
@@ -597,6 +597,7 @@ def children (p : Program) (more : List Term.Arg) : Call → List (String × Cal
     match p.table.resolveOf c with
     | some (.prim op) => [("prim", .headValue k ls (.prim op), [])]
     | some (.word w op _) => [("word", .headValue k ls (.word w op), [])]
+    | some (.arr b _) => [("arr", .headValue k ls (.arr c b), [])]
     | some (.csimp g vs _) => match k with
       | k + 1 => [("csimp", .eval k ls [] (.const g vs), [])]
       | 0 => []
@@ -689,6 +690,7 @@ def children (p : Program) (more : List Term.Arg) : Call → List (String × Cal
       | 0 => []
     | .prim _ => [("primArgs", .forceAll k args, [])]
     | .word .. => [("wordArgs", .forceAll k args, [])]
+    | .arr _ b => [("arrArgs", .forceAll k (pickArgs b.vals args), [])]
   | .force k s =>
     match s, k with
     | .name t ρ ls, k + 1 => [("forceName", .eval k ls ρ t, [])]
@@ -723,7 +725,7 @@ def caseOf (p : Program) : Call → String
     | .recr r => match ((p.table.recKindOf r).map (·.atLevels ls) : Option RecKind) with
       | some .ordinary => "F2 recr" | some (.subsingleton ..) => "F3 recr subsingleton"
       | some .empty => "F4 recr empty" | none => "F2 recr (no kind)"
-    | .cases _ => "F5 cases" | .prim _ => "F6 prim" | .word .. => "F6w word"
+    | .cases _ => "F5 cases" | .prim _ => "F6 prim" | .word .. => "F6w word" | .arr .. => "F6a arr"
     | .quotMk _ => "F7 Quot.mk" | .quotLift _ => "F8 Quot.lift"
   | .force .. => "force"
   | .forceAll .. => "forceAll"
