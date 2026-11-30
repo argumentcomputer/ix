@@ -381,6 +381,7 @@ theorem holds_substPWListFO (φ : LevelParam → Nat) (ks : List LevelParam) (vs
     | app f₂ a₂ =>
       simp only [exprEqFO, exprEqFO_eq f₁ f₂, exprEqFO_eq a₁ a₂]; rw [Bool.eq_iff_iff]
       simp only [Bool.and_eq_true, beq_iff_eq, Expr.app.injEq]
+      exact ⟨fun ⟨h2, h1⟩ => ⟨h1, h2⟩, fun ⟨h1, h2⟩ => ⟨h2, h1⟩⟩
     | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => rfl
   | .lam t₁ b₁ m₁, b => by

@@ -54,7 +54,7 @@ theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.b
     dsimp only [exprMetaFO, Expr.bvarBound]
     rw [natMaxFO_eq, exprMetaFO_bvarBound ty, exprMetaFO_bvarBound body]
   | .letE ty val body _ => by
-    dsimp only [exprMetaFO, Expr.bvarBound]
+    dsimp only [exprMetaFO, exprMetaMergeLetEFO, Expr.bvarBound]
     rw [natMaxFO_eq, natMaxFO_eq, exprMetaFO_bvarBound ty, exprMetaFO_bvarBound val,
       exprMetaFO_bvarBound body]
   | .proj _ _ sub => exprMetaFO_bvarBound sub
@@ -84,7 +84,7 @@ theorem exprMetaFO_fvarBound : ∀ (e : Expr md), (exprMetaFO e).fvarBound = e.f
     dsimp only [exprMetaFO, Expr.fvarRange]
     rw [natMaxFO_eq, exprMetaFO_fvarBound ty, exprMetaFO_fvarBound body]
   | .letE ty val body _ => by
-    dsimp only [exprMetaFO, Expr.fvarRange]
+    dsimp only [exprMetaFO, exprMetaMergeLetEFO, Expr.fvarRange]
     rw [natMaxFO_eq, natMaxFO_eq, exprMetaFO_fvarBound ty, exprMetaFO_fvarBound val,
       exprMetaFO_fvarBound body]
   | .proj _ _ sub => exprMetaFO_fvarBound sub

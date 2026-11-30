@@ -258,6 +258,15 @@ def leqCorePure : Nat → Level → Level → Int → Option Bool
 
 end
 
+/-- Zero-fuel 1-argument semantic zeroness check (`∀ φ, eval φ l = 0`),
+globally pointer-memoizable in Formal Aiur. -/
+def isAlwaysZero : Level → Bool
+  | .zero => true
+  | .succ _ => false
+  | .param _ => false
+  | .max a b => isAlwaysZero a && isAlwaysZero b
+  | .imax _ b => isAlwaysZero b
+
 /-- Decide `l ≤ r` semantically using `leqCorePure` (`.pass` wrapper on `fuel`). -/
 def leqPure (fuel : Nat) (l r : Level) : Option Bool :=
   leqCorePure fuel (levelSimplifyFO l) (levelSimplifyFO r) 0
@@ -294,15 +303,11 @@ def isEquivListPure (fuel : Nat) : List Level → List Level → Option Bool
 end Level
 
 /-- Fuel-erasure-ready, `HashMap`-free tower fire guard for a `ProjEntry`.
-Uses zero-fuel `Level.evalOne` on `structSort` and `Level.isEquivPure` on the
-instantiated `fieldSort`. -/
-def ProjEntry.fireOkPure (fuel : Nat) (entry : ProjEntry md) (us : List Level) : Bool :=
+Uses zero-fuel `Level.evalOne` on `structSort` and zero-fuel `Level.isAlwaysZero`
+on the instantiated `fieldSort`. -/
+def ProjEntry.fireOkPure (_fuel : Nat) (entry : ProjEntry md) (us : List Level) : Bool :=
   if !Nat.beq entry.structSort.evalOne 0 then true
-  else
-    match Level.isEquivPure fuel (levelSubstFO entry.levelParams us entry.fieldSort) .zero with
-    | some true => true
-    | some false => false
-    | none => false
+  else Level.isAlwaysZero (levelSubstFO entry.levelParams us entry.fieldSort)
 
 /-- Indexed + fuel-erasure-ready single `And` rescue slot guard (`j ∈ {0, 1}`). -/
 def andRescueSlotOkPure (fuel : Nat) (final : FinalTrie md) (limit : Nat)

@@ -498,17 +498,11 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
         | error _ => simp only [hso] at h; exact nomatch h
         | ok u =>
           simp only [hso] at h
-          cases heq0 : Level.isEquivPure fuel u .zero with
-          | none => simp only [heq0] at h; exact nomatch h
-          | some b0 =>
-            simp only [heq0] at h
-            cases b0 with
-            | false => exact nomatch h
-            | true =>
-              dsimp only at h
-              split at h
-              · exact nomatch h
-              split at h
+          split at h
+          · exact nomatch h
+          · split at h
+            · exact nomatch h
+            · split at h
               · exact nomatch h
               split at h
               · exact nomatch h
@@ -886,55 +880,133 @@ theorem certifyNatEqsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
         · exact certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop
             (fun x hx => hres x (List.mem_cons_of_mem eq hx)) h e he'
 
+private theorem constsResolve_divModCertApplied {env : Env md} {proofS : Expr md}
+    {hyps : List (Expr md)} (hnat : natLitSupported env = true)
+    (hp : proofS.constsResolve env = true)
+    (hh : hyps.all (·.constsResolve env) = true) :
+    (divModCertApplied proofS hyps).constsResolve env = true := by
+  have hn : (env.find? natName).isSome = true := (constsResolve_natLit_of_supported hnat).1
+  have hbase : (Expr.app (.app proofS (.fvar 0 (.const natName [])))
+      (.fvar 1 (.const natName []))).constsResolve env = true := by
+    simp only [Expr.constsResolve, hp, hn, Bool.and_self]
+  unfold divModCertApplied
+  cases hyps with
+  | nil => exact hbase
+  | cons h1 rest =>
+    cases rest with
+    | nil =>
+      simp only [List.all_cons, List.all_nil, Bool.and_true] at hh
+      simp only [Expr.constsResolve, hp, hn, hh, Bool.and_self]
+    | cons h2 rest2 =>
+      cases rest2 with
+      | nil =>
+        simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hh
+        simp only [Expr.constsResolve, hp, hn, hh.1, hh.2, Bool.and_self]
+      | cons _ _ => exact hbase
+
+private theorem checkDivModAppliedFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
+    {ctx : FinalEnv md} {env : Env md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    {fuel : Nat} {pre : Bool} {applied rhs : Expr md}
+    (hAppRes : applied.constsResolve env = true) (hRhsRes : rhs.constsResolve env = true)
+    (h : checkDivModAppliedFinal fuel pre ctx applied rhs = .ok true) :
+    ∃ appliedA tp, J.annot env 4 applied appliedA ∧ J.infer env 4 appliedA tp ∧
+      J.defeq env 4 tp rhs := by
+  unfold checkDivModAppliedFinal at h
+  cases hann : annotateFinal fuel ctx pre 4 applied with
+  | error _ => simp only [hann] at h; exact nomatch h
+  | ok appliedA =>
+    simp only [hann] at h
+    obtain ⟨hAnnR, hAppARes⟩ := annotateFinal_sound hfa hwf hrc hnop hAppRes hann
+    cases hinf : inferFinal fuel ctx 4 appliedA with
+    | error _ => simp only [hinf] at h; exact nomatch h
+    | ok tp =>
+      simp only [hinf] at h
+      obtain ⟨hInfR, hTpRes⟩ := inferFinal_sound hfa hwf hrc hnop hAppARes hinf
+      exact ⟨appliedA, tp, hJ.annot env 4 applied appliedA hAnnR,
+        hJ.infer env 4 appliedA tp hInfR,
+        hJ.defeq env 4 tp rhs (isDefEqFinal_sound hfa hwf hrc hnop hTpRes hRhsRes h)⟩
+
 theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
-    {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md} :
+    {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md}
+    (hnat : natLitSupported env = true) :
     ∀ {stmts : List (List (Expr md) × Expr md)} {proofs : List (Expr md)},
       checkDivModCertsFinal fuel pre ctx limit c annVal stmts proofs = .ok true →
+      (stmts.zip proofs).all (fun p => divModCertGuard env c annVal p.1.1 p.1.2 p.2) = true ∧
       DivModCertsJ J env c annVal stmts proofs
-  | [], [], _ => .nil
+  | [], [], _ => ⟨rfl, .nil⟩
   | [], _ :: _, h => nomatch h
   | _ :: _, [], h => nomatch h
   | (hyps, eqE) :: srest, proof :: prest, h => by
     unfold checkDivModCertsFinal at h
-    simp only [exprSubstConstAllFO_eq, exprSubstConst0FO_eq] at h
-    rw [divModCertGuardIdx_eq hag, substConst0List_eq] at h
+    simp only [exprSubstConstAllFO_eq, exprSubstConst0FO_eq, substConst0List_eq,
+      looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq,
+      constsResolveIdx_eq hag, allExprsResolveIdx_eq hag] at h
+    have hgd :
+        ((Expr.substConstAll c annVal proof).looseBVarsBounded 0 &&
+          !(Expr.substConstAll c annVal proof).hasFvar &&
+          (Expr.substConstAll c annVal proof).allLevelParamsDefined [] &&
+          (Expr.substConstAll c annVal proof).constsResolve env &&
+          (hyps.map (Expr.substConst0 c annVal)).all (·.constsResolve env) &&
+          (Expr.substConst0 c annVal eqE).constsResolve env) =
+        divModCertGuard env c annVal hyps eqE proof := rfl
+    rw [hgd] at h
     by_cases hg : divModCertGuard env c annVal hyps eqE proof = true
     case neg => simp [hg] at h
     rw [if_pos hg] at h
-    rw [constsResolveIdx_eq hag, constsResolveIdx_eq hag] at h
-    by_cases hres : ((divModCertApplied (Expr.substConstAll c annVal proof)
-        (hyps.map (Expr.substConst0 c annVal))).constsResolve env &&
-        (Expr.substConst0 c annVal eqE).constsResolve env) = true
-    case neg => simp [hres] at h
-    simp only [hres, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨hAppRes, hRhsRes⟩ := Bool.and_eq_true _ _ |>.mp hres
-    cases hann : annotateFinal fuel ctx pre 4
-        (divModCertApplied (Expr.substConstAll c annVal proof)
-          (hyps.map (Expr.substConst0 c annVal))) with
-    | error _ => simp only [hann] at h; exact nomatch h
-    | ok appliedA =>
-      simp only [hann] at h
-      obtain ⟨hAnnR, hAppARes⟩ := annotateFinal_sound hfa hwf hrc hnop hAppRes hann
-      cases hinf : inferFinal fuel ctx 4 appliedA with
-      | error _ => simp only [hinf] at h; exact nomatch h
-      | ok tp =>
-        simp only [hinf] at h
-        obtain ⟨hInfR, hTpRes⟩ := inferFinal_sound hfa hwf hrc hnop hAppARes hinf
-        cases hde : isDefEqFinal fuel ctx 4 tp (Expr.substConst0 c annVal eqE) with
-        | error _ => simp only [hde] at h; exact nomatch h
-        | ok b =>
-          simp only [hde] at h
-          cases b with
-          | false => exact nomatch h
-          | true =>
-            exact .cons hg
-              (hJ.annot env 4 _ appliedA hAnnR)
-              (hJ.infer env 4 appliedA tp hInfR)
-              (hJ.defeq env 4 tp _ (isDefEqFinal_sound hfa hwf hrc hnop hTpRes hRhsRes hde))
-              (checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop h)
+    have hspRes : (Expr.substConstAll c annVal proof).constsResolve env = true := by
+      unfold divModCertGuard at hg
+      simp only [Bool.and_eq_true] at hg; exact hg.1.1.2
+    have hhypsRes : (hyps.map (Expr.substConst0 c annVal)).all (·.constsResolve env) = true := by
+      unfold divModCertGuard at hg
+      simp only [Bool.and_eq_true] at hg; exact hg.1.2
+    have hRhsRes : (Expr.substConst0 c annVal eqE).constsResolve env = true := by
+      unfold divModCertGuard at hg
+      simp only [Bool.and_eq_true] at hg; exact hg.2
+    have hAppRes : (divModCertApplied (Expr.substConstAll c annVal proof)
+        (hyps.map (Expr.substConst0 c annVal))).constsResolve env = true :=
+      constsResolve_divModCertApplied hnat hspRes hhypsRes
+    split at h
+    · exact nomatch h
+    · rename_i ok hst
+      cases ok with
+      | false => exact nomatch h
+      | true =>
+        have hstep : ∃ appliedA tp,
+            J.annot env 4
+              (divModCertApplied (Expr.substConstAll c annVal proof)
+                (hyps.map (Expr.substConst0 c annVal))) appliedA ∧
+            J.infer env 4 appliedA tp ∧
+            J.defeq env 4 tp (Expr.substConst0 c annVal eqE) := by
+          cases ha1 : checkDivModAppliedFinal fuel pre ctx
+              (divModCertApplied (Expr.substConstAll c annVal proof)
+                (hyps.map (Expr.substConst0 c annVal)))
+              (Expr.substConst0 c annVal eqE) with
+          | error _ =>
+            simp only [ha1] at hst
+            by_cases hp : pre = true
+            · rw [if_pos hp] at hst
+              exact checkDivModAppliedFinal_rulesJ hJ hfa hwf hrc hnop hAppRes hRhsRes hst
+            · rw [if_neg hp] at hst; exact nomatch hst
+          | ok ok1 =>
+            simp only [ha1] at hst
+            cases ok1 with
+            | true =>
+              exact checkDivModAppliedFinal_rulesJ hJ hfa hwf hrc hnop hAppRes hRhsRes ha1
+            | false =>
+              try dsimp only at hst
+              by_cases hp : pre = true
+              · rw [if_pos hp] at hst
+                exact checkDivModAppliedFinal_rulesJ hJ hfa hwf hrc hnop hAppRes hRhsRes hst
+              · rw [if_neg hp] at hst; exact nomatch hst
+        obtain ⟨appliedA, tp, hA, hI, hD⟩ := hstep
+        obtain ⟨hrestG, hrestJ⟩ := checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hnat h
+        exact ⟨by simp only [List.zip_cons_cons, List.all_cons, hg, hrestG, Bool.and_self],
+          .cons hg hA hI hD hrestJ⟩
 
 /-! ## Per-declaration step soundness for `checkDeclTrieFinal` -/
 
@@ -1124,55 +1196,28 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                       refine ⟨htrie2, Nat.le_succ limit, hag2, hcaps2, hrc2,
                         Or.inr ⟨type', jv, hcvJ, hvfJ, rfl, hnatJ, fun _ => ?_⟩⟩
                       unfold checkDivModEvidenceFinal at hde2
-                      simp only [checkDivModRetryFinal, evidenceProofsFO_eq,
-                        divModCertStmtsFO_eq] at hde2
-                      rw [divModEnvGuardIdx_eq hag2] at hde2
-                      by_cases hdg : divModEnvGuard
-                          ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ cv.name = true
+                      simp only [evidenceProofsFO_eq, divModCertStmtsFO_eq] at hde2
+                      rw [hcaps.1, divModEnvGuardIdx_eq hag2] at hde2
+                      by_cases hdg : (natLitSupported env && divModEnvGuard
+                          ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ cv.name) = true
                       case neg => simp [hdg] at hde2
                       rw [if_pos hdg] at hde2
+                      obtain ⟨hnatEnv, hdg'⟩ := (Bool.and_eq_true _ _).mp hdg
                       cases hp : evidenceProofs ev cv.name with
                       | none => simp only [hp] at hde2; exact nomatch hde2
                       | some proofs =>
-                        simp only [hp, divModCertsGuardIdx_eq hag] at hde2
-                        by_cases hcg : divModCertsGuard proofs env cv.name jv = true
-                        case neg => simp [hcg] at hde2
-                        rw [if_pos hcg] at hde2
-                        have hfb :
-                            ((if pre = true then
-                                match checkDivModCertsFinal fuel false ctx limit cv.name jv
-                                    (divModCertStmts cv.name) proofs with
-                                | .error _ => .error ()
-                                | .ok ok =>
-                                  match ok with
-                                  | true => .ok ()
-                                  | false => .error ()
-                              else .error ()) : SilentM md Unit) = .ok () →
-                            DivModCertsJ J env cv.name jv (divModCertStmts cv.name) proofs := by
-                          intro hfb1
-                          by_cases hpre : pre = true
-                          · rw [if_pos hpre] at hfb1
-                            cases hcs2 : checkDivModCertsFinal fuel false ctx limit cv.name jv
-                                (divModCertStmts cv.name) proofs with
-                            | error _ => simp only [hcs2] at hfb1; exact nomatch hfb1
-                            | ok okc2 =>
-                              simp only [hcs2] at hfb1
-                              cases okc2 with
-                              | false => exact nomatch hfb1
-                              | true => exact checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hcs2
-                          · rw [if_neg hpre] at hfb1; exact nomatch hfb1
+                        simp only [hp] at hde2
                         cases hcs : checkDivModCertsFinal fuel pre ctx limit cv.name jv
                             (divModCertStmts cv.name) proofs with
-                        | error _ =>
-                          simp only [hcs] at hde2
-                          exact ⟨hdg, proofs, hcg, hfb hde2⟩
+                        | error _ => simp only [hcs] at hde2; exact nomatch hde2
                         | ok okc =>
                           simp only [hcs] at hde2
                           cases okc with
-                          | false => exact ⟨hdg, proofs, hcg, hfb hde2⟩
+                          | false => exact nomatch hde2
                           | true =>
-                            exact ⟨hdg, proofs, hcg,
-                              checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hcs⟩
+                            obtain ⟨hcg, hcj⟩ :=
+                              checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hnatEnv hcs
+                            exact ⟨hdg', proofs, hcg, hcj⟩
                   · rw [if_neg hdm] at hdiv
                     have ht := SilentM.ok.inj hdiv
                     have hcEq : refreshFinalEnvCaps ctx (limit + 1) = ctx' := congrArg Prod.fst ht
@@ -1204,13 +1249,10 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         | error _ => simp only [hsort] at h; exact nomatch h
         | ok u =>
           simp only [hsort] at h
-          cases heq0 : Level.isEquivPure fuel u .zero with
-          | none => simp only [heq0] at h; exact nomatch h
-          | some b0 =>
-            simp only [heq0] at h
-            cases b0 with
-            | false => exact nomatch h
-            | true =>
+          by_cases hz0 : Level.isAlwaysZero u = true
+          case neg => simp [hz0] at h
+          case pos =>
+              simp only [hz0, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
               by_cases hlbv : value.looseBVarsBounded 0 = true
               case neg => simp [hlbv] at h
               simp only [hlbv, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -1271,7 +1313,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                               hJ.infer env 0 type' stype hStR,
                               hJ.sort env 0 stype u
                                 (ensureSortFinal_sound hfa hwf hrc hnop hstRes hsort),
-                              hJ.isZero u (Level.isEquivPure_zero_sound heq0)⟩,
+                              hJ.isZero u (Level.isAlwaysZero_sound hz0)⟩,
                             ⟨hlbv, hfvvF,
                               hJ.annot env 0 value jv hAnnV,
                               hlpv2, hcrv, vtype,

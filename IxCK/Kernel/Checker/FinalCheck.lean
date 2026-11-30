@@ -165,7 +165,7 @@ def checkDefnValFinal (fuel : Nat) (preAnnotated : Bool)
               | none => .error ()
 
 /-- Check a theorem body against `(ctx, limit)`, verify `Prop` type via
-`Level.isEquivPure`, advance slot `limit + 1`, and refresh capability flags. -/
+zero-fuel `Level.isAlwaysZero`, advance slot `limit + 1`, and refresh capability flags. -/
 def checkThmValFinal (fuel : Nat) (preAnnotated : Bool)
     (ctx : FinalEnv md) (limit : Nat) (env : Env md)
     (cv : ConstantVal md) (value : Expr md) :
@@ -176,36 +176,31 @@ def checkThmValFinal (fuel : Nat) (preAnnotated : Bool)
     match ensureSortFinal fuel ctx 0 stype with
     | .error _ => .error ()
     | .ok u =>
-      match Level.isEquivPure fuel u .zero with
-      | none => .error ()
-      | some b0 =>
-        match b0 with
-        | false => .error ()
-        | true =>
-          if !looseBVarsBoundedFO 0 value then .error ()
-          else if hasFvarFO value then .error ()
-          else if !constsResolveIdx ctx.trie limit value then .error ()
+      if !Level.isAlwaysZero u then .error ()
+      else if !looseBVarsBoundedFO 0 value then .error ()
+      else if hasFvarFO value then .error ()
+      else if !constsResolveIdx ctx.trie limit value then .error ()
+      else
+        match annotateFinal fuel ctx preAnnotated 0 value with
+        | .error _ => .error ()
+        | .ok jv =>
+          if !(exprAllLevelParamsDefinedFO cv.levelParams value &&
+              exprAllLevelParamsDefinedFO cv.levelParams jv) then .error ()
           else
-            match annotateFinal fuel ctx preAnnotated 0 value with
+            match inferFinal fuel ctx 0 jv with
             | .error _ => .error ()
-            | .ok jv =>
-              if !(exprAllLevelParamsDefinedFO cv.levelParams value &&
-                  exprAllLevelParamsDefinedFO cv.levelParams jv) then .error ()
-              else
-                match inferFinal fuel ctx 0 jv with
-                | .error _ => .error ()
-                | .ok vtype =>
-                  match isDefEqFinal fuel ctx 0 vtype cv.type with
-                  | .error _ => .error ()
-                  | .ok ok =>
-                    match ok with
-                    | false => .error ()
-                    | true =>
-                      let ci : ConstantInfo md := .thmInfo cv jv
-                      match slotAdvance? ctx.trie limit ci with
-                      | some limit' =>
-                        .ok (refreshFinalEnvCaps ctx limit', limit', ⟨ci :: env.consts⟩)
-                      | none => .error ()
+            | .ok vtype =>
+              match isDefEqFinal fuel ctx 0 vtype cv.type with
+              | .error _ => .error ()
+              | .ok ok =>
+                match ok with
+                | false => .error ()
+                | true =>
+                  let ci : ConstantInfo md := .thmInfo cv jv
+                  match slotAdvance? ctx.trie limit ci with
+                  | some limit' =>
+                    .ok (refreshFinalEnvCaps ctx limit', limit', ⟨ci :: env.consts⟩)
+                  | none => .error ()
 
 /-- Check an opaque body against `(ctx, limit)`, install `.axiomInfo cv`,
 advance slot `limit + 1`, and refresh capability flags. -/
@@ -252,9 +247,22 @@ def certifyNatEqsFinal (fuel : Nat) (ctx : FinalEnv md) :
       | true => certifyNatEqsFinal fuel ctx rest
       | false => .ok false
 
-/-- `Nat.div`/`Nat.mod` certificate checker over `CoreFinal`. Enforces
-`constsResolveIdx` on the applied proof and goal equation before calling
-`annotateFinal`/`inferFinal`/`isDefEqFinal`. -/
+/-- Single-cert annotation + inference + definitional-equality check for one
+substituted `Nat` div/mod proof certificate (`applied : rhs`). -/
+def checkDivModAppliedFinal (fuel : Nat) (pre : Bool) (ctx : FinalEnv md)
+    (applied rhs : Expr md) : SilentM md Bool :=
+  match annotateFinal fuel ctx pre 4 applied with
+  | .error _ => .error ()
+  | .ok appliedA =>
+    match inferFinal fuel ctx 4 appliedA with
+    | .error _ => .error ()
+    | .ok tp => isDefEqFinal fuel ctx 4 tp rhs
+
+/-- Single-pass `Nat.div`/`Nat.mod` certificate checker over `CoreFinal`.
+Computes `sp`, `hyps'`, and `rhs` once per certificate, validates the
+syntactic/resolution guards once (zero duplicate `exprSubstConstAllFO` or
+`constsResolveIdx` passes), and retries only the failing certificate's
+`annotateFinal`/`inferFinal`/`isDefEqFinal` when `preAnnotated = true` fails. -/
 def checkDivModCertsFinal (fuel : Nat) (preAnnotated : Bool)
     (ctx : FinalEnv md) (limit : Nat) (c : Key md) (annVal : Expr md)
     (stmts : List (List (Expr md) × Expr md)) (proofs : List (Expr md)) : SilentM md Bool :=
@@ -267,25 +275,32 @@ def checkDivModCertsFinal (fuel : Nat) (preAnnotated : Bool)
     match proofs with
     | [] => .ok false
     | proof :: prest =>
-      if divModCertGuardIdx ctx.trie limit c annVal s.1 s.2 proof then
-        let applied := divModCertApplied (exprSubstConstAllFO c annVal proof)
-          (substConst0List c annVal s.1)
-        let rhs := exprSubstConst0FO c annVal s.2
-        if !(constsResolveIdx ctx.trie limit applied &&
-            constsResolveIdx ctx.trie limit rhs) then .ok false
-        else
-          match annotateFinal fuel ctx preAnnotated 4 applied with
-          | .error _ => .error ()
-          | .ok appliedA =>
-            match inferFinal fuel ctx 4 appliedA with
-            | .error _ => .error ()
-            | .ok tp =>
-              match isDefEqFinal fuel ctx 4 tp rhs with
-              | .error _ => .error ()
-              | .ok ok =>
-                match ok with
-                | true => checkDivModCertsFinal fuel preAnnotated ctx limit c annVal srest prest
-                | false => .ok false
+      let sp := exprSubstConstAllFO c annVal proof
+      let hyps' := substConst0List c annVal s.1
+      let rhs := exprSubstConst0FO c annVal s.2
+      if looseBVarsBoundedFO 0 sp && !hasFvarFO sp &&
+          exprAllLevelParamsDefinedFO [] sp &&
+          constsResolveIdx ctx.trie limit sp &&
+          allExprsResolveIdx ctx.trie limit hyps' &&
+          constsResolveIdx ctx.trie limit rhs then
+        let applied := divModCertApplied sp hyps'
+        let stepOk : SilentM md Bool :=
+          match checkDivModAppliedFinal fuel preAnnotated ctx applied rhs with
+          | .error _ =>
+            if preAnnotated then checkDivModAppliedFinal fuel false ctx applied rhs
+            else .error ()
+          | .ok ok =>
+            match ok with
+            | true => .ok true
+            | false =>
+              if preAnnotated then checkDivModAppliedFinal fuel false ctx applied rhs
+              else .ok false
+        match stepOk with
+        | .error _ => .error ()
+        | .ok ok =>
+          match ok with
+          | true => checkDivModCertsFinal fuel preAnnotated ctx limit c annVal srest prest
+          | false => .ok false
       else .ok false
 
 /-- Fallback retry for `checkDivModEvidenceFinal` when `preAnnotated = true` fails. -/
@@ -302,24 +317,22 @@ def checkDivModCertsFinal (fuel : Nat) (preAnnotated : Bool)
   else .error ()
 
 /-- Check `Nat.div`/`Nat.mod` evidence against pre-install `(ctx, limit)` and
-post-install `limit2` using `divModCertsGuardIdx` and `CoreFinal`.
+post-install `limit2` in a single pass via `checkDivModCertsFinal`.
 Omits the closure-only refusal filter `evidenceLocalIdx` (unused by the model
 and incompatible with erased assumed theorem proof bodies on sharded claims). -/
 def checkDivModEvidenceFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (ctx : FinalEnv md) (limit limit2 : Nat) (c : Key md) (value' : Expr md) :
     SilentM md Unit :=
-  if divModEnvGuardIdx ctx.trie limit2 c then
+  if ctx.hasNat && divModEnvGuardIdx ctx.trie limit2 c then
     match evidenceProofsFO ev c with
     | some proofs =>
-      if divModCertsGuardIdx proofs ctx.trie limit c value' then
-        let stmts := divModCertStmtsFO c
-        match checkDivModCertsFinal fuel preAnnotated ctx limit c value' stmts proofs with
-        | .error _ => checkDivModRetryFinal fuel preAnnotated ctx limit c value' stmts proofs
-        | .ok okc =>
-          match okc with
-          | true => .ok ()
-          | false => checkDivModRetryFinal fuel preAnnotated ctx limit c value' stmts proofs
-      else .error ()
+      match checkDivModCertsFinal fuel preAnnotated ctx limit c value'
+          (divModCertStmtsFO c) proofs with
+      | .error _ => .error ()
+      | .ok okc =>
+        match okc with
+        | true => .ok ()
+        | false => .error ()
     | none => .error ()
   else .error ()
 

@@ -51,6 +51,12 @@ structure ExprMeta where
   fvarBound : Nat
   hasLetProj : Bool
 
+/-- Cold `.letE` combiner outlined from `exprMetaFO` so hot leaves, applications,
+and binders never carry four extra inlined `natMaxFO` (`Nat.ble`) branches. -/
+def exprMetaMergeLetEFO (mt mv mb : ExprMeta) : ExprMeta :=
+  ⟨natMaxFO (natMaxFO mt.bvarBound mv.bvarBound) (mb.bvarBound - 1),
+    natMaxFO (natMaxFO mt.fvarBound mv.fvarBound) mb.fvarBound, true⟩
+
 /-- Single-pass 1-argument `Expr` structural metadata query, memoizable by heap
 pointer in Formal Aiur. Fuses `bvarBoundFO`, `fvarBoundFO`, and `hasLetProjFO`
 into a single DAG walk. -/
@@ -76,11 +82,7 @@ def exprMetaFO : Expr md → ExprMeta
     ⟨natMaxFO mt.bvarBound (mb.bvarBound - 1), natMaxFO mt.fvarBound mb.fvarBound,
       mt.hasLetProj || mb.hasLetProj⟩
   | .letE ty val body _ =>
-    let mt := exprMetaFO ty
-    let mv := exprMetaFO val
-    let mb := exprMetaFO body
-    ⟨natMaxFO (natMaxFO mt.bvarBound mv.bvarBound) (mb.bvarBound - 1),
-      natMaxFO (natMaxFO mt.fvarBound mv.fvarBound) mb.fvarBound, true⟩
+    exprMetaMergeLetEFO (exprMetaFO ty) (exprMetaFO val) (exprMetaFO body)
   | .proj _ _ sub =>
     let ms := exprMetaFO sub
     ⟨ms.bvarBound, ms.fvarBound, true⟩

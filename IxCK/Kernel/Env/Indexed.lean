@@ -356,6 +356,36 @@ def natOpStoredOkIdx (final : FinalTrie md) (limit : Nat) (n : Key md) : Bool :=
     | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
     | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
 
+/-- First-order twin of `Rules.natAddTyOk` (zero `Expr.decEq`, zero wildcards). -/
+def natAddTyOkFO : Option (ConstantInfo md) → Bool
+  | none => false
+  | some ci =>
+    match ci with
+    | .defnInfo cv _ _ =>
+      cv.levelParams.isEmpty &&
+      (match cv.type with
+       | .forallE d₁ body₁ mb =>
+         isConstNilFO natName d₁ && mb.pw.isNever &&
+         (match body₁ with
+          | .forallE d₂ c _ => isConstNilFO natName d₂ && isConstNilFO natName c
+          | .bvar _ => false | .fvar _ _ => false | .sort _ => false
+          | .const _ _ => false | .app _ _ => false | .lam _ _ _ => false
+          | .letE _ _ _ _ => false | .lit _ => false | .proj _ _ _ => false)
+       | .bvar _ => false | .fvar _ _ => false | .sort _ => false
+       | .const _ _ => false | .app _ _ => false | .lam _ _ _ => false
+       | .letE _ _ _ _ => false | .lit _ => false | .proj _ _ _ => false)
+    | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
+    | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
+
+/-- Indexed check of `Rules.natAddTyOk (env.find? natAddName)`. -/
+def natAddTyOkIdx (final : FinalTrie md) (limit : Nat) : Bool :=
+  natAddTyOkFO (indexedFind? final limit natAddName)
+
+/-- First-order check that every expression in `es` resolves in `(final, limit)`. -/
+def allExprsResolveIdx (final : FinalTrie md) (limit : Nat) : List (Expr md) → Bool
+  | [] => true
+  | e :: rest => constsResolveIdx final limit e && allExprsResolveIdx final limit rest
+
 /-- First-order check that every key in `ks` is stored as a 0-level-param definition. -/
 def allNatOpDefsEmptyIdx (final : FinalTrie md) (limit : Nat) : List (Key md) → Bool
   | [] => true
@@ -639,6 +669,63 @@ def isProofIdx (final : FinalTrie md) (limit : Nat) (a : Expr md) : Bool :=
   match proofPWIdx final limit a with
   | some pw => pwIsPropFO pw
   | none => false
+
+/-- 1-pass result of `proofPWIdx` on a pair `(a, b)`, replacing 4 separate
+`notProofIdx`/`isProofIdx` lookups with 1–2 `proofPWIdx` lookups. -/
+inductive ProofFastResult where
+  | yes
+  | no
+  | slow
+
+/-- 1-pass fused proof-classification check on `(a, b)` over `(final, limit)`. -/
+def proofFastPairIdx (final : FinalTrie md) (limit : Nat) (a b : Expr md) : ProofFastResult :=
+  match proofPWIdx final limit a with
+  | some pwa =>
+    if pwIsPropFO pwa then
+      match proofPWIdx final limit b with
+      | some pwb => if pwIsPropFO pwb then .yes else .no
+      | none => .slow
+    else .no
+  | none =>
+    match proofPWIdx final limit b with
+    | some pwb => if pwIsPropFO pwb then .slow else .no
+    | none => .slow
+
+/-- Cached constructor-shortcut metadata for a single constructor of a
+`!eta && !unitlike && ≠ Nat` inductive family. -/
+structure CtorShortcutInfo (md : Mode) where
+  arity : Nat
+  ctorLevelParamsLen : Nat
+  indLevelParams : List LevelParam
+  caps : IndCaps md
+
+/-- Memoizable lookup for constructor-shortcut eligibility of constant `c`. -/
+def ctorShortcutHeadIdx (final : FinalTrie md) (limit : Nat) (c : Key md) :
+    Option (CtorShortcutInfo md) :=
+  match indexedFind? final limit c with
+  | none => none
+  | some ci =>
+    match ci with
+    | .ctorInfo cvc nP nF =>
+      match (cvc.type.piResult).getAppFn with
+      | .const T _ =>
+        if keyEqFO T natName then none
+        else
+          match indexedFind? final limit T with
+          | none => none
+          | some ciT =>
+            match ciT with
+            | .indInfo cvT caps =>
+              if !caps.eta && !caps.unitlike then
+                some ⟨nP + nF, cvc.levelParams.length, cvT.levelParams, caps⟩
+              else none
+            | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
+            | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none
+      | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .app _ _ => none
+      | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
+      | .lit _ => none | .proj _ _ _ => none
+    | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
+    | .indInfo _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none
 
 /-! ## First-order indexed `indShapeOk` (zero `indexedFind?` / `List.all` / `List.contains` closures) -/
 
