@@ -150,6 +150,11 @@ fn zk_backend_roundtrip_enforces_min_log_degree_and_rejects_tamper() {
     query_proof_of_work_bits: 0,
   };
   assert!(ZkBackend::new(&plan, weak).is_err());
+
+  // Oversized proof exceeding configured htensor cap rejected fail-closed
+  let err =
+    backend.verify_with_htensor_cap("root", &[3], &[9], &proof, 1).unwrap_err();
+  assert!(err.contains("htensor cap"), "{err}");
 }
 
 #[test]

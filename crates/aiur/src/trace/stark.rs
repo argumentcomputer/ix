@@ -98,13 +98,15 @@ impl WitnessField for NativeField<Val> {
 pub type Proof = multi_stark::prover::Proof<GoldilocksBlake3V6Config>;
 pub type BatchProof = multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>;
 
-/// The most rows one LogUp batch may hold, over every shard and active
-/// circuit (padded heights, which only over-count). The depth pass's
-/// acyclicity argument (Track A, H1) needs `MAX_BATCH_ROWS · 2^24 < p`:
-/// a memo cycle among `L` rows lowers depth words by `1 + gap ∈ [1, 2^24]`
-/// per row and must sum to a multiple of `p`, so it needs `L · 2^24 ≥ p`
-/// (`Depth.checkMemo_sound`, `Depth.goldilocks_characteristic`). Every
-/// verifier of these proofs enforces it, including the in-circuit ones.
+/// The most weighted logical rows one LogUp batch or single proof may hold,
+/// over every shard and active circuit (padded heights, weighting `K`-lane
+/// vectorized ROM circuits — both segmented and unsegmented — by `K`, which
+/// only over-counts). The depth pass's acyclicity argument needs
+/// `MAX_BATCH_ROWS · 2^24 < p`: a memo cycle among `L` rows lowers depth words
+/// by `1 + gap ∈ [1, 2^24]` per row and must sum to a multiple of `p`, so it
+/// needs `L · 2^24 ≥ p` (`Depth.checkMemo_sound`,
+/// `Depth.goldilocks_characteristic`). Both batch and single-proof shape
+/// checks enforce this weighted bound, as do the in-circuit verifiers.
 pub const MAX_BATCH_ROWS: u64 = 1 << 39;
 
 // Separate message namespaces; callable/type IDs fix the shape within each.
@@ -130,8 +132,10 @@ pub struct Parameters {
 }
 impl Parameters {
   /// Protocol v6 (Fp^3) default parameters: blowup 4, 128 queries and 20
-  /// query proof-of-work bits (142.24 bits finite-m Johnson with +14.24 bits
-  /// headroom, 106.78 bits provable UD, 276 bits conjectured). The Lean mirror
+  /// query proof-of-work bits (FRI query-phase terms: 142.24 bits finite-m
+  /// Johnson, 106.78 bits provable UD, 276 bits conjectured; query-phase terms
+  /// only, not overall soundness levels — 32-byte BLAKE3 caps collision
+  /// resistance around ~128 bits classical / ~85 bits quantum). The Lean mirror
   /// is `Aiur.defaultCommitmentParameters` and `Aiur.defaultFriParameters` in
   /// `Ix/Aiur/Parameters.lean`, checked by the test `lean_mirror_matches`.
   pub const DEFAULT: Self = Self {
@@ -473,7 +477,24 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     parameters: Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
-    Self::build(plan, parameters, true, RomLayout::Vectorized, device, true)
+    Self::for_batch_on_device_with_rom_layout(
+      plan,
+      parameters,
+      RomLayout::Vectorized,
+      device,
+    )
+  }
+
+  /// [`Self::for_batch_on_device`] with an explicit ROM row layout (e.g.
+  /// [`RomLayout::Scalar`] for Lean-exported wide stages whose `romCircuit`
+  /// stores one entry per row).
+  pub fn for_batch_on_device_with_rom_layout(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::build(plan, parameters, true, rom_layout, device, true)
   }
 
   /// [`Self::new`] without the security floor, for tests whose toy parameters
@@ -1191,8 +1212,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     Ok(self.system.prove_streaming(&self.key, &claim, traces))
   }
 
-  /// Verify using trusted compilation and the public call alone. No execution
-  /// record, hints, witness matrices or prover-supplied table data are read.
+  /// Verify using trusted compilation and the public call alone, enforcing
+  /// the default proved `htensor` cap. No execution record, hints, witness
+  /// matrices or prover-supplied table data are read.
   pub fn verify(
     &self,
     entry: &str,
@@ -1200,12 +1222,38 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     output: &[B::Element],
     proof: &Proof,
   ) -> Result<(), String> {
+    self.verify_with_htensor_cap(
+      entry,
+      args,
+      output,
+      proof,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
+  }
+
+  /// Verify a single-shard proof with an explicit `htensor` volume cap
+  /// (`2^(kCol + kOpen) * 2^logMaxHeight <= max_htensor_volume`).
+  pub fn verify_with_htensor_cap(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    proof: &Proof,
+    max_htensor_volume: u128,
+  ) -> Result<(), String> {
     self.require_committed()?;
     if self.segmented_memory {
       return Err("segmented memory requires a batch proof".into());
     }
     let claim = self.claim(entry, args, output)?;
     self.check_shape(&proof.active, &proof.log_degrees)?;
+    stark_key::security::check_shard_htensor_cap(
+      &self.system,
+      &proof.active,
+      &proof.log_degrees,
+      self.parameters.log_blowup,
+      max_htensor_volume,
+    )?;
     self
       .system
       .verify(&claim, proof)

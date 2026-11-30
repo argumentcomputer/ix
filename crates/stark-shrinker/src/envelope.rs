@@ -3,9 +3,9 @@
 
 use aiur::trace::stark::Parameters;
 use multi_stark::{
-  p3_adapter::zk::{ZK_RANDOMIZER_WIDTH, min_zk_log_degree},
-  types::CommitmentParameters,
+  p3_adapter::zk::ZK_RANDOMIZER_WIDTH, types::CommitmentParameters,
 };
+use stark_key::security::min_zk_log_degree_for_arity;
 
 /// 9-byte magic prefix distinguishing shrunk native `Fp^3` STARK envelopes from
 /// `IXAIUR2\0`, `IXAGGR2\0`, and KZG/Groth16 (`IXCMP*`/`IXBN*`) payloads.
@@ -120,13 +120,19 @@ impl ShrinkMode {
     }
   }
 
-  /// Expected `min_log_degree` for this mode at `num_queries`.
-  pub const fn expected_min_log_degree(self, num_queries: usize) -> usize {
+  /// Expected `min_log_degree` for this mode at `(num_queries, max_log_arity)`.
+  pub const fn expected_min_log_degree(
+    self,
+    num_queries: usize,
+    max_log_arity: usize,
+  ) -> usize {
     match self {
       Self::Stark128 => 0,
-      Self::Stark128Zk => {
-        min_zk_log_degree(num_queries, EXTENSION_DEGREE as usize)
-      },
+      Self::Stark128Zk => min_zk_log_degree_for_arity(
+        num_queries,
+        EXTENSION_DEGREE as usize,
+        max_log_arity,
+      ),
     }
   }
 }
@@ -329,11 +335,14 @@ pub fn peek_header(bytes: &[u8]) -> Result<EnvelopeHeader, String> {
           "unsupported v6-zk randomizer width {zk_randomizer_width} (expected {ZK_RANDOMIZER_WIDTH})"
         ));
       }
-      let expected_min =
-        min_zk_log_degree(num_queries, EXTENSION_DEGREE as usize);
+      let expected_min = min_zk_log_degree_for_arity(
+        num_queries,
+        EXTENSION_DEGREE as usize,
+        max_log_arity,
+      );
       if usize::from(min_log_degree) != expected_min {
         return Err(format!(
-          "v6-zk envelope min_log_degree {min_log_degree} does not match required {expected_min} for num_queries={num_queries}"
+          "v6-zk envelope min_log_degree {min_log_degree} does not match required {expected_min} for num_queries={num_queries}, max_log_arity={max_log_arity}"
         ));
       }
       if log_blowup < 3 {
