@@ -31,11 +31,14 @@
 //!   Merkle cells `D * (2 * L_max - 1)`. Preprocessed fixed columns are
 //!   committed once in setup and excluded from per-proof FFT/LDE work.
 
-use aiur::trace::{
-  Chip, Polynomial,
-  stark::{CircuitMeasurements, ExecutionStatistics, streaming::BatchLayout},
+use aiur::{
+  bytecode::Type,
+  trace::{
+    Action, Chip, FunctionPlan, Polynomial, TraceArtifact,
+    stark::{CircuitMeasurements, ExecutionStatistics, streaming::BatchLayout},
+  },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `n * log2(n)` base-field FFT element operations for a power-of-two domain
@@ -502,11 +505,17 @@ pub fn ms_per_gbfly(prove_ms: f64, butterflies: u128) -> f64 {
   if g > 0.0 { prove_ms / g } else { 0.0 }
 }
 
+fn default_true() -> bool {
+  true
+}
+
 /// Exact per-chip grouping layout metrics matching
 /// `Aiur/Examples/GroupingTune.lean` (`private`, `lifted`, `shared`,
-/// `constraint_degree`, `lookups` `(arg_deg, enable_deg)`), plus Protocol v6
-/// verifying-key `nodes` and `zeros` counts for `u16` wire-limit guarding.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// `constraint_degree`, `C7a`-sorted `lookups` `(arg_deg, enable_deg)`), plus
+/// Protocol v6 verifying-key `nodes` and `zeros` counts for `u16` wire-limit
+/// guarding, optional `C7b` (`constraint_cap = 5`) metrics for `q >= 4` groups,
+/// and GPU population eligibility (`gpu_eligible`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChipGroupingMetrics {
   pub name: String,
   pub width: usize,
@@ -517,6 +526,129 @@ pub struct ChipGroupingMetrics {
   pub lookups: Vec<[usize; 2]>,
   pub nodes: usize,
   pub zeros: usize,
+  #[serde(default)]
+  pub private_cap5: usize,
+  #[serde(default)]
+  pub shared_cap5: usize,
+  #[serde(default)]
+  pub lifted_cap5: usize,
+  #[serde(default)]
+  pub constraint_degree_cap5: usize,
+  #[serde(default)]
+  pub lookups_cap5: Vec<[usize; 2]>,
+  #[serde(default = "default_true")]
+  pub gpu_eligible: bool,
+}
+
+/// Fixed maps supported by device trace population (`crates/aiur/src/trace.rs`).
+const GPU_DEVICE_MAPS: &[&str] = &[
+  "UInt8::from_field",
+  "UInt8::raw_bit_decomposition",
+  "UInt8::range_pair",
+  "UInt8::raw_xor",
+  "UInt8::raw_and",
+  "UInt8::raw_or",
+  "UInt8::raw_lt",
+  "UInt8::raw_add",
+  "UInt8::raw_sub",
+  "UInt8::raw_mul",
+  "UInt8::raw_xor_split4",
+  "UInt8::raw_xor_split7",
+  "UInt8::raw_sum_byte",
+];
+
+/// Word-hint channels supported by device trace population
+/// (`crates/aiur/src/trace.rs`).
+const GPU_DEVICE_HINTS: &[&str] = &[
+  "u32.bytes",
+  "u32.sub",
+  "u32.add",
+  "u32.add3",
+  "u32.lt",
+  "bytes_le",
+  "ixcc.divmod",
+  "ixcc.divmod64",
+];
+
+fn is_field_tuple(ty: &Type, len: Option<usize>) -> bool {
+  match ty {
+    Type::Tuple { items } => {
+      len.is_none_or(|n| items.len() == n)
+        && items.iter().all(|t| *t == Type::Field)
+    },
+    _ => false,
+  }
+}
+
+/// Returns `true` when `action` is supported by GPU trace population
+/// (matching `aiur::trace::stark::gpu::host_steps` / `step_hint_kind`), and
+/// `false` for host-only hints (`ixvm.io.{claim,info,tag}`, `ixcc.guess.*`,
+/// etc.) or unsupported fixed maps.
+pub fn action_gpu_eligible(
+  action: &Action<u64>,
+  map_names: &HashSet<&str>,
+) -> bool {
+  match action {
+    Action::Hint { channel, key_type, r#type, .. } => {
+      if channel.starts_with("ixcc.guess.") {
+        return false;
+      }
+      if GPU_DEVICE_HINTS.contains(&channel.as_str()) {
+        return true;
+      }
+      is_field_tuple(key_type, Some(2))
+        && (*r#type == Type::Field || is_field_tuple(r#type, None))
+    },
+    Action::Call { name, .. } => {
+      !map_names.contains(name.as_str())
+        || GPU_DEVICE_MAPS.contains(&name.as_str())
+    },
+    _ => true,
+  }
+}
+
+/// Returns `true` when every population step of `plan` runs on GPU.
+pub fn function_plan_gpu_eligible(
+  plan: &FunctionPlan<u64>,
+  map_names: &HashSet<&str>,
+) -> bool {
+  plan
+    .steps
+    .iter()
+    .all(|step| action_gpu_eligible(&step.action, map_names))
+}
+
+/// Map each chip name in `trace` to whether every function targeting that chip
+/// is GPU-eligible (`false` if any function invokes a host-only hint or
+/// unsupported fixed map).
+pub fn trace_chip_gpu_eligible(
+  trace: &TraceArtifact<u64>,
+  map_names: &HashSet<&str>,
+) -> HashMap<String, bool> {
+  let mut eligible: HashMap<String, bool> =
+    trace.chips.iter().map(|c| (c.name.clone(), true)).collect();
+  for f in &trace.functions {
+    if !function_plan_gpu_eligible(f, map_names) {
+      eligible.insert(f.chip.clone(), false);
+    }
+  }
+  eligible
+}
+
+/// Conservative chip-name fallback used by [`chip_grouping_metrics`] when
+/// `FunctionPlan` steps are not available. Prefer
+/// [`chip_grouping_metrics_with_gpu`] with [`trace_chip_gpu_eligible`] when a
+/// [`TraceArtifact`] is in scope.
+fn default_chip_gpu_eligible(name: &str) -> bool {
+  !matches!(
+    name,
+    "IxVMIO::read_claim"
+      | "IxVMIO::read_info"
+      | "IxVMIO::read_tag"
+      | "StarkIO::read_info"
+      | "KzgIO::read_length"
+      | "KzgIO::div4"
+  )
 }
 
 const GOLDILOCKS_P: u64 = 0xffff_ffff_0000_0001;
@@ -819,43 +951,24 @@ fn dedup_polys(polys: Vec<Polynomial<u64>>) -> Vec<Polynomial<u64>> {
   out
 }
 
-/// Compute exact `Aiur.Optimized.Grouping` layout metrics (`private`, `shared`,
-/// `lifted`, `constraint_degree`, `lookups`) directly from an exported
-/// [`Chip<u64>`], matching `Aiur/Examples/GroupingTune.lean` and
-/// `Aiur/Aiur/Optimized/Grouping/Compile.lean`.
-pub fn chip_grouping_metrics(
+#[derive(Clone, Debug)]
+struct CapMetrics {
+  private: usize,
+  shared: usize,
+  lifted: usize,
+  constraint_degree: usize,
+  lookups: Vec<[usize; 2]>,
+}
+
+fn compute_cap_metrics(
   chip: &Chip<u64>,
-  nodes: usize,
-  zeros: usize,
-) -> ChipGroupingMetrics {
+  provided: &[Polynomial<u64>],
+  all_args: &[Polynomial<u64>],
+  required_enables: &[&Polynomial<u64>],
+  constraint_cap: usize,
+) -> CapMetrics {
   let selector = chip.activation;
-  let max_raw_deg = chip.constraints.iter().map(poly_degree).max().unwrap_or(0);
-  let constraint_cap: usize = if max_raw_deg > 3 { 5 } else { 3 };
   let threshold = constraint_cap.saturating_sub(1);
-
-  let mut provided: Vec<Polynomial<u64>> =
-    Vec::with_capacity(chip.inputs.len() + chip.output.len() + 2);
-  provided.push(Polynomial::Const(1));
-  for &v in &chip.inputs {
-    provided.push(Polynomial::Var(v));
-  }
-  provided.extend(chip.output.iter().cloned());
-  if let Some(col) = chip.depth.column {
-    provided.push(Polynomial::Var(col));
-  }
-
-  let mut required_args: Vec<Polynomial<u64>> = Vec::new();
-  let mut required_enables: Vec<&Polynomial<u64>> =
-    Vec::with_capacity(chip.sends.len() + chip.memory.len());
-  for s in &chip.sends {
-    required_args.extend(s.args.iter().cloned());
-    required_enables.push(&s.enable);
-  }
-  for m in &chip.memory {
-    required_args.push(m.address.clone());
-    required_args.extend(m.values.iter().cloned());
-    required_enables.push(&m.enable);
-  }
 
   let mut priv_cols: HashSet<usize> = HashSet::new();
   priv_cols.insert(selector);
@@ -865,7 +978,7 @@ pub fn chip_grouping_metrics(
     .iter()
     .filter(|c| poly_degree(c) > threshold)
     .collect();
-  required.extend(required_enables);
+  required.extend(required_enables.iter().copied());
 
   let mut terms: Vec<Vec<usize>> = Vec::new();
   for p in &required {
@@ -911,8 +1024,6 @@ pub fn chip_grouping_metrics(
     }
   }
 
-  let mut all_args = provided.clone();
-  all_args.extend(required_args);
   let mut pending: Vec<Polynomial<u64>> = dedup_polys(
     all_args
       .iter()
@@ -991,7 +1102,7 @@ pub fn chip_grouping_metrics(
   };
   let mut lookups: Vec<[usize; 2]> =
     Vec::with_capacity(1 + chip.sends.len() + chip.memory.len());
-  lookups.push([arg_deg(&provided), 1]);
+  lookups.push([arg_deg(provided), 1]);
   for s in &chip.sends {
     lookups.push([arg_deg(&s.args), poly_degree(&s.enable)]);
   }
@@ -1000,6 +1111,11 @@ pub fn chip_grouping_metrics(
     m_args.push(m.address.clone());
     m_args.extend(m.values.iter().cloned());
     lookups.push([arg_deg(&m_args), poly_degree(&m.enable)]);
+  }
+  // `C7a`: align send/memory buckets by `(arg_deg desc, enable_deg desc)` while
+  // keeping `receive` fixed at slot 0.
+  if lookups.len() > 2 {
+    lookups[1..].sort_by(|a, b| b[0].cmp(&a[0]).then_with(|| b[1].cmp(&a[1])));
   }
 
   let member_constraint_deg = chip
@@ -1016,17 +1132,88 @@ pub fn chip_grouping_metrics(
   let private = priv_cols.len();
   let shared = chip.width.saturating_sub(private);
 
+  CapMetrics { private, shared, lifted, constraint_degree, lookups }
+}
+
+/// Compute exact `Aiur.Optimized.Grouping` layout metrics (`private`, `shared`,
+/// `lifted`, `constraint_degree`, `C7a`-sorted `lookups`), optional `C7b`
+/// (`cap = 5`) metrics, and explicit `gpu_eligible` directly from an exported
+/// [`Chip<u64>`], matching `Aiur/Examples/GroupingTune.lean` and
+/// `Aiur/Aiur/Optimized/Grouping/Compile.lean`.
+pub fn chip_grouping_metrics_with_gpu(
+  chip: &Chip<u64>,
+  nodes: usize,
+  zeros: usize,
+  gpu_eligible: bool,
+) -> ChipGroupingMetrics {
+  let max_raw_deg = chip.constraints.iter().map(poly_degree).max().unwrap_or(0);
+  let base_cap: usize = if max_raw_deg > 3 { 5 } else { 3 };
+
+  let mut provided: Vec<Polynomial<u64>> =
+    Vec::with_capacity(chip.inputs.len() + chip.output.len() + 2);
+  provided.push(Polynomial::Const(1));
+  for &v in &chip.inputs {
+    provided.push(Polynomial::Var(v));
+  }
+  provided.extend(chip.output.iter().cloned());
+  if let Some(col) = chip.depth.column {
+    provided.push(Polynomial::Var(col));
+  }
+
+  let mut all_args = provided.clone();
+  let mut required_enables: Vec<&Polynomial<u64>> =
+    Vec::with_capacity(chip.sends.len() + chip.memory.len());
+  for s in &chip.sends {
+    all_args.extend(s.args.iter().cloned());
+    required_enables.push(&s.enable);
+  }
+  for m in &chip.memory {
+    all_args.push(m.address.clone());
+    all_args.extend(m.values.iter().cloned());
+    required_enables.push(&m.enable);
+  }
+
+  let base =
+    compute_cap_metrics(chip, &provided, &all_args, &required_enables, base_cap);
+  let cap5 = if max_raw_deg == 3 {
+    compute_cap_metrics(chip, &provided, &all_args, &required_enables, 5)
+  } else {
+    base.clone()
+  };
+
   ChipGroupingMetrics {
     name: chip.name.clone(),
     width: chip.width,
-    private,
-    shared,
-    lifted,
-    constraint_degree,
-    lookups,
+    private: base.private,
+    shared: base.shared,
+    lifted: base.lifted,
+    constraint_degree: base.constraint_degree,
+    lookups: base.lookups,
     nodes,
     zeros,
+    private_cap5: cap5.private,
+    shared_cap5: cap5.shared,
+    lifted_cap5: cap5.lifted,
+    constraint_degree_cap5: cap5.constraint_degree,
+    lookups_cap5: cap5.lookups,
+    gpu_eligible,
   }
+}
+
+/// Compute exact `Aiur.Optimized.Grouping` layout metrics directly from an
+/// exported [`Chip<u64>`], inferring `gpu_eligible` from the chip name when
+/// `FunctionPlan` steps are unavailable.
+pub fn chip_grouping_metrics(
+  chip: &Chip<u64>,
+  nodes: usize,
+  zeros: usize,
+) -> ChipGroupingMetrics {
+  chip_grouping_metrics_with_gpu(
+    chip,
+    nodes,
+    zeros,
+    default_chip_gpu_eligible(&chip.name),
+  )
 }
 
 #[cfg(test)]
@@ -1208,5 +1395,224 @@ mod tests {
     assert_eq!(mq.lifted, 0);
     assert_eq!(mq.private, 2); // activation (3) + factor var (1)
     assert_eq!(mq.shared, 2);
+    assert!(mq.gpu_eligible);
+  }
+
+  #[test]
+  fn chip_grouping_metrics_c7a_sorts_sends_and_computes_c7b_cap5() {
+    use aiur::trace::{ChipDepth, Send as TraceSend};
+
+    // Width 6 (vars 0..4 + activation=5):
+    // - Cubic constraint var(1) * var(2) * var(3) forces var(1) private under cap=3
+    //   (private=3, shared=3, constraint_degree=3), while cap=5 leaves it shared
+    //   (private_cap5=2, shared_cap5=4, constraint_degree_cap5=4).
+    // - Sends are intentionally unsorted so C7a sorting is exercised while keeping
+    //   receive ([1, 1]) pinned at slot 0.
+    let cubic = Polynomial::Mul(Box::new([
+      Polynomial::Mul(Box::new([Polynomial::Var(1), Polynomial::Var(2)])),
+      Polynomial::Var(3),
+    ]));
+    let en_deg2 =
+      Polynomial::Mul(Box::new([Polynomial::Var(0), Polynomial::Var(0)]));
+    let chip = Chip {
+      name: "Prog::test_c7ab".into(),
+      width: 6,
+      activation: 5,
+      inputs: vec![0],
+      output: vec![Polynomial::Var(0)],
+      constraints: vec![cubic],
+      sends: vec![
+        TraceSend {
+          channel: "Prog::c0".into(),
+          args: vec![Polynomial::Var(0)],
+          result: vec![0],
+          enable: Polynomial::Var(0),
+        },
+        TraceSend {
+          channel: "Prog::c1".into(),
+          args: vec![Polynomial::Var(4)],
+          result: vec![0],
+          enable: Polynomial::Var(0),
+        },
+        TraceSend {
+          channel: "Prog::c2".into(),
+          args: vec![Polynomial::Var(0)],
+          result: vec![0],
+          enable: en_deg2.clone(),
+        },
+        TraceSend {
+          channel: "Prog::c3".into(),
+          args: vec![Polynomial::Var(4)],
+          result: vec![0],
+          enable: en_deg2,
+        },
+      ],
+      memory: vec![],
+      depth: ChipDepth::default(),
+    };
+    let m = chip_grouping_metrics(&chip, 80, 10);
+    assert_eq!(m.private, 3);
+    assert_eq!(m.shared, 3);
+    assert_eq!(m.lifted, 0);
+    assert_eq!(m.constraint_degree, 3);
+    assert_eq!(m.lookups, vec![[1, 1], [2, 2], [2, 1], [1, 2], [1, 1]]);
+    assert_eq!(m.private_cap5, 2);
+    assert_eq!(m.shared_cap5, 4);
+    assert_eq!(m.lifted_cap5, 0);
+    assert_eq!(m.constraint_degree_cap5, 4);
+    assert_eq!(m.lookups_cap5, vec![[1, 1], [2, 2], [2, 1], [1, 2], [1, 1]]);
+    assert!(m.gpu_eligible);
+
+    // Backward compatibility: legacy JSON omitting cap5 / gpu_eligible still deserializes.
+    let legacy = serde_json::json!({
+      "name": "Prog::legacy",
+      "width": 4,
+      "private": 1,
+      "shared": 3,
+      "lifted": 0,
+      "constraint_degree": 2,
+      "lookups": [[1, 1]],
+      "nodes": 10,
+      "zeros": 2,
+    });
+    let parsed: ChipGroupingMetrics = serde_json::from_value(legacy).unwrap();
+    assert_eq!(parsed.private_cap5, 0);
+    assert!(parsed.lookups_cap5.is_empty());
+    assert!(parsed.gpu_eligible);
+  }
+
+  #[test]
+  fn gpu_eligibility_isolates_host_hints_and_unsupported_maps() {
+    use aiur::trace::{ChipDepth, PopulationStep};
+
+    let map_names: HashSet<&str> =
+      HashSet::from(["UInt8::range_pair", "CustomMap::host_only"]);
+    let two_fields = Type::Tuple { items: vec![Type::Field, Type::Field] };
+    let key32 = Type::Tuple { items: vec![Type::Field; 32] };
+    let hint = |channel: &str, key_type: Type, r#type: Type| Action::Hint {
+      channel: channel.into(),
+      instruction: 0,
+      r#type,
+      key_type,
+      key: vec![],
+      dest: vec![0],
+    };
+
+    assert!(action_gpu_eligible(
+      &hint("u32.add", two_fields.clone(), two_fields.clone()),
+      &map_names
+    ));
+    assert!(action_gpu_eligible(
+      &hint("ixcc.divmod", two_fields.clone(), two_fields.clone()),
+      &map_names
+    ));
+    assert!(action_gpu_eligible(
+      &hint("ixvm.io.read", two_fields.clone(), Type::Field),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("ixvm.io.claim", key32.clone(), two_fields.clone()),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint(
+        "ixvm.io.info",
+        Type::Tuple { items: vec![Type::Field, key32.clone()] },
+        two_fields.clone(),
+      ),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint(
+        "ixvm.io.tag",
+        Type::Tuple { items: vec![Type::Field, key32] },
+        Type::Field,
+      ),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("ixcc.guess.splitRadix6", Type::Field, two_fields.clone()),
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &hint("ixcc.guess.two_field", two_fields.clone(), Type::Field),
+      &map_names
+    ));
+    assert!(action_gpu_eligible(
+      &Action::Call {
+        name: "UInt8::range_pair".into(),
+        args: vec![],
+        dest: vec![],
+      },
+      &map_names
+    ));
+    assert!(!action_gpu_eligible(
+      &Action::Call {
+        name: "CustomMap::host_only".into(),
+        args: vec![],
+        dest: vec![],
+      },
+      &map_names
+    ));
+    assert!(action_gpu_eligible(
+      &Action::Call { name: "Prog::callee".into(), args: vec![], dest: vec![] },
+      &map_names
+    ));
+
+    let mk_chip = |name: &str| Chip {
+      name: name.into(),
+      width: 2,
+      activation: 1,
+      inputs: vec![0],
+      output: vec![Polynomial::Var(0)],
+      constraints: vec![],
+      sends: vec![],
+      memory: vec![],
+      depth: ChipDepth::default(),
+    };
+    let trace = TraceArtifact {
+      version: 1,
+      modulus: GOLDILOCKS_P,
+      limbs: vec![],
+      chips: vec![mk_chip("Prog::gpu_ok"), mk_chip("Prog::host_guess")],
+      functions: vec![
+        FunctionPlan {
+          name: "Prog::gpu_ok".into(),
+          chip: "Prog::gpu_ok".into(),
+          witnesses: 2,
+          inputs: vec![0],
+          output: vec![0],
+          steps: vec![PopulationStep {
+            guard: Polynomial::Const(1),
+            action: hint("bytes_le", Type::Field, two_fields.clone()),
+          }],
+          writes: vec![],
+        },
+        FunctionPlan {
+          name: "Prog::host_guess".into(),
+          chip: "Prog::host_guess".into(),
+          witnesses: 2,
+          inputs: vec![0],
+          output: vec![0],
+          steps: vec![PopulationStep {
+            guard: Polynomial::Const(1),
+            action: hint("ixcc.guess.splitQuad", Type::Field, two_fields),
+          }],
+          writes: vec![],
+        },
+      ],
+      groups: vec![],
+    };
+    let map = trace_chip_gpu_eligible(&trace, &map_names);
+    assert_eq!(map.get("Prog::gpu_ok"), Some(&true));
+    assert_eq!(map.get("Prog::host_guess"), Some(&false));
+
+    assert!(
+      !chip_grouping_metrics(&mk_chip("IxVMIO::read_info"), 10, 2).gpu_eligible
+    );
+    assert!(
+      chip_grouping_metrics(&mk_chip("IxVMIO::read_chunks16"), 10, 2)
+        .gpu_eligible
+    );
   }
 }

@@ -23,6 +23,7 @@ use record_pool::BudgetError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
   borrow::Cow,
+  collections::HashSet,
   path::Path,
   sync::{Arc, OnceLock},
   time::Instant,
@@ -31,6 +32,101 @@ use std::{
 pub(crate) const IXVM_ENTRY: &str = "IxVM::verify_claim";
 pub(crate) const RECURSIVE_ENTRIES: [&str; 2] =
   ["MultiStark::verify_multi_stark_proof", "MultiStark::ix_aggr"];
+
+/// Binary magic header for Channel-8 lazy-assumed allowlist caches
+/// (`IX_LAZY_ASSUMED_CACHE`, dumped by `ix-prover fft-compare --dump-lazy-assumed`).
+pub const LAZY_ASSUMED_CACHE_MAGIC: &[u8; 8] = b"IXLAZY1\0";
+
+/// Claim-digest-keyed cache of Channel-8 lazy-assumed constant allowlists
+/// (`BLAKE3(Ix.Claim.ser) -> HashSet<[u8; 32]>`). Zero TCB: compiled IxVM fails
+/// closed if any needed assumed constant is omitted.
+#[derive(Clone, Default)]
+pub struct LazyAssumedCache {
+  entries: FxHashMap<[u8; 32], Arc<HashSet<[u8; 32]>>>,
+}
+
+impl LazyAssumedCache {
+  pub fn get(&self, claim_digest: &[u8; 32]) -> Option<Arc<HashSet<[u8; 32]>>> {
+    self.entries.get(claim_digest).map(Arc::clone)
+  }
+
+  pub fn len(&self) -> usize {
+    self.entries.len()
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.entries.is_empty()
+  }
+
+  pub fn encode(entries: &[([u8; 32], Vec<[u8; 32]>)]) -> Vec<u8> {
+    let total_addrs: usize = entries.iter().map(|(_, a)| a.len()).sum();
+    let mut out =
+      Vec::with_capacity(16 + entries.len() * 40 + total_addrs * 32);
+    out.extend_from_slice(LAZY_ASSUMED_CACHE_MAGIC);
+    out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
+    for (digest, addrs) in entries {
+      out.extend_from_slice(digest);
+      out.extend_from_slice(&(addrs.len() as u64).to_le_bytes());
+      for addr in addrs {
+        out.extend_from_slice(addr);
+      }
+    }
+    out
+  }
+
+  pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+    let mut rest = bytes
+      .strip_prefix(LAZY_ASSUMED_CACHE_MAGIC)
+      .ok_or("invalid lazy-assumed cache magic (expected IXLAZY1\\0)")?;
+    let read_u64 = |buf: &mut &[u8]| -> Result<u64, String> {
+      let (head, tail) = buf
+        .split_first_chunk::<8>()
+        .ok_or("truncated lazy-assumed cache")?;
+      *buf = tail;
+      Ok(u64::from_le_bytes(*head))
+    };
+    let read_hash = |buf: &mut &[u8]| -> Result<[u8; 32], String> {
+      let (head, tail) = buf
+        .split_first_chunk::<32>()
+        .ok_or("truncated lazy-assumed cache")?;
+      *buf = tail;
+      Ok(*head)
+    };
+    let count = usize::try_from(read_u64(&mut rest)?)
+      .map_err(|e| format!("lazy-assumed cache entry count overflow: {e}"))?;
+    let mut entries = FxHashMap::default();
+    entries.reserve(count);
+    for _ in 0..count {
+      let digest = read_hash(&mut rest)?;
+      let n = usize::try_from(read_u64(&mut rest)?)
+        .map_err(|e| format!("lazy-assumed cache addr count overflow: {e}"))?;
+      let byte_len = n
+        .checked_mul(32)
+        .filter(|&len| len <= rest.len())
+        .ok_or("truncated lazy-assumed cache address list")?;
+      let (addr_bytes, tail) = rest.split_at(byte_len);
+      rest = tail;
+      let (chunks, rem) = addr_bytes.as_chunks::<32>();
+      debug_assert!(rem.is_empty());
+      let set: HashSet<[u8; 32]> = chunks.iter().copied().collect();
+      entries.insert(digest, Arc::new(set));
+    }
+    if !rest.is_empty() {
+      return Err(format!(
+        "trailing {} bytes in lazy-assumed cache",
+        rest.len()
+      ));
+    }
+    Ok(Self { entries })
+  }
+
+  pub fn load(path: &Path) -> Result<Self, String> {
+    let bytes = std::fs::read(path)
+      .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    Self::decode(&bytes)
+      .map_err(|e| format!("invalid lazy-assumed cache {}: {e}", path.display()))
+  }
+}
 
 /// An immutable environment shared by every job that names it, with its
 /// ownership index and inert-axiom users built on first use.
@@ -61,6 +157,16 @@ impl Environment {
 
   pub fn new(env: ixon::Env) -> Self {
     Self { env, owners: OnceLock::new(), inert: OnceLock::new() }
+  }
+
+  /// Attach prover-side model advice (`IXVMMDL\0`,
+  /// [`ixon::model_advice::ModelAdvice`]) for mutual/nested inductive blocks.
+  pub fn with_models(
+    mut self,
+    models: Arc<ixon::model_advice::ModelAdvice>,
+  ) -> Self {
+    self.env.models = models;
+    self
   }
 
   pub fn env(&self) -> &ixon::Env {
@@ -361,7 +467,7 @@ pub(crate) struct Bound<'a> {
 /// and holding the payload's retained bytes afterwards.
 pub(crate) fn bind<'a>(
   program: &'a Program,
-  advice_program: Option<&aiur::Program>,
+  advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
   kind: Kind,
   request: &Request,
   charge: &impl Charge,
@@ -418,6 +524,7 @@ pub(crate) fn bind<'a>(
   bind_advice(
     program,
     advice_program,
+    None,
     kind,
     entry,
     &args,
@@ -455,7 +562,8 @@ pub(crate) fn leaf_advice(
 /// then charges the hint maps and builds the hints.
 pub(crate) fn bind_advice<'a>(
   program: &'a Program,
-  advice_program: Option<&aiur::Program>,
+  advice_program: Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
   kind: Kind,
   entry: String,
   args: &[u64],
@@ -483,15 +591,13 @@ pub(crate) fn bind_advice<'a>(
   charge.reserve(retained.metadata)?;
   let binding = Instant::now();
   let hints = match kind {
-    Kind::Ixvm => ixvm::prepare_advice_with(
+    Kind::Ixvm => ixvm::prepare_advice_with_shared_and_lazy(
       program,
       advice,
-      &ixvm::AdviceConfig {
-        program: advice_program,
-        ..ixvm::AdviceConfig::default()
-      },
-    )
-    .map(|prepared| prepared.hints),
+      advice_program,
+      needed_assumed,
+      None,
+    ),
     Kind::Recursion => stark_verifier::prepare_advice(program, advice),
   }
   .map_err(other)?;
@@ -550,5 +656,30 @@ mod tests {
     assert!(parse_addresses(&[0; 33]).is_err());
     assert_eq!(parse_addresses(&[0; 64]).unwrap().len(), 2);
     assert!(parse_claim(&[]).is_err());
+  }
+
+  #[test]
+  fn lazy_assumed_cache_roundtrips_and_rejects_malformed() {
+    let claim_a = [1u8; 32];
+    let claim_b = [2u8; 32];
+    let addr_1 = [10u8; 32];
+    let addr_2 = [20u8; 32];
+    let bytes = LazyAssumedCache::encode(&[
+      (claim_a, vec![addr_1, addr_2]),
+      (claim_b, vec![]),
+    ]);
+    let cache = LazyAssumedCache::decode(&bytes).unwrap();
+    assert_eq!(cache.len(), 2);
+    let set_a = cache.get(&claim_a).unwrap();
+    assert_eq!(set_a.len(), 2);
+    assert!(set_a.contains(&addr_1) && set_a.contains(&addr_2));
+    assert!(cache.get(&claim_b).unwrap().is_empty());
+    assert!(cache.get(&[99u8; 32]).is_none());
+
+    assert!(LazyAssumedCache::decode(b"BADMAGIC").is_err());
+    assert!(LazyAssumedCache::decode(&bytes[..bytes.len() - 1]).is_err());
+    let mut extra = bytes;
+    extra.push(0);
+    assert!(LazyAssumedCache::decode(&extra).is_err());
   }
 }

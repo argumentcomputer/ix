@@ -65,6 +65,9 @@ struct ProgramInner {
   executor: Executor,
   identity: [u8; 32],
   advice: Option<Arc<aiur::Program>>,
+  prepared_advice:
+    Option<Arc<aiur::library::ixcc::PreparedAdviceProgram<Field>>>,
+  final_trie_locator: Option<Arc<crate::lazy_assumed::FinalTrieLocator>>,
 }
 
 /// A checked program with its trace artifact. Cloning shares it.
@@ -97,6 +100,8 @@ impl Program {
     let plan = Arc::new(TracePlan::new(Arc::clone(&checked), trace.clone())?);
     PLANS.fetch_add(1, Ordering::Relaxed);
     let executor = Executor::select(&checked)?;
+    let final_trie_locator =
+      crate::lazy_assumed::FinalTrieLocator::locate(&checked).map(Arc::new);
     PROGRAMS.fetch_add(1, Ordering::Relaxed);
     Ok(Self(Arc::new(ProgramInner {
       checked,
@@ -105,6 +110,8 @@ impl Program {
       executor,
       identity,
       advice: None,
+      prepared_advice: None,
+      final_trie_locator,
     })))
   }
 
@@ -114,17 +121,35 @@ impl Program {
     self.0.advice.as_deref()
   }
 
+  /// Pre-checked and U8-map-validated [`PreparedAdviceProgram`] shared across
+  /// all shards/claims so `advice.ixa` is never re-checked per shard.
+  pub fn prepared_advice(
+    &self,
+  ) -> Option<&aiur::library::ixcc::PreparedAdviceProgram<Field>> {
+    self.0.prepared_advice.as_deref()
+  }
+
+  /// Cached structural locator for compiled `IxCK`'s `KeyTrie.find?` tables
+  /// (`None` for hand-written `IxVM`, recursive verifier, and aggregation).
+  pub(crate) fn final_trie_locator(
+    &self,
+  ) -> Option<&crate::lazy_assumed::FinalTrieLocator> {
+    self.0.final_trie_locator.as_deref()
+  }
+
   /// Attach a pre-guess `ixcc-aiur --advice-out` program to this handle,
   /// validating its field modulus and `"ixcc.guess.*"` channel bindings
   /// immediately. Shares the underlying checked program and trace plan.
   pub fn with_advice(&self, advice: aiur::Program) -> Result<Self, String> {
     let checked_adv = advice.clone().check_field::<Val>()?;
+    let prepared_advice = Arc::new(
+      aiur::library::ixcc::PreparedAdviceProgram::prepare(
+        &self.0.checked,
+        checked_adv,
+      )?,
+    );
     let mut probe = aiur::hints::HintChannels::new();
-    aiur::library::ixcc::register_advice_program(
-      &mut probe,
-      &self.0.checked,
-      checked_adv,
-    )?;
+    prepared_advice.register_into(&mut probe, None)?;
     let plan = self.plan()?;
     Ok(Self(Arc::new(ProgramInner {
       checked: Arc::clone(&self.0.checked),
@@ -133,6 +158,8 @@ impl Program {
       executor: self.0.executor,
       identity: self.0.identity,
       advice: Some(Arc::new(advice)),
+      prepared_advice: Some(prepared_advice),
+      final_trie_locator: self.0.final_trie_locator.clone(),
     })))
   }
 

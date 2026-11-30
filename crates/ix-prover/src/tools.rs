@@ -4,12 +4,17 @@
 use crate::{
   PrepFailure,
   protocol::{Kind, Request},
-  request::{IXVM_ENTRY, RECURSIVE_ENTRIES, Uncharged},
+  request::{
+    IXVM_ENTRY, LazyAssumedCache, Leaf, RECURSIVE_ENTRIES, Uncharged,
+    bind_advice, leaf_advice,
+  },
   system::{Program, System},
 };
 use aiur::trace::stark::{BatchProof, planning};
+use ix_common::address::Address;
+use ixon::witness::WitnessRequest;
 use serde_json::{Value, json};
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
 /// The prefix of a formal IxVM proof as stored in an `Ixon.Proof`.
 pub const IXVM_MAGIC: &[u8] = b"IXAIUR2\0";
@@ -194,6 +199,217 @@ fn bind_error(failure: PrepFailure) -> String {
   }
 }
 
+struct ExecutedRequest {
+  entry: String,
+  args: Vec<<crate::Field as aiur::field::FieldBackend>::Element>,
+  report: serde_json::Map<String, Value>,
+  record: aiur::Execution<crate::Field>,
+  ran: &'static str,
+}
+
+/// Bind and execute `request`, applying optional `IX_LAZY_ASSUMED_CACHE` or
+/// self-contained Channel-8 demand extraction (`FinalTrieLocator`) for compiled
+/// `IxVM` leaf/sub-shard requests.
+fn bind_and_run(
+  program: &Program,
+  kind: Kind,
+  request: &Request,
+) -> Result<ExecutedRequest, String> {
+  if kind == Kind::Ixvm
+    && let Request::Leaf { env, leaf, expected } = request
+  {
+    let cached_assumed = match std::env::var("IX_LAZY_ASSUMED_CACHE") {
+      Ok(path) if !path.is_empty() => {
+        let mut claim_bytes = Vec::new();
+        expected.put(&mut claim_bytes);
+        LazyAssumedCache::load(Path::new(&path))?
+          .get(Address::hash(&claim_bytes).as_bytes())
+      },
+      Ok(_) | Err(std::env::VarError::NotPresent) => None,
+      Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
+    };
+    let auto_locator = if cached_assumed.is_none()
+      && crate::lazy_assumed::auto_lazy_assumed_enabled()
+    {
+      program.final_trie_locator()
+    } else {
+      None
+    };
+    if cached_assumed.is_some() || auto_locator.is_some() {
+      let mut report = serde_json::Map::new();
+      let assume_binding =
+        expected.context().is_some_and(|c| c.binding_assumed);
+      let owned = match leaf {
+        Leaf::Check(target) => env.owned(std::slice::from_ref(target))?,
+        Leaf::Shard(blocks) => {
+          let owned = env.owned(blocks)?;
+          report.insert("owned_constants".into(), json!(owned.len()));
+          owned
+        },
+      };
+      let witness_req = match leaf {
+        Leaf::Check(target) => WitnessRequest::Check { target, assume_binding },
+        Leaf::Shard(_) => WitnessRequest::ShardCheckEnv {
+          owned: &owned,
+          inert: env.inert(),
+          assume_binding,
+        },
+      };
+      let (args, advice) = leaf_advice(
+        env.env(),
+        witness_req,
+        expected,
+        program.checked().field(),
+        &Uncharged,
+        &mut report,
+      )
+      .map_err(bind_error)?;
+      if let Some(needed) = cached_assumed {
+        let bound = bind_advice(
+          program.checked(),
+          program.prepared_advice(),
+          Some(needed),
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report,
+        )
+        .map_err(bind_error)?;
+        let (record, ran) = run(program, &bound)?;
+        return Ok(ExecutedRequest {
+          entry: bound.entry,
+          args: bound.args,
+          report: bound.report,
+          record,
+          ran,
+        });
+      }
+      let locator = auto_locator.expect("checked");
+      let bound_eager = bind_advice(
+        program.checked(),
+        program.prepared_advice(),
+        None,
+        Kind::Ixvm,
+        IXVM_ENTRY.to_owned(),
+        &args,
+        &advice,
+        &Uncharged,
+        report.clone(),
+      )
+      .map_err(bind_error)?;
+      let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+      if !eager_rec.output.is_empty() {
+        return Ok(ExecutedRequest {
+          entry: bound_eager.entry,
+          args: bound_eager.args,
+          report: bound_eager.report,
+          record: eager_rec,
+          ran: eager_ran,
+        });
+      }
+      let roles = crate::lazy_assumed::RoleMaps::extract(env.env());
+      let extracted = locator.extract_needed_assumed(
+        program.checked().field(),
+        env.env(),
+        &roles,
+        &owned,
+        &eager_rec,
+      );
+      if extracted.installed_count > 0
+        && extracted.needed.len().saturating_mul(100)
+          < extracted.installed_count.saturating_mul(95)
+      {
+        eprintln!(
+          "[ix-prover] self-contained ch8: demanded {}/{} installed -> {} closed (lean re-exec)",
+          extracted.demanded_raw,
+          extracted.installed_count,
+          extracted.needed.len()
+        );
+        drop(eager_rec);
+        drop(bound_eager);
+        let bound_lean = bind_advice(
+          program.checked(),
+          program.prepared_advice(),
+          Some(Arc::new(extracted.needed)),
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report.clone(),
+        )
+        .map_err(bind_error)?;
+        match run(program, &bound_lean) {
+          Ok((lean_rec, lean_ran)) if lean_rec.output.is_empty() => {
+            return Ok(ExecutedRequest {
+              entry: bound_lean.entry,
+              args: bound_lean.args,
+              report: bound_lean.report,
+              record: lean_rec,
+              ran: lean_ran,
+            });
+          },
+          other => {
+            let msg = match other {
+              Ok(_) => "claim verifier returned a value".to_owned(),
+              Err(e) => e,
+            };
+            eprintln!(
+              "[ix-prover] self-contained ch8 lean re-exec fell back to eager: {msg}"
+            );
+            drop(bound_lean);
+            let bound_fallback = bind_advice(
+              program.checked(),
+              program.prepared_advice(),
+              None,
+              Kind::Ixvm,
+              IXVM_ENTRY.to_owned(),
+              &args,
+              &advice,
+              &Uncharged,
+              report,
+            )
+            .map_err(bind_error)?;
+            let (rec, ran) = run(program, &bound_fallback)?;
+            return Ok(ExecutedRequest {
+              entry: bound_fallback.entry,
+              args: bound_fallback.args,
+              report: bound_fallback.report,
+              record: rec,
+              ran,
+            });
+          },
+        }
+      }
+      return Ok(ExecutedRequest {
+        entry: bound_eager.entry,
+        args: bound_eager.args,
+        report: bound_eager.report,
+        record: eager_rec,
+        ran: eager_ran,
+      });
+    }
+  }
+  let bound = crate::request::bind(
+    program.checked(),
+    program.prepared_advice(),
+    kind,
+    request,
+    &Uncharged,
+  )
+  .map_err(bind_error)?;
+  let (record, ran) = run(program, &bound)?;
+  Ok(ExecutedRequest {
+    entry: bound.entry,
+    args: bound.args,
+    report: bound.report,
+    record,
+    ran,
+  })
+}
+
 /// Execute an IxVM claim on the system's program without proving it.
 /// Returns the job status (0) and a report with the record's circuit
 /// statistics; a rejected claim is an error.
@@ -209,21 +425,9 @@ pub fn execute(system: &System, request: &Request) -> Result<Outcome, String> {
     } else {
       Kind::Ixvm
     };
-  let (bound, (result, ran)) = tracing_texray::examine(tracing::info_span!(
-    "aiur/execute"
-  ))
-  .in_scope(|| -> Result<_, String> {
-    let bound = crate::request::bind(
-      program.checked(),
-      program.advice(),
-      kind,
-      request,
-      &Uncharged,
-    )
-    .map_err(bind_error)?;
-    let ran = run(program, &bound)?;
-    Ok((bound, ran))
-  })?;
+  let ExecutedRequest { report: bound_report, record: result, ran, .. } =
+    tracing_texray::examine(tracing::info_span!("aiur/execute"))
+      .in_scope(|| bind_and_run(program, kind, request))?;
   if !result.output.is_empty() {
     return Err("claim verifier returned a value".into());
   }
@@ -236,7 +440,7 @@ pub fn execute(system: &System, request: &Request) -> Result<Outcome, String> {
   let mut report = json!({"execution_seconds":seconds, "queries":result.queries.len(),
     "instructions":result.instructions, "executor":ran,
     "execution_statistics":system.verifier().execution_statistics(&result)});
-  for (key, value) in bound.report {
+  for (key, value) in bound_report {
     report[key] = value;
   }
   Ok(Outcome { status: 0, plan: None, report })
@@ -268,16 +472,9 @@ pub fn plan(
       report,
     });
   }
-  let bound = crate::request::bind(
-    program.checked(),
-    program.advice(),
-    Kind::Ixvm,
-    request,
-    &Uncharged,
-  )
-  .map_err(bind_error)?;
   let start = Instant::now();
-  let (record, ran) = run(program, &bound)?;
+  let ExecutedRequest { report: bound_report, record, ran, .. } =
+    bind_and_run(program, Kind::Ixvm, request)?;
   let execute = start.elapsed().as_secs_f64();
   if !record.output.is_empty() {
     return Err("claim verifier returned a value".into());
@@ -296,7 +493,7 @@ pub fn plan(
     "execution_statistics":backend.execution_statistics(&record),
     "queries":record.queries.len(), "instructions":record.instructions,
     "executor":ran, "verified":false});
-  for (key, value) in bound.report {
+  for (key, value) in bound_report {
     report[key] = value;
   }
   if let Some(path) = std::env::var_os("AIUR_INDEX_SIZES_OUT") {
@@ -327,16 +524,9 @@ pub fn prove(
   let program = system.program();
   ixvm::register_compiled_trace();
   let backend = system.prover(options.device)?;
-  let bound = crate::request::bind(
-    program.checked(),
-    program.advice(),
-    Kind::Ixvm,
-    request,
-    &Uncharged,
-  )
-  .map_err(bind_error)?;
   let start = Instant::now();
-  let (record, ran) = run(program, &bound)?;
+  let ExecutedRequest { entry, args, report: bound_report, record, ran } =
+    bind_and_run(program, Kind::Ixvm, request)?;
   if !record.output.is_empty() {
     return Err("claim verifier returned a value".into());
   }
@@ -346,7 +536,7 @@ pub fn prove(
     "parameters":backend.parameters(),
     "conjectured_security_bits":backend.parameters().conjectured_bits(),
     "queries":record.queries.len(), "verified":false});
-  for (key, value) in &bound.report {
+  for (key, value) in &bound_report {
     report[key] = value.clone();
   }
   let batch = backend.plan_batch(&record, options)?;
@@ -364,8 +554,8 @@ pub fn prove(
   let prove = || {
     backend.prove_incremental_timed(
       &record,
-      &bound.entry,
-      &bound.args,
+      &entry,
+      &args,
       &[],
       layout,
       batch.retention(),
@@ -388,8 +578,8 @@ pub fn prove(
     false,
     Kind::Ixvm,
     system.verifier(),
-    &bound.entry,
-    &bound.args,
+    &entry,
+    &args,
     &run.proof,
     report,
   )?;

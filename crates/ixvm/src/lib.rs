@@ -1,6 +1,7 @@
 //! IxVM-specific host advice. The Aiur runtime knows no scalar operations or
 //! field-specific hint algorithms; these are supplied by the embedding program.
 use aiur::{
+  FxHashMap,
   artifact::{self, Digest, EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package},
   bytecode::{CheckedProgram, Program},
   field::FieldBackend,
@@ -13,7 +14,7 @@ use aiur::{
   maps::MapOverrides,
 };
 use std::{
-  collections::{HashMap, HashSet},
+  collections::HashSet,
   path::Path,
   sync::{
     Arc, Mutex,
@@ -277,8 +278,8 @@ fn register_tag_channel<'a, B: FieldBackend>(
 ) -> Result<(), String> {
   use aiur::bytecode::Type;
   let key_type = address_key_type();
-  let mut static_tags: HashMap<(B::Element, [B::Element; 32]), B::Element> =
-    HashMap::new();
+  let mut static_tags: FxHashMap<(B::Element, [B::Element; 32]), B::Element> =
+    FxHashMap::default();
   for entry in tag_entries {
     if entry.key_type != key_type
       || entry.r#type != Type::Field
@@ -347,8 +348,8 @@ fn register_observed_info_channel<'a, B: FieldBackend>(
   use aiur::bytecode::Type;
   let key_type = address_key_type();
   let out_type = Type::Tuple { items: vec![Type::Field; 2] };
-  let mut info_map: HashMap<(B::Element, [B::Element; 32]), [B::Element; 2]> =
-    HashMap::new();
+  let mut info_map: FxHashMap<(B::Element, [B::Element; 32]), [B::Element; 2]> =
+    FxHashMap::default();
   for entry in info_entries {
     if entry.key_type != key_type
       || entry.r#type != out_type

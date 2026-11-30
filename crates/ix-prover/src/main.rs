@@ -6,7 +6,16 @@
 //! - `wrap-check KEY.bin CLAIMS.bin PROOF.bin` verifies an IxVM proof and its
 //!   `.vk`/`.claims` sidecars through `stark_verifier::compress_wrap::Input`
 //!   (plus tampered-claim and tampered-proof negative controls).
-use ix_prover::{protocol::atomic_json, tools};
+//! - `codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]` generates the
+//!   native Rust executor (`native/<NAME>.rs`) and optionally CUDA trace
+//!   writers (`cuda/<NAME>/*`) for any traced `.ixa` artifact.
+//! - `fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [...]` measures
+//!   exact MultiSTARK v6 FFT/NTT & LDE cost across all shards of an `.ixe`
+//!   environment (and optional `.ixes` manifest), with optional `--prove-sample`
+//!   wall-clock calibration.
+use ix_prover::{
+  codegen, fft_compare, protocol::atomic_json, system::Program, tools,
+};
 use serde_json::json;
 use std::path::Path;
 
@@ -119,6 +128,39 @@ fn wrap_check(
   Ok(())
 }
 
+fn codegen_cmd(
+  artifact: &Path,
+  name: &str,
+  executor: &str,
+  out: &Path,
+  cuda: bool,
+) -> Result<(), String> {
+  let (package, digest) = aiur::artifact::Package::load(artifact)?;
+  let (program, trace) = package.traced()?;
+  let loaded = Program::new(program, trace, digest)?;
+  let files = codegen::sources_for(&loaded, name, executor, cuda)?;
+  let mut written = Vec::with_capacity(files.len());
+  for (rel, contents) in files {
+    let dest = out.join(&rel);
+    if let Some(parent) = dest.parent() {
+      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    written.push(rel);
+  }
+  println!(
+    "{}",
+    json!({
+      "name": name,
+      "executor": executor,
+      "fingerprint": loaded.native_fingerprint(),
+      "cuda": cuda,
+      "files": written,
+    })
+  );
+  Ok(())
+}
+
 fn main() {
   let args: Vec<String> = std::env::args().collect();
   let result = match args.get(1).map(String::as_str) {
@@ -128,8 +170,21 @@ fn main() {
     Some("wrap-check") if args.len() == 5 => {
       wrap_check(Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]))
     },
+    Some("codegen")
+      if args.len() == 6
+        || (args.len() == 7 && args.get(6).map(String::as_str) == Some("--cuda")) =>
+    {
+      codegen_cmd(
+        Path::new(&args[2]),
+        &args[3],
+        &args[4],
+        Path::new(&args[5]),
+        args.len() == 7,
+      )
+    },
+    Some("fft-compare") => fft_compare::run(args.into_iter().skip(2)),
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]"
         .into(),
     ),
   };

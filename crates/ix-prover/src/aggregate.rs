@@ -7,7 +7,7 @@
 //! controller's statement, so every leaf also checks the Rust fold against
 //! `ixon`. Aggregation advice comes from [`aggregate_controller::streams`].
 use std::{
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -42,7 +42,7 @@ use rustc_hash::FxHashSet;
 use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
-  request::{IXVM_ENTRY, bind_advice, leaf_advice},
+  request::{IXVM_ENTRY, LazyAssumedCache, bind_advice, leaf_advice},
   system::{Prover, System},
 };
 
@@ -143,6 +143,9 @@ pub struct Formal {
   shared_devices: bool,
   threads_per_prover: usize,
   workspace: usize,
+  /// Optional claim-digest-keyed Channel-8 lazy-assumed allowlist cache
+  /// loaded from `IX_LAZY_ASSUMED_CACHE` (0 TCB; circuit fails closed).
+  lazy_assumed_cache: Option<Arc<LazyAssumedCache>>,
   /// Trace shards of every claim proof this backend made.
   claim_trace_shards: AtomicUsize,
 }
@@ -193,6 +196,18 @@ impl Formal {
       Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
     };
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let lazy_assumed_cache = match std::env::var("IX_LAZY_ASSUMED_CACHE") {
+      Ok(path) if !path.is_empty() => {
+        let cache = LazyAssumedCache::load(Path::new(&path))?;
+        eprintln!(
+          "[lanes] loaded Channel-8 lazy-assumed cache from {path} ({} claim(s); 0 TCB)",
+          cache.len()
+        );
+        Some(Arc::new(cache))
+      },
+      Ok(_) | Err(std::env::VarError::NotPresent) => None,
+      Err(error) => return Err(format!("IX_LAZY_ASSUMED_CACHE: {error}")),
+    };
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
@@ -203,6 +218,7 @@ impl Formal {
         == Ok("1"),
       threads_per_prover: (cores / lanes.max(1)).max(1),
       workspace,
+      lazy_assumed_cache,
       claim_trace_shards: AtomicUsize::new(0),
     })
   }
@@ -239,7 +255,8 @@ impl Formal {
     reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
     let bound = bind_advice(
       program,
-      self.systems[1].program().advice(),
+      self.systems[1].program().prepared_advice(),
+      None,
       Kind::Recursion,
       AGGR_ENTRY.to_owned(),
       args,
@@ -582,19 +599,175 @@ impl Backend for Formal {
       &mut report,
     )
     .map_err(prep_failure)?;
-    let bound = bind_advice(
-      program,
-      self.systems[0].program().advice(),
-      Kind::Ixvm,
-      IXVM_ENTRY.to_owned(),
-      &args,
-      &advice,
-      reservation,
-      report,
-    )
-    .map_err(prep_failure)?;
-    drop(advice);
-    let (args, record) = self.execute_bound(0, bound, reservation)?;
+    let mut claim_bytes = Vec::new();
+    expected.put(&mut claim_bytes);
+    let cached_assumed = self
+      .lazy_assumed_cache
+      .as_ref()
+      .and_then(|cache| cache.get(Address::hash(&claim_bytes).as_bytes()));
+    let (args, record) = if cached_assumed.is_some()
+      || !crate::lazy_assumed::auto_lazy_assumed_enabled()
+      || self.systems[0].program().final_trie_locator().is_none()
+    {
+      let bound = bind_advice(
+        program,
+        self.systems[0].program().prepared_advice(),
+        cached_assumed,
+        Kind::Ixvm,
+        IXVM_ENTRY.to_owned(),
+        &args,
+        &advice,
+        reservation,
+        report,
+      )
+      .map_err(prep_failure)?;
+      drop(advice);
+      self.execute_bound(0, bound, reservation)?
+    } else {
+      let locator =
+        self.systems[0].program().final_trie_locator().expect("checked");
+      let advice_bytes = advice.retained_bytes().total();
+      let bound_eager = bind_advice(
+        program,
+        self.systems[0].program().prepared_advice(),
+        None,
+        Kind::Ixvm,
+        IXVM_ENTRY.to_owned(),
+        &args,
+        &advice,
+        reservation,
+        report.clone(),
+      )
+      .map_err(prep_failure)?;
+      let pre_eager_bytes = reservation.bytes();
+      let (eager_res, _) = self.systems[0].program().executor().execute(
+        &bound_eager.hints,
+        &bound_eager.entry,
+        bound_eager.args.clone(),
+        reservation,
+      );
+      let eager_record = match eager_res {
+        Ok(rec) => rec,
+        Err(error) => {
+          let charged = bound_eager.charged;
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(charged);
+          return Err(match error.resource {
+            Some(budget) => resource(budget),
+            None => PrepareFailure::Other(format!("execution failed: {error}")),
+          });
+        },
+      };
+      if !eager_record.output.is_empty() {
+        let charged = bound_eager.charged;
+        drop(eager_record);
+        drop(bound_eager);
+        drop(advice);
+        reservation.release(charged);
+        return Err("verifier returned a value".into());
+      }
+      let roles = crate::lazy_assumed::RoleMaps::extract(env);
+      let extracted = locator.extract_needed_assumed(
+        program.field(),
+        env,
+        &roles,
+        owned,
+        &eager_record,
+      );
+      if extracted.installed_count > 0
+        && extracted.needed.len().saturating_mul(100)
+          < extracted.installed_count.saturating_mul(95)
+      {
+        eprintln!(
+          "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (lean re-exec)",
+          extracted.demanded_raw,
+          extracted.installed_count,
+          extracted.needed.len()
+        );
+        drop(eager_record);
+        let eager_exec_bytes =
+          reservation.bytes().saturating_sub(pre_eager_bytes);
+        let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+        drop(bound_eager);
+        reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+        let bound_lean = bind_advice(
+          program,
+          self.systems[0].program().prepared_advice(),
+          Some(Arc::new(extracted.needed)),
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          reservation,
+          report.clone(),
+        )
+        .map_err(prep_failure)?;
+        let pre_lean_bytes = reservation.bytes();
+        let (lean_res, _) = self.systems[0].program().executor().execute(
+          &bound_lean.hints,
+          &bound_lean.entry,
+          bound_lean.args.clone(),
+          reservation,
+        );
+        match lean_res {
+          Ok(lean_rec) if lean_rec.output.is_empty() => {
+            let lean_args = bound_lean.args.clone();
+            let charged = bound_lean.charged;
+            drop(bound_lean);
+            drop(advice);
+            reservation.release(charged);
+            (lean_args, lean_rec)
+          },
+          Err(error) if error.resource.is_some() => {
+            let budget = error.resource.expect("checked");
+            let charged = bound_lean.charged;
+            drop(bound_lean);
+            drop(advice);
+            reservation.release(charged);
+            return Err(resource(budget));
+          },
+          other => {
+            let msg = match other {
+              Ok(rec) => {
+                drop(rec);
+                "verifier returned a value".to_owned()
+              },
+              Err(e) => e.to_string(),
+            };
+            eprintln!(
+              "[lanes] self-contained ch8 lean re-exec fell back to eager: {msg}"
+            );
+            let lean_exec_bytes =
+              reservation.bytes().saturating_sub(pre_lean_bytes);
+            let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
+            drop(bound_lean);
+            reservation.release(lean_exec_bytes.saturating_add(lean_meta));
+            let bound_fallback = bind_advice(
+              program,
+              self.systems[0].program().prepared_advice(),
+              None,
+              Kind::Ixvm,
+              IXVM_ENTRY.to_owned(),
+              &args,
+              &advice,
+              reservation,
+              report,
+            )
+            .map_err(prep_failure)?;
+            drop(advice);
+            self.execute_bound(0, bound_fallback, reservation)?
+          },
+        }
+      } else {
+        let eager_args = bound_eager.args.clone();
+        let charged = bound_eager.charged;
+        drop(bound_eager);
+        drop(advice);
+        reservation.release(charged);
+        (eager_args, eager_record)
+      }
+    };
     let prepared = self.prepare_host(
       lane,
       ChildKind::Ixvm,
@@ -604,8 +777,6 @@ impl Backend for Formal {
       &self.lane_options(lane, false, self.workspace),
       Some(reservation),
     )?;
-    let mut claim_bytes = Vec::new();
-    expected.put(&mut claim_bytes);
     Ok(ClaimRecord { claim: expected.clone(), claim_bytes, prepared })
   }
 
