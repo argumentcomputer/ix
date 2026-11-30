@@ -397,6 +397,7 @@ jobs:
               - 'Ix/SpecDigest/**'
               - 'Ix/Store.lean'
               - 'Scripts/KernelReplay.lean'
+              - 'Scripts/CheckCiFilters.lean'
               - 'lean-toolchain'
               - 'lakefile.lean'
               - 'lake-manifest.json'
@@ -1017,6 +1018,11 @@ jobs:
           printf '%s  Tests/Fixtures/compile-correct-closure-manifest.txt\n' "$pinned_cc" | sha256sum -c -
           lake env leanchecker \
             IxCK.Kernel.Audit.Roots \
+            IxCK.Kernel.Audit.RebaseAudit \
+            IxCK.Kernel.Audit.SilentAudit \
+            IxCK.Kernel.Audit.IndexedAudit \
+            IxCK.Kernel.Audit.TrieAudit \
+            IxCK.Kernel.Audit.FinalAudit \
             IxCK.Kernel.Admission.Audit \
             Ix.Ixon.Authenticated.Audit \
             Ix.Ixon.BlockOrder.Audit \
@@ -1551,9 +1557,10 @@ jobs:
             IxCC IxCC.Cli.Main IxCCCorrect IxCCGrounding
 
   # The certified Fir-to-Aiur lowering package (`IxCCAiur/`): builds the
-  # library, compression specs, examples, audit fences, and `ixcc-aiur` driver
-  # (with `warningAsError = true` on all package targets), and runs full-closure
-  # kernel replay across all three trees (including on `push`).
+  # library, IxVM fixture guards & schedule, compression specs, examples, audit
+  # fences, and `ixcc-aiur` driver (with `warningAsError = true` on all package
+  # targets), checks CI filter coverage, and runs full-closure kernel replay
+  # across all three trees (including on `push`).
   ixcc-aiur:
     name: IxCCAiur lowering & audit
     needs: changes
@@ -1581,12 +1588,13 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: true
-      - name: Build IxCCAiur library, compression specs, examples, audit and driver
+      - name: Build IxCCAiur library, IxVM fixtures & schedule, compression specs, examples, audit and driver
         run: |
-          lake -d IxCCAiur build IxCCAiur ixcc-aiur IxCCAiurCompression IxCCAiurExamples
+          lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.Schedule ixcc-aiur IxCCAiurCompression IxCCAiurExamples
           lake -d IxCCAiur build --wfail IxCCAiurExamples
-      - name: Full-closure kernel replay of IxCCAiur, Compression and Examples
+      - name: Check CI filter coverage and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
+          lean --run Scripts/CheckCiFilters.lean
           lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \
             --tree IxCCAiur/IxCCAiur:IxCCAiur \
             --tree IxCCAiur/Compression:IxCCAiur.Compression \
