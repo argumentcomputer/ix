@@ -1,7 +1,9 @@
 import IxCCAiur.Lower
 import IxCCAiur.Schedule
+import IxCCAiur.PolyShapeInfer
 import IxCC.Fir.Shape
 import IxCC.Fir.ShapeInfer
+import Std.Data.HashSet
 
 /-! # Typed Representations, Free-Variable Analysis & Demand Linking (`IxCCAiur.TypedRep`)
 
@@ -208,32 +210,210 @@ def repOf (P : Program) (cert : ShapeCert) (feat : Features) : Shape → Rep
   | .data d => if validData P cert d then .data d else .obj
   | _ => .obj
 
-/-- Whether data entry `d`'s field of representation `r` must be stored behind a
-ROM pointer (`&D<d>`). Only cyclic data references (fields whose `Rep` is
-`.data d'` with `d' ≥ d` or reachable back to `d`) need pointer indirection;
-all scalar, enum, word, and strictly acyclic fields live inline unboxed! -/
+/-- O(V + E) reachability between `DataDecl` entries in `cert.datas` for cycle breaking. -/
+private def dataCanReach (cert : ShapeCert) (P : Program) (feat : Features)
+    (start target : Nat) : Bool := Id.run do
+  if start == target then return true
+  let mut visited : Std.HashSet Nat := ({} : Std.HashSet Nat).insert start
+  let mut stack : List Nat := [start]
+  for _ in [0:(cert.datas.length + 1)] do
+    match stack with
+    | [] => return false
+    | cur :: rest =>
+      stack := rest
+      if let some D := cert.data? cur then
+        for (_, fl) in D.ctors do
+          for s in fl do
+            match repOf P cert feat s with
+            | .data next =>
+              if next == target then return true
+              if !visited.contains next then
+                visited := visited.insert next
+                stack := next :: stack
+            | _ => pure ()
+  return false
+
+/-- Number of constructors of `cert.datas[d]` (0 if absent). -/
+private def dataCtorCount (cert : ShapeCert) (d : Nat) : Nat :=
+  match cert.data? d with
+  | some D => D.ctors.length
+  | none => 0
+
+/-- Whether `DataDecl` `d` lies on a ≥1-step directed cycle through `.data` fields. -/
+def dataIsCyclic (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  match cert.data? d with
+  | none => false
+  | some D =>
+    D.ctors.any fun (_, fl) =>
+      fl.any fun sh =>
+        match repOf P cert feat sh with
+        | .data next => dataCanReach cert P feat next d
+        | _ => false
+
+/-- Exclusion for 2-constructor byte/limb list data types (`ByteList`, `DataLimbList`)
+matched as unboxed `.named nm []` by `CompressionIntrinsics` / `KernelPrimLink`. -/
+def isIntrinsicListDecl (P : Program) (cert : ShapeCert) (feat : Features)
+    (d : Nat) (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+  let isElem : Rep → Bool
+    | .nat _ | .w8 | .w16 | .w64 | .obj => true
+    | _ => false
+  let isNil : List Shape → Bool
+    | [] => true
+    | _ => false
+  let isCons (fl : List Shape) : Bool :=
+    match fl with
+    | [s0, s1] =>
+      let r0 := repOf P cert feat s0
+      let r1 := repOf P cert feat s1
+      (isElem r0 && (r1 == .data d || r1 == .obj)) || (r0 == .data d && isElem r1)
+    | _ => false
+  match D.ctors with
+  | [(_, fl0), (_, fl1)] => (isNil fl0 && isCons fl1) || (isNil fl1 && isCons fl0)
+  | _ => false
+
+/-- Exclusion for 1-constructor 8-word digest structs matched as unboxed `.named nm []` by
+`CompressionIntrinsics.findDigestWordsSpec` (even if some fields widened to `Obj`). -/
+def isIntrinsicDigestDecl (P : Program) (cert : ShapeCert) (feat : Features)
+    (D : IxCC.Shape.DataDecl CtorKey) : Bool :=
+  match D.ctors with
+  | [(_, fl)] =>
+    fl.length == 8 && fl.all fun sh =>
+      match repOf P cert feat sh with
+      | .nat _ | .w8 | .w16 | .obj => true
+      | _ => false
+  | _ => false
+
+private def isExportData (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  P.exports.any fun fid => repOf P cert feat (cert.fn fid).ret == .data d
+
+private def isCyclicPtrData (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  if !validData P cert d || isExportData P cert feat d then false
+  else match cert.data? d with
+  | none => false
+  | some D => !isIntrinsicListDecl P cert feat d D && dataIsCyclic P cert feat d
+
+/-- Bounded word width of `DataDecl` `d` treating pointer-boxed cyclic data types as 1 column. -/
+private def postCyclicWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
+    Nat → Std.HashSet Nat → Nat → Nat
+  | 0, _, _ => 1
+  | fuel + 1, seen, d =>
+    if seen.contains d || isCyclicPtrData P cert feat d then 1
+    else match cert.data? d with
+    | none => 1
+    | some D =>
+      let seen' := seen.insert d
+      let tagW := if D.ctors.length ≤ 1 then 0 else 1
+      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
+        if acc > 12 then acc
+        else
+          let armW := fl.foldl (init := 0) fun s sh =>
+            if s > 12 then s
+            else
+              let fw := match repOf P cert feat sh with
+                | .irr => 0
+                | .nat _ | .w8 | .w16 | .enum _ => 1
+                | .obj => 13
+                | .w32 => 4
+                | .w64 => 8
+                | .data d' => postCyclicWidthAux cert P feat fuel seen' d'
+              s + fw
+          max acc armW
+      tagW + maxArm
+
+/-- Whether `DataDecl` `d` transitively holds an `.obj` or pointer-boxed cyclic `.data` field
+(provably `false` for pointer-free structs like `DigestWords`, `SplitQuad`, `QuotRem`). -/
+private def dataHasPtrFieldAux (cert : ShapeCert) (P : Program) (feat : Features) :
+    Nat → Std.HashSet Nat → Nat → Bool
+  | 0, _, _ => false
+  | fuel + 1, seen, d =>
+    if seen.contains d then false
+    else match cert.data? d with
+    | none => false
+    | some D =>
+      let seen' := seen.insert d
+      D.ctors.any fun (_, fl) =>
+        fl.any fun sh =>
+          match repOf P cert feat sh with
+          | .obj => true
+          | .data d' => isCyclicPtrData P cert feat d' || dataHasPtrFieldAux cert P feat fuel seen' d'
+          | _ => false
+
+/-- Whether `DataDecl` `d` is passed by 1-column ROM pointer (`&D<d>`) everywhere rather than
+by-value:
+* Excludes export return types and 2-ctor byte/limb list shapes (`ByteList`, `DataLimbList`).
+* Boxes all remaining cyclic ADTs (`Expr`, `Level`, `Key`, `List *`, `*Trie`, `WExpr`, etc.).
+* Boxes non-cyclic multi-constructor sums wider than 3 words (`ConstantInfo`, `Declaration`)
+  and non-cyclic pointer-bearing 1-constructor structs of width ≥ 3 (`FinalTrie`, `ConstantVal`,
+  `ShareTables`, `RecRule`), keeping pointer-free structs (`DigestWords`, `SplitQuad`, `QuotRem`)
+  and small ≤3-word wrappers (`Option`, `SilentM`, pairs) unboxed. -/
+def dataIsPtr (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Bool :=
+  if !validData P cert d || isExportData P cert feat d then false
+  else match cert.data? d with
+  | none => false
+  | some D =>
+    if isIntrinsicListDecl P cert feat d D || isIntrinsicDigestDecl P cert feat D then false
+    else if dataIsCyclic P cert feat d then true
+    else
+      let w := postCyclicWidthAux cert P feat 4 {} d
+      if D.ctors.length ≥ 2 then decide (w > 3)
+      else decide (w ≥ 3) && dataHasPtrFieldAux cert P feat 4 {} d
+
+/-- The Formal Aiur type of a `Rep` under `(P, cert, feat)` (using `&D<d>` when `dataIsPtr`). -/
+def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
+  | .data d =>
+    if dataIsPtr P cert feat d then .ptr (.named (dataName d) [])
+    else .named (dataName d) []
+  | r => r.aiurTy
+
+/-- Bounded, cycle-safe unboxed word width of `DataDecl` `d`, short-circuiting above `12`. -/
+private def dataWordWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
+    Nat → Std.HashSet Nat → Nat → Nat
+  | 0, _, _ => 1
+  | fuel + 1, seen, d =>
+    if seen.contains d then 1
+    else match cert.data? d with
+    | none => 1
+    | some D =>
+      let seen' := seen.insert d
+      let tagW := if D.ctors.length ≤ 1 then 0 else 1
+      let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
+        if acc > 12 then acc
+        else
+          let armW := fl.foldl (init := 0) fun s sh =>
+            if s > 12 then s
+            else
+              let fw := match repOf P cert feat sh with
+                | .irr => 0
+                | .nat _ | .w8 | .w16 | .enum _ => 1
+                | .obj => 13
+                | .w32 => 4
+                | .w64 => 8
+                | .data d' => dataWordWidthAux cert P feat fuel seen' d'
+              s + fw
+          max acc armW
+      tagW + maxArm
+
+/-- Whether data entry `owner`'s field of representation `r` must be stored behind a
+ROM pointer (`&D<d>`). Pointer-boxed types (`dataIsPtr d' = true`) are already 1-column
+`&D<d'>` pointers so they never get double-boxed (`&&D<d'>`). For unboxed sub-data fields,
+cyclic references always use pointer indirection and multi-constructor sums use tiered
+width thresholds. -/
 def dataFieldNeedsPtr (P : Program) (cert : ShapeCert) (feat : Features)
     (owner : Nat) (r : Rep) : Bool :=
   match r with
   | .data d' =>
-    -- Conservative cycle break: box whenever `d'` can reach `owner` in `cert.datas`.
-    canReach cert P feat cert.datas.length d' owner
+    if dataIsPtr P cert feat d' then false
+    else
+      dataCanReach cert P feat d' owner ||
+        let nCtors := dataCtorCount cert owner
+        let thresh :=
+          if nCtors ≥ 6 then 1
+          else if nCtors ≥ 4 then 2
+          else if nCtors ≥ 2 then 4
+          else 0
+        thresh > 0 &&
+          dataWordWidthAux cert P feat 4 (({} : Std.HashSet Nat).insert owner) d' > thresh
   | _ => false
-where
-  canReach (cert : ShapeCert) (P : Program) (feat : Features) :
-      Nat → Nat → Nat → Bool
-    | 0, _, _ => true
-    | fuel + 1, cur, target =>
-      if cur == target then true
-      else
-        match cert.data? cur with
-        | none => false
-        | some D =>
-          D.ctors.any fun (_, fl) =>
-            fl.any fun s =>
-              match repOf P cert feat s with
-              | .data next => canReach cert P feat fuel next target
-              | _ => false
 
 /-! ## Library Linking Tiers -/
 
@@ -357,19 +537,69 @@ def directCalleesOpt : Option Code → List FunId
 
 end
 
-/-- Whether `f` can reach `target` in the call graph of `P` (within `fuel` steps). -/
-def canCall (P : Program) : Nat → FunId → FunId → Bool
+/-- Push unvisited function ids onto a DFS/BFS worklist, marking each in `seen`
+immediately so every function id in `P` is enqueued at most once. -/
+def pushUniqueFunIds (seen : IxCC.Src.NatSet) (work : List FunId) :
+    List FunId → IxCC.Src.NatSet × List FunId
+  | [] => (seen, work)
+  | h :: hs =>
+    if seen.contains h then pushUniqueFunIds seen work hs
+    else pushUniqueFunIds (IxCC.Src.NatSet.insert seen h) (h :: work) hs
+
+/-- Reachability from `work` to `target` in the call graph of `P` using a visited
+set (`O(V + E)` in edges; never revisits a node across cycles or DAG diamonds). -/
+def canCallWork (P : Program) (target : FunId) :
+    Nat → IxCC.Src.NatSet → List FunId → Bool
   | 0, _, _ => true
-  | fuel + 1, cur, target =>
-    match P.fun? cur with
-    | none => false
-    | some fd =>
-      let cs := directCallees fd.body
-      cs.contains target || cs.any fun g => canCall P fuel g target
+  | _, _, [] => false
+  | fuel + 1, seen, g :: rest =>
+    if g == target then true
+    else
+      match P.fun? g with
+      | none => canCallWork P target fuel seen rest
+      | some fd =>
+        let cs := directCallees fd.body
+        if cs.contains target then true
+        else
+          let (seen', work') := pushUniqueFunIds seen rest cs
+          canCallWork P target fuel seen' work'
 
 /-- Whether `f` is recursive (directly or mutually) in `P`. -/
 def isRecursiveFun (P : Program) (f : FunId) : Bool :=
-  canCall P (P.size + 1) f f
+  match P.fun? f with
+  | none => false
+  | some fd =>
+    let cs := directCallees fd.body
+    if cs.contains f then true
+    else
+      let (seen0, work0) := pushUniqueFunIds (IxCC.Src.NatSet.insert .leaf f) [] cs
+      canCallWork P f (P.size + 1) seen0 work0
+
+mutual
+
+/-- Whether `c` contains no function calls, tail calls, or join points/jumps
+(a depth-1 leaf that cannot trigger transitive exponential inlining). -/
+def isLeafCode : Code → Bool
+  | .bind _ r k =>
+    (match r with | .call .. => false | _ => true) && isLeafCode k
+  | .jp .. | .jmp .. | .tcall .. => false
+  | .case _ alts d => isLeafAlts alts && isLeafOpt d
+  | .ret _ | .trap => true
+
+def isLeafAlts : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => isLeafCode b && isLeafAlts rest
+
+def isLeafOpt : Option Code → Bool
+  | none => true
+  | some c => isLeafCode c
+
+end
+
+/-- Count total static direct/tail call sites to `target` across `P`. -/
+def countFunCalls (P : Program) (target : FunId) : Nat :=
+  P.funList.foldl (init := 0) fun acc (_, fd) =>
+    (directCallees fd.body).foldl (init := acc) fun n g => if g == target then n + 1 else n
 
 mutual
 
@@ -394,19 +624,83 @@ def countJumpsOpt (j : JoinId) : Option Code → Nat
 end
 
 /-- Decide `isInline` for a top-level `Fir` function `f` under `sched`.
-Never inlines recursive functions or entry exports. -/
+Never inlines recursive functions or entry exports; under `.auto`, allows leaf bodies
+up to `sched.inlineMaxNodes` and single-caller non-recursive helpers up to
+`max (sched.inlineMaxNodes * 2 + 32) 128` (zero code duplication). -/
 def shouldInlineFun (P : Program) (sched : CircuitSchedule) (f : FunId) (fd : Fun) : Bool :=
-  if isRecursiveFun P f then false
-  else
-    match (sched.forFun f).inline with
-    | .always => true
-    | .never => false
-    | .auto => sched.autoInline && codeSize fd.body ≤ sched.inlineMaxNodes
+  let fs := sched.forFun f
+  match fs.inline with
+  | .never => false
+  | .always => !isRecursiveFun P f
+  | .auto =>
+    if !sched.autoInline || isRecursiveFun P f || P.exports.contains f then false
+    else
+      let sz := codeSize fd.body
+      if isLeafCode fd.body && sz ≤ sched.inlineMaxNodes then true
+      else if countFunCalls P f ≤ 1 then
+        let lim :=
+          if fs.splitFastpath || fs.group.isSome then sched.inlineMaxNodes
+          else max (sched.inlineMaxNodes * 2 + 32) 128
+        sz ≤ lim
+      else false
 
-/-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` under `sched`. -/
-def shouldInlineJp (sched : CircuitSchedule) (j : JoinId) (isRec : Bool) (body k : Code) : Bool :=
+/-- Whether `(.jp j [] false body k)` is an explicit outlining wrapper (`k = .jmp j []`)
+emitted by `SplitFastpath` to isolate a heavy arm, bind tail, or switch chunk. -/
+private def isOutlinedJpWrap (j : JoinId) : Code → Bool
+  | .jmp j' [] => j == j'
+  | _ => false
+
+mutual
+
+/-- Count direct/tail calls in `c` while rejecting any nested `.jp`/`.jmp` (returns
+`none` if a join point or jump appears, preventing transitive exponential inlining). -/
+private def countCallsNoJp : Code → Option Nat
+  | .bind _ r k =>
+    match countCallsNoJp k with
+    | none => none
+    | some n =>
+      match r with
+      | .call .. => some (n + 1)
+      | _ => some n
+  | .jp .. | .jmp .. => none
+  | .tcall .. => some 1
+  | .case _ alts d =>
+    match countCallsNoJpAlts alts, countCallsNoJpOpt d with
+    | some a, some b => some (a + b)
+    | _, _ => none
+  | .ret _ | .trap => some 0
+
+private def countCallsNoJpAlts : List Alt → Option Nat
+  | [] => some 0
+  | .mk _ b :: rest =>
+    match countCallsNoJp b, countCallsNoJpAlts rest with
+    | some a, some b => some (a + b)
+    | _, _ => none
+
+private def countCallsNoJpOpt : Option Code → Option Nat
+  | none => some 0
+  | some c => countCallsNoJp c
+
+end
+
+/-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` under `sched`.
+Explicit outlining wrappers (`k = .jmp j []`) and recursive join points remain dedicated
+non-inline chips; single-jump join points inline up to `max (4 * sched.inlineMaxNodes) 192`
+with zero duplication; multi-jump join points inline when small and call/jump-free
+(`codeSize ≤ 32 && isLeafCode`), or when `countJumps ≤ 2`, `codeSize ≤ 20`, and `body`
+contains no nested `.jp`/`.jmp` and at most one call. -/
+def shouldInlineJp (sched : CircuitSchedule) (j : JoinId) (isRec : Bool)
+    (body k : Code) (splitFastpath : Bool := false) : Bool :=
   if isRec || !sched.autoInline then false
-  else countJumps j k ≤ 1 || codeSize body ≤ 16
+  else if isOutlinedJpWrap j k then false
+  else if splitFastpath && codeSize body > 24 then false
+  else
+    let jumps := countJumps j k
+    let sz := codeSize body
+    (jumps ≤ 1 && sz ≤ max (4 * sched.inlineMaxNodes) 192) ||
+    (sz ≤ 32 && isLeafCode body) ||
+    (jumps ≤ 2 && sz ≤ 20 &&
+      match countCallsNoJp body with | some n => n ≤ 1 | none => false)
 
 /-! ## `ShapeInfer` Helper for `IxCCAiur` -/
 
@@ -417,11 +711,20 @@ def shapeInferConfig (src : Src.Program) : Fir.ShapeInfer.Config :=
       match src.decl? c with
       | some (.ctor _ _ ind _ _ _ _) => some ind
       | _ => none
-    rootParam := .natLt natLimit }
+    rootParam := .natLt natLimit
+    rounds := 384 }
 
-/-- Infer and verify a `ShapeCert` for `(src, P)`. Returns `(cert, accepted)`;
-falls back cleanly to `ShapeInfer.trivial P` if the checker refuses. -/
+/-- Infer and verify a polyvariant `ShapeCert` for `(src, P)` with diagnostic summary. -/
+def inferCheckedShapesWithDiag (src : Src.Program) (P : Program) : ShapeCert × Bool × String :=
+  PolyShapeInfer.runPolyWithDiag P (shapeInferConfig src)
+    (PolyShapeInfer.isPolyIndOfSrc src) (PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
+
+/-- Infer and verify a polyvariant `ShapeCert` for `(src, P)` (splitting polluted
+polymorphic containers like `Option`/`Prod`/`List`/`Except` via `PolyShapeInfer`),
+falling back cleanly to monovariant `ShapeInfer.run` / `ShapeInfer.trivial` if
+`Fir.Shape.check` refuses. -/
 def inferCheckedShapes (src : Src.Program) (P : Program) : ShapeCert × Bool :=
-  Fir.ShapeInfer.run P (shapeInferConfig src)
+  let (cert, ok, _) := inferCheckedShapesWithDiag src P
+  (cert, ok)
 
 end IxCC.AiurBackend.TypedRep

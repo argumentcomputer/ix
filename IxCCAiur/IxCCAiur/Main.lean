@@ -1,5 +1,6 @@
 import IxCCAiur.Driver
 import IxCCAiur.ScheduleJson
+import IxCCAiur.IxonSchedule
 
 /-! # `ixcc-aiur`
 
@@ -40,8 +41,13 @@ structure Options where
   logBlowup : Nat := 2
   enableGuesses : Bool := false
   skipAiurEval : Bool := false
+  skipShapeCheck : Bool := false
+  autoGroup : Bool := false
+  autoGroupMaxMembers : Nat := 24
+  groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
+  frontNoInline : Option Bool := none
   pairTable : Bool := false
   stats : Bool := false
   entryName : Option String := none
@@ -49,7 +55,15 @@ structure Options where
   emulateGoldilocks : Bool := false
   linkBlake3 : Bool := false
   witnessIO : Bool := false
-  frontNoInline : Bool := false
+  maxIxeBytes : Nat := Driver.defaultMaxIxeBytes
+  maxBackWork : Nat := 1 <<< 36
+  anfInlineSize : Option Nat := none
+  anfInlineRounds : Option Nat := none
+  anfMaxSpecs : Option Nat := none
+  fuelErase : Bool := true
+  fuelEraseMin : Nat := FuelErase.depthRowBound
+  deadFieldErase : Bool := true
+  embeddedMeta : Bool := true
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { entryName := o.entryName
@@ -60,12 +74,36 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 
 def usage : String :=
   "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
-[--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
+[--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--partial-eval] [--field-lower] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--schedule SCHEDULE.json] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
-[--no-inline] [--front-noinline] [--pair-table] [--stats]"
+[--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
+[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats]"
+
+/-- Apply a named CLI option preset.
+- `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
+  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim
+  --assert-ok --skip-shape-check --front-noinline`), preserving any explicit
+  `--entry-name` / `--front-noinline` / `--no-front-noinline` / `--log-blowup`
+  overrides. -/
+def applyPreset (name : String) (o : Options) : Except String Options :=
+  match name with
+  | "ixvm" =>
+    .ok {
+      o with
+      typed := true
+      inlineFuse := true
+      degreeBudget := true
+      linkBlake3 := true
+      witnessIO := true
+      entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+      assertOk := true
+      skipShapeCheck := true
+      frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+    }
+  | _ => .error s!"unknown --preset '{name}' (expected ixvm)"
 
 def parseNats (s : String) : Except String (List Nat) :=
   (s.splitOn ",").filter (· != "") |>.mapM fun w =>
@@ -75,6 +113,7 @@ def parseNats (s : String) : Except String (List Nat) :=
 
 def parse : List String → Options → Except String Options
   | [], o => .ok o
+  | "--preset" :: name :: rest, o => do parse rest (← applyPreset name o)
   | "--equations" :: path :: rest, o => parse rest { o with equations := some path }
   | "--root" :: name :: rest, o => parse rest { o with root := some name }
   | "--args" :: ns :: rest, o => do parse rest { o with args := some (← parseNats ns) }
@@ -98,9 +137,19 @@ def parse : List String → Options → Except String Options
     | none => .error s!"invalid --log-blowup '{nStr}' (expected positive natural number)"
   | "--enable-guesses" :: rest, o => parse rest { o with enableGuesses := true }
   | "--skip-aiur-eval" :: rest, o => parse rest { o with skipAiurEval := true }
+  | "--skip-shape-check" :: rest, o => parse rest { o with skipShapeCheck := true }
+  | "--auto-group" :: rest, o => parse rest { o with autoGroup := true }
+  | "--auto-group-max-members" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n < 2 then .error "--auto-group-max-members must be >= 2"
+      else parse rest { o with autoGroup := true, autoGroupMaxMembers := n }
+    | none => .error s!"invalid --auto-group-max-members '{nStr}' (expected natural number >= 2)"
+  | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
-  | "--front-noinline" :: rest, o => parse rest { o with frontNoInline := true }
+  | "--front-noinline" :: rest, o => parse rest { o with frontNoInline := some true }
+  | "--no-front-noinline" :: rest, o => parse rest { o with frontNoInline := some false }
   | "--pair-table" :: rest, o => parse rest { o with pairTable := true }
   | "--stats" :: rest, o => parse rest { o with stats := true }
   | "--entry-name" :: name :: rest, o => parse rest { o with entryName := some name }
@@ -108,6 +157,37 @@ def parse : List String → Options → Except String Options
   | "--emulate-goldilocks" :: rest, o => parse rest { o with emulateGoldilocks := true }
   | "--link-blake3" :: rest, o => parse rest { o with linkBlake3 := true }
   | "--witness-io" :: rest, o => parse rest { o with witnessIO := true }
+  | "--max-ixe-bytes" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--max-ixe-bytes must be positive (>= 1)"
+      else parse rest { o with maxIxeBytes := n }
+    | none => .error s!"invalid --max-ixe-bytes '{nStr}' (expected positive natural number)"
+  | "--max-back-work" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--max-back-work must be positive (>= 1)"
+      else parse rest { o with maxBackWork := n }
+    | none => .error s!"invalid --max-back-work '{nStr}' (expected positive natural number)"
+  | "--anf-inline-size" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with anfInlineSize := some n }
+    | none => .error s!"invalid --anf-inline-size '{nStr}' (expected natural number)"
+  | "--anf-inline-rounds" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with anfInlineRounds := some n }
+    | none => .error s!"invalid --anf-inline-rounds '{nStr}' (expected natural number)"
+  | "--anf-max-specs" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with anfMaxSpecs := some n }
+    | none => .error s!"invalid --anf-max-specs '{nStr}' (expected natural number)"
+  | "--no-fuel-erase" :: rest, o => parse rest { o with fuelErase := false }
+  | "--fuel-erase-min" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with fuelEraseMin := n }
+    | none => .error s!"invalid --fuel-erase-min '{nStr}' (expected natural number)"
+  | "--no-dead-field-erase" :: rest, o => parse rest { o with deadFieldErase := false }
+  | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
     else if o.closure.isNone then parse rest { o with closure := some arg }
@@ -130,9 +210,10 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
+  let grpStr := if compiled.groupCount > 0 then s!", groups {compiled.groupCount}" else ""
   IO.println s!"package: {path}, {compiled.bytes.size} bytes, kind {compiled.kind.label}, \
     format v{compiled.artifactFormatVersion}, maxDegree {compiled.chosenMaxDegree}, \
-    blake3 {compiled.digest} ({compileMs} ms)"
+    chips {compiled.chips.length}{grpStr}, blake3 {compiled.digest} ({compileMs} ms)"
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJson closureBytes equationsBytes? roots exportIdx entry args compiled
   let pinPath := s!"{path}.pin.json"
@@ -140,6 +221,28 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   IO.println s!"pin: {pinPath}, program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest} \
     ({(← IO.monoMsNow) - pinStart} ms)"
+
+def parseGroupPlanJson (text : String) : Except String (List (String × List String)) := do
+  let j ← Lean.Json.parse text
+  let .arr groups := j | throw "group-plan: expected top-level JSON array"
+  groups.toList.mapM fun g =>
+    match g with
+    | .arr #[.str gName, .arr ms] => do
+      let members ← ms.toList.mapM fun m =>
+        match m with
+        | .str s => .ok s
+        | _ => throw s!"group-plan: group '{gName}' member must be a string"
+      return (gName, members)
+    | _ => throw "group-plan: each entry must be [groupName, [chip1, chip2, ...]]"
+
+def loadGroupPlan? (path? : Option String) : IO (Option (List (String × List String))) := do
+  match path? with
+  | some gpPath =>
+    let gpText ← IO.FS.readFile gpPath
+    let plan ← IO.ofExcept (parseGroupPlanJson gpText)
+    IO.println s!"group-plan: loaded {plan.length} groups from {gpPath}"
+    pure (some plan)
+  | none => pure none
 
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
@@ -151,21 +254,41 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   }
   let start ← IO.monoMsNow
   let comp := o.compression
-  let (lowered, advice?, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?) ←
+  let (lowered, advice?, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?, feRes, deadFields, splitArms, bigNatPlan, firWork, shapeDiag) ←
     if o.enableGuesses then
       let res ← IO.ofExcept (Driver.linkTypedWithGuesses front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase)
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
         IO.println s!"guesses: skipped cid={cid}: {reason}"
       pure (res.linked.lowered, res.advice, res.linked.shapeAccepted, res.linked.entry,
-        res.linked.exportRep, res.linked.resolvedGroups, res.linked.aliasSpec?)
+        res.linked.exportRep, res.linked.resolvedGroups, res.linked.aliasSpec?,
+        res.linked.fuelErase, res.linked.deadFieldsErased, res.linked.splitFastpathArms,
+        res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
       let res ← IO.ofExcept (Driver.lowerTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase)
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
-        res.resolvedGroups, res.aliasSpec?)
+        res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
+        res.bigNatPlan, res.firWork, res.shapeDiag)
+  if o.fuelErase then
+    let diagSuffix := if feRes.diag.isEmpty then "" else s!" [{feRes.diag}]"
+    IO.println s!"fuel-erase: erased {feRes.erasedCount} (peel {feRes.peelCount}, \
+      pass {feRes.passCount}, exact2Pow39 {feRes.exact2Pow39}){diagSuffix}"
+  unless shapeDiag.isEmpty do
+    IO.println s!"poly-shape: {shapeDiag}"
+  if deadFields > 0 then
+    IO.println s!"dead-field-erase: erased {deadFields} fields"
+  if splitArms > 0 then
+    IO.println s!"split-fastpath: outlined {splitArms} cold arms"
+  unless bigNatPlan.isEmpty do
+    let bigFuns := bigNatPlan.bigVars.fold (init := ({} : Std.HashSet Nat)) fun s (fid, _) => s.insert fid
+    IO.println s!"big-nat: upgraded {bigNatPlan.bigVars.size} vars across {bigFuns.size} fns, \
+      {bigNatPlan.bigRets.size} rets, {bigNatPlan.bigDataFields.size} data fields"
+  let ptrEqWraps := (lowered.program.functions.filter (·.name.endsWith "_slow")).length
+  if ptrEqWraps > 0 then
+    IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
     partial-eval {o.partialEval}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
@@ -186,8 +309,11 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       match fir.exports[0]?.bind fir.fun? with
       | some fd => fd.params.length
       | none => 0
-  IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
-    (root 0 at {arity} Nat arguments; where true the claim has no stuck-source disjunct)"
+  if o.skipShapeCheck then
+    IO.println "shape: skipped (--skip-shape-check)"
+  else
+    IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
+      (root 0 at {arity} Nat arguments; where true the claim has no stuck-source disjunct)"
   let mut agree := true
   if let some args := o.args then
     let start ← IO.monoMsNow
@@ -199,9 +325,9 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     else
       let start ← IO.monoMsNow
       let actual := match o.field with
-        | .bn254 => Driver.typedAiurRunForPrime FieldLower.bn254Modulus fir lowered exportRep args 0 100000000 comp aliasSpec?
-        | .bls12381 => Driver.typedAiurRunForPrime FieldLower.bls12381Modulus fir lowered exportRep args 0 100000000 comp aliasSpec?
-        | .goldilocks => Driver.typedAiurRunForPrime FieldLower.goldilocksModulus fir lowered exportRep args 0 100000000 comp aliasSpec?
+        | .bn254 => Driver.typedAiurRunForPrime FieldLower.bn254Modulus firWork lowered exportRep args 0 100000000 comp aliasSpec? bigNatPlan
+        | .bls12381 => Driver.typedAiurRunForPrime FieldLower.bls12381Modulus firWork lowered exportRep args 0 100000000 comp aliasSpec? bigNatPlan
+        | .goldilocks => Driver.typedAiurRunForPrime FieldLower.goldilocksModulus firWork lowered exportRep args 0 100000000 comp aliasSpec? bigNatPlan
       match actual with
       | .ok (valStr, obs) =>
         IO.println s!"aiur ({o.field.label}): value {valStr}, observation {showObs obs} ({(← IO.monoMsNow) - start} ms)"
@@ -227,10 +353,12 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     unless agree do
       IO.eprintln "ixcc-aiur: the evaluators do not agree on a value; no package written"
       return 1
+    let groupPlan? ← loadGroupPlan? o.groupPlan
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ← IO.ofExcept (Driver.compileTypedForField o.field lowered 0 sched resolvedGroups
-      kind (o.args.getD []) o.degreeBudget o.logBlowup comp aliasSpec?)
+      kind (o.args.getD []) o.degreeBudget o.logBlowup comp aliasSpec?
+      o.autoGroup o.autoGroupMaxMembers groupPlan?)
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -260,8 +388,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   let comp := o.compression
   let (linked, advice?, firWork) ←
     if o.enableGuesses then
-      let res ← IO.ofExcept (Driver.linkTypedWithGuesses front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp)
+      let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
+        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
@@ -269,14 +397,32 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       pure (res.linked, res.advice, res.foldedFir)
     else
       let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower comp)
-      pure (linked, none, fir)
+        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase)
+      pure (linked, none, linked.firWork)
+  if o.fuelErase then
+    let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
+    IO.println s!"fuel-erase: erased {linked.fuelErase.erasedCount} (peel {linked.fuelErase.peelCount}, \
+      pass {linked.fuelErase.passCount}, exact2Pow39 {linked.fuelErase.exact2Pow39}){diagSuffix}"
+  unless linked.shapeDiag.isEmpty do
+    IO.println s!"poly-shape: {linked.shapeDiag}"
+  if linked.deadFieldsErased > 0 then
+    IO.println s!"dead-field-erase: erased {linked.deadFieldsErased} fields"
+  if linked.splitFastpathArms > 0 then
+    IO.println s!"split-fastpath: outlined {linked.splitFastpathArms} cold arms"
+  unless linked.bigNatPlan.isEmpty do
+    let bigFuns := linked.bigNatPlan.bigVars.fold (init := ({} : Std.HashSet Nat)) fun s (fid, _) => s.insert fid
+    IO.println s!"big-nat: upgraded {linked.bigNatPlan.bigVars.size} vars across {bigFuns.size} fns, \
+      {linked.bigNatPlan.bigRets.size} rets, {linked.bigNatPlan.bigDataFields.size} data fields"
+  let ptrEqWraps := (linked.lowered.program.functions.filter (·.name.endsWith "_slow")).length
+  if ptrEqWraps > 0 then
+    IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions"
+  let nonInlCount := (linked.lowered.program.functions.filter (!·.isInline)).length
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
     partial-eval {o.partialEval}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
     witness-io {o.witnessIO}, tier {reprStr linked.lowered.tier}, \
     fir-shapes {linked.shapeAccepted}, ret {reprStr linked.exportRep}): \
-    {linked.lowered.program.functions.length} functions, \
+    {linked.lowered.program.functions.length} functions ({nonInlCount} non-inline), \
     entry {linked.entry} ({(← IO.monoMsNow) - start} ms)"
   let world := Driver.typedWorldReport linked
   IO.println s!"world: tables {world.tables}, library {world.library}, functions {world.functions}, \
@@ -289,8 +435,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       match fir.exports[0]?.bind fir.fun? with
       | some fd => fd.params.length
       | none => 0
-  IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
-    (root 0 at {arity} Nat arguments; where true the claim has no stuck-source disjunct)"
+  if o.skipShapeCheck then
+    IO.println "shape: skipped (--skip-shape-check)"
+  else
+    IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
+      (root 0 at {arity} Nat arguments; where true the claim has no stuck-source disjunct)"
   let mut agree := true
   if let some args := o.args then
     let start ← IO.monoMsNow
@@ -331,10 +480,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     unless agree do
       IO.eprintln "ixcc-aiur: the evaluators do not agree on a value; no package written"
       return 1
+    let groupPlan? ← loadGroupPlan? o.groupPlan
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
-    let compiled ← IO.ofExcept (Driver.compileTypedPackage linked sched kind (o.args.getD [])
-      o.degreeBudget o.logBlowup)
+    let compiled ← Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
+      o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -350,28 +500,61 @@ def run (o : Options) : IO UInt32 := do
   let some closure := o.closure
     | IO.eprintln usage; return 2
   let bytes ← IO.FS.readBinFile closure
-  let baseSched ← match o.schedule with
+  let embedded? ←
+    if o.embeddedMeta then IO.ofExcept (IxonSchedule.fromIxeBytesFast bytes)
+    else pure none
+  let (baseSched, embeddedSchedLoaded) ← match o.schedule with
     | some schedPath =>
       let text ← IO.FS.readFile schedPath
-      IO.ofExcept (ScheduleJson.fromJsonString text)
-    | none => pure ({} : Schedule.CircuitSchedule)
-  let noInlineAddrs :=
-    (if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO then
+      let s ← IO.ofExcept (ScheduleJson.fromJsonString text)
+      pure (s, false)
+    | none =>
+      match embedded? with
+      | some (embSched, _) => pure (embSched, true)
+      | none => pure (({} : Schedule.CircuitSchedule), false)
+  let embeddedGuesses : List Src.Proposal := match embedded? with
+    | some (_, gs) => gs
+    | none => []
+  let o : Options := { o with enableGuesses := o.enableGuesses || !embeddedGuesses.isEmpty }
+  if embeddedSchedLoaded || !embeddedGuesses.isEmpty then
+    IO.println s!"ixon-meta: auto-loaded §7 binary metadata (byAddress {baseSched.byAddress.length}, \
+      byFun {baseSched.byFun.length}, groups {baseSched.groups.length}, guesses {embeddedGuesses.length})"
+  let hasScheduledIntrinsic :=
+    baseSched.byAddress.any fun (_, fs) => fs.intrinsic.isSome
+  let intrNoInline :=
+    if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO || hasScheduledIntrinsic then
       Driver.intrinsicAddresses baseSched
-    else []) ++
-    (if o.frontNoInline then Driver.noInlineAddresses baseSched else [])
+    else []
+  let useFrontNoInline := o.frontNoInline.getD embeddedSchedLoaded
+  let noInlineAddrs :=
+    (intrNoInline ++
+      (if useFrontNoInline then Driver.noInlineAddresses baseSched else [])).eraseDups
+  let frontOpts : Driver.FrontOptions := {
+    maxIxeBytes := o.maxIxeBytes
+    maxBackWork := o.maxBackWork
+    inlineAddrs := Driver.inlineAddresses baseSched
+    anfInlineSize := o.anfInlineSize
+    anfInlineRounds := o.anfInlineRounds
+    anfMaxSpecs := o.anfMaxSpecs
+  }
+  let limits := Driver.admissionLimitsFor o.maxIxeBytes
   let start ← IO.monoMsNow
   let (front, equationsBytes?) ← match o.equations with
     | some eqPath =>
       let text ← IO.FS.readFile eqPath
       let json ← IO.ofExcept (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text)
       let f ← if o.enableGuesses then
-        IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList Src.KernelFront.defaultLimits noInlineAddrs)
+        IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList limits noInlineAddrs frontOpts
+          embeddedGuesses.toArray)
       else
-        IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs)
+        IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts)
       pure (f, some text.toUTF8)
     | none =>
-      let f ← IO.ofExcept (Driver.frontAuto bytes o.root.toList Src.KernelFront.defaultLimits noInlineAddrs)
+      let f ← if !embeddedGuesses.isEmpty then
+        IO.ofExcept (Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
+          noInlineAddrs frontOpts)
+      else
+        IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
       pure (f, none)
   let fir := front.levels.fir
   IO.println s!"front: roots {front.input.names}, fir functions {fir.funList.length}, \
@@ -394,8 +577,11 @@ def run (o : Options) : IO UInt32 := do
       match fir.exports[0]?.bind fir.fun? with
       | some fd => fd.params.length
       | none => 0
-  IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
-    (root 0 at {arity} Nat arguments; where true the claim has no stuck-source disjunct)"
+  if o.skipShapeCheck then
+    IO.println "shape: skipped (--skip-shape-check)"
+  else
+    IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
+      (root 0 at {arity} Nat arguments; where true the claim has no stuck-source disjunct)"
   let mut agree := true
   if let some args := o.args then
     let start ← IO.monoMsNow

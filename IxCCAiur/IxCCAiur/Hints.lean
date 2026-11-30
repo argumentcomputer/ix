@@ -87,4 +87,68 @@ def dispatcherWithAdvice {F : Type} [Field F] [DecidableEq F] (toNat : F → Nat
     else
       base channel key
 
+/-- Host-side witness stream store answering `"ixvm.io.{claim,info,tag,read}"` hints
+in Formal Aiur's fuelled Lean evaluator, matching `crates/ixvm/src/{lib,io}.rs`. -/
+structure IxvmHostStreams where
+  /-- Claim digest (8 LE u32 words) → `(idx, len)` in channel `0`. -/
+  claimIdxLen : List (List Nat × Nat × Nat) := []
+  /-- `(channel, 32 address bytes)` → `(idx, len)` in `channel` (`1, 2, 4, 6, 7`). -/
+  infoIdxLen : List (Nat × List Nat × Nat × Nat) := []
+  /-- `(channel, 32 address bytes)` → `tag : Nat` (channel `3`). -/
+  tags : List (Nat × List Nat × Nat) := []
+  /-- `(channel, arenaBytes)` backing `"ixvm.io.read"` at `(channel, idx)`. -/
+  arenas : List (Nat × ByteArray) := []
+  deriving Inhabited
+
+private def fieldListToNats {F : Type} (toNat : F → Nat) :
+    List (Aiur.Constant F) → Option (List Nat)
+  | [] => some []
+  | .field x :: rest => (fieldListToNats toNat rest).map (toNat x :: ·)
+  | _ => none
+
+/-- Honest host advice extending `fallback` (default `dispatcher`) with the four
+`IxVM` IO hint channels (`"ixvm.io.claim"`, `"ixvm.io.info"`, `"ixvm.io.tag"`,
+`"ixvm.io.read"`). -/
+def dispatcherWithIxvmIO {F : Type} [NatCast F] (toNat : F → Nat)
+    (streams : IxvmHostStreams)
+    (fallback : Aiur.HintDispatcher F := dispatcher toNat) : Aiur.HintDispatcher F :=
+  fun channel key =>
+    match channel, key with
+    | "ixvm.io.claim", .tuple ds =>
+      match fieldListToNats toNat ds with
+      | some ws =>
+        if ws.length == 8 then
+          match streams.claimIdxLen.find? (·.1 == ws) with
+          | some (_, idx, len) => .ok (.tuple [.field (idx : F), .field (len : F)])
+          | none => .error (.message "missing ixvm.io.claim entry")
+        else .error (.message "invalid ixvm.io.claim key length")
+      | none => .error (.message "invalid ixvm.io.claim key")
+    | "ixvm.io.info", .tuple [.field ch, .tuple keyBs] =>
+      match fieldListToNats toNat keyBs with
+      | some bs =>
+        if bs.length == 32 then
+          match streams.infoIdxLen.find? (fun e => e.1 == toNat ch && e.2.1 == bs) with
+          | some (_, _, idx, len) => .ok (.tuple [.field (idx : F), .field (len : F)])
+          | none => .error (.message "missing ixvm.io.info entry")
+        else .error (.message "invalid ixvm.io.info key length")
+      | none => .error (.message "invalid ixvm.io.info key")
+    | "ixvm.io.tag", .tuple [.field ch, .tuple keyBs] =>
+      match fieldListToNats toNat keyBs with
+      | some bs =>
+        if bs.length == 32 then
+          match streams.tags.find? (fun e => e.1 == toNat ch && e.2.1 == bs) with
+          | some (_, _, tag) => .ok (.field (tag : F))
+          | none => .error (.message "missing ixvm.io.tag entry")
+        else .error (.message "invalid ixvm.io.tag key")
+      | none => .error (.message "invalid ixvm.io.tag key")
+    | "ixvm.io.read", .tuple [.field ch, .field idx] =>
+      match streams.arenas.find? (·.1 == toNat ch) with
+      | some (_, ba) =>
+        let i := toNat idx
+        if h : i < ba.size then
+          .ok (.field ((ba[i]'h).toNat : F))
+        else .error (.message "ixvm.io.read index out of bounds")
+      | none => .error (.message "missing ixvm.io.read channel")
+    | _, _ => fallback channel key
+
 end IxCC.AiurBackend.Hints
