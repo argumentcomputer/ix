@@ -26,7 +26,7 @@ use crate::kzg::curve::{Bls12381, Bn254, Curve, KzgCurve};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
-/// SHA-256 of the released gnark-format Ignition SRS file.
+/// SHA-256 of the released Ignition SRS file.
 pub(super) const IGNITION_SRS_SHA256: &str =
   "06db33d8aa83291237aec6b8fa74752d3d4a516db0bb1221f4a554e8f8510a93";
 
@@ -67,21 +67,35 @@ fn report(stage: &str, prepared: Prepared) {
   }
 }
 
+/// Check the Ignition SRS file `config` loads against its pin, whichever
+/// variable selected it, for deriving release keys (`examples/release_keys`):
+/// any non-Ignition setup or mismatched Ignition SRS digest is refused.
+pub fn check_release_srs(config: &SetupConfig) -> Result<()> {
+  let SetupConfig::Ignition { srs } = config else {
+    return Err("release keys are derived under the Ignition SRS only".into());
+  };
+  if sha256_file(srs)? != verifying_keys::decode(IGNITION_SRS_SHA256)? {
+    return Err(
+      format!("{} differs from the released Ignition SRS", srs.display())
+        .into(),
+    );
+  }
+  eprintln!("parameters: {} verified", srs.display());
+  Ok(())
+}
+
 /// Check the ceremony SRS file `config` loads against its pin.
+///
+/// Setting `IX_KZG_SRS` only selects an alternate local path for the released
+/// Ignition SRS file; it never waives the `IGNITION_SRS_SHA256` pin check
+/// before publishing into the shared Ignition `FixedCache`.
 fn check_srs(config: &SetupConfig) -> Result<()> {
   match config {
     SetupConfig::Ignition { srs } => {
-      if std::env::var_os(IGNITION_SRS_VAR).is_some() {
-        eprintln!(
-          "parameters: {} from {IGNITION_SRS_VAR}, not pin-checked",
-          srs.display()
-        );
-        return Ok(());
-      }
       if sha256_file(srs)? != verifying_keys::decode(IGNITION_SRS_SHA256)? {
         return Err(
           format!(
-            "{} differs from the released Ignition SRS; delete it and rerun",
+            "{} differs from the released Ignition SRS; delete it or fix {IGNITION_SRS_VAR} and rerun",
             srs.display()
           )
           .into(),
@@ -105,6 +119,71 @@ fn check_srs(config: &SetupConfig) -> Result<()> {
       Ok(())
     },
   }
+}
+
+/// Run `build` against a private staging cache root inside `cache_root`,
+/// verify the derived pin via `verify`, and only then atomically promote the
+/// staged `FixedCache` entry into `cache_root`. Any build or pin-check failure
+/// removes the staging root without publishing into `cache_root`.
+fn stage_and_promote<T>(
+  cache_root: &Path,
+  target_cache: &FixedCache,
+  stage_label: &str,
+  build: impl FnOnce(&Path) -> Result<T>,
+  verify: impl FnOnce(&T) -> Result<()>,
+) -> Result<(T, Prepared)> {
+  fs::create_dir_all(cache_root)?;
+  let staging_root =
+    super::storage::temporary_path(&cache_root.join(stage_label));
+  fs::create_dir(&staging_root)?;
+  let outcome = (|| -> Result<(T, Prepared)> {
+    let value = build(&staging_root)?;
+    verify(&value)?;
+    let mut staged_entries = Vec::new();
+    for entry in fs::read_dir(&staging_root)? {
+      let entry = entry?;
+      if entry.path().is_dir() {
+        staged_entries.push(entry.file_name());
+      }
+    }
+    if staged_entries.len() != 1 {
+      return Err(
+        format!(
+          "expected one staged fixed-cache entry, found {}",
+          staged_entries.len()
+        )
+        .into(),
+      );
+    }
+    let name = &staged_entries[0];
+    let staged_dir = staging_root.join(name);
+    let final_dir = cache_root.join(name);
+    let prepared = match fs::rename(&staged_dir, &final_dir) {
+      Ok(()) => {
+        super::storage::sync_directory(cache_root)?;
+        let bytes = target_cache
+          .check()?
+          .ok_or("promoted fixed cache entry did not match target identity")?;
+        Prepared::Published { bytes }
+      },
+      Err(error)
+        if matches!(
+          error.kind(),
+          std::io::ErrorKind::AlreadyExists
+            | std::io::ErrorKind::DirectoryNotEmpty
+        ) && final_dir.is_dir() =>
+      {
+        let bytes = target_cache
+          .check()?
+          .ok_or("concurrently published fixed cache entry is missing")?;
+        Prepared::Present { bytes }
+      },
+      Err(error) => return Err(error.into()),
+    };
+    Ok((value, prepared))
+  })();
+  let _ = fs::remove_dir_all(&staging_root);
+  outcome
 }
 
 /// The first stage's manifest for its fixed setup `parts`, with the claims
@@ -142,22 +221,34 @@ fn prepare_first_for<C: KzgCurve>(
     let layout = verifying_keys::release_root_layout(root_vk)?;
     root::verifier(&key, &FixedRoot::from_bytes(layout)?)?
   };
-  let (manifest, parts, prepared) = first::setup::<C>(
-    &fri,
-    verifying_keys::FIRST_LOG_HEIGHT,
-    config,
-    Some(cache_root),
+  let ((manifest, parts, _), prepared) = stage_and_promote(
+    cache_root,
+    &cache,
+    "first-stage",
+    |staging_root| {
+      let (manifest, parts, prepared) = first::setup::<C>(
+        &fri,
+        verifying_keys::FIRST_LOG_HEIGHT,
+        config,
+        Some(staging_root),
+      )?;
+      let (derived, _prepared) =
+        prepared.ok_or("first stage was not cached")?;
+      Ok((manifest, parts, derived))
+    },
+    |(_, _, derived)| {
+      if *derived != plan_id {
+        return Err(
+          format!(
+            "derived first-stage plan {} differs from its pin",
+            hex(derived)
+          )
+          .into(),
+        );
+      }
+      Ok(())
+    },
   )?;
-  let (derived, prepared) = prepared.ok_or("first stage was not cached")?;
-  if derived != plan_id {
-    return Err(
-      format!(
-        "derived first-stage plan {} differs from its pin",
-        hex(&derived)
-      )
-      .into(),
-    );
-  }
   Ok((Some((manifest, parts)), prepared, cache))
 }
 
@@ -213,10 +304,21 @@ fn prepare_for<C: KzgCurve>(
             .into(),
           );
         }
-        let (vk, prepared) = frontend.prepared_key(setup, cache_root)?;
-        if vk.to_bytes()? != verifying_keys::RECURSIVE_VK {
-          return Err("derived recursive key differs from its pin".into());
-        }
+        let (_, prepared) = stage_and_promote(
+          cache_root,
+          &cache,
+          "recursive-stage",
+          |staging_root| {
+            let (vk, _prepared) = frontend.prepared_key(setup, staging_root)?;
+            Ok(vk)
+          },
+          |vk| {
+            if vk.to_bytes()? != verifying_keys::RECURSIVE_VK {
+              return Err("derived recursive key differs from its pin".into());
+            }
+            Ok(())
+          },
+        )?;
         prepared
       },
     };
@@ -230,37 +332,9 @@ fn prepare_for<C: KzgCurve>(
   Ok(())
 }
 
-/// Build the PLONK circuit, keys and parameter exports for the bundled
-/// recursive key into the PLONK cache, and check the key against its pin.
-#[cfg(feature = "plonk")]
-pub fn prepare_plonk(config: &CompressConfig) -> Result<()> {
-  if config.curve != Curve::Bn254 {
-    return Err(
-      "BLS12-381 has no bundled release recursive key yet; run `ix compress --bls12-381 --plonk` or `derive_release_for::<Bls12381>` to derive and cache BLS12-381 PLONK keys".into(),
-    );
-  }
-  let key = super::plonk::derive_verifying_key(
-    verifying_keys::RECURSIVE_VK,
-    &verifying_keys::STATEMENT_PREFIX,
-    &config.setup,
-    &config.plonk_cache,
-  )?;
-  if Sha256::digest(&key).as_slice()
-    != verifying_keys::decode(verifying_keys::PLONK_VK_SHA256)?
-  {
-    return Err(
-      "the PLONK key derived for the bundled recursive key differs from the \
-       bundled PLONK key"
-        .into(),
-    );
-  }
-  eprintln!("PLONK: {} verified", config.plonk_cache.display());
-  Ok(())
-}
-
-#[cfg(not(feature = "plonk"))]
+/// Retired legacy Go/gnark PLONK setup helper; use `aiur_backend::plonk::native`.
 pub fn prepare_plonk(_config: &CompressConfig) -> Result<()> {
-  Err("this ix was built without PLONK; rebuild with IX_PLONK=1".into())
+  Err(super::plonk::retired_error())
 }
 
 #[cfg(test)]
@@ -334,6 +408,75 @@ mod tests {
     fs::remove_file(&checkpoint)?;
     fs::write(&checkpoint, bytes)?;
     assert!(cache.check().is_err());
+    Ok(())
+  }
+
+  #[test]
+  fn check_srs_and_stage_and_promote_prevent_unpinned_fixed_cache_poisoning()
+  -> Result<()> {
+    let scratch = crate::test_support::TempDir::new("n6-pin-before-publish");
+    let fake_srs = scratch.join("corrupted-ignition.srs");
+    fs::write(&fake_srs, b"not-the-released-ignition-srs")?;
+    let err = check_srs(&SetupConfig::Ignition { srs: fake_srs })
+      .expect_err("corrupted Ignition SRS must always be refused");
+    assert!(
+      err.to_string().contains("differs from the released Ignition SRS"),
+      "unexpected check_srs error: {err}"
+    );
+
+    let root = scratch.join("cache");
+    let compiled = compiled();
+    let setup =
+      crate::pipeline::setup::SetupSource::<Bn254>::development(b"n6", 63)?;
+    let config = setup.config(16, 2, false)?;
+    let identity = b"n6-staged-fixture";
+    let target = FixedCache::from_identity(&root, identity);
+    assert_eq!(target.check()?, None);
+
+    // Pin failure must NOT publish or leave staging leftovers in `root`.
+    let pin_err = stage_and_promote(
+      &root,
+      &target,
+      "n6-stage",
+      |staging_root| {
+        let staged_cache = FixedCache::from_identity(staging_root, identity);
+        let (parts, _) = staged_cache.prepare(&config, &compiled)?;
+        Ok(parts)
+      },
+      |_| Err("simulated pin mismatch".into()),
+    )
+    .err()
+    .expect("pin mismatch must fail");
+    assert!(pin_err.to_string().contains("simulated pin mismatch"));
+    assert_eq!(
+      target.check()?,
+      None,
+      "failed pin check must never poison the shared FixedCache"
+    );
+    let entries: Vec<_> =
+      fs::read_dir(&root)?.collect::<std::io::Result<_>>()?;
+    assert!(
+      entries.is_empty(),
+      "failed stage_and_promote must leave cache root clean, found {}",
+      entries.len()
+    );
+
+    // Passing pin check promotes atomically and validates via target.check().
+    let (_, prepared) = stage_and_promote(
+      &root,
+      &target,
+      "n6-stage",
+      |staging_root| {
+        let staged_cache = FixedCache::from_identity(staging_root, identity);
+        let (parts, _) = staged_cache.prepare(&config, &compiled)?;
+        Ok(parts)
+      },
+      |_| Ok(()),
+    )?;
+    let Prepared::Published { bytes } = prepared else {
+      panic!("expected Published, got {prepared:?}");
+    };
+    assert_eq!(target.check()?, Some(bytes));
     Ok(())
   }
 }

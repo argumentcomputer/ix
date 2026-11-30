@@ -40,6 +40,14 @@ pub const FILECOIN_CHALLENGE_19_MIRROR_URL: &str =
 pub const FILECOIN_MAX_TRACE_LEN: usize = 1 << 27;
 /// The ceremony publishes G1 powers with exponents `0..=2^28-2`.
 pub const FILECOIN_PUBLIC_MAX_DEGREE: usize = (1 << 28) - 2;
+/// Exact maximal divisor `D | (r - 1)` bounded by [`FILECOIN_PUBLIC_MAX_DEGREE`]:
+/// `D = 2^6 * 3 * 11 * 125527 = 265_113_024 ≈ 2^27.982`.
+///
+/// Under Cheon's strong-DLP / q-SDH attack against the published `challenge_19`
+/// powers of tau, this divisor bounds trapdoor recovery to
+/// `0.5 * (log2(r) - log2(D)) ≈ 113.44` bits (tighter than `113.64` bits at
+/// `3 * 2^26`).
+pub const FILECOIN_CHEON_MAX_DIVISOR: u64 = (1 << 6) * 3 * 11 * 125_527;
 /// BLAKE2b-512 of the complete artifact, including its 64-byte transcript header.
 pub const FILECOIN_CHALLENGE_19_BLAKE2B: [u8; 64] = [
   0x5a, 0x26, 0x01, 0x5b, 0xa2, 0x7d, 0x81, 0x64, 0x15, 0x24, 0x07, 0xda, 0x8f,
@@ -816,6 +824,16 @@ mod tests {
     assert_eq!(FILECOIN.max_degree(), FILECOIN_PUBLIC_MAX_DEGREE);
     assert_eq!(FILECOIN.source_bytes(), 77_309_411_488);
     assert_eq!(FILECOIN.max_len(), FILECOIN_MAX_TRACE_LEN);
+    assert_eq!(FILECOIN_CHEON_MAX_DIVISOR, 265_113_024);
+    assert!(FILECOIN_CHEON_MAX_DIVISOR <= FILECOIN_PUBLIC_MAX_DEGREE as u64);
+    let mut r_minus_1 = Fr::MODULUS;
+    r_minus_1.0[0] -= 1;
+    let mut rem = 0u128;
+    for &limb in r_minus_1.0.iter().rev() {
+      rem = ((rem << 64) | u128::from(limb))
+        % u128::from(FILECOIN_CHEON_MAX_DIVISOR);
+    }
+    assert_eq!(rem, 0);
   }
 
   #[test]
