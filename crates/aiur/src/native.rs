@@ -1095,22 +1095,36 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     {
       return Err(self.fail(function, pc, &e));
     }
-    let cell = match self.record.memory.intern(
+    let address = match self.record.memory.intern_and_bump(
       memory_type,
       values,
       program.field.modulus(),
     ) {
-      Ok(cell) => cell,
-      Err(crate::budget::StorageError::Resource(e)) => {
+      Ok(address) => address,
+      Err(crate::memory::InternBumpError::Storage(
+        crate::budget::StorageError::Resource(e),
+      )) => {
         return Err(self.raise(e.into()));
       },
-      Err(crate::budget::StorageError::Invalid(e)) => {
+      Err(crate::memory::InternBumpError::Storage(
+        crate::budget::StorageError::Invalid(e),
+      )) => {
         return Err(self.fail(function, pc, e));
       },
+      Err(crate::memory::InternBumpError::MultiplicityOverflow) => {
+        return Err(self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        }));
+      },
     };
-    self.bump_rom(cell)?;
-    self.note(function, pc, cell.address)?;
-    Ok(program.field.from_u64(cell.address as u64))
+    let Ok(address_usize) = usize::try_from(address) else {
+      return Err(self.fail(function, pc, "ROM address overflow"));
+    };
+    self.note(function, pc, address_usize)?;
+    Ok(program.field.from_u64(address))
   }
 
   /// Load the ROM cell at `pointer` with the type of `function`/`pc`.
@@ -1127,30 +1141,23 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     let Ok(address) = usize::try_from(program.field.to_u64(pointer)) else {
       return Err(self.fail(function, pc, "ROM address overflow"));
     };
-    let Some(cell) = self.record.memory.cell(memory_type, address) else {
-      return Err(self.fail(function, pc, "dangling pointer"));
+    let words = match self.record.memory.load_and_bump(memory_type, address) {
+      Ok(words) => words,
+      Err(crate::memory::LoadError::Dangling) => {
+        return Err(self.fail(function, pc, "dangling pointer"));
+      },
+      Err(crate::memory::LoadError::MultiplicityOverflow) => {
+        return Err(self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        }));
+      },
     };
-    output.copy_from_slice(self.record.memory.words(cell));
-    self.bump_rom(cell)?;
+    output.copy_from_slice(words);
     self.note(function, pc, address)?;
     Ok(())
-  }
-
-  #[inline(always)]
-  fn bump_rom(&mut self, cell: crate::memory::CellAt) -> Result<(), Failed> {
-    let count = self.record.memory.count_mut(cell);
-    match count.checked_add(1) {
-      Some(next) => {
-        *count = next;
-        Ok(())
-      },
-      None => Err(self.raise(ExecutionError {
-        function: "<ROM>".into(),
-        instruction: 0,
-        resource: None,
-        message: "ROM multiplicity overflow".into(),
-      })),
-    }
   }
 
   /// `a / b` for the division at `function`/`pc`.
@@ -1316,7 +1323,9 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     rt.record.native_stack_bytes = stack_bytes();
     rt.record.queries.drop_prefetched();
     rt.record.memory.drop_prefetched();
-    rt.record.queries.compact_refs()?;
+    if program.refs.is_some() {
+      rt.record.queries.compact_refs()?;
+    }
     Ok(rt.record)
   }
 }

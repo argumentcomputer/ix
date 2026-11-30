@@ -938,11 +938,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     if !self.segmented_memory {
       return Err("export a batch backend key for recursion".into());
     }
-    Ok(stark_key::to_bytes(
+    stark_key::try_to_bytes_named(
       &self.system,
       self.parameters.commitment(),
       self.parameters.fri(),
-    ))
+      Some(&self.names),
+    )
   }
 
   /// Partition stage-one matrices into at most `max_rows` rows per function

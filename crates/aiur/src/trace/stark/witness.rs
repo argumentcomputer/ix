@@ -172,11 +172,16 @@ impl Arguments {
 
 /// Leaf references read directly from the completed row. Only arithmetic needs
 /// scratch slots; constants and column copies require no graph instructions.
+/// Minimum active rows before spawning nested Rayon tasks inside a circuit
+/// (outer passes already parallelize across circuits).
+#[cfg(feature = "parallel")]
+const PARALLEL_ROW_THRESHOLD: usize = 256;
+
 pub(super) struct LookupPlan {
   arithmetic: Vec<Arithmetic>,
   slots: Vec<Slot>,
   widths: Vec<usize>,
-  zero_row_empty: bool,
+  pub(super) zero_row_empty: bool,
 }
 
 /// A member-specialized lookup writer for one chip in a function circuit.
@@ -756,7 +761,7 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
                 source,
                 field,
                 &mut worker.buffer,
-                ranges,
+                Some(ranges),
               )
             })
             .map_err(|e| format!("{name} query {query}: {e}"))?;
@@ -780,7 +785,7 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
     let real_writers =
       if LOOKUPS { &mut writers[..rows.len()] } else { &mut [] };
     #[cfg(feature = "parallel")]
-    let ranges = {
+    let ranges = if rows.len() >= PARALLEL_ROW_THRESHOLD {
       let start = || (Worker::<B::Element>::default(), RangeCounts::default());
       let merge = |a: RangeCounts, b| Ok::<_, String>(a.merge(b));
       if LOOKUPS {
@@ -808,6 +813,25 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
           .map(|state| state.map(|(_, ranges)| ranges))
           .try_reduce(RangeCounts::default, merge)?
       }
+    } else {
+      let mut worker = Worker::<B::Element>::default();
+      let mut ranges = RangeCounts::default();
+      if LOOKUPS {
+        for (batch, (cells, lookups)) in real_values
+          .chunks_mut(width * ROW_BATCH)
+          .zip(real_writers.chunks_mut(ROW_BATCH))
+          .enumerate()
+        {
+          populate(&mut worker, &mut ranges, batch, cells, lookups)?;
+        }
+      } else {
+        for (batch, cells) in
+          real_values.chunks_mut(width * ROW_BATCH).enumerate()
+        {
+          populate(&mut worker, &mut ranges, batch, cells, &mut [])?;
+        }
+      }
+      ranges
     };
     #[cfg(not(feature = "parallel"))]
     let ranges = {
@@ -834,7 +858,7 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
     Ok((RowMajorMatrix::new(values, width), builder.finish(), ranges))
   }
 
-  fn auxiliary_lookups_rows(
+  pub(super) fn auxiliary_lookups_rows(
     &self,
     ci: usize,
     trace: &RowMajorMatrix<Val>,
@@ -842,6 +866,9 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
   ) -> LookupValues<Val> {
     let plan = &self.lookup_plans[ci];
     let mut builder = LookupValues::builder(trace.height(), &plan.widths);
+    if active_rows == 0 {
+      return builder.finish();
+    }
     let mut writers = builder.rows_mut();
     let active_writers = &mut writers[..active_rows];
     let fixed = self.circuits[ci].preprocessed.as_ref();
@@ -873,10 +900,17 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
       }
     };
     #[cfg(feature = "parallel")]
-    active_writers.par_chunks_mut(ROW_BATCH).enumerate().for_each_init(
-      Worker::<B::Element>::default,
-      |worker, (batch, lookups)| populate(worker, batch, lookups),
-    );
+    if active_rows >= PARALLEL_ROW_THRESHOLD {
+      active_writers.par_chunks_mut(ROW_BATCH).enumerate().for_each_init(
+        Worker::<B::Element>::default,
+        |worker, (batch, lookups)| populate(worker, batch, lookups),
+      );
+    } else {
+      let mut worker = Worker::<B::Element>::default();
+      for (batch, lookups) in active_writers.chunks_mut(ROW_BATCH).enumerate() {
+        populate(&mut worker, batch, lookups);
+      }
+    }
     #[cfg(not(feature = "parallel"))]
     {
       let mut worker = Worker::<B::Element>::default();
@@ -1248,7 +1282,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
                 source,
                 field,
                 &mut worker.buffer,
-                ranges,
+                Some(ranges),
               )
             })
             .map_err(|e| format!("{name} query {query}: {e}"))?;
@@ -1272,7 +1306,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let real_writers =
       if LOOKUPS { &mut writers[..rows.len()] } else { &mut [] };
     #[cfg(feature = "parallel")]
-    let ranges = {
+    let ranges = if rows.len() >= PARALLEL_ROW_THRESHOLD {
       let start = || (Worker::<B::Element>::default(), RangeCounts::default());
       let merge = |a: RangeCounts, b| Ok::<_, String>(a.merge(b));
       if LOOKUPS {
@@ -1300,6 +1334,25 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           .map(|state| state.map(|(_, ranges)| ranges))
           .try_reduce(RangeCounts::default, merge)?
       }
+    } else {
+      let mut worker = Worker::<B::Element>::default();
+      let mut ranges = RangeCounts::default();
+      if LOOKUPS {
+        for (batch, (cells, lookups)) in real_values
+          .chunks_mut(width * ROW_BATCH)
+          .zip(real_writers.chunks_mut(ROW_BATCH))
+          .enumerate()
+        {
+          populate(&mut worker, &mut ranges, batch, cells, lookups)?;
+        }
+      } else {
+        for (batch, cells) in
+          real_values.chunks_mut(width * ROW_BATCH).enumerate()
+        {
+          populate(&mut worker, &mut ranges, batch, cells, &mut [])?;
+        }
+      }
+      ranges
     };
     #[cfg(not(feature = "parallel"))]
     let ranges = {
@@ -1334,7 +1387,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     self.auxiliary_lookups_rows(ci, trace, trace.height())
   }
 
-  fn auxiliary_lookups_rows(
+  pub(super) fn auxiliary_lookups_rows(
     &self,
     ci: usize,
     trace: &RowMajorMatrix<Val>,
@@ -1342,6 +1395,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   ) -> LookupValues<Val> {
     let plan = &self.lookup_plans[ci];
     let mut builder = LookupValues::builder(trace.height(), &plan.widths);
+    if active_rows == 0 {
+      return builder.finish();
+    }
     let mut writers = builder.rows_mut();
     let active_writers = &mut writers[..active_rows];
     let fixed = self.system.circuits[ci].preprocessed.as_ref();
@@ -1373,10 +1429,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       }
     };
     #[cfg(feature = "parallel")]
-    active_writers.par_chunks_mut(ROW_BATCH).enumerate().for_each_init(
-      Worker::<B::Element>::default,
-      |worker, (batch, lookups)| populate(worker, batch, lookups),
-    );
+    if active_rows >= PARALLEL_ROW_THRESHOLD {
+      active_writers.par_chunks_mut(ROW_BATCH).enumerate().for_each_init(
+        Worker::<B::Element>::default,
+        |worker, (batch, lookups)| populate(worker, batch, lookups),
+      );
+    } else {
+      let mut worker = Worker::<B::Element>::default();
+      for (batch, lookups) in active_writers.chunks_mut(ROW_BATCH).enumerate() {
+        populate(&mut worker, batch, lookups);
+      }
+    }
     #[cfg(not(feature = "parallel"))]
     {
       let mut worker = Worker::<B::Element>::default();
@@ -1410,12 +1473,19 @@ pub(super) fn trace_lookups(
     }
   };
   #[cfg(feature = "parallel")]
-  writers
-    .par_chunks_mut(ROW_BATCH)
-    .enumerate()
-    .for_each_init(Worker::<Val>::default, |worker, (batch, lookups)| {
-      populate(worker, batch, lookups)
-    });
+  if trace.height() >= PARALLEL_ROW_THRESHOLD {
+    writers
+      .par_chunks_mut(ROW_BATCH)
+      .enumerate()
+      .for_each_init(Worker::<Val>::default, |worker, (batch, lookups)| {
+        populate(worker, batch, lookups)
+      });
+  } else {
+    let mut worker = Worker::<Val>::default();
+    for (batch, lookups) in writers.chunks_mut(ROW_BATCH).enumerate() {
+      populate(&mut worker, batch, lookups);
+    }
+  }
   #[cfg(not(feature = "parallel"))]
   {
     let mut worker = Worker::<Val>::default();

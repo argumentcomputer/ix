@@ -11,7 +11,7 @@
 //!
 //! A circuit is compiled only when every member reads nothing but its own
 //! query row, recorded callee outputs and heights, the record's ROM cells,
-//! maps with a verified closed form and hints covered by
+//! maps with a verified closed form, advice arena reads, and hints covered by
 //! [`aiur::trace::describe::WORD_HINT_CONTRACT`]. Others are reported with a
 //! reason and stay on their runtime fallback. Compiled writers fill the depth
 //! pass's columns; the range-table uses of gap limbs are counted by the
