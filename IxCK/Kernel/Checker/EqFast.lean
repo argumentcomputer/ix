@@ -360,7 +360,7 @@ def exprEqFO : Expr md → Expr md → Bool
     | .fvar _ _ => false
     | .sort _ => false
     | .const _ _ => false
-    | .app f₂ a₂ => exprEqFO f₁ f₂ && exprEqFO a₁ a₂
+    | .app f₂ a₂ => exprEqFO a₁ a₂ && exprEqFO f₁ f₂
     | .lam _ _ _ => false
     | .forallE _ _ _ => false
     | .letE _ _ _ _ => false

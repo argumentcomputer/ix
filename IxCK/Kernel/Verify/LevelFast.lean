@@ -557,6 +557,21 @@ theorem isEquivPure_sound {fuel : Nat} {l r : Level}
       rw [eval_simplify, eval_simplify] at H1 H2
       omega
 
+/-- Soundness of zero-fuel `Level.isAlwaysZero`. -/
+theorem isAlwaysZero_sound :
+    ∀ {l : Level}, isAlwaysZero l = true → ∀ φ : LevelParam → Nat, eval φ l = 0
+  | .zero, _, _ => rfl
+  | .succ _, h, _ => nomatch h
+  | .param _, h, _ => nomatch h
+  | .max a b, h, φ => by
+    obtain ⟨ha, hb⟩ := (Bool.and_eq_true _ _).mp h
+    simp [eval, isAlwaysZero_sound ha φ, isAlwaysZero_sound hb φ]
+  | .imax _ b, h, φ => by
+    have h' : isAlwaysZero b = true := h
+    have hb : eval φ b = 0 := isAlwaysZero_sound h' φ
+    simp only [eval]
+    rw [if_pos hb]
+
 /-- Soundness of `isEquivPure fuel l .zero = some true`. -/
 theorem isEquivPure_zero_sound {fuel : Nat} {l : Level}
     (h : isEquivPure fuel l .zero = some true) : ∀ φ : LevelParam → Nat, eval φ l = 0 := by
@@ -584,7 +599,7 @@ theorem isEquivListPure_sound {fuel : Nat} :
 
 end Level
 
-/-- `ProjEntry.fireOkPure` establishes `Rules.FireSem` (zero `HashMap`, zero fuel on `structSort`). -/
+/-- `ProjEntry.fireOkPure` establishes `Rules.FireSem` (zero `HashMap`, zero fuel). -/
 theorem fireOkPure_sem {fuel : Nat} {entry : ProjEntry md} {us : List Level}
     (h : entry.fireOkPure fuel us = true) : Rules.FireSem entry us := by
   intro hstruct
@@ -597,13 +612,7 @@ theorem fireOkPure_sem {fuel : Nat} {entry : ProjEntry md} {us : List Level}
     rw [← Level.evalOne_eq] at h0
     exact absurd h0 hne
   · rw [if_neg hnz] at h
-    cases heq : Level.isEquivPure fuel (Level.subst entry.levelParams us entry.fieldSort) .zero with
-    | none => rw [heq] at h; exact nomatch h
-    | some b =>
-      rw [heq] at h
-      cases b with
-      | false => exact nomatch h
-      | true => exact Level.isEquivPure_zero_sound heq
+    exact Level.isAlwaysZero_sound h
 
 /-- `andRescueSlotsPure` establishes `Rules.AndRescueSlotsSem` under `EnvAgree`. -/
 theorem andRescueSlotsPure_sem {fuel : Nat} {final : FinalTrie md} {limit : Nat} {env : Env md}
