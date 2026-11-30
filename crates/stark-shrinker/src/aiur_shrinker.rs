@@ -22,10 +22,18 @@
 //! - **1-hop pipeline for compact / single-shard roots (`Catalog`, small tests)**:
 //!   Verifies the inner `v6` proof directly in Hop 2 (`hops = 1`) without an
 //!   intermediate normalization hop.
-//! - **Fail-closed verifier (`AiurStarkShrinkerVerifier`)**: independently pins
-//!   `shrinker_vk_digest` (covering mode, `OuterFriParams`, codec, hops,
-//!   lowering, entrypoint, optional `Hop1Pin`, outer `system.vk_digest`, and
-//!   preprocessed roots), enforces Protocol `v6`/`v6-zk`, `Fp^3`,
+//! - **Pinned keys (`AiurKeys`, `AiurPins`)**: `tools/formal-aiur.keys` pins
+//!   one `shrinker_vk_digest` per admitted profile for a single configuration
+//!   (`PINNED_HOPS`, `PINNED_LOWERING` over the pinned recursive verifier
+//!   package). With pinned keys the prover and verifier refuse other
+//!   configurations and any derived key that differs from its pin.
+//!   Development keys (`--dev-keys`) skip the pins; their envelopes carry
+//!   `AiurKeyPolicy::Development`, which the digest commits to and which a
+//!   pinned verifier rejects.
+//! - **Fail-closed verifier (`AiurStarkShrinkerVerifier`)**: independently
+//!   derives `shrinker_vk_digest` (covering mode, `OuterFriParams`, codec,
+//!   hops, lowering, key policy, entrypoint, optional `Hop1Pin`, outer
+//!   `system.vk_digest`, and preprocessed roots), enforces Protocol `v6`/`v6-zk`, `Fp^3`,
 //!   `FriBatching::Tensor`, the `OuterFriParams::check` query-phase floors
 //!   (128-bit finite-`m` Johnson, 80-bit UD, 220-bit conjectured), the caller's
 //!   inner-VK and claim digests, and admits only `compact-v1` payloads; it
@@ -134,6 +142,327 @@ pub fn admitted_aiur_profile(
     })
 }
 
+/// Short name of each admitted outer FRI profile, as `tools/formal-aiur.keys`
+/// spells it.
+pub const AIUR_PROFILE_NAMES: [(&str, OuterFriParams); 3] = [
+  ("balanced", AIUR_DEFAULT_PARAMS),
+  ("fast", AIUR_FAST_PARAMS),
+  ("compact", AIUR_COMPACT_PARAMS),
+];
+
+/// The short name of an admitted outer FRI profile.
+pub fn aiur_profile_name(params: OuterFriParams) -> Option<&'static str> {
+  AIUR_PROFILE_NAMES.iter().find(|(_, p)| *p == params).map(|&(name, _)| name)
+}
+
+/// Hop count of the one shrinker configuration whose verifying keys are
+/// pinned: the outer circuit verifies the inner proof directly.
+pub const PINNED_HOPS: u8 = 1;
+
+/// Lowering of the one shrinker configuration whose verifying keys are
+/// pinned. `compiled-trace-v1` is a function of the outer package and this
+/// crate alone; `lean-wide-v1` would also depend on a separately built Lean
+/// exporter and its on-disk cache.
+pub const PINNED_LOWERING: AiurLowering = AiurLowering::CompiledTraceV1;
+
+/// Command that regenerates (and, without `--update`, checks) the pins in
+/// `tools/formal-aiur.keys`.
+pub const PIN_UPDATE_COMMAND: &str =
+  "lake env lean --run Scripts/CheckFormalKeys.lean --update";
+
+/// Where a v3 envelope's outer verifying key came from. Stored in the header
+/// and hashed into `shrinker_vk_digest`, so a development key never equals a
+/// pinned key for the same circuits and the marker cannot be changed without
+/// changing the key the verifier derives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AiurKeyPolicy {
+  /// The key must equal the pin committed in `tools/formal-aiur.keys`.
+  Pinned,
+  /// Unpinned development key (`--dev-keys`), accepted only by a verifier in
+  /// development mode.
+  Development,
+}
+
+impl AiurKeyPolicy {
+  pub const fn tag(self) -> u8 {
+    match self {
+      Self::Pinned => 0,
+      Self::Development => 1,
+    }
+  }
+
+  pub fn from_tag(tag: u8) -> Result<Self, String> {
+    match tag {
+      0 => Ok(Self::Pinned),
+      1 => Ok(Self::Development),
+      other => Err(format!(
+        "unknown IXSTARK6 v3 key policy tag {other} (expected 0 = pinned or 1 = development); envelopes made before shrinker keys were pinned are not accepted, shrink the root again"
+      )),
+    }
+  }
+}
+
+/// One committed shrinker verifying-key pin: the v3 `shrinker_vk_digest` of
+/// the pinned configuration under `(mode, params)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AiurPin {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub digest: [u8; 32],
+}
+
+/// The shrinker pins of `tools/formal-aiur.keys` (its `shrinker` lines).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AiurPins {
+  pins: Vec<AiurPin>,
+}
+
+/// Leading word of a shrinker pin line.
+const PIN_LINE_KIND: &str = "shrinker";
+
+fn mode_name(mode: ShrinkMode) -> &'static str {
+  match mode {
+    ShrinkMode::Stark128 => "stark-128",
+    ShrinkMode::Stark128Zk => "stark-128-zk",
+  }
+}
+
+/// `--stark-128 balanced, 1-hop compiled-trace-v1`.
+fn configuration_label(mode: ShrinkMode, params: OuterFriParams) -> String {
+  format!(
+    "{} {}, {PINNED_HOPS}-hop {}",
+    mode.cli_flag(),
+    aiur_profile_name(params).unwrap_or("(unadmitted profile)"),
+    PINNED_LOWERING.as_str()
+  )
+}
+
+fn parse_hex32(hex: &str) -> Option<[u8; 32]> {
+  if hex.len() != 64
+    || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+  {
+    return None;
+  }
+  let mut out = [0u8; 32];
+  for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks(2)) {
+    *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+  }
+  Some(out)
+}
+
+impl AiurPins {
+  pub fn new(pins: Vec<AiurPin>) -> Result<Self, String> {
+    let mut out = Self::default();
+    for pin in pins {
+      out.insert(pin)?;
+    }
+    Ok(out)
+  }
+
+  fn insert(&mut self, pin: AiurPin) -> Result<(), String> {
+    if aiur_profile_name(pin.params).is_none() {
+      return Err(format!(
+        "shrinker pin for unadmitted outer FRI parameters {:?}",
+        pin.params
+      ));
+    }
+    if self.get(pin.mode, pin.params).is_some() {
+      return Err(format!(
+        "shrinker configuration {} is pinned twice",
+        configuration_label(pin.mode, pin.params)
+      ));
+    }
+    self.pins.push(pin);
+    Ok(())
+  }
+
+  /// The pinned digest of the pinned configuration under `(mode, params)`.
+  pub fn get(
+    &self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+  ) -> Option<&[u8; 32]> {
+    self
+      .pins
+      .iter()
+      .find(|p| p.mode == mode && p.params == params)
+      .map(|p| &p.digest)
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.pins.is_empty()
+  }
+
+  /// The `shrinker` lines of a pin file; every other line is skipped.
+  /// A line is `shrinker <mode> <profile> <hops> <lowering> <digest>`, and
+  /// must state the pinned hop count and lowering.
+  pub fn parse(text: &str) -> Result<Self, String> {
+    let mut out = Self::default();
+    for raw in text.lines() {
+      let line = raw.trim();
+      let mut words = line.split_ascii_whitespace();
+      if words.next() != Some(PIN_LINE_KIND) {
+        continue;
+      }
+      let words: Vec<&str> = words.collect();
+      let [mode, profile, hops, lowering, digest] = words[..] else {
+        return Err(format!("malformed shrinker pin line `{line}`"));
+      };
+      let mode = match mode {
+        "stark-128" => ShrinkMode::Stark128,
+        "stark-128-zk" => ShrinkMode::Stark128Zk,
+        other => {
+          return Err(format!("unknown shrinker mode `{other}` in `{line}`"));
+        },
+      };
+      let Some(&(_, params)) =
+        AIUR_PROFILE_NAMES.iter().find(|(name, _)| *name == profile)
+      else {
+        return Err(format!(
+          "unknown shrinker profile `{profile}` in `{line}`"
+        ));
+      };
+      if hops != PINNED_HOPS.to_string() || lowering != PINNED_LOWERING.as_str()
+      {
+        return Err(format!(
+          "`{line}` pins a {hops}-hop {lowering} shrinker; only {PINNED_HOPS}-hop {} keys are pinned",
+          PINNED_LOWERING.as_str()
+        ));
+      }
+      let Some(digest) = parse_hex32(digest) else {
+        return Err(format!("malformed shrinker key digest in `{line}`"));
+      };
+      out.insert(AiurPin { mode, params, digest })?;
+    }
+    Ok(out)
+  }
+
+  /// The `shrinker` lines stating these pins, in [`AIUR_PROFILES`] order.
+  pub fn render(&self) -> String {
+    let mut out = String::new();
+    for (mode, params) in AIUR_PROFILES {
+      if let (Some(digest), Some(profile)) =
+        (self.get(mode, params), aiur_profile_name(params))
+      {
+        out.push_str(&format!(
+          "{PIN_LINE_KIND} {} {profile} {PINNED_HOPS} {} {}\n",
+          mode_name(mode),
+          PINNED_LOWERING.as_str(),
+          hex_digest(digest)
+        ));
+      }
+    }
+    out
+  }
+}
+
+/// Which shrinker verifying keys a prover or verifier accepts.
+#[derive(Clone, Copy, Debug)]
+pub enum AiurKeys<'a> {
+  /// Only the pinned configuration, and only keys equal to its pins.
+  Pinned(&'a AiurPins),
+  /// Development mode (`--dev-keys`): any configuration, keys unchecked;
+  /// proofs are marked [`AiurKeyPolicy::Development`].
+  Development,
+}
+
+impl AiurKeys<'_> {
+  /// The policy proofs made under these keys carry.
+  pub const fn policy(self) -> AiurKeyPolicy {
+    match self {
+      Self::Pinned(_) => AiurKeyPolicy::Pinned,
+      Self::Development => AiurKeyPolicy::Development,
+    }
+  }
+
+  /// Require `(hops, lowering)` to be the pinned configuration when keys are
+  /// pinned.
+  pub fn require_configuration(
+    self,
+    hops: u8,
+    lowering: AiurLowering,
+  ) -> Result<(), String> {
+    if matches!(self, Self::Pinned(_))
+      && (hops != PINNED_HOPS || lowering != PINNED_LOWERING)
+    {
+      return Err(format!(
+        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
+        lowering.as_str(),
+        PINNED_LOWERING.as_str()
+      ));
+    }
+    Ok(())
+  }
+
+  /// The pinned digest for `(mode, params)`; `None` in development mode.
+  /// Fails when keys are pinned and the configuration has no pin.
+  pub fn pinned_digest(
+    self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+  ) -> Result<Option<[u8; 32]>, String> {
+    match self {
+      Self::Development => Ok(None),
+      Self::Pinned(pins) => pins.get(mode, params).copied().map(Some).ok_or_else(
+        || {
+          format!(
+            "tools/formal-aiur.keys pins no shrinker verifying key for {}. Generate the pins with `{PIN_UPDATE_COMMAND}`, or pass --dev-keys to use unpinned development keys",
+            configuration_label(mode, params)
+          )
+        },
+      ),
+    }
+  }
+
+  /// Require `derived`, the key derived from the local artifacts for
+  /// `(mode, params)`, to be the pinned one when keys are pinned.
+  pub fn check_derived(
+    self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    derived: &[u8; 32],
+  ) -> Result<(), String> {
+    if let Some(pin) = self.pinned_digest(mode, params)?
+      && &pin != derived
+    {
+      return Err(format!(
+        "the shrinker verifying key for {} is not the pinned one: tools/formal-aiur.keys pins {}, the local artifacts derive {}. If the circuits changed on purpose, regenerate the pins with `{PIN_UPDATE_COMMAND}`; pass --dev-keys to use unpinned development keys",
+        configuration_label(mode, params),
+        hex_digest(&pin),
+        hex_digest(derived)
+      ));
+    }
+    Ok(())
+  }
+
+  /// Admit an envelope header before any outer system is built: with pinned
+  /// keys, the envelope must not be a development proof, must use the
+  /// pinned configuration, and must carry the pinned key.
+  pub fn admit_header(self, header: &AiurShrinkHeader) -> Result<(), String> {
+    if matches!(self, Self::Development) {
+      return Ok(());
+    }
+    if header.key_policy == AiurKeyPolicy::Development {
+      return Err(
+        "the proof was produced with unpinned development keys (`ix compress --dev-keys`); it is accepted only by `ix verify --dev-keys`"
+          .into(),
+      );
+    }
+    self.require_configuration(header.hops, header.lowering)?;
+    if let Some(pin) = self.pinned_digest(header.mode, header.params)?
+      && pin != header.shrinker_vk_digest
+    {
+      return Err(format!(
+        "the envelope's shrinker verifying key {} is not the one tools/formal-aiur.keys pins for {} ({})",
+        hex_digest(&header.shrinker_vk_digest),
+        configuration_label(header.mode, header.params),
+        hex_digest(&pin)
+      ));
+    }
+    Ok(())
+  }
+}
+
 /// Fixed binary header size in bytes for `IXSTARK6\0` v3 envelopes.
 pub const AIUR_WIDE_HEADER_LEN: usize = 9 // magic "IXSTARK6\0"
   + 2 // envelope_version = 3
@@ -146,6 +475,7 @@ pub const AIUR_WIDE_HEADER_LEN: usize = 9 // magic "IXSTARK6\0"
   + 1 // lowering (1=lean-wide-v1, 2=compiled-trace-v1, 3=lean-tiling2-v1)
   + 2 * 9 // lb, cap, lfp, mla, q, cpow, qpow, zk_randomizer_width, min_log_degree
   + 32 * 3 // shrinker_vk_digest, inner_vk_digest, claim_digest
+  + 1 // key_policy (0=pinned, 1=development)
   + 8; // proof_len
 
 /// Which Lean Aiur recursive verifier entrypoint the outer circuit invokes.
@@ -315,6 +645,7 @@ pub struct AiurShrinkHeader {
   pub shrinker_vk_digest: [u8; 32],
   pub inner_vk_digest: [u8; 32],
   pub claim_digest: [u8; 32],
+  pub key_policy: AiurKeyPolicy,
   pub proof_len: u64,
 }
 
@@ -332,6 +663,7 @@ pub struct AiurVkPreimage<'a> {
   pub params: OuterFriParams,
   pub hops: u8,
   pub lowering: AiurLowering,
+  pub key_policy: AiurKeyPolicy,
   pub zk_randomizer_width: usize,
   pub min_log_degree: usize,
   /// `CALL` channel tag (word 0 of the outer entrypoint's claim).
@@ -346,7 +678,7 @@ pub struct AiurVkPreimage<'a> {
 
 /// Independently derive the canonical v3 Aiur shrinker verifying-key pin
 /// committing to mode, `OuterFriParams`, the `compact-v1` codec tag, hops,
-/// lowering, ZK parameters, entrypoint identity, optional `Hop1Pin`, outer
+/// lowering, key policy, ZK parameters, entrypoint identity, optional `Hop1Pin`, outer
 /// `system.vk_digest`, and preprocessed Merkle cap roots.
 pub fn compute_aiur_shrinker_vk_digest(
   preimage: &AiurVkPreimage<'_>,
@@ -356,6 +688,7 @@ pub fn compute_aiur_shrinker_vk_digest(
     params,
     hops,
     lowering,
+    key_policy,
     zk_randomizer_width,
     min_log_degree,
     entry_call_channel,
@@ -386,6 +719,7 @@ pub fn compute_aiur_shrinker_vk_digest(
   hasher.update(&[AIUR_CODEC_COMPACT_V1]);
   hasher.update(&[hops]);
   hasher.update(&[lowering.tag()]);
+  hasher.update(&[key_policy.tag()]);
   for value in [
     cp.log_blowup,
     cp.cap_height,
@@ -532,6 +866,8 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
   let shrinker_vk_digest = read_array32(bytes, &mut pos)?;
   let inner_vk_digest = read_array32(bytes, &mut pos)?;
   let claim_digest = read_array32(bytes, &mut pos)?;
+  let key_policy = AiurKeyPolicy::from_tag(bytes[pos])?;
+  pos += 1;
   let proof_len = read_u64_le(bytes, &mut pos)?;
   debug_assert_eq!(pos, AIUR_WIDE_HEADER_LEN);
 
@@ -611,6 +947,7 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
     shrinker_vk_digest,
     inner_vk_digest,
     claim_digest,
+    key_policy,
     proof_len,
   })
 }
@@ -661,6 +998,7 @@ impl AiurShrinkEnvelope {
     out.extend_from_slice(&self.header.shrinker_vk_digest);
     out.extend_from_slice(&self.header.inner_vk_digest);
     out.extend_from_slice(&self.header.claim_digest);
+    out.push(self.header.key_policy.tag());
     out.extend_from_slice(&proof_len.to_le_bytes());
     debug_assert_eq!(out.len(), AIUR_WIDE_HEADER_LEN);
     out.extend_from_slice(&self.proof_bytes);
@@ -680,6 +1018,7 @@ pub struct AiurShrinkVerifyReport {
   pub params: OuterFriParams,
   pub hops: u8,
   pub lowering: AiurLowering,
+  pub key_policy: AiurKeyPolicy,
   pub shrinker_vk_digest: [u8; 32],
   pub inner_vk_digest: [u8; 32],
   pub claim_digest: [u8; 32],
@@ -708,6 +1047,7 @@ impl AiurShrinkVerifyReport {
       params: header.params,
       hops: header.hops,
       lowering: header.lowering,
+      key_policy: header.key_policy,
       shrinker_vk_digest: header.shrinker_vk_digest,
       inner_vk_digest: header.inner_vk_digest,
       claim_digest: header.claim_digest,
@@ -741,6 +1081,12 @@ impl AiurShrinkVerifyReport {
       ),
     };
     let (kib_whole, kib_tenth) = breakdown::kib_tenths(self.envelope_bytes);
+    let key_label = match self.key_policy {
+      AiurKeyPolicy::Pinned => "Pinned VK : ",
+      AiurKeyPolicy::Development => {
+        "Dev VK    : UNPINNED development key (--dev-keys) "
+      },
+    };
     format!(
       "Endpoint 1 Native Fp^3 Aiur STARK Shrinker ({flag} / {proto}, {hops}-hop, {lowering}, compact-v1)\n\
        \x20 Circuits  : Lean-compiled Aiur ({active}/{total} circuits active)\n\
@@ -748,7 +1094,7 @@ impl AiurShrinkVerifyReport {
        \x20 FRI query : {johnson_whole}.{johnson_frac:02}b finite-m Johnson (m=16) | {ud_whole}.{ud_frac:02}b provable UD | {conj}b conjectured; query-phase floor terms (lb={lb}, q={q}, mla={mla}, lfp={lfp}, cpow={cpow}, qpow={qpow})\n\
        \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: ~128-bit classical, ~85-bit quantum collision resistance\n\
        \x20 Privacy   : {zk_line}\n\
-       \x20 Pinned VK : {svk}\n\
+       \x20 {key_label}{svk}\n\
        \x20 Inner VK  : {ivk}\n\
        \x20 Claim     : {claim}\n\
        \x20 Proof     : {env} bytes ({kib_whole}.{kib_tenth} KiB; {raw} B payload) | Verified in {ms:.2} ms",
@@ -907,7 +1253,18 @@ struct OuterCircuit {
   entrypoint: AiurEntrypoint,
   backend: WideOuterBackend<'static, 'static, Field>,
   lowering: AiurLowering,
+  key_policy: AiurKeyPolicy,
   vk_digest: [u8; 32],
+}
+
+/// What an outer circuit is built for: its admitted profile, the Hop-1 pin
+/// in 2-hop mode, and the key policy its digest commits to.
+#[derive(Clone, Copy)]
+struct OuterTarget<'a> {
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hop1_pin: Option<&'a Hop1Pin>,
+  key_policy: AiurKeyPolicy,
 }
 
 impl OuterCircuit {
@@ -915,13 +1272,12 @@ impl OuterCircuit {
   /// 2-hop otherwise) and derive its shrinker VK digest.
   fn build(
     package: Package,
-    mode: ShrinkMode,
-    params: OuterFriParams,
+    target: OuterTarget<'_>,
     options: &AiurShrinkerOptions,
-    hop1_pin: Option<&Hop1Pin>,
     role: OuterRole,
     exporter: Option<&dyn WideExporter>,
   ) -> Result<Self, String> {
+    let OuterTarget { mode, params, hop1_pin, key_policy } = target;
     if options.enforce_security_floor {
       params.check()?;
     }
@@ -986,6 +1342,7 @@ impl OuterCircuit {
       params,
       hops,
       lowering,
+      key_policy,
       zk_randomizer_width: backend.zk_randomizer_width(),
       min_log_degree: backend.min_log_degree(),
       entry_call_channel,
@@ -994,7 +1351,7 @@ impl OuterCircuit {
       system_vk_digest: &backend.vk_digest(),
       preprocessed_roots: prep_roots.as_deref(),
     })?;
-    Ok(Self { program, entrypoint, backend, lowering, vk_digest })
+    Ok(Self { program, entrypoint, backend, lowering, key_policy, vk_digest })
   }
 }
 
@@ -1124,28 +1481,45 @@ pub struct AiurStarkShrinker {
 }
 
 impl AiurStarkShrinker {
-  /// Construct an outer Aiur shrinker (1-hop when `hop1_pin` is `None`, 2-hop
-  /// when `hop1_pin` is `Some`).
+  /// Construct an outer Aiur shrinker for the admitted `(mode, params)`
+  /// profile (1-hop when `hop1_pin` is `None`, 2-hop when `hop1_pin` is
+  /// `Some`). With pinned `keys` the configuration must be the pinned one and
+  /// the derived key must equal its pin, checked before anything is proved.
   pub fn new(
     package: Package,
-    mode: ShrinkMode,
-    params: OuterFriParams,
+    (mode, params): (ShrinkMode, OuterFriParams),
     options: &AiurShrinkerOptions,
     hop1_pin: Option<Hop1Pin>,
     device: Option<i32>,
     exporter: Option<&dyn WideExporter>,
+    keys: AiurKeys<'_>,
   ) -> Result<Self, String> {
+    let hops = if hop1_pin.is_some() { 2 } else { 1 };
+    let lowering = if exporter.is_some() {
+      AiurLowering::LeanWideV1
+    } else {
+      AiurLowering::CompiledTraceV1
+    };
+    keys.require_configuration(hops, lowering)?;
+    keys.pinned_digest(mode, params)?;
     let outer = OuterCircuit::build(
       package,
-      mode,
-      params,
+      OuterTarget {
+        mode,
+        params,
+        hop1_pin: hop1_pin.as_ref(),
+        key_policy: keys.policy(),
+      },
       options,
-      hop1_pin.as_ref(),
       OuterRole::Prover { device },
       exporter,
     )?;
-    let hops = if hop1_pin.is_some() { 2 } else { 1 };
+    keys.check_derived(mode, params, &outer.vk_digest)?;
     Ok(Self { outer, mode, params, hops, hop1_pin })
+  }
+
+  pub const fn key_policy(&self) -> AiurKeyPolicy {
+    self.outer.key_policy
   }
 
   pub const fn vk_digest(&self) -> &[u8; 32] {
@@ -1278,6 +1652,7 @@ impl AiurStarkShrinker {
       shrinker_vk_digest: self.outer.vk_digest,
       inner_vk_digest: header_statement.key_digest,
       claim_digest: header_statement.claims_digest,
+      key_policy: self.outer.key_policy,
       proof_len,
     };
     let envelope_bytes =
@@ -1324,7 +1699,8 @@ impl AiurStarkShrinker {
 ///
 /// Independently derives `shrinker_vk_digest` from trusted local artifacts
 /// (never trusting any VK from the envelope) and runs CPU-only verification
-/// without a prover key.
+/// without a prover key. It does not consult the committed pins:
+/// [`verify_aiur_with_package`] compares its digest with them.
 pub struct AiurStarkShrinkerVerifier {
   outer: OuterCircuit,
   mode: ShrinkMode,
@@ -1334,26 +1710,29 @@ pub struct AiurStarkShrinkerVerifier {
 }
 
 impl AiurStarkShrinkerVerifier {
-  /// Construct an independent CPU-only verifier for `IXSTARK6\0` v3 envelopes.
+  /// Construct an independent CPU-only verifier for `IXSTARK6\0` v3 envelopes
+  /// of the admitted `(mode, params)` profile carrying `key_policy`.
   pub fn new(
     package: Package,
-    mode: ShrinkMode,
-    params: OuterFriParams,
+    (mode, params): (ShrinkMode, OuterFriParams),
     options: &AiurShrinkerOptions,
     hop1_pin: Option<Hop1Pin>,
     exporter: Option<&dyn WideExporter>,
+    key_policy: AiurKeyPolicy,
   ) -> Result<Self, String> {
     let outer = OuterCircuit::build(
       package,
-      mode,
-      params,
+      OuterTarget { mode, params, hop1_pin: hop1_pin.as_ref(), key_policy },
       options,
-      hop1_pin.as_ref(),
       OuterRole::Verifier,
       exporter,
     )?;
     let hops = if hop1_pin.is_some() { 2 } else { 1 };
     Ok(Self { outer, mode, params, hops, hop1_pin })
+  }
+
+  pub const fn key_policy(&self) -> AiurKeyPolicy {
+    self.outer.key_policy
   }
 
   pub const fn vk_digest(&self) -> &[u8; 32] {
@@ -1396,6 +1775,7 @@ impl AiurStarkShrinkerVerifier {
         params: self.params,
         hops: self.hops,
         lowering: self.outer.lowering,
+        key_policy: self.outer.key_policy,
         shrinker_vk_digest: &self.outer.vk_digest,
         inner_vk_digest: expected_inner_vk_digest,
         claim_digest: expected_claim_digest,
@@ -1435,6 +1815,7 @@ struct ExpectedHeader<'a> {
   params: OuterFriParams,
   hops: u8,
   lowering: AiurLowering,
+  key_policy: AiurKeyPolicy,
   shrinker_vk_digest: &'a [u8; 32],
   inner_vk_digest: &'a [u8; 32],
   claim_digest: &'a [u8; 32],
@@ -1470,9 +1851,15 @@ fn check_header_against(
       h.lowering.as_str()
     ));
   }
+  if h.key_policy != expected.key_policy {
+    return Err(format!(
+      "key policy mismatch: verifier expects {:?} keys, envelope claims {:?}",
+      expected.key_policy, h.key_policy
+    ));
+  }
   if &h.shrinker_vk_digest != expected.shrinker_vk_digest {
     return Err(format!(
-      "pinned shrinker VK digest mismatch: expected {}, envelope claims {}",
+      "shrinker VK digest mismatch: expected {}, envelope claims {}",
       hex_digest(expected.shrinker_vk_digest),
       hex_digest(&h.shrinker_vk_digest)
     ));
@@ -1577,6 +1964,18 @@ pub struct AiurProveConfig<'a> {
   /// Lean `WideExport` tool (`lean-wide-v1` lowering); `None` selects the
   /// standalone `compiled-trace-v1` lowering.
   pub exporter: Option<&'a dyn WideExporter>,
+  /// The committed pins the derived key must equal, or development keys.
+  pub keys: AiurKeys<'a>,
+}
+
+impl AiurProveConfig<'_> {
+  fn lowering(&self) -> AiurLowering {
+    if self.exporter.is_some() {
+      AiurLowering::LeanWideV1
+    } else {
+      AiurLowering::CompiledTraceV1
+    }
+  }
 }
 
 /// End-to-end 1-hop Aiur Endpoint 1 shrink (`Catalog` / small roots) from the
@@ -1589,12 +1988,12 @@ pub fn shrink_aiur_1hop_with_package(
   let package = Package::decode(outer_package)?;
   let mut shrinker = AiurStarkShrinker::new(
     package,
-    config.mode,
-    config.params,
+    (config.mode, config.params),
     &config.options,
     None,
     config.device,
     config.exporter,
+    config.keys,
   )?;
   shrinker.shrink_1hop(inner, true)
 }
@@ -1614,6 +2013,7 @@ pub fn shrink_aiur_2hop_with_packages(
   root: InnerProof<'_>,
   config: &AiurProveConfig<'_>,
 ) -> Result<AiurShrinkOutput, String> {
+  config.keys.require_configuration(2, config.lowering())?;
   let root_statement = validate_inner_v6_proof(root)?;
 
   // Stage 1: Hop-1 CompressWrap normalization.
@@ -1648,12 +2048,12 @@ pub fn shrink_aiur_2hop_with_packages(
   // Stage 2: Hop-2 outer StarkShrink (`WideOuterBackend`, `v6` or `v6-zk`).
   let mut shrinker = AiurStarkShrinker::new(
     Package::decode(outer_package)?,
-    config.mode,
-    config.params,
+    (config.mode, config.params),
     &config.options,
     Some(hop1_pin),
     config.device,
     config.exporter,
+    config.keys,
   )?;
   shrinker.shrink_hop2_from_hop1(
     &root_statement,
@@ -1681,19 +2081,24 @@ pub struct AiurPackages<'a> {
 
 /// Fail-closed verification of an `IXSTARK6\0` v3 envelope against trusted
 /// encoded `.ixa` packages (1-hop or 2-hop, matched against the header's
-/// `hops`, `mode`, `params` and `lowering`) and the caller's inner-VK and
-/// claim digests.
+/// `hops`, `mode`, `params` and `lowering`) and the caller's `expected`
+/// statement (inner verifying-key digest and claim digest).
 ///
 /// The mode and parameters must be an admitted profile ([`AIUR_PROFILES`]);
-/// the verifier is built from that constant.
+/// the verifier is built from that constant. With pinned `keys` the envelope
+/// must be a pinned-key proof of the pinned configuration, and both the
+/// header's key and the key derived from `packages` must equal the pin;
+/// `exporter` and `packages.hop1` then go unused. In development mode the
+/// verifier is built for the header's configuration and key policy and no pin
+/// is consulted.
 pub fn verify_aiur_with_package(
   packages: AiurPackages<'_>,
   envelope_bytes: &[u8],
   expected_mode: Option<ShrinkMode>,
-  expected_inner_vk_digest: &[u8; 32],
-  expected_claim_digest: &[u8; 32],
+  expected: &Statement,
   options: &AiurShrinkerOptions,
   exporter: Option<&dyn WideExporter>,
+  keys: AiurKeys<'_>,
 ) -> Result<AiurShrinkVerifyReport, String> {
   let header = peek_aiur_header(envelope_bytes)?;
   if let Some(mode) = expected_mode
@@ -1706,6 +2111,7 @@ pub fn verify_aiur_with_package(
     ));
   }
   let (mode, params) = admitted_aiur_profile(&header, &AIUR_PROFILES)?;
+  keys.admit_header(&header)?;
   let effective_exporter = match header.lowering {
     AiurLowering::LeanWideV1 => Some(exporter.ok_or(
       "IXSTARK6 v3 envelope uses lean-wide-v1 lowering, which requires wide_export (set IX_WIDE_EXPORT and IX_WIDE_EXPORT_CACHE)",
@@ -1730,17 +2136,37 @@ pub fn verify_aiur_with_package(
 
   let verifier = AiurStarkShrinkerVerifier::new(
     Package::decode(packages.outer)?,
-    mode,
-    params,
+    (mode, params),
     options,
     hop1_pin,
     effective_exporter,
+    header.key_policy,
   )?;
-  verifier.verify(
-    envelope_bytes,
-    expected_inner_vk_digest,
-    expected_claim_digest,
-  )
+  keys.check_derived(mode, params, verifier.vk_digest())?;
+  verifier.verify(envelope_bytes, &expected.key_digest, &expected.claims_digest)
+}
+
+/// The pins of the pinned configuration for every admitted profile, derived
+/// from the encoded outer package `outer_package` (CPU-only, no proving).
+/// Each profile builds its outer system, including the preprocessed
+/// commitments of its fixed tables.
+pub fn derive_aiur_pins(
+  outer_package: &[u8],
+  options: &AiurShrinkerOptions,
+) -> Result<AiurPins, String> {
+  let mut pins = Vec::with_capacity(AIUR_PROFILES.len());
+  for (mode, params) in AIUR_PROFILES {
+    let verifier = AiurStarkShrinkerVerifier::new(
+      Package::decode(outer_package)?,
+      (mode, params),
+      options,
+      None,
+      None,
+      AiurKeyPolicy::Pinned,
+    )?;
+    pins.push(AiurPin { mode, params, digest: *verifier.vk_digest() });
+  }
+  AiurPins::new(pins)
 }
 
 #[cfg(test)]
@@ -1782,12 +2208,262 @@ mod tests {
         shrinker_vk_digest: [0x11; 32],
         inner_vk_digest: [0x22; 32],
         claim_digest: [0x33; 32],
+        key_policy: AiurKeyPolicy::Pinned,
         proof_len: 4,
       },
       proof_bytes: vec![1, 2, 3, 4],
     }
     .to_bytes()
     .unwrap()
+  }
+
+  /// Offset of the key policy byte in a v3 header.
+  const KEY_POLICY_OFFSET: usize = AIUR_WIDE_HEADER_LEN - 8 - 1;
+
+  /// The digest the pinned configuration derives for `(mode, params)` from a
+  /// synthetic outer system, under `key_policy`.
+  fn synthetic_key(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    key_policy: AiurKeyPolicy,
+    system_vk_digest: &[u8; 32],
+  ) -> [u8; 32] {
+    compute_aiur_shrinker_vk_digest(&AiurVkPreimage {
+      mode,
+      params,
+      hops: PINNED_HOPS,
+      lowering: PINNED_LOWERING,
+      key_policy,
+      zk_randomizer_width: mode.expected_randomizer_width(),
+      min_log_degree: mode
+        .expected_min_log_degree(params.num_queries, params.max_log_arity),
+      entry_call_channel: 1,
+      entry_function_index: 7,
+      hop1_pin: None,
+      system_vk_digest,
+      preprocessed_roots: Some(&[[0x66; 32]]),
+    })
+    .unwrap()
+  }
+
+  /// A header of the pinned configuration carrying `key`.
+  fn synthetic_header(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    key_policy: AiurKeyPolicy,
+    key: [u8; 32],
+  ) -> AiurShrinkHeader {
+    let bytes = AiurShrinkEnvelope {
+      header: AiurShrinkHeader {
+        mode,
+        params,
+        hops: PINNED_HOPS,
+        lowering: PINNED_LOWERING,
+        zk_randomizer_width: u16::try_from(mode.expected_randomizer_width())
+          .unwrap(),
+        min_log_degree: u16::try_from(
+          mode
+            .expected_min_log_degree(params.num_queries, params.max_log_arity),
+        )
+        .unwrap(),
+        shrinker_vk_digest: key,
+        inner_vk_digest: [0x22; 32],
+        claim_digest: [0x33; 32],
+        key_policy,
+        proof_len: 4,
+      },
+      proof_bytes: vec![1, 2, 3, 4],
+    }
+    .to_bytes()
+    .unwrap();
+    peek_aiur_header(&bytes).unwrap()
+  }
+
+  /// The header checks [`verify_aiur_with_package`] runs around the outer
+  /// verification, with `derived` standing for the key the local artifacts
+  /// derive under the header's key policy.
+  fn admit(
+    keys: AiurKeys<'_>,
+    header: &AiurShrinkHeader,
+    derived: &[u8; 32],
+  ) -> Result<(), String> {
+    keys.admit_header(header)?;
+    keys.check_derived(header.mode, header.params, derived)?;
+    check_header_against(
+      header,
+      &ExpectedHeader {
+        mode: header.mode,
+        params: header.params,
+        hops: PINNED_HOPS,
+        lowering: PINNED_LOWERING,
+        key_policy: header.key_policy,
+        shrinker_vk_digest: derived,
+        inner_vk_digest: &[0x22; 32],
+        claim_digest: &[0x33; 32],
+      },
+    )
+  }
+
+  #[test]
+  fn pin_file_lines_parse_render_and_fail_closed() {
+    let system = [0x55; 32];
+    let pins = AiurPins::new(
+      AIUR_PROFILES
+        .iter()
+        .map(|&(mode, params)| AiurPin {
+          mode,
+          params,
+          digest: synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system),
+        })
+        .collect(),
+    )
+    .unwrap();
+    let lines = pins.render();
+    assert_eq!(lines.lines().count(), AIUR_PROFILES.len());
+    assert!(
+      lines.starts_with("shrinker stark-128 balanced 1 compiled-trace-v1 "),
+      "{lines}"
+    );
+    let file = format!(
+      "# comment\nparameters log_blowup 2 num_queries 128\nverifier {} {}\n{lines}",
+      "0".repeat(64),
+      "1".repeat(64)
+    );
+    assert_eq!(AiurPins::parse(&file).unwrap(), pins);
+    assert!(AiurPins::parse("# no shrinker lines\n").unwrap().is_empty());
+
+    let digest = "ab".repeat(32);
+    for bad in [
+      format!("shrinker stark-128 balanced 1 compiled-trace-v1 {digest} x"),
+      "shrinker stark-128 balanced 1 compiled-trace-v1".to_owned(),
+      format!("shrinker stark-64 balanced 1 compiled-trace-v1 {digest}"),
+      format!("shrinker stark-128 turbo 1 compiled-trace-v1 {digest}"),
+      format!("shrinker stark-128 balanced 2 compiled-trace-v1 {digest}"),
+      format!("shrinker stark-128 balanced 1 lean-wide-v1 {digest}"),
+      format!(
+        "shrinker stark-128 balanced 1 compiled-trace-v1 {}",
+        "AB".repeat(32)
+      ),
+      format!(
+        "shrinker stark-128 balanced 1 compiled-trace-v1 {}",
+        "ab".repeat(31)
+      ),
+      format!(
+        "shrinker stark-128 fast 1 compiled-trace-v1 {digest}\nshrinker stark-128 fast 1 compiled-trace-v1 {digest}"
+      ),
+    ] {
+      assert!(AiurPins::parse(&bad).is_err(), "{bad}");
+    }
+  }
+
+  #[test]
+  fn pinned_keys_accept_only_the_pinned_key() {
+    let (mode, params) = (ShrinkMode::Stark128Zk, AIUR_DEFAULT_PARAMS);
+    let system = [0x55; 32];
+    let key = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system);
+    let pins =
+      AiurPins::new(vec![AiurPin { mode, params, digest: key }]).unwrap();
+    let keys = AiurKeys::Pinned(&pins);
+    let header = synthetic_header(mode, params, AiurKeyPolicy::Pinned, key);
+
+    // Pinned accept.
+    admit(keys, &header, &key).unwrap();
+    // A pinned proof is also accepted in development mode.
+    admit(AiurKeys::Development, &header, &key).unwrap();
+
+    // Local artifacts deriving another key are refused, naming the
+    // configuration, both digests and the regeneration command.
+    let other = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &[0x56; 32]);
+    let err = admit(keys, &header, &other).unwrap_err();
+    for needle in [
+      "--stark-128-zk balanced, 1-hop compiled-trace-v1",
+      &hex_digest(&key),
+      &hex_digest(&other),
+      PIN_UPDATE_COMMAND,
+      "--dev-keys",
+    ] {
+      assert!(err.contains(needle), "{needle}: {err}");
+    }
+
+    // Wrong pin: the committed pin differs from the key the envelope carries
+    // and the artifacts derive.
+    let wrong =
+      AiurPins::new(vec![AiurPin { mode, params, digest: other }]).unwrap();
+    let err = admit(AiurKeys::Pinned(&wrong), &header, &key).unwrap_err();
+    assert!(err.contains("not the one tools/formal-aiur.keys pins"), "{err}");
+
+    // A configuration without a pin fails closed and names the command.
+    let empty = AiurPins::default();
+    let err = admit(AiurKeys::Pinned(&empty), &header, &key).unwrap_err();
+    assert!(err.contains("pins no shrinker verifying key"), "{err}");
+    assert!(err.contains(PIN_UPDATE_COMMAND), "{err}");
+
+    // Configurations other than the pinned one are refused with pinned
+    // keys, before any system is built, and allowed in development mode.
+    for (hops, lowering) in [
+      (2, AiurLowering::LeanWideV1),
+      (1, AiurLowering::LeanWideV1),
+      (2, AiurLowering::CompiledTraceV1),
+    ] {
+      assert!(keys.require_configuration(hops, lowering).is_err());
+      AiurKeys::Development.require_configuration(hops, lowering).unwrap();
+    }
+  }
+
+  #[test]
+  fn development_proofs_are_marked_and_rejected_without_dev_keys() {
+    let (mode, params) = (ShrinkMode::Stark128, AIUR_FAST_PARAMS);
+    let system = [0x55; 32];
+    let pinned = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system);
+    let dev = synthetic_key(mode, params, AiurKeyPolicy::Development, &system);
+    // The same circuits give a different key under each policy.
+    assert_ne!(pinned, dev);
+    let pins =
+      AiurPins::new(vec![AiurPin { mode, params, digest: pinned }]).unwrap();
+    let keys = AiurKeys::Pinned(&pins);
+    let header =
+      synthetic_header(mode, params, AiurKeyPolicy::Development, dev);
+
+    // Dev proof rejected without the flag, even though the artifacts derive
+    // the pinned key.
+    let err = admit(keys, &header, &pinned).unwrap_err();
+    assert!(err.contains("unpinned development keys"), "{err}");
+    assert!(err.contains("--dev-keys"), "{err}");
+
+    // Dev proof accepted with the flag.
+    admit(AiurKeys::Development, &header, &dev).unwrap();
+
+    // Marker tamper: clearing the marker leaves the development key, which is
+    // neither the pin nor what a verifier derives under the pinned policy.
+    let mut bytes =
+      AiurShrinkEnvelope { header, proof_bytes: vec![1, 2, 3, 4] }
+        .to_bytes()
+        .unwrap();
+    assert_eq!(bytes[KEY_POLICY_OFFSET], AiurKeyPolicy::Development.tag());
+    bytes[KEY_POLICY_OFFSET] = AiurKeyPolicy::Pinned.tag();
+    let stripped = peek_aiur_header(&bytes).unwrap();
+    assert!(admit(keys, &stripped, &pinned).is_err());
+    assert!(admit(AiurKeys::Development, &stripped, &pinned).is_err());
+    // Setting the marker on a pinned proof fails the same way in development
+    // mode, where the verifier derives the development key.
+    let pinned_header =
+      synthetic_header(mode, params, AiurKeyPolicy::Pinned, pinned);
+    let mut bytes = AiurShrinkEnvelope {
+      header: pinned_header,
+      proof_bytes: vec![1, 2, 3, 4],
+    }
+    .to_bytes()
+    .unwrap();
+    bytes[KEY_POLICY_OFFSET] = AiurKeyPolicy::Development.tag();
+    let marked = peek_aiur_header(&bytes).unwrap();
+    assert!(admit(AiurKeys::Development, &marked, &dev).is_err());
+    assert!(admit(keys, &marked, &pinned).is_err());
+    // Unknown marker values, including the first byte of a pre-pinning
+    // envelope's `proof_len`, are rejected when the header is parsed.
+    for tag in [2u8, 4, 0xff] {
+      bytes[KEY_POLICY_OFFSET] = tag;
+      assert!(peek_aiur_header(&bytes).unwrap_err().contains("key policy"));
+    }
   }
 
   #[test]
@@ -1994,6 +2670,7 @@ mod tests {
         params,
         hops,
         lowering,
+        key_policy: AiurKeyPolicy::Pinned,
         zk_randomizer_width: mode.expected_randomizer_width(),
         min_log_degree: mode
           .expected_min_log_degree(params.num_queries, params.max_log_arity),
@@ -2050,13 +2727,18 @@ mod tests {
       params: AIUR_DEFAULT_PARAMS,
       hops: 1,
       lowering: AiurLowering::CompiledTraceV1,
+      key_policy: AiurKeyPolicy::Pinned,
       shrinker_vk_digest: &[0x11; 32],
       inner_vk_digest: &[0x22; 32],
       claim_digest: &[0x33; 32],
     };
     check_header_against(&header, &expected).unwrap();
 
-    let cases: [(&str, ExpectedHeader<'_>); 7] = [
+    let cases: [(&str, ExpectedHeader<'_>); 8] = [
+      (
+        "key policy",
+        ExpectedHeader { key_policy: AiurKeyPolicy::Development, ..expected },
+      ),
       ("cross-mode", ExpectedHeader { mode: ShrinkMode::Stark128, ..expected }),
       (
         "parameter mismatch",
@@ -2100,6 +2782,16 @@ mod tests {
     assert!(zk.contains("compact-v1"), "{zk}");
     assert!(zk.contains("1536 bytes (1.5 KiB;"), "{zk}");
     assert!(zk.contains("3/5 circuits active"), "{zk}");
+    assert!(zk.contains("Pinned VK"), "{zk}");
+    let dev = AiurShrinkVerifyReport::build(
+      &AiurShrinkHeader { key_policy: AiurKeyPolicy::Development, ..header },
+      1536,
+      1.0,
+      3,
+      5,
+    )
+    .banner();
+    assert!(dev.contains("UNPINNED development key"), "{dev}");
     for overclaim in
       ["Post-quantum", "statistical+ROM", "100%", "ZERO-KNOWLEDGE"]
     {
@@ -2392,23 +3084,34 @@ mod tests {
         options: opts.clone(),
         device: None,
         exporter: None,
+        keys: AiurKeys::Development,
       };
       let out =
         shrink_aiur_1hop_with_package(&package, inner, &config).unwrap();
-      let verify = |expected_mode, claim: &[u8; 32]| {
+      let verify_with = |keys, expected_mode, claim: &[u8; 32]| {
         verify_aiur_with_package(
           packages,
           &out.envelope_bytes,
           Some(expected_mode),
-          &inner_vk_digest,
-          claim,
+          &Statement { key_digest: inner_vk_digest, claims_digest: *claim },
           &opts,
           None,
+          keys,
         )
+      };
+      let verify = |expected_mode, claim: &[u8; 32]| {
+        verify_with(AiurKeys::Development, expected_mode, claim)
       };
       let rep = verify(mode, &claim_digest).unwrap();
       assert_eq!(rep.mode, mode);
       assert_eq!(rep.hops, 1);
+      assert_eq!(rep.key_policy, AiurKeyPolicy::Development);
+
+      // A development proof is refused by a pinned verifier.
+      let pins = AiurPins::default();
+      let err =
+        verify_with(AiurKeys::Pinned(&pins), mode, &claim_digest).unwrap_err();
+      assert!(err.contains("development keys"), "{err}");
 
       // Cross-mode rejection
       let other_mode = match mode {

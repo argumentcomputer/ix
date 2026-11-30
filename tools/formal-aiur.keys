@@ -6,6 +6,13 @@
 # `ix verify` and the aggregate acceptance check require the keys and entry
 # indices they derive to equal these, and aggregate proofs commit to the
 # IxVM and aggregation keys and entry indices.
+#
+# Each `shrinker` line: mode, outer FRI profile, hop count, lowering and the
+# IXSTARK6 v3 shrinker_vk_digest the Endpoint 1 STARK shrinker derives from
+# the verifier program in that configuration. `ix compress --stark-128[-zk]`
+# and `ix verify` require the derived key to equal it unless --dev-keys is
+# given; a configuration without a line is refused.
+#
 # A change means the compiled circuits changed: review it, then regenerate
 # with `lake run check-formal-keys --update` in a commit of its own.
 parameters log_blowup 2 num_queries 128

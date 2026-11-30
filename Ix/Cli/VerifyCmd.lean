@@ -125,6 +125,7 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   if let .error err := ClaimPolicy.ofParsedChecked p then
     IO.eprintln s!"verify: {err}"
     return 1
+  if p.hasFlag "dev-keys" then IO.eprintln StarkShrinker.devKeysWarning
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-blake3" then
@@ -169,6 +170,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
+    "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."
     "l3-verifier" : String; "Explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
     "ixe"  : String; "Path to a serialized `.ixe` env (with --ixes). With no proof args and no --shard: verify the partition off-circuit (every constant owned by exactly one shard)."

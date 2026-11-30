@@ -49,11 +49,14 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
       match Ix.Cli.CompressCmd.finalOf output with
       | .error e => IO.eprintln s!"--compress: {e}"; return 1
       | .ok zk =>
-        let opts : Ix.Cli.CompressCmd.Options := { stark := some zk }
+        let opts : Ix.Cli.CompressCmd.Options :=
+          { stark := some zk, devKeys := p.hasFlag "dev-keys" }
         try
           IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
           pure (some opts)
         catch e => IO.eprintln s!"--compress: {e}"; return 1
+  if p.hasFlag "dev-keys" && compress?.isNone then
+    IO.eprintln "--dev-keys requires --compress"; return 1
   if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
     let onRoot : Address → IO Unit := match compress? with
       | none => fun _ => pure ()
@@ -107,6 +110,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "skip-proven";      "With --ixes: before executing a leaf, look its claim up in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>`); a recorded proof that decodes, bundles exactly that claim and verifies natively is reused — its address printed, nothing executed — instead of proving again. How a partially proved partition resumes after a refinement. Aggregation always resumes this way."
     "no-index";         "Neither read nor write the shard-proof index (every persisted proof is normally recorded there under its claim digest)."
     "compress" : String; "With --ixe and --ixes: shrink the aggregate root into a transparent STARK, `stark-128` (v6) or `stark-128-zk` (hiding v6-zk), as `ix compress` does, and print the new proof's address after the root's. KZG/SNARK output (`kzg`, `plonk`, `groth16`) is refused: it needs `ix compress --aiur-stages` on the printed root."
+    "dev-keys"; "With --compress: shrink with unpinned development keys, as `ix compress --dev-keys` does; only `ix verify --dev-keys` accepts the result."
     "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
 
   ARGS:

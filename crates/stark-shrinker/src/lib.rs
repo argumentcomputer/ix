@@ -45,13 +45,15 @@ use std::{path::Path, time::Instant};
 
 pub use aiur_shrinker::{
   AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS,
-  AIUR_FAST_PARAMS, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN, AiurEntrypoint,
-  AiurPackages, AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader,
-  AiurShrinkOutput, AiurShrinkVerifyReport, AiurShrinkerOptions,
-  AiurStarkShrinker, AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout,
-  Hop1Pin, InnerProof, MAX_AIUR_HOPS, WideExportTool, admitted_aiur_profile,
+  AIUR_FAST_PARAMS, AIUR_PROFILE_NAMES, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN,
+  AiurEntrypoint, AiurKeyPolicy, AiurKeys, AiurPackages, AiurPin, AiurPins,
+  AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
+  AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
+  AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout, Hop1Pin, InnerProof,
+  MAX_AIUR_HOPS, PIN_UPDATE_COMMAND, PINNED_HOPS, PINNED_LOWERING,
+  WideExportTool, admitted_aiur_profile, aiur_profile_name,
   compute_aiur_shrinker_vk_digest, default_wide_capacities_log,
-  derive_hop1_pin, peek_aiur_header, read_package,
+  derive_aiur_pins, derive_hop1_pin, peek_aiur_header, read_package,
   shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
   verify_aiur_with_package,
 };

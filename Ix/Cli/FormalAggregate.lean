@@ -389,7 +389,9 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
 (`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`) against the
 pinned aggregate key and statement (a v3 Lean-compiled Aiur envelope, or a v1
 standalone `.ixa` Aiur envelope), then print the honest trust/ZK metadata
-banner and claim statement. v2 (Plonkish `FixedRoot`) envelopes are refused:
+banner and claim statement. A v3 envelope's shrinker key must equal its pin in
+`tools/formal-aiur.keys`, and development proofs are refused, unless
+`--dev-keys` is given. v2 (Plonkish `FixedRoot`) envelopes are refused:
 no verifier for them exists. Does not load or compile the IxVM system when
 `vctx?` is `none`. -/
 def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
@@ -412,21 +414,30 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     | some c => pure c
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
+  let devKeys := p.hasFlag "dev-keys"
   let banner ← if ver == 3 then
       let verifierPath ← verifierArtifactPath p
-      let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-      -- The hop count comes from the header; the verifier key it implies is
-      -- re-derived from the local packages and pinned in the envelope digest.
-      let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
-      let (outerPath, outerDigest, hop1Path, hop1Digest, hop1Layout) ←
-        StarkShrinker.resolveAiurArtifacts verifierPath pinnedDigest twoHop
-      -- Same lowering resolution as `ix compress --stark-128`.
-      let root? ← try some <$> repoRoot catch _ => pure none
-      let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
       let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
       let expectedClaim := (Address.blake3 stmtBytes).hash
-      StarkShrinker.verifyAiurRaw outerPath outerDigest hop1Path hop1Digest hop1Layout
-        wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+      if devKeys then
+        -- The hop count comes from the header; the verifier key it implies is
+        -- re-derived from the local packages, with the same package and
+        -- lowering resolution as `ix compress --dev-keys`.
+        let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
+        let (outerPath, hop1Path, hop1Layout) ←
+          StarkShrinker.resolveAiurArtifacts verifierPath twoHop
+        let root? ← try some <$> repoRoot catch _ => pure none
+        let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+        StarkShrinker.verifyAiurRaw outerPath ByteArray.empty hop1Path hop1Layout
+          wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+          StarkShrinker.pinText true
+      else
+        -- The pinned configuration over the pinned recursive verifier
+        -- artifact; the key it derives must equal its `shrinker` pin.
+        StarkShrinker.noteIgnoredDevVariables
+        StarkShrinker.verifyAiurRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+          wrapper.proof expectedInnerVk expectedClaim "" ""
+          StarkShrinker.pinText false
     else
       let verifierPath ← verifierArtifactPath p
       let pinnedDigest ← StarkShrinker.pinnedVerifierDigest

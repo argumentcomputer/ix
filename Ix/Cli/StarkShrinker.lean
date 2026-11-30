@@ -6,7 +6,9 @@
 
   `CheckEnv` roots shrink with the Lean-compiled Aiur shrinker
   (`shrinkAiurRaw` / `verifyAiurRaw`, `IXSTARK6\0` v3) and `Catalog` roots with
-  the standalone `.ixa` Aiur shrinker (`shrinkRaw` / `verifyRaw`, v1).
+  the standalone `.ixa` Aiur shrinker (`shrinkRaw` / `verifyRaw`, v1). v3 keys
+  are checked against the `shrinker` pins of `tools/formal-aiur.keys` unless
+  `--dev-keys` is given.
 -/
 module
 public import Ix.Cli.FormalKeys
@@ -54,8 +56,9 @@ def pinnedVerifierDigest : IO ByteArray := do
 lowering: `IX_WIDE_EXPORT` / `IX_WIDE_EXPORT_CACHE` when both are set, else
 `repoRoot?`'s `MultiStark/.lake/build/bin/wide_export` with the cache
 `.lake/aiur/wide-export-cache` when that binary exists, else `("", "")`
-(standalone `.ixa` `compiled-trace-v1` lowering). Prover and verifier must call
-this with the same `repoRoot?` so they choose the same lowering. -/
+(standalone `.ixa` `compiled-trace-v1` lowering). Read only with development keys
+(`--dev-keys`); prover and verifier must call this with the same `repoRoot?`
+so they choose the same lowering. -/
 def resolveWideExport (repoRoot? : Option System.FilePath := none) : IO (String × String) := do
   match (← IO.getEnv "IX_WIDE_EXPORT"), (← IO.getEnv "IX_WIDE_EXPORT_CACHE") with
   | some bin, some cache =>
@@ -74,69 +77,95 @@ private def nonEmptyEnv (name : String) : IO (Option String) := do
   | some s => return if s.isEmpty then none else some s
   | none => return none
 
-/-- The 32-byte digest named by the 64-hex-digit environment variable `name`,
-or the empty pin when it is unset. -/
-private def envDigest (name : String) : IO ByteArray := do
-  match ← nonEmptyEnv name with
-  | none => return ByteArray.empty
-  | some hex =>
-    let some addr := Address.fromString hex
-      | throw (IO.userError s!"{name} must be 64 hex digits (a BLAKE3 digest)")
-    return addr.hash
+/-- The one line `--dev-keys` prints on stderr. -/
+def devKeysWarning : String :=
+  "WARNING: --dev-keys: the shrinker verifying keys are not checked against \
+    tools/formal-aiur.keys; proofs made this way are marked as development \
+    proofs and only `ix verify --dev-keys` accepts them"
 
-/-- `(outerArtifact, outerDigest, hop1Artifact, hop1Digest, hop1Layout)` for the
-Aiur v3 shrinker:
+/-- `(outerArtifact, hop1Artifact, hop1Layout)` for the Aiur v3 shrinker with
+development keys (`--dev-keys`):
 - The outer package is `IX_STARK_SHRINK_ARTIFACT` (the `StarkShrink` `.ixa`),
-  else `IX_COMPRESS_WRAP_ARTIFACT`, each pinned by the matching `*_DIGEST`
-  variable when set; otherwise `verifierPath`, pinned by `pinnedDigest`.
+  else `IX_COMPRESS_WRAP_ARTIFACT`, else `verifierPath`.
 - With `twoHop`, Hop 1 is `IX_COMPRESS_WRAP_ARTIFACT` (with optional
   `IX_COMPRESS_WRAP_LAYOUT`), else `IX_STARK_SHRINK_ARTIFACT`; with neither,
   the shrink runs in one hop over `verifierPath`.
 
-An empty digest leaves that package unpinned; a non-empty one must match. -/
-def resolveAiurArtifacts (verifierPath : String) (pinnedDigest : ByteArray)
-    (twoHop : Bool) : IO (String × ByteArray × String × ByteArray × String) := do
+Without development keys none of these variables is read: the shrinker runs
+in its pinned configuration over the pinned recursive verifier artifact. -/
+def resolveAiurArtifacts (verifierPath : String) (twoHop : Bool) :
+    IO (String × String × String) := do
   let shrinkEnv? ← nonEmptyEnv "IX_STARK_SHRINK_ARTIFACT"
   let wrapEnv? ← nonEmptyEnv "IX_COMPRESS_WRAP_ARTIFACT"
-  let shrinkDigest ← envDigest "IX_STARK_SHRINK_ARTIFACT_DIGEST"
-  let wrapDigest ← envDigest "IX_COMPRESS_WRAP_ARTIFACT_DIGEST"
   let layoutEnv := (← nonEmptyEnv "IX_COMPRESS_WRAP_LAYOUT").getD ""
-  let (outerPath, outerDigest) := match shrinkEnv?, wrapEnv? with
-    | some p, _ => (p, shrinkDigest)
-    | none, some p => (p, wrapDigest)
-    | none, none => (verifierPath, pinnedDigest)
-  let (hop1Path, hop1Digest, hop1Layout) := if twoHop then
+  let outerPath := match shrinkEnv?, wrapEnv? with
+    | some p, _ => p
+    | none, some p => p
+    | none, none => verifierPath
+  let (hop1Path, hop1Layout) := if twoHop then
       match wrapEnv?, shrinkEnv? with
-      | some w, _ => (w, wrapDigest, layoutEnv)
-      | none, some s => (s, shrinkDigest, layoutEnv)
-      | none, none => ("", ByteArray.empty, "")
+      | some w, _ => (w, layoutEnv)
+      | none, some s => (s, layoutEnv)
+      | none, none => ("", "")
     else
-      ("", ByteArray.empty, "")
-  return (outerPath, outerDigest, hop1Path, hop1Digest, hop1Layout)
+      ("", "")
+  return (outerPath, hop1Path, hop1Layout)
+
+/-- The environment variables only development keys read. -/
+def devKeysVariables : Array String :=
+  #["IX_STARK_SHRINK_ARTIFACT", "IX_COMPRESS_WRAP_ARTIFACT", "IX_COMPRESS_WRAP_LAYOUT",
+    "IX_WIDE_EXPORT", "IX_WIDE_EXPORT_CACHE"]
+
+/-- Print one line naming the set `devKeysVariables`, which the pinned
+configuration ignores. -/
+def noteIgnoredDevVariables : IO Unit := do
+  let set ← devKeysVariables.filterM fun name => return (← nonEmptyEnv name).isSome
+  unless set.isEmpty do
+    IO.eprintln s!"note: ignoring {", ".intercalate set.toList} without --dev-keys: \
+      the shrinker runs in its pinned configuration"
+
+/-- The text the shrinker pins are read from (`tools/formal-aiur.keys`). -/
+def pinText : String := Ix.FormalAiurKeys.text
 
 /-- Shrink an inner Protocol `v6` proof (`CheckEnv` or `Catalog`) into a
-self-verified `IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker:
-one hop when `hop1Artifact = ""`, else two (`CompressWrap`, then `StarkShrink`),
-under `OuterFriParams` (`lb=4, mla=3, lfp=8`) with `compact-v1` encoding. -/
+self-verified `IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker,
+under `OuterFriParams` (`lb=4, mla=3, lfp=8`) with `compact-v1` encoding.
+Without `devKeys` the shrink runs in the pinned configuration (one hop,
+`compiled-trace-v1`) over `outerArtifact`, which must hash to
+`expectedOuterDigest`; the derived key must equal its `shrinker` pin in
+`pins`, and the Hop-1 and exporter arguments must be empty. With `devKeys`
+the pins are not read, the envelope is marked as a development proof, and
+the shrink runs in one hop when `hop1Artifact = ""`, else two
+(`CompressWrap`, then `StarkShrink`). -/
 @[extern "rs_stark_shrinker_shrink_aiur"]
 opaque shrinkAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
-  (hop1Artifact : @& String) (expectedHop1Digest : @& ByteArray)
-  (hop1LayoutPath : @& String)
+  (hop1Artifact hop1LayoutPath : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk compact hasDevice : Bool) (device : UInt32)
-  (wideExportBin wideExportCache : @& String) : IO ByteArray
+  (wideExportBin wideExportCache : @& String)
+  (pins : @& String) (devKeys : Bool) : IO ByteArray
 
 /-- Independently verify an `IXSTARK6\0` v3 Aiur envelope against trusted local
 `.ixa` package(s), expected inner VK digest, and expected claim digest,
-returning the formatted honest trust & ZK metadata banner. -/
+returning the formatted honest trust & ZK metadata banner. Without `devKeys`
+the envelope must be a pinned-key proof whose key, and the key derived from
+`outerArtifact`, equal the `shrinker` pin in `pins`. -/
 @[extern "rs_stark_shrinker_verify_aiur"]
 opaque verifyAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
-  (hop1Artifact : @& String) (expectedHop1Digest : @& ByteArray)
-  (hop1LayoutPath : @& String)
+  (hop1Artifact hop1LayoutPath : @& String)
   (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
-  (wideExportBin wideExportCache : @& String) : IO String
+  (wideExportBin wideExportCache : @& String)
+  (pins : @& String) (devKeys : Bool) : IO String
+
+/-- The `shrinker` lines of `tools/formal-aiur.keys`, derived from the
+recursive verifier artifact `outerArtifact` (which must hash to
+`expectedOuterDigest`): one key of the pinned configuration per admitted
+`(mode, profile)`. Builds each outer system on the CPU without proving. -/
+@[extern "rs_stark_shrinker_aiur_pins"]
+opaque aiurPinLines (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray) :
+  IO String
 
 /-- Shrink an inner Protocol `v6` proof (a `Catalog` root) into a
 self-verified `IXSTARK6\0` v1 envelope under `--stark-128` (`isZk = false`) or `--stark-128-zk` (`isZk = true`)

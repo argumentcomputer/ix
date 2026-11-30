@@ -33,6 +33,9 @@ structure Options where
   out : Option String := none
   fresh : Bool := false
   aiur : Option AiurCompression.Options := none
+  /-- Shrink with unpinned development keys (`--dev-keys`) and mark the proof
+  as a development proof. -/
+  devKeys : Bool := false
 
 /-- Resolve `--curve`, `--bn254`, and `--bls12-381` flags cleanly, rejecting
 conflicting or unknown curve selections. -/
@@ -77,6 +80,8 @@ def finalOf : String → Except String Bool
 for KZG, the Aiur artifacts, keys and setup agree. Returns the setup
 description. -/
 def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
+  if opts.devKeys && opts.stark.isNone then
+    throw <| IO.userError "--dev-keys requires --stark-128 or --stark-128-zk"
   if let some zk := opts.stark then
     if opts.aiur.isSome then
       throw <| IO.userError "--aiur-gl / --aiur-chain cannot be combined with --stark-128 / --stark-128-zk"
@@ -138,11 +143,16 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
   return (l3, l3ProofBytes)
 
 /-- Shrink the aggregate root `addr` into an `IXSTARK6\0` envelope: a
-`CheckEnv` root with the Lean-compiled Aiur shrinker (v3; two hops when a
-`CompressWrap` package is configured, `StarkShrinker.resolveAiurArtifacts`),
-a `Catalog` root with the standalone `.ixa` Aiur shrinker (v1). -/
+`CheckEnv` root with the Lean-compiled Aiur shrinker (v3), a `Catalog` root
+with the standalone `.ixa` Aiur shrinker (v1). The v3 shrink runs in its
+pinned configuration over the pinned recursive verifier artifact and checks
+its key against `tools/formal-aiur.keys`; with `devKeys` it instead takes
+packages and lowering from the environment (`StarkShrinker.resolveAiurArtifacts`,
+`StarkShrinker.resolveWideExport`; two hops when a `CompressWrap` package is
+configured) and marks the proof as a development proof. -/
 private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (setup : String) (vk statement : ByteArray) (isZk compact : Bool) : IO ByteArray := do
+    (setup : String) (vk statement : ByteArray) (isZk compact devKeys : Bool) :
+    IO ByteArray := do
   let (hasDevice, device) := match (p.flag? "gpu-device").map (·.as! Nat) with
     | some d => (true, d.toUInt32)
     | none => (false, (0 : UInt32))
@@ -151,20 +161,30 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
   let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
   match wrapper.claim with
   | .checkEnv .. =>
-    let root? ← try some <$> FormalAiur.repoRoot catch _ => pure none
-    let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
-    let (outerPath, outerDigest, hop1Path, hop1Digest, hop1Layout) ←
-      StarkShrinker.resolveAiurArtifacts verifierPath pinnedDigest true
+    let (outerPath, outerDigest, hop1Path, hop1Layout, wideBin, wideCache) ← if devKeys then
+        IO.eprintln StarkShrinker.devKeysWarning
+        let root? ← try some <$> FormalAiur.repoRoot catch _ => pure none
+        let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+        let (outerPath, hop1Path, hop1Layout) ←
+          StarkShrinker.resolveAiurArtifacts verifierPath true
+        pure (outerPath, ByteArray.empty, hop1Path, hop1Layout, wideBin, wideCache)
+      else
+        StarkShrinker.noteIgnoredDevVariables
+        pure (verifierPath, pinnedDigest, "", "", "", "")
     Compression.releaseGpuMemory
     let hopsLabel := if hop1Path.isEmpty then "1-hop Aiur v3"
       else "2-hop Aiur v3 (CompressWrap -> StarkShrink)"
-    IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [{hopsLabel}]."
+    let keysLabel := if devKeys then "unpinned development keys" else "pinned keys"
+    IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [{hopsLabel}, {keysLabel}]."
     StarkShrinker.shrinkAiurRaw
-      outerPath outerDigest hop1Path hop1Digest hop1Layout
+      outerPath outerDigest hop1Path hop1Layout
       vk statement rawAggr
       isZk compact hasDevice device
-      wideBin wideCache
+      wideBin wideCache StarkShrinker.pinText devKeys
   | .catalog _ =>
+    if devKeys then
+      throw <| IO.userError "--dev-keys applies only to CheckEnv roots (IXSTARK6 v3); \
+        Catalog roots shrink with the standalone v1 shrinker against the pinned verifier artifact"
     IO.eprintln s!"Shrinking catalog aggregate root {addr} with {setup} [standalone Aiur v1]."
     StarkShrinker.shrinkRaw verifierPath pinnedDigest vk statement rawAggr
       isZk compact hasDevice device
@@ -181,7 +201,8 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let ctx ← FormalAggregate.context p
   let statement := FormalAggregate.statementBytes ctx.toKeys wrapper.claim
   let proof ← match opts.stark, opts.aiur with
-    | some zk, _ => shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact
+    | some zk, _ =>
+      shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact opts.devKeys
     | none, none => throw (IO.userError Compression.stagesRequired)
     | none, some aiur => do
       Compression.checkClaim (Ix.Claim.ser wrapper.claim) statement
@@ -224,7 +245,8 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       fresh := p.hasFlag "fresh"
       devKzgSrs := p.hasFlag "dev-kzg-srs"
       out := (p.flag? "out").map (·.as! String)
-      aiur }
+      aiur
+      devKeys := p.hasFlag "dev-keys" }
     let input := p.positionalArg! "proof" |>.as! String
     -- Without Aiur artifacts the options are checked before the input is read;
     -- the Aiur preflight, which loads the pinned artifacts and keys, runs only
@@ -281,9 +303,10 @@ def compressCmd : Cli.Cmd := `[Cli|
     "curve" : String; "Pairing curve backend: bn254 (default, ~100b classical / 0b PQ, Ignition SRS) or bls12-381 (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS). With --aiur-stages it must match the manifest's curve."
     "bn254"; "Use the BN254 pairing curve backend (default, ~100b classical / 0b PQ, Ignition SRS)."
     "bls12-381"; "Use the BLS12-381 pairing curve backend (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS); only with --aiur-stages."
-    "stark-128"; "Endpoint 1: shrink into a compact (~361-405 KiB) transparent Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK): CheckEnv roots with the Lean-compiled Aiur shrinker (IXSTARK6 v3), Catalog roots with the standalone .ixa Aiur shrinker (IXSTARK6 v1). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3. Packages: IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT (pinned by *_DIGEST when set; 2 hops for CheckEnv when one is set), else the recursive verifier artifact. Lowering: IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, else compiled-trace."
+    "stark-128"; "Endpoint 1: shrink into a compact (~361-405 KiB) transparent Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK): CheckEnv roots with the Lean-compiled Aiur shrinker (IXSTARK6 v3), Catalog roots with the standalone .ixa Aiur shrinker (IXSTARK6 v1). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3. CheckEnv roots shrink in one hop over the recursive verifier artifact with compiled-trace lowering, and the derived shrinker key must equal its pin in tools/formal-aiur.keys (--dev-keys lifts this)."
     "stark-128-zk"; "Endpoint 1: as --stark-128 with Protocol v6-zk (Fp^3, zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Security level as --stark-128."
     "compact"; "With --stark-128 or --stark-128-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8) instead of COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24)."
+    "dev-keys"; "With --stark-128 / --stark-128-zk on a CheckEnv root: do not check the shrinker key against tools/formal-aiur.keys, honour IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT (2 hops when one is set) and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, and mark the proof as a development proof, which only `ix verify --dev-keys` accepts."
     "aiur-shrinker"; "Deprecated and ignored: --stark-128 / --stark-128-zk always use the Aiur shrinker."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`)."
     "allow-custom-binding"; "Compress a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."
