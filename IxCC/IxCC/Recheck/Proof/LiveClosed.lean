@@ -152,6 +152,150 @@ private theorem safeVal_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevan
   · exact .lit n
   · exact .irr ..
 
+private theorem arrayForceSlots_mem {op : ArrayOp} {args : List Slot} {sα : Slot} {toForce : List Slot}
+    (h : Program.arrayForceSlots op args = some (sα, toForce)) : ∀ s ∈ toForce, s ∈ args := by
+  cases args with
+  | nil => simp [Program.arrayForceSlots] at h
+  | cons a0 rest =>
+    cases op with
+    | set =>
+      cases rest with
+      | cons s1 r1 => cases r1 with
+        | cons s2 r2 => cases r2 with
+          | cons s3 r3 => cases r3 with
+            | cons s4 r4 => cases r4 with
+              | nil =>
+                simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+                obtain ⟨-, rfl⟩ := h
+                intro s hs; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs ⊢
+                rcases hs with rfl | rfl | rfl <;> simp
+              | cons _ _ => simp [Program.arrayForceSlots] at h
+            | nil => simp [Program.arrayForceSlots] at h
+          | nil => simp [Program.arrayForceSlots] at h
+        | nil => simp [Program.arrayForceSlots] at h
+      | nil => simp [Program.arrayForceSlots] at h
+    | emptyWithCapacity | size | getInternal | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
+      simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      intro s hs; exact List.mem_cons_of_mem _ hs
+
+private theorem limbForceSlots_mem {op : LimbOp} {args toForce : List Slot}
+    (h : Program.limbForceSlots op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
+  cases op with
+  | divWide64 =>
+    cases args with
+    | cons s0 r1 => cases r1 with
+      | cons s1 r2 => cases r2 with
+        | cons s2 r3 => cases r3 with
+          | cons s3 r4 => cases r4 with
+            | nil =>
+              simp only [Program.limbForceSlots, Option.some.injEq] at h; subst h
+              intro s hs; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs ⊢
+              rcases hs with rfl | rfl | rfl <;> simp
+            | cons _ _ => simp [Program.limbForceSlots] at h
+          | nil => simp [Program.limbForceSlots] at h
+        | nil => simp [Program.limbForceSlots] at h
+      | nil => simp [Program.limbForceSlots] at h
+    | nil => simp [Program.limbForceSlots] at h
+  | clz64 | mulWide64 | addCarry64 | subBorrow64 =>
+    simp only [Program.limbForceSlots, Option.some.injEq] at h; subst h
+    intro s hs; exact hs
+
+private theorem safeVal_asList {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked} :
+    ∀ {v : Value} {xs : List Value}, SafeVal p ann ch v → p.asList? v = some xs →
+      ∀ x ∈ xs, SafeVal p ann ch x
+  | .con _ _ [_] [], _, _, h => by
+    simp only [Program.asList?] at h; split at h
+    · cases h; intro _ hm; cases hm
+    · cases h
+  | .con _ _ [_] [hdv, tl], _, hs, h => by
+    simp only [Program.asList?] at h; split at h
+    · obtain ⟨xs', htl, rfl⟩ := Option.map_eq_some_iff.1 h
+      cases hs with
+      | con hfs =>
+        have hhd := hfs hdv (List.mem_cons_self ..)
+        have htl' := safeVal_asList (hfs tl (List.mem_cons_of_mem _ (List.mem_cons_self ..))) htl
+        intro x hx; simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx'; exact hhd; exact htl' x hx'
+    · cases h
+  | .con _ _ [] _, _, _, h | .con _ _ (_ :: _ :: _) _, _, _, h
+  | .con _ _ [_] [_], _, _, h | .con _ _ [_] (_ :: _ :: _ :: _), _, _, h
+  | .lit _, _, _, h | .str _, _, _, h | .clo .., _, _, h
+  | .pap .., _, _, h | .irr .., _, _, h => by simp [Program.asList?] at h
+
+private theorem safeVal_asArray {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {a : Value} {xs : List Value} (hs : SafeVal p ann ch a) (ha : p.asArray? a = some xs) :
+    ∀ x ∈ xs, SafeVal p ann ch x := by
+  cases a with
+  | con _ _ ps fs =>
+    cases ps with
+    | cons _ ps' => cases ps' with
+      | nil => cases fs with
+        | cons lv fs' => cases fs' with
+          | nil =>
+            simp only [Program.asArray?] at ha; split at ha
+            · cases hs with
+              | con hfs => exact safeVal_asList (hfs lv (List.mem_cons_self ..)) ha
+            · cases ha
+          | cons _ _ => simp [Program.asArray?] at ha
+        | nil => simp [Program.asArray?] at ha
+      | cons _ _ => simp [Program.asArray?] at ha
+    | nil => simp [Program.asArray?] at ha
+  | _ => simp [Program.asArray?] at ha
+
+private theorem safeVal_mkList {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked} {sα : Slot} :
+    ∀ {xs : List Value} {v : Value}, (∀ x ∈ xs, SafeVal p ann ch x) →
+      p.mkList? sα xs = some v → SafeVal p ann ch v
+  | [], _, _, h => by
+    unfold Program.mkList? at h
+    cases h1 : p.known.listNil with
+    | none => simp [h1] at h
+    | some _ => simp only [h1, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at h; subst h; exact .con (fun _ hm => by cases hm)
+  | x :: xs, _, hxs, h => by
+    unfold Program.mkList? at h
+    cases h1 : p.known.listCons with
+    | none => simp [h1] at h
+    | some _ =>
+      simp only [h1, Bind.bind, Option.bind] at h
+      cases h2 : p.mkList? sα xs with
+      | none => simp [h2] at h
+      | some tl =>
+        simp only [h2, Option.pure_def, Option.some.injEq] at h; subst h
+        have htl := safeVal_mkList (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) h2
+        refine .con fun y hy => ?_
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl | rfl
+        · exact hxs y (List.mem_cons_self ..)
+        · exact htl
+
+private theorem safeVal_mkArray {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {sα : Slot} {xs : List Value} {v : Value} (hxs : ∀ x ∈ xs, SafeVal p ann ch x)
+    (h : p.mkArray? sα xs = some v) : SafeVal p ann ch v := by
+  unfold Program.mkArray? at h
+  cases h1 : p.known.arrayMk with
+  | none => simp [h1] at h
+  | some _ =>
+    simp only [h1, Bind.bind, Option.bind] at h
+    cases h2 : p.mkList? sα xs with
+    | none => simp [h2] at h
+    | some lv =>
+      simp only [h2, Option.pure_def, Option.some.injEq] at h; subst h
+      refine .con fun y hy => ?_
+      simp only [List.mem_singleton] at hy; subst hy
+      exact safeVal_mkList hxs h2
+
+private theorem safeVal_mkProd {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {cA cB : CId} {va vb v : Value} (ha : SafeVal p ann ch va) (hb : SafeVal p ann ch vb)
+    (h : p.mkProd? cA cB va vb = some v) : SafeVal p ann ch v := by
+  unfold Program.mkProd? at h
+  cases h1 : p.known.prodMk with
+  | none => simp [h1] at h
+  | some _ =>
+    simp only [h1, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at h; subst h
+    refine .con fun y hy => ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with rfl | rfl <;> assumption
+
 private theorem safe_getD {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
     {args : List Slot} (hargs : ∀ s ∈ args, SafeSlot p ann ch s) (i : Nat) :
     SafeSlot p ann ch (args.getD i default) := by
@@ -387,6 +531,8 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           cases e with
           | prim op => exact ihStep (Step.prim hres) (hStep _ (Step.prim hres)) v hv
           | word w op thm => exact ihStep (Step.word hres) (hStep _ (Step.word hres)) v hv
+          | array op thm => exact ihStep (Step.array hres) (hStep _ (Step.array hres)) v hv
+          | limb op thm => exact ihStep (Step.limb hres) (hStep _ (Step.limb hres)) v hv
           | csimp g vs thm =>
             cases k with
             | zero => cases hv
@@ -791,6 +937,50 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
               exact safeVal_mkWord hm
           | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact .lit n
           | dec b => simp [Program.wordResult] at hr0
+        | array op =>
+          have hStep : ∀ c', Step p (.fire k (.array op) ls args) c' → SafeState p ann ch c' := by
+            intro c' hstep
+            cases hstep with
+            | arrayArgs hfs =>
+              have hpre' := hsp _ (Step.arrayArgs hfs) (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
+              exact Or.inl ⟨hpre', fun s hs => hsafe s (arrayForceSlots_mem hfs s hs)⟩
+          refine ⟨fun v hv => ?_, hStep⟩
+          rw [fire_array] at hv
+          cases hfs : Program.arrayForceSlots op args with
+          | none => simp [hfs] at hv
+          | some pair =>
+            obtain ⟨sα, toForce⟩ := pair
+            rw [hfs] at hv; dsimp only at hv
+            obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
+            have hvs : ∀ x ∈ vs, SafeVal p ann ch x :=
+              ihStep (Step.arrayArgs hfs) (hStep _ (Step.arrayArgs hfs)) vs hfa
+            rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+            · exact .lit n
+            · exact safeVal_asArray (hvs a ha) has v hx
+            · exact hvs v hvmem
+            · refine safeVal_mkArray (fun y hy => ?_) hm
+              rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩
+              · exact hvs y h1
+              · exact safeVal_asArray (hvs a ha) has y hy'
+        | limb op =>
+          have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → SafeState p ann ch c' := by
+            intro c' hstep
+            cases hstep with
+            | limbArgs hfs =>
+              have hpre' := hsp _ (Step.limbArgs hfs) (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
+              exact Or.inl ⟨hpre', fun s hs => hsafe s (limbForceSlots_mem hfs s hs)⟩
+          refine ⟨fun v hv => ?_, hStep⟩
+          rw [fire_limb] at hv
+          cases hfs : Program.limbForceSlots op args with
+          | none => simp [hfs] at hv
+          | some toForce =>
+            rw [hfs] at hv; dsimp only at hv
+            obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+            rcases limbValue_ok hv with ⟨n, hm⟩ | ⟨cA, cB, va, vb, n1, n2, h1, h2, hp⟩ |
+              ⟨cA, cB, va, n1, cb0, h1, hp⟩
+            · exact safeVal_mkWord hm
+            · exact safeVal_mkProd (safeVal_mkWord h1) (safeVal_mkWord h2) hp
+            · exact safeVal_mkProd (safeVal_mkWord h1) (.con (fun _ h => by cases h)) hp
       | force k s =>
         cases hsafe with
         | val hv =>
@@ -1060,6 +1250,8 @@ def headIgnoresAt (p : Program) (ann : Relevance.Ann) :
         | none => false
     | some (.prim _) => false
     | some (.word ..) => false
+    | some (.array op _) => decide (n < op.srcArity) && !headReadsWith (fun _ => none) (fun _ => none) (.array op) n
+    | some (.limb op _) => decide (n < op.srcArity) && !headReadsWith (fun _ => none) (fun _ => none) (.limb op) n
     | none =>
       match p.decl? c with
       | some (.defn .defn .safe _ _ body) =>
@@ -1374,7 +1566,9 @@ private theorem headIgnoresAt_special {p : Program} {ann : Relevance.Ann}
   simp only [List.nil_append, Sem.Result.ok.injEq] at he
   subst he
   have hl := slotsOf_length p k2 ls ρ _ _ hss
-  exact ⟨c, cr, r, hc, hcr', by rw [hl]; exact hrp, by rw [← hag.irr]; exact hirrP⟩
+  cases h <;> first
+    | (cases hc; exact ⟨c, cr, r, rfl, hcr', by rw [hl]; exact hrp, by rw [← hag.irr]; exact hirrP⟩)
+    | cases hc
 
 private theorem evalConst_applySpine_ignoresAt {p : Program} {ann : Relevance.Ann} :
     ∀ (fuel : Nat) {k1 k2 : Nat} {ls ls' : Levels} {ρ : Env} {c : CId} {q : Profile}
@@ -1427,6 +1621,30 @@ private theorem evalConst_applySpine_ignoresAt {p : Program} {ann : Relevance.An
             exact headIgnoresAt_special (h := .cases c) rfl hag h.1 ⟨cr, r, hcr, hrp, h.2⟩ hv0 he
       | prim _ => cases h
       | word _ _ _ => cases h
+      | array op _ =>
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+        dsimp only at hv0
+        have hlt : args.length < p.headArity (.array op) := h.1
+        have hne : (p.headArity (.array op) == 0) = false := by simp; omega
+        rw [headValue_eq, hne] at hv0
+        simp only [Bool.false_eq_true, ite_false, Sem.Result.ok.injEq] at hv0; subst hv0
+        rw [applySpine_pap_lt p k2 ls ρ (.array op) ls' [] args (by simpa using hlt)] at he
+        obtain ⟨ss, hss, he⟩ := bind_ok_inv he
+        simp only [List.nil_append, Sem.Result.ok.injEq] at he; subst he
+        have hl := slotsOf_length p k2 ls ρ _ _ hss
+        simpa [IgnoresNext, HeadIgnores, hl] using h.2
+      | limb op _ =>
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+        dsimp only at hv0
+        have hlt : args.length < p.headArity (.limb op) := h.1
+        have hne : (p.headArity (.limb op) == 0) = false := by simp; omega
+        rw [headValue_eq, hne] at hv0
+        simp only [Bool.false_eq_true, ite_false, Sem.Result.ok.injEq] at hv0; subst hv0
+        rw [applySpine_pap_lt p k2 ls ρ (.limb op) ls' [] args (by simpa using hlt)] at he
+        obtain ⟨ss, hss, he⟩ := bind_ok_inv he
+        simp only [List.nil_append, Sem.Result.ok.injEq] at he; subst he
+        have hl := slotsOf_length p k2 ls ρ _ _ hss
+        simpa [IgnoresNext, HeadIgnores, hl] using h.2
     | none =>
       rw [hres] at h hv0
       cases hd : p.decl? c with
@@ -1913,8 +2131,10 @@ private theorem goodFrame_arg {p : Program} {ann : Relevance.Ann} {ch : Relevanc
     · exact h'
 
 private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
-    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached) {w : Width} {op : WordOp} {thm : CId}
-    (hres : p.table.resolveOf c = some (.word w op thm)) {w' : Width} {n : Nat} {v : Value}
+    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached)
+    (hwl : (∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
+           (∃ op thm, p.table.resolveOf c = some (.limb op thm)))
+    {w' : Width} {n : Nat} {v : Value}
     (hm : p.mkWord? w' n = some v) :
     GoodVal p ann ch v ∧ SortWhole p ann v := by
   cases h1 : p.wordCtor? w' with
@@ -1929,7 +2149,7 @@ private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.
         simp [Program.mkWord?, h1, h2, h3] at hm
         subst hm
         obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, -⟩ :=
-          hf.canon.finProof c hc w op thm hres fin h3
+          hf.canon.finProof c hc hwl fin h3
         refine ⟨.con ⟨fun i v hi hirr => ?_, fun i v hi hirr => ?_⟩ (fun v1 hv1 => ?_) (fun v1 hv1 => ?_), sortWhole_con⟩
         · cases i with
           | zero => cases hi; simp [Value.isIrr] at hirr
@@ -1965,6 +2185,147 @@ private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.
               · exact sortWhole_irr
           · simp only [List.mem_singleton] at hv2; subst hv2; exact sortWhole_con
         · simp only [List.mem_singleton] at hv1; subst hv1; exact sortWhole_con
+
+private theorem good_asList {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked} :
+    ∀ {v : Value} {xs : List Value}, GoodVal p ann ch v → p.asList? v = some xs →
+      ∀ x ∈ xs, GoodVal p ann ch x ∧ SortWhole p ann x
+  | .con _ _ [_] [], _, _, h => by
+    simp only [Program.asList?] at h; split at h
+    · cases h; intro _ hm; cases hm
+    · cases h
+  | .con _ _ [_] [hdv, tl], _, hg, h => by
+    simp only [Program.asList?] at h; split at h
+    · obtain ⟨xs', htl, rfl⟩ := Option.map_eq_some_iff.1 h
+      cases hg with
+      | con _ hfs hws =>
+        have hhd : GoodVal p ann ch hdv ∧ SortWhole p ann hdv :=
+          ⟨hfs hdv (List.mem_cons_self ..), hws hdv (List.mem_cons_self ..)⟩
+        have htl' := good_asList (hfs tl (List.mem_cons_of_mem _ (List.mem_cons_self ..))) htl
+        intro x hx; simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx'; exact hhd; exact htl' x hx'
+    · cases h
+  | .con _ _ [] _, _, _, h | .con _ _ (_ :: _ :: _) _, _, _, h
+  | .con _ _ [_] [_], _, _, h | .con _ _ [_] (_ :: _ :: _ :: _), _, _, h
+  | .lit _, _, _, h | .str _, _, _, h | .clo .., _, _, h
+  | .pap .., _, _, h | .irr .., _, _, h => by simp [Program.asList?] at h
+
+private theorem good_asArray {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {a : Value} {xs : List Value} (hg : GoodVal p ann ch a) (ha : p.asArray? a = some xs) :
+    ∀ x ∈ xs, GoodVal p ann ch x ∧ SortWhole p ann x := by
+  cases a with
+  | con _ _ ps fs =>
+    cases ps with
+    | cons _ ps' => cases ps' with
+      | nil => cases fs with
+        | cons lv fs' => cases fs' with
+          | nil =>
+            simp only [Program.asArray?] at ha; split at ha
+            · cases hg with
+              | con _ hfs _ => exact good_asList (hfs lv (List.mem_cons_self ..)) ha
+            · cases ha
+          | cons _ _ => simp [Program.asArray?] at ha
+        | nil => simp [Program.asArray?] at ha
+      | cons _ _ => simp [Program.asArray?] at ha
+    | nil => simp [Program.asArray?] at ha
+  | _ => simp [Program.asArray?] at ha
+
+private theorem good_mkList {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached) {op : ArrayOp} {thm : CId}
+    (hres : p.table.resolveOf c = some (.array op thm)) {sα : Slot} :
+    ∀ {xs : List Value} {v : Value},
+      (∀ x ∈ xs, GoodVal p ann ch x ∧ SortWhole p ann x) →
+      p.mkList? sα xs = some v →
+      GoodVal p ann ch v ∧ SortWhole p ann v ∧ v.isIrr = false
+  | [], _, _, h => by
+    unfold Program.mkList? at h
+    cases h1 : p.known.listNil with
+    | none => simp [h1] at h
+    | some _ =>
+      simp only [h1, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at h; subst h
+      exact ⟨.con ⟨fun _ _ hi => by simp at hi, fun _ _ hi => by simp at hi⟩
+        (fun _ hm => by cases hm) (fun _ hm => by cases hm), sortWhole_con, rfl⟩
+  | x :: xs, _, hxs, h => by
+    unfold Program.mkList? at h
+    cases h1 : p.known.listCons with
+    | none => simp [h1] at h
+    | some lc =>
+      simp only [h1, Bind.bind, Option.bind] at h
+      cases h2 : p.mkList? sα xs with
+      | none => simp [h2] at h
+      | some tl =>
+        simp only [h2, Option.pure_def, Option.some.injEq] at h; subst h
+        obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdlc⟩, -⟩ := hf.canon.arrListCons c hc op thm hres lc h1
+        obtain ⟨htlg, htlw, -⟩ := good_mkList hf hc hres (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) h2
+        refine ⟨.con ⟨fun i v hi hirr sf' lv' ind' cidx' np' nf' ty' hd' => ?_,
+            fun i v hi hirr hiq => ?_⟩ (fun y hy => ?_) (fun y hy => ?_), sortWhole_con, rfl⟩
+        · rw [hdlc] at hd'
+          simp only [Option.some.injEq, Decl.ctor.injEq] at hd'
+          obtain ⟨-, -, -, -, -, rfl, -⟩ := hd'
+          have hlt := (List.getElem?_eq_some_iff.1 hi).1
+          simpa using hlt
+        · obtain ⟨lv', ty', hdq⟩ := decl_of_isQuotCtor hiq
+          rw [hdlc] at hdq; cases hdq
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+          rcases hy with rfl | rfl; exact (hxs y (List.mem_cons_self ..)).1; exact htlg
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+          rcases hy with rfl | rfl; exact (hxs y (List.mem_cons_self ..)).2; exact htlw
+
+private theorem good_mkArray {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached) {op : ArrayOp} {thm : CId}
+    (hres : p.table.resolveOf c = some (.array op thm)) {sα : Slot}
+    {xs : List Value} {v : Value} (hxs : ∀ x ∈ xs, GoodVal p ann ch x ∧ SortWhole p ann x)
+    (h : p.mkArray? sα xs = some v) : GoodVal p ann ch v ∧ SortWhole p ann v := by
+  unfold Program.mkArray? at h
+  cases h1 : p.known.arrayMk with
+  | none => simp [h1] at h
+  | some _ =>
+    simp only [h1, Bind.bind, Option.bind] at h
+    cases h2 : p.mkList? sα xs with
+    | none => simp [h2] at h
+    | some lv =>
+      simp only [h2, Option.pure_def, Option.some.injEq] at h; subst h
+      obtain ⟨hlg, hlw, hlnirr⟩ := good_mkList hf hc hres hxs h2
+      refine ⟨.con ⟨fun i y hi hirr => ?_, fun i y hi hirr => ?_⟩ (fun y hy => ?_) (fun y hy => ?_), sortWhole_con⟩
+      · cases i with
+        | zero => cases hi; rw [hlnirr] at hirr; cases hirr
+        | succ _ => simp at hi
+      · cases i with
+        | zero => cases hi; rw [hlnirr] at hirr; cases hirr
+        | succ _ => simp at hi
+      · simp only [List.mem_singleton] at hy; subst hy; exact hlg
+      · simp only [List.mem_singleton] at hy; subst hy; exact hlw
+
+private theorem good_mkProd {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {cA cB : CId} {va vb v : Value}
+    (ha : GoodVal p ann ch va ∧ SortWhole p ann va) (han : va.isIrr = false)
+    (hb : GoodVal p ann ch vb ∧ SortWhole p ann vb) (hbn : vb.isIrr = false)
+    (h : p.mkProd? cA cB va vb = some v) : GoodVal p ann ch v ∧ SortWhole p ann v := by
+  unfold Program.mkProd? at h
+  cases h1 : p.known.prodMk with
+  | none => simp [h1] at h
+  | some _ =>
+    simp only [h1, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at h; subst h
+    refine ⟨.con ⟨fun i y hi hirr => ?_, fun i y hi hirr => ?_⟩ (fun y hy => ?_) (fun y hy => ?_), sortWhole_con⟩
+    · rcases i with _ | _ | _
+      · cases hi; rw [han] at hirr; cases hirr
+      · cases hi; rw [hbn] at hirr; cases hirr
+      · simp at hi
+    · rcases i with _ | _ | _
+      · cases hi; rw [han] at hirr; cases hirr
+      · cases hi; rw [hbn] at hirr; cases hirr
+      · simp at hi
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl; exact ha.1; exact hb.1
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl; exact ha.2; exact hb.2
+
+private theorem mkWord_isIrr_false {p : Program} {w : Width} {n : Nat} {v : Value}
+    (h : p.mkWord? w n = some v) : v.isIrr = false := by
+  unfold Program.mkWord? at h
+  cases h1 : p.wordCtor? w <;> simp [h1] at h
+  cases h2 : p.known.bitVecOfFin <;> simp [h2] at h
+  cases h3 : p.known.finMk <;> simp [h3] at h
+  subst h; rfl
 
 private theorem good_getD {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
     {args : List Slot} (hargs : ∀ s ∈ args, GoodSlot p ann ch s) (i : Nat) :
@@ -2408,7 +2769,9 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
         obtain ⟨htermOk, hcsimpNoDrop⟩ := hinstsAll (c0, q) hinst
         have hseen : ∀ h, specialHead? p c0 = some h → headConst? h = some c0 → HeadSeen p ch ls h :=
           fun h hsp hc => ⟨fun c' hc' => by rw [hc] at hc'; cases hc'; exact ⟨hsp, q, hag, hinst⟩,
-            fun _ _ hw => by subst hw; simp [headConst?] at hc⟩
+            fun _ _ hw => by subst hw; simp [headConst?] at hc,
+            fun _ ha => by subst ha; simp [headConst?] at hc,
+            fun _ hl => by subst hl; simp [headConst?] at hc⟩
         have hbody : ∀ key t, key ∈ p.runtimeKeys c0 → p.termOf key = some t →
             GoodFrame p ann ch ls [] t ∧ SortWholeTerm p ann t := by
           intro key t hk ht
@@ -2431,8 +2794,10 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
         have hStep : ∀ c', Step p (.evalConst k ls c0) c' → GoodCall p ann ch c' := by
           intro c' hstep
           cases hstep with
-          | prim _ => exact ⟨fun _ hc' => by simp [headConst?] at hc', fun _ _ hw => by cases hw⟩
-          | word hres => exact ⟨fun _ hc' => by simp [headConst?] at hc', fun _ _ hw => by cases hw; exact ⟨c0, hreached, _, hres⟩⟩
+          | prim _ => exact ⟨(fun _ hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw), (fun _ ha => by cases ha), (fun _ hl => by cases hl)⟩
+          | word hres => exact ⟨(fun _ hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw; exact ⟨c0, hreached, _, hres⟩), (fun _ ha => by cases ha), (fun _ hl => by cases hl)⟩
+          | array hres => exact ⟨(fun _ hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw), (fun _ ha => by cases ha; exact ⟨c0, hreached, _, hres⟩), (fun _ hl => by cases hl)⟩
+          | limb hres => exact ⟨(fun _ hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw), (fun _ ha => by cases ha), (fun _ hl => by cases hl; exact ⟨c0, hreached, _, hres⟩)⟩
           | csimp hres => exact (hcsimp _ _ _ hres).1
           | eqn hres => exact (hbody (.eqn c0) _ (by simp [Program.runtimeKeys, hres]) (by simp [Program.termOf, hres])).1
           | case hres => exact hseen _ (by simp [specialHead?, hres]) rfl
@@ -2453,6 +2818,12 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
           | word w op thm =>
             have hp := ihStep (Step.word hres) (hStep _ (Step.word hres)) v hv
+            exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
+          | array op thm =>
+            have hp := ihStep (Step.array hres) (hStep _ (Step.array hres)) v hv
+            exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
+          | limb op thm =>
+            have hp := ihStep (Step.limb hres) (hStep _ (Step.limb hres)) v hv
             exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
           | csimp g vs thm =>
             cases k with
@@ -2913,7 +3284,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
               obtain ⟨c0, rfl⟩ := boolValue_ok hv
               exact ⟨.con ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h⟩ (fun _ hm => by cases hm) (fun _ hm => by cases hm), sortWhole_con⟩
       | word w op =>
-        obtain ⟨c0, hc0, thm, hres⟩ := hseen.2 w op rfl
+        obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.1 w op rfl
         have hStep : ∀ c', Step p (.fire k (.word w op) ls args) c' → GoodCall p ann ch c' := by
           intro c' hstep; cases hstep; exact hargs
         refine ⟨fun v hv => ?_, hStep⟩
@@ -2929,9 +3300,54 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             rw [hm] at hr0
             simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
             subst hr0
-            exact good_mkWord hf hc0 hres hm
+            exact good_mkWord hf hc0 (Or.inl ⟨w, op, thm, hres⟩) hm
         | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact ⟨.lit n, sortWhole_lit⟩
         | dec b => simp [Program.wordResult] at hr0
+      | array op =>
+        obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.2.1 op rfl
+        have hStep : ∀ c', Step p (.fire k (.array op) ls args) c' → GoodCall p ann ch c' := by
+          intro c' hstep
+          cases hstep with
+          | arrayArgs hfs => exact fun s hs => hargs s (arrayForceSlots_mem hfs s hs)
+        refine ⟨fun v hv => ?_, hStep⟩
+        rw [fire_array] at hv
+        cases hfs : Program.arrayForceSlots op args with
+        | none => simp [hfs] at hv
+        | some pair =>
+          obtain ⟨sα, toForce⟩ := pair
+          rw [hfs] at hv; dsimp only at hv
+          obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
+          have hvs : ∀ x ∈ vs, GoodVal p ann ch x ∧ SortWhole p ann x :=
+            ihStep (Step.arrayArgs hfs) (hStep _ (Step.arrayArgs hfs)) vs hfa
+          rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+          · exact ⟨.lit n, sortWhole_lit⟩
+          · exact good_asArray (hvs a ha).1 has v hx
+          · exact hvs v hvmem
+          · refine good_mkArray hf hc0 hres (fun y hy => ?_) hm
+            rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩
+            · exact hvs y h1
+            · exact good_asArray (hvs a ha).1 has y hy'
+      | limb op =>
+        obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.2.2 op rfl
+        have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → GoodCall p ann ch c' := by
+          intro c' hstep
+          cases hstep with
+          | limbArgs hfs => exact fun s hs => hargs s (limbForceSlots_mem hfs s hs)
+        have hword : ∀ n t, p.mkWord? .w64 n = some t → GoodVal p ann ch t ∧ SortWhole p ann t :=
+          fun n t hm => good_mkWord hf hc0 (Or.inr ⟨op, thm, hres⟩) hm
+        refine ⟨fun v hv => ?_, hStep⟩
+        rw [fire_limb] at hv
+        cases hfs : Program.limbForceSlots op args with
+        | none => simp [hfs] at hv
+        | some toForce =>
+          rw [hfs] at hv; dsimp only at hv
+          obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+          rcases limbValue_ok hv with ⟨n, hm⟩ | ⟨cA, cB, va, vb, n1, n2, h1, h2, hp⟩ |
+            ⟨cA, cB, va, n1, cb0, h1, hp⟩
+          · exact hword n v hm
+          · exact good_mkProd (hword n1 va h1) (mkWord_isIrr_false h1) (hword n2 vb h2) (mkWord_isIrr_false h2) hp
+          · exact good_mkProd (hword n1 va h1) (mkWord_isIrr_false h1)
+              ⟨.con ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h⟩ (fun _ hm => by cases hm) (fun _ hm => by cases hm), sortWhole_con⟩ rfl hp
     | force k s =>
       cases hgood with
       | val hgv hw =>

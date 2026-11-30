@@ -1338,6 +1338,7 @@
     "IxCCTests.Grounding.LetWit",
     "IxCCTests.Grounding.Words",
     "IxCCTests.Grounding.Pc",
+    "IxCCTests.Grounding.BigNat",
     "IxCCTests.Grounding.Pipeline"]},
   "IxCCTests.Grounding.LetWit":
   {"path": "IxCCTests/Grounding/LetWit.lean",
@@ -1359,6 +1360,16 @@
   "IxCCTests.Grounding.CaseEmpty":
   {"path": "IxCCTests/Grounding/CaseEmpty.lean",
    "imports": ["IxCCTests.Grounding.GradedHead"]},
+  "IxCCTests.Grounding.BigNat":
+  {"path": "IxCCTests/Grounding/BigNat.lean",
+   "imports":
+   ["IxCC.BigNat.Bootstrap",
+    "IxCC.BigNat.Entry",
+    "IxCC.Recheck.Produce",
+    "IxCCGrounding.BigNatRoot",
+    "IxCCGrounding.Direct.Check",
+    "IxCCGrounding.GradedHead",
+    "IxCCTests.Grounding.Words"]},
   "IxCCTests.Fixtures.SortPoly":
   {"path": "IxCCTests/Fixtures/SortPoly.lean", "imports": []},
   "IxCCTests.Fixtures.K1":
@@ -3923,7 +3934,8 @@
    "imports":
    ["IxCC.Fir.Proof.ArrayLower",
     "IxCC.Rt.Rc.Array.Proof.UnifiedListOps",
-    "IxCC.Cfg.Rc.Proof.Array.Sound"]},
+    "IxCC.Cfg.Rc.Proof.Array.Sound",
+    "IxCC.Recheck.Rc.Proof.UnifiedSound"]},
   "IxCCTests.Fences.ArrayPrims":
   {"path": "IxCCTests/Fences/ArrayPrims.lean",
    "imports":
@@ -4641,6 +4653,9 @@
   "IxCCGrounding.LimbWord":
   {"path": "IxCCGrounding/LimbWord.lean",
    "imports": ["IxCCGrounding.WordFire", "IxCCGrounding.WordCheck"]},
+  "IxCCGrounding.LimbFire":
+  {"path": "IxCCGrounding/LimbFire.lean",
+   "imports": ["IxCCGrounding.BigNatBridge"]},
   "IxCCGrounding.Lift":
   {"path": "IxCCGrounding/Lift.lean", "imports": ["IxCCGrounding.Model"]},
   "IxCCGrounding.Laws":
@@ -4705,6 +4720,7 @@
     "IxCCGrounding.PcProp",
     "IxCCGrounding.StrLit",
     "IxCCGrounding.BigNatBridge",
+    "IxCCGrounding.BigNatRoot",
     "IxCCGrounding.Guess"]},
   "IxCCGrounding.Facts":
   {"path": "IxCCGrounding/Facts.lean",
@@ -4760,10 +4776,19 @@
   "IxCCGrounding.Case":
   {"path": "IxCCGrounding/Case.lean",
    "imports": ["IxCCGrounding.Tele", "IxCCGrounding.Heads"]},
+  "IxCCGrounding.BigNatRoot":
+  {"path": "IxCCGrounding/BigNatRoot.lean",
+   "imports":
+   ["IxCCGrounding.StrLit",
+    "IxCCGrounding.ArrayFire",
+    "IxCCGrounding.LimbFire"]},
   "IxCCGrounding.BigNatBridge":
   {"path": "IxCCGrounding/BigNatBridge.lean",
    "imports":
    ["IxCCGrounding.LimbWord", "IxCCGrounding.StrLit", "IxCC.BigNat.Basic"]},
+  "IxCCGrounding.ArrayFire":
+  {"path": "IxCCGrounding/ArrayFire.lean",
+   "imports": ["IxCCGrounding.LimbFire", "IxCCGrounding.RecOrdinary"]},
   "IxCCGrounding.Apply":
   {"path": "IxCCGrounding/Apply.lean",
    "imports": ["IxCCGrounding.Relation", "IxCCGrounding.Lift"]},
@@ -5850,7 +5875,8 @@
   {"path": "IxCC/Src/Table/Word.lean", "imports": ["IxCC.Src.Table.Check"]},
   "IxCC.Src.Table.Validate":
   {"path": "IxCC/Src/Table/Validate.lean",
-   "imports": ["IxCC.Src.Table.Word", "IxCC.Src.Table.Guess"]},
+   "imports":
+   ["IxCC.Src.Table.Word", "IxCC.Src.Table.Array", "IxCC.Src.Table.Guess"]},
   "IxCC.Src.Table.Shape":
   {"path": "IxCC/Src/Table/Shape.lean", "imports": ["IxCC.Src.Pinned"]},
   "IxCC.Src.Table.Guess":
@@ -5863,6 +5889,7 @@
   {"path": "IxCC/Src/Table/Build.lean",
    "imports":
    ["IxCC.Src.Table.Word",
+    "IxCC.Src.Table.Array",
     "IxCC.Src.Table.Guess",
     "IxCC.Src.Hints",
     "IxCC.Src.AddrMap"]},
@@ -5875,7 +5902,8 @@
    ["IxCC.Ixon.V3.Const",
     "IxCC.Src.Level",
     "IxCC.Src.NatMap",
-    "IxCC.Src.Word"]},
+    "IxCC.Src.Word",
+    "IxCC.Src.ArraySpec"]},
   "IxCC.Src.Sort": {"path": "IxCC/Src/Sort.lean", "imports": []},
   "IxCC.Src.Semantics":
   {"path": "IxCC/Src/Semantics.lean",
@@ -7645,6 +7673,14 @@
     "IxCC.Recheck.Rc.Proof.ObjectSound",
     "IxCC.Own.Plain.Proof.Certificate",
     "IxCC.Exe.Plain.Exe"]},
+  "IxCC.Recheck.Rc.Proof.UnifiedSound":
+  {"path": "IxCC/Recheck/Rc/Proof/UnifiedSound.lean",
+   "imports":
+   ["IxCC.Recheck.Rc.Proof.ObjectSound",
+    "IxCC.Cfg.Rc.Proof.Array.Sound",
+    "IxCC.Fir.Proof.ArrayLower",
+    "IxCC.Fir.Proof.Retained",
+    "IxCC.Rt.Rc.Proof.Readback.View"]},
   "IxCC.Recheck.Rc.Proof.SourceSound":
   {"path": "IxCC/Recheck/Rc/Proof/SourceSound.lean",
    "imports": ["IxCC.Recheck.Rc.Proof.FrontLanguage"]},

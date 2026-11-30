@@ -139,6 +139,8 @@ partial def evalConst (p : Program) (k : Nat) (ls : Levels) (c : CId) : Out Valu
   match p.table.resolveOf c with
   | some (.prim op) => headValue p k ls (.prim op)
   | some (.word w op _) => headValue p k ls (.word w op)
+  | some (.array op _) => headValue p k ls (.array op)
+  | some (.limb op _) => headValue p k ls (.limb op)
   | some (.csimp g vs _) =>
     match k with
     | 0 => .error .timeout
@@ -287,6 +289,22 @@ partial def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List S
     match p.wordValue w op vs with
     | .ok v => .ok v
     | _ => stuck (.malformed "word operation on arguments that are not words")
+  | .array op => do
+    match Program.arrayForceSlots op args with
+    | some (sα, toForce) =>
+      let vs ← forceAll p k toForce
+      match p.arrayValue op ls sα vs with
+      | .ok v => .ok v
+      | _ => stuck (.malformed "array operation on invalid arguments")
+    | none => stuck (.malformed "array operation arity")
+  | .limb op => do
+    match Program.limbForceSlots op args with
+    | some toForce =>
+      let vs ← forceAll p k toForce
+      match p.limbValue op vs with
+      | .ok v => .ok v
+      | _ => stuck (.malformed "limb operation on invalid arguments")
+    | none => stuck (.malformed "limb operation arity")
 
 partial def force (p : Program) (k : Nat) : Slot → Out Value
   | .val v => .ok v

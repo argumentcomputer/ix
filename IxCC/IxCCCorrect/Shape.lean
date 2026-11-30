@@ -676,6 +676,8 @@ def entryOk (p : Program) (sig : CId → Option Shape) (c : CId) (σ : Shape) : 
   | some (.csimp g _ _) => decide (sig g = some σ)
   | some (.case _) => false
   | some (.word _ _ _) => false
+  | some (.array _ _) => false
+  | some (.limb _ _) => false
   | none =>
     match p.decl? c with
     | some (.defn .defn .safe _ _ v) => decide (synth sig [] v (some σ) = some σ)
@@ -697,6 +699,8 @@ theorem entryOk_sound {p : Program} {c : CId} {σ : Shape} (h : entryOk p sig c 
     exact .inr (.inl ⟨thm, body, hres, synth_sound _ _ _ _ (of_decide_eq_true h)⟩)
   · rename_i g us thm hres
     exact .inr (.inr (.inl ⟨g, us, thm, hres, of_decide_eq_true h⟩))
+  · cases h
+  · cases h
   · cases h
   · cases h
   · rename_i hres

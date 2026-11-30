@@ -48,11 +48,17 @@ def WordEntryFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
   ∃ tk tk', WidthFacts p env κ lpsOf S w tk ∧ WidthFacts p env κ lpsOf S (op.resultWidth w) tk' ∧
     WordStmt env (κ c) (κ thm) w op tk tk'
 
-/-- **The word clause** (step W): every word entry of `S` has its facts. -/
-def WordFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+/-- Every word entry of `S` has its facts (without forbidding array/limb entries). -/
+def WordFactsOnly (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (S : CId → Prop) : Prop :=
   ∀ c w op thm, S c → p.table.resolveOf c = some (.word w op thm) →
     WordEntryFacts p env κ lpsOf S c w op thm
+
+/-- **The word clause** (step W): every word entry of `S` has its facts, and no array or limb
+entry is present in `S`. -/
+def WordFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (S : CId → Prop) : Prop :=
+  WordFactsOnly p env κ lpsOf S ∧ NoArray p S ∧ NoLimb p S
 
 /-- What F6w returns a value on: `ofNat` on a literal, a unary operation on a word, a binary one on
 two words. -/
@@ -101,9 +107,9 @@ section Fire
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env} {p : Program}
   {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
 
-/-- **F6w's meaning from the word clause.** -/
-theorem wordFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
-    (hgr : GradedLaw M.cval env) (hN : NatBasis env) (hWF : WordFacts p env κ lpsOf S) :
+/-- **F6w's meaning from `WordFactsOnly` (admitting array/limb entries alongside words).** -/
+theorem wordFires_of_factsOnly (hL : LawsCore M) (hPL : ProjLaw M.cval env)
+    (hgr : GradedLaw M.cval env) (hN : NatBasis env) (hWF : WordFactsOnly p env κ lpsOf S) :
     WordFires M p κ lpsOf S Ok := by
   intro c w op thm hS hr
   obtain ⟨hhead, hE, tk, tk', hw, hw', hst⟩ := hWF c w op thm hS hr
@@ -181,6 +187,12 @@ theorem wordFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
           simp [wordArgs, hne, h2]
         rw [hargs] at h
         exact h
+
+/-- **F6w's meaning from the word clause.** -/
+theorem wordFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
+    (hgr : GradedLaw M.cval env) (hN : NatBasis env) (hWF : WordFacts p env κ lpsOf S) :
+    WordFires M p κ lpsOf S Ok :=
+  wordFires_of_factsOnly hL hPL hgr hN hWF.1
 
 end Fire
 

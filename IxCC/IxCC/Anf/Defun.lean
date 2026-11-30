@@ -91,6 +91,8 @@ def headCode : Src.Head → List Nat
   | .cases c => [4, c]
   | .prim op => [5, Src.PrimOp.all.idxOf op]
   | .word w op => [6, Src.Width.all.idxOf w, (Src.WordOp.allOfWidth w).idxOf op]
+  | .array op => [7, Src.ArrayOp.all.idxOf op]
+  | .limb op => [8, Src.LimbOp.all.idxOf op]
 
 mutual
 

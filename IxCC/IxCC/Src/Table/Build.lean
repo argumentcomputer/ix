@@ -1,4 +1,5 @@
 import IxCC.Src.Table.Word
+import IxCC.Src.Table.Array
 import IxCC.Src.Table.Guess
 import IxCC.Src.Hints
 import IxCC.Src.AddrMap
@@ -23,6 +24,8 @@ open IxCC.Ixon
 structure Stats where
   primAccepted : Array CId := #[]
   wordAccepted : Array CId := #[]
+  arrayAccepted : Array CId := #[]
+  limbAccepted : Array CId := #[]
   eqnAccepted : Array CId := #[]
   eqnRefused : Array (CId × String) := #[]
   csimpAccepted : Array CId := #[]
@@ -82,6 +85,31 @@ def wordProposal (cfg : Config) (p : Program) (index : AddrMap CId)
   checkWord cfg p f w op thm
   return (f, .word w op thm)
 
+/-- An `array` proposal: its subject is a pinned `Array` operation, its theorem the operation's
+stored `Array.toList` equation (`checkArrayOp`). -/
+def arrayProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
+    Except String (CId × Resolve) := do
+  let f ← resolveHint index prop.subject "subject"
+  let some ta := prop.theorem? | throw "array: missing theorem"
+  let thm ← resolveHint index ta "theorem"
+  let n := Pinned.addrNat (p.addr f)
+  let some (op, _) := ArrayPins.fixed.arrayOps.find? (·.2 == n)
+    | throw "array: the subject is not a pinned Array operation"
+  checkArrayOp ArrayPins.fixed p f op thm
+  return (f, .array op thm)
+
+/-- A `limb` proposal: its subject is a pinned `IxCC.BigNat.LimbOps` primitive, its theorem
+the operation's stored equation (`checkLimb`). -/
+def limbProposal (cfg : Config) (p : Program) (index : AddrMap CId)
+    (prop : Proposal) : Except String (CId × Resolve) := do
+  let f ← resolveHint index prop.subject "subject"
+  let some ta := prop.theorem? | throw "limb: missing theorem"
+  let thm ← resolveHint index ta "theorem"
+  let some op := Pinned.limbAt? cfg.limbPins (p.addr f)
+    | throw "limb: the subject is not a pinned LimbOp"
+  checkLimb cfg p cfg.limbPins f op thm
+  return (f, .limb op thm)
+
 /-- A Phase 2.2 Tier-2 `guess` proposal (`guess f c θ [θc]`): resolves subject, checker,
 soundness theorem, and optional completeness theorem, checking them via `Guess.checkGuess`. -/
 def guessProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
@@ -136,6 +164,25 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
         if (resolve.get? f).isNone then
           resolve := resolve.insert f entry
           stats := { stats with wordAccepted := stats.wordAccepted.push f }
+      | .error msg => diags := diags.push (hintDiag prop msg)
+  -- array: pinned `Array` operation proposals (`checkArrayOp`).
+  for prop in hints do
+    if prop.kind != .array then continue
+    match arrayProposal p index prop with
+    | .ok (f, entry) =>
+      if (resolve.get? f).isNone then
+        resolve := resolve.insert f entry
+        stats := { stats with arrayAccepted := stats.arrayAccepted.push f }
+    | .error msg => diags := diags.push (hintDiag prop msg)
+  -- limb: pinned `IxCC.BigNat.LimbOps` proposals (`checkLimb`).
+  if cfg.words then
+    for prop in hints do
+      if prop.kind != .limb then continue
+      match limbProposal cfg p index prop with
+      | .ok (f, entry) =>
+        if (resolve.get? f).isNone then
+          resolve := resolve.insert f entry
+          stats := { stats with limbAccepted := stats.limbAccepted.push f }
       | .error msg => diags := diags.push (hintDiag prop msg)
   -- csimp hints.
   for prop in hints do

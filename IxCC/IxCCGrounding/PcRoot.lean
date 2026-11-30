@@ -324,7 +324,9 @@ theorem fundHypsK_of_instWP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     (hU : InstUniform p env κ lpsOf Inst)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
       p.table.recKindOf r ≠ some .empty → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
+    (hA : ArrayFires M p κ lpsOf S (OkIn p ann Inst))
+    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst)) :
     FundHypsK M p κ lpsOf S (OkIn p ann Inst) where
   laws := hL
   canon := hcanon
@@ -333,6 +335,8 @@ theorem fundHypsK_of_instWP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   natBasis := hG.natBasis
   faith := (hG.faith.monoW fun _ => trivial).monoK fun _ _ => trivial
   words := hW
+  arrays := hA
+  limbs := hLm
   kindAt := fun c r ls hS hr hOk => by
     rcases (hG.faith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
     · exact .inl (by rw [hk]; rfl)
@@ -379,7 +383,9 @@ theorem rootSound_678ASWP {p : Program}
     (allPK (fundHypsK_of_instWP hLN.core (.inr hNC.recs) hG hT hI hP hU
       (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
         hNC hU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
+      (arrayFires_of_noArray hG.faith.words.2.1)
+      (limbFires_of_noLimb hG.faith.words.2.2)))
     ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678ASWP` with every site typed from `M.graded`. -/

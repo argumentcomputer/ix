@@ -31,6 +31,7 @@ inductive ArrayOp where
   | emptyWithCapacity
   | size
   | getInternal
+  | getD
   | set
   | setIfInBounds
   | push
@@ -43,7 +44,7 @@ inductive ArrayOp where
 namespace ArrayOp
 
 def all : List ArrayOp :=
-  [.emptyWithCapacity, .size, .getInternal, .set, .setIfInBounds,
+  [.emptyWithCapacity, .size, .getInternal, .getD, .set, .setIfInBounds,
    .push, .pop, .extract, .copySlice, .swap]
 
 /-- Number of runtime-relevant value arguments (excluding erased type/proof args). -/
@@ -51,6 +52,7 @@ def runtimeArity : ArrayOp → Nat
   | .emptyWithCapacity => 1
   | .size => 1
   | .getInternal => 2
+  | .getD => 3
   | .set => 3
   | .setIfInBounds => 3
   | .push => 2
@@ -59,10 +61,25 @@ def runtimeArity : ArrayOp → Nat
   | .copySlice => 5
   | .swap => 3
 
+/-- Full source-level arity (including type parameter `α` and any proof arguments). -/
+def srcArity : ArrayOp → Nat
+  | .emptyWithCapacity => 2
+  | .size => 2
+  | .getInternal => 4
+  | .getD => 4
+  | .set => 5
+  | .setIfInBounds => 4
+  | .push => 3
+  | .pop => 2
+  | .extract => 4
+  | .copySlice => 6
+  | .swap => 6
+
 def leanName : ArrayOp → String
   | .emptyWithCapacity => "Array.emptyWithCapacity"
   | .size => "Array.size"
   | .getInternal => "Array.getInternal"
+  | .getD => "Array.getD"
   | .set => "Array.set"
   | .setIfInBounds => "Array.setIfInBounds"
   | .push => "Array.push"

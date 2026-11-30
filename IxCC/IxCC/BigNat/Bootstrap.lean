@@ -172,6 +172,244 @@ theorem subBorrow64_eqn (x y : Nat) (c : Bool) :
     simp only [h, ↓reduceIte, decide_false, hble, Bool.cond_false]
     rfl
 
+/-! ## Pure-Lean Grounding Seed Theorems (`LimbWord`, `ArrayFire`, `BigNatBridge`)
+
+Exact kernel-syntax statements (no notation / typeclass wrappers) for:
+* `LimbWord`: `Bool.toNat`, `cond`, `Nat.log2` equations
+* `ArrayFire` / `BigNatBridge`: `Bool.true ≠ Bool.false`, `List.rec` identity (`list_id_eq`),
+  13 universe-0 `List` op equations, 7 1-level-polymorphic `Array` equations (all 7 F6a ops
+  including `Array.set`), and Layer-1 `BigNat` arithmetic/comparison correctness specs.
+
+All proved strictly under standard axioms `[propext, Classical.choice, Quot.sound]`. -/
+
+theorem boolToNat_false : @Eq Nat (Bool.toNat false) (nat_lit 0) := rfl
+theorem boolToNat_true : @Eq Nat (Bool.toNat true) (nat_lit 1) := rfl
+theorem condNat_true (a b : Nat) : @Eq Nat (@cond Nat true a b) a := rfl
+theorem condNat_false (a b : Nat) : @Eq Nat (@cond Nat false a b) b := rfl
+
+theorem natLog2_eqn (n : Nat) :
+    @Eq Nat (Nat.log2 n)
+      (@cond Nat (Nat.ble (nat_lit 2) n)
+        (Nat.succ (Nat.log2 (Nat.div n (nat_lit 2))))
+        (nat_lit 0)) := by
+  by_cases h : 2 ≤ n
+  · have hble : Nat.ble (nat_lit 2) n = true := Nat.ble_eq.mpr h
+    rw [hble, Bool.cond_true, Nat.log2_def]
+    simp [h]; rfl
+  · have hble : Nat.ble (nat_lit 2) n = false := by
+      cases hc : Nat.ble (nat_lit 2) n
+      · rfl
+      · exact absurd (Nat.ble_eq.mp hc) h
+    rw [hble, Bool.cond_false, Nat.log2_def]
+    simp [h]
+
+theorem bool_true_ne_false : @Eq Bool Bool.true Bool.false → False := Bool.noConfusion
+
+theorem list_id_eq (α : Type) (xs : List α) :
+    @Eq (List α)
+      (@List.rec.{1, 0} α (fun _ => List α) (@List.nil α)
+        (fun h _ ih => @List.cons α h ih) xs)
+      xs := by
+  induction xs with
+  | nil => rfl
+  | cons h t ih => exact congrArg (List.cons h) ih
+
+theorem list_length_nil (α : Type) :
+    @Eq Nat (@List.length α (@List.nil α)) (nat_lit 0) := rfl
+
+theorem list_length_cons (α : Type) (x : α) (xs : List α) :
+    @Eq Nat (@List.length α (@List.cons α x xs)) (Nat.succ (@List.length α xs)) := rfl
+
+theorem list_concat_nil (α : Type) (v : α) :
+    @Eq (List α) (@List.concat α (@List.nil α) v) (@List.cons α v (@List.nil α)) := rfl
+
+theorem list_concat_cons (α : Type) (x : α) (xs : List α) (v : α) :
+    @Eq (List α) (@List.concat α (@List.cons α x xs) v)
+      (@List.cons α x (@List.concat α xs v)) := rfl
+
+theorem list_dropLast_nil (α : Type) :
+    @Eq (List α) (@List.dropLast α (@List.nil α)) (@List.nil α) := rfl
+
+theorem list_dropLast_single (α : Type) (x : α) :
+    @Eq (List α) (@List.dropLast α (@List.cons α x (@List.nil α))) (@List.nil α) := rfl
+
+theorem list_dropLast_cons2 (α : Type) (x y : α) (xs : List α) :
+    @Eq (List α) (@List.dropLast α (@List.cons α x (@List.cons α y xs)))
+      (@List.cons α x (@List.dropLast α (@List.cons α y xs))) := rfl
+
+theorem list_set_nil (α : Type) (i : Nat) (v : α) :
+    @Eq (List α) (@List.set α (@List.nil α) i v) (@List.nil α) := rfl
+
+theorem list_set_zero (α : Type) (x : α) (xs : List α) (v : α) :
+    @Eq (List α) (@List.set α (@List.cons α x xs) (nat_lit 0) v) (@List.cons α v xs) := rfl
+
+theorem list_set_succ (α : Type) (x : α) (xs : List α) (i : Nat) (v : α) :
+    @Eq (List α) (@List.set α (@List.cons α x xs) (Nat.succ i) v)
+      (@List.cons α x (@List.set α xs i v)) := rfl
+
+theorem list_getD_nil (α : Type) (i : Nat) (d : α) :
+    @Eq α (@List.getD α (@List.nil α) i d) d := by
+  simp [List.getD]
+
+theorem list_getD_zero (α : Type) (x : α) (xs : List α) (d : α) :
+    @Eq α (@List.getD α (@List.cons α x xs) (nat_lit 0) d) x := by
+  simp [List.getD]
+
+theorem list_getD_succ (α : Type) (x : α) (xs : List α) (i : Nat) (d : α) :
+    @Eq α (@List.getD α (@List.cons α x xs) (Nat.succ i) d) (@List.getD α xs i d) := by
+  simp [List.getD]
+
+theorem array_emptyWithCapacity_eqn.{u} (α : Type u) (c : Nat) :
+    @Eq (List α) (@Array.toList α (@Array.emptyWithCapacity α c)) (@List.nil α) := rfl
+
+theorem array_size_eqn.{u} (α : Type u) (a : Array α) :
+    @Eq Nat (@Array.size α a) (@List.length α (@Array.toList α a)) := rfl
+
+theorem array_push_eqn.{u} (α : Type u) (a : Array α) (v : α) :
+    @Eq (List α) (@Array.toList α (@Array.push α a v))
+      (@List.concat α (@Array.toList α a) v) := by
+  cases a; simp
+
+theorem array_pop_eqn.{u} (α : Type u) (a : Array α) :
+    @Eq (List α) (@Array.toList α (@Array.pop α a))
+      (@List.dropLast α (@Array.toList α a)) := by
+  cases a; simp
+
+theorem array_setIfInBounds_eqn.{u} (α : Type u) (a : Array α) (i : Nat) (v : α) :
+    @Eq (List α) (@Array.toList α (@Array.setIfInBounds α a i v))
+      (@List.set α (@Array.toList α a) i v) := by
+  cases a with
+  | mk l =>
+    simp only [Array.setIfInBounds, Array.size]
+    split
+    · rfl
+    · exact (List.set_eq_of_length_le (by dsimp only at *; omega)).symm
+
+theorem array_getD_eqn.{u} (α : Type u) (a : Array α) (i : Nat) (d : α) :
+    @Eq α (@Array.getD α a i d) (@List.getD α (@Array.toList α a) i d) := by
+  cases a with
+  | mk l =>
+    simp only [Array.getD, List.getD, Array.size]
+    split
+    · rename_i h; simp [List.getElem?_eq_getElem h]
+    · rename_i h; simp [List.getElem?_eq_none (Nat.le_of_not_lt h)]
+
+theorem array_set_eqn.{u} (α : Type u) (a : Array α) (i : Nat) (v : α)
+    (h : autoParam (i < a.size) Array.set._auto_1) :
+    @Eq (List α) (@Array.toList α (@Array.set α a i v h))
+      (@List.set α (@Array.toList α a) i v) := by
+  cases a; rfl
+
+theorem bignat_add_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.add a b))
+      (Nat.add (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_add a b
+
+theorem bignat_mul_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.mul a b))
+      (Nat.mul (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_mul a b
+
+theorem bignat_div_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.div a b))
+      (Nat.div (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_div a b
+
+theorem bignat_mod_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.mod a b))
+      (Nat.mod (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_mod a b
+
+theorem bignat_sub_spec (a b : Array UInt64) (ha : IxCC.BigNat.WF a) (hb : IxCC.BigNat.WF b) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.sub a b))
+      (Nat.sub (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_sub ha hb
+
+theorem bignat_land_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.land a b))
+      (Nat.land (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_land a b
+
+theorem bignat_lor_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.lor a b))
+      (Nat.lor (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_lor a b
+
+theorem bignat_xor_spec (a b : Array UInt64) :
+    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.xor a b))
+      (Nat.xor (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
+  IxCC.BigNat.toNat_xor a b
+
+/-- Normalized `BigNat` equality wrapper (unconditional for `BigNatCmpThmStored`). -/
+def bignatBeqNorm (a b : Array UInt64) : Bool :=
+  IxCC.BigNat.beq (IxCC.BigNat.normalize a) (IxCC.BigNat.normalize b)
+
+/-- Normalized `BigNat` `≤` wrapper (unconditional for `BigNatCmpThmStored`). -/
+def bignatBleNorm (a b : Array UInt64) : Bool :=
+  IxCC.BigNat.ble (IxCC.BigNat.normalize a) (IxCC.BigNat.normalize b)
+
+theorem bignat_beq_spec (a b : Array UInt64) :
+    @Eq Bool (bignatBeqNorm a b)
+      (Nat.beq (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) := by
+  unfold bignatBeqNorm
+  rw [IxCC.BigNat.beq_spec (IxCC.BigNat.wf_normalize a) (IxCC.BigNat.wf_normalize b),
+    IxCC.BigNat.toNat_normalize, IxCC.BigNat.toNat_normalize]
+  exact Bool.eq_iff_iff.mpr (by simp [Nat.beq_eq])
+
+theorem bignat_ble_spec (a b : Array UInt64) :
+    @Eq Bool (bignatBleNorm a b)
+      (Nat.ble (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) := by
+  unfold bignatBleNorm
+  rw [IxCC.BigNat.ble_spec (IxCC.BigNat.wf_normalize a) (IxCC.BigNat.wf_normalize b),
+    IxCC.BigNat.toNat_normalize, IxCC.BigNat.toNat_normalize]
+  exact Bool.eq_iff_iff.mpr (by simp [Nat.ble_eq])
+
+/-- All pure-Lean grounding seed theorem names bundled alongside `IxCC.BigNat.Entry`. -/
+def groundingSeedNames : List String :=
+  [ "IxCC.BigNat.Bootstrap.clz64_eqn"
+  , "IxCC.BigNat.Bootstrap.mulWide64_eqn"
+  , "IxCC.BigNat.Bootstrap.divWide64_eqn"
+  , "IxCC.BigNat.Bootstrap.addCarry64_eqn"
+  , "IxCC.BigNat.Bootstrap.subBorrow64_eqn"
+  , "IxCC.BigNat.Bootstrap.boolToNat_false"
+  , "IxCC.BigNat.Bootstrap.boolToNat_true"
+  , "IxCC.BigNat.Bootstrap.condNat_true"
+  , "IxCC.BigNat.Bootstrap.condNat_false"
+  , "IxCC.BigNat.Bootstrap.natLog2_eqn"
+  , "IxCC.BigNat.Bootstrap.bool_true_ne_false"
+  , "IxCC.BigNat.Bootstrap.list_id_eq"
+  , "IxCC.BigNat.Bootstrap.list_length_nil"
+  , "IxCC.BigNat.Bootstrap.list_length_cons"
+  , "IxCC.BigNat.Bootstrap.list_concat_nil"
+  , "IxCC.BigNat.Bootstrap.list_concat_cons"
+  , "IxCC.BigNat.Bootstrap.list_dropLast_nil"
+  , "IxCC.BigNat.Bootstrap.list_dropLast_single"
+  , "IxCC.BigNat.Bootstrap.list_dropLast_cons2"
+  , "IxCC.BigNat.Bootstrap.list_set_nil"
+  , "IxCC.BigNat.Bootstrap.list_set_zero"
+  , "IxCC.BigNat.Bootstrap.list_set_succ"
+  , "IxCC.BigNat.Bootstrap.list_getD_nil"
+  , "IxCC.BigNat.Bootstrap.list_getD_zero"
+  , "IxCC.BigNat.Bootstrap.list_getD_succ"
+  , "IxCC.BigNat.Bootstrap.array_emptyWithCapacity_eqn"
+  , "IxCC.BigNat.Bootstrap.array_size_eqn"
+  , "IxCC.BigNat.Bootstrap.array_push_eqn"
+  , "IxCC.BigNat.Bootstrap.array_pop_eqn"
+  , "IxCC.BigNat.Bootstrap.array_setIfInBounds_eqn"
+  , "IxCC.BigNat.Bootstrap.array_getD_eqn"
+  , "IxCC.BigNat.Bootstrap.array_set_eqn"
+  , "IxCC.BigNat.Bootstrap.bignat_add_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_mul_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_div_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_mod_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_sub_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_land_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_lor_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_xor_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_beq_spec"
+  , "IxCC.BigNat.Bootstrap.bignat_ble_spec"
+  ]
+
 /-! ## Slow-Path Runtime Library Interface -/
 
 /-- Every arbitrary-precision `Nat` slow-path operation exported by the frozen

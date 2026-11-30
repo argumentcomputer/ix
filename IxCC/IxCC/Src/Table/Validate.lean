@@ -1,4 +1,5 @@
 import IxCC.Src.Table.Word
+import IxCC.Src.Table.Array
 import IxCC.Src.Table.Guess
 
 /-! # Revalidating the unfolding table
@@ -32,6 +33,8 @@ namespace IxCC.Src.Table
 def validateResolve (cfg : Config) (p : Program) (f : CId) : Resolve → Except String Unit
   | .prim op => checkPrim p f op cfg.prims
   | .word w op thm => checkWord cfg p f w op thm
+  | .array op thm => checkArrayOp ArrayPins.fixed p f op thm
+  | .limb op thm => checkLimb cfg p cfg.limbPins f op thm
   | .csimp g us thm => do
     let e ← checkCsimp p f g thm
     unless e == .csimp g us thm do throw "csimp: not the checked entry"

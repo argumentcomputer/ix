@@ -1347,10 +1347,19 @@ theorem recClassB_noParams {p : Program} {env : KEnv} {κ : CId → KKey} {r : C
     · cases h
   · cases h
 
-/-- **No fixed-width word entry** (stage W1) in `S`: the word clause of every family landed before
-the word case (step W), whose model fact `wordAccel_of_eqns` they do not read. -/
+/-- **No `Array` primitive entry** (F6a) in `S`. -/
+def NoArray (p : Program) (S : CId → Prop) : Prop :=
+  ∀ c op thm, S c → p.table.resolveOf c ≠ some (.array op thm)
+
+/-- **No 64-bit hardware limb entry** (F6l) in `S`. -/
+def NoLimb (p : Program) (S : CId → Prop) : Prop :=
+  ∀ c op thm, S c → p.table.resolveOf c ≠ some (.limb op thm)
+
+/-- **No fixed-width word, array, or limb entry** in `S`: the word clause of every family landed
+before the word/array/limb cases, whose model acceleration facts they do not read. -/
 def NoWord (p : Program) (S : CId → Prop) : Prop :=
-  ∀ c w op thm, S c → p.table.resolveOf c ≠ some (.word w op thm)
+  (∀ c w op thm, S c → p.table.resolveOf c ≠ some (.word w op thm)) ∧
+    NoArray p S ∧ NoLimb p S
 
 /-- **The faithfulness clauses** (the spike's `Faith`, with `lvls` added), over a recursor clause
 `Recs` and a word clause `Words`: `Faith` takes `RecFacts` and `NoWord`; as first landed it took

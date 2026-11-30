@@ -51,6 +51,8 @@ theorem cases_all : Cases p ann ch where
   cases := case_cases
   prim := case_prim
   word := case_word
+  array := case_array
+  limb := case_limb
   force := case_force
   forceAll := case_forceAll
 

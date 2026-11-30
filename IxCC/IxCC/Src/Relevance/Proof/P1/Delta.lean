@@ -102,17 +102,302 @@ theorem live_con_of_fields {c : CId} {ls : Levels} {ps : List Slot} {fs : List V
     rw [live_not_irr (h v (List.mem_iff_getElem?.2 ⟨0, hi⟩)).1] at hirr
     cases hirr
 
-/-- A primitive or word operation ignores no argument: every slot of its activation is `LiveSlot`.
-To Basic. -/
-theorem fireOk_live_of_none {h : Head} {ls : Levels} {args : List Slot}
-    (hc : headConst? h = none) (hfire : FireOk p ann ch h ls args) :
+/-- Prepend one `Step` to a `TransGen`. -/
+private theorem transGen_head {a b c : Call} (hab : Step p a b)
+    (hbc : Relation.TransGen (Step p) b c) : Relation.TransGen (Step p) a c := by
+  induction hbc with
+  | single h => exact .tail (.single hab) h
+  | tail _ h ih => exact .tail ih h
+
+/-- A head that ignores no argument has every slot `LiveSlot`. -/
+theorem fireOk_live_of_no_ignore {h : Head} {ls : Levels} {args : List Slot}
+    (hfire : FireOk p ann ch h ls args) (hno : ∀ j, ¬ HeadIgnores ann h ls j) :
     ∀ s ∈ args, LiveSlot p ann ch s := by
   intro s hs
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hs
-  refine hfire.live j s hj ?_
-  rintro ⟨⟨c, -, -, hc', -⟩, -⟩
-  rw [hc] at hc'
-  cases hc'
+  exact hfire.live j s hj (fun ⟨h1, _⟩ => hno j h1)
+
+/-- Forcing a `LiveSlot` yields a `Live` and `Whole` value. -/
+theorem force_live_of_liveSlot {k : Nat} {s : Slot} {v : Value}
+    (hs : LiveSlot p ann ch s)
+    (hb : ∀ c', Relation.TransGen (Step p) (.force k s) c' → Inv p ann ch c')
+    (hf : force p k s = .ok v) : Live p ann ch v ∧ Whole p v := by
+  cases hs with
+  | val hl hw =>
+    rw [force_val] at hf
+    cases hf
+    exact ⟨hl, hw⟩
+  | @name t ρ ls q bs hag htok henv =>
+    rw [force_name] at hf
+    cases k with
+    | zero => cases hf
+    | succ k' =>
+      simp only [Sem.later_succ] at hf
+      have hfr : Pre p ann ch (.eval k' ls ρ t) :=
+        ⟨q, bs, hag, henv, htok.refs, htok.univs, Or.inl htok.c⟩
+      obtain ⟨hl, hw⟩ := (hb _ (.single Step.forceName) hfr).1 v hf
+      exact ⟨hl, hw (wholeTerm_of_termC htok.c)⟩
+
+/-- Forcing a list of `LiveSlot`s yields `Live` and `Whole` values. -/
+theorem forceAll_live_of_liveSlots {k : Nat} :
+    ∀ {ss : List Slot} {vs : List Value},
+      (∀ s ∈ ss, LiveSlot p ann ch s) →
+      (∀ c', Relation.TransGen (Step p) (.forceAll k ss) c' → Inv p ann ch c') →
+      forceAll p k ss = .ok vs →
+      ∀ v ∈ vs, Live p ann ch v ∧ Whole p v
+  | [], _, _, _, hf => by
+    rw [forceAll_nil] at hf
+    cases hf
+    intro _ h; cases h
+  | s :: ss, vs, hss, hb, hf => by
+    rw [forceAll_cons] at hf
+    obtain ⟨v, hv, hrest⟩ := bind_ok_inv hf
+    obtain ⟨vs', hvs', heq⟩ := bind_ok_inv hrest
+    cases heq
+    intro x hx
+    simp only [List.mem_cons] at hx
+    rcases hx with rfl | hx'
+    · exact force_live_of_liveSlot (hss s (List.mem_cons_self ..))
+        (fun c' ht => hb c' (transGen_head Step.allForce ht)) hv
+    · exact forceAll_live_of_liveSlots (fun s' hs' => hss s' (List.mem_cons_of_mem _ hs'))
+        (fun c' ht => hb c' (transGen_head (Step.allForceRest hv) ht)) hvs' x hx'
+
+/-- Every slot in `arrayForceSlots op args` is `LiveSlot` under `FireOk`. -/
+theorem arrayForceSlots_live {op : ArrayOp} {ls : Levels} {args : List Slot}
+    {sα : Slot} {toForce : List Slot}
+    (hfire : FireOk p ann ch (.array op) ls args)
+    (hfs : Program.arrayForceSlots op args = some (sα, toForce)) :
+    ∀ s ∈ toForce, LiveSlot p ann ch s := by
+  cases args with
+  | nil => simp [Program.arrayForceSlots] at hfs
+  | cons a0 rest =>
+    cases op with
+    | set =>
+      cases rest with
+      | cons sa rest1 =>
+        cases rest1 with
+        | cons si rest2 =>
+          cases rest2 with
+          | cons sv rest3 =>
+            cases rest3 with
+            | cons sh rest4 =>
+              cases rest4 with
+              | nil =>
+                simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
+                obtain ⟨-, rfl⟩ := hfs
+                intro s hs
+                simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+                rcases hs with rfl | rfl | rfl
+                · exact hfire.live 1 s rfl (by simp [HeadIgnores, headReadsWith])
+                · exact hfire.live 2 s rfl (by simp [HeadIgnores, headReadsWith])
+                · exact hfire.live 3 s rfl (by simp [HeadIgnores, headReadsWith])
+              | cons _ _ => simp [Program.arrayForceSlots] at hfs
+            | nil => simp [Program.arrayForceSlots] at hfs
+          | nil => simp [Program.arrayForceSlots] at hfs
+        | nil => simp [Program.arrayForceSlots] at hfs
+      | nil => simp [Program.arrayForceSlots] at hfs
+    | emptyWithCapacity | size | getInternal | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
+      simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
+      obtain ⟨-, rfl⟩ := hfs
+      intro s hs
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hs
+      exact hfire.live (j + 1) s (by simpa using hj) (by simp [HeadIgnores, headReadsWith])
+
+/-- Every slot in `limbForceSlots op args` is `LiveSlot` under `FireOk`. -/
+theorem limbForceSlots_live {op : LimbOp} {ls : Levels} {args : List Slot}
+    {toForce : List Slot}
+    (hfire : FireOk p ann ch (.limb op) ls args)
+    (hfs : Program.limbForceSlots op args = some toForce) :
+    ∀ s ∈ toForce, LiveSlot p ann ch s := by
+  cases op with
+  | divWide64 =>
+    cases args with
+    | cons s0 r1 =>
+      cases r1 with
+      | cons s1 r2 =>
+        cases r2 with
+        | cons s2 r3 =>
+          cases r3 with
+          | cons s3 r4 =>
+            cases r4 with
+            | nil =>
+              simp only [Program.limbForceSlots, Option.some.injEq] at hfs
+              subst hfs
+              intro s hs
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+              rcases hs with rfl | rfl | rfl
+              · exact hfire.live 0 s rfl (by simp [HeadIgnores, headReadsWith])
+              · exact hfire.live 1 s rfl (by simp [HeadIgnores, headReadsWith])
+              · exact hfire.live 2 s rfl (by simp [HeadIgnores, headReadsWith])
+            | cons _ _ => simp [Program.limbForceSlots] at hfs
+          | nil => simp [Program.limbForceSlots] at hfs
+        | nil => simp [Program.limbForceSlots] at hfs
+      | nil => simp [Program.limbForceSlots] at hfs
+    | nil => simp [Program.limbForceSlots] at hfs
+  | clz64 | mulWide64 | addCarry64 | subBorrow64 =>
+    simp only [Program.limbForceSlots, Option.some.injEq] at hfs
+    subst hfs
+    intro s hs
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hs
+    exact hfire.live j s hj (by simp [HeadIgnores, headReadsWith])
+
+/-- Unpacking a `Live` `List` value yields `Live` and `Whole` elements when `List.cons` keeps
+field 0 at every profile. -/
+theorem asList_live {lc : CId} (hlc : p.known.listCons = some lc)
+    {sf lv ind cidx np ty} (hd : p.decl? lc = some (.ctor sf lv ind cidx np 2 ty))
+    (hkeep : ∀ ls, ch.keeps lc ls 0 = true) :
+    ∀ {v : Value} {xs : List Value},
+      Live p ann ch v → p.asList? v = some xs → ∀ x ∈ xs, Live p ann ch x ∧ Whole p x
+  | .con c ls [_] [], xs, _, h => by
+    simp only [Program.asList?] at h
+    split at h
+    · cases h; intro _ hm; cases hm
+    · cases h
+  | .con c ls [_] [hdv, tl], xs, hl, h => by
+    simp only [Program.asList?] at h
+    split at h
+    · rename_i hcond
+      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      obtain ⟨hce, _⟩ := hcond
+      rw [hlc] at hce
+      cases hce
+      obtain ⟨xs', htl, rfl⟩ := Option.map_eq_some_iff.1 h
+      cases hl with
+      | con hread hwhole _ =>
+        have hhd_live : Live p ann ch hdv := by
+          apply hread 0 hdv rfl
+          left
+          simp [ReadsField, hd, hkeep]
+        have hhd_whole : Whole p hdv := hwhole 0 hdv rfl
+        have htl_nirr : tl.isIrr = false := by
+          cases tl <;> first | rfl | (simp [Program.asList?] at htl)
+        have htl_live : Live p ann ch tl := hread 1 tl rfl (Or.inr htl_nirr)
+        have hxs' := asList_live hlc hd hkeep htl_live htl
+        intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx'
+        · exact ⟨hhd_live, hhd_whole⟩
+        · exact hxs' x hx'
+    · cases h
+  | .con _ _ [] _, _, _, h | .con _ _ (_ :: _ :: _) _, _, _, h
+  | .con _ _ [_] [_], _, _, h | .con _ _ [_] (_ :: _ :: _ :: _), _, _, h
+  | .lit _, _, _, h | .str _, _, _, h | .clo .., _, _, h
+  | .pap .., _, _, h | .irr .., _, _, h => by simp [Program.asList?] at h
+
+/-- Building a `List` value from `Live` and `Whole` elements yields a `Live` and `Whole` value. -/
+theorem mkList_live {sα : Slot} :
+    ∀ {xs : List Value} {v : Value},
+      (∀ x ∈ xs, Live p ann ch x ∧ Whole p x) →
+      p.mkList? sα xs = some v →
+      Live p ann ch v ∧ Whole p v
+  | [], v, _, hm => by
+    unfold Program.mkList? at hm
+    cases hnil : p.known.listNil with
+    | none => simp [hnil] at hm
+    | some cn =>
+      simp only [hnil, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at hm
+      subst hm
+      exact ⟨live_con_of_fields (fun _ h => by cases h), whole_con⟩
+  | x :: xs, v, hxs, hm => by
+    unfold Program.mkList? at hm
+    cases hcons : p.known.listCons with
+    | none => simp [hcons] at hm
+    | some cc =>
+      simp only [hcons, Bind.bind, Option.bind] at hm
+      cases htl : p.mkList? sα xs with
+      | none => simp [htl] at hm
+      | some tl =>
+        simp only [htl, Option.pure_def, Option.some.injEq] at hm
+        subst hm
+        have htl' := mkList_live (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) htl
+        refine ⟨live_con_of_fields fun y hy => ?_, whole_con⟩
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl | rfl
+        · exact hxs y (List.mem_cons_self ..)
+        · exact htl'
+
+/-- Building an `Array` value from `Live` and `Whole` elements yields a `Live` and `Whole` value. -/
+theorem mkArray_live {sα : Slot} {xs : List Value} {v : Value}
+    (hxs : ∀ x ∈ xs, Live p ann ch x ∧ Whole p x)
+    (hm : p.mkArray? sα xs = some v) : Live p ann ch v ∧ Whole p v := by
+  unfold Program.mkArray? at hm
+  cases ham : p.known.arrayMk with
+  | none => simp [ham] at hm
+  | some am =>
+    simp only [ham, Bind.bind, Option.bind] at hm
+    cases hl : p.mkList? sα xs with
+    | none => simp [hl] at hm
+    | some lv =>
+      simp only [hl, Option.pure_def, Option.some.injEq] at hm
+      subst hm
+      have hlv := mkList_live hxs hl
+      refine ⟨live_con_of_fields fun y hy => ?_, whole_con⟩
+      simp only [List.mem_singleton] at hy
+      subst hy
+      exact hlv
+
+/-- Building a `Prod.mk` pair from two `Live` and `Whole` values yields a `Live` and `Whole` value. -/
+theorem mkProd_live {cA cB : CId} {va vb v : Value}
+    (ha : Live p ann ch va ∧ Whole p va) (hb : Live p ann ch vb ∧ Whole p vb)
+    (hm : p.mkProd? cA cB va vb = some v) : Live p ann ch v ∧ Whole p v := by
+  unfold Program.mkProd? at hm
+  cases hpm : p.known.prodMk with
+  | none => simp [hpm] at hm
+  | some pm =>
+    simp only [hpm, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at hm
+    subst hm
+    refine ⟨live_con_of_fields fun y hy => ?_, whole_con⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with rfl | rfl
+    · exact ha
+    · exact hb
+
+/-- Building a word tower yields a `Live` and `Whole` value whenever `finProof` holds. -/
+theorem mkWord_live (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached)
+    (hwl : (∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
+           (∃ op thm, p.table.resolveOf c = some (.limb op thm)))
+    {w' : Width} {n : Nat} {t : Value} (hm : p.mkWord? w' n = some t) :
+    Live p ann ch t ∧ Whole p t := by
+  cases h1 : p.wordCtor? w' with
+  | none => simp [Program.mkWord?, h1] at hm
+  | some c0 =>
+    cases h2 : p.known.bitVecOfFin with
+    | none => simp [Program.mkWord?, h1, h2] at hm
+    | some bv =>
+      cases h3 : p.known.finMk with
+      | none => simp [Program.mkWord?, h1, h2, h3] at hm
+      | some fin =>
+        simp [Program.mkWord?, h1, h2, h3] at hm
+        subst hm
+        obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, hkeep⟩ :=
+          hf.canon.finProof c hc hwl fin h3
+        refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
+        simp only [List.mem_singleton] at hv
+        subst hv
+        refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
+        simp only [List.mem_singleton] at hv
+        subst hv
+        refine ⟨.con ?_ ?_ ⟨?_, ?_⟩, whole_con⟩
+        · intro i v hi hr
+          rcases i with _ | _ | i
+          · simp at hi; subst hi; exact .lit n
+          · simp at hi; subst hi
+            simp [ReadsField, hdfin, Checked.keeps, profileOf, hkeep, Value.isIrr] at hr
+          · simp at hi
+        · intro i v hi
+          rcases i with _ | _ | i
+          · simp at hi; subst hi; exact whole_lit
+          · simp at hi; subst hi; exact whole_irr
+          · simp at hi
+        · intro i v _ _ _ sf' lv' ind' cidx' np' nf' ty' hd'
+          rw [hdfin] at hd'
+          simp only [Option.some.injEq, Decl.ctor.injEq] at hd'
+          obtain ⟨-, -, -, -, -, h6, -⟩ := hd'
+          simp only [List.length_cons, List.length_nil]
+          omega
+        · intro v hv hirr
+          simp at hv; subst hv
+          simp [Value.isIrr] at hirr
 
 /-- `boolValue`'s result is a constructor with no parameter and no field. -/
 theorem boolValue_ok {b : Bool} {v : Value} (h : p.boolValue b = .ok v) :
@@ -186,28 +471,46 @@ theorem case_evalConst : CaseEvalConst p ann ch := by
     -- a special head of the constant
     have hseen : ∀ h, specialHead? p c = some h → headConst? h = some c → HeadSeen p ch ls h := by
       intro h hsp hc
-      refine ⟨fun c' hc' => ?_, fun w op hw => ?_⟩
+      refine ⟨fun c' hc' => ?_, fun w op hw => ?_, fun op ha => ?_, fun op hl => ?_⟩
       · rw [hc] at hc'
         obtain rfl := Option.some.inj hc'
         exact ⟨hsp, q, hag, hinst⟩
-      · subst hw
-        simp [headConst?] at hc
+      · subst hw; simp [headConst?] at hc
+      · subst ha; simp [headConst?] at hc
+      · subst hl; simp [headConst?] at hc
     have hseenWord : ∀ w op thm, p.table.resolveOf c = some (.word w op thm) →
         HeadSeen p ch ls (.word w op) := by
       intro w op thm hres
-      refine ⟨fun c' hc' => by simp [headConst?] at hc', fun w' op' hw => ?_⟩
+      refine ⟨(fun c' hc' => by simp [headConst?] at hc'), (fun w' op' hw => ?_),
+        (fun _ ha => by cases ha), (fun _ hl => by cases hl)⟩
       cases hw
+      exact ⟨c, hreached, thm, hres⟩
+    have hseenArray : ∀ op thm, p.table.resolveOf c = some (.array op thm) →
+        HeadSeen p ch ls (.array op) := by
+      intro op thm hres
+      refine ⟨(fun c' hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw),
+        (fun op' ha => ?_), (fun _ hl => by cases hl)⟩
+      cases ha
+      exact ⟨c, hreached, thm, hres⟩
+    have hseenLimb : ∀ op thm, p.table.resolveOf c = some (.limb op thm) →
+        HeadSeen p ch ls (.limb op) := by
+      intro op thm hres
+      refine ⟨(fun c' hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw),
+        (fun _ ha => by cases ha), (fun op' hl => ?_)⟩
+      cases hl
       exact ⟨c, hreached, thm, hres⟩
     have hseenPrim : ∀ op, HeadSeen p ch ls (.prim op) := by
       intro op
-      refine ⟨fun c' hc' => by simp [headConst?] at hc', fun w' op' hw => ?_⟩
-      cases hw
+      refine ⟨(fun c' hc' => by simp [headConst?] at hc'), (fun _ _ hw => by cases hw),
+        (fun _ ha => by cases ha), (fun _ hl => by cases hl)⟩
     -- every step has its precondition
     have hstep : ∀ c', Step p (.evalConst k ls c) c' → Pre p ann ch c' := by
       intro c' hst
       cases hst with
       | prim hres => exact hseenPrim _
       | word hres => exact hseenWord _ _ _ hres
+      | array hres => exact hseenArray _ _ hres
+      | limb hres => exact hseenLimb _ _ hres
       | csimp hres => exact (hcsimp _ _ _ hres).1
       | eqn hres =>
         exact (hbody (.eqn c) _ (by simp [Program.runtimeKeys, hres])
@@ -249,6 +552,14 @@ theorem case_evalConst : CaseEvalConst p ann ch := by
       | word w op thm =>
         simp only [hres] at hv
         obtain ⟨hl, hw⟩ := hpost _ (Step.word hres) v hv
+        exact ⟨hl, fun _ => hw fun c' shape hc' => by simp [headConst?] at hc'⟩
+      | array op thm =>
+        simp only [hres] at hv
+        obtain ⟨hl, hw⟩ := hpost _ (Step.array hres) v hv
+        exact ⟨hl, fun _ => hw fun c' shape hc' => by simp [headConst?] at hc'⟩
+      | limb op thm =>
+        simp only [hres] at hv
+        obtain ⟨hl, hw⟩ := hpost _ (Step.limb hres) v hv
         exact ⟨hl, fun _ => hw fun c' shape hc' => by simp [headConst?] at hc'⟩
       | csimp g vs thm =>
         simp only [hres] at hv
@@ -362,7 +673,7 @@ field-less constructor. -/
 theorem case_prim : CasePrim p ann ch := by
   intro k op ls args hf hs hpre hcoh ih
   have hfire : FireOk p ann ch (.prim op) ls args := hpre
-  have hlive := fireOk_live_of_none rfl hfire
+  have hlive := fireOk_live_of_no_ignore hfire (fun _ ⟨_, _, _, hc, _⟩ => by simp [headConst?] at hc)
   refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
   · rw [fire_prim] at hv
     obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
@@ -392,62 +703,8 @@ profile, in a value of its two fields (`Canonical.finProof`). -/
 theorem case_word : CaseWord p ann ch := by
   intro k w op ls args hf hs hpre hcoh ih
   have hfire : FireOk p ann ch (.word w op) ls args := hpre
-  obtain ⟨c, hc, thm, hres⟩ := hfire.inst.2 w op rfl
-  have hlive := fireOk_live_of_none rfl hfire
-  -- the tower
-  have htower : ∀ w' n t, p.mkWord? w' n = some t → Live p ann ch t ∧ Whole p t := by
-    intro w' n t hm
-    cases h1 : p.wordCtor? w' with
-    | none => simp [Program.mkWord?, h1] at hm
-    | some c0 =>
-      cases h2 : p.known.bitVecOfFin with
-      | none => simp [Program.mkWord?, h1, h2] at hm
-      | some bv =>
-        cases h3 : p.known.finMk with
-        | none => simp [Program.mkWord?, h1, h2, h3] at hm
-        | some fin =>
-          simp [Program.mkWord?, h1, h2, h3] at hm
-          subst hm
-          obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, hkeep⟩ :=
-            hf.canon.finProof c hc w op thm hres fin h3
-          -- `UIntN.ofBitVec`
-          refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
-          simp only [List.mem_singleton] at hv
-          subst hv
-          -- `BitVec.ofFin`
-          refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
-          simp only [List.mem_singleton] at hv
-          subst hv
-          -- `Fin.mk`, its proof field the marker
-          refine ⟨.con ?_ ?_ ⟨?_, ?_⟩, whole_con⟩
-          · intro i v hi hr
-            rcases i with _ | _ | i
-            · simp at hi
-              subst hi
-              exact .lit n
-            · simp at hi
-              subst hi
-              simp [ReadsField, hdfin, Checked.keeps, profileOf, hkeep, Value.isIrr] at hr
-            · simp at hi
-          · intro i v hi
-            rcases i with _ | _ | i
-            · simp at hi
-              subst hi
-              exact whole_lit
-            · simp at hi
-              subst hi
-              exact whole_irr
-            · simp at hi
-          · intro i v _ _ _ sf' lv' ind' cidx' np' nf' ty' hd'
-            rw [hdfin] at hd'
-            simp only [Option.some.injEq, Decl.ctor.injEq] at hd'
-            obtain ⟨-, -, -, -, -, h6, -⟩ := hd'
-            simp only [List.length_cons, List.length_nil]
-            omega
-          · intro v hv hirr
-            simp at hv
-            subst hv
-            simp [Value.isIrr] at hirr
+  obtain ⟨c, hc, thm, hres⟩ := hfire.inst.2.1 w op rfl
+  have hlive := fireOk_live_of_no_ignore hfire (fun _ ⟨_, _, _, hc', _⟩ => by simp [headConst?] at hc')
   refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
   · rw [fire_word] at hv
     obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
@@ -463,7 +720,7 @@ theorem case_word : CaseWord p ann ch := by
         rw [hm] at hr
         simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr
         subst hr
-        exact htower w' n t hm
+        exact mkWord_live hf hc (Or.inl ⟨w, op, thm, hres⟩) hm
     | nat n =>
       simp only [Program.wordResult, Sem.Result.ok.injEq] at hr
       subst hr
@@ -473,5 +730,405 @@ theorem case_word : CaseWord p ann ch := by
       cases hr
   · cases hst with
     | wordArgs => exact fun s hs' => Or.inl (hlive s hs')
+
+/-- When `listCons` is unpinned, `asList?` can only succeed with `[]`. -/
+private theorem asList_eq_nil_of_listCons_none (hlc : p.known.listCons = none) :
+    ∀ {v : Value} {xs : List Value}, p.asList? v = some xs → xs = []
+  | .con _ _ [_] [], _, h => by simp only [Program.asList?] at h; split at h <;> simp_all
+  | .con _ _ [_] [_, _], _, h => by simp [Program.asList?, hlc] at h
+  | .con _ _ [] _, _, h | .con _ _ (_ :: _ :: _) _, _, h
+  | .con _ _ [_] [_], _, h | .con _ _ [_] (_ :: _ :: _ :: _), _, h
+  | .lit _, _, h | .str _, _, h | .clo .., _, h
+  | .pap .., _, h | .irr .., _, h => by simp [Program.asList?] at h
+
+/-- What `arrayValue` returns when it succeeds: a literal, an element of a forced input array,
+a forced input value, or `mkArray?` built solely from forced input values and elements of forced
+input arrays. -/
+theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value} {v : Value}
+    (h : p.arrayValue op ls sα vs = .ok v) :
+    (∃ n, v = .lit n) ∨
+    (∃ a xs, a ∈ vs ∧ p.asArray? a = some xs ∧ v ∈ xs) ∨
+    v ∈ vs ∨
+    (∃ xs, p.mkArray? sα xs = some v ∧
+      ∀ x ∈ xs, x ∈ vs ∨ ∃ a ys, a ∈ vs ∧ p.asArray? a = some ys ∧ x ∈ ys) := by
+  unfold Program.arrayValue at h
+  split at h
+  · cases h
+  · cases op with
+    | emptyWithCapacity =>
+      cases vs with
+      | cons v0 rest =>
+        cases v0 <;> cases rest <;> try (cases h; done)
+        dsimp only at h
+        cases hm : p.mkArray? sα [] with
+        | none => rw [hm] at h; cases h
+        | some w =>
+          rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+          exact Or.inr (Or.inr (Or.inr ⟨[], hm, fun _ hx => by cases hx⟩))
+      | nil => cases h
+    | size =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          dsimp only at h
+          cases ha : p.asArray? a with
+          | none => rw [ha] at h; cases h
+          | some xs =>
+            rw [ha] at h; simp only [Sem.Result.ok.injEq] at h; subst h
+            exact Or.inl ⟨xs.length, rfl⟩
+        | cons _ _ => cases h
+      | nil => cases h
+    | push =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons x rest' =>
+          cases rest' with
+          | nil =>
+            dsimp only at h
+            cases ha : p.asArray? a with
+            | none => rw [ha] at h; cases h
+            | some xs =>
+              rw [ha] at h; dsimp only at h
+              cases hm : p.mkArray? sα (xs ++ [x]) with
+              | none => rw [hm] at h; cases h
+              | some w =>
+                rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                refine Or.inr (Or.inr (Or.inr ⟨xs ++ [x], hm, fun y hy => ?_⟩))
+                rw [List.mem_append, List.mem_singleton] at hy
+                rcases hy with hy | rfl
+                · exact Or.inr ⟨a, xs, List.mem_cons_self .., ha, hy⟩
+                · exact Or.inl (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+          | cons _ _ => cases h
+        | nil => cases h
+      | nil => cases h
+    | pop =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          dsimp only at h
+          cases ha : p.asArray? a with
+          | none => rw [ha] at h; cases h
+          | some xs =>
+            rw [ha] at h; dsimp only at h
+            cases hm : p.mkArray? sα xs.dropLast with
+            | none => rw [hm] at h; cases h
+            | some w =>
+              rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+              exact Or.inr (Or.inr (Or.inr ⟨xs.dropLast, hm, fun y hy =>
+                Or.inr ⟨a, xs, List.mem_cons_self .., ha, List.dropLast_subset _ hy⟩⟩))
+        | cons _ _ => cases h
+      | nil => cases h
+    | setIfInBounds =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons vi rest1 =>
+          cases vi <;> cases rest1 <;> try (cases h; done)
+          rename_i n x rest2
+          cases rest2 with
+          | nil =>
+            dsimp only at h
+            cases ha : p.asArray? a with
+            | none => rw [ha] at h; cases h
+            | some xs =>
+              rw [ha] at h; dsimp only at h
+              cases hm : p.mkArray? sα (xs.set n x) with
+              | none => rw [hm] at h; cases h
+              | some w =>
+                rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                refine Or.inr (Or.inr (Or.inr ⟨xs.set n x, hm, fun y hy => ?_⟩))
+                rcases List.mem_or_eq_of_mem_set hy with hy | rfl
+                · exact Or.inr ⟨a, xs, List.mem_cons_self .., ha, hy⟩
+                · exact Or.inl (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
+          | cons _ _ => cases h
+        | nil => cases h
+      | nil => cases h
+    | getD =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons vi rest1 =>
+          cases vi <;> cases rest1 <;> try (cases h; done)
+          rename_i n d rest2
+          cases rest2 with
+          | nil =>
+            dsimp only at h
+            cases ha : p.asArray? a with
+            | none => rw [ha] at h; cases h
+            | some xs =>
+              rw [ha] at h; simp only [Sem.Result.ok.injEq] at h; subst h
+              rw [List.getD_eq_getElem?_getD]
+              cases hi : xs[n]? with
+              | none => exact Or.inr (Or.inr (Or.inl (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))))
+              | some y => exact Or.inr (Or.inl ⟨a, xs, List.mem_cons_self .., ha, List.mem_iff_getElem?.2 ⟨n, hi⟩⟩)
+          | cons _ _ => cases h
+        | nil => cases h
+      | nil => cases h
+    | set =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons vi rest1 =>
+          cases vi <;> cases rest1 <;> try (cases h; done)
+          rename_i n x rest2
+          cases rest2 with
+          | nil =>
+            dsimp only at h
+            cases ha : p.asArray? a with
+            | none => rw [ha] at h; cases h
+            | some xs =>
+              rw [ha] at h; dsimp only at h
+              cases hm : p.mkArray? sα (xs.set n x) with
+              | none => rw [hm] at h; cases h
+              | some w =>
+                rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                refine Or.inr (Or.inr (Or.inr ⟨xs.set n x, hm, fun y hy => ?_⟩))
+                rcases List.mem_or_eq_of_mem_set hy with hy | rfl
+                · exact Or.inr ⟨a, xs, List.mem_cons_self .., ha, hy⟩
+                · exact Or.inl (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
+          | cons _ _ => cases h
+        | nil => cases h
+      | nil => cases h
+    | getInternal | extract | copySlice | swap => cases h
+
+/-- What `limbValue` returns when it succeeds: a `UInt64` word tower, a `Prod.mk` of two
+`UInt64` word towers, or a `Prod.mk` of a `UInt64` word tower and a fieldless `Bool` constructor. -/
+theorem limbValue_ok {op : LimbOp} {vs : List Value} {v : Value}
+    (h : p.limbValue op vs = .ok v) :
+    (∃ n, p.mkWord? .w64 n = some v) ∨
+    (∃ cA cB va vb n1 n2, p.mkWord? .w64 n1 = some va ∧ p.mkWord? .w64 n2 = some vb ∧
+      p.mkProd? cA cB va vb = some v) ∨
+    (∃ cA cB va n1 cb0, p.mkWord? .w64 n1 = some va ∧
+      p.mkProd? cA cB va (.con cb0 [] [] []) = some v) := by
+  cases vs with
+  | nil => simp [Program.limbValue] at h
+  | cons v1 r1 =>
+    cases r1 with
+    | nil =>
+      simp only [Program.limbValue] at h
+      split at h
+      · cases h
+      · cases h1 : p.asWord? .w64 v1 with
+        | none => rw [h1] at h; cases h
+        | some x =>
+          rw [h1] at h; dsimp only at h
+          cases hm : p.mkWord? .w64 (if x == 0 then 64 else 63 - Nat.log2 x) with
+          | none => rw [hm] at h; cases h
+          | some t =>
+            rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+            exact Or.inl ⟨_, hm⟩
+    | cons v2 r2 =>
+      cases r2 with
+      | nil =>
+        simp only [Program.limbValue] at h
+        split at h
+        · cases h
+        · cases h1 : p.asWord? .w64 v1 with
+          | none => rw [h1] at h; cases h
+          | some x =>
+            cases h2 : p.asWord? .w64 v2 with
+            | none => rw [h1, h2] at h; cases h
+            | some y =>
+              cases h3 : p.known.uint64 with
+              | none => rw [h1, h2, h3] at h; cases h
+              | some cU64 =>
+                rw [h1, h2, h3] at h; dsimp only at h
+                cases hlo : p.mkWord? .w64 ((x * y) % Width.size .w64) with
+                | none => simp [hlo, Bind.bind, Option.bind, Sem.Result.ofOption] at h
+                | some lo =>
+                  cases hhi : p.mkWord? .w64 ((x * y) / Width.size .w64) with
+                  | none => simp [hlo, hhi, Bind.bind, Option.bind, Sem.Result.ofOption] at h
+                  | some hi =>
+                    simp only [hlo, hhi, Bind.bind, Option.bind] at h
+                    cases hp : p.mkProd? cU64 cU64 lo hi with
+                    | none => rw [hp] at h; cases h
+                    | some pv =>
+                      rw [hp] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                      exact Or.inr (Or.inl ⟨cU64, cU64, lo, hi, _, _, hlo, hhi, hp⟩)
+      | cons v3 r3 =>
+        cases r3 with
+        | nil =>
+          simp only [Program.limbValue] at h
+          cases op with
+          | divWide64 =>
+            cases h1 : p.asWord? .w64 v1 with
+            | none => rw [h1] at h; cases h
+            | some hi =>
+              cases h2 : p.asWord? .w64 v2 with
+              | none => rw [h1, h2] at h; cases h
+              | some lo =>
+                cases h3 : p.asWord? .w64 v3 with
+                | none => rw [h1, h2, h3] at h; cases h
+                | some d =>
+                  cases h4 : p.known.uint64 with
+                  | none => rw [h1, h2, h3, h4] at h; cases h
+                  | some cU64 =>
+                    rw [h1, h2, h3, h4] at h; dsimp only at h
+                    split at h
+                    · cases hq : p.mkWord? .w64 ((hi * Width.size .w64 + lo) / d) with
+                      | none => simp [hq, Bind.bind, Option.bind, Sem.Result.ofOption] at h
+                      | some qv =>
+                        cases hr : p.mkWord? .w64 ((hi * Width.size .w64 + lo) % d) with
+                        | none => simp [hq, hr, Bind.bind, Option.bind, Sem.Result.ofOption] at h
+                        | some rv =>
+                          simp only [hq, hr, Bind.bind, Option.bind] at h
+                          cases hp : p.mkProd? cU64 cU64 qv rv with
+                          | none => rw [hp] at h; cases h
+                          | some pv =>
+                            rw [hp] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                            exact Or.inr (Or.inl ⟨cU64, cU64, qv, rv, _, _, hq, hr, hp⟩)
+                    · cases h
+          | addCarry64 =>
+            cases h1 : p.asWord? .w64 v1 with
+            | none => rw [h1] at h; cases h
+            | some x =>
+              cases h2 : p.asWord? .w64 v2 with
+              | none => rw [h1, h2] at h; cases h
+              | some y =>
+                cases h3 : p.asBool? v3 with
+                | none => rw [h1, h2, h3] at h; cases h
+                | some cb =>
+                  cases h4 : p.known.uint64 with
+                  | none => rw [h1, h2, h3, h4] at h; cases h
+                  | some cU64 =>
+                    cases h5 : p.known.bool with
+                    | none => rw [h1, h2, h3, h4, h5] at h; cases h
+                    | some cBool =>
+                      rw [h1, h2, h3, h4, h5] at h; dsimp only at h
+                      cases hlo : p.mkWord? .w64 ((x + y + cb.toNat) % Width.size .w64) with
+                      | none => rw [hlo] at h; cases h
+                      | some lo =>
+                        cases hbv : p.boolValue (decide (Width.size .w64 ≤ x + y + cb.toNat)) with
+                        | ok carry =>
+                          rw [hlo, hbv] at h; dsimp only at h
+                          cases hp : p.mkProd? cU64 cBool lo carry with
+                          | none => rw [hp] at h; cases h
+                          | some pv =>
+                            rw [hp] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                            obtain ⟨cb0, rfl⟩ := boolValue_ok hbv
+                            exact Or.inr (Or.inr ⟨cU64, cBool, lo, _, cb0, hlo, hp⟩)
+                        | timeout | resource _ | trap | stuck => rw [hlo, hbv] at h; cases h
+          | subBorrow64 =>
+            cases h1 : p.asWord? .w64 v1 with
+            | none => rw [h1] at h; cases h
+            | some x =>
+              cases h2 : p.asWord? .w64 v2 with
+              | none => rw [h1, h2] at h; cases h
+              | some y =>
+                cases h3 : p.asBool? v3 with
+                | none => rw [h1, h2, h3] at h; cases h
+                | some bb =>
+                  cases h4 : p.known.uint64 with
+                  | none => rw [h1, h2, h3, h4] at h; cases h
+                  | some cU64 =>
+                    cases h5 : p.known.bool with
+                    | none => rw [h1, h2, h3, h4, h5] at h; cases h
+                    | some cBool =>
+                      rw [h1, h2, h3, h4, h5] at h; dsimp only at h
+                      cases hlo : p.mkWord? .w64
+                          (if x < y + bb.toNat then Width.size .w64 + x - (y + bb.toNat) else x - (y + bb.toNat)) with
+                      | none => rw [hlo] at h; cases h
+                      | some lo =>
+                        cases hbv : p.boolValue (decide (x < y + bb.toNat)) with
+                        | ok bout =>
+                          rw [hlo, hbv] at h; dsimp only at h
+                          cases hp : p.mkProd? cU64 cBool lo bout with
+                          | none => rw [hp] at h; cases h
+                          | some pv =>
+                            rw [hp] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+                            obtain ⟨cb0, rfl⟩ := boolValue_ok hbv
+                            exact Or.inr (Or.inr ⟨cU64, cBool, lo, _, cb0, hlo, hp⟩)
+                        | timeout | resource _ | trap | stuck => rw [hlo, hbv] at h; cases h
+          | clz64 | mulWide64 => cases h
+        | cons _ _ => simp [Program.limbValue] at h
+
+/-- F6a: every forced slot is `LiveSlot` (type and proof slots are excluded by `arrayForceSlots`),
+and the result is a literal, a live element, or a live `Array`/`List` tower (`Canonical.arrListCons`). -/
+theorem case_array : CaseArray p ann ch := by
+  intro k op ls args hf hs hpre hcoh ih
+  have hfire : FireOk p ann ch (.array op) ls args := hpre
+  obtain ⟨c, hc, thm, hres⟩ := hfire.inst.2.2.1 op rfl
+  have hstep : ∀ sα toForce, Program.arrayForceSlots op args = some (sα, toForce) →
+      ∀ s ∈ toForce, LiveSlot p ann ch s := fun sα toForce hfs => arrayForceSlots_live hfire hfs
+  refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
+  · rw [fire_array] at hv
+    cases hfs : Program.arrayForceSlots op args with
+    | none => simp [hfs] at hv
+    | some pair =>
+      obtain ⟨sα, toForce⟩ := pair
+      rw [hfs] at hv; dsimp only at hv
+      obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
+      have hvs : ∀ x ∈ vs, Live p ann ch x ∧ Whole p x :=
+        forceAll_live_of_liveSlots (hstep sα toForce hfs)
+          (fun c' ht => ih c' (transGen_head (Step.arrayArgs hfs) ht)) hfa
+      have hasArr : ∀ a xs, Live p ann ch a → p.asArray? a = some xs →
+          ∀ x ∈ xs, Live p ann ch x ∧ Whole p x := by
+        intro a xs hla ha
+        cases a with
+        | con ca lsa ps fs =>
+          cases ps with
+          | cons _ ps' => cases ps' with
+            | nil => cases fs with
+              | cons lv fs' => cases fs' with
+                | nil =>
+                  simp only [Program.asArray?] at ha
+                  split at ha
+                  · cases hla with
+                    | con hread _ _ =>
+                      have hlv_nirr : lv.isIrr = false := by
+                        cases lv <;> first | rfl | (simp [Program.asList?] at ha)
+                      have hlv_live : Live p ann ch lv := hread 0 lv rfl (Or.inr hlv_nirr)
+                      cases hlc : p.known.listCons with
+                      | none =>
+                        rw [asList_eq_nil_of_listCons_none hlc ha]
+                        intro _ hm; cases hm
+                      | some lc =>
+                        obtain ⟨⟨sf, lv', ind, cidx, np, ty, hd⟩, hkeep⟩ :=
+                          hf.canon.arrListCons c hc op thm hres lc hlc
+                        exact asList_live hlc hd hkeep hlv_live ha
+                  · cases ha
+                | cons _ _ => simp [Program.asArray?] at ha
+              | nil => simp [Program.asArray?] at ha
+            | cons _ _ => simp [Program.asArray?] at ha
+          | nil => simp [Program.asArray?] at ha
+        | _ => simp [Program.asArray?] at ha
+      rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+      · exact ⟨.lit n, whole_lit⟩
+      · exact hasArr a xs (hvs a ha).1 has v hx
+      · exact hvs v hvmem
+      · refine mkArray_live (fun y hy => ?_) hm
+        rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩
+        · exact hvs y h1
+        · exact hasArr a ys (hvs a ha).1 has y hy'
+  · cases hst with
+    | arrayArgs hfs => exact fun s hs' => Or.inl (hstep _ _ hfs s hs')
+
+/-- F6l: every forced slot is `LiveSlot` (`divWide64`'s proof slot is excluded by `limbForceSlots`),
+and the result is a `UInt64` tower or a `Prod.mk` of `UInt64`/`Bool` towers (`Canonical.finProof`). -/
+theorem case_limb : CaseLimb p ann ch := by
+  intro k op ls args hf hs hpre hcoh ih
+  have hfire : FireOk p ann ch (.limb op) ls args := hpre
+  obtain ⟨c, hc, thm, hres⟩ := hfire.inst.2.2.2 op rfl
+  have hstep : ∀ toForce, Program.limbForceSlots op args = some toForce →
+      ∀ s ∈ toForce, LiveSlot p ann ch s := fun toForce hfs => limbForceSlots_live hfire hfs
+  have hword : ∀ n t, p.mkWord? .w64 n = some t → Live p ann ch t ∧ Whole p t :=
+    fun n t hm => mkWord_live hf hc (Or.inr ⟨op, thm, hres⟩) hm
+  refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
+  · rw [fire_limb] at hv
+    cases hfs : Program.limbForceSlots op args with
+    | none => simp [hfs] at hv
+    | some toForce =>
+      rw [hfs] at hv; dsimp only at hv
+      obtain ⟨vs, -, hv⟩ := bind_ok_inv hv
+      rcases limbValue_ok hv with ⟨n, hm⟩ | ⟨cA, cB, va, vb, n1, n2, h1, h2, hp⟩ |
+        ⟨cA, cB, va, n1, cb0, h1, hp⟩
+      · exact hword n v hm
+      · exact mkProd_live (hword n1 va h1) (hword n2 vb h2) hp
+      · exact mkProd_live (hword n1 va h1) ⟨live_con_of_fields (fun _ h => by cases h), whole_con⟩ hp
+  · cases hst with
+    | limbArgs hfs => exact fun s hs' => Or.inl (hstep _ hfs s hs')
 
 end IxCC.Src.Relevance.Proof.P1

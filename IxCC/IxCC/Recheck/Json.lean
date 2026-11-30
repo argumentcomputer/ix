@@ -170,9 +170,21 @@ def wordOp? (s : String) : Dec (Src.Width × Src.WordOp) :=
   | some wop => pure wop
   | none => throw s!"bad word operation {s}"
 
+def arrayOp? (s : String) : Dec Src.ArrayOp :=
+  match Src.ArrayOp.all.find? (·.leanName == s) with
+  | some op => pure op
+  | none => throw s!"bad array operation {s}"
+
+def limbOp? (s : String) : Dec Src.LimbOp :=
+  match Src.LimbOp.all.find? (·.leanName == s) with
+  | some op => pure op
+  | none => throw s!"bad limb operation {s}"
+
 def entry : Src.Table.Entry → Json
   | .prim op => arr [str "prim", str op.name]
   | .word w op thm => arr [str "word", str (op.leanName w), nat thm]
+  | .array op thm => arr [str "array", str op.leanName, nat thm]
+  | .limb op thm => arr [str "limb", str op.leanName, nat thm]
   | .csimp g thm => arr [str "csimp", nat g, nat thm]
   | .eqn thm => arr [str "eqn", nat thm]
   | .case => arr [str "case"]
@@ -183,6 +195,8 @@ def entry? (j : Json) : Dec Src.Table.Entry := do
   | [.str "word", .str name, thm] => do
     let (w, op) ← wordOp? name
     return .word w op (← natKey? thm)
+  | [.str "array", .str name, thm] => return .array (← arrayOp? name) (← natKey? thm)
+  | [.str "limb", .str name, thm] => return .limb (← limbOp? name) (← natKey? thm)
   | [.str "csimp", g, thm] => return .csimp (← natKey? g) (← natKey? thm)
   | [.str "eqn", thm] => .eqn <$> natKey? thm
   | [.str "case"] => pure .case

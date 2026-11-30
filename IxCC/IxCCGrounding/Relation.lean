@@ -175,6 +175,21 @@ inductive HeadAt (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CI
       S c → p.table.resolveOf c = some (.word w op thm) → env.find? (κ c) = some ci →
       ci.toConstantVal.levelParams = [] → op.arity ≤ kPis ci.toConstantVal.type →
       HeadAt M p κ lpsOf S Ok (.word w op) ls φ (κ c) ci.toConstantVal.type
+  /-- an `Array` primitive head (F6a): 1-level-polymorphic constant resolved via `Resolve.array`. -/
+  | array {c : CId} {op : IxCC.Src.ArrayOp} {thm : CId} {ls : Levels}
+      {φ : LevelParam → Nat} {ci : ConstantInfo .anon} :
+      S c → LvAt φ (lpsOf c) ls → p.table.resolveOf c = some (.array op thm) →
+      env.find? (κ c) = some ci → ci.toConstantVal.levelParams = lpsOf c →
+      ci.toConstantVal.levelParams.length = 1 → op.srcArity ≤ kPis ci.toConstantVal.type →
+      Ok c ls →
+      HeadAt M p κ lpsOf S Ok (.array op) ls φ (κ c) ci.toConstantVal.type
+  /-- a 64-bit hardware limb primitive head (F6l): level-monomorphic constant resolved via
+  `Resolve.limb`. -/
+  | limb {c : CId} {op : IxCC.Src.LimbOp} {thm : CId} {ls : Levels}
+      {φ : LevelParam → Nat} {ci : ConstantInfo .anon} :
+      S c → p.table.resolveOf c = some (.limb op thm) → env.find? (κ c) = some ci →
+      ci.toConstantVal.levelParams = [] → op.srcArity ≤ kPis ci.toConstantVal.type →
+      HeadAt M p κ lpsOf S Ok (.limb op) ls φ (κ c) ci.toConstantVal.type
 
 
 mutual

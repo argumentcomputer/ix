@@ -744,7 +744,8 @@ theorem mem_checkPartsStrWP {name : String} {b : Bool}
 theorem sansKS_of_checkStrWPP (h : groundCheckStrWPP p env κ lpsOf ann Sl = true) :
     CheckSansKS p env κ lpsOf ann Sl := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
-  exact fun _ _ hm hn => List.all_eq_true.mp h1 _ (mem_checkPartsStrWP hm hn)
+  exact fun _ _ hm hn => List.all_eq_true.mp h1 _
+    (mem_checkPartsStrWP hm ⟨hn.1, hn.2.1, hn.2.2.1, hn.2.2.2.2.1, hn.2.2.2.2.2⟩)
 
 theorem word_of_checkStrWPP (h : groundCheckStrWPP p env κ lpsOf ann Sl = true) :
     wordB p env κ lpsOf Sl = true := by
@@ -821,8 +822,9 @@ theorem caseFactsReadP_of_checkStrWPP (h : groundCheckStrWPP p env κ lpsOf ann 
   intro c r hc hr hk
   have h1 := caseShapeP_of_checkStrWPP h c hc
   have h2 : caseProgOkB p env κ Sl c = true :=
-    List.all_eq_true.mp (sansKS_of_checkStrWPP h "caseProg" (Sl.all (caseProgOkB p env κ Sl))
-      (by simp [checkParts, checkPartsWith]) (by decide)) c hc
+    List.all_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true _ _ ▸ h).1
+      ("caseProg", Sl.all (caseProgOkB p env κ Sl))
+      (mem_checkPartsStrWP (by simp [checkParts, checkPartsWith]) (by decide))) c hc
   obtain ⟨sh, hsh, hst⟩ : ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧
       CaseStoredWith (fun _ _ => True) env (κ c) (κ r) sh := by
     simp only [caseShapePB, hr] at h1

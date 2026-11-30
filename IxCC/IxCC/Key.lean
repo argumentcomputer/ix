@@ -191,6 +191,8 @@ def bucket : GKey → Nat
     | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => c
     | .prim _ => 0
     | .word .. => 0
+    | .array _ => 0
+    | .limb _ => 0
   | .spec g _ | .worker g _ | .lam g _ | .entry g _ => g.bucket
   | .dispatch _ => 0
 
@@ -204,6 +206,8 @@ def render : GKey → String
       | .ctor c => s!"ctor {c}" | .quotMk c => s!"Quot.mk {c}" | .quotLift c => s!"Quot.lift {c}"
       | .recr c => s!"rec {c}" | .cases c => s!"cases {c}" | .prim op => s!"prim {op.name}"
       | .word w op => s!"word {op.leanName w}"
+      | .array op => s!"array {op.leanName}"
+      | .limb op => s!"limb {op.leanName}"
     s!"wrapper ({h}){Src.Profile.render p}"
   | .spec g _ => s!"spec ({g.render})"
   | .worker g _ => s!"worker ({g.render})"

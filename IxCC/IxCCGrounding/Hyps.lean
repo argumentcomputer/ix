@@ -74,7 +74,72 @@ def WordFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId �
 theorem wordFires_of_noWord {M : Model V env} {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} (h : NoWord p S) :
     WordFires M p κ lpsOf S Ok :=
-  fun c w op thm hS hr => absurd hr (h c w op thm hS)
+  fun c w op thm hS hr => absurd hr (h.1 c w op thm hS)
+
+/-- Shape relating `As` to `A` and `toForceAs` for an `ArrayOp` (`set` has a 5th unforced proof arg). -/
+def ArrayForceAs (op : IxCC.Src.ArrayOp) (A : V) (As toForceAs : List V) : Prop :=
+  if op = .set then ∃ Xh, As = A :: toForceAs ++ [Xh] else As = A :: toForceAs
+
+/-- **F6a at the `Array` primitive entries of `S`** (`Resolve.array`): the stored constant is a
+1-level-parameter head with a binder for every argument, and whenever F6a returns a value on its
+type-parameter slot `sα` and forced value arguments `vs` (with all arguments `args` related to `As`
+fitting the stored type), the key applied to `As` is related to it. -/
+def ArrayFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
+  ∀ c op thm, S c → p.table.resolveOf c = some (.array op thm) →
+    (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧
+      ci.toConstantVal.levelParams.length = 1 ∧ op.srcArity ≤ kPis ci.toConstantVal.type) ∧
+    ∀ (ls : Levels) (φ : LevelParam → Nat) (ci : ConstantInfo .anon)
+      (ρ σ : BVarIdx → V) (R : KExpr) (args : List Slot) (As : List V)
+      (sα : Slot) (toForce : List Slot) (A : V) (toForceAs : List V)
+      (vs : List Value) (v : Value),
+      LvAt φ (lpsOf c) ls → env.find? (κ c) = some ci →
+      ci.toConstantVal.levelParams = lpsOf c → Ok c ls →
+      Fits M.cval env φ ρ ci.toConstantVal.type As σ R →
+      RelSlots M p κ lpsOf S Ok args As →
+      Program.arrayForceSlots op args = some (sα, toForce) →
+      RelSlot M p κ lpsOf S Ok sα A →
+      RelVs M p κ lpsOf S Ok vs toForceAs →
+      ArrayForceAs op A As toForceAs →
+      p.arrayValue op ls sα vs = .ok v →
+      RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
+
+/-- With no array entry in `S`, `ArrayFires` holds vacuously. -/
+theorem arrayFires_of_noArray {M : Model V env} {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} (h : NoArray p S) :
+    ArrayFires M p κ lpsOf S Ok :=
+  fun c op thm hS hr => absurd hr (h c op thm hS)
+
+/-- Shape relating `As` to `toForceAs` for a `LimbOp` (`divWide64` has a 4th unforced proof arg). -/
+def LimbForceAs (op : IxCC.Src.LimbOp) (As toForceAs : List V) : Prop :=
+  if op = .divWide64 then ∃ Xh, As = toForceAs ++ [Xh] else As = toForceAs
+
+/-- **F6l at the 64-bit hardware limb entries of `S`** (`Resolve.limb`): the stored constant is a
+level-monomorphic head with a binder for every argument, and whenever F6l returns a value on its
+forced arguments `vs` (with all arguments `args` related to `As` fitting the stored type), the key
+applied to `As` is related to it. -/
+def LimbFires (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
+  ∀ c op thm, S c → p.table.resolveOf c = some (.limb op thm) →
+    (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧
+      ci.toConstantVal.levelParams = [] ∧ op.srcArity ≤ kPis ci.toConstantVal.type) ∧
+    ∀ (φ : LevelParam → Nat) (ci : ConstantInfo .anon)
+      (ρ σ : BVarIdx → V) (R : KExpr) (args : List Slot) (As : List V)
+      (toForce : List Slot) (toForceAs : List V) (vs : List Value) (v : Value),
+      env.find? (κ c) = some ci →
+      Fits M.cval env φ ρ ci.toConstantVal.type As σ R →
+      RelSlots M p κ lpsOf S Ok args As →
+      Program.limbForceSlots op args = some toForce →
+      RelVs M p κ lpsOf S Ok vs toForceAs →
+      LimbForceAs op As toForceAs →
+      p.limbValue op vs = .ok v →
+      RelV M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ))
+
+/-- With no limb entry in `S`, `LimbFires` holds vacuously. -/
+theorem limbFires_of_noLimb {M : Model V env} {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop} (h : NoLimb p S) :
+    LimbFires M p κ lpsOf S Ok :=
+  fun c op thm hS hr => absurd hr (h c op thm hS)
 
 /-- **Everything the fundamental lemma assumes.** -/
 structure FundHyps (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -98,6 +163,10 @@ structure FundHyps (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf : 
   faith : FaithWith (RecFacts p env κ lpsOf S) True p env κ lpsOf S
   /-- F6w's meaning at every word entry of `S` (step W) -/
   words : WordFires M p κ lpsOf S Ok
+  /-- F6a's meaning at every `Array` entry of `S` -/
+  arrays : ArrayFires M p κ lpsOf S Ok
+  /-- F6l's meaning at every 64-bit hardware limb entry of `S` -/
+  limbs : LimbFires M p κ lpsOf S Ok
   /-- F5's meaning at every `case` constant of `S` whose recursor is of kind `ordinary` (at kind
   `empty` SrcEval traps, so F5 is never asked: step E0) -/
   cases : ∀ c r, S c → p.table.resolveOf c = some (.case r) → p.table.recKindOf r = some .ordinary →
@@ -151,6 +220,8 @@ structure FundHypsK (M : Model V env) (p : Program) (κ : CId → KKey) (lpsOf :
   natBasis : NatBasis env
   faith : FaithWithK (RecFacts p env κ lpsOf S) True (fun _ => True) p env κ lpsOf S
   words : WordFires M p κ lpsOf S Ok
+  arrays : ArrayFires M p κ lpsOf S Ok
+  limbs : LimbFires M p κ lpsOf S Ok
   /-- at every `Ok` instance of a `case` entry, its recursor's kind at the instance's levels is
   `ordinary` (SrcEval forces the major and fires F5), `empty` (SrcEval traps), or `subsingleton w []`
   (SrcEval takes minor 0 directly without forcing the major) -/
@@ -183,6 +254,8 @@ theorem FundHyps.toK {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf 
   natBasis := H.natBasis
   faith := FaithWithK.monoK (fun _ _ => trivial) H.faith
   words := H.words
+  arrays := H.arrays
+  limbs := H.limbs
   kindAt := fun c r _ hS hr _ => by
     rcases (H.faith.caseRec c r hS hr).1 with hk | hk
     · exact .inl (by rw [hk]; rfl)

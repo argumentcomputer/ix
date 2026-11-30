@@ -75,6 +75,8 @@ def headArity (p : Program) : Head → Nat
     | _ => 0
   | .prim op => op.arity
   | .word _ op => op.arity
+  | .array op => op.srcArity
+  | .limb op => op.srcArity
 
 /-- The rule and field slots for a forced major (F2): `Nat` literals peel
 when the recursor's inductive is the pinned `Nat`; otherwise the value must
@@ -158,6 +160,155 @@ def wordValue (p : Program) (w : Width) (op : WordOp) : List Value → Result Va
       | _, _ => .stuck
   | _ => .stuck
 
+/-- Read a `Bool` constructor value (F6l). -/
+def asBool? (p : Program) : Value → Option Bool
+  | .con c [] [] [] =>
+    if some c == p.known.boolTrue then some true
+    else if some c == p.known.boolFalse then some false
+    else none
+  | _ => none
+
+/-- Read a universe-0 `List` value built from the pinned `List.nil` / `List.cons` constructors. -/
+def asList? (p : Program) : Value → Option (List Value)
+  | .con c ls [_] [] =>
+    if some c == p.known.listNil && ls == [0] then some [] else none
+  | .con c ls [_] [x, tl] =>
+    if some c == p.known.listCons && ls == [0] then
+      (p.asList? tl).map (x :: ·)
+    else none
+  | _ => none
+
+/-- Read a universe-0 `Array` value built from the pinned `Array.mk` and `List` constructors (F6a). -/
+def asArray? (p : Program) : Value → Option (List Value)
+  | .con c ls [_] [l] =>
+    if some c == p.known.arrayMk && ls == [0] then p.asList? l else none
+  | _ => none
+
+/-- Build a universe-0 `List` value from its type parameter slot `sα` and element values. -/
+def mkList? (p : Program) (sα : Slot) : List Value → Option Value
+  | [] => do
+    let cNil ← p.known.listNil
+    pure (.con cNil [0] [sα] [])
+  | x :: xs => do
+    let cCons ← p.known.listCons
+    let tl ← p.mkList? sα xs
+    pure (.con cCons [0] [sα] [x, tl])
+
+/-- Build a universe-0 `Array` value from its type parameter slot `sα` and element values (F6a). -/
+def mkArray? (p : Program) (sα : Slot) (xs : List Value) : Option Value := do
+  let cMk ← p.known.arrayMk
+  let l ← p.mkList? sα xs
+  pure (.con cMk [0] [sα] [l])
+
+/-- Build a universe-(0, 0) `Prod.mk` pair value with monomorphic type constants `cA`, `cB` (F6l). -/
+def mkProd? (p : Program) (cA cB : CId) (va vb : Value) : Option Value := do
+  let pm ← p.known.prodMk
+  let sA : Slot := .val (.irr (some (.const cA [])) [] [])
+  let sB : Slot := .val (.irr (some (.const cB [])) [] [])
+  pure (.con pm [0, 0] [sA, sB] [va, vb])
+
+/-- Relevant argument slots forced by F6a (excluding arg 0 `α` and `.set`'s proof arg 4). -/
+def arrayForceSlots (op : ArrayOp) : List Slot → Option (Slot × List Slot)
+  | sα :: rest =>
+    match op, rest with
+    | .set, [sa, si, sv, _] => some (sα, [sa, si, sv])
+    | .set, _ => none
+    | _, _ => some (sα, rest)
+  | [] => none
+
+/-- Relevant argument slots forced by F6l (excluding `divWide64`'s proof arg 3). -/
+def limbForceSlots (op : LimbOp) (args : List Slot) : Option (List Slot) :=
+  match op, args with
+  | .divWide64, [sHi, sLo, sD, _] => some [sHi, sLo, sD]
+  | .divWide64, _ => none
+  | _, _ => some args
+
+/-- F6a on the type parameter slot `sα` and forced value arguments (at universe `0`):
+all 7 `ArraySpec` operations proved in `IxCCGrounding.BigNatBridge`. -/
+def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : List Value) :
+    Result Value :=
+  if ls != [0] then .stuck
+  else match op, vs with
+    | .emptyWithCapacity, [.lit _] => Result.ofOption (p.mkArray? sα [])
+    | .size, [a] =>
+      match p.asArray? a with
+      | some xs => .ok (.lit xs.length)
+      | none => .stuck
+    | .push, [a, v] =>
+      match p.asArray? a with
+      | some xs => Result.ofOption (p.mkArray? sα (xs ++ [v]))
+      | none => .stuck
+    | .pop, [a] =>
+      match p.asArray? a with
+      | some xs => Result.ofOption (p.mkArray? sα xs.dropLast)
+      | none => .stuck
+    | .setIfInBounds, [a, .lit i, v] =>
+      match p.asArray? a with
+      | some xs => Result.ofOption (p.mkArray? sα (xs.set i v))
+      | none => .stuck
+    | .getD, [a, .lit i, d] =>
+      match p.asArray? a with
+      | some xs => .ok (xs.getD i d)
+      | none => .stuck
+    | .set, [a, .lit i, v] =>
+      match p.asArray? a with
+      | some xs => Result.ofOption (p.mkArray? sα (xs.set i v))
+      | none => .stuck
+    | _, _ => .stuck
+
+/-- F6l on the forced value arguments of the 5 64-bit hardware limb primitives
+(`IxCC.BigNat.LimbOps`). -/
+def limbValue (p : Program) (op : LimbOp) : List Value → Result Value
+  | [vx] =>
+    if op != .clz64 then .stuck
+    else match p.asWord? .w64 vx with
+      | some x => Result.ofOption (p.mkWord? .w64 (if x == 0 then 64 else 63 - Nat.log2 x))
+      | none => .stuck
+  | [vx, vy] =>
+    if op != .mulWide64 then .stuck
+    else match p.asWord? .w64 vx, p.asWord? .w64 vy, p.known.uint64 with
+      | some x, some y, some cU64 =>
+        let m := Width.size .w64
+        Result.ofOption do
+          let lo ← p.mkWord? .w64 ((x * y) % m)
+          let hi ← p.mkWord? .w64 ((x * y) / m)
+          p.mkProd? cU64 cU64 lo hi
+      | _, _, _ => .stuck
+  | [v1, v2, v3] =>
+    let m := Width.size .w64
+    match op with
+    | .divWide64 =>
+      match p.asWord? .w64 v1, p.asWord? .w64 v2, p.asWord? .w64 v3, p.known.uint64 with
+      | some hi, some lo, some d, some cU64 =>
+        if hi < d then
+          let num := hi * m + lo
+          Result.ofOption do
+            let q ← p.mkWord? .w64 (num / d)
+            let r ← p.mkWord? .w64 (num % d)
+            p.mkProd? cU64 cU64 q r
+        else .stuck
+      | _, _, _, _ => .stuck
+    | .addCarry64 =>
+      match p.asWord? .w64 v1, p.asWord? .w64 v2, p.asBool? v3, p.known.uint64, p.known.bool with
+      | some x, some y, some c, some cU64, some cBool =>
+        let s := x + y + c.toNat
+        match p.mkWord? .w64 (s % m), p.boolValue (decide (m ≤ s)) with
+        | some lo, .ok carry => Result.ofOption (p.mkProd? cU64 cBool lo carry)
+        | _, _ => .stuck
+      | _, _, _, _, _ => .stuck
+    | .subBorrow64 =>
+      match p.asWord? .w64 v1, p.asWord? .w64 v2, p.asBool? v3, p.known.uint64, p.known.bool with
+      | some x, some y, some b, some cU64, some cBool =>
+        let sub := y + b.toNat
+        let bor := decide (x < sub)
+        let diff := if x < sub then m + x - sub else x - sub
+        match p.mkWord? .w64 diff, p.boolValue bor with
+        | some lo, .ok bout => Result.ofOption (p.mkProd? cU64 cBool lo bout)
+        | _, _ => .stuck
+      | _, _, _, _, _ => .stuck
+    | _ => .stuck
+  | _ => .stuck
+
 /-- E6: the field of the structure's only constructor. -/
 def projectField (p : Program) (s : CId) (i : Nat) : Value → Result Value
   | .con c _ _ fs =>
@@ -229,6 +380,8 @@ def evalConst (p : Program) (k : Nat) (ls : Levels) (c : CId) : Result Value :=
   match p.table.resolveOf c with
   | some (.prim op) => headValue p k ls (.prim op)
   | some (.word w op _) => headValue p k ls (.word w op)
+  | some (.array op _) => headValue p k ls (.array op)
+  | some (.limb op _) => headValue p k ls (.limb op)
   | some (.csimp g vs _) =>
     match k with
     | 0 => .timeout
@@ -435,6 +588,26 @@ def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List Slot) : R
     | .resource r => .resource r
     | .trap => .trap
     | .stuck => .stuck
+  | .array op =>
+    match Program.arrayForceSlots op args with
+    | some (sα, toForce) =>
+      match forceAll p k toForce with
+      | .ok vs => p.arrayValue op ls sα vs
+      | .timeout => .timeout
+      | .resource r => .resource r
+      | .trap => .trap
+      | .stuck => .stuck
+    | none => .stuck
+  | .limb op =>
+    match Program.limbForceSlots op args with
+    | some toForce =>
+      match forceAll p k toForce with
+      | .ok vs => p.limbValue op vs
+      | .timeout => .timeout
+      | .resource r => .resource r
+      | .trap => .trap
+      | .stuck => .stuck
+    | none => .stuck
 termination_by (k, 1, 0)
 
 def force (p : Program) (k : Nat) (s : Slot) : Result Value :=

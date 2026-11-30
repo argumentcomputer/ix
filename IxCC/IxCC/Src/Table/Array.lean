@@ -46,6 +46,7 @@ structure ArrayPins where
   listConcat : Option Nat := none
   listDropLast : Option Nat := none
   listSet : Option Nat := none
+  listGetD : Option Nat := none
   uint8Type : Option Nat := none
   uint64Type : Option Nat := none
   arrayOps : List (ArrayOp × Nat) := []
@@ -82,12 +83,14 @@ def ArrayPins.fixed : ArrayPins where
   listConcat := some 0xedfad99820172f098102f6f052e869846802415cb4945e7ade00b76ca0665c22
   listDropLast := some 0xe8f9a98cfc2d2442c71ba70d09bb45a4079b44bf3111e74f9e96758468a688ce
   listSet := some 0xb96681cb5af57d060aa275332caca920408e675d27fe3716b1fa1ab7a8b3cf94
+  listGetD := some 0x449a2c3d29901f317a33177393416c8657f99cca3d3d1ffa8c6c20f5c4337fa2
   uint8Type := some 0x93be7ce2ba5276dcfdc71099cb3d30f67a72965636ea4d24ceb7a845d2f52ca6
   uint64Type := some 0x7a31307b020bb907fa3c972dc19cdafcf213109498e9b124fd0466a71b429934
   arrayOps :=
     [ (.emptyWithCapacity, 0xd27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450),
       (.size,              0x981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324),
       (.getInternal,       0x82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725),
+      (.getD,              0x6a9e14ad03378a18e8aaf60077993962b78fcac1f74cd435d1ae2931233aac0a),
       (.set,               0xc1999b81eba0e71a0ffd0507d82d372353a7232d3e05d04eeb0b28798d6cbdbc),
       (.setIfInBounds,     0x6c64930c7f983effe131fef9da1202cd01c287649a95b2fd334d8d0d32e1727a),
       (.push,              0xb5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1),
@@ -189,7 +192,28 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
       let rhs := appS (app3S (.const setC [u]) (.var 3) (toList (.var 3) (.var 2)) (.var 1)) (.var 0)
       pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
         (eqTerm eqC u (listT (.var 3)) lhs rhs)))))
-  | .getInternal | .set | .extract | .copySlice | .swap => none
+  | .getD =>
+      let getDC ← resolvePin p pins.listGetD
+      -- ∀ (α : Type u) (a : Array α) (i : Nat) (d : α),
+      --   Array.getD a i d = List.getD (Array.toList a) i d
+      let lhs := appS (app3S (.const opC [u]) (.var 3) (.var 2) (.var 1)) (.var 0)
+      let rhs := appS (app3S (.const getDC [u]) (.var 3) (toList (.var 3) (.var 2)) (.var 1)) (.var 0)
+      pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
+        (eqTerm eqC u (.var 3) lhs rhs)))))
+  | .set =>
+      let setC ← resolvePin p pins.listSet
+      let d ← p.decl? opC
+      match d.type with
+      | .pi _ _ (.pi _ _ (.pi _ _ (.pi _ _ (.pi _ d4 _)))) =>
+          -- ∀ (α : Type u) (a : Array α) (i : Nat) (v : α) (h : d4),
+          --   Array.toList (Array.set a i v h) = List.set (Array.toList a) i v
+          let lhs := toList (.var 4)
+            (appS (appS (app3S (.const opC [u]) (.var 4) (.var 3) (.var 2)) (.var 1)) (.var 0))
+          let rhs := appS (app3S (.const setC [u]) (.var 4) (toList (.var 4) (.var 3)) (.var 2)) (.var 1)
+          pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
+            (.pi {} d4 (eqTerm eqC u (listT (.var 4)) lhs rhs))))))
+      | _ => none
+  | .getInternal | .extract | .copySlice | .swap => none
 
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do

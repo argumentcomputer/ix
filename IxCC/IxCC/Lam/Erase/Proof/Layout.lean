@@ -62,6 +62,8 @@ theorem headArity_eq (h : Head) : headArity (Input.ofProgram p ch) h = p.headAri
       | _ => rfl
   | prim _ => rfl
   | word _ _ => rfl
+  | array _ => rfl
+  | limb _ => rfl
 
 theorem evalConst_delta {c : CId} {b : Src.Term} (hb : (Input.ofProgram p ch).deltaBody c = some b)
     (k : Nat) (ls : Levels) :
@@ -77,6 +79,8 @@ theorem evalConst_delta {c : CId} {b : Src.Term} (hb : (Input.ofProgram p ch).de
     | prim _ => simp at hb
     | case _ => simp at hb
     | word _ _ _ => simp at hb
+    | array _ _ => simp at hb
+    | limb _ _ => simp at hb
   | none =>
     rw [hr] at hb
     dsimp only at hb ⊢
@@ -106,6 +110,8 @@ theorem evalConst_head {c : CId} {h : Head} (hh : (Input.ofProgram p ch).headOf 
     | csimp _ _ _ => simp at hh
     | eqn _ _ => simp at hh
     | word _ _ _ => simp only [Option.some.injEq] at hh; subst hh; rfl
+    | array _ _ => simp at hh
+    | limb _ _ => simp at hh
   | none =>
     rw [hr] at hh
     dsimp only at hh ⊢

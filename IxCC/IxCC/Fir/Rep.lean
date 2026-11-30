@@ -784,6 +784,7 @@ def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Lam.Erase.Array.PinnedOp)
   | .arr .size => (get1 1).map fun ps => { op := .size, kind := arrKind, argIdx := ps }
   | .arr .getInternal | .arrUget =>
     (get2 1 2).map fun ps => { op := .get, kind := arrKind, argIdx := ps }
+  | .arr .getD => none
   | .arr .set | .arrUset | .arrSetBang | .arr .setIfInBounds =>
     (get3 1 2 3).map fun ps => { op := .set, kind := arrKind, argIdx := ps }
   | .arr .push => (get2 1 2).map fun ps => { op := .push, kind := arrKind, argIdx := ps }

@@ -7,6 +7,7 @@ import IxCCTests.Grounding.LetClo
 import IxCCTests.Grounding.LetWit
 import IxCCTests.Grounding.Words
 import IxCCTests.Grounding.Pc
+import IxCCTests.Grounding.BigNat
 import IxCCTests.Grounding.Pipeline
 
 /-- `tests-grounding` runs the grounding check on the committed closures, with its negative
@@ -29,6 +30,12 @@ def main (args : List String) : IO UInt32 := do
   if args == ["pipeline"] then
     let _ ← IxCCTests.Grounding.Pipeline.run
     return 0
+  if args == ["gen-bignat"] then
+    IxCCTests.Grounding.BigNat.generateEquationsJson
+    return 0
+  if args == ["bignat"] then
+    let ok ← IxCCTests.Grounding.BigNat.run
+    return if ok then 0 else 1
   let ok1 ← IxCCTests.Grounding.run
   let ok2 ← IxCCTests.Grounding.NoCanon.run
   let ok3 ← IxCCTests.Grounding.Zeta.run
@@ -38,4 +45,5 @@ def main (args : List String) : IO UInt32 := do
   let ok7 ← IxCCTests.Grounding.LetWit.run
   let ok8 ← IxCCTests.Grounding.Words.run
   let ok9 ← IxCCTests.Grounding.Pc.run
-  return if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 then 0 else 1
+  let ok10 ← IxCCTests.Grounding.BigNat.run
+  return if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 then 0 else 1

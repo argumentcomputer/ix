@@ -1035,14 +1035,20 @@ def headReadsWith (decl? : CId → Option Decl) (resolve? : CId → Option Resol
     | _ => true
   | .prim _, _ => true
   | .word .., _ => true
+  | .array .set, i => i != 0 && i != 4
+  | .array _, i => i != 0
+  | .limb .divWide64, i => i != 3
+  | .limb _, _ => true
 
 /-- The special head `c` is, as SrcEval's δ dispatches it (`evalConst`, E8): a
-`prim`, `word` or `case` entry, else a constructor, recursor or quotient
+`prim`, `word`, `array`, `limb` or `case` entry, else a constructor, recursor or quotient
 declaration. -/
 def specialHead? (p : Program) (c : CId) : Option Head :=
   match p.table.resolveOf c with
   | some (.prim op) => some (.prim op)
   | some (.word w op _) => some (.word w op)
+  | some (.array op _) => some (.array op)
+  | some (.limb op _) => some (.limb op)
   | some (.case _) => some (.cases c)
   | some _ => none
   | none =>
@@ -1073,6 +1079,8 @@ def headArityOf (p : Program) : Head → Nat
     | _ => 0
   | .prim op => op.arity
   | .word _ op => op.arity
+  | .array op => op.srcArity
+  | .limb op => op.srcArity
 
 /-- What special head `h` (the run behaviour of `c`) reads at argument `i`:
 `headReadsWith`, except a constructor field dropped at every instance, which a
@@ -1115,6 +1123,8 @@ def headName : Head → String
   | .cases _ => "its case entry (the recursor's dispatch)"
   | .prim op => s!"the primitive Nat.{op.name}"
   | .word w op => s!"the word operation {op.leanName w}"
+  | .array op => s!"the array operation {op.leanName}"
+  | .limb op => s!"the limb operation {op.leanName}"
 
 /-- Who reads argument `i` of special head `h`: the head, or (at or past its
 arity) the value it fires to. -/
@@ -1427,13 +1437,27 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
   -- wherever a word entry is reached.
   let finErrs : List RelError := ch.reached.filterMap fun c =>
     match p.table.resolveOf c, p.known.finMk with
-    | some (.word ..), some fin =>
+    | some (.word ..), some fin | some (.limb ..), some fin =>
       if !Check.Canonical.ctorFieldsIs p fin 2 then
         some (RelError.of "S1" "a word operation builds Fin.mk's value with two fields, but the \
           pinned Fin.mk is not a constructor of two fields" (some fin))
       else if ch.keepsP fin [] 1 then
         some (RelError.of "S1" "a word operation builds its tower with `irr` as Fin.mk's proof \
           field, which the pinned Fin.mk's record keeps at the empty profile" (some fin))
+      else none
+    | _, _ => none
+  -- F6a builds and unpacks `List.cons` values with two fields and reads elements from field 0:
+  -- the pinned `List.cons` is a constructor of two fields and keeps field 0 at every profile
+  -- wherever an array entry is reached.
+  let arrErrs : List RelError := ch.reached.filterMap fun c =>
+    match p.table.resolveOf c, p.known.listCons with
+    | some (.array ..), some lc =>
+      if !Check.Canonical.ctorFieldsIs p lc 2 then
+        some (RelError.of "S1" "an array operation builds List.cons with two fields, but the \
+          pinned List.cons is not a constructor of two fields" (some lc))
+      else if !(match ch.ctorRel? lc with | some kr => kr.fields[0]? == some .keep | none => true) then
+        some (RelError.of "S1" "an array operation reads elements from List.cons, but the \
+          pinned List.cons does not keep field 0 at every profile" (some lc))
       else none
     | _, _ => none
   -- F5 applies a `case` key's minor and F8 `Quot.lift`'s function: at every reached instance of
@@ -1465,7 +1489,7 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
       | _, _ => none
     | none => none
   readErrs ++ forwardErrs ++ redirectErrs ++ headerErrs ++ denseErrs ++ ruleErrs ++ univErrs ++
-    recordErrs ++ srcsErrs ++ finErrs ++ appliedErrs ++ subRecordErrs ++
+    recordErrs ++ srcsErrs ++ finErrs ++ arrErrs ++ appliedErrs ++ subRecordErrs ++
     if okConsts && okCtors && okReached then []
     else [RelError.of "S1" "non-canonical relevance annotation"]
 

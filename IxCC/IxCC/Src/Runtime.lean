@@ -85,6 +85,8 @@ def runtimeKeys (p : Program) (c : CId) : List TermKey :=
   match p.table.resolveOf c with
   | some (.prim _) => []
   | some (.word ..) => []
+  | some (.array ..) => []
+  | some (.limb ..) => []
   | some (.csimp ..) => []
   | some (.eqn ..) => [.eqn c]
   | some (.case _) => []
@@ -97,10 +99,8 @@ def runtimeKeys (p : Program) (c : CId) : List TermKey :=
 /-- Constants reached through the table rather than a term, with their
 universe arguments over `c`'s parameters: a `csimp` target, the recursor
 under a `case` key (whose levels are the key's, `Table.checkCase`), and for a
-`word` entry the constructors of the towers F6w reads and builds
-(`UIntN.ofBitVec` at the operation's width and at its result width,
-`BitVec.ofFin`, `Fin.mk`; level-monomorphic), so that the relevant closure,
-and with it the relevance annotation, covers them (stage W1). -/
+`word` / `array` / `limb` entry the constructors F6w / F6a / F6l reads and builds,
+so that the relevant closure, and with it the relevance annotation, covers them. -/
 def runtimeRefs (p : Program) (c : CId) : List (CId × List Ixon.Univ) :=
   match p.table.resolveOf c with
   | some (.csimp g us _) => [(g, us)]
@@ -110,6 +110,18 @@ def runtimeRefs (p : Program) (c : CId) : List (CId × List Ixon.Univ) :=
   | some (.word w op _) =>
     (([w, op.resultWidth w].filterMap fun w => p.known.wordCtors.lookup w) ++
       p.known.bitVecOfFin.toList ++ p.known.finMk.toList).map (·, [])
+  | some (.array _ _) =>
+    (p.known.arrayMk.toList ++ p.known.listNil.toList ++ p.known.listCons.toList).map (·, [.zero])
+  | some (.limb op _) =>
+    let base := (p.known.wordCtors.lookup .w64).toList ++
+      p.known.bitVecOfFin.toList ++ p.known.finMk.toList
+    let extra := match op with
+      | .addCarry64 | .subBorrow64 => p.known.boolTrue.toList ++ p.known.boolFalse.toList
+      | _ => []
+    let prod := match op with
+      | .clz64 => []
+      | _ => p.known.prodMk.toList.map (·, [.zero, .zero])
+    (base ++ extra).map (·, []) ++ prod
   | _ => []
 
 end Program

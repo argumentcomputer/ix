@@ -70,9 +70,9 @@ def prodTyK (lk : LimbKeys) (A B : KExpr) : KExpr :=
 def prodMkK (lk : LimbKeys) (A B a b : KExpr) : KExpr :=
   Expr.mkAppN (.const lk.prodMk [.zero, .zero]) [A, B, a, b]
 
-/-- `@cond.{0} Nat c t e`. -/
+/-- `@cond.{1} Nat c t e` (since `cond.{u} : {α : Sort u} → Bool → α → α → α` and `Nat : Sort 1`). -/
 def condNatK (lk : LimbKeys) (c t e : KExpr) : KExpr :=
-  Expr.mkAppN (.const lk.cond [.zero]) [natK, c, t, e]
+  Expr.mkAppN (.const lk.cond [.succ .zero]) [natK, c, t, e]
 
 /-- Binary `Nat` primitive application in kernel syntax. -/
 def natBinK (o : PrimOp) (a b : KExpr) : KExpr :=
@@ -103,17 +103,17 @@ structure BoolToNatStored (env : KEnv) (kB2N kThmF kThmT : KKey) : Prop where
     env.find? kThmT = some (.thmInfo cv pf) ∧
     cv.type = eqK natK (.app (.const kB2N []) (boolLitK true)) (litE 1)
 
-/-- `cond` at `Nat` (universe 0) stored with its two branch equations (`true ↦ a`, `false ↦ b`). -/
+/-- `cond` at `Nat` (universe 1) stored with its two branch equations (`true ↦ a`, `false ↦ b`). -/
 structure CondNatStored (env : KEnv) (kCond kThmT kThmF : KKey) : Prop where
   key : ∃ ci : ConstantInfo .anon, env.find? kCond = some ci ∧ ci.toConstantVal.levelParams.length = 1
   thmT : ∃ (cv : ConstantVal .anon) (pf : KExpr) (m1 m2 : BinderMeta),
     env.find? kThmT = some (.thmInfo cv pf) ∧
     cv.type = .forallE natK (.forallE natK (eqK natK
-      (Expr.mkAppN (.const kCond [.zero]) [natK, boolLitK true, .bvar 1, .bvar 0]) (.bvar 1)) m2) m1
+      (Expr.mkAppN (.const kCond [.succ .zero]) [natK, boolLitK true, .bvar 1, .bvar 0]) (.bvar 1)) m2) m1
   thmF : ∃ (cv : ConstantVal .anon) (pf : KExpr) (m1 m2 : BinderMeta),
     env.find? kThmF = some (.thmInfo cv pf) ∧
     cv.type = .forallE natK (.forallE natK (eqK natK
-      (Expr.mkAppN (.const kCond [.zero]) [natK, boolLitK false, .bvar 1, .bvar 0]) (.bvar 0)) m2) m1
+      (Expr.mkAppN (.const kCond [.succ .zero]) [natK, boolLitK false, .bvar 1, .bvar 0]) (.bvar 0)) m2) m1
 
 /-- `Nat.log2 : Nat → Nat` stored with its single recurrence equation:
 `∀ n : Nat, Nat.log2 n = cond (Nat.ble 2 n) (Nat.succ (Nat.log2 (Nat.div n 2))) 0`. -/
@@ -369,7 +369,7 @@ theorem condNat_accel (M : Model V env) (hN : NatBasis env) (hB : BoolBasis env)
     (φ : LevelParam → Nat) (b : Bool) {x y : V}
     (hx : x ∈ˢ M.cval natName φ) (hy : y ∈ˢ M.cval natName φ) :
     [M.cval natName φ, boolSet M φ b, x, y].foldl app
-      (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.zero])) =
+      (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero])) =
       if b then x else y := by
   have hF := natFacts M hN φ
   obtain ⟨ciC', hfC', hlC'⟩ := hC.key
@@ -377,8 +377,8 @@ theorem condNat_accel (M : Model V env) (hN : NatBasis env) (hB : BoolBasis env)
   cases hfC'
   let ρ0 : BVarIdx → V := fun _ => empty
   let ρ2 : BVarIdx → V := push y (push x ρ0)
-  have hK : Denotes M.cval env φ ρ2 (.const kCond [.zero])
-      (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.zero])) :=
+  have hK : Denotes M.cval env φ ρ2 (.const kCond [.succ .zero])
+      (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero])) :=
     Denotes.const hfC (by simp [hlC'])
   cases b with
   | true =>
@@ -389,9 +389,9 @@ theorem condNat_accel (M : Model V env) (hN : NatBasis env) (hB : BoolBasis env)
     obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 ((hF.natD _ _).mpr rfl) hm1 hy
     obtain ⟨v, hv1, hv2⟩ := eq_of_inhabited M hE hB2 hm2
     have hlhs : Denotes M.cval env φ ρ2
-        (Expr.mkAppN (.const kCond [.zero]) [natK, boolLitK true, .bvar 1, .bvar 0])
+        (Expr.mkAppN (.const kCond [.succ .zero]) [natK, boolLitK true, .bvar 1, .bvar 0])
         ([M.cval natName φ, boolSet M φ true, x, y].foldl app
-          (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.zero]))) := by
+          (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero]))) := by
       simp only [Expr.mkAppN, List.foldl_cons, List.foldl_nil]
       exact .app (.app (.app (.app hK ((hF.natD _ _).mpr rfl)) (boolLit_den M hB φ ρ2 true))
         (.bvar (i := 1))) (.bvar (i := 0))
@@ -405,9 +405,9 @@ theorem condNat_accel (M : Model V env) (hN : NatBasis env) (hB : BoolBasis env)
     obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 ((hF.natD _ _).mpr rfl) hm1 hy
     obtain ⟨v, hv1, hv2⟩ := eq_of_inhabited M hE hB2 hm2
     have hlhs : Denotes M.cval env φ ρ2
-        (Expr.mkAppN (.const kCond [.zero]) [natK, boolLitK false, .bvar 1, .bvar 0])
+        (Expr.mkAppN (.const kCond [.succ .zero]) [natK, boolLitK false, .bvar 1, .bvar 0])
         ([M.cval natName φ, boolSet M φ false, x, y].foldl app
-          (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.zero]))) := by
+          (M.cval kCond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero]))) := by
       simp only [Expr.mkAppN, List.foldl_cons, List.foldl_nil]
       exact .app (.app (.app (.app hK ((hF.natD _ _).mpr rfl)) (boolLit_den M hB φ ρ2 false))
         (.bvar (i := 1))) (.bvar (i := 0))
@@ -458,15 +458,15 @@ theorem log2_accel_of_eqn (M : Model V env) (hacc : NatAccel M) (hN : NatBasis e
         (.app (.const natSuccName []) (.app (.const lk.natLog2 []) (natBinK .div (.bvar 0) (litE 2))))
         branchT :=
       .app ((hF.succD _ _).mpr rfl) (.app ((den_const0 hfL hlL).mpr rfl) hdivD)
-    have hK : Denotes M.cval env φ ρ1 (.const lk.cond [.zero])
-        (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.zero])) :=
+    have hK : Denotes M.cval env φ ρ1 (.const lk.cond [.succ .zero])
+        (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero])) :=
       Denotes.const hfC (by simp [hlC])
     have hrhs : Denotes M.cval env φ ρ1
         (condNatK lk (natBinK .ble (litE 2) (.bvar 0))
           (.app (.const natSuccName []) (.app (.const lk.natLog2 []) (natBinK .div (.bvar 0) (litE 2))))
           (litE 0))
         ([M.cval natName φ, boolSet M φ (decide (2 ≤ n)), branchT, litSet M φ 0].foldl app
-          (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.zero]))) := by
+          (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero]))) := by
       simp only [condNatK, Expr.mkAppN, List.foldl_cons, List.foldl_nil]
       exact .app (.app (.app (.app hK ((hF.natD _ _).mpr rfl)) hbleD) hbrTD)
         ((lit_den M hF ρ1 0 _).mpr rfl)
@@ -531,8 +531,8 @@ theorem clz64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env) (h
       (litSet M φ (63 - Nat.log2 x)) := by
     rw [← natSub_accel M hacc hN hsubK φ 63 (Nat.log2 x)]
     exact .app (.app (hsubK.den M φ ρ1) ((lit_den M hF ρ1 63 _).mpr rfl)) hlogD
-  have hcondK : Denotes M.cval env φ ρ1 (.const lk.cond [.zero])
-      (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.zero])) :=
+  have hcondK : Denotes M.cval env φ ρ1 (.const lk.cond [.succ .zero])
+      (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero])) :=
     Denotes.const hfC (by simp [hlC])
   have hcondVal := condNat_accel M hN hB hE hC hfC φ (x == 0)
     (lit_mem M hF 64) (lit_mem M hF (63 - Nat.log2 x))
@@ -544,7 +544,7 @@ theorem clz64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis env) (h
         (condNatK lk (natBinK .beq (natBinK .mod (.bvar 0) (litE size64)) (litE 0))
           (litE 64) (natBinK .sub (litE 63) (.app (.const lk.natLog2 []) (natBinK .mod (.bvar 0) (litE size64)))))
         ([M.cval natName φ, boolSet M φ (x == 0), litSet M φ 64, litSet M φ (63 - Nat.log2 x)].foldl app
-          (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.zero]))) := by
+          (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero]))) := by
       simp only [condNatK, Expr.mkAppN, List.foldl_cons, List.foldl_nil]
       exact .app (.app (.app (.app hcondK ((hF.natD _ _).mpr rfl)) hisZD)
         ((lit_den M hF ρ1 64 _).mpr rfl)) hsubD
@@ -1024,8 +1024,8 @@ theorem subBorrow64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis e
       (litSet M φ (x - (y + b.toNat))) := by
     rw [← natSub_accel M hacc hN hsubK φ x (y + b.toNat)]
     exact .app (.app (hsubK.den M φ ρ3) hmodX) hsubAmtD
-  have hcondK : Denotes M.cval env φ ρ3 (.const lk.cond [.zero])
-      (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.zero])) :=
+  have hcondK : Denotes M.cval env φ ρ3 (.const lk.cond [.succ .zero])
+      (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero])) :=
     Denotes.const hfC (by simp [hlC])
   have hcondVal := condNat_accel M hN hB hE hC hfC φ (decide (x < y + b.toNat))
     (lit_mem M hF (size64 + x - (y + b.toNat))) (lit_mem M hF (x - (y + b.toNat)))
@@ -1049,7 +1049,7 @@ theorem subBorrow64_accel (M : Model V env) (hacc : NatAccel M) (hN : NatBasis e
             (natBinK .add (natBinK .mod (.bvar 1) (litE size64)) (.app (.const lk.boolToNat []) (.bvar 0)))))
         ([M.cval natName φ, boolSet M φ (decide (x < y + b.toNat)),
           litSet M φ (size64 + x - (y + b.toNat)), litSet M φ (x - (y + b.toNat))].foldl app
-          (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.zero]))) := by
+          (M.cval lk.cond (Level.substFn φ ciC.toConstantVal.levelParams [.succ .zero]))) := by
       simp only [condNatK, Expr.mkAppN, List.foldl_cons, List.foldl_nil]
       exact .app (.app (.app (.app hcondK ((hF.natD _ _).mpr rfl)) hborD) hhiDiffD) hloDiffD
     rw [hcondVal] at h0
@@ -1206,14 +1206,14 @@ def condNatB (kCond kThmT kThmF : KKey) : Bool :=
     | some (.thmInfo cv _) =>
       let ms := piMetas 2 cv.type
       decide (cv.type = .forallE natK (.forallE natK (eqK natK
-        (Expr.mkAppN (.const kCond [.zero]) [natK, boolLitK true, .bvar 1, .bvar 0]) (.bvar 1))
+        (Expr.mkAppN (.const kCond [.succ .zero]) [natK, boolLitK true, .bvar 1, .bvar 0]) (.bvar 1))
         (bmAt ms 1)) (bmAt ms 0))
     | _ => false) &&
   (match env.find? kThmF with
     | some (.thmInfo cv _) =>
       let ms := piMetas 2 cv.type
       decide (cv.type = .forallE natK (.forallE natK (eqK natK
-        (Expr.mkAppN (.const kCond [.zero]) [natK, boolLitK false, .bvar 1, .bvar 0]) (.bvar 0))
+        (Expr.mkAppN (.const kCond [.succ .zero]) [natK, boolLitK false, .bvar 1, .bvar 0]) (.bvar 0))
         (bmAt ms 1)) (bmAt ms 0))
     | _ => false)
 
@@ -1235,11 +1235,28 @@ def log2StoredB (lk : LimbKeys) (kThm : KKey) : Bool :=
           (litE 0))) (bmAt ms 0))
     | _ => false)
 
+def levelAlwaysPos : Level → Bool
+  | .succ _ => true
+  | .max l1 l2 => levelAlwaysPos l1 || levelAlwaysPos l2
+  | .imax _ l2 => levelAlwaysPos l2
+  | _ => false
+
+theorem levelAlwaysPos_eval_ne_zero : ∀ {l : Level}, levelAlwaysPos l = true → ∀ ψ, Level.eval ψ l ≠ 0
+  | .succ _, _, _ => Nat.succ_ne_zero _
+  | .max l1 l2, h, ψ => by
+    simp only [levelAlwaysPos, Bool.or_eq_true] at h
+    simp only [Level.eval]
+    rcases h with h1 | h2
+    · have := levelAlwaysPos_eval_ne_zero h1 ψ; omega
+    · have := levelAlwaysPos_eval_ne_zero h2 ψ; omega
+  | .imax _ l2, h, ψ => by
+    simp only [levelAlwaysPos] at h
+    have h2 := levelAlwaysPos_eval_ne_zero h ψ
+    simp only [Level.eval, h2, ↓reduceIte]
+    omega
+
 def prodProjEntryB (e : ProjEntry .anon) (kMk : KKey) : Bool :=
-  decide (e.ctor = kMk ∧ e.numParams = 2 ∧ e.numFields = 2) &&
-    match e.structSort with
-    | .succ _ => true
-    | _ => false
+  decide (e.ctor = kMk ∧ e.numParams = 2 ∧ e.numFields = 2) && levelAlwaysPos e.structSort
 
 def prodBasisB (lk : LimbKeys) : Bool :=
   (match env.find? lk.prodTy with
@@ -1336,10 +1353,7 @@ theorem prodProjEntry_of {e : ProjEntry .anon} {kMk : KKey}
   simp only [prodProjEntryB, Bool.and_eq_true] at h
   obtain ⟨h1, h2⟩ := h
   obtain ⟨a, b, c⟩ := of_decide_eq_true h1
-  refine ⟨a, b, c, fun ψ => ?_⟩
-  split at h2
-  · rename_i l hl; rw [hl]; simp [Level.eval]
-  · cases h2
+  exact ⟨a, b, c, levelAlwaysPos_eval_ne_zero h2⟩
 
 theorem prodBasis_of_check {lk : LimbKeys} (h : prodBasisB env lk = true) : ProdBasis env lk := by
   simp only [prodBasisB, Bool.and_eq_true] at h

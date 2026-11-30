@@ -571,6 +571,27 @@ documents, fixtures and reference tools, and the three ledger entries
 (`aiur-bytecode-wire-v1`, `aiur-logical-trace-v0`, `aiur-witness-bytecode-v0`)
 were deleted. Neither planned Aiur route uses that bytecode.
 
+## BigNat Layer-3 `SrcEval` Array/Limb firing (retired)
+
+Retired: the `bignat-layer3-src-array-fire` specification assumption has been
+discharged by wiring `Resolve.array` (7 pinned `Array` operations:
+`emptyWithCapacity`, `size`, `push`, `pop`, `setIfInBounds`, `getD`, `set`)
+and `Resolve.limb` (5 pinned `IxCC.BigNat.LimbOps` 64-bit hardware primitives:
+`clz64`, `mulWide64`, `divWide64`, `addCarry64`, `subBorrow64`) end-to-end
+through `IxCC/Src` (`Hints`, `Table.{Array,Word,Build,Cert,Validate}`,
+`Semantics`) and `IxCCGrounding` (`Hyps`, `Fundamental`, `PcProp`, `ArrayFire`,
+`LimbFire`, `BigNatRoot`). `BigNatRoot.{allPK_of_checkBigNat,
+rootSound_678AGpBigNat_of_check, bigNat_binop_src_sound, bigNat_cmp_src_sound}`
+connect `IxCC.Src.run` directly to `BigNatBridge` (`array_canon`,
+`listOpsModel_of_stored`, `bigNat_binop_layer3_sound`,
+`bigNat_cmp_layer3_sound`) and `LimbWord` over `Ix.Kernel.Model` strictly
+within `[propext, Classical.choice, Quot.sound]` (fenced in
+`IxCCGrounding/Fence.lean`). `IxCCTests/Grounding/BigNat.lean` (run by
+`tests-grounding`) verifies the frozen `IxCC.BigNat` + `IxCC.BigNat.Entry`
+closure (`fixtures/bignat/bignat-ground.{ixe,equations.json}`), checking all
+17 frozen roots, all `BigNatBridge`/`LimbWord` decidable predicates, 10 live
+multi-limb `Src.run` executions, and 7 planted negative controls.
+
 ## Target specification boundaries: x86-64 v0
 
 [E1](x86-encoded-instructions.md) proves every row of the x86 instruction

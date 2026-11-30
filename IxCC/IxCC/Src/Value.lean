@@ -20,6 +20,10 @@ inductive Head where
   | prim (op : PrimOp)
   /-- A fixed-width word operation (stage W1, F6w). -/
   | word (w : Width) (op : WordOp)
+  /-- An `Array` primitive operation (F6a). -/
+  | array (op : ArrayOp)
+  /-- A 64-bit hardware limb primitive (`IxCC.BigNat.LimbOps`, F6l). -/
+  | limb (op : LimbOp)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 mutual

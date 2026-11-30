@@ -291,13 +291,25 @@ def wordEntryB (wok : Width → Bool) (c : CId) (w : Width) (op : WordOp) (thm :
 /-- The four widths' facts, decided once. -/
 def widthTable : List (Width × Bool) := Width.all.map fun w => (w, widthB p env κ lpsOf Sl w)
 
-/-- **The word check** (`WordFacts`, fail-closed): every word entry of `Sl` has its facts. -/
+/-- **The word check (word entries only)** (`WordFactsOnly`, fail-closed on `.word` entries,
+leaving `.array` and `.limb` entries to their own checkers). -/
+def wordBOnly : Bool :=
+  let tab := widthTable p env κ lpsOf Sl
+  let wok : Width → Bool := fun w => (tab.lookup w).getD false
+  Sl.all fun c =>
+    match p.table.resolveOf c with
+    | some (.word w op thm) => wordEntryB p env κ wok c w op thm
+    | _ => true
+
+/-- **The word check** (`WordFacts`, fail-closed): every word entry of `Sl` has its facts, and no
+`.array` or `.limb` entry is present in `Sl`. -/
 def wordB : Bool :=
   let tab := widthTable p env κ lpsOf Sl
   let wok : Width → Bool := fun w => (tab.lookup w).getD false
   Sl.all fun c =>
     match p.table.resolveOf c with
     | some (.word w op thm) => wordEntryB p env κ wok c w op thm
+    | some (.array ..) | some (.limb ..) => false
     | _ => true
 
 end Program
@@ -550,11 +562,11 @@ theorem widthTable_lookup (w : Width) :
     (widthTable p env κ lpsOf Sl).lookup w = some (widthB p env κ lpsOf Sl w) := by
   cases w <;> rfl
 
-/-- **The word check is sound**: it establishes the word clause. -/
-theorem wordFacts_of_check (h : wordB p env κ lpsOf Sl = true) :
-    WordFacts p env κ lpsOf (· ∈ Sl) := by
+/-- **`wordBOnly` is sound**: it establishes `WordFactsOnly`. -/
+theorem wordFactsOnly_of_check (h : wordBOnly p env κ lpsOf Sl = true) :
+    WordFactsOnly p env κ lpsOf (· ∈ Sl) := by
   intro c w op thm hc hr
-  unfold wordB at h
+  unfold wordBOnly at h
   have h1 := List.all_eq_true.mp h c hc
   simp only [hr] at h1
   unfold wordEntryB at h1
@@ -569,6 +581,35 @@ theorem wordFacts_of_check (h : wordB p env κ lpsOf Sl = true) :
     exact ⟨head_of hh, eqBasis_of_check hE, tk, tk', width_of (hwok _ hw) hk,
       width_of (hwok _ hw') hk', stmt_of hs⟩
   · cases hs
+
+/-- **The word check is sound**: it establishes the word clause (`WordFactsOnly ∧ NoArray ∧ NoLimb`). -/
+theorem wordFacts_of_check (h : wordB p env κ lpsOf Sl = true) :
+    WordFacts p env κ lpsOf (· ∈ Sl) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro c w op thm hc hr
+    unfold wordB at h
+    have h1 := List.all_eq_true.mp h c hc
+    simp only [hr] at h1
+    unfold wordEntryB at h1
+    simp only [Bool.and_eq_true] at h1
+    obtain ⟨⟨⟨⟨hh, hE⟩, hw⟩, hw'⟩, hs⟩ := h1
+    have hwok : ∀ w, (fun w => ((widthTable p env κ lpsOf Sl).lookup w).getD false) w = true →
+        widthB p env κ lpsOf Sl w = true := by
+      intro w hw
+      simpa [widthTable_lookup] using hw
+    split at hs
+    · rename_i tk tk' hk hk'
+      exact ⟨head_of hh, eqBasis_of_check hE, tk, tk', width_of (hwok _ hw) hk,
+        width_of (hwok _ hw') hk', stmt_of hs⟩
+    · cases hs
+  · intro c op thm hc hr
+    unfold wordB at h
+    have h1 := List.all_eq_true.mp h c hc
+    simp [hr] at h1
+  · intro c op thm hc hr
+    unfold wordB at h
+    have h1 := List.all_eq_true.mp h c hc
+    simp [hr] at h1
 
 end SoundProgram
 

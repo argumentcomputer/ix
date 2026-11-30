@@ -81,6 +81,8 @@ theorem evalConst_eq (c : CId) :
       match p.table.resolveOf c with
       | some (.prim op) => headValue p k ls (.prim op)
       | some (.word w op _) => headValue p k ls (.word w op)
+      | some (.array op _) => headValue p k ls (.array op)
+      | some (.limb op _) => headValue p k ls (.limb op)
       | some (.csimp g vs _) => later k fun k => eval p k ls [] (.const g vs)
       | some (.eqn _ body) => later k fun k => eval p k ls [] body
       | some (.case _) => headValue p k ls (.cases c)
@@ -360,6 +362,30 @@ theorem fire_word (w : Width) (op : WordOp) (args : List Slot) :
   rw [fire.eq_def]
   simp only
   cases forceAll p k args <;> rfl
+
+/-- F6a: an `Array` operation on its type parameter slot and forced value arguments. -/
+theorem fire_array (op : ArrayOp) (args : List Slot) :
+    fire p k (.array op) ls args =
+      match Program.arrayForceSlots op args with
+      | some (sα, toForce) => (forceAll p k toForce).bind (p.arrayValue op ls sα)
+      | none => .stuck := by
+  rw [fire.eq_def]
+  simp only
+  cases Program.arrayForceSlots op args with
+  | none => rfl
+  | some pair => dsimp only; cases forceAll p k pair.2 <;> rfl
+
+/-- F6l: a 64-bit hardware limb operation on its forced value arguments. -/
+theorem fire_limb (op : LimbOp) (args : List Slot) :
+    fire p k (.limb op) ls args =
+      match Program.limbForceSlots op args with
+      | some toForce => (forceAll p k toForce).bind (p.limbValue op)
+      | none => .stuck := by
+  rw [fire.eq_def]
+  simp only
+  cases Program.limbForceSlots op args with
+  | none => rfl
+  | some toForce => dsimp only; cases forceAll p k toForce <;> rfl
 
 theorem run_eq (root : CId) (xs : List Value) :
     run p k root xs = (evalConst p k [] root).bind fun f => applyAll p k f (xs.map .val) := by

@@ -477,7 +477,7 @@ def noCsimpB (c : CId) : Bool :=
 
 def noWordB (c : CId) : Bool :=
   match p.table.resolveOf c with
-  | some (.word ..) => false
+  | some (.word ..) | some (.array ..) | some (.limb ..) => false
   | _ => true
 
 /-- No quotient constant; a recursor only in a class of `adm` (the check takes the library's
@@ -951,9 +951,12 @@ theorem noCsimp_of {c : CId} (h : noCsimpB p c = true) :
   simp [noCsimpB, hr] at h
 
 theorem noWord_of {c : CId} (h : noWordB p c = true) :
-    ∀ w op thm, p.table.resolveOf c ≠ some (.word w op thm) := by
-  intro w op thm hr
-  simp [noWordB, hr] at h
+    (∀ w op thm, p.table.resolveOf c ≠ some (.word w op thm)) ∧
+    (∀ op thm, p.table.resolveOf c ≠ some (.array op thm)) ∧
+    (∀ op thm, p.table.resolveOf c ≠ some (.limb op thm)) :=
+  ⟨fun w op thm hr => by simp [noWordB, hr] at h,
+   fun op thm hr => by simp [noWordB, hr] at h,
+   fun op thm hr => by simp [noWordB, hr] at h⟩
 
 theorem recClass_of {adm : List RecClass} {c : CId} (h : declOkB p env κ adm c = true) :
     ∀ sf kk lvls np nmot nmin ni ind rules ty,
@@ -1382,16 +1385,16 @@ checks). -/
 def CheckSansKS (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Prop :=
   ∀ name b, (name, b) ∈ checkParts p env κ lpsOf ann Sl →
-    (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧
+    (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
       name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → b = true
 
 theorem sansKS_of_sansK {ann : IxCC.Src.Relevance.Ann} (h : CheckSansK p env κ lpsOf ann Sl) :
     CheckSansKS p env κ lpsOf ann Sl :=
   fun name b hm hn => h name b hm ⟨hn.1, hn.2.1, hn.2.2.1⟩
 
-/-- **Every conjunct of the check but `noWord`, `caseRec`, `caseShape`, `eqnCorr` and `valueCorr` is
-sound**, over any word clause `Wd`, any kinds `K` whose `case` clause is given, and externally
-supplied `TermCorrS` correspondence for `eqn` and `defn` values (step G4). -/
+/-- **Every conjunct of the check but `noWord`, `caseRec`, `caseShape`, `caseProg`, `eqnCorr` and
+`valueCorr` is sound**, over any word clause `Wd`, any kinds `K` whose `case` clause is given, and
+externally supplied `TermCorrS` correspondence for `eqn` and `defn` values (step G4). -/
 theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K : CId → Prop}
     (h : CheckSansKS p env κ lpsOf ann Sl) (hW : Wd) (hK : CaseRecK K p env κ (· ∈ Sl))
     (heqnC : ∀ c thm body d, c ∈ Sl → p.table.resolveOf c = some (.eqn thm body) →
@@ -1401,10 +1404,10 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
       env.find? (κ c) = some (.defnInfo cv val hint) → TermCorrS κ (lpsOf c) [] v val) :
     GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) Wd K p env κ lpsOf ann (· ∈ Sl) := by
   have P : ∀ name b, (name, b) ∈ checkParts p env κ lpsOf ann Sl →
-      (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧
+      (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
         name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → b = true := h
   have all : ∀ {f : CId → Bool} (name : String), (name, Sl.all f) ∈ checkParts p env κ lpsOf ann Sl →
-      (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧
+      (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
         name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → ∀ c, c ∈ Sl → f c = true :=
     fun name hm hn c hc => List.all_eq_true.mp (P name _ hm hn) c hc
   have hE : EqBasis env := eqBasis_of_check (P "eqBasis" (eqBasisB env) (by simp [checkParts, checkPartsWith]) (by decide))
@@ -1538,9 +1541,13 @@ theorem groundFactsW_of_sans {ann : IxCC.Src.Relevance.Ann} {Wd : Prop}
 theorem groundFacts_of_check {ann : IxCC.Src.Relevance.Ann}
     (h : groundCheck p env κ lpsOf ann Sl = true) :
     GroundFacts p env κ lpsOf ann (· ∈ Sl) :=
-  groundFactsW_of_sans (sans_of_check h) fun c w op thm hc =>
-    noWord_of (List.all_eq_true.mp (part_of (name := "noWord") (b := Sl.all (noWordB p)) h
-      (by simp [checkParts, checkPartsWith])) c hc) w op thm
+  have hnw : ∀ c, c ∈ Sl → noWordB p c = true :=
+    List.all_eq_true.mp (part_of (name := "noWord") (b := Sl.all (noWordB p)) h
+      (by simp [checkParts, checkPartsWith]))
+  groundFactsW_of_sans (sans_of_check h)
+    ⟨fun c w op thm hc => (noWord_of (hnw c hc)).1 w op thm,
+     fun c op thm hc => (noWord_of (hnw c hc)).2.1 op thm,
+     fun c op thm hc => (noWord_of (hnw c hc)).2.2 op thm⟩
 
 /-- **The check is sound for the `case` entries**: it establishes `CaseFacts`. -/
 theorem caseFacts_of_check {ann : IxCC.Src.Relevance.Ann}

@@ -14,6 +14,7 @@ import IxCCGrounding.LimbWord
 import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
 import IxCCGrounding.BigNatBridge
+import IxCCGrounding.BigNatRoot
 import IxCCGrounding.Guess
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
@@ -2327,3 +2328,56 @@ end ConclusionsW3
 
 /-- info: 'IxCC.Grounding.Guess.evalG_guess_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.Guess.evalG_guess_eq
+
+/-! ## BigNat Layer-3 `Array` (F6a) & `LimbOps` (F6l) firing (`ArrayFire`, `LimbFire`, `BigNatRoot`) -/
+
+/-- info: 'IxCC.Grounding.limbFacts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.limbFacts_of_check
+
+/-- info: 'IxCC.Grounding.divWide64_pf_pt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.divWide64_pf_pt
+
+/-- info: 'IxCC.Grounding.relV_mkProd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relV_mkProd
+
+/-- info: 'IxCC.Grounding.limbFires_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.limbFires_of_facts
+
+/-- info: 'IxCC.Grounding.arrayFacts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayFacts_of_check
+
+/-- info: 'IxCC.Grounding.list_canon' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.list_canon
+
+/-- info: 'IxCC.Grounding.array_canon' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.array_canon
+
+/-- info: 'IxCC.Grounding.listOpsModel_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.listOpsModel_of_stored
+
+/-- info: 'IxCC.Grounding.relV_mkArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relV_mkArray
+
+/-- info: 'IxCC.Grounding.arrayFires_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayFires_of_facts
+
+/-- info: 'IxCC.Grounding.allPK_of_checkBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkBigNat
+
+/-- info: 'IxCC.Grounding.rootSound_678AGBigNat_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGBigNat_of_check
+
+/-- info: 'IxCC.Grounding.rootSound_678AGpBigNat_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpBigNat_of_check
+
+/-- info: 'IxCC.Grounding.relV_mkLimbArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relV_mkLimbArray
+
+/-- info: 'IxCC.Grounding.limbArraySet_of_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.limbArraySet_of_relV
+
+/-- info: 'IxCC.Grounding.bigNat_binop_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_src_sound
+
+/-- info: 'IxCC.Grounding.bigNat_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound

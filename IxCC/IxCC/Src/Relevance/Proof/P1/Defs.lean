@@ -64,32 +64,33 @@ structure Facts (p : Program) (ann : Ann) (ch : Checked) : Prop where
 
 /-! ## Receivers that ignore an argument -/
 
-/-- The constant of a special head (none for a primitive or word operation). -/
+/-- The constant of a special head (none for a primitive, word, array, or limb operation). -/
 def headConst? : Head → Option CId
   | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => some c
-  | .prim _ | .word .. => none
+  | .prim _ | .word .. | .array _ | .limb _ => none
 
 /-- Special head `h` at levels `ls` does not read its argument `j` relevantly: its constant's
-parameter class there is irrelevant (a primitive or word operation reads every argument). -/
+parameter class there is irrelevant (a primitive or word operation reads every argument; array and
+limb operations ignore exactly the positions where `headReadsWith` is `false`). -/
 def HeadIgnores (ann : Ann) (h : Head) (ls : Levels) (j : Nat) : Prop :=
-  ∃ c cr r, headConst? h = some c ∧ ann.constRel? c = some cr ∧ cr.params[j]? = some r ∧
-    r.irrAt ls = true
+  match h with
+  | .array op => headReadsWith (fun _ => none) (fun _ => none) (.array op) j = false
+  | .limb op => headReadsWith (fun _ => none) (fun _ => none) (.limb op) j = false
+  | _ => ∃ c cr r, headConst? h = some c ∧ ann.constRel? c = some cr ∧ cr.params[j]? = some r ∧
+      r.irrAt ls = true
 
 /-- A special head as SrcEval met it: the head `evalConst` makes for its constant
 (`specialHead?`: a `case` entry gives `.cases c`; with no table entry, a constructor, recursor or
-quotient declaration gives `.ctor c`, `.recr c`, `.quotMk c` or `.quotLift c`; a primitive or word
-operation has no constant), that constant a reached instance at a profile agreeing with `ls`, and
-a word operation from a reached `word` entry (where one is reached, `Canonical.finProof` has
-`Fin.mk` drop the proof field F6w builds with the marker, and have the two fields F6w builds).
-Without the first conjunct a recursor with a table entry could fire as `.recr r`, which no run
-does, with rules no check reads (`runtimeKeys` omits them; `ReadsOk` and `RulesOk` speak of the
-head δ makes); a `Quot.mk` with a table entry could fire as `.quotMk c` with its element written
-erased; and any reached special-head constant could fire under another head's kind (`Quot.lift`'s
-own constant fired as `.quotMk` builds a constructor value whose field is read through a
-constructor record it does not have). -/
+quotient declaration gives `.ctor c`, `.recr c`, `.quotMk c` or `.quotLift c`; a primitive, word,
+array, or limb operation has no constant), that constant a reached instance at a profile agreeing
+with `ls`, and a word/array/limb operation from a reached table entry (where a word or limb entry
+is reached, `Canonical.finProof` has `Fin.mk` drop the proof field built with the marker; where an
+array entry is reached, `Canonical.arrListCons` has `List.cons` keep field 0 at every profile). -/
 def HeadSeen (p : Program) (ch : Checked) (ls : Levels) (h : Head) : Prop :=
   (∀ c, headConst? h = some c → specialHead? p c = some h ∧ ∃ q, Agree ls q ∧ (c, q) ∈ ch.instances) ∧
-  (∀ w op, h = .word w op → ∃ c ∈ ch.reached, ∃ thm, p.table.resolveOf c = some (.word w op thm))
+  (∀ w op, h = .word w op → ∃ c ∈ ch.reached, ∃ thm, p.table.resolveOf c = some (.word w op thm)) ∧
+  (∀ op, h = .array op → ∃ c ∈ ch.reached, ∃ thm, p.table.resolveOf c = some (.array op thm)) ∧
+  (∀ op, h = .limb op → ∃ c ∈ ch.reached, ∃ thm, p.table.resolveOf c = some (.limb op thm))
 
 /-- `v`, applied to one more slot, does not read it: a closure whose binder is irrelevant at its
 levels, a partial application whose head ignores the next position, or a value that applying is
@@ -311,6 +312,10 @@ inductive Step (p : Program) : Call → Call → Prop
       Step p (.evalConst k ls c) (.headValue k ls (.prim op))
   | word {k ls c w op thm} : p.table.resolveOf c = some (.word w op thm) →
       Step p (.evalConst k ls c) (.headValue k ls (.word w op))
+  | array {k ls c op thm} : p.table.resolveOf c = some (.array op thm) →
+      Step p (.evalConst k ls c) (.headValue k ls (.array op))
+  | limb {k ls c op thm} : p.table.resolveOf c = some (.limb op thm) →
+      Step p (.evalConst k ls c) (.headValue k ls (.limb op))
   | csimp {k ls c g vs thm} : p.table.resolveOf c = some (.csimp g vs thm) →
       Step p (.evalConst (k + 1) ls c) (.eval k ls [] (.const g vs))
   | eqn {k ls c thm body} : p.table.resolveOf c = some (.eqn thm body) →
@@ -379,9 +384,15 @@ inductive Step (p : Program) : Call → Call → Prop
       caseChosen p k ls np ni ind kind args = .ok (j, fields) →
       force p k (args.getD (np + 1 + ni + 1 + j) default) = .ok mv →
       Step p (.fire (k + 1) (.cases c) ls args) (.applyAll k mv fields)
-  -- F6, F6w
+  -- F6, F6w, F6a, F6l
   | primArgs {k op ls args} : Step p (.fire k (.prim op) ls args) (.forceAll k args)
   | wordArgs {k w op ls args} : Step p (.fire k (.word w op) ls args) (.forceAll k args)
+  | arrayArgs {k op ls args sα toForce} :
+      Program.arrayForceSlots op args = some (sα, toForce) →
+      Step p (.fire k (.array op) ls args) (.forceAll k toForce)
+  | limbArgs {k op ls args toForce} :
+      Program.limbForceSlots op args = some toForce →
+      Step p (.fire k (.limb op) ls args) (.forceAll k toForce)
   -- force, forceAll
   | forceName {k t ρ ls} : Step p (.force (k + 1) (.name t ρ ls)) (.eval k ls ρ t)
   | allForce {k s ss} : Step p (.forceAll k (s :: ss)) (.force k s)

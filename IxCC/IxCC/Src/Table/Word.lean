@@ -161,7 +161,7 @@ def limbEqnType (p : Program) (pins : Pinned.LimbPins) (op : LimbOp) : Option Te
     let xm ← nop .mod (.var 0) m
     let isZero ← nop .beq xm (.natLit 0)
     let sub63 ← nop .sub (.natLit 63) (app (.const log2C []) xm)
-    let rhs := of64 (app4 (.const condC [.zero]) natT isZero (.natLit 64) sub63)
+    let rhs := of64 (app4 (.const condC [.succ .zero]) natT isZero (.natLit 64) sub63)
     pure (piNat (eqT eqC u64T (app (.const limbC []) (of64 (.var 0))) rhs))
   | .mulWide64 =>
     let prodC ← pinnedId p pins.prodType
@@ -223,7 +223,7 @@ def limbEqnType (p : Program) (pins : Pinned.LimbPins) (op : LimbOp) : Option Te
     let borrow ← nop .ble (app (.const succC []) xm) sub
     let hiDiff ← nop .sub (← nop .add m xm) sub
     let loDiff ← nop .sub xm sub
-    let diff := app4 (.const condC [.zero]) natT borrow hiDiff loDiff
+    let diff := app4 (.const condC [.succ .zero]) natT borrow hiDiff loDiff
     let lhs := app3 (.const limbC []) (of64 (.var 2)) (of64 (.var 1)) (.var 0)
     let rhs := app4 (.const prodMkC [.zero, .zero]) u64T boolT (of64 diff) borrow
     pure (piNat (piNat (piBool (eqT eqC pairT lhs rhs))))

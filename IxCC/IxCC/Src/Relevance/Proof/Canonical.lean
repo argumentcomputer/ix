@@ -779,13 +779,21 @@ structure Canonical (p : Program) (ann : Ann) (ch : Checked) : Prop where
       p.decl? shape.recr = some (.recr sf k lv np nmot nmin ni ind rules ty) →
       p.table.recKindOf shape.recr = some (.subsingleton w srcs) → rules[0]? = some rule →
       srcs.length = ctorFields p rule
-  /-- Where a word entry is reached, the pinned `Fin.mk` is a constructor of two fields and drops
-  its proof field at the empty profile (F6w builds a word's tower with two fields for it and
-  `irr` as the proof, `Program.mkWord?`). -/
-  finProof : ∀ c ∈ ch.reached, ∀ w op thm, p.table.resolveOf c = some (.word w op thm) →
+  /-- Where a word or limb entry is reached, the pinned `Fin.mk` is a constructor of two fields
+  and drops its proof field at the empty profile (F6w/F6l build a word's tower with two fields
+  for it and `irr` as the proof, `Program.mkWord?`). -/
+  finProof : ∀ c ∈ ch.reached,
+    ((∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
+     (∃ op thm, p.table.resolveOf c = some (.limb op thm))) →
     ∀ fin, p.known.finMk = some fin →
       (∃ sf lv ind cidx np ty, p.decl? fin = some (.ctor sf lv ind cidx np 2 ty)) ∧
         ch.keepsP fin [] 1 = false
+  /-- Where an array entry is reached, the pinned `List.cons` is a constructor of two fields and
+  keeps field 0 at every profile (F6a builds and unpacks `List.cons` values). -/
+  arrListCons : ∀ c ∈ ch.reached, ∀ op thm, p.table.resolveOf c = some (.array op thm) →
+    ∀ lc, p.known.listCons = some lc →
+      (∃ sf lv ind cidx np ty, p.decl? lc = some (.ctor sf lv ind cidx np 2 ty)) ∧
+        (∀ ls, ch.keeps lc ls 0 = true)
   /-- At every reached instance of a special head that forces and applies an argument (a `case`
   key's minor, `Quot.lift`'s function: `appliedAt`), that argument's class is relevant: a marker
   there would be applied, or returned by F5 on a constructor with no fields. -/
@@ -917,8 +925,8 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
   unfold checkCanonical at h
   dsimp only at h
   simp only [List.append_eq_nil_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hread, hfwd⟩, hred⟩, hhdr⟩, hdenseE⟩, hruleE⟩, hunivE⟩, hrecE⟩, hsrcsE⟩, hfinE⟩,
-    happE⟩, hsubE⟩, hokE⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hread, hfwd⟩, hred⟩, hhdr⟩, hdenseE⟩, hruleE⟩, hunivE⟩, hrecE⟩, hsrcsE⟩, hfinE⟩,
+    harrE⟩, happE⟩, hsubE⟩, hokE⟩ := h
   split at hokE
   · rename_i hall
     simp only [Bool.and_eq_true, List.all_eq_true] at hall
@@ -932,9 +940,10 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
     have hrecE' := List.filterMap_eq_nil_iff.1 hrecE
     have hsrcsE' := List.filterMap_eq_nil_iff.1 hsrcsE
     have hfinE' := List.filterMap_eq_nil_iff.1 hfinE
+    have harrE' := List.filterMap_eq_nil_iff.1 harrE
     have happE' := List.filterMap_eq_nil_iff.1 happE
     have hsubE' := List.filterMap_eq_nil_iff.1 hsubE
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     -- the constant records
     · intro c cr hcr
       have hx := hconsts (c, cr) (NatMap.mem_toList hcr)
@@ -1184,15 +1193,22 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
         split at hn
         · next heq => exact beq_iff_eq.1 heq
         · cases hn
-    -- `Fin.mk`'s proof field where a word entry is reached
-    · intro c hc w op thm hres fin hfin
+    -- `Fin.mk`'s proof field where a word or limb entry is reached
+    · intro c hc hwl fin hfin
       have h1 := hfinE' c hc
-      rw [hres, hfin] at h1
-      dsimp only at h1
+      have h1' : (if !ctorFieldsIs p fin 2 then
+          some (RelError.of "S1" "a word operation builds Fin.mk's value with two fields, but the \
+            pinned Fin.mk is not a constructor of two fields" (some fin))
+        else if ch.keepsP fin [] 1 then
+          some (RelError.of "S1" "a word operation builds its tower with `irr` as Fin.mk's proof \
+            field, which the pinned Fin.mk's record keeps at the empty profile" (some fin))
+        else none) = none := by
+        rcases hwl with ⟨w, op, thm, hres⟩ | ⟨op, thm, hres⟩ <;>
+          (rw [hres, hfin] at h1; exact h1)
       cases hn : ctorFieldsIs p fin 2 with
-      | false => rw [hn] at h1; simp at h1
+      | false => rw [hn] at h1'; simp at h1'
       | true =>
-        rw [hn] at h1
+        rw [hn] at h1'
         refine ⟨?_, ?_⟩
         · unfold ctorFieldsIs at hn
           cases hD : p.decl? fin with
@@ -1207,7 +1223,44 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
             | _ => cases hn
         · cases hk : ch.keepsP fin [] 1 with
           | false => rfl
-          | true => rw [hk] at h1; simp at h1
+          | true => rw [hk] at h1'; simp at h1'
+    -- `List.cons`'s field 0 where an array entry is reached
+    · intro c hc op thm hres lc hlc
+      have h1 := harrE' c hc
+      rw [hres, hlc] at h1
+      dsimp only at h1
+      cases hn : ctorFieldsIs p lc 2 with
+      | false => rw [hn] at h1; simp at h1
+      | true =>
+        rw [hn] at h1
+        refine ⟨?_, ?_⟩
+        · unfold ctorFieldsIs at hn
+          cases hD : p.decl? lc with
+          | none => rw [hD] at hn; cases hn
+          | some d =>
+            rw [hD] at hn
+            cases d with
+            | ctor sf lv ind cidx np nf ty =>
+              have : nf = 2 := beq_iff_eq.1 hn
+              subst this
+              exact ⟨sf, lv, ind, cidx, np, ty, rfl⟩
+            | _ => cases hn
+        · intro ls
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h1
+          unfold Checked.keeps Checked.keepsP
+          cases hkr : ch.ctorRel? lc with
+          | none => rfl
+          | some kr =>
+            rw [hkr] at h1
+            dsimp only at h1 ⊢
+            cases hf0 : kr.fields[0]? with
+            | none => simp [hf0] at h1
+            | some cls =>
+              simp only [hf0] at h1
+              cases cls with
+              | keep => rfl
+              | type => simp at h1
+              | proof _ => simp at h1
     -- the arguments a special head forces and applies are relevant at its instances
     · intro inst hi cr hcr pos r hap hr
       obtain ⟨c, q⟩ := inst

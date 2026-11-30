@@ -79,6 +79,7 @@ def srcKeyContracts (src : Src.Program) : Key.GKey → List V3.BinderMode
     | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => srcConstContracts src c
     | .prim _ => []
     | .word .. => []
+    | .array _ | .limb _ => []
   | .spec g args =>
     let base := srcKeyContracts src g
     let holeContracts : List (Nat × V3.BinderMode) :=
@@ -191,6 +192,8 @@ def headHash : Src.Head → UInt64
   | .cases c => mixHash 5 (hash c)
   | .prim _ => 6
   | .word .. => 7
+  | .array _ => 8
+  | .limb _ => 9
 
 mutual
 /-- A structural hash of a constructor key, for `keyIndex` only. -/

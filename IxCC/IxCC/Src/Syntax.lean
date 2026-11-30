@@ -2,6 +2,7 @@ import IxCC.Ixon.V3.Const
 import IxCC.Src.Level
 import IxCC.Src.NatMap
 import IxCC.Src.Word
+import IxCC.Src.ArraySpec
 
 /-! # Src syntax
 
@@ -221,6 +222,11 @@ inductive Resolve where
   theorem `thm`, which states the operation on `UIntN.ofNat` words as `UIntN.ofNat` of a
   formula over `Nat`'s operations (`ofNat`'s: the bridge to the constructor tower). -/
   | word (w : Width) (op : WordOp) (thm : CId)
+  /-- An `Array` primitive operation (F6a): `op`, its meaning the stored theorem `thm`. -/
+  | array (op : ArrayOp) (thm : CId)
+  /-- A 64-bit hardware limb primitive (`IxCC.BigNat.LimbOps`, F6l): `op`, its meaning the
+  stored theorem `thm` (`Src.Table.limbEqnType`). -/
+  | limb (op : LimbOp) (thm : CId)
   deriving BEq, Repr, Inhabited
 
 /-- Where a subsingleton recursor field comes from. -/
@@ -330,6 +336,12 @@ structure Pins where
   bitVecOfFin : Option Nat := none
   finMk : Option Nat := none
   wordOps : List ((Width × WordOp) × Nat) := []
+  /-- Constructors read and built by `Resolve.array` (F6a) and `Resolve.limb` (F6l):
+  `Array.mk`, `List.nil`, `List.cons`, and `Prod.mk`. -/
+  arrayMk : Option Nat := none
+  listNil : Option Nat := none
+  listCons : Option Nat := none
+  prodMk : Option Nat := none
   deriving Repr, Inhabited
 
 namespace Pins
@@ -451,7 +463,11 @@ def fixed : Pins :=
         ((.w64, .toNat), 0xb15266d22b62aabf5799e9008036bbfcca016b7fee6d5937300e133079471ed2),
         ((.w64, .convert .w8), 0x7b9034c00374a5b444bfe0a5310cd8db77a523f68b7f3e2161c0b411b3c85fc8),
         ((.w64, .convert .w16), 0x46fc52f9a4f722e836fb971ec1d6f46d57f36eac9f6059bdd35bd4fef779d8d9),
-        ((.w64, .convert .w32), 0xa313a2c84cf34dc3d899b5c485bdf77bcb91bd60988fedbc6eafab37ee7c6317) ] }
+        ((.w64, .convert .w32), 0xa313a2c84cf34dc3d899b5c485bdf77bcb91bd60988fedbc6eafab37ee7c6317) ]
+    arrayMk := some 0xc356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2
+    listNil := some 0xacc4102c8c32f222b755f3f15b5046484ca98618da9a4932143a9711786818fa
+    listCons := some 0x63cc7dc0943c85e1d79b41c5ca23cbb5e080b67aec17e5c6bfca4fd0073e01ab
+    prodMk := some 0xefd7b9e8886802b68f43ed65519c1fbbfac7c28c2190b94b97ebf499d04d2b4f }
 
 
 /-- The pin of a primitive operation, if it has one. -/
@@ -482,6 +498,12 @@ structure Known where
   wordCtors : List (Width × CId) := []
   bitVecOfFin : Option CId := none
   finMk : Option CId := none
+  /-- Constructors and types read and built by `Resolve.array` (F6a) and `Resolve.limb` (F6l). -/
+  arrayMk : Option CId := none
+  listNil : Option CId := none
+  listCons : Option CId := none
+  prodMk : Option CId := none
+  uint64 : Option CId := none
   /-- The pins: ingress's choice for the environment the program was read
   from; every check of a pinned identity compares with these. -/
   pins : Pins := Pins.fixed

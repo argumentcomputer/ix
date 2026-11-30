@@ -704,10 +704,12 @@ private theorem headArityOf_eq' (hme : Program.ModeEq p₀ p) (h : Head) : headA
     simp only [headArityOf]
     res_me p₀ p hme c
     · rename_i ro
-      rcases ro with _ | ⟨_ | _ | _ | r | _⟩ <;> try rfl
+      rcases ro with _ | ⟨_ | _ | _ | r | _ | _ | _⟩ <;> try rfl
       dsimp only
       decl_me p₀ p hme r <;> rfl
     · rfl
+  | array op => cases op <;> rfl
+  | limb op => cases op <;> rfl
   | _ => rfl
 
 private theorem headReadsWith_eq (hme : Program.ModeEq p₀ p) (h : Head) (i : Nat) :
@@ -718,10 +720,12 @@ private theorem headReadsWith_eq (hme : Program.ModeEq p₀ p) (h : Head) (i : N
     simp only [headReadsWith]
     res_me p₀ p hme c
     · rename_i ro
-      rcases ro with _ | ⟨_ | _ | _ | r | _⟩ <;> try rfl
+      rcases ro with _ | ⟨_ | _ | _ | r | _ | _ | _⟩ <;> try rfl
       dsimp only
       decl_me p₀ p hme r <;> rfl
     · rfl
+  | array op => cases op <;> rfl
+  | limb op => cases op <;> rfl
   | _ => rfl
 
 private theorem readsAt_eq (hme : Program.ModeEq p₀ p) (ann : Ann) (c : CId) (h : Head) (i : Nat) :
@@ -1796,7 +1800,7 @@ theorem canonical_modeEq (hme : Program.ModeEq p₀ p) {ann : Ann} {ch : Checked
     (h : Canonical p₀ ann ch) : Canonical p ann ch := by
   have hme' := hme.symm
   refine ⟨?consts, ?ctors, ?bodies, ?csimp, ?reads, ?forwards, ?redirects, h.reachedRecord, ?tags,
-    ?dense, ?rules, ?univs, ?ctorRecords, ?subsingletonFields, ?finProof, ?minorsRead, ?subRecords⟩
+    ?dense, ?rules, ?univs, ?ctorRecords, ?subsingletonFields, ?finProof, ?arrListCons, ?minorsRead, ?subRecords⟩
   case dense =>
     intro c hc
     obtain ⟨h1, h2⟩ := h.dense c (by rw [hme.size]; exact hc)
@@ -1828,10 +1832,20 @@ theorem canonical_modeEq (hme : Program.ModeEq p₀ p) {ann : Ann} {ch : Checked
     exact h.redirects c hc g us thm (resolve_back hme hres fun _ _ he => by cases he) shape
       (by rw [elimShape?_eq hme]; exact hs)
   case finProof =>
-    intro c hc w op thm hres fin hfin
+    intro c hc hwl fin hfin
+    have hwl₀ : (∃ w op thm, p₀.table.resolveOf c = some (.word w op thm)) ∨
+        (∃ op thm, p₀.table.resolveOf c = some (.limb op thm)) := by
+      rcases hwl with ⟨w, op, thm, hres⟩ | ⟨op, thm, hres⟩
+      · exact Or.inl ⟨w, op, thm, resolve_back hme hres fun _ _ he => by cases he⟩
+      · exact Or.inr ⟨op, thm, resolve_back hme hres fun _ _ he => by cases he⟩
     obtain ⟨⟨sf, lv, ind, cidx, np, ty, hd⟩, hk⟩ :=
-      h.finProof c hc w op thm (resolve_back hme hres fun _ _ he => by cases he) fin
-        (by rw [hme.known]; exact hfin)
+      h.finProof c hc hwl₀ fin (by rw [hme.known]; exact hfin)
+    exact ⟨⟨sf, lv, ind, cidx, np, ty, ctor_back hme' hd⟩, hk⟩
+  case arrListCons =>
+    intro c hc op thm hres lc hlc
+    obtain ⟨⟨sf, lv, ind, cidx, np, ty, hd⟩, hk⟩ :=
+      h.arrListCons c hc op thm (resolve_back hme hres fun _ _ he => by cases he) lc
+        (by rw [hme.known]; exact hlc)
     exact ⟨⟨sf, lv, ind, cidx, np, ty, ctor_back hme' hd⟩, hk⟩
   case reads =>
     intro c hc hh d hsh hd i hi

@@ -442,6 +442,8 @@ def headArity : Head → Nat
     | _ => 0
   | .prim op => op.arity
   | .word _ op => op.arity
+  | .array op => op.srcArity
+  | .limb op => op.srcArity
 
 /-- Whether firing a special head reads argument `i` (SrcEval F1–F8): the
 fields of a constructor, `Quot.mk`'s element, `Quot.lift`'s function and
@@ -466,12 +468,18 @@ def headReads : Head → Nat → Bool
     | _ => true
   | .prim _, _ => true
   | .word .., _ => true
+  | .array .set, i => i != 0 && i != 4
+  | .array _, i => i != 0
+  | .limb .divWide64, i => i != 3
+  | .limb _, _ => true
 
 /-- A special head applied to exactly its arity. -/
 def saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term.Arg) : M Term :=
   match h with
   | .prim op => primForm I rec cx op args
   | .word w op => wordForm I rec cx w op args
+  | .array op => decline "erase-const-kind" s!"array head {op.leanName} is outside Phase 1 erasure"
+  | .limb op => decline "erase-const-kind" s!"limb head {op.leanName} is outside Phase 1 erasure"
   | .ctor c => ctorForm I rec cx c q args
   | .quotMk _ => quotMkForm rec cx args
   | .quotLift _ => quotLiftForm rec cx args
@@ -527,6 +535,8 @@ def constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List Src.Term.A
   match I.resolve.get? c with
   | some (.prim op) => special I rec cx (.prim op) q args
   | some (.word w op _) => special I rec cx (.word w op) q args
+  | some (.array op _) => decline "erase-const-kind" s!"array entry {op.leanName} is outside Phase 1 erasure" c
+  | some (.limb op _) => decline "erase-const-kind" s!"limb entry {op.leanName} is outside Phase 1 erasure" c
   | some (.case _) => special I rec cx (.cases c) q args
   | some (.csimp ..) | some (.eqn ..) => plainConst I rec cx c q args
   | none =>

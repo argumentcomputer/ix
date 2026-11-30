@@ -354,10 +354,11 @@ theorem caseSubFires_of_instWPP (hδ : DefnValue M) (hι : IotaLaw M.cval env) (
   cases hsh'
   exact caseSubFires_of_punit hδ hι hcv hF hSc hr hk hst hpr (hNC.cases c r hSc hr) hps
 
-/-- **The fundamental lemma's hypotheses at `OkIn`, without `PcInst`**: at every `OkIn` instance
-of a `subsingleton w []` `case` entry, `w.holds ls` either fails (`ordinary`, handled by `CaseFires`)
-or holds (`subsingleton w []`, handled by `CaseSubFires`). -/
-theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+/-- **The fundamental lemma's hypotheses at `OkIn`, without `PcInst`, admitting `Array` and
+64-bit hardware `Limb` entries**: at every `OkIn` instance of a `subsingleton w []` `case` entry,
+`w.holds ls` either fails (`ordinary`, handled by `CaseFires`) or holds (`subsingleton w []`,
+handled by `CaseSubFires`), while `hW`, `hA`, and `hLm` discharge F6w, F6a, and F6l. -/
+theorem fundHypsK_of_instBigNat (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop}
     {Inst : List (CId × Levels)} {Wd : Prop}
     (hcanon : CtorCanon M ∨ ∀ r, S r →
@@ -365,12 +366,14 @@ theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
         RecNoLevels env (κ r))
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf S) Wd (KindsP p) p env κ lpsOf ann S)
     (hT : SitesOk M p κ lpsOf ann S) (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst)
-    (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
+    (hcases : ∀ c r, S c → (constClass ann c).isSome = true → p.table.resolveOf c = some (.case r) →
       p.table.recKindOf r ≠ some .empty → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hsub : ∀ c r w, S c → p.table.resolveOf c = some (.case r) →
+    (hsub : ∀ c r w, S c → (constClass ann c).isSome = true → p.table.resolveOf c = some (.case r) →
       p.table.recKindOf r = some (.subsingleton w []) →
       CaseSubFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
+    (hA : ArrayFires M p κ lpsOf S (OkIn p ann Inst))
+    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst)) :
     FundHypsK M p κ lpsOf S (OkIn p ann Inst) where
   laws := hL
   canon := hcanon
@@ -379,6 +382,8 @@ theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   natBasis := hG.natBasis
   faith := (hG.faith.monoW fun _ => trivial).monoK fun _ _ => trivial
   words := hW
+  arrays := hA
+  limbs := hLm
   kindAt := fun c r ls hS hr _ => by
     rcases (hG.faith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
     · exact .inl (by rw [hk]; rfl)
@@ -388,20 +393,45 @@ theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
       cases hwh : w.holds ls with
       | true => exact .inr (.inr ⟨w, rfl⟩)
       | false => exact .inl rfl
-  cases := fun c r hS hr ⟨ls, _, hk⟩ => hcases c r hS hr fun he => by
+  cases := fun c r hS hr ⟨ls, hOk, hk⟩ => hcases c r hS
+      (by obtain ⟨r', hr', _⟩ := hOk.1.2; simp [hr']) hr fun he => by
     rw [he] at hk
     simp [IxCC.Src.RecKind.atLevels] at hk
-  subCases := fun c r hS hr ⟨ls, w, _, hk⟩ => by
+  subCases := fun c r hS hr ⟨ls, w, hOk, hk⟩ => by
     rcases (hG.faith.caseRec c r hS hr).1 with hk' | hk' | ⟨w', hk'⟩
     · simp [hk', IxCC.Src.RecKind.atLevels] at hk
     · simp [hk', IxCC.Src.RecKind.atLevels] at hk
-    · exact hsub c r w' hS hr hk'
+    · exact hsub c r w' hS (by obtain ⟨r', hr', _⟩ := hOk.1.2; simp [hr']) hr hk'
   eqn := fun c thm body hS hr => by
     obtain ⟨⟨d, hsh⟩, _⟩ := hG.eqns c thm body hS hr
     exact ⟨d.body, fun φ ρ X hX => Denotes_functional (eqn_den M hsh φ ρ) hX,
       fun ls φ hOk hlv => runs_of_sitesInWK hL hG hT hI hS hOk (.eqn hr hsh) hlv⟩
   value := fun c ls _ _ _ _ _ _ hS hOk hr hd hf φ hlv =>
     runs_of_sitesInWK hL hG hT hI hS hOk (.value hr hd hf) hlv
+
+/-- **The fundamental lemma's hypotheses at `OkIn`, without `PcInst`**: specialized to
+`WordFacts` (`WordFactsOnly ∧ NoArray ∧ NoLimb`), discharging `ArrayFires` and `LimbFires`
+vacuously while keeping all existing callers unchanged. -/
+theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop}
+    {Inst : List (CId × Levels)}
+    (hcanon : CtorCanon M ∨ ∀ r, S r →
+      (recClassB p env κ r = some .flat ∨ recClassB p env κ r = some .noParams) →
+        RecNoLevels env (κ r))
+    (hG : GroundFactsWithK (RecFacts p env κ lpsOf S) (WordFacts p env κ lpsOf S) (KindsP p) p env
+      κ lpsOf ann S)
+    (hT : SitesOk M p κ lpsOf ann S) (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst)
+    (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
+      p.table.recKindOf r ≠ some .empty → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
+    (hsub : ∀ c r w, S c → p.table.resolveOf c = some (.case r) →
+      p.table.recKindOf r = some (.subsingleton w []) →
+      CaseSubFires M p κ lpsOf S (OkIn p ann Inst) c)
+    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst)) :
+    FundHypsK M p κ lpsOf S (OkIn p ann Inst) :=
+  fundHypsK_of_instBigNat hL hcanon hG hT hI hU
+    (fun c r hS _ hr hk => hcases c r hS hr hk)
+    (fun c r w hS _ hr hk => hsub c r w hS hr hk) hW
+    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2)
 
 /-- `rootSound_678ASWP` without `PcInst`, directly over `Ix.Kernel.Model`. -/
 theorem rootSound_678ASWPP {p : Program}

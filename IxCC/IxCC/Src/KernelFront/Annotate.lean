@@ -599,15 +599,18 @@ def tableConstants (p : Program) : List CId :=
     | some (.eqn thm _) => [c, thm]
     | some (.csimp g _ thm) => [c, g, thm]
     | some (.word _ _ thm) => [c, thm]
+    | some (.array _ thm) => [c, thm]
+    | some (.limb _ thm) => [c, thm]
     | some (.case r) => [c, r]
     | some (.prim _) => [c]
     | none => []
 
-/-- Theorems justifying `.eqn`, `.csimp`, and `.word` unfolding-table entries. -/
+/-- Theorems justifying `.eqn`, `.csimp`, `.word`, `.array`, and `.limb` unfolding-table entries. -/
 def tableTheorems (p : Program) : List CId :=
   (List.range p.size).flatMap fun c =>
     match p.table.resolveOf c with
-    | some (.eqn thm _) | some (.csimp _ _ thm) | some (.word _ _ thm) => [thm]
+    | some (.eqn thm _) | some (.csimp _ _ thm) | some (.word _ _ thm)
+    | some (.array _ thm) | some (.limb _ thm) => [thm]
     | _ => []
 
 /-- Run a check on every `CId` in a list (structural for clean soundness proofs). -/

@@ -86,7 +86,9 @@ theorem fundHyps_of_instW (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
       p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
+    (hA : ArrayFires M p κ lpsOf S (OkIn p ann Inst))
+    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst)) :
     FundHyps M p κ lpsOf S (OkIn p ann Inst) where
   laws := hL
   canon := hcanon
@@ -95,6 +97,8 @@ theorem fundHyps_of_instW (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   natBasis := hG.natBasis
   faith := hG.faith.monoW fun _ => trivial
   words := hW
+  arrays := hA
+  limbs := hLm
   cases := hcases
   eqn := fun c thm body hS hr => by
     obtain ⟨⟨d, hsh⟩, _⟩ := hG.eqns c thm body hS hr
@@ -116,6 +120,7 @@ theorem fundHyps_of_inst (hL : LawsCore M) {p : Program} {κ : CId → KKey}
       p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (OkIn p ann Inst) c) :
     FundHyps M p κ lpsOf S (OkIn p ann Inst) :=
   fundHyps_of_instW hL hcanon hG hT hI hU hcases (wordFires_of_noWord hG.faith.words)
+    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2)
 
 /-- **The root theorem directly over `Ix.Kernel.Model`, at `case` entries over level-polymorphic
 families**: `rootSound_678` with `NoCanonA` for `NoCanon`, the `case` shapes the check reads

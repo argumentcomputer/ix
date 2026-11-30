@@ -161,6 +161,8 @@ theorem head_teleK (H : FundHypsK M p κ lpsOf S Ok) {h : IxCC.Src.Head} {ls : L
       | _ => simp [Program.headArity, hd, IxCC.Src.Decl.recArity]
   | prim _ _ har => exact har
   | word _ _ _ _ har => simpa [Program.headArity] using har
+  | array _ _ _ _ _ _ har _ => simpa [Program.headArity] using har
+  | limb _ _ _ _ har => simpa [Program.headArity] using har
 
 /-- `As` related to literal values are the literals' sets. -/
 theorem relVs_lits (hL : LawsCore M) (hS : NatBasis env) (φ : LevelParam → Nat) :
@@ -1017,6 +1019,84 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     rw [IxCC.Src.fire_word] at hrun
     obtain ⟨vs, hvs, hwv⟩ := Result.bind_eq_ok_iff.mp hrun
     exact (H.words c w op thm hSc hres).2 φ vs As v (hfa _ _ _ hvs hargs) hwv
+  | @array c op thm ls _ ci hSc hlv hres hfind hlps _ _ hOk =>
+    -- F6a: extract type parameter slot and forced slots, then `ArrayFires`
+    rw [IxCC.Src.fire_array] at hrun
+    cases hfs : Program.arrayForceSlots op args with
+    | none => rw [hfs] at hrun; exact absurd hrun (by simp)
+    | some pair =>
+      rcases pair with ⟨sα, toForce⟩
+      rw [hfs] at hrun
+      obtain ⟨vs, hvs, hav⟩ := Result.bind_eq_ok_iff.mp hrun
+      have hsplit : ∃ A toForceAs, RelSlot M p κ lpsOf S Ok sα A ∧
+          RelSlots M p κ lpsOf S Ok toForce toForceAs ∧ ArrayForceAs op A As toForceAs := by
+        cases hargs with
+        | nil => simp [Program.arrayForceSlots] at hfs
+        | @cons s0 ss0 A0 As0 hs0 hss0 =>
+          cases op <;> simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
+          case set =>
+            cases hss0 with
+            | nil => cases hfs
+            | @cons s1 ss1 A1 As1 hs1 hss1 =>
+              cases hss1 with
+              | nil => cases hfs
+              | @cons s2 ss2 A2 As2 hs2 hss2 =>
+                cases hss2 with
+                | nil => cases hfs
+                | @cons s3 ss3 A3 As3 hs3 hss3 =>
+                  cases hss3 with
+                  | nil => cases hfs
+                  | @cons s4 ss4 A4 As4 hs4 hss4 =>
+                    cases hss4 with
+                    | cons => cases hfs
+                    | nil =>
+                      simp only [Option.some.injEq, Prod.mk.injEq] at hfs
+                      obtain ⟨rfl, rfl⟩ := hfs
+                      exact ⟨A0, [A1, A2, A3], hs0, .cons hs1 (.cons hs2 (.cons hs3 .nil)),
+                        by simp [ArrayForceAs]⟩
+          all_goals
+            obtain ⟨rfl, rfl⟩ := hfs
+            exact ⟨A0, As0, hs0, hss0, by simp [ArrayForceAs]⟩
+      obtain ⟨A, toForceAs, hsα, htf, hAs⟩ := hsplit
+      exact (H.arrays c op thm hSc hres).2 ls φ ci ρ σ R args As sα toForce A toForceAs vs v
+        hlv hfind hlps hOk hfit hargs hfs hsα (hfa _ _ _ hvs htf) hAs hav
+  | @limb c op thm _ _ ci hSc hres hfind _ _ =>
+    -- F6l: extract forced slots, then `LimbFires`
+    rw [IxCC.Src.fire_limb] at hrun
+    cases hfs : Program.limbForceSlots op args with
+    | none => rw [hfs] at hrun; exact absurd hrun (by simp)
+    | some toForce =>
+      rw [hfs] at hrun
+      obtain ⟨vs, hvs, hlv'⟩ := Result.bind_eq_ok_iff.mp hrun
+      have hsplit : ∃ toForceAs, RelSlots M p κ lpsOf S Ok toForce toForceAs ∧
+          LimbForceAs op As toForceAs := by
+        cases op <;> simp only [Program.limbForceSlots, Option.some.injEq] at hfs
+        case divWide64 =>
+          cases hargs with
+          | nil => cases hfs
+          | @cons s1 ss1 A1 As1 hs1 hss1 =>
+            cases hss1 with
+            | nil => cases hfs
+            | @cons s2 ss2 A2 As2 hs2 hss2 =>
+              cases hss2 with
+              | nil => cases hfs
+              | @cons s3 ss3 A3 As3 hs3 hss3 =>
+                cases hss3 with
+                | nil => cases hfs
+                | @cons s4 ss4 A4 As4 hs4 hss4 =>
+                  cases hss4 with
+                  | cons => cases hfs
+                  | nil =>
+                    simp only [Option.some.injEq] at hfs
+                    subst hfs
+                    exact ⟨[A1, A2, A3], .cons hs1 (.cons hs2 (.cons hs3 .nil)),
+                      by simp [LimbForceAs]⟩
+        all_goals
+          subst hfs
+          exact ⟨As, hargs, by simp [LimbForceAs]⟩
+      obtain ⟨toForceAs, htf, hAs⟩ := hsplit
+      exact (H.limbs c op thm hSc hres).2 φ ci ρ σ R args As toForce toForceAs vs v
+        hfind hfit hargs hfs (hfa _ _ _ hvs htf) hAs hlv'
 
 theorem headValue_step {k : Nat} (hfire : FireP M p κ lpsOf S Ok k) :
     HeadValueP M p κ lpsOf S Ok k := by
@@ -1101,7 +1181,7 @@ theorem evalConst_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     (ih : ∀ k' < k, AllP M p κ lpsOf S Ok k') (hhv : HeadValueP M p κ lpsOf S Ok k) :
     EvalConstP M p κ lpsOf S Ok k := by
   intro ls c v φ hrun hSc hOk hlv
-  obtain ⟨ci, hfind, _⟩ := H.faith.stored c hSc
+  obtain ⟨ci, hfind, hlps⟩ := H.faith.stored c hSc
   rw [IxCC.Src.evalConst_eq] at hrun
   cases hres : p.table.resolveOf c with
   | some res =>
@@ -1115,6 +1195,14 @@ theorem evalConst_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
     | word w op thm =>
       obtain ⟨⟨ci', hf', hlp', har'⟩, -⟩ := H.words c w op thm hSc hres
       exact hhv _ _ _ φ _ _ hrun (.word hSc hres hf' hlp' har')
+    | array op thm =>
+      obtain ⟨⟨ci', hf', hlen', har'⟩, -⟩ := H.arrays c op thm hSc hres
+      rw [hfind] at hf'
+      cases hf'
+      exact hhv _ _ _ φ _ _ hrun (.array hSc hlv hres hfind hlps hlen' har' hOk)
+    | limb op thm =>
+      obtain ⟨⟨ci', hf', hlp', har'⟩, -⟩ := H.limbs c op thm hSc hres
+      exact hhv _ _ _ φ _ _ hrun (.limb hSc hres hf' hlp' har')
     | eqn thm body =>
       obtain ⟨e, hcomp, hrunsE⟩ := H.eqn c thm body hSc hres
       cases k with

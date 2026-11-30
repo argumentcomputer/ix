@@ -1214,6 +1214,7 @@ def entryOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : B
           | _ => false)
     | _ => false
   | some (.word w op _) => wordOk cert w op σ
+  | some (.array ..) | some (.limb ..) => false
   | none =>
     match p.decl? c with
     | some (.defn .defn .safe _ _ v) =>
@@ -1293,6 +1294,8 @@ theorem entryOk_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ : 
         simp only [ha, Bool.and_eq_true, decide_eq_true_eq] at h
         obtain ⟨rfl, hτ⟩ := h
         exact .head (.word hres) (.word w op ls σs τ ha hτ)
+    | array _ _ => simp [hres] at h
+    | limb _ _ => simp [hres] at h
   | none =>
     simp only [hres] at h
     cases hd : p.decl? c with

@@ -22,6 +22,8 @@ structure Config where
   words : Bool := true
   /-- Node cap for `inline` entries. -/
   inlineCap : Nat := 256
+  /-- Optional project-local pins for `IxCC.BigNat.LimbOps` (F6l). -/
+  limbPins : Pinned.LimbPins := {}
   deriving Inhabited
 
 /-- Maximum expanded tree nodes inspected in table check types and small bodies

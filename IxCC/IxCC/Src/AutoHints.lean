@@ -515,6 +515,8 @@ private def kindRank : ProposalKind → Nat
   | .lazy => 4
   | .inline => 5
   | .guess => 6
+  | .array => 7
+  | .limb => 8
 
 private def cmpProposal (a b : Proposal) : Ordering :=
   match compare (kindRank a.kind) (kindRank b.kind) with

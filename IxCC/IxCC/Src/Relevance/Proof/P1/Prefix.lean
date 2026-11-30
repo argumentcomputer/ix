@@ -344,7 +344,32 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
       simp only [List.nil_append, Sem.Result.ok.injEq] at he
       subst he
       have hl := slotsOf_length p k ls ρ _ _ hss
-      exact ⟨c, cr, rr, hc, hcr, by rw [hl]; exact hrr, alwaysIrr_irrAt hirr _⟩
+      cases h <;> first
+        | (cases hc; exact ⟨c, cr, rr, rfl, hcr, by rw [hl]; exact hrr, alwaysIrr_irrAt hirr _⟩)
+        | cases hc
+    -- a special head with no constant (array/limb): if it ignores the position, its pap ignores it
+    have specialNoConst : ∀ h, specialHead? p c = some h →
+        (∃ op, h = .array op) ∨ (∃ op, h = .limb op) →
+        headValue p k ls' h = .ok v0 → IgnoresNext ann fv := by
+      intro h hh hal hhv
+      have hreads := hrd h d hh hd _ hn
+      unfold readsAt at hreads
+      rw [Bool.or_eq_false_iff, decide_eq_false_iff_not] at hreads
+      have hlt : f.spineL.2.length < p.headArity h := by
+        rw [← headArityOf_eq]; exact Nat.lt_of_not_le hreads.1
+      rw [headValue_eq] at hhv
+      have hne : (p.headArity h == 0) = false := by simp; omega
+      rw [hne] at hhv
+      simp only [Bool.false_eq_true, ite_false, Sem.Result.ok.injEq] at hhv
+      subst hhv
+      rw [applySpine_pap_lt p k ls ρ h ls' [] f.spineL.2 (by simpa using hlt)] at he
+      obtain ⟨ss, hss, he⟩ := bind_ok_inv he
+      simp only [List.nil_append, Sem.Result.ok.injEq] at he
+      subst he
+      have hl := slotsOf_length p k ls ρ _ _ hss
+      rcases hal with ⟨op, rfl⟩ | ⟨op, rfl⟩
+      · cases op <;> simpa [IgnoresNext, HeadIgnores, headReadsWith, hl] using hreads.2
+      · cases op <;> simpa [IgnoresNext, HeadIgnores, headReadsWith, hl] using hreads.2
     -- a head reading every argument writes none erased
     have reads : ∀ h, specialHead? p c = some h → readsAt p ann c h f.spineL.2.length = true → False := by
       intro h hh hr
@@ -358,6 +383,8 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
       cases e with
       | prim op => exact (reads (.prim op) (by simp [specialHead?, hres]) (by simp [readsAt, headReadsWith])).elim
       | word w op thm => exact (reads (.word w op) (by simp [specialHead?, hres]) (by simp [readsAt, headReadsWith])).elim
+      | array op thm => exact specialNoConst (.array op) (by simp [specialHead?, hres]) (Or.inl ⟨op, rfl⟩) hv0
+      | limb op thm => exact specialNoConst (.limb op) (by simp [specialHead?, hres]) (Or.inr ⟨op, rfl⟩) hv0
       | csimp g vs thm =>
         have := hf.canon.csimp c hreach cr d g vs thm hcr hd hres
         rw [this] at hn

@@ -149,6 +149,8 @@ def wrapperBody (h : Head) (q : Profile) : M Term := do
     unless I.wordUnboxAtB w && I.wordUnboxAtB (op.resultWidth w) do
       decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
     return Term.lams modes (.prim (.word w op) ((List.range a).map fun i => cx.lvl i))
+  | .array op => decline "erase-const-kind" s!"array head {op.leanName} is outside Phase 1 erasure"
+  | .limb op => decline "erase-const-kind" s!"limb head {op.leanName} is outside Phase 1 erasure"
   | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c =>
     unless I.headOf c == some h do
       decline "erase-key" s!"a wrapper of a head that {c} is not" c
