@@ -310,6 +310,13 @@ lean_exe «tests-bignat-slowpath» where
 lean_exe «tests-bignat-nativediff» where
   root := `IxCCTests.BigNat.NativeDiff
 
+/- The arithmetic library as a unit through the certified front half: `freeze IX DIR` freezes the
+closure of the entries over `Nat` with `ix compile`; `probe DIR` runs it through `ixcc compile
+--rc on`'s front half to `Fir`, with the middle end's budget numbers and the shape certificate
+(producer and checker). The start of the unit's native-link test. -/
+lean_exe «bignat-unit-probe» where
+  root := `IxCCTests.BigNat.UnitProbe
+
 /- DR1 .rodata statics, DR3 contiguous Array/ByteArray/LimbArray runtime, readback, and native Xeon controls. -/
 lean_exe «tests-array» where
   root := `IxCCTests.Array.Main
