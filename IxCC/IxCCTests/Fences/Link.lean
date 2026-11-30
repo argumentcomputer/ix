@@ -1,6 +1,8 @@
 import IxCC.Link.Statement
 import IxCC.Link.Instr
 import IxCC.Link.InstrSim
+import IxCC.Link.SlowCallRc
+import IxCC.Link.SlowCallRcBridge
 
 /-! Exact axiom fences for the `Nat` unit's link (`IxCC.Link`): the key renaming
 (`Link/Rename.lean`), the relabelling simulation at `Fir` (`Link/FirSim.lean`), `linkFir` and
@@ -110,3 +112,27 @@ import IxCC.Link.InstrSim
 
 /-- info: 'IxCC.Link.linkFir_instrLinked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Link.linkFir_instrLinked
+
+/-- info: 'IxCC.Link.Instr.eval_ne_resource' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.eval_ne_resource
+
+/-- info: 'IxCC.Link.Instr.run_ne_resource' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.run_ne_resource
+
+/-- info: 'IxCC.Link.SlowCallRc.slowPathForm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.SlowCallRc.slowPathForm
+
+/-- info: 'IxCC.Link.SlowCallRc.fromUnit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.SlowCallRc.fromUnit
+
+/-- info: 'IxCC.Link.SlowCallRc.fromLinkFir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.SlowCallRc.fromLinkFir
+
+/-- info: 'IxCC.Link.slowProcs_entryOf' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.slowProcs_entryOf
+
+/-- info: 'IxCC.Link.SlowCallsRc.toSlowEntriesRc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.SlowCallsRc.toSlowEntriesRc
+
+/-- info: 'IxCC.Link.slowEntriesRc_of_linkFir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.slowEntriesRc_of_linkFir

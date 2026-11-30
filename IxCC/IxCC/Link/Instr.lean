@@ -377,6 +377,120 @@ theorem evalAlts_cons (key key' : Key.CtorKey) (body : Code) (rest : List Alt) (
 
 end Instr
 
+/-! ## The instrumented evaluator never fails for a resource -/
+
+namespace InstrNoRes
+
+set_option linter.unusedSectionVars false
+
+variable (hook : Instr.Hook) (P : Program) {k : Nat}
+  (ih : ∀ j < k, ∀ ρ J c, NoRes (Instr.eval hook P j ρ J c))
+include ih
+
+theorem callFun (fd : Fun) (vs : List Val) : NoRes (Instr.callFun hook P k fd vs) := by
+  unfold Instr.callFun
+  split
+  · exact NoRes.later k fun j hj => ih j (by omega) _ _ _
+  · intro f hf; cases hf
+
+theorem evalCall (f : FunId) (vs : List Val) : NoRes (Instr.evalCall hook P k f vs) := by
+  rw [Instr.evalCall_eq]
+  exact NoRes.bind (NoRes.ofOption _) fun fd _ => callFun hook P ih fd vs
+
+theorem primStep (op : Lam.Prim) (vs : List Val) : NoRes (Instr.primStep hook P k op vs) := by
+  unfold Instr.primStep
+  split
+  · exact evalCall hook P ih _ vs
+  · exact primResult_noRes P op vs
+
+mutual
+
+theorem eval (ρ : Env) (J : List JEntry) (c : Code) : NoRes (Instr.eval hook P k ρ J c) := by
+  match c with
+  | .bind x (.call f as) c' =>
+    rw [Instr.eval_bindCall]
+    exact NoRes.bind (NoRes.ofOption _) fun vs _ =>
+      NoRes.bind (evalCall hook P ih f vs) fun v _ => eval (ρ.insert x v) J c'
+  | .bind x (.prim op as) c' =>
+    rw [Instr.eval_bindPrim]
+    exact NoRes.bind (NoRes.ofOption _) fun vs _ =>
+      NoRes.bind (primStep hook P ih op vs) fun v _ => eval (ρ.insert x v) J c'
+  | .bind x (.arg a) c' =>
+    rw [Instr.eval_bindRhs _ _ _ _ _ _ _ _ (by intro _ _ h; cases h) (by intro _ _ h; cases h)]
+    exact NoRes.bind (evalRhs_noRes P ρ _) fun v _ => eval (ρ.insert x v) J c'
+  | .bind x (.ctor ci as) c' =>
+    rw [Instr.eval_bindRhs _ _ _ _ _ _ _ _ (by intro _ _ h; cases h) (by intro _ _ h; cases h)]
+    exact NoRes.bind (evalRhs_noRes P ρ _) fun v _ => eval (ρ.insert x v) J c'
+  | .bind x (.proj y ci i) c' =>
+    rw [Instr.eval_bindRhs _ _ _ _ _ _ _ _ (by intro _ _ h; cases h) (by intro _ _ h; cases h)]
+    exact NoRes.bind (evalRhs_noRes P ρ _) fun v _ => eval (ρ.insert x v) J c'
+  | .jp j ps r b c' =>
+    rw [Instr.eval_jp]
+    exact eval ρ _ c'
+  | .jmp j as =>
+    rw [Instr.eval_jmp]
+    refine NoRes.bind (NoRes.ofOption _) fun p hp => NoRes.bind (NoRes.ofOption _) fun vs _ => ?_
+    obtain ⟨e, rest⟩ := p
+    unfold Instr.jumpTo
+    split
+    · split
+      · exact NoRes.later k fun j hj => ih j (by omega) _ _ e.body
+      · next hc =>
+        have := Fir.jump_measure (eq_some_of_ofOption hp) (by simpa using hc)
+        exact eval _ (e.after rest) e.body
+    · intro f hf; cases hf
+  | .case x alts d =>
+    rw [Instr.eval_case]
+    refine NoRes.bind (NoRes.ofOption _) fun v _ => ?_
+    split
+    · exact evalAlts ρ J _ alts d
+    · intro f hf; cases hf
+  | .ret a => rw [Instr.eval_ret]; exact NoRes.ofOption _
+  | .tcall f as =>
+    rw [Instr.eval_tcall]
+    exact NoRes.bind (NoRes.ofOption _) fun vs _ => evalCall hook P ih f vs
+  | .trap => rw [Instr.eval_trap]; intro f hf; cases hf
+termination_by c.size + jweight J
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | (simp only [Code.size]; omega)
+    | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
+    | (simp only [Code.size] at this ⊢; omega)
+
+theorem evalAlts (ρ : Env) (J : List JEntry) (key : Key.CtorKey) (alts : List Alt)
+    (d : Option Code) : NoRes (Instr.evalAlts hook P k ρ J key alts d) := by
+  match alts, d with
+  | [], some c => rw [Instr.evalAlts_nil]; exact eval ρ J c
+  | [], none => rw [Instr.evalAlts_nil]; intro f hf; cases hf
+  | .mk key' body :: rest, d =>
+    rw [Instr.evalAlts_cons]
+    split
+    · exact eval ρ J body
+    · exact evalAlts ρ J key rest d
+termination_by Code.altsSize alts + Code.optSize d + jweight J + 1
+decreasing_by
+  all_goals simp_wf
+  all_goals simp only [Code.altsSize, Code.optSize]
+  all_goals first
+    | omega
+    | (have := Code.size_pos body; omega)
+
+end
+
+end InstrNoRes
+
+/-- **The instrumented `Fir` evaluator never fails for a resource.** -/
+theorem Instr.eval_ne_resource (hook : Instr.Hook) (P : Program) :
+    ∀ k ρ J c, NoRes (Instr.eval hook P k ρ J c) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih => exact fun ρ J c => InstrNoRes.eval hook P ih ρ J c
+
+theorem Instr.run_ne_resource (hook : Instr.Hook) (P : Program) (k : Nat) (f : FunId)
+    (vs : List Val) : NoRes (Instr.run hook P k f vs) :=
+  InstrNoRes.evalCall hook P (fun j _ => Instr.eval_ne_resource hook P j) f vs
+
 /-! ## The instrumented outcome is the plain one -/
 
 /-- **What a hook may do**: name, for a primitive on literals where it is defined, a function whose

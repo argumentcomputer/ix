@@ -598,6 +598,7 @@ import IxCC.Link.Slow
 import IxCC.Link.Instr
 import IxCC.Link.InstrSim
 import IxCC.Link.SlowCallRc
+import IxCC.Link.SlowCallRcBridge
 import IxCC.Rt.BigNat.Cell
 import IxCC.Rt.BigNat.Dispatch
 import IxCC.Rt.BigNat.ProofProcs
