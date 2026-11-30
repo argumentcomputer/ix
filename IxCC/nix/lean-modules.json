@@ -4867,6 +4867,7 @@
    "imports":
    ["IxCC.VerifySound",
     "IxCC.Shape.Src.Hook",
+    "IxCCGrounding.RootCheckExt",
     "IxCCCorrect.ComposeExit",
     "IxCCCorrect.Compile"]},
   "IxCCCorrect.UniqueNat":

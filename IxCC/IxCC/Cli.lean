@@ -230,8 +230,12 @@ structure Options where
   expectEnv : Option Ixon.Address := none
   /-- `--exe FILE`: also write a standalone executable of the first root. -/
   exe : Option FilePath := none
-  /-- `--embed-cert`: package a hardened `.ix.cert` v1 trailer into `--exe`. -/
+  /-- `--embed-cert`: package a hardened `.ix.cert` trailer into `--exe`. -/
   embedCert : Bool := false
+  /-- `--cert-mode 01|02`: `.ix.cert` packaging mode (`0x01` replay, default;
+  `0x02` succinct envelope with `CertMode02Payload`). -/
+  certMode : UInt8 := X86.Exe.Cert.modeRecheck
+  certModeExplicit : Bool := false
   /-- Executable path for `ixcc verify-exe FILE`. -/
   verifyExe : Option FilePath := none
   /-- The executable's stack and region (`--stack`, `--region`, in bytes). -/
@@ -249,7 +253,7 @@ def usage : String :=
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
     "      [--rc off|on|auto] [--opt] [--cert FILE] [--emit-cert FILE]",
     "      [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
-    "      [--exe FILE [--embed-cert] [--machine] [--stack BYTES] [--region BYTES]]",
+    "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]",
     "      [--uncertified --bignat [--bignat-lib FILE] [--opt]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
@@ -316,6 +320,13 @@ def parseRest (o : Options) : List String → Except String Options
   | "--level-budget" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.levelBudget, v)] } rest
   | "--exe" :: f :: rest => parseRest { o with exe := some f } rest
   | "--embed-cert" :: rest => parseRest { o with embedCert := true } rest
+  | "--cert-mode" :: m :: rest =>
+    match m with
+    | "01" | "1" | "0x01" =>
+      parseRest { o with certMode := X86.Exe.Cert.modeRecheck, certModeExplicit := true } rest
+    | "02" | "2" | "0x02" =>
+      parseRest { o with certMode := X86.Exe.Cert.modeSuccinct, certModeExplicit := true } rest
+    | _ => throw s!"--cert-mode takes 01 or 02, not {m}"
   | "--machine" :: rest => parseRest { o with machine := true } rest
   | "--stack" :: n :: rest =>
     match n.toNat? with
@@ -381,6 +392,7 @@ def parse : List String → Except String Options
       if o.layoutGiven && o.exe.isNone then throw "--stack and --region apply to --exe"
       if o.machine && o.exe.isNone then throw "--machine applies to --exe"
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
+      if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
       if o.opt && o.cert.isSome then throw "cannot combine --opt with --cert"
       if o.bignat && cmd == "check-cert" then throw "--bignat applies only to compile"
@@ -407,7 +419,7 @@ def parse : List String → Except String Options
       if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
           o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.opt ||
           o.bignat || o.bignatLib.isSome || o.uncertified || o.layoutGiven ||
-          o.machine || o.embedCert || !o.roots.isEmpty then
+          o.machine || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
         throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
           [--expect-target ADDR] [--expect-env ADDR] [--stats] and kernel limits"
       pure o
@@ -924,16 +936,20 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
     (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
-      fun b => Exe.Cert.verifyExeBytes b none none limits) :
+      fun b => Exe.Cert.verifyExeBytes b none none limits)
+    (certMode : UInt8 := X86.Exe.Cert.modeRecheck) :
     ExceptT Failure IO Exe.Cert.BuiltCertifiedExe := do
   let isPlainRc := cc.isPlainRc
   let policy ← phase .rejected (lift fun _ => Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
   let built ← phase .declined (lift fun _ =>
-    Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes)
+    if certMode == X86.Exe.Cert.modeSuccinct then
+      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy text a kind layout envBytes eqBytes
+    else
+      Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes)
   let v ← phase .rejected (lift fun _ => verify built.bytes)
-  unless v.claim == built.claim do
+  unless v.claim == built.claim && v.certMode == built.certMode do
     failure .rejected (Exe.err "exe.cert.claim"
-      "the executable verifier returned another claim than the one built")
+      "the executable verifier returned another claim or cert mode than the one built")
   pure built
 
 /-! ## The default path: the pure compiler -/
@@ -991,7 +1007,8 @@ executable, byte for byte. -/
 def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Checked)
     (out : Compile.Output) (limits : Ix.Kernel.Admission.Limits)
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
-      fun b => Exe.Cert.verifyExeBytes b none none limits) :
+      fun b => Exe.Cert.verifyExeBytes b none none limits)
+    (certMode : UInt8 := X86.Exe.Cert.modeRecheck) :
     ExceptT Failure IO (ByteArray × Nat × CompileClaim) := do
   let payload : X86.Exe.Cert.Payload := {
     exeKind := opts.kind
@@ -1002,14 +1019,21 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
     certBytes := out.cert.toUTF8
     envBytes
     eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8 }
-  let encoded := payload.encode
-  let file ← phase .declined (lift fun _ => (X86.Exe.Cert.attachTrailer out.exe encoded).mapError fun e =>
-    Exe.err "exe.cert.attach" e.render)
+  let (file, paySz) ←
+    if certMode == X86.Exe.Cert.modeSuccinct then do
+      let (file, paySz, _, _) ← phase .declined (lift fun _ =>
+        Exe.Cert.buildMode02FromCore out.exe out.claim.legacy c.replay.artifact opts.layout payload)
+      pure (file, paySz)
+    else do
+      let encoded := payload.encode
+      let file ← phase .declined (lift fun _ => (X86.Exe.Cert.attachTrailer out.exe encoded).mapError fun e =>
+        Exe.err "exe.cert.attach" e.render)
+      pure (file, encoded.size)
   let v ← phase .rejected (lift fun _ => verify file)
-  unless v.claim == out.claim.legacy do
+  unless v.claim == out.claim.legacy && v.certMode == certMode do
     failure .rejected (Exe.err "exe.cert.claim"
-      "the executable verifier returned another claim than the one compiled")
-  pure (file, encoded.size, out.claim.legacy)
+      "the executable verifier returned another claim or cert mode than the one compiled")
+  pure (file, paySz, out.claim.legacy)
 
 /-- **The default path** (`Options.defaultPath`): read the closure, resolve `--root` to one
 address and name (`Src.AutoHints.resolveRoots`, a pure step; the name is an option of
@@ -1042,7 +1066,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   if let some f := o.exe then
     let out ← compileStep fun _ => Compile.build target opts c
     let (exeBytes, certInfo?) ← if o.embedCert then do
-        let (file, paySz, claim) ← embedOutput bytes opts c out limits
+        let (file, paySz, claim) ← embedOutput bytes opts c out limits (certMode := o.certMode)
         pure (file, some (paySz, claim))
       else pure (out.exe, none)
     outputs := outputs.push { path := f, bytes := exeBytes, executable := true }
@@ -1106,6 +1130,13 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       arity {v.claim.abiArity}, core {v.coreSize} bytes, .ix.cert {v.payloadSize} bytes, \
       object {v.objectSize} bytes (blake3 {v.claim.elfHash})",
     s!"environment: root {v.claim.env}, role table {roleTable}"]
+  if v.certMode == X86.Exe.Cert.modeSuccinct then
+    if let some ch := v.coreHash? then
+      out := out.push s!"cert-mode: 0x02 (succinct), core-hash {ch}, \
+        envelope-hash {X86.Exe.Cert.envelopeHashOf exeBytes}"
+    if let some m := v.metrics? then
+      out := out.push s!"metrics: code {m.codeBytes} bytes, static-cost {m.staticCost}, \
+        max-stack {m.maxStackBytes} bytes, elf {m.elfBytes} bytes, policy-tier {m.policyTier}"
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
@@ -1179,6 +1210,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         let some text := text? | failure .usage (cliErr "cli.args" "cannot combine --embed-cert with --bignat")
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let built ← embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes limits
+          (certMode := o.certMode)
         pure (built.bytes, built.placement, some (built.coreSize, built.payloadSize, built.claim))
       else if o.machine then do
         let L : X86.Exe.Machine.Layout := { stack := o.layout.stack, region := o.layout.region }

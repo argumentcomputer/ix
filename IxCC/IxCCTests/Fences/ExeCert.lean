@@ -25,6 +25,9 @@ import IxCC.Exe.Plain.Exe
 /-- info: 'IxCC.Exe.Cert.verifyExeBytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytes_sound
 
+/-- info: 'IxCC.Exe.Cert.verifyExeBytes_mode02_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytes_mode02_sound
+
 /-- info: 'IxCC.X86.Exe.Plain.plain_shell_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Plain.plain_shell_sound
 

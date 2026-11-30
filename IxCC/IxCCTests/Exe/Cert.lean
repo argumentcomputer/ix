@@ -130,7 +130,10 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
   expectRefused a s!"{label}: bad .ix.cert magic" badMagic
   n := n + 1
   let badMode := bytes.set! (pageEnd + 8) 0x02
-  expectRefused a s!"{label}: unsupported .ix.cert mode 0x02" badMode
+  expectRefused a s!"{label}: malformed mode 0x02 on v1 payload" badMode
+  n := n + 1
+  let badMode03 := bytes.set! (pageEnd + 8) 0x03
+  expectRefused a s!"{label}: unsupported .ix.cert mode 0x03" badMode03
   n := n + 1
   -- 5. Tampered `.ix.cert` payload internals (claim, cert text, embedded .ixe)
   let payloadEnd := pageEnd + v.payloadSize
@@ -301,6 +304,63 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expect a (!CompileClaim.tableRestrictsDefault tamperedTable defTable)
     "KF-4: tampered roleTable binding Role.nat to non-default address is REFUSED"
   out := out.push "KF-4 / SP-0 / FE-4 positive & negative controls passed"
+
+  -- 7. Hardened `.ix.cert` Mode `0x02` (`--embed-cert --cert-mode 02`, with & without `--opt`)
+  let fibM2Exe := work / "fib_opt_m02_cert"
+  let cm2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--opt", "--exe", fibM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  expectEq a cm2 0 "ixcc compile --opt --exe --embed-cert --cert-mode 02 (fib)"
+  let fibM2Bytes ← IO.FS.readBinFile fibM2Exe
+  let vFibM2 ← match verifyExeBytes fibM2Bytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes mode 0x02 (fib --opt): {e.render}")
+  expect a (vFibM2.certMode == modeSuccinct) s!"fib mode 0x02 certMode (got {vFibM2.certMode})"
+  expect a (vFibM2.coreHash?.isSome && vFibM2.metrics?.isSome && vFibM2.mode02?.isSome)
+    "fib mode 0x02 exposes coreHash, metrics, and decoded CertMode02Payload"
+  checkHardenedLayout a "fib_opt_m02_cert" fibM2Bytes vFibM2.coreSize
+  let vcm2 ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString]
+  expectEq a vcm2 0 "ixcc verify-exe mode 0x02 (fib --opt)"
+  -- Mode 0x02 field-specific byte-tamper negative controls (magic, mode, certKind, proto, reserved,
+  -- coreHash, claimEnvAddr, roleTableAddr, targetAddr, layout, metrics, bundle, core, RX sled)
+  let m2PageEnd := X86.Exe.alignUp vFibM2.coreSize certPageSize
+  let m2Probes : List (String × Nat) := [
+    ("m02 bad mode 0x03", m2PageEnd + 8),
+    ("m02 invalid reserved byte", m2PageEnd + 11),
+    ("m02 tampered coreHash", m2PageEnd + 12),
+    ("m02 tampered claimEnvAddr", m2PageEnd + 44),
+    ("m02 tampered roleTableAddr", m2PageEnd + 76),
+    ("m02 tampered targetAddr", m2PageEnd + 108),
+    ("m02 tampered layout.stack", m2PageEnd + 140),
+    ("m02 tampered layout.region", m2PageEnd + 148),
+    ("m02 tampered metrics.codeBytes", m2PageEnd + 156),
+    ("m02 tampered metrics.staticCost", m2PageEnd + 164),
+    ("m02 tampered metrics.maxStackBytes", m2PageEnd + 172),
+    ("m02 tampered metrics.elfBytes", m2PageEnd + 180),
+    ("m02 tampered metrics.policyTier", m2PageEnd + 188),
+    ("m02 tampered bundle byte", m2PageEnd + 210),
+    ("m02 tampered core byte", vFibM2.coreSize / 2)
+  ]
+  for (tag, off) in m2Probes do
+    let b := fibM2Bytes.get! off
+    let mutImg := fibM2Bytes.set! off (b ^^^ 0x01)
+    expectRefused a s!"fib_opt_m02_cert: {tag}" mutImg
+  -- Plain-RC + --opt + Mode 0x02
+  let fibRcM2Exe := work / "fib_rc_opt_m02_cert"
+  let cm2Rc ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--rc", "on", "--opt", "--exe", fibRcM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  expectEq a cm2Rc 0 "ixcc compile --rc on --opt --exe --embed-cert --cert-mode 02 (fib)"
+  let fibRcM2Bytes ← IO.FS.readBinFile fibRcM2Exe
+  let vFibRcM2 ← match verifyExeBytes fibRcM2Bytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes mode 0x02 (fib --rc on --opt): {e.render}")
+  expect a (vFibRcM2.certMode == modeSuccinct && vFibRcM2.claim.policy == .plainRc)
+    "fib plainRc --opt mode 0x02 verified with policy == plainRc"
+  expect a ((vFibRcM2.metrics?.map (·.policyTier)) == some 1)
+    "fib plainRc --opt mode 0x02 policyTier == 1"
+  if o.run then
+    runChecked a "fib_opt_m02_cert 25" fibM2Exe ["25"] 0 "75025\n" ""
+    runChecked a "fib_rc_opt_m02_cert 20" fibRcM2Exe ["20"] 0 "6765\n" ""
+  out := out.push s!"mode 0x02 (--opt & --rc on --opt): core {vFibM2.coreSize} B, {m2Probes.length} tamper controls refused"
   return out
 
 end IxCCTests.Exe.Cert

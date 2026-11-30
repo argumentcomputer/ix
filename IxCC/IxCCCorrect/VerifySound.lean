@@ -1,5 +1,6 @@
 import IxCC.VerifySound
 import IxCC.Shape.Src.Hook
+import IxCCGrounding.RootCheckExt
 import IxCCCorrect.ComposeExit
 import IxCCCorrect.Compile
 
@@ -795,5 +796,428 @@ theorem verifySoundList_sound {claim : Claim} {envBytes core : ByteArray} {r : E
 
 /-- info: 'IxCC.Correct.verifySoundList_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifySoundList_sound
+
+/-! ## Extended First-Order Root ABI (`RootCheckExt.FoTyExt`: `nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`)
+
+Upgrades `verifySound` and `GroundOkR` from `RootCheck.FoTy` (`Nat`/`Enum`) to
+`RootCheckExt.FoTyExt` across all 7 extended first-order ABI shapes:
+- `verifySoundExt` / `verifySoundExt_sound`: checks `RootCheckExt.rootCheckExt`
+  (strictly stronger than `RootCheck.rootCheck`, discharging `NatTypeStored` /
+  `EnumTypeStored` / `ExtTypeStored`) and proves `Admits`, `Tier1`, `LayoutIs`,
+  `GroundOkExtR`, and `MetricsMatch`.
+- `verifySoundObjExt` / `verifySoundObjExt_sound`: object-level soundness
+  verifier via `IxCC.verifySoundObjExtCore` + `fragmentRawExt` + `rootCheckExt`
+  covering all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
+  `list`, `byteArray`) with proved `foTyExt_denotes` / `foValExt_denotes` /
+  `foArgsExt_denotes` model semantics. -/
+
+/-- Project production-layer `IxCC.ExtRootTy` into `IxCC.Grounding.FoTyExt`. -/
+def extRootTyToFoTyExt : IxCC.ExtRootTy → FoTyExt
+  | .nat => .nat
+  | .enum D _ => .enum D
+  | .word w => .word w
+  | .option t => .option (extRootTyToFoTyExt t)
+  | .pair a b => .pair (extRootTyToFoTyExt a) (extRootTyToFoTyExt b)
+  | .list t => .list (extRootTyToFoTyExt t)
+  | .byteArray => .byteArray
+
+/-- Project `IxCC.Grounding.ExtSchema` to production-layer `IxCC.ExtRootSchema`. -/
+def extSchemaToRootSchema (sch : ExtSchema) : IxCC.ExtRootSchema where
+  wordInd w := some (sch.word w).ind
+  optionInd := some sch.opt.ind
+  pairInd := some sch.pair.ind
+  listInd := some sch.list.ind
+  byteArrayInd := some sch.byteArray.ind
+
+/-- Conservative projection from `RootCheckExt.RootFactsExt` back to
+`RootCheck.RootFacts` on `{Nat, Enum}` shapes (`FoTy.toExt`). -/
+theorem rootFacts_of_rootFactsExt {p : Program} {env : KEnv} {sch : ExtSchema} {κ : CId → KKey}
+    {ann : Src.Relevance.Ann} {S : CId → Prop} {root : CId}
+    {args : List FoTy} {res : FoTy}
+    (h : RootFactsExt p env sch κ ann S root (args.map FoTy.toExt) res.toExt) :
+    RootFacts p env κ ann S root args res := by
+  refine ⟨h.mem, h.ok, ?_, ?_⟩
+  · obtain ⟨ci, hf, hlp, hty⟩ := h.stored
+    refine ⟨ci, hf, hlp, ?_⟩
+    rw [hty, foTyExt_kexpr_of_foTy, List.map_map]
+    congr 1
+    apply List.map_congr_left
+    intro t _
+    simp [Function.comp, foTyExt_kexpr_of_foTy]
+  · intro D hD
+    rcases hD with hin | rfl
+    · exact (h.argTypes (.enum D) (List.mem_map.mpr ⟨.enum D, hin, rfl⟩)).1
+    · exact h.resType.1
+
+/-- **`EnvReading`-parametric extended grounding predicate (`GroundOkExtR`)**
+generalizing `GroundOkR` to arbitrary `RootCheckExt.FoTyExt` argument and
+result types (`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`). -/
+def GroundOkExtR (r : EnvReading) (src : Program) (sch : ExtSchema)
+    (target : Ixon.Address) (args : List FoTyExt) (res : FoTyExt) : Prop :=
+  ∃ (κ : CId → KKey) (lpsOf : CId → List Nat) (ann : Src.Relevance.Ann) (Sl : List CId)
+      (Inst : List (CId × Levels)) (root : CId),
+    src.roots.head? = some (target, root) ∧
+    r.keyAt target = some (κ root) ∧
+    groundCheckWPP src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
+    noCanonAB src (selEnv src r.kenv κ Sl) κ Sl = true ∧
+    litDefsB (selEnv src r.kenv κ Sl) = true ∧
+    instCheckB src (selEnv src r.kenv κ Sl) κ lpsOf [root] Inst = true ∧
+    headRegimeSB src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
+    RootFactsExt src (selEnv src r.kenv κ Sl) sch κ ann (· ∈ Sl) root args res
+
+theorem GroundOkExtR.target_key {r : EnvReading} {src : Program} {sch : ExtSchema}
+    {target : Ixon.Address} {args : List FoTyExt} {res : FoTyExt}
+    (h : GroundOkExtR r src sch target args res) :
+    r.keyAt target ≠ none := by
+  obtain ⟨κ, -, -, -, -, root, -, hkey, -⟩ := h
+  rw [hkey]
+  exact Option.some_ne_none _
+
+/-- Semantic denotation of all `FoTyExt` argument and result types in any model
+of the selected kernel environment (`RootCheckExt.foTyExt_denotes`). -/
+theorem GroundOkExtR.types_denote {V : Type u} [Ix.Kernel.SetTheory V]
+    {r : EnvReading} {src : Program} {sch : ExtSchema}
+    {target : Ixon.Address} {args : List FoTyExt} {res : FoTyExt}
+    (h : GroundOkExtR r src sch target args res) :
+    ∃ (κ : CId → KKey) (Sl : List CId),
+      ∀ (M : Ix.Kernel.Model V (selEnv src r.kenv κ Sl)),
+        CvalParams M → ∀ (φ : Ix.Kernel.LevelParam → Nat),
+        (∀ t ∈ args, ∃ T : V,
+          (∀ ρ, Ix.Kernel.Denotes M.cval (selEnv src r.kenv κ Sl) φ ρ
+            (t.kexpr sch κ) T) ∧
+          Ix.Kernel.SetTheory.Mem T (Ix.Kernel.SetTheory.univ 1)) ∧
+        (∃ T : V,
+          (∀ ρ, Ix.Kernel.Denotes M.cval (selEnv src r.kenv κ Sl) φ ρ
+            (res.kexpr sch κ) T) ∧
+          Ix.Kernel.SetTheory.Mem T (Ix.Kernel.SetTheory.univ 1)) := by
+  obtain ⟨κ, _, _, Sl, _, _, _, _, _, _, _, _, _, hRF⟩ := h
+  exact ⟨κ, Sl, fun M hcv φ =>
+    ⟨fun t ht => foTyExt_denotes M hcv φ (hRF.argTypes t ht),
+     foTyExt_denotes M hcv φ hRF.resType⟩⟩
+
+/-- Semantic denotation of any extended first-order result value `FoValExt` at
+`res` (`RootCheckExt.foValExt_denotes`). -/
+theorem GroundOkExtR.resVal_denotes {V : Type u} [Ix.Kernel.SetTheory V]
+    {r : EnvReading} {src : Program} {sch : ExtSchema}
+    {target : Ixon.Address} {args : List FoTyExt} {res : FoTyExt}
+    (h : GroundOkExtR r src sch target args res) :
+    ∃ (κ : CId → KKey) (Sl : List CId),
+      ∀ (M : Ix.Kernel.Model V (selEnv src r.kenv κ Sl)),
+        CvalParams M → ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → V)
+        {v : Value} {e : KExpr},
+        FoValExt src sch κ res v e →
+        ∃ X T : V,
+          Ix.Kernel.Denotes M.cval (selEnv src r.kenv κ Sl) φ ρ e X ∧
+          Ix.Kernel.Denotes M.cval (selEnv src r.kenv κ Sl) φ ρ (res.kexpr sch κ) T ∧
+          Ix.Kernel.SetTheory.Mem X T := by
+  obtain ⟨κ, _, _, Sl, _, _, _, _, _, _, _, _, _, hRF⟩ := h
+  exact ⟨κ, Sl, fun M hcv φ ρ {_ _} hv => foValExt_denotes M hcv φ ρ hRF.resType hv⟩
+
+/-- Pure `Bool` extended grounding decision over `RootCheckExt.FoTyExt` using
+`RootCheckExt.rootCheckExt` (structural, zero `String`, zero `HashSet`). -/
+def groundOkExtB (src : Program) (sch : ExtSchema) (ann : Src.Relevance.Ann)
+    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId)
+    (args : List FoTyExt) (res : FoTyExt)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) : Bool :=
+  rootCheckExt src env' sch κ Sl ann root args res &&
+  groundCheckWPP src env' κ lpsOf ann Sl &&
+  noCanonAB src env' κ Sl &&
+  litDefsB env' &&
+  instCheckB src env' κ lpsOf [root] Inst &&
+  headRegimeSB src env' κ lpsOf ann Sl &&
+  decide (addr = target) &&
+  decide (key target = some (κ root))
+
+theorem groundOkExtB_sound {src : Program} {sch : ExtSchema} {ann : Src.Relevance.Ann}
+    {key : Ixon.Address → Option KKey} {target addr : Ixon.Address} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt}
+    {κ : CId → KKey} {lpsOf : CId → List Nat} {Sl : List CId} {env' : KEnv}
+    {Inst : List (CId × Levels)}
+    (h : groundOkExtB src sch ann key target addr root args res κ lpsOf Sl env' Inst = true) :
+    RootFactsExt src env' sch κ ann (· ∈ Sl) root args res ∧
+    groundCheckWPP src env' κ lpsOf ann Sl = true ∧
+    noCanonAB src env' κ Sl = true ∧
+    litDefsB env' = true ∧
+    instCheckB src env' κ lpsOf [root] Inst = true ∧
+    headRegimeSB src env' κ lpsOf ann Sl = true ∧
+    addr = target ∧
+    key target = some (κ root) := by
+  simp only [groundOkExtB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+  exact ⟨rootFactsExt_of_check h1, h2, h3, h4, h5, h6, h7, h8⟩
+
+/-- **Upgraded pure `Bool` grounding + root-shape + ABI check using
+`RootCheckExt.rootCheckExt` over `FoTyExt`** (discharging BOTH `GroundOkExtR`
+and `GroundOkR` in a single pass with zero duplicate root checks). -/
+def groundShapePredExt (claim : Claim) (r : EnvReading) (sch : ExtSchema) (sc : SrcShape.Cert)
+    (κ : Src.NatMap KKey) (Sl : List CId) (Inst : List (CId × Levels))
+    (src : Program) (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann)
+    (view : View) : Bool :=
+  match src.roots.head? with
+  | none => false
+  | some (addr, root) =>
+    match resTy src root with
+    | none => false
+    | some res =>
+      let κFn := keyFnOfMap κ
+      let tab := KTab.of r.kenv
+      let lpsOf := lpsMapK tab κFn
+      let env' := selEnv src r.kenv κFn Sl
+      let I := Lam.Erase.Input.ofProgram src checked
+      let argsExt := List.replicate (arityOf src root) FoTyExt.nat
+      budgetBK src tab κFn Sl &&
+      groundOkExtB src sch ann r.keyAt claim.target addr root argsExt res.toExt κFn lpsOf Sl env' Inst &&
+      resultOkB src I view r.keyAt κFn res &&
+      shapeRootB src sc root (arityOf src root) res &&
+      decide (abiOf src I view root res = claim.abi)
+
+theorem groundShapePredExt_sound {claim : Claim} {r : EnvReading} {sch : ExtSchema}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {src : Program} {checked : Src.Relevance.Checked} {ann : Src.Relevance.Ann} {view : View}
+    (h : groundShapePredExt claim r sch sc κ Sl Inst src checked ann view = true) :
+    GroundOkR r src (Lam.Erase.Input.ofProgram src checked) view claim.target claim.abi ∧
+    (∃ (root : CId) (res : FoTy),
+      src.roots.head? = some (claim.target, root) ∧
+      resTy src root = some res ∧
+      shapeRootB src sc root (arityOf src root) res = true ∧
+      GroundOkExtR r src sch claim.target
+        (List.replicate (arityOf src root) FoTyExt.nat) res.toExt) := by
+  unfold groundShapePredExt at h
+  cases hr : src.roots.head? with
+  | none => rw [hr] at h; cases h
+  | some ar =>
+    obtain ⟨addr, root⟩ := ar
+    rw [hr] at h
+    dsimp only at h
+    cases hres : resTy src root with
+    | none => rw [hres] at h; cases h
+    | some res =>
+      rw [hres] at h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨-, hokExt⟩, hresOk⟩, hshape⟩, habi⟩ := h
+      obtain ⟨hRFExt, h2, h3, h4, h5, h6, h7, h8⟩ := groundOkExtB_sound hokExt
+      subst h7
+      have hrepMap : List.replicate (arityOf src root) FoTyExt.nat =
+          (List.replicate (arityOf src root) FoTy.nat).map FoTy.toExt := by
+        rw [List.map_replicate]; rfl
+      have hRFExt' : RootFactsExt src (selEnv src r.kenv (keyFnOfMap κ) Sl) sch (keyFnOfMap κ)
+          ann (· ∈ Sl) root ((List.replicate (arityOf src root) FoTy.nat).map FoTy.toExt)
+          res.toExt := by
+        rwa [← hrepMap]
+      have hRF := rootFacts_of_rootFactsExt hRFExt'
+      refine ⟨?_, root, res, rfl, hres, hshape,
+        ⟨keyFnOfMap κ, lpsMapK (KTab.of r.kenv) (keyFnOfMap κ), ann, Sl, Inst, root,
+         hr, h8, h2, h3, h4, h5, h6, hRFExt⟩⟩
+      rw [← habi]
+      exact ⟨keyFnOfMap κ, lpsMapK (KTab.of r.kenv) (keyFnOfMap κ), ann, Sl, Inst, root, res,
+        hr, hres, h8, rfl, ⟨h2, h3, h4, h5, h6, hRF⟩, resultOk_sound hresOk⟩
+
+/-- **Upgraded pure soundness verifier (`verifySoundExt`)** backed by
+`RootCheckExt.FoTyExt` (`rootCheckExt`). -/
+def verifySoundExt
+    (claim : Claim)
+    (r : EnvReading)
+    (sch : ExtSchema)
+    (core : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (κ : Src.NatMap KKey) (Sl : List CId) (Inst : List (CId × Levels)) :
+    Option QualityMetrics :=
+  verifySoundCore claim.layout core cfg P cert sc
+    (groundShapePredExt claim r sch sc κ Sl Inst)
+
+/-- **Reading-parametric soundness of `verifySoundExt`**: discharges `r.keyAt`,
+`LayoutIs`, `Tier1OnFile`, `GroundOkExtR` (with `RootFactsExt` over `FoTyExt`),
+and `MetricsMatch`. -/
+theorem verifySoundExt_tier1Core {claim : Claim} {r : EnvReading} {sch : ExtSchema}
+    {core : ByteArray} {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {m : QualityMetrics}
+    (h : verifySoundExt claim r sch core cfg P cert sc κ Sl Inst = some m) :
+    r.keyAt claim.target ≠ none ∧
+    LayoutIs claim core ∧
+    Tier1OnFile.{u} claim r core ∧
+    ∃ (rep : Replayed),
+      replayOne cfg P cert = some rep ∧
+      MetricsMatch rep.artifact core m ∧
+      ∃ (root : CId) (res : FoTy),
+        rep.src.roots.head? = some (claim.target, root) ∧
+        GroundOkExtR r rep.src sch claim.target
+          (List.replicate (arityOf rep.src root) FoTyExt.nat) res.toExt := by
+  obtain ⟨rep, inp', ce, hrep, hb, hbytes, hcertOk, hground, -, hmetrics⟩ := verifySoundCore_ok h
+  obtain ⟨hok, root, res, hroot, hres, hshapeRoot, hExt⟩ := groundShapePredExt_sound hground
+  have hlay : LayoutIs claim core := by
+    rw [← hbytes]
+    exact layoutIs_of_build hb
+  have hexec : execImage ce.bytes = ce.bytes :=
+    execImage_checked (IxCC.X86.Exe.Plain.Certified.checked ce)
+  have htier : Tier1OnFile.{u} claim r core := by
+    rw [← hbytes]
+    cases cert with
+    | zero c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_zero hrep
+      have harity := recheck_arityR hrun hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]
+        exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      intro args hargs s₀ hload σ hσ
+      unfold FileTrace at hσ
+      rw [hexec] at hσ
+      have hout := plain_exe_sound_of_neverWrong hrun hb hp hargs
+        (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ
+      exact tier1Clauses_of_outcomeR (view := a.front.view) hok (viewNat_viewOf _ _ 0) harity
+        hcanon hout
+    | plainRc c =>
+      obtain ⟨full, hrunRaw, rfl⟩ := replayOne_plainRc hrep
+      obtain ⟨hrun, hto⟩ := Recheck.RcReplay.runRawFull_to_run hrunRaw
+      have harity := rc_recheck_arityR hrun hto hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB full.artifact.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf full.artifact.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]
+        exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity →
+          NeverWrong full.artifact.front.source (0, ns) :=
+        fun ns hns => rc_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity →
+          ReturnsCanon full.artifact.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      intro args hargs s₀ hload σ hσ
+      unfold FileTrace at hσ
+      rw [hexec] at hσ
+      have hout := rc_plain_exe_sound_of_neverWrong hrun hto hb hp hargs
+        (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ
+      exact tier1Clauses_of_outcomeR (view := full.artifact.front.view) hok
+        (viewNat_treeViewOf _ _ 0) harity hcanon hout
+  exact ⟨hok.target_key, hlay, htier, rep, hrep, hmetrics, root, res, hroot, hExt⟩
+
+/-- **Headline `FoTyExt` soundness theorem (`verifySoundExt_sound`)**. -/
+theorem verifySoundExt_sound {claim : Claim} {envBytes core : ByteArray} {r : EnvReading}
+    {sch : ExtSchema} {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {sc : SrcShape.Cert} {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {m : QualityMetrics}
+    (h : verifySoundExt claim r sch core cfg P cert sc κ Sl Inst = some m)
+    (hread : ReadsClaim claim envBytes r)
+    (hmodel : HasModel.{u} r.kenv) :
+    Admits.{u} claim envBytes r ∧
+    Tier1.{u} claim envBytes core ∧
+    LayoutIs claim core ∧
+    ∃ (rep : Replayed),
+      replayOne cfg P cert = some rep ∧
+      MetricsMatch rep.artifact core m ∧
+      ∃ (root : CId) (res : FoTy),
+        rep.src.roots.head? = some (claim.target, root) ∧
+        GroundOkExtR r rep.src sch claim.target
+          (List.replicate (arityOf rep.src root) FoTyExt.nat) res.toExt := by
+  obtain ⟨hkey, hlay, htier, rep, hrep, hmetrics, root, res, hroot, hExt⟩ :=
+    verifySoundExt_tier1Core.{u} h
+  obtain ⟨env, hdec, hrootE, hrole, hre⟩ := hread
+  have hadmits : Admits.{u} claim envBytes r := ⟨env, hdec, hrootE, hrole, hre, hmodel, hkey⟩
+  exact ⟨hadmits, ⟨r, hadmits, htier⟩, hlay, rep, hrep, hmetrics, root, res, hroot, hExt⟩
+
+/-- **Full 7-shape `FoTyExt` object-level soundness verifier (`verifySoundObjExt`)**:
+accepts roots with ANY `FoTyExt` argument and result types (`nat`, `enum`,
+`word`, `option`, `pair`, `list`, `byteArray`) via `IxCC.verifySoundObjExtCore`,
+`fragmentRawExt`, `budgetBK`, and `RootCheckExt.rootCheckExt`. -/
+def verifySoundObjExt
+    (target : Ixon.Address)
+    (r : EnvReading)
+    (sch : ExtSchema)
+    (obj : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (cert : ZeroOrRcRawCert)
+    (κ : Src.NatMap KKey) (Sl : List CId) (Inst : List (CId × Levels)) :
+    Option (Recheck.Root × List FoTyExt × FoTyExt) :=
+  (verifySoundObjExtCore obj (extSchemaToRootSchema sch) cfg P cert
+    fun src _ ann _ argsRaw resRaw =>
+      match src.roots.head? with
+      | none => false
+      | some (addr, root) =>
+        let κFn := keyFnOfMap κ
+        let tab := KTab.of r.kenv
+        let lpsOf := lpsMapK tab κFn
+        let env' := selEnv src r.kenv κFn Sl
+        budgetBK src tab κFn Sl &&
+        groundOkExtB src sch ann r.keyAt target addr root
+          (argsRaw.map extRootTyToFoTyExt) (extRootTyToFoTyExt resRaw)
+          κFn lpsOf Sl env' Inst).map
+    fun (rt, argsRaw, resRaw) => (rt, argsRaw.map extRootTyToFoTyExt, extRootTyToFoTyExt resRaw)
+
+/-- **Soundness of `verifySoundObjExt`** across all 7 `FoTyExt` shapes
+(`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`): discharges
+`Admits`, exact ELF object equality, `fragmentRawExt`, and `GroundOkExtR`
+(whose `types_denote` / `resVal_denotes` give `Type 0` set denotation and
+value membership in every kernel model). -/
+theorem verifySoundObjExt_sound {claim : Claim} {envBytes obj : ByteArray} {r : EnvReading}
+    {sch : ExtSchema} {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {κ : Src.NatMap KKey} {Sl : List CId} {Inst : List (CId × Levels)}
+    {rt : Recheck.Root} {args : List FoTyExt} {res : FoTyExt}
+    (h : verifySoundObjExt claim.target r sch obj cfg P cert κ Sl Inst = some (rt, args, res))
+    (hread : ReadsClaim claim envBytes r)
+    (hmodel : HasModel.{u} r.kenv) :
+    Admits.{u} claim envBytes r ∧
+    ∃ (rep : Replayed),
+      replayOne cfg P cert = some rep ∧
+      rep.artifact.object = obj ∧
+      GroundOkExtR r rep.src sch claim.target args res := by
+  unfold verifySoundObjExt at h
+  obtain ⟨⟨rt', argsRaw, resRaw⟩, hcore, hmap⟩ := Option.map_eq_some_iff.mp h
+  simp only [Prod.mk.injEq] at hmap
+  obtain ⟨rfl, rfl, rfl⟩ := hmap
+  obtain ⟨rep, hrep, _, hobj, hpred⟩ := verifySoundObjExtCore_ok hcore
+  cases hhead : rep.src.roots.head? with
+  | none => simp [hhead] at hpred
+  | some ar =>
+    obtain ⟨addr, root⟩ := ar
+    simp only [hhead, Bool.and_eq_true] at hpred
+    obtain ⟨-, hokExt⟩ := hpred
+    obtain ⟨hRFExt, h2, h3, h4, h5, h6, h7, h8⟩ := groundOkExtB_sound hokExt
+    subst h7
+    have hExt : GroundOkExtR r rep.src sch claim.target
+        (argsRaw.map extRootTyToFoTyExt) (extRootTyToFoTyExt resRaw) :=
+      ⟨keyFnOfMap κ, lpsMapK (KTab.of r.kenv) (keyFnOfMap κ), rep.ann, Sl, Inst, root,
+       hhead, h8, h2, h3, h4, h5, h6, hRFExt⟩
+    obtain ⟨env, hdec, hrootE, hrole, hre⟩ := hread
+    have hadmits : Admits.{u} claim envBytes r :=
+      ⟨env, hdec, hrootE, hrole, hre, hmodel, hExt.target_key⟩
+    exact ⟨hadmits, rep, hrep, hobj, hExt⟩
+
+/-- info: 'IxCC.Correct.rootFacts_of_rootFactsExt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.rootFacts_of_rootFactsExt
+
+/-- info: 'IxCC.Correct.groundOkExtB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundOkExtB_sound
+
+/-- info: 'IxCC.Correct.groundShapePredExt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapePredExt_sound
+
+/-- info: 'IxCC.Correct.GroundOkExtR.types_denote' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundOkExtR.types_denote
+
+/-- info: 'IxCC.Correct.GroundOkExtR.resVal_denotes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundOkExtR.resVal_denotes
+
+/-- info: 'IxCC.Correct.verifySoundExt_tier1Core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundExt_tier1Core
+
+/-- info: 'IxCC.Correct.verifySoundExt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundExt_sound
+
+/-- info: 'IxCC.Correct.verifySoundObjExt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundObjExt_sound
 
 end IxCC.Correct
