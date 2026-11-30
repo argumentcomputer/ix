@@ -98,7 +98,7 @@ theorem checkSymbols_ok {es : List Xv.Stacking.Export} {u : Unit} (h : checkSymb
 theorem backTyped_parts {cfg : Config} {l : Rt.Lowered} {root : Ixon.Address} {c : Cert} {xv : Xv.VProgram}
     {xl : Xv.LProgram} {stacked : Xv.Stacking.Stacked} {program : X86.Program} {exports : List (String × X86.BlockId)}
     (h : backTyped cfg l root c = .ok (xv, xl, stacked, program, exports)) :
-    Xv.Select.select l.program = .ok xv ∧ Xv.Validate.run cfg.env xv c.alloc = .ok xl ∧
+    Xv.Select.select l.program = .ok xv ∧ Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok xl ∧
       Backend.lay xl (backendConfig cfg l root c) = .ok (stacked, program, exports) := by
   unfold backTyped at h
   simp only [bind, Except.bind, Except.mapError] at h
@@ -106,7 +106,7 @@ theorem backTyped_parts {cfg : Config} {l : Rt.Lowered} {root : Ixon.Address} {c
   | error e => simp [hs] at h
   | ok xv' =>
     simp only [hs] at h
-    cases hv : Xv.Validate.program cfg.env xv' c.alloc with
+    cases hv : Xv.Validate.program (replayEnv cfg c) xv' c.alloc with
     | error e => simp [hv] at h
     | ok u =>
       simp only [hv] at h
@@ -126,15 +126,17 @@ theorem backTyped_parts {cfg : Config} {l : Rt.Lowered} {root : Ixon.Address} {c
           exact ha
 
 theorem finish_stacked {main : Lir.FunId} {stacked : Xv.Stacking.Stacked} {program : X86.Program}
-    {exports : List (String × X86.BlockId)} {prov : X86.ELF.Provenance} {b : Backend.Artifact}
-    (h : Backend.finish main stacked program exports prov = .ok b) : b.stacked = stacked := by
+    {exports : List (String × X86.BlockId)} {prov : X86.ELF.Provenance}
+    {plan? : Option X86.Compact.EncodingPlan} {b : Backend.Artifact}
+    (h : Backend.finish main stacked program exports prov plan? = .ok b) : b.stacked = stacked := by
   unfold Backend.finish at h
   simp only [bind, Except.bind, Except.mapError] at h
   cases hc : program.checkK with
   | error e => simp [hc] at h
   | ok checked =>
     simp only [hc] at h
-    cases he : X86.Stream.encodeK checked with
+    cases he : X86.StreamCompact.encodeKWith checked
+        (plan?.getD (X86.Layout.planForProgramK program { relaxShort := true })) with
     | error e => simp [he] at h
     | ok stream =>
       simp only [he] at h
@@ -150,7 +152,7 @@ theorem finish_stacked {main : Lir.FunId} {stacked : Xv.Stacking.Stacked} {progr
 /-- **`Recheck.run`, part by part.** -/
 theorem run_parts {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact} (h : run cfg P c = .ok a) :
     runLir cfg P c = .ok a.front ∧ ∃ xv : Xv.VProgram,
-      Xv.Select.select a.lowered.program = .ok xv ∧ Xv.Validate.run cfg.env xv c.alloc = .ok a.xl ∧
+      Xv.Select.select a.lowered.program = .ok xv ∧ Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl ∧
       Backend.emit a.xl (backendConfig cfg a.lowered ((a.src.roots.head?.map (·.1)).getD default) c) = .ok a.backend ∧
       Backend.SymbolsApart a.backend := by
   unfold run at h
@@ -192,11 +194,7 @@ theorem run_parts {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact} (h 
                   rw [hs]
                   rfl
                 · cases hc
-              unfold Backend.emit
-              simp only [bind, Except.bind]
-              rw [hl]
-              simp only [hsym]
-              exact hb
+              exact Backend.emit_of_lay_finish rfl hl hsym hb
             · have := checkSymbols_ok hc
               have hst : b.stacked = stacked := finish_stacked hb
               show (b.stacked.exports.map (·.symbol)).Nodup
@@ -233,7 +231,8 @@ theorem runLir_exports_lt {cfg : Config} {P : Src.Program} {c : Cert} {f : Front
 /-- **Every lowered root is an Xl SysV export of its symbol**, taking its
 Cfg function's parameters, and is not `cx_init`. -/
 theorem run_root {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact} (h : run cfg P c = .ok a)
-    {xv : Xv.VProgram} (hs : Xv.Select.select a.lowered.program = .ok xv) (hv : Xv.Validate.run cfg.env xv c.alloc = .ok a.xl)
+    {xv : Xv.VProgram} (hs : Xv.Select.select a.lowered.program = .ok xv)
+    (hv : Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl)
     {r fn : Nat} {sym : String} (hr : a.lowered.roots[r]? = some (fn, sym)) :
     ∃ xf, a.xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport sym ∧ xf.params.length = cfgParams a.cfg fn ∧
       fn ≠ a.lowered.init := by
@@ -257,7 +256,8 @@ theorem run_root {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact} (h :
 
 /-- **`cx_init` is the Xl SysV export `cx_init`**, with two parameters. -/
 theorem run_init {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact} (h : run cfg P c = .ok a)
-    {xv : Xv.VProgram} (hs : Xv.Select.select a.lowered.program = .ok xv) (hv : Xv.Validate.run cfg.env xv c.alloc = .ok a.xl) :
+    {xv : Xv.VProgram} (hs : Xv.Select.select a.lowered.program = .ok xv)
+    (hv : Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl) :
     ∃ xf, a.xl.funcs[a.lowered.init]? = some xf ∧ xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 := by
   obtain ⟨hf, -⟩ := run_parts h
   obtain ⟨-, -, -, -, -, -, -, hlow⟩ := runLir_spec hf

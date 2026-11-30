@@ -16,7 +16,7 @@ def Lowered.reps (l : Lowered) (fn : Lir.FunId) : Option (List Xv.Stacking.ArgRe
   if fn == l.init then some [.word, .word] else none
 
 def Lowered.config (l : Lowered) (provenance : X86.ELF.Provenance) : Backend.Config :=
-  { provenance, reps := l.reps }
+  { provenance, reps := l.reps, env := .withRbp }
 
 /-- An ELF object exporting `cx_init` and every root (`Backend.compile`). -/
 def Lowered.compile (l : Lowered) (provenance : X86.ELF.Provenance) : Except Backend.Error Backend.Artifact :=

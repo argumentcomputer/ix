@@ -301,7 +301,7 @@ noncomputable def cert : Recheck.Cert :=
     mid := {midText a.cert.mid}
     alloc := {reprText a.cert.alloc}
     frames := {reprText a.cert.frames}
-    order := {reprText a.cert.order} }
+    order := {reprText a.cert.order}{if a.cert.allowRbp then "\n    allowRbp := true" else ""} }
 
 /-- The laid-out typed x86 program the native `Recheck.runTyped` computes. -/
 def typed : X86.Program :=

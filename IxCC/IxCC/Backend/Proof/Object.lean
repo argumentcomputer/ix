@@ -1,6 +1,7 @@
 import IxCC.Backend.Proof.Xl
 import IxCC.Backend.Proof.Emit
 import IxCC.X86.ObjectRunSafe
+import IxCC.X86.CompactObjectSafe
 import IxCC.Sem.TracedSim
 
 /-!
@@ -52,6 +53,21 @@ theorem object_sim (hs : Select.run p = .ok (q, fired)) (hv : Validate.run env q
   ((xl_sim hs hv args mem ctx).comp (exec_mono bytes input.exportName base core₀ flags)
     (sim_of_ends stream object entry flags hret hout hb hends)).mono fun _ _ ⟨_, h₁, h₂⟩ => h₁ ▸ h₂
 
+/-- Lir to the object under a compact stream certificate (`StreamCompact.Valid`). -/
+theorem object_sim_compact (hs : Select.run p = .ok (q, fired)) (hv : Validate.run env q outs = .ok l)
+    {plan : X86.Compact.EncodingPlan}
+    (stream : X86.StreamCompact.Valid x.program plan input.encoded) (object : X86.ELF.Valid input bytes)
+    (entry : input.entryBlock = x.program.entry) (flags : X86.ByteEval.Flags)
+    (hret : core₀.memory.read64? (core₀.readReg .rsp) = .ok retAddr)
+    (hout : input.encoded.text.size ≤ (retAddr - base).toNat) (hb : ∀ k, k + 1 ≤ b (f k))
+    (hends : ∀ k, Xl.eval l env k args mem ctx ≠ .stuck →
+      Ends x core₀ retAddr Final (b k) (Xl.eval l env k args mem ctx)) :
+    Sem.Sim (Lifted Final) f (fun k => Lir.eval p k args mem ctx)
+      (exec bytes input.exportName base core₀ flags) :=
+  ((xl_sim hs hv args mem ctx).comp (exec_mono bytes input.exportName base core₀ flags)
+    (X86.ObjectEval.sim_of_ends_compact stream object entry hret hout (flags := flags) hb hends)).mono
+      fun _ _ ⟨_, h₁, h₂⟩ => h₁ ▸ h₂
+
 /-- What `Backend.compile` returns, with what the composition needs. -/
 theorem compile_sim {cfg : Config} {art : Artifact} (h : compile p cfg = .ok art) :
     ∃ q fired r, Select.run p = .ok (q, fired) ∧ Alloc.run cfg.env q = .ok r ∧
@@ -68,7 +84,7 @@ theorem compile_sim {cfg : Config} {art : Artifact} (h : compile p cfg = .ok art
   obtain ⟨q, fired, r, hs, ha, hv, he⟩ := compile_parts h
   obtain ⟨input, em⟩ := emit_parts he
   refine ⟨q, fired, r, hs, ha, he, fun args mem ctx core₀ base retAddr flags Final b f hret hout hb hends => ?_⟩
-  have hsim := object_sim hs hv em.stream em.object em.entry flags hret (em.encoded ▸ hout) hb hends
+  have hsim := object_sim_compact hs hv em.stream em.object em.entry flags hret (em.encoded ▸ hout) hb hends
   rw [em.name] at hsim
   exact hsim
 

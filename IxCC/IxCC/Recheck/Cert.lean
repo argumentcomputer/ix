@@ -42,8 +42,8 @@ structure Config where
   /-- The roots' names, by root position: the exported symbols are
   `cx_<name>` (`Rt.symbolOf`), `root<i>` where a name is missing. -/
   names : List String := []
-  /-- The calling convention's clobber sets (allocation, stacking). -/
-  env : Xv.Xl.Env := {}
+  /-- The calling convention's clobber sets (allocation, stacking); enables 14 GPRs (`rbp`). -/
+  env : Xv.Xl.Env := .withRbp
   /-- The object's provenance note; `none` names the first root's address
   (`defaultProvenance`). -/
   provenance : Option X86.ELF.Provenance := none
@@ -103,6 +103,8 @@ structure Cert where
   frames : List Xv.Stacking.FrameLayout := []
   /-- The block order, per layout group. -/
   order : X86.Layout.Order := []
+  /-- Whether `rbp` was enabled as a 14th allocatable GPR when producing this certificate. -/
+  allowRbp : Bool := false
   deriving Inhabited
 
 end IxCC.Recheck

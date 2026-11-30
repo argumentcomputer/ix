@@ -38,7 +38,7 @@ structure Compiled where
 
 def compile (l : IxCC.Rt.Lowered) : Except String Compiled := do
   let (xv, _) ← (Select.run l.program).mapError fun e => s!"selection: {e.form}: {e.reason}"
-  let r ← (Alloc.run {} xv).mapError (s!"allocation: " ++ ·)
+  let r ← (Alloc.run .withRbp xv).mapError (s!"allocation: " ++ ·)
   let a ← (Backend.emit r.program (l.config testProvenance)).mapError toString
   -- `Rt.Lowered.compile` (the compiler's glue) makes the same object
   let whole ← (l.compile testProvenance).mapError toString
@@ -133,7 +133,7 @@ def check (c : Compiled) (root : Nat) (args : List Nat) (clock : Nat) (ms : Mach
   let words := args.map tag
   let lir := Lir.eval { c.lir.program with main := root } clock words mem ctx
   let xv := Xv.eval { c.xv with main := root } clock words mem ctx
-  let xl := Xl.eval { c.xl with main := root } {} clock words mem ctx
+  let xl := Xl.eval { c.xl with main := root } .withRbp clock words mem ctx
   let some want := expected lir | throw s!"Lir {lirOutcome lir}: nothing to compare"
   unless expected xv == some want do throw s!"Xv {lirOutcome xv}, Lir {lirOutcome lir}"
   unless expected xl == some want do throw s!"Xl {lirOutcome xl}, Lir {lirOutcome lir}"

@@ -378,11 +378,16 @@ def middle (c : Cert) (src : Src.Program) (lam : Lam.Program) :
   let own := Own.immortal fir
   pure (anf, fir, own, Cfg.lower own)
 
+/-- The allocation and stacking environment effective when replaying certificate `c`
+under `cfg`: keeps `cfg.env`'s clobber sets and applies `c.allowRbp`. -/
+def replayEnv (cfg : Config) (c : Cert) : Xv.Xl.Env :=
+  { cfg.env with allowRbp := c.allowRbp }
+
 /-- The backend configuration: `Rt.Lowered.config` with the certificate's
-layouts and order. -/
+layouts, order, and `allowRbp` setting. -/
 def backendConfig (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) : Backend.Config :=
   { l.config (cfg.provenance.getD (defaultProvenance root)) with
-    layouts := some c.frames, order := some c.order, env := cfg.env }
+    layouts := some c.frames, order := some c.order, env := replayEnv cfg c }
 
 /-- Total `Backend.Error → Err` conversion without `Repr` / `Std.Format.pretty`. -/
 private def ofBackendClean : Backend.Error → Err
@@ -424,7 +429,7 @@ def backTyped (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) :
     Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
   let xv ← (Xv.Select.select l.program).mapError Err.ofSelect
-  (Xv.Validate.program cfg.env xv c.alloc).mapError Err.ofValidate
+  (Xv.Validate.program (replayEnv cfg c) xv c.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
   let (stacked, program, exports) ← (Backend.lay xl (backendConfig cfg l root c)).mapError

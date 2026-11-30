@@ -432,7 +432,7 @@ def frame? (j : Json) : Dec Xv.Stacking.FrameLayout := do
 def format : String := "ixcc/cert/1"
 
 def cert (c : Cert) : Json :=
-  Json.mkObj [
+  let base : List (String × Json) := [
     ("format", str format),
     ("table", table c.table),
     ("relevance", ann c.relevance),
@@ -440,16 +440,21 @@ def cert (c : Cert) : Json :=
     ("alloc", arr (c.alloc.map output)),
     ("frames", arr (c.frames.map frame)),
     ("order", arr (c.order.map fun g => arr (g.map nat)))]
+  Json.mkObj (if c.allowRbp then base ++ [("allowRbp", Json.bool true)] else base)
 
 def cert? (j : Json) : Dec Cert := do
   let f ← getStr (← field j "format")
   unless f == format do throw s!"unsupported certificate format {f}"
+  let allowRbp ← match j.getObjVal? "allowRbp" with
+    | .ok aj => getBool aj
+    | .error _ => pure false
   return { table := ← table? (← field j "table")
            relevance := ← ann? (← field j "relevance")
            mid := ← mid? (← field j "mid")
            alloc := ← listOf output? (← field j "alloc")
            frames := ← listOf frame? (← field j "frames")
-           order := ← listOf nats (← field j "order") }
+           order := ← listOf nats (← field j "order")
+           allowRbp }
 
 end CertJson
 
@@ -498,5 +503,11 @@ def Cert.readBack (c : Cert) : Except Err Cert.Read :=
   (CertJson.table? legacy).toOption == some ({} : Src.Table.TableCert) &&
     CertJson.table ({} : Src.Table.TableCert) == legacy
 #guard (CertJson.guessEntry? (CertJson.arr [CertJson.nat 1, CertJson.nat 2])).isOk == false
+#guard
+  let c0 : Cert := {}
+  let c1 : Cert := { allowRbp := true }
+  (CertJson.cert? (CertJson.cert c0)).toOption.map (·.allowRbp) == some false &&
+    (CertJson.cert? (CertJson.cert c1)).toOption.map (·.allowRbp) == some true &&
+    ((CertJson.cert c0).getObjVal? "allowRbp").isOk == false
 
 end IxCC.Recheck

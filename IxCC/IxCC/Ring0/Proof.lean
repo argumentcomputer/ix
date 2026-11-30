@@ -827,7 +827,7 @@ structure Ring0Safety (sip : Ring0Sip) (Covered : (Nat × List Nat) → Prop) (c
   driver_eq   : linked.driver = sip.driver
   canonicalOk : sip.driver.CanonicalOk encoded.text.size
   elfHash_eq  : Ixon.Address.blake3Pure linked.object = sip.claim.elfHash
-  streamValid : X86.Stream.Valid program encoded
+  streamValid : ∃ plan, X86.StreamCompact.Valid program plan encoded
   semantics :
     ∀ (i : Nat × List Nat), Covered i →
       (∀ k w, Lang.run linked i k = .ok w →
@@ -938,7 +938,7 @@ theorem ring0Safety_of_parts {sip : Ring0Sip} {Covered : (Nat × List Nat) → P
     (hdriver : linked.driver = sip.driver)
     (hCanon : sip.driver.CanonicalOk encoded.text.size)
     (hhash : Ixon.Address.blake3Pure linked.object = sip.claim.elfHash)
-    (hstream : X86.Stream.Valid program encoded)
+    (hstream : ∃ plan, X86.StreamCompact.Valid program plan encoded)
     (hsem :
       ∀ (i : Nat × List Nat), Covered i →
         (∀ k w, Lang.run linked i k = .ok w →
@@ -1077,8 +1077,8 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
       (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
     obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
     obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : X86.Stream.Valid a.backend.checked.program a.backend.encoded :=
-      hem.encoded ▸ hem.stream
+    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
     have hsemD := hsem sip.driver hCanon.toOk
     exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
       hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon, hsemD.1,
@@ -1092,8 +1092,8 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
       (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
     obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
     obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : X86.Stream.Valid a.backend.checked.program a.backend.encoded :=
-      hem.encoded ▸ hem.stream
+    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
     have hsemD := hsem sip.driver hCanon.toOk
     exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
       hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon,
@@ -1108,8 +1108,8 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
       (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
     obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.run_parts hrun
     obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : X86.Stream.Valid a.backend.checked.program a.backend.encoded :=
-      hem.encoded ▸ hem.stream
+    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
     have hsemD := hsem sip.driver hCanon.toOk
     exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
       hnatParams, hty, hparams, hhash, hcov, hCanon, hsemD.1,
@@ -1281,7 +1281,7 @@ def Ring0Artifact.Safe (A : Ring0Artifact) (sip : Ring0Sip) : Prop :=
   A.linked.driver = sip.driver ∧
   sip.driver.CanonicalOk A.encoded.text.size ∧
   Ixon.Address.blake3Pure A.linked.object = sip.claim.elfHash ∧
-  X86.Stream.Valid A.program A.encoded ∧
+  (∃ plan, X86.StreamCompact.Valid A.program plan A.encoded) ∧
   (∀ (i : Nat × List Nat), A.Covered i → ¬ A.GoesWrong i →
     (∀ k, ¬ (Lang.run A.linked i k).GoesWrong) ∧
     (∀ k w, Lang.run A.linked i k = .ok w →

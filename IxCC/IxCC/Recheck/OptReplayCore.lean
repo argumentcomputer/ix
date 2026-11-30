@@ -571,7 +571,7 @@ def optProvenance (cfg : Config) (f : Recheck.Front) : X86.ELF.Provenance :=
 /-- Backend configuration for certified `--opt` replay. -/
 def optBackendConfig (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) : Backend.Config :=
   { f.lowered.config (optProvenance cfg f) with
-    layouts := some c.frames, order := some c.order, env := cfg.env }
+    layouts := some c.frames, order := some c.order, env := Recheck.replayEnv cfg c }
 
 /-- **Certified `--opt` replay (zero-RC / immortal)**: replays `Recheck.runLir`,
 validates the Lir SSA optimization certificate via `checkOptCert`
@@ -581,7 +581,7 @@ def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err 
   let f ← Recheck.runLir cfg P cert.base
   let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
-  (Xv.Validate.program cfg.env xv cert.base.alloc).mapError Err.ofValidate
+  (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
   let bcfg := optBackendConfig cfg f cert.base
@@ -651,9 +651,9 @@ def RcOptArtifact.toRecheckArtifact (a : RcOptArtifact) : Recheck.Artifact :=
     backend := a.backend
     roots := a.roots }
 
-/-- Plain-RC clobber environment preserving `cfg.env.allowRbp`. -/
-def rcOptEnv (cfg : Config) (f : RcReplay.Front) : Xv.Xl.Env :=
-  { f.env cfg.env with allowRbp := cfg.env.allowRbp }
+/-- Plain-RC clobber environment applying `c.allowRbp`. -/
+def rcOptEnv (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : Xv.Xl.Env :=
+  { f.env cfg.env with allowRbp := c.allowRbp }
 
 /-- Certified `--opt` provenance for plain-RC (lowering 3, pass policy 2, covered). -/
 def rcOptProvenance (cfg : Config) (f : RcReplay.Front) : X86.ELF.Provenance :=
@@ -662,7 +662,7 @@ def rcOptProvenance (cfg : Config) (f : RcReplay.Front) : X86.ELF.Provenance :=
 /-- Backend configuration for plain-RC certified `--opt` replay. -/
 def rcOptBackendConfig (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : Backend.Config :=
   { f.lowered.config (rcOptProvenance cfg f) with
-    layouts := some c.frames, order := some c.order, reps := f.reps, env := rcOptEnv cfg f }
+    layouts := some c.frames, order := some c.order, reps := f.reps, env := rcOptEnv cfg f c }
 
 /-- **Certified `--opt` replay (plain-RC)**: replays `RcReplay.runFront`,
 validates the Lir SSA optimization certificate via `checkOptCert`, selects Xv,
@@ -672,7 +672,7 @@ def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact := do
   let f ← RcReplay.runFront cfg P cert.rc
   let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
-  let rcEnv := rcOptEnv cfg f
+  let rcEnv := rcOptEnv cfg f cert.rc.base
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv cert.rc.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.rc.base.alloc).mapError fun msg =>
@@ -784,7 +784,7 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan 
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let built : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
-      alloc := r.outs, frames := layouts, order }
+      alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let ⟨text, cert, read⟩ ← readBackOptCert built optLir optPlan
   pure { cert, text, read, alloc := r.outcomes, wordHints := front.wordHints }
 
@@ -816,7 +816,7 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let built : Recheck.Cert :=
     { table := Src.Table.TableCert.ofTable ps.table, relevance := ps.ann, mid := trace.cert,
-      alloc := r.outs, frames := layouts, order }
+      alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let ⟨text, cert, read⟩ ← readBackOptCert built optLir optPlan
   pure { cert, text, read, alloc := r.outcomes, wordHints := ps.wordHints }
 
@@ -871,7 +871,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
-      alloc := allocated.outs, frames, order }
+      alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   let ⟨text, cert, read⟩ ← readBackRcOptCert { base, own := ownJson } optLir optPlan
   pure { cert, text, read, front, alloc := allocated.outcomes }
 

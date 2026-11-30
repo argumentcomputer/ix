@@ -4,10 +4,12 @@ import IxCC.Xv.Alloc.Driver
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Layout.Tunnel
 import IxCC.X86.Layout.Linearize
+import IxCC.X86.Layout.RelaxShortK
 import IxCC.X86.StreamValidate
 import IxCC.X86.ELFValidate
 import IxCC.X86.CheckK
 import IxCC.X86.StreamK
+import IxCC.X86.CompactK
 import IxCC.X86.ELFWriteK
 
 /-!
@@ -46,6 +48,8 @@ structure Config where
   /-- The calling convention's clobber sets, which allocation assumes and
   stacking checks. -/
   env : Xl.Env := {}
+  /-- Code-layout optimization controls (`relaxShort` enabled by default). -/
+  layoutOpts : X86.Layout.LayoutOpts := { relaxShort := true }
 
 inductive Error where
   | select (why : String)
@@ -77,43 +81,51 @@ structure Artifact where
   /-- The laid-out program. -/
   program : X86.Program
   checked : X86.Checked
+  /-- The compact encoding plan (`rel8` branches/jumps, optional alignment padding). -/
+  plan : X86.Compact.EncodingPlan
   encoded : X86.Encode.Output
   object : ByteArray
   exportName : String
   /-- Each export's wrapper block after layout. -/
   exports : List (String × X86.BlockId)
 
-/-- Stacking and layout: the typed program an object is made of. -/
-def lay (p : LProgram) (cfg : Config) : Except Error (Stacking.Stacked × X86.Program × List (String × X86.BlockId)) := do
+/-- Stacking, layout, and compact encoding plan computation (`X86.Layout.runWith`). -/
+def layWith (p : LProgram) (cfg : Config) :
+    Except Error (Stacking.Stacked × X86.Program × List (String × X86.BlockId) × X86.Compact.EncodingPlan) := do
   let layouts := cfg.layouts.getD (Stacking.produce p)
   let stacked ← (Stacking.run p layouts cfg.reps cfg.env).mapError .stacking
   let tunnelled := X86.Layout.tunnel stacked.program
   let order := cfg.order.getD (X86.Layout.Order.produce tunnelled stacked.shape)
-  let (program, pos) ← (X86.Layout.run tunnelled stacked.shape order).mapError .layout
+  let (program, pos, plan) ← (X86.Layout.runWithK tunnelled stacked.shape order cfg.layoutOpts).mapError .layout
   let exports := stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))
+  pure (stacked, program, exports, plan)
+
+/-- Stacking and layout: the typed program an object is made of. Delegates to `layWith`. -/
+def lay (p : LProgram) (cfg : Config) : Except Error (Stacking.Stacked × X86.Program × List (String × X86.BlockId)) := do
+  let (stacked, program, exports, _) ← layWith p cfg
   pure (stacked, program, exports)
 
-/-- The laid-out typed program to a checked ELF object: `Program.check`, E1
-encoding with E2's stream check, and the ELF writer with its validator.
+/-- The laid-out typed program to a checked ELF object: `Program.checkK`, compact E1
+encoding (`EncodeCompact.encodeKWith`) with E2's kernel-reducible stream check
+(`StreamCompact.checkWithStreamK`, proved sound via `StreamCompact.checkWith_sound`),
+and the ELF writer with its validator (`ELF.writeCheckedK`).
 `main` is the function whose wrapper is the entry symbol.
 
-Each step is its kernel-evaluable twin: `Program.checkK`,
-`Stream.encodeK` (the list encoder `Encode.encodeK` and the one-pass
-`Stream.checkK`) and `ELF.writeCheckedK` (the list writer and the windowed
-validator). They are proved equal to `Program.check`, `Stream.encode` and
-`ELF.writeChecked` (`Program.checkK_eq`, `Stream.encodeK_eq`,
-`ELF.writeCheckedK_eq`), so the object and its certificates are the
-originals'. -/
+When `plan?` is `none`, defaults to monotonic `rel8` relaxation
+(`X86.Layout.planForProgram program { relaxShort := true }`), which coincides
+definitionally with `layWith`'s plan under the default `layoutOpts`. -/
 def finish (main : Lir.FunId) (stacked : Stacking.Stacked) (program : X86.Program)
-    (exports : List (String × X86.BlockId)) (provenance : X86.ELF.Provenance) :
+    (exports : List (String × X86.BlockId)) (provenance : X86.ELF.Provenance)
+    (plan? : Option X86.Compact.EncodingPlan := none) :
     Except Error Artifact := do
   let checked ← program.checkK.mapError .check
-  let stream ← (X86.Stream.encodeK checked).mapError .stream
+  let plan := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true })
+  let stream ← (X86.StreamCompact.encodeKWith checked plan).mapError .stream
   let some entry := stacked.exports.find? (·.fn == main) | throw (.stacking .noEntry)
   let object ← (X86.ELF.writeCheckedK
     { encoded := stream.output, entryBlock := program.entry, exportName := entry.symbol,
       exports := exports.filter (·.1 != entry.symbol), provenance }).mapError .elf
-  pure { stacked, program, checked, encoded := stream.output, object := object.bytes,
+  pure { stacked, program, checked, plan, encoded := stream.output, object := object.bytes,
          exportName := entry.symbol, exports }
 
 /-- A symbol two exports share, if any (the first export's, in order). -/
@@ -134,9 +146,9 @@ def checkSymbols (exports : List Stacking.Export) : Except Error Unit :=
 /-- Xl to a checked ELF object exporting every export's wrapper, `main`'s
 as the entry symbol; declined if two exports share a symbol. -/
 def emit (p : LProgram) (cfg : Config) : Except Error Artifact := do
-  let (stacked, program, exports) ← lay p cfg
+  let (stacked, program, exports, plan) ← layWith p cfg
   checkSymbols stacked.exports
-  finish p.main stacked program exports cfg.provenance
+  finish p.main stacked program exports cfg.provenance (some plan)
 
 /-- Lir to an ELF object: selection, the given allocator, then `emit`. -/
 def compileWith (alloc : VProgram → Except String LProgram) (p : Lir.Program) (cfg : Config) :

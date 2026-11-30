@@ -3,6 +3,7 @@ import IxCC.Backend.Proof.Retarget
 import IxCC.Xv.Stacking.Proof.Retarget
 import IxCC.X86.Layout.Proof.Retarget
 import IxCC.X86.ObjectCallSafe
+import IxCC.X86.CompactObjectSafe
 
 /-!
 # Every export of an emitted object
@@ -47,17 +48,17 @@ theorem emit_exports {l : LProgram} {cfg : Config} {art : Artifact} (h : emit l 
           .ok (art.program, pos) ∧
       input.exports = (art.stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))).filter
         (·.1 != art.exportName) := by
-  unfold emit lay finish at h
+  unfold emit layWith finish at h
   simp only [bind, Except.bind, Except.mapError] at h
   cases hs : Stacking.run l (cfg.layouts.getD (Stacking.produce l)) cfg.reps cfg.env with
   | error e => simp [hs] at h
   | ok stacked =>
     simp only [hs] at h
-    cases hl : X86.Layout.run (X86.Layout.tunnel stacked.program) stacked.shape
-        (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape)) with
+    cases hl : X86.Layout.runWithK (X86.Layout.tunnel stacked.program) stacked.shape
+        (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape)) cfg.layoutOpts with
     | error e => simp [hl] at h
     | ok pp =>
-      obtain ⟨program, pos⟩ := pp
+      obtain ⟨program, pos, plan⟩ := pp
       simp only [hl, pure, Except.pure] at h
       obtain ⟨u, hsym⟩ : ∃ u, checkSymbols stacked.exports = .ok u := by
         cases hsym : checkSymbols stacked.exports with
@@ -67,8 +68,8 @@ theorem emit_exports {l : LProgram} {cfg : Config} {art : Artifact} (h : emit l 
       cases hc : program.checkK with
       | error e => simp [hc] at h
       | ok checked =>
-        simp only [hc] at h
-        cases he : X86.Stream.encodeK checked with
+        simp only [hc, Option.getD_some] at h
+        cases he : X86.StreamCompact.encodeKWith checked plan with
         | error e => simp [he] at h
         | ok stream =>
           simp only [he] at h
@@ -87,12 +88,13 @@ theorem emit_exports {l : LProgram} {cfg : Config} {art : Artifact} (h : emit l 
                 · split at hc <;> cases hc
               have hmain := List.find?_some hf
               have hmem := List.mem_of_find?_eq_some hf
+              have hrun := X86.Layout.runWithK_eq_run hl
               split at hw
               · cases hw
               · rename_i object hcert
                 cases hw
-                exact ⟨_, pos, ⟨hs, ⟨pos, hl⟩, hprog, stream.valid, object.valid, by simp [hprog], rfl, rfl,
-                  ⟨entry, hmem, by simpa using hmain, rfl⟩⟩, hl, rfl⟩
+                exact ⟨_, pos, ⟨hs, ⟨pos, hrun⟩, hprog, stream.valid, object.valid, by rw [hprog], rfl, rfl,
+                  ⟨entry, hmem, by simpa using hmain, rfl⟩⟩, hrun, rfl⟩
 
 /-- Distinct images identify members. -/
 theorem nodup_map_inj {α β : Type} {h : α → β} :
@@ -120,7 +122,7 @@ of 2^63 or more. -/
 theorem emitted_call_ends {l : LProgram} {cfg : Config} {art : Artifact} (he : emit l cfg = .ok art)
     (hapart : SymbolsApart art) {g : Lir.FunId} {f : Func Loc} {sym : String} (hf : l.funcs[g]? = some f)
     (hconv : f.conv = .sysvExport sym) :
-    ∃ cq : X86.Checked, X86.Stream.Valid cq.program art.encoded ∧
+    ∃ cq : X86.Checked, X86.StreamCompact.Valid cq.program art.plan art.encoded ∧
       X86.ELFRead.text? art.object = some art.encoded.text ∧
       X86.ELF.symbol? art.object sym = art.encoded.blockOffsets[cq.program.entry.toNat]? ∧
       (∀ (core₀ : X86.Core) (retAddr ctx : Word) (args : List Word) (mem : X86.Memory),
@@ -262,7 +264,7 @@ theorem call_sim_export (hs : Select.select p = .ok q) (hv : Validate.run cfg.en
     Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
       (fun k => Lir.eval { p with main := g } k args mem ctx) (call art.object sym base core₀ flags) := by
   obtain ⟨cq, stream, htext, hsym, hends, -⟩ := emitted_call_ends he hapart hf hconv
-  have hcall := X86.ObjectEval.call_sim_of_ends stream htext hsym (flags := flags) inv.slot hout
+  have hcall := X86.ObjectEval.call_sim_of_ends_compact stream htext hsym inv.slot hout (flags := flags)
     (b := (· / (art.stacked.program.blocks.size + 1)))
     (fun k => by rw [Nat.mul_div_cancel_left _ (by omega)]; exact Nat.le_refl _) (hends core₀ retAddr ctx args mem inv)
   have hc := (xl_sim_select (select_withMain hs g) (validate_withMain hv g) args mem ctx).comp
@@ -279,7 +281,7 @@ theorem call_overflow_export (he : emit l cfg = .ok art) (hapart : SymbolsApart 
     ∃ k, call art.object sym base core₀ flags k = .resource .natOverflow := by
   obtain ⟨cq, stream, htext, hsym, -, hover⟩ := emitted_call_ends he hapart hf hconv
   obtain ⟨n, holes, after, steps, ex⟩ := hover core₀ retAddr ctx mem hbase hbig
-  obtain ⟨k, m, hk, -⟩ := X86.ObjectEval.call_exit stream htext hsym (flags := flags) hbase.slot hout steps ex
+  obtain ⟨k, m, hk, -⟩ := X86.ObjectEval.call_exit_compact stream htext hsym hbase.slot hout (flags := flags) steps ex
   exact ⟨k, by rw [hk]; rfl⟩
 
 end IxCC.Backend

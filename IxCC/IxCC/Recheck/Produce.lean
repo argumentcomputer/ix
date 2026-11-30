@@ -231,7 +231,7 @@ def produceWith (cfg : Config) (inp : Input) : Except Err Produced := do
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   -- the certificate as the verifier reads it: its file text, read back through `Cert.ofText`
   let built : Cert := { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert,
-                        alloc := r.outs, frames := layouts, order }
+                        alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let ⟨text, cert, read⟩ ← Cert.readBack built
   pure { cert, text, read, tableDiags, tableStats, fires := trace.fires, stages, alloc := r.outcomes
          wordHints }

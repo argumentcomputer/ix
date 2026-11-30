@@ -104,11 +104,7 @@ theorem run_parts {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
                 rw [absent]
                 rfl
               · cases symbols
-            unfold Backend.emit emittedConfig
-            simp only [bind, Except.bind]
-            rw [laid]
-            simp only [checked]
-            exact finished
+            exact Backend.emit_of_lay_finish rfl laid checked finished
           · have apart := Recheck.checkSymbols_ok symbols
             have equality := Recheck.finish_stacked finished
             show (backend.stacked.exports.map (·.symbol)).Nodup

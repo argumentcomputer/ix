@@ -94,21 +94,22 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
   printlnFlush "=== Part 1: Certified --opt Replay (Zero-RC & Plain-RC) & 14-GPR on K1 Fixtures ==="
   let tools : Rt.Native.Tools := { work := work / "opt-k1" }
   IO.FS.createDirAll tools.work
+  let cfg13 : Recheck.Config := { env := { allowRbp := false } }
   let rbpCfg : Recheck.Config := { env := { allowRbp := true } }
   let mut savedFib : Option (Recheck.Input × OptReplayCert × RcOptReplayCert) := none
 
   for (name, args, simArgs, testRc, testDirect) in k1Cases do
     let inp ← benchInput name
-    let baseCfg := ({} : Recheck.Config).forInput inp
+    let baseCfg := cfg13.forInput inp
 
     -- Unoptimized baseline (13-GPR and 14-GPR)
-    let (_, baseArt) ← compileIn s!"{name}/base13" inp {}
+    let (_, baseArt) ← compileIn s!"{name}/base13" inp cfg13
     let (_, baseArt14) ← compileIn s!"{name}/base14" inp rbpCfg
     let some root := baseArt.roots.head?
       | throw (IO.userError s!"{name}: missing root")
 
     -- Certified --opt replay (13-GPR with explicit plan + inferred-plan validateCert)
-    let (optCert, optArt) ← ofErr s!"{name}/opt13" fun _ => compileOpt {} inp true
+    let (optCert, optArt) ← ofErr s!"{name}/opt13" fun _ => compileOpt cfg13 inp true
     let optArtNoPlan ← ofErr s!"{name}/opt13-noplan" fun _ =>
       runOpt baseCfg inp.program { optCert with optPlan := none }
     need (optArtNoPlan.object == optArt.object)
@@ -177,7 +178,7 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
       spills base {spBase13}→{spBase14}, opt {spOpt13}→{spOpt14} ({rbpFlag})"
 
     if testRc then
-      let (rcCert13, rcArt13) ← ofErr s!"{name}/rc-opt13" fun _ => compileOptRc {} inp true
+      let (rcCert13, rcArt13) ← ofErr s!"{name}/rc-opt13" fun _ => compileOptRc cfg13 inp true
       let rcArtNoPlan ← ofErr s!"{name}/rc-opt13-noplan" fun _ =>
         runOptRc baseCfg inp.program { rcCert13 with optPlan := none }
       need (rcArtNoPlan.object == rcArt13.object)

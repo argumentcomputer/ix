@@ -441,7 +441,7 @@ def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.P
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   -- the certificate as the verifier reads it: its file text, read back (`Recheck.Cert.readBack`)
   let built : Recheck.Cert := { table := front.tableCert, relevance := front.relevance, mid := front.mid,
-                                alloc := r.outs, frames := layouts, order }
+                                alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let ⟨text, cert, read⟩ ← Recheck.Cert.readBack built
   pure { cert, text, read, tableDiags := front.tableDiags, tableStats := front.tableStats
          fires := front.fires, stages := front.stages, alloc := r.outcomes
@@ -503,7 +503,7 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid
-      alloc := allocated.outs, frames, order }
+      alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   -- the certificate as the verifier reads it: its file text, read back through `Cert.parse`
   -- (the ownership code was admitted above as a value; the read-back applies the text limits)
   let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
@@ -928,7 +928,7 @@ def finishPlainRcUnifiedCert (cfg : Config) (front : ProducedFir)
     let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
     let base : Recheck.Cert :=
       { table := front.tableCert, relevance := front.relevance, mid := front.mid
-        alloc := allocated.outs, frames, order }
+        alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
     let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
     pure { cert, text, read, front, own := arrOwn, alloc := allocated.outcomes }
 

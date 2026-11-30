@@ -185,7 +185,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
     Recheck.runLir cfg P cert.base = .ok a.front ∧
     checkOptCert a.front.lowered.program cert.optLir cert.optPlan = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
-    Xv.Validate.run cfg.env a.xv cert.base.alloc = .ok a.xl ∧
+    Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optBackendConfig cfg a.front cert.base) = .ok a.backend ∧
     Backend.SymbolsApart a.backend := by
   unfold runOpt at h
@@ -202,7 +202,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
       | error e => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
-        cases hv : Xv.Validate.program cfg.env xv cert.base.alloc with
+        cases hv : Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc with
         | error e => simp [hv] at h
         | ok u =>
           simp only [hv] at h
@@ -232,11 +232,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
                       split at hsym
                       · rename_i hs0; simp only [Recheck.sharedSymbol?] at hs0; rw [hs0]; rfl
                       · cases hsym
-                    unfold Backend.emit
-                    simp only [bind, Except.bind]
-                    rw [hl]
-                    simp only [hsym']
-                    exact hfin
+                    exact Backend.emit_of_lay_finish rfl hl hsym' hfin
                   · have hnd := Recheck.checkSymbols_ok hsym
                     have hst := Recheck.finish_stacked hfin
                     show (backend.stacked.exports.map (·.symbol)).Nodup
@@ -583,7 +579,7 @@ theorem runOptWithBackend_refines_main {cfg : Config} {P : Src.Program} {cert : 
     ∃ pOpt q fired r,
       Lir.Opt.validateCert f.lowered.program cert.optLir = .ok pOpt ∧
       Xv.Select.run pOpt = .ok (q, fired) ∧
-      Xv.Alloc.run cfg.env q = .ok r ∧
+      Xv.Alloc.run (Recheck.replayEnv cfg cert.base) q = .ok r ∧
       Backend.emit r.program (optBackendConfig cfg f cert.base) = .ok art ∧
       (∀ (M : Rt.Model), Rt.Proof.RegionOk M.ctx M.size → Rt.Proof.Region M.mem M.ctx M.size →
         Sem.RefinesOn (f.Covered cert.base) f.source (f.loaded M)) ∧
@@ -626,7 +622,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     RcReplay.runFront cfg P cert.rc = .ok a.front ∧
     checkOptCert a.front.lowered.program cert.optLir cert.optPlan = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
-    Xv.Validate.run (rcOptEnv cfg a.front) a.xv cert.rc.base.alloc = .ok a.xl ∧
+    Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (rcOptBackendConfig cfg a.front cert.rc.base) = .ok a.backend ∧
     Backend.SymbolsApart a.backend := by
   unfold runOptRc at h
@@ -643,7 +639,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
       | error e => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
-        cases hv : Xv.Validate.program (rcOptEnv cfg f) xv cert.rc.base.alloc with
+        cases hv : Xv.Validate.program (rcOptEnv cfg f cert.rc.base) xv cert.rc.base.alloc with
         | error e => simp [hv] at h
         | ok u =>
           simp only [hv] at h
@@ -673,11 +669,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
                       split at hsym
                       · rename_i hs0; simp only [Recheck.sharedSymbol?] at hs0; rw [hs0]; rfl
                       · cases hsym
-                    unfold Backend.emit
-                    simp only [bind, Except.bind]
-                    rw [hl]
-                    simp only [hsym']
-                    exact hfin
+                    exact Backend.emit_of_lay_finish rfl hl hsym' hfin
                   · have hnd := Recheck.checkSymbols_ok hsym
                     have hst := Recheck.finish_stacked hfin
                     show (backend.stacked.exports.map (·.symbol)).Nodup
@@ -997,7 +989,7 @@ theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
     ∃ pOpt q fired r,
       Lir.Opt.validateCert f.lowered.program cert.optLir = .ok pOpt ∧
       Xv.Select.run pOpt = .ok (q, fired) ∧
-      Xv.Alloc.run (rcOptEnv cfg f) q = .ok r ∧
+      Xv.Alloc.run (rcOptEnv cfg f cert.rc.base) q = .ok r ∧
       Backend.emit r.program (rcOptBackendConfig cfg f cert.rc.base) = .ok art ∧
       (∀ (M : Rt.Model), Rt.Proof.RegionOk M.ctx M.size → Rt.Proof.LirRegion M.mem M.ctx M.size →
         Sem.RefinesOn (f.Covered cert.rc) f.source (f.loaded M)) ∧
@@ -1066,7 +1058,7 @@ theorem runOpt_roots {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
       | error _ => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
-        cases hv : Xv.Validate.program cfg.env xv cert.base.alloc with
+        cases hv : Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc with
         | error _ => simp [hv] at h
         | ok _ =>
           simp only [hv] at h
@@ -1108,7 +1100,7 @@ theorem runOptRc_roots {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
       | error _ => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
-        cases hv : Xv.Validate.program (rcOptEnv cfg f) xv cert.rc.base.alloc with
+        cases hv : Xv.Validate.program (rcOptEnv cfg f cert.rc.base) xv cert.rc.base.alloc with
         | error _ => simp [hv] at h
         | ok _ =>
           simp only [hv] at h

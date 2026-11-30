@@ -25,7 +25,7 @@ def Layout.clobbers (l : Layout) (base : Xv.Xl.Env) (fn : Lir.FunId) : List X86.
   else base.clobbers fn
 
 def Layout.env (l : Layout) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  { clobbers := l.clobbers base }
+  { base with clobbers := l.clobbers base }
 
 end IxCC.Cfg.Rc.Native
 
