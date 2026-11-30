@@ -61,21 +61,22 @@ def equationsFile (dir : FilePath) : FilePath := dir / "natlib.equations.json"
 
 /-- `ix compile` of the entries' closure (the named closure, the unfolding equations and the word
 equations), the arguments of `Bootstrap.compileNamedArgs` with the entries over `Nat`. -/
-def freezeArgs (dir : FilePath) : Array String :=
+def freezeArgs (dir : FilePath) (arrays : Bool := false) : Array String :=
   #[ "compile", "--no-build"
    , "--consts", ",".intercalate entries
    , "--equations", "--equations-out", (equationsFile dir).toString
-   , "--word-equations"
-   , "--out", (closureFile dir).toString
+   , "--word-equations" ] ++
+  (if arrays then #["--array-equations"] else #[]) ++
+  #[ "--out", (closureFile dir).toString
    , "IxCC/BigNat/NatEntry.lean" ]
 
-def freeze (ix dir : FilePath) : IO UInt32 := do
+def freeze (ix dir : FilePath) (arrays : Bool := false) : IO UInt32 := do
   IO.FS.createDirAll dir
   let dir ← IO.FS.realPath dir
   let ix ← IO.FS.realPath ix
   let version ← IO.Process.output { cmd := ix.toString, args := #["--version"] }
   let t0 ← IO.monoMsNow
-  let out ← IO.Process.output { cmd := ix.toString, args := freezeArgs dir }
+  let out ← IO.Process.output { cmd := ix.toString, args := freezeArgs dir arrays }
   let t1 ← IO.monoMsNow
   IO.FS.writeFile (dir / "freeze.log") (out.stdout ++ out.stderr)
   unless out.exitCode == 0 do
@@ -156,7 +157,7 @@ def AnfStats.render (s : AnfStats) : String :=
 
 /-- `ixcc compile --rc on`'s ingress and front half on the chosen roots: with the middle end's
 inline retry and, if that fails at any stage, without it. -/
-def front (bytes : ByteArray) (eqs : Json) (roots : List String) :
+def front (bytes : ByteArray) (eqs : Json) (roots : List String) (arrays : Bool := false) :
     IO (Except (List String) Front) := do
   let t0 ← IO.monoMsNow
   let env ← match Ixon.V3.decodeAnonymousEnv bytes with
@@ -169,8 +170,11 @@ def front (bytes : ByteArray) (eqs : Json) (roots : List String) :
     | .ok i => pure i
     | .error e => return .error [e.render]
   let t1 ← IO.monoMsNow
-  let cfg := Recheck.Config.forInput {} inp
-  match Recheck.RcReplay.produceFir cfg inp with
+  let cfg := Recheck.Config.forInput { table := { arrays } } inp
+  -- with arrays on, the unified producer (`Fir.lowerArr`; identical to `produceFir` on an
+  -- array-free program), as `compileRc`'s array route runs it
+  let produce := if arrays then Recheck.RcReplay.produceFirUnified else Recheck.RcReplay.produceFir
+  match produce cfg inp with
   | .ok p =>
     let t2 ← IO.monoMsNow
     IO.println s!"  ingress {t1 - t0} ms, front half (with the inline retry) {t2 - t1} ms"
@@ -179,7 +183,7 @@ def front (bytes : ByteArray) (eqs : Json) (roots : List String) :
     let t2 ← IO.monoMsNow
     IO.println s!"  ingress {t1 - t0} ms; with the inline retry the front half refuses after \
       {t2 - t1} ms: {e1.render}"
-    match Recheck.RcReplay.produceFir cfg.noRetry inp with
+    match produce cfg.noRetry inp with
     | .ok p =>
       let t3 ← IO.monoMsNow
       IO.println s!"  without the inline retry: {t3 - t2} ms"
@@ -417,14 +421,64 @@ def shapes (n : Names) (P : Fir.Program) (src : Src.Program) (names : List Strin
 def renderStages (stages : List (String × Anf.Program)) : List String :=
   stages.map fun (name, A) => s!"    {name}: {(anfStats A).render}"
 
+/-- With arrays on (bignat lane `nat-src`): the table's `arr` entries (the bound constants), and the
+array primitives the unit's `Fir` applies, by name, with the functions whose source constant is
+`IxCC.NatRep`'s (the representation primitives' reference bodies, when they are not bound). -/
+def arrayCensus (n : Names) (src : Src.Program) (P : Fir.Program) : Array String := Id.run do
+  let entries := src.table.resolve.toList.filterMap fun (c, r) =>
+    match r with
+    | .arr b _ => some s!"{b.leanName} ({n.cid c})"
+    | _ => none
+  let mut counts : List (String × Nat) := []
+  for (_, fd) in P.funList do
+    for (_, r) in (sitesOf fd).binds do
+      if let .prim (.arr op) _ := r then
+        let k := op.name
+        let cur := ((counts.find? (·.1 == k)).map (·.2)).getD 0
+        counts := (k, cur + 1) :: counts.filter (·.1 != k)
+  let natRep := P.funList.filterMap fun (f, _) =>
+    let s := n.fn P f
+    if (s.splitOn "IxCC.NatRep").length > 1 then some s else none
+  return #[s!"arr entries: {entries.length} {entries}",
+    s!"array primitives applied in Fir: {counts.reverse}",
+    s!"functions of IxCC.NatRep (reference bodies): {natRep.length} {natRep}"]
+
+/-- With arrays on, when the front half refuses (bignat lane `nat-src`): the table alone, its `arr`
+entries and the refusals of array proposals, so that the representation primitives' binding is
+visible whatever a later stage does. -/
+def tableCensus (bytes : ByteArray) (eqs : Json) (roots : List String) : IO (Array String) := do
+  let env ← match Ixon.V3.decodeAnonymousEnv bytes with
+    | .ok e => pure e
+    | .error m => return #[s!"table census: decode: {m}"]
+  let k1 ← match Src.AutoHints.normalizeEquationsJson env eqs roots with
+    | .ok (k1, _) => pure k1
+    | .error m => return #[s!"table census: hints: {m}"]
+  let inp ← match Recheck.ingress bytes k1 [] with
+    | .ok i => pure i
+    | .error e => return #[s!"table census: {e.render}"]
+  let cfg := Recheck.Config.forInput { table := { arrays := true } } inp
+  let (table, diags, _) := Src.Table.build cfg.table inp.program inp.hints.proposals
+  let n := Names.build inp.env inp.program
+  let entries := table.resolve.toList.filterMap fun (c, r) =>
+    match r with
+    | .arr b _ => some s!"{b.leanName} ({n.cid c})"
+    | _ => none
+  let refused := diags.toList.filterMap fun d =>
+    let s := d.render
+    if (s.splitOn "arr").length > 1 then some s else none
+  return #[s!"table (arrays on): {entries.length} arr entries {entries}",
+    s!"table: {refused.length} array diagnostics {refused}"]
+
 /-- One run: the front half on `roots`, its Anf numbers and its shapes. -/
 def probeRoots (label : String) (bytes : ByteArray) (eqs : Json) (roots : List String)
-    (dump : Option FilePath) : IO Bool := do
-  IO.println s!"== {label}: {roots.length} roots"
-  match ← front bytes eqs roots with
+    (dump : Option FilePath) (arrays : Bool := false) : IO Bool := do
+  IO.println s!"== {label}: {roots.length} roots{if arrays then " (arrays on)" else ""}"
+  match ← front bytes eqs roots arrays with
   | .error why =>
     IO.println s!"  front half: REFUSED"
     for w in why do IO.println s!"    {w}"
+    if arrays then
+      for l in ← tableCensus bytes eqs roots do IO.println s!"  {l}"
     return false
   | .ok fr =>
     let p := fr.produced
@@ -435,6 +489,7 @@ def probeRoots (label : String) (bytes : ByteArray) (eqs : Json) (roots : List S
     IO.println s!"  Anf budgets per middle-end stage:"
     for s in renderStages p.stages do IO.println s
     IO.println s!"  shrink rule firings {p.fires.total}, walk work {p.fires.work}"
+    for l in arrayCensus n p.src p.fir do IO.println s!"  {l}"
     let mut ok := true
     for rootParam in [Shape.nat, Shape.any] do
       let v ← shapes n p.fir p.src fr.inp.names rootParam
@@ -450,29 +505,31 @@ def probeRoots (label : String) (bytes : ByteArray) (eqs : Json) (roots : List S
       IO.println s!"  wrote {file}"
     return ok
 
-def probe (dir : FilePath) (perEntry : Bool) (dump : Option FilePath) : IO UInt32 := do
+def probe (dir : FilePath) (perEntry : Bool) (dump : Option FilePath) (arrays : Bool := false) :
+    IO UInt32 := do
   let bytes ← IO.FS.readBinFile (closureFile dir)
   let eqs ← IO.ofExcept (Json.parse (← IO.FS.readFile (equationsFile dir)))
-  let mut ok ← probeRoots "the unit (every entry)" bytes eqs entries dump
+  let mut ok ← probeRoots "the unit (every entry)" bytes eqs entries dump arrays
   if perEntry then
     for e in entries do
-      let r ← probeRoots e bytes eqs [e] none
+      let r ← probeRoots e bytes eqs [e] none arrays
       ok := ok && r
   IO.println s!"bignat-unit-probe: {if ok then "ok" else "FAILED"}"
   return if ok then 0 else 1
 
 def usage : String :=
-  "usage: bignat-unit-probe freeze IX DIR | probe DIR [--per-entry] [--dump FILE]"
+  "usage: bignat-unit-probe freeze IX DIR [--arrays] | probe DIR [--per-entry] [--dump FILE] [--arrays]"
 
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["freeze", ix, dir] => freeze ix dir
+  | ["freeze", ix, dir, "--arrays"] => freeze ix dir true
   | "probe" :: dir :: rest =>
     let perEntry := rest.contains "--per-entry"
     let dump := match rest.dropWhile (· != "--dump") with
       | _ :: f :: _ => some (FilePath.mk f)
       | _ => none
-    probe dir perEntry dump
+    probe dir perEntry dump (rest.contains "--arrays")
   | _ => IO.eprintln usage; return 2
 
 end IxCCTests.BigNat.UnitProbe
