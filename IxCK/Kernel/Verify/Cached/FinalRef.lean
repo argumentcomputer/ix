@@ -8,6 +8,7 @@ public import IxCK.Kernel.MainTheorem
 import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Model.Denotes
 import IxCK.Kernel.Model.Iota
+import IxCK.Kernel.Model.StoreCompanions
 
 public section
 
@@ -55,7 +56,13 @@ theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
     checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps hwf hrc hnop hprim h
   rcases hstep with rfl | hrun
   · exact ⟨htrie', hprim', hle', hag', hcaps', hrc', hprim'.symm ▸ hprim, ⟨⟨mp, hT⟩, hE⟩⟩
-  · have hext : EnvExt env env' := declRunJ_envExt_routes hrun
+  · have hext : EnvExt env env' :=
+      declRunJ_envExt (fun hb => basisRun_envExt hb)
+        (fun hI => by
+          rcases hI with ⟨p₀, hdp, hN⟩ | hM
+          · exact indRoutesJ_envExt (Or.inl ⟨p₀, hdp, hN⟩)
+          · exact indRoutesJ_envExt (Or.inr (Or.inl hM)))
+        hrun
     have hprimNext : PrimEnableValid ctx'.prim env' :=
       hprim'.symm ▸ hprim.weaken hext hpres'.1 hpres'.2.1 hpres'.2.2
     refine ⟨htrie', hprim', hle', hag', hcaps', hrc', hprimNext, ?_⟩
