@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Env.Indexed
+public import IxCK.Kernel.Checker.PrimOps
 
 @[expose] public section
 
@@ -64,33 +65,76 @@ structure FinalEnv (md : Mode) where
   hasNat : Bool
   hasStr : Bool
   hasPUnit : Bool
+  prim : PrimEnable := PrimEnable.none
+  hasIntCtors : Bool := false
+  hasBoolCtors : Bool := false
+  hasStrToBA : Bool := false
+  hasStrDecEq : Bool := false
 
-/-- Construct a `FinalEnv` from `(final, limit)` by reading its three monotone
-capability flags once. -/
+/-- Construct a `FinalEnv` from `(final, limit)` with non-`Nat` primitive
+reduction disabled (`PrimEnable.none`). -/
 def mkFinalEnv (final : FinalTrie md) (limit : Nat) : FinalEnv md :=
   ⟨final,
     natLitSupportedIdx final limit,
     strLitSupportedIdx final limit,
-    punitReadyIdx final limit⟩
+    punitReadyIdx final limit,
+    PrimEnable.none,
+    false,
+    false,
+    false,
+    false⟩
+
+/-- Construct a `FinalEnv` from `(prim, final, limit)` reading all enabled
+monotone capability flags once. -/
+def mkFinalEnvWithPrim (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) : FinalEnv md :=
+  ⟨final,
+    natLitSupportedIdx final limit,
+    strLitSupportedIdx final limit,
+    punitReadyIdx final limit,
+    prim,
+    if prim.int then intCtorsSupportedIdx final limit else false,
+    if prim.bitVec then boolCtorsSupportedIdx final limit else false,
+    if prim.str then strToBASupportedIdx final limit else false,
+    if prim.str then strDecEqSupportedIdx final limit else false⟩
 
 /-- Construct a `FinalEnv` from a counter-`0` trie (`mkTrieOfEnv` / overlays). -/
 @[inline] def mkFinalEnvAt0 (trie : FinalTrie md) : FinalEnv md :=
   mkFinalEnv trie 0
 
-/-- Refresh the three monotone capability booleans after advancing to `limit`.
-Short-circuits in 3 boolean tests with zero trie lookups and zero allocation
-once all three flags are `true` (and preserves pointer identity whenever no
-flag transitions). -/
+/-- Refresh all monotone capability booleans after advancing to `limit`.
+Short-circuits with zero trie lookups and zero allocation once all enabled flags
+are `true` (and preserves pointer identity whenever no flag transitions). -/
 @[inline] def refreshFinalEnvCaps (ctx : FinalEnv md) (limit : Nat) : FinalEnv md :=
-  if ctx.hasNat && ctx.hasStr && ctx.hasPUnit then ctx
-  else
-    let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
-    let hStr := ctx.hasStr || strLitSupportedIdx ctx.trie limit
-    let hPUnit := ctx.hasPUnit || punitReadyIdx ctx.trie limit
-    if boolEqFO hNat ctx.hasNat && boolEqFO hStr ctx.hasStr && boolEqFO hPUnit ctx.hasPUnit then
-      ctx
+  if !ctx.prim.any then
+    if ctx.hasNat && ctx.hasStr && ctx.hasPUnit then ctx
     else
-      ⟨ctx.trie, hNat, hStr, hPUnit⟩
+      let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
+      let hStr := ctx.hasStr || strLitSupportedIdx ctx.trie limit
+      let hPUnit := ctx.hasPUnit || punitReadyIdx ctx.trie limit
+      if boolEqFO hNat ctx.hasNat && boolEqFO hStr ctx.hasStr && boolEqFO hPUnit ctx.hasPUnit then
+        ctx
+      else
+        ⟨ctx.trie, hNat, hStr, hPUnit, ctx.prim,
+          ctx.hasIntCtors, ctx.hasBoolCtors, ctx.hasStrToBA, ctx.hasStrDecEq⟩
+  else
+    if ctx.hasNat && ctx.hasStr && ctx.hasPUnit &&
+        (!ctx.prim.int || ctx.hasIntCtors) &&
+        (!ctx.prim.bitVec || ctx.hasBoolCtors) &&
+        (!ctx.prim.str || (ctx.hasStrToBA && ctx.hasStrDecEq)) then ctx
+    else
+      let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
+      let hStr := ctx.hasStr || strLitSupportedIdx ctx.trie limit
+      let hPUnit := ctx.hasPUnit || punitReadyIdx ctx.trie limit
+      let hInt := if ctx.prim.int then ctx.hasIntCtors || intCtorsSupportedIdx ctx.trie limit else false
+      let hBool := if ctx.prim.bitVec then ctx.hasBoolCtors || boolCtorsSupportedIdx ctx.trie limit else false
+      let hToBA := if ctx.prim.str then ctx.hasStrToBA || strToBASupportedIdx ctx.trie limit else false
+      let hDecEq := if ctx.prim.str then ctx.hasStrDecEq || strDecEqSupportedIdx ctx.trie limit else false
+      if boolEqFO hNat ctx.hasNat && boolEqFO hStr ctx.hasStr && boolEqFO hPUnit ctx.hasPUnit &&
+          boolEqFO hInt ctx.hasIntCtors && boolEqFO hBool ctx.hasBoolCtors &&
+          boolEqFO hToBA ctx.hasStrToBA && boolEqFO hDecEq ctx.hasStrDecEq then
+        ctx
+      else
+        ⟨ctx.trie, hNat, hStr, hPUnit, ctx.prim, hInt, hBool, hToBA, hDecEq⟩
 
 /-- Limit-free lookup in `final : FinalTrie md`. -/
 @[inline] def finalFind? (final : FinalTrie md) (k : Key md) : Option (ConstantInfo md) :=

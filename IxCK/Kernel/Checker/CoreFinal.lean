@@ -246,6 +246,406 @@ def reduceNatFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Opt
           | none => .ok none
       else .ok none
 
+/-- Limit-free `Nat` literal extraction directly or after `whnfFinal`. -/
+def extractNatFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option Nat)
+  | 0, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, e =>
+    match rawNatLit?FO e with
+    | some n => .ok (some n)
+    | none =>
+      match whnfFinal fuel ctx depth e with
+      | .error _ => .error ()
+      | .ok w => .ok (rawNatLit?FO w)
+
+/-- Limit-free signed integer literal extraction (`Int.ofNat n` / `Int.negSucc n`). -/
+def extractIntFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option SignedNat)
+  | 0, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, e =>
+    match matchIntCtorFO e with
+    | .ofNat a =>
+      match extractNatFinal fuel ctx depth a with
+      | .error _ => .error ()
+      | .ok optN =>
+        match optN with
+        | some n => .ok (some ⟨false, n⟩)
+        | none => .ok none
+    | .negSucc a =>
+      match extractNatFinal fuel ctx depth a with
+      | .error _ => .error ()
+      | .ok optN =>
+        match optN with
+        | some n => .ok (some ⟨true, n + 1⟩)
+        | none => .ok none
+    | .none =>
+      match whnfFinal fuel ctx depth e with
+      | .error _ => .error ()
+      | .ok w =>
+        match matchIntCtorFO w with
+        | .ofNat a =>
+          match extractNatFinal fuel ctx depth a with
+          | .error _ => .error ()
+          | .ok optN =>
+            match optN with
+            | some n => .ok (some ⟨false, n⟩)
+            | none => .ok none
+        | .negSucc a =>
+          match extractNatFinal fuel ctx depth a with
+          | .error _ => .error ()
+          | .ok optN =>
+            match optN with
+            | some n => .ok (some ⟨true, n + 1⟩)
+            | none => .ok none
+        | .none => .ok none
+
+/-- Limit-free `BitVec.ofNat w n` extraction using non-delta `whnfCoreFinal`
+plus guarded delta so `BitVec.ofNat` itself is never unfolded. -/
+def extractBvOfNatFinal : Nat → FinalEnv md → Nat → Nat → Expr md → SilentM md (Option Nat)
+  | 0, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, w, e =>
+    match matchBvOfNatFO e with
+    | some p =>
+      match extractNatFinal fuel ctx depth p.width with
+      | .error _ => .error ()
+      | .ok optW =>
+        match optW with
+        | some vw =>
+          if Nat.beq vw w then extractNatFinal fuel ctx depth p.val
+          else .ok none
+        | none => .ok none
+    | none =>
+      match whnfCoreFinal fuel ctx depth e with
+      | .error _ => .error ()
+      | .ok w1 =>
+        match matchBvOfNatFO w1 with
+        | some p =>
+          match extractNatFinal fuel ctx depth p.width with
+          | .error _ => .error ()
+          | .ok optW =>
+            match optW with
+            | some vw =>
+              if Nat.beq vw w then extractNatFinal fuel ctx depth p.val
+              else .ok none
+            | none => .ok none
+        | none =>
+          match unfoldDefinitionFinal ctx w1 with
+          | some w2 => extractBvOfNatFinal fuel ctx depth w w2
+          | none => .ok none
+
+/-- Limit-free `Char.ofNat n` extraction using non-delta `whnfCoreFinal` plus
+guarded prim/delta so `Char.ofNat` itself is never unfolded. -/
+def extractCharFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option Nat)
+  | 0, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, e =>
+    match matchCharOfNatFO e with
+    | some a =>
+      match extractNatFinal fuel ctx depth a with
+      | .error _ => .error ()
+      | .ok optCp =>
+        match optCp with
+        | some cp => if isValidCharScalarFO cp then .ok (some cp) else .ok none
+        | none => .ok none
+    | none =>
+      match whnfCoreFinal fuel ctx depth e with
+      | .error _ => .error ()
+      | .ok w1 =>
+        match matchCharOfNatFO w1 with
+        | some a =>
+          match extractNatFinal fuel ctx depth a with
+          | .error _ => .error ()
+          | .ok optCp =>
+            match optCp with
+            | some cp => if isValidCharScalarFO cp then .ok (some cp) else .ok none
+            | none => .ok none
+        | none =>
+          if ctx.prim.any && isPrimRedCandidate ctx.prim w1 then
+            match reducePrimFinal fuel ctx depth w1 with
+            | .error _ => .error ()
+            | .ok optR =>
+              match optR with
+              | some w2 => extractCharFinal fuel ctx depth w2
+              | none =>
+                match unfoldDefinitionFinal ctx w1 with
+                | some w2 => extractCharFinal fuel ctx depth w2
+                | none => .ok none
+          else
+            match unfoldDefinitionFinal ctx w1 with
+            | some w2 => extractCharFinal fuel ctx depth w2
+            | none => .ok none
+
+/-- Limit-free `List Char` folding into a proof-carrying valid UTF-8 byte buffer
+(`Utf8Buf`) for `String.ofList` folding. -/
+def foldCharListFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option Utf8Buf)
+  | 0, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, e =>
+    let step : SilentM md (CharListStep md) :=
+      match matchCharListHeadFO e with
+      | .nil tyE => .ok (.nil tyE)
+      | .cons tyE chE tlE => .ok (.cons tyE chE tlE)
+      | .none =>
+        match whnfFinal fuel ctx depth e with
+        | .error _ => .error ()
+        | .ok w => .ok (matchCharListHeadFO w)
+    match step with
+    | .error _ => .error ()
+    | .ok st =>
+      match st with
+      | .none => .ok none
+      | .nil tyE =>
+        let tyOk : SilentM md Bool :=
+          if isCharConstFO tyE then .ok true
+          else
+            match whnfFinal fuel ctx depth tyE with
+            | .error _ => .error ()
+            | .ok wTy => .ok (isCharConstFO wTy)
+        match tyOk with
+        | .error _ => .error ()
+        | .ok ok =>
+          match ok with
+          | true => .ok (some Utf8Buf.empty)
+          | false => .ok none
+      | .cons tyE chE tlE =>
+        let tyOk : SilentM md Bool :=
+          if isCharConstFO tyE then .ok true
+          else
+            match whnfFinal fuel ctx depth tyE with
+            | .error _ => .error ()
+            | .ok wTy => .ok (isCharConstFO wTy)
+        match tyOk with
+        | .error _ => .error ()
+        | .ok ok =>
+          match ok with
+          | false => .ok none
+          | true =>
+            match extractCharFinal fuel ctx depth chE with
+            | .error _ => .error ()
+            | .ok optCp =>
+              match optCp with
+              | none => .ok none
+              | some cp =>
+                match hcp : isValidCharScalarFO cp with
+                | false => .ok none
+                | true =>
+                  match foldCharListFinal fuel ctx depth tlE with
+                  | .error _ => .error ()
+                  | .ok optTl =>
+                    match optTl with
+                    | none => .ok none
+                    | some tlBuf => .ok (some (Utf8Buf.prependChar cp hcp tlBuf))
+
+/-- Limit-free arity-1 non-`Nat` primitive reduction. -/
+def reducePrimUn1Final : Nat → FinalEnv md → Nat → Role → Expr md → SilentM md (Option (Expr md))
+  | 0, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, r, a =>
+    if roleEqFO r .stringOfList then
+      if ctx.hasStr then
+        match foldCharListFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optBuf =>
+          match optBuf with
+          | some buf => .ok (some (.lit (.strVal buf.toString)))
+          | none => .ok none
+      else .ok none
+    else if roleEqFO r .intNeg then
+      if ctx.hasIntCtors then
+        match extractIntFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optA =>
+          match optA with
+          | some sa => .ok (some (mkIntExpr (primIntNeg sa)))
+          | none => .ok none
+      else .ok none
+    else if roleEqFO r .intNatAbs then
+      if ctx.hasNat then
+        match extractIntFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optA =>
+          match optA with
+          | some sa => .ok (some (.lit (.natVal (primIntNatAbs sa))))
+          | none => .ok none
+      else .ok none
+    else if roleEqFO r .charUtf8Size then
+      if ctx.hasNat then
+        match extractCharFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optCp =>
+          match optCp with
+          | some cp => .ok (some (.lit (.natVal (primCharUtf8Size cp))))
+          | none => .ok none
+      else .ok none
+    else if roleEqFO r .stringUtf8ByteSize then
+      if ctx.hasNat then
+        match whnfFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok wa =>
+          match exprAsStrLit? wa with
+          | some s => .ok (some (.lit (.natVal (primBytesLen s.toByteArray.data.toList))))
+          | none => .ok none
+      else .ok none
+    else if roleEqFO r .stringBack then
+      if ctx.hasStr then
+        match whnfFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok wa =>
+          match exprAsStrLit? wa with
+          | some s =>
+            .ok (some (.app (.const charOfNatName [])
+              (.lit (.natVal (primUtf8LastChar s.toByteArray.data.toList)))))
+          | none => .ok none
+      else .ok none
+    else if roleEqFO r .stringToByteArray then
+      if ctx.hasStrToBA then
+        match whnfFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok wa =>
+          match exprAsStrLit? wa with
+          | some s =>
+            if primBytesIsEmpty s.toByteArray.data.toList then
+              .ok (some (.const byteArrayEmptyName []))
+            else .ok none
+          | none => .ok none
+      else .ok none
+    else .ok none
+
+/-- Limit-free arity-2 non-`Nat` primitive reduction. -/
+def reducePrimBin2Final : Nat → FinalEnv md → Nat → Role → Expr md → Expr md →
+    SilentM md (Option (Expr md))
+  | 0, _, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, r, a, b =>
+    if roleEqFO r .intAdd || roleEqFO r .intSub || roleEqFO r .intMul ||
+        roleEqFO r .intEdiv || roleEqFO r .intEmod then
+      if ctx.hasIntCtors then
+        match extractIntFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optA =>
+          match optA with
+          | none => .ok none
+          | some sa =>
+            match extractIntFinal fuel ctx depth b with
+            | .error _ => .error ()
+            | .ok optB =>
+              match optB with
+              | none => .ok none
+              | some sb =>
+                if roleEqFO r .intAdd then .ok (some (mkIntExpr (primIntAdd sa sb)))
+                else if roleEqFO r .intSub then .ok (some (mkIntExpr (primIntSub sa sb)))
+                else if roleEqFO r .intMul then .ok (some (mkIntExpr (primIntMul sa sb)))
+                else if roleEqFO r .intEdiv then .ok (some (mkIntExpr (primIntEdiv sa sb)))
+                else .ok (some (mkIntExpr (primIntEmod sa sb)))
+      else .ok none
+    else if roleEqFO r .intPow || roleEqFO r .intBmod || roleEqFO r .intBdiv then
+      if ctx.hasIntCtors then
+        match extractIntFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optA =>
+          match optA with
+          | none => .ok none
+          | some sa =>
+            match extractNatFinal fuel ctx depth b with
+            | .error _ => .error ()
+            | .ok optN =>
+              match optN with
+              | none => .ok none
+              | some n =>
+                if roleEqFO r .intPow then
+                  if Nat.ble n primCapMax then .ok (some (mkIntExpr (primIntPow sa n)))
+                  else .ok none
+                else if roleEqFO r .intBmod then .ok (some (mkIntExpr (primIntBmod sa n)))
+                else .ok (some (mkIntExpr (primIntBdiv sa n)))
+      else .ok none
+    else if roleEqFO r .bitVecToNat then
+      if ctx.hasNat then
+        match extractNatFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optW =>
+          match optW with
+          | none => .ok none
+          | some w =>
+            if Nat.ble w primCapMax then
+              match extractBvOfNatFinal fuel ctx depth w b with
+              | .error _ => .error ()
+              | .ok optN =>
+                match optN with
+                | none => .ok none
+                | some n => .ok (some (.lit (.natVal (primBitVecToNat w n))))
+            else .ok none
+      else .ok none
+    else if roleEqFO r .stringDecEq then
+      if ctx.hasStrDecEq then
+        match whnfFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok wa =>
+          match exprAsStrLit? wa with
+          | none => .ok none
+          | some s₁ =>
+            match whnfFinal fuel ctx depth b with
+            | .error _ => .error ()
+            | .ok wb =>
+              match exprAsStrLit? wb with
+              | none => .ok none
+              | some s₂ =>
+                if primBytesEq s₁.toByteArray.data.toList s₂.toByteArray.data.toList then
+                  .ok (some (mkStrDecEqReflExpr s₁))
+                else .ok none
+      else .ok none
+    else if roleEqFO r .stringAppend then
+      if ctx.hasStr then
+        match whnfFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok wa =>
+          match exprAsStrLit? wa with
+          | none => .ok none
+          | some s₁ =>
+            match whnfFinal fuel ctx depth b with
+            | .error _ => .error ()
+            | .ok wb =>
+              match exprAsStrLit? wb with
+              | none => .ok none
+              | some s₂ => .ok (some (.lit (.strVal (primStringAppend s₁ s₂))))
+      else .ok none
+    else .ok none
+
+/-- Limit-free arity-3 non-`Nat` primitive reduction (`BitVec.ult`). -/
+def reducePrimTri3Final : Nat → FinalEnv md → Nat → Role → Expr md → Expr md → Expr md →
+    SilentM md (Option (Expr md))
+  | 0, _, _, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, r, a, b, c =>
+    if roleEqFO r .bitVecUlt then
+      if ctx.hasNat && ctx.hasBoolCtors then
+        match extractNatFinal fuel ctx depth a with
+        | .error _ => .error ()
+        | .ok optW =>
+          match optW with
+          | none => .ok none
+          | some w =>
+            if Nat.ble w primCapMax then
+              match extractBvOfNatFinal fuel ctx depth w b with
+              | .error _ => .error ()
+              | .ok optL =>
+                match optL with
+                | none => .ok none
+                | some l =>
+                  match extractBvOfNatFinal fuel ctx depth w c with
+                  | .error _ => .error ()
+                  | .ok optR =>
+                    match optR with
+                    | none => .ok none
+                    | some rVal =>
+                      .ok (some (.const (if primBitVecUlt w l rVal then boolTrueName else boolFalseName) []))
+            else .ok none
+      else .ok none
+    else .ok none
+
+/-- Limit-free top-level non-`Nat` primitive reduction dispatcher across all 19 ops
+(zero `finalFind?` trie lookups). -/
+def reducePrimFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option (Expr md))
+  | 0, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, e =>
+    match classifyPrimRedFO ctx.prim e with
+    | .none => .ok none
+    | .un1 r a => reducePrimUn1Final fuel ctx depth r a
+    | .bin2 r a b => reducePrimBin2Final fuel ctx depth r a b
+    | .tri3 r a b c => reducePrimTri3Final fuel ctx depth r a b c
+
 /-- First-order `iotaRec` (at `.verified`, licensed delayed-subst `iotaCertsSpineFinal`). -/
 def iotaRecFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Option (Expr md))
   | 0, _, _, _ => .error ()
@@ -567,8 +967,12 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
             | true => .ok true
             | false =>
               let redL : SilentM md (Option (Expr md)) :=
-                if Nat.beq depth 0 && isNatRedCandidate a' then
-                  reduceNatFinal fuel ctx depth a'
+                if Nat.beq depth 0 then
+                  if ctx.prim.any && isPrimRedCandidate ctx.prim a' then
+                    reducePrimFinal fuel ctx depth a'
+                  else if isNatRedCandidate a' then
+                    reduceNatFinal fuel ctx depth a'
+                  else .ok none
                 else .ok none
               match redL with
               | .error _ => .error ()
@@ -580,8 +984,12 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
                   | .ok a₂' => defeqCoreFinal fuel ctx depth true a₂' b'
                 | none =>
                   let redR : SilentM md (Option (Expr md)) :=
-                    if Nat.beq depth 0 && isNatRedCandidate b' then
-                      reduceNatFinal fuel ctx depth b'
+                    if Nat.beq depth 0 then
+                      if ctx.prim.any && isPrimRedCandidate ctx.prim b' then
+                        reducePrimFinal fuel ctx depth b'
+                      else if isNatRedCandidate b' then
+                        reduceNatFinal fuel ctx depth b'
+                      else .ok none
                     else .ok none
                   match redR with
                   | .error _ => .error ()
@@ -1113,7 +1521,10 @@ def whnfFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md)
         | .error _ => .error ()
         | .ok e₁ =>
           let natStep : SilentM md (Option (Expr md)) :=
-            if isNatRedCandidate e₁ then reduceNatFinal fuel ctx depth e₁
+            if ctx.prim.any && isPrimRedCandidate ctx.prim e₁ then
+              reducePrimFinal fuel ctx depth e₁
+            else if isNatRedCandidate e₁ then
+              reduceNatFinal fuel ctx depth e₁
             else .ok none
           match natStep with
           | .error _ => .error ()

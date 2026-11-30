@@ -507,7 +507,8 @@ theorem runCertifiedKernelTrie_bundle (V : Type w) [SetTheory V]
 
 /-- **Compositional assumption-step soundness predicate**: every assumed-frontier
 installation step (`ClaimVerify.stepAssumedAtCircuit`) along `st.order` preserves
-the certified kernel's graded set-theoretic model invariant `EnvModelT V .verified`
+both the certified kernel's graded set-theoretic model invariant `EnvModelT V .verified`
+and `Binding`-certified non-`Nat` primitive reduction contracts (`PrimEnableValid`)
 under idempotent installation (`installIdempSpec`). -/
 def AssumedStepsSound (V : Type w) [SetTheory V]
     (rt : IxonWire.WRoleTable) (st : ClaimVerify.LoadedEnv) : Prop :=
@@ -516,7 +517,9 @@ def AssumedStepsSound (V : Type w) [SetTheory V]
     addr ∈ st.order →
     ClaimVerify.stepAssumedAtCircuit rt st emitted addr planTrie = some (emitted', cis) →
     EnvModelT V .verified env →
-    EnvModelT V .verified (installIdempSpec env cis)
+    EnvModelT V .verified (installIdempSpec env cis) ∧
+    (∀ p : PrimEnable, PrimEnableValid p env →
+      PrimEnableValid p (installIdempSpec env cis))
 
 /-- Predicate: every `.assumed cis` step in `steps` is witnessed by a `stepAssumedAtCircuit`
 call at some `addr ∈ st.order`. -/
@@ -638,12 +641,8 @@ private theorem indexedFind?_isNone_of_le_ixvm {final : FinalTrie .anon} {limit 
     · simp only [h1, ↓reduceIte]; rfl
 
 private theorem refreshFinalEnvCaps_trie_ixvm (ctx : FinalEnv .anon) (limit : Nat) :
-    (refreshFinalEnvCaps ctx limit).trie = ctx.trie := by
-  unfold refreshFinalEnvCaps
-  split
-  · rfl
-  · dsimp only
-    split <;> rfl
+    (refreshFinalEnvCaps ctx limit).trie = ctx.trie :=
+  refreshFinalEnvCaps_trie ctx limit
 
 private theorem advanceAssumedIdempLoop_noLateAux {final : FinalTrie .anon}
     (hinv : FinalTrieInv final) (limit0 : Nat) :
@@ -772,9 +771,10 @@ private theorem execInterleavedFinalLoop_noLateAux {ev : Evidences .anon} :
         exact hnla1 (ht1 ▸ hnla2 hn)
 
 /-- Unified shard-immutable interleaved loop preserves `FinalTrieInv`, `EnvAgree`,
-`FinalCapsMatch`, `RecCtorsResolved`, `FinalEnvAgree`, and `EnvModelT V .verified` across
-arbitrary interleaved assumed installations (`advanceAssumedListFinal`) and kernel-checked owned
-declarations (`checkDeclsTrieFinalLoop`), supporting non-convex shards (`C → B → A`). -/
+`FinalCapsMatch`, `RecCtorsResolved`, `FinalEnvAgree`, `PrimEnableValid`, and
+`EnvModelT V .verified` across arbitrary interleaved assumed installations
+(`advanceAssumedListFinal`) and kernel-checked owned declarations (`checkDeclsTrieFinalLoop`),
+supporting non-convex shards (`C → B → A`). -/
 theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
     {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {ev : Evidences .anon}
     (hAsm : AssumedStepsSound V rt st) :
@@ -786,24 +786,27 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
       NoLateAux ctx.trie limit' →
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
+      PrimEnableValid ctx.prim env →
       EnvModelT V .verified env →
       ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = some (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
+      ctx'.prim = ctx.prim ∧
       limit ≤ limit' ∧
       EnvAgree ctx.trie limit' env' ∧
       FinalCapsMatch ctx' env' ∧
       RecCtorsResolved env' ∧
       FinalEnvAgree env' ctx' ∧
+      PrimEnableValid ctx'.prim env' ∧
       EnvModelT V .verified env'
-  | [], ctx, ctx', limit, limit', env, env', _, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
+  | [], ctx, ctx', limit, limit', env, env', _, hinv, hag, hnlaEnd, hcaps, hrc, hprim, hm, h => by
     have ht := Option.some.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     have heEq : env = env' := congrArg (fun p => p.2.2) ht
     subst hcEq; subst hlEq; subst heEq
-    exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc,
-      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hm⟩
-  | step :: rest, ctx, ctx', limit, limit', env, env', hwit, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
+    exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc,
+      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hprim, hm⟩
+  | step :: rest, ctx, ctx', limit, limit', env, env', hwit, hinv, hag, hnlaEnd, hcaps, hrc, hprim, hm, h => by
     unfold ClaimVerify.execInterleavedFinalLoop at h
     have hwitRest : StepsAssumedWitnessed rt st rest :=
       fun cis hm' => hwit cis (List.mem_cons_of_mem step hm')
@@ -817,17 +820,21 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
         rw [hadv] at h
         obtain ⟨ht1, hle1, hag1, hcaps1, hrc1, henv1, _⟩ :=
           advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
+        have hp1 : ctx1.prim = ctx.prim := advanceAssumedListFinal_prim hadv
         obtain ⟨addr, haddrMem, emitted, emitted', planTrie, hstep⟩ :=
           hwit cis List.mem_cons_self
-        have hm1 : EnvModelT V .verified env1 :=
-          henv1 ▸ hAsm addr emitted emitted' planTrie env cis haddrMem hstep hm
+        obtain ⟨hm1', hprim1'⟩ := hAsm addr emitted emitted' planTrie env cis haddrMem hstep hm
+        have hm1 : EnvModelT V .verified env1 := henv1 ▸ hm1'
+        have hprim1 : PrimEnableValid ctx1.prim env1 :=
+          hp1.symm ▸ henv1 ▸ hprim1' ctx.prim hprim
         have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
         have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
         have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
-        obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
+        obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩ :=
           execInterleavedFinalLoop_envModelT V hAsm rest hwitRest hinv1 hag1' hnlaEnd1
-            hcaps1 hrc1 hm1 h
-        exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+            hcaps1 hrc1 hprim1 hm1 h
+        exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
+          hcaps2, hrc2, hfa2, hprim2, hm2⟩
     | owned ds effPre =>
       dsimp only at h
       cases hchk : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel effPre ev (ctx, limit, env) ds with
@@ -840,13 +847,14 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
         obtain ⟨_, _, hnlaRest⟩ := execInterleavedFinalLoop_noLateAux rest hinv1 h
         have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
         have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
-        obtain ⟨_, hle1, hag1, hcaps1, hrc1, _, hm1⟩ :=
-          checkDeclsTrieFinalLoop_envModelT hinv hag hnlaLim1 hcaps hrc hm hchk
+        obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, _, hprim1, hm1⟩ :=
+          checkDeclsTrieFinalLoop_envModelT hinv hag hnlaLim1 hcaps hrc hprim hm hchk
         have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
-        obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
+        obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩ :=
           execInterleavedFinalLoop_envModelT V hAsm rest hwitRest hinv1 hag1' hnlaEnd1
-            hcaps1 hrc1 hm1 h
-        exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+            hcaps1 hrc1 hprim1 hm1 h
+        exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
+          hcaps2, hrc2, hfa2, hprim2, hm2⟩
 
 /-- **Unified interleaved compositional soundness (`3.6`)**: given `AssumedStepsSound V rt st`,
 any accepted `ClaimVerify.runInterleavedCircuit rt st = some res` establishes the full `IxCK`
@@ -869,7 +877,8 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
     dsimp only at h
     cases hexec : ClaimVerify.execInterleavedFinalLoop
         (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
-        (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) steps with
+        (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
+          (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at h; exact nomatch h
     | some fin =>
       obtain ⟨ctx', limit', env'⟩ := fin
@@ -885,16 +894,19 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
           planInterleavedLoopCircuit_steps_witnessed st.order .empty
             { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
             (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
-        have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie := mkFinalTrie_inv planned
-        have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
+        let p := ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+        have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
+          mkFinalTrie_inv planned
+        have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
           mkFinalTrie_agree planned
-        have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnv hag0
-        have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+        have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
+          FinalCapsMatch.mkFinalEnvWithPrim p hag0
+        have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
           NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        have hres := execInterleavedFinalLoop_envModelT V hAsm steps hwit
-          hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty EnvModelT.empty hexec
-        exact kernelModelBundle_of_envModelT V hres.2.2.2.2.2.2
+        obtain ⟨_, _, _, _, _, _, _, _, hm'⟩ := execInterleavedFinalLoop_envModelT V hAsm steps hwit
+          hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
+          EnvModelT.empty hexec
+        exact kernelModelBundle_of_envModelT V hm'
 
 /-- **Compositional assumption-frontier soundness (`3.6`)**: given any
 authenticated frontier environment `env₀` with `EnvModelT V .verified env₀`,

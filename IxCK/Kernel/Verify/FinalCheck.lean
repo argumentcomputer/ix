@@ -32,30 +32,140 @@ open Ix.Kernel.Semantics
 
 /-! ## Capability-flag agreement -/
 
-/-- Agreement of the three monotone capability booleans on `ctx` with `env`. -/
+/-- Agreement of the monotone capability booleans on `ctx` with `env`. -/
 @[expose] def FinalCapsMatch (ctx : FinalEnv md) (env : Env md) : Prop :=
   ctx.hasNat = natLitSupported env ∧
   ctx.hasStr = strLitSupported env ∧
-  ctx.hasPUnit = punitReady env
+  ctx.hasPUnit = punitReady env ∧
+  (ctx.prim.int = true → ctx.hasIntCtors = intCtorsSupported env) ∧
+  (ctx.prim.bitVec = true → ctx.hasBoolCtors = boolCtorsSupported env) ∧
+  (ctx.prim.str = true → ctx.hasStrToBA = strToBASupported env) ∧
+  (ctx.prim.str = true → ctx.hasStrDecEq = strDecEqSupported env)
 
 theorem FinalCapsMatch.mkFinalEnv {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) :
     FinalCapsMatch (mkFinalEnv final limit) env :=
-  ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag⟩
+  ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag,
+   nofun, nofun, nofun, nofun⟩
+
+theorem FinalCapsMatch.mkFinalEnvWithPrim {prim : PrimEnable} {final : FinalTrie md}
+    {limit : Nat} {env : Env md} (hag : EnvAgree final limit env) :
+    FinalCapsMatch (mkFinalEnvWithPrim prim final limit) env := by
+  unfold mkFinalEnvWithPrim FinalCapsMatch
+  refine ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag,
+    fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
+  · simp only [hi, ↓reduceIte]; exact intCtorsSupportedIdx_eq hag
+  · simp only [hb, ↓reduceIte]; exact boolCtorsSupportedIdx_eq hag
+  · simp only [hs, ↓reduceIte]; exact strToBASupportedIdx_eq hag
+  · simp only [hs, ↓reduceIte]; exact strDecEqSupportedIdx_eq hag
 
 theorem FinalCapsMatch.refresh {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
     (hle : limit ≤ limit') (hcaps : FinalCapsMatch ctx env) :
     (refreshFinalEnvCaps ctx limit').trie = ctx.trie ∧
     FinalCapsMatch (refreshFinalEnvCaps ctx limit') env' := by
-  have hr := refreshFinalEnvCaps_spec hag hag' hle hcaps.1 hcaps.2.1 hcaps.2.2
-  exact ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2⟩
+  have hr := refreshFinalEnvCaps_spec hag hag' hle hcaps.1 hcaps.2.1 hcaps.2.2.1
+    hcaps.2.2.2.1 hcaps.2.2.2.2.1 hcaps.2.2.2.2.2.1 hcaps.2.2.2.2.2.2
+  exact ⟨hr.1, hr.2.2.1, hr.2.2.2.1, hr.2.2.2.2.1, hr.2.2.2.2.2.1,
+    hr.2.2.2.2.2.2.1, hr.2.2.2.2.2.2.2.1, hr.2.2.2.2.2.2.2.2⟩
 
 theorem FinalEnvAgree.of_caps {env : Env md} {ctx : FinalEnv md} {limit : Nat}
     (hinv : FinalTrieInv ctx.trie) (hag : EnvAgree ctx.trie limit env)
     (hnla : NoLateAux ctx.trie limit) (hcaps : FinalCapsMatch ctx env) :
     FinalEnvAgree env ctx :=
-  FinalEnvAgree.of_envAgree hinv hag hnla hcaps.1 hcaps.2.1 hcaps.2.2
+  FinalEnvAgree.of_envAgree hinv hag hnla hcaps.1 hcaps.2.1 hcaps.2.2.1
+    hcaps.2.2.2.1 hcaps.2.2.2.2.1 hcaps.2.2.2.2.2.1 hcaps.2.2.2.2.2.2
+
+/-- Non-touching predicate: `env'` agrees with `env` on every enabled equation-specified
+primitive operation key in `p`. -/
+@[expose] def PrimOpsPreserved (p : PrimEnable) (env env' : Env md) : Prop :=
+  (p.int = true → ∀ k ∈ intPrimOpNames, env'.find? k = env.find? k) ∧
+  (p.bitVec = true → ∀ k ∈ bitVecPrimOpNames, env'.find? k = env.find? k) ∧
+  (p.str = true → ∀ k ∈ strPrimOpNames, env'.find? k = env.find? k)
+
+theorem PrimOpsPreserved.refl (p : PrimEnable) (env : Env md) :
+    PrimOpsPreserved p env env :=
+  ⟨fun _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+
+private theorem primEnable_any_of_int {p : PrimEnable} (h : p.int = true) : p.any = true := by
+  unfold PrimEnable.any; simp [h]
+
+private theorem primEnable_any_of_bitVec {p : PrimEnable} (h : p.bitVec = true) : p.any = true := by
+  unfold PrimEnable.any; simp [h]
+
+private theorem primEnable_any_of_str {p : PrimEnable} (h : p.str = true) : p.any = true := by
+  unfold PrimEnable.any; simp [h]
+
+private theorem keyNotEnabled_of_guard {p : PrimEnable} {k : Key md}
+    (h : ¬ (p.any && keyIsEnabledPrimOpFO p k) = true) (hany : p.any = true) :
+    keyIsEnabledPrimOpFO p k = false := by
+  cases hk : keyIsEnabledPrimOpFO p k with
+  | false => rfl
+  | true => exact absurd (by simp [hany, hk]) h
+
+private theorem listNotTouches_of_guard {p : PrimEnable} {cis : List (ConstantInfo md)}
+    (h : ¬ (p.any && constListTouchesPrimOpFO p cis) = true) (hany : p.any = true) :
+    constListTouchesPrimOpFO p cis = false := by
+  cases hk : constListTouchesPrimOpFO p cis with
+  | false => rfl
+  | true => exact absurd (by simp [hany, hk]) h
+
+theorem PrimOpsPreserved.cons_of_guard {p : PrimEnable} {env : Env md} {ci : ConstantInfo md}
+    (h : ¬ (p.any && keyIsEnabledPrimOpFO p ci.name) = true) :
+    PrimOpsPreserved p env ⟨ci :: env.consts⟩ := by
+  refine ⟨fun hi k hk => ?_, fun hb k hk => ?_, fun hs k hk => ?_⟩
+  · have hno := keyIsEnabledPrimOpFO_not_int (keyNotEnabled_of_guard h (primEnable_any_of_int hi)) hi
+    exact EnvExt.find?_cons_ne (fun heq => hno (heq ▸ hk))
+  · have hno := keyIsEnabledPrimOpFO_not_bitVec (keyNotEnabled_of_guard h (primEnable_any_of_bitVec hb)) hb
+    exact EnvExt.find?_cons_ne (fun heq => hno (heq ▸ hk))
+  · have hno := keyIsEnabledPrimOpFO_not_str (keyNotEnabled_of_guard h (primEnable_any_of_str hs)) hs
+    exact EnvExt.find?_cons_ne (fun heq => hno (heq ▸ hk))
+
+theorem PrimOpsPreserved.append_of_guard {p : PrimEnable} {env : Env md}
+    {added : List (ConstantInfo md)}
+    (h : ¬ (p.any && constListTouchesPrimOpFO p added) = true) :
+    PrimOpsPreserved p env ⟨added ++ env.consts⟩ := by
+  refine ⟨fun hi k hk => ?_, fun hb k hk => ?_, fun hs k hk => ?_⟩
+  · have hall := constListTouchesPrimOpFO_false (listNotTouches_of_guard h (primEnable_any_of_int hi))
+    exact EnvExt.find?_append_of_fresh (fun c hc heq =>
+      keyIsEnabledPrimOpFO_not_int (hall c hc) hi (heq ▸ hk))
+  · have hall := constListTouchesPrimOpFO_false (listNotTouches_of_guard h (primEnable_any_of_bitVec hb))
+    exact EnvExt.find?_append_of_fresh (fun c hc heq =>
+      keyIsEnabledPrimOpFO_not_bitVec (hall c hc) hb (heq ▸ hk))
+  · have hall := constListTouchesPrimOpFO_false (listNotTouches_of_guard h (primEnable_any_of_str hs))
+    exact EnvExt.find?_append_of_fresh (fun c hc heq =>
+      keyIsEnabledPrimOpFO_not_str (hall c hc) hs (heq ▸ hk))
+
+theorem PrimOpsPreserved.cons_stdAxiom {p : PrimEnable} {env : Env md} {cvA : ConstantVal md}
+    (hstd : stdAxiomOk env cvA = true) :
+    PrimOpsPreserved p env ⟨.axiomInfo cvA :: env.consts⟩ := by
+  have hne : cvA.name = propextName ∨ cvA.name = choiceName := by
+    unfold stdAxiomOk at hstd
+    split at hstd
+    · exact Or.inl ‹_›
+    · split at hstd
+      · exact Or.inr ‹_›
+      · exact nomatch hstd
+  have hkf : keyIsEnabledPrimOpFO p cvA.name = false := by
+    rcases hne with h1 | h2
+    · rw [h1]; unfold keyIsEnabledPrimOpFO propextName roleKey Role.toIdx; simp
+    · rw [h2]; unfold keyIsEnabledPrimOpFO choiceName roleKey Role.toIdx; simp
+  exact PrimOpsPreserved.cons_of_guard (by simp [ConstantInfo.name, ConstantInfo.toConstantVal, hkf])
+
+theorem PrimOpsPreserved.basis {p : PrimEnable} {env env' : Env md} {kind : BasisKind}
+    (hrev : env'.consts = kind.declsA.reverse ++ env.consts) :
+    PrimOpsPreserved p env env' := by
+  have hkf : constListTouchesPrimOpFO p kind.declsA.reverse = false := by
+    cases kind <;>
+      simp [BasisKind.declsA, eqA, eqReflA, eqRecA, natA, natZeroA, natSuccA, natRecA,
+        punitA, punitUnitA, punitRecA, emptyA, emptyRecA, falseA, falseRecA,
+        quotA, quotMkA, quotLiftA, quotIndA, quotSoundA,
+        constListTouchesPrimOpFO, ConstantInfo.name, ConstantInfo.toConstantVal,
+        keyIsEnabledPrimOpFO, roleKey, Role.toIdx]
+  have hEq : env' = ⟨kind.declsA.reverse ++ env.consts⟩ := by
+    cases env'; simp only [Env.mk.injEq]; exact hrev
+  rw [hEq]
+  exact PrimOpsPreserved.append_of_guard (by simp [hkf])
 
 /-! ## Assumed-constant block advancement soundness -/
 
@@ -220,6 +330,21 @@ theorem advanceAssumedListFinal_spec {ctx ctx' : FinalEnv md} {limit limit' : Na
       exact ⟨htrie, hle, hag', hcaps', hrc', hspec, hnla⟩
     · rw [if_neg hrcOk] at h; exact nomatch h
 
+theorem advanceAssumedListFinal_prim {ctx ctx' : FinalEnv md} {limit limit' : Nat}
+    {env env' : Env md} {cis : List (ConstantInfo md)}
+    (h : advanceAssumedListFinal (ctx, limit, env) cis = some (ctx', limit', env')) :
+    ctx'.prim = ctx.prim := by
+  unfold advanceAssumedListFinal at h; dsimp only at h
+  cases hl : advanceAssumedIdempLoop ctx.trie limit limit env cis with
+  | none => simp only [hl] at h; exact nomatch h
+  | some res =>
+    obtain ⟨lim1, env1⟩ := res
+    simp only [hl] at h
+    split at h
+    · have hcEq : refreshFinalEnvCaps ctx lim1 = ctx' := congrArg Prod.fst (Option.some.inj h)
+      rw [← hcEq]; exact refreshFinalEnvCaps_prim ctx lim1
+    · exact nomatch h
+
 /-! ## Pinned basis installation inversions -/
 
 private theorem installBasisListFinal_slots {final : FinalTrie md} :
@@ -284,13 +409,6 @@ private theorem installBasisListFinal_sound {final : FinalTrie md} (hinv : Final
           exact ⟨hag', hnone, hchain⟩
       · rw [if_neg hnone] at h1; exact nomatch h1
 
-private theorem refreshFinalEnvCaps_trie (ctx : FinalEnv md) (limit : Nat) :
-    (refreshFinalEnvCaps ctx limit).trie = ctx.trie := by
-  unfold refreshFinalEnvCaps
-  split
-  · rfl
-  · dsimp only; split <;> rfl
-
 private theorem checkBasisDeclFinal_noLateAux {ctx ctx' : FinalEnv md}
     (hinv : FinalTrieInv ctx.trie) {limit limit' : Nat} {env env' : Env md} {kind : BasisKind}
     (h : checkBasisDeclFinal (ctx, limit, env) kind = .ok (ctx', limit', env')) :
@@ -336,9 +454,9 @@ theorem checkBasisDeclFinal_sound {ctx ctx' : FinalEnv md}
     (hag : EnvAgree ctx.trie limit env) (hcaps : FinalCapsMatch ctx env)
     (hrc : RecCtorsResolved env)
     (h : checkBasisDeclFinal (ctx, limit, env) kind = .ok (ctx', limit', env')) :
-    ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
+    ctx'.trie = ctx.trie ∧ ctx'.prim = ctx.prim ∧ limit ≤ limit' ∧
     EnvAgree ctx.trie limit' env' ∧ FinalCapsMatch ctx' env' ∧
-    RecCtorsResolved env' ∧ DeclBasisRun env kind env' := by
+    RecCtorsResolved env' ∧ PrimOpsPreserved ctx.prim env env' ∧ DeclBasisRun env kind env' := by
   unfold checkBasisDeclFinal at h
   dsimp only at h
   simp only [basisKindIsQuotFO_eq, optIsEqAFO_eq] at h
@@ -350,9 +468,9 @@ theorem checkBasisDeclFinal_sound {ctx ctx' : FinalEnv md}
         | .error _ => .error ()
         | .ok (l1, e1) => .ok (refreshFinalEnvCaps ctx l1, l1, e1) : SilentM md _) =
         .ok (ctx', limit', env') →
-      ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
+      ctx'.trie = ctx.trie ∧ ctx'.prim = ctx.prim ∧ limit ≤ limit' ∧
       EnvAgree ctx.trie limit' env' ∧ FinalCapsMatch ctx' env' ∧
-      RecCtorsResolved env' ∧ DeclBasisRun env kind env' := by
+      RecCtorsResolved env' ∧ PrimOpsPreserved ctx.prim env env' ∧ DeclBasisRun env kind env' := by
     intro r hr hm
     cases hrr : r with
     | error _ => simp only [hrr] at hm; exact nomatch hm
@@ -366,13 +484,14 @@ theorem checkBasisDeclFinal_sound {ctx ctx' : FinalEnv md}
       subst hcEq; subst hlEq; subst heEq
       obtain ⟨hle, hag', hrev, hbr⟩ := hr hrr
       obtain ⟨htrie, hcaps'⟩ := FinalCapsMatch.refresh hag hag' hle hcaps
+      have hpres : PrimOpsPreserved ctx.prim env e1 := PrimOpsPreserved.basis hrev
       have hrc' : RecCtorsResolved e1 := by
         cases e1 with
         | mk cs =>
           dsimp only at hrev
           subst hrev
           exact RecCtorsResolved.of_basisList hrc kind
-      exact ⟨htrie, hle, hag', hcaps', hrc', hbr⟩
+      exact ⟨htrie, refreshFinalEnvCaps_prim ctx l1, hle, hag', hcaps', hrc', hpres, hbr⟩
   refine hwrap (fun h1 => ?_) h
   by_cases hq : (kind == .quotK) = true
   · rw [if_pos hq] at h1
@@ -424,7 +543,7 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
   cases d with
   | defnDecl cv value hint =>
     dsimp only at h
-    by_cases hct : keyIsCompilerTrustFO cv.name = true
+    by_cases hct : (keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
     · rw [if_pos hct] at h; exact nomatch h
     rw [if_neg hct] at h
     cases hccv : checkConstantValFinal fuel pre ctx limit cv with
@@ -482,7 +601,7 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
         exact hstep
   | thmDecl cv value =>
     dsimp only at h
-    by_cases hct : keyIsCompilerTrustFO cv.name = true
+    by_cases hct : (keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
     · rw [if_pos hct] at h; exact nomatch h
     rw [if_neg hct] at h
     cases hccv : checkConstantValFinal fuel pre ctx limit cv with
@@ -566,7 +685,7 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
           exact ⟨rfl, Nat.le_refl _, id⟩
       · exact nomatch h
     · rw [if_neg hct] at h
-      by_cases hcta : keyIsCompilerTrustAxiomFO cv.name = true
+      by_cases hcta : (keyIsCompilerTrustAxiomFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
       · rw [if_pos hcta] at h; exact nomatch h
       rw [if_neg hcta] at h
       cases hccv : checkConstantValFinal fuel pre ctx limit cv with
@@ -706,7 +825,8 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
               let k := e2.consts.length - env.consts.length
               let added := e2.consts.take k
               if constantInfoListEqFO (e2.consts.drop k) env.consts then
-                if !addedNoBackAuxIdx ctx.trie limit added then .error ()
+                if !addedNoBackAuxIdx ctx.trie limit added ||
+                    (ctx.prim.any && constListTouchesPrimOpFO ctx.prim added) then .error ()
                 else
                   match slotAdvanceRev? ctx.trie limit added with
                   | some limit' =>
@@ -726,7 +846,10 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
             split at hr
             · by_cases hnb : addedNoBackAuxIdx ctx.trie limit (e2.consts.take k) = true
               case neg => simp [hnb] at hr
-              simp only [hnb, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hr
+              simp only [hnb, Bool.not_true, Bool.false_eq_true, Bool.false_or] at hr
+              by_cases hpr : (ctx.prim.any && constListTouchesPrimOpFO ctx.prim (e2.consts.take k)) = true
+              · rw [if_pos hpr] at hr; exact nomatch hr
+              rw [if_neg hpr] at hr
               cases hsl : slotAdvanceRev? ctx.trie limit (e2.consts.take k) with
               | none => simp only [hsl] at hr; exact nomatch hr
               | some lim' =>
@@ -789,6 +912,7 @@ theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     {fuel : Nat} {pre : Bool} {cv cv' : ConstantVal md}
     (h : checkConstantValFinal fuel pre ctx limit cv = .ok cv') :
     ∃ type', cv' = { cv with type := type' } ∧ ConstantValRunJ J env cv type' := by
@@ -848,7 +972,7 @@ theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     | error _ => simp only [hinf] at h; exact nomatch h
     | ok stype =>
       simp only [hinf] at h
-      obtain ⟨hInfR, hstRes⟩ := inferFinal_sound hfa hwf hrc hnop hcr hinf
+      obtain ⟨hInfR, hstRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcr hinf
       cases hsort : ensureSortFinal fuel ctx 0 stype with
       | error _ => simp only [hsort] at h; exact nomatch h
       | ok u =>
@@ -858,12 +982,13 @@ theorem checkConstantValFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
           hJ.annot env 0 cv.type type' hAnnR,
           hlp2, hcr, stype, u,
           hJ.infer env 0 type' stype hInfR,
-          hJ.sort env 0 stype u (ensureSortFinal_sound hfa hwf hrc hnop hstRes hsort)⟩
+          hJ.sort env 0 stype u (ensureSortFinal_sound hfa hwf hrc hnop hprim hstRes hsort)⟩
 
 theorem certifyNatEqsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
-    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env) {fuel : Nat} :
+    (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env) {fuel : Nat} :
     ∀ {eqs : List (Expr md × Expr md)},
       (∀ eq ∈ eqs, eq.1.constsResolve env = true ∧ eq.2.constsResolve env = true) →
       certifyNatEqsFinal fuel ctx eqs = .ok true →
@@ -882,14 +1007,15 @@ theorem certifyNatEqsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
         rcases List.mem_cons.mp he with heq | he'
         · rw [heq]
           obtain ⟨h1, h2⟩ := hres eq List.mem_cons_self
-          exact hJ.defeq env 2 eq.1 eq.2 (isDefEqFinal_sound hfa hwf hrc hnop h1 h2 hde)
-        · exact certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop
+          exact hJ.defeq env 2 eq.1 eq.2 (isDefEqFinal_sound hfa hwf hrc hnop hprim h1 h2 hde)
+        · exact certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop hprim
             (fun x hx => hres x (List.mem_cons_of_mem eq hx)) h e he'
 
 theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
     {ctx : FinalEnv md} {limit : Nat} {env : Env md}
     (hfa : FinalEnvAgree env ctx) (hag : EnvAgree ctx.trie limit env)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     {fuel : Nat} {pre : Bool} {c : Key md} {annVal : Expr md} :
     ∀ {stmts : List (List (Expr md) × Expr md)} {proofs : List (Expr md)},
       checkDivModCertsFinal fuel pre ctx limit c annVal stmts proofs = .ok true →
@@ -922,7 +1048,7 @@ theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
       | error _ => simp only [hinf] at h; exact nomatch h
       | ok tp =>
         simp only [hinf] at h
-        obtain ⟨hInfR, hTpRes⟩ := inferFinal_sound hfa hwf hrc hnop hAppARes hinf
+        obtain ⟨hInfR, hTpRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hAppARes hinf
         cases hde : isDefEqFinal fuel ctx 4 tp (Expr.substConst0 c annVal eqE) with
         | error _ => simp only [hde] at h; exact nomatch h
         | ok b =>
@@ -933,8 +1059,8 @@ theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
             exact .cons hg
               (hJ.annot env 4 _ appliedA hAnnR)
               (hJ.infer env 4 appliedA tp hInfR)
-              (hJ.defeq env 4 tp _ (isDefEqFinal_sound hfa hwf hrc hnop hTpRes hRhsRes hde))
-              (checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop h)
+              (hJ.defeq env 4 tp _ (isDefEqFinal_sound hfa hwf hrc hnop hprim hTpRes hRhsRes hde))
+              (checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hprim h)
 
 /-! ## Per-declaration step soundness for `checkDeclTrieFinal` -/
 
@@ -952,12 +1078,15 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
     EnvAgree ctx.trie limit' env' ∧
     FinalCapsMatch ctx' env' ∧
     RecCtorsResolved env' ∧
+    PrimOpsPreserved ctx.prim env env' ∧
     (env' = env ∨
      DeclRunJ J
        (fun b nP e₂ =>
@@ -977,14 +1106,16 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
   cases d with
   | defnDecl cv value hint =>
     dsimp only at h
-    by_cases hct : cv.name.isCompilerTrust = true
+    by_cases hct : (cv.name.isCompilerTrust || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
     · rw [if_pos hct] at h; exact nomatch h
     rw [if_neg hct] at h
+    have hnotPrim : ¬ (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name) = true :=
+      fun hp => hct (Bool.or_eq_true _ _ |>.mpr (Or.inr hp))
     cases hccv : checkConstantValFinal fuel pre ctx limit cv with
     | error _ => simp only [hccv] at h; exact nomatch h
     | ok cv' =>
       simp only [hccv] at h
-      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hccv
+      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
       have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
       cases hdef : checkDefnValFinal fuel pre ctx limit env
           { cv with type := type' } value hint with
@@ -1022,7 +1153,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           | error _ => simp only [hinfv] at hdef; exact nomatch hdef
           | ok vtype =>
             simp only [hinfv] at hdef
-            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hcrv hinfv
+            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcrv hinfv
             cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
             | error _ => simp only [hdev] at hdef; exact nomatch hdef
             | ok bde =>
@@ -1048,13 +1179,15 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                   obtain ⟨htrie2, hcaps2⟩ := FinalCapsMatch.refresh hag hag2 (Nat.le_succ limit) hcaps
                   have hrc2 : RecCtorsResolved ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ :=
                     hrc.cons_nonRec (fun _ _ _ _ h0 => nomatch h0)
+                  have hpres2 : PrimOpsPreserved ctx.prim env ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ :=
+                    PrimOpsPreserved.cons_of_guard (ci := .defnInfo { cv with type := type' } jv hint) hnotPrim
                   have hvfJ : ValueFrontRunJ J env cv value type' jv :=
                     ⟨hlbv, hfvvF,
                       hJ.annot env 0 value jv hAnnV,
                       hlpv2, hcrv, vtype,
                       hJ.infer env 0 jv vtype hInfV,
                       hJ.defeq env 0 vtype type'
-                        (isDefEqFinal_sound hfa hwf hrc hnop hvtyRes htypeRes hdev)⟩
+                        (isDefEqFinal_sound hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩
                   have hnat :
                       (natOpNames.contains cv.name = true →
                         natOpGuard ⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ cv.name = true ∧
@@ -1103,7 +1236,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                         | false => exact nomatch h
                         | true =>
                           exact ⟨fun _ => ⟨hg1, hg2,
-                            certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop
+                            certifyNatEqsFinal_rulesJ hJ hfa hwf hrc hnop hprim
                               (allNatOpEqsResolveIdx_spec hag heqr) hcert⟩, h⟩
                     · rw [if_neg hno] at h
                       exact ⟨fun hc => absurd hc hno, h⟩
@@ -1121,7 +1254,8 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                       have heEq : (⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ : Env md) = env' :=
                         congrArg (fun p => p.2.2) ht
                       subst hcEq; subst hlEq; subst heEq
-                      refine ⟨htrie2, Nat.le_succ limit, hag2, hcaps2, hrc2,
+                      refine ⟨htrie2, refreshFinalEnvCaps_prim ctx (limit + 1), Nat.le_succ limit,
+                        hag2, hcaps2, hrc2, hpres2,
                         Or.inr ⟨type', jv, hcvJ, hvfJ, rfl, hnatJ, fun _ => ?_⟩⟩
                       unfold checkDivModEvidenceFinal at hde2
                       simp only [checkDivModRetryFinal, evidenceProofsFO_eq,
@@ -1159,7 +1293,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                               simp only [hcs2] at hfb1
                               cases okc2 with
                               | false => exact nomatch hfb1
-                              | true => exact checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hcs2
+                              | true => exact checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hcs2
                           · rw [if_neg hpre] at hfb1; exact nomatch hfb1
                         cases hcs : checkDivModCertsFinal fuel pre ctx limit cv.name jv
                             (divModCertStmts cv.name) proofs with
@@ -1172,7 +1306,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                           | false => exact ⟨hdg, proofs, hcg, hfb hde2⟩
                           | true =>
                             exact ⟨hdg, proofs, hcg,
-                              checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hcs⟩
+                              checkDivModCertsFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hcs⟩
                   · rw [if_neg hdm] at hdiv
                     have ht := SilentM.ok.inj hdiv
                     have hcEq : refreshFinalEnvCaps ctx (limit + 1) = ctx' := congrArg Prod.fst ht
@@ -1180,18 +1314,21 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                     have heEq : (⟨.defnInfo { cv with type := type' } jv hint :: env.consts⟩ : Env md) = env' :=
                       congrArg (fun p => p.2.2) ht
                     subst hcEq; subst hlEq; subst heEq
-                    exact ⟨htrie2, Nat.le_succ limit, hag2, hcaps2, hrc2,
+                    exact ⟨htrie2, refreshFinalEnvCaps_prim ctx (limit + 1), Nat.le_succ limit,
+                      hag2, hcaps2, hrc2, hpres2,
                       Or.inr ⟨type', jv, hcvJ, hvfJ, rfl, hnatJ, fun hc => absurd hc hdm⟩⟩
   | thmDecl cv value =>
     dsimp only at h
-    by_cases hct : cv.name.isCompilerTrust = true
+    by_cases hct : (cv.name.isCompilerTrust || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
     · rw [if_pos hct] at h; exact nomatch h
     rw [if_neg hct] at h
+    have hnotPrim : ¬ (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name) = true :=
+      fun hp => hct (Bool.or_eq_true _ _ |>.mpr (Or.inr hp))
     cases hccv : checkConstantValFinal fuel pre ctx limit cv with
     | error _ => simp only [hccv] at h; exact nomatch h
     | ok cv' =>
       simp only [hccv] at h
-      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hccv
+      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
       have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
       unfold checkThmValFinal at h
       simp only [looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq] at h
@@ -1199,7 +1336,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
       | error _ => simp only [hst] at h; exact nomatch h
       | ok stype =>
         simp only [hst] at h
-        obtain ⟨hStR, hstRes⟩ := inferFinal_sound hfa hwf hrc hnop htypeRes hst
+        obtain ⟨hStR, hstRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim htypeRes hst
         cases hsort : ensureSortFinal fuel ctx 0 stype with
         | error _ => simp only [hsort] at h; exact nomatch h
         | ok u =>
@@ -1239,7 +1376,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                 | error _ => simp only [hinfv] at h; exact nomatch h
                 | ok vtype =>
                   simp only [hinfv] at h
-                  obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hcrv hinfv
+                  obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcrv hinfv
                   cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
                   | error _ => simp only [hdev] at h; exact nomatch h
                   | ok bde =>
@@ -1265,19 +1402,22 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                           FinalCapsMatch.refresh hag hag' (Nat.le_succ limit) hcaps
                         have hrc' : RecCtorsResolved ⟨.thmInfo { cv with type := type' } jv :: env.consts⟩ :=
                           hrc.cons_nonRec (fun _ _ _ _ h0 => nomatch h0)
-                        refine ⟨htrie', Nat.le_succ limit, hag', hcaps', hrc',
+                        have hpres' : PrimOpsPreserved ctx.prim env ⟨.thmInfo { cv with type := type' } jv :: env.consts⟩ :=
+                          PrimOpsPreserved.cons_of_guard (ci := .thmInfo { cv with type := type' } jv) hnotPrim
+                        refine ⟨htrie', refreshFinalEnvCaps_prim ctx (limit + 1), Nat.le_succ limit,
+                          hag', hcaps', hrc', hpres',
                           Or.inr ⟨type', jv, hcvJ,
                             ⟨stype, u,
                               hJ.infer env 0 type' stype hStR,
                               hJ.sort env 0 stype u
-                                (ensureSortFinal_sound hfa hwf hrc hnop hstRes hsort),
+                                (ensureSortFinal_sound hfa hwf hrc hnop hprim hstRes hsort),
                               hJ.isZero u (Level.isEquivPure_zero_sound heq0)⟩,
                             ⟨hlbv, hfvvF,
                               hJ.annot env 0 value jv hAnnV,
                               hlpv2, hcrv, vtype,
                               hJ.infer env 0 jv vtype hInfV,
                               hJ.defeq env 0 vtype type'
-                                (isDefEqFinal_sound hfa hwf hrc hnop hvtyRes htypeRes hdev)⟩,
+                                (isDefEqFinal_sound hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩,
                             by rw [hJ.thmValue value jv]⟩⟩
   | opaqueDecl cv value =>
     dsimp only at h
@@ -1307,16 +1447,18 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
         have heEq : env = env' := congrArg (fun p => p.2.2) ht
         subst hcEq; subst hlEq; subst heEq
-        exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc, Or.inl rfl⟩
+        exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
     · rw [if_neg hct] at h
-      by_cases hcta : cv.name.isCompilerTrustAxiom = true
+      by_cases hcta : (cv.name.isCompilerTrustAxiom || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name)) = true
       · rw [if_pos hcta] at h; exact nomatch h
       rw [if_neg hcta] at h
+      have hnotPrim : ¬ (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name) = true :=
+        fun hp => hcta (Bool.or_eq_true _ _ |>.mpr (Or.inr hp))
       cases hccv : checkConstantValFinal fuel pre ctx limit cv with
       | error _ => simp only [hccv] at h; exact nomatch h
       | ok cv' =>
         simp only [hccv] at h
-        obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hccv
+        obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
         have htypeRes : type'.constsResolve env = true := hcvJ.2.2.2.2.2.2.2.2.1
         unfold checkOpaqueValFinal at h
         simp only [looseBVarsBoundedFO_eq, hasFvarFO_eq, exprAllLevelParamsDefinedFO_eq] at h
@@ -1348,7 +1490,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           | error _ => simp only [hinfv] at h; exact nomatch h
           | ok vtype =>
             simp only [hinfv] at h
-            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hcrv hinfv
+            obtain ⟨hInfV, hvtyRes⟩ := inferFinal_sound hfa hwf hrc hnop hprim hcrv hinfv
             cases hdev : isDefEqFinal fuel ctx 0 vtype type' with
             | error _ => simp only [hdev] at h; exact nomatch h
             | ok bde =>
@@ -1373,14 +1515,17 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                     FinalCapsMatch.refresh hag hag' (Nat.le_succ limit) hcaps
                   have hrc' : RecCtorsResolved ⟨.axiomInfo { cv with type := type' } :: env.consts⟩ :=
                     hrc.cons_nonRec (fun _ _ _ _ h0 => nomatch h0)
-                  exact ⟨htrie', Nat.le_succ limit, hag', hcaps', hrc',
+                  have hpres' : PrimOpsPreserved ctx.prim env ⟨.axiomInfo { cv with type := type' } :: env.consts⟩ :=
+                    PrimOpsPreserved.cons_of_guard (ci := .axiomInfo { cv with type := type' }) hnotPrim
+                  exact ⟨htrie', refreshFinalEnvCaps_prim ctx (limit + 1), Nat.le_succ limit,
+                    hag', hcaps', hrc', hpres',
                     Or.inr ⟨type', jv, hcvJ,
                       ⟨hlbv, hfvvF,
                         hJ.annot env 0 value jv hAnnV,
                         hlpv2, hcrv, vtype,
                         hJ.infer env 0 jv vtype hInfV,
                         hJ.defeq env 0 vtype type'
-                          (isDefEqFinal_sound hfa hwf hrc hnop hvtyRes htypeRes hdev)⟩,
+                          (isDefEqFinal_sound hfa hwf hrc hnop hprim hvtyRes htypeRes hdev)⟩,
                       rfl⟩⟩
   | axiomDecl cv =>
     dsimp only at h
@@ -1394,7 +1539,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
         have heEq : env = env' := congrArg (fun p => p.2.2) ht
         subst hcEq; subst hlEq; subst heEq
-        exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc, Or.inl rfl⟩
+        exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
       · rw [if_neg hpin] at h; exact nomatch h
     rw [if_neg hqs] at h
     by_cases hct : cv.name.isCompilerTrustAxiom = true
@@ -1416,7 +1561,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
           have heEq : env = env' := congrArg (fun p => p.2.2) ht
           subst hcEq; subst hlEq; subst heEq
-          exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc, Or.inl rfl⟩
+          exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
       · rw [if_neg htc] at h
         by_cases hnd : LevelParam.nodup cv.levelParams = true
         case neg => simp [hnd] at h
@@ -1435,7 +1580,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
         have heEq : env = env' := congrArg (fun p => p.2.2) ht
         subst hcEq; subst hlEq; subst heEq
-        exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc, Or.inl rfl⟩
+        exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
     rw [if_neg hct] at h
     by_cases hcto : cv.name.isCompilerTrustOpaque = true
     · rw [if_pos hcto] at h; exact nomatch h
@@ -1444,7 +1589,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     | error _ => simp only [hccv] at h; exact nomatch h
     | ok cvA =>
       simp only [hccv] at h
-      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hccv
+      obtain ⟨type', rfl, hcvJ⟩ := checkConstantValFinal_rulesJ hJ hfa hag hwf hrc hnop hprim hccv
       rw [stdAxiomOkIdx_eq hag] at h
       by_cases hstd : stdAxiomOk env { cv with type := type' } = true
       · rw [if_pos hstd] at h
@@ -1465,7 +1610,8 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
             FinalCapsMatch.refresh hag hag' (Nat.le_succ limit) hcaps
           have hrc' : RecCtorsResolved ⟨.axiomInfo { cv with type := type' } :: env.consts⟩ :=
             hrc.cons_nonRec (fun _ _ _ _ h0 => nomatch h0)
-          exact ⟨htrie', Nat.le_succ limit, hag', hcaps', hrc',
+          exact ⟨htrie', refreshFinalEnvCaps_prim ctx (limit + 1), Nat.le_succ limit,
+            hag', hcaps', hrc', PrimOpsPreserved.cons_stdAxiom hstd,
             Or.inr (Or.inr ⟨type', hcvJ, Or.inl ⟨hstd, rfl⟩⟩)⟩
       · rw [if_neg hstd] at h
         by_cases hpc : (cv.name == propextName || cv.name == choiceName) = true
@@ -1478,13 +1624,13 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
           have heEq : env = env' := congrArg (fun p => p.2.2) ht
           subst hcEq; subst hlEq; subst heEq
-          exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc, Or.inl rfl⟩
+          exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
         · rw [if_neg htol] at h; exact nomatch h
   | basisDecl kind =>
     dsimp only at h
-    obtain ⟨htrie', hle', hag', hcaps', hrc', hbr⟩ :=
+    obtain ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', hbr⟩ :=
       checkBasisDeclFinal_sound hinv hag hcaps hrc h
-    exact ⟨htrie', hle', hag', hcaps', hrc', Or.inr hbr⟩
+    exact ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', Or.inr hbr⟩
   | indDecl block nP =>
     dsimp only at h
     rw [indShapeOkIdx_eq hag] at h
@@ -1494,9 +1640,9 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     cases hpin : basisPinHit block with
     | some kind =>
       simp only [hpin] at h
-      obtain ⟨htrie', hle', hag', hcaps', hrc', hbr⟩ :=
+      obtain ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', hbr⟩ :=
         checkBasisDeclFinal_sound hinv hag hcaps hrc h
-      refine ⟨htrie', hle', hag', hcaps', hrc', Or.inr ?_⟩
+      refine ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', Or.inr ?_⟩
       show (match basisPinHit block with
         | some kind => DeclBasisRun env kind env'
         | none => _)
@@ -1513,7 +1659,8 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
           ((let k := e2.consts.length - env.consts.length
            let added := e2.consts.take k
            if e2.consts.drop k == env.consts then
-             if !addedNoBackAuxIdx ctx.trie limit added then .error ()
+             if !addedNoBackAuxIdx ctx.trie limit added ||
+                 (ctx.prim.any && constListTouchesPrimOpFO ctx.prim added) then .error ()
              else
                match slotAdvanceRev? ctx.trie limit added with
                | some limit' =>
@@ -1523,10 +1670,12 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                | none => .error ()
            else .error ()) : SilentM md (FinalEnv md × Nat × Env md)) = .ok (ctx', limit', env') →
           ctx'.trie = ctx.trie ∧
+          ctx'.prim = ctx.prim ∧
           limit ≤ limit' ∧
           EnvAgree ctx.trie limit' env' ∧
           FinalCapsMatch ctx' env' ∧
           RecCtorsResolved env' ∧
+          PrimOpsPreserved ctx.prim env env' ∧
           (env' = env ∨
            DeclRunJ J
              (fun b nP e₂ =>
@@ -1540,7 +1689,10 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         · rw [if_pos hdrop] at hfin
           by_cases hnb : addedNoBackAuxIdx ctx.trie limit (e2.consts.take k) = true
           case neg => simp [hnb] at hfin
-          simp only [hnb, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hfin
+          simp only [hnb, Bool.not_true, Bool.false_eq_true, Bool.false_or] at hfin
+          by_cases hpr : (ctx.prim.any && constListTouchesPrimOpFO ctx.prim (e2.consts.take k)) = true
+          · rw [if_pos hpr] at hfin; exact nomatch hfin
+          rw [if_neg hpr] at hfin
           cases hsl : slotAdvanceRev? ctx.trie limit (e2.consts.take k) with
           | none => simp only [hsl] at hfin; exact nomatch hfin
           | some lim' =>
@@ -1561,6 +1713,8 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                 rw [hsplit]
                 exact hag.step_slots_rev hinv hsl
               obtain ⟨htrie', hcaps'⟩ := FinalCapsMatch.refresh hag hag' hle' hcaps
+              have hpres' : PrimOpsPreserved ctx.prim env e2 := by
+                rw [hsplit]; exact PrimOpsPreserved.append_of_guard hpr
               have hkeep : ∀ key, (env.find? key).isSome = true → (e2.find? key).isSome = true := by
                 intro key hk
                 cases hf : env.find? key with
@@ -1568,7 +1722,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
                 | some ci => rw [envAgree_mono_find hag hag' hle' hf]; rfl
               have hrc' : RecCtorsResolved e2 :=
                 RecCtorsResolved.of_added hag' hrc hsplitConsts hkeep hrcOk
-              refine ⟨htrie', hle', hag', hcaps', hrc', Or.inr ?_⟩
+              refine ⟨htrie', refreshFinalEnvCaps_prim ctx lim', hle', hag', hcaps', hrc', hpres', Or.inr ?_⟩
               show (match basisPinHit block with
                 | some kind => DeclBasisRun env kind e2
                 | none =>
@@ -1616,9 +1770,9 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     cases k with
     | type =>
       dsimp only at h
-      obtain ⟨htrie', hle', hag', hcaps', hrc', hbr⟩ :=
+      obtain ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', hbr⟩ :=
         checkBasisDeclFinal_sound hinv hag hcaps hrc h
-      exact ⟨htrie', hle', hag', hcaps', hrc', Or.inr hbr⟩
+      exact ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', Or.inr hbr⟩
     | ctor | lift | ind | sound =>
       dsimp only at h
       have ht := SilentM.ok.inj h
@@ -1626,7 +1780,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
       have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
       have heEq : env = env' := congrArg (fun p => p.2.2) ht
       subst hcEq; subst hlEq; subst heEq
-      exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc, Or.inl rfl⟩
+      exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc, PrimOpsPreserved.refl ctx.prim env, Or.inl rfl⟩
 
 /-! ## Policy collapse and compositional append theorems -/
 

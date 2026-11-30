@@ -29,7 +29,7 @@ universe w
 
 /-! ## Single-declaration and loop preservation into `EnvModelT` -/
 
-/-- Single-declaration preservation of `EnvAgree ∧ FinalCapsMatch ∧ RecCtorsResolved ∧ EnvModelT`
+/-- Single-declaration preservation of `EnvAgree ∧ FinalCapsMatch ∧ RecCtorsResolved ∧ PrimEnableValid ∧ EnvModelT`
 for `checkDeclTrieFinal`. -/
 theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
@@ -37,23 +37,29 @@ theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     (h0 : EnvModelT V .verified env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
     EnvAgree ctx.trie limit' env' ∧
     FinalCapsMatch ctx' env' ∧
     RecCtorsResolved env' ∧
+    PrimEnableValid ctx'.prim env' ∧
     EnvModelT V .verified env' := by
   obtain ⟨⟨mp, hT⟩, hE⟩ := h0
   have hwf : EnvWF env := mp.base2.wf
   have hnop : NatOpGuardInv env := mp.toEnvFacts.nat_op_guard
-  obtain ⟨htrie', hle', hag', hcaps', hrc', hstep⟩ :=
-    checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps hwf hrc hnop h
-  refine ⟨htrie', hle', hag', hcaps', hrc', ?_⟩
+  obtain ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', hstep⟩ :=
+    checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps hwf hrc hnop hprim h
   rcases hstep with rfl | hrun
-  · exact ⟨⟨mp, hT⟩, hE⟩
-  · exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
+  · exact ⟨htrie', hprim', hle', hag', hcaps', hrc', hprim'.symm ▸ hprim, ⟨⟨mp, hT⟩, hE⟩⟩
+  · have hext : EnvExt env env' := declRunJ_envExt_routes hrun
+    have hprimNext : PrimEnableValid ctx'.prim env' :=
+      hprim'.symm ▸ hprim.weaken hext hpres'.1 hpres'.2.1 hpres'.2.2
+    refine ⟨htrie', hprim', hle', hag', hcaps', hrc', hprimNext, ?_⟩
+    exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
       (axiomBits_rulesJ env) hE
       (fun hI => by
         rcases hI with ⟨p₀, hdp, hN⟩ | hM
@@ -61,9 +67,9 @@ theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
         · exact modeledStep_rulesJ mp hE hM)
       hrun
 
-/-- Fold preservation of `EnvModelT` and `FinalEnvAgree` for `checkDeclsTrieFinalLoop`,
-requiring `NoLateAux` ONLY at the ending ceiling `limit'` (propagated backwards
-along `ds` via `checkDeclsTrieFinalLoop_noLateAux`). -/
+/-- Fold preservation of `EnvModelT`, `FinalEnvAgree`, and `PrimEnableValid` for
+`checkDeclsTrieFinalLoop`, requiring `NoLateAux` ONLY at the ending ceiling `limit'`
+(propagated backwards along `ds` via `checkDeclsTrieFinalLoop_noLateAux`). -/
 theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
@@ -73,24 +79,27 @@ theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
       NoLateAux ctx.trie limit' →
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
+      PrimEnableValid ctx.prim env →
       EnvModelT V .verified env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
+      ctx'.prim = ctx.prim ∧
       limit ≤ limit' ∧
       EnvAgree ctx.trie limit' env' ∧
       FinalCapsMatch ctx' env' ∧
       RecCtorsResolved env' ∧
       FinalEnvAgree env' ctx' ∧
+      PrimEnableValid ctx'.prim env' ∧
       EnvModelT V .verified env'
-  | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, h0, h => by
+  | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, h => by
     have ht := SilentM.ok.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     have heEq : env = env' := congrArg (fun p => p.2.2) ht
     subst hcEq; subst hlEq; subst heEq
-    exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc,
-      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, h0⟩
-  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, h0, h => by
+    exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc,
+      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hprim, h0⟩
+  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, h => by
     simp only [checkDeclsTrieFinalLoop] at h
     cases hd : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
     | error _ => simp only [hd] at h; exact nomatch h
@@ -103,12 +112,12 @@ theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
       have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
       have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
       have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
-      obtain ⟨_, hle1, hag1, hcaps1, hrc1, hm1⟩ :=
-        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc h0 hd
+      obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, hprim1, hm1⟩ :=
+        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc hprim h0 hd
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
-      obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
-        checkDeclsTrieFinalLoop_envModelT hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hm1 h
-      exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+      obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩ :=
+        checkDeclsTrieFinalLoop_envModelT hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 h
+      exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩
 
 /-- Zero-rebuild compositional frontier preservation for `checkDeclsTrieFinalFromFinal`. -/
 theorem checkDeclsTrieFinalFromFinal_envModelT {V : Type w} [SetTheory V]
@@ -117,16 +126,19 @@ theorem checkDeclsTrieFinalFromFinal_envModelT {V : Type w} [SetTheory V]
     {limit limit' : Nat} {env₀ env' : Env md} {ds : List (Declaration md)}
     (hag : EnvAgree ctx.trie limit env₀) (hnlaEnd : NoLateAux ctx.trie limit')
     (hcaps : FinalCapsMatch ctx env₀) (hrc : RecCtorsResolved env₀)
+    (hprim : PrimEnableValid ctx.prim env₀)
     (h0 : EnvModelT V .verified env₀)
     (h : checkDeclsTrieFinalFromFinal fuel pre ev ctx limit env₀ ds = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
     EnvAgree ctx.trie limit' env' ∧
     FinalCapsMatch ctx' env' ∧
     RecCtorsResolved env' ∧
     FinalEnvAgree env' ctx' ∧
+    PrimEnableValid ctx'.prim env' ∧
     EnvModelT V .verified env' :=
-  checkDeclsTrieFinalLoop_envModelT hinv hag hnlaEnd hcaps hrc h0 h
+  checkDeclsTrieFinalLoop_envModelT hinv hag hnlaEnd hcaps hrc hprim h0 h
 
 /-! ## Compositional frontier and full-proof capstones -/
 
@@ -169,8 +181,8 @@ theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
       have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
-      obtain ⟨htrie', _, _, _, hrc', hfa', hm'⟩ :=
-        checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0 hrc0 h0 hl
+      obtain ⟨htrie', _, _, _, _, hrc', hfa', _, hm'⟩ :=
+        checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0 hrc0 (PrimEnableValid.none env₀) h0 hl
       exact ⟨htrie'.symm ▸ hinv, hfa', hrc', hm'⟩
     · rw [if_neg hlim] at h; exact nomatch h
 

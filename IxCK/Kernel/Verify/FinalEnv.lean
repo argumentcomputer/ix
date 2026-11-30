@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Env.FinalEnv
 public import IxCK.Kernel.Verify.IndexedEnv
+public import IxCK.Kernel.Verify.PrimOps
 public import IxCK.Kernel.Verify.InstSpine
 public import IxCK.Kernel.Verify.InstList
 public import IxCK.Kernel.Verify.AbstractRange
@@ -141,53 +142,181 @@ theorem punitReady_mono {env env' : Env md}
     | none => rw [hf] at h2; exact nomatch h2
     | some ci => rw [hf] at h2; rw [hext _ _ hf]; exact h2
 
+theorem refreshFinalEnvCaps_trie (ctx : FinalEnv md) (limit : Nat) :
+    (refreshFinalEnvCaps ctx limit).trie = ctx.trie := by
+  unfold refreshFinalEnvCaps
+  split
+  · split
+    · rfl
+    · dsimp only; split <;> rfl
+  · split
+    · rfl
+    · dsimp only; split <;> rfl
+
+theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
+    (refreshFinalEnvCaps ctx limit).prim = ctx.prim := by
+  unfold refreshFinalEnvCaps
+  split
+  · split
+    · rfl
+    · dsimp only; split <;> rfl
+  · split
+    · rfl
+    · dsimp only; split <;> rfl
+
 theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
     (hle : limit ≤ limit')
     (hNat : ctx.hasNat = natLitSupported env)
     (hStr : ctx.hasStr = strLitSupported env)
-    (hPUnit : ctx.hasPUnit = punitReady env) :
+    (hPUnit : ctx.hasPUnit = punitReady env)
+    (hInt : ctx.prim.int = true → ctx.hasIntCtors = intCtorsSupported env)
+    (hBool : ctx.prim.bitVec = true → ctx.hasBoolCtors = boolCtorsSupported env)
+    (hToBA : ctx.prim.str = true → ctx.hasStrToBA = strToBASupported env)
+    (hDecEq : ctx.prim.str = true → ctx.hasStrDecEq = strDecEqSupported env) :
     let ctx' := refreshFinalEnvCaps ctx limit'
     ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
     ctx'.hasNat = natLitSupported env' ∧
     ctx'.hasStr = strLitSupported env' ∧
-    ctx'.hasPUnit = punitReady env' := by
+    ctx'.hasPUnit = punitReady env' ∧
+    (ctx'.prim.int = true → ctx'.hasIntCtors = intCtorsSupported env') ∧
+    (ctx'.prim.bitVec = true → ctx'.hasBoolCtors = boolCtorsSupported env') ∧
+    (ctx'.prim.str = true → ctx'.hasStrToBA = strToBASupported env') ∧
+    (ctx'.prim.str = true → ctx'.hasStrDecEq = strDecEqSupported env') := by
   have hext : ∀ k ci, env.find? k = some ci → env'.find? k = some ci :=
     fun _ _ hf => envAgree_mono_find hag hag' hle hf
+  have hNatEq : (ctx.hasNat || natLitSupportedIdx ctx.trie limit') = natLitSupported env' := by
+    rw [natLitSupportedIdx_eq hag']
+    cases hn : ctx.hasNat with
+    | false => rfl
+    | true => exact (natLitSupported_mono hext (hNat ▸ hn)).symm
+  have hStrEq : (ctx.hasStr || strLitSupportedIdx ctx.trie limit') = strLitSupported env' := by
+    rw [strLitSupportedIdx_eq hag']
+    cases hs : ctx.hasStr with
+    | false => rfl
+    | true => exact (strLitSupported_mono hext (hStr ▸ hs)).symm
+  have hPUnitEq : (ctx.hasPUnit || punitReadyIdx ctx.trie limit') = punitReady env' := by
+    rw [punitReadyIdx_eq hag']
+    cases hp : ctx.hasPUnit with
+    | false => rfl
+    | true => exact (punitReady_mono hext (hPUnit ▸ hp)).symm
+  have hIntEq : ctx.prim.int = true →
+      (ctx.hasIntCtors || intCtorsSupportedIdx ctx.trie limit') = intCtorsSupported env' := by
+    intro hi
+    rw [intCtorsSupportedIdx_eq hag']
+    cases h : ctx.hasIntCtors with
+    | false => rfl
+    | true =>
+      exact (intCtorsSupported_mono hext (natLitSupported_mono hext) (hInt hi ▸ h)).symm
+  have hBoolEq : ctx.prim.bitVec = true →
+      (ctx.hasBoolCtors || boolCtorsSupportedIdx ctx.trie limit') = boolCtorsSupported env' := by
+    intro hb
+    rw [boolCtorsSupportedIdx_eq hag']
+    cases h : ctx.hasBoolCtors with
+    | false => rfl
+    | true => exact (boolCtorsSupported_mono hext (hBool hb ▸ h)).symm
+  have hToBAEq : ctx.prim.str = true →
+      (ctx.hasStrToBA || strToBASupportedIdx ctx.trie limit') = strToBASupported env' := by
+    intro hs
+    rw [strToBASupportedIdx_eq hag']
+    cases h : ctx.hasStrToBA with
+    | false => rfl
+    | true =>
+      exact (strToBASupported_mono hext (strLitSupported_mono hext) (hToBA hs ▸ h)).symm
+  have hDecEqEq : ctx.prim.str = true →
+      (ctx.hasStrDecEq || strDecEqSupportedIdx ctx.trie limit') = strDecEqSupported env' := by
+    intro hs
+    rw [strDecEqSupportedIdx_eq hag']
+    cases h : ctx.hasStrDecEq with
+    | false => rfl
+    | true =>
+      exact (strDecEqSupported_mono hext (strLitSupported_mono hext) (hDecEq hs ▸ h)).symm
   unfold refreshFinalEnvCaps
-  by_cases hall : (ctx.hasNat && ctx.hasStr && ctx.hasPUnit) = true
-  · rw [if_pos hall]
-    simp only [Bool.and_eq_true] at hall
-    rcases hall with ⟨⟨h1, h2⟩, h3⟩
-    refine ⟨rfl, ?_, ?_, ?_⟩
-    · rw [h1]; exact (natLitSupported_mono hext (hNat ▸ h1)).symm
-    · rw [h2]; exact (strLitSupported_mono hext (hStr ▸ h2)).symm
-    · rw [h3]; exact (punitReady_mono hext (hPUnit ▸ h3)).symm
-  · rw [if_neg hall]
-    have hNatEq : (ctx.hasNat || natLitSupportedIdx ctx.trie limit') = natLitSupported env' := by
-      rw [natLitSupportedIdx_eq hag']
-      cases hn : ctx.hasNat with
-      | false => rfl
-      | true => exact (natLitSupported_mono hext (hNat ▸ hn)).symm
-    have hStrEq : (ctx.hasStr || strLitSupportedIdx ctx.trie limit') = strLitSupported env' := by
-      rw [strLitSupportedIdx_eq hag']
-      cases hs : ctx.hasStr with
-      | false => rfl
-      | true => exact (strLitSupported_mono hext (hStr ▸ hs)).symm
-    have hPUnitEq : (ctx.hasPUnit || punitReadyIdx ctx.trie limit') = punitReady env' := by
-      rw [punitReadyIdx_eq hag']
-      cases hp : ctx.hasPUnit with
-      | false => rfl
-      | true => exact (punitReady_mono hext (hPUnit ▸ hp)).symm
-    by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit') ctx.hasNat &&
-        boolEqFO (ctx.hasStr || strLitSupportedIdx ctx.trie limit') ctx.hasStr &&
-        boolEqFO (ctx.hasPUnit || punitReadyIdx ctx.trie limit') ctx.hasPUnit) = true
-    · rw [if_pos hsame]
-      simp only [Bool.and_eq_true, boolEqFO_eq, beq_iff_eq] at hsame
-      rcases hsame with ⟨⟨e1, e2⟩, e3⟩
-      exact ⟨rfl, e1.symm.trans hNatEq, e2.symm.trans hStrEq, e3.symm.trans hPUnitEq⟩
-    · rw [if_neg hsame]
-      exact ⟨rfl, hNatEq, hStrEq, hPUnitEq⟩
+  by_cases hnoP : (!ctx.prim.any) = true
+  · rw [if_pos hnoP]
+    have hpi : ctx.prim.int = false := by
+      unfold PrimEnable.any at hnoP; cases h : ctx.prim.int <;> simp [h] at hnoP ⊢
+    have hpb : ctx.prim.bitVec = false := by
+      unfold PrimEnable.any at hnoP; cases h : ctx.prim.bitVec <;> simp [h] at hnoP ⊢
+    have hps : ctx.prim.str = false := by
+      unfold PrimEnable.any at hnoP; cases h : ctx.prim.str <;> simp [h] at hnoP ⊢
+    by_cases hall : (ctx.hasNat && ctx.hasStr && ctx.hasPUnit) = true
+    · rw [if_pos hall]
+      simp only [Bool.and_eq_true] at hall
+      rcases hall with ⟨⟨h1, h2⟩, h3⟩
+      refine ⟨rfl, rfl, ?_, ?_, ?_,
+        fun hi => by rw [hpi] at hi; exact nomatch hi,
+        fun hb => by rw [hpb] at hb; exact nomatch hb,
+        fun hs => by rw [hps] at hs; exact nomatch hs,
+        fun hs => by rw [hps] at hs; exact nomatch hs⟩
+      · rw [h1]; exact (natLitSupported_mono hext (hNat ▸ h1)).symm
+      · rw [h2]; exact (strLitSupported_mono hext (hStr ▸ h2)).symm
+      · rw [h3]; exact (punitReady_mono hext (hPUnit ▸ h3)).symm
+    · rw [if_neg hall]
+      by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit') ctx.hasNat &&
+          boolEqFO (ctx.hasStr || strLitSupportedIdx ctx.trie limit') ctx.hasStr &&
+          boolEqFO (ctx.hasPUnit || punitReadyIdx ctx.trie limit') ctx.hasPUnit) = true
+      · rw [if_pos hsame]
+        simp only [Bool.and_eq_true, boolEqFO_eq, beq_iff_eq] at hsame
+        rcases hsame with ⟨⟨e1, e2⟩, e3⟩
+        exact ⟨rfl, rfl, e1.symm.trans hNatEq, e2.symm.trans hStrEq, e3.symm.trans hPUnitEq,
+          fun hi => by rw [hpi] at hi; exact nomatch hi,
+          fun hb => by rw [hpb] at hb; exact nomatch hb,
+          fun hs => by rw [hps] at hs; exact nomatch hs,
+          fun hs => by rw [hps] at hs; exact nomatch hs⟩
+      · rw [if_neg hsame]
+        exact ⟨rfl, rfl, hNatEq, hStrEq, hPUnitEq,
+          fun hi => by rw [hpi] at hi; exact nomatch hi,
+          fun hb => by rw [hpb] at hb; exact nomatch hb,
+          fun hs => by rw [hps] at hs; exact nomatch hs,
+          fun hs => by rw [hps] at hs; exact nomatch hs⟩
+  · rw [if_neg hnoP]
+    by_cases hall : (ctx.hasNat && ctx.hasStr && ctx.hasPUnit &&
+        (!ctx.prim.int || ctx.hasIntCtors) &&
+        (!ctx.prim.bitVec || ctx.hasBoolCtors) &&
+        (!ctx.prim.str || (ctx.hasStrToBA && ctx.hasStrDecEq))) = true
+    · rw [if_pos hall]
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hall
+      rcases hall with ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩
+      refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · rw [h1]; exact (natLitSupported_mono hext (hNat ▸ h1)).symm
+      · rw [h2]; exact (strLitSupported_mono hext (hStr ▸ h2)).symm
+      · rw [h3]; exact (punitReady_mono hext (hPUnit ▸ h3)).symm
+      · intro hi
+        rcases h4 with h4f | h4t
+        · rw [hi] at h4f; exact nomatch h4f
+        · rw [h4t]; exact (intCtorsSupported_mono hext (natLitSupported_mono hext) (hInt hi ▸ h4t)).symm
+      · intro hb
+        rcases h5 with h5f | h5t
+        · rw [hb] at h5f; exact nomatch h5f
+        · rw [h5t]; exact (boolCtorsSupported_mono hext (hBool hb ▸ h5t)).symm
+      · intro hs
+        rcases h6 with h6f | ⟨h6a, _⟩
+        · rw [hs] at h6f; exact nomatch h6f
+        · rw [h6a]; exact (strToBASupported_mono hext (strLitSupported_mono hext) (hToBA hs ▸ h6a)).symm
+      · intro hs
+        rcases h6 with h6f | ⟨_, h6b⟩
+        · rw [hs] at h6f; exact nomatch h6f
+        · rw [h6b]; exact (strDecEqSupported_mono hext (strLitSupported_mono hext) (hDecEq hs ▸ h6b)).symm
+    · rw [if_neg hall]
+      dsimp only
+      split
+      · next hsame =>
+        simp only [Bool.and_eq_true, boolEqFO_eq, beq_iff_eq] at hsame
+        rcases hsame with ⟨⟨⟨⟨⟨⟨e1, e2⟩, e3⟩, e4⟩, e5⟩, e6⟩, e7⟩
+        refine ⟨rfl, rfl, e1.symm.trans hNatEq, e2.symm.trans hStrEq, e3.symm.trans hPUnitEq,
+          fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
+        · rw [if_pos hi] at e4; exact e4.symm.trans (hIntEq hi)
+        · rw [if_pos hb] at e5; exact e5.symm.trans (hBoolEq hb)
+        · rw [if_pos hs] at e6; exact e6.symm.trans (hToBAEq hs)
+        · rw [if_pos hs] at e7; exact e7.symm.trans (hDecEqEq hs)
+      · refine ⟨rfl, rfl, hNatEq, hStrEq, hPUnitEq,
+          fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
+        · simp only [hi, ↓reduceIte]; exact hIntEq hi
+        · simp only [hb, ↓reduceIte]; exact hBoolEq hb
+        · simp only [hs, ↓reduceIte]; exact hToBAEq hs
+        · simp only [hs, ↓reduceIte]; exact hDecEqEq hs
 
 /-! ## `AllZeroSlots` for counter-`0` tries (`mkTrieOfEnv`, overlays) -/
 
@@ -262,6 +391,10 @@ structure FinalEnvAgree (env : Env md) (ctx : FinalEnv md) : Prop where
   hasNat : ctx.hasNat = natLitSupported env
   hasStr : ctx.hasStr = strLitSupported env
   hasPUnit : ctx.hasPUnit = punitReady env
+  hasIntCtors : ctx.prim.int = true → ctx.hasIntCtors = intCtorsSupported env
+  hasBoolCtors : ctx.prim.bitVec = true → ctx.hasBoolCtors = boolCtorsSupported env
+  hasStrToBA : ctx.prim.str = true → ctx.hasStrToBA = strToBASupported env
+  hasStrDecEq : ctx.prim.str = true → ctx.hasStrDecEq = strDecEqSupported env
 
 theorem FinalEnvAgree.find_of_isSome {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) {k : Key md} (hk : (env.find? k).isSome = true) :
@@ -281,6 +414,10 @@ theorem FinalEnvAgree.of_allZero {t : FinalTrie md} {env : Env md}
   hasNat := natLitSupportedIdx_eq hag
   hasStr := strLitSupportedIdx_eq hag
   hasPUnit := punitReadyIdx_eq hag
+  hasIntCtors := nofun
+  hasBoolCtors := nofun
+  hasStrToBA := nofun
+  hasStrDecEq := nofun
 
 /-- Backward-looking invariant: no entry in `final` installed strictly after
 `limit` can attach a `.projInfo` table or a `projFnName` `.recInfo` to a type
@@ -306,7 +443,11 @@ theorem FinalEnvAgree.of_envAgree {env : Env md} {ctx : FinalEnv md} {limit : Na
     (hnla : NoLateAux ctx.trie limit)
     (hNat : ctx.hasNat = natLitSupported env)
     (hStr : ctx.hasStr = strLitSupported env)
-    (hPUnit : ctx.hasPUnit = punitReady env) :
+    (hPUnit : ctx.hasPUnit = punitReady env)
+    (hInt : ctx.prim.int = true → ctx.hasIntCtors = intCtorsSupported env)
+    (hBool : ctx.prim.bitVec = true → ctx.hasBoolCtors = boolCtorsSupported env)
+    (hToBA : ctx.prim.str = true → ctx.hasStrToBA = strToBASupported env)
+    (hDecEq : ctx.prim.str = true → ctx.hasStrDecEq = strDecEqSupported env) :
     FinalEnvAgree env ctx where
   find := fun {k c} hf => by
     rw [← hag k] at hf
@@ -371,6 +512,10 @@ theorem FinalEnvAgree.of_envAgree {env : Env md} {ctx : FinalEnv md} {limit : Na
   hasNat := hNat
   hasStr := hStr
   hasPUnit := hPUnit
+  hasIntCtors := hInt
+  hasBoolCtors := hBool
+  hasStrToBA := hToBA
+  hasStrDecEq := hDecEq
 
 private theorem indexedFind?_isNone_of_le {final : FinalTrie md} {limit limit' : Nat}
     (hle : limit ≤ limit') {k : Key md}
@@ -1012,6 +1157,61 @@ theorem constsResolve_strLitToConstructor {env : Env md} (h : strLitSupported en
   | cons c cs ih =>
     simp only [List.foldr, Expr.constsResolve, Bool.and_eq_true]
     exact ⟨⟨⟨hcons, hchar⟩, ⟨hcharOf, ⟨hn, hnz⟩, hns⟩⟩, ih⟩
+
+theorem constsResolve_natLit_expr {env : Env md} (h : natLitSupported env = true) (n : Nat) :
+    (Expr.lit (.natVal n) : Expr md).constsResolve env = true := by
+  obtain ⟨hn, hnz, hns⟩ := constsResolve_natLit_of_supported h
+  simp only [Expr.constsResolve, Bool.and_eq_true]
+  exact ⟨⟨hn, hnz⟩, hns⟩
+
+theorem constsResolve_strLit_expr {env : Env md} (h : strLitSupported env = true) (s : String) :
+    (Expr.lit (.strVal s) : Expr md).constsResolve env = true := by
+  obtain ⟨hnat, hstr, hsol, hlist, hnil, hcons, hchar, hcharOf⟩ :=
+    constsResolve_strLit_of_supported h
+  obtain ⟨hn, hnz, hns⟩ := constsResolve_natLit_of_supported hnat
+  simp only [Expr.constsResolve, Bool.and_eq_true]
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨hn, hnz⟩, hns⟩, hstr⟩, hsol⟩, hlist⟩, hnil⟩, hcons⟩, hchar⟩, hcharOf⟩
+
+theorem constsResolve_mkIntExpr {env : Env md} (h : intCtorsSupported env = true)
+    (s : SignedNat) : (mkIntExpr (md := md) s).constsResolve env = true := by
+  unfold intCtorsSupported at h
+  simp only [Bool.and_eq_true] at h
+  have hnl := constsResolve_natLit_expr h.1.1
+  unfold mkIntExpr
+  split
+  · simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨h.1.2, hnl 0⟩
+  · split
+    · simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨h.2, hnl (s.mag - 1)⟩
+    · simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨h.1.2, hnl s.mag⟩
+
+theorem constsResolve_boolCtor {env : Env md} (h : boolCtorsSupported env = true) (b : Bool) :
+    (Expr.const (if b then boolTrueName else boolFalseName) [] : Expr md).constsResolve env = true := by
+  unfold boolCtorsSupported at h
+  simp only [Bool.and_eq_true] at h
+  cases b <;> simp only [Expr.constsResolve, ↓reduceIte, Bool.false_eq_true, h.1, h.2]
+
+theorem constsResolve_charOfNatLit {env : Env md} (h : strLitSupported env = true) (n : Nat) :
+    (Expr.app (.const charOfNatName []) (.lit (.natVal n)) : Expr md).constsResolve env = true := by
+  obtain ⟨hnat, _, _, _, _, _, _, hcharOf⟩ := constsResolve_strLit_of_supported h
+  simp only [Expr.constsResolve, Bool.and_eq_true]
+  exact ⟨hcharOf, constsResolve_natLit_expr hnat n⟩
+
+theorem constsResolve_byteArrayEmpty {env : Env md} (h : strToBASupported env = true) :
+    (Expr.const byteArrayEmptyName [] : Expr md).constsResolve env = true := by
+  unfold strToBASupported at h
+  simp only [Bool.and_eq_true] at h
+  exact h.2
+
+theorem constsResolve_mkStrDecEqReflExpr {env : Env md} (h : strDecEqSupported env = true)
+    (s : String) : (mkStrDecEqReflExpr (md := md) s).constsResolve env = true := by
+  unfold strDecEqSupported at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hstr, hdt⟩, heq⟩, hrefl⟩ := h
+  obtain ⟨_, hStrName, _, _, _, _, _, _⟩ := constsResolve_strLit_of_supported hstr
+  have hsl := constsResolve_strLit_expr hstr s
+  unfold mkStrDecEqReflExpr
+  simp only [Expr.constsResolve, Bool.and_eq_true]
+  exact ⟨⟨hdt, ⟨⟨⟨heq, hStrName⟩, hsl⟩, hsl⟩⟩, ⟨⟨hrefl, hStrName⟩, hsl⟩⟩
 
 theorem constsResolve_natOpResult {env : Env md} {c : Key md} {a b : Nat} {r : Expr md}
     (hguard : natOpGuard env c = true) (hres : natOpResult c a b = some r) :

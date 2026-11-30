@@ -1091,6 +1091,8 @@ def kernelPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (op : KernelPrimO
     match unwrapStreamParam enums pa with
     | some aE =>
       if resultTy == .field then some (callE op.qualifiedCall [aE])
+      else if resultTy == limbsTy then
+        some (callE "KernelPrim::klimbs_of_field" [callE op.qualifiedCall [aE]])
       else if resultTy == Lower.objTy then some (Lower.natE (callE op.qualifiedCall [aE]))
       else none
     | none => none
@@ -1103,6 +1105,9 @@ def kernelPrimAdaptedBody (enums : List Aiur.Generic.EnumDecl) (op : KernelPrimO
     | some tE =>
       if cpTy == .field then
         wrapStreamResult enums resultTy (callE op.qualifiedCall [vE cp, tE])
+      else if cpTy == limbsTy then
+        wrapStreamResult enums resultTy
+          (callE op.qualifiedCall [callE "KernelPrim::klimbs_to_field" [vE cp], tE])
       else if cpTy == Lower.objTy then
         let raw := "_kp_cp_" ++ cp
         (wrapStreamResult enums resultTy (callE op.qualifiedCall [vE raw, tE])).map
@@ -1737,8 +1742,11 @@ private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
           simp [callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
         · split at h
           · injection h with h; subst h
-            simp [Lower.natE, Lower.mk, callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
-          · cases h
+            simp [callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
+          · split at h
+            · injection h with h; subst h
+              simp [Lower.natE, Lower.mk, callE, isPlainExpr, isPlainList, unwrapStreamParam_plain ha]
+            · cases h
     · cases h
   | strUtf8Valid =>
     rcases params with _ | ⟨pa, _ | _⟩ <;> simp only [kernelPrimAdaptedBody] at h
@@ -1764,11 +1772,14 @@ private theorem kernelPrimAdaptedBody_plain {enums : List Aiur.Generic.EnumDecl}
         · exact wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
             unwrapStreamParam_plain ht]) h
         · split at h
-          · rcases Option.map_eq_some_iff.mp h with ⟨out, hr, rfl⟩
-            have ho := wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
-              unwrapStreamParam_plain ht]) hr
-            simp [isPlainExpr, vE, ho]
-          · cases h
+          · exact wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
+              unwrapStreamParam_plain ht]) h
+          · split at h
+            · rcases Option.map_eq_some_iff.mp h with ⟨out, hr, rfl⟩
+              have ho := wrapStreamResult_plain (by simp [callE, vE, isPlainExpr, isPlainList,
+                unwrapStreamParam_plain ht]) hr
+              simp [isPlainExpr, vE, ho]
+            · cases h
     · cases h
 
 /-- Every function body produced by `kernelPrimOpBody` is strictly plain (`isPlainExpr = true`). -/
