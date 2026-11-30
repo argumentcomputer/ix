@@ -30,8 +30,15 @@ path = ".."
 
 # Warnings in this package's own modules are errors (matching `Models/KernelBridge`).
 # `lake build --wfail` would also fail on the deprecation warnings IxCC's modules emit today.
+# Single-source IxVM circuit modules (`IxCCAiur.IxVM.*`) live under
+# `IxCCAiur/IxVM/` inside the `IxCCAiur` library; `IxCCAiur.IxVM.Soundness` is
+# imported by `IxCCAiur.Audit`, `IxCCAiur.IxVM.Fixtures` is listed as a root so
+# its `#guard` suite runs on every `lake -d IxCCAiur build`, and
+# `IxCCAiur.IxVM.Schedule` (which imports root `Ix.Compile.CircuitContract`) is
+# intentionally omitted from `roots` and compiled only from the root workspace.
 [[lean_lib]]
 name = "IxCCAiur"
+roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
