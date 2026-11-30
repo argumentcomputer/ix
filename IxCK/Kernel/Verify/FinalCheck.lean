@@ -54,10 +54,10 @@ theorem FinalCapsMatch.mkFinalEnvWithPrim {prim : PrimEnable} {final : FinalTrie
   unfold mkFinalEnvWithPrim FinalCapsMatch
   refine ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag,
     fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
-  · simp only [hi, ↓reduceIte]; exact intCtorsSupportedIdx_eq hag
-  · simp only [hb, ↓reduceIte]; exact boolCtorsSupportedIdx_eq hag
-  · simp only [hs, ↓reduceIte]; exact strToBASupportedIdx_eq hag
-  · simp only [hs, ↓reduceIte]; exact strDecEqSupportedIdx_eq hag
+  · dsimp only at hi ⊢; rw [if_pos hi]; exact intCtorsSupportedIdx_eq hag
+  · dsimp only at hb ⊢; rw [if_pos hb]; exact boolCtorsSupportedIdx_eq hag
+  · dsimp only at hs ⊢; rw [if_pos hs]; exact strToBASupportedIdx_eq hag
+  · dsimp only at hs ⊢; rw [if_pos hs]; exact strDecEqSupportedIdx_eq hag
 
 theorem FinalCapsMatch.refresh {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
@@ -136,6 +136,39 @@ theorem PrimOpsPreserved.append_of_guard {p : PrimEnable} {env : Env md}
     exact EnvExt.find?_append_of_fresh (fun c hc heq =>
       keyIsEnabledPrimOpFO_not_str (hall c hc) hs (heq ▸ hk))
 
+private theorem keyIsEnabledPrimOpFO_role_of_all {p : PrimEnable} {r : Role}
+    (h : keyIsEnabledPrimOpFO ⟨true, true, true, true⟩ (.role r : Key md) = false) :
+    keyIsEnabledPrimOpFO p (.role r : Key md) = false := by
+  rcases p with ⟨bi, bb, bs, _⟩
+  unfold keyIsEnabledPrimOpFO at h ⊢
+  dsimp only at h ⊢
+  simp only [Bool.true_and] at h
+  split at h
+  · exact nomatch h
+  · split at h
+    · exact nomatch h
+    · split at h
+      · exact nomatch h
+      · rename_i hA hB hC
+        simp only [Bool.not_eq_true] at hA hB hC
+        simp only [hA, hB, hC, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+
+private theorem constListTouchesPrimOpFO_of_all {p : PrimEnable} {cis : List (ConstantInfo md)}
+    (h : constListTouchesPrimOpFO ⟨true, true, true, true⟩ cis = false) :
+    constListTouchesPrimOpFO p cis = false := by
+  induction cis with
+  | nil => rfl
+  | cons c cs ih =>
+    unfold constListTouchesPrimOpFO at h ⊢
+    obtain ⟨h1, h2⟩ := Bool.or_eq_false_iff.mp h
+    rw [ih h2, Bool.or_false]
+    cases hn : c.name with
+    | role r =>
+      rw [hn] at h1
+      exact keyIsEnabledPrimOpFO_role_of_all (r := r) h1
+    | id _ => rfl
+    | aux _ _ => rfl
+
 theorem PrimOpsPreserved.cons_stdAxiom {p : PrimEnable} {env : Env md} {cvA : ConstantVal md}
     (hstd : stdAxiomOk env cvA = true) :
     PrimOpsPreserved p env ⟨.axiomInfo cvA :: env.consts⟩ := by
@@ -148,20 +181,15 @@ theorem PrimOpsPreserved.cons_stdAxiom {p : PrimEnable} {env : Env md} {cvA : Co
       · exact nomatch hstd
   have hkf : keyIsEnabledPrimOpFO p cvA.name = false := by
     rcases hne with h1 | h2
-    · rw [h1]; unfold keyIsEnabledPrimOpFO propextName roleKey Role.toIdx; simp
-    · rw [h2]; unfold keyIsEnabledPrimOpFO choiceName roleKey Role.toIdx; simp
+    · rw [h1]; exact keyIsEnabledPrimOpFO_role_of_all (r := .propext) rfl
+    · rw [h2]; exact keyIsEnabledPrimOpFO_role_of_all (r := .choice) rfl
   exact PrimOpsPreserved.cons_of_guard (by simp [ConstantInfo.name, ConstantInfo.toConstantVal, hkf])
 
 theorem PrimOpsPreserved.basis {p : PrimEnable} {env env' : Env md} {kind : BasisKind}
     (hrev : env'.consts = kind.declsA.reverse ++ env.consts) :
     PrimOpsPreserved p env env' := by
-  have hkf : constListTouchesPrimOpFO p kind.declsA.reverse = false := by
-    cases kind <;>
-      simp [BasisKind.declsA, eqA, eqReflA, eqRecA, natA, natZeroA, natSuccA, natRecA,
-        punitA, punitUnitA, punitRecA, emptyA, emptyRecA, falseA, falseRecA,
-        quotA, quotMkA, quotLiftA, quotIndA, quotSoundA,
-        constListTouchesPrimOpFO, ConstantInfo.name, ConstantInfo.toConstantVal,
-        keyIsEnabledPrimOpFO, roleKey, Role.toIdx]
+  have hkf : constListTouchesPrimOpFO p kind.declsA.reverse = false :=
+    constListTouchesPrimOpFO_of_all (by cases kind <;> rfl)
   have hEq : env' = ⟨kind.declsA.reverse ++ env.consts⟩ := by
     cases env'; simp only [Env.mk.injEq]; exact hrev
   rw [hEq]
@@ -846,7 +874,7 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
             split at hr
             · by_cases hnb : addedNoBackAuxIdx ctx.trie limit (e2.consts.take k) = true
               case neg => simp [hnb] at hr
-              simp only [hnb, Bool.not_true, Bool.false_eq_true, Bool.false_or] at hr
+              simp only [hnb, Bool.not_true, Bool.false_or] at hr
               by_cases hpr : (ctx.prim.any && constListTouchesPrimOpFO ctx.prim (e2.consts.take k)) = true
               · rw [if_pos hpr] at hr; exact nomatch hr
               rw [if_neg hpr] at hr
@@ -1689,7 +1717,7 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
         · rw [if_pos hdrop] at hfin
           by_cases hnb : addedNoBackAuxIdx ctx.trie limit (e2.consts.take k) = true
           case neg => simp [hnb] at hfin
-          simp only [hnb, Bool.not_true, Bool.false_eq_true, Bool.false_or] at hfin
+          simp only [hnb, Bool.not_true, Bool.false_or] at hfin
           by_cases hpr : (ctx.prim.any && constListTouchesPrimOpFO ctx.prim (e2.consts.take k)) = true
           · rw [if_pos hpr] at hfin; exact nomatch hfin
           rw [if_neg hpr] at hfin

@@ -1201,6 +1201,7 @@ private theorem step_sim_extractNat {env : Env md} {ctx : FinalEnv md} {fuel : N
   | none =>
     try dsimp only
     rw [(ih.whnf d e he).1]
+    cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d e <;> rfl
 
 private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : Nat}
     (ih : CoreFinalSim env ctx fuel) :
@@ -1215,12 +1216,18 @@ private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : N
     rw [h1] at he
     have ha : a.constsResolve env = true := (Bool.and_eq_true _ _ |>.mp he).2
     rw [ih.extractNat d a ha]
+    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+    | error _ => rfl
+    | ok optN => cases optN <;> rfl
   | negSucc a =>
     try dsimp only
     have h1 := matchIntCtorFO_negSucc hm
     rw [h1] at he
     have ha : a.constsResolve env = true := (Bool.and_eq_true _ _ |>.mp he).2
     rw [ih.extractNat d a ha]
+    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+    | error _ => rfl
+    | ok optN => cases optN <;> rfl
   | none =>
     try dsimp only
     obtain ⟨hwEq, hwRes⟩ := ih.whnf d e he
@@ -1235,10 +1242,16 @@ private theorem step_sim_extractInt {env : Env md} {ctx : FinalEnv md} {fuel : N
         try dsimp only
         rw [matchIntCtorFO_ofNat hmw] at hwR
         rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp hwR).2]
+        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        | error _ => rfl
+        | ok optN => cases optN <;> rfl
       | negSucc a =>
         try dsimp only
         rw [matchIntCtorFO_negSucc hmw] at hwR
         rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp hwR).2]
+        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        | error _ => rfl
+        | ok optN => cases optN <;> rfl
       | none => rfl
 
 private theorem step_sim_extractBvOfNat {env : Env md} {ctx : FinalEnv md}
@@ -1256,6 +1269,9 @@ private theorem step_sim_extractBvOfNat {env : Env md} {ctx : FinalEnv md}
     rw [matchBvOfNatFO_some hm] at he
     simp only [Expr.constsResolve, Bool.and_eq_true] at he
     rw [ih.extractNat d p.width he.1.2, ih.extractNat d p.val he.2]
+    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d p.width with
+    | error _ => rfl
+    | ok optW => cases optW <;> rfl
   | none =>
     try dsimp only
     obtain ⟨hwcEq, hwcRes⟩ := ih.whnfCore d e he
@@ -1271,6 +1287,9 @@ private theorem step_sim_extractBvOfNat {env : Env md} {ctx : FinalEnv md}
         rw [matchBvOfNatFO_some hmw] at hw1R
         simp only [Expr.constsResolve, Bool.and_eq_true] at hw1R
         rw [ih.extractNat d p.width hw1R.1.2, ih.extractNat d p.val hw1R.2]
+        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d p.width with
+        | error _ => rfl
+        | ok optW => cases optW <;> rfl
       | none =>
         try dsimp only
         rw [unfoldDefinitionFinal_eq hfa hw1R, unfoldDefinitionIdx_eq hag]
@@ -1292,6 +1311,9 @@ private theorem step_sim_extractChar {env : Env md} {ctx : FinalEnv md}
     try dsimp only
     rw [matchCharOfNatFO_some hm] at he
     rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp he).2]
+    cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+    | error _ => rfl
+    | ok optCp => cases optCp <;> rfl
   | none =>
     try dsimp only
     obtain ⟨hwcEq, hwcRes⟩ := ih.whnfCore d e he
@@ -1306,6 +1328,9 @@ private theorem step_sim_extractChar {env : Env md} {ctx : FinalEnv md}
         try dsimp only
         rw [matchCharOfNatFO_some hmw] at hw1R
         rw [ih.extractNat d a (Bool.and_eq_true _ _ |>.mp hw1R).2]
+        cases extractNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d a with
+        | error _ => rfl
+        | ok optCp => cases optCp <;> rfl
       | none =>
         try dsimp only
         have hUnf : (match unfoldDefinitionFinal ctx w1 with

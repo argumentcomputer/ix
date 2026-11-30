@@ -900,7 +900,7 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
         have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
           mkFinalTrie_agree planned
         have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnvWithPrim p hag0
+          FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
         have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
           NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
         obtain ⟨_, _, _, _, _, _, _, _, hm'⟩ := execInterleavedFinalLoop_envModelT V hAsm steps hwit
