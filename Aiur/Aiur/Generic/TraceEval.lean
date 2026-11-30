@@ -57,7 +57,7 @@ def evalWithTrace [Field F] [DecidableEq F] (world : World F) (hints : SourceSem
       | .builtin op items =>
           let values ← items.mapM (evalWithTrace world hints types locals fuel)
           if let .debug message := op then emit (.message message values)
-          liftM (op.apply values)
+          liftM (op.applyWithHeap (← get) values)
       | .update paths items =>
           liftM (Update.value types paths (← items.mapM (evalWithTrace world hints types locals fuel)))
       | .record head items =>

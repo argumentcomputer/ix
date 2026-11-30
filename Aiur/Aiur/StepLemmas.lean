@@ -401,7 +401,7 @@ theorem evalExpr_builtin_iff {world : World F} {types : Types} {locals : Environ
     EvalExpr world types locals (.builtin operation exprs) before result after ↔
       ∃ values,
         EvalArgs world types locals exprs before values after ∧
-        operation.apply values = .ok result := by
+        operation.eval after values result := by
   constructor
   · intro h; cases h with | builtin items applied => exact ⟨_, items, applied⟩
   · rintro ⟨values, items, applied⟩; exact .builtin items applied

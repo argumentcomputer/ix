@@ -21,10 +21,19 @@ instance (chip : ScopedChip F) (polynomial : Polynomial F) : Decidable (ZeroEqua
 def Choice.total (chip : ScopedChip F) (choice : Aiur.Optimized.Choice) : Polynomial F :=
   choice.children.foldl (fun sum child => .add sum (chip.activation child)) (.const 0)
 
+def Choice.prefixTotal (chip : ScopedChip F) (choice : Aiur.Optimized.Choice) (arm : Nat) :
+    Polynomial F :=
+  (choice.children.take arm).foldl (fun sum child => .add sum (chip.activation child)) (.const 0)
+
 def Choice.Checked (chip : ScopedChip F) (choice : Aiur.Optimized.Choice) : Prop :=
   ZeroEquation chip (.sub (Choice.total chip choice) (chip.activation choice.parent)) ∧
-  ∀ i j : Fin choice.children.length, j < i →
-    ZeroEquation chip (.mul (chip.activation choice.children[i]) (chip.activation choice.children[j]))
+  ((∀ i : Fin choice.children.length,
+      ZeroEquation chip (.mul (chip.activation choice.children[i])
+        (.sub (chip.activation choice.children[i]) (.const 1))) ∧
+      (i.val = 0 ∨ ZeroEquation chip (.mul (chip.activation choice.children[i])
+        (Choice.prefixTotal chip choice i.val)))) ∨
+   (∀ i j : Fin choice.children.length, j < i →
+      ZeroEquation chip (.mul (chip.activation choice.children[i]) (chip.activation choice.children[j]))))
 
 instance (chip : ScopedChip F) (choice : Aiur.Optimized.Choice) : Decidable (Choice.Checked chip choice) := by
   unfold Choice.Checked
@@ -104,15 +113,118 @@ theorem zero (checked : Certificate chip) (valid : chip.ValidAssignment rom assi
     rw [scope, checked.1.denote, same.denote] at satisfied
     simpa only [Scalar.Circuit.ArithExpr.denote, one_mul] using satisfied
 
+private theorem prefixTotal_denote (choice : Aiur.Optimized.Choice) :
+    ∀ (arm : Nat) (hle : arm ≤ choice.children.length),
+      (Choice.prefixTotal chip choice arm).denote assignment =
+        ∑ i : Fin arm, (chip.activation (choice.children[i.val]'(lt_of_lt_of_le i.isLt hle))).denote assignment
+  | 0, _ => by simp [Choice.prefixTotal, Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote]
+  | arm + 1, hle => by
+    have hlt : arm < choice.children.length := hle
+    have htake : choice.children.take (arm + 1) = choice.children.take arm ++ [choice.children[arm]] :=
+      List.take_succ_eq_append_getElem hlt
+    unfold Choice.prefixTotal
+    rw [htake, List.foldl_append, List.foldl_cons, List.foldl_nil]
+    change (Choice.prefixTotal chip choice arm).denote assignment +
+      (chip.activation choice.children[arm]).denote assignment = _
+    rw [prefixTotal_denote choice arm (Nat.le_of_lt hlt)]
+    symm
+    simpa using Fin.sum_univ_castSucc
+      (fun i : Fin (arm + 1) =>
+        (chip.activation (choice.children[i.val]'(lt_of_lt_of_le i.isLt hle))).denote assignment)
+
 theorem exclusive (checked : Certificate chip) (valid : chip.ValidAssignment rom assignment)
     {choice : Aiur.Optimized.Choice} (member : choice ∈ chip.choices.toList)
     (i j : Fin choice.children.length) (different : i ≠ j) :
     (chip.activation choice.children[i]).denote assignment *
       (chip.activation choice.children[j]).denote assignment = 0 := by
-  rcases lt_or_gt_of_ne different with less | greater
-  · simpa only [Scalar.Circuit.ArithExpr.denote, mul_comm] using
-      checked.zero valid ((checked.2.1 choice member).2 j i less)
-  · exact checked.zero valid ((checked.2.1 choice member).2 i j greater)
+  rcases (checked.2.1 choice member).2 with hpref | hpair
+  · have hbool (k : Nat) (hk : k < choice.children.length) :
+        (chip.activation choice.children[k]).denote assignment = 0 ∨
+        (chip.activation choice.children[k]).denote assignment = 1 := by
+      have hz := checked.zero valid (hpref ⟨k, hk⟩).1
+      change (chip.activation choice.children[k]).denote assignment *
+        ((chip.activation choice.children[k]).denote assignment - 1) = 0 at hz
+      rcases mul_eq_zero.mp hz with h0 | h1
+      · exact Or.inl h0
+      · exact Or.inr (sub_eq_zero.mp h1)
+    have hprod (k : Nat) (hk : k < choice.children.length) :
+        (chip.activation choice.children[k]).denote assignment *
+          ∑ m : Fin k, (chip.activation (choice.children[m.val]'(lt_trans m.isLt hk))).denote assignment = 0 := by
+      rcases (hpref ⟨k, hk⟩).2 with hk0 | hpeq
+      · subst hk0; simp
+      · have hz := checked.zero valid hpeq
+        change (chip.activation choice.children[k]).denote assignment *
+          (Choice.prefixTotal chip choice k).denote assignment = 0 at hz
+        rwa [prefixTotal_denote choice k (Nat.le_of_lt hk)] at hz
+    have hind : ∀ n (hle : n ≤ choice.children.length),
+        (∑ m : Fin n, (chip.activation (choice.children[m.val]'(lt_of_lt_of_le m.isLt hle))).denote assignment = 0 ∨
+         ∑ m : Fin n, (chip.activation (choice.children[m.val]'(lt_of_lt_of_le m.isLt hle))).denote assignment = 1) ∧
+        (∀ a b : Fin n, a ≠ b →
+          (chip.activation (choice.children[a.val]'(lt_of_lt_of_le a.isLt hle))).denote assignment *
+          (chip.activation (choice.children[b.val]'(lt_of_lt_of_le b.isLt hle))).denote assignment = 0) ∧
+        (∑ m : Fin n, (chip.activation (choice.children[m.val]'(lt_of_lt_of_le m.isLt hle))).denote assignment = 0 →
+          ∀ m : Fin n, (chip.activation (choice.children[m.val]'(lt_of_lt_of_le m.isLt hle))).denote assignment = 0) := by
+      intro n
+      induction n with
+      | zero =>
+        intro _
+        exact ⟨Or.inl (by simp), fun a => a.elim0, fun _ m => m.elim0⟩
+      | succ n ih =>
+        intro hle
+        obtain ⟨hsumN, hexclN, hzeroN⟩ := ih (Nat.le_of_succ_le hle)
+        have hnLt : n < choice.children.length := hle
+        have hbn := hbool n hnLt
+        have hpn := hprod n hnLt
+        have hsumSucc :
+            ∑ m : Fin (n + 1), (chip.activation (choice.children[m.val]'(lt_of_lt_of_le m.isLt hle))).denote assignment =
+            (∑ m : Fin n, (chip.activation (choice.children[m.val]'(lt_trans m.isLt hnLt))).denote assignment) +
+              (chip.activation choice.children[n]).denote assignment := by
+          simpa using Fin.sum_univ_castSucc
+            (fun m : Fin (n + 1) =>
+              (chip.activation (choice.children[m.val]'(lt_of_lt_of_le m.isLt hle))).denote assignment)
+        rcases hbn with hn0 | hn1
+        · refine ⟨?_, ?_, ?_⟩
+          · rw [hsumSucc, hn0, add_zero]; exact hsumN
+          · intro a b hne
+            by_cases ha : a.val < n
+            · by_cases hb : b.val < n
+              · exact hexclN ⟨a.val, ha⟩ ⟨b.val, hb⟩ (fun h => hne (Fin.ext (Fin.mk.inj h)))
+              · have hbEq : b.val = n := by omega
+                have hget : choice.children[b.val]'(lt_of_lt_of_le b.isLt hle) = choice.children[n]'hnLt := by
+                  simp [hbEq]
+                rw [hget, hn0, mul_zero]
+            · have haEq : a.val = n := by omega
+              have hget : choice.children[a.val]'(lt_of_lt_of_le a.isLt hle) = choice.children[n]'hnLt := by
+                simp [haEq]
+              rw [hget, hn0, zero_mul]
+          · intro htot m
+            rw [hsumSucc, hn0, add_zero] at htot
+            by_cases hm : m.val < n
+            · exact hzeroN htot ⟨m.val, hm⟩
+            · have hmEq : m.val = n := by omega
+              have hget : choice.children[m.val]'(lt_of_lt_of_le m.isLt hle) = choice.children[n]'hnLt := by
+                simp [hmEq]
+              rw [hget, hn0]
+        · have hprevZero :
+              ∑ m : Fin n, (chip.activation (choice.children[m.val]'(lt_trans m.isLt hnLt))).denote assignment = 0 := by
+            simpa [hn1] using hpn
+          have hallPrev := hzeroN hprevZero
+          refine ⟨Or.inr (by rw [hsumSucc, hprevZero, zero_add, hn1]), ?_, ?_⟩
+          · intro a b hne
+            by_cases ha : a.val < n
+            · rw [hallPrev ⟨a.val, ha⟩, zero_mul]
+            · have hb : b.val < n := by
+                have hneV : a.val ≠ b.val := fun h => hne (Fin.ext h)
+                omega
+              rw [hallPrev ⟨b.val, hb⟩, mul_zero]
+          · intro htot
+            rw [hsumSucc, hprevZero, zero_add, hn1] at htot
+            exact False.elim (one_ne_zero htot)
+    exact (hind choice.children.length (le_refl _)).2.1 i j different
+  · rcases lt_or_gt_of_ne different with less | greater
+    · simpa only [Scalar.Circuit.ArithExpr.denote, mul_comm] using
+        checked.zero valid (hpair j i less)
+    · exact checked.zero valid (hpair i j greater)
 
 private theorem total_denote (choice : Aiur.Optimized.Choice) :
     (Choice.total chip choice).denote assignment =

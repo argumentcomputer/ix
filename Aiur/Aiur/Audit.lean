@@ -466,13 +466,14 @@ info: @Generic.Specialized.native_evalCall_iff : ∀ {F : Type} {entries : List 
 info: @Generic.Specialized.heap_complete : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F] {s : Generic.Source F}
   {entries : List String} {name : String} {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
   (q : Generic.Specialized s entries),
-  name ∈ entries →
-    ∀ {system : Circuit.System F},
-      Circuit.compile q.program = Except.ok system →
-        Generic.SourceSemantics.EvalFn s.world name args [] value heap →
-          ∀ (encode : ℕ → F),
-            (∀ (i j : ℕ), i < List.length heap → j < List.length heap → encode i = encode j → i = j) →
-              Circuit.EncodedEntryDerives system name (entryValues args) (Value.mapAddress encode value)
+  q.program.ptrEqFree = true →
+    name ∈ entries →
+      ∀ {system : Circuit.System F},
+        Circuit.compile q.program = Except.ok system →
+          Generic.SourceSemantics.EvalFn s.world name args [] value heap →
+            ∀ (encode : ℕ → F),
+              (∀ (i j : ℕ), i < List.length heap → j < List.length heap → encode i = encode j → i = j) →
+                Circuit.EncodedEntryDerives system name (entryValues args) (Value.mapAddress encode value)
 -/
 #guard_msgs in
 #check @Aiur.Generic.Specialized.heap_complete
@@ -586,11 +587,12 @@ info: @Generic.Compiled.native_entry_iff : ∀ {F : Type} [inst : Field F] [inst
 info: @Generic.Compiled.heap_complete : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F] {s : Generic.Source F}
   {entries : List String} {name : String} {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
   {q : Generic.Specialized s entries} (c : Generic.Compiled q),
-  name ∈ entries →
-    Generic.SourceSemantics.EvalFn s.world name args [] value heap →
-      ∀ (encode : ℕ → F),
-        (∀ (i j : ℕ), i < List.length heap → j < List.length heap → encode i = encode j → i = j) →
-          Circuit.EncodedEntryDerives c.system name (entryValues args) (Value.mapAddress encode value)
+  q.program.ptrEqFree = true →
+    name ∈ entries →
+      Generic.SourceSemantics.EvalFn s.world name args [] value heap →
+        ∀ (encode : ℕ → F),
+          (∀ (i j : ℕ), i < List.length heap → j < List.length heap → encode i = encode j → i = j) →
+            Circuit.EncodedEntryDerives c.system name (entryValues args) (Value.mapAddress encode value)
 -/
 #guard_msgs in
 #check @Aiur.Generic.Compiled.heap_complete
@@ -713,13 +715,15 @@ info: @Optimized.GenericArtifact.native_entry_iff : ∀ {F : Type} [inst : Field
 /--
 info: @Optimized.GenericArtifact.heap_complete : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F]
   {source : Generic.Source F} {entries : List String} {prepared : Generic.Specialized source entries}
-  (compiled : Optimized.GenericArtifact prepared) {name : String},
-  name ∈ entries →
-    ∀ {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F},
-      Generic.SourceSemantics.EvalFn source.world name args [] value heap →
-        ∀ (encode : ℕ → F),
-          (∀ (i j : ℕ), i < List.length heap → j < List.length heap → encode i = encode j → i = j) →
-            Circuit.EncodedEntryDerives compiled.system name (entryValues args) (Value.mapAddress encode value)
+  (compiled : Optimized.GenericArtifact prepared),
+  prepared.program.ptrEqFree = true →
+    ∀ {name : String},
+      name ∈ entries →
+        ∀ {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F},
+          Generic.SourceSemantics.EvalFn source.world name args [] value heap →
+            ∀ (encode : ℕ → F),
+              (∀ (i j : ℕ), i < List.length heap → j < List.length heap → encode i = encode j → i = j) →
+                Circuit.EncodedEntryDerives compiled.system name (entryValues args) (Value.mapAddress encode value)
 -/
 #guard_msgs in
 #check @Aiur.Optimized.GenericArtifact.heap_complete
@@ -816,12 +820,13 @@ info: @Optimized.GenericArtifact.check_sound : ∀ {F : Type} [inst : Field F] [
 info: @Optimized.ModulesArtifact.check_complete : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F] {name : String}
   {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F} [inst_2 : Fintype F]
   {program : Modules.Program F} {prepared : Modules.Prepared program} (compiled : Optimized.ModulesArtifact prepared),
-  prepared.EvalFn name args value heap →
-    List.length heap ≤ Fintype.card F →
-      ∃ encode wires output rom rows,
-        DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
-          WireValue.decode compiled.circuit.system.enums output = some (Value.mapAddress encode value) ∧
-            compiled.check rom name wires output rows = Except.ok ()
+  compiled.specialized.program.ptrEqFree = true →
+    prepared.EvalFn name args value heap →
+      List.length heap ≤ Fintype.card F →
+        ∃ encode wires output rom rows,
+          DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
+            WireValue.decode compiled.circuit.system.enums output = some (Value.mapAddress encode value) ∧
+              compiled.check rom name wires output rows = Except.ok ()
 -/
 #guard_msgs in
 #check @Aiur.Optimized.ModulesArtifact.check_complete
@@ -833,12 +838,13 @@ info: @Optimized.ModulesArtifact.check_complete : ∀ {F : Type} [inst : Field F
 info: @Optimized.ModulesArtifact.checkMemo_complete : ∀ {F : Type} [inst : Field F] [inst_1 : DecidableEq F] {name : String}
   {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F} [inst_2 : Fintype F]
   {program : Modules.Program F} {prepared : Modules.Prepared program} (compiled : Optimized.ModulesArtifact prepared),
-  prepared.EvalFn name args value heap →
-    List.length heap ≤ Fintype.card F →
-      ∃ encode wires output rom rows,
-        DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
-          WireValue.decode compiled.circuit.system.enums output = some (Value.mapAddress encode value) ∧
-            compiled.checkMemo rom name wires output rows = Except.ok ()
+  compiled.specialized.program.ptrEqFree = true →
+    prepared.EvalFn name args value heap →
+      List.length heap ≤ Fintype.card F →
+        ∃ encode wires output rom rows,
+          DecodesValues compiled.circuit.system.enums wires (entryValues args) ∧
+            WireValue.decode compiled.circuit.system.enums output = some (Value.mapAddress encode value) ∧
+              compiled.checkMemo rom name wires output rows = Except.ok ()
 -/
 #guard_msgs in
 #check @Aiur.Optimized.ModulesArtifact.checkMemo_complete
@@ -4355,7 +4361,7 @@ info: @Generic.SourceSemantics.evalExpr_builtin_iff : ∀ {F : Type} [inst : Fie
   Generic.SourceSemantics.EvalExpr world types locals (Generic.Expr.builtin operation exprs) before result after ↔
     ∃ values,
       Generic.SourceSemantics.EvalArgs world types locals exprs before values after ∧
-        operation.apply values = Except.ok result
+        Generic.Builtin.eval after operation values result
 -/
 #guard_msgs in
 #check @Aiur.Generic.SourceSemantics.evalExpr_builtin_iff

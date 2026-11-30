@@ -158,8 +158,172 @@ def Member.PacketCertificate (id : String → Except String Nat) (g : Layout F) 
       PacketCheck g m.origin.constraints m.slotMap (fun v => (restrict g.width v).subst m.embedding)
         provided required (fun v => .var v)
 
+def vectorCheckDecidableFast (p q : List (Polynomial F))
+    (left right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify) :
+    Decidable (VectorCheck p q left right) := by
+  apply decidable_of_iff (∀ i ∈ List.range (max p.length q.length),
+    substSimpPre leftF (word p i) = substSimpPre rightF (word q i))
+  unfold VectorCheck
+  simp only [substSimpPre_eq_identical hleft hright]
+
+def packetCheckPlainDecidableFast (g : Layout F) (slotMap : Array Nat)
+    (left : Nat → Polynomial F) (provided : List (Polynomial F)) (required : List (Lookup F))
+    (right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify) :
+    Decidable (PacketCheckPlain g slotMap left provided required right) := by
+  letI : Decidable (VectorCheck g.receive provided left right) :=
+    vectorCheckDecidableFast g.receive provided left right leftF rightF hleft hright
+  letI (s : Nat) : Decidable (match bucketOf slotMap required.length s with
+      | [] =>
+          substSimpPre leftF (g.slot s).enable = .const 0 ∧
+          VectorCheck (g.slot s).args [] left right
+      | [k] =>
+          substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
+          VectorCheck (g.slot s).args (lookupAt required k).args left right
+      | _ => False) := by
+    letI : Decidable (VectorCheck (g.slot s).args [] left right) :=
+      vectorCheckDecidableFast (g.slot s).args [] left right leftF rightF hleft hright
+    letI (k : Nat) : Decidable (VectorCheck (g.slot s).args (lookupAt required k).args left right) :=
+      vectorCheckDecidableFast (g.slot s).args (lookupAt required k).args left right leftF rightF hleft hright
+    split <;> infer_instance
+  apply decidable_of_iff (
+    VectorCheck g.receive provided left right ∧
+    (∀ k ∈ List.range required.length, slotOf slotMap k < g.sends.length) ∧
+    ∀ s ∈ List.range g.sends.length,
+      match bucketOf slotMap required.length s with
+      | [] =>
+          substSimpPre leftF (g.slot s).enable = .const 0 ∧
+          VectorCheck (g.slot s).args [] left right
+      | [k] =>
+          substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
+          VectorCheck (g.slot s).args (lookupAt required k).args left right
+      | _ => False)
+  unfold PacketCheckPlain
+  refine and_congr Iff.rfl (and_congr Iff.rfl (forall_congr' fun s => imp_congr_right fun _ => ?_))
+  split
+  · simp only [substSimpPre_eq_zero hleft]
+  · simp only [substSimpPre_eq_identical hleft hright]
+  · exact Iff.rfl
+
+def packetCheckWithDecidableFast (ctx : ExclCtx F) (g : Layout F) (slotMap : Array Nat)
+    (left : Nat → Polynomial F) (provided : List (Polynomial F)) (required : List (Lookup F))
+    (right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify) :
+    Decidable (PacketCheckWith ctx g slotMap left provided required right) := by
+  letI : Decidable (VectorCheck g.receive provided left right) :=
+    vectorCheckDecidableFast g.receive provided left right leftF rightF hleft hright
+  letI (s : Nat) : Decidable (let B := bucketOf slotMap required.length s
+      match B with
+      | [] =>
+          substSimpPre leftF (g.slot s).enable = .const 0 ∧
+          VectorCheck (g.slot s).args [] left right
+      | [k] =>
+          substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
+          VectorCheck (g.slot s).args (lookupAt required k).args left right
+      | _ =>
+          (∀ k ∈ B, ctx.isBool (lookupAt required k).enable = true) ∧
+          ctx.allPairwiseExcl (B.map fun k => (lookupAt required k).enable) = true ∧
+          substSimpPre leftF (g.slot s).enable =
+            substSimpPre rightF (sum (B.map fun k => (lookupAt required k).enable)) ∧
+          ∀ w ∈ List.range (maxBucketWidth (g.slot s).args.length required B),
+            substSimpPre leftF (word (g.slot s).args w) =
+              substSimpPre rightF (sum (B.map fun k => ctx.gatedWord (lookupAt required k).enable
+                (word (lookupAt required k).args w)))) := by
+    dsimp only
+    letI : Decidable (VectorCheck (g.slot s).args [] left right) :=
+      vectorCheckDecidableFast (g.slot s).args [] left right leftF rightF hleft hright
+    letI (k : Nat) : Decidable (VectorCheck (g.slot s).args (lookupAt required k).args left right) :=
+      vectorCheckDecidableFast (g.slot s).args (lookupAt required k).args left right leftF rightF hleft hright
+    split <;> infer_instance
+  apply decidable_of_iff (
+    VectorCheck g.receive provided left right ∧
+    (∀ k ∈ List.range required.length, slotOf slotMap k < g.sends.length) ∧
+    ∀ s ∈ List.range g.sends.length,
+      let B := bucketOf slotMap required.length s
+      match B with
+      | [] =>
+          substSimpPre leftF (g.slot s).enable = .const 0 ∧
+          VectorCheck (g.slot s).args [] left right
+      | [k] =>
+          substSimpPre leftF (g.slot s).enable = substSimpPre rightF (lookupAt required k).enable ∧
+          VectorCheck (g.slot s).args (lookupAt required k).args left right
+      | _ =>
+          (∀ k ∈ B, ctx.isBool (lookupAt required k).enable = true) ∧
+          ctx.allPairwiseExcl (B.map fun k => (lookupAt required k).enable) = true ∧
+          substSimpPre leftF (g.slot s).enable =
+            substSimpPre rightF (sum (B.map fun k => (lookupAt required k).enable)) ∧
+          ∀ w ∈ List.range (maxBucketWidth (g.slot s).args.length required B),
+            substSimpPre leftF (word (g.slot s).args w) =
+              substSimpPre rightF (sum (B.map fun k => ctx.gatedWord (lookupAt required k).enable
+                (word (lookupAt required k).args w))))
+  unfold PacketCheckWith
+  refine and_congr Iff.rfl (and_congr Iff.rfl (forall_congr' fun s => imp_congr_right fun _ => ?_))
+  dsimp only
+  split
+  · simp only [substSimpPre_eq_zero hleft]
+  · simp only [substSimpPre_eq_identical hleft hright]
+  · simp only [substSimpPre_eq_identical hleft hright]
+
+def packetCheckDecidableFast (g : Layout F) (cs : List (Polynomial F)) (slotMap : Array Nat)
+    (left : Nat → Polynomial F) (provided : List (Polynomial F)) (required : List (Lookup F))
+    (right leftF rightF : Nat → Polynomial F)
+    (hleft : ∀ v, leftF v = (left v).simplify) (hright : ∀ v, rightF v = (right v).simplify)
+    (ctxOpt : Option (ExclCtx F) := none)
+    (hctx : ∀ c, ctxOpt = some c → c = ExclCtx.ofConstraints cs := by intro _ h; cases h) :
+    Decidable (PacketCheck g cs slotMap left provided required right) := by
+  unfold PacketCheck
+  split
+  · match ctxOpt, hctx with
+    | some ctx, hctx =>
+        rw [← hctx ctx rfl]
+        exact packetCheckWithDecidableFast ctx g slotMap left provided required right leftF rightF hleft hright
+    | none, _ =>
+        exact packetCheckWithDecidableFast (ExclCtx.ofConstraints cs) g slotMap left provided required
+          right leftF rightF hleft hright
+  · exact packetCheckPlainDecidableFast g slotMap left provided required right leftF rightF hleft hright
+
 instance (id : String → Except String Nat) (g : Layout F) (m : Member F) :
-    Decidable (m.PacketCertificate id g) := by unfold Member.PacketCertificate; split <;> infer_instance
+    Decidable (m.PacketCertificate id g) := by
+  unfold Member.PacketCertificate
+  cases hmsg : messages id m.origin with
+  | error _ =>
+      dsimp only
+      infer_instance
+  | ok pair =>
+      rcases pair with ⟨provided, required⟩
+      dsimp only
+      let backMap := g.backSimpMap (some m.selector)
+      let backF : Nat → Polynomial F := fun v => backMap.getD v (.var v)
+      let embTbl := m.embeddingSimpTable
+      let embF : Nat → Polynomial F := fun v => embTbl.eval v
+      let embRestrF : Nat → Polynomial F := fun v => if v < g.width then embF v else .const 0
+      have hembRestr : ∀ v, embRestrF v = ((restrict g.width v).subst m.embedding).simplify := by
+        intro v
+        dsimp only [embRestrF, embF, embTbl, restrict]
+        split
+        · exact m.embeddingSimpTable_eq v
+        · rfl
+      let hasComp := hasCompactedSlots g.sends.length m.slotMap required.length
+      let ctxOpt : Option (ExclCtx F) :=
+        if hasComp then some (ExclCtx.ofConstraints m.origin.constraints) else none
+      have hctx : ∀ c, ctxOpt = some c → c = ExclCtx.ofConstraints m.origin.constraints := by
+        intro c hc
+        dsimp only [ctxOpt] at hc
+        split at hc
+        · injection hc with hc; exact hc.symm
+        · cases hc
+      letI : Decidable (PacketCheck g m.origin.constraints m.slotMap (g.back (some m.selector))
+          provided required m.project) :=
+        packetCheckDecidableFast g m.origin.constraints m.slotMap
+          (g.back (some m.selector)) provided required m.project
+          backF m.project (g.backSimpMap_eq (some m.selector)) (fun _ => rfl) ctxOpt hctx
+      letI : Decidable (PacketCheck g m.origin.constraints m.slotMap
+          (fun v => (restrict g.width v).subst m.embedding) provided required (fun v => .var v)) :=
+        packetCheckDecidableFast g m.origin.constraints m.slotMap
+          (fun v => (restrict g.width v).subst m.embedding) provided required (fun v => .var v)
+          embRestrF (fun v => .var v) hembRestr (fun _ => rfl) ctxOpt hctx
+      infer_instance
 
 /-- Values seen by the lookup protocol, extended with zeros in absent slots,
 allowing per-member slot permutation (`C7a`) and mutually-exclusive bucket
@@ -294,6 +458,11 @@ def certify (sources : List (Chip F)) (id : String → Except String Nat) (g : L
   if hf : g.FiniteCertificate then
     if h : Certificate sources g then
       if hp : ∀ m ∈ g.members, m.PacketCertificate id g then
+        let backNoneMap := g.backSimpMap none
+        letI : Decidable (PacketCheck g [] #[] (g.back none) [] [] (fun v => .var v)) :=
+          packetCheckDecidableFast g [] #[] (g.back none) [] [] (fun v => .var v)
+            (fun v => backNoneMap.getD v (.var v)) (fun v => .var v)
+            (g.backSimpMap_eq none) (fun _ => rfl)
         if hz : PacketCheck g [] #[] (g.back none) [] [] (fun v => .var v) then
           return ⟨g, h, hf, hp, hz⟩
         else throw s!"group {g.name}: padding packet certificate failed"
