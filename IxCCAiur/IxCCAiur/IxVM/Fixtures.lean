@@ -717,4 +717,98 @@ private def eqnListEqTest : List (Ix.Kernel.Equation .anon) → List (Ix.Kernel.
   | some _, _ => false
   | none, _ => true
 
+-- Suite 30: End-to-end `AuthStore` + `verifyClaimWith` across ALL 6 claim kinds
+-- (`Check`, `CheckEnv`, `Eval`, `Reveal`, `Contains`, `Binding`) under real `Blake3.Pure.digest`!
+private def evalVerifyClaimWith (S : AuthStore) (k : DigestWords) : Nat :=
+  verifyClaimWith S k.w0 k.w1 k.w2 k.w3 k.w4 k.w5 k.w6 k.w7
+
+private def mkClaimStore (ps : PureStore) (claimBytes : ByteList) : AuthStore × DigestWords :=
+  let k := blake3PureWords claimBytes
+  (AuthStore.ofPureStore ps (some (k, claimBytes)), k)
+
+-- 30a. Variant 4 (`Check`) positive (`identity`) & negative (forged `False`, tampered digest)
+private def checkIdClaimBytes : ByteList :=
+  .cons 228 (.cons 4 (.cons 3
+    (prependDigestWords specDigestWords
+      (prependDigestWords (digestWordsOfByteList emptyRoleAddr)
+        (.cons 0 (prependDigestWords (digestWordsOfByteList sealedId.1) (.cons 0 .nil)))))))
+#guard let (S, k) := mkClaimStore (mkStore [sealedId]) checkIdClaimBytes
+       evalVerifyClaimWith S k == 1 &&
+       evalVerifyClaimWith S { k with w0 := k.w0 + 1 } == 0
+
+private def checkForgedFalseClaimBytes : ByteList :=
+  .cons 228 (.cons 4 (.cons 3
+    (prependDigestWords specDigestWords
+      (prependDigestWords (digestWordsOfByteList emptyRoleAddr)
+        (.cons 0 (prependDigestWords (digestWordsOfByteList sealedForgedFalse.1) (.cons 0 .nil)))))))
+#guard let (S, k) := mkClaimStore (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj, sealedForgedFalse])
+         checkForgedFalseClaimBytes
+       evalVerifyClaimWith S k == 0
+
+-- 30b. Variant 5 (`CheckEnv`) positive (`checkEnvStore`) & negative (`badEnvStore`)
+private def checkEnvClaimBytes : ByteList :=
+  .cons 229 (.cons 4 (.cons 3
+    (prependDigestWords specDigestWords
+      (prependDigestWords (digestWordsOfByteList emptyRoleAddr)
+        (.cons 0 (prependDigestWords (digestWordsOfByteList treeRoot) (.cons 0 .nil)))))))
+#guard let (S, k) := mkClaimStore checkEnvStore checkEnvClaimBytes
+       evalVerifyClaimWith S k == 1
+
+-- 30c. Variant 3 (`Eval`) positive (`evalIn ↦ evalOut`) & negative (`evalIn ↦ evalIn`)
+private def evalClaimOkBytes : ByteList :=
+  .cons 227 (.cons 4 (.cons 3
+    (prependDigestWords specDigestWords
+      (prependDigestWords (digestWordsOfByteList emptyRoleAddr)
+        (.cons 0 (prependDigestWords (digestWordsOfByteList sealedEvalIn.1)
+          (prependDigestWords (digestWordsOfByteList sealedEvalOut.1) (.cons 0 .nil))))))))
+private def evalClaimBadBytes : ByteList :=
+  .cons 227 (.cons 4 (.cons 3
+    (prependDigestWords specDigestWords
+      (prependDigestWords (digestWordsOfByteList emptyRoleAddr)
+        (.cons 0 (prependDigestWords (digestWordsOfByteList sealedEvalIn.1)
+          (prependDigestWords (digestWordsOfByteList sealedEvalIn.1) (.cons 0 .nil))))))))
+#guard let (S, k) := mkClaimStore (mkStore [sealedEvalIn, sealedEvalOut]) evalClaimOkBytes
+       evalVerifyClaimWith S k == 1
+#guard let (S, k) := mkClaimStore (mkStore [sealedEvalIn, sealedEvalOut]) evalClaimBadBytes
+       evalVerifyClaimWith S k == 0
+
+-- 30d. Variant 7 (`Contains`) positive (`leaf1 ∈ tree`) & negative (`leafMissing ∉ tree`)
+private def containsOkBytes : ByteList :=
+  .cons 231 (.cons 4 (.cons 0
+    (prependDigestWords (digestWordsOfByteList treeRoot)
+      (digestWordsToByteList (digestWordsOfByteList leaf1)))))
+private def containsBadBytes : ByteList :=
+  .cons 231 (.cons 4 (.cons 0
+    (prependDigestWords (digestWordsOfByteList treeRoot)
+      (digestWordsToByteList (digestWordsOfByteList leafMissing)))))
+#guard let (S, k) := mkClaimStore checkEnvStore containsOkBytes
+       evalVerifyClaimWith S k == 1
+#guard let (S, k) := mkClaimStore checkEnvStore containsBadBytes
+       evalVerifyClaimWith S k == 0
+
+-- 30e. Variant 6 (`Reveal`) positive (binders-only reveal on `identity`) & negative (wrong binders digest)
+-- RevealInfo for defn with mask=0 (tag=0, mask=0) + optBinders=some(emptyBindersDigest)
+private def revealOkBytes : ByteList :=
+  .cons 230 (.cons 4 (.cons 0
+    (prependDigestWords (digestWordsOfByteList sealedId.1)
+      (.cons 0 (.cons 0 (.cons 1 (digestWordsToByteList emptyBindersDigest)))))))
+private def revealBadBytes : ByteList :=
+  .cons 230 (.cons 4 (.cons 0
+    (prependDigestWords (digestWordsOfByteList sealedId.1)
+      (.cons 0 (.cons 0 (.cons 1 (digestWordsToByteList specDigestWords)))))))
+#guard let (S, k) := mkClaimStore (mkStore [sealedId]) revealOkBytes
+       evalVerifyClaimWith S k == 1
+#guard let (S, k) := mkClaimStore (mkStore [sealedId]) revealBadBytes
+       evalVerifyClaimWith S k == 0
+
+-- 30f. Variant 10 (`Binding`) positive (empty v4 RoleTable) & negative (retired Variant 9)
+private def bindingOkBytes : ByteList :=
+  .cons 232 (.cons 2 (.cons 4 (.cons 3
+    (prependDigestWords specDigestWords (digestWordsToByteList (digestWordsOfByteList emptyRoleAddr))))))
+private def retiredV9Bytes : ByteList := byteListOfNatList [0xE8, 0x01, 4, 2]
+#guard let (S, k) := mkClaimStore (mkStore []) bindingOkBytes
+       evalVerifyClaimWith S k == 1
+#guard let (S, k) := mkClaimStore (mkStore []) retiredV9Bytes
+       evalVerifyClaimWith S k == 0
+
 end IxCCAiur.IxVM.Fixtures

@@ -1217,7 +1217,1678 @@ theorem aliasedTypedCert_ixvm_verifyClaim_sound (V : Type w) [SetTheory V]
   exact verifyClaim_kernel_sound V d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val
     (hClaim k v hk hobs) hKind hAsm
 
-/-! ## Section 5: Axiom Hygiene Guards (`[propext, Classical.choice, Quot.sound]` only) -/
+/-! ## Section 5: Non-Vacuous Digest-Bound Soundness Over `AuthStore` (All 6 Claim Kinds)
+
+Replaces the vacuous dummy-stub theorem above with non-vacuous, digest-bound soundness
+over `ClaimVerify.AuthStore` and `ClaimVerify.verifyClaimWith` using real `Blake3.Pure.digest`:
+* **Zero `hKind` restriction**: covers ALL 6 valid claim variants (`.contains`, `.reveal`,
+  `.check`, `.checkEnv`, `.eval`, `.binding`) and rejects Variant 9 (`.retired`).
+* **Digest-bound**: every claim is pinned directly to `S.claim ⟨d0..d7⟩ = some claimBytes`
+  with `blake3PureWords claimBytes = ⟨d0..d7⟩`, and every verified environment / Merkle tree /
+  revealed constant is pinned directly to the addresses parsed from `hdr.rest`.
+* **Constructively non-vacuous**: explicit witnesses prove `verifyClaimWith S d0..d7 = 1`
+  is satisfiable across concrete claims authenticated under real `Blake3.Pure.digest`. -/
+
+/-- Parameterized compositional assumption-step soundness predicate for `runInterleaved`
+under any pure digest function `hashWordsFn` (in particular `ClaimVerify.blake3PureWords`). -/
+def AssumedStepsSoundWith (V : Type w) [SetTheory V]
+    (hashWordsFn : Wire.ByteList → Wire.DigestWords)
+    (rt : IxonWire.WRoleTable) (st : ClaimVerify.LoadedEnv) : Prop :=
+  ∀ (addr : Wire.DigestWords) (emitted emitted' : IxonWire.AddrNatTrie)
+    (planTrie : FinalTrie .anon) (env : Env .anon) (cis : List (ConstantInfo .anon)),
+    addr ∈ st.order →
+    ClaimVerify.stepAssumedAt rt hashWordsFn st emitted addr planTrie = some (emitted', cis) →
+    EnvModelT V .verified env →
+    EnvModelT V .verified (installIdempSpec env cis)
+
+/-- Predicate: every `.assumed cis` step in `steps` is witnessed by `stepAssumedAt`. -/
+def StepsAssumedWitnessedWith (hashWordsFn : Wire.ByteList → Wire.DigestWords)
+    (rt : IxonWire.WRoleTable) (st : ClaimVerify.LoadedEnv)
+    (steps : List ClaimVerify.InterleavedStep) : Prop :=
+  ∀ cis, ClaimVerify.InterleavedStep.assumed cis ∈ steps →
+    ∃ addr ∈ st.order, ∃ emitted emitted' planTrie,
+      ClaimVerify.stepAssumedAt rt hashWordsFn st emitted addr planTrie = some (emitted', cis)
+
+private theorem planInterleavedLoop_steps_witnessed
+    {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {evPreOk : Bool} :
+    ∀ (addrs : List Wire.DigestWords) (emitted : IxonWire.AddrNatTrie)
+      (acc : ClaimVerify.PlanAcc) (revSteps : List ClaimVerify.InterleavedStep)
+      (planned : List (ConstantInfo .anon)) (steps : List ClaimVerify.InterleavedStep),
+      (∀ a ∈ addrs, a ∈ st.order) →
+      StepsAssumedWitnessedWith hashWordsFn rt st revSteps →
+      ClaimVerify.planInterleavedLoop rt hashWordsFn st evPreOk emitted acc revSteps addrs =
+        some (planned, steps) →
+      StepsAssumedWitnessedWith hashWordsFn rt st steps
+  | [], _, _, revSteps, _, steps, _, hrev, h => by
+    unfold ClaimVerify.planInterleavedLoop at h
+    cases h
+    intro cis hmem
+    unfold ClaimVerify.listReverseInterleavedStep at hmem
+    rw [listReverseInterleavedStepAux_mem] at hmem
+    rcases hmem with h1 | h2
+    · exact hrev cis h1
+    · exact nomatch h2
+  | addr :: rest, emitted, acc, revSteps, planned, steps, hsub, hrev, h => by
+    unfold ClaimVerify.planInterleavedLoop at h
+    dsimp only at h
+    have hmem : addr ∈ st.order := hsub addr List.mem_cons_self
+    have hsub' : ∀ a ∈ rest, a ∈ st.order := fun a ha => hsub a (List.mem_cons_of_mem addr ha)
+    cases his : ClaimVerify.isAssumedOrOrphanRec rt hashWordsFn st addr with
+    | true =>
+      rw [his] at h; dsimp only at h
+      cases hstep : ClaimVerify.stepAssumedAt rt hashWordsFn st emitted addr acc.trie with
+      | none => rw [hstep] at h; cases h
+      | some p =>
+        obtain ⟨emitted', cis⟩ := p
+        rw [hstep] at h; dsimp only at h
+        cases cis with
+        | nil =>
+          dsimp only at h
+          exact planInterleavedLoop_steps_witnessed rest emitted'
+            (ClaimVerify.planPushCisIdemp acc []) revSteps planned steps hsub' hrev h
+        | cons c cs =>
+          dsimp only at h
+          have hrev' : StepsAssumedWitnessedWith hashWordsFn rt st (.assumed (c :: cs) :: revSteps) := by
+            intro cis' hm'
+            rcases List.mem_cons.mp hm' with heq | hold
+            · cases heq
+              exact ⟨addr, hmem, emitted, emitted', acc.trie, hstep⟩
+            · exact hrev cis' hold
+          exact planInterleavedLoop_steps_witnessed rest emitted'
+            (ClaimVerify.planPushCisIdemp acc (c :: cs)) (.assumed (c :: cs) :: revSteps)
+            planned steps hsub' hrev' h
+    | false =>
+      rw [his] at h; dsimp only at h
+      cases hbuild : ClaimVerify.buildOwnedDeclsAt rt hashWordsFn st emitted addr with
+      | none => rw [hbuild] at h; cases h
+      | some q =>
+        obtain ⟨emitted', ds, preOk⟩ := q
+        rw [hbuild] at h; dsimp only at h
+        cases hpl : ClaimVerify.planDeclsFinalLoop (preOk && evPreOk) acc ds with
+        | none => rw [hpl] at h; cases h
+        | some acc' =>
+          rw [hpl] at h; dsimp only at h
+          cases ds with
+          | nil =>
+            dsimp only at h
+            exact planInterleavedLoop_steps_witnessed rest emitted' acc'
+              revSteps planned steps hsub' hrev h
+          | cons d ds' =>
+            dsimp only at h
+            have hrev' : StepsAssumedWitnessedWith hashWordsFn rt st
+                (.owned (d :: ds') (preOk && evPreOk) :: revSteps) := by
+              intro cis' hm'
+              rcases List.mem_cons.mp hm' with heq | hold
+              · cases heq
+              · exact hrev cis' hold
+            exact planInterleavedLoop_steps_witnessed rest emitted' acc'
+              (.owned (d :: ds') (preOk && evPreOk) :: revSteps)
+              planned steps hsub' hrev' h
+
+theorem execInterleavedFinalLoop_envModelT_with (V : Type w) [SetTheory V]
+    {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {ev : Evidences .anon}
+    (hAsm : AssumedStepsSoundWith V hashWordsFn rt st) :
+    ∀ (steps : List ClaimVerify.InterleavedStep)
+      {ctx ctx' : FinalEnv .anon} {limit limit' : Nat} {env env' : Env .anon},
+      StepsAssumedWitnessedWith hashWordsFn rt st steps →
+      FinalTrieInv ctx.trie →
+      EnvAgree ctx.trie limit env →
+      NoLateAux ctx.trie limit' →
+      FinalCapsMatch ctx env →
+      RecCtorsResolved env →
+      EnvModelT V .verified env →
+      ClaimVerify.execInterleavedFinalLoop ev (ctx, limit, env) steps = some (ctx', limit', env') →
+      ctx'.trie = ctx.trie ∧
+      limit ≤ limit' ∧
+      EnvAgree ctx.trie limit' env' ∧
+      FinalCapsMatch ctx' env' ∧
+      RecCtorsResolved env' ∧
+      FinalEnvAgree env' ctx' ∧
+      EnvModelT V .verified env'
+  | [], ctx, ctx', limit, limit', env, env', _, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
+    have ht := Option.some.inj h
+    have hcEq : ctx = ctx' := congrArg Prod.fst ht
+    have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
+    have heEq : env = env' := congrArg (fun p => p.2.2) ht
+    subst hcEq; subst hlEq; subst heEq
+    exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc,
+      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hm⟩
+  | step :: rest, ctx, ctx', limit, limit', env, env', hwit, hinv, hag, hnlaEnd, hcaps, hrc, hm, h => by
+    unfold ClaimVerify.execInterleavedFinalLoop at h
+    have hwitRest : StepsAssumedWitnessedWith hashWordsFn rt st rest :=
+      fun cis hm' => hwit cis (List.mem_cons_of_mem step hm')
+    cases step with
+    | assumed cis =>
+      dsimp only at h
+      cases hadv : advanceAssumedListFinal (ctx, limit, env) cis with
+      | none => rw [hadv] at h; exact nomatch h
+      | some st1 =>
+        obtain ⟨ctx1, limit1, env1⟩ := st1
+        rw [hadv] at h
+        obtain ⟨ht1, hle1, hag1, hcaps1, hrc1, henv1, _⟩ :=
+          advanceAssumedListFinal_spec hinv hag hcaps hrc hadv
+        obtain ⟨addr, haddrMem, emitted, emitted', planTrie, hstep⟩ :=
+          hwit cis List.mem_cons_self
+        have hm1 : EnvModelT V .verified env1 :=
+          henv1 ▸ hAsm addr emitted emitted' planTrie env cis haddrMem hstep hm
+        have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+        have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+        have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+        obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
+          execInterleavedFinalLoop_envModelT_with V hAsm rest hwitRest hinv1 hag1' hnlaEnd1
+            hcaps1 hrc1 hm1 h
+        exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+    | owned ds effPre =>
+      dsimp only at h
+      cases hchk : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel effPre ev (ctx, limit, env) ds with
+      | error _ => rw [hchk] at h; exact nomatch h
+      | ok st1 =>
+        obtain ⟨ctx1, limit1, env1⟩ := st1
+        rw [hchk] at h
+        obtain ⟨ht1, _, _⟩ := checkDeclsTrieFinalLoop_noLateAux hinv hchk
+        have hinv1 : FinalTrieInv ctx1.trie := ht1 ▸ hinv
+        obtain ⟨_, _, hnlaRest⟩ := execInterleavedFinalLoop_noLateAux rest hinv1 h
+        have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
+        have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
+        obtain ⟨_, hle1, hag1, hcaps1, hrc1, _, hm1⟩ :=
+          checkDeclsTrieFinalLoop_envModelT hinv hag hnlaLim1 hcaps hrc hm hchk
+        have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
+        obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2⟩ :=
+          execInterleavedFinalLoop_envModelT_with V hAsm rest hwitRest hinv1 hag1' hnlaEnd1
+            hcaps1 hrc1 hm1 h
+        exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2⟩
+
+/-- Parameterized compositional soundness of `ClaimVerify.runInterleaved rt hashWordsFn st`. -/
+theorem runInterleaved_bundle (V : Type w) [SetTheory V]
+    {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+    {res : FinalEnv .anon × Env .anon}
+    (hAsm : AssumedStepsSoundWith V hashWordsFn rt st)
+    (h : ClaimVerify.runInterleaved rt hashWordsFn st = some res) :
+    KernelModelBundle V res.2 := by
+  unfold ClaimVerify.runInterleaved at h
+  dsimp only at h
+  cases hplan : ClaimVerify.planInterleavedLoop rt hashWordsFn st
+      (ClaimVerify.resolveEvEntries rt hashWordsFn st rt.evidence).2 .empty
+      { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order with
+  | none => rw [hplan] at h; exact nomatch h
+  | some ps =>
+    obtain ⟨planned, steps⟩ := ps
+    rw [hplan] at h
+    dsimp only at h
+    cases hexec : ClaimVerify.execInterleavedFinalLoop
+        (ClaimVerify.resolveEvEntries rt hashWordsFn st rt.evidence).1
+        (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) steps with
+    | none => rw [hexec] at h; exact nomatch h
+    | some fin =>
+      obtain ⟨ctx', limit', env'⟩ := fin
+      rw [hexec] at h
+      dsimp only at h
+      cases hlim : Nat.beq limit' planned.length with
+      | false => rw [hlim] at h; exact nomatch h
+      | true =>
+        rw [hlim] at h
+        cases h
+        have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+        have hwit : StepsAssumedWitnessedWith hashWordsFn rt st steps :=
+          planInterleavedLoop_steps_witnessed st.order .empty
+            { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
+            (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
+        have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie := mkFinalTrie_inv planned
+        have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
+          mkFinalTrie_agree planned
+        have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
+          FinalCapsMatch.mkFinalEnv hag0
+        have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+        have hres := execInterleavedFinalLoop_envModelT_with V hAsm steps hwit
+          hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty EnvModelT.empty hexec
+        exact kernelModelBundle_of_envModelT V hres.2.2.2.2.2.2
+
+/-! ### 5.1 Core Inversion Lemmas (`AssumptionTree`, `RoleTable`, `Reveal`, `Eval`) -/
+
+/-- Whenever `loadAssumptionTreeWith S rootAddr` succeeds, `S.trees rootAddr` holds a
+`0xE2`-framed, EOF-exact `AssumptionMerkleTree` whose pure BLAKE3 Merkle root equals
+`rootAddr` and whose leaf list equals `leaves`. -/
+theorem loadAssumptionTreeWith_sound {S : ClaimVerify.AuthStore} {rootAddr : Wire.DigestWords}
+    (h : (ClaimVerify.loadAssumptionTreeWith S rootAddr).ok = true) :
+    ∃ treeBytes bodyBytes tree,
+      S.trees rootAddr = some treeBytes ∧
+      treeBytes = .cons 226 bodyBytes ∧
+      (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel bodyBytes).ok = true ∧
+      (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel bodyBytes).rest = .nil ∧
+      ClaimVerify.merkleRootBlake3Pure tree = rootAddr ∧
+      tree.leaves = Wire.digestWordsListToList (ClaimVerify.loadAssumptionTreeWith S rootAddr).leaves := by
+  unfold ClaimVerify.loadAssumptionTreeWith at h ⊢
+  cases htree : S.trees rootAddr with
+  | none => rw [htree] at h; cases h
+  | some raw =>
+    rw [htree] at h
+    dsimp only at h ⊢
+    cases raw with
+    | nil => cases h
+    | cons tag rest =>
+      dsimp only at h ⊢
+      cases htag : Nat.beq tag 226 with
+      | false => rw [htag] at h; cases h
+      | true =>
+        rw [htag] at h
+        have htagEq : tag = 226 := (natBeq_eq_true tag 226).mp htag
+        subst htagEq
+        dsimp only at h ⊢
+        cases hpok : (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel rest).ok with
+        | false => rw [hpok] at h; cases h
+        | true =>
+          rw [hpok] at h
+          dsimp only at h ⊢
+          cases hprest : (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel rest).rest with
+          | cons _ _ => rw [hprest] at h; cases h
+          | nil =>
+            rw [hprest] at h
+            dsimp only at h ⊢
+            cases hreq : Wire.digestWordsEq (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel rest).rootHash rootAddr with
+            | false => rw [hreq] at h; cases h
+            | true =>
+              rw [hreq] at h
+              obtain ⟨tree, hroot, hleaves⟩ := ClaimVerify.parseATreeBodyPure_merkle Wire.wireParseFuel rest hpok
+              have hrootEq : (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel rest).rootHash = rootAddr :=
+                (Wire.digestWordsEq_iff _ _).mp hreq
+              exact ⟨.cons 226 rest, rest, tree, rfl, rfl, hpok, hprest, hroot.trans hrootEq, hleaves⟩
+
+/-- Whenever `loadRoleTableWith S bindingAddr = some rt`, `S.roles bindingAddr` holds
+authenticated bytes (`blake3PureWords rtBytes = bindingAddr`) parsing cleanly to `rt`
+with `checkWRoleTable rt = true`. -/
+theorem loadRoleTableWith_sound {S : ClaimVerify.AuthStore} {bindingAddr : Wire.DigestWords}
+    {rt : IxonWire.WRoleTable}
+    (h : ClaimVerify.loadRoleTableWith S bindingAddr = some rt) :
+    ∃ rtBytes,
+      S.roles bindingAddr = some rtBytes ∧
+      ClaimVerify.blake3PureWords rtBytes = bindingAddr ∧
+      IxonWire.parseWRoleTableExact rtBytes = some rt ∧
+      IxonWire.checkWRoleTable rt = true := by
+  unfold ClaimVerify.loadRoleTableWith at h
+  cases hrol : S.roles bindingAddr with
+  | none => rw [hrol] at h; cases h
+  | some bs =>
+    rw [hrol] at h; dsimp only at h
+    cases heq : Wire.digestWordsEq (ClaimVerify.blake3PureWords bs) bindingAddr with
+    | false => rw [heq] at h; cases h
+    | true =>
+      rw [heq] at h; dsimp only at h
+      cases hp : IxonWire.parseWRoleTableExact bs with
+      | none => rw [hp] at h; cases h
+      | some rt' =>
+        rw [hp] at h; dsimp only at h
+        cases hchk : IxonWire.checkWRoleTable rt' with
+        | false => rw [hchk] at h; cases h
+        | true =>
+          rw [hchk] at h; dsimp only at h
+          injection h with hrtEq; subst hrtEq
+          exact ⟨bs, rfl, (Wire.digestWordsEq_iff _ _).mp heq, hp, hchk⟩
+
+/-- Exact inversion of `checkOptExprStreamWith`: when accepted, `skipWExprFuel` succeeds,
+advances to the exact skipped tail, and any masked `.some expected` digest equals
+`hashWordsFn` of the exact canonical expression byte slice. -/
+theorem checkOptExprStreamWith_sound {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {fuel : Nat} {optExpected : ClaimVerify.OptDigestWords} {s : Wire.ByteList}
+    (h : (ClaimVerify.checkOptExprStreamWith hashWordsFn fuel optExpected s).ok = true) :
+    (IxonWire.skipWExprFuel fuel s).ok = true ∧
+    (ClaimVerify.checkOptExprStreamWith hashWordsFn fuel optExpected s).rest =
+      (IxonWire.skipWExprFuel fuel s).rest ∧
+    ∀ expected, optExpected = .some expected →
+      let pSlice := Wire.parseBytesN (IxonWire.skipWExprFuel fuel s).nBytes s
+      pSlice.ok = true ∧ hashWordsFn pSlice.bytes = expected := by
+  unfold ClaimVerify.checkOptExprStreamWith at h ⊢
+  dsimp only at h ⊢
+  cases hsk : (IxonWire.skipWExprFuel fuel s).ok with
+  | false => rw [hsk] at h; cases h
+  | true =>
+    rw [hsk] at h
+    dsimp only at h ⊢
+    cases optExpected with
+    | none =>
+      refine ⟨rfl, rfl, fun _ hc => nomatch hc⟩
+    | some expected =>
+      dsimp only at h ⊢
+      cases hcond : ((Wire.parseBytesN (IxonWire.skipWExprFuel fuel s).nBytes s).ok &&
+          Wire.digestWordsEq (hashWordsFn (Wire.parseBytesN (IxonWire.skipWExprFuel fuel s).nBytes s).bytes) expected) with
+      | false => rw [hcond] at h; cases h
+      | true =>
+        rw [hcond] at h
+        simp only [Bool.and_eq_true] at hcond
+        refine ⟨rfl, rfl, fun exp' hexp => ?_⟩
+        cases hexp
+        exact ⟨hcond.1, (Wire.digestWordsEq_iff _ _).mp hcond.2⟩
+
+private theorem verifyRevealTail_inv {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {pInfo : Wire.SkipRes} {hasBinders : Bool} {bindersAddr : Wire.DigestWords}
+    (h : (if !pInfo.ok then false else
+      match IxonWire.skipConstTailForReveal Wire.wireParseFuel pInfo.rest with
+      | none => false
+      | some bindersSlice =>
+        if hasBinders then Wire.digestWordsEq (hashWordsFn bindersSlice) bindersAddr else true) = true) :
+    ∃ tailRest bindersSlice,
+      IxonWire.skipConstTailForReveal Wire.wireParseFuel tailRest = some bindersSlice ∧
+      (hasBinders = true → hashWordsFn bindersSlice = bindersAddr) := by
+  cases hpOk : pInfo.ok with
+  | false => rw [hpOk] at h; simp at h
+  | true =>
+    rw [hpOk] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases htail : IxonWire.skipConstTailForReveal Wire.wireParseFuel pInfo.rest with
+    | none => rw [htail] at h; cases h
+    | some bindersSlice =>
+      rw [htail] at h; dsimp only at h
+      refine ⟨pInfo.rest, bindersSlice, htail, fun hb => ?_⟩
+      rw [hb] at h
+      simp only [↓reduceIte] at h
+      exact (Wire.digestWordsEq_iff _ _).mp h
+
+/-- Exact inversion of `verifyRevealStreamWith`: unpacks canonical TagN(4) header framing,
+exact tail/binder-section framing to EOF, and `blake3PureWords bindersSlice = bindersAddr`
+whenever `hasBinders = true`. -/
+theorem verifyRevealStreamWith_framing {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {cBytes : Wire.ByteList} {info : ClaimVerify.RevealInfo}
+    {hasBinders : Bool} {bindersAddr : Wire.DigestWords}
+    (h : ClaimVerify.verifyRevealStreamWith hashWordsFn cBytes info hasBinders bindersAddr = true) :
+    (Wire.parseTagN4 cBytes).ok = true ∧
+    (Wire.parseTagN4 cBytes).hi32 = 0 ∧
+    ∃ tailRest bindersSlice,
+      IxonWire.skipConstTailForReveal Wire.wireParseFuel tailRest = some bindersSlice ∧
+      (hasBinders = true → hashWordsFn bindersSlice = bindersAddr) := by
+  unfold ClaimVerify.verifyRevealStreamWith at h
+  dsimp only at h
+  cases ht : ((Wire.parseTagN4 cBytes).ok && Nat.beq (Wire.parseTagN4 cBytes).hi32 0) with
+  | false => rw [ht] at h; simp at h
+  | true =>
+    rw [ht] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    simp only [Bool.and_eq_true] at ht
+    have hhi : (Wire.parseTagN4 cBytes).hi32 = 0 := (natBeq_eq_true _ _).mp ht.2
+    exact ⟨ht.1, hhi, verifyRevealTail_inv h⟩
+
+theorem checkOptNatEq_sound {real : Nat} {opt : ClaimVerify.OptNat}
+    (h : ClaimVerify.checkOptNatEq real opt = true) :
+    ∀ c, opt = .some c → real = c := by
+  intro c hc; subst hc
+  exact (natBeq_eq_true real c).mp h
+
+theorem checkOptBoolEq_sound {real : Bool} {opt : ClaimVerify.OptBool}
+    (h : ClaimVerify.checkOptBoolEq real opt = true) :
+    ∀ c, opt = .some c → real = c := by
+  intro c hc; subst hc
+  cases real <;> cases c <;> revert h <;> decide
+
+theorem checkOptDefKindEq_sound {real : IxonWire.WDefKind} {opt : ClaimVerify.OptDefKind}
+    (h : ClaimVerify.checkOptDefKindEq real opt = true) :
+    ∀ c, opt = .some c → real = c := by
+  intro c hc; subst hc
+  cases real <;> cases c <;> revert h <;> decide
+
+theorem checkOptDefSafetyEq_sound {real : IxonWire.WDefSafety} {opt : ClaimVerify.OptDefSafety}
+    (h : ClaimVerify.checkOptDefSafetyEq real opt = true) :
+    ∀ c, opt = .some c → real = c := by
+  intro c hc; subst hc
+  cases real <;> cases c <;> revert h <;> decide
+
+theorem checkOptAddrEq_sound {real : Wire.DigestWords} {opt : ClaimVerify.OptDigestWords}
+    (h : ClaimVerify.checkOptAddrEq real opt = true) :
+    ∀ c, opt = .some c → real = c := by
+  intro c hc; subst hc
+  exact (Wire.digestWordsEq_iff real c).mp h
+
+private theorem if_not_fail_ok_inv {b : Bool} {s : Wire.ByteList} {r : Wire.SkipRes}
+    (h : (if !b then ({ ok := false, rest := s } : Wire.SkipRes) else r).ok = true) :
+    b = true ∧ r.ok = true := by
+  cases b with
+  | false => simp at h
+  | true => simp at h; exact ⟨rfl, h⟩
+
+/-- Exact per-field unmasking & masked-expression-digest soundness for `checkRevealDefStreamWith`:
+every unmasked header field (`kind`, `safety`, `asserts`, `lvls`) equals the parsed stream field,
+and every masked `.some addr` expression field (`typ`, `val`) matches `hashWordsFn` of the exact
+canonical expression byte slice. -/
+theorem checkRevealDefStreamWith_sound {hashWordsFn : Wire.ByteList → Wire.DigestWords}
+    {fuel : Nat} {optK : ClaimVerify.OptDefKind} {optS : ClaimVerify.OptDefSafety}
+    {optL : ClaimVerify.OptNat} {optT optV : ClaimVerify.OptDigestWords}
+    {optA : ClaimVerify.OptNat} {s : Wire.ByteList}
+    (h : (ClaimVerify.checkRevealDefStreamWith hashWordsFn fuel optK optS optL optT optV optA s).ok = true) :
+    let pFlags := Wire.parseU8 s
+    let sp4 := Wire.splitTag4 pFlags.val
+    let spQ := Wire.splitQuad sp4.r
+    let kind : IxonWire.WDefKind := match spQ.q with | 0 => .defn | 1 => .opaq | _ => .thm
+    let safety : IxonWire.WDefSafety := match spQ.r with | .q0 => .unsaf | .q1 => .safe | _ => .part
+    let pLvls := IxonWire.parseTagN0Small pFlags.rest
+    let skT := IxonWire.skipWExprFuel fuel pLvls.rest
+    let skV := IxonWire.skipWExprFuel fuel skT.rest
+    pFlags.ok = true ∧ pLvls.ok = true ∧
+    (∀ k, optK = .some k → kind = k) ∧
+    (∀ sf, optS = .some sf → safety = sf) ∧
+    (∀ a, optA = .some a → sp4.q = a) ∧
+    (∀ l, optL = .some l → pLvls.val = l) ∧
+    skT.ok = true ∧
+    (∀ tAddr, optT = .some tAddr →
+      (Wire.parseBytesN skT.nBytes pLvls.rest).ok = true ∧
+      hashWordsFn (Wire.parseBytesN skT.nBytes pLvls.rest).bytes = tAddr) ∧
+    skV.ok = true ∧
+    (∀ vAddr, optV = .some vAddr →
+      (Wire.parseBytesN skV.nBytes skT.rest).ok = true ∧
+      hashWordsFn (Wire.parseBytesN skV.nBytes skT.rest).bytes = vAddr) := by
+  unfold ClaimVerify.checkRevealDefStreamWith at h
+  dsimp only at h
+  obtain ⟨hf, h⟩ := if_not_fail_ok_inv h
+  obtain ⟨_, h⟩ := if_not_fail_ok_inv h
+  obtain ⟨hhdr, h⟩ := if_not_fail_ok_inv h
+  obtain ⟨hlv, h⟩ := if_not_fail_ok_inv h
+  obtain ⟨ht, h⟩ := if_not_fail_ok_inv h
+  simp only [Bool.and_eq_true] at hhdr hlv
+  obtain ⟨hskT, hrestT, hhashT⟩ := checkOptExprStreamWith_sound ht
+  rw [hrestT] at h
+  obtain ⟨hskV, _, hhashV⟩ := checkOptExprStreamWith_sound h
+  exact ⟨hf, hlv.1,
+    checkOptDefKindEq_sound hhdr.1.1,
+    checkOptDefSafetyEq_sound hhdr.1.2,
+    checkOptNatEq_sound hhdr.2,
+    checkOptNatEq_sound hlv.2,
+    hskT, hhashT, hskV, hhashV⟩
+
+/-- Exact inversion of `checkEvalEnvPair ctx inKey outKey = 1`: witnesses input & output
+definitions with matching universe-parameter arities and erased types, plus normal-form
+reduction `evalNfFuel ctx claimKernelFuel 0 vIn = some nf` equal to `vOut` modulo binder metadata. -/
+def EvalNormalFormEquiv (ctx : FinalEnv .anon) (inKey outKey : Key .anon) : Prop :=
+  ∃ cvIn vIn cvOut vOut nf,
+    ClaimVerify.evalInputConst? (finalFind? ctx.trie inKey) = some (cvIn, vIn) ∧
+    ClaimVerify.evalOutputConst? (finalFind? ctx.trie outKey) = some (cvOut, vOut) ∧
+    cvIn.levelParams.length = cvOut.levelParams.length ∧
+    exprErasePwEqFO cvIn.type cvOut.type = true ∧
+    ClaimVerify.evalNfFuel ctx ClaimVerify.claimKernelFuel 0 vIn = some nf ∧
+    exprErasePwEqFO nf vOut = true
+
+theorem checkEvalEnvPair_sound {ctx : FinalEnv .anon} {inKey outKey : Key .anon}
+    (h : ClaimVerify.checkEvalEnvPair ctx inKey outKey = 1) :
+    EvalNormalFormEquiv ctx inKey outKey := by
+  unfold ClaimVerify.checkEvalEnvPair at h
+  cases hin : ClaimVerify.evalInputConst? (finalFind? ctx.trie inKey) with
+  | none => rw [hin] at h; exact absurd_zero_eq_one h
+  | some pIn =>
+    rw [hin] at h; dsimp only at h
+    cases hout : ClaimVerify.evalOutputConst? (finalFind? ctx.trie outKey) with
+    | none => rw [hout] at h; exact absurd_zero_eq_one h
+    | some pOut =>
+      rw [hout] at h; dsimp only at h
+      cases hlv : Nat.beq pIn.1.levelParams.length pOut.1.levelParams.length with
+      | false => rw [hlv] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [hlv] at h; dsimp only at h
+        cases hty : exprErasePwEqFO pIn.1.type pOut.1.type with
+        | false => rw [hty] at h; exact absurd_zero_eq_one h
+        | true =>
+          rw [hty] at h; dsimp only at h
+          cases hnf : ClaimVerify.evalNfFuel ctx ClaimVerify.claimKernelFuel 0 pIn.2 with
+          | none => rw [hnf] at h; exact absurd_zero_eq_one h
+          | some nf =>
+            rw [hnf] at h; dsimp only at h
+            cases heq : exprErasePwEqFO nf pOut.2 with
+            | false => rw [heq] at h; exact absurd_zero_eq_one h
+            | true =>
+              exact ⟨pIn.1, pIn.2, pOut.1, pOut.2, nf, hin, hout,
+                (natBeq_eq_true _ _).mp hlv, hty, hnf, heq⟩
+
+/-! ### 5.2 Per-Kind Digest-Bound Semantic Obligations & Soundness Theorems (All 6 Kinds) -/
+
+/-- **Variant 7 (`Contains`) semantic obligation**: `validator = 0`, EOF-exact
+`parseAddrWords` for `(treeAddr, targetAddr)`, authenticated `S.trees treeAddr`,
+pure BLAKE3 Merkle root `merkleRootBlake3Pure tree = treeAddr`, and `targetAddr ∈ tree.leaves`. -/
+def ContainsSemanticObligation (S : ClaimVerify.AuthStore)
+    (validator : Nat) (payload : Wire.ByteList) : Prop :=
+  let pTree := Wire.parseAddrWords payload
+  let pTarget := Wire.parseAddrWords pTree.rest
+  validator = 0 ∧
+  pTree.ok = true ∧
+  pTarget.ok = true ∧
+  pTarget.rest = .nil ∧
+  ∃ treeBytes bodyBytes tree,
+    S.trees pTree.addr = some treeBytes ∧
+    treeBytes = .cons 226 bodyBytes ∧
+    (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel bodyBytes).ok = true ∧
+    (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel bodyBytes).rest = .nil ∧
+    ClaimVerify.merkleRootBlake3Pure tree = pTree.addr ∧
+    pTarget.addr ∈ tree.leaves
+
+/-- **Variant 7 (`Contains`) soundness theorem (`verifyContains_sound`)**. -/
+theorem verifyContains_sound {S : ClaimVerify.AuthStore}
+    {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyContainsWith S validator payload = 1) :
+    ContainsSemanticObligation S validator payload := by
+  unfold ClaimVerify.verifyContainsWith at h
+  cases hv : Nat.beq validator 0 with
+  | false => rw [hv] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hv] at h
+    have hv0 : validator = 0 := (natBeq_eq_true validator 0).mp hv
+    dsimp only at h
+    cases ht : (Wire.parseAddrWords payload).ok with
+    | false => rw [ht] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [ht] at h; dsimp only at h
+      cases htg : (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).ok with
+      | false => rw [htg] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [htg] at h; dsimp only at h
+        cases hrest : (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).rest with
+        | cons _ _ => rw [hrest] at h; exact absurd_zero_eq_one h
+        | nil =>
+          rw [hrest] at h; dsimp only at h
+          cases hload : (ClaimVerify.loadAssumptionTreeWith S (Wire.parseAddrWords payload).addr).ok with
+          | false => rw [hload] at h; exact absurd_zero_eq_one h
+          | true =>
+            rw [hload] at h; dsimp only at h
+            cases hmem : Wire.digestWordsInList
+                (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).addr
+                (ClaimVerify.loadAssumptionTreeWith S (Wire.parseAddrWords payload).addr).leaves with
+            | false => rw [hmem] at h; exact absurd_zero_eq_one h
+            | true =>
+              obtain ⟨treeBytes, bodyBytes, tree, hs, hcons, hpok, hprest, hroot, hleaves⟩ :=
+                loadAssumptionTreeWith_sound hload
+              have hIn : (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).addr ∈ tree.leaves := by
+                rw [hleaves]
+                exact (Wire.digestWordsInList_iff _ _).mp hmem
+              exact ⟨hv0, ht, htg, hrest, treeBytes, bodyBytes, tree, hs, hcons, hpok, hprest, hroot, hIn⟩
+
+/-- **Variant 6 (`Reveal`) semantic obligation**: `validator = 0`, EOF-exact
+`(commAddr, revealInfo, optBindersAddr)` decoding, authenticated `S.consts commAddr = some constBytes`
+with `blake3PureWords constBytes = commAddr`, canonical TagN(4) & tail/binder framing to EOF,
+exact match of all unmasked fields and masked `expr_addr` slices under `blake3PureWords`
+(`verifyRevealStreamWith`), and `optBindersAddr = blake3PureWords bindersSlice` when present. -/
+def RevealSemanticObligation (S : ClaimVerify.AuthStore)
+    (validator : Nat) (payload : Wire.ByteList) : Prop :=
+  let pComm := Wire.parseAddrWords payload
+  let pInfo := ClaimVerify.parseRevealInfo pComm.rest
+  let pBind := Wire.parseOptAddrWords pInfo.rest
+  validator = 0 ∧
+  pComm.ok = true ∧
+  pInfo.ok = true ∧
+  pBind.ok = true ∧
+  pBind.rest = .nil ∧
+  ∃ constBytes tailRest bindersSlice,
+    S.consts pComm.addr = some constBytes ∧
+    ClaimVerify.blake3PureWords constBytes = pComm.addr ∧
+    (Wire.parseTagN4 constBytes).ok = true ∧
+    (Wire.parseTagN4 constBytes).hi32 = 0 ∧
+    ClaimVerify.verifyRevealStreamWith ClaimVerify.blake3PureWords constBytes
+      pInfo.val pBind.hasAddr pBind.addr = true ∧
+    IxonWire.skipConstTailForReveal Wire.wireParseFuel tailRest = some bindersSlice ∧
+    (pBind.hasAddr = true → ClaimVerify.blake3PureWords bindersSlice = pBind.addr)
+
+/-- **Variant 6 (`Reveal`) soundness theorem (`verifyReveal_sound`)**. -/
+theorem verifyReveal_sound {S : ClaimVerify.AuthStore}
+    {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyRevealWith S validator payload = 1) :
+    RevealSemanticObligation S validator payload := by
+  unfold ClaimVerify.verifyRevealWith at h
+  cases hv : Nat.beq validator 0 with
+  | false => rw [hv] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hv] at h
+    have hv0 : validator = 0 := (natBeq_eq_true validator 0).mp hv
+    dsimp only at h
+    cases hc : (Wire.parseAddrWords payload).ok with
+    | false => rw [hc] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [hc] at h; dsimp only at h
+      cases hi : (ClaimVerify.parseRevealInfo (Wire.parseAddrWords payload).rest).ok with
+      | false => rw [hi] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [hi] at h; dsimp only at h
+        cases hb : (Wire.parseOptAddrWords (ClaimVerify.parseRevealInfo (Wire.parseAddrWords payload).rest).rest).ok with
+        | false => rw [hb] at h; exact absurd_zero_eq_one h
+        | true =>
+          rw [hb] at h; dsimp only at h
+          cases hrest : (Wire.parseOptAddrWords (ClaimVerify.parseRevealInfo (Wire.parseAddrWords payload).rest).rest).rest with
+          | cons _ _ => rw [hrest] at h; exact absurd_zero_eq_one h
+          | nil =>
+            rw [hrest] at h; dsimp only at h
+            cases hconst : S.consts (Wire.parseAddrWords payload).addr with
+            | none => rw [hconst] at h; exact absurd_zero_eq_one h
+            | some cBytes =>
+              rw [hconst] at h; dsimp only at h
+              cases hdig : Wire.digestWordsEq (ClaimVerify.blake3PureWords cBytes) (Wire.parseAddrWords payload).addr with
+              | false => rw [hdig] at h; exact absurd_zero_eq_one h
+              | true =>
+                rw [hdig] at h; dsimp only at h
+                cases hrev : ClaimVerify.verifyRevealStreamWith ClaimVerify.blake3PureWords cBytes
+                    (ClaimVerify.parseRevealInfo (Wire.parseAddrWords payload).rest).val
+                    (Wire.parseOptAddrWords (ClaimVerify.parseRevealInfo (Wire.parseAddrWords payload).rest).rest).hasAddr
+                    (Wire.parseOptAddrWords (ClaimVerify.parseRevealInfo (Wire.parseAddrWords payload).rest).rest).addr with
+                | false => rw [hrev] at h; exact absurd_zero_eq_one h
+                | true =>
+                  obtain ⟨htok, hthi, tailRest, bindersSlice, htail, hbindHash⟩ :=
+                    verifyRevealStreamWith_framing hrev
+                  exact ⟨hv0, hc, hi, hb, hrest, cBytes, tailRest, bindersSlice,
+                    hconst, (Wire.digestWordsEq_iff _ _).mp hdig, htok, hthi, hrev, htail, hbindHash⟩
+
+/-- **Variant 4 (`Check`) digest-bound semantic obligation**: pins `bindingAddr`, `axiomsAddr`,
+`targetAddr`, `asmAddr` parsed from `payload` to authenticated `S.roles`/`S.trees`, the
+transitively collected `LoadedEnv` rooted at `targetAddr`, and the verified `IxCK` environment
+`env` with `KernelModelBundle V env` (unconditional when `optAsm = none`, compositional under
+`AssumedStepsSoundWith` when `optAsm = some`). -/
+def CheckSemanticObligation (V : Type w) [SetTheory V]
+    (S : ClaimVerify.AuthStore) (validator : Nat) (payload : Wire.ByteList) : Prop :=
+  let pCtx := ClaimVerify.parseClaimContext payload
+  let pTarget := Wire.parseAddrWords pCtx.rest
+  let pAsm := Wire.parseOptAddrWords pTarget.rest
+  ClaimVerify.isCheckValidator validator = true ∧
+  pCtx.ok = true ∧
+  pTarget.ok = true ∧
+  pAsm.ok = true ∧
+  ClaimVerify.checkTrailingRest validator pAsm.rest = true ∧
+  (pCtx.hasAxioms = true →
+    ∃ axBytes axBody axTree,
+      S.trees pCtx.axiomsAddr = some axBytes ∧
+      axBytes = .cons 226 axBody ∧
+      ClaimVerify.merkleRootBlake3Pure axTree = pCtx.axiomsAddr) ∧
+  ∃ rtBytes rt asmLeaves ownedSet st0 st ctx env,
+    S.roles pCtx.bindingAddr = some rtBytes ∧
+    ClaimVerify.blake3PureWords rtBytes = pCtx.bindingAddr ∧
+    IxonWire.parseWRoleTableExact rtBytes = some rt ∧
+    IxonWire.checkWRoleTable rt = true ∧
+    ClaimVerify.addrIsInertRole rt pTarget.addr = false ∧
+    (pAsm.hasAddr = true →
+      ∃ asmBytes asmBody asmTree,
+        S.trees pAsm.addr = some asmBytes ∧
+        asmBytes = .cons 226 asmBody ∧
+        ClaimVerify.merkleRootBlake3Pure asmTree = pAsm.addr ∧
+        asmTree.leaves = Wire.digestWordsListToList asmLeaves) ∧
+    (pAsm.hasAddr = false → asmLeaves = .nil) ∧
+    IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) pTarget.addr = false ∧
+    ClaimVerify.collectWithFuel S rt pAsm.hasAddr false
+      (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ownedSet
+      ClaimVerify.claimWalkFuel [.enter pTarget.addr false] .empty st0 = some st ∧
+    IxonWire.addrSetContains st.assumedSet pTarget.addr = false ∧
+    (pAsm.hasAddr = false →
+      ∃ ds ev preOk,
+        ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st = some (ds, ev, preOk) ∧
+        ClaimVerify.runCertifiedKernelTrie preOk ev ds = some (ctx, env) ∧
+        KernelModelBundle V env) ∧
+    (pAsm.hasAddr = true →
+      ClaimVerify.runInterleaved rt ClaimVerify.blake3PureWords st = some (ctx, env) ∧
+      (AssumedStepsSoundWith V ClaimVerify.blake3PureWords rt st → KernelModelBundle V env))
+
+/-- **Variant 4 (`Check`) digest-bound soundness theorem (`verifyCheckWith_sound`)**. -/
+theorem verifyCheckWith_sound (V : Type w) [SetTheory V]
+    {S : ClaimVerify.AuthStore} {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyCheckWith S validator payload = 1) :
+    CheckSemanticObligation V S validator payload := by
+  unfold ClaimVerify.verifyCheckWith ClaimVerify.prepareCheckWith at h
+  cases hval : ClaimVerify.isCheckValidator validator with
+  | false => rw [hval] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hval] at h; dsimp only at h
+    cases hctx : (ClaimVerify.parseClaimContext payload).ok with
+    | false => rw [hctx] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [hctx] at h; dsimp only at h
+      cases htgt : (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).ok with
+      | false => rw [htgt] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [htgt] at h; dsimp only at h
+        cases hasm : (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).ok with
+        | false => rw [hasm] at h; exact absurd_zero_eq_one h
+        | true =>
+          rw [hasm] at h; dsimp only at h
+          cases htr : ClaimVerify.checkTrailingRest validator
+              (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest with
+          | false => rw [htr] at h; exact absurd_zero_eq_one h
+          | true =>
+            rw [htr] at h; dsimp only at h
+            cases hax : ClaimVerify.axiomsTreeOkWith S
+                (ClaimVerify.parseClaimContext payload).hasAxioms
+                (ClaimVerify.parseClaimContext payload).axiomsAddr with
+            | false => rw [hax] at h; exact absurd_zero_eq_one h
+            | true =>
+              rw [hax] at h; dsimp only at h
+              have haxSound : (ClaimVerify.parseClaimContext payload).hasAxioms = true →
+                  ∃ axBytes axBody axTree,
+                    S.trees (ClaimVerify.parseClaimContext payload).axiomsAddr = some axBytes ∧
+                    axBytes = .cons 226 axBody ∧
+                    ClaimVerify.merkleRootBlake3Pure axTree = (ClaimVerify.parseClaimContext payload).axiomsAddr := by
+                intro hha
+                unfold ClaimVerify.axiomsTreeOkWith at hax
+                rw [hha] at hax
+                obtain ⟨tb, bb, tr, hs, hc, _, _, hr, _⟩ := loadAssumptionTreeWith_sound hax
+                exact ⟨tb, bb, tr, hs, hc, hr⟩
+              cases hrt : ClaimVerify.loadRoleTableWith S (ClaimVerify.parseClaimContext payload).bindingAddr with
+              | none => rw [hrt] at h; exact absurd_zero_eq_one h
+              | some rt =>
+                rw [hrt] at h; dsimp only at h
+                obtain ⟨rtBytes, hrtS, hrtHash, hrtParse, hrtChk⟩ := loadRoleTableWith_sound hrt
+                cases hinert : ClaimVerify.addrIsInertRole rt (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr with
+                | true => rw [hinert] at h; exact absurd_zero_eq_one h
+                | false =>
+                  rw [hinert] at h; dsimp only at h
+                  cases hhasAsm : (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).hasAddr with
+                  | false =>
+                    rw [hhasAsm] at h; dsimp only at h
+                    cases hinAsm : IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty .nil)
+                        (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr with
+                    | true => rw [hinAsm] at h; exact absurd_zero_eq_one h
+                    | false =>
+                      rw [hinAsm] at h; dsimp only at h
+                      cases hcol : ClaimVerify.collectWithFuel S rt false false
+                          (IxonWire.addrSetOfDigestWordsList .empty .nil) .empty ClaimVerify.claimWalkFuel
+                          [.enter (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr false]
+                          .empty default with
+                      | none => rw [hcol] at h; exact absurd_zero_eq_one h
+                      | some st =>
+                        rw [hcol] at h; dsimp only at h
+                        cases hstAsm : IxonWire.addrSetContains st.assumedSet
+                            (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr with
+                        | true => rw [hstAsm] at h; exact absurd_zero_eq_one h
+                        | false =>
+                          rw [hstAsm] at h; dsimp only at h
+                          cases hbd : ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st with
+                          | none => rw [hbd] at h; exact absurd_zero_eq_one h
+                          | some dse =>
+                            obtain ⟨ds, ev, preOk⟩ := dse
+                            rw [hbd] at h; dsimp only at h
+                            cases hrun : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+                            | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                            | some res =>
+                              obtain ⟨ctx, env⟩ := res
+                              refine ⟨hval, hctx, htgt, hasm, htr, haxSound,
+                                rtBytes, rt, .nil, .empty, default, st, ctx, env,
+                                hrtS, hrtHash, hrtParse, hrtChk, hinert,
+                                (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                fun _ => rfl, hinAsm, ?_, hstAsm, ?_,
+                                (fun hc => by rw [hhasAsm] at hc; cases hc)⟩
+                              · rw [hhasAsm]; exact hcol
+                              · intro _
+                                exact ⟨ds, ev, preOk, hbd, hrun, runCertifiedKernelTrie_bundle V hrun⟩
+                  | true =>
+                    rw [hhasAsm] at h; dsimp only at h
+                    cases hasmLoad : (ClaimVerify.loadAssumptionTreeWith S
+                        (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr).ok with
+                    | false => rw [hasmLoad] at h; exact absurd_zero_eq_one h
+                    | true =>
+                      rw [hasmLoad] at h; dsimp only at h
+                      set asmLeaves := (ClaimVerify.loadAssumptionTreeWith S
+                        (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr).leaves
+                      cases hinAsm : IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty asmLeaves)
+                          (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr with
+                      | true => rw [hinAsm] at h; exact absurd_zero_eq_one h
+                      | false =>
+                        rw [hinAsm] at h; dsimp only at h
+                        cases hprep : ClaimVerify.collectOwnedSetWithFuel S rt
+                            (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ClaimVerify.claimWalkFuel
+                            [(Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr]
+                            .empty default with
+                        | none => rw [hprep] at h; exact absurd_zero_eq_one h
+                        | some pOwn =>
+                          obtain ⟨ownedSet, st0⟩ := pOwn
+                          rw [hprep] at h; dsimp only at h
+                          cases hcol : ClaimVerify.collectWithFuel S rt true false
+                              (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ownedSet ClaimVerify.claimWalkFuel
+                              [.enter (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr false]
+                              .empty st0 with
+                          | none => rw [hcol] at h; exact absurd_zero_eq_one h
+                          | some st =>
+                            rw [hcol] at h; dsimp only at h
+                            cases hstAsm : IxonWire.addrSetContains st.assumedSet
+                                (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr with
+                            | true => rw [hstAsm] at h; exact absurd_zero_eq_one h
+                            | false =>
+                              rw [hstAsm] at h; dsimp only at h
+                              cases hrun : ClaimVerify.runInterleaved rt ClaimVerify.blake3PureWords st with
+                              | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                              | some res =>
+                                obtain ⟨ctx, env⟩ := res
+                                obtain ⟨asmBytes, asmBody, asmTree, hAS, hAC, _, _, hAR, hAL⟩ :=
+                                  loadAssumptionTreeWith_sound hasmLoad
+                                refine ⟨hval, hctx, htgt, hasm, htr, haxSound,
+                                  rtBytes, rt, asmLeaves, ownedSet, st0, st, ctx, env,
+                                  hrtS, hrtHash, hrtParse, hrtChk, hinert,
+                                  fun _ => ⟨asmBytes, asmBody, asmTree, hAS, hAC, hAR, hAL⟩,
+                                  (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                  hinAsm, ?_, hstAsm,
+                                  (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                  fun _ => ⟨hrun, fun hA => runInterleaved_bundle V hA hrun⟩⟩
+                                rw [hhasAsm]; exact hcol
+
+/-- **Variant 5 (`CheckEnv`) digest-bound semantic obligation**: pins `bindingAddr`, `axiomsAddr`,
+non-empty authenticated owned Merkle tree `rootAddr`, optional disjoint `asmAddr` tree, the
+strictly-contained collected `LoadedEnv`, and verified `env` with `KernelModelBundle V env`. -/
+def CheckEnvSemanticObligation (V : Type w) [SetTheory V]
+    (S : ClaimVerify.AuthStore) (validator : Nat) (payload : Wire.ByteList) : Prop :=
+  let pCtx := ClaimVerify.parseClaimContext payload
+  let pRoot := Wire.parseAddrWords pCtx.rest
+  let pAsm := Wire.parseOptAddrWords pRoot.rest
+  ClaimVerify.isCheckValidator validator = true ∧
+  pCtx.ok = true ∧
+  pRoot.ok = true ∧
+  pAsm.ok = true ∧
+  ClaimVerify.checkTrailingRest validator pAsm.rest = true ∧
+  (pCtx.hasAxioms = true →
+    ∃ axBytes axBody axTree,
+      S.trees pCtx.axiomsAddr = some axBytes ∧
+      axBytes = .cons 226 axBody ∧
+      ClaimVerify.merkleRootBlake3Pure axTree = pCtx.axiomsAddr) ∧
+  ∃ rtBytes rt ownBytes ownBody ownTree ownedLeaves asmLeaves st ctx env,
+    S.roles pCtx.bindingAddr = some rtBytes ∧
+    ClaimVerify.blake3PureWords rtBytes = pCtx.bindingAddr ∧
+    IxonWire.parseWRoleTableExact rtBytes = some rt ∧
+    IxonWire.checkWRoleTable rt = true ∧
+    S.trees pRoot.addr = some ownBytes ∧
+    ownBytes = .cons 226 ownBody ∧
+    ClaimVerify.merkleRootBlake3Pure ownTree = pRoot.addr ∧
+    ownTree.leaves = Wire.digestWordsListToList ownedLeaves ∧
+    ownTree.leaves ≠ [] ∧
+    ClaimVerify.anyAddrIsInertRole rt ownTree.leaves = false ∧
+    (pAsm.hasAddr = true →
+      ∃ asmBytes asmBody asmTree,
+        S.trees pAsm.addr = some asmBytes ∧
+        asmBytes = .cons 226 asmBody ∧
+        ClaimVerify.merkleRootBlake3Pure asmTree = pAsm.addr ∧
+        asmTree.leaves = Wire.digestWordsListToList asmLeaves) ∧
+    (pAsm.hasAddr = false → asmLeaves = .nil) ∧
+    ClaimVerify.anyDigestInSet (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ownTree.leaves = false ∧
+    ClaimVerify.collectWithFuel S rt pAsm.hasAddr pAsm.hasAddr
+      (IxonWire.addrSetOfDigestWordsList .empty asmLeaves)
+      (IxonWire.addrSetOfDigestWordsList .empty ownedLeaves)
+      ClaimVerify.claimWalkFuel (ClaimVerify.mkWorkItems pAsm.hasAddr ownTree.leaves) .empty default = some st ∧
+    ClaimVerify.anyDigestInSet st.assumedSet ownTree.leaves = false ∧
+    (pAsm.hasAddr = false →
+      ∃ ds ev preOk,
+        ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st = some (ds, ev, preOk) ∧
+        ClaimVerify.runCertifiedKernelTrie preOk ev ds = some (ctx, env) ∧
+        KernelModelBundle V env) ∧
+    (pAsm.hasAddr = true →
+      ClaimVerify.runInterleaved rt ClaimVerify.blake3PureWords st = some (ctx, env) ∧
+      (AssumedStepsSoundWith V ClaimVerify.blake3PureWords rt st → KernelModelBundle V env))
+
+/-- **Variant 5 (`CheckEnv`) digest-bound soundness theorem (`verifyCheckEnvWith_sound`)**. -/
+theorem verifyCheckEnvWith_sound (V : Type w) [SetTheory V]
+    {S : ClaimVerify.AuthStore} {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyCheckEnvWith S validator payload = 1) :
+    CheckEnvSemanticObligation V S validator payload := by
+  unfold ClaimVerify.verifyCheckEnvWith ClaimVerify.prepareCheckEnvWith at h
+  cases hval : ClaimVerify.isCheckValidator validator with
+  | false => rw [hval] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hval] at h; dsimp only at h
+    cases hctx : (ClaimVerify.parseClaimContext payload).ok with
+    | false => rw [hctx] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [hctx] at h; dsimp only at h
+      cases hroot : (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).ok with
+      | false => rw [hroot] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [hroot] at h; dsimp only at h
+        cases hasm : (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).ok with
+        | false => rw [hasm] at h; exact absurd_zero_eq_one h
+        | true =>
+          rw [hasm] at h; dsimp only at h
+          cases htr : ClaimVerify.checkTrailingRest validator
+              (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest with
+          | false => rw [htr] at h; exact absurd_zero_eq_one h
+          | true =>
+            rw [htr] at h; dsimp only at h
+            cases hax : ClaimVerify.axiomsTreeOkWith S
+                (ClaimVerify.parseClaimContext payload).hasAxioms
+                (ClaimVerify.parseClaimContext payload).axiomsAddr with
+            | false => rw [hax] at h; exact absurd_zero_eq_one h
+            | true =>
+              rw [hax] at h; dsimp only at h
+              have haxSound : (ClaimVerify.parseClaimContext payload).hasAxioms = true →
+                  ∃ axBytes axBody axTree,
+                    S.trees (ClaimVerify.parseClaimContext payload).axiomsAddr = some axBytes ∧
+                    axBytes = .cons 226 axBody ∧
+                    ClaimVerify.merkleRootBlake3Pure axTree = (ClaimVerify.parseClaimContext payload).axiomsAddr := by
+                intro hha
+                unfold ClaimVerify.axiomsTreeOkWith at hax
+                rw [hha] at hax
+                obtain ⟨tb, bb, tr, hs, hc, _, _, hr, _⟩ := loadAssumptionTreeWith_sound hax
+                exact ⟨tb, bb, tr, hs, hc, hr⟩
+              cases hrt : ClaimVerify.loadRoleTableWith S (ClaimVerify.parseClaimContext payload).bindingAddr with
+              | none => rw [hrt] at h; exact absurd_zero_eq_one h
+              | some rt =>
+                rw [hrt] at h; dsimp only at h
+                obtain ⟨rtBytes, hrtS, hrtHash, hrtParse, hrtChk⟩ := loadRoleTableWith_sound hrt
+                cases hownLoad : (ClaimVerify.loadAssumptionTreeWith S
+                    (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr).ok with
+                | false => rw [hownLoad] at h; exact absurd_zero_eq_one h
+                | true =>
+                  rw [hownLoad] at h; dsimp only at h
+                  obtain ⟨ownBytes, ownBody, ownTree, hOS, hOC, _, _, hOR, hOL⟩ :=
+                    loadAssumptionTreeWith_sound hownLoad
+                  cases hleaves : (ClaimVerify.loadAssumptionTreeWith S
+                      (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr).leaves with
+                  | nil => rw [hleaves] at h; exact absurd_zero_eq_one h
+                  | cons hd tl =>
+                    rw [hleaves] at h hOL; dsimp only at h
+                    have hne : ownTree.leaves ≠ [] := by rw [hOL]; simp [Wire.digestWordsListToList]
+                    cases hinert : ClaimVerify.anyAddrIsInertRole rt (Wire.digestWordsListToList (.cons hd tl)) with
+                    | true => rw [hinert] at h; exact absurd_zero_eq_one h
+                    | false =>
+                      rw [hinert] at h; dsimp only at h
+                      cases hhasAsm : (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).hasAddr with
+                      | false =>
+                        rw [hhasAsm] at h; dsimp only at h
+                        cases hdisj : ClaimVerify.anyDigestInSet
+                            (IxonWire.addrSetOfDigestWordsList .empty .nil)
+                            (Wire.digestWordsListToList (.cons hd tl)) with
+                        | true => rw [hdisj] at h; exact absurd_zero_eq_one h
+                        | false =>
+                          rw [hdisj] at h; dsimp only at h
+                          cases hcol : ClaimVerify.collectWithFuel S rt false false
+                              (IxonWire.addrSetOfDigestWordsList .empty .nil)
+                              (IxonWire.addrSetOfDigestWordsList .empty (.cons hd tl))
+                              ClaimVerify.claimWalkFuel
+                              (ClaimVerify.mkWorkItems false (Wire.digestWordsListToList (.cons hd tl)))
+                              .empty default with
+                          | none => rw [hcol] at h; exact absurd_zero_eq_one h
+                          | some st =>
+                            rw [hcol] at h; dsimp only at h
+                            cases hstAsm : ClaimVerify.anyDigestInSet st.assumedSet
+                                (Wire.digestWordsListToList (.cons hd tl)) with
+                            | true => rw [hstAsm] at h; exact absurd_zero_eq_one h
+                            | false =>
+                              rw [hstAsm] at h; dsimp only at h
+                              cases hbd : ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st with
+                              | none => rw [hbd] at h; exact absurd_zero_eq_one h
+                              | some dse =>
+                                obtain ⟨ds, ev, preOk⟩ := dse
+                                rw [hbd] at h; dsimp only at h
+                                cases hrun : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+                                | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                                | some res =>
+                                  obtain ⟨ctx, env⟩ := res
+                                  refine ⟨hval, hctx, hroot, hasm, htr, haxSound,
+                                    rtBytes, rt, ownBytes, ownBody, ownTree, .cons hd tl, .nil, st, ctx, env,
+                                    hrtS, hrtHash, hrtParse, hrtChk, hOS, hOC, hOR, hOL, hne,
+                                    hOL ▸ hinert,
+                                    (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                    fun _ => rfl, hOL ▸ hdisj, ?_, hOL ▸ hstAsm, ?_,
+                                    (fun hc => by rw [hhasAsm] at hc; cases hc)⟩
+                                  · rw [hhasAsm, hOL]; exact hcol
+                                  · intro _
+                                    exact ⟨ds, ev, preOk, hbd, hrun, runCertifiedKernelTrie_bundle V hrun⟩
+                      | true =>
+                        rw [hhasAsm] at h; dsimp only at h
+                        cases hasmLoad : (ClaimVerify.loadAssumptionTreeWith S
+                            (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr).ok with
+                        | false => rw [hasmLoad] at h; exact absurd_zero_eq_one h
+                        | true =>
+                          rw [hasmLoad] at h; dsimp only at h
+                          set asmLeaves := (ClaimVerify.loadAssumptionTreeWith S
+                            (Wire.parseOptAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr).leaves
+                          cases hdisj : ClaimVerify.anyDigestInSet
+                              (IxonWire.addrSetOfDigestWordsList .empty asmLeaves)
+                              (Wire.digestWordsListToList (.cons hd tl)) with
+                          | true => rw [hdisj] at h; exact absurd_zero_eq_one h
+                          | false =>
+                            rw [hdisj] at h; dsimp only at h
+                            cases hcol : ClaimVerify.collectWithFuel S rt true true
+                                (IxonWire.addrSetOfDigestWordsList .empty asmLeaves)
+                                (IxonWire.addrSetOfDigestWordsList .empty (.cons hd tl))
+                                ClaimVerify.claimWalkFuel
+                                (ClaimVerify.mkWorkItems true (Wire.digestWordsListToList (.cons hd tl)))
+                                .empty default with
+                            | none => rw [hcol] at h; exact absurd_zero_eq_one h
+                            | some st =>
+                              rw [hcol] at h; dsimp only at h
+                              cases hstAsm : ClaimVerify.anyDigestInSet st.assumedSet
+                                  (Wire.digestWordsListToList (.cons hd tl)) with
+                              | true => rw [hstAsm] at h; exact absurd_zero_eq_one h
+                              | false =>
+                                rw [hstAsm] at h; dsimp only at h
+                                cases hrun : ClaimVerify.runInterleaved rt ClaimVerify.blake3PureWords st with
+                                | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                                | some res =>
+                                  obtain ⟨ctx, env⟩ := res
+                                  obtain ⟨asmBytes, asmBody, asmTree, hAS, hAC, _, _, hAR, hAL⟩ :=
+                                    loadAssumptionTreeWith_sound hasmLoad
+                                  refine ⟨hval, hctx, hroot, hasm, htr, haxSound,
+                                    rtBytes, rt, ownBytes, ownBody, ownTree, .cons hd tl, asmLeaves, st, ctx, env,
+                                    hrtS, hrtHash, hrtParse, hrtChk, hOS, hOC, hOR, hOL, hne,
+                                    hOL ▸ hinert,
+                                    fun _ => ⟨asmBytes, asmBody, asmTree, hAS, hAC, hAR, hAL⟩,
+                                    (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                    hOL ▸ hdisj, ?_, hOL ▸ hstAsm,
+                                    (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                    fun _ => ⟨hrun, fun hA => runInterleaved_bundle V hA hrun⟩⟩
+                                  rw [hhasAsm, hOL]; exact hcol
+
+/-- **Variant 3 (`Eval`) digest-bound semantic obligation**: `validator = 3`, EOF-exact
+`(bindingAddr, axiomsAddr, inAddr, outAddr, optAsmAddr)` decoding, authenticated role table &
+trees, collected `st` and verified `(ctx, env)` with `KernelModelBundle V env`, AND exact
+normal-form reduction `EvalNormalFormEquiv ctx (keyOfAddr rt inAddr) (keyOfAddr rt outAddr)`. -/
+def EvalSemanticObligation (V : Type w) [SetTheory V]
+    (S : ClaimVerify.AuthStore) (validator : Nat) (payload : Wire.ByteList) : Prop :=
+  let pCtx := ClaimVerify.parseClaimContext payload
+  let pIn := Wire.parseAddrWords pCtx.rest
+  let pOut := Wire.parseAddrWords pIn.rest
+  let pAsm := Wire.parseOptAddrWords pOut.rest
+  validator = 3 ∧
+  pCtx.ok = true ∧
+  pIn.ok = true ∧
+  pOut.ok = true ∧
+  pAsm.ok = true ∧
+  pAsm.rest = .nil ∧
+  (pCtx.hasAxioms = true →
+    ∃ axBytes axBody axTree,
+      S.trees pCtx.axiomsAddr = some axBytes ∧
+      axBytes = .cons 226 axBody ∧
+      ClaimVerify.merkleRootBlake3Pure axTree = pCtx.axiomsAddr) ∧
+  ∃ rtBytes rt asmLeaves ownedSet st0 st ctx env,
+    S.roles pCtx.bindingAddr = some rtBytes ∧
+    ClaimVerify.blake3PureWords rtBytes = pCtx.bindingAddr ∧
+    IxonWire.parseWRoleTableExact rtBytes = some rt ∧
+    IxonWire.checkWRoleTable rt = true ∧
+    (pAsm.hasAddr = true →
+      ∃ asmBytes asmBody asmTree,
+        S.trees pAsm.addr = some asmBytes ∧
+        asmBytes = .cons 226 asmBody ∧
+        ClaimVerify.merkleRootBlake3Pure asmTree = pAsm.addr ∧
+        asmTree.leaves = Wire.digestWordsListToList asmLeaves) ∧
+    (pAsm.hasAddr = false → asmLeaves = .nil) ∧
+    (IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) pIn.addr ||
+     IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) pOut.addr) = false ∧
+    ClaimVerify.collectWithFuel S rt pAsm.hasAddr false
+      (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ownedSet
+      ClaimVerify.claimWalkFuel [.enter pIn.addr false, .enter pOut.addr false] .empty st0 = some st ∧
+    (IxonWire.addrSetContains st.assumedSet pIn.addr ||
+     IxonWire.addrSetContains st.assumedSet pOut.addr) = false ∧
+    EvalNormalFormEquiv ctx (IxonWire.keyOfAddr rt pIn.addr) (IxonWire.keyOfAddr rt pOut.addr) ∧
+    (pAsm.hasAddr = false →
+      ∃ ds ev preOk,
+        ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st = some (ds, ev, preOk) ∧
+        ClaimVerify.runCertifiedKernelTrie preOk ev ds = some (ctx, env) ∧
+        KernelModelBundle V env) ∧
+    (pAsm.hasAddr = true →
+      ClaimVerify.runInterleaved rt ClaimVerify.blake3PureWords st = some (ctx, env) ∧
+      (AssumedStepsSoundWith V ClaimVerify.blake3PureWords rt st → KernelModelBundle V env))
+
+/-- **Variant 3 (`Eval`) digest-bound soundness theorem (`verifyEvalWith_sound`)**. -/
+theorem verifyEvalWith_sound (V : Type w) [SetTheory V]
+    {S : ClaimVerify.AuthStore} {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyEvalWith S validator payload = 1) :
+    EvalSemanticObligation V S validator payload := by
+  unfold ClaimVerify.verifyEvalWith ClaimVerify.prepareEvalWith at h
+  cases hval : Nat.beq validator 3 with
+  | false => rw [hval] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hval] at h
+    have hv3 : validator = 3 := (natBeq_eq_true validator 3).mp hval
+    dsimp only at h
+    cases hctx : (ClaimVerify.parseClaimContext payload).ok with
+    | false => rw [hctx] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [hctx] at h; dsimp only at h
+      cases hin : (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).ok with
+      | false => rw [hin] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [hin] at h; dsimp only at h
+        cases hout : (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).ok with
+        | false => rw [hout] at h; exact absurd_zero_eq_one h
+        | true =>
+          rw [hout] at h; dsimp only at h
+          cases hasm : (Wire.parseOptAddrWords (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest).ok with
+          | false => rw [hasm] at h; exact absurd_zero_eq_one h
+          | true =>
+            rw [hasm] at h; dsimp only at h
+            cases hrest : (Wire.parseOptAddrWords (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest).rest with
+            | cons _ _ => rw [hrest] at h; exact absurd_zero_eq_one h
+            | nil =>
+              rw [hrest] at h; dsimp only at h
+              cases hax : ClaimVerify.axiomsTreeOkWith S
+                  (ClaimVerify.parseClaimContext payload).hasAxioms
+                  (ClaimVerify.parseClaimContext payload).axiomsAddr with
+              | false => rw [hax] at h; exact absurd_zero_eq_one h
+              | true =>
+                rw [hax] at h; dsimp only at h
+                have haxSound : (ClaimVerify.parseClaimContext payload).hasAxioms = true →
+                    ∃ axBytes axBody axTree,
+                      S.trees (ClaimVerify.parseClaimContext payload).axiomsAddr = some axBytes ∧
+                      axBytes = .cons 226 axBody ∧
+                      ClaimVerify.merkleRootBlake3Pure axTree = (ClaimVerify.parseClaimContext payload).axiomsAddr := by
+                  intro hha
+                  unfold ClaimVerify.axiomsTreeOkWith at hax
+                  rw [hha] at hax
+                  obtain ⟨tb, bb, tr, hs, hc, _, _, hr, _⟩ := loadAssumptionTreeWith_sound hax
+                  exact ⟨tb, bb, tr, hs, hc, hr⟩
+                cases hrt : ClaimVerify.loadRoleTableWith S (ClaimVerify.parseClaimContext payload).bindingAddr with
+                | none => rw [hrt] at h; exact absurd_zero_eq_one h
+                | some rt =>
+                  rw [hrt] at h; dsimp only at h
+                  obtain ⟨rtBytes, hrtS, hrtHash, hrtParse, hrtChk⟩ := loadRoleTableWith_sound hrt
+                  cases hhasAsm : (Wire.parseOptAddrWords (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest).hasAddr with
+                  | false =>
+                    rw [hhasAsm] at h; dsimp only at h
+                    cases hinAsm : (IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty .nil)
+                        (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr ||
+                        IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty .nil)
+                        (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr) with
+                    | true => rw [hinAsm] at h; exact absurd_zero_eq_one h
+                    | false =>
+                      rw [hinAsm] at h; dsimp only at h
+                      cases hcol : ClaimVerify.collectWithFuel S rt false false
+                          (IxonWire.addrSetOfDigestWordsList .empty .nil) .empty ClaimVerify.claimWalkFuel
+                          [.enter (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr false,
+                           .enter (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr false]
+                          .empty default with
+                      | none => rw [hcol] at h; exact absurd_zero_eq_one h
+                      | some st =>
+                        rw [hcol] at h; dsimp only at h
+                        cases hstAsm : (IxonWire.addrSetContains st.assumedSet
+                            (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr ||
+                            IxonWire.addrSetContains st.assumedSet
+                            (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr) with
+                        | true => rw [hstAsm] at h; exact absurd_zero_eq_one h
+                        | false =>
+                          rw [hstAsm] at h; dsimp only at h
+                          cases hbd : ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st with
+                          | none => rw [hbd] at h; exact absurd_zero_eq_one h
+                          | some dse =>
+                            obtain ⟨ds, ev, preOk⟩ := dse
+                            rw [hbd] at h; dsimp only at h
+                            cases hrun : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+                            | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                            | some res =>
+                              obtain ⟨ctx, env⟩ := res
+                              rw [hrun] at h; dsimp only at h
+                              refine ⟨hv3, hctx, hin, hout, hasm, hrest, haxSound,
+                                rtBytes, rt, .nil, .empty, default, st, ctx, env,
+                                hrtS, hrtHash, hrtParse, hrtChk,
+                                (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                fun _ => rfl, hinAsm, ?_, hstAsm, checkEvalEnvPair_sound h, ?_,
+                                (fun hc => by rw [hhasAsm] at hc; cases hc)⟩
+                              · rw [hhasAsm]; exact hcol
+                              · intro _
+                                exact ⟨ds, ev, preOk, hbd, hrun, runCertifiedKernelTrie_bundle V hrun⟩
+                  | true =>
+                    rw [hhasAsm] at h; dsimp only at h
+                    cases hasmLoad : (ClaimVerify.loadAssumptionTreeWith S
+                        (Wire.parseOptAddrWords (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest).addr).ok with
+                    | false => rw [hasmLoad] at h; exact absurd_zero_eq_one h
+                    | true =>
+                      rw [hasmLoad] at h; dsimp only at h
+                      set asmLeaves := (ClaimVerify.loadAssumptionTreeWith S
+                        (Wire.parseOptAddrWords (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).rest).addr).leaves
+                      cases hinAsm : (IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty asmLeaves)
+                          (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr ||
+                          IxonWire.addrSetContains (IxonWire.addrSetOfDigestWordsList .empty asmLeaves)
+                          (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr) with
+                      | true => rw [hinAsm] at h; exact absurd_zero_eq_one h
+                      | false =>
+                        rw [hinAsm] at h; dsimp only at h
+                        cases hprep : ClaimVerify.collectOwnedSetWithFuel S rt
+                            (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ClaimVerify.claimWalkFuel
+                            [(Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr,
+                             (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr]
+                            .empty default with
+                        | none => rw [hprep] at h; exact absurd_zero_eq_one h
+                        | some pOwn =>
+                          obtain ⟨ownedSet, st0⟩ := pOwn
+                          rw [hprep] at h; dsimp only at h
+                          cases hcol : ClaimVerify.collectWithFuel S rt true false
+                              (IxonWire.addrSetOfDigestWordsList .empty asmLeaves) ownedSet ClaimVerify.claimWalkFuel
+                              [.enter (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr false,
+                               .enter (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr false]
+                              .empty st0 with
+                          | none => rw [hcol] at h; exact absurd_zero_eq_one h
+                          | some st =>
+                            rw [hcol] at h; dsimp only at h
+                            cases hstAsm : (IxonWire.addrSetContains st.assumedSet
+                                (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).addr ||
+                                IxonWire.addrSetContains st.assumedSet
+                                (Wire.parseAddrWords (Wire.parseAddrWords (ClaimVerify.parseClaimContext payload).rest).rest).addr) with
+                            | true => rw [hstAsm] at h; exact absurd_zero_eq_one h
+                            | false =>
+                              rw [hstAsm] at h; dsimp only at h
+                              cases hrun : ClaimVerify.runInterleaved rt ClaimVerify.blake3PureWords st with
+                              | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                              | some res =>
+                                obtain ⟨ctx, env⟩ := res
+                                rw [hrun] at h; dsimp only at h
+                                obtain ⟨asmBytes, asmBody, asmTree, hAS, hAC, _, _, hAR, hAL⟩ :=
+                                  loadAssumptionTreeWith_sound hasmLoad
+                                refine ⟨hv3, hctx, hin, hout, hasm, hrest, haxSound,
+                                  rtBytes, rt, asmLeaves, ownedSet, st0, st, ctx, env,
+                                  hrtS, hrtHash, hrtParse, hrtChk,
+                                  fun _ => ⟨asmBytes, asmBody, asmTree, hAS, hAC, hAR, hAL⟩,
+                                  (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                  hinAsm, ?_, hstAsm, checkEvalEnvPair_sound h,
+                                  (fun hc => by rw [hhasAsm] at hc; cases hc),
+                                  fun _ => ⟨hrun, fun hA => runInterleaved_bundle V hA hrun⟩⟩
+                                rw [hhasAsm]; exact hcol
+
+/-- **Variant 10 (`Binding`) digest-bound semantic obligation**: `validator = 3`, EOF-exact
+`(spec == specDigestWords, bindingAddr)` decoding, authenticated `S.roles bindingAddr = some rtBytes`,
+collected bound role & evidence constants, verified `(ctx, env)` with `KernelModelBundle V env`
+(unconditional!), and all role equations verified (`checkRoleEquationsPure ctx rt ev = true`). -/
+def BindingSemanticObligation (V : Type w) [SetTheory V]
+    (S : ClaimVerify.AuthStore) (validator : Nat) (payload : Wire.ByteList) : Prop :=
+  let pSpec := Wire.parseAddrWords payload
+  let pBind := Wire.parseAddrWords pSpec.rest
+  validator = 3 ∧
+  pSpec.ok = true ∧
+  pSpec.addr = Wire.specDigestWords ∧
+  pBind.ok = true ∧
+  pBind.rest = .nil ∧
+  ∃ rtBytes rt st ds ev preOk ctx env,
+    S.roles pBind.addr = some rtBytes ∧
+    ClaimVerify.blake3PureWords rtBytes = pBind.addr ∧
+    IxonWire.parseWRoleTableExact rtBytes = some rt ∧
+    IxonWire.checkWRoleTable rt = true ∧
+    ClaimVerify.collectWithFuel S rt false false .empty .empty ClaimVerify.claimWalkFuel
+      (ClaimVerify.listAppendWorkItem
+        (ClaimVerify.mkWorkItems false (IxonWire.bindingAddrs rt.bound))
+        (ClaimVerify.mkWorkItems false (ClaimVerify.collectEvProofAddrs rt.evidence)))
+      .empty default = some st ∧
+    ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st = some (ds, ev, preOk) ∧
+    ClaimVerify.runCertifiedKernelTrie preOk ev ds = some (ctx, env) ∧
+    ClaimVerify.checkRoleEquationsPure ctx rt ev = true ∧
+    KernelModelBundle V env
+
+/-- **Variant 10 (`Binding`) digest-bound soundness theorem (`verifyBindingWith_sound`)**. -/
+theorem verifyBindingWith_sound (V : Type w) [SetTheory V]
+    {S : ClaimVerify.AuthStore} {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyBindingWith S validator payload = 1) :
+    BindingSemanticObligation V S validator payload := by
+  unfold ClaimVerify.verifyBindingWith at h
+  cases hval : Nat.beq validator 3 with
+  | false => rw [hval] at h; exact absurd_zero_eq_one h
+  | true =>
+    rw [hval] at h
+    have hv3 : validator = 3 := (natBeq_eq_true validator 3).mp hval
+    dsimp only at h
+    cases hspec : ((Wire.parseAddrWords payload).ok &&
+        Wire.digestWordsEq (Wire.parseAddrWords payload).addr Wire.specDigestWords) with
+    | false => rw [hspec] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [hspec] at h; dsimp only at h
+      simp only [Bool.and_eq_true] at hspec
+      have hspecEq : (Wire.parseAddrWords payload).addr = Wire.specDigestWords :=
+        (Wire.digestWordsEq_iff _ _).mp hspec.2
+      cases hbind : (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).ok with
+      | false => rw [hbind] at h; exact absurd_zero_eq_one h
+      | true =>
+        rw [hbind] at h; dsimp only at h
+        cases hrest : (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).rest with
+        | cons _ _ => rw [hrest] at h; exact absurd_zero_eq_one h
+        | nil =>
+          rw [hrest] at h; dsimp only at h
+          cases hrt : ClaimVerify.loadRoleTableWith S (Wire.parseAddrWords (Wire.parseAddrWords payload).rest).addr with
+          | none => rw [hrt] at h; exact absurd_zero_eq_one h
+          | some rt =>
+            rw [hrt] at h; dsimp only at h
+            obtain ⟨rtBytes, hrtS, hrtHash, hrtParse, hrtChk⟩ := loadRoleTableWith_sound hrt
+            cases hcol : ClaimVerify.collectWithFuel S rt false false .empty .empty ClaimVerify.claimWalkFuel
+                (ClaimVerify.listAppendWorkItem
+                  (ClaimVerify.mkWorkItems false (IxonWire.bindingAddrs rt.bound))
+                  (ClaimVerify.mkWorkItems false (ClaimVerify.collectEvProofAddrs rt.evidence)))
+                .empty default with
+            | none => rw [hcol] at h; exact absurd_zero_eq_one h
+            | some st =>
+              rw [hcol] at h; dsimp only at h
+              cases hbd : ClaimVerify.buildDeclsFromLoaded rt ClaimVerify.blake3PureWords st with
+              | none => rw [hbd] at h; exact absurd_zero_eq_one h
+              | some dse =>
+                obtain ⟨ds, ev, preOk⟩ := dse
+                rw [hbd] at h; dsimp only at h
+                cases hrun : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+                | none => rw [hrun] at h; exact absurd_zero_eq_one h
+                | some res =>
+                  obtain ⟨ctx, env⟩ := res
+                  rw [hrun] at h; dsimp only at h
+                  cases heq : ClaimVerify.checkRoleEquationsPure ctx rt ev with
+                  | false => rw [heq] at h; exact absurd_zero_eq_one h
+                  | true =>
+                    exact ⟨hv3, hspec.1, hspecEq, hbind, hrest,
+                      rtBytes, rt, st, ds, ev, preOk, ctx, env,
+                      hrtS, hrtHash, hrtParse, hrtChk, hcol, hbd, hrun, heq,
+                      runCertifiedKernelTrie_bundle V hrun⟩
+
+/-- **Unified 6-kind semantic obligation (`ClaimSemanticObligation V S hdr`)**:
+covers EVERY valid `IxVM::verify_claim` variant (`.contains`, `.reveal`, `.check`,
+`.checkEnv`, `.eval`, `.binding`) and is `False` on `.retired` (Variant 9) and `.unknown`. -/
+def ClaimSemanticObligation (V : Type w) [SetTheory V]
+    (S : ClaimVerify.AuthStore) (hdr : Wire.ClaimHeader) : Prop :=
+  match hdr.kind with
+  | .contains => ContainsSemanticObligation S hdr.validator hdr.rest
+  | .reveal   => RevealSemanticObligation S hdr.validator hdr.rest
+  | .check    => CheckSemanticObligation V S hdr.validator hdr.rest
+  | .checkEnv => CheckEnvSemanticObligation V S hdr.validator hdr.rest
+  | .eval     => EvalSemanticObligation V S hdr.validator hdr.rest
+  | .binding  => BindingSemanticObligation V S hdr.validator hdr.rest
+  | .retired | .unknown => False
+
+/-- **Headline Non-Vacuous, Digest-Bound `IxVM::verify_claim` Soundness Theorem (ALL 6 Claim Kinds)**:
+whenever `ClaimVerify.verifyClaimWith S d0..d7 = 1`, there exist concrete `claimBytes` and
+parsed header `hdr` such that:
+1. `S.claim ⟨d0..d7⟩ = some claimBytes` and `blake3PureWords claimBytes = ⟨d0..d7⟩`
+   (real `Blake3.Pure.digest` binding to the 8 public digest words);
+2. `Wire.parseClaimHeader claimBytes = hdr` and `hdr.ok = true`;
+3. `ClaimSemanticObligation V S hdr` holds across ALL 6 claim kinds (`.eval`, `.check`,
+   `.checkEnv`, `.reveal`, `.contains`, `.binding`) with ZERO `hKind` restriction! -/
+theorem verifyClaimWith_sound (V : Type w) [SetTheory V]
+    {S : ClaimVerify.AuthStore} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (hOk : ClaimVerify.verifyClaimWith S d0 d1 d2 d3 d4 d5 d6 d7 = 1) :
+    let claimKey : Wire.DigestWords := ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩
+    ∃ claimBytes hdr,
+      S.claim claimKey = some claimBytes ∧
+      ClaimVerify.blake3PureWords claimBytes = claimKey ∧
+      Wire.parseClaimHeader claimBytes = hdr ∧
+      hdr.ok = true ∧
+      ClaimSemanticObligation V S hdr := by
+  unfold ClaimVerify.verifyClaimWith at hOk
+  dsimp only at hOk
+  set claimKey : Wire.DigestWords := ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩
+  cases hcl : S.claim claimKey with
+  | none => rw [hcl] at hOk; exact absurd_zero_eq_one hOk
+  | some claimBytes =>
+    rw [hcl] at hOk; dsimp only at hOk
+    cases hdig : Wire.digestWordsEq (ClaimVerify.blake3PureWords claimBytes) claimKey with
+    | false => rw [hdig] at hOk; exact absurd_zero_eq_one hOk
+    | true =>
+      rw [hdig] at hOk; dsimp only at hOk
+      set hdr := Wire.parseClaimHeader claimBytes
+      cases hhdr : hdr.ok with
+      | false => rw [hhdr] at hOk; exact absurd_zero_eq_one hOk
+      | true =>
+        rw [hhdr] at hOk; dsimp only at hOk
+        have hhash : ClaimVerify.blake3PureWords claimBytes = claimKey :=
+          (Wire.digestWordsEq_iff _ _).mp hdig
+        refine ⟨claimBytes, hdr, hcl, hhash, rfl, hhdr, ?_⟩
+        unfold ClaimSemanticObligation
+        cases hkind : hdr.kind with
+        | eval =>
+          rw [hkind] at hOk
+          exact verifyEvalWith_sound V hOk
+        | check =>
+          rw [hkind] at hOk
+          exact verifyCheckWith_sound V hOk
+        | checkEnv =>
+          rw [hkind] at hOk
+          exact verifyCheckEnvWith_sound V hOk
+        | reveal =>
+          rw [hkind] at hOk
+          exact verifyReveal_sound hOk
+        | contains =>
+          rw [hkind] at hOk
+          exact verifyContains_sound hOk
+        | binding =>
+          rw [hkind] at hOk
+          exact verifyBindingWith_sound V hOk
+        | retired =>
+          rw [hkind] at hOk; exact absurd_zero_eq_one hOk
+        | unknown =>
+          rw [hkind] at hOk; exact absurd_zero_eq_one hOk
+
+/-! ### 5.3 Constructive Non-Vacuity Witnesses (`verifyClaimWith S d0..d7 = 1`) -/
+
+private theorem specDigestWords_allLt32 : Wire.specDigestWords.allLt32 := by
+  unfold Wire.DigestWords.allLt32 Wire.specDigestWords
+  decide
+
+private theorem zeroDigestWords_allLt32 : Wire.zeroDigestWords.allLt32 := by
+  unfold Wire.DigestWords.allLt32 Wire.zeroDigestWords
+  decide
+
+private theorem verifyClaimWith_nonvacuous_contains_aux
+    (leafAddr treeRoot k : Wire.DigestWords)
+    (hLeafLt : leafAddr.allLt32) (hRootLt : treeRoot.allLt32)
+    (hRoot : ClaimVerify.hashLeaf33Pure leafAddr = treeRoot)
+    (hk : ClaimVerify.blake3PureWords
+      (.cons 231 (.cons 4 (.cons 0 (Wire.prependDigestWords treeRoot (Wire.digestWordsToByteList leafAddr))))) = k) :
+    ∃ (S : ClaimVerify.AuthStore),
+      ClaimVerify.verifyClaimWith S k.w0 k.w1 k.w2 k.w3 k.w4 k.w5 k.w6 k.w7 = 1 := by
+  let treeBytes : Wire.ByteList := .cons 226 (.cons 0 (Wire.digestWordsToByteList leafAddr))
+  let payload : Wire.ByteList := Wire.prependDigestWords treeRoot (Wire.digestWordsToByteList leafAddr)
+  let claimBytes : Wire.ByteList := .cons 231 (.cons 4 (.cons 0 payload))
+  let S : ClaimVerify.AuthStore :=
+    { claim := fun a => if Wire.digestWordsEq a k then some claimBytes else none
+      trees := fun a => if Wire.digestWordsEq a treeRoot then some treeBytes else none
+      consts := fun _ => none
+      tags := fun _ => 0
+      blobs := fun _ => none
+      roles := fun _ => none
+      models := fun _ => none
+      claimAuth := fun a bs h => by
+        cases heq : Wire.digestWordsEq a k with
+        | false => simp [heq] at h
+        | true =>
+          simp only [heq, ↓reduceIte, Option.some.injEq] at h
+          subst h
+          exact hk.trans ((Wire.digestWordsEq_iff a k).mp heq).symm
+      constAuth := fun _ _ h => nomatch h
+      blobAuth := fun _ _ h => nomatch h
+      roleAuth := fun _ _ h => nomatch h
+      tagBound := fun _ => by decide }
+  refine ⟨S, ?_⟩
+  have hkEq : ({ w0 := k.w0, w1 := k.w1, w2 := k.w2, w3 := k.w3,
+                 w4 := k.w4, w5 := k.w5, w6 := k.w6, w7 := k.w7 } : Wire.DigestWords) = k := by
+    cases k; rfl
+  unfold ClaimVerify.verifyClaimWith
+  dsimp only
+  rw [hkEq]
+  have hcl : S.claim k = some claimBytes := by
+    simp [S, Wire.digestWordsEq_self k]
+  have hk' : ClaimVerify.blake3PureWords claimBytes = k := hk
+  rw [hcl]; dsimp only
+  rw [hk', Wire.digestWordsEq_self k]
+  have hhdr : Wire.parseClaimHeader claimBytes =
+      { ok := true, kind := .contains, validator := 0, rest := payload } := rfl
+  rw [hhdr]
+  unfold ClaimVerify.verifyContainsWith
+  dsimp only
+  have hpTree : Wire.parseAddrWords payload =
+      { ok := true, addr := treeRoot, rest := Wire.digestWordsToByteList leafAddr } :=
+    Wire.parseAddrWords_prependDigestWords hRootLt (Wire.digestWordsToByteList leafAddr)
+  rw [hpTree]
+  have hpLeaf : Wire.parseAddrWords (Wire.digestWordsToByteList leafAddr) =
+      { ok := true, addr := leafAddr, rest := .nil } :=
+    Wire.parseAddrWords_digestWordsToByteList hLeafLt
+  rw [hpLeaf]
+  unfold ClaimVerify.loadAssumptionTreeWith
+  have htr : S.trees treeRoot = some treeBytes := by
+    simp [S, Wire.digestWordsEq_self treeRoot]
+  rw [htr]
+  dsimp only [treeBytes]
+  have hfuel : Wire.wireParseFuel = (Wire.wireParseFuel - 1) + 1 := rfl
+  rw [hfuel]
+  unfold ClaimVerify.parseATreeBodyPure
+  dsimp only
+  rw [hpLeaf]
+  dsimp only
+  rw [hRoot, Wire.digestWordsEq_self treeRoot]
+  dsimp only [Wire.digestWordsInList]
+  rw [Wire.digestWordsEq_self leafAddr]
+
+/-- **Constructive non-vacuity witness (Variant 7 `Contains`)**: exhibits a concrete
+`AuthStore` and real `Blake3.Pure.digest` key `d0..d7` accepted by `verifyClaimWith`. -/
+theorem verifyClaimWith_nonvacuous_contains :
+    ∃ (S : ClaimVerify.AuthStore) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ClaimVerify.verifyClaimWith S d0 d1 d2 d3 d4 d5 d6 d7 = 1 := by
+  let leafAddr := Wire.zeroDigestWords
+  let treeRoot := ClaimVerify.hashLeaf33Pure leafAddr
+  let k := ClaimVerify.blake3PureWords
+    (.cons 231 (.cons 4 (.cons 0 (Wire.prependDigestWords treeRoot (Wire.digestWordsToByteList leafAddr)))))
+  obtain ⟨S, hS⟩ := verifyClaimWith_nonvacuous_contains_aux leafAddr treeRoot k
+    zeroDigestWords_allLt32 (ClaimVerify.blake3PureWords_allLt32 _) rfl rfl
+  exact ⟨S, k.w0, k.w1, k.w2, k.w3, k.w4, k.w5, k.w6, k.w7, hS⟩
+
+private theorem collectWithFuel_nil (S : ClaimVerify.AuthStore) (rt : IxonWire.WRoleTable)
+    (useAssumed strictOwned : Bool) (asmSet ownedSet : IxonWire.AddrNatTrie)
+    (fuel : Nat) (hpos : 0 < fuel) (visiting : IxonWire.AddrNatTrie) (st : ClaimVerify.LoadedEnv) :
+    ClaimVerify.collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel [] visiting st =
+      some { st with order := Wire.listReverseDigestWords st.order } := by
+  cases fuel with
+  | zero => exact absurd hpos (Nat.lt_irrefl 0)
+  | succ _ => rfl
+
+private theorem buildDeclsFromLoaded_empty_order
+    (hashWordsFn : Wire.ByteList → Wire.DigestWords)
+    (st : ClaimVerify.LoadedEnv) (hord : st.order = []) :
+    ClaimVerify.buildDeclsFromLoaded
+      { version := 4, bound := [], evidence := [],
+        byAddr := .empty, byRole := .empty, hasDupAddr := false }
+      hashWordsFn st = some ([], [], true) := by
+  unfold ClaimVerify.buildDeclsFromLoaded
+  rw [hord]
+  rfl
+
+private theorem runCertifiedKernelTrie_nil (preOk : Bool) (ev : Evidences .anon) :
+    ∃ ctx, ClaimVerify.runCertifiedKernelTrie preOk ev [] = some (ctx, Env.empty) := by
+  refine ⟨mkFinalEnv (mkFinalTrieFrom (Env.empty : Env .anon) []) 0, ?_⟩
+  unfold ClaimVerify.runCertifiedKernelTrie
+  have hplan : ClaimVerify.planDeclsFinalFrom preOk (KeyTrie.empty : FinalTrie .anon)
+      (Env.empty : Env .anon) [] = some [] := rfl
+  rw [hplan]
+  unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal
+  simp only [Env.empty, List.length_nil, addedRecCtorsOkIdx, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte, checkDeclsTrieFinalLoop, Nat.add_zero]
+  rfl
+
+private theorem verifyBindingWith_empty_roleTable
+    (S : ClaimVerify.AuthStore) (roleAddr : Wire.DigestWords)
+    (hRoleLt : roleAddr.allLt32)
+    (hloadRt : ClaimVerify.loadRoleTableWith S roleAddr =
+      some { version := 4, bound := [], evidence := [],
+             byAddr := .empty, byRole := .empty, hasDupAddr := false }) :
+    ClaimVerify.verifyBindingWith S 3
+      (Wire.prependDigestWords Wire.specDigestWords (Wire.digestWordsToByteList roleAddr)) = 1 := by
+  have hposWalk : 0 < ClaimVerify.claimWalkFuel := by unfold ClaimVerify.claimWalkFuel; decide
+  unfold ClaimVerify.verifyBindingWith
+  revert hposWalk
+  generalize ClaimVerify.claimWalkFuel = fuel
+  intro hposWalk
+  have hval3 : Nat.beq 3 3 = true := rfl
+  rw [hval3]; dsimp only
+  have hpSpec : Wire.parseAddrWords
+      (Wire.prependDigestWords Wire.specDigestWords (Wire.digestWordsToByteList roleAddr)) =
+      { ok := true, addr := Wire.specDigestWords, rest := Wire.digestWordsToByteList roleAddr } :=
+    Wire.parseAddrWords_prependDigestWords specDigestWords_allLt32 (Wire.digestWordsToByteList roleAddr)
+  rw [hpSpec]; dsimp only
+  have hspecEq : Wire.digestWordsEq Wire.specDigestWords Wire.specDigestWords = true :=
+    Wire.digestWordsEq_self Wire.specDigestWords
+  rw [hspecEq]; simp only [Bool.and_self]
+  have hpBind : Wire.parseAddrWords (Wire.digestWordsToByteList roleAddr) =
+      { ok := true, addr := roleAddr, rest := .nil } :=
+    Wire.parseAddrWords_digestWordsToByteList hRoleLt
+  rw [hpBind]; dsimp only
+  rw [hloadRt]; dsimp only
+  have hwork : ClaimVerify.listAppendWorkItem
+      (ClaimVerify.mkWorkItems false (IxonWire.bindingAddrs []))
+      (ClaimVerify.mkWorkItems false (ClaimVerify.collectEvProofAddrs [])) = [] := rfl
+  rw [hwork]
+  rw [collectWithFuel_nil _ _ _ _ _ _ _ hposWalk]; dsimp only
+  have hord : ({ (default : ClaimVerify.LoadedEnv) with
+      order := Wire.listReverseDigestWords (default : ClaimVerify.LoadedEnv).order }).order = [] := rfl
+  rw [buildDeclsFromLoaded_empty_order ClaimVerify.blake3PureWords _ hord]; dsimp only
+  obtain ⟨ctx, hkern⟩ := runCertifiedKernelTrie_nil true []
+  rw [hkern]
+  rfl
+
+private theorem verifyClaimWith_binding_step
+    (S : ClaimVerify.AuthStore) (k : Wire.DigestWords) (payload : Wire.ByteList)
+    (hcl : S.claim k = some (.cons 232 (.cons 2 (.cons 4 (.cons 3 payload)))))
+    (hk : ClaimVerify.blake3PureWords (.cons 232 (.cons 2 (.cons 4 (.cons 3 payload)))) = k)
+    (hbind : ClaimVerify.verifyBindingWith S 3 payload = 1) :
+    ClaimVerify.verifyClaimWith S k.w0 k.w1 k.w2 k.w3 k.w4 k.w5 k.w6 k.w7 = 1 := by
+  have hkEq : ({ w0 := k.w0, w1 := k.w1, w2 := k.w2, w3 := k.w3,
+                 w4 := k.w4, w5 := k.w5, w6 := k.w6, w7 := k.w7 } : Wire.DigestWords) = k := by
+    cases k; rfl
+  unfold ClaimVerify.verifyClaimWith
+  dsimp only
+  rw [hkEq, hcl]; dsimp only
+  rw [hk, Wire.digestWordsEq_self k]; dsimp only
+  have hhdr : Wire.parseClaimHeader (.cons 232 (.cons 2 (.cons 4 (.cons 3 payload)))) =
+      { ok := true, kind := .binding, validator := 3, rest := payload } := rfl
+  rw [hhdr]; dsimp only
+  exact hbind
+
+private theorem loadRoleTableWith_empty
+    (S : ClaimVerify.AuthStore) (roleAddr : Wire.DigestWords)
+    (hrol : S.roles roleAddr = some (Wire.byteListOfNatList [0xE8, 0x03, 4, 0, 0]))
+    (hRole : ClaimVerify.blake3PureWords (Wire.byteListOfNatList [0xE8, 0x03, 4, 0, 0]) = roleAddr) :
+    ClaimVerify.loadRoleTableWith S roleAddr =
+      some { version := 4, bound := [], evidence := [],
+             byAddr := .empty, byRole := .empty, hasDupAddr := false } := by
+  unfold ClaimVerify.loadRoleTableWith
+  rw [hrol]; dsimp only
+  rw [hRole, Wire.digestWordsEq_self roleAddr]
+  rfl
+
+private theorem verifyClaimWith_nonvacuous_binding_aux
+    (roleAddr k : Wire.DigestWords)
+    (hRoleLt : roleAddr.allLt32)
+    (hRole : ClaimVerify.blake3PureWords (Wire.byteListOfNatList [0xE8, 0x03, 4, 0, 0]) = roleAddr)
+    (hk : ClaimVerify.blake3PureWords
+      (.cons 232 (.cons 2 (.cons 4 (.cons 3
+        (Wire.prependDigestWords Wire.specDigestWords (Wire.digestWordsToByteList roleAddr)))))) = k) :
+    ∃ (S : ClaimVerify.AuthStore),
+      ClaimVerify.verifyClaimWith S k.w0 k.w1 k.w2 k.w3 k.w4 k.w5 k.w6 k.w7 = 1 := by
+  let roleBytes : Wire.ByteList := Wire.byteListOfNatList [0xE8, 0x03, 4, 0, 0]
+  let payload : Wire.ByteList :=
+    Wire.prependDigestWords Wire.specDigestWords (Wire.digestWordsToByteList roleAddr)
+  let claimBytes : Wire.ByteList := .cons 232 (.cons 2 (.cons 4 (.cons 3 payload)))
+  let S : ClaimVerify.AuthStore :=
+    { claim := fun a => if Wire.digestWordsEq a k then some claimBytes else none
+      trees := fun _ => none
+      consts := fun _ => none
+      tags := fun _ => 0
+      blobs := fun _ => none
+      roles := fun a => if Wire.digestWordsEq a roleAddr then some roleBytes else none
+      models := fun _ => none
+      claimAuth := fun a bs h => by
+        cases heq : Wire.digestWordsEq a k with
+        | false => simp [heq] at h
+        | true =>
+          simp only [heq, ↓reduceIte, Option.some.injEq] at h
+          subst h
+          exact hk.trans ((Wire.digestWordsEq_iff a k).mp heq).symm
+      constAuth := fun _ _ h => nomatch h
+      blobAuth := fun _ _ h => nomatch h
+      roleAuth := fun a bs h => by
+        cases heq : Wire.digestWordsEq a roleAddr with
+        | false => simp [heq] at h
+        | true =>
+          simp only [heq, ↓reduceIte, Option.some.injEq] at h
+          subst h
+          exact hRole.trans ((Wire.digestWordsEq_iff a roleAddr).mp heq).symm
+      tagBound := fun _ => by decide }
+  have hcl : S.claim k = some claimBytes := by simp [S, Wire.digestWordsEq_self k]
+  have hrol : S.roles roleAddr = some roleBytes := by simp [S, Wire.digestWordsEq_self roleAddr]
+  have hloadRt := loadRoleTableWith_empty S roleAddr hrol hRole
+  have hbind := verifyBindingWith_empty_roleTable S roleAddr hRoleLt hloadRt
+  exact ⟨S, verifyClaimWith_binding_step S k payload hcl hk hbind⟩
+
+/-- **Constructive non-vacuity witness (Variant 10 `Binding`)**: exhibits a concrete
+`AuthStore` carrying the canonical empty v4 `RoleTable` (`0xE8 0x03 0x04 0x00 0x00`) and
+real `Blake3.Pure.digest` key `d0..d7` accepted by `verifyClaimWith` AND by the unmodified
+certified `IxCK` kernel! -/
+theorem verifyClaimWith_nonvacuous_binding :
+    ∃ (S : ClaimVerify.AuthStore) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ClaimVerify.verifyClaimWith S d0 d1 d2 d3 d4 d5 d6 d7 = 1 := by
+  let roleAddr := ClaimVerify.blake3PureWords (Wire.byteListOfNatList [0xE8, 0x03, 4, 0, 0])
+  let k := ClaimVerify.blake3PureWords
+    (.cons 232 (.cons 2 (.cons 4 (.cons 3
+      (Wire.prependDigestWords Wire.specDigestWords (Wire.digestWordsToByteList roleAddr))))))
+  obtain ⟨S, hS⟩ := verifyClaimWith_nonvacuous_binding_aux roleAddr k
+    (ClaimVerify.blake3PureWords_allLt32 _) rfl rfl
+  exact ⟨S, k.w0, k.w1, k.w2, k.w3, k.w4, k.w5, k.w6, k.w7, hS⟩
+
+/-- **Top-level constructive non-vacuity of `verifyClaimWith`**: `verifyClaimWith S d0..d7 = 1`
+is constructively satisfiable (real `Blake3.Pure.digest`, zero `sorry`, zero `native_decide`). -/
+theorem verifyClaimWith_nonvacuous :
+    ∃ (S : ClaimVerify.AuthStore) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ClaimVerify.verifyClaimWith S d0 d1 d2 d3 d4 d5 d6 d7 = 1 :=
+  verifyClaimWith_nonvacuous_binding
+
+/-! ## Section 6: Axiom Hygiene Guards (`[propext, Classical.choice, Quot.sound]` only) -/
 
 /--
 info: 'IxCCAiur.IxVM.Soundness.runCertifiedKernelTrie_bundle' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -1353,5 +3024,65 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axi
 info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_verifyClaim_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.runInterleaved_bundle' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms runInterleaved_bundle
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyContains_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyContains_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.checkRevealDefStreamWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms checkRevealDefStreamWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyReveal_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyReveal_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyCheckWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyCheckWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyCheckEnvWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyCheckEnvWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyEvalWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyBindingWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyBindingWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyClaimWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous_contains' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyClaimWith_nonvacuous_contains
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous_binding' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyClaimWith_nonvacuous_binding
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verifyClaimWith_nonvacuous
 
 end IxCCAiur.IxVM.Soundness
