@@ -1528,11 +1528,7 @@ theorem run_parts {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
                       split at hsym
                       · rename_i hs0; simp only [Recheck.sharedSymbol?] at hs0; rw [hs0]; rfl
                       · cases hsym
-                    unfold Backend.emit
-                    simp only [bind, Except.bind]
-                    rw [hl]
-                    simp only [hsym']
-                    exact hfin
+                    exact Backend.emit_of_lay_finish rfl hl hsym' hfin
                   · have hnd := Recheck.checkSymbols_ok hsym
                     have hst := Recheck.finish_stacked hfin
                     show (backend.stacked.exports.map (·.symbol)).Nodup
@@ -1763,7 +1759,8 @@ def produce (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (inp : Recheck.In
       mid := trace.cert
       alloc := allocRes.outs
       frames := layouts
-      order }
+      order
+      allowRbp := cfg.env.allowRbp }
   let ⟨_, base, _⟩ ← Recheck.Cert.readBack builtBase
   let cert : BigNatReplayCert :=
     { base, rep, bigNatLibDigest := bigNatLibDigest lib, optLir, optPlan }

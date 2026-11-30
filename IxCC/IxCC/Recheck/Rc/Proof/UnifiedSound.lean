@@ -987,11 +987,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
                       simp only [Recheck.sharedSymbol?] at absent
                       rw [absent]; rfl
                     · cases hsym
-                  unfold Backend.emit
-                  simp only [bind, Except.bind]
-                  rw [hl]
-                  simp only [checked]
-                  exact hfin
+                  exact Backend.emit_of_lay_finish rfl hl checked hfin
                 · have apart := Recheck.checkSymbols_ok hsym
                   have equality := Recheck.finish_stacked hfin
                   show (backend.stacked.exports.map (·.symbol)).Nodup
