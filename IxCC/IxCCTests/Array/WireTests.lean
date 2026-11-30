@@ -389,12 +389,7 @@ private def compileWireFromInput (inp : Recheck.Input)
     return { lowered := art.lowered, cert := {}, info := {}, object := art.object, rootSym := r.symbol }
   let (lam, _, info) ← (Lam.Erase.Array.eraseWithArrays ps.src ps.checked
       .fixed limbPins prodKey kindOverride).mapError toString
-  let budgets : Anf.Pipeline.Budgets :=
-    { inline := { noInline := info.noInline } }
-  let trace ← Anf.Pipeline.produce budgets lam
-  let (anf, _) ← (Recheck.produceClosures ps.src trace).mapError (·.render)
-  let fir ← (Fir.lower anf).mapError (·.render)
-  let cert := Fir.Rep.inferWithArrays fir info
+  let (_, _, fir, cert) ← (Recheck.produceArrayFir ps.src lam info).mapError (·.render)
   unless Fir.Rep.checkWithArrays fir cert do
     throw "Fir.Rep.checkWithArrays failed"
   let own := Own.immortal fir

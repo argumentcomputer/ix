@@ -1034,12 +1034,7 @@ def produceWith (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (inp : Rechec
   let checked := ps.checked
   let (lam0, _, info0) ← (Lam.Erase.Array.eraseWithArrays src checked .fixed [] none).mapError Err.ofErase
   let budgets0 := Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets
-  let budgetsArr : Anf.Pipeline.Budgets :=
-    { budgets0 with inline := { budgets0.inline with noInline := budgets0.inline.noInline ++ info0.noInline } }
-  let trace0 ← Recheck.produceAnf budgetsArr lam0
-  let (anf0, _) ← Recheck.produceClosures src trace0
-  let fir0 ← (Fir.lowerArr anf0).mapError Err.ofFir
-  let rep0 := Fir.Rep.inferWithArrays fir0 info0
+  let (trace0, _, fir0, rep0) ← Recheck.produceArrayFir src lam0 info0 budgets0 Fir.lowerArr
   let (trace, fir, rep) ←
     if rep0.hasArrays then
       pure (trace0, fir0, rep0)

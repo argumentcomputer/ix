@@ -928,7 +928,12 @@ def projRepBig (f : FunId) (T : Tables) (procs : BigNatProcs) (cert : Fir.Rep.Ce
   else if rc.enabled && cert.byteArrayMkKey == some c && i == 0 then
     emit (.call [x] (rc.arrBase + Rt.Rc.Array.fnByteArrToArr) [.v y])
   else if T.known.natSucc == some c then
-    if i == 0 then natSuccPeelBig procs x y
+    if i == 0 then
+      if fc.varRep y == .obj then do
+        let yn ← freshReg
+        objToNatVal yn (.v y)
+        natSuccPeelBig procs x yn
+      else natSuccPeelBig procs x y
     else throw (.form f "a projection past the Nat successor's field")
   else if T.known.natZero == some c then throw (.form f "a projection of Nat.zero")
   else
@@ -1079,7 +1084,11 @@ def switchRepBig (f : FunId) (T : Tables) (cert : Fir.Rep.Cert) (fc : Fir.Rep.Fu
   let nats := es.filter (·.1.isNat)
   if !nats.isEmpty then
     unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")
-    natSwitch x es dd
+    if fc.varRep x == .obj then do
+      let xn ← freshReg
+      objToNatVal xn (.v x)
+      natSwitch xn es dd
+    else natSwitch x es dd
   else tagSwitch x es dd
 
 def termRepBig (f : FunId) (T : Tables) (cert : Fir.Rep.Cert) (fc : Fir.Rep.FunCert)

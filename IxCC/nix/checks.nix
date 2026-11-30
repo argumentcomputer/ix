@@ -7,6 +7,8 @@
   auditSrc,
   ledgerWorkspace,
   blake3-lean,
+  ixExecutable,
+  leanPath,
   mkCheck,
   mkCheckWith,
 }: let
@@ -183,7 +185,20 @@ in
       launch tests-bignat $bin/tests-bignat
       launch tests-bignat-slowpath $bin/tests-bignat-slowpath
       launch tests-bignat-nativediff $bin/tests-bignat-nativediff --self-test
-      ${pkgs.lib.optionalString native ''launch tests-array $bin/tests-array suite-logs/array''}
+      ${pkgs.lib.optionalString native ''
+        # Freeze the standalone inputs against the built oleans. Outside a Lake
+        # project, ix compile --no-build uses this search path directly.
+        run_array() (
+          local runner="$PWD/$bin/tests-array"
+          cd "$(mktemp -d)"
+          ln -s ${auditSrc}/fixtures fixtures
+          mkdir benchmarks
+          cp -r ${auditSrc}/benchmarks/fixtures benchmarks/
+          export LEAN_PATH="${ixccLib}/.lake/build/lib/lean:${leanPath}"
+          "$runner" --require-ix --ix ${ixExecutable}/bin/ix "$PWD/logs"
+        )
+        launch tests-array run_array
+      ''}
       launch src-artifacts $bin/gen-src-artifacts --check
       launch recheck-artifacts $bin/gen-recheck-artifacts --check
       launch corpus-kernel-artifacts $bin/corpus kernel-artifacts --check

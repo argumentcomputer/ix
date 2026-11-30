@@ -210,6 +210,26 @@ def produceAnf (budgets : Anf.Pipeline.Budgets) (lam : Lam.Program) :
   (Anf.Pipeline.produce budgets lam).mapError fun m =>
     { stage := .anf, code := "anf.produce", message := m }
 
+/-- Array lowering can reject the representation of a word comparison after
+size-based inlining has partially expanded it into tagged Nat arithmetic. On
+limb arrays, retry that failure with only the structural inlining rules. Both
+schedules use the usual ANF producer and the same representation check. -/
+def produceArrayFir (src : Src.Program) (lam : Lam.Program)
+    (info : Lam.Erase.Array.ArrayEraseInfo) (budgets : Anf.Pipeline.Budgets := {})
+    (lower := Fir.lower) :
+    Except Err (Anf.Pipeline.Trace × Anf.Program × Fir.Program × Fir.Rep.Cert) := do
+  let attempt (inlineBudget : Anf.Inline.Budgets) := do
+    let trace ← produceAnf { budgets with inline := inlineBudget } lam
+    let (anf, _) ← produceClosures src trace
+    let fir ← (lower anf).mapError Err.ofFir
+    pure (trace, anf, fir, Fir.Rep.inferWithArrays fir info)
+  let inlining := { budgets.inline with noInline := budgets.inline.noInline ++ info.noInline }
+  let original@(_, _, fir, rep) ← attempt inlining
+  if info.arrayKind == .limbs && inlining.size > 0 && !Fir.Rep.checkWithArrays fir rep then
+    if let .ok retry@(_, _, fir', rep') := attempt { inlining with size := 0 } then
+      if Fir.Rep.checkWithArrays fir' rep' then return retry
+  return original
+
 /-- The producer: every oracle, run natively (see the module note). -/
 def produceWith (cfg : Config) (inp : Input) : Except Err Produced := do
   let ⟨table, tableDiags, tableStats, ann, src, checked, wordHints⟩ ← produceSource cfg inp

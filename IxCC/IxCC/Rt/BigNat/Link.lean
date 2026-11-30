@@ -413,14 +413,21 @@ def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
       (ps.src.lookup (Src.Pinned.addrOfNat addrNat)).map Key.CtorKey.src
   let (lam, _, info) ← (Lam.Erase.Array.eraseWithArrays ps.src ps.checked
       .fixed limbPins prodKey (kindOverride := some .limbs)).mapError toString
-  let budgets : Anf.Pipeline.Budgets :=
-    { inline := { noInline := info.noInline } }
-  let trace ← (Recheck.produceAnf budgets lam).mapError (·.render)
-  let (anf, _) ← (Recheck.produceClosures ps.src trace).mapError (·.render)
-  let fir ← (Fir.lower anf).mapError (·.render)
-  let cert := refineLimbsArrayCert fir (Fir.Rep.inferWithArrays fir info)
+  let (_, _, fir, inferred) ← (Recheck.produceArrayFir ps.src lam info).mapError (·.render)
+  let cert := refineLimbsArrayCert fir inferred
+  let namedMap ← (extractNamedMap lib.closureBytes).mapError fun e =>
+    s!"bignat link: failed to extract named map from BigNat closure: {e}"
   unless Fir.Rep.checkWithArrays fir cert do
-    throw "bignat link: Fir.Rep.checkWithArrays failed on compiled BigNat.Entry"
+    let byAddress := namedMap.fold (init := ({} : Std.HashMap String String)) fun m name addr =>
+      m.insert addr name
+    let rejected := fir.funList.filterMap fun (f, fd) =>
+      if Fir.Rep.checkFunWithArrays fir cert f fd then none else
+        let origin := (Fir.Rep.originConstAndPositions fd.arity fd.key).bind fun (c, _) =>
+          byAddress[toString (ps.src.addr c)]?
+        some (origin.getD (reprStr fd.key))
+    let rejected := if cert.ctors.all (Fir.Rep.checkCtorRep fir) then rejected
+      else "constructor layout" :: rejected
+    throw s!"bignat link: Fir.Rep.checkWithArrays rejected {String.intercalate ", " rejected}"
   let own := Own.immortal fir
   let cfg := Cfg.lower own
   -- the array analyses `lowerRep` runs, each to its fixpoint, or the library is refused
@@ -428,8 +435,6 @@ def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
   let lowered ← (Rt.lowerRep { names := rootNames } cert cfg).mapError (·.render)
   lowered.program.check
   -- Resolve exact constructor tags & field reps from the compiled closure (fail closed)
-  let namedMap ← (extractNamedMap lib.closureBytes).mapError fun e =>
-    s!"bignat link: failed to extract named map from BigNat closure: {e}"
   let smallTag ← lookupCtorTag namedMap ps.src fir.ctors "IxCC.BigNat.Entry.SlowNat.small"
   let bigTag ← lookupCtorTag namedMap ps.src fir.ctors "IxCC.BigNat.Entry.SlowNat.big"
   let smallFieldRep ← lookupCtorFieldRep namedMap ps.src cert "IxCC.BigNat.Entry.SlowNat.small" 0
