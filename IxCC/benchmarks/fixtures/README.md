@@ -34,13 +34,21 @@ twin that prints the same output. The data is in
 | [`big-mul`](big-mul) | K5 | original | IxCC dense multi-limb `Nat.mul` loop | `big_mul.c` (C + GMP `-lgmp`) | `64 20` | `2048 300` |
 | [`big-div`](big-div) | K5 | original | IxCC dense multi-limb `Nat.div`/`Nat.mod` loop | `big_div.c` (C + GMP `-lgmp`) | `64 20` | `1024 200` |
 | [`big-gcd`](big-gcd) | K5 | original | IxCC dense multi-limb `Nat.gcd` loop | `big_gcd.c` (C + GMP `-lgmp`) | `32 5` | `512 100` |
+| [`ep1-blake3-struct`](ep1-blake3-struct) | EP1 | original | CertiFRI BLAKE3 `compress` (16-field `UInt32` record), chained `n` times | `ep1_blake3_struct.c` (original) | `100` | `1000000` |
+| [`ep1-goldilocks`](ep1-goldilocks) | EP1 | original | CertiFRI Goldilocks `mul`, `7^n mod p` (full range) | `ep1_goldilocks.c` (original) | `1000` | `100000000` |
+| [`ep1-goldilocks-small`](ep1-goldilocks-small) | EP1 | original | the same `mul` on operands below `2^31` | `ep1_goldilocks_small.c` (original) | `1000` | `100000000` |
 
 The source commits are:
 
 - Lean `v4.34.0`, `293d5d0c0c3f3dded4688b3ccd6a33939ac5102b`;
 - Koka `8b803da69d3941ce1e03173578093aefc41ee548`;
 - CakeML `530c7deec135ad421cce7ca768eed2f5801261b2`;
-- IxCC: this repository (the K1 programs of `IxCCTests/Fixtures/K1.lean`).
+- IxCC: this repository (the K1 programs of `IxCCTests/Fixtures/K1.lean`);
+- CertiFRI `9ae7dc7dc778f5ccee8a85255fe33a09fa59da2b` for the EP1 rows, whose
+  field and hash code is copied into the fixture (IxCC may not import
+  CertiFRI; each `VARIANT.md` lists what was copied). The EP1 rows measure the
+  two kernels of the EP1 STARK verifier on the certified route (EP1 plan,
+  item B0); `benchmarks/ep1/` holds their freeze and measurement scripts.
 
 The bench arguments for Lean fixtures come from the upstream `.init.sh`. For
 the ports they are the constants in the upstream program. For K1 they were

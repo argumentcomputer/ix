@@ -508,6 +508,57 @@
       "expected": "big-gcd/expected.txt",
       "oracle": {"kind": "computed", "value": "513815583491", "derivation": "compact non-modular fingerprint of accumulated 32-limb Nat.gcd results, cross-checked by C+GMP"},
       "twin": {"path": "big-gcd/big_gcd.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}", "-lgmp"]}
+    },
+    {
+      "name": "ep1-blake3-struct",
+      "rung": "EP1",
+      "variant": "original",
+      "source": {"repository": "ixcc", "commit": "this repository", "path": "benchmarks/fixtures/ep1-blake3-struct/Ep1Blake3Struct.lean", "license": "Apache-2.0 OR MIT"},
+      "derived_from": {"repository": "CertiFRI", "commit": "9ae7dc7dc778f5ccee8a85255fe33a09fa59da2b", "paths": ["CertiFriP3/Digest.lean", "CertiFriP3/Blake3.lean"], "declarations": ["Digest", "Blake3.Block", "Blake3.State", "Blake3.iv", "Blake3.quarter", "Blake3.round", "Blake3.permute", "Blake3.rounds", "Blake3.compress"]},
+      "vendored": [],
+      "lean": {"path": "ep1-blake3-struct/Ep1Blake3Struct.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["100"],
+      "bench_args": ["1000000"],
+      "bench_args_source": "chosen for this pack: 10^6 compressions",
+      "bench_expected": "3668272158\n",
+      "expected": "ep1-blake3-struct/expected.txt",
+      "oracle": {"kind": "computed", "value": "4079390148", "derivation": "XOR of the eight words of the chaining value after 100 compressions of the block 0..63 (counter 0..99, block length 64, flags 11), cross-checked by the C twin; at n = 1 the chaining value is the official BLAKE3 test vector for input length 64"},
+      "twin": {"path": "ep1-blake3-struct/ep1_blake3_struct.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "notes": "the K4 twin's portable scalar compression function"}
+    },
+    {
+      "name": "ep1-goldilocks",
+      "rung": "EP1",
+      "variant": "original",
+      "source": {"repository": "ixcc", "commit": "this repository", "path": "benchmarks/fixtures/ep1-goldilocks/Ep1Goldilocks.lean", "license": "Apache-2.0 OR MIT"},
+      "derived_from": {"repository": "CertiFRI", "commit": "9ae7dc7dc778f5ccee8a85255fe33a09fa59da2b", "paths": ["CertiFriP3/Goldilocks.lean"], "declarations": ["Goldilocks.order", "Goldilocks", "Goldilocks.sub_order_lt", "Goldilocks.ofUInt64", "Goldilocks.one", "Goldilocks.mulHigh", "Goldilocks.reduce128", "Goldilocks.mul"]},
+      "vendored": [],
+      "lean": {"path": "ep1-goldilocks/Ep1Goldilocks.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["1000"],
+      "bench_args": ["100000000"],
+      "bench_args_source": "chosen for this pack: 10^8 products",
+      "bench_expected": "1846170268\n",
+      "expected": "ep1-goldilocks/expected.txt",
+      "oracle": {"kind": "computed", "value": "2312559383", "derivation": "7^1000 mod (2^64 - 2^32 + 1), its high and low 32-bit halves XORed; the C twin reduces with a 128-bit remainder, not reduce128. The powers reach 2^63 first at n = 25 and are at least 2^63 for half of all n"},
+      "twin": {"path": "ep1-goldilocks/ep1_goldilocks.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}"]}
+    },
+    {
+      "name": "ep1-goldilocks-small",
+      "rung": "EP1",
+      "variant": "original",
+      "source": {"repository": "ixcc", "commit": "this repository", "path": "benchmarks/fixtures/ep1-goldilocks-small/Ep1GoldilocksSmall.lean", "license": "Apache-2.0 OR MIT"},
+      "derived_from": {"repository": "CertiFRI", "commit": "9ae7dc7dc778f5ccee8a85255fe33a09fa59da2b", "paths": ["CertiFriP3/Goldilocks.lean"], "declarations": ["Goldilocks.order", "Goldilocks", "Goldilocks.sub_order_lt", "Goldilocks.ofUInt64", "Goldilocks.one", "Goldilocks.mulHigh", "Goldilocks.reduce128", "Goldilocks.mul"]},
+      "vendored": [],
+      "lean": {"path": "ep1-goldilocks-small/Ep1GoldilocksSmall.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["1000"],
+      "bench_args": ["100000000"],
+      "bench_args_source": "chosen for this pack: 10^8 products",
+      "bench_expected": "838770495475285865\n",
+      "expected": "ep1-goldilocks-small/expected.txt",
+      "oracle": {"kind": "computed", "value": "19017880100164106", "derivation": "XOR of 1000 Goldilocks products of operands below 2^31, cross-checked by the C twin (128-bit remainder)"},
+      "twin": {"path": "ep1-goldilocks-small/ep1_goldilocks_small.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "domain": "every word below 2^63 for n < 3 * 10^9"}
     }
   ]
 }
