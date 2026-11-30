@@ -105,6 +105,15 @@ directive so ANF inlining preserves their function boundaries for `FieldLower`. 
 def intrinsicAddresses (sched : Schedule.CircuitSchedule) : List Ixon.Address :=
   (sched.byAddress.filter fun (_, fs) => fs.intrinsic.isSome).map Prod.fst
 
+/-- Ixon addresses whose schedule says `inline := never` (`@[circuit_noinline]`). With
+`ixcc-aiur --front-noinline` they are added to the front half's ANF `noInline` set as well,
+so the boundary holds before typed lowering too. Without it, the ANF inliner may still
+inline small `@[circuit_noinline]` functions, and a branching one inlined in a non-tail
+position duplicates the code after it once per branch. Inlining is a front-half budget
+decision that the recheck certifies either way, so this changes only the program's shape. -/
+def noInlineAddresses (sched : Schedule.CircuitSchedule) : List Ixon.Address :=
+  (sched.byAddress.filter fun (_, fs) => fs.inline == .never).map Prod.fst
+
 /-- What the front half makes of a closure: the ingested program, the
 producer's certificate, and the levels down to Fir. -/
 structure Front where

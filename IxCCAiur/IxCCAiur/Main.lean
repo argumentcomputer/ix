@@ -49,6 +49,7 @@ structure Options where
   emulateGoldilocks : Bool := false
   linkBlake3 : Bool := false
   witnessIO : Bool := false
+  frontNoInline : Bool := false
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { entryName := o.entryName
@@ -64,7 +65,7 @@ def usage : String :=
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
-[--no-inline] [--pair-table] [--stats]"
+[--no-inline] [--front-noinline] [--pair-table] [--stats]"
 
 def parseNats (s : String) : Except String (List Nat) :=
   (s.splitOn ",").filter (· != "") |>.mapM fun w =>
@@ -99,6 +100,7 @@ def parse : List String → Options → Except String Options
   | "--skip-aiur-eval" :: rest, o => parse rest { o with skipAiurEval := true }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
+  | "--front-noinline" :: rest, o => parse rest { o with frontNoInline := true }
   | "--pair-table" :: rest, o => parse rest { o with pairTable := true }
   | "--stats" :: rest, o => parse rest { o with stats := true }
   | "--entry-name" :: name :: rest, o => parse rest { o with entryName := some name }
@@ -354,9 +356,10 @@ def run (o : Options) : IO UInt32 := do
       IO.ofExcept (ScheduleJson.fromJsonString text)
     | none => pure ({} : Schedule.CircuitSchedule)
   let noInlineAddrs :=
-    if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO then
+    (if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO then
       Driver.intrinsicAddresses baseSched
-    else []
+    else []) ++
+    (if o.frontNoInline then Driver.noInlineAddresses baseSched else [])
   let start ← IO.monoMsNow
   let (front, equationsBytes?) ← match o.equations with
     | some eqPath =>
