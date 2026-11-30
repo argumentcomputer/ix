@@ -1813,7 +1813,7 @@ mutual
 /-- Syntactic predicate: `e` contains no calls to inlinable user functions (`f*` / `jp*`). -/
 def noInlinableCalls : Expr → Bool
   | .call nm _ xs =>
-    !(nm.startsWith "f" || nm.startsWith "jp") && noInlinableCallsList xs
+    !(nm.startsWith "f" || nm.startsWith "j") && noInlinableCallsList xs
   | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
   | .record _ xs | .update _ xs | .builtin _ xs => noInlinableCallsList xs
   | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
@@ -11428,7 +11428,7 @@ structure InlineMapValid {F : Type} [Field F] [DecidableEq F]
   mem : ∀ nm callee, imap.lookup nm = some callee →
     callee.name = nm ∧
     callee.typeParams = [] ∧
-    (nm.startsWith "f" || nm.startsWith "jp") = true ∧
+    (nm.startsWith "f" || nm.startsWith "j") = true ∧
     Lower.hasDoubleColon nm.toList = false ∧
     Lower.allDistinct (callee.params.map Prod.fst) = true ∧
     sigs (qualified nm) = some (callee.params.map Prod.snd, callee.result) ∧
@@ -11637,7 +11637,7 @@ private theorem inlineCallsM_run_call_cases (imap : List (String × Fn)) (nm : S
 mutual
 
 theorem inlineCallsM_of_noInlinableCalls {imap : List (String × Fn)}
-    (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "jp") = true) :
+    (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "j") = true) :
     ∀ {e : Expr} (c : Nat), noInlinableCalls e = true → (inlineCallsM imap e).run c = (e, c)
   | .literal _, _, _ | .var _, _, _ | .global _ _, _, _ | .control _ _, _, _ => rfl
   | .tuple xs, c, h => by rw [inlineCallsM_run_tuple, inlineCallsListM_of_noInlinableCalls hnames c h]
@@ -11686,7 +11686,7 @@ theorem inlineCallsM_of_noInlinableCalls {imap : List (String × Fn)}
 termination_by e _ _ => sizeOf e
 
 theorem inlineCallsListM_of_noInlinableCalls {imap : List (String × Fn)}
-    (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "jp") = true) :
+    (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "j") = true) :
     ∀ {xs : List Expr} (c : Nat), noInlinableCallsList xs = true →
       (inlineCallsListM imap xs).run c = (xs, c)
   | [], _, _ => rfl
@@ -11697,7 +11697,7 @@ theorem inlineCallsListM_of_noInlinableCalls {imap : List (String × Fn)}
 termination_by xs _ _ => sizeOf xs
 
 theorem inlineCallsArmsM_of_noInlinableCalls {imap : List (String × Fn)}
-    (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "jp") = true) :
+    (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "j") = true) :
     ∀ {arms : List (Pat × Expr)} (c : Nat), noInlinableCallsArms arms = true →
       (inlineCallsArmsM imap arms).run c = (arms, c)
   | [], _, _ => rfl
@@ -12274,7 +12274,7 @@ theorem literalsBounded_inlineCallsM {F : Type} [Field F] [DecidableEq F]
     simp only [literalsBounded, noInlinableInBoundedCalls, Bool.and_eq_true]
     exact ⟨⟨hs.1, ha.1⟩, ⟨hs.2, ha.2⟩⟩
   | .call nm targs xs, c, hlb, hni => by
-    have hnames : ∀ nm' cal, imap.lookup nm' = some cal → (nm'.startsWith "f" || nm'.startsWith "jp") = true :=
+    have hnames : ∀ nm' cal, imap.lookup nm' = some cal → (nm'.startsWith "f" || nm'.startsWith "j") = true :=
       fun nm' cal hl => (hvalid.mem nm' cal hl).2.2.1
     have hxs := literalsBoundedList_inlineCallsListM hvalid c (literalsBounded_call_args hlb)
       (noInlinableInBoundedCalls_call_args hni)
@@ -15790,7 +15790,7 @@ private theorem foldl_inlineFoldStep_spec {world : World F} {enums : List Aiur.G
     have hniFold : noInlinableInBoundedCalls folded = true := noInlinableInBoundedCalls_simpExpr 32 [] [] [] hlbInl.2
     have hfixG : IsFixedHelper g → g' = g := by
       intro hfix
-      have hnames : ∀ nm cal, imapHere.lookup nm = some cal → (nm.startsWith "f" || nm.startsWith "jp") = true :=
+      have hnames : ∀ nm cal, imapHere.lookup nm = some cal → (nm.startsWith "f" || nm.startsWith "j") = true :=
         fun nm cal hl => (hvHere.mem nm cal hl).2.2.1
       have hinlEq : inlined = g.body := by
         have h1 := inlineCallsM_of_noInlinableCalls hnames c hfix.1

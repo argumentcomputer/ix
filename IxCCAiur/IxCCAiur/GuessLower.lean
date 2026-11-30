@@ -300,9 +300,42 @@ def foldWord64SubStep? (fsh : FunShapes) (u : Var) (c1 c2 : Arg)
     foldWord64SubArgs? fsh c1 c2
   else none
 
+/-- Match a 3-step 64-bit modular variable subtraction (Lean's `Fin.sub` / `USize.sub`
+/ `UInt64.sub` with a runtime subtrahend `b`):
+`.bind w (.prim .natSub [.lit (.nat (2^64)), b]) (.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat (2^64))]) k'))`
+where `(c1, c2)` pairs `.var w` with `a`, `w` and `u` are dead in `k'`, and both `a` and `b`
+are `< 2^64` under `fsh`, rewriting to `.bind y (.prim (.word .w64 .sub) [a, b]) k'`. -/
+def foldWord64VarSubStep? (fsh : FunShapes) (w : Var) (m1 : Nat) (b : Arg)
+    (u : Var) (c1 c2 : Arg) (y u' : Var) (m2 : Nat) (k' : Code) : Option Arg :=
+  if m1 == 2 ^ 64 && m2 == 2 ^ 64 && u' == u && w != u && w != y && u != y &&
+      !codeReadsVar w k' && !codeReadsVar u k' &&
+      isWord64Arg fsh b && (Shape.natLt (2 ^ 64)).le (fsh.var y) then
+    if c1 == .var w && !argReadsVar w c2 && isWord64Arg fsh c2 then some c2
+    else if c2 == .var w && !argReadsVar w c1 && isWord64Arg fsh c1 then some c1
+    else none
+  else none
+
 mutual
 
 def foldWord64Code (fsh : FunShapes) : Code → Code
+  | .bind w (.prim .natSub [.lit (.nat m1), b])
+      (.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat m2)]) k')) =>
+    match foldWord64VarSubStep? fsh w m1 b u c1 c2 y u' m2 k' with
+    | some a =>
+      .bind y (.prim (.word .w64 .sub) [a, b]) (foldWord64Code fsh k')
+    | none =>
+      .bind w (foldWord64Rhs fsh w (.prim .natSub [.lit (.nat m1), b]))
+        (foldWord64Code fsh (.bind u (.prim .natAdd [c1, c2])
+          (.bind y (.prim .natMod [.var u', .lit (.nat m2)]) k')))
+  | .bind w (.prim .natSub [.lit (.nat m1), b])
+      (.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim (.word .w64 .ofNat) [.var u']) k')) =>
+    match foldWord64VarSubStep? fsh w m1 b u c1 c2 y u' (2 ^ 64) k' with
+    | some a =>
+      .bind y (.prim (.word .w64 .sub) [a, b]) (foldWord64Code fsh k')
+    | none =>
+      .bind w (foldWord64Rhs fsh w (.prim .natSub [.lit (.nat m1), b]))
+        (foldWord64Code fsh (.bind u (.prim .natAdd [c1, c2])
+          (.bind y (.prim (.word .w64 .ofNat) [.var u']) k')))
   | .bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat m)]) k') =>
     match foldWord64SubStep? fsh u c1 c2 y u' m k' with
     | some (a, kLit) =>
@@ -318,15 +351,29 @@ def foldWord64Code (fsh : FunShapes) : Code → Code
   | .case x alts d =>
     .case x (foldWord64Alts fsh alts) (foldWord64Opt fsh d)
   | c => c
+termination_by c => c.size
+decreasing_by
+  all_goals simp only [Code.size]
+  all_goals omega
 
 def foldWord64Alts (fsh : FunShapes) : List Alt → List Alt
   | [] => []
   | .mk k b :: rest =>
     .mk k (foldWord64Code fsh b) :: foldWord64Alts fsh rest
+termination_by alts => Code.altsSize alts + 1
+decreasing_by
+  all_goals simp_wf
+  all_goals simp only [Code.altsSize]
+  all_goals first | omega | (have := Code.size_pos b; omega)
 
 def foldWord64Opt (fsh : FunShapes) : Option Code → Option Code
   | none => none
   | some c => some (foldWord64Code fsh c)
+termination_by d => Code.optSize d + 1
+decreasing_by
+  all_goals simp_wf
+  all_goals simp only [Code.optSize]
+  all_goals omega
 
 end
 
@@ -389,11 +436,11 @@ end
 calls its checker `c` on `(fParams, ret)` so `c`'s parameter shapes match `f`'s exact
 inferred parameter/return shapes, including monomorphic structs like `QuotRem`), then
 independently verify `Fir.Shape.check P cert` on the real `P`! Falls back cleanly to
-`TypedRep.inferCheckedShapes src P` if verification fails. -/
-def seedGuessShapes (src : IxCC.Src.Program) (P : Program) : ShapeCert × Bool :=
+`TypedRep.inferCheckedShapesWithDiag src P` if verification fails. -/
+def seedGuessShapesWithDiag (src : IxCC.Src.Program) (P : Program) : ShapeCert × Bool × String :=
   let pairs := guessFunPairs src P
   if pairs.isEmpty then
-    TypedRep.inferCheckedShapes src P
+    TypedRep.inferCheckedShapesWithDiag src P
   else
     let seededFuns := pairs.foldl (init := P.funs) fun acc (fFid, cFid) =>
       match acc.get? fFid with
@@ -403,11 +450,19 @@ def seedGuessShapes (src : IxCC.Src.Program) (P : Program) : ShapeCert × Bool :
         let fresh := fd.vars + 1
         acc.insert fFid { fd with body := seedCode cFid fParams fresh fd.body, vars := fresh + 2 }
     let PSeed : Program := { P with funs := seededFuns }
-    let cert := IxCC.Fir.ShapeInfer.infer PSeed (shapeInferConfig src)
+    let (cert, diag) := PolyShapeInfer.inferPolyWithDiag PSeed (shapeInferConfig src)
+      (PolyShapeInfer.isPolyIndOfSrc src) (PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
     if IxCC.Fir.Shape.check P cert then
-      (cert, true)
+      (cert, true, s!"seeded({pairs.length}) {diag}")
     else
-      TypedRep.inferCheckedShapes src P
+      let (cert1, ok1, diag1) := TypedRep.inferCheckedShapesWithDiag src P
+      (cert1, ok1, s!"seededFail({pairs.length})[{diag}] -> {diag1}")
+
+/-- Infer a `ShapeCert` on a guess-seeded copy of `P`, falling back cleanly to
+`TypedRep.inferCheckedShapes src P` if verification fails. -/
+def seedGuessShapes (src : IxCC.Src.Program) (P : Program) : ShapeCert × Bool :=
+  let (cert, ok, _) := seedGuessShapesWithDiag src P
+  (cert, ok)
 
 /-! ## Representation Safety, Raw Hint Types & `U4` Shape Checks -/
 
@@ -418,6 +473,7 @@ def isPointerFreeRep (P : Program) (cert : ShapeCert) (feat : Features) : Nat �
   | 0, .data _ => false
   | fuel + 1, .data d =>
     validData P cert d &&
+    !dataIsPtr P cert feat d &&
     match cert.data? d with
     | none => false
     | some D =>
@@ -437,6 +493,7 @@ def isNonOpaqueRep (P : Program) (cert : ShapeCert) (feat : Features) : Nat → 
   | 0, .data _ => false
   | fuel + 1, .data d =>
     validData P cert d &&
+    !dataIsPtr P cert feat d &&
     match cert.data? d with
     | none => false
     | some D =>
@@ -457,6 +514,7 @@ def isShapeCheckableRep (P : Program) (cert : ShapeCert) (feat : Features) : Nat
   | 0, .data _ => false
   | fuel + 1, .data d =>
     validData P cert d &&
+    !dataIsPtr P cert feat d &&
     match cert.data? d with
     | none => false
     | some D =>
@@ -730,10 +788,24 @@ def resolveGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) 
         let cParamReps := (cFd.params.map Prod.fst).map fun v => repOf P cert feat (csh.var v)
         let cRetRep := repOf P cert feat csh.ret
         let pNames := fFn.params.map Prod.fst
+        let retHasBigDataField : Bool := match fRetRep with
+          | .data d =>
+            match lp.program.enums.find? (·.name == dataName d) with
+            | some ed => ed.constructors.any fun ct => ct.fields.any fun ft =>
+                match ft with | .named nm _ => nm.startsWith "Lists::" | _ => false
+            | none => false
+          | _ => false
         if fFn.params.length != g.arity || cFn.params.length != g.arity + 1 then
           skip "lowered parameter arity mismatch"
         else if cParamReps != fParamReps ++ [fRetRep] then
           skip s!"checker param reps {reprStr cParamReps} != {reprStr (fParamReps ++ [fRetRep])}"
+        else if fFn.params.map Prod.snd != fParamReps.map (Rep.aiurTyOf P cert feat) ||
+                fFn.result != fRetRep.aiurTyOf P cert feat ||
+                cFn.params.map Prod.snd != cParamReps.map (Rep.aiurTyOf P cert feat) ||
+                cFn.result != cRetRep.aiurTyOf P cert feat then
+          skip "lowered Aiur signature differs from scalar Rep (e.g. BigNat)"
+        else if retHasBigDataField then
+          skip "lowered return DataDecl contains pointer/BigNat field"
         else if !Lower.allDistinct pNames then
           skip "duplicate parameter names in lowered subject"
         else if pNames.any (·.startsWith "g_") then

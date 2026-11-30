@@ -185,6 +185,10 @@ inductive WitnessOp where
   | ixvmReadChannel
   | ixvmReadTag
   | ixvmReadStream
+  | ixvmReadChannelWords
+  | ixvmReadTagWords
+  | ixvmReadAuthClaim
+  | ixvmReadAuthChannel
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Parse `@[circuit_intrinsic "stark.io.*"]` / `"kzg.io.*"` / `"ixvm.io.*"` into a `WitnessOp`. -/
@@ -197,6 +201,10 @@ def WitnessOp.ofIntrinsicName? : String → Option WitnessOp
   | "ixvm.io.read_channel" => some .ixvmReadChannel
   | "ixvm.io.read_tag" => some .ixvmReadTag
   | "ixvm.io.read_stream" => some .ixvmReadStream
+  | "ixvm.io.read_channel_words" => some .ixvmReadChannelWords
+  | "ixvm.io.read_tag_words" => some .ixvmReadTagWords
+  | "ixvm.io.read_auth_claim" => some .ixvmReadAuthClaim
+  | "ixvm.io.read_auth_channel" => some .ixvmReadAuthChannel
   | _ => none
 
 /-- Canonical `@[circuit_intrinsic "..."]` name of a `WitnessOp`. -/
@@ -209,6 +217,10 @@ def WitnessOp.intrinsicName : WitnessOp → String
   | .ixvmReadChannel => "ixvm.io.read_channel"
   | .ixvmReadTag => "ixvm.io.read_tag"
   | .ixvmReadStream => "ixvm.io.read_stream"
+  | .ixvmReadChannelWords => "ixvm.io.read_channel_words"
+  | .ixvmReadTagWords => "ixvm.io.read_tag_words"
+  | .ixvmReadAuthClaim => "ixvm.io.read_auth_claim"
+  | .ixvmReadAuthChannel => "ixvm.io.read_auth_channel"
 
 /-- Target qualified function name in `StarkIO` / `KzgIO` / `IxVMIO` (`WitnessIO`). -/
 def WitnessOp.qualifiedCall : WitnessOp → String
@@ -220,17 +232,23 @@ def WitnessOp.qualifiedCall : WitnessOp → String
   | .ixvmReadChannel => "IxVMIO::read_info"
   | .ixvmReadTag => "IxVMIO::read_tag"
   | .ixvmReadStream => "IxVMIO::read_stream"
+  | .ixvmReadChannelWords => "IxVMIO::read_info_words"
+  | .ixvmReadTagWords => "IxVMIO::read_tag_words"
+  | .ixvmReadAuthClaim => "IxVMIO::read_claim"
+  | .ixvmReadAuthChannel => "IxVMIO::read_info_words"
 
 /-- Operand arity of a `WitnessOp`. -/
 def WitnessOp.arity : WitnessOp → Nat
   | .starkReadChannel | .kzgReadChannel | .kzgSizedChannel => 1
   | .ixvmReadChannel | .ixvmReadTag => 2
   | .starkReadByteStream | .ixvmReadStream => 3
-  | .ixvmReadClaim => 8
+  | .ixvmReadClaim | .ixvmReadAuthClaim => 8
+  | .ixvmReadChannelWords | .ixvmReadTagWords | .ixvmReadAuthChannel => 9
 
 /-- True iff `op` targets `IxVMIO::*`. -/
 def WitnessOp.isIxvm : WitnessOp → Bool
-  | .ixvmReadClaim | .ixvmReadChannel | .ixvmReadTag | .ixvmReadStream => true
+  | .ixvmReadClaim | .ixvmReadChannel | .ixvmReadTag | .ixvmReadStream
+  | .ixvmReadChannelWords | .ixvmReadTagWords | .ixvmReadAuthClaim | .ixvmReadAuthChannel => true
   | _ => false
 
 /-- Unified compression-verifier intrinsic taxonomy covering ambient prime-field
@@ -553,7 +571,10 @@ def inferObjByteListDesc? (enums : List Aiur.Generic.EnumDecl) (fns : List Fn)
       let fromTy (ty : Lower.Ty) : Option WitnessIO.DataByteListDesc :=
         (findDataByteListSpec enums ty).map (·.desc)
       match op with
-      | .witness .ixvmReadClaim | .witness .ixvmReadStream => fromTy fnDef.result
+      | .witness .ixvmReadClaim | .witness .ixvmReadStream
+      | .witness .ixvmReadChannelWords | .witness .ixvmReadAuthClaim
+      | .witness .ixvmReadAuthChannel => fromTy fnDef.result
+      | .witness .ixvmReadTagWords => none
       | .witness .ixvmReadChannel =>
         match fromTy fnDef.result with
         | some d => some d
@@ -599,6 +620,52 @@ private def wrapScalarResult (resultTy : Lower.Ty) (e : Expr) : Option Expr :=
   if resultTy == .field then some e
   else if resultTy == Lower.objTy then some (Lower.natE e)
   else none
+
+private def unwrapDigestWordsParam (enums : List Aiur.Generic.EnumDecl)
+    (p : String × Lower.Ty) : Option (List Expr × (Expr → Expr)) :=
+  match findDigestWordsSpec enums p.2 with
+  | none => none
+  | some (dKey, isObjs) =>
+    let varNames := (List.range 8).map fun i => "_dw_" ++ p.1 ++ "_" ++ String.ofList (Lower.natDigits i)
+    let pats : List Pat := (List.range 8).map fun i =>
+      let v := varNames[i]?.getD "_dw"
+      if isObjs[i]?.getD false then Lower.pN (.bind v) else .bind v
+    let pat : Pat := .construct (.named dKey.enumName []) dKey.mkCtor pats
+    some (varNames.map vE, fun body => .letValue pat (vE p.1) body)
+
+private def unwrapChannelWordsArgs (enums : List Aiur.Generic.EnumDecl)
+    (params : List (String × Lower.Ty)) : Option (Expr × List Expr × (Expr → Expr)) :=
+  match params with
+  | [pCh, pKey] =>
+    match unwrapScalarParam pCh, unwrapDigestWordsParam enums pKey with
+    | some (chE, wrapCh), some (wordEs, wrapKey) =>
+      some (chE, wordEs, fun body => wrapCh (wrapKey body))
+    | _, _ => none
+  | [pCh, p0, p1, p2, p3, p4, p5, p6, p7] =>
+    match unwrapScalarParams [pCh, p0, p1, p2, p3, p4, p5, p6, p7] with
+    | some (chE :: wordEs, wrap) => some (chE, wordEs, wrap)
+    | _ => none
+  | _ => none
+
+def assertWordsEq8 (digVar : String) : List Expr → Nat → Expr → Expr
+  | [], _, body => body
+  | w :: ws, i, body =>
+    Lower.seqE
+      (.builtin (.assertEq (Lower.assertion "ixvm.io.auth digest mismatch"))
+        [.index (vE digVar) i, w])
+      (assertWordsEq8 digVar ws (i + 1) body)
+
+def authStreamExpr (streamExpr : Expr) (expectedWords : List Expr)
+    (outOfStream : Expr) : Expr :=
+  letE "_auth_s" streamExpr <|
+  letE "_auth_dig" (callE "Blake3::pack_digest" [callE "Blake3::hash" [vE "_auth_s"]]) <|
+  assertWordsEq8 "_auth_dig" expectedWords 0 outOfStream
+
+private def finishStreamResult (enums : List Aiur.Generic.EnumDecl)
+    (objByteList? : Option WitnessIO.DataByteListDesc)
+    (resultTy : Lower.Ty) (raw : Expr) : Option Expr :=
+  if resultTy == WitnessIO.byteStreamTy then some raw
+  else streamToByteListCall? enums objByteList? resultTy raw
 
 /-- Binding of a lowered `Prog` function `fnName` to a `CompressionOp`.
 When `dropFirstParam = true` (used for parametric-modulus `field.*` helpers),
@@ -672,7 +739,8 @@ return type, and optional `Prog` enum declarations (for exact `ByteList`/`Digest
 adaptation on `ixvm.io.*` and `blake3.{hash,hash_words}`). -/
 def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl := [])
-    (objByteList? : Option WitnessIO.DataByteListDesc := none) : Option Expr :=
+    (objByteList? : Option WitnessIO.DataByteListDesc := none)
+    (byteListAsStream : Bool := false) : Option Expr :=
   match op with
   | .field fop =>
     if resultTy == .field && params.all (fun p => p.2 == .field) then
@@ -726,10 +794,17 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
             outExpr
       | _, _ =>
         if bsTy == WitnessIO.byteStreamTy && resultTy == WitnessIO.byteStreamTy then
-          some (callE "Blake3::hash" [vE bs])
+          if byteListAsStream then
+            some (callE "IxVMIO::address_to_stream"
+              [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE bs]]])
+          else
+            some (callE "Blake3::hash" [vE bs])
         else none
     | .hashWords, [(bs, bsTy)] =>
-      match byteListToStreamCall? enums objByteList? bs bsTy, findDigestWordsSpec enums resultTy with
+      let bsStream? : Option Expr :=
+        if bsTy == WitnessIO.byteStreamTy then some (vE bs)
+        else byteListToStreamCall? enums objByteList? bs bsTy
+      match bsStream?, findDigestWordsSpec enums resultTy with
       | some bsStream, some (dOut, isObjs) =>
         some <|
           letE "_b3_ws"
@@ -762,6 +837,10 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
         | some (chE, wrap) =>
           if keyTy == .array .field 32 && resultTy == WitnessIO.byteStreamTy then
             some (wrap (callE "IxVMIO::read_info" [chE, vE key]))
+          else if keyTy == WitnessIO.byteStreamTy then
+            (finishStreamResult enums objByteList? resultTy
+              (callE "IxVMIO::read_info"
+                [chE, callE "IxVMIO::stream_to_addr32" [vE key]])).map wrap
           else
             let objBL := objByteList?.orElse fun _ =>
               ((findDataByteListSpec enums resultTy).orElse fun _ => findDataByteListSpec enums keyTy).map (·.desc)
@@ -779,6 +858,10 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
         | some (chE, wrap) =>
           if keyTy == .array .field 32 then
             (wrapScalarResult resultTy (callE "IxVMIO::read_tag" [chE, vE key])).map wrap
+          else if keyTy == WitnessIO.byteStreamTy then
+            (wrapScalarResult resultTy
+              (callE "IxVMIO::read_tag"
+                [chE, callE "IxVMIO::stream_to_addr32" [vE key]])).map wrap
           else match byteListToAddr32Call? enums objByteList? key keyTy with
             | some keyAddr32 =>
               (wrapScalarResult resultTy (callE "IxVMIO::read_tag" [chE, keyAddr32])).map wrap
@@ -795,6 +878,33 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
           else (streamToByteListCall? enums objByteList? resultTy raw).map wrap
         | none => none
       | _ => none
+    | .ixvmReadChannelWords =>
+      match unwrapChannelWordsArgs enums params with
+      | some (chE, wordEs, wrap) =>
+        let raw := callE "IxVMIO::read_info_words" (chE :: wordEs)
+        (finishStreamResult enums objByteList? resultTy raw).map wrap
+      | none => none
+    | .ixvmReadTagWords =>
+      match unwrapChannelWordsArgs enums params with
+      | some (chE, wordEs, wrap) =>
+        (wrapScalarResult resultTy (callE "IxVMIO::read_tag_words" (chE :: wordEs))).map wrap
+      | none => none
+    | .ixvmReadAuthClaim =>
+      if params.length == 8 then
+        match unwrapScalarParams params with
+        | some (argEs, wrap) =>
+          let raw := callE "IxVMIO::read_claim" argEs
+          (finishStreamResult enums objByteList? resultTy (vE "_auth_s")).map fun out =>
+            wrap (authStreamExpr raw argEs out)
+        | none => none
+      else none
+    | .ixvmReadAuthChannel =>
+      match unwrapChannelWordsArgs enums params with
+      | some (chE, wordEs, wrap) =>
+        let raw := callE "IxVMIO::read_info_words" (chE :: wordEs)
+        (finishStreamResult enums objByteList? resultTy (vE "_auth_s")).map fun out =>
+          wrap (authStreamExpr raw wordEs out)
+      | none => none
     | .starkReadChannel | .starkReadByteStream | .kzgReadChannel | .kzgSizedChannel =>
       if params.length == wop.arity then
         some (callE wop.qualifiedCall (params.map fun p => vE p.1))
@@ -885,12 +995,13 @@ matching typed signature, replace its body with the library intrinsic call (mark
 `isInline := b.canInline`); otherwise rewrite its body via `lowerCompressionExpr`. -/
 def lowerCompressionFn (bindings : List CompressionBinding) (inlineOps : Bool) (f : Fn)
     (enums : List Aiur.Generic.EnumDecl := [])
-    (objByteList? : Option WitnessIO.DataByteListDesc := none) : Fn :=
+    (objByteList? : Option WitnessIO.DataByteListDesc := none)
+    (byteListAsStream : Bool := false) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
     if f.typeParams.isEmpty then
       let opParams := if b.dropFirstParam then f.params.drop 1 else f.params
-      match compressionOpBody b.op opParams f.result enums objByteList? with
+      match compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream with
       | some body' => { f with body := body', isInline := b.canInline }
       | none => { f with body := lowerCompressionExpr bindings inlineOps f.body }
     else
@@ -929,11 +1040,14 @@ def adaptersForFn (enums : List Aiur.Generic.EnumDecl) (b : CompressionBinding) 
       match opParams with
       | [pCh, (_, keyTy)] =>
         if (unwrapScalarParam pCh).isSome then
-          let objBL := objByteList?.orElse fun _ =>
-            ((findDataByteListSpec enums f.result).orElse fun _ => findDataByteListSpec enums keyTy).map (·.desc)
-          let kFns := byteListToAddr32Adapters enums objBL keyTy
-          let rFns := streamToByteListAdapters enums objBL f.result
-          if !kFns.isEmpty && !rFns.isEmpty then kFns ++ rFns else []
+          if keyTy == WitnessIO.byteStreamTy then
+            streamToByteListAdapters enums objByteList? f.result
+          else
+            let objBL := objByteList?.orElse fun _ =>
+              ((findDataByteListSpec enums f.result).orElse fun _ => findDataByteListSpec enums keyTy).map (·.desc)
+            let kFns := byteListToAddr32Adapters enums objBL keyTy
+            let rFns := streamToByteListAdapters enums objBL f.result
+            if !kFns.isEmpty && !rFns.isEmpty then kFns ++ rFns else []
         else []
       | _ => []
     | .witness .ixvmReadTag =>
@@ -950,6 +1064,15 @@ def adaptersForFn (enums : List Aiur.Generic.EnumDecl) (b : CompressionBinding) 
           streamToByteListAdapters enums objByteList? f.result
         else []
       | _ => []
+    | .witness .ixvmReadChannelWords | .witness .ixvmReadAuthChannel =>
+      if (unwrapChannelWordsArgs enums opParams).isSome then
+        streamToByteListAdapters enums objByteList? f.result
+      else []
+    | .witness .ixvmReadTagWords => []
+    | .witness .ixvmReadAuthClaim =>
+      if opParams.length == 8 && (unwrapScalarParams opParams).isSome then
+        streamToByteListAdapters enums objByteList? f.result
+      else []
     | _ => []
 
 private def dedupFnsByName (seen : List String) : List Fn → List Fn
@@ -968,6 +1091,16 @@ def demandedAdapterFns (enums : List Aiur.Generic.EnumDecl)
     | none => []
   dedupFnsByName (fns.map (·.name)) raw
 
+/-- Core compression-intrinsic lowering pass with explicit `objBL` and `byteListAsStream` flag. -/
+def lowerCompressionOpsCoreWith (cfg : CompressionConfig) (fns : List Fn)
+    (objBL : Option WitnessIO.DataByteListDesc) (byteListAsStream : Bool) : List Fn :=
+  let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
+  if active.isEmpty then fns
+  else
+    let adapters := demandedAdapterFns cfg.enums active fns objBL
+    fns.map (fun f => lowerCompressionFn active cfg.inlineOps f cfg.enums objBL byteListAsStream) ++
+      adapters
+
 /-- Core compression-intrinsic lowering pass on a list of `Lower.Fn`s (before pruning). -/
 def lowerCompressionOpsCore (cfg : CompressionConfig) (fns : List Fn) : List Fn :=
   let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
@@ -984,15 +1117,1066 @@ def lowerCompressionOps (cfg : CompressionConfig) (fns : List Fn) : List Fn :=
   | some roots => pruneUnreachable roots lowered
   | none => lowered
 
-/-- Apply `lowerCompressionOps` to a `TypedLower.LoweredProgram` and recompute its
-minimal `TableTier`. -/
+/-! ### Zero-Copy `ByteList` → `Bytes::Stream` Representation Pass (`rewriteByteListProgram`)
+
+Eliminates redundant `Bytes::Stream` ↔ `Prog::D<id>` (`ByteList`) copies by rewriting a pure
+monomorphic byte-list enum (`Nil | Cons(Field, &D<id>)`) directly to `Bytes::Stream`
+(`&Lists::Node<UInt8::U8>`) across all internal functions and data structures, using inline
+`IxVMIO::stream_{nil,cons,step}` helpers with single-load `stepped` fusion and zero-allocation
+tail `loadMap` unboxing. -/
+
+/-- Reserved variable prefix for fresh `IxVMIO::stream_step` locals. -/
+def zbsPrefix : String := "_zbs_"
+
+def isZbsName (s : String) : Bool :=
+  s.toList.take 5 == ['_', 'z', 'b', 's', '_']
+
+def isProgQualified (s : String) : Bool :=
+  s.toList.take 6 == ['P', 'r', 'o', 'g', ':', ':']
+
+def zbsHasVar (n : Nat) : String := "_zbs_h_" ++ Lower.localName n
+def zbsByteVar (n : Nat) : String := "_zbs_b_" ++ Lower.localName n
+def zbsRestVar (n : Nat) : String := "_zbs_r_" ++ Lower.localName n
+
+mutual
+
+def tyMentionsEnum (enumName : String) : Lower.Ty → Bool
+  | .named nm args => nm == enumName || tyListMentionsEnum enumName args
+  | .tuple ts => tyListMentionsEnum enumName ts
+  | .array t _ | .ptr t => tyMentionsEnum enumName t
+  | .field | .param _ => false
+
+def tyListMentionsEnum (enumName : String) : List Lower.Ty → Bool
+  | [] => false
+  | t :: ts => tyMentionsEnum enumName t || tyListMentionsEnum enumName ts
+
+end
+
+mutual
+
+def tyHasByteStream : Lower.Ty → Bool
+  | .named nm args =>
+    nm == "Bytes::Stream" ||
+    (nm == "Lists::Node" && args == [.named "UInt8::U8" []]) ||
+    tyListHasByteStream args
+  | .tuple ts => tyListHasByteStream ts
+  | .array t _ | .ptr t => tyHasByteStream t
+  | .field | .param _ => false
+
+def tyListHasByteStream : List Lower.Ty → Bool
+  | [] => false
+  | t :: ts => tyHasByteStream t || tyListHasByteStream ts
+
+end
+
+mutual
+
+/-- Replace every occurrence of `.named enumName []` with `WitnessIO.byteStreamTy`. -/
+def rewriteByteListTy (enumName : String) : Lower.Ty → Lower.Ty
+  | .named nm [] =>
+    if nm == enumName then WitnessIO.byteStreamTy else .named nm []
+  | .named nm args =>
+    .named nm (rewriteByteListTyList enumName args)
+  | .tuple ts => .tuple (rewriteByteListTyList enumName ts)
+  | .array t n => .array (rewriteByteListTy enumName t) n
+  | .ptr t => .ptr (rewriteByteListTy enumName t)
+  | .field => .field
+  | .param p => .param p
+
+def rewriteByteListTyList (enumName : String) : List Lower.Ty → List Lower.Ty
+  | [] => []
+  | t :: ts => rewriteByteListTy enumName t :: rewriteByteListTyList enumName ts
+
+end
+
+mutual
+
+def patMentionsEnum (enumName : String) : Pat → Bool
+  | .literal _ | .wildcard | .bind _ => false
+  | .global _ t? => match t? with | some t => tyMentionsEnum enumName t | none => false
+  | .tuple ps | .array ps => patListMentionsEnum enumName ps
+  | .repeat p _ | .load p => patMentionsEnum enumName p
+  | .orElse l r _ => patMentionsEnum enumName l || patMentionsEnum enumName r
+  | .record h ps => tyMentionsEnum enumName h.type || patListMentionsEnum enumName ps
+  | .construct t _ ps | .constructAs _ t _ ps =>
+    tyMentionsEnum enumName t || patListMentionsEnum enumName ps
+
+def patListMentionsEnum (enumName : String) : List Pat → Bool
+  | [] => false
+  | p :: ps => patMentionsEnum enumName p || patListMentionsEnum enumName ps
+
+end
+
+def patHasZbsBinder (p : Pat) : Bool :=
+  p.bindingNames.any isZbsName
+
+def isSimpleByteListPat : Pat → Bool
+  | .wildcard => true
+  | .bind x => !isZbsName x
+  | _ => false
+
+def isNilArmPat (d : WitnessIO.DataByteListDesc) : Pat → Bool
+  | .construct (.named nm []) ctor [] => nm == d.enumName && ctor == d.nilCtor
+  | .wildcard => true
+  | _ => false
+
+def matchConsArmPat (d : WitnessIO.DataByteListDesc) : Pat → Option (Pat × Pat)
+  | .construct (.named nm []) ctor [p0, p1] =>
+    if nm == d.enumName && ctor == d.consCtor then some (p0, p1) else none
+  | .wildcard => some (.wildcard, .wildcard)
+  | _ => none
+
+def firstNilArm (d : WitnessIO.DataByteListDesc) : List (Pat × Expr) → Option Expr
+  | [] => none
+  | (p, b) :: rest => if isNilArmPat d p then some b else firstNilArm d rest
+
+def firstConsArm (d : WitnessIO.DataByteListDesc) :
+    List (Pat × Expr) → Option (Pat × Pat × Expr)
+  | [] => none
+  | (p, b) :: rest =>
+    match matchConsArmPat d p with
+    | some (p0, p1) => some (p0, p1, b)
+    | none => firstConsArm d rest
+
+theorem sizeOf_firstNilArm_lt {d : WitnessIO.DataByteListDesc} :
+    ∀ {arms : List (Pat × Expr)} {e : Expr},
+      firstNilArm d arms = some e → sizeOf e < sizeOf arms
+  | [], _, h => by simp [firstNilArm] at h
+  | (p, b) :: rest, e, h => by
+    unfold firstNilArm at h
+    split at h
+    · injection h with h; subst h; simp_wf; omega
+    · have := sizeOf_firstNilArm_lt h; simp_wf; omega
+
+theorem sizeOf_firstConsArm_lt {d : WitnessIO.DataByteListDesc} :
+    ∀ {arms : List (Pat × Expr)} {p0 p1 : Pat} {e : Expr},
+      firstConsArm d arms = some (p0, p1, e) → sizeOf e < sizeOf arms
+  | [], _, _, _, h => by simp [firstConsArm] at h
+  | (p, b) :: rest, p0, p1, e, h => by
+    unfold firstConsArm at h
+    cases hm : matchConsArmPat d p with
+    | some pp =>
+      rw [hm] at h; rcases pp with ⟨q0, q1⟩
+      injection h with h; injection h with _ h; injection h with _ h
+      subst h; simp_wf; omega
+    | none =>
+      rw [hm] at h
+      have := sizeOf_firstConsArm_lt h; simp_wf; omega
+
+def isValidByteListArmPat (d : WitnessIO.DataByteListDesc) : Pat → Bool
+  | .construct (.named nm []) ctor [] => nm == d.enumName && ctor == d.nilCtor
+  | .construct (.named nm []) ctor [p0, p1] =>
+    nm == d.enumName && ctor == d.consCtor &&
+    isSimpleByteListPat p0 && isSimpleByteListPat p1 &&
+    match p0, p1 with
+    | .bind x, .bind y => x != y
+    | _, _ => true
+  | .wildcard => true
+  | _ => false
+
+def armsMatchByteList (d : WitnessIO.DataByteListDesc) (arms : List (Pat × Expr)) : Bool :=
+  arms.any fun a => patMentionsEnum d.enumName a.1
+
+mutual
+
+/-- True iff `t` is a pointer-free, monomorphic, non-`ByteList`, non-`Bytes::Stream` type
+safe as a `.hint` result type during zero-copy `ByteList` elimination (covers `.field`,
+tuples/arrays, and flat unboxed `GuessLower` enum result types such as `QuotRem`/`Option`). -/
+def isHintSafeTy (d : WitnessIO.DataByteListDesc) : Lower.Ty → Bool
+  | .field => true
+  | .tuple ts => isHintSafeTyList d ts
+  | .array t _ => isHintSafeTy d t
+  | .named nm [] =>
+    nm != d.enumName && nm != Lower.qualified d.enumName &&
+    !nm.toList.contains '$' && nm != "Bytes::Stream"
+  | .ptr _ | .param _ | .named _ (_ :: _) => false
+
+def isHintSafeTyList (d : WitnessIO.DataByteListDesc) : List Lower.Ty → Bool
+  | [] => true
+  | t :: ts => isHintSafeTy d t && isHintSafeTyList d ts
+
+end
+
+mutual
+
+/-- Simple pattern allowed in `letValue` and non-`ByteList` `matchValue` arms during
+zero-copy `ByteList` elimination (no `d.enumName`, no `_zbs_` binders, no exotic loads/records). -/
+def patSafeForByteListElim (d : WitnessIO.DataByteListDesc) : Pat → Bool
+  | .literal _ | .wildcard => true
+  | .bind x => !isZbsName x
+  | .tuple ps | .array ps => patListSafeForByteListElim d ps
+  | .construct (.named nm []) _ ps =>
+    nm != d.enumName && nm != Lower.qualified d.enumName &&
+    !nm.toList.contains '$' && patListSafeForByteListElim d ps
+  | _ => false
+
+def patListSafeForByteListElim (d : WitnessIO.DataByteListDesc) : List Pat → Bool
+  | [] => true
+  | p :: ps => patSafeForByteListElim d p && patListSafeForByteListElim d ps
+
+end
+
+mutual
+
+/-- Fail-closed syntactic safety check guaranteeing `rewriteByteListExpr` handles every
+occurrence of `d` cleanly and preserves backward soundness. -/
+def exprSafeForByteListElim (d : WitnessIO.DataByteListDesc) : Expr → Bool
+  | .literal _ => true
+  | .var x => !isZbsName x
+  | .global _ _ | .control _ _ | .constructAs _ _ _ _ | .record _ _
+  | .member _ _ | .update _ _ | .repeat _ _ | .slice _ _ _ => false
+  | .tuple xs | .array xs | .builtin _ xs =>
+    exprListSafeForByteListElim d xs
+  | .construct nm targs ctor xs =>
+    if nm == d.enumName then
+      targs == some [] &&
+      ((ctor == d.nilCtor && xs.isEmpty) || (ctor == d.consCtor && xs.length == 2)) &&
+      exprListSafeForByteListElim d xs
+    else
+      targs == some [] && nm != Lower.qualified d.enumName && !nm.toList.contains '$' &&
+      exprListSafeForByteListElim d xs
+  | .call _ targs xs =>
+    targs == some [] && exprListSafeForByteListElim d xs
+  | .index x _ | .project x _ | .store x | .load x | .neg x =>
+    exprSafeForByteListElim d x
+  | .hint t k _ =>
+    isHintSafeTy d t && exprSafeForByteListElim d k
+  | .binary _ l r =>
+    exprSafeForByteListElim d l && exprSafeForByteListElim d r
+  | .letValue p val body =>
+    patSafeForByteListElim d p &&
+    exprSafeForByteListElim d val && exprSafeForByteListElim d body
+  | .matchValue scrut arms =>
+    exprSafeForByteListElim d scrut &&
+    (if armsMatchByteList d arms then
+       arms.all (fun a => isValidByteListArmPat d a.1) &&
+       ((firstNilArm d arms).isSome || (firstConsArm d arms).isSome)
+     else
+       arms.all (fun a => patSafeForByteListElim d a.1)) &&
+    armsSafeForByteListElim d arms
+
+def exprListSafeForByteListElim (d : WitnessIO.DataByteListDesc) : List Expr → Bool
+  | [] => true
+  | x :: xs => exprSafeForByteListElim d x && exprListSafeForByteListElim d xs
+
+def armsSafeForByteListElim (d : WitnessIO.DataByteListDesc) : List (Pat × Expr) → Bool
+  | [] => true
+  | (_, b) :: rest => exprSafeForByteListElim d b && armsSafeForByteListElim d rest
+
+end
+
+/-- Coarse abstract type used by `canElimByteList` to certify that `ByteList` (`d.enumName`)
+is never dereferenced by `.load` or compared by `.ptrEq`, and that every `D::Cons` tail has
+exact `ByteList` or `&ByteList` type. -/
+inductive ByteListAbsTy where
+  | pf
+  | tuple (ts : List ByteListAbsTy)
+  | ptr (t : ByteListAbsTy)
+  | enum (nm : String)
+  deriving Repr, Inhabited
+
+mutual
+
+def ByteListAbsTy.beq : ByteListAbsTy → ByteListAbsTy → Bool
+  | .pf, .pf => true
+  | .tuple xs, .tuple ys => ByteListAbsTy.beqList xs ys
+  | .ptr x, .ptr y => ByteListAbsTy.beq x y
+  | .enum a, .enum b => a == b
+  | _, _ => false
+
+def ByteListAbsTy.beqList : List ByteListAbsTy → List ByteListAbsTy → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => ByteListAbsTy.beq x y && ByteListAbsTy.beqList xs ys
+  | _, _ => false
+
+end
+
+instance : BEq ByteListAbsTy := ⟨ByteListAbsTy.beq⟩
+
+mutual
+
+private theorem ByteListAbsTy.beq_iff_eq : ∀ (a b : ByteListAbsTy), a.beq b = true ↔ a = b
+  | .pf, .pf => by simp [ByteListAbsTy.beq]
+  | .tuple xs, .tuple ys => by
+    simp only [ByteListAbsTy.beq, ByteListAbsTy.tuple.injEq]
+    exact ByteListAbsTy.beqList_iff_eq xs ys
+  | .ptr x, .ptr y => by
+    simp only [ByteListAbsTy.beq, ByteListAbsTy.ptr.injEq]
+    exact ByteListAbsTy.beq_iff_eq x y
+  | .enum a, .enum b => by simp [ByteListAbsTy.beq]
+  | .pf, .tuple _ | .pf, .ptr _ | .pf, .enum _
+  | .tuple _, .pf | .tuple _, .ptr _ | .tuple _, .enum _
+  | .ptr _, .pf | .ptr _, .tuple _ | .ptr _, .enum _
+  | .enum _, .pf | .enum _, .tuple _ | .enum _, .ptr _ => by simp [ByteListAbsTy.beq]
+
+private theorem ByteListAbsTy.beqList_iff_eq :
+    ∀ (xs ys : List ByteListAbsTy), ByteListAbsTy.beqList xs ys = true ↔ xs = ys
+  | [], [] => by simp [ByteListAbsTy.beqList]
+  | x :: xs, y :: ys => by
+    simp only [ByteListAbsTy.beqList, Bool.and_eq_true, List.cons.injEq]
+    exact and_congr (ByteListAbsTy.beq_iff_eq x y) (ByteListAbsTy.beqList_iff_eq xs ys)
+  | [], _ :: _ | _ :: _, [] => by simp [ByteListAbsTy.beqList]
+
+end
+
+instance : LawfulBEq ByteListAbsTy where
+  eq_of_beq h := (ByteListAbsTy.beq_iff_eq _ _).mp h
+  rfl := (ByteListAbsTy.beq_iff_eq _ _).mpr rfl
+
+def namesNodup : List String → Bool
+  | [] => true
+  | x :: rest => !rest.contains x && namesNodup rest
+
+mutual
+
+def absTyOfLower (enums : List Aiur.Generic.EnumDecl) : Lower.Ty → ByteListAbsTy
+  | .field | .param _ => .pf
+  | .ptr t => .ptr (absTyOfLower enums t)
+  | .named nm [] =>
+    if enums.any (·.name == nm) then .enum nm else .pf
+  | .named _ (_ :: _) => .pf
+  | .tuple ts =>
+    let ats := absTyOfLowerList enums ts
+    if ats.all (· == .pf) then .pf else .tuple ats
+  | .array t n =>
+    let aty := absTyOfLower enums t
+    if aty == .pf then .pf else .tuple (List.replicate n aty)
+
+def absTyOfLowerList (enums : List Aiur.Generic.EnumDecl) :
+    List Lower.Ty → List ByteListAbsTy
+  | [] => []
+  | t :: ts => absTyOfLower enums t :: absTyOfLowerList enums ts
+
+end
+
+def findEnumCtorFields (enums : List Aiur.Generic.EnumDecl) (en ctor : String) :
+    Option (List Lower.Ty) :=
+  match enums.find? (·.name == en) with
+  | some ed =>
+    match ed.constructors.find? (·.name == ctor) with
+    | some c => some c.fields
+    | none => none
+  | none => none
+
+mutual
+
+def bindPatAbsTy? (enums : List Aiur.Generic.EnumDecl) :
+    Pat → ByteListAbsTy → List (String × ByteListAbsTy) →
+      Option (List (String × ByteListAbsTy))
+  | .wildcard, _, env => some env
+  | .literal _, .pf, env => some env
+  | .literal _, _, _ => none
+  | .bind x, tv, env => some ((x, tv) :: env)
+  | .tuple ps, .pf, env | .array ps, .pf, env =>
+    bindPatListUniformAbsTy? enums ps .pf env
+  | .tuple ps, .tuple ts, env | .array ps, .tuple ts, env =>
+    if ps.length == ts.length then bindPatListAbsTy? enums ps ts env else none
+  | .construct (.named en []) ctor ps, .enum en', env =>
+    if en == en' then
+      match findEnumCtorFields enums en ctor with
+      | some fields =>
+        let ts := absTyOfLowerList enums fields
+        if ps.length == ts.length then bindPatListAbsTy? enums ps ts env else none
+      | none => none
+    else none
+  | .construct (.named en []) _ ps, .pf, env =>
+    if (enums.find? (·.name == en)).isNone then
+      bindPatListUniformAbsTy? enums ps .pf env
+    else none
+  | _, _, _ => none
+
+def bindPatListUniformAbsTy? (enums : List Aiur.Generic.EnumDecl) :
+    List Pat → ByteListAbsTy → List (String × ByteListAbsTy) →
+      Option (List (String × ByteListAbsTy))
+  | [], _, env => some env
+  | p :: ps, t, env =>
+    match bindPatListUniformAbsTy? enums ps t env with
+    | some env1 => bindPatAbsTy? enums p t env1
+    | none => none
+
+def bindPatListAbsTy? (enums : List Aiur.Generic.EnumDecl) :
+    List Pat → List ByteListAbsTy → List (String × ByteListAbsTy) →
+      Option (List (String × ByteListAbsTy))
+  | [], [], env => some env
+  | p :: ps, t :: ts, env =>
+    match bindPatListAbsTy? enums ps ts env with
+    | some env1 => bindPatAbsTy? enums p t env1
+    | none => none
+  | _, _, _ => none
+
+end
+
+mutual
+
+def inferAbsTy? (prog : Aiur.Generic.Program Nat) (d : WitnessIO.DataByteListDesc)
+    (env : List (String × ByteListAbsTy)) : Expr → Option ByteListAbsTy
+  | .literal _ => some .pf
+  | .var x => env.lookup x
+  | .tuple xs | .array xs =>
+    match inferAbsTyList? prog d env xs with
+    | some ts => some (if ts.all (· == .pf) then .pf else .tuple ts)
+    | none => none
+  | .index x i | .project x i =>
+    match inferAbsTy? prog d env x with
+    | some .pf => some .pf
+    | some (.tuple ts) => ts[i]?
+    | _ => none
+  | .store x =>
+    match inferAbsTy? prog d env x with
+    | some t => some (.ptr t)
+    | none => none
+  | .load x =>
+    match inferAbsTy? prog d env x with
+    | some (.ptr t) => some t
+    | _ => none
+  | .neg x =>
+    if inferAbsTy? prog d env x == some .pf then some .pf else none
+  | .binary _ l r =>
+    if inferAbsTy? prog d env l == some .pf && inferAbsTy? prog d env r == some .pf then
+      some .pf
+    else none
+  | .builtin op xs =>
+    match inferAbsTyList? prog d env xs with
+    | none => none
+    | some ts =>
+      match op, ts with
+      | .ascribe _, [t] => some t
+      | .debug _, _ => some .pf
+      | .assertEq _, [_, _] => some .pf
+      | .ptrEq, [.ptr _, .ptr _] => some .pf
+      | _, _ => none
+  | .hint t k _ =>
+    if isHintSafeTy d t && (inferAbsTy? prog d env k).isSome then
+      some (absTyOfLower prog.enums t)
+    else none
+  | .construct nm targs ctor xs =>
+    if targs != some [] then none
+    else
+      match inferAbsTyList? prog d env xs with
+      | none => none
+      | some ts =>
+        match findEnumCtorFields prog.enums nm ctor with
+        | some fields =>
+          if ts == absTyOfLowerList prog.enums fields then some (.enum nm) else none
+        | none =>
+          if (prog.enums.find? (·.name == nm)).isNone &&
+              Lower.hasDoubleColon nm.toList && !isProgQualified nm &&
+              ts.all (· == .pf) then
+            some .pf
+          else none
+  | .call nm targs xs =>
+    if targs != some [] then none
+    else
+      match inferAbsTyList? prog d env xs with
+      | none => none
+      | some ts =>
+        match prog.functions.find? (·.name == nm) with
+        | some fnDecl =>
+          if ts == absTyOfLowerList prog.enums (fnDecl.params.map Prod.snd) then
+            some (absTyOfLower prog.enums fnDecl.result)
+          else none
+        | none =>
+          if Lower.hasDoubleColon nm.toList && !isProgQualified nm &&
+              ts.all (· == .pf) then
+            some .pf
+          else none
+  | .letValue p val body =>
+    match inferAbsTy? prog d env val with
+    | some tv =>
+      match bindPatAbsTy? prog.enums p tv env with
+      | some env' => inferAbsTy? prog d env' body
+      | none => none
+    | none => none
+  | .matchValue scrut arms =>
+    match inferAbsTy? prog d env scrut with
+    | some ts => inferArmsAbsTy? prog d env ts arms
+    | none => none
+  | .global _ _ | .control _ _ | .constructAs _ _ _ _ | .record _ _
+  | .member _ _ | .update _ _ | .repeat _ _ | .slice _ _ _ => none
+
+def inferAbsTyList? (prog : Aiur.Generic.Program Nat) (d : WitnessIO.DataByteListDesc)
+    (env : List (String × ByteListAbsTy)) : List Expr → Option (List ByteListAbsTy)
+  | [] => some []
+  | x :: xs =>
+    match inferAbsTy? prog d env x, inferAbsTyList? prog d env xs with
+    | some t, some ts => some (t :: ts)
+    | _, _ => none
+
+def inferArmsAbsTy? (prog : Aiur.Generic.Program Nat) (d : WitnessIO.DataByteListDesc)
+    (env : List (String × ByteListAbsTy)) (scrutTy : ByteListAbsTy) :
+    List (Pat × Expr) → Option ByteListAbsTy
+  | [] => none
+  | (p, b) :: rest =>
+    match bindPatAbsTy? prog.enums p scrutTy env with
+    | none => none
+    | some env' =>
+      match inferAbsTy? prog d env' b with
+      | none => none
+      | some t1 =>
+        match rest with
+        | [] => some t1
+        | _ :: _ =>
+          match inferArmsAbsTy? prog d env scrutTy rest with
+          | some t2 => if t1 == t2 then some t1 else none
+          | none => none
+
+end
+
+/-- True iff `prog` already references `Bytes::Stream` / `Lists::Node<UInt8::U8>` in any
+declaration signature. -/
+def progUsesByteStream (prog : Aiur.Generic.Program Nat) : Bool :=
+  prog.enums.any (fun ed => ed.constructors.any fun c => tyListHasByteStream c.fields) ||
+  prog.functions.any fun f =>
+    tyHasByteStream f.result || f.params.any fun p => tyHasByteStream p.2
+
+/-- Fail-closed eligibility check for replacing pure byte-list enum `d` with `Bytes::Stream`
+across `prog` while preserving export ABIs and backward soundness. -/
+def canElimByteList (d : WitnessIO.DataByteListDesc) (prog : Aiur.Generic.Program Nat) : Bool :=
+  findDataByteListDesc prog.enums (.named d.enumName []) == some d &&
+  !Lower.hasDoubleColon d.enumName.toList &&
+  d.nilCtor != d.consCtor &&
+  !progUsesByteStream prog &&
+  prog.structs.isEmpty &&
+  prog.consts.isEmpty &&
+  prog.aliases.isEmpty &&
+  namesNodup (prog.enums.map (·.name)) &&
+  prog.enums.all (fun ed =>
+    !Lower.hasDoubleColon ed.name.toList && !ed.name.toList.contains '$' &&
+    namesNodup (ed.constructors.map (·.name))) &&
+  namesNodup (prog.functions.map (·.name)) &&
+  prog.functions.all fun f =>
+    !Lower.hasDoubleColon f.name.toList &&
+    f.typeParams.isEmpty &&
+    namesNodup (f.params.map Prod.fst) &&
+    f.params.all (fun p => !isZbsName p.1) &&
+    (!f.name.startsWith "main" ||
+      (!tyMentionsEnum d.enumName f.result &&
+       f.params.all fun p => !tyMentionsEnum d.enumName p.2)) &&
+    exprSafeForByteListElim d f.body &&
+    inferAbsTy? prog d (f.params.map fun (nm, ty) => (nm, absTyOfLower prog.enums ty)) f.body ==
+      some (absTyOfLower prog.enums f.result)
+
+mutual
+
+/-- True iff every free occurrence of `v` in `e` appears exclusively inside `.load (.var v)`. -/
+def varOnlyLoadedIn (v : String) : Expr → Bool
+  | .var x => x != v
+  | .load (.var _) => true
+  | .load e => varOnlyLoadedIn v e
+  | .store e | .neg e | .repeat e _ | .index e _ | .slice e _ _
+  | .member e _ | .project e _ | .hint _ e _ | .control _ e => varOnlyLoadedIn v e
+  | .binary _ l r => varOnlyLoadedIn v l && varOnlyLoadedIn v r
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs =>
+    varOnlyLoadedInList v xs
+  | .letValue p val body =>
+    varOnlyLoadedIn v val && (p.bindingNames.contains v || varOnlyLoadedIn v body)
+  | .matchValue scrut arms =>
+    varOnlyLoadedIn v scrut && varOnlyLoadedInArms v arms
+  | .literal _ | .global _ _ => true
+
+def varOnlyLoadedInList (v : String) : List Expr → Bool
+  | [] => true
+  | x :: xs => varOnlyLoadedIn v x && varOnlyLoadedInList v xs
+
+def varOnlyLoadedInArms (v : String) : List (Pat × Expr) → Bool
+  | [] => true
+  | (p, b) :: rest =>
+    (p.bindingNames.contains v || varOnlyLoadedIn v b) && varOnlyLoadedInArms v rest
+
+end
+
+def dropBoundStepped (bound : List String)
+    (stepped : List (String × String × String)) : List (String × String × String) :=
+  stepped.filter fun p => !bound.contains p.1
+
+def dropBoundLoadMap (bound : List String)
+    (loadMap : List (String × String)) : List (String × String) :=
+  loadMap.filter fun p => !bound.contains p.1
+
+/-- Wrap a rewritten `Cons(p0, p1)` arm body with bindings from `(bNm, rNm)`, collapsing
+direct `proj 0` (`match s { Cons(q, _) => q }`) straight to `bNm` and avoiding `.store`
+whenever `p1` was unboxed through `loadMap` (`useLoadMap = true`). -/
+def wrapConsPat (p0 p1 : Pat) (useLoadMap : Bool) (bNm rNm : String) (body' : Expr) : Expr :=
+  let body1 :=
+    match p1 with
+    | .bind q1 => if useLoadMap then body' else letE q1 (.store (vE rNm)) body'
+    | _ => body'
+  match p0 with
+  | .bind q0 =>
+    match body1 with
+    | .var x => if x == q0 then vE bNm else letE q0 (vE bNm) body1
+    | _ => letE q0 (vE bNm) body1
+  | _ => body1
+
+/-- Look up a scrutinee expression in the `stepped` fusion map when it is a variable. -/
+def lookupSteppedScrut (stepped : List (String × String × String)) : Expr → Option (String × String)
+  | .var sVar => stepped.lookup sVar
+  | _ => none
+
+mutual
+
+/-- Single-pass zero-copy `ByteList` → `Bytes::Stream` expression rewriter with
+single-load `stepped` fusion and zero-allocation tail `loadMap` unboxing. -/
+def rewriteByteListExpr (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) : Expr → Expr × Nat
+  | .load (.var x) =>
+    match loadMap.lookup x with
+    | some rNm => (vE rNm, c)
+    | none => (.load (.var x), c)
+  | .load e =>
+    let (e', c1) := rewriteByteListExpr d stepped loadMap c e
+    (.load e', c1)
+  | .construct nm targs ctor xs =>
+    if nm == d.enumName && targs == some [] then
+      if ctor == d.nilCtor && xs.isEmpty then
+        (callE "IxVMIO::stream_nil" [], c)
+      else if ctor == d.consCtor then
+        match xs with
+        | [eB, .store eTail] =>
+          let (eB', c1) := rewriteByteListExpr d stepped loadMap c eB
+          let (eTail', c2) := rewriteByteListExpr d stepped loadMap c1 eTail
+          (callE "IxVMIO::stream_cons" [eB', eTail'], c2)
+        | [eB, eTailPtr] =>
+          let (eB', c1) := rewriteByteListExpr d stepped loadMap c eB
+          let (eTailPtr', c2) := rewriteByteListExpr d stepped loadMap c1 eTailPtr
+          (callE "IxVMIO::stream_cons" [eB', .load eTailPtr'], c2)
+        | xs' =>
+          let (xsOut, c1) := rewriteByteListExprList d stepped loadMap c xs'
+          (.construct nm targs ctor xsOut, c1)
+      else
+        let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+        (.construct nm targs ctor xs', c1)
+    else
+      let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+      (.construct nm targs ctor xs', c1)
+  | .matchValue scrut arms =>
+    if armsMatchByteList d arms then
+      match _hNil : firstNilArm d arms, hCons : firstConsArm d arms with
+      | some eNil, some (p0, p1, eCons) =>
+        let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+        let hNm := zbsHasVar c1
+        let bNm := zbsByteVar c1
+        let rNm := zbsRestVar c1
+        let c2 := c1 + 1
+        let (eNil', c3) := rewriteByteListExpr d stepped loadMap c2 eNil
+        let steppedCons :=
+          match scrut with
+          | .var sVar =>
+            if (loadMap.lookup sVar).isNone then (sVar, bNm, rNm) :: stepped else stepped
+          | _ => stepped
+        let bound := p0.bindingNames ++ p1.bindingNames
+        let stepped1 := dropBoundStepped bound steppedCons
+        let loadMap0 := dropBoundLoadMap bound loadMap
+        let useLM := match p1 with | .bind q1 => varOnlyLoadedIn q1 eCons | _ => false
+        let loadMap1 := match p1 with
+          | .bind q1 => if useLM then (q1, rNm) :: loadMap0 else loadMap0
+          | _ => loadMap0
+        let (body', c4) := rewriteByteListExpr d stepped1 loadMap1 c3 eCons
+        let eCons' := wrapConsPat p0 p1 useLM bNm rNm body'
+        (.letValue (.tuple [.bind hNm, .bind bNm, .bind rNm])
+          (callE "IxVMIO::stream_step" [scrut'])
+          (Lower.matchE (vE hNm) [(.literal 0, eNil'), (.wildcard, eCons')]), c4)
+      | none, some (p0, p1, eCons) =>
+        match lookupSteppedScrut stepped scrut with
+        | some (bNm, rNm) =>
+          let bound := p0.bindingNames ++ p1.bindingNames
+          let stepped1 := dropBoundStepped bound stepped
+          let loadMap0 := dropBoundLoadMap bound loadMap
+          let useLM := match p1 with | .bind q1 => varOnlyLoadedIn q1 eCons | _ => false
+          let loadMap1 := match p1 with
+            | .bind q1 => if useLM then (q1, rNm) :: loadMap0 else loadMap0
+            | _ => loadMap0
+          let (body', c1) := rewriteByteListExpr d stepped1 loadMap1 c eCons
+          (wrapConsPat p0 p1 useLM bNm rNm body', c1)
+        | none =>
+          let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+          let hNm := zbsHasVar c1
+          let bNm := zbsByteVar c1
+          let rNm := zbsRestVar c1
+          let c2 := c1 + 1
+          let steppedCons :=
+            match scrut with
+            | .var sVar =>
+              if (loadMap.lookup sVar).isNone then (sVar, bNm, rNm) :: stepped else stepped
+            | _ => stepped
+          let bound := p0.bindingNames ++ p1.bindingNames
+          let stepped1 := dropBoundStepped bound steppedCons
+          let loadMap0 := dropBoundLoadMap bound loadMap
+          let useLM := match p1 with | .bind q1 => varOnlyLoadedIn q1 eCons | _ => false
+          let loadMap1 := match p1 with
+            | .bind q1 => if useLM then (q1, rNm) :: loadMap0 else loadMap0
+            | _ => loadMap0
+          let (body', c3) := rewriteByteListExpr d stepped1 loadMap1 c2 eCons
+          let eCons' := wrapConsPat p0 p1 useLM bNm rNm body'
+          (.letValue (.tuple [.bind hNm, .bind bNm, .bind rNm])
+            (callE "IxVMIO::stream_step" [scrut'])
+            (Lower.seqE (.builtin (.assertEq (Lower.assertion "ByteList cons expected"))
+              [vE hNm, litE 1]) eCons'), c3)
+      | some eNil, none =>
+        let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+        let hNm := zbsHasVar c1
+        let bNm := zbsByteVar c1
+        let rNm := zbsRestVar c1
+        let c2 := c1 + 1
+        let (eNil', c3) := rewriteByteListExpr d stepped loadMap c2 eNil
+        (.letValue (.tuple [.bind hNm, .bind bNm, .bind rNm])
+          (callE "IxVMIO::stream_step" [scrut'])
+          (Lower.seqE (.builtin (.assertEq (Lower.assertion "ByteList nil expected"))
+            [vE hNm, litE 0]) eNil'), c3)
+      | none, none =>
+        let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+        let (arms', c2) := rewriteByteListArms d stepped loadMap c1 arms
+        (.matchValue scrut' arms', c2)
+    else
+      let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+      let (arms', c2) := rewriteByteListArms d stepped loadMap c1 arms
+      (.matchValue scrut' arms', c2)
+  | .letValue p val body =>
+    let (val', c1) := rewriteByteListExpr d stepped loadMap c val
+    let bound := p.bindingNames
+    let (body', c2) := rewriteByteListExpr d (dropBoundStepped bound stepped)
+      (dropBoundLoadMap bound loadMap) c1 body
+    (.letValue p val' body', c2)
+  | .tuple xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.tuple xs', c1)
+  | .array xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.array xs', c1)
+  | .constructAs ps t ctor xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.constructAs ps t ctor xs', c1)
+  | .record h xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.record h xs', c1)
+  | .update ps xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.update ps xs', c1)
+  | .builtin op xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.builtin op xs', c1)
+  | .call nm targs xs =>
+    let (xs', c1) := rewriteByteListExprList d stepped loadMap c xs
+    (.call nm targs xs', c1)
+  | .repeat x n =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.repeat x' n, c1)
+  | .index x i =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.index x' i, c1)
+  | .slice x a b =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.slice x' a b, c1)
+  | .member x f =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.member x' f, c1)
+  | .project x i =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.project x' i, c1)
+  | .store x =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.store x', c1)
+  | .hint t k ch =>
+    let (k', c1) := rewriteByteListExpr d stepped loadMap c k
+    (.hint t k' ch, c1)
+  | .neg x =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    (.neg x', c1)
+  | .binary op l r =>
+    let (l', c1) := rewriteByteListExpr d stepped loadMap c l
+    let (r', c2) := rewriteByteListExpr d stepped loadMap c1 r
+    (.binary op l' r', c2)
+  | .literal n => (.literal n, c)
+  | .var x => (.var x, c)
+  | .global nm targs => (.global nm targs, c)
+  | .control k b => (.control k b, c)
+termination_by e => sizeOf e
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := sizeOf_firstNilArm_lt ‹firstNilArm _ _ = some _›; omega)
+    | (have := sizeOf_firstConsArm_lt ‹firstConsArm _ _ = some _›; omega)
+
+def rewriteByteListExprList (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) : List Expr → List Expr × Nat
+  | [] => ([], c)
+  | x :: xs =>
+    let (x', c1) := rewriteByteListExpr d stepped loadMap c x
+    let (xs', c2) := rewriteByteListExprList d stepped loadMap c1 xs
+    (x' :: xs', c2)
+termination_by xs => sizeOf xs
+
+def rewriteByteListArms (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) :
+    List (Pat × Expr) → List (Pat × Expr) × Nat
+  | [] => ([], c)
+  | (p, b) :: rest =>
+    let bound := p.bindingNames
+    let (b', c1) := rewriteByteListExpr d (dropBoundStepped bound stepped)
+      (dropBoundLoadMap bound loadMap) c b
+    let (rest', c2) := rewriteByteListArms d stepped loadMap c1 rest
+    ((p, b') :: rest', c2)
+termination_by arms => sizeOf arms
+
+end
+
+theorem rewriteByteListExpr_load_nonVar (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) {e : Expr}
+    (hNV : ∀ x, e ≠ .var x) :
+    rewriteByteListExpr d stepped loadMap c (.load e) =
+      let (e', c1) := rewriteByteListExpr d stepped loadMap c e
+      (.load e', c1) := by
+  cases e with
+  | var x => exact absurd rfl (hNV x)
+  | _ => rw [rewriteByteListExpr]; intro x hx; cases hx
+
+theorem rewriteByteListExpr_matchValue_some_some (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat)
+    {scrut : Expr} {arms : List (Pat × Expr)} {eNil : Expr} {p0 p1 : Pat} {eCons : Expr}
+    (hBL : armsMatchByteList d arms = true)
+    (hNil : firstNilArm d arms = some eNil)
+    (hCons : firstConsArm d arms = some (p0, p1, eCons)) :
+    rewriteByteListExpr d stepped loadMap c (.matchValue scrut arms) =
+      let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+      let hNm := zbsHasVar c1
+      let bNm := zbsByteVar c1
+      let rNm := zbsRestVar c1
+      let c2 := c1 + 1
+      let (eNil', c3) := rewriteByteListExpr d stepped loadMap c2 eNil
+      let steppedCons :=
+        match scrut with
+        | .var sVar =>
+          if (loadMap.lookup sVar).isNone then (sVar, bNm, rNm) :: stepped else stepped
+        | _ => stepped
+      let bound := p0.bindingNames ++ p1.bindingNames
+      let stepped1 := dropBoundStepped bound steppedCons
+      let loadMap0 := dropBoundLoadMap bound loadMap
+      let useLM := match p1 with | .bind q1 => varOnlyLoadedIn q1 eCons | _ => false
+      let loadMap1 := match p1 with
+        | .bind q1 => if useLM then (q1, rNm) :: loadMap0 else loadMap0
+        | _ => loadMap0
+      let (body', c4) := rewriteByteListExpr d stepped1 loadMap1 c3 eCons
+      let eCons' := wrapConsPat p0 p1 useLM bNm rNm body'
+      (.letValue (.tuple [.bind hNm, .bind bNm, .bind rNm])
+        (callE "IxVMIO::stream_step" [scrut'])
+        (Lower.matchE (vE hNm) [(.literal 0, eNil'), (.wildcard, eCons')]), c4) := by
+  rw [rewriteByteListExpr.eq_def]; dsimp only
+  simp only [hBL, ↓reduceIte]
+  split
+  · rename_i h1 h2
+    rw [hNil] at h1; injection h1 with h1; subst h1
+    rw [hCons] at h2; injection h2 with h2
+    simp only [Prod.mk.injEq] at h2
+    rcases h2 with ⟨rfl, rfl, rfl⟩
+    rfl
+  · simp_all
+  · simp_all
+  · simp_all
+
+theorem rewriteByteListExpr_matchValue_none_some (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat)
+    {scrut : Expr} {arms : List (Pat × Expr)} {p0 p1 : Pat} {eCons : Expr}
+    (hBL : armsMatchByteList d arms = true)
+    (hNil : firstNilArm d arms = none)
+    (hCons : firstConsArm d arms = some (p0, p1, eCons)) :
+    rewriteByteListExpr d stepped loadMap c (.matchValue scrut arms) =
+      match lookupSteppedScrut stepped scrut with
+      | some (bNm, rNm) =>
+        let bound := p0.bindingNames ++ p1.bindingNames
+        let stepped1 := dropBoundStepped bound stepped
+        let loadMap0 := dropBoundLoadMap bound loadMap
+        let useLM := match p1 with | .bind q1 => varOnlyLoadedIn q1 eCons | _ => false
+        let loadMap1 := match p1 with
+          | .bind q1 => if useLM then (q1, rNm) :: loadMap0 else loadMap0
+          | _ => loadMap0
+        let (body', c1) := rewriteByteListExpr d stepped1 loadMap1 c eCons
+        (wrapConsPat p0 p1 useLM bNm rNm body', c1)
+      | none =>
+        let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+        let hNm := zbsHasVar c1
+        let bNm := zbsByteVar c1
+        let rNm := zbsRestVar c1
+        let c2 := c1 + 1
+        let steppedCons :=
+          match scrut with
+          | .var sVar =>
+            if (loadMap.lookup sVar).isNone then (sVar, bNm, rNm) :: stepped else stepped
+          | _ => stepped
+        let bound := p0.bindingNames ++ p1.bindingNames
+        let stepped1 := dropBoundStepped bound steppedCons
+        let loadMap0 := dropBoundLoadMap bound loadMap
+        let useLM := match p1 with | .bind q1 => varOnlyLoadedIn q1 eCons | _ => false
+        let loadMap1 := match p1 with
+          | .bind q1 => if useLM then (q1, rNm) :: loadMap0 else loadMap0
+          | _ => loadMap0
+        let (body', c3) := rewriteByteListExpr d stepped1 loadMap1 c2 eCons
+        let eCons' := wrapConsPat p0 p1 useLM bNm rNm body'
+        (.letValue (.tuple [.bind hNm, .bind bNm, .bind rNm])
+          (callE "IxVMIO::stream_step" [scrut'])
+          (Lower.seqE (.builtin (.assertEq (Lower.assertion "ByteList cons expected"))
+            [vE hNm, litE 1]) eCons'), c3) := by
+  rw [rewriteByteListExpr.eq_def]; dsimp only
+  simp only [hBL, ↓reduceIte]
+  split
+  · simp_all
+  · rename_i h2
+    rw [hCons] at h2; injection h2 with h2
+    simp only [Prod.mk.injEq] at h2
+    rcases h2 with ⟨rfl, rfl, rfl⟩
+    rfl
+  · simp_all
+  · simp_all
+
+theorem rewriteByteListExpr_matchValue_some_none (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat)
+    {scrut : Expr} {arms : List (Pat × Expr)} {eNil : Expr}
+    (hBL : armsMatchByteList d arms = true)
+    (hNil : firstNilArm d arms = some eNil)
+    (hCons : firstConsArm d arms = none) :
+    rewriteByteListExpr d stepped loadMap c (.matchValue scrut arms) =
+      let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+      let hNm := zbsHasVar c1
+      let bNm := zbsByteVar c1
+      let rNm := zbsRestVar c1
+      let c2 := c1 + 1
+      let (eNil', c3) := rewriteByteListExpr d stepped loadMap c2 eNil
+      (.letValue (.tuple [.bind hNm, .bind bNm, .bind rNm])
+        (callE "IxVMIO::stream_step" [scrut'])
+        (Lower.seqE (.builtin (.assertEq (Lower.assertion "ByteList nil expected"))
+          [vE hNm, litE 0]) eNil'), c3) := by
+  rw [rewriteByteListExpr.eq_def]; dsimp only
+  simp only [hBL, ↓reduceIte]
+  split <;> simp_all
+
+theorem rewriteByteListExpr_matchValue_none_none (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat)
+    {scrut : Expr} {arms : List (Pat × Expr)}
+    (hBL : armsMatchByteList d arms = true)
+    (hNil : firstNilArm d arms = none)
+    (hCons : firstConsArm d arms = none) :
+    rewriteByteListExpr d stepped loadMap c (.matchValue scrut arms) =
+      let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+      let (arms', c2) := rewriteByteListArms d stepped loadMap c1 arms
+      (.matchValue scrut' arms', c2) := by
+  rw [rewriteByteListExpr.eq_def]; dsimp only
+  simp only [hBL, ↓reduceIte]
+  split <;> simp_all
+
+theorem rewriteByteListExpr_matchValue_false (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat)
+    {scrut : Expr} {arms : List (Pat × Expr)}
+    (hBL : armsMatchByteList d arms = false) :
+    rewriteByteListExpr d stepped loadMap c (.matchValue scrut arms) =
+      let (scrut', c1) := rewriteByteListExpr d stepped loadMap c scrut
+      let (arms', c2) := rewriteByteListArms d stepped loadMap c1 arms
+      (.matchValue scrut' arms', c2) := by
+  rw [rewriteByteListExpr.eq_def]; dsimp only
+  simp only [hBL, Bool.false_eq_true, ↓reduceIte]
+
+/-- Rewrite one `Lower.Fn` replacing pure byte-list enum `d` with `Bytes::Stream`. -/
+def rewriteByteListFn (d : WitnessIO.DataByteListDesc) (f : Fn) : Fn :=
+  { f with
+    params := f.params.map fun (nm, ty) => (nm, rewriteByteListTy d.enumName ty)
+    result := rewriteByteListTy d.enumName f.result
+    body := (rewriteByteListExpr d [] [] 0 f.body).1 }
+
+/-- Rewrite an entire `Aiur.Generic.Program Nat`, removing `d.enumName` from `enums` and
+replacing it everywhere with `Bytes::Stream` (`&Lists::Node<UInt8::U8>`). -/
+def rewriteByteListProgram (d : WitnessIO.DataByteListDesc)
+    (prog : Aiur.Generic.Program Nat) : Aiur.Generic.Program Nat :=
+  let enums' := prog.enums.filterMap fun ed =>
+    if ed.name == d.enumName then none
+    else some { ed with
+      constructors := ed.constructors.map fun c =>
+        { c with fields := rewriteByteListTyList d.enumName c.fields } }
+  { prog with
+    enums := enums'
+    functions := prog.functions.map (rewriteByteListFn d) }
+
+/-- Infer a pure unboxed `ByteList` enum descriptor (`Nil | Cons(Field, &D)`) from
+active `ixvm.io.*` / `blake3.*` bindings, eligible for zero-copy `Bytes::Stream` lowering. -/
+def inferPureByteListDesc? (enums : List Aiur.Generic.EnumDecl) (fns : List Fn)
+    (bound : List (String × CompressionOp)) : Option WitnessIO.DataByteListDesc :=
+  bound.findSome? fun (nm, op) =>
+    match fns.find? (·.name == nm) with
+    | none => none
+    | some fnDef =>
+      let fromTy (ty : Lower.Ty) : Option WitnessIO.DataByteListDesc :=
+        findDataByteListDesc enums ty
+      match op with
+      | .witness .ixvmReadClaim | .witness .ixvmReadStream
+      | .witness .ixvmReadChannelWords | .witness .ixvmReadAuthClaim
+      | .witness .ixvmReadAuthChannel => fromTy fnDef.result
+      | .witness .ixvmReadChannel =>
+        match fromTy fnDef.result with
+        | some d => some d
+        | none => match fnDef.params with
+          | [_, (_, keyTy)] => fromTy keyTy
+          | _ => none
+      | .witness .ixvmReadTag =>
+        match fnDef.params with
+        | [_, (_, keyTy)] => fromTy keyTy
+        | _ => none
+      | .blake3 .hash =>
+        match fromTy fnDef.result with
+        | some d => some d
+        | none => match fnDef.params with
+          | [(_, bsTy)] => fromTy bsTy
+          | _ => none
+      | .blake3 .hashWords =>
+        match fnDef.params with
+        | [(_, bsTy)] => fromTy bsTy
+        | _ => none
+      | _ => none
+
+/-- Apply `lowerCompressionOps` (with automatic zero-copy `ByteList` → `Bytes::Stream`
+elimination whenever a pure `ByteList` enum is inferred from active `ixvm.io.*`/`blake3.*`
+bindings and satisfies `canElimByteList`) to a `TypedLower.LoweredProgram` and recompute
+its minimal `TableTier`. -/
 def lowerCompressionProgram (cfg : CompressionConfig) (lp : LoweredProgram) : LoweredProgram :=
   let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
-  let fns' := lowerCompressionOps cfg' lp.program.functions
-  let tier' := FieldLower.computeTier fns'
-  { lp with
-    program := { lp.program with functions := fns' }
-    tier := tier' }
+  let active := cfg'.bindings.filter (fun b => compressionOpEnabled cfg' b.op)
+  let activePairs := active.map fun b => (b.fnName, b.op)
+  let pureBL? :=
+    if active.isEmpty then none
+    else match inferPureByteListDesc? cfg'.enums lp.program.functions activePairs with
+      | some d => if canElimByteList d lp.program then some d else none
+      | none => none
+  match pureBL? with
+  | some d =>
+    let objBL := inferObjByteListDesc? cfg'.enums lp.program.functions activePairs
+    let prog1 := rewriteByteListProgram d lp.program
+    let active1 := active.map fun b =>
+      match b.op with
+      | .blake3 .hash => { b with canInline := false }
+      | _ => b
+    let cfg1 : CompressionConfig :=
+      { cfg' with bindings := active1, enums := prog1.enums }
+    let fns1 := lowerCompressionOpsCoreWith cfg1 prog1.functions objBL true
+    let fns' := match cfg1.pruneRoots with
+      | some roots => pruneUnreachable roots fns1
+      | none => fns1
+    let tier' := FieldLower.computeTier fns'
+    { lp with
+      program := { prog1 with functions := fns' }
+      tier := tier' }
+  | none =>
+    let fns' := lowerCompressionOps cfg' lp.program.functions
+    let tier' := FieldLower.computeTier fns'
+    { lp with
+      program := { lp.program with functions := fns' }
+      tier := tier' }
 
 private def gkeySourceCId? : IxCC.Key.GKey → Option IxCC.Src.CId
   | .const c _ | .byName c _ => some c
@@ -1367,6 +2551,92 @@ private theorem wrapScalarResult_plain {resultTy : Lower.Ty} {e out : Expr}
     · injection h with h; subst h; simp [Lower.natE, Lower.mk, isPlainExpr, isPlainList, he]
     · cases h
 
+private theorem unwrapDigestWordsParam_plain {enums : List Aiur.Generic.EnumDecl}
+    {p : String × Lower.Ty} {wordEs : List Expr} {wrap : Expr → Expr}
+    (h : unwrapDigestWordsParam enums p = some (wordEs, wrap)) :
+    isPlainList wordEs = true ∧
+      ∀ body, isPlainExpr body = true → isPlainExpr (wrap body) = true := by
+  unfold unwrapDigestWordsParam at h
+  cases hf : findDigestWordsSpec enums p.2 with
+  | none => rw [hf] at h; cases h
+  | some dw =>
+    rcases dw with ⟨dKey, isObjs⟩
+    rw [hf] at h
+    injection h with h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+    exact ⟨isPlainList_vars _, fun body hb => by simp [isPlainExpr, vE, hb]⟩
+
+private theorem unwrapChannelWordsArgs_plain {enums : List Aiur.Generic.EnumDecl}
+    {params : List (String × Lower.Ty)} {chE : Expr} {wordEs : List Expr} {wrap : Expr → Expr}
+    (h : unwrapChannelWordsArgs enums params = some (chE, wordEs, wrap)) :
+    isPlainExpr chE = true ∧ isPlainList wordEs = true ∧
+      ∀ body, isPlainExpr body = true → isPlainExpr (wrap body) = true := by
+  unfold unwrapChannelWordsArgs at h
+  split at h
+  · rename_i pCh pKey
+    cases h1 : unwrapScalarParam pCh with
+    | none => rw [h1] at h; cases h
+    | some ew1 =>
+      rcases ew1 with ⟨c1, w1⟩
+      rw [h1] at h
+      cases h2 : unwrapDigestWordsParam enums pKey with
+      | none => rw [h2] at h; cases h
+      | some ew2 =>
+        rcases ew2 with ⟨ws2, w2⟩
+        rw [h2] at h
+        injection h with h
+        obtain ⟨rfl, hrest⟩ := Prod.mk.inj h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrest
+        obtain ⟨hc1, hw1⟩ := unwrapScalarParam_plain h1
+        obtain ⟨hws2, hw2⟩ := unwrapDigestWordsParam_plain h2
+        exact ⟨hc1, hws2, fun body hb => hw1 _ (hw2 _ hb)⟩
+  · rename_i pCh p0 p1 p2 p3 p4 p5 p6 p7
+    cases hu : unwrapScalarParams [pCh, p0, p1, p2, p3, p4, p5, p6, p7] with
+    | none => rw [hu] at h; cases h
+    | some ew =>
+      rcases ew with ⟨es, w⟩
+      rw [hu] at h
+      cases es with
+      | nil => cases h
+      | cons c1 ws =>
+        injection h with h
+        obtain ⟨rfl, hrest⟩ := Prod.mk.inj h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrest
+        obtain ⟨hes, hw⟩ := unwrapScalarParams_plain hu
+        simp only [isPlainList, Bool.and_eq_true] at hes
+        exact ⟨hes.1, hes.2, hw⟩
+  · cases h
+
+private theorem assertWordsEq8_plain (digVar : String) :
+    ∀ (ws : List Expr) (i : Nat) (body : Expr),
+      isPlainList ws = true → isPlainExpr body = true →
+      isPlainExpr (assertWordsEq8 digVar ws i body) = true
+  | [], _, _, _, hb => hb
+  | w :: ws, i, body, hws, hb => by
+    simp only [isPlainList, Bool.and_eq_true] at hws
+    simp only [assertWordsEq8, Lower.seqE, isPlainExpr, isPlainList, vE,
+      hws.1, Bool.and_true, Bool.true_and]
+    exact assertWordsEq8_plain digVar ws (i + 1) body hws.2 hb
+
+private theorem authStreamExpr_plain {streamExpr outOfStream : Expr} {expectedWords : List Expr}
+    (hs : isPlainExpr streamExpr = true) (hw : isPlainList expectedWords = true)
+    (ho : isPlainExpr outOfStream = true) :
+    isPlainExpr (authStreamExpr streamExpr expectedWords outOfStream) = true := by
+  simp only [authStreamExpr, letE, callE, vE, isPlainExpr, isPlainList,
+    hs, Bool.true_and, Bool.and_true]
+  exact assertWordsEq8_plain "_auth_dig" expectedWords 0 outOfStream hw ho
+
+private theorem finishStreamResult_plain {enums : List Aiur.Generic.EnumDecl}
+    {objByteList? : Option WitnessIO.DataByteListDesc}
+    {resultTy : Lower.Ty} {raw out : Expr}
+    (hraw : isPlainExpr raw = true)
+    (h : finishStreamResult enums objByteList? resultTy raw = some out) :
+    isPlainExpr out = true := by
+  unfold finishStreamResult at h
+  split at h
+  · injection h with h; subst h; exact hraw
+  · exact streamToByteListCall?_plain hraw h
+
 private theorem isPlainExpr_extCallWrap (qname : String) (resultTy : Lower.Ty)
     {args : List Expr} (hargs : isPlainList args = true) {e : Expr}
     (h : (if resultTy == extArrayTy then some (callE qname args)
@@ -1386,8 +2656,8 @@ private theorem isPlainExpr_extCallWrap (qname : String) (resultTy : Lower.Ty)
 /-- Every function body produced by `compressionOpBody` is plain (`isPlainExpr = true`). -/
 theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × Lower.Ty)}
     {resultTy : Lower.Ty} {enums : List Aiur.Generic.EnumDecl}
-    {objByteList? : Option WitnessIO.DataByteListDesc} {e : Expr}
-    (h : compressionOpBody op params resultTy enums objByteList? = some e) :
+    {objByteList? : Option WitnessIO.DataByteListDesc} {byteListAsStream : Bool} {e : Expr}
+    (h : compressionOpBody op params resultTy enums objByteList? byteListAsStream = some e) :
     isPlainExpr e = true := by
   cases op with
   | field fop =>
@@ -1441,12 +2711,12 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
             | none =>
               simp only [hs, ho] at h
               split at h
-              · injection h with h; subst h; rfl
+              · split at h <;> (injection h with h; subst h; rfl)
               · cases h
           | none =>
             simp only [hs] at h
             split at h
-            · injection h with h; subst h; rfl
+            · split at h <;> (injection h with h; subst h; rfl)
             · cases h
         | cons _ _ => cases h
       | nil => cases h
@@ -1457,14 +2727,23 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
         cases rest1 with
         | nil =>
           dsimp only at h
-          cases hs : byteListToStreamCall? enums objByteList? p1.1 p1.2 with
+          have hbsPlain : ∀ bsStream,
+              (if p1.2 == WitnessIO.byteStreamTy then some (vE p1.1)
+               else byteListToStreamCall? enums objByteList? p1.1 p1.2) = some bsStream →
+              isPlainExpr bsStream = true := by
+            intro bsStream hbs
+            split at hbs
+            · injection hbs with hbs; subst hbs; rfl
+            · exact byteListToStreamCall?_plain hbs
+          cases hs : (if p1.2 == WitnessIO.byteStreamTy then some (vE p1.1)
+              else byteListToStreamCall? enums objByteList? p1.1 p1.2) with
           | some bsStream =>
             cases ho : findDigestWordsSpec enums resultTy with
             | some dw =>
               rcases dw with ⟨dOut, isObjs⟩
               simp only [hs, ho, Option.some.injEq] at h; subst h
               simp [letE, callE, isPlainExpr, isPlainList,
-                byteListToStreamCall?_plain hs, WitnessIO.isPlainExpr_fields8ToDigestWordsMixedExpr]
+                hbsPlain _ hs, WitnessIO.isPlainExpr_fields8ToDigestWordsMixedExpr]
             | none =>
               simp only [hs, ho] at h
               split at h
@@ -1524,20 +2803,29 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
               split at h
               · injection h with h; subst h
                 exact hwrap _ (by simp [callE, isPlainExpr, isPlainList, hch, vE])
-              · set objBL := objByteList?.orElse fun _ =>
-                  ((findDataByteListSpec enums resultTy).orElse fun _ =>
-                    findDataByteListSpec enums p2.2).map (·.desc)
-                cases hk : byteListToAddr32Call? enums objBL p2.1 p2.2 with
-                | none => simp [hk] at h
-                | some keyAddr32 =>
-                  simp only [hk] at h
-                  cases hs : streamToByteListCall? enums objBL resultTy
-                      (callE "IxVMIO::read_info" [chE, keyAddr32]) with
-                  | none => simp [hs] at h
+              · split at h
+                · cases hf : finishStreamResult enums objByteList? resultTy
+                      (callE "IxVMIO::read_info"
+                        [chE, callE "IxVMIO::stream_to_addr32" [vE p2.1]]) with
+                  | none => simp [hf] at h
                   | some body' =>
-                    simp only [hs, Option.map_some, Option.some.injEq] at h; subst h
-                    exact hwrap _ (streamToByteListCall?_plain
-                      (by simp [callE, isPlainExpr, isPlainList, hch, byteListToAddr32Call?_plain hk]) hs)
+                    simp only [hf, Option.map_some, Option.some.injEq] at h; subst h
+                    exact hwrap _ (finishStreamResult_plain
+                      (by simp [callE, isPlainExpr, isPlainList, hch, vE]) hf)
+                · set objBL := objByteList?.orElse fun _ =>
+                    ((findDataByteListSpec enums resultTy).orElse fun _ =>
+                      findDataByteListSpec enums p2.2).map (·.desc)
+                  cases hk : byteListToAddr32Call? enums objBL p2.1 p2.2 with
+                  | none => simp [hk] at h
+                  | some keyAddr32 =>
+                    simp only [hk] at h
+                    cases hs : streamToByteListCall? enums objBL resultTy
+                        (callE "IxVMIO::read_info" [chE, keyAddr32]) with
+                    | none => simp [hs] at h
+                    | some body' =>
+                      simp only [hs, Option.map_some, Option.some.injEq] at h; subst h
+                      exact hwrap _ (streamToByteListCall?_plain
+                        (by simp [callE, isPlainExpr, isPlainList, hch, byteListToAddr32Call?_plain hk]) hs)
     | ixvmReadTag =>
       simp only [compressionOpBody] at h
       cases params with
@@ -1563,18 +2851,28 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
                   simp only [hw, Option.map_some, Option.some.injEq] at h
                   subst h
                   exact hwrap _ (wrapScalarResult_plain hw (by simp [callE, isPlainExpr, isPlainList, hch, vE]))
-              · cases hk : byteListToAddr32Call? enums objByteList? p2.1 p2.2 with
-                | none => simp [hk] at h
-                | some keyAddr32 =>
-                  simp only [hk] at h
-                  cases hw : wrapScalarResult resultTy
-                      (callE "IxVMIO::read_tag" [chE, keyAddr32]) with
+              · split at h
+                · cases hw : wrapScalarResult resultTy
+                      (callE "IxVMIO::read_tag"
+                        [chE, callE "IxVMIO::stream_to_addr32" [vE p2.1]]) with
                   | none => simp [hw] at h
                   | some out =>
                     simp only [hw, Option.map_some, Option.some.injEq] at h
                     subst h
                     exact hwrap _ (wrapScalarResult_plain hw
-                      (by simp [callE, isPlainExpr, isPlainList, hch, byteListToAddr32Call?_plain hk]))
+                      (by simp [callE, isPlainExpr, isPlainList, hch, vE]))
+                · cases hk : byteListToAddr32Call? enums objByteList? p2.1 p2.2 with
+                  | none => simp [hk] at h
+                  | some keyAddr32 =>
+                    simp only [hk] at h
+                    cases hw : wrapScalarResult resultTy
+                        (callE "IxVMIO::read_tag" [chE, keyAddr32]) with
+                    | none => simp [hw] at h
+                    | some out =>
+                      simp only [hw, Option.map_some, Option.some.injEq] at h
+                      subst h
+                      exact hwrap _ (wrapScalarResult_plain hw
+                        (by simp [callE, isPlainExpr, isPlainList, hch, byteListToAddr32Call?_plain hk]))
     | ixvmReadStream =>
       simp only [compressionOpBody] at h
       cases params with
@@ -1605,6 +2903,63 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
                   | some body' =>
                     simp only [hs, Option.map_some, Option.some.injEq] at h; subst h
                     exact hwrap _ (streamToByteListCall?_plain (by simp [callE, isPlainExpr, hargs]) hs)
+    | ixvmReadChannelWords =>
+      simp only [compressionOpBody] at h
+      cases hu : unwrapChannelWordsArgs enums params with
+      | none => rw [hu] at h; cases h
+      | some cww =>
+        rcases cww with ⟨chE, wordEs, wrap⟩
+        rw [hu] at h; dsimp only at h
+        obtain ⟨hch, hws, hwrap⟩ := unwrapChannelWordsArgs_plain hu
+        cases hf : finishStreamResult enums objByteList? resultTy
+            (callE "IxVMIO::read_info_words" (chE :: wordEs)) with
+        | none => rw [hf] at h; cases h
+        | some body' =>
+          rw [hf] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
+          exact hwrap _ (finishStreamResult_plain (by simp [callE, isPlainExpr, isPlainList, hch, hws]) hf)
+    | ixvmReadTagWords =>
+      simp only [compressionOpBody] at h
+      cases hu : unwrapChannelWordsArgs enums params with
+      | none => rw [hu] at h; cases h
+      | some cww =>
+        rcases cww with ⟨chE, wordEs, wrap⟩
+        rw [hu] at h; dsimp only at h
+        obtain ⟨hch, hws, hwrap⟩ := unwrapChannelWordsArgs_plain hu
+        cases hw : wrapScalarResult resultTy (callE "IxVMIO::read_tag_words" (chE :: wordEs)) with
+        | none => rw [hw] at h; cases h
+        | some out =>
+          rw [hw] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
+          exact hwrap _ (wrapScalarResult_plain hw (by simp [callE, isPlainExpr, isPlainList, hch, hws]))
+    | ixvmReadAuthClaim =>
+      simp only [compressionOpBody] at h
+      split at h
+      · cases hu : unwrapScalarParams params with
+        | none => rw [hu] at h; cases h
+        | some ew =>
+          rcases ew with ⟨argEs, wrap⟩
+          rw [hu] at h; dsimp only at h
+          obtain ⟨hargs, hwrap⟩ := unwrapScalarParams_plain hu
+          cases hf : finishStreamResult enums objByteList? resultTy (vE "_auth_s") with
+          | none => rw [hf] at h; cases h
+          | some out =>
+            rw [hf] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
+            exact hwrap _ (authStreamExpr_plain (by simp [callE, isPlainExpr, hargs]) hargs
+              (finishStreamResult_plain (by simp [vE, isPlainExpr]) hf))
+      · cases h
+    | ixvmReadAuthChannel =>
+      simp only [compressionOpBody] at h
+      cases hu : unwrapChannelWordsArgs enums params with
+      | none => rw [hu] at h; cases h
+      | some cww =>
+        rcases cww with ⟨chE, wordEs, wrap⟩
+        rw [hu] at h; dsimp only at h
+        obtain ⟨hch, hws, hwrap⟩ := unwrapChannelWordsArgs_plain hu
+        cases hf : finishStreamResult enums objByteList? resultTy (vE "_auth_s") with
+        | none => rw [hf] at h; cases h
+        | some out =>
+          rw [hf] at h; simp only [Option.map_some, Option.some.injEq] at h; subst h
+          exact hwrap _ (authStreamExpr_plain (by simp [callE, isPlainExpr, isPlainList, hch, hws]) hws
+            (finishStreamResult_plain (by simp [vE, isPlainExpr]) hf))
     | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel =>
       simp only [compressionOpBody] at h
       split at h
@@ -1743,8 +3098,9 @@ private theorem adaptersForFn_plain (enums : List Aiur.Generic.EnumDecl)
 theorem lowerCompressionFn_plain (bindings : List CompressionBinding) (inlineOps : Bool) {f : Fn}
     (enums : List Aiur.Generic.EnumDecl := [])
     (objByteList? : Option WitnessIO.DataByteListDesc := none)
-    (hf : isPlainExpr f.body = true) :
-    isPlainExpr (lowerCompressionFn bindings inlineOps f enums objByteList?).body = true := by
+    (hf : isPlainExpr f.body = true)
+    (byteListAsStream : Bool := false) :
+    isPlainExpr (lowerCompressionFn bindings inlineOps f enums objByteList? byteListAsStream).body = true := by
   unfold lowerCompressionFn
   cases bindings.find? (·.fnName == f.name) with
   | none => exact lowerCompressionExpr_plain bindings inlineOps f.body hf
@@ -1754,11 +3110,32 @@ theorem lowerCompressionFn_plain (bindings : List CompressionBinding) (inlineOps
     | true =>
       simp only
       cases hbody : compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
-          f.result enums objByteList? with
+          f.result enums objByteList? byteListAsStream with
       | some body' => exact compressionOpBody_plain hbody
       | none => exact lowerCompressionExpr_plain bindings inlineOps f.body hf
     | false =>
       exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+
+/-- `lowerCompressionOpsCoreWith` preserves `Lower.isPlainExpr = true` on every function body. -/
+theorem lowerCompressionOpsCoreWith_plain (cfg : CompressionConfig) {fns : List Fn}
+    (objBL : Option WitnessIO.DataByteListDesc) (byteListAsStream : Bool)
+    (hfns : ∀ f ∈ fns, isPlainExpr f.body = true) :
+    ∀ f ∈ lowerCompressionOpsCoreWith cfg fns objBL byteListAsStream, isPlainExpr f.body = true := by
+  intro f hf
+  unfold lowerCompressionOpsCoreWith at hf
+  dsimp only at hf
+  split at hf
+  · exact hfns f hf
+  · rcases List.mem_append.mp hf with hmap | hadapt
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmap
+      exact lowerCompressionFn_plain _ _ _ _ (hfns g hg) byteListAsStream
+    · have hraw := mem_dedupFnsByName hadapt
+      obtain ⟨g, _, hmem⟩ := List.mem_flatMap.mp hraw
+      cases hfind : (cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)).find? (·.fnName == g.name) with
+      | none => simp [hfind] at hmem
+      | some b =>
+        simp only [hfind] at hmem
+        exact adaptersForFn_plain cfg.enums b g _ f hmem
 
 /-- `lowerCompressionOps` (including optional `pruneUnreachable`) preserves
 `Lower.isPlainExpr = true` on every surviving function body. -/
@@ -1861,7 +3238,7 @@ theorem inferObjByteListDesc?_nil (fns : List Fn) (bound : List (String × Compr
         | nil => rfl
         | cons _ ps =>
           cases ps with
-          | nil => simp [findDataByteListSpec_nil]
+          | nil => rfl
           | cons _ _ => rfl
       | hashWords =>
         cases fnDef.params with
@@ -1872,8 +3249,10 @@ theorem inferObjByteListDesc?_nil (fns : List Fn) (bound : List (String × Compr
           | cons _ _ => rfl
     | witness wop =>
       cases wop with
-      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel => rfl
-      | ixvmReadClaim | ixvmReadStream => simp [findDataByteListSpec_nil]
+      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel
+      | ixvmReadTagWords => rfl
+      | ixvmReadClaim | ixvmReadStream | ixvmReadChannelWords
+      | ixvmReadAuthClaim | ixvmReadAuthChannel => simp [findDataByteListSpec_nil]
       | ixvmReadChannel =>
         simp only [findDataByteListSpec_nil, Option.map_none]
         cases fnDef.params with
@@ -1883,7 +3262,7 @@ theorem inferObjByteListDesc?_nil (fns : List Fn) (bound : List (String × Compr
           | nil => rfl
           | cons _ ps2 =>
             cases ps2 with
-            | nil => simp [findDataByteListSpec_nil]
+            | nil => rfl
             | cons _ _ => rfl
       | ixvmReadTag =>
         cases fnDef.params with
@@ -1928,8 +3307,11 @@ theorem adaptersForFn_nil (b : CompressionBinding) (f : Fn) :
             split <;> simp [byteListToStreamAdapters_nil]
     | witness wop =>
       cases wop with
-      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel => rfl
-      | ixvmReadClaim =>
+      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel
+      | ixvmReadTagWords => rfl
+      | ixvmReadClaim | ixvmReadAuthClaim =>
+        dsimp only; split <;> simp [streamToByteListAdapters_nil]
+      | ixvmReadChannelWords | ixvmReadAuthChannel =>
         dsimp only; split <;> simp [streamToByteListAdapters_nil]
       | ixvmReadChannel =>
         dsimp only
@@ -1942,8 +3324,10 @@ theorem adaptersForFn_nil (b : CompressionBinding) (f : Fn) :
             cases ps2 with
             | cons _ _ => rfl
             | nil =>
-              simp [findDataByteListSpec_nil,
-                byteListToAddr32Adapters_nil, streamToByteListAdapters_nil]
+              split
+              · split <;> simp [findDataByteListSpec_nil,
+                  byteListToAddr32Adapters_nil, streamToByteListAdapters_nil]
+              · rfl
       | ixvmReadTag =>
         dsimp only
         cases (if b.dropFirstParam then f.params.drop 1 else f.params) with
@@ -2009,10 +3393,259 @@ theorem compressionOpBody_blake3_hash_nil (params : List (String × Lower.Ty))
     | nil =>
       rcases p with ⟨bs, bsTy⟩
       simp only [compressionOpBody, findDataByteListSpec_nil, none_orElse_none,
-        Option.map_none, byteListToStreamCall?_nil] at h
+        Option.map_none, byteListToStreamCall?_nil, Bool.false_eq_true, ↓reduceIte] at h
       split at h
       · injection h with he; exact ⟨rfl, he.symm⟩
       · cases h
+
+private theorem firstNilArm_plain {d : WitnessIO.DataByteListDesc} :
+    ∀ {arms : List (Pat × Expr)} {e : Expr},
+      isPlainArms arms = true → firstNilArm d arms = some e → isPlainExpr e = true
+  | [], _, _, h => by simp [firstNilArm] at h
+  | (p, b) :: rest, e, hp, h => by
+    simp only [isPlainArms, Bool.and_eq_true] at hp
+    unfold firstNilArm at h
+    split at h
+    · injection h with h; subst h; exact hp.1
+    · exact firstNilArm_plain hp.2 h
+
+private theorem firstConsArm_plain {d : WitnessIO.DataByteListDesc} :
+    ∀ {arms : List (Pat × Expr)} {p0 p1 : Pat} {e : Expr},
+      isPlainArms arms = true → firstConsArm d arms = some (p0, p1, e) → isPlainExpr e = true
+  | [], _, _, _, _, h => by simp [firstConsArm] at h
+  | (p, b) :: rest, p0, p1, e, hp, h => by
+    simp only [isPlainArms, Bool.and_eq_true] at hp
+    unfold firstConsArm at h
+    cases hm : matchConsArmPat d p with
+    | some pp =>
+      rw [hm] at h; rcases pp with ⟨q0, q1⟩
+      injection h with h; injection h with _ h; injection h with _ h
+      subst h; exact hp.1
+    | none =>
+      rw [hm] at h; exact firstConsArm_plain hp.2 h
+
+theorem wrapConsPat_plain (p0 p1 : Pat) (useLM : Bool) (bNm rNm : String) {body' : Expr}
+    (h : isPlainExpr body' = true) :
+    isPlainExpr (wrapConsPat p0 p1 useLM bNm rNm body') = true := by
+  unfold wrapConsPat
+  have h1 : isPlainExpr (match p1 with
+      | .bind q1 => if useLM then body' else letE q1 (.store (vE rNm)) body'
+      | _ => body') = true := by
+    cases p1 <;> first | exact h | (dsimp only; split <;> simp [letE, vE, isPlainExpr, h])
+  cases p0 with
+  | bind q0 =>
+    dsimp only
+    generalize (match p1 with
+      | .bind q1 => if useLM then body' else letE q1 (.store (vE rNm)) body'
+      | _ => body') = b1 at h1 ⊢
+    cases b1 with
+    | var x =>
+      dsimp only; split <;> simp [letE, vE, isPlainExpr]
+    | _ => exact (Bool.and_eq_true _ _).mpr ⟨rfl, h1⟩
+  | _ => exact h1
+
+mutual
+
+/-- `rewriteByteListExpr` preserves `Lower.isPlainExpr = true` and advances the counter monotonically. -/
+theorem rewriteByteListExpr_plain (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) :
+    ∀ (e : Expr), isPlainExpr e = true →
+      isPlainExpr (rewriteByteListExpr d stepped loadMap c e).1 = true ∧
+      c ≤ (rewriteByteListExpr d stepped loadMap c e).2
+  | .literal n, _ => by simp [rewriteByteListExpr, isPlainExpr]
+  | .var x, _ => by simp [rewriteByteListExpr, isPlainExpr]
+  | .global _ _, h => by simp [isPlainExpr] at h
+  | .control _ _, h => by simp [isPlainExpr] at h
+  | .load e, h => by
+    simp only [isPlainExpr] at h
+    by_cases hV : ∃ x, e = .var x
+    · obtain ⟨x, rfl⟩ := hV
+      rw [rewriteByteListExpr]
+      cases loadMap.lookup x <;> exact ⟨rfl, Nat.le_refl _⟩
+    · rw [rewriteByteListExpr_load_nonVar d stepped loadMap c (fun x hx => hV ⟨x, hx⟩)]
+      have ih := rewriteByteListExpr_plain d stepped loadMap c e h
+      exact ⟨by simp [isPlainExpr, ih.1], ih.2⟩
+  | .construct nm targs ctor xs, h => by
+    simp only [isPlainExpr] at h
+    suffices ∀ res, res = rewriteByteListExpr d stepped loadMap c (.construct nm targs ctor xs) →
+        isPlainExpr res.1 = true ∧ c ≤ res.2 from this _ rfl
+    intro res hr
+    rw [rewriteByteListExpr.eq_def] at hr; dsimp only at hr
+    split at hr
+    · split at hr
+      · subst hr; exact ⟨rfl, Nat.le_refl _⟩
+      · split at hr
+        · split at hr
+          · rename_i eB eT _
+            subst hr
+            simp only [isPlainList, isPlainExpr, Bool.and_true, Bool.and_eq_true] at h
+            have ih1 := rewriteByteListExpr_plain d stepped loadMap c eB h.1
+            have ih2 := rewriteByteListExpr_plain d stepped loadMap
+              (rewriteByteListExpr d stepped loadMap c eB).2 eT h.2
+            exact ⟨by simp [callE, isPlainExpr, isPlainList, ih1.1, ih2.1],
+              Nat.le_trans ih1.2 ih2.2⟩
+          · rename_i eB eTailPtr _ _
+            subst hr
+            simp only [isPlainList, Bool.and_true, Bool.and_eq_true] at h
+            have ih1 := rewriteByteListExpr_plain d stepped loadMap c eB h.1
+            have ih2 := rewriteByteListExpr_plain d stepped loadMap
+              (rewriteByteListExpr d stepped loadMap c eB).2 eTailPtr h.2
+            exact ⟨by simp [callE, isPlainExpr, isPlainList, ih1.1, ih2.1],
+              Nat.le_trans ih1.2 ih2.2⟩
+          · subst hr
+            have ih := rewriteByteListExprList_plain d stepped loadMap c _ h
+            exact ⟨by simp [isPlainExpr, ih.1], ih.2⟩
+        · subst hr
+          have ih := rewriteByteListExprList_plain d stepped loadMap c xs h
+          exact ⟨by simp [isPlainExpr, ih.1], ih.2⟩
+    · subst hr
+      have ih := rewriteByteListExprList_plain d stepped loadMap c xs h
+      exact ⟨by simp [isPlainExpr, ih.1], ih.2⟩
+  | .matchValue scrut arms, h => by
+    simp only [isPlainExpr, Bool.and_eq_true] at h
+    cases hBL : armsMatchByteList d arms with
+    | false =>
+      rw [rewriteByteListExpr_matchValue_false d stepped loadMap c hBL]
+      have ihS := rewriteByteListExpr_plain d stepped loadMap c scrut h.1
+      have ihA := rewriteByteListArms_plain d stepped loadMap
+        (rewriteByteListExpr d stepped loadMap c scrut).2 arms h.2
+      exact ⟨by simp [isPlainExpr, ihS.1, ihA.1], Nat.le_trans ihS.2 ihA.2⟩
+    | true =>
+      cases hNil : firstNilArm d arms with
+      | some eNil =>
+        cases hCons : firstConsArm d arms with
+        | some pCons =>
+          rcases pCons with ⟨p0, p1, eCons⟩
+          rw [rewriteByteListExpr_matchValue_some_some d stepped loadMap c hBL hNil hCons]
+          have ihS := rewriteByteListExpr_plain d stepped loadMap c scrut h.1
+          have ihN := rewriteByteListExpr_plain d stepped loadMap
+            ((rewriteByteListExpr d stepped loadMap c scrut).2 + 1) eNil
+            (firstNilArm_plain h.2 hNil)
+          have ihC := fun s l => rewriteByteListExpr_plain d s l
+            (rewriteByteListExpr d stepped loadMap
+              ((rewriteByteListExpr d stepped loadMap c scrut).2 + 1) eNil).2 eCons
+            (firstConsArm_plain h.2 hCons)
+          refine ⟨?_, Nat.le_trans ihS.2 (Nat.le_trans (Nat.le_succ _) (Nat.le_trans ihN.2 (ihC _ _).2))⟩
+          simp only [isPlainExpr, callE, isPlainList, Lower.matchE, vE, isPlainArms,
+            Bool.and_true, Bool.true_and, Bool.and_eq_true]
+          exact ⟨ihS.1, ihN.1, wrapConsPat_plain _ _ _ _ _ (ihC _ _).1⟩
+        | none =>
+          rw [rewriteByteListExpr_matchValue_some_none d stepped loadMap c hBL hNil hCons]
+          have ihS := rewriteByteListExpr_plain d stepped loadMap c scrut h.1
+          have ihN := rewriteByteListExpr_plain d stepped loadMap
+            ((rewriteByteListExpr d stepped loadMap c scrut).2 + 1) eNil
+            (firstNilArm_plain h.2 hNil)
+          refine ⟨?_, Nat.le_trans ihS.2 (Nat.le_trans (Nat.le_succ _) ihN.2)⟩
+          simp only [isPlainExpr, callE, isPlainList, Lower.seqE, vE, litE,
+            Bool.and_true, Bool.true_and, Bool.and_eq_true]
+          exact ⟨ihS.1, ihN.1⟩
+      | none =>
+        cases hCons : firstConsArm d arms with
+        | some pCons =>
+          rcases pCons with ⟨p0, p1, eCons⟩
+          rw [rewriteByteListExpr_matchValue_none_some d stepped loadMap c hBL hNil hCons]
+          cases lookupSteppedScrut stepped scrut with
+          | some pair =>
+            rcases pair with ⟨bNm, rNm⟩
+            have ihC := fun s l => rewriteByteListExpr_plain d s l c eCons (firstConsArm_plain h.2 hCons)
+            exact ⟨wrapConsPat_plain _ _ _ _ _ (ihC _ _).1, (ihC _ _).2⟩
+          | none =>
+            have ihS := rewriteByteListExpr_plain d stepped loadMap c scrut h.1
+            have ihC := fun s l => rewriteByteListExpr_plain d s l
+              ((rewriteByteListExpr d stepped loadMap c scrut).2 + 1) eCons
+              (firstConsArm_plain h.2 hCons)
+            refine ⟨?_, Nat.le_trans ihS.2 (Nat.le_trans (Nat.le_succ _) (ihC _ _).2)⟩
+            simp only [isPlainExpr, callE, isPlainList, Lower.seqE, vE, litE,
+              Bool.and_true, Bool.true_and, Bool.and_eq_true]
+            exact ⟨ihS.1, wrapConsPat_plain _ _ _ _ _ (ihC _ _).1⟩
+        | none =>
+          rw [rewriteByteListExpr_matchValue_none_none d stepped loadMap c hBL hNil hCons]
+          have ihS := rewriteByteListExpr_plain d stepped loadMap c scrut h.1
+          have ihA := rewriteByteListArms_plain d stepped loadMap
+            (rewriteByteListExpr d stepped loadMap c scrut).2 arms h.2
+          exact ⟨by simp [isPlainExpr, ihS.1, ihA.1], Nat.le_trans ihS.2 ihA.2⟩
+  | .letValue p val body, h => by
+    simp only [isPlainExpr, Bool.and_eq_true] at h
+    rw [rewriteByteListExpr]
+    have ih1 := rewriteByteListExpr_plain d stepped loadMap c val h.1
+    have ih2 := rewriteByteListExpr_plain d (dropBoundStepped p.bindingNames stepped)
+      (dropBoundLoadMap p.bindingNames loadMap)
+      (rewriteByteListExpr d stepped loadMap c val).2 body h.2
+    exact ⟨by simp [isPlainExpr, ih1.1, ih2.1], Nat.le_trans ih1.2 ih2.2⟩
+  | .tuple xs, h | .array xs, h | .constructAs _ _ _ xs, h
+  | .record _ xs, h | .update _ xs, h | .builtin _ xs, h | .call _ _ xs, h => by
+    simp only [isPlainExpr] at h
+    rw [rewriteByteListExpr]
+    have ih := rewriteByteListExprList_plain d stepped loadMap c xs h
+    exact ⟨by simp [isPlainExpr, ih.1], ih.2⟩
+  | .repeat x _, h | .index x _, h | .slice x _ _, h | .member x _, h
+  | .project x _, h | .store x, h | .hint _ x _, h | .neg x, h => by
+    simp only [isPlainExpr] at h
+    rw [rewriteByteListExpr]
+    have ih := rewriteByteListExpr_plain d stepped loadMap c x h
+    exact ⟨by simp [isPlainExpr, ih.1], ih.2⟩
+  | .binary _ l r, h => by
+    simp only [isPlainExpr, Bool.and_eq_true] at h
+    rw [rewriteByteListExpr]
+    have ih1 := rewriteByteListExpr_plain d stepped loadMap c l h.1
+    have ih2 := rewriteByteListExpr_plain d stepped loadMap
+      (rewriteByteListExpr d stepped loadMap c l).2 r h.2
+    exact ⟨by simp [isPlainExpr, ih1.1, ih2.1], Nat.le_trans ih1.2 ih2.2⟩
+termination_by e _ => sizeOf e
+decreasing_by
+  all_goals try subst_vars
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := sizeOf_firstNilArm_lt ‹firstNilArm _ _ = some _›; omega)
+    | (have := sizeOf_firstConsArm_lt ‹firstConsArm _ _ = some _›; omega)
+
+theorem rewriteByteListExprList_plain (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) :
+    ∀ (xs : List Expr), isPlainList xs = true →
+      isPlainList (rewriteByteListExprList d stepped loadMap c xs).1 = true ∧
+      c ≤ (rewriteByteListExprList d stepped loadMap c xs).2
+  | [], _ => by simp [rewriteByteListExprList, isPlainList]
+  | x :: xs, h => by
+    simp only [isPlainList, Bool.and_eq_true] at h
+    rw [rewriteByteListExprList]
+    have ih1 := rewriteByteListExpr_plain d stepped loadMap c x h.1
+    have ih2 := rewriteByteListExprList_plain d stepped loadMap
+      (rewriteByteListExpr d stepped loadMap c x).2 xs h.2
+    exact ⟨by simp [isPlainList, ih1.1, ih2.1], Nat.le_trans ih1.2 ih2.2⟩
+termination_by xs _ => sizeOf xs
+
+theorem rewriteByteListArms_plain (d : WitnessIO.DataByteListDesc)
+    (stepped : List (String × String × String))
+    (loadMap : List (String × String)) (c : Nat) :
+    ∀ (arms : List (Pat × Expr)), isPlainArms arms = true →
+      isPlainArms (rewriteByteListArms d stepped loadMap c arms).1 = true ∧
+      c ≤ (rewriteByteListArms d stepped loadMap c arms).2
+  | [], _ => by simp [rewriteByteListArms, isPlainArms]
+  | (p, b) :: rest, h => by
+    simp only [isPlainArms, Bool.and_eq_true] at h
+    rw [rewriteByteListArms]
+    have ih1 := rewriteByteListExpr_plain d (dropBoundStepped p.bindingNames stepped)
+      (dropBoundLoadMap p.bindingNames loadMap) c b h.1
+    have ih2 := rewriteByteListArms_plain d stepped loadMap
+      (rewriteByteListExpr d (dropBoundStepped p.bindingNames stepped)
+        (dropBoundLoadMap p.bindingNames loadMap) c b).2 rest h.2
+    exact ⟨by simp [isPlainArms, ih1.1, ih2.1], Nat.le_trans ih1.2 ih2.2⟩
+termination_by arms _ => sizeOf arms
+
+end
+
+/-- `rewriteByteListProgram` preserves `Lower.isPlainExpr = true` on every function body. -/
+theorem rewriteByteListProgram_plain (d : WitnessIO.DataByteListDesc)
+    {prog : Aiur.Generic.Program Nat}
+    (hfns : ∀ f ∈ prog.functions, isPlainExpr f.body = true) :
+    ∀ f ∈ (rewriteByteListProgram d prog).functions, isPlainExpr f.body = true := by
+  intro f hf
+  simp only [rewriteByteListProgram, List.mem_map] at hf
+  obtain ⟨g, hg, rfl⟩ := hf
+  exact (rewriteByteListExpr_plain d [] [] 0 g.body (hfns g hg)).1
 
 /-! ## Section 5: Custom Entry-Point Aliasing (`aliasEntry`, `--entry-name`, `--assert-ok`) -/
 
@@ -2591,11 +4224,16 @@ def linkedProgramNat (cfg : LinkConfig) (lp : LoweredProgram) : Aiur.Modules.Pro
   let needStarkIO := cfg.witnessIO || usesStarkIOLibrary fns
   let needKzgIO := cfg.witnessIO || usesKzgIOLibrary fns
   let needIxvmIO := cfg.witnessIO || usesIxvmIOLibrary fns
-  let needBytes := needBlake3 || needStarkIO || needKzgIO || needIxvmIO || fns.any (fnHasPrefix "Bytes::")
-  let needLists := needBytes || needBlake3 || needStarkIO || needKzgIO || needIxvmIO || fns.any (fnHasPrefix "Lists::")
+  let enumsHavePrefix (pfx : String) : Bool :=
+    prog.enums.any fun ed => ed.constructors.any fun c => tyListHasPrefix pfx c.fields
+  let needBytes := needBlake3 || needStarkIO || needKzgIO || needIxvmIO ||
+    fns.any (fnHasPrefix "Bytes::") || enumsHavePrefix "Bytes::"
+  let needLists := needBytes || needBlake3 || needStarkIO || needKzgIO || needIxvmIO ||
+    fns.any (fnHasPrefix "Lists::") || enumsHavePrefix "Lists::"
   let needU64 := lp.tier == .u64 || needBlake3
   let needU32 := lp.tier == .u32 || needU64 || needKzgIO || needIxvmIO
-  let needU8 := needU32 || needGoldilocks || needBytes || needStarkIO || needIxvmIO
+  let needU8 := needU32 || needGoldilocks || needBytes || needStarkIO || needIxvmIO ||
+    enumsHavePrefix "UInt8::"
   let needU8Byte := lp.tier == .byte256
   let needFields := usesFieldsLibrary fns || needBlake3 || needGoldilocks
   let acc : Aiur.Modules.Program Nat := {}
@@ -2642,6 +4280,101 @@ def checkCompressionWorld {F : Type} [Field F] [DecidableEq F]
   let kzgIoOk := !usesKzgIOLibrary fns || WitnessIO.checkKzgIOFunctions s
   let ixvmIoOk := !usesIxvmIOLibrary fns || WitnessIO.checkIxvmIOFunctions s
   aliasOk && blake3Ok && starkIoOk && kzgIoOk && ixvmIoOk
+
+/-- Compile-time Goldilocks smoke check verifying that `lowerCompressionProgram` eliminates
+pure `ByteList` (`D5`) directly to `Bytes::Stream` (zero `_ixvm_*` copy adapters), elaborates
+cleanly through `Aiur.Modules.prepare`, and passes both `World.checkFunctions` and
+`WitnessIO.checkIxvmIOFunctions`. -/
+def smokeCheckZeroCopyByteList : String :=
+  let d5Ty : Lower.Ty := .named "D5" []
+  let p8Ty : Lower.Ty := .named "ParseU8" []
+  let dwTy : Lower.Ty := .named "DW" []
+  let enums : List Aiur.Generic.EnumDecl :=
+    [ { name := "D5"
+        constructors :=
+          [ { name := "Nil", fields := [] }
+          , { name := "Cons", fields := [.field, .ptr d5Ty] } ] }
+    , { name := "ParseU8"
+        constructors := [{ name := "mk", fields := [.field, .field, d5Ty] }] }
+    , { name := "DW"
+        constructors := [{ name := "mk", fields := List.replicate 8 .field }] } ]
+  let chParams : List (String × Lower.Ty) :=
+    [("ch", .field), ("w0", .field), ("w1", .field), ("w2", .field), ("w3", .field),
+     ("w4", .field), ("w5", .field), ("w6", .field), ("w7", .field)]
+  let fns : List Fn :=
+    [ { name := "io_auth_ch", params := chParams, result := d5Ty, isInline := false
+        body := .construct "D5" (some []) "Nil" [] }
+    , { name := "b3_words", params := [("bs", d5Ty)], result := dwTy, isInline := false
+        body := .construct "DW" (some []) "mk" (List.replicate 8 (litE 0)) }
+    , { name := "b3_hash", params := [("bs", d5Ty)], result := d5Ty, isInline := false
+        body := vE "bs" }
+    , { name := "parse_u8", params := [("s", d5Ty)], result := p8Ty, isInline := false
+        body := Lower.matchE (vE "s")
+          [ (.construct (.named "D5" []) "Nil" [],
+             .construct "ParseU8" (some []) "mk" [litE 0, litE 0, .construct "D5" (some []) "Nil" []])
+          , (.construct (.named "D5" []) "Cons" [.wildcard, .wildcard],
+             letE "b" (Lower.matchE (vE "s")
+               [(.construct (.named "D5" []) "Cons" [.bind "q0", .wildcard], vE "q0")]) <|
+             letE "r" (Lower.matchE (vE "s")
+               [(.construct (.named "D5" []) "Cons" [.wildcard, .bind "q1"], .load (vE "q1"))]) <|
+             .construct "ParseU8" (some []) "mk" [litE 1, vE "b", vE "r"]) ] }
+    , { name := "guess_dw", params := [("x", .field)], result := dwTy, isInline := false
+        body := .hint dwTy (vE "x") "ixcc.guess.dw" }
+    , { name := "main0", params := chParams, result := .field, isInline := false
+        body :=
+          letE "s0" (callE "io_auth_ch" (chParams.map fun p => vE p.1)) <|
+          letE "s1" (.construct "D5" (some []) "Cons" [litE 7, .store (vE "s0")]) <|
+          letE "p" (callE "parse_u8" [vE "s1"]) <|
+          letE "h1" (callE "b3_hash" [vE "s0"]) <|
+          letE "dw" (callE "b3_words" [vE "h1"]) <|
+          letE "gw" (callE "guess_dw" [litE 0]) <|
+          Lower.matchE (vE "p")
+            [(.construct (.named "ParseU8" []) "mk" [.bind "ok", .bind "b", .wildcard],
+              Lower.matchE (vE "dw")
+                [(.construct (.named "DW" []) "mk" [.bind "d0", .wildcard, .wildcard, .wildcard,
+                    .wildcard, .wildcard, .wildcard, .wildcard],
+                  Lower.matchE (vE "gw")
+                    [(.construct (.named "DW" []) "mk" [.bind "g0", .wildcard, .wildcard, .wildcard,
+                        .wildcard, .wildcard, .wildcard, .wildcard],
+                      Lower.addE (vE "ok") (Lower.addE (vE "b") (Lower.addE (vE "d0") (vE "g0"))))])])] } ]
+  let lp0 : LoweredProgram :=
+    { program := { functions := fns, enums := enums }
+      tier := .u64
+      exportReps := [.nat Lower.natLimit]
+      demand := {}
+      cert := default }
+  let cfg : CompressionConfig :=
+    { bindings :=
+        [ { fnName := "io_auth_ch", op := .witness .ixvmReadAuthChannel, canInline := false }
+        , { fnName := "b3_words", op := .blake3 .hashWords, canInline := false }
+        , { fnName := "b3_hash", op := .blake3 .hash, canInline := false } ]
+      enums := enums
+      enableBlake3 := true
+      enableWitnessIO := true }
+  let lp1 := lowerCompressionProgram cfg lp0
+  if !lp1.program.enums.all (·.name != "D5") then "fail: D5_not_eliminated"
+  else if !lp1.program.functions.all (fun f => !f.name.startsWith "_ixvm_") then "fail: copy_adapter_emitted"
+  else
+    let progMod : Aiur.Modules.Program Nat :=
+      { modules := [{ name := moduleName, body := .definitions { program := lp1.program } }] }
+    let modProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F :=
+      ((((((((Aiur.Library.U8.templates.append Aiur.Library.U32.declarations).append
+          Aiur.Library.U64.declarations).append
+          Aiur.Library.List.declarations).append
+          Aiur.Library.Field.declarations).append
+          Aiur.Library.Bytes.declarations).append
+          Aiur.Library.Blake3.declarations).append
+          WitnessIO.ixvmIOModule).append progMod).toField _
+    match Aiur.Modules.prepare modProg ["Prog::main0"] with
+    | .error e => s!"prepare_error: {e}"
+    | .ok prep =>
+      let s := prep.environment.source
+      if !World.checkFunctions s lp1.program then
+        s!"fail: checkFunctions {reprStr (World.failing s lp1.program)}"
+      else if !WitnessIO.checkIxvmIOFunctions s then "fail: checkIxvmIOFunctions"
+      else "ok"
+
+#guard smokeCheckZeroCopyByteList == "ok"
 
 end IxCC.AiurBackend.CompressionIntrinsics
 

@@ -1046,6 +1046,211 @@ theorem eval_foldWord64SubStep {P : Program} {fsh : FunShapes}
         IxCC.Src.NatMap.get?_insert_ne _ _ hvu]
   · cases hStep
 
+private theorem foldWord64VarSubStep?_spec {fsh : FunShapes} {ρ : Env}
+    {w m1 u y u' m2 : Nat} {b c1 c2 a : Arg} {k' : Code}
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n)))
+    (hStep : foldWord64VarSubStep? fsh w m1 b u c1 c2 y u' m2 k' = some a) :
+    m1 = 2 ^ 64 ∧ m2 = 2 ^ 64 ∧ u' = u ∧ w ≠ u ∧ w ≠ y ∧ u ≠ y ∧
+    codeReadsVar w k' = false ∧ codeReadsVar u k' = false ∧
+    ∃ na nb : Nat, na < 2 ^ 64 ∧ nb < 2 ^ 64 ∧
+      a.eval ρ = some (.lit (.nat na)) ∧
+      b.eval ρ = some (.lit (.nat nb)) ∧
+      argReadsVar w a = false ∧
+      ((c1 = .var w ∧ c2 = a) ∨ (c2 = .var w ∧ c1 = a)) := by
+  unfold foldWord64VarSubStep? at hStep
+  split at hStep
+  · rename_i hc
+    simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.not_eq_true'] at hc
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hm1, hm2⟩, hu'⟩, hwu⟩, hwy⟩, huy⟩, hNoW⟩, hNoU⟩, hbW⟩, _⟩ := hc
+    obtain ⟨nb, hnb, hbEval⟩ := word64Arg_eval hEnv hbW
+    refine ⟨hm1, hm2, hu', hwu, hwy, huy, hNoW, hNoU, ?_⟩
+    split at hStep
+    · rename_i h1
+      simp only [Option.some.injEq] at hStep; subst hStep
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h1
+      obtain ⟨⟨hc1, hNoA⟩, haW⟩ := h1
+      obtain ⟨na, hna, haEval⟩ := word64Arg_eval hEnv haW
+      exact ⟨na, nb, hna, hnb, haEval, hbEval, hNoA, Or.inl ⟨hc1, rfl⟩⟩
+    · split at hStep
+      · rename_i h2
+        simp only [Option.some.injEq] at hStep; subst hStep
+        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h2
+        obtain ⟨⟨hc2, hNoA⟩, haW⟩ := h2
+        obtain ⟨na, hna, haEval⟩ := word64Arg_eval hEnv haW
+        exact ⟨na, nb, hna, hnb, haEval, hbEval, hNoA, Or.inr ⟨hc2, rfl⟩⟩
+      · cases hStep
+  · cases hStep
+
+/-- Exact `Fir.eval` soundness of `foldWord64VarSubStep?` (`.natMod` form): replacing
+a 3-step 64-bit modular variable subtraction `w := 2^64 - b; u := w + a; y := u % 2^64`
+(with `w`, `u` dead in `k'`) by `y := UInt64.sub a b` preserves `Fir.eval` identically. -/
+theorem eval_foldWord64VarSubStep {P : Program} {fsh : FunShapes}
+    {w m1 u y u' m2 k : Nat} {b c1 c2 a : Arg} {k' : Code}
+    {ρ : Env} {J : List Fir.JEntry}
+    (hStep : foldWord64VarSubStep? fsh w m1 b u c1 c2 y u' m2 k' = some a)
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n))) :
+    Fir.eval P k ρ J (.bind w (.prim .natSub [.lit (.nat m1), b])
+      (.bind u (.prim .natAdd [c1, c2])
+        (.bind y (.prim .natMod [.var u', .lit (.nat m2)]) k'))) =
+    Fir.eval P k ρ J (.bind y (.prim (.word .w64 .sub) [a, b]) k') := by
+  obtain ⟨rfl, rfl, rfl, _, _, _, hNoW, hNoU, na, nb, hna, hnb, haEval, hbEval, hNoA, hOrder⟩ :=
+    foldWord64VarSubStep?_spec hEnv hStep
+  have hSub264 : evalRhs P ρ (.prim .natSub [.lit (.nat (2 ^ 64)), b]) =
+      .ok (.lit (.nat (2 ^ 64 - nb))) := by
+    have hlit : (Arg.lit (.nat (2 ^ 64))).eval ρ = some (.lit (.nat (2 ^ 64))) := rfl
+    have hsem : IxCC.Lam.Prim.sem .natSub [2 ^ 64, nb] =
+        some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb)) := rfl
+    simp only [evalRhs, evalArgs, hlit, hbEval, primResult, Fir.natArgs, Option.map_some, hsem]
+  set ρ₁ : Env := ρ.insert w (.lit (.nat (2 ^ 64 - nb)))
+  have hwEval : (Arg.var w).eval ρ₁ = some (.lit (.nat (2 ^ 64 - nb))) := by
+    simp [Arg.eval, ρ₁, IxCC.Src.NatMap.get?_insert_self]
+  have haEval₁ : a.eval ρ₁ = some (.lit (.nat na)) := by
+    rw [arg_eval_congr (ρ₂ := ρ) (x := w) (fun v hne => IxCC.Src.NatMap.get?_insert_ne _ _ hne) hNoA]
+    exact haEval
+  have hAddEval : evalRhs P ρ₁ (.prim .natAdd [c1, c2]) =
+      .ok (.lit (.nat (2 ^ 64 - nb + na))) := by
+    rcases hOrder with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · have hsem : IxCC.Lam.Prim.sem .natAdd [2 ^ 64 - nb, na] =
+          some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb + na)) := rfl
+      simp only [evalRhs, evalArgs, hwEval, haEval₁, primResult, Fir.natArgs, Option.map_some, hsem]
+    · have hsem : IxCC.Lam.Prim.sem .natAdd [na, 2 ^ 64 - nb] =
+          some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb + na)) := by
+        show some (IxCC.Src.PrimResult.nat (na + (2 ^ 64 - nb))) =
+          some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb + na))
+        rw [Nat.add_comm]
+      simp only [evalRhs, evalArgs, haEval₁, hwEval, primResult, Fir.natArgs, Option.map_some, hsem]
+  set ρ₂ : Env := ρ₁.insert u' (.lit (.nat (2 ^ 64 - nb + na)))
+  have hModEval : evalRhs P ρ₂ (.prim .natMod [.var u', .lit (.nat (2 ^ 64))]) =
+      .ok (.lit (.nat ((2 ^ 64 - nb + na) % 2 ^ 64))) := by
+    have hu : (Arg.var u').eval ρ₂ = some (.lit (.nat (2 ^ 64 - nb + na))) := by
+      simp [Arg.eval, ρ₂, IxCC.Src.NatMap.get?_insert_self]
+    have hlit : (Arg.lit (.nat (2 ^ 64))).eval ρ₂ = some (.lit (.nat (2 ^ 64))) := rfl
+    have hsem : IxCC.Lam.Prim.sem .natMod [2 ^ 64 - nb + na, 2 ^ 64] =
+        some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64)) := rfl
+    simp only [evalRhs, evalArgs, hu, hlit, primResult, Fir.natArgs, Option.map_some, hsem]
+  have hWSubEval : evalRhs P ρ (.prim (.word .w64 .sub) [a, b]) =
+      .ok (.lit (.nat ((2 ^ 64 - nb + na) % 2 ^ 64))) := by
+    have hsem : IxCC.Lam.Prim.sem (.word .w64 .sub) [na, nb] =
+        some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64)) := by
+      have h1 : decide (na < 2 ^ 64) = true := decide_eq_true hna
+      have h2 : decide (nb < 2 ^ 64) = true := decide_eq_true hnb
+      show (if false then none
+            else if decide (na < 2 ^ 64) && decide (nb < 2 ^ 64) then
+              some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64))
+            else none) = some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64))
+      rw [h1, h2]; rfl
+    simp only [evalRhs, evalArgs, haEval, hbEval, primResult, Fir.natArgs, Option.map_some, hsem]
+  rw [Fir.eval.eq_def]; dsimp only
+  rw [hSub264]; dsimp only
+  rw [Fir.eval.eq_def]; dsimp only
+  rw [hAddEval]; dsimp only
+  rw [Fir.eval.eq_def]; dsimp only
+  rw [hModEval]; dsimp only
+  conv_rhs => rw [Fir.eval.eq_def]
+  dsimp only
+  rw [hWSubEval]; dsimp only
+  set val : Fir.Val := .lit (.nat ((2 ^ 64 - nb + na) % 2 ^ 64))
+  trans Fir.eval P k (ρ₁.insert y val) J k'
+  · apply eval_congr_unused _ hNoU
+    intro v hvu
+    by_cases hvy : v = y
+    · subst hvy; simp [IxCC.Src.NatMap.get?_insert_self]
+    · rw [IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvu]
+  · apply eval_congr_unused _ hNoW
+    intro v hvw
+    by_cases hvy : v = y
+    · subst hvy; simp [IxCC.Src.NatMap.get?_insert_self]
+    · rw [IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvw]
+
+/-- Exact `Fir.eval` soundness of `foldWord64VarSubStep?` (`.word .w64 .ofNat` form). -/
+theorem eval_foldWord64VarSubStep_ofNat {P : Program} {fsh : FunShapes}
+    {w m1 u y u' k : Nat} {b c1 c2 a : Arg} {k' : Code}
+    {ρ : Env} {J : List Fir.JEntry}
+    (hStep : foldWord64VarSubStep? fsh w m1 b u c1 c2 y u' (2 ^ 64) k' = some a)
+    (hEnv : ∀ x, isWord64Shape (fsh.var x) = true →
+      ∃ n : Nat, n < 2 ^ 64 ∧ ρ.get? x = some (.lit (.nat n))) :
+    Fir.eval P k ρ J (.bind w (.prim .natSub [.lit (.nat m1), b])
+      (.bind u (.prim .natAdd [c1, c2])
+        (.bind y (.prim (.word .w64 .ofNat) [.var u']) k'))) =
+    Fir.eval P k ρ J (.bind y (.prim (.word .w64 .sub) [a, b]) k') := by
+  obtain ⟨rfl, _, rfl, _, _, _, hNoW, hNoU, na, nb, hna, hnb, haEval, hbEval, hNoA, hOrder⟩ :=
+    foldWord64VarSubStep?_spec hEnv hStep
+  have hSub264 : evalRhs P ρ (.prim .natSub [.lit (.nat (2 ^ 64)), b]) =
+      .ok (.lit (.nat (2 ^ 64 - nb))) := by
+    have hlit : (Arg.lit (.nat (2 ^ 64))).eval ρ = some (.lit (.nat (2 ^ 64))) := rfl
+    have hsem : IxCC.Lam.Prim.sem .natSub [2 ^ 64, nb] =
+        some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb)) := rfl
+    simp only [evalRhs, evalArgs, hlit, hbEval, primResult, Fir.natArgs, Option.map_some, hsem]
+  set ρ₁ : Env := ρ.insert w (.lit (.nat (2 ^ 64 - nb)))
+  have hwEval : (Arg.var w).eval ρ₁ = some (.lit (.nat (2 ^ 64 - nb))) := by
+    simp [Arg.eval, ρ₁, IxCC.Src.NatMap.get?_insert_self]
+  have haEval₁ : a.eval ρ₁ = some (.lit (.nat na)) := by
+    rw [arg_eval_congr (ρ₂ := ρ) (x := w) (fun v hne => IxCC.Src.NatMap.get?_insert_ne _ _ hne) hNoA]
+    exact haEval
+  have hAddEval : evalRhs P ρ₁ (.prim .natAdd [c1, c2]) =
+      .ok (.lit (.nat (2 ^ 64 - nb + na))) := by
+    rcases hOrder with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · have hsem : IxCC.Lam.Prim.sem .natAdd [2 ^ 64 - nb, na] =
+          some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb + na)) := rfl
+      simp only [evalRhs, evalArgs, hwEval, haEval₁, primResult, Fir.natArgs, Option.map_some, hsem]
+    · have hsem : IxCC.Lam.Prim.sem .natAdd [na, 2 ^ 64 - nb] =
+          some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb + na)) := by
+        show some (IxCC.Src.PrimResult.nat (na + (2 ^ 64 - nb))) =
+          some (IxCC.Src.PrimResult.nat (2 ^ 64 - nb + na))
+        rw [Nat.add_comm]
+      simp only [evalRhs, evalArgs, haEval₁, hwEval, primResult, Fir.natArgs, Option.map_some, hsem]
+  set ρ₂ : Env := ρ₁.insert u' (.lit (.nat (2 ^ 64 - nb + na)))
+  have hOfNatEval : evalRhs P ρ₂ (.prim (.word .w64 .ofNat) [.var u']) =
+      .ok (.lit (.nat ((2 ^ 64 - nb + na) % 2 ^ 64))) := by
+    have hu : (Arg.var u').eval ρ₂ = some (.lit (.nat (2 ^ 64 - nb + na))) := by
+      simp [Arg.eval, ρ₂, IxCC.Src.NatMap.get?_insert_self]
+    have hsem : IxCC.Lam.Prim.sem (.word .w64 .ofNat) [2 ^ 64 - nb + na] =
+        some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64)) := rfl
+    simp only [evalRhs, evalArgs, hu, primResult, Fir.natArgs, Option.map_some, hsem]
+  have hWSubEval : evalRhs P ρ (.prim (.word .w64 .sub) [a, b]) =
+      .ok (.lit (.nat ((2 ^ 64 - nb + na) % 2 ^ 64))) := by
+    have hsem : IxCC.Lam.Prim.sem (.word .w64 .sub) [na, nb] =
+        some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64)) := by
+      have h1 : decide (na < 2 ^ 64) = true := decide_eq_true hna
+      have h2 : decide (nb < 2 ^ 64) = true := decide_eq_true hnb
+      show (if false then none
+            else if decide (na < 2 ^ 64) && decide (nb < 2 ^ 64) then
+              some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64))
+            else none) = some (IxCC.Src.PrimResult.nat ((2 ^ 64 - nb + na) % 2 ^ 64))
+      rw [h1, h2]; rfl
+    simp only [evalRhs, evalArgs, haEval, hbEval, primResult, Fir.natArgs, Option.map_some, hsem]
+  rw [Fir.eval.eq_def]; dsimp only
+  rw [hSub264]; dsimp only
+  rw [Fir.eval.eq_def]; dsimp only
+  rw [hAddEval]; dsimp only
+  rw [Fir.eval.eq_def]; dsimp only
+  rw [hOfNatEval]; dsimp only
+  conv_rhs => rw [Fir.eval.eq_def]
+  dsimp only
+  rw [hWSubEval]; dsimp only
+  set val : Fir.Val := .lit (.nat ((2 ^ 64 - nb + na) % 2 ^ 64))
+  trans Fir.eval P k (ρ₁.insert y val) J k'
+  · apply eval_congr_unused _ hNoU
+    intro v hvu
+    by_cases hvy : v = y
+    · subst hvy; simp [IxCC.Src.NatMap.get?_insert_self]
+    · rw [IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvu]
+  · apply eval_congr_unused _ hNoW
+    intro v hvw
+    by_cases hvy : v = y
+    · subst hvy; simp [IxCC.Src.NatMap.get?_insert_self]
+    · rw [IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvy,
+        IxCC.Src.NatMap.get?_insert_ne _ _ hvw]
+
 end FoldOversizedNatCmp
 
 /-! ## Section 2: Qualification & Pattern-Matching Helpers -/
@@ -1284,16 +1489,18 @@ theorem TVR_heap_indep_of_shapeCheckable {P : Program} {cert : ShapeCert} {feat 
   | _, .w64, _, _, _, _, _, .w64 hw => .w64 hw
   | _, .enum _, _, _, _, _, _, .enumVal he hm hi hk ha => .enumVal he hm hi hk ha
   | 0, .data _, _, _, _, _, hsc, _ => by cases hsc
-  | fuel + 1, .data d, _, _, _, _, hsc, .dataVal hd hc hi hk ha hfl hfs => by
-    simp only [isShapeCheckableRep, hd, Bool.and_eq_true] at hsc
+  | fuel + 1, .data d, _, _, _, _, hsc, .dataVal hnp hd hc hi hk ha hfl hfs => by
+    simp only [isShapeCheckableRep, hd, Bool.and_eq_true, Bool.not_eq_true'] at hsc
     obtain ⟨_, hAll⟩ := hsc
     rw [List.all_eq_true] at hAll
     have hflOk := List.all_eq_true.mp (hAll _ hc)
-    refine .dataVal hd hc hi hk ha hfl (TVRDataFields_heap_indep_of_shapeCheckable fuel ?_ hfs)
+    refine .dataVal hnp hd hc hi hk ha hfl (TVRDataFields_heap_indep_of_shapeCheckable fuel ?_ hfs)
     intro sh hsh
     have hshOk := hflOk sh hsh
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hshOk
     exact ⟨hshOk.1.1, hshOk.2⟩
+  | fuel + 1, .data d, _, _, _, _, hsc, .dataPtrVal hp _ _ _ _ _ _ _ _ => by
+    simp [isShapeCheckableRep, hp] at hsc
   | _, .obj, _, _, _, _, hsc, _ => by
     unfold isShapeCheckableRep at hsc
     cases hsc
@@ -1770,7 +1977,7 @@ theorem shapeCheckExpr_sound {world : World F} {P : Program} {cert : ShapeCert} 
     cases hd : cert.data? d with
     | none => simp [hd] at hsc
     | some D =>
-      simp only [hd, Bool.and_eq_true, List.all_eq_true] at hsc
+      simp only [hd, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hsc
       simp only [hd] at ev
       split at ev
       · simp only [trapE, seqE, litE, qualifyExprF, qualifyExpr, qualifyPat,
@@ -1803,7 +2010,7 @@ theorem shapeCheckExpr_sound {world : World F} {P : Program} {cert : ShapeCert} 
             simp only [hce, Option.map_some, Option.some.injEq] at hMap
             obtain ⟨hget, hkeyEq⟩ := ctorEntry?_sound hce
             have harEq : entry.arity = fl.length := by
-              have hka := hsc.1.2 (k, fl) hkMem
+              have hka := hsc.1.1.2 (k, fl) hkMem
               simp only [hce, beq_iff_eq] at hka
               exact hka
             let fieldChecks : List (String × Expr × Demand) :=
@@ -1941,7 +2148,7 @@ theorem shapeCheckExpr_sound {world : World F} {P : Program} {cert : ShapeCert} 
                     fieldKinds := List.replicate fl.length .shared }
                 refine ⟨rfl, .ctor cInfo vs, ?_⟩
                 simpa [cInfo, hkeyEq, Aiur.Generic.Instance.symbol] using
-                  TVR.dataVal hd hkMem hget hkeyEq (hvsLen.trans harEq.symm) harEq.symm htvrFields
+                  TVR.dataVal hsc.1.2 hd hkMem hget hkeyEq (hvsLen.trans harEq.symm) harEq.symm htvrFields
             | field _ | ptr _ _ | tuple _ =>
               simp [World.matchPattern, matchPatternWith, pure, Except.pure] at hmp
   | _, _, .obj, _, _, _, _, _, _, hsc, _, _, _, _ => by simp [isShapeCheckableRep] at hsc
@@ -2276,6 +2483,14 @@ end Composition
 /-- info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64SubStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eval_foldWord64SubStep
+
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64VarSubStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms eval_foldWord64VarSubStep
+
+/-- info: 'IxCC.AiurBackend.GuessLowerProof.eval_foldWord64VarSubStep_ofNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms eval_foldWord64VarSubStep_ofNat
 
 /-- info: 'IxCC.AiurBackend.GuessLowerProof.shapeCheckExpr_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -51,13 +51,27 @@ theorem check_of_inferCheckedShapes {src : Src.Program} {P : Fir.Program}
     {cert : Fir.Shape.ShapeCert}
     (h : TypedRep.inferCheckedShapes src P = (cert, true)) :
     Fir.Shape.check P cert = true := by
-  unfold TypedRep.inferCheckedShapes Fir.ShapeInfer.run at h
+  unfold TypedRep.inferCheckedShapes TypedRep.inferCheckedShapesWithDiag
+    PolyShapeInfer.runPolyWithDiag at h
+  rcases hpoly : PolyShapeInfer.inferPolyWithDiag P (TypedRep.shapeInferConfig src)
+      (PolyShapeInfer.isPolyIndOfSrc src) (PolyShapeInfer.ctorSelfRecFieldsOfSrc src) with ⟨cert0, diag0⟩
+  rw [hpoly] at h
   dsimp only at h
-  split at h
-  · rename_i hchk
-    cases h
-    exact hchk
-  · cases h
+  cases hchk : Fir.Shape.check P cert0 with
+  | true =>
+    simp only [hchk, ↓reduceIte, Prod.mk.injEq] at h
+    exact h.1 ▸ hchk
+  | false =>
+    simp only [hchk, Bool.false_eq_true, ↓reduceIte] at h
+    unfold Fir.ShapeInfer.run at h
+    dsimp only at h
+    cases hchk2 : Fir.Shape.check P (Fir.ShapeInfer.infer P (TypedRep.shapeInferConfig src)) with
+    | true =>
+      simp only [hchk2, ↓reduceIte, Prod.mk.injEq] at h
+      exact h.1 ▸ hchk2
+    | false =>
+      simp only [hchk2, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h
+      cases h.2
 
 /-- Whenever `TypedRep.inferCheckedShapes src P = (cert, true)`, `cert` satisfies the
 semantic `Fir.Shape.Checked P cert` judgment. -/

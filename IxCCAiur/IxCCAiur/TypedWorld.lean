@@ -352,6 +352,15 @@ structure U32LibraryContracts (world : World F) : Prop where
   u8_or : ∀ (a b : Nat) h r h', a < 256 → b < 256 →
     EvalFn world "UInt8::or" [.field (a : F), .field (b : F)] h r h' →
     r = .field ((Nat.lor a b : Nat) : F) ∧ h' = h
+  u8_raw_xor : ∀ (a b : Nat) h r h', a < 256 → b < 256 →
+    EvalFn world "UInt8::raw_xor" [.field (a : F), .field (b : F)] h r h' →
+    r = .field ((Nat.xor a b : Nat) : F) ∧ h' = h
+  u8_raw_and : ∀ (a b : Nat) h r h', a < 256 → b < 256 →
+    EvalFn world "UInt8::raw_and" [.field (a : F), .field (b : F)] h r h' →
+    r = .field ((Nat.land a b : Nat) : F) ∧ h' = h
+  u8_raw_or : ∀ (a b : Nat) h r h', a < 256 → b < 256 →
+    EvalFn world "UInt8::raw_or" [.field (a : F), .field (b : F)] h r h' →
+    r = .field ((Nat.lor a b : Nat) : F) ∧ h' = h
   from_bytes : ∀ n w h r h', isU32Word n w →
     EvalFn world "UInt32::from_bytes" [w] h r h' → r = w ∧ h' = h
   to_bytes : ∀ n w h r h', isU32Word n w →
@@ -666,13 +675,13 @@ private theorem pack_bitwise (f : Bool → Bool → Bool) (hf : f false false = 
         · simp [hk0, hk1, hk2, hk3, Nat.testBit_bitwise hf]
         · simp [hk0, hk1, hk2, hk3, hf]
 
-private theorem land_lt_256 {a b : Nat} (ha : a < 256) (hb : b < 256) : Nat.land a b < 256 := by
+theorem land_lt_256 {a b : Nat} (ha : a < 256) (hb : b < 256) : Nat.land a b < 256 := by
   have h : Nat.land a b = (BitVec.ofNat 8 a &&& BitVec.ofNat 8 b).toNat := by
     simp [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
   rw [h]
   exact (BitVec.ofNat 8 a &&& BitVec.ofNat 8 b).isLt
 
-private theorem lor_lt_256 {a b : Nat} (ha : a < 256) (hb : b < 256) : Nat.lor a b < 256 := by
+theorem lor_lt_256 {a b : Nat} (ha : a < 256) (hb : b < 256) : Nat.lor a b < 256 := by
   have h : Nat.lor a b = (BitVec.ofNat 8 a ||| BitVec.ofNat 8 b).toNat := by
     simp [BitVec.toNat_or, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
   rw [h]
@@ -700,6 +709,17 @@ private theorem u32lib_u8_from_fields (lib : U32LibraryWorld world) {v1 v2 r : S
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb'
   exact ⟨rfl, rfl, a, b', ha, hb, rfl, rfl⟩
 
+private theorem u32lib_u8_raw_xor (hc : U32.Compatible F) (lib : U32LibraryWorld world)
+    {a b : Nat} (ha : a < 256) (hb : b < 256)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt8::raw_xor" [.field (a : F), .field (b : F)] h r h') :
+    r = .field ((Nat.xor a b : Nat) : F) ∧ h' = h := by
+  obtain ⟨rfl, a', b', ha', hb', haEq, hbEq, rfl⟩ := lib.maps.raw_xor _ _ _ _ _ ev
+  have := u32Compat_byte_inj hc ha ha' (Value.field.inj haEq)
+  have := u32Compat_byte_inj hc hb hb' (Value.field.inj hbEq)
+  subst_vars
+  exact ⟨rfl, rfl⟩
+
 private theorem u32lib_u8_xor (hc : U32.Compatible F) (lib : U32LibraryWorld world)
     {a b : Nat} (ha : a < 256) (hb : b < 256)
     {r : SourceValue F} {h h' : Heap F}
@@ -709,22 +729,14 @@ private theorem u32lib_u8_xor (hc : U32.Compatible F) (lib : U32LibraryWorld wor
   obtain ⟨va, vb, _, _, eva, evb, hcal⟩ := evalExpr_call2_inv body
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb
-  obtain ⟨rfl, a', b', ha', hb', haEq, hbEq, rfl⟩ := lib.maps.raw_xor _ _ _ _ _ hcal
-  have := u32Compat_byte_inj hc ha ha' (Value.field.inj haEq)
-  have := u32Compat_byte_inj hc hb hb' (Value.field.inj hbEq)
-  subst_vars
-  exact ⟨rfl, rfl⟩
+  exact u32lib_u8_raw_xor hc lib ha hb hcal
 
-private theorem u32lib_u8_and (hc : U32.Compatible F) (lib : U32LibraryWorld world)
+private theorem u32lib_u8_raw_and (hc : U32.Compatible F) (lib : U32LibraryWorld world)
     {a b : Nat} (ha : a < 256) (hb : b < 256)
     {r : SourceValue F} {h h' : Heap F}
-    (ev : EvalFn world "UInt8::and" [.field (a : F), .field (b : F)] h r h') :
+    (ev : EvalFn world "UInt8::raw_and" [.field (a : F), .field (b : F)] h r h') :
     r = .field ((Nat.land a b : Nat) : F) ∧ h' = h := by
-  obtain ⟨_, body⟩ := evalFn_plain_inv lib.u8_and rfl ev
-  obtain ⟨va, vb, _, _, eva, evb, hcal⟩ := evalExpr_call2_inv body
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb
-  obtain ⟨_, body2⟩ := evalFn_plain_inv lib.u8_raw_and rfl hcal
+  obtain ⟨_, body2⟩ := evalFn_plain_inv lib.u8_raw_and rfl ev
   obtain ⟨vx, _, hcallx, hret⟩ := evalExpr_let_bind_inv body2
   obtain ⟨va', vb', _, _, eva', evb', hxor⟩ := evalExpr_call2_inv hcallx
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva'
@@ -752,16 +764,23 @@ private theorem u32lib_u8_and (hc : U32.Compatible F) (lib : U32LibraryWorld wor
     linear_combination hId
   exact ⟨congrArg Value.field hDivEq, rfl⟩
 
-private theorem u32lib_u8_or (hc : U32.Compatible F) (lib : U32LibraryWorld world)
+private theorem u32lib_u8_and (hc : U32.Compatible F) (lib : U32LibraryWorld world)
     {a b : Nat} (ha : a < 256) (hb : b < 256)
     {r : SourceValue F} {h h' : Heap F}
-    (ev : EvalFn world "UInt8::or" [.field (a : F), .field (b : F)] h r h') :
-    r = .field ((Nat.lor a b : Nat) : F) ∧ h' = h := by
-  obtain ⟨_, body⟩ := evalFn_plain_inv lib.u8_or rfl ev
+    (ev : EvalFn world "UInt8::and" [.field (a : F), .field (b : F)] h r h') :
+    r = .field ((Nat.land a b : Nat) : F) ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv lib.u8_and rfl ev
   obtain ⟨va, vb, _, _, eva, evb, hcal⟩ := evalExpr_call2_inv body
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb
-  obtain ⟨_, body2⟩ := evalFn_plain_inv lib.u8_raw_or rfl hcal
+  exact u32lib_u8_raw_and hc lib ha hb hcal
+
+private theorem u32lib_u8_raw_or (hc : U32.Compatible F) (lib : U32LibraryWorld world)
+    {a b : Nat} (ha : a < 256) (hb : b < 256)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt8::raw_or" [.field (a : F), .field (b : F)] h r h') :
+    r = .field ((Nat.lor a b : Nat) : F) ∧ h' = h := by
+  obtain ⟨_, body2⟩ := evalFn_plain_inv lib.u8_raw_or rfl ev
   obtain ⟨vx, _, hcallx, hret⟩ := evalExpr_let_bind_inv body2
   obtain ⟨va', vb', _, _, eva', evb', hxor⟩ := evalExpr_call2_inv hcallx
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva'
@@ -788,6 +807,17 @@ private theorem u32lib_u8_or (hc : U32.Compatible F) (lib : U32LibraryWorld worl
     apply (div_eq_iff h2ne).mpr
     linear_combination -hId
   exact ⟨congrArg Value.field hDivEq, rfl⟩
+
+private theorem u32lib_u8_or (hc : U32.Compatible F) (lib : U32LibraryWorld world)
+    {a b : Nat} (ha : a < 256) (hb : b < 256)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt8::or" [.field (a : F), .field (b : F)] h r h') :
+    r = .field ((Nat.lor a b : Nat) : F) ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv lib.u8_or rfl ev
+  obtain ⟨va, vb, _, _, eva, evb, hcal⟩ := evalExpr_call2_inv body
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb
+  exact u32lib_u8_raw_or hc lib ha hb hcal
 
 private theorem u32lib_from_bytes (lib : U32LibraryWorld world) {x r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn world "UInt32::from_bytes" [x] h r h') : r = x ∧ h' = h := by
@@ -1295,6 +1325,9 @@ theorem U32LibraryContracts.ofLibraryWorld (lib : U32LibraryWorld world) (hc : U
   u8_xor := fun _ _ _ _ _ ha hb ev => u32lib_u8_xor hc lib ha hb ev
   u8_and := fun _ _ _ _ _ ha hb ev => u32lib_u8_and hc lib ha hb ev
   u8_or := fun _ _ _ _ _ ha hb ev => u32lib_u8_or hc lib ha hb ev
+  u8_raw_xor := fun _ _ _ _ _ ha hb ev => u32lib_u8_raw_xor hc lib ha hb ev
+  u8_raw_and := fun _ _ _ _ _ ha hb ev => u32lib_u8_raw_and hc lib ha hb ev
+  u8_raw_or := fun _ _ _ _ _ ha hb ev => u32lib_u8_raw_or hc lib ha hb ev
   from_bytes := fun _ _ _ _ _ _ ev => u32lib_from_bytes lib ev
   to_bytes := fun _ _ _ _ _ _ ev => u32lib_to_bytes lib ev
   compact := fun _ _ _ _ _ hw ev => u32lib_compact lib hw ev
