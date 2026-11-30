@@ -1,5 +1,6 @@
 import IxCC.Src.Relevance.Proof.P1.Cases
 import IxCC.Src.Relevance.Proof.P1.Basic
+import IxCC.Src.Proof.Unfold
 
 /-! # P1, relevance preservation: constructor values (E6, F1, F7, F8)
 
