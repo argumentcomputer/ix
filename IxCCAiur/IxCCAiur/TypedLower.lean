@@ -677,8 +677,41 @@ def coerceEAux (fuel : Nat) (cx : TCx) (fromR toR : Rep) (e : Expr) : TLowerM Ex
   | _, _ =>
     tLift (throw s!"unsupported coercion from {reprStr fromR} to {reprStr toR}")
 
+/-- O(|datas| + |edges|) check that no data type reachable from `d` (including `d`)
+can reach itself via `.data` fields, so `coerceE` refuses recursive data coercions
+immediately instead of exponentially unrolling `coerceEAux`. -/
+private def dataReachableAcyclic (cx : TCx) (root : Nat) : Bool :=
+  go (cx.cert.datas.length + 1) [root] []
+where
+  go : Nat → List Nat → List Nat → Bool
+    | 0, _, _ => false
+    | _, [], _ => true
+    | fuel + 1, cur :: rest, visited =>
+      let visited' := cur :: visited
+      let directFields : List Nat :=
+        match cx.cert.data? cur with
+        | none => []
+        | some D =>
+          D.ctors.foldl (init := []) fun acc (_, fl) =>
+            fl.foldl (init := acc) fun acc sh =>
+              match cx.rep sh with
+              | .data next => if acc.contains next then acc else next :: acc
+              | _ => acc
+      if directFields.any (fun next => dataFieldNeedsPtr cx.P cx.cert cx.feat cur (.data next)) then
+        false
+      else
+        let nexts := directFields.filter (fun next => !visited'.contains next && !rest.contains next)
+        go fuel (nexts ++ rest) visited'
+
+def coerceFuel (cx : TCx) (fromR toR : Rep) : Nat :=
+  let maxDepth := cx.cert.datas.length + 2
+  match fromR, toR with
+  | .data d, .obj | .obj, .data d =>
+    if dataReachableAcyclic cx d then maxDepth else 0
+  | _, _ => maxDepth
+
 def coerceE (cx : TCx) (fromR toR : Rep) (e : Expr) : TLowerM Expr :=
-  coerceEAux (cx.cert.datas.length + 2) cx fromR toR e
+  coerceEAux (coerceFuel cx fromR toR) cx fromR toR e
 
 /-! ## Lowering Operands (`tArgE`) -/
 
@@ -1362,15 +1395,15 @@ mutual
 
 private def freeCodeNames (vm : TVarMap) (bound : List Var)
     (jmap : List (JoinId × List String)) : Code → List String
-  | .bind x r k => freeRhsNames vm bound r ++ freeCodeNames vm (x :: bound) jmap k
+  | .bind x r k => (freeRhsNames vm bound r ++ freeCodeNames vm (x :: bound) jmap k).eraseDups
   | .jp j' ps' isRec' b' k' =>
-    let bf := freeCodeNames vm (ps' ++ bound) (if isRec' then (j', []) :: jmap else jmap) b'
-    bf ++ freeCodeNames vm bound ((j', bf) :: jmap) k'
-  | .jmp j' as => (jmap.lookup j').getD [] ++ freeArgsNames vm bound as
+    let bf := (freeCodeNames vm (ps' ++ bound) (if isRec' then (j', []) :: jmap else jmap) b').eraseDups
+    (bf ++ freeCodeNames vm bound ((j', bf) :: jmap) k').eraseDups
+  | .jmp j' as => ((jmap.lookup j').getD [] ++ freeArgsNames vm bound as).eraseDups
   | .case x alts d =>
-    freeArgNames vm bound (.var x) ++ freeAltsNames vm bound jmap alts ++ freeOptNames vm bound jmap d
+    (freeArgNames vm bound (.var x) ++ freeAltsNames vm bound jmap alts ++ freeOptNames vm bound jmap d).eraseDups
   | .ret a => freeArgNames vm bound a
-  | .tcall _ as => freeArgsNames vm bound as
+  | .tcall _ as => (freeArgsNames vm bound as).eraseDups
   | .trap => []
 
 private def freeAltsNames (vm : TVarMap) (bound : List Var)

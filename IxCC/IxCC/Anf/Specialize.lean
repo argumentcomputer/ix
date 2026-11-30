@@ -558,6 +558,29 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
       match masks.get? g with
       | some mask => if g != f && mask.any id then some { caller := f, callee := g, mask } else none
       | none => none
-  { inv, decisions := (ds.filter (·.mask.length ≤ maxCertMask)).take (min B.maxSpecs maxCertDecisions) }
+  let eligible := ds.filter (·.mask.length ≤ maxCertMask)
+  let cap := min B.maxSpecs maxCertDecisions
+  let chosen :=
+    if eligible.length ≤ cap then eligible
+    else
+      -- Producer-only: when candidates exceed the certificate cap, keep only
+      -- decisions that actually specialize at least one call site without
+      -- duplicating an existing `GKey` (which `Anf.Defun.checkSources` refuses
+      -- if both globals own closures).
+      let existingKeys : List Key.GKey := P.globalList.map (·.2.key)
+      let (_, acc) := eligible.foldl (init := (existingKeys, ([] : List Decision))) fun (seen, acc) d =>
+        if acc.length ≥ cap then (seen, acc)
+        else
+          match run { inv, decisions := [d] } P with
+          | .ok S =>
+            if S.size > P.size then
+              let newKeys := (S.globalList.filter (fun (g, _) => g ≥ P.size)).map (·.2.key)
+              let dup := newKeys.any (fun k => seen.contains k) ||
+                newKeys.length != newKeys.eraseDups.length
+              if dup then (seen, acc) else (newKeys ++ seen, d :: acc)
+            else (seen, acc)
+          | .error _ => (seen, acc)
+      acc.reverse
+  { inv, decisions := chosen }
 
 end IxCC.Anf.Specialize

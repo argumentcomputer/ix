@@ -217,23 +217,30 @@ def dataFieldNeedsPtr (P : Program) (cert : ShapeCert) (feat : Features)
   match r with
   | .data d' =>
     -- Conservative cycle break: box whenever `d'` can reach `owner` in `cert.datas`.
-    canReach cert P feat cert.datas.length d' owner
+    -- Visited-set worklist traversal keeps reachability O(|datas| + |edges|) on cyclic graphs.
+    canReach cert P feat (cert.datas.length + 1) [d'] [] owner
   | _ => false
 where
   canReach (cert : ShapeCert) (P : Program) (feat : Features) :
-      Nat → Nat → Nat → Bool
-    | 0, _, _ => true
-    | fuel + 1, cur, target =>
+      Nat → List Nat → List Nat → Nat → Bool
+    | 0, _, _, _ => true
+    | _, [], _, _ => false
+    | fuel + 1, cur :: rest, visited, target =>
       if cur == target then true
       else
-        match cert.data? cur with
-        | none => false
-        | some D =>
-          D.ctors.any fun (_, fl) =>
-            fl.any fun s =>
-              match repOf P cert feat s with
-              | .data next => canReach cert P feat fuel next target
-              | _ => false
+        let visited' := cur :: visited
+        let nexts : List Nat :=
+          match cert.data? cur with
+          | none => []
+          | some D =>
+            D.ctors.foldl (init := []) fun acc (_, fl) =>
+              fl.foldl (init := acc) fun acc s =>
+                match repOf P cert feat s with
+                | .data next =>
+                  if visited'.contains next || rest.contains next || acc.contains next then acc
+                  else next :: acc
+                | _ => acc
+        canReach cert P feat fuel (nexts ++ rest) visited' target
 
 /-! ## Library Linking Tiers -/
 
