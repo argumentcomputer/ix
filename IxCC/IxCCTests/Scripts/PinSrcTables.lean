@@ -2,6 +2,7 @@ import Lean
 import IxCC.Tools.Check
 import IxCCTests.Corpus.Manifest
 import IxCC.Src.Word
+import IxCC.Src.ArrayConst
 
 /-! Generator for `fixtures/ixon-v4/src-tables.tsv`.
 
@@ -54,6 +55,19 @@ def wordRows : List (String × Name) :=
   IxCC.Src.Width.all.flatMap fun w =>
     (IxCC.Src.WordOp.primitives w).map fun op => ("word", (op.leanName w).toName)
 
+/-- The array primitives' constants (lane `src-prims`), which no kernel role names: the types and
+constructors of the towers rule F6a reads and builds, the bound constants
+(`IxCC.Src.ArrConst.all`), and the `List` functions and `And` their stored equations name
+(`IxCC.Src.Pinned.arrTableRows`, the same order). -/
+def arrRows : List (String × Name) :=
+  [("arr-type", `List), ("arr-type", `Array), ("arr-type", `ByteArray),
+   ("arr-ctor", `List.nil), ("arr-ctor", `List.cons), ("arr-ctor", `Array.mk),
+   ("arr-ctor", `ByteArray.mk)] ++
+  IxCC.Src.ArrConst.all.map (fun b => ("arr", b.leanName.toName)) ++
+  [("arr-part", `List.length), ("arr-part", `List.concat), ("arr-part", `List.set),
+   ("arr-part", `List.dropLast), ("arr-part", `List.replicate), ("arr-part", `List.append),
+   ("arr-part", `And)]
+
 /-- Names resolved for tests only (`src-names.tsv`, an untrusted test oracle:
 the relevance census and runtime-set reports). -/
 def censusNames : List Name :=
@@ -91,6 +105,9 @@ structure RootsFixture where
   roots : List Name
   /-- Compile with `--equations` (the fixed-width words' stored equations join the closure). -/
   equations : Bool := false
+  /-- Also with `--array-equations` (the bound array constants' stored equations, lane
+  `src-prims`). -/
+  arrays : Bool := false
   /-- Constants compiled into the closure beside the roots, which the sidecar does not name. -/
   seeds : List Name := []
 
@@ -121,6 +138,18 @@ def wordsFixture : RootsFixture where
   stem := "words"
   roots := [`Words.u8, `Words.u16, `Words.u32, `Words.u64]
   equations := true
+
+/-- The arrays fixture `fixtures/ixon-v4/src-arrays/` (lane `src-prims`): `Array` and `ByteArray`
+roots, compiled with `--equations --array-equations`, so that the bound constants' stored
+equations join the closure (`IxCCTests.Src.ArrayRules`). -/
+def arraysFixture : RootsFixture where
+  source := "SrcArrays.lean"
+  sourceRoot := some "IxCCTests/Fixtures"
+  stem := "arrays"
+  roots := [`SrcArrays.arrayRoot, `SrcArrays.arrayMisc, `SrcArrays.bytesRoot, `SrcArrays.wordsRoot,
+    `SrcArrays.bytesGetSet]
+  equations := true
+  arrays := true
 
 /-- The kernel-hints fixture `fixtures/ixon-v4/kernel-hints/`: a root, and as seeds the proofs the
 certified kernel checks quickly only with the artifact's reducibility hints, and a mutual block of
@@ -187,7 +216,8 @@ def rootsFixture (fx : RootsFixture) (ix : String) (work dir : System.FilePath)
   let named := work / s!"{fx.stem}.named.ixe"
   let consts := String.intercalate "," ((fx.roots ++ fx.seeds).map toString)
   let eqns := fun (out : String) =>
-    if fx.equations then #["--equations", "--word-equations", "--equations-out", out]
+    if fx.equations then #["--equations", "--word-equations"] ++
+      (if fx.arrays then #["--array-equations"] else #[]) ++ #["--equations-out", out]
     else #["--no-equations"]
   let _ ← run ix (#["compile", "--no-build", "--consts", consts, "--anon", "--out", closure.toString]
     ++ eqns (work / s!"{fx.stem}.ix-equations.json").toString ++ #[source.toString])
@@ -207,8 +237,8 @@ def rootsFixture (fx : RootsFixture) (ix : String) (work dir : System.FilePath)
     ("producer_version", String.intercalate " " (words (← run ix #["--version"]))),
     ("producer", IxCCTests.Corpus.producerIx),
     ("commands", toJson [
-      s!"ix compile --no-build --consts <roots{if fx.seeds.isEmpty then "" else " and seeds"}>{if fx.equations then " --equations --word-equations" else " --no-equations"} --anon --out {fx.stem}.ixe {fx.source}",
-      s!"ix compile --no-build --consts <roots{if fx.seeds.isEmpty then "" else " and seeds"}>{if fx.equations then " --equations --word-equations" else " --no-equations"} --out {fx.stem}.named.ixe {fx.source}",
+      s!"ix compile --no-build --consts <roots{if fx.seeds.isEmpty then "" else " and seeds"}>{if fx.equations then " --equations --word-equations" else " --no-equations"}{if fx.arrays then " --array-equations" else ""} --anon --out {fx.stem}.ixe {fx.source}",
+      s!"ix compile --no-build --consts <roots{if fx.seeds.isEmpty then "" else " and seeds"}>{if fx.equations then " --equations --word-equations" else " --no-equations"}{if fx.arrays then " --array-equations" else ""} --out {fx.stem}.named.ixe {fx.source}",
       s!"ix addr-of --ixe {fx.stem}.named.ixe NAME, for every root{if fx.equations then " and every name of the equations output" else ""}"]),
     ("source_sha256", ← sha256 source),
     ("named_env_sha256", ← sha256 named),
@@ -274,7 +304,7 @@ def repin (file oldPrims oldTables : System.FilePath) (newPrims newTables : Syst
 
 def main (args : List String) : IO Unit := do
   let options ← checked (parseArgs ["--ix", "--work", "--out", "--provenance", "--names",
-    "--diagnostics", "--sortpoly", "--words", "--kernel-hints", "--erased-blocks", "--repin",
+    "--diagnostics", "--sortpoly", "--words", "--arrays", "--kernel-hints", "--erased-blocks", "--repin",
     "--old-primitives", "--old-tables"] args)
   if let some file := optional options "--repin" then
     let some oldPrims := optional options "--old-primitives" | throw (IO.userError "missing --old-primitives")
@@ -282,7 +312,8 @@ def main (args : List String) : IO Unit := do
     repin file oldPrims oldTables "fixtures/ixon-v4/primitives.tsv" "fixtures/ixon-v4/src-tables.tsv"
     return
   for (flag, fxs) in [("--diagnostics", diagFixtures), ("--sortpoly", [sortPolyFixture]),
-      ("--words", [wordsFixture]), ("--kernel-hints", [kernelHintsFixture]),
+      ("--words", [wordsFixture]), ("--arrays", [arraysFixture]),
+      ("--kernel-hints", [kernelHintsFixture]),
       ("--erased-blocks", [erasedBlocksFixture])] do
     if let some dir := optional options flag then
       let some ix := optional options "--ix" | throw (IO.userError "missing --ix")
@@ -311,7 +342,7 @@ def main (args : List String) : IO Unit := do
   for name in opaqueByValue do
     let _ ← valueOf env name
     rows := rows.push ("opaque-by-value", name, none)
-  for (kind, name) in wordRows do
+  for (kind, name) in wordRows ++ arrRows do
     need (env.contains name) s!"{name}: not in the Init environment"
     rows := rows.push (kind, name, none)
   IO.FS.createDirAll work

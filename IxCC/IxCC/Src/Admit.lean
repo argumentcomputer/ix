@@ -52,6 +52,8 @@ structure Admitted where
   prims : Array (CId × PrimOp)
   /-- The word operations reached (stage W1). -/
   words : Array (CId × Width × WordOp) := #[]
+  /-- The bound array constants reached (lane `src-prims`). -/
+  arrs : Array (CId × ArrConst) := #[]
   cases : Array CId
   /-- Each reached recursor instance with its kind at that profile. -/
   recursors : Array (CId × RecKind)
@@ -210,6 +212,7 @@ def admit (p : Program) (names : Address → Option String := fun _ => none)
     match p.table.resolveOf c with
     | some (.prim op) => out := { out with prims := out.prims.push (c, op) }
     | some (.word w op _) => out := { out with words := out.words.push (c, w, op) }
+    | some (.arr b _) => out := { out with arrs := out.arrs.push (c, b) }
     | some (.case _) => out := { out with cases := out.cases.push c }
     | some (.eqn ..) => out := { out with eqns := out.eqns.push c }
     | some (.csimp ..) => out := { out with csimps := out.csimps.push c }

@@ -234,6 +234,9 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   if (p.flag? "equations-out").isSome && !equations then
     p.printError "error: --equations-out needs equations (the default for a selected closure, or --equations)"
     return 1
+  if p.hasFlag "array-equations" && !equations then
+    p.printError "error: --array-equations needs equations (the default for a selected closure, or --equations)"
+    return 1
   if p.hasFlag "word-equations" && !equations then
     p.printError "error: --word-equations needs equations (the default for a selected closure, or --equations)"
     return 1
@@ -252,7 +255,8 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   let (leanEnv, constList) ← if equations then do
       let (env, closed, found, failed) ←
         Ix.Compile.Equations.close leanEnv (constList.map (·.1))
-          (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
+          (words := !p.hasFlag "no-word-equations") (arrays := p.hasFlag "array-equations")
+          (roots := roots ++ guessWordRoots)
       let (closed, postAdded) :=
         if includeCircuitGuesses then closeCircuitGuesses env closed else (closed, 0)
       if postAdded > 0 then
@@ -468,6 +472,7 @@ def compileCmd : Cli.Cmd := `[Cli|
     "no-equations" ;         "Realize no unfolding theorem and add no word equation (the selected closure as it is; no --equations-out)."
     "word-equations" ;       "Add the stored equation of every fixed-width word operation (`UInt8`…`UInt64`) the compile's roots reach (a dependency walk over the values of definitions and opaques and the rules of recursors that enters no declaration type, no theorem and no word operation; `Ix.Compile.WordEquations`), with the bridges it mentions, as seeds, and name each, with its operation, in the output's `theorems` list. On wherever the equations are; the flag says so explicitly."
     "no-word-equations" ;    "Keep the unfolding theorems but add no word equation."
+    "array-equations" ;      "Add the stored equations of every bound `Array`/`ByteArray` constant (`Array.push`, `ByteArray.get`, …) the compile's roots reach outside theorems (`Ix.Compile.ArrayEquations`: one theorem per constant, the conjunction of its equation over its family's tower and the constructor equations of the `List` functions it names), as seeds, and name each, with its constant, in the output's `theorems` list (kind `arr`). Off by default (IxCC lane `src-prims`)."
     "equations-out" : String; "Path for the equations output (JSON, format `ix/compile-equations/2`: `equations` [{definition, equation}] sorted by definition, `theorems` [{kind, subject, theorem}] sorted by subject (kind `word`: a word operation and its stored equation), `failures` [{definition, message}]); defaults to <out>.equations.json."
     "circuit-schedule-out" : String; "Path for the address-keyed CircuitSchedule sidecar JSON (`ixcc/circuit-schedule/1`) exported from `open scoped Ix.Circuit` annotations without mutating Ixon addresses."
     "circuit-guesses-out"  : String; "Path for the address-keyed Tier-2 guess hints sidecar JSON (`ixcc/k1-equations/1`) exported from `open scoped Ix.Circuit` (`@[circuit_guess]` / `checked def`) annotations; compiles companion checkers and proofs into the `.ixe` without mutating Ixon addresses."

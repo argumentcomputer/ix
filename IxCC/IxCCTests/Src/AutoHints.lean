@@ -345,6 +345,7 @@ private def checkLoadAutoParity (a : Assert) (label : String) (ixe eqs : FilePat
     match p.table.resolveOf c with
     | some (.prim op) => some s!"prim:{op.name}"
     | some (.word w op _) => some s!"word:{op.leanName w}"
+    | some (.arr b _) => some s!"arr:{b.leanName}"
     | some (.eqn thm _) => some s!"eqn:{p.addr thm}"
     | some (.csimp g _ _) => some s!"csimp:{p.addr g}"
     | some (.case r) => some s!"case:{p.addr r}"

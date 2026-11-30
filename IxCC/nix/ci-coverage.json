@@ -1019,6 +1019,8 @@
   "IxCC.Shape.Src.Tree",
   "IxCC.Src.AddrMap",
   "IxCC.Src.Admit",
+  "IxCC.Src.ArrayConservative",
+  "IxCC.Src.ArrayConst",
   "IxCC.Src.ArrayOp",
   "IxCC.Src.ArraySpec",
   "IxCC.Src.AutoHints",
@@ -1035,6 +1037,7 @@
   "IxCC.Src.NatMap",
   "IxCC.Src.Pinned",
   "IxCC.Src.Prim",
+  "IxCC.Src.Proof.ArrayFire",
   "IxCC.Src.Proof.Lazify",
   "IxCC.Src.Proof.Mono",
   "IxCC.Src.Proof.NatMap",
@@ -1047,6 +1050,7 @@
   "IxCC.Src.Relevance.Proof.Canonical",
   "IxCC.Src.Relevance.Proof.ModeEq",
   "IxCC.Src.Relevance.Proof.P1.App",
+  "IxCC.Src.Relevance.Proof.P1.Arr",
   "IxCC.Src.Relevance.Proof.P1.Basic",
   "IxCC.Src.Relevance.Proof.P1.CaseKey",
   "IxCC.Src.Relevance.Proof.P1.Cases",
@@ -1067,6 +1071,7 @@
   "IxCC.Src.Semantics",
   "IxCC.Src.Sort",
   "IxCC.Src.Syntax",
+  "IxCC.Src.Table.Arr",
   "IxCC.Src.Table.Array",
   "IxCC.Src.Table.Build",
   "IxCC.Src.Table.Cert",
@@ -1815,6 +1820,7 @@
   "IxCCTests.Fences.Sem",
   "IxCCTests.Fences.SemForward",
   "IxCCTests.Fences.SemTraced",
+  "IxCCTests.Fences.SrcPrims",
   "IxCCTests.Fences.SrcShape",
   "IxCCTests.Fences.StackingProof",
   "IxCCTests.Fences.Trailer",
@@ -1949,7 +1955,8 @@
  "correct_axiom_sha256":
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
- "baseline": "939171f7e",
+ "baseline":
+ "jcb/ep1-src-prims: src-prims fences (Fences/SrcPrims) and the P1 F6a case",
  "axiom_sha256":
- "692724148cf043aec1daf5ee587a2bdd740049b24612a68e536f53f9d92bac18",
- "axiom_count": 8317}
+ "b584e36ed7848f1994e2619a1b1ce9ae2ba289a150e9993d3b29e9129a161225",
+ "axiom_count": 8350}

@@ -36,6 +36,14 @@ meaning of a program. Rules:
   `Nat` literal), and returns `WordOp.eval`'s result as a tower (`mkWord?`) or a
   literal; anything else, an out-of-range tower included, is stuck. Not
   charged, as F6 is not.
+* F6a (lane `src-prims`): a bound array constant (an `arr b thms` table entry, `Src.ArrConst`)
+  fires at its arity, forces the arguments at its value positions (never an element type or a
+  bound proof), reads each array as its family's tower of the pinned constructors
+  (`Array.mk α l`, `ByteArray.mk (Array.mk UInt8 l)`, over the `List.cons`/`List.nil` spine of
+  `l`) and each index as a literal, and returns `ArrOp.eval`'s result in the family's value model
+  (`arrModel?`): a literal, an element, a trap (`get`/`set` out of range, decision D2), or the
+  rebuilt tower at the instance's levels. A marker among the forced values or the elements, a
+  value of the wrong shape, or an absent constructor is stuck. Not charged, as F6 is not.
 * E9 string expansion is not in the Phase 1 fragment: a string used as a
   projection subject or major is stuck (`Admit` declines strings).
 
@@ -75,6 +83,7 @@ def headArity (p : Program) : Head → Nat
     | _ => 0
   | .prim op => op.arity
   | .word _ op => op.arity
+  | .arr _ b => b.arity
 
 /-- The rule and field slots for a forced major (F2): `Nat` literals peel
 when the recursor's inductive is the pinned `Nat`; otherwise the value must
@@ -169,6 +178,92 @@ def projectField (p : Program) (s : CId) (i : Nat) : Value → Result Value
 
 end Program
 
+/-! ### F6a: the array towers and the families' value models -/
+
+mutual
+
+/-- A value read as the `List` spine of the constructors `nil` and `cons`, every element a value
+(F6a does not read a marker as an element). Parameter slots and levels are not read. -/
+def asListOf (nil cons : CId) : Value → Option (List Value)
+  | .con c _ _ fs => asListFields nil cons c fs
+  | _ => none
+
+/-- `asListOf` on the fields of a constructor value of `c`. -/
+def asListFields (nil cons : CId) (c : CId) : List Value → Option (List Value)
+  | [] => if c == nil then some [] else none
+  | [x, rest] =>
+    if c == cons && !x.isIrr then (asListOf nil cons rest).map (x :: ·) else none
+  | _ => none
+
+end
+
+/-- The `List` value of `xs`: the constructors `nil` and `cons` at levels `ls`, each with the
+parameter slot `sα`. -/
+def mkListOf (nil cons : CId) (ls : Levels) (sα : Slot) : List Value → Value
+  | [] => .con nil ls [sα] []
+  | x :: xs => .con cons ls [sα] [x, mkListOf nil cons ls sα xs]
+
+/-- An `Array` tower `Array.mk α l` read as its elements. -/
+def asArrayTower (nil cons mk : CId) : Value → Option (List Value)
+  | .con c _ _ [l] => if c == mk then asListOf nil cons l else none
+  | _ => none
+
+/-- A `ByteArray` tower `ByteArray.mk (Array.mk UInt8 l)` read as its elements. -/
+def asByteArrayTower (nil cons mk bmk : CId) : Value → Option (List Value)
+  | .con c _ _ [a] => if c == bmk then asArrayTower nil cons mk a else none
+  | _ => none
+
+/-- A value read as a `Nat` literal. -/
+def natOf? : Value → Option Nat
+  | .lit n => some n
+  | _ => none
+
+/-- **SrcEval's value model of the `Array` family**: the tower `Array.mk α l` at the instance's
+levels `ls`, its parameter slots `sα` (the bound constant's element type), as the reference bodies
+build it. -/
+def arrayModel (nil cons mk : CId) (ls : Levels) (sα : Slot) : Sem.ValModel Value where
+  nat := .lit
+  asNat := natOf?
+  arr xs := .con mk ls [sα] [mkListOf nil cons ls sα xs]
+  asArr := asArrayTower nil cons mk
+  list := mkListOf nil cons ls sα
+  asList := asListOf nil cons
+
+/-- **SrcEval's value model of the `ByteArray` family**: the tower
+`ByteArray.mk (Array.mk.{0} UInt8 l)`; the element type's parameter slots are a marker with no
+term (no rule reads a parameter slot). -/
+def byteArrayModel (nil cons mk bmk : CId) : Sem.ValModel Value where
+  nat := .lit
+  asNat := natOf?
+  arr xs := .con bmk [] [] [.con mk [0] [Slot.irrNone []] [mkListOf nil cons [0] (Slot.irrNone []) xs]]
+  asArr := asByteArrayTower nil cons mk bmk
+  list := mkListOf nil cons [0] (Slot.irrNone [])
+  asList := asListOf nil cons
+
+namespace Program
+
+/-- F6a's value model for family `fam` at the instance's levels `ls` (with the element type's
+slot `sα` for an `Array`): `none` where a constructor of the family's tower is absent. -/
+def arrModel? (p : Program) (fam : ArrFamily) (ls : Levels) (sα : Slot) :
+    Option (Sem.ValModel Value) :=
+  match p.known.listNil, p.known.listCons, p.known.arrayMk, fam, p.known.byteArrayMk with
+  | some nl, some cs, some amk, .array, _ => some (arrayModel nl cs amk ls sα)
+  | some nl, some cs, some amk, .byteArray, some bmk => some (byteArrayModel nl cs amk bmk)
+  | _, _, _, _, _ => none
+
+/-- **F6a** on the forced value arguments `vs` of a saturated `arr` head with arguments `args`:
+stuck on a marker or where the family's model is absent; otherwise the primitive in the family's
+model (`ArrOp.eval`). -/
+def arrValue (p : Program) (b : ArrConst) (ls : Levels) (args : List Slot) (vs : List Value) :
+    Result Value :=
+  if vs.any Value.isIrr then .stuck
+  else
+    match p.arrModel? b.family ls (args.headD (Slot.irrNone ls)) with
+    | some M => b.op.eval M vs
+    | none => .stuck
+
+end Program
+
 /-- Literal arguments of a primitive. -/
 def litArgs : List Value → Option (List Nat)
   | [] => some []
@@ -229,6 +324,7 @@ def evalConst (p : Program) (k : Nat) (ls : Levels) (c : CId) : Result Value :=
   match p.table.resolveOf c with
   | some (.prim op) => headValue p k ls (.prim op)
   | some (.word w op _) => headValue p k ls (.word w op)
+  | some (.arr b _) => headValue p k ls (.arr c b)
   | some (.csimp g vs _) =>
     match k with
     | 0 => .timeout
@@ -435,6 +531,13 @@ def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List Slot) : R
     | .resource r => .resource r
     | .trap => .trap
     | .stuck => .stuck
+  | .arr _ b =>
+    match forceAll p k (pickArgs b.vals args) with
+    | .ok vs => p.arrValue b ls args vs
+    | .timeout => .timeout
+    | .resource r => .resource r
+    | .trap => .trap
+    | .stuck => .stuck
 termination_by (k, 1, 0)
 
 def force (p : Program) (k : Nat) (s : Slot) : Result Value :=
@@ -467,8 +570,9 @@ termination_by (k, 0, ss.length + 1)
 end
 
 /-- The evaluator contract's version (`docs/evaluator-interface.md`, EV-1's versions so far): 1,
-the rules E1–E9, A1–A3 and F1–F8; 2, with F6w (stage W1, the fixed-width word operations). -/
-def contractVersion : Nat := 2
+the rules E1–E9, A1–A3 and F1–F8; 2, with F6w (stage W1, the fixed-width word operations); 3,
+with F6a (lane `src-prims`, the bound array constants). -/
+def contractVersion : Nat := 3
 
 /-- Run a root on argument values: δ on the root, then β per argument. -/
 def run (p : Program) (k : Nat) (root : CId) (xs : List Value) : Result Value :=

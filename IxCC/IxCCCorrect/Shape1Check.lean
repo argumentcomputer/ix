@@ -460,6 +460,7 @@ def entryOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : B
       isOrdinary (p.table.recKindOf r) && casesOk p cert σ ind np nmin ni
     | _ => false
   | some (.word _ _ _) => false
+  | some (.arr _ _) => false
   | none =>
     match p.decl? c with
     | some (.defn .defn .safe _ _ v) => decide (σ ∈ synth cert.insts ls [] v (some σ))
@@ -504,6 +505,7 @@ theorem entryOk_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ : 
           exact .head (.cases hres) hh
         | _ => simp [hd] at h
     | word w op thm => simp [hres] at h
+    | arr b thm => simp [hres] at h
   | none =>
     simp only [hres] at h
     cases hd : p.decl? c with

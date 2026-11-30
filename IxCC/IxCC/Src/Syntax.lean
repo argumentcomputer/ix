@@ -2,6 +2,7 @@ import IxCC.Ixon.V3.Const
 import IxCC.Src.Level
 import IxCC.Src.NatMap
 import IxCC.Src.Word
+import IxCC.Src.ArrayConst
 
 /-! # Src syntax
 
@@ -221,6 +222,11 @@ inductive Resolve where
   theorem `thm`, which states the operation on `UIntN.ofNat` words as `UIntN.ofNat` of a
   formula over `Nat`'s operations (`ofNat`'s: the bridge to the constructor tower). -/
   | word (w : Width) (op : WordOp) (thm : CId)
+  /-- A bound array constant (lane `src-prims`, F6a): `b` (`ArrConst`: family, primitive, arity,
+  value positions), its meaning the stored theorem `thm`, whose statement is the conjunction of
+  the canonical equations over the family's tower and the constructor equations of the `List`
+  functions they name (`Src.Table.arrEqnType`, checked by `Src.Table.checkArr`). -/
+  | arr (b : ArrConst) (thm : CId)
   deriving BEq, Repr, Inhabited
 
 /-- Where a subsingleton recursor field comes from. -/
@@ -330,6 +336,9 @@ structure Pins where
   bitVecOfFin : Option Nat := none
   finMk : Option Nat := none
   wordOps : List ((Width × WordOp) × Nat) := []
+  /-- The array primitives (lane `src-prims`), which no kernel role names, so always the fixed
+  table's (`ArrPins.fixed`). -/
+  arr : ArrPins := {}
   deriving Repr, Inhabited
 
 namespace Pins
@@ -451,7 +460,8 @@ def fixed : Pins :=
         ((.w64, .toNat), 0xb15266d22b62aabf5799e9008036bbfcca016b7fee6d5937300e133079471ed2),
         ((.w64, .convert .w8), 0x7b9034c00374a5b444bfe0a5310cd8db77a523f68b7f3e2161c0b411b3c85fc8),
         ((.w64, .convert .w16), 0x46fc52f9a4f722e836fb971ec1d6f46d57f36eac9f6059bdd35bd4fef779d8d9),
-        ((.w64, .convert .w32), 0xa313a2c84cf34dc3d899b5c485bdf77bcb91bd60988fedbc6eafab37ee7c6317) ] }
+        ((.w64, .convert .w32), 0xa313a2c84cf34dc3d899b5c485bdf77bcb91bd60988fedbc6eafab37ee7c6317) ]
+    arr := ArrPins.fixed }
 
 
 /-- The pin of a primitive operation, if it has one. -/
@@ -482,6 +492,12 @@ structure Known where
   wordCtors : List (Width × CId) := []
   bitVecOfFin : Option CId := none
   finMk : Option CId := none
+  /-- The constructors of the array towers F6a reads and builds (lane `src-prims`): `List.nil`,
+  `List.cons`, `Array.mk` and `ByteArray.mk`. -/
+  listNil : Option CId := none
+  listCons : Option CId := none
+  arrayMk : Option CId := none
+  byteArrayMk : Option CId := none
   /-- The pins: ingress's choice for the environment the program was read
   from; every check of a pinned identity compares with these. -/
   pins : Pins := Pins.fixed

@@ -20,6 +20,10 @@ structure Config where
   default; a closure whose sidecar names no word theorem (compiled with `--no-equations` or
   `--no-word-equations`, or frozen before `ix compile` added them by default) has no word entry. -/
   words : Bool := true
+  /-- Whether the bound array constants are primitives (lane `src-prims`, `Table.Arr`): a pinned
+  array constant the sidecar proposes with its stored equations becomes an `arr` entry. Off by
+  default until erasure carries rule F6a (lane `erase-prims`); `ixcc compile --arrays` sets it. -/
+  arrays : Bool := false
   /-- Node cap for `inline` entries. -/
   inlineCap : Nat := 256
   deriving Inhabited

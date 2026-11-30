@@ -372,6 +372,7 @@ theorem sound_saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term
   cases h with
   | prim op => exact sound_primForm hrec cx op q args
   | word w op => exact sound_wordForm hrec cx w op q args
+  | arr c b => exact Sound.decline
   | ctor c => exact sound_ctorForm hrec cx c q args
   | quotMk c => exact sound_quotMkForm hrec cx c q args
   | quotLift c => exact sound_quotLiftForm hrec cx c q args

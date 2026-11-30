@@ -180,6 +180,11 @@ def CaseWord (p : Program) (ann : Ann) (ch : Checked) : Prop :=
   ∀ ⦃k : Nat⦄ ⦃w : Width⦄ ⦃op : WordOp⦄ ⦃ls : Levels⦄ ⦃args : List Slot⦄,
     CaseAt p ann ch (.fire k (.word w op) ls args)
 
+/-- F6a (bound array constants). -/
+def CaseArr (p : Program) (ann : Ann) (ch : Checked) : Prop :=
+  ∀ ⦃k : Nat⦄ ⦃c : CId⦄ ⦃b : ArrConst⦄ ⦃ls : Levels⦄ ⦃args : List Slot⦄,
+    CaseAt p ann ch (.fire k (.arr c b) ls args)
+
 /-- `force`. -/
 def CaseForce (p : Program) (ann : Ann) (ch : Checked) : Prop :=
   ∀ ⦃k : Nat⦄ ⦃s : Slot⦄, CaseAt p ann ch (.force k s)
@@ -188,7 +193,7 @@ def CaseForce (p : Program) (ann : Ann) (ch : Checked) : Prop :=
 def CaseForceAll (p : Program) (ann : Ann) (ch : Checked) : Prop :=
   ∀ ⦃k : Nat⦄ ⦃ss : List Slot⦄, CaseAt p ann ch (.forceAll k ss)
 
-/-- The 25 cases of the core. -/
+/-- The 26 cases of the core. -/
 structure Cases (p : Program) (ann : Ann) (ch : Checked) : Prop where
   var : CaseVar p ann ch
   sort : CaseSort p ann ch
@@ -213,6 +218,7 @@ structure Cases (p : Program) (ann : Ann) (ch : Checked) : Prop where
   cases : CaseCases p ann ch
   prim : CasePrim p ann ch
   word : CaseWord p ann ch
+  arr : CaseArr p ann ch
   force : CaseForce p ann ch
   forceAll : CaseForceAll p ann ch
 
@@ -332,6 +338,7 @@ theorem case_all_of (hc : Cases p ann ch) {c : Call} : CaseAt p ann ch c := by
     | cases c => exact hc.cases hf hs hpre hcoh ih
     | prim op => exact hc.prim hf hs hpre hcoh ih
     | word w op => exact hc.word hf hs hpre hcoh ih
+    | arr c b => exact hc.arr hf hs hpre hcoh ih
   | force k s => exact hc.force hf hs hpre hcoh ih
   | forceAll k ss => exact hc.forceAll hf hs hpre hcoh ih
 

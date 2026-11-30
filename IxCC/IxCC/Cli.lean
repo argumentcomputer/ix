@@ -223,6 +223,10 @@ structure Options where
   /-- `--uncertified`: accept `--opt` or `--bignat`, whose objects no certificate replay covers
   (they are marked so in their provenance note, `Recheck.uncertifiedProvenance`). -/
   uncertified : Bool := false
+  /-- `--arrays`: bind the pinned `Array`/`ByteArray` constants to the array primitives (rule F6a,
+  `Src.Table.Config.arrays`; lane `src-prims`), from the closure's stored array equations. Off by
+  default until erasure carries F6a (lane `erase-prims`). -/
+  arrays : Bool := false
   /-- `verify-exe --expect-target ADDR`: the target the claim must name. -/
   expectTarget : Option Ixon.Address := none
   /-- `verify-exe --expect-env ADDR`: the environment root the claim must name. -/
@@ -246,7 +250,7 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc off|on|auto] [--cert FILE] [--emit-cert FILE]",
+    "      [--rc off|on|auto] [--cert FILE] [--emit-cert FILE] [--arrays]",
     "      [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert] [--machine] [--stack BYTES] [--region BYTES]]",
     "      [--uncertified --opt | --uncertified --bignat [--bignat-lib FILE] [--opt]]",
@@ -288,6 +292,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--uncertified" :: rest => parseRest { o with uncertified := true } rest
+  | "--arrays" :: rest => parseRest { o with arrays := true } rest
   | "--expect-target" :: a :: rest =>
     match Ixon.Address.fromString a with
     | some t => parseRest { o with expectTarget := some t } rest
@@ -1119,7 +1124,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       let (bytes, tRead) ← timed (readBin closure)
       let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
       pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
-  let cfg := Config.forInput {} inp
+  let cfg := Config.forInput { table := { arrays := o.arrays } } inp
   -- a root whose caller would pass a closure has no meaningful caller: refused
   -- before anything is produced (every producer refuses it too, `produceClosures`)
   if o.command == "compile" then phase .declined (lift fun _ => checkFnParams cfg.names inp.program)
