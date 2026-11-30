@@ -3,7 +3,6 @@ import IxCCAiur.Schedule
 import IxCCAiur.PolyShapeInfer
 import IxCC.Fir.Shape
 import IxCC.Fir.ShapeInfer
-import Std.Data.HashSet
 
 /-! # Typed Representations, Free-Variable Analysis & Demand Linking (`IxCCAiur.TypedRep`)
 
@@ -210,28 +209,53 @@ def repOf (P : Program) (cert : ShapeCert) (feat : Features) : Shape → Rep
   | .data d => if validData P cert d then .data d else .obj
   | _ => .obj
 
-/-- O(V + E) reachability between `DataDecl` entries in `cert.datas` for cycle breaking. -/
+/-- Collect unvisited `.data` neighbors of `fl`, returning `none` immediately if
+`target` is reached, or `some (visited', stack')` otherwise. -/
+private def dataCanReachFields (cert : ShapeCert) (P : Program) (feat : Features)
+    (target : Nat) :
+    List Shape → IxCC.Src.NatSet → List Nat → Option (IxCC.Src.NatSet × List Nat)
+  | [], visited, stack => some (visited, stack)
+  | s :: rest, visited, stack =>
+    match repOf P cert feat s with
+    | .data next =>
+      if next == target then none
+      else if visited.contains next then
+        dataCanReachFields cert P feat target rest visited stack
+      else
+        dataCanReachFields cert P feat target rest
+          (IxCC.Src.NatSet.insert visited next) (next :: stack)
+    | _ => dataCanReachFields cert P feat target rest visited stack
+
+private def dataCanReachCtors (cert : ShapeCert) (P : Program) (feat : Features)
+    (target : Nat) :
+    List (CtorKey × List Shape) → IxCC.Src.NatSet → List Nat →
+      Option (IxCC.Src.NatSet × List Nat)
+  | [], visited, stack => some (visited, stack)
+  | (_, fl) :: rest, visited, stack =>
+    match dataCanReachFields cert P feat target fl visited stack with
+    | none => none
+    | some (visited', stack') => dataCanReachCtors cert P feat target rest visited' stack'
+
+private def dataCanReachWork (cert : ShapeCert) (P : Program) (feat : Features)
+    (target : Nat) : Nat → IxCC.Src.NatSet → List Nat → Bool
+  | 0, _, _ => false
+  | _, _, [] => false
+  | fuel + 1, visited, cur :: rest =>
+    match cert.data? cur with
+    | none => dataCanReachWork cert P feat target fuel visited rest
+    | some D =>
+      match dataCanReachCtors cert P feat target D.ctors visited rest with
+      | none => true
+      | some (visited', stack') => dataCanReachWork cert P feat target fuel visited' stack'
+
+/-- O(V + E) reachability between `DataDecl` entries in `cert.datas` for cycle breaking.
+Uses pure structural recursion and `IxCC.Src.NatSet` (zero `Classical.choice`). -/
 private def dataCanReach (cert : ShapeCert) (P : Program) (feat : Features)
-    (start target : Nat) : Bool := Id.run do
-  if start == target then return true
-  let mut visited : Std.HashSet Nat := ({} : Std.HashSet Nat).insert start
-  let mut stack : List Nat := [start]
-  for _ in [0:(cert.datas.length + 1)] do
-    match stack with
-    | [] => return false
-    | cur :: rest =>
-      stack := rest
-      if let some D := cert.data? cur then
-        for (_, fl) in D.ctors do
-          for s in fl do
-            match repOf P cert feat s with
-            | .data next =>
-              if next == target then return true
-              if !visited.contains next then
-                visited := visited.insert next
-                stack := next :: stack
-            | _ => pure ()
-  return false
+    (start target : Nat) : Bool :=
+  if start == target then true
+  else
+    dataCanReachWork cert P feat target (cert.datas.length + 1)
+      (IxCC.Src.NatSet.insert .leaf start) [start]
 
 /-- Number of constructors of `cert.datas[d]` (0 if absent). -/
 private def dataCtorCount (cert : ShapeCert) (d : Nat) : Nat :=
@@ -294,14 +318,14 @@ private def isCyclicPtrData (P : Program) (cert : ShapeCert) (feat : Features) (
 
 /-- Bounded word width of `DataDecl` `d` treating pointer-boxed cyclic data types as 1 column. -/
 private def postCyclicWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → Std.HashSet Nat → Nat → Nat
+    Nat → IxCC.Src.NatSet → Nat → Nat
   | 0, _, _ => 1
   | fuel + 1, seen, d =>
     if seen.contains d || isCyclicPtrData P cert feat d then 1
     else match cert.data? d with
     | none => 1
     | some D =>
-      let seen' := seen.insert d
+      let seen' := IxCC.Src.NatSet.insert seen d
       let tagW := if D.ctors.length ≤ 1 then 0 else 1
       let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
         if acc > 12 then acc
@@ -323,14 +347,14 @@ private def postCyclicWidthAux (cert : ShapeCert) (P : Program) (feat : Features
 /-- Whether `DataDecl` `d` transitively holds an `.obj` or pointer-boxed cyclic `.data` field
 (provably `false` for pointer-free structs like `DigestWords`, `SplitQuad`, `QuotRem`). -/
 private def dataHasPtrFieldAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → Std.HashSet Nat → Nat → Bool
+    Nat → IxCC.Src.NatSet → Nat → Bool
   | 0, _, _ => false
   | fuel + 1, seen, d =>
     if seen.contains d then false
     else match cert.data? d with
     | none => false
     | some D =>
-      let seen' := seen.insert d
+      let seen' := IxCC.Src.NatSet.insert seen d
       D.ctors.any fun (_, fl) =>
         fl.any fun sh =>
           match repOf P cert feat sh with
@@ -354,9 +378,9 @@ def dataIsPtr (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Boo
     if isIntrinsicListDecl P cert feat d D || isIntrinsicDigestDecl P cert feat D then false
     else if dataIsCyclic P cert feat d then true
     else
-      let w := postCyclicWidthAux cert P feat 4 {} d
+      let w := postCyclicWidthAux cert P feat 4 .leaf d
       if D.ctors.length ≥ 2 then decide (w > 3)
-      else decide (w ≥ 3) && dataHasPtrFieldAux cert P feat 4 {} d
+      else decide (w ≥ 3) && dataHasPtrFieldAux cert P feat 4 .leaf d
 
 /-- The Formal Aiur type of a `Rep` under `(P, cert, feat)` (using `&D<d>` when `dataIsPtr`). -/
 def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
@@ -367,14 +391,14 @@ def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
 
 /-- Bounded, cycle-safe unboxed word width of `DataDecl` `d`, short-circuiting above `12`. -/
 private def dataWordWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → Std.HashSet Nat → Nat → Nat
+    Nat → IxCC.Src.NatSet → Nat → Nat
   | 0, _, _ => 1
   | fuel + 1, seen, d =>
     if seen.contains d then 1
     else match cert.data? d with
     | none => 1
     | some D =>
-      let seen' := seen.insert d
+      let seen' := IxCC.Src.NatSet.insert seen d
       let tagW := if D.ctors.length ≤ 1 then 0 else 1
       let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
         if acc > 12 then acc
@@ -412,7 +436,7 @@ def dataFieldNeedsPtr (P : Program) (cert : ShapeCert) (feat : Features)
           else if nCtors ≥ 2 then 4
           else 0
         thresh > 0 &&
-          dataWordWidthAux cert P feat 4 (({} : Std.HashSet Nat).insert owner) d' > thresh
+          dataWordWidthAux cert P feat 4 (IxCC.Src.NatSet.insert .leaf owner) d' > thresh
   | _ => false
 
 /-! ## Library Linking Tiers -/
