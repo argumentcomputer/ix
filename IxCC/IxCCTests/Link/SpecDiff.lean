@@ -167,7 +167,7 @@ def run (o : Opts) : IO UInt32 := do
       | _ => pure ()
     unless stale.isEmpty do
       IO.eprintln s!"tests-nat-unit: the library changed since the image was produced ({", ".intercalate stale}); \
-        refreeze the closure and run nat-unit write (notes/nat-link.md)"
+        refreeze the closure and run nat-unit write (fixtures/nat-unit/README.md)"
       return 1
     IO.println s!"library sources: unchanged since the image was produced ({manifest})"
   for l in regressProbe L o.totalClock do IO.println s!"regress probe: {l}"
@@ -240,7 +240,7 @@ def run (o : Opts) : IO UInt32 := do
   let specFail := st.specRefuted > 0 || st.totalRefuted > 0
   let totalFail := o.requireTotal && st.totalTimeout > 0
   IO.println s!"tests-nat-unit: {if specFail then "SPEC REFUTED" else if totalFail then "TOTALBIG NOT MET" else "ok"}\
-    {if !o.requireTotal && st.totalTimeout > 0 then " (TotalBig not required: see the notes)" else ""}"
+    {if !o.requireTotal && st.totalTimeout > 0 then " (TotalBig reported, not required: fixtures/nat-unit/README.md)" else ""}"
   return if specFail || totalFail then 1 else 0
 
 def main (args : List String) : IO UInt32 := do
