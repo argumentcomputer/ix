@@ -1,11 +1,12 @@
-# Certified Lean-to-Formal-Aiur Compiler (`IxCCAiur`) & Multi-Endpoint Compression
+# Certified Lean-to-Formal-Aiur Compiler (`IxCCAiur`), Single-Source `IxVM` & Multi-Endpoint Compression
 
-Status: current, 2026-11-26.
+Status: current, 2026-11-27.
 
 This document describes the architecture, soundness chain, frontend contract,
-certified optimization passes, multi-endpoint compression pipeline, and
-measured CPU performance of `IxCCAiur` and its certified `SingleCircuit`
-(Endpoint 1) and `BLS12-381` (Endpoint 2) extensions.
+certified optimization passes, single-source `IxCK` → `IxVM::verify_claim`
+compilation, multi-endpoint compression pipeline, and measured CPU performance
+of `IxCCAiur` and its certified `SingleCircuit` (Endpoint 1) and `BLS12-381`
+(Endpoint 2) extensions.
 
 Package-level CLI and module reference: [IxCCAiur/README.md](../IxCCAiur/README.md).
 Existing L3 BN254 pipeline architecture: [aiur-compression-architecture.md](aiur-compression-architecture.md).
@@ -26,15 +27,19 @@ certifying the compiler pipeline itself:
    persistent sidecar environment extension, **Ixon content addresses are
    strictly invariant** under circuit annotations.
 2. **IxCC front-half recheck** (`IxCC.Recheck.ingress` / `frontAuto`,
-   `produceFir`, canonical relevance check, `Recheck.runFir`) compiles the
-   closure to `IxCC.Fir.Program` and checks its front-half certificate.
+   `produceFir`, canonical relevance check with `classifyDomain` depth `64`,
+   certified `Anf.Specialize.Def.pap` partial-application tracking, configurable
+   `Recheck.Config.maxBackWork`, and `Recheck.runFir`) compiles the closure to
+   `IxCC.Fir.Program` and checks its front-half certificate.
 3. **IxCCAiur certified lowering & optimization** lowers `IxCC.Fir.Program` to
    `Aiur.Modules.Program` over Goldilocks, BN254 `Fr`, or BLS12-381 `Fr` via a
    chain of proved passes (`GuessLower`, `TypedLower` + `Peephole`,
    `InlineFuse`, `PartialEval`, `FieldLower`, `CompressionIntrinsics`,
    `WitnessIO`), verifies the prepared world (`TypedWorld.check`), and compiles
    the circuits with `Aiur.Optimized` (+ optional `DegreeBudget`).
-4. **Formal Aiur certified backends (100% Go-free Pure Ix)** lower the exported `.ixa` program to:
+4. **Formal Aiur certified backends (100% Pure Ix: Lean + Rust + Ix-CUDA)** lower the exported `.ixa` program to:
+   - **Single-source `IxVM::verify_claim` STARK** (`ixvm-proof --pin --advice --controls`,
+     `ix-prover wrap-check` for `CompressWrap`, and Endpoint 1 `single_circuit_prove --ixvm-io`),
    - **Multi-chip Goldilocks STARK** (`ixcc_prove`),
    - **Endpoint 1: Single-circuit (`num_circuits == 1`) Goldilocks STARK**
      (`Aiur.Tiling.SingleCircuit`, optional `Aiur.Tiling.VectorRom`,
@@ -56,8 +61,8 @@ importing both `IxCC` and `Aiur`.
 
 ## 2. End-to-end soundness chain and trust surface
 
-Every headline theorem in `IxCCAiur` is pinned in
-`IxCCAiur/IxCCAiur/Audit.lean` via `#guard_msgs` signature checks and
+Every headline theorem in `IxCCAiur` (including `IxCCAiur.IxVM.Soundness`) is
+pinned in `IxCCAiur/IxCCAiur/Audit.lean` via `#guard_msgs` signature checks and
 `#print axioms` checks, and the full transitive project import closure of
 `IxCCAiur`, `IxCCAiur.Compression`, and `IxCCAiur.Examples` is independently
 replayed through Lean's kernel in CI via:
@@ -69,14 +74,19 @@ lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \
   --tree IxCCAiur/Examples:IxCCAiur.Examples
 ```
 
+The additive certified `IxCK` fast-checker audits
+(`IxCK.Kernel.Audit.{RebaseAudit, SilentAudit, IndexedAudit, TrieAudit,
+FinalAudit}`) are independently replayed in the `certified-kernel` CI job.
+
 | Layer | Proved theorems (Lean 4 standard axioms only) |
 |---|---|
-| Front-half compilation | `IxCC.Recheck.runFir` (`IxCC.Recheck.sound`, `IxCC.Fir.Proof.*`) |
+| Front-half compilation | `IxCC.Recheck.runFir` (`IxCC.Recheck.sound`, `IxCC.Fir.Proof.*`, `IxCC.Anf.Proof.Spec.*` with `Def.pap`, `IxCC.Src.Relevance.Proof.ModeEq`) |
 | Base lowering & gadgets | `Backward.eval_code_sound`, `Gadgets.{pAdd,pSub,pMul,divmod,pDiv,pMod,pPred,pLand,pLor,pXor,pBeq,wDivmod}_sound`, `Compose.accepted_nat_backward`, `Progress.accepted_nat`, `Instance.accepted_nat` |
 | Typed unboxed lowering & peephole | `TypedWorld.{u8ByteSpec_of_check,u32Contracts_of_check}`, `TypedGadgets.U32Contracts.ofCheck`, `Peephole.evalExpr_*_sound`, `TypedBackward.{typedLoweredWorld_of_check_all,typed_backward_sound,typed_circuit_sound,typed_circuit_sound_goldilocks}`, `TypedClaim.{typed_accepted_nat,typed_accepted_enum}` |
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
-| Compression I/O & ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
-| Artifact certificate | `CompiledCert.{Cert,TypedCert}` composing `IxCCAiur` with `Aiur.Audit` |
+| Compression & IxVM I/O / ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,ixvmIOWorld_of_check,ixvmIOWorld_of_blake3,ixvmIo_read_claim_sound,ixvmIo_read_info_sound,ixvmIo_read_tag_sound,ixvmIo_read_stream_sound,streamToDataByteList_sound,dataByteListToStream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
+| Artifact certificates | `CompiledCert.{Cert,TypedCert,AliasedTypedCert}` (`AliasedTypedCert.{evalFn_alias_of_checkMemo,accepted_assertOk_nat}`) composing `IxCCAiur` with `Aiur.Audit` |
+| Single-source `IxCK` → `IxVM` bridge | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,verifyClaim_kernel_sound,typedCert_ixvm_general_sound,typedCert_ixvm_slice_sound,aliased_ixvm_entry_sound,aliasedTypedCert_ixvm_general_sound,aliasedTypedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_verifyClaim_sound}` composing `CompiledCert` directly with unmodified `Ix.Kernel.Cached.AcceptsRef.{strongModel,model_values,no_proof_of_False}` and `Ix.Kernel.Model.no_proof_of_Empty_pure` |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
 ### What stays outside the Lean proof boundary
@@ -106,12 +116,16 @@ strictly inside `open scoped Ix.Circuit`:
 - **Zero `TokenTable` pollution:** Every attribute name, representation tag,
   and `checked def` keyword uses `nonReservedSymbol`, adding zero global parser
   tokens.
-- **Zero Ixon address mutation:** Attributes write only to
-  `Ix.Compile.CircuitContract.circuitAttrExtension` (`SimplePersistentEnvExtension`)
-  without modifying any `Lean.ConstantInfo`. Removing `open scoped Ix.Circuit`
-  and all `@[circuit_*]` attributes produces bit-for-bit identical Ixon
-  addresses (verified on `MultiStarkV6Pure`: 5,409/5,409; `CompressWrapPure`:
-  380/380; `KzgPackedPure`: 270/270).
+- **Zero Ixon address mutation & out-of-band schedules:** Attributes write only
+  to `Ix.Compile.CircuitContract.circuitAttrExtension`
+  (`SimplePersistentEnvExtension`) without modifying any `Lean.ConstantInfo`.
+  Removing `open scoped Ix.Circuit` and all `@[circuit_*]` attributes produces
+  bit-for-bit identical Ixon addresses (verified on `MultiStarkV6Pure`:
+  5,409/5,409; `CompressWrapPure`: 380/380; `KzgPackedPure`: 270/270). Post-hoc
+  `attribute [circuit_*]` directives can also be placed in a separate sidecar
+  module (such as `IxCCAiur/IxCCAiur/IxVM/Schedule.lean`) to schedule
+  unmodified libraries (`IxCK/**`) with zero source edits and zero Ixon
+  address mutation.
 - **Deterministic sidecars:** `ix compile --circuit-schedule-out SCHEDULE.json`
   emits `"ixcc/circuit-schedule/1"` keyed by Ixon content address, and
   `--circuit-guesses-out GUESSES.json` emits Tier-2 guess metadata.
@@ -128,7 +142,7 @@ strictly inside `open scoped Ix.Circuit`:
 | `@[circuit_range_table small\|pair\|auto]` | Selects 256-row `U8Byte` table, 65,536-row `UInt8` pair table, or automatic selection. |
 | `@[circuit_static]` | Explicitly forces compile-time partial evaluation of a function (see §5 ergonomics note). |
 | `@[circuit_repr(field\|u32\|u64\|limbs k b\|flat_array n\|word_stream)]` | Advisory data-representation directive. |
-| `@[circuit_intrinsic "name"]` | Binds a pure Lean reference function to a certified backend intrinsic (`field.*`, `goldilocks.*`, `blake3.*`, `stark.io.*`, `kzg.io.*`). `Driver.intrinsicAddresses` automatically shields intrinsic definitions from ANF inlining so `FieldLower` / `CompressionIntrinsics` match them cleanly. |
+| `@[circuit_intrinsic "name"]` | Binds a pure Lean reference function to a certified backend intrinsic (`field.*`, `goldilocks.*`, `blake3.*`, `stark.io.*`, `kzg.io.*`, `ixvm.io.*`). `Driver.intrinsicAddresses` automatically shields intrinsic definitions from ANF inlining so `FieldLower` / `CompressionIntrinsics` match them cleanly. |
 | `@[circuit_split_fastpath]` | Marks a function for `C3` fast-path / cold-path chip splitting (`Aiur.Optimized.Split`). |
 | `@[circuit_guess checker soundThm [completeThm]]` | Post-hoc Tier-2 non-deterministic witness linkage matching `IxCC.Src.Table.Guess.checkGuess`. |
 | `checked def f (x : T) : R := hint body where check pred by <soundness> [complete by <completeness>]` | Desugars to ordinary `def f`, `def f.check`, `theorem f.check_unique`, optional `theorem f.check_complete`, and registers a `CircuitGuessSpec` sidecar. |
@@ -163,20 +177,27 @@ Production compression verifiers receive proof, key, and claims bytes as
 prover-supplied witness streams rather than public inputs. `WitnessIO` adds:
 
 - Plain Formal Aiur ingress modules `StarkIO` (`stark.io.info`, `stark.io.read1`,
-  `stark.io.read8`) and `KzgIO` (`kzg.io.length`, `kzg.io.read4`,
-  `kzg.io.read1`, `kzg.io.div`), matching `MultiStark`'s exact host channels
-  and validating every byte/word through `UInt8::from_field` / `UInt32::from_fields`.
+  `stark.io.read8`), `KzgIO` (`kzg.io.length`, `kzg.io.read4`,
+  `kzg.io.read1`, `kzg.io.div`), and `IxVMIO` (`IxVMIO::{read_byte_stream,
+  read_stream, read_claim, read_info, read_tag, stream_nil, stream_cons,
+  stream_step}` over the production IxVM channels `ixvm.io.{claim, info, read,
+  tag}`), validating every byte/word through `UInt8::from_field` /
+  `UInt8::from_fields` / `UInt32::from_fields` and 56-bit `bytes_le` checks.
+- Certified `Prog::D<id>` (`ByteList`) ↔ `Bytes::Stream` conversion adapters
+  (`streamToDataByteList_sound`, `dataByteListToStream_sound`,
+  `ixvmIOWorld_of_check`, `ixvmIOWorld_of_blake3`) bridging pure Lean byte
+  lists cleanly to `IxVMIO` and `Aiur.Library.Blake3`.
 - **Existential NP soundness** (`witness_stream_exists`, `witness_wrapper_sound`,
-  `witness_wrapper_assertOk_sound`): independent of the untrusted host oracle,
-  any finite `EvalFn` derivation of a wrapper entry accepting public input `pub`
-  implies the existence of finite, valid byte streams `ws : List (List UInt8)`
-  satisfying the inner backward-sound verifier predicate.
+  `witness_wrapper_assertOk_sound`, `ixvmIo_read_{claim,info,tag,stream}_sound`):
+  independent of the untrusted host oracle, any finite `EvalFn` derivation of a
+  wrapper entry accepting public input `pub` implies the existence of finite,
+  valid byte streams `ws : List (List UInt8)` satisfying the inner
+  backward-sound verifier predicate.
 
-### Compression intrinsics & `--entry-name` / `--assert-ok` ABI (`IxCCAiur.CompressionIntrinsics`)
+### Compression & IxVM intrinsics and `--entry-name` / `--assert-ok` ABI (`IxCCAiur.CompressionIntrinsics`)
 
 To avoid unintended intrinsic rewriting on ordinary programs, non-field
-compression intrinsics in `Driver.lean` are strictly opt-in via explicit CLI
-flags:
+intrinsics in `Driver.lean` are strictly opt-in via explicit CLI flags:
 
 - `--field-lower`: lowers `@[circuit_intrinsic "field.*"]`
   (`add`, `sub`, `mul`, `neg`, `inv`, `div`, `is_zero`, `eq`) to native ambient
@@ -186,13 +207,16 @@ flags:
   over BN254 or BLS12-381 (backed by `bls12381_emulated_product_bound` and
   `bls12381_emulated_reduction_bound` proving zero ambient wrap-around).
 - `--link-blake3`: links `Aiur.Library.Blake3` (certified by `Blake3Spec`) and
-  enables `blake3.{compress_init,hash,pack_digest}`.
-- `--witness-io`: links `StarkIO`/`KzgIO` and enables `stark.io.*` / `kzg.io.*`.
+  enables `blake3.{compress_init,hash,hash_words,pack_digest}`.
+- `--witness-io`: links `WitnessIO` (`StarkIO`, `KzgIO`, and `IxVMIO`) and
+  enables `stark.io.*`, `kzg.io.*`, and `ixvm.io.{read_claim,read_channel,read_tag,read_stream}`.
 - `--entry-name NAME [--assert-ok]`: exports `Prog::main0` under an exact
-  stage-compatible entry name (e.g., `CompressWrap::verify_root`,
-  `CompressNarrowFixed::step_v1`, `CompressFinalNarrow::verify_accumulator_v1`),
-  optionally asserting `result == 1` and returning unit `()`, certified by
-  `aliasEntry_sound`.
+  stage- or IxVM-compatible entry name (e.g., `IxVM::verify_claim`,
+  `CompressWrap::verify_root`, `CompressNarrowFixed::step_v1`,
+  `CompressFinalNarrow::verify_accumulator_v1`), optionally asserting
+  `result == 1` and returning unit `()`, certified by
+  `aliasEntry_sound` / `aliasEntry_sound_of_check` and
+  `CompiledCert.AliasedTypedCert`.
 
 ---
 
@@ -241,7 +265,106 @@ flags:
 
 ---
 
-## 6. Multi-endpoint compression architecture
+## 6. Single-source `IxCK` → `IxVM::verify_claim` circuit
+
+Rather than maintaining a separate hand-written Aiur circuit alongside an
+external multi-layer refinement proof, `IxCCAiur` compiles the certified `IxCK`
+kernel directly to the exact `IxVM::verify_claim` ABI:
+
+### Out-of-band zero-TCB architecture (`IxCCAiur/IxCCAiur/IxVM/`)
+
+- **Unmodified core admission + additive certified fast-checker (`IxCK/Kernel/`):**
+  The host admission pipeline (`Ix.Kernel.Admission.checkBytes`,
+  `Ix.Kernel.Cached.checkDecls`, `Ix.Kernel.Audit.Roots`) is untouched; all
+  `Std.HashMap`, `USize`, `withPtrEq`, and `Squash.lift` fast-paths remain
+  behind `@[csimp]`. Purely additive helper lemmas (`getAppArgsFast`,
+  `Key.isTrustCompiler`, `Role.toIdx`) plus additive radix-trie/final-env
+  fast-checker modules (`IxCK/Kernel/{Env,Checker,Verify}/`) are proved sound
+  back to the reference kernel under `[propext, Classical.choice, Quot.sound]`
+  only and verified by `lake run check-kernel --with-model` plus 5 standalone
+  `leanchecker` audit roots (`IxCK.Kernel.Audit.{RebaseAudit, SilentAudit,
+  IndexedAudit, TrieAudit, FinalAudit}`).
+- **Out-of-band `Schedule.lean` (0 Ixon address mutation):**
+  `IxCCAiur/IxCCAiur/IxVM/Schedule.lean` applies `open scoped Ix.Circuit`
+  post-hoc `attribute [circuit_inline]`, `attribute [circuit_noinline]`, and
+  `attribute [circuit_intrinsic "ixvm.io.*" | "blake3.*"]` directives to
+  `IxCCAiur.IxVM.*` and `Ix.Kernel`. `Schedule.lean` is omitted from
+  `IxCCAiur/lakefile.toml`'s default `roots` (and built explicitly as
+  `IxCCAiur.IxVM.Schedule` in CI for full-closure `Scripts/KernelReplay.lean`),
+  leaving every Ixon content address bit-for-bit invariant.
+- **First-order wire & claim decoder (`Wire.lean`, `IxonWire.lean`, `ClaimVerify.lean`, `Entry.lean`):**
+  Pure monomorphic ADTs (`ByteList`, `NatList`, `DigestWords`, `WConstant`,
+  `WExpr`, `WUniv`) decode canonical Ixon v5 constants, list-based `RoleTable`s,
+  and Merkle `AssumptionTree`s without `EStateM`, `Std.HashMap`, or `USize`.
+  `ClaimVerify.lean` implements all 6 valid claim variants (`3 = Eval`,
+  `4 = Check`, `5 = CheckEnv`, `6 = Reveal`, `7 = Contains`, `10 = Binding`),
+  unconditionally rejects retired variant `9`, and delegates typing/reduction
+  directly to certified `Ix.Kernel` fast-checker and reference entrypoints.
+  `Fixtures.lean` (built automatically in CI via `IxCCAiur/lakefile.toml`
+  `roots`) exercises 82 positive and negative `#guard` tests on real
+  `IxCK.Fixtures.IxonFixtures` constants sealed under pure-Lean BLAKE3
+  (including forged proofs of `False`, tampered BLAKE3 digests, and retired
+  variant `9`).
+- **End-to-end soundness (`Soundness.lean` pinned in `IxCCAiur.Audit`):**
+  Composes `CompiledCert.TypedCert` / `CompiledCert.AliasedTypedCert`
+  (`accepted_assertOk_nat`), `CompressionIntrinsics.aliasEntry_sound_of_check`,
+  and `TypedClaim.typed_entry_source_sound_checked` directly with `IxCK`
+  capstones (`Ix.Kernel.Cached.AcceptsRef.{strongModel, model_values,
+  no_proof_of_False}`, `Ix.Kernel.Model.no_proof_of_Empty_pure`,
+  `AcceptsRefUnder`, `runCertifiedKernelTrie_bundle`,
+  `runInterleavedCircuit_bundle`, and `verifyCheckCircuit_selfContained_sound`)
+  into `KernelAcceptedBundle` / `KernelModelBundle`. Every theorem depends
+  strictly on `[propext, Classical.choice, Quot.sound]` (zero `sorry`) and is
+  verified by full-closure `Scripts/KernelReplay.lean` and
+  `lake -d IxCCAiur env leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness`.
+
+### Certified `IxCC` middle-end extensions
+
+Compiling the real certified kernel required three small, fully proved
+extensions in `IxCC/` (verified under `IxCCCorrect`, `IxCCTests.Proofs`,
+`IxCCTests.Recheck.Hostile`, and `check-build-graph` with 7,934 exact axiom
+assertions across 1,199 production modules):
+
+- **`IxCC.Anf.Specialize.Def.pap`:** tracks under-saturated partial applications
+  during certified specialization (`P4`) with full simulation proofs in
+  `IxCC/IxCC/Anf/Proof/Spec/*`, allowing higher-order combinators (`List.foldlM`)
+  and monad dictionaries to specialize without defunctionalization blowup.
+- **`IxCC.Src.Relevance.Check.classifyDomain`:** raised domain sort/type-former
+  inference depth from `16` to `64` (matching `Src/Relevance/Proof/ModeEq.lean`)
+  for deeply nested kernel inductive signatures.
+- **Configurable `Recheck.Config.maxBackWork` & safe `Init` pins:** threads a
+  configurable ANF defunctionalization/back-end work cap (`--max-back-work`,
+  default `2^36` in `ixcc-aiur`) through `Anf.Pipeline`/`Anf.Defun`/`Recheck.RunFir`
+  alongside safe `Init` opaque-by-value pins in `IxCC/IxCC/Src/Pinned.lean`.
+
+### Drop-in Rust ABI, pin checking, controls & `CompressWrap`
+
+- **Exact wire-for-wire ABI:** Export `IxVM::verify_claim` takes 8 flat
+  Goldilocks `Field` inputs (`d0..d7` = LE `u32` words of `BLAKE3(claim_bytes)`),
+  returns unit `()` (`--entry-name IxVM::verify_claim --assert-ok`), and emits
+  claim row `[1, fn_idx, d0..d7]`.
+- **`crates/ixvm` & `crates/ix-prover` integration:** `crates/ixvm/src/{lib,pin,proof}.rs`
+  and `crates/ix-prover/src/system.rs` register `ixcc.divmod`, `ixcc.divmod64`,
+  and Tier-2 `"ixcc.guess.*"` advice channels alongside `ixvm.io.{claim,info,read,tag}`
+  (exercised in `crates/ixvm/tests/compiled_abi.rs`). `ixvm-proof` adds:
+  - `--pin PACKAGE.ixa.pin.json` (`"ixcc-aiur-pin/1"` fail-closed check of
+    `package_blake3`, `program_blake3`, byte lengths, embedding, and entry),
+  - `--advice ADVICE.ixa` (`--tamper-hint CHANNEL`) and `--args w0,...,w7`,
+  - `--controls` (perturbs all 8 public digest words, tampers exact queried
+    witness-stream offsets recorded by `ReadChannelObserver` across multi-entry
+    channels while marking unqueried channels `skipped_unqueried`, tampers guess
+    advice, and injects `divmod64` lies).
+- **`CompressWrap` & Endpoint 1 compatibility:** `ix-prover wrap-check KEY.bin
+  CLAIMS.bin PROOF.bin` validates compiled `IxVM` proofs and `.vk`/`.claims`
+  sidecars directly through `stark_verifier::compress_wrap::Input::from_bytes`
+  (plus tampered-claim, wrong-key-pin, and tampered-proof negative controls).
+  `single_circuit_prove --ixvm-io INPUT.ixi --pin --controls` proves and
+  verifies compiled `IxVM` artifacts exported via `wide_export --goldilocks
+  --single-circuit --pow2-rows`.
+
+---
+
+## 7. Multi-endpoint compression architecture
 
 ### Endpoint 1: Single-circuit (`num_circuits == 1`) Goldilocks STARK
 
@@ -341,11 +464,26 @@ completely removed (**0 `.go` files** in the repository):
 
 ---
 
-## 7. Measured CPU benchmarks & relative comparisons
+## 8. Measured CPU benchmarks & relative comparisons
 
 All figures below were measured on the 64-core Linux CPU host (no GPU attached;
 full GPU pipeline benchmarks for compiled vs. hand-written L3 stages are
 pending GPU host availability).
+
+### Single-source `IxCK` → `IxVM::verify_claim` vs. hand-written `IxVM` (live CPU STARK)
+
+All multi-chip runs use identical `claims.ixt` `.ixi` witness inputs at 276-bit
+security (1 shard) with `ixvm-proof --pin --controls` and `ix-prover wrap-check`
+(`CompressWrap`, `claim_rows: 1`, `claim_words: 10`).
+
+| Target & Workload | Active / Total Circuits | Active S1 Cols | S1 Words | Exec / Tracegen | Prove / Verify (CPU) | Proof Size / Peak RSS | Parity, `CompressWrap` & Controls |
+|---|---|---:|---:|---|---|---|---|
+| **`Entry.verifyContains`** (`verifyContains.ixa`, `claims.ixt` `"Claim Contains (synthetic 3-leaf)"`) | 41 / **45** | **2,841** *(3,225 tot)* | **573,592 (-6.1%)** | 2.79 / **6.42 ms** | **164.4 / 20.7 ms** *(-3.8% verify)* | **4.95 MB (-7.1%)** / **300.9 MB (-45.6%)** | `CompressWrap` PASS, wrong-pin rejected, `--controls` ch0+ch1 rejected |
+| Hand-written `IxVM` baseline (`ixvm-e902...ixa`, same `contains.ixi`) | 33 / 243 | 3,157 *(13,402 tot)* | 610,570 | 1.56 / 6.60 ms | 149.7 / 21.5 ms | 5.33 MB / 553.2 MB | Baseline |
+| **`Entry.verifyContains` Endpoint 1 Single-Circuit** (`wide_export --goldilocks --single-circuit --pow2-rows`, `single_circuit_prove --ixvm-io`) | **1** *(42 tables → 131,072 × 2,736 main, 6,161 constr, 848 lkp, `q_deg=4`)* | 2,736 main *(66 fixed, 1,272 S2)* | — | — | **10,232.9 / 22.75 ms** | **4.87 MB (`4.64 MiB`)** / 16.49 GB | `verified: true`, `--pin` PASS, `--controls` PASS (`forged_output`, `tampered_main`, `tampered_fixed`, 2/2 ch0+ch1 streams) |
+| **`Entry.verifyReveal`** (`verifyReveal.ixa`, `case_16`: `Claim Reveal Defn (kind+safety+asserts)`, initial `560`-chip export; `Def.pap` compiler pass reduced chip count to `319–383` chips) | 145 / 573 | 22,245 | 1,164,908 | 51.96 / 6.75 ms | **381.9 / 85.4 ms** | 28.53 MB / 952.2 MB | **11/11 `claims.ixt` parity** (7/7 accept, 4/4 reject), `CompressWrap` PASS, `--pin` PASS, `--controls` PASS (8/8 claims, ch0 off `0` + ch2 off `1,054,817`) |
+| Hand-written `IxVM` baseline (same `case_16.ixi`) | 62 / 243 | 4,529 | 633,818 | 2.11 / 6.61 ms | 175.3 / 30.2 ms | 7.56 MB / 573.6 MB | Baseline (`--controls` PASS at exact same ch0 `0` + ch2 `1,054,817` offsets) |
+| **`Entry.verifyClaim`** (full all-variant `IxCK` kernel verifier, `verifyClaim.ixa`) | *pending final live export* | *pending* | *pending* | *pending* | *pending* | *pending* | `IxCCAiur.IxVM.Fixtures` 82/82 `#guard`s, `Scripts/KernelReplay.lean` & `leanchecker IxCCAiur.IxVM.Soundness` PASS; full-circuit GPU benchmark numbers pending final suite |
 
 ### Pure Lean compiled circuits vs. hand-written baselines & optimizer impact
 
@@ -375,4 +513,4 @@ pending GPU host availability).
 | Implementation | Binary / Proof Size | Prove / Verify | EVM / Cross-Verification |
 |---|---|---|---|
 | Pure Rust `aiur_backend::groth16` (`groth16_fermat_demo`, dev setup) | **256 B** EVM proof (`< 262 B` margin note!) / **128 B** compressed | **`1.37–1.91 ms`** prove / **`2.17 ms`** verify | **`195,418` gas** raw / **`199,785` gas** via `IxGroth16Verifier.sol`, 9/9 EVM controls rejected |
-| Certified `IxCC` Standalone x86-64 ELF (`Groth16X86.lean`, `--rc off --exe --machine --embed-cert`, 0% Rust/Go/C/libc) | **219 KB** static stripped ELF (`ixcc verify-exe` VERIFIED) | **`210 ms`** full dev setup + prove + verify / **`40 ms`** verify | **Live cross-verified W6-B's exact 256 B Rust+EVM Fermat proof (`40 ms`, 5/5 neg controls rejected)** |
+| Certified `IxCC` Standalone x86-64 ELF (`Groth16X86.lean`, `--rc off --exe --machine --embed-cert`, 0% Rust/C/libc) | **219 KB** static stripped ELF (`ixcc verify-exe` VERIFIED) | **`210 ms`** full dev setup + prove + verify / **`40 ms`** verify | **Live cross-verified the exact 256 B Rust+EVM Fermat proof (`40 ms`, 5/5 neg controls rejected)** |

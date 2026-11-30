@@ -194,9 +194,11 @@ Ix consists of the following core components:
   verification in `IxCCAiur/Compression/Groth16X86.lean`), and
   [IxCCAiur](IxCCAiur/README.md), which compiles annotated Lean 4 programs
   (`open scoped Ix.Circuit`) from `IxCC` FIR directly to Formal Aiur circuits
-  across Goldilocks, BN254 `Fr`, and BLS12-381 `Fr` with a 100% zero-Go
-  Rust/CUDA/Solidity proving stack
-  ([compiler & compression guide](docs/ixcc-aiur-compiler.md)).
+  across Goldilocks, BN254 `Fr`, and BLS12-381 `Fr` — including single-source
+  `IxCK` → `IxVM::verify_claim` compilation (`IxCCAiur/IxCCAiur/IxVM/`) over
+  the unmodified `IxCK` admission pipeline plus additive certified fast-checker
+  audits (`IxCK/Kernel/Audit/`) — on a 100% pure-Ix Rust/CUDA/Solidity proving
+  stack ([compiler & compression guide](docs/ixcc-aiur-compiler.md)).
 - The IxVM (not yet released), which implements reduction and typechecking
   of `ixon` (including ingress and egress from and to binary data).
 - Integration with the [iroh p2p network](https://www.iroh.computer/) so that

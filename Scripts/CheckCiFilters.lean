@@ -5,7 +5,8 @@ import Std.Data.HashSet
 
 Verifies that `.github/workflows/ci.yml`'s `dorny/paths-filter` glob lists cover every
 project source file in the pinned SHA-256 definitional closure manifests, as well as the
-manifest files themselves and the trust-surface root files fenced by `kernel-trust-surface`:
+manifest files themselves, key security-critical Rust/Lean/Solidity paths, and the
+transitive project import closures of CI `leanchecker` roots and compiler/circuit packages:
 
 * `Tests/Fixtures/circuit-composed-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/security-128-closure-manifest.txt` (required) → `refinement:` filter;
@@ -13,7 +14,9 @@ manifest files themselves and the trust-surface root files fenced by `kernel-tru
 * `Tests/Fixtures/aiur-compression-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/compile-correct-closure-manifest.txt` (checked when present) → `kernel:` filter;
 * `Tests/Fixtures/check-bytes-closure-manifest.txt` (checked when present) → `kernel:` filter;
-* `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter.
+* `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter;
+* `IxCC`, `IxCCAiur` (including `IxCCAiur.IxVM.{Soundness,Fixtures,Schedule}`), and
+  `crates/ixvm` compiled-ABI paths → `ixcc:`, `ixcc-aiur:`, `rust:`, and `cuda:` filters.
 
 Usage:
   `lean --run Scripts/CheckCiFilters.lean [--self-test]`
@@ -317,11 +320,16 @@ def selfCheck : IO Unit := do
     ("Models.SetTheory.IxSetTheoryModel.Carneiro", "Models/SetTheory/IxSetTheoryModel/Carneiro.lean"),
     ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean"),
     ("IxKernelBridge.Audit", "Models/KernelBridge/IxKernelBridge/Audit.lean"),
+    ("IxCC", "IxCC/IxCC.lean"),
     ("IxCC.Recheck.Run", "IxCC/IxCC/Recheck/Run.lean"),
+    ("IxCC.Anf.Specialize", "IxCC/IxCC/Anf/Specialize.lean"),
+    ("IxCCTests.Recheck.Artifacts.Fib", "IxCC/IxCCTests/Recheck/Artifacts/Fib.lean"),
     ("IxCCTests.Recheck.Artifacts.Gcd", "IxCC/IxCCTests/Recheck/Artifacts/Gcd.lean"),
     ("IxCCGrounding.Fence", "IxCC/IxCCGrounding/Fence.lean"),
     ("IxCCCorrect.Fence", "IxCC/IxCCCorrect/Fence.lean"),
     ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
+    ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
+    ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
     ("IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur/Compression/CompressWrapSpec.lean"),
     ("IxCCAiur.Examples.MultiStarkV6Pure", "IxCCAiur/Examples/MultiStarkV6Pure.lean")]
   for (modName, want) in expectedPaths do
@@ -429,13 +437,89 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Ix/Compile/FrontEnd.lean", "refinement"),
   ("Ix/CompileCert/Emission.lean", "refinement"),
   ("Ix/LeanIngress/Expr.lean", "refinement"),
-  ("Ix/Sharing/Canon.lean", "refinement")]
+  ("Ix/Sharing/Canon.lean", "refinement"),
+  ("IxCC/IxCC/Anf/Specialize.lean", "ixcc"),
+  ("IxCC/IxCC/Anf/Specialize.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Anf/Defun.lean", "ixcc"),
+  ("IxCC/IxCC/Anf/Defun.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc"),
+  ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc-aiur"),
+  ("IxCCAiur/lakefile.toml", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Wire.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/IxonWire.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/ClaimVerify.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Entry.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Schedule.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Soundness.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/Fixtures.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxonSchedule.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/FuelErase.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/DeadFieldErase.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/SplitFastpath.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/PolyFunSpecialize.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/PolyShapeInfer.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/PtrEqReflect.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/KernelPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/KernelPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BytesPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BytesPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CodecPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CodecPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ContainerPrimSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ContainerPrimLink.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BigNatLower.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BigNatProof.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/Blake3KeyedSpec.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CompressionIntrinsicsProof.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Audit/RebaseAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/SilentAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/IndexedAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/TrieAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/FinalAudit.lean", "kernel"),
+  ("IxCK/Kernel/Checker/EqFast.lean", "kernel"),
+  ("IxCK/Kernel/Checker/EqFast.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/SubstFast.lean", "kernel"),
+  ("IxCK/Kernel/Checker/SubstFast.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/CoreFinal.lean", "kernel"),
+  ("IxCK/Kernel/Checker/CoreFinal.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/FinalCheck.lean", "kernel"),
+  ("IxCK/Kernel/Checker/FinalCheck.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/TrieCheck.lean", "kernel"),
+  ("IxCK/Kernel/Checker/TrieCheck.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Env/FinalEnv.lean", "kernel"),
+  ("IxCK/Kernel/Env/FinalEnv.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Env/KeyTrie.lean", "kernel"),
+  ("IxCK/Kernel/Env/KeyTrie.lean", "ixcc-aiur"),
+  ("Ix/Ixon/CircuitMeta.lean", "host"),
+  ("Ix/Ixon/CircuitMeta.lean", "kernel"),
+  ("Ix/Ixon/CircuitMeta.lean", "ixcc-aiur"),
+  ("Ix/Compile/CircuitContract/Attr.lean", "ixcc-aiur"),
+  ("Ix/Compile/CircuitContract/IxonMeta.lean", "host"),
+  ("Ix/Compile/CircuitContract/IxonMeta.lean", "ixcc-aiur"),
+  ("Scripts/CheckCiFilters.lean", "ixcc-aiur"),
+  ("crates/ixon/src/circuit_meta.rs", "rust"),
+  ("crates/ixon/src/circuit_meta.rs", "cuda"),
+  ("crates/ixvm/src/pin.rs", "rust"),
+  ("crates/ixvm/src/pin.rs", "cuda"),
+  ("crates/ixvm/src/fft.rs", "rust"),
+  ("crates/ixvm/src/fft.rs", "cuda"),
+  ("crates/ixvm/tests/compiled_abi.rs", "rust"),
+  ("crates/ixvm/tests/compiled_abi.rs", "cuda"),
+  ("crates/ix-prover/src/fft_compare.rs", "rust"),
+  ("crates/ix-prover/src/fft_compare.rs", "cuda"),
+  ("crates/ix-prover/src/lazy_assumed.rs", "rust"),
+  ("crates/ix-prover/src/lazy_assumed.rs", "cuda")]
 
 /-- `leanchecker` roots and formal-only modules whose entire transitive project
 import closure must be covered by the corresponding CI filter group. -/
 def transitiveImportChecks : Array (String × String × Array String) := #[
   ("certified-kernel leanchecker roots", "kernel", #[
     "IxCK.Kernel.Audit.Roots",
+    "IxCK.Kernel.Audit.RebaseAudit",
+    "IxCK.Kernel.Audit.SilentAudit",
+    "IxCK.Kernel.Audit.IndexedAudit",
+    "IxCK.Kernel.Audit.TrieAudit",
+    "IxCK.Kernel.Audit.FinalAudit",
     "IxCK.Kernel.Admission.Audit",
     "Ix.Ixon.Authenticated.Audit",
     "Ix.Ixon.BlockOrder.Audit",
@@ -487,12 +571,35 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Tests.Ix.Kernel.ModelLaws"]),
   ("ixcc transitive closure", "ixcc", #[
     "IxCC",
+    "IxCC.Recheck.RunFir",
+    "IxCC.Recheck.Proof.RunFir",
     "IxCCGrounding.Fence",
     "IxCCCorrect.Fence",
     "IxCCTests.Recheck.Audit"]),
   ("ixcc-aiur transitive closure", "ixcc-aiur", #[
     "IxCCAiur",
     "IxCCAiur.Audit",
+    "IxCCAiur.IxVM.Soundness",
+    "IxCCAiur.IxVM.Fixtures",
+    "IxCCAiur.IxVM.Schedule",
+    "IxCCAiur.FuelErase",
+    "IxCCAiur.DeadFieldErase",
+    "IxCCAiur.SplitFastpath",
+    "IxCCAiur.PolyFunSpecialize",
+    "IxCCAiur.PolyShapeInfer",
+    "IxCCAiur.PtrEqReflect",
+    "IxCCAiur.BigNatProof",
+    "IxCCAiur.KernelPrimSpec",
+    "IxCCAiur.KernelPrimLink",
+    "IxCCAiur.BytesPrimSpec",
+    "IxCCAiur.BytesPrimLink",
+    "IxCCAiur.CodecPrimSpec",
+    "IxCCAiur.CodecPrimLink",
+    "IxCCAiur.ContainerPrimSpec",
+    "IxCCAiur.ContainerPrimLink",
+    "IxCCAiur.CompressionIntrinsicsProof",
+    "IxCCAiur.Blake3KeyedSpec",
+    "IxCCAiur.IxonSchedule",
     "IxCCAiur.Main",
     "IxCCAiur.Compression.StarkWire",
     "IxCCAiur.Compression.CompressWrapPure",
