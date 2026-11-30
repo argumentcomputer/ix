@@ -497,4 +497,41 @@ theorem ofLimbs_cons_eqn (x : Nat) (ls : List UInt64) :
     (congrArg (fun t => Nat.add t
       (Nat.mul (nat_lit 18446744073709551616) (ofLimbs (@Array.mk UInt64 ls)))) h)
 
+/-! ## The statements of the source table's entries
+
+The theorems an `arr` entry of the source table binds each primitive with
+(`IxCC.Src.Table.limbsEqnBody`, family `limbs`; `ix compile --array-equations` restates them as
+`IxArrayEquations.NatRep_toLimbs`/`NatRep_ofLimbs`, proved by these): the right-nested
+conjunction of the equations, every universe, application and literal explicit, and no symbol
+beyond the two primitives, the constructors `Array.mk`, `List.nil`, `List.cons`, `Eq`, `Nat.succ`,
+`Nat.div`, `Nat.mod`, `Nat.add`, `Nat.mul` and `UInt64.ofNat` (no `cond` and no `Array.toList`,
+which no table pins). `toLimbs`'s step is stated about any array its quotient's limbs are, so
+that it names no projection; it determines `toLimbs` by strong induction, since every
+`Array UInt64` is an `Array.mk`. -/
+
+/-- **`toLimbs`'s statement in the source table**: zero, and one limb more at a successor. -/
+theorem toLimbs_canon :
+    @Eq.{1} (Array.{0} UInt64) (toLimbs (nat_lit 0)) (@Array.mk.{0} UInt64 (@List.nil.{0} UInt64)) ∧
+    ∀ (m : Nat) (xs : List.{0} UInt64),
+      @Eq.{1} (Array.{0} UInt64) (toLimbs (Nat.div (Nat.succ m) (nat_lit 18446744073709551616)))
+        (@Array.mk.{0} UInt64 xs) →
+      @Eq.{1} (Array.{0} UInt64) (toLimbs (Nat.succ m))
+        (@Array.mk.{0} UInt64 (@List.cons.{0} UInt64
+          (UInt64.ofNat (Nat.mod (Nat.succ m) (nat_lit 18446744073709551616))) xs)) := by
+  refine ⟨rfl, fun m xs h => ?_⟩
+  apply Array.ext'
+  have h2 := toList_toLimbs_of_ne (Nat.succ_ne_zero m)
+  have h3 : (toLimbs (Nat.succ m / limbBase)).toList = xs := congrArg Array.toList h
+  rw [h3] at h2
+  exact h2
+
+/-- **`ofLimbs`'s statement in the source table**: the empty array, and one limb more. -/
+theorem ofLimbs_canon :
+    @Eq.{1} Nat (ofLimbs (@Array.mk.{0} UInt64 (@List.nil.{0} UInt64))) (nat_lit 0) ∧
+    ∀ (x : Nat) (ls : List.{0} UInt64),
+      @Eq.{1} Nat (ofLimbs (@Array.mk.{0} UInt64 (@List.cons.{0} UInt64 (UInt64.ofNat x) ls)))
+        (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
+          (Nat.mul (nat_lit 18446744073709551616) (ofLimbs (@Array.mk.{0} UInt64 ls)))) :=
+  ⟨ofLimbs_nil_eqn, ofLimbs_cons_eqn⟩
+
 end IxCC.NatRep

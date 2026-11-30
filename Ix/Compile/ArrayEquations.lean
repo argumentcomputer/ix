@@ -90,7 +90,38 @@ def theoremText (name : Lean.Name) (univ : Bool) (parts : List String) : String 
   s!"theorem {name}{lv} :\n    {" ∧\n    ".intercalate parts} := by\n  \
     and_intros <;> intros <;> rfl\n"
 
-/-- **The equations, one per bound constant** (the order of `IxCC.Src.ArrConst.all`). -/
+/-- **The representation primitives of arbitrary-precision `Nat`** (IxCC's `IxCC.NatRep.toLimbs`
+and `ofLimbs`; consumer family `limbs`, `IxCC.Src.Table.limbsEqnBody`, bignat lane `nat-src`):
+reached only where the closure holds IxCC's `IxCC.Nat.Rep`, whose theorems `toLimbs_canon` and
+`ofLimbs_canon` state exactly these and prove them (they hold by induction, not by `rfl`). `B` is
+`2^64`. -/
+def natRep : List Equation :=
+  let thm := fun (s : String) => (theoremNamespace ++ "." ++ s).toName
+  let B := "(nat_lit 18446744073709551616)"
+  let arrU64 := "(Array.{0} UInt64)"
+  let mkU := fun (xs : String) => s!"(@Array.mk.\{0} UInt64 {xs})"
+  let nilU := "(@List.nil.{0} UInt64)"
+  let consU := fun (x xs : String) => s!"(@List.cons.\{0} UInt64 {x} {xs})"
+  let text := fun (name : Lean.Name) (stmt proof : String) =>
+    s!"theorem {name} :\n    {stmt} :=\n  {proof}\n"
+  [ { operation := `IxCC.NatRep.toLimbs, theoremName := thm "NatRep_toLimbs",
+      text := text (thm "NatRep_toLimbs")
+        (s!"@Eq.\{1} {arrU64} (IxCC.NatRep.toLimbs (nat_lit 0)) {mkU nilU} ∧\n    " ++
+          s!"∀ (m : Nat) (xs : List.\{0} UInt64), " ++
+          s!"@Eq.\{1} {arrU64} (IxCC.NatRep.toLimbs (Nat.div (Nat.succ m) {B})) {mkU "xs"} → " ++
+          s!"@Eq.\{1} {arrU64} (IxCC.NatRep.toLimbs (Nat.succ m)) " ++
+          mkU (consU s!"(UInt64.ofNat (Nat.mod (Nat.succ m) {B}))" "xs"))
+        "IxCC.NatRep.toLimbs_canon" },
+    { operation := `IxCC.NatRep.ofLimbs, theoremName := thm "NatRep_ofLimbs",
+      text := text (thm "NatRep_ofLimbs")
+        (s!"@Eq.\{1} Nat (IxCC.NatRep.ofLimbs {mkU nilU}) (nat_lit 0) ∧\n    " ++
+          s!"∀ (x : Nat) (ls : List.\{0} UInt64), " ++
+          s!"@Eq.\{1} Nat (IxCC.NatRep.ofLimbs {mkU (consU "(UInt64.ofNat x)" "ls")}) " ++
+          s!"(Nat.add (Nat.mod x {B}) (Nat.mul {B} (IxCC.NatRep.ofLimbs {mkU "ls"})))")
+        "IxCC.NatRep.ofLimbs_canon" } ]
+
+/-- **The equations, one per bound constant** (the order of `IxCC.Src.ArrConst.all`, then
+`natRep`). -/
 def all : List Equation :=
   let thm := fun (s : String) => (theoremNamespace ++ "." ++ s).toName
   let a := fun (op thmName : String) (parts : List String) =>
@@ -139,7 +170,7 @@ def all : List Equation :=
        byteCanon "concatNil", byteCanon "concatCons"],
     b "ByteArray.append" "ByteArray_append"
       [s!"(∀ (xs ys : List.\{0} UInt8), ByteArray.append {mkB "xs"} {mkB "ys"} = {mkB "(@List.append.{0} UInt8 xs ys)"})",
-       byteCanon "appendNil", byteCanon "appendCons"] ]
+       byteCanon "appendNil", byteCanon "appendCons"] ] ++ natRep
 
 /-- The bound constants that have an equation. -/
 def operations : Lean.NameSet := all.foldl (fun s e => s.insert e.operation) {}
