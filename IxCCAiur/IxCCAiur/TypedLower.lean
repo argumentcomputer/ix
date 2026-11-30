@@ -1796,8 +1796,11 @@ def lookupLoaded (loaded : LoadedMap) (x : Var) (d : Nat) : Option String :=
   | some (vx, d') => if d' == d then some vx else none
   | none => none
 
-/-- Whether straight-line continuation `c` projects or scrutinizes `x` before shadowing `x`
-(used to hoist a single `let vx = *nx` load across multi-field projections of `&D<d>`). -/
+mutual
+
+/-- Whether continuation `c` projects or scrutinizes `x` before shadowing `x`
+(recursing into `.case` arms so multi-field projections across branches share a
+single hoisted `let vx = *nx` ROM load). -/
 def codeProjectsVar (x : Var) : Code → Bool
   | .bind y r k =>
     let uses := match r with
@@ -1807,8 +1810,19 @@ def codeProjectsVar (x : Var) : Code → Bool
     else if y == x then false
     else codeProjectsVar x k
   | .jp _ _ _ _ k => codeProjectsVar x k
-  | .case z _ _ => z == x
+  | .case z alts d =>
+    z == x || codeProjectsVarAlts x alts || codeProjectsVarOpt x d
   | _ => false
+
+def codeProjectsVarAlts (x : Var) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => codeProjectsVar x b || codeProjectsVarAlts x rest
+
+def codeProjectsVarOpt (x : Var) : Option Code → Bool
+  | none => false
+  | some c => codeProjectsVar x c
+
+end
 
 /-- Check whether `.bind x r k` should hoist a single `let vx = *nzNm` load for a
 pointer-boxed `.proj z c i` whose continuation `k` also projects or scrutinizes `z`. -/

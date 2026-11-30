@@ -47,6 +47,7 @@ structure Options where
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
+  frontNoInline : Option Bool := none
   pairTable : Bool := false
   stats : Bool := false
   entryName : Option String := none
@@ -73,13 +74,36 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 
 def usage : String :=
   "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
-[--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
+[--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--partial-eval] [--field-lower] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
-[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-embedded-meta] [--no-inline] [--pair-table] [--stats]"
+[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats]"
+
+/-- Apply a named CLI option preset.
+- `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
+  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim
+  --assert-ok --skip-shape-check --front-noinline`), preserving any explicit
+  `--entry-name` / `--front-noinline` / `--no-front-noinline` / `--log-blowup`
+  overrides. -/
+def applyPreset (name : String) (o : Options) : Except String Options :=
+  match name with
+  | "ixvm" =>
+    .ok {
+      o with
+      typed := true
+      inlineFuse := true
+      degreeBudget := true
+      linkBlake3 := true
+      witnessIO := true
+      entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+      assertOk := true
+      skipShapeCheck := true
+      frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+    }
+  | _ => .error s!"unknown --preset '{name}' (expected ixvm)"
 
 def parseNats (s : String) : Except String (List Nat) :=
   (s.splitOn ",").filter (· != "") |>.mapM fun w =>
@@ -89,6 +113,7 @@ def parseNats (s : String) : Except String (List Nat) :=
 
 def parse : List String → Options → Except String Options
   | [], o => .ok o
+  | "--preset" :: name :: rest, o => do parse rest (← applyPreset name o)
   | "--equations" :: path :: rest, o => parse rest { o with equations := some path }
   | "--root" :: name :: rest, o => parse rest { o with root := some name }
   | "--args" :: ns :: rest, o => do parse rest { o with args := some (← parseNats ns) }
@@ -123,6 +148,8 @@ def parse : List String → Options → Except String Options
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
+  | "--front-noinline" :: rest, o => parse rest { o with frontNoInline := some true }
+  | "--no-front-noinline" :: rest, o => parse rest { o with frontNoInline := some false }
   | "--pair-table" :: rest, o => parse rest { o with pairTable := true }
   | "--stats" :: rest, o => parse rest { o with stats := true }
   | "--entry-name" :: name :: rest, o => parse rest { o with entryName := some name }
@@ -492,22 +519,16 @@ def run (o : Options) : IO UInt32 := do
   if embeddedSchedLoaded || !embeddedGuesses.isEmpty then
     IO.println s!"ixon-meta: auto-loaded §7 binary metadata (byAddress {baseSched.byAddress.length}, \
       byFun {baseSched.byFun.length}, groups {baseSched.groups.length}, guesses {embeddedGuesses.length})"
-  let hasPrimIntrinsic :=
-    baseSched.byAddress.any fun (_, fs) =>
-      match fs.intrinsic with
-      | some nm =>
-        nm.startsWith "ixvm.prim." ||
-        nm.startsWith "ixvm.bytes." ||
-        nm.startsWith "blake3.hash_" ||
-        nm.startsWith "ixvm.codec." ||
-        nm.startsWith "ixvm.table." ||
-        nm.startsWith "ixvm.map."
-      | none => false
+  let hasScheduledIntrinsic :=
+    baseSched.byAddress.any fun (_, fs) => fs.intrinsic.isSome
   let intrNoInline :=
-    if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO || hasPrimIntrinsic then
+    if o.fieldLower || o.emulateGoldilocks || o.linkBlake3 || o.witnessIO || hasScheduledIntrinsic then
       Driver.intrinsicAddresses baseSched
     else []
-  let noInlineAddrs := (intrNoInline ++ Driver.noInlineAddresses baseSched).eraseDups
+  let useFrontNoInline := o.frontNoInline.getD embeddedSchedLoaded
+  let noInlineAddrs :=
+    (intrNoInline ++
+      (if useFrontNoInline then Driver.noInlineAddresses baseSched else [])).eraseDups
   let frontOpts : Driver.FrontOptions := {
     maxIxeBytes := o.maxIxeBytes
     maxBackWork := o.maxBackWork

@@ -1449,6 +1449,29 @@ def isNatValShape : Shape → Bool
 def ReflEnv.isKnownNat (fsh : FunShapes) (env : ReflEnv) (x : Var) : Bool :=
   isNatValShape (fsh.var x) || env.natVars.contains x
 
+/-- Whether projecting `(x, c, i)` yields a guaranteed `Nat`-valued shape in `cert`. -/
+def isProjNatVal (P : Program) (cert : ShapeCert) (fsh : FunShapes)
+    (x : Var) (c : CtorKey) (i : Nat) : Bool :=
+  match Fir.Shape.projShape P cert fsh x c i with
+  | some σ => isNatValShape σ
+  | none => false
+
+/-- Check whether two `Arg`s to a reflexive `Nat` comparison (`natBeq`/`natBle`) are
+guaranteed to evaluate to the same `.lit (.nat n)` literal on the diagonal. -/
+def checkReflNatArgPair (fsh : FunShapes) (env : ReflEnv) : Arg → Arg → Bool
+  | .var x, .var y =>
+    env.isEqPair x y && (env.isKnownNat fsh x || env.isKnownNat fsh y)
+  | .lit (.nat n1), .lit (.nat n2) => n1 == n2
+  | .var x, .lit (.nat n) =>
+    match env.findSym? x with
+    | some (.lit (.nat m)) => m == n
+    | _ => false
+  | .lit (.nat n), .var x =>
+    match env.findSym? x with
+    | some (.lit (.nat m)) => m == n
+    | _ => false
+  | _, _ => false
+
 /-- Check if an `Arg` is guaranteed to evaluate in `env`. -/
 def argBound (env : ReflEnv) : Arg → Bool
   | .var u => env.bound.contains u
@@ -1749,15 +1772,15 @@ def checkReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myR
             ltRoot := if isLt then z :: env0.ltRoot else env0.ltRoot
             projs := if x != z then (z, x, c, i) :: env0.projs else env0.projs
             syms := syms'
+            natVars := if isProjNatVal P cert fsh x c i then z :: env0.natVars else env0.natVars
           }
           checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
       | .prim (.word w .toNat) [.var u] =>
         if env.bound.contains u && isWordBoundShape w (fsh.var u) then
           checkReflCode P cert cands myRank fsh retTrue fuel jps' (bindAliasEnv env z u true) k
         else false
-      | .prim op [.var x, .var y] =>
-        if (op == .natBeq || op == .natBle) && env.isEqPair x y &&
-            (env.isKnownNat fsh x || env.isKnownNat fsh y) then
+      | .prim op [a1, a2] =>
+        if (op == .natBeq || op == .natBle) && checkReflNatArgPair fsh env a1 a2 then
           match P.known.boolTrue with
           | some bt =>
             if (P.ctorInfo? bt).isSome then
@@ -1796,6 +1819,7 @@ def checkReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myR
                   bound := z :: env0.bound
                   eqPairs := extraEq ++ env0.eqPairs
                   pureCalls := if x != z then (z, g, x) :: env0.pureCalls else env0.pureCalls
+                  natVars := if isNatValShape (cert.fn g).ret then z :: env0.natVars else env0.natVars
                 }
                 checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
               else false
@@ -2897,14 +2921,92 @@ private theorem ctorInfo?_key {P : Program} {bt : CtorKey} {ci : Fir.CtorInfo}
     simp only [hfind, Option.map_some, Option.some.injEq] at h
     rw [← h]
 
-private theorem evalRhs_natCmp_refl {P : Program} {ρ : Env} {op : IxCC.Lam.Prim}
-    {x y : Var} {n : Nat} {bt : CtorKey} {ci : Fir.CtorInfo}
+private theorem valOk_nat_of_isProjNatVal {P : Program} {cert : ShapeCert} {fsh : FunShapes}
+    {ρ : Env} {x : Var} {c : CtorKey} {i : Nat} {vz : Fir.Val}
+    (hwf : cert.WF) (hEnvOk : EnvOk cert arrEnc fsh ρ)
+    (hr : Fir.evalRhs P ρ (.proj x c i) = .ok vz)
+    (hpnat : isProjNatVal P cert fsh x c i = true) :
+    ∃ n, vz = .lit (.nat n) := by
+  unfold isProjNatVal at hpnat
+  cases hps : Fir.Shape.projShape P cert fsh x c i with
+  | none => simp [hps] at hpnat
+  | some σ =>
+    simp only [hps] at hpnat
+    exact valOk_nat_of_isNatValShape hpnat
+      (Fir.Proof.Shape.rhsSound hwf hEnvOk (Fir.Proof.Shape.projShape_ok hps) hr)
+
+private theorem evalRhs_natCmp_argPair_refl {P : Program} {cert : ShapeCert} {fsh : FunShapes}
+    {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {op : IxCC.Lam.Prim}
+    {a1 a2 : Arg} {bt : CtorKey} {ci : Fir.CtorInfo}
+    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies P cert ρ v0)
     (hop : op = .natBeq ∨ op = .natBle)
-    (hgx : ρ.get? x = some (.lit (.nat n))) (hgy : ρ.get? y = some (.lit (.nat n)))
+    (hpair : checkReflNatArgPair fsh env a1 a2 = true)
     (hbt : P.known.boolTrue = some bt) (hci : P.ctorInfo? bt = some ci) :
-    Fir.evalRhs P ρ (.prim op [.var x, .var y]) = .ok (.ctor ci []) := by
+    Fir.evalRhs P ρ (.prim op [a1, a2]) = .ok (.ctor ci []) := by
+  have hArgs : ∃ n, a1.eval ρ = some (.lit (.nat n)) ∧ a2.eval ρ = some (.lit (.nat n)) := by
+    cases a1 with
+    | erased => simp [checkReflNatArgPair] at hpair
+    | lit l1 =>
+      cases l1 with
+      | str _ => simp [checkReflNatArgPair] at hpair
+      | nat n1 =>
+        cases a2 with
+        | erased => simp [checkReflNatArgPair] at hpair
+        | lit l2 =>
+          cases l2 with
+          | str _ => simp [checkReflNatArgPair] at hpair
+          | nat n2 =>
+            simp only [checkReflNatArgPair, beq_iff_eq] at hpair
+            exact ⟨n1, rfl, by simp [Fir.Arg.eval, hpair]⟩
+        | var x =>
+          simp only [checkReflNatArgPair] at hpair
+          cases hfs : env.findSym? x with
+          | none => simp [hfs] at hpair
+          | some sv =>
+            cases sv with
+            | lit l =>
+              cases l with
+              | str _ => simp [hfs] at hpair
+              | nat m =>
+                simp only [hfs, beq_iff_eq] at hpair
+                obtain ⟨vx, hgx, hrel⟩ := hs.findSym?_rel hfs
+                cases hrel
+                exact ⟨m, by simp [Fir.Arg.eval, hpair], by simp [Fir.Arg.eval, hgx]⟩
+            | var _ | erased | proj _ _ _ | ctor _ _ => simp [hfs] at hpair
+    | var x =>
+      cases a2 with
+      | erased => simp [checkReflNatArgPair] at hpair
+      | lit l2 =>
+        cases l2 with
+        | str _ => simp [checkReflNatArgPair] at hpair
+        | nat n2 =>
+          simp only [checkReflNatArgPair] at hpair
+          cases hfs : env.findSym? x with
+          | none => simp [hfs] at hpair
+          | some sv =>
+            cases sv with
+            | lit l =>
+              cases l with
+              | str _ => simp [hfs] at hpair
+              | nat m =>
+                simp only [hfs, beq_iff_eq] at hpair
+                obtain ⟨vx, hgx, hrel⟩ := hs.findSym?_rel hfs
+                cases hrel
+                exact ⟨m, by simp [Fir.Arg.eval, hgx], by simp [Fir.Arg.eval, hpair]⟩
+            | var _ | erased | proj _ _ _ | ctor _ _ => simp [hfs] at hpair
+      | var y =>
+        simp only [checkReflNatArgPair, Bool.and_eq_true, Bool.or_eq_true] at hpair
+        obtain ⟨vx, vy, hgx, hgy, hkeq⟩ := hs.isEqPair_sound hpair.1
+        rcases hpair.2 with hkx | hky
+        · obtain ⟨n, rfl⟩ := isKnownNat_sound hEnvOk hs hgx hkx
+          cases hkeq
+          exact ⟨n, by simp [Fir.Arg.eval, hgx], by simp [Fir.Arg.eval, hgy]⟩
+        · obtain ⟨n, rfl⟩ := isKnownNat_sound hEnvOk hs hgy hky
+          cases hkeq
+          exact ⟨n, by simp [Fir.Arg.eval, hgx], by simp [Fir.Arg.eval, hgy]⟩
+  obtain ⟨n, h1, h2⟩ := hArgs
   rw [Fir.evalRhs_prim, Fir.evalArgs_cons, Fir.evalArgs_cons, Fir.evalArgs_nil]
-  simp only [Fir.Arg.eval, hgx, hgy, Option.bind_some, Option.map_some,
+  simp only [h1, h2, Option.bind_some, Option.map_some,
     Sem.Result.ofOption, Sem.Result.bind_ok, Fir.primResult, Fir.natArgs]
   rcases hop with rfl | rfl
   · simp [FirFacts.sem_natBeq, Fir.boolVal, hbt, hci]
@@ -3334,7 +3436,9 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                 projs := if x != z then (z, x, ck, i) :: (env.killVar z).projs else (env.killVar z).projs
                 syms := match projSym? env z x ck i with
                         | some sv => (z, sv) :: (env.killVar z).syms
-                        | none => (env.killVar z).syms }).Satisfies
+                        | none => (env.killVar z).syms
+                natVars := if isProjNatVal P cert fsh x ck i then z :: (env.killVar z).natVars
+                           else (env.killVar z).natVars }).Satisfies
                 P cert (ρ.insert z vz) v0 :=
               { hKill with
                 bound := fun w hw => by
@@ -3400,7 +3504,16 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                     simp only [hps] at hp
                     rcases List.mem_cons.mp hp with rfl | hOld
                     · exact ⟨vz, Src.NatMap.get?_insert_self _ _ _, projSym?_sound hs hgx hasx hfsi hps⟩
-                    · exact hKill.syms p hOld }
+                    · exact hKill.syms p hOld
+                natVars := fun w hw => by
+                  dsimp only at hw
+                  split at hw
+                  · rename_i hpnat
+                    rcases List.mem_cons.mp hw with rfl | hOld
+                    · obtain ⟨n, hvzEq⟩ := valOk_nat_of_isProjNatVal hchk.wf hEnvOk hr hpnat
+                      rw [hvzEq]; exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
+                    · exact hKill.natVars w hOld
+                  · exact hKill.natVars w hw }
             obtain ⟨clock, ci, ev, hkc⟩ :=
               ih (shadowJp z jps) _ k (ρ.insert z vz) J hrc hEnvOk' hkOk hs' (hJsat.insert_var z vz)
             exact ⟨clock, ci, by rw [Fir.eval_bind_proj, hr]; exact ev, hkc⟩
@@ -3445,56 +3558,40 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
               cases r1 with
               | cons _ _ => simp [checkReflCode] at hrc
               | nil =>
-                cases a0 with
-                | lit _ | erased => simp [checkReflCode] at hrc
-                | var x =>
-                  cases a1 with
-                  | lit _ | erased => simp [checkReflCode] at hrc
-                  | var y =>
-                    simp only [checkReflCode] at hrc
-                    split at hrc
-                    · rename_i hcond
-                      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcond
-                      cases hbt : P.known.boolTrue with
-                      | none => simp [hbt] at hrc
-                      | some bt =>
-                        simp only [hbt] at hrc
-                        cases hci : P.ctorInfo? bt with
-                        | none => simp [hci] at hrc
-                        | some ci =>
-                          simp only [hci, Option.isSome_some, ↓reduceIte] at hrc
-                          obtain ⟨vx, vy, hgx, hgy, hkeq⟩ := hs.isEqPair_sound hcond.1.2
-                          have hnatXY : ∃ n, vx = .lit (.nat n) ∧ vy = .lit (.nat n) := by
-                            rcases hcond.2 with hkx | hky
-                            · obtain ⟨n, rfl⟩ := isKnownNat_sound hEnvOk hs hgx hkx
-                              cases hkeq
-                              exact ⟨n, rfl, rfl⟩
-                            · obtain ⟨n, rfl⟩ := isKnownNat_sound hEnvOk hs hgy hky
-                              cases hkeq
-                              exact ⟨n, rfl, rfl⟩
-                          obtain ⟨n, rfl, rfl⟩ := hnatXY
-                          have hr := evalRhs_natCmp_refl hcond.1.1 hgx hgy hbt hci
-                          have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-                            (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
-                          have hKill := hs.killVar_sat (z := z) (v := .ctor ci [])
-                          have hs' : ({ env.killVar z with
-                              bound := z :: (env.killVar z).bound
-                              ctorConst := (z, bt) :: (env.killVar z).ctorConst }).Satisfies
-                              P cert (ρ.insert z (.ctor ci [])) v0 :=
-                            { hKill with
-                              bound := fun w hw => by
-                                rcases List.mem_cons.mp hw with rfl | hOld
-                                · exact ⟨.ctor ci [], Src.NatMap.get?_insert_self _ _ _⟩
-                                · exact hKill.bound w hOld
-                              ctorConst := fun p hp => by
-                                rcases List.mem_cons.mp hp with rfl | hOld
-                                · exact ⟨ci, Src.NatMap.get?_insert_self _ _ _, ctorInfo?_key hci⟩
-                                · exact hKill.ctorConst p hOld }
-                          obtain ⟨clock, ci', ev, hkc⟩ :=
-                            ih (shadowJp z jps) _ k (ρ.insert z (.ctor ci [])) J hrc hEnvOk' hkOk hs'
-                              (hJsat.insert_var z (.ctor ci []))
-                          exact ⟨clock, ci', by rw [Fir.eval_bind_prim, hr]; exact ev, hkc⟩
-                    · cases hrc
+                simp only [checkReflCode] at hrc
+                split at hrc
+                · rename_i hcond
+                  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcond
+                  cases hbt : P.known.boolTrue with
+                  | none => simp [hbt] at hrc
+                  | some bt =>
+                    simp only [hbt] at hrc
+                    cases hci : P.ctorInfo? bt with
+                    | none => simp [hci] at hrc
+                    | some ci =>
+                      simp only [hci, Option.isSome_some, ↓reduceIte] at hrc
+                      have hr := evalRhs_natCmp_argPair_refl hEnvOk hs hcond.1 hcond.2 hbt hci
+                      have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+                        (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
+                      have hKill := hs.killVar_sat (z := z) (v := .ctor ci [])
+                      have hs' : ({ env.killVar z with
+                          bound := z :: (env.killVar z).bound
+                          ctorConst := (z, bt) :: (env.killVar z).ctorConst }).Satisfies
+                          P cert (ρ.insert z (.ctor ci [])) v0 :=
+                        { hKill with
+                          bound := fun w hw => by
+                            rcases List.mem_cons.mp hw with rfl | hOld
+                            · exact ⟨.ctor ci [], Src.NatMap.get?_insert_self _ _ _⟩
+                            · exact hKill.bound w hOld
+                          ctorConst := fun p hp => by
+                            rcases List.mem_cons.mp hp with rfl | hOld
+                            · exact ⟨ci, Src.NatMap.get?_insert_self _ _ _, ctorInfo?_key hci⟩
+                            · exact hKill.ctorConst p hOld }
+                      obtain ⟨clock, ci', ev, hkc⟩ :=
+                        ih (shadowJp z jps) _ k (ρ.insert z (.ctor ci [])) J hrc hEnvOk' hkOk hs'
+                          (hJsat.insert_var z (.ctor ci []))
+                      exact ⟨clock, ci', by rw [Fir.eval_bind_prim, hr]; exact ev, hkc⟩
+                · cases hrc
         | call g as =>
           simp only [checkReflCode] at hrc
           cases hcc : checkCandCallArgs cands myRank env g as with
@@ -3595,7 +3692,9 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                               if p.2.1 == g && env.isEqPair x p.2.2 then some (z, p.1) else none) ++
                               (env.killVar z).eqPairs
                           pureCalls := if x != z then (z, g, x) :: (env.killVar z).pureCalls
-                                       else (env.killVar z).pureCalls }).Satisfies
+                                       else (env.killVar z).pureCalls
+                          natVars := if isNatValShape (cert.fn g).ret then z :: (env.killVar z).natVars
+                                     else (env.killVar z).natVars }).Satisfies
                           P cert (ρ.insert z vz) v0 :=
                         { hKill with
                           bound := fun w hw => by
@@ -3642,7 +3741,17 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                               · exact ⟨vz, vx, kg, Src.NatMap.get?_insert_self _ _ _,
                                   by rw [FirFacts.get?_insert_ne ρ vz hne.symm]; exact hgx, hcallg, hpu⟩
                               · exact hKill.pureCalls p hOld
-                            · exact hKill.pureCalls p hp }
+                            · exact hKill.pureCalls p hp
+                          natVars := fun w hw => by
+                            dsimp only at hw
+                            split at hw
+                            · rename_i hgnat
+                              rcases List.mem_cons.mp hw with rfl | hOld
+                              · obtain ⟨n, hvzEq⟩ := valOk_nat_of_isNatValShape hgnat
+                                  (evalCall_valOk hchk hvsOk hcallg)
+                                rw [hvzEq]; exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
+                              · exact hKill.natVars w hOld
+                            · exact hKill.natVars w hw }
                       obtain ⟨krest, ci, ev, hkc⟩ :=
                         ih (shadowJp z jps) _ k (ρ.insert z vz) J hrc hEnvOk' hkOk hs'
                           (hJsat.insert_var z vz)
@@ -4243,15 +4352,15 @@ def diagnoseReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (
             ltRoot := if isLt then z :: env0.ltRoot else env0.ltRoot
             projs := if x != z then (z, x, c, i) :: env0.projs else env0.projs
             syms := syms'
+            natVars := if isProjNatVal P cert fsh x c i then z :: env0.natVars else env0.natVars
           }
           diagnoseReflCode P cert cands myRank fsh retTrue labelOf fuel jps' env' k
       | .prim (.word w .toNat) [.var u] =>
         if env.bound.contains u && isWordBoundShape w (fsh.var u) then
           diagnoseReflCode P cert cands myRank fsh retTrue labelOf fuel jps' (bindAliasEnv env z u true) k
         else some s!"prim-wordToNat(v{u}:{reprStr (fsh.var u)})"
-      | .prim op [.var x, .var y] =>
-        if (op == .natBeq || op == .natBle) && env.isEqPair x y &&
-            (env.isKnownNat fsh x || env.isKnownNat fsh y) then
+      | .prim op [a1, a2] =>
+        if (op == .natBeq || op == .natBle) && checkReflNatArgPair fsh env a1 a2 then
           match P.known.boolTrue with
           | some bt =>
             if (P.ctorInfo? bt).isSome then
@@ -4259,7 +4368,11 @@ def diagnoseReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (
               diagnoseReflCode P cert cands myRank fsh retTrue labelOf fuel jps' env' k
             else some "prim-noBoolTrueInfo"
           | none => some "prim-noBoolTrue"
-        else some s!"prim2({op.name},eq={env.isEqPair x y},sh=({reprStr (fsh.var x)},{reprStr (fsh.var y)}))"
+        else
+          match a1, a2 with
+          | .var x, .var y =>
+            some s!"prim2({op.name},eq={env.isEqPair x y},nat=({env.isKnownNat fsh x},{env.isKnownNat fsh y}),sh=({reprStr (fsh.var x)},{reprStr (fsh.var y)}))"
+          | _, _ => some s!"prim2({op.name},args=({reprStr a1},{reprStr a2}))"
       | .prim op as => some s!"prim({op.name},n={as.length})"
       | .call g as =>
         match checkCandCallArgs cands myRank env g as with
@@ -4292,6 +4405,7 @@ def diagnoseReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (
                   bound := z :: env0.bound
                   eqPairs := extraEq ++ env0.eqPairs
                   pureCalls := if x != z then (z, g, x) :: env0.pureCalls else env0.pureCalls
+                  natVars := if isNatValShape (cert.fn g).ret then z :: env0.natVars else env0.natVars
                 }
                 diagnoseReflCode P cert cands myRank fsh retTrue labelOf fuel jps' env' k
               else

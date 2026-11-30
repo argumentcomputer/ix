@@ -624,17 +624,25 @@ def countJumpsOpt (j : JoinId) : Option Code → Nat
 end
 
 /-- Decide `isInline` for a top-level `Fir` function `f` under `sched`.
-Never inlines recursive functions; under `.auto`, requires either a leaf body
-or at most one static call site so transitive inlining cannot blow up
-exponentially across DAG chains. -/
+Never inlines recursive functions or entry exports; under `.auto`, allows leaf bodies
+up to `sched.inlineMaxNodes` and single-caller non-recursive helpers up to
+`max (sched.inlineMaxNodes * 2 + 32) 128` (zero code duplication). -/
 def shouldInlineFun (P : Program) (sched : CircuitSchedule) (f : FunId) (fd : Fun) : Bool :=
-  match (sched.forFun f).inline with
+  let fs := sched.forFun f
+  match fs.inline with
   | .never => false
   | .always => !isRecursiveFun P f
   | .auto =>
-    if !sched.autoInline || codeSize fd.body > sched.inlineMaxNodes then false
-    else if isRecursiveFun P f then false
-    else isLeafCode fd.body || countFunCalls P f ≤ 1
+    if !sched.autoInline || isRecursiveFun P f || P.exports.contains f then false
+    else
+      let sz := codeSize fd.body
+      if isLeafCode fd.body && sz ≤ sched.inlineMaxNodes then true
+      else if countFunCalls P f ≤ 1 then
+        let lim :=
+          if fs.splitFastpath || fs.group.isSome then sched.inlineMaxNodes
+          else max (sched.inlineMaxNodes * 2 + 32) 128
+        sz ≤ lim
+      else false
 
 /-- Whether `(.jp j [] false body k)` is an explicit outlining wrapper (`k = .jmp j []`)
 emitted by `SplitFastpath` to isolate a heavy arm, bind tail, or switch chunk. -/
@@ -642,19 +650,57 @@ private def isOutlinedJpWrap (j : JoinId) : Code → Bool
   | .jmp j' [] => j == j'
   | _ => false
 
+mutual
+
+/-- Count direct/tail calls in `c` while rejecting any nested `.jp`/`.jmp` (returns
+`none` if a join point or jump appears, preventing transitive exponential inlining). -/
+private def countCallsNoJp : Code → Option Nat
+  | .bind _ r k =>
+    match countCallsNoJp k with
+    | none => none
+    | some n =>
+      match r with
+      | .call .. => some (n + 1)
+      | _ => some n
+  | .jp .. | .jmp .. => none
+  | .tcall .. => some 1
+  | .case _ alts d =>
+    match countCallsNoJpAlts alts, countCallsNoJpOpt d with
+    | some a, some b => some (a + b)
+    | _, _ => none
+  | .ret _ | .trap => some 0
+
+private def countCallsNoJpAlts : List Alt → Option Nat
+  | [] => some 0
+  | .mk _ b :: rest =>
+    match countCallsNoJp b, countCallsNoJpAlts rest with
+    | some a, some b => some (a + b)
+    | _, _ => none
+
+private def countCallsNoJpOpt : Option Code → Option Nat
+  | none => some 0
+  | some c => countCallsNoJp c
+
+end
+
 /-- Decide `isInline` for a lifted join point `(j, isRec, body, k)` under `sched`.
-Explicit outlining wrappers (`k = .jmp j []`) and oversized single-use join points
-(`codeSize body > 2 * sched.inlineMaxNodes`) always remain dedicated non-inline chips
-so outlined switch chunks and large continuations never coalesce into oversized
-circuits; smaller single-use join points inline with zero duplication, and multi-jump
-join points inline only when small and call/jump-free (`isLeafCode`). -/
+Explicit outlining wrappers (`k = .jmp j []`) and recursive join points remain dedicated
+non-inline chips; single-jump join points inline up to `max (4 * sched.inlineMaxNodes) 192`
+with zero duplication; multi-jump join points inline when small and call/jump-free
+(`codeSize ≤ 32 && isLeafCode`), or when `countJumps ≤ 2`, `codeSize ≤ 20`, and `body`
+contains no nested `.jp`/`.jmp` and at most one call. -/
 def shouldInlineJp (sched : CircuitSchedule) (j : JoinId) (isRec : Bool)
     (body k : Code) (splitFastpath : Bool := false) : Bool :=
   if isRec || !sched.autoInline then false
   else if isOutlinedJpWrap j k then false
   else if splitFastpath && codeSize body > 24 then false
-  else (countJumps j k ≤ 1 && codeSize body ≤ 2 * sched.inlineMaxNodes) ||
-       (codeSize body ≤ 32 && isLeafCode body)
+  else
+    let jumps := countJumps j k
+    let sz := codeSize body
+    (jumps ≤ 1 && sz ≤ max (4 * sched.inlineMaxNodes) 192) ||
+    (sz ≤ 32 && isLeafCode body) ||
+    (jumps ≤ 2 && sz ≤ 20 &&
+      match countCallsNoJp body with | some n => n ≤ 1 | none => false)
 
 /-! ## `ShapeInfer` Helper for `IxCCAiur` -/
 

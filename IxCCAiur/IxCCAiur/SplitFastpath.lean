@@ -750,11 +750,11 @@ mutual
 
 /-- Effective AST size remaining inside the enclosing chip after `TypedLower` lifts
 recursive join points, explicit outlining wrappers (`.jp j [] false b (.jmp j [])`),
-and oversized non-inline join points (`b.size > 96`) into separate chips. -/
+and oversized non-inline join points (`b.size > 192`) into separate chips. -/
 private def inChipSize : Code → Nat
   | .bind _ _ k => 1 + inChipSize k
   | .jp j _ isRec b k =>
-    if isRec || isOutlinedJpWrap j k || b.size > 96 then 4 + inChipSize k
+    if isRec || isOutlinedJpWrap j k || b.size > 192 then 4 + inChipSize k
     else 1 + inChipSize b + inChipSize k
   | .case _ alts d => 2 + inChipAltsSize alts + inChipOptSize d
   | .jmp .. | .ret _ | .tcall .. | .trap => 1
@@ -825,9 +825,9 @@ mutual
 private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes : Nat)
     (isExplicit autoSplit : Bool) (bindRun : Nat) : Code → StateM (Nat × Nat) Code
   | .bind x r k => do
-    if autoSplit && bindRun ≥ 72 then
+    if autoSplit && bindRun ≥ 112 then
       let k' ← splitCodeM coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes isExplicit autoSplit 0 k
-      if inChipSize k' > 48 && !isAlreadyTrivialTail k' then
+      if inChipSize k' > 72 && !isAlreadyTrivialTail k' then
         let (nextJ, cnt) ← get
         set (nextJ + 1, cnt + 1)
         return .bind x r (.jp nextJ [] false k' (.jmp nextJ []))
@@ -850,7 +850,7 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
         armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)
       else false
     let caseWeight := 2 + inChipAltsSize alts1 + inChipOptSize d1
-    let autoOutline := autoSplit && caseWeight > 160
+    let autoOutline := autoSplit && caseWeight > 240
     let hotMax := min coldMinSize 28
     -- Hot-first arm partitioning (explicit `@[circuit_split_fastpath]` only): when a mixed
     -- case (≥ 4 arms, unique keys) has both lightweight hot arms (≤ hotMax) and ≥ 2 heavy
@@ -884,7 +884,7 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
             return .case x hotAlts coldWrap
         else
           return .case x hotAlts coldWrap
-    let minArm := if explicitOutline then min coldMinSize 40 else 64
+    let minArm := if explicitOutline then min coldMinSize 40 else 112
     let alts2 ←
       if explicitOutline || autoOutline then outlineHeavyAltsM minArm alts1
       else pure alts1
@@ -926,9 +926,9 @@ approaches Protocol v6's `u16` verifying-key node limit. Validated fail-closed v
 `checkSplitProgram`. Returns `(P', outlinedRegionCount)`. -/
 def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
     (coldMinSize : Nat := 32)
-    (autoSplitFunSize : Nat := 220)
+    (autoSplitFunSize : Nat := 360)
     (maxCaseAlts : Nat := 24)
-    (maxChunkNodes : Nat := 320) : Program × Nat :=
+    (maxChunkNodes : Nat := 440) : Program × Nat :=
   let targets := P.funList.filter fun (fid, fd) =>
     let fs := sched.forFun fid
     fs.intrinsic.isNone &&
