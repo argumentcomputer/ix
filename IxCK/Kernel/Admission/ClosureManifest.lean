@@ -7,6 +7,7 @@ import IxCK.Kernel.Admission.UserAxioms
 
 Pins the kernel-level definitional closure of the public certified admission statements:
 * `Ix.Kernel.Admission.checkBytes_has_model`
+* `Ix.Kernel.Admission.checkBytes_consts`
 * `Ix.Kernel.Admission.checkBytesTiered_has_model`
 * `Ix.Kernel.Admission.checkBytesUnder_strict_of_nil`
 
@@ -22,6 +23,7 @@ namespace Ix.Kernel.Admission.ClosureManifest
 /-- The public admission theorem roots whose definitional closure is pinned. -/
 def roots : Array Lean.Name := #[
   ``Ix.Kernel.Admission.checkBytes_has_model,
+  ``Ix.Kernel.Admission.checkBytes_consts,
   ``Ix.Kernel.Admission.checkBytesTiered_has_model,
   ``Ix.Kernel.Admission.checkBytesUnder_strict_of_nil]
 
@@ -30,7 +32,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/check-bytes-closure-manife
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXC_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/check-bytes-closure-manifest.txt`. -/
-def pinnedDigest : String := "62724cdc0567127988b041e9bd465dcbf02841e531271897b04ee17508ee87da"
+def pinnedDigest : String := "2118cc66b1a33756f9f56074e9b15166980ee04221d35f934798a1138f0741bc"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

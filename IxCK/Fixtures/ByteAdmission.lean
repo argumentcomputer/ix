@@ -16,7 +16,9 @@ namespace Tests.Ix.Kernel.ByteAdmission
 
 open Ix.Kernel.Admission
 
-def limits : Limits := ⟨256, 256, 1048576, 65536, 65536⟩
+def limits : Limits :=
+  { maxRecords := 256, maxBlobs := 256, maxTotalBytes := 1048576,
+    maxRecordBytes := 65536, maxRecordUnivNodes := 65536 }
 
 def encode (constants : List (Address × Ixon.Constant)) : Records :=
   constants.map fun (address, constant) => (address, Ixon.serConstant constant)
@@ -55,11 +57,12 @@ def outcomeOf (constants : List (Address × Ixon.Constant)) (blobs : List (Addre
 
 /-- The byte stage's verdict alone: `none` when the batch limits hold, no
 key repeats in its table, every key is the hash of its bytes, and every
-record decodes canonically. -/
+record decodes canonically within the depth limit (`decodeWithin`: the
+per-record limits and the depth limit decline). -/
 def failure (records : Records) (blobs : List (Address × ByteArray) := []) (bounds : Limits := limits) :
     Option Ix.Kernel.Admission.ByteError :=
   match preflight bounds records blobs, uniqueKeys records blobs, authenticate fixtureHash records blobs,
-      decodeRecords bounds records with
+      decodeWithin bounds records with
   | .error error, _, _, _ => some error
   | .ok _, .error error, _, _ => some error
   | .ok _, .ok _, .error error, _ => some error
@@ -144,7 +147,9 @@ def malformed : Records := [(address 1, ⟨#[]⟩)]
     (bounds := { limits with maxTotalBytes := 0 }) = some (.limit .totalBytes)
 #guard failure (encode falseStore) (bounds := { limits with maxRecords := 2 }) =
   some (.limit .records)
-#guard (preflight ⟨0, 0, 0, 0, 0⟩ [] []).isOk
+#guard (preflight
+    { maxRecords := 0, maxBlobs := 0, maxTotalBytes := 0, maxRecordBytes := 0,
+      maxRecordUnivNodes := 0 } [] []).isOk
 #guard failure [] [(address 9, ⟨#[]⟩), (address 10, ⟨#[]⟩)]
     (bounds := { limits with maxBlobs := 1 }) = some (.limit .blobs)
 #guard entryAgrees malformed (bounds := { limits with maxRecords := 0 })
@@ -214,9 +219,13 @@ def blob : List (Address × ByteArray) := [authentic ⟨#[1, 2, 3]⟩]
   some (.limit .totalBytes)
 #guard failure one blob
     (bounds := { limits with maxTotalBytes := payloadBytes one + payloadBytes blob }) = none
-#guard decodeFailureOf one 0 { limits with maxRecordBytes := payloadBytes one - 1 }
+-- a record over the per-record limits is declined, not rejected as malformed (`ByteError.asLimit`)
+#guard failure one (bounds := { limits with maxRecordBytes := payloadBytes one - 1 }) =
+  some (.limit .recordBytes)
+#guard entryAgrees one (bounds := { limits with maxRecordBytes := payloadBytes one - 1 })
 #guard failure one (bounds := { limits with maxRecordBytes := payloadBytes one }) = none
-#guard decodeFailureOf one 0 { limits with maxRecordUnivNodes := 0 }
+#guard failure one (bounds := { limits with maxRecordUnivNodes := 0 }) = some (.limit .recordUnivNodes)
+#guard entryAgrees one (bounds := { limits with maxRecordUnivNodes := 0 })
 #guard failure one (bounds := { limits with maxRecordUnivNodes := 1 }) = none
 #guard (check two (bounds := { limits with maxTotalBytes := payloadBytes two })).isOk
 #guard (check one blob (bounds := { limits with maxTotalBytes := payloadBytes one + payloadBytes blob })).isOk
@@ -236,7 +245,9 @@ def blob : List (Address × ByteArray) := [authentic ⟨#[1, 2, 3]⟩]
 #guard decodeFailureOf (one ++ [authentic invalidSharingCount]) 1
 #guard decodeFailureOf (one ++ [authentic (recordSharingCount [0xC3, 0x80, 0xBF, 0xFE, 0xFE, 0xFE, 0xFF, 0xFF, 0xFF])])
   1
-#guard decodeFailureOf [authentic (recordUnivsPayload 1 successorBomb)] 0
+-- a successor chain of 2^56 levels: past the depth limit, declined by the scan before decoding
+#guard failure [authentic (recordUnivsPayload 1 successorBomb)] = some (.limit .depth)
+#guard entryAgrees [authentic (recordUnivsPayload 1 successorBomb)]
 
 example (V : Type) [Ix.Kernel.SetTheory V] {env : Ix.Kernel.Env .anon}
     (h : checkBytes fixtureHash binding limits (sealed separatedFalse) [] = .ok env) :
@@ -282,5 +293,126 @@ example {hash : ByteArray → Address} {b : Binding} {records : Records}
       Ix.Kernel.Admission.resourceUnits constants ≤
         2 * limits.maxTotalBytes + limits.maxRecords * limits.maxRecordUnivNodes :=
   checkBytes_resources h
+
+/-! ## The strict admission
+
+`checkBytesStrict` is `checkBytes` behind two refusals: a record with more
+than `maxRecordLevelParams` universe parameters in a member, and (under
+`RolePins.committed`) a table that binds the string-literal support, `True`
+or `True.intro` elsewhere than the committed default table. -/
+
+/-- An axiom record `axiom a.{u₀ … u_{n-1}} : Sort 0`. -/
+def axiomWith (lvls : UInt64) : Ixon.Constant :=
+  ⟨.axio ⟨false, lvls, .sort 0⟩, #[], #[], #[.zero], #[]⟩
+
+-- The universe-parameter bound, checked on the decoded records before
+-- anything reads them. Without it, a 13-byte record declaring 200000
+-- universe parameters takes tens of minutes through `checkBytes` and
+-- allocates ~31 bytes per parameter in the reader (over 100 GB at the
+-- format's 2^32 maximum).
+#guard (admitLevels [(address 1, axiomWith 1024), (address 2, identity)]).isOk
+#guard match admitLevels [(address 1, identity), (address 2, axiomWith 1025)] with
+  | .error (.levels 1 a 1025) => a == address 2
+  | _ => false
+#guard match admitLevels [(address 1, axiomWith 4294967295)] with
+  | .error e => e.outcome == .declined
+  | _ => false
+#guard match checkBytesStrict .committed fixtureHash binding limits
+    (sealed [(address 1, axiomWith 200000)]) [] with
+  | .error (.levels 0 _ 200000) => true
+  | _ => false
+-- a constructor's count is a member's count
+#guard levelCount falseBlock.info == 1 &&
+  levelCount (.muts #[.indc ⟨false, 0, 0, 0, .sort 0,
+    #[{ isUnsafe := false, lvls := 2000, cidx := 0, params := 0, fields := 0, typ := .sort 0 }]⟩]) ==
+    2000
+-- control: within the bound the strict entry is the entry
+#guard (checkBytesStrict .committed fixtureHash binding limits (sealed falseStore) []).isOk
+
+-- The pinned roles: a table that moves one of them to another record is
+-- refused under `committed` and admitted as bound under `asBound`.
+def rebind (t : Ix.Kernel.RoleTable) (r : Ix.Kernel.Role) (a : Address) : Ix.Kernel.RoleTable :=
+  { t with bound := t.bound.map fun (s, b) => if s == r then (s, a) else (s, b) }
+
+def sealedBinding (t : Ix.Kernel.RoleTable) : Binding :=
+  ⟨fixtureHash t.toBytes, t.toBytes⟩
+
+def strictOn (pins : RolePins) (f : Ix.Kernel.RoleTable → Ix.Kernel.RoleTable) :
+    Option (Except Ix.Kernel.Admission.Error (Ix.Kernel.Env .anon)) :=
+  match Ix.Kernel.Reader.defaultTable with
+  | .ok d => some (checkBytesStrict pins fixtureHash (sealedBinding (f d)) limits [] [])
+  | .error _ => none
+
+-- the committed table itself passes
+#guard match Ix.Kernel.Reader.defaultTable with
+  | .ok d => (admitPinnedRoles .committed d).isOk
+  | .error _ => false
+#guard match strictOn .committed id with
+  | some (.ok _) => true
+  | _ => false
+-- `String.ofList` at another record: refused under `committed`, allowed under `asBound`
+#guard match strictOn .committed (rebind · .stringOfList (address 7)) with
+  | some (.error (.unpinned .stringOfList (some a) (some _))) => a == address 7
+  | _ => false
+#guard match strictOn .asBound (rebind · .stringOfList (address 7)) with
+  | some (.ok _) => true
+  | _ => false
+-- every pinned role, one at a time
+#guard Ix.Kernel.Role.pinnedToReference.all fun r =>
+  match strictOn .committed (rebind · r (address 7)) with
+  | some (.error (.unpinned r' _ _)) => r' == r
+  | _ => false
+-- `True` at another record (would redirect `Lean.trustCompiler`'s statement): refused
+#guard match strictOn .committed (rebind · .true (address 7)) with
+  | some (.error e) => e.outcome == .declined
+  | _ => false
+-- `trustAnchors`: allows custom literal-support roles while keeping `True` and `True.intro` pinned
+#guard Ix.Kernel.Role.literalSupportPinned.all fun r =>
+  match strictOn .trustAnchors (rebind · r (address 7)) with
+  | some (.ok _) => true
+  | _ => false
+#guard Ix.Kernel.Role.trustAnchorsPinned.all fun r =>
+  match strictOn .trustAnchors (rebind · r (address 7)) with
+  | some (.error (.unpinned r' _ _)) => r' == r
+  | _ => false
+-- a role outside the pinned set is the fold's to validate
+#guard match Ix.Kernel.Reader.defaultTable with
+  | .ok d => (admitPinnedRoles .committed (rebind d .bool (address 7))).isOk
+  | .error _ => false
+-- leaving the literal support unbound is not a rebinding
+#guard match Ix.Kernel.Reader.defaultTable with
+  | .ok d => (admitPinnedRoles .committed
+      { d with bound := d.bound.filter fun (s, _) => s != .stringOfList }).isOk
+  | .error _ => false
+
+-- A literal's blob is read by halves; the reading matches Horner's rule
+#guard [0, 1, 64, 65, 129, 1000].all fun n =>
+  let bytes : ByteArray := ⟨(Array.range n).map fun i => (i * 7 + 3).toUInt8⟩
+  Ix.Kernel.Reader.natural bytes == bytes.data.foldr (fun byte rest => byte.toNat + 256 * rest) 0
+
+-- The Géran fallback within its budget. Nested `imax` chains of the form
+-- `X (d+1) = imax (X d) (max p q)` blow up exponentially in sublevel count
+-- (at depth 24, unbudgeted decomposition uses hundreds of seconds and ~10 GB
+-- for a single comparison); beyond the budget the comparison falls back to
+-- upstream's branch answer.
+def geranChain : Nat → Ix.Kernel.Level
+  | 0 => .param 1
+  | d + 1 => .imax (geranChain d) (.max (.param (2 * d + 2)) (.param (2 * d + 3)))
+def geranMax (d : Nat) : Ix.Kernel.Level := .max (geranChain d) (.param 100000)
+#guard Ix.Kernel.Level.isEquiv (.succ (.param 0)) (.succ (geranMax 4)) == some false
+#guard Ix.Kernel.Level.isEquiv (.succ (.param 0)) (.succ (geranMax 24)) == some false
+#guard Ix.Kernel.Level.isEquiv (.succ (.param 0)) (.succ (geranMax 64)) == some false
+-- saturating `sizeBound` stays in `O(|level|)` without computing `2^d` bignums
+#guard Ix.Kernel.Level.Geran.sizeBound (geranChain 500) == Ix.Kernel.Level.Geran.budget + 1
+#guard !Ix.Kernel.Level.Geran.withinBudget (.param 0) (geranMax 500)
+#guard Ix.Kernel.Level.geranCost 4096 (.param 0) (geranMax 500) == none
+-- control: the case the fallback exists for (`RatFunc.liftOn_def`'s levels,
+-- `Tests/Ix/Kernel/Reader.lean`) is within the budget and still decided
+def subtypeLevel : Ix.Kernel.Level :=
+  .max (.imax (.max (.succ (.succ (.param 0))) (.succ (.param 1))) (.param 1)) (.succ .zero)
+def eqLevel : Ix.Kernel.Level :=
+  .max (.succ (.param 1)) (.imax (.succ (.succ (.param 0))) (.param 1))
+#guard Ix.Kernel.Level.Geran.withinBudget (.param 1) subtypeLevel
+#guard Ix.Kernel.Level.isEquiv subtypeLevel eqLevel == some true
 
 end Tests.Ix.Kernel.ByteAdmission

@@ -320,7 +320,9 @@ def fidelityRoots : Array Lean.Name :=
     ``Ix.Kernel.Reader.readRecord_singleton,
     ``Ix.Kernel.Reader.StreamRead.singleton, ``Ix.Kernel.Reader.Ctx.keyAt_eq_ok,
     ``Ix.Kernel.Reader.Ctx.memberKey_of_unbound,
-    ``Ix.Kernel.Cached.checkDecls_installs, ``Ix.Kernel.Cached.checkDecls_model_defn_values]
+    ``Ix.Kernel.Cached.checkDecls_installs, ``Ix.Kernel.Cached.checkDecls_model_defn_values,
+    ``Ix.Kernel.Cached.checkDecls_consts, ``Ix.Kernel.Admission.Installed.consts,
+    ``Ix.Kernel.Admission.checkBytesWith_consts, ``Ix.Kernel.Admission.checkBytes_consts]
 
 /-- The executable entry whose runtime closure is audited: the certified entry
 `Ix.Kernel.Admission.checkBytes`, which runs the verified fold behind the Ixon
@@ -742,7 +744,12 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.UserAxioms.Mod
 -- `Constant.modesCanonical`. From 3708 compiled functions to 3689; externs unchanged.
 -- Transitive logical-body `scanLogical` walk in `Runtime.lean` catches 3 multi-hop inlined ruled `@[csimp]`s (26 -> 29).
 -- Hardened `Runtime.lean` (`._at_` specialization resolution + target enqueueing) additionally surfaces all inlined ruled `@[computed_field]` `_override`s (`17 -> 29`) and `withExclusiveUnsafe` (`implemented_by 1`), with zero unruled findings.
-/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 4685 compiled functions; inherited externs 67, implemented_by 0, unsafe 38, csimp 6; ruled computed_field 29, implemented_by 1, csimp 29 -/
+-- Kernel hardening (memoised level walks, `Expr.hashW`, `Level.beqPtr`,
+-- `Level.hasParamData`, `Level.isZero`, budgeted `Level.leqCoreB` / `FoldConfig`,
+-- and the depth-limited byte/record reader) updates counts (refreshed in reconciliation).
+-- Saturating Géran bounds (`Geran.sizeBoundAt`, `Geran.nzCondCountAt`, `Geran.withinBudget`)
+-- add 1 compiled function net (`4746 -> 4747`); externs, unsafe, csimp and rulings unchanged.
+/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 4747 compiled functions; inherited externs 68, implemented_by 0, unsafe 40, csimp 6; ruled computed_field 31, implemented_by 1, csimp 39 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -782,8 +789,15 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Ker
 -- implemented_by, unsafe, csimp and all ruling counts are unchanged.
 -- Transitive logical-body `scanLogical` walk in `Runtime.lean` catches 3 multi-hop inlined ruled `@[csimp]`s (8 -> 11).
 -- Hardened `Runtime.lean` (`._at_` specialization resolution + target enqueueing) additionally surfaces all inlined ruled `@[computed_field]` `_override`s (`21 -> 29`) and `withExclusiveUnsafe` (`implemented_by 1`), with zero unruled findings.
+-- Kernel hardening (`Level.hasParamData`, memoised level/expr helpers, and reader/codec updates) updates counts (refreshed in reconciliation).
+-- Divide-and-conquer literal reading (`Reader.naturalOfList`) and saturating Géran bounds
+-- move this closure from 2694 to 2698 compiled functions and add the inherited extern `Nat.shiftLeft`.
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`canonicalNatural_eq_fast`,
+-- `natural_eq_fast`, `convExpr_eq_fast`, `MemberReader.mk'_eq_fast`, `readRecord_eq_fast`,
+-- `readRecords_eq_fast`; IX-39) add 49 compiled functions (3 inherited csimps, 6 ruled csimps:
+-- `14 -> 20`), with zero new externs and zero unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Reader.readRecords,
- Ix.Kernel.Admission.readStream]: 2702 compiled functions; inherited externs 91, implemented_by 0, unsafe 41, csimp 2; ruled computed_field 29, implemented_by 1, csimp 11 -/
+ Ix.Kernel.Admission.readStream]: 2747 compiled functions; inherited externs 87, implemented_by 0, unsafe 43, csimp 5; ruled computed_field 31, implemented_by 1, csimp 20 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -824,10 +838,19 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 -- unchanged.
 -- Transitive logical-body `scanLogical` walk in `Runtime.lean` catches 3 multi-hop inlined ruled `@[csimp]`s (29 -> 32).
 -- Hardened `Runtime.lean` (`._at_` specialization resolution + target enqueueing) additionally surfaces all inlined ruled `@[computed_field]` `_override`s (`21 -> 29`) and `withExclusiveUnsafe` (`implemented_by 1`), with zero unruled findings.
+-- Kernel hardening (depth scanner, memoised level/expr walks, `Level.hasParamData`,
+-- `Level.isZero`, and raisable `Limits.levelBudget` / `Level.leqCoreB`) updates counts (refreshed in reconciliation).
+-- Divide-and-conquer literal reading (`Reader.naturalOfList`) and saturating Géran bounds
+-- add 4 compiled functions to this closure, the tiered one and the user-axiom one; other counts unchanged.
+-- Tail-recursive `getTagN0ValuesFast` (`getTagN0Values_eq_fast` `@[csimp]`) adds 1 compiled function
+-- and 1 ruled csimp (`42 -> 43`) to this closure, the tiered one, and the user-axiom one.
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
+-- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`) to this
+-- closure, the tiered one, and the user-axiom one, with zero new externs and zero unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 8216 compiled functions; inherited externs 114, implemented_by 0, unsafe 41, csimp 8; ruled computed_field 29, implemented_by 1, csimp 32 -/
+ Ix.Kernel.Admission.checkConstants]: 8379 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -895,8 +918,12 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- unchanged.
 -- Transitive logical-body `scanLogical` walk in `Runtime.lean` catches 3 multi-hop inlined ruled `@[csimp]`s (29 -> 32).
 -- Hardened `Runtime.lean` (`._at_` specialization resolution + target enqueueing) additionally surfaces all inlined ruled `@[computed_field]` `_override`s (`21 -> 29`) and `withExclusiveUnsafe` (`implemented_by 1`), with zero unruled findings.
+-- Kernel hardening (depth scanner, memoised level/expr walks, `Level.hasParamData`,
+-- `Level.isZero`, and raisable `Limits.levelBudget` / `Level.leqCoreB`) updates counts (refreshed in reconciliation).
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
+-- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 8328 compiled functions; inherited externs 114, implemented_by 0, unsafe 41, csimp 8; ruled computed_field 29, implemented_by 1, csimp 32 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 8490 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -931,6 +958,10 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
 -- unchanged.
 -- Transitive logical-body `scanLogical` walk in `Runtime.lean` catches 3 multi-hop inlined ruled `@[csimp]`s (29 -> 32).
 -- Hardened `Runtime.lean` (`._at_` specialization resolution + target enqueueing) additionally surfaces all inlined ruled `@[computed_field]` `_override`s (`21 -> 29`) and `withExclusiveUnsafe` (`implemented_by 1`), with zero unruled findings.
+-- Kernel hardening (depth scanner, memoised level/expr walks, `Level.hasParamData`,
+-- `Level.isZero`, and raisable `Limits.levelBudget` / `Level.leqCoreB`) updates counts (refreshed in reconciliation).
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
+-- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesWithUserAxioms,
  Ix.Kernel.Admission.checkConstantsWithUserAxioms,
  Ix.Kernel.Admission.checkBytesTieredUsingWithUserAxioms,
@@ -940,7 +971,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 8059 compiled functions; inherited externs 113, implemented_by 0, unsafe 41, csimp 8; ruled computed_field 29, implemented_by 1, csimp 32 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 8221 compiled functions; inherited externs 114, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -1100,11 +1131,11 @@ fun hash constants =>
     ∀ {owner : Address} {c : Ixon.Constant},
       (owner, c) ∈ constants →
         Ix.Kernel.Reader.isSingleton c.info = true →
-          ∃ st decl ev ds,
+          ∃ st decl ev ds cfg,
             Ix.Kernel.Reader.SingletonRead (Ix.Kernel.Admission.streamContext hash t pre constants blobs hint) st owner
                 c decl ∧
               decl ∈ ds ∧
-                Ix.Kernel.Cached.checkDecls Ix.Kernel.CheckMode.verified ev ds = Except.ok env ∧
+                Ix.Kernel.Cached.checkDecls Ix.Kernel.CheckMode.verified ev ds cfg = Except.ok env ∧
                   ∀ (s : Ix.Kernel.Cached.InstallSkel Ix.Kernel.Mode.anon),
                     Ix.Kernel.Cached.declSkel decl = some s → ∃ ci, ci ∈ env.consts ∧ Ix.Kernel.Cached.ciSkel ci = s -/
 #guard_msgs (whitespace := lax) in
