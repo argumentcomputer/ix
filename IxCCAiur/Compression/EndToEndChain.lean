@@ -4779,6 +4779,7 @@ private theorem flatAssert_loweredSystemSatisfied (s : FlatAssertSpec F)
     simp only [allChips, FlatAssertSpec.plan, List.flatMap_nil, List.append_nil, List.mem_singleton] at hc
     subst hc
     simp [checkChipEnables, FlatAssertSpec.erasedChip, Circuit.Erasure.chip, FlatAssertSpec.physChip]
+    exact Or.inl rfl
   boundaryOk := fun _ h => absurd rfl h
   logupBalanced := by
     rw [flatAssert_lowerFullSystem s hSym hNodup]
