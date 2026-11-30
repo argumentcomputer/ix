@@ -1,5 +1,4 @@
-import IxCC.Link.Instr
-import IxCC.Link.Fir
+import IxCC.Link.InstrSim
 import IxCC.Rt.BigNat.Proof
 import IxCC.Rt.Rc.Array.Proof.NatCell
 import IxCC.Rt.Rc.Array.Proof.UnifiedHeap
@@ -112,18 +111,6 @@ def SlowCallsRc (lp : Lir.Program) (base : Nat) (L : NatLib) (boolVal : Bool →
   ∀ op e, L.entry op = some e → SlowCallRc lp (base + e) op boolVal
 
 /-! ## Where it comes from -/
-
-/-- The linked program's hook: the unit's slow hook with its entries moved to `base`. -/
-def slowHookAt (base : Nat) (L : NatLib) : Instr.Hook := fun op vs =>
-  (slowHook L op vs).map (base + ·)
-
-/-- **`FirLinked.unit` for the instrumented semantics** (statement; to prove in this lane, as
-`linkFir_linked` is for the plain one): the unit's functions run in the linked program `Q`, with the
-linked program's hook, as in the unit with its own. -/
-def InstrLinked (L : NatLib) (Q : Fir.Program) (base : Nat) (κ : Key.CtorKey → Key.CtorKey) : Prop :=
-  ∀ (k : Nat) (g : Fir.FunId) (vs : List Fir.Val),
-    Sem.Result.Refines (fun v w => w = v.relabel κ) (Instr.run (slowHook L) L.prog k g vs)
-      (Instr.run (slowHookAt base L) Q k (base + g) (vs.map (Fir.Val.relabel κ)))
 
 /-- The Own value a `Fir` value of a primitive result is held as on the RC route. -/
 def FirResultRel (H' : Own.Heap) (boolVal : Bool → Own.RVal) (Q : Fir.Program) (vF : Fir.Val)

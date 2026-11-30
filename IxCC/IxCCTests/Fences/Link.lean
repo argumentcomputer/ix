@@ -1,11 +1,12 @@
 import IxCC.Link.Statement
 import IxCC.Link.Instr
+import IxCC.Link.InstrSim
 
 /-! Exact axiom fences for the `Nat` unit's link (`IxCC.Link`): the key renaming
 (`Link/Rename.lean`), the relabelling simulation at `Fir` (`Link/FirSim.lean`), `linkFir` and
 `FirLinked` (`Link/Fir.lean`), the unit's identity (`Link/UnitId.lean`) and the linking statement
 (`Link/Statement.lean`), and the instrumented semantics with `Fir.eval_ne_resource`
-(`Link/Instr.lean`). Every theorem depends strictly on subsets of
+(`Link/Instr.lean`), and its link (`Link/InstrSim.lean`). Every theorem depends strictly on subsets of
 `[propext, Classical.choice, Quot.sound]`. Expected messages are preserved verbatim. -/
 
 /-- info: 'IxCC.Link.ctorKeyMapCId_leftInverse' depends on axioms: [propext] -/
@@ -85,3 +86,27 @@ import IxCC.Link.Instr
 
 /-- info: 'IxCC.Link.primResult_of_primVal' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Link.primResult_of_primVal
+
+/-- info: 'IxCC.Link.Instr.eval_bind_arg' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.eval_bind_arg
+
+/-- info: 'IxCC.Link.Instr.eval_bind_ctor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.eval_bind_ctor
+
+/-- info: 'IxCC.Link.Instr.eval_bind_proj' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.eval_bind_proj
+
+/-- info: 'IxCC.Link.InstrSim.eval_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.InstrSim.eval_refines
+
+/-- info: 'IxCC.Link.InstrSim.run_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.InstrSim.run_refines
+
+/-- info: 'IxCC.Link.slowHook_relabel' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.slowHook_relabel
+
+/-- info: 'IxCC.Link.hookHyp_unit' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.hookHyp_unit
+
+/-- info: 'IxCC.Link.linkFir_instrLinked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.linkFir_instrLinked
