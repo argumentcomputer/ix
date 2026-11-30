@@ -3504,20 +3504,26 @@ each library family's contract is required only when an active binding uses that
 structure CompressionIntrinsicWorld (wOrig : World F) (active : List CompressionBinding) : Prop where
   fieldsIsZero : (∃ b ∈ active, ∃ fop, b.op = .field fop) → FieldsIsZeroSpec wOrig
   goldilocks : (∃ b ∈ active, ∃ gop, b.op = .goldilocks gop) → GoldilocksContracts wOrig
-  blake3 : (∃ b ∈ active, ∃ bop, b.op = .blake3 bop) → Blake3Contracts wOrig
+  blake3 : (∃ b ∈ active,
+    (∃ bop, b.op = .blake3 bop) ∨
+    b.op = .witness .ixvmReadAuthClaim ∨
+    b.op = .witness .ixvmReadAuthChannel) → Blake3Contracts wOrig
   starkIO : (∃ b ∈ active, b.op = .witness .starkReadChannel ∨ b.op = .witness .starkReadByteStream) →
     StarkIOWorld wOrig
   kzgIO : (∃ b ∈ active, b.op = .witness .kzgReadChannel ∨ b.op = .witness .kzgSizedChannel) →
     KzgIOWorld wOrig
+  ixvmIO : (∃ b ∈ active, ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true) →
+    IxVMIOWorld wOrig
   bindings_ok : ∀ b ∈ active, CompressionBindingSpec wOrig b
 
-/-- Convenience constructor supplying all five library contracts unconditionally. -/
+/-- Convenience constructor supplying all six library contracts unconditionally. -/
 theorem CompressionIntrinsicWorld.ofAll {wOrig : World F} {active : List CompressionBinding}
     (hiz : FieldsIsZeroSpec wOrig)
     (hgl : GoldilocksContracts wOrig)
     (hb3 : Blake3Contracts wOrig)
     (hsio : StarkIOWorld wOrig)
     (hkio : KzgIOWorld wOrig)
+    (hixio : IxVMIOWorld wOrig)
     (hbind : ∀ b ∈ active, CompressionBindingSpec wOrig b) :
     CompressionIntrinsicWorld wOrig active where
   fieldsIsZero := fun _ => hiz
@@ -3525,6 +3531,7 @@ theorem CompressionIntrinsicWorld.ofAll {wOrig : World F} {active : List Compres
   blake3 := fun _ => hb3
   starkIO := fun _ => hsio
   kzgIO := fun _ => hkio
+  ixvmIO := fun _ => hixio
   bindings_ok := hbind
 
 private theorem qualifyName_eq_qualified_of_false {nm : String}
@@ -4129,6 +4136,721 @@ theorem lowerCompressionOps_backward {wPruned wMid wOrig : World F}
   exact lowerCompressionOpsCore_backward hNoEnums hauxMO hndNames hndParams hPlain
     hMidHas hOrigHas hOrigProv hExtMO hspec evMid
 
+/-! ### 4.1 General Enum-Enabled Backward Soundness (Removing `noEnums : cfg.enums = []`) -/
+
+/-- Exact adapter helper list appended by `lowerCompressionOpsCore cfg fns` (empty when no
+active binding exists or when `cfg.enums = []`). -/
+def compressionAdapters (cfg : CompressionConfig) (fns : List Fn) : List Fn :=
+  let active := activeCompressionBindings cfg
+  if active.isEmpty then []
+  else
+    let objBL := inferObjByteListDesc? cfg.enums fns (active.map fun b => (b.fnName, b.op))
+    demandedAdapterFns cfg.enums active fns objBL
+
+theorem compressionAdapters_nil_enums {cfg : CompressionConfig} (h : cfg.enums = [])
+    (fns : List Fn) : compressionAdapters cfg fns = [] := by
+  unfold compressionAdapters; dsimp only
+  split
+  · rfl
+  · simp [h, inferObjByteListDesc?_nil, demandedAdapterFns_nil]
+
+theorem mem_compressionAdapters_prefix {cfg : CompressionConfig} {fns : List Fn} {a : Fn}
+    (ha : a ∈ compressionAdapters cfg fns) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold compressionAdapters at ha; dsimp only at ha
+  split at ha
+  · cases ha
+  · exact mem_demandedAdapterFns_prefix ha
+
+theorem mem_compressionAdapters_not_mem_fns {cfg : CompressionConfig} {fns : List Fn} {a : Fn}
+    (ha : a ∈ compressionAdapters cfg fns) :
+    ∀ f ∈ fns, a.name ≠ f.name := by
+  unfold compressionAdapters at ha; dsimp only at ha
+  split at ha
+  · cases ha
+  · exact mem_demandedAdapterFns_not_mem_fns ha
+
+theorem entryName_ne_compressionAdapter {cfg : CompressionConfig} {fns : List Fn} (i : Nat)
+    {a : Fn} (ha : a ∈ compressionAdapters cfg fns) :
+    qualified a.name ≠ qualified (entryName i) := by
+  unfold compressionAdapters at ha; dsimp only at ha
+  split at ha
+  · cases ha
+  · exact entryName_ne_demandedAdapter i ha
+
+theorem qualified_adapter_prefix {a : Fn}
+    (hp : a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_']) :
+    (qualified a.name).toList.take 12 =
+      ['P', 'r', 'o', 'g', ':', ':', '_', 'i', 'x', 'v', 'm', '_'] := by
+  simp only [qualified, moduleName, String.toList_append]
+  have h1 : ("Prog".toList ++ "::".toList) = ['P', 'r', 'o', 'g', ':', ':'] := rfl
+  rw [h1]
+  simp only [List.cons_append, List.nil_append, List.take_succ_cons]
+  exact congrArg (fun l => 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: l) hp
+
+/-- Executable predicate: `nm` is not equal to any qualified adapter name in `adapters`. -/
+def notAdapterCall (adapters : List Fn) (nm : String) : Bool :=
+  adapters.all fun a => qualified a.name != nm
+
+theorem notAdapterCall_iff {adapters : List Fn} {nm : String} :
+    notAdapterCall adapters nm = true ↔ ∀ a ∈ adapters, qualified a.name ≠ nm := by
+  simp [notAdapterCall, List.all_eq_true]
+
+theorem notAdapterCall_nil (nm : String) : notAdapterCall [] nm = true := rfl
+
+mutual
+
+/-- Executable check that every `.call` inside an `Aiur.Generic.Expr F` (evaluated under
+type environment `types`) satisfies `p (instanceName types name targs) = true`. -/
+def exprCallsOk (types : Aiur.Generic.SourceSemantics.Types) (p : String → Bool) :
+    Aiur.Generic.Expr F → Bool
+  | .call nm targs xs => p (instanceName types nm targs) && exprListCallsOk types p xs
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => exprListCallsOk types p xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x | .control _ x => exprCallsOk types p x
+  | .binary _ x y => exprCallsOk types p x && exprCallsOk types p y
+  | .letValue _ x b => exprCallsOk types p x && exprCallsOk types p b
+  | .matchValue s arms => exprCallsOk types p s && exprArmsCallsOk types p arms
+  | .literal _ | .var _ | .global _ _ => true
+
+def exprListCallsOk (types : Aiur.Generic.SourceSemantics.Types) (p : String → Bool) :
+    List (Aiur.Generic.Expr F) → Bool
+  | [] => true
+  | x :: xs => exprCallsOk types p x && exprListCallsOk types p xs
+
+def exprArmsCallsOk (types : Aiur.Generic.SourceSemantics.Types) (p : String → Bool) :
+    List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F) → Bool
+  | [] => true
+  | (_, b) :: rest => exprCallsOk types p b && exprArmsCallsOk types p rest
+
+end
+
+section
+omit [Field F] [DecidableEq F]
+
+mutual
+
+theorem exprCallsOk_true_of_all {types : Aiur.Generic.SourceSemantics.Types}
+    {p : String → Bool} (hp : ∀ nm, p nm = true) :
+    ∀ e : Aiur.Generic.Expr F, exprCallsOk types p e = true
+  | .call nm targs xs => by
+    simp [exprCallsOk, hp (instanceName types nm targs), exprListCallsOk_true_of_all hp xs]
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => exprListCallsOk_true_of_all hp xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x | .control _ x => exprCallsOk_true_of_all hp x
+  | .binary _ x y => by simp [exprCallsOk, exprCallsOk_true_of_all hp x, exprCallsOk_true_of_all hp y]
+  | .letValue _ x b => by simp [exprCallsOk, exprCallsOk_true_of_all hp x, exprCallsOk_true_of_all hp b]
+  | .matchValue s arms => by
+    simp [exprCallsOk, exprCallsOk_true_of_all hp s, exprArmsCallsOk_true_of_all hp arms]
+  | .literal _ | .var _ | .global _ _ => rfl
+
+theorem exprListCallsOk_true_of_all {types : Aiur.Generic.SourceSemantics.Types}
+    {p : String → Bool} (hp : ∀ nm, p nm = true) :
+    ∀ xs : List (Aiur.Generic.Expr F), exprListCallsOk types p xs = true
+  | [] => rfl
+  | x :: xs => by simp [exprListCallsOk, exprCallsOk_true_of_all hp x, exprListCallsOk_true_of_all hp xs]
+
+theorem exprArmsCallsOk_true_of_all {types : Aiur.Generic.SourceSemantics.Types}
+    {p : String → Bool} (hp : ∀ nm, p nm = true) :
+    ∀ arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F), exprArmsCallsOk types p arms = true
+  | [] => rfl
+  | (_, b) :: rest => by
+    simp [exprArmsCallsOk, exprCallsOk_true_of_all hp b, exprArmsCallsOk_true_of_all hp rest]
+
+end
+
+end
+
+omit [Field F] in
+private theorem selectArm_callsOk {w : World F} {types : Aiur.Generic.SourceSemantics.Types}
+    {p : String → Bool} {h : Heap F} {v : SourceValue F} :
+    ∀ {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
+      {bs : Environment F Nat} {body : Aiur.Generic.Expr F},
+      exprArmsCallsOk types p arms = true →
+      SourceSemantics.selectArm w types h v arms = .ok (some (bs, body)) →
+      exprCallsOk types p body = true
+  | [], _, _, _, hs => by simp [SourceSemantics.selectArm] at hs
+  | (pat, b) :: rest, bs, body, hok, hs => by
+    simp only [exprArmsCallsOk, Bool.and_eq_true] at hok
+    simp only [SourceSemantics.selectArm, bind, Except.bind] at hs
+    cases hm : w.matchPattern types h pat v with
+    | error _ => rw [hm] at hs; cases hs
+    | ok o =>
+      rw [hm] at hs
+      cases o with
+      | some binds =>
+        simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at hs
+        obtain ⟨_, rfl⟩ := hs
+        exact hok.1
+      | none => exact selectArm_callsOk hok.2 hs
+
+mutual
+
+/-- Guarded depth-indexed world transfer: transfers `EvalExprN` from `w1` to `w2` when every
+call reachable in `e` (and constants in `w1`) satisfies `p`. -/
+theorem evalExprN_transfer_world_guarded {w1 w2 : World F} {d : Nat} {p : String → Bool}
+    (haux : SameAuxWorld w1 w2)
+    (hconst : ∀ nm ty pat body, w1.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body → exprCallsOk [] p body = true)
+    (hcall : ∀ d' < d, ∀ nm args h r h', p nm = true →
+      Backward.EvalFnN w1 d' nm args h r h' → EvalFn w2 nm args h r h') :
+    ∀ {types : Aiur.Generic.SourceSemantics.Types} {locals : Environment F Nat}
+      {e : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F},
+      exprCallsOk types p e = true →
+      Backward.EvalExprN w1 d types locals e h r h' →
+      EvalExpr w2 types locals e h r h'
+  | _, _, _, _, _, _, _, .literal => .literal
+  | _, _, _, _, _, _, _, .var hl => .var hl
+  | _, _, _, _, _, _, _, .global hl hi v =>
+    .global (by rw [← haux.constant_eq]; exact hl) hi
+      (evalExprN_transfer_world_guarded haux hconst hcall (hconst _ _ _ _ hl hi) v)
+  | _, _, _, _, _, _, hok, .tuple xs =>
+    .tuple (evalArgsN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, hok, .array xs =>
+    .array (evalArgsN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, hok, .repeat v =>
+    .repeat (evalExprN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, hok, .index v hp =>
+    .index (evalExprN_transfer_world_guarded haux hconst hcall hok v) hp
+  | _, _, _, _, _, _, hok, .slice v hs =>
+    .slice (evalExprN_transfer_world_guarded haux hconst hcall hok v) hs
+  | _, _, _, _, _, _, hok, .builtin xs ha =>
+    .builtin (evalArgsN_transfer_world_guarded haux hconst hcall hok xs) ha
+  | _, _, _, _, _, _, hok, .update xs ha =>
+    .update (evalArgsN_transfer_world_guarded haux hconst hcall hok xs) ha
+  | _, _, _, _, _, _, hok, .record xs =>
+    .record (evalArgsN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, hok, .member v hp =>
+    .member (evalExprN_transfer_world_guarded haux hconst hcall hok v) hp
+  | _, _, _, _, _, _, hok, .construct xs =>
+    .construct (evalArgsN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, hok, .constructAs xs =>
+    .constructAs (evalArgsN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, hok, .project v hp =>
+    .project (evalExprN_transfer_world_guarded haux hconst hcall hok v) hp
+  | _, _, _, _, _, _, hok, .letValue v hm b => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .letValue (evalExprN_transfer_world_guarded haux hconst hcall hok.1 v)
+      (by rw [← haux.matchPattern_eq]; exact hm)
+      (evalExprN_transfer_world_guarded haux hconst hcall hok.2 b)
+  | _, _, _, _, _, _, hok, .store v =>
+    .store (evalExprN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, hok, .load v hl =>
+    .load (evalExprN_transfer_world_guarded haux hconst hcall hok v) hl
+  | _, _, _, _, _, _, hok, .hint k ht => by
+    simp only [exprCallsOk] at hok
+    exact .hint (evalExprN_transfer_world_guarded haux hconst hcall hok k)
+      (by rw [← haux.typed_eq]; exact ht)
+  | _, _, _, _, _, _, hok, .neg v hop =>
+    .neg (evalExprN_transfer_world_guarded haux hconst hcall hok v) hop
+  | _, _, _, _, _, _, hok, .binary l r hop => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .binary (evalExprN_transfer_world_guarded haux hconst hcall hok.1 l)
+      (evalExprN_transfer_world_guarded haux hconst hcall hok.2 r) hop
+  | _, _, _, _, _, _, hok, .call hlt xs cal => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .call (evalArgsN_transfer_world_guarded haux hconst hcall hok.2 xs)
+      (hcall _ hlt _ _ _ _ _ hok.1 cal)
+  | _, _, _, _, _, _, hok, .matchValue v hs b => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .matchValue (evalExprN_transfer_world_guarded haux hconst hcall hok.1 v)
+      (by rw [← haux.selectArm_eq]; exact hs)
+      (evalExprN_transfer_world_guarded haux hconst hcall (selectArm_callsOk hok.2 hs) b)
+  | _, _, _, _, _, _, hok, .block b =>
+    .block (evalExprN_transfer_world_guarded haux hconst hcall hok b)
+  | _, _, _, _, _, _, hok, .blockExit b =>
+    .blockExit (evalExitN_transfer_world_guarded haux hconst hcall hok b)
+
+theorem evalArgsN_transfer_world_guarded {w1 w2 : World F} {d : Nat} {p : String → Bool}
+    (haux : SameAuxWorld w1 w2)
+    (hconst : ∀ nm ty pat body, w1.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body → exprCallsOk [] p body = true)
+    (hcall : ∀ d' < d, ∀ nm args h r h', p nm = true →
+      Backward.EvalFnN w1 d' nm args h r h' → EvalFn w2 nm args h r h') :
+    ∀ {types : Aiur.Generic.SourceSemantics.Types} {locals : Environment F Nat}
+      {es : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)},
+      exprListCallsOk types p es = true →
+      Backward.EvalArgsN w1 d types locals es h vs h' →
+      EvalArgs w2 types locals es h vs h'
+  | _, _, _, _, _, _, _, .nil => .nil
+  | _, _, _, _, _, _, hok, .cons hd tl => by
+    simp only [exprListCallsOk, Bool.and_eq_true] at hok
+    exact .cons (evalExprN_transfer_world_guarded haux hconst hcall hok.1 hd)
+      (evalArgsN_transfer_world_guarded haux hconst hcall hok.2 tl)
+
+theorem evalExitN_transfer_world_guarded {w1 w2 : World F} {d : Nat} {p : String → Bool}
+    (haux : SameAuxWorld w1 w2)
+    (hconst : ∀ nm ty pat body, w1.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body → exprCallsOk [] p body = true)
+    (hcall : ∀ d' < d, ∀ nm args h r h', p nm = true →
+      Backward.EvalFnN w1 d' nm args h r h' → EvalFn w2 nm args h r h') :
+    ∀ {types : Aiur.Generic.SourceSemantics.Types} {locals : Environment F Nat}
+      {e : Aiur.Generic.Expr F} {h h' : Heap F} {t : ExitTarget} {r : SourceValue F},
+      exprCallsOk types p e = true →
+      Backward.EvalExitN w1 d types locals e h t r h' →
+      EvalExit w2 types locals e h t r h'
+  | _, _, _, _, _, _, _, hok, .exit v =>
+    .exit (evalExprN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .exitPayload v =>
+    .exitPayload (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromBlock hd b =>
+    .fromBlock hd (evalExitN_transfer_world_guarded haux hconst hcall hok b)
+  | _, _, _, _, _, _, _, _, .fromGlobal hl hi v =>
+    .fromGlobal (by rw [← haux.constant_eq]; exact hl) hi
+      (evalExitN_transfer_world_guarded haux hconst hcall (hconst _ _ _ _ hl hi) v)
+  | _, _, _, _, _, _, _, hok, .fromTuple xs =>
+    .fromTuple (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromArray xs =>
+    .fromArray (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromRepeat v =>
+    .fromRepeat (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromIndex v =>
+    .fromIndex (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromSlice v =>
+    .fromSlice (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromBuiltin xs =>
+    .fromBuiltin (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromUpdate xs =>
+    .fromUpdate (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromRecord xs =>
+    .fromRecord (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromMember v =>
+    .fromMember (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromConstruct xs =>
+    .fromConstruct (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromConstructAs xs =>
+    .fromConstructAs (evalArgsExitN_transfer_world_guarded haux hconst hcall hok xs)
+  | _, _, _, _, _, _, _, hok, .fromProject v =>
+    .fromProject (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromLetValue v => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .fromLetValue (evalExitN_transfer_world_guarded haux hconst hcall hok.1 v)
+  | _, _, _, _, _, _, _, hok, .letBody v hm b => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .letBody (evalExprN_transfer_world_guarded haux hconst hcall hok.1 v)
+      (by rw [← haux.matchPattern_eq]; exact hm)
+      (evalExitN_transfer_world_guarded haux hconst hcall hok.2 b)
+  | _, _, _, _, _, _, _, hok, .fromStore v =>
+    .fromStore (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromLoad v =>
+    .fromLoad (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromHint v =>
+    .fromHint (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .fromNeg v =>
+    .fromNeg (evalExitN_transfer_world_guarded haux hconst hcall hok v)
+  | _, _, _, _, _, _, _, hok, .binaryLeft v => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .binaryLeft (evalExitN_transfer_world_guarded haux hconst hcall hok.1 v)
+  | _, _, _, _, _, _, _, hok, .binaryRight l r => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .binaryRight (evalExprN_transfer_world_guarded haux hconst hcall hok.1 l)
+      (evalExitN_transfer_world_guarded haux hconst hcall hok.2 r)
+  | _, _, _, _, _, _, _, hok, .fromCall xs => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .fromCall (evalArgsExitN_transfer_world_guarded haux hconst hcall hok.2 xs)
+  | _, _, _, _, _, _, _, hok, .fromMatchValue v => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .fromMatchValue (evalExitN_transfer_world_guarded haux hconst hcall hok.1 v)
+  | _, _, _, _, _, _, _, hok, .matchBody v hs b => by
+    simp only [exprCallsOk, Bool.and_eq_true] at hok
+    exact .matchBody (evalExprN_transfer_world_guarded haux hconst hcall hok.1 v)
+      (by rw [← haux.selectArm_eq]; exact hs)
+      (evalExitN_transfer_world_guarded haux hconst hcall (selectArm_callsOk hok.2 hs) b)
+
+theorem evalArgsExitN_transfer_world_guarded {w1 w2 : World F} {d : Nat} {p : String → Bool}
+    (haux : SameAuxWorld w1 w2)
+    (hconst : ∀ nm ty pat body, w1.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body → exprCallsOk [] p body = true)
+    (hcall : ∀ d' < d, ∀ nm args h r h', p nm = true →
+      Backward.EvalFnN w1 d' nm args h r h' → EvalFn w2 nm args h r h') :
+    ∀ {types : Aiur.Generic.SourceSemantics.Types} {locals : Environment F Nat}
+      {es : List (Aiur.Generic.Expr F)} {h h' : Heap F} {t : ExitTarget} {r : SourceValue F},
+      exprListCallsOk types p es = true →
+      Backward.EvalArgsExitN w1 d types locals es h t r h' →
+      EvalArgsExit w2 types locals es h t r h'
+  | _, _, _, _, _, _, _, hok, .head v => by
+    simp only [exprListCallsOk, Bool.and_eq_true] at hok
+    exact .head (evalExitN_transfer_world_guarded haux hconst hcall hok.1 v)
+  | _, _, _, _, _, _, _, hok, .tail hd tl => by
+    simp only [exprListCallsOk, Bool.and_eq_true] at hok
+    exact .tail (evalExprN_transfer_world_guarded haux hconst hcall hok.1 hd)
+      (evalArgsExitN_transfer_world_guarded haux hconst hcall hok.2 tl)
+
+end
+
+/-- **Cross-World Body Transformation Lifting Lemma with Disjoint Appended Adapters**:
+generalizes `InlineFuseProof.world_transformBodies_backward` to programs of the form
+`fns' ++ adapters` (where `adapters` are newly synthesized helper functions disjoint from `fns`,
+such as `DataByteListDesc`/`DigestWordsDesc` adapters for `cfg.enums ≠ []`). -/
+theorem world_transformBodies_withAdapters_backward {wOpt wOrig : World F}
+    {fns fns' adapters : List Fn}
+    (haux : SameAuxWorld wOpt wOrig)
+    (hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params) fns fns')
+    (hOptHas : WorldHasFns wOpt (fns' ++ adapters))
+    (hExt : ∀ nm args res,
+      (∀ g ∈ fns' ++ adapters, qualified g.name ≠ nm) →
+      wOpt.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
+    (hConstOk : ∀ nm ty pat body, wOpt.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body →
+      exprCallsOk [] (notAdapterCall adapters) body = true)
+    (hExtCallsOk : ∀ nm args types locals body,
+      (∀ g ∈ fns' ++ adapters, qualified g.name ≠ nm) →
+      wOpt.prepare nm args = .ok (types, locals, body) →
+      exprCallsOk types (notAdapterCall adapters) body = true)
+    (hPlain : ∀ f' ∈ fns', isPlainExpr f'.body = true)
+    (hBodySim : ∀ f f', f ∈ fns → f' ∈ fns' → f'.name = f.name → f'.params = f.params →
+      ∀ args h r h' (d : Nat), args.length = f.params.length →
+        (∀ d' < d, ∀ nm' args' h1 r1 h2, notAdapterCall adapters nm' = true →
+          Backward.EvalFnN wOpt d' nm' args' h1 r1 h2 → EvalFn wOrig nm' args' h1 r1 h2) →
+        Backward.EvalExprN wOpt d [] ((f.params.map Prod.fst).zip args)
+          (qualifyExprF F f'.body) h r h' →
+        EvalFn wOrig (qualified f.name) args h r h')
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hNotAdap : notAdapterCall adapters nm = true)
+    (ev : EvalFn wOpt nm args h r h') :
+    EvalFn wOrig nm args h r h' := by
+  have hPair : ∀ f' ∈ fns', ∃ f ∈ fns, f'.name = f.name ∧ f'.params = f.params := by
+    clear hOptHas hExt hConstOk hExtCallsOk hPlain hBodySim ev hNotAdap
+    induction hrel with
+    | nil => intro _ h; cases h
+    | cons h1 _ ih =>
+      intro f' hf'
+      rcases List.mem_cons.mp hf' with rfl | htl
+      · exact ⟨_, List.mem_cons_self, h1.1, h1.2⟩
+      · obtain ⟨f, hf, hn, hp⟩ := ih f' htl
+        exact ⟨f, List.mem_cons_of_mem _ hf, hn, hp⟩
+  obtain ⟨d, evN⟩ := Backward.EvalFnN.ofEvalFn ev
+  revert nm args h h' r hNotAdap ev evN
+  induction d using Nat.strongRecOn with
+  | _ d ih =>
+    intro nm args h h' r hNotAdap _ evN
+    have hcall : ∀ d' < d, ∀ nm' args' h1 r1 h2, notAdapterCall adapters nm' = true →
+        Backward.EvalFnN wOpt d' nm' args' h1 r1 h2 → EvalFn wOrig nm' args' h1 r1 h2 :=
+      fun d' hlt nm' args' h1 r1 h2 hna e => ih d' hlt hna e.toEvalFn e
+    by_cases hex : ∃ f' ∈ fns', qualified f'.name = nm
+    · obtain ⟨f', hf', rfl⟩ := hex
+      obtain ⟨f, hf, hnm, hpar⟩ := hPair f' hf'
+      cases evN with
+      | intro prep body =>
+        obtain ⟨rfl, hlen, rfl, rfl⟩ := hOptHas f' (List.mem_append_left _ hf') args _ _ _ prep
+        have hlen' : args.length = f.params.length := by rw [← hpar]; simpa using hlen
+        have body' : Backward.EvalExprN wOpt d [] ((f.params.map Prod.fst).zip args)
+            (qualifyExprF F f'.body) h r h' := by rw [← hpar]; exact body
+        rw [hnm]
+        exact hBodySim f f' hf hf' hnm hpar args h r h' d hlen' hcall body'
+      | returned prep body =>
+        obtain ⟨rfl, _, rfl, rfl⟩ := hOptHas f' (List.mem_append_left _ hf') args _ _ _ prep
+        exact False.elim (Gadgets.no_evalExit_of_plain
+          (by rw [isPlainExpr_qualifyExprF]; exact hPlain f' hf') body.toEvalExit)
+    · have hNotAll : ∀ g ∈ fns' ++ adapters, qualified g.name ≠ nm := by
+        intro g hg heq
+        rcases List.mem_append.mp hg with hf' | ha
+        · exact hex ⟨g, hf', heq⟩
+        · exact (notAdapterCall_iff.mp hNotAdap) g ha heq
+      cases evN with
+      | intro prep body =>
+        have hok := hExtCallsOk nm args _ _ _ hNotAll prep
+        exact .intro (hExt nm args _ hNotAll prep)
+          (evalExprN_transfer_world_guarded haux hConstOk hcall hok body)
+      | returned prep body =>
+        have hok := hExtCallsOk nm args _ _ _ hNotAll prep
+        exact .returned (hExt nm args _ hNotAll prep)
+          (evalExitN_transfer_world_guarded haux hConstOk hcall hok body)
+
+/-- Cross-world soundness obligation for enum/adapter-adapted bindings in `lowerCompressionOpsCoreWith`
+(`.blake3 .hash`, `.blake3 .hashWords`, and `ixvm.io.*` when `cfg.enums` / `objBL` / `byteListAsStream`
+produce a specialized body calling `IxVMIO::*`, `Blake3::*`, or synthesized adapters in `wOpt`).
+Vacuously satisfied when `cfg.enums = []`, `objBL = none`, `byteListAsStream = false` via
+`CompressionIntrinsicWorld`! -/
+def EnumBindingSim (wOpt wOrig : World F) (cfg : CompressionConfig) (fns : List Fn)
+    (objBL : Option WitnessIO.DataByteListDesc) (byteListAsStream : Bool) : Prop :=
+  let active := activeCompressionBindings cfg
+  ∀ f ∈ fns, ∀ b, active.find? (·.fnName == f.name) = some b →
+    f.typeParams.isEmpty = true →
+    ∀ body', compressionOpBody b.op
+        (if b.dropFirstParam then f.params.drop 1 else f.params)
+        f.result cfg.enums objBL byteListAsStream = some body' →
+    (b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨
+      ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true) →
+    ∀ (args : List (SourceValue F)) (h h' : Heap F) (r : SourceValue F) (d : Nat),
+      args.length = f.params.length →
+      Backward.EvalExprN wOpt d [] ((f.params.map Prod.fst).zip args)
+        (qualifyExprF F body') h r h' →
+      EvalFn wOrig (qualified f.name) args h r h'
+
+private theorem lowerCompressionFn_name_params_gen (bindings : List CompressionBinding)
+    (inlineOps : Bool) (f : Fn) (enums : List Aiur.Generic.EnumDecl)
+    (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
+    (lowerCompressionFn bindings inlineOps f enums objBL bAsS).name = f.name ∧
+    (lowerCompressionFn bindings inlineOps f enums objBL bAsS).params = f.params := by
+  unfold lowerCompressionFn
+  cases bindings.find? (·.fnName == f.name) with
+  | none => exact ⟨rfl, rfl⟩
+  | some b =>
+    dsimp only
+    split
+    · split <;> exact ⟨rfl, rfl⟩
+    · exact ⟨rfl, rfl⟩
+
+/-- **General Program-Level Backward Soundness for `lowerCompressionOpsCoreWith`**
+(NO `cfg.enums = []` restriction!): supports arbitrary `cfg.enums`, `DataByteListDesc` /
+`DigestWordsDesc` adapters, and `byteListAsStream` zero-copy lowering. -/
+theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
+    {cfg : CompressionConfig} {fns : List Fn}
+    {objBL : Option WitnessIO.DataByteListDesc} {bAsS : Bool}
+    (haux : SameAuxWorld wOpt wOrig)
+    (hndNames : (fns.map (·.name)).Nodup)
+    (hndParams : ∀ f ∈ fns, (f.params.map Prod.fst).Nodup)
+    (hPlain : ∀ f ∈ fns, isPlainExpr f.body = true)
+    (hOptHas : WorldHasFns wOpt (lowerCompressionOpsCoreWith cfg fns objBL bAsS))
+    (hOrigHas : WorldHasFns wOrig fns)
+    (hOrigProv : WorldProvidesFns wOrig fns)
+    (hExt : ∀ nm args res,
+      (∀ g ∈ lowerCompressionOpsCoreWith cfg fns objBL bAsS, qualified g.name ≠ nm) →
+      wOpt.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
+    (hConstOk : ∀ nm ty pat body, wOpt.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body →
+      exprCallsOk [] (notAdapterCall
+        (if (activeCompressionBindings cfg).isEmpty then []
+         else demandedAdapterFns cfg.enums (activeCompressionBindings cfg) fns objBL)) body = true)
+    (hExtCallsOk : ∀ nm args types locals body,
+      (∀ g ∈ lowerCompressionOpsCoreWith cfg fns objBL bAsS, qualified g.name ≠ nm) →
+      wOpt.prepare nm args = .ok (types, locals, body) →
+      exprCallsOk types (notAdapterCall
+        (if (activeCompressionBindings cfg).isEmpty then []
+         else demandedAdapterFns cfg.enums (activeCompressionBindings cfg) fns objBL)) body = true)
+    (hFnCallsOk : ∀ f ∈ fns, ∀ body',
+      body' = (lowerCompressionFn (activeCompressionBindings cfg) cfg.inlineOps f cfg.enums objBL bAsS).body →
+      (∀ b, (activeCompressionBindings cfg).find? (·.fnName == f.name) = some b →
+        f.typeParams.isEmpty = true →
+        (compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
+          f.result cfg.enums objBL bAsS).isSome →
+        b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧
+          ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
+      exprCallsOk [] (notAdapterCall
+        (if (activeCompressionBindings cfg).isEmpty then []
+         else demandedAdapterFns cfg.enums (activeCompressionBindings cfg) fns objBL))
+        (qualifyExprF F body') = true)
+    (hspec : CompressionIntrinsicWorld wOrig (activeCompressionBindings cfg))
+    (hEnumSim : EnumBindingSim wOpt wOrig cfg fns objBL bAsS)
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hNotAdap : notAdapterCall
+      (if (activeCompressionBindings cfg).isEmpty then []
+       else demandedAdapterFns cfg.enums (activeCompressionBindings cfg) fns objBL) nm = true)
+    (ev : EvalFn wOpt nm args h r h') :
+    EvalFn wOrig nm args h r h' := by
+  unfold lowerCompressionOpsCoreWith at hOptHas hExt hExtCallsOk
+  by_cases hempty : (activeCompressionBindings cfg).isEmpty = true
+  · have he : (cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)).isEmpty = true := hempty
+    simp only [he, ↓reduceIte] at hOptHas hExt
+    have hsub : WorldSub wOpt wOrig := by
+      refine ⟨haux, fun nm' args' res hprep => ?_⟩
+      by_cases hex : ∃ f ∈ fns, qualified f.name = nm'
+      · obtain ⟨f, hf, rfl⟩ := hex
+        rcases res with ⟨types, locals, body⟩
+        obtain ⟨rfl, hlen, rfl, rfl⟩ := hOptHas f hf args' types locals body hprep
+        exact hOrigProv f hf args' hlen
+      · exact hExt nm' args' res (fun f hf heq => hex ⟨f, hf, heq⟩) hprep
+    exact evalFn_of_worldSub hsub ev
+  · have he : (cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)).isEmpty = false :=
+      Bool.eq_false_iff.mpr hempty
+    simp only [he, Bool.false_eq_true, ↓reduceIte] at hOptHas hExt hExtCallsOk
+    simp only [hempty, Bool.false_eq_true, ↓reduceIte] at hConstOk hExtCallsOk hFnCallsOk hNotAdap
+    set active := activeCompressionBindings cfg
+    set adapters := demandedAdapterFns cfg.enums active fns objBL
+    set fns' := fns.map (fun f => lowerCompressionFn active cfg.inlineOps f cfg.enums objBL bAsS)
+    have hrel : List.Forall₂ (fun f f' => f'.name = f.name ∧ f'.params = f.params) fns fns' := by
+      rw [List.forall₂_map_right_iff]
+      exact List.forall₂_same.mpr fun f _ =>
+        lowerCompressionFn_name_params_gen active cfg.inlineOps f cfg.enums objBL bAsS
+    have hPlainOpt : ∀ f' ∈ fns', isPlainExpr f'.body = true := by
+      intro f' hf'
+      obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf'
+      exact lowerCompressionFn_plain active cfg.inlineOps cfg.enums objBL (hPlain f hf) bAsS
+    have hUnique : ∀ f g, f ∈ fns → g ∈ fns → f.name = g.name → f = g := by
+      clear hrel hPlainOpt hOptHas hOrigHas hOrigProv hExt hConstOk hExtCallsOk hFnCallsOk
+        hspec hEnumSim hNotAdap ev haux hndParams hPlain hempty he active adapters fns'
+      induction fns with
+      | nil => intro _ _ hf; cases hf
+      | cons hd tl ih =>
+        simp only [List.map_cons, List.nodup_cons] at hndNames
+        intro f g hf hg hnm
+        rcases List.mem_cons.mp hf with rfl | hft <;> rcases List.mem_cons.mp hg with rfl | hgt
+        · rfl
+        · exfalso; exact hndNames.1 (hnm ▸ List.mem_map.mpr ⟨g, hgt, rfl⟩)
+        · exfalso; exact hndNames.1 (hnm.symm ▸ List.mem_map.mpr ⟨f, hft, rfl⟩)
+        · exact ih hndNames.2 f g hft hgt hnm
+    refine world_transformBodies_withAdapters_backward haux hrel hOptHas hExt hConstOk
+      hExtCallsOk hPlainOpt ?_ hNotAdap ev
+    intro f f' hf hf' hnm _ args' h1 r1 h2 d hlen hcall evBody
+    obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf'
+    have hgnm : g.name = f.name :=
+      (lowerCompressionFn_name_params_gen active cfg.inlineOps g cfg.enums objBL bAsS).1.symm.trans hnm
+    have hgf : g = f := hUnique g f hg hf hgnm
+    subst hgf
+    -- Case split on whether `g` lowered via an enum/adapter-using binding or via standard path.
+    cases hfind : active.find? (·.fnName == g.name) with
+    | none =>
+      have hok := hFnCallsOk g hg _ rfl (fun b hb => by rw [hfind] at hb; cases hb)
+      have evOrig := evalExprN_transfer_world_guarded haux hConstOk hcall hok evBody
+      have evOrigBody : EvalExpr wOrig [] ((g.params.map Prod.fst).zip args')
+          (qualifyExprF F g.body) h1 r1 h2 := by
+        simp only [lowerCompressionFn, hfind] at evOrig
+        exact evalExpr_lowerCompressionExpr_backward hspec g.body _ h1 h2 r1 evOrig
+      exact .intro (hOrigProv g hg args' (by simpa using hlen)) evOrigBody
+    | some b =>
+      cases htp : g.typeParams.isEmpty with
+      | false =>
+        have hok := hFnCallsOk g hg _ rfl (fun _ _ htp' => by rw [htp] at htp'; cases htp')
+        have evOrig := evalExprN_transfer_world_guarded haux hConstOk hcall hok evBody
+        have evOrigBody : EvalExpr wOrig [] ((g.params.map Prod.fst).zip args')
+            (qualifyExprF F g.body) h1 r1 h2 := by
+          simp only [lowerCompressionFn, hfind, htp, Bool.false_eq_true, ↓reduceIte] at evOrig
+          exact evalExpr_lowerCompressionExpr_backward hspec g.body _ h1 h2 r1 evOrig
+        exact .intro (hOrigProv g hg args' (by simpa using hlen)) evOrigBody
+      | true =>
+        cases hbody : compressionOpBody b.op
+            (if b.dropFirstParam then g.params.drop 1 else g.params)
+            g.result cfg.enums objBL bAsS with
+        | none =>
+          have hok := hFnCallsOk g hg _ rfl (fun b' hb' _ hsome => by
+            rw [hfind] at hb'; injection hb' with hbEq; subst hbEq
+            rw [hbody] at hsome; simp at hsome)
+          have evOrig := evalExprN_transfer_world_guarded haux hConstOk hcall hok evBody
+          have evOrigBody : EvalExpr wOrig [] ((g.params.map Prod.fst).zip args')
+              (qualifyExprF F g.body) h1 r1 h2 := by
+            simp only [lowerCompressionFn, hfind, htp, ↓reduceIte, hbody] at evOrig
+            exact evalExpr_lowerCompressionExpr_backward hspec g.body _ h1 h2 r1 evOrig
+          exact .intro (hOrigProv g hg args' (by simpa using hlen)) evOrigBody
+        | some body' =>
+          have hBodyEq : (lowerCompressionFn active cfg.inlineOps g cfg.enums objBL bAsS).body = body' := by
+            unfold lowerCompressionFn
+            rw [hfind, htp]
+            simp only [↓reduceIte]
+            rw [hbody]
+          by_cases hEnumOp : b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨
+              ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true
+          · rw [hBodyEq] at evBody
+            exact hEnumSim g hg b hfind htp body' hbody hEnumOp args' h1 h2 r1 d hlen evBody
+          · have hok := hFnCallsOk g hg _ rfl (fun b' hb' _ _ => by
+              rw [hfind] at hb'; injection hb' with hbEq; subst hbEq
+              refine ⟨fun h1 => hEnumOp (Or.inl h1),
+                      fun h2 => hEnumOp (Or.inr (Or.inl h2)),
+                      fun wop hw => ?_⟩
+              cases hix : wop.isIxvm with
+              | false => rfl
+              | true => exact absurd (Or.inr (Or.inr ⟨wop, hw, hix⟩)) hEnumOp)
+            have evOrig := evalExprN_transfer_world_guarded haux hConstOk hcall hok evBody
+            have hbodyIndep : compressionOpBody b.op
+                (if b.dropFirstParam then g.params.drop 1 else g.params)
+                g.result [] none false = some body' := by
+              rw [← hbody]
+              cases hop : b.op with
+              | field fop => exact (compressionOpBody_field_indep fop _ _ _ _ _).symm
+              | goldilocks gop => exact (compressionOpBody_goldilocks_indep gop _ _ _ _ _).symm
+              | blake3 bop =>
+                have hneH : bop ≠ .hash := fun hEq => hEnumOp (Or.inl (hop.trans (congrArg _ hEq)))
+                have hneHW : bop ≠ .hashWords := fun hEq =>
+                  hEnumOp (Or.inr (Or.inl (hop.trans (congrArg _ hEq))))
+                exact (compressionOpBody_blake3_nonHash_indep hneH hneHW _ _ _ _ _).symm
+              | witness wop =>
+                have hnotIx : wop.isIxvm = false := by
+                  cases hix : wop.isIxvm with
+                  | false => rfl
+                  | true => exact absurd (Or.inr (Or.inr ⟨wop, hop, hix⟩)) hEnumOp
+                exact (compressionOpBody_witness_nonIxvm_indep hnotIx _ _ _ _ _).symm
+            have hBodyEq0 : (lowerCompressionFn active cfg.inlineOps g).body = body' := by
+              unfold lowerCompressionFn
+              rw [hfind, htp]
+              simp only [↓reduceIte]
+              rw [hbodyIndep]
+            have evLower : EvalExpr wOrig [] ((g.params.map Prod.fst).zip args')
+                (qualifyExprF F (lowerCompressionFn active cfg.inlineOps g).body) h1 r1 h2 := by
+              rw [hBodyEq] at evOrig
+              rw [hBodyEq0]
+              exact evOrig
+            have evOrigBody := evalExpr_lowerCompressionFn_backward hspec (hOrigHas g hg)
+              (hPlain g hg) (hndParams g hg) hlen evLower
+            exact .intro (hOrigProv g hg args' (by simpa using hlen)) evOrigBody
+
+/-- **General End-to-End Whole-Program Backward Soundness for `lowerCompressionOps`**
+(NO `cfg.enums = []` restriction!): composes `pruneUnreachable_backward` with
+`lowerCompressionOpsCoreWith_backward`. -/
+theorem lowerCompressionOps_backward_general {wPruned wMid wOrig : World F}
+    {cfg : CompressionConfig} {fns : List Fn}
+    (hauxPM : SameAuxWorld wPruned wMid)
+    (hauxMO : SameAuxWorld wMid wOrig)
+    (hndNames : (fns.map (·.name)).Nodup)
+    (hndParams : ∀ f ∈ fns, (f.params.map Prod.fst).Nodup)
+    (hPlain : ∀ f ∈ fns, isPlainExpr f.body = true)
+    (hPrunedHas : WorldHasFns wPruned (lowerCompressionOps cfg fns))
+    (hMidHas : WorldHasFns wMid (lowerCompressionOpsCore cfg fns))
+    (hMidProv : WorldProvidesFns wMid (lowerCompressionOpsCore cfg fns))
+    (hOrigHas : WorldHasFns wOrig fns)
+    (hOrigProv : WorldProvidesFns wOrig fns)
+    (hExtPM : ∀ nm args res,
+      (∀ f ∈ lowerCompressionOps cfg fns, qualified f.name ≠ nm) →
+      wPruned.prepare nm args = .ok res → wMid.prepare nm args = .ok res)
+    (hExtMO : ∀ nm args res,
+      (∀ f' ∈ lowerCompressionOpsCore cfg fns, qualified f'.name ≠ nm) →
+      wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
+    (hConstOk : ∀ nm ty pat body, wMid.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body →
+      exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) body = true)
+    (hExtCallsOk : ∀ nm args types locals body,
+      (∀ g ∈ lowerCompressionOpsCore cfg fns, qualified g.name ≠ nm) →
+      wMid.prepare nm args = .ok (types, locals, body) →
+      exprCallsOk types (notAdapterCall (compressionAdapters cfg fns)) body = true)
+    (hFnCallsOk : ∀ f ∈ fns, ∀ body',
+      body' = (lowerCompressionFn (activeCompressionBindings cfg) cfg.inlineOps f cfg.enums
+        (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+        false).body →
+      (∀ b, (activeCompressionBindings cfg).find? (·.fnName == f.name) = some b →
+        f.typeParams.isEmpty = true →
+        (compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
+          f.result cfg.enums
+          (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+          false).isSome →
+        b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧
+          ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
+      exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) (qualifyExprF F body') = true)
+    (hspec : CompressionIntrinsicWorld wOrig (activeCompressionBindings cfg))
+    (hEnumSim : EnumBindingSim wMid wOrig cfg fns
+      (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+      false)
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hNotAdap : notAdapterCall (compressionAdapters cfg fns) nm = true)
+    (ev : EvalFn wPruned nm args h r h') :
+    EvalFn wOrig nm args h r h' := by
+  have evMid : EvalFn wMid nm args h r h' := by
+    unfold lowerCompressionOps at hPrunedHas hExtPM
+    cases hroots : cfg.pruneRoots with
+    | none =>
+      rw [hroots] at hPrunedHas hExtPM
+      have hsub : WorldSub wPruned wMid := by
+        refine ⟨hauxPM, fun nm' args' res hprep => ?_⟩
+        by_cases hex : ∃ f ∈ lowerCompressionOpsCore cfg fns, qualified f.name = nm'
+        · obtain ⟨f, hf, rfl⟩ := hex
+          rcases res with ⟨types, locals, body⟩
+          obtain ⟨rfl, hlen, rfl, rfl⟩ := hPrunedHas f hf args' types locals body hprep
+          exact hMidProv f hf args' hlen
+        · exact hExtPM nm' args' res (fun f hf heq => hex ⟨f, hf, heq⟩) hprep
+      exact evalFn_of_worldSub hsub ev
+    | some roots =>
+      rw [hroots] at hPrunedHas hExtPM
+      exact pruneUnreachable_backward hauxPM hPrunedHas hMidProv hExtPM ev
+  have hCoreEq : lowerCompressionOpsCore cfg fns =
+      lowerCompressionOpsCoreWith cfg fns
+        (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+        false := by
+    unfold lowerCompressionOpsCore lowerCompressionOpsCoreWith activeCompressionBindings
+    rfl
+  rw [hCoreEq] at hMidHas hExtMO hExtCallsOk
+  exact lowerCompressionOpsCoreWith_backward hauxMO hndNames hndParams hPlain
+    hMidHas hOrigHas hOrigProv hExtMO hConstOk hExtCallsOk hFnCallsOk hspec hEnumSim hNotAdap evMid
+
 end WholeProgramBackward
 
 /-! ### Concrete 3-Field Whole-Program Corollaries (`Goldilocks`, `BN254`, `BLS12-381`) -/
@@ -4306,15 +5028,31 @@ theorem checkCompressionWorld_sound {F : Type} [Field F] [DecidableEq F]
     · exact absurd hu (by simp [h0])
     · exact h1
 
+/-- Demand-gated `IxVMIO` projection of `CompressionIntrinsics.checkCompressionWorld`
+(kept separate from `checkCompressionWorld_sound` to preserve the 4-tuple signature for
+downstream linkers). -/
+theorem checkCompressionWorld_ixvmIO_sound {F : Type} [Field F] [DecidableEq F]
+    {s : Aiur.Generic.Source F} {lp : LoweredProgram} {aliasSpec? : Option AliasSpec}
+    (h : checkCompressionWorld s lp aliasSpec? = true) :
+    usesIxvmIOLibrary lp.program.functions = true → WitnessIO.checkIxvmIOFunctions s = true := by
+  unfold checkCompressionWorld at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨_, hIxIO⟩ := h
+  intro hu
+  rcases hIxIO with h0 | h1
+  · exact absurd hu (by simp [h0])
+  · exact h1
+
 /-! ### 5.2 Structural Lowering Bridge (`CompressionLowerBridge`) -/
 
 /-- Bundles the structural world correspondence connecting a final pruned compression-lowered
 world `wPruned` back through its unpruned intermediate world `wMid` to the pre-intrinsic
-`TypedLower` world `wOrig` under `CompressionIntrinsicWorld`. -/
+`TypedLower` world `wOrig` under `CompressionIntrinsicWorld` — **supporting arbitrary
+`cfg.enums` (NO `noEnums : cfg.enums = []` restriction!)** including `DataByteListDesc` /
+`DigestWordsDesc` adapters and `ixvm.io.*` / `blake3.{hash,hash_words}` bindings. -/
 structure CompressionLowerBridge {F : Type} [Field F] [DecidableEq F]
     (wPruned : World F) (cfg : CompressionConfig) (fns : List Fn) (wOrig : World F) where
   wMid : World F
-  noEnums : cfg.enums = []
   auxPM : SameAuxWorld wPruned wMid
   auxMO : SameAuxWorld wMid wOrig
   ndNames : (fns.map (·.name)).Nodup
@@ -4331,18 +5069,135 @@ structure CompressionLowerBridge {F : Type} [Field F] [DecidableEq F]
   extMO : ∀ nm args res,
     (∀ f' ∈ lowerCompressionOpsCore cfg fns, qualified f'.name ≠ nm) →
     wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res
+  constOk : ∀ nm ty pat body, wMid.constant nm ty = .ok pat →
+    Aiur.Generic.Consts.toExpr pat = .ok body →
+    exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) body = true
+  extCallsOk : ∀ nm args types locals body,
+    (∀ g ∈ lowerCompressionOpsCore cfg fns, qualified g.name ≠ nm) →
+    wMid.prepare nm args = .ok (types, locals, body) →
+    exprCallsOk types (notAdapterCall (compressionAdapters cfg fns)) body = true
+  fnCallsOk : ∀ f ∈ fns, ∀ body',
+    body' = (lowerCompressionFn (activeCompressionBindings cfg) cfg.inlineOps f cfg.enums
+      (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+      false).body →
+    (∀ b, (activeCompressionBindings cfg).find? (·.fnName == f.name) = some b →
+      f.typeParams.isEmpty = true →
+      (compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
+        f.result cfg.enums
+        (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+        false).isSome →
+      b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧
+        ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
+    exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) (qualifyExprF F body') = true
   intrinsicWorld : CompressionIntrinsicWorld wOrig (activeCompressionBindings cfg)
+  enumBindSim : EnumBindingSim wMid wOrig cfg fns
+    (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
+    false
 
-/-- Lift any `EvalFn` derivation across a `CompressionLowerBridge`. -/
+/-- Lift any non-adapter `EvalFn` derivation across a `CompressionLowerBridge`
+(works for arbitrary `cfg.enums ≠ []`!). -/
 theorem CompressionLowerBridge.backward {F : Type} [Field F] [DecidableEq F]
     {wPruned wOrig : World F} {cfg : CompressionConfig} {fns : List Fn}
     (bridge : CompressionLowerBridge wPruned cfg fns wOrig)
     {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hNotAdap : notAdapterCall (compressionAdapters cfg fns) nm = true)
     (ev : EvalFn wPruned nm args h r h') :
     EvalFn wOrig nm args h r h' :=
-  lowerCompressionOps_backward bridge.noEnums bridge.auxPM bridge.auxMO bridge.ndNames
+  lowerCompressionOps_backward_general bridge.auxPM bridge.auxMO bridge.ndNames
     bridge.ndParams bridge.plain bridge.prunedHas bridge.midHas bridge.midProv
-    bridge.origHas bridge.origProv bridge.extPM bridge.extMO bridge.intrinsicWorld ev
+    bridge.origHas bridge.origProv bridge.extPM bridge.extMO bridge.constOk
+    bridge.extCallsOk bridge.fnCallsOk bridge.intrinsicWorld bridge.enumBindSim hNotAdap ev
+
+/-- Lift any entrypoint `Prog::main<i>` `EvalFn` derivation across a `CompressionLowerBridge`
+with ZERO adapter side-condition (entries `"main<i>"` are unconditionally disjoint from
+`"_ixvm_*"` adapters). -/
+theorem CompressionLowerBridge.backward_entry {F : Type} [Field F] [DecidableEq F]
+    {wPruned wOrig : World F} {cfg : CompressionConfig} {fns : List Fn}
+    (bridge : CompressionLowerBridge wPruned cfg fns wOrig)
+    (i : Nat) {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalFn wPruned (qualified (entryName i)) args h r h') :
+    EvalFn wOrig (qualified (entryName i)) args h r h' :=
+  bridge.backward (notAdapterCall_iff.mpr fun _ ha => entryName_ne_compressionAdapter i ha) ev
+
+/-- Legacy `cfg.enums = []` constructor for `CompressionLowerBridge`: automatically discharges
+`constOk`, `extCallsOk`, `fnCallsOk`, and `enumBindSim` from `CompressionIntrinsicWorld`. -/
+def CompressionLowerBridge.ofNoEnums {F : Type} [Field F] [DecidableEq F]
+    {wPruned wOrig : World F} {cfg : CompressionConfig} {fns : List Fn}
+    (wMid : World F) (hNoEnums : cfg.enums = [])
+    (auxPM : SameAuxWorld wPruned wMid) (auxMO : SameAuxWorld wMid wOrig)
+    (ndNames : (fns.map (·.name)).Nodup)
+    (ndParams : ∀ f ∈ fns, (f.params.map Prod.fst).Nodup)
+    (plain : ∀ f ∈ fns, isPlainExpr f.body = true)
+    (prunedHas : WorldHasFns wPruned (lowerCompressionOps cfg fns))
+    (midHas : WorldHasFns wMid (lowerCompressionOpsCore cfg fns))
+    (midProv : WorldProvidesFns wMid (lowerCompressionOpsCore cfg fns))
+    (origHas : WorldHasFns wOrig fns) (origProv : WorldProvidesFns wOrig fns)
+    (extPM : ∀ nm args res,
+      (∀ f ∈ lowerCompressionOps cfg fns, qualified f.name ≠ nm) →
+      wPruned.prepare nm args = .ok res → wMid.prepare nm args = .ok res)
+    (extMO : ∀ nm args res,
+      (∀ f' ∈ lowerCompressionOpsCore cfg fns, qualified f'.name ≠ nm) →
+      wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
+    (intrinsicWorld : CompressionIntrinsicWorld wOrig (activeCompressionBindings cfg)) :
+    CompressionLowerBridge wPruned cfg fns wOrig where
+  wMid := wMid
+  auxPM := auxPM
+  auxMO := auxMO
+  ndNames := ndNames
+  ndParams := ndParams
+  plain := plain
+  prunedHas := prunedHas
+  midHas := midHas
+  midProv := midProv
+  origHas := origHas
+  origProv := origProv
+  extPM := extPM
+  extMO := extMO
+  constOk := fun _ _ _ body _ _ => by
+    rw [compressionAdapters_nil_enums hNoEnums]
+    exact exprCallsOk_true_of_all notAdapterCall_nil body
+  extCallsOk := fun _ _ types _ body _ _ => by
+    rw [compressionAdapters_nil_enums hNoEnums]
+    exact exprCallsOk_true_of_all notAdapterCall_nil body
+  fnCallsOk := fun _ _ body' _ _ => by
+    rw [compressionAdapters_nil_enums hNoEnums]
+    exact exprCallsOk_true_of_all notAdapterCall_nil (qualifyExprF F body')
+  intrinsicWorld := intrinsicWorld
+  enumBindSim := by
+    intro f hf b hfind htp body' hbody hEnumOp args h1 h2 r1 d hlen evBody
+    have hbMem : b ∈ activeCompressionBindings cfg := List.mem_of_find?_eq_some hfind
+    have hbNm : b.fnName = f.name := by simpa [beq_iff_eq] using List.find?_some hfind
+    have hbSpec := intrinsicWorld.bindings_ok b hbMem
+    have hObjNil : inferObjByteListDesc? cfg.enums fns
+        ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)) = none := by
+      rw [hNoEnums]; exact inferObjByteListDesc?_nil _ _
+    rw [hObjNil, hNoEnums] at hbody
+    rcases hEnumOp with hH | hHW | ⟨wop, hW, hIx⟩
+    · simp only [CompressionBindingSpec, hH] at hbSpec
+      simp only [hH, hbSpec.2.1, Bool.false_eq_true, ↓reduceIte] at hbody
+      obtain ⟨hpar, rfl⟩ := compressionOpBody_blake3_hash_nil f.params f.result hbody
+      have hsub : EvalFn wMid "Blake3::hash" args h1 r1 h2 → EvalFn wOrig "Blake3::hash" args h1 r1 h2 := by
+        intro evH
+        exact lowerCompressionOpsCore_backward hNoEnums auxMO ndNames ndParams plain
+          midHas origHas origProv extMO intrinsicWorld evH
+      have hlenMap : (f.params.map Prod.fst).length = args.length := by simp [hlen]
+      have hlook : ∀ k v, (k, v) ∈ (f.params.map Prod.fst).zip args →
+          ((f.params.map Prod.fst).zip args).find? (·.1 == k) = some (k, v) :=
+        fun _ _ hm => find_zip_nodup_mem (ndParams f hf) hlenMap hm
+      have evE := evBody.toEvalExpr
+      simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, map_qualifyExprF] at evE
+      obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv evE
+      have hmapEq : (f.params.map fun p => vE p.1) = (f.params.map Prod.fst).map vE := by
+        rw [List.map_map]; rfl
+      rw [hmapEq] at eva
+      obtain ⟨rfl, rfl⟩ := evalArgs_paramVars_inv hlook hlenMap eva
+      rw [← hbNm]
+      exact hbSpec.2.2.2 vals hm h2 r1 (hlen.trans hpar) (hsub hcal)
+    · simp only [CompressionBindingSpec, hHW] at hbSpec
+      exact absurd rfl hbSpec.2.2.1
+    · simp only [CompressionBindingSpec, hW] at hbSpec
+      rw [hIx] at hbSpec
+      cases hbSpec.2.2.1
 
 /-! ### 5.3 Multi-Field Compression Artifact Certificate (`CompressionCert`) -/
 
@@ -4531,7 +5386,7 @@ theorem CompressionCert.accepted_assertOk_source {p : Nat} [Fact (Nat.Prime p)]
   simp only [hAssert, ↓reduceIte] at hTarget
   have evOrig : EvalFn sOrig.world (qualified (entryName i))
       (as.map (Value.field : ZMod p → SourceValue (ZMod p))) [] (.field 1) heap :=
-    bridge.backward hTarget.2
+    bridge.backward_entry i hTarget.2
   have hnsPred : ∀ ns : List Nat,
       as.map (Value.field : ZMod p → SourceValue (ZMod p)) =
         ns.map (fun n => .field (n : ZMod p)) →
@@ -4609,7 +5464,7 @@ theorem CompressionCert.accepted_passthrough_nat {p : Nat} [Fact (Nat.Prime p)]
   simp only [hNoAssert, Bool.false_eq_true, ↓reduceIte] at hTarget
   have evOrig : EvalFn sOrig.world (qualified (entryName i))
       (as.map (Value.field : ZMod p → SourceValue (ZMod p))) [] value heap :=
-    bridge.backward hTarget
+    bridge.backward_entry i hTarget
   have hnsPred : ∀ ns : List Nat,
       as.map (Value.field : ZMod p → SourceValue (ZMod p)) =
         ns.map (fun n => .field (n : ZMod p)) →
@@ -4659,6 +5514,7 @@ theorem CompressionCert.accepted_witness_assertOk_sound {F : Type} [Field F] [De
     {checkFnName : String} {pubParams : List String}
     {channels : List (WitnessChannelKind × Nat)}
     (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hchkNotAdap : notAdapterCall (compressionAdapters compCfg lp.program.functions) checkFnName = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
       (qualifyExprF F (witnessWrapperBody pubParams channels checkFnName false)))
@@ -4693,7 +5549,7 @@ theorem CompressionCert.accepted_witness_assertOk_sound {F : Type} [Field F] [De
   simp only [hAssert, ↓reduceIte] at hTarget
   exact witness_wrapper_sound hsio hkio hchkQual hnd hwrap
     (fun pubArgs h1 h2 wPtrs ws hRel evInner =>
-      hSpec pubArgs h1 h2 wPtrs ws hRel (bridge.backward evInner))
+      hSpec pubArgs h1 h2 wPtrs ws hRel (bridge.backward hchkNotAdap evInner))
     hTarget.2
 
 /-- **Headline End-to-End Existential Witness Theorem (Passthrough Entry Returning `.field 1`)**
@@ -4718,6 +5574,7 @@ theorem CompressionCert.accepted_witness_sound {F : Type} [Field F] [DecidableEq
     {checkFnName : String} {pubParams : List String}
     {channels : List (WitnessChannelKind × Nat)}
     (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hchkNotAdap : notAdapterCall (compressionAdapters compCfg lp.program.functions) checkFnName = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
       (qualifyExprF F (witnessWrapperBody pubParams channels checkFnName false)))
@@ -4753,7 +5610,7 @@ theorem CompressionCert.accepted_witness_sound {F : Type} [Field F] [DecidableEq
   cases hrep
   exact witness_wrapper_sound hsio hkio hchkQual hnd hwrap
     (fun pubArgs h1 h2 wPtrs ws hRel evInner =>
-      hSpec pubArgs h1 h2 wPtrs ws hRel (bridge.backward evInner))
+      hSpec pubArgs h1 h2 wPtrs ws hRel (bridge.backward hchkNotAdap evInner))
     hTarget
 
 /-- **Headline End-to-End Existential Witness Theorem (Inline `--assert-ok` Witness Wrapper)**
@@ -4778,6 +5635,7 @@ theorem CompressionCert.accepted_witness_inlineAssertOk_sound {F : Type} [Field 
     {checkFnName : String} {pubParams : List String}
     {channels : List (WitnessChannelKind × Nat)}
     (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hchkNotAdap : notAdapterCall (compressionAdapters compCfg lp.program.functions) checkFnName = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
       (qualifyExprF F (witnessWrapperBody pubParams channels checkFnName true)))
@@ -4815,7 +5673,7 @@ theorem CompressionCert.accepted_witness_inlineAssertOk_sound {F : Type} [Field 
     cases hitems
     exact witness_wrapper_assertOk_sound hsio hkio hchkQual hnd hwrap
       (fun pubArgs h1 h2 wPtrs ws hRel evInner =>
-        hSpec pubArgs h1 h2 wPtrs ws hRel (bridge.backward evInner))
+        hSpec pubArgs h1 h2 wPtrs ws hRel (bridge.backward hchkNotAdap evInner))
       hTarget
 
 /-! ### 5.5 Direct `Claim.Accepted` Bridge Over Goldilocks -/
@@ -4854,7 +5712,7 @@ theorem accepted_compression_nat {cfg : Recheck.Config} {P : Src.Program} {c : R
   rw [hname] at hevalFn
   have evOrig : EvalFn sOrig.world (qualified (entryName i))
       (as.map (Value.field : GLF → SourceValue GLF)) [] value heap :=
-    bridge.backward hevalFn
+    bridge.backward_entry i hevalFn
   have hnsPred : ∀ ns : List Nat,
       as.map (Value.field : GLF → SourceValue GLF) = ns.map (fun n => .field (n : GLF)) →
       Compose.NeverStuck ⟨f.src, f.checked⟩ (i, ns) := by
@@ -4939,6 +5797,7 @@ theorem compressionCert_witness_goldilocks
     {checkFnName : String} {pubParams : List String}
     {channels : List (WitnessChannelKind × Nat)}
     (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hchkNotAdap : notAdapterCall (compressionAdapters compCfg lp.program.functions) checkFnName = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
       (qualifyExprF GLF (witnessWrapperBody pubParams channels checkFnName false)))
@@ -4968,7 +5827,7 @@ theorem compressionCert_witness_goldilocks
       (∀ b ∈ ws, isValidByteList (b.map UInt8.toNat)) ∧
       Spec pub ws :=
   cert.accepted_witness_assertOk_sound depth_characteristic_goldilocks hAssert hsio hkio bridge
-    hchkQual hnd hwrap hSpec valid signed rooted outside bound checked arguments decoded
+    hchkQual hchkNotAdap hnd hwrap hSpec valid signed rooted outside bound checked arguments decoded
 
 /-- **BN254 (`Fr`) End-to-End `--assert-ok` Compression Cert Theorem**
 (all field bounds & characteristic conditions discharged). -/
@@ -5033,6 +5892,7 @@ theorem compressionCert_witness_bn254
     {checkFnName : String} {pubParams : List String}
     {channels : List (WitnessChannelKind × Nat)}
     (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hchkNotAdap : notAdapterCall (compressionAdapters compCfg lp.program.functions) checkFnName = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
       (qualifyExprF Aiur.Library.Field.BN254.F (witnessWrapperBody pubParams channels checkFnName false)))
@@ -5064,7 +5924,7 @@ theorem compressionCert_witness_bn254
       (∀ b ∈ ws, isValidByteList (b.map UInt8.toNat)) ∧
       Spec pub ws :=
   cert.accepted_witness_assertOk_sound depth_characteristic_bn254 hAssert hsio hkio bridge
-    hchkQual hnd hwrap hSpec valid signed rooted outside bound checked arguments decoded
+    hchkQual hchkNotAdap hnd hwrap hSpec valid signed rooted outside bound checked arguments decoded
 
 /-- **BLS12-381 (`Fr`) End-to-End `--assert-ok` Compression Cert Theorem**
 (all field bounds & characteristic conditions discharged). -/
@@ -5129,6 +5989,7 @@ theorem compressionCert_witness_bls12381
     {checkFnName : String} {pubParams : List String}
     {channels : List (WitnessChannelKind × Nat)}
     (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hchkNotAdap : notAdapterCall (compressionAdapters compCfg lp.program.functions) checkFnName = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
       (qualifyExprF Aiur.Library.Field.BLS12381.F (witnessWrapperBody pubParams channels checkFnName false)))
@@ -5160,7 +6021,7 @@ theorem compressionCert_witness_bls12381
       (∀ b ∈ ws, isValidByteList (b.map UInt8.toNat)) ∧
       Spec pub ws :=
   cert.accepted_witness_assertOk_sound depth_characteristic_bls12381 hAssert hsio hkio bridge
-    hchkQual hnd hwrap hSpec valid signed rooted outside bound checked arguments decoded
+    hchkQual hchkNotAdap hnd hwrap hSpec valid signed rooted outside bound checked arguments decoded
 
 end EndToEndCompression
 
@@ -10741,5 +11602,1186 @@ section ZeroCopyAxiomFences
 #print axioms rewriteByteListProgram_backward_fields
 
 end ZeroCopyAxiomFences
+
+/-! ## Section 8: Whole-Program `lowerCompressionProgram_backward` & Relational `OracleBackwardSim` -/
+
+section OracleBackwardSimulation
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-! ### 8.1 `DigestWords8` & Exact `Blake3.Pure.digest` ↔ `Aiur.Library.Blake3.packDigest` Bridge -/
+
+/-- Generic 8 × 32-bit little-endian BLAKE3 digest words (independent of `IxVM.Wire`,
+bridged isomorphically to `IxVM.Wire.DigestWords` in `IxCCAiur.IxVM.Soundness`). -/
+structure DigestWords8 where
+  w0 : Nat
+  w1 : Nat
+  w2 : Nat
+  w3 : Nat
+  w4 : Nat
+  w5 : Nat
+  w6 : Nat
+  w7 : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- All 8 words of a `DigestWords8` fit strictly below `2^32`. -/
+def DigestWords8.allLt32 (d : DigestWords8) : Prop :=
+  d.w0 < 2 ^ 32 ∧ d.w1 < 2 ^ 32 ∧ d.w2 < 2 ^ 32 ∧ d.w3 < 2 ^ 32 ∧
+  d.w4 < 2 ^ 32 ∧ d.w5 < 2 ^ 32 ∧ d.w6 < 2 ^ 32 ∧ d.w7 < 2 ^ 32
+
+/-- List view of the 8 words of a `DigestWords8`. -/
+def DigestWords8.toList (d : DigestWords8) : List Nat :=
+  [d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7]
+
+theorem DigestWords8.toList_length (d : DigestWords8) : d.toList.length = 8 := rfl
+
+theorem DigestWords8.allLt32_iff_mem (d : DigestWords8) :
+    d.allLt32 ↔ ∀ w ∈ d.toList, w < 2 ^ 32 := by
+  cases d
+  simp only [DigestWords8.allLt32, DigestWords8.toList, List.mem_cons, List.not_mem_nil, or_false]
+  constructor
+  · intro ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ w hw
+    rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> assumption
+  · intro h
+    exact ⟨h _ (by simp), h _ (by simp), h _ (by simp), h _ (by simp),
+           h _ (by simp), h _ (by simp), h _ (by simp), h _ (by simp)⟩
+
+/-- Pack 4 little-endian bytes into one 32-bit word (`< 2^32`). -/
+def packWordLE4 (b0 b1 b2 b3 : UInt8) : Nat :=
+  b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))
+
+theorem packWordLE4_lt_u32 (b0 b1 b2 b3 : UInt8) : packWordLE4 b0 b1 b2 b3 < 2 ^ 32 := by
+  unfold packWordLE4
+  have h0 := b0.toNat_lt; have h1 := b1.toNat_lt
+  have h2 := b2.toNat_lt; have h3 := b3.toNat_lt
+  omega
+
+/-- Pack a 32-byte `Blake3.Pure.Digest` into 8 little-endian 32-bit words. -/
+def digestBytesToWords8 (d : Blake3.Pure.Digest) : DigestWords8 :=
+  { w0 := packWordLE4 d[0] d[1] d[2] d[3]
+    w1 := packWordLE4 d[4] d[5] d[6] d[7]
+    w2 := packWordLE4 d[8] d[9] d[10] d[11]
+    w3 := packWordLE4 d[12] d[13] d[14] d[15]
+    w4 := packWordLE4 d[16] d[17] d[18] d[19]
+    w5 := packWordLE4 d[20] d[21] d[22] d[23]
+    w6 := packWordLE4 d[24] d[25] d[26] d[27]
+    w7 := packWordLE4 d[28] d[29] d[30] d[31] }
+
+/-- Extract the 8 `Nat` words from a BLAKE3 chaining value `CV`. -/
+def cvToDigestWords8 (cv : Blake3.Pure.CV) : DigestWords8 :=
+  { w0 := cv[0].toNat, w1 := cv[1].toNat, w2 := cv[2].toNat, w3 := cv[3].toNat
+    w4 := cv[4].toNat, w5 := cv[5].toNat, w6 := cv[6].toNat, w7 := cv[7].toNat }
+
+/-- Real pure-Lean BLAKE3 digest of `bs : List UInt8` packed into 8 little-endian u32 words. -/
+def blake3PureWords8 (bs : List UInt8) : DigestWords8 :=
+  digestBytesToWords8 (Blake3.Pure.digest bs)
+
+theorem blake3PureWords8_allLt32 (bs : List UInt8) : (blake3PureWords8 bs).allLt32 := by
+  unfold blake3PureWords8 digestBytesToWords8 DigestWords8.allLt32
+  exact ⟨packWordLE4_lt_u32 _ _ _ _, packWordLE4_lt_u32 _ _ _ _,
+         packWordLE4_lt_u32 _ _ _ _, packWordLE4_lt_u32 _ _ _ _,
+         packWordLE4_lt_u32 _ _ _ _, packWordLE4_lt_u32 _ _ _ _,
+         packWordLE4_lt_u32 _ _ _ _, packWordLE4_lt_u32 _ _ _ _⟩
+
+private theorem packWordLE4_wordBytes (w : UInt32) :
+    packWordLE4 (Blake3.Pure.wordBytes w)[0] (Blake3.Pure.wordBytes w)[1]
+      (Blake3.Pure.wordBytes w)[2] (Blake3.Pure.wordBytes w)[3] = w.toNat := by
+  unfold packWordLE4 Blake3.Pure.wordBytes
+  simp only [Vector.getElem_ofFn, UInt8.toNat_ofNat']
+  have hw := w.toNat_lt
+  omega
+
+/-- Exact word-level identity between a chaining value `cv` and the LE packing of `cvBytes cv`. -/
+theorem cvToDigestWords8_eq_digestBytesToWords8 (cv : Blake3.Pure.CV) :
+    cvToDigestWords8 cv = digestBytesToWords8 (Blake3.Pure.cvBytes cv) := by
+  unfold cvToDigestWords8 digestBytesToWords8 Blake3.Pure.cvBytes
+  simp only [Vector.getElem_ofFn]
+  congr 1 <;> exact (packWordLE4_wordBytes _).symm
+
+/-- For every `Blake3.Pure.NativeInput bs`, `Aiur.Library.Blake3.packDigest F (hashModel bs)`
+equals the exact field-cast of `blake3PureWords8 bs`. -/
+theorem packDigest_eq_blake3PureWords8 {bs : List UInt8} (hNat : Blake3.Pure.NativeInput bs) :
+    (Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bs)).toList =
+      (blake3PureWords8 bs).toList.map (Nat.cast : Nat → F) := by
+  have hdig : Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bs) = Blake3.Pure.digest bs :=
+    Aiur.Library.Blake3.hash_model_spec bs hNat
+  have hwEq : cvToDigestWords8 (Aiur.Library.Blake3.hashModel bs) = blake3PureWords8 bs := by
+    rw [cvToDigestWords8_eq_digestBytesToWords8, hdig]; rfl
+  rw [← hwEq]
+  set cv := Aiur.Library.Blake3.hashModel bs
+  have hlen : (Aiur.Library.Blake3.packDigest F cv).toList.length = 8 := Vector.length_toList
+  have hget : ∀ i (hi : i < 8),
+      (Aiur.Library.Blake3.packDigest F cv).toList[i]'(hlen ▸ hi) = ((cv[i]'hi).toNat : F) := by
+    intro i hi
+    simp [Aiur.Library.Blake3.packDigest]
+  apply List.ext_getElem
+  · simp [hlen, DigestWords8.toList]
+  · intro i hi1 hi2
+    have hi : i < 8 := by simpa [hlen] using hi1
+    rw [hget i hi]
+    rcases i with _ | _ | _ | _ | _ | _ | _ | _ | i <;>
+      first | rfl | omega
+
+/-- Under `U32.Compatible F`, if the 8 field elements of `packDigest F (hashModel bs)` equal the
+field casts of `expected : DigestWords8` (with `expected.allLt32` and `NativeInput bs`), then
+`blake3PureWords8 bs = expected` mathematically in `Nat` (real `Blake3.Pure.digest` binding!). -/
+theorem packDigest_eq_expected_implies_blake3PureWords8
+    (hc : Aiur.Library.U32.Compatible F)
+    {bs : List UInt8} (hNat : Blake3.Pure.NativeInput bs)
+    {expected : DigestWords8} (hLt : expected.allLt32)
+    (heq : ∀ j (hj : j < 8),
+      ((Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bs)).toList[j]'(by
+        rw [Vector.length_toList]; exact hj)) =
+      (((expected.toList[j]'(by simp [DigestWords8.toList]; exact hj)) : Nat) : F)) :
+    blake3PureWords8 bs = expected := by
+  have hpd := packDigest_eq_blake3PureWords8 (F := F) hNat
+  have hLtHash := blake3PureWords8_allLt32 bs
+  have hword : ∀ j (hj : j < 8),
+      (blake3PureWords8 bs).toList[j]'(by simp [DigestWords8.toList]; exact hj) =
+      expected.toList[j]'(by simp [DigestWords8.toList]; exact hj) := by
+    intro j hj
+    have hjL : j < (blake3PureWords8 bs).toList.length := by simp [DigestWords8.toList]; exact hj
+    have hjE : j < expected.toList.length := by simp [DigestWords8.toList]; exact hj
+    have h1 := heq j hj
+    have h2 : (Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bs)).toList[j]'(by
+        rw [Vector.length_toList]; exact hj) =
+      (((blake3PureWords8 bs).toList[j]'hjL : Nat) : F) := by
+      simp only [hpd, List.getElem_map]
+    rw [h2] at h1
+    have hlt1 : (blake3PureWords8 bs).toList[j]'hjL < 3 * Aiur.Library.U32.base := by
+      have hm := (DigestWords8.allLt32_iff_mem _).mp hLtHash _ (List.getElem_mem hjL)
+      unfold Aiur.Library.U32.base; omega
+    have hlt2 : expected.toList[j]'hjE < 3 * Aiur.Library.U32.base := by
+      have hm := (DigestWords8.allLt32_iff_mem _).mp hLt _ (List.getElem_mem hjE)
+      unfold Aiur.Library.U32.base; omega
+    exact hc hlt1 hlt2 h1
+  cases hb : blake3PureWords8 bs
+  cases expected
+  have hw0 := hword 0 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_zero] at hw0
+  have hw1 := hword 1 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw1
+  have hw2 := hword 2 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw2
+  have hw3 := hword 3 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw3
+  have hw4 := hword 4 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw4
+  have hw5 := hword 5 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw5
+  have hw6 := hword 6 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw6
+  have hw7 := hword 7 (by omega); simp only [hb, DigestWords8.toList, List.getElem_cons_succ, List.getElem_cons_zero] at hw7
+  congr
+
+/-! ### 8.2 Authenticated Oracle Events, Consistency, Collision Extraction & Constructive `IxVMOracleStore` -/
+
+/-- A single authenticated witness-I/O or BLAKE3 oracle observation recorded during an `IxVM`
+circuit execution trace. Authenticated reads carry explicit `NativeInput` and
+`blake3PureWords8 bs = key` proofs; tag reads carry explicit `< 2^56` bounds. -/
+inductive OracleEvent : Type where
+  | readClaim (key : DigestWords8) (bs : List UInt8)
+  | readAuthClaim (key : DigestWords8) (bs : List UInt8)
+      (hNat : Blake3.Pure.NativeInput bs) (hAuth : blake3PureWords8 bs = key)
+  | readChannel (ch : Nat) (key : DigestWords8) (bs : List UInt8)
+  | readAuthChannel (ch : Nat) (key : DigestWords8) (bs : List UInt8)
+      (hNat : Blake3.Pure.NativeInput bs) (hAuth : blake3PureWords8 bs = key)
+  | readTag (ch : Nat) (key : DigestWords8) (tag : Nat) (hLt : tag < 2 ^ 56)
+  | readStream (ch idx len : Nat) (bs : List UInt8)
+  | blake3Hash (inp : List UInt8) (out : List UInt8)
+      (hNat : Blake3.Pure.NativeInput inp) (hOut : out = (Blake3.Pure.digest inp).toList)
+  | blake3HashWords (inp : List UInt8) (out : DigestWords8)
+      (hNat : Blake3.Pure.NativeInput inp) (hOut : out = blake3PureWords8 inp)
+
+/-- Finite chronologically ordered log of oracle events observed in an `EvalFn` derivation. -/
+abbrev OracleLog := List OracleEvent
+
+/-- Key-response projection of an `OracleEvent` onto the 7 `IxVM` logical channels:
+- `ch = 0`: claim bytes (`readClaim` / `readAuthClaim` / `readChannel 0` / `readAuthChannel 0`)
+- `ch = 1`: assumption trees (`readChannel 1` / `readAuthChannel 1`)
+- `ch = 2`: constants (`readChannel 2` / `readAuthChannel 2`)
+- `ch = 4`: blobs (`readChannel 4` / `readAuthChannel 4`)
+- `ch = 6`: role tables (`readChannel 6` / `readAuthChannel 6`)
+- `ch = 7`: model hints (`readChannel 7` / `readAuthChannel 7`). -/
+def OracleEvent.byteResp? : OracleEvent → Option (Nat × DigestWords8 × List UInt8)
+  | .readClaim k bs => some (0, k, bs)
+  | .readAuthClaim k bs _ _ => some (0, k, bs)
+  | .readChannel ch k bs => some (ch, k, bs)
+  | .readAuthChannel ch k bs _ _ => some (ch, k, bs)
+  | .readTag _ _ _ _ | .readStream _ _ _ _ | .blake3Hash _ _ _ _ | .blake3HashWords _ _ _ _ => none
+
+/-- Tag projection of an `OracleEvent` (`ch = 3`). -/
+def OracleEvent.tagResp? : OracleEvent → Option (Nat × DigestWords8 × Nat)
+  | .readTag ch k t _ => some (ch, k, t)
+  | _ => none
+
+/-- Every authenticated event on channels `0, 2, 4, 6` carries a real `blake3PureWords8` proof.
+`RawAuthOk L` holds automatically whenever raw (unauthenticated) `readClaim`/`readChannel`
+reads on channels `0, 2, 4, 6` are hash-verified (or absent, as when using `readAuthClaim` /
+`readAuthChannel`). -/
+def OracleLog.RawAuthOk (L : OracleLog) : Prop :=
+  ∀ e ∈ L, ∀ ch k bs, e.byteResp? = some (ch, k, bs) →
+    (ch = 0 ∨ ch = 2 ∨ ch = 4 ∨ ch = 6) → blake3PureWords8 bs = k
+
+/-- Channel consistency of an oracle log: querying the same `(channel, key)` twice yields the
+same byte payload (or tag). Note that on authenticated channels `0, 2, 4, 6`, any inconsistency
+constructively exhibits an explicit BLAKE3-256 collision! -/
+def OracleLog.ChannelConsistent (L : OracleLog) : Prop :=
+  (∀ e1 ∈ L, ∀ e2 ∈ L, ∀ ch k bs1 bs2,
+    e1.byteResp? = some (ch, k, bs1) → e2.byteResp? = some (ch, k, bs2) → bs1 = bs2) ∧
+  (∀ e1 ∈ L, ∀ e2 ∈ L, ∀ ch k t1 t2,
+    e1.tagResp? = some (ch, k, t1) → e2.tagResp? = some (ch, k, t2) → t1 = t2)
+
+/-- **Cryptographic Collision Theorem**: if an execution log records two distinct byte payloads
+`bs1 ≠ bs2` for the same key `k` on an authenticated channel (`readAuthClaim` or
+`readAuthChannel`), they form an explicit BLAKE3-256 collision (`blake3PureWords8 bs1 =
+blake3PureWords8 bs2`). -/
+theorem OracleLog.authChannel_inconsistent_implies_blake3_collision {L : OracleLog}
+    {e1 e2 : OracleEvent} (h1 : e1 ∈ L) (h2 : e2 ∈ L)
+    {ch : Nat} {k : DigestWords8} {bs1 bs2 : List UInt8}
+    (hAuth : L.RawAuthOk)
+    (hch : ch = 0 ∨ ch = 2 ∨ ch = 4 ∨ ch = 6)
+    (hr1 : e1.byteResp? = some (ch, k, bs1))
+    (hr2 : e2.byteResp? = some (ch, k, bs2))
+    (hne : bs1 ≠ bs2) :
+    bs1 ≠ bs2 ∧ blake3PureWords8 bs1 = blake3PureWords8 bs2 :=
+  ⟨hne, (hAuth e1 h1 ch k bs1 hr1 hch).trans (hAuth e2 h2 ch k bs2 hr2 hch).symm⟩
+
+/-- Finite authenticated oracle store extracted from an `EvalFn` execution trace, carrying
+exact `blake3PureWords8` authenticity invariants on all content-addressed channels
+(`claim` ch 0, `consts` ch 2, `blobs` ch 4, `roles` ch 6) and the `< 2^56` bound on `tags` (ch 3). -/
+structure IxVMOracleStore where
+  claim : DigestWords8 → Option (List UInt8)
+  trees : DigestWords8 → Option (List UInt8)
+  consts : DigestWords8 → Option (List UInt8)
+  tags : DigestWords8 → Nat
+  blobs : DigestWords8 → Option (List UInt8)
+  roles : DigestWords8 → Option (List UInt8)
+  models : DigestWords8 → Option (List UInt8)
+  claimAuth : ∀ k bs, claim k = some bs → blake3PureWords8 bs = k
+  constAuth : ∀ k bs, consts k = some bs → blake3PureWords8 bs = k
+  blobAuth : ∀ k bs, blobs k = some bs → blake3PureWords8 bs = k
+  roleAuth : ∀ k bs, roles k = some bs → blake3PureWords8 bs = k
+  tagBound : ∀ k, tags k < 2 ^ 56
+
+/-- Empty `IxVMOracleStore`. -/
+def IxVMOracleStore.empty : IxVMOracleStore where
+  claim := fun _ => none
+  trees := fun _ => none
+  consts := fun _ => none
+  tags := fun _ => 0
+  blobs := fun _ => none
+  roles := fun _ => none
+  models := fun _ => none
+  claimAuth := fun _ _ h => nomatch h
+  constAuth := fun _ _ h => nomatch h
+  blobAuth := fun _ _ h => nomatch h
+  roleAuth := fun _ _ h => nomatch h
+  tagBound := fun _ => by decide
+
+/-- Lookup the first byte response in `L` matching `(ch, k)`. -/
+def OracleLog.lookupBytes (L : OracleLog) (ch : Nat) (k : DigestWords8) : Option (List UInt8) :=
+  L.findSome? fun e =>
+    match e.byteResp? with
+    | some (ch', k', bs) => if ch' == ch && k' == k then some bs else none
+    | none => none
+
+/-- Lookup the first tag response in `L` matching `(ch, k)` (defaulting to `0`). -/
+def OracleLog.lookupTag (L : OracleLog) (ch : Nat) (k : DigestWords8) : Nat :=
+  (L.findSome? fun e =>
+    match e.tagResp? with
+    | some (ch', k', t) => if ch' == ch && k' == k then some t else none
+    | none => none).getD 0
+
+private theorem lookupBytes_eq_some_inv {L : OracleLog} {ch : Nat} {k : DigestWords8}
+    {bs : List UInt8} (h : L.lookupBytes ch k = some bs) :
+    ∃ e ∈ L, e.byteResp? = some (ch, k, bs) := by
+  induction L with
+  | nil => simp [OracleLog.lookupBytes] at h
+  | cons e rest ih =>
+    simp only [OracleLog.lookupBytes, List.findSome?_cons] at h
+    cases hr : e.byteResp? with
+    | none =>
+      rw [hr] at h; dsimp only at h
+      obtain ⟨e', hm, hr'⟩ := ih h
+      exact ⟨e', List.mem_cons_of_mem _ hm, hr'⟩
+    | some p =>
+      rcases p with ⟨ch', k', bs'⟩
+      rw [hr] at h; dsimp only at h
+      by_cases hcond : (ch' == ch && k' == k) = true
+      · simp only [hcond, ↓reduceIte, Option.some.injEq] at h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        obtain ⟨hchEq, hkEq⟩ := hcond
+        rw [hchEq, hkEq, h] at hr
+        exact ⟨e, List.mem_cons_self, hr⟩
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨e', hm, hr'⟩ := ih h
+        exact ⟨e', List.mem_cons_of_mem _ hm, hr'⟩
+
+private theorem lookupBytes_of_mem {L : OracleLog} (hCons : L.ChannelConsistent)
+    {e : OracleEvent} (he : e ∈ L) {ch : Nat} {k : DigestWords8} {bs : List UInt8}
+    (hr : e.byteResp? = some (ch, k, bs)) :
+    L.lookupBytes ch k = some bs := by
+  induction L with
+  | nil => cases he
+  | cons e0 rest ih =>
+    simp only [OracleLog.lookupBytes, List.findSome?_cons]
+    cases hr0 : e0.byteResp? with
+    | none =>
+      rcases List.mem_cons.mp he with heEq | htl
+      · rw [heEq] at hr; rw [hr] at hr0; cases hr0
+      · exact ih ⟨fun a ha b hb => hCons.1 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb),
+                  fun a ha b hb => hCons.2 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)⟩ htl
+    | some p =>
+      rcases p with ⟨ch0, k0, bs0⟩
+      by_cases hcond : (ch0 == ch && k0 == k) = true
+      · simp only [hcond, ↓reduceIte, Option.some.injEq]
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        obtain ⟨hchEq, hkEq⟩ := hcond
+        rw [hchEq, hkEq] at hr0
+        exact hCons.1 e0 List.mem_cons_self e he ch k bs0 bs hr0 hr
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+        rcases List.mem_cons.mp he with heEq | htl
+        · rw [heEq] at hr; rw [hr] at hr0
+          injection hr0 with hp; simp only [Prod.mk.injEq] at hp
+          obtain ⟨hchEq, hkEq, _⟩ := hp
+          rw [hchEq, hkEq] at hcond
+          simp at hcond
+        · exact ih ⟨fun a ha b hb => hCons.1 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb),
+                    fun a ha b hb => hCons.2 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)⟩ htl
+
+private theorem lookupTag_lt (L : OracleLog) (ch : Nat) (k : DigestWords8) :
+    L.lookupTag ch k < 2 ^ 56 := by
+  induction L with
+  | nil => unfold OracleLog.lookupTag; norm_num
+  | cons e rest ih =>
+    unfold OracleLog.lookupTag
+    simp only [List.findSome?_cons]
+    cases e with
+    | readTag ch' k' t hlt =>
+      simp only [OracleEvent.tagResp?]
+      by_cases hcond : (ch' == ch && k' == k) = true
+      · simp only [hcond, ↓reduceIte, Option.getD_some]; exact hlt
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte]; exact ih
+    | _ => simp only [OracleEvent.tagResp?]; exact ih
+
+private theorem lookupTag_of_mem {L : OracleLog} (hCons : L.ChannelConsistent)
+    {e : OracleEvent} (he : e ∈ L) {ch : Nat} {k : DigestWords8} {t : Nat}
+    (hr : e.tagResp? = some (ch, k, t)) :
+    L.lookupTag ch k = t := by
+  induction L with
+  | nil => cases he
+  | cons e0 rest ih =>
+    unfold OracleLog.lookupTag
+    simp only [List.findSome?_cons]
+    cases hr0 : e0.tagResp? with
+    | none =>
+      rcases List.mem_cons.mp he with heEq | htl
+      · rw [heEq] at hr; rw [hr] at hr0; cases hr0
+      · exact ih ⟨fun a ha b hb => hCons.1 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb),
+                  fun a ha b hb => hCons.2 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)⟩ htl
+    | some p =>
+      rcases p with ⟨ch0, k0, t0⟩
+      by_cases hcond : (ch0 == ch && k0 == k) = true
+      · simp only [hcond, ↓reduceIte, Option.getD_some]
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        obtain ⟨hchEq, hkEq⟩ := hcond
+        rw [hchEq, hkEq] at hr0
+        exact hCons.2 e0 List.mem_cons_self e he ch k t0 t hr0 hr
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+        rcases List.mem_cons.mp he with heEq | htl
+        · rw [heEq] at hr; rw [hr] at hr0
+          injection hr0 with hp; simp only [Prod.mk.injEq] at hp
+          obtain ⟨hchEq, hkEq, _⟩ := hp
+          rw [hchEq, hkEq] at hcond
+          simp at hcond
+        · exact ih ⟨fun a ha b hb => hCons.1 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb),
+                    fun a ha b hb => hCons.2 a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)⟩ htl
+
+/-- Constructive finite `IxVMOracleStore` condensed directly from a `RawAuthOk` oracle log `L`. -/
+def IxVMOracleStore.ofLog (L : OracleLog) (hAuth : L.RawAuthOk) : IxVMOracleStore where
+  claim := L.lookupBytes 0
+  trees := L.lookupBytes 1
+  consts := L.lookupBytes 2
+  tags := L.lookupTag 3
+  blobs := L.lookupBytes 4
+  roles := L.lookupBytes 6
+  models := L.lookupBytes 7
+  claimAuth := fun k bs h => by
+    obtain ⟨e, hm, hr⟩ := lookupBytes_eq_some_inv h
+    exact hAuth e hm 0 k bs hr (Or.inl rfl)
+  constAuth := fun k bs h => by
+    obtain ⟨e, hm, hr⟩ := lookupBytes_eq_some_inv h
+    exact hAuth e hm 2 k bs hr (Or.inr (Or.inl rfl))
+  blobAuth := fun k bs h => by
+    obtain ⟨e, hm, hr⟩ := lookupBytes_eq_some_inv h
+    exact hAuth e hm 4 k bs hr (Or.inr (Or.inr (Or.inl rfl)))
+  roleAuth := fun k bs h => by
+    obtain ⟨e, hm, hr⟩ := lookupBytes_eq_some_inv h
+    exact hAuth e hm 6 k bs hr (Or.inr (Or.inr (Or.inr rfl)))
+  tagBound := fun k => lookupTag_lt L 3 k
+
+/-- Agreement of an `OracleEvent` with an authenticated `IxVMOracleStore`. -/
+def OracleEvent.MatchesStore (S : IxVMOracleStore) : OracleEvent → Prop
+  | .readClaim k bs => S.claim k = some bs
+  | .readAuthClaim k bs _ _ => S.claim k = some bs ∧ blake3PureWords8 bs = k
+  | .readChannel ch k bs =>
+    (ch = 0 → S.claim k = some bs) ∧
+    (ch = 1 → S.trees k = some bs) ∧
+    (ch = 2 → S.consts k = some bs) ∧
+    (ch = 4 → S.blobs k = some bs) ∧
+    (ch = 6 → S.roles k = some bs) ∧
+    (ch = 7 → S.models k = some bs)
+  | .readAuthChannel ch k bs _ _ =>
+    blake3PureWords8 bs = k ∧
+    (ch = 0 → S.claim k = some bs) ∧
+    (ch = 1 → S.trees k = some bs) ∧
+    (ch = 2 → S.consts k = some bs) ∧
+    (ch = 4 → S.blobs k = some bs) ∧
+    (ch = 6 → S.roles k = some bs) ∧
+    (ch = 7 → S.models k = some bs)
+  | .readTag ch k t _ => ch = 3 → S.tags k = t
+  | .readStream _ _ _ _ => True
+  | .blake3Hash inp out _ _ => out = (Blake3.Pure.digest inp).toList
+  | .blake3HashWords inp out _ _ => out = blake3PureWords8 inp
+
+/-- **Constructive Finite Store Condensation Theorem**: every channel-consistent, authentic
+`OracleLog` condenses to an explicit finite `S : IxVMOracleStore` matching every event in `L`. -/
+theorem OracleLog.exists_authStore {L : OracleLog}
+    (hCons : L.ChannelConsistent) (hAuth : L.RawAuthOk) :
+    ∃ S : IxVMOracleStore, ∀ e ∈ L, e.MatchesStore S := by
+  refine ⟨IxVMOracleStore.ofLog L hAuth, fun e he => ?_⟩
+  cases e with
+  | readClaim k bs =>
+    exact lookupBytes_of_mem hCons he (e := .readClaim k bs) rfl
+  | readAuthClaim k bs hNat ha =>
+    exact ⟨lookupBytes_of_mem hCons he (e := .readAuthClaim k bs hNat ha) rfl, ha⟩
+  | readChannel ch k bs =>
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intro hch <;> subst hch <;>
+      exact lookupBytes_of_mem hCons he (e := .readChannel _ k bs) rfl
+  | readAuthChannel ch k bs hNat ha =>
+    refine ⟨ha, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intro hch <;> subst hch <;>
+      exact lookupBytes_of_mem hCons he (e := .readAuthChannel _ k bs hNat ha) rfl
+  | readTag ch k t hlt =>
+    intro hch; subst hch
+    exact lookupTag_of_mem hCons he (e := .readTag 3 k t hlt) rfl
+  | readStream _ _ _ _ => trivial
+  | blake3Hash _ _ _ hout => exact hout
+  | blake3HashWords _ _ _ hout => exact hout
+
+/-! ### 8.3 Per-Op Lowered Soundness for All 10 IxVM / BLAKE3 Intrinsics -/
+
+/-- Certified soundness of `ixvm.io.read_auth_claim` (zero-copy `Bytes::Stream` return):
+extracts a finite `bs : List UInt8` represented by `r` (`ByteStreamRel h' bs r`) AND, under
+`U32.Compatible F` + `NativeInput bs`, proves **`blake3PureWords8 bs = key`**! -/
+theorem evalExpr_ixvm_readAuthClaim_stream_sound {world : World F}
+    (hc : Aiur.Library.U32.Compatible F)
+    (hb3 : Blake3Contracts world) (hix : IxVMIOWorld world)
+    {locals : Environment F Nat}
+    {wVars : List String} (hlenW : wVars.length = 8)
+    {key : DigestWords8} (hKeyLt : key.allLt32)
+    (hFindW : ∀ j (hj : j < 8),
+      locals.find? (·.1 == wVars[j]'(hlenW ▸ hj)) =
+        some (wVars[j]'(hlenW ▸ hj), .field ((key.toList[j]'(by simp [DigestWords8.toList]; exact hj) : Nat) : F)))
+    (hNeAuth : ∀ v ∈ wVars, v ≠ "_auth_dig" ∧ v ≠ "_auth_s")
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals
+      (qualifyExprF F (authStreamExpr
+        (callE "IxVMIO::read_claim" (wVars.map vE))
+        (wVars.map vE) (vE "_auth_s"))) h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8,
+      ByteStreamRel h' bs r ∧
+      isValidByteList (bs.map UInt8.toNat) ∧
+      (Blake3.Pure.NativeInput bs → blake3PureWords8 bs = key) := by
+  have hRaw : ∀ vS h1,
+      EvalExpr world [] locals (qualifyExprF F (callE "IxVMIO::read_claim" (wVars.map vE))) h vS h1 →
+      Heap.Extends h h1 ∧ ∃ bs : List UInt8, ByteStreamRel h1 bs vS := by
+    intro vS h1 evC
+    have hqC : qualifyName "IxVMIO::read_claim" = "IxVMIO::read_claim" := rfl
+    simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, hqC] at evC
+    obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv evC
+    have hvlen : vals.length = 8 := by
+      have := evalArgs_length eva
+      simp [hlenW] at this; exact this
+    have hextA : Heap.Extends h hm := by
+      obtain ⟨dA, evAN⟩ := Backward.EvalArgsN.ofEvalArgs eva
+      exact evAN.heap_extends
+    rcases vals with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+      simp at hvlen
+    obtain ⟨hextR, bs, hStream, _⟩ := ixvmIo_read_claim_sound hix hcal
+    exact ⟨hextA.trans hextR, bs, hStream⟩
+  obtain ⟨ext, bs, hStream, hValid, hWords⟩ := evalExpr_authStream_zeroCopy_sound hb3 hRaw ev
+  refine ⟨ext, bs, hStream, hValid, fun hNat => ?_⟩
+  refine packDigest_eq_expected_implies_blake3PureWords8 hc hNat hKeyLt fun j hj => ?_
+  have hjMap : j < (wVars.map vE).length := by simp [hlenW, hj]
+  obtain ⟨hm1, hm2, hlt, hev⟩ := hWords j hjMap
+  simp only [List.getElem_map, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at hev
+  obtain ⟨hfind, _⟩ := evalExpr_var_inv hev
+  have hne := hNeAuth (wVars[j]'(hlenW ▸ hj)) (List.getElem_mem _)
+  have hb1 : ("_auth_dig" == wVars[j]'(hlenW ▸ hj)) = false := by
+    simp [beq_eq_false_iff_ne, Ne.symm hne.1]
+  have hb2 : ("_auth_s" == wVars[j]'(hlenW ▸ hj)) = false := by
+    simp [beq_eq_false_iff_ne, Ne.symm hne.2]
+  simp only [List.find?_cons, hb1, hb2] at hfind
+  rw [hFindW j hj] at hfind
+  injection hfind with hp; injection hp with _ hveq
+  exact (Value.field.inj hveq).symm
+
+/-- Certified soundness of `ixvm.io.read_auth_channel` (zero-copy `Bytes::Stream` return):
+extracts a finite `bs : List UInt8` represented by `r` (`ByteStreamRel h' bs r`) AND, under
+`U32.Compatible F` + `NativeInput bs`, proves **`blake3PureWords8 bs = key`**! -/
+theorem evalExpr_ixvm_readAuthChannel_stream_sound {world : World F}
+    (hc : Aiur.Library.U32.Compatible F)
+    (hb3 : Blake3Contracts world) (hix : IxVMIOWorld world)
+    {locals : Environment F Nat}
+    {chE : Expr} {wVars : List String} (hlenW : wVars.length = 8)
+    {key : DigestWords8} (hKeyLt : key.allLt32)
+    (hFindW : ∀ j (hj : j < 8),
+      locals.find? (·.1 == wVars[j]'(hlenW ▸ hj)) =
+        some (wVars[j]'(hlenW ▸ hj), .field ((key.toList[j]'(by simp [DigestWords8.toList]; exact hj) : Nat) : F)))
+    (hNeAuth : ∀ v ∈ wVars, v ≠ "_auth_dig" ∧ v ≠ "_auth_s")
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals
+      (qualifyExprF F (authStreamExpr
+        (callE "IxVMIO::read_info_words" (chE :: wVars.map vE))
+        (wVars.map vE) (vE "_auth_s"))) h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8,
+      ByteStreamRel h' bs r ∧
+      isValidByteList (bs.map UInt8.toNat) ∧
+      (Blake3.Pure.NativeInput bs → blake3PureWords8 bs = key) := by
+  have hRaw : ∀ vS h1,
+      EvalExpr world [] locals
+        (qualifyExprF F (callE "IxVMIO::read_info_words" (chE :: wVars.map vE))) h vS h1 →
+      Heap.Extends h h1 ∧ ∃ bs : List UInt8, ByteStreamRel h1 bs vS := by
+    intro vS h1 evC
+    have hqC : qualifyName "IxVMIO::read_info_words" = "IxVMIO::read_info_words" := rfl
+    simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, hqC] at evC
+    obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv evC
+    have hvlen : vals.length = 9 := by
+      have := evalArgs_length eva
+      simp [hlenW] at this; exact this
+    have hextA : Heap.Extends h hm := by
+      obtain ⟨dA, evAN⟩ := Backward.EvalArgsN.ofEvalArgs eva
+      exact evAN.heap_extends
+    rcases vals with _ | ⟨vc, _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+      simp at hvlen
+    obtain ⟨hextR, bs, hStream, _⟩ := WitnessIO.ixvmIo_read_info_words_sound hix hcal
+    exact ⟨hextA.trans hextR, bs, hStream⟩
+  obtain ⟨ext, bs, hStream, hValid, hWords⟩ := evalExpr_authStream_zeroCopy_sound hb3 hRaw ev
+  refine ⟨ext, bs, hStream, hValid, fun hNat => ?_⟩
+  refine packDigest_eq_expected_implies_blake3PureWords8 hc hNat hKeyLt fun j hj => ?_
+  have hjMap : j < (wVars.map vE).length := by simp [hlenW, hj]
+  obtain ⟨hm1, hm2, hlt, hev⟩ := hWords j hjMap
+  simp only [List.getElem_map, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at hev
+  obtain ⟨hfind, _⟩ := evalExpr_var_inv hev
+  have hne := hNeAuth (wVars[j]'(hlenW ▸ hj)) (List.getElem_mem _)
+  have hb1 : ("_auth_dig" == wVars[j]'(hlenW ▸ hj)) = false := by
+    simp [beq_eq_false_iff_ne, Ne.symm hne.1]
+  have hb2 : ("_auth_s" == wVars[j]'(hlenW ▸ hj)) = false := by
+    simp [beq_eq_false_iff_ne, Ne.symm hne.2]
+  simp only [List.find?_cons, hb1, hb2] at hfind
+  rw [hFindW j hj] at hfind
+  injection hfind with hp; injection hp with _ hveq
+  exact (Value.field.inj hveq).symm
+
+/-- Certified soundness of `blake3.hash_words` on `Bytes::Stream` returning `[Field; 8]`:
+returns the exact field-cast of `blake3PureWords8 bs` under `NativeInput bs`. -/
+theorem evalExpr_blake3_hashWords_stream_sound {world : World F}
+    (hb3 : Blake3Contracts world)
+    {locals : Environment F Nat} {bsVar : String}
+    {bytes : List UInt8} {vBs r : SourceValue F} {h h' : Heap F}
+    (hFind : locals.find? (·.1 == bsVar) = some (bsVar, vBs))
+    (hStream : ByteStreamRel h bytes vBs)
+    (ev : EvalExpr world [] locals
+      (qualifyExprF F (callE "Blake3::pack_digest" [callE "Blake3::hash" [vE bsVar]])) h r h') :
+    Heap.Extends h h' ∧
+    r = .tuple ((Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bytes)).toList.map .field) ∧
+    (Blake3.Pure.NativeInput bytes →
+      r = .tuple (((blake3PureWords8 bytes).toList.map (Nat.cast : Nat → F)).map .field)) := by
+  have hqP : qualifyName "Blake3::pack_digest" = "Blake3::pack_digest" := rfl
+  have hqH : qualifyName "Blake3::hash" = "Blake3::hash" := rfl
+  simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, hqP, hqH] at ev
+  obtain ⟨vCv, h1, evHash, hcalP⟩ := evalExpr_call1_inv ev
+  obtain ⟨vArg, h0, evVar, hcalH⟩ := evalExpr_call1_inv evHash
+  obtain ⟨hl, rfl⟩ := evalExpr_var_inv evVar
+  rw [hFind] at hl; injection hl with hp; injection hp with _ hEq; subst hEq
+  obtain ⟨ext1, rfl⟩ := hb3.hash hStream hcalH
+  obtain ⟨rfl, rfl⟩ := hb3.pack_digest hcalP
+  exact ⟨ext1, rfl, fun hNat => by rw [packDigest_eq_blake3PureWords8 hNat]⟩
+
+/-- Certified soundness of `ixvm.io.read_claim` (raw `Bytes::Stream` form). -/
+theorem evalExpr_ixvm_readClaim_stream_sound {world : World F}
+    (hix : IxVMIOWorld world)
+    {locals : Environment F Nat} {argEs : List Expr} (hlen : argEs.length = 8)
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (qualifyExprF F (callE "IxVMIO::read_claim" argEs)) h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  have hq : qualifyName "IxVMIO::read_claim" = "IxVMIO::read_claim" := rfl
+  simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, hq] at ev
+  obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv ev
+  have hvlen : vals.length = 8 := by
+    have := evalArgs_length eva; simp [hlen] at this; exact this
+  have hextA : Heap.Extends h hm := by
+    obtain ⟨dA, evAN⟩ := Backward.EvalArgsN.ofEvalArgs eva; exact evAN.heap_extends
+  rcases vals with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp at hvlen
+  obtain ⟨hextR, bs, hStream, hVal⟩ := ixvmIo_read_claim_sound hix hcal
+  exact ⟨hextA.trans hextR, bs, hStream, hVal⟩
+
+/-- Certified soundness of `ixvm.io.read_channel_words` (raw `Bytes::Stream` form). -/
+theorem evalExpr_ixvm_readChannelWords_stream_sound {world : World F}
+    (hix : IxVMIOWorld world)
+    {locals : Environment F Nat} {argEs : List Expr} (hlen : argEs.length = 9)
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals
+      (qualifyExprF F (callE "IxVMIO::read_info_words" argEs)) h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  have hq : qualifyName "IxVMIO::read_info_words" = "IxVMIO::read_info_words" := rfl
+  simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, hq] at ev
+  obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv ev
+  have hvlen : vals.length = 9 := by
+    have := evalArgs_length eva; simp [hlen] at this; exact this
+  have hextA : Heap.Extends h hm := by
+    obtain ⟨dA, evAN⟩ := Backward.EvalArgsN.ofEvalArgs eva; exact evAN.heap_extends
+  rcases vals with _ | ⟨vc, _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp at hvlen
+  obtain ⟨hextR, bs, hStream, hVal⟩ := WitnessIO.ixvmIo_read_info_words_sound hix hcal
+  exact ⟨hextA.trans hextR, bs, hStream, hVal⟩
+
+/-- Certified soundness of `ixvm.io.read_tag_words` (returning a canonical `< 2^56` field tag). -/
+theorem evalExpr_ixvm_readTagWords_sound {world : World F}
+    (hix : IxVMIOWorld world)
+    {locals : Environment F Nat} {argEs : List Expr} (hlen : argEs.length = 9)
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals
+      (qualifyExprF F (callE "IxVMIO::read_tag_words" argEs)) h r h') :
+    Heap.Extends h h' ∧ ∃ n : Nat, n < 2 ^ 56 ∧ r = .field (n : F) := by
+  have hq : qualifyName "IxVMIO::read_tag_words" = "IxVMIO::read_tag_words" := rfl
+  simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, hq] at ev
+  obtain ⟨vals, hm, eva, hcal⟩ := evalExpr_call_inv ev
+  have hvlen : vals.length = 9 := by
+    have := evalArgs_length eva; simp [hlen] at this; exact this
+  have hextA : Heap.Extends h hm := by
+    obtain ⟨dA, evAN⟩ := Backward.EvalArgsN.ofEvalArgs eva; exact evAN.heap_extends
+  rcases vals with _ | ⟨vc, _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨v5, _ | ⟨v6, _ | ⟨v7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp at hvlen
+  obtain ⟨heqH, n, hlt, hr⟩ := WitnessIO.ixvmIo_read_tag_words_sound hix hcal
+  subst heqH
+  exact ⟨hextA, n, hlt, hr⟩
+
+/-- Certified soundness of `ixvm.io.read_stream` (raw `Bytes::Stream` form). -/
+theorem evalExpr_ixvm_readStream_stream_sound {world : World F}
+    (hix : IxVMIOWorld world)
+    {locals : Environment F Nat} {eCh eIdx eLen : Expr}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals
+      (qualifyExprF F (callE "IxVMIO::read_stream" [eCh, eIdx, eLen])) h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  have hq : qualifyName "IxVMIO::read_stream" = "IxVMIO::read_stream" := rfl
+  simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, hq] at ev
+  obtain ⟨v0, v1, v2, h1, h2, h3, e0, e1, e2, hcal⟩ := evalExpr_call3_inv ev
+  have ext1 : Heap.Extends h h1 := (Backward.EvalExprN.ofEvalExpr e0).choose_spec.heap_extends
+  have ext2 : Heap.Extends h1 h2 := (Backward.EvalExprN.ofEvalExpr e1).choose_spec.heap_extends
+  have ext3 : Heap.Extends h2 h3 := (Backward.EvalExprN.ofEvalExpr e2).choose_spec.heap_extends
+  obtain ⟨extR, bs, hStream, hVal⟩ := ixvmIo_read_stream_sound hix hcal
+  exact ⟨ext1.trans (ext2.trans (ext3.trans extR)), bs, hStream, hVal⟩
+
+/-! ### 8.4 Relational `OracleBackwardSim` (`EvalOracleFn` → Existential `S : IxVMOracleStore`) -/
+
+/-- Oracle-step relation assigning an authenticated `OracleEvent` to each oracle-function call
+`(nm, args, h, r, h')` executed in the lowered world. -/
+abbrev OracleStepRel (F : Type) :=
+  String → List (SourceValue F) → Heap F → SourceValue F → Heap F → OracleEvent → Prop
+
+mutual
+
+/-- Relational oracle-instrumented expression evaluation in `wOrig`: mirrors `EvalExpr wOrig`
+step-for-step while delegating oracle-intrinsic calls (`nm ∈ oracleNames`) to `step` and
+accumulating the exact chronological `OracleLog` of every oracle/BLAKE3 observation! -/
+inductive EvalOracleExpr (wOrig : World F) (step : OracleStepRel F) :
+    Aiur.Generic.SourceSemantics.Types → Environment F Nat → Aiur.Generic.Expr F →
+    Heap F → SourceValue F → Heap F → OracleLog → Prop where
+  | literal {ts loc c h} :
+      EvalOracleExpr wOrig step ts loc (.literal c) h (.field c) h []
+  | var {ts loc x v h} :
+      loc.find? (·.1 == x) = some (x, v) →
+      EvalOracleExpr wOrig step ts loc (.var x) h v h []
+  | global {ts loc nm type pat body v h h' L} :
+      wOrig.constant nm (type.subst ts) = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body →
+      EvalOracleExpr wOrig step [] [] body h v h' L →
+      EvalOracleExpr wOrig step ts loc (.global nm (some type)) h v h' L
+  | tuple {ts loc xs vs h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      EvalOracleExpr wOrig step ts loc (.tuple xs) h (.tuple vs) h' L
+  | array {ts loc xs vs h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      EvalOracleExpr wOrig step ts loc (.array xs) h (.tuple vs) h' L
+  | «repeat» {ts loc x n v h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      EvalOracleExpr wOrig step ts loc (.repeat x n) h (.tuple (List.replicate n v)) h' L
+  | index {ts loc x i v w h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      projectValue v i = .ok w →
+      EvalOracleExpr wOrig step ts loc (.index x i) h w h' L
+  | slice {ts loc x a b v w h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      sliceValue v a b = .ok w →
+      EvalOracleExpr wOrig step ts loc (.slice x a b) h w h' L
+  | builtin {ts loc op xs vs r h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      Aiur.Generic.Builtin.rec (motive := fun _ => Prop)
+        (fun t => (Aiur.Generic.Builtin.ascribe t).apply vs = .ok r)
+        (fun l => (Aiur.Generic.Builtin.debug l).apply vs = .ok r)
+        (fun a => (Aiur.Generic.Builtin.assertEq a).apply vs = .ok r)
+        (Aiur.Generic.Builtin.ptrEqEval h' vs r)
+        op →
+      EvalOracleExpr wOrig step ts loc (.builtin op xs) h r h' L
+  | update {ts loc paths xs vs r h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      Aiur.Generic.Update.value ts paths vs = .ok r →
+      EvalOracleExpr wOrig step ts loc (.update paths xs) h r h' L
+  | record {ts loc head xs vs h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      EvalOracleExpr wOrig step ts loc (.record head xs) h
+        (.construct (constructorName ts head.type) Aiur.Generic.structConstructor
+          (head.order vs (.tuple []))) h' L
+  | member {ts loc x f v w h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      Aiur.Generic.SourceSemantics.memberValue ts f v = .ok w →
+      EvalOracleExpr wOrig step ts loc (.member x f) h w h' L
+  | construct {ts loc ty targs ctor xs vs h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      EvalOracleExpr wOrig step ts loc (.construct ty targs ctor xs) h
+        (.construct (instanceName ts ty targs) ctor vs) h' L
+  | constructAs {ts loc params t ctor xs vs h h' L} :
+      EvalOracleArgs wOrig step ts loc xs h vs h' L →
+      EvalOracleExpr wOrig step ts loc (.constructAs params t ctor xs) h
+        (.construct (constructorName ts t) ctor vs) h' L
+  | project {ts loc x i v w h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      projectValue v i = .ok w →
+      EvalOracleExpr wOrig step ts loc (.project x i) h w h' L
+  | letValue {ts loc pat x b v binds r h h1 h2 L1 L2} :
+      EvalOracleExpr wOrig step ts loc x h v h1 L1 →
+      wOrig.matchPattern ts h1 pat v = .ok (some binds) →
+      EvalOracleExpr wOrig step ts (binds ++ loc) b h1 r h2 L2 →
+      EvalOracleExpr wOrig step ts loc (.letValue pat x b) h r h2 (L1 ++ L2)
+  | store {ts loc x v h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      EvalOracleExpr wOrig step ts loc (.store x) h (.ptr v.type h'.length) (h' ++ [v]) L
+  | load {ts loc x p v h h' L} :
+      EvalOracleExpr wOrig step ts loc x h p h' L →
+      loadValue h' p = .ok v →
+      EvalOracleExpr wOrig step ts loc (.load x) h v h' L
+  | hint {ts loc ty x ch v c h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      wOrig.typed (ty.subst ts).toCore c = true →
+      EvalOracleExpr wOrig step ts loc (.hint ty x ch) h c.toValue h' L
+  | neg {ts loc x v r h h' L} :
+      EvalOracleExpr wOrig step ts loc x h v h' L →
+      evalNeg v = .ok r →
+      EvalOracleExpr wOrig step ts loc (.neg x) h r h' L
+  | binary {ts loc op x y vx vy r h h1 h2 L1 L2} :
+      EvalOracleExpr wOrig step ts loc x h vx h1 L1 →
+      EvalOracleExpr wOrig step ts loc y h1 vy h2 L2 →
+      evalBinOp op vx vy = .ok r →
+      EvalOracleExpr wOrig step ts loc (.binary op x y) h r h2 (L1 ++ L2)
+  | call {ts loc nm targs xs vs r h h1 h2 L1 L2} :
+      EvalOracleArgs wOrig step ts loc xs h vs h1 L1 →
+      EvalOracleFn wOrig step (instanceName ts nm targs) vs h1 r h2 L2 →
+      EvalOracleExpr wOrig step ts loc (.call nm targs xs) h r h2 (L1 ++ L2)
+  | matchValue {ts loc s arms v binds body r h h1 h2 L1 L2} :
+      EvalOracleExpr wOrig step ts loc s h v h1 L1 →
+      SourceSemantics.selectArm wOrig ts h1 v arms = .ok (some (binds, body)) →
+      EvalOracleExpr wOrig step ts (binds ++ loc) body h1 r h2 L2 →
+      EvalOracleExpr wOrig step ts loc (.matchValue s arms) h r h2 (L1 ++ L2)
+
+inductive EvalOracleArgs (wOrig : World F) (step : OracleStepRel F) :
+    Aiur.Generic.SourceSemantics.Types → Environment F Nat → List (Aiur.Generic.Expr F) →
+    Heap F → List (SourceValue F) → Heap F → OracleLog → Prop where
+  | nil {ts loc h} :
+      EvalOracleArgs wOrig step ts loc [] h [] h []
+  | cons {ts loc x xs v vs h h1 h2 L1 L2} :
+      EvalOracleExpr wOrig step ts loc x h v h1 L1 →
+      EvalOracleArgs wOrig step ts loc xs h1 vs h2 L2 →
+      EvalOracleArgs wOrig step ts loc (x :: xs) h (v :: vs) h2 (L1 ++ L2)
+
+inductive EvalOracleFn (wOrig : World F) (step : OracleStepRel F) :
+    String → List (SourceValue F) → Heap F → SourceValue F → Heap F → OracleLog → Prop where
+  | oracle {nm args h r h' ev} :
+      step nm args h r h' ev →
+      EvalOracleFn wOrig step nm args h r h' [ev]
+  | intro {nm args ts loc body h r h' L} :
+      wOrig.prepare nm args = .ok (ts, loc, body) →
+      EvalOracleExpr wOrig step ts loc body h r h' L →
+      EvalOracleFn wOrig step nm args h r h' L
+
+end
+
+/-- Structural specification linking a lowered world `wMid` (containing `IxVMIO::*`, `Blake3::*`,
+and any synthesized adapters) back to a clean reference world `wOrig` plus an oracle-event
+handler `step : OracleStepRel F` on `oracleFns` (the bound `ixvm.io.*` / `blake3.*` functions). -/
+structure OracleWorldSpec (wMid wOrig : World F) (oracleFns : List String)
+    (step : OracleStepRel F) : Prop where
+  aux : SameAuxWorld wMid wOrig
+  plainMid : ∀ nm args ts loc body,
+    nm ∉ oracleFns →
+    wMid.prepare nm args = .ok (ts, loc, body) →
+    isPlainExpr body = true
+  plainConst : ∀ nm ty pat body,
+    wMid.constant nm ty = .ok pat →
+    Aiur.Generic.Consts.toExpr pat = .ok body →
+    isPlainExpr body = true
+  nonOracleAgree : ∀ nm args res,
+    nm ∉ oracleFns →
+    wMid.prepare nm args = .ok res →
+    wOrig.prepare nm args = .ok res
+  oracleSound : ∀ nm ∈ oracleFns, ∀ args h r h',
+    EvalFn wMid nm args h r h' →
+    ∃ ev : OracleEvent, step nm args h r h' ev
+
+omit [Field F] in
+private theorem selectArm_plain {w : World F} {ts : Aiur.Generic.SourceSemantics.Types}
+    {h : Heap F} {v : SourceValue F} :
+    ∀ {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
+      {bs : Environment F Nat} {body : Aiur.Generic.Expr F},
+      isPlainArms arms = true →
+      SourceSemantics.selectArm w ts h v arms = .ok (some (bs, body)) →
+      isPlainExpr body = true
+  | [], _, _, _, hs => by simp [SourceSemantics.selectArm] at hs
+  | (pat, b) :: rest, bs, body, hp, hs => by
+    simp only [isPlainArms, Bool.and_eq_true] at hp
+    simp only [SourceSemantics.selectArm, bind, Except.bind] at hs
+    cases hm : w.matchPattern ts h pat v with
+    | error _ => rw [hm] at hs; cases hs
+    | ok o =>
+      rw [hm] at hs
+      cases o with
+      | some binds =>
+        simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at hs
+        obtain ⟨_, rfl⟩ := hs
+        exact hp.1
+      | none => exact selectArm_plain hp.2 hs
+
+mutual
+
+private theorem evalExprN_oracle_sim {wMid wOrig : World F} {step : OracleStepRel F} {d : Nat}
+    (haux : SameAuxWorld wMid wOrig)
+    (hconst : ∀ nm ty pat body,
+      wMid.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body →
+      isPlainExpr body = true)
+    (hcall : ∀ d' < d, ∀ nm args h r h',
+      Backward.EvalFnN wMid d' nm args h r h' →
+      ∃ L, EvalOracleFn wOrig step nm args h r h' L) :
+    ∀ {ts : Aiur.Generic.SourceSemantics.Types} {loc : Environment F Nat}
+      {e : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F},
+      isPlainExpr e = true →
+      Backward.EvalExprN wMid d ts loc e h r h' →
+      ∃ L, EvalOracleExpr wOrig step ts loc e h r h' L
+  | _, _, _, _, _, _, _, .literal => ⟨[], .literal⟩
+  | _, _, _, _, _, _, _, .var hl => ⟨[], .var hl⟩
+  | _, _, _, _, _, _, _, .global hl hi v => by
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall (hconst _ _ _ _ hl hi) v
+    exact ⟨L, .global (by rw [← haux.constant_eq]; exact hl) hi hL⟩
+  | _, _, _, _, _, _, hp, .tuple xs => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .tuple hL⟩
+  | _, _, _, _, _, _, hp, .array xs => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .array hL⟩
+  | _, _, _, _, _, _, hp, .repeat v => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .«repeat» hL⟩
+  | _, _, _, _, _, _, hp, .index v hi => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .index hL hi⟩
+  | _, _, _, _, _, _, hp, .slice v hs => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .slice hL hs⟩
+  | _, _, _, _, _, _, hp, .builtin xs ha => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .builtin hL ha⟩
+  | _, _, _, _, _, _, hp, .update xs ha => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .update hL ha⟩
+  | _, _, _, _, _, _, hp, .record xs => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .record hL⟩
+  | _, _, _, _, _, _, hp, .member v hm => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .member hL hm⟩
+  | _, _, _, _, _, _, hp, .construct xs => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .construct hL⟩
+  | _, _, _, _, _, _, hp, .constructAs xs => by
+    obtain ⟨L, hL⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    exact ⟨L, .constructAs hL⟩
+  | _, _, _, _, _, _, hp, .project v hi => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .project hL hi⟩
+  | _, _, _, _, _, _, hp, .letValue v hm b => by
+    simp only [isPlainExpr, Bool.and_eq_true] at hp
+    obtain ⟨L1, hL1⟩ := evalExprN_oracle_sim haux hconst hcall hp.1 v
+    obtain ⟨L2, hL2⟩ := evalExprN_oracle_sim haux hconst hcall hp.2 b
+    exact ⟨L1 ++ L2, .letValue hL1 (by rw [← haux.matchPattern_eq]; exact hm) hL2⟩
+  | _, _, _, _, _, _, hp, .store v => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .store hL⟩
+  | _, _, _, _, _, _, hp, .load v hl => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .load hL hl⟩
+  | _, _, _, _, _, _, hp, .hint k ht => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp k
+    exact ⟨L, .hint hL (by rw [← haux.typed_eq]; exact ht)⟩
+  | _, _, _, _, _, _, hp, .neg v hop => by
+    simp only [isPlainExpr] at hp
+    obtain ⟨L, hL⟩ := evalExprN_oracle_sim haux hconst hcall hp v
+    exact ⟨L, .neg hL hop⟩
+  | _, _, _, _, _, _, hp, .binary l r hop => by
+    simp only [isPlainExpr, Bool.and_eq_true] at hp
+    obtain ⟨L1, hL1⟩ := evalExprN_oracle_sim haux hconst hcall hp.1 l
+    obtain ⟨L2, hL2⟩ := evalExprN_oracle_sim haux hconst hcall hp.2 r
+    exact ⟨L1 ++ L2, .binary hL1 hL2 hop⟩
+  | _, _, _, _, _, _, hp, .call hlt xs cal => by
+    obtain ⟨L1, hL1⟩ := evalArgsN_oracle_sim haux hconst hcall hp xs
+    obtain ⟨L2, hL2⟩ := hcall _ hlt _ _ _ _ _ cal
+    exact ⟨L1 ++ L2, .call hL1 hL2⟩
+  | _, _, _, _, _, _, hp, .matchValue v hs b => by
+    simp only [isPlainExpr, Bool.and_eq_true] at hp
+    obtain ⟨L1, hL1⟩ := evalExprN_oracle_sim haux hconst hcall hp.1 v
+    obtain ⟨L2, hL2⟩ := evalExprN_oracle_sim haux hconst hcall (selectArm_plain hp.2 hs) b
+    exact ⟨L1 ++ L2, .matchValue hL1 (by rw [← haux.selectArm_eq]; exact hs) hL2⟩
+  | _, _, _, _, _, _, hp, .block _ => by simp [isPlainExpr] at hp
+  | _, _, _, _, _, _, hp, .blockExit _ => by simp [isPlainExpr] at hp
+
+private theorem evalArgsN_oracle_sim {wMid wOrig : World F} {step : OracleStepRel F} {d : Nat}
+    (haux : SameAuxWorld wMid wOrig)
+    (hconst : ∀ nm ty pat body,
+      wMid.constant nm ty = .ok pat →
+      Aiur.Generic.Consts.toExpr pat = .ok body →
+      isPlainExpr body = true)
+    (hcall : ∀ d' < d, ∀ nm args h r h',
+      Backward.EvalFnN wMid d' nm args h r h' →
+      ∃ L, EvalOracleFn wOrig step nm args h r h' L) :
+    ∀ {ts : Aiur.Generic.SourceSemantics.Types} {loc : Environment F Nat}
+      {es : List (Aiur.Generic.Expr F)} {h h' : Heap F} {vs : List (SourceValue F)},
+      isPlainList es = true →
+      Backward.EvalArgsN wMid d ts loc es h vs h' →
+      ∃ L, EvalOracleArgs wOrig step ts loc es h vs h' L
+  | _, _, _, _, _, _, _, .nil => ⟨[], .nil⟩
+  | _, _, _, _, _, _, hp, .cons hd tl => by
+    simp only [isPlainList, Bool.and_eq_true] at hp
+    obtain ⟨L1, hL1⟩ := evalExprN_oracle_sim haux hconst hcall hp.1 hd
+    obtain ⟨L2, hL2⟩ := evalArgsN_oracle_sim haux hconst hcall hp.2 tl
+    exact ⟨L1 ++ L2, .cons hL1 hL2⟩
+
+end
+
+/-- **Relational `OracleBackwardSim` (Core Trace Extraction Theorem)**:
+any accepted `EvalFn` derivation in the lowered world `wMid` (containing `IxVMIO::*` + `Blake3::*`
++ adapters) simulates backward into an `EvalOracleFn` derivation in `wOrig` producing an exact
+finite chronological `L : OracleLog` recording every oracle/BLAKE3 observation made during
+execution! -/
+theorem oracleBackwardSim_core {wMid wOrig : World F}
+    {oracleFns : List String} {step : OracleStepRel F}
+    (hSpec : OracleWorldSpec wMid wOrig oracleFns step)
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalFn wMid nm args h r h') :
+    ∃ L : OracleLog, EvalOracleFn wOrig step nm args h r h' L := by
+  obtain ⟨d, evN⟩ := Backward.EvalFnN.ofEvalFn ev
+  revert nm args h h' r ev evN
+  induction d using Nat.strongRecOn with
+  | _ d ih =>
+    intro nm args h h' r ev evN
+    by_cases hor : nm ∈ oracleFns
+    · obtain ⟨oEv, hoEv⟩ := hSpec.oracleSound nm hor args h r h' ev
+      exact ⟨[oEv], .oracle hoEv⟩
+    · have hcall : ∀ d' < d, ∀ nm' args' h1 r1 h2,
+          Backward.EvalFnN wMid d' nm' args' h1 r1 h2 →
+          ∃ L, EvalOracleFn wOrig step nm' args' h1 r1 h2 L :=
+        fun d' hlt nm' args' h1 r1 h2 e => ih d' hlt e.toEvalFn e
+      cases evN with
+      | intro prep body =>
+        have hpl := hSpec.plainMid nm args _ _ _ hor prep
+        obtain ⟨L, hL⟩ := evalExprN_oracle_sim hSpec.aux hSpec.plainConst hcall hpl body
+        exact ⟨L, .intro (hSpec.nonOracleAgree nm args _ hor prep) hL⟩
+      | returned prep body =>
+        have hpl := hSpec.plainMid nm args _ _ _ hor prep
+        exact False.elim (Gadgets.no_evalExit_of_plain hpl body.toEvalExit)
+
+/-- **Relational `OracleBackwardSim` with Existential Finite `IxVMOracleStore`**:
+combines `oracleBackwardSim_core` with `OracleLog.exists_authStore` so every accepted `EvalFn`
+derivation (whose recorded oracle log is channel-consistent and hash-authentic on channels
+`0, 2, 4, 6`) yields BOTH an exact `EvalOracleFn` trace `L` AND an explicit finite
+`S : IxVMOracleStore` agreeing with every event in `L` and carrying real `blake3PureWords8`
+authenticity invariants! -/
+theorem oracleBackwardSim_exists_store {wMid wOrig : World F}
+    {oracleFns : List String} {step : OracleStepRel F}
+    (hSpec : OracleWorldSpec wMid wOrig oracleFns step)
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hLogOk : ∀ L, EvalOracleFn wOrig step nm args h r h' L →
+      L.ChannelConsistent ∧ L.RawAuthOk)
+    (ev : EvalFn wMid nm args h r h') :
+    ∃ (S : IxVMOracleStore) (L : OracleLog),
+      EvalOracleFn wOrig step nm args h r h' L ∧
+      ∀ e ∈ L, e.MatchesStore S := by
+  obtain ⟨L, hEval⟩ := oracleBackwardSim_core hSpec ev
+  obtain ⟨hCons, hAuth⟩ := hLogOk L hEval
+  obtain ⟨S, hMatch⟩ := OracleLog.exists_authStore hCons hAuth
+  exact ⟨S, L, hEval, hMatch⟩
+
+/-- **Pruned Relational `OracleBackwardSim` with Existential Finite `IxVMOracleStore`**:
+composes `pruneUnreachable_backward` (from `wPruned` to `wMid`) directly with
+`oracleBackwardSim_exists_store`! -/
+theorem oracleBackwardSim_pruned_exists_store {wPruned wMid wOrig : World F}
+    {fnsPruned fnsMid : List Fn} {roots : List String}
+    (hPrunedEq : fnsPruned = pruneUnreachable roots fnsMid)
+    (hauxPM : SameAuxWorld wPruned wMid)
+    (hPrunedHas : WorldHasFns wPruned fnsPruned)
+    (hMidProv : WorldProvidesFns wMid fnsMid)
+    (hExtPM : ∀ nm args res,
+      (∀ f ∈ fnsPruned, qualified f.name ≠ nm) →
+      wPruned.prepare nm args = .ok res → wMid.prepare nm args = .ok res)
+    {oracleFns : List String} {step : OracleStepRel F}
+    (hSpec : OracleWorldSpec wMid wOrig oracleFns step)
+    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hLogOk : ∀ L, EvalOracleFn wOrig step nm args h r h' L →
+      L.ChannelConsistent ∧ L.RawAuthOk)
+    (ev : EvalFn wPruned nm args h r h') :
+    ∃ (S : IxVMOracleStore) (L : OracleLog),
+      EvalOracleFn wOrig step nm args h r h' L ∧
+      ∀ e ∈ L, e.MatchesStore S := by
+  subst hPrunedEq
+  have evMid : EvalFn wMid nm args h r h' :=
+    pruneUnreachable_backward hauxPM hPrunedHas hMidProv hExtPM ev
+  exact oracleBackwardSim_exists_store hSpec hLogOk evMid
+
+/-! ### 8.5 Whole-Program `lowerCompressionProgram` Backward Soundness (Both Branches) -/
+
+/-- Structural bridge covering BOTH branches of `lowerCompressionProgram cfg lp`:
+- `pureBL? = some d` (zero-copy `ByteList` → `Bytes::Stream` elimination + `lowerCompressionOpsCoreWith`
+  + optional `pruneUnreachable`), composing `rewriteByteListProgram_backward_fields` with
+  `lowerCompressionOpsCoreWith_backward`;
+- `pureBL? = none` (direct `lowerCompressionOps` with arbitrary `cfg.enums ≠ []`), delegating to
+  `CompressionLowerBridge.backward`. -/
+theorem lowerCompressionProgram_backward_fields
+    {cfg : CompressionConfig} {lp : TypedLower.LoweredProgram}
+    {wFinal wStream wOrig : World F}
+    {f : Fn} (hf : f ∈ lp.program.functions)
+    (hFieldParams : f.params.all (fun p => p.2 == .field) = true)
+    (hFieldRes : f.result = .field)
+    {xs : List F} (hlen : xs.length = f.params.length)
+    (hNotAdap : ∀ {enums active fns objBL},
+      notAdapterCall (demandedAdapterFns enums active fns objBL) (qualified f.name) = true)
+    -- Branch 1 (`pureBL? = some d`): zero-copy stream rewrite + compression lowering
+    (hZeroCopy : ∀ d,
+      canElimByteList d lp.program = true →
+      (∀ {h0 h1 r0},
+        EvalFn wFinal (qualified f.name) (xs.map Value.field) h0 r0 h1 →
+        EvalFn wStream (qualified f.name) (xs.map Value.field) h0 r0 h1) ∧
+      StreamWorldBridge lp.program d wStream wOrig)
+    -- Branch 2 (`pureBL? = none`): general enum-enabled `CompressionLowerBridge`
+    (hDirect :
+      let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
+      CompressionLowerBridge wFinal cfg' lp.program.functions wOrig)
+    {hOpt : Heap F} {r : SourceValue F} {hOpt' : Heap F}
+    (ev : EvalFn wFinal (qualified f.name) (xs.map Value.field) hOpt r hOpt') :
+    ∃ hOrig', EvalFn wOrig (qualified f.name) (xs.map Value.field) hOpt r hOrig' := by
+  let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
+  let active := cfg'.bindings.filter (fun b => compressionOpEnabled cfg' b.op)
+  let activePairs := active.map fun b => (b.fnName, b.op)
+  have hAdapOk : notAdapterCall (compressionAdapters cfg' lp.program.functions) (qualified f.name) = true := by
+    unfold compressionAdapters
+    by_cases hEmpty : (activeCompressionBindings cfg').isEmpty = true
+    · simp only [hEmpty, ↓reduceIte]; rfl
+    · simp only [hEmpty, Bool.false_eq_true, ↓reduceIte]; exact hNotAdap
+  by_cases hActEmpty : active.isEmpty = true
+  · exact ⟨hOpt', hDirect.backward hAdapOk ev⟩
+  · cases hInf : inferPureByteListDesc? cfg'.enums lp.program.functions activePairs with
+    | none => exact ⟨hOpt', hDirect.backward hAdapOk ev⟩
+    | some d =>
+      by_cases hCan : canElimByteList d lp.program = true
+      · obtain ⟨hStep1, hSB⟩ := hZeroCopy d hCan
+        have evS := hStep1 ev
+        obtain ⟨hOrig', evO, _, _, _⟩ :=
+          rewriteByteListProgram_backward_fields hSB hf hFieldParams hFieldRes hlen (hOrig := hOpt) evS
+        exact ⟨hOrig', evO⟩
+      · exact ⟨hOpt', hDirect.backward hAdapOk ev⟩
+
+end OracleBackwardSimulation
+
+/-! ### 8.6 Kernel-Checked Axiom Fences for Sections 4.1 & 8 -/
+
+section OracleAxiomFences
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.checkCompressionWorld_ixvmIO_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkCompressionWorld_ixvmIO_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionOpsCoreWith_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerCompressionOpsCoreWith_backward
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionOps_backward_general' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerCompressionOps_backward_general
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.CompressionLowerBridge.backward_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressionLowerBridge.backward_entry
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.packDigest_eq_blake3PureWords8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms packDigest_eq_blake3PureWords8
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.packDigest_eq_expected_implies_blake3PureWords8' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms packDigest_eq_expected_implies_blake3PureWords8
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms OracleLog.authChannel_inconsistent_implies_blake3_collision
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.exists_authStore' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms OracleLog.exists_authStore
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.evalExpr_ixvm_readAuthClaim_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_ixvm_readAuthClaim_stream_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.evalExpr_ixvm_readAuthChannel_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_ixvm_readAuthChannel_stream_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.evalExpr_blake3_hashWords_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_blake3_hashWords_stream_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms oracleBackwardSim_core
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms oracleBackwardSim_exists_store
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_pruned_exists_store' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms oracleBackwardSim_pruned_exists_store
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionProgram_backward_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerCompressionProgram_backward_fields
+
+end OracleAxiomFences
 
 end IxCC.AiurBackend.CompressionIntrinsicsProof

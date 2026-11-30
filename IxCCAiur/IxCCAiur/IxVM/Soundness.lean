@@ -4,6 +4,7 @@ import IxCCAiur.IxVM.ClaimVerify
 import IxCCAiur.IxVM.Entry
 import IxCCAiur.CompiledCert
 import IxCCAiur.CompressionIntrinsics
+import IxCCAiur.CompressionIntrinsicsProof
 import IxCK.Kernel.Ixon.Values
 import IxCK.Kernel.Verify.Cached.Reference
 import IxCK.Kernel.Verify.Cached.ReferenceUnder
@@ -2888,6 +2889,151 @@ theorem verifyClaimWith_nonvacuous :
       ClaimVerify.verifyClaimWith S d0 d1 d2 d3 d4 d5 d6 d7 = 1 :=
   verifyClaimWith_nonvacuous_binding
 
+/-! ## Section 5.5: Relational `OracleBackwardSim` → `ClaimVerify.AuthStore` → `verifyClaimWith_sound`
+
+Bridges the lowered `IxVMIO` + `Blake3` `EvalFn` trace extraction proved in
+`CompressionIntrinsicsProof.Section 8` (`IxVMOracleStore`, `oracleBackwardSim_exists_store`,
+`oracleBackwardSim_pruned_exists_store`) directly into `ClaimVerify.AuthStore` and
+`verifyClaimWith_sound`, delivering digest-bound soundness across all 6 `IxVM` claim kinds
+directly from lowered `Aiur` `EvalFn` derivations! -/
+
+/-- Convert a compiler-level `DigestWords8` to an `IxVM.Wire.DigestWords`. -/
+def digestWords8ToWire (d : IxCC.AiurBackend.CompressionIntrinsicsProof.DigestWords8) :
+    Wire.DigestWords :=
+  { w0 := d.w0, w1 := d.w1, w2 := d.w2, w3 := d.w3
+    w4 := d.w4, w5 := d.w5, w6 := d.w6, w7 := d.w7 }
+
+/-- Convert an `IxVM.Wire.DigestWords` to a compiler-level `DigestWords8`. -/
+def wireToDigestWords8 (d : Wire.DigestWords) :
+    IxCC.AiurBackend.CompressionIntrinsicsProof.DigestWords8 :=
+  { w0 := d.w0, w1 := d.w1, w2 := d.w2, w3 := d.w3
+    w4 := d.w4, w5 := d.w5, w6 := d.w6, w7 := d.w7 }
+
+theorem digestWords8ToWire_wireToDigestWords8 (d : Wire.DigestWords) :
+    digestWords8ToWire (wireToDigestWords8 d) = d := by
+  cases d; rfl
+
+theorem wireToDigestWords8_digestWords8ToWire
+    (d : IxCC.AiurBackend.CompressionIntrinsicsProof.DigestWords8) :
+    wireToDigestWords8 (digestWords8ToWire d) = d := by
+  cases d; rfl
+
+private theorem byteListToUInt8List_ofUInt8List :
+    ∀ bs : List UInt8, Wire.byteListToUInt8List (Wire.byteListOfUInt8List bs) = bs
+  | [] => rfl
+  | b :: rest => by
+    simp only [Wire.byteListOfUInt8List, Wire.byteListToUInt8List, UInt8.ofNat_toNat]
+    exact congrArg (b :: ·) (byteListToUInt8List_ofUInt8List rest)
+
+private theorem vector32_toList_eq (d : Blake3.Pure.Digest) :
+    d.toList =
+      [d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+       d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15],
+       d[16], d[17], d[18], d[19], d[20], d[21], d[22], d[23],
+       d[24], d[25], d[26], d[27], d[28], d[29], d[30], d[31]] := by
+  apply List.ext_getElem
+  · simp [Vector.length_toList]
+  · intro i hi1 hi2
+    have hi : i < 32 := by simpa [Vector.length_toList] using hi1
+    have hget : d.toList[i]'hi1 = d[i]'hi := Vector.getElem_toList hi1
+    rw [hget]
+    rcases i with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ |
+      _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | i <;>
+      first | rfl | omega
+
+/-- Exact isomorphism between `ClaimVerify.blake3PureWords` (on `Wire.ByteList`) and
+`CompressionIntrinsicsProof.blake3PureWords8` (on `List UInt8`). -/
+theorem blake3PureWords_ofUInt8List (bs : List UInt8) :
+    ClaimVerify.blake3PureWords (Wire.byteListOfUInt8List bs) =
+      digestWords8ToWire (IxCC.AiurBackend.CompressionIntrinsicsProof.blake3PureWords8 bs) := by
+  unfold ClaimVerify.blake3PureWords ClaimVerify.blake3PureBytes
+    IxCC.AiurBackend.CompressionIntrinsicsProof.blake3PureWords8
+  rw [byteListToUInt8List_ofUInt8List]
+  set d := Blake3.Pure.digest bs
+  rw [vector32_toList_eq d]
+  rfl
+
+/-- Lift any finite compiler-extracted `IxVMOracleStore` (from `oracleBackwardSim_exists_store`)
+directly to a certified `ClaimVerify.AuthStore`, preserving all 4 real `Blake3.Pure.digest`
+authenticity invariants (`claimAuth`, `constAuth`, `blobAuth`, `roleAuth`) and `tagBound`. -/
+def oracleStoreToAuthStore (S : IxCC.AiurBackend.CompressionIntrinsicsProof.IxVMOracleStore) :
+    ClaimVerify.AuthStore where
+  claim k := (S.claim (wireToDigestWords8 k)).map Wire.byteListOfUInt8List
+  trees k := (S.trees (wireToDigestWords8 k)).map Wire.byteListOfUInt8List
+  consts k := (S.consts (wireToDigestWords8 k)).map Wire.byteListOfUInt8List
+  tags k := S.tags (wireToDigestWords8 k)
+  blobs k := (S.blobs (wireToDigestWords8 k)).map Wire.byteListOfUInt8List
+  roles k := (S.roles (wireToDigestWords8 k)).map Wire.byteListOfUInt8List
+  models k := (S.models (wireToDigestWords8 k)).map Wire.byteListOfUInt8List
+  claimAuth := fun k bs h => by
+    cases hS : S.claim (wireToDigestWords8 k) with
+    | none => simp [hS] at h
+    | some raw =>
+      simp only [hS, Option.map_some, Option.some.injEq] at h
+      subst h
+      rw [blake3PureWords_ofUInt8List, S.claimAuth _ _ hS, digestWords8ToWire_wireToDigestWords8]
+  constAuth := fun k bs h => by
+    cases hS : S.consts (wireToDigestWords8 k) with
+    | none => simp [hS] at h
+    | some raw =>
+      simp only [hS, Option.map_some, Option.some.injEq] at h
+      subst h
+      rw [blake3PureWords_ofUInt8List, S.constAuth _ _ hS, digestWords8ToWire_wireToDigestWords8]
+  blobAuth := fun k bs h => by
+    cases hS : S.blobs (wireToDigestWords8 k) with
+    | none => simp [hS] at h
+    | some raw =>
+      simp only [hS, Option.map_some, Option.some.injEq] at h
+      subst h
+      rw [blake3PureWords_ofUInt8List, S.blobAuth _ _ hS, digestWords8ToWire_wireToDigestWords8]
+  roleAuth := fun k bs h => by
+    cases hS : S.roles (wireToDigestWords8 k) with
+    | none => simp [hS] at h
+    | some raw =>
+      simp only [hS, Option.map_some, Option.some.injEq] at h
+      subst h
+      rw [blake3PureWords_ofUInt8List, S.roleAuth _ _ hS, digestWords8ToWire_wireToDigestWords8]
+  tagBound := fun k => S.tagBound (wireToDigestWords8 k)
+
+/-- **End-to-End Relational `OracleBackwardSim` → `verifyClaimWith_sound` Composition**:
+any accepted lowered `Aiur` `EvalFn` derivation (with `IxVMIO::*` + `Blake3::*` oracle handlers)
+whose oracle trace induces `verifyClaimWith (oracleStoreToAuthStore S) d0..d7 = 1` yields BOTH
+the concrete finite authenticated store `S : ClaimVerify.AuthStore` matching every oracle event
+in the trace AND the full digest-bound `ClaimSemanticObligation V S hdr` across **ALL 6** `IxVM`
+claim kinds (`Eval`, `Check`, `CheckEnv`, `Reveal`, `Contains`, `Binding`)! -/
+theorem oracleBackwardSim_to_verifyClaimWith_sound (V : Type w) [SetTheory V]
+    {F : Type} [Field F] [DecidableEq F]
+    {wMid wOrig : Aiur.Generic.SourceSemantics.World F}
+    {oracleFns : List String}
+    {step : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleStepRel F}
+    (hSpec : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleWorldSpec wMid wOrig oracleFns step)
+    {nm : String} {args : List (Aiur.SourceValue F)}
+    {h h' : Aiur.Heap F} {r : Aiur.SourceValue F}
+    (hLogOk : ∀ L,
+      IxCC.AiurBackend.CompressionIntrinsicsProof.EvalOracleFn wOrig step nm args h r h' L →
+      L.ChannelConsistent ∧ L.RawAuthOk)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (hVer : ∀ S L,
+      IxCC.AiurBackend.CompressionIntrinsicsProof.EvalOracleFn wOrig step nm args h r h' L →
+      (∀ e ∈ L, e.MatchesStore S) →
+      ClaimVerify.verifyClaimWith (oracleStoreToAuthStore S) d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (ev : Aiur.Generic.SourceSemantics.EvalFn wMid nm args h r h') :
+    ∃ (S : IxCC.AiurBackend.CompressionIntrinsicsProof.IxVMOracleStore)
+      (L : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog)
+      (claimBytes : Wire.ByteList) (hdr : Wire.ClaimHeader),
+      IxCC.AiurBackend.CompressionIntrinsicsProof.EvalOracleFn wOrig step nm args h r h' L ∧
+      (∀ e ∈ L, e.MatchesStore S) ∧
+      (oracleStoreToAuthStore S).claim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ = some claimBytes ∧
+      ClaimVerify.blake3PureWords claimBytes = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ ∧
+      Wire.parseClaimHeader claimBytes = hdr ∧
+      hdr.ok = true ∧
+      ClaimSemanticObligation V (oracleStoreToAuthStore S) hdr := by
+  obtain ⟨S, L, hEval, hMatch⟩ :=
+    IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store hSpec hLogOk ev
+  obtain ⟨claimBytes, hdr, hcl, hdig, hhdr, hok, hsem⟩ :=
+    verifyClaimWith_sound V (hVer S L hEval hMatch)
+  exact ⟨S, L, claimBytes, hdr, hEval, hMatch, hcl, hdig, hhdr, hok, hsem⟩
+
 /-! ## Section 6: Axiom Hygiene Guards (`[propext, Classical.choice, Quot.sound]` only) -/
 
 /--
@@ -3084,5 +3230,20 @@ info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous_binding' depends on ax
 info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms verifyClaimWith_nonvacuous
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.blake3PureWords_ofUInt8List' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms blake3PureWords_ofUInt8List
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.oracleStoreToAuthStore' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms oracleStoreToAuthStore
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.oracleBackwardSim_to_verifyClaimWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms oracleBackwardSim_to_verifyClaimWith_sound
 
 end IxCCAiur.IxVM.Soundness
