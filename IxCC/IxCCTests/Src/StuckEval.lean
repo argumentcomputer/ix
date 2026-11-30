@@ -207,7 +207,8 @@ partial def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List S
         | [.lit n] => .ok (.lit (n + 1))
         | [v] => stuck (demandCause .irrField "Nat.succ field" v)
         | _ => stuck (.malformed "Nat.succ arity")
-      else .ok (.con c ls (args.take np) fields)
+      else if p.arrMkOk c fields then .ok (.con c ls (args.take np) fields)
+      else stuck (.malformed "Array.mk on a field that is not a List value")
     | _ => stuck (.malformed "constructor head")
   | .quotMk c =>
     match args with

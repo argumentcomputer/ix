@@ -287,8 +287,8 @@ inductive HeadOk (p : Program) (sig : Sig) : Head → Levels → List Shape → 
   | ctorAny (c : CId) (ls : Levels) (s : Bool) (lv : Nat) (ind : CId) (cidx np nf : Nat) (ty : Term)
       (σs : List Shape) :
       p.decl? c = some (.ctor s lv ind cidx np nf ty) → (some c == p.known.natZero) = false →
-      (some c == p.known.natSucc) = false → σs.length = np + nf →
-      HeadOk p sig (.ctor c) ls σs .any
+      (some c == p.known.natSucc) = false → (some c == p.known.arrayMk) = false →
+      σs.length = np + nf → HeadOk p sig (.ctor c) ls σs .any
   /-- F2: an ordinary recursor with parameters and no index, at minors of any shapes
   `ms` under which each rule's body, in the environment F2 builds (the parameters, the
   motive, the minors, the fields), has the result shape -/
@@ -434,12 +434,15 @@ structure SigOk (p : Program) (sig : Sig) : Prop where
   inst : ∀ c ls σ, sig.inst c ls σ → ConstOk p sig c ls σ
   enums : ∀ I cs, sig.enums I = some cs → ∀ i c, cs[i]? = some c →
     ∃ s lv ty, p.decl? c = some (.ctor s lv I i 0 0 ty) ∧
-      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false
+      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false ∧
+      (some c == p.known.arrayMk) = false
   /-- every data entry's constructors are constructors of its inductive, at their
-  indices, with the entry's parameter count and their own field count -/
+  indices, with the entry's parameter count and their own field count (none of them `Nat`'s
+  or the pinned `Array.mk`, whose F1 reads its fields) -/
   datas : ∀ d D, sig.datas d = some D → ∀ j c fl, D.ctors[j]? = some (c, fl) →
     ∃ s lv ty, p.decl? c = some (.ctor s lv D.ind j D.params.length fl.length ty) ∧
-      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false
+      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false ∧
+      (some c == p.known.arrayMk) = false
   /-- an entry E6 may project is of an inductive with exactly that constructor -/
   structs : ∀ d D, sig.datas d = some D → D.struct = true → ∀ c fl, D.ctors = [(c, fl)] →
     ∃ s lv np ni ty, p.decl? D.ind = some (.induct s lv np ni ty [c])
@@ -883,7 +886,7 @@ theorem HeadOk.arity (hsig : SigOk p sig) {h : Head} {ls : Levels} {σs : List S
   | ctor c ls d D j ps fl hD hc hps =>
     obtain ⟨s, lv, ty, hdecl, -, -⟩ := hsig.datas _ _ hD j c fl hc
     simp [Program.headArity, hdecl, hps]
-  | ctorAny c ls s lv ind cidx np nf ty σs hdecl hz hs hlen =>
+  | ctorAny c ls s lv ind cidx np nf ty σs hdecl hz hs _ hlen =>
     simp [Program.headArity, hdecl, hlen]
   | ctorWord c ls d D j ps fl w hD hc hps hls hw =>
     obtain ⟨s, lv, ty, hdecl, -, -⟩ := hsig.datas _ _ hD j c fl hc
@@ -1202,7 +1205,7 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
       · rw [hvs]
         refine .inr ⟨.con c ls (slots.take ps.length) vs, ?_, .data hD hc hpl hok hls⟩
         show ctorResult p c ls (slots.take ps.length) vs = _
-        simp [ctorResult, hz, hs]
+        simp [ctorResult, Program.arrMkOk, hz, hs]
     | ctorWord c ls d D j ps fl w hD hc hps hls hw =>
       obtain ⟨s, lv, ty, hdecl, hz, hs⟩ := hsig.datas _ _ hD j c fl hc
       rw [fire_ctor, hdecl, ← hps]
@@ -1220,8 +1223,8 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
         obtain ⟨n, hn⟩ := hsig.wordsRange w d _ hw hvd
         refine .inr ⟨.con c ls (slots.take ps.length) vs, ?_, .word hn hw hvd⟩
         show ctorResult p c ls (slots.take ps.length) vs = _
-        simp [ctorResult, hz, hs]
-    | ctorAny c ls s lv ind cidx np nf ty σs hdecl hz hs hlen =>
+        simp [ctorResult, Program.arrMkOk, hz, hs]
+    | ctorAny c ls s lv ind cidx np nf ty σs hdecl hz hs ha hlen =>
       rw [fire_ctor, hdecl]
       show ResOk p sig .any ((forceAll p k (slots.drop np)).bind (ctorResult p c ls (slots.take np)))
       have h2 : EnvOk p sig slots (σs.take np ++ σs.drop np) := by
@@ -1238,7 +1241,7 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
       · rw [hvs]
         refine .inr ⟨.con c ls (slots.take np) vs, ?_, .any⟩
         show ctorResult p c ls (slots.take np) vs = _
-        simp [ctorResult, hz, hs]
+        simp [ctorResult, Program.arrMkOk, hz, hs, ha]
     | cases c r ls ps σ ind flds τ s kk lv nmot rules ty hres hdecl hkind hscrut =>
       rw [fire_cases_ord p k ls c r slots hres hdecl hkind]
       cases k with
@@ -1432,7 +1435,7 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
       rw [forceAll_nil]
       refine .inr ⟨.con c ls [] [], ?_, .enum hI hc'⟩
       show ctorResult p c ls [] [] = .ok (.con c ls [] [])
-      simp [ctorResult, hz, hs]
+      simp [ctorResult, Program.arrMkOk, hz, hs]
   -- A1, A2
   have happ : ∀ (f : Value) (s : Slot) (σ τ : Shape), ValOk p sig f (.fn σ τ) → SlotOk p sig s σ →
       ResOk p sig τ (apply p k f s) := by
