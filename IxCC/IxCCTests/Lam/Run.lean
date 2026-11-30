@@ -4,6 +4,7 @@ import IxCCTests.Lam.EvaluationOrder
 import IxCCTests.Lam.Differential
 import IxCCTests.Lam.Mutation
 import IxCCTests.Lam.KernelEval
+import IxCCTests.Lam.Arrays
 import IxCCTests.Lam.KernelK1.Fib
 
 /-! The `tests-lam` suite: Lam's rules and clock
@@ -59,6 +60,8 @@ def main (args : List String) : IO UInt32 := do
       for line in ← Differential.benchSizes a do IO.println s!"    {line}"
     part a "annotation mutation through erasure" do
       for line in ← Mutation.run a do IO.println s!"    {line}"
+    part a "array primitives (Array.get!/set! and co. to Lam.Prim.arr)" do
+      for line in ← Arrays.run a do IO.println s!"    {line}"
     IO.println s!"tests-lam: {← a.get} assertions passed"
     return 0
   catch e =>
