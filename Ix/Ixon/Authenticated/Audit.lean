@@ -131,9 +131,15 @@ end Ixon.Authenticated.Audit
 -- following `implemented_by`/`csimp` targets and checking `@[extern]`/`opaque`/`isUnsafe`)
 -- surfaces specialized kernel helpers, ruled `withExclusive`/`computed_field` overrides, and
 -- all 5 `@[extern]` methods on `Blake3.Rust.instHasherOpsHasher`.
+-- Kernel hardening updates counts (refreshed in reconciliation).
+-- Divide-and-conquer literal reading (`Reader.naturalOfList`) and saturating Géran bounds add 4 compiled functions.
+-- Tail-recursive `getTagN0ValuesFast` (`getTagN0Values_eq_fast` `@[csimp]`) adds 1 compiled function
+-- and 1 ruled csimp (`42 -> 43`).
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
+-- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 8256 compiled functions; inherited externs 119, implemented_by 1, unsafe 41, csimp 8; ruled assumed 6, computed_field 29, implemented_by 1, csimp 32 -/
+ Address.admissionHash]: 8419 compiled functions; inherited externs 120, implemented_by 1, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
@@ -248,7 +254,7 @@ fun binding maxProjections limits records blobs hint =>
     Ix.Kernel.Admission.Authentic Address.blake3Pure records blobs ∧
       ∃ output,
         Ix.Kernel.Admission.Hashed Address.blake3Pure output ∧
-          Ix.Kernel.Admission.checkConstantsAt Address.blake3Pure binding output blobs hint = Except.ok env -/
+          Ix.Kernel.Admission.checkConstantsAt Address.blake3Pure binding output blobs hint limits.fold = Except.ok env -/
 #guard_msgs (whitespace := lax) in
 #check @Ixon.Authenticated.checkBytesProjection_authentic
 
@@ -313,7 +319,13 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- move the tiered closure from 7190 compiled functions and 28 ruled csimps to 7237 and 29.
 -- Transitive logical-body `scanLogical` walk in `Runtime.lean` catches 3 multi-hop inlined ruled `@[csimp]`s (29 -> 32).
 -- Hardened `Runtime.lean` surfaces specialized kernel helpers, ruled overrides, and all 5 `Blake3.Rust` externs.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 8340 compiled functions; inherited externs 119, implemented_by 0, unsafe 41, csimp 8; ruled assumed 6, computed_field 29, implemented_by 1, csimp 32 -/
+-- Kernel hardening updates counts (refreshed in reconciliation).
+-- Divide-and-conquer literal reading (`Reader.naturalOfList`) and saturating Géran bounds add 4 compiled functions.
+-- Tail-recursive `getTagN0ValuesFast` (`getTagN0Values_eq_fast` `@[csimp]`) adds 1 compiled function
+-- and 1 ruled csimp (`42 -> 43`).
+-- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
+-- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 8502 compiled functions; inherited externs 120, implemented_by 0, unsafe 43, csimp 9; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
