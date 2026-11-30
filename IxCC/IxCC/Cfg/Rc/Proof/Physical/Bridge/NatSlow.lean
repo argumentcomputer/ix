@@ -1238,4 +1238,41 @@ theorem natSlowCode_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     exact ⟨natShr_slow_core hrefl henv.shr hF hH hrun hC hl hsup,
       noBool (sem_not_bool .natShr (by decide))⟩
 
+/-! ## `natPow` and `natGcd` on the linked route (O10) -/
+
+/-- **`natPow` on the linked route**: `primitive`'s call of the procedure at `T.natPow`, which the
+linked route makes `rt_nat_pow_big E.pow` (`Cfg.Rc.NatLower.powProc`). -/
+theorem natPow_linked_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {MemStep : X86.Memory → X86.Memory → Prop} (hrefl : ∀ m, MemStep m m)
+    {T : Tables} {slowPow : Lir.FunId}
+    (hpow : lp.funcs[T.natPow]? = some (Rt.Procs.natPowBig slowPow))
+    (hslow : SlowNatBinSpec lp ctx MemStep slowPow (· ^ ·))
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {la lb : Lir.Arg}
+    (hrun : (primitive f T x .natPow [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st) :
+    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
+      x .natPow [la, lb] :=
+  have hrun' : (natPowBig { (default : Rt.BigNat.BigNatProcs) with pow := T.natPow } x la lb).run st =
+      .ok ((), st') := hrun
+  natPowBig_core_of_proc hrefl hpow hslow hF hH hrun' hC ho
+
+/-- **`natGcd` on the linked route**: the procedure at `T.natGcd` is `rt_nat_gcd_big E.gcd`. -/
+theorem natGcd_linked_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {MemStep : X86.Memory → X86.Memory → Prop} (hrefl : ∀ m, MemStep m m)
+    {T : Tables} {slowGcd : Lir.FunId}
+    (hgcd : lp.funcs[T.natGcd]? = some (Rt.Procs.natGcdBig slowGcd))
+    (hslow : SlowNatBinSpec lp ctx MemStep slowGcd Nat.gcd)
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {la lb : Lir.Arg}
+    (hrun : (primitive f T x .natGcd [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st) :
+    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
+      x .natGcd [la, lb] :=
+  have hrun' : (natGcdBig { (default : Rt.BigNat.BigNatProcs) with gcd := T.natGcd } x la lb).run st =
+      .ok ((), st') := hrun
+  natGcdBig_core_of_proc hrefl hgcd hslow hF hH hrun' hC ho
+
 end IxCC.Rt.Proof

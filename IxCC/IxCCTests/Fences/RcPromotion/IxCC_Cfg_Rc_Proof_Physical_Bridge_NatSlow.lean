@@ -76,3 +76,9 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.NatSlow
 
 /-- info: 'IxCC.Rt.Proof.natSlowCode_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.natSlowCode_core
+
+/-- info: 'IxCC.Rt.Proof.natPow_linked_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natPow_linked_core
+
+/-- info: 'IxCC.Rt.Proof.natGcd_linked_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natGcd_linked_core
