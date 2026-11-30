@@ -3543,7 +3543,7 @@ private theorem utf8Encode_one {b0 : Nat} (h0 : b0 < 128) :
   refine ⟨Char.ofNatAux b0 (Or.inl (by omega)), ?_⟩
   rw [utf8EncodeChar_eq]
   change (if b0 ≤ 127 then [UInt8.ofNat b0] else _) = [UInt8.ofNat b0]
-  rw [if_pos (by omega)]
+  rw [ite_eq_left (by omega)]
 
 private theorem utf8Encode_two {b0 b1 : Nat} (h0 : 194 ≤ b0) (h0' : b0 < 224)
     (h1 : 128 ≤ b1) (h1' : b1 < 192) :
@@ -3554,7 +3554,7 @@ private theorem utf8Encode_two {b0 b1 : Nat} (h0 : 194 ≤ b0) (h0' : b0 < 224)
   change (if n ≤ 127 then _ else if n ≤ 2047 then
     [UInt8.ofNat (n / 64 % 32 + 192), UInt8.ofNat (n % 64 + 128)] else _) =
     [UInt8.ofNat b0, UInt8.ofNat b1]
-  rw [if_neg (by omega), if_pos (by omega),
+  rw [ite_eq_right (by omega), ite_eq_left (by omega),
     show n / 64 % 32 + 192 = b0 by omega,
     show n % 64 + 128 = b1 by omega]
 
@@ -3576,7 +3576,7 @@ private theorem utf8Encode_three {b0 b1 b2 : Nat} (h0 : 224 ≤ b0) (h0' : b0 < 
     [UInt8.ofNat (n / 4096 % 16 + 224), UInt8.ofNat (n / 64 % 64 + 128),
      UInt8.ofNat (n % 64 + 128)] else _) =
     [UInt8.ofNat b0, UInt8.ofNat b1, UInt8.ofNat b2]
-  rw [if_neg (by omega), if_neg (by omega), if_pos (by omega),
+  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega),
     show n / 4096 % 16 + 224 = b0 by omega,
     show n / 64 % 64 + 128 = b1 by omega,
     show n % 64 + 128 = b2 by omega]
@@ -3596,7 +3596,7 @@ private theorem utf8Encode_four {b0 b1 b2 b3 : Nat} (h0 : 240 ≤ b0) (h0' : b0 
     [UInt8.ofNat (n / 262144 % 8 + 240), UInt8.ofNat (n / 4096 % 64 + 128),
      UInt8.ofNat (n / 64 % 64 + 128), UInt8.ofNat (n % 64 + 128)]) =
     [UInt8.ofNat b0, UInt8.ofNat b1, UInt8.ofNat b2, UInt8.ofNat b3]
-  rw [if_neg (by omega), if_neg (by omega), if_neg (by omega),
+  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
     show n / 262144 % 8 + 240 = b0 by omega,
     show n / 4096 % 64 + 128 = b1 by omega,
     show n / 64 % 64 + 128 = b2 by omega,
