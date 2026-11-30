@@ -146,12 +146,13 @@ def deltaBody (c : CId) : Option Src.Term :=
     | _ => none
 
 /-- The special head a constant is, as SrcEval's δ dispatches (E8): a
-primitive, word or `case` entry, else a constructor, recursor or quotient
+primitive, word, array (`arr`) or `case` entry, else a constructor, recursor or quotient
 declaration. -/
 def headOf (c : CId) : Option Head :=
   match I.resolve.get? c with
   | some (.prim op) => some (.prim op)
   | some (.word w op _) => some (.word w op)
+  | some (.arr b _) => some (.arr c b)
   | some (.case _) => some (.cases c)
   | some _ => none
   | none =>
@@ -242,6 +243,20 @@ operation's width and at its result width. -/
 def wordUnboxAtB (w : Src.Width) : Bool :=
   (I.known.wordCtors.lookup w).any (I.unboxesAt0B · 1) &&
   I.known.bitVecOfFin.any (I.unboxesAt0B · 1) && I.known.finMk.any (I.unboxesAt0B · 2)
+
+/-- `c` is a constructor. -/
+def isCtorB (c : CId) : Bool :=
+  match I.decl? c with
+  | some (.ctor ..) => true
+  | _ => false
+
+/-- **What erasure checks before it emits an array primitive of family `fam`** (rule F6a): the
+pinned `Array.mk` is a constructor (so its towers relate to one array value, `VR.arr`), and for
+`ByteArray` the pinned `ByteArray.mk` has one field and its inductive unboxes at field 0 (so a
+byte array erases to its array). -/
+def arrTowerB : Src.ArrFamily → Bool
+  | .array => I.known.arrayMk.any I.isCtorB
+  | .byteArray => I.known.arrayMk.any I.isCtorB && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
 
 end Input
 

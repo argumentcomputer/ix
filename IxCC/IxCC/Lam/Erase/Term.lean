@@ -343,6 +343,22 @@ def wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Src.Term.A
     decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
   return .prim (.word w op) ((← strictArgs rec cx args).map (·.1))
 
+/-- A bound reference as a term, for a form whose references are never by name: a level's
+variable, else □. -/
+def refLvl (cx : Cx) : Ref → Term
+  | .lvl l => cx.lvl l
+  | _ => .box
+
+/-- A saturated bound array constant (rule F6a, lane `src-prims`; decision D1): its relevant
+strict arguments `let`-bound in order (SrcEval evaluates them, E7), then the array primitive over
+the references at the constant's value positions; declined (`erase-arr`) unless the family's
+towers erase to one array value (`Input.arrTowerB`). -/
+def arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (args : List Src.Term.Arg) : M Term := do
+  unless I.arrTowerB b.family do
+    decline "erase-arr" s!"{b.leanName}: the array towers do not erase to one array value" c
+  let (lets, refs, cx') ← bindArgs rec cx (args.map (·, false))
+  return wrapLets lets (.prim (.arr b.op) (b.vals.map fun i => refLvl cx' (refs.getD i .box)))
+
 /-- A saturated constructor: relevant strict parameters `let`-bound and
 discarded (SrcEval evaluates them, E7); kept fields in order (S2: dropped
 fields are built from irrelevant arguments); `Nat.zero`/`Nat.succ` as
@@ -526,8 +542,7 @@ def saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term.Arg) : M 
   match h with
   | .prim op => primForm I rec cx op args
   | .word w op => wordForm I rec cx w op args
-  -- F6a's heads are erased by lane `erase-prims`; until then a program with one declines
-  | .arr c _ => decline "erase-arr" "an array primitive (lane erase-prims)" c
+  | .arr c b => arrForm I rec cx c b args
   | .ctor c => ctorForm I rec cx c q args
   | .quotMk _ => quotMkForm rec cx args
   | .quotLift _ => quotLiftForm rec cx args
@@ -583,7 +598,7 @@ def constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List Src.Term.A
   match I.resolve.get? c with
   | some (.prim op) => special I rec cx (.prim op) q args
   | some (.word w op _) => special I rec cx (.word w op) q args
-  | some (.arr _ _) => decline "erase-arr" "an array primitive (lane erase-prims)" c
+  | some (.arr b _) => special I rec cx (.arr c b) q args
   | some (.case _) => special I rec cx (.cases c) q args
   | some (.csimp ..) | some (.eqn ..) => plainConst I rec cx c q args
   | none =>

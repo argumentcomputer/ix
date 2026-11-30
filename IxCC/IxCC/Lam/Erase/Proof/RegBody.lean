@@ -99,8 +99,7 @@ theorem reg_wrapperBody (h : Head) (q : Profile) :
     exact CSound.pure fun _ => RegT.lams (.prim fun a ha => by
       obtain ⟨i, _, rfl⟩ := List.mem_map.1 ha
       exact .var _)
-  | arr c b => first | exact CSound.decline | (dsimp only; exact CSound.decline)
-  | ctor c | quotMk c | quotLift c | recr c | cases c =>
+  | ctor c | quotMk c | quotLift c | recr c | cases c | arr c _ =>
     dsimp only
     refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
     exact CSound.bind (reg_saturated (reg_rec_ I wf) wf _ _ q _) fun t =>
