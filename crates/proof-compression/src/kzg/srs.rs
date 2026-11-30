@@ -17,6 +17,7 @@ use std::io::{self, Write};
 
 pub mod filecoin;
 pub mod gnark;
+pub mod ignition;
 
 /// Identity and maximum polynomial degree of the complete public parameter set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

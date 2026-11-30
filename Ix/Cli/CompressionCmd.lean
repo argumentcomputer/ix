@@ -172,7 +172,7 @@ def runSetup (p : Cli.Parsed) : IO UInt32 := do
     if devKzgSrs then
       IO.eprintln "parameters: development setup, nothing to download"
     else if curve == "bls12-381" then
-      IO.eprintln "parameters: BLS12-381 uses local Filecoin challenge_19 cache (IX_KZG_SRS_CACHE / IX_KZG_SRS_MANIFEST)"
+      IO.eprintln "parameters: BLS12-381 uses local Filecoin challenge_19 cache (IX_KZG_FILECOIN_CACHE / IX_KZG_FILECOIN_MANIFEST), or pass --dev-kzg-srs for a local development setup"
     else if (← IO.getEnv "IX_KZG_SRS").isSome then
       IO.eprintln "parameters: IX_KZG_SRS is set and replaces the release SRS"
     else

@@ -702,6 +702,7 @@ impl Stages {
       "format": "ix-aiur-stages-run-v1",
       "manifest_blake3": self.manifest.pin,
       "name": self.manifest.value["name"],
+      "curve": self.manifest.curve()?.as_str(),
       "status": if errors.is_empty() { "ok" } else { "failed" },
       "errors": errors.iter().map(|(s, e)| json!({"stage": s, "error": e})).collect::<Vec<_>>(),
       "start": start, "end": end, "end_to_end_s": end - start,
@@ -865,4 +866,37 @@ fn parse_aggr_root_prefix(root_claims_bytes: &[u8]) -> Option<[u64; 10]> {
     *slot = w;
   }
   Some(prefix)
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn two_step_wrap_and_gl_statement_digests_are_pinned() {
+    use crate::aiur_backend::compress_gl::WrapPolicy;
+    use stark_verifier::compress_wrap::Statement;
+
+    let root_key: [u8; 32] = core::array::from_fn(|i| (i + 1) as u8);
+    let root_claims: [u8; 32] = core::array::from_fn(|i| (i + 33) as u8);
+    let wrap_key: [u8; 32] = core::array::from_fn(|i| (i + 65) as u8);
+
+    let root = Statement { key_digest: root_key, claims_digest: root_claims };
+    assert_eq!(
+      super::hex(blake3::hash(&root.preimage()).as_bytes()),
+      "c6e7e54772cc33ca3538886493d860eef0b499de87f74e9bd3b38388625c7be6"
+    );
+
+    let policy = WrapPolicy {
+      artifact_blake3: "00".repeat(32),
+      key_blake3: super::hex(&wrap_key),
+      layout_blake3: "00".repeat(32),
+      claim_prefix: [1, 42],
+    };
+    let wrap_claims = policy.claims_for(&root);
+    assert_eq!(wrap_claims.len(), 160);
+    let gl = policy.statement_for(&root).unwrap();
+    assert_eq!(
+      super::hex(blake3::hash(&gl.preimage()).as_bytes()),
+      "c6c76ce8e1a6ab4c24bff59640a36e897ac2d0df7eefe3fe4d3274e378cf843b"
+    );
+  }
 }

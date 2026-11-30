@@ -342,4 +342,96 @@ mod tests {
     let _ = Bn254.from_u64(1);
     let _: CurveScalar<Bls12381Curve> = Bls12381.from_u64(1);
   }
+
+  #[test]
+  fn bls12_381_lean_constants_match_arkworks_g1_g2_and_glv_endo() {
+    use ark_ec::AffineRepr;
+    use ark_ff::{BigInteger, Field, PrimeField};
+    use ark_serialize::CanonicalSerialize;
+    use num_bigint::BigUint;
+
+    // `BLS12381Fq.ENDO_BETA` (Aiur/Aiur/Library/Field/BLS12381/Fq.lean) is a
+    // primitive cube root of unity with `[u^2] P = (ENDO_BETA * P.x, -P.y)`,
+    // the relation the Aiur G1 subgroup check asserts.
+    let beta = ark_bls12_381::Fq::from_le_bytes_mod_order(
+      &BigUint::parse_bytes(
+        b"5f19672fdf76ce51ba69c6076a0f77eaddb3a93be6f89688de17d813620a00022e01fffffffefffe",
+        16,
+      )
+      .unwrap()
+      .to_bytes_le(),
+    );
+    assert_eq!(
+      beta.square() + beta + ark_bls12_381::Fq::from(1u64),
+      ark_bls12_381::Fq::from(0u64)
+    );
+    let u = ark_bls12_381::Fr::from(0xd201000000010000u64);
+    let u2 = u * u;
+    let g1 = ark_bls12_381::G1Affine::generator();
+    let u2_g1 = (g1 * u2).into_affine();
+    assert_eq!(
+      (u2_g1.x, u2_g1.y),
+      (beta * g1.x, -g1.y),
+      "BLS12-381 GLV check [u^2]G == (ENDO_BETA * G.x, -G.y) mismatch"
+    );
+
+    // Zcash 48-byte G1 encoding: big-endian x with byte[0] flags
+    // 0x80 compressed | 0x40 infinity | 0x20 y > (q-1)/2.
+    let fq_mod =
+      BigUint::from_bytes_le(&ark_bls12_381::Fq::MODULUS.to_bytes_le());
+    let fq_half = (&fq_mod - 1u8) >> 1;
+    for p in [
+      ark_bls12_381::G1Affine::identity(),
+      g1,
+      -g1,
+      (g1 * ark_bls12_381::Fr::from(7u64)).into_affine(),
+    ] {
+      let mut got = Vec::new();
+      p.serialize_compressed(&mut got).unwrap();
+      let mut expected = [0u8; 48];
+      if p.infinity {
+        expected[0] = 0x80 | 0x40;
+      } else {
+        let x_be = p.x.into_bigint().to_bytes_be();
+        expected[48 - x_be.len()..].copy_from_slice(&x_be);
+        let y_int = BigUint::from_bytes_le(&p.y.into_bigint().to_bytes_le());
+        expected[0] |= 0x80;
+        if y_int > fq_half {
+          expected[0] |= 0x20;
+        }
+      }
+      assert_eq!(
+        got.as_slice(),
+        expected.as_slice(),
+        "BLS12-381 G1 Zcash/arkworks compressed mismatch"
+      );
+    }
+
+    // Zcash 96-byte G2 encoding: big-endian x.c1 || x.c0 with byte[0] flags
+    // 0x80 compressed | 0x20 y > -y (lexicographic on (c1, c0)).
+    let g2 = ark_bls12_381::G2Affine::generator();
+    for p in [g2, -g2, (g2 * ark_bls12_381::Fr::from(7u64)).into_affine()] {
+      let mut got = Vec::new();
+      p.serialize_compressed(&mut got).unwrap();
+      let mut expected = [0u8; 96];
+      let x1 = p.x.c1.into_bigint().to_bytes_be();
+      let x0 = p.x.c0.into_bigint().to_bytes_be();
+      expected[48 - x1.len()..48].copy_from_slice(&x1);
+      expected[96 - x0.len()..96].copy_from_slice(&x0);
+      let y_neg = -p.y;
+      let y1 = BigUint::from_bytes_le(&p.y.c1.into_bigint().to_bytes_le());
+      let ny1 = BigUint::from_bytes_le(&y_neg.c1.into_bigint().to_bytes_le());
+      let y0 = BigUint::from_bytes_le(&p.y.c0.into_bigint().to_bytes_le());
+      let ny0 = BigUint::from_bytes_le(&y_neg.c0.into_bigint().to_bytes_le());
+      expected[0] |= 0x80;
+      if y1 > ny1 || (y1 == ny1 && y0 > ny0) {
+        expected[0] |= 0x20;
+      }
+      assert_eq!(
+        got.as_slice(),
+        expected.as_slice(),
+        "BLS12-381 G2 Zcash/arkworks compressed mismatch"
+      );
+    }
+  }
 }
