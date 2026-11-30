@@ -86,6 +86,7 @@ def builtin : Builtin → String
   | .ascribe t => s!"(.ascribe {ty t})"
   | .debug m => s!"(.debug {q m})"
   | .assertEq a => s!"(.assertEq {assertion a})"
+  | .ptrEq => ".ptrEq"
 
 def binOp : BinOp → String
   | .add => ".add" | .sub => ".sub" | .mul => ".mul" | .div => ".div"

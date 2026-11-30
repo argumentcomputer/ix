@@ -541,22 +541,26 @@ inductive Builtin where
   | ascribe (type : Ty)
   | debug (message : String)
   | assertEq (assertion : Assertion)
+  | ptrEq
   deriving Repr, BEq, Inhabited, Lean.ToExpr
 
 def Builtin.subst (types : List (String × Ty)) : Builtin → Builtin
   | .ascribe t => .ascribe (t.subst types)
   | .debug message => .debug message
   | .assertEq message => .assertEq message
+  | .ptrEq => .ptrEq
 
 def Builtin.mapTypesM [Monad m] (f : Ty → m Ty) : Builtin → m Builtin
   | .ascribe t => return .ascribe (← f t)
   | .debug message => return .debug message
   | .assertEq message => return .assertEq message
+  | .ptrEq => return .ptrEq
 
 def Builtin.types : Builtin → List Ty
   | .ascribe t => [t]
   | .debug _ => []
   | .assertEq _ => []
+  | .ptrEq => []
 
 inductive Expr (α : Type) where
   | literal (value : α)

@@ -87,13 +87,93 @@ private theorem isEqv_decide_iff [DecidableEq α] (left right : List α) :
   | nil => cases right <;> simp [List.isEqv]
   | cons a left ih => cases right <;> simp [List.isEqv, ih]
 
-/-- A full byte table supplies hundreds of thousands of map claims. Use the
-tail-recursive comparison for that list, with exactly the same equality test. -/
+private def tableEq (a b : Table F) : Bool :=
+  decide (a.name = b.name) && decide (a.rowType = b.rowType) &&
+    a.rows.isEqv b.rows (fun x y => decide (x = y))
+
+private theorem tableEq_iff (a b : Table F) : tableEq a b = true ↔ a = b := by
+  cases a; cases b
+  simp only [tableEq, Bool.and_eq_true, decide_eq_true_eq, isEqv_decide_iff, Table.mk.injEq]
+  exact ⟨fun ⟨⟨h1, h2⟩, h3⟩ => ⟨h1, h2, h3⟩, fun ⟨h1, h2, h3⟩ => ⟨⟨h1, h2⟩, h3⟩⟩
+
+private theorem tableList_isEqv_iff (left right : List (Table F)) :
+    left.isEqv right tableEq = true ↔ left = right := by
+  induction left generalizing right with
+  | nil => cases right <;> simp [List.isEqv]
+  | cons a left ih => cases right <;> simp [List.isEqv, tableEq_iff, ih]
+
+private theorem mapClaims_eq_of_fields {source target : Circuit.System F}
+    (he : target.enums = source.enums) (ht : target.tables = source.tables)
+    (hm : target.maps = source.maps) : target.mapClaims = source.mapClaims := by
+  unfold System.mapClaims
+  rw [he, ht, hm]
+
+private theorem encodeMapEntry_channel {decls : Declarations} {name : String}
+    {entry : MapEntry F} {claim : Message F}
+    (h : encodeMapEntry decls name entry = some claim) : claim.channel = name := by
+  unfold encodeMapEntry at h
+  simp only [bind, Option.bind] at h
+  cases h1 : entry.args.mapM (fun value => value.toValue.encode decls) with
+  | none => simp [h1] at h
+  | some args =>
+    simp only [h1] at h
+    cases h2 : entry.result.toValue.encode decls with
+    | none => simp [h2] at h
+    | some res =>
+      simp only [h2, pure, Option.some.injEq] at h
+      subst h; rfl
+
+private theorem mapClaims_channel_mem {source : Circuit.System F} {claim : Message F}
+    (h : claim ∈ source.mapClaims) : ∃ map ∈ source.maps, claim.channel = map.name := by
+  unfold System.mapClaims at h
+  obtain ⟨map, hmap, hcl⟩ := List.mem_flatMap.mp h
+  obtain ⟨entry, _, henc⟩ := List.mem_filterMap.mp hcl
+  exact ⟨map, hmap, encodeMapEntry_channel henc⟩
+
+private theorem rename_eq_id_of_all_eq {pairs : List (String × String)}
+    (h : ∀ p ∈ pairs, p.1 = p.2) (name : String) : rename pairs name = name := by
+  unfold rename
+  cases hf : pairs.find? (·.1 == name) with
+  | none => rfl
+  | some p =>
+    have hmem := List.mem_of_find?_eq_some hf
+    have heq : p.1 = name := beq_iff_eq.mp (by simpa using List.find?_some hf)
+    simp [← h p hmem, heq]
+
+private theorem chip_rename_id (chip : Chip F) : chip.rename id = chip := by
+  cases chip with
+  | mk name numVars inputs output constraints sends memory =>
+    simp [Chip.rename]
+
+/-- A full byte table supplies hundreds of thousands of map claims. Short-circuit
+both map-claim equality and map/chip disjointness via the small `maps`/`tables`
+metadata before ever materializing `mapClaims`, and avoid O(N) `rename` scans
+when `representatives` is the identity map. -/
 instance (source target : Circuit.System F) (representatives : List (String × String)) (entries : List String) :
     Decidable (Certificate source target representatives entries) := by
   letI : Decidable (target.mapClaims = source.mapClaims) :=
-    decidable_of_iff (target.mapClaims.isEqv source.mapClaims (fun a b => decide (a = b)) = true)
-      (isEqv_decide_iff _ _)
+    if h : target.enums = source.enums ∧ target.maps = source.maps ∧
+        target.tables.isEqv source.tables tableEq = true then
+      isTrue (mapClaims_eq_of_fields h.1 ((tableList_isEqv_iff _ _).mp h.2.2) h.2.1)
+    else
+      decidable_of_iff (target.mapClaims.isEqv source.mapClaims (fun a b => decide (a = b)) = true)
+        (isEqv_decide_iff _ _)
+  letI : Decidable (∀ claim ∈ source.mapClaims, source.findChip? claim.channel = none) :=
+    if hmaps : ∀ map ∈ source.maps, source.findChip? map.name = none then
+      isTrue fun claim hclaim => by
+        obtain ⟨map, hmap, hch⟩ := mapClaims_channel_mem hclaim
+        rw [hch]
+        exact hmaps map hmap
+    else
+      inferInstance
+  letI : Decidable (∀ chip ∈ source.chips,
+      target.findChip? (rename representatives chip.name) = some (chip.rename (rename representatives))) :=
+    if hid : ∀ pair ∈ representatives, pair.1 = pair.2 then
+      have hren : rename representatives = id := funext (rename_eq_id_of_all_eq hid)
+      decidable_of_iff (∀ chip ∈ source.chips, target.findChip? chip.name = some chip) (by
+        simp [hren, chip_rename_id])
+    else
+      inferInstance
   unfold Certificate
   infer_instance
 
