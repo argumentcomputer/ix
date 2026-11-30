@@ -505,6 +505,18 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
       rw [S.fire_ctor_split hd k ls (by simp; omega), ← List.map_drop, forceAll_vals,
         Sem.Result.bind_ok, S.ctorResult_con hz hs]
     · rw [hev k, Lam.eval_con, hevF k, Sem.Result.bind_ok]
+  | @arr _ cx' c' b _ _ lets refs ht hbind =>
+    subst hargs hcx
+    obtain ⟨ys, hev, he', _, hfa, hnn, _, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
+      hbind (by rw [map_fst_pair, List.take_of_length_le (by simp)]) ls
+      (.prim (.arr b.op) (b.vals.map fun i => refLvl cx' (refs.getD i .box)))
+    rw [List.take_of_length_le (by simp)] at hfa
+    have hreads : ∀ i ∈ b.vals, headReads S.I (.arr c' b) i = true := fun i hi => by
+      show b.vals.contains i = true
+      exact List.elem_eq_true_of_mem hi
+    exact (S.arr_form ht he'.depth (fun i hi => S.formArgs_getD hfa (i := i)
+      (by simpa [hlen, headArity] using b.vals_lt i hi) (hreads i hi)) hnn).congr
+      (fun k => rfl) (fun k => hev k)
   | @quotMk _ _ c' _ _ _ _ e hbind hre =>
     subst hargs hcx
     obtain ⟨lv, ty, hq⟩ := S.headOf_quotMk hh
@@ -614,7 +626,7 @@ theorem wrap_fire {h : Head} {q : Profile} {inner : Term}
     have hnp : ∀ op, h ≠ .prim op := by
       intro op hop
       subst hop
-      rcases hcls with h' | h' | h' | h' | h' <;> cases h'
+      rcases hcls with h' | h' | h' | h' | h' | ⟨_, h'⟩ <;> cases h'
     have hsat' : SatR S.I S.G (wrapCx q xs.length) h q (wrapArgs S.I h c xs.length) inner := by
       rw [hlen]; exact hsat
     exact wrap_sat wf hlt hhead hnp hxv hsat' hlen hag

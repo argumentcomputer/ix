@@ -68,6 +68,16 @@ def WordUnboxAt (w : Src.Width) : Prop :=
   (∃ c, I.known.bitVecOfFin = some c ∧ UnboxesAt0 I c 1) ∧
   (∃ c, I.known.finMk = some c ∧ UnboxesAt0 I c 2)
 
+/-- **The array towers of family `fam` erase to one array value** (rule F6a; erasure decides it,
+`Input.arrTowerB`): the pinned `Array.mk` is a constructor, and for `ByteArray` the pinned
+`ByteArray.mk` has one field and unboxes at field 0. -/
+def ArrTower : Src.ArrFamily → Prop
+  | .array => ∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
+      I.decl? m = some (.ctor sf lv ind cidx np nf ty)
+  | .byteArray => (∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
+      I.decl? m = some (.ctor sf lv ind cidx np nf ty)) ∧
+      ∃ bm, I.known.byteArrayMk = some bm ∧ UnboxesAt0 I bm 1
+
 /-- A wrapper's argument class for position `i` (`wrapperBody`). -/
 def wrapClass (h : Head) (c : CId) (i : Nat) : Src.Rel :=
   if headReads I h i then .rel else (I.params c).getD i .rel
@@ -95,18 +105,18 @@ inductive TR : Cx → Src.Term → Term → Prop
   | projDrop {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
-      I.known.arrayMk ≠ some k → fields[i]? = some cls →
+      I.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = true → TR cx (.proj s i e) (.letE letC e' .box)
   | projUnbox {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
-      I.known.arrayMk ≠ some k → fields[i]? = some cls →
+      I.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = false → (I.unbox? s []).isSome = true → TR cx (.proj s i e) e'
   | projKey {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
-      I.known.arrayMk ≠ some k → fields[i]? = some cls →
+      I.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = false → I.unbox? s [] = none →
       I.decl? k = some (.ctor sf lv ind cidx np nf ty) →
       TR cx (.proj s i e) (.proj (I.ctorKey k) (I.rank k [] i) e')
@@ -206,6 +216,14 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       {args' : List (Term × Mode)} :
       WordUnboxAt I w → WordUnboxAt I (op.resultWidth w) →
       ArgsR cx args args' → SatR cx (.word w op) q args (.prim (.word w op) (args'.map (·.1)))
+  /-- A bound array constant (rule F6a; decision D1), where its family's towers erase to one array
+  value: the relevant strict arguments `let`-bound, then the array primitive over the references
+  at its value positions. -/
+  | arr {cx cx' : Cx} {c : CId} {b : Src.ArrConst} {q : Profile} {args : List Src.Term.Arg}
+      {lets : List Term} {refs : List Ref} :
+      ArrTower I b.family → BindR cx (args.map (·, false)) lets refs cx' →
+      SatR cx (.arr c b) q args
+        (wrapLets lets (.prim (.arr b.op) (b.vals.map fun i => refLvl cx' (refs.getD i .box))))
   | natZero {cx : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       I.decl? c = some (.ctor sf lv ind cidx np nf ty) → I.known.natZero = some c →
@@ -232,7 +250,7 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.known.natSucc ≠ some c →
       BindR cx ((args.take np).map (·, false)) lets refs cx' →
       FieldsR cx cx' c q 0 (args.drop np) fields → I.unbox? ind q = none →
-      I.known.arrayMk ≠ some c →
+      I.arrayMk ≠ some c →
       SatR cx (.ctor c) q args (wrapLets lets (.con (I.ctorKey c) fields))
   | quotMk {cx cx' : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
       {lets : List Term} {refs : List Ref} {e : Term} :
@@ -487,7 +505,8 @@ inductive WrapR (h : Head) (q : Profile) : Term → Prop
         (.prim (.word w op) ((List.range (headArity I h)).map fun i =>
           (wrapCx q (headArity I h)).lvl i)))
   | other {c : CId} {body : Term} :
-      (h = .ctor c ∨ h = .quotMk c ∨ h = .quotLift c ∨ h = .recr c ∨ h = .cases c) →
+      (h = .ctor c ∨ h = .quotMk c ∨ h = .quotLift c ∨ h = .recr c ∨ h = .cases c ∨
+        ∃ b, h = .arr c b) →
       I.headOf c = some h →
       SatR I G (wrapCx q (headArity I h)) h q
         ((List.range (headArity I h)).map fun i =>

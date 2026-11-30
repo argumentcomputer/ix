@@ -141,7 +141,7 @@ theorem sound_constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List 
   split
   · next op hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
   · next w op thm hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
-  · exact Sound.decline
+  · next b thm hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
   · next r' hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
   · next g vs thm hr =>
     exact sound_plainConst hrec cx hus' (b := .const g vs) (by simp [Input.deltaBody, hr]) args
@@ -170,7 +170,7 @@ theorem sound_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
     split
     · next fields hf =>
       refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
-      have hna : I.known.arrayMk ≠ some k := by simpa using ha
+      have hna : I.arrayMk ≠ some k := by simpa using ha
       split
       · next cls hcls =>
         refine Sound.ite (fun hdrop => Sound.pure fun _ he => .projDrop he hk hf hna hcls hdrop)

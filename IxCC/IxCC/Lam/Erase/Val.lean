@@ -31,7 +31,7 @@ def eraseVal (I : Input) : Value → Option Val
     match I.decl? c with
     | some (.quot .ctor ..) => eraseNth I 0 fs
     | some (.ctor _ _ ind _ _ _ _) =>
-      if I.known.arrayMk == some c && fs.length == 1 then (eraseArr I fs).map (.con .arr)
+      if I.arrayMk == some c && fs.length == 1 then (eraseArr I fs).map (.con .arr)
       else
         match I.unbox? ind q with
         | some j => eraseNth I j fs

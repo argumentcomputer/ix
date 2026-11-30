@@ -1,5 +1,6 @@
 import IxCC.Lam.Erase.Proof.Proj
 import IxCC.Lam.Erase.Proof.Word
+import IxCC.Lam.Erase.Proof.ArrHead
 
 /-! # The erasure simulation on terms
 
@@ -464,6 +465,16 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
     | [_, _, _], _, hrs =>
       exact S.quotMk_form hq he'.depth (hrs.getD_refSlot (i := 2) (by simp)) hre
         (hbind.getD_ne_name 2)
+  | _, _, _, _, _, .arr (cx' := cx') (c := c) (b := b) (args := args) (refs := refs) ht hbind, _, _,
+      hlen, ρ, ρ', ls, ls', he, hag, _ => by
+    refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.arr c b) ls' ss)
+      (X := .prim (.arr b.op) (b.vals.map fun i => refLvl cx' (refs.getD i .box)))
+      fun ss ys hrs he' => ?_).congr (fun k => by rw [map_fst_pair]) (fun k => rfl)
+    have hl : ss.length = b.arity := by
+      rw [← hrs.length, hbind.refs_length]; simpa [headArity] using hlen
+    exact S.arr_form ht he'.depth
+      (fun i hi => hrs.getD_refSlot (by rw [hl]; exact b.vals_lt i hi))
+      (fun i a => hbind.getD_ne_name i a)
   | _, _, _, _, _, .quotLift (c := c) (args := args) (f := f) (x := x) hbind hrf hrq, _, _, hlen,
       ρ, ρ', ls, ls', he, hag, _ => by
     refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.quotLift c) ls' ss)

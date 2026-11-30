@@ -239,7 +239,12 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
     simp only [Bool.and_eq_true] at hc
     exact Sound.pure fun _ => .word rfl (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2)
-  | arr c b => first | exact Sound.decline | (dsimp only; exact Sound.decline)
+  | arr c b =>
+    dsimp only
+    refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind
+    exact Sound.bind (sound_saturated (recSound_rec_ I) _ _ q _) fun t =>
+      Sound.pure fun _ hs =>
+        .other (.inr (.inr (.inr (.inr (.inr ⟨b, rfl⟩))))) (Head.opt_eq_of_beq hh) hs
   | ctor c =>
     dsimp only
     refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind
@@ -264,7 +269,7 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     dsimp only
     refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind
     exact Sound.bind (sound_saturated (recSound_rec_ I) _ _ q _) fun t =>
-      Sound.pure fun _ hs => .other (.inr (.inr (.inr (.inr rfl)))) (Head.opt_eq_of_beq hh) hs
+      Sound.pure fun _ hs => .other (.inr (.inr (.inr (.inr (.inl rfl))))) (Head.opt_eq_of_beq hh) hs
 
 theorem sound_keyBody (key : Key.GKey) :
     Sound (keyBody I key) fun t G => BodyR I G key t.1 := by

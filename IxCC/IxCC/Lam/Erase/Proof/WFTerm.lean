@@ -308,6 +308,15 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     exact hB.wrap (refR_wf he (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) hrb)
+  | _, _, _, _, _, .arr (cx' := cx') (b := b) (refs := refs) _ hb, hcx, _, hr => by
+    obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
+    have hB := bindR_wf hb hcx hrl
+    refine hB.wrap ⟨by simp [Prim.arity, b.vals_length], (wfList_iff).2 fun a ha => ?_⟩
+    obtain ⟨i, _, rfl⟩ := List.mem_map.1 ha
+    cases hg : refs.getD i .box with
+    | lvl l => exact wf_lvl (hB.refsLt l (mem_of_getD_lvl hg))
+    | box => trivial
+    | name _ => trivial
   | _, _, _, _, _, .quotLift hb hf hx, hcx, _, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl

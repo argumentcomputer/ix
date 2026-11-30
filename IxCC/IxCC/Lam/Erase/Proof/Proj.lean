@@ -107,7 +107,7 @@ theorem ctor_of_single {s k : CId} (hk : S.I.ctorsOf s = [k]) :
   wf.ctorOf (t := s) (i := 0) (by rw [hk]; rfl)
 
 theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
-    (hna : S.I.known.arrayMk ≠ some k)
+    (hna : S.I.arrayMk ≠ some k)
     (hkept : S.I.kept k [] i = false) {v : Src.Value} {v' : Val} (hv : VR S.I S.G v v') :
     SimUpTo (VR S.I S.G) m (fun _ => S.p.projectField s i v) (fun _ => .ok .box) := by
   rw [show (fun _ : Nat => S.p.projectField s i v) = fun _ => _ from
@@ -141,7 +141,7 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
   | _ => exact SimUpTo.stuck _
 
 theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
-    (hna : S.I.known.arrayMk ≠ some k)
+    (hna : S.I.arrayMk ≠ some k)
     (hu : (S.I.unbox? s []).isSome = true) (hkept : S.I.kept k [] i = true) {v : Src.Value}
     {v' : Val} (hv : VR S.I S.G v v') :
     SimUpTo (VR S.I S.G) m (fun _ => S.p.projectField s i v) (fun _ => .ok v') := by
@@ -175,7 +175,7 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
   | _ => exact SimUpTo.stuck _
 
 theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
-    (hna : S.I.known.arrayMk ≠ some k)
+    (hna : S.I.arrayMk ≠ some k)
     (hu : S.I.unbox? s [] = none) (hkept : S.I.kept k [] i = true) {v : Src.Value}
     {v' : Val} (hv : VR S.I S.G v v') :
     SimUpTo (VR S.I S.G) m (fun _ => S.p.projectField s i v)

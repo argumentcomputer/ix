@@ -57,7 +57,7 @@ theorem eraseVal_con (c : CId) (ls : Levels) (ps : List Src.Slot) (fs : List Src
       match I.decl? c with
       | some (.quot .ctor ..) => eraseNth I 0 fs
       | some (.ctor _ _ ind _ _ _ _) =>
-        if I.known.arrayMk == some c && fs.length == 1 then (eraseArr I fs).map (.con .arr)
+        if I.arrayMk == some c && fs.length == 1 then (eraseArr I fs).map (.con .arr)
         else
           match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
           | some j => eraseNth I j fs
@@ -70,7 +70,7 @@ theorem eraseVal_con (c : CId) (ls : Levels) (ps : List Src.Slot) (fs : List Src
 theorem eraseVal_ctor {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.Value}
     {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
     (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty))
-    (hna : I.known.arrayMk = some c → fs.length ≠ 1) :
+    (hna : I.arrayMk = some c → fs.length ≠ 1) :
     eraseVal I (.con c ls ps fs) =
       match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
       | some j => eraseNth I j fs
@@ -78,8 +78,8 @@ theorem eraseVal_ctor {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Sr
           (.con (I.ctorKey c)) := by
   rw [eraseVal_con, hd]
   dsimp only
-  have hc : (I.known.arrayMk == some c && fs.length == 1) = false := by
-    cases hb : (I.known.arrayMk == some c) with
+  have hc : (I.arrayMk == some c && fs.length == 1) = false := by
+    cases hb : (I.arrayMk == some c) with
     | false => rfl
     | true =>
       show (fs.length == 1) = false
@@ -90,10 +90,10 @@ theorem eraseVal_ctor {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Sr
 /-- The erasure of an array: one array value of its spine's erased elements. -/
 theorem eraseVal_arr {c : CId} {ls : Levels} {ps : List Src.Slot} {l : Src.Value}
     {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
-    (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) (hk : I.known.arrayMk = some c) :
+    (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) (hk : I.arrayMk = some c) :
     eraseVal I (.con c ls ps [l]) = (eraseSpine I l).map (.con .arr) := by
   rw [eraseVal_con, hd]
-  have hc : (I.known.arrayMk == some c && [l].length == 1) = true := by
+  have hc : (I.arrayMk == some c && [l].length == 1) = true := by
     rw [hk]
     show ((c == c) && ([l].length == 1)) = true
     rw [show (c == c) = true from decide_eq_true rfl]
