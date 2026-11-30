@@ -190,6 +190,39 @@ theorem natSafe2_exec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
     · right
       exact hfail.prepend hpre
 
+/-- Single-call, arbitrary-postcondition `natSafe2` execution (without a separate `MemStep`). -/
+theorem natSafe2_exec_post {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {s : Lir.FunId} {x : Nat} {la lb : Lir.Arg}
+    {body : Lir.Arg → List Lir.Stmt} {res : Lir.Arg → Lir.Arg}
+    (hrun : (natSafe2 s x la lb body res).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    (hnc : ∀ stmt ∈ body (.v st.fresh), stmt.isCall = false)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {p q : Nat} {wa wb : Word} {Post : X86.Memory → Word → Prop}
+    (ha : la.eval ρl = some wa) (hb : lb.eval ρl = some wb)
+    (hra : ArgReads sup la) (hrb : ArgReads sup lb)
+    (hpa : NatVal mem p wa) (hqb : NatVal mem q wb)
+    (hfast : Rt.natWord p = some wa → Rt.natWord q = some wb →
+      ∃ ρf w,
+        Lir.execList (ρl.insert st.fresh (wa &&& wb)) mem ctx (body (.v st.fresh)) =
+          some (ρf, mem) ∧
+        (res (.v st.fresh)).eval ρf = some w ∧ Post mem w ∧
+        ∀ y, y < sup → ρf[y]? = ρl[y]?)
+    (hslow : ProcSpec lp s ctx [wa, wb] mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  rcases natSafe2_exec (MemStep := fun _ _ => True) (fun _ => trivial) hF hH hrun hC hl hsup hnc
+      ha hb hra hrb hpa hqb hfast (hslow.mono fun _ _ h => ⟨trivial, h⟩) with
+    ⟨c, ρl', mem', w, hstar, -, hpost, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hpost, hx, hfr⟩
+  · exact .inr hfail
+
 /-! ## The primitives whose fast path cannot overflow -/
 
 theorem natSlow_frame_temp {ρl : Lir.Env} {sup t : Nat} (ht : sup ≤ t) (v : Word) :
@@ -210,29 +243,41 @@ variable {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
   {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
   {T : Tables} {s : Lir.FunId} {st st' : St} {x : Nat} {la lb : Lir.Arg}
 
-/-- **`natSub` with a slow path.** -/
-theorem natSub_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· - ·))
+/-- Single-call, arbitrary-postcondition execution of `natSub` with a slow path. -/
+theorem natSub_slow_exec
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     (hrun : (natSlowCode f T s x .natSub [la, lb]).run st = .ok ((), st'))
-    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
-    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natSub [la, lb] := by
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natSub).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   have hrun' : (natSafe2 s x la lb
       (fun _ => [.assign f0 (.bin .sub .w64 la lb), .assign (f0 + 1) (.bin .or .w64 (.v f0) (.imm 1)),
         .assign (f0 + 2) (.select .ult .w64 la lb (.imm 1) (.v (f0 + 1)))]) (fun _ => .v (f0 + 2))).run
       { st with fresh := st.fresh + 1 + 1 + 1 } = .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p - q := by
     have := sem_nat2 .natSub (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
     (show sup ≤ st.fresh + 1 + 1 + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
+    ?_ hslow
   intro hwa hwb
   let ρ₁ := ρl.insert (f0 + 3) (wa &&& wb)
   let w := if wa < wb then (1 : Word) else (wa - wb) ||| 1
@@ -243,12 +288,66 @@ theorem natSub_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp
     rw [arg_eval_temp hra (t := f0 + 1) (by omega), arg_eval_temp hra (t := f0) hsup]; exact ha1
   have hb2 : lb.eval ((ρ₁.insert f0 (wa - wb)).insert (f0 + 1) ((wa - wb) ||| 1)) = some wb := by
     rw [arg_eval_temp hrb (t := f0 + 1) (by omega), arg_eval_temp hrb (t := f0) hsup]; exact hb1
-  refine ⟨ρf, w, ?_, by simp [Lir.Arg.eval, ρf], .small (natSub_word hwa hwb), ?_⟩
+  refine ⟨ρf, w, ?_, by simp [Lir.Arg.eval, ρf], hfast w (natSub_word hwa hwb), ?_⟩
   · change Lir.execList ρ₁ mem ctx _ = _
     simp only [lir_eval, ha1, hb1, ha2, hb2, ↓reduceIte, ρf, w]
   · intro y hy
     rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega),
       Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
+
+/-- **`natSub` with a slow path.** -/
+theorem natSub_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· - ·))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natSub [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
+    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
+      x .natSub [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p - q := by
+    have := sem_nat2 .natSub (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  rcases natSub_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natLand` with a slow path. -/
+theorem natLand_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natLand [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natLand).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  have hrun' : (natSafe2 s x la lb (fun _ => []) id).run st = .ok ((), st') := hrun
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hra := hreads la (by simp)
+  have hrb := hreads lb (by simp)
+  have hns : n = p &&& q := by
+    have := sem_nat2 .natLand (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  refine natSafe2_exec_post hF hH hrun' hC hl hsup (by simp) ha hb hra hrb hpa hqb ?_ hslow
+  intro hwa hwb
+  exact ⟨ρl.insert st.fresh (wa &&& wb), wa &&& wb, rfl,
+    by simp [Lir.Arg.eval], hfast (wa &&& wb) (natLand_word hwa hwb), natSlow_frame_temp hsup _⟩
 
 /-- **`natLand` with a slow path**: the tag test's word is the result. -/
 theorem natLand_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· &&& ·))
@@ -257,20 +356,63 @@ theorem natLand_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec l
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
       x .natLand [la, lb] := by
-  have hrun' : (natSafe2 s x la lb (fun _ => []) id).run st = .ok ((), st') := hrun
   intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
-  have hra := hreads la (by simp)
-  have hrb := hreads lb (by simp)
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hns : n = p &&& q := by
     have := sem_nat2 .natLand (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natSafe2_exec hrefl hF hH hrun' hC hl hsup (by simp) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
+  rcases natLand_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natLor` with a slow path. -/
+theorem natLor_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natLor [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natLor).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  let f0 : Nat := st.fresh
+  have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .or .w64 la lb)]) (fun _ => .v f0)).run
+      { st with fresh := st.fresh + 1 } = .ok ((), st') := hrun
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hra := hreads la (by simp)
+  have hrb := hreads lb (by simp)
+  have hns : n = p ||| q := by
+    have := sem_nat2 .natLor (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
+    (show sup ≤ st.fresh + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
+    ?_ hslow
   intro hwa hwb
-  exact ⟨ρl.insert st.fresh (wa &&& wb), wa &&& wb, rfl,
-    by simp [Lir.Arg.eval], .small (natLand_word hwa hwb), natSlow_frame_temp hsup _⟩
+  let ρ₁ := ρl.insert (f0 + 1) (wa &&& wb)
+  have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := f0 + 1) (by omega)]; exact ha
+  have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := f0 + 1) (by omega)]; exact hb
+  refine ⟨ρ₁.insert f0 (wa ||| wb), wa ||| wb, ?_,
+    by simp [Lir.Arg.eval], hfast (wa ||| wb) (natLor_word hwa hwb), ?_⟩
+  · change Lir.execList ρ₁ mem ctx _ = _
+    simp [lir_eval, ha1, hb1]
+  · intro y hy
+    rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
 
 /-- **`natLor` with a slow path.** -/
 theorem natLor_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· ||| ·))
@@ -279,30 +421,66 @@ theorem natLor_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
       x .natLor [la, lb] := by
-  let f0 : Nat := st.fresh
-  have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .or .w64 la lb)]) (fun _ => .v f0)).run
-      { st with fresh := st.fresh + 1 } = .ok ((), st') := hrun
   intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
-  have hra := hreads la (by simp)
-  have hrb := hreads lb (by simp)
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hns : n = p ||| q := by
     have := sem_nat2 .natLor (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
-    (show sup ≤ st.fresh + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
+  rcases natLor_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natXor` with a slow path. -/
+theorem natXor_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natXor [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natXor).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  let f0 : Nat := st.fresh
+  have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .xor .w64 la lb),
+      .assign (f0 + 1) (.bin .or .w64 (.v f0) (.imm 1))]) (fun _ => .v (f0 + 1))).run
+      { st with fresh := st.fresh + 1 + 1 } = .ok ((), st') := hrun
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hra := hreads la (by simp)
+  have hrb := hreads lb (by simp)
+  have hns : n = p ^^^ q := by
+    have := sem_nat2 .natXor (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
+    (show sup ≤ st.fresh + 1 + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
+    ?_ hslow
   intro hwa hwb
-  let ρ₁ := ρl.insert (f0 + 1) (wa &&& wb)
-  have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := f0 + 1) (by omega)]; exact ha
-  have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := f0 + 1) (by omega)]; exact hb
-  refine ⟨ρ₁.insert f0 (wa ||| wb), wa ||| wb, ?_,
-    by simp [Lir.Arg.eval], .small (natLor_word hwa hwb), ?_⟩
+  let ρ₁ := ρl.insert (f0 + 2) (wa &&& wb)
+  let ρf := (ρ₁.insert f0 (wa ^^^ wb)).insert (f0 + 1) ((wa ^^^ wb) ||| 1)
+  have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := f0 + 2) (by omega)]; exact ha
+  have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := f0 + 2) (by omega)]; exact hb
+  refine ⟨ρf, (wa ^^^ wb) ||| 1, ?_,
+    by simp [Lir.Arg.eval, ρf], hfast ((wa ^^^ wb) ||| 1) (natXor_word hwa hwb), ?_⟩
   · change Lir.execList ρ₁ mem ctx _ = _
-    simp [lir_eval, ha1, hb1]
+    simp [lir_eval, ha1, hb1, ρf]
   · intro y hy
-    rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
+    rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega),
+      Lir.env_insert_ne _ _ (by omega)]
 
 /-- **`natXor` with a slow path.** -/
 theorem natXor_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· ^^^ ·))
@@ -311,59 +489,56 @@ theorem natXor_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
       x .natXor [la, lb] := by
-  let f0 : Nat := st.fresh
-  have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .xor .w64 la lb),
-      .assign (f0 + 1) (.bin .or .w64 (.v f0) (.imm 1))]) (fun _ => .v (f0 + 1))).run
-      { st with fresh := st.fresh + 1 + 1 } = .ok ((), st') := hrun
   intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
-  have hra := hreads la (by simp)
-  have hrb := hreads lb (by simp)
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hns : n = p ^^^ q := by
     have := sem_nat2 .natXor (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
-    (show sup ≤ st.fresh + 1 + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
-  intro hwa hwb
-  let ρ₁ := ρl.insert (f0 + 2) (wa &&& wb)
-  let ρf := (ρ₁.insert f0 (wa ^^^ wb)).insert (f0 + 1) ((wa ^^^ wb) ||| 1)
-  have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := f0 + 2) (by omega)]; exact ha
-  have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := f0 + 2) (by omega)]; exact hb
-  refine ⟨ρf, (wa ^^^ wb) ||| 1, ?_,
-    by simp [Lir.Arg.eval, ρf], .small (natXor_word hwa hwb), ?_⟩
-  · change Lir.execList ρ₁ mem ctx _ = _
-    simp [lir_eval, ha1, hb1, ρf]
-  · intro y hy
-    rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega),
-      Lir.env_insert_ne _ _ (by omega)]
+  rcases natXor_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
 
-/-- **`natShr` with a slow path** (a count above 63 gives 0). -/
-theorem natShr_slow_core (hrefl : ∀ m, MemStep m m)
-    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => a / 2 ^ b))
+/-- Single-call, arbitrary-postcondition execution of `natShr` with a slow path. -/
+theorem natShr_slow_exec
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     (hrun : (natSlowCode f T s x .natShr [la, lb]).run st = .ok ((), st'))
-    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
-    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natShr [la, lb] := by
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natShr).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .shr .w64 lb (.imm 1)),
       .assign (f0 + 1) (.bin .shr .w64 la (.v f0)),
       .assign (f0 + 2) (.bin .or .w64 (.v (f0 + 1)) (.imm 1)),
       .assign (f0 + 3) (.select .ugt .w64 (.v f0) (.imm 63) (.imm 1) (.v (f0 + 2)))])
       (fun _ => .v (f0 + 3))).run { st with fresh := st.fresh + 1 + 1 + 1 + 1 } = .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p / 2 ^ q := by
     have := sem_nat2 .natShr (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
     (show sup ≤ st.fresh + 1 + 1 + 1 + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
+    ?_ hslow
   intro hwa hwb
   let ρ₁ := ρl.insert (f0 + 4) (wa &&& wb)
   let y := wb >>> (1 : Word)
@@ -375,7 +550,7 @@ theorem natShr_slow_core (hrefl : ∀ m, MemStep m m)
   have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := f0 + 4) (by omega)]; exact hb
   have ha2 : la.eval (ρ₁.insert f0 y) = some wa := by
     rw [arg_eval_temp hra (t := f0) hsup]; exact ha1
-  refine ⟨ρf, w, ?_, by simp [Lir.Arg.eval, ρf], .small (natShr_word hwa hwb), ?_⟩
+  refine ⟨ρf, w, ?_, by simp [Lir.Arg.eval, ρf], hfast w (natShr_word hwa hwb), ?_⟩
   · change Lir.execList ρ₁ mem ctx _ = _
     have h1 : f0 + 2 ≠ f0 := by omega
     have h2 : f0 + 1 ≠ f0 := by omega
@@ -384,6 +559,74 @@ theorem natShr_slow_core (hrefl : ∀ m, MemStep m m)
     rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega),
       Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega),
       Lir.env_insert_ne _ _ (by omega)]
+
+/-- **`natShr` with a slow path** (a count above 63 gives 0). -/
+theorem natShr_slow_core (hrefl : ∀ m, MemStep m m)
+    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => a / 2 ^ b))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natShr [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
+    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
+      x .natShr [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p / 2 ^ q := by
+    have := sem_nat2 .natShr (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  rcases natShr_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition comparison with a slow path. -/
+theorem natCmp_slow_exec_aux {tWord fWord : Word}
+    {op : Lam.Prim} {cmpSpec : Nat → Nat → Bool}
+    (hsemEq : ∀ p q, op.sem [p, q] = some (.bool (cmpSpec p q)))
+    (hcond : ∀ {p q : Nat} {wa wb : Word}, Rt.natWord p = some wa → Rt.natWord q = some wb →
+      ((compareOf op).getD .eq).holds .w64 wa wb = cmpSpec p q)
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun' : (natSafe2 s x la lb
+      (fun _ => [.assign st.fresh (.select ((compareOf op).getD .eq) .w64 la lb (.imm tWord) (.imm fWord))])
+      (fun _ => .v st.fresh)).run { st with fresh := st.fresh + 1 } = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {b : Bool} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : op.sem ns = some (.bool b))
+    (hfast : ∀ w, BoolVal tWord fWord b w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hra := hreads la (by simp)
+  have hrb := hreads lb (by simp)
+  rw [hsemEq] at hsem
+  cases hsem
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
+    (show sup ≤ st.fresh + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
+    ?_ hslow
+  intro hwa hwb
+  let ρ₁ := ρl.insert (st.fresh + 1) (wa &&& wb)
+  let w := if cmpSpec p q then tWord else fWord
+  let ρf := ρ₁.insert st.fresh w
+  have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := st.fresh + 1) (by omega)]; exact ha
+  have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := st.fresh + 1) (by omega)]; exact hb
+  refine ⟨ρf, w, ?_, by simp [Lir.Arg.eval, ρf], hfast w rfl, ?_⟩
+  · change Lir.execList ρ₁ mem ctx _ = _
+    simp [lir_eval, ha1, hb1, hcond hwa hwb, ρf, w]
+  · intro y hy
+    rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
 
 /-- A comparison with a slow path, given the condition the fast path selects on. -/
 theorem natCmp_slow_aux (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
@@ -401,24 +644,44 @@ theorem natCmp_slow_aux (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
       (off + st'.cur) st'.acc.length x op [la, lb] := by
   intro ρl mem rest ns ws b hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
-  have hra := hreads la (by simp)
-  have hrb := hreads lb (by simp)
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   rw [hsemEq] at hsem
   cases hsem
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
-    (show sup ≤ st.fresh + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
-  intro hwa hwb
-  let ρ₁ := ρl.insert (st.fresh + 1) (wa &&& wb)
-  let w := if cmpSpec p q then tWord else fWord
-  let ρf := ρ₁.insert st.fresh w
-  have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := st.fresh + 1) (by omega)]; exact ha
-  have hb1 : lb.eval ρ₁ = some wb := by rw [arg_eval_temp hrb (t := st.fresh + 1) (by omega)]; exact hb
-  refine ⟨ρf, w, ?_, by simp [Lir.Arg.eval, ρf], rfl, ?_⟩
-  · change Lir.execList ρ₁ mem ctx _ = _
-    simp [lir_eval, ha1, hb1, hcond hwa hwb, ρf, w]
-  · intro y hy
-    rw [Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
+  rcases natCmp_slow_exec_aux hsemEq hcond hF hH hrun' hC hl hsup hws hrel hreads (hsemEq p q)
+      (fun _ hw => ⟨hrefl mem, hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hbv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hbv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natBeq` with a slow path. -/
+theorem natBeq_slow_exec {tWord fWord : Word}
+    (hbools : T.bools = some (tWord, fWord))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natBeq [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {b : Bool} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natBeq).sem ns = some (.bool b))
+    (hfast : ∀ w, BoolVal tWord fWord b w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  simp only [natSlowCode, hbools] at hrun
+  exact natCmp_slow_exec_aux (cmpSpec := fun a b => a == b)
+    (fun p q => by simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2])
+    (fun hwa hwb => by
+      show Lir.Cond.holds .eq .w64 _ _ = _
+      rw [Lir.holds_eq]
+      apply Bool.eq_iff_iff.mpr
+      simp [natWord_eq_iff hwa hwb])
+    hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
 
 /-- **`natBeq` with a slow path.** -/
 theorem natBeq_slow_core (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
@@ -438,6 +701,33 @@ theorem natBeq_slow_core (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
       simp [natWord_eq_iff hwa hwb])
     hslow hF hH hrun hC hl hsup
 
+/-- Single-call, arbitrary-postcondition execution of `natBle` with a slow path. -/
+theorem natBle_slow_exec {tWord fWord : Word}
+    (hbools : T.bools = some (tWord, fWord))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natBle [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {b : Bool} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natBle).sem ns = some (.bool b))
+    (hfast : ∀ w, BoolVal tWord fWord b w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  simp only [natSlowCode, hbools] at hrun
+  exact natCmp_slow_exec_aux (cmpSpec := fun a b => decide (a ≤ b))
+    (fun p q => by simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2])
+    (fun hwa hwb => by
+      show Lir.Cond.holds .ule .w64 _ _ = _
+      rw [Lir.holds_ule]; simp [natWord_le_iff hwa hwb])
+    hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+
 /-- **`natBle` with a slow path.** -/
 theorem natBle_slow_core (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
     (hbools : T.bools = some (tWord, fWord))
@@ -453,6 +743,33 @@ theorem natBle_slow_core (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
       show Lir.Cond.holds .ule .w64 _ _ = _
       rw [Lir.holds_ule]; simp [natWord_le_iff hwa hwb])
     hslow hF hH hrun hC hl hsup
+
+/-- Single-call, arbitrary-postcondition execution of `natBlt` with a slow path. -/
+theorem natBlt_slow_exec {tWord fWord : Word}
+    (hbools : T.bools = some (tWord, fWord))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natBlt [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {b : Bool} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natBlt).sem ns = some (.bool b))
+    (hfast : ∀ w, BoolVal tWord fWord b w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  simp only [natSlowCode, hbools] at hrun
+  exact natCmp_slow_exec_aux (cmpSpec := fun a b => decide (a < b))
+    (fun p q => by simp [Lam.Prim.sem])
+    (fun hwa hwb => by
+      show Lir.Cond.holds .ult .w64 _ _ = _
+      rw [Lir.holds_ult]; simp [natWord_lt_iff hwa hwb])
+    hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
 
 /-- **`natBlt` with a slow path.** -/
 theorem natBlt_slow_core (hrefl : ∀ m, MemStep m m) {tWord fWord : Word}
@@ -626,6 +943,72 @@ theorem natOvf2_exec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
       · exact Or.inl ⟨_, ρl', mem', w, hpre.trans (hovf.trans hrunS), hm, hpost, hrx, hfr⟩
       · exact Or.inr ((hfail.prepend hovf).prepend hpre)
 
+/-- Single-call, arbitrary-postcondition `natSlowBlock` execution. -/
+theorem natSlowBlock_exec_post {lp : Lir.Program} {ctx : Word} {mem : X86.Memory}
+    {sup fn Lslow Ljoin x q : Nat} {F : Lir.Func} {sb jb : Lir.Block}
+    {s : Lir.FunId} {args : List Lir.Arg} {ρ0 ρs : Lir.Env} {rest : List Lir.Frame}
+    {ws : List Word} {Post : X86.Memory → Word → Prop}
+    (hF : lp.funcs[fn]? = some F) (hsb : F.blocks[Lslow]? = some sb)
+    (hsbody : sb.body.toList = [.call [q] s args])
+    (hsterm : sb.term = .jump ⟨Ljoin, [.v q]⟩)
+    (hjb : F.blocks[Ljoin]? = some jb) (hjp : jb.params = [x])
+    (hqs : sup ≤ q) (hframe : ∀ y, y < sup → ρs[y]? = ρ0[y]?)
+    (hargs : Lir.evalArgs ρs args = some ws)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn Lslow 0 ρs rest) c
+          (Lir.atState mem' ctx fn Ljoin 0 ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρ0[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn Lslow 0 ρs rest) := by
+  rcases natSlowBlock_exec (MemStep := fun _ _ => True) hF hsb hsbody hsterm hjb hjp hqs hframe
+      hargs (hslow.mono fun _ _ h => ⟨trivial, h⟩) with
+    ⟨c, ρl', mem', w, hstar, -, hpost, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hpost, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition `natOvf2` execution (without a separate `MemStep`). -/
+theorem natOvf2_exec_post {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {s : Lir.FunId} {x : Nat} {la lb : Lir.Arg}
+    {body : List Lir.Stmt} {test : PEdge → PEdge → PTerm} {fin : List Lir.Stmt} {res : Lir.Arg}
+    (hrun : (natOvf2 s x la lb body test fin res).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    (hfinNc : ∀ stmt ∈ fin, stmt.isCall = false)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {p q : Nat} {wa wb : Word} {Post : X86.Memory → Word → Prop}
+    (ha : la.eval ρl = some wa) (hb : lb.eval ρl = some wb)
+    (hra : ArgReads sup la) (hrb : ArgReads sup lb)
+    (hpa : NatVal mem p wa) (hqb : NatVal mem q wb)
+    (hfast : Rt.natWord p = some wa → Rt.natWord q = some wb →
+      ∀ fb sb okb : Lir.Block, F.blocks[off + (st.next + 0)]? = some fb → fb.params = [] →
+        fb.body.toList = body →
+        resolveTerm f off starts (test (loc (st.next + 2)) (loc (st.next + 1))) = .ok fb.term →
+        F.blocks[off + (st.next + 1)]? = some sb → sb.params = [] →
+        F.blocks[off + (st.next + 2)]? = some okb → okb.params = [] →
+        ∃ c ρ₂, (∀ y, y < sup → ρ₂[y]? = ρl[y]?) ∧
+          ((Sem.Star (Lir.semStep lp)
+              (Lir.atState mem ctx fn (off + (st.next + 0)) 0 (ρl.insert st.fresh (wa &&& wb)) rest) c
+              (Lir.atState mem ctx fn (off + (st.next + 2)) 0 ρ₂ rest) ∧
+            ∃ ρf w, Lir.execList ρ₂ mem ctx fin = some (ρf, mem) ∧ res.eval ρf = some w ∧
+              Post mem w ∧ ∀ y, y < sup → ρf[y]? = ρl[y]?) ∨
+           Sem.Star (Lir.semStep lp)
+              (Lir.atState mem ctx fn (off + (st.next + 0)) 0 (ρl.insert st.fresh (wa &&& wb)) rest) c
+              (Lir.atState mem ctx fn (off + (st.next + 1)) 0 ρ₂ rest)))
+    (hslow : ProcSpec lp s ctx [wa, wb] mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  rcases natOvf2_exec (MemStep := fun _ _ => True) (fun _ => trivial) hF hH hrun hC hl hsup hfinNc
+      ha hb hra hrb hpa hqb hfast (hslow.mono fun _ _ h => ⟨trivial, h⟩) with
+    ⟨c, ρl', mem', w, hstar, -, hpost, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hpost, hx, hfr⟩
+  · exact .inr hfail
+
 /-! ## The primitives whose fast path may overflow -/
 
 section
@@ -634,28 +1017,39 @@ variable {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
   {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
   {T : Tables} {s : Lir.FunId} {st st' : St} {x : Nat} {la lb : Lir.Arg}
 
-/-- **`natAdd` with a slow path**: `(2p+1) + 2q` with the carry to the slow block. -/
-theorem natAdd_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· + ·))
+/-- Single-call, arbitrary-postcondition execution of `natAdd` with a slow path. -/
+theorem natAdd_slow_exec
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     (hrun : (natSlowCode f T s x .natAdd [la, lb]).run st = .ok ((), st'))
-    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
-    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natAdd [la, lb] := by
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natAdd).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   have hrun' : (natOvf2 s x la lb [.assign f0 (.bin .sub .w64 lb (.imm 1))]
       (fun ok ovf => .brOvf .addC (f0 + 1) la (.v f0) ok ovf) [] (.v (f0 + 1))).run
       { st with fresh := st.fresh + 1 + 1 } = .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p + q := by
     have := sem_nat2 .natAdd (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natOvf2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
-    (show sup ≤ st.fresh + 1 + 1 by omega) (by simp) ha hb hra hrb hpa hqb ?_
-    (hslow mem p q wa wb hpa hqb)
+  refine natOvf2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
+    (show sup ≤ st.fresh + 1 + 1 by omega) (by simp) ha hb hra hrb hpa hqb ?_ hslow
   intro hwa hwb fb sb okb hfb hfp hfbody hfterm hsb hsp hokb hokp
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
     Except.ok.injEq] at hfterm
@@ -686,32 +1080,65 @@ theorem natAdd_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp
       (va := wa) (vb := wb - 1) hF hfb hfpos hfterm.symm ha2 (by simp [Lir.Arg.eval, ρ₂])
       (by simp [Lir.Ovf.eval, hcar]) rfl hokb (by simp [Lir.Ovf.eval, hokp, Lir.bindParams, ρ₃])
     exact ⟨_, ρ₃, hfr3, .inl ⟨hstar2.trans (Lir.star_of_step hok), ρ₃, wa + (wb - 1), rfl,
-      by simp [Lir.Arg.eval, ρ₃], .small (natAdd_word (natAdd_operands hwa hwb).2 hcar), hfr3⟩⟩
-/-- **`natMul` with a slow path**: `p · 2q` by the widening multiply, the overflow to the slow
-block. -/
-theorem natMul_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· * ·))
+      by simp [Lir.Arg.eval, ρ₃], hfast _ (natAdd_word (natAdd_operands hwa hwb).2 hcar), hfr3⟩⟩
+
+/-- **`natAdd` with a slow path**: `(2p+1) + 2q` with the carry to the slow block. -/
+theorem natAdd_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· + ·))
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    (hrun : (natSlowCode f T s x .natMul [la, lb]).run st = .ok ((), st'))
+    (hrun : (natSlowCode f T s x .natAdd [la, lb]).run st = .ok ((), st'))
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natMul [la, lb] := by
+      x .natAdd [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p + q := by
+    have := sem_nat2 .natAdd (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  rcases natAdd_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natMul` with a slow path. -/
+theorem natMul_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natMul [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natMul).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   have hrun' : (natOvf2 s x la lb
       [.assign f0 (.bin .shr .w64 la (.imm 1)), .assign (f0 + 1) (.bin .sub .w64 lb (.imm 1))]
       (fun ok ovf => .brOvf .mulOvf (f0 + 2) (.v f0) (.v (f0 + 1)) ok ovf)
       [.assign (f0 + 3) (.bin .or .w64 (.v (f0 + 2)) (.imm 1))] (.v (f0 + 3))).run
       { st with fresh := st.fresh + 1 + 1 + 1 + 1 } = .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p * q := by
     have := sem_nat2 .natMul (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natOvf2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
+  refine natOvf2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
     (show sup ≤ st.fresh + 1 + 1 + 1 + 1 by omega) (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb
-    ?_ (hslow mem p q wa wb hpa hqb)
+    ?_ hslow
   intro hwa hwb fb sb okb hfb hfp hfbody hfterm hsb hsp hokb hokp
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
     Except.ok.injEq] at hfterm
@@ -752,11 +1179,33 @@ theorem natMul_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp
       (by simp [Lir.Ovf.eval, hovf]) rfl hokb (by simp [Lir.Ovf.eval, hokp, Lir.bindParams, ρ₃])
     let w := (u * t) ||| 1
     refine ⟨_, ρ₃, hfr3, .inl ⟨hstar2.trans (Lir.star_of_step hbrO), ρ₃.insert (f0 + 3) w, w, ?_,
-      by simp [Lir.Arg.eval], .small (natMul_ovf_word hwa hwb hovf), ?_⟩⟩
+      by simp [Lir.Arg.eval], hfast w (natMul_ovf_word hwa hwb hovf), ?_⟩⟩
     · simp [lir_eval, ρ₃, w]
     · intro y hy
       rw [Lir.env_insert_ne _ _ (by omega)]
       exact hfr3 y hy
+
+/-- **`natMul` with a slow path**: `p · 2q` by the widening multiply, the overflow to the slow
+block. -/
+theorem natMul_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatBinSpec lp ctx MemStep s (· * ·))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natMul [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
+    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
+      x .natMul [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p * q := by
+    have := sem_nat2 .natMul (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  rcases natMul_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
 
 theorem natSlow_shl_check_zero {back t y : Word}
     (h : (((if back ≠ t then (1 : Word) else 0) ||| (if (63 : Word) < y then (1 : Word) else 0)) &&&
@@ -768,14 +1217,24 @@ theorem natSlow_shl_check_zero {back t y : Word}
     by_cases h1 : back = t <;> by_cases h2 : (63 : Word) < y <;>
       simp [ht, h1, h2] at h ⊢
 
-/-- **`natShl` with a slow path**: the shift-and-check fast path, a lost bit to the slow block. -/
-theorem natShl_slow_core (hrefl : ∀ m, MemStep m m)
-    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => a * 2 ^ b))
+/-- Single-call, arbitrary-postcondition execution of `natShl` with a slow path. -/
+theorem natShl_slow_exec
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     (hrun : (natSlowCode f T s x .natShl [la, lb]).run st = .ok ((), st'))
-    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
-    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natShl [la, lb] := by
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natShl).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   let fastBody : List Lir.Stmt :=
     [ .assign f0 (.bin .shr .w64 lb (.imm 1))
@@ -791,17 +1250,18 @@ theorem natShl_slow_core (hrefl : ∀ m, MemStep m m)
       (fun ok ovf => .br .ne (.v (f0 + 8)) (.imm 0) ovf ok)
       [.assign (f0 + 9) (.bin .or .w64 (.v (f0 + 2)) (.imm 1))] (.v (f0 + 9))).run
       { st with fresh := st.fresh + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 } = .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p * 2 ^ q := by
     have := sem_nat2 .natShl (by decide) p q
     rw [this] at hsem; cases hsem; rfl
   subst hns
-  refine natOvf2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
+  refine natOvf2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
     (show sup ≤ st.fresh + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 by omega)
-    (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb ?_ (hslow mem p q wa wb hpa hqb)
+    (by simp [Lir.Stmt.isCall]) ha hb hra hrb hpa hqb ?_ hslow
   intro hwa hwb fb sb okb hfb hfp hfbody hfterm hsb hsp hokb hokp
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
     Except.ok.injEq] at hfterm
@@ -843,7 +1303,7 @@ theorem natShl_slow_core (hrefl : ∀ m, MemStep m m)
     let w := sv ||| 1
     have hok := natSlow_shl_check_zero hcv
     refine ⟨_, ρ₂, hfr2, .inl ⟨hstar2.trans (Lir.star_of_step hbrO), ρ₂.insert (f0 + 9) w, w, ?_,
-      by simp [Lir.Arg.eval], .small (natShl_word hwa hwb hok), ?_⟩⟩
+      by simp [Lir.Arg.eval], hfast w (natShl_word hwa hwb hok), ?_⟩⟩
     · simp [lir_eval, hs3, w]
     · intro z hz
       rw [Lir.env_insert_ne _ _ (by omega)]
@@ -853,14 +1313,47 @@ theorem natShl_slow_core (hrefl : ∀ m, MemStep m m)
       hF hfb hfpos hfterm.symm (by simp [Lir.Arg.eval, ρ₂]) rfl
       (by simp [lir_eval, hcv]) rfl hsb (by simp [hsp, Lir.bindParams])
     exact ⟨_, ρ₂, hfr2, .inr (hstar2.trans (Lir.star_of_step hbrO))⟩
-/-- **`natPred` with a slow path**: the operand's tag test, `a − 2` with the zero guard, else the
-slow call. -/
-theorem natPred_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatUnSpec lp ctx MemStep s (· - 1))
+
+/-- **`natShl` with a slow path**: the shift-and-check fast path, a lost bit to the slow block. -/
+theorem natShl_slow_core (hrefl : ∀ m, MemStep m m)
+    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => a * 2 ^ b))
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    (hrun : (natSlowCode f T s x .natPred [la]).run st = .ok ((), st'))
+    (hrun : (natSlowCode f T s x .natShl [la, lb]).run st = .ok ((), st'))
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natPred [la] := by
+      x .natShl [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p * 2 ^ q := by
+    have := sem_nat2 .natShl (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  rcases natShl_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p q wa wb hpa hqb) with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natPred` with a slow path. -/
+theorem natPred_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natPred [la]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la], ArgReads sup la')
+    (hsem : (Lam.Prim.natPred).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   rw [natPred_run] at hrun
   simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
   subst hrun
@@ -874,7 +1367,6 @@ theorem natPred_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatUnSpec lp
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
     Except.ok.injEq] at hlterm hfterm hsterm
   simp only [List.length_cons, List.length_nil, Nat.zero_add] at hjb
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   simp only [Lir.evalArgs_cons, Lir.evalArgs_nil, Option.bind_eq_bind] at hws
   cases ha : la.eval ρl with
   | none => simp [ha] at hws
@@ -914,7 +1406,7 @@ theorem natPred_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatUnSpec lp
     left
     refine ⟨_, ρf.insert x w, mem, w,
       (Lir.star_of_step hbr).trans (hstarf.trans (Lir.star_of_step hjmp)),
-      hrefl mem, .small (natPred_word hwa), by simp, ?_⟩
+      hfast w (natPred_word hwa), by simp, ?_⟩
     intro y hy hyx
     rw [Lir.env_insert_ne _ _ (Ne.symm hyx), Lir.env_insert_ne _ _ (by omega),
       Lir.env_insert_ne _ _ (by omega)]
@@ -922,22 +1414,58 @@ theorem natPred_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatUnSpec lp
     have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
       (e := ⟨off + (st.next + 1), []⟩) (vals := []) (va := wa) (vb := 1)
       hF hlb hlpos hlterm.symm ha rfl (by simp [htz]) rfl hsb (by simp [hsp, Lir.bindParams])
-    rcases natSlowBlock_exec (ρ0 := ρl) hF hsb hsbody hsterm.symm hjb hjp
+    rcases natSlowBlock_exec_post (ρ0 := ρl) hF hsb hsbody hsterm.symm hjb hjp
         (show sup ≤ st.fresh + 1 + 1 by omega)
-        (fun _ _ => rfl) (by simp [Lir.evalArgs, ha]) (hslow mem p wa hpa) with
-      ⟨c, ρl', mem', w, hrunS, hm, hpost, hrx, hfr⟩ | hfail
-    · exact Or.inl ⟨_, ρl', mem', w, (Lir.star_of_step hbr).trans hrunS, hm, hpost, hrx, hfr⟩
+        (fun _ _ => rfl) (by simp [Lir.evalArgs, ha]) hslow with
+      ⟨c, ρl', mem', w, hrunS, hpost, hrx, hfr⟩ | hfail
+    · exact Or.inl ⟨_, ρl', mem', w, (Lir.star_of_step hbr).trans hrunS, hpost, hrx, hfr⟩
     · exact Or.inr (hfail.prepend (Lir.star_of_step hbr))
 
-/-- **`natDiv` with a slow path**: branch-free, dividing by 1 when the divisor is 0 and selecting
-`n / 0 = 0`. -/
-theorem natDiv_slow_core (hrefl : ∀ m, MemStep m m)
-    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => if b = 0 then 0 else a / b))
+/-- **`natPred` with a slow path**: the operand's tag test, `a − 2` with the zero guard, else the
+slow call. -/
+theorem natPred_slow_core (hrefl : ∀ m, MemStep m m) (hslow : SlowNatUnSpec lp ctx MemStep s (· - 1))
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    (hrun : (natSlowCode f T s x .natDiv [la, lb]).run st = .ok ((), st'))
+    (hrun : (natSlowCode f T s x .natPred [la]).run st = .ok ((), st'))
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natDiv [la, lb] := by
+      x .natPred [la] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  have hws0 := hws
+  simp only [Lir.evalArgs_cons, Lir.evalArgs_nil, Option.bind_eq_bind] at hws0
+  cases ha : la.eval ρl with
+  | none => simp [ha] at hws0
+  | some wa =>
+    simp [ha] at hws0
+    subst hws0
+    cases hrel with
+    | @cons p _ _ _ hpa hnil =>
+      cases hnil
+      have hns : n = p - 1 := by simp [Lam.Prim.sem, Src.PrimOp.eval2] at hsem; exact hsem.symm
+      subst hns
+      rcases natPred_slow_exec hF hH hrun hC hl hsup hws (.cons hpa .nil) hreads hsem
+          (fun _ hw => ⟨hrefl mem, .small hw⟩) (hslow mem p wa hpa) with
+        ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+      · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+      · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natDiv` with a slow path. -/
+theorem natDiv_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natDiv [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natDiv).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .shr .w64 la (.imm 1)),
       .assign (f0 + 1) (.bin .shr .w64 lb (.imm 1)),
@@ -946,23 +1474,18 @@ theorem natDiv_slow_core (hrefl : ∀ m, MemStep m m)
       .assign (f0 + 5) (.select .eq .w64 (.v (f0 + 1)) (.imm 0) (.imm 1) (.v (f0 + 4)))])
       (fun _ => .v (f0 + 5))).run { st with fresh := st.fresh + 1 + 1 + 1 + 1 + 1 + 1 } =
       .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p / q := by
     have := sem_nat2 .natDiv (by decide) p q
     rw [this] at hsem; cases hsem; by_cases hq : q = 0 <;> simp [hq]
   subst hns
-  have hslow' : SlowNatBinSpec lp ctx MemStep s (· / ·) := by
-    intro m p' q' wa' wb' hpa' hqb'
-    have := hslow m p' q' wa' wb' hpa' hqb'
-    by_cases hq' : q' = 0
-    · subst hq'; simpa using this
-    · simpa [hq'] using this
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
     (show sup ≤ st.fresh + 1 + 1 + 1 + 1 + 1 + 1 by omega) (by simp [Lir.Stmt.isCall, retag])
-    ha hb hra hrb hpa hqb ?_ (hslow' mem p q wa wb hpa hqb)
+    ha hb hra hrb hpa hqb ?_ hslow
   intro hwa hwb
   let ρ₁ := ρl.insert (f0 + 6) (wa &&& wb)
   have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := f0 + 6) (by omega)]; exact ha
@@ -989,7 +1512,7 @@ theorem natDiv_slow_core (hrefl : ∀ m, MemStep m m)
     let rv := qv + qv + 1
     let ρf := (((((ρ₁.insert f0 u).insert (f0 + 1) yv).insert (f0 + 2) 1).insert (f0 + 3) qv).insert
       (f0 + 4) rv).insert (f0 + 5) 1
-    refine ⟨ρf, 1, ?_, by simp [Lir.Arg.eval, ρf], .small ?_, ?_⟩
+    refine ⟨ρf, 1, ?_, by simp [Lir.Arg.eval, ρf], hfast 1 ?_, ?_⟩
     · change Lir.execList ρ₁ mem ctx _ = _
       simp only [retag, lir_eval, ha1, hb_ins, h10, h20, h21, h31, h41, hyz,
         ↓reduceIte, UInt64.mul_one, h1z, ρf, rv, qv, u, yv]
@@ -1003,7 +1526,7 @@ theorem natDiv_slow_core (hrefl : ∀ m, MemStep m m)
     let rv := qv + qv + 1
     let ρf := (((((ρ₁.insert f0 u).insert (f0 + 1) yv).insert (f0 + 2) yv).insert (f0 + 3) qv).insert
       (f0 + 4) rv).insert (f0 + 5) rv
-    refine ⟨ρf, rv, ?_, by simp [Lir.Arg.eval, ρf], .small (natDiv_word hwa hwb hq0), ?_⟩
+    refine ⟨ρf, rv, ?_, by simp [Lir.Arg.eval, ρf], hfast rv (natDiv_word hwa hwb hq0), ?_⟩
     · change Lir.execList ρ₁ mem ctx _ = _
       simp only [retag, lir_eval, ha1, hb_ins, h10, h20, h21, h31, h41, hy0,
         ↓reduceIte, UInt64.mul_one, ρf, rv, qv, u, yv]
@@ -1011,15 +1534,52 @@ theorem natDiv_slow_core (hrefl : ∀ m, MemStep m m)
       simp only [ρf]
       repeat rw [Lir.env_insert_ne _ _ (by omega)]
 
-/-- **`natMod` with a slow path**: branch-free, dividing by 1 when the divisor is 0 and selecting
-`n % 0 = n`. -/
-theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
-    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => if b = 0 then a else a % b))
+/-- **`natDiv` with a slow path**: branch-free, dividing by 1 when the divisor is 0 and selecting
+`n / 0 = 0`. -/
+theorem natDiv_slow_core (hrefl : ∀ m, MemStep m m)
+    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => if b = 0 then 0 else a / b))
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    (hrun : (natSlowCode f T s x .natMod [la, lb]).run st = .ok ((), st'))
+    (hrun : (natSlowCode f T s x .natDiv [la, lb]).run st = .ok ((), st'))
     (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
     PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
-      x .natMod [la, lb] := by
+      x .natDiv [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p / q := by
+    have := sem_nat2 .natDiv (by decide) p q
+    rw [this] at hsem; cases hsem; by_cases hq : q = 0 <;> simp [hq]
+  subst hns
+  have hspec : ProcSpec lp s ctx [wa, wb] mem (fun mem' w => MemStep mem mem' ∧ NatVal mem' (p / q) w) := by
+    have := hslow mem p q wa wb hpa hqb
+    by_cases hq : q = 0
+    · subst hq; simpa using this
+    · simpa [hq] using this
+  rcases natDiv_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) hspec with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natMod` with a slow path. -/
+theorem natMod_slow_exec
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natMod [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la' ∈ [la, lb], ArgReads sup la')
+    (hsem : (Lam.Prim.natMod).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   let f0 : Nat := st.fresh
   have hrun' : (natSafe2 s x la lb (fun _ => [.assign f0 (.bin .shr .w64 la (.imm 1)),
       .assign (f0 + 1) (.bin .shr .w64 lb (.imm 1)),
@@ -1028,23 +1588,18 @@ theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
       .assign (f0 + 5) (.select .eq .w64 (.v (f0 + 1)) (.imm 0) la (.v (f0 + 4)))])
       (fun _ => .v (f0 + 5))).run { st with fresh := st.fresh + 1 + 1 + 1 + 1 + 1 + 1 } =
       .ok ((), st') := hrun
-  intro ρl mem rest ns ws n hws hrel hreads hsem
   obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
   have hra := hreads la (by simp)
   have hrb := hreads lb (by simp)
   have hns : n = p % q := by
     have := sem_nat2 .natMod (by decide) p q
     rw [this] at hsem; cases hsem; by_cases hq : q = 0 <;> simp [hq]
   subst hns
-  have hslow' : SlowNatBinSpec lp ctx MemStep s (· % ·) := by
-    intro m p' q' wa' wb' hpa' hqb'
-    have := hslow m p' q' wa' wb' hpa' hqb'
-    by_cases hq' : q' = 0
-    · subst hq'; simpa using this
-    · simpa [hq'] using this
-  refine natSafe2_exec hrefl hF hH hrun' hC ⟨hl.cur, hl.done⟩
+  refine natSafe2_exec_post hF hH hrun' hC ⟨hl.cur, hl.done⟩
     (show sup ≤ st.fresh + 1 + 1 + 1 + 1 + 1 + 1 by omega) (by simp [Lir.Stmt.isCall, retag])
-    ha hb hra hrb hpa hqb ?_ (hslow' mem p q wa wb hpa hqb)
+    ha hb hra hrb hpa hqb ?_ hslow
   intro hwa hwb
   let ρ₁ := ρl.insert (f0 + 6) (wa &&& wb)
   have ha1 : la.eval ρ₁ = some wa := by rw [arg_eval_temp hra (t := f0 + 6) (by omega)]; exact ha
@@ -1063,8 +1618,6 @@ theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
   have h42 : f0 + 4 ≠ f0 + 2 := by omega
   have h43 : f0 + 4 ≠ f0 + 3 := by omega
   have h1z : (1 : Word) ≠ 0 := by decide
-  -- the prefix (no operand read after the first two statements), then the final `select`, which
-  -- reads `la`
   have hsplit :
       Lir.execList ρ₁ mem ctx [.assign f0 (.bin .shr .w64 la (.imm 1)),
         .assign (f0 + 1) (.bin .shr .w64 lb (.imm 1)),
@@ -1107,7 +1660,7 @@ theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
       simp only [E5, Lir.env_insert_get, h41, h31, h21, ↓reduceIte]
     have hrE : E5[f0 + 4]? = some rv := by
       simp only [E5, Lir.env_insert_get, ↓reduceIte]
-    refine ⟨E5.insert (f0 + 5) wa, wa, ?_, by simp [Lir.Arg.eval], .small ?_, ?_⟩
+    refine ⟨E5.insert (f0 + 5) wa, wa, ?_, by simp [Lir.Arg.eval], hfast wa ?_, ?_⟩
     · change Lir.execList ρ₁ mem ctx _ = _
       rw [hsplit, hx5]
       simp only [Option.bind_some, lir_eval, hyE, hlaE, hrE, hyz, ↓reduceIte]
@@ -1137,7 +1690,7 @@ theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
       simp only [E5, Lir.env_insert_get, h41, h31, h21, ↓reduceIte]
     have hrE : E5[f0 + 4]? = some rv := by
       simp only [E5, Lir.env_insert_get, ↓reduceIte]
-    refine ⟨E5.insert (f0 + 5) rv, rv, ?_, by simp [Lir.Arg.eval], .small (natMod_word hwa hwb hq0), ?_⟩
+    refine ⟨E5.insert (f0 + 5) rv, rv, ?_, by simp [Lir.Arg.eval], hfast rv (natMod_word hwa hwb hq0), ?_⟩
     · change Lir.execList ρ₁ mem ctx _ = _
       rw [hsplit, hx5]
       simp only [Option.bind_some, lir_eval, hyE, hlaE, hrE, hy0, ↓reduceIte]
@@ -1145,7 +1698,309 @@ theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
       simp only [E5]
       repeat rw [Lir.env_insert_ne _ _ (by omega)]
 
+/-- **`natMod` with a slow path**: branch-free, dividing by 1 when the divisor is 0 and selecting
+`n % 0 = n`. -/
+theorem natMod_slow_core (hrefl : ∀ m, MemStep m m)
+    (hslow : SlowNatBinSpec lp ctx MemStep s (fun a b => if b = 0 then a else a % b))
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    (hrun : (natSlowCode f T s x .natMod [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) :
+    PrimCoreBig lp ctx MemStep sup fn (off + st.cur) st.acc.length (off + st'.cur) st'.acc.length
+      x .natMod [la, lb] := by
+  intro ρl mem rest ns ws n hws hrel hreads hsem
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p % q := by
+    have := sem_nat2 .natMod (by decide) p q
+    rw [this] at hsem; cases hsem; by_cases hq : q = 0 <;> simp [hq]
+  subst hns
+  have hspec : ProcSpec lp s ctx [wa, wb] mem (fun mem' w => MemStep mem mem' ∧ NatVal mem' (p % q) w) := by
+    have := hslow mem p q wa wb hpa hqb
+    by_cases hq : q = 0
+    · subst hq; simpa using this
+    · simpa [hq] using this
+  rcases natMod_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem
+      (fun _ hw => ⟨hrefl mem, .small hw⟩) hspec with
+    ⟨c, ρl', mem', w, hstar, ⟨hm, hnv⟩, hx, hfr⟩ | hfail
+  · exact .inl ⟨c, ρl', mem', w, hstar, hm, hnv, hx, hfr⟩
+  · exact .inr hfail
+
 end
+
+/-! ## Single-call `Post`-parameterized execution for all 16 arbitrary-precision `Nat` primitives -/
+
+/-- **All 14 inline `natSlowCode` shapes under a single-call `ProcSpec` into an arbitrary `Post`**
+(matching `SlowCallRc`'s per-call contract over allocator-ready states). -/
+theorem natSlowCode_exec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {E : Rt.BigNat.BigNatProcs} {tWord fWord : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {T : Tables} (hbools : T.bools = some (tWord, fWord))
+    {st st' : St} {x : Nat} {op : Lam.Prim} {s : Lir.FunId} {las : List Lir.Arg}
+    (hs : Cfg.Rc.NatLower.slowOf E op = some s)
+    (hrun : (natSlowCode f T s x op las).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {r : Src.PrimResult}
+    {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl las = some ws)
+    (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la ∈ las, ArgReads sup la)
+    (hsem : op.sem ns = some r)
+    (hfast : match r with
+      | .nat n => ∀ w, Rt.natWord n = some w → Post mem w
+      | .bool b => ∀ w, BoolVal tWord fWord b w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  cases op <;> simp only [Cfg.Rc.NatLower.slowOf, Option.some.injEq, reduceCtorEq] at hs <;>
+    (try subst hs) <;> (rcases las with _ | ⟨la, _ | ⟨lb, _ | ⟨lc, las⟩⟩⟩) <;>
+    try (simp only [natSlowCode, throw, throwThe, MonadExceptOf.throw, StateT.run] at hrun
+         cases hrun; done)
+  case natAdd.cons.cons.nil =>
+    cases r with
+    | nat n => exact natAdd_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natAdd (by decide) ns b)
+  case natSub.cons.cons.nil =>
+    cases r with
+    | nat n => exact natSub_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natSub (by decide) ns b)
+  case natPred.cons.nil =>
+    cases r with
+    | nat n => exact natPred_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natPred (by decide) ns b)
+  case natMul.cons.cons.nil =>
+    cases r with
+    | nat n => exact natMul_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natMul (by decide) ns b)
+  case natDiv.cons.cons.nil =>
+    cases r with
+    | nat n => exact natDiv_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natDiv (by decide) ns b)
+  case natMod.cons.cons.nil =>
+    cases r with
+    | nat n => exact natMod_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natMod (by decide) ns b)
+  case natBeq.cons.cons.nil =>
+    cases r with
+    | bool b => exact natBeq_slow_exec hbools hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | nat n =>
+      exfalso
+      cases ns with
+      | nil => simp [Lam.Prim.sem] at hsem
+      | cons a ns => cases ns with
+        | nil => simp [Lam.Prim.sem] at hsem
+        | cons b ns => cases ns <;> simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hsem
+  case natBle.cons.cons.nil =>
+    cases r with
+    | bool b => exact natBle_slow_exec hbools hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | nat n =>
+      exfalso
+      cases ns with
+      | nil => simp [Lam.Prim.sem] at hsem
+      | cons a ns => cases ns with
+        | nil => simp [Lam.Prim.sem] at hsem
+        | cons b ns => cases ns <;> simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hsem
+  case natBlt.cons.cons.nil =>
+    cases r with
+    | bool b => exact natBlt_slow_exec hbools hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | nat n =>
+      exfalso
+      cases ns with
+      | nil => simp [Lam.Prim.sem] at hsem
+      | cons a ns => cases ns with
+        | nil => simp [Lam.Prim.sem] at hsem
+        | cons b ns => cases ns <;> simp [Lam.Prim.sem] at hsem
+  case natLand.cons.cons.nil =>
+    cases r with
+    | nat n => exact natLand_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natLand (by decide) ns b)
+  case natLor.cons.cons.nil =>
+    cases r with
+    | nat n => exact natLor_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natLor (by decide) ns b)
+  case natXor.cons.cons.nil =>
+    cases r with
+    | nat n => exact natXor_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natXor (by decide) ns b)
+  case natShl.cons.cons.nil =>
+    cases r with
+    | nat n => exact natShl_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natShl (by decide) ns b)
+  case natShr.cons.cons.nil =>
+    cases r with
+    | nat n => exact natShr_slow_exec hF hH hrun hC hl hsup hws hrel hreads hsem hfast hslow
+    | bool b => exact absurd hsem (sem_not_bool .natShr (by decide) ns b)
+
+/-- Single-call, arbitrary-postcondition execution of `natPow` on the linked route
+(`rt_nat_pow_big slowPow`). -/
+theorem natPow_linked_exec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {T : Tables} {slowPow : Lir.FunId}
+    (hpow : lp.funcs[T.natPow]? = some (Rt.Procs.natPowBig slowPow))
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {la lb : Lir.Arg}
+    (hrun : (primitive f T x .natPow [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hsem : (Lam.Prim.natPow).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp slowPow ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  have hst : st' = { st with acc := .call [x] T.natPow [la, lb] :: st.acc } := by
+    simpa [primitive, emit, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      StateT.run, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] using hrun.symm
+  subst hst
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = p ^ q := by
+    have := sem_nat2 .natPow (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  obtain ⟨lbk, post, hlb, -, hbody⟩ := holds_open hH [.call [x] T.natPow [la, lb]] st.fresh hC ho
+  have hpos : st.acc.length < lbk.body.size := by rw [← Array.length_toList, hbody]; simp
+  have hcall : lbk.body[st.acc.length] = .call [x] T.natPow [la, lb] := by
+    rw [← Array.getElem_toList (h := hpos)]
+    simp only [hbody]
+    rw [List.getElem_append_left (by simp), List.getElem_append_right (by simp)]
+    simp
+  have hspec := natPowBig_proc_spec_post hpow hpa hqb hfast hslow
+  rcases call_procSpec (rest := rest) hF hlb hpos hcall (natSlow_evalArgs_two ha hb) hspec with
+    ⟨c, mem', w, hstar, hpost⟩ | hfail
+  · left
+    refine ⟨c, ρl.insert x w, mem', w, hstar, hpost, by simp, ?_⟩
+    intro y _ hyx
+    exact Lir.env_insert_ne _ _ (Ne.symm hyx)
+  · exact Or.inr hfail
+
+/-- Single-call, arbitrary-postcondition execution of `natGcd` on the linked route
+(`rt_nat_gcd_big slowGcd`). -/
+theorem natGcd_linked_exec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {T : Tables} {slowGcd : Lir.FunId}
+    (hgcd : lp.funcs[T.natGcd]? = some (Rt.Procs.natGcdBig slowGcd))
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {la lb : Lir.Arg}
+    (hrun : (primitive f T x .natGcd [la, lb]).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {n : Nat} {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl [la, lb] = some ws) (hrel : ListRel (NatVal mem) ns ws)
+    (hsem : (Lam.Prim.natGcd).sem ns = some (.nat n))
+    (hfast : ∀ w, Rt.natWord n = some w → Post mem w)
+    (hslow : ProcSpec lp slowGcd ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  have hst : st' = { st with acc := .call [x] T.natGcd [la, lb] :: st.acc } := by
+    simpa [primitive, emit, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      StateT.run, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] using hrun.symm
+  subst hst
+  obtain ⟨p, q, wa, wb, rfl, ha, hb, hpa, hqb⟩ := natSlow_vals_two hws hrel
+  have hweq : ws = [wa, wb] := Option.some.inj (hws.symm.trans (natSlow_evalArgs_two ha hb))
+  subst hweq
+  have hns : n = Nat.gcd p q := by
+    have := sem_nat2 .natGcd (by decide) p q
+    rw [this] at hsem; cases hsem; rfl
+  subst hns
+  obtain ⟨lbk, post, hlb, -, hbody⟩ := holds_open hH [.call [x] T.natGcd [la, lb]] st.fresh hC ho
+  have hpos : st.acc.length < lbk.body.size := by rw [← Array.length_toList, hbody]; simp
+  have hcall : lbk.body[st.acc.length] = .call [x] T.natGcd [la, lb] := by
+    rw [← Array.getElem_toList (h := hpos)]
+    simp only [hbody]
+    rw [List.getElem_append_left (by simp), List.getElem_append_right (by simp)]
+    simp
+  have hspec := natGcdBig_proc_spec_post hgcd hpa hqb hfast hslow
+  rcases call_procSpec (rest := rest) hF hlb hpos hcall (natSlow_evalArgs_two ha hb) hspec with
+    ⟨c, mem', w, hstar, hpost⟩ | hfail
+  · left
+    refine ⟨c, ρl.insert x w, mem', w, hstar, hpost, by simp, ?_⟩
+    intro y _ hyx
+    exact Lir.env_insert_ne _ _ (Ne.symm hyx)
+  · exact Or.inr hfail
+
+/-- **Unified single-call execution of ALL 16 arbitrary-precision `Nat` primitives** through
+`primCode` when `T.natSlow = Cfg.Rc.NatLower.slowOf E` and `rt_nat_pow_big`/`rt_nat_gcd_big`
+are installed at `T.natPow`/`T.natGcd`. Zero `.natOverflow` failure disjunct. -/
+theorem primCode_nat_exec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
+    {E : Rt.BigNat.BigNatProcs} {tWord fWord : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {T : Tables} (hbools : T.bools = some (tWord, fWord))
+    (hslowTab : T.natSlow = Cfg.Rc.NatLower.slowOf E)
+    (hpow : lp.funcs[T.natPow]? = some (Rt.Procs.natPowBig E.pow))
+    (hgcd : lp.funcs[T.natGcd]? = some (Rt.Procs.natGcdBig E.gcd))
+    {st st' : St} {x : Nat} {op : Lam.Prim} {s : Lir.FunId} {las : List Lir.Arg}
+    (hentry : Cfg.Rc.NatLower.entryOf E op = some s)
+    (hrun : (primCode f T x op las).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (ho : Open st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {r : Src.PrimResult}
+    {Post : X86.Memory → Word → Prop}
+    (hws : Lir.evalArgs ρl las = some ws)
+    (hrel : ListRel (NatVal mem) ns ws)
+    (hreads : ∀ la ∈ las, ArgReads sup la)
+    (hsem : op.sem ns = some r)
+    (hfast : match r with
+      | .nat n => ∀ w, Rt.natWord n = some w → Post mem w
+      | .bool b => ∀ w, BoolVal tWord fWord b w → Post mem w)
+    (hslow : ProcSpec lp s ctx ws mem Post) :
+    (∃ c ρl' mem' w,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+          (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        Post mem' w ∧ ρl'[x]? = some w ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    FailsNoOvf lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
+  cases hso : Cfg.Rc.NatLower.slowOf E op with
+  | some s' =>
+    have hsEq : s' = s := by
+      cases op <;> simp [Cfg.Rc.NatLower.slowOf, Cfg.Rc.NatLower.entryOf] at hso hentry
+      all_goals (rw [← hso, ← hentry])
+    subst hsEq
+    have hrun' : (natSlowCode f T s' x op las).run st = .ok ((), st') := by
+      simpa [primCode, hslowTab, hso] using hrun
+    exact natSlowCode_exec hF hH hbools hso hrun' hC hl hsup hws hrel hreads hsem hfast hslow
+  | none =>
+    have hrun' : (primitive f T x op las).run st = .ok ((), st') := by
+      simpa [primCode, hslowTab, hso] using hrun
+    cases op with
+    | natPow =>
+      simp only [Cfg.Rc.NatLower.entryOf, Option.some.injEq] at hentry
+      subst hentry
+      rcases las with _ | ⟨la, _ | ⟨lb, _ | ⟨lc, las⟩⟩⟩
+      · simp [primitive, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Functor.map, Except.map] at hrun'
+      · simp [primitive, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Functor.map, Except.map] at hrun'
+      · cases r with
+        | nat n => exact natPow_linked_exec hpow hF hH hrun' hC ho hws hrel hsem hfast hslow
+        | bool b => exact absurd hsem (sem_not_bool .natPow (by decide) ns b)
+      · simp [primitive, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Functor.map, Except.map] at hrun'
+    | natGcd =>
+      simp only [Cfg.Rc.NatLower.entryOf, Option.some.injEq] at hentry
+      subst hentry
+      rcases las with _ | ⟨la, _ | ⟨lb, _ | ⟨lc, las⟩⟩⟩
+      · simp [primitive, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Functor.map, Except.map] at hrun'
+      · simp [primitive, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Functor.map, Except.map] at hrun'
+      · cases r with
+        | nat n => exact natGcd_linked_exec hgcd hF hH hrun' hC ho hws hrel hsem hfast hslow
+        | bool b => exact absurd hsem (sem_not_bool .natGcd (by decide) ns b)
+      · simp [primitive, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.run, Functor.map, Except.map] at hrun'
+    | _ => simp [Cfg.Rc.NatLower.slowOf, Cfg.Rc.NatLower.entryOf] at hso hentry
 /-! ## Every primitive with a slow path -/
 
 /-- **Every `Nat` primitive the linked route gives a slow path** (`Cfg.Rc.NatLower.slowOf E`)

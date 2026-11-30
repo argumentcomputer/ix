@@ -52,17 +52,14 @@ theorem step_ordinary {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)}
     {i : Instr} {rest : List Instr} (hr : fr.rest = i :: rest)
     (ho : reserved P.base.size i = false)
     (hnr : isReuseOp P.base.size i = false)
-    (hna : isArrInstr i = false := by rfl) :
+    (hna : isPrimInstr i = false := by rfl) :
     step P (.run fr stk H) = Cfg.step .rc P.base (.run fr stk H) := by
   cases i with
   | bind x rhs =>
     cases rhs with
     | fir frhs =>
       cases frhs with
-      | prim op args =>
-        cases op with
-        | arr _ => simp [isArrInstr] at hna
-        | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
+      | prim op args => simp [isPrimInstr] at hna
       | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
     | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
 
@@ -74,6 +71,25 @@ theorem step_arr_ok {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {
     (he : Own.Plain.evalArr H op vs = .ok (v, H')) :
     step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert x v } stk H') false := by
   simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
+
+/-- A scalar primitive binding is `primStep` (`Own.Plain.evalPrim`). -/
+theorem step_prim {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H : Heap}
+    {x : Fir.Var} {op : Lam.Prim} {args : List Fir.Arg} {rest : List Instr}
+    (hr : fr.rest = .bind x (.fir (.prim op args)) :: rest) (hna : op.isArr = false) :
+    step P (.run fr stk H) = primStep P fr stk H rest x op args := by
+  cases op with
+  | arr _ => cases hna
+  | _ => simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte]
+
+theorem step_prim_ok {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Heap}
+    {x : Fir.Var} {op : Lam.Prim} {args : List Fir.Arg} {rest : List Instr}
+    {vs : List RVal} {v : RVal}
+    (hr : fr.rest = .bind x (.fir (.prim op args)) :: rest) (hna : op.isArr = false)
+    (hargs : Own.evalArgs fr.env args = some vs)
+    (he : Own.Plain.evalPrim P.base.tables H op vs = .ok (v, H')) :
+    step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert x v } stk H') false := by
+  rw [step_prim hr hna]
+  simp only [primStep, hargs, he]
 
 theorem step_arr_trap {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H : Heap}
     {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {rest : List Instr}

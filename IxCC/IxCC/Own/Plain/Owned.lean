@@ -23,9 +23,12 @@ returned or jumped value) takes one token per occurrence; a read (`case`, `proj`
 the variable available and takes nothing; a non-tail call is a release (the callee may free);
 a primitive is checked under its ownership signature (`primStep` over a `PrimSig`): the consumed
 arguments are taken, the read ones must still be held, the arguments it marks `imm` are immediates
-afterwards (it succeeded, so they are literals), and the result is an immediate, owned or
-borrowed as the signature says. Every primitive of today has the signature `PrimSig.scalar`
-(`lamSig`), under which that step is `bindCtx`'s (`primStep_conservative`). At `ret`, `tcall`
+afterwards, and the result is an immediate, owned or borrowed as the signature says. A scalar
+primitive has `lamSig`'s signature `PrimSig.bigNat`: its operands are read (a natural may be a
+leaf cell), and a `Nat`-valued result is owned (it may be a fresh cell); a `Bool` or word result
+is an immediate. The earlier rule, every operand and the result an immediate (`bindCtx`'s
+primitive case, `PrimSig.scalar`), is kept as the reference `primStep` is compared with
+(`primStep_conservative`). At `ret`, `tcall`
 and `jmp` the consumed tokens must be all the
 path holds (`total = 0`), a jump also consuming one token of each variable the target join
 captures; a `trap` may leak (a trap ends the whole run). A join body starts with one token for
@@ -245,14 +248,12 @@ def immArgs : Ctx → List Bool → List Arg → Ctx
 
 end Ctx
 
-/-- **A primitive's signature: which arguments are immediates by construction once it has
-returned.** Every primitive today (`Lam.Prim`: the `Nat` primitives and stage W1's fixed-width words, whose
-words are tagged immediates as a `Nat` is) takes only tagged immediates: Own's
-`primResult` is stuck unless `natArgs` reads every argument as `.lit (.nat n)` (and Fir's
-evaluation likewise), so after a successful primitive each argument's value is `ImmVal` — the
-lemma the proof uses (from `natArgs`, not from a typing fact). A primitive that takes a boxed
-word or any heap value (stage W2's raw or boxed words) must mark that position `false`: there it
-is only a read, its tokens stay, and it must still be released. -/
+/-- **The earlier rule: which arguments a primitive left immediates.** Under the earlier
+representation (every natural below `2^63` a literal) a successful scalar primitive had read every
+argument as `.lit (.nat n)`, so each was an immediate afterwards. With naturals' leaf cells
+(`Own.natBody`) that no longer holds, and no signature marks an argument immediate
+(`lamSig`); this is `PrimSig.scalar`'s rule, the reference `primStep` is compared with
+(`primStep_conservative`). -/
 def primImmArgs (op : Lam.Prim) (arity : Nat) : List Bool :=
   match op with
   | .natAdd | .natSub | .natMul | .natDiv | .natMod | .natPow | .natGcd | .natBeq | .natBle
@@ -453,10 +454,9 @@ def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
 /-! ## A primitive under its ownership signature
 
 `primStep` is the checker's step at `x := op args` for a signature (`PrimSig.lean`). `bindCtx`'s
-primitive case above is the rule it replaces (every argument and the result an immediate,
-`primImmArgs`): `checkCode` no longer runs it, and it stays as the reference the new step is
-proved equal to on today's primitives (`primStep_conservative`), which the canonical producer's
-acceptance proof and the `Cfg.Rc` bridge still read through `checkCode_bind`. -/
+primitive case above is the earlier rule (every argument and the result an immediate,
+`primImmArgs`): `checkCode` does not run it, and it stays as the reference `primStep` under
+`PrimSig.scalar` is proved equal to (`primStep_conservative`). -/
 
 /-- Take the consumed arguments, left to right. -/
 def takeConsumed : Ctx → List ArgUse → List Arg → Except String Ctx
@@ -509,9 +509,9 @@ def primSig (ctors : List Lam.CtorInfo) (op : Lam.Prim) (arity : Nat) : PrimSig 
   | _ => lamSig op arity
 
 /-- **The checker's step at `x := r`**: a primitive under its ownership signature (`primStep`
-with `primSig`), every other right-hand side by `bindCtx`. It is `bindCtx` on every right-hand
-side but an array primitive (`bindStep_eq_bindCtx`), which it checks under `arrSig`, the
-signature `Own.Plain.evalArr` meets (`arr_step`, `Proof/Owned/Array.lean`). -/
+with `primSig`: `arrSig` for an array primitive, the signature `Own.Plain.evalArr` meets, and
+`lamSig` for a scalar one, which `Own.Plain.evalPrim` meets), every other right-hand side by
+`bindCtx` (`bindStep_eq_bindCtx`). -/
 def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) : Except String Ctx :=
   match r with

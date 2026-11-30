@@ -1,4 +1,5 @@
 import IxCC.Fir.Syntax
+import IxCC.Own.Plain.PrimSig
 
 /-! Conservative plain-RC producer. Erasure retains Fir's computation, while
 action prefixes make ownership transfers explicit. Plain.Check binds untrusted
@@ -77,8 +78,11 @@ def isImmArg (imm : List Var) : Arg → Bool
   | .var x => imm.contains x
   | _ => true
 
+/-- Whether a right-hand side's value is an immediate. A scalar primitive's result is one when it
+is a `Bool` or a word (`scalarImmResult`); a `Nat`-valued result may be a natural's leaf cell, and
+is owned (`lamSig`). An array primitive is declined by the canonical route (`programArrFree`). -/
 def isImmRhs (imm : List Var) : Rhs → Bool
-  | .prim .. => true
+  | .prim op _ => op.isArr || scalarImmResult op
   | .ctor c _ => c.arity == 0
   | .arg a => isImmArg imm a
   | .proj y _ _ => imm.contains y
@@ -89,9 +93,13 @@ def argVars : List Arg → List Var
   | .var x :: as => x :: argVars as
   | _ :: as => argVars as
 
+/-- The immediates after `x := r`. A scalar primitive reads its operands, which stay what they
+were (one may be a natural's leaf cell). -/
 def nextImm (imm : List Var) (x : Var) (r : Rhs) : List Var :=
   match r with
-  | .prim _ args => imm ++ argVars args ++ [x]
+  | .prim op args =>
+    if op.isArr then imm ++ argVars args ++ [x]
+    else if scalarImmResult op then imm ++ [x] else imm
   | _ => if isImmRhs imm r then imm ++ [x] else imm
 
 def heapArgs (imm : List Var) : List Arg → List Arg

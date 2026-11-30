@@ -59,6 +59,17 @@ def ProcSpec (lp : Lir.Program) (g : Lir.FunId) (ctx : Word) (args : List Word)
           Post mem' w) ∨
       FailsNoOvf lp { mem, ctx, stack := callee :: caller :: rest }
 
+/-- Weakening the postcondition of a `ProcSpec`. -/
+theorem ProcSpec.mono {lp : Lir.Program} {g : Lir.FunId} {ctx : Word} {args : List Word}
+    {mem : X86.Memory} {P Q : X86.Memory → Word → Prop}
+    (h : ProcSpec lp g ctx args mem P) (himp : ∀ mem' w, P mem' w → Q mem' w) :
+    ProcSpec lp g ctx args mem Q := by
+  obtain ⟨callee, henter, hrun⟩ := h
+  refine ⟨callee, henter, fun x caller rest hdsts => ?_⟩
+  rcases hrun x caller rest hdsts with ⟨c, mem', w, hstar, hp⟩ | hfail
+  · exact Or.inl ⟨c, mem', w, hstar, himp mem' w hp⟩
+  · exact Or.inr hfail
+
 /-- Linked contract for a binary `Nat → Nat → Nat` slow-path procedure `g`. -/
 def SlowNatBinSpec (lp : Lir.Program) (ctx : Word) (MemStep : X86.Memory → X86.Memory → Prop)
     (g : Lir.FunId) (f : Nat → Nat → Nat) : Prop :=
@@ -224,14 +235,18 @@ private theorem natGcdBig_loop {lp : Program} {mem : X86.Memory} {ctx : Word}
     have := (star_of_step hs1).trans (hstar.trans ((star_of_step hs4).trans hrun))
     simpa [Nat.add_comm] using this
 
-/-- **`rt_nat_gcd_big` computes exact `Nat.gcd` across ALL arbitrary-precision `NatVal`s
-(small or big) with ZERO `.natOverflow`.** -/
-theorem natGcdBig_proc_spec {lp : Program} {ctx : Word}
-    {MemStep : X86.Memory → X86.Memory → Prop} (hrefl : ∀ m, MemStep m m)
-    {g slowGcd : FunId} (hf : lp.funcs[g]? = some (natGcdBig slowGcd))
-    (hslow : SlowNatBinSpec lp ctx MemStep slowGcd Nat.gcd) :
-    SlowNatBinSpec lp ctx MemStep g Nat.gcd := by
-  intro mem p q wa wb hpa hqb
+/-- Single-call, arbitrary-postcondition specification of `rt_nat_gcd_big`:
+from `(mem, wa, wb)` with `NatVal mem p wa`, `NatVal mem q wb`, given `Post mem w` on small
+immediate results and `ProcSpec` for `slowGcd` into `Post`, `rt_nat_gcd_big` satisfies `ProcSpec`
+into `Post` with ZERO `.natOverflow`. -/
+theorem natGcdBig_proc_spec_post {lp : Program} {ctx : Word} {mem : X86.Memory}
+    {g slowGcd : FunId} {p q : Nat} {wa wb : Word}
+    {Post : X86.Memory → Word → Prop}
+    (hf : lp.funcs[g]? = some (natGcdBig slowGcd))
+    (hpa : NatVal mem p wa) (hqb : NatVal mem q wb)
+    (hsmall : ∀ w, natWord (Nat.gcd p q) = some w → Post mem w)
+    (hslow : ProcSpec lp slowGcd ctx [wa, wb] mem Post) :
+    ProcSpec lp g ctx [wa, wb] mem Post := by
   refine ⟨{ fn := g, label := 0, pos := 0, env := (({} : Env).insert 0 wa).insert 1 wb }, ?_, ?_⟩
   · simp [Lir.enter, hf, natGcdBig, Lir.bindParams]
   · intro x caller rest hdsts
@@ -251,7 +266,7 @@ theorem natGcdBig_proc_spec {lp : Program} {ctx : Word}
         rfl (natGcdBig_b5 slowGcd) rfl
       have hargs : evalArgs ρ₁ [.v 0, .v 1] = some [wa, wb] := by
         simp (config := { decide := true }) only [lir_eval, ↓reduceIte, ρ₁, ρ₀]
-      rcases tail_procSpec hf (natGcdBig_b5 slowGcd) rfl rfl hargs hdsts (hslow mem p q wa wb hpa hqb) with
+      rcases tail_procSpec hf (natGcdBig_b5 slowGcd) rfl rfl hargs hdsts hslow with
         ⟨c, mem', w, htail, hpost⟩ | hfail
       · left
         exact ⟨_, mem', w, hstar0.trans ((star_of_step hs0).trans htail), hpost⟩
@@ -277,9 +292,20 @@ theorem natGcdBig_proc_spec {lp : Program} {ctx : Word}
       have hret := ret_to_caller (ctx := ctx) (mem := mem) (ρ := ρ') (w := w) (caller := caller) (rest := rest)
         hf (natGcdBig_b3 slowGcd) rfl rfl (by simp [Arg.eval, h2]) hdsts
       left
-      refine ⟨_, mem, w,
+      exact ⟨_, mem, w,
         hstar0.trans ((star_of_step hs0).trans ((star_of_step hs1).trans (hloop.trans hret))),
-        hrefl mem, .small hw⟩
+        hsmall w hw⟩
+
+/-- **`rt_nat_gcd_big` computes exact `Nat.gcd` across ALL arbitrary-precision `NatVal`s
+(small or big) with ZERO `.natOverflow`.** -/
+theorem natGcdBig_proc_spec {lp : Program} {ctx : Word}
+    {MemStep : X86.Memory → X86.Memory → Prop} (hrefl : ∀ m, MemStep m m)
+    {g slowGcd : FunId} (hf : lp.funcs[g]? = some (natGcdBig slowGcd))
+    (hslow : SlowNatBinSpec lp ctx MemStep slowGcd Nat.gcd) :
+    SlowNatBinSpec lp ctx MemStep g Nat.gcd :=
+  fun mem p q wa wb hpa hqb =>
+    natGcdBig_proc_spec_post hf hpa hqb (fun _ hw => ⟨hrefl mem, .small hw⟩)
+      (hslow mem p q wa wb hpa hqb)
 
 /-! ## `rt_nat_pow_big` Specification (`natPowBig_proc_spec`) -/
 
@@ -529,14 +555,18 @@ private theorem natPowBig_loop {lp : Program} {mem : X86.Memory} {ctx : Word}
     · right; right
       exact hfail.prepend hpre
 
-/-- **`rt_nat_pow_big` computes exact `Nat.pow` across ALL arbitrary-precision `NatVal`s
-(small or big) with ZERO `.natOverflow`.** -/
-theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
-    {MemStep : X86.Memory → X86.Memory → Prop} (hrefl : ∀ m, MemStep m m)
-    {g slowPow : FunId} (hf : lp.funcs[g]? = some (natPowBig slowPow))
-    (hslow : SlowNatBinSpec lp ctx MemStep slowPow (· ^ ·)) :
-    SlowNatBinSpec lp ctx MemStep g (· ^ ·) := by
-  intro mem p q wa wb hpa hqb
+/-- Single-call, arbitrary-postcondition specification of `rt_nat_pow_big`:
+from `(mem, wa, wb)` with `NatVal mem p wa`, `NatVal mem q wb`, given `Post mem w` on small
+immediate results and `ProcSpec` for `slowPow` into `Post`, `rt_nat_pow_big` satisfies `ProcSpec`
+into `Post` with ZERO `.natOverflow`. -/
+theorem natPowBig_proc_spec_post {lp : Program} {ctx : Word} {mem : X86.Memory}
+    {g slowPow : FunId} {p q : Nat} {wa wb : Word}
+    {Post : X86.Memory → Word → Prop}
+    (hf : lp.funcs[g]? = some (natPowBig slowPow))
+    (hpa : NatVal mem p wa) (hqb : NatVal mem q wb)
+    (hsmall : ∀ w, natWord (p ^ q) = some w → Post mem w)
+    (hslow : ProcSpec lp slowPow ctx [wa, wb] mem Post) :
+    ProcSpec lp g ctx [wa, wb] mem Post := by
   refine ⟨{ fn := g, label := 0, pos := 0, env := (({} : Env).insert 0 wa).insert 1 wb }, ?_, ?_⟩
   · simp [Lir.enter, hf, natPowBig, Lir.bindParams]
   · intro x caller rest hdsts
@@ -556,7 +586,7 @@ theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
         rfl (natPowBig_b15 slowPow) rfl
       have hargs : evalArgs ρt [.v 0, .v 1] = some [wa, wb] := by
         simp (config := { decide := true }) only [lir_eval, ↓reduceIte, ρt, ρ₀]
-      rcases tail_procSpec hf (natPowBig_b15 slowPow) rfl rfl hargs hdsts (hslow mem p q wa wb hpa hqb) with
+      rcases tail_procSpec hf (natPowBig_b15 slowPow) rfl rfl hargs hdsts hslow with
         ⟨c, mem', w, htail, hpost⟩ | hfail
       · left
         exact ⟨_, mem', w, hstar0.trans ((star_of_step hs0).trans htail), hpost⟩
@@ -593,8 +623,8 @@ theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
         have hret := ret_to_caller (ctx := ctx) (mem := mem) (ρ := ρ₁) (w := UInt64.ofNat 3) (caller := caller) (rest := rest)
           hf (natPowBig_b2 slowPow) rfl rfl rfl hdsts
         left
-        refine ⟨_, mem, UInt64.ofNat 3, hpre1.trans ((star_of_step hs1).trans hret),
-          hrefl mem, .small (by dsimp only; rw [Nat.pow_zero]; exact natWord_of_lt (by decide))⟩
+        exact ⟨_, mem, UInt64.ofNat 3, hpre1.trans ((star_of_step hs1).trans hret),
+          hsmall (UInt64.ofNat 3) (by rw [Nat.pow_zero]; exact natWord_of_lt (by decide))⟩
       · have hvne : wb >>> 1 ≠ 0 := fun h => hq0 (by rw [← hv, h]; rfl)
         have hs1 := br_at (p := lp) (mem := mem) (ctx := ctx) (rest := caller :: rest) (pos := 2)
           (ρ := ρ₁) (e := ⟨3, []⟩) (va := wb >>> 1) (vb := UInt64.ofNat 0) (vals := []) (ρ' := ρ₁)
@@ -617,8 +647,8 @@ theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
             · exact Nat.zero_pow (by omega)
             · exact Nat.one_pow q
           left
-          refine ⟨_, mem, wa, hpre1.trans ((star_of_step hs1).trans ((star_of_step hs3).trans hret)),
-            hrefl mem, by dsimp only; rw [hpow]; exact .small hwa⟩
+          exact ⟨_, mem, wa, hpre1.trans ((star_of_step hs1).trans ((star_of_step hs3).trans hret)),
+            hsmall wa (by rw [hpow]; exact hwa)⟩
         · have hnotle : ¬ (wa >>> 1) ≤ (1 : Word) := by
             rw [UInt64.le_iff_toNat_le, hu, show (1 : Word).toNat = 1 from rfl]; omega
           have hs3 := br_at (p := lp) (mem := mem) (ctx := ctx) (rest := caller :: rest) (pos := 0)
@@ -639,7 +669,7 @@ theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
             have hpre := hpre1.trans ((star_of_step hs1).trans ((star_of_step hs3).trans (star_of_step hs5)))
             have hargs : evalArgs ρ₁ [.v 0, .v 1] = some [wa, wb] := by
               simp (config := { decide := true }) only [lir_eval, ↓reduceIte, ρ₁, ρt, ρ₀]
-            rcases tail_procSpec hf (natPowBig_b6 slowPow) rfl rfl hargs hdsts (hslow mem p q wa wb hpa hqb) with
+            rcases tail_procSpec hf (natPowBig_b6 slowPow) rfl rfl hargs hdsts hslow with
               ⟨c, mem', w, htail, hpost⟩ | hfail
             · left
               exact ⟨_, mem', w, hpre.trans htail, hpost⟩
@@ -663,7 +693,7 @@ theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
               (by simp (config := { decide := true }) only [lir_eval, ρ₇])
             have hpre := hpre1.trans ((star_of_step hs1).trans
               ((star_of_step hs3).trans ((star_of_step hs5).trans (star_of_step hs7))))
-            have hloop := natPowBig_loop (mem := mem) (ctx := ctx) (rest := rest) hf hdsts (hslow mem p q wa wb hpa hqb)
+            have hloop := natPowBig_loop (mem := mem) (ctx := ctx) (rest := rest) hf hdsts hslow
               q 1 p ρ₇ (UInt64.ofNat 1) (wa >>> 1) (wb >>> 1)
               rfl hu hv (by decide) (by decide) (by omega) hp_lt (by omega)
               (by simp (config := { decide := true }) only [lir_eval, ↓reduceIte, ρ₇, ρ₁, ρt, ρ₀])
@@ -675,12 +705,23 @@ theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
             · have hret := ret_to_caller (ctx := ctx) (mem := mem) (ρ := ρ') (w := w) (caller := caller) (rest := rest)
                 hf (natPowBig_b11 slowPow) rfl rfl (by simp [Arg.eval, h16]) hdsts
               left
-              refine ⟨_, mem, w, hpre.trans (hrun.trans hret), hrefl mem, ?_⟩
+              refine ⟨_, mem, w, hpre.trans (hrun.trans hret), ?_⟩
               rw [Nat.one_mul] at hw
-              exact .small hw
+              exact hsmall w hw
             · left
               exact ⟨_, mem', w, hpre.trans hrun, hpost⟩
             · right
               exact hfail.prepend hpre
+
+/-- **`rt_nat_pow_big` computes exact `Nat.pow` across ALL arbitrary-precision `NatVal`s
+(small or big) with ZERO `.natOverflow`.** -/
+theorem natPowBig_proc_spec {lp : Program} {ctx : Word}
+    {MemStep : X86.Memory → X86.Memory → Prop} (hrefl : ∀ m, MemStep m m)
+    {g slowPow : FunId} (hf : lp.funcs[g]? = some (natPowBig slowPow))
+    (hslow : SlowNatBinSpec lp ctx MemStep slowPow (· ^ ·)) :
+    SlowNatBinSpec lp ctx MemStep g (· ^ ·) :=
+  fun mem p q wa wb hpa hqb =>
+    natPowBig_proc_spec_post hf hpa hqb (fun _ hw => ⟨hrefl mem, .small hw⟩)
+      (hslow mem p q wa wb hpa hqb)
 
 end IxCC.Rt.BigNat

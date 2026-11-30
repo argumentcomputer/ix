@@ -34,9 +34,13 @@ open IxCC.X86 (Memory)
 open Ops
 
 /-- The static cell at `a` (capacity `cap`, kind `k`) lies apart from the allocator: wholly below
-its context block, or at or above the arena's limit. -/
-def StaticApart (ctx limit a : Word) (k : ElemKind) (cap : Nat) : Prop :=
-  a.toNat + (arrayPayloadOffset + k.bytes * cap) ≤ ctx.toNat - 40 ∨ limit.toNat ≤ a.toNat
+its context block, wholly between the context block and the arena's base (the literal pool), or
+at or above the arena's limit. -/
+def StaticApart (ctx base limit a : Word) (k : ElemKind) (cap : Nat) : Prop :=
+  a.toNat + (arrayPayloadOffset + k.bytes * cap) ≤ ctx.toNat - 40 ∨
+    (ctx.toNat + 8 * (maxClass + 1) ≤ a.toNat ∧
+      a.toNat + (arrayPayloadOffset + k.bytes * cap) ≤ base.toNat) ∨
+    limit.toNat ≤ a.toNat
 
 /-- The bytes of the static cell at `a`. -/
 def StaticBytes (a : Word) (k : ElemKind) (cap : Nat) : Nat → Prop :=
@@ -48,7 +52,7 @@ private theorem classBytes_ge_8 {c : Nat} (h : 1 ≤ c) : 8 ≤ classBytes c := 
 /-- A static cell apart from the allocator holds none of its bytes. -/
 theorem StaticApart.not_allocBytes {mem : Memory} {ctx base bump limit : Word}
     {lists : Nat → List Word} (halloc : ArrayAllocator mem ctx base bump limit lists)
-    {a : Word} {k : ElemKind} {cap : Nat} (hs : StaticApart ctx limit a k cap) :
+    {a : Word} {k : ElemKind} {cap : Nat} (hs : StaticApart ctx base limit a k cap) :
     ∀ x, StaticBytes a k cap x → ¬ AllocBytes ctx lists x := by
   intro x hx hal
   obtain ⟨h1, h2⟩ := hx
@@ -57,15 +61,15 @@ theorem StaticApart.not_allocBytes {mem : Memory} {ctx base bump limit : Word}
   have hbl := halloc.bump_le_limit
   have hcl := halloc.context_lower
   rcases hal with ⟨hx1, hx2⟩ | ⟨c, a', hmem, hx1, hx2⟩
-  · unfold StaticApart at hs; rcases hs with hs | hs <;> omega
+  · unfold StaticApart at hs; rcases hs with hs | ⟨hs1, hs2⟩ | hs <;> omega
   · have hin := halloc.free_in_arena c a' hmem
     have h8 := classBytes_ge_8 (halloc.free_cls_pos c a' hmem).1
-    unfold StaticApart at hs; rcases hs with hs | hs <;> omega
+    unfold StaticApart at hs; rcases hs with hs | ⟨hs1, hs2⟩ | hs <;> omega
 
 /-- A static cell apart from the allocator is apart from every allocated cell. -/
 theorem StaticApart.apart_allocated {mem : Memory} {ctx base bump limit : Word}
     {lists : Nat → List Word} (halloc : ArrayAllocator mem ctx base bump limit lists)
-    {a : Word} {k : ElemKind} {cap : Nat} (hs : StaticApart ctx limit a k cap) {b : Word} {n : Nat}
+    {a : Word} {k : ElemKind} {cap : Nat} (hs : StaticApart ctx base limit a k cap) {b : Word} {n : Nat}
     (hb : Allocated base bump lists b n) :
     a.toNat + (arrayPayloadOffset + k.bytes * cap) ≤ b.toNat ∨ b.toNat + n ≤ a.toNat := by
   have hcb := halloc.context_before
@@ -73,7 +77,8 @@ theorem StaticApart.apart_allocated {mem : Memory} {ctx base bump limit : Word}
   have hcl := halloc.context_lower
   obtain ⟨hb1, hb2, _⟩ := hb
   unfold StaticApart at hs
-  rcases hs with hs | hs
+  rcases hs with hs | ⟨hs1, hs2⟩ | hs
+  · left; omega
   · left; omega
   · right; omega
 
@@ -117,7 +122,7 @@ theorem fresh_copy_static {mem m1 : Memory} {ctx base bump limit : Word}
     (hd : AllocDone mem m1 ctx base bump limit lists k cls' b bump' lists')
     (halloc : ArrayAllocator mem ctx base bump limit lists)
     {a : Word} {cap : Nat} {xs : List Word} (h : StaticArrCell mem a cap k xs)
-    (hap : StaticApart ctx limit a k cap) {off n : Nat} (hn : off + n ≤ xs.length)
+    (hap : StaticApart ctx base limit a k cap) {off n : Nat} (hn : off + n ≤ xs.length)
     (hcap : n ≤ k.capOfClass cls') :
     (n ≤ (xs.drop off).length) ∧
     (a.toNat + (arrayPayloadOffset + k.bytes * (off + n)) < 2 ^ 63) ∧
@@ -228,7 +233,7 @@ theorem set_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {cap : Nat}
     {xs : List Word} (h : StaticArrCell mem a cap (.packed w) xs)
-    (hap : StaticApart ctx limit a (.packed w) cap) {j : Nat} (hj : j < xs.length)
+    (hap : StaticApart ctx base limit a (.packed w) cap) {j : Nat} (hj : j < xs.length)
     (hx : (ElemKind.packed w).Fits x) (hn : xs.length ≤ (ElemKind.packed w).maxCap)
     (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
@@ -352,7 +357,7 @@ theorem set_static_boxed {P : Program} {fn : FunId} {t : Fns}
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {cap : Nat}
     {xs : List Word} (h : StaticArrCell mem a cap .boxed xs)
-    (hap : StaticApart ctx limit a .boxed cap) {j : Nat} (hj : j < xs.length)
+    (hap : StaticApart ctx base limit a .boxed cap) {j : Nat} (hj : j < xs.length)
     (hn : xs.length ≤ ElemKind.boxed.maxCap)
     (hroom : AllocRoom bump limit lists .boxed xs.length) {mem0 : Memory}
     (hincs : IncAll mem xs mem0)
@@ -527,7 +532,7 @@ theorem push_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {cap : Nat}
     {xs : List Word} (h : StaticArrCell mem a cap (.packed w) xs)
-    (hap : StaticApart ctx limit a (.packed w) cap) (hlt : xs.length < (ElemKind.packed w).maxCap)
+    (hap : StaticApart ctx base limit a (.packed w) cap) (hlt : xs.length < (ElemKind.packed w).maxCap)
     (hx : (ElemKind.packed w).Fits x)
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length + 1)) :
     ∃ b mem' bump' lists',
@@ -622,7 +627,7 @@ theorem pop_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {cap : Nat}
     {xs : List Word} (h : StaticArrCell mem a cap (.packed w) xs)
-    (hap : StaticApart ctx limit a (.packed w) cap) (hne : xs ≠ [])
+    (hap : StaticApart ctx base limit a (.packed w) cap) (hne : xs ≠ [])
     (hn : xs.length - 1 ≤ (ElemKind.packed w).maxCap)
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length - 1)) :
     ∃ b mem' bump' lists',

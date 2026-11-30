@@ -74,7 +74,8 @@ theorem projection_field
   obtain ⟨word, represented, bytes⟩ := physical.scanned field scannedField
   refine ⟨word, represented, ?_, ?_, before.borrow x value fresh,
     registers.bind represented, ?_⟩
-  · simp [Own.evalRhs, lookup, RVal.asCtor, cell, field, Sem.Result.ofOption, Sem.Result.map]
+  · simp [Own.evalRhs, lookup, RVal.asCtor, cell, field, Sem.Result.ofOption, Sem.Result.map,
+      Own.natCell?_of_ctor_ne (m := .dyn) (Own.ne_natInfo_of_nscalar scanned)]
   · have addr : Lir.Addr.eval ρl context (Rt.Lower.mem y ((8+8*i : Nat) : Int)) =
         some (address + UInt64.ofNat (8+8*i)) := by
       simp only [Lir.Addr.eval, Rt.Lower.mem, Option.bind_eq_bind,

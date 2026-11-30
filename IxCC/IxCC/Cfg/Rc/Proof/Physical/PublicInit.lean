@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Native.HeapInit
 import IxCC.Cfg.Rc.Proof.Native.Split
+import IxCC.Rt.Rc.Proof.InitPool
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Public.Spec
@@ -50,7 +51,25 @@ theorem initialize_heap {config : Rt.Config} {F : Fir.Program}
   HeapState.initialize (program := {lowered.runtime.program with main := lowered.runtime.init})
     (accepted_init accepted) rfl region readable
 
-
-
+/-- **Executing `cxInitPool pool`** (the initializer of a program with a literal pool) initializes
+the counted heap over the empty heap, with every literal's static cell in place between the context
+block and the arena (obligation O13 of lane nat-rc). -/
+theorem initialize_heap_pool {P : Program} (pairs : List (Nat × Cfg.Fun))
+    {program : Lir.Program} {initializer : Lir.FunId} {pool : List Nat}
+    (hpb : Rt.Rc.Pool.bytes pool ≤ Rt.Rc.Pool.maxBytes)
+    (lookup : program.funcs[initializer]? = some (Rt.Rc.cxInitPool pool))
+    (main : program.main = initializer)
+    {size budget context : Lir.Word} {memory : X86.Memory}
+    (region : Rt.Proof.RegionOk context size) (readable : Rt.Proof.LirRegion memory context size) :
+    ∃ left initialized base limit,
+      (∀ clock, Lir.eval program clock [size, budget] memory context = .ok ([left], initialized)) ∧
+      Rt.Proof.InitPost context budget memory initialized ∧
+      HeapState P pairs {} (fun _ => none) initialized (fun _ => 0) []
+        context base base limit size.toNat [] (fun _ => []) ∧
+      Rt.Rc.Pool.PoolAt initialized context pool ∧ Rt.Rc.Pool.PoolBelow context base pool := by
+  obtain ⟨left, initialized, base, limit, execution, post, ready, extent, hpool, hbelow⟩ :=
+    Rt.Rc.Pool.cxInitPool_ready hpb lookup main region readable
+  exact ⟨left, initialized, base, limit, execution, post,
+    ⟨ready, Own.Rc.heapOk_empty, Proof.Physical.Bridge.heapCtorOk_empty _, extent⟩, hpool, hbelow⟩
 
 end IxCC.Cfg.Rc.Public.Spec

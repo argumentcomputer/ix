@@ -262,10 +262,11 @@ theorem toFirList_mapM (H : Heap) (fuel : Nat) :
     cases toFir H fuel v <;> cases vs.mapM (toFir H fuel) <;> rfl
 
 /-- Readback is kept: every token the caller held and every old field reads back as before, and
-the fresh location reads back as the new constructor over the values its fields had. -/
+the fresh location reads back as the new constructor over the values its fields had (the new body
+is a constructor's or an array's, not a natural's leaf cell). -/
 theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal} {r : RVal}
-    (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b))
+    (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b)) (hn : natCell? .dyn b' = none)
     (hb : Balance H external (.loc l :: rest))
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
     (hr : reuseCell H l b' = some (r, H')) :
@@ -315,7 +316,7 @@ theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b
           exact lt_size_of_dynCount (by omega)
         · exact Nat.lt_trans ((hok l 1 .dyn b hc).2.2.2.2 k hm) hl
       rw [toFir_stable hok k (H.size + 1 + 1) (by omega), toFir_stable hok k (H.size + 1) (by omega)]
-  · simp only [Heap.value?, hsize, toFir, reusedHeap_new]
+  · simp only [Heap.value?, hsize, toFir, reusedHeap_new, hn]
     rw [toFirList_mapM]
     have hfields : ∀ vs : List RVal, refsIn l vs = 0 → refsIn H.size vs = 0 →
         vs.mapM (toFir (reusedHeap H l b') (H.size + 1)) = vs.mapM (toFir H (H.size + 1)) := by

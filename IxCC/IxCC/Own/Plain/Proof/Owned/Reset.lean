@@ -844,8 +844,14 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
       cases cell with
       | dead => simp [RVal.asCtor, hcl] at hac
       | live rc m b =>
-        simp only [RVal.asCtor, hcl, Option.some.injEq, Prod.mk.injEq] at hac
-        obtain ⟨hbkey, hbfEq⟩ := hac
+        obtain ⟨hnc, hbkey, hbfEq⟩ :
+            natCell? m b = none ∧ b.ctor.key = ctor.key ∧ b.fields = bfields := by
+          rcases Proof.asCtor_live_inv hcl hac with ⟨n, -, hpeel⟩ | ⟨hn0, hk, hf⟩
+          · exfalso
+            rcases Proof.natPeel_key hpeel with h | h
+            · exact hnz h
+            · exact hns h
+          · exact ⟨hn0, hk, hf⟩
         subst hbfEq
         by_cases hisU : rc = 1 ∧ m = .dyn
         · -- Unique in-place shell reset + deadFields dropAll
@@ -1001,7 +1007,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
           have hlive_mem : ∀ u, u ∈ liveFields → u ∈ b.fields :=
             fun _ hm => zipIdx_filterMap_mem_fst (Nat.testBit (fieldsMask fields)) hm
           have hac_loc : (RVal.loc l).asCtor K H = some (ctor.key, b.fields) := by
-            simp [RVal.asCtor, hcl, hbkey]
+            simp [RVal.asCtor, hcl, hbkey, hnc]
           have hlive_brw : ∀ u, u ∈ liveFields → BorrowVal H u :=
             fun u hm => BorrowVal.asCtor_field hac_loc (hlive_mem u hm)
           have hloc_bf : ∀ k, pre₁.localPriv k → refsIn k b.fields = 0 := fun k hk => by
@@ -1116,6 +1122,7 @@ theorem reuse_step {F : Fir.Program}
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, hct, hnz, hns, cls, slotUniq, hvc, halen, hrs, huq, Γ₂, ht, rfl⟩ := reuse_inv hreuse
   obtain ⟨hpos, hnotfl⟩ := validReuseCtor_props hvc
+  have hsc0 : ctor.nscalar = 0 := ofKey_nscalar hct
   obtain ⟨sv, hsv, hsvCase⟩ := st.rsetOk s cls slotUniq hrs
   obtain ⟨skeys, hsk, hsroots⟩ := st.slotRoots
   have hscont : Γ.rset.contains s = true := by simp [Src.NatMap.contains, hrs]
@@ -1283,7 +1290,7 @@ theorem reuse_step {F : Fir.Program}
       have h1 := hs k; have h2 := hssame k
       simp only [refsIn_append, refsIn, reduceCtorEq, ↓reduceIte] at h1 h2 ⊢; omega
     obtain ⟨hr, hb, hresult, hpreserve⟩ :=
-      evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+      evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds hsc0
     have hreach := ReachablePreserved.alloc H external { ctor, fields := vs }
     have hprivLoc : PrivPreserved H (H.alloc .rc { ctor, fields := vs }).2 pre₂.localPriv :=
       PrivPreserved.alloc (fun k hk => (pre₂.localPriv_facts hk).1)
@@ -1333,7 +1340,8 @@ theorem reuse_step {F : Fir.Program}
       refine SameRefs.balance ?_ hbal'_raw
       intro k; simp only [List.cons_append, refsIn_append, refsIn]
     have hresult : Proof.Den H' (.loc H.size) (.ctor ctor ws) := by
-      refine ReachablePreserved.reuseCell_den hcl hb_loc hrc hds (fun u hu => ?_)
+      refine ReachablePreserved.reuseCell_den hcl hb_loc hrc (natCell?_of_nscalar _ hsc0) hds
+        (fun u hu => ?_)
       cases u with
       | lit _ => exact .imm (fun _ h => by cases h)
       | ctor0 _ => exact .imm (fun _ h => by cases h)

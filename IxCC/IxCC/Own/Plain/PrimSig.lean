@@ -8,13 +8,12 @@ returned (`imm`), read (`read`) or consumed (`consume`); the result is an immedi
 value the caller owns (`fresh`) or a field of an argument not yet incremented (`borrowed`); and
 `release` says whether the primitive may free a cell.
 
-A signature replaces the rule "every argument and the result of a primitive is an immediate",
-which is true of the primitives of today (`Lam.Prim`: `Nat` and fixed-width word operations, read
-as `Nat` literals) and of no primitive over a heap value. Today's rule is the signature
-`PrimSig.scalar`, which `lamSig` gives every primitive: the checker's step under it is the old
-step (`primStep_conservative`, `Proof/Owned/PrimStep.lean`), and the semantic contract a
-signature has to meet is `PrimSig.PureSound` (`Proof/Owned/Rhs.lean`), met by `lamSig`
-(`lamSig_pureSound`). Design: `plans/ONE-PIPELINE.md`, section 3.2. -/
+A signature replaces the rule "every argument and the result of a primitive is an immediate"
+(`PrimSig.scalar`), which held while every natural was a literal below `2^63`. With `Nat`
+arbitrary precision a natural at or above `2^63` that a primitive computes is a counted leaf cell
+(`Own.natBody`, design section 4.1), so `lamSig` gives every scalar primitive `PrimSig.bigNat`:
+operands read, a `Nat`-valued result owned (`Own.Plain.evalPrim` is the meaning it is checked
+against). Design: `plans/ONE-PIPELINE.md`, sections 3.2 and 4. -/
 
 set_option autoImplicit false
 
@@ -79,8 +78,12 @@ def scalarImmResult : Lam.Prim → Bool
   | .word .. => true
   | _ => false
 
-/-- Today's primitives under today's representation (`Nat` below `2^63`, words tagged). -/
-def lamSig (_op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.scalar arity
+/-- **The signature of a scalar primitive** with `Nat` arbitrary precision (design section 4.1):
+every operand is read (it may be a natural's leaf cell); a `Nat`-valued result is owned and
+statically unique (it may be a fresh cell), a `Bool` or a word an immediate. The signature
+`PrimSig.scalar` of the earlier representation (every operand and result a literal below `2^63`)
+is no longer given: a primitive that succeeded need not have read literals. -/
+def lamSig (op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.bigNat arity (scalarImmResult op)
 
 /-- **The signatures of the array primitives** (design `Ownership.lean`, `arrSig`). An index, a
 count, an offset or a capacity is read (a `Nat`). An array is read by the operations that only
@@ -103,14 +106,17 @@ one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
 | `copySlice` | read, read, consume, read, read | fresh, unique | yes |
 | `ofList` | read | fresh, unique | no |
 | `toList` | read | fresh | no |
-| `toLimbs` | read | fresh, unique (of word immediates) | no |
-| `ofLimbs` | read | immediate (a `Nat`, while `Nat` is one) | no |
+| `toLimbs` | consume | fresh, unique (of word immediates) | yes |
+| `ofLimbs` | consume | fresh, unique (a `Nat`, which may be a natural's leaf cell, `PrimSig.bigNat`) | yes |
 
 A primitive that consumes may release (its last token of an array or of a stored value goes), so
 every consuming signature releases; the design's table gives `replicate` no release, which is
 wrong when the count is `0`. The meaning these signatures are checked against is
 `Own.Plain.evalArr` (`Semantics.lean`): `set`, `push` and `pop` of an array with one reference
-update it in place, every other array result is a copy whose elements are retained. -/
+update it in place, every other array result is a copy whose elements are retained. `toLimbs` and
+`ofLimbs` consume their operand: the runtime (`Rt/Rc/Array/Limbs.lean`) changes a cell with one
+reference from one kind to the other in place and copies a shared one; here the operand is released
+after the result is read off it. -/
 def arrSig : Src.ArrOp → PrimSig
   | .empty => { args := [.read], result := .fresh true, release := false }
   | .replicate => { args := [.read, .consume], result := .fresh true, release := true }
@@ -125,8 +131,8 @@ def arrSig : Src.ArrOp → PrimSig
     { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true }
   | .ofList => { args := [.read], result := .fresh true, release := false }
   | .toList => { args := [.read], result := .fresh false, release := false }
-  | .toLimbs => { args := [.read], result := .fresh true, release := false }
-  | .ofLimbs => { args := [.read], result := .imm, release := false }
+  | .toLimbs => { args := [.consume], result := .fresh true, release := true }
+  | .ofLimbs => { args := [.consume], result := .fresh true, release := true }
 
 /-- A signature lists one use per argument of the operation. -/
 theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by

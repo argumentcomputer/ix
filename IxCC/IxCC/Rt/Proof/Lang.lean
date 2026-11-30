@@ -296,8 +296,11 @@ theorem natWords_rel {T : Tables} {Pw : List Word} :
 
 /-! ## The observation bridge -/
 
-theorem toFir_lit {H : Own.Heap} {k : Nat} {v : Own.RVal} {l : Lam.Lit} (h : Own.toFir H k v = some (.lit l)) :
-    v = .lit l := by
+/-- A value that reads back as a literal is that literal, in a heap of static cells (the immortal
+route's; a natural's leaf cell, which reads back as its literal, is counted). -/
+theorem toFir_lit {H : Own.Heap} {k : Nat} {v : Own.RVal} {l : Lam.Lit}
+    (hst : ∀ ℓ r m b, H.cell? ℓ = some (.live r m b) → m = .static)
+    (h : Own.toFir H k v = some (.lit l)) : v = .lit l := by
   cases v with
   | lit l' => simp only [Own.toFir, Option.some.injEq, Fir.Val.lit.injEq] at h; rw [h]
   | ctor0 c => simp [Own.toFir] at h
@@ -308,7 +311,9 @@ theorem toFir_lit {H : Own.Heap} {k : Nat} {v : Own.RVal} {l : Lam.Lit} (h : Own
     | succ k =>
       simp only [Own.toFir] at h
       split at h
-      · simp at h
+      · next r m b hc =>
+        rw [hst ℓ r m b hc] at h
+        simp at h
       · cases h
 
 theorem obsList_nil {fs : List Fir.Val} (h : Fir.obsList fs = some []) : fs = [] := by
@@ -387,8 +392,9 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
     simp only [Own.toFir, Own.Heap.cell?] at hfv
     split at hfv
     · rename_i rc mode b hcell
-      obtain ⟨fs, hfs, rfl⟩ := Option.map_eq_some_iff.1 hfv
       obtain ⟨-, hca, -, -⟩ := hA.cell hv hcell
+      simp only [Own.natCell?_of_table (m := mode) hca.ctor.table] at hfv
+      obtain ⟨fs, hfs, rfl⟩ := Option.map_eq_some_iff.1 hfv
       have hlen := toFirList_length hfs
       simp only [Fir.obsV] at ho
       split at ho
@@ -686,8 +692,9 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
         simp only [Own.toFir, Own.Heap.cell?] at hfv
         split at hfv
         · rename_i rc mode b hcell
-          obtain ⟨fvs, hfvs, rfl⟩ := Option.map_eq_some_iff.1 hfv
           obtain ⟨-, hca, -, -⟩ := hA.cell hv hcell
+          simp only [Own.natCell?_of_table (m := mode) hca.ctor.table] at hfv
+          obtain ⟨fvs, hfvs, rfl⟩ := Option.map_eq_some_iff.1 hfv
           have hlen_fvs := toFirList_length hfvs
           simp only [Fir.obsV] at ho
           split at ho

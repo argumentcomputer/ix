@@ -147,13 +147,14 @@ theorem Allocated.srcApart {mem : Memory} {ctx base bump limit : Word} {lists : 
 
 theorem StaticApart.srcApart {mem : Memory} {ctx base bump limit : Word}
     {lists : Nat → List Word} (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word}
-    {k : ElemKind} {cap : Nat} (hs : StaticApart ctx limit a k cap) :
+    {k : ElemKind} {cap : Nat} (hs : StaticApart ctx base limit a k cap) :
     SrcApart ctx base bump limit lists a (arrayPayloadOffset + k.bytes * cap) :=
   ⟨fun x h1 h2 => hs.not_allocBytes halloc x ⟨h1, h2⟩, fun b n _ hb1 hb2 => by
     have hcb := halloc.context_before
     have hcl := halloc.context_lower
     unfold StaticApart at hs
-    rcases hs with hs | hs
+    rcases hs with hs | ⟨hs1, hs2⟩ | hs
+    · left; omega
     · left; omega
     · right; omega⟩
 
@@ -705,7 +706,7 @@ theorem copySlice_packed_static {P : Program} {fn : FunId} {t : Fns} {w : X86.Wi
     (halloc : ArrayAllocator mem ctx base bump limit lists)
     {s d : Word} {spanS : Nat} {ys zs : List Word} {cap : Nat}
     (hs : RunSrc mem s spanS (.packed w) ys) (hsA : SrcApart ctx base bump limit lists s spanS)
-    (hd : StaticArrCell mem d cap (.packed w) zs) (hap : StaticApart ctx limit d (.packed w) cap)
+    (hd : StaticArrCell mem d cap (.packed w) zs) (hap : StaticApart ctx base limit d (.packed w) cap)
     {srcOff destOff len : Nat} (ho1 : srcOff < 2 ^ 64) (ho3 : destOff < 2 ^ 64)
     (ho4 : len < 2 ^ 64)
     (hN : csNew ys.length zs.length srcOff destOff len ≤ (ElemKind.packed w).maxCap)

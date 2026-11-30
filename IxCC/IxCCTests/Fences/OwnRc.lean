@@ -214,3 +214,14 @@ import IxCC.Own.Rc.Release
 
 /-- info: 'IxCC.Own.Rc.SameBodies.refl' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Own.Rc.SameBodies.refl
+
+/-! Modes of live cells (a natural's leaf cell is counted). -/
+
+/-- info: 'IxCC.Own.Rc.SameModes.refl' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Own.Rc.SameModes.refl
+
+/-- info: 'IxCC.Own.Rc.sameModes_set' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Rc.sameModes_set
+
+/-- info: 'IxCC.Own.Rc.changeCount_sameModes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Rc.changeCount_sameModes

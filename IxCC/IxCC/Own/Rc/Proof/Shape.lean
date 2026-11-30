@@ -75,7 +75,7 @@ theorem bodyOk_of_den {H : Heap} {b : Body} {ws : List Fir.Val}
       · exact ⟨_, h⟩
       · exact ih v hm
   obtain ⟨w, hw⟩ := hfields (.loc k) hk
-  obtain ⟨rc, m, body, values, hc, _, _⟩ := Proof.den_loc hw
+  obtain ⟨rc, m, body, hc⟩ := Proof.den_loc_live hw
   exact Proof.cell?_some hc
 
 theorem releaseOne_heapOk {H H' : Heap} {v : RVal} {pending pending' : List RVal}

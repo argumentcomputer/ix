@@ -49,10 +49,19 @@ theorem checkCode_bind_of {Δ : JCtx} {Γ Γ' : Ctx} {x : Var} {r : Fir.Rhs} {k 
     {ctors : List Lam.CtorInfo} {known : Lam.Known}
     (hk : Γ.known x = false) (hb : bindCtx Γ x r .leaf .leaf ctors = .ok Γ')
     (hc : checkCode Δ Γ' k .leaf .leaf false ctors known = .ok ())
-    (hr : r.isArrPrim = false := by rfl) :
+    (hr : rhsIsPrim r = false := by rfl) :
     checkCode Δ Γ (.bind x r k) .leaf .leaf false ctors known = .ok () := by
   simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte]
   rw [bindStep_eq_bindCtx _ _ _ _ _ _ hr, hb]
+  exact hc
+
+theorem checkCode_bindStep_of {Δ : JCtx} {Γ Γ' : Ctx} {x : Var} {r : Fir.Rhs} {k : Code}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known}
+    (hk : Γ.known x = false) (hb : bindStep Γ x r .leaf .leaf ctors = .ok Γ')
+    (hc : checkCode Δ Γ' k .leaf .leaf false ctors known = .ok ()) :
+    checkCode Δ Γ (.bind x r k) .leaf .leaf false ctors known = .ok () := by
+  simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte]
+  rw [hb]
   exact hc
 
 theorem checkCode_jp_of {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured : List Var}
@@ -536,37 +545,41 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
         exact lowerCode_checks functions k
           ((canon_bindImmUniq h hx' h.shape h.immIn _ (h.nextImmOf x _ rfl)).setProj x y c i) hk hfk
     | prim op args =>
+      -- `lamSig`: the operands are read; a `Bool` or word result is an immediate, a `Nat` result
+      -- owned and statically unique, which the producer drops at the terminal
       have hall := rhsIn_args hr
-      have hargs : ∀ y, y ∈ argVars args → y ∈ live := argVars_sub_live hall
       have hknown := shape_unknown h.shape hx' hxi
       have hneed : Γ.needArgs args = .ok () :=
         needArgs_ok (fun z hz => h.avail (all_argIn_var hall z hz))
       have hna : op.isArr = false := hra
-      have hb : bindCtx Γ x (.prim op args) .leaf .leaf ctors =
-          .ok ((Ctx.immArgs Γ (List.replicate args.length true) args).setImmUniq x) := by
-        simp only [bindCtx, hneed, primImmArgs_eq] <;> rfl
+      have hsig := primSig_of_not_arr ctors hna args.length
+      have hstep : primStep Γ (lamSig op args.length) x args =
+          .ok (bindResult Γ x (lamSig op args.length).result) := by
+        rw [primStep_noConsume Γ x args (fun u hu => by
+          simp only [lamSig, PrimSig.bigNat] at hu
+          rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)]
+        simp only [lamSig, PrimSig.bigNat, hneed, markImm_replicate_read, Bool.false_eq_true,
+          ↓reduceIte] <;> rfl
       simp only [lowerCode]
-      refine checkCode_bind_of hknown hb ?_ hna
-      have hs₂' : Shape (Ctx.immArgs Γ (List.replicate args.length true) args)
-          (fun y => decide (y ∈ argVars args) || Γ.isImm y)
-          (fun z => if z ∈ live ∧ (decide (z ∈ argVars args) || Γ.isImm z) = false then 1 else 0)
-          (· ∈ live) := by
-        refine (shape_immArgs args h.shape).congrI (fun z => rfl) (fun z => ?_)
-        by_cases ha : z ∈ argVars args
-        · simp [ha]
-        · simp [ha]
-      have hI : ∀ z, (decide (z ∈ argVars args) || Γ.isImm z) = true → z ∈ live := by
-        intro z hz
-        simp only [Bool.or_eq_true, decide_eq_true_eq] at hz
-        rcases hz with hz | hz
-        · exact hargs z hz
-        · exact h.immIn z hz
-      refine lowerCode_checks functions k (canon_bindImmUniq h hx' hs₂' hI _ (fun z hz => ?_)) hk hfk
-      simp only [nextImm, List.mem_append, List.mem_singleton] at hz
-      rcases hz with (hz | hz) | hz
-      · left; simp [h.immSub z hz]
-      · left; simp [hz]
-      · right; exact hz
+      cases hsi : scalarImmResult op with
+      | true =>
+        have hb : bindStep Γ x (.prim op args) .leaf .leaf ctors = .ok (Γ.setImmUniq x) := by
+          show primStep Γ (primSig ctors op args.length) x args = _
+          rw [hsig, hstep]
+          simp [lamSig, PrimSig.bigNat, hsi, bindResult]
+        refine checkCode_bindStep_of hknown hb ?_
+        rw [show nextImm imm x (.prim op args) = imm ++ [x] by simp [nextImm, hna, hsi]]
+        exact lowerCode_checks functions k
+          (canon_bindImmUniq h hx' h.shape h.immIn _ (h.immNext x true)) hk hfk
+      | false =>
+        have hb : bindStep Γ x (.prim op args) .leaf .leaf ctors = .ok (Γ.addUniqOwn x) := by
+          show primStep Γ (primSig ctors op args.length) x args = _
+          rw [hsig, hstep]
+          simp [lamSig, PrimSig.bigNat, hsi, bindResult]
+        refine checkCode_bindStep_of hknown hb ?_
+        rw [show nextImm imm x (.prim op args) = imm by simp [nextImm, hna, hsi]]
+        exact lowerCode_checks functions k
+          (canon_bindUniqOwn h hx' h.shape h.immIn imm h.immSub) hk hfk
   | .jp j ps rec body k, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeOk, Bool.and_eq_true, decide_eq_true_eq] at hs
     obtain ⟨⟨⟨_, hf⟩, hb⟩, hk⟩ := hs

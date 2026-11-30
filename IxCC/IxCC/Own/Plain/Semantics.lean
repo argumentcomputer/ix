@@ -95,6 +95,11 @@ def evalAction (ρ : Own.Env) (H : Own.Heap) : Action → Result Own.Heap
     | some v => Result.ofOption (Rc.dropAll H [v])
     | none => .stuck
 
+/-- **A natural as a value under reference counting**: the literal below `Own.natCellMin`,
+otherwise a fresh leaf cell with one reference. -/
+def placeNat (H : Own.Heap) (n : Nat) : Own.RVal × Own.Heap :=
+  if n < Own.natCellMin then (.lit (.nat n), H) else H.alloc .rc (Own.natBody n)
+
 /-! ## Array primitives under reference counting
 
 An array is a cell under `Fir.arrInfo n` holding its `n` elements, or the field-less immediate
@@ -103,7 +108,7 @@ fields). An array primitive computes `Src.ArrOp.eval` over the heap's arrays (`O
 `Own.arrStep` does), then (`evalArr`):
 * a result that is an argument value or an element (`get`'s element, `size`'s `Nat`, `toList`'s
   `□`) is returned as it is: `get`'s element is borrowed from the array (`arrSig`), not
-  incremented;
+  incremented; `ofLimbs`'s natural is placed as a scalar primitive's is (`placeVal`, `placeNat`);
 * the empty array is the immediate;
 * a nonempty array is a fresh cell with one reference whose elements are retained:
   - **in place** when the primitive is `set`, `push` or `pop` of a cell with one reference
@@ -191,11 +196,19 @@ def placeArr (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
     | some (l, removed) => placeInPlace H us l removed
     | none => placeCopy H op vs us
 
+/-- A result of an array primitive that is not an array: a natural from `ofLimbs` is placed as
+`placeNat` places a primitive's natural (a fresh leaf cell at or above `Own.natCellMin`); `size`'s
+natural (below `2^26`), `toList`'s `□` and `get`'s element are returned as they are. -/
+def placeVal (H : Own.Heap) (op : Src.ArrOp) (u : Own.RVal) : Own.RVal × Own.Heap :=
+  match op, u with
+  | .ofLimbs, .lit (.nat n) => placeNat H n
+  | _, _ => (u, H)
+
 /-- **An array primitive under reference counting**, on the argument values `vs`. -/
 def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal) : Result (Own.RVal × Own.Heap) :=
   match op.eval (Own.pmodel H) (vs.map .val) with
   | .ok (.val u) =>
-    Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·))
+    Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (placeVal · op u))
   | .ok (.arr ps) =>
     match pvals ps with
     | some us => placeArr H op vs us
@@ -222,11 +235,6 @@ def natArgsIn (H : Own.Heap) : List Own.RVal → Option (List Nat)
     | some n, some ns => some (n :: ns)
     | _, _ => none
 
-/-- **A natural as a value under reference counting**: the literal below `Own.natCellMin`,
-otherwise a fresh leaf cell with one reference. -/
-def placeNat (H : Own.Heap) (n : Nat) : Own.RVal × Own.Heap :=
-  if n < Own.natCellMin then (.lit (.nat n), H) else H.alloc .rc (Own.natBody n)
-
 /-- **A scalar primitive under reference counting**, on the argument values `vs`. -/
 def evalPrim (T : Own.Tables) (H : Own.Heap) (p : Lam.Prim) (vs : List Own.RVal) :
     Result (Own.RVal × Own.Heap) :=
@@ -241,8 +249,8 @@ def evalPrim (T : Own.Tables) (H : Own.Heap) (p : Lam.Prim) (vs : List Own.RVal)
     | none => .stuck
   | none => .stuck
 
-/-- A right-hand side other than a call: an array primitive by `evalArr`, every other one by
-`Own.evalRhs` under the reference-counted policy. -/
+/-- A right-hand side other than a call: an array primitive by `evalArr`, any other primitive by
+`evalPrim`, every other right-hand side by `Own.evalRhs` under the reference-counted policy. -/
 def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs) :
     Result (Own.RVal × Own.Heap) :=
   match r with
@@ -250,21 +258,24 @@ def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs) :
     match Own.evalArgs ρ args with
     | some vs => evalArr H op vs
     | none => .stuck
+  | .prim op args =>
+    match Own.evalArgs ρ args with
+    | some vs => evalPrim T H op vs
+    | none => .stuck
   | r => Own.evalRhs .rc T ρ H (match r with
     | .ctor c args => .alloc c args .shared
     | .proj x c i => .proj x c i
     | _ => .fir r)
 
-/-- Every right-hand side but an array primitive is `Own.evalRhs`'s, under the reference-counted
-policy. -/
-theorem evalRhs_of_not_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : Fir.Rhs}
-    (hr : r.isArrPrim = false) :
+/-- Every right-hand side but a primitive is `Own.evalRhs`'s, under the reference-counted policy. -/
+theorem evalRhs_of_not_prim (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : Fir.Rhs}
+    (hr : ∀ op args, r ≠ .prim op args) :
     evalRhs T ρ H r = Own.evalRhs .rc T ρ H (match r with
       | .ctor c args => .alloc c args .shared
       | .proj x c i => .proj x c i
       | _ => .fir r) := by
   cases r with
-  | prim op args => cases op <;> first | rfl | cases hr
+  | prim op args => exact absurd rfl (hr op args)
   | _ => rfl
 
 theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (op : Src.ArrOp)
@@ -273,6 +284,15 @@ theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (op : Src.Arr
       (Result.ofOption (Own.evalArgs ρ args)).bind (evalArr H op) := by
   simp only [evalRhs]
   cases Own.evalArgs ρ args <;> rfl
+
+/-- A scalar primitive is `evalPrim`'s. -/
+theorem evalRhs_prim (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {op : Lam.Prim}
+    (hop : op.isArr = false) (args : List Fir.Arg) :
+    evalRhs T ρ H (.prim op args) =
+      (Result.ofOption (Own.evalArgs ρ args)).bind (evalPrim T H op) := by
+  cases op with
+  | arr _ => cases hop
+  | _ => simp only [evalRhs]; cases Own.evalArgs ρ args <;> rfl
 
 structure JEntry where
   id : JoinId

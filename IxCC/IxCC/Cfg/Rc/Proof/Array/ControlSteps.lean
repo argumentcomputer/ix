@@ -643,11 +643,13 @@ theorem arr_compatible_dispatches {T : Rt.Lower.Tables} {H : Own.Heap}
         cases c0 with
         | dead => simp [h0] at hac
         | live rc m b =>
-          simp only [h0, Option.some.injEq, Prod.mk.injEq] at hac
+          have hne := hheap.ne_natInfo ℓ rc m b h0
+          simp only [h0, Own.natCell?_of_ctor_ne hne, Option.some.injEq, Prod.mk.injEq] at hac
           obtain ⟨rfl, _⟩ := hac
           have hneB : (b.ctor.key == .arr) = false := beq_false_of_ne hneArr
           rw [hHmask_cell, h0]
-          exact ⟨[], by simp only [Option.map_some, maskCell, hneB, Bool.false_eq_true, ↓reduceIte]⟩
+          exact ⟨[], by simp only [Option.map_some, maskCell, hneB, Bool.false_eq_true, ↓reduceIte,
+            Own.natCell?_of_ne _ hne]⟩
   obtain ⟨fs', hacM⟩ := hacMask
   have hdisM := compatible_dispatches hpins hok hvalOk hHmask_ok hacM hsel
   have haccIff : ∀ k, Accepts T H k v ↔ Accepts T Hmask k v := by
@@ -668,7 +670,9 @@ theorem arr_compatible_dispatches {T : Rt.Lower.Tables} {H : Own.Heap}
             cases hEq
             have hcell' : H.cell? ℓ = some (.live rc m b) := hcell
             have hneB : (b.ctor.key == .arr) = false := by
-              simp only [Own.RVal.asCtor, hcell', Option.some.injEq, Prod.mk.injEq] at hac
+              simp only [Own.RVal.asCtor, hcell',
+                Own.natCell?_of_ctor_ne (hheap.ne_natInfo ℓ rc m b hcell'), Option.some.injEq,
+                Prod.mk.injEq] at hac
               exact beq_false_of_ne (hac.1.symm ▸ hneArr)
             refine ⟨ℓ, rc, m, { ctor := b.ctor, fields := [] }, rfl, ?_, htag⟩
             show Hmask.cell? ℓ = _
@@ -713,7 +717,8 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
     {ℓ : Nat} (hv : ρ.get? x = some (.loc ℓ)) {c : Key.CtorKey} {fs : List Own.RVal}
     (hac : (Own.RVal.loc ℓ).asCtor T.known H = some (c, fs))
     {e : Cfg.Edge} (hsel : Cfg.selectEdge c alts d = some e)
-    (hdis : Dispatches T H (.loc ℓ) alts) (hneArr : c ≠ .arr) :
+    (hdis : Dispatches T H (.loc ℓ) alts) (hneArr : c ≠ .arr)
+    (hnc : ∀ l r m b, H.cell? l = some (.live r m b) → Own.natCell? m b = none) :
     ∃ pe le ρl', EdgeOk C f T e pe ∧ e.back = decide (e.target ≤ src) ∧
       resolveEdge f off starts pe = .ok le ∧
       ReachesEdge lp fn F mem ctx rest (off + st.cur)
@@ -770,7 +775,7 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
     simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
     split at hac
     · rename_i rc mode b hcell
-      simp only [Option.some.injEq, Prod.mk.injEq] at hac
+      simp only [hnc ℓ rc mode b hcell, Option.some.injEq, Prod.mk.injEq] at hac
       obtain ⟨rfl, -⟩ := hac
       have hcell' : H.cell? ℓ = some (.live rc mode b) := hcell
       obtain ⟨rfl, _⟩ := hready.idle.placed ℓ rc mode b hcell'
@@ -779,6 +784,8 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
       cases hlc with
       | arr hctorArr _ _ _ _ _ =>
         exfalso; exact hneArr (by rw [hctorArr]; rfl)
+      | nat _ hb _ =>
+        exfalso; exact hneArr (by rw [hb]; rfl)
       | ctor _ _ hcellAt =>
         rw [equal] at hcellAt
         have heven := live_pointer_even hcellAt
@@ -802,7 +809,7 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
               have h0 := and_one_toNat (ctor0Word t)
               rw [heven] at h0; simp at h0; omega
             · intro hpc
-              have hAcc := (hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell])).2 hpc
+              have hAcc := (hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell, hnc ℓ rc _ b hcell'])).2 hpc
               obtain ⟨k, e'⟩ := q
               cases k with
               | imm w => simp only at hk; simp only [Accepts, hk, valWord] at hAcc; cases hAcc
@@ -813,7 +820,7 @@ theorem arr_dynamic_switch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Progr
             refine pick_tests hR (link_tests (g := cellTest) (fun _ _ _ h => cellTest_snd h)
               (fun p q hpq => ?_) hrelM) hddF hsel
             obtain ⟨⟨hk, -, -⟩, hp, hq⟩ := hpq
-            have hiff := hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell])
+            have hiff := hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell, hnc ℓ rc _ b hcell'])
             rw [← hiff]
             obtain ⟨k, e'⟩ := q
             simp only at hk
@@ -973,6 +980,7 @@ theorem arr_switch_reaches {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
         obtain ⟨pe, le, targetEnv, h1, h2, h3, h4, h5, _⟩ :=
           arr_dynamic_switch hF held lowering0 labels opened (Grows.refl _) extension
             ready frame.words fresh materialized lookup constructor selected hdis hneArr
+            compatibleHeap.noNat
         exact ⟨pe, le, targetEnv, h1, h2, h3, h4, h5⟩
       · have hvalOk : ValueCtorOk (arrTablesOf P pairs) value := by
           have hok := frame.compatible x value lookup materialized

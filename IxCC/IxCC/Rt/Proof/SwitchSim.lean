@@ -258,10 +258,11 @@ theorem switch_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F
       simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
       split at hac
       · rename_i rc mode b hcell
-        simp only [Option.some.injEq, Prod.mk.injEq] at hac
-        obtain ⟨rfl, -⟩ := hac
         obtain ⟨bump, limit, hA⟩ := hheap
         obtain ⟨-, hcellAt, -, hhi⟩ := hA.cell hrel hcell
+        simp only [Own.natCell?_of_table (m := mode) hcellAt.ctor.table, Option.some.injEq,
+          Prod.mk.injEq] at hac
+        obtain ⟨rfl, -⟩ := hac
         have hlim := hA.limitLt
         have hbl := hA.bumpLe
         have heven : wx &&& 1 = 0 := even_and (by have := hcellAt.aligned; omega)
@@ -288,7 +289,7 @@ theorem switch_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F
               simp at h0
               omega
             · intro hpc
-              have hAcc := (hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell])).2 hpc
+              have hAcc := (hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell, Own.natCell?_of_table (m := mode) hcellAt.ctor.table])).2 hpc
               obtain ⟨k, e'⟩ := q
               cases k with
               | imm w => simp only at hk; simp only [Accepts, hk, valWord] at hAcc; cases hAcc
@@ -299,7 +300,7 @@ theorem switch_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F
             refine pick_tests hR (link_tests (g := cellTest) (fun _ _ _ h => cellTest_snd h)
               (fun p q hpq => ?_) hrelM) hddF hsel
             obtain ⟨⟨hk, -, -⟩, hp, hq⟩ := hpq
-            have hiff := hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell])
+            have hiff := hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell, Own.natCell?_of_table (m := mode) hcellAt.ctor.table])
             rw [← hiff]
             obtain ⟨k, e'⟩ := q
             simp only at hk

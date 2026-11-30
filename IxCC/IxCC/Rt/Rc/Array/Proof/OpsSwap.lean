@@ -216,7 +216,7 @@ theorem swap_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {cap : Nat}
     {xs : List Word} (h : StaticArrCell mem a cap (.packed w) xs)
-    (hap : StaticApart ctx limit a (.packed w) cap) {i j : Nat} (hi : i < xs.length)
+    (hap : StaticApart ctx base limit a (.packed w) cap) {i j : Nat} (hi : i < xs.length)
     (hj : j < xs.length) (hn : xs.length ≤ (ElemKind.packed w).maxCap)
     (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
@@ -374,7 +374,7 @@ theorem swap_static_boxed {P : Program} {fn : FunId} {t : Fns}
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {cap : Nat}
     {xs : List Word} (h : StaticArrCell mem a cap .boxed xs)
-    (hap : StaticApart ctx limit a .boxed cap) {i j : Nat} (hi : i < xs.length)
+    (hap : StaticApart ctx base limit a .boxed cap) {i j : Nat} (hi : i < xs.length)
     (hj : j < xs.length) (hn : xs.length ≤ ElemKind.boxed.maxCap)
     (hroom : AllocRoom bump limit lists .boxed xs.length) {mem0 : Memory}
     (hincs : IncAll mem xs mem0)

@@ -135,7 +135,8 @@ theorem proj_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {D
         simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
         split at hac
         · rename_i rc mode b hcell
-          simp only [Option.some.injEq, Prod.mk.injEq] at hac
+          simp only [Own.natCell?_of_table (m := mode) (cell_notNat hheap hrel hcell).2.2.ctor.table,
+            Option.some.injEq, Prod.mk.injEq] at hac
           obtain ⟨rfl, -⟩ := hac
           exact absurd hs (cell_notNat hheap hrel hcell).2.1
         · simp at hac
@@ -177,7 +178,8 @@ theorem proj_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {D
         simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
         split at hac
         · rename_i rc mode b hcell
-          simp only [Option.some.injEq, Prod.mk.injEq] at hac
+          simp only [Own.natCell?_of_table (m := mode) (cell_notNat hheap hrel hcell).2.2.ctor.table,
+            Option.some.injEq, Prod.mk.injEq] at hac
           exact ⟨ℓ, rc, mode, b, rfl, hcell, hac.2.symm⟩
         · simp at hac
     obtain ⟨ℓ, rc, mode, b, rfl, hcl, rfl⟩ := hcell

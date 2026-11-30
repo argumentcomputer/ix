@@ -57,7 +57,7 @@ theorem checkCode_bind {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {known : Lam.Known}
     (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known = .ok ())
-    (hr : r.isArrPrim = false := by rfl) :
+    (hr : rhsIsPrim r = false := by rfl) :
     ∃ Γ', bindCtx Γ x r borrows uniqs ctors = .ok Γ' ∧
       checkCode Δ Γ' k borrows uniqs retUniq ctors known = .ok () := by
   obtain ⟨Γ', hb, hk⟩ := checkCode_bindStep h

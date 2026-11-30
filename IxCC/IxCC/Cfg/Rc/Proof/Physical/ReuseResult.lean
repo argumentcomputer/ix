@@ -1060,8 +1060,10 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
           obtain ⟨hmDyn, _, _, _⟩ := heap.ready.idle.live.cell l rcCell mode b hcl
           subst hmDyn
           -- Derive `b.ctor = ctor` from `heap.compatible` + `hct`!
+          have hnc : Own.natCell? .dyn b = none :=
+            Own.natCell?_of_table (heap.compatible l rcCell .dyn b hcl).1.table
           have hbkey : b.ctor.key = ctor.key := by
-            simp only [RVal.asCtor, hcl, Option.some.injEq, Prod.mk.injEq] at hac
+            simp only [RVal.asCtor, hcl, hnc, Option.some.injEq, Prod.mk.injEq] at hac
             exact hac.1
           have hbctor : b.ctor = ctor := by
             have hbc := (heap.compatible l rcCell .dyn b hcl).1.table
@@ -1222,7 +1224,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                   have hmem : u ∈ b.fields := Own.Plain.zipIdx_filterMap_mem_fst (Nat.testBit mask) hu
                   exact Own.Plain.BorrowVal.asCtor_field (parent := .loc l)
                     (show RVal.asCtor F.known H (.loc l) = some (b.ctor.key, b.fields) by
-                      simp [RVal.asCtor, hcl]) hmem
+                      simp [RVal.asCtor, hcl, hnc]) hmem
                 obtain ⟨H₁', hi'', hb₁', _, _, _⟩ := Own.Plain.incList_sound (P := fun _ => False) _
                   before.owned.counts hliveBrw (fun _ h => False.elim h) (fun _ h => False.elim h)
                 rw [hi] at hi''; cases hi''

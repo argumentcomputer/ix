@@ -23,7 +23,8 @@ theorem dynamic_switch {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat
     (hheap : Gen.HeapLive H addresses mem) (hρ : FusedWords addresses D sup ρ ρl) (hsup : sup ≤ st.fresh) (hxD : ¬ D x)
     {ℓ : Nat} (hv : ρ.get? x = some (.loc ℓ)) {c : Key.CtorKey} {fs : List Own.RVal}
     (hac : (Own.RVal.loc ℓ).asCtor T.known H = some (c, fs)) {e : Cfg.Edge} (hsel : Cfg.selectEdge c alts d = some e)
-    (hdis : Dispatches T H (.loc ℓ) alts) :
+    (hdis : Dispatches T H (.loc ℓ) alts)
+    (hnc : ∀ l r m b, H.cell? l = some (.live r m b) → Own.natCell? m b = none) :
     ∃ pe le ρl', EdgeOk C f T e pe ∧ e.back = decide (e.target ≤ src) ∧ resolveEdge f off starts pe = .ok le ∧
       ReachesEdge lp fn F mem ctx rest (off + st.cur) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest)
         le ρl' ∧ FusedWords addresses D sup ρ ρl' ∧ ∀ y, y < sup → ρl'[y]? = ρl[y]? := by
@@ -85,7 +86,7 @@ theorem dynamic_switch {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat
     simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
     split at hac
     · rename_i rc mode b hcell
-      simp only [Option.some.injEq, Prod.mk.injEq] at hac
+      simp only [hnc ℓ rc mode b hcell, Option.some.injEq, Prod.mk.injEq] at hac
       obtain ⟨rfl, -⟩ := hac
       obtain ⟨_, address, placed, hcellAt⟩ := hheap.cell ℓ rc mode b hcell
       have equal : address = wx := Option.some.inj (placed.symm.trans hrel)
@@ -114,7 +115,7 @@ theorem dynamic_switch {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat
             simp at h0
             omega
           · intro hpc
-            have hAcc := (hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell])).2 hpc
+            have hAcc := (hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell, hnc ℓ rc mode b hcell])).2 hpc
             obtain ⟨k, e'⟩ := q
             cases k with
             | imm w => simp only at hk; simp only [Accepts, hk, valWord] at hAcc; cases hAcc
@@ -125,7 +126,7 @@ theorem dynamic_switch {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {fn : Nat
           refine pick_tests hR (link_tests (g := cellTest) (fun _ _ _ h => cellTest_snd h)
             (fun p q hpq => ?_) hrelM) hddF hsel
           obtain ⟨⟨hk, -, -⟩, hp, hq⟩ := hpq
-          have hiff := hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell])
+          have hiff := hdis.2 p hp b.ctor.key b.fields (by simp [Own.RVal.asCtor, Own.Heap.cell?, hcell, hnc ℓ rc mode b hcell])
           rw [← hiff]
           obtain ⟨k, e'⟩ := q
           simp only at hk
@@ -177,6 +178,7 @@ theorem dynamic_switch_checked {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {
         le ρl' ∧ FusedWords addresses D sup ρ ρl' ∧ ∀ y, y < sup → ρl'[y]? = ρl[y]? := by
   exact dynamic_switch hF hH hrun hl ho hg hC hheap hρ hsup hxD hv hac hsel
     (compatible_dispatches pins accepted (by trivial) compatible hac hsel)
+    (fun l r m b hc => Own.natCell?_of_table (compatible l r m b hc).1.table)
 
 
 

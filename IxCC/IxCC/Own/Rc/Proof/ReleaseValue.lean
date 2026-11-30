@@ -133,7 +133,7 @@ theorem releaseOne_value {H H' : Heap} {external : Nat → Nat}
             | succ rc =>
               simp only [releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
               obtain ⟨rfl, rfl⟩ := hop
-              exact value_sameBodies (sameBodies_set hc) root
+              exact value_sameBodies (sameBodies_set hc) (sameModes_set hc) root
   | lit l | ctor0 l =>
     simp only [releaseOne, Option.some.injEq, Prod.mk.injEq] at hop
     obtain ⟨rfl, rfl⟩ := hop
