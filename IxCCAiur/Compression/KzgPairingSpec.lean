@@ -8653,13 +8653,29 @@ private theorem addCarry55_spec' {x y cin : Nat} (hx : x < radix55) (hy : y < ra
     (addCarry55 x y cin).lo < radix55 ∧ (addCarry55 x y cin).carry ≤ 1 ∧
     (addCarry55 x y cin).lo + radix55 * (addCarry55 x y cin).carry = x + y + cin := by
   unfold addCarry55; dsimp only
-  split <;> dsimp only <;> refine ⟨?_, ?_, ?_⟩ <;> omega
+  have hs : x + y + cin < radix55 * 2 := by omega
+  have hq := Nat.div_lt_of_lt_mul hs
+  exact ⟨Nat.mod_lt _ (by decide), by omega, Nat.mod_add_div _ _⟩
 
 private theorem subBorrow55_spec {x y bin : Nat} (hx : x < radix55) (hy : y < radix55) (hb : bin ≤ 1) :
     (subBorrow55 x y bin).lo < radix55 ∧ (subBorrow55 x y bin).borrow ≤ 1 ∧
     (subBorrow55 x y bin).lo + y + bin = x + radix55 * (subBorrow55 x y bin).borrow := by
   unfold subBorrow55; dsimp only
-  split <;> dsimp only <;> refine ⟨?_, ?_, ?_⟩ <;> omega
+  have hR : 0 < radix55 := by decide
+  by_cases h : x < y + bin
+  · have ht : x + radix55 - (y + bin) < radix55 := by omega
+    rw [Nat.mod_eq_of_lt ht, Nat.div_eq_of_lt ht]
+    exact ⟨ht, by omega, by omega⟩
+  · have hlt : x + radix55 - (y + bin) < radix55 * 2 := by omega
+    have h1 := Nat.div_lt_of_lt_mul hlt
+    have h2 : 1 ≤ (x + radix55 - (y + bin)) / radix55 :=
+      (Nat.le_div_iff_mul_le hR).mpr (by omega)
+    have hq : (x + radix55 - (y + bin)) / radix55 = 1 := by omega
+    have hm : (x + radix55 - (y + bin)) % radix55 = x - (y + bin) := by
+      have := Nat.mod_add_div (x + radix55 - (y + bin)) radix55
+      rw [hq] at this; omega
+    rw [hm, hq]
+    exact ⟨by omega, by omega, by omega⟩
 
 private theorem horner_add7_step {R lo c a b cin S X Y : Nat}
     (hstep : lo + R * c = a + b + cin) (hrest : S = X + Y + c) :
@@ -8905,7 +8921,7 @@ theorem fq7Mul_spec {a b : FqLimb7} (ha : fq7Canonical a = true) (hb : fq7Canoni
     fq7Canonical (fq7Mul a b) = true ∧
     ofFqLimb7 (fq7Mul a b) = fqMulMod bls12381Fp (ofFqLimb7 a) (ofFqLimb7 b) := by
   unfold fq7Mul fq7MulDivMod fqMulMod
-  simp only [ha, hb, ↓reduceIte]
+  simp only [ha, hb, ↓reduceIte, ofFqLimb7_bls12381Fp7']
   have hmodLt : (ofFqLimb7 a * ofFqLimb7 b) % bls12381Fp < bls12381Fp :=
     Nat.mod_lt _ bls12381Fp_pos'
   refine ⟨fq7Canonical_toFqLimb7 hmodLt, ?_⟩

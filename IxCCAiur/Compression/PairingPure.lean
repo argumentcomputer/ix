@@ -1986,6 +1986,9 @@ def bls12381Frob12C1_1L7 : Fp2L7 :=
 
 /-! ### 11b.2 Specification Codecs (`FqLimb7 ↔ Nat`, `Fp{2,6,12}L7 ↔ Fp{2,6,12}`, `G{1,2}L7 ↔ G{1,2}`) -/
 
+/-- Kept out of line so `ixcc-aiur --front-noinline` does not fold `ofFqLimb7 bls12381Fp7`
+(inside the `fq7MulDivMod` guess body) into a 381-bit literal, which typed lowering refuses. -/
+@[circuit_noinline]
 def ofFqLimb7 (a : FqLimb7) : Nat :=
   a.l0 + radix55 * (a.l1 + radix55 * (a.l2 + radix55 * (a.l3 + radix55 *
     (a.l4 + radix55 * (a.l5 + radix55 * a.l6)))))
@@ -2154,19 +2157,22 @@ def fq14Eq (a b : FqLimb14) : Bool :=
     else false
   else false
 
-/-- Single 55-bit add-with-carry: for `x, y < 2^55, cin ≤ 1`, `s ≤ 2^56 - 1 < 2^56`. -/
+/-- Single 55-bit add-with-carry: for `x, y < 2^55, cin ≤ 1`, `s ≤ 2^56 - 1 < 2^56`.
+Branch-free (`s % 2^55`, `s / 2^55`): with an `if` here, every carry in a chain duplicated
+the rest of the chain after inlining, so the 14-limb `fq7Add14` lowered to about 2^14 code
+paths and `ixcc-aiur` ran out of memory. -/
 @[circuit_inline]
 def addCarry55 (x y cin : Nat) : AddCarry55Out :=
   let s := x + y + cin
-  if s < radix55 then { lo := s, carry := 0 }
-  else { lo := s - radix55, carry := 1 }
+  { lo := s % radix55, carry := s / radix55 }
 
-/-- Single 55-bit sub-with-borrow: for `x, y < 2^55, bin ≤ 1`, `x + 2^55 ≤ 2^56 - 1 < 2^56`. -/
+/-- Single 55-bit sub-with-borrow: for `x, y < 2^55, bin ≤ 1`, `x + 2^55 ≤ 2^56 - 1 < 2^56`.
+Branch-free for the same reason as `addCarry55`: `t = x + 2^55 - (y + bin)`, so
+`borrow = 1 - t / 2^55` and `lo = t % 2^55`. -/
 @[circuit_inline]
 def subBorrow55 (x y bin : Nat) : SubBorrow55Out :=
-  let need := y + bin
-  if x < need then { lo := (x + radix55) - need, borrow := 1 }
-  else { lo := x - need, borrow := 0 }
+  let t := x + radix55 - (y + bin)
+  { lo := t % radix55, borrow := 1 - t / radix55 }
 
 /-- Raw 7-limb addition with carry out. -/
 @[circuit_noinline]
@@ -2335,8 +2341,10 @@ verified via the 100% `< 2^56` division-free checker `fq7MulDivModCheck`. -/
 def fq7MulDivMod (a b : FqLimb7) : Fq7QuotRem :=
   if fq7Canonical a then
     if fq7Canonical b then
+      -- The modulus is rebuilt from its limbs: a 381-bit literal (>= 2^56) cannot be lowered.
       let prod := ofFqLimb7 a * ofFqLimb7 b
-      { q := toFqLimb7 (prod / bls12381Fp), r := toFqLimb7 (prod % bls12381Fp) }
+      let p := ofFqLimb7 bls12381Fp7
+      { q := toFqLimb7 (prod / p), r := toFqLimb7 (prod % p) }
     else { q := fq7Zero, r := fq7Zero }
   else { q := fq7Zero, r := fq7Zero }
 
@@ -2372,14 +2380,20 @@ private theorem fq7Canonical_bls12381Fp7_limbs :
     bls12381Fp7.l3 < radix55 ∧ bls12381Fp7.l4 < radix55 ∧ bls12381Fp7.l5 < radix55 ∧
     bls12381Fp7.l6 < bls12381Top55Bound := by decide
 
+/-! The proofs from here to `fq7MulDivMod_complete` avoid `omega` and `generalize`.
+`ixcc-aiur --enable-guesses` reads the whole proof closure of the `fq7MulDivMod` guess, and
+`omega` certificates plus `generalize` motives had made that closure about 15.6M expression
+nodes when fully expanded (versus about 0.6M for `KzgWire.fqMulDivMod`); its front end ran
+out of memory. Each step below is a short rewrite or a small helper lemma. -/
+
 private theorem limb_step_inj {R a b x y : Nat} (ha : a < R) (hb : b < R)
     (h : a + R * x = b + R * y) : a = b ∧ x = y := by
-  have hR : 0 < R := by omega
+  have hR : 0 < R := Nat.lt_of_le_of_lt (Nat.zero_le a) ha
   have hmod : (a + R * x) % R = (b + R * y) % R := congrArg (· % R) h
   rw [Nat.add_mul_mod_self_left, Nat.add_mul_mod_self_left,
     Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at hmod
-  have hmul : R * x = R * y := by omega
-  exact ⟨hmod, Nat.eq_of_mul_eq_mul_left hR hmul⟩
+  rw [hmod] at h
+  exact ⟨hmod, Nat.eq_of_mul_eq_mul_left hR (Nat.add_left_cancel h)⟩
 
 /-- Four Horner limbs at once (kept as its own declaration so every proof record stays within
 IxCC's consumer budget: expression depth 256, at most 4,096 shared subterms). -/
@@ -2482,6 +2496,17 @@ private theorem limb_step_eq_iff {R a b x y : Nat} (ha : a < R) (hb : b < R) :
     (a + R * x = b + R * y) ↔ (a = b ∧ x = y) :=
   ⟨limb_step_inj ha hb, fun ⟨h1, h2⟩ => by rw [h1, h2]⟩
 
+/-- `a0 + R * x < R * (x + 1)` for a digit `a0 < R`. -/
+private theorem digit_add_lt_succ {R a0 x : Nat} (ha : a0 < R) : a0 + R * x < R * (x + 1) := by
+  rw [Nat.mul_succ, Nat.add_comm (R * x) R]
+  exact Nat.add_lt_add_right ha (R * x)
+
+/-- `a0 + R * x < R * y ≤ b0 + R * y` whenever `x < y`. -/
+private theorem horner_lt_of_lt {R a0 b0 x y : Nat} (ha : a0 < R) (h : x < y) :
+    a0 + R * x < b0 + R * y :=
+  Nat.lt_of_lt_of_le (digit_add_lt_succ ha)
+    (Nat.le_trans (Nat.mul_le_mul_left R h) (Nat.le_add_left (R * y) b0))
+
 private theorem horner_lt_step {R a0 b0 ar br : Nat} (ha : a0 < R) (hb : b0 < R) :
     (a0 + R * ar < b0 + R * br) ↔ (ar < br ∨ (ar = br ∧ a0 < b0)) := by
   constructor
@@ -2489,20 +2514,14 @@ private theorem horner_lt_step {R a0 b0 ar br : Nat} (ha : a0 < R) (hb : b0 < R)
     by_cases hlt : ar < br
     · exact Or.inl hlt
     · by_cases hgt : br < ar
-      · have hle : br + 1 ≤ ar := hgt
-        have hmul : R * (br + 1) ≤ R * ar := Nat.mul_le_mul_left R hle
-        rw [Nat.mul_add, Nat.mul_one] at hmul
-        omega
-      · have heq : ar = br := by omega
+      · exact absurd h (Nat.lt_asymm (horner_lt_of_lt hb hgt))
+      · have heq : ar = br := Nat.le_antisymm (Nat.le_of_not_lt hgt) (Nat.le_of_not_lt hlt)
         subst heq
-        exact Or.inr ⟨rfl, by omega⟩
+        exact Or.inr ⟨rfl, Nat.lt_of_add_lt_add_right h⟩
   · intro h
     rcases h with hlt | ⟨heq, h0⟩
-    · have hle : ar + 1 ≤ br := hlt
-      have hmul : R * (ar + 1) ≤ R * br := Nat.mul_le_mul_left R hle
-      rw [Nat.mul_add, Nat.mul_one] at hmul
-      omega
-    · subst heq; omega
+    · exact horner_lt_of_lt ha hlt
+    · subst heq; exact Nat.add_lt_add_right h0 _
 
 private theorem lex_step {a b : Nat} {r : Bool} {P : Prop}
     (hr : r = true ↔ P) :
@@ -2511,8 +2530,10 @@ private theorem lex_step {a b : Nat} {r : Bool} {P : Prop}
   · simp [h1]
   · by_cases h2 : b < a
     · simp only [h1, h2, ↓reduceIte, Bool.false_eq_true, false_iff]
-      rintro (h | ⟨h, _⟩) <;> omega
-    · have heq : a = b := by omega
+      rintro (h | ⟨h, _⟩)
+      · exact h.elim
+      · subst h; exact Nat.lt_irrefl _ h2
+    · have heq : a = b := Nat.le_antisymm (Nat.le_of_not_lt h2) (Nat.le_of_not_lt h1)
       subst heq
       simp [hr]
 
@@ -2603,107 +2624,138 @@ theorem fq7Canonical_toFqLimb7 {v : Nat} (hv : v < bls12381Fp) :
   rw [ofFqLimb7_toFqLimb7 hv7]
   exact hv
 
+private theorem add3_lt_double {x y c R : Nat} (hx : x < R) (hy : y < R) (hc : c ≤ 1) :
+    x + y + c < R + R := by
+  refine Nat.lt_of_le_of_lt (Nat.add_le_add_left hc (x + y)) ?_
+  rw [Nat.add_assoc]
+  exact Nat.lt_of_lt_of_le (Nat.add_lt_add_right hx (y + 1)) (Nat.add_le_add_left hy R)
+
 private theorem addCarry55_spec {x y cin : Nat} (hx : x < radix55) (hy : y < radix55) (hc : cin ≤ 1) :
     (addCarry55 x y cin).lo < radix55 ∧ (addCarry55 x y cin).carry ≤ 1 ∧
     (addCarry55 x y cin).lo + radix55 * (addCarry55 x y cin).carry = x + y + cin := by
   unfold addCarry55
   dsimp only
-  split <;> dsimp only <;> refine ⟨?_, ?_, ?_⟩ <;> omega
+  exact ⟨Nat.mod_lt _ (by decide), Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul (by
+    rw [Nat.mul_two]; exact add3_lt_double hx hy hc)), Nat.mod_add_div _ _⟩
+
+private theorem radix27_mul_radix28 : radix27 * radix28 = radix55 := by decide
+
+private theorem radix55_pred_sq_lt : (radix55 - 1) * (radix55 - 1) < radix55 * (radix55 - 1) := by
+  decide
+
+/-- `a + B * b < B * C` for digits `a < B`, `b < C`. -/
+private theorem digits_lt_mul {a b B C : Nat} (ha : a < B) (hb : b < C) : a + B * b < B * C :=
+  Nat.lt_of_lt_of_le (digit_add_lt_succ ha) (Nat.mul_le_mul_left B hb)
+
+/-- `(x0 + R x1)(y0 + R y1)` expanded. -/
+private theorem mul_split (R x0 x1 y0 y1 : Nat) :
+    (x0 + R * x1) * (y0 + R * y1) =
+      x0 * y0 + R * (x0 * y1) + R * (x1 * y0) + R * R * (x1 * y1) := by
+  rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.mul_left_comm x0 R y1, Nat.mul_assoc R x1 y0,
+    Nat.mul_assoc R x1 (R * y1), Nat.mul_left_comm x1 R y1, ← Nat.mul_assoc R R (x1 * y1),
+    ← Nat.add_assoc]
+
+/-- The linear identity behind `mul55`, over the digits of its four partial products
+(`p00 = a00 + 2^27 b00`, `p01 = a01 + 2^28 b01`, `p10 = a10 + 2^28 b10`,
+`p11 = a11 + 2 b11`) and of `mid = m0 + 2^28 m1`. -/
+private theorem mul55_alg {a00 b00 a01 b01 a10 b10 a11 b11 m0 m1 : Nat}
+    (hm : m0 + radix28 * m1 = b00 + a01 + a10 + radix27 * a11) :
+    a00 + radix27 * m0 + radix55 * (b11 + b01 + b10 + m1) =
+      (a00 + radix27 * b00) + radix27 * (a01 + radix28 * b01) +
+      radix27 * (a10 + radix28 * b10) + radix27 * radix27 * (a11 + 2 * b11) := by
+  have h2 : radix27 * radix27 * 2 = radix55 := by decide
+  have hRR : radix27 * radix28 = radix55 := radix27_mul_radix28
+  -- `2^27 m0 + 2^55 m1 = 2^27 (m0 + 2^28 m1)`, then distribute every product.
+  have hmid : radix27 * m0 + radix55 * m1 =
+      radix27 * b00 + radix27 * a01 + radix27 * a10 + radix27 * radix27 * a11 := by
+    rw [← hRR, Nat.mul_assoc, ← Nat.mul_add, hm, Nat.mul_add, Nat.mul_add, Nat.mul_add,
+      Nat.mul_assoc]
+  rw [Nat.mul_add, Nat.mul_add, Nat.mul_add, Nat.mul_add, Nat.mul_add, Nat.mul_add,
+    ← Nat.mul_assoc radix27 radix28 b01, ← Nat.mul_assoc radix27 radix28 b10,
+    hRR, ← Nat.mul_assoc (radix27 * radix27) 2 b11, h2]
+  have e : a00 + radix27 * m0 + (radix55 * b11 + radix55 * b01 + radix55 * b10 + radix55 * m1) =
+      a00 + (radix27 * m0 + radix55 * m1) + radix55 * b01 + radix55 * b10 + radix55 * b11 := by
+    simp only [Nat.add_assoc, Nat.add_left_comm, Nat.add_comm]
+  rw [e, hmid]
+  simp only [Nat.add_assoc, Nat.add_left_comm, Nat.add_comm]
+
+private theorem mul55_core (x0 x1 y0 y1 : Nat)
+    (hX : x0 + radix27 * x1 < radix55) (hY : y0 + radix27 * y1 < radix55) :
+    let p00 := x0 * y0
+    let p01 := x0 * y1
+    let p10 := x1 * y0
+    let p11 := x1 * y1
+    let mid := (p00 / radix27) + (p01 % radix28) + (p10 % radix28) + radix27 * (p11 % 2)
+    let lo := (p00 % radix27) + radix27 * (mid % radix28)
+    let hi := (p11 / 2) + (p01 / radix28) + (p10 / radix28) + (mid / radix28)
+    lo < radix55 ∧ hi + 1 < radix55 ∧
+      lo + radix55 * hi = (x0 + radix27 * x1) * (y0 + radix27 * y1) := by
+  intro p00 p01 p10 p11 mid lo hi
+  have heq : lo + radix55 * hi = (x0 + radix27 * x1) * (y0 + radix27 * y1) := by
+    have h := mul55_alg (a00 := p00 % radix27) (b00 := p00 / radix27) (a01 := p01 % radix28)
+      (b01 := p01 / radix28) (a10 := p10 % radix28) (b10 := p10 / radix28) (a11 := p11 % 2)
+      (b11 := p11 / 2) (m0 := mid % radix28) (m1 := mid / radix28) (Nat.mod_add_div mid radix28)
+    rw [Nat.mod_add_div p00 radix27, Nat.mod_add_div p01 radix28, Nat.mod_add_div p10 radix28,
+      Nat.mod_add_div p11 2] at h
+    rw [mul_split]
+    exact h
+  have hlo : lo < radix55 := by
+    have h := digits_lt_mul (Nat.mod_lt p00 (by decide : 0 < radix27))
+      (Nat.mod_lt mid (by decide : 0 < radix28))
+    rw [radix27_mul_radix28] at h
+    exact h
+  have hXY : (x0 + radix27 * x1) * (y0 + radix27 * y1) < radix55 * (radix55 - 1) :=
+    Nat.lt_of_le_of_lt (Nat.mul_le_mul (Nat.le_pred_of_lt hX) (Nat.le_pred_of_lt hY))
+      radix55_pred_sq_lt
+  have h1 : radix55 * hi < radix55 * (radix55 - 1) := by
+    rw [← heq] at hXY
+    exact Nat.lt_of_le_of_lt (Nat.le_add_left _ _) hXY
+  exact ⟨hlo, Nat.lt_sub_iff_add_lt.mp (Nat.lt_of_mul_lt_mul_left h1), heq⟩
 
 private theorem mul55_spec {x y : Nat} (hx : x < radix55) (hy : y < radix55) :
     (mul55 x y).lo < radix55 ∧ (mul55 x y).hi + 1 < radix55 ∧
     (mul55 x y).lo + radix55 * (mul55 x y).hi = x * y := by
+  have hX : x % radix27 + radix27 * (x / radix27) < radix55 := by
+    rw [Nat.mod_add_div]; exact hx
+  have hY : y % radix27 + radix27 * (y / radix27) < radix55 := by
+    rw [Nat.mod_add_div]; exact hy
+  have h := mul55_core (x % radix27) (x / radix27) (y % radix27) (y / radix27) hX hY
+  dsimp only at h
+  rw [Nat.mod_add_div x radix27, Nat.mod_add_div y radix27] at h
   unfold mul55
-  dsimp only
-  let x0 := x % radix27
-  let x1 := x / radix27
-  let y0 := y % radix27
-  let y1 := y / radix27
-  let p00 := x0 * y0
-  let p01 := x0 * y1
-  let p10 := x1 * y0
-  let p11 := x1 * y1
-  let mid := (p00 / radix27) + (p01 % radix28) + (p10 % radix28) + radix27 * (p11 % 2)
-  let lo := (p00 % radix27) + radix27 * (mid % radix28)
-  let hi := (p11 / 2) + (p01 / radix28) + (p10 / radix28) + (mid / radix28)
-  have hR55 : radix55 = radix27 * radix28 := by decide
-  have h27 : radix27 * 2 = radix28 := by decide
-  have h27p : 0 < radix27 := by decide
-  have h28p : 0 < radix28 := by decide
-  have hlo : lo < radix55 := by
-    have h1 : p00 % radix27 < radix27 := Nat.mod_lt _ h27p
-    have h2 : mid % radix28 < radix28 := Nat.mod_lt _ h28p
-    have h3 : (mid % radix28) + 1 ≤ radix28 := h2
-    have h4 : radix27 * ((mid % radix28) + 1) ≤ radix27 * radix28 := Nat.mul_le_mul_left _ h3
-    rw [Nat.mul_add, Nat.mul_one, ← hR55] at h4
-    omega
-  have heq : lo + radix55 * hi = x * y := by
-    have hx_eq : x0 + radix27 * x1 = x := by
-      dsimp only [x0, x1]; rw [Nat.add_comm]; exact Nat.div_add_mod x radix27
-    have hy_eq : y0 + radix27 * y1 = y := by
-      dsimp only [y0, y1]; rw [Nat.add_comm]; exact Nat.div_add_mod y radix27
-    have hxy : x * y = p00 + radix27 * p01 + radix27 * p10 + radix27 * (radix27 * p11) := by
-      rw [← hx_eq, ← hy_eq]
-      simp only [Nat.add_mul, Nat.mul_add, p00, p01, p10, p11]
-      have h1 : x0 * (radix27 * y1) = radix27 * (x0 * y1) := by rw [Nat.mul_left_comm]
-      have h2 : radix27 * x1 * y0 = radix27 * (x1 * y0) := by rw [Nat.mul_assoc]
-      have h3 : radix27 * x1 * (radix27 * y1) = radix27 * (radix27 * (x1 * y1)) := by
-        rw [Nat.mul_assoc, Nat.mul_left_comm x1 radix27 y1]
-      omega
-    have hm_dm : radix28 * (mid / radix28) + mid % radix28 = mid := Nat.div_add_mod mid radix28
-    have h00_dm : radix27 * (p00 / radix27) + p00 % radix27 = p00 := Nat.div_add_mod p00 radix27
-    have h01_dm : radix28 * (p01 / radix28) + p01 % radix28 = p01 := Nat.div_add_mod p01 radix28
-    have h10_dm : radix28 * (p10 / radix28) + p10 % radix28 = p10 := Nat.div_add_mod p10 radix28
-    have h11_dm : 2 * (p11 / 2) + p11 % 2 = p11 := Nat.div_add_mod p11 2
-    have hStep1 : lo + radix55 * (mid / radix28) = (p00 % radix27) + radix27 * mid := by
-      dsimp only [lo]
-      rw [hR55, Nat.mul_assoc]
-      have : radix27 * (mid % radix28) + radix27 * (radix28 * (mid / radix28)) =
-          radix27 * (radix28 * (mid / radix28) + mid % radix28) := by
-        rw [Nat.mul_add]; omega
-      rw [Nat.add_assoc, this, hm_dm]
-    have hStep2 : radix55 * (p01 / radix28) = radix27 * (radix28 * (p01 / radix28)) := by
-      rw [hR55, Nat.mul_assoc]
-    have hStep3 : radix55 * (p10 / radix28) = radix27 * (radix28 * (p10 / radix28)) := by
-      rw [hR55, Nat.mul_assoc]
-    have hStep4 : radix55 * (p11 / 2) = radix27 * (radix27 * (2 * (p11 / 2))) := by
-      rw [hR55, ← h27, Nat.mul_assoc, Nat.mul_assoc]
-    have hMidExp : radix27 * mid =
-        radix27 * (p00 / radix27) + radix27 * (p01 % radix28) +
-        radix27 * (p10 % radix28) + radix27 * (radix27 * (p11 % 2)) := by
-      dsimp only [mid]
-      simp only [Nat.mul_add]
-    have hhiExp : radix55 * hi =
-        radix55 * (p11 / 2) + radix55 * (p01 / radix28) +
-        radix55 * (p10 / radix28) + radix55 * (mid / radix28) := by
-      dsimp only [hi]
-      simp only [Nat.mul_add]
-    have hp01' : radix27 * (radix28 * (p01 / radix28)) + radix27 * (p01 % radix28) = radix27 * p01 := by
-      rw [← Nat.mul_add, h01_dm]
-    have hp10' : radix27 * (radix28 * (p10 / radix28)) + radix27 * (p10 % radix28) = radix27 * p10 := by
-      rw [← Nat.mul_add, h10_dm]
-    have hp11' : radix27 * (radix27 * (2 * (p11 / 2))) + radix27 * (radix27 * (p11 % 2)) =
-        radix27 * (radix27 * p11) := by
-      rw [← Nat.mul_add, ← Nat.mul_add, h11_dm]
-    rw [hxy, hhiExp]
-    omega
-  have hhi : hi + 1 < radix55 := by
-    have hmax : x * y ≤ (radix55 - 1) * (radix55 - 1) :=
-      Nat.mul_le_mul (by omega) (by omega)
-    have hbound : (radix55 - 1) * (radix55 - 1) < radix55 * (radix55 - 1) := by decide
-    have hlt : radix55 * hi < radix55 * (radix55 - 1) := by omega
-    have hhi_lt : hi < radix55 - 1 := Nat.lt_of_mul_lt_mul_left hlt
-    omega
-  exact ⟨hlo, hhi, heq⟩
+  exact h
+
+/-- Top limb of `fq7Scale`: `hi + carry < 2^55`. -/
+private theorem add_carry_lt {h c R : Nat} (hh : h + 1 < R) (hc : c ≤ 1) : h + c < R :=
+  Nat.lt_of_le_of_lt (Nat.add_le_add_left hc h) hh
+
+/-- Top step of the `fq7Scale` Horner chain. -/
+private theorem scale_top {R lo c mlo mhi prevHi cin P : Nat}
+    (hadd : lo + R * c = mlo + prevHi + cin) (hmul : mlo + R * mhi = P) :
+    lo + R * (mhi + c) = P + prevHi + cin := by
+  rw [Nat.mul_add, ← hmul]
+  have e : lo + (R * mhi + R * c) = (lo + R * c) + R * mhi := by
+    simp only [Nat.add_assoc, Nat.add_comm]
+  rw [e, hadd]
+  simp only [Nat.add_assoc, Nat.add_left_comm, Nat.add_comm]
+
+/-- Bottom step of the `fq7Scale` Horner chain (no incoming carry). -/
+private theorem scale_bottom {R T A0 A1 s mlo mhi : Nat}
+    (h1 : T = A1 * s + mhi + 0) (hm : mlo + R * mhi = A0 * s) :
+    mlo + R * T = (A0 + R * A1) * s := by
+  rw [h1, Nat.add_zero, Nat.mul_add, Nat.add_mul, ← hm, Nat.mul_assoc R A1 s]
+  simp only [Nat.add_assoc, Nat.add_comm]
 
 private theorem horner_scale_step {R lo c mlo mhi prevHi cin a s S A : Nat}
     (hadd : lo + R * c = mlo + prevHi + cin)
     (hmul : mlo + R * mhi = a * s)
     (hrest : S = A * s + mhi + c) :
     lo + R * S = (a + R * A) * s + prevHi + cin := by
-  rw [hrest, Nat.mul_add, Nat.mul_add, Nat.add_mul]
-  have h1 : R * (A * s) = (R * A) * s := (Nat.mul_assoc R A s).symm
-  omega
+  rw [hrest, Nat.mul_add, Nat.mul_add, Nat.add_mul, ← hmul, Nat.mul_assoc R A s]
+  have e : lo + (R * (A * s) + R * mhi + R * c) = (lo + R * c) + R * mhi + R * (A * s) := by
+    simp only [Nat.add_assoc, Nat.add_comm]
+  rw [e, hadd]
+  simp only [Nat.add_assoc, Nat.add_left_comm, Nat.add_comm]
 
 private structure Fq8Bounded (x : FqLimb8) : Prop where
   b0 : x.l0 < radix55
@@ -2715,141 +2767,124 @@ private structure Fq8Bounded (x : FqLimb8) : Prop where
   b6 : x.l6 < radix55
   b7 : x.l7 < radix55
 
+private theorem fq8Bounded_mk {l0 l1 l2 l3 l4 l5 l6 l7 : Nat} (h0 : l0 < radix55) (h1 : l1 < radix55)
+    (h2 : l2 < radix55) (h3 : l3 < radix55) (h4 : l4 < radix55) (h5 : l5 < radix55)
+    (h6 : l6 < radix55) (h7 : l7 < radix55) :
+    Fq8Bounded { l0 := l0, l1 := l1, l2 := l2, l3 := l3, l4 := l4, l5 := l5, l6 := l6, l7 := l7 } :=
+  ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+
 private theorem fq7Scale_spec {a : FqLimb7} {s : Nat}
     (ha0 : a.l0 < radix55) (ha1 : a.l1 < radix55) (ha2 : a.l2 < radix55) (ha3 : a.l3 < radix55)
     (ha4 : a.l4 < radix55) (ha5 : a.l5 < radix55) (ha6 : a.l6 < radix55) (hs : s < radix55) :
     Fq8Bounded (fq7Scale a s) ∧ ofFqLimb8 (fq7Scale a s) = ofFqLimb7 a * s := by
   unfold fq7Scale ofFqLimb8 ofFqLimb7
   dsimp only
-  obtain ⟨m0lo, m0hi, m0eq⟩ := mul55_spec ha0 hs
-  obtain ⟨m1lo, m1hi, m1eq⟩ := mul55_spec ha1 hs
-  obtain ⟨m2lo, m2hi, m2eq⟩ := mul55_spec ha2 hs
-  obtain ⟨m3lo, m3hi, m3eq⟩ := mul55_spec ha3 hs
-  obtain ⟨m4lo, m4hi, m4eq⟩ := mul55_spec ha4 hs
-  obtain ⟨m5lo, m5hi, m5eq⟩ := mul55_spec ha5 hs
-  obtain ⟨m6lo, m6hi, m6eq⟩ := mul55_spec ha6 hs
-  generalize mul55 a.l0 s = m0 at m0lo m0hi m0eq ⊢
-  generalize mul55 a.l1 s = m1 at m1lo m1hi m1eq ⊢
-  generalize mul55 a.l2 s = m2 at m2lo m2hi m2eq ⊢
-  generalize mul55 a.l3 s = m3 at m3lo m3hi m3eq ⊢
-  generalize mul55 a.l4 s = m4 at m4lo m4hi m4eq ⊢
-  generalize mul55 a.l5 s = m5 at m5lo m5hi m5eq ⊢
-  generalize mul55 a.l6 s = m6 at m6lo m6hi m6eq ⊢
-  obtain ⟨c1lo, c1c, c1eq⟩ := addCarry55_spec m1lo (Nat.lt_of_succ_lt m0hi) (Nat.zero_le 1)
-  generalize addCarry55 m1.lo m0.hi 0 = c1 at c1lo c1c c1eq ⊢
-  obtain ⟨c2lo, c2c, c2eq⟩ := addCarry55_spec m2lo (Nat.lt_of_succ_lt m1hi) c1c
-  generalize addCarry55 m2.lo m1.hi c1.carry = c2 at c2lo c2c c2eq ⊢
-  obtain ⟨c3lo, c3c, c3eq⟩ := addCarry55_spec m3lo (Nat.lt_of_succ_lt m2hi) c2c
-  generalize addCarry55 m3.lo m2.hi c2.carry = c3 at c3lo c3c c3eq ⊢
-  obtain ⟨c4lo, c4c, c4eq⟩ := addCarry55_spec m4lo (Nat.lt_of_succ_lt m3hi) c3c
-  generalize addCarry55 m4.lo m3.hi c3.carry = c4 at c4lo c4c c4eq ⊢
-  obtain ⟨c5lo, c5c, c5eq⟩ := addCarry55_spec m5lo (Nat.lt_of_succ_lt m4hi) c4c
-  generalize addCarry55 m5.lo m4.hi c4.carry = c5 at c5lo c5c c5eq ⊢
-  obtain ⟨c6lo, c6c, c6eq⟩ := addCarry55_spec m6lo (Nat.lt_of_succ_lt m5hi) c5c
-  generalize addCarry55 m6.lo m5.hi c5.carry = c6 at c6lo c6c c6eq ⊢
-  refine ⟨⟨m0lo, c1lo, c2lo, c3lo, c4lo, c5lo, c6lo, by dsimp only; omega⟩, ?_⟩
-  have h6 : c6.lo + radix55 * (m6.hi + c6.carry) = a.l6 * s + m5.hi + c5.carry := by
-    rw [Nat.mul_add]; omega
-  have h5 := horner_scale_step c5eq m5eq h6
-  have h4 := horner_scale_step c4eq m4eq h5
-  have h3 := horner_scale_step c3eq m3eq h4
-  have h2 := horner_scale_step c2eq m2eq h3
-  have h1 := horner_scale_step c1eq m1eq h2
-  have hassoc : radix55 * ((a.l1 + radix55 * (a.l2 + radix55 * (a.l3 + radix55 *
-      (a.l4 + radix55 * (a.l5 + radix55 * a.l6))))) * s) =
-      (radix55 * (a.l1 + radix55 * (a.l2 + radix55 * (a.l3 + radix55 *
-      (a.l4 + radix55 * (a.l5 + radix55 * a.l6)))))) * s :=
-    (Nat.mul_assoc _ _ _).symm
-  rw [h1, Nat.add_zero, Nat.mul_add, hassoc, Nat.add_mul, ← m0eq]
-  omega
+  have m0 := mul55_spec ha0 hs
+  have m1 := mul55_spec ha1 hs
+  have m2 := mul55_spec ha2 hs
+  have m3 := mul55_spec ha3 hs
+  have m4 := mul55_spec ha4 hs
+  have m5 := mul55_spec ha5 hs
+  have m6 := mul55_spec ha6 hs
+  have c1 := addCarry55_spec m1.1 (Nat.lt_of_succ_lt m0.2.1) (Nat.zero_le 1)
+  have c2 := addCarry55_spec m2.1 (Nat.lt_of_succ_lt m1.2.1) c1.2.1
+  have c3 := addCarry55_spec m3.1 (Nat.lt_of_succ_lt m2.2.1) c2.2.1
+  have c4 := addCarry55_spec m4.1 (Nat.lt_of_succ_lt m3.2.1) c3.2.1
+  have c5 := addCarry55_spec m5.1 (Nat.lt_of_succ_lt m4.2.1) c4.2.1
+  have c6 := addCarry55_spec m6.1 (Nat.lt_of_succ_lt m5.2.1) c5.2.1
+  have h6 := scale_top c6.2.2 m6.2.2
+  have h5 := horner_scale_step c5.2.2 m5.2.2 h6
+  have h4 := horner_scale_step c4.2.2 m4.2.2 h5
+  have h3 := horner_scale_step c3.2.2 m3.2.2 h4
+  have h2 := horner_scale_step c2.2.2 m2.2.2 h3
+  have h1 := horner_scale_step c1.2.2 m1.2.2 h2
+  refine ⟨fq8Bounded_mk m0.1 c1.1 c2.1 c3.1 c4.1 c5.1 c6.1 (add_carry_lt m6.2.1 c6.2.1), ?_⟩
+  exact scale_bottom h1 m0.2.2
 
 private theorem horner_carry_step {R lo c a b cin S X Y : Nat}
     (hstep : lo + R * c = a + b + cin)
     (hrest : S = X + Y + c) :
     lo + R * S = (a + R * X) + (b + R * Y) + cin := by
   rw [hrest, Nat.mul_add, Nat.mul_add]
-  have h1 : lo + (R * X + R * Y + R * c) = (lo + R * c) + R * X + R * Y := by omega
-  rw [h1, hstep]
-  omega
+  have e : lo + (R * X + R * Y + R * c) = (lo + R * c) + R * X + R * Y := by
+    simp only [Nat.add_assoc, Nat.add_comm]
+  rw [e, hstep]
+  simp only [Nat.add_assoc, Nat.add_left_comm, Nat.add_comm]
+
+/-- One level of the Horner "pull the top carry out" identity. -/
+private theorem horner_pull_step (R a B c k : Nat) :
+    a + R * (B + R ^ k * c) = (a + R * B) + R ^ (k + 1) * c := by
+  rw [Nat.mul_add, ← Nat.mul_assoc, ← Nat.pow_succ', ← Nat.add_assoc]
+
+private theorem horner14_pull (R a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 c : Nat) :
+    a0 + R * (a1 + R * (a2 + R * (a3 + R * (a4 + R * (a5 + R * (a6 + R * (a7 + R *
+    (a8 + R * (a9 + R * (a10 + R * (a11 + R * (a12 + R * (a13 + R * c))))))))))))) =
+    (a0 + R * (a1 + R * (a2 + R * (a3 + R * (a4 + R * (a5 + R * (a6 + R * (a7 + R *
+    (a8 + R * (a9 + R * (a10 + R * (a11 + R * (a12 + R * a13))))))))))))) + R ^ 14 * c := by
+  have h1 : a13 + R * c = a13 + R ^ 1 * c := by rw [Nat.pow_one]
+  rw [h1, horner_pull_step R a12, horner_pull_step R a11, horner_pull_step R a10,
+    horner_pull_step R a9, horner_pull_step R a8, horner_pull_step R a7, horner_pull_step R a6,
+    horner_pull_step R a5, horner_pull_step R a4, horner_pull_step R a3, horner_pull_step R a2,
+    horner_pull_step R a1, horner_pull_step R a0]
+
+/-- A Horner value plus `2^770 * c` that stays below `2^770` has `c = 0`. -/
+private theorem carry_zero_of_lt {H S c : Nat} (h : H + radix55 ^ 14 * c = S)
+    (hs : S < radix55 ^ 14) : H = S := by
+  cases c with
+  | zero => rw [Nat.mul_zero, Nat.add_zero] at h; exact h
+  | succ k =>
+    rw [Nat.mul_succ] at h
+    have hge : radix55 ^ 14 ≤ S := by
+      rw [← h]
+      exact Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _)
+    exact absurd hs (Nat.not_lt.mpr hge)
+
+private theorem fq14Bounded_mk {l0 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10 l11 l12 l13 : Nat}
+    (h0 : l0 < radix55) (h1 : l1 < radix55) (h2 : l2 < radix55) (h3 : l3 < radix55)
+    (h4 : l4 < radix55) (h5 : l5 < radix55) (h6 : l6 < radix55) (h7 : l7 < radix55)
+    (h8 : l8 < radix55) (h9 : l9 < radix55) (h10 : l10 < radix55) (h11 : l11 < radix55)
+    (h12 : l12 < radix55) (h13 : l13 < radix55) :
+    Fq14Bounded (FqLimb14.mk l0 l1 l2 l3 l4 l5 l6 l7 l8 l9 l10 l11 l12 l13) :=
+  ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩
 
 private theorem fq7Add14_spec {x y : FqLimb14}
     (hx : Fq14Bounded x) (hy : Fq14Bounded y)
     (hsum : ofFqLimb14 x + ofFqLimb14 y < radix55 ^ 14) :
     Fq14Bounded (fq7Add14 x y) ∧ ofFqLimb14 (fq7Add14 x y) = ofFqLimb14 x + ofFqLimb14 y := by
-  unfold fq7Add14
+  unfold fq7Add14 ofFqLimb14
+  unfold ofFqLimb14 at hsum
   dsimp only
-  obtain ⟨l0, k0, e0⟩ := addCarry55_spec hx.b0 hy.b0 (Nat.zero_le 1)
-  generalize addCarry55 x.l0 y.l0 0 = c0 at l0 k0 e0 ⊢
-  obtain ⟨l1, k1, e1⟩ := addCarry55_spec hx.b1 hy.b1 k0
-  generalize addCarry55 x.l1 y.l1 c0.carry = c1 at l1 k1 e1 ⊢
-  obtain ⟨l2, k2, e2⟩ := addCarry55_spec hx.b2 hy.b2 k1
-  generalize addCarry55 x.l2 y.l2 c1.carry = c2 at l2 k2 e2 ⊢
-  obtain ⟨l3, k3, e3⟩ := addCarry55_spec hx.b3 hy.b3 k2
-  generalize addCarry55 x.l3 y.l3 c2.carry = c3 at l3 k3 e3 ⊢
-  obtain ⟨l4, k4, e4⟩ := addCarry55_spec hx.b4 hy.b4 k3
-  generalize addCarry55 x.l4 y.l4 c3.carry = c4 at l4 k4 e4 ⊢
-  obtain ⟨l5, k5, e5⟩ := addCarry55_spec hx.b5 hy.b5 k4
-  generalize addCarry55 x.l5 y.l5 c4.carry = c5 at l5 k5 e5 ⊢
-  obtain ⟨l6, k6, e6⟩ := addCarry55_spec hx.b6 hy.b6 k5
-  generalize addCarry55 x.l6 y.l6 c5.carry = c6 at l6 k6 e6 ⊢
-  obtain ⟨l7, k7, e7⟩ := addCarry55_spec hx.b7 hy.b7 k6
-  generalize addCarry55 x.l7 y.l7 c6.carry = c7 at l7 k7 e7 ⊢
-  obtain ⟨l8, k8, e8⟩ := addCarry55_spec hx.b8 hy.b8 k7
-  generalize addCarry55 x.l8 y.l8 c7.carry = c8 at l8 k8 e8 ⊢
-  obtain ⟨l9, k9, e9⟩ := addCarry55_spec hx.b9 hy.b9 k8
-  generalize addCarry55 x.l9 y.l9 c8.carry = c9 at l9 k9 e9 ⊢
-  obtain ⟨l10, k10, e10⟩ := addCarry55_spec hx.b10 hy.b10 k9
-  generalize addCarry55 x.l10 y.l10 c9.carry = c10 at l10 k10 e10 ⊢
-  obtain ⟨l11, k11, e11⟩ := addCarry55_spec hx.b11 hy.b11 k10
-  generalize addCarry55 x.l11 y.l11 c10.carry = c11 at l11 k11 e11 ⊢
-  obtain ⟨l12, k12, e12⟩ := addCarry55_spec hx.b12 hy.b12 k11
-  generalize addCarry55 x.l12 y.l12 c11.carry = c12 at l12 k12 e12 ⊢
-  obtain ⟨l13, k13, e13⟩ := addCarry55_spec hx.b13 hy.b13 k12
-  generalize addCarry55 x.l13 y.l13 c12.carry = c13 at l13 k13 e13 ⊢
-  refine ⟨⟨l0, l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13⟩, ?_⟩
-  have h13 : c13.lo + radix55 * c13.carry = x.l13 + y.l13 + c12.carry := e13
-  have h12 := horner_carry_step e12 h13
-  have h11 := horner_carry_step e11 h12
-  have h10 := horner_carry_step e10 h11
-  have h9 := horner_carry_step e9 h10
-  have h8 := horner_carry_step e8 h9
-  have h7 := horner_carry_step e7 h8
-  have h6 := horner_carry_step e6 h7
-  have h5 := horner_carry_step e5 h6
-  have h4 := horner_carry_step e4 h5
-  have h3 := horner_carry_step e3 h4
-  have h2 := horner_carry_step e2 h3
-  have h1 := horner_carry_step e1 h2
-  have h0 := horner_carry_step e0 h1
-  rw [Nat.add_zero] at h0
-  have hpull : ∀ (R : Nat) (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 c : Nat),
-      a0 + R * (a1 + R * (a2 + R * (a3 + R * (a4 + R * (a5 + R * (a6 + R * (a7 + R *
-      (a8 + R * (a9 + R * (a10 + R * (a11 + R * (a12 + R * (a13 + R * c))))))))))))) =
-      (a0 + R * (a1 + R * (a2 + R * (a3 + R * (a4 + R * (a5 + R * (a6 + R * (a7 + R *
-      (a8 + R * (a9 + R * (a10 + R * (a11 + R * (a12 + R * a13))))))))))))) + R ^ 14 * c := by
-    intro R a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 c
-    simp only [Nat.mul_add, ← Nat.mul_assoc, Nat.add_assoc]
-    have hpow : R * R * R * R * R * R * R * R * R * R * R * R * R * R = R ^ 14 := by
-      simp only [Nat.pow_succ, Nat.pow_zero, Nat.one_mul]
-    rw [hpow]
-  have hfull : ofFqLimb14 (FqLimb14.mk c0.lo c1.lo c2.lo c3.lo c4.lo c5.lo c6.lo c7.lo
-      c8.lo c9.lo c10.lo c11.lo c12.lo c13.lo) + radix55 ^ 14 * c13.carry =
-      ofFqLimb14 x + ofFqLimb14 y := by
-    unfold ofFqLimb14
-    dsimp only
-    rw [← hpull radix55]
-    exact h0
-  have hc13_zero : c13.carry = 0 := by
-    cases h : c13.carry with
-    | zero => rfl
-    | succ k =>
-      rw [h, Nat.mul_succ] at hfull
-      have hge : radix55 ^ 14 ≤ ofFqLimb14 x + ofFqLimb14 y := by
-        rw [← hfull]
-        exact Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _)
-      exact absurd hsum (Nat.not_lt.mpr hge)
-  rw [hc13_zero, Nat.mul_zero, Nat.add_zero] at hfull
-  exact hfull
+  have k0 := addCarry55_spec hx.b0 hy.b0 (Nat.zero_le 1)
+  have k1 := addCarry55_spec hx.b1 hy.b1 k0.2.1
+  have k2 := addCarry55_spec hx.b2 hy.b2 k1.2.1
+  have k3 := addCarry55_spec hx.b3 hy.b3 k2.2.1
+  have k4 := addCarry55_spec hx.b4 hy.b4 k3.2.1
+  have k5 := addCarry55_spec hx.b5 hy.b5 k4.2.1
+  have k6 := addCarry55_spec hx.b6 hy.b6 k5.2.1
+  have k7 := addCarry55_spec hx.b7 hy.b7 k6.2.1
+  have k8 := addCarry55_spec hx.b8 hy.b8 k7.2.1
+  have k9 := addCarry55_spec hx.b9 hy.b9 k8.2.1
+  have k10 := addCarry55_spec hx.b10 hy.b10 k9.2.1
+  have k11 := addCarry55_spec hx.b11 hy.b11 k10.2.1
+  have k12 := addCarry55_spec hx.b12 hy.b12 k11.2.1
+  have k13 := addCarry55_spec hx.b13 hy.b13 k12.2.1
+  have h12 := horner_carry_step k12.2.2 k13.2.2
+  have h11 := horner_carry_step k11.2.2 h12
+  have h10 := horner_carry_step k10.2.2 h11
+  have h9 := horner_carry_step k9.2.2 h10
+  have h8 := horner_carry_step k8.2.2 h9
+  have h7 := horner_carry_step k7.2.2 h8
+  have h6 := horner_carry_step k6.2.2 h7
+  have h5 := horner_carry_step k5.2.2 h6
+  have h4 := horner_carry_step k4.2.2 h5
+  have h3 := horner_carry_step k3.2.2 h4
+  have h2 := horner_carry_step k2.2.2 h3
+  have h1 := horner_carry_step k1.2.2 h2
+  have h0 := horner_carry_step k0.2.2 h1
+  rw [horner14_pull, Nat.add_zero] at h0
+  refine ⟨fq14Bounded_mk k0.1 k1.1 k2.1 k3.1 k4.1 k5.1 k6.1 k7.1 k8.1 k9.1 k10.1 k11.1 k12.1
+    k13.1, ?_⟩
+  exact carry_zero_of_lt h0 hsum
 
 private theorem ofFqLimb14_fq8At0 (x : FqLimb8) : ofFqLimb14 (fq8At0 x) = ofFqLimb8 x := by
   unfold ofFqLimb14 fq8At0 ofFqLimb8; simp
@@ -2888,8 +2923,13 @@ private theorem add_le_add7 (a0 a1 a2 a3 a4 a5 a6 : Nat) :
     (a0 + a1 + a2 ≤ a0 + a1 + a2 + a3 + a4 + a5 + a6) ∧
     (a0 + a1 + a2 + a3 ≤ a0 + a1 + a2 + a3 + a4 + a5 + a6) ∧
     (a0 + a1 + a2 + a3 + a4 ≤ a0 + a1 + a2 + a3 + a4 + a5 + a6) ∧
-    (a0 + a1 + a2 + a3 + a4 + a5 ≤ a0 + a1 + a2 + a3 + a4 + a5 + a6) := by
-  omega
+    (a0 + a1 + a2 + a3 + a4 + a5 ≤ a0 + a1 + a2 + a3 + a4 + a5 + a6) :=
+  have h5 : a0 + a1 + a2 + a3 + a4 + a5 ≤ a0 + a1 + a2 + a3 + a4 + a5 + a6 := Nat.le_add_right _ _
+  have h4 := Nat.le_trans (Nat.le_add_right (a0 + a1 + a2 + a3 + a4) a5) h5
+  have h3 := Nat.le_trans (Nat.le_add_right (a0 + a1 + a2 + a3) a4) h4
+  have h2 := Nat.le_trans (Nat.le_add_right (a0 + a1 + a2) a3) h3
+  have h1 := Nat.le_trans (Nat.le_add_right (a0 + a1) a2) h2
+  ⟨h1, h2, h3, h4, h5⟩
 
 private theorem fq7Add14_chain7 {s0 s1 s2 s3 s4 s5 s6 : FqLimb14}
     (h0 : Fq14Bounded s0) (h1 : Fq14Bounded s1) (h2 : Fq14Bounded s2) (h3 : Fq14Bounded s3)
@@ -2990,6 +3030,7 @@ theorem fq7MulDivMod_sound (a b : FqLimb7) (qr : Fq7QuotRem)
   | mk q r =>
     unfold fq7MulDivModCheck at h
     unfold fq7MulDivMod
+    simp only [ofFqLimb7_bls12381Fp7]
     by_cases ha : fq7Canonical a = true
     · simp only [ha, ↓reduceIte] at h ⊢
       by_cases hb : fq7Canonical b = true
@@ -3082,6 +3123,7 @@ theorem fq7MulDivMod_sound (a b : FqLimb7) (qr : Fq7QuotRem)
 theorem fq7MulDivMod_complete (a b : FqLimb7) :
     fq7MulDivModCheck a b (fq7MulDivMod a b) = true := by
   unfold fq7MulDivModCheck fq7MulDivMod
+  simp only [ofFqLimb7_bls12381Fp7]
   by_cases ha : fq7Canonical a = true
   · simp only [ha, ↓reduceIte]
     by_cases hb : fq7Canonical b = true
@@ -3652,8 +3694,11 @@ def terminalClaimBindingDigest
       (byteAppend (g1PointL7ToBytes pair.a) (g1PointL7ToBytes pair.b))))))
   blake3HashWords payload
 
-/-- Non-zero check on `DigestWords` (rejects degenerate all-zero policy/key digests). -/
-@[circuit_inline]
+/-- Zero check on `DigestWords` (used to reject degenerate all-zero policy/key digests).
+Out of line, like `digestCanonicalL7` and `digestEqL7` below: the terminal entry tests these
+in `if` conditions, and an inlined branching test there duplicates the rest of the entry
+once per path, which multiplies the lowered code size. -/
+@[circuit_noinline]
 def digestWordsIsZero (d : DigestWords) : Bool :=
   if d.d0 == 0 then
     if d.d1 == 0 then
@@ -3669,6 +3714,14 @@ def digestWordsIsZero (d : DigestWords) : Bool :=
     else false
   else false
 
+/-- `KzgWire.digestWordsCanonical`, kept out of line (see `digestWordsIsZero`). -/
+@[circuit_noinline]
+def digestCanonicalL7 (d : DigestWords) : Nat := digestWordsCanonical d
+
+/-- `KzgWire.digestWordsEq`, kept out of line (see `digestWordsIsZero`). -/
+@[circuit_noinline]
+def digestEqL7 (a b : DigestWords) : Nat := digestWordsEq a b
+
 /-- **Entrypoint 5 (`entryTerminalPairingBLS12381`)**: full real 381-bit BLS12-381 terminal
 PLONK-SCS export (`outputs = 0`, 100% `< 2^56`) binding:
 1. Terminal `stage` (`2 ≤ stage < 2^32`),
@@ -3682,16 +3735,16 @@ def entryTerminalPairingBLS12381
     (stage : Nat) (pair : AffinePairBLS12381L7) (c : Fp12L7) : Nat :=
   if 2 ≤ stage then
     if stage < u32BoundL7 then
-      if digestWordsCanonical policyDigest == 1 then
-        if digestWordsCanonical rootClaimDigest == 1 then
-          if digestWordsCanonical narrowKeyDigest == 1 then
-            if digestWordsCanonical expectedBinding == 1 then
+      if digestCanonicalL7 policyDigest == 1 then
+        if digestCanonicalL7 rootClaimDigest == 1 then
+          if digestCanonicalL7 narrowKeyDigest == 1 then
+            if digestCanonicalL7 expectedBinding == 1 then
               if digestWordsIsZero policyDigest then 0
               else if digestWordsIsZero narrowKeyDigest then 0
               else
                 let tag := terminalClaimBindingDigest policyDigest rootClaimDigest
                   narrowKeyDigest stage pair
-                if digestWordsEq tag expectedBinding == 1 then
+                if digestEqL7 tag expectedBinding == 1 then
                   entryPairingCheckBLS12381 pair c
                 else 0
             else 0
@@ -3746,6 +3799,46 @@ def entryTerminalPairingBLS12381Flat
     { c0 := { c0 := { c0 := f0, c1 := f1 }, c1 := { c0 := f2, c1 := f3 }, c2 := { c0 := f4, c1 := f5 } }
       c1 := { c0 := { c0 := f6, c1 := f7 }, c1 := { c0 := f8, c1 := f9 }, c2 := { c0 := f10, c1 := f11 } } }
   entryTerminalPairingBLS12381 policyDigest rootClaimDigest narrowKeyDigest expectedBinding stage pair c
+
+/-- **Flat-ABI Pairing Entrypoint (`entryPairingCheckBLS12381Flat`)**: `entryPairingCheckBLS12381`
+with its 114 arguments flattened to `Nat` words (the last 114 words of
+`entryTerminalPairingBLS12381Flat`): `A.x`, `A.y` (7 limbs each), `A.isInf`, `B.x`, `B.y`,
+`B.isInf`, then the 12 `Fp12` residue coordinates of `c` (7 limbs each). This is the terminal
+circuit without the BLAKE3 claim binding, used to measure the pairing on its own. -/
+def entryPairingCheckBLS12381Flat
+    (ax0 ax1 ax2 ax3 ax4 ax5 ax6 ay0 ay1 ay2 ay3 ay4 ay5 ay6 aInf : Nat)
+    (bx0 bx1 bx2 bx3 bx4 bx5 bx6 bY0 bY1 bY2 bY3 bY4 bY5 bY6 bInf : Nat)
+    (c0_0 c0_1 c0_2 c0_3 c0_4 c0_5 c0_6 : Nat)
+    (c1_0 c1_1 c1_2 c1_3 c1_4 c1_5 c1_6 : Nat)
+    (c2_0 c2_1 c2_2 c2_3 c2_4 c2_5 c2_6 : Nat)
+    (c3_0 c3_1 c3_2 c3_3 c3_4 c3_5 c3_6 : Nat)
+    (c4_0 c4_1 c4_2 c4_3 c4_4 c4_5 c4_6 : Nat)
+    (c5_0 c5_1 c5_2 c5_3 c5_4 c5_5 c5_6 : Nat)
+    (c6_0 c6_1 c6_2 c6_3 c6_4 c6_5 c6_6 : Nat)
+    (c7_0 c7_1 c7_2 c7_3 c7_4 c7_5 c7_6 : Nat)
+    (c8_0 c8_1 c8_2 c8_3 c8_4 c8_5 c8_6 : Nat)
+    (c9_0 c9_1 c9_2 c9_3 c9_4 c9_5 c9_6 : Nat)
+    (c10_0 c10_1 c10_2 c10_3 c10_4 c10_5 c10_6 : Nat)
+    (c11_0 c11_1 c11_2 c11_3 c11_4 c11_5 c11_6 : Nat) : Nat :=
+  let pair : AffinePairBLS12381L7 :=
+    { a := { x := { l0 := ax0, l1 := ax1, l2 := ax2, l3 := ax3, l4 := ax4, l5 := ax5, l6 := ax6 }, y := { l0 := ay0, l1 := ay1, l2 := ay2, l3 := ay3, l4 := ay4, l5 := ay5, l6 := ay6 }, isInf := aInf }
+      b := { x := { l0 := bx0, l1 := bx1, l2 := bx2, l3 := bx3, l4 := bx4, l5 := bx5, l6 := bx6 }, y := { l0 := bY0, l1 := bY1, l2 := bY2, l3 := bY3, l4 := bY4, l5 := bY5, l6 := bY6 }, isInf := bInf } }
+  let f0 : FqLimb7 := { l0 := c0_0, l1 := c0_1, l2 := c0_2, l3 := c0_3, l4 := c0_4, l5 := c0_5, l6 := c0_6 }
+  let f1 : FqLimb7 := { l0 := c1_0, l1 := c1_1, l2 := c1_2, l3 := c1_3, l4 := c1_4, l5 := c1_5, l6 := c1_6 }
+  let f2 : FqLimb7 := { l0 := c2_0, l1 := c2_1, l2 := c2_2, l3 := c2_3, l4 := c2_4, l5 := c2_5, l6 := c2_6 }
+  let f3 : FqLimb7 := { l0 := c3_0, l1 := c3_1, l2 := c3_2, l3 := c3_3, l4 := c3_4, l5 := c3_5, l6 := c3_6 }
+  let f4 : FqLimb7 := { l0 := c4_0, l1 := c4_1, l2 := c4_2, l3 := c4_3, l4 := c4_4, l5 := c4_5, l6 := c4_6 }
+  let f5 : FqLimb7 := { l0 := c5_0, l1 := c5_1, l2 := c5_2, l3 := c5_3, l4 := c5_4, l5 := c5_5, l6 := c5_6 }
+  let f6 : FqLimb7 := { l0 := c6_0, l1 := c6_1, l2 := c6_2, l3 := c6_3, l4 := c6_4, l5 := c6_5, l6 := c6_6 }
+  let f7 : FqLimb7 := { l0 := c7_0, l1 := c7_1, l2 := c7_2, l3 := c7_3, l4 := c7_4, l5 := c7_5, l6 := c7_6 }
+  let f8 : FqLimb7 := { l0 := c8_0, l1 := c8_1, l2 := c8_2, l3 := c8_3, l4 := c8_4, l5 := c8_5, l6 := c8_6 }
+  let f9 : FqLimb7 := { l0 := c9_0, l1 := c9_1, l2 := c9_2, l3 := c9_3, l4 := c9_4, l5 := c9_5, l6 := c9_6 }
+  let f10 : FqLimb7 := { l0 := c10_0, l1 := c10_1, l2 := c10_2, l3 := c10_3, l4 := c10_4, l5 := c10_5, l6 := c10_6 }
+  let f11 : FqLimb7 := { l0 := c11_0, l1 := c11_1, l2 := c11_2, l3 := c11_3, l4 := c11_4, l5 := c11_5, l6 := c11_6 }
+  let c : Fp12L7 :=
+    { c0 := { c0 := { c0 := f0, c1 := f1 }, c1 := { c0 := f2, c1 := f3 }, c2 := { c0 := f4, c1 := f5 } }
+      c1 := { c0 := { c0 := f6, c1 := f7 }, c1 := { c0 := f8, c1 := f9 }, c2 := { c0 := f10, c1 := f11 } } }
+  entryPairingCheckBLS12381 pair c
 
 /-- **End-to-End Bound Narrow-to-Terminal BLS12-381 Verifier (`verifyTerminalBLS12381Bound`)**:
 directly composes `KzgPackedPure.verifyAccumulatorV1 bls12381CurveParams` (verifying the normalized
@@ -4368,6 +4461,33 @@ private def blsTorsionPoint : G1Point :=
     26016547168003852 1689005490223322 34576509019106579 919619344143704 14877767745808777
     23465015822610897 1697865807784285
     == 0
+
+-- The same vector through the pairing-only flat entry.
+#guard entryPairingCheckBLS12381Flat
+    4723949982046261 26389186136336841 22955272957228828 22576668396035382 3295141326912528
+    27088287905603990 1626172343349748 34382561886139656 35118616544203344 22421831432215121
+    715316485293993 3544016585857323 4747914519987390 549602399075547 0 31166152418316071
+    24656158665645344 23862960266364986 4961791289559304 28513888841515496 10732077016656831
+    646140636328684 5925942936473066 28547250980141282 14787245535183835 26421227826033703
+    16951673667089376 35601599504673550 866473536916383 0 30241870206953459 20911176682300593
+    31974793896184537 7169244387030379 18565281794696597 1293675757405020 997911016200219
+    8166707122789356 13338899287514774 17208109689609746 23754124550082930 734222561229937
+    6696526574841481 638239852923207 11967918744928580 28849062461347930 11025283849284305
+    25572646105815191 7003667151087234 5159538147032177 1787190366663853 30303401009803205
+    24224656151487751 34147712519544446 35600605674628487 35510628220301613 25546940576721077
+    1674943181367303 31658673271037848 5723275100948652 31634512474107082 21381451252079155
+    24039968394056477 4534408860157868 1799281140261727 9944681363306693 27505225836858928
+    31890208072007662 28563187693232210 11029790983053839 20298343059056757 875466104465316
+    9886713871335771 35008877280784470 4111208400032388 15197336424128849 22653283019723159
+    3335452104532828 913503015204506 7333644762394812 18232133211007570 10646658936958380
+    9193448602786830 5328723098002990 9065439155559154 1566716448340299 23590361809256363
+    19461747460203915 35600650035393833 19531414008432640 26304004910254996 12335438504241751
+    943061112266638 18316823042247343 32275944783082484 26779690145117689 10597500759406819
+    32093288930624174 797926132788144 1166260857859419 1596489130225761 7145774252413232
+    30877820215255195 35309339324508614 5600216891472911 9908449249536584 466893669566603
+    26016547168003852 1689005490223322 34576509019106579 919619344143704 14877767745808777
+    23465015822610897 1697865807784285
+    == 1
 
 end PairingTests
 
