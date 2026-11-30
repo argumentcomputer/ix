@@ -440,7 +440,6 @@
   "IxCC.Ixon.V4.Convert",
   "IxCC.Key",
   "IxCC.Lam.Erase",
-  "IxCC.Lam.Erase.Array",
   "IxCC.Lam.Erase.Input",
   "IxCC.Lam.Erase.Limb",
   "IxCC.Lam.Erase.ProgWF",
@@ -657,6 +656,7 @@
   "IxCC.Recheck.Run",
   "IxCC.Ring0",
   "IxCC.Ring0.Proof",
+  "IxCC.Rt.ArrayErase",
   "IxCC.Rt.Backend",
   "IxCC.Rt.BigNat.Cell",
   "IxCC.Rt.BigNat.Dispatch",
@@ -1949,7 +1949,8 @@
  "correct_axiom_sha256":
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
- "baseline": "939171f7e",
+ "baseline":
+ "jcb/ep1-erase-prims: Lam/Erase/Array.lean moved to Rt/ArrayErase.lean; new Lam.Erase.Proof.ArrConv",
  "axiom_sha256":
  "692724148cf043aec1daf5ee587a2bdd740049b24612a68e536f53f9d92bac18",
  "axiom_count": 8317}
