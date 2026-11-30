@@ -482,12 +482,6 @@ structure Known where
   wordCtors : List (Width × CId) := []
   bitVecOfFin : Option CId := none
   finMk : Option CId := none
-  /-- Arrays (rule F6a, lane `src-prims`; L4 STUB until L3's interface lands): the pinned
-  `List.nil`, `List.cons` and `Array.mk`. From erasure on an `Array.mk` tower is one array
-  value (`Lam.erase`). -/
-  listNil : Option CId := none
-  listCons : Option CId := none
-  arrayMk : Option CId := none
   /-- The pins: ingress's choice for the environment the program was read
   from; every check of a pinned identity compares with these. -/
   pins : Pins := Pins.fixed
