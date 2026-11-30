@@ -1512,8 +1512,8 @@ jobs:
         run: |
           lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures ixcc-aiur
           lake build Ix.Compile.CircuitContract
-          LEAN_PATH="IxCCAiur/.lake/build/lib/lean:$(lake env printenv LEAN_PATH)" \
-            lake env lean IxCCAiur/IxCCAiur/IxVM/Schedule.lean
+          LEAN_PATH="$(lake -d IxCCAiur env printenv LEAN_PATH):$(lake env printenv LEAN_PATH)" \
+            "$(lake env which lean)" IxCCAiur/IxCCAiur/IxVM/Schedule.lean
           if [ "$IS_PUSH" != "true" ]; then
             lean --run Scripts/CheckCiFilters.lean
             lake -d IxCCAiur env leanchecker \
