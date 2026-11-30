@@ -7,6 +7,7 @@ import Ix.Cert.Aggr.ConditionalShard
 import Ix.Cert.Aggr.EndToEnd
 import IxVMRefinement.Endpoint.ConditionalShards
 import Aiur.MultiStarkBridge
+import IxCCAiur.EvalAbi
 
 /-! # Formal Aggregation Soundness, Concrete `Ix.Kernel.Model` Semantics, & End-to-End Composition (`AggregateSpec`)
 
@@ -4322,6 +4323,447 @@ theorem acceptedAggrTree_singleRun_yields_kernel_model (W : Type u) [Ix.Kernel.S
 
 end ConcreteKernelModelSemantics
 
+/-! ## Section 4b: `EvalAbi → hLinkSound` Bridge & Dynamically Linked Roots -/
+
+section EvalAbiDynamicLinkBridge
+
+open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
+open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
+open IxCC.AiurBackend.EvalAbi
+open IxVM.Consistency IxVM.Refinement
+open Ix.Cert.Aggr
+
+private abbrev EvalGL := IxCC.AiurBackend.Claim.G
+
+/-- Embed a typed 32-byte `IxCC.Ixon.Address` into root `_root_.Address`. -/
+def ixonAddrToRoot (a : IxCC.Ixon.Address) : _root_.Address := ⟨a.hash⟩
+
+/-- `ixonAddrToRoot` is injective (`IxCC.Ixon.Address` equality is extensional in `hash`). -/
+theorem ixonAddrToRoot_inj : Function.Injective ixonAddrToRoot := by
+  intro a b h
+  cases a; cases b
+  cases h
+  rfl
+
+/-- `ixonAddrToRoot` commutes definitionally with pure BLAKE3 hashing (`Blake3.Pure.hash`). -/
+theorem ixonAddrToRoot_blake3Pure (x : ByteArray) :
+    ixonAddrToRoot (IxCC.Ixon.Address.blake3Pure x) = _root_.Address.blake3Pure x := rfl
+
+/-- **Discharging `EvalAbi.EvalAbiAccepted` from `Aiur.MultiStarkBridge.LoweredSystemSatisfied`:**
+Any unsegmented Goldilocks Multi-STARK trace family satisfying `LoweredSystemSatisfied` on a
+depth-plan-certified `EvalAbi` wrapper (`physical.checkDepthPlan = true`, lookup budget `< 2^63`,
+entry resolving to `wrapperEntry`, public input `pack32Fields G inAddr`, public output
+`pack32Fields G outAddr`) directly establishes `EvalAbiAccepted prepared wrapperEntry inAddr outAddr`! -/
+theorem evalAbiAccepted_of_loweredSystem_unsegmented
+    {moduleProg : Aiur.Modules.Program EvalGL}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    {wrapperEntry : String} {inAddr outAddr : IxCC.Ixon.Address}
+    {id : String → Except String Nat}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (plan : Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    {measures : Aiur.Optimized.Depth.Structural.Plan}
+    (certOK : physical.checkDepthPlan compiled.circuit.inlined.program dcfg measures plan = true)
+    (external : String)
+    (entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances)
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = wrapperEntry)
+    (wires : List (Aiur.WireValue EvalGL)) (output : Aiur.WireValue EvalGL)
+    (signed : Erasure.Signed compiled.circuit.system
+      { channel := entry.resolved.name, args := wires, result := output })
+    (root : Circuit.Message EvalGL)
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Erasure.message compiled.circuit.system
+        { channel := entry.resolved.name, args := wires, result := output })
+    (outside : root.channel ∉ dcfg.names)
+    (arguments : DecodesValues compiled.specialized.program.enums wires
+      (entryValues ((pack32Fields EvalGL inAddr).map Aiur.Value.field)))
+    (decoded : WireValue.decode compiled.specialized.program.enums output =
+      some (Aiur.Value.tuple ((pack32Fields EvalGL outAddr).map Aiur.Value.field)))
+    (callableId : String → Nat) (idOk : ∀ x n, id x = Except.ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames plan).Nodup)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat) (hndRom : romWidths.Nodup)
+    (logBlowup extDegree : Nat) (romLayout : RomLayout)
+    (traces : List (CircuitTrace EvalGL))
+    (hsat : LoweredSystemSatisfied callableId plan fixedMaps romWidths logBlowup false
+      extDegree romLayout root 0 traces)
+    (hrowsBound : totalRows (fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
+    (hbudget : systemLookupBudget
+      (lowerFullSystem callableId plan fixedMaps romWidths logBlowup false extDegree romLayout)
+      traces < 2 ^ 63)
+    (hromCap : List.Forall₂ (fun w tr => romLayoutLanes romLayout w * tr.height ≤ 2 ^ 63)
+      romWidths (romTracesOf callableId plan fixedMaps logBlowup traces))
+    (hromWidths : ∀ w ∈ romWidths, w < 2 ^ 63)
+    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan, ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system dcfg physical.system)
+      (Aiur.Tiling.Grouped.allChips plan) callableId root (2 ^ 63) = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = Except.ok ()) :
+    EvalAbiAccepted prepared wrapperEntry inAddr outAddr := by
+  obtain ⟨⟨hCert, hBits, hAct⟩, hRomValid, wrows, hBound, hChecked⟩ :=
+    lowerFullSystem_checkDepthPlan_checkMemo_unsegmented_goldilocks
+      compiled.circuit physical plan certOK callableId idOk names fixedMaps romWidths hndRom
+      logBlowup extDegree romLayout root traces hsat hrowsBound hbudget hromCap hromWidths
+      hmemWidth hshaped hctxEmpty
+  exact ⟨id, compiled, physical, dcfg, plan, external, entry,
+    extractWidthROM romWidths romLayout (romTracesOf callableId plan fixedMaps logBlowup traces),
+    wires, output, root, wrows,
+    hCert, hBits, hAct, selected, hname, hRomValid, signed, rooted, outside,
+    hBound, hChecked, arguments, decoded⟩
+
+/-- **Concrete Shape 18 Mode 3a `LinkedRecords` Predicate (`EvalAbiLinkedRecords`):**
+Exact semantic counterpart of the circuit checks enforced by `AggregatePure.verifyShapeDischargeEval`
+in Mode 3a (`tag = 232`, `DynamicLinkStatement`):
+1. `e₀.circuit? = some stmt.circuit` (the eval assumption pins the exact `(vkDigest, entryIdx)`),
+2. `stmt.bridge? = some br` with `br.binding = b`, `br.codec = .ixonAddrPair` (`codec = 1`),
+   and `stmt.linkedEntry? e₀.typ = some entry` (recording the exact `LinkedCircuitEntry` leaf),
+3. `stmt.pubInputs = pack32 inAddr` and `stmt.pubOutputs = pack32 outAddr` where
+   `ixonAddrToRoot inAddr = e₀.lhs` and `ixonAddrToRoot outAddr = e₀.rhs`, and
+4. `entry.targetConst = ixonAddrToRoot tgtAddr` is a valid 32-byte Ixon target address. -/
+structure EvalAbiLinkedRecords
+    (stmt : Ix.DynamicLink.DynamicLinkStatement)
+    (b : _root_.Address)
+    (e₀ : Ix.DynamicLink.EvalAssumption)
+    (entry : Ix.DynamicLink.LinkedCircuitEntry) : Prop where
+  circuitMatch : e₀.circuit? = some stmt.circuit
+  bridgeSome : ∃ br : Ix.DynamicLink.BridgeBinding,
+    stmt.bridge? = some br ∧
+    br.binding = b ∧
+    br.codec = .ixonAddrPair ∧
+    stmt.linkedEntry? e₀.typ = some entry
+  lhsAddr : ∃ inAddr : IxCC.Ixon.Address,
+    ixonAddrToRoot inAddr = e₀.lhs ∧
+    stmt.pubInputs = pack32 inAddr
+  rhsAddr : ∃ outAddr : IxCC.Ixon.Address,
+    ixonAddrToRoot outAddr = e₀.rhs ∧
+    stmt.pubOutputs = pack32 outAddr
+  targetAddr32 : ∃ tgtAddr : IxCC.Ixon.Address,
+    ixonAddrToRoot tgtAddr = entry.targetConst
+
+/-- Every `EvalAbiLinkedRecords` witness aligns `entry` with `stmt.circuit`, `b`, `e₀.typ`, and
+`.ixonAddrPair`, and binds `stmt.expectedMultiStarkClaim` to the exact 18-word
+`EvalAbi.ixonAddrPairClaim`. -/
+theorem EvalAbiLinkedRecords.aligns
+    {stmt : Ix.DynamicLink.DynamicLinkStatement} {b : _root_.Address}
+    {e₀ : Ix.DynamicLink.EvalAssumption} {entry : Ix.DynamicLink.LinkedCircuitEntry}
+    (hRec : EvalAbiLinkedRecords stmt b e₀ entry) :
+    entry.vkDigest = stmt.circuit.vkDigest ∧
+    entry.entryIdx = stmt.circuit.entryIdx ∧
+    entry.codec = .ixonAddrPair ∧
+    entry.evalType = e₀.typ ∧
+    entry.binding = b ∧
+    ∃ (inAddr outAddr tgtAddr : IxCC.Ixon.Address),
+      ixonAddrToRoot inAddr = e₀.lhs ∧
+      ixonAddrToRoot outAddr = e₀.rhs ∧
+      ixonAddrToRoot tgtAddr = entry.targetConst ∧
+      stmt.pubInputs = pack32 inAddr ∧
+      stmt.pubOutputs = pack32 outAddr ∧
+      stmt.expectedMultiStarkClaim = ixonAddrPairClaim stmt.circuit.entryIdx inAddr outAddr := by
+  obtain ⟨br, hBr, hBind, hCodec, hEntry⟩ := hRec.bridgeSome
+  obtain ⟨inAddr, hInRoot, hInPack⟩ := hRec.lhsAddr
+  obtain ⟨outAddr, hOutRoot, hOutPack⟩ := hRec.rhsAddr
+  obtain ⟨tgtAddr, hTgtRoot⟩ := hRec.targetAddr32
+  have hEntryEq : entry =
+      { vkDigest := stmt.circuit.vkDigest
+        entryIdx := stmt.circuit.entryIdx
+        codec := br.codec
+        targetConst := br.targetConst
+        certConst := br.certConst
+        evalType := e₀.typ
+        spec := br.spec
+        binding := br.binding } := by
+    simp [Ix.DynamicLink.DynamicLinkStatement.linkedEntry?, hBr] at hEntry
+    exact hEntry.symm
+  subst hEntryEq
+  refine ⟨rfl, rfl, hCodec, rfl, hBind, inAddr, outAddr, tgtAddr,
+    hInRoot, hOutRoot, hTgtRoot, hInPack, hOutPack, ?_⟩
+  simp [Ix.DynamicLink.DynamicLinkStatement.expectedMultiStarkClaim, ixonAddrPairClaim,
+    evalAbiCallChannel, hInPack, hOutPack]
+
+/-- **Allowlisted `EvalAbi`-Wrapped `TypedCert` Circuit Entry (`EvalAbiAllowlistEntry`):**
+A consumer policy pins, for a committed `LinkedCircuitEntry` under binding `b`,
+1. a certified `TypedEvalAbiCert targetAddr` (bundling `Recheck.runFir`, `CompiledCert.TypedCert`,
+   `Progress.checkShape`, `StarkIO`/`KzgIO`, `checkBlake3World`, and `evalAbiWrapperBody`),
+2. a cryptographic Multi-STARK → `EvalAbiAccepted` refinement link for `(entry.vkDigest, entry.entryIdx)`
+   (dischargeable concretely from `evalAbiAccepted_of_loweredSystem_unsegmented`), and
+3. a semantic bridge from `EvalAbiPairConclusion` (`WellFormedEvalPair` + `SrcEvalNatRel` up to
+   BLAKE3 collision) to the target `EvalHolds b e₀` predicate (e.g., `EvalAbiEvalHolds` or
+   kernel `EvalLeafSound` / `GroundedEval`). -/
+structure EvalAbiAllowlistEntry
+    (DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop)
+    (EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop)
+    (b : _root_.Address) (entry : Ix.DynamicLink.LinkedCircuitEntry) where
+  targetAddr : IxCC.Ixon.Address
+  targetEq : ixonAddrToRoot targetAddr = entry.targetConst
+  cert : TypedEvalAbiCert targetAddr
+  dynamicLinkToAccepted :
+    ∀ {stmt : Ix.DynamicLink.DynamicLinkStatement} {inAddr outAddr : IxCC.Ixon.Address},
+      DynamicLinkValid stmt →
+      stmt.circuit.vkDigest = entry.vkDigest →
+      stmt.circuit.entryIdx = entry.entryIdx →
+      stmt.pubInputs = pack32 inAddr →
+      stmt.pubOutputs = pack32 outAddr →
+      EvalAbiAccepted cert.prepared cert.wrapperEntry inAddr outAddr
+  conclusionToEval :
+    ∀ {e₀ : Ix.DynamicLink.EvalAssumption} {inAddr outAddr : IxCC.Ixon.Address},
+      ixonAddrToRoot inAddr = e₀.lhs →
+      ixonAddrToRoot outAddr = e₀.rhs →
+      entry.evalType = e₀.typ →
+      entry.binding = b →
+      EvalAbiPairConclusion cert inAddr outAddr →
+      EvalHolds b e₀
+
+/-- Consumer allowlist policy mapping `(b, entry)` to a verified `EvalAbi`-wrapped `TypedCert`
+circuit certificate (`EvalAbiAllowlistEntry`). -/
+structure EvalAbiAllowlist
+    (DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop)
+    (EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop) where
+  Admits : _root_.Address → Ix.DynamicLink.LinkedCircuitEntry → Prop
+  certOf : ∀ {b entry}, Admits b entry →
+    Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b entry)
+
+/-- **Headline Bridge Theorem (`evalAbi_discharges_hLinkSound`):**
+Unconditionally discharges the `hLinkSound` hypothesis of `ixvmShardedAggrSemantics` directly
+from `EvalAbi.evalAbi_sound_typedCert` whenever a consumer allowlist (`EvalAbiAllowlist`) pins
+a verified `EvalAbi`-wrapped `TypedCert` circuit for `(b, entry)`! -/
+theorem evalAbi_discharges_hLinkSound
+    {DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop}
+    {EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop}
+    (allowlist : EvalAbiAllowlist DynamicLinkValid EvalHolds)
+    {stmt : Ix.DynamicLink.DynamicLinkStatement} {b : _root_.Address}
+    {e₀ : Ix.DynamicLink.EvalAssumption} {entry : Ix.DynamicLink.LinkedCircuitEntry}
+    (hDL : DynamicLinkValid stmt)
+    (hRec : EvalAbiLinkedRecords stmt b e₀ entry)
+    (hAdmit : allowlist.Admits b entry) :
+    EvalHolds b e₀ := by
+  obtain ⟨hVk, hIdx, _, hTyp, hBind, inAddr, outAddr, _, hInRoot, hOutRoot, _, hInPack, hOutPack, _⟩ :=
+    hRec.aligns
+  obtain ⟨ent⟩ := allowlist.certOf hAdmit
+  have hAcc : EvalAbiAccepted ent.cert.prepared ent.cert.wrapperEntry inAddr outAddr :=
+    ent.dynamicLinkToAccepted hDL hVk.symm hIdx.symm hInPack hOutPack
+  have hConc : EvalAbiPairConclusion ent.cert inAddr outAddr :=
+    ent.cert.pairConclusion_of_accepted hAcc
+  exact ent.conclusionToEval hInRoot hOutRoot hTyp hBind hConc
+
+/-- **Zero-Grounding-Hypothesis Concrete Registry (`EvalAbiCircuitRegistry`):**
+Directly maps each pinned `(vkDigest, entryIdx)` circuit identity to its certified
+`TypedEvalAbiCert`, without requiring any abstract `EvalHolds` grounding assumption. -/
+structure EvalAbiCircuitRegistry where
+  Entry : Ix.DynamicLink.LinkedCircuitEntry → Prop
+  pinnedTarget : ∀ {entry}, Entry entry → IxCC.Ixon.Address
+  pinnedTarget_eq : ∀ {entry} (h : Entry entry), ixonAddrToRoot (pinnedTarget h) = entry.targetConst
+  pinnedCert : ∀ {entry} (h : Entry entry), TypedEvalAbiCert (pinnedTarget h)
+  /-- Circuit identity uniqueness: any two allowlisted entries sharing `(vkDigest, entryIdx)`
+  pin the exact same compiled `EvalAbi` wrapper `(prepared, wrapperEntry)`. -/
+  vkUnique : ∀ {e₁ e₂ : Ix.DynamicLink.LinkedCircuitEntry}
+    (h₁ : Entry e₁) (h₂ : Entry e₂),
+    e₁.vkDigest = e₂.vkDigest → e₁.entryIdx = e₂.entryIdx →
+    ∀ inAddr outAddr,
+      EvalAbiAccepted (pinnedCert h₁).prepared (pinnedCert h₁).wrapperEntry inAddr outAddr →
+      EvalAbiAccepted (pinnedCert h₂).prepared (pinnedCert h₂).wrapperEntry inAddr outAddr
+
+/-- Concrete `DynamicLinkValid` predicate for an `EvalAbiCircuitRegistry`: `stmt` is accepted
+by a registered `EvalAbi`-wrapped circuit on its exact packed `(inAddr, outAddr)` words. -/
+def EvalAbiDynamicLinkValid (reg : EvalAbiCircuitRegistry)
+    (stmt : Ix.DynamicLink.DynamicLinkStatement) : Prop :=
+  ∃ (entry : Ix.DynamicLink.LinkedCircuitEntry) (hE : reg.Entry entry)
+    (inAddr outAddr : IxCC.Ixon.Address),
+    stmt.circuit.vkDigest = entry.vkDigest ∧
+    stmt.circuit.entryIdx = entry.entryIdx ∧
+    stmt.pubInputs = pack32 inAddr ∧
+    stmt.pubOutputs = pack32 outAddr ∧
+    EvalAbiAccepted (reg.pinnedCert hE).prepared (reg.pinnedCert hE).wrapperEntry inAddr outAddr
+
+/-- Concrete `EvalHolds` predicate discharged directly by `EvalAbi.evalAbi_sound_typedCert`:
+there exists a registered `TypedEvalAbiCert` matching `e₀`'s `(lhs, rhs, typ)` and binding `b`
+whose `EvalAbiPairConclusion` holds (for every committed `bytesInRef` hashing to `e₀.lhs`,
+either a concrete BLAKE3 collision occurs OR `WellFormedEvalPair` + `SrcEvalNatRel` holds
+with output hashing to `e₀.rhs`). -/
+def EvalAbiEvalHolds (reg : EvalAbiCircuitRegistry)
+    (b : _root_.Address) (e₀ : Ix.DynamicLink.EvalAssumption) : Prop :=
+  ∃ (entry : Ix.DynamicLink.LinkedCircuitEntry) (hE : reg.Entry entry)
+    (inAddr outAddr : IxCC.Ixon.Address),
+    ixonAddrToRoot inAddr = e₀.lhs ∧
+    ixonAddrToRoot outAddr = e₀.rhs ∧
+    entry.evalType = e₀.typ ∧
+    entry.binding = b ∧
+    EvalAbiPairConclusion (reg.pinnedCert hE) inAddr outAddr
+
+/-- Construct an `EvalAbiAllowlist` directly from any `EvalAbiCircuitRegistry`, discharging
+both `dynamicLinkToAccepted` (via `pack32_inj` + `vkUnique`) and `conclusionToEval` cleanly. -/
+def EvalAbiCircuitRegistry.toAllowlist (reg : EvalAbiCircuitRegistry) :
+    EvalAbiAllowlist (EvalAbiDynamicLinkValid reg) (EvalAbiEvalHolds reg) where
+  Admits _ entry := reg.Entry entry
+  certOf := fun hEntry =>
+    ⟨{ targetAddr := reg.pinnedTarget hEntry
+       targetEq := reg.pinnedTarget_eq hEntry
+       cert := reg.pinnedCert hEntry
+       dynamicLinkToAccepted := fun hDL hVk hIdx hIn hOut => by
+         obtain ⟨entry', hE', inAddr', outAddr', hVk', hIdx', hIn', hOut', hAcc'⟩ := hDL
+         have hinEq : inAddr' = _ := pack32_inj (hIn'.symm.trans hIn)
+         have houtEq : outAddr' = _ := pack32_inj (hOut'.symm.trans hOut)
+         subst hinEq; subst houtEq
+         exact reg.vkUnique hE' hEntry (hVk'.symm.trans hVk) (hIdx'.symm.trans hIdx) _ _ hAcc'
+       conclusionToEval := fun hInRoot hOutRoot hTyp hBind hConc =>
+         ⟨_, hEntry, _, _, hInRoot, hOutRoot, hTyp, hBind, hConc⟩ }⟩
+
+/-- **Concrete Zero-Hypothesis Discharge (`evalAbi_discharges_hLinkSound_concrete`):**
+Discharges `hLinkSound` purely from `EvalAbi.evalAbi_sound_typedCert` with ZERO external
+grounding hypothesis! -/
+theorem evalAbi_discharges_hLinkSound_concrete (reg : EvalAbiCircuitRegistry)
+    {stmt : Ix.DynamicLink.DynamicLinkStatement} {b : _root_.Address}
+    {e₀ : Ix.DynamicLink.EvalAssumption} {entry : Ix.DynamicLink.LinkedCircuitEntry}
+    (hDL : EvalAbiDynamicLinkValid reg stmt)
+    (hRec : EvalAbiLinkedRecords stmt b e₀ entry)
+    (hEntry : reg.Entry entry) :
+    EvalAbiEvalHolds reg b e₀ :=
+  evalAbi_discharges_hLinkSound reg.toAllowlist hDL hRec hEntry
+
+/-- **Concrete `Aggr.AggrSemantics` with `hLinkSound` Discharged via `EvalAbi.evalAbi_sound_typedCert`
+(`ixvmShardedAggrSemantics_withEvalAbi`):**
+Instantiates `ixvmShardedAggrSemantics` with `LinkedRecords := EvalAbiLinkedRecords`,
+`LinkHolds := allowlist.Admits`, and `hLinkSound := evalAbi_discharges_hLinkSound allowlist` —
+eliminating the undischarged `hLinkSound` parameter completely! -/
+def ixvmShardedAggrSemantics_withEvalAbi
+    (allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F))
+    (shardBytes : List ByteArray) (bytesB : ByteArray)
+    (V : IxVM.Refinement.View) (b₀ : _root_.Address) (seeds : List _root_.Address)
+    (Dep : _root_.Address → _root_.Address → Prop)
+    (AxHolds : _root_.Address → _root_.Address → Prop)
+    (EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop)
+    (LiteralClassOf : _root_.Address → _root_.Address → Prop)
+    (DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop)
+    (allowlist : EvalAbiAllowlist DynamicLinkValid EvalHolds)
+    (hClassAx : ∀ {b k a}, LiteralClassOf b k → AxHolds k a → AxHolds b a)
+    (hClassEval : ∀ {b k e}, LiteralClassOf b k → EvalHolds k e → EvalHolds b e)
+    (hClassLink : ∀ {b k l}, LiteralClassOf b k → allowlist.Admits k l → allowlist.Admits b l)
+    (shardCount : Nat → Nat)
+    (shardResidual : Nat → Nat → Ix.Cert.MultiStark.K)
+    (messagesAccFn : Nat → Ix.Cert.MultiStark.K)
+    (hBatchSound : ∀ (batchId : Nat) (mode : _root_.Aggr.ValidatorMode _root_.Address)
+      (S A Ax : _root_.Address → Prop) (EvalA : Ix.DynamicLink.EvalAssumption → Prop),
+      Ix.Cert.Aggr.kResidualMonoid.add (messagesAccFn batchId)
+        (_root_.Aggr.rangeSum Ix.Cert.Aggr.kResidualMonoid (shardResidual batchId) 0 (shardCount batchId)) =
+        Ix.Cert.Aggr.kResidualMonoid.zero →
+      (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+        (_root_.Address → Prop) → (_root_.Address → Prop) →
+        (Ix.DynamicLink.EvalAssumption → Prop) → Prop) →
+      batchClaim batchId mode S A Ax EvalA →
+      ((mode.bindingCond (fun b => b = b₀) → ∀ x, S x →
+          ConditionalCheckedWithLinks AxHolds EvalHolds allowlist.Admits
+            (fun _ x => x ∈ seeds → ShardedKernelModel.{u} allCalls callsB shardBytes bytesB V b₀ seeds)
+            mode.bindingOf Ax EvalA (fun _ => False) x) ∧
+        (∀ x y, S x → Dep x y → S y ∨ A y))) :
+    _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry :=
+  ixvmShardedAggrSemantics.{u} allCalls callsB shardBytes bytesB V b₀ seeds
+    Dep AxHolds EvalHolds allowlist.Admits LiteralClassOf DynamicLinkValid EvalAbiLinkedRecords
+    (evalAbi_discharges_hLinkSound allowlist) hClassAx hClassEval hClassLink
+    shardCount shardResidual messagesAccFn hBatchSound
+
+/-- **Dynamically Linked Root Soundness (`acceptedAggrTree_linked_evalAbi_sound`):**
+Covers dynamically linked aggregation roots (`validator = 12` `.linked b₀` OR `validator = 13`
+`.bindingLinked b₀`, with `A = ∅`, `EvalA = ∅`, explicit `Ax`, and explicit committed `Linked`)
+over `ixvmShardedAggrSemantics_withEvalAbi` — with **ZERO undischarged `hLinkSound` hypothesis**!
+
+Whenever every user axiom `a ∈ Ax` satisfies `AxHolds b₀ a` and every committed external circuit
+`l ∈ Linked` is admitted by the consumer allowlist (`allowlist.Admits b₀ l`, pinned to a
+`TypedEvalAbiCert` via `EvalAbi.evalAbi_sound_typedCert`):
+1. Every subject `x ∈ S` satisfies `x ∈ seeds → ShardedKernelModel.{u}` — yielding an ACTUAL
+   `Nonempty (Ix.Kernel.Model W (claimedEnv env))` (for every `[Ix.Kernel.SetTheory W]`),
+   `SeedsNotFalse`, and `SeedsInhabited` (barring a BLAKE3 collision)!
+2. `S` is `Dep`-closed (`∀ x y, S x → Dep x y → S y`);
+3. Every child proof in `t` refines cleanly (`t.HasTreeCollision ∨ ∀ vp ∈ t.childProofs, ∃ proofBytes, verifyBatchBytes ... = true`); AND
+4. Every linked circuit `l ∈ Linked` is backed by an explicit `EvalAbiAllowlistEntry` (`TypedEvalAbiCert`). -/
+theorem acceptedAggrTree_linked_evalAbi_sound (W : Type u) [Ix.Kernel.SetTheory W]
+    {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
+    {shardBytes : List ByteArray} {bytesB : ByteArray}
+    {V : IxVM.Refinement.View} {b₀ : _root_.Address} {seeds : List _root_.Address}
+    {Dep : _root_.Address → _root_.Address → Prop}
+    {AxHolds : _root_.Address → _root_.Address → Prop}
+    {EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop}
+    {LiteralClassOf : _root_.Address → _root_.Address → Prop}
+    {DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop}
+    {allowlist : EvalAbiAllowlist DynamicLinkValid EvalHolds}
+    {hClassAx : ∀ {b k a}, LiteralClassOf b k → AxHolds k a → AxHolds b a}
+    {hClassEval : ∀ {b k e}, LiteralClassOf b k → EvalHolds k e → EvalHolds b e}
+    {hClassLink : ∀ {b k l}, LiteralClassOf b k → allowlist.Admits k l → allowlist.Admits b l}
+    {shardCount : Nat → Nat}
+    {shardResidual : Nat → Nat → Ix.Cert.MultiStark.K}
+    {messagesAccFn : Nat → Ix.Cert.MultiStark.K}
+    {hBatchSound : ∀ (batchId : Nat) (mode : _root_.Aggr.ValidatorMode _root_.Address)
+      (S A Ax : _root_.Address → Prop) (EvalA : Ix.DynamicLink.EvalAssumption → Prop),
+      Ix.Cert.Aggr.kResidualMonoid.add (messagesAccFn batchId)
+        (_root_.Aggr.rangeSum Ix.Cert.Aggr.kResidualMonoid (shardResidual batchId) 0 (shardCount batchId)) =
+        Ix.Cert.Aggr.kResidualMonoid.zero →
+      (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+        (_root_.Address → Prop) → (_root_.Address → Prop) →
+        (Ix.DynamicLink.EvalAssumption → Prop) → Prop) →
+      batchClaim batchId mode S A Ax EvalA →
+      ((mode.bindingCond (fun b => b = b₀) → ∀ x, S x →
+          ConditionalCheckedWithLinks AxHolds EvalHolds allowlist.Admits
+            (fun _ x => x ∈ seeds → ShardedKernelModel.{u} allCalls callsB shardBytes bytesB V b₀ seeds)
+            mode.bindingOf Ax EvalA (fun _ => False) x) ∧
+        (∀ x y, S x → Dep x y → S y ∨ A y))}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {mode : _root_.Aggr.ValidatorMode _root_.Address}
+    (hLinkedMode : mode = .linked b₀ ∨ mode = .bindingLinked b₀)
+    {S Ax : _root_.Address → Prop} {Linked : Ix.DynamicLink.LinkedCircuitEntry → Prop}
+    (hAx : ∀ a, Ax a → AxHolds b₀ a)
+    (hAllow : ∀ l, Linked l → allowlist.Admits b₀ l)
+    (t : AcceptedAggrTree
+      (ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V b₀ seeds
+        Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
+        hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
+      batchClaim
+      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked)) :
+    (∀ x, S x → x ∈ seeds →
+      V.HashedCollision (shardBytes ++ bytesB :: committedFootprint) (allCalls ++ callsB) ∨
+        ComposedWith.{u}
+          (fun tRole R envT =>
+            (∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
+              LoadedBy allCalls E₀ ∧
+              (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
+              (∀ s ∈ seeds, ∀ s', SeedConstant E₀ s s' →
+                ∃ ci, env.find? (keyOf tRole s') = some ci ∧
+                  (PinnedBasis ci ∨ KeptIn tRole (storeOver E₀ R) (blobOver E₀ R) s' ci)) ∧
+              Nonempty (Ix.Kernel.Model W (claimedEnv env))) ∧
+            SeedsNotFalse allCalls tRole R seeds ∧
+            SeedsInhabited.{u} allCalls tRole R seeds)
+          callsB b₀) ∧
+    (∀ x y, S x → Dep x y → S y) ∧
+    (∀ l, Linked l → Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
+    (t.HasTreeCollision ∨
+      ∀ vp ∈ t.childProofs, ∃ proofBytes,
+        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
+  obtain ⟨hChk, hCl, _⟩ := _root_.Aggr.aggrDerivation19_invariant hDeriv
+  have hBindCond : mode.bindingCond (fun b => b = b₀) := by
+    rcases hLinkedMode with rfl | rfl
+    · exact trivial
+    · exact rfl
+  have hBindOf : mode.bindingOf = b₀ := by
+    rcases hLinkedMode with rfl | rfl <;> rfl
+  have hModel : ∀ x, S x → x ∈ seeds →
+      ShardedKernelModel.{u} allCalls callsB shardBytes bytesB V b₀ seeds := by
+    intro x hx hxs
+    have hc := hChk hBindCond x hx
+    rw [hBindOf] at hc
+    exact hc hAx (fun _ h => h.elim) hAllow hxs
+  refine ⟨?_, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
+    fun l hl => allowlist.certOf (hAllow l hl), hChildOk⟩
+  intro x hx hxs
+  rcases hModel x hx hxs with hCol | hOk
+  · exact Or.inl hCol
+  · refine Or.inr (ComposedWith.imp (fun tRole R envT ⟨⟨E₀, env, hE₀, hSub, hCov, hM⟩, hNF, hInh⟩ => ?_) hOk)
+    exact ⟨⟨E₀, env, hE₀, hSub, hCov, hM W⟩, hNF W, hInh⟩
+
+end EvalAbiDynamicLinkBridge
+
 /-! ## Section 5: Part 3 Headline — End-to-End Composition with `CompressionCert` + `Aiur.MultiStarkBridge` -/
 
 section EndToEndCompressionAndMultiStarkBridge
@@ -4845,6 +5287,149 @@ theorem loweredSystem_compressionCert_aggregate_to_kernel_model (W : Type u) [Ix
       traces hsat hrowsBound hbudget hromCap hromWidths hmemWidth hshaped hctxEmpty,
     acceptedAggrTree_sharded_yields_kernel_model W hDis runB hdeB hdB shardRuns hSumRom hPart hS t⟩
 
+/-- **UNIFIED DYNAMICALLY-LINKED END-TO-END THEOREM (`loweredSystem_compressionCert_linked_aggregate_to_kernel_model`):**
+Extends `loweredSystem_compressionCert_aggregate_to_kernel_model` to dynamically linked roots
+(`validator = 12` `.linked b₀` or `validator = 13` `.bindingLinked b₀`) with `hLinkSound`
+discharged unconditionally from `EvalAbi.evalAbi_sound_typedCert` via `EvalAbiAllowlist`!
+
+Composes in ONE unbroken theorem:
+1. Outer `IxCCAiur`-compiled `AggregatePure` circuit (`LoweredSystemSatisfied` → `CompressionCert` →
+   `AggregateStepAccepted`),
+2. Accepted 19-shape aggregation tree `t` rooted at a dynamically linked `.linked b₀` / `.bindingLinked b₀`
+   claim over `ixvmShardedAggrSemantics_withEvalAbi` (ZERO undischarged `hLinkSound` hypothesis!),
+3. Consumer allowlist admitting every committed `l ∈ Linked` (backed by `TypedEvalAbiCert`),
+concluding `AggregateStepAccepted`, `Dep`-closure, child-proof verification, per-entry
+`EvalAbiAllowlistEntry` backing, and actual set-theoretic `Nonempty (Ix.Kernel.Model W (claimedEnv env))`
++ `SeedsNotFalse` + `SeedsInhabited` (barring a BLAKE3 collision) for every `x ∈ S ∩ seeds`! -/
+theorem loweredSystem_compressionCert_linked_aggregate_to_kernel_model (W : Type u)
+    [Ix.Kernel.SetTheory W]
+    -- 1. Outer `IxCCAiur`-compiled `AggregatePure` circuit (`LoweredSystemSatisfied` → `CompressionCert`)
+    {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : LoweredProgram}
+    {compCfg : CompressionConfig} {lpComp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program GLF} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat}
+    (cert : CompressionCert (P := P) (shapeCert := shapeCert) (sched := sched) (lp := lp)
+      (compCfg := compCfg) (lpComp := lpComp) prepared i)
+    (hAssert : cert.aliasSpec.assertOk = true)
+    (hsio : StarkIOWorld prepared.environment.source.world)
+    (hkio : KzgIOWorld prepared.environment.source.world)
+    {wOrig : Aiur.Generic.SourceSemantics.World GLF}
+    (bridge : CompressionLowerBridge prepared.environment.source.world compCfg
+      lp.program.functions wOrig)
+    {checkFnName : String} {pubParams : List String}
+    {channels : List (WitnessChannelKind × Nat)}
+    (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
+    (hwrap : WorldHasFn prepared.environment.source.world (qualified (entryName i)) pubParams
+      (qualifyExprF GLF (witnessWrapperBody pubParams channels checkFnName false)))
+    (decodeWitness : List (List UInt8) → AggrStepWitness)
+    {allowedDigest outClaimDigest : Digest32Words}
+    (href : VerifyAggregateStepEvalSound wOrig checkFnName channels.length decodeWitness
+      allowedDigest outClaimDigest)
+    {wires : List (Aiur.WireValue GLF)} {output : Aiur.WireValue GLF}
+    (signed : Aiur.Circuit.Erasure.Signed cert.compiled.circuit.system
+      ⟨cert.entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message GLF}
+    (rooted : Aiur.Optimized.Depth.erase cert.dcfg root =
+      Aiur.Circuit.Erasure.message cert.compiled.circuit.system
+        ⟨cert.entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cert.dcfg.names)
+    (arguments : Aiur.DecodesValues cert.compiled.specialized.program.enums wires
+      (Aiur.entryValues (aggregatePubVals GLF allowedDigest outClaimDigest)))
+    (decoded : output.decode cert.compiled.specialized.program.enums = some (.tuple []))
+    (callableId : String → Nat) (idOk : ∀ x n, cert.id x = .ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames cert.plan).Nodup)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat) (hndRom : romWidths.Nodup)
+    (logBlowup extDegree : Nat) (romLayout : RomLayout)
+    (traces : List (CircuitTrace GLF))
+    (hsat : LoweredSystemSatisfied callableId cert.plan fixedMaps romWidths logBlowup false
+      extDegree romLayout root 0 traces)
+    (hrowsBound : totalRows (fnTracesOf callableId cert.plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
+    (hbudget : systemLookupBudget
+      (lowerFullSystem callableId cert.plan fixedMaps romWidths logBlowup false extDegree romLayout)
+      traces < 2 ^ 63)
+    (hromCap : List.Forall₂ (fun w tr => romLayoutLanes romLayout w * tr.height ≤ 2 ^ 63)
+      romWidths (romTracesOf callableId cert.plan fixedMaps logBlowup traces))
+    (hromWidths : ∀ w ∈ romWidths, w < 2 ^ 63)
+    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips cert.plan, ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check
+      (Aiur.Optimized.Depth.system cert.dcfg cert.physical.system)
+      (Aiur.Tiling.Grouped.allChips cert.plan) callableId root (2 ^ 63) = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system cert.dcfg cert.physical.system).checkContext
+      (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root = .ok ())
+    -- 2. Dynamically linked aggregation tree with `EvalAbi`-discharged `hLinkSound`
+    {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
+    {shardBytes : List ByteArray} {bytesB : ByteArray}
+    {V : IxVM.Refinement.View} {b₀ : _root_.Address} {seeds : List _root_.Address}
+    {Dep : _root_.Address → _root_.Address → Prop}
+    {AxHolds : _root_.Address → _root_.Address → Prop}
+    {EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop}
+    {LiteralClassOf : _root_.Address → _root_.Address → Prop}
+    {DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop}
+    {allowlist : EvalAbiAllowlist DynamicLinkValid EvalHolds}
+    {hClassAx : ∀ {b k a}, LiteralClassOf b k → AxHolds k a → AxHolds b a}
+    {hClassEval : ∀ {b k e}, LiteralClassOf b k → EvalHolds k e → EvalHolds b e}
+    {hClassLink : ∀ {b k l}, LiteralClassOf b k → allowlist.Admits k l → allowlist.Admits b l}
+    {shardCount : Nat → Nat}
+    {shardResidual : Nat → Nat → Ix.Cert.MultiStark.K}
+    {messagesAccFn : Nat → Ix.Cert.MultiStark.K}
+    {hBatchSound : ∀ (batchId : Nat) (mode : _root_.Aggr.ValidatorMode _root_.Address)
+      (S A Ax : _root_.Address → Prop) (EvalA : Ix.DynamicLink.EvalAssumption → Prop),
+      Ix.Cert.Aggr.kResidualMonoid.add (messagesAccFn batchId)
+        (_root_.Aggr.rangeSum Ix.Cert.Aggr.kResidualMonoid (shardResidual batchId) 0 (shardCount batchId)) =
+        Ix.Cert.Aggr.kResidualMonoid.zero →
+      (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+        (_root_.Address → Prop) → (_root_.Address → Prop) →
+        (Ix.DynamicLink.EvalAssumption → Prop) → Prop) →
+      batchClaim batchId mode S A Ax EvalA →
+      ((mode.bindingCond (fun b => b = b₀) → ∀ x, S x →
+          ConditionalCheckedWithLinks AxHolds EvalHolds allowlist.Admits
+            (fun _ x => x ∈ seeds → ShardedKernelModel.{u} allCalls callsB shardBytes bytesB V b₀ seeds)
+            mode.bindingOf Ax EvalA (fun _ => False) x) ∧
+        (∀ x y, S x → Dep x y → S y ∨ A y))}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {mode : _root_.Aggr.ValidatorMode _root_.Address}
+    (hLinkedMode : mode = .linked b₀ ∨ mode = .bindingLinked b₀)
+    {S Ax : _root_.Address → Prop} {Linked : Ix.DynamicLink.LinkedCircuitEntry → Prop}
+    (hAx : ∀ a, Ax a → AxHolds b₀ a)
+    (hAllow : ∀ l, Linked l → allowlist.Admits b₀ l)
+    (t : AcceptedAggrTree
+      (ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V b₀ seeds
+        Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
+        hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
+      batchClaim
+      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked)) :
+    (∃ ws : List (List UInt8),
+      ws.length = channels.length ∧
+      AggregateStepAccepted allowedDigest outClaimDigest (decodeWitness ws)) ∧
+    ((∀ x, S x → x ∈ seeds →
+      V.HashedCollision (shardBytes ++ bytesB :: committedFootprint) (allCalls ++ callsB) ∨
+        ComposedWith.{u}
+          (fun tRole R envT =>
+            (∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
+              LoadedBy allCalls E₀ ∧
+              (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
+              (∀ s ∈ seeds, ∀ s', SeedConstant E₀ s s' →
+                ∃ ci, env.find? (keyOf tRole s') = some ci ∧
+                  (PinnedBasis ci ∨ KeptIn tRole (storeOver E₀ R) (blobOver E₀ R) s' ci)) ∧
+              Nonempty (Ix.Kernel.Model W (claimedEnv env))) ∧
+            SeedsNotFalse allCalls tRole R seeds ∧
+            SeedsInhabited.{u} allCalls tRole R seeds)
+          callsB b₀) ∧
+    (∀ x y, S x → Dep x y → S y) ∧
+    (∀ l, Linked l → Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
+    (t.HasTreeCollision ∨
+      ∀ vp ∈ t.childProofs, ∃ proofBytes,
+        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true)) :=
+  ⟨loweredSystem_compressionCert_aggregateStep_goldilocks cert hAssert hsio hkio bridge
+      hchkQual hnd hwrap decodeWitness href signed rooted outside arguments decoded
+      callableId idOk names fixedMaps romWidths hndRom logBlowup extDegree romLayout
+      traces hsat hrowsBound hbudget hromCap hromWidths hmemWidth hshaped hctxEmpty,
+    acceptedAggrTree_linked_evalAbi_sound W hLinkedMode hAx hAllow t⟩
+
 end EndToEndCompressionAndMultiStarkBridge
 
 /-! ## Section 6: Kernel-Checked Axiom Fences (`⊆ [propext, Classical.choice, Quot.sound]`) -/
@@ -4982,6 +5567,35 @@ section AxiomFences
 /-- info: 'AggregateSpec.loweredSystem_compressionCert_aggregate_to_kernel_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.loweredSystem_compressionCert_aggregate_to_kernel_model
+
+-- Section 4b & 5b: `EvalAbi → hLinkSound` Bridge & Dynamically Linked Roots
+/-- info: 'AggregateSpec.evalAbiAccepted_of_loweredSystem_unsegmented' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.evalAbiAccepted_of_loweredSystem_unsegmented
+
+/-- info: 'AggregateSpec.EvalAbiLinkedRecords.aligns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.EvalAbiLinkedRecords.aligns
+
+/-- info: 'AggregateSpec.evalAbi_discharges_hLinkSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.evalAbi_discharges_hLinkSound
+
+/-- info: 'AggregateSpec.evalAbi_discharges_hLinkSound_concrete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.evalAbi_discharges_hLinkSound_concrete
+
+/-- info: 'AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi
+
+/-- info: 'AggregateSpec.acceptedAggrTree_linked_evalAbi_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.acceptedAggrTree_linked_evalAbi_sound
+
+/-- info: 'AggregateSpec.loweredSystem_compressionCert_linked_aggregate_to_kernel_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.loweredSystem_compressionCert_linked_aggregate_to_kernel_model
 
 end AxiomFences
 

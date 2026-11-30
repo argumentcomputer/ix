@@ -370,6 +370,11 @@ lean_exe «fri-security» where
 lean_exe «verify-multistark» where
   root := `Scripts.VerifyMultiStark
 
+/-- Appendix A wire-format fixture generator & round-trip verifier
+(`Scripts/GenPaperFixtures.lean`). -/
+lean_exe «gen-paper-fixtures» where
+  root := `Scripts.GenPaperFixtures
+
 section Tests
 
 lean_lib Tests

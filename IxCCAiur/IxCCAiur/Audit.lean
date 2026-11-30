@@ -2850,6 +2850,39 @@ set_option pp.deepTerms true in
 #guard_msgs (whitespace := lax) in
 #print axioms EvalAbi.evalAbi_deterministic_output
 
+/--
+info: @EvalAbi.TypedEvalAbiCert.sound : ∀ {targetAddr : Ixon.Address} (C : EvalAbi.TypedEvalAbiCert targetAddr)
+  {inAddr outAddr : Ixon.Address},
+  EvalAbi.EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr →
+    ∀ {bytesInRef : ByteArray},
+      Ixon.Address.blake3Pure bytesInRef = inAddr →
+        ∃ bytesIn bytesOut,
+          Ixon.Address.blake3Pure bytesIn = inAddr ∧
+            Ixon.Address.blake3Pure bytesOut = outAddr ∧
+              (EvalAbi.Blake3Collision bytesIn bytesInRef ∨
+                EvalAbi.WellFormedEvalPair targetAddr EvalAbi.natValueCodec (EvalAbi.SrcEvalNatRel C.f C.exportIdx)
+                  bytesInRef bytesOut)
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.TypedEvalAbiCert.sound
+/-- info: 'IxCC.AiurBackend.EvalAbi.TypedEvalAbiCert.sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.TypedEvalAbiCert.sound
+
+/--
+info: @EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted : ∀ {targetAddr : Ixon.Address}
+  (C : EvalAbi.TypedEvalAbiCert targetAddr) {inAddr outAddr : Ixon.Address},
+  EvalAbi.EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr →
+    EvalAbi.EvalAbiPairConclusion C inAddr outAddr
+-/
+#guard_msgs (whitespace := lax) in
+set_option pp.deepTerms true in
+#check @EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted
+/-- info: 'IxCC.AiurBackend.EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted
+
 end IxCC.AiurBackend.Audit
 
 namespace IxCC.AiurBackend.Audit

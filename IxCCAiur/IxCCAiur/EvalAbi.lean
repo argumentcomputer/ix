@@ -956,6 +956,110 @@ theorem evalAbi_sound_typedCert
   exact ⟨hNatIn, hNatOut, dec, dIn, argExprs, as.map ZMod.val, y.val, dOut,
     hDec, hCall, hArgs, hSrc, hOutShape, hOutBytes⟩
 
+/-- **Bundled Certified `EvalAbi` + `TypedCert` Circuit Certificate (`TypedEvalAbiCert`):**
+Packages all compile-time certificates of an authenticated Goldilocks `ixonAddrPair` wrapper
+around a `CompiledCert.TypedCert`-certified `IxCC → Aiur` target circuit for Ixon constant
+`targetAddr`:
+- `Recheck.runFir` front-half acceptance, `CompiledCert.TypedCert`, field-`Nat` export, and
+  `Progress.checkShape` certificate (`shapes`),
+- Authenticated `evalAbiWrapperBody` (`StarkIOWorld`, `KzgIOWorld`, `checkBlake3World`), and
+- Inner `Ixon` call/result framing + `TypedCert` acceptance contract (`hInnerTyped`). -/
+structure TypedEvalAbiCert (targetAddr : IxCC.Ixon.Address) where
+  cfg : Recheck.Config
+  P : Src.Program
+  c : Recheck.Cert
+  f : Recheck.FrontFir
+  hf : Recheck.runFir cfg P c = .ok f
+  shapeCert : Fir.Shape.ShapeCert
+  sched : Schedule.CircuitSchedule
+  lp : TypedLower.LoweredProgram
+  innerProg : Aiur.Modules.Program G
+  innerPrepared : Aiur.Modules.Prepared innerProg
+  exportIdx : Nat
+  g : Fir.FunId
+  cert : CompiledCert.TypedCert (P := f.fir) (shapeCert := shapeCert)
+    (sched := sched) (lp := lp) innerPrepared exportIdx
+  hexp : f.fir.exports[exportIdx]? = some g
+  retR : TypedRep.Rep
+  hret : lp.exportReps[exportIdx]? = some retR
+  hfn : retR.isFieldNat = true
+  shapes : SrcShape.Cert
+  moduleProg : Aiur.Modules.Program G
+  prepared : Aiur.Modules.Prepared moduleProg
+  hsio : StarkIOWorld prepared.environment.source.world
+  hkio : KzgIOWorld prepared.environment.source.world
+  hblake3Chk : checkBlake3World prepared.environment.source = true
+  wrapperEntry : String
+  checkFnName : String
+  chKind : WitnessChannelKind
+  chIn : Nat
+  chOut : Nat
+  hchkQual : hasDoubleColon checkFnName.toList = true
+  hwrap : WorldHasFn prepared.environment.source.world wrapperEntry inParamNames
+    (qualifyExprF G (evalAbiWrapperBody chKind chIn chOut checkFnName))
+  hInnerTyped : ∀ (bsIn bsOut : List UInt8) (ptrIn ptrOut : SourceValue G)
+    (hMid hCheck : Heap G),
+    ByteStreamRel hMid bsIn ptrIn →
+    ByteStreamRel hMid bsOut ptrOut →
+    EvalFn prepared.environment.source.world checkFnName [ptrIn, ptrOut] hMid (.field 1) hCheck →
+    Blake3.Pure.NativeInput bsIn ∧
+    Blake3.Pure.NativeInput bsOut ∧
+    ∃ (dec : IxCC.Ixon.V3.DecodedConstant ⟨bsIn.toArray⟩)
+      (dIn : IxCC.Ixon.V3.Definition) (argExprs : List IxCC.Ixon.V3.Expr)
+      (as : List G) (y : G) (dOut : IxCC.Ixon.V3.Definition),
+      IxCC.Ixon.V3.decodeConstant ⟨bsIn.toArray⟩ = .ok dec ∧
+      EvalCallShape targetAddr dec.value dIn argExprs ∧
+      natValueCodec.decodeArgs dec.value argExprs = some (as.map ZMod.val) ∧
+      Claim.Accepted innerPrepared exportIdx (as.map Aiur.Value.field) (.field y) ∧
+      f.Covered c (exportIdx, as.map ZMod.val) ∧
+      Progress.checkShape f.src shapes exportIdx as.length = true ∧
+      EvalResultShape dIn (natValueCodec.encodeOutput dIn y.val) dOut
+        (natValueCodec.encodeResultExpr y.val) ∧
+      (⟨bsOut.toArray⟩ : ByteArray) =
+        IxCC.Ixon.V3.constantBytes (natValueCodec.encodeOutput dIn y.val)
+
+/-- Semantic evaluation conclusion certified by a `TypedEvalAbiCert` for an authenticated
+`(inAddr, outAddr)` pair: for EVERY committed input constant `bytesInRef` hashing to `inAddr`,
+there exist authenticated preimages `(bytesIn, bytesOut)` hashing to `(inAddr, outAddr)` such
+that either a concrete BLAKE3 collision occurred against `bytesInRef` OR
+`WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx) bytesInRef bytesOut`
+holds (certified `SrcEval` execution + identical erased type bytes). -/
+def EvalAbiPairConclusion {targetAddr : IxCC.Ixon.Address}
+    (C : TypedEvalAbiCert targetAddr) (inAddr outAddr : IxCC.Ixon.Address) : Prop :=
+  ∀ bytesInRef : ByteArray,
+    IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr →
+    ∃ (bytesIn bytesOut : ByteArray),
+      IxCC.Ixon.Address.blake3Pure bytesIn = inAddr ∧
+      IxCC.Ixon.Address.blake3Pure bytesOut = outAddr ∧
+      (Blake3Collision bytesIn bytesInRef ∨
+        WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx)
+          bytesInRef bytesOut)
+
+/-- Bundled soundness theorem for `TypedEvalAbiCert`, delegating directly to
+`evalAbi_sound_typedCert`. -/
+theorem TypedEvalAbiCert.sound {targetAddr : IxCC.Ixon.Address}
+    (C : TypedEvalAbiCert targetAddr)
+    {inAddr outAddr : IxCC.Ixon.Address}
+    (acc : EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr)
+    {bytesInRef : ByteArray}
+    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
+    ∃ (bytesIn bytesOut : ByteArray),
+      IxCC.Ixon.Address.blake3Pure bytesIn = inAddr ∧
+      IxCC.Ixon.Address.blake3Pure bytesOut = outAddr ∧
+      (Blake3Collision bytesIn bytesInRef ∨
+        WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx)
+          bytesInRef bytesOut) :=
+  evalAbi_sound_typedCert C.hf C.cert C.hexp C.hret C.hfn C.hsio C.hkio C.hblake3Chk
+    C.hchkQual C.hwrap C.hInnerTyped acc hRefAddr
+
+/-- Direct `EvalAbiPairConclusion` extraction from `EvalAbiAccepted` for any `TypedEvalAbiCert`. -/
+theorem TypedEvalAbiCert.pairConclusion_of_accepted {targetAddr : IxCC.Ixon.Address}
+    (C : TypedEvalAbiCert targetAddr)
+    {inAddr outAddr : IxCC.Ixon.Address}
+    (acc : EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr) :
+    EvalAbiPairConclusion C inAddr outAddr :=
+  fun _ hRef => C.sound acc hRef
+
 /-- **Headline Bridge Theorem (`evalAbi_deterministic_output`)**:
 For any deterministic target function `F` (`∀ a r₁ r₂, Rel a r₁ → Rel a r₂ → r₁ = r₂`)
 and any fixed committed input `bytesInRef` (`blake3Pure bytesInRef = inAddr`), if the
@@ -1020,6 +1124,18 @@ info: 'IxCC.AiurBackend.EvalAbi.evalAbi_sound_typedCert' depends on axioms: [pro
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalAbi_sound_typedCert
+
+/--
+info: 'IxCC.AiurBackend.EvalAbi.TypedEvalAbiCert.sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedEvalAbiCert.sound
+
+/--
+info: 'IxCC.AiurBackend.EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms TypedEvalAbiCert.pairConclusion_of_accepted
 
 /--
 info: 'IxCC.AiurBackend.EvalAbi.evalAbi_deterministic_output' depends on axioms: [propext, Classical.choice, Quot.sound]
