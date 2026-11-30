@@ -200,7 +200,7 @@ theorem fieldRhs_eval (F : Program) {y : Var} {key : Key.CtorKey} {wv : Val} {ws
   · obtain ⟨n, rfl, rfl⟩ := hsucc hk
     have hs : (F.known.natSucc == some key) = true := by simp [hk]
     simp only [hs, ↓reduceIte, evalRhs_prim, evalArgs_cons, evalArgs_nil, Arg.eval, hy,
-      Result.ofOption, Result.bind_ok]
+      Result.ofOption]
     cases i with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hw
