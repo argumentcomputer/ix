@@ -10,6 +10,8 @@
 //!   `native_plonk_prove --self-test [--curve bn254|bls12-381|both] [--out DIR] [--cuda]`
 //! - Emit Lean `plonk_export` stage schema from an `.ixa` package:
 //!   `native_plonk_prove --stage-only --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE] [--curve bn254|bls12-381] --out DIR`
+//! - Real 381-bit BLS12-381 Filecoin-anchored terminal pairing PLONK circuit:
+//!   `native_plonk_prove --bls12-381-terminal [--out DIR] [--cuda]`
 //! - Prove & verify any `.ixscs` file with a binary witness or `.ixa` program:
 //!   `native_plonk_prove FILE.ixscs [--curve bn254|bls12-381] [--witness FILE.bin] [--ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE]] [--out DIR] [--cuda]`
 //! - `--native-fq7-guess` answers the BLS12-381 `PairingPure.fq7MulDivMod` guess natively
@@ -19,7 +21,8 @@ use aiur::{
   FieldWord, artifact::WidePackage, field::FieldBackend, hints::HintChannels,
   maps::MapOverrides, trace::TracePlan,
 };
-use ark_ec::{CurveGroup, PrimeGroup};
+use ark_bls12_381::{Fq, G1Affine, G1Projective, G2Affine};
+use ark_ec::{AffineRepr, CurveGroup, PrimeGroup};
 use ark_ff::{BigInteger, PrimeField};
 use ix_proof_compression::{
   aiur_backend::{
@@ -27,7 +30,13 @@ use ix_proof_compression::{
     plonk::{
       native::{
         self, NativeProver, PackedGate, PlonkAccelerator, ScsBuilder, ScsFile,
-        WireHint, domain_size_for_scs, export_solidity, parse_binary_witness,
+        WireHint,
+        bls12_381_pairing::{
+          NAT_ADD_COMM_CLAIM_DIGEST_HEX, build_filecoin_terminal_scs,
+          filecoin_g2_anchors, nat_add_comm_filecoin_witness,
+          synthesize_terminal_witness, terminal_claim_binding_digest,
+        },
+        domain_size_for_scs, export_solidity, parse_binary_witness,
         prepare_to_dir,
         scs_file::{SEL_L, SEL_M, SEL_O, SEL_R},
         solidity_filename_for_vk, verify_native_bytes, verify_solidity_bytes,
@@ -39,6 +48,10 @@ use ix_proof_compression::{
     Srs,
     curve::{Bls12381, Bn254, G1AffineOf, G1ProjectiveOf, KzgCurve},
     field::CurveScalar,
+    srs::filecoin::{
+      FILECOIN_CHEON_MAX_DIVISOR, FILECOIN_MAX_TRACE_LEN,
+      FILECOIN_PUBLIC_MAX_DEGREE,
+    },
   },
 };
 use num_bigint::BigUint;
@@ -66,6 +79,7 @@ enum CurveChoice {
 struct Cli {
   self_test: bool,
   stage_only: bool,
+  bls12_381_terminal: bool,
   curve: CurveChoice,
   scs_path: Option<PathBuf>,
   witness_path: Option<PathBuf>,
@@ -84,6 +98,7 @@ fn parse_cli() -> Result<Cli, String> {
   }
   let mut self_test = false;
   let mut stage_only = false;
+  let mut bls12_381_terminal = false;
   let mut curve = CurveChoice::Bn254;
   let mut scs_path = None;
   let mut witness_path = None;
@@ -103,6 +118,11 @@ fn parse_cli() -> Result<Cli, String> {
       },
       "--stage-only" => {
         stage_only = true;
+        i += 1;
+      },
+      "--bls12-381-terminal" => {
+        bls12_381_terminal = true;
+        curve = CurveChoice::Bls12381;
         i += 1;
       },
       "--cuda" => {
@@ -185,6 +205,7 @@ fn parse_cli() -> Result<Cli, String> {
   Ok(Cli {
     self_test,
     stage_only,
+    bls12_381_terminal,
     curve,
     scs_path,
     witness_path,
@@ -200,6 +221,7 @@ fn parse_cli() -> Result<Cli, String> {
 fn usage() -> String {
   "Usage:\n  \
    native_plonk_prove --self-test [--curve bn254|bls12-381|both] [--out DIR] [--cuda]\n  \
+   native_plonk_prove --bls12-381-terminal [--out DIR] [--cuda]\n  \
    native_plonk_prove --stage-only --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE] [--curve bn254|bls12-381] --out DIR\n  \
    native_plonk_prove FILE.ixscs [--curve bn254|bls12-381] [--witness FILE.bin | --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE | --native-fq7-guess]] [--out DIR] [--cuda]"
     .into()
@@ -800,9 +822,243 @@ fn run_prove_verify_pipeline<C: KzgCurve>(
   Ok(())
 }
 
+fn encode_hex_0x(bytes: &[u8]) -> String {
+  let mut out = String::with_capacity(2 + 2 * bytes.len());
+  out.push_str("0x");
+  for &b in bytes {
+    use std::fmt::Write as _;
+    let _ = write!(&mut out, "{b:02x}");
+  }
+  out
+}
+
+fn run_bls12_381_terminal_measurement(
+  out_dir: Option<&Path>,
+  use_cuda: bool,
+) -> Result<(), String> {
+  let t_scs = Instant::now();
+  let (scs, scs_bytes) = build_filecoin_terminal_scs()?;
+  let scs_ms = t_scs.elapsed().as_secs_f64() * 1e3;
+
+  let domain = domain_size_for_scs(&scs)?;
+  let min_rows = scs.publics + scs.gates_count + scs.commits.len() + 2;
+  let srs_len = (domain + 3).next_power_of_two();
+  assert!(
+    domain + 2 <= FILECOIN_PUBLIC_MAX_DEGREE,
+    "domain {domain} exceeds Filecoin challenge_19 public max degree {FILECOIN_PUBLIC_MAX_DEGREE}"
+  );
+  assert!(
+    domain <= FILECOIN_MAX_TRACE_LEN,
+    "domain {domain} exceeds Filecoin challenge_19 max trace len {FILECOIN_MAX_TRACE_LEN}"
+  );
+
+  let anchors = filecoin_g2_anchors();
+  let witness = nat_add_comm_filecoin_witness();
+  let binding_digest = terminal_claim_binding_digest(&witness);
+
+  let t_wit = Instant::now();
+  let (input_wires, publics) = synthesize_terminal_witness(anchors, &witness)?;
+  let witness_ms = t_wit.elapsed().as_secs_f64() * 1e3;
+  assert_eq!(input_wires.len(), scs.cells);
+  assert_eq!(&input_wires[..2], &publics);
+
+  let accel = PlonkAccelerator::<Bls12381>::new(use_cuda)?;
+
+  let t_srs = Instant::now();
+  let srs = Srs::<Bls12381>::unsafe_dev_setup(
+    srs_len,
+    b"ix-bls12-381-terminal-dev-srs-v1",
+  );
+  let srs_ms = t_srs.elapsed().as_secs_f64() * 1e3;
+
+  let t_setup = Instant::now();
+  let (pk, vk) = native::setup(&scs, &srs, &accel)?;
+  let setup_ms = t_setup.elapsed().as_secs_f64() * 1e3;
+  let vk_sha = vk.sha256();
+  let public_inputs = publics.to_vec();
+
+  let prover = NativeProver::from_parts(scs.clone(), pk, accel);
+  let bundle = prover.prove(&input_wires, &public_inputs)?;
+
+  let t_verify = Instant::now();
+  verify_native_bytes(&vk, &vk_sha, &bundle.native, &public_inputs)?;
+  let verify_native_ms = t_verify.elapsed().as_secs_f64() * 1e3;
+
+  let t_verify_sol = Instant::now();
+  verify_solidity_bytes(&vk, &vk_sha, &bundle.solidity, &public_inputs)?;
+  let verify_solidity_ms = t_verify_sol.elapsed().as_secs_f64() * 1e3;
+
+  let solidity_src = export_solidity(&vk)?;
+
+  // Live verifier negative controls (5/5).
+  let mut bad_pub = public_inputs.clone();
+  bad_pub[0] += <Bls12381 as KzgCurve>::FR_ONE;
+  assert!(
+    verify_solidity_bytes(&vk, &vk_sha, &bundle.solidity, &bad_pub).is_err(),
+    "negative control failed: mutated public input accepted"
+  );
+  let mut bad_vk = vk_sha;
+  bad_vk[0] ^= 1;
+  assert!(
+    verify_native_bytes(&vk, &bad_vk, &bundle.native, &public_inputs).is_err(),
+    "negative control failed: mutated VK digest accepted"
+  );
+  let mut decoded =
+    native::NativeProof::<Bls12381>::from_native_bytes(&bundle.native)?;
+  let shift = |p: G1AffineOf<Bls12381>| -> G1AffineOf<Bls12381> {
+    (G1ProjectiveOf::<Bls12381>::from(p)
+      + G1ProjectiveOf::<Bls12381>::generator())
+    .into_affine()
+  };
+  let mut bad_l = decoded.clone();
+  bad_l.lro[0] = shift(bad_l.lro[0]);
+  assert!(native::verify(&vk, &vk_sha, &bad_l, &public_inputs).is_err());
+  let mut bad_bsb = decoded.clone();
+  bad_bsb.bsb22_commitments[0] = shift(bad_bsb.bsb22_commitments[0]);
+  assert!(native::verify(&vk, &vk_sha, &bad_bsb, &public_inputs).is_err());
+  decoded.claimed_values[1] += <Bls12381 as KzgCurve>::FR_ONE;
+  assert!(native::verify(&vk, &vk_sha, &decoded, &public_inputs).is_err());
+
+  // Live witness negative controls (pairing tamper + 3-torsion point).
+  let mut bad_pair_w = witness.clone();
+  bad_pair_w.a =
+    (G1Projective::from(witness.a) + G1Projective::generator()).into_affine();
+  assert!(
+    synthesize_terminal_witness(anchors, &bad_pair_w).is_err(),
+    "negative control failed: invalid pairing accumulator accepted"
+  );
+  let mut tor_w = witness.clone();
+  let tor02 = G1Affine::new_unchecked(Fq::from(0u64), Fq::from(2u64));
+  tor_w.a = tor02;
+  tor_w.b = -tor02;
+  assert!(
+    synthesize_terminal_witness(
+      [G2Affine::generator(), G2Affine::generator()],
+      &tor_w
+    )
+    .is_err(),
+    "negative control failed: 3-torsion point (0, 2) accepted"
+  );
+
+  // Filecoin challenge_19 Cheon q-SDH effective security bits: 0.5 * (log2(r) - log2(D)).
+  let fr_bits = 254.857_022_141_668_9_f64;
+  let cheon_bits = 0.5 * (fr_bits - (FILECOIN_CHEON_MAX_DIVISOR as f64).log2());
+
+  if let Some(dir) = out_dir {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::write(dir.join("circuit.ixscs"), &scs_bytes)
+      .map_err(|e| e.to_string())?;
+    let sol_name = solidity_filename_for_vk(&vk);
+    fs::write(dir.join(sol_name), solidity_src.as_bytes())
+      .map_err(|e| e.to_string())?;
+    fs::write(dir.join("proof.bin"), &bundle.native)
+      .map_err(|e| e.to_string())?;
+    fs::write(dir.join("proof.solidity.bin"), &bundle.solidity)
+      .map_err(|e| e.to_string())?;
+    let pub_json: Vec<String> =
+      public_inputs.iter().copied().map(fr_to_dec::<Bls12381>).collect();
+    fs::write(
+      dir.join("public_inputs.json"),
+      serde_json::to_vec_pretty(&pub_json).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
+    let proof_fixture = json!({
+      "claimDigest": encode_hex_0x(&binding_digest),
+      "rootClaimDigest": format!("0x{NAT_ADD_COMM_CLAIM_DIGEST_HEX}"),
+      "commitments": 1,
+      "curve": "bls12-381",
+      "domain": domain,
+      "domainLog2": domain.ilog2(),
+      "wires": scs.wires,
+      "gates": scs.gates_count,
+      "committedWires": scs.commits.len(),
+      "proof": encode_hex_0x(&bundle.solidity),
+      "scope": "real-381bit-bls12-381-terminal-pairing-dev-srs-do-not-deploy",
+      "srsProvenance": "unsafe-dev-setup-local-test-not-filecoin-challenge19-ceremony",
+      "filecoinChallenge19MaxDegree": FILECOIN_PUBLIC_MAX_DEGREE,
+      "filecoinChallenge19CheonMaxDivisor": FILECOIN_CHEON_MAX_DIVISOR,
+      "filecoinChallenge19CheonSecurityBits": (cheon_bits * 100.0).round() / 100.0,
+      "verifyingKeySHA256": vk.sha256_hex(),
+    });
+    fs::write(
+      dir.join("proof.json"),
+      serde_json::to_vec_pretty(&proof_fixture).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
+    let summary = json!({
+      "curve": "bls12-381",
+      "circuit": "real-381bit-bls12-381-terminal-pairing",
+      "root_claim_digest": format!("0x{NAT_ADD_COMM_CLAIM_DIGEST_HEX}"),
+      "binding_digest": encode_hex_0x(&binding_digest),
+      "srs_provenance": "Srs::unsafe_dev_setup (local DEV SRS; known trapdoor; NOT Filecoin challenge_19 ceremony)",
+      "filecoin_public_max_degree": FILECOIN_PUBLIC_MAX_DEGREE,
+      "filecoin_max_trace_len": FILECOIN_MAX_TRACE_LEN,
+      "filecoin_headroom_factor": (FILECOIN_PUBLIC_MAX_DEGREE as f64) / (domain as f64),
+      "filecoin_cheon_max_divisor": FILECOIN_CHEON_MAX_DIVISOR,
+      "filecoin_cheon_security_bits": (cheon_bits * 100.0).round() / 100.0,
+      "wires": scs.wires,
+      "cells": scs.cells,
+      "pre_gates": scs.pre,
+      "gates": scs.gates_count,
+      "commits": scs.commits.len(),
+      "min_rows": min_rows,
+      "domain": domain,
+      "domain_log2": domain.ilog2(),
+      "srs_len": srs_len,
+      "scs_bytes": scs_bytes.len(),
+      "public_inputs": scs.publics,
+      "outputs": scs.outputs.len(),
+      "native_proof_bytes": bundle.native.len(),
+      "solidity_proof_bytes": bundle.solidity.len(),
+      "solidity_verifier_bytes": solidity_src.len(),
+      "vk_sha256": vk.sha256_hex(),
+      "build_scs_ms": scs_ms,
+      "witness_ms": witness_ms,
+      "srs_ms": srs_ms,
+      "setup_ms": setup_ms,
+      "prove_timings": bundle.timings,
+      "verify_native_ms": verify_native_ms,
+      "verify_solidity_ms": verify_solidity_ms,
+    });
+    fs::write(
+      dir.join("summary.json"),
+      serde_json::to_vec_pretty(&summary).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
+  }
+
+  println!(
+    "[bls12-381-terminal] wires={} gates={} commits={} min_rows={} domain=2^{} ({}, {:.1}x below Filecoin 2^28-2; Cheon {:.2}b) | scs={:.2}ms wit={:.2}ms srs_dev={:.2}ms setup={:.2}ms prove={:.2}ms verify_native={:.2}ms verify_sol={:.2}ms | proof_native={}B proof_sol={}B verifier_sol={}B | SRS=DEV_INSECURE | 7/7 negative controls rejected",
+    scs.wires,
+    scs.gates_count,
+    scs.commits.len(),
+    min_rows,
+    domain.ilog2(),
+    domain,
+    (FILECOIN_PUBLIC_MAX_DEGREE as f64) / (domain as f64),
+    cheon_bits,
+    scs_ms,
+    witness_ms,
+    srs_ms,
+    setup_ms,
+    bundle.timings.total_ms,
+    verify_native_ms,
+    verify_solidity_ms,
+    bundle.native.len(),
+    bundle.solidity.len(),
+    solidity_src.len(),
+  );
+  Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
   let cli =
     parse_cli().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+
+  if cli.bls12_381_terminal {
+    run_bls12_381_terminal_measurement(cli.out_dir.as_deref(), cli.use_cuda)?;
+    return Ok(());
+  }
 
   if cli.stage_only {
     let ixa = cli.ixa_path.as_deref().ok_or("--stage-only requires --ixa")?;

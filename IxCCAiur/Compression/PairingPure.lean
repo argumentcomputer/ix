@@ -3867,6 +3867,80 @@ def verifyTerminalBLS12381Filecoin
   verifyTerminalBLS12381Bound cfg key statementLow statementHigh
     policyBytes claimsBytes proofBytes bls12381G2GenL7 filecoinTauG2L7 c
 
+/-! ### 11b.8 Native-`Fr` PLONK-SCS Merged-Final-Exp BLS12-381 Parity Specification
+
+Exact pure-Lean mathematical counterpart of the direct native-`Fr` 381-bit BLS12-381
+terminal pairing PLONK-SCS circuit (`crates/proof-compression/src/aiur_backend/plonk/native/bls12_381_pairing/`),
+which brings the real 381-bit BLS12-381 pairing verification circuit from `4.42e9` wires
+down to `2,060,096` wires / `1,777,510` gates / domain `2^21` (`128×` below Filecoin
+`challenge_19`'s `2^28 - 2` SRS cap):
+- Public inputs: two canonical 128-bit LE halves `(bindingLo, bindingHi)` of
+  `terminalClaimBindingDigest policyDigest rootClaimDigest narrowKeyDigest stage pair`
+  (matching `IxPlonkVerifier.sol` and `KzgPackedPure.statementFromLimbs`).
+- Merged Hilbert-90 `Fp6*`-scaled final exponentiation equation
+  `f * s * d^q * d^{|x|} == 1` (`d ∈ Fp12`, `s ∈ Fp6`), which unconditionally enforces
+  `f ≠ 0`, `d ≠ 0`, `s ≠ 0`, and `f^{(q^12 - 1)/r} = 1` with zero field inversions and is
+  invariant under normalized `G2` line scaling by any `u ∈ Fp6*`! -/
+
+/-- Merged Hilbert-90 `Fp6*`-scaled BLS12-381 final exponentiation check:
+checks canonical `d ∈ Fp12`, canonical `s ∈ Fp6`, and `f * s * d^q * d^{|x|} == 1`.
+Unlike `verifyFinalExpWitnessFp6`, `f ≠ 0`, `d ≠ 0`, and `s ≠ 0` are implied
+automatically by the unit equation `= 1`. -/
+def verifyFinalExpMergedBLS12381 (f d : Fp12) (s : Fp6) : Nat :=
+  let q := bls12381Fp
+  if fp12Canonical q d then
+    if fp6Canonical q s then
+      let fs := fp12Mul q 1 f (fp12OfFp6 s)
+      let dFrob1 := fp12Frob1 bls12381PairingParams d
+      let dPowX := fp12Pow q 1 bls12381PairingParams.loopBits d bls12381PairingParams.loopExp
+      let lhs := fp12Mul q 1 fs (fp12Mul q 1 dFrob1 dPowX)
+      if fp12Eq lhs fp12One then 1 else 0
+    else 0
+  else 0
+
+/-- Exact pure-Lean parity entrypoint matching the direct native-`Fr` `2^21`-domain
+BLS12-381 terminal pairing PLONK-SCS circuit:
+1. Unpacks the 2 public inputs `(bindingLo, bindingHi)` (`< 2^128`) into a 32-byte
+   `DigestWords` via `KzgPackedPure.statementFromLimbs` (exact `IxPlonkVerifier.sol` layout);
+2. Enforces `2 ≤ stage < 2^32`, canonical non-zero `policyDigest` & `narrowKeyDigest`,
+   canonical `rootClaimDigest`, and exact 330-byte BLAKE3 binding tag match;
+3. Validates both `A` and `B` via `g1ValidateL7` (canonical `< q`, canonical infinity,
+   `y^2 = x^3 + 4`, and Bowe `[x^2]P = -ψ(P)` prime-order subgroup membership);
+4. Verifies `f * s * d^q * d^{|x|} == 1` against the Filecoin `challenge_19` `G2` anchors
+   `(bls12381G2Gen, filecoinTauG2)`. -/
+def entryTerminalPairingMergedBLS12381
+    (policyDigest rootClaimDigest narrowKeyDigest : DigestWords)
+    (bindingLo bindingHi stage : Nat)
+    (pair : AffinePairBLS12381L7) (d : Fp12) (s : Fp6) : Nat :=
+  let stmt := KzgPackedPure.statementFromLimbs bindingLo bindingHi
+  if stmt.1 == 1 then
+    if 2 ≤ stage then
+      if stage < u32BoundL7 then
+        if digestCanonicalL7 policyDigest == 1 then
+          if digestCanonicalL7 rootClaimDigest == 1 then
+            if digestCanonicalL7 narrowKeyDigest == 1 then
+              if digestWordsIsZero policyDigest then 0
+              else if digestWordsIsZero narrowKeyDigest then 0
+              else
+                let tag := terminalClaimBindingDigest policyDigest rootClaimDigest
+                  narrowKeyDigest stage pair
+                if digestEqL7 tag stmt.2 == 1 then
+                  if g1ValidateL7 pair.a then
+                    if g1ValidateL7 pair.b then
+                      let f := millerLoop2Binary bls12381PairingParams
+                        (ofG1L7 pair.a) bls12381PairingParams.g2Gen
+                        (ofG1L7 pair.b) (ofG2L7 filecoinTauG2L7)
+                      verifyFinalExpMergedBLS12381 f d s
+                    else 0
+                  else 0
+                else 0
+            else 0
+          else 0
+        else 0
+      else 0
+    else 0
+  else 0
+
 /-! ## Section 12: Cryptographic Ground-Truth `#guard` Suite (`ark-bn254` & `ark-bls12-381`) -/
 
 section PairingTests
@@ -4488,6 +4562,38 @@ private def blsTorsionPoint : G1Point :=
     26016547168003852 1689005490223322 34576509019106579 919619344143704 14877767745808777
     23465015822610897 1697865807784285
     == 1
+
+-- Parity `#guard`s for `verifyFinalExpMergedBLS12381` & `entryTerminalPairingMergedBLS12381`
+-- (positive `(O, O)` control + negative controls: zero `d`, zero `s`, mutated public binding,
+-- mutated root claim, stage < 2, torsion `(0, 2)` and `(4, y)`).
+#guard verifyFinalExpMergedBLS12381 fp12One fp12One fp6One == 1
+#guard verifyFinalExpMergedBLS12381 fp12One fp12Zero fp6One == 0
+#guard verifyFinalExpMergedBLS12381 fp12One fp12One fp6Zero == 0
+#guard verifyFinalExpMergedBLS12381 fp12Zero fp12One fp6One == 0
+#guard
+  let polDig : DigestWords := { d0 := 1, d1 := 2, d2 := 3, d3 := 4, d4 := 5, d5 := 6, d6 := 7, d7 := 8 }
+  let rootDig : DigestWords := { d0 := 11, d1 := 22, d2 := 33, d3 := 44, d4 := 55, d5 := 66, d6 := 77, d7 := 88 }
+  let keyDig : DigestWords := { d0 := 9, d1 := 10, d2 := 11, d3 := 12, d4 := 13, d5 := 14, d6 := 15, d7 := 16 }
+  let pairOO : AffinePairBLS12381L7 := { a := g1PointL7Inf, b := g1PointL7Inf }
+  let tag := terminalClaimBindingDigest polDig rootDig keyDig 2 pairOO
+  let lo := tag.d0 + 4294967296 * (tag.d1 + 4294967296 * (tag.d2 + 4294967296 * tag.d3))
+  let hi := tag.d4 + 4294967296 * (tag.d5 + 4294967296 * (tag.d6 + 4294967296 * tag.d7))
+  let badRoot : DigestWords := { rootDig with d0 := rootDig.d0 + 1 }
+  let tor02 : G1PointL7 := { x := fq7Zero, y := { l0 := 2, l1 := 0, l2 := 0, l3 := 0, l4 := 0, l5 := 0, l6 := 0 }, isInf := 0 }
+  let tor4 : G1PointL7 := toG1L7 blsTorsionPoint
+  let tor4Neg : G1PointL7 := toG1L7 (g1Neg bls12381CurveParams blsTorsionPoint)
+  let torTag02 := terminalClaimBindingDigest polDig rootDig keyDig 2 { a := tor02, b := g1PointL7Inf }
+  let torLo02 := torTag02.d0 + 4294967296 * (torTag02.d1 + 4294967296 * (torTag02.d2 + 4294967296 * torTag02.d3))
+  let torHi02 := torTag02.d4 + 4294967296 * (torTag02.d5 + 4294967296 * (torTag02.d6 + 4294967296 * torTag02.d7))
+  let torTag4 := terminalClaimBindingDigest polDig rootDig keyDig 2 { a := tor4, b := tor4Neg }
+  let torLo4 := torTag4.d0 + 4294967296 * (torTag4.d1 + 4294967296 * (torTag4.d2 + 4294967296 * torTag4.d3))
+  let torHi4 := torTag4.d4 + 4294967296 * (torTag4.d5 + 4294967296 * (torTag4.d6 + 4294967296 * torTag4.d7))
+  entryTerminalPairingMergedBLS12381 polDig rootDig keyDig lo hi 2 pairOO fp12One fp6One == 1 &&
+  entryTerminalPairingMergedBLS12381 polDig rootDig keyDig (lo + 1) hi 2 pairOO fp12One fp6One == 0 &&
+  entryTerminalPairingMergedBLS12381 polDig badRoot keyDig lo hi 2 pairOO fp12One fp6One == 0 &&
+  entryTerminalPairingMergedBLS12381 polDig rootDig keyDig lo hi 1 pairOO fp12One fp6One == 0 &&
+  entryTerminalPairingMergedBLS12381 polDig rootDig keyDig torLo02 torHi02 2 { a := tor02, b := g1PointL7Inf } fp12One fp6One == 0 &&
+  entryTerminalPairingMergedBLS12381 polDig rootDig keyDig torLo4 torHi4 2 { a := tor4, b := tor4Neg } fp12One fp6One == 0
 
 end PairingTests
 

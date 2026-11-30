@@ -5,6 +5,7 @@
 //! Compiles and runs under default features with zero Go, CGo, or `bindgen`
 //! dependencies.
 
+pub mod bls12_381_pairing;
 pub mod cuda_accel;
 pub mod preprocess;
 pub mod prover;

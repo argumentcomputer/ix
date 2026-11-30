@@ -10438,6 +10438,215 @@ theorem bls12381L7_torsion_rejected (B : G1PointL7) (Q0 Q1 : G2PointL7) (c : Fp1
   refine ⟨h02, h4, ?_, ?_, ?_, ?_⟩ <;>
     simp [entryPairingCheckBLS12381, pairingCheckBLS12381L7, h02, h4]
 
+/-! ### 6b.6 Soundness of Native-`Fr` Merged-Final-Exp BLS12-381 Terminal Parity Spec -/
+
+/-- **Unconditional Merged Hilbert-90 `Fp6*`-Scaled BLS12-381 Final Exponentiation Soundness
+(`verifyFinalExpMergedBLS12381_sound`):**
+When `verifyFinalExpMergedBLS12381 f d s = 1`:
+1. Both `d ∈ Fp12` and `s ∈ Fp6` are canonical (`< bls12381Fp`),
+2. `f * s * (d^q * d^{|x|}) = 1` holds in `ZModFp12 bls12381Fp 1`,
+3. Unconditionally — with ZERO nonzero preconditions on `φ f`, `φ d`, or `φ s`! — for EVERY
+   field `K` and EVERY ring hom `φ : ZModFp12 bls12381Fp 1 →+* K`, we have
+   `φ f ≠ 0`, `φ d ≠ 0`, `φ (fp12OfFp6 s) ≠ 0`, AND
+   `(φ f) ^ ((bls12381Fp ^ 12 - 1) / bls12381Fr) = 1`! -/
+theorem verifyFinalExpMergedBLS12381_sound {f d : Fp12} {s : Fp6}
+    (h : verifyFinalExpMergedBLS12381 f d s = 1) :
+    fp12Canonical bls12381Fp d = true ∧
+    fp6Canonical bls12381Fp s = true ∧
+    fp12ToZMod bls12381Fp 1 f * ZModFp12.ofFp6 (fp6ToZMod bls12381Fp 1 s) *
+        (fp12ToZMod bls12381Fp 1 (fp12Frob1 bls12381PairingParams d) *
+          (fp12ToZMod bls12381Fp 1 d) ^ bls12381PairingParams.loopExp) = 1 ∧
+    ∀ {K : Type*} [Field K] (φ : ZModFp12 bls12381Fp 1 →+* K),
+      φ (fp12ToZMod bls12381Fp 1 f) ≠ 0 ∧
+      φ (fp12ToZMod bls12381Fp 1 d) ≠ 0 ∧
+      φ (fp12ToZMod bls12381Fp 1 (fp12OfFp6 s)) ≠ 0 ∧
+      (φ (fp12ToZMod bls12381Fp 1 f)) ^ ((bls12381Fp ^ 12 - 1) / bls12381Fr) = 1 := by
+  have hqPos : 0 < bls12381Fp := bls12381FqModulus_pos
+  have hloopLt : bls12381PairingParams.loopExp < 2 ^ bls12381PairingParams.loopBits := by decide
+  unfold verifyFinalExpMergedBLS12381 at h
+  dsimp only at h
+  split_ifs at h with hdCan hsCan heq
+  have heqFp12 := (fp12Eq_iff _ _).mp heq
+  have hRingEq :
+      fp12ToZMod bls12381Fp 1 f * ZModFp12.ofFp6 (fp6ToZMod bls12381Fp 1 s) *
+        (fp12ToZMod bls12381Fp 1 (fp12Frob1 bls12381PairingParams d) *
+          (fp12ToZMod bls12381Fp 1 d) ^ bls12381PairingParams.loopExp) = 1 := by
+    have hz := congrArg (fp12ToZMod bls12381Fp 1) heqFp12
+    rw [fp12Mul_hom hqPos 1, fp12Mul_hom hqPos 1, fp12Mul_hom hqPos 1,
+      fp12OfFp6_hom, fp12Pow_hom hqPos 1 _ hloopLt hdCan, fp12ToZMod_one] at hz
+    exact hz
+  refine ⟨hdCan, hsCan, hRingEq, ?_⟩
+  intro K _ φ
+  have : Fact (Nat.Prime bls12381PairingParams.curve.fqMod) :=
+    inferInstanceAs (Fact (Nat.Prime bls12381FqModulus))
+  obtain ⟨hF1, _, _, _, hPow12, hFp6Fixed⟩ := fp12Frob_field_sound bls12381_frobConstantsValid φ
+  set F := φ (fp12ToZMod bls12381Fp 1 f)
+  set D := φ (fp12ToZMod bls12381Fp 1 d)
+  set S := φ (fp12ToZMod bls12381Fp 1 (fp12OfFp6 s))
+  have hUnit : F * S * D ^ (bls12381G1Cofactor * bls12381Fr) = 1 := by
+    have hmap := congrArg φ hRingEq
+    simp only [map_mul, map_pow, map_one] at hmap
+    have hF1' : φ (fp12ToZMod bls12381Fp 1 (fp12Frob1 bls12381PairingParams d)) = D ^ bls12381Fp := hF1 d hdCan
+    rw [← fp12OfFp6_hom bls12381Fp 1 s, hF1', ← pow_add, bls12381_lambda_eq] at hmap
+    exact hmap
+  have hFSNe : F * S ≠ 0 := fun hz => by rw [hz, zero_mul] at hUnit; exact zero_ne_one hUnit
+  have hFNe : F ≠ 0 := left_ne_zero_of_mul hFSNe
+  have hSNe : S ≠ 0 := right_ne_zero_of_mul hFSNe
+  have hDpowNe : D ^ (bls12381G1Cofactor * bls12381Fr) ≠ 0 := fun hz => by
+    rw [hz, mul_zero] at hUnit; exact zero_ne_one hUnit
+  have hDNe : D ≠ 0 := fun hz => by
+    have hexpNe : bls12381G1Cofactor * bls12381Fr ≠ 0 := by decide
+    rw [hz, zero_pow hexpNe] at hDpowNe
+    exact hDpowNe rfl
+  have h1q6 : 1 ≤ bls12381Fp ^ 6 := Nat.one_le_pow 6 bls12381Fp (by decide)
+  have h1q12 : 1 ≤ bls12381Fp ^ 12 := Nat.one_le_pow 12 bls12381Fp (by decide)
+  have hS6 : S ^ (bls12381Fp ^ 6 - 1) = 1 := by
+    apply mul_left_cancel₀ hSNe
+    rw [← pow_succ', Nat.sub_add_cancel h1q6, mul_one]
+    exact hFp6Fixed s hsCan
+  have hD12 : D ^ (bls12381Fp ^ 12 - 1) = 1 := by
+    apply mul_left_cancel₀ hDNe
+    rw [← pow_succ', Nat.sub_add_cancel h1q12, mul_one]
+    exact hPow12 d hdCan
+  set E := (bls12381Fp ^ 12 - 1) / bls12381Fr
+  have hrE : bls12381Fr * E = bls12381Fp ^ 12 - 1 := Nat.mul_div_cancel' bls12381Fr_dvd_fp12_sub_one
+  have hEfac : E = (bls12381Fp ^ 6 - 1) * ((bls12381Fp ^ 6 + 1) / bls12381Fr) := by
+    dsimp only [E]
+    rw [pow12_sub_one_eq_mul bls12381Fp (by decide), Nat.mul_div_assoc _ bls12381Fr_dvd_fp6_add_one]
+  have hSE : S ^ E = 1 := by rw [hEfac, pow_mul, hS6, one_pow]
+  have hDE : (D ^ (bls12381G1Cofactor * bls12381Fr)) ^ E = 1 := by
+    rw [← pow_mul,
+      show bls12381G1Cofactor * bls12381Fr * E = (bls12381Fr * E) * bls12381G1Cofactor by ring,
+      hrE, pow_mul, hD12, one_pow]
+  have hAllE : (F * S * D ^ (bls12381G1Cofactor * bls12381Fr)) ^ E = 1 := by
+    rw [hUnit, one_pow]
+  rw [mul_pow, mul_pow, hSE, hDE, mul_one, mul_one] at hAllE
+  exact ⟨hFNe, hDNe, hSNe, hAllE⟩
+
+/-- **Normalized-Line `Fp6*` Scaling Invariance (`verifyFinalExpMergedBLS12381_fp6_scale_inv`):**
+Dividing every BLS12-381 M-type `G2` line `(c0, c1, c2)` by `c0 ∈ Fp2* ⊂ Fp6*` scales the
+Miller loop output by a canonical factor `u ∈ Fp6*` (`fNorm = fp12Mul f (fp12OfFp6 u)`).
+Acceptance of `verifyFinalExpMergedBLS12381 fNorm d s = 1` unconditionally implies
+`φ f ≠ 0` and `(φ f) ^ ((bls12381Fp ^ 12 - 1) / bls12381Fr) = 1`! -/
+theorem verifyFinalExpMergedBLS12381_fp6_scale_inv {f d : Fp12} {u s : Fp6}
+    (huCan : fp6Canonical bls12381Fp u = true)
+    (h : verifyFinalExpMergedBLS12381 (fp12Mul bls12381Fp 1 f (fp12OfFp6 u)) d s = 1) :
+    ∀ {K : Type*} [Field K] (φ : ZModFp12 bls12381Fp 1 →+* K),
+      φ (fp12ToZMod bls12381Fp 1 f) ≠ 0 ∧
+      (φ (fp12ToZMod bls12381Fp 1 f)) ^ ((bls12381Fp ^ 12 - 1) / bls12381Fr) = 1 := by
+  have hqPos : 0 < bls12381Fp := bls12381FqModulus_pos
+  have hs := verifyFinalExpMergedBLS12381_sound h
+  intro K _ φ
+  have : Fact (Nat.Prime bls12381PairingParams.curve.fqMod) :=
+    inferInstanceAs (Fact (Nat.Prime bls12381FqModulus))
+  obtain ⟨_, _, _, _, _, hFp6Fixed⟩ := fp12Frob_field_sound bls12381_frobConstantsValid φ
+  obtain ⟨hFuNe, _, _, hFuE⟩ := hs.2.2.2 φ
+  rw [fp12Mul_hom hqPos 1, map_mul] at hFuNe hFuE
+  set F := φ (fp12ToZMod bls12381Fp 1 f)
+  set U := φ (fp12ToZMod bls12381Fp 1 (fp12OfFp6 u))
+  have hFNe : F ≠ 0 := left_ne_zero_of_mul hFuNe
+  have hUNe : U ≠ 0 := right_ne_zero_of_mul hFuNe
+  have h1q6 : 1 ≤ bls12381Fp ^ 6 := Nat.one_le_pow 6 bls12381Fp (by decide)
+  have hU6 : U ^ (bls12381Fp ^ 6 - 1) = 1 := by
+    apply mul_left_cancel₀ hUNe
+    rw [← pow_succ', Nat.sub_add_cancel h1q6, mul_one]
+    exact hFp6Fixed u huCan
+  set E := (bls12381Fp ^ 12 - 1) / bls12381Fr
+  have hEfac : E = (bls12381Fp ^ 6 - 1) * ((bls12381Fp ^ 6 + 1) / bls12381Fr) := by
+    dsimp only [E]
+    rw [pow12_sub_one_eq_mul bls12381Fp (by decide), Nat.mul_div_assoc _ bls12381Fr_dvd_fp6_add_one]
+  have hUE : U ^ E = 1 := by rw [hEfac, pow_mul, hU6, one_pow]
+  rw [mul_pow, hUE, mul_one] at hFuE
+  exact ⟨hFNe, hFuE⟩
+
+private theorem ite_nat_eq_one {p : Prop} [Decidable p] {a : Nat}
+    (h : (if p then a else 0) = 1) : p ∧ a = 1 := by
+  by_cases hp : p
+  · simp only [hp, ↓reduceIte] at h; exact ⟨hp, h⟩
+  · simp only [hp, ↓reduceIte] at h; exact absurd h (by decide)
+
+private theorem ite_zero_eq_one {p : Prop} [Decidable p] {a : Nat}
+    (h : (if p then 0 else a) = 1) : ¬ p ∧ a = 1 := by
+  by_cases hp : p
+  · simp only [hp, ↓reduceIte] at h; exact absurd h (by decide)
+  · simp only [hp, ↓reduceIte] at h; exact ⟨hp, h⟩
+
+/-- **Soundness of the Native-`Fr` `2^21`-Domain BLS12-381 Terminal Pairing Parity Entrypoint
+(`entryTerminalPairingMergedBLS12381_sound`):**
+Whenever `entryTerminalPairingMergedBLS12381 policyDigest rootClaimDigest narrowKeyDigest
+bindingLo bindingHi stage pair d s = 1`:
+1. Both public inputs satisfy `bindingLo < 2^128`, `bindingHi < 2^128` and unpack directly to
+   the exact 330-byte BLAKE3 binding digest `terminalClaimBindingDigest`;
+2. `2 ≤ stage < 2^32`, `policyDigest` & `narrowKeyDigest` are canonical non-zero, and
+   `rootClaimDigest` is canonical;
+3. Both `pair.a` and `pair.b` lie strictly in the prime-order `G1` subgroup
+   (`bls12381FrModulus • P_aff = 0`) via Bowe's `[x^2]P = -ψ(P)` criterion;
+4. Unconditionally for EVERY field `K` and ring hom `φ : ZModFp12 bls12381Fp 1 →+* K`,
+   `φ f ≠ 0` and `(φ f) ^ ((bls12381Fp ^ 12 - 1) / bls12381Fr) = 1`! -/
+theorem entryTerminalPairingMergedBLS12381_sound
+    {policyDigest rootClaimDigest narrowKeyDigest : DigestWords}
+    {bindingLo bindingHi stage : Nat} {pair : AffinePairBLS12381L7} {d : Fp12} {s : Fp6}
+    (h : entryTerminalPairingMergedBLS12381 policyDigest rootClaimDigest narrowKeyDigest
+      bindingLo bindingHi stage pair d s = 1) :
+    let P0 := ofG1L7 pair.a
+    let P1 := ofG1L7 pair.b
+    let f := millerLoop2Binary bls12381PairingParams P0 bls12381PairingParams.g2Gen P1 (ofG2L7 filecoinTauG2L7)
+    bindingLo < 2 ^ 128 ∧ bindingHi < 2 ^ 128 ∧
+    digestWordsToList (terminalClaimBindingDigest policyDigest rootClaimDigest narrowKeyDigest stage pair) =
+      unpackLimbsToU32Words bindingLo bindingHi ∧
+    2 ≤ stage ∧ stage < u32BoundL7 ∧
+    digestWordsCanonical policyDigest = 1 ∧
+    digestWordsCanonical rootClaimDigest = 1 ∧
+    digestWordsCanonical narrowKeyDigest = 1 ∧
+    digestWordsIsZero policyDigest = false ∧
+    digestWordsIsZero narrowKeyDigest = false ∧
+    g1Validate bls12381PairingParams P0 = true ∧
+    g1Validate bls12381PairingParams P1 = true ∧
+    (∃ P0_aff : (bls12381CurveAt bls12381FqModulus).Point,
+      (P0 = g1Inf → P0_aff = 0) ∧
+      (P0.isInf = 0 →
+        ∃ hns, P0_aff = .some (P0.x : ZMod bls12381FqModulus) (P0.y : ZMod bls12381FqModulus) hns) ∧
+      bls12381FrModulus • P0_aff = 0) ∧
+    (∃ P1_aff : (bls12381CurveAt bls12381FqModulus).Point,
+      (P1 = g1Inf → P1_aff = 0) ∧
+      (P1.isInf = 0 →
+        ∃ hns, P1_aff = .some (P1.x : ZMod bls12381FqModulus) (P1.y : ZMod bls12381FqModulus) hns) ∧
+      bls12381FrModulus • P1_aff = 0) ∧
+    ∀ {K : Type*} [Field K] (φ : ZModFp12 bls12381Fp 1 →+* K),
+      φ (fp12ToZMod bls12381Fp 1 f) ≠ 0 ∧
+      (φ (fp12ToZMod bls12381Fp 1 f)) ^ ((bls12381Fp ^ 12 - 1) / bls12381Fr) = 1 := by
+  unfold entryTerminalPairingMergedBLS12381 at h
+  dsimp only at h
+  obtain ⟨hstmt, h⟩ := ite_nat_eq_one h
+  obtain ⟨hst1, h⟩ := ite_nat_eq_one h
+  obtain ⟨hst2, h⟩ := ite_nat_eq_one h
+  obtain ⟨hpCan, h⟩ := ite_nat_eq_one h
+  obtain ⟨hrCan, h⟩ := ite_nat_eq_one h
+  obtain ⟨hkCan, h⟩ := ite_nat_eq_one h
+  obtain ⟨hpZ, h⟩ := ite_zero_eq_one h
+  obtain ⟨hkZ, h⟩ := ite_zero_eq_one h
+  obtain ⟨htag, h⟩ := ite_nat_eq_one h
+  obtain ⟨ha, h⟩ := ite_nat_eq_one h
+  obtain ⟨hb, h⟩ := ite_nat_eq_one h
+  have hstmtOk : (statementFromLimbs bindingLo bindingHi).1 = 1 := beq_iff_eq.mp hstmt
+  obtain ⟨hloLt, hhiLt, _, hunpack⟩ := statementFromLimbs_eq_unpack hstmtOk
+  have htagEq : terminalClaimBindingDigest policyDigest rootClaimDigest narrowKeyDigest stage pair =
+      (statementFromLimbs bindingLo bindingHi).2 :=
+    (digestWordsEq_eq_one_iff _ _).mp (beq_iff_eq.mp htag)
+  have hzp : digestWordsIsZero policyDigest = false := Bool.eq_false_iff.mpr hpZ
+  have hzk : digestWordsIsZero narrowKeyDigest = false := Bool.eq_false_iff.mpr hkZ
+  have hvalA := (g1ValidateL7_sound ha).1
+  have hvalB := (g1ValidateL7_sound hb).1
+  obtain ⟨_, P0_aff, h0inf, h0fin, _, h0ord⟩ := bls12381_g1Validate_prime_order hvalA
+  obtain ⟨_, P1_aff, h1inf, h1fin, _, h1ord⟩ := bls12381_g1Validate_prime_order hvalB
+  have hfe := verifyFinalExpMergedBLS12381_sound h
+  refine ⟨hloLt, hhiLt, by rw [htagEq, hunpack], hst1, hst2,
+    beq_iff_eq.mp hpCan, beq_iff_eq.mp hrCan, beq_iff_eq.mp hkCan, hzp, hzk,
+    hvalA, hvalB, ⟨P0_aff, h0inf, h0fin, h0ord⟩, ⟨P1_aff, h1inf, h1fin, h1ord⟩, ?_⟩
+  intro K _ φ
+  obtain ⟨hFNe, _, _, hFE⟩ := hfe.2.2.2 φ
+  exact ⟨hFNe, hFE⟩
+
 end Bls12381RealLimb7
 
 /-! ## Section 7: Axiom Fences (`⊆ [propext, Classical.choice, Quot.sound]`)
@@ -10630,6 +10839,12 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in #print axioms verifyTerminalBLS12381Filecoin_sound
 /-- info: 'IxCCAiur.Compression.KzgPairingSpec.bls12381L7_torsion_rejected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms bls12381L7_torsion_rejected
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.verifyFinalExpMergedBLS12381_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyFinalExpMergedBLS12381_sound
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.verifyFinalExpMergedBLS12381_fp6_scale_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyFinalExpMergedBLS12381_fp6_scale_inv
+/-- info: 'IxCCAiur.Compression.KzgPairingSpec.entryTerminalPairingMergedBLS12381_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms entryTerminalPairingMergedBLS12381_sound
 
 end AxiomFences
 
