@@ -1321,6 +1321,31 @@ def getAppArgs : Expr md → List (Expr md)
   | .app f a => getAppArgs f ++ [a]
   | _ => []
 
+/-- O(k) accumulator helper for `getAppArgs`: prepends arguments onto `acc`,
+yielding `e.getAppArgs ++ acc` without quadratic list appends. -/
+def getAppArgsAcc : Expr md → List (Expr md) → List (Expr md)
+  | .app f a, acc => getAppArgsAcc f (a :: acc)
+  | _, acc => acc
+
+/-- O(k) argument spine extractor, proved equal to `getAppArgs` (`getAppArgsFast_eq`). -/
+@[inline] def getAppArgsFast (e : Expr md) : List (Expr md) :=
+  getAppArgsAcc e []
+
+theorem getAppArgsAcc_eq (e : Expr md) (acc : List (Expr md)) :
+    e.getAppArgsAcc acc = e.getAppArgs ++ acc := by
+  induction e generalizing acc with
+  | app f a ihf _ =>
+    simp only [getAppArgsAcc, getAppArgs, ihf, List.append_assoc, List.singleton_append]
+  | _ => rfl
+
+theorem getAppArgsFast_eq (e : Expr md) :
+    e.getAppArgsFast = e.getAppArgs := by
+  simp [getAppArgsFast, getAppArgsAcc_eq]
+
+theorem getAppArgs_eq_fast : @Expr.getAppArgs = @Expr.getAppArgsFast := by
+  funext md e
+  exact (getAppArgsFast_eq e).symm
+
 /-- Apply to a list of arguments. -/
 def mkAppN (f : Expr md) : List (Expr md) → Expr md
   | [] => f
