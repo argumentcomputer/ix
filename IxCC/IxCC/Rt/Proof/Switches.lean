@@ -175,9 +175,10 @@ theorem dispatches_of_ok {T : Tables} {H : Own.Heap} {Pw : List Word} {ctx : Wor
       simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
       split at hac
       · rename_i rc mode b hcell
-        simp only [Option.some.injEq, Prod.mk.injEq] at hac
-        obtain ⟨rfl, -⟩ := hac
         obtain ⟨-, hca, -, -⟩ := hlm.cell hv hcell
+        simp only [Own.natCell?_of_table (m := mode) hca.ctor.table, Option.some.injEq,
+          Prod.mk.injEq] at hac
+        obtain ⟨rfl, -⟩ := hac
         have hk := keyKind_cellOk hca.ctor hca.fieldless
         refine .inr ⟨natAlt_ctorOk hca.ctor, ?_, ?_, fun n h => nomatch h⟩
         · rw [altTest_cell hk]; simp [valTest, hcell]
