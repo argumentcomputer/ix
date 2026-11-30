@@ -340,6 +340,11 @@ theorem arrMkOk_of_ne {p : Program} {c : CId} (h : (some c == p.known.arrayMk) =
 
 end Program
 
+/-- F1's constructor value, under its `Array.mk` condition (`Program.arrMkOk`). -/
+theorem ite_stuck_ok {α : Type} {b : Bool} {x v : α}
+    (h : (if b = true then (Result.ok x : Result α) else .stuck) = .ok v) : b = true ∧ x = v := by
+  cases b <;> simp_all
+
 /-- Literal arguments of a primitive. -/
 def litArgs : List Value → Option (List Nat)
   | [] => some []

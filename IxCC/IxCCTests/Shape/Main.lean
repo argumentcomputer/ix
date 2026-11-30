@@ -43,6 +43,7 @@ def kindOf (p : Src.Program) (c : CId) : String :=
   match p.table.resolveOf c with
   | some (.prim op) => s!"prim {op.name}"
   | some (.word _ _ _) => "word"
+  | some (.arr b _) => s!"arr {b.leanName}"
   | some (.csimp _ _ _) => "csimp"
   | some (.eqn _ _) => "eqn"
   | some (.case _) => "case"
@@ -135,6 +136,7 @@ def kindClass (p : Src.Program) (c : CId) : String :=
   match p.table.resolveOf c with
   | some (.prim _) => "primitive"
   | some (.word _ _ _) => "word operation"
+  | some (.arr _ _) => "array constant"
   | some (.csimp _ _ _) => "csimp"
   | some (.eqn _ _) => "definition"
   | some (.case r) => recClass r "case"
