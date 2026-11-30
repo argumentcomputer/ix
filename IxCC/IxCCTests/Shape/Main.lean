@@ -135,6 +135,7 @@ def kindClass (p : Src.Program) (c : CId) : String :=
   match p.table.resolveOf c with
   | some (.prim _) => "primitive"
   | some (.word _ _ _) => "word operation"
+  | some (.arr _ _) => "array constant"
   | some (.csimp _ _ _) => "csimp"
   | some (.eqn _ _) => "definition"
   | some (.case r) => recClass r "case"
