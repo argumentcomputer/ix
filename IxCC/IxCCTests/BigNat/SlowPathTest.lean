@@ -3,6 +3,7 @@ import IxCC.BigNat.Bootstrap
 import IxCC.Rt.BigNat.Cell
 import IxCC.Rt.BigNat.Dispatch
 import IxCC.Rt.BigNat.LowerBig
+import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.Rep
 import IxCC.Rt.Procs.Nat
 import IxCC.Rt.Rc.Array.Procs
@@ -905,6 +906,199 @@ private def testAuditRegressions (cnt : IO.Ref Nat) : IO Unit := do
   assertCheck (Fir.Rep.checkWithArrays bigLitFir bigLitCert)
     "M-16b: Fir.Rep.checkWithArrays accepts Nat literal 2^64 cert" cnt
 
+/-! ## Part 6: Certified `Recheck.BigNatReplay` End-to-End, JSON Codec & Tamper Controls -/
+
+private def mkTestCompiledBigNatLib : CompiledBigNatLib :=
+  let coreOps : List (SlowPathOp × Nat) :=
+    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
+    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
+    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
+  let funcs : List Lir.Func := coreOps.map fun (op, arity) =>
+    { name := s!"test_bn_{op.key}"
+      params := List.range arity
+      results := 1
+      blocks := #[{ term := .ret [.imm 1] }]
+      conv := .internal }
+  let entries : List (SlowPathOp × Lir.FunId) :=
+    coreOps.zipIdx.map fun ((op, _), i) => (op, i)
+  { funcs
+    entries
+    smallTag := 0
+    bigTag := 1
+    smallFieldRep := .obj
+    optNoneTag := 0
+    optSomeTag := 1
+    boolFalseTag := 0
+    boolTrueTag := 1
+    rawNatOverflowCount := 0 }
+
+private def containsBytes (haystack needle : ByteArray) : Bool :=
+  if needle.size == 0 then true
+  else if haystack.size < needle.size then false
+  else
+    (List.range (haystack.size - needle.size + 1)).any fun off =>
+      (List.range needle.size).all fun i => haystack[off + i]! == needle[i]!
+
+def testCertifiedBigNatReplay (cnt : IO.Ref Nat) : IO Unit := do
+  let lib := mkTestCompiledBigNatLib
+  let d1 := Recheck.BigNatReplay.bigNatLibDigest lib
+  let d2 := Recheck.BigNatReplay.bigNatLibDigest lib
+  assertCheck (d1 == d2) "BigNatReplay: bigNatLibDigest deterministic" cnt
+  let libDiffTag := { lib with smallTag := 2 }
+  assertCheck (Recheck.BigNatReplay.bigNatLibDigest libDiffTag != d1)
+    "BigNatReplay: bigNatLibDigest sensitive to tag change" cnt
+  let libDiffFn := { lib with funcs := lib.funcs.map fun f => { f with name := f.name ++ "_mut" } }
+  assertCheck (Recheck.BigNatReplay.bigNatLibDigest libDiffFn != d1)
+    "BigNatReplay: bigNatLibDigest sensitive to function body change" cnt
+
+  -- Load real K1 fixture (`Scalar.factorial`, `Scalar.tailfib`)
+  let ixeBytes ← IO.FS.readBinFile "fixtures/corpus/phase1-scalar/scalar.ixe"
+  let eqText ← IO.FS.readFile "fixtures/corpus/phase1-scalar/scalar.equations.json"
+  let eqJson ← IO.ofExcept (Lean.Json.parse eqText)
+  let inp ← IO.ofExcept <|
+    (Recheck.ingress ixeBytes eqJson ["Scalar.factorial", "Scalar.tailfib"]).mapError (·.render)
+  let cfg : Recheck.Config := { names := ["factorial", "tailfib"] }
+
+  -- Mode A (unoptimized), Mode B (opt + explicit ProgPlan), Mode C (opt + validateCert)
+  let modes : List (String × Bool × Bool × UInt32) :=
+    [ ("unopt", false, false, 1)
+    , ("opt-plan", true, true, Recheck.optPassPolicy)
+    , ("opt-validate", true, false, Recheck.optPassPolicy) ]
+  let mut savedOptCert? : Option Recheck.BigNatReplay.BigNatReplayCert := none
+  let mut savedUnoptCert? : Option Recheck.BigNatReplay.BigNatReplayCert := none
+  for (label, useOpt, withPlan, wantPolicy) in modes do
+    let (cert, art) ← IO.ofExcept <|
+      (Recheck.BigNatReplay.compile cfg lib inp useOpt withPlan).mapError (·.render)
+    if useOpt && withPlan then savedOptCert? := some cert
+    if !useOpt then savedUnoptCert? := some cert
+
+    -- Zero natOverflow + LIR well-formed + hasArrays=false (front_fir_refines + front_rep_sound apply!)
+    assertCheck (checkLirHasNoNatOverflow art.front.lowered.program).isEmpty
+      s!"BigNatReplay[{label}]: zero .fail .natOverflow in lowered program" cnt
+    assertCheck art.front.lowered.program.wellFormed
+      s!"BigNatReplay[{label}]: lowered program wellFormed" cnt
+    assertCheck (!cert.rep.hasArrays)
+      s!"BigNatReplay[{label}]: cert.rep.hasArrays == false (front_fir_refines + front_rep_sound apply)" cnt
+    assertCheck (Fir.Rep.check art.front.fir cert.rep)
+      s!"BigNatReplay[{label}]: Fir.Rep.check passes" cnt
+    assertCheck (cert.bigNatLibDigest == d1)
+      s!"BigNatReplay[{label}]: cert pins exact bigNatLibDigest" cnt
+    assertCheck (cert.optLir.isSome == useOpt)
+      s!"BigNatReplay[{label}]: cert.optLir matches opt flag" cnt
+    assertCheck (cert.optPlan.isSome == (useOpt && withPlan))
+      s!"BigNatReplay[{label}]: cert.optPlan matches withPlan flag" cnt
+
+    -- Certified provenance (lowering = 4, passPolicy ∈ {1, 2}, ZERO uncertifiedPolicyBit!)
+    let prov := Recheck.BigNatReplay.bigNatProvenance cfg art.front cert.optLir.isSome
+    assertCheck (Recheck.provenanceCovered prov)
+      s!"BigNatReplay[{label}]: certified provenanceCovered == true (no uncertifiedPolicyBit)" cnt
+    match prov with
+    | .ixir1Policy _ low pol =>
+      assertCheck (low == Recheck.bigNatLowering && pol == wantPolicy &&
+          (pol &&& Recheck.uncertifiedPolicyBit) == 0)
+        s!"BigNatReplay[{label}]: provenance lowering={low} policy={pol}" cnt
+    | _ =>
+      assertCheck false s!"BigNatReplay[{label}]: expected ixir1Policy provenance" cnt
+    assertCheck (containsBytes art.object prov.bytes)
+      s!"BigNatReplay[{label}]: ELF .note embeds certified provenance bytes" cnt
+
+    -- Independent ELF.check & ELF.checkK acceptance (with exact certified provenance!)
+    let elfInp : ELF.Input :=
+      { encoded := art.backend.encoded
+        entryBlock := art.backend.program.entry
+        exportName := art.backend.exportName
+        exports := art.backend.exports.filter (·.1 != art.backend.exportName)
+        provenance := prov }
+    assertCheck (ELF.check elfInp art.object) s!"BigNatReplay[{label}]: ELF.check ok" cnt
+    assertCheck (ELF.checkK elfInp art.object) s!"BigNatReplay[{label}]: ELF.checkK ok" cnt
+
+    -- JSON codec round-trip + bit-for-bit identical ELF64 replay
+    let text := cert.toText
+    let cert2 ← IO.ofExcept <| (Recheck.BigNatReplay.BigNatReplayCert.parse text).mapError (·.render)
+    assertCheck (cert2.toText == text)
+      s!"BigNatReplay[{label}]: JSON codec round-trip canonical equality" cnt
+    let art2 ← IO.ofExcept <|
+      (Recheck.BigNatReplay.run cfg lib inp.program cert2).mapError (·.render)
+    assertCheck (art2.object == art.object)
+      s!"BigNatReplay[{label}]: JSON-decoded cert replays bit-for-bit identical ELF64" cnt
+
+  -- 7 Planted Fail-Closed Tamper Negative Controls
+  let some unoptCert := savedUnoptCert?
+    | throw (IO.userError "FAIL SlowPathTest: missing unoptCert")
+  let some optCert := savedOptCert?
+    | throw (IO.userError "FAIL SlowPathTest: missing optCert")
+
+  -- Tamper 1: 1-byte corrupted bigNatLibDigest in cert -> rejected ("bignat.digest")
+  let badDigest : Ixon.Address := Ixon.Address.ofFn fun i =>
+    if i.val == 0 then d1.get i ^^^ 1 else d1.get i
+  match Recheck.BigNatReplay.run cfg lib inp.program { unoptCert with bigNatLibDigest := badDigest } with
+  | .error e =>
+    assertCheck (e.code == "bignat.digest")
+      s!"BigNatReplay tamper 1 (digest): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 1 (digest): unexpectedly accepted" cnt
+
+  -- Tamper 2: library changed at replay time -> rejected ("bignat.digest")
+  match Recheck.BigNatReplay.run cfg libDiffTag inp.program unoptCert with
+  | .error e =>
+    assertCheck (e.code == "bignat.digest")
+      s!"BigNatReplay tamper 2 (lib tag): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 2 (lib tag): unexpectedly accepted" cnt
+
+  -- Tamper 3: bogus Fir.Rep.Cert ctorRep -> rejected ("fir.rep")
+  let badRep : Fir.Rep.Cert :=
+    { unoptCert.rep with
+      ctors := [{ key := .src 999999, nobj := 99, nscalar := 99, objRep := .word }] }
+  match Recheck.BigNatReplay.run cfg lib inp.program { unoptCert with rep := badRep } with
+  | .error e =>
+    assertCheck (e.code == "fir.rep")
+      s!"BigNatReplay tamper 3 (rep): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 3 (rep): unexpectedly accepted" cnt
+
+  -- Tamper 4: optPlan provided without optLir -> rejected ("bignat.opt" & parse)
+  let badPlanCert : Recheck.BigNatReplay.BigNatReplayCert :=
+    { unoptCert with optLir := none, optPlan := some { funcs := #[] } }
+  match Recheck.BigNatReplay.run cfg lib inp.program badPlanCert with
+  | .error e =>
+    assertCheck (e.code == "bignat.opt")
+      s!"BigNatReplay tamper 4 (orphan optPlan run): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 4 (orphan optPlan run): unexpectedly accepted" cnt
+  assertCheck (!(Recheck.BigNatReplay.BigNatReplayCert.parse badPlanCert.toText).isOk)
+    "BigNatReplay tamper 4b (orphan optPlan JSON parse rejected)" cnt
+
+  -- Tamper 5: mutate an instruction/ret in optLir -> rejected ("lir.opt")
+  let some q0 := optCert.optLir
+    | throw (IO.userError "FAIL SlowPathTest: missing optCert.optLir")
+  let mutFunc0 (f : Lir.Func) : Lir.Func :=
+    { f with blocks := #[{ params := f.params, body := #[], term := .ret [.imm 0xDEAD] }] }
+  let badOptLir : Lir.Program :=
+    { q0 with funcs := q0.funcs.set! 0 (mutFunc0 q0.funcs[0]!) }
+  match Recheck.BigNatReplay.run cfg lib inp.program { optCert with optLir := some badOptLir } with
+  | .error e =>
+    assertCheck (e.code == "lir.opt")
+      s!"BigNatReplay tamper 5 (corrupted optLir): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 5 (corrupted optLir): unexpectedly accepted" cnt
+
+  -- Tamper 6: drop register allocation entry in base.alloc -> rejected (.alloc)
+  let badBase := { unoptCert.base with alloc := unoptCert.base.alloc.dropLast }
+  match Recheck.BigNatReplay.run cfg lib inp.program { unoptCert with base := badBase } with
+  | .error e =>
+    assertCheck (e.stage == .alloc)
+      s!"BigNatReplay tamper 6 (truncated alloc): got stage={reprStr e.stage}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 6 (truncated alloc): unexpectedly accepted" cnt
+
+  -- Tamper 7: bad JSON format tag & hostile 40-digit number token -> rejected fail-closed
+  let badFmtText := unoptCert.toText.replace "ixcc/bignat-cert/1" "ixcc/bignat-cert/999"
+  assertCheck (!(Recheck.BigNatReplay.BigNatReplayCert.parse badFmtText).isOk)
+    "BigNatReplay tamper 7a (bad JSON format tag rejected)" cnt
+  assertCheck (!(Recheck.BigNatReplay.BigNatReplayCert.parse "{\"n\": 1234567890123456789012345678901234567890}").isOk)
+    "BigNatReplay tamper 7b (hostile 40-digit JSON token rejected)" cnt
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt
@@ -912,6 +1106,7 @@ def run : IO Nat := do
   let ro ← buildRodataBigs cnt
   testLirDispatch ro cnt
   testAuditRegressions cnt
+  testCertifiedBigNatReplay cnt
   cnt.get
 
 end IxCCTests.BigNat.SlowPathTest

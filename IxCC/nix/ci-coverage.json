@@ -605,6 +605,7 @@
   "IxCC.Own.Semantics",
   "IxCC.Own.Syntax",
   "IxCC.Recheck",
+  "IxCC.Recheck.BigNatReplay",
   "IxCC.Recheck.Cert",
   "IxCC.Recheck.Declared",
   "IxCC.Recheck.DefAsserts",
@@ -624,6 +625,7 @@
   "IxCC.Recheck.Proof.Object",
   "IxCC.Recheck.Proof.Parts",
   "IxCC.Recheck.Proof.RootShape",
+  "IxCC.Recheck.Proof.RunFir",
   "IxCC.Recheck.Proof.Sound",
   "IxCC.Recheck.Proof.Soundness",
   "IxCC.Recheck.Rc.Bytes",
@@ -656,6 +658,7 @@
   "IxCC.Recheck.Readback",
   "IxCC.Recheck.RootArity",
   "IxCC.Recheck.Run",
+  "IxCC.Recheck.RunFir",
   "IxCC.Ring0",
   "IxCC.Ring0.Proof",
   "IxCC.Rt.Backend",
@@ -1339,6 +1342,7 @@
   "IxCCTests.Fences.BackendEnds",
   "IxCCTests.Fences.BackendProof",
   "IxCCTests.Fences.BigNat",
+  "IxCCTests.Fences.BigNatReplay",
   "IxCCTests.Fences.BigNatWire",
   "IxCCTests.Fences.CfgLower",
   "IxCCTests.Fences.CfgProof",
@@ -1953,8 +1957,7 @@
  "correct_axiom_sha256":
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
- "baseline":
- "d3c08bce3: M1 RC array toList/soundUnified + M2 F6a/F6l BigNat grounding fences",
+ "baseline": "f89726a90: M3 certified BigNatReplay + 21 exact axiom fences",
  "axiom_sha256":
- "f3fd49eb53906c682cff750aa8342e4a16295116411eb0a0bbdd9bb57be80bc7",
- "axiom_count": 8322}
+ "e8b501709c7ef40543d799b921e7b8ef3d86624a62a57aefc0b9fdd238cfd2f4",
+ "axiom_count": 8343}

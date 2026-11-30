@@ -3850,6 +3850,9 @@
     "IxCC.Rt.BigNat.ProofProcs",
     "IxCC.Rt.BigNat.Proof",
     "IxCC.Rt.BigNat.LowerBigProof"]},
+  "IxCCTests.Fences.BigNatReplay":
+  {"path": "IxCCTests/Fences/BigNatReplay.lean",
+   "imports": ["IxCC.Recheck.BigNatReplay"]},
   "IxCCTests.Fences.BigNat":
   {"path": "IxCCTests/Fences/BigNat.lean",
    "imports":
@@ -4058,7 +4061,8 @@
     "IxCCTests.Fences.VerifySoundShipped",
     "IxCCTests.Fences.X86PerfW3",
     "IxCCTests.Fences.PolyShapeAbi",
-    "IxCCTests.Fences.ArrayRc12"]},
+    "IxCCTests.Fences.ArrayRc12",
+    "IxCCTests.Fences.BigNatReplay"]},
   "IxCCTests.Exe.TestShell":
   {"path": "IxCCTests/Exe/TestShell.lean",
    "imports": ["IxCC.X86.Exe.Validate"]},
@@ -4318,6 +4322,7 @@
     "IxCC.Rt.BigNat.Cell",
     "IxCC.Rt.BigNat.Dispatch",
     "IxCC.Rt.BigNat.LowerBig",
+    "IxCC.Recheck.BigNatReplay",
     "IxCC.Fir.Rep",
     "IxCC.Rt.Procs.Nat",
     "IxCC.Rt.Rc.Array.Procs",
@@ -7964,6 +7969,24 @@
     "IxCC.X86.Layout.Order",
     "IxCC.X86.ELF",
     "IxCC.Xv.XlSemantics"]},
+  "IxCC.Recheck.BigNatReplay":
+  {"path": "IxCC/Recheck/BigNatReplay.lean",
+   "imports":
+   ["IxCC.Recheck.Run",
+    "IxCC.Recheck.Produce",
+    "IxCC.Recheck.Json",
+    "IxCC.Recheck.OptReplay",
+    "IxCC.Recheck.Proof.RunFir",
+    "IxCC.Recheck.Proof.Back",
+    "IxCC.Lam.Erase.Array",
+    "IxCC.Fir.Proof.ArrayLower",
+    "IxCC.Fir.Proof.Rep",
+    "IxCC.Rt.BigNat.LowerBig",
+    "IxCC.Rt.BigNat.LowerBigProof",
+    "IxCC.Ixon.PureHash",
+    "IxCC.Backend.Proof.Exports",
+    "IxCC.Backend.Proof.Driver",
+    "IxCC.Backend.Proof.Funcs"]},
   "IxCC.Recheck":
   {"path": "IxCC/Recheck.lean",
    "imports":

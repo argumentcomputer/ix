@@ -1406,7 +1406,7 @@
       "IxCCTests/Fences/IxonV3.lean": "6a603782b90a16251d772460b22bc6f4ca60defb2220b2c55e3c06252cd14a51",
       "IxCC/Recheck/Proof/Compile.lean": "52cb2a90252a3bd6c42b554b17d92653093be05210dd8c2964b4bd78c4f0ee59",
       "IxCCTests/Fences/Compile.lean": "5a6028f831e911c95417350aa3cf3d105b3624116a47b1ef51d44211f8ba128c",
-      "IxCCTests/Fences.lean": "811afd0f8d5c5d8a35fb3c8643259b52fb90730d73587b43a5cfb5d04aca582f",
+      "IxCCTests/Fences.lean": "b8da8fda6da4c320d3f12febecd87798c50fe238e0f8b733802634f8759c5a28",
       "IxCCTests/Fences/Own.lean": "412da72a5a7062b922b76e727080ac3d3760f9bd86fed4a60baaeab191046a87",
       "IxCCTests/Fences/OwnProof.lean": "fd50ec1ab0a062262bbe464f676f94ef3afb9f1f30c59d3560495656748937dc",
       "IxCCTests/Fences/Rt.lean": "7a9afb45320bfc63331e3d489fe00cabc26c8456c0c39a1afc559bf9d2b16e8f",
@@ -1662,8 +1662,8 @@
       "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
       "nix/build.nix": "5389011bf9e68e30b07b266b5a4edde51873ec1ceeff3415ca2cf3b0722ba4bd",
       "nix/checks.nix": "648dcb2de2fe9d38be17f051125ec89bad335ff6372680654c2fa7a5d4e02a25",
-      "nix/ci-coverage.json": "8bbd9925948afd9486ac8551be5e1c0e57b9a2e4a62ca8017ee4a9529f2b00c2",
-      "nix/lean-modules.json": "30cbea06213d39737a16ab3b2709e2997b05c9c75e1eb4e6d10bd69f20daf1e5",
+      "nix/ci-coverage.json": "403b99b93ed2607c0e1a47bff429ebeb78efd23487c621b82ec45f60148795fa",
+      "nix/lean-modules.json": "b98993a6a3acbc97dbc06123b71e28fa19fb2a5a7ab1965c6e8b96ac3a8f13eb",
       "nix/sources.nix": "1cf166ec10260f99d0fc942ea97763dd23b184df211032f7d947ab8e517d76a2",
       "IxCCTests/Scripts/CheckBuildGraph.lean": "985e15e8b0b76c38363b8471866c1fd4f8f066733e8eb3d4e8c1479875c2e5cd",
       "IxCCTests/Scripts/CheckToolsTests.lean": "35f1191380ea41162b56c766b5dcaac1ac49a51cfea24e4a4d83860ff5c3dfbe",
@@ -3012,7 +3012,7 @@
       "IxCCTests/Fences/OwnReuse.lean": "2fd7de3f44c05edf3234752fa6d58e94a5eb4e8663abb19fed7dbe78fcd34ee4",
       "IxCCTests/Fences/OwnBorrow.lean": "f3f12f8d046f0fc35dbabaa9c3c44af7385e85eac749a20554db4eff4da853b4",
       "IxCCTests/Fences/BigNatWire.lean": "34bb8676a6f874122691345f24bb9cfdd214e8ca41e8379f0fc4f347850c2759",
-      "IxCCTests/BigNat/SlowPathTest.lean": "0e3986390a47c3731cd4e2d41b0300918747c39f538700c1e1005a3959f505bc",
+      "IxCCTests/BigNat/SlowPathTest.lean": "29a9a9013dbb974ad0397516a0858a529100a9d6762e2d7939365cbebdff85e8",
       "IxCCTests/BigNat/NativeDiff.lean": "cf34df710561c7d8f9dc9ca9a08cd359faa1c8caeb3d1cd3eb49551712389e7b",
       "IxCCGrounding/StrLit.lean": "c0ff36ce833b9b7317c2b7a0d3e8bd5415c8fa1f11071b26aaf2e516e46021df",
       "IxCCGrounding/PcProp.lean": "7d50b3a7f2eb892a26f3177f523385d4442317eac539ab79948215704ae9d525",
@@ -3297,7 +3297,9 @@
       "IxCCGrounding/LimbFire.lean": "4119dca33cef92fe7716ff9162230c583793033833cb1fda7704700437d0af72",
       "IxCCGrounding/BigNatRoot.lean": "d00bad54a50142d7437565a7ec9468efbe3aee4329b3e92dcf6312955fdef295",
       "IxCCGrounding/ArrayFire.lean": "d9a28608a11b23dae82d7f3eba1029639ca85801568a1c10ff0df809b481ac2d",
-      "IxCC/Recheck/Rc/Proof/UnifiedSound.lean": "b0424d383dbfd96ea1e81b726bee0047dc5dc43f16a03e9ab7586082dd1563ee"
+      "IxCC/Recheck/Rc/Proof/UnifiedSound.lean": "b0424d383dbfd96ea1e81b726bee0047dc5dc43f16a03e9ab7586082dd1563ee",
+      "IxCCTests/Fences/BigNatReplay.lean": "ffdc65f80421b7ec8a10f672ee216c8b0ebd39d7bd6d7e655a8b81e973be5f77",
+      "IxCC/Recheck/BigNatReplay.lean": "324f1fc1cb365b5971603987c8e6f2c4260bf4889c138c3d46edd51c920a40bf"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "4ec34825052ad4e92ba580335e1f23471683050e9d1784ce8f3a41f490171db2"
