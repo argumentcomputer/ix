@@ -1,4 +1,5 @@
 import IxCC.Recheck
+import IxCC.Recheck.Bytes
 import IxCC.Compile
 import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
@@ -399,6 +400,8 @@ def parse : List String → Except String Options
       if o.experimentalStdin then throw "--experimental-stdin applies to verify-exe"
       if o.stdin && o.machine then throw "cannot combine --stdin with --machine"
       if o.stdin && o.bignat then throw "cannot combine --stdin with --bignat"
+      if o.stdin && o.rc == .on then
+        throw "--stdin does not yet certify --rc on; compile with --rc off or --rc auto"
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
       if o.opt && o.cert.isSome then throw "cannot combine --opt with --cert"
@@ -605,6 +608,53 @@ def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
         pure (p.text, p.alloc,
           some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
           front.wordHints)
+
+/-- `checkTextWith` for standard-input executables (`--stdin`): replays under
+`Recheck.DefAsserts.runBytesWithReading` (root 0 passes its `ByteArray` list
+word untagged, `ArgRep.word`), refusing plain-RC certificates fail-closed. -/
+def checkTextWithBytes (opt : Bool) (cfg : Config) (inp : Input) (text : String) :
+    Except Err (CliCert × Artifact) := do
+  let cc ← CliCert.ofText text
+  unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
+    throw { stage := .relevance, code := "relevance-canonical",
+            message := "certificate relevance annotation does not match canonical annotator output" }
+  match cc with
+  | .zeroRc cert =>
+    let a ← DefAsserts.runBytesWithReading cfg inp.program inp.kernel.rd cert
+    if !opt then
+      let _ ← Compile.zeroPolicy a
+      return (cc, a)
+    else
+      let root := (a.src.roots.head?.map (·.1)).getD default
+      let bcfg : Backend.Config :=
+        { a.lowered.config (uncertifiedProvenance root 1 optPassPolicy) with
+          reps := a.lowered.repsBytes, env := cfg.env }
+      let backend ← (Backend.compileOpt a.lowered.program bcfg).mapError Err.ofBackend
+      return (cc, { a with backend })
+  | .plainRc _ =>
+    throw (Exe.err "exe.cert.policy"
+      "plain-RC standard-input executables are not yet certified; compile with --rc off")
+
+/-- `produceText` for standard-input executables (`--stdin`): uses
+`produceWithBytes` / `finishZeroRcCertBytes` so root 0 gets `ArgRep.word`. -/
+def produceTextBytes (rc : RcMode) (cfg : Config) (inp : Input) :
+    Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
+  match rc with
+  | .off =>
+    let p ← produceWithBytes cfg inp
+    pure (p.text, p.alloc, none, p.wordHints)
+  | .on =>
+    throw (Exe.err "exe.cert.policy"
+      "plain-RC standard-input executables are not yet certified; compile with --rc off")
+  | .auto =>
+    let front ← RcReplay.produceFir cfg inp
+    let p ← RcReplay.finishZeroRcCertBytes cfg front
+    match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    | .zeroRc => pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+    | .plainRc =>
+      pure (p.text, p.alloc,
+        some "immortal (plain RC does not certify --stdin yet)",
+        front.wordHints)
 
 /-- An attempt at a configuration with the middle end's inline-round retry and, if that fails at
 any stage, again without it (each run is the proved composition at its own configuration). -/
@@ -923,7 +973,9 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
       fun b => Exe.Cert.verifyExeBytesAny b none none limits) :
     ExceptT Failure IO Exe.Cert.BuiltCertifiedExe := do
   let isPlainRc := match cc with | .plainRc _ => true | .zeroRc _ => false
-  let policy ← phase .rejected (lift fun _ => Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
+  let policy ← phase .rejected (lift fun _ =>
+    if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a isPlainRc text
+    else Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
   let built ← phase .declined (lift fun _ =>
     Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes)
   let v ← phase .rejected (lift fun _ => verify built.bytes)
@@ -1169,9 +1221,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           match o.cert with
           | some f => pure (← phase .usage (readText f), none, none, #[])
           | none =>
-            let (text, outcomes, policy, hints) ← phase .declined (lift fun _ => produceText o.rc cfg inp)
+            let (text, outcomes, policy, hints) ← phase .declined (lift fun _ =>
+              if o.stdin then produceTextBytes o.rc cfg inp else produceText o.rc cfg inp)
             pure (text, some outcomes, policy, hints)
-        let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ => checkTextWith o.opt cfg inp text))
+        let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ =>
+          if o.stdin then checkTextWithBytes o.opt cfg inp text else checkTextWith o.opt cfg inp text))
         if !o.opt then
           for (target, _) in inp.program.roots do
             phase .rejected (lift fun _ => Compile.seedClosure inp target cliCert.base.table limits)

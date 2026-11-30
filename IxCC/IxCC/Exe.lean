@@ -149,59 +149,131 @@ private def fieldsOf? (src : Src.Program) (c k : Src.CId) : Option Nat :=
   | some (.ctor _ _ ind _ _ fields _) => if ind == c then some fields else none
   | _ => none
 
+/-- The constant IDs of the `ByteArray → Array → List → UInt8` tower recognised
+structurally on a standard-input root's parameter type. -/
+structure ByteArrayIds where
+  baInd : Src.CId
+  baMk : Src.CId
+  arrInd : Src.CId
+  arrMk : Src.CId
+  listInd : Src.CId
+  listNil : Src.CId
+  listCons : Src.CId
+  u8Ind : Src.CId
+  deriving DecidableEq, Repr
+
 /-- `L` has the shape of `List`: one parameter, two constructors, of no field and of two. -/
-private def listShaped (src : Src.Program) (l : Src.CId) : Bool :=
+private def listIds? (src : Src.Program) (l : Src.CId) : Option (Src.CId × Src.CId) :=
   match ctorsOf? src l 1 with
-  | some [nil, cons] => fieldsOf? src l nil == some 0 && fieldsOf? src l cons == some 2
-  | _ => false
+  | some [nil, cons] =>
+    if fieldsOf? src l nil == some 0 && fieldsOf? src l cons == some 2 then
+      some (nil, cons)
+    else none
+  | _ => none
 
 /-- `A` has the shape of `Array`: one parameter, one constructor of one field
 `L α` with `L` list-shaped. -/
-private def arrayShaped (src : Src.Program) (a : Src.CId) : Bool :=
+private def arrayIds? (src : Src.Program) (a : Src.CId) : Option (Src.CId × Src.CId × Src.CId × Src.CId) :=
   match ctorsOf? src a 1 with
   | some [mk] =>
-    fieldsOf? src a mk == some 1 &&
+    if fieldsOf? src a mk == some 1 then
       match src.decl? mk with
       | some d =>
         match d.type with
-        | .pi _ _ (.pi _ (.app (.const l _) (.var 0) _ _) _) => listShaped src l
-        | _ => false
-      | none => false
-  | _ => false
+        | .pi _ _ (.pi _ (.app (.const l _) (.var 0) _ _) _) =>
+          (listIds? src l).map fun (nil, cons) => (mk, l, nil, cons)
+        | _ => none
+      | none => none
+    else none
+  | _ => none
 
-/-- `dom` has the shape of `ByteArray` (see the section note). -/
-def isByteArrayType (src : Src.Program) (dom : Src.Term) : Bool :=
+/-- Extract the structural `ByteArray` constant IDs from `dom` when `dom` has the
+shape of `ByteArray` (`ByteArray.mk (Array.mk (List UInt8))`). -/
+def byteArrayIds? (src : Src.Program) (dom : Src.Term) : Option ByteArrayIds :=
   match dom, uint8Type? src with
   | .const c [], some u8 =>
     match ctorsOf? src c 0, src.decl? c with
     | some [mk], some d =>
-      d.lvls == 0 && fieldsOf? src c mk == some 1 &&
+      if d.lvls == 0 && fieldsOf? src c mk == some 1 then
         match src.decl? mk with
         | some dk =>
           match dk.type with
-          | .pi _ (.app (.const a _) (.const u [])  _ _) (.const c' []) => u == u8 && c' == c && arrayShaped src a
-          | _ => false
-        | none => false
-    | _, _ => false
-  | _, _ => false
+          | .pi _ (.app (.const a _) (.const u []) _ _) (.const c' []) =>
+            if u == u8 && c' == c then
+              (arrayIds? src a).map fun (arrMk, listInd, listNil, listCons) =>
+                { baInd := c, baMk := mk, arrInd := a, arrMk, listInd, listNil, listCons, u8Ind := u8 }
+            else none
+          | _ => none
+        | none => none
+      else none
+    | _, _ => none
+  | _, _ => none
+
+/-- `dom` has the shape of `ByteArray` (see the section note). -/
+def isByteArrayType (src : Src.Program) (dom : Src.Term) : Bool :=
+  (byteArrayIds? src dom).isSome
+
+/-- Extract the structural `ByteArray` constant IDs of a standard-input root:
+monomorphic, exactly one declared parameter of `ByteArray` shape, and one Cfg parameter. -/
+def rootByteArrayIds? (src : Src.Program) (root : Root) : Option ByteArrayIds :=
+  if root.params == 1 then
+    match src.decl? root.const with
+    | some d =>
+      if d.lvls == 0 then
+        match d.type.pis.1 with
+        | [(_, dom)] => byteArrayIds? src dom
+        | _ => none
+      else none
+    | none => none
+  else none
 
 /-- The root declaration is monomorphic with exactly one parameter, of the shape of
 `ByteArray`, and one parameter at Cfg. -/
 def rootParamByteArray (src : Src.Program) (root : Root) : Bool :=
-  root.params == 1 &&
-    match src.decl? root.const with
-    | some d =>
-      d.lvls == 0 && d.type.pis.1.length == 1 && d.type.pis.1.all fun (_, dom) => isByteArrayType src dom
-    | none => false
+  (rootByteArrayIds? src root).isSome
+
+/-- Check that `a`'s erasure input and runtime constructor table give the `ByteArray`
+tower the exact runtime representation `X86.Exe.Bytes.layList` constructs:
+* `UInt8`, `ByteArray`, and `Array` unbox at field 0 (`wordUnboxAtB .w8`, `unboxesAt0B`);
+* `List` does not unbox, its `nil`/`cons` are unaliased, and `cons` keeps both fields;
+* `List.nil` is tag 0 (arity 0, fieldless, non-Nat) and `List.cons` is tag 1 (arity 2,
+  boxed, non-Nat) in `a.cfg.ctors`. -/
+def byteListLayoutOk (a : Artifact) (ids : ByteArrayIds) : Bool :=
+  let I := Lam.Erase.Input.ofProgram a.src a.checked
+  let T := Rt.Lower.tables a.cfg
+  I.wordUnboxAtB .w8 &&
+  I.unboxesAt0B ids.baMk 1 &&
+  I.unboxesAt0B ids.arrMk 1 &&
+  (I.unbox? ids.listInd []).isNone &&
+  I.alias ids.listNil == ids.listNil &&
+  I.alias ids.listCons == ids.listCons &&
+  I.kept ids.listCons [] 0 &&
+  I.kept ids.listCons [] 1 &&
+  match a.src.decl? ids.listNil, a.src.decl? ids.listCons with
+  | some (.ctor _ _ indN _ _ 0 _), some (.ctor _ _ indC _ _ 2 _) =>
+    indN == ids.listInd && indC == ids.listInd &&
+    match Fir.CtorInfo.ofKey a.cfg.ctors (.src ids.listNil),
+          Fir.CtorInfo.ofKey a.cfg.ctors (.src ids.listCons) with
+    | some nilInfo, some consInfo =>
+      nilInfo.tag == 0 && nilInfo.arity == 0 && nilInfo.fieldless &&
+      !Rt.Lower.isNatKey T (.src ids.listNil) &&
+      consInfo.tag == 1 && consInfo.arity == 2 && !consInfo.fieldless &&
+      !Rt.Lower.isNatKey T (.src ids.listCons)
+    | _, _ => false
+  | _, _ => false
 
 /-- The root a standard-input executable runs, and how its result is rendered:
-the first, a `ByteArray` root (`rootParamByteArray`) whose result `--exe`
-renders (a `Nat` or a constructor without fields). -/
+the first, a `ByteArray` root (`rootByteArrayIds?`) whose runtime layout matches
+`X86.Exe.Bytes.layList` (`byteListLayoutOk`) and whose result `--exe` renders
+(a `Nat` or a constructor without fields). -/
 def fragmentBytes (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
   let some root := a.roots.head? | throw (err "exe.root" "the program has no root")
-  unless rootParamByteArray a.src root do
+  let some ids := rootByteArrayIds? a.src root |
     throw (err "exe.params" s!"root {root.name} does not take exactly one ByteArray; \
       a standard-input executable passes standard input as one ByteArray")
+  unless byteListLayoutOk a ids do
+    throw (err "exe.params" s!"root {root.name}'s ByteArray representation does not match \
+      the standard-input list layout (unboxed ByteArray/Array/UInt8 over List.nil/List.cons)")
   match root.ty with
   | some (_, .nat) => pure (root, .nat)
   | some (sig, .ind i) =>

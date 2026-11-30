@@ -1,6 +1,7 @@
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.CompileClaim
+import IxCC.Recheck.Bytes
 
 /-! # End-to-End Certified Executable Builder & Verifier (`ixcc verify-exe`)
 
@@ -387,8 +388,29 @@ def checkBytesClaimFields (prog : Src.Program) (claim : CompileClaim) (src : Src
       else false
     | none => false
 
+/-- `policyOfArtifact` for a standard-input executable (`--stdin`): uses
+`Recheck.runWithContractsBytes` (root 0 takes `.word`) and refuses plain-RC
+certificates fail-closed until RC proofs support immortal input cells. -/
+def policyOfArtifactBytes (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
+    (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
+  if isPlainRc then
+    throw (Exe.err "exe.cert.policy"
+      "plain-RC standard-input executables are not yet certified; compile with --rc off")
+  else do
+    let cert ← Recheck.Cert.ofText certText
+    if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
+      match Recheck.runWithContractsBytes cfg inp.program cert with
+      | .ok _ => pure .zeroRc
+      | .error e =>
+        throw (Exe.err "exe.cert.policy"
+          s!"the program selects the zero-RC policy, and the contract recheck its claim stands on \
+            refused the certificate ({e.render})")
+    else pure .immortal
+
 /-- `verifyCertSinglePass` for a standard-input executable's claim
-(`checkBytesClaimFields`). -/
+(`checkBytesClaimFields`), replaying under `Recheck.runBytes` /
+`Recheck.runWithContractsBytes` (root 0 passes its `ByteArray` list word
+untagged, `ArgRep.word`). Plain-RC stdin executables are refused fail-closed. -/
 def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
@@ -401,7 +423,7 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
       Exe.err "exe.cert.kf4" e
     let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
       (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let a ← Recheck.run cfg inp.program cert
+    let a ← Recheck.runBytes cfg inp.program cert
     let () ← requireBool
       ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
         (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
@@ -416,7 +438,7 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
       Exe.err "exe.cert.kf4" e
     let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
       (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let a ← Recheck.runWithContracts cfg inp.program cert
+    let a ← Recheck.runWithContractsBytes cfg inp.program cert
     let () ← requireBool
       ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
         (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
@@ -426,23 +448,9 @@ def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
     let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
       (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
     pure a
-  | .plainRc => do
-    let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
-      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let rcArt ← Recheck.RcReplay.run cfg inp.program cert
-    let () ← requireBool
-      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
-      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-    let a ← rcArt.toRecheckArtifact cert
-    let () ← requireBool
-      (checkBytesClaimFields inp.program claim rcArt.front.src rcArt.roots rcArt.backend.object)
-      (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
-    pure a
+  | .plainRc =>
+    throw (Exe.err "exe.cert.policy"
+      "plain-RC standard-input executables are not yet certified; compile with --rc off")
 
 /-- **`verifyExeBytes` for a standard-input executable**: the same steps, with the
 payload's kind required to be `bytes`, the claim checked by
