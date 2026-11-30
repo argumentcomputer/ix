@@ -1,0 +1,163 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `big-mul`, rung K5.
+
+   Ports BigMulBench.bitLen (findHi and bsearch lifted to top level),
+   bignumDigest, lcg, mkLimb, mkBigAux, mkBig, mulLoop, runBigMul and
+   `entry` from IxCC/benchmarks/fixtures/big-mul/BigMul.lean: `reps`
+   multiplications a * b of dense l-limb operands, each folded back to
+   bits = 64 l - 1 bits by a' = (((lo ^^^ hi) &&& mask) ||| topBit) ||| 1
+   with lo = p &&& mask and hi = p >>> bits.
+
+   Numbers: Lean `Nat` is CakeML `int` (arbitrary precision, exact). This
+   basis has no shift or bitwise operation on `int` (Int has + - * div mod,
+   the comparisons, gcd and the string conversions; bit operations exist
+   only on Word8 and Word64), so Lean's `v >>> k` is `shr v k = v div 2^k`
+   and `v <<< k` is `shl v k = v * 2^k`, with 2^k from `pow2` (repeated
+   squaring), and mkLimb's `s2 ||| 1` (on a value below 2^31) is a
+   Word64.orb. Lean shifts in time linear in the operand (GMP's 2exp
+   functions); here a shift costs a squaring chain plus a long division or
+   multiplication. That cost is CakeML's and is part of the measured row.
+
+   The bit operations of mulLoop, with the loop invariants that runBigMul
+   establishes (mask = 2^bits - 1, topBit = 2^(bits - 1)):
+   - `p &&& mask` and `x &&& mask` are `mod pow_bits` and `p >>> bits` is
+     `div pow_bits`, where pow_bits = mask + 1 = 2^bits is computed once in
+     run_big_mul (as Lean computes mask and topBit once there) and passed
+     to mul_loop as one more argument.
+   - `lo ^^^ hi` is `xor_nat`: a divide-and-conquer xor that splits both
+     operands at 2^(32 2^j) (div / mod) down to 32-bit digits, xors those
+     with Word64.xorb, and recombines (hi * p + lo). Its table of powers
+     2^(32 2^j) is computed once in run_big_mul for operands below
+     2^(bits + 1), a bound on lo and hi.
+   - `x ||| topBit` for x < 2^bits = 2 topBit is `if x >= topBit then x
+     else x + topBit`, and `x ||| 1` is `if x mod 2 = 0 then x + 1 else
+     x`.
+   These are exact on the values that occur; none is a general bitwise
+   operation.
+
+   Deviations: none beyond the bit-operation emulation above.
+
+   I/O: ./big_mul LIMBS REPS prints `entry LIMBS REPS`, as the Lean
+   `main`. Build (from IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/big-mul/big_mul.cml > big_mul.S
+     $BENCH_GCC -O2 -o big_mul big_mul.S $BENCH_CAKE_FFI -lm *)
+
+(* Lean's Nat shifts on non-negative ints. This basis has no shift or
+   bitwise operation on `int`, so v >>> k is v div 2^k and v <<< k is
+   v * 2^k, with 2^k by repeated squaring. *)
+fun pow2 k =
+  if k = 0 then 1
+  else
+    let val h = pow2 (k div 2) val h2 = h * h
+    in if k mod 2 = 0 then h2 else 2 * h2 end;
+
+fun shr v k = v div pow2 k;
+
+fun shl v k = v * pow2 k;
+
+(* bitLen, with Lean's local findHi and bsearch lifted to top level. *)
+fun find_hi v fuel hi =
+  if fuel = 0 then hi
+  else if shr v hi = 0 then hi
+  else find_hi v (fuel - 1) (hi * 2);
+
+fun bsearch v fuel lo hi =
+  if fuel = 0 then lo + 1
+  else if lo + 1 >= hi then lo + 1
+  else
+    let val mid = (lo + hi) div 2
+    in if shr v mid = 0 then bsearch v (fuel - 1) lo mid else bsearch v (fuel - 1) mid hi end;
+
+fun bit_len v =
+  if v = 0 then 0
+  else let val hi = find_hi v 32 1 in bsearch v 32 (hi div 2) hi end;
+
+fun bignum_digest v =
+  let
+    val bl = bit_len v
+    val top = if bl > 32 then shr v (bl - 32) else v
+    val rem = v mod 1000000007
+  in bl * 1000000007 + ((rem * 31 + top) mod 1000000007) end;
+
+fun lcg s = (s * 1103515245 + 12345) mod 2147483648;
+
+(* s2 ||| 1 on a value below 2^31: Word64.orb. *)
+fun mk_limb seed =
+  let
+    val s1 = lcg (seed mod 2147483648)
+    val s2 = lcg s1
+    val hi31 = (s1 mod 1073741824) + 1073741824
+    val lo31 = Word64.toInt (Word64.orb (Word64.fromInt s2) (Word64.fromInt 1))
+  in hi31 * 2147483648 + lo31 end;
+
+fun mk_big_aux fuel seed limbs =
+  if fuel = 0 then mk_limb seed
+  else if limbs <= 1 then mk_limb seed
+  else
+    let
+      val half = limbs div 2
+      val lo = mk_big_aux (fuel - 1) seed half
+      val hi = mk_big_aux (fuel - 1) ((seed + half * 2654435761) mod 2147483648) (limbs - half)
+    in shl hi (half * 64) + lo end;
+
+fun mk_big seed limbs = mk_big_aux 64 seed limbs;
+
+(* xor of a, b < 2^(32 * 2^j), where pws[i] = 2^(32 * 2^i) for i < j. *)
+fun xor_split pws j a b =
+  if j = 0 then Word64.toInt (Word64.xorb (Word64.fromInt a) (Word64.fromInt b))
+  else
+    let val p = Array.sub pws (j - 1) in
+      if a < p andalso b < p then xor_split pws (j - 1) a b
+      else
+        let
+          val hi = xor_split pws (j - 1) (a div p) (b div p)
+          val lo = xor_split pws (j - 1) (a mod p) (b mod p)
+        in hi * p + lo end
+    end;
+
+(* The powers for operands below 2^nbits: (levels, pws). *)
+fun xor_table nbits =
+  let
+    fun count j w = if w >= nbits then j else count (j + 1) (2 * w)
+    val levels = count 0 32
+    val pws = Array.array levels 0
+    fun fill i p = if i < levels then (Array.update pws i p; fill (i + 1) (p * p)) else ()
+  in fill 0 4294967296; (levels, pws) end;
+
+fun xor_nat (levels, pws) a b = xor_split pws levels a b;
+
+fun or_top_bit x top_bit = if x >= top_bit then x else x + top_bit;
+
+fun or_one x = if x mod 2 = 0 then x + 1 else x;
+
+fun mul_loop b bits mask top_bit pow_bits xt reps a =
+  if reps = 0 then a
+  else
+    let
+      val p = a * b
+      val lo = p mod pow_bits
+      val hi = p div pow_bits
+      val a' = or_one (or_top_bit ((xor_nat xt lo hi) mod pow_bits) top_bit)
+    in mul_loop b bits mask top_bit pow_bits xt (reps - 1) a' end;
+
+fun run_big_mul limbs reps =
+  let
+    val l = if limbs = 0 then 1 else limbs
+    val bits = l * 64 - 1
+    val top_bit = shl 1 (bits - 1)
+    val mask = shl 1 bits - 1
+    val pow_bits = mask + 1
+    val xt = xor_table (bits + 1)
+    val a = mk_big 17 l
+    val b = mk_big 53 l
+  in bignum_digest (mul_loop b bits mask top_bit pow_bits xt reps a) end;
+
+fun entry limbs reps = run_big_mul limbs reps;
+
+val _ =
+  case CommandLine.arguments () of
+    [s1, s2] =>
+      (case (Int.fromNatString s1, Int.fromNatString s2) of
+         (Some limbs, Some reps) =>
+           let val r = entry limbs reps in TextIO.print (Int.toString r ^ "\n") end
+       | _ => (TextIO.print_err "usage: big-mul LIMBS REPS\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: big-mul LIMBS REPS\n"; Runtime.exit 1);
