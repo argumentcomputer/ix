@@ -284,7 +284,8 @@
     "IxCCTests.Src.SortPoly",
     "IxCCTests.Src.StepCounts",
     "IxCCTests.Src.WordRules",
-    "IxCCTests.Src.Words"]},
+    "IxCCTests.Src.Words",
+    "IxCCTests.Src.ArrayRules"]},
   "IxCCTests.Src.Rules":
   {"path": "IxCCTests/Src/Rules.lean",
    "imports": ["IxCCTests.Src.Support", "IxCC.Src.Lazify"]},
@@ -362,6 +363,10 @@
   "IxCCTests.Src.Artifact":
   {"path": "IxCCTests/Src/Artifact.lean",
    "imports": ["IxCCTests.Src.Support", "IxCCTests.Lam.KernelK1.Front"]},
+  "IxCCTests.Src.ArrayRules":
+  {"path": "IxCCTests/Src/ArrayRules.lean",
+   "imports":
+   ["IxCCTests.Src.Steps", "IxCCTests.Fixtures.SrcArrays", "IxCC.Lam.Erase"]},
   "IxCCTests.Soundness.Run":
   {"path": "IxCCTests/Soundness/Run.lean",
    "imports":
@@ -422,7 +427,11 @@
   "IxCCTests.Scripts.PinSrcTables":
   {"path": "IxCCTests/Scripts/PinSrcTables.lean",
    "imports":
-   ["Lean", "IxCC.Tools.Check", "IxCCTests.Corpus.Manifest", "IxCC.Src.Word"]},
+   ["Lean",
+    "IxCC.Tools.Check",
+    "IxCCTests.Corpus.Manifest",
+    "IxCC.Src.Word",
+    "IxCC.Src.ArrayConst"]},
   "IxCCTests.Scripts.CheckX86Streams":
   {"path": "IxCCTests/Scripts/CheckX86Streams.lean",
    "imports": ["IxCC.Tools.Check", "IxCC.X86.StreamExamples"]},
@@ -1359,6 +1368,8 @@
   "IxCCTests.Grounding.CaseEmpty":
   {"path": "IxCCTests/Grounding/CaseEmpty.lean",
    "imports": ["IxCCTests.Grounding.GradedHead"]},
+  "IxCCTests.Fixtures.SrcArrays":
+  {"path": "IxCCTests/Fixtures/SrcArrays.lean", "imports": []},
   "IxCCTests.Fixtures.SortPoly":
   {"path": "IxCCTests/Fixtures/SortPoly.lean", "imports": []},
   "IxCCTests.Fixtures.K1":
@@ -1550,6 +1561,12 @@
   "IxCCTests.Fences.SrcShape":
   {"path": "IxCCTests/Fences/SrcShape.lean",
    "imports": ["IxCC.Shape.Src.Tree"]},
+  "IxCCTests.Fences.SrcPrims":
+  {"path": "IxCCTests/Fences/SrcPrims.lean",
+   "imports":
+   ["IxCC.Src.ArrayConservative",
+    "IxCC.Src.Proof.ArrayFire",
+    "IxCC.Src.Relevance.Proof.P1.Arr"]},
   "IxCCTests.Fences.SemTraced":
   {"path": "IxCCTests/Fences/SemTraced.lean",
    "imports":
@@ -4018,6 +4035,7 @@
     "IxCCTests.Fences.CfgLower",
     "IxCCTests.Fences.Front",
     "IxCCTests.Fences.P1",
+    "IxCCTests.Fences.SrcPrims",
     "IxCCTests.Fences.LayoutProof",
     "IxCCTests.Fences.SelectProof",
     "IxCCTests.Fences.BackendProof",
@@ -5850,7 +5868,8 @@
   {"path": "IxCC/Src/Table/Word.lean", "imports": ["IxCC.Src.Table.Check"]},
   "IxCC.Src.Table.Validate":
   {"path": "IxCC/Src/Table/Validate.lean",
-   "imports": ["IxCC.Src.Table.Word", "IxCC.Src.Table.Guess"]},
+   "imports":
+   ["IxCC.Src.Table.Word", "IxCC.Src.Table.Arr", "IxCC.Src.Table.Guess"]},
   "IxCC.Src.Table.Shape":
   {"path": "IxCC/Src/Table/Shape.lean", "imports": ["IxCC.Src.Pinned"]},
   "IxCC.Src.Table.Guess":
@@ -5863,19 +5882,23 @@
   {"path": "IxCC/Src/Table/Build.lean",
    "imports":
    ["IxCC.Src.Table.Word",
+    "IxCC.Src.Table.Arr",
     "IxCC.Src.Table.Guess",
     "IxCC.Src.Hints",
     "IxCC.Src.AddrMap"]},
   "IxCC.Src.Table.Array":
   {"path": "IxCC/Src/Table/Array.lean",
    "imports": ["IxCC.Src.Table.Check", "IxCC.Src.ArraySpec"]},
+  "IxCC.Src.Table.Arr":
+  {"path": "IxCC/Src/Table/Arr.lean", "imports": ["IxCC.Src.Table.Word"]},
   "IxCC.Src.Syntax":
   {"path": "IxCC/Src/Syntax.lean",
    "imports":
    ["IxCC.Ixon.V3.Const",
     "IxCC.Src.Level",
     "IxCC.Src.NatMap",
-    "IxCC.Src.Word"]},
+    "IxCC.Src.Word",
+    "IxCC.Src.ArrayConst"]},
   "IxCC.Src.Sort": {"path": "IxCC/Src/Sort.lean", "imports": []},
   "IxCC.Src.Semantics":
   {"path": "IxCC/Src/Semantics.lean",
@@ -5915,7 +5938,9 @@
   "IxCC.Src.Relevance.Proof.P1.Main":
   {"path": "IxCC/Src/Relevance/Proof/P1/Main.lean",
    "imports":
-   ["IxCC.Src.Relevance.Proof.P1.App", "IxCC.Src.Relevance.Proof.P1.RunLive"]},
+   ["IxCC.Src.Relevance.Proof.P1.App",
+    "IxCC.Src.Relevance.Proof.P1.Arr",
+    "IxCC.Src.Relevance.Proof.P1.RunLive"]},
   "IxCC.Src.Relevance.Proof.P1.Facts":
   {"path": "IxCC/Src/Relevance/Proof/P1/Facts.lean",
    "imports":
@@ -5946,6 +5971,10 @@
   "IxCC.Src.Relevance.Proof.P1.Basic":
   {"path": "IxCC/Src/Relevance/Proof/P1/Basic.lean",
    "imports": ["IxCC.Src.Relevance.Proof.P1.Defs"]},
+  "IxCC.Src.Relevance.Proof.P1.Arr":
+  {"path": "IxCC/Src/Relevance/Proof/P1/Arr.lean",
+   "imports":
+   ["IxCC.Src.Relevance.Proof.P1.Delta", "IxCC.Src.Proof.ArrayFire"]},
   "IxCC.Src.Relevance.Proof.P1.App":
   {"path": "IxCC/Src/Relevance/Proof/P1/App.lean",
    "imports":
@@ -5988,6 +6017,9 @@
   "IxCC.Src.Proof.Lazify":
   {"path": "IxCC/Src/Proof/Lazify.lean",
    "imports": ["IxCC.Src.Lazify", "IxCC.Src.Proof.NatMap"]},
+  "IxCC.Src.Proof.ArrayFire":
+  {"path": "IxCC/Src/Proof/ArrayFire.lean",
+   "imports": ["IxCC.Sem.ValModel", "IxCC.Src.Proof.Unfold"]},
   "IxCC.Src.Prim":
   {"path": "IxCC/Src/Prim.lean", "imports": ["IxCC.Src.Syntax"]},
   "IxCC.Src.Pinned":
@@ -6074,6 +6106,11 @@
   "IxCC.Src.ArrayOp":
   {"path": "IxCC/Src/ArrayOp.lean",
    "imports": ["IxCC.Src.ArraySpec", "IxCC.Sem.Result"]},
+  "IxCC.Src.ArrayConst":
+  {"path": "IxCC/Src/ArrayConst.lean", "imports": ["IxCC.Src.ArrayOp"]},
+  "IxCC.Src.ArrayConservative":
+  {"path": "IxCC/Src/ArrayConservative.lean",
+   "imports": ["IxCC.Src.ArrayConst", "IxCC.Src.ArraySpec"]},
   "IxCC.Src.Admit":
   {"path": "IxCC/Src/Admit.lean", "imports": ["IxCC.Src.Runtime"]},
   "IxCC.Src.AddrMap":
@@ -11270,6 +11307,10 @@
     "IxCC.Src.ArraySpec",
     "IxCC.Src.ArrayOp",
     "IxCC.Src.Table.Array",
+    "IxCC.Src.ArrayConst",
+    "IxCC.Src.ArrayConservative",
+    "IxCC.Src.Table.Arr",
+    "IxCC.Src.Proof.ArrayFire",
     "IxCC.Rt.Rc.Array.Layout",
     "IxCC.Rt.Rc.Array.Invariant",
     "IxCC.Rt.Rc.Array.Procs",

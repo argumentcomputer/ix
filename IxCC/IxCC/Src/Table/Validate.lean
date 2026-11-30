@@ -1,4 +1,5 @@
 import IxCC.Src.Table.Word
+import IxCC.Src.Table.Arr
 import IxCC.Src.Table.Guess
 
 /-! # Revalidating the unfolding table
@@ -10,6 +11,8 @@ validator only asks that each entry present be justified, which is what the
 stage-S reading of the table needs:
 
 * `prim op`: `checkPrim` (the configured set, the pinned address, the type);
+* `arr b thm`: `checkArr` (enabled, the pinned address, the tower's constructors, the theorem's
+  statement);
 * `word w op thm`: `checkWord` (enabled, a primitive operation, the pinned address, the
   theorem's statement);
 * `csimp g us thm`: `checkCsimp` gives exactly this entry, its target has a
@@ -32,6 +35,7 @@ namespace IxCC.Src.Table
 def validateResolve (cfg : Config) (p : Program) (f : CId) : Resolve → Except String Unit
   | .prim op => checkPrim p f op cfg.prims
   | .word w op thm => checkWord cfg p f w op thm
+  | .arr b thm => checkArr cfg p f b thm
   | .csimp g us thm => do
     let e ← checkCsimp p f g thm
     unless e == .csimp g us thm do throw "csimp: not the checked entry"

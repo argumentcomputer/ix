@@ -494,6 +494,7 @@ def headArity : Head → Nat
     | _ => 0
   | .prim op => op.arity
   | .word _ op => op.arity
+  | .arr _ b => b.arity
 
 /-- Whether firing a special head reads argument `i` (SrcEval F1–F8): the
 fields of a constructor, `Quot.mk`'s element, `Quot.lift`'s function and
@@ -518,12 +519,15 @@ def headReads : Head → Nat → Bool
     | _ => true
   | .prim _, _ => true
   | .word .., _ => true
+  | .arr _ b, i => b.reads i
 
 /-- A special head applied to exactly its arity. -/
 def saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term.Arg) : M Term :=
   match h with
   | .prim op => primForm I rec cx op args
   | .word w op => wordForm I rec cx w op args
+  -- F6a's heads are erased by lane `erase-prims`; until then a program with one declines
+  | .arr c _ => decline "erase-arr" "an array primitive (lane erase-prims)" c
   | .ctor c => ctorForm I rec cx c q args
   | .quotMk _ => quotMkForm rec cx args
   | .quotLift _ => quotLiftForm rec cx args
@@ -579,6 +583,7 @@ def constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List Src.Term.A
   match I.resolve.get? c with
   | some (.prim op) => special I rec cx (.prim op) q args
   | some (.word w op _) => special I rec cx (.word w op) q args
+  | some (.arr _ _) => decline "erase-arr" "an array primitive (lane erase-prims)" c
   | some (.case _) => special I rec cx (.cases c) q args
   | some (.csimp ..) | some (.eqn ..) => plainConst I rec cx c q args
   | none =>

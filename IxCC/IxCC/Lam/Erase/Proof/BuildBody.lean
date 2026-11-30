@@ -213,6 +213,13 @@ theorem Head.eq_of_beq {a b : Head} (h : (a == b) = true) : a = b := by
       simp only [Bool.and_eq_true, beq_iff_eq] at h'
       rw [h'.1, h'.2]
     | _ => cases h
+  | arr c x =>
+    cases b with
+    | arr d y =>
+      have h' : (c == d && x == y) = true := h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h'
+      rw [h'.1, h'.2]
+    | _ => cases h
 
 omit I in
 theorem Head.opt_eq_of_beq {a b : Option Head} (h : (a == b) = true) : a = b := by
@@ -232,6 +239,7 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
     simp only [Bool.and_eq_true] at hc
     exact Sound.pure fun _ => .word rfl (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2)
+  | arr c b => first | exact Sound.decline | (dsimp only; exact Sound.decline)
   | ctor c =>
     dsimp only
     refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind

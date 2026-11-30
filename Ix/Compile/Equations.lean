@@ -21,6 +21,7 @@ module
 public import Lean.Meta.Eqns
 public import Ix.EnvScope
 public import Ix.Compile.WordEquations
+public import Ix.Compile.ArrayEquations
 -- The structural, well-founded and `partial_fixpoint` equation generators
 -- register themselves with `Lean.Meta.getUnfoldEqnFor?` when this module's
 -- initializers run; without them it finds no unfolding theorem.
@@ -76,6 +77,7 @@ adds its stored equation and the bridges it mentions (`WordEquations.neededFor`)
 Returns the environment with the realized theorems, the closed constant list,
 the associations and the failures, each definition visited once. -/
 partial def close (env : Lean.Environment) (seeds : List Lean.Name) (words : Bool := false)
+    (arrays : Bool := false)
     (roots : List Lean.Name := seeds) :
     IO (Lean.Environment × List (Lean.Name × Lean.ConstantInfo) × Array Association ×
       Array (Lean.Name × String)) :=
@@ -94,6 +96,14 @@ where
     if !wordEqns.isEmpty then
       let env ← Ix.Compile.WordEquations.add env wordEqns
       return ← loop env (seeds ++ wordEqns.map (·.theoremName)) visited found failed
+    -- With `arrays`, the stored equations of the bound array constants reached from `roots`
+    -- outside theorems (`Ix.Compile.ArrayEquations`), added once each, as seeds.
+    let arrEqns := if arrays then
+        Ix.Compile.ArrayEquations.neededFor env (Ix.Compile.ArrayEquations.reachedOutsideTheorems env roots)
+      else []
+    if !arrEqns.isEmpty then
+      let env ← Ix.Compile.ArrayEquations.add env arrEqns
+      return ← loop env (seeds ++ arrEqns.map (·.theoremName)) visited found failed
     let pending := closed.filterMap fun (name, _) =>
       if visited.contains name then none else some name
     if pending.isEmpty then
@@ -118,8 +128,10 @@ structure TheoremProposal where
 holds, with its operation. -/
 def theorems (closed : List Lean.Name) : Array TheoremProposal :=
   let present : Lean.NameSet := closed.foldl (·.insert ·) {}
-  (Ix.Compile.WordEquations.all.filter (present.contains ·.theoremName)).toArray.map fun e =>
-    { kind := "word", subject := e.operation, «theorem» := e.theoremName }
+  ((Ix.Compile.WordEquations.all.filter (present.contains ·.theoremName)).toArray.map fun e =>
+    ({ kind := "word", subject := e.operation, «theorem» := e.theoremName } : TheoremProposal)) ++
+  ((Ix.Compile.ArrayEquations.all.filter (present.contains ·.theoremName)).toArray.map fun e =>
+    ({ kind := "arr", subject := e.operation, «theorem» := e.theoremName } : TheoremProposal))
 
 /-- The associations as JSON (`ix/compile-equations/2`): the format name, the
 associations sorted by the definition's name, the theorem proposals sorted by

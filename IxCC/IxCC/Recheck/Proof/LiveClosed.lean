@@ -387,6 +387,7 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           cases e with
           | prim op => exact ihStep (Step.prim hres) (hStep _ (Step.prim hres)) v hv
           | word w op thm => exact ihStep (Step.word hres) (hStep _ (Step.word hres)) v hv
+          | arr b thm => exact ihStep (Step.arr hres) (hStep _ (Step.arr hres)) v hv
           | csimp g vs thm =>
             cases k with
             | zero => cases hv
@@ -791,6 +792,28 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
               exact safeVal_mkWord hm
           | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact .lit n
           | dec b => simp [Program.wordResult] at hr0
+        | arr c0 b =>
+          have hpick : ∀ s ∈ pickArgs b.vals args, SafeSlot p ann ch s := by
+            intro s hs'
+            simp only [pickArgs, List.mem_map] at hs'
+            obtain ⟨i, -, rfl⟩ := hs'
+            exact safe_getD hsafe i
+          have hStep : ∀ c', Step p (.fire k (.arr c0 b) ls args) c' → SafeState p ann ch c' := by
+            intro c' hstep
+            cases hstep with
+            | arrArgs =>
+              have hpre' := hsp _ Step.arrArgs (not_shielded_of_ne (fun _ _ _ _ h => by cases h))
+              exact Or.inl ⟨hpre', hpick⟩
+          refine ⟨fun v hv => ?_, hStep⟩
+          rw [fire_arr] at hv
+          obtain ⟨vs, hvs, hv⟩ := bind_ok_inv hv
+          have hpost := ihStep Step.arrArgs (hStep _ Step.arrArgs) vs hvs
+          exact Program.arrValue_keeps (P := SafeVal p ann ch)
+            (fun _ _ _ _ hfs => .con hfs)
+            (fun _ _ _ _ x hv hmem _ => by
+              cases hv with
+              | con hfs => exact hfs x hmem)
+            (fun n => .lit n) (fun x hx _ => hpost x hx) hv
       | force k s =>
         cases hsafe with
         | val hv =>
@@ -1060,6 +1083,14 @@ def headIgnoresAt (p : Program) (ann : Relevance.Ann) :
         | none => false
     | some (.prim _) => false
     | some (.word ..) => false
+    | some (.arr b _) =>
+      decide (n < p.headArity (.arr c b)) &&
+        match ann.constRel? c with
+        | some cr =>
+          match cr.params[n]? with
+          | some r => r.irrP q
+          | none => false
+        | none => false
     | none =>
       match p.decl? c with
       | some (.defn .defn .safe _ _ body) =>
@@ -1427,6 +1458,17 @@ private theorem evalConst_applySpine_ignoresAt {p : Program} {ann : Relevance.An
             exact headIgnoresAt_special (h := .cases c) rfl hag h.1 ⟨cr, r, hcr, hrp, h.2⟩ hv0 he
       | prim _ => cases h
       | word _ _ _ => cases h
+      | arr b thm =>
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        cases hcr : ann.constRel? c with
+        | none => simp [hcr] at h
+        | some cr =>
+          rw [hcr] at h
+          cases hrp : cr.params[args.length]? with
+          | none => simp [hrp] at h
+          | some r =>
+            simp only [hrp] at h
+            exact headIgnoresAt_special (h := .arr c b) rfl hag h.1 ⟨cr, r, hcr, hrp, h.2⟩ hv0 he
     | none =>
       rw [hres] at h hv0
       cases hd : p.decl? c with
@@ -2433,6 +2475,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           cases hstep with
           | prim _ => exact ⟨fun _ hc' => by simp [headConst?] at hc', fun _ _ hw => by cases hw⟩
           | word hres => exact ⟨fun _ hc' => by simp [headConst?] at hc', fun _ _ hw => by cases hw; exact ⟨c0, hreached, _, hres⟩⟩
+          | arr hres => exact hseen _ (by simp [specialHead?, hres]) rfl
           | csimp hres => exact (hcsimp _ _ _ hres).1
           | eqn hres => exact (hbody (.eqn c0) _ (by simp [Program.runtimeKeys, hres]) (by simp [Program.termOf, hres])).1
           | case hres => exact hseen _ (by simp [specialHead?, hres]) rfl
@@ -2453,6 +2496,9 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
           | word w op thm =>
             have hp := ihStep (Step.word hres) (hStep _ (Step.word hres)) v hv
+            exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
+          | arr b thm =>
+            have hp := ihStep (Step.arr hres) (hStep _ (Step.arr hres)) v hv
             exact ⟨hp.1, fun _ => hp.2 (fun _ hc => nomatch hc)⟩
           | csimp g vs thm =>
             cases k with
@@ -2932,6 +2978,31 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             exact good_mkWord hf hc0 hres hm
         | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact ⟨.lit n, sortWhole_lit⟩
         | dec b => simp [Program.wordResult] at hr0
+      | arr c0 b =>
+        have hpick : ∀ s ∈ pickArgs b.vals args, GoodSlot p ann ch s := by
+          intro s hs'
+          simp only [pickArgs, List.mem_map] at hs'
+          obtain ⟨i, -, rfl⟩ := hs'
+          exact good_getD hargs i
+        have hStep : ∀ c', Step p (.fire k (.arr c0 b) ls args) c' → GoodCall p ann ch c' := by
+          intro c' hstep; cases hstep; exact hpick
+        refine ⟨fun v hv => ?_, hStep⟩
+        rw [fire_arr] at hv
+        obtain ⟨vs, hvs, hv⟩ := bind_ok_inv hv
+        have hpost := ihStep Step.arrArgs (hStep _ Step.arrArgs) vs hvs
+        have hk := Program.arrValue_keeps
+          (P := fun x => GoodVal p ann ch x ∧ SortWhole p ann x ∧ x.isIrr = false)
+          (fun _ _ _ _ hfs =>
+            ⟨.con ⟨fun _ x hi hirr => by simp [(hfs x (List.mem_of_getElem? hi)).2.2] at hirr,
+                fun _ x hi hirr => by simp [(hfs x (List.mem_of_getElem? hi)).2.2] at hirr⟩
+              (fun x hx => (hfs x hx).1) (fun x hx => (hfs x hx).2.1), sortWhole_con, rfl⟩)
+          (fun _ _ _ _ x hv hmem hirr => by
+            obtain ⟨hg, -, -⟩ := hv
+            cases hg with
+            | con _ hgs hws => exact ⟨hgs x hmem, hws x hmem, hirr⟩)
+          (fun n => ⟨.lit n, sortWhole_lit, rfl⟩)
+          (fun x hx hirr => ⟨(hpost x hx).1, (hpost x hx).2, hirr⟩) hv
+        exact ⟨hk.1, hk.2.1⟩
     | force k s =>
       cases hgood with
       | val hgv hw =>

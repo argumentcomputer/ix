@@ -20,6 +20,9 @@ inductive Head where
   | prim (op : PrimOp)
   /-- A fixed-width word operation (stage W1, F6w). -/
   | word (w : Width) (op : WordOp)
+  /-- A bound array constant `c` (an `arr b thms` entry; lane `src-prims`, F6a): fires at
+  `b.arity` arguments, forcing those at `b.vals`. -/
+  | arr (c : CId) (b : ArrConst)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 mutual

@@ -170,9 +170,16 @@ def wordOp? (s : String) : Dec (Src.Width × Src.WordOp) :=
   | some wop => pure wop
   | none => throw s!"bad word operation {s}"
 
+/-- A bound array constant by its Lean name (`Array.push`, `ByteArray.get`). -/
+def arrConst? (s : String) : Dec Src.ArrConst :=
+  match Src.ArrConst.all.find? (·.leanName == s) with
+  | some b => pure b
+  | none => throw s!"bad array constant {s}"
+
 def entry : Src.Table.Entry → Json
   | .prim op => arr [str "prim", str op.name]
   | .word w op thm => arr [str "word", str (op.leanName w), nat thm]
+  | .arr b thm => arr [str "arr", str b.leanName, nat thm]
   | .csimp g thm => arr [str "csimp", nat g, nat thm]
   | .eqn thm => arr [str "eqn", nat thm]
   | .case => arr [str "case"]
@@ -183,6 +190,7 @@ def entry? (j : Json) : Dec Src.Table.Entry := do
   | [.str "word", .str name, thm] => do
     let (w, op) ← wordOp? name
     return .word w op (← natKey? thm)
+  | [.str "arr", .str name, thm] => return .arr (← arrConst? name) (← natKey? thm)
   | [.str "csimp", g, thm] => return .csimp (← natKey? g) (← natKey? thm)
   | [.str "eqn", thm] => .eqn <$> natKey? thm
   | [.str "case"] => pure .case

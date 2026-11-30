@@ -316,6 +316,8 @@ private def quickRejectStandaloneTyp (typ : _root_.Ixon.Expr) : Bool :=
     match eqHead with
     | .share _ => false
     | .ref _ us =>
+      -- a conjunction (`And a b`): possibly an array entry's statement (lane `src-prims`)
+      if us.size == 0 && eqArgs.size == 2 then false else
       if us.size != 1 || eqArgs.size != 3 then true
       else
         let lhs := eqArgs[1]!
@@ -353,6 +355,11 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
+  /-- `And` and the bound array constants (lane `src-prims`). -/
+  andAddr? : Option Ixon.Address
+  arrConsts : AddrMap ArrConst
+  /-- `Array.mk` and `ByteArray.mk`: the right side of an `empty`'s one equation. -/
+  towerMks : List Ixon.Address
 
 private def PinIndex.of (pins : Pins) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
@@ -360,7 +367,41 @@ private def PinIndex.of (pins : Pins) : PinIndex :=
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
-  { eqAddr?, wordOps, wordOfNat }
+  let andAddr? := pins.arr.and.map Pinned.addrOfNat
+  let arrConsts := pins.arr.consts.foldl (init := (AddrMap.empty : AddrMap ArrConst))
+    fun m (b, n) => m.insert (Pinned.addrOfNat n) b
+  let towerMks := [pins.arr.arrayMk, pins.arr.byteArrayMk].filterMap (·.map Pinned.addrOfNat)
+  { eqAddr?, wordOps, wordOfNat, andAddr?, arrConsts, towerMks }
+
+/-- An array entry's statement (lane `src-prims`, `Table.arrEqnType`): a conjunction whose first
+conjunct is an equation whose left side is headed by a pinned bound array constant, or an
+`empty`'s one equation, whose right side is its family's tower (so that no theorem `classifyTheorem`
+read as an `eqn` or `word` proposal before is read otherwise); proposed as `arr` for that
+constant. -/
+private def classifyArr (pidx : PinIndex) (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (thmAddr : Ixon.Address) (typ : _root_.Ixon.Expr) :
+    Option Proposal := do
+  let eqAddr ← pidx.eqAddr?
+  let (h0, args0) := spineUnshared resolve 2048 typ []
+  let isAnd := match h0 with
+    | .ref i _ => refAt i == pidx.andAddr? && args0.size == 2
+    | _ => false
+  let first := match h0 with
+    | .ref i _ => if refAt i == pidx.andAddr? && args0.size == 2 then args0[0]! else typ
+    | _ => typ
+  let (_, body) := stripAlls resolve 2048 0 first
+  let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
+  let .ref eqIdx _ := eqHead | none
+  guard (eqArgs.size == 3 && refAt eqIdx == some eqAddr)
+  let (lhsHead, _) := spineUnshared resolve 2048 eqArgs[1]! []
+  let .ref fIdx _ := lhsHead | none
+  let fAddr ← refAt fIdx
+  let b ← pidx.arrConsts[fAddr]?
+  if !isAnd then
+    let (rhsHead, _) := spineUnshared resolve 2048 eqArgs[2]! []
+    let .ref rIdx _ := rhsHead | none
+    guard (b.op == .empty && ((refAt rIdx).map pidx.towerMks.contains).getD false)
+  return { kind := .arr, subject := fAddr, theorem? := some thmAddr }
 
 /-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word` or `.eqn`
 `Proposal` without touching its proof term. -/
@@ -369,6 +410,8 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
     (refAt : UInt64 → Option Ixon.Address)
     (blockAddr? : Option Ixon.Address)
     (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
+  -- 0. An array entry's statement (`ProposalKind.arr`) first.
+  if let some prop := classifyArr pidx resolve refAt thmAddr typ then return prop
   let eqAddr ← pidx.eqAddr?
   let (k, body) := stripAlls resolve 2048 0 typ
   let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
@@ -509,6 +552,7 @@ private def inspectMutsBlock (env : V3.Env) (pidx : PinIndex)
 
 private def kindRank : ProposalKind → Nat
   | .word => 0
+  | .arr => 0
   | .csimp => 1
   | .eqn => 2
   | .case => 3

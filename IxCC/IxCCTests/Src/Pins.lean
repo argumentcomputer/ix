@@ -5,7 +5,8 @@ import IxCC.Tools.Check
 rows of `primitives.tsv` it transcribes and all of `src-tables.tsv`, and
 every pinned address that `k1.ixe` contains is a declaration of the right
 shape (each prim row passes its type check, each lazy row its λ count, and
-the opaque-by-value row is a safe opaque), and the fixed-width words' rows (stage W1) are
+the opaque-by-value row is a safe opaque), the array primitives' rows (lane `src-prims`) are
+`Pinned.arrTableRows`, and the fixed-width words' rows (stage W1) are
 `Pinned.wordTableRows`. -/
 
 namespace IxCCTests.Src.Pins
@@ -38,7 +39,11 @@ def run (a : Assert) : IO Unit := do
   expectEq a wordRows.size Pinned.wordTableRows.length "src-tables.tsv word rows"
   for (row, (kind, name, hex)) in wordRows.toList.zip Pinned.wordTableRows do
     expect a (row == [kind, name, hex, "-"]) s!"src-tables.tsv row {name}: {row}"
-  expectEq a tables.size (lazyRows.size + obvRows.size + wordRows.size)
+  let arrRows := tables.filter fun row => (row.head?.map (·.startsWith "arr")).getD false
+  expectEq a arrRows.size Pinned.arrTableRows.length "src-tables.tsv array rows"
+  for (row, (kind, name, hex)) in arrRows.toList.zip Pinned.arrTableRows do
+    expect a (row == [kind, name, hex, "-"]) s!"src-tables.tsv row {name}: {row}"
+  expectEq a tables.size (lazyRows.size + obvRows.size + wordRows.size + arrRows.size)
     "src-tables.tsv has no other rows"
   -- The provenance records the TSV's hash.
   let prov ← IxCC.Tools.Check.readJson (fixtures / "src-tables.provenance.json")

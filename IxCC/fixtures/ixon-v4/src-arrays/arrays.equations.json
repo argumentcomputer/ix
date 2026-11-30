@@ -1,0 +1,316 @@
+{"theorems":
+ [{"theorem_address":
+   "315fa409beb72d8ee7befe00bb446a73bf8599cc92ed73815c8110f7dd103f14",
+   "theorem": "IxArrayEquations.Array_emptyWithCapacity",
+   "subject_address":
+   "d27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450",
+   "subject": "Array.emptyWithCapacity",
+   "kind": "arr"},
+  {"theorem_address":
+   "e8cdbb6460d2e485ad1daac5e1c2344735dfbe08e8451e9ce54a74469eec9025",
+   "theorem": "IxArrayEquations.Array_getInternal",
+   "subject_address":
+   "82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725",
+   "subject": "Array.getInternal",
+   "kind": "arr"},
+  {"theorem_address":
+   "9f34bce350edb2131502e859a96f89e8324579a489c761e15393fe26e6533f1b",
+   "theorem": "IxArrayEquations.Array_pop",
+   "subject_address":
+   "d0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe",
+   "subject": "Array.pop",
+   "kind": "arr"},
+  {"theorem_address":
+   "79359f109699a29039d17ff08973e13f90ebd39735c67f6672473949b2a88e04",
+   "theorem": "IxArrayEquations.Array_push",
+   "subject_address":
+   "b5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1",
+   "subject": "Array.push",
+   "kind": "arr"},
+  {"theorem_address":
+   "e4200da0c452fc17540f8ba8dd505949dc45f75b6c66e71d4260a732b88ba2cd",
+   "theorem": "IxArrayEquations.Array_replicate",
+   "subject_address":
+   "b5007e8f8936a156899d14a083a8406ee2652a6a4a529d1336399f90f57a4086",
+   "subject": "Array.replicate",
+   "kind": "arr"},
+  {"theorem_address":
+   "5f29d941dba2e1628a7ce4415f240fa13920ee40db384cedc4de355426d7938f",
+   "theorem": "IxArrayEquations.Array_set",
+   "subject_address":
+   "c1999b81eba0e71a0ffd0507d82d372353a7232d3e05d04eeb0b28798d6cbdbc",
+   "subject": "Array.set",
+   "kind": "arr"},
+  {"theorem_address":
+   "a91a00d7d6a8d1a40265d1c1e366bbc6ca6fee51ad75e33f0681fa2db1db33c0",
+   "theorem": "IxArrayEquations.Array_size",
+   "subject_address":
+   "981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324",
+   "subject": "Array.size",
+   "kind": "arr"},
+  {"theorem_address":
+   "72f9046a30005ee462cb6bd0166496533c7d5e015b118f07e1c1110d7c855a78",
+   "theorem": "IxArrayEquations.ByteArray_append",
+   "subject_address":
+   "9a917c3c920bb198b83b7d8f340c55777345444636e70aeeebc3a337153c3029",
+   "subject": "ByteArray.append",
+   "kind": "arr"},
+  {"theorem_address":
+   "1ed0702a5e62ed741952df625dd31cd5ffe161b59e0591c3a0855b59a10324f1",
+   "theorem": "IxArrayEquations.ByteArray_emptyWithCapacity",
+   "subject_address":
+   "15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6",
+   "subject": "ByteArray.emptyWithCapacity",
+   "kind": "arr"},
+  {"theorem_address":
+   "b33aa7f2bfd7728900d8de85a3bded0d27b039173f0b9af574863f18857685b9",
+   "theorem": "IxArrayEquations.ByteArray_get",
+   "subject_address":
+   "5b984a8c14903ae52470346077d73b1d72be44214273f284f6ba7f288d62216b",
+   "subject": "ByteArray.get",
+   "kind": "arr"},
+  {"theorem_address":
+   "b7a86cb6052f213a77a0ab50eb85d8e7fd12fb9795bb517ac3a1ea5eae339c70",
+   "theorem": "IxArrayEquations.ByteArray_push",
+   "subject_address":
+   "1470babb7696bcd82315672578fcf74412b3e539884e0b1b0ebb5250805a8c9e",
+   "subject": "ByteArray.push",
+   "kind": "arr"},
+  {"theorem_address":
+   "99eb57c49ca72b6a3ffd9c8f1fd6ed2acb83ddc8316a766f94e2da011f45bb57",
+   "theorem": "IxArrayEquations.ByteArray_set",
+   "subject_address":
+   "ac24641561b9caedc194238770bdae323f0026f68492de75ffee6c4fb6378a80",
+   "subject": "ByteArray.set",
+   "kind": "arr"},
+  {"theorem_address":
+   "e17733f27ee60c23b2796324747c3a7ba4921ab30a993bedb44bfc6ae52247ef",
+   "theorem": "IxArrayEquations.ByteArray_size",
+   "subject_address":
+   "bbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb",
+   "subject": "ByteArray.size",
+   "kind": "arr"},
+  {"theorem_address":
+   "f403407af6447217cb5506d8b3a6712b40f70f8c62d15dc0b9db12e2ee96d3da",
+   "theorem": "IxWordEquations.UInt32_add",
+   "subject_address":
+   "2777f287d20586bfc762300a0cddbb148a958f5fca01d28426863740c318fcbd",
+   "subject": "UInt32.add",
+   "kind": "word"},
+  {"theorem_address":
+   "f0a5411eb1b22a7d0cbf977f7e5e03c660af7bdc7a4ea147e830aac0248d4148",
+   "theorem": "IxWordEquations.UInt32_mul",
+   "subject_address":
+   "575b5ba790bc80b3a77447cdff119ca86e1735c5c2185dae069b309524e3daa2",
+   "subject": "UInt32.mul",
+   "kind": "word"},
+  {"theorem_address":
+   "b09a3b9a4c23fbad0ed5af2146a7168d73708adfdfa7ca22172f9d223fc42060",
+   "theorem": "IxWordEquations.UInt32_ofNat",
+   "subject_address":
+   "66e93962b9fd7c59ceb25f464d743cc91e1a71ede93531b8c2845365656247bb",
+   "subject": "UInt32.ofNat",
+   "kind": "word"},
+  {"theorem_address":
+   "7c471e4bea393c9d739792fb497458099ded4ee2cbc861d111ed61667283380d",
+   "theorem": "IxWordEquations.UInt32_toNat",
+   "subject_address":
+   "5be965ce1a377f2906072c2e3ece076a225492b6494dd03f32104a7ce4d8bbd5",
+   "subject": "UInt32.toNat",
+   "kind": "word"},
+  {"theorem_address":
+   "34df0f425b788f168b9b437c72494db6285cbe36cd58bd58e69582a35d5aa358",
+   "theorem": "IxWordEquations.UInt8_ofNat",
+   "subject_address":
+   "7314090c6dff1b634aaa2283415a27cbc7db41d03f5664f18530b04692a8e3da",
+   "subject": "UInt8.ofNat",
+   "kind": "word"},
+  {"theorem_address":
+   "fc5b991efc4511627d30e745245eb7b0a9a9284fd13d81dab4b89989acf5deec",
+   "theorem": "IxWordEquations.UInt8_toNat",
+   "subject_address":
+   "a0c2c77fb7f42644f635a3d25f914baaa15a5cbfc006815c32d565751fa6c8ed",
+   "subject": "UInt8.toNat",
+   "kind": "word"}],
+ "source": "SrcArrays.lean",
+ "roots":
+ [{"name": "SrcArrays.arrayRoot",
+   "address":
+   "c7f30ee2c893718132395278a78c31287757247d9230b6254672ef7d2cd8ee17"},
+  {"name": "SrcArrays.arrayMisc",
+   "address":
+   "5c4d4873d9e9e77e8aa5d5f837efbe988b00448477b5a2da3a634494a85eff19"},
+  {"name": "SrcArrays.bytesRoot",
+   "address":
+   "12a5d5f7cac8a6ed2db945fa740eb4f0b355754742f5155205ecf157e4366aff"},
+  {"name": "SrcArrays.wordsRoot",
+   "address":
+   "788d9d0acee0e2bc66174f44df826c4f712d4560e5022f164e59d250ce52c58f"},
+  {"name": "SrcArrays.bytesGetSet",
+   "address":
+   "5581d38ae11eac6d58ae7dccd8c53174b8a2725684e061763d84966cf6663570"}],
+ "format": "ixcc/k1-equations/1",
+ "failures": [],
+ "equations":
+ [{"equation_address":
+   "3b9d7972b9961d504431f37d02f80debfc750a2e914d8d0911ed6040744f0578",
+   "equation": "Lean.Name.sizeOf.eq_def",
+   "definition_address":
+   "297081f9ec65396a6506ea2f7800870b0e4323fbb36fdca1e22e5c77752bbb08",
+   "definition": "Lean.Name.sizeOf"},
+  {"equation_address":
+   "71ff2a5a11020890aab387498ad2dbe07b2d05de945a7da7205e1ca747b46068",
+   "equation": "List.append.eq_def",
+   "definition_address":
+   "3592ca0eb5c75d177cee1babcdcbbb4f4e8708a3618d70f92bdcae21306a7d54",
+   "definition": "List.append"},
+  {"equation_address":
+   "f4dc1469f165de59a0feba6505530e7f79d38906af91fee0c3719552baddb855",
+   "equation": "List.concat.eq_def",
+   "definition_address":
+   "edfad99820172f098102f6f052e869846802415cb4945e7ade00b76ca0665c22",
+   "definition": "List.concat"},
+  {"equation_address":
+   "e885930d10122a805f62e10a4e712256c0566f26289016e9fcf942d083ef2509",
+   "equation": "List.dropLast.eq_def",
+   "definition_address":
+   "e8f9a98cfc2d2442c71ba70d09bb45a4079b44bf3111e74f9e96758468a688ce",
+   "definition": "List.dropLast"},
+  {"equation_address":
+   "acd0ca0fb41884a7349a1151c914d81dd597d0dba13f6543513c79e40b666910",
+   "equation": "List.flatten.eq_def",
+   "definition_address":
+   "59906f9a739eb334e15ab3f25d6e2614e4ab63c12198bdca14d82b24468868f6",
+   "definition": "List.flatten"},
+  {"equation_address":
+   "07bdc8fd7816f22f344147005eeb05a4d7729c691e07fe82e1c7d4e58aa3bc7a",
+   "equation": "List.foldl.eq_def",
+   "definition_address":
+   "af4c81b024a4ca8659dafdcf0b4a5ff035605e6f0fa9ece8b3974f4c179c81a5",
+   "definition": "List.foldl"},
+  {"equation_address":
+   "e0fcd64916defa6cfb68abb726d3a4383624ca746ddb2cec454350087c073876",
+   "equation": "List.get.eq_def",
+   "definition_address":
+   "c8e09b934de4e23b26b06d744eb16e5b5b1eb8024a99c7577588eeae368bc9c3",
+   "definition": "List.get"},
+  {"equation_address":
+   "d0ec428da04f476350616c28b533c3bcceacb4f5e7852f2de83612a82f98368f",
+   "equation": "List.hasDecEq.eq_def",
+   "definition_address":
+   "db61445b6c5a5d6b4f10c25e5dc19db282690ae6c34ec9dd2f485dcf68509b71",
+   "definition": "List.hasDecEq"},
+  {"equation_address":
+   "744ecd675f8a244e66901d39255b2ca7faa922cc4068487abc34b34c3ebf106c",
+   "equation": "List.length.eq_def",
+   "definition_address":
+   "4e86835f8ec37d0ed6edd9037f45d80d2a15034ed691eb71d8d661f6eea83b8f",
+   "definition": "List.length"},
+  {"equation_address":
+   "f16afbe2832622b5fc41d2d433b427c3857e607d2e61d2ec8b05f956057309c6",
+   "equation": "List.map.eq_def",
+   "definition_address":
+   "483c31396e490760b376ba32e60114639d5543927f6f71b3f835b356c946ac9b",
+   "definition": "List.map"},
+  {"equation_address":
+   "dbd09145b3e2598a90efe86af416264f3080f1e74167a3ecefd024169fd1fd2a",
+   "equation": "List.range.loop.eq_def",
+   "definition_address":
+   "ce37ca43161f13aa77baa811ea70654837065a21f7f1eb12a12b0c957f94f9c5",
+   "definition": "List.range.loop"},
+  {"equation_address":
+   "fd5b36955cfda56f5e500a521f29e2552802074055f945e746ec33e1cbe2cfd3",
+   "equation": "List.replicate.eq_def",
+   "definition_address":
+   "29622397e805830308e2717f8b0e69c51d29621bb55ab73a7f1bff9a863b5e42",
+   "definition": "List.replicate"},
+  {"equation_address":
+   "c956b9695d087588c47765f6df1df5b7ca46f59632e12c3d57d448d1b4b273d6",
+   "equation": "List.set.eq_def",
+   "definition_address":
+   "b96681cb5af57d060aa275332caca920408e675d27fe3716b1fa1ab7a8b3cf94",
+   "definition": "List.set"},
+  {"equation_address":
+   "7538380893ba62dcc224a1c64754d1093a4c6332e6efb0d84e2412de0a68523a",
+   "equation": "List.toByteArray.loop.eq_def",
+   "definition_address":
+   "bf5785e601758de7b63e0f01291ab5256ec277b84d6f9cd8a82e1e2d540c889f",
+   "definition": "List.toByteArray.loop"},
+  {"equation_address":
+   "300f835ac35174de29416ee013ec8c57d5c01c6e448335ee4086f384f3f1a249",
+   "equation": "Nat.add.eq_def",
+   "definition_address":
+   "a04e7e6b19f5e48dbb0b53dae24db5dcc1b1a98c8e97551db8fb4b5f4a14caa8",
+   "definition": "Nat.add"},
+  {"equation_address":
+   "a2262f61bc575994ebe308858282397b4e0c8ca19e626eba79956699501e124c",
+   "equation": "Nat.beq.eq_def",
+   "definition_address":
+   "dd0668fbe8c2b2a2260e95da62a2bea5df42c670a3e95ccffea03c3a7ffdc1c2",
+   "definition": "Nat.beq"},
+  {"equation_address":
+   "28835212de0d7d796e7256b5a560118c470befd066f5b4504652736867998670",
+   "equation": "Nat.bitwise.eq_def",
+   "definition_address":
+   "f67972af52c7a4fce7de2595075e6b6d0ca7d7f67e01e1a1383c6a270aa613cd",
+   "definition": "Nat.bitwise"},
+  {"equation_address":
+   "cefc1262dc2a1b0d22598e8221053070583da86918a112e6f115c7746da59f39",
+   "equation": "Nat.bitwise._unary.eq_def",
+   "definition_address":
+   "0958d930c48997ef917230a263e338a060842f382586a230293b2ccafa1967a9",
+   "definition": "Nat.bitwise._unary"},
+  {"equation_address":
+   "25a12692ef836a0d2771c46279e413f421082b3128e091b2931f9e9733348403",
+   "equation": "Nat.ble.eq_def",
+   "definition_address":
+   "a939cc7925834d04a7ced860c5c44484231c9f5c44728d83d55f19c08037f3b4",
+   "definition": "Nat.ble"},
+  {"equation_address":
+   "fbec97a8f4e8edc20956d9322bb93c4d16d01cb27f3554fe75bc6bdd82ecf9f4",
+   "equation": "Nat.div.go.eq_def",
+   "definition_address":
+   "0d78a77d8ea6b073d86da27fd8ccb0fed5771b11062d5585f73279abdfe38784",
+   "definition": "Nat.div.go"},
+  {"equation_address":
+   "3c0ada33a37dd767b729e80f3ac7efbdef99f6fc83fddf87fa66df5b8dc6d16d",
+   "equation": "Nat.modCore.go.eq_def",
+   "definition_address":
+   "205697164cd9b61d252cc44c7d7f4a00b4bab80be3d77991ce288eefa2532bed",
+   "definition": "Nat.modCore.go"},
+  {"equation_address":
+   "ab44c6c6e51692fbde3e413a5b90e4727eb15bfc1851cbd56869c27ecb615ee3",
+   "equation": "Nat.mul.eq_def",
+   "definition_address":
+   "7e736639472dcc920bdc54d8ff0255a4c03b3c05375eacf08814e341deebd331",
+   "definition": "Nat.mul"},
+  {"equation_address":
+   "7db03b695da2842f3a309f783d03f8a5b71c7c083a9c443fba18f4383e14feeb",
+   "equation": "Nat.pow.eq_def",
+   "definition_address":
+   "473d7239744c820ddb45b6ce56d0506734ba90e5699e985444fd7a6647e9b0a0",
+   "definition": "Nat.pow"},
+  {"equation_address":
+   "492f48a67ad9ee6b523243728498f022ce79f6642d925ebb2a304a1bcfd18239",
+   "equation": "Nat.shiftLeft.eq_def",
+   "definition_address":
+   "c2a2258d56e14ebdb8c9986365cf0c0f6dfe4128a8faf847dd5e50b4ae7bb310",
+   "definition": "Nat.shiftLeft"},
+  {"equation_address":
+   "013214b1403ee47e67c71a59668e01660308f761b1b15ee85f50e9e7e6923da5",
+   "equation": "Nat.shiftRight.eq_def",
+   "definition_address":
+   "74a4836a0eddfd07e45e5da0929df974e0caef28fd26001f7de1712d5beddd4e",
+   "definition": "Nat.shiftRight"},
+  {"equation_address":
+   "80ffad9e0b779752b2e73b7a35e69cce0463317b238fe9679447f01194f157ab",
+   "equation": "Nat.sub.eq_def",
+   "definition_address":
+   "f8410bb7b91afaa0cb6f9162faeee2a682e98cde21acf19712380f4e9dbcbf00",
+   "definition": "Nat.sub"},
+  {"equation_address":
+   "41826acd60bf1869bc4730d6de8452e284767655e40491d88ab896ed2c0938b4",
+   "equation": "String.utf8EncodeChar.eq_def",
+   "definition_address":
+   "d2523f9969bdba7a5a8d15633078e8a17a074ce1cd48fcfacaf594c96862214d",
+   "definition": "String.utf8EncodeChar"}]}
