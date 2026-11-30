@@ -1,9 +1,11 @@
 import MultiStark.BLS.KzgPackedTerminal
 import MultiStark.CompressFinal
 import MultiStark.CompressFinalNarrow
+import Aiur.Library.Field.BLS12381.Pairing
+import Aiur.Library.Field.BLS12381.Pairing.Preparation
 import Blake3.Rust
 
-/-! Terminal Aiur relation over the narrow last BLS12-381 stage of a
+/-! Terminal Aiur relations over the narrow last BLS12-381 stage of a
 packed-SHPLONK chain (`IXAUKG01` policy), with two 128-bit public statement
 limbs.
 
@@ -16,32 +18,29 @@ requires it to be the policy's authorized narrow key. The narrow key verifies
 exactly one stage, so the terminal stage is a configuration constant and the
 predecessor claim's stage is the stage before it.
 
-The entry authenticates the chain policy against the configured digest, binds
+Both entries authenticate the chain policy against the configured digest, bind
 its 192-byte G2 anchors (`2 × 96` compressed BLS12-381 G2 bytes) to the key's
-and the configured pairing anchors, checks the narrow claim chunks against the
-configured policy, stage and public statement, verifies the narrow proof under
-the embedded key, and folds the carried accumulator with the transcript-derived
-weight (`CompressBNPacked::fold`). It returns the folded pair `acc = (a, b)` as
-twenty-two affine words (`2 × (5 x-limbs + 5 y-limbs + infinity)`).
+and the configured pairing anchors, check the narrow claim chunks against the
+configured policy, stage and public statement, verify the narrow proof under
+the embedded key, and fold the carried accumulator with the transcript-derived
+weight (`CompressBNPacked::fold`) into the pair `acc = (a, b)`.
 
-The relation does not discharge the deferred pairing, and the returned pair is
-not a verified accumulator. What it checks:
+The carried pair `previous` is unpacked by `KzgAccumulator::unpack`
+(`BLS12381G1::from_bytes`), so both points are canonical, on the curve and in
+the prime-order subgroup `G1`. The narrow proof's commitments, key points and
+opening witnesses are only canonical points of `E(Fq)`
+(`from_bytes_on_curve`), so the reduced pair `current` and `acc = current +
+[w] previous` are computed in `E(Fq) × E(Fq)` with affine operations that are
+exact there. Both entries then assert `acc ∈ G1 × G1`. With `#E(Fq) = h1 · r`
+and `gcd(h1, r) = 1`, the projection `E(Fq) → G1` is a group homomorphism, so
+this gives `current = acc - [w] previous ∈ G1 × G1` and hence the prime-order
+SHPLONK relation for the narrow proof.
 
-- the carried pair `previous` is unpacked by `KzgAccumulator::unpack`
-  (`BLS12381G1::from_bytes`), so both points are canonical, on the curve and
-  in the prime-order subgroup `G1`;
-- the narrow proof's commitments, key points and opening witnesses are
-  canonical points of `E(Fq)` (`from_bytes_on_curve`), so the reduced pair
-  `current` and `acc = current + [w] previous` lie in `E(Fq) × E(Fq)`,
-  computed with affine operations that are exact on all of `E(Fq)`; neither
-  `current` nor `acc` is checked for `G1` membership.
-
-A consumer of the output must check both `a, b ∈ G1` and the pairing equation
-`e(a, [1]₂) · e(b, [τ]₂) = 1` against the configured anchors. With
-`#E(Fq) = h1 · r` and `gcd(h1, r) = 1`, the projection `E(Fq) → G1` is a group
-homomorphism, so `acc ∈ G1 × G1` together with `previous ∈ G1 × G1` gives
-`current = acc - [w] previous ∈ G1 × G1` and hence the prime-order SHPLONK
-relation for the narrow proof. -/
+`verify_v1` discharges the pairing `e(a, [1]₂) · e(b, [τ]₂) = 1` against the
+prepared lines of the configured anchors, so its acceptance is the whole
+relation. `verify_accumulator_v1` instead returns the pair as twenty-two affine
+words (`2 × (5 x-limbs + 5 y-limbs + infinity)`); it is complete only together
+with a consumer that asserts the pairing on those words. -/
 namespace MultiStark.FinalNarrowBLS
 open Aiur
 
@@ -112,7 +111,9 @@ module CompressFinalNarrow {
     KzgAccumulator::unpack([a0,a1,a2,b0,b1,b2])
   }
 
-  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;22] {
+  -- The folded accumulator of the narrow proof and its carried predecessor,
+  -- both points in `G1`.
+  fn folded(statement_low:Field,statement_high:Field)->(BLS12381G1::Point,BLS12381G1::Point) {
     let statement=statement(statement_low,statement_high);
     let (policy_digest,expected_anchors,stage,_last_stage)=configuration();
     let (policy_bytes,policy_length)=KzgIO::sized_channel(4);
@@ -126,12 +127,21 @@ module CompressFinalNarrow {
     KzgIO::equal_bytes(anchors,key_anchors);
     KzgIO::equal_bytes(anchors,anchor_stream(expected_anchors));
     let claims=KzgDeserialize::claims(KzgIO::channel(2));
-    -- `previous` is in `G1 × G1` (`KzgAccumulator::unpack`); `current` and the
-    -- returned pair are only on `E(Fq)`, and `G1` membership of the returned
-    -- pair is left to its consumer together with the pairing check.
     let (previous_a,previous_b)=previous(values(claims,0),policy_digest,stage,statement);
     let (transcript,current_a,current_b)=KzgPackedTerminal::verify_key(key,KzgPackedDeserialize::proof(KzgIO::channel(3)),claims);
     let (a,b)=CompressBNPacked::fold(transcript,policy_digest,statement,stage,key_digest,previous_a,previous_b,current_a,current_b);
+    BLS12381G1::assert_subgroup(a);
+    BLS12381G1::assert_subgroup(b);
+    (a,b)
+  }
+
+  fn verify_v1(statement_low:Field,statement_high:Field)->() {
+    let (a,b)=folded(statement_low,statement_high);
+    BLS12381Pairing::check(a,b)
+  }
+
+  fn verify_accumulator_v1(statement_low:Field,statement_high:Field)->[Field;22] {
+    let (a,b)=folded(statement_low,statement_high);
     let a=BLS12381G1::to_raw(a);
     let b=BLS12381G1::to_raw(b);
     [a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],
@@ -141,55 +151,18 @@ module CompressFinalNarrow {
 ⟧
 
 #aiur_check MultiStark.BLS.libraries.append MultiStark.BLS.source |>.append MultiStark.BLS.Packed.source
-  |>.append MultiStark.BLS.Source.kzgPackedTerminal |>.append template
+  |>.append MultiStark.BLS.Source.kzgPackedTerminal
+  |>.append Library.Field.BLS12381.Pairing.FqProducts.declarations
+  |>.append Library.Field.BLS12381.Pairing.Fp2.declarations
+  |>.append Library.Field.BLS12381.Pairing.Fp6.declarations
+  |>.append Library.Field.BLS12381.Pairing.Fp12.declarations
+  |>.append Library.Field.BLS12381.Pairing.signature |>.append template
 
-def entry : String := "CompressFinalNarrow::verify_accumulator_v1"
+def entry : String := "CompressFinalNarrow::verify_v1"
 
-/-! Export-side validation of BLS12-381 G2 anchor coordinates against their
-192-byte compressed Zcash/arkworks representation (`c1 BE || c0 BE`, byte 0
-flags `0x80` compressed + `0x20` lexicographically largest `y`). Each anchor
-must have canonical coordinates and lie on the twist `y^2 = x^3 + 4(1 + u)`;
-membership in the prime-order G2 subgroup is not checked here. -/
-
-private def pFq : Nat := Aiur.Library.Field.BLS12381.Fq.modulus
-
-private structure Fp2 where
-  re : Nat
-  im : Nat
-  deriving DecidableEq
-
-private def fp2 (re im : Nat) : Fp2 := ⟨re % pFq, im % pFq⟩
-private def fp2Add (a b : Fp2) : Fp2 := fp2 (a.re + b.re) (a.im + b.im)
-private def fp2Sub (a b : Fp2) : Fp2 := fp2 (a.re + pFq - b.re) (a.im + pFq - b.im)
-private def fp2Neg (a : Fp2) : Fp2 := fp2Sub (fp2 0 0) a
-private def fp2Mul (a b : Fp2) : Fp2 :=
-  fp2 ((a.re * b.re) % pFq + pFq - (a.im * b.im) % pFq) (a.re * b.im + a.im * b.re)
-
-private def big48 (n : Nat) : List Nat :=
-  (List.range 48).reverse.map fun i => (n / 256 ^ i) % 256
-
-private def compressG2 (x y : Fp2) : List Nat :=
-  let negY := fp2Neg y
-  let sign := y.im > negY.im || (y.im == negY.im && y.re > negY.re)
-  (big48 x.im).modify 0 (· + 128 + if sign then 32 else 0) ++ big48 x.re
-
-private def validateAnchor (coordinates : List Nat) : Except String (List Nat) := do
-  let [x0, x1, y0, y1] := coordinates | throw "BLS12-381 G2 anchor requires four Fq coordinates"
-  unless coordinates.all (· < pFq) do throw "noncanonical BLS12-381 G2 anchor coordinate"
-  let x := fp2 x0 x1
-  let y := fp2 y0 y1
-  -- BLS12-381 G2 twist curve: y^2 = x^3 + 4(1 + u).
-  let bG2 := fp2 4 4
-  unless fp2Mul y y == fp2Add (fp2Mul (fp2Mul x x) x) bG2 do
-    throw "BLS12-381 G2 anchor is not on curve"
-  return compressG2 x y
-
-def validateAnchors (coordinates : List (List Nat)) (anchors : List Nat) : Except String Unit := do
-  let [a, b] := coordinates | throw "exactly two BLS12-381 G2 anchors are required"
-  let ca ← validateAnchor a
-  let cb ← validateAnchor b
-  unless ca ++ cb == anchors do
-    throw "BLS12-381 G2 coordinates differ from compressed anchors"
+/-- This entry returns a deferred accumulator. Complete acceptance requires a
+consumer's constrained pairing assertion on these output words. -/
+def accumulatorEntry : String := "CompressFinalNarrow::verify_accumulator_v1"
 
 /-- The template with its configuration row, claim headers and the digest of
 `key`. The configuration's stage interval must be the one terminal stage. -/
@@ -228,19 +201,28 @@ def source (configuration : Final.Configuration) (headers : List FinalNarrow.Hea
             if c.name == "CHUNKS" then ⟨c.name, .literal headers.length⟩ else c } }
       | body => body} }
 
-/-- Anchor coordinates and compressed 192-byte anchors are validated before
-compilation. -/
-def program (configuration : Final.Configuration) (headers : List FinalNarrow.Header)
-    (key : ByteArray) : Except String (Modules.Program BLS.F) := do
-  validateAnchors configuration.anchorCoordinates configuration.anchors
+/-- Anchor coordinates, their compressed bytes and subgroup membership, and
+every prepared line are checked before compilation. -/
+def program (configuration : Final.Configuration) (lines : List (List Nat))
+    (headers : List FinalNarrow.Header) (key : ByteArray) : Except String (Modules.Program BLS.F) := do
+  Library.Field.BLS12381.Pairing.Preparation.validate configuration.anchorCoordinates configuration.anchors lines
   let verifier ← BLS.PackedTerminal.program key
+  let pairing ← Library.Field.BLS12381.Pairing.declarations lines
   let terminal ← source configuration headers key
-  return verifier.append (terminal.toField BLS.F)
+  return verifier
+    |>.append (Library.Field.BLS12381.Pairing.FqProducts.declarations.toField BLS.F)
+    |>.append (Library.Field.BLS12381.Pairing.Fp2.declarations.toField BLS.F)
+    |>.append (Library.Field.BLS12381.Pairing.Fp6.declarations.toField BLS.F)
+    |>.append (Library.Field.BLS12381.Pairing.Fp12.declarations.toField BLS.F)
+    |>.append (pairing.toField BLS.F)
+    |>.append (terminal.toField BLS.F)
 
-def compilePackage (configuration : Final.Configuration)
-    (headers : List FinalNarrow.Header) (key : ByteArray) : IO ByteArray := do
-  let program ← IO.ofExcept (program configuration headers key)
-  let prepared ← IO.ofExcept (Modules.prepare program [entry])
+def compilePackage (configuration : Final.Configuration) (lines : List (List Nat))
+    (headers : List FinalNarrow.Header) (key : ByteArray) (accumulatorOnly : Bool := false) :
+    IO ByteArray := do
+  let program ← IO.ofExcept (program configuration lines headers key)
+  let prepared ← IO.ofExcept (Modules.prepare program
+    [if accumulatorOnly then accumulatorEntry else entry])
   let exported ← IO.ofExcept prepared.exportExecution
   let (exported, circuits) ← Trace.exportPlanParallelWide BLS.modulus ZMod.val
     prepared.environment.source prepared.entries exported
