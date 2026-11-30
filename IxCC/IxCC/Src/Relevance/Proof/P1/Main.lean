@@ -1,4 +1,5 @@
 import IxCC.Src.Relevance.Proof.P1.App
+import IxCC.Src.Relevance.Proof.P1.Arr
 import IxCC.Src.Relevance.Proof.P1.RunLive
 
 /-! # P1, relevance preservation: the theorem
@@ -51,6 +52,7 @@ theorem cases_all : Cases p ann ch where
   cases := case_cases
   prim := case_prim
   word := case_word
+  arr := case_arr
   force := case_force
   forceAll := case_forceAll
 

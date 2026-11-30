@@ -358,6 +358,7 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
       cases e with
       | prim op => exact (reads (.prim op) (by simp [specialHead?, hres]) (by simp [readsAt, headReadsWith])).elim
       | word w op thm => exact (reads (.word w op) (by simp [specialHead?, hres]) (by simp [readsAt, headReadsWith])).elim
+      | arr b thm => exact special (.arr c b) (by simp [specialHead?, hres]) rfl hv0
       | csimp g vs thm =>
         have := hf.canon.csimp c hreach cr d g vs thm hcr hd hres
         rw [this] at hn

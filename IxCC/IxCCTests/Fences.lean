@@ -40,6 +40,7 @@ import IxCCTests.Fences.OwnProof
 import IxCCTests.Fences.CfgLower
 import IxCCTests.Fences.Front
 import IxCCTests.Fences.P1
+import IxCCTests.Fences.SrcPrims
 import IxCCTests.Fences.LayoutProof
 import IxCCTests.Fences.SelectProof
 import IxCCTests.Fences.BackendProof

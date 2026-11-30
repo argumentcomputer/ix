@@ -81,6 +81,7 @@ theorem evalConst_eq (c : CId) :
       match p.table.resolveOf c with
       | some (.prim op) => headValue p k ls (.prim op)
       | some (.word w op _) => headValue p k ls (.word w op)
+      | some (.arr b _) => headValue p k ls (.arr c b)
       | some (.csimp g vs _) => later k fun k => eval p k ls [] (.const g vs)
       | some (.eqn _ body) => later k fun k => eval p k ls [] body
       | some (.case _) => headValue p k ls (.cases c)
@@ -360,6 +361,14 @@ theorem fire_word (w : Width) (op : WordOp) (args : List Slot) :
   rw [fire.eq_def]
   simp only
   cases forceAll p k args <;> rfl
+
+/-- F6a: a bound array constant on its forced value arguments. -/
+theorem fire_arr (c : CId) (b : ArrConst) (args : List Slot) :
+    fire p k (.arr c b) ls args =
+      (forceAll p k (pickArgs b.vals args)).bind (p.arrValue b ls args) := by
+  rw [fire.eq_def]
+  simp only
+  cases forceAll p k (pickArgs b.vals args) <;> rfl
 
 theorem run_eq (root : CId) (xs : List Value) :
     run p k root xs = (evalConst p k [] root).bind fun f => applyAll p k f (xs.map .val) := by

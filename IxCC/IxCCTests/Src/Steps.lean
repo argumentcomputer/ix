@@ -139,6 +139,7 @@ partial def evalConst (p : Program) (k : Nat) (ls : Levels) (c : CId) : M (Resul
   match p.table.resolveOf c with
   | some (.prim op) => headValue p k ls (.prim op)
   | some (.word w op _) => headValue p k ls (.word w op)
+  | some (.arr b _) => headValue p k ls (.arr c b)
   | some (.csimp g vs _) => delta p k ls (.const g vs)
   | some (.eqn _ body) => delta p k ls body
   | some (.case _) => headValue p k ls (.cases c)
@@ -300,6 +301,12 @@ partial def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List S
     | .ok vs =>
       modify fun t => { t with prim := t.prim + 1 }
       return p.wordValue w op vs
+    | o => return bail o
+  | .arr _ b =>
+    match ← forceAll p k (pickArgs b.vals args) with
+    | .ok vs =>
+      modify fun t => { t with prim := t.prim + 1 }
+      return p.arrValue b ls args vs
     | o => return bail o
 
 partial def force (p : Program) (k : Nat) (s : Slot) : M (Result Value) := do

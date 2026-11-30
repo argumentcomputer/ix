@@ -66,7 +66,7 @@ structure Facts (p : Program) (ann : Ann) (ch : Checked) : Prop where
 
 /-- The constant of a special head (none for a primitive or word operation). -/
 def headConst? : Head → Option CId
-  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => some c
+  | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c | .arr c _ => some c
   | .prim _ | .word .. => none
 
 /-- Special head `h` at levels `ls` does not read its argument `j` relevantly: its constant's
@@ -309,6 +309,8 @@ inductive Step (p : Program) : Call → Call → Prop
   | const {k ls ρ c us} : Step p (.eval k ls ρ (.const c us)) (.evalConst k (us.map (evalUniv ls)) c)
   | prim {k ls c op} : p.table.resolveOf c = some (.prim op) →
       Step p (.evalConst k ls c) (.headValue k ls (.prim op))
+  | arr {k ls c b thm} : p.table.resolveOf c = some (.arr b thm) →
+      Step p (.evalConst k ls c) (.headValue k ls (.arr c b))
   | word {k ls c w op thm} : p.table.resolveOf c = some (.word w op thm) →
       Step p (.evalConst k ls c) (.headValue k ls (.word w op))
   | csimp {k ls c g vs thm} : p.table.resolveOf c = some (.csimp g vs thm) →
@@ -382,6 +384,8 @@ inductive Step (p : Program) : Call → Call → Prop
   -- F6, F6w
   | primArgs {k op ls args} : Step p (.fire k (.prim op) ls args) (.forceAll k args)
   | wordArgs {k w op ls args} : Step p (.fire k (.word w op) ls args) (.forceAll k args)
+  -- F6a
+  | arrArgs {k c b ls args} : Step p (.fire k (.arr c b) ls args) (.forceAll k (pickArgs b.vals args))
   -- force, forceAll
   | forceName {k t ρ ls} : Step p (.force (k + 1) (.name t ρ ls)) (.eval k ls ρ t)
   | allForce {k s ss} : Step p (.forceAll k (s :: ss)) (.force k s)

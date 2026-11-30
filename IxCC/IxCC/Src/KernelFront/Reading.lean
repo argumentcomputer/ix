@@ -598,6 +598,6 @@ def pinsOfTable (t : Ix.Kernel.RoleTable) : Pins :=
     natLe := pin .natLe
     wordTypes := Pins.fixed.wordTypes, wordCtors := Pins.fixed.wordCtors
     bitVecOfFin := Pins.fixed.bitVecOfFin, finMk := Pins.fixed.finMk
-    wordOps := Pins.fixed.wordOps }
+    wordOps := Pins.fixed.wordOps, arr := Pins.fixed.arr }
 
 end IxCC.Src.KernelFront

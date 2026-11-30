@@ -1,4 +1,5 @@
 import IxCC.Src.Table.Word
+import IxCC.Src.Table.Arr
 import IxCC.Src.Table.Guess
 import IxCC.Src.Hints
 import IxCC.Src.AddrMap
@@ -11,7 +12,7 @@ sidecar `eqn`/`csimp`/`inline` hints, and, when words are enabled, the sidecar's
 candidates found by scanning
 for recursor-headed definitions, and `lazy` rows for the sparse casesOn among
 them), checks each one, and resolves by priority
-`prim, word > csimp > eqn > case > body`. Every refused explicit
+`prim, word, arr > csimp > eqn > case > body`. Every refused explicit
 proposal leaves a `hint` diagnostic. Recursor kinds are derived for every
 recursor. -/
 
@@ -23,6 +24,8 @@ open IxCC.Ixon
 structure Stats where
   primAccepted : Array CId := #[]
   wordAccepted : Array CId := #[]
+  /-- Bound array constants accepted (lane `src-prims`, `checkArr`). -/
+  arrAccepted : Array CId := #[]
   eqnAccepted : Array CId := #[]
   eqnRefused : Array (CId × String) := #[]
   csimpAccepted : Array CId := #[]
@@ -82,6 +85,18 @@ def wordProposal (cfg : Config) (p : Program) (index : AddrMap CId)
   checkWord cfg p f w op thm
   return (f, .word w op thm)
 
+/-- An `arr` proposal (lane `src-prims`): its subject is a pinned bound array constant, its
+theorem the constant's stored equations (`checkArr`). -/
+def arrProposal (cfg : Config) (p : Program) (index : AddrMap CId)
+    (prop : Proposal) : Except String (CId × Resolve) := do
+  let f ← resolveHint index prop.subject "subject"
+  let some ta := prop.theorem? | throw "arr: missing theorem"
+  let thm ← resolveHint index ta "theorem"
+  let some b := p.known.pins.arr.constAt? (Pinned.addrNat (p.addr f))
+    | throw "arr: the subject is not a pinned array constant"
+  checkArr cfg p f b thm
+  return (f, .arr b thm)
+
 /-- A Phase 2.2 Tier-2 `guess` proposal (`guess f c θ [θc]`): resolves subject, checker,
 soundness theorem, and optional completeness theorem, checking them via `Guess.checkGuess`. -/
 def guessProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
@@ -136,6 +151,17 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
         if (resolve.get? f).isNone then
           resolve := resolve.insert f entry
           stats := { stats with wordAccepted := stats.wordAccepted.push f }
+      | .error msg => diags := diags.push (hintDiag prop msg)
+  -- arr: the sidecar's array proposals (lane `src-prims`), each naming a pinned bound array
+  -- constant and its stored equations; the first that passes `checkArr` is its entry.
+  if cfg.arrays then
+    for prop in hints do
+      if prop.kind != .arr then continue
+      match arrProposal cfg p index prop with
+      | .ok (f, entry) =>
+        if (resolve.get? f).isNone then
+          resolve := resolve.insert f entry
+          stats := { stats with arrAccepted := stats.arrAccepted.push f }
       | .error msg => diags := diags.push (hintDiag prop msg)
   -- csimp hints.
   for prop in hints do
