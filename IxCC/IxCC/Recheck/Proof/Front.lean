@@ -86,7 +86,7 @@ def Front.loaded (f : Front) (M : Rt.Model) : Rt.Loaded := Rt.Loaded.ofLowered f
 /-- **The front half's steps**: `runLir`'s success is each step's. -/
 theorem runLir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front} (h : runLir cfg P c = .ok f) :
     front cfg P c = .ok (f.src, f.checked) ∧ (∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)) ∧
-      anfOf c f.src f.lam = .ok f.anf ∧ Fir.lower f.anf = .ok f.fir ∧
+      anfOf c f.src f.lam cfg.maxBackWork = .ok f.anf ∧ Fir.lower f.anf = .ok f.fir ∧
       f.own = Own.immortal f.fir ∧ f.cfg = Cfg.lower f.own ∧ Rt.switchesOk f.cfg = true ∧
       Rt.lower { names := cfg.names } f.cfg = .ok f.lowered := by
   unfold runLir at h
@@ -101,7 +101,7 @@ theorem runLir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front} (h :
     | ok ls =>
       obtain ⟨lam, st⟩ := ls
       simp only [her, Except.mapError] at h
-      cases hm : middle c src lam with
+      cases hm : middle c src lam cfg.maxBackWork with
       | error e => rw [hm] at h; cases h
       | ok m =>
         obtain ⟨anf, fir, own, C⟩ := m
@@ -120,7 +120,7 @@ theorem runLir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front} (h :
               simp only [hl, pure, Except.pure, Except.ok.injEq] at h
               subst h
               unfold middle at hm
-              cases ha : anfOf c src lam with
+              cases ha : anfOf c src lam cfg.maxBackWork with
               | error e => rw [ha] at hm; cases hm
               | ok a =>
                 simp only [ha, bind, Except.bind] at hm
@@ -157,7 +157,7 @@ theorem runLir_params {cfg : Config} {P : Src.Program} {c : Cert} {f : Front} (h
     | error e => rw [her] at h; cases h
     | ok ls =>
       simp only [her, Except.mapError] at h
-      cases hm : middle c sc.1 ls.1 with
+      cases hm : middle c sc.1 ls.1 cfg.maxBackWork with
       | error e => rw [hm] at h; cases h
       | ok m =>
         simp only [hm] at h

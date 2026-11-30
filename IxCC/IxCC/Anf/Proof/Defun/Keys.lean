@@ -166,8 +166,8 @@ theorem firstEqualKeysT_eq (ks : List (Key.GKey × GlobalId)) :
     rfl
 
 /-- **Passing `checkSources`, the owners' keys are pairwise distinct.** -/
-theorem checkSources_ownerKeys {P : Program} {acc : Acc} {parents : List GlobalId} {u : Unit}
-    (h : checkSources P acc parents = .ok u) : ((ownerKeys P acc parents).map (·.1)).Nodup := by
+theorem checkSources_ownerKeys {P : Program} {acc : Acc} {parents : List GlobalId} {cap : Nat} {u : Unit}
+    (h : checkSources P acc parents cap = .ok u) : ((ownerKeys P acc parents).map (·.1)).Nodup := by
   unfold checkSources at h
   cases hf : firstEqualKeysT (ownerKeys P acc parents) .empty with
   | none => exact firstEqualKeys_none (by rw [← firstEqualKeysT_eq]; exact hf)
@@ -577,9 +577,9 @@ globals, and the checks on the sources. -/
 structure Ran (P : Program) (gs : List (GlobalId × GDef)) (acc : Acc) (parents : List GlobalId) : Prop where
   input : checkInput P = .ok ()
   walk : globalsGo P P.globalList {} [] [] = .ok (gs, acc, parents)
-  sources : checkSources P acc parents = .ok ()
+  sources : ∃ cap, checkSources P acc parents cap = .ok ()
 
-theorem run_ran {P Q : Program} (h : run P = .ok Q) :
+theorem run_ran {P Q : Program} {cap : Nat} (h : run P cap = .ok Q) :
     ∃ gs acc parents, Ran P gs acc parents ∧ Q = assemble P gs acc := by
   simp only [run] at h
   obtain ⟨u, hin, h⟩ := bind_ok h
@@ -588,7 +588,7 @@ theorem run_ran {P Q : Program} (h : run P = .ok Q) :
   obtain ⟨u', hcs, h⟩ := bind_ok h
   cases u
   cases u'
-  exact ⟨gs, acc, parents, ⟨hin, hgo, hcs⟩, (pure_ok h).symm⟩
+  exact ⟨gs, acc, parents, ⟨hin, hgo, ⟨cap, hcs⟩⟩, (pure_ok h).symm⟩
 
 /-- The input checks: no global keyed as P8 keys them, no closure key in the
 table or among the pinned constructors. -/
@@ -639,7 +639,8 @@ theorem ran_keysApart {P : Program} {gs acc parents} (hr : Ran P gs acc parents)
   intro g hg g' hg' gd gd' hgd hgd' hk
   have h1 := mem_ownerKeys (acc := acc) (ran_parents hr g hg).1 (List.mem_append_right _ hg) hgd
   have h2 := mem_ownerKeys (acc := acc) (ran_parents hr g' hg').1 (List.mem_append_right _ hg') hgd'
-  exact (Prod.mk.inj (eq_of_nodup_map (checkSources_ownerKeys hr.sources) h1 h2 hk)).2
+  obtain ⟨_, hsrc⟩ := hr.sources
+  exact (Prod.mk.inj (eq_of_nodup_map (checkSources_ownerKeys hsrc) h1 h2 hk)).2
 
 /-- The lifted functions' keys are distinct. -/
 theorem ran_lifted_keys {P : Program} {gs acc parents} (hr : Ran P gs acc parents) :
@@ -691,7 +692,8 @@ theorem sources_keys {P : Program} {gs acc parents} (hr : Ran P gs acc parents) 
   have hesc : ((escapeSources P acc).map (·.key)).Nodup := by
     have := (escape_sublist (P := P) (acc := acc) (parents := parents)).map (·.1)
     rw [List.map_map] at this
-    exact this.nodup (checkSources_ownerKeys hr.sources)
+    obtain ⟨_, hsrc⟩ := hr.sources
+    exact this.nodup (checkSources_ownerKeys hsrc)
   obtain ⟨hlift, hfrom⟩ := ran_lifted_keys hr
   have hres := (checkInput_ok hr.input).1
   rw [sources_keys_eq, List.nodup_append]

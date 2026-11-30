@@ -47,8 +47,8 @@ private theorem inline_tables {P Q : Program} {r : Inline.Round} {f : Walk.Fires
   cases h
   exact ⟨rfl, rfl⟩
 
-theorem postStep_tables {prm : Shrink.Params} {s : PostStep} {P Q : Program}
-    (h : s.run prm P = .ok Q) : Q.known = P.known ∧ Q.ctors = P.ctors := by
+theorem postStep_tables {prm : Shrink.Params} {s : PostStep} {P Q : Program} {cap : Nat}
+    (h : s.run prm P cap = .ok Q) : Q.known = P.known ∧ Q.ctors = P.ctors := by
   cases s with
   | shrink c =>
     simp only [PostStep.run] at h
@@ -78,9 +78,9 @@ theorem postStep_tables {prm : Shrink.Params} {s : PostStep} {P Q : Program}
     rw [checkGlobalNodes_ok h]
     exact DeadParam.Proof.run_tables P
 
-theorem postSteps_tables (prm : Shrink.Params) :
+theorem postSteps_tables (prm : Shrink.Params) {cap : Nat} :
     ∀ (steps : List PostStep) (P Q : Program),
-      steps.foldlM (fun Q s => s.run prm Q) P = .ok Q →
+      steps.foldlM (fun Q s => s.run prm Q cap) P = .ok Q →
       Q.known = P.known ∧ Q.ctors = P.ctors
   | [], P, Q, h => by
     simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq] at h
@@ -92,7 +92,7 @@ theorem postSteps_tables (prm : Shrink.Params) :
     obtain ⟨hk2, hc2⟩ := postSteps_tables prm rest P1 Q h2
     exact ⟨hk2.trans hk1, hc2.trans hc1⟩
 
-theorem runPost_tables {pc : PostCert} {P Q : Program} (h : runPost pc P = .ok Q) :
+theorem runPost_tables {pc : PostCert} {P Q : Program} {cap : Nat} (h : runPost pc P cap = .ok Q) :
     Q.known = P.known ∧ Q.ctors = P.ctors := by
   unfold runPost at h
   cases hs : pc.steps with
@@ -110,8 +110,8 @@ theorem runPost_tables {pc : PostCert} {P Q : Program} (h : runPost pc P = .ok Q
 
 /-! ## Post-P8 step correctness (`WF`, `FirstOrder`, `Sem.Refines`) -/
 
-theorem postStep_correct (prm : Shrink.Params) (s : PostStep) (P Q : Program)
-    (hw : P.WF) (hfo : Anf.FirstOrder P) (h : s.run prm P = .ok Q) :
+theorem postStep_correct (prm : Shrink.Params) (s : PostStep) (P Q : Program) {cap : Nat}
+    (hw : P.WF) (hfo : Anf.FirstOrder P) (h : s.run prm P cap = .ok Q) :
     Q.WF ∧ Anf.FirstOrder Q ∧ Sem.Refines P Q := by
   cases s with
   | shrink c =>
@@ -146,10 +146,10 @@ theorem postStep_correct (prm : Shrink.Params) (s : PostStep) (P Q : Program)
     obtain ⟨hw1, href⟩ := DeadParam.Proof.run_refines hw
     exact ⟨hw1, DeadParam.Proof.run_firstOrder hw hfo, href⟩
 
-theorem postSteps_correct (prm : Shrink.Params) :
+theorem postSteps_correct (prm : Shrink.Params) {cap : Nat} :
     ∀ (steps : List PostStep) (P Q : Program),
       P.WF → Anf.FirstOrder P →
-      steps.foldlM (fun Q s => s.run prm Q) P = .ok Q →
+      steps.foldlM (fun Q s => s.run prm Q cap) P = .ok Q →
       Q.WF ∧ Anf.FirstOrder Q ∧ Sem.Refines P Q
   | [], P, Q, hw, hfo, h => by
     simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq] at h
@@ -161,8 +161,8 @@ theorem postSteps_correct (prm : Shrink.Params) :
     obtain ⟨hw2, hfo2, href2⟩ := postSteps_correct prm rest P1 Q hw1 hfo1 h2
     exact ⟨hw2, hfo2, href1.trans href2⟩
 
-theorem runPost_firstOrder {pc : PostCert} {P Q : Program}
-    (hfo : Anf.FirstOrder P) (h : runPost pc P = .ok Q) : Anf.FirstOrder Q := by
+theorem runPost_firstOrder {pc : PostCert} {P Q : Program} {cap : Nat}
+    (hfo : Anf.FirstOrder P) (h : runPost pc P cap = .ok Q) : Anf.FirstOrder Q := by
   unfold runPost at h
   cases hs : pc.steps with
   | nil =>
@@ -178,8 +178,8 @@ theorem runPost_firstOrder {pc : PostCert} {P Q : Program}
       exact hfo1
     · cases h2
 
-theorem runPost_correct {pc : PostCert} {P Q : Program}
-    (hw : P.WF) (hfo : Anf.FirstOrder P) (h : runPost pc P = .ok Q) :
+theorem runPost_correct {pc : PostCert} {P Q : Program} {cap : Nat}
+    (hw : P.WF) (hfo : Anf.FirstOrder P) (h : runPost pc P cap = .ok Q) :
     Q.WF ∧ Anf.FirstOrder Q ∧ Sem.Refines P Q := by
   unfold runPost at h
   cases hs : pc.steps with
@@ -198,7 +198,7 @@ theorem runPost_correct {pc : PostCert} {P Q : Program}
 /-! ## The closures step -/
 
 /-- The certificate's middle end gives ids `0 … size - 1`. -/
-theorem run_wf {cert : Cert} {L : Lam.Program} {Q : Program} (h : run cert L = .ok Q) : Q.WF := by
+theorem run_wf {cert : Cert} {L : Lam.Program} {Q : Program} {cap : Nat} (h : run cert L cap = .ok Q) : Q.WF := by
   unfold run at h
   obtain ⟨P, h1, h2⟩ := Lam.ModesOk.bind_ok h
   obtain ⟨P0, h0, hc⟩ := Lam.ModesOk.bind_ok h1
@@ -208,15 +208,15 @@ theorem run_wf {cert : Cert} {L : Lam.Program} {Q : Program} (h : run cert L = .
   rw [hP] at h2
   exact (steps_correct cert.shrink cert.steps P0 Q (fun _ _ => .inr spec_correct) (convert_wf h0) h2).1
 
-theorem closures_of_plain {decl : List Nat} {P : Program} {post : Option PostCert}
-    (h : plain decl P = true) : closures decl P post = .ok P := by
+theorem closures_of_plain {decl : List Nat} {P : Program} {post : Option PostCert} {cap : Nat}
+    (h : plain decl P = true) : closures decl P post cap = .ok P := by
   simp [closures, h]
 
 /-- What a successful step is made of. -/
-theorem closures_cases {decl : List Nat} {P Q : Program} {post : Option PostCert}
-    (h : closures decl P post = .ok Q) :
+theorem closures_cases {decl : List Nat} {P Q : Program} {post : Option PostCert} {cap : Nat}
+    (h : closures decl P post cap = .ok Q) :
     (plain decl P = true ∧ Q = P) ∨
-      ∃ E Q8 pc, Entry.run decl P = .ok E ∧ Anf.defun E = .ok Q8 ∧ runPost pc Q8 = .ok Q := by
+      ∃ E Q8 pc, Entry.run decl P = .ok E ∧ Anf.defun E cap = .ok Q8 ∧ runPost pc Q8 cap = .ok Q := by
   unfold closures at h
   split at h
   · rename_i hp
@@ -231,8 +231,8 @@ theorem closures_cases {decl : List Nat} {P Q : Program} {post : Option PostCert
     | ok E' => rw [he] at hE; cases hE; rfl
 
 /-- The output of the step is first order. -/
-theorem closures_firstOrder {decl : List Nat} {P Q : Program} {post : Option PostCert}
-    (h : closures decl P post = .ok Q) : Anf.FirstOrder Q := by
+theorem closures_firstOrder {decl : List Nat} {P Q : Program} {post : Option PostCert} {cap : Nat}
+    (h : closures decl P post cap = .ok Q) : Anf.FirstOrder Q := by
   rcases closures_cases h with ⟨hp, rfl⟩ | ⟨E, Q8, pc, -, h8, hr⟩
   · simp only [plain, Bool.and_eq_true] at hp
     exact hp.1
@@ -240,8 +240,8 @@ theorem closures_firstOrder {decl : List Nat} {P Q : Program} {post : Option Pos
 
 /-- **The closures step is correct**: ids `0 … size - 1`, first order, and
 a refinement of its input on every input of the declared count. -/
-theorem closures_correct {decl : List Nat} {P Q : Program} {post : Option PostCert}
-    (hw : P.WF) (h : closures decl P post = .ok Q) :
+theorem closures_correct {decl : List Nat} {P Q : Program} {post : Option PostCert} {cap : Nat}
+    (hw : P.WF) (h : closures decl P post cap = .ok Q) :
     Q.WF ∧ Anf.FirstOrder Q ∧ Sem.RefinesOn (Entry.DeclExact decl) P Q := by
   rcases closures_cases h with ⟨hp, rfl⟩ | ⟨E, Q8, pc, he, h8, hr⟩
   · simp only [plain, Bool.and_eq_true] at hp
@@ -265,8 +265,8 @@ theorem rows_keys : ∀ (srcs : List Defun.Source) (tag : Nat), ∀ r ∈ Defun.
 
 /-- What the readback reads is kept: the pinned keys, and the constructor
 table up to closure rows appended. -/
-theorem closures_tables {decl : List Nat} {P Q : Program} {post : Option PostCert}
-    (h : closures decl P post = .ok Q) :
+theorem closures_tables {decl : List Nat} {P Q : Program} {post : Option PostCert} {cap : Nat}
+    (h : closures decl P post cap = .ok Q) :
     Q.known = P.known ∧ ∃ rs, Q.ctors = P.ctors ++ rs ∧ ∀ r ∈ rs, ∃ f j, r.key = .clo f j := by
   rcases closures_cases h with ⟨-, rfl⟩ | ⟨E, Q8, pc, he, h8, hr⟩
   · exact ⟨rfl, [], by simp, by simp⟩
@@ -276,16 +276,16 @@ theorem closures_tables {decl : List Nat} {P Q : Program} {post : Option PostCer
     exact ⟨hpk.trans hk, _, by rw [hpct, ← hct]; rfl, rows_keys _ _⟩
 
 /-- **`fir.closures` is unreachable after the closures step.** -/
-theorem closures_lower_ne_closures {decl : List Nat} {P Q : Program} {post : Option PostCert}
-    (h : closures decl P post = .ok Q)
+theorem closures_lower_ne_closures {decl : List Nat} {P Q : Program} {post : Option PostCert} {cap : Nat}
+    (h : closures decl P post cap = .ok Q)
     (fns apps globs : List GlobalId) : Fir.lower Q ≠ .error (.closures fns apps globs) :=
   Fir.Proof.lower_ne_closures (closures_firstOrder h) fns apps globs
 
 /-- **No silent change**: a program `Fir.lower` accepts whose roots take their
 declared counts passes the step unchanged. -/
-theorem closures_of_lower {decl : List Nat} {P : Program} {post : Option PostCert} {F : Fir.Program}
+theorem closures_of_lower {decl : List Nat} {P : Program} {post : Option PostCert} {cap : Nat} {F : Fir.Program}
     (hl : Fir.lower P = .ok F) (hr : rootsAgree decl P = true) :
-    closures decl P post = .ok P :=
+    closures decl P post cap = .ok P :=
   closures_of_plain (by simp only [plain, Bool.and_eq_true]; exact ⟨Fir.Proof.lower_ok_firstOrder hl, hr⟩)
 
 end IxCC.Anf.Pipeline.Proof

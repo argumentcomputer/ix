@@ -127,10 +127,11 @@ open IxCC.Ixon
 /-- What a source value variable is in the target. -/
 inductive Ent where
   | opd (o : Opd)
-  /-- A local function inlined at its applications: its source environment,
-  arity and body, and its number (`fresh`), by which the walk tells its first
-  expansion, a move, from later ones, copies (`betaFires`). -/
-  | fn (σ : List Ent) (arity : Nat) (body : Exp) (id : Nat)
+  /-- A local function inlined at its applications: optionally also emitted at
+  target level `lvl` (`some l`) when it also escapes as a value, plus its source
+  environment, arity and body, and its number (`fresh`), by which the walk tells
+  its first expansion, a move, from later ones, copies (`betaFires`). -/
+  | fn (lvl : Option Nat) (σ : List Ent) (arity : Nat) (body : Exp) (id : Nat)
 
 instance : Inhabited Ent := ⟨.opd .box⟩
 
@@ -348,6 +349,11 @@ def onceFires (id : Nat) (b : Exp) (f : Fires) : Fires :=
 /-- A new local function entry's number. -/
 def fresh : M Nat := fun s => .ok (s.ents, { s with ents := s.ents + 1 })
 
+/-- A new local function entry whose body was already walked once (emitted as a
+value), so every β-expansion at a head call site is charged as a copy. -/
+def freshExpanded : M Nat := fun s =>
+  .ok (s.ents, { s with ents := s.ents + 1, expanded := s.expanded.insert s.ents () })
+
 /-- Work one walk may do (`Fires.work`, charged by `stepCost` at every step, and by
 `chargeWork` for the pending pre-check; the most one walk of a committed program
 does: `tests-corpus`'s budget survey). -/
@@ -460,7 +466,8 @@ def resolve (env : Env) : Atom → M Opd
   | .var i =>
     match env.σ[i]? with
     | some (.opd o) => pure o
-    | some (.fn ..) => throw s!"walk: inlined local function #{i} used as a value"
+    | some (.fn (some l) ..) => pure (.lvl l)
+    | some (.fn none ..) => throw s!"walk: inlined local function #{i} used as a value"
     | none => throw s!"walk: variable #{i} out of scope"
   | .lit l => pure (.lit l)
   | .box => pure .box
@@ -926,7 +933,7 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
       let local? := match f with
         | .var i =>
           match env.σ[i]? with
-          | some (.fn σf n fb id) => some (σf, n, fb, id)
+          | some (.fn _ σf n fb id) => some (σf, n, fb, id)
           | _ => none
         | _ => none
       match local? with
@@ -975,13 +982,23 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
       let n := ps.length
       if dead then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)
       else if C.shrink && body.occ 0 == body.headOcc 0 1 &&
-          (body.occ 0 == 1 || body.occ 0 == body.headOcc 0 n) then do
+          (body.occ 0 == 1 ||
+            (body.occ 0 == body.headOcc 0 n && fb.nodesLe 64 &&
+              decide (body.occ 0 * fb.nodesUpTo 65 ≤ 4096))) then do
         let id ← fresh
-        skip (.fn env.σ n fb id)
+        skip (.fn none env.σ n fb id)
       else do
         let fb' ← walk C fuel { σ := entsOf (paramOpds here.d n) ++ env.σ }
           { here with d := here.d + n, dj := 0 } fb .ret
-        emit (.fn ps fb') none
+        let hc := body.headOcc 0 n
+        if C.shrink && decide (hc > 0) && fb.nodesLe 64 &&
+            decide (hc * fb.nodesUpTo 65 ≤ 4096) then do
+          let id ← freshExpanded
+          let e ← walk C fuel { env with σ := .fn (some here.d) env.σ n fb id :: env.σ }
+            { here with d := here.d + 1 } body k
+          pure (.bind c (.fn ps fb') e)
+        else
+          emit (.fn ps fb') none
 
 def walkJoin (C : Cfg) : Nat → Env → Here → Nat → Bool → Exp → Exp → Kont → M Exp
   | 0, _, _, _, _, _, _, _ => throw "walk: fuel"

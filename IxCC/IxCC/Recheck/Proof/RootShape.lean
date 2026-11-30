@@ -476,8 +476,8 @@ theorem erase_known {p : Src.Program} {ch : Src.Relevance.Checked} {L : Lam.Prog
       · simp only [Except.ok.injEq, Prod.mk.injEq] at h
         rw [← h.1]
 
-theorem step_known (prm : Anf.Shrink.Params) :
-    ∀ (s : Anf.Pipeline.Step) (P Q : Anf.Program), P.WF → s.run prm P = .ok Q → Q.known = P.known
+theorem step_known (prm : Anf.Shrink.Params) {cap : Nat} :
+    ∀ (s : Anf.Pipeline.Step) (P Q : Anf.Program), P.WF → s.run prm P cap = .ok Q → Q.known = P.known
   | .shrink c, P, Q, _, h => by
     simp only [Anf.Pipeline.Step.run] at h
     split at h
@@ -503,8 +503,8 @@ theorem step_known (prm : Anf.Shrink.Params) :
     cases h
     rfl
 
-theorem steps_known (prm : Anf.Shrink.Params) : ∀ (steps : List Anf.Pipeline.Step) (P Q : Anf.Program),
-    P.WF → steps.foldlM (fun P s => s.run prm P) P = .ok Q → Q.known = P.known
+theorem steps_known (prm : Anf.Shrink.Params) {cap : Nat} : ∀ (steps : List Anf.Pipeline.Step) (P Q : Anf.Program),
+    P.WF → steps.foldlM (fun P s => s.run prm P cap) P = .ok Q → Q.known = P.known
   | [], P, Q, _, h => by
     simp only [List.foldlM_nil] at h
     cases h
@@ -517,8 +517,8 @@ theorem steps_known (prm : Anf.Shrink.Params) : ∀ (steps : List Anf.Pipeline.S
     exact (steps_known prm steps P1 Q hw1 h2).trans (step_known prm s P P1 hw h1)
 
 /-- The middle end keeps the Lam program's pins. -/
-theorem pipeline_known {cert : Anf.Pipeline.Cert} {L : Lam.Program} {Q : Anf.Program}
-    (h : Anf.Pipeline.run cert L = .ok Q) : Q.known = L.known := by
+theorem pipeline_known {cert : Anf.Pipeline.Cert} {L : Lam.Program} {Q : Anf.Program} {cap : Nat}
+    (h : Anf.Pipeline.run cert L cap = .ok Q) : Q.known = L.known := by
   unfold Anf.Pipeline.run at h
   obtain ⟨P, h1, h2⟩ := Lam.ModesOk.bind_ok h
   obtain ⟨P0, h0, hc⟩ := Lam.ModesOk.bind_ok h1
@@ -530,8 +530,8 @@ theorem pipeline_known {cert : Anf.Pipeline.Cert} {L : Lam.Program} {Q : Anf.Pro
     (Anf.Convert.Proof.convert_spec h0).2.2.2.2.1
 
 /-- The middle end with the closures step keeps the Lam program's pinned keys. -/
-theorem anfOf_known {c : Cert} {src : Src.Program} {L : Lam.Program} {A : Anf.Program}
-    (h : anfOf c src L = .ok A) : A.known = L.known := by
+theorem anfOf_known {c : Cert} {src : Src.Program} {L : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src L cap = .ok A) : A.known = L.known := by
   obtain ⟨pre, hpre, hcl⟩ := anfOf_ok h
   obtain ⟨decl, -, hc⟩ := closuresOf_ok hcl
   exact (Anf.Pipeline.Proof.closures_tables hc).1.trans (pipeline_known hpre)
@@ -551,8 +551,8 @@ theorem runLir_boolKnown {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
 
 /-! ## The rows of the pinned `Bool` -/
 
-theorem step_ctors (prm : Anf.Shrink.Params) :
-    ∀ (s : Anf.Pipeline.Step) (P Q : Anf.Program), P.WF → s.run prm P = .ok Q → Q.ctors = P.ctors
+theorem step_ctors (prm : Anf.Shrink.Params) {cap : Nat} :
+    ∀ (s : Anf.Pipeline.Step) (P Q : Anf.Program), P.WF → s.run prm P cap = .ok Q → Q.ctors = P.ctors
   | .shrink c, P, Q, _, h => by
     simp only [Anf.Pipeline.Step.run] at h
     split at h
@@ -578,8 +578,8 @@ theorem step_ctors (prm : Anf.Shrink.Params) :
     cases h
     rfl
 
-theorem steps_ctors (prm : Anf.Shrink.Params) : ∀ (steps : List Anf.Pipeline.Step) (P Q : Anf.Program),
-    P.WF → steps.foldlM (fun P s => s.run prm P) P = .ok Q → Q.ctors = P.ctors
+theorem steps_ctors (prm : Anf.Shrink.Params) {cap : Nat} : ∀ (steps : List Anf.Pipeline.Step) (P Q : Anf.Program),
+    P.WF → steps.foldlM (fun P s => s.run prm P cap) P = .ok Q → Q.ctors = P.ctors
   | [], P, Q, _, h => by
     simp only [List.foldlM_nil] at h
     cases h
@@ -592,8 +592,8 @@ theorem steps_ctors (prm : Anf.Shrink.Params) : ∀ (steps : List Anf.Pipeline.S
     exact (steps_ctors prm steps P1 Q hw1 h2).trans (step_ctors prm s P P1 hw h1)
 
 /-- The middle end keeps the Lam program's constructor table. -/
-theorem pipeline_ctors {cert : Anf.Pipeline.Cert} {L : Lam.Program} {Q : Anf.Program}
-    (h : Anf.Pipeline.run cert L = .ok Q) : Q.ctors = L.ctors := by
+theorem pipeline_ctors {cert : Anf.Pipeline.Cert} {L : Lam.Program} {Q : Anf.Program} {cap : Nat}
+    (h : Anf.Pipeline.run cert L cap = .ok Q) : Q.ctors = L.ctors := by
   unfold Anf.Pipeline.run at h
   obtain ⟨P, h1, h2⟩ := Lam.ModesOk.bind_ok h
   obtain ⟨P0, h0, hc⟩ := Lam.ModesOk.bind_ok h1
@@ -606,8 +606,8 @@ theorem pipeline_ctors {cert : Anf.Pipeline.Cert} {L : Lam.Program} {Q : Anf.Pro
 
 /-- The middle end with the closures step keeps the Lam program's constructor
 table, followed by closure rows. -/
-theorem anfOf_ctors {c : Cert} {src : Src.Program} {L : Lam.Program} {A : Anf.Program}
-    (h : anfOf c src L = .ok A) : ∃ rs, A.ctors = L.ctors ++ rs ∧ ∀ r ∈ rs, ∃ f j, r.key = .clo f j := by
+theorem anfOf_ctors {c : Cert} {src : Src.Program} {L : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src L cap = .ok A) : ∃ rs, A.ctors = L.ctors ++ rs ∧ ∀ r ∈ rs, ∃ f j, r.key = .clo f j := by
   obtain ⟨pre, hpre, hcl⟩ := anfOf_ok h
   obtain ⟨decl, -, hc⟩ := closuresOf_ok hcl
   obtain ⟨-, rs, hrs, hk⟩ := Anf.Pipeline.Proof.closures_tables hc

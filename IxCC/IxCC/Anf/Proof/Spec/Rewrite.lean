@@ -109,6 +109,96 @@ theorem dfGlob_ok {defs : Src.NatMap Def} {d : Nat} {g : GlobalId} :
         exact ⟨gd, hg, hps, by rw [hp]; exact lvl_push ρ _⟩
   · trivial
 
+private theorem dfApp_ok {fkey : Key.GKey} {inv : Nat} {defs : Src.NatMap Def} {d : Nat}
+    {f : Atom} {as : List Atom} :
+    DfOk P defs d (.app f as) (appDef P fkey inv d defs f as) := by
+  intro ρ k v hD hd hv
+  subst hd
+  unfold appDef
+  cases f with
+  | lit _ => trivial
+  | box => trivial
+  | var i =>
+    dsimp only
+    split
+    · next hcond =>
+      cases as with
+      | nil => simp at hcond
+      | cons a as' =>
+        have hi : i < ρ.length := by simp at hcond; exact hcond
+        rw [evalBind_app] at hv
+        cases hfv : (Atom.var i).eval ρ with
+        | none => rw [hfv] at hv; cases hv
+        | some fv =>
+          rw [hfv] at hv
+          cases hvs : evalAtoms ρ (a :: as') with
+          | none => rw [hvs] at hv; cases hv
+          | some vs =>
+            rw [hvs] at hv
+            simp only [Result.ofOption, Result.bind_ok] at hv
+            have hop := atoms_opd_val hvs
+            have hfl : (Opd.lvl (ρ.length - 1 - i)).val ρ = some fv := by
+              rw [lvl_val (by omega), show ρ.length - 1 - (ρ.length - 1 - i) = i by omega]; exact hfv
+            have hltas : ∀ j, Opd.lvl j ∈ (a :: as').map (·.opd ρ.length) → j < ρ.length := fun j hj => by
+              obtain ⟨w, hw⟩ := mapM_mem hop hj
+              exact lvl_lt hw
+            have hne_opd : (a :: as').map (·.opd ρ.length) ≠ [] := List.cons_ne_nil _ _
+            have hvslen : vs.length = (a :: as').length := by
+              have := WalkProof.mapM_length hop; simpa using this
+            have hvsne : vs ≠ [] := fun h => by subst h; simp at hvslen
+            split
+            · next g hdl =>
+              split
+              · next har =>
+                obtain ⟨gd, hg, hps, hgl⟩ := hD _ _ hdl
+                have hfv_eq : fv = .clos [] gd.ps.length gd.body [] := by
+                  rw [hfl] at hgl; exact Option.some.inj hgl
+                have harity : (P.arity? g).getD 0 = gd.ps.length := by
+                  simp [Program.arity?, hg, GDef.arity]
+                rw [harity] at har ⊢
+                rw [hfv_eq, WalkProof.applyN_under (by simp [hvslen]; exact har) hvsne] at hv
+                cases k with
+                | zero => cases hv
+                | succ k =>
+                  simp only [Sem.later_succ, Result.ok.injEq] at hv
+                  subst hv
+                  exact ⟨by omega, hltas, hne_opd, by simpa using har, [], gd.body, [], vs, rfl,
+                    Opd.val_append [_] hgl, opds_append [_] hop, lvl_push ρ _⟩
+              · trivial
+            · next df ps b idx hdl =>
+              split
+              · next har =>
+                obtain ⟨hle, hps, hfnl⟩ := hD _ _ hdl
+                have hfv_eq : fv = .clos (ρ.drop (ρ.length - df)) ps.length b [] := by
+                  rw [hfl] at hfnl; exact Option.some.inj hfnl
+                rw [hfv_eq, WalkProof.applyN_under (by simp [hvslen]; exact har) hvsne] at hv
+                cases k with
+                | zero => cases hv
+                | succ k =>
+                  simp only [Sem.later_succ, Result.ok.injEq] at hv
+                  subst hv
+                  exact ⟨by omega, hltas, hne_opd, by simpa using har, ρ.drop (ρ.length - df), b, [], vs, rfl,
+                    Opd.val_append [_] hfnl, opds_append [_] hop, lvl_push ρ _⟩
+              · trivial
+            · next fl0 k0 ar prev prevAs hdl =>
+              split
+              · next har =>
+                obtain ⟨-, -, -, -, ρc, b0, got, vs0, hgot, -, hvs0, hpapl⟩ := hD _ _ hdl
+                have hfv_eq : fv = .clos ρc ar b0 (got ++ vs0) := by
+                  rw [hfl] at hpapl; exact Option.some.inj hpapl
+                have hvs0len : vs0.length = prevAs.length := WalkProof.mapM_length hvs0
+                rw [hfv_eq, WalkProof.applyN_under (by simp [hgot, hvs0len, hvslen]; exact har) hvsne] at hv
+                cases k with
+                | zero => cases hv
+                | succ k =>
+                  simp only [Sem.later_succ, Result.ok.injEq] at hv
+                  subst hv
+                  exact ⟨by omega, hltas, hne_opd, by simpa using har, ρc, b0, got ++ vs0, vs,
+                    by simp [hgot, hvs0len], Opd.val_append [_] hpapl, opds_append [_] hop, lvl_push ρ _⟩
+              · trivial
+            · trivial
+    · trivial
+
 /-! ## Call sites -/
 
 /-- The state after adding a specialisation. -/
@@ -358,7 +448,7 @@ theorem rewrite_ok : ∀ (fuel : Nat) {inv : Nat} {fkey : Key.GKey} {D : List (G
         dsimp only at h
         obtain ⟨b', st1', h3, h⟩ := run_bind_ok h
         obtain ⟨rfl, rfl⟩ := run_pure_ok h3
-        exact bind_tail IH hst (Grows.refl _) (fun _ => .same) (defOf_ok (fun _ e => nomatch e)) h
+        exact bind_tail IH hst (Grows.refl _) (fun _ => .same) dfApp_ok h
     | join n r jb body =>
       rw [rewrite.eq_4] at h
       obtain ⟨jb', st1, h1, h⟩ := run_bind_ok h

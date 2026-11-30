@@ -79,6 +79,7 @@ def NeedOk (defs : Src.NatMap Def) (t : Trees) (l : Nat) : Prop :=
   match defs.get? l with
   | some (.con _ fs) => ∀ o ∈ fs, Covered defs t o
   | some (.fn df ps b _) => ∀ j ∈ b.free ps.length, j < df → Covered defs t (.lvl (df - 1 - j))
+  | some (.pap fl _ _ _ as) => ∀ o ∈ (Opd.lvl fl :: as), Covered defs t o
   | _ => True
 
 /-- Trees grow. -/
@@ -116,6 +117,7 @@ theorem NeedOk.mono {t t' : Trees} (he : Ext t t') {l : Nat} (h : NeedOk defs t 
   split
   · next fs hl => rw [hl] at h; exact fun o ho => (h o ho).mono he
   · next df ps b _ hl => rw [hl] at h; exact fun j hj hjd => (h j hj hjd).mono he
+  · next fl _ _ _ as hl => rw [hl] at h; exact fun o ho => (h o ho).mono he
   · trivial
 
 theorem holes_get_of_prefix {t t' : Trees} (he : t.holes <+: t'.holes) {h : Nat} {s : HoleSrc}
@@ -371,6 +373,33 @@ theorem tree_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange
           have hneed : NeedOk defs t2 l := by
             unfold NeedOk; rw [hdl]
             exact fun j hj _ => hc2 _ (List.mem_map.2 ⟨j, mem_dedup.2 hj, rfl⟩)
+          refine ⟨⟨ht2.lh, ht2.lvl, ht2.needLt, fun l' hl' hn => ?_, ht2.param, ht2.atom⟩, he1.trans he2,
+            .inr (.inl (he2.need l hm1))⟩
+          by_cases he : l' = l
+          · subst he; exact hneed
+          · exact ht2.need l' hl' fun h => by
+              rcases List.mem_cons.1 h with h | h
+              · exact he h
+              · exact hn h
+      · -- a partial application: its callee and supplied arguments
+        next fl k ar prev as hdl =>
+        obtain ⟨hfl, hlt, -⟩ := hD l _ hdl
+        obtain ⟨ht1, he1, hm1⟩ := need_ok hl ht
+        cases h2 : trees P defs fkey inv fuel (t.need l) (.lvl fl :: as) with
+        | mk t2 ks =>
+          rw [h2] at heq
+          dsimp only at heq
+          simp only [Prod.mk.injEq] at heq
+          obtain ⟨rfl, -⟩ := heq
+          have hr : ∀ o ∈ (Opd.lvl fl :: as), InRange ρ.length o := fun o hof => by
+            rcases List.mem_cons.1 hof with rfl | hof
+            · exact Nat.lt_trans hfl hl
+            · cases o with
+              | lvl j => exact Nat.lt_trans (hlt j hof) hl
+              | lit _ => trivial
+              | box => trivial
+          obtain ⟨ht2, he2, hc2⟩ := trees_ok fuel hr ht1 h2
+          have hneed : NeedOk defs t2 l := by unfold NeedOk; rw [hdl]; exact hc2
           refine ⟨⟨ht2.lh, ht2.lvl, ht2.needLt, fun l' hl' hn => ?_, ht2.param, ht2.atom⟩, he1.trans he2,
             .inr (.inl (he2.need l hm1))⟩
           by_cases he : l' = l

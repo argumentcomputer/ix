@@ -482,8 +482,8 @@ theorem wellScoped_ran {P : Program} (hwf : ∀ g gd, P.global? g = some gd → 
 
 /-- **`wellScoped_run`**: P8's output is well scoped when its input is, for an
 input whose globals lie below its size. -/
-theorem wellScoped_run {P Q : Program} (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (hws : WellScoped P)
-    (h : run P = .ok Q) : WellScoped Q := by
+theorem wellScoped_run {P Q : Program} {cap : Nat} (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (hws : WellScoped P)
+    (h : run P cap = .ok Q) : WellScoped Q := by
   obtain ⟨gs, acc, parents, hr, rfl⟩ := run_ran h
   exact wellScoped_ran hwf hws hr
 

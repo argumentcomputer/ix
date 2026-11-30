@@ -230,7 +230,8 @@ def dispatchWork (P : Program) (M K : Nat) : Nat := M * (K * K) * (P.ctors.lengt
 /-- The checks on the sources: distinct keys for the globals whose closures
 the program builds (lifted keys then differ by their index, and from every
 input key, which is never `lam`), the declines, and the dispatchers' size. -/
-def checkSources (P : Program) (acc : Acc) (parents : List GlobalId) : Except Error Unit := do
+def checkSources (P : Program) (acc : Acc) (parents : List GlobalId)
+    (cap : Nat := maxBackWork) : Except Error Unit := do
   let srcs := sources P acc
   let owners := Src.NatSet.ofList ((escapeSources P acc).map (·.id) ++ parents)
   let ownerKeys := (List.range P.size).filterMap fun h =>
@@ -243,7 +244,7 @@ def checkSources (P : Program) (acc : Acc) (parents : List GlobalId) : Except Er
   -- each dispatcher is one `case` of `nkeys` alternatives: the back end's
   -- switch check and table searches cost its square times the table's length
   -- (`Anf.backWork`), so `dispatchWork` is capped before anything is built
-  if dispatchWork P acc.maxApp nkeys > maxBackWork then
+  if dispatchWork P acc.maxApp nkeys > cap then
     throw (.budget s!"{acc.maxApp} dispatchers of {nkeys} alternatives exceed the back end's work budget")
   checkDispatchers srcs ((List.range acc.maxApp).map (· + 1)) 0
 
@@ -257,15 +258,16 @@ def assemble (P : Program) (gs : List (GlobalId × GDef)) (acc : Acc) : Program 
            ctors := P.ctors ++ rows srcs 0 }
 
 /-- P8 on a program. -/
-def run (P : Program) : Except Error Program := do
+def run (P : Program) (cap : Nat := maxBackWork) : Except Error Program := do
   checkInput P
   let (gs, acc, parents) ← globalsGo P P.globalList {} [] []
-  checkSources P acc parents
+  checkSources P acc parents cap
   pure (assemble P gs acc)
 
 end Defun
 
 /-- **P8**: closed-world defunctionalisation (see `Anf.Defun`). -/
-def defun (P : Program) : Except String Program := (Defun.run P).mapError Defun.Error.render
+def defun (P : Program) (cap : Nat := maxBackWork) : Except String Program :=
+  (Defun.run P cap).mapError Defun.Error.render
 
 end IxCC.Anf

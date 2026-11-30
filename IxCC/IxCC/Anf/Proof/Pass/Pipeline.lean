@@ -98,21 +98,21 @@ theorem checkSizes_ok {P Q : Program} (h : checkSizes P = .ok Q) : Q = P := by
     · cases h; rfl
 
 /-- The back-end work check passes its program through unchanged. -/
-theorem checkBackWork_ok {P Q : Program} (h : checkBackWork P = .ok Q) : Q = P := by
+theorem checkBackWork_ok {cap : Nat} {P Q : Program} (h : checkBackWork P cap = .ok Q) : Q = P := by
   unfold checkBackWork at h
   split at h
   · cases h
   · cases h; rfl
 
 /-- The size check passes its program through unchanged. -/
-theorem checkGlobalNodes_ok {P Q : Program} (h : checkGlobalNodes P = .ok Q) : Q = P := by
+theorem checkGlobalNodes_ok {cap : Nat} {P Q : Program} (h : checkGlobalNodes P cap = .ok Q) : Q = P := by
   unfold checkGlobalNodes at h
   obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
   rw [checkBackWork_ok h2, checkSizes_ok h1]
 
 /-- The check after an inline round or a specialisation gives its program
 pruned: the globals the roots reach, and nothing else of it. -/
-theorem checkReachable_ok {P Q : Program} (h : checkReachable P = .ok Q) : Q = Prune.run P := by
+theorem checkReachable_ok {cap : Nat} {P Q : Program} (h : checkReachable P cap = .ok Q) : Q = Prune.run P := by
   unfold checkReachable at h
   obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
   rw [checkBackWork_ok h2, checkSizes_ok h1]
@@ -120,8 +120,8 @@ theorem checkReachable_ok {P Q : Program} (h : checkReachable P = .ok Q) : Q = P
 /-- A step that ends with `checkReachable` is correct when its pass is:
 pruning refines the pass's output and keeps its shape
 (`Prune.Proof.run_refines`). -/
-theorem checkReachable_correct {P P1 Q : Program} (h1 : P1.WF ∧ Sem.Refines P P1)
-    (h : checkReachable P1 = .ok Q) : Q.WF ∧ Sem.Refines P Q := by
+theorem checkReachable_correct {cap : Nat} {P P1 Q : Program} (h1 : P1.WF ∧ Sem.Refines P P1)
+    (h : checkReachable P1 cap = .ok Q) : Q.WF ∧ Sem.Refines P Q := by
   rw [checkReachable_ok h]
   obtain ⟨hw2, hr2⟩ := Prune.Proof.run_refines h1.1
   exact ⟨hw2, h1.2.trans hr2⟩
@@ -148,8 +148,8 @@ def Step.NoSpec : Step → Prop
   | .specialize _ => False
   | _ => True
 
-theorem step_correct (p : Shrink.Params) :
-    ∀ (s : Step) (P Q : Program), (Step.NoSpec s ∨ SpecCorrect) → P.WF → s.run p P = .ok Q →
+theorem step_correct (p : Shrink.Params) {cap : Nat} :
+    ∀ (s : Step) (P Q : Program), (Step.NoSpec s ∨ SpecCorrect) → P.WF → s.run p P cap = .ok Q →
       Q.WF ∧ Sem.Refines P Q
   | .shrink c, P, Q, _, hw, h => by
     simp only [Step.run] at h
@@ -175,9 +175,9 @@ theorem step_correct (p : Shrink.Params) :
     cases h
     exact Prune.Proof.run_refines hw
 
-theorem steps_correct (p : Shrink.Params) : ∀ (steps : List Step) (P Q : Program),
+theorem steps_correct (p : Shrink.Params) {cap : Nat} : ∀ (steps : List Step) (P Q : Program),
     (∀ s ∈ steps, Step.NoSpec s ∨ SpecCorrect) → P.WF →
-    steps.foldlM (fun P s => s.run p P) P = .ok Q → Q.WF ∧ Sem.Refines P Q
+    steps.foldlM (fun P s => s.run p P cap) P = .ok Q → Q.WF ∧ Sem.Refines P Q
   | [], P, Q, _, hw, h => by
     simp only [List.foldlM_nil] at h
     cases h
@@ -193,8 +193,8 @@ theorem steps_correct (p : Shrink.Params) : ∀ (steps : List Step) (P Q : Progr
 
 /-- **The middle end is correct**: if the re-run accepts a certificate, its
 output refines the Lam program. -/
-theorem run_correct {cert : Cert} {L : Lam.Program} {Q : Program}
-    (h : run cert L = .ok Q) : Sem.Refines L Q := by
+theorem run_correct {cert : Cert} {L : Lam.Program} {Q : Program} {cap : Nat}
+    (h : run cert L cap = .ok Q) : Sem.Refines L Q := by
   unfold run at h
   obtain ⟨P, h1, h2⟩ := Lam.ModesOk.bind_ok h
   obtain ⟨P0, h0, hc⟩ := Lam.ModesOk.bind_ok h1
@@ -208,7 +208,7 @@ theorem run_correct {cert : Cert} {L : Lam.Program} {Q : Program}
 /-- **The middle end is correct** for every certificate without P4 steps:
 if the re-run accepts it, its output refines the Lam program. -/
 theorem run_correct_noSpec {cert : Cert} (hno : ∀ s ∈ cert.steps, Step.NoSpec s) {L : Lam.Program}
-    {Q : Program} (h : run cert L = .ok Q) : Sem.Refines L Q := by
+    {Q : Program} {cap : Nat} (h : run cert L cap = .ok Q) : Sem.Refines L Q := by
   unfold run at h
   obtain ⟨P, h1, h2⟩ := Lam.ModesOk.bind_ok h
   obtain ⟨P0, h0, hc⟩ := Lam.ModesOk.bind_ok h1
@@ -221,12 +221,12 @@ theorem run_correct_noSpec {cert : Cert} (hno : ∀ s ∈ cert.steps, Step.NoSpe
 
 /-! ## The traced shape (decision D-1) -/
 
-theorem run_correct_traced {cert : Cert} {L : Lam.Program} {Q : Program}
-    (h : run cert L = .ok Q) : Sem.TRefines L Q :=
+theorem run_correct_traced {cert : Cert} {L : Lam.Program} {Q : Program} {cap : Nat}
+    (h : run cert L cap = .ok Q) : Sem.TRefines L Q :=
   Sem.Refines.ofPure (run_correct h)
 
 theorem run_correct_noSpec_traced {cert : Cert} (hno : ∀ s ∈ cert.steps, Step.NoSpec s) {L : Lam.Program}
-    {Q : Program} (h : run cert L = .ok Q) : Sem.TRefines L Q :=
+    {Q : Program} {cap : Nat} (h : run cert L cap = .ok Q) : Sem.TRefines L Q :=
   Sem.Refines.ofPure (run_correct_noSpec hno h)
 
 end IxCC.Anf.Pipeline.Proof

@@ -134,20 +134,22 @@ def getAddressList (limit : Nat := 16384) : EnvM (Array Address) := do
     result := result.push address
   return result
 
-def getObjectTable (constants : Bool) : EnvM (Array (Address × ByteArray)) := do
-  let count ← getBoundedCount 16384 33
+def getObjectTable (constants : Bool) (maxEntries : Nat := 16384)
+    (maxObjectBytes : Nat := 1024 * 1024) :
+    EnvM (Array (Address × ByteArray)) := do
+  let count ← getBoundedCount maxEntries 33
   let mut result : Array (Address × ByteArray) := #[]
   for _ in [:count] do
     let address ← getAddress
     requireAscending (result.back?.map Prod.fst) address
     let size ← getNat
-    if size > 1024 * 1024 then throw "ixon-v4: object byte budget exceeded"
+    if size > maxObjectBytes then throw "ixon-v4: object byte budget exceeded"
     let bytes ← _root_.Ixon.getBytes size
     unless Address.blake3Pure bytes == address do throw "ixon-v4: object hash mismatch"
     if constants then
       -- the kernel's canonical decoder only: IxCC's consumer budget applies to
       -- the records the seeds reach (`Src.Ingress.reach`)
-      match _root_.Ixon.Canonical.deConstant (1024 * 1024) univNodeLimit bytes with
+      match _root_.Ixon.Canonical.deConstant maxObjectBytes univNodeLimit bytes with
       | .ok c =>
         -- what the kernel's reader and typing core walk (`withinKernelDepth`)
         unless withinKernelDepth c do
@@ -170,16 +172,17 @@ def getBinding : EnvM Binding := do
     throw "role binding: the section's bytes do not hash to its address"
   return { address, bytes }
 
-def getAnonymousEnv : EnvM Env := do
+def getAnonymousEnv (maxEntries : Nat := 16384)
+    (maxObjectBytes : Nat := 1024 * 1024) : EnvM Env := do
   let tag ← _root_.Ixon.getTagN 4
   unless tag.flag == 0xE && (tag.value == envVersion || tag.value == boundEnvVersion) do
     throw "ixon-v4: expected environment format 4 (unbound) or 5 (role-bound)"
   let root ← getAddress
   let main ← getOptionalAddress
-  let assumptions ← getAddressList
+  let assumptions ← getAddressList maxEntries
   let binding ← if tag.value == boundEnvVersion then some <$> getBinding else pure none
-  let blobs ← getObjectTable false
-  let constants ← getObjectTable true
+  let blobs ← getObjectTable false maxEntries maxObjectBytes
+  let constants ← getObjectTable true maxEntries maxObjectBytes
   unless Merkle.rootCanonicalBy Address.blake3Pure (constants.map Prod.fst) == root do
     throw "ixon-v4: constant root mismatch"
   let consts := constants.foldl (fun table (address, bytes) => table.insert address bytes)
@@ -209,9 +212,10 @@ def getAnonymousEnv : EnvM Env := do
 role-bound `0xE5`); metadata is outside admission. The result's `binding` says
 which envelope it was. The caller must supply an expected source root when one
 is externally bound. -/
-def decodeAnonymousEnv (bytes : ByteArray) (maxBytes : Nat := 16 * 1024 * 1024) :
+def decodeAnonymousEnv (bytes : ByteArray) (maxBytes : Nat := 16 * 1024 * 1024)
+    (maxEntries : Nat := 16384) (maxObjectBytes : Nat := 1024 * 1024) :
     Except String Env := do
   if bytes.size > maxBytes then throw "ixon-v4: environment byte budget exceeded"
-  _root_.Ixon.runGetExact getAnonymousEnv bytes
+  _root_.Ixon.runGetExact (getAnonymousEnv maxEntries maxObjectBytes) bytes
 
 end IxCC.Ixon.V3
