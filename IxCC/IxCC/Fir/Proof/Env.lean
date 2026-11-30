@@ -61,10 +61,10 @@ theorem bindAll_get_mem {ρf : Env} :
 /-! ## Environments -/
 
 /-- The lowering's names relate Anf's environment to Fir's on every live
-index. -/
+index (`VRS`: related, and the Fir value has no `Nat.succ` constructor). -/
 def EnvR (A : Anf.Program) (live : Nat → Prop) (ρ : List Var) (ρa : List Anf.Val) (ρf : Env) : Prop :=
   ρ.length = ρa.length ∧
-    ∀ i x v, live i → ρ[i]? = some x → ρa[i]? = some v → ∃ w, ρf.get? x = some w ∧ VR A v w
+    ∀ i x v, live i → ρ[i]? = some x → ρa[i]? = some v → ∃ w, ρf.get? x = some w ∧ VRS A v w
 
 namespace EnvR
 
@@ -85,7 +85,7 @@ theorem insert (h : EnvR A live ρ ρa ρf) {x : Var} (hx : x ∉ ρ) (w : Val) 
 a function's parameters). -/
 theorem push {n : Nat} (h : EnvR A (fun i => live (i + n)) ρ ρa ρf) {ps : List Var}
     (hps : ps.Nodup) (hfresh : ∀ p ∈ ps, p ∉ ρ) (hn : ps.length = n) {vs : List Anf.Val}
-    {ws : List Val} (hvs : VRs A vs ws) (hvl : vs.length = n) :
+    {ws : List Val} (hvs : VRSs A vs ws) (hvl : vs.length = n) :
     EnvR A live (ps.reverse ++ ρ) (vs.reverse ++ ρa) (bindAll ρf ps ws) := by
   have hwl : ws.length = n := hvs.length ▸ hvl
   refine ⟨by simp [h.1, hn, hvl], fun i x v hi hx hv => ?_⟩
@@ -106,7 +106,7 @@ theorem push {n : Nat} (h : EnvR A (fun i => live (i + n)) ρ ρa ρf) {ps : Lis
 
 /-- One new index (a `bind`). -/
 theorem push1 (h : EnvR A (fun i => live (i + 1)) ρ ρa ρf) {x : Var} (hx : x ∉ ρ) {v : Anf.Val}
-    {w : Val} (hvw : VR A v w) : EnvR A live (x :: ρ) (v :: ρa) (ρf.insert x w) := by
+    {w : Val} (hvw : VRS A v w) : EnvR A live (x :: ρ) (v :: ρa) (ρf.insert x w) := by
   have := h.push (ps := [x]) (by simp) (by simpa using hx) rfl (.cons hvw .nil) rfl
   simpa [bindAll] using this
 
@@ -117,7 +117,7 @@ end EnvR
 theorem atom_rel {live : Nat → Prop} {ρ : List Var} {ρa : List Anf.Val} {ρf : Env}
     (h : EnvR A live ρ ρa ρf) {g : Anf.GlobalId} {a : Anf.Atom} {arg : Arg}
     (ha : atom g ρ a = .ok arg) (hl : ∀ i, a.occ i > 0 → live i) {v : Anf.Val}
-    (hv : a.eval ρa = some v) : ∃ w, arg.eval ρf = some w ∧ VR A v w := by
+    (hv : a.eval ρa = some v) : ∃ w, arg.eval ρf = some w ∧ VRS A v w := by
   cases a with
   | var i =>
     obtain ⟨x, hx, rfl⟩ := atom_var ha
@@ -126,18 +126,18 @@ theorem atom_rel {live : Nat → Prop} {ρ : List Var} {ρa : List Anf.Val} {ρf
     rw [atom_lit ha]
     simp only [Anf.Atom.eval, Option.some.injEq] at hv
     subst hv
-    exact ⟨_, rfl, .lit l⟩
+    exact ⟨_, rfl, ⟨.lit l, .lit l⟩⟩
   | box =>
     rw [atom_box ha]
     simp only [Anf.Atom.eval, Option.some.injEq] at hv
     subst hv
-    exact ⟨_, rfl, .box⟩
+    exact ⟨_, rfl, ⟨.box, .erased⟩⟩
 
 theorem atoms_rel {live : Nat → Prop} {ρ : List Var} {ρa : List Anf.Val} {ρf : Env}
     (h : EnvR A live ρ ρa ρf) {g : Anf.GlobalId} :
     ∀ {as : List Anf.Atom} {args : List Arg}, atoms g ρ as = .ok args →
       (∀ i, Anf.Atom.occList i as > 0 → live i) → ∀ {vs : List Anf.Val}, Anf.evalAtoms ρa as = some vs →
-      ∃ ws, evalArgs ρf args = some ws ∧ VRs A vs ws
+      ∃ ws, evalArgs ρf args = some ws ∧ VRSs A vs ws
   | [], args, ha, _, vs, hv => by
     rw [atoms_nil ha]
     simp only [Anf.evalAtoms, Option.some.injEq] at hv

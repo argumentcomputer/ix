@@ -36,8 +36,8 @@ theorem lower_retained {F : Program} (h : lower A = .ok F) : ∀ i, Sim (FirWitn
     obtain ⟨st, -, hps⟩ := function_ok hfun
     have hn : fd.params.length = gd.ps.length := by rw [hps]; simp
     simp only [hfd, hn]
-    have hobs : ∀ v w, VR A v w → FirWitness A v w :=
-      fun _ _ h => .inl h
+    have hobs : ∀ v w, VRS A v w → FirWitness A v w :=
+      fun _ _ h => .inl h.vr
     by_cases he : ns.length = gd.ps.length
     · simp only [Sem.entryRun, he, ↓reduceIte]
       exact (run_sim h hs hg (vrs_lits ns) (by simpa using he)).mono hobs

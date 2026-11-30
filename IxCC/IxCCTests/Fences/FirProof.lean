@@ -509,6 +509,39 @@ verbatim. -/
 /-- info: 'IxCC.Fir.Proof.projections_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.projections_run
 
+/-! The `Nat` peel (`Lower.fieldRhs`): the arm's field bindings, and the invariant the simulation
+carries (`NoSucc`, `VRS`). -/
+
+/-- info: 'IxCC.Fir.Proof.fieldRhs_ne_call' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.fieldRhs_ne_call
+
+/-- info: 'IxCC.Fir.Proof.fieldRhs_eval' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.fieldRhs_eval
+
+/-- info: 'IxCC.Fir.Proof.NoSucc.asCtor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.NoSucc.asCtor
+
+/-- info: 'IxCC.Fir.Proof.NoSucc.succ_lit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.NoSucc.succ_lit
+
+/-- info: 'IxCC.Fir.Proof.VRSs.vrs' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.VRSs.vrs
+
+/-- info: 'IxCC.Fir.Proof.VRSs.ns' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.VRSs.ns
+
+/-- info: 'IxCC.Fir.Proof.VRSs.mk' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.VRSs.mk
+
+/-- info: 'IxCC.Fir.Proof.primResult_noSucc' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.primResult_noSucc
+
+/-- info: 'IxCC.Fir.Proof.natSucc_arity' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.natSucc_arity
+
+/-- info: 'IxCC.Fir.Proof.projVal_noSucc' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.projVal_noSucc
+
 /-! Every other public theorem of `IxCC.Fir.Proof.Sim`. -/
 
 /-- info: 'IxCC.Fir.Proof.Setting.ctors' depends on axioms: [propext] -/

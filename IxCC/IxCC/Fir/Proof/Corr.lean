@@ -32,7 +32,7 @@ open IxCC.Fir.Lower
 /-- Anf's outcome at clock `a` against a Fir computation (see the module
 comment). -/
 structure Corr (A : Anf.Program) (N a D : Nat) (ra : Result Anf.Val) (cf : Nat → Result Val) : Prop where
-  ok : ∀ v, ra = .ok v → ∃ w, cf a = .ok w ∧ VR A v w
+  ok : ∀ v, ra = .ok v → ∃ w, cf a = .ok w ∧ VRS A v w
   trap : ra = .trap → cf a = .trap
   res : ∀ f, ra = .resource f → cf a = .resource f
   tmo : ra = .timeout → ∀ k, N * k + D ≤ a → cf k = .timeout
@@ -47,7 +47,7 @@ theorem stuck (cf : Nat → Result Val) : Corr A N a D .stuck cf where
   res _ h := nomatch h
   tmo h := nomatch h
 
-theorem okv {v : Anf.Val} {w : Val} (hvw : VR A v w) (hc : cf a = .ok w) : Corr A N a D (.ok v) cf where
+theorem okv {v : Anf.Val} {w : Val} (hvw : VRS A v w) (hc : cf a = .ok w) : Corr A N a D (.ok v) cf where
   ok _ h := by cases h; exact ⟨w, hc, hvw⟩
   trap h := nomatch h
   res _ h := nomatch h
@@ -86,7 +86,7 @@ theorem ofOption {α : Type} {o : Option α} {f : α → Result Anf.Val}
 ahead (it ends in a Fir charge or a value), and Fir is clock monotone. -/
 theorem bind (hN : 0 < N) {r : Result Anf.Val} {f : Anf.Val → Result Anf.Val}
     {c : Nat → Result Val} {g : Val → Nat → Result Val} (hc : ClockMono c) (h₁ : Corr A N a 0 r c)
-    (h₂ : ∀ v w, r = .ok v → c a = .ok w → VR A v w → Corr A N a D (f v) (g w)) :
+    (h₂ : ∀ v w, r = .ok v → c a = .ok w → VRS A v w → Corr A N a D (f v) (g w)) :
     Corr A N a D (r.bind f) (fun k => (c k).bind fun w => g w k) where
   ok v' hv' := by
     obtain ⟨v, hr, hf⟩ := Result.bind_eq_ok_iff.1 hv'
@@ -181,20 +181,54 @@ end Corr
 
 /-! ## A `case` arm's projections -/
 
+/-- An arm's field binding is never a call. -/
+theorem fieldRhs_ne_call (K : Lam.Known) (x : Var) (key : Key.CtorKey) (i : Nat) :
+    ∀ f as, fieldRhs K x key i ≠ .call f as := by
+  intro f as h
+  unfold fieldRhs at h
+  split at h <;> cases h
+
+/-- **An arm's field bindings read the scrutinee's fields**: a projection reads field `i`, and at
+the `Nat.succ` key `natPred` reads the field the literal `n + 1` peels to. -/
+theorem fieldRhs_eval (F : Program) {y : Var} {key : Key.CtorKey} {wv : Val} {ws : List Val}
+    (has : wv.asCtor F.known = some (key, ws))
+    (hsucc : F.known.natSucc = some key → ∃ n, wv = .lit (.nat (n + 1)) ∧ ws = [.lit (.nat n)])
+    (ρ : Env) (i : Nat) (w : Val) (hy : ρ.get? y = some wv) (hw : ws[i]? = some w) :
+    evalRhs F ρ (fieldRhs F.known y key i) = .ok w := by
+  unfold fieldRhs
+  by_cases hk : F.known.natSucc = some key
+  · obtain ⟨n, rfl, rfl⟩ := hsucc hk
+    have hs : (F.known.natSucc == some key) = true := by simp [hk]
+    simp only [hs, ↓reduceIte, evalRhs_prim, evalArgs_cons, evalArgs_nil, Arg.eval, hy,
+      Result.ofOption, Result.bind_ok]
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hw
+      subst hw
+      rfl
+    | succ i => simp at hw
+  · have hs : (F.known.natSucc == some key) = false := by simpa using hk
+    simp only [hs, Bool.false_eq_true, ↓reduceIte, evalRhs_proj, hy, Result.ofOption,
+      Result.bind_ok, projVal, has, hw]
+
 theorem projections_run (F : Program) {y : Var} {key : Key.CtorKey} {body : Anf.Exp} {wv : Val}
-    {ws : List Val} (has : wv.asCtor F.known = some (key, ws)) (Jf : List JEntry) (b : Code) :
+    {ws : List Val}
+    (hfield : ∀ (ρ : Env) (i : Nat) (w : Val), ρ.get? y = some wv → ws[i]? = some w →
+      evalRhs F ρ (fieldRhs F.known y key i) = .ok w)
+    (Jf : List JEntry) (b : Code) :
     ∀ (fs : List Var) (i : Nat) (ρf : Env), ρf.get? y = some wv → y ∉ fs → fs.Nodup →
       i + fs.length = ws.length →
-      ∃ ρf', (∀ k, eval F k ρf Jf (projections y key body fs i b) = eval F k ρf' Jf b) ∧
+      ∃ ρf', (∀ k, eval F k ρf Jf (projections F.known y key body fs i b) = eval F k ρf' Jf b) ∧
         (∀ x, x ∉ fs → ρf'.get? x = ρf.get? x) ∧
         (∀ j x, fs[j]? = some x → 0 < body.occ (fs.length - 1 - j) → ρf'.get? x = ws[i + j]?)
   | [], i, ρf, _, _, _, _ => ⟨ρf, fun _ => rfl, fun _ _ => rfl, fun _ _ h => by simp at h⟩
   | f :: fs, i, ρf, hy, hyfs, hnd, hlen => by
     rw [List.nodup_cons] at hnd
     simp only [List.mem_cons, not_or] at hyfs
-    have hproj : projections y key body (f :: fs) i b =
-        if body.occ fs.length > 0 then .bind f (.proj y key i) (projections y key body fs (i + 1) b)
-        else projections y key body fs (i + 1) b := by
+    have hproj : projections F.known y key body (f :: fs) i b =
+        if body.occ fs.length > 0 then
+          .bind f (fieldRhs F.known y key i) (projections F.known y key body fs (i + 1) b)
+        else projections F.known y key body fs (i + 1) b := by
       simp only [projections]
       rw [show fs.length + i + 1 - 1 - i = fs.length by omega]
     have hi : i < ws.length := by simp at hlen; omega
@@ -203,10 +237,12 @@ theorem projections_run (F : Program) {y : Var} {key : Key.CtorKey} {body : Anf.
     · have hy' : (ρf.insert f wf).get? y = some wv := by
         rw [Src.NatMap.get?_insert_ne _ _ hyfs.1]; exact hy
       obtain ⟨ρf', hrun, hkeep, hset⟩ :=
-        projections_run F has Jf b fs (i + 1) (ρf.insert f wf) hy' hyfs.2 hnd.2 (by simp at hlen ⊢; omega)
+        projections_run F hfield Jf b fs (i + 1) (ρf.insert f wf) hy' hyfs.2 hnd.2
+          (by simp at hlen ⊢; omega)
       refine ⟨ρf', fun k => ?_, fun x hx => ?_, fun j x hj hocc => ?_⟩
-      · rw [hproj]; simp only [hu, ↓reduceIte]; rw [eval_bind_proj, evalRhs_proj, hy]
-        simp only [Result.ofOption, Result.bind_ok, projVal, has, ↓reduceIte, hwf]
+      · rw [hproj]; simp only [hu, ↓reduceIte]
+        rw [eval_bindRhs F k ρf Jf f _ _ (fieldRhs_ne_call _ _ _ _), hfield ρf i wf hy hwf,
+          Result.bind_ok]
         exact hrun k
       · simp only [List.mem_cons, not_or] at hx
         rw [hkeep x hx.2, Src.NatMap.get?_insert_ne _ _ hx.1]
@@ -221,7 +257,7 @@ theorem projections_run (F : Program) {y : Var} {key : Key.CtorKey} {body : Anf.
           congr 1
           omega
     · obtain ⟨ρf', hrun, hkeep, hset⟩ :=
-        projections_run F has Jf b fs (i + 1) ρf hy hyfs.2 hnd.2 (by simp at hlen ⊢; omega)
+        projections_run F hfield Jf b fs (i + 1) ρf hy hyfs.2 hnd.2 (by simp at hlen ⊢; omega)
       refine ⟨ρf', fun k => ?_, fun x hx => ?_, fun j x hj hocc => ?_⟩
       · rw [hproj]; simp only [hu, ↓reduceIte]; exact hrun k
       · simp only [List.mem_cons, not_or] at hx
@@ -239,7 +275,7 @@ scrutinee's fields, everything else as before. -/
 theorem EnvR.arm {A : Anf.Program} {live : Nat → Prop} {n : Nat} {ρ : List Var}
     {ρa : List Anf.Val} {ρf ρf' : Env} (h : EnvR A (fun i => live (i + n)) ρ ρa ρf) {fs : List Var}
     (hfresh : ∀ x ∈ fs, x ∉ ρ) (hn : fs.length = n) {vs : List Anf.Val} {ws : List Val}
-    (hvs : VRs A vs ws) (hvl : vs.length = n) (hkeep : ∀ x, x ∉ fs → ρf'.get? x = ρf.get? x)
+    (hvs : VRSs A vs ws) (hvl : vs.length = n) (hkeep : ∀ x, x ∉ fs → ρf'.get? x = ρf.get? x)
     (hset : ∀ j x, fs[j]? = some x → live (n - 1 - j) → ρf'.get? x = ws[j]?) :
     EnvR A live (fs.reverse ++ ρ) (vs.reverse ++ ρa) ρf' := by
   refine ⟨by simp [h.1, hn, hvl], fun i x v hi hx hv => ?_⟩

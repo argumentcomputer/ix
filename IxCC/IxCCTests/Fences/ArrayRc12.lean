@@ -58,6 +58,9 @@ Every theorem depends strictly on subsets of `[propext, Classical.choice, Quot.s
 /-- info: 'IxCC.Fir.Proof.lowerArr_eq_lower_of_arrFree' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lowerArr_eq_lower_of_arrFree
 
+/-- info: 'IxCC.Fir.Proof.arrVR_succ_lit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.arrVR_succ_lit
+
 /-- info: 'IxCC.Fir.Proof.lowerArr_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.lowerArr_refines
 

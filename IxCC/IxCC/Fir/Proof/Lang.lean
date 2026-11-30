@@ -106,7 +106,7 @@ theorem applyN_vr {v : Anf.Val} {w : Val} (h : VR A v w) {k : Nat} {xs : List An
 /-- Fir's run of a lowered global on Anf's arguments, exact arity: an Anf
 value is a related Fir value at the same clock. -/
 theorem run_ok {F : Program} (h : lower A = .ok F) {g : Anf.GlobalId} (hs : g < A.size) {gd : Anf.GDef}
-    (hg : A.global? g = some gd) {xs : List Anf.Val} {ws : List Val} (hvs : VRs A xs ws)
+    (hg : A.global? g = some gd) {xs : List Anf.Val} {ws : List Val} (hvs : VRSs A xs ws)
     (hl : xs.length = gd.ps.length) {k : Nat} {v : Anf.Val} (hv : Anf.run A k g xs = .ok v) :
     ∃ w, run F k g ws = .ok w ∧ VR A v w := by
   have S := setting_of h
@@ -114,12 +114,12 @@ theorem run_ok {F : Program} (h : lower A = .ok F) {g : Anf.GlobalId} (hs : g < 
   have hc := call_corr S (fun a' _ => stmt S a') hg hs hfun hvs hl (a := k)
   rw [anf_run_eq hg hl] at hv
   obtain ⟨w, hw, hvw⟩ := hc.ok v hv
-  exact ⟨w, by rw [run_eq, evalCall_of F k hfd ws]; exact hw, hvw⟩
+  exact ⟨w, by rw [run_eq, evalCall_of F k hfd ws]; exact hw, hvw.vr⟩
 
-theorem vrs_lits (ns : List Nat) : VRs A (ns.map fun n => Anf.Val.lit (.nat n)) (litArgs ns) := by
+theorem vrs_lits (ns : List Nat) : VRSs A (ns.map fun n => Anf.Val.lit (.nat n)) (litArgs ns) := by
   induction ns with
   | nil => exact .nil
-  | cons n ns ih => exact .cons (.lit _) ih
+  | cons n ns ih => exact .cons ⟨.lit _, .lit _⟩ ih
 
 /-- **`Fir.lower` refines**: every Anf program it accepts, on every input. -/
 theorem lower_refines {F : Program} (h : lower A = .ok F) : Sem.Refines A F := by
@@ -139,8 +139,8 @@ theorem lower_refines {F : Program} (h : lower A = .ok F) : Sem.Refines A F := b
     obtain ⟨st, -, hps⟩ := function_ok hfun
     have hn : fd.params.length = gd.ps.length := by rw [hps]; simp
     simp only [hfd, hn]
-    have hobs : ∀ v w, VR A v w → Lang.ObsEq (S := Anf.Program) (T := Program) v w :=
-      fun _ _ h => vr_obs h
+    have hobs : ∀ v w, VRS A v w → Lang.ObsEq (S := Anf.Program) (T := Program) v w :=
+      fun _ _ h => vr_obs h.vr
     by_cases he : ns.length = gd.ps.length
     · simp only [Sem.entryRun, he, ↓reduceIte]
       exact (run_sim h hs hg (vrs_lits ns) (by simpa using he)).mono hobs

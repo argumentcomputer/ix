@@ -38,7 +38,8 @@ inductive ArrVR (A : Anf.Program) : Anf.Val → Val → Prop
   | box : ArrVR A .box .erased
   | con {c : Key.CtorKey} {info : CtorInfo} {vs : List Anf.Val} {ws : List Val} :
       c ≠ .arr → CtorInfo.ofKey A.ctors c = some info → Forall2 (ArrVR A) vs ws →
-      ws.length = info.arity → ArrVR A (.con c vs) (.ctor info ws)
+      ws.length = info.arity → (A.known.natSucc = some c → vs = []) →
+      ArrVR A (.con c vs) (.ctor info ws)
   | arr {vs : List Anf.Val} {ws : List Val} :
       Forall2 (ArrVR A) vs ws →
       ArrVR A (.con .arr vs) (.ctor (arrInfo ws.length) ws)
@@ -89,7 +90,7 @@ theorem arrVR_asCtor_rel {K : Lam.Known} {v : Anf.Val} {w : Val} (h : ArrVR A v 
         simp [Val.asCtor, hc]
     · exact ⟨fun c vs hc => by simp [Anf.Val.asCtor] at hc, fun _ => rfl⟩
   | box => exact ⟨fun c vs hc => by simp [Anf.Val.asCtor] at hc, fun _ => rfl⟩
-  | con _ hk hvs _ =>
+  | con _ hk hvs _ _ =>
     refine ⟨fun c vs hc => ?_, fun hc => by simp [Anf.Val.asCtor] at hc⟩
     simp only [Anf.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
@@ -119,7 +120,7 @@ theorem arrVR_asCtor_arity (hp : Lower.pinsOk A = true)
       exact (pinOk_some hs hi).symm
     · simp [Anf.Val.asCtor] at hc
   | box => simp [Anf.Val.asCtor] at hc
-  | con _ hk hvs hl =>
+  | con _ hk hvs hl _ =>
     simp only [Anf.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     rw [hk] at hi
@@ -130,6 +131,36 @@ theorem arrVR_asCtor_arity (hp : Lower.pinsOk A = true)
     obtain ⟨rfl, rfl⟩ := hc
     rw [noArrCtor_ofKey_none hno] at hi
     cases hi
+
+/-- **The peel's fact on the array route**: a related value that reads as `Nat.succ` (a listed key)
+with one field is a literal `n + 1` on both sides, whose field is `n`: a related constructor at the
+key has no field (`ArrVR.con`), and an array's key is not listed (`hno`). -/
+theorem arrVR_succ_lit (hno : A.ctors.any (·.key == .arr) = false) {v : Anf.Val} {w : Val}
+    (h : ArrVR A v w) {c : Key.CtorKey} {vs : List Anf.Val} {ws : List Val}
+    (hk : A.known.natSucc = some c) (hlisted : CtorInfo.ofKey A.ctors c ≠ none)
+    (hl : vs.length = 1) (hc : v.asCtor A.known = some (c, vs))
+    (hw : w.asCtor A.known = some (c, ws)) :
+    ∃ m, w = .lit (.nat (m + 1)) ∧ ws = [.lit (.nat m)] := by
+  cases h with
+  | lit l =>
+    rcases l with (_ | m) | s
+    · simp only [Anf.Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hc
+      obtain ⟨_, _, _, rfl⟩ := hc
+      simp at hl
+    · simp only [Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hw
+      obtain ⟨_, _, _, rfl⟩ := hw
+      exact ⟨m, rfl, rfl⟩
+    · simp [Anf.Val.asCtor] at hc
+  | box => simp [Anf.Val.asCtor] at hc
+  | con _ _ _ _ hns =>
+    simp only [Anf.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    rw [hns hk] at hl
+    simp at hl
+  | arr _ =>
+    simp only [Anf.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    exact absurd (noArrCtor_ofKey_none hno) hlisted
 
 theorem arrVR_natArgs_rel {vs : List Anf.Val} {ws : List Val} (h : ArrVRs A vs ws) :
     Anf.natArgs vs = Fir.natArgs ws := by
@@ -162,7 +193,7 @@ theorem arrVR_modelRel : ModelRel Anf.model Fir.model (ArrVR A) where
       simp only [Anf.model, Anf.Val.asArr, Option.some.injEq] at hv
       subst hv
       exact ⟨_, by simp [Fir.model, Val.asArr, arrInfo], hvs⟩
-    | con hne _ _ _ =>
+    | con hne _ _ _ _ =>
       cases ‹Key.CtorKey› with
       | arr => exact absurd rfl hne
       | src _ | clo _ _ => simp [Anf.model, Anf.Val.asArr] at hv
@@ -246,7 +277,7 @@ theorem arrPrimResult_rel {F : Program} (hk : F.known = A.known) (hc : F.ctors =
                 cases b
                 · simp only [Bool.false_eq_true, ↓reduceIte] at hcb; rw [hcb] at hbp; exact pinOk_listed hbp.1
                 · simp only [↓reduceIte] at hcb; rw [hcb] at hbp; exact pinOk_listed hbp.2
-              refine ⟨.ctor info [], ?_, .con (ofKey_ne_arr hno hi) hi .nil (by simp [ha])⟩
+              refine ⟨.ctor info [], ?_, .con (ofKey_ne_arr hno hi) hi .nil (by simp [ha]) (fun _ => rfl)⟩
               simp [boolVal, hk, hcb, Program.ctorInfo?, hc, hi, Result.ofOption]
             · cases hv
           · cases hv
@@ -267,7 +298,7 @@ theorem arrVR_obs : ∀ {v : Anf.Val} {w : Val}, ArrVR A v w → Anf.obsV v = ob
   | _, _, .lit (.nat n) => rfl
   | _, _, .lit (.str s) => rfl
   | _, _, .box => rfl
-  | .con c vs, .ctor info ws, .con _ hi hvs _ => by
+  | .con c vs, .ctor info ws, .con _ hi hvs _ _ => by
     have hk := ofKey_key hi
     cases c with
     | src cid => simp only [Anf.obsV, obsV, hk, arrVRs_obs hvs]
@@ -370,7 +401,8 @@ theorem expArr_atom {c : Ixon.V3.LetMode} {a : Anf.Atom} {e : Anf.Exp}
 
 theorem expArr_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom} {e : Anf.Exp}
     (h : expArr A g ρ J st (.bind c (.con key as) e) = .ok (code, st')) :
-    ∃ args info k, atoms g ρ as = .ok args ∧ CtorInfo.ofKey A.ctors key = some info ∧
+    ∃ args info k, atoms g ρ as = .ok args ∧ A.known.natSucc ≠ some key ∧
+      CtorInfo.ofKey A.ctors key = some info ∧
       as.length = info.arity ∧ expArr A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
       code = .bind st.vars (.ctor info args) k := by
   simp only [expArr, expCore, bind, Except.bind, pure, Except.pure] at h
@@ -378,6 +410,10 @@ theorem expArr_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom
   | error => simp [ha] at h
   | ok args =>
     simp only [ha] at h
+    by_cases hs : A.known.natSucc = some key
+    · simp [hs, throw, throwThe, MonadExceptOf.throw] at h
+    have hs' : (A.known.natSucc == some key) = false := by simpa using hs
+    simp only [hs', Bool.false_eq_true, ↓reduceIte] at h
     cases hi : CtorInfo.ofKey A.ctors key with
     | none => simp [hi, throw, throwThe, MonadExceptOf.throw] at h
     | some info =>
@@ -389,7 +425,7 @@ theorem expArr_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom
         · rename_i p hk
           simp only [Except.ok.injEq] at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-          exact ⟨args, info, p.1, rfl, rfl, hl, by simpa [expArr] using hk, by simp⟩
+          exact ⟨args, info, p.1, rfl, hs, rfl, hl, by simpa [expArr] using hk, by simp⟩
       · simp [hl, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem expArr_proj {c : Ixon.V3.LetMode} {key : Key.CtorKey} {i : Nat} {a : Anf.Atom} {e : Anf.Exp}
@@ -519,7 +555,7 @@ theorem expsArr_cons {y : Var} {key : Key.CtorKey} {n : Nat} {body : Anf.Exp} {a
     (CtorInfo.ofKey A.ctors key).map (·.arity) = some n ∧ ∃ b st₁ rest,
       expArr A g ((List.range' st.vars n).reverse ++ ρ) J (st.freshN n).2 body = .ok (b, st₁) ∧
       expsArr A g ρ J y st₁ as = .ok (rest, st') ∧
-      alts' = .mk key (projections y key body (List.range' st.vars n) 0 b) :: rest := by
+      alts' = .mk key (projections A.known y key body (List.range' st.vars n) 0 b) :: rest := by
   simp only [expsArr, expsCore, bind, Except.bind, pure, Except.pure] at h
   by_cases hn : (CtorInfo.ofKey A.ctors key).map (·.arity) = some n
   · simp only [hn, ↓reduceIte] at h
@@ -572,7 +608,7 @@ theorem expArr_grows {A : Anf.Program} {g : Anf.GlobalId} :
       obtain ⟨_, _, _, hk, _⟩ := expArr_atom h
       exact Grows.trans ⟨by simp, by simp⟩ (expArr_grows hk)
     | con key as =>
-      obtain ⟨_, _, _, _, _, _, hk, _⟩ := expArr_con h
+      obtain ⟨_, _, _, _, _, _, _, hk, _⟩ := expArr_con h
       exact Grows.trans ⟨by simp, by simp⟩ (expArr_grows hk)
     | proj key i a =>
       obtain ⟨_, _, st₁, _, ha, hk, _⟩ := expArr_proj h
@@ -800,6 +836,10 @@ theorem expArr_eq_exp_of_arrFree (A : Anf.Program) (g : Anf.GlobalId) :
       | error _ => rfl
       | ok args =>
         simp only
+        by_cases hs : (A.known.natSucc == some key) = true
+        · simp only [hs, ↓reduceIte]
+          try rfl
+        simp only [hs, Bool.false_eq_true, ↓reduceIte]
         cases CtorInfo.ofKey A.ctors key with
         | none => rfl
         | some info =>
@@ -929,10 +969,10 @@ theorem expArr_eq_exp_of_ok {A : Anf.Program} {g : Anf.GlobalId}
       simp only [expArr] at hk'
       simp [expArr, expCore, ha, hk', bind, Except.bind, pure, Except.pure]
     | con key as =>
-      obtain ⟨args, info, k, ha, hi, hl, hk, rfl⟩ := exp_con h
+      obtain ⟨args, info, k, ha, hns, hi, hl, hk, rfl⟩ := exp_con h
       have hk' := expArr_eq_exp_of_ok e hk
       simp only [expArr] at hk'
-      simp [expArr, expCore, ha, hi, hl, hk', bind, Except.bind, pure, Except.pure]
+      simp [expArr, expCore, ha, hns, hi, hl, hk', bind, Except.bind, pure, Except.pure]
     | proj key i a =>
       obtain ⟨y, pre, st₁, k, ha, hk, rfl⟩ := exp_proj h
       have hk' := expArr_eq_exp_of_ok e hk
@@ -1630,7 +1670,7 @@ theorem arrProjVal_rel {A : Anf.Program} {F : Program} {key : Key.CtorKey}
   cases h with
   | lit _ => exact ⟨fun _ h => by simp [Anf.projVal] at h, .inl rfl⟩
   | box => exact ⟨fun _ h => by simp [Anf.projVal] at h, .inl rfl⟩
-  | @con c info vs ws _ hi hvs _ =>
+  | @con c info vs ws _ hi hvs _ _ =>
     unfold Anf.projVal
     by_cases hc : c = key
     · subst hc
@@ -1752,14 +1792,14 @@ theorem arrStep_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List J
       rw [eval_bind_arg, evalRhs_arg, hw]
       rfl
     | con key as =>
-      obtain ⟨args, info, kc, hargs, hi, hal, hk, rfl⟩ := expArr_con hlow
+      obtain ⟨args, info, kc, hargs, hns, hi, hal, hk, rfl⟩ := expArr_con hlow
       rw [Anf.evalBind_con, Result.bind_assoc]
       refine ArrCorr.ofOption fun vs hvs => ?_
       obtain ⟨ws, hws, hvws⟩ := arrAtoms_rel henv hargs (fun i hi => by simp only [Anf.Exp.occ, Anf.Bind.occ]; fir_omega) hvs
       have hwl : ws.length = info.arity := by
         rw [← hvws.length, Anf.evalAtoms_length _ hvs, hal]
       simp only [Result.bind_ok]
-      refine (hrest _ _ kc _ _ hρ (by simp) (by simp) hk (.con (ofKey_ne_arr S.noArrCtor hi) hi hvws hwl)).congr fun k => ?_
+      refine (hrest _ _ kc _ _ hρ (by simp) (by simp) hk (.con (ofKey_ne_arr S.noArrCtor hi) hi hvws hwl (fun h => absurd h hns))).congr fun k => ?_
       rw [eval_bind_ctor, evalRhs_ctor, hws]
       simp [Result.ofOption, hwl]
     | proj key i a0 =>
@@ -1934,7 +1974,9 @@ theorem arrStep_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List J
       exact arrStep_alts g alts d ρ J y st₁ st₂ st' alts' d' cs ρa ρf₁ Ja Jf c vs w ws has hd
         (fun x hx => by have := hρ x hx; exact Nat.lt_of_lt_of_le this g₀.1) hy
         (fun j hj => by have := hJ j hj; exact Nat.lt_of_lt_of_le this g₀.2) hs henv₁ hjr hw
-        (by rw [S.known]; exact hws) hvws (fun info hi => arrVR_asCtor_arity S.pins S.noArrCtor hvw hac hi)
+        (by rw [S.known]; exact hws) hvws
+        (fun hk hlisted hl => arrVR_succ_lit S.noArrCtor hvw hk hlisted hl hac hws)
+        (fun info hi => arrVR_asCtor_arity S.pins S.noArrCtor hvw hac hi)
   | .ret a0 =>
     obtain ⟨arg, harg, rfl, rfl⟩ := expArr_ret hlow
     rw [Anf.eval_ret']
@@ -1966,7 +2008,10 @@ theorem arrStep_alts (g : Anf.GlobalId) (alts : List Anf.Alt) (d : Option Anf.Ex
     (hs : (TickBound.maxPair (TickBound.alts' cs alts) (TickBound.opt cs d)).2 < N)
     (henv : ArrEnvR A (fun i => 0 < Anf.Exp.altsOcc i alts + Anf.Exp.optOcc i d) ρ ρa ρf)
     (hjr : ArrJRel A N g J cs Ja Jf) (hwv : ρf.get? y = some wv) (hac : wv.asCtor F.known = some (c, ws))
-    (hvws : ArrVRs A vs ws) (har : ∀ info, CtorInfo.ofKey A.ctors c = some info → vs.length = info.arity) :
+    (hvws : ArrVRs A vs ws)
+    (hsucc : A.known.natSucc = some c → CtorInfo.ofKey A.ctors c ≠ none → vs.length = 1 →
+      ∃ m, wv = .lit (.nat (m + 1)) ∧ ws = [.lit (.nat m)])
+    (har : ∀ info, CtorInfo.ofKey A.ctors c = some info → vs.length = info.arity) :
     ArrCorr A N a (TickBound.maxPair (TickBound.alts' cs alts) (TickBound.opt cs d)).1
       (Anf.evalAlts A a ρa Ja c vs alts d) (fun k => evalAlts F k ρf Jf c alts' d') := by
   match alts, d with
@@ -2005,7 +2050,16 @@ theorem arrStep_alts (g : Anf.GlobalId) (alts : List Anf.Alt) (d : Option Anf.Ex
         | some info => rw [hk] at hn; exact ⟨info, rfl, by simpa using hn⟩
       have hvl : vs.length = n := by rw [har info hi, hia]
       simp only [hvl, and_self, ↓reduceIte]
-      obtain ⟨ρf', hrun, hkeep, hset⟩ := projections_run F (body := body) hac Jf b
+      -- at the `Nat.succ` key the scrutinee is a literal (`ArrVR`'s side condition), which
+      -- `natPred` peels
+      have hsucc' : F.known.natSucc = some key →
+          ∃ m, wv = .lit (.nat (m + 1)) ∧ ws = [.lit (.nat m)] := by
+        intro hk
+        have hkA : A.known.natSucc = some key := by rw [← S.known]; exact hk
+        exact hsucc hkA (by rw [hi]; simp)
+          (by rw [hvl, ← hia]; exact natSucc_arity S.pins hkA hi)
+      obtain ⟨ρf', hrun₀, hkeep, hset⟩ := projections_run F (body := body)
+        (fieldRhs_eval F hac hsucc') Jf b
         (List.range' st₁.vars n) 0 ρf hwv (by intro hm; simp only [List.mem_range'] at hm; fir_omega)
         List.nodup_range' (by rw [← hvws.length]; simp [hvl])
       refine (arrStep_exp g body _ J _ b st₃ cs (vs.reverse ++ ρa) ρf' Ja Jf hb (fun x hx => ?_)
@@ -2020,13 +2074,15 @@ theorem arrStep_alts (g : Anf.GlobalId) (alts : List Anf.Alt) (d : Option Anf.Ex
         · rw [hset j x hj (by simpa using hl)]
           simp
       · fir_omega
-      · simp only [evalAlts_cons, ↓reduceIte, hrun]
+      · have hrun : ∀ k, eval F k ρf Jf (projections A.known y key body (List.range' st₁.vars n) 0 b) =
+            eval F k ρf' Jf b := by rw [← S.known]; exact hrun₀
+        simp only [evalAlts_cons, ↓reduceIte, hrun]
     · simp only [show (key = c ∧ n = vs.length) = False from eq_false (fun h => hkc h.1), ↓reduceIte]
       refine (arrStep_alts g rest d ρ J y st₃ st₂ st' rest' d' cs ρa ρf Ja Jf c vs wv ws hr hd
         (fun x hx => by have := hρ x hx; have := g₃.1; fir_omega) (by have := g₃.1; fir_omega)
         (fun j hj => by have := hJ j hj; have := g₃.2; fir_omega) (by simp only [TickBound.maxPair] at hs ⊢; fir_omega)
         (henv.mono fun i hi => by simp only [Anf.Exp.altsOcc] at hi ⊢; fir_omega) hjr hwv hac
-        hvws har).weaken (by simp [TickBound.maxPair]; fir_omega) |>.congr fun k => ?_
+        hvws hsucc har).weaken (by simp [TickBound.maxPair]; fir_omega) |>.congr fun k => ?_
       simp only [evalAlts_cons, hkc, ↓reduceIte]
 termination_by sizeOf alts + sizeOf d
 decreasing_by all_goals simp_wf <;> fir_omega

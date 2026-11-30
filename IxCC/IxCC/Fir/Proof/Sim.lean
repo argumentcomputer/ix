@@ -67,7 +67,7 @@ theorem range_reverse_lt {n : Nat} : ∀ x ∈ (List.range n).reverse, x < n := 
 theorem call_corr {A : Anf.Program} {F : Program} {N a : Nat} (S : Setting A F N)
     (ih : ∀ a' < a, Stmt A F N a') {h : Anf.GlobalId} {gd : Anf.GDef} (hg : A.global? h = some gd)
     (hs : h < A.size) {fd : Fun} (hfd : function A h gd = .ok fd) {vs : List Anf.Val} {ws : List Val}
-    (hvs : VRs A vs ws) (hl : vs.length = gd.ps.length) :
+    (hvs : VRSs A vs ws) (hl : vs.length = gd.ps.length) :
     Corr A N a 0 (Anf.callVal A a gd vs) (fun k => callFun F k fd ws) := by
   obtain ⟨st, hlow, hps⟩ := function_ok hfd
   have hmap : fd.params.map (·.1) = List.range gd.ps.length := by rw [hps]; simp [Function.comp_def]
@@ -144,6 +144,22 @@ theorem projVal_rel {A : Anf.Program} {F : Program} {key : Key.CtorKey}
     · simp only [hc, ↓reduceIte]
       exact ⟨(fun _ h => by cases h), .inl trivial⟩
 
+/-- A projection of a value without `Nat.succ` constructors has none. -/
+theorem projVal_noSucc {F : Program} {key : Key.CtorKey} {i : Nat} {w w' : Val}
+    (hns : NoSucc F.known w) (h : projVal F key i w = .ok w') : NoSucc F.known w' := by
+  unfold projVal at h
+  split at h
+  · next c' fs hc =>
+    split at h
+    · cases hf : fs[i]? with
+      | none => simp [hf, Result.ofOption] at h
+      | some x =>
+        simp only [hf, Result.ofOption, Result.ok.injEq] at h
+        subst h
+        exact hns.asCtor hc x (List.mem_of_getElem? hf)
+    · cases h
+  · cases h
+
 /-! ## The step -/
 
 section
@@ -170,7 +186,7 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
     -- the rest under one more name
     have hrest : ∀ (x : Var) (st₁ : St) (kc : Code) (v : Anf.Val) (w : Val),
         (∀ y ∈ ρ, y < x) → st₁.vars = x + 1 → st₁.joins = st.joins →
-        exp A g (x :: ρ) J st₁ e' = .ok (kc, st') → VR A v w →
+        exp A g (x :: ρ) J st₁ e' = .ok (kc, st') → VRS A v w →
         Corr A N a (TickBound.exp cs e').1 (Anf.eval A a (v :: ρa) Ja e')
           (fun k => eval F k (ρf.insert x w) Jf kc) := by
       intro x st₁ kc v w hx hv hj hk hvw
@@ -239,14 +255,17 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
       rw [eval_bind_arg, evalRhs_arg, hw]
       rfl
     | con key as =>
-      obtain ⟨args, info, kc, hargs, hi, hal, hk, rfl⟩ := exp_con hlow
+      obtain ⟨args, info, kc, hargs, hns, hi, hal, hk, rfl⟩ := exp_con hlow
       rw [Anf.evalBind_con, Result.bind_assoc]
       refine Corr.ofOption fun vs hvs => ?_
       obtain ⟨ws, hws, hvws⟩ := atoms_rel henv hargs (fun i hi => by simp only [Anf.Exp.occ, Anf.Bind.occ]; fir_omega) hvs
       have hwl : ws.length = info.arity := by
         rw [← hvws.length, Anf.evalAtoms_length _ hvs, hal]
       simp only [Result.bind_ok]
-      refine (hrest _ _ kc _ _ hρ (by simp) (by simp) hk (.con hi hvws hwl)).congr fun k => ?_
+      -- the lowering declines a constructor at the `Nat.succ` key (`hns`)
+      have hvw : VRS A (.con key vs) (.ctor info ws) :=
+        ⟨.con hi hvws.vrs hwl, .ctor (fun h => absurd (by rw [h, ofKey_key hi]) hns) hvws.ns⟩
+      refine (hrest _ _ kc _ _ hρ (by simp) (by simp) hk hvw).congr fun k => ?_
       rw [eval_bind_ctor, evalRhs_ctor, hws]
       simp [Result.ofOption, hwl]
     | proj key i a0 =>
@@ -256,12 +275,15 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
       rcases atomVar_inv hav with ⟨j, rfl, hy, rfl, rfl⟩ | ⟨arg, hnv, harg, rfl, rfl, rfl⟩
       · obtain ⟨w, hw, hvw⟩ := henv.2 j y v (by simp only [Anf.Exp.occ, Anf.Bind.occ, Anf.Atom.occ, beq_self_eq_true, ↓reduceIte]; fir_omega)
           hy hv
-        obtain ⟨hpv, hcases⟩ := projVal_rel (F := F) (key := key) (i := i) hvw
+        obtain ⟨hpv, hcases⟩ := projVal_rel (F := F) (key := key) (i := i) hvw.vr
         rcases hcases with hst | ⟨v', hv'⟩
         · rw [hst]; exact Corr.stuck _
         · rw [hv', Result.bind_ok]
           obtain ⟨w', hw', hvw'⟩ := hpv v' hv'
-          refine (hrest _ _ kc v' w' hρ (by simp) (by simp) hk hvw').congr fun k => ?_
+          have hns' : NoSucc A.known w' := by
+            have := projVal_noSucc (F := F) (by rw [S.known]; exact hvw.ns) hw'
+            rwa [S.known] at this
+          refine (hrest _ _ kc v' w' hρ (by simp) (by simp) hk ⟨hvw', hns'⟩).congr fun k => ?_
           simp only [id]
           rw [eval_bind_proj, evalRhs_proj, hw]
           simp only [Result.ofOption, Result.bind_ok, hw']
@@ -278,12 +300,15 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
       rw [Anf.evalBind_prim, Result.bind_assoc]
       refine Corr.ofOption fun vs hvs => ?_
       obtain ⟨ws, hws, hvws⟩ := atoms_rel henv hargs (fun i hi => by simp only [Anf.Exp.occ, Anf.Bind.occ]; fir_omega) hvs
-      obtain ⟨hpv, hcases⟩ := primResult_rel S.known S.ctors hb (exp_prim_arr hlow) hvws
+      obtain ⟨hpv, hcases⟩ := primResult_rel S.known S.ctors hb (exp_prim_arr hlow) hvws.vrs
       rcases hcases with hst | ⟨v, hv⟩
       · rw [hst]; exact Corr.stuck _
       · rw [hv, Result.bind_ok]
         obtain ⟨w, hw, hvw⟩ := hpv v hv
-        refine (hrest _ _ kc v w hρ (by simp) (by simp) hk hvw).congr fun k => ?_
+        have hns : NoSucc A.known w := by
+          have := primResult_noSucc (F := F) (exp_prim_arr hlow) hw
+          rwa [S.known] at this
+        refine (hrest _ _ kc v w hρ (by simp) (by simp) hk ⟨hvw, hns⟩).congr fun k => ?_
         rw [eval_bind_prim, evalRhs_prim, hws]
         simp only [Result.ofOption, Result.bind_ok, hw]
     | app f as => exact (exp_app hlow).elim
@@ -393,7 +418,7 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
     refine Corr.ofOption fun v hv => ?_
     -- the scrutinee in Fir's environment (after binding a literal or □ first)
     obtain ⟨ρf₁, w, hρf₁, hw, hvw, henv₁, hy⟩ : ∃ ρf₁ w, (∀ k, eval F k ρf Jf (pre (.case y alts' d')) =
-          eval F k ρf₁ Jf (.case y alts' d')) ∧ ρf₁.get? y = some w ∧ VR A v w ∧
+          eval F k ρf₁ Jf (.case y alts' d')) ∧ ρf₁.get? y = some w ∧ VRS A v w ∧
         EnvR A (fun i => 0 < Anf.Exp.altsOcc i alts + Anf.Exp.optOcc i d) ρ ρa ρf₁ ∧ y < st₁.vars := by
       rcases atomVar_inv hav with ⟨i, rfl, hyi, rfl, rfl⟩ | ⟨arg, hnv, harg, rfl, rfl, rfl⟩
       · obtain ⟨w, hw, hvw⟩ := henv.2 i y v (by simp only [Anf.Exp.occ, Anf.Atom.occ, beq_self_eq_true, ↓reduceIte]; fir_omega) hyi hv
@@ -411,7 +436,7 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
     refine Corr.congr ?_ fun k => (hρf₁ k).trans (eval_case F k ρf₁ Jf y alts' d')
     simp only [hw]
     simp only [Result.ofOption, Result.bind_ok, S.known]
-    obtain ⟨hsome, hnone⟩ := asCtor_rel (K := A.known) hvw
+    obtain ⟨hsome, hnone⟩ := asCtor_rel (K := A.known) hvw.vr
     cases hac : v.asCtor A.known with
     | none => simp only [hnone hac]; exact Corr.stuck _
     | some cf =>
@@ -421,7 +446,8 @@ theorem step_exp (g : Anf.GlobalId) (e : Anf.Exp) (ρ : List Var) (J : List Join
       exact step_alts g alts d ρ J y st₁ st₂ st' alts' d' cs ρa ρf₁ Ja Jf c vs w ws has hd
         (fun x hx => by have := hρ x hx; exact Nat.lt_of_lt_of_le this g₀.1) hy (fun j hj => by
           have := hJ j hj; exact Nat.lt_of_lt_of_le this g₀.2) hs henv₁ hjr hw
-        (by rw [S.known]; exact hws) hvws (fun info hi => asCtor_arity S.pins hvw hac hi)
+        (by rw [S.known]; exact hws) (VRSs.mk hvws (hvw.ns.asCtor hws)) hvw.ns
+        (fun info hi => asCtor_arity S.pins hvw.vr hac hi)
   | .ret a0 =>
     obtain ⟨arg, harg, rfl, rfl⟩ := exp_ret hlow
     rw [Anf.eval_ret']
@@ -453,7 +479,8 @@ theorem step_alts (g : Anf.GlobalId) (alts : List Anf.Alt) (d : Option Anf.Exp) 
     (hs : (TickBound.maxPair (TickBound.alts' cs alts) (TickBound.opt cs d)).2 < N)
     (henv : EnvR A (fun i => 0 < Anf.Exp.altsOcc i alts + Anf.Exp.optOcc i d) ρ ρa ρf)
     (hjr : JRel A N g J cs Ja Jf) (hwv : ρf.get? y = some wv) (hac : wv.asCtor F.known = some (c, ws))
-    (hvws : VRs A vs ws) (har : ∀ info, CtorInfo.ofKey A.ctors c = some info → vs.length = info.arity) :
+    (hvws : VRSs A vs ws) (hwns : NoSucc A.known wv)
+    (har : ∀ info, CtorInfo.ofKey A.ctors c = some info → vs.length = info.arity) :
     Corr A N a (TickBound.maxPair (TickBound.alts' cs alts) (TickBound.opt cs d)).1
       (Anf.evalAlts A a ρa Ja c vs alts d) (fun k => evalAlts F k ρf Jf c alts' d') := by
   match alts, d with
@@ -492,7 +519,23 @@ theorem step_alts (g : Anf.GlobalId) (alts : List Anf.Alt) (d : Option Anf.Exp) 
         | some info => rw [hk] at hn; exact ⟨info, rfl, by simpa using hn⟩
       have hvl : vs.length = n := by rw [har info hi, hia]
       simp only [hvl, and_self, ↓reduceIte]
-      obtain ⟨ρf', hrun, hkeep, hset⟩ := projections_run F (body := body) hac Jf b (List.range' st₁.vars n) 0 ρf
+      -- at the `Nat.succ` key the scrutinee is a literal (`NoSucc`), which `natPred` peels
+      have hsucc : F.known.natSucc = some key →
+          ∃ m, wv = .lit (.nat (m + 1)) ∧ ws = [.lit (.nat m)] := by
+        intro hk
+        rw [S.known] at hk
+        have h1 : n = 1 := by rw [← hia]; exact natSucc_arity S.pins hk hi
+        have hl : ws.length = 1 := by rw [← hvws.length, hvl, h1]
+        obtain ⟨x, rfl⟩ : ∃ x, ws = [x] := by
+          rcases ws with _ | ⟨x, _ | ⟨_, _⟩⟩
+          · simp at hl
+          · exact ⟨x, rfl⟩
+          · simp at hl
+        have hac' : wv.asCtor A.known = some (key, [x]) := by rw [← S.known]; exact hac
+        obtain ⟨m, rfl, rfl⟩ := hwns.succ_lit hk hac'
+        exact ⟨m, rfl, rfl⟩
+      obtain ⟨ρf', hrun₀, hkeep, hset⟩ := projections_run F (body := body) (fieldRhs_eval F hac hsucc)
+        Jf b (List.range' st₁.vars n) 0 ρf
         hwv (by intro hm; simp only [List.mem_range'] at hm; fir_omega) List.nodup_range' (by rw [← hvws.length]; simp [hvl])
       refine (step_exp g body _ J _ b st₃ cs (vs.reverse ++ ρa) ρf' Ja Jf hb (fun x hx => ?_)
         (fun j hj => by simpa using hJ j hj) (by fir_omega) ?_ hjr).weaken ?_ |>.congr fun k => ?_
@@ -506,13 +549,15 @@ theorem step_alts (g : Anf.GlobalId) (alts : List Anf.Alt) (d : Option Anf.Exp) 
         · rw [hset j x hj (by simpa using hl)]
           simp
       · fir_omega
-      · simp only [evalAlts_cons, ↓reduceIte, hrun]
+      · have hrun : ∀ k, eval F k ρf Jf (projections A.known y key body (List.range' st₁.vars n) 0 b) =
+            eval F k ρf' Jf b := by rw [← S.known]; exact hrun₀
+        simp only [evalAlts_cons, ↓reduceIte, hrun]
     · simp only [show (key = c ∧ n = vs.length) = False from eq_false (fun h => hkc h.1), ↓reduceIte]
       refine (step_alts g rest d ρ J y st₃ st₂ st' rest' d' cs ρa ρf Ja Jf c vs wv ws hr hd
         (fun x hx => by have := hρ x hx; have := g₃.1; fir_omega) (by have := g₃.1; fir_omega)
         (fun j hj => by have := hJ j hj; have := g₃.2; fir_omega) (by simp only [TickBound.maxPair] at hs ⊢; fir_omega)
         (henv.mono fun i hi => by simp only [Anf.Exp.altsOcc] at hi ⊢; fir_omega) hjr hwv hac
-        hvws har).weaken (by simp [TickBound.maxPair]; fir_omega) |>.congr fun k => ?_
+        hvws hwns har).weaken (by simp [TickBound.maxPair]; fir_omega) |>.congr fun k => ?_
       simp only [evalAlts_cons, hkc, ↓reduceIte]
 termination_by sizeOf alts + sizeOf d
 decreasing_by all_goals simp_wf <;> fir_omega

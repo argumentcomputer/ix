@@ -193,7 +193,8 @@ theorem exp_atom {c : Ixon.V3.LetMode} {a : Anf.Atom} {e : Anf.Exp}
 
 theorem exp_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom} {e : Anf.Exp}
     (h : exp A g ρ J st (.bind c (.con key as) e) = .ok (code, st')) :
-    ∃ args info k, atoms g ρ as = .ok args ∧ CtorInfo.ofKey A.ctors key = some info ∧
+    ∃ args info k, atoms g ρ as = .ok args ∧ A.known.natSucc ≠ some key ∧
+      CtorInfo.ofKey A.ctors key = some info ∧
       as.length = info.arity ∧ exp A g (st.vars :: ρ) J (st.bindFresh c).2 e = .ok (k, st') ∧
       code = .bind st.vars (.ctor info args) k := by
   simp only [exp, expCore, bind, Except.bind, pure, Except.pure] at h
@@ -201,6 +202,10 @@ theorem exp_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom} {
   | error => simp [ha] at h
   | ok args =>
     simp only [ha] at h
+    by_cases hs : A.known.natSucc = some key
+    · simp [hs, throw, throwThe, MonadExceptOf.throw] at h
+    have hs' : (A.known.natSucc == some key) = false := by simpa using hs
+    simp only [hs', Bool.false_eq_true, ↓reduceIte] at h
     cases hi : CtorInfo.ofKey A.ctors key with
     | none => simp [hi, throw, throwThe, MonadExceptOf.throw] at h
     | some info =>
@@ -212,7 +217,7 @@ theorem exp_con {c : Ixon.V3.LetMode} {key : Key.CtorKey} {as : List Anf.Atom} {
         · rename_i p hk
           simp only [Except.ok.injEq] at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h.symm
-          exact ⟨args, info, p.1, rfl, rfl, hl, by simpa [exp] using hk, by simp⟩
+          exact ⟨args, info, p.1, rfl, hs, rfl, hl, by simpa [exp] using hk, by simp⟩
       · simp [hl, throw, throwThe, MonadExceptOf.throw] at h
 
 theorem exp_proj {c : Ixon.V3.LetMode} {key : Key.CtorKey} {i : Nat} {a : Anf.Atom} {e : Anf.Exp}
@@ -359,7 +364,7 @@ theorem exps_cons {y : Var} {key : Key.CtorKey} {n : Nat} {body : Anf.Exp} {as :
     (CtorInfo.ofKey A.ctors key).map (·.arity) = some n ∧ ∃ b st₁ rest,
       exp A g ((List.range' st.vars n).reverse ++ ρ) J (st.freshN n).2 body = .ok (b, st₁) ∧
       exps A g ρ J y st₁ as = .ok (rest, st') ∧
-      alts' = .mk key (projections y key body (List.range' st.vars n) 0 b) :: rest := by
+      alts' = .mk key (projections A.known y key body (List.range' st.vars n) 0 b) :: rest := by
   simp only [exps, expsCore, bind, Except.bind, pure, Except.pure] at h
   by_cases hn : (CtorInfo.ofKey A.ctors key).map (·.arity) = some n
   · simp only [hn, ↓reduceIte] at h
@@ -426,7 +431,7 @@ theorem exp_grows {A : Anf.Program} {g : Anf.GlobalId} :
       obtain ⟨_, _, _, hk, _⟩ := exp_atom h
       exact Grows.trans ⟨by simp, by simp⟩ (exp_grows hk)
     | con key as =>
-      obtain ⟨_, _, _, _, _, _, hk, _⟩ := exp_con h
+      obtain ⟨_, _, _, _, _, _, _, hk, _⟩ := exp_con h
       exact Grows.trans ⟨by simp, by simp⟩ (exp_grows hk)
     | proj key i a =>
       obtain ⟨_, _, st₁, _, ha, hk, _⟩ := exp_proj h

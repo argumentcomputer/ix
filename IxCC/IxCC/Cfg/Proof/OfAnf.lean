@@ -55,12 +55,13 @@ theorem ScopedOpt.mono : ∀ {lo lo' : Nat} {d : Option Own.Code}, ScopedOpt lo 
 end
 
 /-- An arm's projections bind its used fields in increasing order. -/
-theorem projections_scoped (y : Fir.Var) (key : Key.CtorKey) (body : Anf.Exp) (b : Fir.Code) :
+theorem projections_scoped (K : Lam.Known) (y : Fir.Var) (key : Key.CtorKey) (body : Anf.Exp)
+    (b : Fir.Code) :
     ∀ (m s i : Nat), Scoped (s + m) (Own.immCode b) →
-      Scoped s (Own.immCode (projections y key body (List.range' s m) i b))
+      Scoped s (Own.immCode (projections K y key body (List.range' s m) i b))
   | 0, s, i, h => by simpa [projections] using h
   | m + 1, s, i, h => by
-    have ih := projections_scoped y key body b m (s + 1) (i + 1) (by rw [Nat.add_right_comm]; simpa [Nat.add_assoc] using h)
+    have ih := projections_scoped K y key body b m (s + 1) (i + 1) (by rw [Nat.add_right_comm]; simpa [Nat.add_assoc] using h)
     simp only [List.range'_succ, projections]
     split
     · exact ⟨Nat.le_refl s, ih⟩
@@ -87,7 +88,7 @@ theorem exp_scoped {A : Anf.Program} {g : Anf.GlobalId} :
       obtain ⟨_, k, _, hk, rfl⟩ := exp_atom h
       exact ⟨Nat.le_refl _, by simpa using exp_scoped hk⟩
     | con key as =>
-      obtain ⟨_, _, k, _, _, _, hk, rfl⟩ := exp_con h
+      obtain ⟨_, _, k, _, _, _, _, hk, rfl⟩ := exp_con h
       exact ⟨Nat.le_refl _, by simpa using exp_scoped hk⟩
     | proj key i a =>
       obtain ⟨y, pre, st₁, k, hav, hk, rfl⟩ := exp_proj h
@@ -144,7 +145,7 @@ theorem exps_scoped {A : Anf.Program} {g : Anf.GlobalId} :
   | _, _, _, st, .mk key n body :: as, _, _, h => by
     obtain ⟨-, b, st₃, rest, hb, hr, rfl⟩ := exps_cons h
     have g₃ := exp_grows hb
-    refine ⟨projections_scoped _ key body b n st.vars 0 (by simpa using exp_scoped hb), ?_⟩
+    refine ⟨projections_scoped _ _ key body b n st.vars 0 (by simpa using exp_scoped hb), ?_⟩
     exact ScopedAlts.mono (exps_scoped hr) (by have := g₃.1; simp at this; omega)
 
 theorem opt_scoped {A : Anf.Program} {g : Anf.GlobalId} :

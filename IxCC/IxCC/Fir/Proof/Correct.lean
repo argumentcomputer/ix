@@ -135,9 +135,9 @@ theorem lower_global {F : Program} (h : lower A = .ok F) {g : Anf.GlobalId} (hs 
 
 /-- **The simulation from one global**, for related arguments of its arity. -/
 theorem run_sim {F : Program} (h : lower A = .ok F) {g : Anf.GlobalId} (hs : g < A.size)
-    {gd : Anf.GDef} (hg : A.global? g = some gd) {xs : List Anf.Val} {ws : List Val} (hvs : VRs A xs ws)
+    {gd : Anf.GDef} (hg : A.global? g = some gd) {xs : List Anf.Val} {ws : List Val} (hvs : VRSs A xs ws)
     (hl : xs.length = gd.ps.length) :
-    Sim (VR A) (fun k => tickBound A * (k + 1)) (fun k => Anf.run A k g xs) (fun k => run F k g ws) := by
+    Sim (VRS A) (fun k => tickBound A * (k + 1)) (fun k => Anf.run A k g xs) (fun k => run F k g ws) := by
   have S := setting_of h
   obtain ⟨fd, hfd, hfun⟩ := S.funs hg hs
   have hc : ∀ a, Corr A (tickBound A) a 0 (Anf.run A a g xs) (fun k => run F k g ws) := by
@@ -166,24 +166,25 @@ open IxCC.Fir.Proof
 /-- **`Fir.convert_correct`**: for an
 Anf program `Fir.lower` accepts (the first-order fragment), related values
 observe the same, every root is a global below the size, and from every
-global, on related arguments of its arity, Fir simulates Anf with the tick
-bound's clock map `k ↦ N · (k + 1)`, `N = Fir.tickBound A`: forward at the
+global, on related arguments of its arity that hold no `Nat.succ` constructor (`VRSs`: the
+lowering peels a `Nat.succ` arm with `natPred`, which reads a literal only), Fir simulates Anf with
+the tick bound's clock map `k ↦ N · (k + 1)`, `N = Fir.tickBound A`: forward at the
 same clock, and Anf timing out at `N · (k + 1)` gives Fir timing out at
 `k`. -/
 theorem convert_correct {A : Anf.Program} {F : Program} (h : lower A = .ok F) :
     (∀ v w, VR A v w → Anf.obsV v = obsV w) ∧ F.exports = A.roots ∧ (∀ r ∈ A.roots, r < A.size) ∧
-      ∀ g gd, g < A.size → A.global? g = some gd → ∀ xs ws, VRs A xs ws → xs.length = gd.ps.length →
+      ∀ g gd, g < A.size → A.global? g = some gd → ∀ xs ws, VRSs A xs ws → xs.length = gd.ps.length →
         Sim (VR A) (fun k => tickBound A * (k + 1)) (fun k => Anf.run A k g xs) (fun k => run F k g ws) :=
   ⟨fun _ _ hvw => vr_obs hvw, (lower_fields h).2.1, (lower_ok h).2.2.1,
-    fun _ _ hs hg _ _ hvs hl => run_sim h hs hg hvs hl⟩
+    fun _ _ hs hg _ _ hvs hl => (run_sim h hs hg hvs hl).mono fun _ _ hvw => hvw.vr⟩
 
 /-- `Fir.convert_correct` in the traced shape (decision D-1), for every
 environment and event type. -/
 theorem convert_correct_traced {Env E : Type} {A : Anf.Program} {F : Program} (h : lower A = .ok F)
     {g : Anf.GlobalId} {gd : Anf.GDef} (hs : g < A.size) (hg : A.global? g = some gd) {xs : List Anf.Val}
-    {ws : List Val} (hvs : VRs A xs ws) (hl : xs.length = gd.ps.length) :
+    {ws : List Val} (hvs : VRSs A xs ws) (hl : xs.length = gd.ps.length) :
     TSim (Env := Env) (E := E) (VR A) (fun k => tickBound A * (k + 1))
       (fun _ k => Sem.Traced.lift (Anf.run A k g xs)) (fun _ k => Sem.Traced.lift (run F k g ws)) :=
-  TSim.ofPure (run_sim h hs hg hvs hl)
+  TSim.ofPure ((run_sim h hs hg hvs hl).mono fun _ _ hvw => hvw.vr)
 
 end IxCC.Fir

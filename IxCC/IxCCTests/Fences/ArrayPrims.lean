@@ -166,6 +166,9 @@ constructor value under `Fir.arrInfo n`); a lowered body binds none (`Code.arrFr
 /-- info: 'IxCC.Fir.Rhs.isArrPrim_eq_true' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Fir.Rhs.isArrPrim_eq_true
 
+/-- info: 'IxCC.Fir.Proof.fieldRhs_arrFree' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Fir.Proof.fieldRhs_arrFree
+
 /-- info: 'IxCC.Fir.Proof.projections_arrFree' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Fir.Proof.projections_arrFree
 

@@ -127,6 +127,96 @@ theorem asCtor_arity (hp : Lower.pinsOk A = true) {v : Anf.Val} {w : Val} (h : V
     cases hi
     rw [hvs.length, hl]
 
+/-! ## No `Nat.succ` constructor: the invariant of the peel
+
+`Fir.lower` binds the predecessor a `Nat.succ` arm peels to by `natPred` of the scrutinee
+(`Lower.fieldRhs`), which agrees with the projection on a literal only. It declines `con` at the
+key, and every other way a lowered program makes a value keeps a constructor at the key away: a
+primitive returns a literal or a field-less `Bool`, a projection returns a field. So the simulation
+carries `NoSucc` of every `Fir` value beside `VR` (`VRS`), and forgets it at its boundary. -/
+
+/-- A `Fir` value has no constructor at the `Nat.succ` key with a field, at any depth. -/
+inductive NoSucc (K : Lam.Known) : Val → Prop
+  | lit (l : Lam.Lit) : NoSucc K (.lit l)
+  | erased : NoSucc K .erased
+  | ctor {c : CtorInfo} {ws : List Val} :
+      (K.natSucc = some c.key → ws = []) → (∀ w, w ∈ ws → NoSucc K w) → NoSucc K (.ctor c ws)
+
+/-- The relation `Fir.lower`'s simulation runs on: `VR`, and the `Fir` value has no `Nat.succ`
+constructor. -/
+structure VRS (A : Anf.Program) (v : Anf.Val) (w : Val) : Prop where
+  vr : VR A v w
+  ns : NoSucc A.known w
+
+/-- Lists of `VRS`-related values. -/
+abbrev VRSs (A : Anf.Program) : List Anf.Val → List Val → Prop := Forall2 (VRS A)
+
+theorem VRSs.vrs {vs : List Anf.Val} {ws : List Val} (h : VRSs A vs ws) : VRs A vs ws := by
+  induction h with
+  | nil => exact .nil
+  | cons hvw _ ih => exact .cons hvw.vr ih
+
+theorem VRSs.ns {vs : List Anf.Val} {ws : List Val} (h : VRSs A vs ws) :
+    ∀ w, w ∈ ws → NoSucc A.known w := by
+  induction h with
+  | nil => intro w hw; cases hw
+  | cons hvw _ ih =>
+    intro w hw
+    rcases List.mem_cons.1 hw with rfl | hw
+    · exact hvw.ns
+    · exact ih w hw
+
+theorem VRSs.mk {vs : List Anf.Val} {ws : List Val} (h : VRs A vs ws)
+    (hns : ∀ w, w ∈ ws → NoSucc A.known w) : VRSs A vs ws := by
+  induction h with
+  | nil => exact .nil
+  | cons hvw _ ih =>
+    exact .cons ⟨hvw, hns _ List.mem_cons_self⟩ (ih fun w hw => hns w (List.mem_cons_of_mem _ hw))
+
+/-- The fields a value without `Nat.succ` constructors reads as have none either. -/
+theorem NoSucc.asCtor {K : Lam.Known} {w : Val} (h : NoSucc K w) {c : Key.CtorKey} {ws : List Val}
+    (hc : w.asCtor K = some (c, ws)) : ∀ x, x ∈ ws → NoSucc K x := by
+  cases h with
+  | lit l =>
+    rcases l with (_ | n) | s
+    · simp only [Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hc
+      obtain ⟨_, _, _, rfl⟩ := hc
+      intro x hx
+      cases hx
+    · simp only [Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hc
+      obtain ⟨_, _, _, rfl⟩ := hc
+      intro x hx
+      rw [List.mem_singleton] at hx
+      subst hx
+      exact .lit _
+    · simp [Val.asCtor] at hc
+  | erased => simp [Val.asCtor] at hc
+  | ctor _ hws =>
+    simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨_, rfl⟩ := hc
+    exact hws
+
+/-- **The peel's fact**: a value without `Nat.succ` constructors that reads as `Nat.succ` with one
+field is a literal `n + 1`, and the field is `n`. -/
+theorem NoSucc.succ_lit {K : Lam.Known} {w : Val} (h : NoSucc K w) {c : Key.CtorKey} {x : Val}
+    (hk : K.natSucc = some c) (hc : w.asCtor K = some (c, [x])) :
+    ∃ n, w = .lit (.nat (n + 1)) ∧ x = .lit (.nat n) := by
+  cases h with
+  | lit l =>
+    rcases l with (_ | n) | s
+    · simp [Val.asCtor] at hc
+    · simp only [Val.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hc
+      obtain ⟨_, _, _, hx⟩ := hc
+      simp only [List.cons.injEq, and_true] at hx
+      exact ⟨n, rfl, hx.symm⟩
+    · simp [Val.asCtor] at hc
+  | erased => simp [Val.asCtor] at hc
+  | @ctor info ws hns _ =>
+    simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨hkey, rfl⟩ := hc
+    have := hns (by rw [hkey]; exact hk)
+    cases this
+
 /-! ## Primitives -/
 
 theorem natArgs_rel {vs : List Anf.Val} {ws : List Val} (h : VRs A vs ws) :
@@ -194,5 +284,34 @@ theorem primResult_rel {F : Program} (hk : F.known = A.known) (hc : F.ctors = A.
         · exact .inl rfl
       · exact .inl rfl
     · exact .inl rfl
+
+/-- A scalar primitive returns a literal or a field-less `Bool`: no `Nat.succ` constructor. -/
+theorem primResult_noSucc {F : Program} {op : Lam.Prim} (hna : op.isArr = false) {ws : List Val}
+    {w : Val} (h : Fir.primResult F op ws = .ok w) : NoSucc F.known w := by
+  unfold Fir.primResult at h
+  rw [Fir.arrResult_of_not_arr hna] at h
+  split at h
+  · split at h
+    · cases h; exact .lit _
+    · unfold boolVal at h
+      split at h
+      · next c _ =>
+        cases hi : F.ctorInfo? c with
+        | none => simp [hi, Result.ofOption] at h
+        | some info =>
+          simp only [hi, Option.map_some, Result.ofOption, Result.ok.injEq] at h
+          subst h
+          exact .ctor (fun _ => rfl) (fun _ hx => by cases hx)
+      · simp [Result.ofOption] at h
+    · cases h
+  · cases h
+
+/-- **The pins keep `Nat.succ` off the scrutinee of its arm**: where the lowering's pins hold, the
+`Nat.succ` key, if the table lists it, has one field. -/
+theorem natSucc_arity (hp : Lower.pinsOk A = true) {s : Key.CtorKey} (hs : A.known.natSucc = some s)
+    {info : CtorInfo} (hi : CtorInfo.ofKey A.ctors s = some info) : info.arity = 1 := by
+  have h := (pinsOk_parts hp).2.1
+  rw [hs] at h
+  exact pinOk_some h hi
 
 end IxCC.Fir.Proof

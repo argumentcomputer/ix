@@ -13,16 +13,21 @@ namespace IxCC.Fir.Proof
 
 open IxCC.Fir.Lower
 
-theorem projections_arrFree (x : Var) (key : Key.CtorKey) (body : Anf.Exp) :
+theorem fieldRhs_arrFree (K : Lam.Known) (x : Var) (key : Key.CtorKey) (i : Nat) :
+    (fieldRhs K x key i).isArrPrim = false := by
+  unfold fieldRhs
+  split <;> rfl
+
+theorem projections_arrFree (K : Lam.Known) (x : Var) (key : Key.CtorKey) (body : Anf.Exp) :
     ∀ (fs : List Var) (i : Nat) (k : Code), k.arrFree = true →
-      (projections x key body fs i k).arrFree = true
+      (projections K x key body fs i k).arrFree = true
   | [], _, _, h => h
   | _ :: fs, i, k, h => by
     simp only [projections]
     split
-    · simp only [Code.arrFree, Rhs.isArrPrim, Bool.not_false, Bool.true_and]
-      exact projections_arrFree x key body fs (i + 1) k h
-    · exact projections_arrFree x key body fs (i + 1) k h
+    · simp only [Code.arrFree, fieldRhs_arrFree, Bool.not_false, Bool.true_and]
+      exact projections_arrFree K x key body fs (i + 1) k h
+    · exact projections_arrFree K x key body fs (i + 1) k h
 
 mutual
 
@@ -44,7 +49,7 @@ theorem exp_arrFree {A : Anf.Program} {g : Anf.GlobalId} :
       obtain ⟨_, k, _, hk, rfl⟩ := exp_atom h
       simpa [Code.arrFree, Rhs.isArrPrim] using exp_arrFree hk
     | con key as =>
-      obtain ⟨_, _, k, _, _, _, hk, rfl⟩ := exp_con h
+      obtain ⟨_, _, k, _, _, _, _, hk, rfl⟩ := exp_con h
       simpa [Code.arrFree, Rhs.isArrPrim] using exp_arrFree hk
     | proj key i a =>
       obtain ⟨y, pre, st₁, k, hav, hk, rfl⟩ := exp_proj h
@@ -87,7 +92,7 @@ theorem exps_arrFree {A : Anf.Program} {g : Anf.GlobalId} :
     rfl
   | _, _, _, _, .mk key n body :: as, _, _, h => by
     obtain ⟨-, b, _, rest, hb, hr, rfl⟩ := exps_cons h
-    simp only [Code.altsArrFree, projections_arrFree _ _ _ _ _ _ (exp_arrFree hb), exps_arrFree hr,
+    simp only [Code.altsArrFree, projections_arrFree _ _ _ _ _ _ _ (exp_arrFree hb), exps_arrFree hr,
       Bool.and_self]
 
 theorem opt_arrFree {A : Anf.Program} {g : Anf.GlobalId} :

@@ -35,6 +35,12 @@ Anf terms, a threaded name supply, lists and `Src.NatMap`.
   `bind x (call g as) (ret x)` otherwise (`tailCall`). `con`,
   `proj`, `prim` and `case` map one to one, with `CtorInfo.ofKey`; `join n
   rec b e` becomes `jp j ps rec b e`; `jump` becomes `jmp`.
+* **The `Nat` peel.** A `case` arm at the pinned `Nat.succ` key binds the predecessor the scrutinee
+  peels to by `natPred` of the scrutinee, not a projection (`fieldRhs`, design note 4.2: natively it
+  is a fresh value); a constructor at that key is rejected (`fir.malformed`; erasure builds none,
+  `Nat.succ x` is `natAdd x 1`). So a lowered program builds no value at the `Nat.succ` key, and every
+  `Nat` it holds is a literal. (A projection at that key outside an arm stays one: Anf's projection
+  is stuck on a literal, and erasure emits none.)
 * **Names.** De Bruijn indices become variables from a per-function supply
   (parameters first); join points likewise. A `case` alternative binds no
   fields: the arm starts with a projection for each field its body uses.
@@ -216,14 +222,23 @@ def atomVar (g : Anf.GlobalId) (ρ : List Var) (st : St) (a : Anf.Atom) :
     let (t, st) := st.fresh
     pure (t, fun k => .bind t (.arg arg) k, st)
 
+/-- The right-hand side that reads field `i` of `x` as constructor `key`: a projection, except at
+the `Nat.succ` key, where the predecessor a `Nat` peels to is `natPred x` (design note 4.2: natively
+a fresh value, a limb cell's through the library's `pred` entry, where a projection would be a
+borrowed field). The lowering builds no value at that key (it declines `con` there), so every value
+read at it is a literal, on which the two agree. -/
+def fieldRhs (K : Lam.Known) (x : Var) (key : Key.CtorKey) (i : Nat) : Rhs :=
+  if K.natSucc == some key then .prim .natPred [.var x] else .proj x key i
+
 /-- The projections an arm needs: field `i` of `n` (de Bruijn index
-`n - 1 - i` in the body) when the body uses it. -/
-def projections (x : Var) (key : Key.CtorKey) (body : Anf.Exp) : List Var → Nat → Code → Code
+`n - 1 - i` in the body) when the body uses it (`fieldRhs`). -/
+def projections (K : Lam.Known) (x : Var) (key : Key.CtorKey) (body : Anf.Exp) :
+    List Var → Nat → Code → Code
   | [], _, k => k
   | f :: fs, i, k =>
     let n := fs.length + i + 1
-    let rest := projections x key body fs (i + 1) k
-    if body.occ (n - 1 - i) > 0 then .bind f (.proj x key i) rest else rest
+    let rest := projections K x key body fs (i + 1) k
+    if body.occ (n - 1 - i) > 0 then .bind f (fieldRhs K x key i) rest else rest
 
 /-- A pinned key's field count in the table is `n`; `must`: the key must be
 listed. -/
@@ -290,6 +305,8 @@ def expCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Va
       pure (.bind x (.arg arg) k, st)
     | .con key as =>
       let args ← atoms g ρ as
+      if A.known.natSucc == some key then
+        throw (.malformed g "a constructor at the Nat.succ key (a Nat is a literal)")
       match CtorInfo.ofKey A.ctors key with
       | some info =>
         unless as.length = info.arity do
@@ -344,7 +361,7 @@ def expsCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (ρ : List V
     let (fs, st) := st.freshN n
     let (b, st) ← expCore allowArr A g (fs.reverse ++ ρ) J st body
     let (rest, st) ← expsCore allowArr A g ρ J y st as
-    pure (.mk key (projections y key body fs 0 b) :: rest, st)
+    pure (.mk key (projections A.known y key body fs 0 b) :: rest, st)
 
 def optCore (allowArr : Bool) (A : Anf.Program) (g : Anf.GlobalId) (ρ : List Var) (J : List JoinId)
     (st : St) : Option Anf.Exp → Except Error (Option Code × St)
