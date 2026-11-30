@@ -744,6 +744,131 @@ theorem eval_bigPtrEq_wrapper_sound
       (fun p hp => TypedBackward.find?_zip_of_nodup hpnsNd hp) evArgs
     exact ⟨d'', hd'', evSlow⟩
 
+/-! ### Whole-Program Fast-Path Soundness of `lowerProgramWithBigNat`
+
+`lowerProgramWithBigNat` first infers a `BigNatPlan`; when the inferred plan is empty it
+returns exactly `TypedLower.lowerProgram P cert sched` paired with `BigNatPlan.empty`.
+The lemmas below make that fast path explicit and lift `TypedBackward.typed_entry_backward_sound`
+to whole programs lowered by `lowerProgramWithBigNat` whose recorded plan is empty.
+
+Scope: only the fast path (`plan.isEmpty = true`) is covered. The slow path (a non-empty
+plan, i.e. `KernelPrim::Limbs` slots in `tFunBigE`/`tCodeBigE`/`tRhsBigE`) has no whole-program
+backward theorem yet; the per-construct lemmas above cover its building blocks only. -/
+
+/-- On the fast path (empty inferred `BigNatPlan`), `lowerProgramWithBigNat` is exactly
+`TypedLower.lowerProgram` paired with `BigNatPlan.empty`. -/
+theorem lowerProgramWithBigNat_of_inferredEmpty {P : IxCC.Fir.Program}
+    {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    (hEmpty : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty = true) :
+    lowerProgramWithBigNat P cert sched =
+      (TypedLower.lowerProgram P cert sched).map (fun lp => (lp, BigNatPlan.empty)) := by
+  unfold lowerProgramWithBigNat
+  simp only [hEmpty, ↓reduceIte]
+  cases TypedLower.lowerProgram P cert sched <;> rfl
+
+/-- Any successful `lowerProgramWithBigNat` run whose *inferred* plan is empty yields
+`TypedLower.lowerProgram P cert sched = .ok lp`. -/
+theorem lowerProgramWithBigNat_lowered_of_inferredEmpty {P : IxCC.Fir.Program}
+    {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
+    (hBig : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hEmpty : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty = true) :
+    TypedLower.lowerProgram P cert sched = .ok lp := by
+  rw [lowerProgramWithBigNat_of_inferredEmpty hEmpty] at hBig
+  cases hL : TypedLower.lowerProgram P cert sched with
+  | error e => rw [hL] at hBig; cases hBig
+  | ok lp' =>
+    rw [hL] at hBig
+    simp only [Except.map, Except.ok.injEq, Prod.mk.injEq] at hBig
+    rw [hBig.1]
+
+/-- **Whole-program fast-path backward soundness of `lowerProgramWithBigNat`**: for every
+program with an empty inferred `BigNatPlan`, satisfying `TypedBackward.natCoreProgram`, and
+lowered into a world accepted by `TypedWorld.checkTypedWorld`, every `EvalFn` derivation of the
+exported entry `Prog::main<i>` yields a terminating `Fir.run` whose result is `TVR`-related to
+the circuit output (the conclusion of `TypedBackward.typed_entry_backward_sound`). -/
+theorem lowerProgramWithBigNat_entry_backward_of_inferredEmpty
+    (fc : TypedGadgets.FieldCompatible64 F)
+    {P : IxCC.Fir.Program} {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
+    (hBig : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hEmpty : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty = true)
+    (hnc : TypedBackward.natCoreProgram P cert = true)
+    (s : Aiur.Generic.Source F) (hchk : TypedWorld.checkTypedWorld s lp = true)
+    {i : Nat} {f : IxCC.Fir.FunId} (hexp : P.exports[i]? = some f)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    (ev : EvalFn s.world (Lower.qualified (Lower.entryName i)) args [] r h') :
+    ∃ (ns : List Nat) (k : Nat) (v : IxCC.Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      IxCC.Fir.run P k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (TypedRep.repOf P cert (TypedRep.scanFeatures P) (cert.fn f).ret) ∧
+      TypedBackward.TVR P cert (TypedRep.scanFeatures P) h'
+        (TypedRep.repOf P cert (TypedRep.scanFeatures P) (cert.fn f).ret) v r :=
+  TypedBackward.typed_entry_backward_sound fc
+    (TypedBackward.typedLoweredWorld_of_check_all fc
+      (lowerProgramWithBigNat_lowered_of_inferredEmpty hBig hEmpty) s hchk)
+    hnc hexp ev
+
+/-- On the slow path (non-empty inferred plan), any successful run returns the inferred plan. -/
+theorem lowerProgramWithBigNat_plan_of_inferredNonempty {P : IxCC.Fir.Program}
+    {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
+    (hBig : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hne : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty = false) :
+    plan = inferBigNatPlanFast P cert sched (buildFastRepEnv P cert (TypedRep.scanFeatures P)) := by
+  unfold lowerProgramWithBigNat at hBig
+  simp only [hne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hBig
+  repeat (split at hBig)
+  all_goals first
+    | (cases hBig; done)
+    | (simp only [Except.ok.injEq, Prod.mk.injEq] at hBig; exact hBig.2.symm)
+
+/-- Any successful `lowerProgramWithBigNat` run whose *returned* plan is empty (the
+`bigNatPlan` recorded by `Driver.lowerTyped`) yields `TypedLower.lowerProgram P cert sched = .ok lp`. -/
+theorem lowerProgramWithBigNat_lowered_of_planEmpty {P : IxCC.Fir.Program}
+    {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
+    (hBig : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hPlan : plan.isEmpty = true) :
+    TypedLower.lowerProgram P cert sched = .ok lp := by
+  cases hE : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (TypedRep.scanFeatures P))).isEmpty with
+  | true => exact lowerProgramWithBigNat_lowered_of_inferredEmpty hBig hE
+  | false =>
+    have hpl := lowerProgramWithBigNat_plan_of_inferredNonempty hBig hE
+    rw [hpl, hE] at hPlan
+    cases hPlan
+
+/-- `lowerProgramWithBigNat_entry_backward_of_inferredEmpty` stated over the *returned*
+(recorded) plan: applies directly to `Driver.TypedLoweredResult.bigNatPlan`. -/
+theorem lowerProgramWithBigNat_entry_backward_of_planEmpty
+    (fc : TypedGadgets.FieldCompatible64 F)
+    {P : IxCC.Fir.Program} {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
+    (hBig : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hPlan : plan.isEmpty = true)
+    (hnc : TypedBackward.natCoreProgram P cert = true)
+    (s : Aiur.Generic.Source F) (hchk : TypedWorld.checkTypedWorld s lp = true)
+    {i : Nat} {f : IxCC.Fir.FunId} (hexp : P.exports[i]? = some f)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    (ev : EvalFn s.world (Lower.qualified (Lower.entryName i)) args [] r h') :
+    ∃ (ns : List Nat) (k : Nat) (v : IxCC.Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      IxCC.Fir.run P k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (TypedRep.repOf P cert (TypedRep.scanFeatures P) (cert.fn f).ret) ∧
+      TypedBackward.TVR P cert (TypedRep.scanFeatures P) h'
+        (TypedRep.repOf P cert (TypedRep.scanFeatures P) (cert.fn f).ret) v r :=
+  TypedBackward.typed_entry_backward_sound fc
+    (TypedBackward.typedLoweredWorld_of_check_all fc
+      (lowerProgramWithBigNat_lowered_of_planEmpty hBig hPlan) s hchk)
+    hnc hexp ev
+
 end Soundness
 
 /-! ## Axiom Fences -/
@@ -771,5 +896,17 @@ end Soundness
 /-- info: 'IxCC.AiurBackend.BigNatProof.eval_bigPtrEq_wrapper_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms eval_bigPtrEq_wrapper_sound
+
+/-- info: 'IxCC.AiurBackend.BigNatProof.lowerProgramWithBigNat_of_inferredEmpty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerProgramWithBigNat_of_inferredEmpty
+
+/-- info: 'IxCC.AiurBackend.BigNatProof.lowerProgramWithBigNat_entry_backward_of_inferredEmpty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerProgramWithBigNat_entry_backward_of_inferredEmpty
+
+/-- info: 'IxCC.AiurBackend.BigNatProof.lowerProgramWithBigNat_entry_backward_of_planEmpty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerProgramWithBigNat_entry_backward_of_planEmpty
 
 end IxCC.AiurBackend.BigNatProof
