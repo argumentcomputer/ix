@@ -86,7 +86,7 @@ theorem evalPrim_shape {T : Own.Tables} {H H' : Heap} {op : Lam.Prim} {vs : List
             exact ⟨hh, Nat.le_refl _, trivial⟩
           · simp only [hlt, ↓reduceIte] at hop
             have hbody : BodyOk H.size (natBody n) :=
-              ⟨rfl, by decide, fun l hm => by simp [natBody] at hm⟩
+              ⟨rfl, by simp [natBody, natInfo, Fir.CtorInfo.arity], fun l hm => by simp [natBody] at hm⟩
             have hshape := heapOk_alloc hh hbody
             cases hop
             exact ⟨hshape, by simp [Heap.alloc, Heap.size], by simp [Heap.alloc, Heap.size, Bounded]⟩
@@ -96,7 +96,7 @@ theorem evalPrim_shape {T : Own.Tables} {H H' : Heap} {op : Lam.Prim} {vs : List
         | none => simp [hk] at hop
         | some c =>
           cases hc : Own.ctor0Of T c with
-          | none => simp [hk, hc, Result.ofOption, Result.map] at hop
+          | none => simp [hk, hc, Result.ofOption, Result.map, Result.bind] at hop
           | some u =>
             simp only [hk, hc, Result.ofOption, Result.map, Result.ok.injEq, Prod.mk.injEq] at hop
             rcases hop with ⟨rfl, rfl⟩

@@ -153,6 +153,13 @@ theorem primStep_noConsume (Γ : Ctx) {sig : PrimSig} (x : Var) (args : List Arg
     rw [except_ok_bind, except_ok_bind, takeConsumed_noConsume Γ args hno, except_ok_bind,
       checkRead_of_avail Γ sig.args args (Ctx.needArgs_avail hneed), except_ok_bind]
 
+/-- A signature that reads every argument marks none an immediate. -/
+theorem markImm_replicate_read : ∀ (Γ : Ctx) (n : Nat) (args : List Arg),
+    markImm Γ (List.replicate n .read) args = Γ
+  | Γ, 0, args => by cases args <;> rfl
+  | Γ, _ + 1, [] => rfl
+  | Γ, n + 1, a :: as => by cases a <;> exact markImm_replicate_read Γ n as
+
 /-- **`PrimStepConservative`.** The step under the scalar signature is the earlier `bindCtx` case:
 the checker run on signatures accepted exactly the candidates it accepted before while every
 primitive had `PrimSig.scalar`. Since `Nat` is arbitrary precision, `lamSig` gives a scalar

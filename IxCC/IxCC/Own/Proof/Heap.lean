@@ -233,6 +233,25 @@ theorem asCtor_live_inv {K : Lam.Known} {H : Heap} {ℓ r : Nat} {m : OMode} {b 
   cases hl'
   exact hcase
 
+/-- A natural's constructor view is under a pinned `Nat` key. -/
+theorem natPeel_key {K : Lam.Known} {n : Nat} {key : Key.CtorKey} {fs : List RVal}
+    (h : natPeel K n = some (key, fs)) : K.natZero = some key ∨ K.natSucc = some key := by
+  cases n with
+  | zero =>
+    left
+    cases hz : K.natZero with
+    | none => simp [natPeel, hz] at h
+    | some k =>
+      simp only [natPeel, hz, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      rw [h.1]
+  | succ n =>
+    right
+    cases hs : K.natSucc with
+    | none => simp [natPeel, hs] at h
+    | some k =>
+      simp only [natPeel, hs, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      rw [h.1]
+
 /-- A natural's constructor view has literal fields. -/
 theorem natPeel_fields {K : Lam.Known} {n : Nat} {key : Key.CtorKey} {fs : List RVal}
     (h : natPeel K n = some (key, fs)) : ∀ v ∈ fs, ∃ m, v = .lit (.nat m) := by

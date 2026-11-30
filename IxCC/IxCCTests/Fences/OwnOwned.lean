@@ -151,8 +151,28 @@ touches no heap, from the signature's contract (`prim_step_pure`, `lamSig_pureSo
 /-- info: 'IxCC.Own.Plain.evalArgs_var_at' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalArgs_var_at
 
-/-- info: 'IxCC.Own.Plain.lamSig_pureSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.lamSig_pureSound' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.lamSig_pureSound
 
 /-- info: 'IxCC.Own.Plain.prim_step_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.prim_step_pure
+
+/-! A scalar primitive under `lamSig` (`PrimSig.bigNat`) against `Own.Plain.evalPrim` (lane nat-own). -/
+
+/-- info: 'IxCC.Own.Plain.natArgsIn_den' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.natArgsIn_den
+
+/-- info: 'IxCC.Own.Plain.scalarImmResult_of_nat' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.scalarImmResult_of_nat
+
+/-- info: 'IxCC.Own.Plain.evalPrim_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalPrim_sound
+
+/-- info: 'IxCC.Own.Plain.scalar_prim_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.scalar_prim_step
+
+/-- info: 'IxCC.Own.Plain.markImm_replicate_read' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.markImm_replicate_read
+
+/-- info: 'IxCC.Own.Plain.checkCode_bindStep_of' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkCode_bindStep_of

@@ -141,11 +141,12 @@ theorem natArgsIn_den {H : Heap} : ∀ {vs : List RVal} {ws : List Fir.Val},
 it an owned result). -/
 theorem scalarImmResult_of_nat {op : Lam.Prim} {ns : List Nat} {n : Nat}
     (hs : op.sem ns = some (.nat n)) (hw : op.isWord = false) : scalarImmResult op = false := by
-  cases op <;> simp only [scalarImmResult]
-  all_goals first
-    | (rcases ns with _ | ⟨a, _ | ⟨b, _ | ⟨c, _⟩⟩⟩ <;>
-        simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hs)
-    | (simp [Lam.Prim.isWord] at hw)
+  cases op with
+  | word w o => simp [Lam.Prim.isWord] at hw
+  | natBeq | natBle | natBlt =>
+    rcases ns with _ | ⟨a, _ | ⟨b, _ | ⟨c, _⟩⟩⟩ <;>
+      simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hs
+  | _ => rfl
 
 /-- **What a scalar primitive does under reference counting**, against the source's result: the
 same value, either an immediate in the same heap (a `Bool`, a word, a natural below

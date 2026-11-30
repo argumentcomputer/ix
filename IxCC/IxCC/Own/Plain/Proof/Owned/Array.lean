@@ -177,7 +177,7 @@ theorem inPlace_spec {H : Heap} {op : Src.ArrOp} {vs us removed : List RVal} {l 
             have hfb := asArr_cell hcl hfs
             subst hfb
             have hni : n = i := by
-              simp only [Own.pmodel, Own.PVal.asNat, Option.some.injEq] at hn; exact hn.symm
+              simp only [Own.pmodel, Own.PVal.asNat, RVal.natIn, Option.some.injEq] at hn; exact hn.symm
             subst hni
             split at he
             · simp only [Result.ok.injEq, Own.pmodel, Own.PVal.arr.injEq] at he
@@ -591,7 +591,7 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, u, H, owned, rfl, hev,
         st.pre.bindBorrow hx hd (asArr_borrowVal hfs hmem) st.counts,
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
-    · -- `ofLimbs`: a `Nat`, an immediate
+    · -- `ofLimbs`: a `Nat`, bound owned and unique (its token vacuous while it is a literal)
       have sound : (primSig F.ctors (.arr .ofLimbs) args.length).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),

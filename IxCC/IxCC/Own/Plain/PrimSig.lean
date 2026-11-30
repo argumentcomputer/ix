@@ -107,7 +107,7 @@ one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
 | `ofList` | read | fresh, unique | no |
 | `toList` | read | fresh | no |
 | `toLimbs` | read | fresh, unique (of word immediates) | no |
-| `ofLimbs` | read | immediate (a `Nat`, while `Nat` is one) | no |
+| `ofLimbs` | read | fresh, unique (a `Nat`, which may be a natural's leaf cell, `PrimSig.bigNat`) | no |
 
 A primitive that consumes may release (its last token of an array or of a stored value goes), so
 every consuming signature releases; the design's table gives `replicate` no release, which is
@@ -129,7 +129,7 @@ def arrSig : Src.ArrOp → PrimSig
   | .ofList => { args := [.read], result := .fresh true, release := false }
   | .toList => { args := [.read], result := .fresh false, release := false }
   | .toLimbs => { args := [.read], result := .fresh true, release := false }
-  | .ofLimbs => { args := [.read], result := .imm, release := false }
+  | .ofLimbs => { args := [.read], result := .fresh true, release := false }
 
 /-- A signature lists one use per argument of the operation. -/
 theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by

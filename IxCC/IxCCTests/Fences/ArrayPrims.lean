@@ -306,8 +306,11 @@ the signatures (`arrSig`, `primSig`). -/
 /-- info: 'IxCC.Own.Plain.primSig_of_not_arr' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primSig_of_not_arr
 
-/-- info: 'IxCC.Own.Plain.evalRhs_of_not_arr' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_of_not_arr
+/-- info: 'IxCC.Own.Plain.evalRhs_of_not_prim' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_of_not_prim
+
+/-- info: 'IxCC.Own.Plain.evalRhs_prim' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_prim
 
 /-- info: 'IxCC.Own.Plain.evalRhs_arr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_arr

@@ -844,8 +844,14 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
       cases cell with
       | dead => simp [RVal.asCtor, hcl] at hac
       | live rc m b =>
-        simp only [RVal.asCtor, hcl, Option.some.injEq, Prod.mk.injEq] at hac
-        obtain ⟨hbkey, hbfEq⟩ := hac
+        obtain ⟨hnc, hbkey, hbfEq⟩ :
+            natCell? m b = none ∧ b.ctor.key = ctor.key ∧ b.fields = bfields := by
+          rcases Proof.asCtor_live_inv hcl hac with ⟨n, -, hpeel⟩ | ⟨hn0, hk, hf⟩
+          · exfalso
+            rcases Proof.natPeel_key hpeel with h | h
+            · exact hnz h
+            · exact hns h
+          · exact ⟨hn0, hk, hf⟩
         subst hbfEq
         by_cases hisU : rc = 1 ∧ m = .dyn
         · -- Unique in-place shell reset + deadFields dropAll
@@ -1001,7 +1007,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
           have hlive_mem : ∀ u, u ∈ liveFields → u ∈ b.fields :=
             fun _ hm => zipIdx_filterMap_mem_fst (Nat.testBit (fieldsMask fields)) hm
           have hac_loc : (RVal.loc l).asCtor K H = some (ctor.key, b.fields) := by
-            simp [RVal.asCtor, hcl, hbkey]
+            simp [RVal.asCtor, hcl, hbkey, hnc]
           have hlive_brw : ∀ u, u ∈ liveFields → BorrowVal H u :=
             fun u hm => BorrowVal.asCtor_field hac_loc (hlive_mem u hm)
           have hloc_bf : ∀ k, pre₁.localPriv k → refsIn k b.fields = 0 := fun k hk => by
