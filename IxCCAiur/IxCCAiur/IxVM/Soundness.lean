@@ -3034,6 +3034,449 @@ theorem oracleBackwardSim_to_verifyClaimWith_sound (V : Type w) [SetTheory V]
     verifyClaimWith_sound V (hVer S L hEval hMatch)
   exact ⟨S, L, claimBytes, hdr, hEval, hMatch, hcl, hdig, hhdr, hok, hsem⟩
 
+/-! ## Section 5.6: Channel-1 (assumption-tree) binding — consistency modulo BLAKE3
+
+Channel-1 bytes are not BLAKE3-bound to their key directly. They are accepted by
+`loadAssumptionTreeWith` only if they parse EOF-exactly to an `AssumptionMerkleTree` whose
+pure-BLAKE3 Merkle root equals the key. This section proves that this check *binds* the bytes to
+the key: two canonical byte strings accepted at the same key are equal, unless there is an
+explicit BLAKE3 collision or a BLAKE3 preimage of the all-zero digest (the `pad` hash). It then
+lifts the binding to oracle logs and tightens `oracleBackwardSim_exists_store_or_collision`, so
+channel-1 consistency is derived rather than assumed. -/
+
+/-- Every byte of a `ByteList` is `< 256`. -/
+def byteCanon : Wire.ByteList → Prop
+  | .nil => True
+  | .cons b r => b < 256 ∧ byteCanon r
+
+/-- A BLAKE3 collision between canonical byte strings, at the `Wire.ByteList` layer. -/
+def WireBlake3Collision : Prop :=
+  ∃ x y : Wire.ByteList, byteCanon x ∧ byteCanon y ∧ x ≠ y ∧
+    ClaimVerify.blake3PureWords x = ClaimVerify.blake3PureWords y
+
+/-- A canonical BLAKE3 preimage of the all-zero digest (the Merkle `pad` hash). -/
+def WireBlake3ZeroPreimage : Prop :=
+  ∃ x : Wire.ByteList, byteCanon x ∧ ClaimVerify.blake3PureWords x = Wire.zeroDigestWords
+
+private theorem prependWordLE_canon (w : Nat) {r : Wire.ByteList} (hr : byteCanon r) :
+    byteCanon (Wire.prependWordLE w r) := by
+  simp only [Wire.prependWordLE, Wire.splitWord4, byteCanon]
+  exact ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
+    Nat.mod_lt _ (by decide), hr⟩
+
+private theorem prependDigestWords_canon (d : Wire.DigestWords) {r : Wire.ByteList}
+    (hr : byteCanon r) : byteCanon (Wire.prependDigestWords d r) := by
+  unfold Wire.prependDigestWords
+  exact prependWordLE_canon _ (prependWordLE_canon _ (prependWordLE_canon _
+    (prependWordLE_canon _ (prependWordLE_canon _ (prependWordLE_canon _
+      (prependWordLE_canon _ (prependWordLE_canon _ hr)))))))
+
+private theorem prependWordLE_pack {b0 b1 b2 b3 : Nat} (h0 : b0 < 256) (h1 : b1 < 256)
+    (h2 : b2 < 256) (h3 : b3 < 256) (r : Wire.ByteList) :
+    Wire.prependWordLE (Wire.packWordLE b0 b1 b2 b3) r =
+      .cons b0 (.cons b1 (.cons b2 (.cons b3 r))) := by
+  unfold Wire.prependWordLE Wire.splitWord4 Wire.packWordLE
+  dsimp only
+  have e0 : Nat.mod (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) 256 = b0 := by
+    change (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) % 256 = b0; omega
+  have e1 : Nat.mod (Nat.div (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) 256) 256 = b1 := by
+    change (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256 % 256 = b1; omega
+  have e2 : Nat.mod (Nat.div (Nat.div (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) 256) 256) 256
+      = b2 := by
+    change (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256 / 256 % 256 = b2; omega
+  have e3 : Nat.mod (Nat.div (Nat.div (Nat.div
+      (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) 256) 256) 256) 256 = b3 := by
+    change (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256 / 256 / 256 % 256 = b3; omega
+  rw [e0, e1, e2, e3]
+
+private theorem popWordLE_inv {s : Wire.ByteList} (hc : byteCanon s)
+    (hok : (Wire.popWordLE s).ok = true) :
+    s = Wire.prependWordLE (Wire.popWordLE s).word (Wire.popWordLE s).rest ∧
+    byteCanon (Wire.popWordLE s).rest ∧ (Wire.popWordLE s).word < 4294967296 := by
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, rest⟩⟩⟩⟩
+  · simp [Wire.popWordLE] at hok
+  · simp [Wire.popWordLE] at hok
+  · simp [Wire.popWordLE] at hok
+  · simp [Wire.popWordLE] at hok
+  · simp only [byteCanon] at hc
+    obtain ⟨h0, h1, h2, h3, hr⟩ := hc
+    simp only [Wire.popWordLE]
+    exact ⟨(prependWordLE_pack h0 h1 h2 h3 rest).symm, hr, Wire.packWordLE_lt_u32 h0 h1 h2 h3⟩
+
+private theorem popWordLE_ok_of_next {s : Wire.ByteList}
+    (h : (Wire.popWordLE (Wire.popWordLE s).rest).ok = true) : (Wire.popWordLE s).ok = true := by
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, rest⟩⟩⟩⟩ <;> simp_all [Wire.popWordLE]
+
+/-- Inverse of `parseAddrWords` on canonical bytes. -/
+theorem parseAddrWords_inv {s : Wire.ByteList} (hc : byteCanon s)
+    (hok : (Wire.parseAddrWords s).ok = true) :
+    s = Wire.prependDigestWords (Wire.parseAddrWords s).addr (Wire.parseAddrWords s).rest ∧
+    byteCanon (Wire.parseAddrWords s).rest ∧ (Wire.parseAddrWords s).addr.allLt32 := by
+  unfold Wire.parseAddrWords at hok ⊢
+  dsimp only at hok ⊢
+  set p0 := Wire.popWordLE s with hp0
+  set p1 := Wire.popWordLE p0.rest with hp1
+  set p2 := Wire.popWordLE p1.rest with hp2
+  set p3 := Wire.popWordLE p2.rest with hp3
+  set p4 := Wire.popWordLE p3.rest with hp4
+  set p5 := Wire.popWordLE p4.rest with hp5
+  set p6 := Wire.popWordLE p5.rest with hp6
+  set p7 := Wire.popWordLE p6.rest with hp7
+  cases h7 : p7.ok with
+  | false => rw [h7] at hok; cases hok
+  | true =>
+    dsimp only
+    have h6 : p6.ok = true := popWordLE_ok_of_next (s := p5.rest) h7
+    have h5 : p5.ok = true := popWordLE_ok_of_next (s := p4.rest) h6
+    have h4 : p4.ok = true := popWordLE_ok_of_next (s := p3.rest) h5
+    have h3 : p3.ok = true := popWordLE_ok_of_next (s := p2.rest) h4
+    have h2 : p2.ok = true := popWordLE_ok_of_next (s := p1.rest) h3
+    have h1 : p1.ok = true := popWordLE_ok_of_next (s := p0.rest) h2
+    have h0 : p0.ok = true := popWordLE_ok_of_next (s := s) h1
+    obtain ⟨e0, c0, l0⟩ := popWordLE_inv hc h0
+    obtain ⟨e1, c1, l1⟩ := popWordLE_inv c0 h1
+    obtain ⟨e2, c2, l2⟩ := popWordLE_inv c1 h2
+    obtain ⟨e3, c3, l3⟩ := popWordLE_inv c2 h3
+    obtain ⟨e4, c4, l4⟩ := popWordLE_inv c3 h4
+    obtain ⟨e5, c5, l5⟩ := popWordLE_inv c4 h5
+    obtain ⟨e6, c6, l6⟩ := popWordLE_inv c5 h6
+    obtain ⟨e7, c7, l7⟩ := popWordLE_inv c6 h7
+    refine ⟨?_, c7, ⟨l0, l1, l2, l3, l4, l5, l6, l7⟩⟩
+    exact e0.trans (congrArg (Wire.prependWordLE p0.word) (e1.trans
+      (congrArg (Wire.prependWordLE p1.word) (e2.trans
+      (congrArg (Wire.prependWordLE p2.word) (e3.trans
+      (congrArg (Wire.prependWordLE p3.word) (e4.trans
+      (congrArg (Wire.prependWordLE p4.word) (e5.trans
+      (congrArg (Wire.prependWordLE p5.word) (e6.trans
+      (congrArg (Wire.prependWordLE p6.word) e7)))))))))))))
+
+private theorem prependDigestWords_inj {a b : Wire.DigestWords} {r r' : Wire.ByteList}
+    (ha : a.allLt32) (hb : b.allLt32)
+    (h : Wire.prependDigestWords a r = Wire.prependDigestWords b r') : a = b ∧ r = r' := by
+  have h1 := Wire.parseAddrWords_prependDigestWords ha r
+  rw [h, Wire.parseAddrWords_prependDigestWords hb r'] at h1
+  simp only [Wire.ParseAddrWords.mk.injEq, true_and] at h1
+  exact ⟨h1.1.symm, h1.2.symm⟩
+
+/-- Byte encoding of an `AssumptionMerkleTree` (prepended onto `r`), as read by
+`parseATreeBodyPure`: `0 ‖ addr32` (leaf), `1` (pad), `2 ‖ left ‖ right` (node). -/
+def encTree : ClaimVerify.AssumptionMerkleTree → Wire.ByteList → Wire.ByteList
+  | .leaf a, r => .cons 0 (Wire.prependDigestWords a r)
+  | .pad, r => .cons 1 r
+  | .node l rt, r => .cons 2 (encTree l (encTree rt r))
+
+/-- Every leaf address of the tree is a canonical digest (`allLt32`). -/
+def treeLeavesLt : ClaimVerify.AssumptionMerkleTree → Prop
+  | .leaf a => a.allLt32
+  | .pad => True
+  | .node l r => treeLeavesLt l ∧ treeLeavesLt r
+
+/-- Every accepted parse of canonical bytes consumes exactly the encoding of a concrete tree
+whose Merkle root is the reported `rootHash`. -/
+theorem parseATreeBodyPure_enc :
+    ∀ (fuel : Nat) (s : Wire.ByteList), byteCanon s →
+      (ClaimVerify.parseATreeBodyPure fuel s).ok = true →
+      ∃ t : ClaimVerify.AssumptionMerkleTree,
+        s = encTree t (ClaimVerify.parseATreeBodyPure fuel s).rest ∧
+        ClaimVerify.merkleRootBlake3Pure t = (ClaimVerify.parseATreeBodyPure fuel s).rootHash ∧
+        treeLeavesLt t ∧ byteCanon (ClaimVerify.parseATreeBodyPure fuel s).rest
+  | 0, s, _, h => by simp [ClaimVerify.parseATreeBodyPure] at h
+  | fuel + 1, s, hc, h => by
+    unfold ClaimVerify.parseATreeBodyPure at h ⊢
+    cases s with
+    | nil => simp at h
+    | cons tag rest =>
+      simp only [byteCanon] at hc
+      dsimp only at h ⊢
+      cases ht0 : Nat.beq tag 0 with
+      | true =>
+        have htag : tag = 0 := Nat.eq_of_beq_eq_true ht0
+        simp only [ht0] at h ⊢
+        cases ha : (Wire.parseAddrWords rest).ok with
+        | false => simp [ha] at h
+        | true =>
+          dsimp only
+          obtain ⟨e, c, l⟩ := parseAddrWords_inv hc.2 ha
+          exact ⟨.leaf (Wire.parseAddrWords rest).addr, by rw [htag]; exact congrArg _ e,
+            rfl, l, c⟩
+      | false =>
+        simp only [ht0] at h ⊢
+        cases ht1 : Nat.beq tag 1 with
+        | true =>
+          have htag : tag = 1 := Nat.eq_of_beq_eq_true ht1
+          dsimp only
+          exact ⟨.pad, by rw [htag]; rfl, rfl, trivial, hc.2⟩
+        | false =>
+          simp only [ht1] at h ⊢
+          cases ht2 : Nat.beq tag 2 with
+          | false => simp [ht2] at h
+          | true =>
+            have htag : tag = 2 := Nat.eq_of_beq_eq_true ht2
+            simp only [ht2] at h ⊢
+            cases hl : (ClaimVerify.parseATreeBodyPure fuel rest).ok with
+            | false => simp [hl] at h
+            | true =>
+              simp only [hl] at h ⊢
+              cases hr : (ClaimVerify.parseATreeBodyPure fuel
+                  (ClaimVerify.parseATreeBodyPure fuel rest).rest).ok with
+              | false => simp [hr] at h
+              | true =>
+                dsimp only
+                obtain ⟨tL, eL, mL, lL, cL⟩ := parseATreeBodyPure_enc fuel rest hc.2 hl
+                obtain ⟨tR, eR, mR, lR, cR⟩ := parseATreeBodyPure_enc fuel
+                  (ClaimVerify.parseATreeBodyPure fuel rest).rest cL hr
+                refine ⟨.node tL tR, ?_, ?_, ⟨lL, lR⟩, cR⟩
+                · rw [htag]
+                  show Wire.ByteList.cons 2 rest = Wire.ByteList.cons 2 (encTree tL (encTree tR _))
+                  rw [← eR]
+                  exact congrArg _ eL
+                · simp only [ClaimVerify.merkleRootBlake3Pure, ClaimVerify.hashNode65Pure, mL, mR]
+
+private theorem merkleRoot_allLt32 :
+    ∀ t : ClaimVerify.AssumptionMerkleTree, (ClaimVerify.merkleRootBlake3Pure t).allLt32
+  | .leaf _ => ClaimVerify.blake3PureWords_allLt32 _
+  | .pad => zeroDigestWords_allLt32
+  | .node _ _ => ClaimVerify.blake3PureWords_allLt32 _
+
+private theorem byteCanon_cons {b : Nat} {r : Wire.ByteList} (hb : b < 256) (hr : byteCanon r) :
+    byteCanon (.cons b r) := ⟨hb, hr⟩
+
+private theorem byteCanon_digestWords (d : Wire.DigestWords) :
+    byteCanon (Wire.digestWordsToByteList d) := prependDigestWords_canon d trivial
+
+private theorem byteCanon_node (a b : Wire.DigestWords) :
+    byteCanon (.cons 1 (Wire.prependDigestWords a (Wire.digestWordsToByteList b))) :=
+  byteCanon_cons (by decide) (prependDigestWords_canon a (byteCanon_digestWords b))
+
+private theorem byteCanon_leaf (a : Wire.DigestWords) :
+    byteCanon (.cons 0 (Wire.digestWordsToByteList a)) :=
+  byteCanon_cons (by decide) (byteCanon_digestWords a)
+
+private theorem wireCollision_of {x y : Wire.ByteList} (cx : byteCanon x) (cy : byteCanon y)
+    (hne : x ≠ y) (h : ClaimVerify.blake3PureWords x = ClaimVerify.blake3PureWords y) :
+    WireBlake3Collision := ⟨x, y, cx, cy, hne, h⟩
+
+private theorem wireZero_of {x : Wire.ByteList} (cx : byteCanon x)
+    (h : ClaimVerify.blake3PureWords x = Wire.zeroDigestWords) :
+    WireBlake3ZeroPreimage := ⟨x, cx, h⟩
+
+private theorem leaf_ne_node (a p q : Wire.DigestWords) :
+    Wire.ByteList.cons 0 (Wire.digestWordsToByteList a) ≠
+      Wire.ByteList.cons 1 (Wire.prependDigestWords p (Wire.digestWordsToByteList q)) := by
+  intro he; injection he with h0; exact absurd h0 (by decide)
+
+/-- **Merkle binding**: two trees with canonical leaves and the same pure-BLAKE3 Merkle root
+are equal, unless BLAKE3 has a collision or a zero-digest preimage. -/
+theorem merkleRoot_binding :
+    ∀ (t1 t2 : ClaimVerify.AssumptionMerkleTree), treeLeavesLt t1 → treeLeavesLt t2 →
+      ClaimVerify.merkleRootBlake3Pure t1 = ClaimVerify.merkleRootBlake3Pure t2 →
+      t1 = t2 ∨ WireBlake3Collision ∨ WireBlake3ZeroPreimage := by
+  intro t1
+  induction t1 with
+  | leaf a =>
+    intro t2 ha hb h
+    cases t2 with
+    | leaf b =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      by_cases hab : a = b
+      · exact Or.inl (by rw [hab])
+      · refine Or.inr (Or.inl (wireCollision_of (byteCanon_leaf a) (byteCanon_leaf b) ?_ h))
+        intro he
+        injection he with _ he'
+        exact hab (prependDigestWords_inj ha hb he').1
+    | pad =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      exact Or.inr (Or.inr (wireZero_of (byteCanon_leaf a) h))
+    | node l r =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      exact Or.inr (Or.inl (wireCollision_of (byteCanon_leaf a) (byteCanon_node _ _)
+        (leaf_ne_node _ _ _) h))
+  | pad =>
+    intro t2 _ _ h
+    cases t2 with
+    | leaf b =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      exact Or.inr (Or.inr (wireZero_of (byteCanon_leaf b) h.symm))
+    | pad => exact Or.inl rfl
+    | node l r =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      exact Or.inr (Or.inr (wireZero_of (byteCanon_node _ _) h.symm))
+  | node l r ihl ihr =>
+    intro t2 hlr hlr' h
+    cases t2 with
+    | leaf b =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      exact Or.inr (Or.inl (wireCollision_of (byteCanon_node _ _) (byteCanon_leaf b)
+        (fun he => leaf_ne_node _ _ _ he.symm) h))
+    | pad =>
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      exact Or.inr (Or.inr (wireZero_of (byteCanon_node _ _) h))
+    | node l' r' =>
+      obtain ⟨hl, hr⟩ := hlr
+      obtain ⟨hl', hr'⟩ := hlr'
+      simp only [ClaimVerify.merkleRootBlake3Pure] at h
+      by_cases hin : Wire.ByteList.cons 1 (Wire.prependDigestWords (ClaimVerify.merkleRootBlake3Pure l)
+          (Wire.digestWordsToByteList (ClaimVerify.merkleRootBlake3Pure r))) =
+        Wire.ByteList.cons 1 (Wire.prependDigestWords (ClaimVerify.merkleRootBlake3Pure l')
+          (Wire.digestWordsToByteList (ClaimVerify.merkleRootBlake3Pure r')))
+      · injection hin with _ hin'
+        obtain ⟨eL, eR'⟩ :=
+          prependDigestWords_inj (merkleRoot_allLt32 l) (merkleRoot_allLt32 l') hin'
+        obtain ⟨eR, _⟩ := prependDigestWords_inj (r := .nil) (r' := .nil)
+          (merkleRoot_allLt32 r) (merkleRoot_allLt32 r') eR'
+        rcases ihl l' hl hl' eL with hL | hL
+        · rcases ihr r' hr hr' eR with hR | hR
+          · exact Or.inl (by rw [hL, hR])
+          · exact Or.inr hR
+        · exact Or.inr hL
+      · exact Or.inr (Or.inl (wireCollision_of (byteCanon_node _ _) (byteCanon_node _ _) hin h))
+
+/-- Bytes accepted by `loadAssumptionTreeWith` at key `k` (EOF-exact parse, Merkle root `= k`). -/
+def TreeBytesAccepted (b : Wire.ByteList) (k : Wire.DigestWords) : Prop :=
+  ∃ body, b = .cons 226 body ∧
+    (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel body).ok = true ∧
+    (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel body).rest = .nil ∧
+    (ClaimVerify.parseATreeBodyPure Wire.wireParseFuel body).rootHash = k
+
+/-- **Channel-1 binding**: two canonical byte strings accepted as assumption trees at the same key
+are equal, unless BLAKE3 has a collision or a zero-digest preimage. -/
+theorem treeBytesAccepted_binding {b1 b2 : Wire.ByteList} {k : Wire.DigestWords}
+    (h1 : TreeBytesAccepted b1 k) (h2 : TreeBytesAccepted b2 k)
+    (c1 : byteCanon b1) (c2 : byteCanon b2) :
+    b1 = b2 ∨ WireBlake3Collision ∨ WireBlake3ZeroPreimage := by
+  obtain ⟨s1, rfl, ok1, r1, k1⟩ := h1
+  obtain ⟨s2, rfl, ok2, r2, k2⟩ := h2
+  have c1' : byteCanon s1 := (show 226 < 256 ∧ byteCanon s1 from c1).2
+  have c2' : byteCanon s2 := (show 226 < 256 ∧ byteCanon s2 from c2).2
+  obtain ⟨t1, e1, m1, l1, _⟩ := parseATreeBodyPure_enc _ s1 c1' ok1
+  obtain ⟨t2, e2, m2, l2, _⟩ := parseATreeBodyPure_enc _ s2 c2' ok2
+  rw [r1] at e1
+  rw [r2] at e2
+  rcases merkleRoot_binding t1 t2 l1 l2 (m1.trans (k1.trans (k2.symm.trans m2.symm))) with ht | hc
+  · left; rw [e1, e2, ht]
+  · exact Or.inr hc
+
+/-! ### Lifting channel-1 binding to oracle logs -/
+
+/-- A BLAKE3 preimage of the all-zero digest at the oracle (`List UInt8`) layer. -/
+def Blake3ZeroPreimage8 : Prop :=
+  ∃ u : List UInt8,
+    IxCC.AiurBackend.CompressionIntrinsicsProof.blake3PureWords8 u = wireToDigestWords8 Wire.zeroDigestWords
+
+private theorem byteCanon_ofUInt8List : ∀ u : List UInt8, byteCanon (Wire.byteListOfUInt8List u)
+  | [] => trivial
+  | b :: rest => ⟨b.toNat_lt, byteCanon_ofUInt8List rest⟩
+
+private theorem canon_exists_u8 :
+    ∀ {x : Wire.ByteList}, byteCanon x → ∃ u : List UInt8, x = Wire.byteListOfUInt8List u
+  | .nil, _ => ⟨[], rfl⟩
+  | .cons b r, ⟨hb, hr⟩ => by
+    obtain ⟨u, rfl⟩ := canon_exists_u8 hr
+    exact ⟨(⟨⟨⟨b, hb⟩⟩⟩ : UInt8) :: u, rfl⟩
+
+private theorem byteListOfUInt8List_inj :
+    ∀ {u v : List UInt8}, Wire.byteListOfUInt8List u = Wire.byteListOfUInt8List v → u = v
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | a :: u, b :: v, h => by
+    simp only [Wire.byteListOfUInt8List, Wire.ByteList.cons.injEq] at h
+    rw [UInt8.toNat_inj.mp h.1, byteListOfUInt8List_inj h.2]
+
+private theorem digestWords8ToWire_inj {a b : IxCC.AiurBackend.CompressionIntrinsicsProof.DigestWords8}
+    (h : digestWords8ToWire a = digestWords8ToWire b) : a = b := by
+  rw [← wireToDigestWords8_digestWords8ToWire a, h, wireToDigestWords8_digestWords8ToWire]
+
+theorem blake3Collision8_of_wire (h : WireBlake3Collision) :
+    IxCC.AiurBackend.CompressionIntrinsicsProof.Blake3Collision8 := by
+  obtain ⟨x, y, cx, cy, hne, heq⟩ := h
+  obtain ⟨u, rfl⟩ := canon_exists_u8 cx
+  obtain ⟨v, rfl⟩ := canon_exists_u8 cy
+  refine ⟨u, v, fun huv => hne (by rw [huv]), digestWords8ToWire_inj ?_⟩
+  rw [← blake3PureWords_ofUInt8List, ← blake3PureWords_ofUInt8List]
+  exact heq
+
+theorem blake3ZeroPreimage8_of_wire (h : WireBlake3ZeroPreimage) : Blake3ZeroPreimage8 := by
+  obtain ⟨x, cx, hx⟩ := h
+  obtain ⟨u, rfl⟩ := canon_exists_u8 cx
+  refine ⟨u, ?_⟩
+  rw [← wireToDigestWords8_digestWords8ToWire
+    (IxCC.AiurBackend.CompressionIntrinsicsProof.blake3PureWords8 u),
+    ← blake3PureWords_ofUInt8List, hx]
+
+/-- Per-event channel-1 authenticity: every channel-1 byte response is accepted by the
+`loadAssumptionTreeWith` check at its key (EOF-exact parse, Merkle root = key). -/
+def OracleEventTreeOk (ev : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleEvent) : Prop :=
+  ∀ k bs, ev.byteResp? = some (1, k, bs) →
+    TreeBytesAccepted (Wire.byteListOfUInt8List bs) (digestWords8ToWire k)
+
+/-- Channel-1 consistency of a log whose channel-1 events are tree-authentic, modulo BLAKE3. -/
+theorem OracleLog.treeConsistent_or_blake3 {L : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog}
+    (hL : ∀ e ∈ L, OracleEventTreeOk e) :
+    L.ByteConsistentOn (fun ch => ch = 1) ∨
+      IxCC.AiurBackend.CompressionIntrinsicsProof.Blake3Collision8 ∨ Blake3ZeroPreimage8 := by
+  by_cases hcol : IxCC.AiurBackend.CompressionIntrinsicsProof.Blake3Collision8
+  · exact Or.inr (Or.inl hcol)
+  by_cases hzp : Blake3ZeroPreimage8
+  · exact Or.inr (Or.inr hzp)
+  refine Or.inl fun e1 h1 e2 h2 ch k bs1 bs2 hch hr1 hr2 => ?_
+  subst hch
+  rcases treeBytesAccepted_binding (hL e1 h1 k bs1 hr1) (hL e2 h2 k bs2 hr2)
+    (byteCanon_ofUInt8List bs1) (byteCanon_ofUInt8List bs2) with he | hc | hz
+  · exact byteListOfUInt8List_inj he
+  · exact absurd (blake3Collision8_of_wire hc) hcol
+  · exact absurd (blake3ZeroPreimage8_of_wire hz) hzp
+
+/-- **Relational `OracleBackwardSim` with channels 0, 1, 2, 4, 6 all derived modulo BLAKE3.**
+Compared with `oracleBackwardSim_exists_store_or_collision`, channel-1 (assumption-tree)
+consistency is no longer assumed. It is derived from `StepTreeOk` (every channel-1 event passes the
+Merkle-root check `loadAssumptionTreeWith` performs) together with Merkle binding. The only
+remaining consistency hypothesis covers channels outside `{0, 1, 2, 4, 6}` (tags `3`, model hints
+`7`), plus the tag table. -/
+theorem oracleBackwardSim_exists_store_or_blake3
+    {F : Type} [Field F] [DecidableEq F]
+    {wMid wOrig : Aiur.Generic.SourceSemantics.World F}
+    {oracleFns : List String}
+    {step : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleStepRel F}
+    (hSpec : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleWorldSpec wMid wOrig oracleFns step)
+    (hStep : IxCC.AiurBackend.CompressionIntrinsicsProof.StepAuthOk step)
+    (hTree : ∀ nm args h r h' ev, step nm args h r h' ev → OracleEventTreeOk ev)
+    {nm : String} {args : List (Aiur.SourceValue F)}
+    {h h' : Aiur.Heap F} {r : Aiur.SourceValue F}
+    (hOff : ∀ L,
+      IxCC.AiurBackend.CompressionIntrinsicsProof.EvalOracleFn wOrig step nm args h r h' L →
+      L.ByteConsistentOn
+        (fun ch => ¬ IxCC.AiurBackend.CompressionIntrinsicsProof.isAuthChannel ch ∧ ch ≠ 1) ∧
+      L.TagConsistent)
+    (ev : Aiur.Generic.SourceSemantics.EvalFn wMid nm args h r h') :
+    (∃ (S : IxCC.AiurBackend.CompressionIntrinsicsProof.IxVMOracleStore)
+        (L : IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog),
+      IxCC.AiurBackend.CompressionIntrinsicsProof.EvalOracleFn wOrig step nm args h r h' L ∧
+      ∀ e ∈ L, e.MatchesStore S) ∨
+    IxCC.AiurBackend.CompressionIntrinsicsProof.Blake3Collision8 ∨ Blake3ZeroPreimage8 := by
+  obtain ⟨L, hEval⟩ := IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_core hSpec ev
+  have hLog := IxCC.AiurBackend.CompressionIntrinsicsProof.EvalOracleFn.stepLog hEval
+  have hAuth := hLog.rawAuthOk hStep
+  have hTreeL : ∀ e ∈ L, OracleEventTreeOk e := fun e he => by
+    obtain ⟨_, _, _, _, _, hs⟩ := hLog e he
+    exact hTree _ _ _ _ _ _ hs
+  obtain ⟨hN, hT⟩ := hOff L hEval
+  rcases IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authConsistent_or_collision hAuth
+    with hA | hcol
+  · rcases OracleLog.treeConsistent_or_blake3 hTreeL with h1 | hc
+    · have hCons : L.ChannelConsistent := by
+        refine ⟨fun e1 he1 e2 he2 ch k bs1 bs2 hr1 hr2 => ?_, hT⟩
+        by_cases hch : IxCC.AiurBackend.CompressionIntrinsicsProof.isAuthChannel ch
+        · exact hA e1 he1 e2 he2 ch k bs1 bs2 hch hr1 hr2
+        · by_cases hc1 : ch = 1
+          · exact h1 e1 he1 e2 he2 ch k bs1 bs2 hc1 hr1 hr2
+          · exact hN e1 he1 e2 he2 ch k bs1 bs2 ⟨hch, hc1⟩ hr1 hr2
+      obtain ⟨S, hMatch⟩ :=
+        IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.exists_authStore hCons hAuth
+      exact Or.inl ⟨S, L, hEval, hMatch⟩
+    · exact Or.inr hc
+  · exact Or.inr (Or.inl hcol)
+
 /-! ## Section 6: Axiom Hygiene Guards (`[propext, Classical.choice, Quot.sound]` only) -/
 
 /--
@@ -3245,5 +3688,20 @@ info: 'IxCCAiur.IxVM.Soundness.oracleStoreToAuthStore' depends on axioms: [prope
 info: 'IxCCAiur.IxVM.Soundness.oracleBackwardSim_to_verifyClaimWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms oracleBackwardSim_to_verifyClaimWith_sound
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.merkleRoot_binding' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms merkleRoot_binding
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.treeBytesAccepted_binding' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms treeBytesAccepted_binding
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.oracleBackwardSim_exists_store_or_blake3' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms oracleBackwardSim_exists_store_or_blake3
 
 end IxCCAiur.IxVM.Soundness
