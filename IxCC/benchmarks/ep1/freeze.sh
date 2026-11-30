@@ -30,13 +30,19 @@ fi
 names=$( { echo "$entry"
   jq -r '.equations[] | .definition, .equation' "$out/named.eq.json"
   jq -r '(.theorems // [])[] | .subject, .theorem' "$out/named.eq.json"; } | sort -u)
-addrs='{}'
-while IFS= read -r n; do
-  [ -n "$n" ] || continue
-  a=$("$ix" addr-of --ixe "$out/named.ixe" "$n" | sed '/^[[:space:]]*$/d' | tail -n 1 | tr -d '[:space:]')
-  [[ "$a" =~ ^[0-9a-f]{64}$ ]] || { echo "freeze: ix addr-of $n printed '$a'" >&2; exit 1; }
-  addrs=$(jq -c --arg n "$n" --arg a "$a" '. + {($n): $a}' <<<"$addrs")
-done <<<"$names"
+# (`ix addr-of` takes about 3 s and 0.7 GB per call, so FREEZE_JOBS of them run at once)
+resolve() {
+  local a
+  a=$("$ix" addr-of --ixe "$out/named.ixe" "$1" | sed '/^[[:space:]]*$/d' | tail -n 1 | tr -d '[:space:]')
+  printf '%s\t%s\n' "$1" "$a"
+}
+export -f resolve; export ix out
+sed '/^$/d' <<<"$names" | xargs -d '\n' -P "${FREEZE_JOBS:-8}" -n 1 bash -c 'resolve "$1"' _ > "$out/addrs.tsv"
+bad=$(awk -F'\t' '$2 !~ /^[0-9a-f]{64}$/' "$out/addrs.tsv")
+[ -z "$bad" ] || { echo "freeze: ix addr-of failed for: $bad" >&2; exit 1; }
+[ "$(wc -l < "$out/addrs.tsv")" -eq "$(sed '/^$/d' <<<"$names" | wc -l)" ] ||
+  { echo "freeze: ix addr-of resolved too few names" >&2; exit 1; }
+addrs=$(jq -R -n -c '[inputs | split("\t") | {(.[0]): .[1]}] | add' < "$out/addrs.tsv")
 jq --argjson A "$addrs" --arg src "$src" --arg entry "$entry" '
   { format: "ixcc/k1-equations/1", source: $src,
     roots: [ { name: $entry, address: $A[$entry] } ],
