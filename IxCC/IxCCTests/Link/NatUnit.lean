@@ -1,6 +1,7 @@
 import IxCC.Link.Produce
 import IxCC.Link.Fir
 import IxCC.Link.Route
+import IxCCTests.Link.Tiny
 
 /-! # `nat-unit`: the `Nat` unit's image (`IxCCTests.Link.NatUnit`)
 
@@ -74,22 +75,12 @@ def loadImage (dir : System.FilePath) : IO UnitImage := do
   let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "natlib.equations.json")))
   IO.ofExcept (produceImage bytes eqs)
 
-/-- A one-function unit with no word operation and no pinned constructor (`natAdd` only): links
-into any program and has no O13/O14 site, so it separates the program's sites from the library's. -/
-def tinyUnit : UnitImage :=
-  { prog :=
-      { funs := Src.NatMap.ofList [(0,
-          { key := .const 0 [], params := [(0, .tobj), (1, .tobj)]
-            body := .bind 2 (.prim .natAdd [.var 0, .var 1]) (.ret (.var 2)), vars := 3 })]
-        size := 1, exports := [0], ctors := [], known := {} }
-    entries := [(.natAdd, 0)] }
-
 /-- `nat-unit witness UNITDIR CLOSURE EQUATIONS ROOT`: the program's plain-RC certificate with the unit
 linked (`produceLinked`), then the linked route on it (`runLinked`): accepted, or declined with
 every O13/O14 site (`natOverflowSites`), the unit's and the program's apart. `UNITDIR = tiny` links
-`tinyUnit` instead of the library. -/
+`IxCCTests.Link.Tiny.tinyUnit` (both hypotheses proved of it) instead of the library. -/
 def witness (unitDir closure equations : System.FilePath) (root : String) : IO UInt32 := do
-  let img ← if unitDir.toString == "tiny" then pure tinyUnit else loadImage unitDir
+  let img ← if unitDir.toString == "tiny" then pure IxCCTests.Link.Tiny.tinyUnit else loadImage unitDir
   let uid : UnitId :=
     { env := img.digest, entries := [], compiler := compilerAddress Lean.versionString "RcReplay.produceFir"
       image := img.digest }
