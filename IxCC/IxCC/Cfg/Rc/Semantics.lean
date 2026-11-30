@@ -22,6 +22,26 @@ def isArrInstr : Instr → Bool
   | .bind _ (.fir (.prim (.arr _) _)) => true
   | _ => false
 
+/-- **A scalar primitive binding under arbitrary-precision `Nat`** (design §4.1, lane nat-own's
+`Own.Plain.evalPrim`): each operand read as a natural, a literal or a natural's leaf cell; a `Nat`
+result at or above `2^63` placed in a fresh leaf cell, a smaller one as its literal; a word as its
+literal; a `Bool` as the pinned field-less constructor. Operands are only read.
+
+This is the step `step` takes for a scalar primitive once `Own.Plain`'s evaluator does
+(`checked_correct` relates the two, so they change together); until then `step` runs a scalar
+primitive by `Own.evalRhs`, on literals only. -/
+def primStep (P : Program) (fr : Frame) (stk : List (Frame × Fir.Var)) (H : Heap)
+    (rest : List Instr) (x : Fir.Var) (op : Lam.Prim) (args : List Fir.Arg) :
+    Sem.Step State (RVal × Heap) :=
+  match Own.evalArgs fr.env args with
+  | some vs =>
+    match Own.Plain.evalPrim P.base.tables H op vs with
+    | .ok (v, H') => .next (.run { fr with rest, env := fr.env.insert x v } stk H') false
+    | .resource r => .fail r
+    | .trap => .trap
+    | .timeout | .stuck => .stuck
+  | none => .stuck
+
 def step (P : Program) (s : State) : Sem.Step State (RVal × Heap) :=
   match s with
   | .run fr stk H =>
