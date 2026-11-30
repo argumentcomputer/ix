@@ -52,6 +52,7 @@ theorem rawPrim_of_noRaw {T : Tables} {f : Fir.FunId} (noRaw : ∀ y, T.rawVar f
 /-- **A pure binding of a function with no raw register simulates it** (its lowering is the
 tagged one). -/
 theorem instr_sim {T : Tables} (hT : BoolsOk T) {f : Fir.FunId} (noRaw : ∀ y, T.rawVar f y = false)
+    (slow : ∀ op, T.natSlow op = none)
     {lp : Lir.Program} {ctx : Word}
     {D : Nat → Prop} {sup : Nat} {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -71,7 +72,7 @@ theorem instr_sim {T : Tables} (hT : BoolsOk T) {f : Fir.FunId} (noRaw : ∀ y, 
       exact arg_sim hF hH hC ho hx hop (liveArgs_of hlive a (by simp))
     · cases impossible
   | .fir (.prim op args), _, hrun, hlive =>
-    rw [instr_prim_tagged (rawPrim_of_noRaw noRaw x op args)] at hrun
+    rw [instr_prim_tagged (rawPrim_of_noRaw noRaw x op args), primCode_slow_none (slow op)] at hrun
     rcases withOperands_run hrun with ⟨las, hops, _, hk⟩ | ⟨_, impossible, _⟩
     · exact primitive_sim hT hF hH hpow hgcd hk hC hl ho hsup hx hops (liveArgs_of hlive)
     · cases impossible

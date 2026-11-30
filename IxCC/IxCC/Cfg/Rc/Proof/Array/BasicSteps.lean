@@ -894,7 +894,7 @@ theorem arr_scalar_frame_step
     envBounded_maskEmptyArrEnv before.bounded
   obtain ⟨_, result⟩ := Scalar.cursor_step
     (source := { source with rest := .bind x rhs :: rest, env := maskEmptyArrEnv source.env })
-    (arrTablesOf_boolsOk P pairs) pow gcd before.lookup
+    (arrTablesOf_boolsOk P pairs) (fun _ => rfl) pow gcd before.lookup
     (position.withEnvs (maskEmptyArrEnv source.env) target.env target.dsts)
     hwordsMask hrawsMask hctorMask hboundMask supply rfl pureRhs real (.inl (hnoRaw.1 source.fn))
     hmaskEff mem context callers

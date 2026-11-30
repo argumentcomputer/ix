@@ -29,6 +29,13 @@ open IxCC.Src (NatMap)
 theorem unsnoc_some {α : Type} {l init : List α} {last : α} (h : unsnoc l = some (init, last)) :
     l = init ++ [last] := unsnoc_eq h
 
+theorem fusedCompare_some {T : Tables} {op : Lam.Prim} {c : Lir.Cond}
+    (h : fusedCompare T op = some c) : compareOf op = some c := by
+  unfold fusedCompare at h
+  split at h
+  · cases h
+  · exact h
+
 /-- What a fusable block is. -/
 theorem fusable_some {T : Tables} {uses : NatMap Nat} {b : Cfg.Block} {init : List Cfg.Instr} {c : Lir.Cond}
     {a a' : Fir.Arg} (h : fusable T uses b = some (init, c, a, a')) :
@@ -47,7 +54,7 @@ theorem fusable_some {T : Tables} {uses : NatMap Nat} {b : Cfg.Block} {init : Li
         obtain ⟨rfl, rfl, rfl, rfl⟩ := h
         simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hcond
         obtain ⟨⟨rfl, hu1⟩, hall⟩ := hcond
-        exact ⟨x, op, alts, d', unsnoc_eq hu, hc, ht, hu1, fun p hp => hall p hp⟩
+        exact ⟨x, op, alts, d', unsnoc_eq hu, fusedCompare_some hc, ht, hu1, fun p hp => hall p hp⟩
       · cases h
     · cases h
   · cases h

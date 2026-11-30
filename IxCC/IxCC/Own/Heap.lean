@@ -75,6 +75,43 @@ def size (H : Heap) : Nat := H.cells.size
 
 end Heap
 
+/-! ## Naturals' leaf cells
+
+On the reference-counted route a natural at or above `natCellMin` that a `Nat` primitive computes
+is a counted leaf cell, so that it is counted (design `plans/ONE-PIPELINE.md`, section 4.1). The
+cell is `live rc .dyn (natBody n)`: one field, the number as a literal, under the reserved
+constructor info `natInfo`. Nothing else makes such a cell: a constructor allocation of a checked
+program has no scalar field (`Own.Plain.rhsIn`), a reuse takes a table constructor, an array cell
+is under `Fir.arrInfo k`, and the immortal route makes `static` cells only. A natural below
+`natCellMin`, and every literal of the code, is the immediate `.lit (.nat n)`. -/
+
+/-- The least natural a `Nat` primitive places in a leaf cell (`Rt.natLimit`): below it a natural
+is the tagged immediate `2n + 1`. -/
+def natCellMin : Nat := 2 ^ 63
+
+/-- **The constructor info of a natural's leaf cell**: the reserved key `.arr` at tag 1 (an array is
+tag 0, `Fir.arrInfo`), no object field and one scalar payload, which the release never scans. No
+constructor table row and no array has it. -/
+def natInfo : Fir.CtorInfo := { key := .arr, tag := 1, nobj := 0, nscalar := 1, fieldKinds := [] }
+
+/-- The body of the leaf cell of the natural `n`. -/
+def natBody (n : Nat) : Body := { ctor := natInfo, fields := [.lit (.nat n)] }
+
+/-- **The natural a live cell holds**, if it is a natural's leaf cell: a counted (`dyn`) cell whose
+body is `natBody n`. -/
+def natCell? : OMode → Body → Option Nat
+  | .dyn, b =>
+    match b.fields with
+    | [.lit (.nat n)] => if b.ctor = natInfo then some n else none
+    | _ => none
+  | .static, _ => none
+
+/-- The constructor view of the natural `n`, as `case` and `proj` read it: `0` is the pinned
+`Nat.zero` with no field, `n + 1` the pinned `Nat.succ` with field `n`. -/
+def natPeel (K : Lam.Known) : Nat → Option (Key.CtorKey × List RVal)
+  | 0 => K.natZero.map (·, [])
+  | n + 1 => K.natSucc.map (·, [.lit (.nat n)])
+
 namespace RVal
 
 /-- An immediate: no cell. -/
@@ -92,6 +129,15 @@ def asCtor (K : Lam.Known) (H : Heap) : RVal → Option (Key.CtorKey × List RVa
   | .ctor0 c => some (c.key, [])
   | .lit (.nat 0) => K.natZero.map (·, [])
   | .lit (.nat (n + 1)) => K.natSucc.map (·, [.lit (.nat n)])
+  | _ => none
+
+/-- **A value as a natural**: a literal, or a live natural's leaf cell (`natCell?`). -/
+def natIn (H : Heap) : RVal → Option Nat
+  | .lit (.nat n) => some n
+  | .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ m b) => natCell? m b
+    | _ => none
   | _ => none
 
 def shape : RVal → String

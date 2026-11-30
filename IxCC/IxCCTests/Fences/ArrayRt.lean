@@ -16,6 +16,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
 import IxCC.Rt.Rc.Array.Proof.OpsSetIf
 import IxCC.Rt.Rc.Array.Proof.OpsSwap
 import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
+import IxCC.Rt.Rc.Array.Proof.NatCell
 
 /-! Exact axiom fences for DR3 native contiguous array runtime (`Layout`,
 `Invariant`, `Procs`, `Proof.{Classes,BasicOps,MutOps,Release,Alloc}`).
@@ -756,3 +757,59 @@ release on array cells, the procedures' paths -/
 
 /-- info: 'IxCC.Rt.Rc.Array.SrcApart.countWord' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.SrcApart.countWord
+
+/-! ## The natural leaf cell in memory (lane nat-rc, O4) -/
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.shell' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.shell
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.big' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.big
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.positive' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.positive
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.bounded' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.bounded
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.nonzero' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.nonzero
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.aligned' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.aligned
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.cls_bounds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.cls_bounds
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.classBytes_ge_24' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.classBytes_ge_24
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.fit' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.fit
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.access' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.access
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.count_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.count_load
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.class_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.class_load
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.scan_load' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.scan_load
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.frame' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.frame
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.withCount' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.withCount
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.liveArrayCell' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.liveArrayCell
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.natVal' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.natVal
+
+/-- info: 'IxCC.Rt.Rc.Array.NatCell.of_live' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.of_live

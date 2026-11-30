@@ -124,17 +124,25 @@ theorem operandAt_noRaw {T : Tables} (hR : NoRaw T) (f g : Fir.FunId) (a : Fir.A
 
 /-- The immortal route's tables have no raw position. -/
 theorem noRaw_tables (P : Cfg.Program) : NoRaw (tables P) :=
-  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
 
 /-- Every position of the tables is tagged: a raw layout that names no register (the
-reference-counted route while its proofs carry no raw register). -/
+reference-counted route while its proofs carry no raw register), and no `Nat` primitive has a
+slow path. -/
 structure Tagged (T : Tables) : Prop where
   var : ∀ f x, T.rawVar f x = false
   params : ∀ f b, ∀ r ∈ T.rawParams f b, r = false
   ret : ∀ f, T.rawRet f = false
+  slow : ∀ op, T.natSlow op = none
 
 theorem NoRaw.tagged {T : Tables} (h : NoRaw T) : Tagged T :=
-  ⟨h.var, fun f b r hr => (by rw [h.params] at hr; cases hr), h.ret⟩
+  ⟨h.var, fun f b r hr => (by rw [h.params] at hr; cases hr), h.ret, h.slow⟩
+
+/-- Without a slow path a primitive's code is `primitive`'s. -/
+theorem primCode_slow_none {T : Tables} {op : Lam.Prim} (h : T.natSlow op = none)
+    (f : Fir.FunId) (x : Nat) : primCode f T x op = primitive f T x op := by
+  funext as
+  simp only [primCode, h]
 
 theorem Tagged.operandsAt_params {T : Tables} (h : Tagged T) (f g : Fir.FunId) (b : Nat)
     (as : List Fir.Arg) : operandsAt f (T.rawParams g b) as = operands f as :=
@@ -160,7 +168,7 @@ theorem Tagged.rawPrim {T : Tables} (h : Tagged T) (f : Fir.FunId) (x : Nat) (op
 theorem Tagged.instr_prim {T : Tables} (h : Tagged T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
     (as : List Fir.Arg) :
     instr f T (.bind x (.fir (.prim op as))) = withOperands f as (primitive f T x op) := by
-  simp only [instr, h.rawPrim, Bool.false_eq_true, ↓reduceIte]
+  simp only [instr, h.rawPrim, Bool.false_eq_true, ↓reduceIte, primCode_slow_none (h.slow op)]
 
 /-- On tables with no raw position, a primitive binding takes today's path. -/
 theorem rawPrim_noRaw {T : Tables} (hR : NoRaw T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
@@ -175,12 +183,13 @@ theorem rawPrim_noRaw {T : Tables} (hR : NoRaw T) (f : Fir.FunId) (x : Nat) (op 
 theorem instr_prim_noRaw {T : Tables} (hR : NoRaw T) (f : Fir.FunId) (x : Nat) (op : Lam.Prim)
     (as : List Fir.Arg) :
     instr f T (.bind x (.fir (.prim op as))) = withOperands f as (primitive f T x op) := by
-  simp only [instr, rawPrim_noRaw hR, Bool.false_eq_true, ↓reduceIte]
+  simp only [instr, rawPrim_noRaw hR, Bool.false_eq_true, ↓reduceIte, primCode_slow_none (hR.slow op)]
 
-/-- A primitive binding off the raw path is today's. -/
+/-- A primitive binding off the raw path: `primCode` (today's code, or the arbitrary-precision
+code where the tables give the primitive a slow path). -/
 theorem instr_prim_tagged {T : Tables} {f : Fir.FunId} {x : Nat} {op : Lam.Prim} {as : List Fir.Arg}
     (h : rawPrim T f x op as = false) :
-    instr f T (.bind x (.fir (.prim op as))) = withOperands f as (primitive f T x op) := by
+    instr f T (.bind x (.fir (.prim op as))) = withOperands f as (primCode f T x op) := by
   simp only [instr, h, Bool.false_eq_true, ↓reduceIte]
 
 theorem operands_one {f : Fir.FunId} {a : Fir.Arg} {las : List Lir.Arg} (h : operands f [a] = .ok (some las)) :
