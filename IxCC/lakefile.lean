@@ -410,3 +410,8 @@ producer pins, ix's fixture package, the primitive table and the RC
 real-source input (runs ix; `docs/corpus.md`). -/
 lean_exe «refreeze-ixon» where
   root := `IxCCTests.Scripts.RefreezeIxon
+
+/- The `Nat` unit's image (lane nat-link, `IxCC.Link`): produce it from the library's frozen
+closure, check it is reproducible, print its BLAKE3 digest, link it and run entries at `Fir`. -/
+lean_exe «nat-unit» where
+  root := `IxCCTests.Link.NatUnit
