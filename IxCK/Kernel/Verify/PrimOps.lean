@@ -95,17 +95,29 @@ theorem mkIntExpr_eq (s : SignedNat) : mkIntExpr (md := md) s = intLitExpr s.toI
           rw [SignedNat.toInt_true]; rfl
       rw [hti, hk, Nat.add_sub_cancel]; rfl
 
+private theorem isSome_of_natIndOk {o : Option (ConstantInfo md)} (h : natIndOk o = true) :
+    o.isSome = true := by cases o with | none => exact nomatch h | some _ => rfl
+
+private theorem isSome_of_natZeroOk {o : Option (ConstantInfo md)} (h : natZeroOk o = true) :
+    o.isSome = true := by cases o with | none => exact nomatch h | some _ => rfl
+
+private theorem isSome_of_natSuccOk {o : Option (ConstantInfo md)} (h : natSuccOk o = true) :
+    o.isSome = true := by cases o with | none => exact nomatch h | some _ => rfl
+
 theorem mkIntExpr_constsResolve {env : Env md} (s : SignedNat)
     (h : intCtorsSupported env = true) :
     (mkIntExpr s).constsResolve env = true := by
   unfold intCtorsSupported natLitSupported at h
   simp only [Bool.and_eq_true] at h
+  have hn := isSome_of_natIndOk h.1.1.1.1
+  have hnz := isSome_of_natZeroOk h.1.1.1.2
+  have hns := isSome_of_natSuccOk h.1.1.2
   unfold mkIntExpr
   split
-  · simp [Expr.constsResolve, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2]
+  · simp [Expr.constsResolve, hn, hnz, hns, h.1.2]
   · split
-    · simp [Expr.constsResolve, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.2]
-    · simp [Expr.constsResolve, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2]
+    · simp [Expr.constsResolve, hn, hnz, hns, h.2]
+    · simp [Expr.constsResolve, hn, hnz, hns, h.1.2]
 
 /-! ## All 10 `Int` primitive operation correctness proofs -/
 
