@@ -1964,6 +1964,29 @@ impl PlonkishCircuitVerifier {
     self.outer.num_circuits()
   }
 
+  /// Extract `fri-security`-compatible circuit statistics for the final outer
+  /// Endpoint 1 system without requiring a proof or witness.
+  pub fn outer_statistics(&self) -> HopStatistics {
+    match &self.outer {
+      OuterSystem::Transparent { system, .. } => HopStatistics::from_system(
+        self.hops,
+        true,
+        self.mode,
+        self.params,
+        0,
+        system,
+      ),
+      OuterSystem::Zk { system, .. } => HopStatistics::from_system(
+        self.hops,
+        true,
+        self.mode,
+        self.params,
+        system.config.zk_randomizer_width(),
+        system,
+      ),
+    }
+  }
+
   pub fn verify(
     &self,
     envelope_bytes: &[u8],
@@ -2067,6 +2090,193 @@ impl PlonkishCircuitVerifier {
       self.outer.num_circuits(),
     ))
   }
+}
+
+/// Per-circuit shape statistics for one Plonkish shrinker hop, in the format
+/// consumed by `lake exe fri-security` and `soundcalc`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CircuitStatistics {
+  pub main: usize,
+  pub pre: usize,
+  pub stage2: usize,
+  pub height: usize,
+  pub lookups: usize,
+  pub group: usize,
+  pub max_degree: usize,
+  pub zeros: usize,
+  pub max_lookup_width: usize,
+  pub quotient_degree: usize,
+  pub constraint_count: usize,
+}
+
+/// Complete hop-level statistics for an intermediate or final Endpoint 1 system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HopStatistics {
+  pub hop: u8,
+  pub is_final: bool,
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub zk_randomizer_width: usize,
+  pub circuits: Vec<CircuitStatistics>,
+}
+
+impl HopStatistics {
+  fn from_system<C: ProofConfig>(
+    hop: u8,
+    is_final: bool,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    zk_randomizer_width: usize,
+    system: &System<C>,
+  ) -> Self {
+    let is_zk = matches!(mode, ShrinkMode::Stark128Zk);
+    let circuits = system
+      .circuits
+      .iter()
+      .map(|c| CircuitStatistics {
+        main: c.main_width,
+        pre: c.preprocessed_width,
+        stage2: c.stage_2_width,
+        height: c.preprocessed_height,
+        lookups: c.num_lookups,
+        group: c.lookup_group_size,
+        max_degree: c.max_constraint_degree,
+        zeros: c.graph.zeros.len(),
+        max_lookup_width: c
+          .graph
+          .lookups
+          .iter()
+          .map(|l| l.args.len())
+          .max()
+          .unwrap_or(0),
+        quotient_degree: c.quotient_degree_for(is_zk),
+        constraint_count: c.constraint_count,
+      })
+      .collect();
+    Self { hop, is_final, mode, params, zk_randomizer_width, circuits }
+  }
+
+  /// Render this hop's statistics as `fri-security`-compatible JSON.
+  pub fn to_fri_security_json(&self) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = write!(
+      out,
+      "{{\"hop\":{},\"is_final\":{},\"mode\":\"{}\",\"protocol_version\":6,\
+       \"extension_degree\":3,\"fri_batching\":\"tensor\",\"digest_bytes\":32,\
+       \"log_blowup\":{},\"cap\":{},\"num_queries\":{},\"commit_pow\":{},\
+       \"query_pow\":{},\"max_log_arity\":{},\"log_final_poly_len\":{},\
+       \"zk_randomizer_width\":{},\"shards\":1,\"circuits\":[",
+      self.hop,
+      self.is_final,
+      self.mode.protocol_name(),
+      self.params.log_blowup,
+      self.params.cap_height,
+      self.params.num_queries,
+      self.params.commit_proof_of_work_bits,
+      self.params.query_proof_of_work_bits,
+      self.params.max_log_arity,
+      self.params.log_final_poly_len,
+      self.zk_randomizer_width,
+    );
+    for (idx, c) in self.circuits.iter().enumerate() {
+      if idx > 0 {
+        out.push(',');
+      }
+      let _ = write!(
+        out,
+        "{{\"main\":{},\"pre\":{},\"stage2\":{},\"height\":{},\"lookups\":{},\
+         \"group\":{},\"max_degree\":{},\"zeros\":{},\"max_lookup_width\":{},\
+         \"quotient_degree\":{},\"constraint_count\":{}}}",
+        c.main,
+        c.pre,
+        c.stage2,
+        c.height,
+        c.lookups,
+        c.group,
+        c.max_degree,
+        c.zeros,
+        c.max_lookup_width,
+        c.quotient_degree,
+        c.constraint_count,
+      );
+    }
+    out.push_str("]}");
+    out
+  }
+}
+
+/// Derive per-hop circuit statistics for a production `FixedRoot` Endpoint 1
+/// chain without generating any proof or witness.
+pub fn derive_fixed_root_hop_statistics(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  let mut circuit = layout
+    .circuit(inner_key, VerifierLimits::default())
+    .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+  let mut stats = Vec::new();
+  for hop in 1..=MAX_PLONKISH_HOPS {
+    match plan_hop_lowering(circuit, options, mode, params, hop)? {
+      HopLowering::Final { definitions, schema, .. } => {
+        check_endpoint1_outer_layout(&definitions, params)?;
+        let verifier = PlonkishCircuitVerifier::from_lowered(
+          definitions,
+          schema,
+          mode,
+          params,
+          options,
+          hop,
+        )?;
+        stats.push(verifier.outer_statistics());
+        return Ok((stats, verifier));
+      },
+      HopLowering::Intermediate {
+        compiled,
+        definitions,
+        schema,
+        hop_params,
+        ..
+      } => {
+        drop(compiled);
+        hop_params.check_for_mode(ShrinkMode::Stark128, None)?;
+        let config = GoldilocksBlake3V6Config::with_device(
+          hop_params.commitment(),
+          hop_params.fri(),
+          FriBatching::Tensor,
+          None,
+        );
+        let (sys, key) = System::new_without_preprocessed(config, definitions);
+        drop(key);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+        stats.push(HopStatistics::from_system(
+          hop,
+          false,
+          ShrinkMode::Stark128,
+          hop_params,
+          0,
+          &sys,
+        ));
+        let hop_vk = VerifierKey::new(sys);
+        let (plan, stmt_schema, _profile) =
+          next_hop_verifier_plan(&hop_vk, &schema)?;
+        let (next_circuit, _inputs) = plan
+          .build(
+            stmt_schema,
+            ImplementationOptions { compact_blake3: options.compact_blake3 },
+          )
+          .map_err(|e| format!("hop {} circuit build failed: {e}", hop + 1))?;
+        circuit = next_circuit;
+      },
+    }
+  }
+  Err(format!(
+    "FixedRoot verifier derivation exceeded {MAX_PLONKISH_HOPS} hops"
+  ))
 }
 
 /// Plonkish shrinker for a normalized Protocol `v6` aggregate root with a
