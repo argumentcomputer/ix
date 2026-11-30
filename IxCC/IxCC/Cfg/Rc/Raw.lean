@@ -2,6 +2,7 @@ import IxCC.Cfg.Rc.Syntax
 import IxCC.Rt.Lower
 import IxCC.Fir.Shape
 import IxCC.Fir.ShapeInfer
+import IxCC.Fir.ShapeRoute
 
 /-!
 # Raw 64-bit words on the reference-counted route (`Cfg.Rc.Raw`)
@@ -299,11 +300,12 @@ def infer (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (P : Program) : RawLayout
   let settled := settle fuel { P with raw := start }
   if rawOk settled.raw settled.base then settled.raw else {}
 
-/-- **The candidate with its raw layout**: `infer` over the shape certificate the producer infers
-and checks (`Fir.ShapeInfer.run`). The replay recomputes it; nothing in it is trusted, since the
-native lowering checks `rawOk`. -/
+/-- **The candidate with its raw layout**: `infer` over the route's shape certificate
+(`Fir.ShapeRoute.cert`: the producer with constructors typed, checked, else the default
+configuration's `Fir.ShapeInfer.run`). The replay recomputes it; nothing in it is trusted, since
+the native lowering checks `rawOk`. -/
 def withLayout (F : Fir.Program) (P : Program) : Program :=
-  { P with raw := infer F (Fir.ShapeInfer.run F).1 P }
+  { P with raw := infer F (Fir.ShapeRoute.cert F) P }
 
 end Raw
 

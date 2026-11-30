@@ -1,6 +1,7 @@
 import IxCC.Recheck.Rc.Produce
 import IxCC.Fir.ShapeInfer
 import IxCC.Fir.PolyShape
+import IxCC.Fir.ShapeRoute
 import IxCC.Fir.Print
 import IxCC.Src.AutoHints
 
@@ -9,10 +10,11 @@ import IxCC.Src.AutoHints
 Runs a closure through the certified route's front half exactly as `ixcc compile --rc on` runs it
 (`Src.AutoHints.normalizeEquationsJson`, `Recheck.ingress`, `Recheck.Config.forInput`,
 `Recheck.RcReplay.produceFir`, with the middle end's inline retry and then without it, as
-`Cli.withRetry`), then proposes and checks shape certificates for its `Fir` in five ways:
+`Cli.withRetry`), then proposes and checks shape certificates for its `Fir` in six ways:
 
 * `route-today`: `Fir.ShapeInfer.run F` with the default configuration, which is what the RC route's
-  raw-word layout (`Cfg.Rc.Raw.withLayout`) reads at `fbecd6b15`: no `indOf`, so no data entry;
+  raw-word layout (`Cfg.Rc.Raw.withLayout`) read at `fbecd6b15`: no `indOf`, so no data entry;
+* `route-new`: `Fir.ShapeRoute.cert F`, what it reads now (constructors typed by `indOf` from `Fir`);
 * `mono-src`: `indOf` from the source program (as `tests-fir-shape`), one entry per inductive;
 * `mono-fir`: `indOf` inferred from `Fir` alone (`Fir.PolyShape.inferIndOf`);
 * `poly-src`, `poly-fir`: the checked polyvariant specialization (`Fir.PolyShape.specializeWithInfer`
@@ -147,7 +149,10 @@ def poly (name : String) (P : Fir.Program) (base : Src.CId → Option Src.CId) :
 def dumpData (n : Names) (m : Mode) : Array String := Id.run do
   let mut out := #[]
   for D in m.cert.datas do
-    out := out.push s!"  data {n.cid D.ind}: {D.ctors.map fun (k, fl) =>
+    -- a clone group's inductive is a fresh number, not a constant of the closure
+    let clone := D.ctors.any fun (k, _) => m.instMap.clones.any (·.specKey == k)
+    let ind := if clone then "(specialized)" else n.cid D.ind
+    out := out.push s!"  data {ind}: {D.ctors.map fun (k, fl) =>
       s!"{n.key m.instMap k} {fl.map render}"}"
   return out
 
@@ -180,7 +185,12 @@ def main (args : List String) : IO UInt32 := do
   let todayMode : Mode := { name := "route-today", program := P, cert := today.1, produceMs := tms
                             checked := today.2, checkMs := 0
                             note := if today.2 then "" else " (the route falls back to the trivial certificate)" }
-  let modes := [todayMode,
+  let (newCert, nms) ← timedPure (fun _ => Fir.ShapeRoute.cert P) (·.datas.length == 1000000007)
+  let (newOk, ncms) ← timedPure (fun _ => Fir.Shape.check P newCert) (· && false)
+  let newMode : Mode := { name := "route-new", program := P, cert := newCert, produceMs := nms
+                          checked := newOk, checkMs := ncms
+                          note := " (Fir.ShapeRoute.cert, what Cfg.Rc.Raw.withLayout now reads)" }
+  let modes := [todayMode, newMode,
     ← mono "mono-src" P (indOfSrc produced.src),
     ← mono "mono-fir" P (Fir.PolyShape.inferIndOf P),
     ← poly "poly-src" P (indOfSrc produced.src),

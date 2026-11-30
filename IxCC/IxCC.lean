@@ -633,6 +633,7 @@ import IxCC.Exe.Plain.Kept
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.OptReplay
 import IxCC.Fir.PolyShape
+import IxCC.Fir.ShapeRoute
 import IxCC.Fir.Proof.ArrayLower
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src

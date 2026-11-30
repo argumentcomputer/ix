@@ -1,4 +1,5 @@
 import IxCC.Fir.ShapeInfer
+import IxCC.Fir.ShapeRoute
 import IxCC.Fir.Proof.Unfold
 import IxCC.Fir.Proof.Correct
 import IxCC.Sem.ValModel
@@ -1791,52 +1792,11 @@ private def maxCtorCId (P : Program) : Nat :=
     | .src c => max acc c
     | _ => acc
 
-/-! Collect all pairs of `.src` keys appearing in the same `.case` expression of `c`. -/
-mutual
-
-private def caseGroupsCode : Code → List (List Src.CId) → List (List Src.CId)
-  | .bind _ _ k, acc => caseGroupsCode k acc
-  | .jp _ _ _ b k, acc => caseGroupsCode k (caseGroupsCode b acc)
-  | .case _ alts d, acc =>
-    let ks := alts.filterMap fun a => match a.key with | .src c => some c | _ => none
-    let acc1 := if ks.isEmpty then acc else ks :: acc
-    caseGroupsOpt d (caseGroupsAlts alts acc1)
-  | .jmp .., acc | .ret _, acc | .tcall .., acc | .trap, acc => acc
-
-private def caseGroupsAlts : List Alt → List (List Src.CId) → List (List Src.CId)
-  | [], acc => acc
-  | .mk _ b :: rest, acc => caseGroupsAlts rest (caseGroupsCode b acc)
-
-private def caseGroupsOpt : Option Code → List (List Src.CId) → List (List Src.CId)
-  | none, acc => acc
-  | some c, acc => caseGroupsCode c acc
-
-end
-
-/-- Merge overlapping constructor groups into disjoint inductive equivalence classes. -/
-private def mergeGroup (g : List Src.CId) : List (List Src.CId) → List (List Src.CId)
-  | [] => [g]
-  | h :: rest =>
-    if g.any (fun c => h.contains c) then
-      let merged := g.foldl (fun acc c => if acc.contains c then acc else acc ++ [c]) h
-      mergeGroup merged rest
-    else h :: mergeGroup g rest
-
 /-- Infer a conservative `indOf : Src.CId → Option Src.CId` directly from a `Fir.Program`
-when no `Src.Program` is available (grouping constructors that co-occur in `case` expressions). -/
+when no `Src.Program` is available: `Fir.ShapeRoute.inferIndOf`, which the RC route's shape
+certificate uses too (grouping constructors that co-occur in `case` expressions). -/
 def inferIndOf (P : Program) : Src.CId → Option Src.CId :=
-  let raw := P.funList.foldl (init := []) fun acc (_, fd) => caseGroupsCode fd.body acc
-  let merged := raw.foldl (init := []) fun gs g => mergeGroup g gs
-  let allSrcs := P.ctors.filterMap fun e =>
-    match e.key with
-    | .src c => if isPinnedKey P.known e.key then none else some c
-    | _ => none
-  let full := allSrcs.foldl (init := merged) fun gs c =>
-    if gs.any (·.contains c) then gs else gs ++ [[c]]
-  fun c =>
-    match full.find? (·.contains c) with
-    | some (rep :: _) => some rep
-    | _ => none
+  ShapeRoute.inferIndOf P
 
 /-- Constructor family group for polyvariant specialization. -/
 private structure IndGroup where
