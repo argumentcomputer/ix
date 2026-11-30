@@ -128,6 +128,27 @@ fn open(
   Ok(StagesHandle { stages, broker })
 }
 
+/// `Stages.checkManifest (manifest pin : @& String) : IO String`
+/// Validates the manifest BLAKE3 pin, format, curve, and stage graph before
+/// any output directory is created or modified. Returns the manifest's curve
+/// (`"bn254"` or `"bls12-381"`).
+#[unsafe(no_mangle)]
+extern "C" fn rs_stages_check_manifest(
+  manifest: LeanString<LeanBorrowed<'_>>,
+  pin: LeanString<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let (manifest_path, pin) = (manifest.to_string(), pin.to_string());
+  io(|| {
+    let manifest_path =
+      std::path::absolute(&manifest_path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&manifest_path)
+      .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let base = manifest_path.parent().unwrap_or(Path::new("."));
+    let parsed = Manifest::new(&bytes, &pin, base)?;
+    Ok(LeanString::new(parsed.curve()?.as_str()))
+  })
+}
+
 /// `Stages.open (manifest pin options : @& String) : IO Stages`
 #[unsafe(no_mangle)]
 extern "C" fn rs_stages_open(

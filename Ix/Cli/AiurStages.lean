@@ -45,6 +45,12 @@ export cache. -/
 def Stages : Type := StagesNonempty.type
 instance : Nonempty Stages := StagesNonempty.property
 
+/-- Validates the manifest BLAKE3 pin, format, curve, and stage graph before
+any output directory is created or modified. Returns the manifest's curve
+(`"bn254"` or `"bls12-381"`). -/
+@[extern "rs_stages_check_manifest"]
+opaque Stages.checkManifest (manifest pin : @& String) : IO String
+
 /-- The manifest at `manifest` checked against `pin` (BLAKE3), with
 `options` a JSON object: `root_dir`, `out`, optional `memory_gb`,
 `gpu_lock`, `cache`, `exporter_id`, `exporter_trace`. -/
@@ -128,23 +134,14 @@ def runStages (manifest pin rootDir out : String)
   | .ok summary => return summary
   | .error e => throw e
 
-private def compressionManifestCurve (manifestPath pin : String) : IO String := do
-  let bytes ← IO.FS.readBinFile manifestPath
-  let digest := toString (Address.blake3 bytes)
-  unless digest == pin.toLower do
-    throw (IO.userError s!"stages manifest digest {digest} differs from the pin {pin}")
-  let some text := String.fromUTF8? bytes | throw (IO.userError "invalid UTF-8 in stages manifest")
-  let json ← IO.ofExcept (Lean.Json.parse text)
+/-- `ix compress` publishes the terminal proof, so its manifest must end in a
+PLONK stage; partial manifests belong to `ix compress run-stages`. -/
+private def requireTerminalStage (manifestPath : String) : IO Unit := do
+  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile manifestPath))
   let stages ← IO.ofExcept (json.getObjValAs? (Array Lean.Json) "stages")
   let lastKind := stages.back?.bind fun stage => (stage.getObjValAs? String "kind").toOption
   unless lastKind == some "plonk" do
     throw (IO.userError "compression requires a final plonk stage; use ix compress run-stages for a partial manifest")
-  match json.getObjVal? "curve" with
-  | .error _ | .ok .null => return "bn254"
-  | .ok (.str "bn254") => return "bn254"
-  | .ok (.str "bls12-381") => return "bls12-381"
-  | .ok other =>
-      throw (IO.userError s!"unknown stages manifest curve {other.compress}: expected bn254 or bls12-381")
 
 def runCmd (p : Cli.Parsed) : IO UInt32 := do
   try
@@ -164,8 +161,9 @@ def runCmd (p : Cli.Parsed) : IO UInt32 := do
     return 1
 
 /-- Compress a stored or file-backed aggregate `Ixon.Proof` using the single-process
-Aiur compression stages manifest (`--aiur-stages` / `--aiur-stages-blake3`), running
-full `ClaimPolicy.admit` kernel admission before unpacking `root/` and proving. -/
+Aiur compression stages manifest (`--aiur-stages` / `--aiur-stages-blake3`), validating
+the manifest BLAKE3 pin and running full `ClaimPolicy.admit` kernel admission before
+writing the raw inputs to `<out>/aiur-root/` and proving. -/
 def runOnProof (p : Cli.Parsed) : IO UInt32 := do
   try
     let req (name : String) : IO String := do
@@ -173,12 +171,13 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
       return f.as! String
     let manifest ← req "aiur-stages"
     let pin ← req "aiur-stages-blake3"
-    for flag in #["stark-128", "stark-128-zk", "compact", "groth16", "dev-kzg-srs", "dev-final-srs"] do
+    for flag in #["stark-128", "stark-128-zk", "compact", "aiur-shrinker", "groth16", "dev-kzg-srs", "dev-final-srs"] do
       if p.hasFlag flag then
         throw (IO.userError s!"--{flag} cannot be combined with --aiur-stages")
     if Ix.Cli.AiurCompression.selected p then
       throw (IO.userError "--aiur-stages cannot be combined with --aiur-gl or --aiur-chain")
-    let curve ← compressionManifestCurve manifest pin
+    let curve ← Stages.checkManifest manifest pin
+    requireTerminalStage manifest
     if p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
       let requested ← IO.ofExcept (Ix.Cli.CompressCmd.resolveCurve p)
       if requested != curve then
@@ -201,7 +200,9 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
       { out := (p.flag? "out").map (·.as! String) } addr
     if p.hasFlag "fresh" then
       Ix.Cli.AiurCompression.resetOutput out
-    let rootDir : System.FilePath := System.FilePath.mk out / "root"
+    -- Raw inputs go to `<out>/aiur-root/` so that a normalized root checkpoint
+    -- in `<out>/root/`, which `ix compress` reuses, is never overwritten.
+    let rootDir : System.FilePath := System.FilePath.mk out / "aiur-root"
     IO.FS.createDirAll rootDir
     IO.FS.writeBinFile (rootDir / "root-vk.bin") vk
     IO.FS.writeBinFile (rootDir / "root-claims.bin") statement

@@ -438,6 +438,94 @@ theorem packedPolicy_digest_binds_or_collision {p₁ p₂ : PackedPolicy}
   · exact Or.inr (PackedPolicy.encode_injective hp₁ hp₂ henc)
   · exact Or.inl ⟨henc, hdig⟩
 
+/-! ### Curve-Parameterized `IXAUKG01` Widths (BN254 & BLS12-381) -/
+
+/-- Supported outer pairing curve targets for the Aiur compression pipeline. -/
+inductive OuterPairingCurve where
+  | bls12381
+  | bn254
+  deriving DecidableEq, Repr
+
+/-- Curve-specific pairing-anchor pair width in bytes (`2 × 64 = 128` for BN254,
+`2 × 96 = 192` for BLS12-381), matching `KzgCurve::G2_PAIR_COMPRESSED_BYTES`
+(`crates/proof-compression/src/aiur_backend.rs`). -/
+def OuterPairingCurve.anchorBytes : OuterPairingCurve → Nat
+  | .bn254 => 128
+  | .bls12381 => 192
+
+/-- Curve-specific `IXAUKG01` `PackedPolicy` wire length (`208` for BN254, `272` for BLS12-381),
+matching `8 + C::G2_PAIR_COMPRESSED_BYTES + 32 + 4 + 32 + 4` in `compress_bn.rs`. -/
+def OuterPairingCurve.policyBytes (c : OuterPairingCurve) : Nat :=
+  8 + c.anchorBytes + 32 + 4 + 32 + 4
+
+/-- Curve-specific narrow `CompressNarrowFixed::step_v1` claim width
+(`17 + 4 = 21` for BN254, `17 + 6 = 23` for BLS12-381). -/
+def OuterPairingCurve.narrowClaimWords : OuterPairingCurve → Nat
+  | .bn254 => 21
+  | .bls12381 => 23
+
+/-- Curve-specific scalar field modulus (`Fr`). -/
+def OuterPairingCurve.scalarModulus : OuterPairingCurve → Nat
+  | .bn254 => bn254FrModulus
+  | .bls12381 => bls12381FrModulus
+
+/-- Curve-parameterized well-formedness of a `PackedPolicy`: exact anchor width (`128` B for BN254,
+`192` B for BLS12-381), 32-byte key digests, and `u32` entry bounds. -/
+def PackedPolicy.WellFormedFor (curve : OuterPairingCurve) (p : PackedPolicy) : Prop :=
+  p.anchors.length = curve.anchorBytes ∧
+  p.glKeyDigest.length = 32 ∧
+  p.glEntry < 2 ^ 32 ∧
+  p.narrowKeyDigest.length = 32 ∧
+  p.narrowEntry < 2 ^ 32
+
+/-- `PackedPolicy.WellFormed` is exactly the BN254 instance of `PackedPolicy.WellFormedFor`. -/
+theorem PackedPolicy.wellFormed_iff_wellFormedFor_bn254 {p : PackedPolicy} :
+    p.WellFormed ↔ p.WellFormedFor .bn254 :=
+  Iff.rfl
+
+theorem PackedPolicy.encode_length_for {curve : OuterPairingCurve} {p : PackedPolicy}
+    (hp : p.WellFormedFor curve) : p.encode.length = curve.policyBytes := by
+  obtain ⟨ha, hgl, _, hnr, _⟩ := hp
+  have hm : packedPolicyMagic.length = 8 := rfl
+  unfold PackedPolicy.encode OuterPairingCurve.policyBytes
+  simp only [List.length_append, hm, ha, hgl, hnr, encodeU32LE_length] <;> omega
+
+theorem PackedPolicy.encode_length_bls12381 {p : PackedPolicy} (hp : p.WellFormedFor .bls12381) :
+    p.encode.length = 272 :=
+  (PackedPolicy.encode_length_for hp).trans rfl
+
+/-- Exact injectivity of the curve-specific `IXAUKG01` `PackedPolicy` wire format
+(`208` B for BN254, `272` B for BLS12-381). -/
+theorem PackedPolicy.encode_injective_for {curve : OuterPairingCurve} {p₁ p₂ : PackedPolicy}
+    (hp₁ : p₁.WellFormedFor curve) (hp₂ : p₂.WellFormedFor curve) (heq : p₁.encode = p₂.encode) :
+    p₁ = p₂ := by
+  obtain ⟨ha₁, hgl₁, hgle₁, hnr₁, hnre₁⟩ := hp₁
+  obtain ⟨ha₂, hgl₂, hgle₂, hnr₂, hnre₂⟩ := hp₂
+  unfold PackedPolicy.encode at heq
+  simp only [List.append_assoc] at heq
+  have h1 := List.append_cancel_left heq
+  have ⟨hanc, h2⟩ := List.append_inj h1 (ha₁.trans ha₂.symm)
+  have ⟨hgl, h3⟩ := List.append_inj h2 (hgl₁.trans hgl₂.symm)
+  have ⟨hgle_enc, h4⟩ := List.append_inj h3 (by simp [encodeU32LE_length])
+  have ⟨hnr, hnre_enc⟩ := List.append_inj h4 (hnr₁.trans hnr₂.symm)
+  have hgle := encodeU32LE_injective hgle₁ hgle₂ hgle_enc
+  have hnre := encodeU32LE_injective hnre₁ hnre₂ hnre_enc
+  cases p₁; cases p₂
+  simp only at hanc hgl hgle hnr hnre
+  subst hanc; subst hgl; subst hgle; subst hnr; subst hnre
+  rfl
+
+/-- Equal `PackedPolicy` digests (for a given curve) either prove identical
+`(anchors, glKeyDigest, glEntry, narrowKeyDigest, narrowEntry)` or exhibit a concrete BLAKE3
+collision. -/
+theorem packedPolicy_digest_binds_for_or_collision {curve : OuterPairingCurve}
+    {p₁ p₂ : PackedPolicy}
+    (hp₁ : p₁.WellFormedFor curve) (hp₂ : p₂.WellFormedFor curve) (hdig : p₁.digest = p₂.digest) :
+    Blake3Collision p₁.encode p₂.encode ∨ p₁ = p₂ := by
+  by_cases henc : p₁.encode = p₂.encode
+  · exact Or.inr (PackedPolicy.encode_injective_for hp₁ hp₂ henc)
+  · exact Or.inl ⟨henc, hdig⟩
+
 /-! ## 4. Stage Manifest (`ix-aiur-stages-v1`) Pinning & Chain Key Integrity -/
 
 /-- Exact manifest format string enforced by `stages.rs:56,116`. -/

@@ -3,6 +3,7 @@ import MultiStark.Program
 import MultiStark.CompressGL
 import MultiStark.BN.KzgPackedTerminal
 import MultiStark.CompressFinal
+import Aiur.Library.Field.BLS12381.Prime
 import Ix.Cert.AiurCompression.StatementBinding
 import Ix.Cert.Aggr.Shapes
 
@@ -1080,5 +1081,86 @@ theorem validateFinalNarrowConfig_rejects_wrong_header_width
     validateFinalNarrowConfig cfg headers ≠ .ok () := by
   intro hok
   exact hwidth (validateFinalNarrowConfig_ok_spec hok).headers_cover_step_v1
+
+/-! ### Curve-Parameterized Narrow-Terminal Configuration Validation (BN254 & BLS12-381) -/
+
+/-- Curve-parameterized pure configuration & keyed-claim-header validator mirroring
+`MultiStark/MultiStark/CompressFinalNarrow.lean` (`128` B anchors, `21` words, BN254 `Fr`) and
+`MultiStark/MultiStark/CompressFinalNarrowBLS.lean` (`192` B anchors, `23` words, BLS12-381 `Fr`). -/
+def validateFinalNarrowConfigWith (anchorBytes scalarMod claimWords : Nat)
+    (cfg : MultiStark.Final.Configuration) (headers : List NarrowClaimHeader) :
+    Except String Unit := do
+  unless cfg.policyDigest.length == 8 && cfg.policyDigest.all (· < 2 ^ 32) do
+    throw "final policy digest requires eight u32 words"
+  unless cfg.anchors.length == anchorBytes && cfg.anchors.all (· < 256) do
+    throw "final pairing anchors have wrong length or non-byte values"
+  unless 2 ≤ cfg.minStage && cfg.minStage == cfg.maxStage && cfg.maxStage < 2 ^ 32 do
+    throw "the narrow terminal follows one fixed narrow stage"
+  unless headers.length != 0 && headers.all (fun h => h.tag < scalarMod &&
+      h.key < scalarMod && h.values != 0) do
+    throw "invalid narrow claim headers"
+  unless (headers.map (·.values)).sum == claimWords do
+    throw "narrow claim headers must cover the step_v1 call"
+  return ()
+
+/-- Pure BLS12-381 configuration validator (`192` B anchors, BLS12-381 `Fr`, `23`-word
+`step_v1` claim), mirroring `MultiStark/MultiStark/CompressFinalNarrowBLS.lean`. -/
+abbrev validateFinalNarrowConfigBLS (cfg : MultiStark.Final.Configuration)
+    (headers : List NarrowClaimHeader) : Except String Unit :=
+  validateFinalNarrowConfigWith 192 Aiur.Library.Field.BLS12381.modulus 23 cfg headers
+
+/-- Curve-parameterized validated export-time configuration invariants for the narrow terminal. -/
+structure FinalNarrowConfigValidWith (anchorBytes scalarMod claimWords : Nat)
+    (cfg : MultiStark.Final.Configuration) (headers : List NarrowClaimHeader) : Prop where
+  policyDigest_len : cfg.policyDigest.length = 8
+  policyDigest_u32 : ∀ w ∈ cfg.policyDigest, w < 2 ^ 32
+  anchors_len : cfg.anchors.length = anchorBytes
+  anchors_u8 : ∀ b ∈ cfg.anchors, b < 256
+  minStage_ge_two : 2 ≤ cfg.minStage
+  single_stage : cfg.minStage = cfg.maxStage
+  maxStage_u32 : cfg.maxStage < 2 ^ 32
+  headers_nonempty : headers.length ≠ 0
+  headers_bounds : ∀ h ∈ headers,
+    h.tag < scalarMod ∧ h.key < scalarMod ∧ h.values ≠ 0
+  headers_cover_step_v1 : (headers.map (·.values)).sum = claimWords
+
+/-- Validated export-time configuration invariants for BLS12-381 `CompressFinalNarrowBLS`. -/
+abbrev FinalNarrowConfigValidBLS (cfg : MultiStark.Final.Configuration)
+    (headers : List NarrowClaimHeader) : Prop :=
+  FinalNarrowConfigValidWith 192 Aiur.Library.Field.BLS12381.modulus 23 cfg headers
+
+/-- Soundness of `validateFinalNarrowConfigWith` for any curve parameters. -/
+theorem validateFinalNarrowConfigWith_ok_spec {anchorBytes scalarMod claimWords : Nat}
+    {cfg : MultiStark.Final.Configuration} {headers : List NarrowClaimHeader}
+    (hok : validateFinalNarrowConfigWith anchorBytes scalarMod claimWords cfg headers = .ok ()) :
+    FinalNarrowConfigValidWith anchorBytes scalarMod claimWords cfg headers := by
+  unfold validateFinalNarrowConfigWith at hok
+  obtain ⟨hpolT, hok⟩ := except_guard_ok hok
+  obtain ⟨hancT, hok⟩ := except_guard_ok hok
+  obtain ⟨hstgT, hok⟩ := except_guard_ok hok
+  obtain ⟨hhdrT, hok⟩ := except_guard_ok hok
+  obtain ⟨hsumT, _⟩ := except_guard_ok hok
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    bne_iff_ne] at hpolT hancT hstgT hhdrT hsumT
+  exact ⟨hpolT.1, hpolT.2, hancT.1, hancT.2, hstgT.1.1, hstgT.1.2, hstgT.2,
+    hhdrT.1, fun h hh => ⟨(hhdrT.2 h hh).1.1, (hhdrT.2 h hh).1.2, (hhdrT.2 h hh).2⟩, hsumT⟩
+
+/-- Soundness of BLS12-381 `validateFinalNarrowConfigBLS`. -/
+theorem validateFinalNarrowConfigBLS_ok_spec {cfg : MultiStark.Final.Configuration}
+    {headers : List NarrowClaimHeader}
+    (hok : validateFinalNarrowConfigBLS cfg headers = .ok ()) :
+    FinalNarrowConfigValidBLS cfg headers :=
+  validateFinalNarrowConfigWith_ok_spec (anchorBytes := 192)
+    (scalarMod := Aiur.Library.Field.BLS12381.modulus) (claimWords := 23) hok
+
+/-- Constructive rejection: `validateFinalNarrowConfigBLS` rejects any anchor width `≠ 192`
+(e.g. a BN254 128-byte anchor list) and any header width `≠ 23` (e.g. a BN254 21-word header). -/
+theorem validateFinalNarrowConfigBLS_rejects_wrong_widths
+    (cfg : MultiStark.Final.Configuration) (headers : List NarrowClaimHeader) :
+    (cfg.anchors.length ≠ 192 → validateFinalNarrowConfigBLS cfg headers ≠ .ok ()) ∧
+    ((headers.map (·.values)).sum ≠ 23 → validateFinalNarrowConfigBLS cfg headers ≠ .ok ()) :=
+  ⟨fun hne hok => hne (FinalNarrowConfigValidWith.anchors_len (validateFinalNarrowConfigBLS_ok_spec hok)),
+   fun hne hok =>
+    hne (FinalNarrowConfigValidWith.headers_cover_step_v1 (validateFinalNarrowConfigBLS_ok_spec hok))⟩
 
 end Ix.Cert.AiurCompression

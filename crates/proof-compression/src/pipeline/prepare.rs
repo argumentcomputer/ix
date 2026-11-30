@@ -22,13 +22,12 @@ use super::{
   storage::Manifest,
   verifying_keys, wrap,
 };
-use crate::kzg::curve::{Bls12381, Bn254, Curve, KzgCurve};
+use crate::kzg::{
+  curve::{Bls12381, Bn254, Curve, KzgCurve},
+  srs::ignition::IGNITION_SRS_SHA256,
+};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
-
-/// SHA-256 of the released Ignition SRS file.
-pub(super) const IGNITION_SRS_SHA256: &str =
-  "06db33d8aa83291237aec6b8fa74752d3d4a516db0bb1221f4a554e8f8510a93";
 
 fn sha256_file(path: &Path) -> Result<[u8; 32]> {
   let mut file = fs::File::open(path)?;

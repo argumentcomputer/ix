@@ -73,6 +73,14 @@ use std::{
   time::Instant,
 };
 
+fn modulus_decimal<C: AiurCurve>() -> String {
+  use ark_ff::BigInteger;
+  num_bigint::BigUint::from_bytes_le(
+    &<C::Fr as ark_ff::PrimeField>::MODULUS.to_bytes_le(),
+  )
+  .to_string()
+}
+
 /// An exported v2 layout, not yet validated.
 pub struct Layout<C: AiurCurve = Bn254Curve> {
   pub out: Value,
@@ -213,6 +221,20 @@ impl<C: AiurCurve> Layout<C> {
     .map_err(|e| e.to_string())?;
     if out["format"] != "ix-tiling-v2-layout-1" {
       return Err("not a v2 tiling layout".into());
+    }
+    if let Some(field) = out.get("field").filter(|v| !v.is_null())
+      && field.as_str() != Some(C::NAME)
+    {
+      return Err(format!(
+        "v2 tiling layout field {field} differs from expected {}",
+        C::NAME
+      ));
+    }
+    if let Some(modulus) = out.get("modulus").filter(|v| !v.is_null()) {
+      let expected = modulus_decimal::<C>();
+      if modulus.as_str() != Some(expected.as_str()) {
+        return Err(format!("the v2 tiling layout is not over {}", C::NAME));
+      }
     }
     Ok(Self { out, fixed_rows, fixed_width, fixed, tables })
   }
@@ -566,6 +588,8 @@ impl<F: AiurField> Backend<'_, '_, '_, F> {
       .collect();
     let out = json!({
       "format": "ix-tiling-v2-layout-1",
+      "field": F::Curve::NAME,
+      "modulus": modulus_decimal::<F::Curve>(),
       "width": w,
       "shards": self.shards,
       "caps": self.order.iter().map(|&f| self.per_shard[f]).collect::<Vec<_>>(),
@@ -1331,5 +1355,119 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
       "narrow_circuit_equal": narrow_same,
       "compact_circuit_equal": compact_same,
     }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{kzg::curve::Bls12381 as Bls12381Curve, test_support::TempDir};
+  use ark_ff::PrimeField as ArkPrimeField;
+
+  #[test]
+  fn bls12_381_layout_parses_values_above_bn254_modulus() {
+    let dir = TempDir::new("template-v2-bls12-381-ixtlfx01");
+    let bn_mod =
+      ark_bls12_381::Fr::from_bigint(ark_bn254::Fr::MODULUS).unwrap();
+    let above_bn = CurveScalar::<Bls12381Curve>::new(
+      bn_mod + ark_bls12_381::Fr::from(42u64),
+    );
+    let values = vec![
+      CurveScalar::<Bls12381Curve>::ZERO,
+      CurveScalar::<Bls12381Curve>::ONE,
+      above_bn,
+      CurveScalar::<Bls12381Curve>::NEG_ONE,
+    ];
+
+    let fixed_path = dir.join("fixed.bin");
+    let tables_path = dir.join("tables.bin");
+    let layout_path = dir.join("layout.json");
+    write_fixed(&fixed_path, 2, 2, &values).unwrap();
+    let block_bytes = std::fs::read(&fixed_path).unwrap();
+    std::fs::write(&tables_path, &block_bytes).unwrap();
+    std::fs::write(
+      &layout_path,
+      serde_json::to_vec(&json!({
+        "format": "ix-tiling-v2-layout-1",
+        "field": "bls12-381",
+        "modulus": modulus_decimal::<Bls12381Curve>(),
+      }))
+      .unwrap(),
+    )
+    .unwrap();
+
+    let ((rows, width, decoded), used) =
+      read_block_for::<Bls12381Curve>(&block_bytes).unwrap();
+    assert_eq!((rows, width, used), (2, 2, block_bytes.len()));
+    assert_eq!(decoded, values);
+    assert!(read_block_for::<Bn254Curve>(&block_bytes).is_err());
+
+    let layout = Layout::<Bls12381Curve>::load_export_for(
+      &layout_path,
+      &fixed_path,
+      Some(&tables_path),
+      4,
+    )
+    .unwrap();
+    assert_eq!(layout.fixed_rows, 2);
+    assert_eq!(layout.fixed_width, 2);
+    assert_eq!(layout.fixed, values);
+    assert_eq!(layout.tables.len(), 1);
+    assert_eq!(layout.tables[0], (2, 2, values));
+
+    assert!(Layout::<Bn254Curve>::load(&layout_path, &fixed_path).is_err());
+
+    let graph_json = json!({
+      "width": 1,
+      "fixed_width": 0,
+      "nodes": [["const", decimal_for::<Bls12381Curve>(above_bn)]],
+      "zeros": [0],
+      "lookups": [],
+    });
+    let g = Graph::<Bls12381Curve>::parse(&graph_json).unwrap();
+    assert!(matches!(g.nodes[0], Node::Const(v) if v == above_bn));
+    assert!(Graph::<Bn254Curve>::parse(&graph_json).is_err());
+  }
+
+  #[test]
+  fn layout_field_and_modulus_must_match_the_curve() {
+    let dir = TempDir::new("template-v2-layout-field");
+    let fixed_path = dir.join("fixed.bin");
+    let values = vec![CurveScalar::<Bn254Curve>::ONE; 2];
+    write_fixed(&fixed_path, 1, 2, &values).unwrap();
+    let write = |name: &str, out: Value| {
+      let path = dir.join(name);
+      std::fs::write(&path, serde_json::to_vec(&out).unwrap()).unwrap();
+      path
+    };
+    let unlabeled = write(
+      "unlabeled.json",
+      json!({
+        "format": "ix-tiling-v2-layout-1",
+      }),
+    );
+    assert!(Layout::<Bn254Curve>::load(&unlabeled, &fixed_path).is_ok());
+    let bn = write(
+      "bn254.json",
+      json!({
+        "format": "ix-tiling-v2-layout-1",
+        "field": "bn254",
+        "modulus": modulus_decimal::<Bn254Curve>(),
+      }),
+    );
+    assert!(Layout::<Bn254Curve>::load(&bn, &fixed_path).is_ok());
+    assert!(
+      Layout::<Bls12381Curve>::load_for(&bn, &fixed_path).is_err(),
+      "a BN254 layout must not load as BLS12-381"
+    );
+    let wrong_modulus = write(
+      "wrong-modulus.json",
+      json!({
+        "format": "ix-tiling-v2-layout-1",
+        "field": "bn254",
+        "modulus": modulus_decimal::<Bls12381Curve>(),
+      }),
+    );
+    assert!(Layout::<Bn254Curve>::load(&wrong_modulus, &fixed_path).is_err());
   }
 }
