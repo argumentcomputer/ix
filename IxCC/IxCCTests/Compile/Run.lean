@@ -28,6 +28,9 @@ and that it is the compiler the command line already runs:
   projection (`Claim.legacy`). So the developer path loses nothing. `compile` runs the
   verifier's seed-closure check itself, so the verifier accepts every packaged file; were it
   to refuse one, `--embed-cert` (which runs it before writing) would exit 3 and write nothing.
+* **The timed mirror.** For every K1 case, `Compile.Timed.check` (what the command line runs
+  in place of `Compile.check` under `IXCC_STAGE_TIMES`, here with the replay's breakdown)
+  returns the same certificate text, object, policy and note, or the same refusal.
 * **Not like for like, reported and not required equal**: the command line with the
   fixture's `--equations` sidecar and its root's name. The hints then come from the
   sidecar instead of the environment, and the root has another name.
@@ -242,6 +245,8 @@ structure Counts where
   sidecarSame : Nat := 0
   sidecarDiffers : Nat := 0
   sidecarOnlyOne : Nat := 0
+  /-- Compared with the command line's timed mirror (`Compile.Timed.check`). -/
+  timed : Nat := 0
 
 /-- One case under one option set: twice here, once in the other process, and
 against the command line. -/
@@ -263,6 +268,21 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
   if a.error.isEmpty then n.modify fun k => { k with compiled := k.compiled + 1 }
   else n.modify fun k => { k with refused := k.refused + 1 }
   IO.println s!"  {tag}: {a.describe} ({t1 - t0} ms, again {t2 - t1} ms)"
+  -- the command line's timed mirror (`IXCC_STAGE_TIMES`, with the replay's breakdown) returns
+  -- what `Compile.check` returns
+  if withChild && withEmbed then
+    let lines ← IO.mkRef (0 : Nat)
+    let S := Compile.Timed.stagesWith (fun _ => lines.modify (· + 1)) true
+    let timed ← (Compile.Timed.check S true bytes c.target opts).run
+    let same := match timed, Compile.check bytes c.target opts with
+      | .ok x, .ok y =>
+        x.cert == y.cert && x.replay.artifact.object == y.replay.artifact.object &&
+          x.policy == y.policy && x.note == y.note
+      | .error e, .error e' => e.render == e'.render
+      | _, _ => false
+    expect r same s!"{tag}: Compile.Timed.check (IXCC_STAGE_TIMES) differs from Compile.check"
+    expect r ((← lines.get) > 0) s!"{tag}: Compile.Timed.check reported no stage"
+    n.modify fun k => { k with timed := k.timed + 1 }
   -- the claim's digest is the file's
   if let .ok out := first then
     expect r (Ixon.Address.blake3Pure out.exe == out.claim.exe) s!"{tag}: the claim's digest is not the executable's"
@@ -480,6 +500,7 @@ def run (args : List String) : IO UInt32 := do
     {k.children} repeated in another process and environment, {k.cli} compared with the command line \
     (executable, object digest, certificate text), {k.embedded} packaged and compared with --embed-cert"
   IO.println s!"  verify-exe on the {k.embedded} packaged files: {k.verified} accepted with the claim's projection"
+  IO.println s!"  the timed mirror (IXCC_STAGE_TIMES): {k.timed} compiles return what Compile.check returns"
   IO.println s!"  the seed-closure check: {k.seedClosureRefused} compiles refused there \
     ({k.cliWithoutSeedClosure} of which the command line compiles without --embed-cert)"
   IO.println s!"  not like for like (sidecar hints, the root's name): {k.sidecarSame} executables equal, \

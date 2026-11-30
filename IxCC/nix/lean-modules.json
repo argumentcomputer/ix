@@ -7636,7 +7636,8 @@
     "IxCC.Cfg.Rc.Public",
     "IxCC.Cfg.Rc.ArrayPublic",
     "IxCC.Cfg.Rc.Scoped",
-    "IxCC.Recheck.Run"]},
+    "IxCC.Recheck.Run",
+    "IxCC.Recheck.JsonFlat"]},
   "IxCC.Recheck.Rc.RawReplay":
   {"path": "IxCC/Recheck/Rc/RawReplay.lean",
    "imports":
@@ -7886,6 +7887,9 @@
   "IxCC.Recheck.Linked":
   {"path": "IxCC/Recheck/Linked.lean",
    "imports": ["IxCC.Recheck.Run", "IxCC.X86.Linked"]},
+  "IxCC.Recheck.JsonFlat":
+  {"path": "IxCC/Recheck/JsonFlat.lean",
+   "imports": ["Lean.Data.Json.Basic", "Lean.Data.Json.FromToJson"]},
   "IxCC.Recheck.Json":
   {"path": "IxCC/Recheck/Json.lean",
    "imports":
@@ -8840,6 +8844,8 @@
     "IxCC.Recheck.Rc.Bytes",
     "IxCC.Ixon.PureHash",
     "IxCC.CompileClaim.Closure"]},
+  "IxCC.Compile.Timed":
+  {"path": "IxCC/Compile/Timed.lean", "imports": ["IxCC.Compile"]},
   "IxCC.Compile.Proof":
   {"path": "IxCC/Compile/Proof.lean",
    "imports": ["IxCC.Compile", "IxCC.Compiler.Proof"]},
@@ -8859,6 +8865,7 @@
    "imports":
    ["IxCC.Recheck",
     "IxCC.Compile",
+    "IxCC.Compile.Timed",
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Src.AutoHints",
     "IxCC.Anf.Print",
@@ -11238,6 +11245,7 @@
     "IxCC.Recheck.Proof.Sound",
     "IxCC.Recheck.Linked",
     "IxCC.Recheck.Rc.Produce",
+    "IxCC.Recheck.JsonFlat",
     "IxCC.Recheck.Rc.Linked",
     "IxCC.Recheck.Rc.Bytes",
     "IxCC.X86.DriverSession",
@@ -11249,6 +11257,7 @@
     "IxCC.Compile",
     "IxCC.Compile.Proof",
     "IxCC.Compile.Admitted",
+    "IxCC.Compile.Timed",
     "IxCC.CompileClaim",
     "IxCC.Ring0",
     "IxCC.Exe",

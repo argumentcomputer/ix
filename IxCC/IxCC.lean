@@ -513,6 +513,7 @@ import IxCC.Recheck.Proof.RunFir
 import IxCC.Recheck.Proof.Sound
 import IxCC.Recheck.Linked
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.JsonFlat
 import IxCC.Recheck.Rc.Linked
 import IxCC.Recheck.Rc.Bytes
 import IxCC.X86.DriverSession
@@ -524,6 +525,7 @@ import IxCC.Cli
 import IxCC.Compile
 import IxCC.Compile.Proof
 import IxCC.Compile.Admitted
+import IxCC.Compile.Timed
 import IxCC.CompileClaim
 import IxCC.Ring0
 import IxCC.Exe

@@ -1,5 +1,6 @@
 import IxCC.Recheck
 import IxCC.Compile
+import IxCC.Compile.Timed
 import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
 import IxCC.Anf.Print
@@ -92,6 +93,13 @@ first-order signature discovery does not support the result type).
 the closure's envelope, constant root and role table address, the certified
 kernel's acceptance (records and tier constants), timings, sizes and the
 allocation outcomes, then each of the producer's word hints in full.
+
+With the environment variable `IXCC_STAGE_TIMES` set (not `0`), the default path runs
+`Compile.Timed.check`, `Compile.check`'s timed mirror, and writes each stage's wall time on
+standard error as the stage ends (`stage <ms> ms <label>`), with size notes (`note …`), and the
+times of building the executable and of `--embed-cert`'s verifier; `2` also writes a line as each
+stage starts and times the plain-RC replay's steps (once more, diagnosis only). Standard output,
+the files written and the exit status are unchanged.
 
 When the program reaches a pinned primitive word operation at run time without a word entry
 (`Src.Table.wordHints`; it then runs the operation's reference body), `compile` prints one line
@@ -946,6 +954,29 @@ def compileOutcome (e : Err) : Outcome :=
 def compileStep {α : Type} (x : Unit → Except Err α) : ExceptT Failure IO α :=
   ExceptT.adapt (fun e => { outcome := compileOutcome e, err := e }) (lift x)
 
+/-- `Compile.check` on the default path: the pure function, or with `IXCC_STAGE_TIMES` set
+(`level = some deep`) its timed mirror `Compile.Timed.check`, which returns the same value and
+writes each stage's time on standard error. -/
+def checkStep (level : Option Bool) (bytes : ByteArray) (target : Ixon.Address)
+    (opts : Compile.Options) : ExceptT Failure IO Compile.Checked :=
+  match level with
+  | none => compileStep fun _ => Compile.check bytes target opts
+  | some deep => ExceptT.adapt (fun e => { outcome := compileOutcome e, err := e })
+      (Compile.Timed.check (Compile.Timed.timedStages deep) deep bytes target opts)
+
+/-- A step of the default path, its wall time on standard error when `IXCC_STAGE_TIMES` is set
+(`level`); the step itself unchanged. -/
+def stageTimed {α : Type} (level : Option Bool) (label : String) (x : ExceptT Failure IO α) :
+    ExceptT Failure IO α :=
+  match level with
+  | none => x
+  | some _ => do
+    let t0 ← IO.monoNanosNow
+    let a ← x
+    let t1 ← IO.monoNanosNow
+    Compile.Timed.line s!"stage {Compile.Timed.msText (t1 - t0)} ms {label}"
+    pure a
+
 /-- The policy line `--rc auto` prints: the reason plain RC was refused (`Checked.note`), or the
 policy compiled under. -/
 def policyLine (c : Compile.Checked) : String :=
@@ -1013,8 +1044,9 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   let opts : Compile.Options :=
     { rc := o.rc.toCompile, kind := if o.machine then .machine else .plain, layout := o.layout
       kernelLimits := limits, name }
+  let level ← Compile.Timed.level?
   let t0 ← IO.monoMsNow
-  let c ← compileStep fun _ => Compile.check bytes target opts
+  let c ← checkStep level bytes target opts
   let tCheck := (← IO.monoMsNow) - t0
   if let some l := Src.Table.wordHintLine c.wordHints then IO.eprintln l
   let a := c.replay.artifact
@@ -1022,9 +1054,10 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   let mut stdout : Array String := #[]
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let some f := o.exe then
-    let out ← compileStep fun _ => Compile.build target opts c
+    let out ← stageTimed level "build (executable)" (compileStep fun _ => Compile.build target opts c)
     let (exeBytes, certInfo?) ← if o.embedCert then do
-        let (file, paySz, claim) ← embedOutput bytes opts c out limits
+        let (file, paySz, claim) ← stageTimed level "embed-cert (trailer, executable verifier)"
+          (embedOutput bytes opts c out limits)
         pure (file, some (paySz, claim))
       else pure (out.exe, none)
     outputs := outputs.push { path := f, bytes := exeBytes, executable := true }

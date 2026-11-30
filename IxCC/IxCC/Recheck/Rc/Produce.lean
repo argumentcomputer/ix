@@ -384,42 +384,87 @@ structure ProducedFir where
   /-- The word hints after admission (`Src.Table.wordHints`, stage W1). -/
   wordHints : Array Src.Diag := #[]
 
-/-- Run the front-end (`Table.build`, the kernel annotator, `Recheck.annotation`,
-`Src.admit`), `Lam.erase`, `Anf.Pipeline.produce`, the closures step
-(`Recheck.closuresOf`) and `Fir.lower` once. -/
-def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := do
+/-! ## Stage runners
+
+The producer below is written once over a *stage runner*: how it runs each of its pure
+stages. `Stages.pure` evaluates the stage, so the producer is the pure function
+(`produceFir`, `finishPlainRcCert`, …); the command line's timed runner
+(`IxCC.Compile.Timed`, `IXCC_STAGE_TIMES`) also reports each stage's wall time and the
+sizes the producer notes. A stage's value is the result under every runner. -/
+
+/-- How the producer runs a pure stage (`run label x`: the value of `x ()`) and where its
+size notes go (`note`). -/
+structure Stages (m : Type → Type) where
+  run : {α : Type} → String → (Unit → Except Err α) → m α
+  note : (Unit → String) → m Unit
+
+/-- The pure stage runner: each stage is evaluated, and notes are dropped. -/
+@[inline] def Stages.pure : Stages (Except Err) where
+  run _ x := x ()
+  note _ := .ok ()
+
+/-- A summary of a Fir program's size for the stage notes. -/
+def firSizeNote (P : Fir.Program) : String :=
+  let sizes := P.funList.map (·.2.body.size)
+  s!"Fir: {P.size} functions, {sizes.foldl (· + ·) 0} nodes, largest {sizes.foldl max 0}"
+
+/-- A summary of an Xv program's size for the stage notes. -/
+def xvSizeNote (xv : Xv.VProgram) : String :=
+  let blocks := xv.funcs.foldl (fun n f => n + f.blocks.size) 0
+  let insts := xv.funcs.foldl (fun n f => n + f.blocks.foldl (fun m b => m + b.body.size + 1) 0) 0
+  let widest := xv.funcs.foldl (fun n f => max n f.blocks.size) 0
+  let longest := xv.funcs.foldl (fun n f => max n (f.blocks.foldl (fun m b => m + b.body.size + 1) 0)) 0
+  s!"Xv: {xv.funcs.size} functions, {blocks} blocks, {insts} instructions; \
+    at most {widest} blocks and {longest} instructions in a function"
+
+section
+variable {m : Type → Type} [Monad m] [MonadExceptOf Err m]
+
+/-- `produceFir` over a stage runner. -/
+def produceFirM (S : Stages m) (cfg : Config) (inp : Recheck.Input) : m ProducedFir := do
   let P := inp.program
-  let (table, tableDiags, tableStats) := Src.Table.build cfg.table P inp.hints.proposals
+  let (table, tableDiags, tableStats) ← S.run "front: table.build" fun _ =>
+    .ok (Src.Table.build cfg.table P inp.hints.proposals)
   let p0 := { P with table }
-  (Src.Table.validate cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
-  let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
-    { stage := .relevance, code := "relevance-oracle", message := m }
-  let (src, checked) ← match Src.Recheck.annotation p0 ann with
-    | .ok r => pure r
-    | .error (.install m) => throw { stage := .relevance, code := "relevance-S1", message := m }
+  S.run "front: table.validate" fun _ =>
+    (Src.Table.validate cfg.table p0).mapError fun msg => { stage := .table, code := "table.entry", message := msg }
+  let ann ← S.run "front: annotate" fun _ => (inp.kernel.annotateChecked p0).mapError fun msg =>
+    { stage := .relevance, code := "relevance-oracle", message := msg }
+  let (src, checked) ← S.run "front: annotation" fun _ => match Src.Recheck.annotation p0 ann with
+    | .ok r => .ok r
+    | .error (.install msg) => .error { stage := .relevance, code := "relevance-S1", message := msg }
     | .error (.relevance errs) =>
-      throw { stage := .relevance, code := s!"relevance-{(errs[0]?.map (·.rule)).getD "S1"}"
-              message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p0)) }
-    | .error (.table m) => throw { stage := .table, code := "table.entry", message := m }
-  let adm ← match Src.admit src (Recheck.sidecarName inp.hints) cfg.admit with
-    | .ok adm => pure adm
+      .error { stage := .relevance, code := s!"relevance-{(errs[0]?.map (·.rule)).getD "S1"}"
+               message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p0)) }
+    | .error (.table msg) => .error { stage := .table, code := "table.entry", message := msg }
+  let adm ← S.run "front: admit" fun _ => match Src.admit src (Recheck.sidecarName inp.hints) cfg.admit with
+    | .ok adm => .ok adm
     | .error diags =>
       let d := diags[0]?.getD (Src.Diag.of "admit" "rejected")
-      throw { Err.ofDiag .admit d with message := "; ".intercalate (diags.toList.map fun d => (splitCode d.render).2) }
-  let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
+      .error { Err.ofDiag .admit d with message := "; ".intercalate (diags.toList.map fun d => (splitCode d.render).2) }
+  let (lam, _) ← S.run "front: erase" fun _ => (Lam.erase src checked).mapError Err.ofErase
   let budgets := Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets
-  let trace ← (Anf.Pipeline.produce budgets lam).mapError fun m =>
-    { stage := .anf, code := "anf.produce", message := m }
+  let trace ← S.run "front: anf.produce" fun _ => (Anf.Pipeline.produce budgets lam).mapError fun msg =>
+    { stage := .anf, code := "anf.produce", message := msg }
   -- the closures step, as the replays run it (`Recheck.anfOf`)
-  let (anf, stages) ← Recheck.produceClosures src trace
-  let rawFir ← (Fir.lower anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let (anf, stages) ← S.run "front: closures" fun _ => Recheck.produceClosures src trace
+  let rawFir ← S.run "front: fir.lower" fun _ => (Fir.lower anf).mapError Err.ofFir
+  let fir ← S.run "front: sink" fun _ => .ok (Own.Plain.Sink.run rawFir)
+  S.note fun _ => firSizeNote fir
   pure { src, checked, lam, anf, fir, rawFir
          tableCert := Src.Table.TableCert.ofTable table
          relevance := ann
          mid := trace.cert
          tableDiags, tableStats, fires := trace.fires, stages
          wordHints := Src.Table.wordHints src adm.reached }
+
+end
+
+/-- Run the front-end (`Table.build`, the kernel annotator, `Recheck.annotation`,
+`Src.admit`), `Lam.erase`, `Anf.Pipeline.produce`, the closures step
+(`Recheck.closuresOf`) and `Fir.lower` once. -/
+def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir :=
+  produceFirM Stages.pure cfg inp
 
 /-- Finish a zero-RC (`ixcc/cert/1`) certificate from an already-produced `ProducedFir`. -/
 def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.Produced := do
@@ -456,9 +501,12 @@ structure Produced where
 
 /-- Fast pre-check that an encoded ownership certificate fits within the JSON
 text/depth/number limits (`Src.Hints.checkJsonText`), accounting for one enclosing
-array level of the `ixcc/rc-cert/2` envelope before lowering to the backend. -/
+array level of the `ixcc/rc-cert/2` envelope before lowering to the backend. It checks the
+text `Cert.toText` writes: the ownership code flat when it nests deeper than
+`JsonFlat.flatAbove` (`JsonFlat.compact`), which the reader reads back
+(`RcReplay.ownJsonDepth`; the ownership decoder, `own.admit`, bounds the code's own depth). -/
 def ownJsonFitsLimits (ownJson : Lean.Json) : Bool :=
-  let text := ownJson.compress
+  let text := (JsonFlat.compact ownJson).compress
   if text.utf8ByteSize > Src.Hints.maxJsonTextBytes then false
   else
     let scan := Src.Hints.scanJson text
@@ -466,110 +514,152 @@ def ownJsonFitsLimits (ownJson : Lean.Json) : Bool :=
       scan.maxDigits ≤ Src.Hints.maxJsonDigits &&
       !scan.expOrFrac
 
-/-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate from an already-produced
-`ProducedFir` and a proposed `Own.Plain.Program`, passing through `Certificate.admit`
-(`checkOwned`, `capturedWork ≤ Anf.maxCapturedWork`, `paramTotal ≤ Anf.maxParamTotal`),
-RC lowering, backend allocation/layout, and `Cert.readBack`. -/
-def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
-    (encoded? : Option Lean.Json := none) : Except Err Produced := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
-    throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := Cfg.Rc.Raw.withLayout front.fir candidate₀
-  unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
-    throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
-  Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
-  if !(Rt.lowerStrs candidate.base).isEmpty then
-    throw { stage := .rt, code := "rt.string",
-            message := "surviving string literal on the Phase 1 RC path requires DR3/DR4 Rt.lowerRep" }
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs).mapError
-    fun message => { stage := .rt, code := "rc.lower", message }
+/-- A size note on an ownership certificate: its nested text and nesting depth. -/
+def ownJsonNote (ownJson : Lean.Json) : String :=
+  let text := ownJson.compress
+  s!"ownership certificate: {text.utf8ByteSize} bytes, nested {(Src.Hints.scanJson text).maxDepth} deep"
+
+section
+variable {m : Type → Type} [Monad m] [MonadExceptOf Err m]
+
+/-- `finishPlainRcWith` over a stage runner, its stages labelled `pre: …`. -/
+def finishPlainRcWithM (S : Stages m) (pre : String) (cfg : Config) (front : ProducedFir)
+    (own : Own.Plain.Program) (encoded? : Option Lean.Json := none) : m Produced := do
+  let ownJson ← S.run s!"{pre}: own.encode" fun _ =>
+    .ok (encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows))
+  S.note fun _ => ownJsonNote ownJson
+  -- the text limits the read-back applies, checked before the back end runs
+  S.run s!"{pre}: own.limits" fun _ =>
+    if ownJsonFitsLimits ownJson then .ok ()
+    else .error { stage := .cert, code := "cert.parse",
+                  message := s!"{pre} ownership exceeds certificate text/depth limits" }
+  let admittedOwn ← S.run s!"{pre}: own.admit" fun _ =>
+    (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+  let candidate₀ ← S.run s!"{pre}: rc.generate" fun _ =>
+    match Cfg.Rc.generate front.fir admittedOwn.bodies with
+    | some c => .ok c
+    | none => .error { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
+  let candidate ← S.run s!"{pre}: rc.raw" fun _ => .ok (Cfg.Rc.Raw.withLayout front.fir candidate₀)
+  S.run s!"{pre}: rc.scope" fun _ =>
+    if Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs then
+      .ok ()
+    else .error { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+  S.run s!"{pre}: checkParams" fun _ =>
+    Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
+  S.run s!"{pre}: rt.strings" fun _ =>
+    if !(Rt.lowerStrs candidate.base).isEmpty then
+      .error { stage := .rt, code := "rt.string",
+               message := "surviving string literal on the Phase 1 RC path requires DR3/DR4 Rt.lowerRep" }
+    else .ok ()
+  let lowered ← S.run s!"{pre}: rc.lower" fun _ =>
+    (Cfg.Rc.Public.lower { names := cfg.names } front.fir admittedOwn.bodies candidate admittedOwn.borrows
+      admittedOwn.uniqs).mapError fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv := layout.env cfg.env
-  let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
-  let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
+  let (xv, _) ← S.run s!"{pre}: select" fun _ => (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
+  S.note fun _ => xvSizeNote xv
+  let allocated ← S.run s!"{pre}: alloc" fun _ => (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
-  let frames := Xv.Stacking.produce allocated.program
-  let stacked ← (Xv.Stacking.run allocated.program frames reps rcEnv).mapError
-    (Err.ofBackend ∘ .stacking)
-  let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
+  let frames ← S.run s!"{pre}: stacking.produce" fun _ => .ok (Xv.Stacking.produce allocated.program)
+  let stacked ← S.run s!"{pre}: stacking.run" fun _ =>
+    (Xv.Stacking.run allocated.program frames reps rcEnv).mapError (Err.ofBackend ∘ .stacking)
+  let tunnelled ← S.run s!"{pre}: tunnel" fun _ => .ok (X86.Layout.tunnel stacked.program)
+  let order ← S.run s!"{pre}: order.produce" fun _ => .ok (X86.Layout.Order.produce tunnelled stacked.shape)
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid
       alloc := allocated.outs, frames, order }
   -- the certificate as the verifier reads it: its file text, read back through `Cert.parse`
   -- (the ownership code was admitted above as a value; the read-back applies the text limits)
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
+  let ⟨text, cert, read⟩ ← S.run s!"{pre}: cert.readBack" fun _ => Cert.readBack { base, own := ownJson }
+  S.note fun _ => s!"certificate: {text.utf8ByteSize} bytes"
   pure { cert, text, read, front, own, alloc := allocated.outcomes }
 
-/-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
-`ProducedFir`. Places ownership actions via the untrusted liveness producer
-(`Own.Plain.Live.liveMap`), gated by `Own.Plain.checkOwned`,
-`capturedWork ≤ Anf.maxCapturedWork`, JSON text/depth limits, and full `Cert.readBack`;
-if liveness placement is ever refused, falls back safely to the canonical placement
-(`Own.Plain.Program.canonicalForSrc`). -/
-def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced := do
-  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
-    throw { stage := .cert, code := "own.plain",
-            message := "own.cert.check: ownership proposal or source domain refused" }
-  let enriched := Own.Plain.enrichFirContracts front.src front.fir
-  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
-  let fbipOwn : Own.Plain.Program :=
-    { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
-  let fbipAttempt : Except Err Produced := do
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
+end
+
+/-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate from an already-produced
+`ProducedFir` and a proposed `Own.Plain.Program`, passing through `Certificate.admit`
+(`checkOwned`, `capturedWork ≤ Anf.maxCapturedWork`, `paramTotal ≤ Anf.maxParamTotal`),
+RC lowering, backend allocation/layout, and `Cert.readBack`. -/
+def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
+    (encoded? : Option Lean.Json := none) : Except Err Produced :=
+  finishPlainRcWithM Stages.pure "own" cfg front own encoded?
+
+section
+variable {m : Type → Type} [Monad m] [MonadExceptOf Err m]
+
+/-- `finishPlainRcCert` over a stage runner. -/
+def finishPlainRcCertM (S : Stages m) (cfg : Config) (front : ProducedFir) : m Produced := do
+  S.run "own: checkParamTotal" fun _ =>
+    (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
-    let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-    unless ownJsonFitsLimits ownJson do
-      throw { stage := .cert, code := "cert.parse",
-              message := "FBIP ownership exceeds certificate text/depth limits" }
-    finishPlainRcWith cfg front fbipOwn (some ownJson)
-  match fbipAttempt with
-  | .ok produced => pure produced
-  | .error _ =>
-    let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith front.fir
-    let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
-    let borrowAttempt : Except Err Produced := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
+  S.run "own: domain" fun _ =>
+    if Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir then .ok ()
+    else .error { stage := .cert, code := "own.plain",
+                  message := "own.cert.check: ownership proposal or source domain refused" }
+  let enriched ← S.run "own: enrich" fun _ => .ok (Own.Plain.enrichFirContracts front.src front.fir)
+  let fbipAttempt : m Produced := do
+    let (fbipBodies, fbipBorrows, fbipUniqs) ← S.run "fbip: place" fun _ =>
+      .ok (Own.Plain.Live.liveMapFull front.fir)
+    let fbipOwn : Own.Plain.Program :=
+      { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
+    S.run "fbip: budget" fun _ =>
+      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-      unless ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-      finishPlainRcWith cfg front borrowOwn (some ownJson)
-    match borrowAttempt with
-    | .ok produced => pure produced
-    | .error _ =>
-      let liveOwn : Own.Plain.Program :=
-        { source := enriched, bodies := Own.Plain.Live.liveMap front.fir }
-      let liveAttempt : Except Err Produced := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
+    let ownJson ← S.run "fbip: encode" fun _ =>
+      .ok (Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs)
+    finishPlainRcWithM S "fbip" cfg front fbipOwn (some ownJson)
+  tryCatchThe Err fbipAttempt fun _ => do
+    let borrowAttempt : m Produced := do
+      let (borrowBodies, borrows) ← S.run "borrow: place" fun _ => .ok (Own.Plain.Live.liveMapWith front.fir)
+      let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
+      S.run "borrow: budget" fun _ =>
+        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-        unless ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcWith cfg front liveOwn (some ownJson)
-      match liveAttempt with
-      | .ok produced => pure produced
-      | .error _ =>
+      let ownJson ← S.run "borrow: encode" fun _ =>
+        .ok (Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows)
+      finishPlainRcWithM S "borrow" cfg front borrowOwn (some ownJson)
+    tryCatchThe Err borrowAttempt fun _ => do
+      let liveAttempt : m Produced := do
+        let liveBodies ← S.run "live: place" fun _ => .ok (Own.Plain.Live.liveMap front.fir)
+        let liveOwn : Own.Plain.Program := { source := enriched, bodies := liveBodies }
+        S.run "live: budget" fun _ =>
+          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
+            { stage := .cert, code := "own.plain", message }
+        let ownJson ← S.run "live: encode" fun _ => .ok (Own.Plain.Certificate.encode liveOwn.bodies)
+        finishPlainRcWithM S "live" cfg front liveOwn (some ownJson)
+      tryCatchThe Err liveAttempt fun _ => do
         let canonicalOwn : Own.Plain.Program :=
           { source := enriched
             bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-        finishPlainRcWith cfg front canonicalOwn none
+        finishPlainRcWithM S "canonical" cfg front canonicalOwn none
+
+end
+
+/-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
+`ProducedFir`. Tries four untrusted placements of the ownership actions in turn, FBIP
+(`Own.Plain.Live.liveMapFull`), borrowed liveness (`liveMapWith`), liveness (`liveMap`) and the
+canonical placement, taking the first that passes everything: the captured-work budget
+(`capturedWork ≤ Anf.maxCapturedWork`) and the certificate text's limits (`ownJsonFitsLimits`,
+on the text `Cert.toText` writes) before the back end runs, then admission
+(`Own.Plain.checkOwned`), the RC lowering, the back end and the full `Cert.readBack`. -/
+def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced :=
+  finishPlainRcCertM Stages.pure cfg front
+
+/-- `produceWith` over a stage runner. -/
+def produceWithM {m : Type → Type} [Monad m] [MonadExceptOf Err m] (S : Stages m) (cfg : Config)
+    (input : Recheck.Input) : m Produced := do
+  let cfg := cfg.forInput input
+  let front ← produceFirM S cfg input
+  finishPlainRcCertM S cfg front
 
 /-- Single-pass RC certificate producer with allocation outcomes and contract-aware
 `Own.Plain.Program`. -/
-def produceWith (cfg : Config) (input : Recheck.Input) : Except Err Produced := do
-  let cfg := cfg.forInput input
-  let front ← produceFir cfg input
-  finishPlainRcCert cfg front
+def produceWith (cfg : Config) (input : Recheck.Input) : Except Err Produced :=
+  produceWithM Stages.pure cfg input
 
 /-- Single-pass contract-aware RC producer, recheck runner, and Ixon v5 `DefAsserts` check. -/
 def produce (cfg : Config) (input : Recheck.Input) : Except Err (Cert × Artifact) := do

@@ -4,6 +4,7 @@ import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.ArrayPublic
 import IxCC.Cfg.Rc.Scoped
 import IxCC.Recheck.Run
+import IxCC.Recheck.JsonFlat
 
 set_option autoImplicit false
 namespace IxCC.Recheck.RcReplay
@@ -13,14 +14,26 @@ structure Cert where
   base : Recheck.Cert
   own : Json
 
-def Cert.toText (c : Cert) : String :=
-  (Json.arr #[.str "ixcc/rc-cert/2", CertJson.cert c.base, c.own]).compress
+/-- How deep the ownership code may nest once read back from its flat form
+(`JsonFlat.expand`): the ownership decoder's own bound (`Own.Plain.Certificate.maxDepth`, which
+refuses anything deeper) and the levels above the code (the envelope and the function map). -/
+def ownJsonDepth : Nat := Own.Plain.Certificate.maxDepth + 64
 
+/-- The certificate's text. The ownership code is written flat (`JsonFlat.compact`) when it
+nests deeper than `JsonFlat.flatAbove`, as a long function's does, so that the text stays within
+the reader's nesting limit (`Src.Hints.maxJsonDepth`); otherwise it is written as is. -/
+def Cert.toText (c : Cert) : String :=
+  (Json.arr #[.str "ixcc/rc-cert/2", CertJson.cert c.base, JsonFlat.compact c.own]).compress
+
+/-- The certificate a text holds: the text within the JSON limits (`CertJson.checkJsonText`), the
+envelope, the base certificate, and the ownership code, read back from its flat form when it is
+one (`JsonFlat.expand`, nested at most `ownJsonDepth` deep). -/
 def Cert.ofText (text : String) : Except String Cert := do
   CertJson.checkJsonText text
   let json ← Json.parse text
   match (← json.getArr?).toList with
-  | [.str "ixcc/rc-cert/2", base, own] => return { base := ← CertJson.cert? base, own }
+  | [.str "ixcc/rc-cert/2", base, own] =>
+    return { base := ← CertJson.cert? base, own := ← JsonFlat.expand own ownJsonDepth }
   | _ => throw "rc.cert: unsupported certificate envelope"
 
 /-- `Cert.ofText` with its refusal as the verifier reports it (`cert: cert.parse: …`): the reader

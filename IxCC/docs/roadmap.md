@@ -1049,24 +1049,24 @@ ownership checker's own, which the captured-work budget bounds
   parameter `k`, a plain-RC certificate of 73,006,286 bytes; each frozen with
   `ix` through `IxCCTests.Corpus.rebuildFixture` and compiled with `ixcc compile
   --rc off|on|auto --emit-cert`, then `ixcc check-cert`).
-- Open, not changed by that fix: the depth limit itself. A plain-RC
+- The depth limit against the ownership code (fixed 2026-11-30). A plain-RC
   certificate's ownership code nests one level per binding, action and join
-  and two per `case`, below the middle end's own depth limit (`Anf.maxDepth`,
-  2,048), so a function whose canonical code nests past about 510 levels (a
-  chain of about 170 tests, or about 500 copies of a variable passed at one
-  point) is declined under `--rc on` and compiled under the immortal policy
-  under `auto`. The registered corpus's plain-RC certificates nest at most 410
-  (`fanUnder`; 121 on the corpus manifests, `Natural.fibMain`). What would lift
-  it: a flat encoding of the ownership code. The code mirrors the source's
-  control tree, which the decoder already walks in step (`Certificate.decode`,
-  fuel 4,096, the source within `Anf.maxDepth`), so the certificate need only
-  carry, per body, the actions and the joins' captured lists as one list in the
-  tree's preorder, which the decoder consumes as it walks the source: one
-  format version (`ixcc/own-plain/2`), its encoder and decoder, the decoder's
-  facts that admission's proofs use, and `tests-rc-certificate`'s codec tests;
-  the checker and everything after it read the decoded `Code` and do not
-  change. Merging a run of `inc`s of one variable into one `inc x n` (which the
-  format already has) would lift only the case of many copies.
+  and two per `case`, so a function whose code nested past about 510 levels (a
+  chain of about 170 tests; the K4 `blake3` fixture's compression at 935) was
+  declined under `--rc on` and compiled under the immortal policy under
+  `auto`, and the plain-RC producer tried all four of its placements for
+  nothing. Now `RcReplay.Cert.toText` writes an ownership code that nests past
+  `JsonFlat.flatAbove` (256) flat (`ixcc/json-flat/1`: the JSON value as its
+  preorder tokens, an array as its length `[k]`, so the certificate nests 9), and
+  `RcReplay.Cert.ofText` reads it back with an explicit stack, refusing a code
+  nested past `RcReplay.ownJsonDepth` (the ownership decoder's fuel, 4,096,
+  and 64 levels above it), which the decoder refuses anyway. The decoder, the
+  checker and everything after them read the same `Json` value as before, so
+  no proof changes; a code within 256 levels is written as before, byte for
+  byte. `tests-cert-text` checks `deep240` and `deep168` under every mode and
+  the reader on hostile token lists. The format the earlier note proposed (the
+  actions as one list per body, consumed as the decoder walks the source)
+  would also shrink the text; it remains possible.
 - Open: the command line's `--rc auto` verifies a plain-RC certificate twice:
   `RcReplay.producePlain` runs `RcReplay.run` to decide between plain RC and
   the fallback, and `compile` then runs `check-cert`'s verifier, the replay
