@@ -32,8 +32,9 @@ structure Input where
   ctors : NatMap CtorRel := .leaf
   known : Src.Known := {}
   roots : List CId := []
-  /-- Inductives whose single-field unboxing is suppressed (DR3 `Array` and
-  `ByteArray` when lowered to native contiguous cells). Empty by default. -/
+  /-- Inductives whose single-field unboxing is suppressed: the hook of the frozen side path's
+  eraser (`Rt.ArrayErase`, DR3 `Array` and `ByteArray` as native cells). Empty for `Lam.erase`;
+  it goes with the side path. -/
   noUnbox : List CId := []
   deriving Inhabited
 

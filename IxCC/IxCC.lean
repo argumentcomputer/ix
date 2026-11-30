@@ -593,7 +593,7 @@ import IxCC.Rt.BigNat.ProofProcs
 import IxCC.Rt.BigNat.Proof
 import IxCC.Xv.Alloc.Interference
 import IxCC.Xv.Alloc.GraphColor
-import IxCC.Lam.Erase.Array
+import IxCC.Rt.ArrayErase
 import IxCC.Rt.Rc.Array.Wire
 import IxCC.Rt.Proof.StrHoist
 import IxCC.Rt.Proof.ArrayWire

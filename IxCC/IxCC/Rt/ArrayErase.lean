@@ -2,7 +2,14 @@ import IxCC.Lam.Erase
 import IxCC.Lam.Erase.Limb
 import IxCC.Src.Table.Array
 
-/-! # DR3 Native Array, ByteArray & `Array UInt64` Erasure Wiring (`IxCC.Lam.Erase.Array`)
+/-! # The frozen side path's eraser for DR3 arrays (`IxCC.Rt.ArrayErase`)
+
+**Not the certified eraser.** This is the eraser of the frozen `--bignat` side path (decision D11
+of `plans/ONE-PIPELINE.md`: behind `--uncertified`, no new feature), moved here verbatim from
+`Lam/Erase/Array.lean` when the certified eraser (`Lam.erase`) took over arrays (lane
+`erase-prims`: an array is one value below erasure and its operations are primitives). It goes
+with the side path's lowerings, `Rt.lowerRep` and `Rt.BigNat.lowerRepBig` (retirement steps 2
+and 3), and nothing on the certified route imports it.
 
 Coordinates `Src → Lam` erasure for programs using native contiguous arrays
 (`Array α`, `ByteArray`, `Array UInt64`):
@@ -23,10 +30,33 @@ Coordinates `Src → Lam` erasure for programs using native contiguous arrays
 
 set_option autoImplicit false
 
-namespace IxCC.Lam.Erase.Array
+namespace IxCC.Rt.ArrayErase
 
 open IxCC.Src (CId ArrayOp ByteArrayOp ArrayRepKind)
 open IxCC.Src.Table (ArrayPins)
+open IxCC.Lam (Program)
+open IxCC.Lam.Erase (Input EraseError run)
+
+/-- Erase a checked Src program, suppressing single-field unboxing for specified
+inductives (`noUnbox`, used by DR3 native `Array` and `ByteArray` lowering so
+`Array.mk`/`Array.toList` and `ByteArray.mk`/`ByteArray.data` stay distinct from
+`List` and boxed `Array UInt8`). -/
+def eraseWithNoUnbox (noUnbox : List Src.CId) (p : Src.Program) (c : Src.Relevance.Checked) :
+    Except EraseError (Program × Lam.Erase.Stats) :=
+  let I := { Input.ofProgram p c with noUnbox }
+  if !I.progWF then
+    .error { code := "erase-progwf",
+             message := "the declarations are not structurally well formed (ProgWF)" }
+  else
+  match (run I).run {} with
+  | .error e => .error e
+  | .ok (roots, s) =>
+    let ctors := s.ctorOrder.reverse.filterMap s.ctors.get?
+    let L : Program := { globals := s.globals, size := s.next, roots, ctors, known := I.lamKnown }
+    if !Lam.modesOk L then
+      .error { code := "erase-modes", message := "the erased program is not ModesOk" }
+    else
+      .ok (L, { globals := s.next, nodes := s.nodes, ctors := ctors.length })
 
 /-- Resolve an optional 256-bit pin address in `p`. -/
 def resolvePin (p : Src.Program) (pin : Option Nat) : Option CId :=
@@ -178,17 +208,17 @@ def collectInfo (p : Src.Program) (L : Lam.Program) (pins : ArrayPins := .fixed)
 
 /-- DR3 array-aware erasure: suppresses `Array`/`ByteArray` unboxing (while keeping `String`
 unboxed to `ByteArray`), optionally rewrites pinned `IxCC.BigNat.LimbOps` globals via
-`Lam.Erase.Limb.rewriteProgram`, and returns `(Lam.Program, Erase.Stats, ArrayEraseInfo)`. -/
+`Lam.Erase.Limb.rewriteProgram`, and returns `(Lam.Program, Lam.Erase.Stats, ArrayEraseInfo)`. -/
 def eraseWithArrays (p : Src.Program) (ch : Src.Relevance.Checked)
     (pins : ArrayPins := .fixed) (limbPins : List (CId × Src.LimbOp) := [])
     (prodKey : Option Key.CtorKey := none) (kindOverride : Option ArrayRepKind := none) :
-    Except EraseError (Lam.Program × Erase.Stats × ArrayEraseInfo) := do
+    Except EraseError (Lam.Program × Lam.Erase.Stats × ArrayEraseInfo) := do
   let noUnbox := noUnboxCIds p pins
-  let (L0, stats) ← Lam.eraseWithNoUnbox noUnbox p ch
+  let (L0, stats) ← eraseWithNoUnbox noUnbox p ch
   let L := match prodKey with
-    | some pk => if limbPins.isEmpty then L0 else Limb.rewriteProgram limbPins pk L0
+    | some pk => if limbPins.isEmpty then L0 else Lam.Erase.Limb.rewriteProgram limbPins pk L0
     | none => L0
   let info := collectInfo p L pins kindOverride
   pure (L, stats, info)
 
-end IxCC.Lam.Erase.Array
+end IxCC.Rt.ArrayErase

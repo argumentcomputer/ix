@@ -2,7 +2,7 @@ import IxCC.Fir.Semantics
 import IxCC.Fir.Shape
 import IxCC.Lam.WordSem
 import IxCC.Lam.Erase.Limb
-import IxCC.Lam.Erase.Array
+import IxCC.Rt.ArrayErase
 
 /-! # Representations in Fir: derived from shapes, and the frozen side path's layout
 
@@ -758,7 +758,7 @@ private def findPos? (positions : List Nat) (orig : Nat) : Option Nat :=
 
 /-- Map a pinned Lean 4.34.1 `Array`/`ByteArray` operation and surviving parameter positions
 to its `ArrayPrimSpec`. -/
-def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Lam.Erase.Array.PinnedOp)
+def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Rt.ArrayErase.PinnedOp)
     (positions : List Nat) : Option ArrayPrimSpec :=
   let get1 (o0 : Nat) := (findPos? positions o0).map fun i0 => [i0]
   let get2 (o0 o1 : Nat) := do
@@ -965,7 +965,7 @@ private def buildJoinsOpt (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir
 end
 
 /-- The frozen side path's layout (untrusted, uncertified): a DR3 + Stage W2 `Cert` for `P`
-from `Lam.Erase.Array.ArrayEraseInfo`:
+from `Rt.ArrayErase.ArrayEraseInfo`:
 * binds every surviving pinned `Array`/`ByteArray` global (including `.worker`s from
   `Anf.DeadParam`) to its native `ArrayPrimSpec`;
 * records `arrayMkKey`, `byteArrayMkKey`, `listNilTag`, `listConsTag`;
@@ -973,7 +973,7 @@ from `Lam.Erase.Array.ArrayEraseInfo`:
   so 64-bit limbs stay raw `.word` (unboxed in registers and `LimbArray`), containers holding limbs
   receive `objRep := .obj`, and `Nat` arithmetic/indices stay `.tobj` without spurious boxing;
 * always produces a certificate validated by `checkWithArrays`. -/
-def inferWithArrays (P : Program) (info : Lam.Erase.Array.ArrayEraseInfo) : Cert :=
+def inferWithArrays (P : Program) (info : Rt.ArrayErase.ArrayEraseInfo) : Cert :=
   -- 1. Identify all pinned array/bytearray primitives in P.
   let arrayPrims : Src.NatMap ArrayPrimSpec :=
     (List.range P.size).foldl (init := .leaf) fun m f =>
@@ -981,7 +981,7 @@ def inferWithArrays (P : Program) (info : Lam.Erase.Array.ArrayEraseInfo) : Cert
       | some fd =>
         match originConstAndPositions fd.params.length fd.key with
         | some (c, positions) =>
-          match Lam.Erase.Array.pinnedOpOf info.ops c with
+          match Rt.ArrayErase.pinnedOpOf info.ops c with
           | some pinOp =>
             match mkArrayPrimSpec info.arrayKind pinOp positions with
             | some spec => m.insert f spec

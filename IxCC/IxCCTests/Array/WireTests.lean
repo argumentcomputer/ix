@@ -1,5 +1,5 @@
 import IxCC.Recheck
-import IxCC.Lam.Erase.Array
+import IxCC.Rt.ArrayErase
 import IxCC.Fir.Rep
 import IxCC.Rt.Rc.Array.Wire
 import IxCC.Rt.Readback.Array
@@ -373,7 +373,7 @@ private def testRodataElf (cnt : IO.Ref Nat) : IO Unit := do
 structure CompiledWire where
   lowered : Rt.Lowered
   cert : Fir.Rep.Cert
-  info : Lam.Erase.Array.ArrayEraseInfo
+  info : Rt.ArrayErase.ArrayEraseInfo
   object : ByteArray
   rootSym : String
 
@@ -387,7 +387,7 @@ private def compileWireFromInput (inp : Recheck.Input)
     let (_, art) ← (Recheck.compileInput {} inp).mapError (·.render)
     let some r := art.roots.head? | throw "compileWire: no root"
     return { lowered := art.lowered, cert := {}, info := {}, object := art.object, rootSym := r.symbol }
-  let (lam, _, info) ← (Lam.Erase.Array.eraseWithArrays ps.src ps.checked
+  let (lam, _, info) ← (Rt.ArrayErase.eraseWithArrays ps.src ps.checked
       .fixed limbPins prodKey kindOverride).mapError toString
   let budgets : Anf.Pipeline.Budgets :=
     { inline := { noInline := info.noInline } }

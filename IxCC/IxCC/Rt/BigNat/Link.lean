@@ -3,7 +3,7 @@ import IxCC.Rt.BigNat.Dispatch
 import IxCC.Rt.Procs.Entry
 import IxCC.Rt.Procs.Nat
 import IxCC.Rt.Rc.Array.Wire
-import IxCC.Lam.Erase.Array
+import IxCC.Rt.ArrayErase
 import IxCC.Anf.Pipeline
 import IxCC.Fir.Lower
 import IxCC.Fir.Rep
@@ -16,7 +16,7 @@ import IxCC.Lir.WellFormed
 
 Compiles all 19 `IxCC.BigNat.Entry` slow-path routines (or the 17 pure-`Array UInt64`
 numeric entrypoints) through IxCC's own DR2+DR3 bootstrap pipeline
-(`Src → Lam.Erase.Array (limbs + 5 LimbOps) → Anf → Fir → Fir.Rep → Own → Cfg → Rt.lowerRep`),
+(`Src → Rt.ArrayErase (limbs + 5 LimbOps) → Anf → Fir → Fir.Rep → Own → Cfg → Rt.lowerRep`),
 with **zero C and zero GMP**, and generates thin, zero-critical-edge, zero-`natOverflow`,
 aliasing-safe LIR ABI wrappers bridging unified Phase 4 `NatVal` words
 (odd immediate `2n + 1` for `< 2^63`, even `LimbArray*` pointer for `≥ 2^63`) ↔ `SlowNat`.
@@ -398,7 +398,7 @@ private def refineLimbsArrayCert (P : Fir.Program) (cert : Fir.Rep.Cert) : Fir.R
   (List.range P.size).foldl tryFun cert
 
 /-- Compile a frozen `IxCC.BigNat.Entry` closure (`FrozenLibrary`) through IxCC's own
-DR2+DR3 bootstrap pipeline (`Src → Lam.Erase.Array (limbs + 5 LimbOps) → Anf → Fir →
+DR2+DR3 bootstrap pipeline (`Src → Rt.ArrayErase (limbs + 5 LimbOps) → Anf → Fir →
 Fir.Rep → Own → Cfg → Rt.lowerRep`) into a `CompiledBigNatLib` (zero C, zero GMP). -/
 def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
   let rootNames := lib.entryAddrs.map (·.1.leanName)
@@ -411,7 +411,7 @@ def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
   let prodKey : Option Key.CtorKey :=
     lib.limbPins.prodMk.bind fun addrNat =>
       (ps.src.lookup (Src.Pinned.addrOfNat addrNat)).map Key.CtorKey.src
-  let (lam, _, info) ← (Lam.Erase.Array.eraseWithArrays ps.src ps.checked
+  let (lam, _, info) ← (Rt.ArrayErase.eraseWithArrays ps.src ps.checked
       .fixed limbPins prodKey (kindOverride := some .limbs)).mapError toString
   let budgets : Anf.Pipeline.Budgets :=
     { inline := { noInline := info.noInline } }
