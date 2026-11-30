@@ -4,10 +4,9 @@
   (Protocol v6-zk, hiding by design, not formally stated) with zero trusted setup.
   The hashes are 32-byte BLAKE3: about 85-bit post-quantum collision resistance.
 
-  `CheckEnv` roots shrink by default into the 1-circuit Plonkish `IXSTARK6\0` v2
-  envelope and `Catalog` roots into the standalone `.ixa` Aiur v1 envelope.
-  `--aiur-shrinker` selects the opt-in Lean-compiled Aiur shrinker
-  (`shrinkAiurRaw` / `verifyAiurRaw`, `IXSTARK6\0` v3).
+  `CheckEnv` roots shrink with the Lean-compiled Aiur shrinker
+  (`shrinkAiurRaw` / `verifyAiurRaw`, `IXSTARK6\0` v3) and `Catalog` roots with
+  the standalone `.ixa` Aiur shrinker (`shrinkRaw` / `verifyRaw`, v1).
 -/
 module
 public import Ix.Cli.FormalKeys
@@ -25,9 +24,9 @@ def isShrunk (proof : ByteArray) : Bool :=
 
 /-- Schema version of an `IXSTARK6\0` envelope (bytes `9..11` little-endian), or
 `none` if `proof` does not start with the `IXSTARK6\0` magic or is truncated.
-- Version `1`: standalone `.ixa` Aiur shrinker.
-- Version `2`: compact 1-circuit Plonkish `FixedRoot` shrinker (default for `CheckEnv`).
-- Version `3`: Lean-compiled Aiur shrinker (`--aiur-shrinker`; `lean-wide-v1` or
+- Version `1`: standalone `.ixa` Aiur shrinker (`Catalog` roots).
+- Version `2`: the Plonkish `FixedRoot` shrinker, which has no verifier.
+- Version `3`: Lean-compiled Aiur shrinker (`CheckEnv` roots; `lean-wide-v1` or
   `compiled-trace-v1` lowering, 1 or 2 hops). -/
 def envelopeVersion (proof : ByteArray) : Option UInt16 :=
   if isShrunk proof then
@@ -139,34 +138,20 @@ opaque verifyAiurRaw
   (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
   (wideExportBin wideExportCache : @& String) : IO String
 
-/-- Shrink an inner Protocol `v6` proof into a self-verified `IXSTARK6\0` v1
-envelope under `--stark-128` (`isZk = false`) or `--stark-128-zk` (`isZk = true`)
+/-- Shrink an inner Protocol `v6` proof (a `Catalog` root) into a
+self-verified `IXSTARK6\0` v1 envelope under `--stark-128` (`isZk = false`) or `--stark-128-zk` (`isZk = true`)
 using the Aiur recursive verifier `.ixa` artifact. -/
 @[extern "rs_stark_shrinker_shrink"]
 opaque shrinkRaw (verifierArtifact : @& String) (expectedArtifactDigest : @& ByteArray)
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk compact hasDevice : Bool) (device : UInt32) : IO ByteArray
 
-/-- Independently verify an `IXSTARK6\0` v1 (or v3) Aiur envelope against the
-pinned verifier artifact, expected inner VK digest, and expected claim digest,
+/-- Independently verify an `IXSTARK6\0` v1 Aiur envelope against the pinned
+verifier artifact, expected inner VK digest, and expected claim digest,
 returning the formatted honest trust & ZK metadata banner. -/
 @[extern "rs_stark_shrinker_verify"]
 opaque verifyRaw (verifierArtifact : @& String) (expectedArtifactDigest : @& ByteArray)
   (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray) : IO String
-
-/-- Shrink a normalized `FixedRoot` aggregate root (`CheckEnv`) into a compact
-`~400 KiB` 1-circuit Plonkish `IXSTARK6\0` v2 envelope under `--stark-128`
-(`isZk = false`) or `--stark-128-zk` (`isZk = true`). -/
-@[extern "rs_stark_shrinker_shrink_fixed_root"]
-opaque shrinkFixedRootRaw (innerVk layoutBytes innerProof expectedClaim : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32) : IO ByteArray
-
-/-- Independently verify a compact 1-circuit Plonkish `IXSTARK6\0` v2 envelope
-against the trusted aggregate verifying key, release `FixedRoot` layout, and
-expected statement bytes (no `.ixa` recursive verifier artifact required),
-returning the formatted honest trust & ZK metadata banner. -/
-@[extern "rs_stark_shrinker_verify_fixed_root"]
-opaque verifyFixedRootRaw (innerVk layoutBytes envelope expectedClaim : @& ByteArray) : IO String
 
 end Ix.Cli.StarkShrinker
 end

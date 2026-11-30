@@ -93,7 +93,6 @@ jobs:
               - 'Tests/Fixtures/**'
             contracts:
               - 'contracts/**'
-              - 'crates/proof-compression/verifying-keys/**'
             cuda:
               # Every workspace crate is in the dependency graph of a `cuda` feature.
               - 'crates/**'

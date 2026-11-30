@@ -13,7 +13,7 @@ use crate::lean::LeanOptionField;
 use aggregate_controller::catalog;
 use ix_common::address::Address;
 use ix_prover::{
-  aggregate::{AggregateConfig, CatalogConfig, LaneConfig, NormalizeConfig},
+  aggregate::{AggregateConfig, CatalogConfig, LaneConfig},
   protocol::{Options, RetentionPolicy},
   system::ProtocolParameters,
   tools::{Outcome, Planned},
@@ -51,8 +51,6 @@ lean_ffi::lean_inductive! {
   /// `members`, `proofs`, `expectedRoot`, `device`, `options`; `useCache`,
   /// `writeOutputs`.
   LeanCatalogConfig [ { num_obj: 5, num_8: 2 } ];
-  /// `device`, `options`.
-  LeanNormalizeConfig [ { num_obj: 2 } ];
 }
 
 /// `object` as the Lean type `T`, checked against its layouts first: a
@@ -262,16 +260,6 @@ pub(super) fn catalog_config(
     options: options(c.get_obj(4))?,
     use_cache: flag(c.get_num_8(0))?,
     write_outputs: flag(c.get_num_8(1))?,
-  })
-}
-
-pub(super) fn normalize_config(
-  object: LeanNormalizeConfig<LeanBorrowed<'_>>,
-) -> Result<NormalizeConfig, String> {
-  let c = record(*object.inner(), LeanNormalizeConfig, "NormalizeConfig")?;
-  Ok(NormalizeConfig {
-    device: device(c.get_obj(0))?,
-    options: options(c.get_obj(1))?,
   })
 }
 

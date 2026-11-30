@@ -30,13 +30,11 @@
 use super::{
   AiurCurve, compress_gl::WrapPolicy, pairing::final_program, plonk::native,
 };
-use crate::{
-  kzg::{
-    Curve, CurveScalar, KzgCurve,
-    curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
-    srs::filecoin::filecoin_anchors,
-  },
-  pipeline::{SetupClass, ignition_parameters},
+use crate::kzg::{
+  Curve, CurveScalar, KzgCurve,
+  curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
+  setup::SetupClass,
+  srs::{filecoin::filecoin_anchors, ignition::ignition_parameters},
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use serde::{Deserialize, Serialize};
@@ -443,7 +441,7 @@ pub fn ceremony_anchors(
 ) -> Result<Vec<u8>, String> {
   match (setup, curve) {
     (SetupClass::Ignition, Curve::Bn254) => {
-      let params = ignition_parameters().map_err(|e| e.to_string())?;
+      let params = ignition_parameters();
       Ok(Bn254Curve::encode_plonk_anchors(
         &params.g1[0],
         &params.g2,
@@ -883,7 +881,7 @@ mod tests {
     }
   }
 
-  /// Release-0.5 `STATEMENT_PREFIX` from `pipeline/verifying_keys.rs`.
+  /// The statement prefix of the release-0.5 aggregation backend.
   const RELEASE_05_PREFIX: [u64; 10] = [
     1, 0, 2736370005, 1983549104, 896032380, 1564468090, 1137178757,
     4223943773, 1723211272, 3024343524,
@@ -1095,7 +1093,7 @@ mod tests {
   fn pins_and_bundle_enforce_trust_policy_and_ceremony_anchors() {
     let dev_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-pins-policy");
     let dev_fixture = fx::NativeL3Fixture::<Bn254Curve>::new(&dev_srs);
-    let ignition_params = ignition_parameters().unwrap();
+    let ignition_params = ignition_parameters();
     let ignition_anchors =
       ceremony_anchors(SetupClass::Ignition, Curve::Bn254).unwrap();
     assert_eq!(ignition_anchors.len(), Bn254Curve::PLONK_ANCHOR_BYTES);

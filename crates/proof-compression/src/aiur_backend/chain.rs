@@ -11,8 +11,8 @@ use super::{
   pairing::final_program,
 };
 use crate::{
+  kzg::setup::SetupConfig,
   kzg::{KzgConfig, Scalar, TranscriptKind, VerifierParams},
-  pipeline::SetupConfig,
 };
 use aiur::{field::FieldBackend, trace::TracePlan};
 use multi_stark::{config::ProofConfig, system::extension_params};

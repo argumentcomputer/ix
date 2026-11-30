@@ -1,18 +1,20 @@
-# Endpoint 1: opt-in Lean-compiled Aiur STARK shrinker (`IXSTARK6\0` v3)
+# Endpoint 1: the Lean-compiled Aiur STARK shrinker (`IXSTARK6\0` v3)
 
-`ix compress --stark-128` / `--stark-128-zk` keep their default behaviour:
+`ix compress --stark-128` / `--stark-128-zk` select the shrinker by claim:
 
-| Claim | Default shrinker | Envelope |
+| Claim | Shrinker | Envelope |
 |---|---|---|
-| `CheckEnv` | 1-circuit Plonkish (`crates/stark-shrinker/src/plonkish.rs`) | `IXSTARK6\0` v2 |
+| `CheckEnv` | Lean-compiled Aiur (`crates/stark-shrinker/src/aiur_shrinker.rs`) | `IXSTARK6\0` v3 |
 | `Catalog` | standalone `.ixa` Aiur (`crates/stark-shrinker/src/lib.rs`) | `IXSTARK6\0` v1 |
 
-Adding `--aiur-shrinker` selects the Lean-compiled Aiur shrinker
-(`crates/stark-shrinker/src/aiur_shrinker.rs`, FFI
-`rs_stark_shrinker_shrink_aiur` / `rs_stark_shrinker_verify_aiur`) and emits a
-v3 envelope. It exists so the two shrinkers can be benchmarked against each
-other. The Plonkish shrinker remains the default and is not being removed.
-`ix verify` accepts v1, v2 and v3 envelopes.
+The v3 path goes through the FFI pair `rs_stark_shrinker_shrink_aiur` /
+`rs_stark_shrinker_verify_aiur`, the v1 path through `rs_stark_shrinker_shrink`
+/ `rs_stark_shrinker_verify`. `--aiur-shrinker` is accepted for compatibility,
+prints a deprecation notice and changes nothing.
+
+`ix verify` accepts v1 and v3 envelopes. There is no Plonkish shrinker and no
+verifier for `IXSTARK6\0` v2 envelopes; `ix verify` refuses them as no longer
+supported.
 
 ## Pipeline
 
@@ -60,8 +62,9 @@ pad with fresh addresses; dynamic traces pad with inactive zero rows.
 `max_align_cells` (default `2^28`) skips alignment padding for very wide
 circuits.
 
-The v3 verifier also enforces the proved `htensor` cap for the profile
-(`proved_htensor_cap_for_profile`), as the Plonkish verifier does.
+The v3 prover and verifier enforce the outer security floor
+(`OUTER_SHAPE_LIMITS`, `AiurShrinkerOptions::enforce_security_floor`, on by
+default).
 
 ## Profiles
 
@@ -75,14 +78,13 @@ outer system is derived from the matching constant, not from the envelope.
 | `ULTRA_COMPACT_400KB_ZK` | 4 | 55 | 30 | 3 | 8 | `--compact` |
 
 Security figures for these profiles are the classical query-phase estimates in
-`OuterFriParams` (see `plonkish.rs`); they are shared with the Plonkish path.
+`OuterFriParams` (`crates/stark-shrinker/src/params.rs`).
 
 ## Proof size and prover time
 
 Not measured. Any size or latency figures for the Aiur path (including those in
-earlier design notes) are projections, not results. The intended comparison is
-`ProofBreakdown::summary_line()` and wall time for the same root under the
-Plonkish default and under `--aiur-shrinker`.
+earlier design notes) are projections, not results. The intended measurement is
+`ProofBreakdown::summary_line()` and wall time per profile for the same root.
 
 ## Artifacts and pinning
 
@@ -111,7 +113,7 @@ Offset  Size  Field
  13       2   extension_degree = 3
  15       1   mode (1 = v6, 2 = v6-zk)
  16       1   fri_batching = 1 (Tensor)
- 17       1   payload_codec (0 = bincode, 1 = compact-v1)
+ 17       1   payload_codec (1 = compact-v1; any other tag, including 0 = bincode, is rejected)
  18       1   hops (1 or 2)
  19       1   lowering (1 = lean-wide-v1, 2 = compiled-trace-v1, 3 = reserved)
  20      18   9 x u16: lb, cap_height, lfp, mla, q, cpow, qpow, zk_randomizer_width, min_log_degree
@@ -134,7 +136,6 @@ export IX_WIDE_EXPORT_CACHE=$PWD/.lake/aiur/wide-export-cache
 export IX_COMPRESS_WRAP_ARTIFACT=$PWD/.lake/aiur/compress-wrap.ixa
 export IX_STARK_SHRINK_ARTIFACT=$PWD/.lake/aiur/stark-shrink.ixa
 
-ix compress --stark-128-zk --gpu-device 0 <root>                  # Plonkish v2 baseline
-ix compress --stark-128-zk --aiur-shrinker --gpu-device 0 <root>  # Aiur v3
+ix compress --stark-128-zk --gpu-device 0 <root>
 ix verify --aggregate <shrunk-addr>
 ```

@@ -622,9 +622,9 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
   assert_eq!(prefix.g2, srs.g2);
   assert_eq!(prefix.tau_g2, srs.tau_g2);
 
-  // Also test pipeline::groth16::export_groth16_bundle artifact export.
+  // Export the verification bundle and check its file sizes.
   let out_dir = dir.join("bundle");
-  let bundle = crate::pipeline::groth16::export_groth16_bundle(
+  let bundle = crate::aiur_backend::groth16::export_groth16_bundle(
     &out_dir,
     &vk,
     &proof,
@@ -644,13 +644,14 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
 #[test]
 fn real_aztec_ignition_phase1_prefix_loads_when_present() {
   use super::setup::load_release_aztec_ignition_phase1_prefix;
-  let path = std::env::var_os("IX_KZG_SRS")
-    .map(std::path::PathBuf::from)
-    .unwrap_or_else(|| {
+  let path = std::env::var_os("IX_KZG_SRS").map_or_else(
+    || {
       std::path::PathBuf::from(
         "/home/john/runs/autoaudit/params/bn254-ignition-main-197/srs.bin",
       )
-    });
+    },
+    std::path::PathBuf::from,
+  );
   if !path.is_file() {
     eprintln!(
       "skipping real Aztec Ignition test (file not present: {})",

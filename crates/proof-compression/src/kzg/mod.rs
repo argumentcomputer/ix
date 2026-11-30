@@ -18,6 +18,7 @@ pub mod packed_shplonk;
 pub mod pcs;
 mod quotient;
 mod quotient_plan;
+pub mod setup;
 pub mod shplonk;
 pub mod srs;
 pub mod transcript;

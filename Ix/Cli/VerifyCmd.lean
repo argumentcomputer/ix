@@ -4,6 +4,12 @@
   proof bytes, reconstruct the Aiur-level public input, and verify the
   proof against the IxVM program compiled by the verified Aiur compiler.
   Exits 0 on success, 1 with an error message otherwise.
+
+  Compressed aggregate roots verify as `IXSTARK6\0` v1/v3 shrunk STARKs,
+  `IXL3BN1`/`IXL3BL1` Aiur stage proofs (with `--l3-verifier`), or Aiur
+  `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`).
+  Recursive-KZG (`IXCMP…`/`IXBN…`) proofs and `IXSTARK6\0` v2 envelopes have no
+  verifier and are refused.
 -/
 module
 public import Cli
@@ -16,36 +22,6 @@ public import Ix.Cli.ClaimPolicy
 public section
 
 namespace Ix.Cli.VerifyCmd
-
-private def verifyDevelopmentInputs (p : Cli.Parsed) : IO UInt32 := do
-  try
-    unless p.hasFlag "verifier-bundle" && p.hasFlag "verifier-bundle-blake3" do
-      throw <| IO.userError "--verifier-bundle and --verifier-bundle-blake3 must be supplied together"
-    unless p.hasFlag "dev-srs" do
-      throw <| IO.userError "development verifier requires --dev-srs"
-    for flag in #["ixe", "ixes", "shard", "aggregate", "record", "structural-above", "binding-proof",
-        "l3-verifier", "l3-verifier-blake3"] do
-      if p.hasFlag flag then
-        throw <| IO.userError s!"--verifier-bundle cannot be combined with --{flag}"
-    let inputs := p.variableArgsAs! String
-    if inputs.isEmpty then
-      throw <| IO.userError "expected a final proof file or store address"
-    let path := p.flag! "verifier-bundle" |>.as! String
-    let pin := p.flag! "verifier-bundle-blake3" |>.as! String
-    let bundle ← IO.FS.readBinFile path
-    for input in inputs do
-      let (addr, wrapper) ← Compression.readProofInput input
-      let statement ← ClaimPolicy.admit p wrapper.claim (route := .compressed)
-      let claim := Ix.Claim.ser wrapper.claim
-      let setup ← Compression.verifyDevelopment wrapper.proof claim bundle pin true
-      unless setup == "development" do
-        throw <| IO.userError s!"unexpected development verification setup: {setup}"
-      IO.println s!"ok: development proof {addr} verifies claim {Address.blake3 claim} under the pinned verifier (not production-secure)"
-      IO.println statement
-    return 0
-  catch error =>
-    IO.eprintln s!"verify: {error}"
-    return 1
 
 private def readBytesInput (input : String) : IO ByteArray := do
   if let some addr := Address.fromString input then
@@ -60,8 +36,8 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
   try
     unless p.hasFlag "l3-verifier" && p.hasFlag "l3-verifier-blake3" do
       throw <| IO.userError "--l3-verifier and --l3-verifier-blake3 must be supplied together"
-    for flag in #["verifier-bundle", "verifier-bundle-blake3", "aiur-gl", "aiur-gl-blake3",
-        "aiur-chain", "aiur-chain-blake3", "aiur-kzg-key", "aiur-kzg-key-blake3",
+    for flag in #["aiur-gl", "aiur-gl-blake3", "aiur-chain", "aiur-chain-blake3",
+        "aiur-kzg-key", "aiur-kzg-key-blake3",
         "ixc", "shard", "record", "binding-proof", "dynamic-claim"] do
       if p.hasFlag flag then
         throw <| IO.userError s!"--l3-verifier cannot be combined with --{flag}"
@@ -111,8 +87,7 @@ invoking the STARK verifier. -/
 def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
   try
     for flag in #["ixe", "ixes", "shard", "ixc", "record", "structural-above", "distributed",
-        "verifier-bundle", "verifier-bundle-blake3", "l3-verifier", "l3-verifier-blake3",
-        "binding-proof"] do
+        "l3-verifier", "l3-verifier-blake3", "binding-proof"] do
       if p.hasFlag flag then
         throw <| IO.userError s!"--dynamic-claim cannot be combined with --{flag}"
     let claimInput := p.flag! "dynamic-claim" |>.as! String
@@ -160,8 +135,6 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
     throw (IO.userError "Aiur compression currently accepts CheckEnv proofs, not --ixc catalog proofs")
   if AiurCompression.selected p then
     let _ ← AiurCompression.options p
-  if p.hasFlag "verifier-bundle" || p.hasFlag "verifier-bundle-blake3" then
-    return ← verifyDevelopmentInputs p
   if p.hasFlag "aggregate" then
     if let some ixc := (p.flag? "ixc").map (·.as! String) then
       return ← CatalogAggregate.verifyCatalog p ixc
@@ -196,8 +169,6 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
-    "verifier-bundle" : String; "Explicitly trusted development final-verifier JSON. Requires --verifier-bundle-blake3 and --dev-srs; accepts proof-wrapper files or store addresses."
-    "verifier-bundle-blake3" : String; "Independent BLAKE3 pin for --verifier-bundle; do not obtain it from an untrusted proof."
     "l3-verifier" : String; "Explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
     "ixe"  : String; "Path to a serialized `.ixe` env (with --ixes). With no proof args and no --shard: verify the partition off-circuit (every constant owned by exactly one shard)."
@@ -223,7 +194,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "allow-linked-circuit" : Array String; "Allowlist a Mode-3a equality-bridge circuit (<vk-hex>:<entry-idx>:<target-hex>:<cert-hex>:<eval-type-hex> or with :ixonAddrPair: codec) for validator 12/13 LinkedClaim proofs; refused by default."
 
   ARGS:
-    ...proofs : String; "32-byte hex addresses of persisted Ixon.Proof wrappers. With --verifier-bundle or --l3-verifier, proof-wrapper file paths are also accepted. Omit for --ixe + --ixes partition auditing."
+    ...proofs : String; "32-byte hex addresses of persisted Ixon.Proof wrappers. With --l3-verifier, proof-wrapper file paths are also accepted. Omit for --ixe + --ixes partition auditing."
 ]
 
 end

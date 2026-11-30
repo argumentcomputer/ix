@@ -1,27 +1,28 @@
-//! Endpoint 1: Native `Fp^3` STARK Shrinker supporting both transparent
-//! `--stark-128` (Protocol `v6`) and hiding `--stark-128-zk` (Protocol `v6-zk`).
+//! Endpoint 1: native `Fp^3` STARK shrinkers supporting transparent
+//! `--stark-128` (Protocol `v6`) and hiding `--stark-128-zk` (Protocol
+//! `v6-zk`). Both wrap a valid Protocol `v6` inner proof (such as an `IXAGGR2`
+//! aggregate root) in an outer STARK proof produced by executing a
+//! Lean-compiled Aiur recursive verifier.
 //!
-//! Wraps a valid Protocol `v6` (`Fp^3`) inner proof (such as an `IXAGGR2`
-//! aggregate root) in one outer standalone `Fp^3` STARK proof of
-//! `MultiStark::verify_multi_stark_proof` using high-blowup / lower-query
-//! 128-bit parameters (`DEFAULT_PARAMS = (lb=3, q=78, qpow=20)`, 133.49b
-//! finite-`m` Johnson soundness, or `COMPACT_PARAMS = (lb=4, q=66, qpow=20)`,
-//! 149.03b finite-`m` Johnson soundness).
+//! - `IXSTARK6\0` v1 ([`StarkShrinker`]): one standalone outer proof of
+//!   `MultiStark::verify_multi_stark_proof` under binary-FRI parameters
+//!   ([`DEFAULT_PARAMS`] or [`COMPACT_PARAMS`]); its standalone
+//!   (non-segmented) ROM carries no cleartext `MEMSEG` count.
+//! - `IXSTARK6\0` v3 ([`AiurStarkShrinker`], [`aiur_shrinker`]): a 1- or 2-hop
+//!   pipeline whose outer proof uses [`OuterFriParams`] (8-ary FRI folding).
 //!
+//! Common properties:
 //! - Zero trusted setup (transparent).
 //! - Hash-based (BLAKE3 `derive_key`, 32-byte digests: ~128-bit classical,
 //!   ~85-bit quantum collision resistance) + `Fp^3` FRI.
 //! - Fail-closed Protocol `v6` / `Fp^3` / `FriBatching::Tensor` enforcement;
 //!   `v5` and `Fp^2` are retired and rejected.
-//! - Standalone (non-segmented) ROM eliminates cleartext `MEMSEG` count leakage
-//!   in `--stark-128-zk` proofs.
 
 pub mod aiur_shrinker;
 pub mod breakdown;
-pub mod circuit_merge;
 pub mod compact_codec;
 pub mod envelope;
-pub mod plonkish;
+pub mod params;
 
 use aiur::{
   artifact::Package,
@@ -43,31 +44,23 @@ use multi_stark::{
 use std::{path::Path, time::Instant};
 
 pub use aiur_shrinker::{
-  AIUR_CODEC_BINCODE, AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS,
-  AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN,
-  AiurEntrypoint,
-  AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
-  AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
-  AiurStarkShrinkerVerifier, Hop1Layout, Hop1Pin, MAX_AIUR_HOPS,
-  WideExportTool, admitted_aiur_profile, compute_aiur_shrinker_vk_digest,
-  default_wide_capacities_log,
-  derive_hop1_pin, peek_aiur_header, shrink_aiur_1hop_with_package,
-  shrink_aiur_2hop_with_packages, verify_aiur_with_package,
+  AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS,
+  AIUR_FAST_PARAMS, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN, AiurEntrypoint,
+  AiurPackages, AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader,
+  AiurShrinkOutput, AiurShrinkVerifyReport, AiurShrinkerOptions,
+  AiurStarkShrinker, AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout,
+  Hop1Pin, InnerProof, MAX_AIUR_HOPS, WideExportTool, admitted_aiur_profile,
+  compute_aiur_shrinker_vk_digest, default_wide_capacities_log,
+  derive_hop1_pin, peek_aiur_header, read_package,
+  shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
+  verify_aiur_with_package,
 };
 pub use envelope::{
   AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPACT_PARAMS,
   COMPRESS_WRAP_ENTRYPOINT, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN,
   envelope_version, is_shrunk,
 };
-pub use plonkish::{
-  CircuitStatistics, HopStatistics, MAX_PLONKISH_HOPS, OuterFriParams,
-  PLONKISH_ENVELOPE_VERSION, PLONKISH_HEADER_LEN, PlonkishCircuitVerifier,
-  PlonkishEnvelope, PlonkishHeader, PlonkishOptions, PlonkishShrinkOutput,
-  PlonkishVerifyReport, decode_single_claim_bytes,
-  derive_fixed_root_hop_statistics, hash_publics, peek_plonkish_header,
-  prove_plonkish_circuit, shrink_fixed_root, shrink_fixed_root_1hop,
-  shrink_single_batch_1hop, shrink_single_batch_2hop,
-};
+pub use params::{OUTER_SHAPE_LIMITS, OuterFriParams};
 
 /// Convert a 32-byte BLAKE3 digest into the 8 canonical Goldilocks `u32` limb
 /// field elements expected by `MultiStark::verify_multi_stark_proof`.

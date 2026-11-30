@@ -14,7 +14,7 @@ pub const ENVELOPE_MAGIC: &[u8; 9] = b"IXSTARK6\0";
 /// Envelope schema version for v1 ungrouped standalone Aiur proofs.
 pub const ENVELOPE_VERSION: u16 = 1;
 
-/// Envelope schema version for v3 100% Lean-compiled Aiur FRI-tailored proofs
+/// Envelope schema version for v3 Lean-compiled Aiur FRI-tailored proofs
 /// (`WideExport` / `lean-wide-v1` or standalone `.ixa` with `OuterFriParams`,
 /// FRI-arity height alignment, and `compact-v1` wire encoding).
 pub const AIUR_WIDE_ENVELOPE_VERSION: u16 = 3;
@@ -214,7 +214,8 @@ pub fn is_shrunk(bytes: &[u8]) -> bool {
 }
 
 /// Read the `IXSTARK6\0` envelope schema version (`1` = standalone `.ixa`
-/// Aiur, `2` = Plonkish, `3` = Lean-compiled Aiur FRI-tailored).
+/// Aiur, `3` = Lean-compiled Aiur FRI-tailored; no verifier in this crate
+/// accepts any other version).
 pub fn envelope_version(bytes: &[u8]) -> Result<u16, String> {
   if bytes.len() < ENVELOPE_MAGIC.len() + 2 {
     return Err("IXSTARK6 envelope too short to contain version".into());
@@ -231,7 +232,6 @@ pub fn envelope_version(bytes: &[u8]) -> Result<u16, String> {
 /// Independently derive the canonical shrinker verifying-key pin committing to
 /// mode, protocol parameters, ZK parameters, entrypoint identity, `system.vk_digest`,
 /// and the preprocessed Merkle cap root(s).
-#[allow(clippy::too_many_arguments)]
 pub fn compute_shrinker_vk_digest(
   mode: ShrinkMode,
   params: Parameters,

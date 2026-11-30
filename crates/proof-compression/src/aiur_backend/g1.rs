@@ -3,18 +3,17 @@
 //! Canonical coordinates and bounded Fq relations constrain every candidate.
 //! For BLS12-381 (`HAS_COFACTOR = true`), `bls12_381.g1.subgroup_inv` supplies
 //! the denominator-inverse witness `(([|x|]P).x - P.x)^-1` for the Bowe
-//! endomorphism subgroup criterion `[x^2]P = -phi(P)` (matching the mandatory
-//! in-circuit constraint in `recursive::native_curve::Affine::subgroup` and
+//! endomorphism subgroup criterion `[x^2]P = -phi(P)` (matching
 //! `IxCCAiur/Compression/PairingPure.lean::g1InSubgroupL7`; BN254 G1 has
 //! cofactor one, so its curve equation suffices).
 
 use super::{AiurCurve, fq, fq_relation};
 use crate::{
+  aiur_backend::native_field::{integer, modulus},
   kzg::{
     CurveScalar, Scalar,
     curve::{G1Affine, G1AffineOf, G1ProjectiveOf, read_g1_compressed_for},
   },
-  recursive::native_field::{integer, modulus},
 };
 use aiur::{
   FieldWord, bytecode::Type, field::FieldBackend, hints::HintChannels,
@@ -146,8 +145,7 @@ pub fn subgroup_inv_for<C: AiurCurve>(
 }
 
 /// Verify curve and prime-order G1 subgroup membership using the Bowe
-/// endomorphism criterion for cofactor curves (`HAS_COFACTOR`), matching
-/// `recursive::native_curve::Affine::subgroup`.
+/// endomorphism criterion for cofactor curves (`HAS_COFACTOR`).
 pub fn verify_subgroup_endomorphism<C: AiurCurve>(
   point: G1AffineOf<C>,
 ) -> Result<(), String> {
@@ -487,10 +485,6 @@ pub fn decode_chunks(chunks: &[Scalar]) -> Result<[G1Affine; 2], String> {
 mod tests {
   use super::*;
   use crate::kzg::curve::{Bls12381, KzgCurve};
-  use crate::recursive::{
-    native_curve::PointInput,
-    native_field::{Builder, FqGadget},
-  };
   use ark_ec::AffineRepr;
 
   fn collect_bls12_381_off_subgroup_points(
@@ -549,24 +543,20 @@ mod tests {
       }
     }
 
-    // Build the in-circuit Plonkish BLS12-381 G1 subgroup checker.
-    let mut b = Builder::<Bls12381>::new();
-    let f = FqGadget::<Bls12381>::new(&mut b);
-    let p_in = PointInput::<Bls12381>::new(&mut b, &f, "p");
-    let circuit = b.finish();
-    let run_circuit = |pt: ark_bls12_381::G1Affine| {
-      let mut w = circuit.witness();
-      for (v, val) in p_in.inputs(pt) {
-        w.set(v, val).unwrap();
-      }
-      w.generate()
+    // arkworks cofactor-clearing membership, independent of the Bowe
+    // endomorphism criterion under test.
+    let arkworks_accepts = |pt: ark_bls12_381::G1Affine| {
+      pt.infinity
+        || (pt.is_on_curve() && pt.is_in_correct_subgroup_assuming_on_curve())
     };
-    run_circuit(g).unwrap();
-    run_circuit(ark_bls12_381::G1Affine::identity()).unwrap();
+    for pt in [g, -g, ark_bls12_381::G1Affine::identity()] {
+      assert!(arkworks_accepts(pt));
+      verify_subgroup_endomorphism::<Bls12381>(pt).unwrap();
+    }
 
     // Negative: on-curve off-subgroup points (including (0, 2)) must be
-    // rejected by every advice helper, decoder, chunk codec, and in-circuit
-    // endomorphism constraint.
+    // rejected by every advice helper, decoder and chunk codec, in agreement
+    // with arkworks.
     for bad in collect_bls12_381_off_subgroup_points(9) {
       assert!(bad.is_on_curve());
       assert!(!bad.is_in_correct_subgroup_assuming_on_curve());
@@ -594,8 +584,8 @@ mod tests {
       );
 
       assert!(
-        run_circuit(bad).is_err(),
-        "in-circuit BLS12-381 G1 constraints must reject off-subgroup point"
+        !arkworks_accepts(bad),
+        "arkworks must reject the off-subgroup point"
       );
     }
 
@@ -606,6 +596,6 @@ mod tests {
     );
     assert!(!off_curve.is_on_curve());
     assert!(verify_subgroup_endomorphism::<Bls12381>(off_curve).is_err());
-    assert!(run_circuit(off_curve).is_err());
+    assert!(!arkworks_accepts(off_curve));
   }
 }

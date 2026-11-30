@@ -122,18 +122,6 @@ def rawProof (kind : ChildKind) (proof : ByteArray) : IO ByteArray := do
     throw (IO.userError "proof belongs to a different backend or recursion kind")
   return proof.extract magic.size proof.size
 
-/-- Build the shape-1 (`(.aggr, none)`) recursive wrap invocation for an
-aggregate root `wrapper`. Returns `(rawProofBytes, invocation)`, the invocation
-in Ixon (`Ix.AiurInvocation`). -/
-def wrapInvocation (ctx : Keys) (wrapper : Ixon.Proof) : IO (ByteArray × ByteArray) := do
-  let raw ← rawProof .aggr wrapper.proof
-  let shape := Aggr.shapeCode (.aggr, none)
-  let io := Aggr.extendChild (Aggr.extendVk (Aggr.extendIdentity default ctx.allowed shape) .aggr ctx.aggr.key) 0 raw
-    (MultiStark.serializeClaims #[outerClaim ctx .aggr wrapper.claim])
-  let claimBytes := Ix.Claim.ser wrapper.claim
-  let inv := FormalAiur.invocation (Aggr.pubInput ctx.allowed claimBytes) io "MultiStark::ix_aggr"
-  return (raw, inv)
-
 /-- The coverage-checked manifest at `path` over `env`, pruned of empty
 shards, with each remaining shard's constant count. -/
 def manifestOf (env : Ixon.Env) (path : String) :
@@ -399,12 +387,11 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
 
 /-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
 (`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`) against the
-pinned aggregate key and statement (v2 compact 1-circuit Plonkish `FixedRoot`
-envelope with zero `.ixa` artifact required, v1 Aiur `.ixa` envelope for
-backwards compatibility and `Catalog` claims, or v3 Lean-compiled Aiur envelope
-from `ix compress --aiur-shrinker`), then print the honest trust/ZK
-metadata banner and claim statement. Does not load or compile the IxVM system
-when `ctx?` is `none`. -/
+pinned aggregate key and statement (a v3 Lean-compiled Aiur envelope, or a v1
+standalone `.ixa` Aiur envelope), then print the honest trust/ZK metadata
+banner and claim statement. v2 (Plonkish `FixedRoot`) envelopes are refused:
+no verifier for them exists. Does not load or compile the IxVM system when
+`vctx?` is `none`. -/
 def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
   match wrapper.claim with
@@ -413,12 +400,12 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let ver ← match StarkShrinker.envelopeVersion wrapper.proof with
     | some 3 => pure (3 : UInt16)
     | some 2 =>
-      let .checkEnv .. := wrapper.claim
-        | throw (IO.userError s!"Plonkish v2 shrunk STARK proof {addr} requires a CheckEnv claim")
-      pure (2 : UInt16)
+      throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v2 (Plonkish) envelope, \
+        which is no longer supported; shrink the aggregate root again with --stark-128 or \
+        --stark-128-zk")
     | some 1 => pure (1 : UInt16)
     | some v =>
-      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1, 2, or 3)")
+      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1 or 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
   let vctx ← match vctx? with
@@ -433,16 +420,13 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
       let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
       let (outerPath, outerDigest, hop1Path, hop1Digest, hop1Layout) ←
         StarkShrinker.resolveAiurArtifacts verifierPath pinnedDigest twoHop
-      -- Same lowering resolution as `ix compress --aiur-shrinker`.
+      -- Same lowering resolution as `ix compress --stark-128`.
       let root? ← try some <$> repoRoot catch _ => pure none
       let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
       let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
       let expectedClaim := (Address.blake3 stmtBytes).hash
       StarkShrinker.verifyAiurRaw outerPath outerDigest hop1Path hop1Digest hop1Layout
         wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
-    else if ver == 2 then
-      let layout ← Compression.releaseRootLayout vctx.aggr.key
-      StarkShrinker.verifyFixedRootRaw vctx.aggr.key layout wrapper.proof stmtBytes
     else
       let verifierPath ← verifierArtifactPath p
       let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
@@ -523,8 +507,7 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
         let vctx ← getVerifyCtx
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
       else
-        let rc ← Compression.verifyProof addr wrapper (p.hasFlag "dev-srs") statement
-        if rc != 0 then return rc
+        Compression.refuse addr wrapper.proof
     else
       let vctx ← getVerifyCtx
       verifyAggrWrapper vctx wrapper

@@ -15,10 +15,11 @@ use aiur::{
 use ark_ec::{AffineRepr, CurveGroup, pairing::Pairing};
 use ix_proof_compression::{
   aiur_backend::{
-    Bn254, fq, g1, kzg_advice as wire,
+    Bn254, fq, g1,
+    kzg::lookup_group_size,
+    kzg_advice as wire,
     kzg_packed_advice::{self as packed_wire, Proof},
   },
-  foreign::KzgCircuitExt,
   kzg::{
     Scalar, Srs,
     curve::G1Affine,
@@ -291,8 +292,7 @@ fn honest_packed_proof_with_next_row_classes_is_accepted() {
   assert_native_pair(&native);
 }
 
-/// The 30-lookup statement of `aiur_verifier_comparison`: sharded circuits,
-/// fixed tables and several heights.
+/// A 30-lookup statement: sharded circuits, fixed tables and several heights.
 #[test]
 fn honest_packed_proof_of_lowered_statement_is_accepted() {
   let mut b = CircuitBuilder::<Scalar>::new();
@@ -313,7 +313,14 @@ fn honest_packed_proof_of_lowered_statement_is_accepted() {
   let claims = lowered.claims(assignment.public_values()).unwrap();
   for cap in [1 << 5, 1 << 10] {
     let native = prove(
-      lowered.kzg_circuit_inputs(32, 2).unwrap(),
+      lowered
+        .circuit_inputs()
+        .into_iter()
+        .map(|mut input| {
+          input.lookup_group_size = lookup_group_size(&input, Some(2)).unwrap();
+          input
+        })
+        .collect(),
       lowered.traces(&assignment).unwrap(),
       claims.clone(),
       cap,

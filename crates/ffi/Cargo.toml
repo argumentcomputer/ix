@@ -23,7 +23,6 @@ rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-stark-key = { workspace = true }
 stark-shrinker = { workspace = true }
 stark-verifier = { path = "../stark-verifier" }
 tiny-keccak = { workspace = true }
@@ -51,7 +50,8 @@ native-executors = ["ix-prover/native"]
 # and sources generated for a CUDA build.
 formal-compiled-trace = ["cuda", "native-executors", "ix-prover/compiled-trace"]
 cuda-trace-codegen = ["cuda"]
-# Pure-Rust final proof feature markers (Go/gnark has been retired).
+# Feature markers forwarded to ix-proof-compression; the lakefile enables them
+# under IX_PLONK / IX_GROTH16.
 plonk = ["ix-proof-compression/plonk"]
 groth16 = ["ix-proof-compression/groth16"]
 test-ffi = []

@@ -1,16 +1,14 @@
-//! Endpoint 1: 100% Lean-Compiled Aiur Native `Fp^3` STARK Shrinker
-//! (`IXSTARK6\0` v3 envelope) — zero hand-written Rust circuits.
+//! Endpoint 1 Lean-compiled Aiur native `Fp^3` STARK shrinker (`IXSTARK6\0`
+//! v3 envelope).
 //!
-//! An opt-in alternative to the default hand-written Plonkish FRI shrinker
-//! (`plonkish.rs`, `IXSTARK6\0` v2) built as an all-Aiur Goldilocks `Fp^3`
-//! FRI pipeline:
+//! The outer circuits are lowered from Lean-compiled Aiur programs; no circuit
+//! is written by hand in Rust:
 //!
-//! - **100% Lean-compiled verifier circuits**: executes Lean-verified Aiur
-//!   programs (`CompressWrap::verify_root` / `MultiStark::verify_multi_stark_proof`),
-//!   preferring Lean's `WideExport` (`lean-wide-v1`) with FRI-tailored aggressive
-//!   function grouping (`MultiStark/StarkShrink.lean`: 6 balanced-width groups +
-//!   2 isolated singletons + shared map tables + fixed scalar ROM tables with
-//!   **zero `MEMSEG` boundary leakage**).
+//! - **Lean-compiled verifier programs**: executes the Aiur programs
+//!   `CompressWrap::verify_root` / `MultiStark::verify_multi_stark_proof`,
+//!   preferring Lean's `WideExport` (`lean-wide-v1`) with FRI-tailored
+//!   function grouping (`MultiStark/StarkShrink.lean`: balanced-width groups,
+//!   isolated singletons, shared map tables and fixed scalar ROM tables).
 //! - **2-hop pipeline for full-scale (`CheckEnv`) `IXAGGR2` roots**:
 //!   - **Hop 1 (Normalize/Compress, transparent `v6`, `lb=2, q=128, qpow=20, mla=1, lfp=0`)**:
 //!     Runs Lean `WideExport` `CompressWrap` to verify
@@ -19,8 +17,8 @@
 //!   - **Hop 2 (Final Outer Shrink, `v6` or `v6-zk`, `OuterFriParams` `lb=4, mla=3, lfp=8`)**:
 //!     Runs Lean `WideExport` `StarkShrink` (`WideOuterBackend`) with FRI-arity
 //!     height alignment (`(max_log - log_h) % max_log_arity == 0`), `compact-v1`
-//!     canonical encoding, zero `MEMSEG` fixed ROM tables, and the unified
-//!     streaming / CUDA spilled prover path.
+//!     canonical encoding, fixed ROM tables, and the unified streaming / CUDA
+//!     spilled prover path.
 //! - **1-hop pipeline for compact / single-shard roots (`Catalog`, small tests)**:
 //!   Verifies the inner `v6` proof directly in Hop 2 (`hops = 1`) without an
 //!   intermediate normalization hop.
@@ -28,9 +26,16 @@
 //!   `shrinker_vk_digest` (covering mode, `OuterFriParams`, codec, hops,
 //!   lowering, entrypoint, optional `Hop1Pin`, outer `system.vk_digest`, and
 //!   preprocessed roots), enforces Protocol `v6`/`v6-zk`, `Fp^3`,
-//!   `FriBatching::Tensor`, 128-bit finite-`m` Johnson + 80-bit UD + 220-bit
-//!   conjectured floor, and rejects wrong claims, downgrades, cross-mode
-//!   replays, non-canonical payloads, and trailing bytes.
+//!   `FriBatching::Tensor`, the `OuterFriParams::check` query-phase floors
+//!   (128-bit finite-`m` Johnson, 80-bit UD, 220-bit conjectured), the caller's
+//!   inner-VK and claim digests, and admits only `compact-v1` payloads; it
+//!   rejects downgrades, cross-mode replays, non-canonical payloads and
+//!   trailing bytes.
+//! - **Shape disclosure**: unless `AiurShrinkerOptions::fixed_outer_shape` is
+//!   set (it is off by default), the outer proof's active-circuit set and
+//!   per-circuit heights depend on the witness and are visible in the proof,
+//!   including under `--stark-128-zk`. The verifier does not require a fixed
+//!   shape.
 
 use crate::{
   breakdown::{self, ProofBreakdown},
@@ -40,7 +45,7 @@ use crate::{
     ENTRYPOINT, ENVELOPE_MAGIC, EXTENSION_DEGREE, FRI_BATCHING_TENSOR,
     PROTOCOL_VERSION, ShrinkMode, is_shrunk,
   },
-  plonkish::OuterFriParams,
+  params::OuterFriParams,
   public_args,
 };
 use aiur::{
@@ -50,8 +55,8 @@ use aiur::{
   trace::{
     TracePlan,
     stark::{
-      Backend, BatchProof, CircuitStatistics, Parameters, Proof, RomLayout,
-      VerifyingKey, ZkProof,
+      Backend, BatchProof, CircuitStatistics, Parameters, RomLayout,
+      VerifyingKey,
       wide::{Export, WideOuterBackend, WideOuterConfig, WideOuterProof},
     },
   },
@@ -74,10 +79,9 @@ pub use stark_verifier::compress_wrap::{
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
 
-/// Wire tag for standard `bincode` `Proof::to_bytes()` payload encoding.
-pub const AIUR_CODEC_BINCODE: u8 = 0;
-
-/// Wire tag for canonical fixed-shape `compact_codec` payload encoding.
+/// Wire tag for canonical fixed-shape `compact_codec` payload encoding, the
+/// only payload codec a v3 envelope may carry. Tag `0` (`bincode`) is
+/// rejected.
 pub const AIUR_CODEC_COMPACT_V1: u8 = 1;
 
 /// Domain-separation context for independent v3 Aiur shrinker VK pinning.
@@ -137,7 +141,7 @@ pub const AIUR_WIDE_HEADER_LEN: usize = 9 // magic "IXSTARK6\0"
   + 2 // extension_degree = 3
   + 1 // mode_tag (1=v6, 2=v6-zk)
   + 1 // fri_batching = 1 (Tensor)
-  + 1 // payload_codec (0=bincode, 1=compact-v1)
+  + 1 // payload_codec (1=compact-v1; any other tag is rejected)
   + 1 // hops (1 or 2)
   + 1 // lowering (1=lean-wide-v1, 2=compiled-trace-v1, 3=lean-tiling2-v1)
   + 2 * 9 // lb, cap, lfp, mla, q, cpow, qpow, zk_randomizer_width, min_log_degree
@@ -256,9 +260,6 @@ impl Hop1Pin {
 /// Tuning options for [`AiurStarkShrinker`] and [`AiurStarkShrinkerVerifier`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiurShrinkerOptions {
-  /// Use lossless canonical `compact_codec` wire encoding (`true`, recommended)
-  /// instead of verbose `bincode` Fixint (`false`).
-  pub compact_encoding: bool,
   /// Align active trace and fixed-table heights to
   /// `max_log - k * params.max_log_arity` to eliminate forced low-arity FRI
   /// commit rounds.
@@ -271,8 +272,10 @@ pub struct AiurShrinkerOptions {
   /// arity padding (while still obeying `min_outer_log_height`), preventing
   /// ultra-wide circuits like `Blake3::compress` from doubling LDE RAM.
   pub max_align_cells: Option<usize>,
-  /// Prove every circuit active at its exact aligned export capacity so outer
-  /// `active`/`log_degrees` are 100% witness-independent.
+  /// Prove every circuit active at its exact aligned export capacity so the
+  /// outer proof's `active` set and `log_degrees` do not depend on the
+  /// witness. Off by default; it is a prover-side choice that the verifier
+  /// neither pins nor checks.
   pub fixed_outer_shape: bool,
   /// Hop-1 `CompressWrap` STARK parameters for 2-hop mode (default:
   /// `Parameters::DEFAULT = (lb=2, q=128, qpow=20, mla=1, lfp=0)`).
@@ -288,7 +291,6 @@ pub struct AiurShrinkerOptions {
 impl Default for AiurShrinkerOptions {
   fn default() -> Self {
     Self {
-      compact_encoding: true,
       align_heights_to_fri_arity: true,
       align_max_log: None,
       max_align_cells: Some(1usize << 28),
@@ -301,11 +303,11 @@ impl Default for AiurShrinkerOptions {
 }
 
 /// Validated metadata header of an `IXSTARK6\0` v3 Aiur shrunk proof envelope.
+/// The payload codec byte is always [`AIUR_CODEC_COMPACT_V1`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiurShrinkHeader {
   pub mode: ShrinkMode,
   pub params: OuterFriParams,
-  pub compact_encoding: bool,
   pub hops: u8,
   pub lowering: AiurLowering,
   pub zk_randomizer_width: u16,
@@ -323,25 +325,45 @@ pub struct AiurShrinkEnvelope {
   pub proof_bytes: Vec<u8>,
 }
 
+/// Everything the v3 Aiur shrinker verifying-key pin commits to.
+#[derive(Clone, Copy, Debug)]
+pub struct AiurVkPreimage<'a> {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub hops: u8,
+  pub lowering: AiurLowering,
+  pub zk_randomizer_width: usize,
+  pub min_log_degree: usize,
+  /// `CALL` channel tag (word 0 of the outer entrypoint's claim).
+  pub entry_call_channel: u64,
+  /// Callable index of the outer entrypoint (word 1 of its claim).
+  pub entry_function_index: u64,
+  /// Present exactly when `hops == 2`.
+  pub hop1_pin: Option<&'a Hop1Pin>,
+  pub system_vk_digest: &'a [u8; 32],
+  pub preprocessed_roots: Option<&'a [[u8; 32]]>,
+}
+
 /// Independently derive the canonical v3 Aiur shrinker verifying-key pin
-/// committing to mode, `OuterFriParams`, codec, hops, lowering, ZK parameters,
-/// entrypoint identity, optional `Hop1Pin`, outer `system.vk_digest`, and
-/// preprocessed Merkle cap roots.
-#[allow(clippy::too_many_arguments)]
+/// committing to mode, `OuterFriParams`, the `compact-v1` codec tag, hops,
+/// lowering, ZK parameters, entrypoint identity, optional `Hop1Pin`, outer
+/// `system.vk_digest`, and preprocessed Merkle cap roots.
 pub fn compute_aiur_shrinker_vk_digest(
-  mode: ShrinkMode,
-  params: OuterFriParams,
-  compact_encoding: bool,
-  hops: u8,
-  lowering: AiurLowering,
-  zk_randomizer_width: usize,
-  min_log_degree: usize,
-  entry_call_channel: u64,
-  entry_function_index: u64,
-  hop1_pin: Option<&Hop1Pin>,
-  system_vk_digest: &[u8; 32],
-  preprocessed_roots: Option<&[[u8; 32]]>,
+  preimage: &AiurVkPreimage<'_>,
 ) -> Result<[u8; 32], String> {
+  let AiurVkPreimage {
+    mode,
+    params,
+    hops,
+    lowering,
+    zk_randomizer_width,
+    min_log_degree,
+    entry_call_channel,
+    entry_function_index,
+    hop1_pin,
+    system_vk_digest,
+    preprocessed_roots,
+  } = *preimage;
   if hops == 0 || hops > MAX_AIUR_HOPS {
     return Err(format!(
       "invalid v3 Aiur hop count {hops} (expected 1..={MAX_AIUR_HOPS})"
@@ -361,11 +383,7 @@ pub fn compute_aiur_shrinker_vk_digest(
   hasher.update(&PROTOCOL_VERSION.to_le_bytes());
   hasher.update(&EXTENSION_DEGREE.to_le_bytes());
   hasher.update(&[FRI_BATCHING_TENSOR]);
-  hasher.update(&[if compact_encoding {
-    AIUR_CODEC_COMPACT_V1
-  } else {
-    AIUR_CODEC_BINCODE
-  }]);
+  hasher.update(&[AIUR_CODEC_COMPACT_V1]);
   hasher.update(&[hops]);
   hasher.update(&[lowering.tag()]);
   for value in [
@@ -482,15 +500,11 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
   }
   let codec_tag = bytes[pos];
   pos += 1;
-  let compact_encoding = match codec_tag {
-    AIUR_CODEC_BINCODE => false,
-    AIUR_CODEC_COMPACT_V1 => true,
-    other => {
-      return Err(format!(
-        "unsupported IXSTARK6 v3 payload codec tag {other} (expected 0=bincode or 1=compact-v1)"
-      ));
-    },
-  };
+  if codec_tag != AIUR_CODEC_COMPACT_V1 {
+    return Err(format!(
+      "unsupported IXSTARK6 v3 payload codec tag {codec_tag}: only compact-v1 ({AIUR_CODEC_COMPACT_V1}) is admitted"
+    ));
+  }
   let hops = bytes[pos];
   pos += 1;
   if hops == 0 || hops > MAX_AIUR_HOPS {
@@ -590,7 +604,6 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
   Ok(AiurShrinkHeader {
     mode,
     params,
-    compact_encoding,
     hops,
     lowering,
     zk_randomizer_width,
@@ -627,11 +640,7 @@ impl AiurShrinkEnvelope {
     out.extend_from_slice(&EXTENSION_DEGREE.to_le_bytes());
     out.push(self.header.mode.tag());
     out.push(FRI_BATCHING_TENSOR);
-    out.push(if self.header.compact_encoding {
-      AIUR_CODEC_COMPACT_V1
-    } else {
-      AIUR_CODEC_BINCODE
-    });
+    out.push(AIUR_CODEC_COMPACT_V1);
     out.push(self.header.hops);
     out.push(self.header.lowering.tag());
     for value in [
@@ -669,7 +678,6 @@ fn hex_digest(digest: &[u8; 32]) -> String {
 pub struct AiurShrinkVerifyReport {
   pub mode: ShrinkMode,
   pub params: OuterFriParams,
-  pub compact_encoding: bool,
   pub hops: u8,
   pub lowering: AiurLowering,
   pub shrinker_vk_digest: [u8; 32],
@@ -698,7 +706,6 @@ impl AiurShrinkVerifyReport {
     Self {
       mode: header.mode,
       params: header.params,
-      compact_encoding: header.compact_encoding,
       hops: header.hops,
       lowering: header.lowering,
       shrinker_vk_digest: header.shrinker_vk_digest,
@@ -717,8 +724,7 @@ impl AiurShrinkVerifyReport {
     }
   }
 
-  /// Format a concise, honest trust and zero-knowledge banner for CLI output.
-  #[allow(clippy::cast_precision_loss)]
+  /// Format a concise trust and zero-knowledge banner for CLI output.
   pub fn banner(&self) -> String {
     let johnson_whole = self.johnson_millibits / 1000;
     let johnson_frac = (self.johnson_millibits % 1000) / 10;
@@ -730,22 +736,22 @@ impl AiurShrinkVerifyReport {
           .to_owned()
       },
       ShrinkMode::Stark128Zk => format!(
-        "ZERO-KNOWLEDGE (128-bit statistical+ROM ZK: 2x odd-coset hiding PCS, W_R={} randomizer, 128-bit BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}, zero MEMSEG)",
+        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; the outer active-circuit set and heights are not fixed by the verifier and may reveal witness-dependent sizes; no hiding property is proved for the shipped Rust prover)",
         self.zk_randomizer_width, self.min_log_degree
       ),
     };
-    let codec = if self.compact_encoding { "compact-v1" } else { "bincode" };
+    let (kib_whole, kib_tenth) = breakdown::kib_tenths(self.envelope_bytes);
     format!(
-      "Endpoint 1 Native Fp^3 Aiur STARK Shrinker ({flag} / {proto}, {hops}-hop, {lowering}, {codec})\n\
-       \x20 Circuits  : 100% Lean-compiled Aiur ({active}/{total} circuits, zero hand-written Rust circuits)\n\
+      "Endpoint 1 Native Fp^3 Aiur STARK Shrinker ({flag} / {proto}, {hops}-hop, {lowering}, compact-v1)\n\
+       \x20 Circuits  : Lean-compiled Aiur ({active}/{total} circuits active)\n\
        \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor\n\
-       \x20 Soundness : {johnson_whole}.{johnson_frac:02}b finite-m Johnson (m=16) | {ud_whole}.{ud_frac:02}b provable UD | {conj}b conjectured (lb={lb}, q={q}, mla={mla}, lfp={lfp}, cpow={cpow}, qpow={qpow})\n\
-       \x20 Trust     : Post-quantum ready | Transparent (zero trusted setup)\n\
+       \x20 FRI query : {johnson_whole}.{johnson_frac:02}b finite-m Johnson (m=16) | {ud_whole}.{ud_frac:02}b provable UD | {conj}b conjectured; query-phase floor terms (lb={lb}, q={q}, mla={mla}, lfp={lfp}, cpow={cpow}, qpow={qpow})\n\
+       \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: ~128-bit classical, ~85-bit quantum collision resistance\n\
        \x20 Privacy   : {zk_line}\n\
        \x20 Pinned VK : {svk}\n\
        \x20 Inner VK  : {ivk}\n\
        \x20 Claim     : {claim}\n\
-       \x20 Proof     : {env} bytes ({kb:.1} KiB; {raw} B payload) | Verified in {ms:.2} ms",
+       \x20 Proof     : {env} bytes ({kib_whole}.{kib_tenth} KiB; {raw} B payload) | Verified in {ms:.2} ms",
       flag = self.mode.cli_flag(),
       proto = self.mode.protocol_name(),
       hops = self.hops,
@@ -763,7 +769,6 @@ impl AiurShrinkVerifyReport {
       ivk = hex_digest(&self.inner_vk_digest),
       claim = hex_digest(&self.claim_digest),
       env = self.envelope_bytes,
-      kb = self.envelope_bytes as f64 / 1024.0,
       raw = self.proof_bytes,
       ms = self.verify_ms,
     )
@@ -797,11 +802,8 @@ pub fn default_wide_capacities_log(
 ) -> Result<Vec<u8>, String> {
   let order = rows_backend.wide_order()?;
   let stats = rows_backend.statistics();
-  let mem_by_ci: std::collections::HashMap<usize, usize> = rows_backend
-    .memory_circuits()
-    .into_iter()
-    .map(|(w, ci)| (ci, w))
-    .collect();
+  let mem_by_ci: std::collections::HashMap<usize, usize> =
+    rows_backend.memory_circuits().into_iter().map(|(w, ci)| (ci, w)).collect();
   let mut out = Vec::with_capacity(order.len());
   for &ci in &order {
     if let Some(&rom_width) = mem_by_ci.get(&ci) {
@@ -831,8 +833,10 @@ pub fn default_wide_capacities_log(
 
 fn load_program_and_plan(
   package: Package,
-) -> Result<(Vec<u8>, [u8; 32], Arc<Program>, Arc<TracePlan<'static, Field>>), String>
-{
+) -> Result<
+  (Vec<u8>, [u8; 32], Arc<Program>, Arc<TracePlan<'static, Field>>),
+  String,
+> {
   let bytes = package.encode();
   let digest = *blake3::hash(&bytes).as_bytes();
   let (program, trace) = package.traced()?;
@@ -869,56 +873,128 @@ fn export_wide_for_plan(
     .ok_or("wide_export capacity exceeds 2^26")?;
   let digest_hex = blake3::Hash::from(*artifact_digest).to_hex();
   let artifact_path = exporter.artifact(package_bytes, digest_hex.as_str())?;
-  let input =
-    rows.wide_input(&artifact_path, digest_hex.as_str(), entry_name, &capacities)?;
+  let input = rows.wide_input(
+    &artifact_path,
+    digest_hex.as_str(),
+    entry_name,
+    &capacities,
+  )?;
   let (layout_bytes, fixed_bytes) = exporter.export(&input)?;
   Export::parse(&layout_bytes, &fixed_bytes)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_outer_backend(
-  package_bytes: &[u8],
-  artifact_digest: &[u8; 32],
-  plan: &Arc<TracePlan<'static, Field>>,
+/// Whether an outer backend is built to prove (on `device`, keeping the prover
+/// key) or only to verify (CPU, no prover key).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OuterRole {
+  Prover { device: Option<i32> },
+  Verifier,
+}
+
+impl OuterRole {
+  const fn label(self) -> &'static str {
+    match self {
+      Self::Prover { .. } => "shrinker",
+      Self::Verifier => "verifier",
+    }
+  }
+}
+
+/// A constructed outer `WideOuterBackend` together with its entrypoint,
+/// lowering and independently derived shrinker VK digest.
+struct OuterCircuit {
+  program: Arc<Program>,
   entrypoint: AiurEntrypoint,
-  mode: ShrinkMode,
-  params: OuterFriParams,
-  options: &AiurShrinkerOptions,
-  device: Option<i32>,
-  keep_prover_key: bool,
-  hops: u8,
-  exporter: Option<&dyn WideExporter>,
-) -> Result<(WideOuterBackend<'static, 'static, Field>, AiurLowering), String> {
-  let config = WideOuterConfig {
-    commitment: params.commitment(),
-    fri: params.fri(),
-    is_zk: mode.is_zk(),
-    align_heights_to_fri_arity: options.align_heights_to_fri_arity,
-    align_max_log: options.align_max_log,
-    max_align_cells: options.max_align_cells,
-    fixed_outer_shape: options.fixed_outer_shape,
-    device,
-    keep_prover_key,
-    enforce_security_floor: options.enforce_security_floor,
-  };
-  if let Some(exporter) = exporter {
-    let default_max_log: u8 = if hops == 2 { 20 } else { 21 };
-    let export = export_wide_for_plan(
-      package_bytes,
-      artifact_digest,
-      plan,
-      entrypoint.name(),
-      options.wide_capacities_log.as_deref(),
-      default_max_log,
-      exporter,
-    )?;
-    let backend =
-      WideOuterBackend::from_export(Arc::clone(plan), export, config)?;
-    Ok((backend, AiurLowering::LeanWideV1))
-  } else {
-    let backend =
-      WideOuterBackend::from_plan_standalone(Arc::clone(plan), config)?;
-    Ok((backend, AiurLowering::CompiledTraceV1))
+  backend: WideOuterBackend<'static, 'static, Field>,
+  lowering: AiurLowering,
+  vk_digest: [u8; 32],
+}
+
+impl OuterCircuit {
+  /// Build the outer circuit for `package` (1-hop when `hop1_pin` is `None`,
+  /// 2-hop otherwise) and derive its shrinker VK digest.
+  fn build(
+    package: Package,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    options: &AiurShrinkerOptions,
+    hop1_pin: Option<&Hop1Pin>,
+    role: OuterRole,
+    exporter: Option<&dyn WideExporter>,
+  ) -> Result<Self, String> {
+    if options.enforce_security_floor {
+      params.check()?;
+    }
+    if mode.is_zk() && params.log_blowup < 3 {
+      return Err(format!(
+        "v6-zk Aiur {} requires log_blowup >= 3 (got {})",
+        role.label(),
+        params.log_blowup
+      ));
+    }
+    let hops: u8 = if hop1_pin.is_some() { 2 } else { 1 };
+    let (pkg_bytes, artifact_digest, program, plan) =
+      load_program_and_plan(package)?;
+    let entrypoint = AiurEntrypoint::detect(&program)?;
+    if hops == 2 && entrypoint != AiurEntrypoint::CompressWrapVerifyRoot {
+      return Err(format!(
+        "2-hop Aiur {} requires `{COMPRESS_WRAP_ENTRYPOINT}` entrypoint (got `{}`)",
+        role.label(),
+        entrypoint.name()
+      ));
+    }
+    let (device, keep_prover_key) = match role {
+      OuterRole::Prover { device } => (device, true),
+      OuterRole::Verifier => (None, false),
+    };
+    let config = WideOuterConfig {
+      commitment: params.commitment(),
+      fri: params.fri(),
+      is_zk: mode.is_zk(),
+      align_heights_to_fri_arity: options.align_heights_to_fri_arity,
+      align_max_log: options.align_max_log,
+      max_align_cells: options.max_align_cells,
+      fixed_outer_shape: options.fixed_outer_shape,
+      device,
+      keep_prover_key,
+      enforce_security_floor: options.enforce_security_floor,
+    };
+    let (backend, lowering) = if let Some(exporter) = exporter {
+      let default_max_log: u8 = if hops == 2 { 20 } else { 21 };
+      let export = export_wide_for_plan(
+        &pkg_bytes,
+        &artifact_digest,
+        &plan,
+        entrypoint.name(),
+        options.wide_capacities_log.as_deref(),
+        default_max_log,
+        exporter,
+      )?;
+      let backend =
+        WideOuterBackend::from_export(Arc::clone(&plan), export, config)?;
+      (backend, AiurLowering::LeanWideV1)
+    } else {
+      let backend =
+        WideOuterBackend::from_plan_standalone(Arc::clone(&plan), config)?;
+      (backend, AiurLowering::CompiledTraceV1)
+    };
+    let (entry_call_channel, entry_function_index) =
+      extract_entry_ids(&backend, entrypoint)?;
+    let prep_roots = backend.preprocessed_roots();
+    let vk_digest = compute_aiur_shrinker_vk_digest(&AiurVkPreimage {
+      mode,
+      params,
+      hops,
+      lowering,
+      zk_randomizer_width: backend.zk_randomizer_width(),
+      min_log_degree: backend.min_log_degree(),
+      entry_call_channel,
+      entry_function_index,
+      hop1_pin,
+      system_vk_digest: &backend.vk_digest(),
+      preprocessed_roots: prep_roots.as_deref(),
+    })?;
+    Ok(Self { program, entrypoint, backend, lowering, vk_digest })
   }
 }
 
@@ -934,83 +1010,75 @@ fn extract_entry_ids(
       dummy_claim.len()
     ));
   }
-  Ok((
-    dummy_claim[0].as_canonical_u64(),
-    dummy_claim[1].as_canonical_u64(),
-  ))
+  Ok((dummy_claim[0].as_canonical_u64(), dummy_claim[1].as_canonical_u64()))
+}
+
+/// An encoded Protocol `v6` proof: verifying key, claims and batch proof
+/// bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct InnerProof<'a> {
+  pub key: &'a [u8],
+  pub claims: &'a [u8],
+  pub proof: &'a [u8],
 }
 
 /// Fail-closed pre-check of the inner Protocol `v6` proof before executing
 /// inside Aiur, rejecting retired `v5`/`Fp^2` keys, malformed claims, or
-/// non-canonical/trailing proof bytes up front.
-fn validate_inner_v6_proof(
-  inner_key_bytes: &[u8],
-  inner_claims_bytes: &[u8],
-  inner_proof_bytes: &[u8],
-) -> Result<([u8; 32], [u8; 32]), String> {
-  let vk = VerifyingKey::from_bytes(inner_key_bytes)
+/// non-canonical/trailing proof bytes up front. Returns the statement
+/// `(BLAKE3(key), BLAKE3(claims))`.
+fn validate_inner_v6_proof(inner: InnerProof<'_>) -> Result<Statement, String> {
+  let vk = VerifyingKey::from_bytes(inner.key)
     .map_err(|e| format!("invalid inner v6 verifying key: {e}"))?;
-  let claims = compress_wrap::decode_claims(inner_claims_bytes)?;
+  let claims = compress_wrap::decode_claims(inner.claims)?;
   if claims.is_empty() {
     return Err("inner claims list is empty".into());
   }
-  let proof = BatchProof::from_bytes(inner_proof_bytes)
+  let proof = BatchProof::from_bytes(inner.proof)
     .map_err(|e| format!("invalid inner v6 batch proof: {e}"))?;
   if proof
     .to_bytes()
     .map_err(|e| format!("inner proof re-encode failed: {e}"))?
-    != inner_proof_bytes
+    != inner.proof
   {
     return Err("noncanonical or trailing inner proof bytes".into());
   }
   vk.verify(&claims, &proof)
     .map_err(|e| format!("inner v6 proof failed native verification: {e}"))?;
-  Ok((
-    *blake3::hash(inner_key_bytes).as_bytes(),
-    *blake3::hash(inner_claims_bytes).as_bytes(),
-  ))
+  Ok(Statement {
+    key_digest: *blake3::hash(inner.key).as_bytes(),
+    claims_digest: *blake3::hash(inner.claims).as_bytes(),
+  })
 }
 
 fn encode_outer_proof(
   backend: &WideOuterBackend<'_, '_, Field>,
   proof: &WideOuterProof,
-  compact_encoding: bool,
 ) -> Result<(Vec<u8>, ProofBreakdown), String> {
   match proof {
     WideOuterProof::Transparent(p) => {
       let system = backend
         .system_v6()
         .ok_or("internal error: transparent proof on ZK backend")?;
-      let compact_bytes = compact_codec::encode_v6(system, p)?;
-      let breakdown = breakdown::analyze_v6(p, compact_bytes.len())?;
-      let wire = if compact_encoding {
-        compact_bytes
-      } else {
-        p.to_bytes().map_err(|e| format!("v6 bincode encode failed: {e}"))?
-      };
+      let wire = compact_codec::encode_v6(system, p)?;
+      let breakdown = breakdown::analyze_v6(p, wire.len())?;
       Ok((wire, breakdown))
     },
     WideOuterProof::Zk(p) => {
       let system = backend
         .system_zk()
         .ok_or("internal error: ZK proof on transparent backend")?;
-      let compact_bytes = compact_codec::encode_v6_zk(system, p)?;
-      let breakdown = breakdown::analyze_v6_zk(p, compact_bytes.len())?;
-      let wire = if compact_encoding {
-        compact_bytes
-      } else {
-        p.to_bytes()
-          .map_err(|e| format!("v6-zk bincode encode failed: {e}"))?
-      };
+      let wire = compact_codec::encode_v6_zk(system, p)?;
+      let breakdown = breakdown::analyze_v6_zk(p, wire.len())?;
       Ok((wire, breakdown))
     },
   }
 }
 
+/// Decode a canonical `compact-v1` outer proof, returning it with its number
+/// of active circuits.
 fn decode_outer_proof(
   backend: &WideOuterBackend<'_, '_, Field>,
   mode: ShrinkMode,
-  compact_encoding: bool,
   bytes: &[u8],
 ) -> Result<(WideOuterProof, usize), String> {
   match mode {
@@ -1018,26 +1086,12 @@ fn decode_outer_proof(
       let system = backend
         .system_v6()
         .ok_or("cross-mode replay: transparent proof on ZK verifier")?;
-      let proof = if compact_encoding {
-        let p = compact_codec::decode_v6(system, bytes)?;
-        let canonical = compact_codec::encode_v6(system, &p)?;
-        if canonical != bytes {
-          return Err(
-            "noncanonical compact-v1 encoding in v6 outer proof".into(),
-          );
-        }
-        p
-      } else {
-        let p = Proof::from_bytes(bytes)
-          .map_err(|e| format!("v6 outer proof decode failed: {e}"))?;
-        let canonical = p
-          .to_bytes()
-          .map_err(|e| format!("v6 outer proof re-encode failed: {e}"))?;
-        if canonical != bytes {
-          return Err("noncanonical bincode encoding in v6 outer proof".into());
-        }
-        p
-      };
+      let proof = compact_codec::decode_v6(system, bytes)?;
+      if compact_codec::encode_v6(system, &proof)? != bytes {
+        return Err(
+          "noncanonical compact-v1 encoding in v6 outer proof".into(),
+        );
+      }
       let active = proof.active.iter().filter(|&&a| a).count();
       Ok((WideOuterProof::Transparent(proof), active))
     },
@@ -1045,130 +1099,57 @@ fn decode_outer_proof(
       let system = backend
         .system_zk()
         .ok_or("cross-mode replay: ZK proof on transparent verifier")?;
-      let proof = if compact_encoding {
-        let p = compact_codec::decode_v6_zk(system, bytes)?;
-        let canonical = compact_codec::encode_v6_zk(system, &p)?;
-        if canonical != bytes {
-          return Err(
-            "noncanonical compact-v1 encoding in v6-zk outer proof".into(),
-          );
-        }
-        p
-      } else {
-        let p = ZkProof::from_bytes(bytes)
-          .map_err(|e| format!("v6-zk outer proof decode failed: {e}"))?;
-        let canonical = p
-          .to_bytes()
-          .map_err(|e| format!("v6-zk outer proof re-encode failed: {e}"))?;
-        if canonical != bytes {
-          return Err(
-            "noncanonical bincode encoding in v6-zk outer proof".into(),
-          );
-        }
-        p
-      };
+      let proof = compact_codec::decode_v6_zk(system, bytes)?;
+      if compact_codec::encode_v6_zk(system, &proof)? != bytes {
+        return Err(
+          "noncanonical compact-v1 encoding in v6-zk outer proof".into(),
+        );
+      }
       let active = proof.active.iter().filter(|&&a| a).count();
       Ok((WideOuterProof::Zk(proof), active))
     },
   }
 }
 
-/// 100% Lean-compiled Aiur Endpoint 1 STARK shrinker (`IXSTARK6\0` v3).
+/// Lean-compiled Aiur Endpoint 1 STARK shrinker (`IXSTARK6\0` v3).
 ///
 /// Wraps a Protocol `v6` (`Fp^3`) inner proof in either 1 hop (direct outer
-/// `StarkShrink`) or 2 hops (`CompressWrap` Hop-1 -> `StarkShrink` Hop-2) using
-/// zero hand-written Rust circuits.
+/// `StarkShrink`) or 2 hops (`CompressWrap` Hop-1 -> `StarkShrink` Hop-2).
 pub struct AiurStarkShrinker {
-  program: Arc<Program>,
-  entrypoint: AiurEntrypoint,
-  backend: WideOuterBackend<'static, 'static, Field>,
+  outer: OuterCircuit,
   mode: ShrinkMode,
   params: OuterFriParams,
-  options: AiurShrinkerOptions,
   hops: u8,
-  lowering: AiurLowering,
   hop1_pin: Option<Hop1Pin>,
-  vk_digest: [u8; 32],
 }
 
 impl AiurStarkShrinker {
   /// Construct an outer Aiur shrinker (1-hop when `hop1_pin` is `None`, 2-hop
   /// when `hop1_pin` is `Some`).
-  #[allow(clippy::too_many_arguments)]
   pub fn new(
     package: Package,
     mode: ShrinkMode,
     params: OuterFriParams,
-    options: AiurShrinkerOptions,
+    options: &AiurShrinkerOptions,
     hop1_pin: Option<Hop1Pin>,
     device: Option<i32>,
     exporter: Option<&dyn WideExporter>,
   ) -> Result<Self, String> {
-    if options.enforce_security_floor {
-      params.check()?;
-    }
-    if mode.is_zk() && params.log_blowup < 3 {
-      return Err(format!(
-        "v6-zk Aiur shrinker requires log_blowup >= 3 (got {})",
-        params.log_blowup
-      ));
-    }
-    let hops: u8 = if hop1_pin.is_some() { 2 } else { 1 };
-    let (pkg_bytes, artifact_digest, program, plan) =
-      load_program_and_plan(package)?;
-    let entrypoint = AiurEntrypoint::detect(&program)?;
-    if hops == 2 && entrypoint != AiurEntrypoint::CompressWrapVerifyRoot {
-      return Err(format!(
-        "2-hop Aiur shrinker requires `{COMPRESS_WRAP_ENTRYPOINT}` entrypoint (got `{}`)",
-        entrypoint.name()
-      ));
-    }
-    let (backend, lowering) = build_outer_backend(
-      &pkg_bytes,
-      &artifact_digest,
-      &plan,
-      entrypoint,
-      mode,
-      params,
-      &options,
-      device,
-      true,
-      hops,
-      exporter,
-    )?;
-    let (entry_call_channel, entry_fn_index) =
-      extract_entry_ids(&backend, entrypoint)?;
-    let prep_roots = backend.preprocessed_roots();
-    let vk_digest = compute_aiur_shrinker_vk_digest(
-      mode,
-      params,
-      options.compact_encoding,
-      hops,
-      lowering,
-      backend.zk_randomizer_width(),
-      backend.min_log_degree(),
-      entry_call_channel,
-      entry_fn_index,
-      hop1_pin.as_ref(),
-      &backend.vk_digest(),
-      prep_roots.as_deref(),
-    )?;
-    Ok(Self {
-      program,
-      entrypoint,
-      backend,
+    let outer = OuterCircuit::build(
+      package,
       mode,
       params,
       options,
-      hops,
-      lowering,
-      hop1_pin,
-      vk_digest,
-    })
+      hop1_pin.as_ref(),
+      OuterRole::Prover { device },
+      exporter,
+    )?;
+    let hops = if hop1_pin.is_some() { 2 } else { 1 };
+    Ok(Self { outer, mode, params, hops, hop1_pin })
   }
 
   pub const fn vk_digest(&self) -> &[u8; 32] {
-    &self.vk_digest
+    &self.outer.vk_digest
   }
 
   pub const fn mode(&self) -> ShrinkMode {
@@ -1184,175 +1165,138 @@ impl AiurStarkShrinker {
   }
 
   pub const fn lowering(&self) -> AiurLowering {
-    self.lowering
+    self.outer.lowering
   }
 
   pub fn statistics(&self) -> Vec<CircuitStatistics> {
-    self.backend.statistics()
+    self.outer.backend.statistics()
   }
 
-  /// Prove a 1-hop outer `v6` / `v6-zk` proof directly wrapping `(inner_key,
-  /// inner_claims, inner_proof)` and emit a self-verified `IXSTARK6\0` v3
-  /// envelope.
+  /// Prove a 1-hop outer `v6` / `v6-zk` proof directly wrapping `inner` and
+  /// emit a self-verified `IXSTARK6\0` v3 envelope.
   pub fn shrink_1hop(
     &mut self,
-    inner_key_bytes: &[u8],
-    inner_claims_bytes: &[u8],
-    inner_proof_bytes: &[u8],
+    inner: InnerProof<'_>,
     drop_key_after_prove: bool,
   ) -> Result<AiurShrinkOutput, String> {
     if self.hops != 1 {
       return Err(
-        "shrink_1hop called on a 2-hop AiurStarkShrinker; use shrink_hop2_from_hop1"
-          .into(),
-      );
+                "shrink_1hop called on a 2-hop AiurStarkShrinker; use shrink_hop2_from_hop1".into(),
+            );
     }
-    let (inner_vk_digest, claim_digest) = validate_inner_v6_proof(
-      inner_key_bytes,
-      inner_claims_bytes,
-      inner_proof_bytes,
-    )?;
-    self.prove_outer(
-      inner_key_bytes,
-      inner_claims_bytes,
-      inner_proof_bytes,
-      inner_vk_digest,
-      claim_digest,
-      inner_vk_digest,
-      claim_digest,
-      0.0,
-      drop_key_after_prove,
-    )
+    let statement = validate_inner_v6_proof(inner)?;
+    self.prove_outer(inner, &statement, &statement, 0.0, drop_key_after_prove)
   }
 
   /// Prove Hop 2 of a 2-hop shrink from an already-produced Hop-1
-  /// `CompressWrap` proof (`hop1_key_bytes`, `hop1_claims_bytes`,
-  /// `hop1_proof_bytes`), binding the original `(root_vk_digest,
-  /// root_claims_digest)` in the `IXSTARK6\0` v3 envelope header.
-  #[allow(clippy::too_many_arguments)]
+  /// `CompressWrap` proof `hop1`, binding the original root statement
+  /// `(root_vk_digest, root_claims_digest)` in the `IXSTARK6\0` v3 envelope
+  /// header.
   pub fn shrink_hop2_from_hop1(
     &mut self,
-    root_vk_digest: [u8; 32],
-    root_claims_digest: [u8; 32],
-    hop1_key_bytes: &[u8],
-    hop1_claims_bytes: &[u8],
-    hop1_proof_bytes: &[u8],
+    root: &Statement,
+    hop1: InnerProof<'_>,
     hop1_ms: f64,
     drop_key_after_prove: bool,
   ) -> Result<AiurShrinkOutput, String> {
     let pin = self
       .hop1_pin
       .ok_or("shrink_hop2_from_hop1 requires a 2-hop AiurStarkShrinker")?;
-    let (hop1_vk_digest, hop1_claims_digest) = validate_inner_v6_proof(
-      hop1_key_bytes,
-      hop1_claims_bytes,
-      hop1_proof_bytes,
-    )?;
-    if hop1_vk_digest != pin.vk_digest {
+    let hop1_statement = validate_inner_v6_proof(hop1)?;
+    if hop1_statement.key_digest != pin.vk_digest {
       return Err(
         "Hop-1 verifying key digest does not match pinned Hop1Pin".into(),
       );
     }
     let expected_hop2_stmt =
-      pin.hop2_statement(root_vk_digest, root_claims_digest);
-    if hop1_claims_digest != expected_hop2_stmt.claims_digest {
+      pin.hop2_statement(root.key_digest, root.claims_digest);
+    if hop1_statement.claims_digest != expected_hop2_stmt.claims_digest {
       return Err(
-        "Hop-1 claims digest does not match deterministic (root_vk, root_claims) binding"
-          .into(),
-      );
+                "Hop-1 claims digest does not match deterministic (root_vk, root_claims) binding"
+                    .into(),
+            );
     }
-    self.prove_outer(
-      hop1_key_bytes,
-      hop1_claims_bytes,
-      hop1_proof_bytes,
-      hop1_vk_digest,
-      hop1_claims_digest,
-      root_vk_digest,
-      root_claims_digest,
-      hop1_ms,
-      drop_key_after_prove,
-    )
+    self.prove_outer(hop1, &hop1_statement, root, hop1_ms, drop_key_after_prove)
   }
 
-  #[allow(clippy::too_many_arguments)]
+  /// Prove the outer circuit over `verified` (whose statement is
+  /// `verified_statement`) and emit an envelope whose header binds
+  /// `header_statement`.
   fn prove_outer(
     &mut self,
-    verified_key_bytes: &[u8],
-    verified_claims_bytes: &[u8],
-    verified_proof_bytes: &[u8],
-    verified_vk_digest: [u8; 32],
-    verified_claims_digest: [u8; 32],
-    header_inner_vk_digest: [u8; 32],
-    header_claim_digest: [u8; 32],
+    verified: InnerProof<'_>,
+    verified_statement: &Statement,
+    header_statement: &Statement,
     hop1_ms: f64,
     drop_key_after_prove: bool,
   ) -> Result<AiurShrinkOutput, String> {
+    let entrypoint = self.outer.entrypoint;
     let t_outer = Instant::now();
-    let args = self.entrypoint.args(&verified_vk_digest, &verified_claims_digest);
+    let args = entrypoint
+      .args(&verified_statement.key_digest, &verified_statement.claims_digest);
     let advice = stark_verifier::advice(
-      self.program.field(),
-      verified_key_bytes,
-      verified_claims_bytes,
-      verified_proof_bytes,
+      self.outer.program.field(),
+      verified.key,
+      verified.claims,
+      verified.proof,
     )?;
-    let record = stark_verifier::prepare_advice(&self.program, &advice)?
-      .execute(self.entrypoint.name(), args.clone())
+    let record = stark_verifier::prepare_advice(&self.outer.program, &advice)?
+      .execute(entrypoint.name(), args.clone())
       .map_err(|e| {
         format!(
           "outer Aiur verifier execution (`{}`) failed: {e}",
-          self.entrypoint.name()
+          entrypoint.name()
         )
       })?;
     if !record.output.is_empty() {
       return Err("outer Aiur verifier returned a non-unit value".into());
     }
+    let backend = &mut self.outer.backend;
     let (_claim, proof, dims) = if drop_key_after_prove {
-      self.backend.prove_and_drop_key(self.entrypoint.name(), &args, &[], record)?
+      backend.prove_and_drop_key(entrypoint.name(), &args, &[], record)?
     } else {
-      self.backend.prove(self.entrypoint.name(), &args, &[], record)?
+      backend.prove(entrypoint.name(), &args, &[], record)?
     };
     let outer_prove_ms = t_outer.elapsed().as_secs_f64() * 1000.0;
 
-    let (proof_bytes, breakdown) =
-      encode_outer_proof(&self.backend, &proof, self.options.compact_encoding)?;
+    let backend = &self.outer.backend;
+    let (proof_bytes, breakdown) = encode_outer_proof(backend, &proof)?;
     let proof_len = u64::try_from(proof_bytes.len())
       .map_err(|err| format!("outer proof length exceeds u64: {err}"))?;
-    let zk_randomizer_width =
-      u16::try_from(self.backend.zk_randomizer_width())
-        .map_err(|err| format!("zk_randomizer_width exceeds u16: {err}"))?;
-    let min_log_degree = u16::try_from(self.backend.min_log_degree())
+    let zk_randomizer_width = u16::try_from(backend.zk_randomizer_width())
+      .map_err(|err| format!("zk_randomizer_width exceeds u16: {err}"))?;
+    let min_log_degree = u16::try_from(backend.min_log_degree())
       .map_err(|err| format!("min_log_degree exceeds u16: {err}"))?;
 
     let header = AiurShrinkHeader {
       mode: self.mode,
       params: self.params,
-      compact_encoding: self.options.compact_encoding,
       hops: self.hops,
-      lowering: self.lowering,
+      lowering: self.outer.lowering,
       zk_randomizer_width,
       min_log_degree,
-      shrinker_vk_digest: self.vk_digest,
-      inner_vk_digest: header_inner_vk_digest,
-      claim_digest: header_claim_digest,
+      shrinker_vk_digest: self.outer.vk_digest,
+      inner_vk_digest: header_statement.key_digest,
+      claim_digest: header_statement.claims_digest,
       proof_len,
     };
-    let envelope_bytes = AiurShrinkEnvelope { header, proof_bytes }.to_bytes()?;
+    let envelope_bytes =
+      AiurShrinkEnvelope { header, proof_bytes }.to_bytes()?;
 
     // Fail-closed self-verification of the serialized wire envelope before
     // returning it to any caller.
     let t_verify = Instant::now();
     let (decoded_proof, active_circuits) = decode_outer_proof(
-      &self.backend,
+      backend,
       self.mode,
-      self.options.compact_encoding,
       &envelope_bytes[AIUR_WIDE_HEADER_LEN..],
     )?;
-    let expected_claim = self.backend.claim(self.entrypoint.name(), &args, &[])?;
-    self.backend.verify_claim(&expected_claim, &decoded_proof)?;
+    let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
+    backend.verify_claim(&expected_claim, &decoded_proof)?;
     let verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
 
-    let stats = self.backend.statistics();
-    let circuit_dims = stats
+    let circuit_dims = backend
+      .statistics()
       .into_iter()
       .zip(dims)
       .map(|(s, (h, w))| (s.name, h, w))
@@ -1362,7 +1306,7 @@ impl AiurStarkShrinker {
       envelope_bytes.len(),
       verify_ms,
       active_circuits,
-      self.backend.num_circuits(),
+      backend.num_circuits(),
     );
     Ok(AiurShrinkOutput {
       envelope_bytes,
@@ -1380,17 +1324,13 @@ impl AiurStarkShrinker {
 ///
 /// Independently derives `shrinker_vk_digest` from trusted local artifacts
 /// (never trusting any VK from the envelope) and runs CPU-only verification
-/// with `keep_prover_key = false`.
+/// without a prover key.
 pub struct AiurStarkShrinkerVerifier {
-  entrypoint: AiurEntrypoint,
-  backend: WideOuterBackend<'static, 'static, Field>,
+  outer: OuterCircuit,
   mode: ShrinkMode,
   params: OuterFriParams,
-  compact_encoding: bool,
   hops: u8,
-  lowering: AiurLowering,
   hop1_pin: Option<Hop1Pin>,
-  vk_digest: [u8; 32],
 }
 
 impl AiurStarkShrinkerVerifier {
@@ -1403,70 +1343,21 @@ impl AiurStarkShrinkerVerifier {
     hop1_pin: Option<Hop1Pin>,
     exporter: Option<&dyn WideExporter>,
   ) -> Result<Self, String> {
-    if options.enforce_security_floor {
-      params.check()?;
-    }
-    if mode.is_zk() && params.log_blowup < 3 {
-      return Err(format!(
-        "v6-zk Aiur verifier requires log_blowup >= 3 (got {})",
-        params.log_blowup
-      ));
-    }
-    let hops: u8 = if hop1_pin.is_some() { 2 } else { 1 };
-    let (pkg_bytes, artifact_digest, program, plan) =
-      load_program_and_plan(package)?;
-    let entrypoint = AiurEntrypoint::detect(&program)?;
-    if hops == 2 && entrypoint != AiurEntrypoint::CompressWrapVerifyRoot {
-      return Err(format!(
-        "2-hop Aiur verifier requires `{COMPRESS_WRAP_ENTRYPOINT}` entrypoint (got `{}`)",
-        entrypoint.name()
-      ));
-    }
-    let (backend, lowering) = build_outer_backend(
-      &pkg_bytes,
-      &artifact_digest,
-      &plan,
-      entrypoint,
+    let outer = OuterCircuit::build(
+      package,
       mode,
       params,
       options,
-      None,
-      false,
-      hops,
+      hop1_pin.as_ref(),
+      OuterRole::Verifier,
       exporter,
     )?;
-    let (entry_call_channel, entry_fn_index) =
-      extract_entry_ids(&backend, entrypoint)?;
-    let prep_roots = backend.preprocessed_roots();
-    let vk_digest = compute_aiur_shrinker_vk_digest(
-      mode,
-      params,
-      options.compact_encoding,
-      hops,
-      lowering,
-      backend.zk_randomizer_width(),
-      backend.min_log_degree(),
-      entry_call_channel,
-      entry_fn_index,
-      hop1_pin.as_ref(),
-      &backend.vk_digest(),
-      prep_roots.as_deref(),
-    )?;
-    Ok(Self {
-      entrypoint,
-      backend,
-      mode,
-      params,
-      compact_encoding: options.compact_encoding,
-      hops,
-      lowering,
-      hop1_pin,
-      vk_digest,
-    })
+    let hops = if hop1_pin.is_some() { 2 } else { 1 };
+    Ok(Self { outer, mode, params, hops, hop1_pin })
   }
 
   pub const fn vk_digest(&self) -> &[u8; 32] {
-    &self.vk_digest
+    &self.outer.vk_digest
   }
 
   pub const fn mode(&self) -> ShrinkMode {
@@ -1482,107 +1373,126 @@ impl AiurStarkShrinkerVerifier {
   }
 
   pub const fn lowering(&self) -> AiurLowering {
-    self.lowering
+    self.outer.lowering
   }
 
   /// Verify an `IXSTARK6\0` v3 envelope fail-closed against the pinned
-  /// shrinker VK digest and optional independently authorized `(inner_vk_digest,
-  /// claim_digest)`.
+  /// shrinker VK digest and the caller's independently authorized
+  /// `expected_inner_vk_digest` and `expected_claim_digest`, both of which the
+  /// envelope header must equal.
   pub fn verify(
     &self,
     envelope_bytes: &[u8],
-    expected_inner_vk_digest: Option<&[u8; 32]>,
-    expected_claim_digest: Option<&[u8; 32]>,
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
   ) -> Result<AiurShrinkVerifyReport, String> {
     let t0 = Instant::now();
     let envelope = AiurShrinkEnvelope::from_bytes(envelope_bytes)?;
     let h = &envelope.header;
-
-    if h.mode != self.mode {
-      return Err(format!(
-        "cross-mode replay rejected: verifier expects {}, envelope claims {}",
-        self.mode.cli_flag(),
-        h.mode.cli_flag()
-      ));
-    }
-    if h.params != self.params {
-      return Err(format!(
-        "outer FRI parameter mismatch: verifier expects {:?}, envelope claims {:?}",
-        self.params, h.params
-      ));
-    }
-    if h.compact_encoding != self.compact_encoding {
-      return Err(format!(
-        "payload codec mismatch: verifier expects compact={}, envelope claims compact={}",
-        self.compact_encoding, h.compact_encoding
-      ));
-    }
-    if h.hops != self.hops {
-      return Err(format!(
-        "hop count mismatch: verifier expects {} hop(s), envelope claims {}",
-        self.hops, h.hops
-      ));
-    }
-    if h.lowering != self.lowering {
-      return Err(format!(
-        "Aiur lowering mismatch: verifier expects {}, envelope claims {}",
-        self.lowering.as_str(),
-        h.lowering.as_str()
-      ));
-    }
-    if h.shrinker_vk_digest != self.vk_digest {
-      return Err(format!(
-        "pinned shrinker VK digest mismatch: expected {}, envelope claims {}",
-        hex_digest(&self.vk_digest),
-        hex_digest(&h.shrinker_vk_digest)
-      ));
-    }
-    if let Some(expected_ivk) = expected_inner_vk_digest
-      && &h.inner_vk_digest != expected_ivk
-    {
-      return Err(format!(
-        "inner VK digest mismatch: expected {}, envelope claims {}",
-        hex_digest(expected_ivk),
-        hex_digest(&h.inner_vk_digest)
-      ));
-    }
-    if let Some(expected_claim) = expected_claim_digest
-      && &h.claim_digest != expected_claim
-    {
-      return Err(format!(
-        "claim digest mismatch: expected {}, envelope claims {}",
-        hex_digest(expected_claim),
-        hex_digest(&h.claim_digest)
-      ));
-    }
-
-    let (verified_vk, verified_claims) = match self.hop1_pin {
-      None => (h.inner_vk_digest, h.claim_digest),
-      Some(pin) => {
-        let hop2_stmt = pin.hop2_statement(h.inner_vk_digest, h.claim_digest);
-        (hop2_stmt.key_digest, hop2_stmt.claims_digest)
+    check_header_against(
+      h,
+      &ExpectedHeader {
+        mode: self.mode,
+        params: self.params,
+        hops: self.hops,
+        lowering: self.outer.lowering,
+        shrinker_vk_digest: &self.outer.vk_digest,
+        inner_vk_digest: expected_inner_vk_digest,
+        claim_digest: expected_claim_digest,
       },
-    };
-    let args = self.entrypoint.args(&verified_vk, &verified_claims);
-    let expected_claim = self.backend.claim(self.entrypoint.name(), &args, &[])?;
-    let (proof, active_circuits) = decode_outer_proof(
-      &self.backend,
-      self.mode,
-      self.compact_encoding,
-      &envelope.proof_bytes,
     )?;
-    self.backend.verify_claim(&expected_claim, &proof)?;
+
+    let verified = match self.hop1_pin {
+      None => Statement {
+        key_digest: h.inner_vk_digest,
+        claims_digest: h.claim_digest,
+      },
+      Some(pin) => pin.hop2_statement(h.inner_vk_digest, h.claim_digest),
+    };
+    let entrypoint = self.outer.entrypoint;
+    let backend = &self.outer.backend;
+    let args = entrypoint.args(&verified.key_digest, &verified.claims_digest);
+    let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
+    let (proof, active_circuits) =
+      decode_outer_proof(backend, self.mode, &envelope.proof_bytes)?;
+    backend.verify_claim(&expected_claim, &proof)?;
     let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
     Ok(AiurShrinkVerifyReport::build(
       h,
       envelope_bytes.len(),
       verify_ms,
       active_circuits,
-      self.backend.num_circuits(),
+      backend.num_circuits(),
     ))
   }
 }
 
+/// The header fields a v3 verifier requires, taken from its own constants and
+/// the caller's digests.
+#[derive(Clone, Copy)]
+struct ExpectedHeader<'a> {
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hops: u8,
+  lowering: AiurLowering,
+  shrinker_vk_digest: &'a [u8; 32],
+  inner_vk_digest: &'a [u8; 32],
+  claim_digest: &'a [u8; 32],
+}
+
+fn check_header_against(
+  h: &AiurShrinkHeader,
+  expected: &ExpectedHeader<'_>,
+) -> Result<(), String> {
+  if h.mode != expected.mode {
+    return Err(format!(
+      "cross-mode replay rejected: verifier expects {}, envelope claims {}",
+      expected.mode.cli_flag(),
+      h.mode.cli_flag()
+    ));
+  }
+  if h.params != expected.params {
+    return Err(format!(
+      "outer FRI parameter mismatch: verifier expects {:?}, envelope claims {:?}",
+      expected.params, h.params
+    ));
+  }
+  if h.hops != expected.hops {
+    return Err(format!(
+      "hop count mismatch: verifier expects {} hop(s), envelope claims {}",
+      expected.hops, h.hops
+    ));
+  }
+  if h.lowering != expected.lowering {
+    return Err(format!(
+      "Aiur lowering mismatch: verifier expects {}, envelope claims {}",
+      expected.lowering.as_str(),
+      h.lowering.as_str()
+    ));
+  }
+  if &h.shrinker_vk_digest != expected.shrinker_vk_digest {
+    return Err(format!(
+      "pinned shrinker VK digest mismatch: expected {}, envelope claims {}",
+      hex_digest(expected.shrinker_vk_digest),
+      hex_digest(&h.shrinker_vk_digest)
+    ));
+  }
+  if &h.inner_vk_digest != expected.inner_vk_digest {
+    return Err(format!(
+      "inner VK digest mismatch: expected {}, envelope claims {}",
+      hex_digest(expected.inner_vk_digest),
+      hex_digest(&h.inner_vk_digest)
+    ));
+  }
+  if &h.claim_digest != expected.claim_digest {
+    return Err(format!(
+      "claim digest mismatch: expected {}, envelope claims {}",
+      hex_digest(expected.claim_digest),
+      hex_digest(&h.claim_digest)
+    ));
+  }
+  Ok(())
+}
 /// Build the Hop-1 `CompressWrap` [`Wrapper`] using Lean `WideExport` when
 /// `exporter` is supplied (or standalone Rust lowering otherwise).
 fn build_hop1_wrapper(
@@ -1635,86 +1545,92 @@ pub fn derive_hop1_pin(
   Hop1Pin::from_wrapper(&wrapper)
 }
 
-/// End-to-end 1-hop Aiur Endpoint 1 shrink (`Catalog` / small roots) from a
-/// trusted `.ixa` package path.
-#[allow(clippy::too_many_arguments)]
+/// Read a `.ixa` package file once and return its bytes, after checking that
+/// they hash to `expected_digest` when one is given. Pass the returned bytes
+/// to the shrink/verify entry points so the pinned bytes are the ones used.
+pub fn read_package(
+  path: &Path,
+  expected_digest: Option<&[u8; 32]>,
+) -> Result<Vec<u8>, String> {
+  let bytes = std::fs::read(path)
+    .map_err(|e| format!("reading {}: {e}", path.display()))?;
+  if let Some(expected) = expected_digest {
+    let actual = *blake3::hash(&bytes).as_bytes();
+    if &actual != expected {
+      return Err(format!(
+        "package digest mismatch for {}: pinned {} != loaded {}",
+        path.display(),
+        hex_digest(expected),
+        hex_digest(&actual)
+      ));
+    }
+  }
+  Ok(bytes)
+}
+
+/// Outer-proof settings shared by the 1-hop and 2-hop shrink entry points.
+pub struct AiurProveConfig<'a> {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub options: AiurShrinkerOptions,
+  pub device: Option<i32>,
+  /// Lean `WideExport` tool (`lean-wide-v1` lowering); `None` selects the
+  /// standalone `compiled-trace-v1` lowering.
+  pub exporter: Option<&'a dyn WideExporter>,
+}
+
+/// End-to-end 1-hop Aiur Endpoint 1 shrink (`Catalog` / small roots) from the
+/// encoded outer `.ixa` package `outer_package`.
 pub fn shrink_aiur_1hop_with_package(
-  package_path: &Path,
-  inner_key_bytes: &[u8],
-  inner_claims_bytes: &[u8],
-  inner_proof_bytes: &[u8],
-  mode: ShrinkMode,
-  params: OuterFriParams,
-  options: AiurShrinkerOptions,
-  device: Option<i32>,
-  exporter: Option<&dyn WideExporter>,
+  outer_package: &[u8],
+  inner: InnerProof<'_>,
+  config: &AiurProveConfig<'_>,
 ) -> Result<AiurShrinkOutput, String> {
-  let bytes = std::fs::read(package_path)
-    .map_err(|e| format!("reading {}: {e}", package_path.display()))?;
-  let package = Package::decode(&bytes)?;
+  let package = Package::decode(outer_package)?;
   let mut shrinker = AiurStarkShrinker::new(
     package,
-    mode,
-    params,
-    options,
+    config.mode,
+    config.params,
+    &config.options,
     None,
-    device,
-    exporter,
+    config.device,
+    config.exporter,
   )?;
-  shrinker.shrink_1hop(
-    inner_key_bytes,
-    inner_claims_bytes,
-    inner_proof_bytes,
-    true,
-  )
+  shrinker.shrink_1hop(inner, true)
 }
 
 /// End-to-end 2-hop Aiur Endpoint 1 shrink for full-scale `CheckEnv` `IXAGGR2`
-/// roots:
-/// 1. Hop 1: Lean `WideExport` `CompressWrap` (`lb=2, q=128, qpow=20, mla=1`)
+/// roots, from encoded `.ixa` packages:
+/// 1. Hop 1: Lean `WideExport` `CompressWrap` (`config.options.hop1_params`)
 ///    normalizes the arbitrary 59-circuit root into a compact single-shard
 ///    proof, then immediately drops Hop 1 and releases GPU RAM.
-/// 2. Hop 2: Lean `WideExport` `StarkShrink` (`OuterFriParams`, `mla=3, lfp=8`,
-///    FRI-arity aligned, `compact-v1`, `v6` or `v6-zk`, zero `MEMSEG`) proves
-///    the compact outer STARK and self-verifies the `IXSTARK6\0` v3 envelope.
-#[allow(clippy::too_many_arguments)]
+/// 2. Hop 2: Lean `WideExport` `StarkShrink` (`OuterFriParams`, FRI-arity
+///    aligned, `compact-v1`, `v6` or `v6-zk`) proves the compact outer STARK
+///    and self-verifies the `IXSTARK6\0` v3 envelope.
 pub fn shrink_aiur_2hop_with_packages(
-  hop1_package_path: &Path,
+  hop1_package: &[u8],
   hop1_layout: Option<&Layout>,
-  outer_package_path: &Path,
-  root_key_bytes: &[u8],
-  root_claims_bytes: &[u8],
-  root_proof_bytes: &[u8],
-  mode: ShrinkMode,
-  params: OuterFriParams,
-  options: AiurShrinkerOptions,
-  device: Option<i32>,
-  exporter: Option<&dyn WideExporter>,
+  outer_package: &[u8],
+  root: InnerProof<'_>,
+  config: &AiurProveConfig<'_>,
 ) -> Result<AiurShrinkOutput, String> {
-  let (root_vk_digest, root_claims_digest) = validate_inner_v6_proof(
-    root_key_bytes,
-    root_claims_bytes,
-    root_proof_bytes,
-  )?;
+  let root_statement = validate_inner_v6_proof(root)?;
 
   // Stage 1: Hop-1 CompressWrap normalization.
   let t_hop1 = Instant::now();
-  let hop1_bytes = std::fs::read(hop1_package_path)
-    .map_err(|e| format!("reading {}: {e}", hop1_package_path.display()))?;
-  let hop1_package = Package::decode(&hop1_bytes)?;
   let wrapper = build_hop1_wrapper(
-    hop1_package,
-    options.hop1_params,
+    Package::decode(hop1_package)?,
+    config.options.hop1_params,
     hop1_layout,
-    device,
-    exporter,
+    config.device,
+    config.exporter,
   )?;
   let hop1_pin = Hop1Pin::from_wrapper(&wrapper)?;
   let root_input = compress_wrap::Input::from_bytes(
-    root_key_bytes,
-    root_vk_digest,
-    root_claims_bytes,
-    root_proof_bytes,
+    root.key,
+    root_statement.key_digest,
+    root.claims,
+    root.proof,
   )?;
   let executed = wrapper.execute(&root_input)?;
   let chosen_layout = match hop1_layout {
@@ -1730,41 +1646,52 @@ pub fn shrink_aiur_2hop_with_packages(
   multi_stark::cuda::release_device_memory();
 
   // Stage 2: Hop-2 outer StarkShrink (`WideOuterBackend`, `v6` or `v6-zk`).
-  let outer_bytes = std::fs::read(outer_package_path)
-    .map_err(|e| format!("reading {}: {e}", outer_package_path.display()))?;
-  let outer_package = Package::decode(&outer_bytes)?;
   let mut shrinker = AiurStarkShrinker::new(
-    outer_package,
-    mode,
-    params,
-    options,
+    Package::decode(outer_package)?,
+    config.mode,
+    config.params,
+    &config.options,
     Some(hop1_pin),
-    device,
-    exporter,
+    config.device,
+    config.exporter,
   )?;
   shrinker.shrink_hop2_from_hop1(
-    root_vk_digest,
-    root_claims_digest,
-    &proven.key,
-    &proven.claims,
-    &proven.proof,
+    &root_statement,
+    InnerProof {
+      key: &proven.key,
+      claims: &proven.claims,
+      proof: &proven.proof,
+    },
     hop1_ms,
     true,
   )
 }
 
-/// Fail-closed verification of an `IXSTARK6\0` v3 envelope from trusted local
-/// `.ixa` packages (1-hop or 2-hop, automatically matched against the header's
-/// `hops`, `mode`, `params`, `lowering`, and `compact_encoding`).
-#[allow(clippy::too_many_arguments)]
+/// Encoded trusted `.ixa` packages a v3 envelope is verified against.
+#[derive(Clone, Copy, Debug)]
+pub struct AiurPackages<'a> {
+  /// Outer `StarkShrink` / `CompressWrap` / `MultiStark` package.
+  pub outer: &'a [u8],
+  /// Hop-1 `CompressWrap` package for 2-hop envelopes; `outer` is used when
+  /// `None`.
+  pub hop1: Option<&'a [u8]>,
+  /// Hop-1 layout for 2-hop envelopes.
+  pub hop1_layout: Option<&'a Layout>,
+}
+
+/// Fail-closed verification of an `IXSTARK6\0` v3 envelope against trusted
+/// encoded `.ixa` packages (1-hop or 2-hop, matched against the header's
+/// `hops`, `mode`, `params` and `lowering`) and the caller's inner-VK and
+/// claim digests.
+///
+/// The mode and parameters must be an admitted profile ([`AIUR_PROFILES`]);
+/// the verifier is built from that constant.
 pub fn verify_aiur_with_package(
-  outer_package_path: &Path,
-  hop1_package_path: Option<&Path>,
-  hop1_layout: Option<&Layout>,
+  packages: AiurPackages<'_>,
   envelope_bytes: &[u8],
   expected_mode: Option<ShrinkMode>,
-  expected_inner_vk_digest: Option<&[u8; 32]>,
-  expected_claim_digest: Option<&[u8; 32]>,
+  expected_inner_vk_digest: &[u8; 32],
+  expected_claim_digest: &[u8; 32],
   options: &AiurShrinkerOptions,
   exporter: Option<&dyn WideExporter>,
 ) -> Result<AiurShrinkVerifyReport, String> {
@@ -1788,32 +1715,24 @@ pub fn verify_aiur_with_package(
       return Err("lean-tiling2-v1 lowering is not enabled yet".into());
     },
   };
-  let mut verify_opts = options.clone();
-  verify_opts.compact_encoding = header.compact_encoding;
 
   let hop1_pin = if header.hops == 2 {
-    let hop1_path = hop1_package_path.unwrap_or(outer_package_path);
-    let hop1_bytes = std::fs::read(hop1_path)
-      .map_err(|e| format!("reading {}: {e}", hop1_path.display()))?;
-    let hop1_pkg = Package::decode(&hop1_bytes)?;
+    let hop1_bytes = packages.hop1.unwrap_or(packages.outer);
     Some(derive_hop1_pin(
-      hop1_pkg,
-      verify_opts.hop1_params,
-      hop1_layout,
+      Package::decode(hop1_bytes)?,
+      options.hop1_params,
+      packages.hop1_layout,
       effective_exporter,
     )?)
   } else {
     None
   };
 
-  let outer_bytes = std::fs::read(outer_package_path)
-    .map_err(|e| format!("reading {}: {e}", outer_package_path.display()))?;
-  let outer_pkg = Package::decode(&outer_bytes)?;
   let verifier = AiurStarkShrinkerVerifier::new(
-    outer_pkg,
+    Package::decode(packages.outer)?,
     mode,
     params,
-    &verify_opts,
+    options,
     hop1_pin,
     effective_exporter,
   )?;
@@ -1844,7 +1763,6 @@ mod tests {
   fn dummy_v3_envelope(
     mode: ShrinkMode,
     params: OuterFriParams,
-    compact_encoding: bool,
     hops: u8,
     lowering: AiurLowering,
   ) -> Vec<u8> {
@@ -1857,7 +1775,6 @@ mod tests {
       header: AiurShrinkHeader {
         mode,
         params,
-        compact_encoding,
         hops,
         lowering,
         zk_randomizer_width: rw,
@@ -1878,13 +1795,14 @@ mod tests {
     for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
       for params in [AIUR_FAST_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_COMPACT_PARAMS]
       {
-        let good =
-          dummy_v3_envelope(mode, params, true, 2, AiurLowering::LeanWideV1);
-        assert_eq!(envelope_version(&good).unwrap(), AIUR_WIDE_ENVELOPE_VERSION);
+        let good = dummy_v3_envelope(mode, params, 2, AiurLowering::LeanWideV1);
+        assert_eq!(
+          envelope_version(&good).unwrap(),
+          AIUR_WIDE_ENVELOPE_VERSION
+        );
         let parsed = AiurShrinkEnvelope::from_bytes(&good).unwrap();
         assert_eq!(parsed.header.mode, mode);
         assert_eq!(parsed.header.params, params);
-        assert!(parsed.header.compact_encoding);
         assert_eq!(parsed.header.hops, 2);
         assert_eq!(parsed.header.lowering, AiurLowering::LeanWideV1);
         assert_eq!(parsed.to_bytes().unwrap(), good);
@@ -1919,10 +1837,13 @@ mod tests {
         bad[16] = 0;
         assert!(peek_aiur_header(&bad).unwrap_err().contains("Tensor"));
 
-        // Unknown codec rejected
-        let mut bad = good.clone();
-        bad[17] = 9;
-        assert!(peek_aiur_header(&bad).unwrap_err().contains("codec"));
+        // Any payload codec other than compact-v1 (including bincode, tag 0)
+        // rejected
+        for bad_codec in [0u8, 2u8, 9u8] {
+          let mut bad = good.clone();
+          bad[17] = bad_codec;
+          assert!(peek_aiur_header(&bad).unwrap_err().contains("codec"));
+        }
 
         // Invalid hops (0 or 3) rejected
         for bad_hops in [0u8, 3u8] {
@@ -1946,7 +1867,9 @@ mod tests {
         // Trailing byte rejected fail-closed
         let mut bad = good.clone();
         bad.push(0x99);
-        assert!(peek_aiur_header(&bad).unwrap_err().contains("length mismatch"));
+        assert!(
+          peek_aiur_header(&bad).unwrap_err().contains("length mismatch")
+        );
 
         // Truncated payload rejected
         let mut bad = good.clone();
@@ -1959,7 +1882,6 @@ mod tests {
     let mut bad = dummy_v3_envelope(
       ShrinkMode::Stark128,
       AIUR_DEFAULT_PARAMS,
-      true,
       1,
       AiurLowering::LeanWideV1,
     );
@@ -1969,7 +1891,6 @@ mod tests {
     let mut bad = dummy_v3_envelope(
       ShrinkMode::Stark128Zk,
       AIUR_DEFAULT_PARAMS,
-      true,
       1,
       AiurLowering::LeanWideV1,
     );
@@ -1979,7 +1900,6 @@ mod tests {
     let mut bad = dummy_v3_envelope(
       ShrinkMode::Stark128Zk,
       AIUR_DEFAULT_PARAMS,
-      true,
       1,
       AiurLowering::LeanWideV1,
     );
@@ -1990,7 +1910,6 @@ mod tests {
     let mut bad = dummy_v3_envelope(
       ShrinkMode::Stark128Zk,
       AIUR_DEFAULT_PARAMS,
-      true,
       1,
       AiurLowering::LeanWideV1,
     );
@@ -2001,7 +1920,8 @@ mod tests {
       EXTENSION_DEGREE as usize,
       AIUR_DEFAULT_PARAMS.max_log_arity,
     );
-    bad[36..38].copy_from_slice(&u16::try_from(mld_q128).unwrap().to_le_bytes());
+    bad[36..38]
+      .copy_from_slice(&u16::try_from(mld_q128).unwrap().to_le_bytes());
     assert!(peek_aiur_header(&bad).unwrap_err().contains("log_blowup >= 3"));
   }
 
@@ -2036,8 +1956,11 @@ mod tests {
 
     // 2-hop Hop1Pin statement chaining binds every bit of root VK, root claims,
     // and Hop-1 pin deterministically.
-    let pin =
-      Hop1Pin { vk_digest: [0xA5; 32], entry_call_channel: 1, entry_fn_index: 42 };
+    let pin = Hop1Pin {
+      vk_digest: [0xA5; 32],
+      entry_call_channel: 1,
+      entry_fn_index: 42,
+    };
     let root_vk = [0x12; 32];
     let root_claims = [0x34; 32];
     let s1 = pin.hop2_statement(root_vk, root_claims);
@@ -2060,92 +1983,132 @@ mod tests {
     flipped_fn.entry_fn_index += 1;
     assert_ne!(s1, flipped_fn.hop2_statement(root_vk, root_claims));
 
-    // Distinct VK digests across mode, hops, codec, lowering, and params.
+    // Distinct VK digests across mode, hops, lowering, and params.
     let vk = |mode: ShrinkMode,
               params: OuterFriParams,
-              compact: bool,
               hops: u8,
               lowering: AiurLowering,
-              hp: Option<&Hop1Pin>| {
-      compute_aiur_shrinker_vk_digest(
+              hop1_pin: Option<&Hop1Pin>| {
+      compute_aiur_shrinker_vk_digest(&AiurVkPreimage {
         mode,
         params,
-        compact,
         hops,
         lowering,
-        mode.expected_randomizer_width(),
-        mode.expected_min_log_degree(params.num_queries, params.max_log_arity),
-        1,
-        7,
-        hp,
-        &[0x55; 32],
-        Some(&[[0x66; 32]]),
-      )
-      .unwrap()
+        zk_randomizer_width: mode.expected_randomizer_width(),
+        min_log_degree: mode
+          .expected_min_log_degree(params.num_queries, params.max_log_arity),
+        entry_call_channel: 1,
+        entry_function_index: 7,
+        hop1_pin,
+        system_vk_digest: &[0x55; 32],
+        preprocessed_roots: Some(&[[0x66; 32]]),
+      })
     };
-    let base = vk(
-      ShrinkMode::Stark128,
-      AIUR_DEFAULT_PARAMS,
-      true,
-      2,
-      AiurLowering::LeanWideV1,
-      Some(&pin),
-    );
-    assert_ne!(
-      base,
-      vk(
-        ShrinkMode::Stark128Zk,
-        AIUR_DEFAULT_PARAMS,
-        true,
-        2,
-        AiurLowering::LeanWideV1,
-        Some(&pin)
-      )
-    );
-    assert_ne!(
-      base,
-      vk(
-        ShrinkMode::Stark128,
-        AIUR_FAST_PARAMS,
-        true,
-        2,
-        AiurLowering::LeanWideV1,
-        Some(&pin)
-      )
-    );
-    assert_ne!(
-      base,
+    let lean = AiurLowering::LeanWideV1;
+    let base =
+      vk(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS, 2, lean, Some(&pin))
+        .unwrap();
+    for other in [
+      vk(ShrinkMode::Stark128Zk, AIUR_DEFAULT_PARAMS, 2, lean, Some(&pin)),
+      vk(ShrinkMode::Stark128, AIUR_FAST_PARAMS, 2, lean, Some(&pin)),
+      vk(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS, 1, lean, None),
       vk(
         ShrinkMode::Stark128,
         AIUR_DEFAULT_PARAMS,
-        false,
-        2,
-        AiurLowering::LeanWideV1,
-        Some(&pin)
-      )
-    );
-    assert_ne!(
-      base,
-      vk(
-        ShrinkMode::Stark128,
-        AIUR_DEFAULT_PARAMS,
-        true,
-        1,
-        AiurLowering::LeanWideV1,
-        None
-      )
-    );
-    assert_ne!(
-      base,
-      vk(
-        ShrinkMode::Stark128,
-        AIUR_DEFAULT_PARAMS,
-        true,
         2,
         AiurLowering::CompiledTraceV1,
-        Some(&pin)
-      )
+        Some(&pin),
+      ),
+    ] {
+      assert_ne!(base, other.unwrap());
+    }
+    // The pin must be present exactly for 2 hops, and hops must be 1..=2.
+    assert!(
+      vk(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS, 2, lean, None).is_err()
     );
+    assert!(
+      vk(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS, 1, lean, Some(&pin))
+        .is_err()
+    );
+    assert!(
+      vk(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS, 3, lean, Some(&pin))
+        .is_err()
+    );
+  }
+
+  #[test]
+  fn header_check_requires_caller_digests_and_pinned_identity() {
+    let bytes = dummy_v3_envelope(
+      ShrinkMode::Stark128Zk,
+      AIUR_DEFAULT_PARAMS,
+      1,
+      AiurLowering::CompiledTraceV1,
+    );
+    let header = peek_aiur_header(&bytes).unwrap();
+    let expected = ExpectedHeader {
+      mode: ShrinkMode::Stark128Zk,
+      params: AIUR_DEFAULT_PARAMS,
+      hops: 1,
+      lowering: AiurLowering::CompiledTraceV1,
+      shrinker_vk_digest: &[0x11; 32],
+      inner_vk_digest: &[0x22; 32],
+      claim_digest: &[0x33; 32],
+    };
+    check_header_against(&header, &expected).unwrap();
+
+    let cases: [(&str, ExpectedHeader<'_>); 7] = [
+      ("cross-mode", ExpectedHeader { mode: ShrinkMode::Stark128, ..expected }),
+      (
+        "parameter mismatch",
+        ExpectedHeader { params: AIUR_FAST_PARAMS, ..expected },
+      ),
+      ("hop count", ExpectedHeader { hops: 2, ..expected }),
+      (
+        "lowering",
+        ExpectedHeader { lowering: AiurLowering::LeanWideV1, ..expected },
+      ),
+      (
+        "shrinker VK",
+        ExpectedHeader { shrinker_vk_digest: &[0x12; 32], ..expected },
+      ),
+      ("inner VK", ExpectedHeader { inner_vk_digest: &[0x23; 32], ..expected }),
+      (
+        "claim digest",
+        ExpectedHeader { claim_digest: &[0x34; 32], ..expected },
+      ),
+    ];
+    for (needle, case) in cases {
+      let err = check_header_against(&header, &case).unwrap_err();
+      assert!(err.contains(needle), "{needle}: {err}");
+    }
+  }
+
+  #[test]
+  fn banner_states_enforced_properties_only() {
+    let bytes = dummy_v3_envelope(
+      ShrinkMode::Stark128Zk,
+      AIUR_DEFAULT_PARAMS,
+      1,
+      AiurLowering::CompiledTraceV1,
+    );
+    let header = peek_aiur_header(&bytes).unwrap();
+    let zk = AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5).banner();
+    assert!(zk.contains("BLINDED"), "{zk}");
+    assert!(zk.contains("not fixed by the verifier"), "{zk}");
+    assert!(zk.contains("no hiding property is proved"), "{zk}");
+    assert!(zk.contains("~85-bit quantum"), "{zk}");
+    assert!(zk.contains("compact-v1"), "{zk}");
+    assert!(zk.contains("1536 bytes (1.5 KiB;"), "{zk}");
+    assert!(zk.contains("3/5 circuits active"), "{zk}");
+    for overclaim in
+      ["Post-quantum", "statistical+ROM", "100%", "ZERO-KNOWLEDGE"]
+    {
+      assert!(!zk.contains(overclaim), "{overclaim}: {zk}");
+    }
+    assert_eq!(breakdown::kib_tenths(0), (0, 0));
+    assert_eq!(breakdown::kib_tenths(1023), (0, 9));
+    assert_eq!(breakdown::kib_tenths(1024), (1, 0));
+    assert_eq!(breakdown::kib_tenths(400 * 1024 + 512), (400, 5));
   }
 
   /// Fast CPU round-trip exercising Protocol `v6` and `v6-zk` with
@@ -2171,7 +2134,12 @@ mod tests {
     // Two circuits with deliberately mismatched raw heights (2^11 vs 2^14) so
     // FRI-arity alignment puts them on exact 8-ary multiples (14 - 11 = 3).
     let max_log = 14usize;
-    let c0_log = align_log_height(9, min_outer_log_height(fast_cpu_128.fri(), false), max_log, 3);
+    let c0_log = align_log_height(
+      9,
+      min_outer_log_height(fast_cpu_128.fri(), false),
+      max_log,
+      3,
+    );
     assert_eq!(c0_log, 11);
     assert_eq!((max_log - c0_log) % 3, 0);
 
@@ -2230,7 +2198,8 @@ mod tests {
     );
     let stage1_v6 =
       sys_v6.prove_stage_1_streaming(build_traces(1 << c0_log, 1 << max_log));
-    let proof_v6 = sys_v6.prove_committed(&pk_v6, &[claim.as_slice()], stage1_v6);
+    let proof_v6 =
+      sys_v6.prove_committed(&pk_v6, &[claim.as_slice()], stage1_v6);
     sys_v6.verify(&claim, &proof_v6).expect("v6 native verify");
     assert!(sys_v6.verify(&bad_claim, &proof_v6).is_err());
     // Every FRI step must fold by 8-ary (no forced binary steps!).
@@ -2269,7 +2238,8 @@ mod tests {
     );
     let stage1_zk = sys_zk
       .prove_stage_1_streaming(build_traces(1 << zk_c0_log, 1 << max_log));
-    let proof_zk = sys_zk.prove_committed(&pk_zk, &[claim.as_slice()], stage1_zk);
+    let proof_zk =
+      sys_zk.prove_committed(&pk_zk, &[claim.as_slice()], stage1_zk);
     sys_zk.verify(&claim, &proof_zk).expect("v6-zk native verify");
     assert!(sys_zk.verify(&bad_claim, &proof_zk).is_err());
     let compact_zk = compact_codec::encode_v6_zk(&sys_zk, &proof_zk).unwrap();
@@ -2330,6 +2300,37 @@ mod tests {
     )
   }
 
+  /// Rank of a cached `.ixa` file name as an outer v3 package: `None` when it
+  /// is not one, lower is preferred. `stark-shrink.ixa` is the name CI
+  /// exports.
+  fn cached_package_rank(name: &str) -> Option<u8> {
+    let stem = name.strip_suffix(".ixa")?;
+    if stem == "stark-shrink" {
+      Some(0)
+    } else if stem.starts_with("stark-shrink-") {
+      Some(1)
+    } else if stem.starts_with("stark-export-") {
+      Some(2)
+    } else {
+      None
+    }
+  }
+
+  #[test]
+  fn cached_package_rank_matches_ci_and_cache_names() {
+    assert_eq!(cached_package_rank("stark-shrink.ixa"), Some(0));
+    assert_eq!(cached_package_rank("stark-shrink-0123abcd.ixa"), Some(1));
+    assert_eq!(cached_package_rank("stark-export-0123abcd.ixa"), Some(2));
+    for other in [
+      "stark-shrink.json",
+      "stark-shrinker.ixa",
+      "compress-wrap.ixa",
+      "stark-shrink",
+    ] {
+      assert_eq!(cached_package_rank(other), None, "{other}");
+    }
+  }
+
   fn find_cached_verifier_package() -> Option<PathBuf> {
     for var in ["IX_STARK_SHRINK_ARTIFACT", "IX_VERIFIER_ARTIFACT"] {
       if let Ok(p) = std::env::var(var) {
@@ -2341,60 +2342,71 @@ mod tests {
     }
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?;
     let cache_dir = repo_root.join(".lake/aiur");
-    for entry in std::fs::read_dir(&cache_dir).ok()?.flatten() {
-      let path = entry.path();
-      if path.extension().and_then(|s| s.to_str()) != Some("ixa") {
-        continue;
-      }
-      let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-      if name.starts_with("stark-shrink-") || name.starts_with("stark-export-")
-      {
-        return Some(path);
-      }
-    }
-    None
+    std::fs::read_dir(&cache_dir)
+      .ok()?
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| path.is_file())
+      .filter_map(|path| {
+        let rank = cached_package_rank(path.file_name()?.to_str()?)?;
+        Some((rank, path))
+      })
+      .min()
+      .map(|(_, path)| path)
   }
 
   /// End-to-end CPU integration test when a compiled `StarkShrink` /
-  /// `CompressWrap` / `MultiStark` `.ixa` package is present in `.lake/aiur`.
+  /// `CompressWrap` / `MultiStark` `.ixa` package is available (see
+  /// [`find_cached_verifier_package`]).
   #[test]
   fn end_to_end_aiur_v3_roundtrip_if_package_present() {
     let Some(pkg_path) = find_cached_verifier_package() else {
       eprintln!(
-        "skipping full Aiur v3 .ixa integration test: no cached stark-shrink-*.ixa or stark-export-*.ixa found"
+        "skipping full Aiur v3 .ixa integration test: no IX_STARK_SHRINK_ARTIFACT / IX_VERIFIER_ARTIFACT and no .lake/aiur/stark-shrink.ixa, stark-shrink-*.ixa or stark-export-*.ixa"
       );
       return;
     };
+    let package = read_package(&pkg_path, None).unwrap();
+    let digest = *blake3::hash(&package).as_bytes();
+    assert_eq!(read_package(&pkg_path, Some(&digest)).unwrap(), package);
+    let mut wrong_digest = digest;
+    wrong_digest[0] ^= 1;
+    assert!(read_package(&pkg_path, Some(&wrong_digest)).is_err());
+
     let (inner_key, inner_claims, inner_proof) = build_tiny_inner_v6_proof();
+    let inner = InnerProof {
+      key: &inner_key,
+      claims: &inner_claims,
+      proof: &inner_proof,
+    };
     let inner_vk_digest = *blake3::hash(&inner_key).as_bytes();
     let claim_digest = *blake3::hash(&inner_claims).as_bytes();
     let opts = AiurShrinkerOptions::default();
+    let packages =
+      AiurPackages { outer: &package, hop1: None, hop1_layout: None };
 
     for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
-      let out = shrink_aiur_1hop_with_package(
-        &pkg_path,
-        &inner_key,
-        &inner_claims,
-        &inner_proof,
+      let config = AiurProveConfig {
         mode,
-        AIUR_FAST_PARAMS,
-        opts.clone(),
-        None,
-        None,
-      )
-      .unwrap();
-      let rep = verify_aiur_with_package(
-        &pkg_path,
-        None,
-        None,
-        &out.envelope_bytes,
-        Some(mode),
-        Some(&inner_vk_digest),
-        Some(&claim_digest),
-        &opts,
-        None,
-      )
-      .unwrap();
+        params: AIUR_FAST_PARAMS,
+        options: opts.clone(),
+        device: None,
+        exporter: None,
+      };
+      let out =
+        shrink_aiur_1hop_with_package(&package, inner, &config).unwrap();
+      let verify = |expected_mode, claim: &[u8; 32]| {
+        verify_aiur_with_package(
+          packages,
+          &out.envelope_bytes,
+          Some(expected_mode),
+          &inner_vk_digest,
+          claim,
+          &opts,
+          None,
+        )
+      };
+      let rep = verify(mode, &claim_digest).unwrap();
       assert_eq!(rep.mode, mode);
       assert_eq!(rep.hops, 1);
 
@@ -2403,38 +2415,12 @@ mod tests {
         ShrinkMode::Stark128 => ShrinkMode::Stark128Zk,
         ShrinkMode::Stark128Zk => ShrinkMode::Stark128,
       };
-      assert!(
-        verify_aiur_with_package(
-          &pkg_path,
-          None,
-          None,
-          &out.envelope_bytes,
-          Some(other_mode),
-          Some(&inner_vk_digest),
-          Some(&claim_digest),
-          &opts,
-          None,
-        )
-        .is_err()
-      );
+      assert!(verify(other_mode, &claim_digest).is_err());
 
-      // Tampered claim digest rejection
+      // Wrong expected claim digest rejection
       let mut wrong_claim = claim_digest;
       wrong_claim[0] ^= 1;
-      assert!(
-        verify_aiur_with_package(
-          &pkg_path,
-          None,
-          None,
-          &out.envelope_bytes,
-          Some(mode),
-          Some(&inner_vk_digest),
-          Some(&wrong_claim),
-          &opts,
-          None,
-        )
-        .is_err()
-      );
+      assert!(verify(mode, &wrong_claim).is_err());
 
       eprintln!(
         "[AIUR v3 {}] prove={:.1}ms verify={:.2}ms {}\n{}",

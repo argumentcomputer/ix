@@ -214,7 +214,7 @@ def run : IO UInt32 := do
     -- `ix compress`
     let contains ← wrapperOf home (.contains (addr "tree") (addr "constant"))
     let compress (proof : Address) : IO String :=
-      invoke (#["compress", toString proof, "--dev-kzg-srs", "--out", (dir / "run").toString]
+      invoke (#["compress", toString proof, "--stark-128"]
         ++ artifacts)
     let o ← compress contains
     check "ix compress refuses an input other than a CheckEnv proof before the policy"

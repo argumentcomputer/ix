@@ -27,7 +27,7 @@ use lean_ffi::object::{
 };
 use records::{
   LeanAggregateConfig, LeanCatalogConfig, LeanJobOptions, LeanLaneConfig,
-  LeanLaneResult, LeanNormalizeConfig, LeanProtocolParameters,
+  LeanLaneResult, LeanProtocolParameters,
 };
 
 struct FormalEnvironment(Arc<Environment>);
@@ -496,35 +496,5 @@ extern "C" fn rs_formal_aggregate_catalog(
       &aggr.get().0,
     )?;
     Ok(records::lean_address(&root))
-  })
-}
-
-/// `Ix.FormalProver.normalizeRoot : (ixvm aggr : @& System) →
-/// @& NormalizeConfig → (layout claim proof : @& ByteArray) → IO ByteArray`:
-/// the raw proof of one more wrap of the aggregate root `proof` of `claim`,
-/// proved at the heights of the fixed layout `layout` (`.ixl` bytes).
-#[unsafe(no_mangle)]
-extern "C" fn rs_formal_normalize_root(
-  ixvm: Borrowed<'_, FormalSystem>,
-  aggr: Borrowed<'_, FormalSystem>,
-  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
-  layout: LeanByteArray<LeanBorrowed<'_>>,
-  claim: LeanByteArray<LeanBorrowed<'_>>,
-  proof: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanIOResult<LeanOwned> {
-  io(|| {
-    let config = records::normalize_config(config)?;
-    let layout =
-      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let normalized = ix_prover::aggregate::normalize_root(
-      &config,
-      &ixvm.get().0,
-      &aggr.get().0,
-      layout.log_heights(),
-      claim.as_bytes(),
-      proof.as_bytes(),
-    )?;
-    Ok(LeanByteArray::from_bytes(&normalized))
   })
 }
