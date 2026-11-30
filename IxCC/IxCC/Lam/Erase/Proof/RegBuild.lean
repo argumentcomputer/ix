@@ -189,7 +189,8 @@ theorem reg_quotMkForm (cx : Cx) (args : List Src.Term.Arg) :
 theorem reg_arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (args : List Src.Term.Arg) :
     CSound I (arrForm I rec cx c b args) fun t T => RegT T t := by
   unfold arrForm
-  refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
+  dsimp only
+  refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
   exact CSound.bind (reg_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
     CSound.pure fun _ hb => RegT.wrapLets hb (.prim fun a ha => by
       obtain ⟨i, _, rfl⟩ := List.mem_map.1 ha

@@ -43,7 +43,7 @@ inductives (`noUnbox`, used by DR3 native `Array` and `ByteArray` lowering so
 `List` and boxed `Array UInt8`). -/
 def eraseWithNoUnbox (noUnbox : List Src.CId) (p : Src.Program) (c : Src.Relevance.Checked) :
     Except EraseError (Program × Lam.Erase.Stats) :=
-  let I := { Input.ofProgram p c with noUnbox }
+  let I := { Input.ofProgram p c with noUnbox, arrayMk := none }
   if !I.progWF then
     .error { code := "erase-progwf",
              message := "the declarations are not structurally well formed (ProgWF)" }

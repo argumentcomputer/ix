@@ -170,7 +170,7 @@ theorem sound_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
     split
     · next fields hf =>
       refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
-      have hna : I.known.arrayMk ≠ some k := by simpa using ha
+      have hna : I.arrayMk ≠ some k := by simpa using ha
       split
       · next cls hcls =>
         refine Sound.ite (fun hdrop => Sound.pure fun _ he => .projDrop he hk hf hna hcls hdrop)

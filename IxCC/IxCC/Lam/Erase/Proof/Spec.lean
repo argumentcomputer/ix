@@ -72,9 +72,9 @@ def WordUnboxAt (w : Src.Width) : Prop :=
 `Input.arrTowerB`): the pinned `Array.mk` is a constructor, and for `ByteArray` the pinned
 `ByteArray.mk` has one field and unboxes at field 0. -/
 def ArrTower : Src.ArrFamily → Prop
-  | .array => ∃ m sf lv ind cidx np nf ty, I.known.arrayMk = some m ∧
+  | .array => ∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
       I.decl? m = some (.ctor sf lv ind cidx np nf ty)
-  | .byteArray => (∃ m sf lv ind cidx np nf ty, I.known.arrayMk = some m ∧
+  | .byteArray => (∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
       I.decl? m = some (.ctor sf lv ind cidx np nf ty)) ∧
       ∃ bm, I.known.byteArrayMk = some bm ∧ UnboxesAt0 I bm 1
 
@@ -105,18 +105,18 @@ inductive TR : Cx → Src.Term → Term → Prop
   | projDrop {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
-      I.known.arrayMk ≠ some k → fields[i]? = some cls →
+      I.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = true → TR cx (.proj s i e) (.letE letC e' .box)
   | projUnbox {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
-      I.known.arrayMk ≠ some k → fields[i]? = some cls →
+      I.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = false → (I.unbox? s []).isSome = true → TR cx (.proj s i e) e'
   | projKey {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
-      I.known.arrayMk ≠ some k → fields[i]? = some cls →
+      I.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = false → I.unbox? s [] = none →
       I.decl? k = some (.ctor sf lv ind cidx np nf ty) →
       TR cx (.proj s i e) (.proj (I.ctorKey k) (I.rank k [] i) e')
@@ -250,7 +250,7 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.known.natSucc ≠ some c →
       BindR cx ((args.take np).map (·, false)) lets refs cx' →
       FieldsR cx cx' c q 0 (args.drop np) fields → I.unbox? ind q = none →
-      I.known.arrayMk ≠ some c →
+      I.arrayMk ≠ some c →
       SatR cx (.ctor c) q args (wrapLets lets (.con (I.ctorKey c) fields))
   | quotMk {cx cx' : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
       {lets : List Term} {refs : List Ref} {e : Term} :

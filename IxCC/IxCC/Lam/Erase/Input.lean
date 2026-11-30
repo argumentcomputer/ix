@@ -36,14 +36,25 @@ structure Input where
   eraser (`Rt.ArrayErase`, DR3 `Array` and `ByteArray` as native cells). Empty for `Lam.erase`;
   it goes with the side path. -/
   noUnbox : List CId := []
+  /-- The pinned `Array.mk` when the program binds array primitives (rule F6a): from erasure on
+  its towers are one array value (decision D1). `none` (the default) keeps `Array` a structure
+  over its `List`, as before arrays were primitives. -/
+  arrayMk : Option CId := none
   deriving Inhabited
 
+/-- The table binds an array primitive (an `arr` entry, rule F6a). -/
+def arraysOn (p : Src.Program) : Bool :=
+  p.table.resolve.toList.any fun e => match e.2 with
+    | .arr .. => true
+    | _ => false
+
 /-- The input of a program and its checked annotation: their maps as they
-are. -/
+are (and `Array.mk`'s pin where the table binds array primitives). -/
 def Input.ofProgram (p : Src.Program) (c : Checked) : Input :=
   { decls := p.consts, resolve := p.table.resolve, recKind := p.table.recKind
     lazy := p.table.lazy, opaqueByValue := p.table.opaqueByValue
-    consts := c.consts, ctors := c.ctors, known := p.known, roots := p.roots.map (·.2) }
+    consts := c.consts, ctors := c.ctors, known := p.known, roots := p.roots.map (·.2)
+    arrayMk := if arraysOn p then p.known.arrayMk else none }
 
 namespace Input
 
@@ -108,7 +119,7 @@ def isOpaqueByValue (c : CId) : Bool := I.opaqueByValue.contains c
 (`con Key.CtorKey.arr elems`, decision D1 of `plans/ONE-PIPELINE.md`), so this inductive does not
 unbox (`unbox?`). -/
 def arrInd? : Option CId :=
-  match I.known.arrayMk with
+  match I.arrayMk with
   | some c =>
     match I.decl? c with
     | some (.ctor _ _ ind _ _ _ _) => some ind
@@ -255,8 +266,8 @@ pinned `Array.mk` is a constructor (so its towers relate to one array value, `VR
 `ByteArray` the pinned `ByteArray.mk` has one field and its inductive unboxes at field 0 (so a
 byte array erases to its array). -/
 def arrTowerB : Src.ArrFamily → Bool
-  | .array => I.known.arrayMk.any I.isCtorB
-  | .byteArray => I.known.arrayMk.any I.isCtorB && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
+  | .array => I.arrayMk.any I.isCtorB
+  | .byteArray => I.arrayMk.any I.isCtorB && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
 
 end Input
 

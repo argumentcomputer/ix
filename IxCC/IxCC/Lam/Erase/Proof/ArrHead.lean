@@ -1,5 +1,6 @@
 import IxCC.Lam.Erase.Proof.Word
 import IxCC.Sem.ValModel
+import IxCC.Src.Proof.ArrayFire
 
 /-! # Erasure's array heads (rule F6a; decision D1)
 
@@ -31,7 +32,7 @@ def noList {V : Type} (M : ValModel V) (d : V) : ValModel V :=
 /-- A bound constant's operation does not read the `List` of the model. -/
 theorem eval_noList {V : Type} (M : ValModel V) (d : V) (b : ArrConst) (vs : List V) :
     b.op.eval (noList M d) vs = b.op.eval M vs := by
-  cases b <;> rfl
+  cases b <;> rcases vs with _ | ⟨a, _ | ⟨a', _ | ⟨a'', _ | ⟨a''', tl⟩⟩⟩⟩ <;> rfl
 
 section Values
 
@@ -63,7 +64,7 @@ theorem spineR_forall2 {nil cons : CId} :
       exact .cons hv (spineR_forall2 hs hr)
 
 /-- A related value of the pinned `Array.mk`'s tower is one array value of related elements. -/
-theorem vr_tower_inv {mk : CId} (hk : I.known.arrayMk = some mk) {sf : Bool} {lv : Nat}
+theorem vr_tower_inv {mk : CId} (hk : I.arrayMk = some mk) {sf : Bool} {lv : Nat}
     {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
     (hd : I.decl? mk = some (.ctor sf lv ind cidx np nf ty)) {ls : Levels} {ps : List Src.Slot}
     {l : Src.Value} {w : Val} (h : VR I G (.con mk ls ps [l]) w) :
@@ -103,7 +104,7 @@ theorem natOf?_inv {v : Src.Value} {n : Nat} (h : Src.natOf? v = some n) : v = .
 
 /-- **The `Array` family's model is related to Lam's**, given the pins it is built from. -/
 theorem arrayModel_rel {nil cons mk : CId} (hn : I.known.listNil = some nil)
-    (hc : I.known.listCons = some cons) (hk : I.known.arrayMk = some mk) {sf : Bool} {lv : Nat}
+    (hc : I.known.listCons = some cons) (hk : I.arrayMk = some mk) {sf : Bool} {lv : Nat}
     {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
     (hd : I.decl? mk = some (.ctor sf lv ind cidx np nf ty)) (ls : Levels) (sα : Src.Slot) :
     ModelRel (noList (Src.arrayModel nil cons mk ls sα) (.irr none [] [])) Lam.model (VR I G) where
@@ -123,7 +124,7 @@ theorem arrayModel_rel {nil cons mk : CId} (hn : I.known.listNil = some nil)
 
 /-- **The `ByteArray` family's model is related to Lam's**: a byte array erases to its array. -/
 theorem byteArrayModel_rel {nil cons mk bmk : CId} (hn : I.known.listNil = some nil)
-    (hc : I.known.listCons = some cons) (hk : I.known.arrayMk = some mk) {sf : Bool} {lv : Nat}
+    (hc : I.known.listCons = some cons) (hk : I.arrayMk = some mk) {sf : Bool} {lv : Nat}
     {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
     (hd : I.decl? mk = some (.ctor sf lv ind cidx np nf ty)) (hb : UnboxesAt0 I bmk 1) :
     ModelRel (noList (Src.byteArrayModel nil cons mk bmk) (.irr none [] [])) Lam.model (VR I G)
@@ -145,6 +146,14 @@ theorem byteArrayModel_rel {nil cons mk bmk : CId} (hn : I.known.listNil = some 
   asList _ hv := by cases hv
 
 end Values
+
+/-- Erasure's `Array.mk` pin is the program's. -/
+theorem arrayMk_some {p : Src.Program} {ch : Src.Relevance.Checked} {m : CId}
+    (h : (Input.ofProgram p ch).arrayMk = some m) : p.known.arrayMk = some m := by
+  simp only [Input.ofProgram] at h
+  split at h
+  · exact h
+  · cases h
 
 /-! ## The head -/
 
@@ -171,8 +180,8 @@ theorem arrModel_rel {fam : ArrFamily} (ht : ArrTower S.I fam) {ls : Levels} {s�
     rw [hn, hc, hk] at hM
     cases hM
     obtain ⟨m, sf, lv, ind, cidx, np, nf, ty, hm, hd⟩ := ht
-    obtain rfl : m = amk := Option.some.inj (hm.symm.trans hk)
-    exact arrayModel_rel hn hc hk hd ls sα
+    obtain rfl : m = amk := Option.some.inj ((arrayMk_some hm).symm.trans hk)
+    exact arrayModel_rel hn hc hm hd ls sα
   | byteArray =>
     cases hb : S.p.known.byteArrayMk with
     | none => rw [hn, hc, hk, hb] at hM; cases hM
@@ -180,9 +189,9 @@ theorem arrModel_rel {fam : ArrFamily} (ht : ArrTower S.I fam) {ls : Levels} {s�
       rw [hn, hc, hk, hb] at hM
       cases hM
       obtain ⟨⟨m, sf, lv, ind, cidx, np, nf, ty, hm, hd⟩, bm, hbm, hu⟩ := ht
-      obtain rfl : m = amk := Option.some.inj (hm.symm.trans hk)
+      obtain rfl : m = amk := Option.some.inj ((arrayMk_some hm).symm.trans hk)
       obtain rfl : bm = bmk := Option.some.inj (hbm.symm.trans hb)
-      exact byteArrayModel_rel hn hc hk hd hu
+      exact byteArrayModel_rel hn hc hm hd hu
 
 /-- **F6a against the Lam primitive**: on related forced values, F6a's result and the array
 primitive's on their images refine (a marker among them, or no model, is stuck at SrcEval). -/

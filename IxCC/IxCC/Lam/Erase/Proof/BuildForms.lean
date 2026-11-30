@@ -180,11 +180,11 @@ theorem sound_wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (q : Profile)
 
 /-- `arrTowerB` decides `ArrTower`. -/
 theorem arrTower_of_B {fam : Src.ArrFamily} (h : I.arrTowerB fam = true) : ArrTower I fam := by
-  have hmk : (I.known.arrayMk.any I.isCtorB) = true →
-      ∃ m sf lv ind cidx np nf ty, I.known.arrayMk = some m ∧
+  have hmk : (I.arrayMk.any I.isCtorB) = true →
+      ∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
         I.decl? m = some (.ctor sf lv ind cidx np nf ty) := by
     intro hm
-    obtain ⟨m, hm, hc⟩ := Option.any_eq_true.1 hm
+    obtain ⟨m, hm, hc⟩ := (Option.any_eq_true _ _).1 hm
     unfold Input.isCtorB at hc
     split at hc
     · next sf lv ind cidx np nf ty hd => exact ⟨m, sf, lv, ind, cidx, np, nf, ty, hm, hd⟩
@@ -193,17 +193,17 @@ theorem arrTower_of_B {fam : Src.ArrFamily} (h : I.arrTowerB fam = true) : ArrTo
   | array => exact hmk h
   | byteArray =>
     simp only [Input.arrTowerB, Bool.and_eq_true] at h
-    obtain ⟨bm, hbm, hu⟩ := Option.any_eq_true.1 h.2
+    obtain ⟨bm, hbm, hu⟩ := (Option.any_eq_true _ _).1 h.2
     exact ⟨hmk h.1, bm, hbm, unboxesAt0_of_B hu⟩
 
 theorem sound_arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (q : Profile)
     (args : List Src.Term.Arg) :
     Sound (arrForm I rec cx c b args) fun t G => SatR I G cx (.arr c b) q args t := by
   unfold arrForm
-  refine Sound.ite (fun _ => Sound.decline_bind) fun ht => ?_
-  have ht' : I.arrTowerB b.family = true := by simpa using ht
+  dsimp only
+  refine Sound.ite (fun ht' => ?_) fun _ => Sound.decline_bind
   exact Sound.bind (sound_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
-    Sound.pure fun _ hb => .arr (arrTower_of_B ht') hb
+    Sound.pure fun _ hb => .arr (arrTower_of_B hrec ht') hb
 
 theorem sound_quotMkForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) :
     Sound (quotMkForm rec cx args) fun t G => SatR I G cx (.quotMk c) q args t := by
@@ -262,7 +262,7 @@ theorem sound_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.A
             · exact Sound.decline
           · next hu =>
             refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
-            have hna : I.known.arrayMk ≠ some c := by simpa using ha
+            have hna : I.arrayMk ≠ some c := by simpa using ha
             exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
               Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hb hF hu hna
   · exact Sound.decline

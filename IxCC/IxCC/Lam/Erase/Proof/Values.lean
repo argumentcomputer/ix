@@ -19,7 +19,7 @@ variable {I : Input} {G : Key.GKey → GlobalId → Prop}
 /-! ## Constructors -/
 
 /-- The pinned `Array.mk` is a constructor of the pinned `Array` (`Input.arrInd?`). -/
-theorem arrInd?_of {c : CId} (hk : I.known.arrayMk = some c) {sf : Bool} {lv : Nat} {ind : CId}
+theorem arrInd?_of {c : CId} (hk : I.arrayMk = some c) {sf : Bool} {lv : Nat} {ind : CId}
     {cidx np nf : Nat} {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) :
     I.arrInd? = some ind := by
   unfold Input.arrInd?
@@ -41,7 +41,7 @@ theorem unbox?_of_arrInd {t : CId} (h : I.arrInd? = some t) (q : Profile) : I.un
 /-- A constructor whose inductive unboxes is not the pinned `Array.mk`. -/
 theorem arrayMk_ne_of_unbox {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
     {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) {q : Profile} {j : Nat}
-    (hu : I.unbox? ind q = some j) : I.known.arrayMk ≠ some c := by
+    (hu : I.unbox? ind q = some j) : I.arrayMk ≠ some c := by
   intro hk
   rw [unbox?_of_arrInd (arrInd?_of hk hd)] at hu
   cases hu
@@ -49,7 +49,7 @@ theorem arrayMk_ne_of_unbox {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx n
 /-- A constructor of an inductive other than the pinned `Array` is not the pinned `Array.mk`. -/
 theorem arrayMk_ne_of_arrInd {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
     {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty))
-    (ha : I.arrInd? ≠ some ind) : I.known.arrayMk ≠ some c :=
+    (ha : I.arrInd? ≠ some ind) : I.arrayMk ≠ some c :=
   fun hk => ha (arrInd?_of hk hd)
 
 /-- A related constructor value is its unboxed field, or its kept fields
@@ -57,7 +57,7 @@ under its key (a constructor other than the pinned `Array.mk`). -/
 theorem VR.con_inv {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.Value} {v' : Val}
     (h : VR I G (.con c ls ps fs) v') {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
     {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty))
-    (hna : I.known.arrayMk ≠ some c) :
+    (hna : I.arrayMk ≠ some c) :
     fs.length = nf ∧
       ((∃ j a, I.unbox? ind [] = some j ∧ fs[j]? = some a ∧ VR I G a v' ∧
           ∀ i f, fs[i]? = some f → i ≠ j → f.isIrr = true) ∨

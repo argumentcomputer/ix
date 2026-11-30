@@ -77,7 +77,7 @@ def ctorReads (I : IxCC.Lam.Erase.Input) (T : List Lam.CtorInfo) (G : Rt.Sig)
     (m : List (Nat × Nat)) (ls : Levels) (i : Nat) (c : CId) (fl : List Shape) : Bool :=
   match I.decl? c with
   | some (.ctor _ _ ind _ _ _ _) =>
-    (I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c))).isNone && I.known.arrayMk != some c &&
+    (I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c))).isNone && I.arrayMk != some c &&
       match Fir.CtorInfo.ofKey T (.src (I.alias c)) with
       | some info =>
         match G.ctor? i info.tag with
@@ -132,7 +132,7 @@ theorem eraseVal_con {I : IxCC.Lam.Erase.Input} {c : CId} {ls : Levels} {ps : Li
     {fs : List Value} {s : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Term}
     (hd : I.decl? c = some (.ctor s lv ind cidx np nf ty))
     (hu : I.unbox? ind (Profile.normalize (profileOf ls) (I.lvls c)) = none)
-    (hna : I.known.arrayMk ≠ some c) :
+    (hna : I.arrayMk ≠ some c) :
     eraseVal I (.con c ls ps fs) =
       (eraseKept I c (Profile.normalize (profileOf ls) (I.lvls c)) 0 fs).map
         (.con (I.ctorKey c)) := by
