@@ -17,6 +17,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsSetIf
 import IxCC.Rt.Rc.Array.Proof.OpsSwap
 import IxCC.Rt.Rc.Array.Proof.OpsListBoxed
 import IxCC.Rt.Rc.Array.Proof.NatCell
+import IxCC.Rt.Rc.Array.Proof.OpsLimbs
 
 /-! Exact axiom fences for DR3 native contiguous array runtime (`Layout`,
 `Invariant`, `Procs`, `Proof.{Classes,BasicOps,MutOps,Release,Alloc}`).
@@ -813,3 +814,65 @@ release on array cells, the procedures' paths -/
 
 /-- info: 'IxCC.Rt.Rc.Array.NatCell.of_live' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.NatCell.of_live
+
+/-! ### Representation primitives of `Nat` (`Proof/OpsLimbs`, lane nat-rc O15) -/
+
+/-- info: 'IxCC.Rt.Rc.Array.normalize_prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.normalize_prefix
+
+/-- info: 'IxCC.Rt.Rc.Array.trimLen_le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.trimLen_le
+
+/-- info: 'IxCC.Rt.Rc.Array.normalize_toArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.normalize_toArray
+
+/-- info: 'IxCC.Rt.Rc.Array.trimLen_zeros' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.trimLen_zeros
+
+/-- info: 'IxCC.Rt.Rc.Array.trimLen_top' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.trimLen_top
+
+/-- info: 'IxCC.Rt.Rc.Array.wf_trim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wf_trim
+
+/-- info: 'IxCC.Rt.Rc.Array.toNat_trim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toNat_trim
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_of_trim_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_of_trim_zero
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_of_trim_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_of_trim_one
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_of_trim_two' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_of_trim_two
+
+/-- info: 'IxCC.Rt.Rc.Array.toLimbs_small' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_small
+
+/-- info: 'IxCC.Rt.Rc.Array.toLimbs_of_cell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_of_cell
+
+/-- info: 'IxCC.Rt.Rc.Array.natWord_of_lt' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.natWord_of_lt
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_imm_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_imm_unique
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_imm_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_imm_shared
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_big_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_big_unique
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_big_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_big_shared
+
+/-- info: 'IxCC.Rt.Rc.Array.toLimbs_imm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_imm
+
+/-- info: 'IxCC.Rt.Rc.Array.toLimbs_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_unique
+
+/-- info: 'IxCC.Rt.Rc.Array.toLimbs_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_shared
