@@ -452,6 +452,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCCAiur/IxCCAiur/IxVM/Schedule.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/Soundness.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/Fixtures.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/NativeCheck.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxonSchedule.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/FuelErase.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/DeadFieldErase.lean", "ixcc-aiur"),
