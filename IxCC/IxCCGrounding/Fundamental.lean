@@ -615,7 +615,8 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
               exact relV_lit_intro hN φ (n + 1)
             | _ => exact absurd hres (by simp)
           · -- any other constructor
-            rw [← ok_inj hres]
+            obtain ⟨-, hres⟩ := IxCC.Src.ite_stuck_ok hres
+            rw [← hres]
             have hcon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
               (ls := ls) (ps := args.take np) (fs := fields) (Ps := As.take np) (Fs := As.drop np)
               hSc hlv hfind (by rw [List.length_take, hAsl]; omega)

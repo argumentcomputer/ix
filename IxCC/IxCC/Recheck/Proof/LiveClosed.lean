@@ -558,7 +558,7 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
                       | cons _ _ => cases hv
                     | _ => cases hv
                   | nil => cases hv
-                · cases hv; exact .con hsvs
+                · obtain ⟨-, hv⟩ := ite_stuck_ok hv; cases hv; exact .con hsvs
             | _ => cases hv
         | quotMk c0 =>
           have hStep : ∀ c', Step p (.fire k (.quotMk c0) ls args) c' → SafeState p ann ch c' := by
@@ -2710,7 +2710,8 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
                     | cons _ _ => cases hv
                   | _ => cases hv
                 | nil => cases hv
-              · cases hv
+              · obtain ⟨-, hv⟩ := ite_stuck_ok hv
+                cases hv
                 refine ⟨.con ⟨fun i w hi _ sf' lv' ind' cidx' np' nf' ty' hd' => ?_,
                     fun _ _ _ _ hiq => ?_⟩ (fun v hv' => (hpvs v hv').1) (fun v hv' => (hpvs v hv').2), sortWhole_con⟩
                 · rw [hd] at hd'

@@ -279,12 +279,23 @@ theorem eval_sat {c : CId} {h : Head} (hh : S.I.headOf c = some h) (us : List Ix
       (by rw [← headArity_eq S.p S.ch, List.length_nil, Nat.zero_add]; exact htl)]
     simp only [List.nil_append]
 
+/-- F1 at a constructor other than `Nat`'s: its value, unless F1 is stuck at the pinned
+`Array.mk` (`Src.Program.arrMkOk`). -/
 theorem ctorResult_con {c : CId} (hz : S.I.known.natZero ≠ some c)
     (hs : S.I.known.natSucc ≠ some c) (ls : Levels) (pss : List Src.Slot)
-    (fvs : List Src.Value) : Src.ctorResult S.p c ls pss fvs = .ok (.con c ls pss fvs) := by
+    (fvs : List Src.Value) : Src.ctorResult S.p c ls pss fvs =
+      if S.p.arrMkOk c fvs then .ok (.con c ls pss fvs) else .stuck := by
   have hz' : (some c == S.p.known.natZero) = false := beq_false_of_ne (Ne.symm hz)
   have hs' : (some c == S.p.known.natSucc) = false := beq_false_of_ne (Ne.symm hs)
   simp only [Src.ctorResult, hz', hs', Bool.false_eq_true, ↓reduceIte]
+
+/-- A source value under a condition, stuck where the condition fails (F1 at `Array.mk`). -/
+theorem _root_.IxCC.Sem.SimUpTo.okIf {α β : Type} {R : α → β → Prop} {n : Nat} {b : Bool}
+    {v : α} {w : β} (h : R v w) :
+    SimUpTo R n (fun _ => if b = true then .ok v else .stuck) (fun _ => .ok w) := by
+  cases b
+  · exact SimUpTo.stuck _
+  · exact SimUpTo.ok h
 
 theorem ctorResult_zero {c : CId} (hz : S.I.known.natZero = some c) (ls : Levels)
     (pss : List Src.Slot) (fvs : List Src.Value) :

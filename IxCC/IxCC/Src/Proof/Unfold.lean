@@ -161,7 +161,20 @@ def ctorResult (c : CId) (ls : Levels) (params : List Slot) (fields : List Value
     match fields with
     | [.lit n] => .ok (.lit (n + 1))
     | _ => .stuck
-  else .ok (.con c ls params fields)
+  else if p.arrMkOk c fields then .ok (.con c ls params fields)
+  else .stuck
+
+/-- F1's constructor value, under its `Array.mk` condition (`Program.arrMkOk`). -/
+theorem ite_stuck_ok {α : Type} {b : Bool} {x v : α}
+    (h : (if b = true then (Result.ok x : Result α) else .stuck) = .ok v) : b = true ∧ x = v := by
+  cases b <;> simp_all
+
+/-- F1's result where the pinned `Array.mk` is not `c` (or is absent). -/
+theorem ctorResult_of_ne {c : CId} (hz : (some c == p.known.natZero) = false)
+    (hs : (some c == p.known.natSucc) = false) (ha : (some c == p.known.arrayMk) = false)
+    (ls : Levels) (params : List Slot) (fields : List Value) :
+    ctorResult p c ls params fields = .ok (.con c ls params fields) := by
+  simp only [ctorResult, hz, hs, Program.arrMkOk_of_ne ha, Bool.false_eq_true, ↓reduceIte]
 
 /-- F6's result on the forced arguments. -/
 def primValue (op : PrimOp) (vs : List Value) : Result Value :=

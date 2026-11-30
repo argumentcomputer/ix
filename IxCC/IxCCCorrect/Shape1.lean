@@ -223,12 +223,13 @@ inductive ConstOk (p : Program) (sig : Sig) : CId → Levels → Shape → Prop
 
 /-- **The program agrees with the signature**: every instance resolves as it says, and
 every enumeration's listed constructors are its constructors, in index order, without
-parameters or fields, and none is a pinned `Nat` constructor. -/
+parameters or fields, and none is a pinned `Nat` constructor or the pinned `Array.mk`. -/
 structure SigOk (p : Program) (sig : Sig) : Prop where
   inst : ∀ c ls σ, sig.inst c ls σ → ConstOk p sig c ls σ
   enums : ∀ I cs, sig.enums I = some cs → ∀ i c, cs[i]? = some c →
     ∃ s lv ty, p.decl? c = some (.ctor s lv I i 0 0 ty) ∧
-      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false
+      (some c == p.known.natZero) = false ∧ (some c == p.known.natSucc) = false ∧
+      (some c == p.known.arrayMk) = false
 
 /-! ## Small facts -/
 
@@ -684,7 +685,7 @@ theorem allOk (hsig : SigOk p sig) : ∀ k, AllOk p sig k := by
       rw [forceAll_nil]
       refine .inr ⟨.con c ls [] [], ?_, .enum hI hc'⟩
       show ctorResult p c ls [] [] = .ok (.con c ls [] [])
-      simp [ctorResult, hz, hs]
+      simp [ctorResult, Program.arrMkOk, hz, hs]
   -- A1, A2
   have happ : ∀ (f : Value) (s : Slot) (σ τ : Shape), ValOk p sig f (.fn σ τ) → SlotOk p sig s σ →
       ResOk p sig τ (apply p k f s) := by

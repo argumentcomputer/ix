@@ -425,7 +425,8 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
     · obtain ⟨hkr, hl1, hl2⟩ := hr
       match vs, hl2, hkr with
       | [v'], _, hkr =>
-        exact (SimUpTo.ok (vr_unboxed wf hd (by rw [← Input.unbox?_prof S.I ind q]; exact hu)
+        exact (SimUpTo.okIf (b := S.p.arrMkOk c fvs)
+          (vr_unboxed wf hd (by rw [← Input.unbox?_prof S.I ind q]; exact hu)
           (by rw [hl1]; simp; omega) hkr)).congr (fun _ => S.ctorResult_con hz hs ls' pss fvs)
           (fun _ => rfl)
       | [], h, _ => simp at h
@@ -448,7 +449,7 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       (fields_sim hfields he' hag (by rw [hbind.cx_eq]; rfl)) fun fvs vs hr => ?_).congr
       (fun k => ?_) (fun k => Lam.eval_con S.L k _ _ _)
     · obtain ⟨hkr, hl1, _⟩ := hr
-      exact (SimUpTo.ok (VR.con hd (by rw [hl1]; simp; omega)
+      exact (SimUpTo.okIf (b := S.p.arrMkOk c fvs) (VR.con hd (by rw [hl1]; simp; omega)
         (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hkr)).congr
         (fun _ => S.ctorResult_con hz hs ls' pss fvs) (fun _ => rfl)
     · rw [Sem.Result.bind_assoc]
