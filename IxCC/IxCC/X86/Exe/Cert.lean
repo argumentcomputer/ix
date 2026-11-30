@@ -254,6 +254,8 @@ def checkTrailer (core payload image : ByteArray) : Bool :=
 inductive ExeKind where
   | plain
   | machine
+  /-- A root over standard input (`--stdin`, `X86/Exe/Bytes.lean`). -/
+  | bytes
   deriving BEq, DecidableEq, Repr, Inhabited
 
 namespace ExeKind
@@ -261,10 +263,12 @@ namespace ExeKind
 def toUInt8 : ExeKind → UInt8
   | .plain => 0
   | .machine => 1
+  | .bytes => 2
 
 def ofUInt8? : UInt8 → Option ExeKind
   | 0 => some .plain
   | 1 => some .machine
+  | 2 => some .bytes
   | _ => none
 
 @[simp] theorem ofUInt8?_toUInt8 (k : ExeKind) : ofUInt8? k.toUInt8 = some k := by

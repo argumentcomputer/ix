@@ -1,5 +1,6 @@
 import IxCC.X86.Exe.ValidateK
 import IxCC.X86.Exe.Machine
+import IxCC.X86.Exe.Bytes
 import IxCC.CompileClaim
 
 /-!
@@ -109,6 +110,116 @@ def buildMachine (a : Artifact) (L : X86.Exe.Machine.Layout := {}) :
   unless L.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
   match X86.Exe.Machine.writeChecked L root.symbol a.object with
   | .ok c => pure ⟨root, c⟩
+  | .error e => throw (err "exe.write" e.render)
+
+/-! ## Standard-input roots (`--stdin`)
+
+A root `ByteArray → R` whose argument is the whole of standard input, run by the
+shell of `X86/Exe/Bytes.lean`. The parameter's type is recognised by its shape in
+the program (no name is read): an inductive with no levels, parameters or indices
+and one constructor of one field, of type `A U`, where `U` is the pinned `UInt8`
+(the type of the pinned 8-bit word constructor) and `A` an inductive of one
+parameter and one constructor of one field, of type `L α` with `L` an inductive
+of one parameter and two constructors, of no field and of two. That is the shape
+of `ByteArray`, `Array` and `List`; on the certified route the argument erases to
+its `List UInt8`, the shape the shell builds (`X86.Exe.Bytes.layList`). **This is
+a fragment filter, not yet a premise of a theorem**: the theorem relating the
+executable to the source over byte inputs is lane L6's step 5. -/
+
+/-- The inductive a constructor builds. -/
+private def ctorInd? (src : Src.Program) (k : Src.CId) : Option Src.CId :=
+  match src.decl? k with
+  | some (.ctor _ _ ind _ _ _ _) => some ind
+  | _ => none
+
+/-- `UInt8`: the type the pinned 8-bit word constructor builds. -/
+def uint8Type? (src : Src.Program) : Option Src.CId :=
+  (src.known.wordCtors.lookup .w8).bind (ctorInd? src)
+
+/-- The constructors of inductive `c` when it has `params` parameters, no
+indices and no levels beyond `lvls`. -/
+private def ctorsOf? (src : Src.Program) (c : Src.CId) (params : Nat) : Option (List Src.CId) :=
+  match src.decl? c with
+  | some (.induct _ _ ps 0 _ ctors) => if ps == params then some ctors else none
+  | _ => none
+
+/-- The field count of constructor `k` of `c`. -/
+private def fieldsOf? (src : Src.Program) (c k : Src.CId) : Option Nat :=
+  match src.decl? k with
+  | some (.ctor _ _ ind _ _ fields _) => if ind == c then some fields else none
+  | _ => none
+
+/-- `L` has the shape of `List`: one parameter, two constructors, of no field and of two. -/
+private def listShaped (src : Src.Program) (l : Src.CId) : Bool :=
+  match ctorsOf? src l 1 with
+  | some [nil, cons] => fieldsOf? src l nil == some 0 && fieldsOf? src l cons == some 2
+  | _ => false
+
+/-- `A` has the shape of `Array`: one parameter, one constructor of one field
+`L α` with `L` list-shaped. -/
+private def arrayShaped (src : Src.Program) (a : Src.CId) : Bool :=
+  match ctorsOf? src a 1 with
+  | some [mk] =>
+    fieldsOf? src a mk == some 1 &&
+      match src.decl? mk with
+      | some d =>
+        match d.type with
+        | .pi _ _ (.pi _ (.app (.const l _) (.var 0) _ _) _) => listShaped src l
+        | _ => false
+      | none => false
+  | _ => false
+
+/-- `dom` has the shape of `ByteArray` (see the section note). -/
+def isByteArrayType (src : Src.Program) (dom : Src.Term) : Bool :=
+  match dom, uint8Type? src with
+  | .const c [], some u8 =>
+    match ctorsOf? src c 0, src.decl? c with
+    | some [mk], some d =>
+      d.lvls == 0 && fieldsOf? src c mk == some 1 &&
+        match src.decl? mk with
+        | some dk =>
+          match dk.type with
+          | .pi _ (.app (.const a _) (.const u [])  _ _) (.const c' []) => u == u8 && c' == c && arrayShaped src a
+          | _ => false
+        | none => false
+    | _, _ => false
+  | _, _ => false
+
+/-- The root declaration is monomorphic with exactly one parameter, of the shape of
+`ByteArray`, and one parameter at Cfg. -/
+def rootParamByteArray (src : Src.Program) (root : Root) : Bool :=
+  root.params == 1 &&
+    match src.decl? root.const with
+    | some d =>
+      d.lvls == 0 && d.type.pis.1.length == 1 && d.type.pis.1.all fun (_, dom) => isByteArrayType src dom
+    | none => false
+
+/-- The root a standard-input executable runs, and how its result is rendered:
+the first, a `ByteArray` root (`rootParamByteArray`) whose result `--exe`
+renders (a `Nat` or a constructor without fields). -/
+def fragmentBytes (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
+  let some root := a.roots.head? | throw (err "exe.root" "the program has no root")
+  unless rootParamByteArray a.src root do
+    throw (err "exe.params" s!"root {root.name} does not take exactly one ByteArray; \
+      a standard-input executable passes standard input as one ByteArray")
+  match root.ty with
+  | some (_, .nat) => pure (root, .nat)
+  | some (sig, .ind i) =>
+    if CompileClaim.isImmortalViewType sig (.ind i) then
+      pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
+    else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
+      renders a Nat or a constructor without fields")
+  | none => throw (err "exe.result" s!"root {root.name} has no readback type")
+
+/-- Build and check the standard-input executable of `a`'s first root with
+`layout`. -/
+def buildBytes (a : Artifact) (layout : X86.Exe.Layout := {}) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Bytes.Certified i) := do
+  let (root, result) ← fragmentBytes a
+  unless layout.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
+  let i : X86.Exe.Input := { object := a.object, root := root.symbol, arity := 1, result, layout }
+  match X86.Exe.Bytes.writeChecked i with
+  | .ok c => pure ⟨i, c⟩
   | .error e => throw (err "exe.write" e.render)
 
 end IxCC.Exe

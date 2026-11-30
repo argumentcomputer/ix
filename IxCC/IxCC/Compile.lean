@@ -89,9 +89,10 @@ structure Options where
   object. The policy compiled under is a function of the request and the program
   (`Checked.policy`). -/
   rc : Rc := .off
-  /-- The executable's kind: `plain` (decimal arguments, the result printed) or
-  `machine` (a numeric state machine run by the generic shell). It selects the
-  shell written around the object. -/
+  /-- The executable's kind: `plain` (decimal arguments, the result printed),
+  `machine` (a numeric state machine run by the generic shell) or `bytes` (one
+  `ByteArray` argument, standard input; `X86/Exe/Bytes.lean`). It selects the shell
+  written around the object. -/
   kind : X86.Exe.Cert.ExeKind := .plain
   /-- The program stack and the heap region the file reserves, in bytes
   (`X86.Exe.Layout`). They are in the file's program headers and in the shell's
@@ -446,6 +447,11 @@ def executable (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout) (a : Rech
     match Exe.buildMachine a { stack := layout.stack, region := layout.region } with
     | .ok b => .ok { bytes := b.2.checked.bytes, arity := b.1.params, result := .nat }
     | .error e => .error e
+  | .bytes =>
+    -- A standard-input executable has no claim this route can state yet: its object theorem
+    -- over byte inputs is lane L6's step 5. `ixcc compile --stdin` builds it outside
+    -- `compile` (`Exe.buildBytes`), and `verify-exe` checks it (`Exe.Cert.verifyExeBytesStdin`).
+    .error (Exe.err "exe.kind" "a standard-input executable is not built by compile yet")
 
 /-- **Stage 2: the executable and the claim**, from what the checker accepted. -/
 def build (target : Ixon.Address) (opts : Options) (c : Checked) : Except Err Output := do

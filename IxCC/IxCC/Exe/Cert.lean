@@ -87,6 +87,9 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
       let L : X86.Exe.Machine.Layout := { stack := layout.stack, region := layout.region }
       let ⟨_, certExe⟩ ← Exe.buildMachine a L
       pure (certExe.checked.bytes, certExe.checked.plan.placement)
+    | .bytes =>
+      let ⟨_, certExe⟩ ← Exe.buildBytes a layout
+      pure (certExe.checked.bytes, certExe.checked.plan.placement)
   let claim : CompileClaim := {
     env := inp.env.root
     roleTable := inp.env.bindingAddress
@@ -184,6 +187,9 @@ def rebuildExpectedCore (a : Recheck.Artifact) (kind : ExeKind)
     let L : X86.Exe.Machine.Layout := { stack := layout.stack, region := layout.region }
     let ⟨_, certExe⟩ ← Exe.buildMachine a L
     pure certExe.checked.bytes
+  | .bytes =>
+    throw (Exe.err "exe.cert.kind"
+      "a standard-input executable is verified by verifyExeBytesStdin, which checks its root's claim")
 
 /-- Convert an `Option` to `Except Err` using error `e`. -/
 def optionToExcept {α : Type} (e : Err) : Option α → Except Err α
@@ -348,5 +354,155 @@ def verifyExeBytes (exeBytes : ByteArray)
     payloadSize := payloadBytes.size
     objectSize := a.object.size
   }
+
+/-! ## Standard-input executables (`--stdin`)
+
+The same verification for a payload of kind `bytes`, with the claim's root check
+for a `ByteArray` root (`checkBytesRoot`) in place of the all-`Nat` one
+(`CompileClaim.checkImmortalRoot`, `checkPlainRcRoot`), and the core rebuilt by
+`Exe.buildBytes`. `verifyExeBytes` itself refuses a payload of that kind (its
+`rebuildExpectedCore`), so its statement is unchanged. -/
+
+/-- The claim's root check for a standard-input executable: one `ByteArray`
+parameter (`Exe.rootParamByteArray`) and a result the shell renders. -/
+def checkBytesRoot (src : Src.Program) (root : Recheck.Root) : Bool :=
+  Exe.rootParamByteArray src root &&
+    match root.ty with
+    | some (sig, ty) => CompileClaim.isImmortalViewType sig ty
+    | none => false
+
+/-- `checkImmortalClaimFields` and `checkPlainRcClaimFields` for a standard-input
+executable, over the replayed source, roots and object. -/
+def checkBytesClaimFields (prog : Src.Program) (claim : CompileClaim) (src : Src.Program)
+    (roots : List Recheck.Root) (object : ByteArray) : Bool :=
+  claim.checkWellFormed &&
+    match prog.roots.head? with
+    | some (rootAddr, _) =>
+      if rootAddr == claim.target then
+        match roots.head? with
+        | some root =>
+          checkBytesRoot src root && (root.params == claim.abiArity) &&
+            (Ixon.Address.blake3Pure object == claim.elfHash)
+        | none => false
+      else false
+    | none => false
+
+/-- `verifyCertSinglePass` for a standard-input executable's claim
+(`checkBytesClaimFields`). -/
+def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
+    (claim : CompileClaim) (certText : String)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err Recheck.Artifact :=
+  match claim.policy with
+  | .immortal => do
+    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.kf4" e.render
+    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+    let a ← Recheck.run cfg inp.program cert
+    let () ← requireBool
+      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+    let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
+      (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+    pure a
+  | .zeroRc => do
+    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.kf4" e.render
+    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+    let a ← Recheck.runWithContracts cfg inp.program cert
+    let () ← requireBool
+      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+    let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
+      (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+    let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
+      (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+    pure a
+  | .plainRc => do
+    let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+      Exe.err "exe.cert.kf4" e
+    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+    let rcArt ← Recheck.RcReplay.run cfg inp.program cert
+    let () ← requireBool
+      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+        (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+    let a ← rcArt.toRecheckArtifact cert
+    let () ← requireBool
+      (checkBytesClaimFields inp.program claim rcArt.front.src rcArt.roots rcArt.backend.object)
+      (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+    pure a
+
+/-- **`verifyExeBytes` for a standard-input executable**: the same steps, with the
+payload's kind required to be `bytes`, the claim checked by
+`verifyCertSinglePassBytes`, and the core rebuilt by `Exe.buildBytes`. -/
+def verifyExeBytesStdin (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExe := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let payload ← (Payload.decode payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  let () ← requireBool (payload.exeKind == .bytes)
+    (Exe.err "exe.cert.kind" "not a standard-input executable")
+  let claim ← optionToExcept
+    (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+    (CompileClaim.ofClaimBytes payload.claimBytes)
+  let envBytes ← resolveEnvBytes payload extEnv?
+  let eqRaw ← resolveEqBytes payload extEq?
+  let certText ← optionToExcept
+    (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+    (String.fromUTF8? payload.certBytes)
+  let equations ← parseEquationsJson eqRaw
+  let selCfg : Recheck.Config := { names := payload.rootNames }
+  let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+  let inp ← Recheck.ingress envBytes equations roots limits
+  let cfg := Recheck.Config.forInput selCfg inp
+  let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+    (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+  let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+  let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+  let ⟨_, certExe⟩ ← Exe.buildBytes a layout
+  let expectedCore := certExe.checked.bytes
+  let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+    (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+  pure {
+    claim
+    exeKind := payload.exeKind
+    layout
+    rootNames := payload.rootNames
+    coreSize := expectedCore.size
+    payloadSize := payloadBytes.size
+    objectSize := a.object.size
+  }
+
+/-- The verifier for an executable of any kind: `verifyExeBytesStdin` for a
+standard-input executable, `verifyExeBytes` for the others. -/
+def verifyExeBytesAny (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExe :=
+  let isBytes : Bool := match extractTrailer exeBytes with
+    | .ok (_, payloadBytes) =>
+      match Payload.decode payloadBytes with
+      | .ok payload => payload.exeKind == .bytes
+      | .error _ => false
+    | .error _ => false
+  if isBytes then verifyExeBytesStdin exeBytes extEnv? extEq? limits
+  else verifyExeBytes exeBytes extEnv? extEq? limits
 
 end IxCC.Exe.Cert
