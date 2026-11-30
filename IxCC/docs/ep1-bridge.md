@@ -59,9 +59,9 @@ L 1–2 months, XL more.
 5. **Route M (as briefed)** needs Route L's adequacy work in a harder
    setting, plus environment identity and a set-theory hypothesis, so it is
    dominated.
-6. **Decision D5′ for the owner/lead:** the form of the conclusion (kernel
-   meaning, Route D; or Lean proposition, Route L). §10 lists the open
-   questions.
+6. **Decision D5′ (lead, 2026-11-30): Route D.** The whole chain stays in
+   IxCK's semantics. Route L stays a documented alternative only. §10 lists
+   the remaining open questions.
 
 ## 1. Link 1: binary ⇒ kernel meaning (IxCC)
 
@@ -802,9 +802,9 @@ For Route L:
 
 ## 10. Open questions and decisions
 
-1. **D5′ (owner):** the conclusion form. Kernel meaning (Route D) or a Lean
-   proposition (Route L)? This lane recommends D. PLAN D5's framing (Route
-   M) is dominated by both.
+1. **D5′: decided 2026-11-30 by the lead: Route D** (kernel meaning). Route L
+   (Lean proposition through the SrcEval translator) is kept as a documented
+   alternative only. PLAN D5's framing (Route M) is dominated by both.
 2. **G7 (T1 team):** the root signature, and whether the VK is compiled in.
    Route D's `T` must be stated about exactly the binary's target.
 3. **G4 spike outcome:** can IxCK check CertiFRI's proof closure (including
