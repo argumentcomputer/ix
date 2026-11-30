@@ -368,7 +368,8 @@ private def PinIndex.of (pins : Pins) : PinIndex :=
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
   let andAddr? := pins.arr.and.map Pinned.addrOfNat
-  let arrConsts := pins.arr.consts.foldl (init := (AddrMap.empty : AddrMap ArrConst))
+  let arrConsts := (pins.arr.consts ++ pins.arr.natRep).foldl
+    (init := (AddrMap.empty : AddrMap ArrConst))
     fun m (b, n) => m.insert (Pinned.addrOfNat n) b
   let towerMks := [pins.arr.arrayMk, pins.arr.byteArrayMk].filterMap (·.map Pinned.addrOfNat)
   { eqAddr?, wordOps, wordOfNat, andAddr?, arrConsts, towerMks }

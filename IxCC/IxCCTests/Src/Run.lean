@@ -10,6 +10,7 @@ import IxCCTests.Src.StepCounts
 import IxCCTests.Src.WordRules
 import IxCCTests.Src.Words
 import IxCCTests.Src.ArrayRules
+import IxCCTests.Src.LimbRules
 
 /-! The `tests-src` suite: rules, the K1 table, K1 runs
 on the eqn route, the native differential, pins, diagnostics, sort-polymorphic

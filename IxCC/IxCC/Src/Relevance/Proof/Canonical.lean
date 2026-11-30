@@ -779,10 +779,11 @@ structure Canonical (p : Program) (ann : Ann) (ch : Checked) : Prop where
       p.decl? shape.recr = some (.recr sf k lv np nmot nmin ni ind rules ty) →
       p.table.recKindOf shape.recr = some (.subsingleton w srcs) → rules[0]? = some rule →
       srcs.length = ctorFields p rule
-  /-- Where a word entry is reached, the pinned `Fin.mk` is a constructor of two fields and drops
-  its proof field at the empty profile (F6w builds a word's tower with two fields for it and
-  `irr` as the proof, `Program.mkWord?`). -/
-  finProof : ∀ c ∈ ch.reached, ∀ w op thm, p.table.resolveOf c = some (.word w op thm) →
+  /-- Where an entry that builds word towers is reached (a word entry; an `arr` entry of the `limbs`
+  family, `buildsWords`), the pinned `Fin.mk` is a constructor of two fields and drops its proof
+  field at the empty profile (F6w and F6a build a word's tower with two fields for it and `irr` as
+  the proof, `Program.mkWord?`). -/
+  finProof : ∀ c ∈ ch.reached, ∀ r, p.table.resolveOf c = some r → buildsWords r = true →
     ∀ fin, p.known.finMk = some fin →
       (∃ sf lv ind cidx np ty, p.decl? fin = some (.ctor sf lv ind cidx np 2 ty)) ∧
         ch.keepsP fin [] 1 = false
@@ -1184,11 +1185,12 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
         split at hn
         · next heq => exact beq_iff_eq.1 heq
         · cases hn
-    -- `Fin.mk`'s proof field where a word entry is reached
-    · intro c hc w op thm hres fin hfin
+    -- `Fin.mk`'s proof field where an entry that builds word towers is reached
+    · intro c hc r hres hbw fin hfin
       have h1 := hfinE' c hc
       rw [hres, hfin] at h1
       dsimp only at h1
+      rw [hbw] at h1
       cases hn : ctorFieldsIs p fin 2 with
       | false => rw [hn] at h1; simp at h1
       | true =>

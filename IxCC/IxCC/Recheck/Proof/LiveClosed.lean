@@ -813,7 +813,7 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             (fun _ _ _ _ x hv hmem _ => by
               cases hv with
               | con hfs => exact hfs x hmem)
-            (fun n => .lit n) (fun x hx _ => hpost x hx) hv
+            (fun n => .lit n) (fun _ _ _ hm => safeVal_mkWord hm) (fun x hx _ => hpost x hx) hv
       | force k s =>
         cases hsafe with
         | val hv =>
@@ -1955,8 +1955,9 @@ private theorem goodFrame_arg {p : Program} {ann : Relevance.Ann} {ch : Relevanc
     · exact h'
 
 private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
-    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached) {w : Width} {op : WordOp} {thm : CId}
-    (hres : p.table.resolveOf c = some (.word w op thm)) {w' : Width} {n : Nat} {v : Value}
+    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached) {r : Resolve}
+    (hres : p.table.resolveOf c = some r) (hbw : buildsWords r = true) {w' : Width} {n : Nat}
+    {v : Value}
     (hm : p.mkWord? w' n = some v) :
     GoodVal p ann ch v ∧ SortWhole p ann v := by
   cases h1 : p.wordCtor? w' with
@@ -1971,7 +1972,7 @@ private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.
         simp [Program.mkWord?, h1, h2, h3] at hm
         subst hm
         obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, -⟩ :=
-          hf.canon.finProof c hc w op thm hres fin h3
+          hf.canon.finProof c hc r hres hbw fin h3
         refine ⟨.con ⟨fun i v hi hirr => ?_, fun i v hi hirr => ?_⟩ (fun v1 hv1 => ?_) (fun v1 hv1 => ?_), sortWhole_con⟩
         · cases i with
           | zero => cases hi; simp [Value.isIrr] at hirr
@@ -2976,7 +2977,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             rw [hm] at hr0
             simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
             subst hr0
-            exact good_mkWord hf hc0 hres hm
+            exact good_mkWord hf hc0 hres rfl hm
         | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact ⟨.lit n, sortWhole_lit⟩
         | dec b => simp [Program.wordResult] at hr0
       | arr c0 b =>
@@ -2991,6 +2992,17 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
         rw [fire_arr] at hv
         obtain ⟨vs, hvs, hv⟩ := bind_ok_inv hv
         have hpost := ihStep Step.arrArgs (hStep _ Step.arrArgs) vs hvs
+        -- at the `limbs` family, `toLimbs`'s limbs are word towers (bignat lane `nat-src`)
+        have htw : b.family = .limbs → ∀ n t, p.mkWord? .w64 n = some t →
+            GoodVal p ann ch t ∧ SortWhole p ann t ∧ t.isIrr = false := by
+          intro hfam n t hm
+          obtain ⟨hsp, q, -, hq⟩ := hseen.1 c0 rfl
+          obtain ⟨thm, hres⟩ := specialHead?_arr hsp
+          obtain ⟨hg, hw⟩ := good_mkWord hf (hf.reached (c0, q) hq) hres
+            (by simp [buildsWords, hfam]) hm
+          refine ⟨hg, hw, ?_⟩
+          obtain ⟨_, _, _, _, rfl⟩ := Program.mkWord?_con hm
+          rfl
         have hk := Program.arrValue_keeps
           (P := fun x => GoodVal p ann ch x ∧ SortWhole p ann x ∧ x.isIrr = false)
           (fun _ _ _ _ hfs =>
@@ -3001,7 +3013,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             obtain ⟨hg, -, -⟩ := hv
             cases hg with
             | con _ hgs hws => exact ⟨hgs x hmem, hws x hmem, hirr⟩)
-          (fun n => ⟨.lit n, sortWhole_lit, rfl⟩)
+          (fun n => ⟨.lit n, sortWhole_lit, rfl⟩) htw
           (fun x hx hirr => ⟨(hpost x hx).1, (hpost x hx).2, hirr⟩) hv
         exact ⟨hk.1, hk.2.1⟩
     | force k s =>

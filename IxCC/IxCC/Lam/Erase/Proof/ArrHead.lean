@@ -29,10 +29,22 @@ open IxCC.Sem (Result SimUpTo ModelRel ValModel)
 def noList {V : Type} (M : ValModel V) (d : V) : ValModel V :=
   { M with list := fun _ => d, asList := fun _ => none }
 
+/-- `ofLimbs` reads the limbs through `asNat` only (bignat lane `nat-src`). -/
+theorem limbVals_noList {V : Type} (M : ValModel V) (d : V) :
+    ∀ xs, Src.ArrOp.limbVals (noList M d) xs = Src.ArrOp.limbVals M xs
+  | [] => rfl
+  | x :: xs => by
+    simp only [Src.ArrOp.limbVals]
+    rw [limbVals_noList M d xs]
+    rfl
+
 /-- A bound constant's operation does not read the `List` of the model. -/
 theorem eval_noList {V : Type} (M : ValModel V) (d : V) (b : ArrConst) (vs : List V) :
     b.op.eval (noList M d) vs = b.op.eval M vs := by
-  cases b <;> rcases vs with _ | ⟨a, _ | ⟨a', _ | ⟨a'', _ | ⟨a''', tl⟩⟩⟩⟩ <;> rfl
+  cases b <;> rcases vs with _ | ⟨a, _ | ⟨a', _ | ⟨a'', _ | ⟨a''', tl⟩⟩⟩⟩ <;>
+    first
+    | rfl
+    | (simp only [ArrConst.op, Src.ArrOp.eval, limbVals_noList] <;> rfl)
 
 section Values
 
@@ -145,6 +157,46 @@ theorem byteArrayModel_rel {nil cons mk bmk : CId} (hn : I.known.listNil = some 
   list _ := .irr
   asList _ hv := by cases hv
 
+/-- **The `limbs` family's models are related to Lam's** (bignat lane `nat-src`): the tower
+`Array.mk.{0} UInt64` of word towers erases to one array value of their numbers (`VR.arr`, and
+L4's word clause element by element: `vr_mkWord` for the limbs `toLimbs` builds, `vr_word` for the
+limbs `ofLimbs` reads), and the operand or result `Nat` is a literal on both sides. -/
+theorem limbsModel_rel {p : Src.Program} (hk' : p.known = I.known) {nil cons mk wc bv fin : CId}
+    (hn : I.known.listNil = some nil) (hc : I.known.listCons = some cons)
+    (hk : I.arrayMk = some mk) {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}
+    {ty : Src.Term} (hd : I.decl? mk = some (.ctor sf lv ind cidx np nf ty))
+    (hu : WordUnboxAt I .w64) (h4 : p.wordCtor? .w64 = some wc)
+    (h5 : p.known.bitVecOfFin = some bv) (h6 : p.known.finMk = some fin) (op : Src.ArrOp) :
+    ModelRel (noList (p.limbsModel nil cons mk wc bv fin op) (.irr none [] [])) Lam.model
+      (VR I G) := by
+  rcases Src.Program.limbsModel_cases p nil cons mk wc bv fin op with hm | hm <;> rw [hm]
+  · exact
+    { nat := fun n => vr_mkWord hk' hu (Src.Program.mkWord?_w64 h4 h5 h6 n)
+      asNat := fun {v w n} h hv => by
+        have e := natOf?_inv hv
+        subst e
+        rw [vr_lit_inv h]
+        rfl
+      arr := fun hxy => VR.arr hd hk (spineR_mkListOf hn hc [0] (Src.Slot.irrNone []) hxy)
+      asArr := fun {v w xs} h hv => by
+        obtain ⟨ls', ps', l, rfl, hl⟩ := asArrayTower_mk hv
+        obtain ⟨ys, rfl, hs⟩ := vr_tower_inv hk hd h
+        exact ⟨ys, rfl, spineR_forall2 hs hl⟩
+      list := fun _ => .irr
+      asList := fun _ hv => by cases hv }
+  · exact
+    { nat := fun _ => .lit
+      asNat := fun {v w n} h hv => by
+        rw [vr_word hk' hu hv h]
+        rfl
+      arr := fun hxy => VR.arr hd hk (spineR_mkListOf hn hc [0] (Src.Slot.irrNone []) hxy)
+      asArr := fun {v w xs} h hv => by
+        obtain ⟨ls', ps', l, rfl, hl⟩ := asArrayTower_mk hv
+        obtain ⟨ys, rfl, hs⟩ := vr_tower_inv hk hd h
+        exact ⟨ys, rfl, spineR_forall2 hs hl⟩
+      list := fun _ => .irr
+      asList := fun _ hv => by cases hv }
+
 end Values
 
 /-- Erasure's `Array.mk` pin is the program's. -/
@@ -192,6 +244,22 @@ theorem arrModel_rel {fam : ArrFamily} (ht : ArrTower S.I fam) {ls : Levels} {s�
       obtain rfl : m = amk := Option.some.inj ((arrayMk_some hm).symm.trans hk)
       obtain rfl : bm = bmk := Option.some.inj (hbm.symm.trans hb)
       exact byteArrayModel_rel hn hc hm hd hu
+  | limbs => rw [hn, hc, hk] at hM; cases hM
+
+/-- F6a's model for a bound constant, where it has one, is related to Lam's (with its `List`
+reading removed): its family's (`arrModel_rel`), or at the `limbs` family its operation's
+(`limbsModel_rel`; bignat lane `nat-src`). -/
+theorem arrModelOf_rel {b : ArrConst} (ht : ArrTower S.I b.family) {ls : Levels}
+    {sα : Src.Slot} {M : ValModel Src.Value} (hM : S.p.arrModelOf? b ls sα = some M) :
+    ModelRel (noList M (.irr none [] [])) Lam.model (VR S.I S.G) := by
+  rcases Src.Program.arrModelOf?_some hM with ⟨hfam, hM⟩ | ⟨-, hM⟩
+  · obtain ⟨nil, cons, mk, wc, bv, fin, hn, hc, hk, h4, h5, h6, rfl⟩ :=
+      Src.Program.limbsModel?_some hM
+    rw [hfam] at ht
+    obtain ⟨⟨m, sf, lv, ind, cidx, np, nf, ty, hm, hd⟩, hu⟩ := ht
+    obtain rfl : m = mk := Option.some.inj ((arrayMk_some hm).symm.trans hk)
+    exact limbsModel_rel rfl hn hc hm hd hu h4 h5 h6 b.op
+  · exact S.arrModel_rel ht hM
 
 /-- **F6a against the Lam primitive**: on related forced values, F6a's result and the array
 primitive's on their images refine (a marker among them, or no model, is stuck at SrcEval). -/
@@ -205,7 +273,7 @@ theorem arr_value_refines {b : ArrConst} (ht : ArrTower S.I b.family) (ls : Leve
   · split
     · next M hM =>
       rw [← eval_noList M (.irr none [] []) b vs]
-      exact Src.ArrOp.eval_refines (S.arrModel_rel ht hM) b.op h
+      exact Src.ArrOp.eval_refines (S.arrModelOf_rel ht hM) b.op h
     · exact .stuck
 
 theorem arr_value_ne_timeout {b : ArrConst} (ls : Levels) (args : List Src.Slot)

@@ -59,6 +59,11 @@ inductive ArrEqn where
   | dropLastNil | dropLastSingle | dropLastConsCons
   | replicateZero | replicateSucc
   | appendNil | appendCons
+  /-- `toLimbs`'s step at a successor (its `main` conjunct is the case at zero; bignat lane
+  `nat-src`). -/
+  | toLimbsSucc
+  /-- `ofLimbs` one limb more (its `main` conjunct is the empty array). -/
+  | ofLimbsCons
   deriving DecidableEq, Repr, Inhabited
 
 /-- **The conjuncts of `b`'s statement**: its canonical equation and the constructor equations of
@@ -77,6 +82,8 @@ def arrEqns : ArrConst → List ArrEqn
   | .byteArraySet => [.main .byteArraySet, .setNil, .setConsZero, .setConsSucc]
   | .byteArrayPush => [.main .byteArrayPush, .concatNil, .concatCons]
   | .byteArrayAppend => [.main .byteArrayAppend, .appendNil, .appendCons]
+  | .natToLimbs => [.main .natToLimbs, .toLimbsSucc]
+  | .natOfLimbs => [.main .natOfLimbs, .ofLimbsCons]
 
 /-- The constants an entry's statement names, through the program's pins. -/
 structure ArrIds where
@@ -187,7 +194,7 @@ def listEqnBody (p : Program) (L : ListCx) : ArrEqn → Option Term
     pure (pi (L.el 0) (pi (L.listT (L.el 1)) (pi (L.listT (L.el 2))
       (L.eqL 3 (ap3 (L.fn app) (L.el 3) (L.consT (L.el 3) (v 2) (v 1)) (v 0))
         (L.consT (L.el 3) (v 2) (ap3 (L.fn app) (L.el 3) (v 1) (v 0)))))))
-  | .main _ | .getSucc _ => none
+  | .main _ | .getSucc _ | .toLimbsSucc | .ofLimbsCons => none
 
 /-- The canonical equations of the `Array` family (closed under `α`, the outermost binder:
 `L.el d = .var d`). -/
@@ -290,6 +297,59 @@ def byteArrayEqnBody (p : Program) (L : ListCx) (ba bmk : CId) : ArrEqn → Opti
             (ap3 opT (tower (v 3)) (v 2) (v 0))))))))
   | e => listEqnBody p L e
 
+/-- **The canonical equations of the `limbs` family** (the representation primitives of
+arbitrary-precision `Nat`; bignat lane `nat-src`), at `UInt64` (`L.el` constant, `L.lu` zero),
+`B` the literal `2^64`:
+* `toLimbs`: `toLimbs 0 = Array.mk []` and, for every `m` and `xs`,
+  `toLimbs (Nat.div (Nat.succ m) B) = Array.mk xs →
+   toLimbs (Nat.succ m) = Array.mk (UInt64.ofNat (Nat.mod (Nat.succ m) B) :: xs)`;
+* `ofLimbs`: `ofLimbs (Array.mk []) = 0` and, for every `x` and `ls`,
+  `ofLimbs (Array.mk (UInt64.ofNat x :: ls)) = Nat.add (Nat.mod x B) (Nat.mul B (ofLimbs (Array.mk ls)))`.
+Every symbol is the bound constant, a constructor, a variable, a literal, `Eq`, a `Nat` operation
+the kernel's model gives natively, or `UInt64.ofNat`, which the word table binds; the first pair
+fixes `toLimbs` on every natural (by strong induction, every `Array UInt64` being an `Array.mk`),
+the second `ofLimbs` on every array (every `UInt64` being an `ofNat`). The library states them as
+`IxCC.NatRep.toLimbs_canon` and `ofLimbs_canon`. -/
+def limbsEqnBody (p : Program) (L : ListCx) : ArrEqn → Option Term
+  | .main b => do
+    let op ← pinnedId p (p.known.pins.arr.const? b)
+    let opT : Term := .const op []
+    let u64 := L.el 0
+    let arrEq := fun (a b : Term) => L.eqT (.succ .zero) (L.arrT u64) a b
+    match b with
+    | .natToLimbs => pure (arrEq (ap opT (.natLit 0)) (L.mkT u64 (L.nilT u64)))
+    | .natOfLimbs => pure (L.eqN (ap opT (L.mkT u64 (L.nilT u64))) (.natLit 0))
+    | _ => none
+  | .toLimbsSucc => do
+    let op ← pinnedId p (p.known.pins.arr.const? .natToLimbs)
+    let ofN ← wordOpId p .w64 .ofNat
+    let divC ← natOpId p .div
+    let modC ← natOpId p .mod
+    let opT : Term := .const op []
+    let u64 := L.el 0
+    let B : Term := .natLit Width.w64.size
+    let arrEq := fun (a b : Term) => L.eqT (.succ .zero) (L.arrT u64) a b
+    -- `m` is `v 1` in the hypothesis (under `m`, `xs`) and `v 2` after it
+    pure (pi L.natT (pi (L.listT u64)
+      (pi (arrEq (ap opT (ap2 (.const divC []) (L.succT (v 1)) B)) (L.mkT u64 (v 0)))
+        (arrEq (ap opT (L.succT (v 2)))
+          (L.mkT u64 (L.consT u64 (ap (.const ofN []) (ap2 (.const modC []) (L.succT (v 2)) B))
+            (v 1)))))))
+  | .ofLimbsCons => do
+    let op ← pinnedId p (p.known.pins.arr.const? .natOfLimbs)
+    let ofN ← wordOpId p .w64 .ofNat
+    let addC ← natOpId p .add
+    let mulC ← natOpId p .mul
+    let modC ← natOpId p .mod
+    let opT : Term := .const op []
+    let u64 := L.el 0
+    let B : Term := .natLit Width.w64.size
+    pure (pi L.natT (pi (L.listT u64)
+      (L.eqN (ap opT (L.mkT u64 (L.consT u64 (ap (.const ofN []) (v 1)) (v 0))))
+        (ap2 (.const addC []) (ap2 (.const modC []) (v 1) B)
+          (ap2 (.const mulC []) B (ap opT (L.mkT u64 (v 0))))))))
+  | _ => none
+
 /-- Right-nested `And` of the conjuncts (`none` for none). -/
 def andAll (andC : CId) : List Term → Option Term
   | [] => none
@@ -315,6 +375,11 @@ def arrEqnType (p : Program) (b : ArrConst) : Option Term := do
     let L : ListCx := { I, lu := .zero, el := fun _ => .const u8 [] }
     let parts ← (arrEqns b).mapM (byteArrayEqnBody p L ba bmk)
     andAll andC parts
+  | .limbs =>
+    let u64 ← pinnedId p (p.known.pins.wordTypes.lookup .w64)
+    let L : ListCx := { I, lu := .zero, el := fun _ => .const u64 [] }
+    let parts ← (arrEqns b).mapM (limbsEqnBody p L)
+    andAll andC parts
 
 /-- The tower constructors of `b`'s family are in the program (F6a's model, `arrModel?`). -/
 def arrCtorsKnown (p : Program) (b : ArrConst) : Bool :=
@@ -322,6 +387,8 @@ def arrCtorsKnown (p : Program) (b : ArrConst) : Bool :=
     match b.family with
     | .array => true
     | .byteArray => p.known.byteArrayMk.isSome
+    | .limbs => (p.known.wordCtors.lookup .w64).isSome && p.known.bitVecOfFin.isSome &&
+        p.known.finMk.isSome
 
 /-- **Check `arr b thm` for constant `f`** (the module docstring). -/
 def checkArr (cfg : Config) (p : Program) (f : CId) (b : ArrConst) (thm : CId) :

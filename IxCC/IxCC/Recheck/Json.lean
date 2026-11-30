@@ -172,7 +172,7 @@ def wordOp? (s : String) : Dec (Src.Width × Src.WordOp) :=
 
 /-- A bound array constant by its Lean name (`Array.push`, `ByteArray.get`). -/
 def arrConst? (s : String) : Dec Src.ArrConst :=
-  match Src.ArrConst.all.find? (·.leanName == s) with
+  match (Src.ArrConst.all ++ Src.ArrConst.natRep).find? (·.leanName == s) with
   | some b => pure b
   | none => throw s!"bad array constant {s}"
 

@@ -390,6 +390,66 @@ theorem case_prim : CasePrim p ann ch := by
   · cases hst with
     | primArgs => exact fun s hs' => Or.inl (hlive s hs')
 
+/-- **A word tower is `Live` and `Whole`** where an entry that builds word towers is reached (F6w's
+result, `Program.mkWord?`; at the `limbs` family F6a's limbs, bignat lane `nat-src`): its one
+marker is the pinned `Fin.mk`'s proof field, dropped at the empty profile, in a value of its two
+fields (`Canonical.finProof`). -/
+theorem live_mkWord (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached) {r : Resolve}
+    (hres : p.table.resolveOf c = some r) (hbw : buildsWords r = true) :
+    ∀ w' n t, p.mkWord? w' n = some t → Live p ann ch t ∧ Whole p t := by
+  intro w' n t hm
+  cases h1 : p.wordCtor? w' with
+  | none => simp [Program.mkWord?, h1] at hm
+  | some c0 =>
+    cases h2 : p.known.bitVecOfFin with
+    | none => simp [Program.mkWord?, h1, h2] at hm
+    | some bv =>
+      cases h3 : p.known.finMk with
+      | none => simp [Program.mkWord?, h1, h2, h3] at hm
+      | some fin =>
+        simp [Program.mkWord?, h1, h2, h3] at hm
+        subst hm
+        obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, hkeep⟩ :=
+          hf.canon.finProof c hc r hres hbw fin h3
+        -- `UIntN.ofBitVec`
+        refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
+        simp only [List.mem_singleton] at hv
+        subst hv
+        -- `BitVec.ofFin`
+        refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
+        simp only [List.mem_singleton] at hv
+        subst hv
+        -- `Fin.mk`, its proof field the marker
+        refine ⟨.con ?_ ?_ ⟨?_, ?_⟩, whole_con⟩
+        · intro i v hi hr
+          rcases i with _ | _ | i
+          · simp at hi
+            subst hi
+            exact .lit n
+          · simp at hi
+            subst hi
+            simp [ReadsField, hdfin, Checked.keeps, profileOf, hkeep, Value.isIrr] at hr
+          · simp at hi
+        · intro i v hi
+          rcases i with _ | _ | i
+          · simp at hi
+            subst hi
+            exact whole_lit
+          · simp at hi
+            subst hi
+            exact whole_irr
+          · simp at hi
+        · intro i v _ _ _ sf' lv' ind' cidx' np' nf' ty' hd'
+          rw [hdfin] at hd'
+          simp only [Option.some.injEq, Decl.ctor.injEq] at hd'
+          obtain ⟨-, -, -, -, -, h6, -⟩ := hd'
+          simp only [List.length_cons, List.length_nil]
+          omega
+        · intro v hv hirr
+          simp at hv
+          subst hv
+          simp [Value.isIrr] at hirr
+
 /-- F6w: every slot is `LiveSlot` (a word operation ignores none), and the result is a literal or
 the tower `mkWord?`, whose marker is the pinned `Fin.mk`'s proof field, dropped at the empty
 profile, in a value of its two fields (`Canonical.finProof`). -/
@@ -399,59 +459,7 @@ theorem case_word : CaseWord p ann ch := by
   obtain ⟨c, hc, thm, hres⟩ := hfire.inst.2 w op rfl
   have hlive := fireOk_live_of_none rfl hfire
   -- the tower
-  have htower : ∀ w' n t, p.mkWord? w' n = some t → Live p ann ch t ∧ Whole p t := by
-    intro w' n t hm
-    cases h1 : p.wordCtor? w' with
-    | none => simp [Program.mkWord?, h1] at hm
-    | some c0 =>
-      cases h2 : p.known.bitVecOfFin with
-      | none => simp [Program.mkWord?, h1, h2] at hm
-      | some bv =>
-        cases h3 : p.known.finMk with
-        | none => simp [Program.mkWord?, h1, h2, h3] at hm
-        | some fin =>
-          simp [Program.mkWord?, h1, h2, h3] at hm
-          subst hm
-          obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, hkeep⟩ :=
-            hf.canon.finProof c hc w op thm hres fin h3
-          -- `UIntN.ofBitVec`
-          refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
-          simp only [List.mem_singleton] at hv
-          subst hv
-          -- `BitVec.ofFin`
-          refine ⟨live_con_of_fields fun v hv => ?_, whole_con⟩
-          simp only [List.mem_singleton] at hv
-          subst hv
-          -- `Fin.mk`, its proof field the marker
-          refine ⟨.con ?_ ?_ ⟨?_, ?_⟩, whole_con⟩
-          · intro i v hi hr
-            rcases i with _ | _ | i
-            · simp at hi
-              subst hi
-              exact .lit n
-            · simp at hi
-              subst hi
-              simp [ReadsField, hdfin, Checked.keeps, profileOf, hkeep, Value.isIrr] at hr
-            · simp at hi
-          · intro i v hi
-            rcases i with _ | _ | i
-            · simp at hi
-              subst hi
-              exact whole_lit
-            · simp at hi
-              subst hi
-              exact whole_irr
-            · simp at hi
-          · intro i v _ _ _ sf' lv' ind' cidx' np' nf' ty' hd'
-            rw [hdfin] at hd'
-            simp only [Option.some.injEq, Decl.ctor.injEq] at hd'
-            obtain ⟨-, -, -, -, -, h6, -⟩ := hd'
-            simp only [List.length_cons, List.length_nil]
-            omega
-          · intro v hv hirr
-            simp at hv
-            subst hv
-            simp [Value.isIrr] at hirr
+  have htower := live_mkWord hf hc hres rfl
   refine ⟨fun v hv => ?_, fun c' hst _ => ?_⟩
   · rw [fire_word] at hv
     obtain ⟨vs, -, hv⟩ := bind_ok_inv hv

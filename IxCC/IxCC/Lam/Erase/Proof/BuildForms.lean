@@ -195,6 +195,9 @@ theorem arrTower_of_B {fam : Src.ArrFamily} (h : I.arrTowerB fam = true) : ArrTo
     simp only [Input.arrTowerB, Bool.and_eq_true] at h
     obtain ⟨bm, hbm, hu⟩ := (Option.any_eq_true _ _).1 h.2
     exact ⟨hmk h.1, bm, hbm, unboxesAt0_of_B hu⟩
+  | limbs =>
+    simp only [Input.arrTowerB, Bool.and_eq_true] at h
+    exact ⟨hmk h.1, wordUnboxAt_of_B h.2⟩
 
 theorem sound_arrForm (cx : Cx) (c : CId) (b : Src.ArrConst) (q : Profile)
     (args : List Src.Term.Arg) :

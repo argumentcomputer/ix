@@ -70,13 +70,16 @@ def WordUnboxAt (w : Src.Width) : Prop :=
 
 /-- **The array towers of family `fam` erase to one array value** (rule F6a; erasure decides it,
 `Input.arrTowerB`): the pinned `Array.mk` is a constructor, and for `ByteArray` the pinned
-`ByteArray.mk` has one field and unboxes at field 0. -/
+`ByteArray.mk` has one field and unboxes at field 0, and for `limbs` (bignat lane `nat-src`) the
+64-bit word towers unbox to their numbers. -/
 def ArrTower : Src.ArrFamily → Prop
   | .array => ∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
       I.decl? m = some (.ctor sf lv ind cidx np nf ty)
   | .byteArray => (∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
       I.decl? m = some (.ctor sf lv ind cidx np nf ty)) ∧
       ∃ bm, I.known.byteArrayMk = some bm ∧ UnboxesAt0 I bm 1
+  | .limbs => (∃ m sf lv ind cidx np nf ty, I.arrayMk = some m ∧
+      I.decl? m = some (.ctor sf lv ind cidx np nf ty)) ∧ WordUnboxAt I .w64
 
 /-- A wrapper's argument class for position `i` (`wrapperBody`). -/
 def wrapClass (h : Head) (c : CId) (i : Nat) : Src.Rel :=

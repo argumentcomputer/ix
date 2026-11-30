@@ -51,6 +51,10 @@ inductive ArrFamily where
   | array
   /-- `ByteArray.mk (Array.mk UInt8 l)`. -/
   | byteArray
+  /-- `Array.mk.{0} UInt64 l` whose elements F6a reads and builds as 64-bit word towers
+  (`UInt64.ofBitVec (BitVec.ofFin (Fin.mk n _))`, F6w's form): the two representation primitives
+  of arbitrary-precision `Nat` (`IxCC.NatRep.toLimbs`/`ofLimbs`, bignat lane `nat-src`). -/
+  | limbs
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 /-- **A Lean constant an `arr` entry may bind** (Lean 4.34.1). -/
@@ -68,6 +72,10 @@ inductive ArrConst where
   | byteArraySet
   | byteArrayPush
   | byteArrayAppend
+  /-- `IxCC.NatRep.toLimbs n`: the canonical little-endian 64-bit limbs of `n`. -/
+  | natToLimbs
+  /-- `IxCC.NatRep.ofLimbs a`: the natural the 64-bit limbs of `a` denote. -/
+  | natOfLimbs
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 namespace ArrConst
@@ -77,12 +85,18 @@ def all : List ArrConst :=
    .arraySet, .arrayPush, .arrayPop, .byteArrayEmptyWithCapacity, .byteArraySize, .byteArrayGet,
    .byteArraySet, .byteArrayPush, .byteArrayAppend]
 
+/-- The two representation primitives of arbitrary-precision `Nat` (family `limbs`; bignat lane
+`nat-src`). Not in `all`, which lists the `Init` constants (the `arr` rows of `src-tables.tsv`):
+these are the arithmetic library's own (`IxCC.Nat.Rep`), pinned by `ArrPins.natRep`. -/
+def natRep : List ArrConst := [.natToLimbs, .natOfLimbs]
+
 /-- The family whose tower SrcEval reads and builds. -/
 def family : ArrConst → ArrFamily
   | .arrayEmptyWithCapacity | .arrayReplicate | .arraySize | .arrayGetInternal
   | .arraySet | .arrayPush | .arrayPop => .array
   | .byteArrayEmptyWithCapacity | .byteArraySize | .byteArrayGet | .byteArraySet
   | .byteArrayPush | .byteArrayAppend => .byteArray
+  | .natToLimbs | .natOfLimbs => .limbs
 
 /-- The primitive. -/
 def op : ArrConst → ArrOp
@@ -94,6 +108,8 @@ def op : ArrConst → ArrOp
   | .arrayPush | .byteArrayPush => .push
   | .arrayPop => .pop
   | .byteArrayAppend => .append
+  | .natToLimbs => .toLimbs
+  | .natOfLimbs => .ofLimbs
 
 /-- The Lean name (for the sidecar, the emitter and diagnostics; never read by a check). -/
 def leanName : ArrConst → String
@@ -110,6 +126,8 @@ def leanName : ArrConst → String
   | .byteArraySet => "ByteArray.set"
   | .byteArrayPush => "ByteArray.push"
   | .byteArrayAppend => "ByteArray.append"
+  | .natToLimbs => "IxCC.NatRep.toLimbs"
+  | .natOfLimbs => "IxCC.NatRep.ofLimbs"
 
 /-- The constant's arity as SrcEval applies it: its type's parameters, the element type and the
 bound proofs included. -/
@@ -122,6 +140,7 @@ def arity : ArrConst → Nat
   | .byteArrayGet => 3
   | .byteArraySet => 4
   | .byteArrayPush | .byteArrayAppend => 2
+  | .natToLimbs | .natOfLimbs => 1
 
 /-- The positions of the value arguments, in the operation's argument order (`ArrOp.eval`): the
 arguments F6a forces. The others (an element type, a bound proof) are never read. -/
@@ -133,6 +152,7 @@ def vals : ArrConst → List Nat
   | .byteArrayEmptyWithCapacity | .byteArraySize => [0]
   | .byteArrayGet | .byteArrayPush | .byteArrayAppend => [0, 1]
   | .byteArraySet => [0, 1, 2]
+  | .natToLimbs | .natOfLimbs => [0]
 
 /-- Whether F6a reads argument `i`. -/
 def reads (b : ArrConst) (i : Nat) : Bool := b.vals.contains i
@@ -141,7 +161,7 @@ def reads (b : ArrConst) (i : Nat) : Bool := b.vals.contains i
 def lvls (b : ArrConst) : Nat :=
   match b.family with
   | .array => 1
-  | .byteArray => 0
+  | .byteArray | .limbs => 0
 
 /-- The values are as many as the operation takes, all below the arity. -/
 theorem vals_length (b : ArrConst) : b.vals.length = b.op.arity := by
@@ -177,16 +197,23 @@ structure ArrPins where
   listAppend : Option Nat := none
   /-- `And`, which joins an entry's equations into one statement. -/
   and : Option Nat := none
+  /-- The representation primitives of arbitrary-precision `Nat` (`ArrConst.natRep`; bignat lane
+  `nat-src`): the content addresses of the library's `IxCC.NatRep.toLimbs`/`ofLimbs`, which are
+  not `Init` constants and so not `src-tables.tsv` rows. The compiler holds them as it holds the
+  library's identity (design note section 4.4). A stale pin only leaves the constant to its
+  reference body; a wrong one cannot make F6a wrong, since the entry's stored theorem fixes what the
+  bound constant computes. -/
+  natRep : List (ArrConst × Nat) := []
   deriving Repr, Inhabited
 
 namespace ArrPins
 
 /-- The pin of a bound constant. -/
-def const? (p : ArrPins) (b : ArrConst) : Option Nat := p.consts.lookup b
+def const? (p : ArrPins) (b : ArrConst) : Option Nat := (p.consts ++ p.natRep).lookup b
 
 /-- The bound constant pinned at `n`, if any. -/
 def constAt? (p : ArrPins) (n : Nat) : Option ArrConst :=
-  (p.consts.find? (·.2 == n)).map (·.1)
+  ((p.consts ++ p.natRep).find? (·.2 == n)).map (·.1)
 
 /-- The fixed table (Lean 4.34.1, Ixon v5 anonymous content addresses, `ix addr-of`; the
 `arr-*` rows of `fixtures/ixon-v4/src-tables.tsv`, which `tests-src` compares with
@@ -221,6 +248,10 @@ def fixed : ArrPins where
   listReplicate := some 0x29622397e805830308e2717f8b0e69c51d29621bb55ab73a7f1bff9a863b5e42
   listAppend := some 0x3592ca0eb5c75d177cee1babcdcbbb4f4e8708a3618d70f92bdcae21306a7d54
   and := some 0x4f492a94b0f892cedcc49d2c0d632bb50febf6fd78e7c0a688610198cc148e31
+  -- `ix addr-of` in `ix compile --consts IxCC.NatRep.toLimbs,IxCC.NatRep.ofLimbs IxCC/Nat/Rep.lean`
+  natRep :=
+    [ (.natToLimbs, 0xe17b98a9f929049e7ac89bf145df322046ae638a3379128e4f2cfa78399122d5),
+      (.natOfLimbs, 0x1ccd6c726e75dcc90d6a7f57c6aa5cb17b5108f9f8e5736e7dfaa077de19387f) ]
 
 end ArrPins
 

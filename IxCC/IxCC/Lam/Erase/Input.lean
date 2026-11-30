@@ -264,10 +264,12 @@ def isCtorB (c : CId) : Bool :=
 /-- **What erasure checks before it emits an array primitive of family `fam`** (rule F6a): the
 pinned `Array.mk` is a constructor (so its towers relate to one array value, `VR.arr`), and for
 `ByteArray` the pinned `ByteArray.mk` has one field and its inductive unboxes at field 0 (so a
-byte array erases to its array). -/
+byte array erases to its array), and for `limbs` (bignat lane `nat-src`) the 64-bit word towers
+unbox to their numbers (`wordUnboxAtB .w64`), so a limb array erases to an array of numbers. -/
 def arrTowerB : Src.ArrFamily → Bool
   | .array => I.arrayMk.any I.isCtorB
   | .byteArray => I.arrayMk.any I.isCtorB && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
+  | .limbs => I.arrayMk.any I.isCtorB && I.wordUnboxAtB .w64
 
 end Input
 

@@ -1311,6 +1311,14 @@ def ctorFieldsIs (p : Program) (c : CId) (n : Nat) : Bool :=
   | some (.ctor _ _ _ _ _ nf _) => nf == n
   | _ => false
 
+/-- A table entry whose rule builds 64-bit word towers (with `irr` as `Fin.mk`'s proof field,
+`Program.mkWord?`): a `word` entry (F6w), and an `arr` entry of the `limbs` family, whose
+`toLimbs` builds its limbs as towers (F6a, `Program.limbsModel`; bignat lane `nat-src`). -/
+def buildsWords : Resolve → Bool
+  | .word .. => true
+  | .arr b _ => b.family == .limbs
+  | _ => false
+
 end Check.Canonical
 
 open Check Check.Canonical in
@@ -1431,7 +1439,8 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
   -- wherever a word entry is reached.
   let finErrs : List RelError := ch.reached.filterMap fun c =>
     match p.table.resolveOf c, p.known.finMk with
-    | some (.word ..), some fin =>
+    | some r, some fin =>
+      if !buildsWords r then none else
       if !Check.Canonical.ctorFieldsIs p fin 2 then
         some (RelError.of "S1" "a word operation builds Fin.mk's value with two fields, but the \
           pinned Fin.mk is not a constructor of two fields" (some fin))

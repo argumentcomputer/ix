@@ -45,6 +45,10 @@ meaning of a program. Rules:
   (`arrModel?`): a literal, an element, a trap (`get`/`set` out of range, decision D2), or the
   rebuilt tower at the instance's levels. A marker among the forced values or the elements, a
   value of the wrong shape, or an absent constructor is stuck. Not charged, as F6 is not.
+  The representation primitives of arbitrary-precision `Nat` (`IxCC.NatRep.toLimbs`/`ofLimbs`,
+  family `limbs`; bignat lane `nat-src`) read and build `Array.mk.{0} UInt64 l` whose elements
+  are 64-bit word towers (F6w's form), their operand or result a `Nat` literal
+  (`limbsModel?`); an element that is not a tower below `2^64` is stuck.
 * E9 string expansion is not in the Phase 1 fragment: a string used as a
   projection subject or major is stuck (`Admit` declines strings).
 
@@ -269,14 +273,48 @@ def arrModel? (p : Program) (fam : ArrFamily) (ls : Levels) (sα : Slot) :
   | some nl, some cs, some amk, .byteArray, some bmk => some (byteArrayModel nl cs amk bmk)
   | _, _, _, _, _ => none
 
+/-- The 64-bit word tower of `n` over the constructors `wc` (`UInt64.ofBitVec`), `bv`
+(`BitVec.ofFin`) and `fin` (`Fin.mk`): F6w's `mkWord? .w64` (`mkWord?_w64`). -/
+def limbTower (wc bv fin : CId) (n : Nat) : Value :=
+  .con wc [] [] [.con bv [] [.val (.lit Width.w64.bits)]
+    [.con fin [] [.val (.lit Width.w64.size)] [.lit n, .irr none [] []]]]
+
+/-- **SrcEval's value model of the `limbs` family** (the representation primitives of
+arbitrary-precision `Nat`; bignat lane `nat-src`): the tower `Array.mk.{0} UInt64 l`, as
+`byteArrayModel` builds its inner array (levels `[0]`, the element type's slot a marker with no
+term), whose elements are 64-bit words, which at SrcEval are towers, not literals. `ArrOp.eval`
+uses `nat`/`asNat` in one role in each of the two operations, so the model is per operation:
+* `toLimbs` reads its operand as a literal and builds each limb as a tower (`nat := limbTower`);
+* `ofLimbs` reads each limb as a tower below `2^64` (`asNat := p.asWord? .w64`) and builds its
+  result as a literal.
+Every other operation is never bound at this family (`ArrConst.op`). -/
+def limbsModel (p : Program) (nil cons mk wc bv fin : CId) : ArrOp → Sem.ValModel Value
+  | .toLimbs => { arrayModel nil cons mk [0] (Slot.irrNone []) with nat := limbTower wc bv fin }
+  | _ => { arrayModel nil cons mk [0] (Slot.irrNone []) with asNat := p.asWord? .w64 }
+
+/-- The `limbs` family's model for operation `op`: `none` where a constructor of the array tower
+or of the 64-bit word tower is absent. -/
+def limbsModel? (p : Program) (op : ArrOp) : Option (Sem.ValModel Value) :=
+  match p.known.listNil, p.known.listCons, p.known.arrayMk, p.wordCtor? .w64,
+      p.known.bitVecOfFin, p.known.finMk with
+  | some nl, some cs, some amk, some wc, some bv, some fin =>
+    some (p.limbsModel nl cs amk wc bv fin op)
+  | _, _, _, _, _, _ => none
+
+/-- **F6a's value model for bound constant `b`**: its family's (`arrModel?`), or at the `limbs`
+family its operation's (`limbsModel?`). -/
+def arrModelOf? (p : Program) (b : ArrConst) (ls : Levels) (sα : Slot) :
+    Option (Sem.ValModel Value) :=
+  if b.family = .limbs then p.limbsModel? b.op else p.arrModel? b.family ls sα
+
 /-- **F6a** on the forced value arguments `vs` of a saturated `arr` head with arguments `args`:
-stuck on a marker or where the family's model is absent; otherwise the primitive in the family's
-model (`ArrOp.eval`). -/
+stuck on a marker or where the constant's model is absent; otherwise the primitive in that model
+(`ArrOp.eval`, `arrModelOf?`). -/
 def arrValue (p : Program) (b : ArrConst) (ls : Levels) (args : List Slot) (vs : List Value) :
     Result Value :=
   if vs.any Value.isIrr then .stuck
   else
-    match p.arrModel? b.family ls (args.headD (Slot.irrNone ls)) with
+    match p.arrModelOf? b ls (args.headD (Slot.irrNone ls)) with
     | some M => b.op.eval M vs
     | none => .stuck
 

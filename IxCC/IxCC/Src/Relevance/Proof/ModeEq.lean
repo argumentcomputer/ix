@@ -1828,9 +1828,10 @@ theorem canonical_modeEq (hme : Program.ModeEq p₀ p) {ann : Ann} {ch : Checked
     exact h.redirects c hc g us thm (resolve_back hme hres fun _ _ he => by cases he) shape
       (by rw [elimShape?_eq hme]; exact hs)
   case finProof =>
-    intro c hc w op thm hres fin hfin
+    intro c hc r hres hbw fin hfin
     obtain ⟨⟨sf, lv, ind, cidx, np, ty, hd⟩, hk⟩ :=
-      h.finProof c hc w op thm (resolve_back hme hres fun _ _ he => by cases he) fin
+      h.finProof c hc r
+        (resolve_back hme hres fun _ _ he => by subst he; cases hbw) hbw fin
         (by rw [hme.known]; exact hfin)
     exact ⟨⟨sf, lv, ind, cidx, np, ty, ctor_back hme' hd⟩, hk⟩
   case reads =>

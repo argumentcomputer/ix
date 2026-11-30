@@ -28,6 +28,32 @@ theorem live_field {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value} {i
   cases h with
   | con hfs hwhole _ => exact ⟨hfs i x hi (.inr hx), hwhole i x hi⟩
 
+/-- A special head `.arr c' b` is the one δ makes for a constant `c` only where `c`'s table entry
+binds `b`. -/
+theorem specialHead?_arr {c c' : CId} {b : ArrConst} (h : specialHead? p c = some (.arr c' b)) :
+    ∃ thm, p.table.resolveOf c = some (.arr b thm) := by
+  unfold specialHead? at h
+  cases hr : p.table.resolveOf c with
+  | none =>
+    rw [hr] at h
+    dsimp only at h
+    split at h <;> cases h
+  | some r =>
+    rw [hr] at h
+    cases r with
+    | arr b' thm => cases h; exact ⟨thm, rfl⟩
+    | _ => cases h
+
+/-- At the `limbs` family F6a builds word towers (`toLimbs`'s limbs): they are `Live` and `Whole`,
+the head's constant being reached with an entry that builds word towers (`live_mkWord`). -/
+theorem arr_tower_live (hf : Facts p ann ch) {ls : Levels} {c : CId} {b : ArrConst}
+    (hseen : HeadSeen p ch ls (.arr c b)) :
+    b.family = .limbs → ∀ n t, p.mkWord? .w64 n = some t → Live p ann ch t ∧ Whole p t := by
+  intro hfam n t hm
+  obtain ⟨hsp, q, -, hq⟩ := hseen.1 c rfl
+  obtain ⟨thm, hres⟩ := specialHead?_arr hsp
+  exact live_mkWord hf (hf.reached (c, q) hq) hres (by simp [buildsWords, hfam]) .w64 n t hm
+
 /-- F6a: the forced slots are `LiveSlot` or markers, and the result is `Live` and `Whole`. -/
 theorem case_arr : CaseArr p ann ch := by
   intro k c b ls args hf hs hpre hcoh ih
@@ -54,7 +80,8 @@ theorem case_arr : CaseArr p ann ch := by
       (fun _ _ _ _ _ hv hmem hirr => by
         obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hmem
         exact live_field hv.1 hi hirr)
-      (fun n => ⟨.lit n, whole_lit⟩) (fun x hx hirr => ⟨(hpost x hx).1 hirr, (hpost x hx).2⟩) hv
+      (fun n => ⟨.lit n, whole_lit⟩) (arr_tower_live hf hfire.inst)
+      (fun x hx hirr => ⟨(hpost x hx).1 hirr, (hpost x hx).2⟩) hv
   · cases hst with
     | arrArgs => exact hslots
 

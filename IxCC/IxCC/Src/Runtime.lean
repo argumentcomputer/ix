@@ -105,7 +105,8 @@ and with it the relevance annotation, covers them (stage W1); and for an
 `arr` entry the constructors of the tower F6a reads and builds (`List.nil`,
 `List.cons`, `Array.mk` at the constant's level for an `Array`, and
 `ByteArray.mk` with the others at level zero for a `ByteArray`; lane
-`src-prims`). -/
+`src-prims`), with, for the `limbs` family (`Array.mk.{0} UInt64` of word towers; bignat lane
+`nat-src`), the spine at level zero and the 64-bit word tower's constructors. -/
 def runtimeRefs (p : Program) (c : CId) : List (CId × List Ixon.Univ) :=
   match p.table.resolveOf c with
   | some (.csimp g us _) => [(g, us)]
@@ -120,6 +121,10 @@ def runtimeRefs (p : Program) (c : CId) : List (CId × List Ixon.Univ) :=
     match b.family with
     | .array => spine.map (·, [Ixon.Univ.var 0])
     | .byteArray => p.known.byteArrayMk.toList.map (·, []) ++ spine.map (·, [Ixon.Univ.zero])
+    | .limbs =>
+      spine.map (·, [Ixon.Univ.zero]) ++
+        ((p.known.wordCtors.lookup .w64).toList ++ p.known.bitVecOfFin.toList ++
+          p.known.finMk.toList).map (·, [])
   | _ => []
 
 end Program

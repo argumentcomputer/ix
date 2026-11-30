@@ -169,12 +169,82 @@ theorem arrModel?_some {p : Program} {fam : ArrFamily} {ls : Levels} {sα : Slot
     exact ⟨_, _, _, .inr ⟨_, rfl⟩⟩
   · cases h
 
-/-- **F6a's result**: the primitive's in the family's model, on forced values none of which is a
-marker. -/
+/-- F6w's tower at 64 bits is `limbTower` over the pinned constructors (bignat lane `nat-src`). -/
+theorem mkWord?_w64 {p : Program} {wc bv fin : CId} (h1 : p.wordCtor? .w64 = some wc)
+    (h2 : p.known.bitVecOfFin = some bv) (h3 : p.known.finMk = some fin) (n : Nat) :
+    p.mkWord? .w64 n = some (limbTower wc bv fin n) := by
+  unfold Program.mkWord?
+  rw [h1, h2, h3]
+  rfl
+
+/-- F6w's tower is a constructor value (never a marker). -/
+theorem mkWord?_con {p : Program} {w : Width} {n : Nat} {t : Value} (h : p.mkWord? w n = some t) :
+    ∃ c ls ps fs, t = .con c ls ps fs := by
+  unfold Program.mkWord? at h
+  cases h1 : p.wordCtor? w with
+  | none => rw [h1] at h; cases h
+  | some c =>
+    cases h2 : p.known.bitVecOfFin with
+    | none => rw [h1, h2] at h; cases h
+    | some bv =>
+      cases h3 : p.known.finMk with
+      | none => rw [h1, h2, h3] at h; cases h
+      | some fin => rw [h1, h2, h3] at h; cases h; exact ⟨_, _, _, _, rfl⟩
+
+/-- The `limbs` family's model is built from the pinned constructors of both towers. -/
+theorem limbsModel?_some {p : Program} {op : ArrOp} {M : ValModel Value}
+    (h : p.limbsModel? op = some M) :
+    ∃ nil cons mk wc bv fin, p.known.listNil = some nil ∧ p.known.listCons = some cons ∧
+      p.known.arrayMk = some mk ∧ p.wordCtor? .w64 = some wc ∧ p.known.bitVecOfFin = some bv ∧
+      p.known.finMk = some fin ∧ M = p.limbsModel nil cons mk wc bv fin op := by
+  unfold Program.limbsModel? at h
+  cases h1 : p.known.listNil with
+  | none => rw [h1] at h; cases h
+  | some nl =>
+  cases h2 : p.known.listCons with
+  | none => rw [h1, h2] at h; cases h
+  | some cs =>
+  cases h3 : p.known.arrayMk with
+  | none => rw [h1, h2, h3] at h; cases h
+  | some amk =>
+  cases h4 : p.wordCtor? .w64 with
+  | none => rw [h1, h2, h3, h4] at h; cases h
+  | some wc =>
+  cases h5 : p.known.bitVecOfFin with
+  | none => rw [h1, h2, h3, h4, h5] at h; cases h
+  | some bv =>
+  cases h6 : p.known.finMk with
+  | none => rw [h1, h2, h3, h4, h5, h6] at h; cases h
+  | some fin =>
+    rw [h1, h2, h3, h4, h5, h6] at h
+    cases h
+    exact ⟨nl, cs, amk, wc, bv, fin, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The `limbs` family's model is the array model with its `Nat` building replaced by the word
+tower (`toLimbs`) or its `Nat` reading by the word reader (every other operation). -/
+theorem limbsModel_cases (p : Program) (nil cons mk wc bv fin : CId) (op : ArrOp) :
+    p.limbsModel nil cons mk wc bv fin op =
+        { arrayModel nil cons mk [0] (Slot.irrNone []) with nat := limbTower wc bv fin } ∨
+      p.limbsModel nil cons mk wc bv fin op =
+        { arrayModel nil cons mk [0] (Slot.irrNone []) with asNat := p.asWord? .w64 } := by
+  cases op <;> first | exact .inl rfl | exact .inr rfl
+
+/-- F6a's model for a bound constant: its family's, or at the `limbs` family its operation's. -/
+theorem arrModelOf?_some {p : Program} {b : ArrConst} {ls : Levels} {sα : Slot}
+    {M : ValModel Value} (h : p.arrModelOf? b ls sα = some M) :
+    (b.family = .limbs ∧ p.limbsModel? b.op = some M) ∨
+      (b.family ≠ .limbs ∧ p.arrModel? b.family ls sα = some M) := by
+  unfold Program.arrModelOf? at h
+  split at h
+  · next hf => exact .inl ⟨hf, h⟩
+  · next hf => exact .inr ⟨hf, h⟩
+
+/-- **F6a's result**: the primitive's in the constant's model, on forced values none of which is
+a marker. -/
 theorem arrValue_ok {p : Program} {b : ArrConst} {ls : Levels} {args : List Slot}
     {vs : List Value} {v : Value} (h : p.arrValue b ls args vs = .ok v) :
     (∀ x ∈ vs, x.isIrr = false) ∧
-      ∃ M, p.arrModel? b.family ls (args.headD (Slot.irrNone ls)) = some M ∧
+      ∃ M, p.arrModelOf? b ls (args.headD (Slot.irrNone ls)) = some M ∧
         b.op.eval M vs = .ok v := by
   unfold Program.arrValue at h
   split at h
@@ -255,12 +325,39 @@ theorem asByteArrayTower_keeps {nil cons mk bmk : CId} {v : Value} {xs : List Va
   exact asArrayTower_keeps hfield (hfield _ _ _ _ a hv (by simp) hai) ha
 
 include hcon hfield in
-/-- **F6a keeps `P`.** -/
+/-- **F6a keeps `P`**, where a 64-bit word's tower has it (`htower`; the elements `toLimbs` builds
+at the `limbs` family, bignat lane `nat-src`). -/
 theorem Program.arrValue_keeps (hlit : ∀ n, P (.lit n)) {p : Program} {b : ArrConst}
+    (htower : b.family = .limbs → ∀ n t, p.mkWord? .w64 n = some t → P t)
     {ls : Levels} {args : List Slot} {vs : List Value} {v : Value}
     (hvs : ∀ x ∈ vs, x.isIrr = false → P x) (h : p.arrValue b ls args vs = .ok v) : P v := by
   obtain ⟨hnirr, M, hM, hev⟩ := Program.arrValue_ok h
   have hvs' : ∀ x ∈ vs, P x := fun x hx => hvs x hx (hnirr x hx)
+  rcases Program.arrModelOf?_some hM with ⟨hfam, hM⟩ | ⟨-, hM⟩
+  · obtain ⟨nil, cons, mk, wc, bv, fin, -, -, -, h4, h5, h6, rfl⟩ := Program.limbsModel?_some hM
+    have ht : ∀ n, P (limbTower wc bv fin n) := fun n =>
+      htower hfam n _ (Program.mkWord?_w64 h4 h5 h6 n)
+    have harr : ∀ xs, (∀ x ∈ xs, P x) →
+        P ((arrayModel nil cons mk [0] (Slot.irrNone [])).arr xs) := by
+      intro xs hxs
+      show P (.con mk [0] [Slot.irrNone []] [mkListOf nil cons [0] (Slot.irrNone []) xs])
+      refine hcon _ _ _ _ fun y hy => ?_
+      simp only [List.mem_singleton] at hy
+      subst hy
+      exact mkListOf_keeps hcon xs hxs
+    rcases Program.limbsModel_cases p nil cons mk wc bv fin b.op with hm | hm <;> rw [hm] at hev
+    · exact ArrOp.eval_preserves
+        (M := { arrayModel nil cons mk [0] (Slot.irrNone []) with nat := limbTower wc bv fin })
+        (P := P) ht harr
+        (fun v xs hv hx => asArrayTower_keeps hfield hv hx)
+        (fun xs hxs => mkListOf_keeps hcon xs hxs) (fun v xs hv hx => asListOf_keeps hfield xs hv hx)
+        b.op hvs' hev
+    · exact ArrOp.eval_preserves
+        (M := { arrayModel nil cons mk [0] (Slot.irrNone []) with asNat := p.asWord? .w64 })
+        (P := P) hlit harr
+        (fun v xs hv hx => asArrayTower_keeps hfield hv hx)
+        (fun xs hxs => mkListOf_keeps hcon xs hxs) (fun v xs hv hx => asListOf_keeps hfield xs hv hx)
+        b.op hvs' hev
   obtain ⟨nil, cons, mk, rfl | ⟨bmk, rfl⟩⟩ := Program.arrModel?_some hM
   · refine ArrOp.eval_preserves (P := P) hlit (fun xs hxs => ?_) (fun v xs hv hx => ?_)
       (fun xs hxs => mkListOf_keeps hcon xs hxs) (fun v xs hv hx => asListOf_keeps hfield xs hv hx)
