@@ -22,7 +22,8 @@ value seen" for every variable, parameter, result and constructor field:
   function's result.
 
 Rounds repeat until nothing changes. A bound that keeps growing (a counter in a loop) is widened
-to `nat` after `Config.widenAfter` rounds. What is still unseen at a fixed point (the parameters
+after `Config.widenAfter` rounds, to the next word size and then to `nat`; a bound that does not
+grow is kept (`join`). What is still unseen at a fixed point (the parameters
 of a function nothing calls, a join point nothing jumps to, a field nothing builds, the result of
 a function that never returns) is set to `any`, one class at a time, and the rounds resume.
 
@@ -62,16 +63,31 @@ structure Config where
   rootParam : Shape := .any
   /-- The most rounds the analysis runs. -/
   rounds : Nat := 96
-  /-- From this round on, a bound that changes is widened to `nat`. -/
+  /-- From this round on, a bound that grows is widened to a word size, then to `nat`
+  (`widenBound`). -/
   widenAfter : Nat := 6
 
 /-! ## Shapes: join and rendering -/
 
-/-- An upper bound of two shapes under `Shape.le`. -/
+/-- The bound a growing bound `b` is widened to: the least word size at or above it (`2^8`,
+`2^16`, `2^32`, `2^64`), else none (the shape becomes `nat`). With four sizes a bound is widened
+at most five times. -/
+def widenBound (b : Nat) : Option Nat :=
+  [2 ^ 8, 2 ^ 16, 2 ^ 32, 2 ^ 64].find? (b ≤ ·)
+
+/-- An upper bound of two shapes under `Shape.le`, the first being what was seen before. A bound
+that does not grow stays: `natLt a` already covers `natLt b` when `b ≤ a`, so a carry a join point
+receives as `1` and then as `0` keeps `natLt 2` (widening it to `nat` there lost every such carry's
+word fact). A bound that grows after `Config.widenAfter` rounds is widened by `widenBound`. -/
 def join (widen : Bool) : Shape → Shape → Shape
   | .arr e n, .arr e' n' => .arr (join widen e e') (if n == n' then n else none)
   | .natLt a, .natLt b =>
-    if a == b then .natLt a else if widen then .nat else .natLt (max a b)
+    if b ≤ a then .natLt a
+    else if widen then
+      match widenBound b with
+      | some t => .natLt t
+      | none => .nat
+    else .natLt b
   | .natLt _, .nat => .nat
   | .nat, .natLt _ => .nat
   | σ, τ => if σ == τ then σ else .any
