@@ -153,7 +153,14 @@ inductive VR : Src.Value → Val → Prop
   | con {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.Value} {fs' : List Val}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       I.decl? c = some (.ctor sf lv ind cidx np nf ty) → fs.length = nf →
-      I.unbox? ind [] = none → KeptR c 0 fs fs' → VR (.con c ls ps fs) (.con (I.ctorKey c) fs')
+      I.unbox? ind [] = none → KeptR c 0 fs fs' → (I.known.arrayMk = some c → fs.length ≠ 1) →
+      VR (.con c ls ps fs) (.con (I.ctorKey c) fs')
+  /-- An array: the pinned `Array.mk` over a `List` spine of the pinned constructors is one array
+  value of related elements (decision D1). -/
+  | arr {c : CId} {ls : Levels} {ps : List Src.Slot} {l : Src.Value} {xs' : List Val}
+      {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
+      I.decl? c = some (.ctor sf lv ind cidx np nf ty) → I.known.arrayMk = some c → SpineR l xs' →
+      VR (.con c ls ps [l]) (.con .arr xs')
   | clo {b : Src.Binder} {d body : Src.Term} {ρ : Src.Env} {ls : Levels} {ρ' : Env}
       {body' : Term} {cx : Cx} :
       ER cx.ctx ρ ρ' → cx.depth = ρ'.length → MinorsOk cx ρ → MinorsLt cx → Agree ls cx.prof →
@@ -172,6 +179,15 @@ inductive KeptR : CId → Nat → List Src.Value → List Val → Prop
       I.kept c [] i = true → VR f f' → KeptR c (i + 1) fs fs' → KeptR c i (f :: fs) (f' :: fs')
   | drop {c : CId} {i : Nat} {f : Src.Value} {fs : List Src.Value} {fs' : List Val} :
       I.kept c [] i = false → f.isIrr = true → KeptR c (i + 1) fs fs' → KeptR c i (f :: fs) fs'
+
+/-- A `List` spine of the pinned constructors against the related elements of an array. -/
+inductive SpineR : Src.Value → List Val → Prop
+  | nil {c : CId} {ls : Levels} {ps : List Src.Slot} :
+      I.known.listNil = some c → SpineR (.con c ls ps []) []
+  | cons {c : CId} {ls : Levels} {ps : List Src.Slot} {x rest : Src.Value} {x' : Val}
+      {xs' : List Val} :
+      I.known.listCons = some c → VR x x' → SpineR rest xs' →
+      SpineR (.con c ls ps [x, rest]) (x' :: xs')
 
 /-- A partial application's argument slots: values. -/
 inductive ValsR : List Src.Slot → List Val → Prop

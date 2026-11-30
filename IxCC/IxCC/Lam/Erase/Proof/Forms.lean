@@ -86,6 +86,7 @@ theorem vr_quot_inv {c : CId} {ls : Levels} {ps : List Src.Slot} {a : Src.Value}
   | quot _ ha => exact ha
   | unboxed hd => rw [hq] at hd; cases hd
   | con hd => rw [hq] at hd; cases hd
+  | arr hd => rw [hq] at hd; cases hd
 
 /-- `Quot.mk α r a`: its element. -/
 theorem quotMk_form {m : Nat} {c : CId} {lv : Nat} {ty : Src.Term}
@@ -233,7 +234,7 @@ theorem vr_bool {c : CId} (hc : S.I.known.boolFalse = some c ∨ S.I.known.boolT
     exact (wf.decOther (d := c) hdd (match hc with | .inl h => .inl h | .inr h => .inr (.inl h))
       hdecl hd).symm
   rw [← hk]
-  exact VR.con hd rfl hu .nil
+  exact VR.con hd rfl hu .nil (fun _ => by simp)
 
 omit wf in
 /-- Literal arguments of related values are the same numbers. -/

@@ -176,7 +176,7 @@ theorem keptCount_prof (c : CId) (q : Profile) (n : Nat) :
 
 theorem unbox?_prof (t : CId) (q : Profile) : I.unbox? t q = I.unbox? t [] := by
   unfold unbox?
-  cases I.noUnbox.contains t with
+  cases I.noUnbox.contains t || I.arrInd? == some t with
   | true => rfl
   | false =>
   simp only [Bool.false_eq_true, ↓reduceIte]

@@ -125,6 +125,8 @@ def recStarBody (r : CId) (q : Profile) : M Term := do
     | some .ordinary =>
       if (I.unbox? ind q).isSome then
         decline "erase-unbox-elim" "an eliminator of an unboxed structure" r
+      if I.arrInd? == some ind then
+        decline "erase-array" "an eliminator of Array (Array.casesOn is supported)" r
       let alts ← (rules.zipIdx).mapM fun (rule, j) => do
         let (k, n, fields) ← ruleAlt I r q arity ind j rule
         return Alt.mk k n (← ruleBody I r q pre (arity + n) minors rule fields)

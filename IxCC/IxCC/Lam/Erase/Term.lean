@@ -319,6 +319,8 @@ def ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) : M Te
     | [f] => return wrapLets lets f
     | _ => decline "erase-S2" s!"unboxed {ind} with {fields.length} kept fields" c
   | none =>
+    if I.known.arrayMk == some c then
+      decline "erase-array" "Array.mk: the conversion to an array value is not wired yet" c
     registerCtor (I.alias c) cidx (I.keptCount c q nf)
     return wrapLets lets (.con (I.ctorKey c) fields)
 
@@ -360,6 +362,8 @@ def casesForm (cx : Cx) (key r : CId) (q : Profile) (args : List Src.Term.Arg) :
         let fields := (List.range (unboxFields I ind)).map fun i =>
           if i == j then major.level? else none
         return wrapLets lets (.tick (← minorApp rec cx' (minor 0) fields))
+      if I.arrInd? == some ind then
+        decline "erase-array" "Array.casesOn: the conversion to a List is not wired yet" r
       let scrut ← refTerm rec cx' major
       let alts ← (rules.zipIdx).mapM fun (rule, j) => do
         let (k, arity, fields) ← ruleAlt I r q cx'.depth ind j rule
@@ -551,6 +555,8 @@ def projForm (cx : Cx) (s i : Nat) (e : Src.Term) : M Term := do
   let e' ← rec cx e
   let [k] := I.ctorsOf s | decline "erase-proj" s!"projection out of {s}, not a structure" s
   let some fields := I.fields? k | decline "erase-record" "a structure without field classes" k
+  if I.known.arrayMk == some k then
+    decline "erase-array" "Array.toList: the conversion to a List is not wired yet" k
   let some cls := fields[i]? | decline "erase-proj" s!"projection of field {i} beyond the fields" s
   if cls.dropP [] then return .letE letC e' .box
   if (I.unbox? s []).isSome then return e'

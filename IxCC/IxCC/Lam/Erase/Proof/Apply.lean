@@ -492,7 +492,7 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
       · rw [hev k, eval_evalList_single, hevF k, Sem.Result.bind_ok]
         rfl
   | @ctorBox _ _ c' _ _ _ _ ind _ np nf _ _ _ fields hd hz hs hbind
-      hfields hu =>
+      hfields hu hna =>
     subst hargs hcx
     have hlen' : xs.length = np + nf := by simpa [headArity, hd] using hlen
     obtain ⟨ys, hev, he', hav, _, _, hprof, _⟩ := wrap_bind (P := S.L) (n := np) hxv hbind
@@ -500,7 +500,7 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
     obtain ⟨vsF, hevF, hkr, _⟩ := fields_vars (P := S.L) hfields he' hav (by rw [hprof]; rfl)
       (xs := xs.drop np) (wrap_varVals fun i hi _ => by simp [headReads, hd, hi])
     refine (SimUpTo.ok (VR.con (ls := ls) (ps := (xs.map .val).take np) hd (by simp; omega)
-      (by rw [← Input.unbox?_prof S.I ind _]; exact hu) hkr)).congr (fun k => ?_) (fun k => ?_)
+      (by rw [← Input.unbox?_prof S.I ind _]; exact hu) hkr (fun h => absurd h hna))).congr (fun k => ?_) (fun k => ?_)
     · conv => lhs; rw [← List.take_append_drop np (xs.map Src.Slot.val)]
       rw [S.fire_ctor_split hd k ls (by simp; omega), ← List.map_drop, forceAll_vals,
         Sem.Result.bind_ok, S.ctorResult_con hz hs]
@@ -560,14 +560,14 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
       (by simpa using hlc) hl (fun sig => by rw [hmin]; simp)
       hbody).congr (fun k => rfl) (fun k => hev k)
   | @casesOrd _ cx' c' r _ _ _ _ _ np _ nmin ni _ _ _ _ _ l alts hres
-      hd hbind hk hl hu halts =>
+      hd hbind hk hl hu hna halts =>
     subst hargs hcx
     have hlc : xs.length = np + 1 + ni + 1 + nmin := by simpa [headArity, hres, hd] using hlen
     obtain ⟨ys, hev, he', _, hfa, _, hprof, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
       hbind (by rw [map_fst_zipIdx _ (fun ⟨_, _⟩ => rfl), List.take_of_length_le (by simp)]) ls
       (.tick (.case (cx'.lvl l) alts none))
     rw [List.take_of_length_le (by simp)] at hfa
-    exact (cases_ord_form wf hlt hres hd hk hu he' (by rw [hprof]; exact hag) hag hfa
+    exact (cases_ord_form wf hlt hres hd hk hu hna he' (by rw [hprof]; exact hag) hag hfa
       (by simpa using hlc) hl halts).congr (fun k => rfl) (fun k => hev k)
   | @recr _ _ r _ _ _ _ _ np nmot nmin ni _ _ _ _ _ g argTerms
       hd hbind _ hargsR hg =>
@@ -633,6 +633,7 @@ theorem apply_sim : S.ApplySim m := by
   | quot => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | unboxed => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | con => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+  | arr => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | clo her hd hmo hml hag ht =>
     exact S.apply_clo_sim (fun m' h => (hlt m' h).tr) (VR.clo her hd hmo hml hag ht) hs
   | @pap h ls _ q inner vs hw hag hlt' hvals =>

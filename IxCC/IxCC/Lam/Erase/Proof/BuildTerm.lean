@@ -168,18 +168,21 @@ theorem sound_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
   · next k hk =>
     split
     · next fields hf =>
+      refine Sound.ite (fun _ => Sound.decline_bind) fun ha => ?_
+      have hna : I.known.arrayMk ≠ some k := by simpa using ha
       split
       · next cls hcls =>
-        refine Sound.ite (fun hdrop => Sound.pure fun _ he => .projDrop he hk hf hcls hdrop)
+        refine Sound.ite (fun hdrop => Sound.pure fun _ he => .projDrop he hk hf hna hcls hdrop)
           fun hdrop => ?_
         have hdrop' : cls.dropP [] = false := by simpa using hdrop
-        refine Sound.ite (fun hu => Sound.pure fun _ he => .projUnbox he hk hf hcls hdrop' hu)
+        refine Sound.ite
+          (fun hu => Sound.pure fun _ he => .projUnbox he hk hf hna hcls hdrop' hu)
           fun hu => ?_
         have hu' : I.unbox? s [] = none := by simpa using hu
         split
         · next sf lv ind cidx np nf ty hd =>
           exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
-            Sound.pure fun _ _ he => .projKey he hk hf hcls hdrop' hu' hd
+            Sound.pure fun _ _ he => .projKey he hk hf hna hcls hdrop' hu' hd
         · exact Sound.decline
       · exact Sound.decline
     · exact Sound.decline

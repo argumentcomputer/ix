@@ -104,6 +104,17 @@ def ctorsOf (t : CId) : List CId :=
 
 def isOpaqueByValue (c : CId) : Bool := I.opaqueByValue.contains c
 
+/-- The inductive of the pinned `Array.mk` (`Array`). From erasure on an array is one value
+(`con Key.CtorKey.arr elems`, decision D1 of `plans/ONE-PIPELINE.md`), so this inductive does not
+unbox (`unbox?`). -/
+def arrInd? : Option CId :=
+  match I.known.arrayMk with
+  | some c =>
+    match I.decl? c with
+    | some (.ctor _ _ ind _ _ _ _) => some ind
+    | _ => none
+  | none => none
+
 /-- Every field of `k` is dropped at every profile. -/
 def fieldless (k : CId) : Bool :=
   match I.fields? k with
@@ -203,9 +214,10 @@ def resultContract (c : CId) : Ixon.V3.ResultMode :=
 
 /-- S3 `unbox?` at a profile, on lists: the one constructor of `t` keeps
 exactly one field at `prof`, `t`'s result is not literally `sort 0`, and
-the kept field's type does not mention `t`. -/
+the kept field's type does not mention `t`. The pinned `Array` (`arrInd?`) is never unboxed: an
+array is one value from erasure on. -/
 def unbox? (t : CId) (prof : Profile) : Option Nat := do
-  if I.noUnbox.contains t then none
+  if I.noUnbox.contains t || I.arrInd? == some t then none
   let .induct _ _ np _ ty _ ← I.decl? t | none
   let [k] := I.ctorsOf t | none
   let fields ← I.fields? k

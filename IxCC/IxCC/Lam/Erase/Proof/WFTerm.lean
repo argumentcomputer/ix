@@ -134,11 +134,11 @@ theorem tr_wf : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR I G cx t t' → CxO
   | _, _, _, .letRel _ hv hb, hcx, hr => by
     cases hr with
     | letE hrv hrb => exact ⟨tr_wf hv hcx hrv, tr_wf hb hcx.bind hrb⟩
-  | _, _, _, .projDrop he _ _ _ _, hcx, hr => by
+  | _, _, _, .projDrop he _ _ _ _ _, hcx, hr => by
     cases hr with
     | letE hre _ => exact ⟨tr_wf he hcx hre, trivial⟩
-  | _, _, _, .projUnbox he _ _ _ _ _, hcx, hr => tr_wf he hcx hr
-  | _, _, _, .projKey (i := i) (k := k) he _ hf hcls hdrop _ hd, hcx, hr => by
+  | _, _, _, .projUnbox he _ _ _ _ _ _, hcx, hr => tr_wf he hcx hr
+  | _, _, _, .projKey (i := i) (k := k) he _ hf _ hcls hdrop _ hd, hcx, hr => by
     cases hr with
     | proj hk hre =>
       obtain ⟨n, hn⟩ := hk
@@ -288,7 +288,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       cases hf with
       | head => exact hrb
       | tail _ h => cases h).1 _ List.mem_cons_self)
-  | _, _, q, args, _, .ctorBox (c := c) (np := np) (nf := nf) hd _ _ hb hF _, hcx, hlen, hr => by
+  | _, _, q, args, _, .ctorBox (c := c) (np := np) (nf := nf) hd _ _ hb hF _ _, hcx, hlen, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     refine hB.wrap ?_
@@ -356,7 +356,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       · cases hs
         exact hB.refsLt _ (mem_of_getD_lvl hmaj)
       · cases hs
-  | _, _, _, _, _, .casesOrd _ _ hb _ hmaj _ halts, hcx, _, hr => by
+  | _, _, _, _, _, .casesOrd _ _ hb _ hmaj _ _ halts, hcx, _, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     refine hB.wrap ?_

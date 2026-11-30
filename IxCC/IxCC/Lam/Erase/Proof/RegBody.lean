@@ -71,6 +71,7 @@ theorem reg_recStarBody (r : CId) (q : Profile) :
           CSound.pure fun _ hb => RegT.lams hb
       · exact CSound.decline_bind
     · refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
+      refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
       refine CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
         CSound.bind (CSound.pure (R := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
           fun body => CSound.pure fun _ hb ha => by

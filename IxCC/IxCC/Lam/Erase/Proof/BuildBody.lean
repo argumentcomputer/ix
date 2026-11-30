@@ -162,10 +162,12 @@ theorem sound_recStarBody (r : CId) (q : Profile) :
     · next hk =>
       refine Sound.ite (fun _ => Sound.decline_bind) fun hu => ?_
       have hu' : I.unbox? ind q = none := by simpa using hu
+      refine Sound.ite (fun _ => Sound.decline_bind) fun hna => ?_
+      have hna' : I.arrInd? ≠ some ind := by simpa using hna
       refine Sound.bind (sound_recAlts I (r := r) (q := q) (pre := np + nmot + nmin)
         (arity := np + nmot + nmin + ni + 1) (ind := ind) (fun rule j => ?_) rules 0) fun alts =>
           Sound.bind (Sound.pure (Q := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
-            fun body => Sound.pure fun _ hb ha => by subst hb; exact .ord hd hk hu' ha
+            fun body => Sound.pure fun _ hb ha => by subst hb; exact .ord hd hk hu' hna' ha
       dsimp only
       exact Sound.bind (sound_ruleAlt I r q _ ind j rule) fun ⟨key, n, fields⟩ =>
         Sound.bind (sound_ruleBody I r q _ _ _ rule fields) fun body =>

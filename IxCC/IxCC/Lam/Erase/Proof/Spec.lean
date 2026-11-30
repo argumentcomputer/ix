@@ -94,16 +94,19 @@ inductive TR : Cx → Src.Term → Term → Prop
       TR cx (.letE nd m r ty v b) (.letE m v' b')
   | projDrop {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
-      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[i]? = some cls →
+      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
+      I.known.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = true → TR cx (.proj s i e) (.letE letC e' .box)
   | projUnbox {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
-      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[i]? = some cls →
+      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
+      I.known.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = false → (I.unbox? s []).isSome = true → TR cx (.proj s i e) e'
   | projKey {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
-      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[i]? = some cls →
+      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields →
+      I.known.arrayMk ≠ some k → fields[i]? = some cls →
       cls.dropP [] = false → I.unbox? s [] = none →
       I.decl? k = some (.ctor sf lv ind cidx np nf ty) →
       TR cx (.proj s i e) (.proj (I.ctorKey k) (I.rank k [] i) e')
@@ -229,6 +232,7 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.known.natSucc ≠ some c →
       BindR cx ((args.take np).map (·, false)) lets refs cx' →
       FieldsR cx cx' c q 0 (args.drop np) fields → I.unbox? ind q = none →
+      I.known.arrayMk ≠ some c →
       SatR cx (.ctor c) q args (wrapLets lets (.con (I.ctorKey c) fields))
   | quotMk {cx cx' : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
       {lets : List Term} {refs : List Ref} {e : Term} :
@@ -278,7 +282,7 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
       BindR cx (args.zipIdx.map fun (a, i) => (a, decide (np + 1 + ni + 1 ≤ i))) lets refs cx' →
       I.kindAt r q = some .ordinary → refs.getD (np + 1 + ni) .box = .lvl l →
-      I.unbox? ind q = none →
+      I.unbox? ind q = none → I.arrInd? ≠ some ind →
       AltsR cx' r q ind refs (np + 1 + ni + 1) 0 rules alts →
       SatR cx (.cases c) q args (wrapLets lets (.tick (.case (cx'.lvl l) alts none)))
   | recr {cx cx' : Cx} {r : CId} {q : Profile} {args : List Src.Term.Arg}
@@ -459,7 +463,7 @@ inductive RecStarR (r : CId) (q : Profile) : Term → Prop
   | ord {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Src.Rule}
       {ty : Src.Term} {alts : List Alt} :
       I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
-      I.kindAt r q = some .ordinary → I.unbox? ind q = none →
+      I.kindAt r q = some .ordinary → I.unbox? ind q = none → I.arrInd? ≠ some ind →
       RecAltsR I G r q (np + nmot + nmin) (np + nmot + nmin + ni + 1)
         (recMinors I r q np nmot nmin ni) ind 0 rules alts →
       RecStarR r q (Term.lams (recModes I r q np nmot nmin ni) (.case (.var 0) alts none))

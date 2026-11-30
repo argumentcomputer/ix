@@ -66,7 +66,7 @@ theorem VR.unbox0_inv {c : CId} {nf : Nat} (hc : UnboxesAt0 I c nf) {ls : Levels
     {ps : List Src.Slot} {f : Src.Value} {fs : List Src.Value} {v : Val}
     (h : VR I G (.con c ls ps (f :: fs)) v) : VR I G f v := by
   obtain ⟨sf, lv, ind, cidx, np, ty, hd, hu⟩ := hc
-  obtain ⟨_, hr⟩ := VR.con_inv h hd
+  obtain ⟨_, hr⟩ := VR.con_inv h hd (arrayMk_ne_of_unbox hd hu)
   rcases hr with ⟨j, a, hj, ha, hva, _⟩ | ⟨hn, _⟩
   · rw [hu] at hj
     cases hj
