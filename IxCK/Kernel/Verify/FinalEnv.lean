@@ -343,10 +343,10 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
       · rw [if_neg hsame]
         refine ⟨rfl, rfl, hNatEq, hStrEq, hPUnitEq,
           (fun hi => ?_), (fun hb => ?_), (fun hs => ?_), (fun hs => ?_)⟩
-        · simp only [hi, ↓reduceIte]; exact hIntEq hi
-        · simp only [hb, ↓reduceIte]; exact hBoolEq hb
-        · simp only [hs, ↓reduceIte]; exact hToBAEq hs
-        · simp only [hs, ↓reduceIte]; exact hDecEqEq hs
+        · (try dsimp only); rw [if_pos hi]; exact hIntEq hi
+        · (try dsimp only); rw [if_pos hb]; exact hBoolEq hb
+        · (try dsimp only); rw [if_pos hs]; exact hToBAEq hs
+        · (try dsimp only); rw [if_pos hs]; exact hDecEqEq hs
 
 /-! ## `AllZeroSlots` for counter-`0` tries (`mkTrieOfEnv`, overlays) -/
 
