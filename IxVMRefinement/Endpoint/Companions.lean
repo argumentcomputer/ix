@@ -1217,7 +1217,9 @@ run_cmd do
   -- Also run the direct kernel-environment audit (`Ix.Kernel.Audit.axiomsOf`) once with a
   -- single shared cache across all 20 roots.
   let env ← getEnv
-  let kernelAxs := Ix.Kernel.Audit.axiomsOf env roots.toArray
+  let kernelAxs ← match Ix.Kernel.Audit.axiomsOf env roots.toArray with
+    | .ok axs => pure axs
+    | .error e => throwError m!"{e}"
   for a in kernelAxs do
     unless allowed.contains a do
       throwError "unexpected kernel-closure axiom {a} across companion roots"
