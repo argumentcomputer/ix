@@ -624,4 +624,201 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
     (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
     hImmRun, hRcRun, hPlain, hMachine⟩
 
+/-- **End-to-end soundness of `verifyExeBytesStdin`**: mirrors `verifyExeBytes_sound` for
+standard-input executables (`v.exeKind = .bytes`), connecting `.ix.cert` verification to
+`KF-4` + `SP-0` + `N5` seed-closure admission, canonical relevance, `Definition.asserts`,
+`checkBytesClaimFields`, deterministic re-assembly via `Exe.buildBytes`, and the hardened
+`.ix.cert` ELF64 trailer invariants. -/
+theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {v : VerifiedExe}
+    (h : verifyExeBytesStdin exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
+      (a : Recheck.Artifact) (inpExe : X86.Exe.Input) (ce : X86.Exe.Bytes.Certified inpExe),
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      v.exeKind = .bytes ∧
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      Payload.decode payloadBytes = .ok payload ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        Src.KernelFront.defaultLimits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      CompileClaim.checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      CompileClaim.checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      CompileClaim.checkCertDefAsserts cfg inp v.claim.policy certText = true ∧
+      Exe.buildBytes a v.layout = .ok ⟨inpExe, ce⟩ ∧
+      checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
+      zeroShdr (exeBytes.extract 0 ce.checked.bytes.size) = ce.checked.bytes ∧
+      (∀ i, ce.checked.bytes.size ≤ i → i < X86.Exe.alignUp ce.checked.bytes.size certPageSize →
+        exeBytes.data[i]? = some trapByte) ∧
+      exeBytes.extract (X86.Exe.alignUp ce.checked.bytes.size certPageSize)
+        (X86.Exe.alignUp ce.checked.bytes.size certPageSize + payloadBytes.size) = payloadBytes ∧
+      exeBytes.size = X86.Exe.alignUp
+        (X86.Exe.alignUp ce.checked.bytes.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
+        shdrTableSize ∧
+      (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc →
+        ∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a ∧
+          checkBytesClaimFields inp.program v.claim a.src a.roots a.object = true) ∧
+      (v.claim.policy = .plainRc →
+        ∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.run cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a ∧
+          checkBytesClaimFields inp.program v.claim rcArt.front.src rcArt.roots rcArt.backend.object = true) := by
+  unfold verifyExeBytesStdin at h
+  obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
+  have hext := except_mapError_ok hextM
+  obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
+  have hdec := except_mapError_ok hdecM
+  obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+  have hkind : payload.exeKind = .bytes := by
+    have hk := requireBool_ok hkindU
+    cases hk' : payload.exeKind with
+    | bytes => rfl
+    | plain => rw [hk'] at hk; cases hk
+    | machine => rw [hk'] at hk; cases hk
+  obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
+  have hclm := optionToExcept_ok hclmE
+  obtain ⟨envBytes, -, h⟩ := except_bind_ok h
+  obtain ⟨eqRaw, -, h⟩ := except_bind_ok h
+  obtain ⟨certText, -, h⟩ := except_bind_ok h
+  obtain ⟨equations, -, h⟩ := except_bind_ok h
+  obtain ⟨inp, hing, h⟩ := except_bind_ok h
+  obtain ⟨_, hIdU, h⟩ := except_bind_ok h
+  have hIdCheck := requireBool_ok hIdU
+  simp only [Bool.and_eq_true, beq_iff_eq] at hIdCheck
+  obtain ⟨henvRoot, hroleAddr⟩ := hIdCheck
+  obtain ⟨a, hsingle, h⟩ := except_bind_ok h
+  obtain ⟨⟨inpExe, ce⟩, hbuild, h⟩ := except_bind_ok h
+  obtain ⟨_, htrU, h⟩ := except_bind_ok h
+  have htr := requireBool_ok htrU
+  simp only [Bool.and_eq_true, beq_iff_eq] at htr
+  obtain ⟨hcoreEq, hchk⟩ := htr
+  cases h
+  rw [hcoreEq] at hext
+  let selCfg : Recheck.Config := { names := payload.rootNames }
+  let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+  cases hpol : claim.policy with
+  | immortal =>
+    unfold verifyCertSinglePassBytes at hsingle
+    rw [hpol] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    have hcert := except_mapError_ok hcertM
+    obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
+    have hcl := except_mapError_ok hclM
+    obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
+    have hrel := requireBool_ok hrelU
+    obtain ⟨a', hrun, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, hassU, hsingle⟩ := except_bind_ok hsingle
+    have hass := requireBool_ok hassU
+    obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
+    have hfld := requireBool_ok hfldU
+    cases hsingle
+    have hkf4 : CompileClaim.checkCertSeedClosure inp claim.target .immortal certText
+        Src.KernelFront.defaultLimits = .ok ⟨cert.table, cl⟩ := by
+      unfold CompileClaim.checkCertSeedClosure CompileClaim.tableCertOfText
+      rw [hcert, except_bind_eq rfl, except_bind_eq hcl]; rfl
+    have hrel' : CompileClaim.checkCertCanonicalRelevance cfg inp .immortal certText = true := by
+      unfold CompileClaim.checkCertCanonicalRelevance; rw [hcert]; exact hrel
+    have hass' : CompileClaim.checkCertDefAsserts cfg inp .immortal certText = true := by
+      unfold CompileClaim.checkCertDefAsserts
+      cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
+      | true => rfl
+      | false =>
+        simp only [he, Bool.false_or] at hass
+        have hrun' : Recheck.run cfg inp.program cert = .ok a := hrun
+        simp only [Bool.false_eq_true, ↓reduceIte, hcert, hrun']
+        exact hass
+    exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, cert.table, cl, a, inpExe, ce,
+      hkind, hext, hdec, hclm, hing, henvRoot, hroleAddr, hkf4, cl.accepted,
+      cl.tableRestricted, cl.modesOk, hrel', hass', hbuild, hchk,
+      checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
+      (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
+      fun _ => ⟨cert, hcert, hrun, hfld⟩, fun hp => by cases hp⟩
+  | zeroRc =>
+    unfold verifyCertSinglePassBytes at hsingle
+    rw [hpol] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    have hcert := except_mapError_ok hcertM
+    obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
+    have hcl := except_mapError_ok hclM
+    obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
+    have hrel := requireBool_ok hrelU
+    obtain ⟨a', hrunW, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, hassU, hsingle⟩ := except_bind_ok hsingle
+    have hass := requireBool_ok hassU
+    obtain ⟨_, hselU, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
+    have hfld := requireBool_ok hfldU
+    cases hsingle
+    have hrun := (Recheck.runWithContracts_parts hrunW).1
+    have hkf4 : CompileClaim.checkCertSeedClosure inp claim.target .zeroRc certText
+        Src.KernelFront.defaultLimits = .ok ⟨cert.table, cl⟩ := by
+      unfold CompileClaim.checkCertSeedClosure CompileClaim.tableCertOfText
+      rw [hcert, except_bind_eq rfl, except_bind_eq hcl]; rfl
+    have hrel' : CompileClaim.checkCertCanonicalRelevance cfg inp .zeroRc certText = true := by
+      unfold CompileClaim.checkCertCanonicalRelevance; rw [hcert]; exact hrel
+    have hass' : CompileClaim.checkCertDefAsserts cfg inp .zeroRc certText = true := by
+      unfold CompileClaim.checkCertDefAsserts
+      cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
+      | true => rfl
+      | false =>
+        simp only [he, Bool.false_or] at hass
+        have hrun' : Recheck.run cfg inp.program cert = .ok a := hrun
+        simp only [Bool.false_eq_true, ↓reduceIte, hcert, hrun']
+        exact hass
+    exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, cert.table, cl, a, inpExe, ce,
+      hkind, hext, hdec, hclm, hing, henvRoot, hroleAddr, hkf4, cl.accepted,
+      cl.tableRestricted, cl.modesOk, hrel', hass', hbuild, hchk,
+      checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
+      (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
+      fun _ => ⟨cert, hcert, hrun, hfld⟩, fun hp => by cases hp⟩
+  | plainRc =>
+    unfold verifyCertSinglePassBytes at hsingle
+    rw [hpol] at hsingle
+    obtain ⟨cert, hcertM, hsingle⟩ := except_bind_ok hsingle
+    have hcert := except_mapError_ok hcertM
+    obtain ⟨cl, hclM, hsingle⟩ := except_bind_ok hsingle
+    have hcl := except_mapError_ok hclM
+    obtain ⟨_, hrelU, hsingle⟩ := except_bind_ok hsingle
+    have hrel := requireBool_ok hrelU
+    obtain ⟨rcArt, hrunR, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, hassU, hsingle⟩ := except_bind_ok hsingle
+    have hass := requireBool_ok hassU
+    obtain ⟨a', hto, hsingle⟩ := except_bind_ok hsingle
+    obtain ⟨_, hfldU, hsingle⟩ := except_bind_ok hsingle
+    have hfld := requireBool_ok hfldU
+    cases hsingle
+    have hkf4 : CompileClaim.checkCertSeedClosure inp claim.target .plainRc certText
+        Src.KernelFront.defaultLimits = .ok ⟨cert.base.table, cl⟩ := by
+      unfold CompileClaim.checkCertSeedClosure CompileClaim.tableCertOfText
+      rw [hcert, except_bind_eq rfl, except_bind_eq hcl]; rfl
+    have hrel' : CompileClaim.checkCertCanonicalRelevance cfg inp .plainRc certText = true := by
+      unfold CompileClaim.checkCertCanonicalRelevance; rw [hcert]; exact hrel
+    have hass' : CompileClaim.checkCertDefAsserts cfg inp .plainRc certText = true := by
+      unfold CompileClaim.checkCertDefAsserts
+      cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
+      | true => rfl
+      | false =>
+        simp only [he, Bool.false_or] at hass
+        have hrunR' : Recheck.RcReplay.run cfg inp.program cert = .ok rcArt := hrunR
+        simp only [Bool.false_eq_true, ↓reduceIte, hcert, hrunR']
+        exact hass
+    exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, cert.base.table, cl, a, inpExe, ce,
+      hkind, hext, hdec, hclm, hing, henvRoot, hroleAddr, hkf4, cl.accepted,
+      cl.tableRestricted, cl.modesOk, hrel', hass', hbuild, hchk,
+      checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
+      (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
+      (fun hp => by rcases hp with h1 | h1 <;> cases h1),
+      fun _ => ⟨cert, rcArt, hcert, hrunR, hto, hfld⟩⟩
+
 end IxCC.Exe.Cert

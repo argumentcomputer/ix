@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Bytes.Proof.Main
+import IxCC.Exe.Cert.Proof
 
 /-! The standard-input shell (`X86/Exe/Bytes.lean`): the platform's `read`
 (`syscall_read`, `TraceN.read`, `readInto_apart`, `readInto_data`), the driver
@@ -73,7 +74,7 @@ lemmas. Every theorem's axiom set, exactly. -/
 /-- info: 'IxCC.X86.Exe.Bytes.byte_back_fail' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byte_back_fail
 
-/-- info: 'IxCC.X86.Exe.Bytes.layList_low' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.X86.Exe.Bytes.layList_low' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.layList_low
 
 /-- info: 'IxCC.X86.Exe.Bytes.byteDriver_unmapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -90,3 +91,6 @@ lemmas. Every theorem's axiom set, exactly. -/
 
 /-- info: 'IxCC.X86.Exe.Bytes.byte_shell_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Bytes.byte_shell_sound
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesStdin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesStdin_sound

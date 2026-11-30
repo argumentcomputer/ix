@@ -140,6 +140,22 @@ theorem byteDriver_unmapped (s₀ : ByteEval.State) {a : Word}
   have hsa := hL2
   rcases ha with ha | ha <;> refine ⟨?_, ?_⟩ <;> first | (left; omega) | (right; omega)
 
+private theorem withSite_mapped (D : Driver) (s : Driver.Site) (a : Word) :
+    (D.withSite s).mapped a = D.mapped a := rfl
+
+private theorem withSite_sp (D : Driver) (s : Driver.Site) :
+    (D.withSite s).sp = D.sp := rfl
+
+private theorem withSite_other (D : Driver) (s : Driver.Site) :
+    (D.withSite s).other = s.other := rfl
+
+private theorem byteRootSite_other_saved (s₀ : ByteEval.State) (fl : ByteEval.Flags)
+    {g : GPR} (hg : g ∈ SysV.calleeSaved) :
+    (byteRootSite ce s₀ fl).other g = s₀.core.registers g := by
+  simp [SysV.calleeSaved] at hg
+  rcases hg with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [byteRootSite, Registers.set]
+
 /-- The file, kept by a call under either driver. -/
 theorem byte_fileAt_frame (s₀ : ByteEval.State) {bytes : Word → UInt8}
     (hb : ∀ i < ce.bytes.size, bytes (UInt64.ofNat (fileBase + i)) = ce.bytes[i]!)
@@ -240,18 +256,12 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
       | r10 => rfl
       | r11 => rfl
       | rax => rfl
-      | rbx => exact (show k9.readReg .rbx = c.readReg .rbx from rfl).trans
-          (hsaved .rbx (by simp [SysV.calleeSaved]))
-      | rbp => exact (show k9.readReg .rbp = c.readReg .rbp from rfl).trans
-          (hsaved .rbp (by simp [SysV.calleeSaved]))
-      | r12 => exact (show k9.readReg .r12 = c.readReg .r12 from rfl).trans
-          (hsaved .r12 (by simp [SysV.calleeSaved]))
-      | r13 => exact (show k9.readReg .r13 = c.readReg .r13 from rfl).trans
-          (hsaved .r13 (by simp [SysV.calleeSaved]))
-      | r14 => exact (show k9.readReg .r14 = c.readReg .r14 from rfl).trans
-          (hsaved .r14 (by simp [SysV.calleeSaved]))
-      | r15 => exact (show k9.readReg .r15 = c.readReg .r15 from rfl).trans
-          (hsaved .r15 (by simp [SysV.calleeSaved]))
+      | rbx => exact (show k9.readReg .rbx = c.readReg .rbx from rfl).trans (hsaved .rbx (by simp [SysV.calleeSaved]))
+      | rbp => exact (show k9.readReg .rbp = c.readReg .rbp from rfl).trans (hsaved .rbp (by simp [SysV.calleeSaved]))
+      | r12 => exact (show k9.readReg .r12 = c.readReg .r12 from rfl).trans (hsaved .r12 (by simp [SysV.calleeSaved]))
+      | r13 => exact (show k9.readReg .r13 = c.readReg .r13 from rfl).trans (hsaved .r13 (by simp [SysV.calleeSaved]))
+      | r14 => exact (show k9.readReg .r14 = c.readReg .r14 from rfl).trans (hsaved .r14 (by simp [SysV.calleeSaved]))
+      | r15 => exact (show k9.readReg .r15 = c.readReg .r15 from rfl).trans (hsaved .r15 (by simp [SysV.calleeSaved]))
     · exact ((show k9.readReg .rsp = c.readReg .r13 from rfl).trans hc13).trans (byte_sp_add8 ce s₀).symm
   have hli := hAt.lifts htext htw hfit hD2 rfl k
   have hcall : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
@@ -260,8 +270,17 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
         ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).flags k).map
         fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)).linked.observe r v'.1 v'.2 :=
     hcb fl
-  have hfileR : ∀ {m : Memory}, (∀ a, (byteInitDriver ce s₀).mapped a = false → m.bytes a = bytes' a) →
-      FileAt ce m := fun hfr => byte_fileAt_frame ce s₀ hfileB hfr
+  have hfileR : ∀ {m : Memory},
+      (∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).mapped a = false → m.bytes a = bytes' a) →
+      FileAt ce m :=
+    fun hfr => byte_fileAt_frame ce s₀ hfileB (fun a ha => hfr a (by rw [withSite_mapped]; exact ha))
+  have hspR : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).sp + 8 =
+      UInt64.ofNat input.layout.stackTop := by
+    rw [withSite_sp]; exact byte_sp_add8 ce s₀
+  have hsavedR : ∀ {s' : ByteEval.State} {g : GPR}, g ∈ SysV.calleeSaved →
+      s'.core.readReg g = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).other g →
+      s'.core.readReg g = s₀.core.readReg g := fun hg h =>
+    h.trans ((congrFun (withSite_other _ _) _).trans (byteRootSite_other_saved ce s₀ fl hg))
   rcases TraceN.through hrun ht with rfl | ⟨-, ht1⟩
   · exact hnil
   cases hres : ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).base
@@ -284,8 +303,9 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
     · rcases TraceN.through hr' ht1 with rfl | ⟨-, ht2⟩
       · exact .inr (.inr (.inl ⟨.trap, hmk (.fail .trap) hcall, writeSeq_nil 2 _ _⟩))
       have hrep := byte_back_fail ce (b := 10) (j := 11) (next := 11) (.inr ⟨rfl, rfl, rfl⟩) (status := 4)
-        (by decide) (by decide) hret.rip (hret.rsp.trans (byte_sp_add8 ce s₀))
-        ((hret.saved .r13 (by simp [SysV.calleeSaved])).trans hr13) hret.rax (hfileR hret.frame) ht2
+        (by decide) (by decide) hret.rip (hret.rsp.trans hspR)
+        ((hsavedR (by simp [SysV.calleeSaved]) (hret.saved .r13 (by simp [SysV.calleeSaved]))).trans hr13)
+        hret.rax (hfileR hret.frame) ht2
       have hm4 : failMessage (UInt64.ofNat 4) = Message.trap := by decide
       rw [hm4] at hrep
       exact .inr (.inr (.inl ⟨.trap, hmk (.fail .trap) hcall, hrep⟩))
@@ -300,8 +320,8 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
         | stack => exact .inr (.inr (.inl ⟨.stack, hmk (.fail .stack) hcall, writeSeq_nil 2 _ _⟩))
         | natOverflow =>
           exact .inr (.inr (.inl ⟨.natOverflow, hmk (.fail .natOverflow) hcall, writeSeq_nil 2 _ _⟩))
-      have hsp' := hret.rsp.trans (byte_sp_add8 ce s₀)
-      have hr13' := (hret.saved .r13 (by simp [SysV.calleeSaved])).trans hr13
+      have hsp' := hret.rsp.trans hspR
+      have hr13' := (hsavedR (by simp [SysV.calleeSaved]) (hret.saved .r13 (by simp [SysV.calleeSaved]))).trans hr13
       have hfile' := hfileR hret.frame
       cases f with
       | heap =>
@@ -337,11 +357,11 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
         hcall
       have hfile' := hfileR hret.frame
       have hrbp' : s'.core.readReg .rbp = UInt64.ofNat input.layout.stackTop :=
-        (hret.saved .rbp (by simp [SysV.calleeSaved])).trans hrbp
+        (hsavedR (by simp [SysV.calleeSaved]) (hret.saved .rbp (by simp [SysV.calleeSaved]))).trans hrbp
       have hr13' : s'.core.readReg .r13 = UInt64.ofNat input.layout.stackTop :=
-        (hret.saved .r13 (by simp [SysV.calleeSaved])).trans hr13
+        (hsavedR (by simp [SysV.calleeSaved]) (hret.saved .r13 (by simp [SysV.calleeSaved]))).trans hr13
       have hsp' : s'.core.readReg .rsp = UInt64.ofNat input.layout.stackTop :=
-        hret.rsp.trans (byte_sp_add8 ce s₀)
+        hret.rsp.trans hspR
       have hc10 : Condition.holds .ne .w64 (s'.core.readReg .rsp) (s'.core.readReg .r13) = false := by
         rw [hsp', hr13']; simp [Condition.holds]
       obtain ⟨f10, e10⟩ := brun_cmpR ce (b := 10) (j := 11) (by decide) (by rw [BBk.block_callRoot]; rfl)
@@ -769,7 +789,8 @@ theorem byte_from_callInit {roots : List Linked.Root} {r : Linked.Root}
         exact (next_addr (p := byteShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 8)
           (j := 9) (i := .callExport initSymbol) (by rw [BBk.block_callInit]; rfl)).symm
       · intro reg hreg
-        cases reg <;> first | exact absurd rfl hreg | rfl
+        cases reg <;> simp [Driver.core, Driver.regs, byteInitDriver, bytesDriverAt, Layout.driverAt, s₀,
+          c8, c7, c6, c5, c4, c3, c2, c1, c0, Core.readReg, Core.setReg, Registers.set] at hreg ⊢
       · show c8.readReg .rsp = (byteInitDriver ce s₀).sp + 8
         rw [show c8.readReg .rsp = UInt64.ofNat input.layout.stackTop from rfl]
         exact (byte_sp_add8 ce s₀).symm
