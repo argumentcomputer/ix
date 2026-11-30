@@ -7,9 +7,11 @@
 #   b0.sh ROOT STREAM
 #
 # ROOT holds bin/ixcc, frz/<fixture>/ (freeze.sh) and receives out/. STREAM is
-#   blake3     ep1-blake3-struct under --rc off, on, auto, then K4 blake3 (--rc auto, test size)
-#   gl-small   ep1-goldilocks-small under --rc off, on, auto
-#   gl         ep1-goldilocks under --rc off, on, auto
+#   blake3          ep1-blake3-struct under --rc off, on, auto
+#   k4              K4 blake3 under --rc auto at test size (object linked with
+#                   bench-peers' C harness, ROOT/scratch/ixcc_harness.c)
+#   gl, gl-small, gl-pfree, gl-pfree-small
+#                   ep1-goldilocks[-pfree][-small] under --rc off, on, auto
 # Limits: compile 30 min, run 10 min; a size ladder stops after the first run
 # that fails or takes over 60 s.
 set -uo pipefail
@@ -43,6 +45,8 @@ case "$stream" in
     for rc in off on auto; do
       fixture ep1-blake3-struct "$rc" ladder 1 100 1000 10000 100000 1000000
     done
+    ;;
+  k4)
     # K4 blake3 (ByteArray result): object only, linked with bench-peers' C harness
     out="$root/out/blake3/rc-auto"
     echo "== blake3 (K4) --rc auto $(date -Is)"
@@ -58,6 +62,14 @@ case "$stream" in
   gl)
     for rc in off on auto; do
       fixture ep1-goldilocks "$rc" sweep 0 1 2 10 20 22 23 24 25 26 27 28 29 30 31 1000 100000
+    done ;;
+  gl-pfree)
+    for rc in off on auto; do
+      fixture ep1-goldilocks-pfree "$rc" sweep 0 1 2 10 20 22 23 24 25 26 27 28 29 30 31 1000 100000
+    done ;;
+  gl-pfree-small)
+    for rc in off on auto; do
+      fixture ep1-goldilocks-pfree-small "$rc" ladder 1000 100000 1000000 10000000 100000000
     done ;;
   *) echo "unknown stream $stream" >&2; exit 2 ;;
 esac

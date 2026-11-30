@@ -37,6 +37,8 @@ twin that prints the same output. The data is in
 | [`ep1-blake3-struct`](ep1-blake3-struct) | EP1 | original | CertiFRI BLAKE3 `compress` (16-field `UInt32` record), chained `n` times | `ep1_blake3_struct.c` (original) | `100` | `1000000` |
 | [`ep1-goldilocks`](ep1-goldilocks) | EP1 | original | CertiFRI Goldilocks `mul`, `7^n mod p` (full range) | `ep1_goldilocks.c` (original) | `1000` | `100000000` |
 | [`ep1-goldilocks-small`](ep1-goldilocks-small) | EP1 | original | the same `mul` on operands below `2^31` | `ep1_goldilocks_small.c` (original) | `1000` | `100000000` |
+| [`ep1-goldilocks-pfree`](ep1-goldilocks-pfree) | EP1 | original | `ep1-goldilocks` with an `ofUInt64` that never names `p ≥ 2^63` | `ep1-goldilocks`' twin | `1000` | `100000000` |
+| [`ep1-goldilocks-pfree-small`](ep1-goldilocks-pfree-small) | EP1 | original | `ep1-goldilocks-small` with that `ofUInt64` | `ep1-goldilocks-small`'s twin | `1000` | `100000000` |
 
 The source commits are:
 

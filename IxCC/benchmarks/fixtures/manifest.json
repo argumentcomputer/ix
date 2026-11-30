@@ -559,6 +559,40 @@
       "expected": "ep1-goldilocks-small/expected.txt",
       "oracle": {"kind": "computed", "value": "19017880100164106", "derivation": "XOR of 1000 Goldilocks products of operands below 2^31, cross-checked by the C twin (128-bit remainder)"},
       "twin": {"path": "ep1-goldilocks-small/ep1_goldilocks_small.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "domain": "every word below 2^63 for n < 3 * 10^9"}
+    },
+    {
+      "name": "ep1-goldilocks-pfree",
+      "rung": "EP1",
+      "variant": "original",
+      "source": {"repository": "ixcc", "commit": "this repository", "path": "benchmarks/fixtures/ep1-goldilocks-pfree/Ep1GoldilocksPfree.lean", "license": "Apache-2.0 OR MIT"},
+      "derived_from": {"repository": "CertiFRI", "commit": "9ae7dc7dc778f5ccee8a85255fe33a09fa59da2b", "paths": ["CertiFriP3/Goldilocks.lean"], "declarations": ["Goldilocks.order", "Goldilocks", "Goldilocks.one", "Goldilocks.mulHigh", "Goldilocks.reduce128", "Goldilocks.mul"], "replaced": ["Goldilocks.sub_order_lt", "Goldilocks.ofUInt64"]},
+      "vendored": [],
+      "lean": {"path": "ep1-goldilocks-pfree/Ep1GoldilocksPfree.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["1000"],
+      "bench_args": ["100000000"],
+      "bench_args_source": "as ep1-goldilocks",
+      "bench_expected": "1846170268\n",
+      "expected": "ep1-goldilocks-pfree/expected.txt",
+      "oracle": {"kind": "computed", "value": "2312559383", "derivation": "as ep1-goldilocks: ofUInt64 is replaced by a function with the same values"},
+      "twin": {"path": "ep1-goldilocks/ep1_goldilocks.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "notes": "ep1-goldilocks' twin"}
+    },
+    {
+      "name": "ep1-goldilocks-pfree-small",
+      "rung": "EP1",
+      "variant": "original",
+      "source": {"repository": "ixcc", "commit": "this repository", "path": "benchmarks/fixtures/ep1-goldilocks-pfree-small/Ep1GoldilocksPfreeSmall.lean", "license": "Apache-2.0 OR MIT"},
+      "derived_from": {"repository": "CertiFRI", "commit": "9ae7dc7dc778f5ccee8a85255fe33a09fa59da2b", "paths": ["CertiFriP3/Goldilocks.lean"], "declarations": ["Goldilocks.order", "Goldilocks", "Goldilocks.one", "Goldilocks.mulHigh", "Goldilocks.reduce128", "Goldilocks.mul"], "replaced": ["Goldilocks.sub_order_lt", "Goldilocks.ofUInt64"]},
+      "vendored": [],
+      "lean": {"path": "ep1-goldilocks-pfree-small/Ep1GoldilocksPfreeSmall.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["1000"],
+      "bench_args": ["100000000"],
+      "bench_args_source": "as ep1-goldilocks-small",
+      "bench_expected": "838770495475285865\n",
+      "expected": "ep1-goldilocks-pfree-small/expected.txt",
+      "oracle": {"kind": "computed", "value": "19017880100164106", "derivation": "as ep1-goldilocks-small: ofUInt64 is replaced by a function with the same values"},
+      "twin": {"path": "ep1-goldilocks-small/ep1_goldilocks_small.c", "language": "c", "origin": {"kind": "original"}, "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "notes": "ep1-goldilocks-small's twin"}
     }
   ]
 }
