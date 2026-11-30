@@ -683,6 +683,29 @@ fn aggregate_config(dir: &Path) -> aggregate::Config {
   }
 }
 
+#[test]
+fn explicit_wrap_requires_a_single_shard_even_for_a_cached_root() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.root_shards = 4;
+  backend.stuck_at_two = true;
+  backend.single_shard = true;
+  let root = lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  let cfg = aggregate::Config { wrap_root: true, ..aggregate_config(&dir.0) };
+  backend.clear();
+  let output =
+    aggregate::run(&cfg, &backend, &env, &manifest, "").unwrap().unwrap();
+  assert_eq!(output.address.hex(), root);
+  assert_eq!(backend.entries("wrap 4"), 1);
+  assert_eq!(backend.entries("single 2"), 1);
+
+  backend.single_shard = false;
+  let error =
+    aggregate::run(&cfg, &backend, &env, &manifest, "").err().unwrap();
+  assert!(error.contains("below 2 trace shards"), "{error}");
+}
+
 /// The aggregate cache's entries: cache key file and the proof it names.
 fn cache_entries(dir: &Path) -> Vec<(PathBuf, String)> {
   fs::read_dir(dir.join("cache").join("aggregate"))

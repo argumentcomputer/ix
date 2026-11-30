@@ -213,10 +213,13 @@ def registry : List Entry := [
   -- `ix verify` and `ix compress` refuse, through the `ix` binary, each claim the claim
   -- policy refuses by default (`Ix.Cli.ClaimPolicy`), and accept it under its flag
   .runner "claim-policy-cli" (.ci .cli) Tests.ClaimPolicyCli.run,
-  -- Compression CLI setup and proof-rejection checks, and the bundled release
-  -- keys' acceptance of the formal backends.
+  -- Host-only compression CLI setup and proof-rejection checks.
   .runner "compression-cli" (.ci .cli) (do
     Tests.CompressionCli.run
+    return 0),
+
+  .runner "compression-release" (.ci .bindingProof) (do
+    Tests.CompressionCli.runRelease
     return 0),
 
   -- `ix prove-binding`, shard proofs that assume the binding, and their
@@ -310,6 +313,7 @@ def required : List (String × String) := [
   ("artifact-compile-cli", "ci:cli"),
   ("host-admission-cli", "ci:cli"),
   ("compression-cli", "ci:cli"),
+  ("compression-release", "ci:binding-proof"),
   ("claim-policy", "primary"),
   ("claim-policy-cli", "ci:cli"),
   ("binding-proof-cli", "ci:binding-proof"),
