@@ -38,3 +38,10 @@ roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures"]
 [[lean_exe]]
 name = "ixcc-aiur"
 root = "IxCCAiur.Main"
+
+# Out-of-circuit native Lean runner for verifying `.ixe`/`.ixes` shards directly
+# through `IxCCAiur.IxVM.{IxonWire, ClaimVerify}` + `IxCK` `CoreFinal`/`FinalCheck`
+# (isolated CLI target; NOT imported by `IxCCAiur`, `Soundness`, `Audit`, or `Fixtures`).
+[[lean_exe]]
+name = "ixvm-native-check"
+root = "IxCCAiur.IxVM.NativeCheck"
