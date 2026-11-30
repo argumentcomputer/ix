@@ -608,6 +608,7 @@ import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Plain.Proof.Shell
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
+import IxCC.X86.Exe.Bytes.Proof.Main
 import IxCC.Lir.Opt.DivMagic
 import IxCC.Lir.Opt.Sym
 import IxCC.Lir.Opt.Check
