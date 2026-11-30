@@ -22,6 +22,9 @@ inductive ProposalKind where
   /-- A fixed-width word operation and its stored equation (stage W1, the sidecar's `theorems`
   list, kind `word`). -/
   | word
+  /-- A bound array constant and its stored equations (lane `src-prims`, the sidecar's `theorems`
+  list, kind `arr`). -/
+  | arr
   /-- A Phase 2.2 Tier-2 guess-and-verify proposal (`guess f c θ [θc]`). -/
   | guess
   deriving BEq, DecidableEq, Repr, Inhabited
@@ -60,9 +63,10 @@ private def address (j : Json) (key : String) : Except String Ixon.Address := do
   | none => throw s!"hints: invalid address {text}"
 
 /-- The kinds of the sidecar's `theorems` list (a theorem named with its subject and a kind; only
-`word` so far). -/
+`word` and `arr`). -/
 def theoremKind : String → Except String ProposalKind
   | "word" => pure .word
+  | "arr" => pure .arr
   | k => throw s!"hints: unknown theorem kind {k}"
 
 /-- Read an `ixcc/k1-equations/1` file: the roots, one `eqn`
@@ -188,10 +192,10 @@ def toK1Json (h : Hints) (source : String := "<auto-hints>") : Json :=
         Json.mkObj (match p.name? with | some n => ("definition", Json.str n) :: base | none => base)
     else none
   let thmRows := h.proposals.filterMap fun p =>
-    if p.kind == .word then
+    if p.kind == .word || p.kind == .arr then
       p.theorem?.map fun thm =>
         let base := [
-          ("kind", Json.str "word"),
+          ("kind", Json.str (if p.kind == .arr then "arr" else "word")),
           ("subject_address", Json.str (toString p.subject)),
           ("theorem_address", Json.str (toString thm))
         ]

@@ -28,6 +28,7 @@ inductive Entry where
   | prim (op : PrimOp)
   | csimp (g thm : CId)
   | word (w : Width) (op : WordOp) (thm : CId)
+  | arr (b : ArrConst) (thm : CId)
   | eqn (thm : CId)
   | case
   deriving BEq, DecidableEq, Repr, Inhabited
@@ -48,6 +49,7 @@ structure TableCert where
 def Entry.ofResolve : Resolve → Entry
   | .prim op => .prim op
   | .word w op thm => .word w op thm
+  | .arr b thm => .arr b thm
   | .csimp g _ thm => .csimp g thm
   | .eqn thm _ => .eqn thm
   | .case _ => .case
@@ -79,6 +81,7 @@ def TableCert.keysOk (size : Nat) (t : TableCert) : Bool :=
 def entryOf (cfg : Config) (p : Program) (f : CId) : Entry → Except String Resolve
   | .prim op => do checkPrim p f op cfg.prims; pure (.prim op)
   | .word w op thm => do checkWord cfg p f w op thm; pure (.word w op thm)
+  | .arr b thm => do checkArr cfg p f b thm; pure (.arr b thm)
   | .csimp g thm => checkCsimp p f g thm
   | .eqn thm => checkEqn p f thm
   | .case => checkCase p f

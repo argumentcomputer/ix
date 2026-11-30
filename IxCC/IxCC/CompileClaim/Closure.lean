@@ -41,6 +41,7 @@ def entryTheorem? : Src.Table.Entry → Option Src.CId
   | .eqn thm => some thm
   | .csimp _ thm => some thm
   | .word _ _ thm => some thm
+  | .arr _ thm => some thm
   | .prim _ | .case => none
 
 /-- Append a single theorem constant's kernel address to `out` (deduplicated),

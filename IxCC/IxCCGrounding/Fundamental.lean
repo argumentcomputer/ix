@@ -1112,6 +1112,7 @@ theorem evalConst_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
       rw [hk]
       exact hhv _ _ _ φ _ _ hrun (.prim hf' hlp' har')
     | csimp g us thm => exact absurd hres (H.faith.noCsimp c g us thm hSc)
+    | arr b thm => exact absurd hres (H.faith.noArr c b thm hSc)
     | word w op thm =>
       obtain ⟨⟨ci', hf', hlp', har'⟩, -⟩ := H.words c w op thm hSc hres
       exact hhv _ _ _ φ _ _ hrun (.word hSc hres hf' hlp' har')

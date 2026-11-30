@@ -18,7 +18,7 @@ mutation targeting one makes exactly that one false.
 | `stored` | every constant of `Sl` is stored under its key, with its level parameters |
 | `lvls` | the program's level count is the stored one |
 | `nodup` | the level parameters are distinct |
-| `noCsimp`, `noWord`, `declOk`, `notOpaque` | the fragment: no `csimp` entry, fixed-width word entry (stage W1), quotient constant, or opaque by value; a recursor only in an admitted class (`recClassB`, `admittedClasses`) |
+| `noCsimp`, `noWord`, `declOk`, `notOpaque` | the fragment: no `csimp` or array (`arr`, lane `src-prims`) entry, fixed-width word entry (stage W1), quotient constant, or opaque by value; a recursor only in an admitted class (`recClassB`, `admittedClasses`) |
 | `recShape` | a recursor is stored with the program's counts, level parameters and rules, its type a binder for every argument SrcEval takes (`RecStored`); at `Eq.rec`, `Eq.refl` and `Eq.rec` stored as F3 reads them (`EqReflBasis`, `EqRecBasis`: `Eq.rec`'s type and its one rule compared with `eqRecType` and `eqRecRhs`) |
 | `prim` | a `prim` entry is the operation's role, stored with no level parameters, telescope long enough |
 | `ctor` | a constructor is stored with the program's counts, telescope long enough |
@@ -473,6 +473,8 @@ def nodupB (c : CId) : Bool := decide (lpsOf c).Nodup
 def noCsimpB (c : CId) : Bool :=
   match p.table.resolveOf c with
   | some (.csimp ..) => false
+  -- an array entry (rule F6a, lane `src-prims`) is outside the grounded fragment until `ArrayFires`
+  | some (.arr ..) => false
   | _ => true
 
 def noWordB (c : CId) : Bool :=
@@ -950,6 +952,11 @@ theorem noCsimp_of {c : CId} (h : noCsimpB p c = true) :
   intro g us thm hr
   simp [noCsimpB, hr] at h
 
+theorem noArr_of {c : CId} (h : noCsimpB p c = true) :
+    ∀ b thm, p.table.resolveOf c ≠ some (.arr b thm) := by
+  intro b thm hr
+  simp [noCsimpB, hr] at h
+
 theorem noWord_of {c : CId} (h : noWordB p c = true) :
     ∀ w op thm, p.table.resolveOf c ≠ some (.word w op thm) := by
   intro w op thm hr
@@ -1416,6 +1423,7 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
       fun c hc => beq_iff_eq.mp (all (f := lvlsB p lpsOf) "lvls" (by simp [checkParts, checkPartsWith]) (by decide) c hc),
       fun c hc => of_decide_eq_true (all (f := nodupB lpsOf) "nodup" (by simp [checkParts, checkPartsWith]) (by decide) c hc),
       fun c g us thm hc => noCsimp_of (all "noCsimp" (by simp [checkParts, checkPartsWith]) (by decide) c hc) g us thm,
+      fun c b thm hc => noArr_of (all "noCsimp" (by simp [checkParts, checkPartsWith]) (by decide) c hc) b thm,
       hW,
       { cls := fun r hr sf kk lvls np nmot nmin ni ind rules ty hd =>
           recClass_of (all (f := declOkB p env κ admittedClasses) "declOk"

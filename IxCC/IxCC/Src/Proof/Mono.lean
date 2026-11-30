@@ -161,6 +161,9 @@ theorem fire_agrees_of {k' : Nat} (hk : k ≤ k') (h : Head) (ls : Levels) (args
   | word w op =>
     rw [fire_word, fire_word]
     exact .bind (forceAll_agrees_of ih hk args) fun _ _ => .refl _
+  | arr c b =>
+    rw [fire_arr, fire_arr]
+    exact .bind (forceAll_agrees_of ih hk _) fun _ _ => .refl _
 
 theorem apply_agrees_of {k' : Nat} (hk : k ≤ k') (f : Value) (s : Slot) :
     Agrees (apply p k' f s) (apply p k f s) := by
@@ -205,6 +208,7 @@ theorem evalConst_agrees_of {k' : Nat} (hk : k ≤ k') (ls : Levels) (c : CId) :
     cases res with
     | prim op => exact headValue_agrees_of ih hk ls _
     | word w op _ => exact headValue_agrees_of ih hk ls _
+    | arr b _ => exact headValue_agrees_of ih hk ls _
     | csimp g vs _ => exact hl _
     | eqn _ body => exact hl _
     | case _ => exact headValue_agrees_of ih hk ls _

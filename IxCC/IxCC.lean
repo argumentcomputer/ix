@@ -540,6 +540,10 @@ import IxCC.X86.ELFRodata
 import IxCC.Src.ArraySpec
 import IxCC.Src.ArrayOp
 import IxCC.Src.Table.Array
+import IxCC.Src.ArrayConst
+import IxCC.Src.ArrayConservative
+import IxCC.Src.Table.Arr
+import IxCC.Src.Proof.ArrayFire
 import IxCC.Rt.Rc.Array.Layout
 import IxCC.Rt.Rc.Array.Invariant
 import IxCC.Rt.Rc.Array.Procs
