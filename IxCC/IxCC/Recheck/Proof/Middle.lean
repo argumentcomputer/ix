@@ -21,32 +21,32 @@ set_option autoImplicit false
 namespace IxCC.Recheck
 
 theorem closuresOf_ok {src : Src.Program} {pre A : Anf.Program}
-    {post : Option Anf.Pipeline.PostCert} (h : closuresOf src pre post = .ok A) :
-    ∃ decl, declaredCounts src = some decl ∧ Anf.Pipeline.closures decl pre post = .ok A := by
+    {post : Option Anf.Pipeline.PostCert} {cap : Nat} (h : closuresOf src pre post cap = .ok A) :
+    ∃ decl, declaredCounts src = some decl ∧ Anf.Pipeline.closures decl pre post cap = .ok A := by
   unfold closuresOf at h
   cases hd : declaredCounts src with
   | none => rw [hd] at h; cases h
   | some decl =>
     simp only [hd] at h
     refine ⟨decl, rfl, ?_⟩
-    cases hc : Anf.Pipeline.closures decl pre post with
+    cases hc : Anf.Pipeline.closures decl pre post cap with
     | error e => rw [hc] at h; cases h
     | ok A' => rw [hc] at h; cases h; rfl
 
-theorem anfOf_ok {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
-    (h : anfOf c src lam = .ok A) :
-    ∃ pre, Anf.Pipeline.run c.mid lam = .ok pre ∧ closuresOf src pre c.mid.post = .ok A := by
+theorem anfOf_ok {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src lam cap = .ok A) :
+    ∃ pre, Anf.Pipeline.run c.mid lam cap = .ok pre ∧ closuresOf src pre c.mid.post cap = .ok A := by
   unfold anfOf at h
   obtain ⟨pre, hp, hc⟩ := Lam.ModesOk.bind_ok h
   refine ⟨pre, ?_, hc⟩
-  cases hr : Anf.Pipeline.run c.mid lam with
+  cases hr : Anf.Pipeline.run c.mid lam cap with
   | error e => rw [hr] at hp; cases hp
   | ok p => rw [hr] at hp; cases hp; rfl
 
 /-- **The middle end with the closures step refines** its Lam program on
 every covered input. -/
-theorem anfOf_refines {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
-    (h : anfOf c src lam = .ok A) : Sem.RefinesOn (Covered c.mid src lam A) lam A := by
+theorem anfOf_refines {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src lam cap = .ok A) : Sem.RefinesOn (Covered c.mid src lam A) lam A := by
   obtain ⟨pre, hpre, hcl⟩ := anfOf_ok h
   obtain ⟨decl, hd, hc⟩ := closuresOf_ok hcl
   have hstep := (Anf.Pipeline.Proof.closures_correct (Anf.Pipeline.Proof.run_wf hpre) hc).2.2
@@ -58,15 +58,15 @@ theorem anfOf_refines {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : An
   · exact Anf.Pipeline.Proof.run_correct hu i
 
 /-- The output is first order. -/
-theorem anfOf_firstOrder {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
-    (h : anfOf c src lam = .ok A) : Anf.FirstOrder A := by
+theorem anfOf_firstOrder {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src lam cap = .ok A) : Anf.FirstOrder A := by
   obtain ⟨pre, -, hcl⟩ := anfOf_ok h
   obtain ⟨decl, -, hc⟩ := closuresOf_ok hcl
   exact Anf.Pipeline.Proof.closures_firstOrder hc
 
 /-- **`fir.closures` is unreachable on the recheck path.** -/
-theorem anfOf_lower_ne_closures {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
-    (h : anfOf c src lam = .ok A) (fns apps globs : List Anf.GlobalId) :
+theorem anfOf_lower_ne_closures {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src lam cap = .ok A) (fns apps globs : List Anf.GlobalId) :
     Fir.lower A ≠ .error (.closures fns apps globs) :=
   Fir.Proof.lower_ne_closures (anfOf_firstOrder h) fns apps globs
 
@@ -74,9 +74,9 @@ theorem anfOf_lower_ne_closures {c : Cert} {src : Src.Program} {lam : Lam.Progra
 program `Fir.lower` accepts, with every root at its declared count, gets
 exactly that program. -/
 theorem anfOf_of_lower {c : Cert} {src : Src.Program} {lam : Lam.Program} {pre : Anf.Program}
-    {decl : List Nat} {F : Fir.Program} (hpre : Anf.Pipeline.run c.mid lam = .ok pre)
+    {decl : List Nat} {F : Fir.Program} {cap : Nat} (hpre : Anf.Pipeline.run c.mid lam cap = .ok pre)
     (hd : declaredCounts src = some decl) (hl : Fir.lower pre = .ok F)
-    (hr : Anf.Pipeline.rootsAgree decl pre = true) : anfOf c src lam = .ok pre := by
+    (hr : Anf.Pipeline.rootsAgree decl pre = true) : anfOf c src lam cap = .ok pre := by
   unfold anfOf closuresOf
   rw [hpre]
   simp only [Except.mapError, bind, Except.bind, hd, Anf.Pipeline.Proof.closures_of_lower hl hr]

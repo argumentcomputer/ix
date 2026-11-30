@@ -117,6 +117,30 @@ theorem lvlPairs_lvls (D : Site) {Hv : List Val}
       exact hvw
     · cases hk
 
+private theorem simUpTo_zeroTmoR {α β : Type} {R : α → β → Prop} {n : Nat}
+    {c₁ : Nat → Result α} {c₂ c₂' : Nat → Result β}
+    (hm : Sem.ClockMono c₂) (h : SimUpTo R n c₁ c₂)
+    (hS : ∀ k, c₂' (k + 1) = c₂ (k + 1))
+    (h0 : c₂' 0 = .timeout ∨ c₂' 0 = c₂ 0) :
+    SimUpTo R n c₁ c₂' where
+  fwd k hk hne := by
+    obtain ⟨k', h'⟩ := h.fwd k hk hne
+    cases k' with
+    | zero =>
+      rcases h0 with h0 | h0
+      · by_cases ht : c₂ 0 = .timeout
+        · exact ⟨0, by rw [h0, ← ht]; exact h'⟩
+        · exact ⟨1, by rw [hS 0, hm (Nat.zero_le 1) ht]; exact h'⟩
+      · exact ⟨0, by rw [h0]; exact h'⟩
+    | succ j => exact ⟨j + 1, by rw [hS j]; exact h'⟩
+  tmo k hk ht := by
+    cases k with
+    | zero =>
+      rcases h0 with h0 | h0
+      · exact .inl h0
+      · rw [h0]; exact h.tmo 0 hk ht
+    | succ j => rw [hS j]; exact h.tmo (j + 1) hk ht
+
 /-- **A specialisation simulates its callee**, given the walk's simulation
 below the bound. -/
 theorem spec_sim (hglob : GlobRel P Q) {n : Nat}
@@ -147,7 +171,7 @@ theorem spec_sim (hglob : GlobRel P Q) {n : Nat}
     lookup_isSome_of_mem (List.mem_map.2 ⟨(l, h), hm, rfl⟩)
   have hpro : prologue P D.defs D.m0 Hv.reverse.length (sortNats D.t.needed) = .ok (D.pro, D.m) := by
     rw [List.length_reverse, hHl]; exact hD.pro
-  obtain ⟨Fv, hFl, heval, hF, -, hlh, hneed⟩ := prologue_frame hglob hD.defs hD.trees _ _ _ _ _ hpro
+  obtain ⟨Fv, hFl, hevalS, heval0, hF, -, hlh, hneed⟩ := prologue_frame hglob hD.defs hD.trees _ _ _ _ _ hpro
     (sorted_sortNats _) (fun l h => mem_sortNats.1 h) hF0 hm0 hlh0
     (fun l hl hn => absurd (mem_sortNats.2 hl) hn)
   -- the callee's parameters
@@ -196,11 +220,12 @@ theorem spec_sim (hglob : GlobRel P Q) {n : Nat}
   obtain ⟨fuel, s, s', hwalk⟩ := hD.walk
   have hk : KontW Q (V P Q) (RwClo P Q) i .ret (fun v _ => .ok v) (Fv ++ Hv.reverse) [] :=
     ⟨_, rfl, fun x w hxw => SimUpTo.ok hxw⟩
-  refine ((hW i (by omega) fuel).walk hwalk vs.reverse [] (Fv ++ Hv.reverse) [] _ [] _ hV henv .nil
+  have hsim := ((hW i (by omega) fuel).walk hwalk vs.reverse [] (Fv ++ Hv.reverse) [] _ [] _ hV henv .nil
     (by simp [hFl, hHl]; omega) rfl (WalkProof.factsOk_leaf _)
     ⟨fun j hj => by simp [List.getElem?_replicate] at hj, fun j hj => by simp at hj⟩ hk).congr
-    (fun k => (Sem.Result.bind_pure _).symm) (fun k => ?_)
-  rw [hbody, heval]
+    (fun k => (Sem.Result.bind_pure _).symm) (fun _ => rfl)
+  exact simUpTo_zeroTmoR (eval_mono Q (Fv ++ Hv.reverse) [] D.body) hsim
+    (fun k => by rw [hbody, hevalS]) (by rw [hbody]; exact heval0 [] D.body)
 
 /-! ## Redirected calls -/
 

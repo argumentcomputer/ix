@@ -52,6 +52,9 @@ structure Config where
   budgets : Anf.Pipeline.Budgets := {}
   /-- The producer's admission limits (not read by `run`). -/
   admit : Src.AdmitConfig := {}
+  /-- Maximum back-end work budget for `checkBackWork` / `Defun.checkSources`
+  (defaults to `Anf.maxBackWork = 1 <<< 28` for the native x86 back end). -/
+  maxBackWork : Nat := Anf.maxBackWork
   deriving Inhabited
 
 /-- The provenance of an object compiled from the root at `root`: the

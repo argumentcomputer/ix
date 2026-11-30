@@ -121,11 +121,16 @@ def lazyRows : List (String × String × Nat) :=
 def opaqueByValueRows : List (String × String) :=
   [ ("Lean.opaqueId", "ef85cfcf05fee3d8108813b6b572dc2d4561a7b1ea5f177f245fe5c5adca5be9") ]
 
-/-- Additional DR4 safe opaque-by-value pins outside `src-tables.tsv`:
-`String.Internal.append`, whose kernel value is `fun _ _ => ""` and which every
-`panic!` / `mkPanicMessageWithDecl` closure reaches in Lean 4.34.1. -/
+/-- Additional safe opaque-by-value pins outside `src-tables.tsv`:
+- `String.Internal.append`, whose kernel value is `fun _ _ => ""` and which every
+  `panic!` / `mkPanicMessageWithDecl` closure reaches in Lean 4.34.1.
+- `mixHash`, `String.hash`, and `System.Platform.getNumBits`, safe Lean `Init` opaques
+  reached by `Std.HashSet` (e.g., `Ix.Kernel.evidenceLocal`). -/
 def dr4OpaqueByValuePins : List Nat :=
-  [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f ] -- String.Internal.append
+  [ 0xc9871db17e796f967e4d675ad2530f0beab143c8a4a277e726494c6955eabe1f, -- String.Internal.append
+    0x20611cd4484cefd4bd83be6d6a592933f39e93173815c2d369ac13d54cfe5643, -- mixHash
+    0xdf7451bf3a9e80699913cc2b5eb3d44addbd7ed2a22e468bcd3513a21e070012, -- String.hash
+    0xe8b0ce9336fdebfe436dc9ef0bf8141a137dce0533ef15d544295567fcae2054 ] -- System.Platform.getNumBits
 
 /-- `word-type`, `word-ctor`, `word-part` and `word` rows of `src-tables.tsv` (stage W1): kind,
 name and address. The words' constants have no kernel role, so ingress always takes these. -/

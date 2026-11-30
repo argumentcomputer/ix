@@ -386,8 +386,6 @@ theorem walkBind_fn (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fuel
       exact skip_sim hW h (hctx.push hV) henv hJ hd hdj hf hnd hk
         (hpure _ fun hps => .inl (.fn henv hndfb (List.length_pos_iff.2 hps) (hctx.ext hV)))
     · obtain ⟨fb', s1, h1, h2⟩ := Walk.run_bind_ok h
-      obtain ⟨e, s2, h3, h4⟩ := Walk.run_bind_ok h2
-      obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h4
       by_cases hps : ps = []
       · subst hps
         exact (SimUpTo.stuck _).congr (fun k => by rw [eval_bind, evalBind_fn_nil]; rfl) (fun _ => rfl)
@@ -402,8 +400,30 @@ theorem walkBind_fn (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fuel
             simp only [Walk.entsOf, List.getElem?_map, paramOpds_get _ _ hp2, Option.map_some]
             simp)
           (fun p v w _ _ hv => by simp at hv)
-      refine emit_sim hctx hW h3 hV henv hJ hd hdj hnd hk ?_
-      exact (SimUpTo.ok ⟨hwv, hf.push _⟩).congr (fun k => evalBind_fn P k ρ ps fb hps)
-        (fun k => evalBind_fn Q k ρ' ps fb' hps)
+      split at h2
+      · obtain ⟨id, s1a, -, h2⟩ := Walk.run_bind_ok h2
+        obtain ⟨e, s2, h3, h4⟩ := Walk.run_bind_ok h2
+        obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h4
+        have hsuf : ρ' <:+ (.clos ρ' ps.length fb' []) :: ρ' := List.suffix_cons _ _
+        refine (SimUpTo.bind (d := fun v k => (eval P k (v :: ρ) J body).bind (SK · k))
+          (evalBind_mono Q ρ' (.fn ps fb')) (fun w => eval_mono Q (w :: ρ') J' e)
+          ((SimUpTo.ok (R := fun v w => v = .clos ρ ps.length fb [] ∧ w = .clos ρ' ps.length fb' [])
+            ⟨rfl, rfl⟩).congr
+            (fun k => evalBind_fn P k ρ ps fb hps) (fun k => evalBind_fn Q k ρ' ps fb' hps))
+          fun v w hvw => ?_).congr (fun k => by rw [eval_bind, bind_assoc'])
+            (fun k => eval_bind Q k ρ' J' c (.fn ps fb') e)
+        obtain ⟨rfl, rfl⟩ := hvw
+        exact hW.walk h3 (_ :: ρ) J (_ :: ρ') J' (true :: live) jlive SK
+          (hctx.vsuffix hV (List.suffix_cons _ _) hsuf)
+          (.live (.fnEmit (henv.suffix hsuf) hndfb hpos (fun ρ'' h => hctx.ext hV ρ'' (hsuf.trans h))
+            (by rw [hd]; exact Opd.val_lvl_top ρ' _) hwv)
+            (henv.suffix hsuf))
+          (hJ.suffixK hsuf (List.suffix_refl _)) (by simp [hd]) hdj (hf.push _)
+          (hnd.bind_body true fun e => nomatch e) (hk.suffix hsuf (List.suffix_refl _))
+      · obtain ⟨e, s2, h3, h4⟩ := Walk.run_bind_ok h2
+        obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h4
+        refine emit_sim hctx hW h3 hV henv hJ hd hdj hnd hk ?_
+        exact (SimUpTo.ok ⟨hwv, hf.push _⟩).congr (fun k => evalBind_fn P k ρ ps fb hps)
+          (fun k => evalBind_fn Q k ρ' ps fb' hps)
 
 end IxCC.Anf.WalkProof

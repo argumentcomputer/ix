@@ -811,11 +811,11 @@ def inferTypeSort (p : Program) (ctx : List (Term × Option Univ)) : Nat → Ter
       | _ => none
 
 def classifyDomain (p : Program) (ctx : List (Term × Option Univ)) (b : Binder) (dom : Term) : Option Rel :=
-  match inferTypeSort p ctx 16 dom with
+  match inferTypeSort p ctx 64 dom with
   | some s =>
     let w := (zeroCond s).dedup
     if w != .never then some (.proof w)
-    else if isTypeFormerP p ctx 16 dom then some .type
+    else if isTypeFormerP p ctx 64 dom then some .type
     else if b.isErased then some .type
     else some .rel
   | none =>

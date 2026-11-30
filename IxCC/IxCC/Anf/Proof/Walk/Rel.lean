@@ -114,7 +114,13 @@ inductive WEnt : Cfg → Ent → Val → List Val → Prop
       {ρ' : List Val} :
       WEnv C livef σf ρf ρ' → NoDead (List.replicate n true ++ livef) [] fb → 0 < n →
       (∀ ρ'', ρ' <:+ ρ'' → VOk C ρf ρ'') →
-      WEnt C (.fn σf n fb id) (.clos ρf n fb []) ρ'
+      WEnt C (.fn none σf n fb id) (.clos ρf n fb []) ρ'
+  | fnEmit {C : Cfg} {l : Nat} {σf : List Ent} {livef : List Bool} {ρf : List Val} {n : Nat} {fb : Exp} {id : Nat}
+      {ρ' : List Val} {w : Val} :
+      WEnv C livef σf ρf ρ' → NoDead (List.replicate n true ++ livef) [] fb → 0 < n →
+      (∀ ρ'', ρ' <:+ ρ'' → VOk C ρf ρ'') →
+      (Opd.lvl l).val ρ' = some w → WV (.clos ρf n fb []) w →
+      WEnt C (.fn (some l) σf n fb id) (.clos ρf n fb []) ρ'
 
 /-- A source environment against its walk environment; `false` marks a
 dropped binding. -/

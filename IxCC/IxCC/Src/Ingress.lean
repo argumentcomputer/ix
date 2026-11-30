@@ -710,8 +710,9 @@ def uses (c : V3.Constant) (es : List V3.Expr) : Array V3.Expr × Array UInt64 :
 a constant holding no theorem, the whole constant (`V3.Constant.withinBudget`);
 otherwise its payload's counts and every expression read, with the sharing
 entries they use (a theorem's unread proof may be of any size). -/
-def withinReadBudget (proofs : Bool) (c : V3.Constant) : Bool :=
-  if proofs || !hasTheorem c then c.withinBudget
+def withinReadBudget (proofs : Bool) (c : V3.Constant)
+    (maxSharing : Nat := V3.countLimit) : Bool :=
+  if proofs || !hasTheorem c then c.withinBudget maxSharing
   else
     let es := readExprs false c
     c.info.withinCounts && (es ++ (uses c es).1.toList).all V3.Expr.withinBudget
@@ -721,14 +722,16 @@ binder-data section and canonical mode checks (`bindersComplete`,
 `modesCanonical`), IxCC's conversion, IxCC's consumer budget on what is read
 (`withinReadBudget`), and, when the whole constant is read, the canonicity of
 the converted value (`V3.constantBytes c = bytes`). -/
-def decodeRead (bytes : ByteArray) (proofs : Bool) : Except String V3.Constant := do
-  let decoded ← _root_.Ixon.Canonical.deConstant (1024 * 1024) V3.univNodeLimit bytes
+def decodeRead (bytes : ByteArray) (proofs : Bool)
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    Except String V3.Constant := do
+  let decoded ← _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes
   unless decoded.bindersComplete do
     throw "ixon-v5: binder-data section is not complete"
   unless decoded.modesCanonical do
     throw "ixon-v5: record modes are not canonical"
   let c ← V4.constantOfIx decoded
-  unless withinReadBudget proofs c do throw "ixon-v5: constant exceeds the consumer budget"
+  unless withinReadBudget proofs c maxSharing do throw "ixon-v5: constant exceeds the consumer budget"
   if proofs || !hasTheorem c then
     unless V3.constantBytes c = bytes do throw "ixon-v5: noncanonical constant"
   return c
@@ -796,7 +799,9 @@ structure ReachState where
 
 /-- One step of the walk: the queue's next entry (the caller checks there is one). -/
 def reachStep (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address))
-    (st : ReachState) : Except String ReachState := do
+    (st : ReachState)
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    Except String ReachState := do
   let some (a, proofs, from_) := st.queue[st.qi]? | return st
   let st := { st with qi := st.qi + 1 }
   let prev := st.read[a]?
@@ -804,7 +809,8 @@ def reachStep (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array 
   let first := prev.isNone
   let some bytes := env.consts[a]? | return st
   let parent := if st.parent.contains a then st.parent else st.parent.insert a from_
-  let c ← (decodeRead bytes proofs).mapError fun m => s!"{m} (record {a}{trail parent a})"
+  let c ← (decodeRead bytes proofs maxObjectBytes maxSharing).mapError fun m =>
+    s!"{m} (record {a}{trail parent a})"
   let read := st.read.insert a { address := a, constant := c, proofs }
   let mut queue := st.queue
   for b in edges c proofs do queue := queue.push (b, proofs, a)
@@ -814,14 +820,15 @@ def reachStep (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array 
   return { read, parent, queue, qi := st.qi }
 
 /-- The walk's steps until the queue is exhausted (or the unreached bound). -/
-def reachLoop (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address)) :
+def reachLoop (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address))
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
     Nat → ReachState → Except String ReachState
   | 0, st =>
     if st.qi < st.queue.size then .error "src ingress: the walk exceeded its bound" else .ok st
   | fuel + 1, st =>
     if st.qi < st.queue.size then
-      match reachStep env eqnIndex eqnGroups st with
-      | .ok st' => reachLoop env eqnIndex eqnGroups fuel st'
+      match reachStep env eqnIndex eqnGroups st maxObjectBytes maxSharing with
+      | .ok st' => reachLoop env eqnIndex eqnGroups maxObjectBytes maxSharing fuel st'
       | .error e => .error e
     else .ok st
 
@@ -839,9 +846,11 @@ read of it.
 
 The worklist runs by structural recursion on an unreached bound (`walkFuel`,
 `reachLoop`), its maps are `AddrMap`s: both kernels evaluate it. -/
-def reach (env : V3.Env) (s : Seeds) : Except String (Array Read) := do
+def reach (env : V3.Env) (s : Seeds)
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    Except String (Array Read) := do
   let (eqnIndex, eqnGroups) := eqnsBySubject s.eqns
-  let st ← reachLoop env eqnIndex eqnGroups walkFuel
+  let st ← reachLoop env eqnIndex eqnGroups maxObjectBytes maxSharing walkFuel
     { read := {}, parent := {}, qi := 0
       queue := s.statement.map (fun a => (a, false, a)) ++ s.proofs.map (fun a => (a, true, a)) }
   -- `msort`, structural (`Array.qsort` is not evaluable); addresses are distinct, so the order

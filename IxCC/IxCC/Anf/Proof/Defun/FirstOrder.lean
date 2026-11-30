@@ -421,7 +421,7 @@ theorem dispatcher_fo (isFn : GlobalId → Bool) (size : Nat) (srcs : List Sourc
 /-! ## The program -/
 
 /-- What a successful run is made of. -/
-theorem run_ok {P q : Program} (h : run P = .ok q) :
+theorem run_ok {P q : Program} {cap : Nat} (h : run P cap = .ok q) :
     ∃ gs acc parents, globalsGo P P.globalList {} [] [] = .ok (gs, acc, parents) ∧ q = assemble P gs acc := by
   simp only [run] at h
   obtain ⟨_, -, h⟩ := bind_ok h
@@ -484,7 +484,7 @@ theorem keeps_assemble {P : Program} {gs : List (GlobalId × GDef)} {acc : Acc}
 
 /-- **P8's output is first order**: `Anf.FirstOrder`, what `Fir.lower`
 accepts. -/
-theorem run_firstOrder {P q : Program} (h : run P = .ok q) : firstOrder q = true := by
+theorem run_firstOrder {P q : Program} {cap : Nat} (h : run P cap = .ok q) : firstOrder q = true := by
   obtain ⟨gs, acc, parents, hgo, rfl⟩ := run_ok h
   have hgs := globalsGo_ps P.globalList {} [] [] (by simp) (fun g gd hx => by
     obtain ⟨hlt, hgd⟩ := mem_globalList.1 hx
@@ -501,9 +501,9 @@ theorem run_firstOrder {P q : Program} (h : run P = .ok q) : firstOrder q = true
   · exact dispatcher_fo _ _ _ _
   · exact hacc l hl
 
-theorem defun_firstOrder {P q : Program} (h : Anf.defun P = .ok q) : Anf.FirstOrder q := by
+theorem defun_firstOrder {P q : Program} {cap : Nat} (h : Anf.defun P cap = .ok q) : Anf.FirstOrder q := by
   unfold Anf.defun at h
-  cases hr : run P with
+  cases hr : run P cap with
   | error e => rw [hr] at h; cases h
   | ok q' =>
     rw [hr] at h
@@ -516,13 +516,13 @@ P8 keeps the roots and the parameters of every global it rewrites, so the
 arity a root has after P8 is the one it had before
 (`docs/closures-design.md`, "Proof obligation"). -/
 
-theorem run_roots {P q : Program} (h : run P = .ok q) : q.roots = P.roots := by
+theorem run_roots {P q : Program} {cap : Nat} (h : run P cap = .ok q) : q.roots = P.roots := by
   obtain ⟨gs, acc, parents, -, rfl⟩ := run_ok h
   rfl
 
 /-- A global below the input's size takes in the output the parameters it
 took in the input. -/
-theorem run_arity {P q : Program} (h : run P = .ok q) {g : GlobalId} (hg : g < P.size) {n : Nat}
+theorem run_arity {P q : Program} {cap : Nat} (h : run P cap = .ok q) {g : GlobalId} (hg : g < P.size) {n : Nat}
     (hq : q.arity? g = some n) : P.arity? g = some n := by
   obtain ⟨gs, acc, parents, hgo, rfl⟩ := run_ok h
   have hgs := globalsGo_ps P.globalList {} [] [] (by simp) (fun g gd hx => by

@@ -69,17 +69,20 @@ theorem walkBind_app (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fue
   split at h2
   · -- a local function inlined at its application
     next σf nf fb fid hloc =>
-    obtain ⟨i, rfl, hσi⟩ : ∃ i, f = .var i ∧ env.σ[i]? = some (.fn σf nf fb fid) := by
+    obtain ⟨i, lvl, rfl, hσi⟩ : ∃ i lvl, f = .var i ∧ env.σ[i]? = some (.fn lvl σf nf fb fid) := by
       cases f with
       | var i =>
-        refine ⟨i, rfl, ?_⟩
         dsimp only at hloc
-        split at hloc
-        · next σf' n' fb' fid' heq =>
-          simp only [Option.some.injEq, Prod.mk.injEq] at hloc
-          obtain ⟨rfl, rfl, rfl, rfl⟩ := hloc
-          exact heq
-        · cases hloc
+        cases hσ : env.σ[i]? with
+        | none => rw [hσ] at hloc; cases hloc
+        | some e =>
+          rw [hσ] at hloc
+          cases e with
+          | opd _ => cases hloc
+          | fn lvl' σf' n' fb' fid' =>
+            simp only [Option.some.injEq, Prod.mk.injEq] at hloc
+            obtain ⟨rfl, rfl, rfl, rfl⟩ := hloc
+            exact ⟨i, lvl', rfl, hσ⟩
       | lit l => cases hloc
       | box => cases hloc
     have hlen := henv.length
@@ -93,6 +96,7 @@ theorem walkBind_app (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fue
         (∀ ρ'', ρ' <:+ ρ'' → VOk Q Valid Xc C ρf ρ'') := by
       cases hent with
       | fn henvf hndf hpos hvf => exact ⟨_, _, rfl, henvf, hndf, hpos, hvf⟩
+      | fnEmit henvf hndf hpos hvf _ _ => exact ⟨_, _, rfl, henvf, hndf, hpos, hvf⟩
     split at h2
     · -- exactly or over-applied
       next hge =>

@@ -87,8 +87,8 @@ def ConstantInfo.withinCounts : ConstantInfo → Bool
   | .recr r => r.rules.size ≤ countLimit
   | _ => true
 
-def Constant.withinBudget (c : Constant) : Bool :=
-  c.info.withinCounts && c.sharing.size ≤ countLimit && c.refs.size ≤ countLimit &&
+def Constant.withinBudget (c : Constant) (maxSharing : Nat := countLimit) : Bool :=
+  c.info.withinCounts && c.sharing.size ≤ maxSharing && c.refs.size ≤ countLimit &&
     c.univs.size ≤ countLimit &&
     (c.info.exprs ++ c.sharing.toList).all Expr.withinBudget
 
