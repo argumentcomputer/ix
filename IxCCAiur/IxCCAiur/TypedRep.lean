@@ -214,7 +214,7 @@ def repOf (P : Program) (cert : ShapeCert) (feat : Features) : Shape → Rep
 private def dataCanReach (cert : ShapeCert) (P : Program) (feat : Features)
     (start target : Nat) : Bool := Id.run do
   if start == target then return true
-  let mut visited : Std.HashSet Nat := ({} : Std.HashSet Nat).insert start
+  let mut visited : IxCC.Src.NatSet := IxCC.Src.NatSet.insert .leaf start
   let mut stack : List Nat := [start]
   for _ in [0:(cert.datas.length + 1)] do
     match stack with
@@ -228,7 +228,7 @@ private def dataCanReach (cert : ShapeCert) (P : Program) (feat : Features)
             | .data next =>
               if next == target then return true
               if !visited.contains next then
-                visited := visited.insert next
+                visited := IxCC.Src.NatSet.insert visited next
                 stack := next :: stack
             | _ => pure ()
   return false
@@ -294,14 +294,14 @@ private def isCyclicPtrData (P : Program) (cert : ShapeCert) (feat : Features) (
 
 /-- Bounded word width of `DataDecl` `d` treating pointer-boxed cyclic data types as 1 column. -/
 private def postCyclicWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → Std.HashSet Nat → Nat → Nat
+    Nat → IxCC.Src.NatSet → Nat → Nat
   | 0, _, _ => 1
   | fuel + 1, seen, d =>
     if seen.contains d || isCyclicPtrData P cert feat d then 1
     else match cert.data? d with
     | none => 1
     | some D =>
-      let seen' := seen.insert d
+      let seen' := IxCC.Src.NatSet.insert seen d
       let tagW := if D.ctors.length ≤ 1 then 0 else 1
       let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
         if acc > 12 then acc
@@ -323,14 +323,14 @@ private def postCyclicWidthAux (cert : ShapeCert) (P : Program) (feat : Features
 /-- Whether `DataDecl` `d` transitively holds an `.obj` or pointer-boxed cyclic `.data` field
 (provably `false` for pointer-free structs like `DigestWords`, `SplitQuad`, `QuotRem`). -/
 private def dataHasPtrFieldAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → Std.HashSet Nat → Nat → Bool
+    Nat → IxCC.Src.NatSet → Nat → Bool
   | 0, _, _ => false
   | fuel + 1, seen, d =>
     if seen.contains d then false
     else match cert.data? d with
     | none => false
     | some D =>
-      let seen' := seen.insert d
+      let seen' := IxCC.Src.NatSet.insert seen d
       D.ctors.any fun (_, fl) =>
         fl.any fun sh =>
           match repOf P cert feat sh with
@@ -354,9 +354,9 @@ def dataIsPtr (P : Program) (cert : ShapeCert) (feat : Features) (d : Nat) : Boo
     if isIntrinsicListDecl P cert feat d D || isIntrinsicDigestDecl P cert feat D then false
     else if dataIsCyclic P cert feat d then true
     else
-      let w := postCyclicWidthAux cert P feat 4 {} d
+      let w := postCyclicWidthAux cert P feat 4 .leaf d
       if D.ctors.length ≥ 2 then decide (w > 3)
-      else decide (w ≥ 3) && dataHasPtrFieldAux cert P feat 4 {} d
+      else decide (w ≥ 3) && dataHasPtrFieldAux cert P feat 4 .leaf d
 
 /-- The Formal Aiur type of a `Rep` under `(P, cert, feat)` (using `&D<d>` when `dataIsPtr`). -/
 def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
@@ -367,14 +367,14 @@ def Rep.aiurTyOf (P : Program) (cert : ShapeCert) (feat : Features) : Rep → Ty
 
 /-- Bounded, cycle-safe unboxed word width of `DataDecl` `d`, short-circuiting above `12`. -/
 private def dataWordWidthAux (cert : ShapeCert) (P : Program) (feat : Features) :
-    Nat → Std.HashSet Nat → Nat → Nat
+    Nat → IxCC.Src.NatSet → Nat → Nat
   | 0, _, _ => 1
   | fuel + 1, seen, d =>
     if seen.contains d then 1
     else match cert.data? d with
     | none => 1
     | some D =>
-      let seen' := seen.insert d
+      let seen' := IxCC.Src.NatSet.insert seen d
       let tagW := if D.ctors.length ≤ 1 then 0 else 1
       let maxArm := D.ctors.foldl (init := 0) fun acc (_, fl) =>
         if acc > 12 then acc
@@ -412,7 +412,7 @@ def dataFieldNeedsPtr (P : Program) (cert : ShapeCert) (feat : Features)
           else if nCtors ≥ 2 then 4
           else 0
         thresh > 0 &&
-          dataWordWidthAux cert P feat 4 (({} : Std.HashSet Nat).insert owner) d' > thresh
+          dataWordWidthAux cert P feat 4 (IxCC.Src.NatSet.insert .leaf owner) d' > thresh
   | _ => false
 
 /-! ## Library Linking Tiers -/
