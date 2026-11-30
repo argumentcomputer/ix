@@ -1363,6 +1363,8 @@ structure FaithWithK (Recs : Prop) (Words : Prop) (Kinds : CId → Prop) (p : Pr
   lvls : ∀ c, S c → lvlsOf p c = (lpsOf c).length
   nodup : ∀ c, S c → (lpsOf c).Nodup
   noCsimp : ∀ c g us thm, S c → p.table.resolveOf c ≠ some (.csimp g us thm)
+  /-- no array entry (lane `src-prims`'s rule F6a; its grounding, `ArrayFires`, is lane W7's) -/
+  noArr : ∀ c b thm, S c → p.table.resolveOf c ≠ some (.arr b thm)
   /-- the word entries of `S` (`NoWord`: none, in every family landed before step W; the word
   family: their checked facts) -/
   words : Words

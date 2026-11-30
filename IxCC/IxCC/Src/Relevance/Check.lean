@@ -1035,14 +1035,16 @@ def headReadsWith (decl? : CId → Option Decl) (resolve? : CId → Option Resol
     | _ => true
   | .prim _, _ => true
   | .word .., _ => true
+  | .arr _ b, i => b.reads i
 
 /-- The special head `c` is, as SrcEval's δ dispatches it (`evalConst`, E8): a
-`prim`, `word` or `case` entry, else a constructor, recursor or quotient
+`prim`, `word`, `arr` or `case` entry, else a constructor, recursor or quotient
 declaration. -/
 def specialHead? (p : Program) (c : CId) : Option Head :=
   match p.table.resolveOf c with
   | some (.prim op) => some (.prim op)
   | some (.word w op _) => some (.word w op)
+  | some (.arr b _) => some (.arr c b)
   | some (.case _) => some (.cases c)
   | some _ => none
   | none =>
@@ -1073,6 +1075,7 @@ def headArityOf (p : Program) : Head → Nat
     | _ => 0
   | .prim op => op.arity
   | .word _ op => op.arity
+  | .arr _ b => b.arity
 
 /-- What special head `h` (the run behaviour of `c`) reads at argument `i`:
 `headReadsWith`, except a constructor field dropped at every instance, which a
@@ -1115,6 +1118,7 @@ def headName : Head → String
   | .cases _ => "its case entry (the recursor's dispatch)"
   | .prim op => s!"the primitive Nat.{op.name}"
   | .word w op => s!"the word operation {op.leanName w}"
+  | .arr _ b => s!"the array primitive {b.leanName}"
 
 /-- Who reads argument `i` of special head `h`: the head, or (at or past its
 arity) the value it fires to. -/

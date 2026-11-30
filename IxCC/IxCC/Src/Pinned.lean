@@ -372,6 +372,64 @@ def wordPinOf (kind name : String) : Option Nat :=
 #guard Pins.fixed.wordOps.length == 68 && wordTableRows.length == 79
 #guard PrimOp.all.all fun op => (Pins.fixed.prim? op).map (addrNat ∘ addrOfNat) == Pins.fixed.prim? op
 
+/-- `arr-type`, `arr-ctor`, `arr` and `arr-part` rows of `src-tables.tsv` (lane `src-prims`): kind,
+name and address. The array constants have no kernel role, so ingress always takes these
+(`ArrPins.fixed`). `Array.mkEmpty` is not a row: it has `Array.emptyWithCapacity`'s content, so
+its address. -/
+def arrTableRows : List (String × String × String) :=
+  [ ("arr-type", "List", "487a90b33c7dcd5f3434aa04338e1a5b290552cbe922eeb59b025b1dcdbf5de0"),
+    ("arr-type", "Array", "1a31b4f2797c86158ebf5401b11364b35cb1058ce4b0be81a29f167da2d1c06f"),
+    ("arr-type", "ByteArray", "6b445a78e86e8fce5ebf9cfd88f6e29ad42fabb3ff7d1c330e1bb67c5cabf817"),
+    ("arr-ctor", "List.nil", "acc4102c8c32f222b755f3f15b5046484ca98618da9a4932143a9711786818fa"),
+    ("arr-ctor", "List.cons", "63cc7dc0943c85e1d79b41c5ca23cbb5e080b67aec17e5c6bfca4fd0073e01ab"),
+    ("arr-ctor", "Array.mk", "c356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2"),
+    ("arr-ctor", "ByteArray.mk",
+      "7b9e02fc85465ac6a3f62c910e4f4d21a95543e0b552dc3c4614e1b2a1363ec9"),
+    ("arr", "Array.emptyWithCapacity",
+      "d27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450"),
+    ("arr", "Array.replicate", "b5007e8f8936a156899d14a083a8406ee2652a6a4a529d1336399f90f57a4086"),
+    ("arr", "Array.size", "981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324"),
+    ("arr", "Array.getInternal",
+      "82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725"),
+    ("arr", "Array.set", "c1999b81eba0e71a0ffd0507d82d372353a7232d3e05d04eeb0b28798d6cbdbc"),
+    ("arr", "Array.push", "b5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1"),
+    ("arr", "Array.pop", "d0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe"),
+    ("arr", "ByteArray.emptyWithCapacity",
+      "15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6"),
+    ("arr", "ByteArray.size", "bbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb"),
+    ("arr", "ByteArray.get", "5b984a8c14903ae52470346077d73b1d72be44214273f284f6ba7f288d62216b"),
+    ("arr", "ByteArray.set", "ac24641561b9caedc194238770bdae323f0026f68492de75ffee6c4fb6378a80"),
+    ("arr", "ByteArray.push", "1470babb7696bcd82315672578fcf74412b3e539884e0b1b0ebb5250805a8c9e"),
+    ("arr", "ByteArray.append",
+      "9a917c3c920bb198b83b7d8f340c55777345444636e70aeeebc3a337153c3029"),
+    ("arr-part", "List.length", "4e86835f8ec37d0ed6edd9037f45d80d2a15034ed691eb71d8d661f6eea83b8f"),
+    ("arr-part", "List.concat", "edfad99820172f098102f6f052e869846802415cb4945e7ade00b76ca0665c22"),
+    ("arr-part", "List.set", "b96681cb5af57d060aa275332caca920408e675d27fe3716b1fa1ab7a8b3cf94"),
+    ("arr-part", "List.dropLast",
+      "e8f9a98cfc2d2442c71ba70d09bb45a4079b44bf3111e74f9e96758468a688ce"),
+    ("arr-part", "List.replicate",
+      "29622397e805830308e2717f8b0e69c51d29621bb55ab73a7f1bff9a863b5e42"),
+    ("arr-part", "List.append", "3592ca0eb5c75d177cee1babcdcbbb4f4e8708a3618d70f92bdcae21306a7d54"),
+    ("arr-part", "And", "4f492a94b0f892cedcc49d2c0d632bb50febf6fd78e7c0a688610198cc148e31") ]
+
+/-- The array rows give exactly `Pins.fixed.arr`. -/
+def arrPinOf (kind name : String) : Option Nat :=
+  (arrTableRows.find? fun (k, n, _) => k == kind && n == name).map (addrNat ∘ addr ∘ (·.2.2))
+#guard [Pins.fixed.arr.listType, Pins.fixed.arr.arrayType, Pins.fixed.arr.byteArrayType] ==
+  ["List", "Array", "ByteArray"].map (arrPinOf "arr-type")
+#guard [Pins.fixed.arr.listNil, Pins.fixed.arr.listCons, Pins.fixed.arr.arrayMk,
+    Pins.fixed.arr.byteArrayMk] ==
+  ["List.nil", "List.cons", "Array.mk", "ByteArray.mk"].map (arrPinOf "arr-ctor")
+#guard Pins.fixed.arr.consts == ArrConst.all.filterMap fun b => (arrPinOf "arr" b.leanName).map (b, ·)
+#guard [Pins.fixed.arr.listLength, Pins.fixed.arr.listConcat, Pins.fixed.arr.listSet,
+    Pins.fixed.arr.listDropLast, Pins.fixed.arr.listReplicate, Pins.fixed.arr.listAppend,
+    Pins.fixed.arr.and] ==
+  ["List.length", "List.concat", "List.set", "List.dropLast", "List.replicate", "List.append",
+    "And"].map (arrPinOf "arr-part")
+#guard Pins.fixed.arr.consts.length == ArrConst.all.length && arrTableRows.length == 27
+#guard [Pins.fixed.arr.listNil, Pins.fixed.arr.listCons] ==
+  ["List.nil", "List.cons"].map (some ∘ addrNat ∘ constAddr)
+
 /-! ## Pins from a role binding
 
 The stated mapping from the certified kernel's roles (`Ix.Kernel.Role`, role
@@ -454,7 +512,9 @@ def known (p : Program) : Known :=
     boolFalse := at_ pins.boolFalse, eq := at_ pins.eq, decIsFalse := at_ pins.decIsFalse
     decIsTrue := at_ pins.decIsTrue
     wordCtors := pins.wordCtors.filterMap fun (w, n) => (p.lookup (addrOfNat n)).map (w, ·)
-    bitVecOfFin := at_ pins.bitVecOfFin, finMk := at_ pins.finMk, pins }
+    bitVecOfFin := at_ pins.bitVecOfFin, finMk := at_ pins.finMk
+    listNil := at_ pins.arr.listNil, listCons := at_ pins.arr.listCons
+    arrayMk := at_ pins.arr.arrayMk, byteArrayMk := at_ pins.arr.byteArrayMk, pins }
 
 theorem known_pins (p : Program) : (known p).pins = p.known.pins := rfl
 
@@ -478,7 +538,9 @@ def knownOk (p : Program) : Bool :=
   knownAt p pins.boolFalse k.boolFalse && knownAt p pins.eq k.eq &&
   knownAt p pins.decIsFalse k.decIsFalse && knownAt p pins.decIsTrue k.decIsTrue &&
   knownAt p pins.bitVecOfFin k.bitVecOfFin && knownAt p pins.finMk k.finMk &&
-  k.wordCtors.all (fun (w, c) => knownAt p (pins.wordCtors.lookup w) (some c))
+  k.wordCtors.all (fun (w, c) => knownAt p (pins.wordCtors.lookup w) (some c)) &&
+  knownAt p pins.arr.listNil k.listNil && knownAt p pins.arr.listCons k.listCons &&
+  knownAt p pins.arr.arrayMk k.arrayMk && knownAt p pins.arr.byteArrayMk k.byteArrayMk
 
 /-! ## Hardware 64-bit limb primitive pins (`IxCC.BigNat.LimbOps`)
 

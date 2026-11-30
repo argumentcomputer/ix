@@ -208,6 +208,7 @@ theorem case_evalConst : CaseEvalConst p ann ch := by
       cases hst with
       | prim hres => exact hseenPrim _
       | word hres => exact hseenWord _ _ _ hres
+      | arr hres => exact hseen _ (by simp [specialHead?, hres]) rfl
       | csimp hres => exact (hcsimp _ _ _ hres).1
       | eqn hres =>
         exact (hbody (.eqn c) _ (by simp [Program.runtimeKeys, hres])
@@ -267,6 +268,9 @@ theorem case_evalConst : CaseEvalConst p ann ch := by
           obtain ⟨hl, hw⟩ := hpost _ (Step.eqn hres) v hv
           exact ⟨hl, fun _ => hw (hbody (.eqn c) body (by simp [Program.runtimeKeys, hres])
             (by simp [Program.termOf, hres])).2⟩
+      | arr b thm =>
+        simp only [hres] at hv
+        exact hhead (.arr c b) rfl (Step.arr hres) hv
       | case r =>
         simp only [hres] at hv
         exact hhead (.cases c) rfl (Step.case hres) hv

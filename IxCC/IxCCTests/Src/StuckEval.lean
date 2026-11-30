@@ -139,6 +139,7 @@ partial def evalConst (p : Program) (k : Nat) (ls : Levels) (c : CId) : Out Valu
   match p.table.resolveOf c with
   | some (.prim op) => headValue p k ls (.prim op)
   | some (.word w op _) => headValue p k ls (.word w op)
+  | some (.arr b _) => headValue p k ls (.arr c b)
   | some (.csimp g vs _) =>
     match k with
     | 0 => .error .timeout
@@ -287,6 +288,12 @@ partial def fire (p : Program) (k : Nat) (h : Head) (ls : Levels) (args : List S
     match p.wordValue w op vs with
     | .ok v => .ok v
     | _ => stuck (.malformed "word operation on arguments that are not words")
+  | .arr _ b => do
+    let vs ← forceAll p k (pickArgs b.vals args)
+    match p.arrValue b ls args vs with
+    | .ok v => .ok v
+    | .trap => .error .trap
+    | _ => stuck (.malformed "array primitive on arguments that are not arrays")
 
 partial def force (p : Program) (k : Nat) : Slot → Out Value
   | .val v => .ok v

@@ -599,6 +599,7 @@ def tableConstants (p : Program) : List CId :=
     | some (.eqn thm _) => [c, thm]
     | some (.csimp g _ thm) => [c, g, thm]
     | some (.word _ _ thm) => [c, thm]
+    | some (.arr _ thm) => [c, thm]
     | some (.case r) => [c, r]
     | some (.prim _) => [c]
     | none => []
@@ -607,7 +608,8 @@ def tableConstants (p : Program) : List CId :=
 def tableTheorems (p : Program) : List CId :=
   (List.range p.size).flatMap fun c =>
     match p.table.resolveOf c with
-    | some (.eqn thm _) | some (.csimp _ _ thm) | some (.word _ _ thm) => [thm]
+    | some (.eqn thm _) | some (.csimp _ _ thm) | some (.word _ _ thm)
+    | some (.arr _ thm) => [thm]
     | _ => []
 
 /-- Run a check on every `CId` in a list (structural for clean soundness proofs). -/
