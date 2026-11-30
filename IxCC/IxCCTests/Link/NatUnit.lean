@@ -120,12 +120,35 @@ def witness (unitDir closure equations : System.FilePath) (root : String) : IO U
       IO.println s!"runLinked: declined: {e.render}"
       return 3
 
+/-- `nat-unit write DIR OUT`: produce the image from `DIR`'s closure, write its canonical bytes to `OUT`
+(the input of `tests-nat-unit`), its digest to `OUT.blake3` and the BLAKE3 of each library source
+(`librarySources`, read from the current directory, the IxCC package) to `OUT.sources`, check that they decode back to the same bytes, print the digest. -/
+def write (dir out : System.FilePath) : IO UInt32 := do
+  let img ← loadImage dir
+  let b := img.bytes
+  IO.FS.writeBinFile out b
+  IO.FS.writeFile (out.toString ++ ".blake3") (img.digest.toHex ++ "\n")
+  -- the library sources the closure was frozen from (run from the IxCC package directory)
+  let mut manifest := ""
+  for p in librarySources do
+    manifest := manifest ++ s!"{(Ixon.Address.blake3 (← IO.FS.readBinFile p)).toHex}  {p}\n"
+  IO.FS.writeFile (out.toString ++ ".sources") manifest
+  match UnitImage.decode b with
+  | .ok img2 =>
+    let same := img2.bytes.data == b.data
+    IO.println s!"wrote {out}: {b.size} bytes, BLAKE3 {img.digest.toHex}; decodes back identically: {same}"
+    return if same then 0 else 1
+  | .error e =>
+    IO.println s!"wrote {out}, but it does not decode: {e}"
+    return 1
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["digest", dir] => digest dir
+  | ["write", dir, out] => write dir out
   | ["witness", unitDir, closure, equations, root] => witness unitDir closure equations root
   | _ =>
-    IO.println "usage: nat-unit digest DIR | nat-unit witness UNITDIR CLOSURE EQUATIONS ROOT"
+    IO.println "usage: nat-unit digest DIR | nat-unit write DIR OUT | nat-unit witness UNITDIR CLOSURE EQUATIONS ROOT"
     return 2
 
 end IxCCTests.Link.NatUnit

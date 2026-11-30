@@ -415,3 +415,8 @@ lean_exe «refreeze-ixon» where
 closure, check it is reproducible, print its BLAKE3 digest, link it and run entries at `Fir`. -/
 lean_exe «nat-unit» where
   root := `IxCCTests.Link.NatUnit
+
+/- The differential as the test of the `Nat` unit's two hypotheses (`NatLib.Spec`, `NatLib.TotalBig`):
+`tests-bignat-nativediff`'s cases on the unit's image at `Fir`, plain and instrumented. -/
+lean_exe «tests-nat-unit» where
+  root := `IxCCTests.Link.SpecDiff

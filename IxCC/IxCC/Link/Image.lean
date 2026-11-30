@@ -224,6 +224,290 @@ def putProgram (P : Fir.Program) : PutM Unit := do
   putList putLamCtorInfo P.ctors
   putKnown P.known
 
+/-! ## Strict decoder
+
+The inverse of the encoders above, used to read an image back (`UnitImage.decode`). Every reader
+recursing into a nested value takes a fuel bounded by the input's size (each nested value consumes at
+least one byte), so all of them are structurally recursive. `UnitImage.decode` re-encodes what it read
+and refuses unless the bytes are identical, so only canonical bytes are accepted. -/
+
+open IxCC.Ixon (GetM getU8 getBytes)
+
+def getNatAux : Nat → Nat → Nat → GetM Nat
+  | 0, _, _ => throw "nat-unit: natural too long"
+  | fuel + 1, shift, acc => do
+    let b ← getU8
+    let v := acc + (b.toNat % 128) * 2 ^ shift
+    if b.toNat < 128 then
+      if b.toNat == 0 && shift > 0 then throw "nat-unit: non-minimal natural" else pure v
+    else getNatAux fuel (shift + 7) v
+
+def getNat : GetM Nat := do
+  let st ← get
+  getNatAux (st.bytes.size - st.idx + 1) 0 0
+
+def getBool : GetM Bool := do
+  match (← getU8).toNat with
+  | 0 => pure false
+  | 1 => pure true
+  | t => throw s!"nat-unit: bad Bool {t}"
+
+def getString : GetM String := do
+  let n ← getNat
+  let b ← getBytes n
+  match String.fromUTF8? b with
+  | some s => pure s
+  | none => throw "nat-unit: bad UTF-8"
+
+def getListN {α : Type} (g : GetM α) : Nat → GetM (List α)
+  | 0 => pure []
+  | n + 1 => do
+    let x ← g
+    let xs ← getListN g n
+    pure (x :: xs)
+
+def getList {α : Type} (g : GetM α) : GetM (List α) := do
+  getListN g (← getNat)
+
+def getOption {α : Type} (g : GetM α) : GetM (Option α) := do
+  match (← getU8).toNat with
+  | 0 => pure none
+  | 1 => some <$> g
+  | t => throw s!"nat-unit: bad Option {t}"
+
+def widthOfCode : Nat → GetM Src.Width
+  | 0 => pure .w8 | 1 => pure .w16 | 2 => pure .w32 | 3 => pure .w64
+  | t => throw s!"nat-unit: bad width {t}"
+
+def getWordOp : GetM Src.WordOp := do
+  match ← getNat with
+  | 0 => pure .add | 1 => pure .sub | 2 => pure .mul | 3 => pure .div | 4 => pure .mod
+  | 5 => pure .land | 6 => pure .lor | 7 => pure .xor | 8 => pure .shiftLeft
+  | 9 => pure .shiftRight | 10 => pure .complement | 11 => pure .neg | 12 => pure .decEq
+  | 13 => pure .decLt | 14 => pure .decLe | 15 => pure .ofNat | 16 => pure .toNat
+  | 17 => return .convert (← widthOfCode (← getNat))
+  | 18 => pure .clz64 | 19 => pure .mulWideLo | 20 => pure .mulWideHi | 21 => pure .divWideQ
+  | 22 => pure .divWideR | 23 => pure .addCarryLo | 24 => pure .addCarryOut
+  | 25 => pure .subBorrowLo | 26 => pure .subBorrowOut
+  | t => throw s!"nat-unit: bad word operation {t}"
+
+def primOpOfCode : Nat → GetM Src.PrimOp
+  | 0 => pure .add | 1 => pure .sub | 2 => pure .mul | 3 => pure .div | 4 => pure .mod
+  | 5 => pure .pow | 6 => pure .gcd | 7 => pure .beq | 8 => pure .ble | 9 => pure .land
+  | 10 => pure .lor | 11 => pure .xor | 12 => pure .shiftLeft | 13 => pure .shiftRight
+  | 14 => pure .pred
+  | t => throw s!"nat-unit: bad primitive operation {t}"
+
+def getHead : GetM Src.Head := do
+  match ← getNat with
+  | 0 => return .ctor (← getNat)
+  | 1 => return .quotMk (← getNat)
+  | 2 => return .quotLift (← getNat)
+  | 3 => return .recr (← getNat)
+  | 4 => return .cases (← getNat)
+  | 5 => return .prim (← primOpOfCode (← getNat))
+  | 6 => do
+    let w ← widthOfCode (← getNat)
+    return .word w (← getWordOp)
+  | t => throw s!"nat-unit: bad head {t}"
+
+def getProfile : GetM Src.Profile := getList getBool
+
+mutual
+
+def getCtorKey : Nat → GetM CtorKey
+  | 0 => throw "nat-unit: key too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => return .src (← getNat)
+    | 1 => do
+      let g ← getGKey f
+      return .clo g (← getNat)
+    | 2 => pure .arr
+    | t => throw s!"nat-unit: bad constructor key {t}"
+
+def getGKey : Nat → GetM GKey
+  | 0 => throw "nat-unit: key too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => do let c ← getNat; return .const c (← getProfile)
+    | 1 => do let c ← getNat; return .byName c (← getProfile)
+    | 2 => do let c ← getNat; return .recStar c (← getProfile)
+    | 3 => do let h ← getHead; return .wrapper h (← getProfile)
+    | 4 => do let g ← getGKey f; return .spec g (← getArgKeys f)
+    | 5 => do let g ← getGKey f; return .worker g (← getList getBool)
+    | 6 => do let g ← getGKey f; return .lam g (← getList getNat)
+    | 7 => return .dispatch (← getNat)
+    | 8 => do let g ← getGKey f; return .entry g (← getNat)
+    | t => throw s!"nat-unit: bad global key {t}"
+
+def getArgKey : Nat → GetM ArgKey
+  | 0 => throw "nat-unit: key too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => return .glob (← getGKey f)
+    | 1 => do let c ← getCtorKey f; return .con c (← getArgKeys f)
+    | 2 => return .lit (← getNat)
+    | 3 => return .hole (← getNat)
+    | t => throw s!"nat-unit: bad argument key {t}"
+
+def getArgKeys : Nat → GetM (List ArgKey)
+  | 0 => throw "nat-unit: key too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => pure []
+    | 1 => do let a ← getArgKey f; return a :: (← getArgKeys f)
+    | t => throw s!"nat-unit: bad argument key list {t}"
+
+end
+
+def getPrim : GetM Lam.Prim := do
+  match ← getNat with
+  | 0 => pure .natAdd | 1 => pure .natSub | 2 => pure .natMul | 3 => pure .natDiv
+  | 4 => pure .natMod | 5 => pure .natPow | 6 => pure .natGcd | 7 => pure .natBeq
+  | 8 => pure .natBle | 9 => pure .natLand | 10 => pure .natLor | 11 => pure .natXor
+  | 12 => pure .natShl | 13 => pure .natShr | 14 => pure .natPred | 15 => pure .natBlt
+  | 16 => do
+    let w ← widthOfCode (← getNat)
+    return .word w (← getWordOp)
+  | 17 => do
+    let arrOps : List Src.ArrOp := [.empty, .replicate, .size, .get, .set, .push, .pop, .append,
+      .extract, .copySlice, .ofList, .toList]
+    match arrOps[← getNat]? with
+    | some op => pure (.arr op)
+    | none => throw "nat-unit: bad array operation"
+  | t => throw s!"nat-unit: bad primitive {t}"
+
+def getLit : GetM Lam.Lit := do
+  match ← getNat with
+  | 0 => return .nat (← getNat)
+  | 1 => return .str (← getString)
+  | t => throw s!"nat-unit: bad literal {t}"
+
+def getKind : GetM Own.Kind := do
+  match ← getNat with
+  | 0 => pure .shared
+  | 1 => return .unique (← getBool)
+  | 2 => pure .region
+  | t => throw s!"nat-unit: bad kind {t}"
+
+def getRep : GetM Fir.Rep := do
+  match ← getNat with
+  | 0 => pure .obj | 1 => pure .tobj | 2 => pure .word | 3 => pure .erased
+  | t => throw s!"nat-unit: bad representation {t}"
+
+def getCtorInfo (fuel : Nat) : GetM Fir.CtorInfo := do
+  let key ← getCtorKey fuel
+  let tag ← getNat
+  let nobj ← getNat
+  let nscalar ← getNat
+  let fieldKinds ← getList getKind
+  return { key, tag, nobj, nscalar, fieldKinds }
+
+def getArg : GetM Fir.Arg := do
+  match ← getNat with
+  | 0 => return .var (← getNat)
+  | 1 => return .lit (← getLit)
+  | 2 => pure .erased
+  | t => throw s!"nat-unit: bad argument {t}"
+
+def getRhs (fuel : Nat) : GetM Fir.Rhs := do
+  match ← getNat with
+  | 0 => return .arg (← getArg)
+  | 1 => do let c ← getCtorInfo fuel; return .ctor c (← getList getArg)
+  | 2 => do let x ← getNat; let c ← getCtorKey fuel; return .proj x c (← getNat)
+  | 3 => do let op ← getPrim; return .prim op (← getList getArg)
+  | 4 => do let f ← getNat; return .call f (← getList getArg)
+  | t => throw s!"nat-unit: bad right-hand side {t}"
+
+mutual
+
+def getCode : Nat → GetM Fir.Code
+  | 0 => throw "nat-unit: code too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => do let x ← getNat; let r ← getRhs f; return .bind x r (← getCode f)
+    | 1 => do
+      let j ← getNat
+      let ps ← getList getNat
+      let r ← getBool
+      let b ← getCode f
+      return .jp j ps r b (← getCode f)
+    | 2 => do let j ← getNat; return .jmp j (← getList getArg)
+    | 3 => do let x ← getNat; let alts ← getAlts f; return .case x alts (← getOptCode f)
+    | 4 => return .ret (← getArg)
+    | 5 => do let g ← getNat; return .tcall g (← getList getArg)
+    | 6 => pure .trap
+    | t => throw s!"nat-unit: bad code {t}"
+
+def getAlts : Nat → GetM (List Fir.Alt)
+  | 0 => throw "nat-unit: code too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => pure []
+    | 1 => do
+      let key ← getCtorKey f
+      let b ← getCode f
+      return .mk key b :: (← getAlts f)
+    | t => throw s!"nat-unit: bad alternatives {t}"
+
+def getOptCode : Nat → GetM (Option Fir.Code)
+  | 0 => throw "nat-unit: code too deep"
+  | f + 1 => do
+    match ← getNat with
+    | 0 => pure none
+    | 1 => return some (← getCode f)
+    | t => throw s!"nat-unit: bad default {t}"
+
+end
+
+def getMode {α : Type} (ofCode? : UInt8 → Option α) (what : String) : GetM α := do
+  let n ← getNat
+  match (if n < 256 then ofCode? n.toUInt8 else none) with
+  | some m => pure m
+  | none => throw s!"nat-unit: bad {what} {n}"
+
+def getFun (fuel : Nat) : GetM Fir.Fun := do
+  let key ← getGKey fuel
+  let params ← getList do let x ← getNat; return (x, ← getRep)
+  let body ← getCode fuel
+  let result ← getMode _root_.Ixon.ResultMode.ofCode? "result mode"
+  let contracts ← getList (getMode _root_.Ixon.BinderMode.ofCode? "binder mode")
+  let letContracts ← getList do
+    let x ← getNat
+    return (x, ← getMode _root_.Ixon.LetMode.ofCode? "let mode")
+  let vars ← getNat
+  let joins ← getNat
+  return { key, params, body, result, contracts, letContracts, vars, joins }
+
+def getLamCtorInfo (fuel : Nat) : GetM Lam.CtorInfo := do
+  let key ← getCtorKey fuel
+  let tag ← getNat
+  return { key, tag, arity := ← getNat }
+
+def getKnown (fuel : Nat) : GetM Lam.Known := do
+  let natZero ← getOption (getCtorKey fuel)
+  let natSucc ← getOption (getCtorKey fuel)
+  let boolFalse ← getOption (getCtorKey fuel)
+  let boolTrue ← getOption (getCtorKey fuel)
+  return { natZero, natSucc, boolFalse, boolTrue }
+
+def getProgram (fuel : Nat) : GetM Fir.Program := do
+  let size ← getNat
+  let funs ← getList do let f ← getNat; return (f, ← getFun fuel)
+  let exports ← getList getNat
+  let ctors ← getList (getLamCtorInfo fuel)
+  let known ← getKnown fuel
+  return { funs := Src.NatMap.ofList funs, size, exports, ctors, known }
+
+/-- An image's parts, read back from `fuel`-bounded input. -/
+def getImageParts (fuel : Nat) : GetM (Fir.Program × List (Lam.Prim × Fir.FunId)) := do
+  let tag ← getString
+  unless tag == formatTag do throw s!"nat-unit: format {tag}, expected {formatTag}"
+  let prog ← getProgram fuel
+  let entries ← getList do let op ← getPrim; return (op, ← getNat)
+  return (prog, entries)
+
 end IxCC.Link.Image
 
 namespace IxCC.Link
@@ -250,6 +534,14 @@ def bytes (u : UnitImage) : ByteArray :=
 
 /-- **The digest** of an image: pure BLAKE3 of its canonical bytes. -/
 def digest (u : UnitImage) : Ixon.Address := Ixon.Address.blake3 u.bytes
+
+/-- **Strict decoding**: the bytes are read back (`Image.getImage`, full consumption) and must be
+exactly the canonical bytes of what they decode to; anything else is refused. -/
+def decode (b : ByteArray) : Except String UnitImage := do
+  let (prog, entries) ← Ixon.runGet (Image.getImageParts b.size) b
+  let u : UnitImage := { prog, entries }
+  unless u.bytes.data == b.data do throw "nat-unit: the bytes are not the canonical bytes of their image"
+  return u
 
 end UnitImage
 

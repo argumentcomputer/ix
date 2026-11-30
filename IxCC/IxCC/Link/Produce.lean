@@ -28,6 +28,15 @@ def entriesOf (exports : List Fir.FunId) : List (Lam.Prim × Fir.FunId) :=
     | some i => exports[i]?.map (op, ·)
     | none => none
 
+/-- The files the library's closure is frozen from, relative to the IxCC package: `NatEntry` and its
+import closure, and the toolchain. A change to any of them makes the committed image stale
+(`tests-nat-unit --sources` fails until `nat-unit write` regenerates it). -/
+def librarySources : List String :=
+  [ "lean-toolchain", "IxCC/BigNat/NatEntry.lean", "IxCC/Nat/Rep.lean", "IxCC/BigNat.lean"
+  , "IxCC/BigNat/LimbOps.lean", "IxCC/BigNat/Basic.lean", "IxCC/BigNat/Linear.lean"
+  , "IxCC/BigNat/Toom3.lean", "IxCC/BigNat/Mul.lean", "IxCC/BigNat/InvDiv.lean"
+  , "IxCC/BigNat/Div.lean", "IxCC/BigNat/Lehmer.lean", "IxCC/BigNat/GcdConv.lean" ]
+
 /-- **The unit's image** from the library's closure and its equations. -/
 def produceImage (closure : ByteArray) (equations : Lean.Json) : Except String UnitImage := do
   let roots := BigNat.NatEntry.entryConstNames
