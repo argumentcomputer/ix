@@ -1672,6 +1672,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
             cases optB with
             | none => exact nomatch (SilentM.ok.inj hout)
             | some sb =>
+              dsimp only at hout
               split at hout
               · obtain rfl := Option.some.inj (SilentM.ok.inj hout); exact constsResolve_mkIntExpr hIs _
               · split at hout
@@ -1711,6 +1712,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
             cases optN with
             | none => exact nomatch (SilentM.ok.inj hout)
             | some n =>
+              dsimp only at hout
               split at hout
               · split at hout
                 · obtain rfl := Option.some.inj (SilentM.ok.inj hout); exact constsResolve_mkIntExpr hIs _

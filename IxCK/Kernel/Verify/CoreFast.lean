@@ -2639,7 +2639,7 @@ private theorem step_reducePrimBin2 (hag : EnvAgree final limit env)
               by_cases heq : primBytesEq s₁.toByteArray.data.toList s₂.toByteArray.data.toList = true
               · rw [if_pos heq] at h
                 obtain rfl := Option.some.inj (SilentM.ok.inj h)
-                have hsEq : s₁ = s₂ := (primBytesEq_eq s₁ s₂).mp heq
+                have hsEq : s₁ = s₂ := beq_iff_eq.mp (primBytesEq_eq s₁ s₂ ▸ heq)
                 subst hsEq
                 exact .trans (.appFn (.appArg (exprAsStrLit?_eq_some hs1 ▸ ih.whnf d a wa hwa)))
                   (.trans (.appArg (exprAsStrLit?_eq_some hs2 ▸ ih.whnf d b wb hwb))
@@ -2717,12 +2717,12 @@ private theorem step_reducePrimTri3 (hag : EnvAgree final limit env)
                   | none => exact nomatch h
                   | some rVal =>
                     obtain rfl := Option.some.inj (SilentM.ok.inj h)
-                    have hult := primBitVecUlt_eq w l rVal
                     have hif : (if primBitVecUlt w l rVal then (boolTrueName : Key md) else boolFalseName) =
                         (if l % 2 ^ w < rVal % 2 ^ w then boolTrueName else boolFalseName) := by
+                      rw [primBitVecUlt_eq w l rVal]
                       by_cases hlt : l % 2 ^ w < rVal % 2 ^ w
-                      · rw [if_pos (hult.mpr hlt), if_pos hlt]
-                      · rw [if_neg (fun hb => hlt (hult.mp hb)), if_neg hlt]
+                      · rw [if_pos (decide_eq_true hlt), if_pos hlt]
+                      · rw [if_neg (by rw [decide_eq_false hlt]; decide), if_neg hlt]
                     rw [hif]
                     exact .trans (.appFn (.appFn (.appArg (ih.extractNat d a w hnat ha))))
                       (.trans (.appFn (.appArg (ih.extractBvOfNat d w b l hnat hb)))

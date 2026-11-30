@@ -1176,13 +1176,13 @@ theorem constsResolve_mkIntExpr {env : Env md} (h : intCtorsSupported env = true
     (s : SignedNat) : (mkIntExpr (md := md) s).constsResolve env = true := by
   unfold intCtorsSupported at h
   simp only [Bool.and_eq_true] at h
-  have hnl := constsResolve_natLit_expr h.1.1
+  obtain ⟨hn, hnz, hns⟩ := constsResolve_natLit_of_supported h.1.1
   unfold mkIntExpr
   split
-  · simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨h.1.2, hnl 0⟩
+  · simp [Expr.constsResolve, hn, hnz, hns, h.1.2]
   · split
-    · simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨h.2, hnl (s.mag - 1)⟩
-    · simp only [Expr.constsResolve, Bool.and_eq_true]; exact ⟨h.1.2, hnl s.mag⟩
+    · simp [Expr.constsResolve, hn, hnz, hns, h.2]
+    · simp [Expr.constsResolve, hn, hnz, hns, h.1.2]
 
 theorem constsResolve_boolCtor {env : Env md} (h : boolCtorsSupported env = true) (b : Bool) :
     (Expr.const (if b then boolTrueName else boolFalseName) [] : Expr md).constsResolve env = true := by
@@ -1193,8 +1193,8 @@ theorem constsResolve_boolCtor {env : Env md} (h : boolCtorsSupported env = true
 theorem constsResolve_charOfNatLit {env : Env md} (h : strLitSupported env = true) (n : Nat) :
     (Expr.app (.const charOfNatName []) (.lit (.natVal n)) : Expr md).constsResolve env = true := by
   obtain ⟨hnat, _, _, _, _, _, _, hcharOf⟩ := constsResolve_strLit_of_supported h
-  simp only [Expr.constsResolve, Bool.and_eq_true]
-  exact ⟨hcharOf, constsResolve_natLit_expr hnat n⟩
+  obtain ⟨hn, hnz, hns⟩ := constsResolve_natLit_of_supported hnat
+  simp [Expr.constsResolve, hcharOf, hn, hnz, hns]
 
 theorem constsResolve_byteArrayEmpty {env : Env md} (h : strToBASupported env = true) :
     (Expr.const byteArrayEmptyName [] : Expr md).constsResolve env = true := by
@@ -1207,11 +1207,12 @@ theorem constsResolve_mkStrDecEqReflExpr {env : Env md} (h : strDecEqSupported e
   unfold strDecEqSupported at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨hstr, hdt⟩, heq⟩, hrefl⟩ := h
-  obtain ⟨_, hStrName, _, _, _, _, _, _⟩ := constsResolve_strLit_of_supported hstr
-  have hsl := constsResolve_strLit_expr hstr s
+  obtain ⟨hnat, hStrName, hsol, hlist, hnil, hcons, hchar, hcharOf⟩ :=
+    constsResolve_strLit_of_supported hstr
+  obtain ⟨hn, hnz, hns⟩ := constsResolve_natLit_of_supported hnat
   unfold mkStrDecEqReflExpr
-  simp only [Expr.constsResolve, Bool.and_eq_true]
-  exact ⟨⟨hdt, ⟨⟨⟨heq, hStrName⟩, hsl⟩, hsl⟩⟩, ⟨⟨hrefl, hStrName⟩, hsl⟩⟩
+  simp [Expr.constsResolve, hdt, heq, hrefl, hStrName, hn, hnz, hns,
+    hsol, hlist, hnil, hcons, hchar, hcharOf]
 
 theorem constsResolve_natOpResult {env : Env md} {c : Key md} {a b : Nat} {r : Expr md}
     (hguard : natOpGuard env c = true) (hres : natOpResult c a b = some r) :

@@ -38,7 +38,7 @@ private theorem blt_eq_false_of_not_lt {a b : Nat} (h : ¬ a < b) : Nat.blt a b 
 private theorem natBeq_iff_eq {a b : Nat} : Nat.beq a b = true ↔ a = b :=
   ⟨Nat.eq_of_beq_eq_true, fun h => h ▸ Nat.beq_refl a⟩
 
-private theorem natBeq_eq_false_of_ne {a b : Nat} (h : a ≠ b) : Nat.beq a b = false := by
+private theorem primNatBeq_eq_false_of_ne {a b : Nat} (h : a ≠ b) : Nat.beq a b = false := by
   cases hb : Nat.beq a b with
   | false => rfl
   | true => exact absurd (Nat.eq_of_beq_eq_true hb) h
@@ -63,7 +63,7 @@ theorem SignedNat.toInt_norm (neg : Bool) (mag : Nat) :
   unfold SignedNat.norm
   by_cases h0 : mag = 0
   · subst h0; simp [SignedNat.toInt]
-  · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+  · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
 
 theorem SignedNat.toInt_ofInt (z : Int) : (SignedNat.ofInt z).toInt = z := by
   cases z with
@@ -78,7 +78,7 @@ theorem mkIntExpr_eq (s : SignedNat) : mkIntExpr (md := md) s = intLitExpr s.toI
   · rw [if_pos (natBeq_iff_eq.mpr h0)]
     have hti : s.toInt = 0 := by simp [SignedNat.toInt, h0]
     rw [hti]; rfl
-  · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+  · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
     cases hs : s.neg with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
@@ -98,14 +98,14 @@ theorem mkIntExpr_eq (s : SignedNat) : mkIntExpr (md := md) s = intLitExpr s.toI
 theorem mkIntExpr_constsResolve {env : Env md} (s : SignedNat)
     (h : intCtorsSupported env = true) :
     (mkIntExpr s).constsResolve env = true := by
-  unfold intCtorsSupported at h
+  unfold intCtorsSupported natLitSupported at h
   simp only [Bool.and_eq_true] at h
   unfold mkIntExpr
   split
-  · simp [Expr.constsResolve, h.1.1, h.1.2]
+  · simp [Expr.constsResolve, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2]
   · split
-    · simp [Expr.constsResolve, h.1.1, h.2]
-    · simp [Expr.constsResolve, h.1.1, h.1.2]
+    · simp [Expr.constsResolve, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.2]
+    · simp [Expr.constsResolve, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2]
 
 /-! ## All 10 `Int` primitive operation correctness proofs -/
 
@@ -133,34 +133,33 @@ theorem primIntAdd_toInt (a b : SignedNat) : (primIntAdd a b).toInt = a.toInt + 
       (SignedNat.mk sa na).toInt := by
     by_cases h0 : na = 0
     · subst h0; simp [SignedNat.toInt]
-    · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+    · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
   have hsb : (SignedNat.mk (if Nat.beq nb 0 then false else sb) nb).toInt =
       (SignedNat.mk sb nb).toInt := by
     by_cases h0 : nb = 0
     · subst h0; simp [SignedNat.toInt]
-    · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+    · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
   rw [← hsa, ← hsb]
   generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
   generalize hb' : (if Nat.beq nb 0 then false else sb) = sb'
   cases sa' <;> cases sb'
   · simp [boolEqFO, SignedNat.toInt_norm, SignedNat.toInt_false]
-    omega
-  · simp only [boolEqFO, Bool.false_eq_true, ↓reduceIte]
+  · rw [if_neg (by decide)]
     by_cases hle : na ≤ nb
     · rw [if_pos (Nat.ble_eq_true_of_le hle), SignedNat.toInt_norm,
         SignedNat.toInt_true, SignedNat.toInt_false, SignedNat.toInt_true]
-      omega
+      simp only [Int.ofNat_eq_natCast]; omega
     · rw [if_neg (by rw [ble_eq_false_of_not_le hle]; decide), SignedNat.toInt_norm,
         SignedNat.toInt_false, SignedNat.toInt_false, SignedNat.toInt_true]
-      omega
-  · simp only [boolEqFO, Bool.false_eq_true, ↓reduceIte]
+      simp only [Int.ofNat_eq_natCast]; omega
+  · rw [if_neg (by decide)]
     by_cases hle : na ≤ nb
     · rw [if_pos (Nat.ble_eq_true_of_le hle), SignedNat.toInt_norm,
         SignedNat.toInt_false, SignedNat.toInt_true, SignedNat.toInt_false]
-      omega
+      simp only [Int.ofNat_eq_natCast]; omega
     · rw [if_neg (by rw [ble_eq_false_of_not_le hle]; decide), SignedNat.toInt_norm,
         SignedNat.toInt_true, SignedNat.toInt_true, SignedNat.toInt_false]
-      omega
+      simp only [Int.ofNat_eq_natCast]; omega
   · simp [boolEqFO, SignedNat.toInt_norm, SignedNat.toInt_true]
     omega
 
@@ -178,22 +177,24 @@ theorem primIntMul_toInt (a b : SignedNat) : (primIntMul a b).toInt = a.toInt * 
       (SignedNat.mk sa na).toInt := by
     by_cases h0 : na = 0
     · subst h0; simp [SignedNat.toInt]
-    · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+    · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
   have hsb : (SignedNat.mk (if Nat.beq nb 0 then false else sb) nb).toInt =
       (SignedNat.mk sb nb).toInt := by
     by_cases h0 : nb = 0
     · subst h0; simp [SignedNat.toInt]
-    · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+    · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
   rw [← hsa, ← hsb]
   generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
   generalize hb' : (if Nat.beq nb 0 then false else sb) = sb'
   rw [SignedNat.toInt_norm]
   cases sa' <;> cases sb'
-  · simp only [boolEqFO, Bool.not_true, SignedNat.toInt_false]; rfl
-  · simp only [boolEqFO, Bool.not_false, SignedNat.toInt_true, SignedNat.toInt_false, Int.mul_neg]; rfl
-  · simp only [boolEqFO, Bool.not_false, SignedNat.toInt_true, SignedNat.toInt_false, Int.neg_mul]; rfl
-  · simp only [boolEqFO, Bool.not_true, SignedNat.toInt_false, SignedNat.toInt_true,
-      Int.neg_mul, Int.mul_neg, Int.neg_neg]; rfl
+  · simp only [boolEqFO, Bool.not_true, Bool.not_false, SignedNat.toInt_false]; rfl
+  · simp only [boolEqFO, Bool.not_true, Bool.not_false, SignedNat.toInt_true,
+      SignedNat.toInt_false, Int.mul_neg]; rfl
+  · simp only [boolEqFO, Bool.not_true, Bool.not_false, SignedNat.toInt_true,
+      SignedNat.toInt_false, Int.neg_mul]; rfl
+  · simp only [boolEqFO, Bool.not_true, Bool.not_false, SignedNat.toInt_false,
+      SignedNat.toInt_true, Int.neg_mul, Int.mul_neg, Int.neg_neg]; rfl
 
 private theorem int_divmod_unique_core {a b q r : Int}
     (h : a = b * q + r) (hr0 : 0 ≤ r) (hrb : r < b) :
@@ -224,8 +225,10 @@ private theorem int_neg_divmod_core {na nb : Nat} (hb : nb ≠ 0) :
   by_cases hr : na % nb = 0
   · simp only [r, q, hr, ↓reduceIte]
     have hmul : -(Int.ofNat na) = Int.ofNat nb * (-(Int.ofNat (na / nb))) + Int.ofNat 0 := by
-      rw [Int.mul_neg, hdmZ, hr]; omega
-    exact int_divmod_unique_core hmul (by omega) (by omega)
+      rw [Int.mul_neg, hdmZ, hr]; simp only [Int.ofNat_eq_natCast]; omega
+    exact int_divmod_unique_core hmul
+      (by simp only [Int.ofNat_eq_natCast]; omega)
+      (by simp only [Int.ofNat_eq_natCast]; omega)
   · simp only [r, q, hr, ↓reduceIte]
     have hmul : -(Int.ofNat na) =
         Int.ofNat nb * (-(Int.ofNat (na / nb + 1))) + Int.ofNat (nb - na % nb) := by
@@ -234,8 +237,11 @@ private theorem int_neg_divmod_core {na nb : Nat} (hb : nb ≠ 0) :
           Int.ofNat nb * Int.ofNat (na / nb) + Int.ofNat nb := by
         change Int.ofNat (nb * (na / nb + 1)) = Int.ofNat (nb * (na / nb) + nb)
         rw [Nat.mul_add, Nat.mul_one]
+      simp only [Int.ofNat_eq_natCast] at h1 hdmZ ⊢
       omega
-    exact int_divmod_unique_core hmul (by omega) (by omega)
+    exact int_divmod_unique_core hmul
+      (by simp only [Int.ofNat_eq_natCast]; omega)
+      (by simp only [Int.ofNat_eq_natCast]; omega)
 
 theorem primIntEdiv_toInt (a b : SignedNat) :
     (primIntEdiv a b).toInt = a.toInt.ediv b.toInt := by
@@ -247,12 +253,12 @@ theorem primIntEdiv_toInt (a b : SignedNat) :
   · subst hbz
     rw [if_pos (natBeq_iff_eq.mpr rfl), SignedNat.toInt_zero, SignedNat.toInt_zero]
     exact (Int.ediv_zero _).symm
-  · rw [if_neg (by rw [natBeq_eq_false_of_ne hbz]; decide)]
+  · rw [if_neg (by rw [primNatBeq_eq_false_of_ne hbz]; decide)]
     have hsa : (SignedNat.mk (if Nat.beq na 0 then false else sa) na).toInt =
         (SignedNat.mk sa na).toInt := by
       by_cases h0 : na = 0
       · subst h0; simp [SignedNat.toInt]
-      · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+      · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
     rw [← hsa]
     generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
     rw [SignedNat.toInt_norm]
@@ -261,21 +267,23 @@ theorem primIntEdiv_toInt (a b : SignedNat) :
     · rw [SignedNat.toInt_false]
       cases sa'
       · simp [boolEqFO, SignedNat.toInt_false]; rfl
-      · simp only [boolEqFO, Bool.not_false, Bool.true_and, SignedNat.toInt_true]
+      · simp only [boolEqFO, Bool.not_true, Bool.not_false, Bool.true_and, SignedNat.toInt_true]
         rw [hneg_ediv]
         by_cases hr : na % nb = 0
-        · rw [if_neg (by rw [natBeq_iff_eq.mpr hr]; decide), if_pos hr, SignedNat.toInt_true]
-        · rw [if_pos (by rw [natBeq_eq_false_of_ne hr]; decide), if_neg hr, SignedNat.toInt_true]
-    · rw [SignedNat.toInt_true, Int.ediv_neg]
+        · rw [if_neg (by rw [natBeq_iff_eq.mpr hr]; decide), if_pos hr]
+        · rw [if_pos (by rw [primNatBeq_eq_false_of_ne hr]; decide), if_neg hr]
+    · rw [SignedNat.toInt_true]
+      have hedNeg : (SignedNat.mk sa' na).toInt.ediv (-(Int.ofNat nb)) =
+          -((SignedNat.mk sa' na).toInt.ediv (Int.ofNat nb)) := Int.ediv_neg _ _
+      rw [hedNeg]
       cases sa'
       · simp [boolEqFO, SignedNat.toInt_true, SignedNat.toInt_false]; rfl
-      · simp only [boolEqFO, Bool.not_true, Bool.true_and, SignedNat.toInt_true]
+      · simp only [boolEqFO, Bool.not_true, Bool.not_false, Bool.true_and,
+          SignedNat.toInt_false, SignedNat.toInt_true]
         rw [hneg_ediv]
         by_cases hr : na % nb = 0
-        · rw [if_neg (by rw [natBeq_iff_eq.mpr hr]; decide), if_pos hr, SignedNat.toInt_false,
-            Int.neg_neg]
-        · rw [if_pos (by rw [natBeq_eq_false_of_ne hr]; decide), if_neg hr, SignedNat.toInt_false,
-            Int.neg_neg]
+        · rw [if_neg (by rw [natBeq_iff_eq.mpr hr]; decide), if_pos hr, Int.neg_neg]
+        · rw [if_pos (by rw [primNatBeq_eq_false_of_ne hr]; decide), if_neg hr, Int.neg_neg]
 
 theorem primIntEmod_toInt (a b : SignedNat) :
     (primIntEmod a b).toInt = a.toInt.emod b.toInt := by
@@ -287,19 +295,19 @@ theorem primIntEmod_toInt (a b : SignedNat) :
   · subst hbz
     rw [if_pos (natBeq_iff_eq.mpr rfl), SignedNat.toInt_norm, SignedNat.toInt_zero]
     exact (Int.emod_zero _).symm
-  · rw [if_neg (by rw [natBeq_eq_false_of_ne hbz]; decide)]
+  · rw [if_neg (by rw [primNatBeq_eq_false_of_ne hbz]; decide)]
     have hsa : (SignedNat.mk (if Nat.beq na 0 then false else sa) na).toInt =
         (SignedNat.mk sa na).toInt := by
       by_cases h0 : na = 0
       · subst h0; simp [SignedNat.toInt]
-      · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+      · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
     rw [← hsa]
     generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
     have hsb_indep : (SignedNat.mk sa' na).toInt.emod (SignedNat.mk sb nb).toInt =
         (SignedNat.mk sa' na).toInt.emod (Int.ofNat nb) := by
       cases sb
       · rw [SignedNat.toInt_false]
-      · rw [SignedNat.toInt_true, Int.emod_neg]
+      · rw [SignedNat.toInt_true]; exact Int.emod_neg _ _
     rw [hsb_indep]
     have hneg_emod := (int_neg_divmod_core (na := na) hbz).2
     cases sa'
@@ -308,22 +316,24 @@ theorem primIntEmod_toInt (a b : SignedNat) :
       rw [hneg_emod]
       by_cases hr : na % nb = 0
       · rw [if_neg (by rw [natBeq_iff_eq.mpr hr]; decide), if_pos hr, hr, SignedNat.toInt_false]
-      · rw [if_pos (by rw [natBeq_eq_false_of_ne hr]; decide), if_neg hr, SignedNat.toInt_false]
+      · rw [if_pos (by rw [primNatBeq_eq_false_of_ne hr]; decide), if_neg hr, SignedNat.toInt_false]
 
 private theorem int_bmod_bdiv_core (x : Int) (m r : Nat) (hm : m ≠ 0)
     (hr_eq : x % (m : Int) = (r : Int)) (hr_lt : r < m) :
     (x.bmod m = if (m + 1) / 2 ≤ r then -(Int.ofNat (m - r)) else Int.ofNat r) ∧
     (x.bdiv m = if (m + 1) / 2 ≤ r then x / (m : Int) + 1 else x / (m : Int)) := by
-  have hdiv : ((m : Int) + 1) / 2 = Int.ofNat ((m + 1) / 2) := by omega
+  have hdiv : ((m : Int) + 1) / 2 = Int.ofNat ((m + 1) / 2) := by
+    simp only [Int.ofNat_eq_natCast]; omega
   constructor
   · simp only [Int.bmod, hr_eq, hdiv]
     by_cases hle : (m + 1) / 2 ≤ r
-    · rw [if_neg (by omega), if_pos hle]; omega
-    · rw [if_pos (by omega), if_neg hle]; rfl
+    · rw [if_neg (by simp only [Int.ofNat_eq_natCast]; omega), if_pos hle]
+      simp only [Int.ofNat_eq_natCast]; omega
+    · rw [if_pos (by simp only [Int.ofNat_eq_natCast]; omega), if_neg hle]; rfl
   · simp only [Int.bdiv, hm, ↓reduceIte, hr_eq, hdiv]
     by_cases hle : (m + 1) / 2 ≤ r
-    · rw [if_neg (by omega), if_pos hle]
-    · rw [if_pos (by omega), if_neg hle]
+    · rw [if_neg (by simp only [Int.ofNat_eq_natCast]; omega), if_pos hle]
+    · rw [if_pos (by simp only [Int.ofNat_eq_natCast]; omega), if_neg hle]
 
 theorem primIntBmod_toInt (a : SignedNat) (m : Nat) :
     (primIntBmod a m).toInt = a.toInt.bmod m := by
@@ -336,12 +346,12 @@ theorem primIntBmod_toInt (a : SignedNat) (m : Nat) :
     unfold Int.bmod
     simp only [Int.natCast_zero, Int.emod_zero, Int.sub_zero]
     split <;> rfl
-  · rw [if_neg (by rw [natBeq_eq_false_of_ne hm]; decide)]
+  · rw [if_neg (by rw [primNatBeq_eq_false_of_ne hm]; decide)]
     have hsa : (SignedNat.mk (if Nat.beq na 0 then false else sa) na).toInt =
         (SignedNat.mk sa na).toInt := by
       by_cases h0 : na = 0
       · subst h0; simp [SignedNat.toInt]
-      · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+      · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
     rw [← hsa]
     generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
     let r : Nat := if sa' && !Nat.beq (na % m) 0 then m - na % m else na % m
@@ -349,11 +359,11 @@ theorem primIntBmod_toInt (a : SignedNat) (m : Nat) :
       have hem := primIntEmod_toInt ⟨sa', na⟩ ⟨false, m⟩
       unfold primIntEmod at hem
       dsimp only at hem
-      rw [if_neg (by rw [natBeq_eq_false_of_ne hm]; decide), SignedNat.toInt_false] at hem
+      rw [if_neg (by rw [primNatBeq_eq_false_of_ne hm]; decide), SignedNat.toInt_false] at hem
       have hna0 : (if Nat.beq na 0 then false else sa') = sa' := by
         by_cases h0 : na = 0
         · subst h0; subst ha'; simp
-        · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+        · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
       rw [hna0] at hem
       change (SignedNat.mk sa' na).toInt.emod (Int.ofNat m) = Int.ofNat r
       rw [← hem]
@@ -384,31 +394,31 @@ theorem primIntBdiv_toInt (a : SignedNat) (m : Nat) :
   · subst hm
     rw [if_pos (natBeq_iff_eq.mpr rfl), SignedNat.toInt_zero]
     simp [Int.bdiv]
-  · rw [if_neg (by rw [natBeq_eq_false_of_ne hm]; decide)]
+  · rw [if_neg (by rw [primNatBeq_eq_false_of_ne hm]; decide)]
     have hsa : (SignedNat.mk (if Nat.beq na 0 then false else sa) na).toInt =
         (SignedNat.mk sa na).toInt := by
       by_cases h0 : na = 0
       · subst h0; simp [SignedNat.toInt]
-      · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+      · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
     rw [← hsa]
     generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
     have hna0 : (if Nat.beq na 0 then false else sa') = sa' := by
       by_cases h0 : na = 0
       · subst h0; subst ha'; simp
-      · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+      · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
     let r : Nat := if sa' && !Nat.beq (na % m) 0 then m - na % m else na % m
     let q0 : Nat := if sa' && !Nat.beq (na % m) 0 then na / m + 1 else na / m
     have hr_eq : (SignedNat.mk sa' na).toInt % (m : Int) = (r : Int) := by
       have hem := primIntEmod_toInt ⟨sa', na⟩ ⟨false, m⟩
       unfold primIntEmod at hem; dsimp only at hem
-      rw [if_neg (by rw [natBeq_eq_false_of_ne hm]; decide), SignedNat.toInt_false, hna0] at hem
+      rw [if_neg (by rw [primNatBeq_eq_false_of_ne hm]; decide), SignedNat.toInt_false, hna0] at hem
       change (SignedNat.mk sa' na).toInt.emod (Int.ofNat m) = Int.ofNat r
       rw [← hem]
       by_cases hc : (sa' && !Nat.beq (na % m) 0) = true <;> simp [r, hc, SignedNat.toInt_false]
     have hq_eq : (SignedNat.norm sa' q0).toInt = (SignedNat.mk sa' na).toInt / (m : Int) := by
       have hed := primIntEdiv_toInt ⟨sa', na⟩ ⟨false, m⟩
       unfold primIntEdiv at hed; dsimp only at hed
-      rw [if_neg (by rw [natBeq_eq_false_of_ne hm]; decide), SignedNat.toInt_false, hna0] at hed
+      rw [if_neg (by rw [primNatBeq_eq_false_of_ne hm]; decide), SignedNat.toInt_false, hna0] at hed
       have hbool : (!boolEqFO sa' false) = sa' := by cases sa' <;> rfl
       rw [hbool] at hed
       exact hed
@@ -436,11 +446,11 @@ private theorem int_ofNat_pow (n e : Nat) : (Int.ofNat n) ^ e = Int.ofNat (n ^ e
 
 private theorem int_neg_pow_even (n k : Nat) : (-(Int.ofNat n)) ^ (2 * k) = Int.ofNat (n ^ (2 * k)) := by
   induction k with
-  | zero => rfl
+  | zero => simp
   | succ k ih =>
     have h2 : 2 * (k + 1) = 2 * k + 2 := by omega
     rw [h2, Int.pow_succ, Int.pow_succ, Nat.pow_succ, Nat.pow_succ, ih,
-      Int.mul_neg, Int.neg_mul, Int.neg_neg]
+      Int.mul_neg, Int.mul_neg, Int.neg_mul, Int.neg_neg]
     rfl
 
 theorem primIntPow_toInt (a : SignedNat) (e : Nat) : (primIntPow a e).toInt = a.toInt ^ e := by
@@ -451,7 +461,7 @@ theorem primIntPow_toInt (a : SignedNat) (e : Nat) : (primIntPow a e).toInt = a.
       (SignedNat.mk sa na).toInt := by
     by_cases h0 : na = 0
     · subst h0; simp [SignedNat.toInt]
-    · rw [if_neg (by rw [natBeq_eq_false_of_ne h0]; decide)]
+    · rw [if_neg (by rw [primNatBeq_eq_false_of_ne h0]; decide)]
   rw [← hsa]
   generalize ha' : (if Nat.beq na 0 then false else sa) = sa'
   rw [SignedNat.toInt_norm]
@@ -463,7 +473,7 @@ theorem primIntPow_toInt (a : SignedNat) (e : Nat) : (primIntPow a e).toInt = a.
     · rw [natBeq_iff_eq.mpr hodd, SignedNat.toInt_true]
       obtain ⟨k, rfl⟩ : ∃ k, e = 2 * k + 1 := ⟨e / 2, by omega⟩
       rw [Int.pow_succ, Nat.pow_succ, int_neg_pow_even, Int.mul_neg]; rfl
-    · rw [natBeq_eq_false_of_ne hodd, SignedNat.toInt_false]
+    · rw [primNatBeq_eq_false_of_ne hodd, SignedNat.toInt_false]
       obtain ⟨k, rfl⟩ : ∃ k, e = 2 * k := ⟨e / 2, by omega⟩
       exact (int_neg_pow_even na k).symm
 
@@ -570,36 +580,92 @@ private theorem primUtf8LastGo_char_step (prev : Nat) (c : Char) (rest : List UI
         [UInt8.ofNat (c.toNat / 262144 % 8 + 240), UInt8.ofNat (c.toNat / 4096 % 64 + 128),
          UInt8.ofNat (c.toNat / 64 % 64 + 128), UInt8.ofNat (c.toNat % 64 + 128)] := rfl
   rw [heq]
-  by_cases h1 : c.toNat ≤ 127
+  generalize c.toNat = n at hmax ⊢
+  by_cases h1 : n ≤ 127
   · rw [if_pos h1]
-    simp only [List.cons_append, List.nil_append, primUtf8LastGo]
+    simp only [List.cons_append, List.nil_append]
+    conv => lhs; unfold primUtf8LastGo
+    dsimp only
     rw [uint8_ofNat_toNat_lt (by omega), if_pos (blt_iff_lt.mpr (by omega))]
   · rw [if_neg h1]
-    by_cases h2 : c.toNat ≤ 2047
+    by_cases h2 : n ≤ 2047
     · rw [if_pos h2]
-      simp only [List.cons_append, List.nil_append, primUtf8LastGo]
-      rw [uint8_ofNat_toNat_lt (by omega), uint8_ofNat_toNat_lt (by omega),
+      simp only [List.cons_append, List.nil_append]
+      conv => lhs; unfold primUtf8LastGo
+      dsimp only
+      have hb0 : (UInt8.ofNat (n / 64 % 32 + 192)).toNat = n / 64 % 32 + 192 :=
+        uint8_ofNat_toNat_lt (by omega)
+      have hb1 : (UInt8.ofNat (n % 64 + 128)).toNat = n % 64 + 128 :=
+        uint8_ofNat_toNat_lt (by omega)
+      rw [hb0, hb1,
         if_neg (by rw [blt_eq_false_of_not_lt (by omega)]; decide),
         if_pos (blt_iff_lt.mpr (by omega))]
-      congr 1; omega
+      have hmod : n / 64 % 32 = n / 64 := Nat.mod_eq_of_lt (by omega)
+      have hcp : (n / 64 % 32 + 192 - 192) * 64 + (n % 64 + 128 - 128) = n := by
+        rw [Nat.add_sub_cancel, Nat.add_sub_cancel, hmod]; omega
+      rw [hcp]
     · rw [if_neg h2]
-      by_cases h3 : c.toNat ≤ 65535
+      by_cases h3 : n ≤ 65535
       · rw [if_pos h3]
-        simp only [List.cons_append, List.nil_append, primUtf8LastGo]
-        rw [uint8_ofNat_toNat_lt (by omega), uint8_ofNat_toNat_lt (by omega),
-          uint8_ofNat_toNat_lt (by omega),
+        simp only [List.cons_append, List.nil_append]
+        conv => lhs; unfold primUtf8LastGo
+        dsimp only
+        have hb0 : (UInt8.ofNat (n / 4096 % 16 + 224)).toNat = n / 4096 % 16 + 224 :=
+          uint8_ofNat_toNat_lt (by omega)
+        have hb1 : (UInt8.ofNat (n / 64 % 64 + 128)).toNat = n / 64 % 64 + 128 :=
+          uint8_ofNat_toNat_lt (by omega)
+        have hb2 : (UInt8.ofNat (n % 64 + 128)).toNat = n % 64 + 128 :=
+          uint8_ofNat_toNat_lt (by omega)
+        rw [hb0, hb1, hb2,
           if_neg (by rw [blt_eq_false_of_not_lt (by omega)]; decide),
           if_neg (by rw [blt_eq_false_of_not_lt (by omega)]; decide),
           if_pos (blt_iff_lt.mpr (by omega))]
-        congr 1; omega
+        have hmod : n / 4096 % 16 = n / 4096 := Nat.mod_eq_of_lt (by omega)
+        have hd1 : n / 64 = (n / 4096) * 64 + n / 64 % 64 := by
+          have h := (Nat.div_add_mod (n / 64) 64).symm
+          rw [Nat.div_div_eq_div_mul] at h
+          change n / 64 = 64 * (n / 4096) + n / 64 % 64 at h
+          omega
+        have hd0 : n = (n / 64) * 64 + n % 64 := by
+          have h := (Nat.div_add_mod n 64).symm; omega
+        have hcp : (n / 4096 % 16 + 224 - 224) * 4096 + (n / 64 % 64 + 128 - 128) * 64 +
+            (n % 64 + 128 - 128) = n := by
+          rw [Nat.add_sub_cancel, Nat.add_sub_cancel, Nat.add_sub_cancel, hmod]; omega
+        rw [hcp]
       · rw [if_neg h3]
-        simp only [List.cons_append, List.nil_append, primUtf8LastGo]
-        rw [uint8_ofNat_toNat_lt (by omega), uint8_ofNat_toNat_lt (by omega),
-          uint8_ofNat_toNat_lt (by omega), uint8_ofNat_toNat_lt (by omega),
+        simp only [List.cons_append, List.nil_append]
+        conv => lhs; unfold primUtf8LastGo
+        dsimp only
+        have hb0 : (UInt8.ofNat (n / 262144 % 8 + 240)).toNat = n / 262144 % 8 + 240 :=
+          uint8_ofNat_toNat_lt (by omega)
+        have hb1 : (UInt8.ofNat (n / 4096 % 64 + 128)).toNat = n / 4096 % 64 + 128 :=
+          uint8_ofNat_toNat_lt (by omega)
+        have hb2 : (UInt8.ofNat (n / 64 % 64 + 128)).toNat = n / 64 % 64 + 128 :=
+          uint8_ofNat_toNat_lt (by omega)
+        have hb3 : (UInt8.ofNat (n % 64 + 128)).toNat = n % 64 + 128 :=
+          uint8_ofNat_toNat_lt (by omega)
+        rw [hb0, hb1, hb2, hb3,
           if_neg (by rw [blt_eq_false_of_not_lt (by omega)]; decide),
           if_neg (by rw [blt_eq_false_of_not_lt (by omega)]; decide),
           if_neg (by rw [blt_eq_false_of_not_lt (by omega)]; decide)]
-        congr 1; omega
+        have hmod : n / 262144 % 8 = n / 262144 := Nat.mod_eq_of_lt (by omega)
+        have hd2 : n / 4096 = (n / 262144) * 64 + n / 4096 % 64 := by
+          have h := (Nat.div_add_mod (n / 4096) 64).symm
+          rw [Nat.div_div_eq_div_mul] at h
+          change n / 4096 = 64 * (n / 262144) + n / 4096 % 64 at h
+          omega
+        have hd1 : n / 64 = (n / 4096) * 64 + n / 64 % 64 := by
+          have h := (Nat.div_add_mod (n / 64) 64).symm
+          rw [Nat.div_div_eq_div_mul] at h
+          change n / 64 = 64 * (n / 4096) + n / 64 % 64 at h
+          omega
+        have hd0 : n = (n / 64) * 64 + n % 64 := by
+          have h := (Nat.div_add_mod n 64).symm; omega
+        have hcp : (n / 262144 % 8 + 240 - 240) * 262144 + (n / 4096 % 64 + 128 - 128) * 4096 +
+            (n / 64 % 64 + 128 - 128) * 64 + (n % 64 + 128 - 128) = n := by
+          rw [Nat.add_sub_cancel, Nat.add_sub_cancel, Nat.add_sub_cancel, Nat.add_sub_cancel, hmod]
+          omega
+        rw [hcp]
 
 private theorem primUtf8LastGo_flatMap :
     ∀ (cs : List Char) (prev : Nat),
@@ -614,15 +680,18 @@ private theorem primUtf8LastGo_flatMap :
     | nil => rfl
     | cons d ds => rfl
 
+private theorem getLast?_toNat_eq_getLastD :
+    ∀ (cs : List Char),
+      (match cs.getLast? with | some c => c.toNat | none => 65) = (cs.getLastD 'A').toNat
+  | [] => rfl
+  | [_] => rfl
+  | _ :: d :: ds => getLast?_toNat_eq_getLastD (d :: ds)
+
 theorem primUtf8LastChar_eq (s : String) :
     primUtf8LastChar s.toByteArray.data.toList = (s.toList.getLastD 'A').toNat := by
   unfold primUtf8LastChar
   rw [string_toByteArray_data_toList, primUtf8LastGo_flatMap]
-  cases h : s.toList.getLast? with
-  | none =>
-    simp [List.getLastD, h]; rfl
-  | some c =>
-    simp [List.getLastD, h]
+  exact getLast?_toNat_eq_getLastD s.toList
 
 theorem utf8Buf_toString_of_chars (buf : Utf8Buf) (cs : List Char)
     (h : buf.bytes = cs.flatMap String.utf8EncodeChar) :
@@ -743,12 +812,14 @@ theorem constListTouchesPrimOpFO_false {p : PrimEnable} :
 
 theorem isPrimArity1Role_none (r : Role) : isPrimArity1Role PrimEnable.none r = false := by
   unfold isPrimArity1Role PrimEnable.none
+  dsimp only
   split <;> try rfl
   split <;> try rfl
   split <;> rfl
 
 theorem isPrimArity2Role_none (r : Role) : isPrimArity2Role PrimEnable.none r = false := by
   unfold isPrimArity2Role PrimEnable.none
+  dsimp only
   split <;> try rfl
   split <;> try rfl
   split <;> rfl
@@ -806,156 +877,218 @@ theorem classifyPrimRedFO_none (e : Expr md) :
 theorem classifyPrimRedFO_un1 {p : PrimEnable} {e a : Expr md} {r : Role}
     (h : classifyPrimRedFO p e = .un1 r a) :
     e = .app (.const (.role r) []) a ∧ isPrimArity1Role p r = true := by
-  cases e <;> try exact nomatch h
-  rename_i f a₀
-  cases f <;> try exact nomatch h
-  · rename_i k us
-    cases us <;> try exact nomatch h
-    cases k <;> try exact nomatch h
-    rename_i r₀
-    unfold classifyPrimRedFO at h; dsimp only at h
-    split at h
-    · rename_i hok
-      obtain ⟨rfl, rfl⟩ := PrimRedClass.un1.inj h
-      exact ⟨rfl, hok⟩
-    · exact nomatch h
-  · rename_i f₁ a₁
-    cases f₁ <;> try exact nomatch h
-    · rename_i k us
-      cases us <;> try exact nomatch h
-      cases k <;> try exact nomatch h
-      unfold classifyPrimRedFO at h; dsimp only at h
-      split at h <;> exact nomatch h
-    · rename_i f₂ a₂
-      cases f₂ <;> try exact nomatch h
-      rename_i k us
-      cases us <;> try exact nomatch h
-      cases k <;> try exact nomatch h
-      unfold classifyPrimRedFO at h; dsimp only at h
-      split at h <;> exact nomatch h
+  cases e with
+  | app f a₀ =>
+    cases f with
+    | const k us =>
+      cases us with
+      | nil =>
+        cases k with
+        | role r₀ =>
+          unfold classifyPrimRedFO at h; dsimp only at h
+          split at h
+          · rename_i hok
+            obtain ⟨rfl, rfl⟩ := PrimRedClass.un1.inj h
+            exact ⟨rfl, hok⟩
+          · exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | app f₁ a₁ =>
+      cases f₁ with
+      | const k us =>
+        cases us with
+        | nil =>
+          cases k with
+          | role _ =>
+            unfold classifyPrimRedFO at h; dsimp only at h
+            split at h <;> exact nomatch h
+          | _ => exact nomatch h
+        | _ => exact nomatch h
+      | app f₂ a₂ =>
+        cases f₂ with
+        | const k us =>
+          cases us with
+          | nil =>
+            cases k with
+            | role _ =>
+              unfold classifyPrimRedFO at h; dsimp only at h
+              split at h <;> exact nomatch h
+            | _ => exact nomatch h
+          | _ => exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem classifyPrimRedFO_bin2 {p : PrimEnable} {e a b : Expr md} {r : Role}
     (h : classifyPrimRedFO p e = .bin2 r a b) :
     e = .app (.app (.const (.role r) []) a) b ∧ isPrimArity2Role p r = true := by
-  cases e <;> try exact nomatch h
-  rename_i f b₀
-  cases f <;> try exact nomatch h
-  · rename_i k us
-    cases us <;> try exact nomatch h
-    cases k <;> try exact nomatch h
-    unfold classifyPrimRedFO at h; dsimp only at h
-    split at h <;> exact nomatch h
-  · rename_i f₁ a₀
-    cases f₁ <;> try exact nomatch h
-    · rename_i k us
-      cases us <;> try exact nomatch h
-      cases k <;> try exact nomatch h
-      rename_i r₀
-      unfold classifyPrimRedFO at h; dsimp only at h
-      split at h
-      · rename_i hok
-        obtain ⟨rfl, rfl, rfl⟩ := PrimRedClass.bin2.inj h
-        exact ⟨rfl, hok⟩
-      · exact nomatch h
-    · rename_i f₂ a₂
-      cases f₂ <;> try exact nomatch h
-      rename_i k us
-      cases us <;> try exact nomatch h
-      cases k <;> try exact nomatch h
-      unfold classifyPrimRedFO at h; dsimp only at h
-      split at h <;> exact nomatch h
+  cases e with
+  | app f b₀ =>
+    cases f with
+    | const k us =>
+      cases us with
+      | nil =>
+        cases k with
+        | role _ =>
+          unfold classifyPrimRedFO at h; dsimp only at h
+          split at h <;> exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | app f₁ a₀ =>
+      cases f₁ with
+      | const k us =>
+        cases us with
+        | nil =>
+          cases k with
+          | role r₀ =>
+            unfold classifyPrimRedFO at h; dsimp only at h
+            split at h
+            · rename_i hok
+              obtain ⟨rfl, rfl, rfl⟩ := PrimRedClass.bin2.inj h
+              exact ⟨rfl, hok⟩
+            · exact nomatch h
+          | _ => exact nomatch h
+        | _ => exact nomatch h
+      | app f₂ a₂ =>
+        cases f₂ with
+        | const k us =>
+          cases us with
+          | nil =>
+            cases k with
+            | role _ =>
+              unfold classifyPrimRedFO at h; dsimp only at h
+              split at h <;> exact nomatch h
+            | _ => exact nomatch h
+          | _ => exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem classifyPrimRedFO_tri3 {p : PrimEnable} {e a b c : Expr md} {r : Role}
     (h : classifyPrimRedFO p e = .tri3 r a b c) :
     e = .app (.app (.app (.const (.role r) []) a) b) c ∧ isPrimArity3Role p r = true := by
-  cases e <;> try exact nomatch h
-  rename_i f c₀
-  cases f <;> try exact nomatch h
-  · rename_i k us
-    cases us <;> try exact nomatch h
-    cases k <;> try exact nomatch h
-    unfold classifyPrimRedFO at h; dsimp only at h
-    split at h <;> exact nomatch h
-  · rename_i f₁ b₀
-    cases f₁ <;> try exact nomatch h
-    · rename_i k us
-      cases us <;> try exact nomatch h
-      cases k <;> try exact nomatch h
-      unfold classifyPrimRedFO at h; dsimp only at h
-      split at h <;> exact nomatch h
-    · rename_i f₂ a₀
-      cases f₂ <;> try exact nomatch h
-      rename_i k us
-      cases us <;> try exact nomatch h
-      cases k <;> try exact nomatch h
-      rename_i r₀
-      unfold classifyPrimRedFO at h; dsimp only at h
-      split at h
-      · rename_i hok
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := PrimRedClass.tri3.inj h
-        exact ⟨rfl, hok⟩
-      · exact nomatch h
+  cases e with
+  | app f c₀ =>
+    cases f with
+    | const k us =>
+      cases us with
+      | nil =>
+        cases k with
+        | role _ =>
+          unfold classifyPrimRedFO at h; dsimp only at h
+          split at h <;> exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | app f₁ b₀ =>
+      cases f₁ with
+      | const k us =>
+        cases us with
+        | nil =>
+          cases k with
+          | role _ =>
+            unfold classifyPrimRedFO at h; dsimp only at h
+            split at h <;> exact nomatch h
+          | _ => exact nomatch h
+        | _ => exact nomatch h
+      | app f₂ a₀ =>
+        cases f₂ with
+        | const k us =>
+          cases us with
+          | nil =>
+            cases k with
+            | role r₀ =>
+              unfold classifyPrimRedFO at h; dsimp only at h
+              split at h
+              · rename_i hok
+                obtain ⟨rfl, rfl, rfl, rfl⟩ := PrimRedClass.tri3.inj h
+                exact ⟨rfl, hok⟩
+              · exact nomatch h
+            | _ => exact nomatch h
+          | _ => exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem matchIntCtorFO_ofNat {e a : Expr md} (h : matchIntCtorFO e = .ofNat a) :
     e = .app (.const intOfNatName []) a := by
-  cases e <;> try exact nomatch h
-  rename_i f a₀
-  cases f <;> try exact nomatch h
-  rename_i c us
-  cases us <;> try exact nomatch h
-  unfold matchIntCtorFO at h; dsimp only at h
-  split at h
-  · rename_i hk
-    rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
-    obtain rfl := IntCtorShape.ofNat.inj h; rfl
-  · split at h <;> exact nomatch h
+  cases e with
+  | app f a₀ =>
+    cases f with
+    | const c us =>
+      cases us with
+      | nil =>
+        unfold matchIntCtorFO at h; dsimp only at h
+        split at h
+        · rename_i hk
+          rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
+          obtain rfl := IntCtorShape.ofNat.inj h; rfl
+        · split at h <;> exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem matchIntCtorFO_negSucc {e a : Expr md} (h : matchIntCtorFO e = .negSucc a) :
     e = .app (.const intNegSuccName []) a := by
-  cases e <;> try exact nomatch h
-  rename_i f a₀
-  cases f <;> try exact nomatch h
-  rename_i c us
-  cases us <;> try exact nomatch h
-  unfold matchIntCtorFO at h; dsimp only at h
-  split at h
-  · exact nomatch h
-  · split at h
-    · rename_i _ hk
-      rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
-      obtain rfl := IntCtorShape.negSucc.inj h; rfl
-    · exact nomatch h
+  cases e with
+  | app f a₀ =>
+    cases f with
+    | const c us =>
+      cases us with
+      | nil =>
+        unfold matchIntCtorFO at h; dsimp only at h
+        split at h
+        · exact nomatch h
+        · split at h
+          · rename_i _ hk
+            rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
+            obtain rfl := IntCtorShape.negSucc.inj h; rfl
+          · exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem matchBvOfNatFO_some {e : Expr md} {p : BvOfNatParts md}
     (h : matchBvOfNatFO e = some p) :
     e = .app (.app (.const bitVecOfNatName []) p.width) p.val := by
-  cases e <;> try exact nomatch h
-  rename_i f₁ nE
-  cases f₁ <;> try exact nomatch h
-  rename_i f₀ wE
-  cases f₀ <;> try exact nomatch h
-  rename_i c us
-  cases us <;> try exact nomatch h
-  unfold matchBvOfNatFO at h; dsimp only at h
-  split at h
-  · rename_i hk
-    rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
-    obtain rfl := Option.some.inj h; rfl
-  · exact nomatch h
+  cases e with
+  | app f₁ nE =>
+    cases f₁ with
+    | app f₀ wE =>
+      cases f₀ with
+      | const c us =>
+        cases us with
+        | nil =>
+          unfold matchBvOfNatFO at h; dsimp only at h
+          split at h
+          · rename_i hk
+            rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
+            obtain rfl := Option.some.inj h; rfl
+          · exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem matchCharOfNatFO_some {e a : Expr md} (h : matchCharOfNatFO e = some a) :
     e = .app (.const charOfNatName []) a := by
-  cases e <;> try exact nomatch h
-  rename_i f a₀
-  cases f <;> try exact nomatch h
-  rename_i c us
-  cases us <;> try exact nomatch h
-  unfold matchCharOfNatFO at h; dsimp only at h
-  split at h
-  · rename_i hk
-    rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
-    obtain rfl := Option.some.inj h; rfl
-  · exact nomatch h
+  cases e with
+  | app f a₀ =>
+    cases f with
+    | const c us =>
+      cases us with
+      | nil =>
+        unfold matchCharOfNatFO at h; dsimp only at h
+        split at h
+        · rename_i hk
+          rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
+          obtain rfl := Option.some.inj h; rfl
+        · exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem isLevelZero1FO_eq_true {us : List Level} (h : isLevelZero1FO us = true) :
     us = [.zero] := by
@@ -965,60 +1098,74 @@ theorem isLevelZero1FO_eq_true {us : List Level} (h : isLevelZero1FO us = true) 
     cases rest with
     | cons _ _ => exact nomatch h
     | nil =>
-      cases u <;> first | rfl | exact nomatch h
+      cases u with
+      | zero => rfl
+      | _ => exact nomatch h
 
 theorem isCharConstFO_eq_true {e : Expr md} (h : isCharConstFO e = true) :
     e = .const charName [] := by
-  cases e <;> try exact nomatch h
-  rename_i c us
-  cases us <;> try exact nomatch h
-  unfold isCharConstFO at h; dsimp only at h
-  rw [keyEqFO_eq, beq_iff_eq] at h; subst h; rfl
+  cases e with
+  | const c us =>
+    cases us with
+    | nil =>
+      unfold isCharConstFO at h; dsimp only at h
+      rw [keyEqFO_eq, beq_iff_eq] at h; subst h; rfl
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem matchCharListHeadFO_nil {e tyE : Expr md}
     (h : matchCharListHeadFO e = .nil tyE) :
     e = .app (.const listNilName [.zero]) tyE := by
-  cases e <;> try exact nomatch h
-  rename_i f₁ lastArg
-  cases f₁ <;> try exact nomatch h
-  · rename_i c us
-    unfold matchCharListHeadFO at h; dsimp only at h
-    split at h
-    · rename_i hc
-      obtain ⟨hu, hk⟩ := Bool.and_eq_true _ _ |>.mp hc
-      obtain rfl := isLevelZero1FO_eq_true hu
-      rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
-      obtain rfl := CharListStep.nil.inj h; rfl
-    · exact nomatch h
-  · rename_i f₂ chE
-    cases f₂ <;> try exact nomatch h
-    rename_i head tyE'
-    cases head <;> try exact nomatch h
-    unfold matchCharListHeadFO at h; dsimp only at h
-    split at h <;> exact nomatch h
+  cases e with
+  | app f₁ lastArg =>
+    cases f₁ with
+    | const c us =>
+      unfold matchCharListHeadFO at h; dsimp only at h
+      split at h
+      · rename_i hc
+        obtain ⟨hu, hk⟩ := Bool.and_eq_true _ _ |>.mp hc
+        obtain rfl := isLevelZero1FO_eq_true hu
+        rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
+        obtain rfl := CharListStep.nil.inj h; rfl
+      · exact nomatch h
+    | app f₂ chE =>
+      cases f₂ with
+      | app head tyE' =>
+        cases head with
+        | const _ _ =>
+          unfold matchCharListHeadFO at h; dsimp only at h
+          split at h <;> exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem matchCharListHeadFO_cons {e tyE chE tlE : Expr md}
     (h : matchCharListHeadFO e = .cons tyE chE tlE) :
     e = .app (.app (.app (.const listConsName [.zero]) tyE) chE) tlE := by
-  cases e <;> try exact nomatch h
-  rename_i f₁ lastArg
-  cases f₁ <;> try exact nomatch h
-  · rename_i c us
-    unfold matchCharListHeadFO at h; dsimp only at h
-    split at h <;> exact nomatch h
-  · rename_i f₂ chE₀
-    cases f₂ <;> try exact nomatch h
-    rename_i head tyE₀
-    cases head <;> try exact nomatch h
-    rename_i c us
-    unfold matchCharListHeadFO at h; dsimp only at h
-    split at h
-    · rename_i hc
-      obtain ⟨hu, hk⟩ := Bool.and_eq_true _ _ |>.mp hc
-      obtain rfl := isLevelZero1FO_eq_true hu
-      rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
-      obtain ⟨rfl, rfl, rfl⟩ := CharListStep.cons.inj h; rfl
-    · exact nomatch h
+  cases e with
+  | app f₁ lastArg =>
+    cases f₁ with
+    | const c us =>
+      unfold matchCharListHeadFO at h; dsimp only at h
+      split at h <;> exact nomatch h
+    | app f₂ chE₀ =>
+      cases f₂ with
+      | app head tyE₀ =>
+        cases head with
+        | const c us =>
+          unfold matchCharListHeadFO at h; dsimp only at h
+          split at h
+          · rename_i hc
+            obtain ⟨hu, hk⟩ := Bool.and_eq_true _ _ |>.mp hc
+            obtain rfl := isLevelZero1FO_eq_true hu
+            rw [keyEqFO_eq, beq_iff_eq] at hk; subst hk
+            obtain ⟨rfl, rfl, rfl⟩ := CharListStep.cons.inj h; rfl
+          · exact nomatch h
+        | _ => exact nomatch h
+      | _ => exact nomatch h
+    | _ => exact nomatch h
+  | _ => exact nomatch h
 
 theorem natLitSupported_of_intCtorsSupported {env : Env md}
     (h : intCtorsSupported env = true) : natLitSupported env = true := by
