@@ -315,7 +315,7 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
     ArrHeapCtorOk tables H' ∧ ArrValueCtorOk tables res := by
   have horigOk : ∀ u, Own.Plain.ElemOrigin H op vs u → ArrValueCtorOk tables u := by
     intro u hor
-    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩
+    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩ | ⟨_, rfl⟩
     · exact hvs u (Own.Plain.mem_consumedVals hcons)
     · cases a with
       | loc l =>
@@ -336,6 +336,7 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
         · simp only [Option.some.injEq] at has; subst has; cases hu
         · simp at has
       | lit _ | erased => simp [Own.RVal.asArr] at has
+    · trivial
   unfold Own.Plain.evalArr at he
   cases hop : op.eval (Own.pmodel H) (vs.map .val) with
   | trap | stuck | timeout | resource _ => simp [hop] at he
@@ -352,10 +353,11 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap} {op : Src.ArrOp}
           Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩
+        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩ | ⟨_, n, rfl⟩
         · trivial
         · trivial
-        · exact horigOk u (Or.inr ⟨a, ha, fs, has, hu⟩)
+        · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
+        · trivial
     | arr ps =>
       obtain ⟨us, rfl, husOrig⟩ := Own.Plain.eval_arr_vals hop
       simp only [Own.Plain.pvals_map] at he
@@ -952,6 +954,7 @@ theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
     | toList => exact ⟨ArrayNative.arrOpWrapperId l 11, wrapToList (ArrayNative.wrapperFns l) ll, rfl, rfl, by
         simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
           arrRaw_arrayProc hlen main 26 (by omega) ll⟩
+    | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
 
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 

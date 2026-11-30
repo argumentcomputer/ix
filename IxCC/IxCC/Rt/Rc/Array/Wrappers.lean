@@ -50,8 +50,12 @@ def ListLayout.ok (ll : ListLayout) : Bool :=
 
 theorem ListLayout.ok_default : ({} : ListLayout).ok = true := by decide
 
-/-- All 12 `Src.ArrOp`s are supported on the certified RC array route. -/
-def supportedArrOp (_ : Src.ArrOp) : Bool := true
+/-- The 12 list `Src.ArrOp`s are supported on the certified RC array route. The two
+representation primitives of `Nat` (`toLimbs`, `ofLimbs`) are not yet: the lowering refuses them
+(`arrOpIndex` is `none`), until their native procedures exist (lane N2, nat-rc). -/
+def supportedArrOp : Src.ArrOp → Bool
+  | .toLimbs | .ofLimbs => false
+  | _ => true
 
 /-- Ordered list of all 12 supported `Src.ArrOp`s (matches wrapper table indexing). -/
 def supportedArrOps : List Src.ArrOp :=
@@ -72,6 +76,7 @@ def arrOpIndex : Src.ArrOp → Option Nat
   | .copySlice => some 9
   | .ofList => some 10
   | .toList => some 11
+  | .toLimbs | .ofLimbs => none
 
 theorem supportedArrOp_iff_arrOpIndex (op : Src.ArrOp) :
     supportedArrOp op = true ↔ (arrOpIndex op).isSome = true := by
@@ -363,6 +368,7 @@ def arrOpWrapperFunc (t : ArrWrapperFns) (ll : ListLayout := {}) : Src.ArrOp →
   | .copySlice => some (wrapCopySlice t)
   | .ofList => some (wrapOfList t)
   | .toList => some (wrapToList t ll)
+  | .toLimbs | .ofLimbs => none
 
 /-- The 12 wrapper functions in `supportedArrOps` order. -/
 def arrWrapperFuncs (t : ArrWrapperFns) (ll : ListLayout := {}) : List Func :=
