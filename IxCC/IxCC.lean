@@ -632,6 +632,7 @@ import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.OptReplay
+import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.PolyShape
 import IxCC.Fir.Proof.ArrayLower
 

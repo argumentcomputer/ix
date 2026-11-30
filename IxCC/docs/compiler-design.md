@@ -1012,7 +1012,8 @@ relevance-erased `Src.Program` (`enrichFirContracts`, propagating `.many`
 defaults to unannotated functions) and inspects whether the resulting program is
 zero-RC (`zeroRcProgram`); if so, it selects `.zeroRc` and uses the immortal
 backend (`Recheck.run`). Otherwise it selects `.plainRc` and routes through the
-bounded plain-RC replay path (`Recheck.RcReplay.run`), as `--rc on` does; when
+bounded plain-RC replay path (`Recheck.RcReplay.runUnified`, supporting unified
+12/12 RC array semantics), as `--rc on` does; when
 the plain-RC certificate cannot be produced or its replay refuses it (for example
 for a contract-annotated program outside the plain-RC domain, `!programDomain P`),
 `RcReplay.produceAuto` falls back to `.immortal` (`AutoCompiled.immortal`, which
@@ -1329,30 +1330,35 @@ rest).
 `ixcc` (`IxCC/IxCC/Cli.lean`, whose module comment is the reference) tells its
 modes apart and writes nothing it has not checked:
 
-- **Modes no certificate replay covers.** `ixcc compile --uncertified --opt`
-  replays the certificate, then rebuilds the object from the replayed Lir with
-  `Backend.compileOpt`; `ixcc compile --uncertified --bignat [--bignat-lib FILE]`
-  produces and checks no certificate (it lowers through
-  `Rt.BigNat.lowerRepBig`, with a BigNat library from `--bignat-lib`,
-  `IX_BIGNAT_LIB`, or frozen by an external `ix`). Without `--uncertified`
-  either flag is a usage error naming what is not covered. With it the run
-  prints one line on standard error, and the object's provenance note
-  (`Recheck.uncertifiedProvenance`; the executable `--exe` writes carries the
-  same note) sets the top bit of its pass-policy word:
+- **Certified compilation modes (`--uncertified` retired).** Every compilation
+  mode is covered by certificate replay, and `--uncertified` has been retired
+  (passing `--uncertified` fails closed with exit 2):
+  - `ixcc compile --rc on` / `--rc auto` uses unified 12/12 RC array replay
+    (`RcReplay.runUnified`, `"ixcc/rc-cert/2"`).
+  - `ixcc compile --opt` validates `Lir` SSA optimization via `OptReplay`
+    (`"ixcc/opt-cert/1"` for zero-RC/immortal, `"ixcc/rc-opt-cert/1"` for
+    plain-RC).
+  - `ixcc compile --bignat [--bignat-lib FILE] [--opt]` compiles Phase 4
+    arbitrary-precision `Nat` via `BigNatReplay` (`"ixcc/bignat-cert/1"`),
+    pinning the compiled `IxCC.BigNat.Entry` library by BLAKE3 digest
+    (`bigNatLibDigest`), embedding it in self-contained certificates for
+    offline `check-cert` and `verify-exe`, and enforcing Ixon v5
+    `Definition.asserts` (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) on
+    the verified object.
 
-  | Mode | Lowering word | Pass-policy word | Note's last eight bytes |
-  | --- | --- | --- | --- |
-  | certified, zero RC (`--rc off`, `auto`) | 1 | 1 | `01 00 00 00 01 00 00 00` |
-  | certified, plain RC (`--rc on`, `auto`) | 3 | 1 | `03 00 00 00 01 00 00 00` |
-  | `--uncertified --opt` | 1 or 3 (the replay's) | `0x80000002` | `01 00 00 00 02 00 00 80` (or `03 …`) |
-  | `--uncertified --bignat` | 4 | `0x80000001` | `04 00 00 00 01 00 00 80` |
-  | `--uncertified --bignat --opt` | 4 | `0x80000002` | `04 00 00 00 02 00 00 80` |
+  Every emitted object carries a covered provenance note (`provenanceCovered = true`,
+  zero `uncertifiedPolicyBit`), and all five certificate formats combine with
+  `--emit-cert`, `check-cert`, `--exe --embed-cert [--cert-mode 01|02]`, and
+  `verify-exe`:
 
-  Neither mode checks definition assertions (`@[no_alloc]`, `@[no_rc]`,
-  `@[bounded_stack]`) on what it writes, so each declines a program that
-  carries any (`assert.uncertified`), and neither combines with `--cert`,
-  `--emit-cert` or `--embed-cert`. The separate `--bignat` route is to be
-  retired in favour of one certified pipeline.
+  | Mode | Certificate format | Lowering word | Pass-policy word | Note's last eight bytes |
+  | --- | --- | --- | --- | --- |
+  | zero RC (`--rc off`, `auto`) | `ixcc/cert/1` | 1 | 1 | `01 00 00 00 01 00 00 00` |
+  | plain RC (`--rc on`, `auto`) | `ixcc/rc-cert/2` | 3 | 1 | `03 00 00 00 01 00 00 00` |
+  | zero RC `--opt` | `ixcc/opt-cert/1` | 1 | 2 | `01 00 00 00 02 00 00 00` |
+  | plain RC `--opt` | `ixcc/rc-opt-cert/1` | 3 | 2 | `03 00 00 00 02 00 00 00` |
+  | `--bignat` | `ixcc/bignat-cert/1` | 4 | 1 | `04 00 00 00 01 00 00 00` |
+  | `--bignat --opt` | `ixcc/bignat-cert/1` | 4 | 2 | `04 00 00 00 02 00 00 00` |
 - **All or nothing.** A run computes the object, the executable, the
   certificate text and the signatures first, then writes them to temporary
   files and renames them into place; a run that fails writes none and removes

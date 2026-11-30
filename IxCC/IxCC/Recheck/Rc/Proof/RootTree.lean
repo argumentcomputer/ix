@@ -2,6 +2,7 @@ import IxCC.Recheck.Proof.RootShape
 import IxCC.Recheck.Rc.Proof.Roots
 import IxCC.Recheck.Rc.Proof.SourceSound
 import IxCC.Recheck.Rc.Proof.Parts
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Cfg.Rc.Proof.Ordinary
 
 /-! # The results a plain-RC root's declared type describes
@@ -401,6 +402,171 @@ theorem Artifact.goesWrong_plainRoot {cfg : Config} {P : Src.Program} {cert : Ce
       simp only [Front.tys, hsrc0, Option.bind_some]
       rw [← hrty, hty]
     exact Front.goesWrong_plainShape hf hsrc0 htys hgw
+
+/-! ## Unified plain-RC (`runFrontUnified` / `runUnified`) analogues -/
+
+theorem runFrontUnified_ctors {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f) :
+    f.cfg.base.ctors = f.anf.ctors := by
+  obtain ⟨-, -, -, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFrontUnified_spec h
+  have ht := congrArg Own.Tables.ctors (Cfg.Rc.generate_tables hgen)
+  exact ht.trans (hsink ▸ (Own.Plain.Sink.run_ctors rawFir).trans (Fir.Proof.lowerArr_fields hfir).2.2.1)
+
+theorem runFrontUnified_boolKnown {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f) :
+    f.cfg.base.known.boolFalse = f.src.known.boolFalse.map .src ∧
+      f.cfg.base.known.boolTrue = f.src.known.boolTrue.map .src := by
+  obtain ⟨-, ⟨st, her⟩, hanf, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFrontUnified_spec h
+  have hk : f.cfg.base.known = f.lam.known :=
+    (congrArg Own.Tables.known (Cfg.Rc.generate_tables hgen)).trans
+      (hsink ▸ (Own.Plain.Sink.run_known rawFir).trans
+        ((Fir.Proof.lowerArr_fields hfir).2.2.2.trans (anfOf_known hanf)))
+  rw [hk, erase_known her]
+  exact ⟨rfl, rfl⟩
+
+theorem Front.boolRows_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f)
+    {r : Nat} {addr : Ixon.Address} {c : Src.CId}
+    (hr : f.src.roots[r]? = some (addr, c)) (hb : BoolResult f.src c) {k : Src.CId}
+    (hk : f.src.known.boolFalse = some k ∨ f.src.known.boolTrue = some k) :
+    BoolRows f.src f.cfg.base := by
+  obtain ⟨-, ⟨st, her⟩, hanf, -, -, -, -⟩ := runFrontUnified_spec h
+  obtain ⟨rs, hrs, hrk⟩ := anfOf_ctors hanf
+  have hct : f.cfg.base.ctors = f.lam.ctors ++ rs := (runFrontUnified_ctors h).trans hrs
+  have hroot : (addr, c) ∈ f.src.roots := List.mem_of_getElem? hr
+  have wf := Lam.Erase.Proof.erase_progWF her
+  obtain ⟨F, T, hF, hT⟩ : ∃ F T, f.src.known.boolFalse = some F ∧ f.src.known.boolTrue = some T := by
+    rcases hk with hk | hk
+    · obtain ⟨_, _, _, _, _, _, t, ht, _⟩ := wf.boolFalse hk
+      exact ⟨k, t, hk, ht⟩
+    · obtain ⟨_, _, _, _, _, _, f', hf', _⟩ := wf.boolTrue hk
+      exact ⟨f', k, hf', hk⟩
+  unfold BoolRows boolRows?
+  rw [hF, hT, hct]
+  simp only [Bool.and_eq_true, ofKey_append_src hrk]
+  exact ⟨erase_boolRow her hroot hb (.inl hF), erase_boolRow her hroot hb (.inr hT)⟩
+
+theorem Front.view_plainShape_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f)
+    {r : Nat} {addr : Ixon.Address} {c : Src.CId}
+    (hr : f.src.roots[r]? = some (addr, c)) {sig : Rt.Sig} {ty : Rt.FoTy}
+    (hty : f.tys r = some (sig, ty)) {o : Obs} (hs : PlainShape f.src c o) :
+    ∃ w, f.view r (some o) = some (some w) := by
+  have hty' : rootTy f.src f.cfg.base c = some (sig, ty) := by
+    simpa [Front.tys, hr] using hty
+  have hct := runFrontUnified_ctors h
+  unfold PlainShape at hs
+  cases hrt : resultTy f.src c with
+  | none =>
+    rw [hrt] at hs
+    have hd : Readback.discover f.src f.cfg.base c = .ok (sig, ty) := by
+      simp only [rootTy, hrt] at hty'
+      cases hdisc : Readback.discover f.src f.cfg.base c with
+      | error e => rw [hdisc] at hty'; cases hty'
+      | ok v => rw [hdisc] at hty'; cases hty'; rfl
+    obtain ⟨w, hw⟩ := discover_treeView hd hs
+    refine ⟨w, ?_⟩
+    rw [hct] at hw
+    simp only [Front.view, treeViewOf, hty, Option.bind_some, hw, Option.map_some]
+  | some t =>
+    rw [hrt] at hs
+    have hview : CompileClaim.isImmortalViewType sig ty = true := by
+      cases t with
+      | nat =>
+        simp only [rootTy, hrt, Option.some.injEq, Prod.mk.injEq] at hty'
+        obtain ⟨rfl, rfl⟩ := hty'
+        rfl
+      | ind i =>
+        simp only [rootTy, hrt, Option.some.injEq, Prod.mk.injEq] at hty'
+        obtain ⟨rfl, rfl⟩ := hty'
+        have : i = 0 := by
+          unfold resultTy at hrt
+          split at hrt
+          · split at hrt
+            · split at hrt
+              · cases hrt
+              · split at hrt
+                · cases hrt; rfl
+                · cases hrt
+            · cases hrt
+          · cases hrt
+        subst this
+        exact isImmortalViewType_boolSig _
+    have hb : BoolResult f.src c → BoolRows f.src f.cfg.base := fun hB => by
+      cases hs with
+      | bool _ _ _ hk => exact Front.boolRows_unified h hr hB hk
+      | nat n hN hres =>
+        obtain ⟨B, _, hBN, hres'⟩ := hB
+        rw [hres] at hres'
+        cases hres'
+        exact absurd hN hBN
+      | enum hres hhead hIN hIB _ _ =>
+        obtain ⟨B, hB, _, hres'⟩ := hB
+        rw [hres] at hres'
+        cases hres'
+        simp only [Src.Term.spine, Src.Term.spine.go, Src.Term.const.injEq] at hhead
+        obtain ⟨rfl, -⟩ := hhead
+        exact absurd hB hIB
+    obtain ⟨w, hw, -⟩ := tagify_resultShape hty' hview (runFrontUnified_boolKnown h) hs hb
+    have htree : Rt.Rc.Procs.Readback.treeView f.anf.ctors sig ty o =
+        Rt.tagify f.anf.ctors sig ty o :=
+      treeView_flat _ _ _ (by
+        cases hs with
+        | nat n _ _ => exact .inl ⟨n, rfl⟩
+        | bool _ _ _ _ => exact .inr ⟨_, rfl⟩
+        | enum _ _ _ _ _ _ => exact .inr ⟨_, rfl⟩)
+    refine ⟨w, ?_⟩
+    rw [hct] at hw
+    simp only [Front.view, treeViewOf, hty, Option.bind_some, htree, hw, Option.map_some]
+
+theorem Front.goesWrong_plainShape_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f)
+    {r : Nat} {addr : Ixon.Address} {c : Src.CId}
+    (hr : f.src.roots[r]? = some (addr, c)) {sig : Rt.Sig} {ty : Rt.FoTy}
+    (hty : f.tys r = some (sig, ty)) {ns : List Nat} (hgw : f.GoesWrong (r, ns)) :
+    (∃ k, (Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) (r, ns) k).GoesWrong) ∨
+      ∃ k v, Lang.run (⟨f.src, f.checked⟩ : CheckedProgram) (r, ns) k = .ok v ∧
+        ¬ PlainShapeOpt f.src c (Lang.obs v) := by
+  obtain ⟨k, hk | ⟨v, hv, hnone⟩⟩ := hgw
+  · exact .inl ⟨k, hk⟩
+  · refine .inr ⟨k, v, hv, ?_⟩
+    rintro ⟨o, ho, hs⟩
+    obtain ⟨w, hw⟩ := Front.view_plainShape_unified h hr hty hs
+    rw [ho, hw] at hnone
+    cases hnone
+
+/-- **A unified plain-RC claim's inputs are covered** (`Recheck.covered_rootsOf_head`). -/
+theorem Artifact.covered_head_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {a : Artifact} (hrun : runUnified cfg P cert ll = .ok a)
+    {root : Root} (hhead : a.roots.head? = some root)
+    (hnat : CompileClaim.rootParamsAllNat a.front.src root = true)
+    {ns : List Nat} (hlen : ns.length = root.params) : a.front.Covered cert (0, ns) := by
+  rw [runUnified_roots hrun] at hhead
+  exact Recheck.covered_rootsOf_head hhead hnat hlen
+
+/-- **The view's rejections at a unified plain-RC root.** -/
+theorem Artifact.goesWrong_plainRoot_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : Rt.Rc.Array.ListLayout} {a : Artifact} (hrun : runUnified cfg P cert ll = .ok a)
+    {root : Root} (hhead : a.roots.head? = some root)
+    (hok : CompileClaim.checkPlainRcRoot a.front.src root = true) :
+    RootWrongOffPlainShape a root := by
+  intro ns hgw
+  have hf := (runUnified_parts hrun).1
+  have hroots := runUnified_roots hrun
+  rw [hroots, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, hrty⟩ := rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  simp only [CompileClaim.checkPlainRcRoot, Bool.and_eq_true] at hok
+  obtain ⟨-, hok⟩ := hok
+  cases hty : root.ty with
+  | none => rw [hty] at hok; cases hok
+  | some st =>
+    obtain ⟨sig, ty⟩ := st
+    have htys : a.front.tys 0 = some (sig, ty) := by
+      simp only [Front.tys, hsrc0, Option.bind_some]
+      rw [← hrty, hty]
+    exact Front.goesWrong_plainShape_unified hf hsrc0 htys hgw
 
 end RcReplay
 

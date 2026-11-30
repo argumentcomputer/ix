@@ -671,11 +671,12 @@ def CorrectTodayShipped (claim : CompileClaim) (exe : ByteArray) : Prop :=
 theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
     {extEnv? extEq? : Option ByteArray} {v : IxCC.Exe.Cert.VerifiedExe}
     (h : IxCC.Exe.Cert.verifyExeBytes exe extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .plain) :
+    (hkind : v.exeKind = .plain)
+    (hnoBigNat : v.isBigNat = false) :
     CorrectTodayShipped v.claim exe := by
   obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, hchk, -, -, -, -,
-    hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
+    hImmRun, -, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
   have htarget := IxCC.Exe.Cert.verifyProgramAny_target hvp
@@ -684,7 +685,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
   have hco := coreOf_of_checkTrailer (Certified.checked ce) hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
     · refine ⟨envBytes, equations, v.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -711,7 +712,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
   | zeroRc =>
-    rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
     · refine ⟨envBytes, equations, v.rootNames, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -801,7 +802,7 @@ theorem machine_exe_file_shipped {cfg : Recheck.Config} {P : Src.Program} {c : R
 transfers directly to `LoadedFile shipped`, `FileTrace shipped`, `FileRun shipped`, and `Kept shipped`. -/
 theorem Rc.machine_exe_file_shipped {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok a) {a' : Recheck.Artifact}
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok a) {a' : Recheck.Artifact}
     (h' : a.toRecheckArtifact c = .ok a') {r : Recheck.Root}
     (hm : IxCC.Exe.machine a' = .ok r) {L : X86.Exe.Machine.Layout}
     (ce : X86.Exe.Machine.Certified L r.symbol a'.object) {payload shipped : ByteArray}
@@ -834,7 +835,8 @@ immortal, zero-RC, and plain-RC), directly over `LoadedFile exe`, `FileTrace exe
 theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
     {extEnv? extEq? : Option ByteArray} {v : IxCC.Exe.Cert.VerifiedExe}
     (h : IxCC.Exe.Cert.verifyExeBytes exe extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .machine) :
+    (hkind : v.exeKind = .machine)
+    (hnoBigNat : v.isBigNat = false) :
     let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
     ∃ (root : Recheck.Root) (a : Recheck.Artifact)
       (ce : X86.Exe.Machine.Certified L root.symbol a.object)
@@ -853,7 +855,7 @@ theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
   intro L
   obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, -, -, -, -, -, -, hchk, -, -, -, -,
-    hImmRun, hRcRun, -, hMach⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
+    hImmRun, -, hRcRun, -, hMach⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind
   subst hceEq
   have hm : IxCC.Exe.machine a = .ok root := by
@@ -873,7 +875,7 @@ theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
   have hco := coreOf_of_checkTrailer ce.checked hchk
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
     · exact ⟨root, a, ce, IxCC.Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
         hco, machine_exe_file_shipped hrun hm ce hchk⟩
     · have hag := execAgree_trailer hchk
@@ -889,7 +891,7 @@ theorem machine_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff ce.checked hchk addr).mp hnw)
         · exact .inr hgw
   | zeroRc =>
-    rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
     · exact ⟨root, a, ce, IxCC.Exe.Machine.srcCall a, fun s e => a.front.GoesWrong (0, [s, e]),
         hco, machine_exe_file_shipped hrun hm ce hchk⟩
     · have hag := execAgree_trailer hchk

@@ -112,9 +112,9 @@ inductive SourceToday (cfg : Recheck.Config) (P : Src.Program) :
   | replay {c : Recheck.Cert} {a : Recheck.Artifact} (h : Recheck.run cfg P c = .ok a) :
       SourceToday cfg P (IxCC.Exe.Plain.srcPlainEval a.src a.checked a.front.view)
         (fun ns => a.front.GoesWrong (0, ns))
-  /-- The plain-RC replay. -/
+  /-- The plain-RC replay (unified 12/12 array semantics). -/
   | rcReplay {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-      (h : Recheck.RcReplay.run cfg P c = .ok a) :
+      (h : Recheck.RcReplay.runUnified cfg P c = .ok a) :
       SourceToday cfg P (IxCC.Exe.Plain.srcPlainEval a.front.src a.front.checked a.front.view)
         (fun ns => a.front.GoesWrong (0, ns))
   /-- The certified `--opt` immortal and zero-RC replays. -/
@@ -160,23 +160,24 @@ sidecar, are read from the file's own trailer. -/
 def AcceptsToday (claim : CompileClaim) (exe : ByteArray) : Prop :=
   ∃ (extEnv? extEq? : Option ByteArray) (v : IxCC.Exe.Cert.VerifiedExe),
     IxCC.Exe.Cert.verifyExeBytes exe extEnv? extEq? Src.KernelFront.defaultLimits = .ok v ∧
-    v.exeKind = .plain ∧ v.claim = claim
+    v.exeKind = .plain ∧ v.isBigNat = false ∧ v.claim = claim
 
 /-- **What `ixcc verify-exe` establishes today**, from `verifyExeBytes_sound` and the
 plain executable theorems. -/
 theorem correctToday_of_verifyExeBytes {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : IxCC.Exe.Cert.VerifiedExe}
     (h : IxCC.Exe.Cert.verifyExeBytes exe extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .plain) : CorrectToday v.claim exe := by
+    (hkind : v.exeKind = .plain)
+    (hnoBigNat : v.isBigNat = false) : CorrectToday v.claim exe := by
   obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
     -, -, -, hing, henv, hrole, -, -, -, -, -, -, hvp, -, hcore, hsled, -, -,
-    hImmRun, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
+    hImmRun, -, hRcRun, hPlain, -⟩ := IxCC.Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
   have htarget := IxCC.Exe.Cert.verifyProgramAny_target hvp
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
     · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .replay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
@@ -188,7 +189,7 @@ theorem correctToday_of_verifyExeBytes {exe : ByteArray} {extEnv? extEq? : Optio
           IxCC.Exe.Plain.Opt.plain_exe_sound hrun hb hargs
             (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ⟩
   | zeroRc =>
-    rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
+    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
     · exact ⟨envBytes, equations, v.rootNames, inp, _, _, ce.bytes, inpExe.arity, inpExe.result,
         fileBase + ce.plan.placement.dataOffset, hing, henv, hrole, htarget, .replay hrun, hcore,
         hsled, fun _ hargs _ hload _ hσ =>
@@ -216,7 +217,7 @@ theorem correctToday_of_verifyExeBytes {exe : ByteArray} {extEnv? extEq? : Optio
 `CorrectToday`, for the claim the file carries. -/
 theorem correctToday_of_accepts {claim : CompileClaim} {exe : ByteArray}
     (h : AcceptsToday claim exe) : CorrectToday claim exe := by
-  obtain ⟨extEnv?, extEq?, v, hv, hkind, rfl⟩ := h
-  exact correctToday_of_verifyExeBytes hv hkind
+  obtain ⟨extEnv?, extEq?, v, hv, hkind, hnoBn, rfl⟩ := h
+  exact correctToday_of_verifyExeBytes hv hkind hnoBn
 
 end IxCC.Correct

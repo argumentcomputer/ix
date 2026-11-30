@@ -420,8 +420,8 @@ marked for `Basic` not yet moved. -/
 /-- info: 'IxCC.Src.Relevance.Proof.P1.live_con_of_fields' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.live_con_of_fields
 
-/-- info: 'IxCC.Src.Relevance.Proof.P1.fireOk_live_of_none' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.fireOk_live_of_none
+/-- info: 'IxCC.Src.Relevance.Proof.P1.fireOk_live_of_no_ignore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.fireOk_live_of_no_ignore
 
 /-- info: 'IxCC.Src.Relevance.Proof.P1.boolValue_ok' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Src.Relevance.Proof.P1.boolValue_ok

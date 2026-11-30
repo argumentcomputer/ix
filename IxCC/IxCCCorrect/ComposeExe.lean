@@ -432,7 +432,7 @@ theorem plain_exe_tier1Stdout {cfg : Recheck.Config} {P : Src.Program} {c : Rech
 /-- **What the plain executable prints agrees with the kernel meaning** (plain-RC objects). -/
 theorem rc_plain_exe_agrees {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok a)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
     (hb : IxCC.Exe.build a' layout = .ok ⟨inp, ce⟩)
@@ -452,7 +452,7 @@ theorem rc_plain_exe_agrees {cfg : Recheck.Config} {P : Src.Program}
 /-- **The first clause of `Tier1` for the checked core** (plain-RC objects). -/
 theorem rc_plain_exe_tier1Stdout {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok a)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
     (hb : IxCC.Exe.build a' layout = .ok ⟨inp, ce⟩)

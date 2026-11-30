@@ -218,12 +218,12 @@ theorem toRecheck_spec {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifac
     · simp only [pure, Except.pure, Except.ok.injEq] at h'
       exact ⟨_, _, h'.symm⟩
 
-/-- **The executable theorem for plain-RC objects**: the CLI writes the
-executable of `RcReplay.run`'s artifact through its `toRecheckArtifact`
-projection (same object bytes and roots); the guarantee is the RC session
-theorem's. -/
+/-- **The executable theorem for plain-RC objects** (unified 12/12 array semantics):
+the CLI writes the executable of `RcReplay.runUnified`'s artifact through its
+`toRecheckArtifact` projection (same object bytes and roots); the guarantee is
+the RC session theorem's. -/
 theorem Rc.machine_exe_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a) {a' : Recheck.Artifact}
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a) {a' : Recheck.Artifact}
     (h' : a.toRecheckArtifact c = .ok a') {r : Recheck.Root} (hm : IxCC.Exe.machine a' = .ok r)
     {L : Machine.Layout} (ce : Machine.Certified L r.symbol a'.object) {args : List (List Nat)} (hargs : ArgsOk args)
     {s₀ : ByteEval.State} (hload : Loaded ce.checked args s₀) {σ : List Sys} (hσ : Trace ce.checked.bytes s₀ σ) :
@@ -232,15 +232,15 @@ theorem Rc.machine_exe_sound {cfg : Recheck.Config} {P : Src.Program} {c : Reche
   obtain ⟨xv', xl', rfl⟩ := toRecheck_spec h'
   obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
   have hhead' : a.roots.head? = some r := hhead
-  rw [Recheck.RcReplay.run_roots h] at hhead'
+  rw [Recheck.RcReplay.runUnified_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.RcReplay.run_parts h).1).2
+    Recheck.RcReplay.unified_public_roots (Recheck.RcReplay.runFrontUnified_spec (Recheck.RcReplay.runUnified_parts h).1).2.2.2.2.2.2.2.2
   have h0 := head_linkedRoot hfst hhead'
   have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
     rw [← hp, ← hty]
     exact h0
   have hs := shell_sound ce hroot hargs hload hσ
-  obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.run_parts h
+  obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.runUnified_parts h
   have hcall : objCallAtOf (linkedOf a.backend.object a.linkedRoots) ce.checked.plan.placement.textSize =
       IxCC.Exe.Machine.Rc.objCallAt a := by
     rw [textSize_of_emit hemit ce]; rfl
@@ -251,7 +251,7 @@ theorem Rc.machine_exe_sound {cfg : Recheck.Config} {P : Src.Program} {c : Reche
 
 /-- `machine_exe_unspecified` for plain-RC objects. -/
 theorem Rc.machine_exe_unspecified {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a) {a' : Recheck.Artifact}
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a) {a' : Recheck.Artifact}
     (h' : a.toRecheckArtifact c = .ok a') {r : Recheck.Root} (hm : IxCC.Exe.machine a' = .ok r)
     {L : Machine.Layout} (ce : Machine.Certified L r.symbol a'.object) {args : List (List Nat)} (hargs : ArgsOk args)
     {s₀ : ByteEval.State} (hload : Loaded ce.checked args s₀) {σ : List Sys} {s : ByteEval.State}
@@ -306,7 +306,7 @@ theorem RcOpt.machine_exe_sound {cfg : Recheck.Config} {P : Src.Program}
   have hhead' : a.roots.head? = some r := hhead
   rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+    Recheck.RcReplay.unified_public_roots (Recheck.RcReplay.runFrontUnified_spec (Recheck.OptReplay.runOptRc_parts h).1).2.2.2.2.2.2.2.2
   have h0 := head_linkedRoot hfst hhead'
   have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
     rw [← hp, ← hty]

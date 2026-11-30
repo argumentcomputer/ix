@@ -1,6 +1,7 @@
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Rc.Produce
 import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Exe.Plain.Exe
 
@@ -246,36 +247,38 @@ def admitRaw (F : Fir.Program) (c : RcRawCert)
 def checkParamsRaw (C : Cfg.Program) (es : List Fir.FunId) : Bool :=
   es.all fun f => decide (Recheck.cfgParams C f ≤ Recheck.maxParams)
 
-/-- Pure algebraic front-half plain-RC replay. -/
+/-- Pure algebraic front-half plain-RC replay (unified 12/12 array semantics). -/
 def runFrontRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
     Except RawReplayError Front := do
   let (src, checked) ← (Recheck.front cfg P c.base).mapError fun _ => .front
   let (lam, _) ← (Lam.erase src checked).mapError fun _ => .erase
   let anf ← (Recheck.anfOf c.base src lam).mapError fun _ => .anf
-  let rawFir ← (Fir.lower anf).mapError fun _ => .fir
+  let rawFir ← (Fir.lowerArr anf).mapError fun _ => .fir
   let fir := Own.Plain.Sink.run rawFir
   let own ← admitRaw fir c
   let some candidate₀ := Cfg.Rc.generate fir own.bodies | throw .rcGenerate
-  let candidate := Cfg.Rc.Raw.withLayout fir candidate₀
+  let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
   unless Cfg.Rc.checkScopedProgram fir own.bodies candidate own.borrows own.uniqs do
     throw .rcScope
   unless checkParamsRaw candidate.base candidate.base.exports do
     throw .rootParams
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } fir own.bodies candidate
+  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } fir own.bodies candidate
     own.borrows own.uniqs).mapError fun _ => .rcLower
   pure {
     src, checked, lam, anf, fir, own, cfg := candidate
     lowered := lowered.runtime, drop := lowered.drop }
 
-/-- Pure algebraic back-half replay returning selected/allocated IR alongside typed x86. -/
+/-- Pure algebraic back-half replay returning selected/allocated IR alongside typed x86
+(unified `envUnified` clobber environment). -/
 def backTypedRaw (cfg : Config) (f : Front) (root : Ixon.Address) (c : Recheck.Cert) :
     Except RawReplayError (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
+  let rcEnv := f.envUnified cfg.env
   let xv ← (Xv.Select.select f.lowered.program).mapError fun _ => .select
-  let () ← (Xv.Validate.program (f.env cfg.env) xv c.alloc).mapError fun _ => .validate
+  let () ← (Xv.Validate.program rcEnv xv c.alloc).mapError fun _ => .validate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun _ => .allocApply
   let backendCfg :=
-    { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := f.env cfg.env }
+    { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := rcEnv }
   let (stacked, program, exports) ← (Backend.lay xl backendCfg).mapError fun _ => .backendLay
   pure (xv, xl, stacked, program, exports)
 
@@ -818,10 +821,10 @@ private theorem checkSymbols_of_isNone {es : List Xv.Stacking.Export}
   | some s => rw [hs] at h; cases h
 
 /-- **Front-half equivalence**: any `Front` produced by `runFrontRaw` is produced
-by `RcReplay.runFront` on `c.toCert`. -/
+by unified `RcReplay.runFrontUnified` on `c.toCert`. -/
 theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert} {f : Front}
     (h : runFrontRaw cfg P c = .ok f) :
-    runFront cfg P c.toCert = .ok f := by
+    runFrontUnified cfg P c.toCert = .ok f := by
   unfold runFrontRaw at h
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure,
     throw, throwThe, MonadExceptOf.throw] at h
@@ -839,7 +842,7 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
       | error e => simp [hanf] at h
       | ok anf =>
         simp only [hanf] at h
-        cases hfir : Fir.lower anf with
+        cases hfir : Fir.lowerArr anf with
         | error e => simp [hfir] at h
         | ok rawFir =>
           simp only [hfir] at h
@@ -851,7 +854,9 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
             | none => simp [hgen] at h
             | some cand₀ =>
               simp only [hgen] at h
-              generalize hlay : Cfg.Rc.Raw.withLayout (Own.Plain.Sink.run rawFir) cand₀ = cand at h
+              generalize hlay :
+                (if (Own.Plain.Sink.run rawFir).hasArrPrim then cand₀
+                 else Cfg.Rc.Raw.withLayout (Own.Plain.Sink.run rawFir) cand₀) = cand at h
               cases hsc : Cfg.Rc.checkScopedProgram (Own.Plain.Sink.run rawFir) own.bodies cand
                   own.borrows own.uniqs with
               | false => simp [hsc] at h
@@ -861,35 +866,38 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
                 | false => simp [hpar] at h
                 | true =>
                   simp only [hpar, ↓reduceIte] at h
-                  cases hlow : Cfg.Rc.Public.lower { names := cfg.names }
+                  cases hlow : Cfg.Rc.Public.lowerUnified { names := cfg.names }
                       (Own.Plain.Sink.run rawFir) own.bodies cand own.borrows own.uniqs with
                   | error e => simp [hlow] at h
                   | ok lowered =>
                     simp only [hlow, Except.ok.injEq] at h
                     subst h
-                    unfold runFront
+                    unfold runFrontUnified
                     simp only [RcRawCert.toCert, hfront, herase, hanf, hfir,
                       admitRaw_to_admit hown, hgen, hlay, hsc, ↓reduceIte,
                       checkParamsRaw_to_checkParams hpar, hlow,
                       Except.mapError, bind, Except.bind, pure, Except.pure]
 
-/-- **Back-half equivalence**: `backTypedRaw` returns the same tuple as `backTyped`,
-preserving `Select.select` and `Alloc.applyProgram`. -/
+/-- **Back-half equivalence**: `backTypedRaw` witnesses the unified `Select.select`,
+`Validate.program (f.envUnified ...)`, `Alloc.applyProgram`, and `Backend.lay` steps. -/
 theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Address}
     {c : Recheck.Cert} {xv : Xv.VProgram} {xl : Xv.LProgram}
     {stacked : Xv.Stacking.Stacked} {program : X86.Program}
     {exports : List (String × X86.BlockId)}
     (h : backTypedRaw cfg f root c = .ok (xv, xl, stacked, program, exports)) :
-    backTyped cfg f root c = .ok (xv, xl, stacked, program, exports) ∧
     Xv.Select.select f.lowered.program = .ok xv ∧
-    Xv.Alloc.applyProgram xv c.alloc = .ok xl := by
+    Xv.Validate.program (f.envUnified cfg.env) xv c.alloc = .ok () ∧
+    Xv.Alloc.applyProgram xv c.alloc = .ok xl ∧
+    Backend.lay xl
+      { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := f.envUnified cfg.env } =
+      .ok (stacked, program, exports) := by
   unfold backTypedRaw at h
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at h
   cases hsel : Xv.Select.select f.lowered.program with
   | error e => simp [hsel] at h
   | ok xv' =>
     simp only [hsel] at h
-    cases hval : Xv.Validate.program (f.env cfg.env) xv' c.alloc with
+    cases hval : Xv.Validate.program (f.envUnified cfg.env) xv' c.alloc with
     | error e => simp [hval] at h
     | ok u =>
       cases u
@@ -900,22 +908,20 @@ theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Addres
         simp only [happ] at h
         cases hlay : Backend.lay xl'
             { Recheck.backendConfig cfg f.lowered root c with
-              reps := f.reps, env := f.env cfg.env } with
+              reps := f.reps, env := f.envUnified cfg.env } with
         | error e => simp [hlay] at h
         | ok triple =>
           obtain ⟨st, pr, ex⟩ := triple
           simp only [hlay, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
-          refine ⟨?_, rfl, happ⟩
-          unfold backTyped
-          simp only [hsel, hval, happ, hlay, Except.mapError, bind, Except.bind, pure, Except.pure]
+          exact ⟨rfl, hval, happ, hlay⟩
 
 /-- **Full replay equivalence**: any `RawFull` produced by `runRawFull` matches
-`RcReplay.run cfg P c.toCert` and its `toRecheckArtifact` matches
+unified `RcReplay.runUnified cfg P c.toCert` and its `toRecheckArtifact` matches
 `Artifact.toRecheckArtifact c.toCert`. -/
 theorem runRawFull_to_run {cfg : Config} {P : Src.Program} {c : RcRawCert} {r : RawFull}
     (h : runRawFull cfg P c = .ok r) :
-    run cfg P c.toCert = .ok r.artifact ∧
+    runUnified cfg P c.toCert = .ok r.artifact ∧
     r.artifact.toRecheckArtifact c.toCert = .ok r.toRecheckArtifact := by
   unfold runRawFull at h
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure,
@@ -943,20 +949,20 @@ theorem runRawFull_to_run {cfg : Config} {P : Src.Program} {c : RcRawCert} {r : 
         | ok backend =>
           simp only [hfin, Except.ok.injEq] at h
           subst h
-          obtain ⟨hb', hsel, happ⟩ := backTypedRaw_to_backTyped hb
+          obtain ⟨hsel, hval, happ, hlay⟩ := backTypedRaw_to_backTyped hb
           constructor
-          · unfold run
+          · unfold runUnified
             simp only [runFrontRaw_to_runFront hf, Except.mapError, bind, Except.bind, pure, Except.pure]
-            simp only [RcRawCert.toCert, hb', checkSymbols_of_isNone hsym, hfin]
+            simp only [RcRawCert.toCert, hsel, hval, happ, hlay, checkSymbols_of_isNone hsym, hfin]
           · unfold Artifact.toRecheckArtifact RawFull.toRecheckArtifact
             simp only [RcRawCert.toCert, hsel, happ, Except.mapError,
               bind, Except.bind, pure, Except.pure]
 
 /-- **Core bridge theorem**: any `Artifact` produced by `runRaw` is produced by
-`RcReplay.run` on `c.toCert`. -/
+unified `RcReplay.runUnified` on `c.toCert`. -/
 theorem runRaw_to_run {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Artifact}
     (h : runRaw cfg P c = .ok a) :
-    run cfg P c.toCert = .ok a := by
+    runUnified cfg P c.toCert = .ok a := by
   unfold runRaw at h
   cases hr : runRawFull cfg P c with
   | error e => rw [hr] at h; cases h
@@ -973,7 +979,7 @@ theorem runRaw_object_refines {cfg : Config} {P : Src.Program} {c : RcRawCert} {
     (accepted : runRaw cfg P c = .ok a)
     (driver : X86.Driver) (valid : driver.Ok a.backend.encoded.text.size) :
     Sem.RefinesOn (a.front.Covered c.toCert) a.front.source (a.linked driver) :=
-  object_refines (runRaw_to_run accepted) driver valid
+  object_refinesUnified (runRaw_to_run accepted) driver valid
 
 /-- End-to-end soundness, safety, and divergence for pure algebraic plain-RC replay. -/
 theorem runRaw_sound {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Artifact}
@@ -991,7 +997,7 @@ theorem runRaw_sound {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Artif
         input clock = .timeout) →
       (∀ clock, Sem.Lang.run (a.linked driver) input clock = .timeout) ∨
         ∃ clock resource, Sem.Lang.run (a.linked driver) input clock = .resource resource) :=
-  sound (runRaw_to_run accepted) driver valid input covered
+  soundUnified (runRaw_to_run accepted) driver valid input covered
 
 /-- Two-site soundness for pure algebraic plain-RC replay. -/
 theorem runRaw_sound_at {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Artifact}
@@ -1010,19 +1016,19 @@ theorem runRaw_sound_at {cfg : Config} {P : Src.Program} {c : RcRawCert} {a : Ar
         input clock = .timeout) →
       (∀ clock, Sem.Lang.run (a.linkedAt driver s) input clock = .timeout) ∨
         ∃ clock resource, Sem.Lang.run (a.linkedAt driver s) input clock = .resource resource) :=
-  sound_at (runRaw_to_run accepted) driver valid s validAt input covered
+  soundUnified_at (runRaw_to_run accepted) driver valid s validAt input covered
 
 /-- Captured-work budget bound for pure algebraic plain-RC replay. -/
 theorem runRaw_budget {cfg : Config} {P : Src.Program} {c : RcRawCert} {f : Front}
     (accepted : runFrontRaw cfg P c = .ok f) :
     Own.Plain.Certificate.capturedWork f.own.bodies ≤ Anf.maxCapturedWork :=
-  runFront_budget (runFrontRaw_to_runFront accepted)
+  runFrontUnified_budget (runFrontRaw_to_runFront accepted)
 
 /-- Parameter total bound for pure algebraic plain-RC replay. -/
 theorem runRaw_paramTotal {cfg : Config} {P : Src.Program} {c : RcRawCert} {f : Front}
     (accepted : runFrontRaw cfg P c = .ok f) :
     Own.Plain.Certificate.paramTotal f.fir ≤ Anf.maxParamTotal :=
-  runFront_paramTotal (runFrontRaw_to_runFront accepted)
+  runFrontUnified_paramTotal (runFrontRaw_to_runFront accepted)
 
 /-- Plain standalone executable soundness for pure algebraic plain-RC replay. -/
 theorem runRaw_plain_exe_sound {cfg : Config} {P : Src.Program} {c : RcRawCert} {r : RawFull}

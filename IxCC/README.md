@@ -31,8 +31,9 @@ Reviewed 2026-11-21. The Phase 1 scalar pipeline, general plain-RC compiler
 defunctionalisation (P8), standalone executables (`--exe`, `--machine`), and
 the certified-kernel front end (`Src.KernelFront`) are implemented, from Src
 through register allocation and the Lir RC runtime to ELF (`--rc auto|on|off`).
-`Recheck.sound`, `Recheck.RcReplay.sound`,
-`Compiler.compile_sound`, `CompileClaim`, and `Ring0` (`verifyRing0Sip_sound`)
+`Recheck.sound`, `Recheck.RcReplay.soundUnified`, `Recheck.OptReplay.runOpt_sound`,
+`Recheck.BigNatReplay.run_sound`, `Compiler.compile_sound`, `CompileClaim`, and
+`Ring0` (`verifyRing0Sip_sound`)
 prove the accepted recheck, replay, and claim-verification paths correct
 relative to the source evaluator, run on the checked source the front end builds
 from the certificate, and the native driver model, on inputs where that source
@@ -82,11 +83,15 @@ removes the files it would have replaced), and exits 1 for a declined program,
 4 for an internal error. `--exe --embed-cert` writes an executable only once
 `verify-exe`'s verifier accepts it; `ixcc verify-exe FILE --expect-target ADDR
 --expect-env ADDR` checks that the claim is for that target and environment.
-Two experimental modes are not covered by certificate replay and must be asked
-for as such: `ixcc compile --uncertified --opt` (the replayed object rebuilt by
-the Lir SSA optimizer) and `ixcc compile --uncertified --bignat` (arbitrary-
-precision `Nat` and arrays, no certificate at all); their objects' provenance
-notes say so ([the command line](docs/compiler-design.md#the-command-line-fails-closed)).
+All compilation modes are now covered by certificate replay (`--uncertified`
+has been retired): `--rc on|auto` replays unified 12/12 RC array semantics
+(`Recheck.RcReplay.runUnified`), `--opt` replays validated `Lir` SSA
+optimization (`Recheck.OptReplay`, `"ixcc/opt-cert/1"` and `"ixcc/rc-opt-cert/1"`),
+and `--bignat` (with or without `--opt`) replays certified arbitrary-precision
+`Nat` compilation (`Recheck.BigNatReplay`, `"ixcc/bignat-cert/1"`), all with
+certified provenance notes, `--emit-cert`/`check-cert`, `--exe --embed-cert`
+(Mode `0x01` and `0x02`), and `verify-exe`
+([the command line](docs/compiler-design.md#the-command-line-fails-closed)).
 
 The [roadmap](docs/roadmap.md) states the fragment exactly, plans the way to
 end-to-end certification for both back ends, and keeps the decision register.

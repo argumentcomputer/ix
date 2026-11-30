@@ -66,7 +66,7 @@ theorem coreElfHeaderOk_of_checked {f : Frame} {object : ByteArray} (c : Checked
 `NeverWrong` on all inputs of the executable's arity. -/
 theorem Rc.tier2_plain_shipped {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok rc)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok rc)
     {a' : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a')
     {layout : X86.Exe.Layout} {inp' : X86.Exe.Input} {ce : X86.Exe.Certified inp'}
     (hb : IxCC.Exe.build a' layout = .ok ⟨inp', ce⟩)
@@ -209,7 +209,7 @@ private theorem shipped_rc_toRecheck_fields {rc : Recheck.RcReplay.Artifact}
 
 private theorem shipped_rc_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok rc)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok rc)
     {a' : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a')
     {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
     (hb : IxCC.Exe.build a' layout = .ok ⟨inp, ce⟩)
@@ -222,7 +222,7 @@ private theorem shipped_rc_recheck_arityR {cfg : Recheck.Config} {P : Src.Progra
   rw [hroots'] at hahead
   rw [hsrc'] at hnat
   have hhead : rc.roots.head? = some rt := hahead
-  rw [Recheck.RcReplay.run_roots h, List.head?_eq_getElem?] at hhead
+  rw [Recheck.RcReplay.runUnified_roots h, List.head?_eq_getElem?] at hhead
   obtain ⟨j, addr, fx, fn, sym, hrow, -⟩ := Recheck.rootsOf_get_const hhead
   simp only [List.getElem?_zip_eq_some] at hrow
   obtain ⟨-, hsrc0, -⟩ := hrow

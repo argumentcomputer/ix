@@ -10,9 +10,9 @@ Builds unhardened `lean-clang`, `clang-O2`/`clang-O3` (with automatic GMP
 resolution for C+GMP twins), optional `gcc-O2`/`gcc-O3` (`--gcc`), optional
 single-threaded intrusive-RC recycling C++ controls (`--rc-twins`), and
 optional `ixcc` standalone executables (`--closures DIR`, `--rc`, `--opt`,
-`--bignat`, `--bignat-lib`, `--embed-cert`, `--blake3-harness`). The `--opt` and
-`--bignat` rows are not covered by certificate replay: they are compiled with
-`ixcc compile --uncertified`, and their reports say so.
+`--bignat`, `--bignat-lib`, `--embed-cert`, `--blake3-harness`). All `ixcc`
+rows (including `--opt` via `OptReplay` and `--bignat` via `BigNatReplay`) are
+certified and support `--embed-cert` and `ixcc verify-exe`.
 
 Hardened provenance guarantees:
 - Unconditionally unlinks stale binaries, objects, and `.cert` sidecars before
@@ -463,11 +463,9 @@ def buildGccRow (root out : FilePath) (rowName level : String) (srcRel : FilePat
     embedCert := false, compileMs := some wallMs, textBytes := sz
   }
 
-/-- The `ixcc compile` flags of a row. `--bignat` rows are not yet covered by certificate
-replay, so `ixcc` needs `--uncertified` with them (and marks their objects' provenance notes);
-`--opt` rows are certified via `OptReplay`. -/
+/-- The `ixcc compile` flags of a row. All modes are certified: `--opt` rows via
+`OptReplay`, `--bignat` rows (with or without `--opt`) via `BigNatReplay`. -/
 private def ixccModeArgs (o : Options) (spec : IxccRowSpec) : List String :=
-  (if spec.bignat then ["--uncertified"] else []) ++
   (if spec.bignat then
     ["--bignat"] ++ (match o.bignatLib with | some l => ["--bignat-lib", l.toString] | none => [])
    else
@@ -914,8 +912,10 @@ private def rowSemanticLabel (row : String) : String :=
     "IxCC plain-RC (`--rc on --opt`: certified OptReplay; single-threaded RC with cell recycling)"
   else if row == "ixcc-on" then
     "IxCC plain-RC (`--rc on`, single-threaded RC with cell recycling)"
-  else if row == "ixcc-bignat" || row == "ixcc-bignat-opt" then
-    "IxCC BigNat immortal (`--uncertified --bignat`: no certificate; arbitrary-precision Nat, bump-allocated region)"
+  else if row == "ixcc-bignat-opt" then
+    "IxCC BigNat immortal (`--bignat --opt`: certified BigNatReplay + OptReplay; arbitrary-precision Nat, bump-allocated region)"
+  else if row == "ixcc-bignat" then
+    "IxCC BigNat immortal (`--bignat`: certified BigNatReplay; arbitrary-precision Nat, bump-allocated region)"
   else if row == "ixcc-opt" then
     "IxCC immortal (`--rc off --opt`: certified OptReplay; bump-allocated region)"
   else if row.startsWith "ixcc" then

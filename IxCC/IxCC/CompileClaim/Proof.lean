@@ -775,7 +775,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
       c.WellFormed ∧
       P.roots.head? = some (c.target, rootId) ∧
       Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.run cfg P cert = .ok a ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
       Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
       a.roots.head? = some root ∧
       rootParamsAllNat a.front.src root = true ∧
@@ -814,7 +814,7 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
       | error e => simp [hcert] at hver
       | ok cert =>
         simp only [hcert] at hver
-        cases hrun : Recheck.RcReplay.run cfg P cert with
+        cases hrun : Recheck.RcReplay.runUnified cfg P cert with
         | error e => simp [hrun] at hver
         | ok a =>
           simp only [hrun] at hver
@@ -831,12 +831,12 @@ theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
             | some st =>
               rcases st with ⟨sig, ty⟩
               refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                Recheck.RcReplay.run_front hrun, hahead, hnatParams, hty, hparams, hhash,
-                fun ns hl => Recheck.RcReplay.Artifact.covered_head hrun hahead hnatParams
+                Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash,
+                fun ns hl => Recheck.RcReplay.Artifact.covered_head_unified hrun hahead hnatParams
                   (hl.trans hparams.symm), ?_⟩
               intro D hD
-              exact ⟨Recheck.RcReplay.object_refines hrun D hD,
-                fun i hi => Recheck.RcReplay.sound hrun D hD i hi⟩
+              exact ⟨Recheck.RcReplay.object_refinesUnified hrun D hD,
+                fun i hi => Recheck.RcReplay.soundUnified hrun D hD i hi⟩
     · cases hver
 
 /-- End-to-end byte-level soundness of `CompileClaim.verifyBytes` under `.immortal` policy,
@@ -1062,7 +1062,7 @@ theorem verifyBytes_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
       inp.env.bindingAddress = c.roleTable ∧
       inp.program.roots.head? = some (c.target, rootId) ∧
       Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.run cfg inp.program cert = .ok a ∧
+      Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
       Recheck.front cfg inp.program cert.base = .ok (a.front.src, a.front.checked) ∧
       (∃ table installed,
         Src.Table.ofCert cfg.table inp.program cert.base.table = .ok table ∧
@@ -1307,7 +1307,7 @@ theorem verifyProgram_plainRc_rootShape {cfg : Recheck.Config} {P : Src.Program}
     (hver : verifyProgram cfg P c certText = true) :
     ∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
       Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.run cfg P cert = .ok a ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkPlainRcRoot a.front.src root = true ∧
       Recheck.RcReplay.RootWrongOffPlainShape a root := by
@@ -1316,7 +1316,7 @@ theorem verifyProgram_plainRc_rootShape {cfg : Recheck.Config} {P : Src.Program}
   have hok : checkPlainRcRoot a.front.src root = true := by
     simp [checkPlainRcRoot, hnat, hty]
   exact ⟨cert, a, root, hcert, hrun, hahead, hok,
-    Recheck.RcReplay.Artifact.goesWrong_plainRoot hrun hahead hok⟩
+    Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified hrun hahead hok⟩
 
 /-- Under `.plainRc`, `verifyBytes`'s artifact (on the ingested program) goes
 wrong at the claim's root only off the root's plain-RC shape. -/
@@ -1328,7 +1328,7 @@ theorem verifyBytes_plainRc_rootShape {cfg : Recheck.Config} {envBytes : ByteArr
       (root : Recheck.Root),
       Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
       Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.run cfg inp.program cert = .ok a ∧
+      Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
       a.roots.head? = some root ∧
       checkPlainRcRoot a.front.src root = true ∧
       Recheck.RcReplay.RootWrongOffPlainShape a root := by
@@ -1560,7 +1560,7 @@ theorem verifyBytes_kf4_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArr
         (root : Recheck.Root),
       Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
       Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.run cfg inp.program cert = .ok a ∧
+      Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
       a.roots.head? = some root ∧
       Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
       Recheck.RcReplay.RootWrongOffPlainShape a root) := by
@@ -1572,6 +1572,6 @@ theorem verifyBytes_kf4_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArr
     simp [checkPlainRcRoot, hnat, hty]
   exact ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩,
     ⟨inp2, cert, a, root, hing2, hcert, hrun, hahead, hhash,
-      Recheck.RcReplay.Artifact.goesWrong_plainRoot hrun hahead hok⟩⟩
+      Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified hrun hahead hok⟩⟩
 
 end IxCC.CompileClaim

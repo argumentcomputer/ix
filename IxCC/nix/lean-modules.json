@@ -7685,6 +7685,7 @@
    ["IxCC.Recheck.Rc.Replay",
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Recheck.Rc.Proof.ObjectSound",
+    "IxCC.Recheck.Rc.Proof.UnifiedSound",
     "IxCC.Own.Plain.Proof.Certificate",
     "IxCC.Exe.Plain.Exe"]},
   "IxCC.Recheck.Rc.Proof.UnifiedSound":
@@ -7715,6 +7716,7 @@
     "IxCC.Recheck.Rc.Proof.Roots",
     "IxCC.Recheck.Rc.Proof.SourceSound",
     "IxCC.Recheck.Rc.Proof.Parts",
+    "IxCC.Recheck.Rc.Proof.UnifiedSound",
     "IxCC.Cfg.Rc.Proof.Ordinary"]},
   "IxCC.Recheck.Rc.Proof.RetainedReplay":
   {"path": "IxCC/Recheck/Rc/Proof/RetainedReplay.lean",
@@ -7932,6 +7934,7 @@
     "IxCC.Recheck.Proof.Soundness",
     "IxCC.Recheck.Rc.Proof.ObjectSound",
     "IxCC.Recheck.Rc.Proof.FrontParts",
+    "IxCC.Recheck.Rc.Proof.UnifiedSound",
     "IxCC.Lir.Proof.Opt.Backend",
     "IxCC.Backend.Proof.Exports",
     "IxCC.Backend.Proof.Driver",
@@ -7981,21 +7984,29 @@
     "IxCC.X86.Layout.Order",
     "IxCC.X86.ELF",
     "IxCC.Xv.XlSemantics"]},
-  "IxCC.Recheck.BigNatReplay":
-  {"path": "IxCC/Recheck/BigNatReplay.lean",
+  "IxCC.Recheck.BigNatReplayCore":
+  {"path": "IxCC/Recheck/BigNatReplayCore.lean",
    "imports":
    ["IxCC.Recheck.Run",
     "IxCC.Recheck.Produce",
     "IxCC.Recheck.Json",
+    "IxCC.Recheck.DefAsserts",
+    "IxCC.Recheck.OptReplayCore",
+    "IxCC.Lam.Erase.Array",
+    "IxCC.Fir.Lower",
+    "IxCC.Fir.Rep",
+    "IxCC.Rt.BigNat.LowerBig",
+    "IxCC.Ixon.PureHash"]},
+  "IxCC.Recheck.BigNatReplay":
+  {"path": "IxCC/Recheck/BigNatReplay.lean",
+   "imports":
+   ["IxCC.Recheck.BigNatReplayCore",
     "IxCC.Recheck.OptReplay",
     "IxCC.Recheck.Proof.RunFir",
     "IxCC.Recheck.Proof.Back",
-    "IxCC.Lam.Erase.Array",
     "IxCC.Fir.Proof.ArrayLower",
     "IxCC.Fir.Proof.Rep",
-    "IxCC.Rt.BigNat.LowerBig",
     "IxCC.Rt.BigNat.LowerBigProof",
-    "IxCC.Ixon.PureHash",
     "IxCC.Backend.Proof.Exports",
     "IxCC.Backend.Proof.Driver",
     "IxCC.Backend.Proof.Funcs"]},
@@ -8855,6 +8866,7 @@
     "IxCC.Exe.Machine",
     "IxCC.Recheck.Proof.Soundness",
     "IxCC.Recheck.Rc.Proof.ObjectSound",
+    "IxCC.Recheck.Rc.Proof.UnifiedSound",
     "IxCC.Recheck.OptReplay"]},
   "IxCC.Exe.Machine.Exe":
   {"path": "IxCC/Exe/Machine/Exe.lean",
@@ -8874,14 +8886,18 @@
   "IxCC.Exe.Cert.Proof":
   {"path": "IxCC/Exe/Cert/Proof.lean",
    "imports":
-   ["IxCC.Exe.Cert", "IxCC.CompileClaim.Proof", "IxCC.Recheck.OptReplay"]},
+   ["IxCC.Exe.Cert",
+    "IxCC.CompileClaim.Proof",
+    "IxCC.Recheck.OptReplay",
+    "IxCC.Recheck.BigNatReplay"]},
   "IxCC.Exe.Cert":
   {"path": "IxCC/Exe/Cert.lean",
    "imports":
    ["IxCC.Exe",
     "IxCC.X86.Exe.Cert",
     "IxCC.CompileClaim",
-    "IxCC.Recheck.OptReplayCore"]},
+    "IxCC.Recheck.OptReplayCore",
+    "IxCC.Recheck.BigNatReplayCore"]},
   "IxCC.Exe":
   {"path": "IxCC/Exe.lean",
    "imports":
@@ -8893,6 +8909,7 @@
     "IxCC.Recheck.Proof.Compile",
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Recheck.Rc.Proof.ObjectSound",
+    "IxCC.Recheck.Rc.Proof.UnifiedSound",
     "IxCC.Own.Plain.Proof.Language",
     "IxCC.Own.Plain.Proof.Certificate"]},
   "IxCC.CompileClaim.Proof":
@@ -8936,6 +8953,7 @@
    "imports":
    ["IxCC.Recheck",
     "IxCC.Recheck.OptReplayCore",
+    "IxCC.Recheck.BigNatReplayCore",
     "IxCC.Compile",
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Src.AutoHints",
@@ -11439,5 +11457,6 @@
     "IxCC.Exe.Plain.Kept",
     "IxCC.Cfg.Rc.Proof.Array.Sound",
     "IxCC.Recheck.OptReplay",
+    "IxCC.Recheck.BigNatReplay",
     "IxCC.Fir.PolyShape",
     "IxCC.Fir.Proof.ArrayLower"]}}}

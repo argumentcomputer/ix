@@ -4866,7 +4866,7 @@ theorem machine_exe_trailer_unspecified {cfg : Recheck.Config} {P : Src.Program}
 
 /-- **Machine executable `Kept` (plain-RC)** on core or shipped `.ix.cert` images. -/
 theorem Rc.machine_exe_kept {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a)
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {r : Recheck.Root} (hm : IxCC.Exe.machine a' = .ok r) {L : Machine.Layout}
     (ce : Machine.Certified L r.symbol a'.object) {args : List (List Nat)} (hargs : ArgsOk args)
@@ -4883,15 +4883,15 @@ theorem Rc.machine_exe_kept {cfg : Recheck.Config} {P : Src.Program} {c : Rechec
   obtain ⟨xv', xl', rfl⟩ := toRecheck_spec h'
   obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
   have hhead' : a.roots.head? = some r := hhead
-  rw [Recheck.RcReplay.run_roots h] at hhead'
+  rw [Recheck.RcReplay.runUnified_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.RcReplay.run_parts h).1).2
+    Recheck.RcReplay.unified_public_roots (Recheck.RcReplay.runFrontUnified_spec (Recheck.RcReplay.runUnified_parts h).1).2.2.2.2.2.2.2.2
   have h0 := head_linkedRoot hfst hhead'
   have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
     rw [← hp, ← hty]; exact h0
   rcases machine_shell_kept ce hroot hargs hload hnh hag heq hr with hk | ⟨t₀, c', ρ₀, hre, hst, hd, hpre⟩
   · exact .inl hk
-  · obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.run_parts h
+  · obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.runUnified_parts h
     have hcall : IxCC.Exe.Machine.objCallAtOf (linkedOf a.backend.object a.linkedRoots)
         ce.checked.plan.placement.textSize = IxCC.Exe.Machine.Rc.objCallAt a := by
       rw [textSize_of_emit hemit ce]; rfl
@@ -4906,7 +4906,7 @@ theorem Rc.machine_exe_kept {cfg : Recheck.Config} {P : Src.Program} {c : Rechec
 `checkTrailer ce.checked.bytes payload shipped = true` satisfies the exact same
 `Process.Outcome` as `ce.checked.bytes`. -/
 theorem Rc.machine_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a)
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {r : Recheck.Root} (hm : IxCC.Exe.machine a' = .ok r) {L : Machine.Layout}
     (ce : Machine.Certified L r.symbol a'.object) {payload shipped : ByteArray}
@@ -4922,14 +4922,14 @@ theorem Rc.machine_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program} {c
   obtain ⟨xv', xl', rfl⟩ := toRecheck_spec h'
   obtain ⟨hhead, hp, sig, hty⟩ := machine_spec hm
   have hhead' : a.roots.head? = some r := hhead
-  rw [Recheck.RcReplay.run_roots h] at hhead'
+  rw [Recheck.RcReplay.runUnified_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.RcReplay.run_parts h).1).2
+    Recheck.RcReplay.unified_public_roots (Recheck.RcReplay.runFrontUnified_spec (Recheck.RcReplay.runUnified_parts h).1).2.2.2.2.2.2.2.2
   have h0 := head_linkedRoot hfst hhead'
   have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
     rw [← hp, ← hty]; exact h0
   have hs := machine_shell_trailer_sound ce hroot hargs hload hnh (execAgree_trailer hchk) heq hσ
-  obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.run_parts h
+  obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.runUnified_parts h
   have hcall : IxCC.Exe.Machine.objCallAtOf (linkedOf a.backend.object a.linkedRoots)
       ce.checked.plan.placement.textSize = IxCC.Exe.Machine.Rc.objCallAt a := by
     rw [textSize_of_emit hemit ce]; rfl
@@ -4940,7 +4940,7 @@ theorem Rc.machine_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program} {c
 
 /-- **Shipped-file `Unspecified` exclusion for machine executables (plain-RC)**. -/
 theorem Rc.machine_exe_trailer_unspecified {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a)
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {r : Recheck.Root} (hm : IxCC.Exe.machine a' = .ok r) {L : Machine.Layout}
     (ce : Machine.Certified L r.symbol a'.object) {payload shipped : ByteArray}
@@ -5049,7 +5049,7 @@ theorem RcOpt.machine_exe_kept {cfg : Recheck.Config} {P : Src.Program}
   have hhead' : a.roots.head? = some r := hhead
   rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+    Recheck.RcReplay.unified_public_roots (Recheck.RcReplay.runFrontUnified_spec (Recheck.OptReplay.runOptRc_parts h).1).2.2.2.2.2.2.2.2
   have h0 := head_linkedRoot hfst hhead'
   have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
     rw [← hp, ← hty]; exact h0
@@ -5085,7 +5085,7 @@ theorem RcOpt.machine_exe_trailer_sound {cfg : Recheck.Config} {P : Src.Program}
   have hhead' : a.roots.head? = some r := hhead
   rw [Recheck.OptReplay.runOptRc_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots (Recheck.RcReplay.runFront_native (Recheck.OptReplay.runOptRc_parts h).1).2
+    Recheck.RcReplay.unified_public_roots (Recheck.RcReplay.runFrontUnified_spec (Recheck.OptReplay.runOptRc_parts h).1).2.2.2.2.2.2.2.2
   have h0 := head_linkedRoot hfst hhead'
   have hroot : a.linkedRoots[0]? = some { symbol := r.symbol, params := 2, ty := some (sig, .nat) } := by
     rw [← hp, ← hty]; exact h0

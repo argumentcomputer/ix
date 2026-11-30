@@ -348,7 +348,7 @@ the root's view accepts every value of the result shape. For `nat` it is
 `rc_view_nat_ok`; for a data entry it is a statement about erasure (unboxing, kept
 fields, constructor tags) at that entry, not proved here. -/
 theorem rc_sound_of_shape {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a) {sig : Sig}
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a) {sig : Sig}
     (hsig : SigOk a.front.src sig) {r : Nat} {addr : Ixon.Address} {root : CId}
     (hroot : a.front.src.roots[r]? = some (addr, root)) (ns : List Nat) {ρ : Shape}
     (hc : sig.inst root [] (arrows (List.replicate ns.length .nat) ρ))
@@ -370,12 +370,12 @@ enumeration and tree roots are `rcRunShapedTree`, `IxCC.Shape.Src.Tree`) -/
 /-- **The reference-counted recheck path with the shape check.** As `runShaped`. -/
 def rcRunShaped (cfg : Recheck.Config) (P : Src.Program) (c : Recheck.RcReplay.Cert) (sc : Cert)
     (arities : List Nat) : Except Refusal Recheck.RcReplay.Artifact :=
-  match Recheck.RcReplay.run cfg P c with
+  match Recheck.RcReplay.runUnified cfg P c with
   | .error e => .error (.recheck e)
   | .ok a =>
     if certOk a.front.src sc && rootsOk a.front.src sc 0 arities then .ok a else .error .shape
 
-/-- **`RcReplay.sound` with no escape, from the checker's acceptance alone**, for the
+/-- **`RcReplay.soundUnified` with no escape, from the checker's acceptance alone**, for the
 roots with a `Nat` result. -/
 theorem rcRunShaped_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
     {sc : Cert} {arities : List Nat} {a : Recheck.RcReplay.Artifact}
@@ -387,7 +387,7 @@ theorem rcRunShaped_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.
         a.front.view r (Lang.obs v) = some w) ∧
     (∀ k, ¬ (Lang.run (a.linked D) (r, ns) k).GoesWrong) := by
   unfold rcRunShaped at h
-  cases hrun : Recheck.RcReplay.run cfg P c with
+  cases hrun : Recheck.RcReplay.runUnified cfg P c with
   | error e => simp [hrun] at h
   | ok a' =>
     simp only [hrun] at h

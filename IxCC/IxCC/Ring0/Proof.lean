@@ -916,7 +916,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
       Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
-      Recheck.RcReplay.run sip.cfg P cert = .ok a ∧
+      Recheck.RcReplay.runUnified sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
       a.roots.head? = some root ∧
       CompileClaim.rootParamsAllNat a.front.src root = true ∧
@@ -1043,7 +1043,7 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
           | error _ => simp
           | ok cert =>
             simp only
-            cases hrun : Recheck.RcReplay.run sip.cfg P cert with
+            cases hrun : Recheck.RcReplay.runUnified sip.cfg P cert with
             | error _ => simp
             | ok a =>
               simp only
@@ -1106,7 +1106,7 @@ theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
     have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
       (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.run_parts hrun
+    obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun
     obtain ⟨input, hem⟩ := Backend.emit_parts hemit
     have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
       ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
@@ -1260,7 +1260,7 @@ noncomputable def Ring0Sip.artifact? (sip : Ring0Sip) (P : Src.Program) : Option
   | .plainRc =>
     match Recheck.RcReplay.Cert.ofText sip.certText with
     | .ok cert =>
-      match Recheck.RcReplay.run sip.cfg P cert with
+      match Recheck.RcReplay.runUnified sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.front.src, a.front.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none

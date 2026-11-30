@@ -216,38 +216,38 @@ theorem recheck_not_stuck_at {c : Recheck.Cert} {a : Recheck.Artifact}
     Lang.run (a.linkedAt D s) i k ≠ .stuck :=
   not_stuck_of_refinesOn (Recheck.object_refines_at h D hD s hs) hi hp k
 
-/-- **`RcReplay.sound` under functional progress.** -/
+/-- **`RcReplay.soundUnified` under functional progress.** -/
 theorem rc_sound_of_neverWrong {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok a) (D : X86.Driver)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (D : X86.Driver)
     (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat) (hi : a.front.Covered c i)
     (hp : NeverWrong a.front.source i) :
     (∀ k w, Lang.run (a.linked D) i k = .ok w →
       ∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
         a.front.view i.1 (Lang.obs v) = some w) ∧
     (∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) := by
-  have hs := Recheck.RcReplay.sound h D hD i hi
+  have hs := Recheck.RcReplay.soundUnified h D hD i hi
   have hn : ¬ a.front.GoesWrong i := rc_not_goesWrong_iff.2 hp
   refine ⟨fun k w hw => ?_, hs.2.1 hn⟩
   rcases hs.1 k w hw with h' | h'
   · exact h'
   · exact absurd h' hn
 
-/-- **`RcReplay.sound` under safety progress.** -/
+/-- **`RcReplay.soundUnified` under safety progress.** -/
 theorem rc_not_stuck {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok a) (D : X86.Driver)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (D : X86.Driver)
     (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat) (hi : a.front.Covered c i)
     (hp : NeverStuck a.front.source i) (k : Nat) :
     Lang.run (a.linked D) i k ≠ .stuck :=
-  not_stuck_of_refinesOn (Recheck.RcReplay.object_refines h D hD) hi hp k
+  not_stuck_of_refinesOn (Recheck.RcReplay.object_refinesUnified h D hD) hi hp k
 
 /-- `rc_not_stuck` from two call sites. -/
 theorem rc_not_stuck_at {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok a) (D : X86.Driver)
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (D : X86.Driver)
     (hD : D.Ok a.backend.encoded.text.size) (s : X86.Driver.Site)
     (hs : (D.withSite s).Ok a.backend.encoded.text.size) (i : Nat × List Nat)
     (hi : a.front.Covered c i) (hp : NeverStuck a.front.source i) (k : Nat) :
     Lang.run (a.linkedAt D s) i k ≠ .stuck :=
-  not_stuck_of_refinesOn (Recheck.RcReplay.object_refines_at h D hD s hs) hi hp k
+  not_stuck_of_refinesOn (Recheck.RcReplay.object_refinesUnified_at h D hD s hs) hi hp k
 
 end Object
 
@@ -301,7 +301,7 @@ theorem plain_exe_sound_of_neverWrong {c : Recheck.Cert} {a : Recheck.Artifact}
 
 /-- **`Rc.plain_exe_sound` under functional progress** (plain-RC objects). -/
 theorem rc_plain_exe_sound_of_neverWrong {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a)
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
     (hb : IxCC.Exe.build a' layout = .ok ⟨inp, ce⟩)
@@ -365,7 +365,7 @@ theorem plain_exe_specified_of_neverStuck {c : Recheck.Cert} {a : Recheck.Artifa
 /-- **The plain executable under safety progress** (plain-RC objects): no state the
 process reaches is one where the processor specification promises nothing. -/
 theorem rc_plain_exe_specified_of_neverStuck {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a)
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {a' : Recheck.Artifact} (h' : a.toRecheckArtifact c = .ok a')
     {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
     (hb : IxCC.Exe.build a' layout = .ok ⟨inp, ce⟩)
@@ -379,10 +379,10 @@ theorem rc_plain_exe_specified_of_neverStuck {c : Recheck.RcReplay.Cert}
   obtain ⟨r, hf, hinp⟩ := IxCC.Exe.Plain.build_spec hb
   obtain ⟨hahead, _, hnatParams, htySpec⟩ := IxCC.Exe.Plain.fragment_spec hf
   have hhead' : a.roots.head? = some r := hahead
-  rw [Recheck.RcReplay.run_roots h] at hhead'
+  rw [Recheck.RcReplay.runUnified_roots h] at hhead'
   have hfst : a.front.lowered.roots.map Prod.fst = a.front.cfg.base.exports :=
-    Recheck.RcReplay.public_roots
-      (Recheck.RcReplay.runFront_native (Recheck.RcReplay.run_parts h).1).2
+    Recheck.RcReplay.unified_public_roots
+      (Recheck.RcReplay.runFrontUnified_spec (Recheck.RcReplay.runUnified_parts h).1).2.2.2.2.2.2.2.2
   have hroot0 : a.linkedRoots[0]? =
       some { symbol := r.symbol, params := r.params, ty := r.ty } :=
     head_linkedRoot hfst hhead'
@@ -392,7 +392,7 @@ theorem rc_plain_exe_specified_of_neverStuck {c : Recheck.RcReplay.Cert}
     · rw [hinp]
     · exact htySpec
   obtain ⟨hlen, ns, hparse, hstuck, -⟩ := plain_shell_unspecified ce hroot0 hrm hargs hload hr hu
-  obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.run_parts h
+  obtain ⟨-, xv, xl, -, -, hemit, -⟩ := Recheck.RcReplay.runUnified_parts h
   have hts : ce.plan.placement.textSize = a.backend.encoded.text.size :=
     IxCC.Exe.Plain.plain_textSize_of_emit hemit (by rw [hinp]; rfl) ce
   have hobjEq : inp.object = a.backend.object := by rw [hinp]; rfl
@@ -413,7 +413,7 @@ theorem rc_plain_exe_specified_of_neverStuck {c : Recheck.RcReplay.Cert}
     rw [hr0]
     exact Sem.entryRun_exact (hnsLen.trans hrp.symm) k
   have hcov : a.front.Covered c (0, ns) :=
-    Recheck.RcReplay.Artifact.covered_head h hahead hnatParams (hnsLen.trans hrp.symm)
+    Recheck.RcReplay.Artifact.covered_head_unified h hahead hnatParams (hnsLen.trans hrp.symm)
   exact rc_not_stuck_at h Drv hD site hR (0, ns) hcov (hp ns hnsLen) k (hcall.trans hcm)
 
 end Plain

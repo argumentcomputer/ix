@@ -256,6 +256,16 @@ theorem runFrontUnified_exports_lt {cfg : Config} {P : Src.Program} {c : Cert} {
   obtain ⟨_, _, _, hroots, _, _, rfl⟩ := Fir.Proof.lowerArr_ok hfir
   exact hroots
 
+theorem runFrontUnified_budget {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
+    {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) :
+    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Anf.maxCapturedWork :=
+  Own.Plain.Certificate.admit_budget (runFrontUnified_spec accepted).2.2.2.2.1
+
+theorem runFrontUnified_paramTotal {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
+    {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) :
+    Own.Plain.Certificate.paramTotal f.fir ≤ Anf.maxParamTotal :=
+  Own.Plain.Certificate.admit_paramTotal (runFrontUnified_spec accepted).2.2.2.2.1
+
 theorem source_fir_retained_unified {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) (i : Nat × List Nat)
     (hi : f.Covered c i) :
@@ -1031,7 +1041,7 @@ theorem runUnified_init {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
   refine ⟨xf, xfLookup, xfConv.trans convention, xfParams.trans params, ?_⟩
   simp [emittedConfigUnified, Front.reps, Cfg.Rc.Public.Lowered.reps, Rt.Lowered.reps, notDrop]
 
-private theorem unified_init_heap {config : Rt.Config} {F : Fir.Program}
+theorem unified_init_heap {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered)
@@ -1049,6 +1059,94 @@ private theorem unified_init_heap {config : Rt.Config} {F : Fir.Program}
   · obtain ⟨left, initialized, _, _, hinit, hpost, _⟩ :=
       Cfg.Rc.Public.Spec.initialize_heap accepted [] (budget := budget) region readable
     exact ⟨left, initialized, hinit, hpost⟩
+
+private theorem rootsOf_finalConfig_unified (cfg : Config) (f : Front)
+    (rows : List (Nat × (Ixon.Address × Src.CId) × Fir.FunId × (Lir.FunId × String))) :
+    Recheck.rootsOf (finalConfig cfg f) f.src f.cfg.base f.lowered rows =
+      Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    obtain ⟨i, ⟨address, constant⟩, fn, ⟨loweredFn, symbol⟩⟩ := row
+    simp only [Recheck.rootsOf]
+    rw [ih]
+    rfl
+
+/-- The artifact's actual declared root rows for `runUnified`. -/
+theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
+    {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) :
+    a.roots = Recheck.rootsOf cfg a.front.src a.front.cfg.base a.front.lowered
+      ((List.range a.front.src.roots.length).zip
+        (a.front.src.roots.zip (a.front.cfg.base.exports.zip a.front.lowered.roots))) := by
+  unfold runUnified at accepted
+  cases hf : runFrontUnified cfg P c ll with
+  | error e => rw [hf] at accepted; cases accepted
+  | ok f =>
+    rw [hf] at accepted
+    simp only [bind, Except.bind, Except.mapError] at accepted
+    cases hs : Xv.Select.select f.lowered.program with
+    | error e => simp [hs] at accepted
+    | ok xv =>
+      simp only [hs] at accepted
+      cases hv : Xv.Validate.program (f.envUnified cfg.env) xv c.base.alloc with
+      | error e => simp [hv] at accepted
+      | ok u =>
+        simp only [hv] at accepted
+        cases ha : Xv.Alloc.applyProgram xv c.base.alloc with
+        | error e => simp [ha] at accepted
+        | ok xl =>
+          simp only [ha] at accepted
+          cases hl : Backend.lay xl (emittedConfigUnified cfg f c.base) with
+          | error e =>
+            have hl' : Backend.lay xl
+                { Recheck.backendConfig (finalConfig cfg f) f.lowered
+                    ((f.src.roots.head?.map (·.1)).getD default) c.base with
+                  reps := f.reps, env := f.envUnified cfg.env } = .error e := hl
+            simp only [finalConfig] at hl'
+            rw [hl'] at accepted; cases accepted
+          | ok tuple =>
+            obtain ⟨stacked, program, exports⟩ := tuple
+            have hl' : Backend.lay xl
+                { Recheck.backendConfig (finalConfig cfg f) f.lowered
+                    ((f.src.roots.head?.map (·.1)).getD default) c.base with
+                  reps := f.reps, env := f.envUnified cfg.env } = .ok (stacked, program, exports) := hl
+            simp only [finalConfig] at hl'
+            rw [hl'] at accepted
+            simp only at accepted
+            cases hsym : Recheck.checkSymbols stacked.exports with
+            | error e => simp [hsym] at accepted
+            | ok _ =>
+              simp only [hsym] at accepted
+              cases hfin : Backend.finish xl.main stacked program exports
+                  (cfg.provenance.getD (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 3 1)) with
+              | error e => simp [hfin] at accepted
+              | ok backend =>
+                simp only [hfin, pure, Except.pure, Except.ok.injEq] at accepted
+                subst a
+                exact rootsOf_finalConfig_unified cfg f _
+
+/-- The artifact's root list and the loaded language name the same physical
+entry, parameter count and source-discovered readback type (`runUnified`). -/
+theorem roots_entry_unified {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
+    {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) (model : Rt.Model)
+    {index : Nat} {root : Root} (entry : a.roots[index]? = some root) :
+    (a.front.loaded model).entries[index]? =
+      some { fn := root.fn, params := root.params, ty := root.ty } := by
+  rw [runUnified_roots accepted] at entry
+  obtain ⟨j, address, constant, fx, fn, symbol, row, rootFn, rootParams, rootType⟩ :=
+    Recheck.rootsOf_get entry
+  simp only [List.getElem?_zip_eq_some] at row
+  obtain ⟨_, source, exported, lowered⟩ := row
+  have shape := unified_public_roots (runFrontUnified_spec (runUnified_parts accepted).1).2.2.2.2.2.2.2.2
+  have equal : fn = fx := by
+    have same := congrArg (·[index]?) shape
+    simp only [List.getElem?_map, lowered, exported, Option.map_some, Option.some.injEq] at same
+    exact same
+  subst fx
+  simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.entriesOf_get, lowered,
+    Option.map_some, Option.some.injEq, Rt.Entry.mk.injEq]
+  refine ⟨rootFn.symm, by rw [rootParams]; rfl, ?_⟩
+  simp only [Front.tys, source, Option.bind_some, rootType]
 
 theorem call_sim_linked_unified_at {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (h : runUnified cfg P c ll = .ok a) {D : Driver}
@@ -1324,6 +1422,11 @@ theorem compile_diverges_linkedUnified (accepted : runUnified cfg P cert ll = .o
     (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
       ∃ clock resource, Lang.run (artifact.linked driver) input clock = .resource resource :=
   (soundUnified accepted driver valid input covered).2.2 diverging
+
+theorem runUnified_front {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
+    {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) :
+    Recheck.front cfg P c.base = .ok (a.front.src, a.front.checked) :=
+  (runFrontUnified_spec (runUnified_parts accepted).1).1
 
 end TopUnified
 

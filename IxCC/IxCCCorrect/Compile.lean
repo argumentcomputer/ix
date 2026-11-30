@@ -100,9 +100,9 @@ inductive SourceMachineToday (cfg : Recheck.Config) (P : Src.Program) :
   /-- The immortal and zero-RC replays. -/
   | replay {c : Recheck.Cert} {a : Recheck.Artifact} (h : Recheck.run cfg P c = .ok a) :
       SourceMachineToday cfg P (IxCC.Exe.Machine.srcCall a) (fun s e => a.front.GoesWrong (0, [s, e]))
-  /-- The plain-RC replay. -/
+  /-- The plain-RC replay (unified 12/12 array semantics). -/
   | rcReplay {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-      (h : Recheck.RcReplay.run cfg P c = .ok a) :
+      (h : Recheck.RcReplay.runUnified cfg P c = .ok a) :
       SourceMachineToday cfg P (IxCC.Exe.Machine.Rc.srcCall a)
         (fun s e => a.front.GoesWrong (0, [s, e]))
 
@@ -225,7 +225,7 @@ theorem plain_file_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.C
 /-- The plain executable of an artifact the plain-RC replay made, as a file. -/
 theorem plain_file_sound_rc {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok rc) {a : Recheck.Artifact}
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok rc) {a : Recheck.Artifact}
     (hto : rc.toRecheckArtifact c = .ok a)
     {layout : Layout} {i : X86.Exe.Input} {ce : X86.Exe.Certified i}
     (hb : IxCC.Exe.build a layout = .ok ⟨i, ce⟩)
@@ -260,7 +260,7 @@ theorem machine_file_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck
 /-- The machine executable of an artifact the plain-RC replay made, as a file. -/
 theorem machine_file_sound_rc {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
-    (h : Recheck.RcReplay.run cfg P c = .ok rc) {a : Recheck.Artifact}
+    (h : Recheck.RcReplay.runUnified cfg P c = .ok rc) {a : Recheck.Artifact}
     (hto : rc.toRecheckArtifact c = .ok a)
     {L : X86.Exe.Machine.Layout} {root : Recheck.Root}
     {ce : X86.Exe.Machine.Certified L root.symbol a.object}

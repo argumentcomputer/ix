@@ -651,9 +651,10 @@ def RcOptArtifact.toRecheckArtifact (a : RcOptArtifact) : Recheck.Artifact :=
     backend := a.backend
     roots := a.roots }
 
-/-- Plain-RC clobber environment applying `c.allowRbp`. -/
+/-- Plain-RC unified clobber environment applying `c.allowRbp` (`envUnified`: full
+caller-saved clobbers on array-using programs, `layout.env` on array-free programs). -/
 def rcOptEnv (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : Xv.Xl.Env :=
-  { f.env cfg.env with allowRbp := c.allowRbp }
+  { f.envUnified cfg.env with allowRbp := c.allowRbp }
 
 /-- Certified `--opt` provenance for plain-RC (lowering 3, pass policy 2, covered). -/
 def rcOptProvenance (cfg : Config) (f : RcReplay.Front) : X86.ELF.Provenance :=
@@ -664,13 +665,13 @@ def rcOptBackendConfig (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : 
   { f.lowered.config (rcOptProvenance cfg f) with
     layouts := some c.frames, order := some c.order, reps := f.reps, env := rcOptEnv cfg f c }
 
-/-- **Certified `--opt` replay (plain-RC)**: replays `RcReplay.runFront`,
-validates the Lir SSA optimization certificate via `checkOptCert`, selects Xv,
-validates and applies the post-opt allocation certificate under `rcOptEnv`,
-and emits the checked ELF64 object. -/
+/-- **Certified `--opt` replay (plain-RC, unified 12/12 array semantics)**: replays
+`RcReplay.runFrontUnified`, validates the Lir SSA optimization certificate via
+`checkOptCert`, selects Xv, validates and applies the post-opt allocation certificate
+under `rcOptEnv`, and emits the checked ELF64 object. -/
 def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact := do
-  let f ← RcReplay.runFront cfg P cert.rc
+  let f ← RcReplay.runFrontUnified cfg P cert.rc
   let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
   let rcEnv := rcOptEnv cfg f cert.rc.base
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
@@ -715,11 +716,11 @@ def checkRcOptWithReading (rd : Src.KernelFront.Reading) (art : RcOptArtifact)
       lam := some art.front.lam }
   DefAsserts.check ctx asserts witness?
 
-/-- Direct plain-RC replay calling `RcReplay.runFront` followed by
+/-- Direct plain-RC replay calling `RcReplay.runFrontUnified` followed by
 `Backend.compileWithOptCert`. -/
 def runOptRcWithBackend (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err (RcReplay.Front × Backend.Artifact) := do
-  let f ← RcReplay.runFront cfg P cert.rc
+  let f ← RcReplay.runFrontUnified cfg P cert.rc
   let bcfg := rcOptBackendConfig cfg f cert.rc.base
   let art ← (Backend.compileWithOptCert cert.optLir f.lowered.program bcfg).mapError Err.ofBackend
   pure (f, art)
@@ -844,14 +845,14 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := Cfg.Rc.Raw.withLayout front.fir candidate₀
+  let candidate := if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
   unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs candidate.base).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the plain-RC path" }
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } front.fir admittedOwn.bodies
+  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
   let optLir := Lir.Opt.runLocal lowered.runtime.program
@@ -861,7 +862,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv : Xv.Xl.Env := { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
+  let rcEnv : Xv.Xl.Env :=
+    if front.fir.hasArrPrim then cfg.env else { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
@@ -875,7 +877,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let ⟨text, cert, read⟩ ← readBackRcOptCert { base, own := ownJson } optLir optPlan
   pure { cert, text, read, front, alloc := allocated.outcomes }
 
-/-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`. -/
+/-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`
+(unified 12/12 array-aware dispatch). -/
 def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan : Bool := true) :
     Except Err ProducedOptRc := do
   (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
@@ -884,6 +887,17 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
     throw { stage := .cert, code := "own.plain",
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
+  if front.fir.hasArrPrim then
+    let bodies := RcReplay.ArrLive.placeArrMap front.fir
+    let arrOwn : Own.Plain.Program := { source := enriched, bodies }
+    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    let ownJson := Own.Plain.Certificate.encode bodies
+    unless RcReplay.ownJsonFitsLimits ownJson do
+      throw { stage := .cert, code := "cert.parse",
+              message := "array ownership exceeds certificate text/depth limits" }
+    finishPlainRcOptWith cfg front arrOwn (some ownJson) withPlan
+  else
   let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
   let fbipOwn : Own.Plain.Program :=
     { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }

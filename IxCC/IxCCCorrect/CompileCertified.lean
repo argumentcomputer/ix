@@ -256,7 +256,7 @@ theorem runShaped_of_shapeZero {cfg : Recheck.Config} {P : Src.Program} {c : Rec
 /-- **The decision is the hook's acceptance** (plain-RC path). -/
 theorem rcRunShaped_of_shapeRc {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
-    (hrun : Recheck.RcReplay.run cfg P c = .ok a) {n : Nat} (h : shapeRc a n = .ok ()) :
+    (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} (h : shapeRc a n = .ok ()) :
     rcRunShaped cfg P c (shapeCertOf a.front.src) [n] = .ok a := by
   obtain ⟨hc, hr⟩ := shapeRc_checks h
   have hb : (certOk a.front.src (shapeCertOf a.front.src) &&

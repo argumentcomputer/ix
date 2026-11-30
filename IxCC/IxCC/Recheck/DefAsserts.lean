@@ -602,10 +602,10 @@ def runWithReading (cfg : Config) (P : Src.Program) (rd : Src.KernelFront.Readin
   checkWithReading rd art c witness?
   pure art
 
-/-- Run `RcReplay.run` and enforce decoded Ixon v5 `Definition.asserts` from `rd`. -/
+/-- Run unified 12/12 `RcReplay.runUnified` and enforce decoded Ixon v5 `Definition.asserts` from `rd`. -/
 def runRcWithReading (cfg : Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
     (c : RcReplay.Cert) (witness? : Option StackWitness := none) : Except Err RcReplay.Artifact := do
-  let art ← RcReplay.run cfg P c
+  let art ← RcReplay.runUnified cfg P c
   checkRcWithReading rd art c witness?
   pure art
 
@@ -630,10 +630,10 @@ theorem runWithReading_ok {cfg : Config} {P : Src.Program} {rd : Src.KernelFront
 theorem runRcWithReading_ok {cfg : Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
     {c : RcReplay.Cert} {witness? : Option StackWitness} {art : RcReplay.Artifact}
     (h : runRcWithReading cfg P rd c witness? = .ok art) :
-    RcReplay.run cfg P c = .ok art ∧ checkRcWithReading rd art c witness? = .ok () := by
+    RcReplay.runUnified cfg P c = .ok art ∧ checkRcWithReading rd art c witness? = .ok () := by
   unfold runRcWithReading at h
   simp only [bind, Except.bind] at h
-  cases hr : RcReplay.run cfg P c with
+  cases hr : RcReplay.runUnified cfg P c with
   | error e => simp [hr] at h
   | ok a =>
     simp only [hr] at h

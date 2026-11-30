@@ -43,9 +43,10 @@ returns and only refuse, so the function assembled with them has `compile`'s
 signature and refines it.
 
 **Scope.** The default certified pipeline: the zero-RC-format certificate on the
-immortal backend, the plain-RC certificate, and the automatic choice between them.
-Not here: `--opt` (the `Lir.Opt` passes; see the note on `compile`), and the
-uncertified `--bignat` path, whose library comes from outside the process.
+immortal backend, the plain-RC certificate (unified 12/12 array semantics), and
+the automatic choice between them. Not here: certified `--opt` (`OptReplay`) and
+certified `--bignat` (`BigNatReplay`, whose compiled library comes from outside
+the process or is embedded in `"ixcc/bignat-cert/1"`).
 
 **Checks.** Inside `compile`: the certified kernel's acceptance of the whole
 environment at `opts.kernelLimits` and the N5 mode check (ingress); that the

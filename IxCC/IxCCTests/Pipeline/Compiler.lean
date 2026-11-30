@@ -737,13 +737,33 @@ def assertsCase : IO (ByteArray × Lean.Json) := do
     ⟨asserted, #[], #[b.enumI, b.idc, b.ctors[1]!], #[], #[]⟩
   pure (IxCCTests.Recheck.Hostile.bytes e, IxCCTests.Recheck.Hostile.sidecar [("main", main)])
 
+/-- Build a self-contained test `CompiledBigNatLib` (`ixcc/bignat-compiled/1` JSON)
+for offline certified `--bignat` CLI & `verify-exe` tests (zero external `ix` required). -/
+private def mkTestCompiledBigNatLib (smallTag : Nat := 0) : IxCC.Rt.BigNat.CompiledBigNatLib :=
+  let coreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
+    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
+    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
+    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
+  let funcs : List IxCC.Lir.Func := coreOps.map fun (op, arity) =>
+    { name := s!"cli_test_bn_{op.key}"
+      params := List.range arity
+      results := 1
+      blocks := #[{ term := .ret [.imm 1] }]
+      conv := .internal }
+  let entries : List (IxCC.BigNat.Bootstrap.SlowPathOp × IxCC.Lir.FunId) :=
+    coreOps.zipIdx.map fun ((op, _), i) => (op, i)
+  { funcs, entries, smallTag, bigTag := 1, smallFieldRep := .obj,
+    optNoneTag := 0, optSomeTag := 1, boolFalseTag := 0, boolTrueTag := 1,
+    rawNatOverflowCount := 0 }
+
 /-- `ixcc` failing closed, in process (or the binary with `--bin`):
-* **uncertified modes**: `--opt`, `--bignat` (with or without `--opt`) refused without
-  `--uncertified` (exit 2, naming what is not covered), `--uncertified` alone refused; with it,
-  one line on standard error, and the object's provenance note marked (pass-policy word
-  `0x80000002` on lowering 1; the certified object's `(1, 1)`), the executable carrying the same
-  note; a program with a definition assertion compiles certified and is declined (exit 1,
-  `assert.uncertified`) under `--uncertified --opt` and `--uncertified --bignat`;
+* **retired `--uncertified` & certified `--opt` / `--bignat` modes**: `--uncertified` (alone,
+  with `--opt`, or with `--bignat`) is refused (exit 2, naming retirement); certified `--opt`
+  (`(1, 2)` note) and certified `--bignat` / `--bignat --opt` (`(4, 1)` / `(4, 2)` notes, ZERO
+  `uncertifiedPolicyBit`) compile cleanly with `--emit-cert`, `check-cert` (offline & with
+  `--bignat-lib`, rejecting mismatched libraries with exit 3), `--exe --embed-cert` (Mode `0x01`
+  and `0x02`), and `verify-exe`; `@[no_alloc]` assertions are checked on all modes including
+  certified `--bignat` and `--bignat --opt`;
 * **all or nothing, exit statuses**: a run declined after the object was computed (`--machine`
   on a one-parameter root), a usage error (a missing closure, `--root` naming nothing) and a
   rejection (another program's certificate, `check-cert` and `compile --cert`) each write nothing
@@ -768,15 +788,13 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let noneLeft := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
   let mut out := #[]
-  -- A. certified --opt and uncertified --bignat modes
-  for (flags, needle) in [(["--bignat"], "--bignat writes an object no certificate covers"),
-      (["--bignat", "--opt"], "--bignat writes an object no certificate covers"),
-      (["--uncertified"], "--uncertified applies to --bignat"),
-      (["--uncertified", "--opt"], "--uncertified applies to --bignat")] do
+  -- A. retired --uncertified, certified --opt, and certified --bignat / --bignat --opt modes
+  for flags in [["--uncertified"], ["--uncertified", "--opt"], ["--uncertified", "--bignat"],
+      ["--uncertified", "--bignat", "--opt"]] do
     let obj := w / "refused.o"
     let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["-o", obj.toString])
     expectEq a code 2 s!"{flags}: exit code"
-    expect a (has msg needle) s!"{flags}: the refusal does not say what is not covered: {msg}"
+    expect a (has msg "retired") s!"{flags}: the refusal does not say retired: {msg}"
     expect a (has msg "--uncertified") s!"{flags}: the refusal does not name --uncertified: {msg}"
     noneLeft s!"{flags}" [obj]
   let certObj := w / "fib.o"
@@ -807,10 +825,53 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     expectEq a (certDesc.size, (certDesc.extract 0 (certDesc.size - 8)) == optDesc.extract 0 (optDesc.size - 8))
       (optDesc.size, true) "fib: the notes differ outside their policy words"
   | _, _ => expect a false "fib: a note could not be read"
-  out := out.push "certified --opt & uncertified --bignat: --bignat refused without --uncertified (exit 2), \
-    --uncertified alone and --uncertified --opt refused; certified --opt compiles with note words (1, 2), \
-    --emit-cert/check-cert and --exe --embed-cert/verify-exe pass"
-  -- a definition assertion: checked when certified (incl. --opt), declined when uncertified (--bignat)
+  -- Certified `--bignat` and `--bignat --opt` with `--emit-cert`, `check-cert`, `--embed-cert`, `verify-exe`
+  let bnLibPath := w / "test-bignat-lib.json"
+  let bnLibAltPath := w / "test-bignat-lib-alt.json"
+  IO.FS.writeFile bnLibPath
+    (IxCC.Recheck.BigNatReplay.Codec.compiledLibFileJson (mkTestCompiledBigNatLib 0)).compress
+  IO.FS.writeFile bnLibAltPath
+    (IxCC.Recheck.BigNatReplay.Codec.compiledLibFileJson (mkTestCompiledBigNatLib 2)).compress
+  let bnObj := w / "fib.bn.o"
+  let bnExe := w / "fib.bn.exe"
+  let bnCert := w / "fib.bn.cert.json"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--bignat-lib", bnLibPath.toString,
+    "-o", bnObj.toString, "--exe", bnExe.toString, "--embed-cert", "--emit-cert", bnCert.toString])
+  expectEq a code 0 s!"fib --bignat --embed-cert: exit code ({msg})"
+  expect a (!has msg "uncertified") s!"fib --bignat: certified compile printed uncertified line: {msg}"
+  let bnNote := notePolicy (← IO.FS.readBinFile bnObj)
+  expect a (bnNote.map (·.2) == some (4, 1))
+    s!"fib --bignat: certified note words are {bnNote.map (·.2)}, expected (4, 1)"
+  let (chkBn, chkBnMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", bnCert.toString])
+  expectEq a chkBn 0 s!"fib --bignat check-cert (self-contained): exit code ({chkBnMsg})"
+  let (chkBnMatch, chkBnMatchMsg) ← cliCapture t (["check-cert"] ++ fib ++
+    ["--cert", bnCert.toString, "--bignat-lib", bnLibPath.toString])
+  expectEq a chkBnMatch 0 s!"fib --bignat check-cert (matching --bignat-lib): exit code ({chkBnMatchMsg})"
+  let (chkBnBad, chkBnBadMsg) ← cliCapture t (["check-cert"] ++ fib ++
+    ["--cert", bnCert.toString, "--bignat-lib", bnLibAltPath.toString])
+  expectEq a chkBnBad 3 s!"fib --bignat check-cert (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
+  expect a (has chkBnBadMsg "bignat.digest") s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
+  let (verBn, verBnMsg) ← cliCapture t ["verify-exe", bnExe.toString]
+  expectEq a verBn 0 s!"fib --bignat verify-exe: exit code ({verBnMsg})"
+  expect a (has verBnMsg "bignat: certified (ixcc/bignat-cert/1)") s!"fib --bignat verify-exe line: {verBnMsg}"
+  let bnOptObj := w / "fib.bnopt.o"
+  let bnOptExe := w / "fib.bnopt.exe"
+  let bnOptCert := w / "fib.bnopt.cert.json"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--opt",
+    "--bignat-lib", bnLibPath.toString, "-o", bnOptObj.toString,
+    "--exe", bnOptExe.toString, "--embed-cert", "--cert-mode", "02", "--emit-cert", bnOptCert.toString])
+  expectEq a code 0 s!"fib --bignat --opt --embed-cert --cert-mode 02: exit code ({msg})"
+  let bnOptNote := notePolicy (← IO.FS.readBinFile bnOptObj)
+  expect a (bnOptNote.map (·.2) == some (4, 2))
+    s!"fib --bignat --opt: certified note words are {bnOptNote.map (·.2)}, expected (4, 2)"
+  let (chkBnOpt, chkBnOptMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", bnOptCert.toString])
+  expectEq a chkBnOpt 0 s!"fib --bignat --opt check-cert: exit code ({chkBnOptMsg})"
+  let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString]
+  expectEq a verBnOpt 0 s!"fib --bignat --opt verify-exe (mode 0x02): exit code ({verBnOptMsg})"
+  out := out.push "retired --uncertified & certified --opt / --bignat: --uncertified refused (exit 2); \
+    certified --opt (1,2), --bignat (4,1), and --bignat --opt (4,2) pass --emit-cert/check-cert \
+    (rejecting mismatched --bignat-lib with exit 3) and --exe --embed-cert (Mode 01/02)/verify-exe"
+  -- a definition assertion: checked across all certified modes (default, --opt, --bignat, --bignat --opt)
   let (asBytes, asJson) ← assertsCase
   let asIxe := w / "asserts.ixe"
   let asEqs := w / "asserts.equations.json"
@@ -821,14 +882,14 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a code 0 s!"@[no_alloc] main: certified compile ({msg})"
   let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--opt", "-o", (w / "asserts.opt.o").toString])
   expectEq a code 0 s!"@[no_alloc] main --opt: certified compile ({msg})"
-  let obj := w / "asserts.uncertified.o"
-  stale [obj]
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--uncertified", "--bignat", "-o", obj.toString])
-  expectEq a code 1 s!"@[no_alloc] main --uncertified --bignat: exit code ({msg})"
-  expect a (has msg "assert.uncertified") s!"@[no_alloc] main --uncertified --bignat: {msg}"
-  noneLeft "@[no_alloc] main --uncertified --bignat" [obj]
-  out := out.push "definition assertions: @[no_alloc] main compiles certified and certified --opt (checked); \
-    --uncertified --bignat declines it (exit 1, assert.uncertified), nothing written"
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--bignat", "--bignat-lib", bnLibPath.toString,
+    "-o", (w / "asserts.bn.o").toString])
+  expectEq a code 0 s!"@[no_alloc] main --bignat: certified compile ({msg})"
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--bignat", "--opt",
+    "--bignat-lib", bnLibPath.toString, "-o", (w / "asserts.bnopt.o").toString])
+  expectEq a code 0 s!"@[no_alloc] main --bignat --opt: certified compile ({msg})"
+  out := out.push "definition assertions: @[no_alloc] main checked and accepted on default, --opt, \
+    --bignat, and --bignat --opt"
   -- B. all or nothing, and the exit statuses
   let mOuts := [w / "m.o", w / "m.exe", w / "m.cert", w / "m.sig"]
   stale mOuts
@@ -962,7 +1023,7 @@ def reports (a : Assert) : IO (Array String) := do
   | .ok o => expect a (o.roots == ["A", "B"] && o.dumps == IxCC.Cli.dumpLevels && o.stats && o.rc == .off && !o.opt && !o.bignat) "parse"
   | .error e => expect a false s!"parse: {e}"
   match IxCC.Cli.parse (base ++ ["--opt"]) with
-  | .ok o => expect a (o.opt && !o.uncertified) "parse --opt"
+  | .ok o => expect a o.opt "parse --opt"
   | .error e => expect a false s!"parse --opt: {e}"
   match IxCC.Cli.parse (base ++ ["--opt", "--emit-cert", "c.json"]) with
   | .ok o => expect a (o.opt && o.emitCert == some "c.json") "parse --opt --emit-cert"
@@ -970,9 +1031,15 @@ def reports (a : Assert) : IO (Array String) := do
   match IxCC.Cli.parse (base ++ ["--exe", "a.out", "--opt", "--embed-cert"]) with
   | .ok o => expect a (o.opt && o.embedCert) "parse --exe --opt --embed-cert"
   | .error e => expect a false s!"parse --exe --opt --embed-cert: {e}"
-  match IxCC.Cli.parse (base ++ ["--bignat", "--opt", "--bignat-lib", "b.json", "--uncertified"]) with
-  | .ok o => expect a (o.bignat && o.opt && o.uncertified && o.bignatLib == some "b.json") "parse --bignat"
+  match IxCC.Cli.parse (base ++ ["--bignat", "--opt", "--bignat-lib", "b.json", "--emit-cert", "c.json"]) with
+  | .ok o => expect a (o.bignat && o.opt && o.bignatLib == some "b.json" && o.emitCert == some "c.json") "parse --bignat"
   | .error e => expect a false s!"parse --bignat: {e}"
+  match IxCC.Cli.parse (base ++ ["--exe", "a.out", "--bignat", "--embed-cert", "--cert-mode", "02"]) with
+  | .ok o => expect a (o.bignat && o.embedCert && o.certMode == IxCC.X86.Exe.Cert.modeSuccinct) "parse --bignat --embed-cert"
+  | .error e => expect a false s!"parse --bignat --embed-cert: {e}"
+  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--bignat-lib", "b.json"] with
+  | .ok o => expect a (o.cert == some "c.json" && o.bignatLib == some "b.json") "parse check-cert --bignat-lib"
+  | .error e => expect a false s!"parse check-cert --bignat-lib: {e}"
   let addr := toString (IxCC.Ixon.Address.replicate 9)
   match IxCC.Cli.parse ["verify-exe", "a.out", "--expect-target", addr, "--expect-env", addr] with
   | .ok o => expect a (o.expectTarget == some (IxCC.Ixon.Address.replicate 9) &&
@@ -1000,19 +1067,20 @@ def reports (a : Assert) : IO (Array String) := do
       "--equations", "e.json"], base ++ ["--dump-ir", "asm"], base ++ ["--rc", "bogus"], ["frobnicate"],
       base ++ ["extra"], base ++ ["--cert", "c.json", "--rc", "auto"],
       base ++ ["--opt", "--cert", "c.json"],
-      base ++ ["--bignat", "--cert", "c.json"], base ++ ["--bignat", "--emit-cert", "c.json"],
-      base ++ ["--exe", "a.out", "--bignat", "--embed-cert"],
+      base ++ ["--bignat", "--cert", "c.json"],
       base ++ ["--exe", "a.out", "--bignat", "--machine"],
       base ++ ["--bignat", "--rc", "on"], base ++ ["--bignat", "--rc", "auto"],
       base ++ ["--bignat-lib", "b.json"],
-      -- `--bignat` needs `--uncertified`, and `--uncertified` applies only to `--bignat`
-      base ++ ["--bignat"], base ++ ["--bignat", "--opt"], base ++ ["--uncertified"],
+      -- `--uncertified` has been retired everywhere
+      base ++ ["--uncertified"],
       base ++ ["--uncertified", "--opt"],
+      base ++ ["--uncertified", "--bignat"],
+      base ++ ["--uncertified", "--bignat", "--opt"],
       base ++ ["--uncertified", "--opt", "--cert", "c.json"],
       base ++ ["--exe", "a.out", "--uncertified", "--opt", "--embed-cert"],
       ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--opt"],
       ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--bignat"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--uncertified", "--opt"],
+      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--uncertified"],
       ["verify-exe", "a.out", "--opt"],
       ["verify-exe", "a.out", "--bignat"],
       ["verify-exe", "a.out", "--uncertified"],

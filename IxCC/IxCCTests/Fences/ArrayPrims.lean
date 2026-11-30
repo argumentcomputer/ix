@@ -81,7 +81,7 @@ closure-narrowing proof's array scrutinee case. -/
 /-- info: 'IxCC.Anf.Rel.Pw.ofForall2' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Pw.ofForall2
 
-/-- info: 'IxCC.Anf.Rel.Base.modelRel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Rel.Base.modelRel' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Rel.Base.modelRel
 
 /-- info: 'IxCC.Anf.Defun.Narrow.Proof.evalAlts_allClo_arr' depends on axioms: [propext, Quot.sound] -/
@@ -93,7 +93,7 @@ closure-narrowing proof's array scrutinee case. -/
 /-- info: 'IxCC.Anf.Defun.Proof.DVs.ofForall2' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Anf.Defun.Proof.DVs.ofForall2
 
-/-- info: 'IxCC.Anf.Defun.Proof.dv_modelRel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Defun.Proof.dv_modelRel' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Defun.Proof.dv_modelRel
 
 /-- info: 'IxCC.Anf.Convert.Proof.VRs.toForall2' depends on axioms: [propext] -/
@@ -105,7 +105,7 @@ closure-narrowing proof's array scrutinee case. -/
 /-- info: 'IxCC.Anf.Convert.Proof.CloR.lam_clos' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Anf.Convert.Proof.CloR.lam_clos
 
-/-- info: 'IxCC.Anf.Convert.Proof.vr_modelRel' depends on axioms: [propext] -/
+/-- info: 'IxCC.Anf.Convert.Proof.vr_modelRel' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Anf.Convert.Proof.vr_modelRel
 
 /-! The Anf → Fir lowering declines array primitives (`fir.arrays`); the immortal route that

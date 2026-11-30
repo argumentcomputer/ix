@@ -3,6 +3,7 @@ import IxCC.Recheck.Proof.Object
 import IxCC.Recheck.Proof.Soundness
 import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.FrontParts
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Lir.Proof.Opt.Backend
 import IxCC.Backend.Proof.Exports
 import IxCC.Backend.Proof.Driver
@@ -619,7 +620,7 @@ def RcOptArtifact.linkedAt (a : RcOptArtifact) (D : Driver) (s : Driver.Site) : 
 
 theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} {a : RcOptArtifact}
     (h : runOptRc cfg P cert = .ok a) :
-    RcReplay.runFront cfg P cert.rc = .ok a.front ∧
+    RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
     checkOptCert a.front.lowered.program cert.optLir cert.optPlan = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
     Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
@@ -627,7 +628,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
     Backend.SymbolsApart a.backend := by
   unfold runOptRc at h
   simp only [bind, Except.bind, Except.mapError] at h
-  cases hf : RcReplay.runFront cfg P cert.rc with
+  cases hf : RcReplay.runFrontUnified cfg P cert.rc with
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
@@ -694,12 +695,12 @@ theorem runOptRc_root {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} 
       fn ≠ a.front.lowered.init ∧ fn ≠ a.front.drop ∧
       (rcOptBackendConfig cfg a.front cert.rc.base).reps fn = none := by
   obtain ⟨front, ho, hs, hv, -, -⟩ := runOptRc_parts h
-  have native := (RcReplay.runFront_native front).2
+  have hlow := (RcReplay.runFrontUnified_spec front).2.2.2.2.2.2.2.2
   have member : fn ∈ a.front.cfg.base.exports := by
-    rw [← RcReplay.public_roots native]
+    rw [← RcReplay.unified_public_roots hlow]
     exact List.mem_map.mpr ⟨(fn, symbol), List.mem_of_getElem? root, rfl⟩
   obtain ⟨fd, function, fdLookup, functionLookup, convention, params, notInit, notDrop⟩ :=
-    RcReplay.public_root native root (RcReplay.runFront_exports_lt front fn member)
+    RcReplay.unified_public_root hlow root (RcReplay.runFrontUnified_exports_lt front fn member)
   obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_func ho functionLookup
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func hs hv hG
   refine ⟨xf, xfLookup, xfConv.trans (hGconv.trans convention), ?_, notInit, notDrop, ?_⟩
@@ -714,8 +715,8 @@ theorem runOptRc_init {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} 
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 ∧
       (rcOptBackendConfig cfg a.front cert.rc.base).reps a.front.lowered.init = some [.word, .word] := by
   obtain ⟨front, ho, hs, hv, -, -⟩ := runOptRc_parts h
-  have native := (RcReplay.runFront_native front).2
-  obtain ⟨function, lookup, convention, params, notDrop⟩ := RcReplay.public_init native
+  have hlow := (RcReplay.runFrontUnified_spec front).2.2.2.2.2.2.2.2
+  obtain ⟨function, lookup, convention, params, notDrop⟩ := RcReplay.unified_public_init hlow
   obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_func ho lookup
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func hs hv hG
   refine ⟨xf, xfLookup, xfConv.trans (hGconv.trans convention), by rw [xfParams, hGpar, params], ?_⟩
@@ -737,10 +738,10 @@ theorem runOptRc_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : RcO
       (fun k => (a.front.loaded (Recheck.model D)).call (rcOptEntryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (rcOptRootOf a r fn sym) ns k) := by
   obtain ⟨hf, ho, hs, hv, he, hapart⟩ := runOptRc_parts h
-  have hlow := (RcReplay.runFront_native hf).2
-  have hshape := RcReplay.public_roots hlow
-  obtain ⟨left, mem', base, limit, hinit, hpost, _⟩ :=
-    Cfg.Rc.Public.Spec.initialize_heap hlow [] (budget := D.budget)
+  have hlow := (RcReplay.runFrontUnified_spec hf).2.2.2.2.2.2.2.2
+  have hshape := RcReplay.unified_public_roots hlow
+  obtain ⟨left, mem', hinit, hpost⟩ :=
+    RcReplay.unified_init_heap hlow (budget := D.budget)
       (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)
   obtain ⟨xi, hxi, hxic, hxip, initReps⟩ := runOptRc_init h
   obtain ⟨xf, hxf, hxfc, hxfp, hfn, notDrop, rootReps⟩ := runOptRc_root h hr
@@ -750,7 +751,7 @@ theorem runOptRc_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : RcO
       rw [← hshape, List.getElem?_map]
       show Option.map _ a.front.lowered.roots[r]? = _
       rw [hr]; rfl
-    exact RcReplay.runFront_params hf hex
+    exact RcReplay.runFrontUnified_params hf hex
   let bcfg := rcOptBackendConfig cfg a.front cert.rc.base
   have hv' : Xv.Validate.run bcfg.env a.xv cert.rc.base.alloc = .ok a.xl := hv
   let core₀ := D.core [D.size, D.budget] D.initBytes
@@ -906,7 +907,7 @@ theorem runOpt_rc_refines {cfg : Config} {P : Src.Program} {cert : RcOptReplayCe
     {a : RcOptArtifact} (h : runOptRc cfg P cert = .ok a) (D : Driver)
     (hD : D.Ok a.backend.encoded.text.size) :
     Sem.RefinesOn (a.front.Covered cert.rc) a.front.source (a.linked D) :=
-  (RcReplay.front_refines_lir (runOptRc_parts h).1 (model := Recheck.model D)
+  (RcReplay.front_refines_lir_unified (runOptRc_parts h).1 (model := Recheck.model D)
     (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)).trans_refines
     (runOptRc_back_refines h hD)
 
@@ -930,7 +931,7 @@ theorem runOpt_rc_refines_at {cfg : Config} {P : Src.Program} {cert : RcOptRepla
     (hD : D.Ok a.backend.encoded.text.size) (s : Driver.Site)
     (hs : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.RefinesOn (a.front.Covered cert.rc) a.front.source (a.linkedAt D s) :=
-  (RcReplay.front_refines_lir (runOptRc_parts h).1 (model := Recheck.model D)
+  (RcReplay.front_refines_lir_unified (runOptRc_parts h).1 (model := Recheck.model D)
     (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)).trans_refines
     (runOptRc_back_refines_at h hD hs)
 
@@ -980,12 +981,12 @@ theorem runOpt_rc_sound_bytes {cfg : Config} {P : Src.Program} {cert : RcOptRepl
     simp only [Except.map, Except.ok.injEq] at h
     exact ⟨a, rfl, h, fun _ => h⟩
 
-/-- Direct composition of `RcReplay.front_refines_lir` with
+/-- Direct composition of `RcReplay.front_refines_lir_unified` with
 `Backend.compileWithOptCert_refines_main` for `runOptRcWithBackend`. -/
 theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
     {cert : RcOptReplayCert} {f : RcReplay.Front} {art : Backend.Artifact}
     (h : runOptRcWithBackend cfg P cert = .ok (f, art)) :
-    RcReplay.runFront cfg P cert.rc = .ok f ∧
+    RcReplay.runFrontUnified cfg P cert.rc = .ok f ∧
     ∃ pOpt q fired r,
       Lir.Opt.validateCert f.lowered.program cert.optLir = .ok pOpt ∧
       Xv.Select.run pOpt = .ok (q, fired) ∧
@@ -1002,7 +1003,7 @@ theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
           (Sem.behaviour (X86.ObjectEval.exec art.object art.exportName base core₀ flags))) := by
   unfold runOptRcWithBackend at h
   simp only [bind, Except.bind, Except.mapError] at h
-  cases hf : RcReplay.runFront cfg P cert.rc with
+  cases hf : RcReplay.runFrontUnified cfg P cert.rc with
   | error e => simp [hf] at h
   | ok f' =>
     simp only [hf] at h
@@ -1013,7 +1014,7 @@ theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨pOpt, q, fired, r, hv, hs, ha, he, href⟩ := Backend.compileWithOptCert_refines_main hc
       exact ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
-        fun M hok hreg => RcReplay.front_refines_lir hf hok hreg, href⟩
+        fun M hok hreg => RcReplay.front_refines_lir_unified hf hok hreg, href⟩
 
 /-! ## Helper lemmas for `runOptWithContracts`, `roots`, and `Covered` -/
 
@@ -1088,7 +1089,7 @@ theorem runOptRc_roots {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
         (a.front.src.roots.zip (a.front.cfg.base.exports.zip a.front.lowered.roots))) := by
   unfold runOptRc at h
   simp only [bind, Except.bind, Except.mapError] at h
-  cases hf : RcReplay.runFront cfg P cert.rc with
+  cases hf : RcReplay.runFrontUnified cfg P cert.rc with
   | error _ => simp [hf] at h
   | ok f =>
     simp only [hf] at h

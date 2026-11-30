@@ -122,7 +122,7 @@ def suite (a : Assert) (o : Options) (work : FilePath) : IO Unit := do
   if want "declines" then part a "declines and rejections" (Compiler.declines a tools)
   if want "reports" then part a "the command line's parser, IR dumps, statistics and signatures" (Compiler.reports a)
   if want "failclosed" then
-    part a "the command line failing closed: uncertified modes, all-or-nothing outputs, exit statuses, \
+    part a "the command line failing closed: retired --uncertified, certified --opt/--bignat, all-or-nothing outputs, exit statuses, \
       --embed-cert's verifier, verify-exe's expectations" (Compiler.failClosed a tools)
   if want "mutants" then
     part a s!"certificate mutations ({o.mutants} per class per entry){if native.isSome then ", natively too" else ""}"

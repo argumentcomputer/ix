@@ -1099,6 +1099,33 @@ def testCertifiedBigNatReplay (cnt : IO.Ref Nat) : IO Unit := do
   assertCheck (!(Recheck.BigNatReplay.BigNatReplayCert.parse "{\"n\": 1234567890123456789012345678901234567890}").isOk)
     "BigNatReplay tamper 7b (hostile 40-digit JSON token rejected)" cnt
 
+  -- Self-contained `embedLib := true` round-trip, `isBigNatCertText`, and embedded-lib tamper control
+  let prodEmb ← IO.ofExcept <|
+    (Recheck.BigNatReplay.produceWith cfg lib inp true true true).mapError (·.render)
+  assertCheck (Recheck.BigNatReplay.isBigNatCertText prodEmb.text)
+    "BigNatReplay: isBigNatCertText true on self-contained cert" cnt
+  assertCheck (!Recheck.BigNatReplay.isBigNatCertText "[\"ixcc/opt-cert/1\",{}]")
+    "BigNatReplay: isBigNatCertText false on opt-cert" cnt
+  assertCheck (prodEmb.cert.lib.isSome)
+    "BigNatReplay: produceWith embeds CompiledBigNatLib" cnt
+  let some embLib := prodEmb.cert.lib
+    | throw (IO.userError "FAIL SlowPathTest: missing embedded lib")
+  assertCheck (Recheck.BigNatReplay.bigNatLibDigest embLib == d1)
+    "BigNatReplay: JSON round-tripped embedded lib has exact same BLAKE3 digest" cnt
+  let artEmb ← IO.ofExcept <|
+    (Recheck.BigNatReplay.run cfg embLib inp.program prodEmb.cert).mapError (·.render)
+  assertCheck (artEmb.object == (← IO.ofExcept <|
+      (Recheck.BigNatReplay.run cfg lib inp.program prodEmb.cert).mapError (·.render)).object)
+    "BigNatReplay: embedded lib replays bit-for-bit identical ELF64" cnt
+  -- Tamper 8: mutate embedded lib inside cert while keeping digest -> rejected ("bignat.digest")
+  let badEmbLib := { embLib with smallTag := embLib.smallTag + 1 }
+  match Recheck.BigNatReplay.run cfg badEmbLib inp.program prodEmb.cert with
+  | .error e =>
+    assertCheck (e.code == "bignat.digest")
+      s!"BigNatReplay tamper 8 (mutated embedded lib): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 8 (mutated embedded lib): unexpectedly accepted" cnt
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt

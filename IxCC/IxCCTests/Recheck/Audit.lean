@@ -532,6 +532,8 @@ run_cmd checkRuntimeWith #[``IxCC.Recheck.run] #[`Init, `Std] recheckRulings
 
 run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.run] #[`Init, `Std] recheckRulings
 
+run_cmd checkRuntimeWith #[``IxCC.Recheck.RcReplay.runUnified] #[`Init, `Std] recheckRulings
+
 /- Full `CompileClaim.verifyBytes` & `Exe.Cert.verifyExeBytes` transitive
 closures across `IxCC.*`, `IxCK.*`, and `Blake3.*`: only the audited `IxCK` +
 `IxCC` rulings above are permitted (strictly pure `Blake3.Pure`, zero `Blake3`

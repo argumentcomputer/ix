@@ -417,7 +417,7 @@ def verifyProgram (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim) (c
         | .plainRc =>
           match Recheck.RcReplay.Cert.ofText certText with
           | .ok cert =>
-            match Recheck.RcReplay.run cfg P cert with
+            match Recheck.RcReplay.runUnified cfg P cert with
             | .ok a =>
               match a.roots.head? with
               | some root =>
@@ -478,7 +478,7 @@ def checkCertDefAsserts (cfg : Recheck.Config) (inp : Recheck.Input)
     | .plainRc =>
       match Recheck.RcReplay.Cert.ofText certText with
       | .ok cert =>
-        match Recheck.RcReplay.run cfg inp.program cert with
+        match Recheck.RcReplay.runUnified cfg inp.program cert with
         | .ok a => (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd a cert).isOk
         | .error _ => false
       | .error _ => false

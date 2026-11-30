@@ -419,7 +419,7 @@ def rcCheckShaped (a : Recheck.RcReplay.Artifact) (sc : Cert) (ms : List (List (
 /-- **`RcReplay.sound` with no escape, from the replay and the shape check.** For a
 caller that has run the replay already (`compile`'s plain-RC checker). -/
 theorem rcCheckShaped_sound {cfg : Recheck.Config} {P : Src.Program}
-    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.run cfg P c = .ok a)
+    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
     {sc : Cert} {ms : List (List (Nat × Nat))} {arities : List Nat}
     (h : rcCheckShaped a sc ms arities = true) (D : X86.Driver)
     (hD : D.Ok a.backend.encoded.text.size) (r : Nat) (ns : List Nat)
@@ -446,11 +446,11 @@ certificate `sc` and the maps are only checked. -/
 def rcRunShapedTree (cfg : Recheck.Config) (P : Src.Program) (c : Recheck.RcReplay.Cert) (sc : Cert)
     (ms : List (List (Nat × Nat))) (arities : List Nat) :
     Except Refusal Recheck.RcReplay.Artifact :=
-  match Recheck.RcReplay.run cfg P c with
+  match Recheck.RcReplay.runUnified cfg P c with
   | .error e => .error (.recheck e)
   | .ok a => if rcCheckShaped a sc ms arities then .ok a else .error .shape
 
-/-- **`RcReplay.sound` with no escape, from the checker's acceptance alone**, for roots
+/-- **`RcReplay.soundUnified` with no escape, from the checker's acceptance alone**, for roots
 with a `Nat` or enumeration result and for roots whose result is a first-order
 constructor tree (a list, a pair, a tree of them). -/
 theorem rcRunShapedTree_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
@@ -464,7 +464,7 @@ theorem rcRunShapedTree_sound {cfg : Recheck.Config} {P : Src.Program} {c : Rech
         a.front.view r (Lang.obs v) = some w) ∧
     (∀ k, ¬ (Lang.run (a.linked D) (r, ns) k).GoesWrong) := by
   unfold rcRunShapedTree at h
-  cases hrun : Recheck.RcReplay.run cfg P c with
+  cases hrun : Recheck.RcReplay.runUnified cfg P c with
   | error e => simp [hrun] at h
   | ok a' =>
     simp only [hrun] at h

@@ -361,6 +361,91 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_opt_m02_cert 25" fibM2Exe ["25"] 0 "75025\n" ""
     runChecked a "fib_rc_opt_m02_cert 20" fibRcM2Exe ["20"] 0 "6765\n" ""
   out := out.push s!"mode 0x02 (--opt & --rc on --opt): core {vFibM2.coreSize} B, {m2Probes.length} tamper controls refused"
+
+  -- 8. Certified `--bignat` & `--bignat --opt` `--exe --embed-cert` (Mode `0x01` & `0x02`) +
+  --    `verify-exe` + native execution + BigNat-specific byte-tamper negative controls
+  let bnCoreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
+    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
+    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
+    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
+  let bnTestLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
+    { funcs := bnCoreOps.map fun (op, arity) =>
+        { name := s!"exe_test_bn_{op.key}", params := List.range arity, results := 1
+        , blocks := #[{ term := .ret [.imm 1] }], conv := .internal }
+      entries := bnCoreOps.zipIdx.map fun ((op, _), i) => (op, i)
+      smallTag := 0, bigTag := 1, smallFieldRep := .obj
+      optNoneTag := 0, optSomeTag := 1, boolFalseTag := 0, boolTrueTag := 1
+      rawNatOverflowCount := 0 }
+  let bnLibPath := work / "exe-test-bignat-lib.json"
+  IO.FS.writeFile bnLibPath (BigNatReplay.Codec.compiledLibFileJson bnTestLib).compress
+  -- 8a. Mode `0x01` certified `--bignat`
+  let fibBnExe := work / "fib_bignat_cert"
+  let cBn1 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--bignat", "--bignat-lib", bnLibPath.toString, "--exe", fibBnExe.toString, "--embed-cert"]
+  expectEq a cBn1 0 "ixcc compile --bignat --exe --embed-cert (fib)"
+  let fibBnBytes ← IO.FS.readBinFile fibBnExe
+  let vFibBn ← match verifyExeBytes fibBnBytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes (fib --bignat): {e.render}")
+  expect a (vFibBn.isBigNat && vFibBn.claim.policy == .immortal && vFibBn.certMode == modeRecheck)
+    s!"fib --bignat verified flags (isBigNat={vFibBn.isBigNat}, policy={repr vFibBn.claim.policy})"
+  checkHardenedLayout a "fib_bignat_cert" fibBnBytes vFibBn.coreSize
+  let vcBn1 ← IxCC.Cli.main ["verify-exe", fibBnExe.toString]
+  expectEq a vcBn1 0 "ixcc verify-exe (fib --bignat)"
+  let nBnTamper ← tamperControls a "fib_bignat_cert" fibBnBytes vFibBn
+  -- Targeted BigNat certificate tamper controls inside `.ix.cert`
+  let (_, bnPayBytes) ← IO.ofExcept ((extractTrailer fibBnBytes).mapError (·.render))
+  let bnPay ← IO.ofExcept ((Payload.decode bnPayBytes).mapError (·.render))
+  let bnCoreBytes := zeroShdr (fibBnBytes.extract 0 vFibBn.coreSize)
+  let bnCertStr := String.fromUTF8! bnPay.certBytes
+  let bnCertParsed ← IO.ofExcept (BigNatReplay.BigNatReplayCert.ofText bnCertStr)
+  -- Tamper A: strip embedded `lib` from certified BigNat payload -> rejected fail-closed!
+  let noLibCert := { bnCertParsed with lib := none }
+  let noLibPay := { bnPay with certBytes := noLibCert.toFile.toUTF8 }
+  let noLibImg ← IO.ofExcept ((attachTrailer bnCoreBytes noLibPay.encode).mapError (·.render))
+  expectRefused a "fib_bignat_cert: stripped embedded lib" noLibImg
+  -- Tamper B: mutate embedded `lib.smallTag` while keeping `bigNatLibDigest` -> rejected (`bignat.digest`)!
+  let mutLibCert := { bnCertParsed with
+    lib := bnCertParsed.lib.map fun (l : IxCC.Rt.BigNat.CompiledBigNatLib) => { l with smallTag := l.smallTag + 1 } }
+  let mutLibPay := { bnPay with certBytes := mutLibCert.toFile.toUTF8 }
+  let mutLibImg ← IO.ofExcept ((attachTrailer bnCoreBytes mutLibPay.encode).mapError (·.render))
+  expectRefused a "fib_bignat_cert: mutated embedded lib smallTag" mutLibImg
+  -- Tamper C: mutate `bigNatLibDigest` -> rejected (`bignat.digest`)!
+  let badDig : Ixon.Address := Ixon.Address.ofFn fun i =>
+    if i.val == 0 then bnCertParsed.bigNatLibDigest.get i ^^^ 1 else bnCertParsed.bigNatLibDigest.get i
+  let badDigCert := { bnCertParsed with bigNatLibDigest := badDig }
+  let badDigPay := { bnPay with certBytes := badDigCert.toFile.toUTF8 }
+  let badDigImg ← IO.ofExcept ((attachTrailer bnCoreBytes badDigPay.encode).mapError (·.render))
+  expectRefused a "fib_bignat_cert: mutated bigNatLibDigest" badDigImg
+  -- 8b. Mode `0x02` certified `--bignat --opt`
+  let fibBnOptM2Exe := work / "fib_bignat_opt_m02_cert"
+  let cBn2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--bignat", "--opt", "--bignat-lib", bnLibPath.toString,
+    "--exe", fibBnOptM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  expectEq a cBn2 0 "ixcc compile --bignat --opt --exe --embed-cert --cert-mode 02 (fib)"
+  let fibBnOptM2Bytes ← IO.FS.readBinFile fibBnOptM2Exe
+  let vFibBnOptM2 ← match verifyExeBytes fibBnOptM2Bytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes mode 0x02 (fib --bignat --opt): {e.render}")
+  expect a (vFibBnOptM2.isBigNat && vFibBnOptM2.certMode == modeSuccinct &&
+      vFibBnOptM2.coreHash?.isSome && vFibBnOptM2.metrics?.isSome)
+    "fib --bignat --opt mode 0x02 verified with isBigNat, coreHash, and metrics"
+  checkHardenedLayout a "fib_bignat_opt_m02_cert" fibBnOptM2Bytes vFibBnOptM2.coreSize
+  let vcBn2 ← IxCC.Cli.main ["verify-exe", fibBnOptM2Exe.toString]
+  expectEq a vcBn2 0 "ixcc verify-exe mode 0x02 (fib --bignat --opt)"
+  let bnM2PageEnd := X86.Exe.alignUp vFibBnOptM2.coreSize certPageSize
+  for (tag, off) in [
+      ("bn-m02 tampered coreHash", bnM2PageEnd + 12),
+      ("bn-m02 tampered metrics.codeBytes", bnM2PageEnd + 156),
+      ("bn-m02 tampered bundle byte", bnM2PageEnd + 210),
+      ("bn-m02 tampered core byte", vFibBnOptM2.coreSize / 2)] do
+    let b := fibBnOptM2Bytes.get! off
+    expectRefused a s!"fib_bignat_opt_m02_cert: {tag}" (fibBnOptM2Bytes.set! off (b ^^^ 0x01))
+  if o.run then
+    runChecked a "fib_bignat_cert 25" fibBnExe ["25"] 0 "75025\n" ""
+    runChecked a "fib_bignat_opt_m02_cert 25" fibBnOptM2Exe ["25"] 0 "75025\n" ""
+  out := out.push s!"certified --bignat (Mode 01 & --opt Mode 02): core {vFibBn.coreSize}/{vFibBnOptM2.coreSize} B, \
+    {nBnTamper + 7} tamper controls refused"
   return out
 
 end IxCCTests.Exe.Cert

@@ -606,6 +606,7 @@
   "IxCC.Own.Syntax",
   "IxCC.Recheck",
   "IxCC.Recheck.BigNatReplay",
+  "IxCC.Recheck.BigNatReplayCore",
   "IxCC.Recheck.Cert",
   "IxCC.Recheck.Declared",
   "IxCC.Recheck.DefAsserts",
@@ -1961,7 +1962,8 @@
  "correct_axiom_sha256":
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
- "baseline": "939171f7e",
+ "baseline":
+ "114239100: wire RcReplay.runUnified and certified BigNatReplay CLI/Exe.Cert",
  "axiom_sha256":
- "812b5695db5a1bd6d04612ff2f97fe2202ab7c1e1934cef4806dc64c532f0046",
- "axiom_count": 8348}
+ "e876aaf3d605b1022da5b679e217a0f0b12137b09430daebcb06fa415d55daff",
+ "axiom_count": 8349}

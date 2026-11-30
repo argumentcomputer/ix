@@ -2,6 +2,7 @@ import IxCC.Recheck
 import IxCC.Recheck.Proof.Compile
 import IxCC.Recheck.Rc.Produce
 import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Own.Plain.Proof.Language
 import IxCC.Own.Plain.Proof.Certificate
 
@@ -429,7 +430,7 @@ theorem producePlain_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     {a : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
     Recheck.RcReplay.finishPlainRcCert cfg front = .ok p ∧
-      Recheck.RcReplay.run cfg inp.program p.cert = .ok a := by
+      Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a := by
   unfold Recheck.RcReplay.producePlain at h
   simp only [bind, Except.bind] at h
   cases hf : Recheck.RcReplay.finishPlainRcCert cfg front with
@@ -460,7 +461,7 @@ theorem producePlain_text {cfg : Recheck.Config} {inp : Recheck.Input}
     {a : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
     Recheck.RcReplay.Cert.parse p.text = .ok p.cert ∧
-      Recheck.RcReplay.run cfg inp.program p.cert = .ok a :=
+      Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a :=
   ⟨p.read, (producePlain_parts h).2⟩
 
 /-- Decomposition of `RcReplay.produceAuto` when it selects `.zeroRc` (including
@@ -519,7 +520,7 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
       Own.Plain.selectRcPolicyForSrc front.src front.fir = .plainRc ∧
       Recheck.RcReplay.finishPlainRcCert (cfg.forInput inp) front = .ok p ∧
       p.cert = cert ∧ p.alloc = alloc ∧
-      Recheck.RcReplay.run (cfg.forInput inp) inp.program cert = .ok artifact := by
+      Recheck.RcReplay.runUnified (cfg.forInput inp) inp.program cert = .ok artifact := by
   unfold Recheck.RcReplay.produceAuto at accepted
   simp only [bind, Except.bind] at accepted
   cases hfront : Recheck.RcReplay.produceFir (cfg.forInput inp) inp with
@@ -640,7 +641,7 @@ theorem produceAuto_plainRc_sound {cfg : Recheck.Config} {inp : Recheck.Input}
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock resource, Lang.run (artifact.linked driver) input clock = .resource resource) := by
   obtain ⟨_, _, _, _, _, _, _, hrun⟩ := produceAuto_plainRc_parts accepted
-  exact Recheck.RcReplay.sound hrun driver valid input hi
+  exact Recheck.RcReplay.soundUnified hrun driver valid input hi
 
 /-- End-to-end soundness of `RcReplay.produceAuto` on its immortal fallback
 (plain RC selected but refused). -/

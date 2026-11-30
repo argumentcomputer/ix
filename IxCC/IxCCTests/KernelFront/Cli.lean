@@ -10,8 +10,8 @@ committed `fib` closure (`fixtures/ixon-v4/bench-k1`):
   naming the limit, its value and source and how to raise it; raised, the object is the default's;
   a malformed value is a usage error (exit 2);
 * the exit statuses through the binary: a decline by a limit removes the stale output it would
-  have replaced (exit 6), `--root` naming nothing and `--opt` without `--uncertified` are usage
-  errors (exit 2), `--uncertified --opt` compiles and says so on standard error;
+  have replaced (exit 6), `--root` naming nothing and retired `--uncertified` flags are usage
+  errors (exit 2), and certified `--opt` compiles cleanly;
 * the re-execution is invisible: a success, a decline, a refusal of IxCC's own and a usage error
   give the same exit status, standard output and standard error with it (the default) and without
   it (`IXCC_REEXEC=0` with `LEAN_STACK_SIZE_KB` set by hand), and the closure read from standard
@@ -268,8 +268,9 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
      ("--opt certified", #["--opt", "--stats"], 0, "lir.opt: enabled"),
-     ("--bignat without --uncertified", #["--bignat"], 2, "--uncertified"),
-     ("--uncertified --opt refused", #["--uncertified", "--opt"], 2, "--uncertified")]
+     ("--uncertified retired", #["--uncertified"], 2, "retired"),
+     ("--uncertified --opt retired", #["--uncertified", "--opt"], 2, "retired"),
+     ("--uncertified --bignat retired", #["--uncertified", "--bignat"], 2, "retired")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain
     check (r.exitCode == status && has r needle) s!"{label}: exit {r.exitCode}, expected {status}\n{r.stderr}"

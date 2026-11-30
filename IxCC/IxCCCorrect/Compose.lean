@@ -273,7 +273,7 @@ theorem recheck_agrees {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cer
 
 /-- **The compiled object computes the kernel meaning** (plain-RC objects). -/
 theorem rc_agrees {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
-    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.run cfg P c = .ok a) {claim : Claim}
+    {a : Recheck.RcReplay.Artifact} (h : Recheck.RcReplay.runUnified cfg P c = .ok a) {claim : Claim}
     {acc : Src.KernelFront.Accepted}
     (hok : GroundOk acc a.front.src (Lam.Erase.Input.ofProgram a.front.src a.front.checked)
       (a.front.view 0) claim.target claim.abi)

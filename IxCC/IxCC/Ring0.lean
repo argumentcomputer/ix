@@ -384,7 +384,7 @@ def verifiedTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :=
   | .plainRc =>
     match Recheck.RcReplay.Cert.ofText sip.certText with
     | .ok cert =>
-      match Recheck.RcReplay.run sip.cfg P cert with
+      match Recheck.RcReplay.runUnified sip.cfg P cert with
       | .ok a => some a.backend.encoded.text.size
       | .error _ => none
     | .error _ => none
@@ -432,7 +432,7 @@ def verifyProgramWithTextSize? (sip : Ring0Sip) (P : Src.Program) : Option Nat :
         | .plainRc =>
           match Recheck.RcReplay.Cert.ofText sip.certText with
           | .ok cert =>
-            match Recheck.RcReplay.run sip.cfg P cert with
+            match Recheck.RcReplay.runUnified sip.cfg P cert with
             | .ok a =>
               match a.roots.head? with
               | some root =>

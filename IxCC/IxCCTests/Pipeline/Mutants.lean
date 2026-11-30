@@ -102,6 +102,8 @@ def tableKind : Mut := fun c => do
       | .case => .prim .add
       | .prim _ => .eqn f
       | .word .. => .eqn f
+      | .array .. => .eqn f
+      | .limb .. => .eqn f
       | .csimp _ thm => .eqn thm
     return some (f, e')
   return r.map fun rs => tableCol c { c.table with resolve := rs }

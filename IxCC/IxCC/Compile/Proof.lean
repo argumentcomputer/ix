@@ -119,7 +119,7 @@ def Replay.Accepted (cfg : Config) (P : Src.Program) (text : String) (policy : C
     Recheck.Cert.ofText text = .ok cert ∧ Recheck.run cfg P cert = .ok a ∧
       (policy = .immortal ∧ selectsZeroRc a = false ∨ policy = .zeroRc ∧ zeroRcOk a = true)
   | .plain cert rc a =>
-    RcReplay.Cert.ofText text = .ok cert ∧ RcReplay.run cfg P cert = .ok rc ∧
+    RcReplay.Cert.ofText text = .ok cert ∧ RcReplay.runUnified cfg P cert = .ok rc ∧
       rc.toRecheckArtifact cert = .ok a ∧ policy = .plainRc
 
 /-- What `certify` guarantees of its result at configuration `cfg`. -/
@@ -140,7 +140,7 @@ theorem checkPlain_ok {cfg : Config} {inp : Input} {cert : RcReplay.Cert}
     {rc : RcReplay.Artifact} {a : Recheck.Artifact}
     (h : checkPlain cfg inp cert = .ok (rc, a)) :
     checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance = true ∧
-    RcReplay.run cfg inp.program cert = .ok rc ∧
+    RcReplay.runUnified cfg inp.program cert = .ok rc ∧
     DefAsserts.checkRcWithReading inp.kernel.rd rc cert = .ok () ∧
     rc.toRecheckArtifact cert = .ok a := by
   unfold checkPlain at h
@@ -192,7 +192,7 @@ theorem certifyZero_sound {cfg : Config} {inp : Input} {p : Recheck.Produced}
 
 theorem certifyPlain_sound {cfg : Config} {inp : Input} {p : RcReplay.Produced}
     {rc : RcReplay.Artifact} {c : Certified}
-    (hrun : RcReplay.run cfg inp.program p.cert = .ok rc)
+    (hrun : RcReplay.runUnified cfg inp.program p.cert = .ok rc)
     (h : certifyPlain cfg inp p rc = .ok c) : c.Sound cfg inp := by
   unfold certifyPlain at h
   obtain ⟨_, -, h⟩ := bind_ok h

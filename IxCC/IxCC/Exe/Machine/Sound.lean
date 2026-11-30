@@ -2,6 +2,7 @@ import IxCC.Exe
 import IxCC.Exe.Machine
 import IxCC.Recheck.Proof.Soundness
 import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.OptReplay
 
 /-!
@@ -213,14 +214,14 @@ def objCall (a : Recheck.RcReplay.Artifact) : Call := objCallOf a.linked a.backe
 /-- The calls of its source. -/
 def srcCall (a : Recheck.RcReplay.Artifact) : Call := srcCallOf a.front.src a.front.checked a.front.view
 
-/-- `RcReplay.sound`, per call of a machine root. -/
-theorem callRefines (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : MachineRoot a.front.src) :
+/-- `RcReplay.soundUnified`, per call of a machine root. -/
+theorem callRefines (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (hroot : MachineRoot a.front.src) :
     CallRefines (objCall a) (srcCall a) (fun s e => a.front.GoesWrong (0, [s, e])) where
   ok := by
     intro s e o ho
     obtain ⟨D, k, hD, hr⟩ := ho
     have hcov : a.front.Covered c (0, [s, e]) := .inl (hroot.exact s e)
-    rcases (Recheck.RcReplay.sound h D hD (0, [s, e]) hcov).1 k o hr with ⟨k', v, hv, hview⟩ | hb
+    rcases (Recheck.RcReplay.soundUnified h D hD (0, [s, e]) hcov).1 k o hr with ⟨k', v, hv, hview⟩ | hb
     · exact .inl ⟨k', v, o, hv, hview, rfl⟩
     · exact .inr hb
   wrong := by
@@ -228,10 +229,10 @@ theorem callRefines (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : MachineR
     obtain ⟨D, k, hD, hr⟩ := ho
     have hcov : a.front.Covered c (0, [s, e]) := .inl (hroot.exact s e)
     refine Classical.byContradiction fun hs => ?_
-    exact (Recheck.RcReplay.sound h D hD (0, [s, e]) hcov).2.1 hs k (hr ▸ hw)
+    exact (Recheck.RcReplay.soundUnified h D hD (0, [s, e]) hcov).2.1 hs k (hr ▸ hw)
 
-/-- **The session theorem** (plain-RC objects). -/
-theorem session_sound (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : MachineRoot a.front.src)
+/-- **The session theorem** (plain-RC objects, unified 12/12 array semantics). -/
+theorem session_sound (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (hroot : MachineRoot a.front.src)
     {c₀ : Config} {t : List Event} (ho : Performs (objCall a) c₀ t) :
     Performs (srcCall a) c₀ t ∨
     (∃ t₀ c' f b, t = t₀ ++ [.fail (statusOf f) b] ∧ Reaches (srcCall a) c₀ t₀ c') ∨
@@ -245,14 +246,14 @@ theorem objCall_le {s e : Nat} {r : Result (Option Obs)} (h : objCall a s e r) :
   obtain ⟨D, k, hD, hr⟩ := h
   exact ⟨D, D.site, k, hD, hD, hr⟩
 
-/-- `RcReplay.sound_at`, per call of a machine root. -/
-theorem callRefines_at (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : MachineRoot a.front.src) :
+/-- `RcReplay.soundUnified_at`, per call of a machine root. -/
+theorem callRefines_at (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (hroot : MachineRoot a.front.src) :
     CallRefines (objCallAt a) (srcCall a) (fun s e => a.front.GoesWrong (0, [s, e])) where
   ok := by
     intro s e o ho
     obtain ⟨D, site, k, hD, hs, hr⟩ := ho
     have hcov : a.front.Covered c (0, [s, e]) := .inl (hroot.exact s e)
-    rcases (Recheck.RcReplay.sound_at h D hD site hs (0, [s, e]) hcov).1 k o hr with ⟨k', v, hv, hview⟩ | hb
+    rcases (Recheck.RcReplay.soundUnified_at h D hD site hs (0, [s, e]) hcov).1 k o hr with ⟨k', v, hv, hview⟩ | hb
     · exact .inl ⟨k', v, o, hv, hview, rfl⟩
     · exact .inr hb
   wrong := by
@@ -260,10 +261,10 @@ theorem callRefines_at (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : Machi
     obtain ⟨D, site, k, hD, hs, hr⟩ := ho
     have hcov : a.front.Covered c (0, [s, e]) := .inl (hroot.exact s e)
     refine Classical.byContradiction fun hg => ?_
-    exact (Recheck.RcReplay.sound_at h D hD site hs (0, [s, e]) hcov).2.1 hg k (hr ▸ hw)
+    exact (Recheck.RcReplay.soundUnified_at h D hD site hs (0, [s, e]) hcov).2.1 hg k (hr ▸ hw)
 
-/-- **The session theorem from two call sites** (plain-RC objects). -/
-theorem session_sound_at (h : Recheck.RcReplay.run cfg P c = .ok a) (hroot : MachineRoot a.front.src)
+/-- **The session theorem from two call sites** (plain-RC objects, unified 12/12 array semantics). -/
+theorem session_sound_at (h : Recheck.RcReplay.runUnified cfg P c = .ok a) (hroot : MachineRoot a.front.src)
     {c₀ : Config} {t : List Event} (ho : Performs (objCallAt a) c₀ t) :
     Performs (srcCall a) c₀ t ∨
     (∃ t₀ c' f b, t = t₀ ++ [.fail (statusOf f) b] ∧ Reaches (srcCall a) c₀ t₀ c') ∨
