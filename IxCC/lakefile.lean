@@ -133,6 +133,11 @@ at build time, the checker's path audited for the kernel-evaluable style. -/
 lean_exe «tests-fir-shape» where
   root := `IxCCTests.Fir.ShapeMain
 
+/- A diagnostic, not a suite: one closure's `Fir` through the RC route's front half, and its shape
+certificates monovariant and polyvariant (`Fir.PolyShape`), each with the checker's verdict. -/
+lean_exe «fir-poly-probe» where
+  root := `IxCCTests.Fir.PolyProbe
+
 /- The runtime lowering: `Rt.lower` from Cfg to
 Lir on k1.ixe, bench-k1 and generated programs against Cfg (related values,
 typed readback, traps, the clock relation, heap and natOverflow), the
