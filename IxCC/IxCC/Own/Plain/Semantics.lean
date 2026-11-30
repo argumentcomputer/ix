@@ -95,6 +95,11 @@ def evalAction (ρ : Own.Env) (H : Own.Heap) : Action → Result Own.Heap
     | some v => Result.ofOption (Rc.dropAll H [v])
     | none => .stuck
 
+/-- **A natural as a value under reference counting**: the literal below `Own.natCellMin`,
+otherwise a fresh leaf cell with one reference. -/
+def placeNat (H : Own.Heap) (n : Nat) : Own.RVal × Own.Heap :=
+  if n < Own.natCellMin then (.lit (.nat n), H) else H.alloc .rc (Own.natBody n)
+
 /-! ## Array primitives under reference counting
 
 An array is a cell under `Fir.arrInfo n` holding its `n` elements, or the field-less immediate
@@ -103,7 +108,7 @@ fields). An array primitive computes `Src.ArrOp.eval` over the heap's arrays (`O
 `Own.arrStep` does), then (`evalArr`):
 * a result that is an argument value or an element (`get`'s element, `size`'s `Nat`, `toList`'s
   `□`) is returned as it is: `get`'s element is borrowed from the array (`arrSig`), not
-  incremented;
+  incremented; `ofLimbs`'s natural is placed as a scalar primitive's is (`placeVal`, `placeNat`);
 * the empty array is the immediate;
 * a nonempty array is a fresh cell with one reference whose elements are retained:
   - **in place** when the primitive is `set`, `push` or `pop` of a cell with one reference
@@ -191,11 +196,19 @@ def placeArr (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
     | some (l, removed) => placeInPlace H us l removed
     | none => placeCopy H op vs us
 
+/-- A result of an array primitive that is not an array: a natural from `ofLimbs` is placed as
+`placeNat` places a primitive's natural (a fresh leaf cell at or above `Own.natCellMin`); `size`'s
+natural (below `2^26`), `toList`'s `□` and `get`'s element are returned as they are. -/
+def placeVal (H : Own.Heap) (op : Src.ArrOp) (u : Own.RVal) : Own.RVal × Own.Heap :=
+  match op, u with
+  | .ofLimbs, .lit (.nat n) => placeNat H n
+  | _, _ => (u, H)
+
 /-- **An array primitive under reference counting**, on the argument values `vs`. -/
 def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal) : Result (Own.RVal × Own.Heap) :=
   match op.eval (Own.pmodel H) (vs.map .val) with
   | .ok (.val u) =>
-    Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·))
+    Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (placeVal · op u))
   | .ok (.arr ps) =>
     match pvals ps with
     | some us => placeArr H op vs us
@@ -221,11 +234,6 @@ def natArgsIn (H : Own.Heap) : List Own.RVal → Option (List Nat)
     match v.natIn H, natArgsIn H vs with
     | some n, some ns => some (n :: ns)
     | _, _ => none
-
-/-- **A natural as a value under reference counting**: the literal below `Own.natCellMin`,
-otherwise a fresh leaf cell with one reference. -/
-def placeNat (H : Own.Heap) (n : Nat) : Own.RVal × Own.Heap :=
-  if n < Own.natCellMin then (.lit (.nat n), H) else H.alloc .rc (Own.natBody n)
 
 /-- **A scalar primitive under reference counting**, on the argument values `vs`. -/
 def evalPrim (T : Own.Tables) (H : Own.Heap) (p : Lam.Prim) (vs : List Own.RVal) :

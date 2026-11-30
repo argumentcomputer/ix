@@ -488,6 +488,62 @@ theorem bind_fresh_arr {F : Fir.Program} {Γ₁ : Ctx} {owned₁ : List RVal}
   | true => exact pre.bindUniqOwned hx hd hb (hvU rfl) hpv
   | false => exact pre.bindOwned hx hd hb hpv
 
+/-- **Binding a fresh natural's leaf cell** (`placeNat` at or above `natCellMin`) as an owned
+value, statically unique when `u`: the heap grows by `natBody n`, a cell that refers to nothing,
+so every other value keeps its cells and the fresh location is referred to by the new token
+alone. -/
+theorem bind_natCell {F : Fir.Program}
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals)
+    {x : Var} (hx : x ∉ live) (n : Nat) (u : Bool) :
+    OwnedState functions (H.alloc .rc (natBody n)).2 external (live ++ [x])
+        (bindResult Γ x (.fresh u)) (ρf.insert x (.lit (.nat n)))
+        (ρo.insert x (H.alloc .rc (natBody n)).1) ((H.alloc .rc (natBody n)).1 :: owned)
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals ∧
+      ReachablePreserved H (H.alloc .rc (natBody n)).2 external ∧
+      PrivPreserved H (H.alloc .rc (natBody n)).2 priv := by
+  have hx' := Proof.Ext.alloc .rc H (natBody n)
+  have hreach := ReachablePreserved.alloc H external (natBody n)
+  have hden : Proof.Den (H.alloc .rc (natBody n)).2 (H.alloc .rc (natBody n)).1
+      (.lit (.nat n)) := by
+    rw [Proof.alloc_fst]
+    exact Proof.den_natCell (Proof.alloc_cell .rc H (natBody n)) (natCell?_natBody n)
+  have hfields0 : ∀ l, refsIn l (natBody n).fields = 0 := by intro l; simp [natBody, refsIn]
+  have hprivLoc : PrivPreserved H (H.alloc .rc (natBody n)).2 st.pre.localPriv :=
+    PrivPreserved.alloc (fun l hl => (st.pre.localPriv_facts hl).1)
+      (fun l hl => (st.pre.localPriv_facts hl).2) (fun l _ => hfields0 l)
+  have pre₂ := st.pre.transport (fun _ _ h => Proof.Den.ext hx' h) (fun v hv => hv.alloc _)
+    hreach (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
+  have h0 : Balance H (holdRoots external (owned ++ slotVals)) (natBody n).fields := by
+    apply balance_hold.mp
+    refine SameRefs.balance ?_ st.counts
+    intro k; simp only [refsIn_append, hfields0 k, Nat.zero_add]
+  have hbal' : Balance (H.alloc .rc (natBody n)).2 external
+      (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) := by
+    refine SameRefs.balance ?_ (balance_resume (balance_alloc h0))
+    intro k; simp only [List.cons_append, refsIn_append, refsIn]; omega
+  have hfresh0 := st.counts H.size
+  rw [dynCount_fresh] at hfresh0
+  have hfreshExt : external H.size = 0 := by omega
+  have hfreshOwned : refsIn H.size (owned ++ slotVals) = 0 := by omega
+  have hfreshEdge : edgeCount H H.size = 0 := by omega
+  have hvU : UniqVal F.ctors (H.alloc .rc (natBody n)).2 external
+      (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) (H.alloc .rc (natBody n)).1 := by
+    show ∃ b', (H.alloc .rc (natBody n)).2.cell? H.size = some (.live 1 .dyn b') ∧
+      external H.size = 0 ∧ edgeCount (H.alloc .rc (natBody n)).2 H.size = 0 ∧
+      refsIn H.size ((.loc H.size :: owned) ++ slotVals) = 1
+    refine ⟨natBody n, ?_, hfreshExt, ?_, ?_⟩
+    · simpa [AllocPol.mode] using Proof.alloc_cell .rc H (natBody n)
+    · simp only [edgeCount_alloc, hfields0]; omega
+    · simp only [List.cons_append, refsIn, ↓reduceIte]; omega
+  have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc (natBody n)).1 ≠ .loc l := by
+    intro l hl hEq
+    have hlt : l < H.size := (st.pre.localPriv_facts hl).1
+    simp only [Heap.alloc, Heap.size] at hEq hlt
+    cases hEq; omega
+  exact ⟨bind_fresh_arr pre₂ hx hden hbal' u (fun _ => hvU) hpvNew, hreach,
+    hprivLoc.mono (fun _ h => Or.inl h)⟩
+
 /-- **An array primitive under its signature, against the source's step.** The source is stuck;
 or both trap (an index out of range); or both return, and the state after the binding holds. -/
 theorem arr_step {F : Fir.Program}
@@ -559,10 +615,11 @@ theorem arr_step {F : Fir.Program}
   | val u =>
     obtain ⟨hnil, hu⟩ : ResultOrigin H op vs (.val u) := eval_origin ht
     have hd : Proof.Den H u wf := by cases hp with | val h => exact h
-    have hev : evalArr H op vs = .ok (u, H) := by
+    have hev0 : evalArr H op vs = .ok (placeVal H op u) := by
       rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
     rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩ | ⟨rfl, n, rfl⟩
     · -- `size`: an immediate
+      have hev : evalArr H .size vs = .ok (.lit (.nat n), H) := by simpa [placeVal] using hev0
       have sound : (primSig F.ctors (.arr .size) args.length).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .size),
@@ -573,6 +630,7 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
         PrivPreserved.refl st.privNoEdge⟩
     · -- `toList`: `□`
+      have hev : evalArr H .toList vs = .ok (.erased, H) := by simpa [placeVal] using hev0
       have sound : (primSig F.ctors (.arr .toList) args.length).PureSound F.ctors vs .erased :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .toList),
          fun _ _ hi _ => by
@@ -582,6 +640,7 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
         PrivPreserved.refl st.privNoEdge⟩
     · -- `get`: the element, borrowed from its array
+      have hev : evalArr H .get vs = .ok (u, H) := by simpa [placeVal] using hev0
       have hΓ₁ : Γ₁ = Γ := by
         rw [takeConsumed_noConsume Γ args (by simp [arrSig])] at htake
         exact (Except.ok.inj htake).symm
@@ -591,16 +650,35 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, u, H, owned, rfl, hev,
         st.pre.bindBorrow hx hd (asArr_borrowVal hfs hmem) st.counts,
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
-    · -- `ofLimbs`: a `Nat`, bound owned and unique (its token vacuous while it is a literal)
-      have sound : (primSig F.ctors (.arr .ofLimbs) args.length).PureSound F.ctors vs
-          (.lit (.nat n)) :=
-        ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),
-         fun _ _ hi _ => by
-           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
-         ⟨(fun _ h => by cases h), trivial⟩⟩
-      obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
-      exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
-        PrivPreserved.refl st.privNoEdge⟩
+    · -- `ofLimbs`: a `Nat`, owned and unique: a literal below `natCellMin`, else a fresh leaf cell
+      have hwf : wf = .lit (.nat n) := by
+        simp only [Proof.Den, Heap.value?, toFir, Option.some.injEq] at hd; exact hd.symm
+      subst hwf
+      by_cases hlt : n < natCellMin
+      · have hev : evalArr H .ofLimbs vs = .ok (.lit (.nat n), H) := by
+          simpa [placeVal, placeNat, hlt] using hev0
+        have sound : (primSig F.ctors (.arr .ofLimbs) args.length).PureSound F.ctors vs
+            (.lit (.nat n)) :=
+          ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),
+           fun _ _ hi _ => by
+             have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
+           ⟨(fun _ h => by cases h), trivial⟩⟩
+        obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
+        exact ⟨_, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
+          PrivPreserved.refl st.privNoEdge⟩
+      · have hev : evalArr H .ofLimbs vs = .ok (H.alloc .rc (natBody n)) := by
+          simpa [placeVal, placeNat, hlt] using hev0
+        have hΓ₁ : Γ₁ = Γ := by
+          rw [takeConsumed_noConsume Γ args (by simp [arrSig])] at htake
+          exact (Except.ok.inj htake).symm
+        rw [hΓ₁] at hΓ'
+        have hres : (primSig F.ctors (.arr .ofLimbs) args.length).result =
+            .fresh (ctor0Valid F.ctors (Fir.arrInfo 0)) := uniqueIf_fresh rfl
+        have hΓo : Γ' = bindResult Γ x (.fresh (ctor0Valid F.ctors (Fir.arrInfo 0))) := by
+          rw [hΓ', hres]; rfl
+        subst hΓo
+        obtain ⟨st', hreach, hpriv⟩ := bind_natCell st hx n (ctor0Valid F.ctors (Fir.arrInfo 0))
+        exact ⟨_, _, _, _, rfl, hev, st', hreach, hpriv⟩
   | arr ps =>
     obtain ⟨hres, _⟩ : ResultOrigin H op vs (.arr ps) := eval_origin ht
     obtain ⟨us, rfl, horig⟩ := eval_arr_vals ht
@@ -841,48 +919,8 @@ theorem scalar_prim_step {F : Fir.Program} (pins : BoolPinsOk F)
       rw [markImm_noImm Γ args (by simp)]
       rfl
     subst hΓ
-    have hx' := Proof.Ext.alloc .rc H (natBody n)
-    have hreach := ReachablePreserved.alloc H external (natBody n)
-    have hden : Proof.Den (H.alloc .rc (natBody n)).2 (H.alloc .rc (natBody n)).1 (.lit (.nat n)) := by
-      rw [Proof.alloc_fst]
-      exact Proof.den_natCell (Proof.alloc_cell .rc H (natBody n)) (natCell?_natBody n)
-    have hfields0 : ∀ l, refsIn l (natBody n).fields = 0 := by intro l; simp [natBody, refsIn]
-    have hprivLoc : PrivPreserved H (H.alloc .rc (natBody n)).2 st.pre.localPriv :=
-      PrivPreserved.alloc (fun l hl => (st.pre.localPriv_facts hl).1)
-        (fun l hl => (st.pre.localPriv_facts hl).2) (fun l _ => hfields0 l)
-    have pre₂ := st.pre.transport (fun _ _ h => Proof.Den.ext hx' h) (fun v hv => hv.alloc _)
-      hreach (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
-    have h0 : Balance H (holdRoots external (owned ++ slotVals)) (natBody n).fields := by
-      apply balance_hold.mp
-      refine SameRefs.balance ?_ st.counts
-      intro k; simp only [refsIn_append, hfields0 k, Nat.zero_add]
-    have hbal' : Balance (H.alloc .rc (natBody n)).2 external
-        (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) := by
-      refine SameRefs.balance ?_ (balance_resume (balance_alloc h0))
-      intro k; simp only [List.cons_append, refsIn_append, refsIn]; omega
-    have hfresh0 := st.counts H.size
-    rw [dynCount_fresh] at hfresh0
-    have hfreshExt : external H.size = 0 := by omega
-    have hfreshOwned : refsIn H.size (owned ++ slotVals) = 0 := by omega
-    have hfreshEdge : edgeCount H H.size = 0 := by omega
-    have hvU : UniqVal F.ctors (H.alloc .rc (natBody n)).2 external
-        (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) (H.alloc .rc (natBody n)).1 := by
-      show ∃ b', (H.alloc .rc (natBody n)).2.cell? H.size = some (.live 1 .dyn b') ∧
-        external H.size = 0 ∧ edgeCount (H.alloc .rc (natBody n)).2 H.size = 0 ∧
-        refsIn H.size ((.loc H.size :: owned) ++ slotVals) = 1
-      refine ⟨natBody n, ?_, hfreshExt, ?_, ?_⟩
-      · simpa [AllocPol.mode] using Proof.alloc_cell .rc H (natBody n)
-      · simp only [edgeCount_alloc, hfields0]; omega
-      · simp only [List.cons_append, refsIn, ↓reduceIte]; omega
-    have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc (natBody n)).1 ≠ .loc l := by
-      intro l hl hEq
-      have hlt : l < H.size := (st.pre.localPriv_facts hl).1
-      simp only [Heap.alloc, Heap.size] at hEq hlt
-      cases hEq; omega
-    refine ⟨(H.alloc .rc (natBody n)).1, (H.alloc .rc (natBody n)).2,
-      (H.alloc .rc (natBody n)).1 :: owned, hev _ hres, ?_, hreach,
-      hprivLoc.mono (fun _ h => Or.inl h)⟩
-    exact pre₂.bindUniqOwned hx hden hbal' hvU hpvNew
+    obtain ⟨st', hreach, hpriv⟩ := bind_natCell st hx n true
+    exact ⟨_, _, _, hev _ hres, st', hreach, hpriv⟩
 
 /-- **One binding that calls nothing, against the source's step**: `rhs_step_scalar` for every
 right-hand side but a primitive, `scalar_prim_step` for a scalar primitive and `arr_step` for an

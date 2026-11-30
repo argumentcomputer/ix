@@ -381,3 +381,9 @@ them no ownership transfer yet, so the canonical route's checks decline array pr
 
 /-- info: 'IxCC.Own.Plain.programArrFree_normalizeProgramContracts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.programArrFree_normalizeProgramContracts
+
+/-- info: 'IxCC.Own.Plain.bind_natCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.bind_natCell
+
+/-- info: 'IxCC.Own.Plain.placeNat_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.placeNat_shape
