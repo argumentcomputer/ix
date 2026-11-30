@@ -449,9 +449,9 @@ Why it is dominated:
 |---|---|---|---|
 | G2 | Tier 1 for the byte root: `GroundOkR` with a `.byteArray` parameter (wire `RootCheckExt`), the `arr` fact family, `SrcShape` arrays, `argTerms` = `byteArrayE`; **export** `⟦argTerm⟧ ∈ ⟦ByteArray⟧` (`foValExt_denotes`) for G6 | B6 (§9 lists what to expose) | L–XL (P4) |
 | G3 | `Bool` readback: `Tier1`, exit 0 and stdout `#1` give `⟦target · a⟧ = ⟦Bool.true⟧` in every model | **done in §7.1** (`agrees_true_of_render`, `tier1_true_of_exit`), type-checked on the box | S, done |
-| G4 | Build `E_thm`: `ix compile` of `{verifyEp1, T, T'}`; IxCK host check; pin its digest | engineering. **Spike now** on `goldilocksExt3_compact400KBBalanced_sponge_blake3_full`'s closure to measure IxCK time and memory and flush out unsupported constants | M (spike S) |
-| G5 | `SubReading r rT`: every constant of `r.kenv` is in `rT.kenv` with the same entry; key agreement on `E_bin`'s addresses; `E_bin` closed under the keys its stored terms mention (`Expr.RefsIn`, `LitKeys`) | executed decidable check; soundness via `Model.restrict` and `Denotes.mono_env` (`Restrict.lean:67,228`) | S–M |
-| G6 | Deep modus ponens: `thmInfo` with type `∀ x : ByteArray, @Eq Bool (verifyEp1 x) Bool.true → Acc x` in `rT.kenv`, `⟦a⟧ ∈ ⟦ByteArray⟧` and `⟦verifyEp1 a⟧ = ⟦Bool.true⟧` in `N` give `Holds N (Acc[a])` | `Model.mem`, `piR` at regime 0 (`X:IxCK/Kernel/SetModel/Ops.lean:60`), `eq_equality`, and an instantiation lemma for the public `Denotes` (IxCK's `X:IxCK/Kernel/Verify/Denote/Inst.lean` proves one for its internal `Term` reading; the public form may need writing [inf]); plus the type's `PropWhen` annotations (the binder over a proof must be regime 0) | S–M |
+| G4 | Build `E_thm`: `ix compile` of `{verifyEp1, T, T'}`; IxCK host check; pin its digest | engineering. **Spike done (§5.1): IxCK accepts** the closure of `goldilocksExt3_compact400KBBalanced_sponge_blake3_full` (44,349 constants, 98 MB) in about 2 min | M (spike done) |
+| G5 | `SubReading r rT`: every constant of `r.kenv` is in `rT.kenv` with the same entry; key agreement on `E_bin`'s addresses; `E_bin` closed under the keys its stored terms mention (`Expr.RefsIn`, `LitKeys`) | executed decidable check. Soundness via `Model.restrict` and `Denotes.mono_env` (`Restrict.lean:67,228`). **Finding (§5.1):** both take projection-table agreement for *every* structure (`hproj`), which fails when `E_thm` has structures `E_bin` lacks. Fix: a key-local variant whose `RefsIn` also names `projTableName T` at `.proj` nodes, with agreement then from `hfind` (`findProj?` reads `find? (projTableName T)`, `X:IxCK/Kernel/Env.lean:715`) | M |
+| G6 | Deep modus ponens: `thmInfo` with type `∀ x : ByteArray, @Eq Bool (verifyEp1 x) Bool.true → Acc x` in `rT.kenv`, `⟦a⟧ ∈ ⟦ByteArray⟧` and `⟦verifyEp1 a⟧ = ⟦Bool.true⟧` in `N` give `⟦Acc⟧` nonempty at `⟦a⟧` | **core proved (§7.1b)**, read under `push`, with no instantiation lemma. Left: discharge the lemma's typing premises (`⟦Bool⟧ ∈ univ 1`, `⟦Bool.true⟧ ∈ ⟦Bool⟧` from `Model.mem` at the stored constants; `⟦a⟧ ∈ ⟦ByteArray⟧` from P4) and the level-free constants' `Level.substFn` (`cval_params`) | S left |
 | G9 | Readability: `CompileCorrect.checked` on the compile that produced `E_thm`, so `T`'s stored type is the Lean statement renamed (`RenamesSource`). Formally conjoining it needs the IxCK host reading of `E_thm` to equal `IxonAcceptsRef`'s `envA` (both come from IxCK's `prepareWith` + fold; `ixonAccepts_ref`, `X:Ix/Cert/Statement.lean:1201`) | paper-level citation first; a formal conjunct optional | M (optional) |
 | G13 | Non-vacuity: `OmegaInaccessibles` | standing IxCK assumption; ledger | — |
 
@@ -464,15 +464,79 @@ Why it is dominated:
 | L3 | Determinism and `NeverWrong` from L2 | `Src.run_mono` | S |
 | L4 | Readback of `.con boolTrue` as `#1` | `Known.boolTrue` | S |
 
+### 5.1 G4 spike result (2026-11-30, box)
+
+**Subject.** `CertiFri.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake3_full`
+(`C:Proofs/CertiFriProofs/Exec/MultiArity/SpongeSoundness.lean:3564`), on
+CertiFRI `9ae7dc7`. Its closure includes Mathlib (`d13f23b`, `v4.34.1`) and
+CertiFRI's proof tree.
+
+**Setup** (box workspace `~/runs/ep1-l7/`):
+- A CertiFRI checkout at `9ae7dc7`. Mathlib's build was copied read-only from
+  lane L8's checkout; the manifest equals `9ae7dc7`'s.
+- The `ix` binary is a copy of bench-peers' `fbecd6b15` build. The toolchain
+  is Lean `v4.34.1`, the same everywhere.
+- Logs: `logs/g4-a-build.log`, `logs/g4-b-compile-thm.log`,
+  `logs/g4-c-check-thm.log`. Outputs are in `g4/`.
+
+**Commands:**
+- Compile:
+  `ix compile G4Input.lean --no-build --no-equations --workers 16 --consts <name>`.
+  This is the production compile: certified `compileReport`, finalized with
+  role support, certificates and binding (`Ix.CompileM.compileAndFinalize`).
+- Check: `ix check-lean thm.ixe --workers 16 --host-out …`.
+  - Meta mode, strict axiom policy: only the standard three; the inert roles
+    are tolerated but never installed.
+  - It is the whole bound artifact, so the certified entry runs and issues a
+    host statement.
+
+| Measure | Result |
+|---|---|
+| Build of the theorem's module (`lake build`, Mathlib and unchanged modules replayed) | 1 min 23 s, peak RSS 7.2 GB |
+| Closure | 44,349 constants requested (41,546 unique anonymous records; 45,131 names) |
+| `.ixe` size | 103,190,743 bytes (98.4 MB); envelope version 5 (role-bound); root `bdaedb1e…d829` |
+| Compile | 37 s wall (`compileReport` 21 s, finalize 5.6 s), peak RSS 10.8 GB, 0 ungrounded |
+| IxCK check | 1 min 16 s wall (authenticate 17.7 s, selected checker 65 s on 16 workers, whole-artifact entry 33.6 s), peak RSS 2.7 GB |
+| Verdict | **accepted.** Logical entry and typing tier accepted all 41,546 records; 44,377/44,377 subjects passed; host admission statement `2a2981b7…7fd1` issued (`g4/thm-host.json`) |
+| Roles | 103 bound, 103 admitted, 0 refused; every bound role at the default table's record (a partial table at `b56faa20…b58e`, as a selected compile writes) |
+| Axioms | standard three only. 6 inert declarations tolerated and not installed (`sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`/`Nat`, `Lean.reduceBool`/`Nat`) |
+| Typed only | 220 tier (non-safe) constants. The fence (`fenceOf`, `X:IxCK/Kernel/Admission/Tier.lean:126`) passed, so no logical record names one. The theorem is in the logical part, with the model guarantee |
+| Slowest records | `CertiFri.CurveListCAProof.extract_correlated_tuple_of_pair` 0.98 s; `curveListCA_main_case` 0.35 s; `HenselLift.henselCoeff_evalZT_eq` 0.30 s; the `decide`-heavy `…johnson_log_of_profile_aux` proofs at most 0.24 s each. Per-record total: 74 s CPU |
+
+**Conclusion.** Route D's main risk, whether IxCK can check CertiFRI's
+Mathlib-based soundness proofs at acceptable cost, is cleared for the PCS
+theorem.
+
+What remains in G4:
+- The real `E_thm`, which adds `verifyEp1`, T1.5 and the Milestone 4 STARK
+  theorem (uncommitted in `CW`).
+- Pinning its digest.
+
+The cost should scale with the closure. Milestone 4 and T1.5 add CertiFRI
+STARK-level modules, not new Mathlib areas [inf].
+
+**G5 finding.** The restriction premise for projection tables is global:
+- `Model.restrict` and `Denotes.mono_env` (`X:IxCK/Kernel/Model/Restrict.lean:67,228`)
+  require `env'.findProj? T i = env.findProj? T i` for every `T`.
+- `E_thm` stores projection tables (`projTableName T`) for structures that
+  `E_bin` does not have, so the premise is false.
+
+The fix is a key-local variant:
+- `RefsIn` also names `projTableName T` at `.proj T i e`;
+- the agreement then follows from `hfind`, because `findProj?` reads
+  `find? (projTableName T)` (`X:IxCK/Kernel/Env.lean:715`).
+
+This change belongs in IxCK (or a local copy in the bridge's module). It is
+M, not the S–M first estimated.
+
 ## 6. Order of work
 
 **Now (in parallel with P1; no dependency on bytes):**
 1. **D5′ decision** (Route D or L), and G7 (root signature) with the T1
    team. Both are paper work.
-2. **G4 spike.** Compile a CertiFRI soundness theorem's closure and run
-   IxCK's host check on it. This is the one Route D risk not under our
-   control. If IxCK cannot check CertiFRI's proofs at acceptable cost,
-   Route L becomes the fallback.
+2. **G4 spike: done (§5.1).** IxCK accepts the closure of the PCS
+   soundness theorem in about 2 min (peak RSS 10.8 GB compile, 2.7 GB
+   check). Route L is not needed as a fallback on this ground.
 3. **G5 and G6 on today's `Nat` roots.** Build a demonstrator gate (a test
    fixture, not a claim):
    - a `Nat → Bool` root `isEven`;
@@ -481,6 +545,10 @@ Why it is dominated:
    
    This proves the machinery (§7.1's lemmas, restriction, deep modus ponens)
    before any EP1 code exists.
+   - **Status:** G6's core is proved (§7.1b).
+   - **Next:** the key-local restriction for G5 (§5.1); then the
+     demonstrator fixture (`isEven` and its theorem, compiled by `ix
+     compile`, read by IxCC and by IxCK).
 
 **After P3/P4 (G1, G2):**
 
@@ -696,6 +764,121 @@ end IxCC.Correct.Ep1Bridge
 #print axioms IxCC.Correct.Ep1Bridge.agrees_true_of_render
 ```
 
+### 7.1b Type-checked on the box: the deep modus ponens (G6 core)
+
+The file is `IxCC/plans/ep1-bridge/Ep1BridgeG6.lean` (gitignored scratch,
+sha256 `c3ba8f87…ba28`).
+
+**How it was checked.** On the box against `X`, with `lake env lean`
+(log `~/runs/ep1-l7/logs/g6.log`): exit 0. `#print axioms` gives
+`[propext, Classical.choice, Quot.sound]` for `holds_of_stored_impl` and
+`holds_of_verifier_true`.
+
+**What it proves.** The conclusion is read under `push pt (push X ρ)` (the
+argument's denotation `X`), so no instantiation lemma for `Denotes` is
+needed. In `Ep1EndToEndD` (§7.1), `Holds N (acc args)` is to be replaced by
+this form when §7.1 moves into a library.
+
+**What it leaves.** The typing premises (`hBu`, `htB`, `hX`) and the
+constant-level facts (`hE`, `hB`, `hfd`, `ht` at every `ρ'`).
+
+**Where it can live.** It needs only modules already in IxCC's pinned IxCK
+closure (`Denotes`, `SetModel.Ops`, `SetTheory`). It can move into
+`IxCCCorrect` with the usual integration: an import in `IxCCCorrect.lean`,
+fence lines in `IxCCCorrect/Fence.lean`, `nix/ci-coverage.json`,
+`nix/lean-modules.json` (`check-build-graph --write`) and the ledger pins.
+That integration is left to the integrator.
+
+```lean
+import IxCCCorrect.VerifySound
+
+set_option autoImplicit false
+
+namespace IxCC.Correct.Ep1Bridge
+
+open Ix.Kernel Ix.Kernel.SetTheory Ix.Kernel.SetModel
+open IxCC.Grounding (KEnv KKey KExpr)
+
+universe w
+
+variable {V : Type w} [SetTheory V]
+
+/-- **Inversion at a `∀`**: what a `∀` denotes is the `piR` of its domain's and body's
+denotations. -/
+theorem denotes_pi_inv {kenv : KEnv} {cval : KKey → (LevelParam → Nat) → V}
+    {φ : LevelParam → Nat} {ρ : BVarIdx → V} {ty body : KExpr} {m : BinderMeta} {T : V}
+    (h : Denotes cval kenv φ ρ (.forallE ty body m) T) :
+    ∃ A B, T = piR (regime φ m.pw) A B ∧ Denotes cval kenv φ ρ ty A ∧
+      (∀ x, x ∈ˢ A → Denotes cval kenv φ (push x ρ) body (B x)) ∧
+      (regime φ m.pw = 0 → ∀ x, x ∈ˢ A → B x ∈ˢ univ 0) := by
+  cases h with
+  | pi hA hB hP => exact ⟨_, _, rfl, hA, hB, hP⟩
+
+/-- **The implication step.** A stored theorem whose type is `∀ x : A, ∀ h : H, P`, an
+argument `X ∈ ⟦A⟧`, and `pt ∈ ⟦H⟧` at `X`: `⟦P⟧` at `(pt, X)` is nonempty. -/
+theorem holds_of_stored_impl {kenv : KEnv} (M : Model V kenv)
+    {cv : ConstantVal .anon} {pf : KExpr} (hT : ConstantInfo.thmInfo cv pf ∈ kenv.consts)
+    {A H P : KExpr} {m₁ m₂ : BinderMeta} (hty : cv.type = .forallE A (.forallE H P m₂) m₁)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) {X TA TH : V}
+    (hA : Denotes M.cval kenv φ ρ A TA) (hX : X ∈ˢ TA)
+    (hH : Denotes M.cval kenv φ (push X ρ) H TH) (hpt : (pt : V) ∈ˢ TH) :
+    ∃ S z, Denotes M.cval kenv φ (push pt (push X ρ)) P S ∧ z ∈ˢ S := by
+  obtain ⟨T, hden, hmem⟩ := M.mem _ hT φ ρ
+  change Denotes M.cval kenv φ ρ cv.type T at hden
+  rw [hty] at hden
+  obtain ⟨A', B, rfl, hA', hB, hP⟩ := denotes_pi_inv hden
+  have hAeq := Denotes_functional hA' hA
+  subst hAeq
+  have h1 := app_mem_piR hmem hX (fun h0 x hx => univ_zero (V := V) ▸ hP h0 x hx)
+  obtain ⟨H', C, hBX, hH', hC, hP'⟩ := denotes_pi_inv (hB X hX)
+  rw [hBX] at h1
+  have hHeq := Denotes_functional hH' hH
+  subst hHeq
+  have h2 := app_mem_piR h1 hpt (fun h0 y hy => univ_zero (V := V) ▸ hP' h0 y hy)
+  exact ⟨_, _, hC pt hpt, h2⟩
+
+/-- **The equation step.** `@Eq.{u} B a b` with `⟦a⟧ = ⟦b⟧ = Y`, `⟦B⟧` in the universe `u`
+names and `Y ∈ ⟦B⟧`, holds: it denotes a set containing `pt` (the model's `Eq` law). -/
+theorem pt_mem_eq_of_same {kenv : KEnv} (M : Model V kenv) (u : Level)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) {B a b : KExpr} {E TB Y : V}
+    (hE : Denotes M.cval kenv φ ρ (.const eqName [u]) E)
+    (hB : Denotes M.cval kenv φ ρ B TB) (hBu : TB ∈ˢ univ (Level.eval φ u))
+    (ha : Denotes M.cval kenv φ ρ a Y) (hb : Denotes M.cval kenv φ ρ b Y) (hY : Y ∈ˢ TB) :
+    ∃ TH, Denotes M.cval kenv φ ρ (.app (.app (.app (.const eqName [u]) B) a) b) TH ∧
+      (pt : V) ∈ˢ TH := by
+  refine ⟨_, .app (.app (.app hE hB) ha) hb, ?_⟩
+  rw [M.eq_equality u φ ρ E TB Y Y hE hBu hY hY]
+  exact pt_mem_eqv_self Y
+
+/-- **The deep modus ponens for a `Bool` verifier.** Let the environment store
+`T : ∀ x : A, @Eq.{u} B (f x) t → P x` (`f`, `t` closed). If the argument's denotation `X` is in
+`⟦A⟧`, `⟦f⟧` applied to `X` denotes what `⟦t⟧` denotes (`Tier1` with `t = Bool.true`), `⟦B⟧` is
+in the universe `u` names and `⟦t⟧ ∈ ⟦B⟧`, then `⟦P⟧` holds at `X`. -/
+theorem holds_of_verifier_true {kenv : KEnv} (M : Model V kenv)
+    {cv : ConstantVal .anon} {pf : KExpr} (hT : ConstantInfo.thmInfo cv pf ∈ kenv.consts)
+    {A B f t P : KExpr} {u : Level} {m₁ m₂ : BinderMeta}
+    (hty : cv.type =
+      .forallE A (.forallE (.app (.app (.app (.const eqName [u]) B) (.app f (.bvar 0))) t)
+        P m₂) m₁)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) {X TA TB Tt E F : V}
+    (hA : Denotes M.cval kenv φ ρ A TA) (hX : X ∈ˢ TA)
+    (hE : ∀ ρ', Denotes M.cval kenv φ ρ' (.const eqName [u]) E)
+    (hB : ∀ ρ', Denotes M.cval kenv φ ρ' B TB) (hBu : TB ∈ˢ univ (Level.eval φ u))
+    (hfd : ∀ ρ', Denotes M.cval kenv φ ρ' f F)
+    (ht : ∀ ρ', Denotes M.cval kenv φ ρ' t Tt) (htB : Tt ∈ˢ TB)
+    (htrue : app F X = Tt) :
+    ∃ S z, Denotes M.cval kenv φ (push pt (push X ρ)) P S ∧ z ∈ˢ S := by
+  have hfx : Denotes M.cval kenv φ (push X ρ) (.app f (.bvar 0)) Tt := by
+    rw [← htrue]
+    exact .app (hfd _) .bvar
+  obtain ⟨TH, hH, hpt⟩ := pt_mem_eq_of_same M u φ (push X ρ) (hE _) (hB _) hBu hfx (ht _) htB
+  exact holds_of_stored_impl M hT hty φ ρ hA hX hH hpt
+
+end IxCC.Correct.Ep1Bridge
+```
+
+(The scratch file also has the module docstring and two `#print axioms` lines.)
+
 ### 7.2 Route L (plan; needs root Ix and CertiFRI, so it cannot live in IxCC)
 
 It would live in a package beside `Models/KernelBridge` that requires `ix`,
@@ -807,9 +990,9 @@ For Route L:
    alternative only. PLAN D5's framing (Route M) is dominated by both.
 2. **G7 (T1 team):** the root signature, and whether the VK is compiled in.
    Route D's `T` must be stated about exactly the binary's target.
-3. **G4 spike outcome:** can IxCK check CertiFRI's proof closure (including
-   the `decide` proofs of the numeric side conditions) within the host
-   checker's budgets?
+3. **G4 spike outcome: answered yes for the PCS theorem (§5.1).** Still open:
+   the same for the Milestone 4 STARK theorem once it is committed, and for
+   T1.6's `decide` discharges on the pinned VK.
 4. **Where §7.1 lands:**
    - `IxCCCorrect` (it needs only `IxCCCorrect.VerifySound`; the ledger
      update goes with it);
