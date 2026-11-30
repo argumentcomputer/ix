@@ -355,6 +355,41 @@ theorem eval_tPrimE_w64_bin {P : Program} {cert : ShapeCert} {sched : CircuitSch
 
 end WordPrims
 
+/-! ## Word-Capable Typed World Check
+
+`TypedWorld.checkTypedWorld` is sound for `natCoreProgram`s, which emit no word code. For
+programs with `.w64` arithmetic or literals it is **insufficient**: `TypedLower` emits calls to
+`UInt64::add` (`.w64` `add`) and `UInt64::from_fields` (every `u64LitExpr`), and
+`checkTypedWorld` pins neither body (`checkU64Functions` covers 17 other functions). A future
+`wordCoreProgram` certificate must check `checkTypedWorldWithWordBase`, not `checkTypedWorld`. -/
+
+section WordWorld
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- `checkTypedWorld` strengthened with the `KernelPrimSpec` base checks, which pin
+`UInt64::{add,from_fields,eq}`, the `UInt8::from_field` table and the `UInt32` helpers. -/
+def checkTypedWorldWithWordBase (s : Aiur.Generic.Source F) (lp : LoweredProgram) : Bool :=
+  TypedWorld.checkTypedWorld s lp &&
+  KernelPrimSpec.checkKernelPrimBaseTables s &&
+  KernelPrimSpec.checkKernelPrimBaseFns s
+
+/-- Soundness of `checkTypedWorldWithWordBase`: the typed lowered world plus every contract the
+word-primitive lemmas of this file consume (`U64Contracts`, `KernelPrimBaseContracts`). -/
+theorem typedWordWorld_of_check (fc : TypedGadgets.FieldCompatible64 F)
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    (s : Aiur.Generic.Source F) (h : checkTypedWorldWithWordBase s lp = true) :
+    TypedBackward.TypedLoweredWorld P cert sched lp s.world ∧
+    KernelPrimSpec.KernelPrimBaseContracts s.world ∧
+    U64Contracts s.world := by
+  simp only [checkTypedWorldWithWordBase, Bool.and_eq_true] at h
+  obtain ⟨⟨hTyped, hT⟩, hF⟩ := h
+  have base := KernelPrimSpec.kernelPrimBaseContracts_of_check fc.toFieldCompatible hT hF
+  exact ⟨TypedBackward.typedLoweredWorld_of_check_all fc hlow s hTyped, base, base.u64⟩
+
+end WordWorld
+
 /-! ## Axiom Fences -/
 
 /-- info: 'IxCC.AiurBackend.TypedWordBackward.eval_tPrimE_w32_bin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -368,5 +403,9 @@ end WordPrims
 /-- info: 'IxCC.AiurBackend.KernelPrimSpec.kernelPrimBaseContracts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms KernelPrimSpec.kernelPrimBaseContracts_of_check
+
+/-- info: 'IxCC.AiurBackend.TypedWordBackward.typedWordWorld_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typedWordWorld_of_check
 
 end IxCC.AiurBackend.TypedWordBackward
