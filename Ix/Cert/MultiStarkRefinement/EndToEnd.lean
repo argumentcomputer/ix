@@ -2,7 +2,7 @@ import Ix.Cert.MultiStarkRefinement.AirLogUpPcs
 import Ix.Cert.MultiStark.EndToEnd
 import Aiur.Optimized.Observed
 
-/-! # Formal Refinement Scaffold for `MultiStark.recursionProgram` (Workstream 1A-ii)
+/-! # Formal Refinement Scaffold for `MultiStark.recursionProgram`
 
 Composes the currently proved refinement components for `MultiStark.recursionProgram`:
 1. `prepared_obs_of_extracted_trace`: lifts an already-extracted Multi-STARK trace `(rom, rows)`
@@ -15,18 +15,29 @@ Composes the currently proved refinement components for `MultiStark.recursionPro
    up to a concrete BLAKE3 collision exhibited in `calls`.
 3. `recursionProgram_refines_multiStark_verify`: conditional circuit-to-verifier headline for
    `MultiStark.recursionProgram` (`RecursionVerifierAstPinned MultiStark.recursionProgram = true`),
-   **parameterized by the uninstantiated inter-stage hypothesis `RecursionSourceSound prepared`**.
+   for an admissible inner key (`AdmissibleInnerKey vkBytes`), **parameterized by the unproved
+   inter-stage hypothesis `RecursionSourceSound prepared`**.
 4. `recursive_step_to_ixvm_circuit_sound`: bundles an outer `RecursionExecutionRefines` witness
    with an independently supplied inner extracted IxVM trace to yield `IxVM.Refinement.CircuitSound P`.
 
 ## Current Scope & Remaining Inter-Stage Bridges
-- **`RecursionSourceSound prepared` is NOT yet instantiated** for `MultiStark.recursionProgram`:
+- **`RecursionSourceSound prepared` is NOT yet proved** for `MultiStark.recursionProgram`:
   proving that every `prepared.ObsFn verifyMultiStarkEntry` execution of the deployed Aiur source
-  actually constructs `WireDecodingWitness` and `BatchVerifyWitness` (source-to-witness
-  extraction) remains open.
+  on an admissible inner key actually constructs `WireDecodingWitness` and `BatchVerifyWitness`
+  (source-to-witness extraction) remains open. While `StarkVerifier::verify_shard` and
+  `SystemDeserialize::{read_sys_circuit, read_opt_idx_n}` enforce the Aiur security floor,
+  zero-bit PoW witness canonicalization, and preprocessed width/height/commitment invariants
+  in-circuit, the circuit copies the declared `vk_digest` without recomputing it over the
+  constraint graph and does not check lookup-prefix coverage (`checkCompilerContexts`) or derived
+  `maxConstraintDegree`. Over unrestricted system digests, keys with a mismatched `vk_digest` or
+  short `lookup_prefix_len` are counterexamples (audit 2026-11, IX-5 / IX-35), so
+  `RecursionSourceSound` is restricted to `AdmissibleInnerKey`. Every shipped path pins inner key
+  bytes inside `AdmissibleInnerKey`.
 - **`RecursionVerifierAstPinned`** checks required callee presence and minimum `assert_eq!` counts
-  in five functions (`verify_multi_stark_proof`, `verify_batch`, `verify_shard`, `rows_pop`,
-  `finalize_buckets`); it is a structural regression pin, not a semantic equivalence check.
+  in eleven functions (`verify_multi_stark_proof`, `read_sys_circuit`, `read_opt_idx_n`,
+  `verify_batch`, `verify_shard`, `assert_closure_pairs_n`, `assert_closure_widths_ok`,
+  `eg3_inv_nonzero`, `rows_pop`, `finalize_buckets`, `ood_loop`); it is a structural regression
+  pin (lower bounds on callee names and assertion counts), not a semantic equivalence check.
 - **`prepared_obs_of_extracted_trace` and `recursive_step_to_ixvm_circuit_sound`** start from
   already-extracted trace hypotheses (`rom`, `rows`, `inspected`, `hbal`, `hmemseg`), and in
   `recursive_step_to_ixvm_circuit_sound` the inner extracted IxVM trace is supplied separately
@@ -128,15 +139,49 @@ structure RecursionExecutionRefines
     sbytes cbytes proofBytes sys expectedClaims batch
   verify : BatchVerifyWitness sys batch (32 - sys.params.logBlowup) expectedClaims
 
-/-- Source-level soundness contract for a prepared `MultiStark.recursionProgram`:
-every observed execution of `MultiStark::verify_multi_stark_proof` on `(sysDig, clDig)`
-admits a `RecursionExecutionRefines` witness. -/
+/-- An inner verifying key that the production Lean decoder and static check accept: the bytes
+decode (`StarkSystem.fromBytes`, enforcing canonical `vk_digest = computeVkDigest sys.circuits`,
+lookup-prefix coverage / `checkCompilerContexts`, topological order, derived `maxConstraintDegree`,
+blowup budget, PoW ceiling `≤ 32`, and preprocessed trailer consistency) to a system passing
+`checkSystem` (the Aiur security floor `Aiur.meetsSecurityFloor`, structural protocol invariants,
+and `< MAX_CIRCUIT_LOOKUPS`).
+
+Although the deployed in-circuit `verify_multi_stark_proof` enforces the Aiur security floor,
+zero-bit PoW canonicalization, and preprocessed width/height/commitment invariants, it copies
+the declared `vk_digest` without recomputing it over the constraint graph and does not check
+lookup-prefix coverage or derived `maxConstraintDegree` (audit 2026-11, IX-5 / IX-35). Keys
+outside `AdmissibleInnerKey` (e.g., O7's lowered `lookup_prefix_len` mutants or keys with a
+mismatched declared `vk_digest`) can therefore be accepted in-circuit while rejected by
+`StarkSystem.fromBytes`; every shipped path pins inner key bytes inside `AdmissibleInnerKey`. -/
+def AdmissibleInnerKey (vkBytes : ByteArray) : Prop :=
+  ∃ sys, StarkSystem.fromBytes vkBytes = .ok sys ∧ checkSystem sys = true
+
+/-- Source-level soundness contract for a prepared `MultiStark.recursionProgram`, restricted to
+admissible inner keys: every observed execution of `MultiStark::verify_multi_stark_proof` on the
+digest of an `AdmissibleInnerKey` and any claims digest admits a `RecursionExecutionRefines`
+witness, or the run hashed a concrete BLAKE3 collision against the key bytes.
+
+Not yet proved. Over unrestricted system digests the hypothesis is false for the deployed
+circuit because `StarkSystem.fromBytes` requires canonical `vk_digest` and lookup-prefix
+coverage (`checkCompilerContexts`), which the circuit does not check (audit 2026-11, IX-5);
+restricting to `AdmissibleInnerKey` eliminates those counterexamples. -/
 def RecursionSourceSound (prepared : Aiur.Modules.Prepared MultiStark.recursionProgram) : Prop :=
-  ∀ (sysDig clDig : Fin 8 → Fp) (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+  ∀ (vkBytes : ByteArray), AdmissibleInnerKey vkBytes →
+  ∀ (clDig : Fin 8 → Fp) (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
     (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
-    prepared.ObsFn verifyMultiStarkEntry [digest8SourceValue sysDig, digest8SourceValue clDig]
+    prepared.ObsFn verifyMultiStarkEntry
+      [digest8SourceValue (packDigest8 (Address.blake3Pure vkBytes)), digest8SourceValue clDig]
       value heap calls →
-    Nonempty (RecursionExecutionRefines calls sysDig clDig)
+    Nonempty (RecursionExecutionRefines calls (packDigest8 (Address.blake3Pure vkBytes)) clDig) ∨
+      MultiStarkCollision [vkBytes] calls
+
+/-- A collision against fewer anchors is a collision against more. -/
+theorem MultiStarkCollision.mono {anchors anchors' : List ByteArray}
+    {calls : List (Aiur.Generic.SourceSemantics.Call Fp)}
+    (hsub : ∀ b ∈ anchors, b ∈ anchors') (h : MultiStarkCollision anchors calls) :
+    MultiStarkCollision anchors' calls := by
+  obtain ⟨b₁, b₂, h₁, h₂, hne, heq⟩ := h
+  exact ⟨b₁, b₂, h₁.imp (hsub b₁) id, h₂, hne, heq⟩
 
 /-- **Core Refinement Theorem (`recursion_obs_refines_verifyBatch`):**
 Given `RecursionExecutionRefines calls (packDigest8 (blake3Pure vkBytes)) (packDigest8 (blake3Pure claimsBytes))`:
@@ -179,14 +224,15 @@ theorem recursion_obs_refines_verifyBatch
 
 /-! ## 3. Full Circuit-to-Verifier Headline for `MultiStark.recursionProgram` -/
 
-/-- **Workstream 1A-ii Conditional Headline (`recursionProgram_refines_multiStark_verify`):**
+/-- **Conditional Circuit-to-Verifier Headline (`recursionProgram_refines_multiStark_verify`):**
 For the deployed recursive verifier `MultiStark.recursionProgram`
 (`RecursionVerifierAstPinned MultiStark.recursionProgram = true`), any already-extracted Multi-STARK
 trace `(rom, rows)` (`rows.length ≤ 2^39`) of `MultiStark::verify_multi_stark_proof` on public
 digests `(packDigest8 (blake3Pure vkBytes), packDigest8 (blake3Pure claimsBytes))` yields an
-observed source derivation whose calls are carried by `compiled.traceROM rom`, and under the
-(not yet instantiated) source-level hypothesis `RecursionSourceSound prepared`, EITHER exhibits a
-concrete BLAKE3 collision in `calls` OR certifies
+observed source derivation whose calls are carried by `compiled.traceROM rom`, and, for an
+admissible inner key (`AdmissibleInnerKey vkBytes`) under the (not yet proved) source-level
+hypothesis `RecursionSourceSound prepared`, EITHER exhibits a concrete BLAKE3 collision in `calls`
+OR certifies
 `Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true` (with
 `verifyBatch sys batch = some expectedClaims` and per-width `DisjointIntervals`). -/
 theorem recursionProgram_refines_multiStark_verify
@@ -213,7 +259,7 @@ theorem recursionProgram_refines_multiStark_verify
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
         memsegBoundary (ivlsOf w) x = 0)
-    (vkBytes claimsBytes : ByteArray)
+    (vkBytes claimsBytes : ByteArray) (hadmissible : AdmissibleInnerKey vkBytes)
     {result : Aiur.Value Fp}
     {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
     (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
@@ -264,8 +310,12 @@ theorem recursionProgram_refines_multiStark_verify
     prepared_obs_of_extracted_trace prepared compiled physical certified bits plan activated
       selected ivlsOf hdisj hrom_lt hmemseg signed rooted outside rows hrows_len inspected
       hctx hinsp hdem_lt provWeight hbal arguments decoded
-  exact ⟨value, heap, calls, hobs, hrep, hcalls,
-    (hsound _ _ value heap calls hobs).elim recursion_obs_refines_verifyBatch⟩
+  refine ⟨value, heap, calls, hobs, hrep, hcalls, ?_⟩
+  rcases hsound vkBytes hadmissible _ value heap calls hobs with hrefines | hcol
+  · exact hrefines.elim recursion_obs_refines_verifyBatch
+  · exact Or.inl (hcol.mono fun b hb => by
+      simp only [List.mem_singleton] at hb
+      simp [hb])
 
 /-- **Recursive Multi-STARK Verification + Inner Extracted Trace → `IxVM.Refinement.CircuitSound`:**
 Bundles `recursion_obs_refines_verifyBatch` (outer `RecursionExecutionRefines` witness) with
