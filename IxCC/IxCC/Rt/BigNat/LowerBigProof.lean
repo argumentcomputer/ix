@@ -1600,7 +1600,11 @@ theorem projRepBig_noNatOverflow (f : FunId) (T : Tables) (procs : BigNatProcs)
     · exact preserves_emit _
     · split
       · split
-        · exact natSuccPeelBig_noNatOverflow procs x y
+        · split
+          · exact preserves_bind preserves_freshReg fun yn =>
+              preserves_bind (objToNatVal_noNatOverflow yn (.v y)) fun _ =>
+                natSuccPeelBig_noNatOverflow procs x yn
+          · exact natSuccPeelBig_noNatOverflow procs x y
         · exact preserves_throw _
       · split
         · exact preserves_throw _
@@ -1726,7 +1730,11 @@ theorem switchRepBig_noNatOverflow (f : FunId) (T : Tables) (cert : Fir.Rep.Cert
       let nats := es.filter (·.1.isNat)
       if !nats.isEmpty then
         unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")
-        natSwitch x es dd
+        if fc.varRep x == .obj then do
+          let xn ← freshReg
+          objToNatVal xn (.v x)
+          natSwitch xn es dd
+        else natSwitch x es dd
       else tagSwitch x es dd) := by
     refine preserves_bind (preserves_mapM fun ke _ => by
         unfold switchAltRepBig
@@ -1737,7 +1745,12 @@ theorem switchRepBig_noNatOverflow (f : FunId) (T : Tables) (cert : Fir.Rep.Cert
     dsimp only
     split
     · by_cases hlen : ((es.filter (·.1.isNat)).length == es.length) = true
-      · simp only [hlen, ↓reduceIte]; exact natSwitch_noNatOverflow ..
+      · simp only [hlen, ↓reduceIte]
+        split
+        · exact preserves_bind preserves_freshReg fun xn =>
+            preserves_bind (objToNatVal_noNatOverflow xn (.v x)) fun _ =>
+              natSwitch_noNatOverflow ..
+        · exact natSwitch_noNatOverflow ..
       · simp only [hlen]; exact preserves_bind_throw ..
     · exact tagSwitch_noNatOverflow ..
   dsimp only

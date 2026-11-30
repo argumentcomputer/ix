@@ -330,7 +330,7 @@
             '';
           # The CLI reuses ixLib's oleans. It imports Ix modules at run time, so
           # it installs its workspace for `wrapBin`'s LEAN_PATH.
-          ixCLI = wrapBin (
+          ixExecutable =
             lake2nix.mkPackage (
               lakeBuildArgs
               // {
@@ -338,8 +338,8 @@
                 installArtifacts = true;
                 name = "ix";
               }
-            )
-          );
+            );
+          ixCLI = wrapBin ixExecutable;
 
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
@@ -393,7 +393,7 @@
           # names (`required_checks`) and ixcc.yml requires the `ixcc-*`
           # checks below to be exactly those.
           ixccChecks = import ./IxCC/nix/checks.nix {
-            inherit pkgs system blake3-lean;
+            inherit pkgs system blake3-lean ixExecutable leanPath;
             inherit (ixcc) ixccLib programs grounding auditSrc ledgerWorkspace mkCheck mkCheckWith;
           };
         in

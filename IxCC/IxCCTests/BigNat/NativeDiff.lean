@@ -92,9 +92,8 @@ def resolveOpExe (exeDir : Option String) (overrides : Array (DiffOp × String))
 def runExePerOp (cfg : Config) (exeDir : Option String) (overrides : Array (DiffOp × String))
     (cases : Array DiffCase) (addBackHits : Nat) : IO RunStats := do
   let mut st : RunStats := { addBackHits }
-  let limit := min cases.size cfg.exeLimit
-  for i in [:limit] do
-    let c := cases[i]!
+  for c in cases do
+    if st.checked >= cfg.exeLimit then break
     match resolveOpExe exeDir overrides c.op with
     | none => pure ()
     | some exe =>
@@ -112,31 +111,29 @@ def runExePerOp (cfg : Config) (exeDir : Option String) (overrides : Array (Diff
   pure st
 
 /-- Mode 4: Emit `<op> <a> <b> <expected>` lines to `outPath` for external/CI differential suites. -/
-def runEmitVectors (cfg : Config) (outPath : String) (cases : Array DiffCase)
-    (addBackHits : Nat) : IO RunStats := do
+def runEmitVectors (cfg : Config) (outPath : String) (cases : Array DiffCase) : IO Unit := do
   let h ← IO.FS.Handle.mk outPath .write
-  let mut count := 0
   for c in cases do
     let expected := c.op.evalGMP cfg.boolAsNat c.a c.b
     h.putStrLn s!"{c.op.name} {c.a} {c.b} {expected}"
-    count := count + 1
   h.flush
-  pure { checked := count, failures := 0, wfFailures := 0, addBackHits }
+  IO.println s!"Wrote {cases.size} GMP reference vectors to {outPath}"
 
 def runWithConfig (cfg : Config) : IO Unit := do
   let (cases, addBackHits) := buildAllCases cfg
   if cfg.filterOp.isNone && addBackHits < 10 then
     throw (IO.userError s!"Expected ≥ 10 Knuth Algorithm D add-back triggers, got {addBackHits}")
-  let st ← match cfg.mode with
-    | .selfTest => runSelfTest cfg cases addBackHits
-    | .batch exe extra => runBatch cfg exe extra cases addBackHits
-    | .exePerOp dir ovs => runExePerOp cfg dir ovs cases addBackHits
-    | .emitVectors path => runEmitVectors cfg path cases addBackHits
+  let (backend, st) ← match cfg.mode with
+    | .selfTest => pure ("Lean BigNat self-test", ← runSelfTest cfg cases addBackHits)
+    | .batch exe extra => pure (s!"Batch executable {exe}", ← runBatch cfg exe extra cases addBackHits)
+    | .exePerOp dir ovs => pure ("Per-operation executables", ← runExePerOp cfg dir ovs cases addBackHits)
+    | .emitVectors path => return ← runEmitVectors cfg path cases
+  if st.checked == 0 then
+    throw (IO.userError s!"{backend} ran zero comparisons. Check the operation selection and execution limit.")
   if st.failures != 0 then
     throw (IO.userError
-      s!"NativeDiff FAILED: {st.failures} mismatches ({st.wfFailures} WF failures) out of {st.checked} checks")
-  IO.println
-    s!"NativeDiff PASS: {st.checked} checks, 0 failures ({st.addBackHits} Knuth D add-back triggers, 0..1000 limbs, Karatsuba thresholds 31..1000)"
+      s!"{backend} FAILED: {st.failures} mismatches ({st.wfFailures} WF failures) out of {st.checked} checks")
+  IO.println s!"{backend} passed {st.checked} comparisons with GMP"
 
 private def isWireMode : List String → Bool
   | ["--wire"] | ["--boundary"] | ["--diff"] | ["--diff", _]

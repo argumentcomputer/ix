@@ -1522,6 +1522,54 @@ def unbox64 (x : VReg) (a : Lir.Arg) : M Unit :=
     }
     openAt join [x]
 
+/-- Normalize a numeric `.obj` value (either an odd tagged immediate `2n + 1` or a
+1-scalar-word `box64` cell `[w + 8]`) into an odd tagged `.tobj` immediate `2n + 1`
+(failing `.natOverflow` if a boxed `UInt64 ≥ 2^63`). -/
+def objToTobjNat (x : VReg) (a : Lir.Arg) : M Unit :=
+  match a with
+  | .imm w => assign x (.arg (.imm w))
+  | .v y => do
+    let immBlk ← newLabel
+    let boxBlk ← newLabel
+    let join ← newLabel
+    close (.br .tz (.v y) (.imm 1) (loc boxBlk) (loc immBlk))
+    put immBlk { term := .jump ⟨.loc join, [.v y]⟩ }
+    openAt boxBlk
+    let raw ← freshReg
+    assign raw (.load .w64 .zero (mem y (fieldOffset 0)))
+    let tagged ← freshReg
+    checked64 tagged (.v raw)
+    close (.jump ⟨.loc join, [.v tagged]⟩)
+    openAt join [x]
+
+/-- Evaluate operand `a` as an odd tagged `.tobj` `Nat` (normalizing `.obj` via `objToTobjNat`
+and passing `.tobj`/literals directly to `Lower.operand`). -/
+def operandNatTobj (f : FunId) (fc : Fir.Rep.FunCert) (a : Fir.Arg) : M (Option Lir.Arg) :=
+  match a with
+  | .var y =>
+    if fc.varRep y == .obj then do
+      let r ← freshReg
+      objToTobjNat r (.v y)
+      pure (some (.v r))
+    else Lower.operand f a
+  | _ => Lower.operand f a
+
+def operandsNatTobj (f : FunId) (fc : Fir.Rep.FunCert) : List Fir.Arg → M (Option (List Lir.Arg))
+  | [] => pure (some [])
+  | a :: as => do
+    match ← operandNatTobj f fc a with
+    | none => pure none
+    | some la =>
+      match ← operandsNatTobj f fc as with
+      | none => pure none
+      | some las => pure (some (la :: las))
+
+def withOperandsNatTobj (f : FunId) (fc : Fir.Rep.FunCert) (as : List Fir.Arg)
+    (k : List Lir.Arg → M Unit) : M Bool := do
+  match ← operandsNatTobj f fc as with
+  | some las => k las; pure true
+  | none => close (.fail .natOverflow); pure false
+
 /-- Deliver a raw 64-bit result `r` into destination variable `x` of representation `rx`. -/
 def finishRaw64 (x : VReg) (rx : Fir.Rep) (r : Lir.Arg) : M Unit :=
   match rx with
@@ -1872,7 +1920,7 @@ def primitiveRep (f : FunId) (T : Tables) (fc : Fir.Rep.FunCert) (x : VReg)
       else
         withOperands f [a, b] (Lower.primitive f T x op)
     | _, _ =>
-      withOperands f as (Lower.primitive f T x op)
+      withOperandsNatTobj f fc as (Lower.primitive f T x op)
 
 /-- Stage W2 + DR3 allocation supporting `CtorInfo.nscalar > 0` scalar tails, `Array.mk`
 (`arrOfListBoxed` / `arrOfListLimbs`), `ByteArray.mk` (`byteArrOfArr`), and aliasing-safe
@@ -1943,7 +1991,12 @@ def projRep (f : FunId) (T : Tables) (cert : Fir.Rep.Cert) (fc : Fir.Rep.FunCert
   else if rc.enabled && cert.byteArrayMkKey == some c && i == 0 then
     emit (.call [x] (rc.arrBase + Rt.Rc.Array.fnByteArrToArr) [.v y])
   else if T.known.natSucc == some c then
-    if i == 0 then assign x (.bin .sub .w64 (.v y) (.imm 2))
+    if i == 0 then
+      if fc.varRep y == .obj then do
+        let yn ← freshReg
+        objToTobjNat yn (.v y)
+        assign x (.bin .sub .w64 (.v yn) (.imm 2))
+      else assign x (.bin .sub .w64 (.v y) (.imm 2))
     else throw (.form f "a projection past the Nat successor's field")
   else if T.known.natZero == some c then throw (.form f "a projection of Nat.zero")
   else
@@ -2147,7 +2200,11 @@ def switchRep (f : FunId) (T : Tables) (cert : Fir.Rep.Cert) (fc : Fir.Rep.FunCe
   let nats := es.filter (·.1.isNat)
   if !nats.isEmpty then
     unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")
-    natSwitch x es dd
+    if fc.varRep x == .obj then do
+      let xn ← freshReg
+      objToTobjNat xn (.v x)
+      natSwitch xn es dd
+    else natSwitch x es dd
   else tagSwitch x es dd
 
 def fusedSwitchRep (f : FunId) (T : Tables) (fc : Fir.Rep.FunCert)

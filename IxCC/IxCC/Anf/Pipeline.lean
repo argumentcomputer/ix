@@ -191,6 +191,59 @@ private def producePostExtraRound (P : Program) (B : Inline.Budgets) : Inline.Ro
           | none => false)
       if cs.isEmpty then none else some (f, cs.take Inline.maxCertCallees)
 
+/-- Keep only the callees in `r` whose body has at most `cap` nodes (wrappers,
+identities like `Fin.val`/`BitVec.toFin`, `Nat.decLe`, etc.). -/
+private def trimSmallCallees (P : Program) (cap : Nat) (r : Inline.Round) : Inline.Round :=
+  r.filterMap fun (f, cs) =>
+    let cs' := cs.filter fun g =>
+      match P.global? g with
+      | some gd => gd.body.nodesLe cap
+      | none => false
+    if cs'.isEmpty then none else some (f, cs')
+
+/-- Halve `r` until `run` accepts a non-empty prefix (each element of `r` is assumed
+individually accepted when called from `fitCandidate`, so a size-1 prefix succeeds). -/
+private def fitPrefix (run : Inline.Round → Except String Program) :
+    Nat → Inline.Round → Option (Inline.Round × Program)
+  | 0, _ => none
+  | _, [] => none
+  | fuel + 1, r =>
+    match run r with
+    | .ok P3 => some (r, P3)
+    | .error _ =>
+      let k := r.length / 2
+      if k == 0 then none else fitPrefix run fuel (r.take k)
+
+private def fitCandidate (run : Inline.Round → Except String Program) (r : Inline.Round) :
+    Option (Inline.Round × Program) :=
+  if r.isEmpty then none
+  else match run r with
+    | .ok P3 => some (r, P3)
+    | .error _ =>
+      let solo := r.filter fun e => (run [e]).isOk
+      if solo.isEmpty then none
+      else fitPrefix run (solo.length + 1) solo
+
+/-- Fit an inline round into the re-run's budgets (`Step.run` or `PostStep.run`).
+Preserves the original behavior identically whenever the full round `r` or its
+individually-accepted subset `solo` succeeds as a whole. Only when both fail
+(e.g. combined `backWork` overflows before shrink), tries restricting to small
+callees (≤ 48 nodes, so wrappers, `Fin.val`, `BitVec.toFin`, and `Nat.decLe`
+still inline into large callers and fold `natAdd + natBle → natBlt`), then
+falls back to halving `solo` to fit within the whole-program budget. -/
+private def fitInlineRound (P : Program) (run : Inline.Round → Except String Program)
+    (r : Inline.Round) : Option (Inline.Round × Program) :=
+  match run r with
+  | .ok P3 => some (r, P3)
+  | .error _ =>
+    let solo := r.filter fun e => (run [e]).isOk
+    let wholeSolo :=
+      if solo.isEmpty then none
+      else (run solo).toOption.map (solo, ·)
+    wholeSolo.orElse fun _ =>
+      (fitCandidate run (trimSmallCallees P 48 r)).orElse fun _ =>
+        if solo.isEmpty then none else fitPrefix run (solo.length + 1) solo
+
 private def refinePostExtraLoop (B : Budgets) :
     Nat → Program → List PostStep → Program × List PostStep
   | 0, P, revSteps => (P, revSteps)
@@ -200,16 +253,11 @@ private def refinePostExtraLoop (B : Budgets) :
       let r := producePostExtraRound P B.inline
       if r.isEmpty || !Inline.checkCert r then (P, revSteps)
       else
-        let res :=
-          match PostStep.run B.shrink.params (.inline r) P with
-          | .ok P3 => some (r, P3)
-          | .error _ =>
-            let r' := r.filter fun e => (PostStep.run B.shrink.params (.inline [e]) P).isOk
-            if r'.isEmpty then none
-            else (PostStep.run B.shrink.params (.inline r') P).toOption.map (r', ·)
+        let res := fitInlineRound P (fun rnd => PostStep.run B.shrink.params (.inline rnd) P) r
         match res with
         | none => (P, revSteps)
         | some (r', P3) =>
+          if !Inline.checkCert r' then (P, revSteps) else
           let steps1 := PostStep.inline r' :: revSteps
           let (P2, steps2) :=
             match Shrink.produce B.shrink P3 with
@@ -273,9 +321,7 @@ def takeRound (B : Budgets) (P : Program) (r : Inline.Round) : Option (Inline.Ro
   | .ok P3 => some (r, P3)
   | .error _ =>
     if !B.retryInline then none else
-    let r := r.filter fun e => (Step.run B.shrink.params (.inline [e]) P).isOk
-    if r.isEmpty then none
-    else (Step.run B.shrink.params (.inline r) P).toOption.map (r, ·)
+    fitInlineRound P (fun rnd => Step.run B.shrink.params (.inline rnd) P) r
 
 /-- The part of round `r` that removes closures: per caller, the callees of `r`
 that the closure round `rc` lists for it (`Inline.produceClosureRound`), in

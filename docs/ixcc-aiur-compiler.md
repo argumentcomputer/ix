@@ -317,9 +317,44 @@ completely removed (**0 `.go` files** in the repository):
   BLS12-381 optimal Ate 2-pairing `PairingCheck` (`Fp2`/`Fp6`/`Fp12` tower,
   zero-inversion residue-witnessed final exp $f^{q^6 - 1} = c^\lambda$,
   inversion-free Jacobian BLS12 prime-order subgroup check $[x^2]P = -\psi(P)$).
-  71 `#guard`s matching `ark-bn254 0.5.0` & `ark-bls12-381 0.5.0` bit-for-bit,
-  100% Ixon address-invariant (`2,313` constants), exporting self-contained
-  `outputs = 0` `ix-aiur-scs-v1` circuits on both curves!
+  The historical export benchmarks below use small pairing-friendly curves inside
+  PLONK. The real 381-bit terminal has a Lean implementation. Its last recorded
+  export stopped in the compiler before producing a constraint system.
+  The measurement script uses the 147-word `entryTerminalPairingBLS12381Flat` input.
+  The release stage passes two public statement limbs and supplies the narrow proof
+  through witness channels. A release test must verify a fresh aggregate under an
+  independently pinned Filecoin verifier bundle.
+  [Release regression](../Tests/Fixtures/Compression/PROVENANCE.md#bls12-381-release-regression) ·
+  [Terminal measurement script](../crates/proof-compression/examples/bls12_381_terminal_measure.sh)
+
+#### Reproducing the Filecoin terminal compiler result
+
+The source entry `PairingPure.verifyTerminalBLS12381Filecoin` consumes
+the narrow proof, policy, claims, fixed configuration, key and pairing
+witness. The commands below exercise that entry through the public compiler.
+
+```sh
+work=.lake/filecoin-terminal
+mkdir -p "$work"
+lake build ix
+lake -d IxCCAiur build IxCCAiur.Compression.KzgPackedPure ixcc-aiur
+lake -d IxCCAiur env "$PWD/.lake/build/bin/ix" compile --no-build \
+  IxCCAiur/Compression/PairingPure.lean --consts PairingPure.verifyTerminalBLS12381Filecoin \
+  --out "$work/terminal.ixe" --equations-out "$work/equations.json" \
+  --circuit-schedule-out "$work/schedule.json" --circuit-guesses-out "$work/guesses.json"
+IxCCAiur/.lake/build/bin/ixcc-aiur "$work/terminal.ixe" \
+  --root PairingPure.verifyTerminalBLS12381Filecoin --field bls12-381 \
+  --typed --inline-fuse --field-lower --enable-guesses --equations "$work/guesses.json" \
+  --schedule "$work/schedule.json" --link-blake3 --witness-io \
+  --entry-name CompressFinal::verify_v1 --assert-ok --skip-aiur-eval \
+  -o "$work/terminal.ixa" --advice-out "$work/advice.ixa" --stats
+```
+
+At `fea122372`, the closure export produced 7,523 constants. The second
+command-line tool exited at `anf: defun.budget` with 10 dispatchers of
+2,326 alternatives. It produced no circuit. A deployable entry also needs
+to fix the reviewed key and configuration and obtain its private inputs
+from the stage witness channels, leaving only the two statement limbs public.
 
 ### Fermat's Margin Note 256-Byte Groth16 Demo (Pure Rust + Certified `IxCC` x86-64 ELF)
 
@@ -367,7 +402,7 @@ pending GPU host availability).
 | `KzgPackedPure.entryAlgebraStatic*` baseline (`--typed --inline-fuse`) | 35 chips, 1,103 cols, 302 calls, `byte256` | 35 chips, 1,103 cols, 302 calls, `byte256` | identical baseline |
 | `KzgPackedPure.entryAlgebraStatic*` optimized (`--partial-eval --field-lower`) | **3 chips, 139 cols (`7.9×↓`), 2 calls (`151×↓`), 0 ROM, `TableTier.none`** | **3 chips, 139 cols (`7.9×↓`), 2 calls (`151×↓`), 0 ROM, `TableTier.none`** | **0.0%** (`tiling_export2 --bls12-381 --single-circuit`: `512 × 32` main in `659 ms`) |
 | `KzgPackedPure.entryNarrowStep*` (full narrow step + 2/2 `Fq` guesses) | 2,608 cols (`4×80b` `Fq`) | 2,620 cols (`5×80b` `Fq`) | **+0.46% cols** |
-| **Zero-Go Live E2E `PairingPure` (`outputs = 0`) → `plonk_export` → `plonk::native` → Foundry EVM** | **1,008,840 SCS constraints @ `2^20`**, `7.96 s` CPU prove, `2.57 ms` verify, `864 B` Sol proof, **`292,118` EVM gas** | **803,547 SCS constraints @ `2^20`**, `11.94 s` CPU prove, `5.16 ms` verify, `1,184 B` Sol proof, **`374,413` Prague EIP-2537 EVM gas** | **0% Go**, 5/5 neg controls + EVM wrong-input rejected |
+| **Historical small-curve `PairingPure` benchmark** (inner BN field modulus 103, inner BLS12 field modulus 727). Column headings identify the outer PLONK curves. | **1,008,840 SCS constraints @ `2^20`**, `7.96 s` CPU prove, `2.57 ms` verify, `864 B` Sol proof, **`292,118` EVM gas** | **803,547 SCS constraints @ `2^20`**, `11.94 s` CPU prove, `5.16 ms` verify, `1,184 B` Sol proof, **`374,413` Prague EIP-2537 EVM gas** | **0% Go**, 5/5 neg controls + EVM wrong-input rejected |
 | **Zero-Go Real Lean 37k-gate `OS01-plain` → `plonk_export` → `plonk::native` → Foundry EVM** | `653 ms` CPU prove @ `2^16`, `2.55 ms` verify, **`270,205` EVM gas** | `1.11 s` CPU prove @ `2^16`, `5.15 ms` verify, **`349,563` Prague EIP-2537 EVM gas** | **0% Go**, live EVM verified |
 
 ### Fermat's Margin Note 256-Byte Groth16 Demo (Zero-Go Rust + Certified `IxCC` x86-64 ELF)

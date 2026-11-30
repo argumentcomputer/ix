@@ -623,20 +623,36 @@ where
     loop {
       let current = wrapped.as_ref().unwrap_or(&root.proof);
       let shards = backend.trace_shards(current);
-      if shards <= 1 {
+      if shards == 1 {
         break;
+      }
+      if shards == 0 {
+        return Err("--wrap-root: aggregate proof has no trace shards".into());
       }
       let (_pool, reservation) = reservation()?;
       let binding = backend.bind(&reservation);
-      let next = lanes.with(|lane| {
-        backend.wrap_root(lane, run, root, current, &reservation)
+      let next = lanes.with(|lane| -> Result<B::Proof, String> {
+        let single =
+          || backend.wrap_root_single(lane, run, root, current, &reservation);
+        if shards == 2
+          && let Some(proof) = single()?
+        {
+          return Ok(proof);
+        }
+        let next = backend.wrap_root(lane, run, root, current, &reservation)?;
+        if backend.trace_shards(&next) >= shards
+          && shards > 2
+          && let Some(proof) = single()?
+        {
+          return Ok(proof);
+        }
+        Ok(next)
       })?;
       drop(binding);
       if backend.trace_shards(&next) >= shards {
-        eprintln!(
-          "[aggregate] root wrap did not shrink the proof ({shards} shards); keeping the previous one"
-        );
-        break;
+        return Err(format!(
+          "--wrap-root: could not reduce the aggregate below {shards} trace shards"
+        ));
       }
       wrapped = Some(next);
     }

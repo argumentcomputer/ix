@@ -906,6 +906,28 @@ private def testAuditRegressions (cnt : IO.Ref Nat) : IO Unit := do
   assertCheck (Fir.Rep.checkWithArrays bigLitFir bigLitCert)
     "M-16b: Fir.Rep.checkWithArrays accepts Nat literal 2^64 cert" cnt
 
+  -- A literal can be passed directly as a word, but its stored copy here is
+  -- tagged. The shared identity helper must accept both representations.
+  let mixedCaller : Fir.Fun := {
+    key := .const 0 [], params := [], vars := 3
+    body := .bind 0 (.arg (.lit (.nat 1)))
+      (.bind 1 (.call 1 [.lit (.nat (2 ^ 63))])
+        (.bind 2 (.call 1 [.var 0]) (.ret (.var 2)))) }
+  let identity : Fir.Fun := {
+    key := .const 1 [], params := [(0, .tobj)], vars := 1, body := .ret (.var 0) }
+  let mixed := { bigLitFir with funs := Src.NatMap.ofDense [mixedCaller, identity], size := 2 }
+  let cert := Fir.Rep.inferWithArrays mixed { arrayKind := .limbs }
+  assertCheck (Fir.Rep.checkWithArrays mixed cert && (cert.funCert 1).params == [.obj])
+    "limb inference propagates tagged copies into a mixed word argument" cnt
+
+  let wrappers : List Fir.Fun := (List.range 20).map fun i =>
+    { key := .const i [], params := [], body := .tcall (i + 1) [] }
+  let wordResult := { bigLitFun with key := .const 20 [], body := .ret (.lit (.nat (2 ^ 63))) }
+  let chain := { bigLitFir with funs := Src.NatMap.ofDense (wrappers ++ [wordResult]), size := 21 }
+  let cert := Fir.Rep.inferWithArrays chain { arrayKind := .limbs }
+  assertCheck (Fir.Rep.checkWithArrays chain cert && (cert.funCert 0).ret == .word)
+    "limb inference propagates a word result through twenty tail calls" cnt
+
 /-! ## Part 6: Certified `Recheck.BigNatReplay` End-to-End, JSON Codec & Tamper Controls -/
 
 private def mkTestCompiledBigNatLib : CompiledBigNatLib :=

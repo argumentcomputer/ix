@@ -547,6 +547,90 @@ def stageW2 (a : Assert) (tools : Option Native.Tools) : IO (Array String) := do
       expect a (obs == some (.ctor 1 [.nat k, .word x, .word y])) s!"w2_mixed_cell: native readback {repr obs}"
       nativeRuns := nativeRuns + 1
 
+  -- 2b. Uniform `.obj` Nat ops (`objToTobjNat` in `natShr`, `Nat` switch, `Nat.succ` proj):
+  -- odd tagged `Nat` fast path, boxed `< 2^63` unbox+retag, boxed `≥ 2^63` `.natOverflow`,
+  -- and negative check that raw `.word` is still rejected by `Fir.Rep.check`.
+  let objNatProg := mkW2Prog [
+    -- f0: natShr on `.obj` (odd tagged or boxed 1-scalar-word cell)
+    ([(0, .obj), (1, .tobj)], .bind 10 (.prim .natShr [v 0, v 1]) (.ret (v 10))),
+    -- f1: `Nat` switch + `Nat.succ` projection on `.obj` (predecessor)
+    ([(0, .obj)],
+      .case 0 [
+        .mk Cases.natZ (.ret (n 0)),
+        .mk Cases.natS (.bind 10 (.proj 0 Cases.natS 0) (.ret (v 10)))
+      ] none),
+    -- f2 (export): odd tagged `.tobj → .obj` fast path into `f0` (`natShr`)
+    ([(0, .word), (1, .word)],
+      .bind 10 (.prim (.word .w64 .toNat) [v 0])
+        (.bind 11 (.prim (.word .w64 .toNat) [v 1])
+          (.bind 12 (.call 0 [v 10, v 11])
+            (.bind 13 (.prim (.word .w64 .toNat) [v 12]) (.ret (v 13)))))),
+    -- f3 (export): `box64` (`.word → .obj`) into `f0` (`natShr`)
+    ([(0, .word), (1, .word)],
+      .bind 10 (.arg (v 0))
+        (.bind 11 (.prim (.word .w64 .toNat) [v 1])
+          (.bind 12 (.call 0 [v 10, v 11])
+            (.bind 13 (.prim (.word .w64 .toNat) [v 12]) (.ret (v 13)))))),
+    -- f4 (export): odd tagged `.tobj → .obj` fast path into `f1` (`Nat` switch + `Nat.succ` proj)
+    ([(0, .word)],
+      .bind 10 (.prim (.word .w64 .toNat) [v 0])
+        (.bind 11 (.call 1 [v 10])
+          (.bind 12 (.prim (.word .w64 .toNat) [v 11]) (.ret (v 12))))),
+    -- f5 (export): `box64` (`.word → .obj`) into `f1` (`Nat` switch + `Nat.succ` proj)
+    ([(0, .word)],
+      .bind 10 (.arg (v 0))
+        (.bind 11 (.call 1 [v 10])
+          (.bind 12 (.prim (.word .w64 .toNat) [v 11]) (.ret (v 12)))))
+  ] [2, 3, 4, 5]
+  let objNatCert : Fir.Rep.Cert := {
+    funs := Src.NatMap.ofList [
+      (0, mkFunCert [(0, .obj), (1, .tobj)] .tobj [(10, .tobj)]),
+      (1, mkFunCert [(0, .obj)] .tobj [(10, .tobj)]),
+      (2, mkFunCert [(0, .word), (1, .word)] .word [(10, .tobj), (11, .tobj), (12, .tobj), (13, .word)]),
+      (3, mkFunCert [(0, .word), (1, .word)] .word [(10, .obj), (11, .tobj), (12, .tobj), (13, .word)]),
+      (4, mkFunCert [(0, .word)] .word [(10, .tobj), (11, .tobj), (12, .word)]),
+      (5, mkFunCert [(0, .word)] .word [(10, .obj), (11, .tobj), (12, .word)])
+    ]
+  }
+  let (cObjNat, memObjNat, msObjNat) ← compileRep "w2ObjNat" objNatProg objNatCert
+  for (x, s) in [(0, 0), (1, 0), (42, 1), (42, 3), (loMax.toNat, 1), (loMax.toNat, 62)] do
+    let exp := UInt64.ofNat (x >>> s)
+    checkRepRaw a cObjNat memObjNat msObjNat "w2_obj_natShr_tagged" 2 [UInt64.ofNat x, UInt64.ofNat s] exp
+    checkRepRaw a cObjNat memObjNat msObjNat "w2_obj_natShr_boxed" 3 [UInt64.ofNat x, UInt64.ofNat s] exp
+    modelRuns := modelRuns + 2
+  for x in [0, 1, 42, loMax.toNat] do
+    let exp := UInt64.ofNat (x - 1)
+    checkRepRaw a cObjNat memObjNat msObjNat "w2_obj_natCase_tagged" 4 [UInt64.ofNat x] exp
+    checkRepRaw a cObjNat memObjNat msObjNat "w2_obj_natCase_boxed" 5 [UInt64.ofNat x] exp
+    modelRuns := modelRuns + 2
+  -- High-bit boxed UInt64 (≥ 2^63) MUST fail `.natOverflow` on both `natShr` and `Nat` switch
+  for x in [hiBit, maxW] do
+    match Lir.eval { cObjNat.lir.program with main := 3 } 50000 [x, 1] memObjNat ctx with
+    | .resource .natOverflow => modelRuns := modelRuns + 1
+    | other => expect a false s!"w2_obj_natShr_ovf {x}: expected natOverflow, got {lirOutcome other}"
+    match Lir.eval { cObjNat.lir.program with main := 5 } 50000 [x] memObjNat ctx with
+    | .resource .natOverflow => modelRuns := modelRuns + 1
+    | other => expect a false s!"w2_obj_natCase_ovf {x}: expected natOverflow, got {lirOutcome other}"
+  if let some t := tools then
+    nativeRuns := nativeRuns + (← checkRepNative a t cObjNat "w2_obj_shr_tag" 2
+      ([(0, 0), (42, 1), (loMax.toNat, 1)].map fun (x, s) => ([UInt64.ofNat x, UInt64.ofNat s], UInt64.ofNat (x >>> s))))
+    nativeRuns := nativeRuns + (← checkRepNative a t cObjNat "w2_obj_shr_box" 3
+      ([(0, 0), (42, 1), (loMax.toNat, 1)].map fun (x, s) => ([UInt64.ofNat x, UInt64.ofNat s], UInt64.ofNat (x >>> s))))
+    nativeRuns := nativeRuns + (← checkRepNative a t cObjNat "w2_obj_case_box" 5
+      ([0, 1, 42, loMax.toNat].map fun x => ([UInt64.ofNat x], UInt64.ofNat (x - 1))))
+  -- Negative representation-check controls: raw `.word` is still rejected in `natShr`, `Nat` switch, `Nat.succ` proj
+  let badWordShrCert : Fir.Rep.Cert := {
+    funs := Src.NatMap.ofList [(0, mkFunCert [(0, .word), (1, .tobj)] .tobj [(10, .tobj)])]
+  }
+  expect a (!Fir.Rep.check (mkW2Prog [([(0, .word), (1, .tobj)], .bind 10 (.prim .natShr [v 0, v 1]) (.ret (v 10)))] [0]) badWordShrCert)
+    "w2_reject_word_natShr"
+  let badWordCaseCert : Fir.Rep.Cert := {
+    funs := Src.NatMap.ofList [(0, mkFunCert [(0, .word)] .tobj [(10, .tobj)])]
+  }
+  expect a (!Fir.Rep.check (mkW2Prog [([(0, .word)],
+      .case 0 [.mk Cases.natZ (.ret (n 0)), .mk Cases.natS (.bind 10 (.proj 0 Cases.natS 0) (.ret (v 10)))] none)] [0]) badWordCaseCert)
+    "w2_reject_word_natCase"
+
   -- 3. All 5 hardware limb primitives + zero-alloc fused pair loop (asserting 1 limb stmt/pair & 0 heap bytes!)
   let limbProg := mkW2Prog [
     -- f0: clz64

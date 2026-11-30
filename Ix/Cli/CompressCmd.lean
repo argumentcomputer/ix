@@ -126,6 +126,28 @@ def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit :=
       throw <| IO.userError "KZG/SNARK compression requires an aggregate CheckEnv proof"
   | _ => throw <| IO.userError "compression requires an aggregate CheckEnv proof"
 
+/-- Load the terminal envelope identified by this stage run before publishing its proof. -/
+def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray) := do
+  let json ← IO.ofExcept (Lean.Json.parse summary)
+  let l3 ← IO.ofExcept <| (json.getObjVal? "l3").mapError fun _ =>
+    "the compression stages completed without producing an L3 proof"
+  let verified := json.getObjVal? "checks" >>= fun checks =>
+    checks.getObjValAs? Bool "l3_envelope_verified"
+  unless verified.toOption == some true do
+    throw (IO.userError "the compression stages did not verify the L3 envelope")
+  let digest ← IO.ofExcept (l3.getObjValAs? String "envelope_blake3")
+  let envelopePath := System.FilePath.mk out / "l3-proof.bin"
+  let l3ProofBytes ← IO.FS.readBinFile envelopePath
+  unless toString (Address.blake3 l3ProofBytes) == digest do
+    throw (IO.userError s!"{envelopePath} differs from the envelope verified by this run")
+  let tag ← match curve with
+    | "bn254" => pure FormalAggregate.l3Bn254ProofTag
+    | "bls12-381" => pure FormalAggregate.l3Bls12381ProofTag
+    | _ => throw (IO.userError s!"unknown L3 curve {curve}")
+  unless l3ProofBytes.extract 0 tag.size == tag do
+    throw (IO.userError s!"{envelopePath} does not carry the {curve} L3 proof tag")
+  return (l3, l3ProofBytes)
+
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
 same claim and return its address. -/
 private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)

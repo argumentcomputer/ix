@@ -90,9 +90,22 @@ fn isolate_stages_from_env() -> Result<bool> {
   }
 }
 
+fn worker_stage(name: &str, exit: Option<&OsStr>) -> Result<Stage> {
+  let stage = Stage::parse(name)?;
+  if exit != Some(OsStr::new("1")) {
+    return Err(format!(
+      "{STAGE_ENV} selects a single compression stage and requires {STAGE_EXIT_ENV}=1; a stage cannot return a compressed proof"
+    ).into());
+  }
+  Ok(stage)
+}
+
 fn requested_stage_from_env() -> Result<Option<Stage>> {
   match std::env::var(STAGE_ENV) {
-    Ok(value) => Stage::parse(&value).map(Some),
+    Ok(value) => {
+      worker_stage(&value, std::env::var_os(STAGE_EXIT_ENV).as_deref())
+        .map(Some)
+    },
     Err(std::env::VarError::NotPresent) => Ok(None),
     Err(error) => Err(error.into()),
   }
@@ -622,22 +635,15 @@ pub fn compress(
   drop(files);
   if let Some(stage) = requested_stage {
     let _monitor = MemoryMonitor::start();
-    let result = run_single_stage(input.out, stage, config, &words);
-    if std::env::var_os(STAGE_EXIT_ENV).as_deref() == Some(OsStr::new("1")) {
-      match result {
-        Ok(()) => {
-          let _ = io::stderr().flush();
-          std::process::exit(0);
-        },
-        Err(error) => {
-          eprintln!("compression {} failed: {error}", stage.as_str());
-          let _ = io::stderr().flush();
-          std::process::exit(1);
-        },
-      }
-    }
-    result?;
-    return Ok(Vec::new());
+    let status = match run_single_stage(input.out, stage, config, &words) {
+      Ok(()) => 0,
+      Err(error) => {
+        eprintln!("compression {} failed: {error}", stage.as_str());
+        1
+      },
+    };
+    let _ = io::stderr().flush();
+    std::process::exit(status);
   }
   let runner = if isolate_stages_from_env()? {
     SubprocessRunner::for_current_process()?
@@ -1169,6 +1175,9 @@ mod tests {
       ("groth16", Stage::Groth16),
     ] {
       assert_eq!(Stage::parse(name).unwrap(), expected);
+      assert_eq!(worker_stage(name, Some(OsStr::new("1"))).unwrap(), expected);
+      assert!(worker_stage(name, None).is_err());
+      assert!(worker_stage(name, Some(OsStr::new("0"))).is_err());
       assert_eq!(expected.as_str(), name);
     }
     assert!(Stage::parse("unknown").is_err());

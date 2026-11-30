@@ -251,24 +251,29 @@ pub struct LayoutConfig {
 }
 
 impl LayoutConfig {
-  /// Check the configuration's internal consistency and that it names this
-  /// wrapper artifact and key.
-  pub fn check(&self, wrapper: &Wrapper) -> Result<(), String> {
+  /// Check the package and layout pins before exporting circuits or building a key.
+  pub fn check_pins(&self, artifact_digest: &[u8; 32]) -> Result<(), String> {
     if self.format != LAYOUT_CONFIG_FORMAT {
       return Err("unknown compression wrapper layout format".into());
     }
-    if self.artifact_blake3
-      != blake3::Hash::from(wrapper.artifact_digest).to_hex().as_str()
-    {
-      return Err(
-        "compression wrapper layout names another wrapper artifact".into(),
-      );
+    let actual = blake3::Hash::from(*artifact_digest);
+    if self.artifact_blake3 != actual.to_hex().as_str() {
+      return Err(format!(
+        "compression wrapper artifact BLAKE3 {actual} differs from the layout pin {}",
+        self.artifact_blake3
+      ));
     }
     if self.layout_blake3
       != blake3::Hash::from(self.layout.blake3()?).to_hex().as_str()
     {
       return Err("compression wrapper layout digest mismatch".into());
     }
+    Ok(())
+  }
+
+  /// Check the pins and the built wrapper's key and geometry.
+  pub fn check(&self, wrapper: &Wrapper) -> Result<(), String> {
+    self.check_pins(wrapper.artifact_digest())?;
     wrapper.validate_layout(&self.layout)
   }
 }
@@ -1723,13 +1728,23 @@ mod tests {
         &include_bytes!("../compress-wrap/m16384w64-v3.layout.json")[..],
         Some(LEAN_LOWERING),
       ),
+      (
+        &include_bytes!("../compress-wrap/m16384w64-v4.layout.json")[..],
+        Some(LEAN_LOWERING),
+      ),
+      (
+        &include_bytes!("../compress-wrap/m16384w64-v5.layout.json")[..],
+        Some(LEAN_LOWERING),
+      ),
     ] {
       let config: LayoutConfig = serde_json::from_slice(bytes).unwrap();
       assert_eq!(config.layout.lowering.as_deref(), lowering);
-      assert_eq!(
-        blake3::Hash::from(config.layout.blake3().unwrap()).to_hex().as_str(),
-        config.layout_blake3
-      );
+      let pin = blake3::Hash::from_hex(&config.artifact_blake3).unwrap();
+      config.check_pins(pin.as_bytes()).unwrap();
+      assert!(config.check_pins(&[0; 32]).is_err());
+      let mut altered = config;
+      altered.layout.claim_len += 1;
+      assert!(altered.check_pins(pin.as_bytes()).is_err());
     }
   }
 
