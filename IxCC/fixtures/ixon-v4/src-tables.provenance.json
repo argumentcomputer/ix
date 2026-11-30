@@ -1,5 +1,5 @@
 {"tsv_sha256":
- "bda924087868d4dd317ea90505605b7a49ef9ab2577765b3d4c2574eb4a115e8",
+ "455159879edaf17ce2fb0df89b9b43596a6c84e8a413a26d76c1b72e69e041b2",
  "rows":
  [{"name": "Bool.Internal.and",
    "kind": "lazy",
@@ -550,7 +550,142 @@
    "kind": "word",
    "arity": null,
    "address":
-   "a313a2c84cf34dc3d899b5c485bdf77bcb91bd60988fedbc6eafab37ee7c6317"}],
+   "a313a2c84cf34dc3d899b5c485bdf77bcb91bd60988fedbc6eafab37ee7c6317"},
+  {"name": "List",
+   "kind": "arr-type",
+   "arity": null,
+   "address":
+   "487a90b33c7dcd5f3434aa04338e1a5b290552cbe922eeb59b025b1dcdbf5de0"},
+  {"name": "Array",
+   "kind": "arr-type",
+   "arity": null,
+   "address":
+   "1a31b4f2797c86158ebf5401b11364b35cb1058ce4b0be81a29f167da2d1c06f"},
+  {"name": "ByteArray",
+   "kind": "arr-type",
+   "arity": null,
+   "address":
+   "6b445a78e86e8fce5ebf9cfd88f6e29ad42fabb3ff7d1c330e1bb67c5cabf817"},
+  {"name": "List.nil",
+   "kind": "arr-ctor",
+   "arity": null,
+   "address":
+   "acc4102c8c32f222b755f3f15b5046484ca98618da9a4932143a9711786818fa"},
+  {"name": "List.cons",
+   "kind": "arr-ctor",
+   "arity": null,
+   "address":
+   "63cc7dc0943c85e1d79b41c5ca23cbb5e080b67aec17e5c6bfca4fd0073e01ab"},
+  {"name": "Array.mk",
+   "kind": "arr-ctor",
+   "arity": null,
+   "address":
+   "c356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2"},
+  {"name": "ByteArray.mk",
+   "kind": "arr-ctor",
+   "arity": null,
+   "address":
+   "7b9e02fc85465ac6a3f62c910e4f4d21a95543e0b552dc3c4614e1b2a1363ec9"},
+  {"name": "Array.emptyWithCapacity",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "d27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450"},
+  {"name": "Array.replicate",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "b5007e8f8936a156899d14a083a8406ee2652a6a4a529d1336399f90f57a4086"},
+  {"name": "Array.size",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324"},
+  {"name": "Array.getInternal",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725"},
+  {"name": "Array.set",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "c1999b81eba0e71a0ffd0507d82d372353a7232d3e05d04eeb0b28798d6cbdbc"},
+  {"name": "Array.push",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "b5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1"},
+  {"name": "Array.pop",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "d0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe"},
+  {"name": "ByteArray.emptyWithCapacity",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6"},
+  {"name": "ByteArray.size",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "bbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb"},
+  {"name": "ByteArray.get",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "5b984a8c14903ae52470346077d73b1d72be44214273f284f6ba7f288d62216b"},
+  {"name": "ByteArray.set",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "ac24641561b9caedc194238770bdae323f0026f68492de75ffee6c4fb6378a80"},
+  {"name": "ByteArray.push",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "1470babb7696bcd82315672578fcf74412b3e539884e0b1b0ebb5250805a8c9e"},
+  {"name": "ByteArray.append",
+   "kind": "arr",
+   "arity": null,
+   "address":
+   "9a917c3c920bb198b83b7d8f340c55777345444636e70aeeebc3a337153c3029"},
+  {"name": "List.length",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "4e86835f8ec37d0ed6edd9037f45d80d2a15034ed691eb71d8d661f6eea83b8f"},
+  {"name": "List.concat",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "edfad99820172f098102f6f052e869846802415cb4945e7ade00b76ca0665c22"},
+  {"name": "List.set",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "b96681cb5af57d060aa275332caca920408e675d27fe3716b1fa1ab7a8b3cf94"},
+  {"name": "List.dropLast",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "e8f9a98cfc2d2442c71ba70d09bb45a4079b44bf3111e74f9e96758468a688ce"},
+  {"name": "List.replicate",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "29622397e805830308e2717f8b0e69c51d29621bb55ab73a7f1bff9a863b5e42"},
+  {"name": "List.append",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "3592ca0eb5c75d177cee1babcdcbbb4f4e8708a3618d70f92bdcae21306a7d54"},
+  {"name": "And",
+   "kind": "arr-part",
+   "arity": null,
+   "address":
+   "4f492a94b0f892cedcc49d2c0d632bb50febf6fd78e7c0a688610198cc148e31"}],
  "producer_version": "4.34.1|0.0.1",
  "producer":
  "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
