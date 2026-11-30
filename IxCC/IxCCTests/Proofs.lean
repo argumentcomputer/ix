@@ -20,6 +20,8 @@ import IxCCTests.Sem.Toy.Cases
 import IxCCTests.Sem.Toy.IO.Cases
 import IxCCTests.Fences
 import IxCCTests.Fences.BigNat
+import IxCCTests.Fences.Link
+import IxCCTests.Link.Smoke
 import IxCCTests.Fences.ArrayElf
 import IxCCTests.Fences.ArrayReadback
 import IxCCTests.Fences.ArrayRt

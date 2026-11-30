@@ -587,6 +587,13 @@ import IxCC.BigNat.NatEntry
 import IxCC.BigNat.Proof.NatEntry
 import IxCC.BigNat.Proof.NatPrim
 import IxCC.BigNat.Proof.Legacy
+import IxCC.Link.Rename
+import IxCC.Link.FirSim
+import IxCC.Link.Fir
+import IxCC.Link.Image
+import IxCC.Link.UnitId
+import IxCC.Link.NatLib
+import IxCC.Link.Route
 import IxCC.Rt.BigNat.Cell
 import IxCC.Rt.BigNat.Dispatch
 import IxCC.Rt.BigNat.ProofProcs

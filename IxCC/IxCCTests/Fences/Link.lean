@@ -1,0 +1,61 @@
+import IxCC.Link.Statement
+
+/-! Exact axiom fences for the `Nat` unit's link (`IxCC.Link`): the key renaming
+(`Link/Rename.lean`), the relabelling simulation at `Fir` (`Link/FirSim.lean`), `linkFir` and
+`FirLinked` (`Link/Fir.lean`), the unit's identity (`Link/UnitId.lean`) and the linking statement
+(`Link/Statement.lean`). Every theorem depends strictly on subsets of
+`[propext, Classical.choice, Quot.sound]`. Expected messages are preserved verbatim. -/
+
+/-- info: 'IxCC.Link.ctorKeyMapCId_leftInverse' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.ctorKeyMapCId_leftInverse
+
+/-- info: 'IxCC.Link.ctorKeyMapCId_injective' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.ctorKeyMapCId_injective
+
+/-- info: 'IxCC.Link.cidUnmap_cidMap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.cidUnmap_cidMap
+
+/-- info: 'IxCC.Fir.Code.relabel_id' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Fir.Code.relabel_id
+
+/-- info: 'IxCC.Link.FirSim.eval_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.FirSim.eval_refines
+
+/-- info: 'IxCC.Link.FirSim.evalCall_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.FirSim.evalCall_refines
+
+/-- info: 'IxCC.Link.FirSim.run_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.FirSim.run_refines
+
+/-- info: 'IxCC.Link.insertFuns_below' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.insertFuns_below
+
+/-- info: 'IxCC.Link.insertFuns_unit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.insertFuns_unit
+
+/-- info: 'IxCC.Link.hyp_main' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.hyp_main
+
+/-- info: 'IxCC.Link.hyp_unit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.hyp_unit
+
+/-- info: 'IxCC.Link.modelRel_relabel' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.modelRel_relabel
+
+/-- info: 'IxCC.Link.boolVal_unit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.boolVal_unit
+
+/-- info: 'IxCC.Link.linkFir_parts' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.linkFir_parts
+
+/-- info: 'IxCC.Link.linkFir_linked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.linkFir_linked
+
+/-- info: 'IxCC.Link.UnitId.check_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.UnitId.check_iff
+
+/-- info: 'IxCC.Link.UnitId.binds_image_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.UnitId.binds_image_iff
+
+/-- info: 'IxCC.Link.LinkStatement.transitional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.LinkStatement.transitional
