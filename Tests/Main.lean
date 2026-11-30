@@ -23,6 +23,8 @@ import Tests.Ix.CollectDependencies
 import Tests.Ix.Compile.ClosureWhole
 import Tests.Ix.Compile.CheckerSupport
 import Tests.Ix.Compile.PackUnits
+import Tests.Ix.Compile.Equations
+import Tests.Ix.Compile.WordEquations
 import Tests.Ix.Decompile
 import Tests.Ix.Kernel.BuildPrimitives
 import Tests.Ix.Kernel.Tutorial
@@ -46,6 +48,8 @@ import Tests.RoleTableWire
 import Tests.Ix.ResourceHints
 import Tests.Ix.ResourceModes
 import Tests.Ix.Kernel.RecordCheck
+import Tests.Ix.Kernel.LevelSharing
+import Tests.Ix.Kernel.Depth
 import Tests.Ix.Kernel.CheckLeanTargets
 import Tests.Ix.Kernel.CheckLeanCli
 import Tests.Ix.Kernel.ValidateReaderCli
@@ -72,6 +76,8 @@ import Tests.Ix.MetaEnv
 import Tests.Ix.Catalog
 import Tests.Ix.ClaimPolicy
 import Tests.Ix.ClaimPolicyCli
+import Tests.Ix.FormalEntryPin
+import Tests.Ix.Kernel.NatLiteralMemo
 import Tests.Ix.CatalogDedup
 import Tests.Ix.ImportIxe
 import Tests.Ix.TruthMinesRecords
@@ -101,6 +107,8 @@ def registry : List Entry := [
   .suite "meta-env" .primary Tests.Ix.MetaEnv.suite,
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
+  .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
+  .runner "nat-literal-memo" .primary Tests.Ix.Kernel.NatLiteralMemo.run,
   .suite "import-ixe" .primary Tests.Ix.ImportIxe.suite,
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
   .suite "truthmines-spec" .primary Tests.Ix.TruthMinesRecords.suite,
@@ -127,6 +135,10 @@ def registry : List Entry := [
   -- selected closures (`collectSelectedDeps`): whole logical units, a
   -- matcher's unit, mutual siblings, checker support from `Role.deps`
   .suite "compiler-selected-closure" .primary Tests.Ix.Compile.SelectedClosure.suite,
+  -- `ix compile --equations`: the unfolding theorems it realizes, against Lean's own
+  .suiteIO "compile-equations" .primary Tests.Ix.Compile.Equations.suite,
+  -- and the fixed-width words' stored equations it adds as seeds
+  .suiteIO "compile-word-equations" .primary Tests.Ix.Compile.WordEquations.suite,
   -- the raw dependency collector (`Lean.collectDependenciesMany`) lists a mutual family once
   .suite "collect-dependencies" .primary Tests.Ix.CollectDependencies.suite,
   -- the formal IxVM program holds no address literal but its specification digest
@@ -156,6 +168,10 @@ def registry : List Entry := [
   -- the per-root hypotheses and conclusion
   .suite "cert-statement" .primary Tests.Ix.Cert.Statement.suite,
   .suite "kernel-record-check" .primary Tests.Ix.Kernel.RecordCheck.suite,
+  -- levels the ∀ rule shares, memoised level walks, and the level-comparison budget
+  .runner "kernel-level-sharing" .primary Tests.LevelSharing.run,
+  -- stack-safe reduction/record loops, 64-bit Expr hash, and stored/expanded depth limits
+  .runner "kernel-depth" .primary Tests.Ix.Kernel.Depth.run,
   -- the fold and the role table's admission under each axiom policy (user axioms)
   .suite "kernel-user-axioms" .primary Tests.Ix.Kernel.UserAxioms.suite,
   .suite "kernel-check-lean-targets" .primary Tests.Ix.Kernel.CheckLeanTargets.suite,
@@ -223,6 +239,8 @@ def registry : List Entry := [
   -- `ix validate-lean` on Init+Std: compile, serde, projection, reader and
   -- decompile fidelity (reusing `.lake/build/initstd-reference.ixe`)
   .runner "fidelity-initstd" (.ci .landingInitStdCli) Tests.Ix.InitStd.fidelity,
+  -- `kernel-check-ixe --entry user` on Init+Std with every thread on an 8 MiB stack
+  .runner "initstd-stack" (.ci .landingInitStdCli) Tests.Ix.InitStd.stack,
   -- The trusted reader (`prepareWith`) accepts the logical records of the closures
   -- the IxVM suites check (`IxVM.consistent`'s `ReadIn`).
   .env "ixvm-reader-coverage" (.ci .landingInitStdCli) Tests.Ix.Kernel.ReaderCoverage.run,
@@ -279,6 +297,8 @@ def required : List (String × String) := [
   ("role-equations", "primary"),
   ("ixes-manifest", "primary"),
   ("kernel-record-check", "primary"),
+  ("kernel-level-sharing", "primary"),
+  ("kernel-depth", "primary"),
   ("compile-ind-flags", "primary"),
   ("admission-hash-diff", "primary"),
   ("spec-digest-rendering", "primary"),
@@ -302,6 +322,7 @@ def required : List (String × String) := [
   ("kernel-tutorial", "ci:misc"),
   ("initstd-reference", "ci:landing-initstd-cli"),
   ("fidelity-initstd", "ci:landing-initstd-cli"),
+  ("initstd-stack", "ci:landing-initstd-cli"),
   ("ixvm-reader-coverage", "ci:landing-initstd-cli"),
   ("admission-hash-diff-initstd", "ci:nightly"),
   ("exact-sharing-full", "ci:nightly")]

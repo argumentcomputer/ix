@@ -96,8 +96,20 @@ public def runHost : IO Unit := do
     let help ← invoke home #["compress", "--help"]
     unless help.exitCode == 0 && (help.stdout.splitOn "--root-vk").length > 1
         && (help.stdout.splitOn "COMPACT_400KB_BALANCED").length > 1
-        && (help.stdout.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1 do
+        && (help.stdout.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
+        && (help.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
+        && (help.stdout.splitOn "--l3-verifier").length > 1 do
       throw <| IO.userError s!"compress help failed: {help.stdout} {help.stderr}"
+    let stagesHelp ← invoke home #["compress", "run-stages", "--help"]
+    unless stagesHelp.exitCode == 0
+        && (stagesHelp.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
+        && (stagesHelp.stdout.splitOn "ix-l3-verifier-v1").length > 1 do
+      throw <| IO.userError s!"compress run-stages help failed: {stagesHelp.stdout} {stagesHelp.stderr}"
+    let verifyHelp ← invoke home #["verify", "--help"]
+    unless verifyHelp.exitCode == 0
+        && (verifyHelp.stdout.splitOn "--l3-verifier").length > 1
+        && (verifyHelp.stdout.splitOn "--l3-verifier-blake3").length > 1 do
+      throw <| IO.userError s!"verify help failed: {verifyHelp.stdout} {verifyHelp.stderr}"
     -- Endpoint 1 Plonkish STARK preflight descriptions and envelope version decoding
     let preV6 ← Ix.Cli.CompressCmd.preflight default { finalProof := 3 }
     unless (preV6.splitOn "COMPACT_400KB_BALANCED").length > 1
@@ -107,6 +119,14 @@ public def runHost : IO Unit := do
     unless (preZkCompact.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
         && (preZkCompact.splitOn "zero-knowledge").length > 1 do
       throw <| IO.userError s!"unexpected --stark-128-zk --compact preflight: {preZkCompact}"
+    -- The setup banner states what development final keys are.
+    let devPlonk := (Ix.Cli.CompressCmd.finalSetupNote { finalProof := 1, devFinalSrs := true }).getD ""
+    let devGroth := (Ix.Cli.CompressCmd.finalSetupNote { finalProof := 2, devFinalSrs := true }).getD ""
+    unless (devPlonk.splitOn "known-trapdoor development SRS").length > 1
+        && (devPlonk.splitOn "never deploy").length > 1
+        && (devGroth.splitOn "NOT production-secure").length > 1
+        && (Ix.Cli.CompressCmd.finalSetupNote { finalProof := 1 }).isNone do
+      throw <| IO.userError s!"--dev-final-srs banner note changed: {devPlonk} / {devGroth}"
     let v1Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[1, 0]
     let v2Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[2, 0]
     let v3Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[3, 0]
@@ -224,6 +244,112 @@ public def runHost : IO Unit := do
     let unknownAddr ← putProof home (Ixon.Proof.ser { claim, proof := unknownKey })
     rejects home #["verify", toString unknownAddr] "other than the"
     rejects home #["verify", toString unknownAddr, "--dev-srs"] "other than the"
+
+    -- Aiur L3 proof envelope (`IXL3BN1\0` / `IXL3BL1\0`) classification, pin enforcement,
+    -- and fail-closed verification checks
+    unless Ix.Cli.FormalAggregate.isL3Proof Ix.Cli.FormalAggregate.l3Bn254ProofTag
+        && Ix.Cli.FormalAggregate.isL3Proof Ix.Cli.FormalAggregate.l3Bls12381ProofTag
+        && !Ix.Cli.FormalAggregate.isL3Proof "IXCMP".toUTF8
+        && !Ix.Cli.FormalAggregate.isL3Proof "IXAGGR2\x00".toUTF8 do
+      throw <| IO.userError "FormalAggregate.isL3Proof tag classification failed"
+    -- Structurally valid minimal BN254 `native::VerifyingKey` (`IXNPVK01`) and
+    -- matching KZG setup anchors from the 2-gate SCS +
+    -- `Srs::<Bn254>::unsafe_dev_setup(16, b"ffi-l3-dev-test")` fixture in
+    -- `crates/ffi/src/aiur_stages.rs`.
+    let l3VkSha256 : ByteArray := ByteArray.mk #[
+      0x53, 0xd7, 0xdb, 0x9a, 0x41, 0xeb, 0x47, 0xbe,
+      0x12, 0x4a, 0x52, 0x47, 0x91, 0x92, 0x3f, 0xd0,
+      0x66, 0xd3, 0xee, 0xb5, 0x47, 0x50, 0x43, 0xa9,
+      0x59, 0x93, 0x41, 0x68, 0x22, 0xe0, 0x10, 0x5c]
+    let l3VkSha256Hex := "53d7db9a41eb47be124a524791923fd066d3eeb5475043a95993416822e0105c"
+    let l3VkHex :=
+      "49584e50564b303101080000000000000001000072e1b6651b7f42826a3f6b2d" ++
+      "83512d51b1ff3c4681246c0b85a4c4572a805ebdc14aad8d940a0a17f8667362" ++
+      "5236efaf962f9e9bec224fc1c8e17d332b050000000000000000000000000000" ++
+      "0000000000000000000000000000000000020000000000000001000000000000" ++
+      "0002000000000000009502d11071ded35f8fa8785d0709a238c61407566e6c78" ++
+      "6813bd035a1a976221e112b798c9806e7db0a096b442d4d717648fdc40d27153" ++
+      "694aa844edae658a1e1ef628ceef2fd5bd8fc07945dff14c851050648166a6da" ++
+      "ac978b66fc5d22e209c8fbad19f071b873b7c12317be303d8096d3cf6cb5ef22" ++
+      "458fd5bd8da72749030000000000000000000000000000000000000000000000" ++
+      "000000000000000040b0a7c86c5ad3f2c626b534732f4f9d900f5aa2edc1852a" ++
+      "15d61c9bab20f8f40336cda0526d352f3f2a14036406c5b9580815c1fc80ab2d" ++
+      "f9c07a295f74f97c939596747fe6dca2d86622262eaa34640867cd91ddf8350c" ++
+      "d5ef030eddafbc64950100000000000000be32840c6695c5d6750d488c6a98a3" ++
+      "554f5b96c04fe15c437b57250a9ec46393010000000000000000000000000000" ++
+      "0000000000000000000000000000000000edf692d95cbdde46ddda5ef7d42243" ++
+      "6779445c5e66006a42761e1f12efde0018c212f3aeb785e49712e7a9353349aa" ++
+      "f1255dfb31b7bf60723a480d9293938e19b5d202dd7e3e96a4d4aad7a8fab937" ++
+      "b9e14c07228801484454d6a292c56afe277fdc02c8ab35ef832699b856fb3356" ++
+      "58bc611fbcdd913f488ebfd0e0cf17b2af"
+    let l3AnchorsHex :=
+      "0000000000000000000000000000000000000000000000000000000000000001" ++
+      "0000000000000000000000000000000000000000000000000000000000000002" ++
+      "1800deef121f1e76426a00665e5c4479674322d4f75edadd46debd5cd992f6ed" ++
+      "198e9393920d483a7260bfb731fb5d25f1aa493335a9e71297e485b7aef312c2" ++
+      "12c85ea5db8c6deb4aab71808dcb408fe3d1e7690c43d37b4ce6cc0166fa7daa" ++
+      "090689d0585ff075ec9e99ad690c3395bc4b313370b38ef355acdadcd122975b" ++
+      "27fe6ac592a2d6544448018822074ce1b937b9faa8d7aad4a4963e7edd02d2b5" ++
+      "2fb217cfe0d0bf8e483f91ddbc1f61bc585633fb56b8992683ef35abc802dc7f" ++
+      "09549014233df2d270e38994e3f956a597bbf8323e01aa90f5249a3555813d8a" ++
+      "1eebdf3ef4cf6123aa2c61ce95d2a35d4533d4e5238416fdd077d4c2420807b6"
+    let l3ProofBytes := Ix.Cli.FormalAggregate.l3Bn254ProofTag ++ l3VkSha256 ++ ByteArray.mk #[1, 2, 3, 4]
+    let l3Serialized := Ixon.Proof.ser { claim, proof := l3ProofBytes }
+    let l3Addr ← putProof home l3Serialized
+    let l3File := home / "l3.ixon-proof"
+    IO.FS.writeBinFile l3File l3Serialized
+    rejects home #["compress", toString l3Addr, "--dev-kzg-srs"] "already compressed or shrunk"
+    rejects home #["verify", toString l3Addr] "--l3-verifier"
+    rejects home #["verify", "--aggregate", toString l3Addr] "--l3-verifier"
+    rejects home #["verify", toString l3Addr, "--l3-verifier", "/missing"]
+      "must be supplied together"
+    rejects home #["verify", toString l3Addr, "--l3-verifier-blake3",
+      String.ofList (List.replicate 64 '0')] "must be supplied together"
+    let hexOf (c : Char) (n : Nat) := String.ofList (List.replicate n c)
+    let mkL3BundleJson (vkSha256Hex vkHex anchorsHex : String) : String :=
+      "{\"format\":\"ix-l3-verifier-v1\",\"curve\":\"bn254\",\"setup\":\"development\"," ++
+      s!"\"root_vk_blake3\":\"{hexOf '1' 64}\"," ++
+      "\"root_statement_prefix\":[1,0,2,3,4,5,6,7,8,9]," ++
+      "\"wrap_policy\":{" ++
+      s!"\"artifact_blake3\":\"{hexOf '1' 64}\"," ++
+      s!"\"key_blake3\":\"{hexOf '2' 64}\"," ++
+      s!"\"layout_blake3\":\"{hexOf '3' 64}\"," ++
+      "\"claim_prefix\":[1,0]}," ++
+      s!"\"terminal_vk_sha256\":\"{vkSha256Hex}\"," ++
+      s!"\"terminal_vk_hex\":\"{vkHex}\"," ++
+      s!"\"anchors_hex\":\"{anchorsHex}\"" ++ "}"
+    let l3BundleJson := mkL3BundleJson l3VkSha256Hex l3VkHex l3AnchorsHex
+    let l3BundlePath := home / "l3-verifier.json"
+    IO.FS.writeFile l3BundlePath l3BundleJson
+    let l3BundlePin := toString (Address.blake3 l3BundleJson.toUTF8)
+    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+      "--l3-verifier-blake3", hexOf '0' 64, "--dev-srs"] "differs from pinned"
+    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+      "--l3-verifier-blake3", l3BundlePin] "development setup"
+    rejects home #["verify", l3File.toString, "--l3-verifier", l3BundlePath.toString,
+      "--l3-verifier-blake3", l3BundlePin] "development setup"
+    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+      "--l3-verifier-blake3", l3BundlePin, "--verifier-bundle", "/x"]
+      "cannot be combined with --verifier-bundle"
+    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+      "--l3-verifier-blake3", l3BundlePin, "--dev-srs"] "L3 bn254 PLONK verification failed"
+    -- Eager bundle validation rejects malformed VK magic and mismatched setup anchors
+    -- even when `--dev-srs` is passed.
+    let badVkJson := mkL3BundleJson
+      "96ca1e8d176b8f0fb41dc5a66bdd553ba480489369abc337a7c5b397d3c8279d"
+      (hexOf '4' 128) (hexOf '5' 640)
+    let badVkPath := home / "l3-verifier-bad-vk.json"
+    IO.FS.writeFile badVkPath badVkJson
+    let badVkPin := toString (Address.blake3 badVkJson.toUTF8)
+    rejects home #["verify", toString l3Addr, "--l3-verifier", badVkPath.toString,
+      "--l3-verifier-blake3", badVkPin, "--dev-srs"] "L3 BN254 terminal VK decode failed"
+    let badAnchorsJson := mkL3BundleJson l3VkSha256Hex l3VkHex
+      ("01" ++ (l3AnchorsHex.drop 2).toString)
+    let badAnchorsPath := home / "l3-verifier-bad-anchors.json"
+    IO.FS.writeFile badAnchorsPath badAnchorsJson
+    let badAnchorsPin := toString (Address.blake3 badAnchorsJson.toUTF8)
+    rejects home #["verify", toString l3Addr, "--l3-verifier", badAnchorsPath.toString,
+      "--l3-verifier-blake3", badAnchorsPin, "--dev-srs"] "VK KZG setup anchors differ"
     IO.println "compression CLI: BN254 setup and proof rejection checks passed"
   finally
     IO.FS.removeDirAll home
