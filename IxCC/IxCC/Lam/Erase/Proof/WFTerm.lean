@@ -91,6 +91,73 @@ def KeysFrom (I : Input) (ind : CId) (j : Nat) (keys : List Key.CtorKey) : Prop 
   ∀ k ∈ keys, ∃ c sf lv cidx np nf ty, k = I.ctorKey c ∧
     I.decl? c = some (.ctor sf lv ind cidx np nf ty) ∧ j ≤ cidx
 
+/-! ## The array conversions -/
+
+section Conv
+
+variable {S : Sig}
+
+theorem wf_ofListCall {d g : Nat} {x : Term} (hg : g < S.size) (hx : Term.WF S d x) :
+    Term.WF S d (ofListCall g x) := by
+  unfold ofListCall
+  refine wf_apps hg fun a ha => ?_
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+  rcases ha with rfl | rfl
+  · exact hx
+  · exact ⟨rfl, trivial, trivial⟩
+
+theorem wf_toListCall {d g : Nat} {nilK : Key.CtorKey} {x : Term} (hg : g < S.size)
+    (hn : S.arity? nilK = some 0) (hx : Term.WF S d x) :
+    Term.WF S d (toListCall g nilK x) := by
+  unfold toListCall
+  refine wf_apps hg fun a ha => ?_
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+  rcases ha with rfl | rfl | rfl
+  · exact hx
+  · exact ⟨rfl, hx, trivial⟩
+  · exact ⟨hn, trivial⟩
+
+theorem wf_ofListBody {g : Nat} {nilK consK : Key.CtorKey} (hg : g < S.size)
+    (hn : S.arity? nilK = some 0) (hc : S.arity? consK = some 2) (hne : nilK ≠ consK) :
+    Term.WF S 0 (ofListBody g nilK consK) := by
+  unfold ofListBody ofListCase
+  refine wf_lams ?_
+  refine ⟨by show 1 < 2; omega,
+    ⟨hn, by show 0 < 2; omega, hc, ?_, trivial⟩, by simp [Term.altKeys, hne], trivial⟩
+  refine wf_apps hg fun a ha => ?_
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+  rcases ha with rfl | rfl
+  · show 0 < 4; omega
+  · exact ⟨rfl, by show 2 < 4; omega, by show 1 < 4; omega, trivial⟩
+
+theorem wf_toListBody {g : Nat} {zeroK succK consK : Key.CtorKey} (hg : g < S.size)
+    (hz : S.arity? zeroK = some 0) (hs : S.arity? succK = some 1)
+    (hc : S.arity? consK = some 2) (hne : zeroK ≠ succK) :
+    Term.WF S 0 (toListBody g zeroK succK consK) := by
+  unfold toListBody toListCase
+  refine wf_lams ?_
+  refine ⟨by show 1 < 3; omega,
+    ⟨hz, by show 0 < 3; omega, hs, ?_, trivial⟩, by simp [Term.altKeys, hne], trivial⟩
+  refine wf_apps hg fun a ha => ?_
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+  rcases ha with rfl | rfl | rfl
+  · show 3 < 4; omega
+  · show 0 < 4; omega
+  · exact ⟨hc, ⟨rfl, by show 3 < 4; omega, by show 0 < 4; omega, trivial⟩,
+      by show 1 < 4; omega, trivial⟩
+
+end Conv
+
+/-- The `List.nil` key a `toListLoop` call builds, from its registration. -/
+theorem RegT.toListCall_nil {T : CTab} {g : GlobalId} {nilK : Key.CtorKey} {x : Term}
+    (h : RegT T (Erase.toListCall g nilK x)) : ∃ n, T nilK n := by
+  unfold Erase.toListCall Term.apps at h
+  simp only [List.foldl] at h
+  cases h with
+  | app _ h3 =>
+    cases h3 with
+    | con hk _ => exact hk
+
 section Mutual
 
 set_option linter.unusedSectionVars false
@@ -138,6 +205,16 @@ theorem tr_wf : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR I G cx t t' → CxO
     cases hr with
     | letE hre _ => exact ⟨tr_wf he hcx hre, trivial⟩
   | _, _, _, .projUnbox he _ _ _ _ _ _, hcx, hr => tr_wf he hcx hr
+  | _, _, _, .projArr he _ _ _ hA hnil _ hg, hcx, hr => by
+    cases hr with
+    | letE hre hrt =>
+      obtain ⟨n, hn, sfn, lvn, indn, cidxn, npn, tyn, hdn, -⟩ := hA.nil
+      rw [hn] at hnil
+      cases hnil
+      obtain ⟨m, hm⟩ := RegT.toListCall_nil hrt
+      have ha := E.ctor_arity hdn hm []
+      rw [keptCount_zero] at ha
+      exact ⟨tr_wf he hcx hre, wf_toListCall (E.glob _ _ hg) ha (Nat.succ_pos _)⟩
   | _, _, _, .projKey (i := i) (k := k) he _ hf _ hcls hdrop _ hd, hcx, hr => by
     cases hr with
     | proj hk hre =>
@@ -288,6 +365,16 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       cases hf with
       | head => exact hrb
       | tail _ h => cases h).1 _ List.mem_cons_self)
+  | _, _, _, _, _, .ctorArr _ _ _ hb hF _ _ _ hg, hcx, _, hr => by
+    obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
+    have hB := bindR_wf hb hcx hrl
+    cases hrb with
+    | letE hrf _ =>
+      exact hB.wrap ⟨(fieldsR_wf hF (hB.cxOk hcx) fun f hf => by
+        cases hf with
+        | head => exact hrf
+        | tail _ h => cases h).1 _ List.mem_cons_self,
+        wf_ofListCall (E.glob _ _ hg) (Nat.succ_pos _)⟩
   | _, _, q, args, _, .ctorBox (c := c) (np := np) (nf := nf) hd _ _ hb hF _ _, hcx, hlen, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
@@ -351,6 +438,26 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
         | box => rw [hg] at hs; cases hs
         | name _ => rw [hg] at hs; cases hs
       | proof => cases hs
+  | _, _, _, _, _, .casesArr (cx' := cx') _ _ hb _ hmaj _ hA hnil _ hg hm, hcx, _, hr => by
+    obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
+    have hB := bindR_wf hb hcx hrl
+    refine hB.wrap ?_
+    cases hrb with
+    | tick hrb =>
+      cases hrb with
+      | letE hrt hrbody =>
+        obtain ⟨n, hn, sfn, lvn, indn, cidxn, npn, tyn, hdn, -⟩ := hA.nil
+        rw [hn] at hnil
+        cases hnil
+        obtain ⟨m, hmT⟩ := RegT.toListCall_nil hrt
+        have ha := E.ctor_arity hdn hmT []
+        rw [keptCount_zero] at ha
+        refine ⟨wf_toListCall (E.glob _ _ hg) ha (wf_lvl (hB.refsLt _ (mem_of_getD_lvl hmaj))), ?_⟩
+        refine minorR_wf hm ((hB.cxOk hcx).extra 1)
+          (fun l hl => Nat.lt_succ_of_lt (hB.refsLt l (mem_of_getD_lvl hl))) (fun l hl => ?_) hrbody
+        simp only [List.mem_cons, List.mem_nil_iff, or_false, Option.some.injEq] at hl
+        subst hl
+        exact Nat.lt_succ_self _
   | _, _, _, _, _, .casesUnbox _ _ hb _ hmaj _ hm, hcx, _, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl

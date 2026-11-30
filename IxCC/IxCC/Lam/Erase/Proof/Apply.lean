@@ -508,6 +508,29 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
       rw [S.fire_ctor_split hd k ls (by simp; omega), ← List.map_drop, forceAll_vals,
         Sem.Result.bind_ok, S.ctorResult_con hz hs]
     · rw [hev k, Lam.eval_con, hevF k, Sem.Result.bind_ok]
+  | @ctorArr _ _ c' _ _ _ _ ind _ np nf _ _ _ f g hd hz hs hbind hfields _ hak hA hg =>
+    subst hargs hcx
+    have hlen' : xs.length = np + nf := by simpa [headArity, hd] using hlen
+    obtain ⟨m_mk, sf', lv', ind', cidx', np', ty', hm, hdm⟩ := hA.mk
+    rw [hak] at hm; cases hm
+    rw [hd] at hdm; cases hdm
+    obtain ⟨ys, hev, he', hav, _, _, hprof, _⟩ := wrap_bind (P := S.L) (n := np) hxv hbind
+      (by rw [map_fst_pair]) ls (.letE letC f (ofListCall g (.var 0)))
+    obtain ⟨vsF, hevF, hkr, hlF⟩ := fields_vars (P := S.L) hfields he' hav (by rw [hprof]; rfl)
+      (xs := xs.drop np) (wrap_varVals fun i hi _ => by simp [headReads, hd, hi])
+    have hf1 : (xs.drop np).length = 1 := by simp; omega
+    generalize hdxs : xs.drop np = fvs at hf1 hkr
+    match fvs, hf1, vsF, hlF, hevF, hkr with
+    | [l], _, [v'], _, hevF, .kept _ hv .nil =>
+      refine (S.ctorArr_cont hd hz hs hak hA hg ls ((xs.map .val).take np)
+        (ys ++ vs.reverse.map .val) hv).congr (fun k => ?_) (fun k => ?_)
+      · conv => lhs; rw [← List.take_append_drop np (xs.map Src.Slot.val)]
+        rw [S.fire_ctor_split hd k ls (by simp; omega), ← List.map_drop, hdxs, forceAll_vals,
+          Sem.Result.bind_ok]
+      · rw [hev k, Lam.eval_letE]
+        have hfe : Lam.eval S.L k (ys ++ vs.reverse.map .val) f = .ok v' := by
+          rw [eval_evalList_single, hevF k, Sem.Result.bind_ok]; rfl
+        rw [hfe, Sem.Result.bind_ok]
   | @arr _ cx' c' b _ _ lets refs ht hbind =>
     subst hargs hcx
     obtain ⟨ys, hev, he', _, hfa, hnn, _, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
@@ -584,6 +607,16 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
     rw [List.take_of_length_le (by simp)] at hfa
     exact (cases_ord_form wf hlt hres hd hk hu hna he' (by rw [hprof]; exact hag) hag hfa
       (by simpa using hlc) hl halts).congr (fun k => rfl) (fun k => hev k)
+  | @casesArr _ cx' c' r _ _ _ _ _ np _ nmin ni _ _ _ _ _ l nil cons g body' hres
+      hd hbind hk hl hai hA hnil hcons hg hbody =>
+    subst hargs hcx
+    have hlc : xs.length = np + 1 + ni + 1 + nmin := by simpa [headArity, hres, hd] using hlen
+    obtain ⟨ys, hev, he', _, hfa, _, hprof, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
+      hbind (by rw [map_fst_zipIdx _ (fun ⟨_, _⟩ => rfl), List.take_of_length_le (by simp)]) ls
+      (.tick (.letE letC (toListCall g (S.I.ctorKey nil) (cx'.lvl l)) body'))
+    rw [List.take_of_length_le (by simp)] at hfa
+    exact (cases_arr_form wf hlt hres hd hk he' (by rw [hprof]; exact hag) hag hfa
+      (by simpa using hlc) hl hai hA hnil hcons hg hbody).congr (fun k => rfl) (fun k => hev k)
   | @recr _ _ r _ _ _ _ _ np nmot nmin ni _ _ _ _ _ g argTerms
       hd hbind _ hargsR hg =>
     subst hargs hcx

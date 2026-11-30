@@ -159,6 +159,24 @@ def wrapperBody (h : Head) (q : Profile) : M Term := do
         if headReads I h i then Rel.rel else (I.params c).getD i .rel)
     return Term.lams modes (← saturated I (rec_ I) cx h q args)
 
+/-- The body of one of erasure's two array conversion loops (decision D1): `ofListLoop`
+(key `.recStar arrayMk []`) and `toListLoop` (key `.recStar listCons []`). A recursor key on a
+constructor names no `r⋆`, so these keys are free for them. -/
+def convBody (r : CId) : M Term := do
+  unless I.arrConvB do decline "erase-array" "the List and Nat pins of the array conversions" r
+  let some nil := I.known.listNil | decline "erase-array" "no List.nil pin" r
+  let some cons := I.known.listCons | decline "erase-array" "no List.cons pin" r
+  registerPin I nil
+  registerPin I cons
+  let g ← globalId (.recStar r [])
+  if I.arrayMk == some r then
+    return ofListBody g (I.ctorKey nil) (I.ctorKey cons)
+  let some z := I.known.natZero | decline "erase-array" "no Nat.zero pin" r
+  let some s := I.known.natSucc | decline "erase-array" "no Nat.succ pin" r
+  registerPin I z
+  registerPin I s
+  return toListBody g (I.ctorKey z) (I.ctorKey s) (I.ctorKey cons)
+
 /-- Erase the global of one key. -/
 def keyBody (key : Key.GKey) : M (Term × Ixon.V3.ResultMode) := do
   match key with
@@ -172,7 +190,10 @@ def keyBody (key : Key.GKey) : M (Term × Ixon.V3.ResultMode) := do
     match Term.setModes (lazyModes I c q a) body with
     | some t => return (t, I.resultContract c)
     | none => decline "erase-lazy" s!"the δ body has fewer than {a} leading λs" c
-  | .recStar r q => return (← recStarBody I r q, .shared)
+  | .recStar r q =>
+    if q.isEmpty && (I.arrayMk == some r || I.known.listCons == some r) then
+      return (← convBody I r, .shared)
+    return (← recStarBody I r q, .shared)
   | .wrapper h q => return (← wrapperBody I h q, .shared)
   | _ => decline "erase-key" s!"erasure does not make {key.render}"
 

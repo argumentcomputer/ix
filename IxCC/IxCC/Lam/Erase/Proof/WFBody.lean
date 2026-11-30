@@ -160,6 +160,44 @@ theorem wrapR_wf {h : Head} {q : Profile} {t : Term} (hw : WrapR I G h q t) (hr 
     rw [Nat.zero_add, List.length_replicate]
     exact satR_wf E hs (wrapCx_ok q _) (by simp) (RegT.lams_inv hr)
 
+omit E in
+theorem RegT.ofListBody_keys {g : GlobalId} {nilK consK : Key.CtorKey}
+    (h : RegT T (Erase.ofListBody g nilK consK)) : (∃ n, T nilK n) ∧ (∃ n, T consK n) := by
+  unfold Erase.ofListBody ofListCase at h
+  cases RegT.lams_inv h with
+  | case _ hk _ _ =>
+    exact ⟨hk _ _ _ List.mem_cons_self, hk _ _ _ (List.mem_cons_of_mem _ List.mem_cons_self)⟩
+
+omit E in
+theorem RegT.toListBody_keys {g : GlobalId} {zeroK succK consK : Key.CtorKey}
+    (h : RegT T (Erase.toListBody g zeroK succK consK)) :
+    (∃ n, T zeroK n) ∧ (∃ n, T succK n) ∧ (∃ n, T consK n) := by
+  unfold Erase.toListBody toListCase at h
+  cases RegT.lams_inv h with
+  | case _ hk hb _ =>
+    refine ⟨hk _ _ _ List.mem_cons_self, hk _ _ _ (List.mem_cons_of_mem _ List.mem_cons_self), ?_⟩
+    have h2 := hb _ _ _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    unfold Term.apps at h2
+    simp only [List.foldl] at h2
+    cases h2 with
+    | app _ h3 =>
+      cases h3 with
+      | con hc _ => exact hc
+
+omit E in
+theorem keptCount_two {c : CId} (h0 : I.kept c [] 0 = true) (h1 : I.kept c [] 1 = true) :
+    I.keptCount c [] 2 = 2 := by
+  show ((List.range 2).filter (I.kept c [])).length = 2
+  rw [show List.range 2 = [0, 1] from rfl, List.filter_cons_of_pos h0, List.filter_cons_of_pos h1,
+    List.filter_nil]
+  all_goals rfl
+
+omit E in
+theorem keptCount_one {c : CId} (h0 : I.kept c [] 0 = true) : I.keptCount c [] 1 = 1 := by
+  show ((List.range 1).filter (I.kept c [])).length = 1
+  rw [show List.range 1 = [0] from rfl, List.filter_cons_of_pos h0, List.filter_nil]
+  all_goals rfl
+
 /-- **Every erased body is closed and well formed.** -/
 theorem bodyR_wf {key : Key.GKey} {t : Term} (h : BodyR I G key t) (hr : RegT T t) :
     Term.WF S 0 t := by
@@ -169,6 +207,38 @@ theorem bodyR_wf {key : Key.GKey} {t : Term} (h : BodyR I G key t) (hr : RegT T 
     exact wf_setModes hs (tr_wf E ht (cxOk_nil _ 0 []) (RegT.setModes_inv hs hr))
   | recStar h => exact recStarR_wf E h hr
   | wrapper h => exact wrapR_wf E h hr
+  | ofList _ hA hnil hcons hg =>
+    obtain ⟨n, hn, sfn, lvn, indn, cidxn, npn, tyn, hdn, -⟩ := hA.nil
+    obtain ⟨c, hc, ⟨sfc, lvc, indc, cidxc, npc, tyc, hdc, -⟩, hk0, hk1, -⟩ := hA.cons
+    rw [hn] at hnil
+    cases hnil
+    rw [hc] at hcons
+    cases hcons
+    obtain ⟨⟨mn, hmn⟩, ⟨mc, hmc⟩⟩ := RegT.ofListBody_keys hr
+    have han := E.ctor_arity hdn hmn []
+    rw [keptCount_zero] at han
+    have hac := E.ctor_arity hdc hmc []
+    rw [keptCount_two hk0 hk1] at hac
+    exact wf_ofListBody (E.glob _ _ hg) han hac (hA.keys _ _ hn hc)
+  | toList hc _ hA hz hs hg =>
+    obtain ⟨c, hc', ⟨sfc, lvc, indc, cidxc, npc, tyc, hdc, -⟩, hk0, hk1, -⟩ := hA.cons
+    rw [hc] at hc'
+    cases hc'
+    obtain ⟨z, s, hz', hs', hzs, hks⟩ := hA.nat
+    rw [hz] at hz'
+    cases hz'
+    rw [hs] at hs'
+    cases hs'
+    obtain ⟨sfz, lvz, Nz, cidxz, tyz, hdz⟩ := E.wf.zeroPin hz
+    obtain ⟨sfs, lvs, Ns, cidxs, tys, hds⟩ := E.wf.succPin hs
+    obtain ⟨⟨mz, hmz⟩, ⟨ms, hms⟩, ⟨mc, hmc⟩⟩ := RegT.toListBody_keys hr
+    have haz := E.ctor_arity hdz hmz []
+    rw [keptCount_zero] at haz
+    have has := E.ctor_arity hds hms []
+    rw [keptCount_one hks] at has
+    have hac := E.ctor_arity hdc hmc []
+    rw [keptCount_two hk0 hk1] at hac
+    exact wf_toListBody (E.glob _ _ hg) haz has hac hzs
 
 end
 

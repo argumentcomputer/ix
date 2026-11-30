@@ -278,4 +278,57 @@ structure ProgWF (I : Input) : Prop where
   decIsTrue : ∀ {c : CId}, I.known.decIsTrue = some c →
     ∃ sf lv D np nf ty, I.decl? c = some (.ctor sf lv D 1 np nf ty)
 
+section Conv
+
+variable {I : Input}
+
+/-- `boxedCtorB` decides `BoxedCtor`. -/
+theorem boxedCtor_of_B {c : CId} {nf : Nat} (h : I.boxedCtorB c nf = true) : BoxedCtor I c nf := by
+  unfold Input.boxedCtorB at h
+  split at h
+  · next sf lv ind cidx np nf' ty hd =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, hu⟩ := h
+    exact ⟨sf, lv, ind, cidx, np, ty, hd, hu⟩
+  · cases h
+
+/-- `arrConvB` decides `ArrConv`. -/
+theorem arrConv_of_B (h : I.arrConvB = true) : ArrConv I := by
+  unfold Input.arrConvB at h
+  split at h
+  · next m n c z s hm hn hc hz hs =>
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hmk, hn0⟩, hc2⟩, hk0⟩, hk1⟩, hkey⟩, hnat⟩, hmc⟩, hks⟩ := h
+    have hind : ∀ {m' sf lv ind cidx np nf ty}, I.arrayMk = some m' →
+        I.decl? m' = some (.ctor sf lv ind cidx np nf ty) →
+        I.ctorsOf ind = [m'] ∧ I.known.nat ≠ some ind := by
+      intro m' sf lv ind cidx np nf ty hm' hd
+      rw [hm] at hm'
+      cases hm'
+      rw [hd] at hmk
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hmk
+      exact ⟨hmk.1.2, hmk.2⟩
+    refine ⟨?_, ⟨n, hn, boxedCtor_of_B hn0⟩, ⟨c, hc, boxedCtor_of_B hc2, hk0, hk1, ?_⟩, ?_,
+      ⟨z, s, hz, hs, hnat, hks⟩, hind⟩
+    · split at hmk
+      · next sf lv ind cidx np nf ty hd =>
+        have hnf : nf = 1 := by
+          simp only [Bool.and_eq_true, beq_iff_eq] at hmk
+          exact hmk.1.1
+        subst hnf
+        exact ⟨m, sf, lv, ind, cidx, np, ty, hm, hd⟩
+      · cases hmk
+    · rw [hm]
+      intro e
+      exact hmc (Option.some.inj e)
+    · intro n' c' hn' hc'
+      rw [hn] at hn'
+      rw [hc] at hc'
+      cases hn'
+      cases hc'
+      exact hkey
+  · cases h
+
+end Conv
+
 end IxCC.Lam.Erase.Proof

@@ -269,6 +269,28 @@ def arrTowerB : Src.ArrFamily → Bool
   | .array => I.arrayMk.any I.isCtorB
   | .byteArray => I.arrayMk.any I.isCtorB && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
 
+/-- Constructor `c` has `nf` fields and its inductive does not unbox. -/
+def boxedCtorB (c : CId) (nf : Nat) : Bool :=
+  match I.decl? c with
+  | some (.ctor _ _ ind _ _ nf' _) => nf' == nf && I.unbox? ind [] == none
+  | _ => false
+
+/-- **What erasure checks before it emits an array conversion** (`Array.mk`, `Array.toList`,
+`Array.casesOn`; decision D1): the pinned `List.nil` and `List.cons` are constructors with 0 and 2
+fields whose inductives do not unbox, `Array.mk` is the one constructor (one field) of an inductive
+other than the pinned `Nat`, `List.cons` keeps both fields, the two have different keys and
+`List.cons` is not the pinned `Array.mk`, and the pinned `Nat` constructors (the `toList` loop
+cases on its index) have different keys, `Nat.succ` keeping its field. -/
+def arrConvB : Bool :=
+  match I.arrayMk, I.known.listNil, I.known.listCons, I.known.natZero, I.known.natSucc with
+  | some m, some n, some c, some z, some s =>
+    (match I.decl? m with
+      | some (.ctor _ _ ind _ _ nf _) => nf == 1 && I.ctorsOf ind == [m] && I.known.nat != some ind
+      | _ => false) &&
+    I.boxedCtorB n 0 && I.boxedCtorB c 2 && I.kept c [] 0 && I.kept c [] 1 &&
+      I.ctorKey n != I.ctorKey c && I.ctorKey z != I.ctorKey s && m != c && I.kept s [] 0
+  | _, _, _, _, _ => false
+
 end Input
 
 end IxCC.Lam.Erase

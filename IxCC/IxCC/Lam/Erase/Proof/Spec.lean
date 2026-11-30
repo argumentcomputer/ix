@@ -78,6 +78,28 @@ def ArrTower : Src.ArrFamily → Prop
       I.decl? m = some (.ctor sf lv ind cidx np nf ty)) ∧
       ∃ bm, I.known.byteArrayMk = some bm ∧ UnboxesAt0 I bm 1
 
+/-- Constructor `c` has `nf` fields and its inductive does not unbox. -/
+def BoxedCtor (c : CId) (nf : Nat) : Prop :=
+  ∃ sf lv ind cidx np ty, I.decl? c = some (.ctor sf lv ind cidx np nf ty) ∧ I.unbox? ind [] = none
+
+/-- **The facts an array conversion needs** (decision D1; erasure decides them,
+`Input.arrConvB`): `Array.mk` is a constructor of one field, the only one of its inductive, which
+is not the pinned `Nat`; `List.nil` and `List.cons` are constructors with 0 and 2 fields whose
+inductives do not unbox, `List.cons` keeps both fields and is not `Array.mk`; the `List` keys
+differ, and so do the `Nat` keys (the `toList` loop cases on its index). -/
+structure ArrConv : Prop where
+  intro ::
+  mk : ∃ m sf lv ind cidx np ty, I.arrayMk = some m ∧
+    I.decl? m = some (.ctor sf lv ind cidx np 1 ty)
+  nil : ∃ n, I.known.listNil = some n ∧ BoxedCtor I n 0
+  cons : ∃ c, I.known.listCons = some c ∧ BoxedCtor I c 2 ∧ I.kept c [] 0 = true ∧
+    I.kept c [] 1 = true ∧ I.arrayMk ≠ some c
+  keys : ∀ n c, I.known.listNil = some n → I.known.listCons = some c → I.ctorKey n ≠ I.ctorKey c
+  nat : ∃ z s, I.known.natZero = some z ∧ I.known.natSucc = some s ∧ I.ctorKey z ≠ I.ctorKey s ∧
+    I.kept s [] 0 = true
+  ind : ∀ {m sf lv ind cidx np nf ty}, I.arrayMk = some m →
+    I.decl? m = some (.ctor sf lv ind cidx np nf ty) → I.ctorsOf ind = [m] ∧ I.known.nat ≠ some ind
+
 /-- A wrapper's argument class for position `i` (`wrapperBody`). -/
 def wrapClass (h : Head) (c : CId) (i : Nat) : Src.Rel :=
   if headReads I h i then .rel else (I.params c).getD i .rel
@@ -120,6 +142,13 @@ inductive TR : Cx → Src.Term → Term → Prop
       cls.dropP [] = false → I.unbox? s [] = none →
       I.decl? k = some (.ctor sf lv ind cidx np nf ty) →
       TR cx (.proj s i e) (.proj (I.ctorKey k) (I.rank k [] i) e')
+  /-- `Array.toList e` (decision D1): `e`'s array converted to its `List` by `toListLoop`. -/
+  | projArr {cx : Cx} {s : Nat} {e : Src.Term} {e' : Term} {k nil cons : CId}
+      {fields : List Src.Relevance.FieldClass} {g : GlobalId} :
+      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → I.arrayMk = some k →
+      ArrConv I → I.known.listNil = some nil → I.known.listCons = some cons →
+      G (.recStar cons []) g →
+      TR cx (.proj s 0 e) (.letE letC e' (toListCall g (I.ctorKey nil) (.var 0)))
   /-- A spine whose head is not a constant: the head, then its arguments. -/
   | app {cx : Cx} {head : Src.Term} {args : List Src.Term.Arg} {h' : Term}
       {args' : List (Term × Mode)} :
@@ -252,6 +281,16 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       FieldsR cx cx' c q 0 (args.drop np) fields → I.unbox? ind q = none →
       I.arrayMk ≠ some c →
       SatR cx (.ctor c) q args (wrapLets lets (.con (I.ctorKey c) fields))
+  /-- `Array.mk α l` (decision D1): the list, then its conversion by `ofListLoop`. -/
+  | ctorArr {cx cx' : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
+      {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term}
+      {lets : List Term} {refs : List Ref} {f : Term} {g : GlobalId} :
+      I.decl? c = some (.ctor sf lv ind cidx np nf ty) → I.known.natZero ≠ some c →
+      I.known.natSucc ≠ some c →
+      BindR cx ((args.take np).map (·, false)) lets refs cx' →
+      FieldsR cx cx' c q 0 (args.drop np) [f] → I.unbox? ind q = none →
+      I.arrayMk = some c → ArrConv I → G (.recStar c []) g →
+      SatR cx (.ctor c) q args (wrapLets lets (.letE letC f (ofListCall g (.var 0))))
   | quotMk {cx cx' : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
       {lets : List Term} {refs : List Ref} {e : Term} :
       BindR cx (args.map (·, false)) lets refs cx' → RefR cx' (refs.getD 2 .box) e →
@@ -303,6 +342,21 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.unbox? ind q = none → I.arrInd? ≠ some ind →
       AltsR cx' r q ind refs (np + 1 + ni + 1) 0 rules alts →
       SatR cx (.cases c) q args (wrapLets lets (.tick (.case (cx'.lvl l) alts none)))
+  /-- `Array.casesOn` (decision D1): ι, the array's `List` by `toListLoop`, then the only minor
+  applied to it. -/
+  | casesArr {cx cx' : Cx} {c r : CId} {q : Profile} {args : List Src.Term.Arg}
+      {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Src.Rule}
+      {ty : Src.Term} {lets : List Term} {refs : List Ref} {l : Nat} {nil cons : CId}
+      {g : GlobalId} {body : Term} :
+      I.resolve.get? c = some (.case r) →
+      I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
+      BindR cx (args.zipIdx.map fun (a, i) => (a, decide (np + 1 + ni + 1 ≤ i))) lets refs cx' →
+      I.kindAt r q = some .ordinary → refs.getD (np + 1 + ni) .box = .lvl l →
+      I.arrInd? = some ind → ArrConv I → I.known.listNil = some nil →
+      I.known.listCons = some cons → G (.recStar cons []) g →
+      MinorR (cx'.extra 1) (refs.getD (np + 1 + ni + 1 + 0) .box) [some cx'.depth] body →
+      SatR cx (.cases c) q args
+        (wrapLets lets (.tick (.letE letC (toListCall g (I.ctorKey nil) (cx'.lvl l)) body)))
   | recr {cx cx' : Cx} {r : CId} {q : Profile} {args : List Src.Term.Arg}
       {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Src.Rule}
       {ty : Src.Term} {lets : List Term} {refs : List Ref} {g : GlobalId}
@@ -526,6 +580,16 @@ inductive BodyR : Key.GKey → Term → Prop
       BodyR (.byName c q) body
   | recStar {r : CId} {q : Profile} {body : Term} : RecStarR I G r q body → BodyR (.recStar r q) body
   | wrapper {h : Head} {q : Profile} {body : Term} : WrapR I G h q body → BodyR (.wrapper h q) body
+  /-- `ofListLoop` (decision D1), at a recursor key on `Array.mk`. -/
+  | ofList {c nil cons : CId} {g : GlobalId} :
+      I.arrayMk = some c → ArrConv I → I.known.listNil = some nil →
+      I.known.listCons = some cons → G (.recStar c []) g →
+      BodyR (.recStar c []) (ofListBody g (I.ctorKey nil) (I.ctorKey cons))
+  /-- `toListLoop` (decision D1), at a recursor key on `List.cons`. -/
+  | toList {c z s : CId} {g : GlobalId} :
+      I.known.listCons = some c → I.arrayMk ≠ some c → ArrConv I →
+      I.known.natZero = some z → I.known.natSucc = some s → G (.recStar c []) g →
+      BodyR (.recStar c []) (toListBody g (I.ctorKey z) (I.ctorKey s) (I.ctorKey c))
 
 /-- Every global `G` names has the key it is named by and a body so related. -/
 def ProgR (L : Program) : Prop :=

@@ -273,6 +273,11 @@ def registerBool : M Unit := do
     if let some c := c then
       if let some (.ctor _ _ _ cidx _ _ _) := I.decl? c then registerCtor c cidx 0
 
+/-- Register a pinned constructor's row: the `List` and `Nat` keys of the array conversions. -/
+def registerPin (c : CId) : M Unit := do
+  if let some (.ctor _ _ _ cidx _ nf _) := I.decl? c then
+    registerCtor (I.alias c) cidx (I.keptCount c [] nf)
+
 end
 
 /-! ## Array conversions
@@ -384,7 +389,14 @@ def ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) : M Te
     | _ => decline "erase-S2" s!"unboxed {ind} with {fields.length} kept fields" c
   | none =>
     if I.arrayMk == some c then
-      decline "erase-array" "Array.mk: the conversion to an array value is not wired yet" c
+      -- `Array.mk α l` (decision D1): the list `l`, then its conversion to one array value.
+      unless I.arrConvB do
+        decline "erase-array" "Array.mk: the List and Nat pins of its conversion" c
+      match fields with
+      | [f] =>
+        let g ← globalId (.recStar c [])
+        return wrapLets lets (.letE letC f (ofListCall g (.var 0)))
+      | _ => decline "erase-array" "Array.mk without its one kept field" c
     registerCtor (I.alias c) cidx (I.keptCount c q nf)
     return wrapLets lets (.con (I.ctorKey c) fields)
 
@@ -427,7 +439,17 @@ def casesForm (cx : Cx) (key r : CId) (q : Profile) (args : List Src.Term.Arg) :
           if i == j then major.level? else none
         return wrapLets lets (.tick (← minorApp rec cx' (minor 0) fields))
       if I.arrInd? == some ind then
-        decline "erase-array" "Array.casesOn: the conversion to a List is not wired yet" r
+        -- `Array.casesOn`: ι, then the only minor applied to the array's `List`.
+        unless I.arrConvB do
+          decline "erase-array" "Array.casesOn: the List and Nat pins of its conversion" r
+        let some nil := I.known.listNil | decline "erase-array" "no List.nil pin" r
+        let some cons := I.known.listCons | decline "erase-array" "no List.cons pin" r
+        let some l := major.level? | decline "erase-C4" "an Array.casesOn major by name" r
+        registerPin I nil
+        let g ← globalId (.recStar cons [])
+        let body ← minorApp rec (cx'.extra 1) (minor 0) [some cx'.depth]
+        return wrapLets lets
+          (.tick (.letE letC (toListCall g (I.ctorKey nil) (cx'.lvl l)) body))
       let scrut ← refTerm rec cx' major
       let alts ← (rules.zipIdx).mapM fun (rule, j) => do
         let (k, arity, fields) ← ruleAlt I r q cx'.depth ind j rule
@@ -624,7 +646,15 @@ def projForm (cx : Cx) (s i : Nat) (e : Src.Term) : M Term := do
   let [k] := I.ctorsOf s | decline "erase-proj" s!"projection out of {s}, not a structure" s
   let some fields := I.fields? k | decline "erase-record" "a structure without field classes" k
   if I.arrayMk == some k then
-    decline "erase-array" "Array.toList: the conversion to a List is not wired yet" k
+    -- `Array.toList a` (decision D1): the conversion of the array to its `List`.
+    unless I.arrConvB do
+      decline "erase-array" "Array.toList: the List and Nat pins of its conversion" k
+    unless i == 0 do decline "erase-proj" s!"projection of field {i} of Array" s
+    let some nil := I.known.listNil | decline "erase-array" "no List.nil pin" k
+    let some cons := I.known.listCons | decline "erase-array" "no List.cons pin" k
+    registerPin I nil
+    let g ← globalId (.recStar cons [])
+    return .letE letC e' (toListCall g (I.ctorKey nil) (.var 0))
   let some cls := fields[i]? | decline "erase-proj" s!"projection of field {i} beyond the fields" s
   if cls.dropP [] then return .letE letC e' .box
   if (I.unbox? s []).isSome then return e'

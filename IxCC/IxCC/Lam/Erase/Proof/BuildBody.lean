@@ -271,6 +271,37 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     exact Sound.bind (sound_saturated (recSound_rec_ I) _ _ q _) fun t =>
       Sound.pure fun _ hs => .other (.inr (.inr (.inr (.inr (.inl rfl))))) (Head.opt_eq_of_beq hh) hs
 
+/-- The body of a conversion loop meets `BodyR` (decision D1): `ofListLoop` at `Array.mk`'s
+key, `toListLoop` at `List.cons`'s. -/
+theorem sound_convBody (r : CId) (hr : I.arrayMk = some r ∨ I.known.listCons = some r) :
+    Sound (convBody I r) fun t G => BodyR I G (.recStar r []) t := by
+  unfold convBody
+  dsimp only
+  refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+  split
+  · next nil hnil =>
+    split
+    · next cons hcons =>
+      refine Sound.bind (sound_registerPin I nil) fun _ => Sound.bind (sound_registerPin I cons)
+        fun _ => Sound.bind (sound_globalId _) fun g => ?_
+      refine Sound.ite (fun ha => ?_) fun ha => ?_
+      · have hk : I.arrayMk = some r := by simpa using ha
+        exact Sound.pure fun _ hg _ _ => .ofList hk (arrConv_of_B hc) hnil hcons hg
+      · have hk : I.arrayMk ≠ some r := by simpa using ha
+        have hcr : I.known.listCons = some r := hr.resolve_left hk
+        rw [hcons] at hcr
+        cases hcr
+        split
+        · next z hz =>
+          split
+          · next s hs =>
+            exact Sound.bind (sound_registerPin I z) fun _ => Sound.bind (sound_registerPin I s)
+              fun _ => Sound.pure fun _ _ _ hg _ _ => .toList hcons hk (arrConv_of_B hc) hz hs hg
+          · exact Sound.decline
+        · exact Sound.decline
+    · exact Sound.decline
+  · exact Sound.decline
+
 theorem sound_keyBody (key : Key.GKey) :
     Sound (keyBody I key) fun t G => BodyR I G key t.1 := by
   unfold keyBody
@@ -297,7 +328,12 @@ theorem sound_keyBody (key : Key.GKey) :
       · exact Sound.decline
     · exact Sound.decline
   · next r q =>
-    exact Sound.bind (sound_recStarBody I r q) fun body => Sound.pure fun _ h => .recStar h
+    refine Sound.ite (fun hcv => ?_) fun _ =>
+      Sound.bind (sound_recStarBody I r q) fun body => Sound.pure fun _ h => .recStar h
+    simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.or_eq_true, beq_iff_eq] at hcv
+    obtain ⟨rfl, hr⟩ := hcv
+    exact Sound.bind (sound_convBody I r hr)
+      fun body => Sound.pure fun _ h => h
   · next h q =>
     exact Sound.bind (sound_wrapperBody I h q) fun body => Sound.pure fun _ hw => .wrapper hw
   · exact Sound.decline

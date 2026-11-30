@@ -151,6 +151,88 @@ theorem reg_ruleAlt (I : Input) (r : CId) (q : Profile) (base : Nat) (ind : CId)
 
 /-! ## Saturated forms -/
 
+/-! ## Array conversions -/
+
+/-- `registerPin` leaves a row for its constructor. -/
+theorem csound_registerPin (I : Input) (k : CId) :
+    CSound I (registerPin I k) fun _ T => HasRow I k T := by
+  unfold registerPin
+  split
+  · next sf lv ind cidx np nf ty hd =>
+    exact (csound_registerCtor I (I.alias k) cidx (I.keptCount k [] nf)
+      ⟨k, sf, lv, ind, cidx, np, nf, ty, hd, rfl, rfl⟩).imp fun _ T h _ _ _ _ _ _ _ _ => ⟨_, h⟩
+  · next hnot =>
+    exact CSound.pure fun T sf lv ind cidx np nf ty hd => absurd hd (hnot sf lv ind cidx np nf ty)
+
+theorem RegT.ofListCall {T : CTab} (g : GlobalId) (i : Nat) :
+    RegT T (Erase.ofListCall g (.var i)) := by
+  unfold Erase.ofListCall
+  refine RegT.apps (.glob g) fun a ha => ?_
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+  rcases ha with rfl | rfl
+  · exact .var _
+  · exact .prim fun b hb => by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hb
+      subst hb
+      exact .lit _
+
+theorem RegT.toListCall {T : CTab} (g : GlobalId) {nilK : Key.CtorKey} (hn : ∃ n, T nilK n)
+    (i : Nat) : RegT T (Erase.toListCall g nilK (.var i)) := by
+  unfold Erase.toListCall
+  refine RegT.apps (.glob g) fun a ha => ?_
+  simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+  rcases ha with rfl | rfl | rfl
+  · exact .var _
+  · exact .prim fun b hb => by
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hb
+      subst hb
+      exact .var _
+  · exact .con hn fun b hb => by cases hb
+
+theorem RegT.ofListBody {T : CTab} (g : GlobalId) {nilK consK : Key.CtorKey}
+    (hn : ∃ n, T nilK n) (hc : ∃ n, T consK n) : RegT T (Erase.ofListBody g nilK consK) := by
+  unfold Erase.ofListBody Erase.ofListCase
+  refine RegT.lams (.case (.var _) (fun k n b hm => ?_) (fun k n b hm => ?_) fun t ht => by cases ht)
+  · simp only [List.mem_cons, List.mem_nil_iff, or_false, Alt.mk.injEq] at hm
+    rcases hm with ⟨rfl, -, -⟩ | ⟨rfl, -, -⟩
+    · exact hn
+    · exact hc
+  · simp only [List.mem_cons, List.mem_nil_iff, or_false, Alt.mk.injEq] at hm
+    rcases hm with ⟨-, -, rfl⟩ | ⟨-, -, rfl⟩
+    · exact .var _
+    · refine RegT.apps (.glob g) fun a ha => ?_
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+      rcases ha with rfl | rfl
+      · exact .var _
+      · exact .prim fun b hb => by
+          simp only [List.mem_cons, List.mem_nil_iff, or_false] at hb
+          rcases hb with rfl | rfl <;> exact .var _
+
+theorem RegT.toListBody {T : CTab} (g : GlobalId) {zeroK succK consK : Key.CtorKey}
+    (hz : ∃ n, T zeroK n) (hs : ∃ n, T succK n) (hc : ∃ n, T consK n) :
+    RegT T (Erase.toListBody g zeroK succK consK) := by
+  unfold Erase.toListBody Erase.toListCase
+  refine RegT.lams (.case (.var _) (fun k n b hm => ?_) (fun k n b hm => ?_) fun t ht => by cases ht)
+  · simp only [List.mem_cons, List.mem_nil_iff, or_false, Alt.mk.injEq] at hm
+    rcases hm with ⟨rfl, -, -⟩ | ⟨rfl, -, -⟩
+    · exact hz
+    · exact hs
+  · simp only [List.mem_cons, List.mem_nil_iff, or_false, Alt.mk.injEq] at hm
+    rcases hm with ⟨-, -, rfl⟩ | ⟨-, -, rfl⟩
+    · exact .var _
+    · refine RegT.apps (.glob g) fun a ha => ?_
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+      rcases ha with rfl | rfl | rfl
+      · exact .var _
+      · exact .var _
+      · refine .con hc fun b hb => ?_
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hb
+        rcases hb with rfl | rfl
+        · exact .prim fun d hd => by
+            simp only [List.mem_cons, List.mem_nil_iff, or_false] at hd
+            rcases hd with rfl | rfl <;> exact .var _
+        · exact .var _
+
 section Forms
 
 variable {I : Input} {rec : Rec} (hrec : RecReg I rec)
@@ -237,10 +319,17 @@ theorem reg_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg
             · next f =>
               exact CSound.pure fun _ hF hb => RegT.wrapLets hb (hF f List.mem_cons_self)
             · exact CSound.decline
-          · refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
-            exact CSound.bind (csound_registerCtor I _ _ _
-              ⟨c, sf, lv, ind, cidx, np, nf, ty, hd, rfl, Input.keptCount_prof I _ _ _⟩)
-              fun _ => CSound.pure fun _ hk hF hb => RegT.wrapLets hb (.con ⟨_, hk⟩ hF)
+          · refine CSound.ite (fun _ => ?_) fun _ => ?_
+            · refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
+              split
+              · next f =>
+                exact CSound.bind (csound_globalId I _) fun g =>
+                  CSound.pure fun _ _ hF hb => RegT.wrapLets hb
+                    (.letE (hF f List.mem_cons_self) (RegT.ofListCall g 0))
+              · exact CSound.decline
+            · exact CSound.bind (csound_registerCtor I _ _ _
+                ⟨c, sf, lv, ind, cidx, np, nf, ty, hd, rfl, Input.keptCount_prof I _ _ _⟩)
+                fun _ => CSound.pure fun _ hk hF hb => RegT.wrapLets hb (.con ⟨_, hk⟩ hF)
   · exact CSound.decline
 
 theorem reg_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.Arg) :
@@ -261,7 +350,35 @@ theorem reg_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.
       · split
         · exact CSound.bind (reg_minorApp hrec cx' _ _) fun body =>
             CSound.pure fun _ hm hb => RegT.wrapLets hb (.tick hm)
-        · refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
+        · refine CSound.ite (fun _ => ?_) fun _ => ?_
+          · refine CSound.ite (fun hc => ?_) fun _ => CSound.decline_bind
+            obtain ⟨n, hn, sfn, lvn, indn, cidxn, npn, tyn, hdn, -⟩ := (arrConv_of_B hc).nil
+            split
+            · next nil hnil =>
+              rw [hn] at hnil
+              cases hnil
+              split
+              · next cons hcons =>
+                split
+                · next l hl =>
+                  exact CSound.bind (csound_registerPin I _) fun _ =>
+                    CSound.bind (csound_globalId I _) fun g =>
+                      CSound.bind (reg_minorApp hrec _ _ _) fun body =>
+                        CSound.pure fun _ hm _ hr hb => RegT.wrapLets hb
+                          (.tick (.letE (RegT.apps (.glob g) (by
+                            intro a ha
+                            simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+                            rcases ha with rfl | rfl | rfl
+                            · exact .var _
+                            · exact .prim fun b hb => by
+                                simp only [List.mem_cons, List.mem_nil_iff, or_false] at hb
+                                subst hb
+                                exact .var _
+                            · exact .con (hr sfn lvn indn cidxn npn 0 tyn hdn) fun b hb => by
+                                cases hb)) hm))
+                · exact CSound.decline
+              · exact CSound.decline
+            · exact CSound.decline
           refine CSound.bind (reg_refTerm hrec cx' _) fun scrut =>
             CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
               CSound.bind (CSound.pure (R := fun b _ => b = (scrut.case alts none).tick)
@@ -411,7 +528,22 @@ theorem reg_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
   · next k hk =>
     split
     · next fields hf =>
-      refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
+      refine CSound.ite (fun _ => ?_) fun _ => ?_
+      · refine CSound.ite (fun hc => ?_) fun _ => CSound.decline_bind
+        refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
+        obtain ⟨n, hn, sfn, lvn, indn, cidxn, npn, tyn, hdn, -⟩ := (arrConv_of_B hc).nil
+        split
+        · next nil hnil =>
+          rw [hn] at hnil
+          cases hnil
+          split
+          · next cons hcons =>
+            exact CSound.bind (csound_registerPin I _) fun _ =>
+              CSound.bind (csound_globalId I _) fun g =>
+                CSound.pure fun _ _ hr he =>
+                  .letE he (RegT.toListCall g (hr sfn lvn indn cidxn npn 0 tyn hdn) 0)
+          · exact CSound.decline
+        · exact CSound.decline
       split
       · next cls hcls =>
         refine CSound.ite (fun _ => CSound.pure fun _ he => .letE he .box) fun _ => ?_

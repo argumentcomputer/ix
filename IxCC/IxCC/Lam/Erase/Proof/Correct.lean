@@ -33,8 +33,10 @@ theorem erase_correct {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progra
           Sim (VR (Input.ofProgram p ch) G) id (fun k => Src.run p k c xs)
             (fun k => Lam.run L k g xs'))
       (p.roots.map (·.2)) L.roots := by
-  obtain ⟨G, hprog, hknown, hsucc, hroots⟩ := erase_spec h
-  let S : Setting := ⟨p, ch, L, G, hprog, hknown, hsucc⟩
+  obtain ⟨s, -, -, hprog, hknown, hsucc, hroots⟩ := erase_spec_run h
+  let G : Key.GKey → GlobalId → Prop := fun key g => keyOf s key = some g
+  let S : Setting := ⟨p, ch, L, G, hprog, hknown, hsucc,
+    fun _ _ _ h1 h2 => Option.some.inj (h1.symm.trans h2)⟩
   exact ⟨G, Forall2.imp (fun c g hr xs xs' hx =>
     Setting.run_correct (S := S) (erase_progWF h) hr hx) hroots⟩
 

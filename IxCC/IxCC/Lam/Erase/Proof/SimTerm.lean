@@ -89,6 +89,11 @@ theorem tr_sim : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR S.I S.G cx t t' �
     exact (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun _ => ClockMono.const _) (tr_sim hte he hag)
       fun v v' hv => proj_key_cont wf hk hna hu hkept hv).congr
       (fun k => Src.eval_proj S.p k ls ρ s i _) (fun k => S.eval_proj_key k ρ' _ _ _)
+  | _, _, _, .projArr (s := s) (k := k) (nil := nil) (cons := cons) (g := g) hte hk _ hak hA hnil
+      hcons hg, ρ, ρ', ls, he, hag =>
+    (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun _ => Lam.eval_mono S.L _ _) (tr_sim hte he hag)
+      fun v v' hv => proj_arr_cont hk hak hA hnil hcons hg ρ' hv).congr
+      (fun k => Src.eval_proj S.p k ls ρ s 0 _) (fun k => Lam.eval_letE S.L k ρ' _ _ _)
   | _, _, _, .app _ _ hh ha, ρ, ρ', ls, he, hag =>
     (SimUpTo.bind (Lam.eval_mono S.L _ _) (fun f => Lam.applyArgs_mono S.L _ f _)
       (tr_sim hh he hag) fun f f' hf => args_sim ha he hag hf).congr
@@ -455,6 +460,42 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
         (fun _ => S.ctorResult_con hz hs ls' pss fvs) (fun _ => rfl)
     · rw [Sem.Result.bind_assoc]
       exact Sem.Result.bind_congr _ fun fss => S.fire_ctor_split hd k ls' hpl fss
+  | _, _, _, _, _, .ctorArr (c := c) (args := args) (np := np) (nf := nf) (f := f) (g := g)
+      hd hz hs hbind hfields _ hak hA hg, _, _, hlen, ρ, ρ', ls, ls', he, hag, _ => by
+    have hlen' : args.length = np + nf := by simpa [headArity, hd] using hlen
+    obtain ⟨m_mk, sf', lv', ind', cidx', np', ty', hm, hdm⟩ := hA.mk
+    rw [hak] at hm; cases hm
+    rw [hd] at hdm; cases hdm
+    refine (bind_sim hbind he hag
+      (K := fun pss k => (Src.slotsOf S.p k ls ρ (args.drop np)).bind fun fss =>
+        Src.fire S.p k (.ctor c) ls' (pss ++ fss))
+      (X := .letE letC f (ofListCall g (.var 0))) fun pss ys hrs he' => ?_).congr
+      (fun k => by rw [map_fst_pair]; exact slotsOf_split S.p k ls ρ args np _) (fun k => rfl)
+    have hpl : pss.length = np := by
+      rw [← hrs.length, hbind.refs_length]; simp; omega
+    refine (SimUpTo.bind (d := fun fvs _ => Src.ctorResult S.p c ls' pss fvs)
+      (d' := fun vs k => match vs with
+        | [v'] => Lam.eval S.L k (.val v' :: (ys ++ ρ')) (ofListCall g (.var 0))
+        | _ => .stuck)
+      (Lam.evalList_mono S.L _ _)
+      (fun vs => by
+        cases vs with
+        | nil => exact ClockMono.const _
+        | cons v' tl =>
+          cases tl with
+          | nil => exact Lam.eval_mono S.L _ _
+          | cons _ _ => exact ClockMono.const _)
+      (fields_sim hfields he' hag (by rw [hbind.cx_eq]; rfl)) fun fvs vs hr => ?_).congr
+      (fun k => ?_) (fun k => ?_)
+    · obtain ⟨hkr, hl1, hl2⟩ := hr
+      have hf1 : fvs.length = 1 := by rw [hl1, List.length_drop, hlen']; omega
+      match fvs, hf1, vs, hl2, hkr with
+      | [l], _, [v'], _, .kept _ hv .nil =>
+        exact S.ctorArr_cont hd hz hs hak hA hg ls' pss (ys ++ ρ') hv
+    · rw [Sem.Result.bind_assoc]
+      exact Sem.Result.bind_congr _ fun fss => S.fire_ctor_split hd k ls' hpl fss
+    · rw [Lam.eval_letE, Lam.evalList_cons, Lam.evalList_nil, Sem.Result.bind_assoc]
+      exact Sem.Result.bind_congr _ fun v' => by simp [Sem.Result.bind_ok]
   | _, _, _, _, _, .quotMk (c := c) (args := args) (e := e) hbind hre, _, hh, hlen, ρ, ρ', ls,
       ls', he, hag, _ => by
     obtain ⟨lv, ty, hq⟩ := S.headOf_quotMk hh
@@ -542,6 +583,17 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       rw [← hrs.length, hbind.refs_length]; simpa [headArity, hres, hd] using hlen
     exact cases_ord_form wf hlt hres hd hk hu hna he' (by rw [hbind.cx_eq]; exact hag) hag'
       (FormArgs.of_forall2 hrs) hl' hl halts
+  | _, _, _, _, _, .casesArr (cx' := cx') (c := c) (r := r) (np := np) (nmin := nmin) (ni := ni)
+      (l := l) (nil := nil) (g := g) (body := body) hres hd hbind hk hl hai hA hnil hcons hg hbody,
+      _, _, hlen, ρ, ρ', ls, ls', he, hag, hag' => by
+    refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.cases c) ls' ss)
+      (X := .tick (.letE letC (toListCall g (S.I.ctorKey nil) (cx'.lvl l)) body))
+      fun ss ys hrs he' => ?_).congr
+      (fun k => by rw [map_fst_zipIdx _ (fun ⟨_, _⟩ => rfl)]) (fun k => rfl)
+    have hl' : ss.length = np + 1 + ni + 1 + nmin := by
+      rw [← hrs.length, hbind.refs_length]; simpa [headArity, hres, hd] using hlen
+    exact cases_arr_form wf hlt hres hd hk he' (by rw [hbind.cx_eq]; exact hag) hag'
+      (FormArgs.of_forall2 hrs) hl' hl hai hA hnil hcons hg hbody
   | _, _, _, _, _, .recr (r := r) (np := np) (nmot := nmot) (nmin := nmin) (ni := ni)
       (argTerms := argTerms) (g := g) hd hbind _ hargs hg, _, _, hlen, ρ, ρ', ls, ls', he, hag,
       hag' => by

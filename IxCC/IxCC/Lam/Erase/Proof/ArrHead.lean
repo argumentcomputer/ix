@@ -29,10 +29,45 @@ open IxCC.Sem (Result SimUpTo ModelRel ValModel)
 def noList {V : Type} (M : ValModel V) (d : V) : ValModel V :=
   { M with list := fun _ => d, asList := fun _ => none }
 
+/-- `ArrOp.limbVals` does not read the `List` of the model. -/
+theorem limbVals_noList {V : Type} (M : ValModel V) (d : V) :
+    ∀ xs : List V, Src.ArrOp.limbVals (noList M d) xs = Src.ArrOp.limbVals M xs
+  | [] => rfl
+  | x :: xs => by
+    unfold Src.ArrOp.limbVals
+    rw [limbVals_noList M d xs]
+    rfl
+
+/-- Any array primitive other than `ofList`/`toList` (including `toLimbs`/`ofLimbs`) does not read
+the `List` of the model. -/
+theorem eval_noList_op {V : Type} (M : ValModel V) (d : V) {op : Src.ArrOp}
+    (h1 : op ≠ .ofList) (h2 : op ≠ .toList) (vs : List V) :
+    op.eval (noList M d) vs = op.eval M vs := by
+  cases op with
+  | ofList => exact absurd rfl h1
+  | toList => exact absurd rfl h2
+  | ofLimbs =>
+    cases vs with
+    | cons a tl =>
+      cases tl with
+      | nil =>
+        simp only [Src.ArrOp.eval]
+        have ha : (noList M d).asArr a = M.asArr a := rfl
+        rw [ha]
+        cases M.asArr a with
+        | none => rfl
+        | some xs =>
+          dsimp only
+          rw [limbVals_noList]
+          rfl
+      | cons _ _ => rfl
+    | nil => rfl
+  | _ => rcases vs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩⟩ <;> rfl
+
 /-- A bound constant's operation does not read the `List` of the model. -/
 theorem eval_noList {V : Type} (M : ValModel V) (d : V) (b : ArrConst) (vs : List V) :
-    b.op.eval (noList M d) vs = b.op.eval M vs := by
-  cases b <;> rcases vs with _ | ⟨a, _ | ⟨a', _ | ⟨a'', _ | ⟨a''', tl⟩⟩⟩⟩ <;> rfl
+    b.op.eval (noList M d) vs = b.op.eval M vs :=
+  eval_noList_op M d (by cases b <;> decide) (by cases b <;> decide) vs
 
 section Values
 

@@ -203,6 +203,72 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
+omit wf in
+/-- **`Array.toList` projection continuation** (decision D1): `projectField s 0` on an array
+value is its `List`, simulated by `toListCall` on the one array value. -/
+theorem proj_arr_cont {m : Nat} {s k nil cons : CId} (hk : S.I.ctorsOf s = [k])
+    (hak : S.I.arrayMk = some k) (hA : ArrConv S.I)
+    (hnil : S.I.known.listNil = some nil) (hcons : S.I.known.listCons = some cons)
+    {g : GlobalId} (hg : S.G (.recStar cons []) g) (ρ' : Env) {v : Src.Value} {v' : Val}
+    (hv : VR S.I S.G v v') :
+    SimUpTo (VR S.I S.G) m (fun _ => S.p.projectField s 0 v)
+      (fun j => Lam.eval S.L j (.val v' :: ρ') (toListCall g (S.I.ctorKey nil) (.var 0))) := by
+  rw [show (fun _ : Nat => S.p.projectField s 0 v) = fun _ => _ from
+    funext fun _ => S.projectField_of hk 0 v]
+  obtain ⟨m_mk, sf, lv, ind, cidx, np, ty, hm, hdm⟩ := hA.mk
+  rw [hak] at hm; cases hm
+  cases v with
+  | con c ls ps fs =>
+    dsimp only
+    by_cases hc : c = k
+    · subst hc
+      simp only [↓reduceIte]
+      obtain ⟨l, xs', rfl, rfl, hsp⟩ := VR.arr_inv hak hdm hv
+      obtain ⟨l', hev, hvr⟩ := S.toList_eval_vr hA hnil hcons hg hsp
+        (i := 0) (ρ' := .val (.con .arr xs') :: ρ') rfl
+      exact SimUpTo.ok_at hev hvr
+    · simp only [hc, ↓reduceIte]
+      exact SimUpTo.stuck _
+  | _ => exact SimUpTo.stuck _
+
+omit wf in
+/-- **`Array.mk` constructor continuation** (decision D1): F1 checks that the field is a `List`
+spine (`Program.arrMkOk`), and `ofListCall` converts its image into one array value. -/
+theorem ctorArr_cont {m : Nat} {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np : Nat}
+    {ty : Src.Term} (hd : S.I.decl? c = some (.ctor sf lv ind cidx np 1 ty))
+    (hz : S.I.known.natZero ≠ some c) (hs : S.I.known.natSucc ≠ some c)
+    (hak : S.I.arrayMk = some c) (hA : ArrConv S.I) {g : GlobalId} (hg : S.G (.recStar c []) g)
+    (ls' : Levels) (pss : List Src.Slot) (ρ'' : Env) {l : Src.Value} {v' : Val}
+    (hv : VR S.I S.G l v') :
+    SimUpTo (VR S.I S.G) m (fun _ => Src.ctorResult S.p c ls' pss [l])
+      (fun j => Lam.eval S.L j (.val v' :: ρ'') (ofListCall g (.var 0))) := by
+  obtain ⟨nil, hnil, _⟩ := hA.nil
+  obtain ⟨cons, hcons, _⟩ := hA.cons
+  have hpmk : S.p.known.arrayMk = some c := by
+    have h := hak
+    simp only [Setting.I, Input.ofProgram] at h
+    split at h
+    · exact h
+    · cases h
+  have hok : S.p.arrMkOk c [l] = Src.isListOf nil cons l := by
+    unfold Src.Program.arrMkOk
+    simp only [hpmk, beq_self_eq_true, ↓reduceIte]
+    have hnil' : S.p.known.listNil = some nil := hnil
+    have hcons' : S.p.known.listCons = some cons := hcons
+    rw [hnil', hcons']
+  rw [show (fun _ : Nat => Src.ctorResult S.p c ls' pss [l]) =
+      fun _ => if Src.isListOf nil cons l then .ok (.con c ls' pss [l]) else .stuck from
+    funext fun _ => by rw [S.ctorResult_con hz hs ls' pss [l], hok]]
+  cases hlist : Src.isListOf nil cons l with
+  | false => exact SimUpTo.stuck _
+  | true =>
+    simp only [↓reduceIte]
+    obtain ⟨xs', hsp, hlam⟩ := spineR_lamSpine_of_isListOf hA hnil hcons l hlist hv
+    obtain ⟨gl, hgl, hbody⟩ := S.glob_ofList hA hak hnil hcons hg
+    have hev := ofList_call_eval (i := 0) (ρ := .val v' :: ρ'') hgl hbody
+      (hA.keys nil cons hnil hcons) rfl hlam (xs'.length + 1) (Nat.le_refl _)
+    exact SimUpTo.ok_at hev (VR.arr hd hak hsp)
+
 end Proj
 
 /-! ## By-name variants -/
