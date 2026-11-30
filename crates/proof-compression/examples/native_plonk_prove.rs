@@ -12,6 +12,8 @@
 //!   `native_plonk_prove --stage-only --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE] [--curve bn254|bls12-381] --out DIR`
 //! - Prove & verify any `.ixscs` file with a binary witness or `.ixa` program:
 //!   `native_plonk_prove FILE.ixscs [--curve bn254|bls12-381] [--witness FILE.bin] [--ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE]] [--out DIR] [--cuda]`
+//! - `--native-fq7-guess` answers the BLS12-381 `PairingPure.fq7MulDivMod` guess natively
+//!   (the advice program cannot: its 762-bit product overflows `Fr`); the circuit re-checks it.
 
 use aiur::{
   FieldWord, artifact::WidePackage, field::FieldBackend, hints::HintChannels,
@@ -44,9 +46,15 @@ use serde_json::json;
 use std::{
   env, fs,
   path::{Path, PathBuf},
-  sync::Arc,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
   time::Instant,
 };
+
+/// `--native-fq7-guess`: answer the `PairingPure.fq7MulDivMod` guess natively.
+static NATIVE_FQ7_GUESS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CurveChoice {
@@ -99,6 +107,10 @@ fn parse_cli() -> Result<Cli, String> {
       },
       "--cuda" => {
         use_cuda = true;
+        i += 1;
+      },
+      "--native-fq7-guess" => {
+        NATIVE_FQ7_GUESS.store(true, Ordering::Relaxed);
         i += 1;
       },
       "--curve" => {
@@ -189,7 +201,7 @@ fn usage() -> String {
   "Usage:\n  \
    native_plonk_prove --self-test [--curve bn254|bls12-381|both] [--out DIR] [--cuda]\n  \
    native_plonk_prove --stage-only --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE] [--curve bn254|bls12-381] --out DIR\n  \
-   native_plonk_prove FILE.ixscs [--curve bn254|bls12-381] [--witness FILE.bin | --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE]] [--out DIR] [--cuda]"
+   native_plonk_prove FILE.ixscs [--curve bn254|bls12-381] [--witness FILE.bin | --ixa FILE.ixa [--entry NAME] [--args a,b] [--advice FILE | --native-fq7-guess]] [--out DIR] [--cuda]"
     .into()
 }
 
@@ -430,6 +442,106 @@ fn build_synthetic_scs<C: KzgCurve>(
   (builder.encode(), inputs)
 }
 
+/// Flattened field-word width of a hint key/output type: fields, tuples, and
+/// single-constructor enums (unboxed Lean structures, laid out without a tag).
+fn flat_width(
+  ty: &aiur::bytecode::Type,
+  enums: &[aiur::bytecode::Enum],
+) -> Result<usize, String> {
+  match ty {
+    aiur::bytecode::Type::Field => Ok(1),
+    aiur::bytecode::Type::Tuple { items } => {
+      items.iter().map(|t| flat_width(t, enums)).sum::<Result<usize, String>>()
+    },
+    aiur::bytecode::Type::Enum { name } => {
+      let decl = enums
+        .iter()
+        .find(|e| &e.name == name)
+        .ok_or_else(|| format!("unknown enum {name}"))?;
+      match decl.constructors.as_slice() {
+        [only] => only.fields.iter().map(|t| flat_width(t, enums)).sum(),
+        _ => Err(format!("guess hint enum {name} has several constructors")),
+      }
+    },
+    other => Err(format!("unsupported guess hint type {other:?}")),
+  }
+}
+
+/// Host answer for the `PairingPure.fq7MulDivMod` guess (BLS12-381 `Fq` in 7 x 55-bit limbs).
+/// It follows the Lean definition exactly: if both `a` and `b` are canonical (`l0..l5 < 2^55`,
+/// `l6 < 2^51`, value `< p`), `(q, r) = divmod(a * b, p)` as 7 limbs each; otherwise
+/// `(0, 0)`. The advice program cannot compute this because the 762-bit product overflows
+/// `Fr`. The circuit re-checks every answer with the kernel-verified `fq7MulDivModCheck`,
+/// so a wrong answer only makes proving fail.
+fn register_native_fq7_guess<B>(
+  hints: &mut HintChannels<B::Element>,
+  program: &aiur::bytecode::CheckedProgram<B>,
+  field: B,
+) -> Result<(), String>
+where
+  B: FieldBackend + Copy + Send + Sync + 'static,
+  B::Element: Copy + Send + Sync + 'static,
+{
+  let channels = aiur::library::ixcc::collect_guess_channels(program)?;
+  if channels.is_empty() {
+    return Err(
+      "--native-fq7-guess: the program has no ixcc.guess.* channel".into(),
+    );
+  }
+  let p = BigUint::parse_bytes(
+    b"1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab",
+    16,
+  )
+  .expect("BLS12-381 Fq modulus");
+  for (name, (key, out)) in channels {
+    let enums = &program.program().enums;
+    let (kw, ow) = (flat_width(&key, enums)?, flat_width(&out, enums)?);
+    if kw != 14 || ow != 14 {
+      return Err(format!(
+        "--native-fq7-guess: channel {name} has {kw} -> {ow} words, expected 14 -> 14"
+      ));
+    }
+    let p = p.clone();
+    let label = name.clone();
+    hints.insert(name, key, out, move |input, output| {
+      let limbs = input
+        .iter()
+        .map(|x| field.try_to_u64(*x))
+        .collect::<Result<Vec<u64>, String>>()?;
+      let canonical = |l: &[u64]| -> Option<BigUint> {
+        if l[..6].iter().any(|&x| x >= 1 << 55) || l[6] >= 1 << 51 {
+          return None;
+        }
+        let v = l.iter().rev().fold(BigUint::from(0u8), |acc, &x| {
+          (acc << 55u32) + BigUint::from(x)
+        });
+        (v < p).then_some(v)
+      };
+      let (q, r) = match (canonical(&limbs[..7]), canonical(&limbs[7..])) {
+        (Some(a), Some(b)) => {
+          let prod = a * b;
+          (&prod / &p, &prod % &p)
+        },
+        _ => (BigUint::from(0u8), BigUint::from(0u8)),
+      };
+      let mask = (BigUint::from(1u8) << 55u32) - 1u8;
+      for (slot, value) in output.chunks_mut(7).zip([q, r]) {
+        let mut v = value;
+        for word in slot.iter_mut() {
+          let limb = (&v & &mask).to_u64_digits().first().copied().unwrap_or(0);
+          *word = field.from_u64(limb);
+          v >>= 55u32;
+        }
+        if v != BigUint::from(0u8) {
+          return Err(format!("{label}: quotient/remainder exceeds 7 limbs"));
+        }
+      }
+      Ok(())
+    })?;
+  }
+  Ok(())
+}
+
 fn load_and_execute_ixa<B, C>(
   backend: B,
   ixa_path: &Path,
@@ -480,6 +592,9 @@ where
       plan.program(),
       adv_prog,
     )?;
+  }
+  if NATIVE_FQ7_GUESS.load(Ordering::Relaxed) {
+    register_native_fq7_guess(&mut hints, plan.program(), backend)?;
   }
   let mut maps = MapOverrides::new();
   aiur::library::u8::register_maps(plan.program(), &mut maps)?;
