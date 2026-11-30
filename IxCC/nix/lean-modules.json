@@ -3753,7 +3753,11 @@
   {"path": "IxCCTests/Fences/ExeCert.lean", "imports": ["IxCC.Exe.Plain.Exe"]},
   "IxCCTests.Fences.ExeBytes":
   {"path": "IxCCTests/Fences/ExeBytes.lean",
-   "imports": ["IxCC.X86.Exe.Bytes.Proof.Calls"]},
+   "imports":
+   ["IxCC.X86.Exe.Bytes.Proof.Main",
+    "IxCC.Exe.Cert.Proof",
+    "IxCC.Exe.Bytes.Exe",
+    "IxCC.Shape.Src.ByteCheck"]},
   "IxCCTests.Fences.Exe":
   {"path": "IxCCTests/Fences/Exe.lean",
    "imports":
@@ -4764,6 +4768,13 @@
   "IxCCGrounding.Case":
   {"path": "IxCCGrounding/Case.lean",
    "imports": ["IxCCGrounding.Tele", "IxCCGrounding.Heads"]},
+  "IxCCGrounding.ByteRoot":
+  {"path": "IxCCGrounding/ByteRoot.lean",
+   "imports":
+   ["IxCCGrounding.PcProp",
+    "IxCCGrounding.RootCheckExt",
+    "IxCCGrounding.WordCanon",
+    "IxCCGrounding.WordCheck"]},
   "IxCCGrounding.BigNatBridge":
   {"path": "IxCCGrounding/BigNatBridge.lean",
    "imports":
@@ -4832,7 +4843,14 @@
     "IxCCGrounding.BigNatBridge",
     "IxCCGrounding.Guess",
     "IxCCGrounding.Fence",
-    "IxCCGrounding.RootCheckExt"]},
+    "IxCCGrounding.RootCheckExt",
+    "IxCCGrounding.ByteRoot"]},
+  "IxCCCorrect.VerifySoundStdin":
+  {"path": "IxCCCorrect/VerifySoundStdin.lean",
+   "imports":
+   ["IxCC.Shape.Src.ByteCheck",
+    "IxCCGrounding.ByteRoot",
+    "IxCCCorrect.VerifySound"]},
   "IxCCCorrect.VerifySoundShipped":
   {"path": "IxCCCorrect/VerifySoundShipped.lean",
    "imports": ["IxCCCorrect.VerifySound", "IxCCCorrect.Trailer"]},
@@ -5048,7 +5066,8 @@
     "IxCCCorrect.VerifySound",
     "IxCCCorrect.Fence",
     "IxCCCorrect.Trailer",
-    "IxCCCorrect.VerifySoundShipped"]},
+    "IxCCCorrect.VerifySoundShipped",
+    "IxCCCorrect.VerifySoundStdin"]},
   "IxCC.Xv.XlSemantics":
   {"path": "IxCC/Xv/XlSemantics.lean",
    "imports": ["IxCC.Xv.Semantics", "IxCC.Lir.Operands"]},
@@ -5723,6 +5742,9 @@
   "IxCC.X86.Exe.Bytes.Proof.Report":
   {"path": "IxCC/X86/Exe/Bytes/Proof/Report.lean",
    "imports": ["IxCC.X86.Exe.Bytes.Proof.Blocks"]},
+  "IxCC.X86.Exe.Bytes.Proof.Main":
+  {"path": "IxCC/X86/Exe/Bytes/Proof/Main.lean",
+   "imports": ["IxCC.X86.Exe.Bytes.Proof.Calls"]},
   "IxCC.X86.Exe.Bytes.Proof.Cells":
   {"path": "IxCC/X86/Exe/Bytes/Proof/Cells.lean",
    "imports":
@@ -6127,6 +6149,9 @@
   {"path": "IxCC/Shape/Src/Hook.lean", "imports": ["IxCC.Shape.Src.Check"]},
   "IxCC.Shape.Src.Check":
   {"path": "IxCC/Shape/Src/Check.lean", "imports": ["IxCC.Shape.Src.Judgment"]},
+  "IxCC.Shape.Src.ByteCheck":
+  {"path": "IxCC/Shape/Src/ByteCheck.lean",
+   "imports": ["IxCC.Shape.Src.Check", "IxCC.Exe.Bytes.Exe"]},
   "IxCC.Shape.Progress":
   {"path": "IxCC/Shape/Progress.lean",
    "imports": ["IxCC.Exe.Plain.Exe", "IxCC.Recheck.Produce"]},
@@ -7497,6 +7522,14 @@
   {"path": "IxCC/Rt/Proof/LayoutFun.lean", "imports": ["IxCC.Rt.Proof.Layout"]},
   "IxCC.Rt.Proof.Layout":
   {"path": "IxCC/Rt/Proof/Layout.lean", "imports": ["IxCC.Rt.Proof.Block"]},
+  "IxCC.Rt.Proof.LayList":
+  {"path": "IxCC/Rt/Proof/LayList.lean",
+   "imports":
+   ["IxCC.Rt.Proof.Alloc",
+    "IxCC.Rt.Proof.CxInit",
+    "IxCC.Own.Proof.Immortal",
+    "IxCC.Backend.Proof.Driver",
+    "IxCC.X86.Exe.Bytes.Proof.Cells"]},
   "IxCC.Rt.Proof.Lang":
   {"path": "IxCC/Rt/Proof/Lang.lean",
    "imports":
@@ -7878,6 +7911,20 @@
   "IxCC.Recheck.Proof.Compile":
   {"path": "IxCC/Recheck/Proof/Compile.lean",
    "imports": ["IxCC.Recheck.Produce", "IxCC.Recheck.Proof.Soundness"]},
+  "IxCC.Recheck.Proof.ByteFront":
+  {"path": "IxCC/Recheck/Proof/ByteFront.lean",
+   "imports":
+   ["IxCC.Recheck.Proof.ByteBack",
+    "IxCC.Anf.Proof.FirstOrderInput",
+    "IxCC.Lam.Erase.Proof.Word",
+    "IxCC.Exe"]},
+  "IxCC.Recheck.Proof.ByteBack":
+  {"path": "IxCC/Recheck/Proof/ByteBack.lean",
+   "imports":
+   ["IxCC.Recheck.Bytes",
+    "IxCC.Recheck.Proof.Back",
+    "IxCC.Rt.Proof.LayList",
+    "IxCC.X86.Exe.Bytes.Proof.Spec"]},
   "IxCC.Recheck.Proof.Back":
   {"path": "IxCC/Recheck/Proof/Back.lean",
    "imports":
@@ -7963,6 +8010,9 @@
     "IxCC.X86.Layout.Order",
     "IxCC.X86.ELF",
     "IxCC.Xv.XlSemantics"]},
+  "IxCC.Recheck.Bytes":
+  {"path": "IxCC/Recheck/Bytes.lean",
+   "imports": ["IxCC.Recheck", "IxCC.Recheck.Rc.Produce"]},
   "IxCC.Recheck":
   {"path": "IxCC/Recheck.lean",
    "imports":
@@ -8839,7 +8889,17 @@
    "imports": ["IxCC.Exe.Cert", "IxCC.CompileClaim.Proof"]},
   "IxCC.Exe.Cert":
   {"path": "IxCC/Exe/Cert.lean",
-   "imports": ["IxCC.Exe", "IxCC.X86.Exe.Cert", "IxCC.CompileClaim"]},
+   "imports":
+   ["IxCC.Exe",
+    "IxCC.X86.Exe.Cert",
+    "IxCC.CompileClaim",
+    "IxCC.Recheck.Bytes"]},
+  "IxCC.Exe.Bytes.Exe":
+  {"path": "IxCC/Exe/Bytes/Exe.lean",
+   "imports":
+   ["IxCC.Exe.Plain.Exe",
+    "IxCC.Recheck.Proof.ByteFront",
+    "IxCC.X86.Exe.Bytes.Proof.Main"]},
   "IxCC.Exe":
   {"path": "IxCC/Exe.lean",
    "imports":
@@ -8896,6 +8956,7 @@
   {"path": "IxCC/Cli.lean",
    "imports":
    ["IxCC.Recheck",
+    "IxCC.Recheck.Bytes",
     "IxCC.Compile",
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Src.AutoHints",
@@ -10567,6 +10628,9 @@
   "IxCC.Anf.Proof.Lang":
   {"path": "IxCC/Anf/Proof/Lang.lean",
    "imports": ["IxCC.Anf.Proof.Mono", "IxCC.Sem.TracedTransform"]},
+  "IxCC.Anf.Proof.FirstOrderInput":
+  {"path": "IxCC/Anf/Proof/FirstOrderInput.lean",
+   "imports": ["IxCC.Anf.Proof.Pass.Closures", "IxCC.Sem.SimConst"]},
   "IxCC.Anf.Proof.Entry":
   {"path": "IxCC/Anf/Proof/Entry.lean",
    "imports":
@@ -11371,6 +11435,7 @@
     "IxCC.X86.Exe.Plain.Proof.Shell",
     "IxCC.Exe.Plain.Exe",
     "IxCC.X86.Exe.Bytes.Proof.Calls",
+    "IxCC.X86.Exe.Bytes.Proof.Main",
     "IxCC.Lir.Opt.DivMagic",
     "IxCC.Lir.Opt.Sym",
     "IxCC.Lir.Opt.Check",
@@ -11397,4 +11462,11 @@
     "IxCC.Cfg.Rc.Proof.Array.Sound",
     "IxCC.Recheck.OptReplay",
     "IxCC.Fir.PolyShape",
-    "IxCC.Fir.Proof.ArrayLower"]}}}
+    "IxCC.Fir.Proof.ArrayLower",
+    "IxCC.Recheck.Bytes",
+    "IxCC.Rt.Proof.LayList",
+    "IxCC.Recheck.Proof.ByteBack",
+    "IxCC.Anf.Proof.FirstOrderInput",
+    "IxCC.Recheck.Proof.ByteFront",
+    "IxCC.Exe.Bytes.Exe",
+    "IxCC.Shape.Src.ByteCheck"]}}}
