@@ -534,7 +534,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, _, bodyScope⟩ := scopeFacts
@@ -984,7 +984,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
         ResultAt P pairs lp H addresses external context base limit regionBytes clock
           { mem := memory, ctx := context, stack := target :: callers } callers
           (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
-          F.ctors retUniq priv := by
+          F.ctors retUniq priv (P.raw.retRaw source.fn) := by
       intro himm
       have hevParts : uniq = false ∧ mask = 0 ∧ sv = .erased ∧ H' = H := by
         cases hvxCases : vx with

@@ -33,7 +33,7 @@ theorem Returned.observe
   Readback.viewed_readback_region related observed viewed
     returned.state.ready.idle.live (fun l r m b h => (returned.state.compatible l r m b h).1.scanned)
     returned.state.ready.idle.partition
-    returned.state.ordered returned.state.extent returned.den returned.represented
+    returned.state.ordered returned.state.extent returned.den returned.represented_tagged
 
 
 

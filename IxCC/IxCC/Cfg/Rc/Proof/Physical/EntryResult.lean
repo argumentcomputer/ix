@@ -26,6 +26,7 @@ theorem entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P :
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v)
     (represented : Rt.Proof.ListRel (fun value word => valueWord addresses value = some word) values words)
     (entry : ∀ r ∈ (tablesOf P pairs).rawParams f 0, r = false)
+    (tagged : (tablesOf P pairs).rawRet f = false)
     (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
     (arity : values.length = sourceFunction.params.length)
     {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
@@ -64,7 +65,7 @@ theorem entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P :
   exact ResultAt.weaken (fun h => by cases h) (fun _ h => False.elim h)
     (ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
       (Own.Plain.PrivPreserved.refl (fun _ h => False.elim h))
-      (HeapHistory.refl _ _) (by omega) body)
+      (HeapHistory.refl _ _) (by omega) (ResultAt.flag tagged body))
 
 theorem main_entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
@@ -82,6 +83,7 @@ theorem main_entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
       Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD main []) values) v)
     (represented : Rt.Proof.ListRel (fun value word => valueWord addresses value = some word) values words)
     (entry : ∀ r ∈ (tablesOf P pairs).rawParams main 0, r = false)
+    (tagged : (tablesOf P pairs).rawRet main = false)
     (compatible : ∀ value ∈ values, ValueCtorOk (tablesOf P pairs) value)
     (arity : values.length = sourceFunction.params.length)
     {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
@@ -96,7 +98,7 @@ theorem main_entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
         {mem := memory, ctx := context, stack := [callee]} [] (Fir.run F (clock+1) main logical) := by
   dsimp only
   obtain ⟨callee, entered, execution⟩ := entry_result admission complete sourceLookup den balance
-    hbrw huniq represented entry compatible arity heap []
+    hbrw huniq represented entry tagged compatible arity heap []
   refine ⟨callee, ?_, execution⟩
   change (Lir.enter (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) main words).bind
     (fun frame => some ({mem := memory, ctx := context, stack := [frame]} : Lir.State)) = _

@@ -84,7 +84,7 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, rhsScope, bodyScope⟩ := scopeFacts

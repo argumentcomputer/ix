@@ -71,8 +71,8 @@ theorem HeapHistory.resume {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
     {function : Cfg.Fun} {source : Cfg.Frame} {caller returning : Lir.Frame}
     (before : FrameState P pairs lp oldAddresses oldSize bound function source caller)
     {x : Nat} (destination : caller.dsts = [x]) (real : x < bound)
-    (notRaw : (tablesOf P pairs).rawVar source.fn x = false)
-    {value : Own.RVal} {word : Lir.Word} (represented : valueWord newAddresses value = some word)
+    {flag : Bool} (flagged : (tablesOf P pairs).rawVar source.fn x = flag)
+    {value : Own.RVal} {word : Lir.Word} (represented : SlotVal newAddresses flag value word)
     (bounded : Own.Plain.Bounded newSize value) (compatible : ValueCtorOk (tablesOf P pairs) value)
     (returned : Rt.Proof.RetAt lp returning word)
     (memory : X86.Memory) (context : Lir.Word) (callers : List Lir.Frame) :
@@ -81,7 +81,7 @@ theorem HeapHistory.resume {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
       .next {mem := memory, ctx := context, stack := resumed :: callers} false ∧
     FrameState P pairs lp newAddresses newSize bound function
       {source with env := source.env.insert x value} resumed :=
-  (history.frame before).resume destination real notRaw represented bounded compatible returned memory context callers
+  (history.frame before).resume destination real flagged represented bounded compatible returned memory context callers
 
 
 

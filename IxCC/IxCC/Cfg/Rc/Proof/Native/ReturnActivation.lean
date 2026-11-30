@@ -43,7 +43,7 @@ theorem Activation.return_value
       HeapState P pairs H addresses memory external [value]
         context base bump limit regionBytes slots lists ∧
       Rt.Proof.RetAt (Public.Spec.sourceStage P functions main) target word ∧
-      valueWord addresses value = some word ∧ Own.Plain.Bounded H.size value ∧
+      SlotVal addresses (P.raw.retRaw source.fn) value word ∧ Own.Plain.Bounded H.size value ∧
       ValueCtorOk (tablesOf P pairs) value ∧
       (∀ k, priv k → value ≠ .loc k) ∧
       (retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value)) ∨
@@ -110,14 +110,14 @@ theorem Activation.return_value
       context base bump limit regionBytes slots lists :=
     ⟨by rw [← holdRoots_sameRefs refs]; simpa using heap.ready, heap.ordered, heap.compatible,
       heap.extent⟩
-  have fits : Raw.argFits ((tablesOf P pairs).rawVar source.fn) false arg = true := by
+  have fits : Raw.argFits ((tablesOf P pairs).rawVar source.fn) (P.raw.retRaw source.fn) arg =
+      true := by
     have flows := termOk_source consuming rawChecked nativeRange lookup blockLookup
     simp only [Raw.termOk, block] at flows
-    rw [rawOk_retRaw rawChecked source.fn] at flows
     exact flows
   rcases before.frame.cursor.ret consuming nativeRange lookup before.frame.lookup blockLookup
-      finished rfl before.frame.words fits rawChecked frameValue before.running memory context
-      callers with
+      finished rfl before.frame.words before.frame.raws fits frameValue
+      before.running memory context callers with
       returned | failure
   · obtain ⟨word, represented, ret⟩ := returned
     exact .inl ⟨value, logical, word, ownValue, sourceValue, den, balance, heap', ret, represented,

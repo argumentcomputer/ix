@@ -30,11 +30,12 @@ theorem physical_return (admission : CodeAdmission F bodies P config pairs funct
   · obtain ⟨value, logical, word, _, sourceValue, den, balance, afterState, ret, represented,
       bounded, compatible, retNoPriv, uniqRet⟩ := success
     show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.ret arg))
-      F.ctors retUniq priv
+      F.ctors retUniq priv _
     simp only [Fir.eval_ret, sourceValue, Sem.Result.ofOption]
     let returned : Returned P pairs
         (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses
-        external context base limit regionBytes logical F.ctors retUniq priv := {
+        external context base limit regionBytes logical F.ctors retUniq priv
+        (P.raw.retRaw source.fn) := {
       heap := H
       addresses := addresses
       memory := memory
@@ -67,7 +68,7 @@ theorem physical_trap (admission : CodeAdmission F bodies P config pairs functio
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins .trap)
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   rw [Fir.eval_trap]
   obtain ⟨fd, scopeNames, params, acc, next, supply, lower, slotBase, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, names, vb, rc, saved⟩ := before.layout
@@ -104,7 +105,7 @@ theorem physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {rec 
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins
       (.jp j params rec (Own.Plain.eraseCode body) (Own.Plain.eraseCode cont)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   rw [Fir.eval_jp]
   exact next sourceEnv H addresses external retUniq priv rslots slotVals live Γ
     (Δ.insert j captured) sourceEnv ownedEnv roots ((j, live) :: lex) _ sourceFunction function

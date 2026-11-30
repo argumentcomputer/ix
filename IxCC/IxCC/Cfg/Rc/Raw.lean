@@ -151,14 +151,17 @@ def rawFree (L : RawLayout) (C : Cfg.Program) (f : Nat) (fd : Cfg.Fun) : Bool :=
 def funOk (L : RawLayout) (C : Cfg.Program) (f : Nat) (fd : Cfg.Fun) : Bool :=
   fd.blocks.all (blockOk L C f) && (!hasRaw L f || rawFree L C f fd)
 
-/-- **The native flow check of a raw layout over the program it lowers.** No function returns a
-raw word yet (`rets` is empty): a result goes tagged, which is a later step. -/
+/-- **The native flow check of a raw layout over the program it lowers.** A function in `rets`
+returns its result as a raw word: every `ret` of it returns a raw register or a literal
+(`termOk`), every call of it binds a raw destination (`instrOk`), every tail call between
+functions keeps the flag (`termOk`), and it is not exported (`exportOk`). Like a function with
+a raw register, it has no heap-cell instruction (`funOk`, `hasRaw`). -/
 def rawOk (L : RawLayout) (C : Cfg.Program) : Bool :=
   (List.range C.size).all (fun f =>
     match C.fun? f with
     | some fd => funOk L C f fd
     | none => true) &&
-  C.exports.all (exportOk L C) && L.rets.isEmpty
+  C.exports.all (exportOk L C)
 
 
 /-! ## The untrusted producer -/
@@ -190,10 +193,11 @@ def seedFun (fd : Fir.Fun) (fs : Fir.Shape.FunShapes) : List Nat :=
     (xs.zip (fs.join j)).filterMap fun (x, σ) => if raw64 σ then some x else none
   ps ++ vs ++ js
 
-/-- The proposal before demotion. -/
+/-- The proposal before demotion: the 64-bit word registers of every function, and the
+functions whose result is a 64-bit word. -/
 def seed (F : Fir.Program) (sc : Fir.Shape.ShapeCert) : RawLayout :=
   { vars := Src.NatMap.ofList (F.funList.map fun (f, fd) => (f, seedFun fd (sc.fn f)))
-    rets := [] }
+    rets := F.funList.filterMap fun (f, _) => if raw64 (sc.fn f).ret then some f else none }
 
 /-- What one violated flow demotes: registers of a function, and functions whose result goes
 tagged. -/

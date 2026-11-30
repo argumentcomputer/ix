@@ -38,7 +38,7 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.arg arg) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   rw [Fir.eval_bind_arg]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.arg arg) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -102,7 +102,7 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.prim op args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   rw [Fir.eval_bind_prim]
   have scope : x ∉ live ∧ Own.Plain.rhsIn (Own.Plain.signatures F) live (.prim op args) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])

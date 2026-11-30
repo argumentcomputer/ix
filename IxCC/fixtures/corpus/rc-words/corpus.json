@@ -1,0 +1,176 @@
+{
+  "format": "ixcc/corpus/1",
+  "family": "rc-words",
+  "description": "Full-range UInt64 on the reference-counted route (lane L5, docs/raw-words-design.md): words at or above 2^63 held in raw 64-bit registers, returned raw from functions and passed raw across calls; expected values from Lean 4.34's interpreter, natOverflow allowed on the immortal route. Not a registered family: tests-pipeline-rc (raw words) reads it.",
+  "tier": "required",
+  "phase": 2,
+  "directory": "fixtures/corpus/rc-words",
+  "source_root": "fixtures/corpus/rc-words/src",
+  "lean": {
+    "version": "4.34.1",
+    "interpret": {
+      "args": [
+        "lean",
+        "-Dlinter.all=false",
+        "--run",
+        "{src}",
+        "{args}"
+      ],
+      "stdin": [
+        "lean",
+        "-Dlinter.all=false",
+        "--run",
+        "{src}",
+        "<",
+        "{ROOT ARGS lines}"
+      ]
+    }
+  },
+  "producer": {
+    "ix": "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
+    "ix_version": "4.34.1|0.0.1",
+    "anonymous": [
+      "ix",
+      "compile",
+      "--no-build",
+      "--consts",
+      "{consts}",
+      "--equations",
+      "--anon",
+      "--out",
+      "{ixe}",
+      "--equations-out",
+      "{equations}",
+      "{src}"
+    ],
+    "named": [
+      "ix",
+      "compile",
+      "--no-build",
+      "--consts",
+      "{consts}",
+      "--equations",
+      "--out",
+      "{named}",
+      "--equations-out",
+      "{named-equations}",
+      "{src}"
+    ],
+    "address": [
+      "ix",
+      "addr-of",
+      "--ixe",
+      "{named}",
+      "{name}"
+    ]
+  },
+  "fixtures": [
+    {
+      "name": "vs0r",
+      "source": {
+        "path": "Vs0r.lean",
+        "sha256": "ebf8b8a99ed471b22a279ce2bdd3c05082894a29da56e5da97a063ac8cadc202",
+        "license": "Apache-2.0 OR MIT",
+        "variant": "original",
+        "origins": []
+      },
+      "consts": [
+        "Vs0r.vs0r"
+      ],
+      "protocol": "stdin",
+      "closure": {
+        "path": "vs0r.ixe",
+        "sha256": "40e7e3e734e8086f3a437244ab3d8683581a43bc18d79a662493866c50f26a13",
+        "bytes": 581632
+      },
+      "equations": {
+        "path": "vs0r.equations.json",
+        "sha256": "2d3c987b6c05b4d83ec09db440859a4fe84eb346f0b310b553339e15be0a1077",
+        "equations": 16,
+        "failures": 0
+      },
+      "named_env_sha256": "2508eace7e303eae80fb98a9bfd8194aade624cdc795e22082782b20381af98b",
+      "census": {
+        "path": "vs0r.census.json",
+        "sha256": "3c463d7881e78ae9c90850f7a9c458797830fb026df8de94ee852ae4c56b1041"
+      },
+      "roots": [
+        {
+          "name": "Vs0r.vs0r",
+          "address": "a929b9333d0d11c5c4b42377e82d7ee53f7ff02d20624bab5b493d46eed2a25f",
+          "params": 1,
+          "result": "nat",
+          "oracles": [
+            "lean-run"
+          ],
+          "decline": null,
+          "note": "S1 of lane L5: UInt64 results with their top bit set returned through a non-tail recursive call (iter) and from a tail-recursive loop (twist), UInt64 parameters across calls; raw 64-bit results on the RC route, so no status 3",
+          "cases": [
+            {
+              "args": [
+                0
+              ],
+              "value": "3",
+              "machine": true
+            },
+            {
+              "args": [
+                1
+              ],
+              "value": "7411120505570298944",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the words have their top bit set: no tagged word on the immortal route (DR2: a UInt64 is native only below 2^63); the RC route holds them in raw 64-bit registers, returns them raw and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                2
+              ],
+              "value": "274288525229210671",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the words have their top bit set: no tagged word on the immortal route (DR2: a UInt64 is native only below 2^63); the RC route holds them in raw 64-bit registers, returns them raw and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                5
+              ],
+              "value": "5038675628753356308",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the words have their top bit set: no tagged word on the immortal route (DR2: a UInt64 is native only below 2^63); the RC route holds them in raw 64-bit registers, returns them raw and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                100
+              ],
+              "value": "2607130922989611268",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the words have their top bit set: no tagged word on the immortal route (DR2: a UInt64 is native only below 2^63); the RC route holds them in raw 64-bit registers, returns them raw and gives the value (tests-pipeline-rc, raw words)"
+            },
+            {
+              "args": [
+                1000
+              ],
+              "value": "6193558318985740592",
+              "machine": true,
+              "allow": [
+                "natOverflow"
+              ],
+              "note": "the words have their top bit set: no tagged word on the immortal route (DR2: a UInt64 is native only below 2^63); the RC route holds them in raw 64-bit registers, returns them raw and gives the value (tests-pipeline-rc, raw words)"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -80,20 +80,39 @@ variable {L : RawLayout} {C : Cfg.Program}
 theorem rawOk_funOk (h : Raw.rawOk L C = true) {f : Nat} {fd : Cfg.Fun} (range : f < C.size)
     (lookup : C.fun? f = some fd) : Raw.funOk L C f fd = true := by
   simp only [Raw.rawOk, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  have := h.1.1 f range
+  have := h.1 f range
   rw [lookup] at this
   exact this
 
 theorem rawOk_exportOk (h : Raw.rawOk L C = true) {f : Nat} (member : f ∈ C.exports) :
     Raw.exportOk L C f = true := by
   simp only [Raw.rawOk, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.1.2 f member
+  exact h.2 f member
 
+/-- An exported function returns a tagged word. -/
+theorem rawOk_exportRet (h : Raw.rawOk L C = true) {f : Nat} (member : f ∈ C.exports) :
+    L.retRaw f = false := by
+  have exported := rawOk_exportOk h member
+  simp only [Raw.exportOk, Bool.and_eq_true] at exported
+  simpa using exported.2
 
-/-- No function returns a raw word. -/
-theorem rawOk_retRaw (h : Raw.rawOk L C = true) (f : Nat) : L.retRaw f = false := by
-  simp only [Raw.rawOk, Bool.and_eq_true, List.isEmpty_iff] at h
-  simp [RawLayout.retRaw, h.2]
+/-- A call's destination is raw exactly when the callee's result is. -/
+theorem instrOk_callDest {f x g : Nat} {as : List Fir.Arg}
+    (h : Raw.instrOk L C f (.bind x (.fir (.call g as))) = true) : L.isRaw f x = L.retRaw g := by
+  simp only [Raw.instrOk, Bool.and_eq_true, beq_iff_eq] at h
+  exact h.2
+
+/-- A tail call's arguments fit the callee's parameters, and the callee's result flag is the
+caller's. -/
+theorem termOk_tcall {f g : Nat} {as : List Fir.Arg} (h : Raw.termOk L C f (.tcall g as) = true) :
+    Raw.argsFit (L.isRaw f) (Raw.paramsOf L C g 0) as = true ∧ L.retRaw g = L.retRaw f := by
+  simp only [Raw.termOk, Bool.and_eq_true, beq_iff_eq] at h
+  exact h
+
+/-- A returned argument fits the function's result flag. -/
+theorem termOk_ret {f : Nat} {a : Fir.Arg} (h : Raw.termOk L C f (.ret a) = true) :
+    Raw.argFits (L.isRaw f) (L.retRaw f) a = true := h
+
 theorem funOk_blockOk {f : Nat} {fd : Cfg.Fun} (h : Raw.funOk L C f fd = true) {i : Nat}
     {b : Cfg.Block} (lookup : fd.blocks[i]? = some b) : Raw.blockOk L C f b = true := by
   simp only [Raw.funOk, Bool.and_eq_true, List.all_eq_true] at h
@@ -278,5 +297,11 @@ theorem entry_of_export {P : Program} {pairs : List (Nat × Cfg.Fun)}
     (h : Raw.rawOk P.raw (consumed P pairs) = true) {f : Nat} (member : f ∈ P.base.exports) :
     ∀ r ∈ (tablesOf P pairs).rawParams f 0, r = false :=
   exportOk_params (rawOk_exportOk h member)
+
+/-- **An exported function returns a tagged word**: its result is not raw. -/
+theorem ret_of_export {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    (h : Raw.rawOk P.raw (consumed P pairs) = true) {f : Nat} (member : f ∈ P.base.exports) :
+    (tablesOf P pairs).rawRet f = false :=
+  rawOk_exportRet h member
 
 end IxCC.Cfg.Rc.Native.Spec

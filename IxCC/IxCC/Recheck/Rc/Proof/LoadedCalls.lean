@@ -55,7 +55,8 @@ theorem loaded_call_sim {cfg : Config} {P : Src.Program} {cert : Cert} {f : Fron
       (numeric_selectOwned_balance _ numbers balance)
       (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
       (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
-      represented (entry_of_export admission.rawOk exported') compatible
+      represented (entry_of_export admission.rawOk exported') (ret_of_export admission.rawOk exported')
+      compatible
       (by simpa only [Own.litArgs, List.length_map] using arity)
       (heap.numeric_selectOwned _ numbers)
     have observed := simulation.map_right fun output =>

@@ -116,8 +116,20 @@ verbatim. -/
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_exportOk' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_exportOk
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_retRaw' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_retRaw
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_exportRet' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_exportRet
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.instrOk_callDest' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.instrOk_callDest
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.termOk_tcall' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.termOk_tcall
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.termOk_ret' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.termOk_ret
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.ret_of_export' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ret_of_export
 
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.funOk_blockOk' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.funOk_blockOk
@@ -321,3 +333,22 @@ verbatim. -/
 
 /-- info: 'IxCC.Cfg.Rc.generate_withRaw' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.generate_withRaw
+
+/-! Raw results (lane L5, step S1, `docs/raw-words-design.md`): the result relation at a
+function's result flag, the raw return terminator, the raw call destination, the tail call's
+flag. -/
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.retAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.retAt
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.return_resume_slot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.return_resume_slot
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.tcall_ret' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.tcall_ret
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.ResultAt.flag' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ResultAt.flag
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.Returned.represented_tagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Returned.represented_tagged

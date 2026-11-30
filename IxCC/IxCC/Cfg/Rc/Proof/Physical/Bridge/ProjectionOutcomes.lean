@@ -99,7 +99,7 @@ theorem fieldless_result (admission : CodeAdmission F bodies P config pairs func
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   rw [Fir.eval_bind_ctor]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.ctor ctor args) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -178,7 +178,7 @@ theorem projection_result (admission : CodeAdmission F bodies P config pairs fun
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.proj y key i) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   rw [Fir.eval_bind_proj]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.proj y key i) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial

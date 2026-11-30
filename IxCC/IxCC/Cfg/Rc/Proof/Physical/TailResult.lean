@@ -61,7 +61,7 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.tcall f args))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   have scope : (Own.Plain.signatures F).lookup f = some args.length ∧
       args.all (Own.Plain.argIn live) = true := by
     simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true] using before.scope
@@ -143,7 +143,8 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
         function after final memory context base bump limit regionBytes slots lists callers
         (by rw [sameFn]; exact sourceLookup) (by simpa only [sameFn] using activation) calleeHeap
       rw [erased] at execution
-      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl⟩) (fun _ h => h) execution
+      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl⟩) (fun _ h => h)
+        (ResultAt.flag (congrArg P.raw.retRaw sameFn) execution)
     · exact ResultAt.of_fails failure
   · have terminal : sourceBlock.term = .tcall f args := by
       simp [sourceBlock, Cfg.Proof.tcallTerm, self]
@@ -167,6 +168,7 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
     simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at consumeRest
     subst rest
     have fits := tcall_fits admission.consuming admission.rawOk nativeRange lookup blockLookup terminal
+    have sameRet := tcall_ret admission.consuming admission.rawOk nativeRange lookup blockLookup terminal
     rcases position.tail_receipt before.frame.lookup consumedBlock rfl terminal before.frame.words
         before.frame.raws fits
         frameArgs before.running memory context callers with success | failure
@@ -197,7 +199,8 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
         memory context base bump limit regionBytes slots lists callers
         calleeLookup activation calleeHeap
       rw [erased] at execution
-      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl⟩) (fun _ h => h) execution
+      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl⟩) (fun _ h => h)
+        (ResultAt.flag sameRet execution)
     · exact ResultAt.of_fails failure
 
 end

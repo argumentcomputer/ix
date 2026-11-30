@@ -120,7 +120,7 @@ theorem Returned.release_public {F : Fir.Program} {bodies : Src.NatMap Own.Plain
   have runtime : preDec.funcs[(layoutOf P).decProc]? = some Gen.dec :=
     Public.Spec.preDecPublicProgram_decProc (l := layoutOf P) length lowered.drop
   obtain ⟨H', memory', slots', lists', clock, released, ready, frame, execution⟩ :=
-    drop_top returned.state returned.represented wrapper runtime rfl
+    drop_top returned.state returned.represented_tagged wrapper runtime rfl
   obtain ⟨clock', execFast⟩ :=
     FastDec.install_forward_eq runtime
       (by rw [execution]; intro h; cases h)

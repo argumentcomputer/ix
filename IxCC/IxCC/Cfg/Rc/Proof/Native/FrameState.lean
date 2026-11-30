@@ -75,7 +75,8 @@ theorem FrameState.placeFresh {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp 
 /-- Execute the real call and construct complete callee and suspended-frame
 invariants. Heap size, memory and caller frames are unchanged during entry;
 ownership-root transfer is supplied by the canonical copy/call proof. Arguments reach the
-callee's parameters at their raw or tagged positions, as the accepted flow check states. -/
+callee's parameters at their raw or tagged positions, as the accepted flow check states; the
+destination's flag is the callee's result flag. -/
 theorem FrameState.call {config : Rt.Config} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
     (consuming : consumeAll P = .ok pairs)
@@ -105,7 +106,7 @@ theorem FrameState.call {config : Rt.Config} {P : Program}
         {fn := f, blk := 0, rest := block.body, env := calleeEnv}
         {fn := f, label := offset, pos := 0, env := targetEnv} ∧
       FrameState P pairs lp addresses heapSize bound function {source with rest := tail} suspended ∧
-      (tablesOf P pairs).rawVar source.fn x = false) ∨
+      (tablesOf P pairs).rawVar source.fn x = P.raw.retRaw f) ∨
     Sem.Fails (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} := by
   dsimp only
   have live := consumed_call_live before.cursor head (consume_user_call range) before.lookup
@@ -113,10 +114,9 @@ theorem FrameState.call {config : Rt.Config} {P : Program}
   have bounded := before.bounded.args args arguments
   have flows := before.cursor.instrOk head (consume_user_call range) rawChecked
     (consumed_lookup_lt consuming before.lookup)
+  have destination : (tablesOf P pairs).rawVar source.fn x = P.raw.retRaw f := by
+    rw [tablesOf_rawVar]; exact instrOk_callDest flows
   simp only [Raw.instrOk, Bool.and_eq_true, beq_iff_eq] at flows
-  have destination : (tablesOf P pairs).rawVar source.fn x = false := by
-    rw [tablesOf_rawVar, flows.2]
-    exact rawOk_retRaw rawChecked f
   rcases consumed_user_call_entry consuming lowered main before.cursor head before.lookup
       before.words before.raws flows.1 arguments range lookup blockLookup arity real running mem
       context callers with success | failed
@@ -131,14 +131,15 @@ theorem FrameState.call {config : Rt.Config} {P : Program}
 
 /-- A returned value updates exactly the destination and restores the saved
 whole-frame invariant. Its bound/compatibility are facts about the returned
-source value, obtained from the callee's return operand. A call's destination is tagged. -/
+source value, obtained from the callee's return operand. The destination's flag is the callee's
+result flag (`instrOk`); the returned word is the value's word at that flag. -/
 theorem FrameState.resume {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
     {addresses : AddressMap} {heapSize bound : Nat} {function : Cfg.Fun}
     {source : Cfg.Frame} {caller returning : Lir.Frame}
     (before : FrameState P pairs lp addresses heapSize bound function source caller)
     {x : Nat} (destination : caller.dsts = [x]) (real : x < bound)
-    (notRaw : (tablesOf P pairs).rawVar source.fn x = false)
-    {value : Own.RVal} {word : Lir.Word} (represented : valueWord addresses value = some word)
+    {flag : Bool} (flagged : (tablesOf P pairs).rawVar source.fn x = flag)
+    {value : Own.RVal} {word : Lir.Word} (represented : SlotVal addresses flag value word)
     (bounded : Own.Plain.Bounded heapSize value) (compatible : ValueCtorOk (tablesOf P pairs) value)
     (returned : Rt.Proof.RetAt lp returning word)
     (mem : X86.Memory) (context : Lir.Word) (callers : List Lir.Frame) :
@@ -147,11 +148,18 @@ theorem FrameState.resume {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Li
       .next {mem, ctx := context, stack := resumed :: callers} false ∧
     FrameState P pairs lp addresses heapSize bound function
       {source with env := source.env.insert x value} resumed := by
-  obtain ⟨step, cursor, words⟩ := return_resume before.cursor destination before.words
-    real represented returned mem context callers
-  exact ⟨step, before.lookup, cursor, words,
-    before.raws.insert_tagged before.words.dom notRaw value
-      (fun y _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)),
+  obtain ⟨step, cursor, words⟩ := return_resume_slot before.cursor destination before.words
+    real (fun h => .inr (flagged.trans h)) represented returned mem context callers
+  have same : ∀ y, y < bound → y ≠ x → (caller.env.insert x word)[y]? = caller.env[y]? :=
+    fun y _ ne => Lir.env_insert_ne _ _ (Ne.symm ne)
+  have raws : RawWords ((tablesOf P pairs).rawVar source.fn) (source.env.insert x value)
+      (caller.env.insert x word) := by
+    cases flag with
+    | false => exact before.raws.insert_tagged before.words.dom flagged value same
+    | true =>
+      exact before.raws.insert_raw before.words.dom (SlotVal.raw.1 represented)
+        (Lir.env_insert_self ..) same
+  exact ⟨step, before.lookup, cursor, words, raws,
     before.bounded.insert x bounded, before.compatible.bind x compatible⟩
 
 end IxCC.Cfg.Rc.Native.Spec

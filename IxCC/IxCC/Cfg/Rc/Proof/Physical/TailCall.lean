@@ -79,6 +79,18 @@ theorem tcall_fits {P : Program} {pairs : List (Nat × Cfg.Fun)}
   simp only [Raw.termOk, Bool.and_eq_true] at flows
   exact flows.1
 
+/-- A tail call keeps the result flag: the callee returns its result as the caller would, read
+off the accepted flow check. -/
+theorem tcall_ret {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    (consuming : consumeAll P = .ok pairs) (rawChecked : Raw.rawOk P.raw (consumed P pairs) = true)
+    {g b : Nat} (range : g < P.base.size) {fd : Cfg.Fun} {block : Cfg.Block}
+    (lookup : P.base.fun? g = some fd) (blockLookup : fd.blocks[b]? = some block)
+    {f : Nat} {args : List Fir.Arg} (terminal : block.term = .tcall f args) :
+    P.raw.retRaw f = P.raw.retRaw g := by
+  have flows := termOk_source consuming rawChecked range lookup blockLookup
+  rw [terminal] at flows
+  exact (termOk_tcall flows).2
+
 /-- Tail entry replaces the active native frame and retains every older
 caller literally. Entry and the optional forward trampoline are executed,
 so a successful native enter is not a caller-supplied premise. -/

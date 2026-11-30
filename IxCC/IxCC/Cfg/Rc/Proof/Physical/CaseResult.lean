@@ -61,7 +61,7 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins
-    (.case x (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt dflt))) F.ctors retUniq priv
+    (.case x (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt dflt))) F.ctors retUniq priv _
   rw [Fir.eval_case]
   obtain ⟨hneed, typedAlts, typedOpt⟩ := Own.Plain.checkCode_case before.typed
   cases lookup : sourceEnv.get? x with
@@ -138,10 +138,11 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
           exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
             (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
             (HeapHistory.refl _ _) (by omega)
+            (ResultAt.flag (congrArg P.raw.retRaw sameFn)
             (next body smaller H addresses external retUniq priv rslots slotVals live Γb Δ
               sourceEnv ownedEnv roots lex ownedJoins
               sourceFunction function after final memory context base bump limit regionBytes slots
-              lists callers (by simpa only [sameFn] using sourceLookup) activation heap)
+              lists callers (by simpa only [sameFn] using sourceLookup) activation heap))
         · exact ResultAt.of_fails failure
 
 end

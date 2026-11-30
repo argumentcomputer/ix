@@ -123,7 +123,7 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.call f args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv _
   have scopeParts : x ∉ live ∧
       ((Own.Plain.signatures F).lookup f = some args.length ∧ args.all (Own.Plain.argIn live) = true) ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
@@ -272,10 +272,9 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
       before.frame.lookup
     have flows := before.frame.cursor.instrOk head (consume_user_call range) admission.rawOk
       (consumed_lookup_lt admission.consuming before.frame.lookup)
+    have flaggedX : (tablesOf P pairs).rawVar source.fn x = P.raw.retRaw f := by
+      rw [tablesOf_rawVar]; exact instrOk_callDest flows
     simp only [Raw.instrOk, Bool.and_eq_true, beq_iff_eq] at flows
-    have notRawX : (tablesOf P pairs).rawVar source.fn x = false := by
-      rw [tablesOf_rawVar, flows.2]
-      exact rawOk_retRaw admission.rawOk f
     obtain ⟨argumentWords, evaluated, represented, _⟩ :=
       slot_operands_words before.frame.words before.frame.raws operandsLowered flows.1 liveArgs frameArgs
     have compatible := before.frame.compatible.args liveArgs frameArgs
@@ -351,7 +350,7 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
             have hr' := Own.Plain.balance_resume returned.balance
             refine Own.Plain.SameRefs.balance ?_ hr'
             intro l; simp only [List.cons_append, refsIn_append, refsIn]; omega
-          obtain ⟨returnStep, resumedFrame⟩ := returned.history.resume savedFrame rfl destination notRawX
+          obtain ⟨returnStep, resumedFrame⟩ := returned.history.resume savedFrame rfl destination flaggedX
             returned.represented returned.bounded returned.compatible returned.terminator
             returned.memory context callers
           let finalSource : Cfg.Frame :=

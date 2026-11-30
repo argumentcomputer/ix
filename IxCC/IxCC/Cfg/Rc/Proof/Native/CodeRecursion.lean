@@ -33,7 +33,7 @@ def PhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
       H addresses external context base limit regionBytes clock
       {mem := memory, ctx := context, stack := target :: callers} callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
-      F.ctors retUniq priv
+      F.ctors retUniq priv (P.raw.retRaw source.fn)
 
 theorem PhysicalAtClock.code {F : Fir.Program} {P : Program} {config : Rt.Config}
     {pairs : List (Nat × Cfg.Fun)} {main clock : Nat}

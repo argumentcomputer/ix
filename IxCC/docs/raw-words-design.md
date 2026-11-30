@@ -99,6 +99,15 @@ return into `x` only). With it, `RawWords` is carried by `agree`, `temp` and `in
 `Omit` instead of `Fused`; most bridge lemmas are already generic in the omitted predicate `D`.
 The memory side needs nothing: raw registers are not memory.
 
+A cheaper alternative to evaluate first: make the tagged relation flag-aware instead of adding a
+frame conjunct. `Rt.Proof.EnvRel.val` (and the RC route's `FusedWords.word`) would relate a raw
+register by `RawVal` (which does not depend on the heap prefix `P` or the address map, so
+`mono`, `placeFresh` and the history lemmas keep it for free) and a tagged one as today; every
+simulation already ends in `EnvRel.insert` for its tagged destination, which would then carry
+the raw registers with no change to the individual proofs. The cost moves into `insert`,
+`agree` and the operand lemmas (`operand_rel` must refuse a raw register at a tagged
+position, which `argFits` gives). Measure both on `Rt/Proof/Ops*.lean` before choosing.
+
 ### 3.4 Cells with scalar words (S3)
 
 `Rt.Rc.Procs.LiveCell` requires `nscalar = 0` and relates every field by `valueWord`. The
