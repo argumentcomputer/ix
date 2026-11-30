@@ -34,6 +34,7 @@ import IxCCCorrect.VerifySound
 import IxCCCorrect.Fence
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.Ep1Bridge
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC
@@ -109,6 +110,12 @@ propositions that elaborate, and what the existing theorems establish today.
   separated by the enumeration recursor's ι-law (`agrees_unique_enum`).
 * `IxCCCorrect.SpineIota`: ι at a recursor with parameters from the law's own spine, in every
   model (`spineOk_lamTele`, `paramsBlindIota`): no canonicity for parameters.
+* `IxCCCorrect.Ep1Bridge`: the EP1 bridge, Route D (`docs/ep1-bridge.md`). A binary
+  `verifySound` accepted that prints `#1` and exits 0, and a theorem
+  `∀ x, f x = true → P` stored in a second environment, give `P` of the input in every model
+  of that environment (`endToEnd_of`, `endToEnd_nat_of`). The model restriction
+  (`Ep1Bridge.SubReading`, with `Ep1Bridge.RestrictLit`, a copy of `IxCCArgument.RestrictLit`)
+  and the deep modus ponens (`Ep1Bridge.DeepMP`) are its parts.
 * `IxCCCorrect.Fence`: the library's axiom fence, an exact `#print axioms`
   assertion for every theorem above (each within `propext`, `Classical.choice`,
   `Quot.sound`).

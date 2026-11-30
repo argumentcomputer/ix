@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "last_reviewed": "2026-11-26",
+  "last_reviewed": "2026-11-30",
   "policy": {
     "owner": "IxCC maintainers",
     "platform_baseline": "x86_64-linux",
@@ -1698,8 +1698,8 @@
       "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
       "nix/build.nix": "5389011bf9e68e30b07b266b5a4edde51873ec1ceeff3415ca2cf3b0722ba4bd",
       "nix/checks.nix": "648dcb2de2fe9d38be17f051125ec89bad335ff6372680654c2fa7a5d4e02a25",
-      "nix/ci-coverage.json": "f990cc9e72e71794bb33fb5f1e48224e0a4b2abfac569668b37d27df5d8a8635",
-      "nix/lean-modules.json": "7be94486c2de80b36cc4c665ef4a51304b23769a817c0788655e5237b5eb2280",
+      "nix/ci-coverage.json": "06554123528668f8dda0f888d6775a84be3e15ecb1a3daee26e6918f7ca5742b",
+      "nix/lean-modules.json": "727f19b46949e8416e2a4da170790901951002b8c6d13e6aa388f94a2b31191b",
       "nix/sources.nix": "1cf166ec10260f99d0fc942ea97763dd23b184df211032f7d947ab8e517d76a2",
       "IxCCTests/Scripts/CheckBuildGraph.lean": "985e15e8b0b76c38363b8471866c1fd4f8f066733e8eb3d4e8c1479875c2e5cd",
       "IxCCTests/Scripts/CheckToolsTests.lean": "35f1191380ea41162b56c766b5dcaac1ac49a51cfea24e4a4d83860ff5c3dfbe",
@@ -3137,9 +3137,9 @@
       "IxCCCorrect/Routes.lean": "3f29662e449c3560893c0f0b7673ff9ec7e1ebe32de650786b537a0c396a4b29",
       "IxCCCorrect/Progress.lean": "3a84a4daca7678df596e9e28df7ee261574e1a0fcdd9ff00e039f8b8b88cd151",
       "IxCCCorrect/Process.lean": "3c5eb0814a6337cb02f3cf88998c5ad5c9a6ac41c7ee25a48c8a0c895fb9459c",
-      "IxCCCorrect/Fence.lean": "75bb05db4d65f41b133d7fdcbc18cb50975ffca99b5e10ae6c456831265762f7",
+      "IxCCCorrect/Fence.lean": "91be7ab0c34e49597042a447ed656d718b14c418b99eb4f268a2cfafe8f5370b",
       "IxCCCorrect/Claim.lean": "fcb2a6578c1870915f4015ffd0deef6ea31cd91ee188aaee8691aac055f616f0",
-      "IxCCCorrect.lean": "224e67f7e6f0ea6fa11e9b4b3ab9ae53a109bcc9d0a41429a61dbb565995f136",
+      "IxCCCorrect.lean": "36a2839fbef762718b49dba4b6cdef5ab16b80b45345e02882515b338451a153",
       "IxCCTests/Shape/Main.lean": "b3192b40e5079e97df028a3abe84b39599d8e3265f44e1d4586042c32ecd1e06",
       "IxCCCorrect/Shape2Produce.lean": "873f59e87a619bbbce3e62e8a85a8a4b0b9b5300051ce001a839cf84009d5ea7",
       "IxCCCorrect/Shape2Check.lean": "3e6b64f79692ad46ad516825bda05cb58376bd8d08dd30e0529680730bcbe478",
@@ -3324,7 +3324,11 @@
       "IxCC/Rt/Rc/Array/Proof/UnifiedListOps.lean": "5e2f1c5c98e1f41feda2a389b50336506b8f201b0fc444f0410040a4ebfa4c5a",
       "IxCC/Recheck/OptReplay.lean": "2b6593dc266d34ebb46487b14d3381dc74a39626f38db4bc1990fcbbb6786a87",
       "IxCC/Fir/Proof/ArrayLower.lean": "daa5c09b8570b41526c417c71e5dde5c0b6a11aeb349e2855280059b580f72e8",
-      "IxCC/Fir/PolyShape.lean": "b1b4d954dc36778380ba1ce1175ca2305524d9670d5e8af5b96c3af79a9cf857"
+      "IxCC/Fir/PolyShape.lean": "b1b4d954dc36778380ba1ce1175ca2305524d9670d5e8af5b96c3af79a9cf857",
+      "IxCCCorrect/Ep1Bridge/SubReading.lean": "d7d0eee99d5deaefc4bc20ccae70f624746dc9b02e2626b50c6133f3564624de",
+      "IxCCCorrect/Ep1Bridge/RestrictLit.lean": "c16d656ab28f0fab749b790ce719d4e02fd238b36f1297852456c9e09e0c8400",
+      "IxCCCorrect/Ep1Bridge/DeepMP.lean": "d92bae7bd12d97d1db8f3e7a24fbc9122552ec0a716ad94d9215a697e2e7c5fa",
+      "IxCCCorrect/Ep1Bridge.lean": "a2eeac5a86784f88c3fa6e552d7e82bb1e0ce7390b3b39777dc60d54b15a5456"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "4ec34825052ad4e92ba580335e1f23471683050e9d1784ce8f3a41f490171db2"

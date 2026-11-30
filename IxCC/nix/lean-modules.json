@@ -4966,7 +4966,26 @@
     "IxCCCorrect.CanonLaw",
     "IxCCCorrect.UniqueEnum",
     "IxCCCorrect.SpineIota",
-    "IxCCCorrect.Unique"]},
+    "IxCCCorrect.Unique",
+    "IxCCCorrect.Ep1Bridge"]},
+  "IxCCCorrect.Ep1Bridge.SubReading":
+  {"path": "IxCCCorrect/Ep1Bridge/SubReading.lean",
+   "imports": ["IxCCCorrect.Ep1Bridge.RestrictLit", "IxCCCorrect.ReadClosure"]},
+  "IxCCCorrect.Ep1Bridge.RestrictLit":
+  {"path": "IxCCCorrect/Ep1Bridge/RestrictLit.lean",
+   "imports": ["IxCCCorrect.RefsLit"]},
+  "IxCCCorrect.Ep1Bridge.DeepMP":
+  {"path": "IxCCCorrect/Ep1Bridge/DeepMP.lean",
+   "imports": ["IxCCGrounding.Model"]},
+  "IxCCCorrect.Ep1Bridge":
+  {"path": "IxCCCorrect/Ep1Bridge.lean",
+   "imports":
+   ["IxCCCorrect.VerifySound",
+    "IxCCCorrect.Ep1Bridge.DeepMP",
+    "IxCCCorrect.Ep1Bridge.SubReading",
+    "IxCCGrounding.Lits",
+    "IxCCGrounding.Check",
+    "IxCCCorrect.AdmitsKernel"]},
   "IxCCCorrect.ComposeExit":
   {"path": "IxCCCorrect/ComposeExit.lean",
    "imports": ["IxCCCorrect.GroundShape"]},
@@ -5044,7 +5063,8 @@
     "IxCCCorrect.VerifySound",
     "IxCCCorrect.Fence",
     "IxCCCorrect.Trailer",
-    "IxCCCorrect.VerifySoundShipped"]},
+    "IxCCCorrect.VerifySoundShipped",
+    "IxCCCorrect.Ep1Bridge"]},
   "IxCC.Xv.XlSemantics":
   {"path": "IxCC/Xv/XlSemantics.lean",
    "imports": ["IxCC.Xv.Semantics", "IxCC.Lir.Operands"]},

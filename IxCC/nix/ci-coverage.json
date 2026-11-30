@@ -1918,6 +1918,10 @@
   "IxCCCorrect.Compose",
   "IxCCCorrect.ComposeExe",
   "IxCCCorrect.ComposeExit",
+  "IxCCCorrect.Ep1Bridge",
+  "IxCCCorrect.Ep1Bridge.DeepMP",
+  "IxCCCorrect.Ep1Bridge.RestrictLit",
+  "IxCCCorrect.Ep1Bridge.SubReading",
   "IxCCCorrect.Fence",
   "IxCCCorrect.GroundCheck",
   "IxCCCorrect.GroundRoot",
@@ -1947,8 +1951,8 @@
   "IxCCCorrect.VerifySound",
   "IxCCCorrect.VerifySoundShipped"],
  "correct_axiom_sha256":
- "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
- "correct_axiom_count": 289,
+ "17457890d3b55f52078aca96842f387ae0f7d92109b02ac074db99633b75c26e",
+ "correct_axiom_count": 313,
  "baseline": "939171f7e",
  "axiom_sha256":
  "692724148cf043aec1daf5ee587a2bdd740049b24612a68e536f53f9d92bac18",
