@@ -16,6 +16,7 @@
 //! - Standalone (non-segmented) ROM eliminates cleartext `MEMSEG` count leakage
 //!   in `--stark-128-zk` proofs.
 
+pub mod aiur_shrinker;
 pub mod breakdown;
 pub mod circuit_merge;
 pub mod compact_codec;
@@ -41,8 +42,22 @@ use multi_stark::{
 };
 use std::{path::Path, time::Instant};
 
+pub use aiur_shrinker::{
+  AIUR_CODEC_BINCODE, AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS,
+  AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN,
+  AiurEntrypoint,
+  AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
+  AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
+  AiurStarkShrinkerVerifier, Hop1Layout, Hop1Pin, MAX_AIUR_HOPS,
+  WideExportTool, admitted_aiur_profile, compute_aiur_shrinker_vk_digest,
+  default_wide_capacities_log,
+  derive_hop1_pin, peek_aiur_header, shrink_aiur_1hop_with_package,
+  shrink_aiur_2hop_with_packages, verify_aiur_with_package,
+};
 pub use envelope::{
-  COMPACT_PARAMS, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN, is_shrunk,
+  AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPACT_PARAMS,
+  COMPRESS_WRAP_ENTRYPOINT, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN,
+  envelope_version, is_shrunk,
 };
 pub use plonkish::{
   CircuitStatistics, HopStatistics, MAX_PLONKISH_HOPS, OuterFriParams,

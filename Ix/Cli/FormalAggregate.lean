@@ -400,8 +400,9 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
 /-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
 (`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`) against the
 pinned aggregate key and statement (v2 compact 1-circuit Plonkish `FixedRoot`
-envelope with zero `.ixa` artifact required, or v1 Aiur `.ixa` envelope for
-backwards compatibility and `Catalog` claims), then print the honest trust/ZK
+envelope with zero `.ixa` artifact required, v1 Aiur `.ixa` envelope for
+backwards compatibility and `Catalog` claims, or v3 Lean-compiled Aiur envelope
+from `ix compress --aiur-shrinker`), then print the honest trust/ZK
 metadata banner and claim statement. Does not load or compile the IxVM system
 when `ctx?` is `none`. -/
 def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
@@ -410,20 +411,36 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError s!"shrunk STARK proof {addr} must bundle a CheckEnv or Catalog claim")
   let ver ← match StarkShrinker.envelopeVersion wrapper.proof with
+    | some 3 => pure (3 : UInt16)
     | some 2 =>
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"Plonkish v2 shrunk STARK proof {addr} requires a CheckEnv claim")
       pure (2 : UInt16)
     | some 1 => pure (1 : UInt16)
     | some v =>
-      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1 or 2)")
+      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1, 2, or 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
-  let banner ← if ver == 2 then
+  let banner ← if ver == 3 then
+      let verifierPath ← verifierArtifactPath p
+      let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
+      -- The hop count comes from the header; the verifier key it implies is
+      -- re-derived from the local packages and pinned in the envelope digest.
+      let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
+      let (outerPath, outerDigest, hop1Path, hop1Digest, hop1Layout) ←
+        StarkShrinker.resolveAiurArtifacts verifierPath pinnedDigest twoHop
+      -- Same lowering resolution as `ix compress --aiur-shrinker`.
+      let root? ← try some <$> repoRoot catch _ => pure none
+      let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+      let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+      let expectedClaim := (Address.blake3 stmtBytes).hash
+      StarkShrinker.verifyAiurRaw outerPath outerDigest hop1Path hop1Digest hop1Layout
+        wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+    else if ver == 2 then
       let layout ← Compression.releaseRootLayout vctx.aggr.key
       StarkShrinker.verifyFixedRootRaw vctx.aggr.key layout wrapper.proof stmtBytes
     else

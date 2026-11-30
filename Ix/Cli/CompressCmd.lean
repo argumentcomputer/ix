@@ -24,6 +24,10 @@ structure Options where
   rootVk : Option String := none
   fresh : Bool := false
   aiur : Option AiurCompression.Options := none
+  /-- With `--stark-128` / `--stark-128-zk`: shrink with the Lean-compiled Aiur
+  shrinker (`IXSTARK6\0` v3) instead of the default Plonkish (`CheckEnv`) or
+  standalone `.ixa` (`Catalog`) shrinker. -/
+  aiurShrinker : Bool := false
 
 /-- Resolve `--curve`, `--bn254`, and `--bls12-381` flags cleanly, rejecting
 conflicting or unknown curve selections. -/
@@ -95,14 +99,21 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       throw <| IO.userError "--dev-kzg-srs, --dev-final-srs, --fresh and --out are not used with --stark-128 / --stark-128-zk"
     -- The Johnson figures are classical query-phase estimates, not theorems about the shipped
     -- verifier; 32-byte BLAKE3 gives about 85-bit post-quantum collision resistance.
-    let paramsDesc := if opts.compact then
-      "1-circuit Plonkish ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, 137.53b classical Johnson query-phase estimate, ~344-389 KiB)"
-    else
-      "1-circuit Plonkish COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8, 141.39b classical Johnson query-phase estimate, ~361-405 KiB)"
+    let paramsDesc := if opts.aiurShrinker then
+        if opts.compact then
+          "Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK (IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate)"
+        else
+          "Lean-compiled Aiur COMPACT_400KB_BALANCED (IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST)"
+      else if opts.compact then
+        "1-circuit Plonkish ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, 137.53b classical Johnson query-phase estimate, ~344-389 KiB)"
+      else
+        "1-circuit Plonkish COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8, 141.39b classical Johnson query-phase estimate, ~361-405 KiB)"
     if opts.finalProof == 4 then
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128, Protocol v6, transparent NON-ZK, {paramsDesc})"
+  if opts.aiurShrinker then
+    throw <| IO.userError "--aiur-shrinker requires --stark-128 or --stark-128-zk"
   if opts.compact then
     throw <| IO.userError "--compact requires --stark-128 or --stark-128-zk"
   if opts.aiur.isSome && (opts.finalProof != 0 || opts.rootVk.isSome || opts.devFinalSrs || opts.curve != "bn254") then
@@ -147,6 +158,32 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
   unless l3ProofBytes.extract 0 tag.size == tag do
     throw (IO.userError s!"{envelopePath} does not carry the {curve} L3 proof tag")
   return (l3, l3ProofBytes)
+/-- Shrink the aggregate root `addr` into an `IXSTARK6\0` v3 envelope with the
+Lean-compiled Aiur shrinker: two hops for `CheckEnv` when a `CompressWrap`
+package is configured (`StarkShrinker.resolveAiurArtifacts`), else one. -/
+private def shrinkAiur (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
+    (setup : String) (vk statement : ByteArray) (isZk compact hasDevice : Bool)
+    (device : UInt32) : IO ByteArray := do
+  let twoHop ← match wrapper.claim with
+    | .checkEnv .. => pure true
+    | .catalog _ => pure false
+    | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
+  let verifierPath ← FormalAiur.verifierArtifactPath p
+  let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
+  let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
+  let root? ← try some <$> FormalAiur.repoRoot catch _ => pure none
+  let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+  let (outerPath, outerDigest, hop1Path, hop1Digest, hop1Layout) ←
+    StarkShrinker.resolveAiurArtifacts verifierPath pinnedDigest twoHop
+  Compression.releaseGpuMemory
+  let hopsLabel := if hop1Path.isEmpty then "1-hop Aiur v3"
+    else "2-hop Aiur v3 (CompressWrap -> StarkShrink)"
+  IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [{hopsLabel}]."
+  StarkShrinker.shrinkAiurRaw
+    outerPath outerDigest hop1Path hop1Digest hop1Layout
+    vk statement rawAggr
+    isZk compact hasDevice device
+    wideBin wideCache
 
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
 same claim and return its address. -/
@@ -169,7 +206,9 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     let (hasDevice, deviceU32) := match device? with
       | some d => (true, d.toUInt32)
       | none => (false, (0 : UInt32))
-    let proof ← match wrapper.claim with
+    let proof ← if opts.aiurShrinker then
+        shrinkAiur p addr wrapper setup vk statement isZk opts.compact hasDevice deviceU32
+      else match wrapper.claim with
       | .checkEnv .. => do
         let layout ← Compression.releaseRootLayout vk
         IO.eprintln s!"Normalizing aggregate root {addr} for Plonkish STARK shrinking."
@@ -261,7 +300,8 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       devFinalSrs := p.hasFlag "dev-final-srs"
       out := (p.flag? "out").map (·.as! String)
       rootVk := (p.flag? "root-vk").map (·.as! String)
-      aiur }
+      aiur
+      aiurShrinker := p.hasFlag "aiur-shrinker" }
     let input := p.positionalArg! "proof" |>.as! String
     if opts.aiur.isSome then
       let (addr, wrapper) ← Compression.readProofInput input
@@ -329,6 +369,7 @@ def compressCmd : Cli.Cmd := `[Cli|
     "stark-128"; "Endpoint 1: shrink into a compact (~361 KiB) transparent 1-circuit Plonkish Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3."
     "stark-128-zk"; "Endpoint 1: shrink into a compact (~405 KiB) 1-circuit Plonkish Protocol v6-zk (Fp^3) STARK (zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Security level as --stark-128."
     "compact"; "With --stark-128 or --stark-128-zk: use 1-circuit Plonkish ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, ~344-389 KiB; default COMPACT_400KB_BALANCED lb=4, q=58, qpow=28, mla=3, lfp=8, ~361-405 KiB)."
+    "aiur-shrinker"; "With --stark-128 or --stark-128-zk: shrink with the opt-in Lean-compiled Aiur shrinker (IXSTARK6 v3; same outer FRI profiles; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24) instead of the default Plonkish (CheckEnv) or standalone .ixa (Catalog) shrinker. Packages: IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT (pinned by *_DIGEST when set; 2 hops for CheckEnv when one is set), else the recursive verifier artifact. Lowering: IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, else compiled-trace."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`)."
     "allow-custom-binding"; "Compress a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."
     "allow-axioms"; "Compress a claim that depends on axioms beyond the standard three."
