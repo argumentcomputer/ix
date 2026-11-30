@@ -1,5 +1,6 @@
 import IxCC.Link.Produce
 import IxCC.Link.Fir
+import IxCC.Link.Route
 
 /-! # `nat-unit`: the `Nat` unit's image (`IxCCTests.Link.NatUnit`)
 
@@ -68,11 +69,72 @@ def digest (dir : System.FilePath) : IO UInt32 := do
     IO.println s!"nat-unit: {if ok then "ok" else "FAILED"}"
     return if ok then 0 else 1
 
+def loadImage (dir : System.FilePath) : IO UnitImage := do
+  let bytes ← IO.FS.readBinFile (dir / "natlib.ixe")
+  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "natlib.equations.json")))
+  IO.ofExcept (produceImage bytes eqs)
+
+/-- A one-function unit with no word operation and no pinned constructor (`natAdd` only): links
+into any program and has no O13/O14 site, so it separates the program's sites from the library's. -/
+def tinyUnit : UnitImage :=
+  { prog :=
+      { funs := Src.NatMap.ofList [(0,
+          { key := .const 0 [], params := [(0, .tobj), (1, .tobj)]
+            body := .bind 2 (.prim .natAdd [.var 0, .var 1]) (.ret (.var 2)), vars := 3 })]
+        size := 1, exports := [0], ctors := [], known := {} }
+    entries := [(.natAdd, 0)] }
+
+/-- `nat-unit witness UNITDIR CLOSURE EQUATIONS ROOT`: the program's plain-RC certificate with the unit
+linked (`produceLinked`), then the linked route on it (`runLinked`): accepted, or declined with
+every O13/O14 site (`natOverflowSites`), the unit's and the program's apart. `UNITDIR = tiny` links
+`tinyUnit` instead of the library. -/
+def witness (unitDir closure equations : System.FilePath) (root : String) : IO UInt32 := do
+  let img ← if unitDir.toString == "tiny" then pure tinyUnit else loadImage unitDir
+  let uid : UnitId :=
+    { env := img.digest, entries := [], compiler := compilerAddress Lean.versionString "RcReplay.produceFir"
+      image := img.digest }
+  let bytes ← IO.FS.readBinFile closure
+  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile equations))
+  let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
+  let (hints, _) ← IO.ofExcept (Src.AutoHints.normalizeEquationsJson env eqs [root])
+  let inp ← match Recheck.ingress bytes hints [] with
+    | .ok i => pure i
+    | .error e => throw (IO.userError e.render)
+  let cfg : Recheck.Config := {}
+  let t0 ← IO.monoMsNow
+  match produceLinked cfg inp img with
+  | .error e =>
+    IO.println s!"produceLinked: refused: {e.render}"
+    return 1
+  | .ok p =>
+    let t1 ← IO.monoMsNow
+    let base := p.front.fir.size - img.prog.size
+    IO.println s!"produced in {t1 - t0} ms: linked Fir {p.front.fir.size} functions (program {base}, \
+      unit {img.prog.size}), certificate {p.text.length} characters"
+    if let some cand₀ := Cfg.Rc.generate p.front.fir p.own.bodies then
+      let sites := natOverflowSites (Cfg.Rc.Raw.withLayout p.front.fir cand₀)
+      let inUnit (s : OverflowSite) : Bool := match s with
+        | .literal f _ _ => decide (base ≤ f)
+        | .word f _ _ => decide (base ≤ f)
+      IO.println s!"O13/O14 sites: {sites.length} ({(sites.filter inUnit).length} in the unit)"
+      for s in sites.take 40 do
+        IO.println s!"  {if inUnit s then "unit" else "program"} {s.render}"
+    match runLinked uid img (cfg.forInput inp) inp.program p.cert with
+    | .ok a =>
+      let t2 ← IO.monoMsNow
+      IO.println s!"runLinked: ACCEPTED in {t2 - t1} ms: object {a.backend.object.size} bytes, Lir \
+        {a.front.lowered.program.funcs.size} functions, {a.roots.length} roots"
+      return 0
+    | .error e =>
+      IO.println s!"runLinked: declined: {e.render}"
+      return 3
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["digest", dir] => digest dir
+  | ["witness", unitDir, closure, equations, root] => witness unitDir closure equations root
   | _ =>
-    IO.println "usage: nat-unit digest DIR"
+    IO.println "usage: nat-unit digest DIR | nat-unit witness UNITDIR CLOSURE EQUATIONS ROOT"
     return 2
 
 end IxCCTests.Link.NatUnit

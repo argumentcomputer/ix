@@ -1,9 +1,11 @@
 import IxCC.Link.Statement
+import IxCC.Link.Instr
 
 /-! Exact axiom fences for the `Nat` unit's link (`IxCC.Link`): the key renaming
 (`Link/Rename.lean`), the relabelling simulation at `Fir` (`Link/FirSim.lean`), `linkFir` and
 `FirLinked` (`Link/Fir.lean`), the unit's identity (`Link/UnitId.lean`) and the linking statement
-(`Link/Statement.lean`). Every theorem depends strictly on subsets of
+(`Link/Statement.lean`), and the instrumented semantics with `Fir.eval_ne_resource`
+(`Link/Instr.lean`). Every theorem depends strictly on subsets of
 `[propext, Classical.choice, Quot.sound]`. Expected messages are preserved verbatim. -/
 
 /-- info: 'IxCC.Link.ctorKeyMapCId_leftInverse' depends on axioms: [propext] -/
@@ -59,3 +61,27 @@ import IxCC.Link.Statement
 
 /-- info: 'IxCC.Link.LinkStatement.transitional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Link.LinkStatement.transitional
+
+/-- info: 'IxCC.Fir.eval_ne_resource' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.eval_ne_resource
+
+/-- info: 'IxCC.Fir.evalCall_ne_resource' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.evalCall_ne_resource
+
+/-- info: 'IxCC.Link.Instr.eval_agrees' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.eval_agrees
+
+/-- info: 'IxCC.Link.Instr.run_agrees' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.Instr.run_agrees
+
+/-- info: 'IxCC.Link.NatLib.hookOk' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.NatLib.hookOk
+
+/-- info: 'IxCC.Link.NatLib.spec_instr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.NatLib.spec_instr
+
+/-- info: 'IxCC.Link.NatLib.total_instr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Link.NatLib.total_instr
+
+/-- info: 'IxCC.Link.primResult_of_primVal' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Link.primResult_of_primVal

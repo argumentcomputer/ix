@@ -211,10 +211,10 @@ def slowNeeded (op : Lam.Prim) (ns : List Nat) : Bool :=
     | _ => false
 
 /-- The instrumented semantics' hook for a unit: a primitive with an entry, on literal arguments
-that need the slow path, is a call of that entry. -/
+where it is defined and that need the slow path, is a call of that entry. -/
 def slowHook (L : NatLib) : Instr.Hook := fun op vs =>
   match natArgs vs with
-  | some ns => if slowNeeded op ns then L.entry op else none
+  | some ns => if slowNeeded op ns && (op.sem ns).isSome then L.entry op else none
   | none => none
 
 /-- **The slow paths answer**: every entry, on literals where its primitive is defined, returns

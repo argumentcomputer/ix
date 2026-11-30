@@ -2,6 +2,7 @@ import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
 import IxCC.BigNat.NatEntry
 import IxCC.Link.NatLib
+import IxCC.Link.Fir
 
 /-! # Producing the `Nat` unit's image (`IxCC.Link.Produce`)
 
@@ -39,5 +40,18 @@ def produceImage (closure : ByteArray) (equations : Lean.Json) : Except String U
   unless entries.length == natEntryConsts.length do
     throw s!"nat-unit: {entries.length} of {natEntryConsts.length} entries found among the exports"
   return { prog := p.rawFir, entries }
+
+/-- **The plain-RC certificate of a program with the unit linked**: `RcReplay.produceWith` with the
+unit linked into the produced `Fir` (`linkFir`) and the linked program sunk, so its ownership
+certificate and back-end decisions cover the unit's functions too. The certificate `runLinked`
+replays. -/
+def produceLinked (cfg : Recheck.Config) (input : Recheck.Input) (L : NatLib) :
+    Except Recheck.Err Recheck.RcReplay.Produced := do
+  let cfg := cfg.forInput input
+  let front ← Recheck.RcReplay.produceFir cfg input
+  let linked ← (linkFir front.rawFir L.prog).mapError fun message =>
+    { stage := .fir, code := "fir.link", message }
+  let fir := Own.Plain.Sink.run linked.prog
+  Recheck.RcReplay.finishPlainRcCert cfg { front with fir, rawFir := linked.prog }
 
 end IxCC.Link

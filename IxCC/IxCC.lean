@@ -595,6 +595,7 @@ import IxCC.Link.UnitId
 import IxCC.Link.NatLib
 import IxCC.Link.Route
 import IxCC.Link.Slow
+import IxCC.Link.Instr
 import IxCC.Rt.BigNat.Cell
 import IxCC.Rt.BigNat.Dispatch
 import IxCC.Rt.BigNat.ProofProcs
