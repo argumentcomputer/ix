@@ -196,6 +196,10 @@ def natOpStoredFinal (ctx : FinalEnv md) (c : Key md) : Bool :=
     | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
     | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false
 
+/-- Limit-free 1-argument twin of `natAddTyOkIdx` (globally memoized per shard). -/
+def natAddTyOkFinal (ctx : FinalEnv md) : Bool :=
+  natAddTyOkFO (finalFind? ctx.trie natAddName)
+
 /-- Limit-free twin of `towerSlotsAllIdx`. -/
 def towerSlotsAllFinal (ctx : FinalEnv md) (T : Key md) : Nat → Bool
   | 0 => true
@@ -322,6 +326,48 @@ def isProofFinal (ctx : FinalEnv md) (a : Expr md) : Bool :=
   match proofPWFinal ctx a with
   | some pw => pwIsPropFO pw
   | none => false
+
+/-- Limit-free 1-pass fused proof-classification check on `(a, b)`. -/
+def proofFastPairFinal (ctx : FinalEnv md) (a b : Expr md) : ProofFastResult :=
+  match proofPWFinal ctx a with
+  | some pwa =>
+    if pwIsPropFO pwa then
+      match proofPWFinal ctx b with
+      | some pwb => if pwIsPropFO pwb then .yes else .no
+      | none => .slow
+    else .no
+  | none =>
+    match proofPWFinal ctx b with
+    | some pwb => if pwIsPropFO pwb then .slow else .no
+    | none => .slow
+
+/-- Limit-free 2-arg shard-memoized twin of `ctorShortcutHeadIdx`. -/
+def ctorShortcutHeadFinal (ctx : FinalEnv md) (c : Key md) :
+    Option (CtorShortcutInfo md) :=
+  match finalFind? ctx.trie c with
+  | none => none
+  | some ci =>
+    match ci with
+    | .ctorInfo cvc nP nF =>
+      match (cvc.type.piResult).getAppFn with
+      | .const T _ =>
+        if keyEqFO T natName then none
+        else
+          match finalFind? ctx.trie T with
+          | none => none
+          | some ciT =>
+            match ciT with
+            | .indInfo cvT caps =>
+              if !caps.eta && !caps.unitlike then
+                some ⟨nP + nF, cvc.levelParams.length, cvT.levelParams, caps⟩
+              else none
+            | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
+            | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none
+      | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .app _ _ => none
+      | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
+      | .lit _ => none | .proj _ _ _ => none
+    | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
+    | .indInfo _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none
 
 /-! ## Declaration-boundary guards for `FinalCheck` -/
 

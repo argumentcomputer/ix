@@ -941,6 +941,34 @@ theorem isProofIdx_eq (hag : EnvAgree final limit env) (a : Expr md) :
   | none => rfl
   | some pw => simp only [pwIsPropFO_eq]
 
+theorem proofFastPairIdx_yes (hag : EnvAgree final limit env) {a b : Expr md}
+    (h : proofFastPairIdx final limit a b = .yes) :
+    isProofFast env.find? a = true ∧ isProofFast env.find? b = true := by
+  unfold proofFastPairIdx at h
+  rw [proofPWIdx_eq hag a, proofPWIdx_eq hag b] at h
+  cases ha : proofPW env.find? a with
+  | none =>
+    rw [ha] at h
+    cases hb : proofPW env.find? b with
+    | none => rw [hb] at h; exact nomatch h
+    | some pwb => rw [hb] at h; dsimp only at h; split at h <;> exact nomatch h
+  | some pwa =>
+    rw [ha] at h; dsimp only at h
+    by_cases hpa : pwIsPropFO pwa = true
+    · rw [if_pos hpa] at h
+      cases hb : proofPW env.find? b with
+      | none => rw [hb] at h; exact nomatch h
+      | some pwb =>
+        rw [hb] at h; dsimp only at h
+        by_cases hpb : pwIsPropFO pwb = true
+        · unfold isProofFast
+          rw [ha, hb]
+          dsimp only
+          rw [← pwIsPropFO_eq, ← pwIsPropFO_eq]
+          exact ⟨hpa, hpb⟩
+        · rw [if_neg hpb] at h; exact nomatch h
+    · rw [if_neg hpa] at h; exact nomatch h
+
 theorem indFormerNamesFO_eq : ∀ block : List (ConstantInfo md),
     indFormerNamesFO block = indFormerNames block
   | [] => rfl
@@ -1035,6 +1063,19 @@ theorem indShapeOk_idx_eq (hag : EnvAgree final limit env) (block : List (Consta
     indShapeOk (indexedFind? final limit) block = indShapeOk env.find? block := by
   have hf : indexedFind? final limit = env.find? := funext hag
   rw [hf]
+
+theorem allExprsResolveIdx_eq (hag : EnvAgree final limit env) :
+    ∀ es : List (Expr md),
+      allExprsResolveIdx final limit es = es.all (·.constsResolve env)
+  | [] => rfl
+  | e :: rest => by
+    simp only [allExprsResolveIdx, constsResolveIdx_eq hag, allExprsResolveIdx_eq hag rest,
+      List.all_cons]
+
+theorem natAddTyOkIdx_eq (hag : EnvAgree final limit env) :
+    natAddTyOkIdx final limit = natAddTyOkFO (env.find? natAddName) := by
+  unfold natAddTyOkIdx
+  rw [hag natAddName]
 
 end Helpers
 

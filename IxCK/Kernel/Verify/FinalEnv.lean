@@ -1341,6 +1341,12 @@ theorem natOpStoredFinal_eq {env : Env md} {ctx : FinalEnv md}
   | none => rfl
   | some ci => cases ci <;> rfl
 
+theorem natAddTyOkFinal_eq {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hnat : (env.find? natAddName).isSome = true) :
+    natAddTyOkFinal ctx = natAddTyOkFO (env.find? natAddName) := by
+  unfold natAddTyOkFinal
+  rw [hfa.find_of_isSome hnat]
+
 theorem towerSlotsAllFinal_eq {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) {T : Key md} (hT : (env.find? T).isSome = true) :
     ∀ n : Nat, towerSlotsAllFinal ctx T n = towerSlotsAll env T n
@@ -1536,6 +1542,48 @@ theorem isProofFinal_eq {env : Env md} {ctx : FinalEnv md}
   | none => rfl
   | some pw => simp only [pwIsPropFO_eq]
 
+theorem proofFastPairFinal_eq {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env) {a b : Expr md}
+    (ha : a.constsResolve env = true) (hb : b.constsResolve env = true) :
+    proofFastPairFinal ctx a b = proofFastPairIdx (mkTrieOfEnv env) 0 a b := by
+  have hag := mkTrieOfEnv_agree env
+  unfold proofFastPairFinal proofFastPairIdx
+  rw [proofPWFinal_eq hfa hwf ha, proofPWIdx_eq hag a,
+    proofPWFinal_eq hfa hwf hb, proofPWIdx_eq hag b]
+  cases proofPW env.find? a <;> cases proofPW env.find? b <;> rfl
+
+theorem ctorShortcutHeadFinal_eq {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env) {c : Key md}
+    (hc : (env.find? c).isSome = true) :
+    ctorShortcutHeadFinal ctx c = ctorShortcutHeadIdx (mkTrieOfEnv env) 0 c := by
+  have hag := mkTrieOfEnv_agree env
+  unfold ctorShortcutHeadFinal ctorShortcutHeadIdx
+  rw [hfa.find_of_isSome hc, hag c]
+  cases hfc : env.find? c with
+  | none => rfl
+  | some ci =>
+    cases ci with
+    | ctorInfo cvc nP nF =>
+      dsimp only
+      have htyRes : cvc.type.constsResolve env = true :=
+        (hwf _ (List.mem_of_find?_eq_some hfc)).2.2.1
+      have hfnRes : (cvc.type.piResult).getAppFn.constsResolve env = true :=
+        constsResolve_getAppFn (constsResolve_piResult _ htyRes)
+      cases hfn : (cvc.type.piResult).getAppFn with
+      | const T us =>
+        dsimp only
+        rw [hfn] at hfnRes
+        by_cases hnat : keyEqFO T natName = true
+        · rw [if_pos hnat, if_pos hnat]
+        · rw [if_neg hnat, if_neg hnat, hfa.find_of_isSome hfnRes, hag T]
+          cases env.find? T with
+          | none => rfl
+          | some ciT => cases ciT <;> rfl
+      | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+      | lit _ | proj _ _ _ => rfl
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ | projInfo _ =>
+      rfl
+
 /-! ## Counter-`0` exact equality of `*Final` helpers with `*Idx` helpers (`AllZeroSlots`) -/
 
 theorem litToCtorIfNatFinal_at0 (t : FinalTrie md) (e : Expr md) :
@@ -1599,6 +1647,11 @@ theorem natOpStoredFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key m
   cases indexedFind? t 0 c with
   | none => rfl
   | some ci => cases ci <;> rfl
+
+theorem natAddTyOkFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
+    natAddTyOkFinal (mkFinalEnvAt0 t) = natAddTyOkIdx t 0 := by
+  unfold natAddTyOkFinal natAddTyOkIdx
+  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
 
 theorem towerSlotsAllFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (T : Key md) :
     ∀ n : Nat, towerSlotsAllFinal (mkFinalEnvAt0 t) T n = towerSlotsAllIdx t 0 T n
@@ -1711,6 +1764,35 @@ theorem isProofFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a : Expr md) 
   unfold isProofFinal isProofIdx
   rw [proofPWFinal_at0 hz a]
   cases proofPWIdx t 0 a <;> rfl
+
+theorem proofFastPairFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (a b : Expr md) :
+    proofFastPairFinal (mkFinalEnvAt0 t) a b = proofFastPairIdx t 0 a b := by
+  unfold proofFastPairFinal proofFastPairIdx
+  rw [proofPWFinal_at0 hz a, proofPWFinal_at0 hz b]
+  cases proofPWIdx t 0 a <;> cases proofPWIdx t 0 b <;> rfl
+
+theorem ctorShortcutHeadFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (c : Key md) :
+    ctorShortcutHeadFinal (mkFinalEnvAt0 t) c = ctorShortcutHeadIdx t 0 c := by
+  unfold ctorShortcutHeadFinal ctorShortcutHeadIdx
+  simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFind?_eq]
+  cases indexedFind? t 0 c with
+  | none => rfl
+  | some ci =>
+    cases ci with
+    | ctorInfo cvc nP nF =>
+      dsimp only
+      cases cvc.type.piResult.getAppFn with
+      | const T _ =>
+        dsimp only
+        split
+        · rfl
+        · cases indexedFind? t 0 T with
+          | none => rfl
+          | some ciT => cases ciT <;> rfl
+      | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+      | lit _ | proj _ _ _ => rfl
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ | projInfo _ =>
+      rfl
 
 theorem allNatOpEqsResolveIdx_iff {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) :

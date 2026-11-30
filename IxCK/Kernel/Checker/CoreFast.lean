@@ -61,21 +61,160 @@ def fastCheckFuel : Nat := 1099511627776
   | .id _ => false
   | .aux _ _ => false
 
-/-- Cheap O(1) syntactic filter for the only two expression shapes that
-`reduceNatFast` can ever reduce (`Nat.succ a` or binary `Nat` op `op a b`),
+/-- Cheap O(1) literal test (zero wildcard join point). -/
+@[inline] def exprIsLitFO : Expr md → Bool
+  | .lit _ => true
+  | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .const _ _ => false
+  | .app _ _ => false | .lam _ _ _ => false | .forallE _ _ _ => false
+  | .letE _ _ _ _ => false | .proj _ _ _ => false
+
+/-- Cheap O(1) lambda tag test (zero wildcard join point). -/
+@[inline] def exprIsLamFO : Expr md → Bool
+  | .lam _ _ _ => true
+  | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .const _ _ => false
+  | .app _ _ => false | .forallE _ _ _ => false | .letE _ _ _ _ => false
+  | .lit _ => false | .proj _ _ _ => false
+
+/-- Cheap O(1) test for expressions that `whnfCore` may inspect beyond returning `.ok e`
+(`.app`, `.proj`, `.letE`, `.bvar`), avoiding cross-circuit calls on values. -/
+@[inline] def exprNeedsWhnfCoreFO : Expr md → Bool
+  | .app _ _ => true | .proj _ _ _ => true | .letE _ _ _ _ => true | .bvar _ => true
+  | .sort _ => false | .fvar _ _ => false | .forallE _ _ _ => false
+  | .lam _ _ _ => false | .const _ _ => false | .lit _ => false
+
+@[inline] def proofFastIsYesFO : ProofFastResult → Bool
+  | .yes => true | .no => false | .slow => false
+
+@[inline] def proofFastIsNoFO : ProofFastResult → Bool
+  | .no => true | .yes => false | .slow => false
+
+/-- Pure 2-arg check that the first `n` leading `∀` binders of `ty` all carry
+`.never` `BinderMeta` (globally memoized by `(ty, n)`). -/
+def slotsNeverFO : Expr md → Nat → Bool
+  | _, 0 => true
+  | .forallE _ body mb, n + 1 => mb.pw.isNever && slotsNeverFO body n
+  | .bvar _, _ + 1 => false | .fvar _ _, _ + 1 => false | .sort _, _ + 1 => false
+  | .const _ _, _ + 1 => false | .app _ _, _ + 1 => false | .lam _ _ _, _ + 1 => false
+  | .letE _ _ _ _, _ + 1 => false | .lit _, _ + 1 => false | .proj _ _ _, _ + 1 => false
+
+/-- Single-pass spine view with arguments in outermost-first (reversed) order. -/
+structure AppSpineRev (md : Mode) where
+  fn : Expr md
+  argsRev : List (Expr md)
+
+/-- 1-argument memoized spine decomposition collecting arguments in last-to-first
+order (zero reversal, shared across `sameHeadMatchFO`, `classifyStuckFO`, and
+`closedCtorHead*`). -/
+def collectAppSpineRev (e : Expr md) : AppSpineRev md :=
+  match e with
+  | .app f a =>
+    let sp := collectAppSpineRev f
+    ⟨sp.fn, a :: sp.argsRev⟩
+  | .bvar _ => ⟨e, []⟩ | .fvar _ _ => ⟨e, []⟩ | .sort _ => ⟨e, []⟩
+  | .const _ _ => ⟨e, []⟩ | .lam _ _ _ => ⟨e, []⟩ | .forallE _ _ _ => ⟨e, []⟩
+  | .letE _ _ _ _ => ⟨e, []⟩ | .lit _ => ⟨e, []⟩ | .proj _ _ _ => ⟨e, []⟩
+
+/-- Output of peeling leading `.never`-gated λ binders over closed arguments. -/
+structure BetaPeelStep (md : Mode) where
+  expr : Expr md
+  subsRev : List (Expr md)
+  rest : List (Expr md)
+
+/-- Pure 3-arg `.never`-gated λ-spine peeler outside `reduceNatFast._mutual`
+(zero `fuel`, zero `ctx`, zero `depth`, zero per-arg `bvarBoundFO`). -/
+def peelBetaNeverFO (e : Expr md) (subsRev : List (Expr md))
+    (args : List (Expr md)) : BetaPeelStep md :=
+  match args with
+  | [] => ⟨e, subsRev, []⟩
+  | arg :: rest =>
+    match e with
+    | .lam ty body mb =>
+      if mb.pw.isNever then
+        peelBetaNeverFO body (arg :: subsRev) rest
+      else ⟨.lam ty body mb, subsRev, arg :: rest⟩
+    | .bvar _ => ⟨e, subsRev, arg :: rest⟩
+    | .fvar _ _ => ⟨e, subsRev, arg :: rest⟩
+    | .sort _ => ⟨e, subsRev, arg :: rest⟩
+    | .const _ _ => ⟨e, subsRev, arg :: rest⟩
+    | .app _ _ => ⟨e, subsRev, arg :: rest⟩
+    | .forallE _ _ _ => ⟨e, subsRev, arg :: rest⟩
+    | .letE _ _ _ _ => ⟨e, subsRev, arg :: rest⟩
+    | .lit _ => ⟨e, subsRev, arg :: rest⟩
+    | .proj _ _ _ => ⟨e, subsRev, arg :: rest⟩
+
+/-- Dispatch action after `runBetaPeelNeverFO` over closed `args`. -/
+inductive BetaPeelAction (md : Mode) where
+  | done (e' : Expr md)
+  | cont (e' : Expr md)
+  | cert (lamFn : Expr md) (subsRev : List (Expr md)) (rest : List (Expr md))
+
+/-- Pure 2-arg `.never`-β fast path: peels all leading `.never` λs, runs ONE bulk
+`instantiateListClosedFO` at exit when peeled completely, or returns `.cert` only
+upon hitting a rare non-`.never` λ binder. -/
+def runBetaPeelNeverFO (fn : Expr md) (args : List (Expr md)) : BetaPeelAction md :=
+  let bp := peelBetaNeverFO fn [] args
+  match bp.rest with
+  | [] =>
+    let e' := instantiateListClosedFO bp.expr bp.subsRev 0
+    if exprIsLamFO e' then .done e' else .cont e'
+  | arg :: rest =>
+    if exprIsLamFO bp.expr then .cert bp.expr bp.subsRev (arg :: rest)
+    else .cont (Expr.mkAppN (instantiateListClosedFO bp.expr bp.subsRev 0) (arg :: rest))
+
+/-- Pure 2-arg direct ι-rule reduct builder: when `rhsInst` is a `.lam` and all
+`rhsArgs` are bvar-closed, peels leading `.never` λs via `peelBetaNeverFO` and
+runs one bulk `instantiateListClosedFO` instead of constructing an intermediate
+β-redex spine via `Expr.mkAppN`. -/
+def iotaApplyRhsFO (rhsInst : Expr md) (rhsArgs : List (Expr md)) : Expr md :=
+  if exprIsLamFO rhsInst && allBVarClosedFO rhsArgs then
+    let bp := peelBetaNeverFO rhsInst [] rhsArgs
+    let body' := instantiateListClosedFO bp.expr bp.subsRev 0
+    match bp.rest with
+    | [] => body'
+    | r :: rs => Expr.mkAppN body' (r :: rs)
+  else Expr.mkAppN rhsInst rhsArgs
+
+/-- Cheap head equality test on already-extracted spine heads (`const`/`fvar`). -/
+@[inline] def sameHeadConstOrFvarFO (fn₁ fn₂ : Expr md) : Bool :=
+  match fn₁ with
+  | .const n₁ _ =>
+    match fn₂ with
+    | .const n₂ _ => keyEqFO n₁ n₂
+    | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .app _ _ => false
+    | .lam _ _ _ => false | .forallE _ _ _ => false | .letE _ _ _ _ => false
+    | .lit _ => false | .proj _ _ _ => false
+  | .fvar i _ =>
+    match fn₂ with
+    | .fvar j _ => Nat.beq i j
+    | .bvar _ => false | .sort _ => false | .const _ _ => false | .app _ _ => false
+    | .lam _ _ _ => false | .forallE _ _ _ => false | .letE _ _ _ _ => false
+    | .lit _ => false | .proj _ _ _ => false
+  | .bvar _ => false | .sort _ => false | .app _ _ => false | .lam _ _ _ => false
+  | .forallE _ _ _ => false | .letE _ _ _ _ => false | .lit _ => false | .proj _ _ _ => false
+
+/-- Cheap O(1) syntactic filter for the only expression shapes that
+`reduceNatFast` can ever reduce (1-arg or 2-arg level-0 `.role` op),
 avoiding cross-circuit calls to `reduceNatFast` on non-`Nat` terms. -/
 @[inline] def isNatRedCandidate : Expr md → Bool
   | .app f _ =>
     match f with
-    | .const _ us =>
+    | .const c us =>
       match us with
-      | [] => true
+      | [] =>
+        match c with
+        | .role _ => true
+        | .id _ => false
+        | .aux _ _ => false
       | _ :: _ => false
     | .app f₁ _ =>
       match f₁ with
-      | .const _ us =>
+      | .const c us =>
         match us with
-        | [] => true
+        | [] =>
+          match c with
+          | .role _ => true
+          | .id _ => false
+          | .aux _ _ => false
         | _ :: _ => false
       | .bvar _ => false | .fvar _ _ => false | .sort _ => false
       | .app _ _ => false | .lam _ _ _ => false | .forallE _ _ _ => false
@@ -124,10 +263,11 @@ def exprListWscopedFO (d : Nat) : List (Expr md) → Bool
   | e :: rest => wscopedFO d e && exprListWscopedFO d rest
 
 /-- Direct structural membership `(idx, ty) ∈ e.fvarLeaves` without allocating
-`fvarLeaves` lists or calling `List.append`. Skips closed subtrees in O(1) and
-memoizes globally on `(idx, ty, e)` across DAGs. -/
+`fvarLeaves` lists or calling `List.append`. Prunes subtrees with
+`fvarBoundFO e ≤ idx` in O(1) (sound unconditionally, exact on well-scoped
+terms) and memoizes globally on `(idx, ty, e)` across DAGs. -/
 def exprHasFvarLeafFO (idx : Nat) (ty : Expr md) (e : Expr md) : Bool :=
-  if Nat.beq (fvarBoundFO e) 0 then false
+  if Nat.ble (fvarBoundFO e) idx then false
   else
     match e with
     | .bvar _ => false
@@ -384,6 +524,7 @@ def classifyProjHeadFO (fn' : Expr md) (args : List (Expr md)) : ProjHeadAction 
 /-- Non-mutual classification of `reduceNatFast` candidates. -/
 inductive NatRedShape (md : Mode) where
   | succ (b : Expr md)
+  | pred (b : Expr md)
   | bin (c : Key md) (a b : Expr md)
   | none
 
@@ -392,7 +533,10 @@ def classifyNatRedFO : Expr md → NatRedShape md
     match f with
     | .const c us =>
       match us with
-      | [] => if keyEqFO c natSuccName then .succ b else .none
+      | [] =>
+        if keyEqFO c natSuccName then .succ b
+        else if keyEqFO c natPredName then .pred b
+        else .none
       | _ :: _ => .none
     | .app f₁ a =>
       match exprAsConst? f₁ with
@@ -407,6 +551,123 @@ def classifyNatRedFO : Expr md → NatRedShape md
   | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
   | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
   | .lit _ => .none | .proj _ _ _ => .none
+
+/-- First-order `Rules.natAddLit` (zero `Decidable`). -/
+@[inline] def natAddLitFO (b : Expr md) (k : Nat) : Expr md :=
+  if Nat.beq k 0 then b else .app (.app (.const natAddName []) b) (.lit (.natVal k))
+
+/-- Match `Nat.add b (.lit (.natVal (k + 1)))` for O(1) `Red.natAddSucc` major peeling. -/
+inductive NatAddSuccView (md : Mode) where
+  | step (b : Expr md) (k : Nat)
+  | none
+
+def matchNatAddSuccFO : Expr md → NatAddSuccView md
+  | .app f arg =>
+    match arg with
+    | .lit l =>
+      match l with
+      | .natVal n =>
+        match n with
+        | 0 => .none
+        | k + 1 =>
+          match f with
+          | .app fn b =>
+            match fn with
+            | .const c _ => if keyEqFO c natAddName then .step b k else .none
+            | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none
+            | .app _ _ => .none | .lam _ _ _ => .none | .forallE _ _ _ => .none
+            | .letE _ _ _ _ => .none | .lit _ => .none | .proj _ _ _ => .none
+          | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
+          | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+          | .lit _ => .none | .proj _ _ _ => .none
+      | .strVal _ => .none
+    | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
+    | .app _ _ => .none | .lam _ _ _ => .none | .forallE _ _ _ => .none
+    | .letE _ _ _ _ => .none | .proj _ _ _ => .none
+  | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
+  | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+  | .lit _ => .none | .proj _ _ _ => .none
+
+/-- Indexed O(1) `Red.natAddSucc` major step (`Nat.add b (k+1) ↦ Nat.succ (b + k)`). -/
+def natAddSuccStepIdx (final : FinalTrie md) (limit : Nat) (e : Expr md) : Option (Expr md) :=
+  match matchNatAddSuccFO e with
+  | .none => none
+  | .step b k =>
+    if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+      some (.app (.const natSuccName []) (natAddLitFO b k))
+    else none
+
+/-- Flattened syntactic `Nat` offset result `(base, k, usedAdd)` matching
+`(Rules.natOffsetOf e, Rules.natOffsetAdd e)` in a single pass. -/
+inductive NatOffsetView (md : Mode) where
+  | hit (base : Expr md) (k : Nat) (usedAdd : Bool)
+  | none
+
+/-- Single-pass first-order twin of `(Rules.natOffsetOf e, Rules.natOffsetAdd e)`. -/
+def natOffsetViewFO : Expr md → NatOffsetView md
+  | .lit l =>
+    match l with
+    | .natVal n => .hit (.lit (.natVal 0)) n false
+    | .strVal _ => .none
+  | .app f arg =>
+    match f with
+    | .const c _ =>
+      if keyEqFO c natSuccName then
+        match natOffsetViewFO arg with
+        | .hit b k ua => .hit b (k + 1) ua
+        | .none => .hit arg 1 false
+      else .none
+    | .app fn x =>
+      match fn with
+      | .const c _ =>
+        if keyEqFO c natAddName then
+          match arg with
+          | .lit l =>
+            match l with
+            | .natVal m =>
+              match natOffsetViewFO x with
+              | .hit b k _ => .hit b (k + m) true
+              | .none => .hit x m true
+            | .strVal _ => .none
+          | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none
+          | .const _ _ => .none | .app _ _ => .none | .lam _ _ _ => .none
+          | .forallE _ _ _ => .none | .letE _ _ _ _ => .none | .proj _ _ _ => .none
+        else .none
+      | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .app _ _ => .none
+      | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+      | .lit _ => .none | .proj _ _ _ => .none
+    | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none
+    | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+    | .lit _ => .none | .proj _ _ _ => .none
+  | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
+  | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+  | .proj _ _ _ => .none
+
+/-- Syntactic `Nat` offset comparison action for `defeqCoreFast`/`defeqCoreFinal`. -/
+inductive NatOffsetPair (md : Mode) where
+  | eq (ba bb : Expr md) (needsAddTy : Bool)
+  | zeroL (ba : Expr md)
+  | zeroR (bb : Expr md)
+  | none
+
+/-- Check whether `a` and `b` share the same syntactic `Nat` offset (`base + k`),
+or whether either side is a syntactic `+ 0` chain (`Nat.add b 0`). -/
+def matchNatOffsetPairFO (a b : Expr md) : NatOffsetPair md :=
+  match natOffsetViewFO a with
+  | .hit ba ka uaa =>
+    match natOffsetViewFO b with
+    | .hit bb kb uab =>
+      if Nat.beq ka kb then .eq ba bb (uaa || uab)
+      else if Nat.beq ka 0 && uaa then .zeroL ba
+      else if Nat.beq kb 0 && uab then .zeroR bb
+      else .none
+    | .none =>
+      if Nat.beq ka 0 && uaa then .zeroL ba else .none
+  | .none =>
+    match natOffsetViewFO b with
+    | .hit bb kb uab =>
+      if Nat.beq kb 0 && uab then .zeroR bb else .none
+    | .none => .none
 
 /-- Non-mutual literal-major expansion tag for `iotaRecFast`. -/
 inductive LitAction where
@@ -515,6 +776,78 @@ structure IotaMajorRule (md : Mode) where
   rule : RecRule md
   margs : List (Expr md)
 
+/-- Paired prepared major and matched recursor rule. -/
+structure IotaMajorHit (md : Mode) where
+  major : Expr md
+  mr : IotaMajorRule md
+
+/-- Single-lookup saturated/over-applied recursor head builder (replaces
+separate `recArityIdx` + `Expr.mkAppN` + `iotaRecHeadIdx` double lookup). -/
+def recHeadIdx (final : FinalTrie md) (limit : Nat) (n : Key md) (us : List Level)
+    (args : List (Expr md)) : Option (IotaRecHead md) :=
+  match indexedFind? final limit n with
+  | none => none
+  | some ci =>
+    match ciAsRecInfo? ci with
+    | none => none
+    | some rp =>
+      let need := rp.majorIdx + 1
+      if Nat.ble need args.length && Nat.beq us.length rp.cv.levelParams.length then
+        let recArgs := if Nat.beq args.length need then args else args.take need
+        some ⟨n, us, rp.cv, rp.majorIdx, rp.ruleParams, rp.rules, recArgs⟩
+      else none
+
+/-- If `e` is a fully applied constructor of a `neverZero && !eta && !unitlike && ≠ Nat`
+inductive family, return its constructor key `c` for O(1) closed-ctor shortcut dispatch. -/
+def closedCtorHeadIdx (final : FinalTrie md) (limit : Nat) (e : Expr md) : Option (Key md) :=
+  match e with
+  | .const c us =>
+    match ctorShortcutHeadIdx final limit c with
+    | none => none
+    | some info =>
+      if Nat.beq 0 info.arity && Nat.beq us.length info.ctorLevelParamsLen &&
+          Nat.beq us.length info.indLevelParams.length &&
+          capsNeverZeroFO info.indLevelParams us info.caps then
+        some c
+      else none
+  | .app f a =>
+    let sp := collectAppSpineRev (.app f a)
+    match sp.fn with
+    | .const c us =>
+      match ctorShortcutHeadIdx final limit c with
+      | none => none
+      | some info =>
+        if Nat.beq sp.argsRev.length info.arity && Nat.beq us.length info.ctorLevelParamsLen &&
+            Nat.beq us.length info.indLevelParams.length &&
+            capsNeverZeroFO info.indLevelParams us info.caps then
+          some c
+        else none
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .app _ _ => none
+    | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
+    | .lit _ => none | .proj _ _ _ => none
+  | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .lam _ _ _ => none
+  | .forallE _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none | .proj _ _ _ => none
+
+/-- Non-mutual classification of a pair `(a, b)` under closed-ctor shortcut. -/
+inductive CtorPairAction (md : Mode) where
+  | diffCtor
+  | sameCtor
+  | leftCtor (cA : Key md)
+  | rightCtor (cB : Key md)
+  | neither
+
+def classifyCtorPairIdx (final : FinalTrie md) (limit : Nat) (a b : Expr md) :
+    CtorPairAction md :=
+  match closedCtorHeadIdx final limit a with
+  | some cA =>
+    match closedCtorHeadIdx final limit b with
+    | some cB => if keyEqFO cA cB then .sameCtor else .diffCtor
+    | none => .leftCtor cA
+  | none =>
+    match closedCtorHeadIdx final limit b with
+    | some cB => .rightCtor cB
+    | none => .neither
+
 def iotaMajorRuleIdx (final : FinalTrie md) (limit : Nat) (rules : List (RecRule md))
     (major : Expr md) : Option (IotaMajorRule md) :=
   let sp := collectAppSpineAcc major []
@@ -610,28 +943,36 @@ inductive SameHeadAction (md : Mode) where
   | none
 
 def sameHeadMatchFO (a' b' : Expr md) : SameHeadAction md :=
-  if sameAppHeadFast a' b' then
-    let spA := collectAppSpineAcc a' []
-    let spB := collectAppSpineAcc b' []
-    match spA.fn with
-    | .const n us =>
-      match exprAsConst? spB.fn with
-      | some hd =>
-        if keyEqFO n hd.name && Nat.beq spA.args.length spB.args.length then
-          .constEq us hd.levels spA.args spB.args
-        else .none
-      | none => .none
-    | .fvar i _ =>
-      match exprAsFvarIdx? spB.fn with
-      | some j =>
-        if Nat.beq i j && Nat.beq spA.args.length spB.args.length then
-          .fvarEq spA.args spB.args
-        else .none
-      | none => .none
-    | .bvar _ => .none | .sort _ => .none | .app _ _ => .none
+  match a' with
+  | .app _ _ =>
+    match b' with
+    | .app _ _ =>
+      let spA := collectAppSpineRev a'
+      let spB := collectAppSpineRev b'
+      match spA.fn with
+      | .const n us =>
+        match exprAsConst? spB.fn with
+        | some hd =>
+          if keyEqFO n hd.name && Nat.beq spA.argsRev.length spB.argsRev.length then
+            .constEq us hd.levels spA.argsRev spB.argsRev
+          else .none
+        | none => .none
+      | .fvar i _ =>
+        match exprAsFvarIdx? spB.fn with
+        | some j =>
+          if Nat.beq i j && Nat.beq spA.argsRev.length spB.argsRev.length then
+            .fvarEq spA.argsRev spB.argsRev
+          else .none
+        | none => .none
+      | .bvar _ => .none | .sort _ => .none | .app _ _ => .none
+      | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+      | .lit _ => .none | .proj _ _ _ => .none
+    | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
     | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
     | .lit _ => .none | .proj _ _ _ => .none
-  else .none
+  | .bvar _ => .none | .fvar _ _ => .none | .sort _ => .none | .const _ _ => .none
+  | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
+  | .lit _ => .none | .proj _ _ _ => .none
 
 /-- Non-mutual classification of a stuck `(a', b')` pair for `defeqStuckFast`,
 keeping the 10×10 `Expr` dispatch outside `reduceNatFast._mutual`. -/
@@ -746,15 +1087,12 @@ def classifyStuckFO (a' b' : Expr md) : StuckAction md :=
         | _ :: _ => .irrel
       | none => .irrel
     | .app f₂ a₂ =>
-      let app1 := Expr.app f₁ a₁
-      let app2 := Expr.app f₂ a₂
-      if sameAppHeadFast app1 app2 then .irrel
-      else
-        let sp1 := collectAppSpineAcc f₁ [a₁]
-        let sp2 := collectAppSpineAcc f₂ [a₂]
-        if Nat.beq sp1.args.length sp2.args.length then
-          .appApp sp1.fn sp2.fn sp1.args sp2.args
-        else .irrel
+      let sp1 := collectAppSpineRev (.app f₁ a₁)
+      let sp2 := collectAppSpineRev (.app f₂ a₂)
+      if sameHeadConstOrFvarFO sp1.fn sp2.fn then .irrel
+      else if Nat.beq sp1.argsRev.length sp2.argsRev.length then
+        .appApp sp1.fn sp2.fn sp1.argsRev sp2.argsRev
+      else .irrel
     | .lam ty₂ body₂ m₂ => .etaR ty₂ body₂ m₂
     | .bvar _ => .irrel | .fvar _ _ => .irrel | .sort _ => .irrel
     | .const _ _ => .irrel | .forallE _ _ _ => .irrel | .letE _ _ _ _ => .irrel
@@ -786,6 +1124,15 @@ def reduceNatFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM
           | some n => .ok (some (.lit (.natVal (n + 1))))
           | none => .ok none
       else .ok none
+    | .pred b =>
+      if natOpStoredIdx final limit natPredName then
+        match whnfFast fuel final limit depth b with
+        | .error _ => .error ()
+        | .ok wa =>
+          match rawNatLit?FO wa with
+          | some n => .ok (some (.lit (.natVal (n - 1))))
+          | none => .ok none
+      else .ok none
     | .bin c a b =>
       if isNatBinOp c && natOpStoredIdx final limit c then
         match whnfFast fuel final limit depth a with
@@ -799,123 +1146,155 @@ def reduceNatFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM
               match rawNatLit?FO wb with
               | some n₂ => .ok (natOpResultFO c n₁ n₂)
               | none => .ok none
-          | none => .ok none
-      else if keyListContainsFO natOpWfNames c && natLitSupportedIdx final limit then
-        match whnfFast fuel final limit depth a with
-        | .error _ => .error ()
-        | .ok wa =>
-          match rawNatLit?FO wa with
-          | some _ =>
-            match whnfFast fuel final limit depth b with
-            | .error _ => .error ()
-            | .ok wb =>
-              match rawNatLit?FO wb with
-              | some _ => .error ()
-              | none => .ok none
-          | none => .ok none
+          | none =>
+            if keyEqFO c natAddName && natLitSupportedIdx final limit &&
+                natAddTyOkIdx final limit then
+              match whnfFast fuel final limit depth b with
+              | .error _ => .error ()
+              | .ok wb =>
+                match rawNatLit?FO wb with
+                | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
+                | none => .ok none
+            else .ok none
       else .ok none
 
-/-- First-order `iotaRec` (at `.verified`, licensed delayed-subst `iotaCertsSpineFast`). -/
-def iotaRecFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM md (Option (Expr md))
+/-- First-order `iotaRec` (at `.verified`, taking pre-validated `IotaRecHead`,
+direct K-major without `whnf`, `slotsNeverFO` O(1) cert skip, single `ctorTyInst`,
+and direct `.never`-λ peeling via `iotaApplyRhsFO`). -/
+def iotaRecFast : Nat → FinalTrie md → Nat → Nat → IotaRecHead md → SilentM md (Option (Expr md))
   | 0, _, _, _, _ => .error ()
-  | fuel + 1, final, limit, depth, e =>
-    match iotaRecHeadIdx final limit e with
-    | none => .ok none
-    | some h =>
-      let rawMajor := h.args.getD h.majorIdx (.bvar 0)
-      let prepMajor : SilentM md (Expr md) :=
-        if recRuleKFO h.rules then
+  | fuel + 1, final, limit, depth, h =>
+    let rawMajor := h.args.getD h.majorIdx (.bvar 0)
+    let prepHit : SilentM md (Option (IotaMajorHit md)) :=
+      if recRuleKFO h.rules then
+        match iotaMajorRuleIdx final limit h.rules rawMajor with
+        | some mr => .ok (some ⟨rawMajor, mr⟩)
+        | none =>
           match majorToCtorFast fuel final limit depth h.rules rawMajor with
           | .error _ => .error ()
           | .ok majorK =>
-            match whnfFast fuel final limit depth majorK with
-            | .error _ => .error ()
-            | .ok major₀ =>
-              match classifyLitFO major₀ with
-              | .strExpand s =>
-                if strLitSupportedIdx final limit then
-                  whnfFast fuel final limit depth (strLitToConstructorFO s)
-                else .ok major₀
-              | .natCtor n => .ok (litToCtorIfNatIdx final limit (.lit (.natVal n)))
-              | .keep => .ok major₀
-        else
+            if exprEqFO majorK rawMajor then .ok none
+            else
+              match iotaMajorRuleIdx final limit h.rules majorK with
+              | some mr => .ok (some ⟨majorK, mr⟩)
+              | none => .ok none
+      else
+        match natAddSuccStepIdx final limit rawMajor with
+        | some majorS =>
+          match iotaMajorRuleIdx final limit h.rules majorS with
+          | some mr => .ok (some ⟨majorS, mr⟩)
+          | none => .ok none
+        | none =>
           match whnfFast fuel final limit depth rawMajor with
           | .error _ => .error ()
           | .ok major₀ =>
-            let litStep : SilentM md (Expr md) :=
-              match classifyLitFO major₀ with
-              | .strExpand s =>
-                if strLitSupportedIdx final limit then
-                  whnfFast fuel final limit depth (strLitToConstructorFO s)
-                else .ok major₀
-              | .natCtor n => .ok (litToCtorIfNatIdx final limit (.lit (.natVal n)))
-              | .keep => .ok major₀
-            match litStep with
-            | .error _ => .error ()
-            | .ok major₁ => majorToCtorFast fuel final limit depth h.rules major₁
-      match prepMajor with
-      | .error _ => .error ()
-      | .ok major =>
-        match iotaMajorRuleIdx final limit h.rules major with
-        | none => .ok none
-        | some mr =>
-          if recRuleFireIsInertFO mr.rule.fire then .error ()
-          else
-            let comps := recFireComparandsFO mr.rule h.cv.levelParams h.us
-              mr.cvj.levelParams h.args h.ruleParams
-            match liftOptSilent (md := md) (Level.isEquivListPure fuel mr.usj comps.1) with
-            | .error _ => .error ()
-            | .ok oklev =>
-              match oklev with
-              | false => .ok none
-              | true =>
-                let paramOk : SilentM md Bool :=
-                  if mr.rule.compareParams then
-                    defEqListFast fuel final limit depth
-                      (mr.margs.take mr.rule.ctorParams) comps.2
-                  else .ok true
-                match paramOk with
-                | .error _ => .error ()
-                | .ok okp =>
-                  match okp with
-                  | false => .ok none
-                  | true =>
-                    match iotaCertsSpineFast fuel final limit depth true
-                        (exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type) []
-                        (h.args.take h.majorIdx ++ [major]) with
-                    | .error _ => .error ()
-                    | .ok ok1 =>
-                      match ok1 with
-                      | false => .ok none
-                      | true =>
-                        match iotaCertsSpineFast fuel final limit depth true
-                            (exprInstLevelParamsFO mr.cvj.levelParams mr.usj mr.cvj.type) []
-                            mr.margs with
-                        | .error _ => .error ()
-                        | .ok ok2 =>
-                          match ok2 with
-                          | false => .ok none
-                          | true =>
-                            let idxOk : SilentM md Bool :=
-                              if Nat.beq h.majorIdx h.ruleParams then .ok true
+            match natAddSuccStepIdx final limit major₀ with
+            | some majorS =>
+              match iotaMajorRuleIdx final limit h.rules majorS with
+              | some mr => .ok (some ⟨majorS, mr⟩)
+              | none => .ok none
+            | none =>
+              let litStep : SilentM md (Expr md) :=
+                match classifyLitFO major₀ with
+                | .strExpand s =>
+                  if strLitSupportedIdx final limit then
+                    whnfFast fuel final limit depth (strLitToConstructorFO s)
+                  else .ok major₀
+                | .natCtor n => .ok (litToCtorIfNatIdx final limit (.lit (.natVal n)))
+                | .keep => .ok major₀
+              match litStep with
+              | .error _ => .error ()
+              | .ok major₁ =>
+                match iotaMajorRuleIdx final limit h.rules major₁ with
+                | some mr => .ok (some ⟨major₁, mr⟩)
+                | none =>
+                  match majorToCtorFast fuel final limit depth h.rules major₁ with
+                  | .error _ => .error ()
+                  | .ok major =>
+                    if exprEqFO major major₁ then .ok none
+                    else
+                      match iotaMajorRuleIdx final limit h.rules major with
+                      | some mr => .ok (some ⟨major, mr⟩)
+                      | none => .ok none
+    match prepHit with
+    | .error _ => .error ()
+    | .ok hitOpt =>
+      match hitOpt with
+      | none => .ok none
+      | some hit =>
+        let major := hit.major
+        let mr := hit.mr
+        if recRuleFireIsInertFO mr.rule.fire then .error ()
+        else
+          let comps := recFireComparandsFO mr.rule h.cv.levelParams h.us
+            mr.cvj.levelParams h.args h.ruleParams
+          match liftOptSilent (md := md) (Level.isEquivListPure fuel mr.usj comps.1) with
+          | .error _ => .error ()
+          | .ok oklev =>
+            match oklev with
+            | false => .ok none
+            | true =>
+              let paramOk : SilentM md Bool :=
+                if mr.rule.compareParams then
+                  defEqListFast fuel final limit depth
+                    (mr.margs.take mr.rule.ctorParams) comps.2
+                else .ok true
+              match paramOk with
+              | .error _ => .error ()
+              | .ok okp =>
+                match okp with
+                | false => .ok none
+                | true =>
+                  let recArity := h.majorIdx + 1
+                  let ok1Step : SilentM md Bool :=
+                    if slotsNeverFO h.cv.type recArity then .ok true
+                    else
+                      let recTyInst := exprInstLevelParamsFO h.cv.levelParams h.us h.cv.type
+                      if slotsNeverFO recTyInst recArity then .ok true
+                      else
+                        iotaCertsSpineFast fuel final limit depth true recTyInst []
+                          (h.args.take h.majorIdx ++ [major])
+                  match ok1Step with
+                  | .error _ => .error ()
+                  | .ok ok1 =>
+                    match ok1 with
+                    | false => .ok none
+                    | true =>
+                      let ctorArity := mr.rule.ctorParams + mr.rule.nfields
+                      let needIdx := !Nat.beq h.majorIdx h.ruleParams
+                      let ok2AndIdx : SilentM md Bool :=
+                        if slotsNeverFO mr.cvj.type ctorArity && !needIdx then .ok true
+                        else
+                          let ctorTyInst :=
+                            exprInstLevelParamsFO mr.cvj.levelParams mr.usj mr.cvj.type
+                          let ok2Step : SilentM md Bool :=
+                            if slotsNeverFO mr.cvj.type ctorArity ||
+                                slotsNeverFO ctorTyInst ctorArity then .ok true
+                            else
+                              iotaCertsSpineFast fuel final limit depth true ctorTyInst [] mr.margs
+                          match ok2Step with
+                          | .error _ => .error ()
+                          | .ok ok2 =>
+                            match ok2 with
+                            | false => .ok false
+                            | true =>
+                              if !needIdx then .ok true
                               else
-                                match piResidualFO
-                                    (exprInstLevelParamsFO mr.cvj.levelParams mr.usj mr.cvj.type)
-                                    mr.margs with
+                                match piResidualFO ctorTyInst mr.margs with
                                 | some residual =>
                                   defEqListFast fuel final limit depth
                                     (residual.getAppArgsFast.drop mr.rule.ctorParams)
                                     ((h.args.take h.majorIdx).drop h.ruleParams)
                                 | none => .ok false
-                            match idxOk with
-                            | .error _ => .error ()
-                            | .ok oki =>
-                              match oki with
-                              | false => .ok none
-                              | true =>
-                                .ok (some (Expr.mkAppN
-                                  (exprInstLevelParamsFO h.cv.levelParams h.us mr.rule.rhs)
-                                  (h.args.take h.ruleParams ++ mr.margs.drop mr.rule.ctorParams)))
+                      match ok2AndIdx with
+                      | .error _ => .error ()
+                      | .ok ok2i =>
+                        match ok2i with
+                        | false => .ok none
+                        | true =>
+                          .ok (some (iotaApplyRhsFO
+                            (exprInstLevelParamsFO h.cv.levelParams h.us mr.rule.rhs)
+                            (h.args.take h.ruleParams ++ mr.margs.drop mr.rule.ctorParams)))
 
 /-- First-order `majorToCtor` (K rescue, structure-η rescue, `And` rescue) with
 shared `inferIOFast`/`whnfFast`/`collectAppSpineAcc` header to stay shallow. -/
@@ -1107,6 +1486,9 @@ def defeqCoreFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md �
       let k := clampDepthPairFO depth a' b'
       if Nat.blt k depth then
         defeqCoreFast fuel final limit k pi a' b'
+      else if pi && !exprQuickPairFO a' b' &&
+          proofFastIsYesFO (proofFastPairIdx final limit a' b') then
+        .ok true
       else
       let sameHeadStep : SilentM md Bool :=
         match sameHeadMatchFO a' b' with
@@ -1136,58 +1518,84 @@ def defeqCoreFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md �
             | true => .ok true
             | false =>
               let redL : SilentM md (Option (Expr md)) :=
-                if Nat.beq depth 0 && isNatRedCandidate a' then
-                  reduceNatFast fuel final limit depth a'
+                if isNatRedCandidate a' && Nat.beq (fvarBoundFO a') 0 then
+                  reduceNatFast fuel final limit 0 a'
                 else .ok none
               match redL with
               | .error _ => .error ()
               | .ok resL =>
                 match resL with
                 | some a₂ =>
-                  match whnfCoreFast fuel final limit depth a₂ with
-                  | .error _ => .error ()
-                  | .ok a₂' => defeqCoreFast fuel final limit depth true a₂' b'
+                  if exprIsLitFO a₂ then defeqCoreFast fuel final limit depth true a₂ b'
+                  else
+                    match whnfCoreFast fuel final limit depth a₂ with
+                    | .error _ => .error ()
+                    | .ok a₂' => defeqCoreFast fuel final limit depth true a₂' b'
                 | none =>
                   let redR : SilentM md (Option (Expr md)) :=
-                    if Nat.beq depth 0 && isNatRedCandidate b' then
-                      reduceNatFast fuel final limit depth b'
+                    if isNatRedCandidate b' && Nat.beq (fvarBoundFO b') 0 then
+                      reduceNatFast fuel final limit 0 b'
                     else .ok none
                   match redR with
                   | .error _ => .error ()
                   | .ok resR =>
                     match resR with
                     | some b₂ =>
-                      match whnfCoreFast fuel final limit depth b₂ with
-                      | .error _ => .error ()
-                      | .ok b₂' => defeqCoreFast fuel final limit depth true a' b₂'
+                      if exprIsLitFO b₂ then defeqCoreFast fuel final limit depth true a' b₂
+                      else
+                        match whnfCoreFast fuel final limit depth b₂ with
+                        | .error _ => .error ()
+                        | .ok b₂' => defeqCoreFast fuel final limit depth true a' b₂'
                     | none =>
-                      match unfoldInfoIdx final limit a' with
-                      | some infoA =>
-                        match unfoldInfoIdx final limit b' with
-                        | some infoB =>
-                          if reducibilityHintLtFO infoB.hint infoA.hint then
-                            match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
-                            | .error _ => .error ()
-                            | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
-                          else if reducibilityHintLtFO infoA.hint infoB.hint then
-                            match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
-                            | .error _ => .error ()
-                            | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
-                          else
-                            defeqFast fuel final limit depth false
-                              (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                        | none =>
-                          match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
-                          | .error _ => .error ()
-                          | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
-                      | none =>
-                        match unfoldInfoIdx final limit b' with
-                        | some infoB =>
-                          match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
-                          | .error _ => .error ()
-                          | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
-                        | none =>
-                          defeqStuckFast fuel final limit depth a' b'
+                      let offStep : SilentM md Bool :=
+                        match matchNatOffsetPairFO a' b' with
+                        | .none => .ok false
+                        | .eq ba bb needsAdd =>
+                          if natLitSupportedIdx final limit &&
+                              (!needsAdd || natAddTyOkIdx final limit) then
+                            defeqFast fuel final limit depth true ba bb
+                          else .ok false
+                        | .zeroL ba =>
+                          if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                            defeqFast fuel final limit depth true ba b'
+                          else .ok false
+                        | .zeroR bb =>
+                          if natLitSupportedIdx final limit && natAddTyOkIdx final limit then
+                            defeqFast fuel final limit depth true a' bb
+                          else .ok false
+                      match offStep with
+                      | .error _ => .error ()
+                      | .ok boff =>
+                        match boff with
+                        | true => .ok true
+                        | false =>
+                          match unfoldInfoIdx final limit a' with
+                          | some infoA =>
+                            match unfoldInfoIdx final limit b' with
+                            | some infoB =>
+                              if reducibilityHintLtFO infoB.hint infoA.hint then
+                                match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
+                                | .error _ => .error ()
+                                | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
+                              else if reducibilityHintLtFO infoA.hint infoB.hint then
+                                match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
+                                | .error _ => .error ()
+                                | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
+                              else
+                                defeqFast fuel final limit depth false
+                                  (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                            | none =>
+                              match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoA a') with
+                              | .error _ => .error ()
+                              | .ok a₂' => defeqCoreFast fuel final limit depth false a₂' b'
+                          | none =>
+                            match unfoldInfoIdx final limit b' with
+                            | some infoB =>
+                              match whnfCoreFast fuel final limit depth (applyUnfoldInfo infoB b') with
+                              | .error _ => .error ()
+                              | .ok b₂' => defeqCoreFast fuel final limit depth false a' b₂'
+                            | none =>
+                              defeqStuckFast fuel final limit depth a' b'
 
 /-- Spine-based `whnfCoreFast`: decomposes application spines once via
 `collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFast`,
@@ -1214,21 +1622,27 @@ def whnfCoreFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM 
       else
         let sp := collectAppSpineAcc f [a]
         match sp.fn with
-        | .lam _ _ _ => whnfBetaSpineFast fuel final limit depth sp.fn [] sp.args
+        | .lam _ _ _ =>
+          if Nat.beq (bvarBoundFO e) 0 then
+            match runBetaPeelNeverFO sp.fn sp.args with
+            | .done e' => .ok e'
+            | .cont e' =>
+              if exprNeedsWhnfCoreFO e' then whnfCoreFast fuel final limit depth e' else .ok e'
+            | .cert lamFn subsRev rest => whnfBetaSpineFast fuel final limit depth lamFn subsRev rest
+          else whnfBetaSpineFast fuel final limit depth sp.fn [] sp.args
         | .const n us =>
-          match recArityIdx final limit n us sp.args.length with
+          match recHeadIdx final limit n us sp.args with
           | none => .ok e
-          | some need =>
-            let recApp :=
-              if Nat.beq sp.args.length need then e else Expr.mkAppN sp.fn (sp.args.take need)
-            match iotaRecFast fuel final limit depth recApp with
+          | some h =>
+            match iotaRecFast fuel final limit depth h with
             | .error _ => .error ()
             | .ok opt =>
               match opt with
               | none => .ok e
               | some r =>
+                let need := h.majorIdx + 1
                 if Nat.beq sp.args.length need then
-                  whnfCoreFast fuel final limit depth r
+                  if exprNeedsWhnfCoreFO r then whnfCoreFast fuel final limit depth r else .ok r
                 else
                   whnfCoreFast fuel final limit depth (Expr.mkAppN r (sp.args.drop need))
         | .proj _ _ _ =>
@@ -1236,19 +1650,30 @@ def whnfCoreFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM 
           | .error _ => .error ()
           | .ok fn' =>
             match classifyProjHeadFO fn' sp.args with
-            | .beta lamFn bArgs => whnfBetaSpineFast fuel final limit depth lamFn [] bArgs
+            | .beta lamFn bArgs =>
+              if Nat.beq (bvarBoundFO e) 0 then
+                match runBetaPeelNeverFO lamFn bArgs with
+                | .done e' => .ok e'
+                | .cont e' =>
+                  if exprNeedsWhnfCoreFO e' then whnfCoreFast fuel final limit depth e' else .ok e'
+                | .cert lamFn' subsRev rest =>
+                  whnfBetaSpineFast fuel final limit depth lamFn' subsRev rest
+              else whnfBetaSpineFast fuel final limit depth lamFn [] bArgs
             | .constSpine n us cArgs =>
-              match recArityIdx final limit n us cArgs.length with
+              match recHeadIdx final limit n us cArgs with
               | none => .ok (Expr.mkAppN fn' sp.args)
-              | some need =>
-                match iotaRecFast fuel final limit depth
-                    (Expr.mkAppN (.const n us) (cArgs.take need)) with
+              | some h =>
+                match iotaRecFast fuel final limit depth h with
                 | .error _ => .error ()
                 | .ok opt =>
                   match opt with
                   | none => .ok (Expr.mkAppN fn' sp.args)
                   | some r =>
-                    whnfCoreFast fuel final limit depth (Expr.mkAppN r (cArgs.drop need))
+                    let need := h.majorIdx + 1
+                    if Nat.beq cArgs.length need then
+                      if exprNeedsWhnfCoreFO r then whnfCoreFast fuel final limit depth r else .ok r
+                    else
+                      whnfCoreFast fuel final limit depth (Expr.mkAppN r (cArgs.drop need))
             | .stuck => .ok (Expr.mkAppN fn' sp.args)
         | .fvar _ _ => .ok e
         | .sort _ => .ok e
@@ -1294,15 +1719,24 @@ def whnfCoreFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM 
                     match ciAsCtorInfo? ci with
                     | none => .ok (.proj sn i e₀)
                     | some cp =>
-                      match iotaCertsSpineFast fuel final limit depth true
-                          (exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type) []
-                          sp.args with
+                      let ctorArity := entry.numParams + entry.numFields
+                      let okicStep : SilentM md Bool :=
+                        if slotsNeverFO cp.cv.type ctorArity then .ok true
+                        else
+                          let ctorTyInst :=
+                            exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
+                          if slotsNeverFO ctorTyInst ctorArity then .ok true
+                          else
+                            iotaCertsSpineFast fuel final limit depth true ctorTyInst [] sp.args
+                      match okicStep with
                       | .error _ => .error ()
                       | .ok okic =>
                         match okic with
                         | true =>
-                          whnfCoreFast fuel final limit depth
-                            (sp.args.getD (entry.numParams + i) (.bvar 0))
+                          let projOut := sp.args.getD (entry.numParams + i) (.bvar 0)
+                          if exprNeedsWhnfCoreFO projOut then
+                            whnfCoreFast fuel final limit depth projOut
+                          else .ok projOut
                         | false => .ok (.proj sn i e₀)
                 else .ok (.proj sn i e₀)
 
@@ -1476,35 +1910,29 @@ def proofIrrelFast : Nat → FinalTrie md → Nat → Nat → Expr md → Expr m
               match exprAsSort? wa with
               | none => .ok false
               | some uT =>
-                match liftOptSilent (md := md) (Level.isEquivPure fuel uT .zero) with
-                | .error _ => .error ()
-                | .ok okA =>
-                  match okA with
-                  | false => .ok false
-                  | true =>
-                    match inferIOFast fuel final limit depth b with
+                if Level.isAlwaysZero uT then
+                  match inferIOFast fuel final limit depth b with
+                  | .error _ => .error ()
+                  | .ok tb =>
+                    match inferIOFast fuel final limit depth tb with
                     | .error _ => .error ()
-                    | .ok tb =>
-                      match inferIOFast fuel final limit depth tb with
+                    | .ok ttb =>
+                      match whnfFast fuel final limit depth ttb with
                       | .error _ => .error ()
-                      | .ok ttb =>
-                        match whnfFast fuel final limit depth ttb with
-                        | .error _ => .error ()
-                        | .ok wb =>
-                          match exprAsSort? wb with
-                          | none => .ok false
-                          | some vT =>
-                            liftOptSilent (md := md) (Level.isEquivPure fuel vT .zero)
+                      | .ok wb =>
+                        match exprAsSort? wb with
+                        | none => .ok false
+                        | some vT => .ok (Level.isAlwaysZero vT)
+                else .ok false
 
-/-- First-order hoisted `propIrrel` with `notProofIdx` / `isProofIdx` fast arms. -/
+/-- First-order hoisted `propIrrel` with 1-pass `proofFastPairIdx`. -/
 def propIrrelFast : Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool
   | 0, _, _, _, _, _ => .error ()
   | fuel + 1, final, limit, depth, a, b =>
-    if notProofIdx final limit a || notProofIdx final limit b then
-      .ok false
-    else if isProofIdx final limit a && isProofIdx final limit b then
-      .ok true
-    else
+    match proofFastPairIdx final limit a b with
+    | .no => .ok false
+    | .yes => .ok true
+    | .slow =>
       match inferIOFast fuel final limit depth a with
       | .error _ => .error ()
       | .ok ta =>
@@ -1517,25 +1945,20 @@ def propIrrelFast : Nat → FinalTrie md → Nat → Nat → Expr md → Expr md
             match exprAsSort? wa with
             | none => .ok false
             | some uT =>
-              match liftOptSilent (md := md) (Level.isEquivPure fuel uT .zero) with
-              | .error _ => .error ()
-              | .ok okA =>
-                match okA with
-                | false => .ok false
-                | true =>
-                  match inferIOFast fuel final limit depth b with
+              if Level.isAlwaysZero uT then
+                match inferIOFast fuel final limit depth b with
+                | .error _ => .error ()
+                | .ok tb =>
+                  match inferIOFast fuel final limit depth tb with
                   | .error _ => .error ()
-                  | .ok tb =>
-                    match inferIOFast fuel final limit depth tb with
+                  | .ok ttb =>
+                    match whnfFast fuel final limit depth ttb with
                     | .error _ => .error ()
-                    | .ok ttb =>
-                      match whnfFast fuel final limit depth ttb with
-                      | .error _ => .error ()
-                      | .ok wb =>
-                        match exprAsSort? wb with
-                        | none => .ok false
-                        | some vT =>
-                          liftOptSilent (md := md) (Level.isEquivPure fuel vT .zero)
+                    | .ok wb =>
+                      match exprAsSort? wb with
+                      | none => .ok false
+                      | some vT => .ok (Level.isAlwaysZero vT)
+              else .ok false
 
 /-- First-order `stuckIrrel` (structEta both ways, structUnit, proofIrrel). -/
 def stuckIrrelFast : Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool
@@ -1688,7 +2111,7 @@ def whnfFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM md (
           | .error _ => .error ()
           | .ok res =>
             match res with
-            | some e₂ => whnfFast fuel final limit depth e₂
+            | some e₂ => if exprIsLitFO e₂ then .ok e₂ else whnfFast fuel final limit depth e₂
             | none =>
               match unfoldDefinitionIdx final limit e₁ with
               | some e₂ => whnfFast fuel final limit depth e₂
@@ -1798,8 +2221,8 @@ def defEqListFast : Nat → FinalTrie md → Nat → Nat → List (Expr md) → 
           | false => .ok false
 
 /-- First-order definitional equality (`defeqBody` at `.verified`) with
-closed-subterm `depth := 0` rebasing, delegating to `defeqCoreFast` after
-head-normalizing both sides once. -/
+closed-subterm `depth := 0` rebasing, pre-`whnfCore` 1-pass `proofFastPairIdx`,
+generalized closed-ctor shortcut, and value `whnfCore` skip. -/
 def defeqFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md → Expr md → SilentM md Bool
   | 0, _, _, _, _, _, _ => .error ()
   | fuel + 1, final, limit, depth, pi, a, b =>
@@ -1808,19 +2231,51 @@ def defeqFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md → Ex
       let k := clampDepthPairFO depth a b
       if Nat.blt k depth then
         defeqFast fuel final limit k pi a b
-      else if pi && exprIsBoolTrueFO b && Nat.beq depth 0 then
-        match whnfFast fuel final limit depth a with
-        | .error _ => .error ()
-        | .ok w =>
-          if exprIsBoolTrueFO w then .ok true
-          else defeqCoreFast fuel final limit depth pi w b
       else
-        match whnfCoreFast fuel final limit depth a with
-        | .error _ => .error ()
-        | .ok a' =>
-          match whnfCoreFast fuel final limit depth b with
-          | .error _ => .error ()
-          | .ok b' => defeqCoreFast fuel final limit depth pi a' b'
+        let piRes : ProofFastResult :=
+          if pi && !exprQuickPairFO a b then proofFastPairIdx final limit a b
+          else .slow
+        if proofFastIsYesFO piRes then .ok true
+        else
+          let pi' : Bool := if proofFastIsNoFO piRes then false else pi
+          let ctorAct : CtorPairAction md :=
+            if Nat.beq depth 0 then classifyCtorPairIdx final limit a b else .neither
+          match ctorAct with
+          | .diffCtor => .ok false
+          | .sameCtor => defeqCoreFast fuel final limit depth pi' a b
+          | .rightCtor cB =>
+            match whnfFast fuel final limit 0 a with
+            | .error _ => .error ()
+            | .ok w =>
+              if exprEqFO w b then .ok true
+              else
+                match closedCtorHeadIdx final limit w with
+                | some cW =>
+                  if keyEqFO cW cB then defeqCoreFast fuel final limit 0 pi' w b
+                  else .ok false
+                | none => defeqCoreFast fuel final limit 0 pi' w b
+          | .leftCtor cA =>
+            match whnfFast fuel final limit 0 b with
+            | .error _ => .error ()
+            | .ok w =>
+              if exprEqFO a w then .ok true
+              else
+                match closedCtorHeadIdx final limit w with
+                | some cW =>
+                  if keyEqFO cA cW then defeqCoreFast fuel final limit 0 pi' a w
+                  else .ok false
+                | none => defeqCoreFast fuel final limit 0 pi' a w
+          | .neither =>
+            let stepA : SilentM md (Expr md) :=
+              if exprNeedsWhnfCoreFO a then whnfCoreFast fuel final limit depth a else .ok a
+            match stepA with
+            | .error _ => .error ()
+            | .ok a' =>
+              let stepB : SilentM md (Expr md) :=
+                if exprNeedsWhnfCoreFO b then whnfCoreFast fuel final limit depth b else .ok b
+              match stepB with
+              | .error _ => .error ()
+              | .ok b' => defeqCoreFast fuel final limit depth pi' a' b'
 
 /-- Batched multi-λ β-reduction over a spine: accumulates closed arguments into
 `subsRev` and performs a single `instantiateListClosedFO` once the λ-prefix ends. -/
@@ -1988,9 +2443,11 @@ def defeqTeleFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md �
     else
       match extractBinderPair isForall a b with
     | some bp =>
-      let ty₁' := instantiateListClosedFO bp.ty₁ fvsRev 0
       let ty₂' := instantiateListClosedFO bp.ty₂ fvsRev 0
-      match defeqFast fuel final limit depth true ty₁' ty₂' with
+      let domStep : SilentM md Bool :=
+        if exprEqFO bp.ty₁ bp.ty₂ then .ok true
+        else defeqFast fuel final limit depth true (instantiateListClosedFO bp.ty₁ fvsRev 0) ty₂'
+      match domStep with
       | .error _ => .error ()
       | .ok b1 =>
         match b1 with
