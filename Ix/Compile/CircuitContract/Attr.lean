@@ -125,6 +125,20 @@ Apply post-hoc via `attribute [circuit_guess c θ] f` or
 @[expose] def ix_circuit_split_fastpath := leading_parser
   nonReservedSymbol "circuit_split_fastpath"
 
+/-- Optional parameter name argument for `@[circuit_fuel]` / `@[circuit_fuel paramName]`. -/
+@[expose] def circuitFuelArg := leading_parser
+  strLit <|> ident
+
+/-- `@[circuit_fuel]` (defaults to `"fuel"`) or `@[circuit_fuel paramName]`: nominates a
+termination-fuel parameter for certified fuel erasure (checked fail-closed by `FuelErase`). -/
+@[expose] def ix_circuit_fuel := leading_parser
+  nonReservedSymbol "circuit_fuel" >> optional (ppSpace >> circuitFuelArg)
+
+/-- `@[circuit_nofuel]`: opts a definition (and its recursive SCC) out of automatic fuel erasure
+when its zero branch is a genuine reachable base case rather than fuel exhaustion. -/
+@[expose] def ix_circuit_nofuel := leading_parser
+  nonReservedSymbol "circuit_nofuel"
+
 /-! ### Scoped `checked def` command parser for Tier-2 `guess` witnesses -/
 
 /-- Scoped syntax for Tier-2 verified non-deterministic witness definitions:
@@ -172,6 +186,8 @@ attribute [local attr_parser]
   ix_circuit_repr
   ix_circuit_intrinsic
   ix_circuit_split_fastpath
+  ix_circuit_fuel
+  ix_circuit_nofuel
 attribute [local command_parser] checkedDefCmd
 end
 
@@ -414,6 +430,36 @@ meta initialize registerBuiltinAttribute {
     addAttrEntry "circuit_split_fastpath" decl { declName := decl, splitFastpath := some true }
 }
 
+private meta def parseFuelParam (stx : Syntax) : AttrM String := do
+  let inner := stx[0]
+  if let some s := inner.isStrLit? then
+    return s
+  else if inner.isIdent then
+    return inner.getId.toString
+  else
+    throwErrorAt stx "expected parameter name or string literal in @[circuit_fuel]"
+
+meta initialize registerBuiltinAttribute {
+  name := `ix_circuit_fuel
+  descr := "Nominate a fuel parameter (default \"fuel\") for certified fuel erasure."
+  add := fun decl stx kind => do
+    unless kind == AttributeKind.global do
+      throwError "@[circuit_fuel] cannot be local or scoped"
+    let paramName ←
+      if stx[1].isNone then pure "fuel"
+      else parseFuelParam stx[1][0]
+    addAttrEntry "circuit_fuel" decl { declName := decl, fuelParam := some paramName }
+}
+
+meta initialize registerBuiltinAttribute {
+  name := `ix_circuit_nofuel
+  descr := "Opt a definition out of automatic certified fuel erasure."
+  add := fun decl _ kind => do
+    unless kind == AttributeKind.global do
+      throwError "@[circuit_nofuel] cannot be local or scoped"
+    addAttrEntry "circuit_nofuel" decl { declName := decl, noFuel := some true }
+}
+
 /-! ### Elaborator for `checked def` -/
 
 /-- Build a `declModifiers` keeping only visibility (e.g. `private`/`protected`) so
@@ -519,6 +565,8 @@ attribute [scoped attr_parser 2000]
   Ix.Compile.CircuitContract.AttrSyntax.ix_circuit_repr
   Ix.Compile.CircuitContract.AttrSyntax.ix_circuit_intrinsic
   Ix.Compile.CircuitContract.AttrSyntax.ix_circuit_split_fastpath
+  Ix.Compile.CircuitContract.AttrSyntax.ix_circuit_fuel
+  Ix.Compile.CircuitContract.AttrSyntax.ix_circuit_nofuel
 
 attribute [scoped command_parser 2000]
   Ix.Compile.CircuitContract.AttrSyntax.checkedDefCmd

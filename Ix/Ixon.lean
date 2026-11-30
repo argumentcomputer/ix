@@ -16,6 +16,7 @@ public import IxCK.Ixon.Codec
 public import IxCK.Ixon.Bounded.Constant
 public import IxCK.Kernel.Admission.Depth
 import all IxCK.Ixon.Codec
+public import Ix.Ixon.CircuitMeta
 public import Ix.Merkle
 
 public section
@@ -2170,13 +2171,15 @@ structure PutTasks where
 
   putBytes commsTask.get
 
-/-- Serialize an Env to bytes.
+/-- Serialize an Env to bytes, with an optional unhashed §7 circuit-metadata
+    section appended after §6 (`comms`).
 
     Runs in `ExceptT String PutM`: the §3/§5 sections key their entries
     by §2/§4 indices, so hints keyed outside `consts` or named entries
     referencing unstored constants/names are unrepresentable and must
     fail at write time (mirrors Rust `Env::put`). -/
-def putEnv (env : Env) (tasks? : Option PutTasks := none) : ExceptT String PutM Unit := do
+def putEnv (env : Env) (tasks? : Option PutTasks := none)
+    (circuitMeta? : Option CircuitMeta := none) : ExceptT String PutM Unit := do
   if let some binding := env.roleBinding then
     if let .error e := checkBinding binding then throw e
   putTagN 4 FLAG env.envelopeVersion
@@ -2201,6 +2204,8 @@ def putEnv (env : Env) (tasks? : Option PutTasks := none) : ExceptT String PutM 
   putBindingHeader env.roleBinding
   putSections tasks.blobsTask tasks.commsTask tasks.namesBytesTask tasks.constsTasksTask
     tasks.constIdxTask tasks.hintsSortTask tasks.namedTasksTask
+  if let some cm := circuitMeta? then
+    CircuitMeta.putSection cm
 
 /-- The most universe constructors one record's universes may expand to when the
     loaders below decode it: the host admission limit
@@ -2214,12 +2219,13 @@ abbrev loadMaxUnivNodes : Nat := Ixon.loadMaxUnivNodes
 def deConstantLoaded (bytes : ByteArray) : Except String Constant :=
   Bounded.deConstant bytes.size loadMaxUnivNodes bytes
 
-/-- Deserialize an Env from bytes (pure Lean, full metadata). Used for
-    round-trip (`deEnv`) on small/in-memory envs. The lazy/anon `.ixe` check
+/-- Deserialize an Env and its optional unhashed §7 circuit-metadata section
+    from bytes (pure Lean, full metadata). Used for round-trip (`deEnv` /
+    `deEnvWithCircuitMeta`) on small/in-memory envs. The lazy/anon `.ixe` check
     path does **not** go through here — it uses the Rust parser via
     `deEnvAnon` / `rsDeEnvLazyFFI`, which handles every metadata variant and
     returns zero-copy constant windows. -/
-def getEnv (maxDepth : Nat := loadMaxDepth) : GetM Env := do
+def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option CircuitMeta) := do
   -- Header
   let tag ← getTagN 4
   if tag.flag != FLAG then
@@ -2393,6 +2399,9 @@ def getEnv (maxDepth : Nat := loadMaxDepth) : GetM Env := do
     let comm ← getComm
     env := { env with comms := env.comms.insert addr comm }
 
+  -- Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
+  let circuitMeta? ← CircuitMeta.getOptSection
+
   -- Verify the stored merkle root against the recomputed value —
   -- `constOrder` is the §2 key set (ascending, enforced above). Empty
   -- const set → expected = zeroAddress.
@@ -2406,7 +2415,12 @@ def getEnv (maxDepth : Nat := loadMaxDepth) : GetM Env := do
   if st.idx != st.bytes.size then
     throw s!"Env.get: {st.bytes.size - st.idx} trailing bytes after final section"
 
-  pure env
+  pure (env, circuitMeta?)
+
+/-- Deserialize an Env from bytes (pure Lean, full metadata), validating any
+    optional §7 circuit-metadata section and returning the `Env`. -/
+def getEnv (maxDepth : Nat := loadMaxDepth) : GetM Env :=
+  Prod.fst <$> getEnvWithCircuitMeta maxDepth
 
 end Env
 
@@ -2457,6 +2471,8 @@ structure LazyEnvParts where
   nameRev : NameReverseIndex
   /-- The full serialized image; every window points into it. -/
   backing : ByteArray
+  /-- Optional unhashed §7 circuit metadata decoded and writer-checked during load. -/
+  circuitMeta : Option CircuitMeta := none
 
 /-- Parse a `NamedRow`'s metadata window into a full `Named`. -/
 def NamedRow.materialize (row : NamedRow) (backing : ByteArray)
@@ -2877,6 +2893,17 @@ def getEnvVerifiedLazy (maxDepth : Nat := loadMaxDepth) : GetM LazyEnvParts := d
       Serialize.put addr
       putComm comm
 
+  -- Optional Section 7: unhashed circuit metadata (`0xE8 0x10`), writer-checked.
+  let circuitMeta ← if ← CircuitMeta.peekHasSection then
+    let s7Start := (← get).idx
+    let cm ← CircuitMeta.getSection
+    match CircuitMeta.serSection cm with
+    | .ok frag => reserCheck "§7 circuit_meta" s7Start frag
+    | .error e => throw s!"serde gate (§7 circuit_meta): {e}"
+    pure (some cm)
+  else
+    pure none
+
   let computedRoot := merkleTask.get
   if computedRoot != storedRoot then
     throw "Env.get: merkle root mismatch"
@@ -2885,7 +2912,7 @@ def getEnvVerifiedLazy (maxDepth : Nat := loadMaxDepth) : GetM LazyEnvParts := d
   if st.idx != st.bytes.size then
     throw s!"Env.get: {st.bytes.size - st.idx} trailing bytes after final section"
 
-  pure { env, namedRows, rowIdx, nameRev, backing }
+  pure { env, namedRows, rowIdx, nameRev, backing, circuitMeta }
 
 /-- Run the streaming verified lazy load over an image. -/
 def deEnvVerifiedLazy (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
@@ -2973,19 +3000,33 @@ def LazyEnvParts.materializeAll (parts : LazyEnvParts) : Except String Env := do
         consts := consts.insert addr lc
     return { parts.env with named, consts }
 
-/-- Serialize an Env to bytes. Fails when the env is not
-    self-contained: §3 hints and §5 named entries are index-keyed on
-    the wire, so keys outside the stored consts/names are
-    unrepresentable (see `Env.putEnv`). -/
-def serEnv (env : Env) : Except String ByteArray :=
+/-- Serialize an Env to bytes with an optional unhashed §7 circuit-metadata
+    section. Fails when the env is not self-contained: §3 hints and §5 named
+    entries are index-keyed on the wire, so keys outside the stored
+    consts/names are unrepresentable (see `Env.putEnv`). -/
+def serEnvWithCircuitMeta (env : Env) (circuitMeta? : Option CircuitMeta) :
+    Except String ByteArray :=
   let tasks := Env.spawnPutTasks env
   let cap := env.consts.fold (fun acc _ lc => acc + 37 + lc.len)
     (env.blobs.fold (fun acc _ b => acc + 37 + b.size)
       (env.named.size * 64 + env.names.size * 48 +
         env.anonHints.size * 8 + env.comms.size * 97 + 128))
-  match (Env.putEnv env (some tasks)).run.run (ByteArray.emptyWithCapacity cap) with
+  match (Env.putEnv env (some tasks) circuitMeta?).run.run (ByteArray.emptyWithCapacity cap) with
   | (.ok _, bytes) => .ok bytes
   | (.error e, _) => .error e
+
+/-- Serialize an Env to bytes. Fails when the env is not
+    self-contained: §3 hints and §5 named entries are index-keyed on
+    the wire, so keys outside the stored consts/names are
+    unrepresentable (see `Env.putEnv`). -/
+def serEnv (env : Env) : Except String ByteArray :=
+  serEnvWithCircuitMeta env none
+
+/-- Deserialize an Env and its optional unhashed §7 circuit metadata from bytes
+    (full metadata, pure Lean). -/
+def deEnvWithCircuitMeta (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
+    Except String (Env × Option CircuitMeta) :=
+  runGet (Env.getEnvWithCircuitMeta maxDepth) bytes
 
 /-- Deserialize an Env from bytes (full metadata, pure Lean). -/
 def deEnv (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) : Except String Env :=

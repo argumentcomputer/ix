@@ -12,6 +12,7 @@ public import Ix.Cli.ConstsFile
 public import Ix.Cli.ValidateCmd
 public import Ix.Compile.Equations
 public import Ix.Compile.CircuitContract
+public import Ix.Compile.CircuitContract.IxonMeta
 public import Ix.SemanticContract
 public import Ix.Cli.KernelLimits
 import Std.Internal.UV.System
@@ -239,7 +240,10 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     return 1
   let wantCircuitSchedule := (p.flag? "circuit-schedule-out").isSome
   let wantCircuitGuesses := (p.flag? "circuit-guesses-out").isSome
-  let includeCircuitGuesses := wantCircuitSchedule || wantCircuitGuesses
+  let hasRegisteredCircuitAttrs :=
+    (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
+  let includeCircuitGuesses :=
+    wantCircuitSchedule || wantCircuitGuesses || hasRegisteredCircuitAttrs
   let (constList, guessWordRoots) ← if includeCircuitGuesses then do
       let (closed, added) := closeCircuitGuesses leanEnv constList
       if added > 0 then
@@ -312,11 +316,30 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       if out.annotated then
         IO.println "[compile] mode checking: accepted by IxCK.Resource.check, which is uncertified \
           (nothing proves it sound)"
-      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) bytes
+      let hasCircuitAttrs :=
+        (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
+      let nameToRawAddr : Std.HashMap Lean.Name Address :=
+        if hasCircuitAttrs || wantCircuitSchedule || wantCircuitGuesses then
+          out.env.named.fold (init := {}) fun m k named =>
+            m.insert (Ix.SemanticContract.toLeanName k) named.addr
+        else {}
+      let finalBytes ← if hasCircuitAttrs then do
+          match Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv nameToRawAddr
+              (includeNames := !strictAnon) with
+          | .error e => throw (IO.userError s!"circuit metadata export failed: {e}")
+          | .ok none => pure bytes
+          | .ok (some cm) =>
+            let embedded ← match Ixon.appendCircuitMetaSection bytes cm with
+              | .ok b => pure b
+              | .error e => throw (IO.userError s!"circuit metadata serialization failed: {e}")
+            IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es), +{embedded.size - bytes.size} B)"
+            pure embedded
+        else pure bytes
+      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) finalBytes
       let nameToAddr : Std.HashMap Lean.Name String :=
         if wantCircuitSchedule || wantCircuitGuesses then
-          out.env.named.fold (init := {}) fun m k named =>
-            m.insert (Ix.SemanticContract.toLeanName k) (toString named.addr)
+          nameToRawAddr.fold (init := {}) fun m k addr =>
+            m.insert k (toString addr)
         else {}
       if let some schedPath := (p.flag? "circuit-schedule-out").map (·.as! String) then
         let schedJson ← match Ix.Compile.CircuitContract.exportScheduleJsonChecked leanEnv nameToAddr with
@@ -342,7 +365,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
           | .error e => throw (IO.userError s!"circuit-guesses export failed: {e}")
         IO.FS.writeFile guessesPath (guessesJson.pretty ++ "\n")
       pure { status with
-        bytes := bytes.size.toUInt64
+        bytes := finalBytes.size.toUInt64
         named := artifact.named.size.toUInt64
         uniqueAnon := artifact.consts.size.toUInt64
         root := rootOf artifact }
