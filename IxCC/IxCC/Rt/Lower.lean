@@ -139,44 +139,6 @@ structure Lowered where
 
 namespace Lower
 
-/-! ## The tables -/
-
-structure Tables where
-  ctors : List Lam.CtorInfo
-  known : Lam.Known
-  /-- The words of `true` and `false`, if the program pins `Bool`. -/
-  bools : Option (Word × Word)
-  /-- The runtime procedures' functions. -/
-  natPow : FunId
-  natGcd : FunId
-  /-- The registers each function holds as raw 64-bit words (`[0, 2^64)`, untagged): the
-  reference-counted route's word layout (`Cfg.Rc.Raw`). None on the immortal route. -/
-  rawVar : FunId → VReg → Bool := fun _ _ => false
-  /-- The raw flags of a block's parameters, in order (block 0: the function's parameters). -/
-  rawParams : FunId → Nat → List Bool := fun _ _ => []
-  /-- Whether a function returns a raw word. -/
-  rawRet : FunId → Bool := fun _ => false
-
-/-- No register, parameter or result is raw: the immortal route's tables. -/
-structure NoRaw (T : Tables) : Prop where
-  var : ∀ f x, T.rawVar f x = false
-  params : ∀ f b, T.rawParams f b = []
-  ret : ∀ f, T.rawRet f = false
-
-def tables (P : Cfg.Program) : Tables :=
-  -- a `Bool` word only for a key outside `Nat`'s, within the tag limit (the
-  -- value relation of `Rt.lower_correct` needs both)
-  let word := fun (k : Option Key.CtorKey) =>
-    k.bind fun k =>
-      if P.known.natZero == some k || P.known.natSucc == some k then none
-      else (Fir.CtorInfo.ofKey P.ctors k).bind fun c =>
-        if c.tag ≤ maxTag then some (ctor0Word c.tag) else none
-  { ctors := P.ctors, known := P.known
-    bools := match word P.known.boolTrue, word P.known.boolFalse with
-      | some t, some f => some (t, f)
-      | _, _ => none
-    natPow := P.size + 1, natGcd := P.size + 2 }
-
 /-! ## Chunks before labels are fixed -/
 
 /-- An edge target: a label of the current chunk, or a Cfg block. -/
@@ -222,6 +184,53 @@ structure St where
 
 abbrev M := StateT St (Except Error)
 
+/-! ## The tables -/
+
+structure Tables where
+  ctors : List Lam.CtorInfo
+  known : Lam.Known
+  /-- The words of `true` and `false`, if the program pins `Bool`. -/
+  bools : Option (Word × Word)
+  /-- The runtime procedures' functions. -/
+  natPow : FunId
+  natGcd : FunId
+  /-- The registers each function holds as raw 64-bit words (`[0, 2^64)`, untagged): the
+  reference-counted route's word layout (`Cfg.Rc.Raw`). None on the immortal route. -/
+  rawVar : FunId → VReg → Bool := fun _ _ => false
+  /-- The raw flags of a block's parameters, in order (block 0: the function's parameters). -/
+  rawParams : FunId → Nat → List Bool := fun _ _ => []
+  /-- Whether a function returns a raw word. -/
+  rawRet : FunId → Bool := fun _ => false
+  /-- The slow path of each `Nat` primitive on the reference-counted route once the
+  arbitrary-precision library is linked (`Cfg.Rc.NatLower`, design §4.2): the function its cold
+  block calls, which borrows the operands and returns the owned result. Where it names one, the
+  primitive's operands may be limb cells and its code is `natSlowCode` (tag test, fixnum fast
+  path, cold call; no `natOverflow`). None on the immortal route, and on the reference-counted
+  route until the library is linked (design §4.7): every `Nat` is a tagged immediate. -/
+  natSlow : Lam.Prim → Option FunId := fun _ => none
+
+/-- No register, parameter or result is raw, and no `Nat` primitive has a slow path: the immortal
+route's tables. -/
+structure NoRaw (T : Tables) : Prop where
+  var : ∀ f x, T.rawVar f x = false
+  params : ∀ f b, T.rawParams f b = []
+  ret : ∀ f, T.rawRet f = false
+  slow : ∀ op, T.natSlow op = none
+
+def tables (P : Cfg.Program) : Tables :=
+  -- a `Bool` word only for a key outside `Nat`'s, within the tag limit (the
+  -- value relation of `Rt.lower_correct` needs both)
+  let word := fun (k : Option Key.CtorKey) =>
+    k.bind fun k =>
+      if P.known.natZero == some k || P.known.natSucc == some k then none
+      else (Fir.CtorInfo.ofKey P.ctors k).bind fun c =>
+        if c.tag ≤ maxTag then some (ctor0Word c.tag) else none
+  { ctors := P.ctors, known := P.known
+    bools := match word P.known.boolTrue, word P.known.boolFalse with
+      | some t, some f => some (t, f)
+      | _, _ => none
+    natPow := P.size + 1, natGcd := P.size + 2 }
+
 def emit (s : Lir.Stmt) : M Unit := modify fun st => { st with acc := s :: st.acc }
 
 def freshReg : M VReg := modifyGet fun st => (st.fresh, { st with fresh := st.fresh + 1 })
@@ -254,6 +263,25 @@ def check (r : Sem.Resource) (mk : PEdge → PEdge → PTerm) : M Unit := do
   let cont ← newLabel
   close (mk (loc cont) (loc bad))
   openAt cont
+
+/-- Finished blocks `bs` at the labels `l`, `l + 1`, …. -/
+def putAll (d : Src.NatMap PBlock) (l : Nat) : List PBlock → Src.NatMap PBlock
+  | [] => d
+  | b :: bs => putAll (d.insert l b) (l + 1) bs
+
+/-- End the open block with `(mk n).1` and add the blocks `(mk n).2` at the new labels `n`,
+`n + 1`, … (`n` the next free label); continue in the label after them, the join, with
+parameters `ps`. Every new label is above the open block's, so edges among them that go to a
+higher label are forward. The shape of an arbitrary-precision `Nat` primitive
+(`natSlowCode`). -/
+def splice (mk : Nat → PTerm × List PBlock) (ps : List VReg) : M Unit := modify fun st =>
+  { st with
+    done := (putAll st.done st.next (mk st.next).2).insert st.cur
+      { params := st.params, body := st.acc.reverse, term := (mk st.next).1 }
+    cur := st.next + (mk st.next).2.length
+    params := ps
+    acc := []
+    next := st.next + (mk st.next).2.length + 1 }
 
 def assign (x : VReg) (r : Lir.Rhs) : M Unit := emit (.assign x r)
 
@@ -761,6 +789,154 @@ def compareOf : Lam.Prim → Option Lir.Cond
   | .natBlt => some .ult
   | _ => none
 
+/-! ## Arbitrary-precision `Nat` (the reference-counted route, design §4.2)
+
+Where `Tables.natSlow op` names a function `s`, an operand of `op` is a tagged immediate `2n + 1`
+or the even address of a limb cell (`Rt.BigNat.NatVal`). The code tests the tags inline (`a &&& b`
+and one `test`; a unary primitive tests its operand), runs the fixnum computation on two tagged
+words, and calls `s` on the operands in a cold block on a tag miss or an overflow. Both reach the
+join, whose parameter is the result. Nothing fails with `natOverflow`. The fast paths are those
+of `primitive` (and of `Rt.BigNat.Dispatch`), with division branch-free and one slow block per
+primitive; `natPow` and `natGcd` keep `primitive`'s calls, of the runtime procedures the route
+links (`Rt.Procs.natPowBig`, `natGcdBig`). -/
+
+/-- The slow block: call `s` on `args` (borrowed), and jump to the join `j` with the result. -/
+def slowBlock (s : FunId) (args : List Lir.Arg) (q : VReg) (j : Nat) : PBlock :=
+  { body := [.call [q] s args], term := .jump ⟨.loc j, [.v q]⟩, cold := true }
+
+/-- A binary `Nat` primitive whose fixnum computation cannot overflow: the tag test, then `body`
+on two tagged words with result `res`, else the slow call. Labels from the next free one `n`:
+fast `n`, slow `n + 1`, join `n + 2`. -/
+def natSafe2 (s : FunId) (x : VReg) (a b : Lir.Arg) (body : Lir.Arg → List Lir.Stmt)
+    (res : Lir.Arg → Lir.Arg) : M Unit := do
+  let t ← bin .and a b
+  let q ← freshReg
+  splice (fun n => (.br .tz t (.imm 1) (loc (n + 1)) (loc n),
+    [{ body := body t, term := .jump ⟨.loc (n + 2), [res t]⟩ }, slowBlock s [a, b] q (n + 2)])) [x]
+
+/-- A binary `Nat` primitive whose fixnum computation may overflow: the tag test, then `body` on
+two tagged words ending with `test ok ovf`; on `ok`, `fin` with result `res`; on a tag miss or an
+overflow, the slow call. Labels from `n`: fast `n`, slow `n + 1`, ok `n + 2`, join `n + 3`. -/
+def natOvf2 (s : FunId) (x : VReg) (a b : Lir.Arg) (body : List Lir.Stmt)
+    (test : PEdge → PEdge → PTerm) (fin : List Lir.Stmt) (res : Lir.Arg) : M Unit := do
+  let t ← bin .and a b
+  let q ← freshReg
+  splice (fun n => (.br .tz t (.imm 1) (loc (n + 1)) (loc n),
+    [{ body, term := test (loc (n + 2)) (loc (n + 1)) }, slowBlock s [a, b] q (n + 3),
+     { body := fin, term := .jump ⟨.loc (n + 3), [res]⟩ }])) [x]
+
+/-- **A `Nat` primitive with a slow path** `s`, its result in `x`. -/
+def natSlowCode (f : FunId) (T : Tables) (s : FunId) (x : VReg) (op : Lam.Prim)
+    (as : List Lir.Arg) : M Unit := do
+  match op, as with
+  | .natPred, [a] =>
+    -- labels from `n`: fast `n`, slow `n + 1`, join `n + 2`
+    let d ← freshReg
+    let r ← freshReg
+    let q ← freshReg
+    splice (fun n => (.br .tz a (.imm 1) (loc (n + 1)) (loc n),
+      [{ body := [.assign d (.bin .sub .w64 a (.imm 2)),
+                  .assign r (.select .eq .w64 a (.imm 1) (.imm 1) (.v d))]
+         term := .jump ⟨.loc (n + 2), [.v r]⟩ },
+       slowBlock s [a] q (n + 2)])) [x]
+  | .natAdd, [a, b] =>
+    -- (2p+1) + (2q+1 − 1), carry iff p + q ≥ 2^63
+    let b1 ← freshReg
+    let r ← freshReg
+    natOvf2 s x a b [.assign b1 (.bin .sub .w64 b (.imm 1))]
+      (fun ok ovf => .brOvf .addC r a (.v b1) ok ovf) [] (.v r)
+  | .natMul, [a, b] =>
+    -- p · 2q by the widening multiply (`brOvf mulOvf`), then the tag bit
+    let u ← freshReg
+    let t ← freshReg
+    let p ← freshReg
+    let r ← freshReg
+    natOvf2 s x a b [.assign u (.bin .shr .w64 a (.imm 1)), .assign t (.bin .sub .w64 b (.imm 1))]
+      (fun ok ovf => .brOvf .mulOvf p (.v u) (.v t) ok ovf)
+      [.assign r (.bin .or .w64 (.v p) (.imm 1))] (.v r)
+  | .natShl, [a, b] =>
+    -- 2p · 2^y, which overflows iff p ≠ 0 and y > 63 or a bit is lost
+    let y ← freshReg
+    let t ← freshReg
+    let sh ← freshReg
+    let back ← freshReg
+    let c1 ← freshReg
+    let c2 ← freshReg
+    let c3 ← freshReg
+    let c4 ← freshReg
+    let c ← freshReg
+    let r ← freshReg
+    natOvf2 s x a b
+      [.assign y (.bin .shr .w64 b (.imm 1)), .assign t (.bin .sub .w64 a (.imm 1)),
+       .assign sh (.bin .shl .w64 (.v t) (.v y)), .assign back (.bin .shr .w64 (.v sh) (.v y)),
+       .assign c1 (.test .ne .w64 (.v back) (.v t)), .assign c2 (.test .ugt .w64 (.v y) (.imm 63)),
+       .assign c3 (.bin .or .w64 (.v c1) (.v c2)), .assign c4 (.test .ne .w64 (.v t) (.imm 0)),
+       .assign c (.bin .and .w64 (.v c3) (.v c4))]
+      (fun ok ovf => .br .ne (.v c) (.imm 0) ovf ok)
+      [.assign r (.bin .or .w64 (.v sh) (.imm 1))] (.v r)
+  | .natSub, [a, b] =>
+    let d ← freshReg
+    let r ← freshReg
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign d (.bin .sub .w64 a b), .assign r (.bin .or .w64 (.v d) (.imm 1)),
+      .assign res (.select .ult .w64 a b (.imm 1) (.v r))]) (fun _ => .v res)
+  | .natDiv, [a, b] =>
+    -- branch-free: divide by 1 when the divisor is 0, and select `n / 0 = 0`
+    let u ← freshReg
+    let y ← freshReg
+    let y1 ← freshReg
+    let q ← freshReg
+    let r ← freshReg
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign u (.bin .shr .w64 a (.imm 1)), .assign y (.bin .shr .w64 b (.imm 1)),
+      .assign y1 (.select .eq .w64 (.v y) (.imm 0) (.imm 1) (.v y)),
+      .assign q (.bin .udiv .w64 (.v u) (.v y1)), .assign r (retag (.v q)),
+      .assign res (.select .eq .w64 (.v y) (.imm 0) (.imm 1) (.v r))]) (fun _ => .v res)
+  | .natMod, [a, b] =>
+    -- branch-free: divide by 1 when the divisor is 0, and select `n % 0 = n`
+    let u ← freshReg
+    let y ← freshReg
+    let y1 ← freshReg
+    let q ← freshReg
+    let r ← freshReg
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign u (.bin .shr .w64 a (.imm 1)), .assign y (.bin .shr .w64 b (.imm 1)),
+      .assign y1 (.select .eq .w64 (.v y) (.imm 0) (.imm 1) (.v y)),
+      .assign q (.bin .urem .w64 (.v u) (.v y1)), .assign r (retag (.v q)),
+      .assign res (.select .eq .w64 (.v y) (.imm 0) a (.v r))]) (fun _ => .v res)
+  | .natBeq, [a, b] | .natBle, [a, b] | .natBlt, [a, b] =>
+    let some (tw, fw) := T.bools | throw (.noBool f)
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign res (.select ((compareOf op).getD .eq) .w64 a b (.imm tw) (.imm fw))]) (fun _ => .v res)
+  | .natLand, [a, b] =>
+    -- the tag test's word is the result
+    natSafe2 s x a b (fun _ => []) id
+  | .natLor, [a, b] =>
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign res (.bin .or .w64 a b)]) (fun _ => .v res)
+  | .natXor, [a, b] =>
+    let d ← freshReg
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign d (.bin .xor .w64 a b), .assign res (.bin .or .w64 (.v d) (.imm 1))])
+      (fun _ => .v res)
+  | .natShr, [a, b] =>
+    -- a count above 63 gives 0
+    let y ← freshReg
+    let sh ← freshReg
+    let r ← freshReg
+    let res ← freshReg
+    natSafe2 s x a b (fun _ => [.assign y (.bin .shr .w64 b (.imm 1)), .assign sh (.bin .shr .w64 a (.v y)),
+      .assign r (.bin .or .w64 (.v sh) (.imm 1)), .assign res (.select .ugt .w64 (.v y) (.imm 63) (.imm 1) (.v r))])
+      (fun _ => .v res)
+  | op, _ => throw (.prim f op)
+
+/-- A primitive's code off the raw path: `natSlowCode` where the tables give the primitive a slow
+path, `primitive` otherwise. -/
+def primCode (f : FunId) (T : Tables) (x : VReg) (op : Lam.Prim) (as : List Lir.Arg) : M Unit :=
+  match T.natSlow op with
+  | some s => natSlowCode f T s x op as
+  | none => primitive f T x op as
+
 /-! ## Raw 64-bit words (the reference-counted route's word layout)
 
 A register `Tables.rawVar` names holds the untagged word `n` of a `UInt64` (`n < 2^64`): no
@@ -856,7 +1032,7 @@ def instr (f : FunId) (T : Tables) : Cfg.Instr → M Bool
     | [a] => assign x (.arg a)
     | _ => pure ()
   | .bind x (.fir (.prim op as)) =>
-    if rawPrim T f x op as then rawPrimCode f T x op as else withOperands f as (primitive f T x op)
+    if rawPrim T f x op as then rawPrimCode f T x op as else withOperands f as (primCode f T x op)
   | .bind x (.fir (.call g as)) => withOperandsAt f (T.rawParams g 0) as fun as => emit (.call [x] g as)
   | .bind _ (.fir (.ctor ..)) => throw (.form f "a Fir constructor in Cfg")
   | .bind _ (.fir (.proj ..)) => throw (.form f "a Fir projection in Cfg")
@@ -1040,13 +1216,21 @@ def blockUses (b : Cfg.Block) : List VReg := b.body.flatMap instrUses ++ Cfg.Che
 def useCounts (fd : Cfg.Fun) : Src.NatMap Nat :=
   (fd.blocks.flatMap blockUses).foldl (fun m x => m.insert x (m.getD x 0 + 1)) .leaf
 
+/-- The comparison a `Bool` switch may be fused with: `compareOf`, for a primitive without a slow
+path (with one, an operand may be a limb cell, and the comparison of the words is not the
+comparison of the naturals). -/
+def fusedCompare (T : Tables) (op : Lam.Prim) : Option Lir.Cond :=
+  match T.natSlow op with
+  | some _ => none
+  | none => compareOf op
+
 /-- A block ending in a `Bool` comparison whose only use is the block's
 `switch` on `Bool` keys: the instructions before it, and the comparison. -/
 def fusable (T : Tables) (uses : Src.NatMap Nat) (b : Cfg.Block) :
     Option (List Cfg.Instr × Lir.Cond × Fir.Arg × Fir.Arg) :=
   match unsnoc b.body, b.term with
   | some (init, .bind x (.fir (.prim op [a, a']))), .switch y alts _ =>
-    match compareOf op with
+    match fusedCompare T op with
     | some c =>
       let bools := alts.all fun (k, _) => T.known.boolTrue == some k || T.known.boolFalse == some k
       if x == y && uses.getD x 0 == 1 && bools then some (init, c, a, a') else none

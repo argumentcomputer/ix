@@ -13,7 +13,7 @@ open IxCC IxCC.Rt IxCC.Rt.Proof IxCC.Rt.Lower
 open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native.Spec
 open IxCC.Lir (Word)
 
-theorem cursor_step {T : Tables} (bools : BoolsOk T) {P : Cfg.Program}
+theorem cursor_step {T : Tables} (bools : BoolsOk T) (slow : ∀ op, T.natSlow op = none) {P : Cfg.Program}
     {lp : Lir.Program}
     (pow : lp.funcs[T.natPow]? = some Procs.natPow)
     (gcd : lp.funcs[T.natGcd]? = some Procs.natGcd)
@@ -110,7 +110,7 @@ theorem cursor_step {T : Tables} (bools : BoolsOk T) {P : Cfg.Program}
             (Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers) := by
         rcases flows with noRaw | rawPure
         · have related := EnvRel.of_fused (words.toFused noRaw) ctors
-          have simulation := instr_sim bools noRaw targetLookup held pow gcd pureRhs lowered nextExt
+          have simulation := instr_sim bools noRaw slow targetLookup held pow gcd pureRhs lowered nextExt
             labeled opened (Nat.le_trans supply fresh) real live (ctx := context)
           rcases simulation addresses H source.env target.env mem callers value H' related effect with
             ⟨charge, registers, trace, afterRelated⟩ | failed

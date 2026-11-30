@@ -1965,9 +1965,21 @@ theorem hoistBlock_fusable_none (T : Tables) (strFns : List (String × Fir.FunId
       rcases hbools q hq with ht | hf
       · simp [ht]
       · simp [hf]
+    have hfc : fusedCompare T op = some c := by
+      have h' := hfb
+      unfold fusable at h'
+      rw [huns, hterm] at h'
+      cases hf : fusedCompare T op with
+      | none => simp only [hf] at h'; cases h'
+      | some c' =>
+        simp only [hf] at h'
+        split at h'
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h'
+          rw [h'.2.1]
+        · cases h'
     unfold fusable at hn
     simp only [← List.append_assoc, huns', hoistArgs] at hn
-    simp only [hcmp, beq_self_eq_true, Bool.true_and, huses', hbools', ↓reduceIte] at hn
+    simp only [hfc, beq_self_eq_true, Bool.true_and, huses', hbools', ↓reduceIte] at hn
     cases hn
 
 /-- Frame correspondence between a frame of `P` and a frame of `P' = hoistStrings P (lowerStrFns P)`. -/

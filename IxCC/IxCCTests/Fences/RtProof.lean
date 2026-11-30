@@ -742,6 +742,9 @@ preserved verbatim. -/
 /-- info: 'IxCC.Rt.Proof.withOperands_run' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.withOperands_run
 
+/-- info: 'IxCC.Rt.Proof.primCode_slow_none' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.primCode_slow_none
+
 /-- info: 'IxCC.Rt.Proof.operands_one' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.operands_one
 
@@ -1063,6 +1066,30 @@ preserved verbatim. -/
 /-- info: 'IxCC.Rt.Proof.withOperands_mono' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.withOperands_mono
 
+/-- info: 'IxCC.Rt.Proof.putAll_get?_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.putAll_get?_lt
+
+/-- info: 'IxCC.Rt.Proof.putAll_get?_ge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.putAll_get?_ge
+
+/-- info: 'IxCC.Rt.Proof.putAll_get?_some' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.putAll_get?_some
+
+/-- info: 'IxCC.Rt.Proof.Mono.splice'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.Mono.splice'
+
+/-- info: 'IxCC.Rt.Proof.natSafe2_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natSafe2_mono
+
+/-- info: 'IxCC.Rt.Proof.natOvf2_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natOvf2_mono
+
+/-- info: 'IxCC.Rt.Proof.natSlowCode_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natSlowCode_mono
+
+/-- info: 'IxCC.Rt.Proof.primCode_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.primCode_mono
+
 /-- info: 'IxCC.Rt.Proof.instr_mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.instr_mono
 
@@ -1083,6 +1110,9 @@ preserved verbatim. -/
 
 /-- info: 'IxCC.Rt.Proof.unsnoc_some' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.unsnoc_some
+
+/-- info: 'IxCC.Rt.Proof.fusedCompare_some' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.fusedCompare_some
 
 /-- info: 'IxCC.Rt.Proof.fusable_some' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.fusable_some
