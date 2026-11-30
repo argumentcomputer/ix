@@ -85,7 +85,23 @@ def roots : List (String × Code × (Nat → Option FVal)) :=
       fun n => some (nats (Src.ArraySpec.copySliceList [9, 8, 7, 6] 1 (List.replicate n 0) 0 2))),
    ("push (empty 0) (replicate n 1): an array of arrays",
       seq [arr .replicate [v 0, lit 1], arr .empty [lit 0], arr .push [v 2, v 1]],
-      fun n => some (arrV [nats (List.replicate n 1)]))]
+      fun n => some (arrV [nats (List.replicate n 1)])),
+   -- the representation primitives of `Nat` (`toLimbs`, `ofLimbs`)
+   ("toLimbs (n + 3 * 2^64 + 2^130)",
+      seq [.prim .natMul [lit 3, lit (2 ^ 64)], .prim .natAdd [v 0, v 1],
+        .prim .natAdd [v 2, lit (2 ^ 130)], arr .toLimbs [v 3]],
+      fun n => some (nats [n, 3, 4])),
+   ("toLimbs n",
+      seq [arr .toLimbs [v 0]],
+      fun n => some (nats (if n = 0 then [] else [n]))),
+   ("ofLimbs (toLimbs (n * 2^64 + 5))",
+      seq [.prim .natMul [v 0, lit (2 ^ 64)], .prim .natAdd [v 1, lit 5], arr .toLimbs [v 2],
+        arr .ofLimbs [v 3]],
+      fun n => some (natV (n * 2 ^ 64 + 5))),
+   ("ofLimbs [7, n, 0] (not canonical)",
+      seq [arr .empty [lit 0], arr .push [v 1, lit 7], arr .push [v 2, v 0], arr .push [v 3, lit 0],
+        arr .ofLimbs [v 4]],
+      fun n => some (natV (7 + n * 2 ^ 64)))]
 
 def program : FProgram :=
   let fs : List IxCC.Fir.Fun := roots.zipIdx.map fun ((_, body, _), i) =>

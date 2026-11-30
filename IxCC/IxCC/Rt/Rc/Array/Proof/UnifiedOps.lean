@@ -3343,6 +3343,7 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp â
   Â· intro res H' heval
     cases op with
     | toList => exact absurd rfl hnotToList
+    | toLimbs | ofLimbs => simp [arrOpWrapperFunc] at hwf
     | ofList => rw [wrapOfList_spec_stuck] at heval; cases heval
     | empty =>
       simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
@@ -3402,6 +3403,7 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp â
       | copySlice => match args with | [a, s, d, t, l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> cases (Own.pmodel H).asNat s <;> cases (Own.pmodel H).asArr d <;> cases (Own.pmodel H).asNat t <;> cases (Own.pmodel H).asNat l <;> simp | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
       | ofList => match args with | [l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asList l <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
       | toList => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+      | toLimbs | ofLimbs => exact fun h => absurd (Src.ArrOp.eval_trap h) (by decide)
     have hnoTrap : âˆ€ {op' : Src.ArrOp}, op'.mayTrap = false â†’
         Own.Plain.evalArr H op' vs â‰  .trap := by
       intro op' hmt he
@@ -3434,6 +3436,7 @@ theorem arr_wrapper_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp â
                 | some Hâ‚ => simp only [hi] at he; exact hofOpt he
     cases op with
     | toList => exact absurd rfl hnotToList
+    | toLimbs | ofLimbs => simp [arrOpWrapperFunc] at hwf
     | ofList => rw [wrapOfList_spec_stuck] at htrap; cases htrap
     | empty | replicate | size | push | pop | append | extract | copySlice =>
       exact absurd htrap (hnoTrap rfl)
