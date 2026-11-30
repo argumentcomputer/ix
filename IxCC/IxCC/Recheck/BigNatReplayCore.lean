@@ -932,7 +932,7 @@ checkArrayAnalyses → Rt.BigNat.lowerRepBig → splitCriticalEdges → Lir.Prog
 def runFrontAfterErase (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib)
     (cert : BigNatReplayCert) (src : Src.Program) (checked : Src.Relevance.Checked)
     (lam : Lam.Program) (info : Lam.Erase.Array.ArrayEraseInfo) : Except Err BigNatFront := do
-  let anf ← Recheck.anfOf cert.base src lam
+  let anf ← Recheck.anfOf cert.base src lam cfg.maxBackWork
   let fir ← (Fir.lowerArr anf).mapError Err.ofFir
   let repOk :=
     if cert.rep.hasArrays then Fir.Rep.checkWithArrays fir cert.rep

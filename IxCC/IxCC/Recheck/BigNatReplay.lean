@@ -316,7 +316,7 @@ private theorem runFrontAfterErase_spec {cfg : Config} {lib : Rt.BigNat.Compiled
     f.checked = checked ∧
     f.lam = lam ∧
     f.info = info ∧
-    Recheck.anfOf cert.base f.src f.lam = .ok f.anf ∧
+    Recheck.anfOf cert.base f.src f.lam cfg.maxBackWork = .ok f.anf ∧
     Fir.lowerArr f.anf = .ok f.fir ∧
     (if cert.rep.hasArrays then Fir.Rep.checkWithArrays f.fir cert.rep
      else Fir.Rep.check f.fir cert.rep) = true ∧
@@ -329,7 +329,7 @@ private theorem runFrontAfterErase_spec {cfg : Config} {lib : Rt.BigNat.Compiled
     f.lowered.program.wellFormed = true := by
   unfold runFrontAfterErase at h
   simp only [bind, Except.bind, Except.mapError, pure, Except.pure] at h
-  cases hanf : Recheck.anfOf cert.base src lam with
+  cases hanf : Recheck.anfOf cert.base src lam cfg.maxBackWork with
   | error e => simp [hanf] at h
   | ok anf =>
     simp only [hanf] at h
@@ -375,7 +375,7 @@ theorem runFront_spec {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
        ∃ st, Lam.Erase.Array.eraseWithArrays f.src f.checked .fixed [] none = .ok (f.lam, st, f.info)
      else
        (∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)) ∧ f.info = {}) ∧
-    Recheck.anfOf cert.base f.src f.lam = .ok f.anf ∧
+    Recheck.anfOf cert.base f.src f.lam cfg.maxBackWork = .ok f.anf ∧
     Fir.lowerArr f.anf = .ok f.fir ∧
     (if cert.rep.hasArrays then Fir.Rep.checkWithArrays f.fir cert.rep
      else Fir.Rep.check f.fir cert.rep) = true ∧
