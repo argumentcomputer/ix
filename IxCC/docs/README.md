@@ -40,6 +40,9 @@ unless a line says so.
 - [Certification](certification-design.md): grounding IxCC in Ixon and IxCK:
   the chain link by link, the premises discharged by proofs, the spine's
   milestones, the first grounded fragment, and the earlier items CD1–CD4.
+- [EP1 bridge](ep1-bridge.md): design only; from the certified EP1 verifier
+  binary's theorem to CertiFRI's soundness, its gaps, routes and a candidate
+  top-level statement.
 - [Evaluator interface](evaluator-interface.md): SrcEval as a versioned
   contract and the Src image, what the Aiur evaluator route needs first.
 - [Hardening](hardening-design.md): resource bounds for the verifier against
