@@ -208,7 +208,11 @@ def analyse (f : Func VReg) (env : Option Xl.Env := none) : Info := Id.run do
           (lo, hi) := touch lo hi p (nb + 1)
     for (x, l) in lo.toList do
       let r := hi.getD x l
-      spans := spans.insert x ((spans.getD x #[]).push (b, l, r))
+      -- take `x`'s spans out of the map before pushing, so that the push is in place (a push
+      -- on the array the map still holds copies it: quadratic in a long function's blocks)
+      let xs := spans.getD x #[]
+      spans := spans.erase x
+      spans := spans.insert x (xs.push (b, l, r))
   return { order, preds, depth, liveIn, liveOut, crossCall, callClobbers, spans, weight, fixedHint, header }
 
 /-- For each register used in block `b`, the positions of its uses (edge
