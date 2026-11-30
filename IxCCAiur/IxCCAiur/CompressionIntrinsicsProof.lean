@@ -12901,6 +12901,33 @@ theorem lowerCompressionProgram_backward_fields
         exact ⟨hOrig', evO⟩
       · exact ⟨hOpt', hDirect.backward hAdapOk ev⟩
 
+/-- `lowerCompressionProgram_backward_fields` for the exported entry `Prog::main<i>`, with the
+adapter-disjointness hypothesis `hNotAdap` discharged (`entryName_ne_demandedAdapter`: every
+demanded adapter is named `_ixvm_…`). -/
+theorem lowerCompressionProgram_backward_entry
+    {cfg : CompressionConfig} {lp : TypedLower.LoweredProgram}
+    {wFinal wStream wOrig : World F}
+    {i : Nat} {f : Fn} (hf : f ∈ lp.program.functions) (hName : f.name = Lower.entryName i)
+    (hFieldParams : f.params.all (fun p => p.2 == .field) = true)
+    (hFieldRes : f.result = .field)
+    {xs : List F} (hlen : xs.length = f.params.length)
+    (hZeroCopy : ∀ d,
+      canElimByteList d lp.program = true →
+      (∀ {h0 h1 r0},
+        EvalFn wFinal (qualified f.name) (xs.map Value.field) h0 r0 h1 →
+        EvalFn wStream (qualified f.name) (xs.map Value.field) h0 r0 h1) ∧
+      StreamWorldBridge lp.program d wStream wOrig)
+    (hDirect :
+      let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
+      CompressionLowerBridge wFinal cfg' lp.program.functions wOrig)
+    {hOpt : Heap F} {r : SourceValue F} {hOpt' : Heap F}
+    (ev : EvalFn wFinal (qualified f.name) (xs.map Value.field) hOpt r hOpt') :
+    ∃ hOrig', EvalFn wOrig (qualified f.name) (xs.map Value.field) hOpt r hOrig' :=
+  lowerCompressionProgram_backward_fields hf hFieldParams hFieldRes hlen
+    (fun {_ _ _ _} => notAdapterCall_iff.mpr fun _ ha => by
+      rw [hName]; exact entryName_ne_demandedAdapter i ha)
+    hZeroCopy hDirect ev
+
 end OracleBackwardSimulation
 
 /-! ### 8.6 Kernel-Checked Axiom Fences for Sections 4.1 & 8 -/
@@ -12974,6 +13001,10 @@ section OracleAxiomFences
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms oracleBackwardSim_exists_store_or_collision
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionProgram_backward_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerCompressionProgram_backward_entry
 
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionProgram_backward_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
