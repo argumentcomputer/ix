@@ -579,7 +579,8 @@ def walkEdgesIxon (c : Ixon.Constant) : Array DigestWords := Id.run do
   let mut edges : Array DigestWords := #[]
   for i in [0:c.refs.size] do
     if idxs.contains i then
-      edges := edges.push (digestWordsOfAddress c.refs[i]!)
+      if let some ref := c.refs[i]? then
+        edges := edges.push (digestWordsOfAddress ref)
   match c.info with
   | .iPrj p => edges := edges.push (digestWordsOfAddress p.block)
   | .cPrj p => edges := edges.push (digestWordsOfAddress p.block)
