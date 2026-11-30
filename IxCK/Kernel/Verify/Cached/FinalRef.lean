@@ -59,9 +59,9 @@ theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
   · have hext : EnvExt env env' :=
       declRunJ_envExt (fun hb => basisRun_envExt hb)
         (fun hI => by
-          rcases hI with ⟨p₀, hdp, hN⟩ | hM
-          · exact indRoutesJ_envExt (Or.inl ⟨p₀, hdp, hN⟩)
-          · exact indRoutesJ_envExt (Or.inr (Or.inl hM)))
+          rcases hI with ⟨_, _, hN⟩ | hM
+          · exact declNativeRunJ_envExt hN
+          · exact declIndRunJ_envExt hM)
         hrun
     have hprimNext : PrimEnableValid ctx'.prim env' :=
       hprim'.symm ▸ hprim.weaken hext hpres'.1 hpres'.2.1 hpres'.2.2
