@@ -85,9 +85,10 @@ def usage : String :=
 /-- Apply a named CLI option preset.
 - `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
   --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim
-  --assert-ok --skip-shape-check --front-noinline`), preserving any explicit
-  `--entry-name` / `--front-noinline` / `--no-front-noinline` / `--log-blowup`
-  overrides. -/
+  --assert-ok --front-noinline`), preserving any explicit `--entry-name` /
+  `--front-noinline` / `--no-front-noinline` / `--log-blowup` overrides.
+  Callers pass `--skip-shape-check` explicitly when skipping the `SrcShape`
+  diagnostic on large witness-IO closures. -/
 def applyPreset (name : String) (o : Options) : Except String Options :=
   match name with
   | "ixvm" =>
@@ -100,7 +101,6 @@ def applyPreset (name : String) (o : Options) : Except String Options :=
       witnessIO := true
       entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
       assertOk := true
-      skipShapeCheck := true
       frontNoInline := o.frontNoInline.orElse (fun _ => some true)
     }
   | _ => .error s!"unknown --preset '{name}' (expected ixvm)"

@@ -260,6 +260,7 @@ def encodeAstBuiltin : Generic.Builtin → List UInt8
   | .ascribe t => 0 :: encodeAstTy t
   | .debug msg => 1 :: encodeAstString msg
   | .assertEq a => 2 :: encodeAstAssertion a
+  | .ptrEq => [3]
 
 mutual
 /-- Canonical binary encoding of `Generic.Pattern Nat`. -/

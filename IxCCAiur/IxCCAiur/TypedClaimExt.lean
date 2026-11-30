@@ -165,16 +165,26 @@ theorem TVR_construct_data_inv {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {f
   | enumVal =>
     have hq := (Value.construct.inj hv).1
     exact absurd hq (dataQName_ne_enumQName d _)
-  | dataVal hdata hctor atIdx keyEq arityEq flLen fields =>
+  | dataVal _ hdata hctor atIdx keyEq arityEq flLen fields =>
     obtain ⟨hq, hnm, hws⟩ := Value.construct.inj hv
     subst hnm; subst hws
     exact ⟨_, _, _, _, _, _, _, rfl, hq.symm, hdata, hctor, atIdx, keyEq, rfl, arityEq, flLen,
       fields, rfl⟩
+  | dataPtrVal _ _ _ _ _ _ _ _ _ => cases hv
   | obj hvr =>
     cases hvr with
     | nat | erased | str | ctor =>
       have hq := (Value.construct.inj hv).1
       exact absurd hq (dataQName_ne_objQName d)
+
+private theorem TVR_data_construct_inv {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {feat : Features} {h : Heap F} {d : Nat} {w : Fir.Val}
+    {en ctor : String} {ws : List (SourceValue F)}
+    (htvr : TVR P cert feat h (.data d) w (.construct en ctor ws)) :
+    TVRDataNode P cert feat h d w (.construct en ctor ws) := by
+  rcases TVR_data_unbox htvr with ⟨_, hnd⟩ | ⟨_, _, _, hptr, _, _⟩
+  · exact hnd
+  · cases hptr
 
 omit [Field F] in
 private theorem represents_ptr_not_field {rom : Aiur.ROM F} {h : Heap F}
@@ -472,7 +482,7 @@ theorem result_typed_natTuple {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {fe
   cases hrep with
   | construct items =>
     obtain ⟨_, c, _, idx', entry', _, _, _, _, hget', hkey', _, _, hfields, rfl, heq⟩ :=
-      TVR_data_inv htvr
+      TVR_data_construct_inv htvr
     have hname : ctorNameOf idx' entry'.key = ctorNameOf idx entry.key := by
       rw [hkey']
       exact (Value.construct.inj heq).2.1.symm
@@ -645,7 +655,7 @@ theorem result_typed_optionTuple_some {P : Fir.Program} {cert : Fir.Shape.ShapeC
   cases hrep with
   | construct items =>
     obtain ⟨_, cOpt, _, idx', entry', _, _, _, _, hget', hkey', _, _, hfields, rfl, heq⟩ :=
-      TVR_data_inv htvr
+      TVR_data_construct_inv htvr
     have hname : ctorNameOf idx' entry'.key = ctorNameOf idxSome someEntry.key := by
       rw [hkey']
       exact (Value.construct.inj heq).2.1.symm
@@ -974,7 +984,26 @@ structure DataByteArrayDecl (P : Fir.Program) (cert : Fir.Shape.ShapeCert) (feat
     DArr.ctors = [(arrMkEntry.key, [shList])] ∧
     repOf P cert feat shList = .data dList ∧
     dataFieldNeedsPtr P cert feat dArr (.data dList) = false
+  noPtrBA : dataIsPtr P cert feat dBA = false
+  noPtrArr : dataIsPtr P cert feat dArr = false
   listDecl : DataByteListDecl P cert feat dList idxNil idxCons nilEntry consEntry nilCid consCid
+
+private theorem dataIsPtr_eq_false_of_fieldNeedsPtr {P : Fir.Program}
+    {cert : Fir.Shape.ShapeCert} {feat : Features} {owner d : Nat}
+    (h : dataFieldNeedsPtr P cert feat owner (.data d) = true) :
+    dataIsPtr P cert feat d = false := by
+  unfold dataFieldNeedsPtr at h
+  cases hp : dataIsPtr P cert feat d with
+  | false => rfl
+  | true => simp [hp] at h
+
+private theorem DataByteListDecl.noPtr {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {feat : Features} {dList idxNil idxCons : Nat} {nilEntry consEntry : Lam.CtorInfo}
+    {nilCid consCid : Src.CId}
+    (hdecl : DataByteListDecl P cert feat dList idxNil idxCons nilEntry consEntry nilCid consCid) :
+    dataIsPtr P cert feat dList = false := by
+  obtain ⟨_, _, _, _, _, _, _, hptr⟩ := hdecl.decl
+  exact dataIsPtr_eq_false_of_fieldNeedsPtr hptr
 
 section ByteListResults
 
@@ -1024,17 +1053,17 @@ private theorem result_typed_byteList_aux {P : Fir.Program} {cert : Fir.Shape.Sh
           (ctorNameOf idxCons consEntry.key) rom bs result ∧
         Fir.obsV w = some (obsByteList nilCid consCid bs)
   | 0, w, value, result, hfuel, htvr, _ => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hw, _⟩ := TVR_data_inv htvr
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hw, _⟩ := TVR_data_noPtr_inv hdecl.noPtr htvr
     rw [hw] at hfuel
     simp [valDepth] at hfuel
   | fuel + 1, w, value, result, hfuel, htvr, hrep => by
     cases w with
     | lit _ | erased =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hw, _⟩ := TVR_data_inv htvr
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hw, _⟩ := TVR_data_noPtr_inv hdecl.noPtr htvr
       cases hw
     | ctor c fs =>
       obtain ⟨D, c', fl, idx', entry', fs', ws', hdata, hctor, atIdx', keyEq', _, _,
-        hfields, hwEq, hvEq⟩ := TVR_data_inv htvr
+        hfields, hwEq, hvEq⟩ := TVR_data_noPtr_inv hdecl.noPtr htvr
       cases hwEq
       subst hvEq
       obtain ⟨D0, shHead, shTail, hdata0, hctors0, hrepHead, hrepTail, hptrTail⟩ := hdecl.decl
@@ -1073,7 +1102,8 @@ private theorem result_typed_byteList_aux {P : Fir.Program} {cert : Fir.Shape.Sh
           | consPtr _ atAddr hTailTvr hTailNil =>
             cases hTailNil
             rw [hrepTail] at hTailTvr
-            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htvEq⟩ := TVR_data_inv hTailTvr
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htvEq⟩ :=
+              TVR_data_noPtr_inv hdecl.noPtr hTailTvr
             have hTailValTy := congrArg Value.type htvEq
             simp only [Value.type] at hTailValTy
             cases hrep with
@@ -1154,7 +1184,7 @@ theorem result_typed_byteArray {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {f
         (ctorNameOf idxCons consEntry.key) rom ba.data.toList rList ∧
       Fir.obsV w = some (obsByteArray baMkCid arrMkCid nilCid consCid ba) := by
   obtain ⟨DBA, cBA, flBA, idxBA', entryBA', fsBA, wsBA, hdataBA, hctorBA, atIdxBA', keyEqBA',
-    _, _, hfieldsBA, rfl, rfl⟩ := TVR_data_inv htvr
+    _, _, hfieldsBA, rfl, rfl⟩ := TVR_data_noPtr_inv hdecl.noPtrBA htvr
   obtain ⟨DBA0, shArr, hdataBA0, hctorsBA0, hrepArr, hnoPtrArr⟩ := hdecl.baDecl
   rw [hdataBA0, Option.some.injEq] at hdataBA; subst hdataBA
   rw [hctorsBA0, List.mem_singleton, Prod.mk.injEq] at hctorBA
@@ -1173,7 +1203,7 @@ theorem result_typed_byteArray {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {f
       | cons hArrRep hNilRepBA =>
         cases hNilRepBA
         obtain ⟨DArr, cArr, flArr, idxArr', entryArr', fsArr, wsArr, hdataArr, hctorArr,
-          atIdxArr', keyEqArr', _, _, hfieldsArr, rfl, rfl⟩ := TVR_data_inv hArrTvr
+          atIdxArr', keyEqArr', _, _, hfieldsArr, rfl, rfl⟩ := TVR_data_noPtr_inv hdecl.noPtrArr hArrTvr
         obtain ⟨DArr0, shList, hdataArr0, hctorsArr0, hrepList, hnoPtrList⟩ := hdecl.arrDecl
         rw [hdataArr0, Option.some.injEq] at hdataArr; subst hdataArr
         rw [hctorsArr0, List.mem_singleton, Prod.mk.injEq] at hctorArr
