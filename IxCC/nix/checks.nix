@@ -184,11 +184,10 @@ in
       launch tests-bignat-slowpath $bin/tests-bignat-slowpath
       launch tests-bignat-nativediff $bin/tests-bignat-nativediff --self-test
       # the same cases on the Nat library unit's image at Fir (fixtures/nat-unit): NatLib.Spec
-      # required, NatLib.TotalBig reported (required once toLimbs/ofLimbs are primitives); fails if
-      # a library source changed since the image was made, so a library change cannot break the
-      # link silently. 20,000 cases (the 12,334 boundary and adversarial ones and random ones), about
-      # 2 min on one core today; the 100,000 take 16 min while every instrumented run regresses to
-      # its clock bound, and are the manual run until toLimbs/ofLimbs are primitives
+      # required, NatLib.TotalBig reported (still blocked on the certified route after N4 bound
+      # toLimbs/ofLimbs by: dead `call (wrapper pow) 2 64` in BitVec.toNat/UInt64.decEq, unbound
+      # UInt64 decisions compiling to natBlt/natBeq on limbs >= 2^63, and unbound BigNat.LimbOps;
+      # see fixtures/nat-unit/README.md); fails if a library source changed since the image was made.
       launch tests-nat-unit $bin/tests-nat-unit ${auditSrc}/fixtures/nat-unit/image.bin --count 20000 \
         --digest-file ${auditSrc}/fixtures/nat-unit/image.bin.blake3 \
         --sources ${auditSrc}/fixtures/nat-unit/image.bin.sources --root ${auditSrc}
