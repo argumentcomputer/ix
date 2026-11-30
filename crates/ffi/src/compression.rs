@@ -369,11 +369,14 @@ extern "C" fn rs_compression_write_root(
 }
 
 /// Return the GPU memory the Aiur prover's allocation pool retains to the
-/// driver, so compression starts with the whole device. A CPU build has none.
+/// driver, and purge retained host allocator arenas, so compression starts
+/// with the whole device and reclaimed host RAM. A CPU build releases host
+/// memory only.
 #[unsafe(no_mangle)]
 extern "C" fn rs_compression_release_gpu_memory() -> LeanIOResult<LeanOwned> {
   #[cfg(feature = "cuda")]
   multi_stark::cuda::release_device_memory();
+  ix_common::release_host_memory();
   LeanIOResult::ok(LeanOwned::box_usize(0))
 }
 

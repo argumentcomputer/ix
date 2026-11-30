@@ -35,8 +35,10 @@ pub use ixvm::Ixvm;
 #[cfg(feature = "executors")]
 pub use verifier::Verifier;
 
-/// The compiled trace writers, registered with
-/// `aiur::trace::stark::compiled::register`.
+/// The compiled IxVM trace writers, registered with
+/// `aiur::trace::stark::compiled::register`. Only IxVM registers a compiled
+/// bundle (`ixvm::register_compiled_trace`), so `verifier` and `aggregation`
+/// are not compiled here.
 #[cfg(feature = "cuda")]
 pub mod cuda {
   macro_rules! bundle {
@@ -49,6 +51,4 @@ pub mod cuda {
   }
 
   bundle!(ixvm, "/cuda/ixvm/bundle.rs");
-  bundle!(verifier, "/cuda/verifier/bundle.rs");
-  bundle!(aggregation, "/cuda/aggregation/bundle.rs");
 }

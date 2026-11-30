@@ -165,9 +165,11 @@ impl<B: Backend> Worker<'_, B> {
     index: usize,
     staged: B::Staged,
   ) -> Result<Arc<BackendSlot<B>>, String> {
-    self
+    let result = self
       .lanes
-      .with(|lane| self.backend.prove_aggregate(lane, self.run, index, staged))
+      .with(|lane| self.backend.prove_aggregate(lane, self.run, index, staged));
+    ix_common::release_host_memory();
+    result
   }
 }
 
@@ -614,6 +616,7 @@ where
         discharge(backend, lane, run, root, binding, &reservation)
       })?;
       drop(bound);
+      ix_common::release_host_memory();
       &discharged
     },
     None => root,
@@ -632,6 +635,7 @@ where
         backend.wrap_root(lane, run, root, current, &reservation)
       })?;
       drop(binding);
+      ix_common::release_host_memory();
       if backend.trace_shards(&next) >= shards {
         eprintln!(
           "[aggregate] root wrap did not shrink the proof ({shards} shards); keeping the previous one"

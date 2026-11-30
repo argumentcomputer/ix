@@ -319,6 +319,7 @@ fn prepare_loop<B: Backend>(
         let _ = events.send(Event::PrepAvailable);
       },
       Err(failure) => {
+        ix_common::release_host_memory();
         let _ = events.send(Event::PrepFailed {
           executor,
           work,
@@ -374,6 +375,7 @@ fn prove_loop<B: Backend>(
             claims_bytes,
           }))
         })();
+        ix_common::release_host_memory();
         let _ = events.send(Event::Proven {
           worker,
           work: Work::Claim(shard),
@@ -382,12 +384,14 @@ fn prove_loop<B: Backend>(
       },
       Item::Join { slot, staged } => {
         let result = backend.prove_aggregate(lane, run, slot, *staged);
+        ix_common::release_host_memory();
         let _ =
           events.send(Event::Proven { worker, work: Work::Join(slot), result });
       },
       Item::Root { slot, staged } => {
         let result = (|| -> Result<String, String> {
           let root = backend.prove_aggregate(lane, run, slot, *staged)?;
+          ix_common::release_host_memory();
           validate_root_statement(prepared_run, &root.statement)?;
           let root = match binding {
             Some(binding) => {
@@ -402,6 +406,7 @@ fn prove_loop<B: Backend>(
                 discharge(backend, lane, run, &root, binding, &reservation)?;
               drop(bound);
               drop(reservation);
+              ix_common::release_host_memory();
               discharged
             },
             None => root,
@@ -431,6 +436,7 @@ fn prove_loop<B: Backend>(
               if backend.trace_shards(&next) < shards {
                 drop(binding);
                 drop(reservation);
+                ix_common::release_host_memory();
                 wrapped = Some(next);
                 continue;
               }
@@ -458,6 +464,7 @@ fn prove_loop<B: Backend>(
             };
             drop(binding);
             drop(reservation);
+            ix_common::release_host_memory();
             match next {
               Some(proof) if backend.trace_shards(&proof) < shards => {
                 wrapped = Some(proof);
@@ -641,6 +648,7 @@ pub fn run<B: Backend>(
       &mut admission,
       &mut measured,
     )?;
+    ix_common::release_host_memory();
     // Measured records replace predictions in this run's later passes and
     // in the partition it writes, so the next run admits by them.
     for shard in &mut manifest.shards {
