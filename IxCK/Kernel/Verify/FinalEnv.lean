@@ -145,24 +145,46 @@ theorem punitReady_mono {env env' : Env md}
 theorem refreshFinalEnvCaps_trie (ctx : FinalEnv md) (limit : Nat) :
     (refreshFinalEnvCaps ctx limit).trie = ctx.trie := by
   unfold refreshFinalEnvCaps
-  split
-  · split
+  by_cases hnoP : (!ctx.prim.any) = true
+  · rw [if_pos hnoP]
+    split
     · rfl
     · dsimp only; split <;> rfl
-  · split
+  · rw [if_neg hnoP]
+    split
     · rfl
-    · dsimp only; split <;> rfl
+    · dsimp only
+      by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit) ctx.hasNat &&
+          boolEqFO (ctx.hasStr || strLitSupportedIdx ctx.trie limit) ctx.hasStr &&
+          boolEqFO (ctx.hasPUnit || punitReadyIdx ctx.trie limit) ctx.hasPUnit &&
+          boolEqFO (if ctx.prim.int then ctx.hasIntCtors || intCtorsSupportedIdx ctx.trie limit else false) ctx.hasIntCtors &&
+          boolEqFO (if ctx.prim.bitVec then ctx.hasBoolCtors || boolCtorsSupportedIdx ctx.trie limit else false) ctx.hasBoolCtors &&
+          boolEqFO (if ctx.prim.str then ctx.hasStrToBA || strToBASupportedIdx ctx.trie limit else false) ctx.hasStrToBA &&
+          boolEqFO (if ctx.prim.str then ctx.hasStrDecEq || strDecEqSupportedIdx ctx.trie limit else false) ctx.hasStrDecEq) = true
+      · rw [if_pos hsame]
+      · rw [if_neg hsame]
 
 theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
     (refreshFinalEnvCaps ctx limit).prim = ctx.prim := by
   unfold refreshFinalEnvCaps
-  split
-  · split
+  by_cases hnoP : (!ctx.prim.any) = true
+  · rw [if_pos hnoP]
+    split
     · rfl
     · dsimp only; split <;> rfl
-  · split
+  · rw [if_neg hnoP]
+    split
     · rfl
-    · dsimp only; split <;> rfl
+    · dsimp only
+      by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit) ctx.hasNat &&
+          boolEqFO (ctx.hasStr || strLitSupportedIdx ctx.trie limit) ctx.hasStr &&
+          boolEqFO (ctx.hasPUnit || punitReadyIdx ctx.trie limit) ctx.hasPUnit &&
+          boolEqFO (if ctx.prim.int then ctx.hasIntCtors || intCtorsSupportedIdx ctx.trie limit else false) ctx.hasIntCtors &&
+          boolEqFO (if ctx.prim.bitVec then ctx.hasBoolCtors || boolCtorsSupportedIdx ctx.trie limit else false) ctx.hasBoolCtors &&
+          boolEqFO (if ctx.prim.str then ctx.hasStrToBA || strToBASupportedIdx ctx.trie limit else false) ctx.hasStrToBA &&
+          boolEqFO (if ctx.prim.str then ctx.hasStrDecEq || strDecEqSupportedIdx ctx.trie limit else false) ctx.hasStrDecEq) = true
+      · rw [if_pos hsame]
+      · rw [if_neg hsame]
 
 theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
@@ -246,14 +268,15 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
       simp only [Bool.and_eq_true] at hall
       rcases hall with ⟨⟨h1, h2⟩, h3⟩
       refine ⟨rfl, rfl, ?_, ?_, ?_,
-        fun hi => by rw [hpi] at hi; exact nomatch hi,
-        fun hb => by rw [hpb] at hb; exact nomatch hb,
-        fun hs => by rw [hps] at hs; exact nomatch hs,
-        fun hs => by rw [hps] at hs; exact nomatch hs⟩
+        (fun hi => by rw [hpi] at hi; exact nomatch hi),
+        (fun hb => by rw [hpb] at hb; exact nomatch hb),
+        (fun hs => by rw [hps] at hs; exact nomatch hs),
+        (fun hs => by rw [hps] at hs; exact nomatch hs)⟩
       · rw [h1]; exact (natLitSupported_mono hext (hNat ▸ h1)).symm
       · rw [h2]; exact (strLitSupported_mono hext (hStr ▸ h2)).symm
       · rw [h3]; exact (punitReady_mono hext (hPUnit ▸ h3)).symm
     · rw [if_neg hall]
+      dsimp only
       by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit') ctx.hasNat &&
           boolEqFO (ctx.hasStr || strLitSupportedIdx ctx.trie limit') ctx.hasStr &&
           boolEqFO (ctx.hasPUnit || punitReadyIdx ctx.trie limit') ctx.hasPUnit) = true
@@ -261,16 +284,16 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
         simp only [Bool.and_eq_true, boolEqFO_eq, beq_iff_eq] at hsame
         rcases hsame with ⟨⟨e1, e2⟩, e3⟩
         exact ⟨rfl, rfl, e1.symm.trans hNatEq, e2.symm.trans hStrEq, e3.symm.trans hPUnitEq,
-          fun hi => by rw [hpi] at hi; exact nomatch hi,
-          fun hb => by rw [hpb] at hb; exact nomatch hb,
-          fun hs => by rw [hps] at hs; exact nomatch hs,
-          fun hs => by rw [hps] at hs; exact nomatch hs⟩
+          (fun hi => by rw [hpi] at hi; exact nomatch hi),
+          (fun hb => by rw [hpb] at hb; exact nomatch hb),
+          (fun hs => by rw [hps] at hs; exact nomatch hs),
+          (fun hs => by rw [hps] at hs; exact nomatch hs)⟩
       · rw [if_neg hsame]
         exact ⟨rfl, rfl, hNatEq, hStrEq, hPUnitEq,
-          fun hi => by rw [hpi] at hi; exact nomatch hi,
-          fun hb => by rw [hpb] at hb; exact nomatch hb,
-          fun hs => by rw [hps] at hs; exact nomatch hs,
-          fun hs => by rw [hps] at hs; exact nomatch hs⟩
+          (fun hi => by rw [hpi] at hi; exact nomatch hi),
+          (fun hb => by rw [hpb] at hb; exact nomatch hb),
+          (fun hs => by rw [hps] at hs; exact nomatch hs),
+          (fun hs => by rw [hps] at hs; exact nomatch hs)⟩
   · rw [if_neg hnoP]
     by_cases hall : (ctx.hasNat && ctx.hasStr && ctx.hasPUnit &&
         (!ctx.prim.int || ctx.hasIntCtors) &&
@@ -301,18 +324,25 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
         · rw [h6b]; exact (strDecEqSupported_mono hext (strLitSupported_mono hext) (hDecEq hs ▸ h6b)).symm
     · rw [if_neg hall]
       dsimp only
-      split
-      · next hsame =>
+      by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit') ctx.hasNat &&
+          boolEqFO (ctx.hasStr || strLitSupportedIdx ctx.trie limit') ctx.hasStr &&
+          boolEqFO (ctx.hasPUnit || punitReadyIdx ctx.trie limit') ctx.hasPUnit &&
+          boolEqFO (if ctx.prim.int then ctx.hasIntCtors || intCtorsSupportedIdx ctx.trie limit' else false) ctx.hasIntCtors &&
+          boolEqFO (if ctx.prim.bitVec then ctx.hasBoolCtors || boolCtorsSupportedIdx ctx.trie limit' else false) ctx.hasBoolCtors &&
+          boolEqFO (if ctx.prim.str then ctx.hasStrToBA || strToBASupportedIdx ctx.trie limit' else false) ctx.hasStrToBA &&
+          boolEqFO (if ctx.prim.str then ctx.hasStrDecEq || strDecEqSupportedIdx ctx.trie limit' else false) ctx.hasStrDecEq) = true
+      · rw [if_pos hsame]
         simp only [Bool.and_eq_true, boolEqFO_eq, beq_iff_eq] at hsame
         rcases hsame with ⟨⟨⟨⟨⟨⟨e1, e2⟩, e3⟩, e4⟩, e5⟩, e6⟩, e7⟩
         refine ⟨rfl, rfl, e1.symm.trans hNatEq, e2.symm.trans hStrEq, e3.symm.trans hPUnitEq,
-          fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
+          (fun hi => ?_), (fun hb => ?_), (fun hs => ?_), (fun hs => ?_)⟩
         · rw [if_pos hi] at e4; exact e4.symm.trans (hIntEq hi)
         · rw [if_pos hb] at e5; exact e5.symm.trans (hBoolEq hb)
         · rw [if_pos hs] at e6; exact e6.symm.trans (hToBAEq hs)
         · rw [if_pos hs] at e7; exact e7.symm.trans (hDecEqEq hs)
-      · refine ⟨rfl, rfl, hNatEq, hStrEq, hPUnitEq,
-          fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
+      · rw [if_neg hsame]
+        refine ⟨rfl, rfl, hNatEq, hStrEq, hPUnitEq,
+          (fun hi => ?_), (fun hb => ?_), (fun hs => ?_), (fun hs => ?_)⟩
         · simp only [hi, ↓reduceIte]; exact hIntEq hi
         · simp only [hb, ↓reduceIte]; exact hBoolEq hb
         · simp only [hs, ↓reduceIte]; exact hToBAEq hs

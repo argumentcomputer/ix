@@ -1741,6 +1741,7 @@ private theorem step_sim_reducePrimBin2 {env : Env md} {ctx : FinalEnv md}
         cases optW with
         | none => exact nomatch (SilentM.ok.inj hout)
         | some w =>
+          dsimp only at hout
           by_cases hcap : Nat.ble w primCapMax = true
           · rw [if_pos hcap] at hout
             cases hn : extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w b with
@@ -1860,6 +1861,7 @@ private theorem step_sim_reducePrimTri3 {env : Env md} {ctx : FinalEnv md}
         cases optW with
         | none => exact nomatch (SilentM.ok.inj hout)
         | some w =>
+          dsimp only at hout
           by_cases hcap : Nat.ble w primCapMax = true
           · rw [if_pos hcap] at hout
             cases hl : extractBvOfNatFastP ctx.prim fuel (mkTrieOfEnv env) 0 d w b with

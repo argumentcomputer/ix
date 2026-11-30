@@ -2214,10 +2214,10 @@ private theorem step_foldCharList (ih : CoreFastSound prim final limit env fuel)
     | none => exact nomatch h'
     | nil tyE =>
       dsimp only at h'
-      cases htok : (if isCharConstFO tyE then .ok true
+      cases htok : (if isCharConstFO tyE then SilentM.ok true
           else match whnfFastP prim fuel final limit d tyE with
-            | .error _ => .error ()
-            | .ok wTy => .ok (isCharConstFO wTy)) with
+            | .error _ => SilentM.error ()
+            | .ok wTy => SilentM.ok (isCharConstFO wTy) : SilentM md Bool) with
       | error _ => simp only [htok] at h'; exact nomatch h'
       | ok ok =>
         simp only [htok] at h'
@@ -2228,10 +2228,10 @@ private theorem step_foldCharList (ih : CoreFastSound prim final limit env fuel)
           exact ⟨[], rfl, .trans hst (.appArg (hTyRed tyE htok))⟩
     | cons tyE chE tlE =>
       dsimp only at h'
-      cases htok : (if isCharConstFO tyE then .ok true
+      cases htok : (if isCharConstFO tyE then SilentM.ok true
           else match whnfFastP prim fuel final limit d tyE with
-            | .error _ => .error ()
-            | .ok wTy => .ok (isCharConstFO wTy)) with
+            | .error _ => SilentM.error ()
+            | .ok wTy => SilentM.ok (isCharConstFO wTy) : SilentM md Bool) with
       | error _ => simp only [htok] at h'; exact nomatch h'
       | ok ok =>
         simp only [htok] at h'
@@ -2289,10 +2289,14 @@ private theorem step_foldCharList (ih : CoreFastSound prim final limit env fuel)
       | none => simp only [hmw] at h; exact nomatch h
       | nil tyE =>
         simp only [hmw] at h
-        exact hAfterStep (.nil tyE) (matchCharListHeadFO_nil hmw ▸ ih.whnf d e w hw) h
+        have hred : Red env d e (.app (.const listNilName [.zero]) tyE) :=
+          matchCharListHeadFO_nil hmw ▸ ih.whnf d e w hw
+        exact hAfterStep (.nil tyE) hred h
       | cons tyE chE tlE =>
         simp only [hmw] at h
-        exact hAfterStep (.cons tyE chE tlE) (matchCharListHeadFO_cons hmw ▸ ih.whnf d e w hw) h
+        have hred : Red env d e (.app (.app (.app (.const listConsName [.zero]) tyE) chE) tlE) :=
+          matchCharListHeadFO_cons hmw ▸ ih.whnf d e w hw
+        exact hAfterStep (.cons tyE chE tlE) hred h
 
 private theorem step_reducePrimUn1 (hag : EnvAgree final limit env)
     (hprim : PrimEnableValid prim env) (ih : CoreFastSound prim final limit env fuel) :
@@ -2481,6 +2485,7 @@ private theorem step_reducePrimBin2 (hag : EnvAgree final limit env)
             cases optB with
             | none => exact nomatch h
             | some sb =>
+              dsimp only at h
               have hargs : Red env d (.app (.app (.const (.role r) []) a) b)
                   (.app (.app (.const (.role r) []) (intLitExpr sa.toInt)) (intLitExpr sb.toInt)) :=
                 .trans (.appFn (.appArg (ih.extractInt d a sa hnat ha)))
@@ -2548,6 +2553,7 @@ private theorem step_reducePrimBin2 (hag : EnvAgree final limit env)
             cases optN with
             | none => exact nomatch h
             | some n =>
+              dsimp only at h
               have hargs : Red env d (.app (.app (.const (.role r) []) a) b)
                   (.app (.app (.const (.role r) []) (intLitExpr sa.toInt)) (.lit (.natVal n))) :=
                 .trans (.appFn (.appArg (ih.extractInt d a sa hnat ha)))
@@ -2597,6 +2603,7 @@ private theorem step_reducePrimBin2 (hag : EnvAgree final limit env)
         cases optW with
         | none => exact nomatch h
         | some w =>
+          dsimp only at h
           by_cases hcap : Nat.ble w primCapMax = true
           · rw [if_pos hcap] at h
             cases hb : extractBvOfNatFastP prim fuel final limit d w b with
@@ -2700,6 +2707,7 @@ private theorem step_reducePrimTri3 (hag : EnvAgree final limit env)
         cases optW with
         | none => exact nomatch h
         | some w =>
+          dsimp only at h
           by_cases hcap : Nat.ble w primCapMax = true
           · rw [if_pos hcap] at h
             cases hb : extractBvOfNatFastP prim fuel final limit d w b with
