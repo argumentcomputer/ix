@@ -82,3 +82,33 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.NatSlow
 
 /-- info: 'IxCC.Rt.Proof.natGcd_linked_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Proof.natGcd_linked_core
+
+/-- info: 'IxCC.Rt.BigNat.ProcSpec.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.ProcSpec.mono
+
+/-- info: 'IxCC.Rt.BigNat.natGcdBig_proc_spec_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.natGcdBig_proc_spec_post
+
+/-- info: 'IxCC.Rt.BigNat.natPowBig_proc_spec_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.BigNat.natPowBig_proc_spec_post
+
+/-- info: 'IxCC.Rt.Proof.natSafe2_exec_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natSafe2_exec_post
+
+/-- info: 'IxCC.Rt.Proof.natSlowBlock_exec_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natSlowBlock_exec_post
+
+/-- info: 'IxCC.Rt.Proof.natOvf2_exec_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natOvf2_exec_post
+
+/-- info: 'IxCC.Rt.Proof.natSlowCode_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natSlowCode_exec
+
+/-- info: 'IxCC.Rt.Proof.natPow_linked_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natPow_linked_exec
+
+/-- info: 'IxCC.Rt.Proof.natGcd_linked_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.natGcd_linked_exec
+
+/-- info: 'IxCC.Rt.Proof.primCode_nat_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Proof.primCode_nat_exec

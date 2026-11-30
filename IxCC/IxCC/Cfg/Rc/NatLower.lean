@@ -57,6 +57,13 @@ def slowOf (E : Entries) : Lam.Prim → Option Lir.FunId
   | .natShr => some E.shr
   | _ => none
 
+/-- The slow-path library entry for any of the 16 arbitrary-precision `Nat` primitives:
+`slowOf E` for the 14 inline shapes, `E.pow` for `natPow`, and `E.gcd` for `natGcd`. -/
+def entryOf (E : Entries) : Lam.Prim → Option Lir.FunId
+  | .natPow => some E.pow
+  | .natGcd => some E.gcd
+  | op => slowOf E op
+
 /-- The lowering tables of the route: unchanged without a library, else with its slow paths. -/
 def tablesWith (E : Option Entries) (T : Rt.Lower.Tables) : Rt.Lower.Tables :=
   match E with
