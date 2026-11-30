@@ -648,7 +648,9 @@ private def resolveIxBin : IO String := do
   if let some envBin ← IO.getEnv "IX_BIN" then
     if !envBin.isEmpty then return envBin
   for p in [FilePath.mk "../.lake/build/bin/ix", FilePath.mk ".lake/build/bin/ix"] do
-    if ← p.pathExists then return p.toString
+    if ← p.pathExists then
+      let resolved := (← (IO.FS.realPath p).toBaseIO).toOption.getD p
+      return resolved.toString
   return "ix"
 
 /-- Load (from `--bignat-lib` / `IX_BIGNAT_LIB`, supporting both pre-frozen

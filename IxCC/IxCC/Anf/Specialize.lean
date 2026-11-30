@@ -566,21 +566,32 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
       -- Producer-only: when candidates exceed the certificate cap, keep only
       -- decisions that actually specialize at least one call site without
       -- duplicating an existing `GKey` (which `Anf.Defun.checkSources` refuses
-      -- if both globals own closures).
+      -- if both globals own closures). Two decisions in the same batch that
+      -- produce the same key are shared by `Specialize.run`, so first allow
+      -- same-batch sharing and verify the combined batch has distinct keys.
       let existingKeys : List Key.GKey := P.globalList.map (·.2.key)
-      let (_, acc) := eligible.foldl (init := (existingKeys, ([] : List Decision))) fun (seen, acc) d =>
-        if acc.length ≥ cap then (seen, acc)
-        else
-          match run { inv, decisions := [d] } P with
-          | .ok S =>
-            if S.size > P.size then
-              let newKeys := (S.globalList.filter (fun (g, _) => g ≥ P.size)).map (·.2.key)
-              let dup := newKeys.any (fun k => seen.contains k) ||
-                newKeys.length != newKeys.eraseDups.length
-              if dup then (seen, acc) else (newKeys ++ seen, d :: acc)
-            else (seen, acc)
-          | .error _ => (seen, acc)
-      acc.reverse
+      let select (trackBatch : Bool) : List Decision :=
+        (eligible.foldl (init := (existingKeys, ([] : List Decision))) fun (seen, acc) d =>
+          if acc.length ≥ cap then (seen, acc)
+          else
+            match run { inv, decisions := [d] } P with
+            | .ok S =>
+              if S.size > P.size then
+                let newKeys := (S.globalList.filter (fun (g, _) => g ≥ P.size)).map (·.2.key)
+                let dup := newKeys.any (fun k => seen.contains k) ||
+                  newKeys.length != newKeys.eraseDups.length
+                if dup then (seen, acc)
+                else (if trackBatch then newKeys ++ seen else seen, d :: acc)
+              else (seen, acc)
+            | .error _ => (seen, acc)).2.reverse
+      let shared := select false
+      let okShared : Bool :=
+        match run { inv, decisions := shared } P with
+        | .ok S =>
+          let allKeys := S.globalList.map (·.2.key)
+          allKeys.length == allKeys.eraseDups.length
+        | .error _ => false
+      if okShared then shared else select true
   { inv, decisions := chosen }
 
 end IxCC.Anf.Specialize

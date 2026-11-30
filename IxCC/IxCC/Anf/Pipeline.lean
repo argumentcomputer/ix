@@ -441,11 +441,14 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
     let rr := recStarUnfoldRound B P
     if !rr.isEmpty then
       if let some (r, P3) := takeRound B P rr then
-        steps := steps.push (.inline r); stages := stages.push ("P3", P3)
-        let (c, P2, f) ← Shrink.produce B.shrink P3
-        P ← checkGlobalNodes P2; fires := fires.add f
-        steps := steps.push (.shrink c); stages := stages.push ("P2", P)
-        (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
+        match Shrink.produce B.shrink P3 >>= fun (c, P2, f) =>
+            (checkGlobalNodes P2).map fun P2' => (c, P2', f) with
+        | .ok (c, P2', f) =>
+          steps := steps.push (.inline r); stages := stages.push ("P3", P3)
+          P := P2'; fires := fires.add f
+          steps := steps.push (.shrink c); stages := stages.push ("P2", P)
+          (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
+        | .error _ => pure ()
   P := Prune.run P
   steps := steps.push .prune; stages := stages.push ("prune", P)
   let (post, postOut) : Option PostCert × Option Program :=
