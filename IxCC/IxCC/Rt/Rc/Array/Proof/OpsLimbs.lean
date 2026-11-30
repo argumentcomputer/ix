@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Array.Limbs
 import IxCC.Rt.Rc.Array.Proof.OpsCopying
 import IxCC.Rt.Rc.Array.Proof.NatCell
 import IxCC.BigNat.Proof.NatEntry
+import IxCC.Rt.Rc.Array.Proof.OpsStatic
+import IxCC.Rt.Rc.Proof.InitPool
 
 /-! # `toLimbs` and `ofLimbs`, specified (obligation O15 of lane nat-rc, runtime half)
 
@@ -809,5 +811,169 @@ theorem toLimbs_shared {P : Program} {fn : FunId} {t : Fns}
   · exact (hfr3.mono (fun y hy => by
         rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
       (hfr4.mono (fun y hy => Or.inr (Or.inr hy)))
+
+/-! ## Static arguments (the literal pool) -/
+
+/-- A literal's cell in the pool lies between the context block and the arena: apart from the
+allocator (`StaticApart`, its middle case). -/
+theorem pool_staticApart {ctx base limit : Word} {pool : List Nat}
+    (hb : Pool.PoolBelow ctx base pool) {i : Nat} (hi : i < pool.length) :
+    StaticApart ctx base limit (ctx + UInt64.ofNat (Pool.offset pool i)) (.packed .w64)
+      (IxCC.NatRep.toLimbs pool[i]).size := by
+  have hsplit := Pool.words_split pool i hi
+  have hlen : (Pool.words pool).length = (Pool.words (pool.take i)).length +
+      ((Pool.cellWords pool[i]).length + (Pool.words (pool.drop (i + 1))).length) := by
+    rw [hsplit]; simp only [List.length_append]
+  have hC := Pool.cellWords_length pool[i]
+  have hbw : Pool.bytes pool = 8 * (Pool.words pool).length := rfl
+  have hs : Pool.start = 576 := rfl
+  have hmc : maxClass = 71 := rfl
+  have hbase := base.toNat_lt_size
+  have hb8 : (ElemKind.packed .w64).bytes = 8 := rfl
+  unfold Pool.PoolBelow at hb
+  have ho : (ctx + UInt64.ofNat (Pool.offset pool i)).toNat =
+      ctx.toNat + Pool.start + 8 * (Pool.words (pool.take i)).length := by
+    unfold Pool.offset; rw [addr_toNat (by simp only [UInt64.size] at hbase; omega)]; omega
+  unfold StaticApart
+  right; left
+  rw [ho, hb8]
+  unfold arrayPayloadOffset
+  constructor <;> omega
+
+/-- **`toLimbs`** of a static natural cell (a literal): its limbs copied into a fresh array; the
+cell left alone. -/
+theorem toLimbs_static {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (toLimbs t)) (hf : FnsOk P t (.packed .w64))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {n : Nat}
+    (h : StaticNatCell mem a n)
+    (hap : StaticApart ctx base limit a (.packed .w64) (IxCC.NatRep.toLimbs n).size)
+    (hn : (IxCC.NatRep.toLimbs n).size ≤ (ElemKind.packed .w64).maxCap)
+    (hroom : AllocRoom bump limit lists (.packed .w64) (IxCC.NatRep.toLimbs n).size) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx ((IxCC.NatRep.toLimbs n).size + 5) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed .w64) (IxCC.NatRep.toLimbs n).size)
+        ((ElemKind.packed .w64).capOfClass (allocClass (.packed .w64) (IxCC.NatRep.toLimbs n).size))
+        (.packed .w64) (IxCC.NatRep.toLimbs n).toList ∧
+      StaticNatCell mem' a n ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b
+        (classBytes (allocClass (.packed .w64) (IxCC.NatRep.toLimbs n).size)) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed .w64) (IxCC.NatRep.toLimbs n).size) y) := by
+  unfold StaticNatCell at h ⊢
+  have hsz : (IxCC.NatRep.toLimbs n).toList.length = (IxCC.NatRep.toLimbs n).size :=
+    Array.length_toList
+  obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec (.packed .w64) hn
+  obtain ⟨b, m1, bump', lists', hret, hd⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
+    halloc hn hroom
+  obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
+    fresh_copy_static hd halloc h hap (off := 0) (n := (IxCC.NatRep.toLimbs n).size)
+      (by omega) hcap
+  obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  obtain ⟨hw3, hb3, ha3, hal3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
+  have htake : ((IxCC.NatRep.toLimbs n).toList.drop 0).take (IxCC.NatRep.toLimbs n).size =
+      (IxCC.NatRep.toLimbs n).toList := by
+    rw [List.drop_zero, ← hsz, List.take_length]
+  rw [htake] at hb3
+  have hdec := ha3.decArr_returns hf.dec ctx
+  refine ⟨b, _, bump', lists', ?_, hb3, ha3, hal3, hd.allocated,
+    fun c m hc => (hd.keeps c m hc).1, hfr3⟩
+  have hne' : Cond.holds .eq .w32 (UInt64.ofNat Rt.immortalRc) (UInt64.ofNat 0) = false := by
+    decide
+  have hsl : loadWord mem .w64 .zero (a + 8) = some (UInt64.ofNat (IxCC.NatRep.toLimbs n).size) := by
+    rw [← hsz]; exact h.size_load
+  refine returns1_of_star (lbl := 6) (env' := ?env) hfn rfl rfl ?ha (fun rest => ?run)
+  case run =>
+    refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval)
+      h.pointer_branch (evalArgs_nil _) rfl rfl ?_
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_4 (by env_lookup))
+      h.count_load) ?_
+    refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hne'
+      (evalArgs_nil _) rfl rfl ?_
+    refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_8 (by env_lookup))
+      hsl) ?_
+    refine star_call1_eq (c' := (IxCC.NatRep.toLimbs n).size + 2) hfn rfl (by body_pos) rfl
+      (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
+    refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
+      (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
+      hcopy ?_ (by omega)
+    refine star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 (by env_lookup)) (by arg_eval)
+      hw3 ?_
+    refine star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hf.dec rfl
+      hdec ?_ rfl
+    exact .refl _
+  case ha => arg_eval
+
+/-- **`ofLimbs`** of a static array whose natural is below `2^63`: the tagged word; the array left
+alone. -/
+theorem ofLimbs_imm_static {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (ofLimbs t)) (hf : FnsOk P t (.packed .w64))
+    {mem : Memory} {ctx a : Word} {cap : Nat} {xs : List Word}
+    (h : StaticArrCell mem a cap (.packed .w64) xs)
+    (hsmall : IxCC.NatRep.ofLimbs xs.toArray < Rt.natLimit) :
+    ∃ w, Rt.natWord (IxCC.NatRep.ofLimbs xs.toArray) = some w ∧
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx (xs.length - trimLen xs + 1) w mem :=
+  ofLimbs_imm hfn hf.dec h.arrRead (h.decArr_returns hf.dec ctx) hsmall
+
+/-- **`ofLimbs`** of a static array whose natural is at or above `2^63`: the kept limbs copied
+into a fresh natural cell; the array left alone. -/
+theorem ofLimbs_big_static {P : Program} {fn : FunId} {t : Fns}
+    (hfn : P.funcs[fn]? = some (ofLimbs t)) (hf : FnsOk P t (.packed .w64))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {cap : Nat}
+    {xs : List Word} (h : StaticArrCell mem a cap (.packed .w64) xs)
+    (hap : StaticApart ctx base limit a (.packed .w64) cap)
+    (hbig : Rt.natLimit ≤ IxCC.NatRep.ofLimbs xs.toArray)
+    (hn : trimLen xs ≤ (ElemKind.packed .w64).maxCap)
+    (hroom : AllocRoom bump limit lists (.packed .w64) (trimLen xs)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx (xs.length + 5) b mem' ∧
+      NatCell mem' b 1 (allocClass (.packed .w64) (trimLen xs)) (IxCC.NatRep.ofLimbs xs.toArray) ∧
+      StaticArrCell mem' a cap (.packed .w64) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass (.packed .w64) (trimLen xs))) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed .w64) (trimLen xs)) y) := by
+  have hL := trimLen_le xs
+  have hr := h.arrRead
+  obtain ⟨e, h0, h2, hpre⟩ := ofLimbs_to_trimmed hfn hr
+  obtain ⟨e1, h0', h2', hk⟩ := ofLimbs_to_big hfn hr hbig h0 h2
+  obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec (.packed .w64) hn
+  obtain ⟨b, m1, bump', lists', hret, hd⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
+    halloc hn hroom
+  obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
+    fresh_copy_static hd halloc h hap (off := 0) (n := trimLen xs) (by omega) hcap
+  obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  obtain ⟨hw3, hb3, ha3, hal3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
+  simp only [List.drop_zero] at hb3
+  have hdec := ha3.decArr_returns hf.dec ctx
+  refine ⟨b, _, bump', lists', ?_, ?_, ha3, hal3, hd.allocated,
+    fun c m hc => (hd.keeps c m hc).1, hfr3⟩
+  · have hne' : Cond.holds .eq .w32 (UInt64.ofNat Rt.immortalRc) (UInt64.ofNat 0) = false := by
+      decide
+    refine returns1_of_star (lbl := 9) (env' := ?env) hfn rfl rfl ?ha (fun rest => ?run)
+    case run =>
+      refine star_trans' (hpre rest) (c₂ := trimLen xs + 5) ?_ (by omega)
+      refine star_trans0 (hk rest) ?_
+      refine star_assign hfn rfl (by body_pos) rfl (rhs_load_eval (cellAddr_eval_4 (by env_lookup))
+        h.count_load) ?_
+      refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hne'
+        (evalArgs_nil _) rfl rfl ?_
+      refine star_call1_eq (c' := trimLen xs + 2) hfn rfl (by body_pos) rfl
+        (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
+      refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
+        (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
+        hcopy ?_ (by omega)
+      refine star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 (by env_lookup)) (by arg_eval)
+        hw3 ?_
+      refine star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hf.dec rfl
+        hdec ?_ rfl
+      exact .refl _
+    case ha => arg_eval
+  · unfold NatCell
+    exact ⟨_, _, hb3, wf_trim xs, by rw [toNat_trim]; exact hbig, toNat_trim xs⟩
 
 end IxCC.Rt.Rc.Array

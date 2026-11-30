@@ -1,5 +1,6 @@
 import IxCC.Rt.Rc.Array.Cell
 import IxCC.Rt.BigNat.Cell
+import IxCC.Nat.Rep
 
 /-! # A natural's leaf cell in memory (obligation O4 of lane nat-rc)
 
@@ -144,5 +145,11 @@ theorem of_live {cap : Nat} {limbs : List Word}
   ⟨cap, limbs, hc.toArrCell, hwf, hge, rfl⟩
 
 end NatCell
+
+/-- **A natural's static cell** (a literal at or above `2^63` in the literal pool): a static packed
+64-bit array cell holding the canonical limbs of `n`, capacity the limb count. Its count word is
+negative, so the one increment and the one release leave it alone. -/
+def StaticNatCell (mem : Memory) (addr : Word) (n : Nat) : Prop :=
+  StaticArrCell mem addr (IxCC.NatRep.toLimbs n).size (.packed .w64) (IxCC.NatRep.toLimbs n).toList
 
 end IxCC.Rt.Rc.Array

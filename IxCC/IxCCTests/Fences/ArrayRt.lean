@@ -876,3 +876,15 @@ release on array cells, the procedures' paths -/
 
 /-- info: 'IxCC.Rt.Rc.Array.toLimbs_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_shared
+
+/-- info: 'IxCC.Rt.Rc.Array.pool_staticApart' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.pool_staticApart
+
+/-- info: 'IxCC.Rt.Rc.Array.toLimbs_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.toLimbs_static
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_imm_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_imm_static
+
+/-- info: 'IxCC.Rt.Rc.Array.ofLimbs_big_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ofLimbs_big_static

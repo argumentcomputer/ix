@@ -591,7 +591,7 @@ theorem copySlice_boxed_static {P : Program} {fn : FunId} {t : Fns}
     (halloc : ArrayAllocator mem ctx base bump limit lists)
     {s d : Word} {spanS : Nat} {ys zs : List Word} {cap : Nat}
     (hs : RunSrc mem s spanS .boxed ys) (hsA : SrcApart ctx base bump limit lists s spanS)
-    (hd : StaticArrCell mem d cap .boxed zs) (hap : StaticApart ctx limit d .boxed cap)
+    (hd : StaticArrCell mem d cap .boxed zs) (hap : StaticApart ctx base limit d .boxed cap)
     {srcOff destOff len : Nat} (ho1 : srcOff < 2 ^ 64) (ho3 : destOff < 2 ^ 64)
     (ho4 : len < 2 ^ 64)
     (hN : csNew ys.length zs.length srcOff destOff len ≤ ElemKind.boxed.maxCap)
