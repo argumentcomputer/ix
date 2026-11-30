@@ -2002,6 +2002,192 @@ def funAddress? (src : Src.Program) (fd : Fir.Fun) : Option Ixon.Address :=
 def funGroupAddress? (src : Src.Program) (fd : Fir.Fun) : Option Ixon.Address :=
   (gkeyGroupCId? fd.key).bind fun cid => (src.entry? cid).map (·.addr)
 
+/-! ## Prover-side demand advice (`PACKAGE.ixa.demand.json`)
+
+The compiled IxVM loads only the assumed constants a claim needs (Channel 8). The prover
+finds that set from one eager execution by reading the calls of the environment lookup out
+of the execution's query tables: `Ix.Kernel.KeyTrie.find?`, and `Ix.Kernel.RoleTrie.findGo`
+to decode role keys. The functions below record, for those designated constants, which
+compiled Aiur functions they became and where each binder of the constant landed among the
+function's parameters, so the prover reads those tables by name instead of guessing them
+from the call graph.
+
+The record is resolved by Ixon address (the closure's name table gives the address of each
+designated name) and by the `Fir` key of every function (`funAddress?`), after every pass
+that renames, clones or outlines functions: clones from `PolyFunSpecialize` keep their key,
+`SplitFastpath` outlines into join points of the same function, and grouping changes chips,
+not functions. A designated constant with no function in the final program (inlined at all
+of its call sites, or pruned) is recorded with an error, and the prover refuses to guess.
+
+It is advice for the prover only. It is not part of the package, its digest or the
+verifying key, and nothing a verifier checks reads it. A wrong record can make the prover
+load too few assumed bodies (the claim is then rejected and the prover runs eagerly) or too
+many (a performance loss), never a false acceptance. -/
+
+/-- A designated constant of the verifier: its role for the prover, its Lean name, and the
+names of its binders in declaration order (the prover finds the parameters it reads by
+these names). -/
+structure DemandProbe where
+  role : String
+  name : String
+  binders : List String
+  deriving Repr, Inhabited
+
+/-- The compiled IxVM's environment lookups (`IxCK/Kernel/Env/KeyTrie.lean`):
+`KeyTrie.find? {md} {α} (t : KeyTrie md α) : Key md → Option α` and
+`RoleTrie.findGo {α} : Nat → Role → RoleTrie α → Option α`. -/
+def ixvmDemandProbes : List DemandProbe := [
+  { role := "key_find", name := "Ix.Kernel.KeyTrie.find?", binders := ["md", "α", "t", "k"] },
+  { role := "role_find", name := "Ix.Kernel.RoleTrie.findGo", binders := ["α", "idx", "r", "t"] }]
+
+/-- Where one binder of a designated constant went in a compiled function. -/
+inductive BinderSource where
+  /-- The whole value is parameter `i` of the function. -/
+  | param (i : Nat)
+  /-- A specialisation fixed it to a known value without holes. -/
+  | fixed
+  /-- A specialisation fixed it to a known constructor tree whose holes are these parameters. -/
+  | partialArg (holes : List Nat)
+  /-- A dead-parameter worker removed it. -/
+  | dropped
+  deriving Repr, BEq, Inhabited
+
+def BinderSource.toJson : BinderSource → Lean.Json
+  | .param i => Lean.Json.mkObj [("param", i)]
+  | .fixed => Lean.Json.mkObj [("fixed", true)]
+  | .partialArg hs => Lean.Json.mkObj [("partial", Lean.toJson hs)]
+  | .dropped => Lean.Json.mkObj [("dropped", true)]
+
+/-- The holes of a specialisation argument, in order (`none` past a generous node budget). -/
+def argKeyHoles (a : IxCC.Key.ArgKey) : Option (List Nat) := Id.run do
+  let mut out : List Nat := []
+  let mut stack : List IxCC.Key.ArgKey := [a]
+  for _ in [0:100000] do
+    match stack with
+    | [] => return some out.reverse
+    | x :: rest =>
+      stack := rest
+      match x with
+      | .hole i => out := i :: out
+      | .con _ args => stack := args ++ stack
+      | .glob _ | .lit _ => pure ()
+  return none
+
+private def specArgSource (a : IxCC.Key.ArgKey) : BinderSource :=
+  match a with
+  | .hole i => .param i
+  | other =>
+    match argKeyHoles other with
+    | some [] => .fixed
+    | some hs => .partialArg hs
+    | none => .partialArg []
+
+private def keepPositions (keep : List Bool) : List BinderSource :=
+  (keep.foldl (init := (([] : List BinderSource), 0)) fun (acc, i) b =>
+    if b then (.param i :: acc, i + 1) else (.dropped :: acc, i)).1.reverse
+
+/-- Where each binder of the base constant lands among the parameters of a function keyed
+`k` with `n` parameters, through specialisations (`spec`: an argument that is a hole is a
+parameter, any other is a known value) and dead-parameter workers (`worker`), together with
+the base constant's parameter count. `none` for keys that are not a constant or a chain of
+specialisations and workers of one (and past `fuel` links). -/
+def binderSources : Nat → IxCC.Key.GKey → Nat → Option (List BinderSource × Nat)
+  | 0, _, _ => none
+  | _ + 1, .const _ _, n | _ + 1, .byName _ _, n => some ((List.range n).map .param, n)
+  | fuel + 1, .spec g args, _ => do
+    let (inner, base) ← binderSources fuel g args.length
+    let mapped ← inner.mapM fun s =>
+      match s with
+      | .param j => args[j]?.map specArgSource
+      | other => some other
+    return (mapped, base)
+  | fuel + 1, .worker g keep, _ => do
+    let (inner, base) ← binderSources fuel g keep.length
+    let positions := keepPositions keep
+    let mapped ← inner.mapM fun s =>
+      match s with
+      | .param j => positions[j]?
+      | other => some other
+    return (mapped, base)
+  | _ + 1, _, _ => none
+
+/-- The record of one designated constant: every `Fir` function whose key resolves to its
+address, with the compiled function it became and where its binders went. -/
+def demandProbeJson (named : Std.HashMap String Ixon.Address) (src : Src.Program)
+    (P : Fir.Program) (finalFns : Std.HashMap String Lower.Fn) (p : DemandProbe) : Lean.Json :=
+  let base : List (String × Lean.Json) :=
+    [("role", p.role), ("constant", p.name), ("binders", Lean.toJson p.binders)]
+  match named[p.name]? with
+  | none =>
+    Lean.Json.mkObj (base ++ [("status", "error"),
+      ("reason", "the closure's name table has no constant of this name")])
+  | some addr =>
+    let insts := P.funList.filter fun (_, fd) => funAddress? src fd == some addr
+    let instJson := insts.map fun (fid, fd) =>
+      let fname := funName fid
+      let qname := qualified fname
+      let fin? := finalFns[fname]?
+      let srcs? := binderSources 16 fd.key fd.params.length
+      let reason? : Option String :=
+        match fin?, srcs? with
+        | none, _ => some "no function of this name in the final program (inlined or pruned)"
+        | some _, none => some s!"cannot map the binders through key {fd.key.render}"
+        | some f, some (srcs, baseN) =>
+          if baseN != p.binders.length then
+            some s!"the base constant has {baseN} parameters, the probe names {p.binders.length} binders"
+          else if f.params.length != fd.params.length then
+            some s!"parameter count changed after lowering (Fir {fd.params.length}, Aiur {f.params.length})"
+          else if srcs.any (fun s => match s with | .param i => i ≥ fd.params.length | _ => false) then
+            some "a binder maps past the function's parameters"
+          else none
+      Lean.Json.mkObj [
+        ("function", qname),
+        ("fid", fid),
+        ("key", fd.key.render),
+        ("fir_params", fd.params.length),
+        ("aiur_params", match fin? with | some f => Lean.toJson f.params.length | none => .null),
+        ("inline", match fin? with | some f => Lean.toJson f.isInline | none => .null),
+        ("binder_sources", match srcs? with
+          | some (srcs, _) => Lean.Json.arr (srcs.map BinderSource.toJson).toArray
+          | none => .null),
+        ("usable", reason?.isNone),
+        ("reason", match reason? with | some r => Lean.Json.str r | none => .null)]
+    let usable := insts.filter fun (fid, fd) =>
+      (finalFns[funName fid]?).isSome &&
+        match binderSources 16 fd.key fd.params.length with
+        | some (_, baseN) => baseN == p.binders.length
+        | none => false
+    let (status, reason) : String × Lean.Json :=
+      if insts.isEmpty then
+        ("error", .str "no Fir function has this constant's address (inlined before Fir)")
+      else if usable.isEmpty then
+        ("error", .str "no surviving function of this constant is usable (see instances)")
+      else ("ok", .null)
+    Lean.Json.mkObj (base ++ [
+      ("address", toString addr),
+      ("status", status),
+      ("reason", reason),
+      ("instances", Lean.Json.arr instJson.toArray)])
+
+/-- The demand advice for a compiled program (`PACKAGE.ixa.demand.json`, format
+`"ixcc-aiur-demand/1"`), or `none` when none of the designated constants is in the closure
+(a program that is not the compiled IxVM). Bound to the package by its digest; the prover
+refuses a record whose digest differs from the artifact it loads. -/
+def demandAdviceJson (env : Ixon.V3.Env) (src : Src.Program) (P : Fir.Program)
+    (fns : List Lower.Fn) (entry : String) (c : Compiled)
+    (probes : List DemandProbe := ixvmDemandProbes) : Except String (Option Lean.Json) := do
+  let named ← Src.AutoHints.extractNamedMap env
+  if probes.all (fun p => (named[p.name]?).isNone) then return none
+  let finalFns : Std.HashMap String Lower.Fn :=
+    fns.foldl (init := {}) fun m f => if m.contains f.name then m else m.insert f.name f
+  return some <| Lean.Json.mkObj [
+    ("format", "ixcc-aiur-demand/1"),
+    ("note", "prover-side advice: not part of the package, its digest or the verifying key"),
+    ("entry", entry),
+    ("program_blake3", c.programDigest.toHex),
+    ("package_blake3", c.digest.toHex),
+    ("probes", Lean.Json.arr (probes.map (demandProbeJson named src P finalFns)).toArray)]
+
 private def addToGroup (groups : List (String × List String)) (groupName chipName : String) :
     List (String × List String) :=
   match groups with

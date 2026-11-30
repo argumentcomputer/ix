@@ -235,6 +235,36 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
+/-- Write `PATH.demand.json` (`Driver.demandAdviceJson`): which compiled functions the
+verifier's designated environment lookups became, for the prover's Channel-8 demand
+extraction. Prover-side advice, not part of the package or its key. Written only when the
+closure contains a designated constant; a probe that did not survive is recorded with its
+reason (the prover then refuses to extract demand from this package). -/
+def writeDemandAdvice (path : String) (front : Driver.Front) (firWork : Fir.Program)
+    (fns : List Lower.Fn) (entry : String) (compiled : Driver.Compiled) : IO Unit := do
+  match Driver.demandAdviceJson front.input.env front.levels.src firWork fns entry compiled with
+  | .error e =>
+    IO.eprintln s!"demand: no sidecar written ({e})"
+  | .ok none =>
+    IO.println "demand: no designated lookup constant in this closure; no sidecar"
+  | .ok (some j) =>
+    let demandPath := s!"{path}.demand.json"
+    IO.FS.writeFile demandPath (j.pretty ++ "\n")
+    let probes := match j.getObjValD "probes" with
+      | .arr ps => ps.toList
+      | _ => []
+    let summary := probes.map fun p =>
+      let role := (p.getObjValAs? String "role").toOption.getD "?"
+      let status := (p.getObjValAs? String "status").toOption.getD "?"
+      let fns := match p.getObjValD "instances" with
+        | .arr is => is.toList.filterMap fun i =>
+          if (i.getObjValAs? Bool "usable").toOption.getD false then
+            (i.getObjValAs? String "function").toOption
+          else none
+        | _ => []
+      s!"{role} {status} {fns}"
+    IO.println s!"demand: {demandPath} ({", ".intercalate summary})"
+
 def parseGroupPlanJson (text : String) : Except String (List (String × List String)) := do
   let j ← Lean.Json.parse text
   let .arr groups := j | throw "group-plan: expected top-level JSON array"
@@ -511,6 +541,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats
+    writeDemandAdvice path front linked.firWork linked.lowered.program.functions linked.entry compiled
   else if o.stats then
     let start ← IO.monoMsNow
     let chips ← IO.ofExcept (Driver.typedChipStats linked sched o.degreeBudget o.logBlowup)
