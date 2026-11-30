@@ -31,13 +31,37 @@ open Ops
 
 /-! ## Small Shared Helper Lemmas -/
 
+/-- A live cell of the unified counted heap is a constructor's or an array's, never a natural's
+leaf cell: `Own.natInfo` has the array key but is no `Fir.arrInfo`. -/
+private theorem noNatCell {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists) :
+    ∀ l r m b, H.cell? l = some (.live r m b) → Own.natCell? m b = none := by
+  intro l r m b hc
+  obtain ⟨_, slot, hs, hk⟩ := h.idle.placed l r m b hc
+  obtain ⟨refs, body, hc', _, hlive⟩ := h.idle.slot_live slot hs l hk
+  rw [hc] at hc'
+  cases hc'
+  apply Own.natCell?_of_ctor_ne
+  intro he
+  cases hlive with
+  | ctor hkey _ _ => exact hkey (by rw [he]; rfl)
+  | arr hctor _ _ _ _ _ => rw [he] at hctor; simp [Own.natInfo, Fir.arrInfo] at hctor
+
+/-- An index read as a natural is a literal where no live cell is a natural's. -/
 private theorem asNat_val_eq {H : Heap} {v : RVal} {n : Nat}
+    (hnc : ∀ l r m b, H.cell? l = some (.live r m b) → Own.natCell? m b = none)
     (h : (Own.pmodel H).asNat (.val v) = some n) : v = .lit (.nat n) := by
   cases v with
   | lit l => cases l with
-    | nat m => simp [Own.pmodel, Own.PVal.asNat] at h; subst h; rfl
-    | str _ => simp [Own.pmodel, Own.PVal.asNat] at h
-  | ctor0 _ | loc _ | erased => simp [Own.pmodel, Own.PVal.asNat] at h
+    | nat m => simp [Own.pmodel, Own.PVal.asNat, RVal.natIn] at h; subst h; rfl
+    | str _ => simp [Own.pmodel, Own.PVal.asNat, RVal.natIn] at h
+  | loc l =>
+    simp only [Own.pmodel, Own.PVal.asNat, RVal.natIn] at h
+    split at h
+    · next r m b hc => rw [hnc l r m b hc] at h; cases h
+    · cases h
+  | ctor0 _ | erased => simp [Own.pmodel, Own.PVal.asNat, RVal.natIn] at h
 
 private theorem bindParams_1 {a : Word} : bindParams {} [0] [a] = some (env1 a) := rfl
 private theorem bindParams_2 {a b : Word} : bindParams {} [0, 1] [a, b] = some (env2 a b) := rfl
@@ -310,7 +334,7 @@ theorem wrapGet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := asNat_val_eq (noNatCell h) hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         dsimp only at heval
@@ -370,7 +394,7 @@ theorem wrapGet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp 
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := asNat_val_eq (noNatCell h) hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         dsimp only at heval
@@ -437,7 +461,7 @@ theorem wrapSet_spec_trap {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp 
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := asNat_val_eq (noNatCell h) hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
@@ -520,7 +544,7 @@ theorem wrapSet_spec_ok {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := asNat_val_eq (noNatCell h) hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
@@ -2260,7 +2284,7 @@ theorem wrapReplicate_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp
     cases hnat : (Own.pmodel H).asNat (.val nv) with
     | none => simp [hnat] at heval
     | some n =>
-      have hveq := asNat_val_eq hnat; subst hveq
+      have hveq := asNat_val_eq (noNatCell h) hnat; subst hveq
       rw [hnat] at heval
       simp only [Own.pmodel, Own.PVal.arr, ← List.map_replicate, Own.Plain.pvals_map] at heval
       obtain ⟨hnLt, _, hshr⟩ := valueWord_nat_shr1 hw0
@@ -2532,8 +2556,8 @@ theorem wrapExtract_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp �
         cases hsp : (Own.pmodel H).asNat (.val spV) with
         | none => simp [hasP, hst, hsp] at heval
         | some stop =>
-          have hstEq := asNat_val_eq hst; subst hstEq
-          have hspEq := asNat_val_eq hsp; subst hspEq
+          have hstEq := asNat_val_eq (noNatCell h) hst; subst hstEq
+          have hspEq := asNat_val_eq (noNatCell h) hsp; subst hspEq
           obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
           rw [hasP, hst, hsp] at heval
           simp only [Own.pmodel, Own.PVal.arr] at heval
@@ -2701,9 +2725,9 @@ theorem wrapCopySlice_spec {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp
             cases hln : (Own.pmodel H).asNat (.val lenV) with
             | none => simp [hasS, hso, hasD, hdo, hln] at heval
             | some len =>
-              have hsoE := asNat_val_eq hso; subst hsoE
-              have hdoE := asNat_val_eq hdo; subst hdoE
-              have hlnE := asNat_val_eq hln; subst hlnE
+              have hsoE := asNat_val_eq (noNatCell h) hso; subst hsoE
+              have hdoE := asNat_val_eq (noNatCell h) hdo; subst hdoE
+              have hlnE := asNat_val_eq (noNatCell h) hln; subst hlnE
               obtain ⟨fsS, hS, rfl⟩ := Own.Plain.pmodel_asArr_val hasS
               obtain ⟨fsD, hD, rfl⟩ := Own.Plain.pmodel_asArr_val hasD
               rw [hasS, hso, hasD, hdo, hln] at heval

@@ -40,7 +40,15 @@ theorem step_next_cases {P : Program} {s s' : State} {charge : Bool}
                       simp only [he, Sem.Step.next.injEq] at h
                       exact Or.inr ⟨fr, stk, H, res.2, fr.env.insert x res.1, i, rest, rfl, cursor, h.1.symm, h.2.symm⟩
                     | timeout | resource _ | trap | stuck => simp [he] at h
-                | _ => exact Or.inl h
+                | _ =>
+                  -- a scalar primitive: `primStep`
+                  simp only [primStep] at h
+                  split at h
+                  · split at h
+                    · simp only [Sem.Step.next.injEq] at h
+                      exact Or.inr ⟨fr, stk, H, _, _, i, rest, rfl, cursor, h.1.symm, h.2.symm⟩
+                    all_goals simp at h
+                  · simp at h
               | _ => exact Or.inl h
             | _ => exact Or.inl h
         | true =>

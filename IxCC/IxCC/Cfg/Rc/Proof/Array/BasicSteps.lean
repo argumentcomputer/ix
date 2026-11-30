@@ -1181,26 +1181,23 @@ theorem arr_scalar_prim_result
     obtain ⟨fresh, _, bodyScope⟩ := scope
     have pins := Own.Plain.checkBoolPins_sound
       (checkScopedProgram_ownedParts admission.scopedProgram).2.1
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed notArr
-    obtain ⟨u, hneed, hΓ⟩ := Own.Plain.except_bind_ok hbind
-    have hΓ := Own.Plain.except_pure_ok hΓ
-    subst hΓ
+    -- the checker's step: `primStep` under `lamSig` (operands read; the result an immediate or
+    -- owned, its token vacuous here: no live cell of the array-route heap is a natural's)
+    obtain ⟨Γ', hbs, typed⟩ := Own.Plain.checkCode_bindStep before.typed
+    have hprim := Own.Plain.bindStep_prim_scalar notArr hbs
+    obtain ⟨_, hneed, _, _, _⟩ := Own.Plain.primStep_ok hprim
     have havail := Own.Plain.Ctx.needArgs_avail hneed
+    have noNat := heap.compatible.noNat
     obtain ⟨values, logicalArgs, arguments, sourceArgs, denArgs⟩ :=
       Own.Plain.needArgs_sem before.owned.den havail
     have primitive : Fir.primResult F op logicalArgs = .ok logical := by
       simpa only [Fir.evalRhs, sourceArgs] using evaluation
     obtain ⟨value, result, den, immediate⟩ :=
-      Own.Plain.primResult_immUniq pins denArgs notArr primitive
-    have argsImmediate := Own.Plain.primResult_args_immUniq denArgs notArr primitive
-    obtain ⟨owned', pre', refs⟩ := before.owned.pre.immArgs (Own.Plain.primImmArgs op args.length)
-      args (fun y hy => by
-        refine ⟨havail y hy, ?_⟩
-        obtain ⟨v, _, hv, _, _⟩ := before.owned.den y (havail y hy)
-        exact ⟨v, hv, argsImmediate v (Own.Plain.evalArgs_mem arguments hy hv)⟩)
+      Own.Plain.primResult_immUniq pins noNat denArgs notArr primitive
+    obtain ⟨owned', state, refs⟩ := Own.Plain.prim_step_pure before.owned fresh hprim arguments den
+      (Own.Plain.lamSig_pureSound immediate)
     have refsAll : Own.Plain.SameRefs (roots ++ slotVals) (owned' ++ slotVals) :=
       Own.Plain.SameRefs.append refs (Own.Plain.SameRefs.refl slotVals)
-    have state := pre'.bindImmUniq fresh den immediate (refsAll.balance before.owned.counts)
     have lexicalEffect : Own.evalRhs .rc ({ ctors := F.ctors, known := F.known } : Own.Tables)
         ownedEnv H (.fir (.prim op args)) = .ok (value, H) := by
       simp [Own.evalRhs, arguments, result, Sem.Result.map]
@@ -1222,7 +1219,7 @@ theorem arr_scalar_prim_result
       have activation : ArrActivation F P pairs
           (arrSourceStage P (arrRawSource config P pairs) main ll) H addresses
           external (live ++ [x])
-          ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x) Δ
+          Γ' Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex sourceJoins ownedJoins k
           (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert x value } after
@@ -1237,7 +1234,7 @@ theorem arr_scalar_prim_result
         (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
         (HeapHistory.refl _ _) (by omega)
         (next H addresses external retUniq priv rslots slotVals (live ++ [x])
-          ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x) Δ
+          Γ' Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins
           sourceFunction function { source with rest := tail, env := source.env.insert x value }
           after memory context base bump limit regionBytes slots lists callers sourceLookup
@@ -1884,7 +1881,7 @@ theorem arr_allocation_result
       have hown0 : refsIn H.size (owned₁ ++ slotVals) = 0 := by
         have := refsAll H.size; simp only [refsIn_append] at this ⊢; omega
       have hdenNew : Own.Proof.Den allocated.2 allocated.1 (.ctor ctor logical) :=
-        Own.Proof.den_alloc .rc H ctor den
+        Own.Proof.den_alloc .rc H ctor den (Own.natCell?_of_ctor_ne (Own.ne_natInfo_of_nscalar hnsc))
       have huniqNew : Own.Plain.UniqVal F.ctors allocated.2 external ((allocated.1 :: owned₁) ++ slotVals) allocated.1 := by
         rw [Own.Proof.alloc_fst]
         exact ⟨{ ctor, fields }, hcell', by omega, hedge', by simp [refsIn, hown0]⟩
@@ -2038,7 +2035,7 @@ theorem arr_projection_step
             cases c with
             | dead => simp [hcl] at hac
             | live rc m bd =>
-              simp only [hcl, Option.some.injEq, Prod.mk.injEq] at hac
+              simp only [hcl, hcompat.noNat ℓ rc m bd hcl, Option.some.injEq, Prod.mk.injEq] at hac
               obtain ⟨rfl, _⟩ := hac
               rcases (hcompat ℓ rc m bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
               · have hnn := hcok.notNat
@@ -2091,7 +2088,7 @@ theorem arr_projection_step
             cases c with
             | dead => simp [hcl] at hac
             | live rc m bd =>
-              simp only [hcl, Option.some.injEq, Prod.mk.injEq] at hac
+              simp only [hcl, hcompat.noNat ℓ rc m bd hcl, Option.some.injEq, Prod.mk.injEq] at hac
               exact ⟨ℓ, rc, m, bd, rfl, hcl, hac.1, hac.2.symm⟩
       obtain ⟨ℓ, rc, m, bd, rfl, hcl, hkeyBd, rfl⟩ := hcell
       obtain ⟨rfl, _⟩ := ready.idle.placed ℓ rc m bd hcl
@@ -2198,8 +2195,9 @@ private theorem arr_proj_asCtor_field_noPriv {H : Own.Heap} {K : Lam.Known} {pri
       cases cell with
       | dead => simp [Own.RVal.asCtor, hk] at hc
       | live rc m b =>
-        have hbf : b.fields = fields :=
-          (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor, hk] using hc))).2
+        rcases Own.Proof.asCtor_live_inv hk hc with ⟨n, -, hpeel⟩ | ⟨-, -, hbf⟩
+        · obtain ⟨_, hv⟩ := Own.Proof.natPeel_fields hpeel _ hm
+          cases hv
         rw [← hbf] at hm
         exact Own.Rc.fields_avoid (he l hl) hk hm
   | lit lit =>
@@ -2535,7 +2533,7 @@ theorem arr_prim_result
         -- Preserve `ArrHeapCtorOk`, `ArrValueCtorOk`, `HeapOk`, `Bounded`, and `FusedWords`
         have hvsOk : ∀ v ∈ vs, ArrValueCtorOk (arrTablesOf P pairs) v :=
           before.frame.compatible.args hliveArgs hframeArgs
-        obtain ⟨hheapOkCtor', hresOkCtor⟩ := heap.compatible.evalArr hvsOk hevalOk
+        obtain ⟨hheapOkCtor', hresOkCtor⟩ := heap.compatible.evalArr hsup hvsOk hevalOk
         obtain ⟨hHok', hgrow, hresBnd⟩ := Own.Plain.evalArr_shape heap.ordered hbnd hevalOk
         have hhist : HeapHistory H.size addresses H'.size addrs' := ⟨hgrow, holdAddr⟩
         have hwords' : FusedWords addrs' (Rt.Proof.Fused (arrTablesOf P pairs) function)

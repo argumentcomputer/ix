@@ -668,7 +668,12 @@ theorem owned_eval {H : Heap} {external : Nat → Nat} {priv : Nat → Prop} {re
       | false =>
         rcases fir_rhs_pure F ρf r ha with hstuck | ⟨w, hw⟩
         · rw [hstuck]; exact .stuck
-        · obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_step pins st hx hn hbs hw
+        · have hns : ∀ c args, r = .ctor c args → c.nscalar = 0 := by
+            intro c args hrc; subst hrc
+            simp only [rhsIn, Bool.and_eq_true, decide_eq_true_eq] at hr
+            obtain ⟨⟨⟨⟨_, _⟩, hs⟩, _⟩, _⟩ := hr
+            exact hs
+          obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_step pins st hx hn hns hbs hw
           rw [hw, Result.bind_ok]
           change ResultRelFull H external priv F.ctors retUniq _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)

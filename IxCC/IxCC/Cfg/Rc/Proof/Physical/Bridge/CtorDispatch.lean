@@ -60,9 +60,9 @@ theorem compatible_dispatches {T : Tables} {H : Own.Heap}
       simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
       split at hac
       · rename_i rc mode b hcell
-        simp only [Option.some.injEq, Prod.mk.injEq] at hac
-        obtain ⟨rfl, -⟩ := hac
         obtain ⟨hc, hf, _⟩ := hheap ℓ rc mode b hcell
+        simp only [Own.natCell?_of_table (m := mode) hc.table, Option.some.injEq, Prod.mk.injEq] at hac
+        obtain ⟨rfl, -⟩ := hac
         have hk := keyKind_cellOk hc hf
         refine .inr ⟨natAlt_ctorOk hc, ?_, ?_, fun n h => nomatch h⟩
         · rw [altTest_cell hk]; simp [valTest, hcell]

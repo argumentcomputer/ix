@@ -55,7 +55,8 @@ theorem projection_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
         simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
         split at hac
         · rename_i rc mode b hcell
-          simp only [Option.some.injEq, Prod.mk.injEq] at hac
+          simp only [Own.natCell?_of_table (m := mode) (compatible ℓ rc mode b hcell).1.table,
+            Option.some.injEq, Prod.mk.injEq] at hac
           obtain ⟨rfl, -⟩ := hac
           have notNat := (compatible ℓ rc mode b hcell).1.notNat
           simp only [isNatKey, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at notNat
@@ -98,7 +99,8 @@ theorem projection_sim {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
         simp only [Own.RVal.asCtor, Own.Heap.cell?] at hac
         split at hac
         · rename_i rc mode b hcell
-          simp only [Option.some.injEq, Prod.mk.injEq] at hac
+          simp only [Own.natCell?_of_table (m := mode) (compatible ℓ rc mode b hcell).1.table,
+            Option.some.injEq, Prod.mk.injEq] at hac
           exact ⟨ℓ, rc, mode, b, rfl, hcell, hac.2.symm⟩
         · simp at hac
     obtain ⟨ℓ, rc, mode, b, rfl, hcl, rfl⟩ := hcell

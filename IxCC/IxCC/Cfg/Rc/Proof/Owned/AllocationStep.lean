@@ -70,7 +70,7 @@ theorem fused_allocation_source_wrapper_of
       1 (.resource .heap)) := by
   dsimp only
   obtain ⟨effect, counts, result, preserve⟩ :=
-    Own.Plain.evalRhs_alloc_owned (T := tables) arguments arity positive balance den
+    Own.Plain.evalRhs_alloc_owned (T := tables) arguments arity positive balance den nscalar
   refine ⟨effect, result, counts, preserve, ?_⟩
   have input : holdRoots external (fields ++ held) =
       (fun location => holdRoots external held location + refsIn location fields) := by

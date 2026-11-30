@@ -270,14 +270,8 @@ import IxCC.Own.Plain.Syntax
 /-- info: 'IxCC.Own.Plain.optEq_iff' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.optEq_iff
 
-/-- info: 'IxCC.Own.Plain.primResult_immediate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.primResult_immediate
-
 /-- info: 'IxCC.Own.Plain.prim_bounded' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.prim_bounded
-
-/-- info: 'IxCC.Own.Plain.primitive_owned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.primitive_owned
 
 /-- info: 'IxCC.Own.Plain.programDomain_function' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.programDomain_function
@@ -515,3 +509,11 @@ equal the list forms (`Own/Plain/Proof/ScopeSet.lean`). -/
 
 /-- info: 'IxCC.Own.Plain.contractProgramDomain_eq_list' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.contractProgramDomain_eq_list
+
+/-! Scalar primitives under reference counting (lane nat-own). -/
+
+/-- info: 'IxCC.Own.Plain.Values.asCtor_den_lit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.Values.asCtor_den_lit
+
+/-- info: 'IxCC.Own.Plain.evalPrim_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalPrim_shape

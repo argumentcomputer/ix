@@ -72,7 +72,9 @@ theorem toFir_liveFuel {H : Heap} (ordered : Own.Rc.HeapOk H) :
     cases v with
     | lit _ | ctor0 _ | erased => simpa [Own.Proof.Den, Heap.value?, Own.toFir] using den
     | loc location =>
-      obtain ⟨refs, mode, body, fields, cell, rfl, values⟩ := Own.Proof.den_loc den
+      obtain ⟨refs, mode, body, cell, ⟨n, hn, rfl⟩ | ⟨hn, fields, rfl, values⟩⟩ :=
+        Own.Proof.den_loc den
+      · simp [Own.toFir, cell, hn]
       have shape := (ordered location refs mode body cell).2.2
       have denFields := Own.Plain.Values.dens_of_toFirList (by omega : H.size ≤ H.size+1) values
       have fields' : Own.toFirList H fuel body.fields = some fields := by
@@ -81,12 +83,12 @@ theorem toFir_liveFuel {H : Heap} (ordered : Own.Rc.HeapOk H) :
         apply ih den
         intro child he
         subst v
-        obtain ⟨cr, cm, cb, cw, childCell, _, _⟩ := Own.Proof.den_loc den
+        obtain ⟨cr, cm, cb, childCell⟩ := Own.Proof.den_loc_live den
         have older := shape.2.2 child member
         have rank := liveBefore_strict childCell older
         have parentRank := bound location rfl
         omega
-      simp [Own.toFir, cell, fields']
+      simp [Own.toFir, cell, fields', hn]
 
 theorem toFir_totalLive {H : Heap} (ordered : Own.Rc.HeapOk H)
     {v : RVal} {w : Fir.Val} (den : Own.Proof.Den H v w) :
@@ -94,7 +96,7 @@ theorem toFir_totalLive {H : Heap} (ordered : Own.Rc.HeapOk H)
   apply toFir_liveFuel ordered _ den
   intro location he
   subst v
-  obtain ⟨refs, mode, body, fields, cell, _, _⟩ := Own.Proof.den_loc den
+  obtain ⟨refs, mode, body, cell⟩ := Own.Proof.den_loc_live den
   have range := Own.Proof.cell?_some cell
   exact liveBefore_strict cell range
 

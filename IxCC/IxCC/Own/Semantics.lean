@@ -105,11 +105,13 @@ in the heap (`PVal.place`). This lives in `eval`, not in `evalRhs`: `evalRhs`, w
 instructions and the reference-counted route run, has no array case (an array primitive is stuck
 there, as `primResult`). -/
 
-/-- An array's elements in the heap: a live cell under the reserved key, or a field-less array. -/
+/-- An array's elements in the heap: a live cell under the reserved key that is not a natural's leaf
+cell (`natCell?`, whose constructor info `natInfo` has the same key), or a field-less array. A
+natural's cell reads back as a literal (`toFir`), so it is not an array at `Fir` either. -/
 def RVal.asArr (H : Heap) : RVal → Option (List RVal)
   | .loc ℓ =>
     match H.cell? ℓ with
-    | some (.live _ _ b) => if b.ctor.key = .arr then some b.fields else none
+    | some (.live _ m b) => if b.ctor.key = .arr ∧ natCell? m b = none then some b.fields else none
     | _ => none
   | .ctor0 c => if c.key = .arr then some [] else none
   | _ => none
@@ -121,9 +123,10 @@ inductive PVal where
   | arr (xs : List PVal)
   deriving Inhabited
 
-def PVal.asNat : PVal → Option Nat
-  | .val (.lit (.nat n)) => some n
-  | _ => none
+/-- A pending value as a natural: a literal or a natural's leaf cell (`RVal.natIn`). -/
+def PVal.asNat (H : Heap) : PVal → Option Nat
+  | .val v => v.natIn H
+  | .arr _ => none
 
 def PVal.asArr (H : Heap) : PVal → Option (List PVal)
   | .val v => (v.asArr H).map (·.map .val)
@@ -132,7 +135,7 @@ def PVal.asArr (H : Heap) : PVal → Option (List PVal)
 /-- The array primitives' value model over pending values in heap `H`. -/
 def pmodel (H : Heap) : Sem.ValModel PVal where
   nat n := .val (.lit (.nat n))
-  asNat := PVal.asNat
+  asNat := PVal.asNat H
   arr := .arr
   asArr := PVal.asArr H
   list _ := .val .erased

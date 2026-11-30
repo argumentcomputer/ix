@@ -10,8 +10,10 @@ Places `inc`/`dec` by backwards liveness over `Fir.Code`:
 * A variable is moved (not incremented) into its last consuming use (`ctor`, `call`, `arg`, `jmp`,
   `ret`, `tcall`), and incremented only for occurrences beyond the one it moves.
 * A `proj` result is incremented immediately when live in its continuation (and skipped when dead);
-  immediates (`prim` results and `primImmArgs`, literals, erased values, 0-arity constructors, and
-  projections/copies of immediates) incur zero RC actions and are excluded from join captures.
+  immediates (a primitive's `Bool` or word result, literals, erased values, 0-arity constructors,
+  and projections/copies of immediates) incur zero RC actions and are excluded from join captures.
+* A scalar primitive reads its operands; a `Nat`-valued result is owned (it may be a natural's
+  leaf cell, `lamSig`) and dropped after its last use like any other owned value.
 * A join captures exactly the non-immediate variables its body uses besides its parameters.
 * `trap` drops nothing (it terminates execution immediately).
 
@@ -278,6 +280,17 @@ def applyPrimImm : List Bool → List Arg → VSet × VSet → VSet × VSet
   | _ :: ms, _ :: as, st => applyPrimImm ms as st
   | _, _, st => st
 
+/-- The argument positions a primitive leaves immediates, as the producers model them: none for
+a scalar primitive (`lamSig`: every operand is read, and may be a natural's leaf cell); the
+earlier `primImmArgs` for an array primitive, whose signature-driven placement is
+`Recheck.Rc.Produce.ArrLive`. -/
+def primArgImms (op : Lam.Prim) (arity : Nat) : List Bool :=
+  if op.isArr then primImmArgs op arity else List.replicate arity false
+
+/-- Whether a primitive's result is owned (`lamSig`'s `fresh` result: a `Nat`, which may be a fresh
+leaf cell) rather than an immediate (a `Bool`, a word; an array primitive as before). -/
+def primOwnsResult (op : Lam.Prim) : Bool := !op.isArr && !scalarImmResult op
+
 mutual
 def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
   | .bind x r k liveK =>
@@ -293,11 +306,16 @@ def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
         let owned' := VSet.inter owned liveK
         .bind x r (actionPrefix (incs ++ decs dead) (place Δ owned' imm k))
     | .prim op args =>
-      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
-      let imm := Src.NatSet.insert imm x
+      let (owned, imm) := applyPrimImm (primArgImms op args.length) args (owned, imm)
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
       let owned' := VSet.inter owned liveK
-      .bind x r (actionPrefix (decs dead) (place Δ owned' imm k))
+      if primOwnsResult op then
+        let (ownedNext, post) :=
+          if liveK.contains x then (Src.NatSet.insert owned' x, decs dead)
+          else (owned', Action.dec x :: decs dead)
+        .bind x r (actionPrefix post (place Δ ownedNext imm k))
+      else
+        .bind x r (actionPrefix (decs dead) (place Δ owned' (Src.NatSet.insert imm x) k))
     | .arg (.var y) =>
       if imm.contains y then
         .bind x r (place Δ owned (Src.NatSet.insert imm x) k)
@@ -519,7 +537,8 @@ def refineBorrowCode (ctors : List Lam.CtorInfo) (known : Lam.Known) (f : FunId)
           | none => pbrwSrc
         refineBorrowCode ctors known f allocClasses imm direct pbrwSrc' st k
     | .prim op args =>
-      let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
+      let imm' := addPrimImm (primArgImms op args.length) args imm
+      let imm' := if primOwnsResult op then imm' else Src.NatSet.insert imm' x
       refineBorrowCode ctors known f allocClasses imm' direct pbrwSrc st k
   | .jp _ _ _ body k =>
     let st := refineBorrowCode ctors known f allocClasses imm direct pbrwSrc st body
@@ -588,15 +607,17 @@ def inferBorrows (F : Fir.Program) : BorrowSigs :=
   borrowFixLoop F allocs fuel init
 
 /-- Whether a freshly projected variable `x` can stay epoch-borrowed with zero `inc`/`dec`:
-immediately scrutinized by `case x` and dead in all arms, or immediately passed to a
-primitive position marked immediate (`primImmArgs`). Requires no intervening release. -/
+immediately scrutinized by `case x` and dead in all arms, or immediately read by a scalar
+primitive (which releases nothing) and dead after it; an array primitive as before, at a
+position `primImmArgs` marks. Requires no intervening release. -/
 def canBorrowProj (x : Var) : ACode → Bool
   | .case s alts d =>
     s == x &&
     alts.all (fun | .mk _ _ lb => !lb.contains x) &&
     (match d with | none => true | some (_, ld) => !ld.contains x)
-  | .bind _ (.prim op args) _ _ =>
-    ((primImmArgs op args.length).zip args).any fun (m, a) => m && a == .var x
+  | .bind _ (.prim op args) _ liveK =>
+    if op.isArr then ((primImmArgs op args.length).zip args).any fun (m, a) => m && a == .var x
+    else args.contains (.var x) && !liveK.contains x
   | _ => false
 
 mutual
@@ -619,11 +640,16 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
         let owned' := VSet.inter owned liveK
         .bind x r (actionPrefix (incs ++ decs dead) (placeWith borrows Δ owned' imm pbrw k))
     | .prim op args =>
-      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
-      let imm := Src.NatSet.insert imm x
+      let (owned, imm) := applyPrimImm (primArgImms op args.length) args (owned, imm)
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
       let owned' := VSet.inter owned liveK
-      .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw k))
+      if primOwnsResult op then
+        let (ownedNext, post) :=
+          if liveK.contains x then (Src.NatSet.insert owned' x, decs dead)
+          else (owned', Action.dec x :: decs dead)
+        .bind x r (actionPrefix post (placeWith borrows Δ ownedNext imm pbrw k))
+      else
+        .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' (Src.NatSet.insert imm x) pbrw k))
     | .arg (.var y) =>
       if imm.contains y then
         .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw k)
@@ -782,8 +808,9 @@ def refineUniqCode (borrows : BorrowSigs) (f : FunId) (imm uniq : VSet)
       else
         refineUniqCode borrows f imm uniq st k
     | .prim op args =>
-      let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
-      let uniq' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args uniq) x
+      let imm' := addPrimImm (primArgImms op args.length) args imm
+      let imm' := if primOwnsResult op then imm' else Src.NatSet.insert imm' x
+      let uniq' := Src.NatSet.insert (addPrimImm (primArgImms op args.length) args uniq) x
       refineUniqCode borrows f imm' uniq' st k
     | .arg (.var y) =>
       if imm.contains y then
@@ -1002,13 +1029,20 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
         let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' imm pbrw uniq' slots nextSlot k
         (.bind x r (actionPrefix (incs ++ decs dead) k'), ns)
     | .prim op args =>
-      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
-      let imm := Src.NatSet.insert imm x
+      let (owned, imm) := applyPrimImm (primArgImms op args.length) args (owned, imm)
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
       let owned' := VSet.inter owned liveK
       let uniq' := VSet.inter uniq owned'
-      let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' imm pbrw uniq' slots nextSlot k
-      (.bind x r (actionPrefix (decs dead) k'), ns)
+      if primOwnsResult op then
+        let (ownedNext, uniqNext, post) :=
+          if liveK.contains x then
+            (Src.NatSet.insert owned' x, Src.NatSet.insert uniq' x, decs dead)
+          else (owned', uniq', Action.dec x :: decs dead)
+        let (k', ns) := placeFbip ctors known borrows uniqs Δ ownedNext imm pbrw uniqNext slots nextSlot k
+        (.bind x r (actionPrefix post k'), ns)
+      else
+        let (k', ns) := placeFbip ctors known borrows uniqs Δ owned' (Src.NatSet.insert imm x) pbrw uniq' slots nextSlot k
+        (.bind x r (actionPrefix (decs dead) k'), ns)
     | .arg (.var y) =>
       if imm.contains y then
         let (k', ns) := placeFbip ctors known borrows uniqs Δ owned (Src.NatSet.insert imm x) pbrw uniq slots nextSlot k

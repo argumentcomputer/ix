@@ -94,3 +94,32 @@ verbatim. -/
 
 /-- info: 'IxCC.Own.checkImmortal_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.checkImmortal_iff
+
+/-! Naturals' leaf cells (lane nat-own, `Own/Heap.lean`). -/
+
+/-- info: 'IxCC.Own.natCell?_static' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_static
+
+/-- info: 'IxCC.Own.natCell?_natBody' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_natBody
+
+/-- info: 'IxCC.Own.natCell?_of_ne' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_of_ne
+
+/-- info: 'IxCC.Own.natCell?_of_ctor_ne' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_of_ctor_ne
+
+/-- info: 'IxCC.Own.ofKey_nscalar' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.ofKey_nscalar
+
+/-- info: 'IxCC.Own.ne_natInfo_of_nscalar' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.ne_natInfo_of_nscalar
+
+/-- info: 'IxCC.Own.natCell?_of_nscalar' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_of_nscalar
+
+/-- info: 'IxCC.Own.natCell?_of_table' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_of_table
+
+/-- info: 'IxCC.Own.natCell?_eq_some' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.natCell?_eq_some

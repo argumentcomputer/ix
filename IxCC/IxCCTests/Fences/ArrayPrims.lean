@@ -306,8 +306,11 @@ the signatures (`arrSig`, `primSig`). -/
 /-- info: 'IxCC.Own.Plain.primSig_of_not_arr' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.primSig_of_not_arr
 
-/-- info: 'IxCC.Own.Plain.evalRhs_of_not_arr' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_of_not_arr
+/-- info: 'IxCC.Own.Plain.evalRhs_of_not_prim' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_of_not_prim
+
+/-- info: 'IxCC.Own.Plain.evalRhs_prim' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_prim
 
 /-- info: 'IxCC.Own.Plain.evalRhs_arr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_arr
@@ -378,3 +381,9 @@ them no ownership transfer yet, so the canonical route's checks decline array pr
 
 /-- info: 'IxCC.Own.Plain.programArrFree_normalizeProgramContracts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.programArrFree_normalizeProgramContracts
+
+/-- info: 'IxCC.Own.Plain.bind_natCell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.bind_natCell
+
+/-- info: 'IxCC.Own.Plain.placeNat_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.placeNat_shape

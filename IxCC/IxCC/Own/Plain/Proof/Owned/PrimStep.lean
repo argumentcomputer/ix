@@ -42,11 +42,11 @@ theorem primStep_eq (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) :
 
 /-! ## The parts of the step -/
 
-/-- **Today's rule is the scalar signature**: the mask of immediates the old rule applies is the
-one `lamSig` gives. -/
+/-- **The earlier rule is the scalar signature**: the mask of immediates the old rule applies is
+the one `PrimSig.scalar` gives. -/
 theorem primImmArgs_eq_sig (op : Lam.Prim) (arity : Nat) :
-    primImmArgs op arity = (lamSig op arity).args.map ArgUse.isImm := by
-  cases op <;> simp [primImmArgs, lamSig, PrimSig.scalar, ArgUse.isImm]
+    primImmArgs op arity = (PrimSig.scalar arity).args.map ArgUse.isImm := by
+  cases op <;> simp [primImmArgs, PrimSig.scalar, ArgUse.isImm]
 
 /-- `markImm` is `Ctx.immArgs` over the signature's uses. -/
 theorem markImm_eq_immArgs : ∀ (Γ : Ctx) (us : List ArgUse) (args : List Arg),
@@ -153,12 +153,19 @@ theorem primStep_noConsume (Γ : Ctx) {sig : PrimSig} (x : Var) (args : List Arg
     rw [except_ok_bind, except_ok_bind, takeConsumed_noConsume Γ args hno, except_ok_bind,
       checkRead_of_avail Γ sig.args args (Ctx.needArgs_avail hneed), except_ok_bind]
 
-/-- **`PrimStepConservative`.** The step under a signature is today's `bindCtx` case on today's
-primitives: the checker run on signatures accepts exactly the candidates it accepted, and
-refuses the others with the same message, until a primitive has a signature other than
-`PrimSig.scalar`. -/
+/-- A signature that reads every argument marks none an immediate. -/
+theorem markImm_replicate_read : ∀ (Γ : Ctx) (n : Nat) (args : List Arg),
+    markImm Γ (List.replicate n .read) args = Γ
+  | Γ, 0, args => by cases args <;> rfl
+  | Γ, _ + 1, [] => rfl
+  | Γ, n + 1, a :: as => by cases a <;> exact markImm_replicate_read Γ n as
+
+/-- **`PrimStepConservative`.** The step under the scalar signature is the earlier `bindCtx` case:
+the checker run on signatures accepted exactly the candidates it accepted before while every
+primitive had `PrimSig.scalar`. Since `Nat` is arbitrary precision, `lamSig` gives a scalar
+primitive `PrimSig.bigNat` instead (its operands may be naturals' leaf cells). -/
 theorem primStep_conservative (Γ : Ctx) (op : Lam.Prim) (x : Var) (args : List Arg) :
-    primStep Γ (lamSig op args.length) x args = bindCtx Γ x (.prim op args) := by
+    primStep Γ (PrimSig.scalar args.length) x args = bindCtx Γ x (.prim op args) := by
   rw [primStep_noConsume Γ x args (fun u hu => by
     have : u = .imm := List.eq_of_mem_replicate hu
     subst this
@@ -190,17 +197,18 @@ theorem bindStep_prim_scalar {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : Li
     primStep Γ (lamSig op args.length) x args = .ok Γ' := by
   rw [← primSig_of_not_arr ctors hp]; exact bindStep_prim h
 
-/-- **The checker's binding step is `bindCtx`**, on every right-hand side but an array primitive
-(which it checks under the primitive's own signature, `arrSig`). -/
+/-- Whether a right-hand side is a primitive. -/
+def rhsIsPrim : Fir.Rhs → Bool
+  | .prim .. => true
+  | _ => false
+
+/-- **The checker's binding step is `bindCtx`**, on every right-hand side but a primitive (which
+it checks under the primitive's own signature, `primSig`). -/
 theorem bindStep_eq_bindCtx (Γ : Ctx) (x : Var) (r : Fir.Rhs) (borrows : BorrowSigs)
-    (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (hr : r.isArrPrim = false) :
+    (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (hr : rhsIsPrim r = false) :
     bindStep Γ x r borrows uniqs ctors = bindCtx Γ x r borrows uniqs ctors := by
   cases r with
-  | prim op args =>
-    have hp : op.isArr = false := hr
-    simp only [bindStep]
-    rw [primSig_of_not_arr ctors hp]
-    exact primStep_conservative Γ op x args
+  | prim op args => cases hr
   | arg a => rfl
   | ctor c args => rfl
   | call f args => rfl

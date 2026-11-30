@@ -120,16 +120,131 @@ private theorem ofKey_key_eq {ctors : List Lam.CtorInfo} {key : Key.CtorKey} {in
     simp only [hf, Option.map_some, Option.some.injEq] at h
     subst h; rfl
 
+/-! ## A scalar primitive under reference counting (`evalPrim`) against the source -/
+
+/-- Every operand as a natural, as its denotation reads (`Fir.natArgs`). -/
+theorem natArgsIn_den {H : Heap} : ∀ {vs : List RVal} {ws : List Fir.Val},
+    Sem.Forall2 (Proof.Den H) vs ws → natArgsIn H vs = Fir.natArgs ws
+  | _, _, .nil => rfl
+  | v :: vs, w :: ws, .cons hd hvs => by
+    have hn := Proof.natIn_den hd
+    have ih := natArgsIn_den hvs
+    cases w with
+    | lit l =>
+      rcases l with n | s
+      · cases h : Fir.natArgs ws <;> simp [natArgsIn, hn, ih, h, Fir.natArgs, Fir.Val.asNat]
+      · simp [natArgsIn, hn, Fir.natArgs, Fir.Val.asNat]
+    | ctor c fs => simp [natArgsIn, hn, Fir.natArgs, Fir.Val.asNat]
+    | erased => simp [natArgsIn, hn, Fir.natArgs, Fir.Val.asNat]
+
+/-- A primitive with a `Nat` result that is not a word operation is `Nat`-valued (`lamSig` gives
+it an owned result). -/
+theorem scalarImmResult_of_nat {op : Lam.Prim} {ns : List Nat} {n : Nat}
+    (hs : op.sem ns = some (.nat n)) (hw : op.isWord = false) : scalarImmResult op = false := by
+  cases op with
+  | word w o => simp [Lam.Prim.isWord] at hw
+  | natBeq | natBle | natBlt =>
+    rcases ns with _ | ⟨a, _ | ⟨b, _ | ⟨c, _⟩⟩⟩ <;>
+      simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hs
+  | _ => rfl
+
+/-- **What a scalar primitive does under reference counting**, against the source's result: the
+same value, either an immediate in the same heap (a `Bool`, a word, a natural below
+`Own.natCellMin`), or, for a `Nat`-valued primitive whose result is at or above it, a fresh
+natural's leaf cell. -/
+theorem evalPrim_sound {F : Fir.Program} {H : Heap} {op : Lam.Prim} {vs : List RVal}
+    {ws : List Fir.Val} {w : Fir.Val}
+    (hpins : BoolPinsOk F) (hargs : Sem.Forall2 (Proof.Den H) vs ws) (hp : op.isArr = false)
+    (hresult : Fir.primResult F op ws = .ok w) :
+    (∃ v, evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok (v, H) ∧
+        Proof.Den H v w ∧ ImmUniq F.ctors v) ∨
+    (∃ n, w = .lit (.nat n) ∧ natCellMin ≤ n ∧ scalarImmResult op = false ∧
+        evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok (H.alloc .rc (natBody n))) := by
+  unfold Fir.primResult at hresult
+  rw [Fir.arrResult_of_not_arr hp] at hresult
+  unfold evalPrim
+  rw [natArgsIn_den hargs]
+  cases hn : Fir.natArgs ws with
+  | none => simp [hn] at hresult
+  | some ns =>
+    simp only [hn] at hresult ⊢
+    cases hs : op.sem ns with
+    | none => simp [hs] at hresult
+    | some pr =>
+      cases pr with
+      | nat n =>
+        simp only [hs, Result.ok.injEq] at hresult
+        subst w
+        cases hw : op.isWord with
+        | true =>
+          exact .inl ⟨.lit (.nat n), by simp, Proof.den_lit H _, ⟨(fun _ h => by cases h), trivial⟩⟩
+        | false =>
+          by_cases hlt : n < natCellMin
+          · refine .inl ⟨.lit (.nat n), ?_, Proof.den_lit H _, ⟨(fun _ h => by cases h), trivial⟩⟩
+            simp [placeNat, hlt]
+          · refine .inr ⟨n, rfl, by omega, scalarImmResult_of_nat hs hw, ?_⟩
+            simp [placeNat, hlt]
+      | bool b =>
+        simp only [hs] at hresult ⊢
+        cases hpin : (if b then F.known.boolTrue else F.known.boolFalse) with
+        | none => simp [Fir.boolVal, hpin, Result.ofOption] at hresult
+        | some key =>
+          simp only [Fir.boolVal, hpin, Fir.Program.ctorInfo?] at hresult
+          cases hi : Fir.CtorInfo.ofKey F.ctors key with
+          | none => simp [hi, Result.ofOption] at hresult
+          | some info =>
+            have ha := hpins b key info hpin hi
+            have hfieldless : info.fieldless = true := by simp [Fir.CtorInfo.fieldless, ha]
+            simp only [hi, Option.map_some, Result.ofOption, Result.ok.injEq] at hresult
+            subst w
+            refine .inl ⟨.ctor0 info, by simp [ctor0Of, hi, hfieldless, Result.ofOption, Result.map],
+              Proof.den_ctor0 H _, ⟨(fun _ h => by cases h), fun info' hi' => ?_⟩⟩
+            rw [ofKey_key_eq hi] at hi'
+            rw [hi] at hi'
+            cases hi'; exact ha
+
+/-! ## `Own.primResult` where no live cell is a natural's
+
+The native lowering's scalar step reads `Own.primResult` (every operand a literal). Where no live
+cell is a natural's leaf cell (a physical heap of table constructors, `HeapCtorOk`), a value that
+denotes a natural is a literal, so `Own.primResult` agrees with the source. -/
+
+/-- Where no live cell is a natural's, every operand reads as a natural as `Own.natArgs` reads it. -/
+theorem natArgsIn_eq_natArgs {H : Heap}
+    (hnc : ∀ l r m b, H.cell? l = some (.live r m b) → natCell? m b = none) :
+    ∀ (vs : List RVal), natArgsIn H vs = Own.natArgs vs
+  | [] => rfl
+  | v :: vs => by
+    have ih := natArgsIn_eq_natArgs hnc vs
+    cases v with
+    | lit l =>
+      cases l with
+      | nat n => cases h : Own.natArgs vs <;> simp [natArgsIn, RVal.natIn, ih, h, Own.natArgs]
+      | str s => simp [natArgsIn, RVal.natIn, Own.natArgs]
+    | loc l =>
+      have hl : RVal.natIn H (.loc l) = none := by
+        simp only [RVal.natIn]
+        split
+        · next r m b hc => exact hnc l r m b hc
+        · rfl
+      simp [natArgsIn, hl, Own.natArgs]
+    | ctor0 c => simp [natArgsIn, RVal.natIn, Own.natArgs]
+    | erased => simp [natArgsIn, RVal.natIn, Own.natArgs]
+
+/-- **A scalar primitive at `Own.primResult`, against the source's result**, where no live cell is
+a natural's: an immediate. -/
 theorem primResult_immUniq {F : Fir.Program} {H : Heap}
     {op : Lam.Prim} {vs : List RVal} {ws : List Fir.Val} {w : Fir.Val}
-    (hpins : BoolPinsOk F) (hargs : Sem.Forall2 (Proof.Den H) vs ws)
+    (hpins : BoolPinsOk F)
+    (hnc : ∀ l r m b, H.cell? l = some (.live r m b) → natCell? m b = none)
+    (hargs : Sem.Forall2 (Proof.Den H) vs ws)
     (hp : op.isArr = false) (hresult : Fir.primResult F op ws = .ok w) :
     ∃ v, Own.primResult { ctors := F.ctors, known := F.known } op vs = .ok v ∧
       Proof.Den H v w ∧ ImmUniq F.ctors v := by
   unfold Fir.primResult at hresult
   rw [Fir.arrResult_of_not_arr hp] at hresult
   unfold Own.primResult
-  rw [Values.natArgs_den hargs]
+  rw [← natArgsIn_eq_natArgs hnc vs, natArgsIn_den hargs]
   cases hn : Fir.natArgs ws with
   | none => simp [hn] at hresult
   | some ns =>
@@ -161,43 +276,14 @@ theorem primResult_immUniq {F : Fir.Program} {H : Heap}
             rw [hi] at hi'
             cases hi'; exact ha
 
-theorem natArgs_immUniq {ctors : List Lam.CtorInfo} : ∀ {vs : List RVal} {ns : List Nat},
-    Own.natArgs vs = some ns → ∀ v ∈ vs, ImmUniq ctors v
-  | [], _, _, _, hv => by simp at hv
-  | v :: vs, ns, h, u, hu => by
-    cases v with
-    | lit lit =>
-      cases lit with
-      | nat n =>
-        simp only [Own.natArgs, Option.map_eq_some_iff] at h
-        obtain ⟨ns', hns', rfl⟩ := h
-        rcases List.mem_cons.mp hu with rfl | hu
-        · exact ⟨(fun _ hc => by cases hc), trivial⟩
-        · exact natArgs_immUniq hns' u hu
-      | str _ => simp [Own.natArgs] at h
-    | loc _ | ctor0 _ | erased => simp [Own.natArgs] at h
-
-theorem primResult_args_immUniq {F : Fir.Program} {H : Heap}
-    {op : Lam.Prim} {vs : List RVal} {ws : List Fir.Val} {w : Fir.Val}
-    (hargs : Sem.Forall2 (Proof.Den H) vs ws) (hp : op.isArr = false)
-    (hresult : Fir.primResult F op ws = .ok w) :
-    ∀ v ∈ vs, ImmUniq F.ctors v := by
-  unfold Fir.primResult at hresult
-  rw [Fir.arrResult_of_not_arr hp] at hresult
-  have hnat := Values.natArgs_den hargs
-  cases hn : Fir.natArgs ws with
-  | none => simp [hn] at hresult
-  | some ns =>
-    rw [hn] at hnat
-    exact natArgs_immUniq hnat
 
 /-! ## What a signature promises
 
 The checker learns that a value is an immediate from a signature (`primStep`: `markImm` for the
 arguments marked `imm`, `ResUse.imm` for the result), so each signature owes the fact. -/
 
-/-- **The contract of a signature for a primitive that touches no heap** (every primitive of
-today). On argument values `vs` with result `v`:
+/-- **The contract of a signature for a primitive that touches no heap**. On argument values `vs`
+with result `v`:
 * each argument the signature marks `imm` is a valid immediate;
 * each argument it consumes is an immediate, so the token taken was vacuous and nothing was
   released;
@@ -214,22 +300,19 @@ structure PrimSig.PureSound (ctors : List Lam.CtorInfo) (sig : PrimSig) (vs : Li
     ImmVal u
   result : ImmUniq ctors v
 
-/-- **Today's primitives meet their signature.** A primitive that succeeds read every argument
-as a `Nat` literal (`natArgs`) and returned a literal or a pinned Boolean constructor: the
-arguments `lamSig` marks `imm` are immediates and so is the result. The fact comes from the
-primitive's semantics, per signature, and not from a rule about primitives in general. -/
-theorem lamSig_pureSound {F : Fir.Program} {H : Heap}
-    {op : Lam.Prim} {vs : List RVal} {ws : List Fir.Val} {w : Fir.Val}
-    (hpins : BoolPinsOk F) (hargs : Sem.Forall2 (Proof.Den H) vs ws) (hp : op.isArr = false)
-    (hresult : Fir.primResult F op ws = .ok w) (arity : Nat) :
-    ∃ v, Own.primResult { ctors := F.ctors, known := F.known } op vs = .ok v ∧
-      Proof.Den H v w ∧ (lamSig op arity).PureSound F.ctors vs v := by
-  obtain ⟨v, hres, hden, himm⟩ := primResult_immUniq hpins hargs hp hresult
-  have hall := primResult_args_immUniq hargs hp hresult
-  refine ⟨v, hres, hden, fun i u _ hu => hall u (List.mem_of_getElem? hu), fun i u hi _ => ?_,
-    himm⟩
-  have hm : ArgUse.consume ∈ List.replicate arity ArgUse.imm := List.mem_of_getElem? hi
-  cases List.eq_of_mem_replicate hm
+/-- **A scalar primitive meets its signature where its result is an immediate** (`evalPrim_sound`'s
+first case): `lamSig` marks no argument an immediate and consumes none, so only the result is
+owed. -/
+theorem lamSig_pureSound {ctors : List Lam.CtorInfo} {op : Lam.Prim} {arity : Nat}
+    {vs : List RVal} {v : RVal} (himm : ImmUniq ctors v) :
+    (lamSig op arity).PureSound ctors vs v where
+  immArgs i _ hi _ := by
+    have hm : ArgUse.imm ∈ (lamSig op arity).args := List.mem_of_getElem? hi
+    simp [lamSig, PrimSig.bigNat] at hm
+  consumed i _ hi _ := by
+    have hm : ArgUse.consume ∈ (lamSig op arity).args := List.mem_of_getElem? hi
+    simp [lamSig, PrimSig.bigNat] at hm
+  result := himm
 
 private theorem asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Heap} {K : Lam.Known}
     {parent v : RVal} {key : Key.CtorKey} {fields : List RVal}
@@ -268,9 +351,13 @@ private theorem asCtor_field_noPriv {H : Heap} {K : Lam.Known} {priv : Nat → P
       cases cell with
       | dead => simp [RVal.asCtor, hk] at hc
       | live rc m b =>
-        have hbf : b.fields = fields := (Prod.mk.inj (Option.some.inj (by simpa [RVal.asCtor, hk] using hc))).2
-        rw [← hbf] at hm
-        exact fields_avoid (he l hl) hk hm
+        obtain ⟨r', m', b', hk', ⟨n, _, hpeel⟩ | ⟨_, _, hbf⟩⟩ := Proof.asCtor_loc_inv hc
+        · obtain ⟨_, he'⟩ := Proof.natPeel_fields hpeel _ hm
+          cases he'
+        · rw [hk] at hk'
+          cases hk'
+          rw [← hbf] at hm
+          exact fields_avoid (he l hl) hk hm
   | lit lit =>
     cases lit with
     | str _ => simp [RVal.asCtor] at hc
@@ -392,13 +479,14 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
       | lit _ | ctor0 _ | erased => trivial
     exact ⟨owned₂, pre₃.bindBorrow hx hd hbrw hbal, hs⟩
 
-/-- A binding that calls nothing and is not an array primitive, against the source's step (the
-array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/
-theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
+/-- A binding that calls nothing and is not a primitive, against the source's step (a primitive
+is `scalar_prim_step` or `arr_step`; all together are `rhs_step`, `Owned/Array.lean`). A
+constructor allocation has no scalar field (`rhsIn`), so it is never a natural's leaf cell. -/
+theorem rhs_step_scalar {F : Fir.Program} (_pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
-    (ha : r.isArrPrim = false)
+    (ha : rhsIsPrim r = false) (hns : ∀ c args, r = .ctor c args → c.nscalar = 0)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
@@ -548,6 +636,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
               (by intro k; simp [refsIn_append]) |>.balance st.counts
           obtain ⟨hr, hb, hresult, hpreserve⟩ :=
             evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+              (hns c args rfl)
           have hreach := ReachablePreserved.alloc H external { ctor := c, fields := vs }
           have hle : ∀ k, refsIn k owned₁ ≤ refsIn k owned := fun k => by
             have := hs k; rw [refsIn_append] at this; omega
@@ -682,19 +771,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
             exact (st.pre.bindBorrow hx hv (BorrowVal.asCtor_field hview hm) st.counts).setProj
               hxlive hylive' hvy' hview hget hvx'
       · simp only [hk, ↓reduceIte] at hw; cases hw
-  | prim op args =>
-    -- under the primitive's signature: the step is `primStep`, the facts are its contract's
-    have hpa : op.isArr = false := ha
-    replace hc := bindStep_prim_scalar hpa hc
-    obtain ⟨_, hneed, _, _, _⟩ := primStep_ok hc
-    obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
-    simp only [Fir.evalRhs, hws] at hw
-    obtain ⟨v, hres, hden, sound⟩ := lamSig_pureSound pins hds hpa hw args.length
-    have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok (v, H) := by
-      rw [evalRhs_of_not_arr _ _ _ (r := .prim op args) hpa]
-      simp [Own.evalRhs, hvs, hres, Result.map]
-    obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden sound
-    exact ⟨v, H, owned', hev, st', same, sameP⟩
+  | prim op args => cases ha
 
 /-- An argument binding (a move, immediate copy, or borrowed copy) changes no heap and keeps the
 token count: the bound value's token is the argument's (or vacuous). -/

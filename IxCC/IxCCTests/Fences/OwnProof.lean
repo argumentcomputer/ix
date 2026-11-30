@@ -283,3 +283,41 @@ verbatim. -/
 
 /-- info: 'IxCC.Own.obsV_erased' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.obsV_erased
+
+/-! Naturals' leaf cells: readback, case analysis, the immortal heap (lane nat-own). -/
+
+/-- info: 'IxCC.Own.Proof.den_loc_live' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.den_loc_live
+
+/-- info: 'IxCC.Own.Proof.den_loc_ctor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.den_loc_ctor
+
+/-- info: 'IxCC.Own.Proof.den_natCell' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.den_natCell
+
+/-- info: 'IxCC.Own.Proof.natIn_den' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.natIn_den
+
+/-- info: 'IxCC.Own.Proof.immortalOk_static' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.immortalOk_static
+
+/-- info: 'IxCC.Own.Proof.asCtor_den_lit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.asCtor_den_lit
+
+/-- info: 'IxCC.Own.Proof.asCtor_natCell' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.asCtor_natCell
+
+/-- info: 'IxCC.Own.Proof.asCtor_cell' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.asCtor_cell
+
+/-- info: 'IxCC.Own.Proof.asCtor_loc_inv' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.asCtor_loc_inv
+
+/-- info: 'IxCC.Own.Proof.asCtor_live_inv' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.asCtor_live_inv
+
+/-- info: 'IxCC.Own.Proof.natPeel_key' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.natPeel_key
+
+/-- info: 'IxCC.Own.Proof.natPeel_fields' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.Proof.natPeel_fields

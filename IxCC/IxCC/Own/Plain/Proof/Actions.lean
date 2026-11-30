@@ -56,13 +56,13 @@ theorem evalRhs_alloc_owned {T : Own.Tables} {ρ : Own.Env} {H : Heap}
     {fields : List RVal} {values : List Fir.Val}
     (ha : Own.evalArgs ρ args = some fields) (hn : fields.length = c.arity)
     (hp : 0 < c.arity) (hb : Balance H external fields)
-    (hv : Sem.Forall2 (Proof.Den H) fields values) :
+    (hv : Sem.Forall2 (Proof.Den H) fields values) (hs : c.nscalar = 0) :
     let allocated := H.alloc .rc { ctor := c, fields }
     evalRhs T ρ H (.ctor c args) = .ok allocated ∧
       Balance allocated.2 external [allocated.1] ∧
       Proof.Den allocated.2 allocated.1 (.ctor c values) ∧
       ∀ v w, Proof.Den H v w → Proof.Den allocated.2 v w := by
-  refine ⟨?_, alloc_sound hb hv⟩
+  refine ⟨?_, alloc_sound hb hv (natCell?_of_nscalar fields hs)⟩
   have hz : c.arity ≠ 0 := by omega
   simp [evalRhs, Own.evalRhs, ha, hn, Fir.CtorInfo.fieldless, hz]
 

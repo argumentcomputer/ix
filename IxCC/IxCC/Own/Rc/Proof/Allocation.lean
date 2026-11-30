@@ -59,13 +59,13 @@ policy. Combine them with derived exact root/edge accounting and preserve
 every pre-existing denotation through the fresh extension. -/
 theorem alloc_sound {H : Heap} {external : Nat → Nat} {b : Body} {ws : List Fir.Val}
     (hb : Balance H external b.fields)
-    (hv : Sem.Forall2 (Proof.Den H) b.fields ws) :
+    (hv : Sem.Forall2 (Proof.Den H) b.fields ws) (hn : natCell? .dyn b = none) :
     let allocated := H.alloc .rc b
     Balance allocated.2 external [allocated.1] ∧
       Proof.Den allocated.2 allocated.1 (.ctor b.ctor ws) ∧
       ∀ v w, Proof.Den H v w → Proof.Den allocated.2 v w := by
   refine ⟨balance_alloc hb, ?_, fun _ _ h => Proof.Den.ext (Proof.Ext.alloc .rc H b) h⟩
-  exact Proof.den_alloc .rc H b.ctor hv
+  exact Proof.den_alloc .rc H b.ctor hv hn
 
 theorem balance_inc_cell {H : Heap} {external : Nat → Nat} {pending : List RVal}
     {l rc : Nat} {b : Body} (hc : H.cell? l = some (.live rc .dyn b))
@@ -143,7 +143,7 @@ theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : 
         | dyn =>
           have hp : 0 < rc := by simpa [CanDup, dynCount, hc] using hd
           refine ⟨_, inc_dyn hc hp 1, balance_inc_cell hc hb, ?_⟩
-          exact value_sameBodies (sameBodies_set hc)
+          exact value_sameBodies (sameBodies_set hc) (sameModes_set hc)
   | lit l =>
     refine ⟨H, rfl, ?_, fun _ => rfl⟩
     simpa [Balance, refsIn] using hb
