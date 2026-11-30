@@ -230,9 +230,9 @@ fn type_width_with(
 /// type. Returns `0` for `Option Unit` (whose `some` payload is 0-width `Unit`,
 /// or a tag-only `Field`) and `>= 1` for `Option (Nat × ConstantInfo)` / boxed
 /// payloads.
-fn option_some_payload_width(
-  mut ty: &Type,
-  enums: &[Enum],
+fn option_some_payload_width<'a>(
+  mut ty: &'a Type,
+  enums: &'a [Enum],
   enum_index: &FxHashMap<String, usize>,
   enum_widths: &[usize],
 ) -> usize {
