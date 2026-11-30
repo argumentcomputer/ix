@@ -1,9 +1,10 @@
 /-! EP1 `ep1-goldilocks-small`: CertiFRI's Goldilocks multiplication (`mulHigh`,
 then `reduce128`), iterated `n` times on operands below `2^31`. Every product
 is below `2^62`, so every word the program computes, intermediate or stored,
-is below `2^63`; only the constant `p` itself is not. This is the variant that
-avoids `natOverflow` by its choice of values; `ep1-goldilocks` is the
-full-range one.
+is below `2^63`; only the constant `p` itself is not. On today's certified
+route that constant is enough to raise `natOverflow` (`ofUInt64`'s `x < p` is
+a `Nat` comparison with a literal at least `2^63`), so this variant does not
+run either; `ep1-goldilocks-pfree-small` is the one that does.
 
 `order`, `Goldilocks`, `sub_order_lt`, `ofUInt64`, `one`, `mulHigh`,
 `reduce128` and `mul` are copied from CertiFRI `9ae7dc7`

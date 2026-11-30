@@ -22,3 +22,11 @@ products have some word (operand, intermediate or result) at least `2^63`.
 remainder instead of `reduce128`, so it is an independent check of the
 reduction. It agrees with the compiled Lean program at `n` = 0, 1, 2, 10,
 20, 22–24, 30, 100, 1000, 10^5 and 10^8.
+
+**On the certified route (2026-11-30, `fbecd6b15`).** Every `n ≥ 1` exits with
+`natOverflow` (67) under `--rc off`, `on` and `auto`, although every word is
+below `2^63` up to `n = 24`: the constant `p` in `ofUInt64`'s `x < p` overflows
+(`natBlt v16 18446744069414584321` in the Cfg). `n = 0` runs because the
+compiler folds `ofUInt64 1` and `ofUInt64 7`. `ep1-goldilocks-pfree` removes
+the constant and then fails exactly from `n = 25`, the first product at least
+`2^63`.
