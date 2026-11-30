@@ -22,12 +22,21 @@ variable {I : Input} {G : Key.GKey → GlobalId → Prop}
 theorem arrInd?_of {c : CId} (hk : I.known.arrayMk = some c) {sf : Bool} {lv : Nat} {ind : CId}
     {cidx np nf : Nat} {ty : Src.Term} (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) :
     I.arrInd? = some ind := by
-  simp [Input.arrInd?, hk, hd]
+  unfold Input.arrInd?
+  rw [hk]
+  show (match I.decl? c with | some (.ctor _ _ ind _ _ _ _) => some ind | _ => none) = some ind
+  rw [hd]
 
 /-- The pinned `Array` does not unbox. -/
 theorem unbox?_of_arrInd {t : CId} (h : I.arrInd? = some t) (q : Profile) : I.unbox? t q = none := by
+  have hc : (I.noUnbox.contains t || I.arrInd? == some t) = true := by
+    rw [h]
+    cases I.noUnbox.contains t <;> first | rfl | exact show (t == t) = true from decide_eq_true rfl
   unfold Input.unbox?
-  simp [h]
+  revert hc
+  cases I.noUnbox.contains t || I.arrInd? == some t with
+  | true => intro _; rfl
+  | false => intro hc; cases hc
 
 /-- A constructor whose inductive unboxes is not the pinned `Array.mk`. -/
 theorem arrayMk_ne_of_unbox {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat}

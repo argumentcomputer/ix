@@ -82,8 +82,8 @@ theorem eraseVal_ctor {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Sr
     cases hb : (I.known.arrayMk == some c) with
     | false => rfl
     | true =>
-      have hk : I.known.arrayMk = some c := by simpa using hb
-      simpa using hna hk
+      show (fs.length == 1) = false
+      exact beq_false_of_ne (hna (eq_of_beq hb))
   rw [hc]
   rfl
 
@@ -93,7 +93,15 @@ theorem eraseVal_arr {c : CId} {ls : Levels} {ps : List Src.Slot} {l : Src.Value
     (hd : I.decl? c = some (.ctor sf lv ind cidx np nf ty)) (hk : I.known.arrayMk = some c) :
     eraseVal I (.con c ls ps [l]) = (eraseSpine I l).map (.con .arr) := by
   rw [eraseVal_con, hd]
-  simp [hk, eraseArr]
+  have hc : (I.known.arrayMk == some c && [l].length == 1) = true := by
+    rw [hk]
+    show ((c == c) && ([l].length == 1)) = true
+    rw [show (c == c) = true from decide_eq_true rfl]
+    rfl
+  dsimp only
+  rw [hc]
+  show (eraseArr I [l]).map (Val.con .arr) = _
+  rw [eraseArr]
 
 mutual
 
@@ -161,10 +169,10 @@ theorem keptR_eraseKept : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : L
 theorem spineR_eraseSpine : ∀ {l : Src.Value} {xs' : List Val}, SpineR I G l xs' →
     ∀ {ys : List Val}, eraseSpine I l = some ys → ys = xs'
   | _, _, .nil hn, ys, h => by
-    simp only [eraseSpine, eraseSpineFs, hn, ↓reduceIte, Option.some.injEq] at h
-    exact h.symm
+    rw [eraseSpine, eraseSpineFs, if_pos hn] at h
+    exact (Option.some.inj h).symm
   | _, _, .cons hc hv hs, ys, h => by
-    simp only [eraseSpine, eraseSpineFs, hc, ↓reduceIte] at h
+    rw [eraseSpine, eraseSpineFs, if_pos hc] at h
     cases hx : eraseVal I _ with
     | none => rw [hx] at h; cases h
     | some x =>
@@ -173,7 +181,7 @@ theorem spineR_eraseSpine : ∀ {l : Src.Value} {xs' : List Val}, SpineR I G l x
       | none => rw [hr] at h; cases h
       | some rest =>
         rw [hr] at h
-        have h' : x :: rest = ys := by simpa using h
+        have h' : x :: rest = ys := Option.some.inj h
         subst h'
         rw [vr_eraseVal hv hx, spineR_eraseSpine hs hr]
 
