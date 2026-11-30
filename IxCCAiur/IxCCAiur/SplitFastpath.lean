@@ -130,16 +130,17 @@ end
 def checkSplitFun (fd fd' : Fun) : Bool :=
   decide (fd.params = fd'.params) && checkSplitCode fd.body fd'.body
 
-/-- Decidable equality check for `Lam.Known` (all four fields are `Option CtorKey`). -/
+/-- Decidable equality check for `Lam.Known` (all six fields are `Option CtorKey`). -/
 def checkKnownEq (k₁ k₂ : Lam.Known) : Bool :=
   decide (k₁.natZero = k₂.natZero ∧ k₁.natSucc = k₂.natSucc ∧
-          k₁.boolFalse = k₂.boolFalse ∧ k₁.boolTrue = k₂.boolTrue)
+          k₁.boolFalse = k₂.boolFalse ∧ k₁.boolTrue = k₂.boolTrue ∧
+          k₁.listNil = k₂.listNil ∧ k₁.listCons = k₂.listCons)
 
 theorem checkKnownEq_eq {k₁ k₂ : Lam.Known} (h : checkKnownEq k₁ k₂ = true) : k₁ = k₂ := by
   cases k₁; cases k₂
   simp only [checkKnownEq, decide_eq_true_eq] at h
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  subst h1; subst h2; subst h3; subst h4; rfl
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+  subst h1; subst h2; subst h3; subst h4; subst h5; subst h6; rfl
 
 /-- Certified whole-program checker for fast-path/cold-path outlining. -/
 def checkSplitProgram (P P' : Program) : Bool :=
@@ -233,10 +234,8 @@ private theorem evalRhs_eq_of_known_ctors {P P' : Program}
   cases r with
   | arg _ | ctor _ _ | call _ _ => rfl
   | proj _ _ _ => simp [evalRhs, hknown]
-  | prim op as =>
-    have hbv : ∀ b, boolVal P' b = boolVal P b := fun b => by
-      simp [boolVal, Program.ctorInfo?, hknown, hctors]
-    simp only [evalRhs, primResult, hbv]
+  | prim _ _ =>
+    simp only [evalRhs, primResult, boolVal, Program.ctorInfo?, hknown, hctors]
 
 private abbrev SimIH (P P' : Program) (k : Nat) : Prop :=
   ∀ j < k,
