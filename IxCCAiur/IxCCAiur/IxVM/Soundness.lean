@@ -228,7 +228,7 @@ theorem typedCert_ixvm_general_sound (V : Type w) [SetTheory V]
   obtain ⟨ev, ds, env, hspec, hacc⟩ := hSrc k v hk hobs
   exact ⟨ev, ds, env, hspec, kernelAcceptedBundle_of_acceptsRef V hacc⟩
 
-/-- **Concrete Milestone 1 end-to-end soundness theorem (`CompiledCert.TypedCert` →
+/-- **Concrete diagnostic slice end-to-end soundness theorem (`CompiledCert.TypedCert` →
 `Entry.entryCheckSlice` → `IxCK`)**: any accepted trace for the compiled
 `entryCheckSlice` circuit on 8 Goldilocks digest words `w0..w7` directly implies
 that `Ix.Kernel.checkDeclsPure` accepts `buildSliceDecls w0.val .. w7.val` in
@@ -347,7 +347,7 @@ theorem aliased_ixvm_entry_sound (V : Type w) [SetTheory V]
   obtain ⟨ev, ds, env, hspec, hacc⟩ := hSrc k v hk hobs1
   exact ⟨hr, ev, ds, env, hspec, kernelAcceptedBundle_of_acceptsRef V hacc⟩
 
-/-- **End-to-end M3 capstone: certified aliased `--assert-ok` `.ixa` artifact
+/-- **End-to-end aliased capstone: certified aliased `--assert-ok` `.ixa` artifact
 (`CompiledCert.AliasedTypedCert`, e.g. `--entry-name IxVM::verify_claim --assert-ok
 --link-blake3 --witness-io`) → `IxCK` kernel soundness**:
 any trace rows accepted by `cert.plan.checkMemo` on 8 Goldilocks public
@@ -398,7 +398,7 @@ theorem aliasedTypedCert_ixvm_general_sound (V : Type w) [SetTheory V]
   obtain ⟨ev, ds, env, hspec, hacc⟩ := hSrc k v hk hobs
   exact ⟨ev, ds, env, hspec, kernelAcceptedBundle_of_acceptsRef V hacc⟩
 
-/-- **Concrete M3 specialization to aliased `Entry.entryCheckSlice`**:
+/-- **Concrete specialization to aliased `Entry.entryCheckSlice`**:
 accepted trace rows for an `AliasedTypedCert` (`--entry-name IxVM::verify_claim --assert-ok`)
 whose source corresponds to `Entry.entryCheckSlice` directly imply `AcceptsRef`,
 `StrongModel V env`, `ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty`
@@ -449,7 +449,7 @@ theorem aliasedTypedCert_ixvm_slice_sound (V : Type w) [SetTheory V]
   obtain ⟨ev, ds, env, ⟨rfl, rfl⟩, hbundle⟩ := hgen
   exact ⟨env, hbundle⟩
 
-/-! ## Section 4: Milestone 2 & Phase 3 Full `ClaimVerify` Kernel Soundness Bridge -/
+/-! ## Section 4: Full `ClaimVerify` Kernel Soundness Bridge -/
 
 /-- Model and consistency soundness bundle for any accepted certified-kernel
 environment `env` in set theory `V` (covering both `preAnnotated = false` and
@@ -1165,7 +1165,7 @@ theorem verifyClaim_selfContained_sound (V : Type w) [SetTheory V]
   verifyClaim_kernel_sound V d0 d1 d2 d3 d4 d5 d6 d7 h hKind
     (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
 
-/-- **Concrete M3 specialization to aliased full `Entry.verifyClaim` (compositional `3.6`)**:
+/-- **Concrete specialization to aliased full `Entry.verifyClaim` (compositional)**:
 accepted trace rows for an `AliasedTypedCert` (`--entry-name IxVM::verify_claim --assert-ok`)
 whose source corresponds to `Entry.verifyClaim` on any kernel-checked claim variant
 (`Eval`, `Check`, `CheckEnv`, or `Binding`), given `AssumedStepsSound V rt st` for any

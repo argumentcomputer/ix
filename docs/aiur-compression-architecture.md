@@ -950,7 +950,12 @@ been completely replaced with a 100% pure-Ix stack (Lean + Rust + Ix-CUDA;
 full architecture, soundness chain, and benchmarks in
 [docs/ixcc-aiur-compiler.md](ixcc-aiur-compiler.md)):
 
-- **Single-source `IxCK` → `IxVM::verify_claim` circuit (`IxCCAiur/IxCCAiur/IxVM/`):**
+- **Single-source `IxCK` → `IxVM::verify_claim` circuit (`IxCCAiur/IxCCAiur/IxVM/`, experimental / non-default):**
+  - Hand-written `IxVM` remains the default certified verifier (`tools/formal-aiur.keys`,
+    `verifying_keys.rs`). Compiled `IxVM` is shipped opt-in while the remaining
+    end-to-end soundness, behaviour-parity, and full-corpus GPU performance gaps
+    documented in [docs/ixcc-aiur-compiler.md](ixcc-aiur-compiler.md) (§6
+    *Current Verification Status & Known Gaps*) are closed.
   - Compiles the certified `IxCK` kernel (preserving the unmodified core host
     admission pipeline `Admission.checkBytes` / `Cached.checkDecls` /
     `Audit.Roots`, backed by additive certified fast-checker modules and 5
@@ -963,18 +968,16 @@ full architecture, soundness chain, and benchmarks in
     (`Blake3Spec`) linking, and certified `IxCC` middle-end extensions
     (`Anf.Specialize.Def.pap`, `classifyDomain` depth `64`, configurable
     `Recheck.Config.maxBackWork`).
-  - End-to-end soundness (`IxCCAiur.IxVM.Soundness`) composes
-    `CompiledCert.{TypedCert, AliasedTypedCert}` directly with
-    `Ix.Kernel.Cached.AcceptsRef.{strongModel, model_values, no_proof_of_False}`,
-    `no_proof_of_Empty_pure`, and `verifyCheckCircuit_selfContained_sound`
-    (pinned in `IxCCAiur.Audit`, verified by full-closure
-    `Scripts/KernelReplay.lean` and
-    `leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness`).
+  - Compositional soundness bridges (`IxCCAiur.IxVM.Soundness`) are pinned in
+    `IxCCAiur.Audit` and checked by `Scripts/KernelReplay.lean` and
+    `leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness` (see §6 of
+    `docs/ixcc-aiur-compiler.md` for undischarged hypotheses and remaining gaps
+    vs. hand-written `ComposedResidual`).
   - `ixvm-proof` (`--pin`, `--advice`, `--controls`), `ix-prover wrap-check`
     (`stark_verifier::compress_wrap::Input::from_bytes` + tampered claim/proof/key-pin
     controls), and Endpoint 1 `single_circuit_prove --ixvm-io --pin --controls`
-    consume compiled `.ixa` artifacts as drop-in replacements for hand-written
-    `IxVM`:
+    consume compiled `.ixa` artifacts for single-variant and full-verifier
+    testing:
     - `verifyContains.ixa`: `573,592` S1 words (`-6.1%` vs. hand-written `IxVM`),
       `164.4 ms` prove / `20.7 ms` verify (`-3.8%`), `4,950,549 B` proof (`-7.1%`),
       `300.9 MB` peak RSS (`-45.6%`), `CompressWrap` PASS; Endpoint 1 single-circuit
@@ -988,7 +991,9 @@ full architecture, soundness chain, and benchmarks in
       (exact queried ch0 offset `0` + ch2 offset `1,054,817`).
     - Full `verifyClaim.ixa`: `IxCCAiur.IxVM.Fixtures` 82/82 `#guard`s,
       `Scripts/KernelReplay.lean`, and `leanchecker IxCCAiur.IxVM.Soundness`
-      PASS; full-circuit GPU benchmark numbers pending final suite.
+      PASS; full-corpus sweeps are currently ~1.7× slower on Init+Std and
+      ~2.1–2.2× slower on Mathlib in eager mode (closing parity, soundness, and
+      performance gaps is tracked in `docs/ixcc-aiur-compiler.md` §6).
 - **Endpoint 1 — Certified single-circuit (`num_circuits == 1`) Goldilocks STARK:**
   `Aiur.Tiling.SingleCircuit` packs multiple row-local circuits horizontally
   into a single uniform-height circuit (`wide_export --goldilocks --single-circuit --pow2-rows [--vector-rom K]`
