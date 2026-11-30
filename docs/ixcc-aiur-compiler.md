@@ -1,6 +1,8 @@
 # Certified Lean-to-Formal-Aiur Compiler (`IxCCAiur`), Single-Source `IxVM` & Multi-Endpoint Compression
 
-Status: current, 2026-11-27.
+Status: current, 2026-11-30 (compiled `IxVM` is shipped as an experimental,
+non-default target; hand-written `IxVM` remains the default certified verifier —
+see §6 *Current Verification Status & Known Gaps*).
 
 This document describes the architecture, soundness chain, frontend contract,
 certified optimization passes, single-source `IxCK` → `IxVM::verify_claim`
@@ -86,7 +88,7 @@ FinalAudit}`) are independently replayed in the `certified-kernel` CI job.
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
 | Compression & IxVM I/O / ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,ixvmIOWorld_of_check,ixvmIOWorld_of_blake3,ixvmIo_read_claim_sound,ixvmIo_read_info_sound,ixvmIo_read_tag_sound,ixvmIo_read_stream_sound,streamToDataByteList_sound,dataByteListToStream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
 | Artifact certificates | `CompiledCert.{Cert,TypedCert,AliasedTypedCert}` (`AliasedTypedCert.{evalFn_alias_of_checkMemo,accepted_assertOk_nat}`) composing `IxCCAiur` with `Aiur.Audit` |
-| Single-source `IxCK` → `IxVM` bridge | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,verifyClaim_kernel_sound,typedCert_ixvm_general_sound,typedCert_ixvm_slice_sound,aliased_ixvm_entry_sound,aliasedTypedCert_ixvm_general_sound,aliasedTypedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_verifyClaim_sound}` composing `CompiledCert` directly with unmodified `Ix.Kernel.Cached.AcceptsRef.{strongModel,model_values,no_proof_of_False}` and `Ix.Kernel.Model.no_proof_of_Empty_pure` |
+| Single-source `IxCK` → `IxVM` bridge (experimental) | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,verifyClaim_kernel_sound,typedCert_ixvm_general_sound,typedCert_ixvm_slice_sound,aliased_ixvm_entry_sound,aliasedTypedCert_ixvm_general_sound,aliasedTypedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_verifyClaim_sound}` (compositional bridge theorems over `CompiledCert` + `IxCK`; see §6 *Current Verification Status & Known Gaps* for undischarged hypotheses and remaining gaps vs. hand-written `ComposedResidual`) |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
 ### What stays outside the Lean proof boundary
@@ -347,8 +349,11 @@ assertions across 1,199 production modules):
   and `crates/ix-prover/src/system.rs` register `ixcc.divmod`, `ixcc.divmod64`,
   and Tier-2 `"ixcc.guess.*"` advice channels alongside `ixvm.io.{claim,info,read,tag}`
   (exercised in `crates/ixvm/tests/compiled_abi.rs`). `ixvm-proof` adds:
-  - `--pin PACKAGE.ixa.pin.json` (`"ixcc-aiur-pin/1"` fail-closed check of
-    `package_blake3`, `program_blake3`, byte lengths, embedding, and entry),
+  - `--pin PACKAGE.ixa.pin.json` (`"ixcc-aiur-pin/1"` integrity check of
+    `package_blake3`, `program_blake3`, byte lengths, embedding, and entry for
+    local artifact testing; production `ix verify` and aggregation release keys
+    remain pinned to the hand-written `IxVM` in `tools/formal-aiur.keys` and
+    `verifying_keys.rs`),
   - `--advice ADVICE.ixa` (`--tamper-hint CHANNEL`) and `--args w0,...,w7`,
   - `--controls` (perturbs all 8 public digest words, tampers exact queried
     witness-stream offsets recorded by `ReadChannelObserver` across multi-entry
@@ -361,6 +366,68 @@ assertions across 1,199 production modules):
   `single_circuit_prove --ixvm-io INPUT.ixi --pin --controls` proves and
   verifies compiled `IxVM` artifacts exported via `wide_export --goldilocks
   --single-circuit --pow2-rows`.
+
+### Current Verification Status & Known Gaps (Compiled `IxVM`)
+
+Hand-written `IxVM` (`IxVM/` + `IxVMRefinement.Endpoint.ComposedResidual.circuitComposed`)
+remains the **default certified verifier** (`tools/formal-aiur.keys`,
+`verifying_keys.rs`). Single-source compiled `IxVM` (`IxCCAiur/IxCCAiur/IxVM/`)
+is shipped **opt-in / non-default** while the following verified soundness,
+behaviour-parity, and performance gaps are closed:
+
+- **What is proved today:**
+  - The additive `IxCK` fast-checker (`IxCK/Kernel/{Env,Checker,Verify}/`)
+    carries a top-level soundness theorem with no extra hypotheses beyond
+    acceptance (`checkDeclsTrieFinalWithFinal_envModelT` in
+    `IxCK/Kernel/Verify/Cached/FinalRef.lean`), guarded by 5 standalone
+    `leanchecker` audit roots (`RebaseAudit`, `SilentAudit`, `IndexedAudit`,
+    `TrieAudit`, `FinalAudit`) under `[propext, Classical.choice, Quot.sound]`.
+  - Individual `IxCC` and `IxCCAiur` compiler passes, `Aiur` optimizer rewrites
+    (including `Builtin.ptrEq` soundness), and precompile chip contracts are
+    proved in isolation and replayed under `Scripts/KernelReplay.lean`.
+- **Open soundness-chain gaps (relative to hand-written `ComposedResidual`):**
+  - *Theorem subject & digest binding:* `IxCCAiur.IxVM.Soundness`'s full
+    `verifyClaim` theorem currently concludes `∃ env, KernelModelBundle V env`
+    (which does not yet bind `env` to the public claim digest `d`), and the
+    Lean subject still carries placeholder `blake3Hash := id` / one-byte IO
+    stubs in `Wire.lean` rather than a single store-parametric verifier shared
+    between the theorem and compiled artifact.
+  - *Undischarged hypotheses:* `hClaim` (front-end grounding from the compiled
+    Ixon closure to the Lean verifier term) and `AssumedStepsSound` remain
+    explicit hypotheses rather than discharged end-to-end.
+  - *Pipeline & certificate mismatch:* `CompiledCert.AliasedTypedCert` covers
+    base `TypedLower.lowerProgram` and whole-program certified `Aiur.Optimized.compile`,
+    whereas the production `--preset ixvm` driver runs additional passes
+    (`FuelErase`, `DeadFieldErase`, `PolyFunSpecialize`, `SplitFastpath`,
+    `BigNatLower`, 5 precompile linkers whose `*BindingSpec.canonical`
+    obligations and `IxVMIO` linkage are not yet closed, optional explicit
+    `--skip-shape-check`, and `compileAndReplayPar` per-chip degree budgets) and
+    reads unhashed Ixon §7 binding metadata.
+  - *Completeness & fences:* Six `Aiur` completeness statements are currently
+    narrowed to `ptrEqFree` programs; production key derivation in
+    `tools/formal-aiur.keys` and runtime-closure (`partial`/`unsafe`/`extern`)
+    fences remain rooted at hand-written `IxVM` and `Admission.checkBytes`.
+- **Open behaviour-parity gaps vs. hand-written `IxVM`:**
+  - Full validation of Channel-7 model advice and model-witness sections under
+    assumption trees, checking owned standalone recursors, role-group admission
+    distinguishing validators 3 and 4 (and deriving native-op equations from
+    validated role equations rather than unvalidated claim role tables), and
+    validating axioms-tree leaves and `eval_root`.
+- **Open performance & full-corpus measurement gaps:**
+  - Single-variant targets (`verifyContains.ixa`, `verifyReveal.ixa`) demonstrate
+    ABI, `CompressWrap`, and negative-control wiring, but full-corpus
+    `verifyClaim` sweeps are currently slower than hand-written `IxVM`
+    (approximately `1.7×` on Init+Std and `2.1–2.2×` on Mathlib in eager mode,
+    with `~1.76×` prove time plus execution overhead on initial GPU runs, driven
+    by eager loading, higher Mathlib unfolding counts, `Std.Time` `Int`/`Rat`
+    cliffs, and `~2.7×` circuit count) and still have remaining Mathlib
+    completeness failures (`Muts` recursor synthesis and shard-level edge cases)
+    plus `Std.Time` RSS cliffs.
+  - Switching compiled `IxVM` to default is gated on closing the soundness
+    chain above, restoring full behaviour parity, and passing interleaved
+    full-corpus Init+Std (153 shards) and Mathlib (1,024 shards) GPU wall-clock
+    and RSS benchmarks with zero compiled-only rejections and single-pass
+    production execution.
 
 ---
 
@@ -483,7 +550,7 @@ security (1 shard) with `ixvm-proof --pin --controls` and `ix-prover wrap-check`
 | **`Entry.verifyContains` Endpoint 1 Single-Circuit** (`wide_export --goldilocks --single-circuit --pow2-rows`, `single_circuit_prove --ixvm-io`) | **1** *(42 tables → 131,072 × 2,736 main, 6,161 constr, 848 lkp, `q_deg=4`)* | 2,736 main *(66 fixed, 1,272 S2)* | — | — | **10,232.9 / 22.75 ms** | **4.87 MB (`4.64 MiB`)** / 16.49 GB | `verified: true`, `--pin` PASS, `--controls` PASS (`forged_output`, `tampered_main`, `tampered_fixed`, 2/2 ch0+ch1 streams) |
 | **`Entry.verifyReveal`** (`verifyReveal.ixa`, `case_16`: `Claim Reveal Defn (kind+safety+asserts)`, initial `560`-chip export; `Def.pap` compiler pass reduced chip count to `319–383` chips) | 145 / 573 | 22,245 | 1,164,908 | 51.96 / 6.75 ms | **381.9 / 85.4 ms** | 28.53 MB / 952.2 MB | **11/11 `claims.ixt` parity** (7/7 accept, 4/4 reject), `CompressWrap` PASS, `--pin` PASS, `--controls` PASS (8/8 claims, ch0 off `0` + ch2 off `1,054,817`) |
 | Hand-written `IxVM` baseline (same `case_16.ixi`) | 62 / 243 | 4,529 | 633,818 | 2.11 / 6.61 ms | 175.3 / 30.2 ms | 7.56 MB / 573.6 MB | Baseline (`--controls` PASS at exact same ch0 `0` + ch2 `1,054,817` offsets) |
-| **`Entry.verifyClaim`** (full all-variant `IxCK` kernel verifier, `verifyClaim.ixa`) | *pending final live export* | *pending* | *pending* | *pending* | *pending* | *pending* | `IxCCAiur.IxVM.Fixtures` 82/82 `#guard`s, `Scripts/KernelReplay.lean` & `leanchecker IxCCAiur.IxVM.Soundness` PASS; full-circuit GPU benchmark numbers pending final suite |
+| **`Entry.verifyClaim`** (experimental non-default full all-variant `IxCK` kernel verifier, `verifyClaim.ixa`) | ~636–658 *(vs. ~224–247 hand-written)* | — | ~1.7× Init+Std / ~2.1–2.2× Mathlib *(eager diagnostic)* | — | ~1.76× GPU prove *(initial single-claim)* | — | `IxCCAiur.IxVM.Fixtures` 82/82 `#guard`s, `Scripts/KernelReplay.lean` & `leanchecker IxCCAiur.IxVM.Soundness` PASS; full-corpus production parity & GPU wall-clock gate tracked in §6 |
 
 ### Pure Lean compiled circuits vs. hand-written baselines & optimizer impact
 

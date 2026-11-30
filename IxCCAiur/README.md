@@ -177,7 +177,7 @@ lake -d IxCCAiur exe ixcc-aiur /tmp/verifyReveal.ixe \
   --schedule /tmp/verifyReveal.schedule.json \
   -o /tmp/verifyReveal.ixa --stats
 
-# 3. Prove, verify with fail-closed pin + negative controls, and check CompressWrap
+# 3. Prove, verify with artifact pin + negative controls, and check CompressWrap
 cargo run --release -p ixvm --features parallel --bin ixvm-proof -- \
   prove /tmp/verifyReveal.ixa /tmp/case.ixi /tmp/case.proof \
   --pin /tmp/verifyReveal.ixa.pin.json --controls

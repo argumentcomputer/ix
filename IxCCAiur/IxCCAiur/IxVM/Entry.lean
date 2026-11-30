@@ -33,7 +33,7 @@ namespace IxCCAiur.IxVM.Entry
 open Ix.Kernel
 open IxCCAiur.IxVM.Wire
 
-/-- Default pure-kernel fuel for Milestone 1 slice verification. -/
+/-- Default pure-kernel fuel for diagnostic slice verification. -/
 def sliceFuel : Nat := 64
 
 /-- Universe-polymorphic identity type `∀ (α : Sort (u + 1)), α → α` at `u = 0`. -/
@@ -51,7 +51,7 @@ def polyIdBadVal : Expr .anon :=
   let sortU1 : Expr .anon := .sort (.succ (.param 0))
   .lam sortU1 (.lam (.bvar 0) (.bvar 1) .leanNever) .leanNever
 
-/-- Construct the Milestone 1 declaration slice keyed by the 8 digest words:
+/-- Construct the diagnostic declaration slice keyed by the 8 digest words:
 * `d0 = 1`: valid universe-polymorphic identity definition (`id.{u} : ∀ α, α → α`).
 * `d0 = 2`: pinned `False` basis block + valid theorem `False → False`.
 * `d0 = 3`: negative control — pinned `False` basis block + ill-typed proof of `False`.
@@ -70,8 +70,8 @@ def buildSliceDecls (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : List (Declaration .anon) :
   else
     [.defnDecl ⟨key, [0], polyIdType⟩ polyIdBadVal (.regular 1)]
 
-/-- **Milestone 1 full-kernel entrypoint (`IxVM::verify_claim` 8-word ABI)**:
-runs the unmodified certified kernel `Ix.Kernel.checkDeclsPure` in `.verified`
+/-- **Full-kernel diagnostic slice entrypoint (`IxVM::verify_claim` 8-word ABI)**:
+runs the certified kernel `Ix.Kernel.checkDeclsPure` in `.verified`
 mode on `buildSliceDecls d0..d7`. Returns `1` iff accepted, `0` otherwise. -/
 def entryCheckSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   let ds := buildSliceDecls d0 d1 d2 d3 d4 d5 d6 d7
@@ -79,8 +79,8 @@ def entryCheckSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   | .ok _ => 1
   | .error _ => 0
 
-/-- **Milestone 1 pure typing-core micro-slice (`IxVM::verify_claim` 8-word ABI)**:
-runs unmodified `annotateCore` + `inferTypeCore` + `ensureSortCore` + `isDefEqCore`
+/-- **Pure typing-core micro-slice (`IxVM::verify_claim` 8-word ABI)**:
+runs `annotateCore` + `inferTypeCore` + `ensureSortCore` + `isDefEqCore`
 directly on the polymorphic identity slice (`d0 = 1` valid, else ill-typed). -/
 def entryCheckCoreSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   let _ := d1 + d2 + d3 + d4 + d5 + d6 + d7
@@ -105,20 +105,20 @@ def entryCheckCoreSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
             | .ok true => 1
             | _ => 0
 
-/-- **Milestone 2 full `IxVM::verify_claim` entrypoint (8-field public ABI)**:
-authenticates channel-0 claim bytes against `[d0..d7]`, dispatches all 6 valid
+/-- **Full `IxVM::verify_claim` entrypoint (8-field public ABI)**:
+reads channel-0 claim bytes against `[d0..d7]`, dispatches all 6 valid
 variants (`Eval`, `Check`, `CheckEnv`, `Reveal`, `Contains`, `Binding`) via
-unmodified `Ix.Kernel.checkDeclsPure`, and rejects variant `9` and malformed
-claims with `0`. -/
+`ClaimVerify.verifyClaimCircuit` (certified `Ix.Kernel` fast-checker), and
+rejects variant `9` and malformed claims with `0`. -/
 def verifyClaim (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   ClaimVerify.verifyClaimCircuit d0 d1 d2 d3 d4 d5 d6 d7
 
-/-- **Milestone 2 `Contains`-only `IxVM::verify_claim` ABI entrypoint** (first-order,
+/-- **`Contains`-only `IxVM::verify_claim` ABI entrypoint** (first-order,
 zero `Ix.Kernel` monad closures). -/
 def verifyContains (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   ClaimVerify.verifyContainsEntry d0 d1 d2 d3 d4 d5 d6 d7
 
-/-- **Milestone 2 `Reveal`-only `IxVM::verify_claim` ABI entrypoint** (first-order,
+/-- **`Reveal`-only `IxVM::verify_claim` ABI entrypoint** (first-order,
 zero `Ix.Kernel` monad closures). -/
 def verifyReveal (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   ClaimVerify.verifyRevealEntry d0 d1 d2 d3 d4 d5 d6 d7

@@ -3,10 +3,10 @@ import IxCK.Kernel.Ixon.Values
 import IxCK.Kernel.Audit.Axioms
 
 /-!
-# StrongModel corollaries and exact axiom audit for the indexed single-`FinalTrie` kernel (`3.2`, `3.3`, `3.6`)
+# StrongModel corollaries and exact axiom audit for the indexed single-`FinalTrie` kernel
 
 Bridges `checkDeclsIndexed` and `checkDeclsIndexedFrom` to `Cached.StrongModel`
-and `Cached.ValueClauses`, and guards every Slice 3B module and exported capstone
+and `Cached.ValueClauses`, and guards every indexed-kernel module and exported capstone
 against the standard logical axioms `[propext, Classical.choice, Quot.sound]`.
 -/
 
