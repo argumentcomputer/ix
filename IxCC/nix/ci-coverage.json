@@ -418,6 +418,7 @@
   "IxCC.Fir.Semantics",
   "IxCC.Fir.Shape",
   "IxCC.Fir.ShapeInfer",
+  "IxCC.Fir.ShapeRoute",
   "IxCC.Fir.Syntax",
   "IxCC.IxIR.Decode",
   "IxCC.IxIR.Encoding",

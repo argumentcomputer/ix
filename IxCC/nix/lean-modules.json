@@ -64,6 +64,7 @@
   {"roots": ["IxCCTests.Src.ArtifactMain"], "kind": "lean_exe"},
   "gen-recheck-artifacts":
   {"roots": ["IxCCTests.Recheck.ArtifactMain"], "kind": "lean_exe"},
+  "fir-poly-probe": {"roots": ["IxCCTests.Fir.PolyProbe"], "kind": "lean_exe"},
   "evalcert-gen": {"roots": ["IxCCTests.EvalCert.Gen"], "kind": "lean_exe"},
   "corpus": {"roots": ["IxCCTests.Corpus.ToolMain"], "kind": "lean_exe"},
   "check-xv-select": {"roots": ["IxCCTests.Xv.Main"], "kind": "lean_exe"},
@@ -1400,6 +1401,15 @@
   {"path": "IxCCTests/Fir/Rules.lean", "imports": ["IxCCTests.Fir.Support"]},
   "IxCCTests.Fir.Render":
   {"path": "IxCCTests/Fir/Render.lean", "imports": ["IxCC.Anf.Syntax"]},
+  "IxCCTests.Fir.PolyProbe":
+  {"path": "IxCCTests/Fir/PolyProbe.lean",
+   "imports":
+   ["IxCC.Recheck.Rc.Produce",
+    "IxCC.Fir.ShapeInfer",
+    "IxCC.Fir.PolyShape",
+    "IxCC.Fir.ShapeRoute",
+    "IxCC.Fir.Print",
+    "IxCC.Src.AutoHints"]},
   "IxCCTests.Fir.Main":
   {"path": "IxCCTests/Fir/Main.lean", "imports": ["IxCCTests.Fir.Run"]},
   "IxCCTests.Fir.KernelEval":
@@ -8674,6 +8684,8 @@
   "IxCC.Fir.Syntax":
   {"path": "IxCC/Fir/Syntax.lean",
    "imports": ["IxCC.Lam.Syntax", "IxCC.Own.Kind"]},
+  "IxCC.Fir.ShapeRoute":
+  {"path": "IxCC/Fir/ShapeRoute.lean", "imports": ["IxCC.Fir.ShapeInfer"]},
   "IxCC.Fir.ShapeInfer":
   {"path": "IxCC/Fir/ShapeInfer.lean", "imports": ["IxCC.Fir.Shape"]},
   "IxCC.Fir.Shape":
@@ -8757,6 +8769,7 @@
   {"path": "IxCC/Fir/PolyShape.lean",
    "imports":
    ["IxCC.Fir.ShapeInfer",
+    "IxCC.Fir.ShapeRoute",
     "IxCC.Fir.Proof.Unfold",
     "IxCC.Fir.Proof.Correct",
     "IxCC.Sem.ValModel",
@@ -8895,7 +8908,8 @@
    ["IxCC.Cfg.Rc.Syntax",
     "IxCC.Rt.Lower",
     "IxCC.Fir.Shape",
-    "IxCC.Fir.ShapeInfer"]},
+    "IxCC.Fir.ShapeInfer",
+    "IxCC.Fir.ShapeRoute"]},
   "IxCC.Cfg.Rc.Public":
   {"path": "IxCC/Cfg/Rc/Public.lean",
    "imports": ["IxCC.Cfg.Rc.Native", "IxCC.Rt.Backend"]},
@@ -11358,4 +11372,5 @@
     "IxCC.Cfg.Rc.Proof.Array.Sound",
     "IxCC.Recheck.OptReplay",
     "IxCC.Fir.PolyShape",
+    "IxCC.Fir.ShapeRoute",
     "IxCC.Fir.Proof.ArrayLower"]}}}
