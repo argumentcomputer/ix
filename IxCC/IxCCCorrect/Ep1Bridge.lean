@@ -261,4 +261,151 @@ theorem endToEnd_nat_of_decided {claim : Claim} {r : EnvReading} {core : ByteArr
     (Closure.heldIn_of_find hheldF) (Closure.heldIn_of_find hheldT) (verifierRecords_of_B hrecB)
     (List.mem_of_find?_eq_some hT) hty
 
+/-! ## The byte root (`stdinBytes`, lane L6's statement `Tier1Stdin`)
+
+EP1's root takes one `ByteArray`, standard input. `endToEnd_bytes_of` composes the bridge with
+`Tier1Stdin` as a **hypothesis**: once lane L6 proves it for the stdin shell (and P4 grounds the
+byte root), the composition is immediate. It relies on this shape of L6's statements
+(`IxCCCorrect.Tiers`): `Tier1Stdin claim addrs envBytes exe` is
+`∃ r, Admits claim envBytes r ∧ ∀ args …, (exit 0 → ∃ answer, args = [] ∧ EndOfInput σ ∧
+stdout σ = claim.abi.render answer ∧ AgreesStdin claim addrs r (stdin σ) answer)` (with the prefix
+clause), and `AgreesStdin` gives the target key, the argument term `bytesTerm addrs r.keyAt bs`
+and `SameDenotation r.kenv (.app (.const target []) arg) out`. -/
+
+/-- **The reading `Admits` names is the one `ReadsClaim` names**: both decode the same bytes and
+run the same reader. -/
+theorem reading_eq_of_admits {claim : Claim} {envBytes : ByteArray} {r r' : EnvReading}
+    (ha : Admits.{w} claim envBytes r') (hr : ReadsClaim claim envBytes r) : r' = r := by
+  obtain ⟨env, hd, -, -, he, -, -⟩ := ha
+  obtain ⟨env', hd', -, -, he'⟩ := hr
+  rw [hd] at hd'
+  injection hd' with henv
+  subst henv
+  rw [he] at he'
+  injection he'
+
+/-- **An answer of a `[Bool.false, Bool.true]` enumeration rendered `#1` reads as `Bool.true`'s
+constant.** -/
+theorem answer_true_of_render {abi : Abi} {key : Ixon.Address → Option KKey} {answer : Answer}
+    {out : KExpr} {aF aT : Ixon.Address}
+    (hres : abi.result = .enum [aF, aT])
+    (hout : abi.render answer = abi.render (.node 1 []))
+    (hans : answerTerm abi key answer = some out) :
+    ∃ kT, key aT = some kT ∧ out = .const kT [] := by
+  have hrender : ∀ a : Answer, abi.render a =
+      match a with
+      | .nat n => X86.Exe.Plain.renderPlain (.enum 2) n
+      | .node k _ => X86.Exe.Plain.renderPlain (.enum 2) k := by
+    intro a
+    cases a <;> simp [Abi.render, Abi.resultKind, hres]
+  cases answer with
+  | nat n => simp [answerTerm, hres] at hans
+  | node t fs =>
+    cases fs with
+    | cons f fs => simp [answerTerm, hres] at hans
+    | nil =>
+      have hr : X86.Exe.Plain.renderPlain (.enum 2) t =
+          X86.Exe.Plain.renderPlain (.enum 2) 1 := by
+        have h := hout
+        rw [hrender, hrender] at h
+        exact h
+      simp only [answerTerm, hres] at hans
+      match t, hans, hr with
+      | 0, _, hr => exact absurd hr (by decide)
+      | 1, hans, _ =>
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.bind_some,
+          Option.map_eq_some_iff] at hans
+        obtain ⟨kT, hk, rfl⟩ := hans
+        exact ⟨kT, hk, rfl⟩
+      | _ + 2, hans, _ => simp at hans
+
+/-- **The constants of the `ByteArray` literal are held by `r`**: the key `r` gives each of the
+convention's addresses is a key of `r.kenv` (decided on the reading). -/
+def BytesHeld (addrs : BytesAddrs) (r : EnvReading) : Prop :=
+  ∀ a ∈ [addrs.byteArrayMk, addrs.arrayMk, addrs.listNil, addrs.listCons, addrs.uint8,
+    addrs.uint8OfNat], ∀ k, r.keyAt a = some k → HeldIn r.kenv k
+
+/-- The list part of a `ByteArray` literal mentions only its constructors' keys. -/
+theorem refsInL_bytesList {K : KKey → Prop} {nil cons ofNat : KKey} {ty : KExpr}
+    (hnil : K nil) (hcons : K cons) (hof : K ofNat) (hty : Lit.RefsInL K ty) :
+    ∀ bs : List UInt8, Lit.RefsInL K (bs.foldr
+      (fun b acc => Ix.Kernel.Expr.mkAppN (.const cons [.zero])
+        [ty, .app (.const ofNat []) (litE b.toNat), acc])
+      (.app (.const nil [.zero]) ty))
+  | [] => by simpa [Lit.RefsInL] using ⟨hnil, hty⟩
+  | b :: bs => by
+    simp only [List.foldr, Ix.Kernel.Expr.mkAppN, Lit.RefsInL, litE]
+    exact ⟨⟨⟨hcons, hty⟩, hof, trivial⟩, refsInL_bytesList hnil hcons hof hty bs⟩
+
+/-- **The argument term mentions only `r`'s keys.** -/
+theorem refsInL_bytesTerm {addrs : BytesAddrs} {r : EnvReading} (hb : BytesHeld addrs r)
+    {bs : List UInt8} {arg : KExpr} (h : bytesTerm addrs r.keyAt bs = some arg) :
+    Lit.RefsInL (HeldIn r.kenv) arg := by
+  simp only [bytesTerm, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq] at h
+  obtain ⟨mk, hmk, arrayMk, harr, nil, hnil, cons, hcons, u8, hu8, ofNat, hof, rfl⟩ := h
+  have held : ∀ a ∈ [addrs.byteArrayMk, addrs.arrayMk, addrs.listNil, addrs.listCons, addrs.uint8,
+      addrs.uint8OfNat], ∀ k, r.keyAt a = some k → HeldIn r.kenv k := hb
+  have hK := fun a ha k hk => held a ha k hk
+  simp only [Ix.Kernel.Expr.mkAppN, Lit.RefsInL]
+  exact ⟨hK _ (by simp) _ hmk, ⟨⟨hK _ (by simp) _ harr, hK _ (by simp) _ hu8⟩,
+    refsInL_bytesList (hK _ (by simp) _ hnil) (hK _ (by simp) _ hcons) (hK _ (by simp) _ hof)
+      (show Lit.RefsInL _ (.const u8 []) from hK _ (by simp) _ hu8) bs⟩⟩
+
+/-- **EP1 bridge, Route D, for the byte root.** `Tier1Stdin` of the shipped core (lane L6's
+statement, a hypothesis here), the reading `r` of the committed environment (`ReadsClaim`), a
+`[Bool.false, Bool.true]` result, `r` a sub-reading of `rT`, and `rT` storing
+`T : ∀ x : A, @Eq.{u} B (f x) t → P` with `f`, `t` the keys `r` gives the target and
+`Bool.true`'s address; every `ByteArray` literal of the convention denotes a member of `⟦A⟧`
+(P4's export). Then on every run of the core that exits 0 after writing `#1`, the invocation
+passed no arguments, the run read standard input to its end, and in every model of `rT.kenv`
+the stored proposition `P` holds at the denotation of the literal of the bytes it read. -/
+theorem endToEnd_bytes_of {claim : Claim} {addrs : BytesAddrs} {envBytes core : ByteArray}
+    {r rT : EnvReading}
+    (h1 : Tier1Stdin.{w} claim addrs envBytes core) (hread : ReadsClaim claim envBytes r)
+    {aF aT : Ixon.Address} (hres : claim.abi.result = .enum [aF, aT])
+    (hsub : SubReading r rT) (hmodelT : HasModel.{w} rT.kenv)
+    {fK tK bK : KKey} {u : Level}
+    (hfK : r.keyAt claim.target = some fK) (htK : r.keyAt aT = some tK)
+    (hheldF : HeldIn r.kenv fK) (hheldT : HeldIn r.kenv tK) (hbytes : BytesHeld addrs r)
+    (hrec : VerifierRecords rT.kenv bK tK fK u)
+    {cv : ConstantVal .anon} {pf : KExpr} (hT : ConstantInfo.thmInfo cv pf ∈ rT.kenv.consts)
+    {A P : KExpr} {m₁ m₂ : BinderMeta}
+    (hty : cv.type =
+      .forallE A (.forallE (.app (.app (.app (.const eqName [u]) (.const bK []))
+        (.app (.const fK []) (.bvar 0))) (.const tK [])) P m₂) m₁)
+    (harg : ∀ (V : Type w) [SetTheory V] (N : Model V rT.kenv) (φ : LevelParam → Nat)
+      (ρ : BVarIdx → V) (bs : List UInt8) (arg : KExpr), bytesTerm addrs r.keyAt bs = some arg →
+        ∃ X TA, Denotes N.cval rT.kenv φ ρ arg X ∧ Denotes N.cval rT.kenv φ ρ A TA ∧
+          X ∈ˢ TA) :
+    HasModel.{w} rT.kenv ∧
+    ∀ args, ArgsOk args → ∀ s₀, LoadedFile core args s₀ → ∀ σ, FileTrace core s₀ σ →
+      exitStatus σ = some 0 → stdout σ = claim.abi.render (.node 1 []) →
+      args = [] ∧ EndOfInput σ ∧ ∃ arg, bytesTerm addrs r.keyAt (stdin σ) = some arg ∧
+        ∀ (V : Type w) [SetTheory V] (N : Model V rT.kenv) (φ : LevelParam → Nat)
+          (ρ : BVarIdx → V), ∃ X S z, Denotes N.cval rT.kenv φ ρ arg X ∧
+            Denotes N.cval rT.kenv φ (push pt (push X ρ)) P S ∧ z ∈ˢ S := by
+  obtain ⟨r', hadm, hall⟩ := h1
+  have hr : r' = r := reading_eq_of_admits hadm hread
+  subst hr
+  refine ⟨hmodelT, fun args hargs s₀ hload σ hσ hexit hout => ?_⟩
+  obtain ⟨-, hex⟩ := hall args hargs s₀ hload σ hσ
+  obtain ⟨answer, hnil, hend, hstd, target, arg, out, ht, harg', hans, hsame⟩ := hex hexit
+  obtain ⟨kT, hk, rfl⟩ := answer_true_of_render hres (hstd.symm.trans hout) hans
+  have htarget : target = fK := Option.some.inj (ht.symm.trans hfK)
+  have hkT : kT = tK := Option.some.inj (hk.symm.trans htK)
+  subst htarget hkT
+  refine ⟨hnil, hend, arg, harg', ?_⟩
+  intro V _ N φ ρ
+  obtain ⟨M, -, htr⟩ := transfers_of_subReading hsub N
+  obtain ⟨Y, hY₁, hY₂⟩ := hsame V M φ ρ
+  have hY₁' := htr φ ρ _ _ (by
+    simp only [Lit.RefsInL]
+    exact ⟨hheldF, refsInL_bytesTerm hbytes harg'⟩) hY₁
+  have hY₂' := htr φ ρ _ _ (by simpa [Lit.RefsInL] using hheldT) hY₂
+  obtain ⟨X, TA, hX, hA, hXA⟩ := harg V N φ ρ _ _ harg'
+  obtain ⟨S, z, hS, hz⟩ :=
+    holds_of_stored_true N hrec hT hty φ ρ hX hA hXA ⟨Y, hY₁', hY₂'⟩
+  exact ⟨X, S, z, hX, hS, hz⟩
+
 end IxCC.Correct.Ep1Bridge

@@ -1025,3 +1025,18 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_nat_of_decided' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_nat_of_decided
+
+/-- info: 'IxCC.Correct.Ep1Bridge.reading_eq_of_admits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.reading_eq_of_admits
+
+/-- info: 'IxCC.Correct.Ep1Bridge.answer_true_of_render' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.answer_true_of_render
+
+/-- info: 'IxCC.Correct.Ep1Bridge.refsInL_bytesList' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.refsInL_bytesList
+
+/-- info: 'IxCC.Correct.Ep1Bridge.refsInL_bytesTerm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.refsInL_bytesTerm
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_bytes_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_bytes_of
