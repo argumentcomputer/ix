@@ -51,7 +51,7 @@ theorem FinalCapsMatch.mkFinalEnv {final : FinalTrie md} {limit : Nat} {env : En
 theorem FinalCapsMatch.mkFinalEnvWithPrim {prim : PrimEnable} {final : FinalTrie md}
     {limit : Nat} {env : Env md} (hag : EnvAgree final limit env) :
     FinalCapsMatch (mkFinalEnvWithPrim prim final limit) env := by
-  unfold mkFinalEnvWithPrim FinalCapsMatch
+  unfold Ix.Kernel.mkFinalEnvWithPrim FinalCapsMatch
   refine ⟨natLitSupportedIdx_eq hag, strLitSupportedIdx_eq hag, punitReadyIdx_eq hag,
     fun hi => ?_, fun hb => ?_, fun hs => ?_, fun hs => ?_⟩
   · dsimp only at hi ⊢; rw [if_pos hi]; exact intCtorsSupportedIdx_eq hag
@@ -188,9 +188,10 @@ theorem PrimOpsPreserved.cons_stdAxiom {p : PrimEnable} {env : Env md} {cvA : Co
 theorem PrimOpsPreserved.basis {p : PrimEnable} {env env' : Env md} {kind : BasisKind}
     (hrev : env'.consts = kind.declsA.reverse ++ env.consts) :
     PrimOpsPreserved p env env' := by
-  have hkf : constListTouchesPrimOpFO p kind.declsA.reverse = false :=
-    constListTouchesPrimOpFO_of_all (by cases kind <;> rfl)
-  have hEq : env' = ⟨kind.declsA.reverse ++ env.consts⟩ := by
+  have hkf : constListTouchesPrimOpFO p (kind.declsA (md := md)).reverse = false :=
+    constListTouchesPrimOpFO_of_all (cis := (kind.declsA (md := md)).reverse)
+      (by cases kind <;> rfl)
+  have hEq : env' = ⟨(kind.declsA (md := md)).reverse ++ env.consts⟩ := by
     cases env'; simp only [Env.mk.injEq]; exact hrev
   rw [hEq]
   exact PrimOpsPreserved.append_of_guard (by simp [hkf])
