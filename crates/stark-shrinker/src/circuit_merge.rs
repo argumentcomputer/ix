@@ -578,11 +578,14 @@ impl MergedLayout {
     let table_def =
       build_blake3_air_unified_table_circuit(ns_val, table_prep);
 
-    let mut air_def = definitions[air_idx].clone();
+    // Move `Blake3Air` out without cloning its preprocessed matrix, and drop
+    // the 5 unmerged table definitions immediately.
+    let mut tail = definitions.split_off(num_main);
+    let mut air_def = tail.swap_remove(1);
+    drop(tail);
     rewrite_blake3_air_table_lookups(&mut air_def, ns_val)?;
 
     // Keep computation shards `0..num_main`, replace auxiliary circuits with `[Blake3Air, UnifiedTable]`.
-    definitions.truncate(num_main);
     definitions.push(air_def);
     definitions.push(table_def);
 
