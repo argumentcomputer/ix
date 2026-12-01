@@ -802,6 +802,7 @@ private theorem eq_map_some_of_mapM_extract {β : Type} {err : String}
     (h : opts.mapM (fun | some v => Except.ok v | none => Except.error err) = Except.ok ys) :
     opts = ys.map some := by
   have hfor := forall₂_of_mapM_ok' h
+  clear h
   induction hfor with
   | nil => rfl
   | @cons o y os ys ho _ ih =>
