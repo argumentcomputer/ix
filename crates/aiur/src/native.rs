@@ -14,16 +14,230 @@
 //! Memory-type indices are assigned from a hash map when a program is checked
 //! and may differ between processes. Plans therefore name ROM operations by
 //! function and PC, and the runtime resolves their type at execution time.
-use crate::bytecode::{Binary, CheckedProgram, Instruction};
+use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
 use crate::hints::{HintSite, PreparedHints};
+use crate::host::DirectHintKind;
 use crate::ixon::Writer;
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
 /// change to [`NativePlan`]'s meaning or to [`Runtime`]'s contract must bump it.
 pub const ABI_VERSION: u32 = 2;
+
+/// Word/arithmetic hint channels that generated native executors evaluate
+/// inline through [`Runtime`]'s `hint_*` fast paths whenever the bound
+/// [`PreparedHints`] registers the matching direct provider.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectHint {
+  /// `u32.bytes`: 1 field -> 4 little-endian bytes of `x as u32`.
+  U32Bytes,
+  /// `u32.sub`: 2 fields -> 4 little-endian bytes of wrapping 32-bit `a - b`.
+  U32Sub,
+  /// `u32.add`: 2 little-endian 4-byte words -> 4-byte wrapping sum.
+  U32Add,
+  /// `u32.add3`: 3 little-endian 4-byte words -> 4-byte wrapping sum.
+  U32Add3,
+  /// `u32.lt`: 2 fields -> 12 bytes (`a`, `a - b`, `b`).
+  U32Lt,
+  /// `bytes_le`: 1 field -> 8 little-endian bytes.
+  BytesLe,
+  /// `ixcc.divmod`: 2 fields -> `(x / y, x % y)` (`(0, x)` at `y == 0`).
+  IxccDivMod,
+  /// `ixcc.divmod64`: 2 little-endian 8-byte words -> `(q_lo, q_hi, r_lo, r_hi)`.
+  IxccDivMod64,
+}
+
+fn is_field_tuple(ty: &Type, n: usize) -> bool {
+  matches!(
+    ty,
+    Type::Tuple { items }
+      if items.len() == n && items.iter().all(|t| *t == Type::Field)
+  )
+}
+
+fn is_nested_field_tuple(ty: &Type, outer: usize, inner: usize) -> bool {
+  matches!(
+    ty,
+    Type::Tuple { items }
+      if items.len() == outer
+        && items.iter().all(|t| is_field_tuple(t, inner))
+  )
+}
+
+impl DirectHint {
+  /// Returns the [`DirectHint`] matching `op`'s channel name, nominal
+  /// signature, and operand register widths, if any.
+  pub fn match_instruction<W>(op: &Instruction<W>) -> Option<Self> {
+    let Instruction::Hint { channel, key_type, r#type, key, dest } = op else {
+      return None;
+    };
+    let kind = match channel.as_str() {
+      "u32.bytes" if *key_type == Type::Field && is_field_tuple(r#type, 4) => {
+        Self::U32Bytes
+      },
+      "u32.sub"
+        if is_field_tuple(key_type, 2) && is_field_tuple(r#type, 4) =>
+      {
+        Self::U32Sub
+      },
+      "u32.add"
+        if is_nested_field_tuple(key_type, 2, 4)
+          && is_field_tuple(r#type, 4) =>
+      {
+        Self::U32Add
+      },
+      "u32.add3"
+        if is_nested_field_tuple(key_type, 3, 4)
+          && is_field_tuple(r#type, 4) =>
+      {
+        Self::U32Add3
+      },
+      "u32.lt"
+        if is_field_tuple(key_type, 2)
+          && is_nested_field_tuple(r#type, 3, 4) =>
+      {
+        Self::U32Lt
+      },
+      "bytes_le" if *key_type == Type::Field && is_field_tuple(r#type, 8) => {
+        Self::BytesLe
+      },
+      crate::library::ixcc::DIVMOD
+        if is_field_tuple(key_type, 2) && is_field_tuple(r#type, 2) =>
+      {
+        Self::IxccDivMod
+      },
+      crate::library::ixcc::DIVMOD64
+        if is_nested_field_tuple(key_type, 2, 8)
+          && is_field_tuple(r#type, 4) =>
+      {
+        Self::IxccDivMod64
+      },
+      _ => return None,
+    };
+    (key.len() == kind.inputs() && dest.len() == kind.outputs()).then_some(kind)
+  }
+
+  /// Expected flat key width in field elements.
+  pub const fn inputs(self) -> usize {
+    match self {
+      Self::U32Bytes | Self::BytesLe => 1,
+      Self::U32Sub | Self::U32Lt | Self::IxccDivMod => 2,
+      Self::U32Add => 8,
+      Self::U32Add3 => 12,
+      Self::IxccDivMod64 => 16,
+    }
+  }
+
+  /// Expected flat output width in field elements.
+  pub const fn outputs(self) -> usize {
+    match self {
+      Self::IxccDivMod => 2,
+      Self::U32Bytes
+      | Self::U32Sub
+      | Self::U32Add
+      | Self::U32Add3
+      | Self::IxccDivMod64 => 4,
+      Self::BytesLe => 8,
+      Self::U32Lt => 12,
+    }
+  }
+
+  /// The [`Runtime`] method name generated code calls for this hint.
+  pub const fn runtime_method(self) -> &'static str {
+    match self {
+      Self::U32Bytes => "hint_u32_bytes",
+      Self::U32Sub => "hint_u32_sub",
+      Self::U32Add => "hint_u32_add",
+      Self::U32Add3 => "hint_u32_add3",
+      Self::U32Lt => "hint_u32_lt",
+      Self::BytesLe => "hint_bytes_le",
+      Self::IxccDivMod => "hint_ixcc_divmod",
+      Self::IxccDivMod64 => "hint_ixcc_divmod64",
+    }
+  }
+
+  const fn bit(self) -> u8 {
+    1u8 << (self as u8)
+  }
+
+  fn from_host(kind: DirectHintKind) -> Self {
+    match kind {
+      DirectHintKind::U32Bytes => Self::U32Bytes,
+      DirectHintKind::U32Sub => Self::U32Sub,
+      DirectHintKind::U32Add => Self::U32Add,
+      DirectHintKind::U32Add3 => Self::U32Add3,
+      DirectHintKind::U32Lt => Self::U32Lt,
+      DirectHintKind::BytesLe => Self::BytesLe,
+      DirectHintKind::IxccDivMod => Self::IxccDivMod,
+      DirectHintKind::IxccDivMod64 => Self::IxccDivMod64,
+    }
+  }
+}
+
+fn compute_direct_hints<B: FieldBackend<Word = u64>>(
+  program: &CheckedProgram<B>,
+  sites: &[Vec<Option<HintSite<B::Element>>>],
+) -> u8 {
+  let mut enabled = 0u8;
+  let mut disabled = 0u8;
+  for ((function, exec), site_row) in program
+    .program
+    .functions
+    .iter()
+    .zip(&program.execution_functions)
+    .zip(sites)
+  {
+    for ((op, exec_op), site) in
+      function.code.iter().zip(&exec.code).zip(site_row)
+    {
+      if !matches!(exec_op, Instruction::Hint { .. }) {
+        continue;
+      }
+      let Some(expected) = DirectHint::match_instruction(op) else {
+        continue;
+      };
+      let bit = expected.bit();
+      if site.as_ref().and_then(|s| s.direct).map(DirectHint::from_host)
+        == Some(expected)
+      {
+        enabled |= bit;
+      } else {
+        disabled |= bit;
+      }
+    }
+  }
+  enabled & !disabled
+}
+
+#[inline(always)]
+fn u32_bytes<B: FieldBackend<Word = u64>>(fd: B, word: u32) -> [B::Element; 4] {
+  let bytes = word.to_le_bytes();
+  [
+    fd.from_u64(u64::from(bytes[0])),
+    fd.from_u64(u64::from(bytes[1])),
+    fd.from_u64(u64::from(bytes[2])),
+    fd.from_u64(u64::from(bytes[3])),
+  ]
+}
+
+#[inline(always)]
+#[allow(clippy::cast_possible_truncation)] // Bounds are checked before casting.
+fn read_u32_word<B: FieldBackend<Word = u64>>(
+  fd: B,
+  bytes: &[B::Element],
+) -> Option<u32> {
+  let b0 = fd.to_u64(bytes[0]);
+  let b1 = fd.to_u64(bytes[1]);
+  let b2 = fd.to_u64(bytes[2]);
+  let b3 = fd.to_u64(bytes[3]);
+  if (b0 | b1 | b2 | b3) > 255 {
+    return None;
+  }
+  Some(u32::from_le_bytes([b0 as u8, b1 as u8, b2 as u8, b3 as u8]))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NativePlan {
@@ -668,6 +882,9 @@ pub struct Failed;
 pub struct Runtime<'a, B: FieldBackend<Word = u64>> {
   program: &'a CheckedProgram<B>,
   sites: &'a [Vec<Option<HintSite<B::Element>>>],
+  /// Bitmask of [`DirectHint`] kinds whose live sites in `program` all bind
+  /// their matching direct provider (`HintSite::direct`).
+  direct_hints: u8,
   record: Execution<B>,
   failure: Option<ExecutionError>,
   /// Function SCCs of the depth circuits, when heights are recorded.
@@ -1051,6 +1268,269 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
+  #[inline(never)]
+  fn hint_fallback<const M: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element],
+  ) -> Result<[B::Element; M], Failed> {
+    let mut output = [self.program.field.zero(); M];
+    self.hint(function, pc, key, &mut output)?;
+    Ok(output)
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn fail_divmod64_key(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 16],
+  ) -> Failed {
+    let fd = self.program.field;
+    for half in [&key[0..8], &key[8..16]] {
+      for (i, &elem) in half.iter().enumerate() {
+        let byte = fd.to_u64(elem);
+        if byte >= 256 {
+          let message = format!(
+            "{}: key byte {i} is {byte}, not below 256",
+            crate::library::ixcc::DIVMOD64
+          );
+          return self.fail(function, pc, &message);
+        }
+      }
+    }
+    unreachable!("fail_divmod64_key called with all bytes below 256")
+  }
+
+  /// Inline fast path for `u32.bytes` (`DirectHintKind::U32Bytes`).
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)] // Low 32-bit truncation is the hint contract.
+  pub fn hint_u32_bytes(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 1],
+  ) -> Result<[B::Element; 4], Failed> {
+    if self.direct_hints & DirectHint::U32Bytes.bit() != 0 {
+      let fd = self.program.field;
+      return Ok(u32_bytes(fd, fd.to_u64(key[0]) as u32));
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `u32.sub` (`DirectHintKind::U32Sub`).
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)] // Low 32-bit truncation is the hint contract.
+  pub fn hint_u32_sub(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 2],
+  ) -> Result<[B::Element; 4], Failed> {
+    if self.direct_hints & DirectHint::U32Sub.bit() != 0 {
+      let fd = self.program.field;
+      let a = fd.to_u64(key[0]) as u32;
+      let b = fd.to_u64(key[1]) as u32;
+      return Ok(u32_bytes(fd, a.wrapping_sub(b)));
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `u32.add` (`DirectHintKind::U32Add`).
+  #[inline(always)]
+  pub fn hint_u32_add(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 8],
+  ) -> Result<[B::Element; 4], Failed> {
+    if self.direct_hints & DirectHint::U32Add.bit() != 0 {
+      let fd = self.program.field;
+      let (Some(w0), Some(w1)) =
+        (read_u32_word(fd, &key[0..4]), read_u32_word(fd, &key[4..8]))
+      else {
+        return Err(self.fail(function, pc, "non-byte u32 sum operand"));
+      };
+      return Ok(u32_bytes(fd, w0.wrapping_add(w1)));
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `u32.add3` (`DirectHintKind::U32Add3`).
+  #[inline(always)]
+  pub fn hint_u32_add3(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 12],
+  ) -> Result<[B::Element; 4], Failed> {
+    if self.direct_hints & DirectHint::U32Add3.bit() != 0 {
+      let fd = self.program.field;
+      let (Some(w0), Some(w1), Some(w2)) = (
+        read_u32_word(fd, &key[0..4]),
+        read_u32_word(fd, &key[4..8]),
+        read_u32_word(fd, &key[8..12]),
+      ) else {
+        return Err(self.fail(function, pc, "non-byte u32 sum operand"));
+      };
+      return Ok(u32_bytes(fd, w0.wrapping_add(w1).wrapping_add(w2)));
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `u32.lt` (`DirectHintKind::U32Lt`).
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)] // Low 32-bit truncation is the hint contract.
+  pub fn hint_u32_lt(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 2],
+  ) -> Result<[B::Element; 12], Failed> {
+    if self.direct_hints & DirectHint::U32Lt.bit() != 0 {
+      let fd = self.program.field;
+      let a = fd.to_u64(key[0]) as u32;
+      let b = fd.to_u64(key[1]) as u32;
+      let ab = a.to_le_bytes();
+      let db = a.wrapping_sub(b).to_le_bytes();
+      let bb = b.to_le_bytes();
+      return Ok([
+        fd.from_u64(u64::from(ab[0])),
+        fd.from_u64(u64::from(ab[1])),
+        fd.from_u64(u64::from(ab[2])),
+        fd.from_u64(u64::from(ab[3])),
+        fd.from_u64(u64::from(db[0])),
+        fd.from_u64(u64::from(db[1])),
+        fd.from_u64(u64::from(db[2])),
+        fd.from_u64(u64::from(db[3])),
+        fd.from_u64(u64::from(bb[0])),
+        fd.from_u64(u64::from(bb[1])),
+        fd.from_u64(u64::from(bb[2])),
+        fd.from_u64(u64::from(bb[3])),
+      ]);
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `bytes_le` (`DirectHintKind::BytesLe`).
+  #[inline(always)]
+  pub fn hint_bytes_le(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 1],
+  ) -> Result<[B::Element; 8], Failed> {
+    if self.direct_hints & DirectHint::BytesLe.bit() != 0 {
+      let fd = self.program.field;
+      let bytes = fd.to_u64(key[0]).to_le_bytes();
+      return Ok([
+        fd.from_u64(u64::from(bytes[0])),
+        fd.from_u64(u64::from(bytes[1])),
+        fd.from_u64(u64::from(bytes[2])),
+        fd.from_u64(u64::from(bytes[3])),
+        fd.from_u64(u64::from(bytes[4])),
+        fd.from_u64(u64::from(bytes[5])),
+        fd.from_u64(u64::from(bytes[6])),
+        fd.from_u64(u64::from(bytes[7])),
+      ]);
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `ixcc.divmod` (`DirectHintKind::IxccDivMod`).
+  #[inline(always)]
+  pub fn hint_ixcc_divmod(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 2],
+  ) -> Result<[B::Element; 2], Failed> {
+    if self.direct_hints & DirectHint::IxccDivMod.bit() != 0 {
+      let fd = self.program.field;
+      let x = fd.to_u64(key[0]);
+      let y = fd.to_u64(key[1]);
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      return Ok([fd.from_u64(q), fd.from_u64(r)]);
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
+  /// Inline fast path for `ixcc.divmod64` (`DirectHintKind::IxccDivMod64`).
+  #[inline(always)]
+  pub fn hint_ixcc_divmod64(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 16],
+  ) -> Result<[B::Element; 4], Failed> {
+    if self.direct_hints & DirectHint::IxccDivMod64.bit() != 0 {
+      let fd = self.program.field;
+      let x0 = fd.to_u64(key[0]);
+      let x1 = fd.to_u64(key[1]);
+      let x2 = fd.to_u64(key[2]);
+      let x3 = fd.to_u64(key[3]);
+      let x4 = fd.to_u64(key[4]);
+      let x5 = fd.to_u64(key[5]);
+      let x6 = fd.to_u64(key[6]);
+      let x7 = fd.to_u64(key[7]);
+      let y0 = fd.to_u64(key[8]);
+      let y1 = fd.to_u64(key[9]);
+      let y2 = fd.to_u64(key[10]);
+      let y3 = fd.to_u64(key[11]);
+      let y4 = fd.to_u64(key[12]);
+      let y5 = fd.to_u64(key[13]);
+      let y6 = fd.to_u64(key[14]);
+      let y7 = fd.to_u64(key[15]);
+      if (x0
+        | x1
+        | x2
+        | x3
+        | x4
+        | x5
+        | x6
+        | x7
+        | y0
+        | y1
+        | y2
+        | y3
+        | y4
+        | y5
+        | y6
+        | y7)
+        >= 256
+      {
+        return Err(self.fail_divmod64_key(function, pc, key));
+      }
+      let x = x0
+        | (x1 << 8)
+        | (x2 << 16)
+        | (x3 << 24)
+        | (x4 << 32)
+        | (x5 << 40)
+        | (x6 << 48)
+        | (x7 << 56);
+      let y = y0
+        | (y1 << 8)
+        | (y2 << 16)
+        | (y3 << 24)
+        | (y4 << 32)
+        | (y5 << 40)
+        | (y6 << 48)
+        | (y7 << 56);
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      return Ok([
+        fd.from_u64(q & 0xffff_ffff),
+        fd.from_u64(q >> 32),
+        fd.from_u64(r & 0xffff_ffff),
+        fd.from_u64(r >> 32),
+      ]);
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
   /// Start loading what [`Self::begin`] for `function(args)` reads first,
   /// for generated code that has work to do before the call.
   #[inline(always)]
@@ -1182,6 +1662,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
 /// Prepared hints bound to a generated kernel whose fingerprint matches.
 pub struct NativeExecutor<'p, 'a, B: FieldBackend<Word = u64>, K: Kernel> {
   hints: &'p PreparedHints<'a, B>,
+  direct_hints: u8,
   kernel: std::marker::PhantomData<fn() -> K>,
 }
 
@@ -1204,7 +1685,12 @@ impl<'a, B: FieldBackend<Word = u64>> PreparedHints<'a, B> {
     for map in &self.maps {
       map.override_matches_table()?;
     }
-    Ok(NativeExecutor { hints: self, kernel: std::marker::PhantomData })
+    let direct_hints = compute_direct_hints(self.program, &self.bindings.sites);
+    Ok(NativeExecutor {
+      hints: self,
+      direct_hints,
+      kernel: std::marker::PhantomData,
+    })
   }
 }
 
@@ -1278,6 +1764,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     let mut rt = Runtime {
       program,
       sites: &hints.bindings.sites,
+      direct_hints: self.direct_hints,
       failure: None,
       sccs: program.depth.as_deref(),
       heights: vec![],
@@ -1475,8 +1962,11 @@ pub fn record_digest<B: FieldBackend>(record: &Execution<B>) -> blake3::Hash {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::bytecode::{Entry, Function, Program, Type};
+  use crate::bytecode::{Entry, Function, Program};
+  use crate::field::{NativeField, PrimeField64};
+  use crate::hints::{HintChannels, HintEntry};
   use crate::value::IoType;
+  use multi_stark::p3_goldilocks::Goldilocks;
 
   fn program(literal: u64, channel: &str) -> Program {
     use Instruction as I;
@@ -1574,5 +2064,571 @@ mod tests {
     };
     assert_eq!(hash(NATIVE_FINGERPRINT_SCHEME), base);
     assert_ne!(hash(1), base);
+  }
+
+  fn fields(n: usize) -> Type {
+    Type::Tuple { items: vec![Type::Field; n] }
+  }
+
+  fn io_fields(n: usize) -> IoType {
+    IoType::Tuple { items: vec![IoType::Field; n] }
+  }
+
+  fn hint_program_all_direct() -> Program {
+    let bytes = fields(4);
+    let io_bytes = io_fields(4);
+    let pair = fields(2);
+    let io_pair = io_fields(2);
+    let word8 = fields(8);
+    let io_word8 = io_fields(8);
+    let words = |n: usize| Type::Tuple { items: vec![bytes.clone(); n] };
+    let io_words =
+      |n: usize| IoType::Tuple { items: vec![io_bytes.clone(); n] };
+
+    let specs = [
+      (
+        "u32_bytes",
+        "u32.bytes",
+        Type::Field,
+        bytes.clone(),
+        IoType::Field,
+        io_bytes.clone(),
+        1usize,
+        4usize,
+      ),
+      (
+        "u32_sub",
+        "u32.sub",
+        pair.clone(),
+        bytes.clone(),
+        io_pair.clone(),
+        io_bytes.clone(),
+        2,
+        4,
+      ),
+      (
+        "u32_add",
+        "u32.add",
+        words(2),
+        bytes.clone(),
+        io_words(2),
+        io_bytes.clone(),
+        8,
+        4,
+      ),
+      (
+        "u32_add3",
+        "u32.add3",
+        words(3),
+        bytes.clone(),
+        io_words(3),
+        io_bytes.clone(),
+        12,
+        4,
+      ),
+      (
+        "u32_lt",
+        "u32.lt",
+        pair.clone(),
+        words(3),
+        io_pair.clone(),
+        io_words(3),
+        2,
+        12,
+      ),
+      (
+        "bytes_le",
+        "bytes_le",
+        Type::Field,
+        word8.clone(),
+        IoType::Field,
+        io_word8.clone(),
+        1,
+        8,
+      ),
+      (
+        "ixcc_divmod",
+        crate::library::ixcc::DIVMOD,
+        pair.clone(),
+        pair,
+        io_pair.clone(),
+        io_pair,
+        2,
+        2,
+      ),
+      (
+        "ixcc_divmod64",
+        crate::library::ixcc::DIVMOD64,
+        Type::Tuple { items: vec![word8.clone(), word8] },
+        bytes,
+        IoType::Tuple { items: vec![io_word8.clone(), io_word8] },
+        io_bytes,
+        16,
+        4,
+      ),
+    ];
+
+    let mut functions = Vec::with_capacity(specs.len());
+    let mut entries = Vec::with_capacity(specs.len());
+    for (id, (name, channel, key_type, out_type, io_key, io_out, kw, ow)) in
+      specs.into_iter().enumerate()
+    {
+      functions.push(Function {
+        name: name.into(),
+        params: vec![key_type.clone()],
+        result: out_type.clone(),
+        registers: kw + ow,
+        code: vec![
+          Instruction::Hint {
+            channel: channel.into(),
+            r#type: out_type,
+            key_type,
+            key: (0..kw).collect(),
+            dest: (kw..kw + ow).collect(),
+          },
+          Instruction::Ret { value: (kw..kw + ow).collect() },
+        ],
+      });
+      entries.push(Entry {
+        name: name.into(),
+        function: id,
+        inputs: vec![io_key],
+        output: Some(io_out),
+      });
+    }
+
+    Program {
+      version: 2,
+      modulus: Goldilocks::ORDER_U64,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries,
+    }
+  }
+
+  fn eval_runtime_hint<B: FieldBackend<Word = u64>, const M: usize>(
+    hints: &PreparedHints<'_, B>,
+    direct_hints: u8,
+    call: impl FnOnce(&mut Runtime<'_, B>) -> Result<[B::Element; M], Failed>,
+  ) -> Result<Vec<B::Element>, ExecutionError> {
+    let (queries, memory) = hints.fresh_storage(None)?;
+    let mut rt = Runtime {
+      program: hints.program,
+      sites: &hints.bindings.sites,
+      direct_hints,
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+    match call(&mut rt) {
+      Ok(out) => Ok(out.to_vec()),
+      Err(Failed) => Err(rt.take_failure()),
+    }
+  }
+
+  fn assert_same_hint_result<B: FieldBackend<Word = u64>>(
+    label: &str,
+    interp: &Result<Execution<B>, ExecutionError>,
+    direct: &Result<Vec<B::Element>, ExecutionError>,
+  ) {
+    match (interp, direct) {
+      (Ok(rec), Ok(out)) => {
+        assert_eq!(&rec.output, out, "{label}: outputs differ");
+      },
+      (Err(a), Err(b)) => assert_eq!(
+        (&a.function, a.instruction, &a.message),
+        (&b.function, b.instruction, &b.message),
+        "{label}: errors differ"
+      ),
+      (a, b) => panic!(
+        "{label}: interpreter {:?}, direct {:?}",
+        a.as_ref().map(|r| &r.output),
+        b
+      ),
+    }
+  }
+
+  #[test]
+  fn direct_hint_match_instruction_accepts_exact_contracts_and_rejects_mismatches()
+  {
+    let prog = hint_program_all_direct();
+    let expected = [
+      (DirectHint::U32Bytes, 1, 4, "hint_u32_bytes"),
+      (DirectHint::U32Sub, 2, 4, "hint_u32_sub"),
+      (DirectHint::U32Add, 8, 4, "hint_u32_add"),
+      (DirectHint::U32Add3, 12, 4, "hint_u32_add3"),
+      (DirectHint::U32Lt, 2, 12, "hint_u32_lt"),
+      (DirectHint::BytesLe, 1, 8, "hint_bytes_le"),
+      (DirectHint::IxccDivMod, 2, 2, "hint_ixcc_divmod"),
+      (DirectHint::IxccDivMod64, 16, 4, "hint_ixcc_divmod64"),
+    ];
+    for (func, (kind, inputs, outputs, method)) in
+      prog.functions.iter().zip(expected)
+    {
+      let matched = DirectHint::match_instruction(&func.code[0]).unwrap();
+      assert_eq!(matched, kind);
+      assert_eq!(matched.inputs(), inputs);
+      assert_eq!(matched.outputs(), outputs);
+      assert_eq!(matched.runtime_method(), method);
+    }
+
+    // Reject unknown channels, mismatched types, wrong register counts, non-hints.
+    let bad_ops = [
+      Instruction::Ret { value: vec![0] },
+      Instruction::Hint {
+        channel: "ixcc.guess.foo".into(),
+        key_type: fields(2),
+        r#type: fields(2),
+        key: vec![0, 1],
+        dest: vec![2, 3],
+      },
+      Instruction::Hint {
+        channel: "u32.bytes".into(),
+        key_type: Type::Field,
+        r#type: Type::Field,
+        key: vec![0],
+        dest: vec![1],
+      },
+      Instruction::Hint {
+        channel: "u32.bytes".into(),
+        key_type: Type::Field,
+        r#type: fields(4),
+        key: vec![0, 1],
+        dest: vec![2, 3, 4, 5],
+      },
+      Instruction::Hint {
+        channel: crate::library::ixcc::DIVMOD64.into(),
+        key_type: fields(16),
+        r#type: fields(4),
+        key: (0..16).collect(),
+        dest: (16..20).collect(),
+      },
+    ];
+    for op in &bad_ops {
+      assert_eq!(DirectHint::match_instruction::<u64>(op), None);
+    }
+  }
+
+  #[test]
+  fn direct_hint_fast_paths_match_interpreter_across_edge_cases() {
+    let checked = hint_program_all_direct().check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let max_f = Goldilocks::ORDER_U64 - 1;
+
+    let mut channels = HintChannels::new();
+    crate::library::u32::register(&mut channels, field).unwrap();
+    crate::library::u64::register(&mut channels, field).unwrap();
+    crate::library::ixcc::register(&mut channels, field).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let mask = compute_direct_hints(&checked, &hints.bindings.sites);
+    assert_eq!(mask, 0xff, "all 8 direct hints should be enabled on Goldilocks");
+
+    // 0: u32.bytes (including > 2^32 truncation and max field element).
+    for x in [
+      0,
+      1,
+      0xff,
+      0x1234_5678,
+      u64::from(u32::MAX),
+      1u64 << 32,
+      0x1234_5678_9abc_def0,
+      max_f,
+    ] {
+      let key = [f(x)];
+      let interp = hints.execute("u32_bytes", key.to_vec());
+      let direct = eval_runtime_hint(&hints, mask, |rt| {
+        rt.hint_u32_bytes(0, 0, &key)
+      });
+      assert_same_hint_result(&format!("u32.bytes({x:#x})"), &interp, &direct);
+    }
+
+    // 1: u32.sub (underflow wrap, high-bit truncation, max values).
+    for (a, b) in [
+      (0, 0),
+      (0, 1),
+      (5, 3),
+      (3, 5),
+      (u64::from(u32::MAX), u64::from(u32::MAX)),
+      (u64::from(u32::MAX), 0),
+      (1u64 << 32, 1),
+      (max_f, max_f - 1),
+    ] {
+      let key = [f(a), f(b)];
+      let interp = hints.execute("u32_sub", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_sub(1, 0, &key));
+      assert_same_hint_result(
+        &format!("u32.sub({a:#x}, {b:#x})"),
+        &interp,
+        &direct,
+      );
+    }
+
+    // 2: u32.add (valid wrapping sums + non-byte error at every position).
+    let u32_le = |w: u32| w.to_le_bytes().map(|b| f(u64::from(b)));
+    for (a, b) in [
+      (0u32, 0u32),
+      (u32::MAX, 1),
+      (u32::MAX, u32::MAX),
+      (0x1234_5678, 0x9abc_def0),
+    ] {
+      let [a0, a1, a2, a3] = u32_le(a);
+      let [b0, b1, b2, b3] = u32_le(b);
+      let key = [a0, a1, a2, a3, b0, b1, b2, b3];
+      let interp = hints.execute("u32_add", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_add(2, 0, &key));
+      assert_same_hint_result(
+        &format!("u32.add({a:#x}, {b:#x})"),
+        &interp,
+        &direct,
+      );
+    }
+    for bad_idx in 0..8 {
+      let mut key = [f(1); 8];
+      key[bad_idx] = f(if bad_idx == 5 { max_f } else { 256 });
+      let interp = hints.execute("u32_add", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_add(2, 0, &key));
+      assert!(direct.is_err());
+      assert_same_hint_result(
+        &format!("u32.add bad[{bad_idx}]"),
+        &interp,
+        &direct,
+      );
+    }
+
+    // 3: u32.add3 (double wrapping + non-byte error at every position).
+    for (a, b, c) in [
+      (0u32, 0u32, 0u32),
+      (u32::MAX, u32::MAX, u32::MAX),
+      (0x8000_0000, 0x8000_0000, 1),
+      (0x1122_3344, 0x5566_7788, 0x99aa_bbcc),
+    ] {
+      let [a0, a1, a2, a3] = u32_le(a);
+      let [b0, b1, b2, b3] = u32_le(b);
+      let [c0, c1, c2, c3] = u32_le(c);
+      let key = [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3];
+      let interp = hints.execute("u32_add3", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_add3(3, 0, &key));
+      assert_same_hint_result(
+        &format!("u32.add3({a:#x}, {b:#x}, {c:#x})"),
+        &interp,
+        &direct,
+      );
+    }
+    for bad_idx in 0..12 {
+      let mut key = [f(2); 12];
+      key[bad_idx] = f(256);
+      let interp = hints.execute("u32_add3", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_add3(3, 0, &key));
+      assert!(direct.is_err());
+      assert_same_hint_result(
+        &format!("u32.add3 bad[{bad_idx}]"),
+        &interp,
+        &direct,
+      );
+    }
+
+    // 4: u32.lt.
+    for (a, b) in [
+      (0, 0),
+      (0, 1),
+      (1, 0),
+      (u64::from(u32::MAX), 0),
+      (0, u64::from(u32::MAX)),
+      (u64::from(u32::MAX), u64::from(u32::MAX)),
+      (0x0001_0000_0005, 0x0002_0000_0003),
+      (max_f, 7),
+    ] {
+      let key = [f(a), f(b)];
+      let interp = hints.execute("u32_lt", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_lt(4, 0, &key));
+      assert_same_hint_result(
+        &format!("u32.lt({a:#x}, {b:#x})"),
+        &interp,
+        &direct,
+      );
+    }
+
+    // 5: bytes_le.
+    for x in [0, 1, 0xff, 0x0102_0304_0506_0708, u64::from(u32::MAX), max_f] {
+      let key = [f(x)];
+      let interp = hints.execute("bytes_le", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_bytes_le(5, 0, &key));
+      assert_same_hint_result(&format!("bytes_le({x:#x})"), &interp, &direct);
+    }
+
+    // 6: ixcc.divmod (including y == 0 and max field element).
+    for (x, y) in [
+      (0, 0),
+      (47, 0),
+      (0, 7),
+      (47, 9),
+      (max_f, 1),
+      (max_f, 2),
+      (max_f, max_f),
+      (max_f, 0),
+    ] {
+      let key = [f(x), f(y)];
+      let interp = hints.execute("ixcc_divmod", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_ixcc_divmod(6, 0, &key));
+      assert_same_hint_result(
+        &format!("ixcc.divmod({x:#x}, {y:#x})"),
+        &interp,
+        &direct,
+      );
+    }
+
+    // 7: ixcc.divmod64 (full 64-bit, y == 0, non-byte errors in every slot & both halves).
+    let divmod64_key = |x: u64, y: u64| -> [Goldilocks; 16] {
+      let xb = x.to_le_bytes();
+      let yb = y.to_le_bytes();
+      std::array::from_fn(|i| {
+        f(u64::from(if i < 8 { xb[i] } else { yb[i - 8] }))
+      })
+    };
+    for (x, y) in [
+      (0, 0),
+      (u64::MAX, 0),
+      (0, u64::MAX),
+      (u64::MAX, 1),
+      (u64::MAX, u64::MAX),
+      (u64::MAX, 0x0001_0000_0000_0003),
+      (0xfedc_ba98_7654_3210, 0x0000_0001_2345_6789),
+    ] {
+      let key = divmod64_key(x, y);
+      let interp = hints.execute("ixcc_divmod64", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_ixcc_divmod64(7, 0, &key));
+      assert_same_hint_result(
+        &format!("ixcc.divmod64({x:#x}, {y:#x})"),
+        &interp,
+        &direct,
+      );
+    }
+    for bad_idx in 0..16 {
+      let mut key = divmod64_key(42, 7);
+      key[bad_idx] = f(256 + u64::try_from(bad_idx).unwrap());
+      let interp = hints.execute("ixcc_divmod64", key.to_vec());
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_ixcc_divmod64(7, 0, &key));
+      assert!(direct.is_err());
+      assert_same_hint_result(
+        &format!("ixcc.divmod64 bad[{bad_idx}]"),
+        &interp,
+        &direct,
+      );
+    }
+    // Both x[5] and y[1] invalid: x[5] must be reported first.
+    let mut both_bad = divmod64_key(100, 3);
+    both_bad[5] = f(300);
+    both_bad[9] = f(400);
+    let interp = hints.execute("ixcc_divmod64", both_bad.to_vec());
+    let direct = eval_runtime_hint(&hints, mask, |rt| {
+      rt.hint_ixcc_divmod64(7, 0, &both_bad)
+    });
+    assert!(direct.as_ref().unwrap_err().message.contains("key byte 5 is 300"));
+    assert_same_hint_result("ixcc.divmod64 both bad", &interp, &direct);
+  }
+
+  #[test]
+  fn direct_hint_falls_back_on_override_unbound_data_and_prime_field() {
+    let checked = hint_program_all_direct().check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+
+    // 1. Custom lying divmod64 override disables ONLY DirectHint::IxccDivMod64.
+    let mut channels = HintChannels::new();
+    crate::library::u32::register(&mut channels, field).unwrap();
+    crate::library::u64::register(&mut channels, field).unwrap();
+    crate::library::ixcc::register_divmod(&mut channels, field).unwrap();
+    crate::library::ixcc::register_divmod64_with(&mut channels, field, |x, y| {
+      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+      (q.wrapping_add(1), r)
+    })
+    .unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let mask = compute_direct_hints(&checked, &hints.bindings.sites);
+    assert_eq!(mask, 0xff & !DirectHint::IxccDivMod64.bit());
+    let key16: [Goldilocks; 16] = std::array::from_fn(|i| {
+      let xb = 47u64.to_le_bytes();
+      let yb = 9u64.to_le_bytes();
+      f(u64::from(if i < 8 { xb[i] } else { yb[i - 8] }))
+    });
+    let interp = hints.execute("ixcc_divmod64", key16.to_vec());
+    let direct = eval_runtime_hint(&hints, mask, |rt| {
+      rt.hint_ixcc_divmod64(7, 0, &key16)
+    });
+    assert_eq!(direct.as_deref().unwrap(), [f(6), f(0), f(2), f(0)].as_slice());
+    assert_same_hint_result("override divmod64", &interp, &direct);
+
+    // 2. Unbound channels disable all direct hints and report missing provider.
+    let unbound = checked.prepare_hints(&[]).unwrap();
+    let unbound_mask = compute_direct_hints(&checked, &unbound.bindings.sites);
+    assert_eq!(unbound_mask, 0);
+    let interp = unbound.execute("u32_bytes", vec![f(123)]);
+    let direct = eval_runtime_hint(&unbound, unbound_mask, |rt| {
+      rt.hint_u32_bytes(0, 0, &[f(123)])
+    });
+    assert!(direct.as_ref().unwrap_err().message.contains("missing hint"));
+    assert_same_hint_result("unbound u32.bytes", &interp, &direct);
+
+    // 3. Data-backed HintEntry on "u32.bytes" disables direct path and returns entry.
+    let data = checked
+      .prepare_hints(&[HintEntry {
+        channel: "u32.bytes".into(),
+        key_type: Type::Field,
+        r#type: fields(4),
+        key: vec![123],
+        output: vec![9, 8, 7, 6],
+      }])
+      .unwrap();
+    let data_mask = compute_direct_hints(&checked, &data.bindings.sites);
+    assert_eq!(data_mask, 0);
+    let interp = data.execute("u32_bytes", vec![f(123)]);
+    let direct = eval_runtime_hint(&data, data_mask, |rt| {
+      rt.hint_u32_bytes(0, 0, &[f(123)])
+    });
+    assert_eq!(direct.as_deref().unwrap(), [f(9), f(8), f(7), f(6)].as_slice());
+    assert_same_hint_result("data u32.bytes", &interp, &direct);
+
+    // 4. PrimeField (ALL_ELEMENTS_VALID == false) falls back cleanly.
+    let prime_checked = hint_program_all_direct().check().unwrap();
+    let pf = prime_checked.field();
+    let mut pf_channels = HintChannels::new();
+    crate::library::u32::register(&mut pf_channels, pf).unwrap();
+    crate::library::u64::register(&mut pf_channels, pf).unwrap();
+    crate::library::ixcc::register(&mut pf_channels, pf).unwrap();
+    let pf_hints = prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
+    let pf_mask = compute_direct_hints(&prime_checked, &pf_hints.bindings.sites);
+    assert_eq!(pf_mask, 0);
+    let pf_key = [47u64, 9u64];
+    let interp = pf_hints.execute("ixcc_divmod", pf_key.to_vec());
+    let direct = eval_runtime_hint(&pf_hints, pf_mask, |rt| {
+      rt.hint_ixcc_divmod(6, 0, &pf_key)
+    });
+    assert_same_hint_result("prime field divmod", &interp, &direct);
   }
 }
