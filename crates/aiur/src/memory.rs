@@ -128,6 +128,9 @@ pub struct Memory<F = u64> {
   layout: Arc<MemoryLayout>,
   slots: Chunks<Slot>,
   buckets: Vec<Bucket<F>>,
+  /// When `false` (demand-only pass), `slots` and per-cell `cells` metadata
+  /// are omitted to halve ROM RSS and keep loads read-only.
+  track_meta: bool,
   // Release the charge after the payload and indexes have been freed.
   pub(crate) budget: crate::budget::Budget,
 }
@@ -142,7 +145,7 @@ pub(crate) struct WidthCells<'a, F> {
 impl<'a, F: Copy + Eq + Hash + Send + Sync> WidthCells<'a, F> {
   #[cfg_attr(not(feature = "stark"), allow(dead_code))]
   pub(crate) fn len(&self) -> usize {
-    self.bucket.map_or(0, |bucket| bucket.cells.len())
+    self.bucket.map_or(0, |bucket| bucket.words.len())
   }
 
   #[inline]
@@ -157,6 +160,17 @@ impl<'a, F: Copy + Eq + Hash + Send + Sync> WidthCells<'a, F> {
 
 impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   pub(crate) fn from_layout(layout: Arc<MemoryLayout>) -> Self {
+    Self::from_layout_inner(layout, true)
+  }
+
+  /// Demand-only ROM that retains exact width-local content-addressed interning
+  /// and `cell_words` lookup while omitting per-cell `slots` and multiplicity
+  /// counts.
+  pub(crate) fn from_layout_demand(layout: Arc<MemoryLayout>) -> Self {
+    Self::from_layout_inner(layout, false)
+  }
+
+  fn from_layout_inner(layout: Arc<MemoryLayout>, track_meta: bool) -> Self {
     let buckets = layout
       .widths
       .iter()
@@ -172,6 +186,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       layout,
       slots: Chunks::new(1, CHUNK_BYTES),
       buckets,
+      track_meta,
     }
   }
 
@@ -209,7 +224,16 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .widths
       .iter()
       .copied()
-      .zip(self.buckets.iter().map(|bucket| bucket.cells.len()))
+      .zip(self.buckets.iter().map(|bucket| bucket.words.len()))
+  }
+
+  /// Number of cells stored in `width`'s bucket (zero if `width` is unused).
+  #[inline(always)]
+  pub(crate) fn width_len(&self, width: usize) -> usize {
+    self
+      .layout
+      .bucket_for_width(width)
+      .map_or(0, |b| self.buckets[b].words.len())
   }
 
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
@@ -278,12 +302,27 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     type_id: usize,
     address: usize,
   ) -> Result<&[F], LoadError> {
+    debug_assert!(self.track_meta);
     let bucket = &mut self.buckets[self.layout.type_buckets[type_id]];
     if address >= bucket.cells.len() {
       return Err(LoadError::Dangling);
     }
     let count = &mut bucket.cells.row_mut(address)[COUNT];
     *count = count.checked_add(1).ok_or(LoadError::MultiplicityOverflow)?;
+    Ok(bucket.words.row(address))
+  }
+
+  /// Read a cell's words without mutating multiplicities (demand-only pass).
+  #[inline(always)]
+  pub(crate) fn load_demand(
+    &self,
+    type_id: usize,
+    address: usize,
+  ) -> Result<&[F], LoadError> {
+    let bucket = &self.buckets[self.layout.type_buckets[type_id]];
+    if address >= bucket.words.len() {
+      return Err(LoadError::Dangling);
+    }
     Ok(bucket.words.row(address))
   }
 
@@ -327,7 +366,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     address: usize,
   ) -> Option<&[F]> {
     let bucket = &self.buckets[self.layout.bucket_for_width(width)?];
-    (address < bucket.cells.len()).then(|| bucket.words.row(address))
+    (address < bucket.words.len()).then(|| bucket.words.row(address))
   }
 
   pub fn get_by_width(
@@ -447,6 +486,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     words: &[F],
     modulus: W,
   ) -> Result<u64, InternBumpError> {
+    debug_assert!(self.track_meta);
     debug_assert_eq!(words.len(), self.layout.types[type_id].1);
     let bucket_id = self.layout.type_buckets[type_id];
     let (hash, found) = self.lookup(bucket_id, words);
@@ -494,6 +534,47 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     bucket.words.push(words);
     bucket.cells.push(&[entry, 1]);
     self.slots.push(&[Slot { address: address_u32, type_id: type_id_u32 }]);
+    Ok(address as u64)
+  }
+
+  /// Intern `words` in content-addressed width-local storage without
+  /// allocating `slots` or per-cell multiplicity counters (demand-only pass).
+  #[inline(always)]
+  pub(crate) fn intern_demand<W: Word>(
+    &mut self,
+    type_id: usize,
+    words: &[F],
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(!self.track_meta);
+    debug_assert_eq!(words.len(), self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    let (hash, found) = self.lookup(bucket_id, words);
+    if let Some(address) = found {
+      return Ok(address as u64);
+    }
+    let bucket = &mut self.buckets[bucket_id];
+    let address = bucket.words.len();
+    let _entry = self
+      .budget
+      .row(address, size_of_val(words))
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    if W::from(address as u64) >= modulus {
+      return Err(InternBumpError::Storage("ROM exceeds field capacity".into()));
+    }
+    bucket
+      .words
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    let replaced = self
+      .budget
+      .index(bucket.index.growth(), &mut bucket.index_bytes)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    #[allow(clippy::cast_possible_truncation)]
+    let address_u32 = address as u32;
+    bucket.index.insert(tag(hash), address_u32);
+    drop(replaced);
+    bucket.words.push(words);
     Ok(address as u64)
   }
 
@@ -671,5 +752,35 @@ mod tests {
     assert_eq!(memory.words_by_width(71, 0), None);
     assert_eq!(memory.load_and_bump(2, 0).unwrap(), big.as_slice());
     assert!(memory.load_and_bump(2, 1).is_err());
+  }
+
+  #[test]
+  fn demand_memory_interns_and_reads_without_slots_or_cell_counts() {
+    let layout = Arc::new(MemoryLayout::new(
+      [
+        (Type::Field, 1),
+        (Type::Tuple { items: vec![Type::Field; 3] }, 3),
+        (Type::Tuple { items: vec![] }, 0),
+      ]
+      .into_iter(),
+    ));
+    let mut mem = Memory::<u64>::from_layout_demand(layout);
+    let a0 = mem.intern_demand(0, &[42], 65537u64).unwrap();
+    let a1 = mem.intern_demand(0, &[42], 65537u64).unwrap();
+    let a2 = mem.intern_demand(0, &[99], 65537u64).unwrap();
+    assert_eq!((a0, a1, a2), (0, 0, 1));
+    let b0 = mem.intern_demand(1, &[1, 2, 3], 65537u64).unwrap();
+    let z0 = mem.intern_demand(2, &[], 65537u64).unwrap();
+    assert_eq!((b0, z0), (0, 0));
+    assert_eq!(mem.load_demand(0, 0).unwrap(), &[42]);
+    assert_eq!(mem.load_demand(0, 1).unwrap(), &[99]);
+    assert!(mem.load_demand(0, 2).is_err());
+    assert_eq!(mem.cell_words(3, 0), Some(&[1, 2, 3][..]));
+    assert_eq!(mem.cell_words(0, 0), Some(&[][..]));
+    assert_eq!(mem.width_len(1), 2);
+    assert_eq!(mem.width_len(3), 1);
+    assert_eq!(mem.width_len(0), 1);
+    assert_eq!(mem.slots.capacity_bytes(), 0);
+    assert!(mem.buckets.iter().all(|b| b.cells.capacity_bytes() == 0));
   }
 }

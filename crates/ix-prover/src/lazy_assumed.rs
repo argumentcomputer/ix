@@ -26,10 +26,11 @@
 //!    pure Lean (`Ix/IxVM/DemandTrace.lean`) for future native compilation.
 
 use aiur::{
-  Execution,
+  DemandExecution, DemandPlan, Execution,
   bytecode::{CheckedProgram, Enum, Instruction, Type},
   field::FieldBackend,
   memory::Memory,
+  query::QueryMap,
 };
 use ix_common::address::Address;
 use ixon::{
@@ -52,6 +53,61 @@ pub const AUTO_LAZY_ASSUMED_ENV: &str = "IX_LAZY_ASSUMED_AUTO";
 /// Returns `true` unless `IX_LAZY_ASSUMED_AUTO` is explicitly `"0"`.
 pub fn auto_lazy_assumed_enabled() -> bool {
   std::env::var(AUTO_LAZY_ASSUMED_ENV).ok().as_deref() != Some("0")
+}
+
+/// Env-var toggle for untrusted fast Pass-1 demand mode (native BLAKE3 /
+/// byte-stream fast paths + minimal query/ROM records). Enabled by default;
+/// set `IX_FAST_DEMAND=0` to run full eager Pass 1 (useful for A/B timing).
+pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
+
+/// Returns `true` unless `IX_FAST_DEMAND` is explicitly `"0"`.
+pub fn fast_demand_enabled() -> bool {
+  std::env::var(FAST_DEMAND_ENV).ok().as_deref() != Some("0")
+}
+
+/// Env-var toggle asserting bit-identical `needed` parity between fast Pass-1
+/// demand execution and full eager Pass 1 (`IX_VERIFY_FAST_DEMAND=1`).
+pub const VERIFY_FAST_DEMAND_ENV: &str = "IX_VERIFY_FAST_DEMAND";
+
+/// Returns `true` when `IX_VERIFY_FAST_DEMAND` is set to `"1"` or `"true"`.
+pub fn verify_fast_demand_enabled() -> bool {
+  matches!(
+    std::env::var(VERIFY_FAST_DEMAND_ENV).ok().as_deref(),
+    Some("1" | "true" | "TRUE")
+  )
+}
+
+/// Verify bit-identical parity between a fast Pass-1 demand extract and a
+/// full eager Pass-1 demand extract.
+pub fn verify_demand_parity(
+  fast: &DemandExtract,
+  eager: &DemandExtract,
+) -> Result<(), String> {
+  if fast.needed == eager.needed
+    && fast.demanded_raw == eager.demanded_raw
+    && fast.installed_count == eager.installed_count
+    && fast.final_lookups == eager.final_lookups
+    && fast.overlay_hits == eager.overlay_hits
+  {
+    return Ok(());
+  }
+  let only_fast = fast.needed.difference(&eager.needed).count();
+  let only_eager = eager.needed.difference(&fast.needed).count();
+  Err(format!(
+    "fast-demand parity mismatch: needed(fast={}, eager={}, only_fast={only_fast}, only_eager={only_eager}), \
+     demanded_raw(fast={}, eager={}), installed(fast={}, eager={}), \
+     final_lookups(fast={}, eager={}), overlay_hits(fast={}, eager={})",
+    fast.needed.len(),
+    eager.needed.len(),
+    fast.demanded_raw,
+    eager.demanded_raw,
+    fast.installed_count,
+    eager.installed_count,
+    fast.final_lookups,
+    eager.final_lookups,
+    fast.overlay_hits,
+    eager.overlay_hits,
+  ))
 }
 
 /// Decoded role-table bidirectional maps from `env.role_binding` (at most 108
@@ -141,6 +197,7 @@ pub struct FinalTrieLocator {
   enums: Vec<Enum>,
   enum_index: FxHashMap<String, usize>,
   enum_widths: Vec<usize>,
+  demand_plan: DemandPlan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -701,12 +758,25 @@ impl FinalTrieLocator {
       });
     }
 
-    Ok(Self { handles, enums, enum_index, enum_widths })
+    let mut retain_functions = Vec::with_capacity(handles.len() * 2);
+    for h in &handles {
+      retain_functions.push(h.key_find_fn);
+      retain_functions.push(h.role_find_fn);
+    }
+    let demand_plan = DemandPlan::prepare(checked, &retain_functions);
+    Ok(Self { handles, enums, enum_index, enum_widths, demand_plan })
   }
 
   /// Number of matched non-`Unit` `(KeyTrie.find?, RoleTrie.findGo)` handles.
   pub fn handle_count(&self) -> usize {
     self.handles.len()
+  }
+
+  /// Precomputed untrusted Pass-1 demand-execution plan retaining every
+  /// matched `(KeyTrie.find?, RoleTrie.findGo)` handle and its transitive
+  /// callers.
+  pub fn demand_plan(&self) -> &DemandPlan {
+    &self.demand_plan
   }
 
   fn type_width(&self, ty: &Type) -> usize {
@@ -1124,6 +1194,45 @@ impl FinalTrieLocator {
     owned: &[Address],
     record: &Execution<B>,
   ) -> DemandExtract {
+    self.extract_needed_assumed_from_tables(
+      field,
+      env,
+      roles,
+      owned,
+      &record.queries,
+      &record.memory,
+    )
+  }
+
+  /// Extract the exact closed Channel-8 allowlist from an untrusted Pass-1
+  /// [`DemandExecution`] (`needed_assumed = None`).
+  pub fn extract_needed_assumed_demand<B: FieldBackend<Word = u64>>(
+    &self,
+    field: B,
+    env: &ixon::Env,
+    roles: &RoleMaps,
+    owned: &[Address],
+    record: &DemandExecution<B>,
+  ) -> DemandExtract {
+    self.extract_needed_assumed_from_tables(
+      field,
+      env,
+      roles,
+      owned,
+      &record.queries,
+      &record.memory,
+    )
+  }
+
+  fn extract_needed_assumed_from_tables<B: FieldBackend<Word = u64>>(
+    &self,
+    field: B,
+    env: &ixon::Env,
+    roles: &RoleMaps,
+    owned: &[Address],
+    queries: &QueryMap<B>,
+    memory: &Memory<B::Element>,
+  ) -> DemandExtract {
     // Pass 1: for each active `KeyTrie.find?` handle, find its shard-wide
     // immutable `FinalTrie` pointer (highest total `KeyTrie.find?` multiplicity).
     let mut active_handles: Vec<(usize, Vec<B::Element>, u64)> = Vec::new();
@@ -1134,7 +1243,7 @@ impl FinalTrieLocator {
       let total_key_args = prefix_w + trie_w + key_w;
       let mut trie_totals: FxHashMap<Vec<B::Element>, u64> =
         FxHashMap::default();
-      for (args, out) in record.queries.callable_iter(handle.key_find_fn) {
+      for (args, out) in queries.callable_iter(handle.key_find_fn) {
         if args.len() != total_key_args {
           continue;
         }
@@ -1171,18 +1280,12 @@ impl FinalTrieLocator {
     for (h_idx, final_trie_words, _) in &active_handles {
       let handle = &self.handles[*h_idx];
       let final_roles_words = self
-        .extract_roles_trie_words(
-          field,
-          &record.memory,
-          handle,
-          final_trie_words,
-        )
+        .extract_roles_trie_words(field, memory, handle, final_trie_words)
         .or_else(|| {
           let mut totals: FxHashMap<Vec<B::Element>, u64> =
             FxHashMap::default();
           let off = handle.role_find_idx_width + handle.role_find_role_width;
-          for (args, out) in record.queries.callable_iter(handle.role_find_fn)
-          {
+          for (args, out) in queries.callable_iter(handle.role_find_fn) {
             if args.len() == off + handle.role_find_trie_width {
               *totals.entry(args[off..].to_vec()).or_default() +=
                 out.multiplicity;
@@ -1196,7 +1299,7 @@ impl FinalTrieLocator {
         let idx_w = handle.role_find_idx_width;
         let role_w = handle.role_find_role_width;
         let off = idx_w + role_w;
-        for (args, _) in record.queries.callable_iter(handle.role_find_fn) {
+        for (args, _) in queries.callable_iter(handle.role_find_fn) {
           if args.len() != off + handle.role_find_trie_width
             || args[off..] != final_roles[..]
           {
@@ -1204,14 +1307,14 @@ impl FinalTrieLocator {
           }
           if let Some(idx_u64) = self.decode_scalar_u64(
             field,
-            &record.memory,
+            memory,
             &handle.role_find_idx_ty,
             &args[..idx_w],
           ) && let Ok(idx_u8) = u8::try_from(idx_u64)
             && idx_u8 < 108
             && let Some(role_word) = self.decode_scalar_u64(
               field,
-              &record.memory,
+              memory,
               &handle.role_find_role_ty,
               &args[idx_w..off],
             )
@@ -1282,13 +1385,13 @@ impl FinalTrieLocator {
       let total_key_args = prefix_w + trie_w + key_w;
       let mut handle_direct_aux: FxHashMap<RootKey, u64> = FxHashMap::default();
 
-      for (args, out) in record.queries.callable_iter(handle.key_find_fn) {
+      for (args, out) in queries.callable_iter(handle.key_find_fn) {
         if args.len() != total_key_args {
           continue;
         }
         if self.option_is_some(
           field,
-          &record.memory,
+          memory,
           &handle.key_find_result_ty,
           &out.output,
         ) != Some(true)
@@ -1302,7 +1405,7 @@ impl FinalTrieLocator {
         }
         let Some(key) = self.decode_key(
           field,
-          &record.memory,
+          memory,
           &handle.key_find_key_ty,
           &args[prefix_w + trie_w..],
           role_map,
@@ -3396,5 +3499,71 @@ mod tests {
       !extracted.needed.contains(&addr_unit_only),
       "filtered KeyTrie Unit pair must not pollute needed set"
     );
+
+    let hints = program.prepare_hints(&[]).unwrap();
+    let demand_rec = hints
+      .execute_demand("IxVM::verify_claim", vec![], locator.demand_plan())
+      .unwrap();
+    assert_eq!(demand_rec.output, record.output);
+    let fast_extracted = locator.extract_needed_assumed_demand(
+      program.field(),
+      &env,
+      &roles,
+      &[],
+      &demand_rec,
+    );
+    verify_demand_parity(&fast_extracted, &extracted).unwrap();
+  }
+
+  #[test]
+  fn fast_demand_matches_full_eager_needed_set_bit_identically() {
+    let addr_used: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
+    let addr_unused: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(65));
+    let addr_aux_base: [u8; 32] =
+      std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
+    let addr_role_nat_add: [u8; 32] = [0xAA; 32];
+
+    let program =
+      synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
+    let locator = FinalTrieLocator::locate(&program).expect("locator");
+    let hints = program.prepare_hints(&[]).unwrap();
+
+    let eager_rec = hints.execute("IxVM::verify_claim", vec![]).unwrap();
+    let demand_rec = hints
+      .execute_demand("IxVM::verify_claim", vec![], locator.demand_plan())
+      .unwrap();
+    assert_eq!(demand_rec.output, eager_rec.output);
+
+    let mut roles = RoleMaps::default();
+    roles.addr_by_role.insert(Role::NatAdd, addr_role_nat_add);
+    roles.role_by_addr.insert(addr_role_nat_add, Role::NatAdd);
+    let env = ixon::Env::default();
+
+    let eager_ext = locator.extract_needed_assumed(
+      program.field(),
+      &env,
+      &roles,
+      &[],
+      &eager_rec,
+    );
+    let fast_ext = locator.extract_needed_assumed_demand(
+      program.field(),
+      &env,
+      &roles,
+      &[],
+      &demand_rec,
+    );
+    verify_demand_parity(&fast_ext, &eager_ext).unwrap();
+    // BytesPrim::byte_crumbs4 (fn 0) is statically no_memo (cannot reach
+    // KeyTrie.find? / RoleTrie.findGo), so demand mode retains 0 rows for it.
+    assert_eq!(demand_rec.queries.callable_rows(0), Some(0));
+
+    // Negative control: parity checker flags any divergence loudly.
+    let mut perturbed = fast_ext.clone();
+    perturbed.needed.insert(addr_unused);
+    let err = verify_demand_parity(&perturbed, &eager_ext).unwrap_err();
+    assert!(err.contains("only_fast=1"), "unexpected error: {err}");
   }
 }

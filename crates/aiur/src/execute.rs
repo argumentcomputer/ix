@@ -9,7 +9,10 @@ use crate::value::Value;
 use serde::Serialize;
 use std::fmt;
 
+pub(crate) mod demand;
 pub(crate) mod dispatch;
+
+pub use demand::{DemandExecution, DemandPlan};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct QueryInput<F = u64> {
@@ -438,6 +441,34 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
       #[cfg(feature = "function-profile")]
       None,
     )
+  }
+
+  /// Untrusted Pass-1 demand-extraction execution.
+  ///
+  /// Uses native BLAKE3 / IO byte-stream fast paths, omits proving metadata
+  /// (depths, row references, static-map and ROM multiplicity counts), and
+  /// elides / evicts non-locator query tables while preserving exact
+  /// memoization and multiplicities for every function in `plan`'s retained
+  /// closure. Returns [`DemandExecution`], which cannot be passed to STARK
+  /// proving.
+  pub fn execute_demand(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    demand::execute_demand_inner(self, entry, args, plan, None)
+  }
+
+  /// Like [`Self::execute_demand`], charging live storage to `reservation`.
+  pub fn execute_demand_reserved(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+    reservation: &crate::budget::RecordReservation,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    demand::execute_demand_inner(self, entry, args, plan, Some(reservation))
   }
 
   #[cfg(feature = "function-profile")]
