@@ -870,9 +870,13 @@ mod tests {
   -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     let log_heights = vec![6u8, 5u8];
     let (compact_cp, compact_fp) =
-      ix_prover::aggregate::compact_root_parameters(&log_heights).unwrap();
-    assert_eq!(compact_cp.log_blowup, 4);
-    assert_eq!(compact_fp.num_queries, 58);
+      ix_prover::aggregate::compact_root_parameters_for_profile(
+        &log_heights,
+        ix_prover::aggregate::CompactRootProfile::Lb2,
+      )
+      .unwrap();
+    assert_eq!(compact_cp.log_blowup, 2);
+    assert_eq!(compact_fp.num_queries, 108);
     assert_eq!(compact_fp.query_proof_of_work_bits, 28);
     assert_eq!(compact_fp.max_log_arity, 3);
     assert_eq!(compact_fp.log_final_poly_len, 4);
