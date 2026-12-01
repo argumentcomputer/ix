@@ -1422,6 +1422,15 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
               have hmultVal : batchLaneMult batch m = batch[m].multiplicity := by
                 simp [batchLaneMult, List.getElem?_eq_getElem hmb]
               have hlaneStep : weighVecLane e packed (mults.getD m 0) m = .ok opt := by
+                have hc := hchips batch[m] (List.getElem_mem hmb)
+                have hrowEq : (⟨e.orig.name, batch[m].row.values⟩ : Row F) = batch[m].row := by
+                  cases hr : batch[m].row with
+                  | mk chipName vals =>
+                      simp only [hr] at hc
+                      simp [hc]
+                have hunpackVal : unpackLaneRow e.orig.name act.numVars packed m = batch[m].row := by
+                  rw [hunpackM, List.getElem?_eq_getElem hmb]
+                  exact hrowEq
                 rw [hmultM, hmultVal]
                 unfold weighVecLane
                 dsimp only
@@ -1430,15 +1439,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                               act.premises (unpackLaneRow e.orig.name act.numVars packed m)), batch[m].multiplicity))
                   else if batch[m].multiplicity = 0 then Except.ok none
                   else Except.error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = Except.ok opt
-                rw [hunpackM, List.getElem?_eq_getElem hmb]
-                dsimp only
-                have hc := hchips batch[m] (List.getElem_mem hmb)
-                have hrowEq : (⟨e.orig.name, batch[m].row.values⟩ : Row F) = batch[m].row := by
-                  cases hr : batch[m].row with
-                  | mk chipName vals =>
-                      simp only [hr] at hc
-                      simp [hc]
-                rw [hrowEq]
+                simp only [hunpackVal]
                 unfold Grouping.Plan.weigh Grouping.Plan.inspectRow at hwOk
                 have hcr : (Activation.compile e.orig).checkRow rom batch[m].row =
                     .ok ((Activation.compile e.orig).receive batch[m].row,
@@ -1471,6 +1472,13 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
               have hmultVal : batchLaneMult batch m = 0 := by
                 simp [batchLaneMult, List.getElem?_eq_none hge]
               have hlaneStep : weighVecLane e packed (mults.getD m 0) m = .ok none := by
+                have hunpackVal : unpackLaneRow e.orig.name act.numVars packed m =
+                    ⟨e.orig.name, List.replicate act.numVars 0⟩ := by
+                  rw [hunpackM, List.getElem?_eq_none hge]
+                have hzeroAssign : (⟨e.orig.name, List.replicate act.numVars 0⟩ : Row F).assignment e.orig.numVars = 0 := by
+                  simp only [Row.assignment, Scalar.Circuit.Row.assignment]
+                  have hlt : e.orig.numVars < act.numVars := by simp [act, Activation.compile]
+                  simp [hlt]
                 rw [hmultM, hmultVal]
                 unfold weighVecLane
                 dsimp only
@@ -1479,14 +1487,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                               act.premises (unpackLaneRow e.orig.name act.numVars packed m)), (0 : Int)))
                   else if (0 : Int) = 0 then Except.ok none
                   else Except.error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = Except.ok none
-                rw [hunpackM, List.getElem?_eq_none hge]
-                dsimp only
-                have hzeroAssign : (⟨e.orig.name, List.replicate act.numVars 0⟩ : Row F).assignment e.orig.numVars = 0 := by
-                  simp only [Row.assignment, Scalar.Circuit.Row.assignment]
-                  have hlt : e.orig.numVars < act.numVars := by simp [act, Activation.compile]
-                  simp [hlt]
-                rw [hzeroAssign]
-                simp [zero_ne_one]
+                simp only [hunpackVal, hzeroAssign, zero_ne_one, ↓reduceIte]
               have hsingle : [m].mapM (fun j => weighVecLane e packed (mults.getD j 0) j) = .ok [none] :=
                 mapM_singleton_ok hlaneStep
               have happ := mapM_append_ok (fun j => weighVecLane e packed (mults.getD j 0) j)
