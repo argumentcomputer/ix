@@ -561,7 +561,7 @@ pub(crate) fn leaf_advice(
   let scope_constants = witness
     .streams
     .iter()
-    .filter(|stream| stream.channel == ixon::witness::CONSTANT_CHANNEL)
+    .filter(|stream| stream.channel == witness::CONSTANT_CHANNEL)
     .count();
   report.insert("witness_seconds".into(), json!(start.elapsed().as_secs_f64()));
   report.insert("claim_digest".into(), json!(witness.digest.hex()));

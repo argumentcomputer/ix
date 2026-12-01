@@ -1880,11 +1880,11 @@ impl Backend for Formal {
             },
           }
         } else {
-          let owned_pct = if scope_constants > 0 {
-            owned.len().saturating_mul(100) / scope_constants
-          } else {
-            100
-          };
+          let owned_pct = owned
+            .len()
+            .saturating_mul(100)
+            .checked_div(scope_constants)
+            .unwrap_or(100);
           eprintln!(
             "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
