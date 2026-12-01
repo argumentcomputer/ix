@@ -339,9 +339,9 @@ pub(crate) fn validate_parameters(
   if commitment.cap_height != 0 {
     return Err(VerifierError::Unsupported("nonzero commitment cap"));
   }
-  if fri.max_log_arity != 1 || fri.log_final_poly_len != 0 {
+  if !(1..=3).contains(&fri.max_log_arity) || fri.log_final_poly_len > 8 {
     return Err(VerifierError::Unsupported(
-      "requires binary FRI and a constant final polynomial",
+      "requires max_log_arity in 1..=3 and log_final_poly_len <= 8",
     ));
   }
   if fri.commit_proof_of_work_bits >= 64 || fri.query_proof_of_work_bits >= 64 {
@@ -350,7 +350,14 @@ pub(crate) fn validate_parameters(
   if fri.num_queries == 0 {
     return Err(VerifierError::Profile("zero FRI queries"));
   }
-  if stark_key::security::check(&commitment, &fri).is_err() {
+  const IN_CIRCUIT_SHAPE: stark_key::security::ShapeLimits =
+    stark_key::security::ShapeLimits {
+      max_log_arity: 3,
+      max_log_final_poly_len: 8,
+    };
+  if stark_key::security::check_with_shape(&commitment, &fri, IN_CIRCUIT_SHAPE)
+    .is_err()
+  {
     return Err(VerifierError::Unsupported(
       "FRI parameters below security floor",
     ));
@@ -408,6 +415,27 @@ impl<'a> VerifierPlan<'a> {
       .ok_or(VerifierError::Profile("LDE overflow"))?;
     if lde_log > Val::TWO_ADICITY || lde_log >= usize::BITS as usize {
       return Err(VerifierError::Profile("LDE exceeds field domain"));
+    }
+    let log_final_height = system
+      .config
+      .log_blowup()
+      .checked_add(fri.log_final_poly_len)
+      .ok_or(VerifierError::Profile("final FRI height overflow"))?;
+    if log_final_height > lde_log {
+      return Err(VerifierError::Profile("final FRI height exceeds LDE domain"));
+    }
+    if fri.log_final_poly_len > 0 {
+      let min_log = profile
+        .log_degrees
+        .iter()
+        .min()
+        .copied()
+        .ok_or(VerifierError::Profile("no active circuits"))?;
+      if usize::from(min_log) <= fri.log_final_poly_len {
+        return Err(VerifierError::Profile(
+          "minimum circuit height must exceed log_final_poly_len",
+        ));
+      }
     }
     if profile.envelope == Envelope::Ordinary
       && !profile.message_lengths.is_empty()
@@ -507,24 +535,39 @@ impl<'a> VerifierPlan<'a> {
         })
       })
     }))?;
-    let rounds = usize::from(max_log);
+    let rounds = shape.fri_log_arities.len();
+    let mut fri_path_depths = Vec::with_capacity(rounds);
+    let mut fri_siblings = 0usize;
+    let mut cur_log = lde_log;
+    for &log_arity in &shape.fri_log_arities {
+      cur_log = cur_log
+        .checked_sub(log_arity)
+        .ok_or(VerifierError::Profile("FRI round depth underflow"))?;
+      fri_path_depths.push(cur_log);
+      fri_siblings = fri_siblings
+        .checked_add(((1usize << log_arity) - 1) * EXTENSION_DEGREE)
+        .ok_or(VerifierError::Profile("FRI sibling overflow"))?;
+    }
     let path_bytes = sum(
       shape
         .heights
         .iter()
         .map(|h| h.iter().max().copied().unwrap_or(0))
-        .chain((0..rounds).map(|r| lde_log - r - 1)),
+        .chain(fri_path_depths),
     )?
     .checked_mul(32)
     .ok_or(VerifierError::Profile("path overflow"))?;
-    let per_query = sum([widths, path_bytes, rounds * EXTENSION_DEGREE])?;
+    let per_query = sum([widths, path_bytes, fri_siblings])?;
+    let final_poly_values = (1usize << fri.log_final_poly_len)
+      .checked_mul(EXTENSION_DEGREE)
+      .ok_or(VerifierError::Profile("final poly overflow"))?;
     let proof_values = sum([
       4 * EXTENSION_DEGREE,
       96,
       ood,
       shape.log_degrees.len().saturating_mul(EXTENSION_DEGREE),
       rounds * 33,
-      1 + EXTENSION_DEGREE,
+      1 + final_poly_values,
       per_query
         .checked_mul(fri.num_queries)
         .ok_or(VerifierError::Profile("query overflow"))?,
@@ -672,8 +715,30 @@ impl<'a> VerifierPlan<'a> {
     schema: Statement<StatementSlot>,
     options: ImplementationOptions,
   ) -> Result<(Circuit<Val>, VerifierInputs), VerifierError> {
+    self.build_with_backend(schema, options, false)
+  }
+
+  /// Build the verifier circuit using the native 16-row `Blake3Air` hash
+  /// backend directly when `options.compact_blake3` is enabled.
+  pub fn build_with_blake3_air(
+    &self,
+    schema: Statement<StatementSlot>,
+    options: ImplementationOptions,
+  ) -> Result<(Circuit<Val>, VerifierInputs), VerifierError> {
+    self.build_with_backend(schema, options, options.compact_blake3)
+  }
+
+  fn build_with_backend(
+    &self,
+    schema: Statement<StatementSlot>,
+    options: ImplementationOptions,
+    blake3_air: bool,
+  ) -> Result<(Circuit<Val>, VerifierInputs), VerifierError> {
     self.check_statement(&schema)?;
     let mut b = CircuitBuilder::new();
+    if blake3_air {
+      b.enable_blake3_air();
+    }
     let mut index = 0;
     let bindings = map_statement(schema, |s| match s {
       StatementSlot::Constant(c) => StatementBinding::Constant(c),

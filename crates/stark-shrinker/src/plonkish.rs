@@ -30,7 +30,9 @@ use ix_proof_compression::{
 };
 use multi_stark::{
   batch::BatchProof,
-  config::ProofConfig,
+  cache::{CacheMode, CacheableProofConfig, ProverKeyCache},
+  config::{PcsData, ProofConfig},
+  expr::{Expr, RowOffset, Source},
   lookup::{MAX_LOOKUP_GROUP, logup_max_degree, stage2_width},
   p3_adapter::{
     domain_blake3::Blake3Domain, fri_batching::FriBatching,
@@ -53,7 +55,7 @@ use stark_key::security::{
   check_shard_htensor_cap, min_zk_log_degree_for_arity,
   proved_htensor_cap_for_profile,
 };
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 /// Plonkish `IXSTARK6\0` envelope schema version (`v2` distinguishes Plonkish
 /// compact envelopes from `v1` Aiur `.ixa` envelopes).
@@ -69,6 +71,228 @@ const PLONKISH_VK_CONTEXT: &str = "ix/stark-shrinker/plonkish/v2/vk";
 
 /// Namespace byte for Plonkish-to-multi-stark lowering (matches `FRI_NAMESPACE`).
 const PLONKISH_NAMESPACE: u8 = 107;
+
+/// Environment variable enabling persistent disk-backed [`ProverKeyCache`]
+/// reuse for Endpoint 1 Plonkish STARK setup across all recursive hops.
+///
+/// When unset or empty, Endpoint 1 falls back to `MULTI_STARK_PREPROC_CACHE_DIR`
+/// if set; explicit `cache_dir: Some(path)` arguments take precedence over both.
+pub const EP1_CACHE_DIR_ENV: &str = "IX_EP1_CACHE_DIR";
+
+/// Environment variable selecting the Endpoint 1 [`CacheMode`] (`"full"` or
+/// `"compact"` / `"no-lde"` / `"compact-no-lde"`). Falls back to
+/// `MULTI_STARK_PREPROC_CACHE_MODE` and then [`CacheMode::Full`].
+pub const EP1_CACHE_MODE_ENV: &str = "IX_EP1_CACHE_MODE";
+
+/// Domain separation context for Endpoint 1 caller-keyed prover-key cache entries.
+const EP1_CACHE_KEY_CONTEXT: &str = "ix/stark-shrinker/ep1-prover-key-cache/v1";
+
+fn resolve_ep1_cache_mode(explicit: Option<CacheMode>) -> CacheMode {
+  if let Some(mode) = explicit {
+    return mode;
+  }
+  if let Ok(val) = std::env::var(EP1_CACHE_MODE_ENV)
+    && let Some(mode) = CacheMode::from_env_str(&val)
+  {
+    return mode;
+  }
+  CacheMode::from_env()
+}
+
+fn resolve_ep1_cache(explicit: Option<&Path>) -> Option<ProverKeyCache> {
+  resolve_ep1_cache_with_mode(explicit, None)
+}
+
+fn resolve_ep1_cache_with_mode(
+  explicit: Option<&Path>,
+  explicit_mode: Option<CacheMode>,
+) -> Option<ProverKeyCache> {
+  let mode = resolve_ep1_cache_mode(explicit_mode);
+  if let Some(dir) = explicit {
+    return Some(ProverKeyCache::new(dir).with_mode(mode));
+  }
+  if let Some(val) = std::env::var_os(EP1_CACHE_DIR_ENV)
+    && !val.is_empty()
+  {
+    return Some(ProverKeyCache::new(val).with_mode(mode));
+  }
+  ProverKeyCache::from_env().map(|c| c.with_mode(mode))
+}
+
+fn hash_outer_fri_params(hasher: &mut blake3::Hasher, params: OuterFriParams) {
+  for value in [
+    params.log_blowup,
+    params.num_queries,
+    params.commit_proof_of_work_bits,
+    params.query_proof_of_work_bits,
+    params.cap_height,
+    params.max_log_arity,
+    params.log_final_poly_len,
+  ] {
+    hasher.update(&(value as u64).to_le_bytes());
+  }
+}
+
+fn hash_expr_for_cache_key(hasher: &mut blake3::Hasher, expr: &Expr<Val>) {
+  match expr {
+    Expr::Const(v) => {
+      hasher.update(&[0u8]);
+      hasher.update(&v.as_canonical_u64().to_le_bytes());
+    },
+    Expr::Var(col) => {
+      let src = match col.source {
+        Source::Preprocessed => 0u8,
+        Source::Main => 1u8,
+        Source::Stage2 => 2u8,
+      };
+      let off = match col.offset {
+        RowOffset::Current => 0u8,
+        RowOffset::Next => 1u8,
+      };
+      hasher.update(&[1u8, src, off]);
+      hasher.update(&col.index.to_le_bytes());
+    },
+    Expr::Public(i) => {
+      hasher.update(&[2u8]);
+      hasher.update(&i.to_le_bytes());
+    },
+    Expr::IsFirstRow => {
+      hasher.update(&[3u8]);
+    },
+    Expr::IsLastRow => {
+      hasher.update(&[4u8]);
+    },
+    Expr::IsTransition => {
+      hasher.update(&[5u8]);
+    },
+    Expr::Add(a, b) => {
+      hasher.update(&[6u8]);
+      hash_expr_for_cache_key(hasher, a);
+      hash_expr_for_cache_key(hasher, b);
+    },
+    Expr::Sub(a, b) => {
+      hasher.update(&[7u8]);
+      hash_expr_for_cache_key(hasher, a);
+      hash_expr_for_cache_key(hasher, b);
+    },
+    Expr::Mul(a, b) => {
+      hasher.update(&[8u8]);
+      hash_expr_for_cache_key(hasher, a);
+      hash_expr_for_cache_key(hasher, b);
+    },
+    Expr::Neg(a) => {
+      hasher.update(&[9u8]);
+      hash_expr_for_cache_key(hasher, a);
+    },
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_hop_caller_key(
+  root_identity: &[u8; 32],
+  prev_hop: Option<(&[u8; 32], Option<&[[u8; 32]]>)>,
+  hop: u8,
+  is_final: bool,
+  mode: ShrinkMode,
+  hop_params: OuterFriParams,
+  outer_params: OuterFriParams,
+  options: PlonkishOptions,
+  schema: &ClaimSchema,
+  definitions: &[CircuitInputs<Val>],
+) -> Option<[u8; 32]> {
+  if definitions.iter().any(|d| !d.ext_constraints.is_empty()) {
+    return None;
+  }
+  let mut hasher = blake3::Hasher::new_derive_key(EP1_CACHE_KEY_CONTEXT);
+  hasher.update(root_identity);
+  match prev_hop {
+    None => {
+      hasher.update(&[0u8]);
+    },
+    Some((vk, roots)) => {
+      hasher.update(&[1u8]);
+      hasher.update(vk);
+      match roots {
+        None => {
+          hasher.update(&[0u8]);
+        },
+        Some(rs) => {
+          hasher.update(&[1u8]);
+          hasher.update(&(rs.len() as u64).to_le_bytes());
+          for r in rs {
+            hasher.update(r);
+          }
+        },
+      }
+    },
+  }
+  hasher.update(&[hop, u8::from(is_final), mode.tag(), PLONKISH_NAMESPACE]);
+  hash_outer_fri_params(&mut hasher, hop_params);
+  hash_outer_fri_params(&mut hasher, outer_params);
+  hasher.update(&(options.max_trace_height as u64).to_le_bytes());
+  hasher.update(&[
+    u8::from(options.compact_blake3),
+    u8::from(options.blake3_air),
+    u8::from(options.merge_tables),
+    u8::from(options.merge_blake3_and_tables),
+    u8::from(options.align_heights_to_fri_arity),
+    u8::from(options.cap_comp_to_b3_height),
+    u8::from(options.pack_single_circuit),
+    u8::from(options.retune_lookup_groups),
+    u8::from(options.compact_encoding),
+  ]);
+  schema.hash_into(&mut hasher);
+  hasher.update(&(definitions.len() as u64).to_le_bytes());
+  for d in definitions {
+    hasher.update(&(d.main_width as u64).to_le_bytes());
+    hasher.update(&(d.lookup_group_size as u64).to_le_bytes());
+    match &d.preprocessed {
+      None => {
+        hasher.update(&[0u8]);
+      },
+      Some(p) => {
+        hasher.update(&[1u8]);
+        hasher.update(&(p.height() as u64).to_le_bytes());
+        hasher.update(&(p.width() as u64).to_le_bytes());
+      },
+    }
+    hasher.update(&(d.constraints.len() as u64).to_le_bytes());
+    for c in &d.constraints {
+      hash_expr_for_cache_key(&mut hasher, c);
+    }
+    hasher.update(&(d.lookups.len() as u64).to_le_bytes());
+    for l in &d.lookups {
+      hash_expr_for_cache_key(&mut hasher, &l.multiplicity);
+      hasher.update(&(l.args.len() as u64).to_le_bytes());
+      for a in &l.args {
+        hash_expr_for_cache_key(&mut hasher, a);
+      }
+    }
+  }
+  Some(*hasher.finalize().as_bytes())
+}
+
+fn build_system_without_preprocessed<SC: CacheableProofConfig>(
+  config: SC,
+  definitions: Vec<CircuitInputs<Val>>,
+  cache: Option<&ProverKeyCache>,
+  caller_key: Option<&[u8]>,
+) -> (System<SC>, ProverKey<SC>)
+where
+  PcsData<SC>: 'static,
+{
+  match (cache, caller_key) {
+    (Some(cache), Some(key)) => {
+      let (sys, pk, _outcome) =
+        cache.get_or_build_without_preprocessed(config, key, || definitions);
+      (sys, pk)
+    },
+    (Some(cache), None) => {
+      cache.new_system_without_preprocessed(config, definitions)
+    },
+    (None, _) => System::new_without_preprocessed(config, definitions),
+  }
+}
 
 /// Fixed binary header size for `IXSTARK6\0` v2 (Plonkish) envelopes.
 pub const PLONKISH_HEADER_LEN: usize = 9 // magic
@@ -286,6 +510,34 @@ impl OuterFriParams {
     log_final_poly_len: 0,
   };
 
+  /// Fast 8-ary multi-arity intermediate hop profile (`lb=2, q=128, qpow=20`,
+  /// `cap=0, mla=3, lfp=8`: 142.24b Johnson, 106.78b UD, 276b conjectured).
+  /// Cuts FRI rounds and Merkle path hashing ~3-4x on `Blake3Air` intermediate
+  /// hops verified by the multi-arity in-circuit FRI verifier.
+  pub const HOP_INTERMEDIATE_FAST_MULTI_ARITY: Self = Self {
+    log_blowup: 2,
+    num_queries: 128,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
+  /// Compact 8-ary multi-arity intermediate hop profile (`lb=4, q=58, qpow=28`,
+  /// `cap=0, mla=3, lfp=8`: 141.39b Johnson, 80.90b UD, 260b conjectured).
+  /// Cuts a `2^21` intermediate proof to just 5 FRI rounds and 58 queries so
+  /// the final Endpoint 1 circuit drops to `<= 2^20`.
+  pub const HOP_INTERMEDIATE_COMPACT_MULTI_ARITY: Self = Self {
+    log_blowup: 4,
+    num_queries: 58,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 28,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
   pub const fn commitment(self) -> CommitmentParameters {
     CommitmentParameters {
       log_blowup: self.log_blowup,
@@ -375,16 +627,20 @@ impl OuterFriParams {
 pub struct PlonkishOptions {
   pub max_trace_height: usize,
   pub compact_blake3: bool,
+  /// Lower offloaded BLAKE3 calls through the native 16-row/compression
+  /// `Blake3Air` chip with a 3-byte Plonkish computation bridge instead of
+  /// the 256-row Plonkish `B3_All` custom-gate decomposition.
+  pub blake3_air: bool,
   pub merge_tables: bool,
   pub merge_blake3_and_tables: bool,
   /// Align auxiliary/tail trace heights to `max_log - k * max_log_arity` to
   /// eliminate forced low-arity FRI rounds.
   pub align_heights_to_fri_arity: bool,
-  /// When `Comp` exceeds `B3_All`'s height by <= 3x, cap `Comp` shards at
-  /// `B3_All`'s height to eliminate the tallest forced binary FRI round and
-  /// reduce `max_log` by 1 (adding at most 3 width-3 main columns).
+  /// When `Comp` exceeds the BLAKE3 height, cap `Comp` shards to the BLAKE3
+  /// height to avoid inflating wide BLAKE3 traces and eliminate forced binary
+  /// FRI rounds.
   pub cap_comp_to_b3_height: bool,
-  /// Horizontally pack all merged circuits (`Comp`, `B3_All`, `UnifiedTable`)
+  /// Horizontally pack all merged circuits (`Comp`, BLAKE3, `UnifiedTable`)
   /// into ONE single uniform-height `multi-stark` circuit (`num_circuits == 1`),
   /// yielding 1 quotient polynomial, 1 height group, and zero `acc_mask` in `v6-zk`.
   pub pack_single_circuit: bool,
@@ -397,6 +653,7 @@ impl Default for PlonkishOptions {
     Self {
       max_trace_height: 1 << 24,
       compact_blake3: true,
+      blake3_air: false,
       merge_tables: true,
       merge_blake3_and_tables: true,
       align_heights_to_fri_arity: true,
@@ -405,6 +662,15 @@ impl Default for PlonkishOptions {
       retune_lookup_groups: true,
       compact_encoding: true,
     }
+  }
+}
+
+impl PlonkishOptions {
+  /// Preset enabling the native 16-row/compression `Blake3Air` chip and 3-byte
+  /// Plonkish computation bridge alongside unified table merging and 1-circuit
+  /// horizontal packing.
+  pub fn blake3_air() -> Self {
+    Self { blake3_air: true, ..Self::default() }
   }
 }
 
@@ -519,6 +785,39 @@ fn tune_lookup_group_size(
   Ok(())
 }
 
+/// Choose a sharded computation-trace height cap so narrow `Comp` shards do not
+/// inflate wide BLAKE3 traces when horizontally packed.
+fn effective_comp_max_height(
+  est: &multi_stark::plonkish::MultiStarkLayout,
+  max_h: usize,
+) -> usize {
+  if est.custom_traces.len() == 9 {
+    // Compact B3_All: t0..t3 have identical active rows <= h0; total active rows
+    // of t0..t5 is tightly bounded around 4 * h0.
+    let h0 = est.custom_traces[0].0;
+    let b3_est = (h0.saturating_mul(4)).next_power_of_two().min(max_h);
+    if est.main_height > b3_est
+      && est.used_rows <= b3_est.saturating_mul(3)
+      && b3_est >= (1 << 18)
+    {
+      return b3_est;
+    }
+  } else if est.custom_traces.len() == multi_stark::blake3_air::NUM_CIRCUITS {
+    // Native Blake3Air (width 224) + UnifiedTable (2^18): walk power-of-two
+    // shard heights starting from `max(air_h, 2^18)` and pick the smallest cap
+    // where <= 8 narrow `Comp` shards suffice, preventing 4x-8x height jumps
+    // up to `max_h` that inflate the 224-wide `Blake3Air` trace.
+    let mut cap = est.custom_traces[0].0.max(1 << 18).min(max_h);
+    while cap < max_h {
+      if est.main_height > cap && est.used_rows <= cap.saturating_mul(8) {
+        return cap;
+      }
+      cap = cap.saturating_mul(2).min(max_h);
+    }
+  }
+  max_h
+}
+
 /// Lower a Plonkish `Circuit<Val>` into `multi-stark` circuit definitions,
 /// optionally applying vertical merging of BLAKE3 + table circuits, FRI-arity
 /// height alignment, and enforcing `v6-zk` minimum height & quotient degree.
@@ -536,6 +835,8 @@ fn lower_circuit_for_mode(
   ),
   String,
 > {
+  let circuit =
+    if options.blake3_air { circuit.with_blake3_air() } else { circuit };
   let public_count = circuit.public_values().len();
   let mut effective_max_height = options.max_trace_height;
   if options.cap_comp_to_b3_height
@@ -543,19 +844,9 @@ fn lower_circuit_for_mode(
     && options.merge_tables
     && let Ok(layout_est) =
       circuit.multi_stark_layout_with_max_height(options.max_trace_height)
-    && layout_est.custom_traces.len() == 9
   {
-    // Estimate B3_All active height: t0..t3 have identical active rows <= h_0;
-    // total active rows of t0..t5 is tightly bounded by sum(h_0..h_5) / 2..sum.
-    let h0 = layout_est.custom_traces[0].0;
-    let b3_est =
-      (h0.saturating_mul(4)).next_power_of_two().min(options.max_trace_height);
-    if layout_est.main_height > b3_est
-      && layout_est.used_rows <= b3_est.saturating_mul(3)
-      && b3_est >= (1 << 18)
-    {
-      effective_max_height = b3_est;
-    }
+    effective_max_height =
+      effective_comp_max_height(&layout_est, options.max_trace_height);
   }
 
   let mut compiled = circuit
@@ -639,20 +930,26 @@ fn finalize_definitions(
   Ok(())
 }
 
-/// Guaranteed lower bound on `B3_All` active rows from a compact-BLAKE3
-/// `MultiStarkLayout`: each custom trace `t0..t5` has power-of-two padded height
-/// `h`, so its active row count is strictly `> h / 2` whenever `h > 2`.
+/// Guaranteed lower bound on the BLAKE3 trace's active rows from a lowered
+/// `MultiStarkLayout`:
+/// - For compact BLAKE3 (`9` custom traces): each `t0..t5` has power-of-two
+///   padded height `h`, so its active row count is strictly `> h / 2` for `h > 2`.
+/// - For native `Blake3Air` (`5` custom traces): `custom_traces[0].0` is the
+///   exact power-of-two height of the `Blake3Air` trace.
 fn b3_lower_bound(
   est: &multi_stark::plonkish::MultiStarkLayout,
 ) -> Option<usize> {
-  if est.custom_traces.len() != 9 {
-    return None;
+  if est.custom_traces.len() == 9 {
+    let sum: usize = est.custom_traces[..6]
+      .iter()
+      .map(|&(h, _, _)| if h <= 2 { 1 } else { h / 2 + 1 })
+      .sum();
+    Some(sum)
+  } else if est.custom_traces.len() == multi_stark::blake3_air::NUM_CIRCUITS {
+    Some(est.custom_traces[0].0)
+  } else {
+    None
   }
-  let sum: usize = est.custom_traces[..6]
-    .iter()
-    .map(|&(h, _, _)| if h <= 2 { 1 } else { h / 2 + 1 })
-    .sum();
-  Some(sum)
 }
 
 enum HopLowering {
@@ -679,6 +976,298 @@ fn intermediate_hop_params_for_height(height: usize) -> OuterFriParams {
   }
 }
 
+/// Maximum packed height for a 1-hop final Endpoint 1 `Blake3Air` circuit
+/// (`2^21` keeps both `v6` and 2x-blinded `v6-zk` LDE memory comfortably bounded).
+const BLAKE3_AIR_FINAL_MAX_HEIGHT: usize = 1 << 21;
+
+/// Target final packed height for multi-hop (`hop > 1`) `Blake3Air` chains:
+/// if a multi-hop verifier lands at `2^21` with hops remaining, insert one
+/// compact (`lb = 4, q = 58`) intermediate hop so the final circuit drops to
+/// `<= 2^20` (8x shorter than `B3_All`'s `2^23`!).
+const BLAKE3_AIR_MULTI_HOP_FINAL_MAX_HEIGHT: usize = 1 << 20;
+
+/// Maximum packed preprocessed cell count for a final `lb = 4` `Blake3Air`
+/// circuit on hops 1–2 (`256M` cells ≈ `32 GiB` preprocessed LDE at `lb = 4`).
+const BLAKE3_AIR_FINAL_MAX_PREP_CELLS: usize = 256 * 1024 * 1024;
+
+/// Maximum packed preprocessed cell count for a final `lb = 4` `Blake3Air`
+/// circuit on hop >= 3 (`300M` cells ≈ `37.5 GiB` LDE in `v6`, `<= 75 GiB` in
+/// `v6-zk`), allowing a compact `2^21` hop-3 verifier to terminate in 3 hops.
+const BLAKE3_AIR_LATE_FINAL_MAX_PREP_CELLS: usize = 300 * 1024 * 1024;
+
+/// Maximum packed height for a horizontally packed intermediate `Blake3Air` hop
+/// (`2^22` under `lb = 2` keeps both prep and main LDE `<= 35 GiB`).
+const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_HEIGHT: usize = 1 << 22;
+
+/// Maximum packed preprocessed cell count for a horizontally packed
+/// intermediate `Blake3Air` hop (`1024M` cells ≈ `32 GiB` prep LDE at `lb = 2`).
+const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS: usize = 1024 * 1024 * 1024;
+
+/// Maximum packed preprocessed cell count to use `HOP_INTERMEDIATE_COMPACT_MULTI_ARITY`
+/// (`lb = 4, q = 58, mla = 3, lfp = 8`, transparent — no 2x ZK doubling) on a
+/// `<= 2^21` packed intermediate `Blake3Air` hop (`540M` cells ≈ `67.5 GiB`
+/// prep LDE at `lb = 4`, below Hop 1's `~81 GiB` peak RSS!).
+const BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS: usize = 540 * 1024 * 1024;
+
+fn blake3_air_packed_candidate(
+  circuit: &Circuit<Val>,
+  est: &multi_stark::plonkish::MultiStarkLayout,
+  max_h: usize,
+  max_comp_shards: usize,
+  cap_comp: bool,
+) -> Option<(usize, usize, usize)> {
+  if est.custom_traces.len() != multi_stark::blake3_air::NUM_CIRCUITS {
+    return None;
+  }
+  let table_h = 1usize << 18;
+  let air_h = est.custom_traces[0].0;
+  let base_h = air_h.max(table_h);
+  let mut comp_cap = max_h;
+  if cap_comp {
+    let mut cap = base_h.min(max_h);
+    while cap < max_h {
+      if est.used_rows <= cap.saturating_mul(max_comp_shards) {
+        comp_cap = cap;
+        break;
+      }
+      cap = cap.saturating_mul(2).min(max_h);
+    }
+  }
+  let packed_est =
+    circuit.multi_stark_layout_with_max_height(comp_cap).ok()?;
+  let n_comp = packed_est.main_heights.len();
+  let comp_max_h = packed_est.main_heights.iter().copied().max().unwrap_or(0);
+  let packed_h = comp_max_h.max(base_h);
+  let packed_prep_w = n_comp
+    .saturating_mul(packed_est.preprocessed_width)
+    .saturating_add(multi_stark::blake3_air::PREP_WIDTH + 5);
+  let packed_prep_cells = packed_h.saturating_mul(packed_prep_w);
+  Some((comp_cap, packed_h, packed_prep_cells))
+}
+
+/// Select multi-arity (`mla=3, lfp=8`) intermediate FRI parameters for
+/// `Blake3Air` hops when every circuit's height exceeds `2^8` (always true for
+/// merged `Blake3Air` / `UnifiedTable` hops), falling back to binary FRI
+/// (`lfp=0`) if an unmerged fallback leaves a `2^8` byte table.
+fn blake3_air_intermediate_params(
+  definitions: &[CircuitInputs<Val>],
+  compact: bool,
+) -> OuterFriParams {
+  let min_h = definitions
+    .iter()
+    .filter_map(|d| d.preprocessed.as_ref().map(Matrix::height))
+    .min()
+    .unwrap_or(0);
+  if min_h > (1usize << 8) {
+    if compact {
+      OuterFriParams::HOP_INTERMEDIATE_COMPACT_MULTI_ARITY
+    } else {
+      OuterFriParams::HOP_INTERMEDIATE_FAST_MULTI_ARITY
+    }
+  } else if compact {
+    OuterFriParams::HOP_INTERMEDIATE_COMPACT
+  } else {
+    OuterFriParams::HOP_INTERMEDIATE_FAST
+  }
+}
+
+fn plan_blake3_air_hop(
+  circuit: Circuit<Val>,
+  options: PlonkishOptions,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hop: u8,
+) -> Result<HopLowering, String> {
+  let public_count = circuit.public_values().len();
+  let max_h = options.max_trace_height;
+  let table_h = 1usize << 18;
+  let layout_est = circuit.multi_stark_layout_with_max_height(max_h);
+
+  if layout_est.as_ref().is_ok_and(|est| est.custom_traces.is_empty()) {
+    let (compiled, definitions, schema, merged) =
+      lower_circuit_for_mode(circuit, options, mode, params)?;
+    return Ok(HopLowering::Final { compiled, definitions, schema, merged });
+  }
+
+  let final_max_h = if hop == 2 {
+    BLAKE3_AIR_MULTI_HOP_FINAL_MAX_HEIGHT
+  } else {
+    BLAKE3_AIR_FINAL_MAX_HEIGHT
+  };
+  let final_max_prep_cells = if hop >= 3 {
+    BLAKE3_AIR_LATE_FINAL_MAX_PREP_CELLS
+  } else {
+    BLAKE3_AIR_FINAL_MAX_PREP_CELLS
+  };
+
+  if let Ok(est) = &layout_est
+    && let Some((comp_cap, packed_h, packed_prep_cells)) =
+      blake3_air_packed_candidate(
+        &circuit,
+        est,
+        max_h,
+        8,
+        options.cap_comp_to_b3_height,
+      )
+    && packed_h <= max_h
+    && packed_h <= final_max_h
+    && packed_prep_cells <= final_max_prep_cells
+  {
+    let mut compiled = circuit
+      .lower_to_multi_stark_sharded(Val::from_u8(PLONKISH_NAMESPACE), comp_cap)
+      .map_err(|e| format!("hop {hop} lowering failed: {e}"))?;
+    compiled = compiled
+      .merge_table_traces(comp_cap)
+      .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
+    let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
+    let raw_defs = compiled.circuit_inputs();
+    let align_arity = if options.align_heights_to_fri_arity {
+      params.max_log_arity
+    } else {
+      1
+    };
+    let (mut definitions, merged) = MergedLayout::try_merge(
+      &compiled,
+      raw_defs,
+      PLONKISH_NAMESPACE,
+      max_h,
+      align_arity,
+      options.pack_single_circuit,
+    )?;
+    if merged.is_merged() {
+      finalize_definitions(&mut definitions, options, mode, params)?;
+      return Ok(HopLowering::Final {
+        compiled,
+        definitions,
+        schema,
+        merged: Some(merged),
+      });
+    }
+    let hop_params = blake3_air_intermediate_params(&definitions, false);
+    finalize_definitions(
+      &mut definitions,
+      options,
+      ShrinkMode::Stark128,
+      hop_params,
+    )?;
+    return Ok(HopLowering::Intermediate {
+      compiled,
+      definitions,
+      schema,
+      merged: None,
+      hop_params,
+    });
+  }
+
+  // Packed intermediate hop: collapse multi-circuit hops into 1 single circuit
+  // of height `<= 2^22` (and `<= 1024M` prep cells ≈ `<= 32 GiB` LDE at `lb=2`)
+  // using 8-ary FRI (`mla=3, lfp=8`), slashing next-hop verification work ~4x.
+  if let Ok(est) = &layout_est
+    && let Some((comp_cap, packed_h, packed_prep_cells)) =
+      blake3_air_packed_candidate(
+        &circuit,
+        est,
+        max_h,
+        12,
+        options.cap_comp_to_b3_height,
+      )
+    && packed_h <= max_h
+    && packed_h <= BLAKE3_AIR_PACK_INTERMEDIATE_MAX_HEIGHT
+    && packed_prep_cells <= BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS
+  {
+    let mut compiled = circuit
+      .lower_to_multi_stark_sharded(Val::from_u8(PLONKISH_NAMESPACE), comp_cap)
+      .map_err(|e| format!("hop {hop} lowering failed: {e}"))?;
+    compiled = compiled
+      .merge_table_traces(comp_cap)
+      .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
+    let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
+    let raw_defs = compiled.circuit_inputs();
+    let (mut definitions, merged) = MergedLayout::try_merge(
+      &compiled,
+      raw_defs,
+      PLONKISH_NAMESPACE,
+      max_h,
+      1,
+      true,
+    )?;
+    let (merged_opt, hop_params) = if merged.is_merged() {
+      let compact = packed_h <= BLAKE3_AIR_FINAL_MAX_HEIGHT
+        && packed_prep_cells <= BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS;
+      let hp = blake3_air_intermediate_params(&definitions, compact);
+      (Some(merged), hp)
+    } else {
+      (None, blake3_air_intermediate_params(&definitions, false))
+    };
+    finalize_definitions(
+      &mut definitions,
+      options,
+      ShrinkMode::Stark128,
+      hop_params,
+    )?;
+    return Ok(HopLowering::Intermediate {
+      compiled,
+      definitions,
+      schema,
+      merged: merged_opt,
+      hop_params,
+    });
+  }
+
+  // Oversized intermediate hop (e.g. Hop 1 of the 59-circuit FixedRoot):
+  // keep `Comp` shards at full `unpacked_h` (minimum shard count) and keep
+  // `Blake3Air` at its native height (no 4x horizontal-packing inflation),
+  // merge the 5 fixed tables into 1 `UnifiedTable`, align narrow `Comp` tail
+  // shards to `mla=3`, and prove under `HOP_INTERMEDIATE_FAST_MULTI_ARITY`
+  // (`lb=2, q=128, mla=3, lfp=8`).
+  let unpacked_h = if layout_est.is_ok() {
+    max_h
+  } else {
+    let air_h = circuit
+      .multi_stark_layout()
+      .ok()
+      .and_then(|est| est.custom_traces.first().map(|&(h, _, _)| h))
+      .unwrap_or(max_h);
+    max_h.max(air_h).max(table_h)
+  };
+  let mut compiled = circuit
+    .lower_to_multi_stark_sharded(Val::from_u8(PLONKISH_NAMESPACE), unpacked_h)
+    .map_err(|e| format!("hop {hop} unpacked lowering failed: {e}"))?;
+  compiled = compiled
+    .merge_table_traces(unpacked_h)
+    .map_err(|e| format!("hop {hop} unpacked table merge failed: {e}"))?;
+  let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
+  let raw_defs = compiled.circuit_inputs();
+  let align_arity = if options.align_heights_to_fri_arity {
+    OuterFriParams::HOP_INTERMEDIATE_FAST_MULTI_ARITY.max_log_arity
+  } else {
+    1
+  };
+  let (mut definitions, merged) = MergedLayout::try_merge(
+    &compiled,
+    raw_defs,
+    PLONKISH_NAMESPACE,
+    unpacked_h.max(table_h),
+    align_arity,
+    false,
+  )?;
+  let merged_opt = merged.is_merged().then_some(merged);
+  let hop_params = blake3_air_intermediate_params(&definitions, false);
+  finalize_definitions(
+    &mut definitions,
+    options,
+    ShrinkMode::Stark128,
+    hop_params,
+  )?;
+  Ok(HopLowering::Intermediate {
+    compiled,
+    definitions,
+    schema,
+    merged: merged_opt,
+    hop_params,
+  })
+}
+
 /// Deterministically decide whether `circuit` lowers directly into the final
 /// 1-circuit C2 STARK under `(options, mode, params)` or requires an
 /// in-circuit-verifiable transparent intermediate hop (`cap=0, mla=1, lfp=0`).
@@ -693,6 +1282,8 @@ fn plan_hop_lowering(
   params: OuterFriParams,
   hop: u8,
 ) -> Result<HopLowering, String> {
+  let circuit =
+    if options.blake3_air { circuit.with_blake3_air() } else { circuit };
   if !options.merge_blake3_and_tables
     || !options.merge_tables
     || hop >= MAX_PLONKISH_HOPS
@@ -700,6 +1291,9 @@ fn plan_hop_lowering(
     let (compiled, definitions, schema, merged) =
       lower_circuit_for_mode(circuit, options, mode, params)?;
     return Ok(HopLowering::Final { compiled, definitions, schema, merged });
+  }
+  if options.blake3_air {
+    return plan_blake3_air_hop(circuit, options, mode, params, hop);
   }
 
   let public_count = circuit.public_values().len();
@@ -791,20 +1385,12 @@ fn plan_hop_lowering(
     });
   }
 
-  // Circuit may fit inside `max_h`: lower once with 3x comp-cap heuristic.
+  // Circuit may fit inside `max_h`: lower once with comp-cap heuristic.
   let mut effective_max_height = max_h;
   if options.cap_comp_to_b3_height
     && let Ok(est) = &layout_est
-    && est.custom_traces.len() == 9
   {
-    let h0 = est.custom_traces[0].0;
-    let b3_est = (h0.saturating_mul(4)).next_power_of_two().min(max_h);
-    if est.main_height > b3_est
-      && est.used_rows <= b3_est.saturating_mul(3)
-      && b3_est >= (1 << 18)
-    {
-      effective_max_height = b3_est;
-    }
+    effective_max_height = effective_comp_max_height(est, max_h);
   }
   let mut compiled = circuit
     .lower_to_multi_stark_sharded(
@@ -929,6 +1515,21 @@ fn next_hop_verifier_plan<'a>(
   Ok((plan, stmt_schema, profile))
 }
 
+fn build_plan_circuit(
+  plan: &VerifierPlan<'_>,
+  schema: Statement<StatementSlot>,
+  options: PlonkishOptions,
+) -> Result<(Circuit<Val>, ix_proof_compression::fri::VerifierInputs), String> {
+  let impl_opts =
+    ImplementationOptions { compact_blake3: options.compact_blake3 };
+  if options.blake3_air {
+    plan.build_with_blake3_air(schema, impl_opts)
+  } else {
+    plan.build(schema, impl_opts)
+  }
+  .map_err(|e| format!("verifier circuit build failed: {e}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_intermediate_hop(
   compiled: MultiStarkCircuit<Val>,
@@ -941,7 +1542,10 @@ fn prove_intermediate_hop(
   options: PlonkishOptions,
   hop: u8,
   device: Option<i32>,
-) -> Result<(Circuit<Val>, Assignment<Val>), String> {
+  cache: Option<&ProverKeyCache>,
+  caller_key: Option<&[u8]>,
+) -> Result<(Circuit<Val>, Assignment<Val>, [u8; 32], Option<Vec<[u8; 32]>>), String>
+{
   hop_params.check_for_mode(ShrinkMode::Stark128, device)?;
   let claims = schema.materialize(expected_publics)?;
   let config = GoldilocksBlake3V6Config::with_device(
@@ -950,7 +1554,8 @@ fn prove_intermediate_hop(
     FriBatching::Tensor,
     device,
   );
-  let (sys, key) = System::new_without_preprocessed(config, definitions);
+  let (sys, key) =
+    build_system_without_preprocessed(config, definitions, cache, caller_key);
   let stage1 = if let Some(layout) = merged
     && layout.is_merged()
   {
@@ -992,6 +1597,9 @@ fn prove_intermediate_hop(
     .verify_multiple_claims(&refs, &proof)
     .map_err(|e| format!("hop {hop} self-verify failed: {e:?}"))?;
 
+  let sys_vk_digest = sys.vk_digest;
+  let sys_prep_roots =
+    sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
   let hop_vk = VerifierKey::new(sys);
   let (plan, stmt_schema, profile) = next_hop_verifier_plan(&hop_vk, schema)?;
   if proof.active != profile.active || proof.log_degrees != profile.log_degrees
@@ -1000,12 +1608,9 @@ fn prove_intermediate_hop(
       "hop {hop} proof profile mismatch (active/log_degrees)"
     ));
   }
-  let (next_circuit, inputs) = plan
-    .build(
-      stmt_schema,
-      ImplementationOptions { compact_blake3: options.compact_blake3 },
-    )
-    .map_err(|e| format!("hop {} circuit build failed: {e}", hop + 1))?;
+  let (next_circuit, inputs) =
+    build_plan_circuit(&plan, stmt_schema, options)
+      .map_err(|e| format!("hop {} {e}", hop + 1))?;
   let expanded = plan
     .expand_witness(ProofEnvelope::Ordinary { proof: &proof, claims: &claims })
     .map_err(|e| format!("hop {} witness expansion failed: {e}", hop + 1))?;
@@ -1025,7 +1630,7 @@ fn prove_intermediate_hop(
       hop + 1
     ));
   }
-  Ok((next_circuit, next_assignment))
+  Ok((next_circuit, next_assignment, sys_vk_digest, sys_prep_roots))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1419,6 +2024,8 @@ impl OuterSystem {
     params: OuterFriParams,
     device: Option<i32>,
     keep_prover_key: bool,
+    cache: Option<&ProverKeyCache>,
+    caller_key: Option<&[u8]>,
   ) -> Result<(Self, [u8; 32], Option<Vec<[u8; 32]>>, u16, u16), String> {
     params.check_for_mode(mode, device)?;
     match mode {
@@ -1429,8 +2036,12 @@ impl OuterSystem {
           FriBatching::Tensor,
           device,
         );
-        let (system, key) =
-          System::new_without_preprocessed(config, definitions);
+        let (system, key) = build_system_without_preprocessed(
+          config,
+          definitions,
+          cache,
+          caller_key,
+        );
         debug_assert_eq!(
           system.vk_digest,
           compute_vk_digest::<Val, ExtVal3>(&system.circuits)
@@ -1453,8 +2064,12 @@ impl OuterSystem {
           ZK_RANDOMIZER_WIDTH,
           device,
         );
-        let (system, key) =
-          System::new_without_preprocessed(config, definitions);
+        let (system, key) = build_system_without_preprocessed(
+          config,
+          definitions,
+          cache,
+          caller_key,
+        );
         debug_assert_eq!(
           system.vk_digest,
           compute_vk_digest_with_domain::<Val, ExtVal3>(
@@ -1707,6 +2322,8 @@ fn prove_lowered_plonkish(
   options: PlonkishOptions,
   hops: u8,
   device: Option<i32>,
+  cache: Option<&ProverKeyCache>,
+  caller_key: Option<&[u8]>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let trace_dimensions: Vec<(usize, usize)> = definitions
     .iter()
@@ -1714,8 +2331,15 @@ fn prove_lowered_plonkish(
     .collect();
   let publics = assignment.public_values().to_vec();
   let claims = schema.materialize(&publics)?;
-  let (mut outer, sys_vk_digest, prep_roots, rw, mld) =
-    OuterSystem::build(definitions, mode, params, device, true)?;
+  let (mut outer, sys_vk_digest, prep_roots, rw, mld) = OuterSystem::build(
+    definitions,
+    mode,
+    params,
+    device,
+    true,
+    cache,
+    caller_key,
+  )?;
   let vk_digest = compute_plonkish_vk_digest(
     mode,
     params,
@@ -1805,6 +2429,7 @@ pub fn prove_plonkish_circuit(
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let start = Instant::now();
+  let cache = resolve_ep1_cache(None);
   let (compiled, definitions, schema, merged) =
     lower_circuit_for_mode(circuit, options, mode, params)?;
   prove_lowered_plonkish(
@@ -1821,6 +2446,8 @@ pub fn prove_plonkish_circuit(
     options,
     hops,
     device,
+    cache.as_ref(),
+    None,
   )
 }
 
@@ -1843,9 +2470,18 @@ impl PlonkishCircuitVerifier {
     params: OuterFriParams,
     options: PlonkishOptions,
     hops: u8,
+    cache: Option<&ProverKeyCache>,
+    caller_key: Option<&[u8]>,
   ) -> Result<Self, String> {
-    let (outer, sys_vk_digest, prep_roots, rw, mld) =
-      OuterSystem::build(definitions, mode, params, None, false)?;
+    let (outer, sys_vk_digest, prep_roots, rw, mld) = OuterSystem::build(
+      definitions,
+      mode,
+      params,
+      None,
+      false,
+      cache,
+      caller_key,
+    )?;
     let vk_digest = compute_plonkish_vk_digest(
       mode,
       params,
@@ -1877,9 +2513,19 @@ impl PlonkishCircuitVerifier {
     options: PlonkishOptions,
     hops: u8,
   ) -> Result<Self, String> {
+    let cache = resolve_ep1_cache(None);
     let (_compiled, definitions, schema, _merged) =
       lower_circuit_for_mode(circuit, options, mode, params)?;
-    Self::from_lowered(definitions, schema, mode, params, options, hops)
+    Self::from_lowered(
+      definitions,
+      schema,
+      mode,
+      params,
+      options,
+      hops,
+      cache.as_ref(),
+      None,
+    )
   }
 
   /// Derive an independent Plonkish verifier for a normalized `FixedRoot`
@@ -1896,13 +2542,68 @@ impl PlonkishCircuitVerifier {
     params: OuterFriParams,
     options: PlonkishOptions,
   ) -> Result<Self, String> {
-    let mut circuit = layout
-      .circuit(inner_key, VerifierLimits::default())
-      .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+    Self::derive_fixed_root_with_cache(
+      inner_key, layout, mode, params, options, None,
+    )
+  }
+
+  /// Like [`Self::derive_fixed_root`], with an optional persistent
+  /// [`ProverKeyCache`] directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`]
+  /// and `MULTI_STARK_PREPROC_CACHE_DIR`).
+  pub fn derive_fixed_root_with_cache(
+    inner_key: &AiurVerifyingKey,
+    layout: &FixedRoot,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    options: PlonkishOptions,
+    cache_dir: Option<&Path>,
+  ) -> Result<Self, String> {
+    Self::derive_fixed_root_with_cache_mode(
+      inner_key, layout, mode, params, options, cache_dir, None,
+    )
+  }
+
+  /// Like [`Self::derive_fixed_root_with_cache`], with an explicit optional
+  /// [`CacheMode`] (`cache_mode` overrides [`EP1_CACHE_MODE_ENV`] and
+  /// `MULTI_STARK_PREPROC_CACHE_MODE`).
+  pub fn derive_fixed_root_with_cache_mode(
+    inner_key: &AiurVerifyingKey,
+    layout: &FixedRoot,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    options: PlonkishOptions,
+    cache_dir: Option<&Path>,
+    cache_mode: Option<CacheMode>,
+  ) -> Result<Self, String> {
+    let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
+    let root_id = layout.identity(inner_key);
+    let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
+    let mut circuit = if options.blake3_air {
+      layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
+    } else {
+      layout.circuit(inner_key, VerifierLimits::default())
+    }
+    .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
     for hop in 1..=MAX_PLONKISH_HOPS {
       match plan_hop_lowering(circuit, options, mode, params, hop)? {
-        HopLowering::Final { definitions, schema, .. } => {
+        HopLowering::Final { compiled, definitions, schema, merged } => {
+          drop(compiled);
+          drop(merged);
           check_endpoint1_outer_layout(&definitions, params)?;
+          let caller_key = cache.as_ref().and_then(|_| {
+            compute_hop_caller_key(
+              &root_id,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              true,
+              mode,
+              params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          });
           return Self::from_lowered(
             definitions,
             schema,
@@ -1910,6 +2611,8 @@ impl PlonkishCircuitVerifier {
             params,
             options,
             hop,
+            cache.as_ref(),
+            caller_key.as_ref().map(<[u8; 32]>::as_slice),
           );
         },
         HopLowering::Intermediate {
@@ -1921,28 +2624,45 @@ impl PlonkishCircuitVerifier {
         } => {
           drop(compiled);
           hop_params.check_for_mode(ShrinkMode::Stark128, None)?;
+          let caller_key = cache.as_ref().and_then(|_| {
+            compute_hop_caller_key(
+              &root_id,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              false,
+              ShrinkMode::Stark128,
+              hop_params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          });
           let config = GoldilocksBlake3V6Config::with_device(
             hop_params.commitment(),
             hop_params.fri(),
             FriBatching::Tensor,
             None,
           );
-          let (sys, key) =
-            System::new_without_preprocessed(config, definitions);
+          let (sys, key) = build_system_without_preprocessed(
+            config,
+            definitions,
+            cache.as_ref(),
+            caller_key.as_ref().map(<[u8; 32]>::as_slice),
+          );
           drop(key);
           #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
+          prev_hop = Some((
+            sys.vk_digest,
+            sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec()),
+          ));
           let hop_vk = VerifierKey::new(sys);
           let (plan, stmt_schema, _profile) =
             next_hop_verifier_plan(&hop_vk, &schema)?;
-          let (next_circuit, _inputs) = plan
-            .build(
-              stmt_schema,
-              ImplementationOptions { compact_blake3: options.compact_blake3 },
-            )
-            .map_err(|e| {
-              format!("hop {} circuit build failed: {e}", hop + 1)
-            })?;
+          let (next_circuit, _inputs) =
+            build_plan_circuit(&plan, stmt_schema, options)
+              .map_err(|e| format!("hop {} {e}", hop + 1))?;
           circuit = next_circuit;
         },
       }
@@ -2215,14 +2935,113 @@ pub fn derive_fixed_root_hop_statistics(
   params: OuterFriParams,
   options: PlonkishOptions,
 ) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
-  let mut circuit = layout
-    .circuit(inner_key, VerifierLimits::default())
-    .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+  derive_fixed_root_hop_statistics_with_cache(
+    inner_key, layout, mode, params, options, None,
+  )
+}
+
+/// Like [`derive_fixed_root_hop_statistics`], with an optional persistent
+/// [`ProverKeyCache`] directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`]
+/// and `MULTI_STARK_PREPROC_CACHE_DIR`).
+pub fn derive_fixed_root_hop_statistics_with_cache(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  cache_dir: Option<&Path>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  derive_fixed_root_hop_statistics_with_cache_mode(
+    inner_key, layout, mode, params, options, cache_dir, None,
+  )
+}
+
+/// Like [`derive_fixed_root_hop_statistics_with_cache`], with an explicit
+/// optional [`CacheMode`].
+pub fn derive_fixed_root_hop_statistics_with_cache_mode(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  cache_dir: Option<&Path>,
+  cache_mode: Option<CacheMode>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  let circuit = if options.blake3_air {
+    layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
+  } else {
+    layout.circuit(inner_key, VerifierLimits::default())
+  }
+  .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+  derive_circuit_hop_statistics_with_cache_mode(
+    circuit,
+    mode,
+    params,
+    options,
+    Some(layout.identity(inner_key)),
+    cache_dir,
+    cache_mode,
+  )
+}
+
+/// Derive per-hop circuit statistics for an arbitrary Hop-1 verifier
+/// [`Circuit<Val>`] using the same deterministic Endpoint 1 hop planner,
+/// optionally backed by [`ProverKeyCache`].
+pub fn derive_circuit_hop_statistics_with_cache(
+  circuit: Circuit<Val>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  root_identity: Option<[u8; 32]>,
+  cache_dir: Option<&Path>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  derive_circuit_hop_statistics_with_cache_mode(
+    circuit,
+    mode,
+    params,
+    options,
+    root_identity,
+    cache_dir,
+    None,
+  )
+}
+
+/// Like [`derive_circuit_hop_statistics_with_cache`], with an explicit
+/// optional [`CacheMode`].
+pub fn derive_circuit_hop_statistics_with_cache_mode(
+  mut circuit: Circuit<Val>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  root_identity: Option<[u8; 32]>,
+  cache_dir: Option<&Path>,
+  cache_mode: Option<CacheMode>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
+  let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
   let mut stats = Vec::new();
   for hop in 1..=MAX_PLONKISH_HOPS {
     match plan_hop_lowering(circuit, options, mode, params, hop)? {
-      HopLowering::Final { definitions, schema, .. } => {
+      HopLowering::Final { compiled, definitions, schema, merged } => {
+        drop(compiled);
+        drop(merged);
         check_endpoint1_outer_layout(&definitions, params)?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          root_identity.as_ref().and_then(|rid| {
+            compute_hop_caller_key(
+              rid,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              true,
+              mode,
+              params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          })
+        });
         let verifier = PlonkishCircuitVerifier::from_lowered(
           definitions,
           schema,
@@ -2230,6 +3049,8 @@ pub fn derive_fixed_root_hop_statistics(
           params,
           options,
           hop,
+          cache.as_ref(),
+          caller_key.as_ref().map(<[u8; 32]>::as_slice),
         )?;
         stats.push(verifier.outer_statistics());
         return Ok((stats, verifier));
@@ -2243,16 +3064,41 @@ pub fn derive_fixed_root_hop_statistics(
       } => {
         drop(compiled);
         hop_params.check_for_mode(ShrinkMode::Stark128, None)?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          root_identity.as_ref().and_then(|rid| {
+            compute_hop_caller_key(
+              rid,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              false,
+              ShrinkMode::Stark128,
+              hop_params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          })
+        });
         let config = GoldilocksBlake3V6Config::with_device(
           hop_params.commitment(),
           hop_params.fri(),
           FriBatching::Tensor,
           None,
         );
-        let (sys, key) = System::new_without_preprocessed(config, definitions);
+        let (sys, key) = build_system_without_preprocessed(
+          config,
+          definitions,
+          cache.as_ref(),
+          caller_key.as_ref().map(<[u8; 32]>::as_slice),
+        );
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
+        prev_hop = Some((
+          sys.vk_digest,
+          sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec()),
+        ));
         stats.push(HopStatistics::from_system(
           hop,
           false,
@@ -2264,12 +3110,9 @@ pub fn derive_fixed_root_hop_statistics(
         let hop_vk = VerifierKey::new(sys);
         let (plan, stmt_schema, _profile) =
           next_hop_verifier_plan(&hop_vk, &schema)?;
-        let (next_circuit, _inputs) = plan
-          .build(
-            stmt_schema,
-            ImplementationOptions { compact_blake3: options.compact_blake3 },
-          )
-          .map_err(|e| format!("hop {} circuit build failed: {e}", hop + 1))?;
+        let (next_circuit, _inputs) =
+          build_plan_circuit(&plan, stmt_schema, options)
+            .map_err(|e| format!("hop {} {e}", hop + 1))?;
         circuit = next_circuit;
       },
     }
@@ -2302,18 +3145,106 @@ pub fn shrink_fixed_root(
   options: PlonkishOptions,
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
+  shrink_fixed_root_with_cache(
+    inner_key,
+    layout,
+    inner_proof,
+    expected_claim,
+    mode,
+    params,
+    options,
+    device,
+    None,
+  )
+}
+
+/// Like [`shrink_fixed_root`], with an optional persistent [`ProverKeyCache`]
+/// directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`] and
+/// `MULTI_STARK_PREPROC_CACHE_DIR`) so warm runs reuse committed preprocessed
+/// LDEs and Merkle trees across every recursive hop.
+#[allow(clippy::too_many_arguments)]
+pub fn shrink_fixed_root_with_cache(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  inner_proof: &AiurBatchProof,
+  expected_claim: &[Val],
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  device: Option<i32>,
+  cache_dir: Option<&Path>,
+) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
+  shrink_fixed_root_with_cache_mode(
+    inner_key,
+    layout,
+    inner_proof,
+    expected_claim,
+    mode,
+    params,
+    options,
+    device,
+    cache_dir,
+    None,
+  )
+}
+
+/// Like [`shrink_fixed_root_with_cache`], with an explicit optional
+/// [`CacheMode`] (`CacheMode::CompactNoLde` persists only `.orig + .merkle + .meta`
+/// and recomputes LDEs on load, cutting cache disk usage ~6×).
+#[allow(clippy::too_many_arguments)]
+pub fn shrink_fixed_root_with_cache_mode(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  inner_proof: &AiurBatchProof,
+  expected_claim: &[Val],
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  device: Option<i32>,
+  cache_dir: Option<&Path>,
+  cache_mode: Option<CacheMode>,
+) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let start = Instant::now();
-  let prepared = layout
-    .prepare(inner_key, inner_proof, expected_claim, VerifierLimits::default())
-    .map_err(|e| format!("fixed root preparation failed: {e}"))?;
+  let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
+  let prepared = if options.blake3_air {
+    layout.prepare_with_blake3_air(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  } else {
+    layout.prepare(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  }
+  .map_err(|e| format!("fixed root preparation failed: {e}"))?;
   let (mut circuit, mut assignment) = prepared.into_parts();
   let inner_vk_digest = layout.identity(inner_key);
   let claim_digest = hash_publics(expected_claim);
+  let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
 
   for hop in 1..=MAX_PLONKISH_HOPS {
     match plan_hop_lowering(circuit, options, mode, params, hop)? {
       HopLowering::Final { compiled, definitions, schema, merged } => {
         check_endpoint1_outer_layout(&definitions, params)?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          compute_hop_caller_key(
+            &inner_vk_digest,
+            prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+            hop,
+            true,
+            mode,
+            params,
+            params,
+            options,
+            &schema,
+            &definitions,
+          )
+        });
         return prove_lowered_plonkish(
           start,
           compiled,
@@ -2328,6 +3259,8 @@ pub fn shrink_fixed_root(
           options,
           hop,
           device,
+          cache.as_ref(),
+          caller_key.as_ref().map(<[u8; 32]>::as_slice),
         );
       },
       HopLowering::Intermediate {
@@ -2337,18 +3270,36 @@ pub fn shrink_fixed_root(
         merged,
         hop_params,
       } => {
-        let (next_circuit, next_assignment) = prove_intermediate_hop(
-          compiled,
-          definitions,
-          &schema,
-          merged.as_ref(),
-          assignment,
-          expected_claim,
-          hop_params,
-          options,
-          hop,
-          device,
-        )?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          compute_hop_caller_key(
+            &inner_vk_digest,
+            prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+            hop,
+            false,
+            ShrinkMode::Stark128,
+            hop_params,
+            params,
+            options,
+            &schema,
+            &definitions,
+          )
+        });
+        let (next_circuit, next_assignment, sys_vk_digest, sys_prep_roots) =
+          prove_intermediate_hop(
+            compiled,
+            definitions,
+            &schema,
+            merged.as_ref(),
+            assignment,
+            expected_claim,
+            hop_params,
+            options,
+            hop,
+            device,
+            cache.as_ref(),
+            caller_key.as_ref().map(<[u8; 32]>::as_slice),
+          )?;
+        prev_hop = Some((sys_vk_digest, sys_prep_roots));
         circuit = next_circuit;
         assignment = next_assignment;
       },
@@ -2370,9 +3321,22 @@ pub fn shrink_fixed_root_1hop(
   options: PlonkishOptions,
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
-  let prepared = layout
-    .prepare(inner_key, inner_proof, expected_claim, VerifierLimits::default())
-    .map_err(|e| format!("fixed root preparation failed: {e}"))?;
+  let prepared = if options.blake3_air {
+    layout.prepare_with_blake3_air(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  } else {
+    layout.prepare(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  }
+  .map_err(|e| format!("fixed root preparation failed: {e}"))?;
   let (circuit, assignment) = prepared.into_parts();
   let inner_vk_digest = layout.identity(inner_key);
   let claim_digest = hash_publics(expected_claim);
@@ -2404,11 +3368,7 @@ pub fn shrink_single_batch_1hop(
   let plan =
     VerifierPlan::validate(inner_key, profile, VerifierLimits::default())
       .map_err(|e| format!("inner plan invalid: {e}"))?;
-  let impl_opts =
-    ImplementationOptions { compact_blake3: options.compact_blake3 };
-  let (circuit, inputs) = plan
-    .build(schema, impl_opts)
-    .map_err(|e| format!("plonkish verifier build failed: {e}"))?;
+  let (circuit, inputs) = build_plan_circuit(&plan, schema, options)?;
   let expanded = plan
     .expand_witness(ProofEnvelope::SingleBatch(inner_proof))
     .map_err(|e| format!("inner witness expansion failed: {e}"))?;
@@ -2476,12 +3436,8 @@ pub fn shrink_single_batch_2hop(
   let plan1 =
     VerifierPlan::validate(inner_key, profile, VerifierLimits::default())
       .map_err(|e| format!("hop1 inner plan invalid: {e}"))?;
-  let (circuit1, inputs1) = plan1
-    .build(
-      schema,
-      ImplementationOptions { compact_blake3: hop1_options.compact_blake3 },
-    )
-    .map_err(|e| format!("hop1 verifier build failed: {e}"))?;
+  let (circuit1, inputs1) = build_plan_circuit(&plan1, schema, hop1_options)
+    .map_err(|e| format!("hop1 {e}"))?;
   let expanded1 = plan1
     .expand_witness(ProofEnvelope::SingleBatch(inner_proof))
     .map_err(|e| format!("hop1 witness expansion failed: {e}"))?;
@@ -2504,13 +3460,15 @@ pub fn shrink_single_batch_2hop(
     hop1_params,
   )?;
   let claims1 = claim_schema1.materialize(&publics1)?;
+  let cache = resolve_ep1_cache(None);
   let config1 = GoldilocksBlake3V6Config::with_device(
     hop1_params.commitment(),
     hop1_params.fri(),
     FriBatching::Tensor,
     device,
   );
-  let (sys1, key1) = System::new_without_preprocessed(config1, defs1);
+  let (sys1, key1) =
+    build_system_without_preprocessed(config1, defs1, cache.as_ref(), None);
   let stage1 = if let Some(layout) = merged1.as_ref()
     && layout.is_merged()
   {
@@ -2589,12 +3547,9 @@ pub fn shrink_single_batch_2hop(
   let plan2 =
     VerifierPlan::validate(&hop1_vk, hop2_profile, VerifierLimits::default())
       .map_err(|e| format!("hop2 plan invalid: {e}"))?;
-  let (circuit2, inputs2) = plan2
-    .build(
-      hop2_stmt_schema,
-      ImplementationOptions { compact_blake3: hop2_options.compact_blake3 },
-    )
-    .map_err(|e| format!("hop2 circuit build failed: {e}"))?;
+  let (circuit2, inputs2) =
+    build_plan_circuit(&plan2, hop2_stmt_schema, hop2_options)
+      .map_err(|e| format!("hop2 {e}"))?;
   let expanded2 = plan2
     .expand_witness(ProofEnvelope::Ordinary {
       proof: &hop1_proof,
@@ -4362,5 +5317,428 @@ mod tests {
         out.breakdown.summary_line(),
       );
     }
+  }
+
+  #[test]
+  fn plonkish_fixed_root_blake3_air_roundtrip_and_shrinks_height() {
+    #[cfg(feature = "cuda")]
+    let _gpu_guard = gpu_test_guard();
+    let (inner_vk, fixed, inner_proof, expected) = build_fixed_root_fixture();
+
+    let outer_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 75,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    };
+    let baseline_opts = PlonkishOptions::default();
+    let air_opts = PlonkishOptions::blake3_air();
+    let inner_id = fixed.identity(&inner_vk);
+    let claim_digest = hash_publics(&expected);
+
+    let (base_stats, _) = derive_fixed_root_hop_statistics(
+      &inner_vk,
+      &fixed,
+      ShrinkMode::Stark128,
+      outer_params,
+      baseline_opts,
+    )
+    .unwrap();
+    let (air_stats, _) = derive_fixed_root_hop_statistics(
+      &inner_vk,
+      &fixed,
+      ShrinkMode::Stark128,
+      outer_params,
+      air_opts,
+    )
+    .unwrap();
+    assert_eq!(air_stats.len(), 1);
+    assert_eq!(air_stats[0].circuits.len(), 1);
+    assert!(
+      air_stats[0].circuits[0].height < base_stats[0].circuits[0].height,
+      "Blake3Air height ({}) must be strictly smaller than B3_All height ({})",
+      air_stats[0].circuits[0].height,
+      base_stats[0].circuits[0].height,
+    );
+
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let ver = PlonkishCircuitVerifier::derive_fixed_root(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+      )
+      .unwrap();
+      assert_eq!(ver.num_outer_circuits(), 1);
+      assert_eq!(ver.hops(), 1);
+
+      let (out, _) = shrink_fixed_root(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+      )
+      .unwrap();
+      assert_eq!(out.vk_digest, *ver.vk_digest());
+      assert_eq!(out.trace_dimensions.len(), 1);
+      assert_eq!(out.report.header.mode, mode);
+      assert_eq!(out.report.header.hops, 1);
+
+      let rep = ver
+        .verify_report(&out.envelope_bytes, &expected, &inner_id, &claim_digest)
+        .unwrap();
+      assert_eq!(rep.header.mode, mode);
+      assert_eq!(rep.header.hops, 1);
+
+      // Tampered public claim rejected fail-closed.
+      let wrong = [expected[0] + Val::ONE, expected[1]];
+      let wrong_digest = hash_publics(&wrong);
+      let mut reheadered =
+        PlonkishEnvelope::from_bytes(&out.envelope_bytes).unwrap();
+      reheadered.header.claim_digest = wrong_digest;
+      let err = ver
+        .verify(
+          &reheadered.to_bytes().unwrap(),
+          &wrong,
+          &inner_id,
+          &wrong_digest,
+        )
+        .unwrap_err();
+      assert!(err.contains("verification failed"), "{err}");
+
+      eprintln!(
+        "[FIXED_ROOT_BLAKE3_AIR {}] dims={:?} (vs B3_All h={}) hops={} prove={:.1}ms verify={:.2}ms env={}B ({:.1}KB)",
+        mode.cli_flag(),
+        out.trace_dimensions,
+        base_stats[0].circuits[0].height,
+        rep.header.hops,
+        out.prove_ms,
+        rep.verify_ms,
+        rep.envelope_bytes,
+        to_kib(rep.envelope_bytes),
+      );
+    }
+  }
+
+  #[test]
+  fn plonkish_fixed_root_blake3_air_prover_key_cache_cold_warm_roundtrip() {
+    #[cfg(feature = "cuda")]
+    let _gpu_guard = gpu_test_guard();
+    let (inner_vk, fixed, inner_proof, expected) = build_fixed_root_fixture();
+
+    let outer_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 75,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    };
+    let air_opts = PlonkishOptions::blake3_air();
+    let inner_id = fixed.identity(&inner_vk);
+    let claim_digest = hash_publics(&expected);
+
+    let cache_root = std::env::temp_dir().join(format!(
+      "ix-ep1-prover-key-cache-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos(),
+    ));
+    let _ = std::fs::remove_dir_all(&cache_root);
+    std::fs::create_dir_all(&cache_root).unwrap();
+
+    let snapshot_cache = |dir: &Path| -> Vec<(String, u64, std::time::SystemTime)> {
+      let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+          let entry = entry.unwrap();
+          let meta = entry.metadata().unwrap();
+          (
+            entry.file_name().to_string_lossy().into_owned(),
+            meta.len(),
+            meta.modified().unwrap(),
+          )
+        })
+        .collect();
+      entries.sort_by(|a, b| a.0.cmp(&b.0));
+      entries
+    };
+
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let mode_cache = cache_root.join(mode.protocol_name());
+      std::fs::create_dir_all(&mode_cache).unwrap();
+
+      // 1. Cold shrink populates persistent ProverKeyCache artifacts.
+      let (out_cold, _) = shrink_fixed_root_with_cache(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      let cold_files = snapshot_cache(&mode_cache);
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".meta")),
+        "cold run must persist .meta cache entry (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".merkle")),
+        "cold run must persist .merkle cache entry (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".lde")),
+        "cold run must persist .lde cache entry (got {cold_files:?})",
+      );
+
+      // 2. Warm shrink reuses the exact cached files without rewriting them.
+      let (out_warm, _) = shrink_fixed_root_with_cache(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      assert_eq!(out_warm.vk_digest, out_cold.vk_digest);
+      assert_eq!(out_warm.trace_dimensions, out_cold.trace_dimensions);
+      assert_eq!(out_warm.report.header.hops, out_cold.report.header.hops);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      // 3. Independent verifier derivation shares the exact same cache entries
+      //    and verifies both cold and warm envelopes.
+      let ver_warm = PlonkishCircuitVerifier::derive_fixed_root_with_cache(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      assert_eq!(*ver_warm.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      let rep_cold = ver_warm
+        .verify_report(
+          &out_cold.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+      let rep_warm = ver_warm
+        .verify_report(
+          &out_warm.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+      assert_eq!(rep_cold.header.shrinker_vk_digest, out_cold.vk_digest);
+      assert_eq!(rep_warm.header.shrinker_vk_digest, out_cold.vk_digest);
+
+      // 4. Hop statistics derivation also hits the exact same cache entry.
+      let (stats, ver_stats) = derive_fixed_root_hop_statistics_with_cache(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      assert_eq!(stats.len(), 1);
+      assert_eq!(*ver_stats.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      eprintln!(
+        "[FIXED_ROOT_BLAKE3_AIR_CACHE {}] cold={:.1}ms warm={:.1}ms files={} vk={}",
+        mode.cli_flag(),
+        out_cold.prove_ms,
+        out_warm.prove_ms,
+        cold_files.len(),
+        blake3::Hash::from_bytes(out_cold.vk_digest).to_hex(),
+      );
+    }
+
+    let _ = std::fs::remove_dir_all(&cache_root);
+  }
+
+  #[test]
+  fn plonkish_fixed_root_blake3_air_compact_no_lde_cache_roundtrip() {
+    #[cfg(feature = "cuda")]
+    let _gpu_guard = gpu_test_guard();
+    let (inner_vk, fixed, inner_proof, expected) = build_fixed_root_fixture();
+
+    let outer_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 75,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    };
+    let air_opts = PlonkishOptions::blake3_air();
+    let inner_id = fixed.identity(&inner_vk);
+    let claim_digest = hash_publics(&expected);
+
+    let cache_root = std::env::temp_dir().join(format!(
+      "ix-ep1-compact-cache-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos(),
+    ));
+    let _ = std::fs::remove_dir_all(&cache_root);
+    std::fs::create_dir_all(&cache_root).unwrap();
+
+    let snapshot_cache =
+      |dir: &Path| -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+          .unwrap()
+          .map(|entry| {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            (
+              entry.file_name().to_string_lossy().into_owned(),
+              meta.len(),
+              meta.modified().unwrap(),
+            )
+          })
+          .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries
+      };
+
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let mode_cache = cache_root.join(mode.protocol_name());
+      std::fs::create_dir_all(&mode_cache).unwrap();
+
+      let (out_cold, _) = shrink_fixed_root_with_cache_mode(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap();
+      let cold_files = snapshot_cache(&mode_cache);
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".meta")),
+        "CompactNoLde must persist .meta (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".merkle")),
+        "CompactNoLde must persist .merkle (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".orig")),
+        "CompactNoLde must persist .orig (got {cold_files:?})",
+      );
+      assert!(
+        !cold_files.iter().any(|(name, _, _)| name.ends_with(".lde")),
+        "CompactNoLde must NOT persist .lde (got {cold_files:?})",
+      );
+
+      let (out_warm, _) = shrink_fixed_root_with_cache_mode(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap();
+      assert_eq!(out_warm.vk_digest, out_cold.vk_digest);
+      assert_eq!(out_warm.trace_dimensions, out_cold.trace_dimensions);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      let ver_warm = PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+        Some(&mode_cache),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap();
+      assert_eq!(*ver_warm.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      ver_warm
+        .verify_report(
+          &out_cold.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+      ver_warm
+        .verify_report(
+          &out_warm.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+
+      let (stats, ver_stats) =
+        derive_fixed_root_hop_statistics_with_cache_mode(
+          &inner_vk,
+          &fixed,
+          mode,
+          outer_params,
+          air_opts,
+          Some(&mode_cache),
+          Some(CacheMode::CompactNoLde),
+        )
+        .unwrap();
+      assert_eq!(stats.len(), 1);
+      assert_eq!(*ver_stats.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      eprintln!(
+        "[FIXED_ROOT_BLAKE3_AIR_COMPACT_CACHE {}] cold={:.1}ms warm={:.1}ms files={} vk={}",
+        mode.cli_flag(),
+        out_cold.prove_ms,
+        out_warm.prove_ms,
+        cold_files.len(),
+        blake3::Hash::from_bytes(out_cold.vk_digest).to_hex(),
+      );
+    }
+
+    let _ = std::fs::remove_dir_all(&cache_root);
   }
 }

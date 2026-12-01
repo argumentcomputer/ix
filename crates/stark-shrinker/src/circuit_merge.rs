@@ -28,10 +28,17 @@ use multi_stark::{
   system::CircuitInputs,
   types::Val,
 };
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
+
+/// Row block size for parallel matrix packing and trace assembly.
+const PAR_ROW_BLOCK: usize = 4096;
 
 const B3_MAIN_WIDTHS: [usize; 6] = [32, 40, 32, 40, 12, 4];
 const B3_PREP_WIDTHS: [usize; 6] = [14, 14, 14, 14, 8, 18];
 const B3_TABLE_PREPS: [(usize, usize); 3] = [(65536, 3), (512, 4), (256, 1)];
+const BLAKE3_AIR_TABLE_PREPS: [(usize, usize); 4] =
+  [(65536, 3), (65536, 4), (65536, 4), (256, 1)];
 
 /// Private table IDs on channel `(ns, 2, table_id, c0, c1, c2)` used exclusively
 /// by `B3_All` and `UnifiedTable`. Validated fail-closed to be strictly greater
@@ -155,29 +162,58 @@ pub fn compact_blake3_structure_digest(
   *hasher.finalize().as_bytes()
 }
 
+#[derive(Clone, Debug)]
+enum MergeKind {
+  Unmerged,
+  CompactB3 { b3_active_rows: [usize; 6] },
+  Blake3Air,
+}
+
 /// Plan describing how the original `MultiStarkCircuit` traces map into the
-/// merged layout (`Comp_0..Comp_{m-1}`, `B3_All`, `UnifiedTable`), including
-/// optional FRI-arity height alignment padding.
+/// merged layout (`Comp_0..Comp_{m-1}`, `B3_All` or `Blake3Air`, `UnifiedTable`),
+/// including optional FRI-arity height alignment padding.
 #[derive(Clone, Debug)]
 pub struct MergedLayout {
   num_main: usize,
-  merged: bool,
+  kind: MergeKind,
   byte_table_index: usize,
   byte_table_rows: usize,
   b3_start_index: usize,
-  b3_active_rows: [usize; 6],
   b3_height: usize,
   table_height: usize,
   /// Final padded height of each output circuit (after optional FRI-arity
   /// height alignment).
   aligned_heights: Vec<usize>,
-  /// When true, all circuits (`Comp_0..Comp_{m-1}`, `B3_All`, `UnifiedTable`)
+  /// When true, all circuits (`Comp_0..Comp_{m-1}`, BLAKE3, `UnifiedTable`)
   /// are horizontally packed into ONE single circuit (`num_circuits == 1`) of
   /// height `packed_height`!
   packed_single: bool,
   packed_height: usize,
   packed_main_width: usize,
   packed_main_offsets: Vec<usize>,
+}
+
+impl MergedLayout {
+  fn unmerged(num_main: usize, definitions: &[CircuitInputs<Val>]) -> Self {
+    let aligned_heights = definitions
+      .iter()
+      .map(|d| d.preprocessed.as_ref().map_or(0, Matrix::height))
+      .collect();
+    Self {
+      num_main,
+      kind: MergeKind::Unmerged,
+      byte_table_index: 0,
+      byte_table_rows: 0,
+      b3_start_index: 0,
+      b3_height: 0,
+      table_height: 0,
+      aligned_heights,
+      packed_single: false,
+      packed_height: 0,
+      packed_main_width: 0,
+      packed_main_offsets: Vec::new(),
+    }
+  }
 }
 
 /// Compute the smallest power-of-two height `>= height` whose `log2` is
@@ -212,31 +248,21 @@ impl MergedLayout {
     align_arity: usize,
     pack_single_circuit: bool,
   ) -> Result<(Vec<CircuitInputs<Val>>, Self), String> {
+    if compiled.is_blake3_air() {
+      return Self::try_merge_blake3_air(
+        compiled,
+        definitions,
+        namespace,
+        max_trace_height,
+        align_arity,
+        pack_single_circuit,
+      );
+    }
     let num_main = compiled.main_heights().len();
     let expected_total = num_main + 1 + 9;
     if definitions.len() != expected_total {
-      let aligned_heights = definitions
-        .iter()
-        .map(|d| d.preprocessed.as_ref().map_or(0, Matrix::height))
-        .collect();
-      return Ok((
-        definitions,
-        Self {
-          num_main,
-          merged: false,
-          byte_table_index: 0,
-          byte_table_rows: 0,
-          b3_start_index: 0,
-          b3_active_rows: [0; 6],
-          b3_height: 0,
-          table_height: 0,
-          aligned_heights,
-          packed_single: false,
-          packed_height: 0,
-          packed_main_width: 0,
-          packed_main_offsets: Vec::new(),
-        },
-      ));
+      let layout = Self::unmerged(num_main, &definitions);
+      return Ok((definitions, layout));
     }
 
     let byte_idx = num_main;
@@ -333,28 +359,8 @@ impl MergedLayout {
     let table_used = byte_table_rows + 65536 + 512 + 256;
     let raw_table_height = table_used.max(2).next_power_of_two();
     if b3_height > max_trace_height || raw_table_height > max_trace_height {
-      let aligned_heights = definitions
-        .iter()
-        .map(|d| d.preprocessed.as_ref().map_or(0, Matrix::height))
-        .collect();
-      return Ok((
-        definitions,
-        Self {
-          num_main,
-          merged: false,
-          byte_table_index: 0,
-          byte_table_rows: 0,
-          b3_start_index: 0,
-          b3_active_rows: [0; 6],
-          b3_height: 0,
-          table_height: 0,
-          aligned_heights,
-          packed_single: false,
-          packed_height: 0,
-          packed_main_width: 0,
-          packed_main_offsets: Vec::new(),
-        },
-      ));
+      let layout = Self::unmerged(num_main, &definitions);
+      return Ok((definitions, layout));
     }
 
     // Compute max_log across computation shards + B3_All + UnifiedTable.
@@ -427,11 +433,10 @@ impl MergedLayout {
         vec![packed_def],
         Self {
           num_main,
-          merged: true,
+          kind: MergeKind::CompactB3 { b3_active_rows },
           byte_table_index: byte_idx,
           byte_table_rows,
           b3_start_index: b3_start,
-          b3_active_rows,
           b3_height,
           table_height,
           aligned_heights,
@@ -447,11 +452,10 @@ impl MergedLayout {
       definitions,
       Self {
         num_main,
-        merged: true,
+        kind: MergeKind::CompactB3 { b3_active_rows },
         byte_table_index: byte_idx,
         byte_table_rows,
         b3_start_index: b3_start,
-        b3_active_rows,
         b3_height,
         table_height,
         aligned_heights,
@@ -463,8 +467,199 @@ impl MergedLayout {
     ))
   }
 
+  fn try_merge_blake3_air(
+    compiled: &MultiStarkCircuit<Val>,
+    mut definitions: Vec<CircuitInputs<Val>>,
+    namespace: u8,
+    max_trace_height: usize,
+    align_arity: usize,
+    pack_single_circuit: bool,
+  ) -> Result<(Vec<CircuitInputs<Val>>, Self), String> {
+    let num_main = compiled.main_heights().len();
+    let expected_total = num_main + 1 + multi_stark::blake3_air::NUM_CIRCUITS;
+    if definitions.len() != expected_total {
+      let layout = Self::unmerged(num_main, &definitions);
+      return Ok((definitions, layout));
+    }
+
+    let byte_idx = num_main;
+    let air_idx = num_main + 1;
+
+    // Validate merged ByteGadgets table shape fail-closed.
+    let byte_prep = definitions[byte_idx]
+      .preprocessed
+      .as_ref()
+      .ok_or("expected preprocessed matrix on merged ByteGadgets table")?;
+    if definitions[byte_idx].main_width != 1 || byte_prep.width() != 4 {
+      return Err(format!(
+        "unexpected ByteGadgets table shape (main={}, prep={})",
+        definitions[byte_idx].main_width,
+        byte_prep.width()
+      ));
+    }
+    let byte_table_rows = byte_prep.height();
+    for r in 0..byte_table_rows {
+      let tid = byte_prep.values[r * 4].as_canonical_u64();
+      if tid >= TID_B3_XOR as u64 {
+        return Err(format!(
+          "ByteGadgets table_id {tid} collides with reserved BLAKE3 table IDs (>= {TID_B3_XOR})"
+        ));
+      }
+    }
+
+    // Validate Blake3Air shape and wrap-around safety (last preprocessed row == 0).
+    let air_prep = definitions[air_idx]
+      .preprocessed
+      .as_ref()
+      .ok_or("missing preprocessed matrix on Blake3Air trace")?;
+    if definitions[air_idx].main_width != multi_stark::blake3_air::MAIN_WIDTH
+      || air_prep.width() != multi_stark::blake3_air::PREP_WIDTH
+    {
+      return Err(format!(
+        "unexpected Blake3Air shape (main={}, prep={})",
+        definitions[air_idx].main_width,
+        air_prep.width()
+      ));
+    }
+    let air_height = air_prep.height();
+    let air_pw = air_prep.width();
+    if air_height == 0
+      || air_prep.values[(air_height - 1) * air_pw..air_height * air_pw]
+        .iter()
+        .any(|&v| v != Val::ZERO)
+    {
+      return Err(
+        "Blake3Air last preprocessed row must be zero for wrap-around safety"
+          .into(),
+      );
+    }
+
+    for (ti, &(exp_h, exp_w)) in BLAKE3_AIR_TABLE_PREPS.iter().enumerate() {
+      let def = &definitions[air_idx + 1 + ti];
+      let prep = def
+        .preprocessed
+        .as_ref()
+        .ok_or("missing preprocessed matrix on Blake3Air table")?;
+      if def.main_width != 1 || prep.height() != exp_h || prep.width() != exp_w
+      {
+        return Err(format!(
+          "unexpected Blake3Air table {ti} shape (main={}, h={}, w={})",
+          def.main_width,
+          prep.height(),
+          prep.width()
+        ));
+      }
+    }
+
+    let table_used = byte_table_rows
+      + BLAKE3_AIR_TABLE_PREPS.iter().map(|&(h, _)| h).sum::<usize>();
+    let raw_table_height = table_used.max(2).next_power_of_two();
+    if air_height > max_trace_height || raw_table_height > max_trace_height {
+      let layout = Self::unmerged(num_main, &definitions);
+      return Ok((definitions, layout));
+    }
+
+    let max_comp_h = definitions[..num_main]
+      .iter()
+      .map(|d| d.preprocessed.as_ref().map_or(0, Matrix::height))
+      .max()
+      .unwrap_or(0);
+    let max_h = max_comp_h.max(air_height).max(raw_table_height);
+    let max_log = max_h.ilog2() as usize;
+
+    let table_height = if align_arity > 1 {
+      align_height_for_arity(raw_table_height, max_log, align_arity)
+        .min(max_trace_height)
+    } else {
+      raw_table_height
+    };
+
+    let ns_val = Val::from_u8(namespace);
+    let table_prep = build_blake3_air_unified_table_preprocessed(
+      definitions[byte_idx].preprocessed.as_ref().unwrap(),
+      &definitions[air_idx + 1..air_idx + 5],
+      table_height,
+    )?;
+    let table_def =
+      build_blake3_air_unified_table_circuit(ns_val, table_prep);
+
+    // Move `Blake3Air` out without cloning its preprocessed matrix, and drop
+    // the 5 unmerged table definitions immediately.
+    let mut tail = definitions.split_off(num_main);
+    let mut air_def = tail.swap_remove(1);
+    drop(tail);
+    rewrite_blake3_air_table_lookups(&mut air_def, ns_val)?;
+
+    // Keep computation shards `0..num_main`, replace auxiliary circuits with `[Blake3Air, UnifiedTable]`.
+    definitions.push(air_def);
+    definitions.push(table_def);
+
+    if align_arity > 1 {
+      for def in &mut definitions[..num_main] {
+        if let Some(prep) = def.preprocessed.as_mut() {
+          let cur_h = prep.height();
+          let target_h = align_height_for_arity(cur_h, max_log, align_arity)
+            .min(max_trace_height);
+          if target_h > cur_h && def.main_width <= 4 {
+            let w = prep.width();
+            prep.values.resize(target_h * w, Val::ZERO);
+          }
+        }
+      }
+    }
+
+    let aligned_heights: Vec<usize> = definitions
+      .iter()
+      .map(|d| d.preprocessed.as_ref().map_or(0, Matrix::height))
+      .collect();
+
+    if pack_single_circuit && definitions.len() > 1 {
+      let (packed_def, packed_height, packed_main_width, packed_main_offsets) =
+        pack_circuits_horizontally(definitions)?;
+      return Ok((
+        vec![packed_def],
+        Self {
+          num_main,
+          kind: MergeKind::Blake3Air,
+          byte_table_index: byte_idx,
+          byte_table_rows,
+          b3_start_index: air_idx,
+          b3_height: air_height,
+          table_height,
+          aligned_heights,
+          packed_single: true,
+          packed_height,
+          packed_main_width,
+          packed_main_offsets,
+        },
+      ));
+    }
+
+    Ok((
+      definitions,
+      Self {
+        num_main,
+        kind: MergeKind::Blake3Air,
+        byte_table_index: byte_idx,
+        byte_table_rows,
+        b3_start_index: air_idx,
+        b3_height: air_height,
+        table_height,
+        aligned_heights,
+        packed_single: false,
+        packed_height: 0,
+        packed_main_width: 0,
+        packed_main_offsets: Vec::new(),
+      },
+    ))
+  }
+
   pub const fn is_merged(&self) -> bool {
-    self.merged
+    !matches!(self.kind, MergeKind::Unmerged)
+  }
+
+  pub const fn is_blake3_air(&self) -> bool {
+    matches!(self.kind, MergeKind::Blake3Air)
   }
 
   pub const fn b3_height(&self) -> usize {
@@ -481,14 +676,13 @@ impl MergedLayout {
     let shards = compiled
       .trace_shards(assignment)
       .map_err(|e| format!("trace shards failed: {e}"))?;
-    if !self.merged {
+    if !self.is_merged() {
       return (0..compiled.num_circuits())
         .map(|i| shards.trace(i).map_err(|e| format!("trace {i}: {e}")))
         .collect();
     }
 
-    let mut out = Vec::with_capacity(self.num_main + 2);
-    for ci in 0..self.num_main {
+    let build_comp = |ci: usize| -> Result<RowMajorMatrix<Val>, String> {
       let mut tr =
         shards.trace(ci).map_err(|e| format!("comp trace {ci}: {e}"))?;
       let target_h = self.aligned_heights[ci];
@@ -496,53 +690,22 @@ impl MergedLayout {
         let w = tr.width();
         tr.values.resize(target_h * w, Val::ZERO);
       }
-      out.push(tr);
-    }
+      Ok(tr)
+    };
+    #[cfg(feature = "parallel")]
+    let mut out = if self.num_main > 1 {
+      (0..self.num_main)
+        .into_par_iter()
+        .map(build_comp)
+        .collect::<Result<Vec<_>, String>>()?
+    } else {
+      (0..self.num_main).map(build_comp).collect::<Result<Vec<_>, String>>()?
+    };
+    #[cfg(not(feature = "parallel"))]
+    let mut out =
+      (0..self.num_main).map(build_comp).collect::<Result<Vec<_>, String>>()?;
+    out.reserve(2);
 
-    // Build B3_All main trace (height = b3_height, width = 40).
-    let mut b3_vals = vec![Val::ZERO; self.b3_height * 40];
-    let mut dst_row = 0usize;
-    for (t, (&expected_w, &active)) in
-      B3_MAIN_WIDTHS.iter().zip(self.b3_active_rows.iter()).enumerate()
-    {
-      let tr = shards
-        .trace(self.b3_start_index + t)
-        .map_err(|e| format!("b3 trace t{t}: {e}"))?;
-      let src_w = tr.width();
-      debug_assert_eq!(src_w, expected_w);
-      for r in active..tr.height() {
-        let row = &tr.values[r * src_w..(r + 1) * src_w];
-        if row.iter().any(|&v| v != Val::ZERO) {
-          return Err(format!(
-            "b3 trace t{t} has nonzero witness value on inactive row {r}"
-          ));
-        }
-      }
-      for r in 0..active {
-        let src = &tr.values[r * src_w..(r + 1) * src_w];
-        let dst = &mut b3_vals[(dst_row + r) * 40..(dst_row + r + 1) * 40];
-        match t {
-          0..=3 => {
-            dst[..src_w].copy_from_slice(src);
-          },
-          4 => {
-            dst[12..16].copy_from_slice(&src[0..4]);
-            dst[16..20].copy_from_slice(&src[4..8]);
-            dst[20..24].copy_from_slice(&src[8..12]);
-            dst[28..32].copy_from_slice(&src[8..12]);
-          },
-          5 => {
-            dst[0..4].copy_from_slice(&src[0..4]);
-          },
-          _ => unreachable!(),
-        }
-      }
-      dst_row += active;
-    }
-    out.push(RowMajorMatrix::new(b3_vals, 40));
-
-    // Build UnifiedTable main trace (height = table_height, width = 1).
-    // Padding rows beyond active table entries have multiplicity 0.
     let mut tbl_vals = vec![Val::ZERO; self.table_height];
     let mut offset = 0usize;
     let byte_tr = shards
@@ -552,34 +715,157 @@ impl MergedLayout {
     tbl_vals[offset..offset + self.byte_table_rows]
       .copy_from_slice(&byte_tr.values);
     offset += self.byte_table_rows;
-    for (ti, &(exp_h, _)) in B3_TABLE_PREPS.iter().enumerate() {
-      let tr = shards
-        .trace(self.b3_start_index + 6 + ti)
-        .map_err(|e| format!("b3 table {ti} trace: {e}"))?;
-      debug_assert_eq!(tr.height(), exp_h);
-      tbl_vals[offset..offset + exp_h].copy_from_slice(&tr.values);
-      offset += exp_h;
+
+    match &self.kind {
+      MergeKind::Unmerged => unreachable!(),
+      MergeKind::CompactB3 { b3_active_rows } => {
+        // Build B3_All main trace (height = b3_height, width = 40).
+        let mut b3_vals = vec![Val::ZERO; self.b3_height * 40];
+        let mut dst_row = 0usize;
+        for (t, (&expected_w, &active)) in
+          B3_MAIN_WIDTHS.iter().zip(b3_active_rows.iter()).enumerate()
+        {
+          let tr = shards
+            .trace(self.b3_start_index + t)
+            .map_err(|e| format!("b3 trace t{t}: {e}"))?;
+          let src_w = tr.width();
+          debug_assert_eq!(src_w, expected_w);
+          for r in active..tr.height() {
+            let row = &tr.values[r * src_w..(r + 1) * src_w];
+            if row.iter().any(|&v| v != Val::ZERO) {
+              return Err(format!(
+                "b3 trace t{t} has nonzero witness value on inactive row {r}"
+              ));
+            }
+          }
+          let dst_slice = &mut b3_vals[dst_row * 40..(dst_row + active) * 40];
+          let copy_b3_block = |(block_idx, chunk): (usize, &mut [Val])| {
+            let r0 = block_idx * PAR_ROW_BLOCK;
+            let rows = chunk.len() / 40;
+            for dr in 0..rows {
+              let r = r0 + dr;
+              let src = &tr.values[r * src_w..(r + 1) * src_w];
+              let dst = &mut chunk[dr * 40..(dr + 1) * 40];
+              match t {
+                0..=3 => {
+                  dst[..src_w].copy_from_slice(src);
+                },
+                4 => {
+                  dst[12..16].copy_from_slice(&src[0..4]);
+                  dst[16..20].copy_from_slice(&src[4..8]);
+                  dst[20..24].copy_from_slice(&src[8..12]);
+                  dst[28..32].copy_from_slice(&src[8..12]);
+                },
+                5 => {
+                  dst[0..4].copy_from_slice(&src[0..4]);
+                },
+                _ => unreachable!(),
+              }
+            }
+          };
+          #[cfg(feature = "parallel")]
+          dst_slice
+            .par_chunks_mut(PAR_ROW_BLOCK * 40)
+            .enumerate()
+            .for_each(copy_b3_block);
+          #[cfg(not(feature = "parallel"))]
+          for item in dst_slice.chunks_mut(PAR_ROW_BLOCK * 40).enumerate() {
+            copy_b3_block(item);
+          }
+          dst_row += active;
+        }
+        out.push(RowMajorMatrix::new(b3_vals, 40));
+
+        for (ti, &(exp_h, _)) in B3_TABLE_PREPS.iter().enumerate() {
+          let tr = shards
+            .trace(self.b3_start_index + 6 + ti)
+            .map_err(|e| format!("b3 table {ti} trace: {e}"))?;
+          debug_assert_eq!(tr.height(), exp_h);
+          tbl_vals[offset..offset + exp_h].copy_from_slice(&tr.values);
+          offset += exp_h;
+        }
+      },
+      MergeKind::Blake3Air => {
+        let mut air_tr = shards
+          .trace(self.b3_start_index)
+          .map_err(|e| format!("blake3 air trace: {e}"))?;
+        let target_h = self.aligned_heights[self.num_main];
+        if target_h > air_tr.height() {
+          let w = air_tr.width();
+          air_tr.values.resize(target_h * w, Val::ZERO);
+        }
+        out.push(air_tr);
+
+        for (ti, &(exp_h, _)) in BLAKE3_AIR_TABLE_PREPS.iter().enumerate() {
+          let tr = shards
+            .trace(self.b3_start_index + 1 + ti)
+            .map_err(|e| format!("blake3 air table {ti} trace: {e}"))?;
+          debug_assert_eq!(tr.height(), exp_h);
+          tbl_vals[offset..offset + exp_h].copy_from_slice(&tr.values);
+          offset += exp_h;
+        }
+      },
     }
     out.push(RowMajorMatrix::new_col(tbl_vals));
 
     if self.packed_single {
-      let mut packed =
-        vec![Val::ZERO; self.packed_height * self.packed_main_width];
-      for (tr, &col_offset) in out.iter().zip(&self.packed_main_offsets) {
-        let h = tr.height();
-        let w = tr.width();
-        debug_assert!(h <= self.packed_height);
-        for r in 0..h {
-          let src = &tr.values[r * w..(r + 1) * w];
-          let dst = &mut packed[r * self.packed_main_width + col_offset
-            ..r * self.packed_main_width + col_offset + w];
-          dst.copy_from_slice(src);
+      let packed_w = self.packed_main_width;
+      let mut packed = vec![Val::ZERO; self.packed_height * packed_w];
+      if packed_w > 0 {
+        let src_slices: Vec<(&[Val], usize, usize, usize)> = out
+          .iter()
+          .zip(&self.packed_main_offsets)
+          .map(|(tr, &col_offset)| {
+            debug_assert!(tr.height() <= self.packed_height);
+            (tr.values.as_slice(), tr.height(), tr.width(), col_offset)
+          })
+          .collect();
+        let fill_block = |(block_idx, chunk): (usize, &mut [Val])| {
+          let r0 = block_idx * PAR_ROW_BLOCK;
+          let rows = chunk.len() / packed_w;
+          for &(vals, h, w, col_offset) in &src_slices {
+            if w == 0 || r0 >= h {
+              continue;
+            }
+            let copy_end = rows.min(h - r0);
+            for dr in 0..copy_end {
+              let r = r0 + dr;
+              let src = &vals[r * w..(r + 1) * w];
+              let dst = &mut chunk
+                [dr * packed_w + col_offset..dr * packed_w + col_offset + w];
+              dst.copy_from_slice(src);
+            }
+          }
+        };
+        #[cfg(feature = "parallel")]
+        packed
+          .par_chunks_mut(PAR_ROW_BLOCK * packed_w)
+          .enumerate()
+          .for_each(fill_block);
+        #[cfg(not(feature = "parallel"))]
+        for item in packed.chunks_mut(PAR_ROW_BLOCK * packed_w).enumerate() {
+          fill_block(item);
         }
       }
-      return Ok(vec![RowMajorMatrix::new(packed, self.packed_main_width)]);
+      return Ok(vec![RowMajorMatrix::new(packed, packed_w)]);
     }
 
     Ok(out)
+  }
+}
+
+fn expr_uses_next_row(expr: &Expr<Val>) -> bool {
+  match expr {
+    Expr::Var(col) => col.offset == RowOffset::Next,
+    Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) => {
+      expr_uses_next_row(a) || expr_uses_next_row(b)
+    },
+    Expr::Neg(a) => expr_uses_next_row(a),
+    Expr::Const(_)
+    | Expr::Public(_)
+    | Expr::IsFirstRow
+    | Expr::IsLastRow
+    | Expr::IsTransition => false,
   }
 }
 
@@ -591,11 +877,6 @@ fn remap_expr(
   match expr {
     Expr::Const(v) => Ok(Expr::Const(*v)),
     Expr::Var(ColRef { source, offset, index }) => {
-      if *offset != RowOffset::Current {
-        return Err(
-          "horizontal packing requires purely row-local constraints (RowOffset::Current)".into(),
-        );
-      }
       let new_idx = match source {
         Source::Main => (*index as usize)
           .checked_add(main_offset)
@@ -613,7 +894,7 @@ fn remap_expr(
       };
       Ok(Expr::Var(ColRef {
         source: *source,
-        offset: RowOffset::Current,
+        offset: *offset,
         index: new_idx,
       }))
     },
@@ -641,9 +922,15 @@ fn remap_expr(
   }
 }
 
-/// Horizontally pack multiple purely row-local circuits into ONE single circuit
-/// of height `H = max_k h_k` (`num_circuits == 1`, single quotient polynomial,
+/// Horizontally pack multiple circuits into ONE single circuit of height
+/// `H = max_k h_k` (`num_circuits == 1`, single quotient polynomial,
 /// zero `acc_mask` in `v6-zk`, single height group, single leaf salt per batch!).
+///
+/// Sub-circuits using `RowOffset::Next` (such as `Blake3Air`) are admitted
+/// fail-closed only when they are not row-0-repeated tables (`main_width != 1`)
+/// and their last preprocessed row (`h - 1`) is identically zero, ensuring both
+/// `h - 1` and the wrap-around row `H - 1` leave all transition constraints and
+/// lookup multiplicities identically zero.
 fn pack_circuits_horizontally(
   defs: Vec<CircuitInputs<Val>>,
 ) -> Result<(CircuitInputs<Val>, usize, usize, Vec<usize>), String> {
@@ -670,6 +957,29 @@ fn pack_circuits_horizontally(
     let prep = d.preprocessed.as_ref().ok_or(
       "horizontal packing requires preprocessed matrices on every sub-circuit",
     )?;
+    let uses_next = d.constraints.iter().any(expr_uses_next_row)
+      || d.lookups.iter().any(|l| {
+        expr_uses_next_row(&l.multiplicity)
+          || l.args.iter().any(expr_uses_next_row)
+      });
+    if uses_next {
+      if d.main_width == 1 {
+        return Err(
+          "horizontal packing rejects RowOffset::Next on row-0-repeated table circuits"
+            .into(),
+        );
+      }
+      let h = prep.height();
+      let w = prep.width();
+      if h == 0
+        || prep.values[(h - 1) * w..h * w].iter().any(|&v| v != Val::ZERO)
+      {
+        return Err(
+          "horizontal packing requires an all-zero last preprocessed row on RowOffset::Next sub-circuits"
+            .into(),
+        );
+      }
+    }
     main_offsets.push(total_main_w);
     prep_offsets.push(total_prep_w);
     total_main_w += d.main_width;
@@ -677,34 +987,69 @@ fn pack_circuits_horizontally(
   }
 
   let mut packed_prep = vec![Val::ZERO; packed_height * total_prep_w];
+  if total_prep_w > 0 {
+    let prep_slices: Vec<(&[Val], usize, usize, usize, bool)> = defs
+      .iter()
+      .enumerate()
+      .map(|(idx, d)| {
+        let prep = d.preprocessed.as_ref().expect("checked preprocessed");
+        (
+          prep.values.as_slice(),
+          prep.height(),
+          prep.width(),
+          prep_offsets[idx],
+          d.main_width == 1,
+        )
+      })
+      .collect();
+    // Note: for UnifiedTable (the last circuit, main_width == 1), pad rows
+    // h..packed_height by repeating genuine row 0 (multiplicity is 0 on those
+    // rows, and repeating row 0 never introduces an invalid table entry!).
+    // For Comp, B3_All, and Blake3Air, all-zero rows keep every selector and
+    // multiplicity 0.
+    let fill_block = |(block_idx, chunk): (usize, &mut [Val])| {
+      let r0 = block_idx * PAR_ROW_BLOCK;
+      let rows = chunk.len() / total_prep_w;
+      for &(vals, h, w, p_off, repeat_row0) in &prep_slices {
+        if w == 0 {
+          continue;
+        }
+        let copy_end = rows.min(h.saturating_sub(r0));
+        for dr in 0..copy_end {
+          let r = r0 + dr;
+          let src = &vals[r * w..(r + 1) * w];
+          let dst = &mut chunk
+            [dr * total_prep_w + p_off..dr * total_prep_w + p_off + w];
+          dst.copy_from_slice(src);
+        }
+        if repeat_row0 && h > 0 && copy_end < rows {
+          let row0 = &vals[..w];
+          for dr in copy_end..rows {
+            let dst = &mut chunk
+              [dr * total_prep_w + p_off..dr * total_prep_w + p_off + w];
+            dst.copy_from_slice(row0);
+          }
+        }
+      }
+    };
+    #[cfg(feature = "parallel")]
+    packed_prep
+      .par_chunks_mut(PAR_ROW_BLOCK * total_prep_w)
+      .enumerate()
+      .for_each(fill_block);
+    #[cfg(not(feature = "parallel"))]
+    for item in packed_prep.chunks_mut(PAR_ROW_BLOCK * total_prep_w).enumerate()
+    {
+      fill_block(item);
+    }
+  }
+
   let mut packed_constraints = Vec::new();
   let mut packed_lookups = Vec::new();
 
   for (idx, d) in defs.into_iter().enumerate() {
     let m_off = main_offsets[idx];
     let p_off = prep_offsets[idx];
-    let prep = d.preprocessed.unwrap();
-    let h = prep.height();
-    let w = prep.width();
-    for r in 0..h {
-      let src = &prep.values[r * w..(r + 1) * w];
-      let dst = &mut packed_prep
-        [r * total_prep_w + p_off..r * total_prep_w + p_off + w];
-      dst.copy_from_slice(src);
-    }
-    // Note: for UnifiedTable (the last circuit, main_width == 1), pad rows
-    // h..packed_height by repeating genuine row 0 (multiplicity is 0 on those
-    // rows, and repeating row 0 never introduces an invalid table entry!).
-    // For Comp and B3_All, all-zero rows keep every selector and multiplicity 0.
-    if d.main_width == 1 && h < packed_height && w > 0 {
-      let row0 = &prep.values[..w];
-      for r in h..packed_height {
-        let dst = &mut packed_prep
-          [r * total_prep_w + p_off..r * total_prep_w + p_off + w];
-        dst.copy_from_slice(row0);
-      }
-    }
-
     for c in &d.constraints {
       packed_constraints.push(remap_expr(c, m_off, p_off)?);
     }
@@ -742,34 +1087,49 @@ fn build_b3_all_preprocessed(
     let prep = b3_defs[t].preprocessed.as_ref().unwrap();
     let sw = prep.width();
     let active = active_rows[t];
-    for r in 0..active {
-      let src = &prep.values[r * sw..(r + 1) * sw];
-      let dst = &mut vals[(dst_row + r) * W..(dst_row + r + 1) * W];
-      dst[1] = src[1];
-      if src[1] != Val::ZERO {
-        dst[0] = Val::from_usize(t);
+    let dst_slice = &mut vals[dst_row * W..(dst_row + active) * W];
+    let fill_b3_prep = |(block_idx, chunk): (usize, &mut [Val])| {
+      let r0 = block_idx * PAR_ROW_BLOCK;
+      let rows = chunk.len() / W;
+      for dr in 0..rows {
+        let r = r0 + dr;
+        let src = &prep.values[r * sw..(r + 1) * sw];
+        let dst = &mut chunk[dr * W..(dr + 1) * W];
+        dst[1] = src[1];
+        if src[1] != Val::ZERO {
+          dst[0] = Val::from_usize(t);
+        }
+        dst[14 + t] = src[0];
+        match t {
+          0..=3 => {
+            dst[2..8].copy_from_slice(&src[2..8]);
+            dst[8..14].copy_from_slice(&src[8..14]);
+          },
+          4 => {
+            dst[5..8].copy_from_slice(&src[2..5]);
+            dst[11..14].copy_from_slice(&src[5..8]);
+          },
+          5 => {
+            dst[2] = src[2];
+            dst[8] = src[3];
+            dst[3..7].copy_from_slice(&src[4..8]);
+            dst[9..13].copy_from_slice(&src[8..12]);
+            dst[20..24].copy_from_slice(&src[12..16]);
+            dst[7] = src[16];
+            dst[13] = src[17];
+          },
+          _ => unreachable!(),
+        }
       }
-      dst[14 + t] = src[0];
-      match t {
-        0..=3 => {
-          dst[2..8].copy_from_slice(&src[2..8]);
-          dst[8..14].copy_from_slice(&src[8..14]);
-        },
-        4 => {
-          dst[5..8].copy_from_slice(&src[2..5]);
-          dst[11..14].copy_from_slice(&src[5..8]);
-        },
-        5 => {
-          dst[2] = src[2];
-          dst[8] = src[3];
-          dst[3..7].copy_from_slice(&src[4..8]);
-          dst[9..13].copy_from_slice(&src[8..12]);
-          dst[20..24].copy_from_slice(&src[12..16]);
-          dst[7] = src[16];
-          dst[13] = src[17];
-        },
-        _ => unreachable!(),
-      }
+    };
+    #[cfg(feature = "parallel")]
+    dst_slice
+      .par_chunks_mut(PAR_ROW_BLOCK * W)
+      .enumerate()
+      .for_each(fill_b3_prep);
+    #[cfg(not(feature = "parallel"))]
+    for item in dst_slice.chunks_mut(PAR_ROW_BLOCK * W).enumerate() {
+      fill_b3_prep(item);
     }
     dst_row += active;
   }
@@ -974,6 +1334,106 @@ fn build_unified_table_circuit(
     preprocessed: Some(preprocessed),
     constraints: vec![],
     lookups: vec![Lookup::push(m0, vec![ns, c(2), p(0), p(1), p(2), p(3)])],
+    lookup_group_size: 1,
+    ..Default::default()
+  }
+}
+
+fn rewrite_blake3_air_table_lookups(
+  air_def: &mut CircuitInputs<Val>,
+  namespace: Val,
+) -> Result<(), String> {
+  let mut rewritten = 0usize;
+  for lk in &mut air_def.lookups {
+    if lk.args.len() >= 4
+      && matches!(lk.args[0], Expr::Const(v) if v == namespace)
+      && matches!(lk.args[1], Expr::Const(v) if v == Val::from_u8(4))
+      && matches!(lk.args[2], Expr::Const(v) if v == Val::from_u8(2))
+    {
+      let Expr::Const(tid_val) = lk.args[3] else {
+        return Err("non-constant Blake3Air table ID in lookup".into());
+      };
+      let tid = usize::try_from(tid_val.as_canonical_u64())
+        .map_err(|err| format!("Blake3Air table ID overflow: {err}"))?;
+      if tid >= BLAKE3_AIR_TABLE_PREPS.len() {
+        return Err(format!("unexpected Blake3Air table ID {tid}"));
+      }
+      let mut new_args = Vec::with_capacity(lk.args.len() - 1);
+      new_args.push(Expr::constant(namespace));
+      new_args.push(Expr::constant(Val::from_u8(2)));
+      new_args.push(Expr::constant(Val::from_usize(TID_B3_XOR + tid)));
+      new_args.extend(lk.args.drain(4..));
+      lk.args = new_args;
+      rewritten += 1;
+    }
+  }
+  if rewritten == 0 {
+    return Err("expected Blake3Air table lookups to rewrite".into());
+  }
+  Ok(())
+}
+
+fn build_blake3_air_unified_table_preprocessed(
+  byte_prep: &RowMajorMatrix<Val>,
+  air_table_defs: &[CircuitInputs<Val>],
+  table_height: usize,
+) -> Result<RowMajorMatrix<Val>, String> {
+  const W: usize = 5;
+  let mut vals = vec![Val::ZERO; table_height * W];
+  let mut offset = 0usize;
+
+  // Sub-table 0: merged ByteGadgets table ([tid, c0, c1, c2]) -> [tid, c0, c1, c2, 0].
+  for r in 0..byte_prep.height() {
+    let src = &byte_prep.values[r * 4..(r + 1) * 4];
+    let dst = &mut vals[(offset + r) * W..(offset + r + 1) * W];
+    dst[..4].copy_from_slice(src);
+  }
+  offset += byte_prep.height();
+
+  // Sub-tables 1..=4: XOR (w=3), XOR_SPLIT4 (w=4), XOR_SPLIT7 (w=4), BYTE (w=1).
+  for (ti, &(_, exp_w)) in BLAKE3_AIR_TABLE_PREPS.iter().enumerate() {
+    let prep = air_table_defs[ti]
+      .preprocessed
+      .as_ref()
+      .ok_or("missing Blake3Air table preprocessed matrix")?;
+    let tid = Val::from_usize(TID_B3_XOR + ti);
+    for r in 0..prep.height() {
+      let src = &prep.values[r * exp_w..(r + 1) * exp_w];
+      let dst = &mut vals[(offset + r) * W..(offset + r + 1) * W];
+      dst[0] = tid;
+      dst[1..1 + exp_w].copy_from_slice(src);
+    }
+    offset += prep.height();
+  }
+
+  // Padding rows repeat genuine row 0 (multiplicity is 0, never adding an invalid entry).
+  let row0 = [vals[0], vals[1], vals[2], vals[3], vals[4]];
+  for r in offset..table_height {
+    vals[r * W..(r + 1) * W].copy_from_slice(&row0);
+  }
+
+  Ok(RowMajorMatrix::new(vals, W))
+}
+
+fn build_blake3_air_unified_table_circuit(
+  namespace: Val,
+  preprocessed: RowMajorMatrix<Val>,
+) -> CircuitInputs<Val> {
+  let c = |x: usize| Expr::constant(Val::from_usize(x));
+  let m0 = Expr::main(0);
+  let p = |x: usize| Expr::preprocessed(u32::try_from(x).expect("prep col"));
+  let ns = Expr::constant(namespace);
+
+  // Single 7-argument table lookup serving BOTH ByteGadgets AND all 4 Blake3Air tables
+  // (trailing zero arguments leave LogUp Horner fingerprints invariant).
+  CircuitInputs {
+    main_width: 1,
+    preprocessed: Some(preprocessed),
+    constraints: vec![],
+    lookups: vec![Lookup::push(
+      m0,
+      vec![ns, c(2), p(0), p(1), p(2), p(3), p(4)],
+    )],
     lookup_group_size: 1,
     ..Default::default()
   }
