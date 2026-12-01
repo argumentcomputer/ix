@@ -418,6 +418,7 @@ def retuneShape (userMax : Nat) (degs : List (Nat × Nat))
       else (bestCost, bestS2, bestQ)) (initCost, initS2, initQ)
   (bestS2, bestQ)
 
+omit [Field F] [DecidableEq F] in
 /-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
 for a grouped `Layout`. -/
 def layoutRetuneShape (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
@@ -427,6 +428,7 @@ def layoutRetuneShape (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3
     (s.enable.degree, s.args.foldl (fun acc p => max acc p.degree) 0)
   retuneShape userMax ((1, recvArgDeg) :: sendDegs) blowup extDeg
 
+omit [Field F] [DecidableEq F] in
 /-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
 for an ungrouped `Chip`. -/
 def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
@@ -443,6 +445,7 @@ def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat �
     (m.enable.degree, argDeg)
   retuneShape userMax ((1, recvArgDeg) :: sendDegs ++ memDegs) blowup extDeg
 
+omit [Field F] [DecidableEq F] in
 /-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
 `extDegree = 3` for MultiSTARK v6 `ExtVal3`) already selects quotient degree
 `q ≥ 4` for `layout`. -/
