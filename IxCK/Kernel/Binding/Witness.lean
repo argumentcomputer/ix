@@ -7,7 +7,10 @@ public import IxCK.Kernel.Checker
 import IxCK.Kernel.Model.Fold
 import IxCK.Kernel.Model.Iota
 import IxCK.Kernel.Verify.Rules.Bridge
+import all IxCK.Address.Core
+import all IxCK.Ixon.Types.Kinds
 import all IxCK.Kernel.PropWhen
+import all Init.Util
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
@@ -2816,19 +2819,42 @@ theorem synthRoleTable_roundtrip :
     RoleTable.ofBytes synthRoleTable.toBytes = some synthRoleTable :=
   RoleTable.ofBytes_toBytes synthRoleTable synthRoleTable_wireWF
 
+private def isOkUnit {ε : Type} : Except ε Unit → Bool
+  | .ok () => true
+  | .error _ => false
+
+private theorem eq_ok_unit_of_isOkUnit {ε : Type} {r : Except ε Unit}
+    (h : isOkUnit r = true) : r = .ok () := by
+  cases r with
+  | ok u => cases u; rfl
+  | error _ => cases h
+
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
-theorem synthRoleTable_check : synthRoleTable.check = .ok () := by
-  decide
+theorem synthRoleTable_check : synthRoleTable.check = .ok () :=
+  eq_ok_unit_of_isOkUnit (by decide +kernel)
 
 theorem synthRoleTable_wf : synthRoleTable.wf = true := by
-  simp [RoleTable.wf, synthRoleTable_check]
+  rw [RoleTable.wf, synthRoleTable_check]
+  rfl
 
 /-! ### 2. Chunked certified kernel acceptance of `synthDecls` -/
 
 private def synthStep (env : Env .anon) (d : Declaration .anon) :
     Except (Ix.Kernel.CheckError .anon) (Env .anon) :=
   checkDecl .verified (fueledOps .verified synthFuel) synthEvidences env d
+
+private def isOkEnv {ε : Type} (expected : Env .anon) : Except ε (Env .anon) → Bool
+  | .ok e => decide (e.consts = expected.consts)
+  | .error _ => false
+
+private theorem eq_ok_of_isOkEnv {ε : Type} {expected : Env .anon} {r : Except ε (Env .anon)}
+    (h : isOkEnv expected r = true) : r = .ok expected := by
+  cases r with
+  | error _ => cases h
+  | ok e =>
+    have h' : e.consts = expected.consts := of_decide_eq_true h
+    cases e; cases expected; simp only at h'; rw [h']
 
 private theorem foldlM_append_ok {α β ε : Type} (f : β → α → Except ε β)
     {xs ys : List α} {s0 s1 s2 : β}
@@ -2839,53 +2865,53 @@ private theorem foldlM_append_ok {α β ε : Type} (f : β → α → Except ε 
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk1a_ok : chunk1a.foldlM synthStep Env.empty = .ok env1a := by
-  decide +kernel
+private theorem chunk1a_ok : chunk1a.foldlM synthStep Env.empty = .ok env1a :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk1b_ok : chunk1b.foldlM synthStep env1a = .ok env1b := by
-  decide +kernel
+private theorem chunk1b_ok : chunk1b.foldlM synthStep env1a = .ok env1b :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk2_ok : chunk2.foldlM synthStep env1b = .ok env2 := by
-  decide +kernel
+private theorem chunk2_ok : chunk2.foldlM synthStep env1b = .ok env2 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk3_ok : chunk3.foldlM synthStep env2 = .ok env3 := by
-  decide +kernel
+private theorem chunk3_ok : chunk3.foldlM synthStep env2 = .ok env3 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk4_ok : chunk4.foldlM synthStep env3 = .ok env4 := by
-  decide +kernel
+private theorem chunk4_ok : chunk4.foldlM synthStep env3 = .ok env4 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk5_ok : chunk5.foldlM synthStep env4 = .ok env5 := by
-  decide +kernel
+private theorem chunk5_ok : chunk5.foldlM synthStep env4 = .ok env5 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk6_ok : chunk6.foldlM synthStep env5 = .ok env6 := by
-  decide +kernel
+private theorem chunk6_ok : chunk6.foldlM synthStep env5 = .ok env6 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk7_ok : chunk7.foldlM synthStep env6 = .ok env7 := by
-  decide +kernel
+private theorem chunk7_ok : chunk7.foldlM synthStep env6 = .ok env7 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk8_ok : chunk8.foldlM synthStep env7 = .ok env8 := by
-  decide +kernel
+private theorem chunk8_ok : chunk8.foldlM synthStep env7 = .ok env8 :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk9_ok : chunk9.foldlM synthStep env8 = .ok synthEnv := by
-  decide +kernel
+private theorem chunk9_ok : chunk9.foldlM synthStep env8 = .ok synthEnv :=
+  eq_ok_of_isOkEnv (by decide +kernel)
 
 /-- The full 108-role synthetic stream is accepted by IxCK's `.verified` checker. -/
 theorem synthDecls_accepted :
@@ -2906,7 +2932,7 @@ set_option maxRecDepth 100000 in
 /-- Every declaration in `synthDecls` passes the install-anchor / compiler-trust kind check. -/
 theorem synthDecls_anchors_ok :
     synthDecls.all (fun d => d.anchorMismatch?.isNone) = true := by
-  decide
+  decide +kernel
 
 /-- The synthetic 108-role environment has a set-theoretic model in every `SetTheory V`. -/
 theorem synthEnv_has_model (V : Type w) [SetTheory V] :
@@ -2954,18 +2980,18 @@ private theorem envWFCheck_sound {env : Env .anon} (h : envWFCheck env = true) :
   intro c hc
   have h1 := List.all_eq_true.mp h c hc
   unfold constWFCheck at h1
-  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h1
+  simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at h1
   obtain ⟨ht1, ht2, ht3, ht4, hkind⟩ := h1
   refine ⟨ht1, ht2, ht3, ht4, ?_, ?_, ?_, ?_⟩
   · intro cv v hint heq
     subst heq
-    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hkind
+    simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at hkind
     obtain ⟨hv1, hv2, hv3, hv4⟩ := hkind
     exact ⟨hv1, hv2, hv3, hv4⟩
   · intro cv mI rP rules heq r hr
     subst heq
     have hr' := List.all_eq_true.mp hkind r hr
-    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr'
+    simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at hr'
     obtain ⟨hr1, hr2, hr3, hr4, hr5⟩ := hr'
     refine ⟨hr1, hr2, hr3, hr4, ?_⟩
     intro lvls pins hfire
@@ -2973,7 +2999,7 @@ private theorem envWFCheck_sound {env : Env .anon} (h : envWFCheck env = true) :
     exact nomatch hr5
   · intro tbl heq
     subst heq
-    simp only [Bool.and_eq_true, beq_iff_eq] at hkind
+    simp only [Bool.and_eq_true, beq_iff_eq, and_assoc] at hkind
     refine ⟨hkind.1, ?_⟩
     intro i b hb
     have hmem : b ∈ tbl.bodies.toList := by
@@ -2988,7 +3014,7 @@ private theorem envWFCheck_sound {env : Env .anon} (h : envWFCheck env = true) :
       rw [← heqb]
       exact Array.getElem_mem_toList hlt
     have hb' := List.all_eq_true.mp hkind.2 b hmem
-    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hb'
+    simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at hb'
     obtain ⟨hb1, hb2, hb3, hb4⟩ := hb'
     exact ⟨hb1, hb2, hb3, hb4⟩
   · intro cv caps heq
@@ -3007,7 +3033,7 @@ private theorem envWFCheck_sound {env : Env .anon} (h : envWFCheck env = true) :
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
 private theorem synthEnv_wf_check : envWFCheck synthEnv = true := by
-  decide
+  decide +kernel
 
 theorem synthEnv_wf : Ix.Kernel.EnvWF synthEnv :=
   envWFCheck_sound synthEnv_wf_check
@@ -3020,35 +3046,35 @@ set_option maxRecDepth 100000 in
 theorem synthEnv_baseKit : BaseKit synthEnv where
   storeClosed := synthEnv_storeClosed
   wf := synthEnv_wf
-  eqStored := by decide
-  eqReflStored := by decide
-  natStored := by decide
-  natZeroStored := by decide
-  natSuccStored := by decide
-  natLit := by decide
-  natPredOk := by decide
+  eqStored := by decide +kernel
+  eqReflStored := by decide +kernel
+  natStored := by decide +kernel
+  natZeroStored := by decide +kernel
+  natSuccStored := by decide +kernel
+  natLit := by decide +kernel
+  natPredOk := by decide +kernel
   natOpsOk := by
     intro r hr
-    cases r <;> first | exact absurd hr (by decide) | decide
-  boolPinned := ⟨.indInfo ⟨boolName, [], kType⟩ {}, by decide, rfl, rfl⟩
-  boolCtorsStored := ⟨⟨.ctorInfo ⟨boolTrueName, [], kBool⟩ 0 0, by decide, rfl⟩,
-    ⟨.ctorInfo ⟨boolFalseName, [], kBool⟩ 0 0, by decide, rfl⟩⟩
-  boolCtorsTyped := ⟨⟨.ctorInfo ⟨boolTrueName, [], kBool⟩ 0 0, by decide, rfl⟩,
-    ⟨.ctorInfo ⟨boolFalseName, [], kBool⟩ 0 0, by decide, rfl⟩⟩
+    cases r <;> first | exact absurd hr (by decide) | decide +kernel
+  boolPinned := ⟨.indInfo ⟨boolName, [], kType⟩ {}, by decide +kernel, rfl, rfl⟩
+  boolCtorsStored := ⟨⟨.ctorInfo ⟨boolTrueName, [], kBool⟩ 0 0, by decide +kernel, rfl⟩,
+    ⟨.ctorInfo ⟨boolFalseName, [], kBool⟩ 0 0, by decide +kernel, rfl⟩⟩
+  boolCtorsTyped := ⟨⟨.ctorInfo ⟨boolTrueName, [], kBool⟩ 0 0, by decide +kernel, rfl⟩,
+    ⟨.ctorInfo ⟨boolFalseName, [], kBool⟩ 0 0, by decide +kernel, rfl⟩⟩
 
 set_option maxHeartbeats 2000000 in
 set_option maxRecDepth 100000 in
 theorem synthEnv_strLitSupported : Ix.Kernel.strLitSupported synthEnv = true := by
-  decide
+  decide +kernel
 
 /-! ### 4. `Shapes (· < 77) synthEnv` and `PrimEqnEnv synthEnv` -/
 
 private def roleExactTyCheck (env : Env .anon) (r : Role) : Bool :=
   match env.find? (.role r), roleSpecLevels r, roleTypeExact r with
-  | some ci, some n, some T₀ =>
+  | some ci, some n, some T0 =>
     !ci.isTowerEntry &&
     ci.toConstantVal.levelParams.length == n &&
-    posOf ci.toConstantVal.levelParams ci.toConstantVal.type == T₀
+    posOf ci.toConstantVal.levelParams ci.toConstantVal.type == T0
   | _, _, _ => false
 
 private theorem roleExactTy_of_check {env : Env .anon} {r : Role}
@@ -3062,11 +3088,12 @@ private theorem roleExactTy_of_check {env : Env .anon} {r : Role}
     | some n =>
       cases hrt : roleTypeExact r with
       | none => rw [hf, hlv, hrt] at h; cases h
-      | some T₀ =>
+      | some T0 =>
         rw [hf, hlv, hrt] at h
-        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+        dsimp only at h
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
         obtain ⟨hnt, hlen, hty⟩ := h
-        refine ⟨ci, T₀, hf, hnt, ?_, hrt, ?_⟩
+        refine ⟨ci, T0, hf, hnt, ?_, hrt, ?_⟩
         · rw [hlv, hlen]
         · rw [hty]; exact .refl
 
@@ -3092,6 +3119,7 @@ private theorem eqnValid_of_check {env : Env .anon} {fuel : Nat} {r : Role}
   unfold eqnValidCheck at h
   cases certKey? with
   | none =>
+    dsimp only at h
     simp only [Bool.and_eq_true] at h
     cases hde : isDefEqCore .verified env fuel 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
     | error _ => rw [hde] at h; cases h.2
@@ -3100,6 +3128,7 @@ private theorem eqnValid_of_check {env : Env .anon} {fuel : Nat} {r : Role}
       | false => rw [hde] at h; cases h.2
       | true => exact Or.inl ⟨h.1, Ix.Kernel.Rules.isDefEqCore_bridge hde⟩
   | some kThm =>
+    dsimp only at h
     cases hf : env.find? kThm with
     | none => rw [hf] at h; cases h
     | some ci =>
@@ -3107,7 +3136,8 @@ private theorem eqnValid_of_check {env : Env .anon} {fuel : Nat} {r : Role}
       | none => rw [hf, hlv] at h; cases h
       | some n =>
         rw [hf, hlv] at h
-        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
+        dsimp only at h
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
         obtain ⟨hnt, hlen, hty⟩ := h
         refine Or.inr ⟨kThm, ci, hf, hnt, ?_, ?_⟩
         · rw [hlv, hlen]
@@ -3152,13 +3182,13 @@ private theorem roleShape_of_check {env : Env .anon} {fuel : Nat} {r : Role}
     have h5b : (roleSpecKindNat r == 5) = true := by simp [h5]
     have hL := h.1
     rw [if_pos h5b] at hL
-    simp only [Bool.and_eq_true] at hL
+    simp only [Bool.and_eq_true, and_assoc] at hL
     obtain ⟨hrty, hanc, heqns⟩ := hL
     refine ⟨roleExactTy_of_check hrty, ?_, eqnsList_of_check heqns⟩
     intro ar har
     exact roleExactTy_of_check (List.all_eq_true.mp hanc ar har)
   · intro h1 haw
-    have h1b : (roleSpecKindNat r == 1 && anchorWalked r) = true := by simp [h1, haw]
+    have h1b : (roleSpecKindNat r == 1) = true ∧ anchorWalked r = true := ⟨by simp [h1], haw⟩
     have hR := h.2
     rw [if_pos h1b] at hR
     exact roleExactTy_of_check hR
@@ -3202,7 +3232,7 @@ private theorem synthEnv_iffPinned : IffPinned synthEnv := by
   intro cvA hnm hmp
   unfold Ix.Kernel.stdAxiomOk
   rw [if_pos hnm, hmp]
-  decide
+  decide +kernel
 
 set_option maxHeartbeats 2000000 in
 set_option maxRecDepth 100000 in
@@ -3211,7 +3241,7 @@ private theorem synthEnv_nonemptyPinned : NonemptyPinned synthEnv := by
   unfold Ix.Kernel.stdAxiomOk
   have hne : cvA.name ≠ propextName := by rw [hnm]; decide
   rw [if_neg hne, if_pos hnm, hmp]
-  decide
+  decide +kernel
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
@@ -3219,11 +3249,11 @@ set_option maxRecDepth 100000 in
 theorem synthEnv_shapes : Shapes (· < 77) synthEnv where
   bool _ := ⟨synthEnv_baseKit.boolPinned, synthEnv_baseKit.boolCtorsStored,
     synthEnv_baseKit.boolCtorsTyped⟩
-  char _ := by decide
-  string _ := by decide
-  list _ := ⟨by decide, by decide, by decide⟩
-  charOfNat _ := by decide
-  stringOfList _ := by decide
+  char _ := by decide +kernel
+  string _ := by decide +kernel
+  list _ := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
+  charOfNat _ := by decide +kernel
+  stringOfList _ := by decide +kernel
   iff _ := synthEnv_iffPinned
   nonempty _ := synthEnv_nonemptyPinned
   eqns r h46 _ := by
