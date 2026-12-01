@@ -17600,7 +17600,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                         (qualifyExprF F (matchE (vE qn) [(.literal 0, tr), (.wildcard, natE (subE (vE qn) (litE 1)))]))
                         h w0 hm := by
                       simpa only [matchE, vE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-                        Aiur.Generic.Pattern.map, List.map] using evB
+                        Aiur.Generic.Pattern.map, List.map, Nat.cast_zero] using evB
                     obtain ⟨vq, hm2, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB'
                     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evQ
                     obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
@@ -17644,7 +17644,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                           [(.literal 0, callE "klimbs_to_obj" [callE "KernelPrim::klimbs_dec" [vE qbn]]), (.wildcard, tr)]))
                         h w0 hm := by
                       simpa only [matchE, vE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-                        Aiur.Generic.Pattern.map, List.map] using evB
+                        Aiur.Generic.Pattern.map, List.map, Nat.cast_zero] using evB
                     obtain ⟨vz, hm2, evZ, hbr⟩ := evalExprN_match_lit_wild_inv evB'
                     have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
                     simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
