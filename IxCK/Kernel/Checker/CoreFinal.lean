@@ -307,12 +307,9 @@ def reduceNatFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Opt
               | none => .ok none
           | none =>
             if keyEqFO c natAddName && ctx.hasNat && natAddTyOkFinal ctx then
-              match whnfFinal fuel ctx depth b with
-              | .error _ => .error ()
-              | .ok wb =>
-                match rawNatLit?FO wb with
-                | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
-                | none => .ok none
+              match rawNatLit?FO b with
+              | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
+              | none => .ok none
             else .ok none
       else .ok none
 
@@ -1908,7 +1905,7 @@ def inferLamTeleFinal : Nat → FinalEnv md → Nat → Nat → Expr md → List
 
 end
 
-/-- First-order annotation pass with O(1) pre-annotated let/proj-free zero-walk
+/-- First-order annotation pass with O(1) pre-annotated let-free zero-walk
 skip, guarded `SubstFast`, and closed-subterm `depth := 0` rebasing. Standalone
 `.peel` recursion outside `reduceNatFinal._mutual`. -/
 def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM md (Expr md)
@@ -1927,7 +1924,7 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
         if ctx.hasStr then .ok e else .error ()
     | .app f a =>
       let me := exprMetaFO e
-      if preAnnotated && !me.hasLetProj && Nat.beq me.bvarBound 0 &&
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
           Nat.ble me.fvarBound depth then
         .ok e
       else
@@ -1945,7 +1942,7 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
             | .ok a' => .ok (.app f' a')
     | .forallE ty body mb =>
       let me := exprMetaFO e
-      if preAnnotated && !me.hasLetProj && Nat.beq me.bvarBound 0 &&
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
           Nat.ble me.fvarBound depth then
         .ok e
       else
@@ -1982,7 +1979,7 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
               | .ok pw => .ok (.forallE ty' (abstract1FO body' depth 0) { mb with pw })
     | .lam ty body mb =>
       let me := exprMetaFO e
-      if preAnnotated && !me.hasLetProj && Nat.beq me.bvarBound 0 &&
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
           Nat.ble me.fvarBound depth then
         .ok e
       else

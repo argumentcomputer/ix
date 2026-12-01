@@ -4119,6 +4119,29 @@ def resolveEvEntries (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) 
       ((r, items.1) :: tail.1, items.2 && tail.2)
     | none => tail
 
+/-- True iff `ds` contains any `Nat` div/mod/pow/shift role definition (`natDivModNames`)
+that calls `checkDivModEvidenceFinal` and therefore inspects evidence proof `BinderMeta`. -/
+def declsNeedEvPreOk : List (Declaration .anon) → Bool
+  | [] => false
+  | d :: rest =>
+    match d with
+    | .defnDecl cv _ _ =>
+      match keyListContainsFO natDivModNames cv.name with
+      | true => true
+      | false => declsNeedEvPreOk rest
+    | _ => declsNeedEvPreOk rest
+
+/-- Effective `preAnnotated` flag for owned declaration batch `ds`: only gates on `evPreOk`
+when `ds` contains a `natDivModNames` definition, preventing a missing evidence `BinderBlock`
+from tainting every other declaration in the shard. -/
+def effPreForDecls (preOk evPreOk : Bool) (ds : List (Declaration .anon)) : Bool :=
+  match preOk with
+  | false => false
+  | true =>
+    match evPreOk with
+    | true => true
+    | false => !declsNeedEvPreOk ds
+
 /-- Concrete circuit `buildDeclsFromLoaded` calling `Wire.blake3HashWords` directly
 (`O(1)` `ConstTrie` & `AddrNatTrie` lookups, returning `(ds, ev, preAnnotated)`).
 Used for self-contained claims (`optAsm = none`). -/
@@ -4170,7 +4193,7 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntriesCircuit rt st rt.evidence
-    some (ds, evRes.1, preOk && evRes.2)
+    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
 
 /-- Host-parameterized `buildDeclsFromLoaded` (`PureStore` twin for `Fixtures.lean`). -/
 def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -4215,7 +4238,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntries rt hashWordsFn st rt.evidence
-    some (ds, evRes.1, preOk && evRes.2)
+    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
 
 /-! ### Section 3b: Compositional Assumption-Frontier Environment Builder (`3.6`) -/
 
@@ -5463,7 +5486,7 @@ def planInterleavedLoopCircuit (rt : WRoleTable) (st : LoadedEnv) (evPreOk : Boo
       match buildOwnedDeclsAtCircuit rt st emitted addr with
       | none => none
       | some (emitted', ds, preOk) =>
-        let effPre := preOk && evPreOk
+        let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
@@ -6051,7 +6074,7 @@ def planInterleavedLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
       match buildOwnedDeclsAt rt hashWordsFn st emitted addr with
       | none => none
       | some (emitted', ds, preOk) =>
-        let effPre := preOk && evPreOk
+        let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
@@ -8420,5 +8443,16 @@ def verifyBindingPure (store : PureStore) (hashFn : ByteList → ByteList)
                 match checkRoleEquationsPure ctx rt ev with
                 | true => some env
                 | false => none
+
+-- effPreForDecls: missing evidence BinderBlock (evPreOk = false) only taints natDivModNames decls
+#guard
+  let dOther : Declaration .anon :=
+    .defnDecl { name := natAddName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
+  let dDiv : Declaration .anon :=
+    .defnDecl { name := natDivName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
+  effPreForDecls true false [dOther] == true &&
+  effPreForDecls true false [dDiv] == false &&
+  effPreForDecls true true [dDiv] == true &&
+  effPreForDecls false true [dOther] == false
 
 end IxCCAiur.IxVM.ClaimVerify

@@ -1599,19 +1599,14 @@ private theorem step_sim_reduceNat {env : Env md} {ctx : FinalEnv md}
           try dsimp only
           try simp only [hna] at hr
           split at hr
-          · cases hwb : whnfFast fuel (mkTrieOfEnv env) 0 d b with
-            | error _ => (try simp only [hwb] at hr); exact nomatch hr
-            | ok wb =>
+          · cases hnb : rawNatLit?FO b with
+            | none => (try simp only [hnb] at hr); exact nomatch (SilentM.ok.inj hr)
+            | some n₂ =>
               try dsimp only
-              try simp only [hwb] at hr
-              cases hnb : rawNatLit?FO wb with
-              | none => (try simp only [hnb] at hr); exact nomatch (SilentM.ok.inj hr)
-              | some n₂ =>
-                try dsimp only
-                try simp only [hnb] at hr
-                split at hr
-                · obtain rfl := Option.some.inj (SilentM.ok.inj hr); exact ha
-                · exact nomatch (SilentM.ok.inj hr)
+              try simp only [hnb] at hr
+              split at hr
+              · obtain rfl := Option.some.inj (SilentM.ok.inj hr); exact ha
+              · exact nomatch (SilentM.ok.inj hr)
           · exact nomatch (SilentM.ok.inj hr)
         | some n₁ =>
           try dsimp only
@@ -5606,7 +5601,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
         · (rw [if_neg hs] <;> try rw [if_neg hs]); exact ⟨rfl, fun _ h => nomatch h⟩
     | app f a =>
       try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.app f a)).hasLetProj &&
+      by_cases hsk : (pre && !(exprMetaFO (.app f a)).hasLet &&
           Nat.beq (exprMetaFO (.app f a)).bvarBound 0 &&
           Nat.ble (exprMetaFO (.app f a)).fvarBound d) = true
       · simp only [hsk, ↓reduceIte]
@@ -5649,7 +5644,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
               exact ⟨hfRes f' (hfEq.trans hf'), haRes a' (haEq.trans ha')⟩
     | forallE ty body mb =>
       try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.forallE ty body mb)).hasLetProj &&
+      by_cases hsk : (pre && !(exprMetaFO (.forallE ty body mb)).hasLet &&
           Nat.beq (exprMetaFO (.forallE ty body mb)).bvarBound 0 &&
           Nat.ble (exprMetaFO (.forallE ty body mb)).fvarBound d) = true
       · simp only [hsk, ↓reduceIte]
@@ -5725,7 +5720,7 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
                           obtain rfl := SilentM.ok.inj h; exact hmkR (Level.zeronessOf v)⟩
     | lam ty body mb =>
       try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.lam ty body mb)).hasLetProj &&
+      by_cases hsk : (pre && !(exprMetaFO (.lam ty body mb)).hasLet &&
           Nat.beq (exprMetaFO (.lam ty body mb)).bvarBound 0 &&
           Nat.ble (exprMetaFO (.lam ty body mb)).fvarBound d) = true
       · simp only [hsk, ↓reduceIte]

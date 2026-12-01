@@ -10,14 +10,14 @@ public import IxCK.Kernel.CoreDefs
 
 Provides zero-closure, single-scrutinee, structurally-recursive first-order
 implementations of `bvarBound`, `fvarRange`, `hasFvar`, `looseBVarsBounded`,
-`hasLevelParam`, `hasLetProj`, `instantiate1`, `instantiateList` (closed
+`hasLevelParam`, `hasLetProj`, `hasLet`, `instantiate1`, `instantiateList` (closed
 replacement list, zero `WellFounded.fix`), `liftLooseBVars`, `instantiate1Lift`,
 `instSpine`, `abstract1`, `abstractRange`, and single-pass `collectAppSpineAcc`.
 
 Design for Formal Aiur global trace memoization:
 * A single 1-argument structural metadata pass (`exprMetaFO : Expr md → ExprMeta`,
   unboxed 1-constructor scalar struct) fuses `bvarBoundFO`, `fvarBoundFO`, and
-  `hasLetProjFO` into ONE DAG walk memoized by heap pointer in Formal Aiur.
+  `hasLetProjFO`/`hasLetFO` into ONE DAG walk memoized by heap pointer in Formal Aiur.
 * Every substitution / abstraction walk (`instantiate1GoFO`,
   `instantiateListClosedGoFO`, `liftLooseBVarsGoFO`, `instantiate1LiftGoFO`,
   `abstract1GoFO`, `abstractRangeGoFO`) uses a single top-of-function
@@ -42,7 +42,8 @@ namespace Ix.Kernel
 
 /-- Combined first-order structural metadata for an `Expr`: loose-`bvar` upper
 bound (`Expr.bvarBound`), shallow `fvar` index upper bound (`Expr.fvarRange`),
-and presence of `.letE`/`.proj` nodes (`hasLetProjFO`).
+presence of `.letE`/`.proj` nodes (`hasLetProjFO`), and presence of `.letE` nodes
+(`hasLetFO`).
 
 Unboxed 1-constructor scalar structure (`dataIsPtr = false`, zero heap
 allocation, zero bit-packing `divmod_56`). -/
@@ -50,42 +51,43 @@ structure ExprMeta where
   bvarBound : Nat
   fvarBound : Nat
   hasLetProj : Bool
+  hasLet : Bool
 
 /-- Cold `.letE` combiner outlined from `exprMetaFO` so hot leaves, applications,
 and binders never carry four extra inlined `natMaxFO` (`Nat.ble`) branches. -/
 def exprMetaMergeLetEFO (mt mv mb : ExprMeta) : ExprMeta :=
   ⟨natMaxFO (natMaxFO mt.bvarBound mv.bvarBound) (mb.bvarBound - 1),
-    natMaxFO (natMaxFO mt.fvarBound mv.fvarBound) mb.fvarBound, true⟩
+    natMaxFO (natMaxFO mt.fvarBound mv.fvarBound) mb.fvarBound, true, true⟩
 
 /-- Single-pass 1-argument `Expr` structural metadata query, memoizable by heap
-pointer in Formal Aiur. Fuses `bvarBoundFO`, `fvarBoundFO`, and `hasLetProjFO`
+pointer in Formal Aiur. Fuses `bvarBoundFO`, `fvarBoundFO`, `hasLetProjFO`, and `hasLetFO`
 into a single DAG walk. -/
 def exprMetaFO : Expr md → ExprMeta
-  | .bvar i => ⟨i + 1, 0, false⟩
-  | .fvar idx _ => ⟨0, idx + 1, false⟩
-  | .sort _ => ⟨0, 0, false⟩
-  | .const _ _ => ⟨0, 0, false⟩
-  | .lit _ => ⟨0, 0, false⟩
+  | .bvar i => ⟨i + 1, 0, false, false⟩
+  | .fvar idx _ => ⟨0, idx + 1, false, false⟩
+  | .sort _ => ⟨0, 0, false, false⟩
+  | .const _ _ => ⟨0, 0, false, false⟩
+  | .lit _ => ⟨0, 0, false, false⟩
   | .app f a =>
     let mf := exprMetaFO f
     let ma := exprMetaFO a
     ⟨natMaxFO mf.bvarBound ma.bvarBound, natMaxFO mf.fvarBound ma.fvarBound,
-      mf.hasLetProj || ma.hasLetProj⟩
+      mf.hasLetProj || ma.hasLetProj, mf.hasLet || ma.hasLet⟩
   | .lam ty body _ =>
     let mt := exprMetaFO ty
     let mb := exprMetaFO body
     ⟨natMaxFO mt.bvarBound (mb.bvarBound - 1), natMaxFO mt.fvarBound mb.fvarBound,
-      mt.hasLetProj || mb.hasLetProj⟩
+      mt.hasLetProj || mb.hasLetProj, mt.hasLet || mb.hasLet⟩
   | .forallE ty body _ =>
     let mt := exprMetaFO ty
     let mb := exprMetaFO body
     ⟨natMaxFO mt.bvarBound (mb.bvarBound - 1), natMaxFO mt.fvarBound mb.fvarBound,
-      mt.hasLetProj || mb.hasLetProj⟩
+      mt.hasLetProj || mb.hasLetProj, mt.hasLet || mb.hasLet⟩
   | .letE ty val body _ =>
     exprMetaMergeLetEFO (exprMetaFO ty) (exprMetaFO val) (exprMetaFO body)
   | .proj _ _ sub =>
     let ms := exprMetaFO sub
-    ⟨ms.bvarBound, ms.fvarBound, true⟩
+    ⟨ms.bvarBound, ms.fvarBound, true, ms.hasLet⟩
 
 /-- Pure 1-argument loose-`bvar` upper bound (`Expr.bvarBound`), backed by
 single-pass pointer-memoized `exprMetaFO`. -/
@@ -162,6 +164,11 @@ def exprHasLevelParamFO : Expr md → Bool
 backed by single-pass pointer-memoized `exprMetaFO`. -/
 @[inline] def hasLetProjFO (e : Expr md) : Bool :=
   (exprMetaFO e).hasLetProj
+
+/-- Pure 1-argument query: whether `e` contains any `.letE` node (`fvar` type
+annotations not descended), backed by single-pass pointer-memoized `exprMetaFO`. -/
+@[inline] def hasLetFO (e : Expr md) : Bool :=
+  (exprMetaFO e).hasLet
 
 /-- Pure 1-argument hereditary `fvar` index upper bound (descending into `.fvar`
 type annotations), memoizable by heap pointer in Formal Aiur. Skips closed

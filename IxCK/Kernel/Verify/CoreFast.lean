@@ -1577,18 +1577,14 @@ private theorem reduceNatFast_closed {fuel : Nat} {final : FinalTrie md} {limit 
           | none =>
             simp only [hra] at h
             split at h
-            · cases hwb : whnfFast fuel final limit d b with
-              | error _ => simp only [hwb] at h; exact nomatch h
-              | ok wb =>
-                simp only [hwb] at h
-                cases hrb : rawNatLit?FO wb with
-                | none => simp only [hrb] at h; exact nomatch h
-                | some n₂ =>
-                  simp only [hrb] at h
-                  split at h
-                  · obtain rfl := Option.some.inj (SilentM.ok.inj h)
-                    exact he.1.2
-                  · exact nomatch h
+            · cases hrb : rawNatLit?FO b with
+              | none => simp only [hrb] at h; exact nomatch h
+              | some n₂ =>
+                simp only [hrb] at h
+                split at h
+                · obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                  exact he.1.2
+                · exact nomatch h
             · exact nomatch h
       · exact nomatch h
 
@@ -2580,20 +2576,16 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
             obtain rfl := eq_of_beq hce
             rw [natLitSupportedIdx_eq hag] at hsup
             rw [natAddTyOkIdx_eq hag, natAddTyOkFO_eq] at hty
-            cases hwb : whnfFast fuel final limit d arg with
-            | error _ => simp only [hwb] at h; exact nomatch h
-            | ok wb =>
-              simp only [hwb] at h
-              cases hrb : rawNatLit? wb with
-              | none => simp only [hrb] at h; exact nomatch h
-              | some n₂ =>
-                simp only [hrb] at h
-                by_cases hz : (n₂ == 0) = true
-                · rw [if_pos hz] at h
-                  obtain rfl := eq_of_beq hz
-                  obtain rfl := Option.some.inj (SilentM.ok.inj h)
-                  exact .natAddZero hsup hty (ih.whnf d arg wb hwb) hrb
-                · rw [if_neg hz] at h; exact nomatch h
+            cases hrb : rawNatLit? arg with
+            | none => simp only [hrb] at h; exact nomatch h
+            | some n₂ =>
+              simp only [hrb] at h
+              by_cases hz : (n₂ == 0) = true
+              · rw [if_pos hz] at h
+                obtain rfl := eq_of_beq hz
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                exact .natAddZero hsup hty .refl hrb
+              · rw [if_neg hz] at h; exact nomatch h
           · rw [if_neg hadd] at h; exact nomatch h
     · rw [if_neg hbin] at h; exact nomatch h
 
@@ -5756,15 +5748,15 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
       instantiate1FO_eq, abstract1FO_eq, collectAppSpineAcc_nil_fn,
       collectAppSpineAcc_nil_args] at h
     have hskipStep {e₀ : Expr md} {k : SilentM md (Expr md)}
-        (hk : (if pre && !hasLetProjFO e₀ && (e₀.bvarBound == 0) &&
+        (hk : (if pre && !hasLetFO e₀ && (e₀.bvarBound == 0) &&
             Nat.ble e₀.fvarRange d then .ok e₀ else k) = .ok e')
         (hfall : k = .ok e' → Rules.Annot d e₀ e') : Rules.Annot d e₀ e' := by
-      by_cases hsk : (pre && !hasLetProjFO e₀ && (e₀.bvarBound == 0) &&
+      by_cases hsk : (pre && !hasLetFO e₀ && (e₀.bvarBound == 0) &&
           Nat.ble e₀.fvarRange d) = true
       · rw [if_pos hsk] at hk
         obtain rfl := SilentM.ok.inj hk
         simp only [Bool.and_eq_true, beq_iff_eq] at hsk
-        exact annot_self_of_noLetProj (not_eq_true_imp_false hsk.1.1.2) hsk.1.2
+        exact annot_self_of_noLet (not_eq_true_imp_false hsk.1.1.2) hsk.1.2
           (Nat.le_of_ble_eq_true hsk.2)
       · rw [if_neg hsk] at hk
         exact hfall hk

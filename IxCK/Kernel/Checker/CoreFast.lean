@@ -15,7 +15,7 @@ Implements the certified `.verified`-mode kernel core directly over:
 * `Level.*Pure` — `HashMap`-free level comparison with zero-fuel `.succ` peeling;
 * `SubstFast` — guarded structurally-recursive `instantiate1FO`,
   `instantiateListClosedFO`, `abstract1FO`, `abstractRangeFO`, and 1-argument
-  memoized `bvarBoundFO` / `fvarBoundFO` / `hasFvarFO` / `hasLetProjFO`;
+  memoized `bvarBoundFO` / `fvarBoundFO` / `hasFvarFO` / `hasLetFO`;
 * Spine `whnf`, delayed-substitution `infer`/`inferIO`/`iotaCerts` spines,
   telescope-batched `∀`/`λ` inference and `defeq`, merged single-lookup
   `unfoldInfoIdx` delta dispatch, and O(1) pre-annotated `annotateFast` skip;
@@ -1131,12 +1131,9 @@ def reduceNatFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM
           | none =>
             if keyEqFO c natAddName && natLitSupportedIdx final limit &&
                 natAddTyOkIdx final limit then
-              match whnfFast fuel final limit depth b with
-              | .error _ => .error ()
-              | .ok wb =>
-                match rawNatLit?FO wb with
-                | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
-                | none => .ok none
+              match rawNatLit?FO b with
+              | some n₂ => if Nat.beq n₂ 0 then .ok (some a) else .ok none
+              | none => .ok none
             else .ok none
       else .ok none
 
@@ -2733,7 +2730,7 @@ def inferLamTeleFast : Nat → FinalTrie md → Nat → Nat → Nat → Expr md 
 
 end
 
-/-- First-order annotation pass with O(1) pre-annotated let/proj-free zero-walk
+/-- First-order annotation pass with O(1) pre-annotated let-free zero-walk
 skip, guarded `SubstFast`, and closed-subterm `depth := 0` rebasing. Standalone
 `.peel` recursion outside `reduceNatFast._mutual`. -/
 def annotateFast : Nat → FinalTrie md → Nat → Bool → Nat → Expr md → SilentM md (Expr md)
@@ -2752,7 +2749,7 @@ def annotateFast : Nat → FinalTrie md → Nat → Bool → Nat → Expr md →
         if strLitSupportedIdx final limit then .ok e else .error ()
     | .app f a =>
       let me := exprMetaFO e
-      if preAnnotated && !me.hasLetProj && Nat.beq me.bvarBound 0 &&
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
           Nat.ble me.fvarBound depth then
         .ok e
       else
@@ -2770,7 +2767,7 @@ def annotateFast : Nat → FinalTrie md → Nat → Bool → Nat → Expr md →
             | .ok a' => .ok (.app f' a')
     | .forallE ty body mb =>
       let me := exprMetaFO e
-      if preAnnotated && !me.hasLetProj && Nat.beq me.bvarBound 0 &&
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
           Nat.ble me.fvarBound depth then
         .ok e
       else
@@ -2807,7 +2804,7 @@ def annotateFast : Nat → FinalTrie md → Nat → Bool → Nat → Expr md →
               | .ok pw => .ok (.forallE ty' (abstract1FO body' depth 0) { mb with pw })
     | .lam ty body mb =>
       let me := exprMetaFO e
-      if preAnnotated && !me.hasLetProj && Nat.beq me.bvarBound 0 &&
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
           Nat.ble me.fvarBound depth then
         .ok e
       else
