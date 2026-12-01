@@ -325,6 +325,24 @@ fn build_system(
   names: &[String],
   parameters: Parameters,
   device: Option<i32>,
+) -> Result<
+  (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
+  String,
+> {
+  build_system_with_policy(
+    inputs,
+    names,
+    parameters,
+    device,
+    LookupGroupPolicy::FftDominance,
+  )
+}
+
+fn build_system_with_policy(
+  inputs: Vec<CircuitInputs<Val>>,
+  names: &[String],
+  parameters: Parameters,
+  device: Option<i32>,
   lookup_group_policy: LookupGroupPolicy,
 ) -> Result<
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
@@ -439,17 +457,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     parameters: Parameters,
     rom_layout: RomLayout,
   ) -> Result<Self, String> {
-    Self::assemble(
-      plan,
-      parameters,
-      true,
-      rom_layout,
-      None,
-      false,
-      true,
-      true,
-      LookupGroupPolicy::FftDominance,
-    )
+    Self::assemble(plan, parameters, true, rom_layout, None, false, true, true)
   }
 
   /// Build circuit shapes, widths and lookup groupings without committing
@@ -473,7 +481,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     parameters: Parameters,
     lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
-    Self::assemble(
+    Self::assemble_with_policy(
       plan,
       parameters,
       true,
@@ -504,7 +512,6 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       true,
       false,
-      LookupGroupPolicy::FftDominance,
     )
   }
 
@@ -655,7 +662,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   ) -> Result<Self, String> {
     let gpu_lookup_only = device_lookups()?;
     #[allow(unused_mut)]
-    let mut backend = Self::assemble(
+    let mut backend = Self::assemble_with_policy(
       plan,
       parameters,
       segmented_memory,
@@ -694,10 +701,33 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       true,
       true,
+    )
+  }
+
+  fn assemble(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    gpu_lookup_only: bool,
+    floor: bool,
+    commit: bool,
+  ) -> Result<Self, String> {
+    Self::assemble_with_policy(
+      plan,
+      parameters,
+      segmented_memory,
+      rom_layout,
+      device,
+      gpu_lookup_only,
+      floor,
+      commit,
       LookupGroupPolicy::FftDominance,
     )
   }
-  fn assemble(
+
+  fn assemble_with_policy(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
     segmented_memory: bool,
@@ -748,7 +778,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )?;
     rom.append_circuits(&mut inputs, &mut names, segmented_memory)?;
     let (system, key) = if commit {
-      build_system(inputs, &names, parameters, device, lookup_group_policy)?
+      build_system_with_policy(
+        inputs,
+        &names,
+        parameters,
+        device,
+        lookup_group_policy,
+      )?
     } else {
       let config = GoldilocksBlake3V6Config::with_device(
         parameters.commitment(),
