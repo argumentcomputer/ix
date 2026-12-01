@@ -427,46 +427,51 @@ private theorem flattenSigned_denote (p : Polynomial F) (a : Nat → F) :
   | const c =>
       unfold flattenSigned
       by_cases hc0 : c = 0
-      · simp [hc0, Scalar.Circuit.ArithExpr.denote]
+      · rw [if_pos hc0, hc0]; simp [Scalar.Circuit.ArithExpr.denote]
       · by_cases hc1 : c = 1
-        · simp [hc0, hc1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+        · rw [if_neg hc0, if_pos hc1, hc1]; simp [signedDenote, Scalar.Circuit.ArithExpr.denote]
         · by_cases hcm1 : c = -1
-          · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
-          · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+          · rw [if_neg hc0, if_neg hc1, if_pos hcm1, hcm1]
+            simp [signedDenote, Scalar.Circuit.ArithExpr.denote]
+          · rw [if_neg hc0, if_neg hc1, if_neg hcm1]
+            simp [signedDenote]
   | var _ =>
       simp [flattenSigned, signedDenote]
   | add x y ihx ihy =>
       simp [flattenSigned, List.map_append, List.sum_append, ihx, ihy, Scalar.Circuit.ArithExpr.denote]
   | sub x y ihx ihy =>
-      simp [flattenSigned, List.map_append, List.sum_append, signedDenote_neg_map, ihx, ihy,
-        Scalar.Circuit.ArithExpr.denote, sub_eq_add_neg]
+      rw [flattenSigned, List.map_append, List.sum_append, signedDenote_neg_map, ihx, ihy]
+      exact (sub_eq_add_neg _ _).symm
   | mul x y ihx ihy =>
+      unfold flattenSigned
       cases x with
       | const c =>
-          simp only [flattenSigned]
+          dsimp only
           by_cases hc0 : c = 0
-          · simp [hc0, Scalar.Circuit.ArithExpr.denote]
+          · rw [if_pos hc0, hc0]; simp [Scalar.Circuit.ArithExpr.denote]
           · by_cases hc1 : c = 1
-            · simp [hc0, hc1, ihy, Scalar.Circuit.ArithExpr.denote]
+            · rw [if_neg hc0, if_pos hc1, hc1, ihy]; exact (one_mul _).symm
             · by_cases hcm1 : c = -1
-              · simp [hc0, hc1, hcm1, signedDenote_neg_map, ihy, Scalar.Circuit.ArithExpr.denote,
-                  neg_one_mul]
-              · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+              · rw [if_neg hc0, if_neg hc1, if_pos hcm1, hcm1, signedDenote_neg_map, ihy]
+                exact (neg_one_mul _).symm
+              · rw [if_neg hc0, if_neg hc1, if_neg hcm1]
+                simp [signedDenote]
       | var _ | add _ _ | sub _ _ | mul _ _ =>
           cases y with
           | const c =>
-              simp only [flattenSigned]
+              dsimp only
               by_cases hc0 : c = 0
-              · simp [hc0, Scalar.Circuit.ArithExpr.denote]
+              · rw [if_pos hc0, hc0]; simp [Scalar.Circuit.ArithExpr.denote]
               · by_cases hc1 : c = 1
-                · simp [hc0, hc1, ihx, Scalar.Circuit.ArithExpr.denote]
+                · rw [if_neg hc0, if_pos hc1, hc1, ihx]; exact (mul_one _).symm
                 · by_cases hcm1 : c = -1
-                  · simp only [hc0, hc1, hcm1, ↓reduceIte, signedDenote_neg_map, ihx,
-                      Scalar.Circuit.ArithExpr.denote]
+                  · rw [if_neg hc0, if_neg hc1, if_pos hcm1, hcm1, signedDenote_neg_map, ihx]
+                    change -_ = _ * (-1 : F)
                     rw [mul_comm, neg_one_mul]
-                  · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+                  · rw [if_neg hc0, if_neg hc1, if_neg hcm1]
+                    simp [signedDenote]
           | var _ | add _ _ | sub _ _ | mul _ _ =>
-              simp [flattenSigned, signedDenote]
+              simp [signedDenote]
 
 def splitSigned (ss : List (Bool × Polynomial F)) : List (Polynomial F) × List (Polynomial F) :=
   ((ss.filter fun x => !x.1).map Prod.snd, (ss.filter fun x => x.1).map Prod.snd)
@@ -563,7 +568,6 @@ private theorem removeExprNF_sum {u : Polynomial F} {terms rest : List (Polynomi
       exact removeFirstNF_sum rfl h1 a
   | none =>
       simp only [h1] at h
-      dsimp only at h
       split at h
       · rw [removeAllNF_sum h a, flattenAdd_sum]
       · cases h
@@ -840,11 +844,9 @@ private theorem deriveFromTriangular_valid {ctx : ExclCtx F} {cs : List (Polynom
               exact (hcore a valid).1 (t.denote a) (List.mem_map.mpr ⟨t, ht, rfl⟩)
           · exact hv3
         cases keepRhsParent
-        · dsimp only
-          simp only [Bool.false_eq_true, ↓reduceIte]
+        · simp only [Bool.false_eq_true, ↓reduceIte]
           exact hv3b
-        · dsimp only
-          simp only [↓reduceIte]
+        · simp only [↓reduceIte]
           exact ExclCtx.addEqParent_valid hv3b fun a valid => by
             have h0 := (hrhs a).1 rfl
             rw [removeExprNF_sum hrem a] at h0
@@ -951,7 +953,7 @@ private theorem deriveFromProduct_valid {ctx : ExclCtx F} {cs : List (Polynomial
               cases restNeg with
               | cons _ _ => exact hv1
               | nil =>
-                  refine deriveFromTriangular_valid hv1 hmul fun a => ⟨fun h => by cases h, fun _ => ?_⟩
+                  refine deriveFromTriangular_valid hv1 hmul fun a => ⟨fun h => nomatch h, fun _ => ?_⟩
                   have h := hrhsEq a
                   simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero] at h
                   exact h.symm
