@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Binding.Defs
+import all IxCK.Kernel.PropWhen
 
 /-! # Certified `Int` primitive equations (`PrimEqnEnv`)
 

@@ -5,6 +5,8 @@ public import IxCK.Kernel.StdAxioms
 public import IxCK.Kernel.Rules.Derived
 public import IxCK.Kernel.Rules.Transport
 public import IxCK.Kernel.Verify.Rules.StoreClosed
+public import IxCK.Kernel.Verify.PropWhen
+public import IxCK.Kernel.Verify.EnvPreds
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false

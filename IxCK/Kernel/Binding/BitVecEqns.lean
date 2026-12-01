@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Binding.StrEqns
+import all IxCK.Kernel.PropWhen
 
 /-! # Certified `BitVec` equation reductions and `PrimEqnEnv` assembly
 

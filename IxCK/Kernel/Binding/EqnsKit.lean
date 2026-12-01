@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Binding.Spec
+import all IxCK.Kernel.PropWhen
 
 /-! # Closed-equation reduction kit (`EqnsKit`)
 
@@ -28,7 +29,7 @@ def setOuterForallMeta (m : Ix.Kernel.BinderMeta) : KExpr → KExpr
 /-- The roles whose `role_type` we read with exact `BinderMeta` (all anchors and equation
 definitions in indices `59..102`). -/
 def isEqnsOrAnchorRole (r : Role) : Bool :=
-  59 ≤ r.idx && r.idx ≤ 102
+  59 ≤ Ix.Kernel.Role.all.idxOf r && Ix.Kernel.Role.all.idxOf r ≤ 102
 
 /-- Exact `BinderMeta` for the leading `ForallE` binders of `specTypeRaw r` for `59 ≤ r.idx ≤ 102`. -/
 def roleOuterMeta : Role → Ix.Kernel.BinderMeta
@@ -453,16 +454,18 @@ def ClosedAt.ofCast {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreClosed env
       by simp [idLam, Ix.Kernel.Expr.looseBVarsBounded, hB.closed.2]⟩
   refine ⟨ha, .app idLam a, hidClosed.app ha, ?_, ?_, rfl⟩
   · obtain ⟨A, hInf, hAB⟩ := hExists
-    have hidLamInfer : Infer env .full 0 idLam (.forallE B (B.abstract1 0) mb) := by
-      refine .lam (fun _ => hB.infer) (fun _ => hB.redSort)
+    have hliftI : Infer env .io (0 + 1) B (hB.sortExpr.renFV (fun i => if i < 0 then i else i + 1)) := by
+      have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (p := 0) (g := 1) hB.infer.toIOGrade
+      rwa [Ix.Kernel.Expr.renFV_of_not_hasFvar hB.closed.1] at hlift
+    have hliftR : Red env (0 + 1) (hB.sortExpr.renFV (fun i => if i < 0 then i else i + 1)) (.sort u) := by
+      have hlift := Red.lift (Ix.Kernel.EnvExt.refl env) hsc (p := 0) (g := 1) hB.redSort
+      simpa [Ix.Kernel.Expr.renFV] using hlift
+    have hidLamInfer : Infer env .full 0 idLam (.forallE B (B.abstract1 0) mb) :=
+      .lam (fun _ => hB.infer) (fun _ => hB.redSort)
         (by simpa [Ix.Kernel.Expr.instantiate1] using (Infer.fvar (env := env) (g := .full) (d := 1) (idx := 0) (ty := B) (by omega)))
         (fun _ hp => by simp [Ix.Kernel.Expr.lamPw] at hp)
-        (fun _ => by
-          have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.infer.toIOGrade
-          simpa [Ix.Kernel.Expr.renFV_of_not_hasFvar hB.closed.1] using hlift)
-        (fun _ => by
-          have hlift := Red.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.redSort
-          simpa [Ix.Kernel.Expr.renFV] using hlift)
+        (fun _ => hliftI)
+        (fun _ => hliftR)
         (fun _ => rfl)
     rw [abstract1_eq_self B hB.closed.1] at hidLamInfer
     have h1 := Infer.app hidLamInfer .refl hInf hAB
@@ -477,16 +480,18 @@ def ClosedAt.cast {env : Ix.Kernel.Env .anon} (hsc : Ix.Kernel.StoreClosed env)
     (hB : ClosedType env B u) : ClosedAt env a B := by
   let mb : Ix.Kernel.BinderMeta := { pw := u.zeronessOf }
   let idLam : KExpr := .lam B (.bvar 0) mb
-  have hidLamInfer : Infer env .full 0 idLam (.forallE B (B.abstract1 0) mb) := by
-    refine .lam (fun _ => hB.infer) (fun _ => hB.redSort)
+  have hliftI : Infer env .io (0 + 1) B (hB.sortExpr.renFV (fun i => if i < 0 then i else i + 1)) := by
+    have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (p := 0) (g := 1) hB.infer.toIOGrade
+    rwa [Ix.Kernel.Expr.renFV_of_not_hasFvar hB.closed.1] at hlift
+  have hliftR : Red env (0 + 1) (hB.sortExpr.renFV (fun i => if i < 0 then i else i + 1)) (.sort u) := by
+    have hlift := Red.lift (Ix.Kernel.EnvExt.refl env) hsc (p := 0) (g := 1) hB.redSort
+    simpa [Ix.Kernel.Expr.renFV] using hlift
+  have hidLamInfer : Infer env .full 0 idLam (.forallE B (B.abstract1 0) mb) :=
+    .lam (fun _ => hB.infer) (fun _ => hB.redSort)
       (by simpa [Ix.Kernel.Expr.instantiate1] using (Infer.fvar (env := env) (g := .full) (d := 1) (idx := 0) (ty := B) (by omega)))
       (fun _ hp => by simp [Ix.Kernel.Expr.lamPw] at hp)
-      (fun _ => by
-        have hlift := Infer.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.infer.toIOGrade
-        simpa [Ix.Kernel.Expr.renFV_of_not_hasFvar hB.closed.1] using hlift)
-      (fun _ => by
-        have hlift := Red.lift (Ix.Kernel.EnvExt.refl env) hsc (g := 1) hB.redSort
-        simpa [Ix.Kernel.Expr.renFV] using hlift)
+      (fun _ => hliftI)
+      (fun _ => hliftR)
       (fun _ => rfl)
   rw [abstract1_eq_self B hB.closed.1] at hidLamInfer
   have hAppInfer : Infer env .full 0 (.app idLam h.witness) B := by
@@ -1015,9 +1020,13 @@ abbrev natZeroAt {env : Ix.Kernel.Env .anon} (bk : BaseKit env) :
     ClosedAt env natZeroE natT :=
   .ofInfer (.const _ _) (.const bk.natZeroStored rfl rfl)
 
+theorem natSuccInfer {env : Ix.Kernel.Env .anon} (bk : BaseKit env) :
+    Infer env .full 0 natSuccE (.forallE natT natT { pw := .never }) :=
+  .const bk.natSuccStored rfl rfl
+
 abbrev natSuccAt {env : Ix.Kernel.Env .anon} (bk : BaseKit env) :
     ClosedAt env natSuccE (.forallE natT natT { pw := .never }) :=
-  .ofInfer (.const _ _) (.const bk.natSuccStored rfl rfl)
+  .ofInfer (.const _ _) bk.natSuccInfer
 
 abbrev natSuccApp {env : Ix.Kernel.Env .anon} (bk : BaseKit env) {e : KExpr}
     (he : ClosedAt env e natT) : ClosedAt env (.app natSuccE e) natT :=
@@ -1489,7 +1498,7 @@ theorem abstract1_instantiate1_eq_fvarSubst {d : Nat} {v : KExpr} :
       (e.abstract1 d k).instantiate1 v k = fvarSubst d v e
   | .bvar i, k, h => by
     simp only [Ix.Kernel.Expr.looseBVarsBounded, decide_eq_true_eq] at h
-    simp [Ix.Kernel.Expr.abstract1, fvarSubst,
+    simp [Ix.Kernel.Expr.abstract1, Ix.Kernel.Expr.instantiate1, fvarSubst,
       show ¬ (i = k) by omega, show ¬ (i > k) by omega]
   | .fvar idx ty, k, _ => by
     simp only [Ix.Kernel.Expr.abstract1, fvarSubst]
