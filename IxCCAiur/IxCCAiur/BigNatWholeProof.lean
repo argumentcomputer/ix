@@ -2783,7 +2783,9 @@ private theorem filterMapM_pure_stateT_B {α β : Type} (f : α → Option β) :
     | cons a tl ih =>
       intro bacc st
       rw [List.filterMapM.loop]
-      simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+      simp only [bind, StateT.bind, Except.bind]
+      have hp : (pure (f a) : BLowerM (Option β)) st = .ok (f a, st) := rfl
+      rw [hp]
       cases hfa : f a with
       | none =>
         simp only [List.filterMap_cons_none hfa]
@@ -3524,6 +3526,21 @@ private theorem bTrapE_poly_spec {cx : BigCx}
   refine ⟨⟨msg, dv, rfl⟩, hle, fun hr hd hfok => ?_⟩
   simp [seqE, litE, isCleanNoU32, isCleanNoU32List, isSimplePat, hcl hr hd hfok]
 
+private abbrev bLiftPub {α : Type} (x : Except String α) : BLowerM α :=
+  fun s => match x with | .ok a => .ok (a, s) | .error e => .error e
+
+private abbrev bMarkPub (upd : Demand → Demand) : BLowerM Unit :=
+  fun s => .ok ((), { s with base := { s.base with demand := upd s.base.demand } })
+
+private abbrev bMarkBigNatPub : BLowerM Unit :=
+  fun s => .ok ((), { s with
+    needBigNat := true,
+    base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })
+
+private abbrev bFreshLocalPub : BLowerM String :=
+  fun s => .ok (localName s.base.nextLocal,
+    { s with base := { s.base with nextLocal := s.base.nextLocal + 1 } })
+
 private theorem map_fst_zipIdx_b {α : Type} : ∀ (l : List α) (n : Nat), (l.zipIdx n).map Prod.fst = l
   | [], _ => rfl
   | a :: tl, n => congrArg (a :: ·) (map_fst_zipIdx_b tl (n + 1))
@@ -3784,28 +3801,25 @@ private theorem bTrapE_ok_inv {cx : BigCx}
       (do let dv ← fDummy (cx.base.cert.datas.length + 2) cx r'
           return seqE (.builtin (.assertEq (Lower.assertion m')) [litE 0, litE 1]) dv) st0)
     (hDummyDef : ∀ fuel r' st0, fDummy fuel cx r' st0 =
-      (match r' with
+      ((match r' with
        | .bigNat => do
-         (fun s => .ok ((), { s with
-           needBigNat := true,
-           base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }) : BLowerM Unit)
+         bMarkBigNatPub
          return callE "KernelPrim::klimbs_nil" []
        | .base .irr => pure (.tuple [])
        | .base (.nat _) | .base .w8 | .base .w16 => pure (litE 0)
        | .base .w32 => pure (callE "UInt32::from_field" [litE 0])
        | .base .w64 => do
-         (fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }) : (Demand → Demand) → BLowerM Unit)
-           fun d => { d with needU64Bitwise := true }
+         bMarkPub fun d => { d with needU64Bitwise := true }
          pure (callE "UInt64::from_field" [litE 0])
        | .base (.enum ind) => do
-         let some (k :: _) := cx.base.cert.enum? ind | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: empty enum {ind}")
-         let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "dummy: missing enum ctor")
+         let some (k :: _) := cx.base.cert.enum? ind | bLiftPub (throw s!"dummy: empty enum {ind}")
+         let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | bLiftPub (throw "dummy: missing enum ctor")
          return .construct (enumName ind) (some []) (ctorNameOf idx e.key) []
        | .base (.data d) =>
          match fuel with
-         | 0 => (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: data {d} exceeded depth")
+         | 0 => bLiftPub (throw s!"dummy: data {d} exceeded depth")
          | fuel' + 1 => do
-           let some D := cx.fast.datasArr[d]? | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: missing data {d}")
+           let some D := cx.fast.datasArr[d]? | bLiftPub (throw s!"dummy: missing data {d}")
            let indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
            let basePick :=
              indexed.find? (fun (((_, fl), _) : (CtorKey × List Shape) × Nat) =>
@@ -3813,8 +3827,8 @@ private theorem bTrapE_ok_inv {cx : BigCx}
              |>.orElse fun _ =>
                indexed.find? (fun (((_, fl), _) : (CtorKey × List Shape) × Nat) => fl.all fun s => cx.fast.repOf s != Rep.data d)
            let some ((k, fl), ci) := basePick
-             | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: data {d} has no base constructor")
-           let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "dummy: missing data ctor")
+             | bLiftPub (throw s!"dummy: data {d} has no base constructor")
+           let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | bLiftPub (throw "dummy: missing data ctor")
            let args ← fl.zipIdx.mapM fun (s, fi) => do
              let fr := cx.dataFieldRep d ci fi s
              let dv ← fDummy fuel' cx fr
@@ -3822,18 +3836,14 @@ private theorem bTrapE_ok_inv {cx : BigCx}
            let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
            return if cx.isPtrData d then Aiur.Generic.Expr.store node else node
        | .base .obj => do
-         (fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }) : (Demand → Demand) → BLowerM Unit)
-           fun d => { d with needObj := true }
-         pure erasedE) st0) :
+         bMarkPub fun d => { d with needObj := true }
+         pure erasedE) : BLowerM Lower.Expr) st0) :
     isTrapExpr e0 ∧ BStateLe s0 s1 ∧
     (isBigCoreRep r0 = true → datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
      fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
      isCleanNoU32 e0 = true) :=
   bTrapE_poly_spec fDummy fTrap hTrapDef
-    (dummyOfBigRepAux_poly_spec fDummy
-      (fun s => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
-      (fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }))
-      (fun x s => match x with | .ok a => .ok (a, s) | .error e => .error e)
+    (dummyOfBigRepAux_poly_spec fDummy bMarkBigNatPub bMarkPub (@bLiftPub)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) hDummyDef) h
 
 private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as : List Arg}
@@ -3930,7 +3940,7 @@ private theorem wrapBigBool_ok_inv {cx : BigCx}
     {condE res : Lower.Expr} {target : BigRep} {st st' : BState}
     (h : fWrap cx condE target st = .ok (res, st'))
     (hDef : ∀ condE target st, fWrap cx condE target st =
-      (match target with
+      ((match target with
        | .base (.enum ind) =>
          match cx.base.boolEnum? with
          | some (bind, tt, ff) =>
@@ -3938,14 +3948,14 @@ private theorem wrapBigBool_ok_inv {cx : BigCx}
              return matchE condE
                [(.literal 0, .construct (enumName ind) (some []) ff []),
                 (.wildcard, .construct (enumName ind) (some []) tt [])]
-           else (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
-         | none => (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
+           else bLiftPub (throw "wrapBigBool: enum mismatch")
+         | none => bLiftPub (throw "wrapBigBool: Bool enum missing")
        | .base .obj => do
-         (fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }) : (Demand → Demand) → BLowerM Unit) fun d => { d with needObj := true }
+         bMarkPub fun d => { d with needObj := true }
          let some (tt, ff) := (Lower.Cx.mk cx.base.P).boolNames
-           | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
+           | bLiftPub (throw "wrapBigBool: Bool pins missing")
          return matchE condE [(.literal 0, mk ff []), (.wildcard, mk tt [])]
-       | _ => (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr target}")) st) :
+       | _ => bLiftPub (throw s!"wrapBigBool: unexpected target rep {reprStr target}")) : BLowerM Lower.Expr) st) :
     BStateLe st st' ∧ (isCleanNoU32 condE = true → isCleanNoU32 res = true) := by
   rw [hDef] at h
   cases target with
@@ -3989,21 +3999,21 @@ private theorem withUnboxedWordArgs_w8_false_spec {cx : BigCx}
     (k : BVarMap → List Arg → BLowerM Lower.Expr)
     (hN : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
     (hC : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-      match a with
-      | .var x =>
-        match vm'.lookup x with
-        | some (nx, .base .obj) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | some (nx, .bigNat) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | _ => fGo vm' (a :: revAs) rest s
-      | _ => fGo vm' (a :: revAs) rest s)
+      ((match a with
+       | .var x =>
+         match vm'.lookup x with
+         | some (nx, .base .obj) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx (.base .obj) (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | some (nx, .bigNat) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx .bigNat (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | _ => fGo vm' (a :: revAs) rest
+       | _ => fGo vm' (a :: revAs) rest) : BLowerM Lower.Expr) s)
     (hk : ∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False)
     (hlen : rev0.length + as0.length ≥ 2)
     (h0 : fGo vm0 rev0 as0 s0 = .ok (e0, s1)) : False := by
@@ -4044,21 +4054,21 @@ private theorem withUnboxedWordArgs_w8_spec {cx : BigCx} {target : BigRep}
     (k : BVarMap → List Arg → BLowerM Lower.Expr)
     (hN : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
     (hC : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-      match a with
-      | .var x =>
-        match vm'.lookup x with
-        | some (nx, .base .obj) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | some (nx, .bigNat) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | _ => fGo vm' (a :: revAs) rest s
-      | _ => fGo vm' (a :: revAs) rest s)
+      ((match a with
+       | .var x =>
+         match vm'.lookup x with
+         | some (nx, .base .obj) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx (.base .obj) (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | some (nx, .bigNat) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx .bigNat (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | _ => fGo vm' (a :: revAs) rest
+       | _ => fGo vm' (a :: revAs) rest) : BLowerM Lower.Expr) s)
     (hk : ∀ vm' as' s e' s', k vm' as' s = .ok (e', s') →
       BStateLe s s' ∧
       ((∀ p ∈ vm', isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
@@ -4134,21 +4144,21 @@ private theorem withUnboxedWordArgs_w8_false_inv {cx : BigCx}
     (hW : fW cx vm .w8 as k s0 = fGo vm [] as s0)
     (hN : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
     (hC : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-      match a with
-      | .var x =>
-        match vm'.lookup x with
-        | some (nx, .base .obj) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | some (nx, .bigNat) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | _ => fGo vm' (a :: revAs) rest s
-      | _ => fGo vm' (a :: revAs) rest s)
+      ((match a with
+       | .var x =>
+         match vm'.lookup x with
+         | some (nx, .base .obj) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx (.base .obj) (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | some (nx, .bigNat) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx .bigNat (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | _ => fGo vm' (a :: revAs) rest
+       | _ => fGo vm' (a :: revAs) rest) : BLowerM Lower.Expr) s)
     (hk : ∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False)
     (hlen : as.length ≥ 2) : False :=
   withUnboxedWordArgs_w8_false_spec as vm [] s0 e0 s1 fGo k hN hC hk (by simpa using hlen) (hW ▸ h0)
@@ -4162,21 +4172,21 @@ private theorem withUnboxedWordArgs_w8_ok_inv {cx : BigCx} {target : BigRep}
     (hW : fW cx vm .w8 as k s0 = fGo vm [] as s0)
     (hN : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
     (hC : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-      match a with
-      | .var x =>
-        match vm'.lookup x with
-        | some (nx, .base .obj) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | some (nx, .bigNat) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | _ => fGo vm' (a :: revAs) rest s
-      | _ => fGo vm' (a :: revAs) rest s)
+      ((match a with
+       | .var x =>
+         match vm'.lookup x with
+         | some (nx, .base .obj) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx (.base .obj) (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | some (nx, .bigNat) => do
+           let ux ← bFreshLocalPub
+           let unb ← coerceBigE cx .bigNat (.base .w8) (vE nx)
+           let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+           return letE ux unb b0
+         | _ => fGo vm' (a :: revAs) rest
+       | _ => fGo vm' (a :: revAs) rest) : BLowerM Lower.Expr) s)
     (hk : ∀ vm' as' s e' s', k vm' as' s = .ok (e', s') →
       BStateLe s s' ∧
       ((∀ p ∈ vm', isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
@@ -4851,19 +4861,10 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
               exact ⟨(BStateLe.mk hle1 (BFlagsLe.withBase _ _)).trans hle2, fun hvm ht hd =>
                 hcl2 rfl ht hd (hcl1 (bvmBaseCore_of_core hvm) rfl hd)⟩
     · -- ≥ 2 args for w8.ofNat
-      dsimp only at hprim
       exact False.elim (by
         split at hprim
         · exact withUnboxedWordArgs_w8_false_inv hprim rfl (fun _ _ _ => rfl)
-            (fun vm' revAs a rest s => by
-              cases a with
-              | lit _ | erased => rfl
-              | var x =>
-                cases hl : vm'.lookup x with
-                | none => simp [hl]; rfl
-                | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-                  | bigNat => simp [hl]; rfl
-                  | base rb => cases rb <;> simp [hl] <;> rfl)
+            (fun _ _ _ _ _ => rfl)
             (fun vm' as' s e1 s1 hlen h0 => by
               obtain ⟨e0, sm, h1, _⟩ := bBind_step_inv h0
               obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
@@ -4880,10 +4881,11 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
   · -- .word .w8 .toNat
     unfold tPrimBigE at hprim; dsimp only at hprim
     rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-    · dsimp only at hprim
+    · simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, wordOutRep] at hprim
       cases target with
       | bigNat => exact False.elim (except_err_elim hprim rfl)
       | base tr =>
+        dsimp only at hprim
         obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
         unfold TypedLower.tPrimE at hm; dsimp only at hm
         exact False.elim (except_err_elim hm rfl)
@@ -4891,23 +4893,16 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
       obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
       obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
       exact ⟨hle1.trans hle2, fun hvm ht hd => hcl2 rfl ht hd (hcl1 hvm rfl hd)⟩
-    · dsimp only at hprim
-      exact False.elim (by
+    · exact False.elim (by
         split at hprim
         · exact withUnboxedWordArgs_w8_false_inv hprim rfl (fun _ _ _ => rfl)
-            (fun vm' revAs a rest s => by
-              cases a with
-              | lit _ | erased => rfl
-              | var x =>
-                cases hl : vm'.lookup x with
-                | none => simp [hl]; rfl
-                | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-                  | bigNat => simp [hl]; rfl
-                  | base rb => cases rb <;> simp [hl] <;> rfl)
+            (fun _ _ _ _ _ => rfl)
             (fun vm' as' s e1 s1 hlen h0 => by
+              dsimp only [wordOutRep] at h0
               cases target with
               | bigNat => exact except_err_elim h0 rfl
               | base tr =>
+                dsimp only at h0
                 obtain ⟨b', hm, _⟩ := liftBase_ok_inv h0 (fun _ _ => rfl)
                 rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
                 · simp at hlen
@@ -4915,9 +4910,11 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
                 · unfold TypedLower.tPrimE at hm; dsimp only at hm
                   exact except_err_elim hm rfl)
             (by simp)
-        · cases target with
+        · dsimp only [wordOutRep] at hprim
+          cases target with
           | bigNat => exact except_err_elim hprim rfl
           | base tr =>
+            dsimp only at hprim
             obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
             unfold TypedLower.tPrimE at hm; dsimp only at hm
             exact except_err_elim hm rfl)
@@ -4926,15 +4923,7 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
     unfold tPrimBigE at hprim; dsimp only at hprim
     split at hprim
     · exact withUnboxedWordArgs_w8_ok_inv hprim rfl (fun _ _ _ => rfl)
-        (fun vm' revAs a rest s => by
-          cases a with
-          | lit _ | erased => rfl
-          | var x =>
-            cases hl : vm'.lookup x with
-            | none => simp [hl]; rfl
-            | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-              | bigNat => simp [hl]; rfl
-              | base rb => cases rb <;> simp [hl] <;> rfl)
+        (fun _ _ _ _ _ => rfl)
         (fun vm' as' s0 e0 s1 h0 => by
           obtain ⟨e1, sm, h1, hco⟩ := bBind_step_inv h0
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
@@ -5106,8 +5095,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
                           pure (if cx.dataFieldNeedsPtr d fr then Aiur.Generic.Expr.store ae else ae)
                         let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx entry.key) fieldExprs
                         pure (if cx.isPtrData d then Aiur.Generic.Expr.store node else node)
-                      | none => (fun x s => match x with | .ok a => .ok (a, s) | .error err => .error err)
-                          (throw s!"ctor {ctorNameOf idx entry.key}: not in data {d}")
+                      | none => bLiftPub (throw s!"ctor {ctorNameOf idx entry.key}: not in data {d}")
                     return (e, (none : Option (String × Nat)))) : BLowerM _) st = .ok ((res, xOff?), st') →
                   (∀ D0 k0, fD D0 k0 = dataCtorIdxPub D0 k0) →
                   ∃ ci fl fes,
@@ -13548,21 +13536,21 @@ private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sc
     (hNil : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
     (hCons : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
       let cx : BigCx := { base := { P, cert, feat := scanFeatures P, sched }, bigPlan := plan, fast := bigFast P cert }
-      match a with
-      | .var x =>
-        match vm'.lookup x with
-        | some (nx, .base .obj) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | some (nx, .bigNat) =>
-          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-            pure (letE ux unb b0)) s
-        | _ => fGo vm' (a :: revAs) rest s
-      | _ => fGo vm' (a :: revAs) rest s)
+      ((match a with
+        | .var x =>
+          match vm'.lookup x with
+          | some (nx, .base .obj) => do
+            let ux ← bFreshLocalPub
+            let unb ← coerceBigE cx (.base .obj) (.base .w8) (vE nx)
+            let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+            return letE ux unb b0
+          | some (nx, .bigNat) => do
+            let ux ← bFreshLocalPub
+            let unb ← coerceBigE cx .bigNat (.base .w8) (vE nx)
+            let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+            return letE ux unb b0
+          | _ => fGo vm' (a :: revAs) rest
+        | _ => fGo vm' (a :: revAs) rest) : BLowerM Lower.Expr) s)
     (hkLe : ∀ vm' as' s e' s', k vm' as' s = .ok (e', s') → BStateLe s s')
     {Q : Fir.Val → Prop} {target : BigRep} :
     ∀ (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (st st' : BState) (res : Lower.Expr)
@@ -14892,25 +14880,18 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl
             split at hprim
             · exact withUnboxedWordArgs_w8_false_inv hprim rfl (fun _ _ _ => rfl)
-                (fun vm' revAs a rest s => by
-                  cases a with
-                  | lit _ | erased => rfl
-                  | var x =>
-                    cases hl : vm'.lookup x with
-                    | none => simp [hl]; rfl
-                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-                      | bigNat => simp [hl]; rfl
-                      | base rb => cases rb <;> simp [hl] <;> rfl)
+                (fun _ _ _ _ _ => rfl)
                 hLowerFails (by simp)
             · exact hLowerFails vm _ st res st' (by simp) hprim)
       · -- .word .w8 .toNat
         unfold tPrimBigE at hprim
         dsimp only at hprim
         rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · dsimp only at hprim
+        · simp only [List.any_nil, Bool.false_eq_true, ↓reduceIte, wordOutRep] at hprim
           cases target with
           | bigNat => exact False.elim (except_err_elim hprim rfl)
           | base tr =>
+            dsimp only at hprim
             obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
             unfold TypedLower.tPrimE at hm; dsimp only at hm
             exact False.elim (except_err_elim hm rfl)
@@ -14923,37 +14904,29 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evA (fun _ _ => trivial)
           obtain ⟨n1, hn8, rfl, rfl⟩ := BTVR_w8_inv hb1
           exact ⟨.lit (.nat n1), evalRhs_w8_toNat haEv hn8, .w8 hn8, ext1⟩
-        · have hLowerFails : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≥ 2 →
-              (match target with
-               | .base tr => (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
-                   | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
-               | .bigNat => fun (_ : BState) => (.error "bool word prim targeting bigNat" : Except String (Lower.Expr × BState))) s = .ok (e1, s1) → False := by
-            intro vm' as' s e1 s1 hlen h0
-            cases target with
-            | bigNat => cases h0
-            | base tr =>
-              obtain ⟨b', hm, _⟩ := liftBase_ok_inv
-                (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
-                h0 (fun _ _ => rfl)
-              rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
-              · simp at hlen
-              · simp at hlen
-              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl
-          dsimp only at hprim
-          exact False.elim (by
+        · exact False.elim (by
             split at hprim
             · exact withUnboxedWordArgs_w8_false_inv hprim rfl (fun _ _ _ => rfl)
-                (fun vm' revAs a rest s => by
-                  cases a with
-                  | lit _ | erased => rfl
-                  | var x =>
-                    cases hl : vm'.lookup x with
-                    | none => simp [hl]; rfl
-                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-                      | bigNat => simp [hl]; rfl
-                      | base rb => cases rb <;> simp [hl] <;> rfl)
-                hLowerFails (by simp)
-            · exact hLowerFails vm _ st res st' (by simp) hprim)
+                (fun _ _ _ _ _ => rfl)
+                (fun vm' as' s e1 s1 hlen h0 => by
+                  dsimp only [wordOutRep] at h0
+                  cases target with
+                  | bigNat => exact except_err_elim h0 rfl
+                  | base tr =>
+                    dsimp only at h0
+                    obtain ⟨b', hm, _⟩ := liftBase_ok_inv h0 (fun _ _ => rfl)
+                    rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
+                    · simp at hlen
+                    · simp at hlen
+                    · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl)
+                (by simp)
+            · dsimp only [wordOutRep] at hprim
+              cases target with
+              | bigNat => exact except_err_elim hprim rfl
+              | base tr =>
+                dsimp only at hprim
+                obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
+                unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl)
       · -- .word .w8 {.land, .lor, .xor}
         have hW8Bit : ∀ {wopB : Src.WordOp}, (wopB = .land ∨ wopB = .lor ∨ wopB = .xor) →
             tPrimBigE cx vm (.word .w8 wopB) as target st = .ok (res, st') →
@@ -15028,31 +15001,68 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           all_goals
             dsimp only at hpB
             split at hpB
-            · exact eval_withUnboxedWordArgs_w8 fc lw ps hbc hwf
-                (fun _ _ _ => rfl)
-                (fun vm' revAs a rest s => by
-                  cases a with
-                  | lit _ | erased => rfl
-                  | var x =>
-                    cases hl : vm'.lookup x with
-                    | none => simp [hl]; rfl
-                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-                      | bigNat => simp [hl]; rfl
-                      | base rb => cases rb <;> simp [hl] <;> rfl)
-                hLowerLe
-                as vm [] st st' res locals h h' r hvmCore hlocVm
-                (fun _ hm => by cases hm) henv hdem hfl hpB ev
-                (fun vm1 locals1 h1 h2 st1 st2 e1 hvc hlv hrv _ henv1 hd2 hf2 hk1 ev1 => by
-                  simpa using hLowerK vm1 locals1 h1 h2 st1 st2 e1 hvc hlv (by simpa using hrv) henv1 hd2 hf2 hk1 ev1)
+            · have hUnbW : ∀ {fW : BigCx → BVarMap → Src.Width → List Arg →
+                  (BVarMap → List Arg → BLowerM Lower.Expr) → BLowerM Lower.Expr}
+                  {fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr}
+                  {k : BVarMap → List Arg → BLowerM Lower.Expr},
+                  fW cx vm .w8 as k st = .ok (res, st') →
+                  fW cx vm .w8 as k st = fGo vm [] as st →
+                  (∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s) →
+                  (∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
+                    ((match a with
+                      | .var x =>
+                        match vm'.lookup x with
+                        | some (nx, .base .obj) => do
+                          let ux ← bFreshLocalPub
+                          let unb ← coerceBigE cx (.base .obj) (.base .w8) (vE nx)
+                          let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+                          return letE ux unb b0
+                        | some (nx, .bigNat) => do
+                          let ux ← bFreshLocalPub
+                          let unb ← coerceBigE cx .bigNat (.base .w8) (vE nx)
+                          let b0 ← fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest
+                          return letE ux unb b0
+                        | _ => fGo vm' (a :: revAs) rest
+                      | _ => fGo vm' (a :: revAs) rest) : BLowerM Lower.Expr) s) →
+                  (∀ vm' as' s e' s', k vm' as' s = .ok (e', s') → BStateLe s s') →
+                  (∀ vm1 locals1 h1 h2 st1 st2 e1,
+                    (∀ p ∈ vm1, isBigCoreRep p.2.2 = true) →
+                    AllLocalLt st1.base.nextLocal (vm1.map fun p => p.2.1) →
+                    (∀ a ∈ as, ∀ x, a = .var x →
+                      isBigArgPub vm1 (.var x) = false ∧ isObjArgPub vm1 (.var x) = false) →
+                    Heap.Extends h h1 →
+                    BEnvRel P cert plan (bigFast P cert) h1 vm1 ρ locals1 →
+                    DemandLe st2.base.demand lp.demand →
+                    BFlagsLe st2 ps.stFinal →
+                    k vm1 as st1 = .ok (e1, st2) →
+                    EvalExprN world dDepth [] locals1 (qualifyExprF F e1) h1 r h2 →
+                    ∃ v, Fir.evalRhs P ρ (.prim (.word .w8 wopB) as) = .ok v ∧
+                      BTVR P cert plan (bigFast P cert) h2 target v r ∧ Heap.Extends h1 h2) →
+                  ∃ v, Fir.evalRhs P ρ (.prim (.word .w8 wopB) as) = .ok v ∧
+                    BTVR P cert plan (bigFast P cert) h' target v r ∧ Heap.Extends h h' :=
+                fun h0 hW hN hC hLe hK =>
+                  eval_withUnboxedWordArgs_w8 fc lw ps hbc hwf hN hC hLe
+                    as vm [] st st' res locals h h' r hvmCore hlocVm
+                    (fun _ hm => by cases hm) henv hdem hfl (hW ▸ h0) ev
+                    (fun vm1 locals1 h1 h2 st1 st2 e1 hvc hlv hrv hext henv1 hd2 hf2 hk1 ev1 => by
+                      simpa using hK vm1 locals1 h1 h2 st1 st2 e1 hvc hlv (by simpa using hrv) hext henv1 hd2 hf2 (by simpa using hk1) ev1)
+              exact hUnbW hpB rfl (fun _ _ _ => rfl) (fun _ _ _ _ _ => rfl) hLowerLe
+                (fun vm1 locals1 h1 h2 st1 st2 e1 hvc hlv hrv _ henv1 hd2 hf2 hk1 ev1 =>
+                  hLowerK vm1 locals1 h1 h2 st1 st2 e1 hvc hlv hrv henv1 hd2 hf2 hk1 ev1)
             · rename_i hNoAny
-              have hNoAnyF : as.any (fun a => isObjArgPub vm a || isBigArgPub vm a) = false :=
-                Bool.eq_false_iff.mpr hNoAny
+              have hNoAnyF : ∀ (fO fB : BVarMap → Arg → Bool),
+                  ¬ (as.any (fun a => fO vm a || fB vm a) = true) →
+                  (∀ x, fO vm (.var x) = isObjArgPub vm (.var x)) →
+                  (∀ x, fB vm (.var x) = isBigArgPub vm (.var x)) →
+                  ∀ a ∈ as, ∀ x, a = .var x →
+                    isBigArgPub vm (.var x) = false ∧ isObjArgPub vm (.var x) = false := by
+                intro fO fB hno hO hB a ha x hx; subst hx
+                have h1 := List.any_eq_false.mp (Bool.eq_false_iff.mpr hno) (.var x) ha
+                rw [hO, hB] at h1
+                simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at h1
+                exact ⟨h1.2, h1.1⟩
               exact hLowerK vm locals h h' st st' res hvmCore hlocVm
-                (fun a ha x hx => by
-                  subst hx
-                  have h1 := List.any_eq_false.mp hNoAnyF (.var x) ha
-                  simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at h1
-                  exact ⟨h1.2, h1.1⟩)
+                (hNoAnyF _ _ hNoAny (fun _ => rfl) (fun _ => rfl))
                 henv hdem hfl hpB ev
         first
         | exact hW8Bit (Or.inl rfl) hprim hTarget
@@ -15262,28 +15272,25 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
       (do let dv ← fDummy (cx.base.cert.datas.length + 2) cx r'
           return seqE (.builtin (.assertEq (Lower.assertion m')) [litE 0, litE 1]) dv) st0)
     (hDummyDef : ∀ fuel r' st0, fDummy fuel cx r' st0 =
-      (match r' with
+      ((match r' with
        | .bigNat => do
-         (fun s => .ok ((), { s with
-           needBigNat := true,
-           base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }) : BLowerM Unit)
+         bMarkBigNatPub
          return callE "KernelPrim::klimbs_nil" []
        | .base .irr => pure (.tuple [])
        | .base (.nat _) | .base .w8 | .base .w16 => pure (litE 0)
        | .base .w32 => pure (callE "UInt32::from_field" [litE 0])
        | .base .w64 => do
-         (fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }) : (Demand → Demand) → BLowerM Unit)
-           fun d => { d with needU64Bitwise := true }
+         bMarkPub fun d => { d with needU64Bitwise := true }
          pure (callE "UInt64::from_field" [litE 0])
        | .base (.enum ind) => do
-         let some (k :: _) := cx.base.cert.enum? ind | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: empty enum {ind}")
-         let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "dummy: missing enum ctor")
+         let some (k :: _) := cx.base.cert.enum? ind | bLiftPub (throw s!"dummy: empty enum {ind}")
+         let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | bLiftPub (throw "dummy: missing enum ctor")
          return .construct (enumName ind) (some []) (ctorNameOf idx e.key) []
        | .base (.data d) =>
          match fuel with
-         | 0 => (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: data {d} exceeded depth")
+         | 0 => bLiftPub (throw s!"dummy: data {d} exceeded depth")
          | fuel' + 1 => do
-           let some D := cx.fast.datasArr[d]? | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: missing data {d}")
+           let some D := cx.fast.datasArr[d]? | bLiftPub (throw s!"dummy: missing data {d}")
            let indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
            let basePick :=
              indexed.find? (fun (((_, fl), _) : (CtorKey × List Shape) × Nat) =>
@@ -15291,8 +15298,8 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
              |>.orElse fun _ =>
                indexed.find? (fun (((_, fl), _) : (CtorKey × List Shape) × Nat) => fl.all fun s => cx.fast.repOf s != Rep.data d)
            let some ((k, fl), ci) := basePick
-             | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw s!"dummy: data {d} has no base constructor")
-           let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | (fun {α} (x : Except String α) s => match x with | .ok a => .ok (a, s) | .error e => .error e) (throw "dummy: missing data ctor")
+             | bLiftPub (throw s!"dummy: data {d} has no base constructor")
+           let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | bLiftPub (throw "dummy: missing data ctor")
            let args ← fl.zipIdx.mapM fun (s, fi) => do
              let fr := cx.dataFieldRep d ci fi s
              let dv ← fDummy fuel' cx fr
@@ -15300,9 +15307,8 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
            let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
            return if cx.isPtrData d then Aiur.Generic.Expr.store node else node
        | .base .obj => do
-         (fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }) : (Demand → Demand) → BLowerM Unit)
-           fun d => { d with needObj := true }
-         pure erasedE) st0) :
+         bMarkPub fun d => { d with needObj := true }
+         pure erasedE) : BLowerM Lower.Expr) st0) :
     isTrapExpr e0 ∧ BStateLe s0 s1 :=
   let ⟨htrp, hle, _⟩ := bTrapE_ok_inv h hTrapDef hDummyDef
   ⟨htrp, hle⟩
@@ -15971,8 +15977,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                           pure (if cx.dataFieldNeedsPtr d fr then Aiur.Generic.Expr.store ae else ae)
                         let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx entry.key) fieldExprs
                         pure (if cx.isPtrData d then Aiur.Generic.Expr.store node else node)
-                      | none => (fun x s => match x with | .ok a => .ok (a, s) | .error e => .error e)
-                          (throw s!"ctor {ctorNameOf idx entry.key}: not in data {d}")
+                      | none => bLiftPub (throw s!"ctor {ctorNameOf idx entry.key}: not in data {d}")
                     return (e, (none : Option (String × Nat)))) : BLowerM _) st = .ok ((res, xOff?), st') →
                   (∀ D0 k0, fD D0 k0 = dataCtorIdxPub D0 k0) →
                   ∃ ci fl fes,
