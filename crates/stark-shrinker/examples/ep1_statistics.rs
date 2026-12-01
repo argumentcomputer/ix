@@ -5,8 +5,8 @@
 //! proving (`--prove-root-dir`) with optional persistent `ProverKeyCache`.
 //!
 //! Usage:
-//!   `ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--blake3-air] [--compact-root] [--max-log-height N] [--all-hops] [--cache-dir PATH]`
-//!   `ep1_statistics --prove-root-dir ROOT_DIR [LAYOUT.ixl] [--zk] [--compact] [--blake3-air] [--max-log-height N] [--device N] [--cache-dir PATH] [--out ENVELOPE.ixs] [--verify-derive]`
+//!   `ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--blake3-air] [--compact-root] [--max-log-height N] [--all-hops] [--cache-dir PATH] [--cache-mode full|compact]`
+//!   `ep1_statistics --prove-root-dir ROOT_DIR [LAYOUT.ixl] [--zk] [--compact] [--blake3-air] [--max-log-height N] [--device N] [--cache-dir PATH] [--cache-mode full|compact] [--out ENVELOPE.ixs] [--verify-derive]`
 
 use aiur::{
   artifact::Package,
@@ -29,10 +29,11 @@ use multi_stark::{
   types::{CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val},
 };
 use stark_shrinker::{
-  HopStatistics, OuterFriParams, PlonkishCircuitVerifier, PlonkishOptions,
-  decode_single_claim_bytes, derive_circuit_hop_statistics_with_cache,
-  derive_fixed_root_hop_statistics_with_cache, envelope::ShrinkMode,
-  hash_publics, shrink_fixed_root_with_cache,
+  CacheMode, HopStatistics, OuterFriParams, PlonkishCircuitVerifier,
+  PlonkishOptions, decode_single_claim_bytes,
+  derive_circuit_hop_statistics_with_cache_mode,
+  derive_fixed_root_hop_statistics_with_cache_mode, envelope::ShrinkMode,
+  hash_publics, shrink_fixed_root_with_cache_mode,
 };
 use std::{
   path::{Path, PathBuf},
@@ -50,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut all_hops = false;
   let mut verify_derive = false;
   let mut cache_dir: Option<PathBuf> = None;
+  let mut cache_mode: Option<CacheMode> = None;
   let mut prove_root_dir: Option<PathBuf> = None;
   let mut device: Option<i32> = None;
   let mut out_path: Option<PathBuf> = None;
@@ -60,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       "--compact" => compact = true,
       "--blake3-air" => blake3_air = true,
       "--compact-root" => compact_root = true,
+      "--compact-cache" => cache_mode = Some(CacheMode::CompactNoLde),
       "--all-hops" => all_hops = true,
       "--verify-derive" => verify_derive = true,
       "--max-log-height" => {
@@ -73,6 +76,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         i += 1;
         let val = args.get(i).ok_or("--cache-dir requires a path argument")?;
         cache_dir = Some(PathBuf::from(val));
+      },
+      "--cache-mode" => {
+        i += 1;
+        let val = args
+          .get(i)
+          .ok_or("--cache-mode requires `full` or `compact`")?;
+        cache_mode = Some(
+          CacheMode::from_env_str(val).ok_or_else(|| {
+            format!("invalid --cache-mode `{val}` (expected `full` or `compact`)")
+          })?,
+        );
       },
       "--prove-root-dir" => {
         i += 1;
@@ -141,7 +155,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let claim_vals = decode_single_claim_bytes(&claim_bytes)?;
 
     eprintln!(
-      "prove_root_dir={} layout={} mode={} blake3_air={} max_h=2^{} device={:?} cache_dir={:?} params=({},{},{},{})",
+      "prove_root_dir={} layout={} mode={} blake3_air={} max_h=2^{} device={:?} cache_dir={:?} cache_mode={:?} params=({},{},{},{})",
       root_dir.display(),
       layout_path.display(),
       mode.protocol_name(),
@@ -149,6 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       options.max_trace_height.ilog2(),
       device,
       cache_dir,
+      cache_mode,
       params.log_blowup,
       params.num_queries,
       params.commit_proof_of_work_bits,
@@ -156,7 +171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let wall_start = Instant::now();
-    let (output, _verifier) = shrink_fixed_root_with_cache(
+    let (output, _verifier) = shrink_fixed_root_with_cache_mode(
       &inner_key,
       &layout,
       &inner_proof,
@@ -166,6 +181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       options,
       device,
       cache_dir.as_deref(),
+      cache_mode,
     )?;
     let wall_s = wall_start.elapsed().as_secs_f64();
 
@@ -191,13 +207,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if verify_derive {
       let derive_start = Instant::now();
-      let ver = PlonkishCircuitVerifier::derive_fixed_root_with_cache(
+      let ver = PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
         &inner_key,
         &layout,
         mode,
         params,
         options,
         cache_dir.as_deref(),
+        cache_mode,
       )?;
       let derive_s = derive_start.elapsed().as_secs_f64();
       let rep = ver.verify_report(
@@ -318,22 +335,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!(
       "simulating --compact-root: root=(lb=4, q=58, qpow=28, mla=3, lfp={sim_lfp}) min_log={min_log} circuits={num_circuits} claim_len={claim_len} messages={num_messages}",
     );
-    derive_circuit_hop_statistics_with_cache(
+    derive_circuit_hop_statistics_with_cache_mode(
       sim_circuit,
       mode,
       params,
       options,
       Some(sim_root_id),
       cache_dir.as_deref(),
+      cache_mode,
     )?
   } else {
-    derive_fixed_root_hop_statistics_with_cache(
+    derive_fixed_root_hop_statistics_with_cache_mode(
       &inner_key,
       &layout,
       mode,
       params,
       options,
       cache_dir.as_deref(),
+      cache_mode,
     )?
   };
   let derive_s = derive_start.elapsed().as_secs_f64();

@@ -30,7 +30,7 @@ use ix_proof_compression::{
 };
 use multi_stark::{
   batch::BatchProof,
-  cache::{CacheableProofConfig, ProverKeyCache},
+  cache::{CacheMode, CacheableProofConfig, ProverKeyCache},
   config::{PcsData, ProofConfig},
   expr::{Expr, RowOffset, Source},
   lookup::{MAX_LOOKUP_GROUP, logup_max_degree, stage2_width},
@@ -79,19 +79,44 @@ const PLONKISH_NAMESPACE: u8 = 107;
 /// if set; explicit `cache_dir: Some(path)` arguments take precedence over both.
 pub const EP1_CACHE_DIR_ENV: &str = "IX_EP1_CACHE_DIR";
 
+/// Environment variable selecting the Endpoint 1 [`CacheMode`] (`"full"` or
+/// `"compact"` / `"no-lde"` / `"compact-no-lde"`). Falls back to
+/// `MULTI_STARK_PREPROC_CACHE_MODE` and then [`CacheMode::Full`].
+pub const EP1_CACHE_MODE_ENV: &str = "IX_EP1_CACHE_MODE";
+
 /// Domain separation context for Endpoint 1 caller-keyed prover-key cache entries.
 const EP1_CACHE_KEY_CONTEXT: &str = "ix/stark-shrinker/ep1-prover-key-cache/v1";
 
+fn resolve_ep1_cache_mode(explicit: Option<CacheMode>) -> CacheMode {
+  if let Some(mode) = explicit {
+    return mode;
+  }
+  if let Ok(val) = std::env::var(EP1_CACHE_MODE_ENV)
+    && let Some(mode) = CacheMode::from_env_str(&val)
+  {
+    return mode;
+  }
+  CacheMode::from_env()
+}
+
 fn resolve_ep1_cache(explicit: Option<&Path>) -> Option<ProverKeyCache> {
+  resolve_ep1_cache_with_mode(explicit, None)
+}
+
+fn resolve_ep1_cache_with_mode(
+  explicit: Option<&Path>,
+  explicit_mode: Option<CacheMode>,
+) -> Option<ProverKeyCache> {
+  let mode = resolve_ep1_cache_mode(explicit_mode);
   if let Some(dir) = explicit {
-    return Some(ProverKeyCache::new(dir));
+    return Some(ProverKeyCache::new(dir).with_mode(mode));
   }
   if let Some(val) = std::env::var_os(EP1_CACHE_DIR_ENV)
     && !val.is_empty()
   {
-    return Some(ProverKeyCache::new(val));
+    return Some(ProverKeyCache::new(val).with_mode(mode));
   }
-  ProverKeyCache::from_env()
+  ProverKeyCache::from_env().map(|c| c.with_mode(mode))
 }
 
 fn hash_outer_fri_params(hasher: &mut blake3::Hasher, params: OuterFriParams) {
@@ -2533,7 +2558,24 @@ impl PlonkishCircuitVerifier {
     options: PlonkishOptions,
     cache_dir: Option<&Path>,
   ) -> Result<Self, String> {
-    let cache = resolve_ep1_cache(cache_dir);
+    Self::derive_fixed_root_with_cache_mode(
+      inner_key, layout, mode, params, options, cache_dir, None,
+    )
+  }
+
+  /// Like [`Self::derive_fixed_root_with_cache`], with an explicit optional
+  /// [`CacheMode`] (`cache_mode` overrides [`EP1_CACHE_MODE_ENV`] and
+  /// `MULTI_STARK_PREPROC_CACHE_MODE`).
+  pub fn derive_fixed_root_with_cache_mode(
+    inner_key: &AiurVerifyingKey,
+    layout: &FixedRoot,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    options: PlonkishOptions,
+    cache_dir: Option<&Path>,
+    cache_mode: Option<CacheMode>,
+  ) -> Result<Self, String> {
+    let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
     let root_id = layout.identity(inner_key);
     let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
     let mut circuit = if options.blake3_air {
@@ -2909,19 +2951,36 @@ pub fn derive_fixed_root_hop_statistics_with_cache(
   options: PlonkishOptions,
   cache_dir: Option<&Path>,
 ) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  derive_fixed_root_hop_statistics_with_cache_mode(
+    inner_key, layout, mode, params, options, cache_dir, None,
+  )
+}
+
+/// Like [`derive_fixed_root_hop_statistics_with_cache`], with an explicit
+/// optional [`CacheMode`].
+pub fn derive_fixed_root_hop_statistics_with_cache_mode(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  cache_dir: Option<&Path>,
+  cache_mode: Option<CacheMode>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
   let circuit = if options.blake3_air {
     layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
   } else {
     layout.circuit(inner_key, VerifierLimits::default())
   }
   .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
-  derive_circuit_hop_statistics_with_cache(
+  derive_circuit_hop_statistics_with_cache_mode(
     circuit,
     mode,
     params,
     options,
     Some(layout.identity(inner_key)),
     cache_dir,
+    cache_mode,
   )
 }
 
@@ -2929,14 +2988,36 @@ pub fn derive_fixed_root_hop_statistics_with_cache(
 /// [`Circuit<Val>`] using the same deterministic Endpoint 1 hop planner,
 /// optionally backed by [`ProverKeyCache`].
 pub fn derive_circuit_hop_statistics_with_cache(
-  mut circuit: Circuit<Val>,
+  circuit: Circuit<Val>,
   mode: ShrinkMode,
   params: OuterFriParams,
   options: PlonkishOptions,
   root_identity: Option<[u8; 32]>,
   cache_dir: Option<&Path>,
 ) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
-  let cache = resolve_ep1_cache(cache_dir);
+  derive_circuit_hop_statistics_with_cache_mode(
+    circuit,
+    mode,
+    params,
+    options,
+    root_identity,
+    cache_dir,
+    None,
+  )
+}
+
+/// Like [`derive_circuit_hop_statistics_with_cache`], with an explicit
+/// optional [`CacheMode`].
+pub fn derive_circuit_hop_statistics_with_cache_mode(
+  mut circuit: Circuit<Val>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  root_identity: Option<[u8; 32]>,
+  cache_dir: Option<&Path>,
+  cache_mode: Option<CacheMode>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
   let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
   let mut stats = Vec::new();
   for hop in 1..=MAX_PLONKISH_HOPS {
@@ -3093,8 +3174,38 @@ pub fn shrink_fixed_root_with_cache(
   device: Option<i32>,
   cache_dir: Option<&Path>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
+  shrink_fixed_root_with_cache_mode(
+    inner_key,
+    layout,
+    inner_proof,
+    expected_claim,
+    mode,
+    params,
+    options,
+    device,
+    cache_dir,
+    None,
+  )
+}
+
+/// Like [`shrink_fixed_root_with_cache`], with an explicit optional
+/// [`CacheMode`] (`CacheMode::CompactNoLde` persists only `.orig + .merkle + .meta`
+/// and recomputes LDEs on load, cutting cache disk usage ~6×).
+#[allow(clippy::too_many_arguments)]
+pub fn shrink_fixed_root_with_cache_mode(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  inner_proof: &AiurBatchProof,
+  expected_claim: &[Val],
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  device: Option<i32>,
+  cache_dir: Option<&Path>,
+  cache_mode: Option<CacheMode>,
+) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let start = Instant::now();
-  let cache = resolve_ep1_cache(cache_dir);
+  let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
   let prepared = if options.blake3_air {
     layout.prepare_with_blake3_air(
       inner_key,
@@ -5462,6 +5573,164 @@ mod tests {
 
       eprintln!(
         "[FIXED_ROOT_BLAKE3_AIR_CACHE {}] cold={:.1}ms warm={:.1}ms files={} vk={}",
+        mode.cli_flag(),
+        out_cold.prove_ms,
+        out_warm.prove_ms,
+        cold_files.len(),
+        blake3::Hash::from_bytes(out_cold.vk_digest).to_hex(),
+      );
+    }
+
+    let _ = std::fs::remove_dir_all(&cache_root);
+  }
+
+  #[test]
+  fn plonkish_fixed_root_blake3_air_compact_no_lde_cache_roundtrip() {
+    #[cfg(feature = "cuda")]
+    let _gpu_guard = gpu_test_guard();
+    let (inner_vk, fixed, inner_proof, expected) = build_fixed_root_fixture();
+
+    let outer_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 75,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    };
+    let air_opts = PlonkishOptions::blake3_air();
+    let inner_id = fixed.identity(&inner_vk);
+    let claim_digest = hash_publics(&expected);
+
+    let cache_root = std::env::temp_dir().join(format!(
+      "ix-ep1-compact-cache-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos(),
+    ));
+    let _ = std::fs::remove_dir_all(&cache_root);
+    std::fs::create_dir_all(&cache_root).unwrap();
+
+    let snapshot_cache =
+      |dir: &Path| -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+          .unwrap()
+          .map(|entry| {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            (
+              entry.file_name().to_string_lossy().into_owned(),
+              meta.len(),
+              meta.modified().unwrap(),
+            )
+          })
+          .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries
+      };
+
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let mode_cache = cache_root.join(mode.protocol_name());
+      std::fs::create_dir_all(&mode_cache).unwrap();
+
+      let (out_cold, _) = shrink_fixed_root_with_cache_mode(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap();
+      let cold_files = snapshot_cache(&mode_cache);
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".meta")),
+        "CompactNoLde must persist .meta (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".merkle")),
+        "CompactNoLde must persist .merkle (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".orig")),
+        "CompactNoLde must persist .orig (got {cold_files:?})",
+      );
+      assert!(
+        !cold_files.iter().any(|(name, _, _)| name.ends_with(".lde")),
+        "CompactNoLde must NOT persist .lde (got {cold_files:?})",
+      );
+
+      let (out_warm, _) = shrink_fixed_root_with_cache_mode(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap();
+      assert_eq!(out_warm.vk_digest, out_cold.vk_digest);
+      assert_eq!(out_warm.trace_dimensions, out_cold.trace_dimensions);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      let ver_warm = PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+        Some(&mode_cache),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap();
+      assert_eq!(*ver_warm.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      ver_warm
+        .verify_report(
+          &out_cold.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+      ver_warm
+        .verify_report(
+          &out_warm.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+
+      let (stats, ver_stats) =
+        derive_fixed_root_hop_statistics_with_cache_mode(
+          &inner_vk,
+          &fixed,
+          mode,
+          outer_params,
+          air_opts,
+          Some(&mode_cache),
+          Some(CacheMode::CompactNoLde),
+        )
+        .unwrap();
+      assert_eq!(stats.len(), 1);
+      assert_eq!(*ver_stats.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      eprintln!(
+        "[FIXED_ROOT_BLAKE3_AIR_COMPACT_CACHE {}] cold={:.1}ms warm={:.1}ms files={} vk={}",
         mode.cli_flag(),
         out_cold.prove_ms,
         out_warm.prove_ms,
