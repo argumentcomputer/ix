@@ -769,17 +769,20 @@ def retryFallbackMechanism (a : Assert) : IO String := do
     "retryFallback: a run that fails both ways succeeds"
   return "retry fallback: the run without the retry is taken exactly when the run with it fails"
 
-/-- The program of `retryLater`: `E` (three constructors); the structures
+/-- The program of `retryLater`: `E` (four constructors); the structures
 `T₁ := mk E E`, `Tᵢ₊₁ := mk Tᵢ Tᵢ` up to `T₉`, and `W := mk T₉ T₉`;
 `k (a b : E) : E := a`; `pi (w : W) : E`, the first field ten times;
-`h (q : E → T₉) : W := W.mk (q c₀) (q c₁)`; for `i < 17`,
-`bᵢ (x : E) : W := h (fun y => tᵢ)`, where `tᵢ` is the balanced `T₉` tree of
-511 constructor applications whose leaves are the `i`-th pair of `y`, `x`, `c₀`,
-`c₁`, `c₂` (so that the `bᵢ` are distinct constants); and
+`h (x : E) (q : E → T₄) : T₇`, combining eight calls `q x` in a `T₇` tree
+(53 ANF nodes, well within `Inline.Budgets.size`); for `i < 17`,
+`bᵢ (x : E) : W := let f := fun y => s; W.mk tᵢ (T₉.mk (T₈.mk (h x f) (h x f)) (T₈.mk (h x f) (h x f)))`,
+where `s` is a 61-node `T₄` tree over `(y, x)` (within `Walk`'s 64-node multi-call
+β-inlining cap) and `tᵢ` is a balanced `T₉` tree of 511 constructor applications
+whose leaves are the `i`-th pair of `x`, `c₀`, `c₁`, `c₂`, `c₃` (so that the `bᵢ`
+are distinct constants); and
 `main : E := k (pi (b₀ c₀)) (k (pi (b₁ c₀)) (… (pi (b₁₆ c₀))))`. The trees are
 `share` DAGs. -/
 def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
-  let b := base env0 3
+  let b := base env0 4
   let mut e := b.env
   -- `tys`: E, T₁ … T₉, W; `mks`: their constructors from T₁'s
   let mut tys : Array Addr := #[b.enumI]
@@ -798,24 +801,41 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
   let (e', pi) := store e
     ⟨defn (arrow (.ref 0 #[]) (.ref 10 #[])) (lambda (.ref 0 #[]) pv), #[], tys.reverse, #[], #[]⟩
   e := e'
-  -- `h`'s references: E, T₉, W, W.mk, c₀, c₁
+  -- `h`'s references: E, T₄, T₇, T₅.mk, T₆.mk, T₇.mk
   let q : X := arrow enumC (.ref 1 #[])
-  let hv := lambda q (.app (.app (.ref 3 #[]) (.app (.var 0) (.ref 4 #[]))) (.app (.var 0) (.ref 5 #[])))
+  let qx : X := .app (.var 0) (.var 1)
+  let p5 : X := .app (.app (.ref 3 #[]) qx) qx
+  let p6 : X := .app (.app (.ref 4 #[]) p5) p5
+  let p7 : X := .app (.app (.ref 5 #[]) p6) p6
+  let hv := lambda enumC (lambda q p7)
   let (e', h) := store e
-    ⟨defn (arrow q (.ref 2 #[])) hv, #[], #[b.enumI, tys[9]!, tys[10]!, mks[9]!, b.ctors[0]!, b.ctors[1]!], #[], #[]⟩
+    ⟨defn (arrow enumC (arrow q (.ref 2 #[]))) hv, #[],
+      #[b.enumI, tys[4]!, tys[7]!, mks[4]!, mks[5]!, mks[6]!], #[], #[]⟩
   e := e'
-  -- each `bᵢ`'s references: E, W, h, T₁.mk … T₉.mk, c₀, c₁, c₂; under `fun x => … fun y =>`,
-  -- `y` is variable 0 and `x` variable 1
-  let leaves : Array X := #[.var 0, .var 1, .ref 12 #[], .ref 13 #[], .ref 14 #[]]
-  let bRefs : Array Addr := #[b.enumI, tys[10]!, h] ++ mks.extract 0 9 ++ b.ctors
+  -- each `bᵢ`'s references: E, T₄, W, h, T₁.mk … T₉.mk, W.mk, c₀, c₁, c₂, c₃
+  -- under `fun x => (fun f => body) (fun y => sh[3])`:
+  -- inside `fun y => sh[3]`, `y` is var 0 and `x` is var 1;
+  -- inside `fun f => body`, `f` is var 0 and `x` is var 1.
+  let tLeaves : Array X := #[.var 1, .ref 14 #[], .ref 15 #[], .ref 16 #[], .ref 17 #[]]
+  let bRefs : Array Addr := #[b.enumI, tys[4]!, tys[10]!, h] ++ mks ++ b.ctors
+  let bq : X := arrow enumC (.ref 1 #[])
+  let hxf : X := .app (.app (.ref 3 #[]) (.var 1)) (.var 0)
+  let t8 : X := .app (.app (.ref 11 #[]) hxf) hxf
+  let t9 : X := .app (.app (.ref 12 #[]) t8) t8
+  let body : X := .app (.app (.ref 13 #[]) (.share 12)) t9
   let mut bs : Array Addr := #[]
   for i in [0:17] do
-    let mut sh : Array X := #[.app (.app (.ref 3 #[]) leaves[i / 5]!) leaves[i % 5]!]
-    for l in [1:9] do
+    let mut sh : Array X := #[.app (.app (.ref 4 #[]) (.var 0)) (.var 1)]
+    for l in [1:4] do
       let prev : X := .share (l - 1).toUInt64
-      sh := sh.push (.app (.app (.ref (3 + l).toUInt64 #[]) prev) prev)
+      sh := sh.push (.app (.app (.ref (4 + l).toUInt64 #[]) prev) prev)
+    sh := sh.push (.app (.app (.ref 4 #[]) tLeaves[i / 5]!) tLeaves[i % 5]!)
+    for l in [1:9] do
+      let prev : X := .share (3 + l).toUInt64
+      sh := sh.push (.app (.app (.ref (4 + l).toUInt64 #[]) prev) prev)
     let (e', bi) := store e
-      ⟨defn (arrow enumC (.ref 1 #[])) (lambda enumC (.app (.ref 2 #[]) (lambda enumC (.share 8)))),
+      ⟨defn (arrow enumC (.ref 2 #[]))
+          (lambda enumC (.app (lambda bq body) (lambda enumC (.share 3)))),
         sh, bRefs, #[], #[]⟩
     e := e'
     bs := bs.push bi
@@ -828,17 +848,17 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
   return (e', main)
 
 /-- The inline-round retry's fallback on a program from bytes (`retryLaterEnv`).
-The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each about
-2,050 nodes, which `main`'s walk copies past the walk's copy budget) and each
-`bᵢ` (callee `h`). The re-run refuses the round, so without the retry the rounds
-end and nothing is inlined. With the retry the round is taken without `main`;
-the shrink step after it β-reduces each `bᵢ`'s local function at the two
-applications `h` brought in, which doubles each `bᵢ` (a second expansion of 2,045
-nodes, within the walk's budgets) and takes the whole program past the back
-end's work budget (`Anf.maxBackWork`), which is checked only after the shrink
-step: `produceOnce` with the retry refuses the program there. `produce` (and so
-`compileInput`, and `compileInputRetry` around it) falls back to the run without
-the retry, which compiles. -/
+The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each over
+2,100 nodes, which `main`'s walk copies past the walk's copy budget) and each
+`bᵢ` (callee `h`, 53 nodes). The re-run refuses the round, so without the retry
+the rounds end and nothing is inlined. With the retry the round is taken without
+`main`; the shrink step after it β-reduces each `bᵢ`'s 61-node local function at
+the 32 applications the four inlined calls to `h` brought in (within `Walk`'s
+64-node / 4,096-node multi-call β-inlining caps and copy budget), taking the
+whole program past the back end's work budget (`Anf.maxBackWork`), which is
+checked only after the shrink step: `produceOnce` with the retry refuses the
+program there. `produce` (and so `compileInput`, and `compileInputRetry` around
+it) falls back to the run without the retry, which compiles. -/
 def retryLater (a : Assert) : IO String := do
   let (env, main) := retryLaterEnv (← loadBase)
   let bs := bytes env
@@ -951,15 +971,13 @@ def retryRound (a : Assert) : IO String := do
     and retried as f's entry; {(rounds c1).length} rounds and {nodes a1.anf} nodes with the retry, \
     none and {nodes a0.anf} without; both compile"
 
-/-- The walk's copy accounting for β-reductions (2026-11-11): a local function
-the walk inlines at its applications is moved by its first expansion, which is
-not charged (its body is part of the global, which the binding skips), and
-every later expansion is charged its nodes, whether the function has several
-saturated applications or one application that a join point inlined at two
-jumps walks again. Every walk takes at most its global's nodes plus its copies
-(`Fires.steps`). The first assertion fails on the accounting it replaced, which
-charged every expansion: a once-used function of more than `maxCopy` nodes was
-refused. -/
+/-- The walk's copy accounting and size guards for β-reductions: a once-used local
+function is moved by its single expansion with zero copy charge (even past
+`maxCopy`), a multi-use local function is inlined only when its body has at most
+64 nodes and `occ * nodes ≤ 4096` (charging every expansion after the first), and
+a once-used local function inside a join point inlined at two jumps walks three
+times, charging both re-expansions against `maxCopy`. Every walk takes at most
+its global's nodes plus its copies (`Fires.steps`). -/
 def betaMoves (a : Assert) : IO String := do
   let p := ({} : Anf.Shrink.Params)
   let round (P : Anf.Program) : Except String Anf.Walk.Fires := do
@@ -968,6 +986,8 @@ def betaMoves (a : Assert) : IO String := do
     pure f
   let nodes (P : Anf.Program) : Nat := ((P.global? 0).map (·.body.nodes)).getD 0
   let big := Anf.Walk.maxCopy + Anf.Walk.maxCopy / 2
+  let small := 64
+  let overSmall := 65
   let half := Anf.Walk.maxCopy / 2 + 904
   let third := Anf.Walk.maxCopy / 3 + 300
   -- moved: one application of a function larger than the copy budget
@@ -978,16 +998,23 @@ def betaMoves (a : Assert) : IO String := do
     expect a (f.beta == 1 && f.copied == 0) s!"betaMoves: once: beta {f.beta}, copied {f.copied}, expected 1 and 0"
     expect a (f.steps ≤ nodes once + f.copied) s!"betaMoves: once: {f.steps} steps"
   | .error m => expect a false s!"betaMoves: a once-applied {big}-node local function refused: {m}"
-  -- copied: two applications charge the second; three pass the budget
-  let twice := betaProgram half 2
-  match round twice with
+  -- small multi-call (≤ 64 nodes, occ * nodes ≤ 4096): inlined twice, charging the second
+  let smallTwice := betaProgram small 2
+  match round smallTwice with
   | .ok f =>
-    expect a (f.beta == 2 && f.copied == half) s!"betaMoves: twice: beta {f.beta}, copied {f.copied}, expected 2 and {half}"
-    expect a (f.steps ≤ nodes twice + f.copied) s!"betaMoves: twice: {f.steps} steps"
-  | .error m => expect a false s!"betaMoves: a twice-applied {half}-node local function refused: {m}"
-  match round (betaProgram half 3) with
-  | .ok f => expect a false s!"betaMoves: a thrice-applied {half}-node local function accepted (copied {f.copied})"
-  | .error m => expect a ((m.splitOn "copy budget").length > 1) s!"betaMoves: thrice: {m}"
+    expect a (f.beta == 2 && f.copied == small)
+      s!"betaMoves: small twice: beta {f.beta}, copied {f.copied}, expected 2 and {small}"
+    expect a (f.steps ≤ nodes smallTwice + f.copied) s!"betaMoves: small twice: {f.steps} steps"
+  | .error m => expect a false s!"betaMoves: a twice-applied {small}-node local function refused: {m}"
+  -- multi-call past the 64-node cap or the 4096-node product cap is intentionally kept as `.fn`
+  for (label, prog) in [("65-node twice", betaProgram overSmall 2),
+      ("large twice", betaProgram half 2), ("64-node × 65", betaProgram small 65)] do
+    match round prog with
+    | .ok f =>
+      expect a (f.beta == 0 && f.copied == 0)
+        s!"betaMoves: {label}: beta {f.beta}, copied {f.copied}, expected 0 and 0"
+      expect a (f.steps ≤ nodes prog + f.copied) s!"betaMoves: {label}: {f.steps} steps"
+    | .error m => expect a false s!"betaMoves: {label} refused: {m}"
   -- copied again through a join point inlined at two jumps
   let jp := betaJoinProgram third
   match round jp with
@@ -999,9 +1026,10 @@ def betaMoves (a : Assert) : IO String := do
   match round (betaJoinProgram half) with
   | .ok f => expect a false s!"betaMoves: the join program ({half}-node function) accepted (copied {f.copied})"
   | .error m => expect a ((m.splitOn "copy budget").length > 1) s!"betaMoves: join, {half} nodes: {m}"
-  return s!"β-reductions: a once-applied {big}-node local function is moved (copied 0); a second \
-    application of a {half}-node one is charged and a third refused; a join point inlined at two jumps \
-    charges both re-expansions ({third} nodes: accepted; {half}: refused); every walk within its step bound"
+  return s!"β-reductions: a once-applied {big}-node local function is moved (copied 0); a twice-applied \
+    {small}-node one charges its copy while {overSmall}-node / {half}-node / 64×65 multi-call ones stay \
+    un-inlined under Walk's 64/4096 cap; a join point inlined at two jumps charges both re-expansions \
+    ({third} nodes: accepted; {half}: refused); every walk within its step bound"
 
 /-- Two field-less constructors for the pending join entry's tests. -/
 def keyA : IxCC.Key.CtorKey := .src 0
