@@ -2663,8 +2663,18 @@ mod tests {
       COMPACT_ROOT_SHAPE_LIMITS,
     )
     .unwrap();
-    assert_eq!(parsed_vk.commitment_parameters(), cp);
-    assert_eq!(parsed_vk.fri_parameters(), fp);
+    let parsed_cp = parsed_vk.commitment_parameters();
+    assert_eq!(parsed_cp.log_blowup, cp.log_blowup);
+    assert_eq!(parsed_cp.cap_height, cp.cap_height);
+    let parsed_fp = parsed_vk.fri_parameters();
+    assert_eq!(parsed_fp.log_final_poly_len, fp.log_final_poly_len);
+    assert_eq!(parsed_fp.max_log_arity, fp.max_log_arity);
+    assert_eq!(parsed_fp.num_queries, fp.num_queries);
+    assert_eq!(
+      parsed_fp.commit_proof_of_work_bits,
+      fp.commit_proof_of_work_bits
+    );
+    assert_eq!(parsed_fp.query_proof_of_work_bits, fp.query_proof_of_work_bits);
     assert_eq!(parsed_vk.clone().to_bytes(), derived_vk);
 
     // Prove a real single-shard all-active 8-ary compact root on `grouping.ixa`
