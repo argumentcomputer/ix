@@ -7852,6 +7852,13 @@
   "IxCC.Recheck.Proof.Sound":
   {"path": "IxCC/Recheck/Proof/Sound.lean",
    "imports": ["IxCC.Recheck.Proof.Front"]},
+  "IxCC.Recheck.Proof.StructuredFront":
+  {"path": "IxCC/Recheck/Proof/StructuredFront.lean",
+   "imports":
+   ["IxCC.Recheck.Proof.RunFir",
+    "IxCC.Anf.Proof.Pass.Closures",
+    "IxCC.Sem.SimConst",
+    "IxCC.Src.Readback"]},
   "IxCC.Recheck.Proof.RunFir":
   {"path": "IxCC/Recheck/Proof/RunFir.lean",
    "imports":
