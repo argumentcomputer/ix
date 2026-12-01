@@ -1448,7 +1448,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
               rcases res2 with ⟨entries, stFinal⟩
               simp only [hen, Except.ok.injEq, Prod.mk.injEq] at hrun
               obtain ⟨rfl, rfl⟩ := hrun
-              exact ⟨rfl, hemp, (allDistinct_iff_nodup _).mp hk, (allDistinct_iff_nodup _).mp hn,
+              exact ⟨rfl, rfl, (allDistinct_iff_nodup _).mp hk, (allDistinct_iff_nodup _).mp hn,
                 stDatas, stFuns, stFinal, fnGroups, entries, hDatasLifted, hDatasMarkBig, hfg, hen,
                 rfl, rfl, rfl, rfl, rfl⟩
         · have hnf : allDistinct (objCtorNames P) = false := Bool.eq_false_iff.mpr hn
@@ -2554,10 +2554,18 @@ private theorem bLift_throw_elim {α : Type} {fL : {β : Type} → Except String
   rw [hdef] at h
   simp [throw, throwThe, MonadExceptOf.throw] at h
 
-private theorem liftBase_ok_inv {α : Type} {fB : {β : Type} → TLowerM β → BLowerM β}
+private theorem tLift_throw_elim_spec {α : Type} {fL : {β : Type} → Except String β → TLowerM β}
+    {msg : String} {st st' : TState} {r : α}
+    (h : fL (throw msg) st = .ok (r, st'))
+    (hdef : ∀ {β : Type} (e : Except String β) s, fL e s = match e with | .ok a => .ok (a, s) | .error err => .error err) :
+    False := by
+  rw [hdef] at h
+  simp [throw, throwThe, MonadExceptOf.throw] at h
+
+private theorem liftBase_ok_inv {α : Type} {fB : TLowerM α → BLowerM α}
     {m : TLowerM α} {st st' : BState} {a : α}
     (h : fB m st = .ok (a, st'))
-    (hdef : ∀ {β : Type} (k : TLowerM β) s, fB k s =
+    (hdef : ∀ (k : TLowerM α) (s : BState), fB k s =
       match k s.base with | .ok (x, b') => .ok (x, { s with base := b' }) | .error e => .error e) :
     ∃ b', m st.base = .ok (a, b') ∧ st' = { st with base := b' } := by
   rw [hdef] at h
@@ -2882,50 +2890,46 @@ private theorem isCleanNoU32_projE_b (cx : Lower.Cx) (nx : String) (c : CtorKey)
     | cons hd tl ih =>
       simp only [List.map_cons, isSimplePatList, ih, Bool.and_true]
       split <;> rfl
-  have htable : isCleanNoU32Arms (match cx.ctorEntry? c with
-      | some (idx, entry) =>
-        if i < entry.arity then
-          [(pC (ctorNameOf idx entry.key) ((List.range entry.arity).map fun j =>
-              if j = i then .bind "q" else .wildcard), .load (vE "q"))]
-        else []
-      | none => []) = true := by
+  let tableArm : List (Lower.Pat × Lower.Expr) := match cx.ctorEntry? c with
+    | some (idx, entry) =>
+      if i < entry.arity then
+        [(pC (ctorNameOf idx entry.key) ((List.range entry.arity).map fun j =>
+            if j = i then .bind "q" else .wildcard), .load (vE "q"))]
+      else []
+    | none => []
+  let natArm : List (Lower.Pat × Lower.Expr) :=
+    if cx.P.known.natSucc == some c && i == 0 then
+      [(pN (.bind "q"), matchE (vE "q")
+        [(.literal 0, Lower.trapE "Nat.zero has no field"),
+         (.wildcard, natE (subE (vE "q") (litE 1)))])]
+    else []
+  have htable : isCleanNoU32Arms tableArm = true := by
+    dsimp only [tableArm]
     cases cx.ctorEntry? c with
     | none => rfl
     | some ie =>
       rcases ie with ⟨idx, entry⟩
+      dsimp only
       split
       · simp [pC, vE, isCleanNoU32Arms, isSimplePat, hsp, isCleanNoU32]
       · rfl
-  have hnat : isCleanNoU32Arms (if cx.P.known.natSucc == some c && i == 0 then
-      [(pN (.bind "q"), matchE (vE "q")
-        [(.literal 0, Lower.trapE "Nat.zero has no field"),
-         (.wildcard, natE (subE (vE "q") (litE 1)))])]
-      else []) = true := by
+  have hnat : isCleanNoU32Arms natArm = true := by
+    dsimp only [natArm]
     split
     · simp [pN, matchE, vE, Lower.trapE, seqE, erasedE, mk, litE, natE, subE,
         isCleanNoU32Arms, isCleanNoU32, isCleanNoU32List, isSimplePat, isSimplePatList]
     · rfl
-  have harms : isCleanNoU32Arms ((match cx.ctorEntry? c with
-      | some (idx, entry) =>
-        if i < entry.arity then
-          [(pC (ctorNameOf idx entry.key) ((List.range entry.arity).map fun j =>
-              if j = i then .bind "q" else .wildcard), .load (vE "q"))]
-        else []
-      | none => []) ++
-      (if cx.P.known.natSucc == some c && i == 0 then
-        [(pN (.bind "q"), matchE (vE "q")
-          [(.literal 0, Lower.trapE "Nat.zero has no field"),
-           (.wildcard, natE (subE (vE "q") (litE 1)))])]
-       else [])) = true := by
+  have harms : isCleanNoU32Arms (tableArm ++ natArm) = true := by
     rw [isCleanNoU32Arms_iff]
     intro a ha
     rcases List.mem_append.mp ha with h1 | h2
     · exact isCleanNoU32Arms_iff.mp htable a h1
     · exact isCleanNoU32Arms_iff.mp hnat a h2
-  dsimp only
-  split
-  · simp [Lower.trapE, seqE, erasedE, mk, litE, isCleanNoU32, isCleanNoU32List, isSimplePat]
-  · simp only [matchE, vE, isCleanNoU32, harms, Bool.and_self]
+  change isCleanNoU32 (if (tableArm ++ natArm).isEmpty then Lower.trapE "projection of a missing field"
+      else matchE (vE nx) (tableArm ++ natArm)) = true
+  by_cases hE : (tableArm ++ natArm).isEmpty = true
+  · simp [hE, Lower.trapE, seqE, erasedE, mk, litE, isCleanNoU32, isCleanNoU32List, isSimplePat]
+  · simp [hE, matchE, vE, isCleanNoU32, harms]
 
 private theorem isCleanNoU32Arms_ctorArms_b (cx : Lower.Cx) :
     ∀ {alts : List (CtorKey × Lower.Expr)},
@@ -2967,21 +2971,19 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
         cases r2 with
         | nat _ =>
           obtain ⟨_, s1, h1, hco⟩ := bBind_step_inv hco
-          have h1eq : s1 = { st with
-              needBigNat := true,
-              base := { st.base with demand := { st.base.demand with needU64Bitwise := true } } } := by
+          have hle1 : BStateLe st s1 := by
             have hs : ∀ (fM : BLowerM Unit), fM st = .ok ((), s1) →
                 (∀ s, fM s = .ok ((), { s with
                   needBigNat := true,
                   base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) →
-                s1 = _ := fun _ hf hd => by rw [hd] at hf; exact (Prod.mk.inj (Except.ok.inj hf)).2.symm
+                BStateLe st s1 := fun _ hf hd => by
+              rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf)
+              exact ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl, by constructor <;> first | exact id | (intro _; rfl)⟩,
+                by constructor <;> first | exact id | (intro _; rfl)⟩
             exact hs _ h1 (fun _ => rfl)
-          subst h1eq
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
           obtain ⟨rfl, rfl⟩ := hco
-          refine ⟨⟨⟨Nat.le_refl _, Nat.le_refl _, rfl,
-              by constructor <;> first | exact id | (intro _; rfl)⟩,
-            by constructor <;> first | exact id | (intro _; rfl)⟩, fun _ _ _ he => ?_⟩
+          refine ⟨hle1, fun _ _ _ he => ?_⟩
           simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, he]
         | w8 | w16 =>
           obtain ⟨_, s1, h1, hco⟩ := bBind_step_inv hco
@@ -3186,6 +3188,7 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
             · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hco
               exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
           | irr | «enum» _ | obj =>
+            dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
             obtain ⟨hle, hcl⟩ := coerceE_spec hm
             exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun h1 h2 hd he => hcl h1 h2 hd he⟩
@@ -3207,6 +3210,7 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
             obtain ⟨rfl, rfl⟩ := hco
             exact ⟨hle1, fun hc1 _ _ _ => by simp [isBigCoreRep, isNatCoreRep] at hc1⟩
           | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
+            dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
             obtain ⟨hle, hcl⟩ := coerceE_spec hm
             exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun h1 h2 hd he => hcl h1 h2 hd he⟩
@@ -3233,10 +3237,12 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
             · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hco
               exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
           | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
+            dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
             obtain ⟨hle, hcl⟩ := coerceE_spec hm
             exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun h1 h2 hd he => hcl h1 h2 hd he⟩
         | irr | nat _ | w8 | w16 | w32 | «enum» _ =>
+          dsimp only at hco
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
           obtain ⟨hle, hcl⟩ := coerceE_spec hm
           exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun h1 h2 hd he => hcl h1 h2 hd he⟩
@@ -3431,17 +3437,17 @@ private theorem dummyOfBigRepAux_poly_spec {cx : BigCx}
            let some D := cx.fast.datasArr[d]? | fLift (throw s!"dummy: missing data {d}")
            let indexed := D.ctors.zipIdx
            let basePick :=
-             indexed.find? (fun ((_, fl), _) =>
+             indexed.find? (fun ((_, (fl : List Shape)), _) =>
                fl.all fun s => match cx.fast.repOf s with | .data _ => false | _ => true)
              |>.orElse fun _ =>
-               indexed.find? (fun ((_, fl), _) => fl.all fun s => cx.fast.repOf s != .data d)
+               indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s => cx.fast.repOf s != .data d)
            let some ((k, fl), ci) := basePick
              | fLift (throw s!"dummy: data {d} has no base constructor")
            let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | fLift (throw "dummy: missing data ctor")
            let args ← fl.zipIdx.mapM fun (s, fi) => do
              let fr := cx.dataFieldRep d ci fi s
              let dv ← fDummy fuel' cx fr
-             return if cx.dataFieldNeedsPtr d fr then .store dv else dv
+             return if cx.dataFieldNeedsPtr d fr then (Lower.Expr.store dv) else dv
            let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
            return if cx.isPtrData d then .store node else node
        | .base .obj => do fMark fun d => { d with needObj := true }; pure erasedE) st) :
@@ -3556,12 +3562,13 @@ private theorem dummyOfBigRepAux_poly_spec {cx : BigCx}
         | none => simp only [hD] at h; exact False.elim (bLift_throw_elim h hLift)
         | some D =>
           simp only [hD] at h
+          dsimp only at h
           set indexed := D.ctors.zipIdx
           set basePick :=
-            indexed.find? (fun ((_, fl), _) =>
+            indexed.find? (fun ((_, (fl : List Shape)), _) =>
               fl.all fun s => match cx.fast.repOf s with | .data _ => false | _ => true)
             |>.orElse fun _ =>
-              indexed.find? (fun ((_, fl), _) => fl.all fun s => cx.fast.repOf s != .data d)
+              indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s => cx.fast.repOf s != .data d)
           cases hbp : basePick with
           | none => simp only [hbp] at h; exact False.elim (bLift_throw_elim h hLift)
           | some p =>
@@ -3660,72 +3667,41 @@ private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as 
      isCleanNoU32 res = true) := by
   rcases hwop with rfl | rfl | rfl | rfl
   · unfold TypedLower.tPrimE at hprim
+    dsimp only at hprim
     rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-    · exact False.elim (by
-        have hs : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st = .ok (res, st') →
-            (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-            False := fun _ hf hd => by rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf
-        exact hs _ hprim (fun _ _ => rfl))
-    · cases a with
-      | lit l =>
-        cases l with
-        | nat n =>
-          obtain ⟨hle, hcl⟩ := coerceE_spec hprim
-          exact ⟨hle, fun _ ht hd => hcl rfl ht hd rfl⟩
-        | str _ =>
-          simp only [bind, StateT.bind, Except.bind] at hprim
-          cases h1 : TypedLower.tArgRaw cx vm (.lit (.str _)) st with
-          | error _ => simp [h1] at hprim
-          | ok p1 =>
-            rcases p1 with ⟨⟨ea, ra⟩, s1⟩; simp only [h1] at hprim
-            cases h2 : TypedLower.coerceE cx ra (.nat natLimit) ea s1 with
-            | error _ => simp [h2] at hprim
-            | ok p2 =>
-              rcases p2 with ⟨xa, s2⟩; simp only [h2] at hprim
-              obtain ⟨hle1, hcl1, hcr1⟩ := tArgRaw_spec h1
-              obtain ⟨hle2, hcl2⟩ := coerceE_spec h2
-              by_cases hc : (ra.isFieldNat && decide (ra.fieldBound ≤ 256)) = true
-              · simp only [hc, ↓reduceIte] at hprim
-                obtain ⟨hle3, hcl3⟩ := coerceE_spec hprim
-                exact ⟨(hle1.trans hle2).trans hle3, fun hvm ht hd =>
-                  hcl3 rfl ht hd (hcl2 (hcr1 hvm) rfl hd hcl1)⟩
-              · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hprim
-                have hco : TypedLower.coerceE cx .w8 target (.project (callE "divmod_256_56" [xa]) 1)
-                    { s2 with demand := { s2.demand with
-                      needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                      needCheckU24 := true, needSubBorrow56 := true } } = .ok (res, st') := hprim
-                obtain ⟨hle3, hcl3⟩ := coerceE_spec hco
-                have hleM : TStateLe s2 { s2 with demand := { s2.demand with
-                    needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                    needCheckU24 := true, needSubBorrow56 := true } } :=
-                  ⟨Nat.le_refl _, Nat.le_refl _, rfl, by constructor <;> first | exact id | (intro _; rfl)⟩
-                refine ⟨((hle1.trans hle2).trans hleM).trans hle3, fun hvm ht hd => ?_⟩
-                apply hcl3 rfl ht hd
-                simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name,
-                  hcl2 (hcr1 hvm) rfl hd hcl1]
-      | var _ | erased =>
-        simp only [bind, StateT.bind, Except.bind] at hprim
-        cases h1 : TypedLower.tArgRaw cx vm _ st with
-        | error _ => simp [h1] at hprim
+    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
+    · have hNonNat : ∀ (a0 : Arg),
+          (do let (ea, ra) ← TypedLower.tArgRaw cx vm a0
+              let xa ← TypedLower.coerceE cx ra (.nat natLimit) ea
+              if ra.isFieldNat && ra.fieldBound ≤ 256 then
+                TypedLower.coerceE cx .w8 target xa
+              else
+                (fun s => .ok ((), { s with demand := { s.demand with
+                  needDivMod56 := true, needMul56 := true, needCheckU56 := true,
+                  needCheckU24 := true, needSubBorrow56 := true } })) >>= fun _ =>
+                TypedLower.coerceE cx .w8 target (.project (callE "divmod_256_56" [xa]) 1)) st = .ok (res, st') →
+          TStateLe st st' ∧
+          ((∀ p ∈ vm, isNatCoreRep p.2.2 = true) → isNatCoreRep target = true →
+           datasNatCoreReps cx.P cx.cert cx.feat = true → isCleanNoU32 res = true) := by
+        intro a0 hp0
+        simp only [bind, StateT.bind, Except.bind] at hp0
+        cases h1 : TypedLower.tArgRaw cx vm a0 st with
+        | error _ => simp [h1] at hp0
         | ok p1 =>
-          rcases p1 with ⟨⟨ea, ra⟩, s1⟩; simp only [h1] at hprim
+          rcases p1 with ⟨⟨ea, ra⟩, s1⟩; simp only [h1] at hp0
           cases h2 : TypedLower.coerceE cx ra (.nat natLimit) ea s1 with
-          | error _ => simp [h2] at hprim
+          | error _ => simp [h2] at hp0
           | ok p2 =>
-            rcases p2 with ⟨xa, s2⟩; simp only [h2] at hprim
+            rcases p2 with ⟨xa, s2⟩; simp only [h2] at hp0
             obtain ⟨hle1, hcl1, hcr1⟩ := tArgRaw_spec h1
             obtain ⟨hle2, hcl2⟩ := coerceE_spec h2
             by_cases hc : (ra.isFieldNat && decide (ra.fieldBound ≤ 256)) = true
-            · simp only [hc, ↓reduceIte] at hprim
-              obtain ⟨hle3, hcl3⟩ := coerceE_spec hprim
+            · simp only [hc, ↓reduceIte] at hp0
+              obtain ⟨hle3, hcl3⟩ := coerceE_spec hp0
               exact ⟨(hle1.trans hle2).trans hle3, fun hvm ht hd =>
                 hcl3 rfl ht hd (hcl2 (hcr1 hvm) rfl hd hcl1)⟩
-            · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hprim
-              have hco : TypedLower.coerceE cx .w8 target (.project (callE "divmod_256_56" [xa]) 1)
-                  { s2 with demand := { s2.demand with
-                    needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                    needCheckU24 := true, needSubBorrow56 := true } } = .ok (res, st') := hprim
-              obtain ⟨hle3, hcl3⟩ := coerceE_spec hco
+            · simp only [hc, Bool.false_eq_true, ↓reduceIte] at hp0
+              obtain ⟨hle3, hcl3⟩ := coerceE_spec hp0
               have hleM : TStateLe s2 { s2 with demand := { s2.demand with
                   needDivMod56 := true, needMul56 := true, needCheckU56 := true,
                   needCheckU24 := true, needSubBorrow56 := true } } :=
@@ -3734,24 +3710,22 @@ private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as 
               apply hcl3 rfl ht hd
               simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name,
                 hcl2 (hcr1 hvm) rfl hd hcl1]
-    · exact False.elim (by
-        have hs : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st = .ok (res, st') →
-            (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-            False := fun _ hf hd => by rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf
-        exact hs _ hprim (fun _ _ => rfl))
+      cases a with
+      | lit l =>
+        cases l with
+        | nat n =>
+          obtain ⟨hle, hcl⟩ := coerceE_spec hprim
+          exact ⟨hle, fun _ ht hd => hcl rfl ht hd rfl⟩
+        | str s => exact hNonNat (.lit (.str s)) hprim
+      | var x => exact hNonNat (.var x) hprim
+      | erased => exact hNonNat .erased hprim
+    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
   all_goals
     unfold TypedLower.tPrimE at hprim
+    dsimp only at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-    · exact False.elim (by
-        have hs : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st = .ok (res, st') →
-            (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-            False := fun _ hf hd => by rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf
-        exact hs _ hprim (fun _ _ => rfl))
-    · exact False.elim (by
-        have hs : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st = .ok (res, st') →
-            (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-            False := fun _ hf hd => by rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf
-        exact hs _ hprim (fun _ _ => rfl))
+    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
+    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
     · simp only [bind, StateT.bind, Except.bind] at hprim
       cases h1 : TypedLower.tArgE cx vm a .w8 st with
       | error _ => simp [h1] at hprim
@@ -3770,11 +3744,7 @@ private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as 
           apply hcl3 rfl ht hd
           simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name,
             hcl1 hvm rfl hd, hcl2 hvm rfl hd]
-    · exact False.elim (by
-        have hs : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st = .ok (res, st') →
-            (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-            False := fun _ hf hd => by rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf
-        exact hs _ hprim (fun _ _ => rfl))
+    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
 
 private theorem wrapBigBool_poly_spec {cx : BigCx}
     (fWrap : BigCx → Lower.Expr → BigRep → BLowerM Lower.Expr)
@@ -3837,6 +3807,149 @@ private theorem wrapBigBool_poly_spec {cx : BigCx}
     | irr | nat _ | w8 | w16 | w32 | w64 | data _ =>
       exact False.elim (bLift_throw_elim h hLift)
 
+private theorem withUnboxedWordArgs_w8_false_spec {cx : BigCx}
+    (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
+    (e0 : Lower.Expr) (s1 : BState)
+    (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
+    (k : BVarMap → List Arg → BLowerM Lower.Expr)
+    (hN : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
+    (hC : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
+      match a with
+      | .var x =>
+        match vm'.lookup x with
+        | some (nx, .base .obj) =>
+          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
+            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
+            pure (letE ux unb b0)) s
+        | some (nx, .bigNat) =>
+          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
+            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
+            pure (letE ux unb b0)) s
+        | _ => fGo vm' (a :: revAs) rest s
+      | _ => fGo vm' (a :: revAs) rest s)
+    (hk : ∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False)
+    (hlen : rev0.length + as0.length ≥ 2)
+    (h0 : fGo vm0 rev0 as0 s0 = .ok (e0, s1)) : False := by
+  induction as0 generalizing vm0 rev0 s0 e0 s1 with
+  | nil =>
+    rw [hN] at h0; exact hk _ _ _ _ _ (by simp; omega) h0
+  | cons a tl ih =>
+    rw [hC] at h0
+    cases a with
+    | lit _ | erased => exact ih _ _ _ _ _ (by simp; omega) h0
+    | var x =>
+      cases hl : vm0.lookup x with
+      | none => simp only [hl] at h0; exact ih _ _ _ _ _ (by simp; omega) h0
+      | some nr =>
+        rcases nr with ⟨nx, rx⟩
+        cases rx with
+        | bigNat =>
+          simp only [hl] at h0
+          obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
+          obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
+          obtain ⟨_, _, hb0, _⟩ := bBind_step_inv h0
+          exact ih _ _ _ _ _ (by simp; omega) hb0
+        | base rb =>
+          cases rb with
+          | obj =>
+            simp only [hl] at h0
+            obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
+            obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
+            obtain ⟨_, _, hb0, _⟩ := bBind_step_inv h0
+            exact ih _ _ _ _ _ (by simp; omega) hb0
+          | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
+            simp only [hl] at h0; exact ih _ _ _ _ _ (by simp; omega) h0
+
+private theorem withUnboxedWordArgs_w8_spec {cx : BigCx} {target : BigRep}
+    (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
+    (e0 : Lower.Expr) (s1 : BState)
+    (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
+    (k : BVarMap → List Arg → BLowerM Lower.Expr)
+    (hN : ∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s)
+    (hC : ∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
+      match a with
+      | .var x =>
+        match vm'.lookup x with
+        | some (nx, .base .obj) =>
+          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+            coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
+            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
+            pure (letE ux unb b0)) s
+        | some (nx, .bigNat) =>
+          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+            coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
+            fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
+            pure (letE ux unb b0)) s
+        | _ => fGo vm' (a :: revAs) rest s
+      | _ => fGo vm' (a :: revAs) rest s)
+    (hk : ∀ vm' as' s e' s', k vm' as' s = .ok (e', s') →
+      BStateLe s s' ∧
+      ((∀ p ∈ vm', isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+       datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+       isCleanNoU32 e' = true))
+    (h0 : fGo vm0 rev0 as0 s0 = .ok (e0, s1)) :
+    BStateLe s0 s1 ∧
+    ((∀ p ∈ vm0, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+     datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+     isCleanNoU32 e0 = true) := by
+  induction as0 generalizing vm0 rev0 s0 e0 s1 with
+  | nil =>
+    rw [hN] at h0; exact hk _ _ _ _ _ h0
+  | cons a tl ih =>
+    rw [hC] at h0
+    cases a with
+    | lit _ | erased => exact ih _ _ _ _ _ h0
+    | var x =>
+      cases hl : vm0.lookup x with
+      | none => simp only [hl] at h0; exact ih _ _ _ _ _ h0
+      | some nr =>
+        rcases nr with ⟨nx, rx⟩
+        cases rx with
+        | bigNat =>
+          simp only [hl] at h0
+          obtain ⟨ux, s2, hux, h0⟩ := bBind_step_inv h0
+          obtain ⟨unb, s3, hunb, h0⟩ := bBind_step_inv h0
+          obtain ⟨b0, s4, hb0, h0⟩ := bBind_step_inv h0
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+          obtain ⟨rfl, rfl⟩ := h0
+          simp only [Except.ok.injEq, Prod.mk.injEq] at hux
+          obtain ⟨rfl, rfl⟩ := hux
+          have hleF : BStateLe s0 { s0 with base := { s0.base with nextLocal := s0.base.nextLocal + 1 } } :=
+            ⟨⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩, BFlagsLe.withBase _ _⟩
+          obtain ⟨hleU, hclU⟩ := coerceBigE_spec hunb
+          obtain ⟨hleB, hclB⟩ := ih _ _ _ _ _ hb0
+          refine ⟨(hleF.trans hleU).trans hleB, fun hvm0 ht hd => ?_⟩
+          have hvm' : ∀ p ∈ ((x, localName s0.base.nextLocal, .base .w8) :: vm0), isBigCoreRep p.2.2 = true := by
+            intro p hp; rcases List.mem_cons.mp hp with rfl | hm
+            · rfl
+            · exact hvm0 p hm
+          simp [letE, isCleanNoU32, isSimplePat, hclU rfl rfl hd rfl, hclB hvm' ht hd]
+        | base rb =>
+          cases rb with
+          | obj =>
+            simp only [hl] at h0
+            obtain ⟨ux, s2, hux, h0⟩ := bBind_step_inv h0
+            obtain ⟨unb, s3, hunb, h0⟩ := bBind_step_inv h0
+            obtain ⟨b0, s4, hb0, h0⟩ := bBind_step_inv h0
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+            obtain ⟨rfl, rfl⟩ := h0
+            simp only [Except.ok.injEq, Prod.mk.injEq] at hux
+            obtain ⟨rfl, rfl⟩ := hux
+            have hleF : BStateLe s0 { s0 with base := { s0.base with nextLocal := s0.base.nextLocal + 1 } } :=
+              ⟨⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩, BFlagsLe.withBase _ _⟩
+            obtain ⟨hleU, hclU⟩ := coerceBigE_spec hunb
+            obtain ⟨hleB, hclB⟩ := ih _ _ _ _ _ hb0
+            refine ⟨(hleF.trans hleU).trans hleB, fun hvm0 ht hd => ?_⟩
+            have hvm' : ∀ p ∈ ((x, localName s0.base.nextLocal, .base .w8) :: vm0), isBigCoreRep p.2.2 = true := by
+              intro p hp; rcases List.mem_cons.mp hp with rfl | hm
+              · rfl
+              · exact hvm0 p hm
+            simp [letE, isCleanNoU32, isSimplePat, hclU rfl rfl hd rfl, hclB hvm' ht hd]
+          | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
+            simp only [hl] at h0; exact ih _ _ _ _ _ h0
+
 theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
     {target : BigRep} {st st' : BState} {res : Lower.Expr}
     (hallow : bigAllowedPrim op = true)
@@ -3895,6 +4008,7 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
   | arr _ => simp [bigAllowedPrim] at hallow
   | natPred =>
     unfold tPrimBigE at hprim
+    dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
       · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
@@ -3923,12 +4037,14 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
       · cases target with
         | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
         | base tr =>
+          dsimp only at hprim
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
           obtain ⟨hle, hcl⟩ := tPrimE_spec (by rfl) hm
           exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl (hvmBaseCore hvm) ht hd⟩
   | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd
   | natLand | natLor | natXor | natShl | natShr =>
     unfold tPrimBigE at hprim
+    dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
       · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
@@ -3941,6 +4057,7 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
             ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) →
              datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
              isCleanNoU32 res0 = true) := by
+          dsimp only at h2
           split at h2
           · obtain ⟨xa, s2', hxa, h2⟩ := bBind_step_inv h2
             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
@@ -3973,7 +4090,8 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
       · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
         · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
         · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
-        · split at hprim
+        · dsimp only at hprim
+          split at hprim
           · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
             obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
             obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
@@ -3999,23 +4117,18 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
             obtain ⟨hle4, hcl4⟩ := tArgBigE_spec hxb
             obtain ⟨hle6, hcl6⟩ := coerceBigE_spec hco
             have hfnSpec : BStateLe s4 s5 ∧ isPeepholeU32Name fnNm = false := by
-              split at hfn
-              · obtain ⟨_, s4', hm, hfn⟩ := bBind_step_inv hfn
-                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-                obtain ⟨rfl, rfl⟩ := hfn
-                exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩
-              all_goals
-                first
-                | (obtain ⟨_, s4', hm1, hfn⟩ := bBind_step_inv hfn
-                   obtain ⟨_, s4'', hm2, hfn⟩ := bBind_step_inv hfn
-                   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-                   obtain ⟨rfl, rfl⟩ := hfn
-                   exact ⟨(hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))).trans
-                     (hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩), rfl⟩)
-                | (obtain ⟨_, s4', hm, hfn⟩ := bBind_step_inv hfn
-                   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-                   obtain ⟨rfl, rfl⟩ := hfn
-                   exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩)
+              dsimp only at hfn
+              first
+              | (obtain ⟨_, s4', hm1, hfn⟩ := bBind_step_inv hfn
+                 obtain ⟨_, s4'', hm2, hfn⟩ := bBind_step_inv hfn
+                 simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+                 obtain ⟨rfl, rfl⟩ := hfn
+                 exact ⟨(hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))).trans
+                   (hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩), rfl⟩)
+              | (obtain ⟨_, s4', hm, hfn⟩ := bBind_step_inv hfn
+                 simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+                 obtain ⟨rfl, rfl⟩ := hfn
+                 exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩)
             refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hfnSpec.1).trans hle6,
               fun hvm ht hd => ?_⟩
             exact hcl6 rfl ht hd (isCleanNoU32_callE hfnSpec.2
@@ -4024,11 +4137,13 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
       · cases target with
         | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
         | base tr =>
+          dsimp only at hprim
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
           obtain ⟨hle, hcl⟩ := tPrimE_spec (by rfl) hm
           exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl (hvmBaseCore hvm) ht hd⟩
   | natBeq | natBle | natBlt =>
     unfold tPrimBigE at hprim
+    dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
       · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
@@ -4044,7 +4159,7 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
         refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm _ hd => ?_⟩
         apply hcl4
         apply isCleanNoU32_callE
-        · split <;> rfl
+        · rfl
         · simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]
       · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
     · split at hprim
@@ -4061,24 +4176,25 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
           obtain ⟨hle5, hcl5⟩ := wrapBigBool_poly_spec _ _ _ (fun _ _ => rfl) (fun _ _ => rfl)
             (fun _ _ _ => rfl) hwrap
           have hfnSpec : BStateLe s3 s4 ∧ isPeepholeU32Name fnNm = false := by
-            split at hfn
-            · obtain ⟨_, s3', hm, hfn⟩ := bBind_step_inv hfn
-              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-              obtain ⟨rfl, rfl⟩ := hfn
-              exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩
-            all_goals
-              obtain ⟨_, s3', hm1, hfn⟩ := bBind_step_inv hfn
-              obtain ⟨_, s3'', hm2, hfn⟩ := bBind_step_inv hfn
-              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-              obtain ⟨rfl, rfl⟩ := hfn
-              exact ⟨(hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))).trans
-                (hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩), rfl⟩
+            dsimp only at hfn
+            first
+            | (obtain ⟨_, s3', hm1, hfn⟩ := bBind_step_inv hfn
+               obtain ⟨_, s3'', hm2, hfn⟩ := bBind_step_inv hfn
+               simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+               obtain ⟨rfl, rfl⟩ := hfn
+               exact ⟨(hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))).trans
+                 (hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩), rfl⟩)
+            | (obtain ⟨_, s3', hm, hfn⟩ := bBind_step_inv hfn
+               simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+               obtain ⟨rfl, rfl⟩ := hfn
+               exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩)
           refine ⟨(((hle1.trans hle2).trans hle3).trans hfnSpec.1).trans hle5, fun hvm _ hd => ?_⟩
           exact hcl5 (isCleanNoU32_callE hfnSpec.2 (by simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]))
         · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
       · cases target with
         | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
         | base tr =>
+          dsimp only at hprim
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
           obtain ⟨hle, hcl⟩ := tPrimE_spec (by rfl) hm
           exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl (hvmBaseCore hvm) ht hd⟩
@@ -4091,8 +4207,9 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
       rcases hwop with rfl | rfl | rfl | rfl | rfl
       · -- .word .w8 .ofNat
         unfold tPrimBigE at hprim
+        dsimp only at hprim
         rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · -- empty args: reaches catch-all
+        · dsimp only at hprim
           split at hprim
           · exact False.elim (by
               have hFalse : ∀ (fW : BigCx → BVarMap → Src.Width → List Arg →
@@ -4102,99 +4219,72 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
                 intro fW hf hd; rw [hd] at hf
                 obtain ⟨e0, s1, h1, _⟩ := bBind_step_inv hf
                 obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-                unfold TypedLower.tPrimE at hm
-                have htr : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st.base = .ok (e0, b') →
-                    (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-                    False := fun _ hf' hd' => by rw [hd'] at hf'; simp [throw, throwThe, MonadExceptOf.throw] at hf'
-                exact htr _ hm (fun _ _ => rfl)
+                unfold TypedLower.tPrimE at hm; dsimp only at hm
+                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
               exact hFalse _ hprim (fun _ _ => rfl))
           · obtain ⟨e0, s1, h1, _⟩ := bBind_step_inv hprim
             obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-            unfold TypedLower.tPrimE at hm
-            exact False.elim (by
-              have htr : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) st.base = .ok (e0, b') →
-                  (∀ {α} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
-                  False := fun _ hf' hd' => by rw [hd'] at hf'; simp [throw, throwThe, MonadExceptOf.throw] at hf'
-              exact htr _ hm (fun _ _ => rfl))
-        · cases a with
-          | lit l =>
-            cases l with
-            | nat n =>
-              obtain ⟨⟨raw, outR⟩, s1, h1, hco⟩ := bBind_step_inv hprim
-              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-              obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h1
-              obtain ⟨hle, hcl⟩ := coerceBigE_spec hco
-              exact ⟨hle, fun _ ht hd => hcl rfl ht hd rfl⟩
-            | str s =>
-              split at hprim
-              · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-                obtain ⟨xa, s2, hxa, hco⟩ := bBind_step_inv hprim
-                obtain ⟨hle2, hcl2⟩ := tArgBigE_spec hxa
-                obtain ⟨hle3, hcl3⟩ := coerceBigE_spec hco
-                exact ⟨(hMarkBigLe h1 (fun _ => rfl)).trans (hle2.trans hle3), fun hvm ht hd =>
-                  hcl3 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl2 hvm rfl hd])⟩
-              · split at hprim
-                · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-                  obtain ⟨xa, s2, hxa, hprim⟩ := bBind_step_inv hprim
-                  obtain ⟨⟨raw, outR⟩, s3, h3, hco⟩ := bBind_step_inv hprim
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
-                  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h3
-                  obtain ⟨hle2, _⟩ := tArgBigE_spec hxa
-                  obtain ⟨hle3, _⟩ := coerceBigE_spec hco
-                  have hle1 := hMarkDemLe h1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))
-                  exact ⟨(hle1.trans hle2).trans hle3, fun hvm _ _ => by
-                    have hwf : isW64ArgPub vm (.lit (.str s)) = false := isW64ArgPub_false_of_core hvm _
-                    rename_i hw
-                    have hw' : isW64ArgPub vm (.lit (.str s)) = true := hw
-                    rw [hwf] at hw'; cases hw'⟩
-                · split at hprim
-                  · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-                    obtain ⟨_, s2, h2, hprim⟩ := bBind_step_inv hprim
-                    obtain ⟨xa, s3, hxa, hprim⟩ := bBind_step_inv hprim
-                    obtain ⟨⟨fnNm, outR⟩, s4, hfn, hco⟩ := bBind_step_inv hprim
-                    obtain ⟨_, s4', h4, hfn⟩ := bBind_step_inv hfn
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-                    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hfn
-                    have hle1 := hMarkBigLe h1 (fun _ => rfl)
-                    have hle2 := hMarkDemLe h2 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))
-                    obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxa
-                    have hle4 := hMarkStLe h4 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩
-                    obtain ⟨hle5, hcl5⟩ := coerceBigE_spec hco
-                    exact ⟨(((hle1.trans hle2).trans hle3).trans hle4).trans hle5, fun hvm ht hd =>
-                      hcl5 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl3 hvm rfl hd])⟩
-                  · obtain ⟨e0, s1, h1, hco⟩ := bBind_step_inv hprim
-                    obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-                    obtain ⟨hle1, hcl1⟩ := tPrimE_w8_spec (Or.inl rfl) hm
-                    obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
-                    exact ⟨(BStateLe.mk hle1 (BFlagsLe.withBase _ _)).trans hle2, fun hvm ht hd =>
-                      hcl2 rfl ht hd (hcl1 (hvmBaseCore hvm) rfl hd)⟩
-          | var _ | erased =>
-            split at hprim
-            · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-              obtain ⟨xa, s2, hxa, hco⟩ := bBind_step_inv hprim
+            unfold TypedLower.tPrimE at hm; dsimp only at hm
+            exact False.elim (tLift_throw_elim_spec hm (fun _ _ => rfl))
+        · have hOfNatNonLit : ∀ (a0 : Arg),
+              (if isBigArgPub vm a0 then
+                (fun (s : BState) => .ok ((), { s with
+                  needBigNat := true,
+                  base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) >>= fun _ =>
+                tArgBigE cx vm a0 .bigNat >>= fun xa =>
+                coerceBigE cx (.base .w8) target (callE "KernelPrim::klimbs_low_u8" [xa])
+              else if isW64ArgPub vm a0 then
+                (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) >>= fun _ =>
+                tArgBigE cx vm a0 (.base .w64) >>= fun xa =>
+                (pure (callE "UInt8::to_field" [.index xa 0], Rep.w8) : BLowerM (Lower.Expr × Rep)) >>= fun (raw, outR) =>
+                coerceBigE cx (.base outR) target raw
+              else if isObjArgPub vm a0 then
+                (fun (s : BState) => .ok ((), { s with
+                  needBigNat := true,
+                  base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) >>= fun _ =>
+                (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) >>= fun _ =>
+                tArgBigE cx vm a0 (.base .obj) >>= fun xa =>
+                ((fun (s : BState) => .ok ((), { s with needObjLowU8 := true })) >>= fun _ =>
+                  pure ("obj_low_u8", Rep.w8)) >>= fun (fnNm, outR) =>
+                coerceBigE cx (.base outR) target (callE fnNm [xa])
+              else
+                (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .ofNat) [a0] .w8 s0.base with
+                  | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err) >>= fun e0 =>
+                coerceBigE cx (.base .w8) target e0) st = .ok (res, st') →
+              BStateLe st st' ∧
+              ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+               datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+               isCleanNoU32 res = true) := by
+            intro a0 hp0
+            by_cases hB : isBigArgPub vm a0 = true
+            · simp only [hB, ↓reduceIte] at hp0
+              obtain ⟨_, s1, h1, hp0⟩ := bBind_step_inv hp0
+              obtain ⟨xa, s2, hxa, hco⟩ := bBind_step_inv hp0
               obtain ⟨hle2, hcl2⟩ := tArgBigE_spec hxa
               obtain ⟨hle3, hcl3⟩ := coerceBigE_spec hco
               exact ⟨(hMarkBigLe h1 (fun _ => rfl)).trans (hle2.trans hle3), fun hvm ht hd =>
                 hcl3 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl2 hvm rfl hd])⟩
-            · split at hprim
-              · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-                obtain ⟨xa, s2, hxa, hprim⟩ := bBind_step_inv hprim
-                obtain ⟨⟨raw, outR⟩, s3, h3, hco⟩ := bBind_step_inv hprim
+            · simp only [hB, Bool.false_eq_true, ↓reduceIte] at hp0
+              by_cases hW : isW64ArgPub vm a0 = true
+              · simp only [hW, ↓reduceIte] at hp0
+                obtain ⟨_, s1, h1, hp0⟩ := bBind_step_inv hp0
+                obtain ⟨xa, s2, hxa, hp0⟩ := bBind_step_inv hp0
+                obtain ⟨⟨raw, outR⟩, s3, h3, hco⟩ := bBind_step_inv hp0
                 simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
                 obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h3
                 obtain ⟨hle2, _⟩ := tArgBigE_spec hxa
                 obtain ⟨hle3, _⟩ := coerceBigE_spec hco
                 have hle1 := hMarkDemLe h1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))
                 exact ⟨(hle1.trans hle2).trans hle3, fun hvm _ _ => by
-                  have hwf : isW64ArgPub vm _ = false := isW64ArgPub_false_of_core hvm _
-                  rename_i hw
-                  have hw' : isW64ArgPub vm _ = true := hw
-                  rw [hwf] at hw'; cases hw'⟩
-              · split at hprim
-                · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-                  obtain ⟨_, s2, h2, hprim⟩ := bBind_step_inv hprim
-                  obtain ⟨xa, s3, hxa, hprim⟩ := bBind_step_inv hprim
-                  obtain ⟨⟨fnNm, outR⟩, s4, hfn, hco⟩ := bBind_step_inv hprim
+                  have hwf := isW64ArgPub_false_of_core hvm a0
+                  rw [hwf] at hW; cases hW⟩
+              · simp only [hW, Bool.false_eq_true, ↓reduceIte] at hp0
+                by_cases hO : isObjArgPub vm a0 = true
+                · simp only [hO, ↓reduceIte] at hp0
+                  obtain ⟨_, s1, h1, hp0⟩ := bBind_step_inv hp0
+                  obtain ⟨_, s2, h2, hp0⟩ := bBind_step_inv hp0
+                  obtain ⟨xa, s3, hxa, hp0⟩ := bBind_step_inv hp0
+                  obtain ⟨⟨fnNm, outR⟩, s4, hfn, hco⟩ := bBind_step_inv hp0
                   obtain ⟨_, s4', h4, hfn⟩ := bBind_step_inv hfn
                   simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
                   obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hfn
@@ -4205,87 +4295,46 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
                   obtain ⟨hle5, hcl5⟩ := coerceBigE_spec hco
                   exact ⟨(((hle1.trans hle2).trans hle3).trans hle4).trans hle5, fun hvm ht hd =>
                     hcl5 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl3 hvm rfl hd])⟩
-                · obtain ⟨e0, s1, h1, hco⟩ := bBind_step_inv hprim
-                  obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
+                · simp only [hO, Bool.false_eq_true, ↓reduceIte] at hp0
+                  obtain ⟨e0, s1, h1, hco⟩ := bBind_step_inv hp0
+                  obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv
+                    (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+                    h1 (fun _ _ => rfl)
                   obtain ⟨hle1, hcl1⟩ := tPrimE_w8_spec (Or.inl rfl) hm
                   obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
                   exact ⟨(BStateLe.mk hle1 (BFlagsLe.withBase _ _)).trans hle2, fun hvm ht hd =>
                     hcl2 rfl ht hd (hcl1 (hvmBaseCore hvm) rfl hd)⟩
-        · -- ≥ 2 args for w8.ofNat: falls through to catch-all and throws in TypedLower.tPrimE
-          have hLowerFails : ∀ vm' (as' : List Arg) s e1 s1, as'.length ≥ 2 →
-              (do let e0 ← (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .ofNat) as' .w8 s0.base with
+          cases a with
+          | lit l =>
+            cases l with
+            | nat n =>
+              obtain ⟨⟨raw, outR⟩, s1, h1, hco⟩ := bBind_step_inv hprim
+              simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+              obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h1
+              obtain ⟨hle, hcl⟩ := coerceBigE_spec hco
+              exact ⟨hle, fun _ ht hd => hcl rfl ht hd rfl⟩
+            | str s => exact hOfNatNonLit (.lit (.str s)) hprim
+          | var x => exact hOfNatNonLit (.var x) hprim
+          | erased => exact hOfNatNonLit .erased hprim
+        · -- ≥ 2 args for w8.ofNat
+          have hLowerFails : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≥ 2 →
+              (do let e0 ← (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .ofNat) as' .w8 s0.base with
                     | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
                   coerceBigE cx (.base .w8) target e0) s = .ok (e1, s1) → False := by
             intro vm' as' s e1 s1 hlen h0
             obtain ⟨e0, sm, h1, _⟩ := bBind_step_inv h0
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := fun k s0 => match k s0.base with
-              | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err) h1 (fun _ _ => rfl)
+            obtain ⟨b', hm, _⟩ := liftBase_ok_inv
+              (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+              h1 (fun _ _ => rfl)
             rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
             · simp at hlen
             · simp at hlen
-            · unfold TypedLower.tPrimE at hm
-              have htr : ∀ (fL : {α : Type} → Except String α → TLowerM α), fL (throw _) s.base = .ok (e0, b') →
-                  (∀ {α} (x : Except String α) s0, fL x s0 = match x with | .ok a => .ok (a, s0) | .error e => .error e) →
-                  False := fun _ hf' hd' => by rw [hd'] at hf'; simp [throw, throwThe, MonadExceptOf.throw] at hf'
-              exact htr _ hm (fun _ _ => rfl)
+            · unfold TypedLower.tPrimE at hm; dsimp only at hm
+              exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+          dsimp only at hprim
           exact False.elim (by
             split at hprim
-            · have hWSpec : ∀ (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
-                  (e0 : Lower.Expr) (s1 : BState)
-                  (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
-                  (k : BVarMap → List Arg → BLowerM Lower.Expr),
-                  (∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s) →
-                  (∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-                    match a with
-                    | .var x =>
-                      match vm'.lookup x with
-                      | some (nx, .base .obj) =>
-                        ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                          coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-                          fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                          pure (letE ux unb b0)) s
-                      | some (nx, .bigNat) =>
-                        ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                          coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-                          fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                          pure (letE ux unb b0)) s
-                      | _ => fGo vm' (a :: revAs) rest s
-                    | _ => fGo vm' (a :: revAs) rest s) →
-                  (∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False) →
-                  rev0.length + as0.length ≥ 2 →
-                  fGo vm0 rev0 as0 s0 = .ok (e0, s1) → False := by
-                intro as0; induction as0 with
-                | nil =>
-                  intro vm0 rev0 s0 e0 s1 fGo k hN _ hk hlen h0
-                  rw [hN] at h0; exact hk _ _ _ _ _ (by simp; omega) h0
-                | cons a tl ih =>
-                  intro vm0 rev0 s0 e0 s1 fGo k hN hC hk hlen h0
-                  rw [hC] at h0
-                  cases a with
-                  | lit _ | erased => exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) h0
-                  | var x =>
-                    cases hl : vm0.lookup x with
-                    | none => simp only [hl] at h0; exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) h0
-                    | some nr =>
-                      rcases nr with ⟨nx, rx⟩
-                      cases rx with
-                      | bigNat =>
-                        simp only [hl] at h0
-                        obtain ⟨ux, s2, _, h0⟩ := bBind_step_inv h0
-                        obtain ⟨unb, s3, _, h0⟩ := bBind_step_inv h0
-                        obtain ⟨b0, s4, hb0, _⟩ := bBind_step_inv h0
-                        exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) hb0
-                      | base rb =>
-                        cases rb with
-                        | obj =>
-                          simp only [hl] at h0
-                          obtain ⟨ux, s2, _, h0⟩ := bBind_step_inv h0
-                          obtain ⟨unb, s3, _, h0⟩ := bBind_step_inv h0
-                          obtain ⟨b0, s4, hb0, _⟩ := bBind_step_inv h0
-                          exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) hb0
-                        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-                          simp only [hl] at h0; exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) h0
-              exact hWSpec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
+            · exact withUnboxedWordArgs_w8_false_spec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
                 (fun vm' revAs a rest s => by
                   cases a with
                   | lit _ | erased => rfl
@@ -4299,29 +4348,27 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
             · exact hLowerFails vm _ st res st' (by simp) hprim)
       · -- .word .w8 .toNat
         unfold tPrimBigE at hprim
+        dsimp only at hprim
         rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · -- empty args
-          have hFail : ∀ vm' (as' : List Arg) s e1 s1, as'.length ≠ 1 →
+        · have hFail : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≠ 1 →
               (match target with
-               | .base tr => (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
+               | .base tr => (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
                    | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
-               | .bigNat => fun _ => .error "bool word prim targeting bigNat") s = .ok (e1, s1) → False := by
+               | .bigNat => fun (_ : BState) => (.error "bool word prim targeting bigNat" : Except String (Lower.Expr × BState))) s = .ok (e1, s1) → False := by
             intro vm' as' s e1 s1 hne h0
             cases target with
             | bigNat => cases h0
             | base tr =>
-              obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := fun k s0 => match k s0.base with
-                | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err) h0 (fun _ _ => rfl)
+              obtain ⟨b', hm, _⟩ := liftBase_ok_inv
+                (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+                h0 (fun _ _ => rfl)
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
-              · unfold TypedLower.tPrimE at hm
-                exact (fun (fL : {α : Type} → Except String α → TLowerM α) (hf : fL (throw _) s.base = .ok (e1, b'))
-                  (hd : ∀ {α} (x : Except String α) s0, fL x s0 = match x with | .ok a => .ok (a, s0) | .error e => .error e) => by
-                  rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf) _ hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm
+                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
               · simp at hne
-              · unfold TypedLower.tPrimE at hm
-                exact (fun (fL : {α : Type} → Except String α → TLowerM α) (hf : fL (throw _) s.base = .ok (e1, b'))
-                  (hd : ∀ {α} (x : Except String α) s0, fL x s0 = match x with | .ok a => .ok (a, s0) | .error e => .error e) => by
-                  rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf) _ hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm
+                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+          dsimp only at hprim
           exact False.elim (by
             split at hprim
             · exact hFail vm [] st res st' (by simp) hprim
@@ -4330,83 +4377,27 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
           obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
           obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
           exact ⟨hle1.trans hle2, fun hvm ht hd => hcl2 rfl ht hd (hcl1 hvm rfl hd)⟩
-        · -- ≥ 2 args for .toNat
-          have hFail : ∀ vm' (as' : List Arg) s e1 s1, as'.length ≥ 2 →
+        · have hFail : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≥ 2 →
               (match target with
-               | .base tr => (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
+               | .base tr => (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
                    | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
-               | .bigNat => fun _ => .error "bool word prim targeting bigNat") s = .ok (e1, s1) → False := by
+               | .bigNat => fun (_ : BState) => (.error "bool word prim targeting bigNat" : Except String (Lower.Expr × BState))) s = .ok (e1, s1) → False := by
             intro vm' as' s e1 s1 hlen h0
             cases target with
             | bigNat => cases h0
             | base tr =>
-              obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := fun k s0 => match k s0.base with
-                | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err) h0 (fun _ _ => rfl)
+              obtain ⟨b', hm, _⟩ := liftBase_ok_inv
+                (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+                h0 (fun _ _ => rfl)
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
               · simp at hlen
               · simp at hlen
-              · unfold TypedLower.tPrimE at hm
-                exact (fun (fL : {α : Type} → Except String α → TLowerM α) (hf : fL (throw _) s.base = .ok (e1, b'))
-                  (hd : ∀ {α} (x : Except String α) s0, fL x s0 = match x with | .ok a => .ok (a, s0) | .error e => .error e) => by
-                  rw [hd] at hf; simp [throw, throwThe, MonadExceptOf.throw] at hf) _ hm (fun _ _ => rfl)
-          have hWSpec : ∀ (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
-              (e0 : Lower.Expr) (s1 : BState)
-              (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
-              (k : BVarMap → List Arg → BLowerM Lower.Expr),
-              (∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s) →
-              (∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-                match a with
-                | .var x =>
-                  match vm'.lookup x with
-                  | some (nx, .base .obj) =>
-                    ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                      coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-                      fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                      pure (letE ux unb b0)) s
-                  | some (nx, .bigNat) =>
-                    ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                      coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-                      fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                      pure (letE ux unb b0)) s
-                  | _ => fGo vm' (a :: revAs) rest s
-                | _ => fGo vm' (a :: revAs) rest s) →
-              (∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False) →
-              rev0.length + as0.length ≥ 2 →
-              fGo vm0 rev0 as0 s0 = .ok (e0, s1) → False := by
-            intro as0; induction as0 with
-            | nil =>
-              intro vm0 rev0 s0 e0 s1 fGo k hN _ hk hlen h0
-              rw [hN] at h0; exact hk _ _ _ _ _ (by simp; omega) h0
-            | cons a tl ih =>
-              intro vm0 rev0 s0 e0 s1 fGo k hN hC hk hlen h0
-              rw [hC] at h0
-              cases a with
-              | lit _ | erased => exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) h0
-              | var x =>
-                cases hl : vm0.lookup x with
-                | none => simp only [hl] at h0; exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) h0
-                | some nr =>
-                  rcases nr with ⟨nx, rx⟩
-                  cases rx with
-                  | bigNat =>
-                    simp only [hl] at h0
-                    obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                    obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                    obtain ⟨_, _, hb0, _⟩ := bBind_step_inv h0
-                    exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) hb0
-                  | base rb =>
-                    cases rb with
-                    | obj =>
-                      simp only [hl] at h0
-                      obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                      obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                      obtain ⟨_, _, hb0, _⟩ := bBind_step_inv h0
-                      exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) hb0
-                    | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-                      simp only [hl] at h0; exact ih _ _ _ _ _ fGo k hN hC hk (by simp; omega) h0
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm
+                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+          dsimp only at hprim
           exact False.elim (by
             split at hprim
-            · exact hWSpec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
+            · exact withUnboxedWordArgs_w8_false_spec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
                 (fun vm' revAs a rest s => by
                   cases a with
                   | lit _ | erased => rfl
@@ -4420,124 +4411,52 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
             · exact hFail vm _ st res st' (by simp) hprim)
       all_goals
         -- .word .w8 (.land | .lor | .xor)
-        unfold tPrimBigE at hprim
-        have hLowerSpec : ∀ vm' as' s0 e0 s1,
-            (do let e1 ← (fun s => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 _) as' .w8 s.base with
-                  | .ok (x, b') => .ok (x, { s with base := b' }) | .error err => .error err)
-                coerceBigE cx (.base .w8) target e1) s0 = .ok (e0, s1) →
-            BStateLe s0 s1 ∧
-            ((∀ p ∈ vm', isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+        have hW8Bit : ∀ (wopB : Src.WordOp),
+            (wopB = .land ∨ wopB = .lor ∨ wopB = .xor) →
+            tPrimBigE cx vm (.word .w8 wopB) as target st = .ok (res, st') →
+            BStateLe st st' ∧
+            ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
              datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
-             isCleanNoU32 e0 = true) := by
-          intro vm' as' s0 e0 s1 h0
-          obtain ⟨e1, sm, h1, hco⟩ := bBind_step_inv h0
-          obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv (fB := fun k s => match k s.base with
-            | .ok (x, b') => .ok (x, { s with base := b' }) | .error err => .error err) h1 (fun _ _ => rfl)
-          obtain ⟨hle1, hcl1⟩ := tPrimE_w8_spec (by simp) hm
-          obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
-          exact ⟨(BStateLe.mk hle1 (BFlagsLe.withBase _ _)).trans hle2, fun hvm' ht hd =>
-            hcl2 rfl ht hd (hcl1 (hvmBaseCore hvm') rfl hd)⟩
-        have hUnboxSpec : ∀ (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
-            (e0 : Lower.Expr) (s1 : BState)
-            (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
-            (k : BVarMap → List Arg → BLowerM Lower.Expr),
-            (∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s) →
-            (∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-              match a with
-              | .var x =>
-                match vm'.lookup x with
-                | some (nx, .base .obj) =>
-                  ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                    coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-                    fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                    pure (letE ux unb b0)) s
-                | some (nx, .bigNat) =>
-                  ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                    coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-                    fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                    pure (letE ux unb b0)) s
-                | _ => fGo vm' (a :: revAs) rest s
-              | _ => fGo vm' (a :: revAs) rest s) →
-            (∀ vm' as' s e' s', k vm' as' s = .ok (e', s') →
-              BStateLe s s' ∧
+             isCleanNoU32 res = true) := by
+          intro wopB hwB hpB
+          unfold tPrimBigE at hpB
+          have hLowerSpec : ∀ vm' as' (s0 : BState) e0 s1,
+              (do let e1 ← (fun (s : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 wopB) as' .w8 s.base with
+                    | .ok (x, b') => .ok (x, { s with base := b' }) | .error err => .error err)
+                  coerceBigE cx (.base .w8) target e1) s0 = .ok (e0, s1) →
+              BStateLe s0 s1 ∧
               ((∀ p ∈ vm', isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
                datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
-               isCleanNoU32 e' = true)) →
-            fGo vm0 rev0 as0 s0 = .ok (e0, s1) →
-            BStateLe s0 s1 ∧
-            ((∀ p ∈ vm0, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
-             datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
-             isCleanNoU32 e0 = true) := by
-          intro as0; induction as0 with
-          | nil =>
-            intro vm0 rev0 s0 e0 s1 fGo k hN _ hk h0
-            rw [hN] at h0; exact hk _ _ _ _ _ h0
-          | cons a tl ih =>
-            intro vm0 rev0 s0 e0 s1 fGo k hN hC hk h0
-            rw [hC] at h0
-            cases a with
-            | lit _ | erased => exact ih _ _ _ _ _ fGo k hN hC hk h0
-            | var x =>
-              cases hl : vm0.lookup x with
-              | none => simp only [hl] at h0; exact ih _ _ _ _ _ fGo k hN hC hk h0
-              | some nr =>
-                rcases nr with ⟨nx, rx⟩
-                cases rx with
-                | bigNat =>
-                  simp only [hl] at h0
-                  obtain ⟨ux, s2, hux, h0⟩ := bBind_step_inv h0
-                  obtain ⟨unb, s3, hunb, h0⟩ := bBind_step_inv h0
-                  obtain ⟨b0, s4, hb0, h0⟩ := bBind_step_inv h0
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
-                  obtain ⟨rfl, rfl⟩ := h0
-                  simp only [Except.ok.injEq, Prod.mk.injEq] at hux
-                  obtain ⟨rfl, rfl⟩ := hux
-                  have hleF : BStateLe s0 { s0 with base := { s0.base with nextLocal := s0.base.nextLocal + 1 } } :=
-                    ⟨⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩, BFlagsLe.withBase _ _⟩
-                  obtain ⟨hleU, hclU⟩ := coerceBigE_spec hunb
-                  obtain ⟨hleB, hclB⟩ := ih _ _ _ _ _ fGo k hN hC hk hb0
-                  refine ⟨(hleF.trans hleU).trans hleB, fun hvm0 ht hd => ?_⟩
-                  have hvm' : ∀ p ∈ ((x, localName s0.base.nextLocal, .base .w8) :: vm0), isBigCoreRep p.2.2 = true := by
-                    intro p hp; rcases List.mem_cons.mp hp with rfl | hm
-                    · rfl
-                    · exact hvm0 p hm
-                  simp [letE, isCleanNoU32, isSimplePat, hclU rfl rfl hd rfl, hclB hvm' ht hd]
-                | base rb =>
-                  cases rb with
-                  | obj =>
-                    simp only [hl] at h0
-                    obtain ⟨ux, s2, hux, h0⟩ := bBind_step_inv h0
-                    obtain ⟨unb, s3, hunb, h0⟩ := bBind_step_inv h0
-                    obtain ⟨b0, s4, hb0, h0⟩ := bBind_step_inv h0
-                    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
-                    obtain ⟨rfl, rfl⟩ := h0
-                    simp only [Except.ok.injEq, Prod.mk.injEq] at hux
-                    obtain ⟨rfl, rfl⟩ := hux
-                    have hleF : BStateLe s0 { s0 with base := { s0.base with nextLocal := s0.base.nextLocal + 1 } } :=
-                      ⟨⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩, BFlagsLe.withBase _ _⟩
-                    obtain ⟨hleU, hclU⟩ := coerceBigE_spec hunb
-                    obtain ⟨hleB, hclB⟩ := ih _ _ _ _ _ fGo k hN hC hk hb0
-                    refine ⟨(hleF.trans hleU).trans hleB, fun hvm0 ht hd => ?_⟩
-                    have hvm' : ∀ p ∈ ((x, localName s0.base.nextLocal, .base .w8) :: vm0), isBigCoreRep p.2.2 = true := by
-                      intro p hp; rcases List.mem_cons.mp hp with rfl | hm
-                      · rfl
-                      · exact hvm0 p hm
-                    simp [letE, isCleanNoU32, isSimplePat, hclU rfl rfl hd rfl, hclB hvm' ht hd]
-                  | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-                    simp only [hl] at h0; exact ih _ _ _ _ _ fGo k hN hC hk h0
-        split at hprim
-        · exact hUnboxSpec as vm [] st res st' _ _ (fun _ _ _ => rfl)
-            (fun vm' revAs a rest s => by
-              cases a with
-              | lit _ | erased => rfl
-              | var x =>
-                cases hl : vm'.lookup x with
-                | none => simp [hl]; rfl
-                | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
-                  | bigNat => simp [hl]; rfl
-                  | base rb => cases rb <;> simp [hl] <;> rfl)
-            hLowerSpec hprim
-        · exact hLowerSpec vm as st res st' hprim
+               isCleanNoU32 e0 = true) := by
+            intro vm' as' s0 e0 s1 h0
+            obtain ⟨e1, sm, h1, hco⟩ := bBind_step_inv h0
+            obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv
+              (fB := fun k (s : BState) => match k s.base with | .ok (x, b') => .ok (x, { s with base := b' }) | .error err => .error err)
+              h1 (fun _ _ => rfl)
+            have hwDisj : wopB = .ofNat ∨ wopB = .land ∨ wopB = .lor ∨ wopB = .xor := Or.inr hwB
+            obtain ⟨hle1, hcl1⟩ := tPrimE_w8_spec hwDisj hm
+            obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
+            exact ⟨(BStateLe.mk hle1 (BFlagsLe.withBase _ _)).trans hle2, fun hvm' ht hd =>
+              hcl2 rfl ht hd (hcl1 (hvmBaseCore hvm') rfl hd)⟩
+          rcases hwB with rfl | rfl | rfl <;> (
+            dsimp only at hpB
+            split at hpB
+            · exact withUnboxedWordArgs_w8_spec as vm [] st res st' _ _ (fun _ _ _ => rfl)
+                (fun vm' revAs a rest s => by
+                  cases a with
+                  | lit _ | erased => rfl
+                  | var x =>
+                    cases hl : vm'.lookup x with
+                    | none => simp [hl]; rfl
+                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
+                      | bigNat => simp [hl]; rfl
+                      | base rb => cases rb <;> simp [hl] <;> rfl)
+                hLowerSpec hpB
+            · exact hLowerSpec vm as st res st' hpB)
+        first
+        | exact hW8Bit .land (Or.inl rfl) hprim
+        | exact hW8Bit .lor (Or.inr (Or.inl rfl)) hprim
+        | exact hW8Bit .xor (Or.inr (Or.inr rfl)) hprim
 
 /-- Function-level core-rep invariant on `cx` (all functions' params & returns satisfy `isBigCoreRep`). -/
 def BigFunCoreRepsOk (cx : BigCx) : Prop :=
@@ -4630,7 +4549,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
         (do let dv ← fDummy (cx.base.cert.datas.length + 2) cx r'
             return seqE (.builtin (.assertEq (Lower.assertion m')) [litE 0, litE 1]) dv) st0) →
       (∀ fuel r' st0, fDummy fuel cx r' st0 =
-        (match r' with
+        ((match r' with
          | .bigNat => fun s => .ok (callE "KernelPrim::klimbs_nil" [], { s with
              needBigNat := true,
              base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })
@@ -4654,10 +4573,10 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
              | some D =>
                let indexed := D.ctors.zipIdx
                let basePick :=
-                 indexed.find? (fun ((_, fl), _) =>
+                 indexed.find? (fun ((_, (fl : List Shape)), _) =>
                    fl.all fun s0 => match cx.fast.repOf s0 with | .data _ => false | _ => true)
                  |>.orElse fun _ =>
-                   indexed.find? (fun ((_, fl), _) => fl.all fun s0 => cx.fast.repOf s0 != .data d)
+                   indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s0 => cx.fast.repOf s0 != .data d)
                match basePick with
                | none => .error s!"dummy: data {d} has no base constructor"
                | some ((k, fl), ci) =>
@@ -4667,11 +4586,11 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
                    (do let args ← fl.zipIdx.mapM fun (sh, fi) => do
                          let fr := cx.dataFieldRep d ci fi sh
                          let dv ← fDummy fuel' cx fr
-                         return if cx.dataFieldNeedsPtr d fr then .store dv else dv
+                         return if cx.dataFieldNeedsPtr d fr then (Lower.Expr.store dv) else dv
                        let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
                        return if cx.isPtrData d then .store node else node) s
          | .base .obj => fun s => .ok (erasedE,
-             { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) st0) →
+             { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) : BLowerM Lower.Expr) st0) →
       isTrapExpr e0 ∧ BStateLe s0 s1 ∧
       (isBigCoreRep r0 = true → datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
        fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
@@ -4896,6 +4815,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
       simp only [hl] at hrhs
       cases rx with
       | bigNat =>
+        dsimp only at hrhs
         split at hrhs
         · obtain ⟨_, s1, h1, hrhs⟩ := bBind_step_inv hrhs
           have hle1 : BStateLe st s1 := by
@@ -4934,6 +4854,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
       | base rb =>
         cases rb with
         | nat _ | w8 | w16 =>
+          dsimp only at hrhs
           split at hrhs
           · split at hrhs
             · obtain ⟨hle, hcl⟩ := stepDownBigNat_poly_spec _ (fun _ _ _ _ _ _ => rfl) hrhs
@@ -5118,6 +5039,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
       obtain ⟨hle, hcl⟩ := tPrimBigE_spec hallowP hp
       exact ⟨hle, fun hvm ht _ hd _ => hcl hvm ht hd⟩
     unfold tRhsBigE at hrhs
+    dsimp only at hrhs
     split at hrhs
     · split at hrhs
       · split at hrhs
@@ -5223,7 +5145,7 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
         (do let dv ← fDummy (cx.base.cert.datas.length + 2) cx r'
             return seqE (.builtin (.assertEq (Lower.assertion m')) [litE 0, litE 1]) dv) st0) →
       (∀ fuel r' st0, fDummy fuel cx r' st0 =
-        (match r' with
+        ((match r' with
          | .bigNat => fun s => .ok (callE "KernelPrim::klimbs_nil" [], { s with
              needBigNat := true,
              base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })
@@ -5247,10 +5169,10 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
              | some D =>
                let indexed := D.ctors.zipIdx
                let basePick :=
-                 indexed.find? (fun ((_, fl), _) =>
+                 indexed.find? (fun ((_, (fl : List Shape)), _) =>
                    fl.all fun s0 => match cx.fast.repOf s0 with | .data _ => false | _ => true)
                  |>.orElse fun _ =>
-                   indexed.find? (fun ((_, fl), _) => fl.all fun s0 => cx.fast.repOf s0 != .data dd)
+                   indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s0 => cx.fast.repOf s0 != .data dd)
                match basePick with
                | none => .error s!"dummy: data {dd} has no base constructor"
                | some ((k, fl), ci) =>
@@ -5260,11 +5182,11 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
                    (do let args ← fl.zipIdx.mapM fun (sh, fi) => do
                          let fr := cx.dataFieldRep dd ci fi sh
                          let dv ← fDummy fuel' cx fr
-                         return if cx.dataFieldNeedsPtr dd fr then .store dv else dv
+                         return if cx.dataFieldNeedsPtr dd fr then (Lower.Expr.store dv) else dv
                        let node : Lower.Expr := .construct (dataName dd) (some []) (ctorNameOf idx e.key) args
                        return if cx.isPtrData dd then .store node else node) s
          | .base .obj => fun s => .ok (erasedE,
-             { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) st0) →
+             { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) : BLowerM Lower.Expr) st0) →
       isTrapExpr e0 ∧ BStateLe s0 s1 ∧
       (isBigCoreRep r0 = true → datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
        fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
@@ -5294,6 +5216,7 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
       | cons hd tl ih =>
         intro p hp
         unfold firstPerKey at hp
+        dsimp only at hp
         split at hp
         · exact List.mem_cons_of_mem _ (ih _ _ hp)
         · rcases List.mem_cons.mp hp with rfl | htl
@@ -10683,10 +10606,10 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
       | base r2 =>
         have hcfB : isNatCoreRep r1 = true := hcf
         have hctB : isNatCoreRep r2 = true := hct
-        have hBase : ∀ {fB : {α : Type} → TLowerM α → BLowerM α},
+        have hBase : ∀ {fB : TLowerM Lower.Expr → BLowerM Lower.Expr},
             (r1 = .obj → r2 ≠ .w8 ∧ r2 ≠ .w16) →
             fB (TypedLower.coerceE cx.base r1 r2 e) st = .ok (res, st') →
-            (∀ {α} (k : TLowerM α) s, fB k s =
+            (∀ (k : TLowerM Lower.Expr) (s : BState), fB k s =
               match k s.base with | .ok (x, b') => .ok (x, { s with base := b' }) | .error err => .error err) →
             ∃ v, Q v ∧ BTVR P cert plan fast h' (.base r2) v r ∧ Heap.Extends h h' := by
           intro fB hNOW hf hd
@@ -10698,6 +10621,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           cases r2 with
           | w32 | w64 => simp [isNatCoreRep] at hctB
           | irr | nat _ | w8 | w16 | «enum» _ | data _ | obj =>
+            dsimp only at hco
             exact hBase (fun h0 => by cases h0) hco (fun _ _ => rfl)
         | data d =>
           cases r2 with
@@ -10729,11 +10653,14 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
           | w32 | w64 => simp [isNatCoreRep] at hctB
           | irr | nat _ | w8 | w16 | «enum» _ | data _ =>
+            dsimp only at hco
             exact hBase (fun h0 => by cases h0) hco (fun _ _ => rfl)
         | obj =>
           cases r2 with
           | w32 | w64 => simp [isNatCoreRep] at hctB
-          | irr | «enum» _ | obj => exact hBase (fun _ => ⟨by simp, by simp⟩) hco (fun _ _ => rfl)
+          | irr | «enum» _ | obj =>
+            dsimp only at hco
+            exact hBase (fun _ => ⟨by simp, by simp⟩) hco (fun _ _ => rfl)
           | nat b =>
             obtain ⟨_, s1, hm1, hco⟩ := bBind_step_inv hco
             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
@@ -11545,6 +11472,7 @@ private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : 
     | nat n =>
       have hraNotObj : ra ≠ .obj := by
         unfold TypedLower.tArgRaw at hraw
+        dsimp only at hraw
         split at hraw
         · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hraw
           obtain ⟨⟨_, rfl⟩, _⟩ := hraw; simp
@@ -13162,12 +13090,12 @@ private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sc
       | .var x =>
         match vm'.lookup x with
         | some (nx, .base .obj) =>
-          ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
             coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
             fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
             pure (letE ux unb b0)) s
         | some (nx, .bigNat) =>
-          ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+          ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
             coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
             fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
             pure (letE ux unb b0)) s
@@ -13271,7 +13199,7 @@ private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sc
       | some nr =>
         rcases nr with ⟨nx, rx⟩
         have hUnbox : ∀ (hCoreRx : isBigCoreRep rx = true),
-            ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
+            ((fun (st0 : BState) => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
               coerceBigE { base := { P, cert, feat := scanFeatures P, sched }, bigPlan := plan, fast := bigFast P cert }
                 rx (.base .w8) (vE nx) >>= fun unb =>
               fGo ((x, ux, .base .w8) :: vm0) (.var x :: rev0) rest >>= fun b0 =>
@@ -13379,13 +13307,13 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
   let cx : BigCx := { base := { P, cert, feat, sched }, bigPlan := plan, fast }
   have kp : KernelPrimContracts world := lw.kprim ps.planNe
   have hkeys := ps.keysNd
-  have hBaseFallback : ∀ {tr : Rep} {fB : {α : Type} → TLowerM α → BLowerM α},
+  have hBaseFallback : ∀ {tr : Rep} {fB : TLowerM Lower.Expr → BLowerM Lower.Expr},
       target = .base tr →
       op ≠ .word .w8 .toNat →
       (∀ a ∈ as, isBigArgPub vm a = false) →
       (op.isWord = true → ∀ a ∈ as, isObjArgPub vm a = false) →
       fB (TypedLower.tPrimE cx.base (bvmToTvmPub vm) op as tr) st = .ok (res, st') →
-      (∀ {α} (k : TLowerM α) s, fB k s =
+      (∀ (k : TLowerM Lower.Expr) (s : BState), fB k s =
         match k s.base with | .ok (x, b') => .ok (x, { s with base := b' }) | .error e => .error e) →
       ∃ v, Fir.evalRhs P ρ (.prim op as) = .ok v ∧
         BTVR P cert plan fast h' target v r ∧ Heap.Extends h h' := by
@@ -13478,6 +13406,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
   | arr _ => simp [bigAllowedPrim] at hallow
   | natPred =>
     unfold tPrimBigE at hprim
+    dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
       · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
@@ -13529,6 +13458,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
       · cases target with
         | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
         | base tr =>
+          dsimp only at hprim
           have hnb : (BigRep.base tr == .bigNat || as.any (isBigArgPub vm) || as.any (isW64ArgPub vm)) = false :=
             Bool.eq_false_iff.mpr hNotBig
           exact hBaseFallback rfl (by simp) (hNoBigFromAny hnb) (fun h => by cases h) hprim (fun _ _ => rfl)
@@ -13553,7 +13483,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               ((op2 == .natPow || op2 == .natShl) && as.any (isObjArgPub vm)) then
             (match as with
             | [a, b] => do
-              (fun s => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
+              (fun (s : BState) => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
               let r0 ← match op2, a, b with
                 | .natAdd, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; pure (callE "KernelPrim::klimbs_succ" [xa])
                 | .natAdd, .lit (.nat 1), _ => do let xb ← tArgBigE cx vm b .bigNat; pure (callE "KernelPrim::klimbs_succ" [xb])
@@ -13570,40 +13500,40 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                     | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
                   pure (callE fnName [xa, xb])
               coerceBigE cx .bigNat target r0
-            | _ => fun _ => .error s!"{op2.name}: arity mismatch" : BLowerM Lower.Expr)
+            | _ => fun (_ : BState) => .error s!"{op2.name}: arity mismatch" : BLowerM Lower.Expr)
           else if as.any (isObjArgPub vm) then
             (match as with
             | [a, b] =>
               match op2, b with
               | .natSub, .lit (.nat 0) => do let xa ← tArgBigE cx vm a (.base .obj); coerceBigE cx (.base .obj) target xa
               | .natSub, .lit (.nat 1) => do
-                (fun s => .ok ((), { s with needBigNat := true, needKlimbsToObj := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
-                (fun s => .ok ((), { s with needObjNatPred := true }))
+                (fun (s : BState) => .ok ((), { s with needBigNat := true, needKlimbsToObj := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
+                (fun (s : BState) => .ok ((), { s with needObjNatPred := true }))
                 let xa ← tArgBigE cx vm a (.base .obj)
                 coerceBigE cx (.base .obj) target (callE "obj_nat_pred" [xa])
               | _, _ => do
-                (fun s => .ok ((), { s with needBigNat := true, needKlimbsToObj := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
-                (fun s => .ok ((), { s with needBigNat := true, needObjToKlimbs := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
+                (fun (s : BState) => .ok ((), { s with needBigNat := true, needKlimbsToObj := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
+                (fun (s : BState) => .ok ((), { s with needBigNat := true, needObjToKlimbs := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
                 let xa ← tArgBigE cx vm a (.base .obj)
                 let xb ← tArgBigE cx vm b (.base .obj)
                 let fnName ← match op2 with
-                  | .natAdd => do (fun s => .ok ((), { s with needObjNatAdd := true })); pure "obj_nat_add"
-                  | .natSub => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatSub := true })); pure "obj_nat_sub"
-                  | .natMul => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needMul56 := true, needCheckU56 := true, needCheckU24 := true } } })); (fun s => .ok ((), { s with needObjNatMul := true })); pure "obj_nat_mul"
-                  | .natDiv => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatDiv := true })); pure "obj_nat_div"
-                  | .natMod => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatMod := true })); pure "obj_nat_mod"
-                  | .natGcd => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needGcd56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatGcd := true })); pure "obj_nat_gcd"
-                  | .natLand => do (fun s => .ok ((), { s with needObjNatLand := true })); pure "obj_nat_land"
-                  | .natLor => do (fun s => .ok ((), { s with needObjNatLor := true })); pure "obj_nat_lor"
-                  | .natXor => do (fun s => .ok ((), { s with needObjNatXor := true })); pure "obj_nat_xor"
-                  | _ => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needShr56 := true, needPow56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatShr := true })); pure "obj_nat_shr"
+                  | .natAdd => do (fun (s : BState) => .ok ((), { s with needObjNatAdd := true })); pure "obj_nat_add"
+                  | .natSub => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatSub := true })); pure "obj_nat_sub"
+                  | .natMul => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needMul56 := true, needCheckU56 := true, needCheckU24 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatMul := true })); pure "obj_nat_mul"
+                  | .natDiv => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatDiv := true })); pure "obj_nat_div"
+                  | .natMod => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatMod := true })); pure "obj_nat_mod"
+                  | .natGcd => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needGcd56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatGcd := true })); pure "obj_nat_gcd"
+                  | .natLand => do (fun (s : BState) => .ok ((), { s with needObjNatLand := true })); pure "obj_nat_land"
+                  | .natLor => do (fun (s : BState) => .ok ((), { s with needObjNatLor := true })); pure "obj_nat_lor"
+                  | .natXor => do (fun (s : BState) => .ok ((), { s with needObjNatXor := true })); pure "obj_nat_xor"
+                  | _ => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needShr56 := true, needPow56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatShr := true })); pure "obj_nat_shr"
                 coerceBigE cx (.base .obj) target (callE fnName [xa, xb])
-            | _ => fun _ => .error s!"{op2.name}: arity mismatch" : BLowerM Lower.Expr)
+            | _ => fun (_ : BState) => .error s!"{op2.name}: arity mismatch" : BLowerM Lower.Expr)
           else
             match target with
-            | .base tr => fun s => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) op2 as tr s.base with
+            | .base tr => fun (s : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) op2 as tr s.base with
                 | .ok (x, b') => .ok (x, { s with base := b' }) | .error e => .error e
-            | .bigNat => fun _ => .error "unreachable") st = .ok (res, st') := by
+            | .bigNat => fun (_ : BState) => .error "unreachable") st = .ok (res, st') := by
         rcases hop2 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact hp2
       by_cases hBig : (target == .bigNat || as.any (isBigArgPub vm) || as.any (isW64ArgPub vm) ||
           ((op2 == .natPow || op2 == .natShl) && as.any (isObjArgPub vm))) = true
@@ -13752,21 +13682,21 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           · simp at hUnfold
           · simp at hUnfold
           · have hGenObj : (do
-                let _ ← (fun s => .ok ((), { s with needBigNat := true, needKlimbsToObj := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }) : BLowerM Unit)
-                let _ ← (fun s => .ok ((), { s with needBigNat := true, needObjToKlimbs := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }) : BLowerM Unit)
+                let _ ← (fun (s : BState) => .ok ((), { s with needBigNat := true, needKlimbsToObj := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }) : BLowerM Unit)
+                let _ ← (fun (s : BState) => .ok ((), { s with needBigNat := true, needObjToKlimbs := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }) : BLowerM Unit)
                 let xa ← tArgBigE cx vm a (.base .obj)
                 let xb ← tArgBigE cx vm b (.base .obj)
                 let fnName ← match op2 with
-                  | .natAdd => do (fun s => .ok ((), { s with needObjNatAdd := true })); pure "obj_nat_add"
-                  | .natSub => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatSub := true })); pure "obj_nat_sub"
-                  | .natMul => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needMul56 := true, needCheckU56 := true, needCheckU24 := true } } })); (fun s => .ok ((), { s with needObjNatMul := true })); pure "obj_nat_mul"
-                  | .natDiv => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatDiv := true })); pure "obj_nat_div"
-                  | .natMod => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatMod := true })); pure "obj_nat_mod"
-                  | .natGcd => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needGcd56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatGcd := true })); pure "obj_nat_gcd"
-                  | .natLand => do (fun s => .ok ((), { s with needObjNatLand := true })); pure "obj_nat_land"
-                  | .natLor => do (fun s => .ok ((), { s with needObjNatLor := true })); pure "obj_nat_lor"
-                  | .natXor => do (fun s => .ok ((), { s with needObjNatXor := true })); pure "obj_nat_xor"
-                  | _ => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needShr56 := true, needPow56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatShr := true })); pure "obj_nat_shr"
+                  | .natAdd => do (fun (s : BState) => .ok ((), { s with needObjNatAdd := true })); pure "obj_nat_add"
+                  | .natSub => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatSub := true })); pure "obj_nat_sub"
+                  | .natMul => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needMul56 := true, needCheckU56 := true, needCheckU24 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatMul := true })); pure "obj_nat_mul"
+                  | .natDiv => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatDiv := true })); pure "obj_nat_div"
+                  | .natMod => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatMod := true })); pure "obj_nat_mod"
+                  | .natGcd => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needGcd56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatGcd := true })); pure "obj_nat_gcd"
+                  | .natLand => do (fun (s : BState) => .ok ((), { s with needObjNatLand := true })); pure "obj_nat_land"
+                  | .natLor => do (fun (s : BState) => .ok ((), { s with needObjNatLor := true })); pure "obj_nat_lor"
+                  | .natXor => do (fun (s : BState) => .ok ((), { s with needObjNatXor := true })); pure "obj_nat_xor"
+                  | _ => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needShr56 := true, needPow56 := true, needDivMod56 := true, needMul56 := true, needCheckU56 := true, needCheckU24 := true, needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatShr := true })); pure "obj_nat_shr"
                 coerceBigE cx (.base .obj) target (callE fnName [xa, xb])) st = .ok (res, st') →
                 ∃ v, Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v ∧
                   BTVR P cert plan fast h' target v r ∧ Heap.Extends h h' := by
@@ -14079,58 +14009,58 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           (if as.any (isBigArgPub vm) then
             (match as with
             | [a, b] => do
-              (fun s => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
+              (fun (s : BState) => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
               let xa ← tArgBigE cx vm a .bigNat
               let xb ← tArgBigE cx vm b .bigNat
               let fnName := match opC with
                 | .natBeq => "KernelPrim::klimbs_beq" | .natBle => "KernelPrim::klimbs_le" | _ => "KernelPrim::klimbs_lt"
-              (fun cx' ce' tgt s =>
+              (fun cx' ce' tgt (s : BState) =>
                 (match tgt with
                  | .base (.enum ind) =>
                    match cx'.base.boolEnum? with
                    | some (bind_, tt, ff) =>
                      if bind_ == ind then pure (matchE ce' [(.literal 0, .construct (enumName ind) (some []) ff []), (.wildcard, .construct (enumName ind) (some []) tt [])])
-                     else (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
-                   | none => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
+                     else (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
+                   | none => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
                  | .base .obj => do
-                   (fun u s0 => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
+                   (fun u (s0 : BState) => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
                    let some (tt, ff) := (Lower.Cx.mk cx'.base.P).boolNames
-                     | (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
+                     | (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
                    pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-                 | _ => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
+                 | _ => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
                 cx (callE fnName [xa, xb]) target
-            | _ => fun _ => .error s!"{opC.name}: arity mismatch" : BLowerM Lower.Expr)
+            | _ => fun (_ : BState) => .error s!"{opC.name}: arity mismatch" : BLowerM Lower.Expr)
           else if as.any (isObjArgPub vm) then
             (match as with
             | [a, b] => do
-              (fun s => .ok ((), { s with needBigNat := true, needObjToKlimbs := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
+              (fun (s : BState) => .ok ((), { s with needBigNat := true, needObjToKlimbs := true, base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } }))
               let xa ← tArgBigE cx vm a (.base .obj)
               let xb ← tArgBigE cx vm b (.base .obj)
               let fnName ← match opC with
-                | .natBeq => do (fun s => .ok ((), { s with needObjNatBeq := true })); pure "obj_nat_beq"
-                | .natBle => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatBle := true })); pure "obj_nat_ble"
-                | _ => do (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun s => .ok ((), { s with needObjNatBlt := true })); pure "obj_nat_blt"
-              (fun cx' ce' tgt s =>
+                | .natBeq => do (fun (s : BState) => .ok ((), { s with needObjNatBeq := true })); pure "obj_nat_beq"
+                | .natBle => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatBle := true })); pure "obj_nat_ble"
+                | _ => do (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })); (fun (s : BState) => .ok ((), { s with needObjNatBlt := true })); pure "obj_nat_blt"
+              (fun cx' ce' tgt (s : BState) =>
                 (match tgt with
                  | .base (.enum ind) =>
                    match cx'.base.boolEnum? with
                    | some (bind_, tt, ff) =>
                      if bind_ == ind then pure (matchE ce' [(.literal 0, .construct (enumName ind) (some []) ff []), (.wildcard, .construct (enumName ind) (some []) tt [])])
-                     else (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
-                   | none => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
+                     else (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
+                   | none => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
                  | .base .obj => do
-                   (fun u s0 => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
+                   (fun u (s0 : BState) => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
                    let some (tt, ff) := (Lower.Cx.mk cx'.base.P).boolNames
-                     | (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
+                     | (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
                    pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-                 | _ => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
+                 | _ => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
                 cx (callE fnName [xa, xb]) target
-            | _ => fun _ => .error s!"{opC.name}: arity mismatch" : BLowerM Lower.Expr)
+            | _ => fun (_ : BState) => .error s!"{opC.name}: arity mismatch" : BLowerM Lower.Expr)
           else
             match target with
-            | .base tr => fun s => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) opC as tr s.base with
+            | .base tr => fun (s : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) opC as tr s.base with
                 | .ok (x, b') => .ok (x, { s with base := b' }) | .error e => .error e
-            | .bigNat => fun _ => .error "bool prim targeting bigNat") st = .ok (res, st') := by
+            | .bigNat => fun (_ : BState) => .error "bool prim targeting bigNat") st = .ok (res, st') := by
         rcases hopC with rfl | rfl | rfl <;> exact hpC
       by_cases hBig : as.any (isBigArgPub vm) = true
       · simp only [hBig, ↓reduceIte] at hUnfold
@@ -14353,8 +14283,10 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
       rcases hwop with rfl | rfl | rfl | rfl | rfl
       · -- .word .w8 .ofNat
         unfold tPrimBigE at hprim
+        dsimp only at hprim
         rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · split at hprim
+        · dsimp only at hprim
+          split at hprim
           · exact False.elim (by
               have hF : ∀ (fW : BigCx → BVarMap → Src.Width → List Arg →
                   (BVarMap → List Arg → BLowerM Lower.Expr) → BLowerM Lower.Expr),
@@ -14362,35 +14294,41 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 intro fW hf hd; rw [hd] at hf
                 obtain ⟨e0, _, h1, _⟩ := bBind_step_inv hf
                 obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-                unfold TypedLower.tPrimE at hm
+                unfold TypedLower.tPrimE at hm; dsimp only at hm
                 exact tLift_throw_elim_b hm (fun _ _ => rfl)
               exact hF _ hprim (fun _ _ => rfl))
           · obtain ⟨e0, _, h1, _⟩ := bBind_step_inv hprim
             obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-            unfold TypedLower.tPrimE at hm
+            unfold TypedLower.tPrimE at hm; dsimp only at hm
             exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl))
-        · have hNonNat : ∀ (hnotNat : ∀ n, a ≠ .lit (.nat n)),
-              (if isBigArgPub vm a then do
-                (fun s => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
-                let xa ← tArgBigE cx vm a .bigNat
+        · have hNonNat :
+              (if isBigArgPub vm a then
+                (fun (s : BState) => .ok ((), { s with
+                  needBigNat := true,
+                  base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) >>= fun _ =>
+                tArgBigE cx vm a .bigNat >>= fun xa =>
                 coerceBigE cx (.base .w8) target (callE "KernelPrim::klimbs_low_u8" [xa])
-              else if isW64ArgPub vm a then do
-                (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
-                let xa ← tArgBigE cx vm a (.base .w64)
-                coerceBigE cx (.base .w8) target (callE "UInt8::to_field" [.index xa 0])
-              else if isObjArgPub vm a then do
-                (fun s => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
-                (fun s => .ok ((), { s with base := { s.base with demand := { s.base.demand with needObj := true } } }))
-                let xa ← tArgBigE cx vm a (.base .obj)
-                (fun s => .ok ((), { s with needObjLowU8 := true }))
-                coerceBigE cx (.base .w8) target (callE "obj_low_u8" [xa])
-              else do
-                let e0 ← (fun s => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .ofNat) [a] .w8 s.base with
-                  | .ok (x, b') => .ok (x, { s with base := b' }) | .error err => .error err)
-                coerceBigE cx (.base .w8) target e0 : BLowerM Lower.Expr) st = .ok (res, st') →
+              else if isW64ArgPub vm a then
+                (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) >>= fun _ =>
+                tArgBigE cx vm a (.base .w64) >>= fun xa =>
+                (pure (callE "UInt8::to_field" [.index xa 0], Rep.w8) : BLowerM (Lower.Expr × Rep)) >>= fun (raw, outR) =>
+                coerceBigE cx (.base outR) target raw
+              else if isObjArgPub vm a then
+                (fun (s : BState) => .ok ((), { s with
+                  needBigNat := true,
+                  base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) >>= fun _ =>
+                (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) >>= fun _ =>
+                tArgBigE cx vm a (.base .obj) >>= fun xa =>
+                ((fun (s : BState) => .ok ((), { s with needObjLowU8 := true })) >>= fun _ =>
+                  pure ("obj_low_u8", Rep.w8)) >>= fun (fnNm, outR) =>
+                coerceBigE cx (.base outR) target (callE fnNm [xa])
+              else
+                (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .ofNat) [a] .w8 s0.base with
+                  | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err) >>= fun e0 =>
+                coerceBigE cx (.base .w8) target e0) st = .ok (res, st') →
               ∃ v, Fir.evalRhs P ρ (.prim (.word .w8 .ofNat) [a]) = .ok v ∧
                 BTVR P cert plan fast h' target v r ∧ Heap.Extends h h' := by
-            intro _ h0
+            intro h0
             by_cases hB : isBigArgPub vm a = true
             · simp only [hB, ↓reduceIte] at h0
               obtain ⟨_, s1, _, h0⟩ := bBind_step_inv h0
@@ -14415,7 +14353,10 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 obtain ⟨_, s1, hm1, h0⟩ := bBind_step_inv h0
                 obtain ⟨_, s2, _, h0⟩ := bBind_step_inv h0
                 obtain ⟨xa, s3, hxa, h0⟩ := bBind_step_inv h0
-                obtain ⟨_, s4, hm4, hco⟩ := bBind_step_inv h0
+                obtain ⟨⟨fnNm, outR⟩, s4, hfn, hco⟩ := bBind_step_inv h0
+                obtain ⟨_, s4', hm4, hfn⟩ := bBind_step_inv hfn
+                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+                obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hfn
                 have hleCo := (coerceBigE_spec hco).1
                 obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hm4)
                 have hndLow : ps.stFinal.needObjLowU8 = true := hfl.needObjLowU8 (hleCo.flags.needObjLowU8 rfl)
@@ -14439,7 +14380,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 simp only [hOF, Bool.false_eq_true, ↓reduceIte] at h0
                 obtain ⟨e0, s1, h1, hco⟩ := bBind_step_inv h0
                 obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv
-                  (fB := fun k s => match k s.base with | .ok (x, b') => .ok (x, { s with base := b' }) | .error e => .error e)
+                  (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
                   h1 (fun _ _ => rfl)
                 have hleCo := (coerceBigE_spec hco).1
                 refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
@@ -14464,99 +14405,69 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               exact ⟨.lit (.nat (n % 256)), evalRhs_w8_ofNat (a := .lit (.nat n)) rfl,
                 .w8 (Nat.mod_lt n (by decide)), Heap.Extends.refl _⟩
             | str _ =>
-              exact hNonNat (fun _ h => by cases h) (by
-                change (if isBigArgPub vm _ then _ else if isW64ArgPub vm _ then _ else if isObjArgPub vm _ then _ else _) st = .ok (res, st')
-                simpa only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] using hprim)
+              dsimp only at hprim
+              exact hNonNat hprim
           | var _ | erased =>
-            exact hNonNat (fun _ h => by cases h) (by
-              change (if isBigArgPub vm _ then _ else if isW64ArgPub vm _ then _ else if isObjArgPub vm _ then _ else _) st = .ok (res, st')
-              simpa only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] using hprim)
+            dsimp only at hprim
+            exact hNonNat hprim
         · -- ≥ 2 args for w8.ofNat: impossible (throws in TypedLower.tPrimE)
+          dsimp only at hprim
           exact False.elim (by
-            have hLowerFails : ∀ vm' (as' : List Arg) s e1 s1, as'.length ≥ 2 →
-                (do let e0 ← (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .ofNat) as' .w8 s0.base with
+            have hLowerFails : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≥ 2 →
+                (do let e0 ← (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .ofNat) as' .w8 s0.base with
                       | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
                     coerceBigE cx (.base .w8) target e0) s = .ok (e1, s1) → False := by
               intro vm' as' s e1 s1 hlen h0
               obtain ⟨e0, _, h1, _⟩ := bBind_step_inv h0
               obtain ⟨b', hm, _⟩ := liftBase_ok_inv
-                (fB := fun k s0 => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+                (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
                 h1 (fun _ _ => rfl)
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
               · simp at hlen
               · simp at hlen
-              · unfold TypedLower.tPrimE at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
             split at hprim
-            · have hWSpec : ∀ (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
-                  (e0 : Lower.Expr) (s1 : BState)
-                  (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
-                  (k : BVarMap → List Arg → BLowerM Lower.Expr),
-                  (∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s) →
-                  (∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-                    match a with
-                    | .var x =>
-                      match vm'.lookup x with
-                      | some (nx, .base .obj) =>
-                        ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                          coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-                          fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                          pure (letE ux unb b0)) s
-                      | some (nx, .bigNat) =>
-                        ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                          coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-                          fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                          pure (letE ux unb b0)) s
-                      | _ => fGo vm' (a :: revAs) rest s
-                    | _ => fGo vm' (a :: revAs) rest s) →
-                  (∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False) →
-                  rev0.length + as0.length ≥ 2 → fGo vm0 rev0 as0 s0 = .ok (e0, s1) → False := by
-                intro as0; induction as0 with
-                | nil => intro vm0 rev0 s0 e0 s1 fGo k hN _ hK hlen h0; rw [hN] at h0; exact hK _ _ _ _ _ (by simpa using hlen) h0
-                | cons a rest ih =>
-                  intro vm0 rev0 s0 e0 s1 fGo k hN hC hK hlen h0; rw [hC] at h0
+            · exact withUnboxedWordArgs_w8_false_spec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
+                (fun vm' revAs a rest s => by
                   cases a with
-                  | lit _ | erased => exact ih vm0 (_ :: rev0) s0 e0 s1 fGo k hN hC hK (by simp; omega) h0
+                  | lit _ | erased => rfl
                   | var x =>
-                    cases hl : vm0.lookup x with
-                    | none => simp only [hl] at h0; exact ih vm0 (.var x :: rev0) s0 e0 s1 fGo k hN hC hK (by simp; omega) h0
-                    | some nr =>
-                      rcases nr with ⟨nx, rx⟩
-                      cases rx with
-                      | bigNat =>
-                        simp only [hl] at h0
-                        obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                        obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                        obtain ⟨b0, sb, hb0, _⟩ := bBind_step_inv h0
-                        exact ih _ (.var x :: rev0) _ b0 sb fGo k hN hC hK (by simp; omega) hb0
-                      | base rb =>
-                        cases rb with
-                        | obj =>
-                          simp only [hl] at h0
-                          obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                          obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                          obtain ⟨b0, sb, hb0, _⟩ := bBind_step_inv h0
-                          exact ih _ (.var x :: rev0) _ b0 sb fGo k hN hC hK (by simp; omega) hb0
-                        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-                          simp only [hl] at h0; exact ih vm0 (.var x :: rev0) s0 e0 s1 fGo k hN hC hK (by simp; omega) h0
-              exact hWSpec _ vm [] st res st' _ _ (fun _ _ _ => rfl) (fun _ _ a _ _ => by cases a <;> rfl)
+                    cases hl : vm'.lookup x with
+                    | none => simp [hl]; rfl
+                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
+                      | bigNat => simp [hl]; rfl
+                      | base rb => cases rb <;> simp [hl] <;> rfl)
                 hLowerFails (by simp) hprim
             · exact hLowerFails vm _ st res st' (by simp) hprim)
       · -- .word .w8 .toNat
         unfold tPrimBigE at hprim
+        dsimp only at hprim
         rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · exact False.elim (by
+        · have hFail : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≠ 1 →
+              (match target with
+               | .base tr => (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
+                   | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+               | .bigNat => fun (_ : BState) => (.error "bool word prim targeting bigNat" : Except String (Lower.Expr × BState))) s = .ok (e1, s1) → False := by
+            intro vm' as' s e1 s1 hne h0
+            cases target with
+            | bigNat => cases h0
+            | base tr =>
+              obtain ⟨b', hm, _⟩ := liftBase_ok_inv
+                (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+                h0 (fun _ _ => rfl)
+              rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · exact hne rfl
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+          dsimp only at hprim
+          exact False.elim (by
             split at hprim
             · have hF : ∀ (fW : BigCx → BVarMap → Src.Width → List Arg →
                   (BVarMap → List Arg → BLowerM Lower.Expr) → BLowerM Lower.Expr),
                   fW cx vm .w8 [] _ st = .ok (res, st') → (∀ k s, fW cx vm .w8 [] k s = k vm [] s) → False := by
-                intro fW hf hd; rw [hd] at hf
-                obtain ⟨e0, _, h1, _⟩ := bBind_step_inv hf
-                obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-                unfold TypedLower.tPrimE at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+                intro fW hf hd; rw [hd] at hf; exact hFail vm [] st res st' (by simp) hf
               exact hF _ hprim (fun _ _ => rfl)
-            · obtain ⟨e0, _, h1, _⟩ := bBind_step_inv hprim
-              obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
-              unfold TypedLower.tPrimE at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl))
+            · exact hFail vm [] st res st' (by simp) hprim)
         · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
           have hleCo := (coerceBigE_spec hco).1
           refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
@@ -14566,73 +14477,35 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evA (fun _ _ => trivial)
           obtain ⟨n1, hn8, rfl, rfl⟩ := BTVR_w8_inv hb1
           exact ⟨.lit (.nat n1), evalRhs_w8_toNat haEv hn8, .w8 hn8, ext1⟩
-        · exact False.elim (by
-            have hLowerFails : ∀ vm' (as' : List Arg) s e1 s1, as'.length ≥ 2 →
-                (do let e0 ← (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' (.nat 256) s0.base with
-                      | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
-                    coerceBigE cx (.base (.nat 256)) target e0) s = .ok (e1, s1) → False := by
-              intro vm' as' s e1 s1 hlen h0
-              obtain ⟨e0, _, h1, _⟩ := bBind_step_inv h0
+        · have hLowerFails : ∀ vm' (as' : List Arg) (s : BState) e1 s1, as'.length ≥ 2 →
+              (match target with
+               | .base tr => (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr s0.base with
+                   | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+               | .bigNat => fun (_ : BState) => (.error "bool word prim targeting bigNat" : Except String (Lower.Expr × BState))) s = .ok (e1, s1) → False := by
+            intro vm' as' s e1 s1 hlen h0
+            cases target with
+            | bigNat => cases h0
+            | base tr =>
               obtain ⟨b', hm, _⟩ := liftBase_ok_inv
-                (fB := fun k s0 => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
-                h1 (fun _ _ => rfl)
+                (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
+                h0 (fun _ _ => rfl)
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
               · simp at hlen
               · simp at hlen
-              · unfold TypedLower.tPrimE at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+          dsimp only at hprim
+          exact False.elim (by
             split at hprim
-            · have hWSpec : ∀ (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
-                  (e0 : Lower.Expr) (s1 : BState)
-                  (fGo : BVarMap → List Arg → List Arg → BLowerM Lower.Expr)
-                  (k : BVarMap → List Arg → BLowerM Lower.Expr),
-                  (∀ vm' revAs s, fGo vm' revAs [] s = k vm' revAs.reverse s) →
-                  (∀ vm' revAs a rest s, fGo vm' revAs (a :: rest) s =
-                    match a with
-                    | .var x =>
-                      match vm'.lookup x with
-                      | some (nx, .base .obj) =>
-                        ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                          coerceBigE cx (.base .obj) (.base .w8) (vE nx) >>= fun unb =>
-                          fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                          pure (letE ux unb b0)) s
-                      | some (nx, .bigNat) =>
-                        ((fun st0 => .ok (localName st0.base.nextLocal, { st0 with base := { st0.base with nextLocal := st0.base.nextLocal + 1 } })) >>= fun ux =>
-                          coerceBigE cx .bigNat (.base .w8) (vE nx) >>= fun unb =>
-                          fGo ((x, ux, .base .w8) :: vm') (.var x :: revAs) rest >>= fun b0 =>
-                          pure (letE ux unb b0)) s
-                      | _ => fGo vm' (a :: revAs) rest s
-                    | _ => fGo vm' (a :: revAs) rest s) →
-                  (∀ vm' as' s e' s', as'.length ≥ 2 → k vm' as' s = .ok (e', s') → False) →
-                  rev0.length + as0.length ≥ 2 → fGo vm0 rev0 as0 s0 = .ok (e0, s1) → False := by
-                intro as0; induction as0 with
-                | nil => intro vm0 rev0 s0 e0 s1 fGo k hN _ hK hlen h0; rw [hN] at h0; exact hK _ _ _ _ _ (by simpa using hlen) h0
-                | cons a rest ih =>
-                  intro vm0 rev0 s0 e0 s1 fGo k hN hC hK hlen h0; rw [hC] at h0
+            · exact withUnboxedWordArgs_w8_false_spec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
+                (fun vm' revAs a rest s => by
                   cases a with
-                  | lit _ | erased => exact ih vm0 (_ :: rev0) s0 e0 s1 fGo k hN hC hK (by simp; omega) h0
+                  | lit _ | erased => rfl
                   | var x =>
-                    cases hl : vm0.lookup x with
-                    | none => simp only [hl] at h0; exact ih vm0 (.var x :: rev0) s0 e0 s1 fGo k hN hC hK (by simp; omega) h0
-                    | some nr =>
-                      rcases nr with ⟨nx, rx⟩
-                      cases rx with
-                      | bigNat =>
-                        simp only [hl] at h0
-                        obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                        obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                        obtain ⟨b0, sb, hb0, _⟩ := bBind_step_inv h0
-                        exact ih _ (.var x :: rev0) _ b0 sb fGo k hN hC hK (by simp; omega) hb0
-                      | base rb =>
-                        cases rb with
-                        | obj =>
-                          simp only [hl] at h0
-                          obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                          obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
-                          obtain ⟨b0, sb, hb0, _⟩ := bBind_step_inv h0
-                          exact ih _ (.var x :: rev0) _ b0 sb fGo k hN hC hK (by simp; omega) hb0
-                        | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-                          simp only [hl] at h0; exact ih vm0 (.var x :: rev0) s0 e0 s1 fGo k hN hC hK (by simp; omega) h0
-              exact hWSpec _ vm [] st res st' _ _ (fun _ _ _ => rfl) (fun _ _ a _ _ => by cases a <;> rfl)
+                    cases hl : vm'.lookup x with
+                    | none => simp [hl]; rfl
+                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
+                      | bigNat => simp [hl]; rfl
+                      | base rb => cases rb <;> simp [hl] <;> rfl)
                 hLowerFails (by simp) hprim
             · exact hLowerFails vm _ st res st' (by simp) hprim)
       · -- .word .w8 {.land, .lor, .xor}
@@ -14651,7 +14524,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               BEnvRel P cert plan fast h1 vm1 ρ locals1 →
               DemandLe st2.base.demand lp.demand →
               BFlagsLe st2 ps.stFinal →
-              (do let e0 ← (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm1) (.word .w8 wopB) as .w8 s0.base with
+              (do let e0 ← (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm1) (.word .w8 wopB) as .w8 s0.base with
                     | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
                   coerceBigE cx (.base .w8) target e0) st1 = .ok (e1, st2) →
               EvalExprN world dDepth [] locals1 (qualifyExprF F e1) h1 r h2 →
@@ -14660,18 +14533,19 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             intro vm1 locals1 h1 h2 st1 st2 e1 hvc hlv hnoVar henv1 hd2 hf2 hk1 ev1
             obtain ⟨e0, sA, h1', hco⟩ := bBind_step_inv hk1
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv
-              (fB := fun k s0 => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
+              (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
               h1' (fun _ _ => rfl)
             have hleCo := (coerceBigE_spec hco).1
             have hnoBigAll : ∀ a ∈ as, isBigArgPub vm1 a = false := by
               rcases as with _ | ⟨a0, _ | ⟨b0, _ | ⟨_, _⟩⟩⟩
               · intro _ h; cases h
-              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl)))
+              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; dsimp only at hm; exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl)))
               · have hAB : ∃ ea1 s1' eb1 s2',
                     TypedLower.tArgE cx.base (bvmToTvmPub vm1) a0 .w8 st1.base = .ok (ea1, s1') ∧
                     TypedLower.tArgE cx.base (bvmToTvmPub vm1) b0 .w8 s1' = .ok (eb1, s2') := by
                   rcases hwopB with rfl | rfl | rfl <;> (
                     unfold TypedLower.tPrimE at hm
+                    dsimp only at hm
                     obtain ⟨ea1, s1', ha1, hm⟩ := tBind_step_inv_b hm
                     obtain ⟨eb1, s2', hb1, _⟩ := tBind_step_inv_b hm
                     exact ⟨ea1, s1', eb1, s2', ha1, hb1⟩)
@@ -14681,7 +14555,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 rcases ha with rfl | rfl
                 · exact isBigArgPub_false_of_tArgE_w8_ok ha1 (fun x hx => (hnoVar _ List.mem_cons_self x hx).1)
                 · exact isBigArgPub_false_of_tArgE_w8_ok hb1 (fun x hx => (hnoVar _ (List.mem_cons_of_mem _ List.mem_cons_self) x hx).1)
-              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl)))
+              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; dsimp only at hm; exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl)))
             have hnoObjAll : ∀ a ∈ as, isObjArgPub vm1 a = false := by
               intro a ha; cases a with
               | lit _ | erased => rfl
@@ -14691,14 +14565,14 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               (fun w0 hm0 evE0 => ?_) hTB
             exact eval_tPrimE_base fc lw ps hbc hwf hallowB hnotToB hvc hnoBigAll (fun _ => hnoObjAll)
               hlv rfl hm (hleCo.base.demand.trans hd2) henv1 evE0 (fun _ _ => trivial)
-          have hLowerLe : ∀ vm' as' s e' s',
-              (do let e0 ← (fun s0 => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 wopB) as' .w8 s0.base with
+          have hLowerLe : ∀ vm' as' (s : BState) e' s',
+              (do let e0 ← (fun (s0 : BState) => match TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 wopB) as' .w8 s0.base with
                     | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
                   coerceBigE cx (.base .w8) target e0) s = .ok (e', s') → BStateLe s s' := by
             intro vm' as' s e' s' h0
             obtain ⟨e0, sA, h1', hco⟩ := bBind_step_inv h0
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv
-              (fB := fun k s0 => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
+              (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error e => .error e)
               h1' (fun _ _ => rfl)
             have hwopDisj : wopB = .ofNat ∨ wopB = .land ∨ wopB = .lor ∨ wopB = .xor := by
               rcases hwopB with rfl | rfl | rfl <;> simp
@@ -14706,9 +14580,20 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           unfold tPrimBigE at hpB
           rcases hwopB with rfl | rfl | rfl
           all_goals
+            dsimp only at hpB
             split at hpB
             · exact eval_withUnboxedWordArgs_w8 fc lw ps hbc hwf
-                (fun _ _ _ => rfl) (fun _ _ a _ _ => by cases a <;> rfl) hLowerLe
+                (fun _ _ _ => rfl)
+                (fun vm' revAs a rest s => by
+                  cases a with
+                  | lit _ | erased => rfl
+                  | var x =>
+                    cases hl : vm'.lookup x with
+                    | none => simp [hl]; rfl
+                    | some nr => rcases nr with ⟨nx, rx⟩; cases rx with
+                      | bigNat => simp [hl]; rfl
+                      | base rb => cases rb <;> simp [hl] <;> rfl)
+                hLowerLe
                 as vm [] st st' res locals h h' r hvmCore hlocVm
                 (fun _ hm => by cases hm) henv hdem hfl hpB ev
                 (fun vm1 locals1 h1 h2 st1 st2 e1 hvc hlv hrv _ henv1 hd2 hf2 hk1 ev1 => by
@@ -14955,7 +14840,7 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
       (do let dv ← fDummy (cx.base.cert.datas.length + 2) cx r'
           return seqE (.builtin (.assertEq (Lower.assertion m')) [litE 0, litE 1]) dv) st0)
     (hDummyDef : ∀ fuel r' st0, fDummy fuel cx r' st0 =
-      (match r' with
+      ((match r' with
        | .bigNat => fun s => .ok (callE "KernelPrim::klimbs_nil" [], { s with
            needBigNat := true,
            base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })
@@ -14979,10 +14864,10 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
            | some D =>
              let indexed := D.ctors.zipIdx
              let basePick :=
-               indexed.find? (fun ((_, fl), _) =>
+               indexed.find? (fun ((_, (fl : List Shape)), _) =>
                  fl.all fun s0 => match cx.fast.repOf s0 with | .data _ => false | _ => true)
                |>.orElse fun _ =>
-                 indexed.find? (fun ((_, fl), _) => fl.all fun s0 => cx.fast.repOf s0 != .data d)
+                 indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s0 => cx.fast.repOf s0 != .data d)
              match basePick with
              | none => .error s!"dummy: data {d} has no base constructor"
              | some ((k, fl), ci) =>
@@ -14993,11 +14878,11 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
                    let args ← fl.zipIdx.mapM fun (sh, fi) => do
                      let fr := cx.dataFieldRep d ci fi sh
                      let dv ← fDummy fuel' cx fr
-                     pure (if cx.dataFieldNeedsPtr d fr then .store dv else dv)
+                     pure (if cx.dataFieldNeedsPtr d fr then (Lower.Expr.store dv) else dv)
                    let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
                    pure (if cx.isPtrData d then .store node else node)) s
        | .base .obj => fun s => .ok (erasedE,
-           { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) st0) :
+           { s with base := { s.base with demand := { s.base.demand with needObj := true } } })) : BLowerM Lower.Expr) st0) :
     isTrapExpr e0 ∧ BStateLe s0 s1 := by
   have hDummySpec := dummyOfBigRepAux_poly_spec (cx := cx) fDummy
     (fun s => .ok ((), { s with
