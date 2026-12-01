@@ -70,6 +70,7 @@ extern "C" fn rs_stark_shrinker_shrink(
   device: u32,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<Vec<u8>, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let compiled =
       load_pinned_verifier(&verifier_artifact, &expected_artifact_digest)?;
     let device = if has_device {
@@ -111,6 +112,7 @@ extern "C" fn rs_stark_shrinker_verify(
   expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<String, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let envelope_bytes = envelope.as_bytes();
     let expected_inner =
       parse_digest32("expected inner VK digest", &expected_inner_vk_digest)?;
@@ -253,7 +255,7 @@ fn verify_fixed_root_bytes(
     envelope_bytes,
     expected_claim_bytes,
     &ENDPOINT1_PROFILES,
-    |_| Ok(None),
+    |_, _| Ok(None),
     None,
     parse_cache_mode_arg("")?,
   )
@@ -275,23 +277,26 @@ fn verify_fixed_root_bytes_admitting(
     envelope_bytes,
     expected_claim_bytes,
     admitted,
-    |_| Ok(None),
+    |_, _| Ok(None),
     None,
     None,
   )
 }
 
 /// [`verify_fixed_root_bytes`] under an explicit list of admitted
-/// `(mode, params)` profiles, also accepting a verifier-derived compact 8-ary
-/// root verifying key supplied by `compact_vk_provider` when `header.inner_vk_digest`
-/// does not match the standard binary root key.
+/// `(mode, params)` profiles, also lazily trying verifier-derived compact 8-ary
+/// root verifying keys supplied by `compact_vk_provider(layout, idx)` when
+/// `header.inner_vk_digest` does not match the standard binary root key.
 fn verify_fixed_root_bytes_with_compact_admitting(
   inner_vk_bytes: &[u8],
   layout_bytes: &[u8],
   envelope_bytes: &[u8],
   expected_claim_bytes: &[u8],
   admitted: &[(ShrinkMode, OuterFriParams)],
-  compact_vk_provider: impl FnOnce(&FixedRoot) -> Result<Option<Vec<u8>>, String>,
+  mut compact_vk_provider: impl FnMut(
+    &FixedRoot,
+    usize,
+  ) -> Result<Option<Vec<u8>>, String>,
   cache_dir: Option<&Path>,
   cache_mode: Option<CacheMode>,
 ) -> Result<String, String> {
@@ -317,19 +322,24 @@ fn verify_fixed_root_bytes_with_compact_admitting(
   let (inner_key, expected_inner_vk) = if header.inner_vk_digest == standard_id
   {
     (standard_key, standard_id)
-  } else if let Some(compact_vk_bytes) = compact_vk_provider(&layout)? {
-    let compact_key = AiurVerifyingKey::from_bytes_with_shape(
-      &compact_vk_bytes,
-      OUTER_SHAPE_LIMITS,
-    )
-    .map_err(|e| format!("compact root verifying key rejected: {e}"))?;
-    let compact_id = layout.identity(&compact_key);
-    if header.inner_vk_digest != compact_id {
-      return Err("inner VK digest mismatch".into());
-    }
-    (compact_key, compact_id)
   } else {
-    return Err("inner VK digest mismatch".into());
+    let mut matched = None;
+    for idx in 0usize.. {
+      let Some(compact_vk_bytes) = compact_vk_provider(&layout, idx)? else {
+        break;
+      };
+      let compact_key = AiurVerifyingKey::from_bytes_with_shape(
+        &compact_vk_bytes,
+        OUTER_SHAPE_LIMITS,
+      )
+      .map_err(|e| format!("compact root verifying key rejected: {e}"))?;
+      let compact_id = layout.identity(&compact_key);
+      if header.inner_vk_digest == compact_id {
+        matched = Some((compact_key, compact_id));
+        break;
+      }
+    }
+    matched.ok_or_else(|| "inner VK digest mismatch".to_owned())?
   };
   let expected_claim = hash_publics(&claim_vals);
   let options = if header.blake3_air {
@@ -381,6 +391,7 @@ extern "C" fn rs_stark_shrinker_shrink_fixed_root(
   device: u32,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<Vec<u8>, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let device = if has_device {
       let d = i32::try_from(device).map_err(|err| {
         format!("GPU device index {device} exceeds i32::MAX: {err}")
@@ -433,6 +444,7 @@ extern "C" fn rs_stark_shrinker_shrink_fixed_root_with_options(
   device: u32,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<Vec<u8>, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let device = if has_device {
       let d = i32::try_from(device).map_err(|err| {
         format!("GPU device index {device} exceeds i32::MAX: {err}")
@@ -478,6 +490,7 @@ extern "C" fn rs_stark_shrinker_verify_fixed_root(
   envelope: LeanByteArray<LeanBorrowed<'_>>,
   expected_claim: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
+  let _purge = crate::ScopedPurgeDelay::new(100);
   let result = verify_fixed_root_bytes(
     inner_vk.as_bytes(),
     layout_bytes.as_bytes(),
@@ -492,9 +505,9 @@ extern "C" fn rs_stark_shrinker_verify_fixed_root(
 
 /// Independently verify a compact 1-circuit Plonkish `IXSTARK6\0` v2 (`B3_All`)
 /// or v3 (`Blake3Air`) envelope against the trusted aggregate `aggr` system,
-/// accepting both standard binary normalized roots (`inner_vk`) and compact
-/// 8-ary normalized roots (whose verifying key is derived on demand from
-/// trusted `aggr` + `layout_bytes` + pinned compact-root FRI constants).
+/// accepting both standard binary normalized roots (`inner_vk`) and all
+/// admitted compact 8-ary normalized-root profiles (`Lb2`, `Lb3`, `Lb4`),
+/// derived lazily on demand from trusted `aggr` + `layout_bytes`.
 #[unsafe(no_mangle)]
 extern "C" fn rs_stark_shrinker_verify_fixed_root_with_system(
   aggr: LeanExternal<crate::formal::FormalSystem, LeanBorrowed<'_>>,
@@ -504,6 +517,7 @@ extern "C" fn rs_stark_shrinker_verify_fixed_root_with_system(
   expected_claim: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<String, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let cache_mode = parse_cache_mode_arg("")?;
     verify_fixed_root_bytes_with_compact_admitting(
       inner_vk.as_bytes(),
@@ -511,10 +525,16 @@ extern "C" fn rs_stark_shrinker_verify_fixed_root_with_system(
       envelope.as_bytes(),
       expected_claim.as_bytes(),
       &ENDPOINT1_PROFILES,
-      |layout| {
-        ix_prover::aggregate::compact_root_verifying_key(
+      |layout, idx| {
+        let Some(&profile) =
+          ix_prover::aggregate::CompactRootProfile::ALL.get(idx)
+        else {
+          return Ok(None);
+        };
+        ix_prover::aggregate::compact_root_verifying_key_for_profile(
           &aggr.get().0,
           layout.log_heights(),
+          profile,
         )
         .map(Some)
       },
@@ -850,9 +870,13 @@ mod tests {
   -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     let log_heights = vec![6u8, 5u8];
     let (compact_cp, compact_fp) =
-      ix_prover::aggregate::compact_root_parameters(&log_heights).unwrap();
-    assert_eq!(compact_cp.log_blowup, 4);
-    assert_eq!(compact_fp.num_queries, 58);
+      ix_prover::aggregate::compact_root_parameters_for_profile(
+        &log_heights,
+        ix_prover::aggregate::CompactRootProfile::Lb2,
+      )
+      .unwrap();
+    assert_eq!(compact_cp.log_blowup, 2);
+    assert_eq!(compact_fp.num_queries, 108);
     assert_eq!(compact_fp.query_proof_of_work_bits, 28);
     assert_eq!(compact_fp.max_log_arity, 3);
     assert_eq!(compact_fp.log_final_poly_len, 4);
@@ -1040,22 +1064,47 @@ mod tests {
         assert_eq!(cold_env, warm_env);
       }
 
-      // Independent verification selects the compact 8-ary root key and
-      // Blake3Air lowering automatically from trusted aggr + envelope header.
+      // Independent verification lazily skips non-matching compact-root
+      // profiles (`idx = 0`), matches the real compact 8-ary root key at
+      // `idx = 1`, and never evaluates `idx >= 2`.
+      let mut calls = 0usize;
       let verify_banner = verify_fixed_root_bytes_with_compact_admitting(
         &std_vk,
         &layout_bytes,
         &warm_env,
         &claim_bytes,
         &test_profiles,
-        |_| Ok(Some(compact_vk.clone())),
+        |_, idx| {
+          calls += 1;
+          match idx {
+            0 => Ok(Some(std_vk.clone())),
+            1 => Ok(Some(compact_vk.clone())),
+            _ => panic!("compact_vk_provider must stop lazily on match"),
+          }
+        },
         Some(&cache_dir),
         Some(CacheMode::CompactNoLde),
       )
       .unwrap();
+      assert_eq!(calls, 2);
       assert!(verify_banner.contains(expected_tag), "{verify_banner}");
       assert!(verify_banner.contains("hash=blake3-air"), "{verify_banner}");
       assert!(verify_banner.contains("1 outer circuit(s)"), "{verify_banner}");
+
+      // When every candidate compact-root profile mismatches, verification
+      // fails closed with `inner VK digest mismatch`.
+      let err = verify_fixed_root_bytes_with_compact_admitting(
+        &std_vk,
+        &layout_bytes,
+        &warm_env,
+        &claim_bytes,
+        &test_profiles,
+        |_, idx| Ok((idx == 0).then(|| std_vk.clone())),
+        Some(&cache_dir),
+        Some(CacheMode::CompactNoLde),
+      )
+      .unwrap_err();
+      assert!(err.contains("inner VK digest mismatch"), "{err}");
 
       // Without compact-root key derivation, compact-root envelope fails closed.
       let err = verify_fixed_root_bytes_admitting(
@@ -1080,7 +1129,7 @@ mod tests {
           &downgraded,
           &claim_bytes,
           &test_profiles,
-          |_| Ok(Some(compact_vk.clone())),
+          |_, idx| Ok((idx == 0).then(|| compact_vk.clone())),
           Some(&cache_dir),
           Some(CacheMode::CompactNoLde),
         )
@@ -1099,7 +1148,7 @@ mod tests {
           &warm_env,
           &wrong_claim,
           &test_profiles,
-          |_| Ok(Some(compact_vk.clone())),
+          |_, idx| Ok((idx == 0).then(|| compact_vk.clone())),
           Some(&cache_dir),
           Some(CacheMode::CompactNoLde),
         )
@@ -1116,7 +1165,7 @@ mod tests {
           &warm_env,
           &claim_bytes,
           &test_profiles,
-          |_| Ok(Some(compact_vk.clone())),
+          |_, idx| Ok((idx == 0).then(|| compact_vk.clone())),
           Some(&cache_dir),
           Some(CacheMode::CompactNoLde),
         )

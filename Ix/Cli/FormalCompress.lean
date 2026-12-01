@@ -17,24 +17,38 @@ private def magic : ByteArray := "IXAGGR2\x00".toUTF8
 def isFormalRoot (proof : ByteArray) : Bool :=
   proof.extract 0 magic.size == magic
 
+/-- Resolve and describe the active compact 8-ary normalized-root FRI profile
+from `IX_COMPACT_ROOT_LB` (`2`, `3`, or `4`; default `2`: `lb=2, q=108,
+qpow=28, mla=3`). Fails fast on unknown values. -/
+def compactRootProfileDesc : IO String := do
+  match ← IO.getEnv "IX_COMPACT_ROOT_LB" with
+  | none => return "lb=2, q=108, qpow=28, mla=3"
+  | some raw =>
+    match raw.trimAscii.toString.toLower with
+    | "" | "2" | "lb2" => return "lb=2, q=108, qpow=28, mla=3"
+    | "3" | "lb3" => return "lb=3, q=70, qpow=28, mla=3"
+    | "4" | "lb4" => return "lb=4, q=58, qpow=28, mla=3"
+    | other =>
+      throw <| IO.userError s!"invalid IX_COMPACT_ROOT_LB={other}: expected 2, 3, or 4"
+
 /-- Wrap the root `wrapper` once more and prove the wrap as one trace shard
 with the heights of `layout` (`.ixl` bytes), on the device and within the RAM budget `p`
-selects. The prover verifies the root first and the normalized proof after;
-returns the raw normalized proof. -/
-def normalize (p : Cli.Parsed) (ctx : Context) (wrapper : Ixon.Proof) (layout : ByteArray) :
+selects, without loading or preparing `IxVM`. The prover verifies the root first
+and the normalized proof after; returns the raw normalized proof. -/
+def normalize (p : Cli.Parsed) (ctx : VerifyContext) (wrapper : Ixon.Proof) (layout : ByteArray) :
     IO ByteArray := do
   let options ← hostOptions p
-  FormalProver.normalizeRoot ctx.ixvmSystem ctx.aggrSystem
+  FormalProver.normalizeRootAllowed ctx.aggrSystem ctx.allowed
     { device := options.device, options := options.job } layout
     (Ix.Claim.ser wrapper.claim) wrapper.proof
 
-/-- Like `normalize`, proving the single-shard wrap under compact 8-ary FRI
-(`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`), returning
-`(compactRootVk, rawNormalizedProof)`. -/
-def normalizeCompact (p : Cli.Parsed) (ctx : Context) (wrapper : Ixon.Proof) (layout : ByteArray) :
+/-- Like `normalize`, proving the single-shard wrap under the active compact
+8-ary FRI profile (`IX_COMPACT_ROOT_LB`, default `lb=2, q=108, qpow=28, mla=3,
+lfp=min(8, min_log - 1)`), returning `(compactRootVk, rawNormalizedProof)`. -/
+def normalizeCompact (p : Cli.Parsed) (ctx : VerifyContext) (wrapper : Ixon.Proof) (layout : ByteArray) :
     IO (ByteArray × ByteArray) := do
   let options ← hostOptions p
-  FormalProver.normalizeRootCompact ctx.ixvmSystem ctx.aggrSystem
+  FormalProver.normalizeRootCompactAllowed ctx.aggrSystem ctx.allowed
     { device := options.device, options := options.job } layout
     (Ix.Claim.ser wrapper.claim) wrapper.proof
 

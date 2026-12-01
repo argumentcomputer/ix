@@ -121,6 +121,11 @@ public def runHost : IO Unit := do
     unless (preZkCompact.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
         && (preZkCompact.splitOn "zero-knowledge").length > 1 do
       throw <| IO.userError s!"unexpected --stark-128-zk --compact preflight: {preZkCompact}"
+    let preCompactRoot ← Ix.Cli.CompressCmd.preflight default
+      { finalProof := 3, blake3Air := true, compactRoot := true }
+    unless (preCompactRoot.splitOn "Blake3Air").length > 1
+        && (preCompactRoot.splitOn "lb=2, q=108, qpow=28, mla=3").length > 1 do
+      throw <| IO.userError s!"unexpected --stark-128 --blake3-air --compact-root preflight: {preCompactRoot}"
     -- The setup banner states what development final keys are.
     let devPlonk := (Ix.Cli.CompressCmd.finalSetupNote { finalProof := 1, devFinalSrs := true }).getD ""
     let devGroth := (Ix.Cli.CompressCmd.finalSetupNote { finalProof := 2, devFinalSrs := true }).getD ""
@@ -132,9 +137,11 @@ public def runHost : IO Unit := do
     let v1Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[1, 0]
     let v2Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[2, 0]
     let v3Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[3, 0]
+    let v4Prefix := Ix.Cli.StarkShrinker.magic ++ ByteArray.mk #[4, 0]
     unless Ix.Cli.StarkShrinker.envelopeVersion v1Prefix == some 1
         && Ix.Cli.StarkShrinker.envelopeVersion v2Prefix == some 2
         && Ix.Cli.StarkShrinker.envelopeVersion v3Prefix == some 3
+        && Ix.Cli.StarkShrinker.envelopeVersion v4Prefix == some 4
         && Ix.Cli.StarkShrinker.envelopeVersion Ix.Cli.StarkShrinker.magic == none
         && Ix.Cli.StarkShrinker.envelopeVersion "IXCMP".toUTF8 == none do
       throw <| IO.userError "StarkShrinker.envelopeVersion decoding check failed"
@@ -180,20 +187,29 @@ public def runHost : IO Unit := do
     -- Truncated and unknown-version IXSTARK6 envelopes fail closed before loading formal artifacts
     rejects home #["verify", toString shrunkAddr]
       "truncated or malformed IXSTARK6 envelope header"
-    let shrunkV3 : Ixon.Proof := { claim, proof := v3Prefix }
-    let shrunkV3Addr ← putProof home (Ixon.Proof.ser shrunkV3)
-    rejects home #["verify", toString shrunkV3Addr]
-      "unsupported IXSTARK6 envelope version 3"
-    -- Plonkish v2 envelope paired with a Catalog claim is rejected fail-closed
+    let shrunkV4 : Ixon.Proof := { claim, proof := v4Prefix }
+    let shrunkV4Addr ← putProof home (Ixon.Proof.ser shrunkV4)
+    rejects home #["verify", toString shrunkV4Addr]
+      "unsupported IXSTARK6 envelope version 4"
+    -- Plonkish v2 and v3 envelopes paired with a Catalog claim are rejected fail-closed
     let v2CatalogRejected ←
       try
-        let _ ← Ix.Cli.FormalAggregate.verifyShrunkProof default shrunkV3Addr
+        let _ ← Ix.Cli.FormalAggregate.verifyShrunkProof default shrunkV4Addr
           { claim := Ix.Claim.catalog testHash, proof := v2Prefix } ""
         pure false
       catch e =>
         pure (decide (((toString e).splitOn "Plonkish v2 shrunk STARK proof").length > 1))
     unless v2CatalogRejected do
       throw <| IO.userError "verifyShrunkProof did not reject v2 Plonkish envelope for a Catalog claim"
+    let v3CatalogRejected ←
+      try
+        let _ ← Ix.Cli.FormalAggregate.verifyShrunkProof default shrunkV4Addr
+          { claim := Ix.Claim.catalog testHash, proof := v3Prefix } ""
+        pure false
+      catch e =>
+        pure (decide (((toString e).splitOn "Plonkish v3 (Blake3Air) shrunk STARK proof").length > 1))
+    unless v3CatalogRejected do
+      throw <| IO.userError "verifyShrunkProof did not reject v3 (Blake3Air) Plonkish envelope for a Catalog claim"
     rejects home #["compress", toString old, "--aiur-chain", "missing-chain.json",
       "--aiur-gl", "gl.ixa", "--dev-kzg-srs"] "cannot be combined"
     rejects home #["verify", toString old, "--aiur-chain", "missing-chain.json"]

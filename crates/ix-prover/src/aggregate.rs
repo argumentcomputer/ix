@@ -24,7 +24,9 @@ use aggregate_controller::{
   discharge::BindingSource,
   lanes::{self, cell_workspace},
   plan::PlanOp,
-  protocol::{ChildKind, WordIdentity, packed_digest},
+  protocol::{
+    ChildKind, WordIdentity, allowed_blob, packed_digest, serialize_claims,
+  },
   store::{load_cached, persist_cached},
   streams::{self, Child, IxvmVkMode, Keys, Streams, Transport},
 };
@@ -1060,27 +1062,7 @@ impl Formal {
     args: &[u64],
     reservation: &RecordReservation,
   ) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
-    let program = self.systems[1].program().checked();
-    let mut builder = AdviceBuilder::new(program.field())?;
-    for (channel, key, payload) in streams.entries() {
-      builder.push_bytes(*channel, key, payload)?;
-    }
-    let advice = builder.finish();
-    reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
-    let bound = bind_advice(
-      program,
-      self.systems[1].program().prepared_advice(),
-      None,
-      Kind::Recursion,
-      AGGR_ENTRY.to_owned(),
-      args,
-      &advice,
-      reservation,
-      serde_json::Map::new(),
-    )
-    .map_err(prep_failure)?;
-    drop(advice);
-    self.execute_bound(1, bound, reservation)
+    execute_aggr_streams(&self.systems[1], streams, args, reservation)
   }
 
   fn execute_bound(
@@ -1089,24 +1071,7 @@ impl Formal {
     bound: crate::request::Bound<'_>,
     reservation: &RecordReservation,
   ) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
-    let (record, _) = self.systems[artifact].program().executor().execute(
-      &bound.hints,
-      &bound.entry,
-      bound.args.clone(),
-      reservation,
-    );
-    let record = record.map_err(|error| match error.resource {
-      Some(budget) => resource(budget),
-      None => PrepareFailure::Other(format!("execution failed: {error}")),
-    })?;
-    if !record.output.is_empty() {
-      return Err("verifier returned a value".into());
-    }
-    let args = bound.args.clone();
-    let charged = bound.charged;
-    drop(bound);
-    reservation.release(charged);
-    Ok((args, record))
+    execute_bound_on(&self.systems[artifact], bound, reservation)
   }
 
   /// Planner options of a proof on `lane` within a `workspace`-byte host
@@ -1210,6 +1175,60 @@ impl Formal {
     }
     FormalProof::new(kind, &proof)
   }
+}
+
+fn execute_bound_on(
+  system: &System,
+  bound: crate::request::Bound<'_>,
+  reservation: &RecordReservation,
+) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
+  let (record, _) = system.program().executor().execute(
+    &bound.hints,
+    &bound.entry,
+    bound.args.clone(),
+    reservation,
+  );
+  let record = record.map_err(|error| match error.resource {
+    Some(budget) => resource(budget),
+    None => PrepareFailure::Other(format!("execution failed: {error}")),
+  })?;
+  if !record.output.is_empty() {
+    return Err("verifier returned a value".into());
+  }
+  let args = bound.args.clone();
+  let charged = bound.charged;
+  drop(bound);
+  reservation.release(charged);
+  Ok((args, record))
+}
+
+fn execute_aggr_streams(
+  aggr: &System,
+  streams: &Streams<'_>,
+  args: &[u64],
+  reservation: &RecordReservation,
+) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
+  let program = aggr.program().checked();
+  let mut builder = AdviceBuilder::new(program.field())?;
+  for (channel, key, payload) in streams.entries() {
+    builder.push_bytes(*channel, key, payload)?;
+  }
+  let advice = builder.finish();
+  reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
+  let bound = bind_advice(
+    program,
+    aggr.program().prepared_advice(),
+    None,
+    Kind::Recursion,
+    AGGR_ENTRY.to_owned(),
+    args,
+    &advice,
+    reservation,
+    serde_json::Map::new(),
+  )
+  .map_err(prep_failure)?;
+  drop(advice);
+  execute_bound_on(aggr, bound, reservation)
 }
 
 fn prepare_host_with(
@@ -2436,9 +2455,13 @@ pub fn aggregate_catalog(
   store_address(root.trim())
 }
 
-/// Environment variable enabling compact 8-ary root normalization
-/// (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`).
+/// Environment variable enabling compact 8-ary root normalization.
 pub const COMPACT_ROOT_ENV: &str = "IX_COMPACT_ROOT";
+
+/// Environment variable overriding the compact 8-ary normalized-root blowup
+/// profile (`"2"`, `"3"`, or `"4"`; default `"2"` so single-shard
+/// normalization fits cleanly in 96 GiB HBM with zero NVMe spilling).
+pub const COMPACT_ROOT_LB_ENV: &str = "IX_COMPACT_ROOT_LB";
 
 /// FRI shape limits admitted for real compact 8-ary normalized aggregate roots
 /// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
@@ -2448,12 +2471,84 @@ pub const COMPACT_ROOT_SHAPE_LIMITS: stark_key::security::ShapeLimits =
     max_log_final_poly_len: 8,
   };
 
-/// Compact 8-ary normalized root parameters (`lb=4, q=58, qpow=28, mla=3`,
-/// `lfp = min(8, min_log - 1)`): 141.39b finite-`m` Johnson, 80.90b provable
-/// unique-decoding, 260b conjectured. Cuts Endpoint 1 Hop-1 verifier rows ~25×
-/// compared to binary `Parameters::DEFAULT` (`lb=2, q=128, qpow=20, mla=1, lfp=0`).
-pub fn compact_root_parameters(
+/// Admitted compact 8-ary normalized-root FRI parameter profiles (all
+/// `cap_height = 0`, `max_log_arity = 3`, `log_final_poly_len = min(8, min_log - 1)`,
+/// and verified against [`stark_key::security::check_with_shape`] for >= 128b
+/// finite-`m` Johnson and >= 80b CertiFRI unique-decoding security).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CompactRootProfile {
+  /// `lb=2, q=108, qpow=28, mla=3` (131.14b Johnson, 101.22b UD, 244b conj).
+  /// Matches `aggr`'s default `lb=2` commitment parameters so single-shard
+  /// normalization fits inside 96 GiB HBM (~71.6 GiB peak VRAM, zero NVMe
+  /// spilling) and reuses `aggr`'s compiled circuits in < 5 ms.
+  #[default]
+  Lb2,
+  /// `lb=3, q=70, qpow=28, mla=3` (129.85b Johnson, 86.10b UD, 238b conj).
+  Lb3,
+  /// `lb=4, q=58, qpow=28, mla=3` (141.39b Johnson, 80.90b UD, 260b conj;
+  /// legacy W3-15 profile).
+  Lb4,
+}
+
+impl CompactRootProfile {
+  /// All verifier-admitted compact-root profiles in preference order (`Lb2`
+  /// first because its `lb=2` verifying key derives in < 1 ms from `aggr`).
+  pub const ALL: [Self; 3] = [Self::Lb2, Self::Lb3, Self::Lb4];
+
+  pub const fn log_blowup(self) -> usize {
+    match self {
+      Self::Lb2 => 2,
+      Self::Lb3 => 3,
+      Self::Lb4 => 4,
+    }
+  }
+
+  pub const fn num_queries(self) -> usize {
+    match self {
+      Self::Lb2 => 108,
+      Self::Lb3 => 70,
+      Self::Lb4 => 58,
+    }
+  }
+
+  pub const fn query_proof_of_work_bits(self) -> usize {
+    28
+  }
+
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::Lb2 => "lb2",
+      Self::Lb3 => "lb3",
+      Self::Lb4 => "lb4",
+    }
+  }
+
+  pub fn parse(raw: &str) -> Result<Self, String> {
+    match raw.trim() {
+      "" | "2" | "lb2" => Ok(Self::Lb2),
+      "3" | "lb3" => Ok(Self::Lb3),
+      "4" | "lb4" => Ok(Self::Lb4),
+      other => Err(format!(
+        "invalid {COMPACT_ROOT_LB_ENV}={other:?}: expected 2, 3, or 4"
+      )),
+    }
+  }
+
+  pub fn from_env() -> Result<Self, String> {
+    match std::env::var(COMPACT_ROOT_LB_ENV) {
+      Ok(raw) => Self::parse(&raw),
+      Err(std::env::VarError::NotPresent) => Ok(Self::default()),
+      Err(err) => Err(format!("{COMPACT_ROOT_LB_ENV}: {err}")),
+    }
+  }
+}
+
+/// Compact 8-ary normalized root parameters for `profile` (`cap_height = 0`,
+/// `max_log_arity = 3`, `lfp = min(8, min_log - 1)`), verified against
+/// [`stark_key::security::check_with_shape`].
+pub fn compact_root_parameters_for_profile(
   log_heights: &[u8],
+  profile: CompactRootProfile,
 ) -> Result<
   (
     multi_stark::types::CommitmentParameters,
@@ -2472,27 +2567,54 @@ pub fn compact_root_parameters(
   let log_final_poly_len = COMPACT_ROOT_SHAPE_LIMITS
     .max_log_final_poly_len
     .min(usize::from(min_log).saturating_sub(1));
-  let cp =
-    multi_stark::types::CommitmentParameters { log_blowup: 4, cap_height: 0 };
+  let cp = multi_stark::types::CommitmentParameters {
+    log_blowup: profile.log_blowup(),
+    cap_height: 0,
+  };
   let fp = multi_stark::types::FriParameters {
     log_final_poly_len,
     max_log_arity: COMPACT_ROOT_SHAPE_LIMITS.max_log_arity,
-    num_queries: 58,
+    num_queries: profile.num_queries(),
     commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 28,
+    query_proof_of_work_bits: profile.query_proof_of_work_bits(),
   };
   stark_key::security::check_with_shape(&cp, &fp, COMPACT_ROOT_SHAPE_LIMITS)?;
   Ok((cp, fp))
 }
 
-/// Derive the trusted compact 8-ary normalized-root verifying key bytes
-/// (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`) for `aggr` on CPU
-/// without any proof or CUDA context.
-pub fn compact_root_verifying_key(
+/// Compact 8-ary normalized root parameters for the active
+/// [`CompactRootProfile`] (`IX_COMPACT_ROOT_LB`, default `Lb2`:
+/// `lb=2, q=108, qpow=28, mla=3, lfp=min(8, min_log - 1)`).
+pub fn compact_root_parameters(
+  log_heights: &[u8],
+) -> Result<
+  (
+    multi_stark::types::CommitmentParameters,
+    multi_stark::types::FriParameters,
+  ),
+  String,
+> {
+  compact_root_parameters_for_profile(log_heights, CompactRootProfile::from_env()?)
+}
+
+/// Derive the trusted compact 8-ary normalized-root verifying key bytes for
+/// `aggr` and `profile` on CPU without any proof or CUDA context.
+///
+/// When `profile`'s commitment parameters match `aggr`'s (e.g., default
+/// [`CompactRootProfile::Lb2`] with `aggr` at `lb=2`), re-encodes `aggr`'s
+/// already-compiled system directly in < 1 ms instead of rebuilding all 60
+/// aggregation circuits.
+pub fn compact_root_verifying_key_for_profile(
   aggr: &System,
   log_heights: &[u8],
+  profile: CompactRootProfile,
 ) -> Result<Vec<u8>, String> {
-  let (cp, fp) = compact_root_parameters(log_heights)?;
+  let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
+  if cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0 {
+    return aggr
+      .verifier()
+      .verifying_key_bytes_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS);
+  }
   let plan = aggr.program().plan()?;
   let verifier = aiur::trace::stark::Backend::for_batch_verification_with_fri(
     plan,
@@ -2503,9 +2625,23 @@ pub fn compact_root_verifying_key(
   verifier.verifying_key_bytes()
 }
 
-/// Output of [`normalize_root_compact`]: the compact 8-ary verifying key bytes
-/// (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`) and the raw
-/// single-shard normalized `BatchProof` bytes verified under that key.
+/// Derive the trusted compact 8-ary normalized-root verifying key bytes for
+/// `aggr` under the active [`CompactRootProfile`] (`IX_COMPACT_ROOT_LB`,
+/// default `Lb2`) on CPU without any proof or CUDA context.
+pub fn compact_root_verifying_key(
+  aggr: &System,
+  log_heights: &[u8],
+) -> Result<Vec<u8>, String> {
+  compact_root_verifying_key_for_profile(
+    aggr,
+    log_heights,
+    CompactRootProfile::from_env()?,
+  )
+}
+
+/// Output of [`normalize_root_compact`] / [`normalize_root_compact_with_allowed`]:
+/// the compact 8-ary verifying key bytes and the raw single-shard normalized
+/// `BatchProof` bytes verified under that key.
 pub struct NormalizedCompactRoot {
   pub verifying_key: Vec<u8>,
   pub proof: Vec<u8>,
@@ -2519,36 +2655,246 @@ pub struct NormalizeConfig {
   pub options: Options,
 }
 
-fn execute_root_wrap(
-  backend: &Formal,
+fn validate_allowed_for_aggr(
+  aggr: &System,
+  aggr_index: u64,
+  allowed: &[u8],
+) -> Result<(), String> {
+  if allowed.len() != 80 {
+    return Err(format!(
+      "allowed identity blob must be 80 bytes (got {})",
+      allowed.len()
+    ));
+  }
+  let expected_aggr_digest = *blake3::hash(aggr.key()).as_bytes();
+  if allowed[40..72] != expected_aggr_digest {
+    return Err(
+      "allowed identity blob aggregation verifying-key digest mismatch".into(),
+    );
+  }
+  let allowed_aggr_index = u64::from_le_bytes(
+    allowed[72..80]
+      .try_into()
+      .expect("allowed slice length checked to be 80"),
+  );
+  if allowed_aggr_index != aggr_index {
+    return Err(format!(
+      "allowed identity blob aggregation entry index {allowed_aggr_index} \
+       does not match system entry index {aggr_index}"
+    ));
+  }
+  if let Some(fixed) = aggr.fixed_ixvm_key()
+    && allowed[0..32] != fixed.vk_digest
+  {
+    return Err(
+      "allowed identity blob IxVM verifying-key digest does not match \
+       fixed-IxVM-VK aggregation artifact"
+        .into(),
+    );
+  }
+  Ok(())
+}
+
+fn allowed_for_systems(ixvm: &System, aggr: &System) -> Result<Vec<u8>, String> {
+  if ixvm.parameters() != aggr.parameters() {
+    return Err(
+      "the IxVM and aggregation systems use different STARK parameters".into(),
+    );
+  }
+  let _ = select_ixvm_vk_mode(ixvm.key(), aggr.fixed_ixvm_key())?;
+  let ixvm_id = ixvm.identity(IXVM_ENTRY, 8)?;
+  if ixvm_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
+  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  Ok(allowed_blob(
+    ixvm.key(),
+    ixvm_id.function_index,
+    aggr.key(),
+    aggr_id.function_index,
+  ))
+}
+
+fn decode_aggr_proof(bytes: &[u8]) -> Result<(&[u8], BatchProof), String> {
+  if bytes.starts_with(IXVM_MAGIC) {
+    return Err("normalization wraps an aggregate proof".into());
+  }
+  let Some(raw) = bytes.strip_prefix(AGGR_MAGIC) else {
+    return Err("not a formal Aiur proof".into());
+  };
+  let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+  if batch.to_bytes().map_err(|e| e.to_string())? != raw {
+    return Err("noncanonical or trailing proof bytes".into());
+  }
+  Ok((raw, batch))
+}
+
+fn normalize_workspace(config: &NormalizeConfig) -> Result<usize, String> {
+  if let Some(bytes) = config.options.max_ram_bytes {
+    let n = usize::try_from(bytes)
+      .map_err(|e| format!("max_ram_bytes exceeds host address space: {e}"))?;
+    if n == 0 {
+      return Err("max_ram_bytes must be positive".into());
+    }
+    return Ok(n);
+  }
+  match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
+    Ok(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .ok_or_else(|| {
+        "AIUR_HOST_WORKSPACE_BYTES must be a positive integer".to_owned()
+      }),
+    Err(std::env::VarError::NotPresent) => {
+      let cells = usize::try_from(planning::configured_cells()?)
+        .map_err(|e| e.to_string())?;
+      cell_workspace(cells)
+        .ok_or_else(|| "prover workspace budget overflow".to_owned())
+    },
+    Err(error) => Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
+  }
+}
+
+fn execute_root_wrap_with_allowed(
+  aggr: &System,
+  allowed: &[u8],
   claim: &[u8],
   proof: &[u8],
 ) -> Result<(Vec<u64>, Vec<Element>, Execution<Field>), String> {
-  let root = backend.decode_proof(proof)?;
-  if root.kind != ChildKind::Aggr {
-    return Err("normalization wraps an aggregate proof".into());
+  let identity = aggr.identity(AGGR_ENTRY, 16)?;
+  if identity.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
   }
-  let outer = backend.outer_claim(ChildKind::Aggr, claim);
-  backend
-    .verify(ChildKind::Aggr, &outer, &root)
+  validate_allowed_for_aggr(aggr, identity.function_index, allowed)?;
+  let (raw, batch) = decode_aggr_proof(proof)?;
+  let mut public_args = packed_digest(allowed);
+  public_args.extend(packed_digest(claim));
+  let mut outer = Vec::with_capacity(2 + public_args.len());
+  outer.push(FORMAL_CALL_CHANNEL);
+  outer.push(identity.function_index);
+  outer.extend_from_slice(&public_args);
+  let field_args = aggr.program().checked().field().decode(&public_args)?;
+  aggr
+    .verifier()
+    .verify_batch(AGGR_ENTRY, &field_args, &[], &batch)
     .map_err(|e| format!("aggregate root: {e}"))?;
-  let claims = backend.claims_bytes(&outer);
+  let claims = serialize_claims(&[&outer]);
+  let ixvm_vk_mode = if aggr.fixed_ixvm_key().is_some() {
+    IxvmVkMode::FixedInCircuit
+  } else {
+    IxvmVkMode::Dynamic
+  };
+  let keys = Keys { allowed, ixvm: &[], aggr: aggr.key() };
   let streams = streams::wrap_with_mode(
-    backend.keys(),
-    backend.ixvm_vk_mode,
+    keys,
+    ixvm_vk_mode,
     aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
-    Transport { kind: ChildKind::Aggr, proof: &root.raw, claims: &claims },
+    Transport { kind: ChildKind::Aggr, proof: raw, claims: &claims },
   );
   let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
   let reservation = pool
     .try_admit()
     .map_err(|e| format!("record admission: {e:?}"))?
     .ok_or("record pool refused admission")?;
-  let (args, record) = backend
-    .execute_streams(&streams, &backend.public_input(claim), &reservation)
-    .map_err(String::from)?;
+  let (args, record) =
+    execute_aggr_streams(aggr, &streams, &public_args, &reservation)
+      .map_err(String::from)?;
   drop(streams);
   Ok((outer, args, record))
+}
+
+/// Like [`normalize_root`], taking the 80-byte `allowed` identity blob directly
+/// without loading or preparing the `IxVM` system.
+///
+/// Shape-1 (`ChildKind::Aggr`) root wrapping never verifies a `kind = 0`
+/// (`IxVM`) child; `allowed` is validated against `aggr`'s verifying key, entry
+/// index, and optional baked-in `FixedIxvmKey` digest before execution.
+pub fn normalize_root_with_allowed(
+  config: &NormalizeConfig,
+  aggr: &System,
+  allowed: &[u8],
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<Vec<u8>, String> {
+  let mut prove_options = config.options.clone();
+  prove_options.fixed_log_heights = Some(log_heights.to_vec());
+  prove_options.validate()?;
+  validate_lane_device(0, config.device)?;
+  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
+  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
+  let workspace = normalize_workspace(config)?;
+  let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
+
+  // Overlap Aggr prover setup on the target device with CPU stream execution.
+  let (prover_res, wrap_res) = thread::scope(|scope| {
+    let prover_handle = scope.spawn(|| aggr.prover(config.device));
+    let wrap_res = execute_root_wrap_with_allowed(aggr, allowed, claim, proof);
+    let prover_res = prover_handle.join().unwrap_or_else(|_panic| {
+      Err("aggr prover initialization thread panicked".into())
+    });
+    (prover_res, wrap_res)
+  });
+  let (outer, args, record) = wrap_res?;
+  let prover = prover_res?;
+  let prover_claim: Vec<u64> = prover
+    .claim(AGGR_ENTRY, &args, &[])?
+    .iter()
+    .map(PrimeField64::as_canonical_u64)
+    .collect();
+  if prover_claim != outer {
+    return Err("normalized root prover outer claim mismatch".into());
+  }
+
+  let thread_pool = rayon::ThreadPoolBuilder::new()
+    .num_threads(threads)
+    .build()
+    .map_err(|e| e.to_string())?;
+  let feed = ShardFeed::new(threads)?;
+  prove_options.device = config.device;
+  prove_options.single_shard = false;
+  prove_options.max_ram_bytes = Some(workspace as u64);
+  let prepared = thread_pool
+    .install(|| {
+      prepare_host_with(
+        &prover,
+        record,
+        AGGR_ENTRY,
+        &args,
+        &prove_options,
+        None,
+      )
+    })
+    .map_err(String::from)?;
+  let normalized = prove_prepared_with(
+    &prover,
+    &thread_pool,
+    &feed,
+    "aggregate",
+    &prepared,
+    &[],
+    &prove_options,
+    false,
+    workspace,
+  )?;
+  aggr
+    .verifier()
+    .verify_batch(AGGR_ENTRY, &args, &[], &normalized)
+    .map_err(|e| format!("normalized root: {e}"))?;
+  if normalized.proofs.len() != 1 {
+    return Err(format!(
+      "the normalized root has {} trace shards, not one",
+      normalized.proofs.len()
+    ));
+  }
+  normalized.to_bytes().map_err(|e| e.to_string())
 }
 
 /// Wrap the aggregate root `proof` (an encoded `IXAGGR2` proof) of `claim`
@@ -2566,64 +2912,66 @@ pub fn normalize_root(
   claim: &[u8],
   proof: &[u8],
 ) -> Result<Vec<u8>, String> {
-  let mut options = config.options.clone();
-  options.fixed_log_heights = Some(log_heights.to_vec());
-  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?
-    .with_eager_prover(ChildKind::Aggr);
-  // Start background Aggr prover initialization before CPU stream execution.
-  let lanes = backend.lanes(1)?;
-  let (outer, args, record) = execute_root_wrap(&backend, claim, proof)?;
-  let normalized = backend.prove_record(
-    &lanes[0],
-    ChildKind::Aggr,
-    record,
-    AGGR_ENTRY,
-    &args,
-    false,
-    backend.workspace,
-  )?;
-  backend
-    .verify(ChildKind::Aggr, &outer, &normalized)
-    .map_err(|e| format!("normalized root: {e}"))?;
-  if normalized.shards != 1 {
-    return Err(format!(
-      "the normalized root has {} trace shards, not one",
-      normalized.shards
-    ));
-  }
-  Ok(normalized.raw.to_vec())
+  let allowed = allowed_for_systems(ixvm, aggr)?;
+  normalize_root_with_allowed(config, aggr, &allowed, log_heights, claim, proof)
 }
 
-/// Like [`normalize_root`], but proves the single-shard all-active wrap under
-/// compact 8-ary FRI parameters (`lb=4, q=58, qpow=28, mla=3`,
-/// `lfp=min(8, min_log - 1)`), cutting Endpoint 1 Hop-1 verifier rows ~25×.
+/// Like [`normalize_root_with_allowed`], proving the single-shard all-active
+/// wrap under compact 8-ary FRI for `profile` (`cap_height = 0, mla = 3,
+/// lfp = min(8, min_log - 1)`), without loading or preparing the `IxVM` system.
 ///
-/// The input `proof` is verified against standard `aggr` (`Parameters::DEFAULT`)
-/// and wrapped by `MultiStark::ix_aggr` under the exact same `allowed` and
-/// `claim` public inputs; only the outer normalization proof uses compact
-/// 8-ary FRI.
-pub fn normalize_root_compact(
+/// When `profile`'s commitment parameters match `aggr`'s (default
+/// [`CompactRootProfile::Lb2`]), reuses `aggr`'s compiled circuits directly via
+/// [`System::prover_with_fri`] (< 5 ms prover init, ~71.6 GiB peak VRAM, zero
+/// NVMe spill on 96 GiB GPUs).
+pub fn normalize_root_compact_with_profile_and_allowed(
   config: &NormalizeConfig,
-  ixvm: &System,
   aggr: &System,
+  allowed: &[u8],
   log_heights: &[u8],
   claim: &[u8],
   proof: &[u8],
+  profile: CompactRootProfile,
 ) -> Result<NormalizedCompactRoot, String> {
-  let (cp, fp) = compact_root_parameters(log_heights)?;
-  let mut options = config.options.clone();
-  options.fixed_log_heights = Some(log_heights.to_vec());
-  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?;
-  let (outer, args, record) = execute_root_wrap(&backend, claim, proof)?;
+  let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
+  let mut prove_options = config.options.clone();
+  prove_options.fixed_log_heights = Some(log_heights.to_vec());
+  prove_options.validate()?;
+  validate_lane_device(0, config.device)?;
+  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
+  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
+  let workspace = normalize_workspace(config)?;
+  let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
+  let reuse_aggr_circuits =
+    cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0;
 
-  let plan = aggr.program().plan()?;
-  let compact_prover = aiur::trace::stark::Backend::for_batch_on_device_with_fri(
-    plan,
-    cp,
-    fp,
-    COMPACT_ROOT_SHAPE_LIMITS,
-    config.device,
-  )?;
+  // Overlap compact prover setup on the target device with CPU stream execution.
+  let (prover_res, wrap_res) = thread::scope(|scope| {
+    let prover_handle = scope.spawn(|| -> Result<Prover, String> {
+      if reuse_aggr_circuits {
+        aggr.prover_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS, config.device)
+      } else {
+        let plan = aggr.program().plan()?;
+        aiur::trace::stark::Backend::for_batch_on_device_with_fri(
+          plan,
+          cp,
+          fp,
+          COMPACT_ROOT_SHAPE_LIMITS,
+          config.device,
+        )
+      }
+    });
+    let wrap_res = execute_root_wrap_with_allowed(aggr, allowed, claim, proof);
+    let prover_res = prover_handle.join().unwrap_or_else(|_panic| {
+      Err("compact root prover initialization thread panicked".into())
+    });
+    (prover_res, wrap_res)
+  });
+  let (outer, args, record) = wrap_res?;
+  let compact_prover = prover_res?;
   let verifying_key = compact_prover.verifying_key_bytes()?;
   let compact_claim: Vec<u64> = compact_prover
     .claim(AGGR_ENTRY, &args, &[])?
@@ -2634,18 +2982,11 @@ pub fn normalize_root_compact(
     return Err("compact root prover outer claim mismatch".into());
   }
 
-  let threads = backend.threads_per_prover;
   let thread_pool = rayon::ThreadPoolBuilder::new()
     .num_threads(threads)
     .build()
     .map_err(|e| e.to_string())?;
   let feed = ShardFeed::new(threads)?;
-  let workspace = config
-    .options
-    .max_ram_bytes
-    .and_then(|b| usize::try_from(b).ok())
-    .unwrap_or(backend.workspace);
-  let mut prove_options = backend.options.clone();
   prove_options.device = config.device;
   prove_options.single_shard = false;
   prove_options.max_ram_bytes = Some(workspace as u64);
@@ -2683,7 +3024,8 @@ pub fn normalize_root_compact(
   }
   let raw = normalized.to_bytes().map_err(|e| e.to_string())?;
   eprintln!(
-    "[normalize] compact 8-ary root: lb={} q={} qpow={} mla={} lfp={} ({} bytes)",
+    "[normalize] compact 8-ary root ({}): lb={} q={} qpow={} mla={} lfp={} ({} bytes)",
+    profile.label(),
     cp.log_blowup,
     fp.num_queries,
     fp.query_proof_of_work_bits,
@@ -2692,6 +3034,52 @@ pub fn normalize_root_compact(
     raw.len(),
   );
   Ok(NormalizedCompactRoot { verifying_key, proof: raw })
+}
+
+/// Like [`normalize_root_compact_with_profile_and_allowed`], selecting the
+/// compact-root profile from `IX_COMPACT_ROOT_LB` (default
+/// [`CompactRootProfile::Lb2`]).
+pub fn normalize_root_compact_with_allowed(
+  config: &NormalizeConfig,
+  aggr: &System,
+  allowed: &[u8],
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<NormalizedCompactRoot, String> {
+  let profile = CompactRootProfile::from_env()?;
+  normalize_root_compact_with_profile_and_allowed(
+    config,
+    aggr,
+    allowed,
+    log_heights,
+    claim,
+    proof,
+    profile,
+  )
+}
+
+/// Like [`normalize_root`], proving the single-shard all-active wrap under the
+/// active compact 8-ary FRI profile (`IX_COMPACT_ROOT_LB`, default
+/// [`CompactRootProfile::Lb2`]: `lb=2, q=108, qpow=28, mla=3,
+/// lfp=min(8, min_log - 1)`).
+pub fn normalize_root_compact(
+  config: &NormalizeConfig,
+  ixvm: &System,
+  aggr: &System,
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<NormalizedCompactRoot, String> {
+  let allowed = allowed_for_systems(ixvm, aggr)?;
+  normalize_root_compact_with_allowed(
+    config,
+    aggr,
+    &allowed,
+    log_heights,
+    claim,
+    proof,
+  )
 }
 
 #[cfg(test)]
@@ -2986,23 +3374,50 @@ mod tests {
 
   #[test]
   fn compact_root_parameters_and_8ary_normalized_proof_roundtrip() {
-    assert!(compact_root_parameters(&[]).is_err());
-    assert!(compact_root_parameters(&[0, 5]).is_err());
-    for (logs, expected_lfp) in [
-      (&[1u8][..], 0usize),
-      (&[2, 5][..], 1),
-      (&[5, 10][..], 4),
-      (&[9, 16][..], 8),
-      (&[12, 20][..], 8),
+    assert_eq!(CompactRootProfile::default(), CompactRootProfile::Lb2);
+    assert_eq!(CompactRootProfile::parse("").unwrap(), CompactRootProfile::Lb2);
+    assert_eq!(CompactRootProfile::parse("2").unwrap(), CompactRootProfile::Lb2);
+    assert_eq!(
+      CompactRootProfile::parse("lb2").unwrap(),
+      CompactRootProfile::Lb2
+    );
+    assert_eq!(CompactRootProfile::parse("3").unwrap(), CompactRootProfile::Lb3);
+    assert_eq!(
+      CompactRootProfile::parse("lb3").unwrap(),
+      CompactRootProfile::Lb3
+    );
+    assert_eq!(CompactRootProfile::parse("4").unwrap(), CompactRootProfile::Lb4);
+    assert_eq!(
+      CompactRootProfile::parse("lb4").unwrap(),
+      CompactRootProfile::Lb4
+    );
+    assert!(CompactRootProfile::parse("1").is_err());
+    assert!(CompactRootProfile::parse("5").is_err());
+    assert!(CompactRootProfile::parse("bogus").is_err());
+
+    assert!(compact_root_parameters_for_profile(&[], CompactRootProfile::Lb2).is_err());
+    assert!(compact_root_parameters_for_profile(&[0, 5], CompactRootProfile::Lb2).is_err());
+    for (profile, expected_lb, expected_q) in [
+      (CompactRootProfile::Lb2, 2usize, 108usize),
+      (CompactRootProfile::Lb3, 3, 70),
+      (CompactRootProfile::Lb4, 4, 58),
     ] {
-      let (cp, fp) = compact_root_parameters(logs).unwrap();
-      assert_eq!(cp.log_blowup, 4);
-      assert_eq!(cp.cap_height, 0);
-      assert_eq!(fp.num_queries, 58);
-      assert_eq!(fp.commit_proof_of_work_bits, 0);
-      assert_eq!(fp.query_proof_of_work_bits, 28);
-      assert_eq!(fp.max_log_arity, 3);
-      assert_eq!(fp.log_final_poly_len, expected_lfp);
+      for (logs, expected_lfp) in [
+        (&[1u8][..], 0usize),
+        (&[2, 5][..], 1),
+        (&[5, 10][..], 4),
+        (&[9, 16][..], 8),
+        (&[12, 20][..], 8),
+      ] {
+        let (cp, fp) = compact_root_parameters_for_profile(logs, profile).unwrap();
+        assert_eq!(cp.log_blowup, expected_lb);
+        assert_eq!(cp.cap_height, 0);
+        assert_eq!(fp.num_queries, expected_q);
+        assert_eq!(fp.commit_proof_of_work_bits, 0);
+        assert_eq!(fp.query_proof_of_work_bits, 28);
+        assert_eq!(fp.max_log_arity, 3);
+        assert_eq!(fp.log_final_poly_len, expected_lfp);
+      }
     }
 
     let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
@@ -3020,42 +3435,73 @@ mod tests {
         }
       })
       .collect();
-    let (cp, fp) = compact_root_parameters(&logs).unwrap();
-    let derived_vk = compact_root_verifying_key(&grouping, &logs).unwrap();
-    // Default binary decoder must reject multi-arity compact-root keys fail-closed.
-    assert!(aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err());
-    let parsed_vk = aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
-      &derived_vk,
-      COMPACT_ROOT_SHAPE_LIMITS,
-    )
-    .unwrap();
-    let parsed_cp = parsed_vk.commitment_parameters();
-    assert_eq!(parsed_cp.log_blowup, cp.log_blowup);
-    assert_eq!(parsed_cp.cap_height, cp.cap_height);
-    let parsed_fp = parsed_vk.fri_parameters();
-    assert_eq!(parsed_fp.log_final_poly_len, fp.log_final_poly_len);
-    assert_eq!(parsed_fp.max_log_arity, fp.max_log_arity);
-    assert_eq!(parsed_fp.num_queries, fp.num_queries);
-    assert_eq!(
-      parsed_fp.commit_proof_of_work_bits,
-      fp.commit_proof_of_work_bits
-    );
-    assert_eq!(parsed_fp.query_proof_of_work_bits, fp.query_proof_of_work_bits);
-    assert_eq!(parsed_vk.clone().to_bytes(), derived_vk);
 
-    // Prove a real single-shard all-active 8-ary compact root on `grouping.ixa`
-    // and verify it through both the prover and the decoded VerifyingKey.
-    let plan = grouping.program().plan().unwrap();
-    let compact_prover =
-      aiur::trace::stark::Backend::for_batch_on_device_with_fri(
-        plan,
-        cp,
-        fp,
+    // Every profile derives a valid compact-root VK rejected by the binary decoder.
+    for profile in CompactRootProfile::ALL {
+      let (cp, fp) =
+        compact_root_parameters_for_profile(&logs, profile).unwrap();
+      let derived_vk =
+        compact_root_verifying_key_for_profile(&grouping, &logs, profile)
+          .unwrap();
+      assert!(aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err());
+      let parsed_vk = aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
+        &derived_vk,
         COMPACT_ROOT_SHAPE_LIMITS,
-        None,
       )
       .unwrap();
-    assert_eq!(compact_prover.verifying_key_bytes().unwrap(), derived_vk);
+      assert_eq!(parsed_vk.commitment_parameters().log_blowup, cp.log_blowup);
+      assert_eq!(parsed_vk.commitment_parameters().cap_height, cp.cap_height);
+      let parsed_fp = parsed_vk.fri_parameters();
+      assert_eq!(parsed_fp.log_final_poly_len, fp.log_final_poly_len);
+      assert_eq!(parsed_fp.max_log_arity, fp.max_log_arity);
+      assert_eq!(parsed_fp.num_queries, fp.num_queries);
+      assert_eq!(
+        parsed_fp.commit_proof_of_work_bits,
+        fp.commit_proof_of_work_bits
+      );
+      assert_eq!(
+        parsed_fp.query_proof_of_work_bits,
+        fp.query_proof_of_work_bits
+      );
+      assert_eq!(parsed_vk.clone().to_bytes(), derived_vk);
+    }
+
+    // Fast-path Lb2 VK must be byte-for-byte identical to full circuit rebuild.
+    let (cp_lb2, fp_lb2) =
+      compact_root_parameters_for_profile(&logs, CompactRootProfile::Lb2)
+        .unwrap();
+    let fast_lb2_vk = compact_root_verifying_key_for_profile(
+      &grouping,
+      &logs,
+      CompactRootProfile::Lb2,
+    )
+    .unwrap();
+    let plan = grouping.program().plan().unwrap();
+    let rebuilt_lb2_vk =
+      aiur::trace::stark::Backend::for_batch_verification_with_fri(
+        plan,
+        cp_lb2,
+        fp_lb2,
+        COMPACT_ROOT_SHAPE_LIMITS,
+      )
+      .unwrap()
+      .verifying_key_bytes()
+      .unwrap();
+    assert_eq!(fast_lb2_vk, rebuilt_lb2_vk);
+
+    // Prove a real single-shard all-active 8-ary Lb2 compact root using the
+    // fast `System::prover_with_fri` circuit-reuse path and verify it through
+    // both the prover and the independently decoded VerifyingKey.
+    let parsed_lb2_vk =
+      aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
+        &fast_lb2_vk,
+        COMPACT_ROOT_SHAPE_LIMITS,
+      )
+      .unwrap();
+    let compact_prover = grouping
+      .prover_with_fri(fp_lb2, COMPACT_ROOT_SHAPE_LIMITS, None)
+      .unwrap();
+    assert_eq!(compact_prover.verifying_key_bytes().unwrap(), fast_lb2_vk);
 
     let checked = grouping.program().checked();
     let decoded_args = checked.field().decode(&[3]).unwrap();
@@ -3115,7 +3561,29 @@ mod tests {
       .unwrap();
     let claim =
       compact_prover.claim("Grouped::run", &public_args, &output).unwrap();
-    parsed_vk.verify_normalized(&[claim], &proof).unwrap();
+    parsed_lb2_vk.verify_normalized(&[claim], &proof).unwrap();
+  }
+
+  #[test]
+  fn validate_allowed_for_aggr_enforces_binding() {
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let aggr_index = 42u64;
+    let valid = allowed_blob(b"ixvm-key", 7, grouping.key(), aggr_index);
+    validate_allowed_for_aggr(&grouping, aggr_index, &valid).unwrap();
+
+    // Wrong length rejected.
+    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &valid[..79]).is_err());
+    let mut too_long = valid.clone();
+    too_long.push(0);
+    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &too_long).is_err());
+
+    // Tampered aggr VK digest rejected.
+    let mut bad_vk = valid.clone();
+    bad_vk[40] ^= 1;
+    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &bad_vk).is_err());
+
+    // Wrong aggr entry index rejected.
+    assert!(validate_allowed_for_aggr(&grouping, aggr_index + 1, &valid).is_err());
   }
 
   #[test]

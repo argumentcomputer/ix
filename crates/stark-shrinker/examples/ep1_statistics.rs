@@ -5,7 +5,7 @@
 //! proving (`--prove-root-dir`) with optional persistent `ProverKeyCache`.
 //!
 //! Usage:
-//!   `ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--blake3-air] [--compact-root] [--max-log-height N] [--all-hops] [--cache-dir PATH] [--cache-mode full|compact]`
+//!   `ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--blake3-air] [--compact-root] [--compact-root-lb 2|3|4] [--max-log-height N] [--all-hops] [--cache-dir PATH] [--cache-mode full|compact]`
 //!   `ep1_statistics --prove-root-dir ROOT_DIR [LAYOUT.ixl] [--zk] [--compact] [--blake3-air] [--max-log-height N] [--device N] [--cache-dir PATH] [--cache-mode full|compact] [--out ENVELOPE.ixs] [--verify-derive]`
 
 use aiur::{
@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut compact = false;
   let mut blake3_air = false;
   let mut compact_root = false;
+  let mut compact_root_lb: usize = 2;
   let mut max_log_height: Option<u32> = None;
   let mut all_hops = false;
   let mut verify_derive = false;
@@ -62,6 +63,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       "--compact" => compact = true,
       "--blake3-air" => blake3_air = true,
       "--compact-root" => compact_root = true,
+      "--compact-root-lb" => {
+        i += 1;
+        let val = args
+          .get(i)
+          .ok_or("--compact-root-lb requires 2, 3, or 4")?;
+        compact_root_lb = val.parse::<usize>()?;
+        if !(2..=4).contains(&compact_root_lb) {
+          return Err(
+            format!(
+              "invalid --compact-root-lb `{compact_root_lb}` (expected 2, 3, or 4)"
+            )
+            .into(),
+          );
+        }
+        compact_root = true;
+      },
       "--compact-cache" => cache_mode = Some(CacheMode::CompactNoLde),
       "--all-hops" => all_hops = true,
       "--verify-derive" => verify_derive = true,
@@ -248,12 +265,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let trace = package.trace.ok_or("aggregation artifact has no circuits")?;
   program.track_depth(&trace)?;
   let plan = TracePlan::new(&program, trace)?;
+  let (compact_q, compact_qpow) = match compact_root_lb {
+    2 => (108usize, 28usize),
+    3 => (70, 28),
+    4 => (58, 28),
+    _ => unreachable!("validated above"),
+  };
   let root_params = if compact_root {
     Parameters {
-      log_blowup: 4,
-      num_queries: 58,
+      log_blowup: compact_root_lb,
+      num_queries: compact_q,
       commit_proof_of_work_bits: 0,
-      query_proof_of_work_bits: 28,
+      query_proof_of_work_bits: compact_qpow,
     }
   } else {
     Parameters::DEFAULT
@@ -288,13 +311,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       layout.estimate(&inner_key, VerifierLimits::default())?.publics;
     let (mut sim_sys, _, _) = stark_key::from_bytes(&vk_bytes)?;
     sim_sys.config = GoldilocksBlake3V6Config::with_device(
-      CommitmentParameters { log_blowup: 4, cap_height: 0 },
+      CommitmentParameters { log_blowup: compact_root_lb, cap_height: 0 },
       FriParameters {
         log_final_poly_len: sim_lfp,
         max_log_arity: 3,
-        num_queries: 58,
+        num_queries: compact_q,
         commit_proof_of_work_bits: 0,
-        query_proof_of_work_bits: 28,
+        query_proof_of_work_bits: compact_qpow,
       },
       FriBatching::Tensor,
       None,
@@ -330,13 +353,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       sim_plan.build(sim_schema, impl_opts)?
     };
     let mut sim_hasher =
-      blake3::Hasher::new_derive_key("ix/ep1-statistics/compact-root/v1");
+      blake3::Hasher::new_derive_key("ix/ep1-statistics/compact-root/v2");
     sim_hasher.update(vk_digest.as_bytes());
     sim_hasher.update(layout_digest.as_bytes());
+    sim_hasher.update(&(compact_root_lb as u64).to_le_bytes());
+    sim_hasher.update(&(compact_q as u64).to_le_bytes());
+    sim_hasher.update(&(compact_qpow as u64).to_le_bytes());
     sim_hasher.update(&(sim_lfp as u64).to_le_bytes());
     let sim_root_id = *sim_hasher.finalize().as_bytes();
     eprintln!(
-      "simulating --compact-root: root=(lb=4, q=58, qpow=28, mla=3, lfp={sim_lfp}) min_log={min_log} circuits={num_circuits} claim_len={claim_len} messages={num_messages}",
+      "simulating --compact-root: root=(lb={compact_root_lb}, q={compact_q}, qpow={compact_qpow}, mla=3, lfp={sim_lfp}) min_log={min_log} circuits={num_circuits} claim_len={claim_len} messages={num_messages}",
     );
     derive_circuit_hop_statistics_with_cache_mode(
       sim_circuit,

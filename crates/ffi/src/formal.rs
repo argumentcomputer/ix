@@ -532,6 +532,7 @@ extern "C" fn rs_formal_normalize_root(
   proof: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let config = records::normalize_config(config)?;
     let layout =
       ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
@@ -548,10 +549,43 @@ extern "C" fn rs_formal_normalize_root(
   })
 }
 
+/// `Ix.FormalProver.normalizeRootAllowed : (aggr : @& System) →
+/// (allowed : @& ByteArray) → @& NormalizeConfig →
+/// (layout claim proof : @& ByteArray) → IO ByteArray`: like
+/// [`rs_formal_normalize_root`], taking the 80-byte `allowed` identity blob
+/// directly without loading or preparing `IxVM`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_normalize_root_allowed(
+  aggr: Borrowed<'_, FormalSystem>,
+  allowed: LeanByteArray<LeanBorrowed<'_>>,
+  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let config = records::normalize_config(config)?;
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let normalized = ix_prover::aggregate::normalize_root_with_allowed(
+      &config,
+      &aggr.get().0,
+      allowed.as_bytes(),
+      layout.log_heights(),
+      claim.as_bytes(),
+      proof.as_bytes(),
+    )?;
+    Ok(LeanByteArray::from_bytes(&normalized))
+  })
+}
+
 /// `Ix.FormalProver.normalizeRootCompact : (ixvm aggr : @& System) →
 /// @& NormalizeConfig → (layout claim proof : @& ByteArray) →
 /// IO (ByteArray × ByteArray)`: like [`rs_formal_normalize_root`], proving the
-/// single-shard wrap under compact 8-ary FRI (`lb=4, q=58, qpow=28, mla=3,
+/// single-shard wrap under the active compact 8-ary FRI profile
+/// (`IX_COMPACT_ROOT_LB`, default `lb=2, q=108, qpow=28, mla=3,
 /// lfp=min(8, min_log - 1)`) and returning `(compact_vk, raw_proof)`.
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_normalize_root_compact(
@@ -563,6 +597,7 @@ extern "C" fn rs_formal_normalize_root_compact(
   proof: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
     let config = records::normalize_config(config)?;
     let layout =
       ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
@@ -571,6 +606,41 @@ extern "C" fn rs_formal_normalize_root_compact(
       &config,
       &ixvm.get().0,
       &aggr.get().0,
+      layout.log_heights(),
+      claim.as_bytes(),
+      proof.as_bytes(),
+    )?;
+    Ok(LeanProd::new(
+      LeanByteArray::from_bytes(&normalized.verifying_key),
+      LeanByteArray::from_bytes(&normalized.proof),
+    ))
+  })
+}
+
+/// `Ix.FormalProver.normalizeRootCompactAllowed : (aggr : @& System) →
+/// (allowed : @& ByteArray) → @& NormalizeConfig →
+/// (layout claim proof : @& ByteArray) → IO (ByteArray × ByteArray)`: like
+/// [`rs_formal_normalize_root_compact`], taking the 80-byte `allowed` identity
+/// blob directly without loading or preparing `IxVM`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_normalize_root_compact_allowed(
+  aggr: Borrowed<'_, FormalSystem>,
+  allowed: LeanByteArray<LeanBorrowed<'_>>,
+  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let config = records::normalize_config(config)?;
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let normalized = ix_prover::aggregate::normalize_root_compact_with_allowed(
+      &config,
+      &aggr.get().0,
+      allowed.as_bytes(),
       layout.log_heights(),
       claim.as_bytes(),
       proof.as_bytes(),
