@@ -749,6 +749,15 @@ impl Lane {
     self.provers[index(kind)].warm();
   }
 
+  /// Wait for `Ixvm` prover readiness, then start background `Aggr`
+  /// initialization so it overlaps with leaf proving instead of stalling the
+  /// first join on this lane.
+  fn ensure_ixvm_and_warm_aggr(&self) -> Result<&Prover, String> {
+    let prover = self.prover(ChildKind::Ixvm)?;
+    self.warm_prover(ChildKind::Aggr);
+    Ok(prover)
+  }
+
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
   pub fn dynamic_prover_cache(&self) -> &DynamicProverCache {
     &self.dynamic_provers
@@ -2013,6 +2022,7 @@ impl Backend for Formal {
     record: ClaimRecord,
   ) -> Result<ProvenClaim<FormalProof>, String> {
     let ClaimRecord { claim, claim_bytes, prepared } = record;
+    let _ = lane.ensure_ixvm_and_warm_aggr()?;
     let proof = self.prove(lane, ChildKind::Ixvm, &prepared)?;
     drop(prepared);
     Ok(ProvenClaim { claim, claim_bytes, proof })
@@ -2925,6 +2935,53 @@ mod tests {
       DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
         .unwrap();
     drop(dropped);
+  }
+
+  #[test]
+  fn aggr_prover_warms_in_background_after_ixvm_ready() {
+    let params = ProtocolParameters::default();
+    let system = load_system(GROUPING_FIXTURE, params);
+    let provers = [
+      DeferredProver::spawn_background(0, ChildKind::Ixvm, system.clone(), None)
+        .unwrap(),
+      DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None),
+    ];
+    let lane = Lane {
+      provers,
+      dynamic_provers: DynamicProverCache::new(None, 1).unwrap(),
+      pool: rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap(),
+      feed: ShardFeed::new(1).unwrap(),
+      device: None,
+    };
+
+    // Before the first claim proves, `Aggr` stays idle (zero startup contention).
+    assert!(lane.provers[index(ChildKind::Aggr)].cell.get().is_none());
+    assert!(matches!(
+      *lane.provers[index(ChildKind::Aggr)].init.lock().unwrap(),
+      ProverInitState::Idle
+    ));
+
+    // Once `Ixvm` is ready on the first claim, `Aggr` begins warming in the background.
+    let ixvm = lane.ensure_ixvm_and_warm_aggr().unwrap();
+    assert_eq!(ixvm.verifying_key_bytes().unwrap().as_slice(), system.key());
+    assert!(!matches!(
+      *lane.provers[index(ChildKind::Aggr)].init.lock().unwrap(),
+      ProverInitState::Idle
+    ));
+
+    // The warmed `Aggr` prover resolves cleanly with matching VK bytes and
+    // repeated warm calls remain idempotent.
+    let aggr = lane.prover(ChildKind::Aggr).unwrap();
+    assert_eq!(aggr.verifying_key_bytes().unwrap().as_slice(), system.key());
+    assert_eq!(
+      lane
+        .ensure_ixvm_and_warm_aggr()
+        .unwrap()
+        .verifying_key_bytes()
+        .unwrap()
+        .as_slice(),
+      system.key()
+    );
   }
 
   #[test]

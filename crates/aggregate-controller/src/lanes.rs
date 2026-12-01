@@ -1,7 +1,9 @@
 //! Shared CPU preparation feeding one resident prover per GPU.
 //!
 //! Claims and ready joins execute through one bounded queue. Prepared
-//! records go to the next available GPU, with joins taking priority.
+//! records go to the next available GPU, draining prepared claims ahead of
+//! joins while claims remain so large host records release promptly without
+//! idling the GPU when tail claims are still executing.
 //! An execution starts only when the record pool admits it: as the fixed
 //! three-per-GPU policy did up to that count, and beyond it by its predicted
 //! record (`admission`), keeping one record share free for executions that
@@ -311,7 +313,10 @@ fn prepare_loop<B: Backend>(
           record_bytes: measured,
           secs: began.elapsed().as_secs_f64(),
         });
-        if items.push(item, !matches!(work, Work::Claim(_))).is_err() {
+        // Prepared claims hold large host execution records and sit on the
+        // leaf critical path; drain them ahead of joins while still letting
+        // joins run whenever no prepared claim is waiting.
+        if items.push(item, matches!(work, Work::Claim(_))).is_err() {
           return;
         }
         // A producer waiting on a full prepared queue still occupies its
@@ -756,6 +761,39 @@ fn descendants(
   Ok(out)
 }
 
+/// Capacity of the prepared queue feeding proving lanes: two slots per lane so
+/// one ready join per lane can stand by to prevent GPU bubbles while still
+/// leaving an open slot for a prepared claim to overtake it in priority order.
+const fn prepared_queue_capacity(lanes: usize) -> usize {
+  lanes.saturating_mul(2)
+}
+
+fn select_next_work(
+  claims_only: bool,
+  next_claim: Option<usize>,
+  all_claims_done: bool,
+  in_flight_joins: usize,
+  lane_count: usize,
+  ready_join: Option<usize>,
+  root_ready: bool,
+) -> Option<Work> {
+  if claims_only {
+    return next_claim.map(Work::Claim);
+  }
+  if let Some(shard) = next_claim {
+    return Some(Work::Claim(shard));
+  }
+  if let Some(slot) = ready_join
+    && (all_claims_done || in_flight_joins < lane_count)
+  {
+    Some(Work::Join(slot))
+  } else if all_claims_done && root_ready {
+    Some(Work::Root)
+  } else {
+    None
+  }
+}
+
 /// Env-var capping concurrent CPU claim executions before the first prepared
 /// item reaches the GPU prover queue (`"0"` / `"off"` disables the cap; unset
 /// defaults to `2 * lanes` so Claim 0 + Claim 1 avoid multi-way L3/DRAM
@@ -1013,7 +1051,7 @@ fn plan_pass<B: Backend>(
     format_gib(share),
     ixon::shard::EXECUTIONS_PER_GPU,
     guaranteed,
-    cfg.lanes,
+    prepared_queue_capacity(cfg.lanes),
   ));
   say(&format!(
     "per-record ceiling {} GiB; oversized environment claims are bisected automatically",
@@ -1159,6 +1197,9 @@ struct Scheduler<'a, B: Backend> {
   claim_queue: VecDeque<usize>,
   /// Joins queued or executing.
   dispatched: FxHashSet<usize>,
+  /// Joins currently executing, queued, or proving (capped at `lanes` while
+  /// claims remain unproven so a prepared-queue slot stays open for claims).
+  in_flight_joins: usize,
   root_dispatched: bool,
   free_executors: usize,
   in_flight: usize,
@@ -1207,6 +1248,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       claim_done,
       claim_queue,
       dispatched: FxHashSet::default(),
+      in_flight_joins: 0,
       root_dispatched: false,
       free_executors: pass.executions,
       in_flight: 0,
@@ -1245,13 +1287,17 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     self.failure.is_some() || self.root_address.is_some()
   }
 
-  /// The next unit an executor can take: a join whose inputs are proven,
-  /// then the root once every claim is done, then the oldest claim.
+  /// The next unit an executor can take: un-dispatched claims first so heavy
+  /// leaf executions start early, then a ready join once claims are already
+  /// dispatched (capped at one per lane while claims remain unproven), and
+  /// finally the root once every claim is done.
   fn next_work(&self) -> Option<Work> {
     let pass = self.pass;
-    if pass.claims_only {
-      return self.claim_queue.front().map(|&shard| Work::Claim(shard));
+    let next_claim = self.claim_queue.front().copied();
+    if pass.claims_only || next_claim.is_some() {
+      return next_claim.map(Work::Claim);
     }
+    let all_claims_done = self.claim_done.iter().all(|d| *d);
     let ready_join = (0..pass.root_slot).find(|&index| {
       !self.retired[index]
         && self.slots[index].is_none()
@@ -1263,17 +1309,18 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           PlanOp::Leaf(_) => false,
         }
     });
-    if let Some(slot) = ready_join {
-      Some(Work::Join(slot))
-    } else if !self.root_dispatched
-      && self.claim_done.iter().all(|d| *d)
+    let root_ready = !self.root_dispatched
       && self.slots[pass.root_left].is_some()
-      && self.slots[pass.root_right].is_some()
-    {
-      Some(Work::Root)
-    } else {
-      self.claim_queue.front().map(|&shard| Work::Claim(shard))
-    }
+      && self.slots[pass.root_right].is_some();
+    select_next_work(
+      pass.claims_only,
+      next_claim,
+      all_claims_done,
+      self.in_flight_joins,
+      pass.lanes.len(),
+      ready_join,
+      root_ready,
+    )
   }
 
   /// The plan slots `work` joins.
@@ -1343,6 +1390,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       },
       Work::Join(slot) => {
         self.dispatched.insert(slot);
+        self.in_flight_joins += 1;
       },
       Work::Root => self.root_dispatched = true,
     }
@@ -1394,6 +1442,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         self.predictions.remove(&work);
         self.free_executors += 1;
         self.in_flight -= 1;
+        if matches!(work, Work::Join(_)) {
+          self.in_flight_joins -= 1;
+        }
         if matches!(failure, PrepareFailure::MemoryContention) {
           self.admission.cancellations += 1;
           self.admission.discarded_secs += secs;
@@ -1407,6 +1458,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       )),
       Event::Proven { worker, work, result } => {
         self.in_flight -= 1;
+        if matches!(work, Work::Join(_)) {
+          self.in_flight_joins -= 1;
+        }
         match (work, result) {
           (Work::Claim(shard), Ok(slot)) => {
             self.slots[self.pass.leaf_slot[shard]] = Some(slot);
@@ -1555,7 +1609,8 @@ fn run_manifest<B: Backend>(
 
   let (events_tx, events_rx) = mpsc::channel::<BackendEvent<B>>();
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
-  let item_queue = WorkQueue::<Item<B>>::new(cfg.lanes);
+  let item_queue =
+    WorkQueue::<Item<B>>::new(prepared_queue_capacity(cfg.lanes));
   let outcome = thread::scope(|scope| -> Result<PassOutcome, String> {
     let _shutdown =
       ShutdownRun { pool: &pass.pool, prep: &prep_queue, items: &item_queue };
@@ -1611,11 +1666,16 @@ fn run_manifest<B: Backend>(
         let Some(work) = scheduler.next_work() else {
           break;
         };
-        // A ready join that does not fit holds back the claims behind it.
         let prediction = scheduler.predict(work);
+        let guaranteed_limit =
+          pass.guaranteed.saturating_add(cfg.lanes.saturating_mul(2));
         let Some(reservation) = pass
           .pool
-          .admit(prediction.bytes, scheduler.busy_executors() < pass.guaranteed)
+          .admit(
+            prediction.bytes,
+            scheduler.busy_executors() < pass.guaranteed
+              && scheduler.in_flight < guaranteed_limit,
+          )
           .map_err(|e| format!("record admission: {e:?}"))?
         else {
           break;
@@ -1624,7 +1684,7 @@ fn run_manifest<B: Backend>(
         prep_queue
           .push(
             Prep { work, children, reservation },
-            !matches!(work, Work::Claim(_)),
+            matches!(work, Work::Claim(_)),
           )
           .map_err(|Prep { work, .. }| {
             let kind =
@@ -1698,7 +1758,10 @@ fn run_manifest<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-  use super::parse_startup_exec_jobs;
+  use super::{
+    Work, WorkQueue, parse_startup_exec_jobs, prepared_queue_capacity,
+    select_next_work,
+  };
 
   #[test]
   fn startup_exec_jobs_parser_defaults_and_overrides() {
@@ -1712,5 +1775,82 @@ mod tests {
     assert_eq!(parse_startup_exec_jobs(Some("unlimited"), 1, 8).unwrap(), None);
     assert!(parse_startup_exec_jobs(Some("-1"), 1, 8).is_err());
     assert!(parse_startup_exec_jobs(Some("bogus"), 1, 8).is_err());
+  }
+
+  #[test]
+  fn prepared_claims_drain_ahead_of_joins_without_stalling() {
+    // 1 GPU lane -> capacity 2: a waiting join leaves a slot open so a newly
+    // prepared claim can enter immediately and preempt it on the GPU.
+    let single = WorkQueue::new(prepared_queue_capacity(1));
+    single.push(Work::Join(2), false).unwrap();
+    single.push(Work::Claim(3), true).unwrap();
+    assert_eq!(single.pop(), Some(Work::Claim(3)));
+    assert_eq!(single.pop(), Some(Work::Join(2)));
+
+    // When no prepared claim is ready (tail claims still executing on CPU),
+    // the waiting join drains immediately so the GPU never idles.
+    single.push(Work::Join(5), false).unwrap();
+    assert_eq!(single.pop(), Some(Work::Join(5)));
+
+    // Multi-lane preserves FIFO within each priority class while draining all
+    // prepared claims ahead of waiting joins.
+    let dual = WorkQueue::new(prepared_queue_capacity(2));
+    dual.push(Work::Join(2), false).unwrap();
+    dual.push(Work::Claim(3), true).unwrap();
+    dual.push(Work::Join(5), false).unwrap();
+    dual.push(Work::Claim(4), true).unwrap();
+    assert_eq!(dual.pop(), Some(Work::Claim(3)));
+    assert_eq!(dual.pop(), Some(Work::Claim(4)));
+    assert_eq!(dual.pop(), Some(Work::Join(2)));
+    assert_eq!(dual.pop(), Some(Work::Join(5)));
+  }
+
+  #[test]
+  fn scheduler_dispatches_claims_before_joins_and_caps_in_flight_joins() {
+    // Un-dispatched claims always dispatch before ready joins.
+    assert_eq!(
+      select_next_work(false, Some(3), false, 0, 1, Some(2), false),
+      Some(Work::Claim(3))
+    );
+    // Once all claims are dispatched, allow up to `lane_count` joins in flight
+    // while claims are still proving so the GPU never bubbles.
+    assert_eq!(
+      select_next_work(false, None, false, 0, 1, Some(2), false),
+      Some(Work::Join(2))
+    );
+    // With `lane_count` joins already in flight and claims unproven, hold back
+    // further joins so a prepared-queue slot stays open for prepared claims.
+    assert_eq!(
+      select_next_work(false, None, false, 1, 1, Some(5), false),
+      None
+    );
+    // Multi-lane allows one standby join per lane while claims remain unproven.
+    assert_eq!(
+      select_next_work(false, None, false, 1, 2, Some(5), false),
+      Some(Work::Join(5))
+    );
+    assert_eq!(
+      select_next_work(false, None, false, 2, 2, Some(8), false),
+      None
+    );
+    // Once all claims are proven, the join cap lifts completely.
+    assert_eq!(
+      select_next_work(false, None, true, 2, 1, Some(5), false),
+      Some(Work::Join(5))
+    );
+    // Root runs once all claims are proven and no joins remain.
+    assert_eq!(
+      select_next_work(false, None, true, 0, 1, None, true),
+      Some(Work::Root)
+    );
+    // `claims_only` never dispatches joins or root.
+    assert_eq!(
+      select_next_work(true, Some(1), false, 0, 1, Some(2), true),
+      Some(Work::Claim(1))
+    );
+    assert_eq!(
+      select_next_work(true, None, true, 0, 1, Some(2), true),
+      None
+    );
   }
 }
