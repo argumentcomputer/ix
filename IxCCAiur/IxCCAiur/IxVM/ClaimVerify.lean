@@ -1905,6 +1905,7 @@ structure LoadedConst where
   hintTag : Nat
   usedRefs : WConstRefs := emptyWConstRefs
   refsExact : Bool := false
+  usedShare : Option IdxBoolTree := none
   deriving BEq, DecidableEq, Repr
 
 /-- Collision bucket for `ConstTrie` (`DigestWords → LoadedConst`). -/
@@ -2252,7 +2253,7 @@ def collectWExprRefsFollowShareFuel (rawTree : IdxWExprTree) :
       let s2 := collectWExprRefsFollowShareFuel rawTree fuel s1 v
       collectWExprRefsFollowShareFuel rawTree fuel s2 b
 
-/-- Collect only `.share` indices reachable from `e` (for filtered `ShareTables` on assumed `.thm`/`.opaque` types). -/
+/-- Collect only `.share` indices reachable from `e` (for filtered `IdxShareSlotTree` on assumed `.thm`/`.opaque` types). -/
 def collectUsedShareIdxsFuel (rawTree : IdxWExprTree) : Nat → IdxBoolTree → WExpr → IdxBoolTree
   | 0, vis, _ => vis
   | fuel + 1, vis, e =>
@@ -2450,45 +2451,6 @@ def nthMutConst? : Nat → List WMutConst → Option WMutConst
   | _, [] => none
   | 0, m :: _ => some m
   | n + 1, _ :: rest => nthMutConst? n rest
-
-/-- Build `ShareTables` converting ONLY sharing entries in `usedShare` (`O(|d.typ|)` instead of
-`O(|d.value|)` for assumed theorems/opaques with large proof sharing tables). -/
-def buildShareTablesFilteredAux
-    (usedShare : IdxBoolTree)
-    (ctx : ConvCtx)
-    (idx : Nat) (acc : ShareTables) : List WExpr → ShareTables
-  | [] => acc
-  | se :: rest =>
-    let nextAcc : ShareTables :=
-      match idxBoolLookup usedShare idx with
-      | false => acc
-      | true =>
-        let res := wExprToKernelExprConvFuel acc ctx wExprDepthFuel se
-        match res.ok with
-        | false => acc
-        | true =>
-          let exprT := idxExprInsert acc.exprTree idx res.expr
-          match res.hasBinder with
-          | false => { acc with exprTree := exprT }
-          | true =>
-            { exprTree := exprT,
-              rawTree := idxWExprInsert acc.rawTree idx se,
-              hasBinderTree := idxBoolInsert acc.hasBinderTree idx }
-    buildShareTablesFilteredAux usedShare ctx (Nat.succ idx) nextAcc rest
-
-def buildShareTablesFiltered
-    (usedShare : IdxBoolTree)
-    (refsTree : IdxDigestTree)
-    (refKeysTree : IdxKeyTree)
-    (recurKeysTree : IdxKeyTree)
-    (univsTree : IdxLevelTree)
-    (blobs : BlobTrie)
-    (sharing : List WExpr) : ShareTables :=
-  match sharing with
-  | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
-  | _ :: _ =>
-    buildShareTablesFilteredAux usedShare { refsTree, refKeysTree, recurKeysTree, univsTree, blobs } 0
-      { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty } sharing
 
 def collectWMutsAssumedRefs (rawTree : IdxWExprTree) (st : FollowShareRefs) :
     List WMutConst → FollowShareRefs
@@ -3814,8 +3776,8 @@ def convertMutsIndBlockCircuit (rt : WRoleTable)
             | _ => allRecs
           some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos finalRecs)) numParams)
 
-/-- Concrete circuit `convertMutsDefnBlock` using bottom-up DAG `buildShareTables`
-& `convertRootExpr` (with Ixon v5 `BinderBlock` pre-annotation, zero closures). -/
+/-- Concrete circuit `convertMutsDefnBlock` using 1-pass bottom-up `mkRootConvCtx`
+& `convertRootSlotCtx` (with Ixon v5 `BinderBlock` pre-annotation, zero closures). -/
 def convertMutsDefnBlockCircuit (rt : WRoleTable)
     (st : LoadedEnv) (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst) :
     Option (List (Declaration .anon) × Bool) :=
@@ -3825,12 +3787,7 @@ def convertMutsDefnBlockCircuit (rt : WRoleTable)
       recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blockAddr 0 ms)
       univsTree := buildIdxLevelTree (mapWUnivs c.univs)
       blobs := st.blobs }
-  let shareT : ShareTables :=
-    match c.sharing with
-    | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
-    | _ :: _ =>
-      buildShareTablesAux conv 0 { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty } c.sharing
-  let actx : AnnotCtx := { st := shareT, conv, binders := buildBinderTables c.binders, remapLarge := false, indLvls := 0 }
+  let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
   let rec go (idx rootOff : Nat) : List WMutConst → Option (List (Declaration .anon) × Bool)
     | [] => some ([], true)
     | .defn d :: rest =>
@@ -3839,23 +3796,26 @@ def convertMutsDefnBlockCircuit (rt : WRoleTable)
       let hint := match constTrieLookup st.consts mAddr with
         | some lc => hintOfTag lc.hintTag
         | none => .regular 1
-      let rTyp := convertRootExprCtx actx rootOff d.typ
-      let rVal := convertRootExprCtx actx (Nat.succ rootOff) d.value
+      let rTyp := convertRootSlotCtx rctx rootOff d.typ
+      let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
       let dOpt : Option (Declaration .anon × Bool) :=
-        match rTyp.ok && rVal.ok with
-        | false => none
-        | true =>
-          let preOk := rTyp.preAnnotated && rVal.preAnnotated
-          match d.kind with
-          | .defn =>
-            match d.safety with
-            | .safe => some (.defnDecl ⟨mKey, levelParamsRange d.lvls, rTyp.expr⟩ rVal.expr hint, preOk)
-            | _ => none
-          | .thm => some (.thmDecl ⟨mKey, levelParamsRange d.lvls, rTyp.expr⟩ rVal.expr, preOk)
-          | .opaq =>
-            match d.safety with
-            | .unsaf => none
-            | _ => some (.opaqueDecl ⟨mKey, levelParamsRange d.lvls, rTyp.expr⟩ rVal.expr, preOk)
+        match rTyp.toExpr? with
+        | none => none
+        | some tyE =>
+          match rVal.toExpr? with
+          | none => none
+          | some valE =>
+            let preOk := rTyp.isPre && rVal.isPre
+            match d.kind with
+            | .defn =>
+              match d.safety with
+              | .safe => some (.defnDecl ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE hint, preOk)
+              | _ => none
+            | .thm => some (.thmDecl ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE, preOk)
+            | .opaq =>
+              match d.safety with
+              | .unsaf => none
+              | _ => some (.opaqueDecl ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE, preOk)
       match dOpt with
       | none => none
       | some (decl, p1) =>
@@ -3938,11 +3898,13 @@ def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
 def convertMutsDefnBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst) :
     Option (List (Declaration .anon) × Bool) :=
-  let refsTree := buildIdxDigestTree c.refs
-  let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-  let recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
-  let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-  let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+      recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs := st.blobs }
+  let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
   let rec go (idx rootOff : Nat) : List WMutConst → Option (List (Declaration .anon) × Bool)
     | [] => some ([], true)
     | .defn d :: rest =>
@@ -3951,23 +3913,26 @@ def convertMutsDefnBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
       let hint := match constTrieLookup st.consts mAddr with
         | some lc => hintOfTag lc.hintTag
         | none => .regular 1
-      let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs c.binders rootOff d.typ
-      let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs c.binders (Nat.succ rootOff) d.value
+      let rTyp := convertRootSlotCtx rctx rootOff d.typ
+      let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
       let dOpt : Option (Declaration .anon × Bool) :=
-        match rTyp.ok && rVal.ok with
-        | false => none
-        | true =>
-          let preOk := rTyp.preAnnotated && rVal.preAnnotated
-          match d.kind with
-          | .defn =>
-            match d.safety with
-            | .safe => some (.defnDecl ⟨mKey, levelParamsRange d.lvls, rTyp.expr⟩ rVal.expr hint, preOk)
-            | _ => none
-          | .thm => some (.thmDecl ⟨mKey, levelParamsRange d.lvls, rTyp.expr⟩ rVal.expr, preOk)
-          | .opaq =>
-            match d.safety with
-            | .unsaf => none
-            | _ => some (.opaqueDecl ⟨mKey, levelParamsRange d.lvls, rTyp.expr⟩ rVal.expr, preOk)
+        match rTyp.toExpr? with
+        | none => none
+        | some tyE =>
+          match rVal.toExpr? with
+          | none => none
+          | some valE =>
+            let preOk := rTyp.isPre && rVal.isPre
+            match d.kind with
+            | .defn =>
+              match d.safety with
+              | .safe => some (.defnDecl ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE hint, preOk)
+              | _ => none
+            | .thm => some (.thmDecl ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE, preOk)
+            | .opaq =>
+              match d.safety with
+              | .unsaf => none
+              | _ => some (.opaqueDecl ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE, preOk)
       match dOpt with
       | none => none
       | some (decl, p1) =>
@@ -4011,16 +3976,17 @@ def resolveEvItemsCircuit (rt : WRoleTable) (st : LoadedEnv) :
       let pKey := keyOfAddr rt pAddr
       match lc.c.info with
       | .defn d =>
-        let refsTree := buildIdxDigestTree lc.c.refs
-        let refKeysTree := buildRefKeysTree rt lc.c.refs
-        let recurKeysTree := idxKeyInsert .empty 0 pKey
-        let univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
-        let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs lc.c.sharing
-        let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          lc.c.binders 1 d.value
-        match rVal.ok with
-        | true => (.proof (pKey, rVal.expr) :: tail.1, rVal.preAnnotated && tail.2)
-        | false => tail
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree lc.c.refs
+            refKeysTree := buildRefKeysTree rt lc.c.refs
+            recurKeysTree := idxKeyInsert .empty 0 pKey
+            univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
+            blobs := st.blobs }
+        let rctx := mkRootConvCtx conv lc.c.binders false 0 lc.c.sharing
+        match convertRootSlotCtx rctx 1 d.value with
+        | .okPre valE => (.proof (pKey, valE) :: tail.1, tail.2)
+        | .okUnannot valE => (.proof (pKey, valE) :: tail.1, false)
+        | .fail => tail
       | .dPrj idx blk =>
         match constTrieLookup st.consts blk with
         | none => tail
@@ -4032,17 +3998,18 @@ def resolveEvItemsCircuit (rt : WRoleTable) (st : LoadedEnv) :
             | some mc =>
               match mc with
               | .defn d =>
-                let refsTree := buildIdxDigestTree blc.c.refs
-                let refKeysTree := buildRefKeysTree rt blc.c.refs
-                let recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blk 0 ms)
-                let univsTree := buildIdxLevelTree (mapWUnivs blc.c.univs)
-                let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs blc.c.sharing
+                let conv : ConvCtx :=
+                  { refsTree := buildIdxDigestTree blc.c.refs
+                    refKeysTree := buildRefKeysTree rt blc.c.refs
+                    recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blk 0 ms)
+                    univsTree := buildIdxLevelTree (mapWUnivs blc.c.univs)
+                    blobs := st.blobs }
+                let rctx := mkRootConvCtx conv blc.c.binders false 0 blc.c.sharing
                 let rootOff := mutMemberRootOff idx ms
-                let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-                  blc.c.binders (Nat.succ rootOff) d.value
-                match rVal.ok with
-                | true => (.proof (pKey, rVal.expr) :: tail.1, rVal.preAnnotated && tail.2)
-                | false => tail
+                match convertRootSlotCtx rctx (Nat.succ rootOff) d.value with
+                | .okPre valE => (.proof (pKey, valE) :: tail.1, tail.2)
+                | .okUnannot valE => (.proof (pKey, valE) :: tail.1, false)
+                | .fail => tail
               | .indc _ | .recr _ => tail
           | _ => tail
       | _ => tail
@@ -4072,16 +4039,17 @@ def resolveEvItems (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (s
       let pKey := keyOfAddr rt pAddr
       match lc.c.info with
       | .defn d =>
-        let refsTree := buildIdxDigestTree lc.c.refs
-        let refKeysTree := buildRefKeysTree rt lc.c.refs
-        let recurKeysTree := idxKeyInsert .empty 0 pKey
-        let univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
-        let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs lc.c.sharing
-        let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          lc.c.binders 1 d.value
-        match rVal.ok with
-        | true => (.proof (pKey, rVal.expr) :: tail.1, rVal.preAnnotated && tail.2)
-        | false => tail
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree lc.c.refs
+            refKeysTree := buildRefKeysTree rt lc.c.refs
+            recurKeysTree := idxKeyInsert .empty 0 pKey
+            univsTree := buildIdxLevelTree (mapWUnivs lc.c.univs)
+            blobs := st.blobs }
+        let rctx := mkRootConvCtx conv lc.c.binders false 0 lc.c.sharing
+        match convertRootSlotCtx rctx 1 d.value with
+        | .okPre valE => (.proof (pKey, valE) :: tail.1, tail.2)
+        | .okUnannot valE => (.proof (pKey, valE) :: tail.1, false)
+        | .fail => tail
       | .dPrj idx blk =>
         match constTrieLookup st.consts blk with
         | none => tail
@@ -4093,17 +4061,18 @@ def resolveEvItems (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (s
             | some mc =>
               match mc with
               | .defn d =>
-                let refsTree := buildIdxDigestTree blc.c.refs
-                let refKeysTree := buildRefKeysTree rt blc.c.refs
-                let recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blk 0 ms)
-                let univsTree := buildIdxLevelTree (mapWUnivs blc.c.univs)
-                let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs blc.c.sharing
+                let conv : ConvCtx :=
+                  { refsTree := buildIdxDigestTree blc.c.refs
+                    refKeysTree := buildRefKeysTree rt blc.c.refs
+                    recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blk 0 ms)
+                    univsTree := buildIdxLevelTree (mapWUnivs blc.c.univs)
+                    blobs := st.blobs }
+                let rctx := mkRootConvCtx conv blc.c.binders false 0 blc.c.sharing
                 let rootOff := mutMemberRootOff idx ms
-                let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-                  blc.c.binders (Nat.succ rootOff) d.value
-                match rVal.ok with
-                | true => (.proof (pKey, rVal.expr) :: tail.1, rVal.preAnnotated && tail.2)
-                | false => tail
+                match convertRootSlotCtx rctx (Nat.succ rootOff) d.value with
+                | .okPre valE => (.proof (pKey, valE) :: tail.1, tail.2)
+                | .okUnannot valE => (.proof (pKey, valE) :: tail.1, false)
+                | .fail => tail
               | .indc _ | .recr _ => tail
           | _ => tail
       | _ => tail
@@ -4277,21 +4246,19 @@ syntactically with zero kernel calls; otherwise annotates against `mkFinalEnvAt0
 via `annotateFinal` (`preAnnotated := false`). -/
 def finalizeAssumedExpr (trie₀ : FinalTrie .anon) (r : RootConvRes) :
     Option (Ix.Kernel.Expr .anon) :=
-  match r.ok with
-  | false => none
-  | true =>
-    match r.preAnnotated with
+  match r with
+  | .fail => none
+  | .okPre e =>
+    match hasLetProjFO e with
+    | false => some e
     | true =>
-      match hasLetProjFO r.expr with
-      | false => some r.expr
-      | true =>
-        match hasLetEFO r.expr with
-        | false => some r.expr
-        | true => some (zetaElimAssumedFuel wExprDepthFuel r.expr)
-    | false =>
-      match annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 r.expr with
-      | .ok eA => some eA
-      | .error _ => none
+      match hasLetEFO e with
+      | false => some e
+      | true => some (zetaElimAssumedFuel wExprDepthFuel e)
+  | .okUnannot e =>
+    match annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 e with
+    | .ok eA => some eA
+    | .error _ => none
 
 /-- Match one of the 5 pinned inductive basis roles (`0=.natK`, `8=.eqK`, `11=.punitK`,
 `14=.emptyK`, `16=.falseK`) via explicit `roleIdx` dispatch (zero `Role.noConfusion`). -/
@@ -4592,11 +4559,9 @@ def majorIndInfo (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st 
 /-- Convert & stamp `RecRule` list for an assumed recursor (`ctorParams`, `fire`, `paramsBlind`, `recRuleBits`). -/
 def buildAssumedRecRules
     (trie₀ trieRule : FinalTrie .anon)
-    (shareT : ShareTables) (refsTree : IdxDigestTree)
-    (refKeysTree recurKeysTree : IdxKeyTree) (univsTree : IdxLevelTree)
-    (blobs : BlobTrie) (blocks : List WBinderBlock)
+    (rctx : RootConvCtx)
     (rKey : Key .anon) (kty : Ix.Kernel.Expr .anon)
-    (majorIdx rulePrefix : Nat) (large : Bool) (indLvls : Nat) (singleFormer : Bool)
+    (majorIdx rulePrefix : Nat) (singleFormer : Bool)
     (rootIdx : Nat) (cKeys : List (Key .anon)) (rules : List WRecRule) :
     Option (List (RecRule .anon)) :=
   match cKeys with
@@ -4608,8 +4573,7 @@ def buildAssumedRecRules
     match rules with
     | [] => none
     | rr :: rrs =>
-      let rRhs := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree blobs
-        blocks large indLvls rootIdx rr.rhs
+      let rRhs := convertRootSlotCtx rctx rootIdx rr.rhs
       match finalizeAssumedExpr trieRule rRhs with
       | none => none
       | some krhs =>
@@ -4633,8 +4597,7 @@ def buildAssumedRecRules
               { ctor := cKey, nfields := rr.fields, ctorParams := cnP,
                 fire := fire, rhs := krhs, paramsBlind := blind }
             let rl := recRuleBitsIdx trie₀ rKey rl0
-            match buildAssumedRecRules trie₀ trieRule shareT refsTree refKeysTree recurKeysTree
-                    univsTree blobs blocks rKey kty majorIdx rulePrefix large indLvls singleFormer
+            match buildAssumedRecRules trie₀ trieRule rctx rKey kty majorIdx rulePrefix singleFormer
                     (Nat.succ rootIdx) cks rrs with
             | some rest => some (rl :: rest)
             | none => none
@@ -4653,13 +4616,14 @@ def buildAssumedStandaloneRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     | some mInfo =>
       let indLvls := mInfo.indLvls
       let large := Nat.beq r.lvls (Nat.succ indLvls)
-      let refsTree := buildIdxDigestTree recC.refs
-      let refKeysTree := buildRefKeysTreeWith rt st.modelKeys recC.refs
-      let recurKeysTree := idxKeyInsert .empty 0 rKey
-      let univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
-      let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs recC.sharing
-      let rTyp := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-        recC.binders large indLvls 0 r.typ
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree recC.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys recC.refs
+          recurKeysTree := idxKeyInsert .empty 0 rKey
+          univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
+          blobs := st.blobs }
+      let rctx := mkRootConvCtx conv recC.binders large indLvls recC.sharing
+      let rTyp := convertRootSlotCtx rctx 0 r.typ
       match finalizeAssumedExpr trie rTyp with
       | none => none
       | some kty =>
@@ -4667,8 +4631,7 @@ def buildAssumedStandaloneRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
         let rulePrefix := r.params + r.motives + r.minors
         let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
         let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
-        match buildAssumedRecRules trie trieRule shareT refsTree refKeysTree recurKeysTree
-                univsTree st.blobs recC.binders rKey kty majorIdx rulePrefix large indLvls
+        match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
                 mInfo.singleFormer 1 mInfo.ctorKeys r.rules with
         | none => none
         | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
@@ -4719,10 +4682,12 @@ def buildAssumedMutsRecsCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           | none => none
           | some mInfo =>
             let large := Nat.beq r.lvls (Nat.succ indLvls)
-            let univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
-            let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs recC.sharing
-            let rTyp := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-              recC.binders large indLvls rootOff r.typ
+            let conv : ConvCtx :=
+              { refsTree, refKeysTree, recurKeysTree,
+                univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs),
+                blobs := st.blobs }
+            let rctx := mkRootConvCtx conv recC.binders large indLvls recC.sharing
+            let rTyp := convertRootSlotCtx rctx rootOff r.typ
             match finalizeAssumedExpr trie rTyp with
             | none => none
             | some kty =>
@@ -4744,11 +4709,13 @@ def buildAssumedMutsRecsCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           List PreparedAssumedRec → Option (List (ConstantInfo .anon))
         | [] => some (listReverseConstInfo revAcc)
         | p :: rest =>
-          let univsTree := buildIdxLevelTree (mapWUnivsRec p.large indLvls recC.univs)
-          let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs recC.sharing
-          match buildAssumedRecRules tCur trieRule shareT refsTree refKeysTree recurKeysTree
-                  univsTree st.blobs recC.binders p.rKey p.cvR.type p.majorIdx p.rulePrefix
-                  p.large indLvls p.singleFormer (Nat.succ p.rootOff) p.ctorKeys p.r.rules with
+          let conv : ConvCtx :=
+            { refsTree, refKeysTree, recurKeysTree,
+              univsTree := buildIdxLevelTree (mapWUnivsRec p.large indLvls recC.univs),
+              blobs := st.blobs }
+          let rctx := mkRootConvCtx conv recC.binders p.large indLvls recC.sharing
+          match buildAssumedRecRules tCur trieRule rctx p.rKey p.cvR.type p.majorIdx p.rulePrefix
+                  p.singleFormer (Nat.succ p.rootOff) p.ctorKeys p.r.rules with
           | none => none
           | some kRules =>
             let ci : ConstantInfo .anon := .recInfo p.cvR p.majorIdx p.rulePrefix kRules
@@ -4765,22 +4732,17 @@ structure PreparedAssumedInd where
 
 /-- Convert constructors of one assumed inductive former with exact `c.binders` root offsets. -/
 def convertAssumedCtorsCircuit (rt : WRoleTable) (blockAddr : DigestWords) (indIdx : Nat)
-    (trieTmp : FinalTrie .anon)
-    (shareT : ShareTables) (refsTree : IdxDigestTree)
-    (refKeysTree recurKeysTree : IdxKeyTree) (univsTree : IdxLevelTree)
-    (blobs : BlobTrie) (blocks : List WBinderBlock) (rootOff : Nat) :
+    (trieTmp : FinalTrie .anon) (rctx : RootConvCtx) (rootOff : Nat) :
     List WCtor → Option (List (ConstantVal .anon × Nat × Nat))
   | [] => some []
   | ct :: rest =>
     let cAddr := mutCtorProjAddrCircuit blockAddr indIdx ct.cidx
     let cKey := keyOfAddr rt cAddr
-    let rTy := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree blobs
-      blocks false 0 rootOff ct.typ
+    let rTy := convertRootSlotCtx rctx rootOff ct.typ
     match finalizeAssumedExpr trieTmp rTy with
     | none => none
     | some kty =>
-      match convertAssumedCtorsCircuit rt blockAddr indIdx trieTmp shareT refsTree refKeysTree
-              recurKeysTree univsTree blobs blocks (Nat.succ rootOff) rest with
+      match convertAssumedCtorsCircuit rt blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest with
       | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
       | none => none
 
@@ -4809,7 +4771,8 @@ pinned basis blocks return `BasisKind.*.declsA` in O(1); general blocks return `
 ONLY `.indc`/`.ctor` sharing entries and deferring inline `.recr`s until `.rPrj` is referenced. -/
 def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (cachedUsedShare : Option IdxBoolTree := none) :
+    Option (List (ConstantInfo .anon)) :=
   match findFirstIndc 0 ms with
   | none => none
   | some (firstPos, firstInd) =>
@@ -4818,16 +4781,22 @@ def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     | some bKind => some bKind.declsA
     | none =>
       let nInds := mutsIndcCount ms
-      let refsTree := buildIdxDigestTree c.refs
-      let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-      let recurKeysTree := buildIndcRecurKeysTreeCircuit rt blockAddr 0 .empty ms
-      let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-      let shareT : ShareTables := match c.sharing with
-        | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree c.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+          recurKeysTree := buildIndcRecurKeysTreeCircuit rt blockAddr 0 .empty ms
+          univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+          blobs := st.blobs }
+      let rctx : RootConvCtx := match c.sharing with
+        | [] => mkRootConvCtx conv c.binders false 0 []
         | _ :: _ =>
-          let rawTree := buildRawWExprTree c.sharing
-          let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
-          buildShareTablesFiltered usedS refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
+          match cachedUsedShare with
+          | some .empty => mkRootConvCtx conv c.binders false 0 []
+          | some usedS => mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
+          | none =>
+            let rawTree := buildRawWExprTree c.sharing
+            let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
+            mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
       let rec prepInds (idx rootOff : Nat) (trieTmp : FinalTrie .anon) :
           List WMutConst → Option (FinalTrie .anon × List PreparedAssumedInd)
         | [] => some (trieTmp, [])
@@ -4837,8 +4806,7 @@ def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           | .indc ind =>
             let iAddr := mutMemberProjAddrCircuit blockAddr idx (.indc ind)
             let iKey := keyOfAddr rt iAddr
-            let rTy := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree
-              st.blobs c.binders false 0 rootOff ind.typ
+            let rTy := convertRootSlotCtx rctx rootOff ind.typ
             match finalizeAssumedExpr trie rTy with
             | none => none
             | some kty =>
@@ -4857,8 +4825,7 @@ def buildAssumedMutsIndCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
           | [] => some (tCur, revAcc)
           | p :: rest =>
-            match convertAssumedCtorsCircuit rt blockAddr p.idx trieTmp shareT refsTree
-                    refKeysTree recurKeysTree univsTree st.blobs c.binders p.ctorsRootOff p.ind.ctors with
+            match convertAssumedCtorsCircuit rt blockAddr p.idx trieTmp rctx p.ctorsRootOff p.ind.ctors with
             | none => none
             | some ctorList =>
               let resSort := match piResultSortAssumed tCur p.cvT.type (Nat.add p.ind.params p.ind.indices) with
@@ -4925,7 +4892,8 @@ inductive `.muts` block) for one referenced assumed inline `.rPrj idx blockAddr`
 ONLY `.share` entries reachable from that recursor. -/
 def buildAssumedInlineRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (addr : DigestWords) (idx : Nat) (blockAddr : DigestWords)
-    (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
+    (trie : FinalTrie .anon) (cachedUsedShare : Option IdxBoolTree := none) :
+    Option (List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts blockAddr with
   | none => none
   | some blkLC =>
@@ -4959,20 +4927,25 @@ def buildAssumedInlineRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
               | some (mPos, mInd) =>
                 let indLvls := mInd.lvls
                 let large := Nat.beq r.lvls (Nat.succ indLvls)
-                let refsTree := buildIdxDigestTree blkLC.c.refs
-                let refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
-                let recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blockAddr 0 ms)
-                let rUnivsTree := buildIdxLevelTree (mapWUnivsRec large indLvls blkLC.c.univs)
-                let rShareT : ShareTables := match blkLC.c.sharing with
-                  | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
+                let conv : ConvCtx :=
+                  { refsTree := buildIdxDigestTree blkLC.c.refs
+                    refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
+                    recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blockAddr 0 ms)
+                    univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls blkLC.c.univs)
+                    blobs := st.blobs }
+                let rctx : RootConvCtx := match blkLC.c.sharing with
+                  | [] => mkRootConvCtx conv blkLC.c.binders large indLvls []
                   | _ :: _ =>
-                    let rawTree := buildRawWExprTree blkLC.c.sharing
-                    let usedS := collectWRecShareIdxs rawTree .empty r
-                    buildShareTablesFiltered usedS refsTree refKeysTree recurKeysTree rUnivsTree
-                      st.blobs blkLC.c.sharing
+                    match cachedUsedShare with
+                    | some .empty => mkRootConvCtx conv blkLC.c.binders large indLvls []
+                    | some usedS =>
+                      mkRootConvCtxFiltered usedS conv blkLC.c.binders large indLvls blkLC.c.sharing
+                    | none =>
+                      let rawTree := buildRawWExprTree blkLC.c.sharing
+                      let usedS := collectWRecShareIdxs rawTree .empty r
+                      mkRootConvCtxFiltered usedS conv blkLC.c.binders large indLvls blkLC.c.sharing
                 let rootOff := mutMemberRootOff idx ms
-                let rTyp := convertRootExprWith rShareT refsTree refKeysTree recurKeysTree rUnivsTree
-                  st.blobs blkLC.c.binders large indLvls rootOff r.typ
+                let rTyp := convertRootSlotCtx rctx rootOff r.typ
                 match finalizeAssumedExpr trie rTyp with
                 | none => none
                 | some kty =>
@@ -4981,8 +4954,7 @@ def buildAssumedInlineRecCisCircuit (rt : WRoleTable) (st : LoadedEnv)
                   let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
                   let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
                   let cKeys := wCtorKeysCircuit rt blockAddr mPos mInd.ctors
-                  match buildAssumedRecRules trie trieRule rShareT refsTree refKeysTree recurKeysTree
-                          rUnivsTree st.blobs blkLC.c.binders rKey kty majorIdx rulePrefix large indLvls
+                  match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
                           (Nat.beq nInds 1) (Nat.succ rootOff) cKeys r.rules with
                   | none => none
                   | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
@@ -5032,17 +5004,15 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
                   (idxKeyInsert .empty idx selfKey) sr.recurIdxs with
           | none => none
           | some recurKeysTree =>
-            let refsTree := buildIdxDigestTree blkLC.c.refs
-            let refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
-            let univsTree := buildIdxLevelTree (mapWUnivs blkLC.c.univs)
-            let shareT : ShareTables := match blkLC.c.sharing with
-              | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
-              | _ :: _ =>
-                buildShareTablesFiltered sr.visitedShare refsTree refKeysTree recurKeysTree
-                  univsTree st.blobs blkLC.c.sharing
+            let conv : ConvCtx :=
+              { refsTree := buildIdxDigestTree blkLC.c.refs
+                refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
+                recurKeysTree
+                univsTree := buildIdxLevelTree (mapWUnivs blkLC.c.univs)
+                blobs := st.blobs }
+            let rctx := mkRootConvCtxFiltered sr.visitedShare conv blkLC.c.binders false 0 blkLC.c.sharing
             let rootOff := mutMemberRootOff idx ms
-            let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree
-              st.blobs blkLC.c.binders rootOff d.typ
+            let rTyp := convertRootSlotCtx rctx rootOff d.typ
             match finalizeAssumedExpr trie rTyp with
             | none => none
             | some tyA =>
@@ -5051,8 +5021,7 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
               | .thm => some [.thmInfo cv (.sort .zero)]
               | .opaq => some [.axiomInfo cv]
               | .defn =>
-                let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree
-                  st.blobs blkLC.c.binders (Nat.succ rootOff) d.value
+                let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
                 match finalizeAssumedExpr trie rVal with
                 | none => none
                 | some valA => some [.defnInfo cv valA (hintOfTag lc.hintTag)]
@@ -5064,11 +5033,13 @@ def buildAssumedOneMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
 def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
     (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
-  let refsTree := buildIdxDigestTree c.refs
-  let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-  let recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blockAddr 0 ms)
-  let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-  let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+      recurKeysTree := buildIdxKeyTree (mutRecurKeysCircuit rt blockAddr 0 ms)
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs := st.blobs }
+  let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
   let rec go (idx rootOff : Nat) (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
       List WMutConst → Option (List (ConstantInfo .anon))
     | [] => some (listReverseConstInfo revAcc)
@@ -5079,8 +5050,7 @@ def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
       match indexedFind? tCur 0 mKey with
       | some _ => go (Nat.succ idx) nextOff tCur revAcc rest
       | none =>
-        let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          c.binders rootOff d.typ
+        let rTyp := convertRootSlotCtx rctx rootOff d.typ
         match finalizeAssumedExpr tCur rTyp with
         | none => none
         | some tyA =>
@@ -5096,8 +5066,7 @@ def buildAssumedMutsDefnCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             let hint := match constTrieLookup st.consts mAddr with
               | some lc => hintOfTag lc.hintTag
               | none => .regular 1
-            let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-              c.binders (Nat.succ rootOff) d.value
+            let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
             match finalizeAssumedExpr tCur rVal with
             | none => none
             | some valA =>
@@ -5112,7 +5081,8 @@ def isQuotSoundKey : Key .anon → Bool
   | .id _ | .aux _ _ => false
 
 /-- Build the `List (ConstantInfo .anon)` for an assumed singleton (`.defn`, `.axio`, `.quot`):
-for `.thm`/`.opaq`, converts ONLY `d.typ` using filtered `ShareTables` and skips `d.value`! -/
+for `.thm`/`.opaq`, converts ONLY `d.typ` using filtered `IdxShareSlotTree` (reusing `lc.usedShare`
+from collection) and skips `d.value`! -/
 def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     (addr : DigestWords) (lc : LoadedConst)
     (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
@@ -5127,13 +5097,14 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
       match indexedFind? trie 0 selfKey with
       | some _ => some []
       | none =>
-        let refsTree := buildIdxDigestTree c.refs
-        let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-        let recurKeysTree := idxKeyInsert .empty 0 selfKey
-        let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-        let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
-        let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          c.binders 0 a.typ
+        let conv : ConvCtx :=
+          { refsTree := buildIdxDigestTree c.refs
+            refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+            recurKeysTree := idxKeyInsert .empty 0 selfKey
+            univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+            blobs := st.blobs }
+        let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+        let rTyp := convertRootSlotCtx rctx 0 a.typ
         match finalizeAssumedExpr trie rTyp with
         | none => none
         | some tyA => some [.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]
@@ -5141,20 +5112,25 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
     match indexedFind? trie 0 selfKey with
     | some _ => some []
     | none =>
-      let refsTree := buildIdxDigestTree c.refs
-      let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-      let recurKeysTree := idxKeyInsert .empty 0 selfKey
-      let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree c.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+          recurKeysTree := idxKeyInsert .empty 0 selfKey
+          univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+          blobs := st.blobs }
       match d.kind with
       | .thm | .opaq =>
-        let shareT := match c.sharing with
-          | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
+        let rctx : RootConvCtx := match c.sharing with
+          | [] => mkRootConvCtx conv c.binders false 0 []
           | _ :: _ =>
-            let rawTree := buildRawWExprTree c.sharing
-            let usedS := collectUsedShareIdxsFuel rawTree wExprDepthFuel .empty d.typ
-            buildShareTablesFiltered usedS refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
-        let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          c.binders 0 d.typ
+            match lc.usedShare with
+            | some .empty => mkRootConvCtx conv c.binders false 0 []
+            | some usedS => mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
+            | none =>
+              let rawTree := buildRawWExprTree c.sharing
+              let usedS := collectUsedShareIdxsFuel rawTree wExprDepthFuel .empty d.typ
+              mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
+        let rTyp := convertRootSlotCtx rctx 0 d.typ
         match finalizeAssumedExpr trie rTyp with
         | none => none
         | some tyA =>
@@ -5164,11 +5140,9 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
           | .opaq => some [.axiomInfo cv]
           | .defn => none
       | .defn =>
-        let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
-        let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          c.binders 0 d.typ
-        let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          c.binders 1 d.value
+        let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+        let rTyp := convertRootSlotCtx rctx 0 d.typ
+        let rVal := convertRootSlotCtx rctx 1 d.value
         match finalizeAssumedExpr trie rTyp with
         | none => none
         | some tyA =>
@@ -5222,7 +5196,7 @@ def stepAssumedAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTr
       | none => none
       | some cis => some (emitted, cis)
     | .rPrj idx blockAddr =>
-      match buildAssumedInlineRecCisCircuit rt st addr idx blockAddr trie with
+      match buildAssumedInlineRecCisCircuit rt st addr idx blockAddr trie lc.usedShare with
       | none => none
       | some cis => some (emitted, cis)
     | .dPrj idx blockAddr =>
@@ -5237,7 +5211,7 @@ def stepAssumedAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrNatTr
         let emitted' := addrSetInsert emitted addr
         match mutsHasIndc ms with
         | true =>
-          match buildAssumedMutsIndCisCircuit rt st addr lc.c ms trie with
+          match buildAssumedMutsIndCisCircuit rt st addr lc.c ms trie lc.usedShare with
           | none => none
           | some cis => some (emitted', cis)
         | false =>
@@ -5627,13 +5601,14 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
     | some mInfo =>
       let indLvls := mInfo.indLvls
       let large := Nat.beq r.lvls (Nat.succ indLvls)
-      let refsTree := buildIdxDigestTree recC.refs
-      let refKeysTree := buildRefKeysTreeWith rt st.modelKeys recC.refs
-      let recurKeysTree := idxKeyInsert .empty 0 rKey
-      let univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
-      let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs recC.sharing
-      let rTyp := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-        recC.binders large indLvls 0 r.typ
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree recC.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys recC.refs
+          recurKeysTree := idxKeyInsert .empty 0 rKey
+          univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
+          blobs := st.blobs }
+      let rctx := mkRootConvCtx conv recC.binders large indLvls recC.sharing
+      let rTyp := convertRootSlotCtx rctx 0 r.typ
       match finalizeAssumedExpr trie rTyp with
       | none => none
       | some kty =>
@@ -5641,8 +5616,7 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
         let rulePrefix := r.params + r.motives + r.minors
         let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
         let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
-        match buildAssumedRecRules trie trieRule shareT refsTree refKeysTree recurKeysTree
-                univsTree st.blobs recC.binders rKey kty majorIdx rulePrefix large indLvls
+        match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
                 mInfo.singleFormer 1 mInfo.ctorKeys r.rules with
         | none => none
         | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
@@ -5680,10 +5654,12 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
           | none => none
           | some mInfo =>
             let large := Nat.beq r.lvls (Nat.succ indLvls)
-            let univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
-            let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs recC.sharing
-            let rTyp := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-              recC.binders large indLvls rootOff r.typ
+            let conv : ConvCtx :=
+              { refsTree, refKeysTree, recurKeysTree
+                univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
+                blobs := st.blobs }
+            let rctx := mkRootConvCtx conv recC.binders large indLvls recC.sharing
+            let rTyp := convertRootSlotCtx rctx rootOff r.typ
             match finalizeAssumedExpr trie rTyp with
             | none => none
             | some kty =>
@@ -5705,11 +5681,13 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
           List PreparedAssumedRec → Option (List (ConstantInfo .anon))
         | [] => some (listReverseConstInfo revAcc)
         | p :: rest =>
-          let univsTree := buildIdxLevelTree (mapWUnivsRec p.large indLvls recC.univs)
-          let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs recC.sharing
-          match buildAssumedRecRules tCur trieRule shareT refsTree refKeysTree recurKeysTree
-                  univsTree st.blobs recC.binders p.rKey p.cvR.type p.majorIdx p.rulePrefix
-                  p.large indLvls p.singleFormer (Nat.succ p.rootOff) p.ctorKeys p.r.rules with
+          let conv : ConvCtx :=
+            { refsTree, refKeysTree, recurKeysTree
+              univsTree := buildIdxLevelTree (mapWUnivsRec p.large indLvls recC.univs)
+              blobs := st.blobs }
+          let rctx := mkRootConvCtx conv recC.binders p.large indLvls recC.sharing
+          match buildAssumedRecRules tCur trieRule rctx p.rKey p.cvR.type p.majorIdx p.rulePrefix
+                  p.singleFormer (Nat.succ p.rootOff) p.ctorKeys p.r.rules with
           | none => none
           | some kRules =>
             let ci : ConstantInfo .anon := .recInfo p.cvR p.majorIdx p.rulePrefix kRules
@@ -5718,21 +5696,18 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
 
 def convertAssumedCtors (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (blockAddr : DigestWords) (indIdx : Nat) (trieTmp : FinalTrie .anon)
-    (shareT : ShareTables) (refsTree : IdxDigestTree)
-    (refKeysTree recurKeysTree : IdxKeyTree) (univsTree : IdxLevelTree)
-    (blobs : BlobTrie) (blocks : List WBinderBlock) (rootOff : Nat) :
+    (rctx : RootConvCtx) (rootOff : Nat) :
     List WCtor → Option (List (ConstantVal .anon × Nat × Nat))
   | [] => some []
   | ct :: rest =>
     let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
     let cKey := keyOfAddr rt cAddr
-    let rTy := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree blobs
-      blocks false 0 rootOff ct.typ
+    let rTy := convertRootSlotCtx rctx rootOff ct.typ
     match finalizeAssumedExpr trieTmp rTy with
     | none => none
     | some kty =>
-      match convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp shareT refsTree refKeysTree
-              recurKeysTree univsTree blobs blocks (Nat.succ rootOff) rest with
+      match convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx
+              (Nat.succ rootOff) rest with
       | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
       | none => none
 
@@ -5757,16 +5732,18 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
     | some bKind => some bKind.declsA
     | none =>
       let nInds := mutsIndcCount ms
-      let refsTree := buildIdxDigestTree c.refs
-      let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-      let recurKeysTree := buildIndcRecurKeysTree rt hashWordsFn blockAddr 0 .empty ms
-      let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-      let shareT : ShareTables := match c.sharing with
-        | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
+      let conv : ConvCtx :=
+        { refsTree := buildIdxDigestTree c.refs
+          refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+          recurKeysTree := buildIndcRecurKeysTree rt hashWordsFn blockAddr 0 .empty ms
+          univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+          blobs := st.blobs }
+      let rctx : RootConvCtx := match c.sharing with
+        | [] => mkRootConvCtx conv c.binders false 0 []
         | _ :: _ =>
           let rawTree := buildRawWExprTree c.sharing
           let usedS := collectWIndMutsOnlyShareIdxs rawTree .empty ms
-          buildShareTablesFiltered usedS refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
+          mkRootConvCtxFiltered usedS conv c.binders false 0 c.sharing
       let rec prepInds (idx rootOff : Nat) (trieTmp : FinalTrie .anon) :
           List WMutConst → Option (FinalTrie .anon × List PreparedAssumedInd)
         | [] => some (trieTmp, [])
@@ -5776,8 +5753,7 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
           | .indc ind =>
             let iAddr := mutMemberProjAddr hashWordsFn blockAddr idx (.indc ind)
             let iKey := keyOfAddr rt iAddr
-            let rTy := convertRootExprWith shareT refsTree refKeysTree recurKeysTree univsTree
-              st.blobs c.binders false 0 rootOff ind.typ
+            let rTy := convertRootSlotCtx rctx rootOff ind.typ
             match finalizeAssumedExpr trie rTy with
             | none => none
             | some kty =>
@@ -5796,8 +5772,8 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
             List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
           | [] => some (tCur, revAcc)
           | p :: rest =>
-            match convertAssumedCtors rt hashWordsFn blockAddr p.idx trieTmp shareT refsTree
-                    refKeysTree recurKeysTree univsTree st.blobs c.binders p.ctorsRootOff p.ind.ctors with
+            match convertAssumedCtors rt hashWordsFn blockAddr p.idx trieTmp rctx
+                    p.ctorsRootOff p.ind.ctors with
             | none => none
             | some ctorList =>
               let resSort := match piResultSortAssumed tCur p.cvT.type (Nat.add p.ind.params p.ind.indices) with
@@ -5895,20 +5871,20 @@ def buildAssumedInlineRecCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
               | some (mPos, mInd) =>
                 let indLvls := mInd.lvls
                 let large := Nat.beq r.lvls (Nat.succ indLvls)
-                let refsTree := buildIdxDigestTree blkLC.c.refs
-                let refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
-                let recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
-                let rUnivsTree := buildIdxLevelTree (mapWUnivsRec large indLvls blkLC.c.univs)
-                let rShareT : ShareTables := match blkLC.c.sharing with
-                  | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
+                let conv : ConvCtx :=
+                  { refsTree := buildIdxDigestTree blkLC.c.refs
+                    refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
+                    recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
+                    univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls blkLC.c.univs)
+                    blobs := st.blobs }
+                let rctx : RootConvCtx := match blkLC.c.sharing with
+                  | [] => mkRootConvCtx conv blkLC.c.binders large indLvls []
                   | _ :: _ =>
                     let rawTree := buildRawWExprTree blkLC.c.sharing
                     let usedS := collectWRecShareIdxs rawTree .empty r
-                    buildShareTablesFiltered usedS refsTree refKeysTree recurKeysTree rUnivsTree
-                      st.blobs blkLC.c.sharing
+                    mkRootConvCtxFiltered usedS conv blkLC.c.binders large indLvls blkLC.c.sharing
                 let rootOff := mutMemberRootOff idx ms
-                let rTyp := convertRootExprWith rShareT refsTree refKeysTree recurKeysTree rUnivsTree
-                  st.blobs blkLC.c.binders large indLvls rootOff r.typ
+                let rTyp := convertRootSlotCtx rctx rootOff r.typ
                 match finalizeAssumedExpr trie rTyp with
                 | none => none
                 | some kty =>
@@ -5917,8 +5893,7 @@ def buildAssumedInlineRecCis (rt : WRoleTable) (hashWordsFn : ByteList → Diges
                   let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
                   let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
                   let cKeys := wCtorKeys rt hashWordsFn blockAddr mPos mInd.ctors
-                  match buildAssumedRecRules trie trieRule rShareT refsTree refKeysTree recurKeysTree
-                          rUnivsTree st.blobs blkLC.c.binders rKey kty majorIdx rulePrefix large indLvls
+                  match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
                           (Nat.beq nInds 1) (Nat.succ rootOff) cKeys r.rules with
                   | none => none
                   | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
@@ -5964,17 +5939,15 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
                   (idxKeyInsert .empty idx selfKey) sr.recurIdxs with
           | none => none
           | some recurKeysTree =>
-            let refsTree := buildIdxDigestTree blkLC.c.refs
-            let refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
-            let univsTree := buildIdxLevelTree (mapWUnivs blkLC.c.univs)
-            let shareT : ShareTables := match blkLC.c.sharing with
-              | [] => { exprTree := .empty, rawTree := .empty, hasBinderTree := .empty }
-              | _ :: _ =>
-                buildShareTablesFiltered sr.visitedShare refsTree refKeysTree recurKeysTree
-                  univsTree st.blobs blkLC.c.sharing
+            let conv : ConvCtx :=
+              { refsTree := buildIdxDigestTree blkLC.c.refs
+                refKeysTree := buildRefKeysTreeWith rt st.modelKeys blkLC.c.refs
+                recurKeysTree
+                univsTree := buildIdxLevelTree (mapWUnivs blkLC.c.univs)
+                blobs := st.blobs }
+            let rctx := mkRootConvCtxFiltered sr.visitedShare conv blkLC.c.binders false 0 blkLC.c.sharing
             let rootOff := mutMemberRootOff idx ms
-            let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree
-              st.blobs blkLC.c.binders rootOff d.typ
+            let rTyp := convertRootSlotCtx rctx rootOff d.typ
             match finalizeAssumedExpr trie rTyp with
             | none => none
             | some tyA =>
@@ -5983,8 +5956,7 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
               | .thm => some [.thmInfo cv (.sort .zero)]
               | .opaq => some [.axiomInfo cv]
               | .defn =>
-                let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree
-                  st.blobs blkLC.c.binders (Nat.succ rootOff) d.value
+                let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
                 match finalizeAssumedExpr trie rVal with
                 | none => none
                 | some valA => some [.defnInfo cv valA (hintOfTag lc.hintTag)]
@@ -5994,11 +5966,13 @@ def buildAssumedOneMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Dig
 def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst)
     (trie : FinalTrie .anon) : Option (List (ConstantInfo .anon)) :=
-  let refsTree := buildIdxDigestTree c.refs
-  let refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
-  let recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
-  let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
-  let shareT := buildShareTables refsTree refKeysTree recurKeysTree univsTree st.blobs c.sharing
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTreeWith rt st.modelKeys c.refs
+      recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn blockAddr 0 ms)
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs := st.blobs }
+  let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
   let rec go (idx rootOff : Nat) (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
       List WMutConst → Option (List (ConstantInfo .anon))
     | [] => some (listReverseConstInfo revAcc)
@@ -6009,8 +5983,7 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
       match indexedFind? tCur 0 mKey with
       | some _ => go (Nat.succ idx) nextOff tCur revAcc rest
       | none =>
-        let rTyp := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-          c.binders rootOff d.typ
+        let rTyp := convertRootSlotCtx rctx rootOff d.typ
         match finalizeAssumedExpr tCur rTyp with
         | none => none
         | some tyA =>
@@ -6026,8 +5999,7 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
             let hint := match constTrieLookup st.consts mAddr with
               | some lc => hintOfTag lc.hintTag
               | none => .regular 1
-            let rVal := convertRootExpr shareT refsTree refKeysTree recurKeysTree univsTree st.blobs
-              c.binders (Nat.succ rootOff) d.value
+            let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
             match finalizeAssumedExpr tCur rVal with
             | none => none
             | some valA =>
@@ -6586,7 +6558,8 @@ def resolveRecurSiblingAddrsCircuit (blockAddr : DigestWords) (selfIdx : Nat)
 and optional extra prefix deps (`ownerDeps`). -/
 def finishAssumedRefsCircuit (rt : WRoleTable) (addr : DigestWords) (c : WConstant)
     (alreadyCached : Bool) (refInfo : WConstRefs) (refs : List DigestWords)
-    (ownerDeps : List DigestWords) (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
+    (ownerDeps : List DigestWords) (st : LoadedEnv) (todo : List WorkItem)
+    (usedShare : Option IdxBoolTree := none) : CollectNodeStep :=
   let fail : CollectNodeStep := { ok := false, st := st, nextTodo := todo }
   let refsTree := buildIdxDigestTree refs
   match resolveRefAddrsTree refsTree refInfo.constRefs with
@@ -6600,10 +6573,14 @@ def finishAssumedRefsCircuit (rt : WRoleTable) (addr : DigestWords) (c : WConsta
       | some blobs' =>
         let st1 : LoadedEnv :=
           match alreadyCached with
-          | true => { st with blobs := blobs' }
+          | true =>
+            match usedShare with
+            | none => { st with blobs := blobs' }
+            | some _ =>
+              recordLoadedConst { addr, c, hintTag := 0, usedShare } { st with blobs := blobs' }
           | false =>
             let hintTag := constHintTagCircuit addr c.info
-            recordLoadedConst { addr, c, hintTag } { st with blobs := blobs' }
+            recordLoadedConst { addr, c, hintTag, usedShare } { st with blobs := blobs' }
         let implDeps := implicitDepsForAssumedConst rt addr refInfo.hasNatLit refInfo.hasStrLit
         let nextTodo :=
           listAppendWorkItem (mkWorkItems false ownerDeps)
@@ -6670,8 +6647,9 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
             | some (.recr r) =>
               let rawTree := buildRawWExprTree blkC.sharing
               let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
-              let refInfo := (collectWRecFollowShare rawTree fs0 r).refs
-              finishAssumedRefsCircuit rt addr c alreadyCached refInfo blkC.refs [blockAddr] st0 todo
+              let fs := collectWRecFollowShare rawTree fs0 r
+              finishAssumedRefsCircuit rt addr c alreadyCached fs.refs blkC.refs [blockAddr] st0 todo
+                (some fs.visitedShare)
             | some (.indc _) | some (.defn _) | none => fail
         | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
           { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
@@ -6748,12 +6726,28 @@ def collectAssumedNodeCircuit (rt : WRoleTable) (ownedSet : AddrNatTrie)
         | none =>
           let rawTree := buildRawWExprTree c.sharing
           let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
-          let refInfo := (collectWIndMutsOnlyRefs rawTree fs0 ms).refs
-          finishAssumedRefsCircuit rt addr c alreadyCached refInfo c.refs [] st todo
-  | .defn _ | .recr _ =>
+          let fs := collectWIndMutsOnlyRefs rawTree fs0 ms
+          finishAssumedRefsCircuit rt addr c alreadyCached fs.refs c.refs [] st todo (some fs.visitedShare)
+  | .defn d =>
+    match d.kind with
+    | .thm | .opaq =>
+      match pc.refsExact with
+      | true =>
+        finishAssumedRefsCircuit rt addr c alreadyCached pc.usedRefs c.refs [] st todo (some .empty)
+      | false =>
+        let rawTree := buildRawWExprTree c.sharing
+        let fs0 : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
+        let fs := collectWExprRefsFollowShareFuel rawTree wExprDepthFuel fs0 d.typ
+        finishAssumedRefsCircuit rt addr c alreadyCached fs.refs c.refs [] st todo (some fs.visitedShare)
+    | .defn =>
+      let refInfo := match pc.refsExact with
+        | true => pc.usedRefs
+        | false => usedRefIdxsOfWConst c
+      finishAssumedRefsCircuit rt addr c alreadyCached refInfo c.refs [] st todo
+  | .recr _ =>
     let refInfo := match pc.refsExact with
       | true => pc.usedRefs
-      | false => usedRefIdxsOfAssumedWConst c
+      | false => usedRefIdxsOfWConst c
     finishAssumedRefsCircuit rt addr c alreadyCached refInfo c.refs [] st todo
 
 /-- Expand one **owned** DFS node in the circuit:

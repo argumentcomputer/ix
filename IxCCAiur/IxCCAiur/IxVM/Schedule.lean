@@ -82,8 +82,9 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.IxonWire.emptyWConstRefs
   IxCCAiur.IxVM.IxonWire.wBinderNodeToMeta?
   IxCCAiur.IxVM.IxonWire.keyOfAddrWith
-  IxCCAiur.IxVM.IxonWire.convertRootExpr
-  IxCCAiur.IxVM.IxonWire.convertRootExprWith
+  IxCCAiur.IxVM.IxonWire.idxShareSlotInsert
+  IxCCAiur.IxVM.IxonWire.RootConvRes.toExpr?
+  IxCCAiur.IxVM.IxonWire.RootConvRes.isPre
   IxCCAiur.IxVM.IxonWire.canonicalNatBlobRes
   IxCCAiur.IxVM.IxonWire.isUtf8Cont
   IxCCAiur.IxVM.IxonWire.utf8Byte3SecondOk
@@ -195,19 +196,27 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockListTypOnly
   IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
   IxCCAiur.IxVM.IxonWire.checkWRoleTable
-  IxCCAiur.IxVM.IxonWire.buildShareTables
+  IxCCAiur.IxVM.IxonWire.idxShareSlotLookup
+  IxCCAiur.IxVM.IxonWire.idxShareSlotInsertFuel
+  IxCCAiur.IxVM.IxonWire.lookupVariantExprs
   IxCCAiur.IxVM.IxonWire.buildBinderTables
   IxCCAiur.IxVM.IxonWire.lookupBinderTree
-  IxCCAiur.IxVM.IxonWire.convNatLitRes
-  IxCCAiur.IxVM.IxonWire.convStrLitRes
+  IxCCAiur.IxVM.IxonWire.convNatLit?
+  IxCCAiur.IxVM.IxonWire.convStrLit?
   IxCCAiur.IxVM.IxonWire.validateUtf8Multi
   IxCCAiur.IxVM.IxonWire.wBinderNodeToMetaWith?
-  IxCCAiur.IxVM.IxonWire.wExprToKernelExprConvFuel
-  IxCCAiur.IxVM.IxonWire.wExprToKernelExprConvColdFuel
-  IxCCAiur.IxVM.IxonWire.annotateWExprWithBindersFuel
-  IxCCAiur.IxVM.IxonWire.annotShareBinderFuel
-  IxCCAiur.IxVM.IxonWire.annotateWExprColdFuel
-  IxCCAiur.IxVM.IxonWire.convertRootExprCtx
+  IxCCAiur.IxVM.IxonWire.convPlainSlotFuel
+  IxCCAiur.IxVM.IxonWire.convPlainSlotColdFuel
+  IxCCAiur.IxVM.IxonWire.annotShareMultiSlot
+  IxCCAiur.IxVM.IxonWire.annotateWExprSlotFuel
+  IxCCAiur.IxVM.IxonWire.annotateWExprSlotColdFuel
+  IxCCAiur.IxVM.IxonWire.annotShareVariants
+  IxCCAiur.IxVM.IxonWire.buildShareSlotTreeAux
+  IxCCAiur.IxVM.IxonWire.buildShareSlotTreeFilteredAux
+  IxCCAiur.IxVM.IxonWire.mkRootConvCtx
+  IxCCAiur.IxVM.IxonWire.mkRootConvCtxFiltered
+  IxCCAiur.IxVM.IxonWire.convertRootUnannotFallback
+  IxCCAiur.IxVM.IxonWire.convertRootSlotCtx
   IxCCAiur.IxVM.IxonWire.recordConstRefIdx
   IxCCAiur.IxVM.IxonWire.recordNatBlobRefIdx
   IxCCAiur.IxVM.IxonWire.recordStrBlobRefIdx
@@ -278,7 +287,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.collectWRecFollowShare
   IxCCAiur.IxVM.ClaimVerify.collectWIndMutsOnlyShareIdxs
   IxCCAiur.IxVM.ClaimVerify.collectWRecShareIdxs
-  IxCCAiur.IxVM.ClaimVerify.buildShareTablesFiltered
   IxCCAiur.IxVM.ClaimVerify.collectWMutsAssumedRefs
   IxCCAiur.IxVM.ClaimVerify.zetaElimAssumedFuel
   IxCCAiur.IxVM.ClaimVerify.finalizeAssumedExpr
@@ -757,6 +765,9 @@ attribute [circuit_group "ixvm_trie"]
   IxCCAiur.IxVM.IxonWire.idxExprInsertFuel
   IxCCAiur.IxVM.IxonWire.idxWExprLookup
   IxCCAiur.IxVM.IxonWire.idxWExprInsertFuel
+  IxCCAiur.IxVM.IxonWire.idxShareSlotLookup
+  IxCCAiur.IxVM.IxonWire.idxShareSlotInsertFuel
+  IxCCAiur.IxVM.IxonWire.lookupVariantExprs
   IxCCAiur.IxVM.IxonWire.lookupVariantNodes
   IxCCAiur.IxVM.IxonWire.insertVariantNodesFirst
   IxCCAiur.IxVM.IxonWire.idxBinderLookup
@@ -930,21 +941,23 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.convertWRec
   IxCCAiur.IxVM.ClaimVerify.convertWRecRules
   IxCCAiur.IxVM.IxonWire.decodeNatBlobResAux
-  IxCCAiur.IxVM.IxonWire.convNatLitRes
-  IxCCAiur.IxVM.IxonWire.convStrLitRes
+  IxCCAiur.IxVM.IxonWire.convNatLit?
+  IxCCAiur.IxVM.IxonWire.convStrLit?
   IxCCAiur.IxVM.IxonWire.validateUtf8ByteList
   IxCCAiur.IxVM.IxonWire.validateUtf8Multi
   IxCCAiur.IxVM.IxonWire.wBinderNodeToMetaWith?
-  IxCCAiur.IxVM.IxonWire.wExprToKernelExprConvColdFuel
-  IxCCAiur.IxVM.IxonWire.annotShareBinderFuel
-  IxCCAiur.IxVM.IxonWire.annotateWExprColdFuel
+  IxCCAiur.IxVM.IxonWire.convPlainSlotColdFuel
+  IxCCAiur.IxVM.IxonWire.annotShareMultiSlot
+  IxCCAiur.IxVM.IxonWire.annotateWExprSlotColdFuel
+  IxCCAiur.IxVM.IxonWire.annotShareVariants
+  IxCCAiur.IxVM.IxonWire.mkRootConvCtx
+  IxCCAiur.IxVM.IxonWire.convertRootUnannotFallback
   IxCCAiur.IxVM.IxonWire.recordConstRefIdx
   IxCCAiur.IxVM.IxonWire.recordNatBlobRefIdx
   IxCCAiur.IxVM.IxonWire.recordStrBlobRefIdx
   IxCCAiur.IxVM.ClaimVerify.evItemsContainAddr
   IxCCAiur.IxVM.ClaimVerify.evEntriesContainAddr
   IxCCAiur.IxVM.IxonWire.buildSharingTree
-  IxCCAiur.IxVM.IxonWire.buildShareTables
   IxCCAiur.IxVM.IxonWire.buildBinderTables
   IxCCAiur.IxVM.IxonWire.buildBinderTablesAux
   IxCCAiur.IxVM.IxonWire.wSingletonToDeclPre
@@ -955,22 +968,23 @@ attribute [circuit_group "ixvm_hot_collect_refs"]
   IxCCAiur.IxVM.ClaimVerify.collectWExprRefsFuel
 
 attribute [circuit_group "ixvm_hot_conv_expr"]
-  IxCCAiur.IxVM.IxonWire.wExprToKernelExprConvFuel
+  IxCCAiur.IxVM.IxonWire.convPlainSlotFuel
 
 attribute [circuit_group "ixvm_hot_annot_expr"]
-  IxCCAiur.IxVM.IxonWire.annotateWExprWithBindersFuel
+  IxCCAiur.IxVM.IxonWire.annotateWExprSlotFuel
 
 attribute [circuit_group "ixvm_hot_tree_expr"]
   IxCCAiur.IxVM.IxonWire.wExprToKernelExprTreeFuel
 
 attribute [circuit_group "ixvm_hot_share_tbl"]
-  IxCCAiur.IxVM.IxonWire.buildShareTablesAux
+  IxCCAiur.IxVM.IxonWire.buildShareSlotTreeAux
+  IxCCAiur.IxVM.IxonWire.buildShareSlotTreeFilteredAux
 
 attribute [circuit_group "ixvm_hot_share_tree"]
   IxCCAiur.IxVM.IxonWire.buildSharingTreeAux
 
 attribute [circuit_group "ixvm_hot_conv_root"]
-  IxCCAiur.IxVM.IxonWire.convertRootExprCtx
+  IxCCAiur.IxVM.IxonWire.convertRootSlotCtx
 
 attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.loadModelAdviceCircuit
@@ -1016,8 +1030,7 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.collectWRecShareIdxs
   IxCCAiur.IxVM.ClaimVerify.nthMutConst?
   IxCCAiur.IxVM.ClaimVerify.wRecMajorRecurIdx?
-  IxCCAiur.IxVM.ClaimVerify.buildShareTablesFiltered
-  IxCCAiur.IxVM.ClaimVerify.buildShareTablesFilteredAux
+  IxCCAiur.IxVM.IxonWire.mkRootConvCtxFiltered
   IxCCAiur.IxVM.ClaimVerify.collectWMutsAssumedRefs
   IxCCAiur.IxVM.ClaimVerify.zetaElimAssumedFuel
   IxCCAiur.IxVM.ClaimVerify.finalizeAssumedExpr
