@@ -13,18 +13,22 @@ rejecting any unruled `@[extern]`, `implemented_by`, `unsafe`, `@[csimp]`, or
 `partial` replacement outside `Init` and `Std`:
 
 1. **`IxCCAiur.IxVM.Entry.verifyContains` and `IxCCAiur.IxVM.Entry.verifyReveal`:**
-   Pure first-order wire decoders and hash checks with **empty rulings `{}`**
-   (zero `partial`, zero `unsafe`, zero `@[extern]`, zero `implemented_by`,
-   zero `@[csimp]`).
+   Pure first-order wire decoders and hash checks (`standaloneEntryRulings`):
+   zero `partial`, zero `unsafe`, zero `@[extern]`, zero `implemented_by`, zero
+   project `@[csimp]`. Only ambient standard-axiom-proved `Mathlib` `@[csimp]`
+   equations (installed on `Init` recursors by `Mathlib.Util.CompileInductive`
+   in the combined environment importing `IxCCAiur.Driver`) are admitted via
+   `csimpModules := #[`Mathlib]`; `prefixes` remains strictly `#[`Init, `Std]`.
 2. **`IxCCAiur.IxVM.Entry.verifyClaim`:**
    Invokes the certified `IxCK` kernel checker (`IxCK.Kernel.Checker`,
    `Silent`, `FinalCheck`). Admits strictly the audited `IxCK` kernel runtime
    rulings (`verifyClaimRulings`):
    - the 4 `IxCK` `@[computed_field]` inductive types (`Level`, `Expr`,
      `Name`, `Key`);
-   - `@[csimp]` replacements declared under `IxCK.Kernel` (each verified by
-     `checkRuntimeWith` to depend solely on `[propext, Classical.choice,
-     Quot.sound]`);
+   - `@[csimp]` replacements declared under `IxCK.Kernel` (and ambient
+     `Mathlib.Util.CompileInductive` equations on `Init` recursors), each
+     verified by `checkRuntimeWith` to depend solely on `[propext,
+     Classical.choice, Quot.sound]`;
    - `Init`'s pointer/exclusivity primitives and the single proof-obligated
      `implemented_by` pair `(Ix.Kernel.withExclusive,
      Ix.Kernel.withExclusiveUnsafe)` (`k true = k false`).
@@ -43,9 +47,11 @@ rejecting any unruled `@[extern]`, `implemented_by`, `unsafe`, `@[csimp]`, or
    `FieldLower`, `InlineFuse`, `PartialEval`). Admits **zero** `@[extern]`
    symbols (`Aiur.Trace.FFI`, `Aiur.Execution.FFI`, and `Blake3.Rust` are
    strictly outside its closure), **zero** `unsafe`, **zero** `implemented_by`,
-   **zero** `@[csimp]`, and only the compiler-generated `deriving Repr`
-   diagnostic formatters (`lowerTypedRulings.partialModules`: `IxCC.Key`,
-   `IxCC.Shape.Basic`, `Aiur.Generic.AST`), matching `IxCCTests.Recheck.Audit`.
+   **zero** project `@[csimp]` (only ambient standard-axiom-proved `Mathlib`
+   `@[csimp]`s on `Init` recursors/`SizeOf` helpers), and only the
+   compiler-generated `deriving Repr` diagnostic formatters
+   (`lowerTypedRulings.partialModules`: `IxCC.Key`, `IxCC.Shape.Basic`,
+   `Aiur.Generic.AST`), matching `IxCCTests.Recheck.Audit`.
 
 ## Linker Boundary
 
@@ -60,26 +66,38 @@ set_option autoImplicit false
 
 namespace IxCCAiur.IxVM.RuntimeAudit
 
+/-- Runtime rulings for pure first-order standalone `Contains`/`Reveal`
+entrypoints: zero project-level replacements of any kind. Admits only
+standard-axiom-proved `Mathlib` `@[csimp]` equations on `Init` recursors
+registered by `Mathlib.Util.CompileInductive` in the shared environment
+(`prefixes` stays strictly `#[`Init, `Std]`). -/
+def standaloneEntryRulings : Ix.Kernel.Audit.RuntimeRulings where
+  csimpModules := #[`Mathlib]
+
 /-- Runtime rulings for `IxCCAiur.IxVM.Entry.verifyClaim`: strictly the
 audited `IxCK` kernel `@[computed_field]` overrides, standard-axiom proved
-`IxCK.Kernel` `@[csimp]` replacements, and the proof-obligated `withExclusive`
+`IxCK.Kernel` `@[csimp]` replacements (plus ambient `Mathlib` `compile_inductive`
+`@[csimp]`s on `Init` recursors), and the proof-obligated `withExclusive`
 pair. Zero `partial`, zero project `@[extern]`, zero `assumed` substitutions. -/
 def verifyClaimRulings : Ix.Kernel.Audit.RuntimeRulings where
   computedFieldTypes := #[`Ix.Kernel.Level, `Ix.Kernel.Expr, `Ix.Kernel.Name, `Ix.Kernel.Key]
-  csimpModules := #[`IxCK.Kernel]
+  csimpModules := #[`IxCK.Kernel, `Mathlib]
   primitives := #[``withPtrEq, ``withPtrEqUnsafe, ``withPtrEqDecEq, ``withPtrAddr,
     ``withPtrAddrUnsafe, ``ptrEq, ``ptrAddrUnsafe, ``isExclusiveUnsafe]
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
 
 /-- Runtime rulings for `IxCC.AiurBackend.Driver.lowerTyped`: zero `@[extern]`,
-zero `unsafe`, zero `implemented_by`, zero `@[csimp]`, zero `assumed`
-substitutions, and only the compiler-generated `deriving Repr` helpers on
-recursive AST/shape/key types used in error-diagnostic strings (`IxCC.Key`,
-`IxCC.Shape.Basic`, `Aiur.Generic.AST`). -/
+zero `unsafe`, zero `implemented_by`, zero project `@[csimp]` (only ambient
+standard-axiom-proved `Mathlib` `compile_inductive` `@[csimp]`s on `Init`
+recursors/`SizeOf` helpers), zero `assumed` substitutions, and only the
+compiler-generated `deriving Repr` helpers on recursive AST/shape/key types
+used in error-diagnostic strings (`IxCC.Key`, `IxCC.Shape.Basic`,
+`Aiur.Generic.AST`). -/
 def lowerTypedRulings : Ix.Kernel.Audit.RuntimeRulings where
+  csimpModules := #[`Mathlib]
   partialModules := #[`IxCC.Key, `IxCC.Shape.Basic, `Aiur.Generic.AST]
 
-/-- Pure first-order standalone entrypoints audited under empty rulings `{}`. -/
+/-- Pure first-order standalone entrypoints audited under `standaloneEntryRulings`. -/
 def standaloneEntryRoots : Array Lean.Name :=
   #[``IxCCAiur.IxVM.Entry.verifyContains, ``IxCCAiur.IxVM.Entry.verifyReveal]
 
@@ -122,11 +140,12 @@ run_cmd do
 /-! ## Runtime Closure Audits -/
 
 -- First-order standalone `Contains` and `Reveal` entrypoints: zero project-level
--- replacements of any kind (empty rulings `{}`).
+-- replacements of any kind (`standaloneEntryRulings`).
 run_cmd do
-  Ix.Kernel.Audit.checkRuntime
+  Ix.Kernel.Audit.checkRuntimeWith
     IxCCAiur.IxVM.RuntimeAudit.standaloneEntryRoots
     #[`Init, `Std]
+    IxCCAiur.IxVM.RuntimeAudit.standaloneEntryRulings
 
 -- Full all-variant `IxVM::verify_claim` entrypoint: strictly `verifyClaimRulings`
 -- (zero `partial`, zero project `@[extern]`, zero `assumed` substitutions).
