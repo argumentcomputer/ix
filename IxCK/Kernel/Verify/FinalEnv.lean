@@ -158,7 +158,15 @@ theorem refreshFinalEnvCaps_trie (ctx : FinalEnv md) (limit : Nat) :
       dsimp only
       split
       · rfl
-      · split <;> rfl
+      · by_cases hsame : (boolEqFO (hasNat || natLitSupportedIdx trie limit) hasNat &&
+            boolEqFO (hStr0 || strLitSupportedIdx trie limit) hStr0 &&
+            boolEqFO (hPUnit0 || punitReadyIdx trie limit) hPUnit0 &&
+            boolEqFO (if prim.int then hInt0 || intCtorsSupportedIdx trie limit else false) hInt0 &&
+            boolEqFO (if prim.bitVec then hBool0 || boolCtorsSupportedIdx trie limit else false) hBool0 &&
+            boolEqFO (if prim.str then hToBA0 || strToBASupportedIdx trie limit else false) hToBA0 &&
+            boolEqFO (if prim.str then hDecEq0 || strDecEqSupportedIdx trie limit else false) hDecEq0) = true
+        · rw [if_pos hsame]
+        · rw [if_neg hsame]
 
 theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
     (refreshFinalEnvCaps ctx limit).prim = ctx.prim := by
@@ -176,7 +184,15 @@ theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
       dsimp only
       split
       · rfl
-      · split <;> rfl
+      · by_cases hsame : (boolEqFO (hasNat || natLitSupportedIdx trie limit) hasNat &&
+            boolEqFO (hStr0 || strLitSupportedIdx trie limit) hStr0 &&
+            boolEqFO (hPUnit0 || punitReadyIdx trie limit) hPUnit0 &&
+            boolEqFO (if prim.int then hInt0 || intCtorsSupportedIdx trie limit else false) hInt0 &&
+            boolEqFO (if prim.bitVec then hBool0 || boolCtorsSupportedIdx trie limit else false) hBool0 &&
+            boolEqFO (if prim.str then hToBA0 || strToBASupportedIdx trie limit else false) hToBA0 &&
+            boolEqFO (if prim.str then hDecEq0 || strDecEqSupportedIdx trie limit else false) hDecEq0) = true
+        · rw [if_pos hsame]
+        · rw [if_neg hsame]
 
 theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
