@@ -47,7 +47,8 @@ pub use envelope::{
 pub use multi_stark::cache::CacheMode;
 pub use plonkish::{
   CircuitStatistics, EP1_CACHE_DIR_ENV, EP1_CACHE_MODE_ENV, HopStatistics,
-  MAX_PLONKISH_HOPS, OuterFriParams, PLONKISH_ENVELOPE_VERSION,
+  MAX_PLONKISH_HOPS, OUTER_SHAPE_LIMITS, OuterFriParams,
+  PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION, PLONKISH_ENVELOPE_VERSION,
   PLONKISH_HEADER_LEN, PlonkishCircuitVerifier, PlonkishEnvelope,
   PlonkishHeader, PlonkishOptions, PlonkishShrinkOutput, PlonkishVerifyReport,
   decode_single_claim_bytes, derive_circuit_hop_statistics_with_cache,

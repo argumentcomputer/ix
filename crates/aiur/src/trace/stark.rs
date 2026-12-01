@@ -208,6 +208,7 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
+  fri_parameters: FriParameters,
   segmented_memory: bool,
   gpu_lookup_only: bool,
   committed: bool,
@@ -340,26 +341,28 @@ fn build_system(
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
 > {
-  build_system_with_policy(
+  build_system_with_fri(
     inputs,
     names,
-    parameters,
+    parameters.commitment(),
+    parameters.fri(),
     device,
     LookupGroupPolicy::FftDominance,
   )
 }
 
-fn build_system_with_policy(
+fn build_system_with_fri(
   inputs: Vec<CircuitInputs<Val>>,
   names: &[String],
-  parameters: Parameters,
+  commitment: CommitmentParameters,
+  fri: FriParameters,
   device: Option<i32>,
   lookup_group_policy: LookupGroupPolicy,
 ) -> Result<
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
 > {
-  let max_degree = (1 << parameters.log_blowup) + 1;
+  let max_degree = (1 << commitment.log_blowup) + 1;
   for (input, name) in inputs.iter().zip(names) {
     let user_degree = input.constraints.iter().map(degree).max().unwrap_or(0);
     let lookup_degree = input
@@ -379,8 +382,8 @@ fn build_system_with_policy(
     }
   }
   let config = GoldilocksBlake3V6Config::with_device(
-    parameters.commitment(),
-    parameters.fri(),
+    commitment,
+    fri,
     FriBatching::Tensor,
     device,
   );
@@ -388,7 +391,7 @@ fn build_system_with_policy(
   // Tune lookup group sizes against the configured cost policy within the
   // blowup budget before exposing the system, compiling lookup plans, or
   // exporting keys.
-  let blowup = 1usize << parameters.log_blowup;
+  let blowup = 1usize << commitment.log_blowup;
   let ext_degree =
     multi_stark::system::extension_params::<GoldilocksBlake3V6Config>().degree;
   for circuit in &mut system.circuits {
@@ -397,7 +400,7 @@ fn build_system_with_policy(
       blowup,
       ext_degree,
       false,
-      parameters.num_queries,
+      fri.num_queries,
       lookup_group_policy,
     );
   }
@@ -469,6 +472,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     rom_layout: RomLayout,
   ) -> Result<Self, String> {
     Self::assemble(plan, parameters, true, rom_layout, None, false, true, true)
+  }
+
+  /// Build a CPU batch verification/key-export backend with explicit FRI shape
+  /// parameters (e.g. compact 8-ary normalized roots), enforcing
+  /// [`stark_key::security::check_with_shape`].
+  pub fn for_batch_verification_with_fri(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::assemble_with_fri(
+      plan,
+      commitment,
+      fri,
+      true,
+      RomLayout::Vectorized,
+      None,
+      false,
+      Some(shape),
+      true,
+      LookupGroupPolicy::FftDominance,
+    )
   }
 
   /// Build circuit shapes, widths and lookup groupings without committing
@@ -597,7 +623,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let gpu_lookup_only = device_lookups()?;
     let config = GoldilocksBlake3V6Config::with_device(
       self.parameters.commitment(),
-      self.parameters.fri(),
+      self.fri_parameters,
       FriBatching::Tensor,
       device,
     );
@@ -667,6 +693,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       members: self.members.clone(),
       placements: self.placements.clone(),
       parameters: self.parameters,
+      fri_parameters: self.fri_parameters,
       segmented_memory: self.segmented_memory,
       gpu_lookup_only,
       committed: true,
@@ -688,6 +715,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       }
     }
     Ok(backend)
+  }
+
+  /// [`Self::for_batch_on_device`] with explicit FRI shape parameters (e.g.
+  /// compact 8-ary normalized roots with `max_log_arity = 3` and
+  /// `log_final_poly_len = min(8, min_log - 1)`), enforcing
+  /// [`stark_key::security::check_with_shape`].
+  pub fn for_batch_on_device_with_fri(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::build_with_fri(
+      plan,
+      commitment,
+      fri,
+      true,
+      RomLayout::Vectorized,
+      device,
+      Some(shape),
+      LookupGroupPolicy::FftDominance,
+    )
   }
 
   /// [`Self::new`] without the security floor, for tests whose toy parameters
@@ -796,11 +846,34 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     floor: bool,
     lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
+    Self::build_with_fri(
+      plan,
+      parameters.commitment(),
+      parameters.fri(),
+      segmented_memory,
+      rom_layout,
+      device,
+      floor.then_some(stark_key::security::ShapeLimits::BINARY),
+      lookup_group_policy,
+    )
+  }
+
+  fn build_with_fri(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    floor: Option<stark_key::security::ShapeLimits>,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     let gpu_lookup_only = device_lookups()?;
     #[allow(unused_mut)]
-    let mut backend = Self::assemble_with_policy(
+    let mut backend = Self::assemble_with_fri(
       plan,
-      parameters,
+      commitment,
+      fri,
       segmented_memory,
       rom_layout,
       device,
@@ -874,16 +947,49 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     commit: bool,
     lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
-    if floor {
-      parameters.check()?;
-    } else if !stark_key::security::LOG_BLOWUP_RANGE
-      .contains(&parameters.log_blowup)
-      || parameters.num_queries == 0
+    Self::assemble_with_fri(
+      plan,
+      parameters.commitment(),
+      parameters.fri(),
+      segmented_memory,
+      rom_layout,
+      device,
+      gpu_lookup_only,
+      floor.then_some(stark_key::security::ShapeLimits::BINARY),
+      commit,
+      lookup_group_policy,
+    )
+  }
+
+  fn assemble_with_fri(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    gpu_lookup_only: bool,
+    floor: Option<stark_key::security::ShapeLimits>,
+    commit: bool,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    if let Some(shape) = floor {
+      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+    } else if commitment.cap_height != 0
+      || !stark_key::security::LOG_BLOWUP_RANGE.contains(&commitment.log_blowup)
+      || fri.num_queries == 0
     {
       return Err(
-        "expected log_blowup in 1..=4 and positive num_queries".into(),
+        "expected cap_height 0, log_blowup in 1..=4 and positive num_queries"
+          .into(),
       );
     }
+    let parameters = Parameters {
+      log_blowup: commitment.log_blowup,
+      num_queries: fri.num_queries,
+      commit_proof_of_work_bits: fri.commit_proof_of_work_bits,
+      query_proof_of_work_bits: fri.query_proof_of_work_bits,
+    };
     if device.is_some_and(|d| d < 0) {
       return Err("negative CUDA device".into());
     }
@@ -914,17 +1020,18 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )?;
     rom.append_circuits(&mut inputs, &mut names, segmented_memory)?;
     let (system, key) = if commit {
-      build_system_with_policy(
+      build_system_with_fri(
         inputs,
         &names,
-        parameters,
+        commitment,
+        fri,
         device,
         lookup_group_policy,
       )?
     } else {
       let config = GoldilocksBlake3V6Config::with_device(
-        parameters.commitment(),
-        parameters.fri(),
+        commitment,
+        fri,
         FriBatching::Tensor,
         device,
       );
@@ -991,6 +1098,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       members,
       placements,
       parameters,
+      fri_parameters: fri,
       segmented_memory,
       gpu_lookup_only,
       committed: commit,

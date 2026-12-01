@@ -171,8 +171,14 @@ pub struct VerifyingKey {
 }
 impl Clone for VerifyingKey {
   fn clone(&self) -> Self {
-    // Already accepted, possibly through the test-only waiver.
-    Self::decode(&self.to_bytes(), false).expect("valid VerifyingKey")
+    // Already accepted, possibly through the test-only waiver or multi-arity
+    // compact-root shape limits.
+    let bounds = stark_key::security::ShapeLimits {
+      max_log_arity: self.fp.max_log_arity,
+      max_log_final_poly_len: self.fp.log_final_poly_len,
+    };
+    Self::decode_with_bounds(&self.to_bytes(), None, bounds)
+      .expect("valid VerifyingKey")
   }
 }
 impl std::fmt::Debug for VerifyingKey {
@@ -186,25 +192,47 @@ impl VerifyingKey {
   /// Decode a key, rejecting parameters this adapter does not produce or
   /// that are below the security floor ([`stark_key::security`]).
   pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-    Self::decode(bytes, true)
+    Self::decode_with_bounds(
+      bytes,
+      Some(stark_key::security::ShapeLimits::BINARY),
+      stark_key::security::ShapeLimits::BINARY,
+    )
+  }
+  /// Decode a key under an explicit FRI shape limit (e.g. compact 8-ary
+  /// normalized roots with `max_log_arity <= 3` and `log_final_poly_len <= 8`),
+  /// enforcing the Protocol v6 128-bit security floor
+  /// ([`stark_key::security::check_with_shape`]).
+  pub fn from_bytes_with_shape(
+    bytes: &[u8],
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::decode_with_bounds(bytes, Some(shape), shape)
   }
   /// [`Self::from_bytes`] without the security floor, for tests whose toy
   /// keys keep recursive verifier circuits small. A verifier must never trust
   /// a key decoded this way.
   #[doc(hidden)]
   pub fn from_bytes_below_floor(bytes: &[u8]) -> Result<Self, String> {
-    Self::decode(bytes, false)
+    Self::decode_with_bounds(
+      bytes,
+      None,
+      stark_key::security::ShapeLimits::BINARY,
+    )
   }
-  fn decode(bytes: &[u8], floor: bool) -> Result<Self, String> {
-    let (system, cp, fp) = if floor {
-      stark_key::from_bytes(bytes)?
-    } else {
-      stark_key::from_bytes_below_floor(bytes)?
+  fn decode_with_bounds(
+    bytes: &[u8],
+    floor: Option<stark_key::security::ShapeLimits>,
+    bounds: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    let (system, cp, fp) = match floor {
+      Some(shape) => stark_key::from_bytes_with_shape(bytes, shape)?,
+      None => stark_key::from_bytes_below_floor(bytes)?,
     };
     if cp.cap_height != 0
       || !stark_key::security::LOG_BLOWUP_RANGE.contains(&cp.log_blowup)
-      || fp.log_final_poly_len != 0
-      || fp.max_log_arity != 1
+      || fp.log_final_poly_len > bounds.max_log_final_poly_len
+      || fp.max_log_arity == 0
+      || fp.max_log_arity > bounds.max_log_arity
       || fp.num_queries == 0
     {
       return Err("unsupported Aiur proving parameters".into());
@@ -970,7 +998,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     stark_key::try_to_bytes_named(
       &self.system,
       self.parameters.commitment(),
-      self.parameters.fri(),
+      self.fri_parameters,
       Some(&self.names),
     )
   }

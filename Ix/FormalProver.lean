@@ -333,6 +333,19 @@ first and the normalized proof after; returns the raw normalized proof. -/
 opaque normalizeRoot (ixvm aggr : @& System) (config : @& NormalizeConfig)
   (layout claim proof : @& ByteArray) : IO ByteArray
 
+/-- Like `normalizeRoot`, proving the single-shard all-active wrap under compact
+8-ary FRI (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`), cutting
+Endpoint 1 Hop-1 verifier rows ~25×. Returns `(compactVk, rawNormalizedProof)`. -/
+@[extern "rs_formal_normalize_root_compact"]
+opaque normalizeRootCompact (ixvm aggr : @& System) (config : @& NormalizeConfig)
+  (layout claim proof : @& ByteArray) : IO (ByteArray × ByteArray)
+
+/-- Derive the trusted compact 8-ary normalized-root verifying key bytes
+(`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`) for `aggr` and `layout`
+on CPU without any proof or CUDA context. -/
+@[extern "rs_formal_compact_root_vk"]
+opaque compactRootVk (aggr : @& System) (layout : @& ByteArray) : IO ByteArray
+
 end Ix.FormalProver
 
 end

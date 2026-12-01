@@ -986,17 +986,31 @@ pub type Decoded = (System<AiurConfig>, CommitmentParameters, FriParameters);
 /// every byte is consumed and that the parameters meet the security floor
 /// ([`security::check`]).
 pub fn from_bytes(bytes: &[u8]) -> Result<Decoded, String> {
-  decode(bytes, true)
+  decode(bytes, Some(security::ShapeLimits::BINARY))
+}
+
+/// Deserialize a `System<AiurConfig>` from [`to_bytes`] output, enforcing the
+/// Protocol v6 128-bit security floor under an explicit FRI shape limit
+/// ([`security::check_with_shape`]), such as compact 8-ary normalized roots
+/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
+pub fn from_bytes_with_shape(
+  bytes: &[u8],
+  shape: security::ShapeLimits,
+) -> Result<Decoded, String> {
+  decode(bytes, Some(shape))
 }
 
 /// [`from_bytes`] without the security floor, for tests whose toy keys keep
 /// recursive circuits small. A verifier must never trust a key decoded this way.
 #[doc(hidden)]
 pub fn from_bytes_below_floor(bytes: &[u8]) -> Result<Decoded, String> {
-  decode(bytes, false)
+  decode(bytes, None)
 }
 
-fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
+fn decode(
+  bytes: &[u8],
+  floor: Option<security::ShapeLimits>,
+) -> Result<Decoded, String> {
   let mut r = Seg { buf: bytes, pos: 0 };
   let protocol_version = r.u16()?;
   if protocol_version != PROTOCOL_VERSION {
@@ -1029,8 +1043,8 @@ fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
   };
-  if floor {
-    security::check(&commitment_parameters, &fri_parameters)?;
+  if let Some(shape) = floor {
+    security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
   } else {
     // The waiver lifts the security floor only. Proof-of-work counts above
     // the cap would abort the verifier's grinding check (`sample_bits`), and

@@ -2386,12 +2386,118 @@ pub fn aggregate_catalog(
   store_address(root.trim())
 }
 
+/// Environment variable enabling compact 8-ary root normalization
+/// (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`).
+pub const COMPACT_ROOT_ENV: &str = "IX_COMPACT_ROOT";
+
+/// FRI shape limits admitted for real compact 8-ary normalized aggregate roots
+/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
+pub const COMPACT_ROOT_SHAPE_LIMITS: stark_key::security::ShapeLimits =
+  stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+
+/// Compact 8-ary normalized root parameters (`lb=4, q=58, qpow=28, mla=3`,
+/// `lfp = min(8, min_log - 1)`): 141.39b finite-`m` Johnson, 80.90b provable
+/// unique-decoding, 260b conjectured. Cuts Endpoint 1 Hop-1 verifier rows ~25×
+/// compared to binary `Parameters::DEFAULT` (`lb=2, q=128, qpow=20, mla=1, lfp=0`).
+pub fn compact_root_parameters(
+  log_heights: &[u8],
+) -> Result<
+  (
+    multi_stark::types::CommitmentParameters,
+    multi_stark::types::FriParameters,
+  ),
+  String,
+> {
+  let min_log = log_heights
+    .iter()
+    .copied()
+    .min()
+    .ok_or("empty fixed root log_heights")?;
+  if min_log == 0 {
+    return Err("fixed root log_heights must be positive".into());
+  }
+  let log_final_poly_len = COMPACT_ROOT_SHAPE_LIMITS
+    .max_log_final_poly_len
+    .min(usize::from(min_log).saturating_sub(1));
+  let cp =
+    multi_stark::types::CommitmentParameters { log_blowup: 4, cap_height: 0 };
+  let fp = multi_stark::types::FriParameters {
+    log_final_poly_len,
+    max_log_arity: COMPACT_ROOT_SHAPE_LIMITS.max_log_arity,
+    num_queries: 58,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 28,
+  };
+  stark_key::security::check_with_shape(&cp, &fp, COMPACT_ROOT_SHAPE_LIMITS)?;
+  Ok((cp, fp))
+}
+
+/// Derive the trusted compact 8-ary normalized-root verifying key bytes
+/// (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`) for `aggr` on CPU
+/// without any proof or CUDA context.
+pub fn compact_root_verifying_key(
+  aggr: &System,
+  log_heights: &[u8],
+) -> Result<Vec<u8>, String> {
+  let (cp, fp) = compact_root_parameters(log_heights)?;
+  let plan = aggr.program().plan()?;
+  let verifier = aiur::trace::stark::Backend::for_batch_verification_with_fri(
+    plan,
+    cp,
+    fp,
+    COMPACT_ROOT_SHAPE_LIMITS,
+  )?;
+  verifier.verifying_key_bytes()
+}
+
+/// Output of [`normalize_root_compact`]: the compact 8-ary verifying key bytes
+/// (`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`) and the raw
+/// single-shard normalized `BatchProof` bytes verified under that key.
+pub struct NormalizedCompactRoot {
+  pub verifying_key: Vec<u8>,
+  pub proof: Vec<u8>,
+}
+
 /// `ix compress` normalization of a formal aggregate root, as configured.
 pub struct NormalizeConfig {
   /// The CUDA device to prove on; `None` proves on the CPU.
   pub device: Option<i32>,
   /// Planner options; the layout comes from the normalization's heights.
   pub options: Options,
+}
+
+fn execute_root_wrap(
+  backend: &Formal,
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<(Vec<u64>, Vec<Element>, Execution<Field>), String> {
+  let root = backend.decode_proof(proof)?;
+  if root.kind != ChildKind::Aggr {
+    return Err("normalization wraps an aggregate proof".into());
+  }
+  let outer = backend.outer_claim(ChildKind::Aggr, claim);
+  backend
+    .verify(ChildKind::Aggr, &outer, &root)
+    .map_err(|e| format!("aggregate root: {e}"))?;
+  let claims = backend.claims_bytes(&outer);
+  let streams = streams::wrap(
+    backend.keys(),
+    aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
+    Transport { kind: ChildKind::Aggr, proof: &root.raw, claims: &claims },
+  );
+  let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+  let reservation = pool
+    .try_admit()
+    .map_err(|e| format!("record admission: {e:?}"))?
+    .ok_or("record pool refused admission")?;
+  let (args, record) = backend
+    .execute_streams(&streams, &backend.public_input(claim), &reservation)
+    .map_err(String::from)?;
+  drop(streams);
+  Ok((outer, args, record))
 }
 
 /// Wrap the aggregate root `proof` (an encoded `IXAGGR2` proof) of `claim`
@@ -2413,31 +2519,9 @@ pub fn normalize_root(
   options.fixed_log_heights = Some(log_heights.to_vec());
   let backend = Formal::new(ixvm, aggr, 1, config.device, options)?
     .with_eager_prover(ChildKind::Aggr);
-  let root = backend.decode_proof(proof)?;
-  if root.kind != ChildKind::Aggr {
-    return Err("normalization wraps an aggregate proof".into());
-  }
-  let outer = backend.outer_claim(ChildKind::Aggr, claim);
-  backend
-    .verify(ChildKind::Aggr, &outer, &root)
-    .map_err(|e| format!("aggregate root: {e}"))?;
   // Start background Aggr prover initialization before CPU stream execution.
   let lanes = backend.lanes(1)?;
-  let claims = backend.claims_bytes(&outer);
-  let streams = streams::wrap(
-    backend.keys(),
-    aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
-    Transport { kind: ChildKind::Aggr, proof: &root.raw, claims: &claims },
-  );
-  let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
-  let reservation = pool
-    .try_admit()
-    .map_err(|e| format!("record admission: {e:?}"))?
-    .ok_or("record pool refused admission")?;
-  let (args, record) = backend
-    .execute_streams(&streams, &backend.public_input(claim), &reservation)
-    .map_err(String::from)?;
-  drop(streams);
+  let (outer, args, record) = execute_root_wrap(&backend, claim, proof)?;
   let normalized = backend.prove_record(
     &lanes[0],
     ChildKind::Aggr,
@@ -2457,6 +2541,106 @@ pub fn normalize_root(
     ));
   }
   Ok(normalized.raw.to_vec())
+}
+
+/// Like [`normalize_root`], but proves the single-shard all-active wrap under
+/// compact 8-ary FRI parameters (`lb=4, q=58, qpow=28, mla=3`,
+/// `lfp=min(8, min_log - 1)`), cutting Endpoint 1 Hop-1 verifier rows ~25×.
+///
+/// The input `proof` is verified against standard `aggr` (`Parameters::DEFAULT`)
+/// and wrapped by `MultiStark::ix_aggr` under the exact same `allowed` and
+/// `claim` public inputs; only the outer normalization proof uses compact
+/// 8-ary FRI.
+pub fn normalize_root_compact(
+  config: &NormalizeConfig,
+  ixvm: &System,
+  aggr: &System,
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<NormalizedCompactRoot, String> {
+  let (cp, fp) = compact_root_parameters(log_heights)?;
+  let mut options = config.options.clone();
+  options.fixed_log_heights = Some(log_heights.to_vec());
+  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?;
+  let (outer, args, record) = execute_root_wrap(&backend, claim, proof)?;
+
+  let plan = aggr.program().plan()?;
+  let compact_prover = aiur::trace::stark::Backend::for_batch_on_device_with_fri(
+    plan,
+    cp,
+    fp,
+    COMPACT_ROOT_SHAPE_LIMITS,
+    config.device,
+  )?;
+  let verifying_key = compact_prover.verifying_key_bytes()?;
+  let compact_claim: Vec<u64> = compact_prover
+    .claim(AGGR_ENTRY, &args, &[])?
+    .iter()
+    .map(PrimeField64::as_canonical_u64)
+    .collect();
+  if compact_claim != outer {
+    return Err("compact root prover outer claim mismatch".into());
+  }
+
+  let threads = backend.threads_per_prover;
+  let thread_pool = rayon::ThreadPoolBuilder::new()
+    .num_threads(threads)
+    .build()
+    .map_err(|e| e.to_string())?;
+  let feed = ShardFeed::new(threads)?;
+  let workspace = config
+    .options
+    .max_ram_bytes
+    .and_then(|b| usize::try_from(b).ok())
+    .unwrap_or(backend.workspace);
+  let mut prove_options = backend.options.clone();
+  prove_options.device = config.device;
+  prove_options.single_shard = false;
+  prove_options.max_ram_bytes = Some(workspace as u64);
+  let prepared = thread_pool
+    .install(|| {
+      prepare_host_with(
+        &compact_prover,
+        record,
+        AGGR_ENTRY,
+        &args,
+        &prove_options,
+        None,
+      )
+    })
+    .map_err(String::from)?;
+  let normalized = prove_prepared_with(
+    &compact_prover,
+    &thread_pool,
+    &feed,
+    "compact-root",
+    &prepared,
+    &[],
+    &prove_options,
+    false,
+    workspace,
+  )?;
+  compact_prover
+    .verify_normalized(AGGR_ENTRY, &args, &[], &normalized)
+    .map_err(|e| format!("compact normalized root: {e}"))?;
+  if normalized.proofs.len() != 1 {
+    return Err(format!(
+      "the compact normalized root has {} trace shards, not one",
+      normalized.proofs.len()
+    ));
+  }
+  let raw = normalized.to_bytes().map_err(|e| e.to_string())?;
+  eprintln!(
+    "[normalize] compact 8-ary root: lb={} q={} qpow={} mla={} lfp={} ({} bytes)",
+    cp.log_blowup,
+    fp.num_queries,
+    fp.query_proof_of_work_bits,
+    fp.max_log_arity,
+    fp.log_final_poly_len,
+    raw.len(),
+  );
+  Ok(NormalizedCompactRoot { verifying_key, proof: raw })
 }
 
 #[cfg(test)]
@@ -2700,5 +2884,139 @@ mod tests {
       DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
         .unwrap();
     drop(dropped);
+  }
+
+  #[test]
+  fn compact_root_parameters_and_8ary_normalized_proof_roundtrip() {
+    assert!(compact_root_parameters(&[]).is_err());
+    assert!(compact_root_parameters(&[0, 5]).is_err());
+    for (logs, expected_lfp) in [
+      (&[1u8][..], 0usize),
+      (&[2, 5][..], 1),
+      (&[5, 10][..], 4),
+      (&[9, 16][..], 8),
+      (&[12, 20][..], 8),
+    ] {
+      let (cp, fp) = compact_root_parameters(logs).unwrap();
+      assert_eq!(cp.log_blowup, 4);
+      assert_eq!(cp.cap_height, 0);
+      assert_eq!(fp.num_queries, 58);
+      assert_eq!(fp.commit_proof_of_work_bits, 0);
+      assert_eq!(fp.query_proof_of_work_bits, 28);
+      assert_eq!(fp.max_log_arity, 3);
+      assert_eq!(fp.log_final_poly_len, expected_lfp);
+    }
+
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let std_vk =
+      aiur::trace::stark::VerifyingKey::from_bytes(grouping.key()).unwrap();
+    let logs: Vec<u8> = std_vk
+      .system()
+      .circuits
+      .iter()
+      .map(|c| {
+        if c.preprocessed_height != 0 {
+          u8::try_from(c.preprocessed_height.ilog2()).unwrap()
+        } else {
+          5
+        }
+      })
+      .collect();
+    let (cp, fp) = compact_root_parameters(&logs).unwrap();
+    let derived_vk = compact_root_verifying_key(&grouping, &logs).unwrap();
+    // Default binary decoder must reject multi-arity compact-root keys fail-closed.
+    assert!(aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err());
+    let parsed_vk = aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
+      &derived_vk,
+      COMPACT_ROOT_SHAPE_LIMITS,
+    )
+    .unwrap();
+    let parsed_cp = parsed_vk.commitment_parameters();
+    assert_eq!(parsed_cp.log_blowup, cp.log_blowup);
+    assert_eq!(parsed_cp.cap_height, cp.cap_height);
+    let parsed_fp = parsed_vk.fri_parameters();
+    assert_eq!(parsed_fp.log_final_poly_len, fp.log_final_poly_len);
+    assert_eq!(parsed_fp.max_log_arity, fp.max_log_arity);
+    assert_eq!(parsed_fp.num_queries, fp.num_queries);
+    assert_eq!(
+      parsed_fp.commit_proof_of_work_bits,
+      fp.commit_proof_of_work_bits
+    );
+    assert_eq!(parsed_fp.query_proof_of_work_bits, fp.query_proof_of_work_bits);
+    assert_eq!(parsed_vk.clone().to_bytes(), derived_vk);
+
+    // Prove a real single-shard all-active 8-ary compact root on `grouping.ixa`
+    // and verify it through both the prover and the decoded VerifyingKey.
+    let plan = grouping.program().plan().unwrap();
+    let compact_prover =
+      aiur::trace::stark::Backend::for_batch_on_device_with_fri(
+        plan,
+        cp,
+        fp,
+        COMPACT_ROOT_SHAPE_LIMITS,
+        None,
+      )
+      .unwrap();
+    assert_eq!(compact_prover.verifying_key_bytes().unwrap(), derived_vk);
+
+    let checked = grouping.program().checked();
+    let decoded_args = checked.field().decode(&[3]).unwrap();
+    let channels = default_ixcc_hints(checked.field()).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+    let res = record_pool.try_admit().unwrap().unwrap();
+    let (record, _) = grouping.program().executor().execute(
+      &hints,
+      "Grouped::run",
+      decoded_args.clone(),
+      &res,
+    );
+    let record = record.unwrap();
+    let output = record.output.clone();
+    let public_args = grouping
+      .program()
+      .plan()
+      .unwrap()
+      .public_args(&record, "Grouped::run", &decoded_args)
+      .unwrap();
+    let prove_options = Options {
+      fixed_log_heights: Some(logs.clone()),
+      max_ram_bytes: Some(2 << 30),
+      ..Options::default()
+    };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let feed = ShardFeed::new(2).unwrap();
+    let prepared = pool
+      .install(|| {
+        prepare_host_with(
+          &compact_prover,
+          record,
+          "Grouped::run",
+          &public_args,
+          &prove_options,
+          None,
+        )
+      })
+      .unwrap();
+    let proof = prove_prepared_with(
+      &compact_prover,
+      &pool,
+      &feed,
+      "compact-root-test",
+      &prepared,
+      &output,
+      &prove_options,
+      false,
+      2 << 30,
+    )
+    .unwrap();
+    assert_eq!(proof.proofs.len(), 1);
+    assert_eq!(proof.preamble.headers[0].log_degrees, logs);
+    compact_prover
+      .verify_normalized("Grouped::run", &public_args, &output, &proof)
+      .unwrap();
+    let claim =
+      compact_prover.claim("Grouped::run", &public_args, &output).unwrap();
+    parsed_vk.verify_normalized(&[claim], &proof).unwrap();
   }
 }

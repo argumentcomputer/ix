@@ -57,9 +57,15 @@ use stark_key::security::{
 };
 use std::{path::Path, time::Instant};
 
-/// Plonkish `IXSTARK6\0` envelope schema version (`v2` distinguishes Plonkish
-/// compact envelopes from `v1` Aiur `.ixa` envelopes).
+/// Plonkish `IXSTARK6\0` envelope schema version (`v2` = `B3_All` Plonkish
+/// compact envelopes, distinguishing them from `v1` Aiur `.ixa` envelopes).
 pub const PLONKISH_ENVELOPE_VERSION: u16 = 2;
+
+/// Plonkish `IXSTARK6\0` envelope schema version for native 16-row `Blake3Air`
+/// (`blake3_air = true`), allowing independent verifiers (`ix verify`) to
+/// select the verifier lowering backend deterministically without re-deriving
+/// both `B3_All` and `Blake3Air`.
+pub const PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION: u16 = 3;
 
 /// Maximum number of recursive Plonkish hops permitted in an `IXSTARK6\0` v2
 /// envelope (`1` direct hop for small roots, up to `4` automatic hops for
@@ -1638,6 +1644,7 @@ fn compute_plonkish_vk_digest(
   mode: ShrinkMode,
   params: OuterFriParams,
   compact_encoding: bool,
+  blake3_air: bool,
   hops: u8,
   zk_randomizer_width: usize,
   min_log_degree: usize,
@@ -1645,8 +1652,13 @@ fn compute_plonkish_vk_digest(
   preprocessed_roots: Option<&[[u8; 32]]>,
   schema: &ClaimSchema,
 ) -> Result<[u8; 32], String> {
+  let version = if blake3_air {
+    PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION
+  } else {
+    PLONKISH_ENVELOPE_VERSION
+  };
   let mut hasher = blake3::Hasher::new_derive_key(PLONKISH_VK_CONTEXT);
-  hasher.update(&PLONKISH_ENVELOPE_VERSION.to_le_bytes());
+  hasher.update(&version.to_le_bytes());
   hasher.update(&PROTOCOL_VERSION.to_le_bytes());
   hasher.update(&EXTENSION_DEGREE.to_le_bytes());
   hasher.update(&[mode.tag(), FRI_BATCHING_TENSOR]);
@@ -1685,12 +1697,14 @@ fn compute_plonkish_vk_digest(
   Ok(*hasher.finalize().as_bytes())
 }
 
-/// Parsed header of a Plonkish `IXSTARK6\0` v2 envelope.
+/// Parsed header of a Plonkish `IXSTARK6\0` v2 (`B3_All`) or v3 (`Blake3Air`)
+/// envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlonkishHeader {
   pub mode: ShrinkMode,
   pub params: OuterFriParams,
   pub compact_encoding: bool,
+  pub blake3_air: bool,
   pub hops: u8,
   pub zk_randomizer_width: u16,
   pub min_log_degree: u16,
@@ -1698,6 +1712,17 @@ pub struct PlonkishHeader {
   pub inner_vk_digest: [u8; 32],
   pub claim_digest: [u8; 32],
   pub proof_len: u64,
+}
+
+impl PlonkishHeader {
+  /// Wire envelope schema version (`2` for `B3_All`, `3` for `Blake3Air`).
+  pub const fn envelope_version(self) -> u16 {
+    if self.blake3_air {
+      PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION
+    } else {
+      PLONKISH_ENVELOPE_VERSION
+    }
+  }
 }
 
 /// Verified metadata and honest trust/ZK posture for a Plonkish `IXSTARK6\0` v2
@@ -1761,7 +1786,7 @@ impl PlonkishVerifyReport {
        \x20 Outer VK  : {svk} (derived by the verifier)\n\
        \x20 Inner VK  : {ivk}\n\
        \x20 Claim     : {claim}\n\
-       \x20 Proof     : {env} bytes ({raw} B payload, codec={codec}, hops={hops}) | verified in {ms:.2} ms",
+       \x20 Proof     : {env} bytes ({raw} B payload, codec={codec}, hash={hash}, hops={hops}) | verified in {ms:.2} ms",
       flag = self.header.mode.cli_flag(),
       proto = self.header.mode.protocol_name(),
       c = self.outer_circuits,
@@ -1779,6 +1804,7 @@ impl PlonkishVerifyReport {
       raw = self.proof_bytes,
       codec =
         if self.header.compact_encoding { "compact-v1" } else { "bincode" },
+      hash = if self.header.blake3_air { "blake3-air" } else { "b3-all" },
       hops = self.header.hops,
       ms = self.verify_ms,
     )
@@ -1829,7 +1855,7 @@ impl PlonkishEnvelope {
     let mut out =
       Vec::with_capacity(PLONKISH_HEADER_LEN + self.proof_bytes.len());
     out.extend_from_slice(ENVELOPE_MAGIC);
-    out.extend_from_slice(&PLONKISH_ENVELOPE_VERSION.to_le_bytes());
+    out.extend_from_slice(&self.header.envelope_version().to_le_bytes());
     out.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
     out.extend_from_slice(&EXTENSION_DEGREE.to_le_bytes());
     out.push(self.header.mode.tag());
@@ -1872,11 +1898,15 @@ impl PlonkishEnvelope {
     }
     let mut pos = ENVELOPE_MAGIC.len();
     let version = read_u16_le(bytes, &mut pos)?;
-    if version != PLONKISH_ENVELOPE_VERSION {
-      return Err(format!(
-        "unsupported Plonkish envelope version {version} (expected {PLONKISH_ENVELOPE_VERSION})"
-      ));
-    }
+    let blake3_air = match version {
+      PLONKISH_ENVELOPE_VERSION => false,
+      PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION => true,
+      _ => {
+        return Err(format!(
+          "unsupported Plonkish envelope version {version} (expected {PLONKISH_ENVELOPE_VERSION} or {PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION})"
+        ));
+      },
+    };
     let protocol_version = read_u16_le(bytes, &mut pos)?;
     if protocol_version != PROTOCOL_VERSION {
       return Err(format!(
@@ -1980,6 +2010,7 @@ impl PlonkishEnvelope {
         mode,
         params,
         compact_encoding,
+        blake3_air,
         hops,
         zk_randomizer_width,
         min_log_degree,
@@ -2344,6 +2375,7 @@ fn prove_lowered_plonkish(
     mode,
     params,
     options.compact_encoding,
+    options.blake3_air,
     hops,
     usize::from(rw),
     usize::from(mld),
@@ -2368,6 +2400,7 @@ fn prove_lowered_plonkish(
       mode,
       params,
       compact_encoding: options.compact_encoding,
+      blake3_air: options.blake3_air,
       hops,
       zk_randomizer_width: rw,
       min_log_degree: mld,
@@ -2384,6 +2417,7 @@ fn prove_lowered_plonkish(
     mode,
     params,
     compact_encoding: options.compact_encoding,
+    blake3_air: options.blake3_air,
     hops,
     vk_digest,
     schema,
@@ -2451,11 +2485,13 @@ pub fn prove_plonkish_circuit(
   )
 }
 
-/// Independent verifier for a Plonkish-shrunk `IXSTARK6\0` v2 envelope.
+/// Independent verifier for a Plonkish-shrunk `IXSTARK6\0` v2 (`B3_All`) or v3
+/// (`Blake3Air`) envelope.
 pub struct PlonkishCircuitVerifier {
   mode: ShrinkMode,
   params: OuterFriParams,
   compact_encoding: bool,
+  blake3_air: bool,
   hops: u8,
   vk_digest: [u8; 32],
   schema: ClaimSchema,
@@ -2486,6 +2522,7 @@ impl PlonkishCircuitVerifier {
       mode,
       params,
       options.compact_encoding,
+      options.blake3_air,
       hops,
       usize::from(rw),
       usize::from(mld),
@@ -2497,6 +2534,7 @@ impl PlonkishCircuitVerifier {
       mode,
       params,
       compact_encoding: options.compact_encoding,
+      blake3_air: options.blake3_air,
       hops,
       vk_digest,
       schema,
@@ -2776,8 +2814,11 @@ impl PlonkishCircuitVerifier {
         self.params, h.params
       ));
     }
-    if h.compact_encoding != self.compact_encoding || h.hops != self.hops {
-      return Err("envelope encoding/hops mismatch with verifier".into());
+    if h.compact_encoding != self.compact_encoding
+      || h.blake3_air != self.blake3_air
+      || h.hops != self.hops
+    {
+      return Err("envelope encoding/backend/hops mismatch with verifier".into());
     }
     if h.shrinker_vk_digest != self.vk_digest {
       return Err("shrinker VK digest mismatch".into());
@@ -3825,6 +3866,7 @@ mod tests {
         mode,
         params,
         compact_encoding: true,
+        blake3_air: false,
         hops: 1,
         zk_randomizer_width: rw,
         min_log_degree: mld,
@@ -3847,16 +3889,25 @@ mod tests {
       let parsed = PlonkishEnvelope::from_bytes(&good).unwrap();
       assert_eq!(parsed.header.mode, mode);
       assert_eq!(parsed.header.params, params);
+      assert!(!parsed.header.blake3_air);
       assert_eq!(parsed.to_bytes().unwrap(), good);
       assert_eq!(peek_plonkish_header(&good).unwrap(), parsed.header);
+
+      // v3 Blake3Air envelope roundtrips cleanly with blake3_air = true
+      let mut good_v3 = good.clone();
+      good_v3[9..11]
+        .copy_from_slice(&PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION.to_le_bytes());
+      let parsed_v3 = PlonkishEnvelope::from_bytes(&good_v3).unwrap();
+      assert!(parsed_v3.header.blake3_air);
+      assert_eq!(parsed_v3.to_bytes().unwrap(), good_v3);
 
       // Bad magic
       let mut bad = good.clone();
       bad[7] = b'5';
       assert!(peek_plonkish_header(&bad).is_err());
 
-      // Bad envelope version (v1 Aiur or v3 unknown)
-      for v in [1u16, 3u16] {
+      // Bad envelope version (v1 Aiur or v4 unknown)
+      for v in [1u16, 4u16] {
         let mut bad = good.clone();
         bad[9..11].copy_from_slice(&v.to_le_bytes());
         assert!(peek_plonkish_header(&bad).is_err());
@@ -4009,6 +4060,7 @@ mod tests {
       mode,
       params,
       compact_encoding: true,
+      blake3_air: false,
       hops: 1,
       zk_randomizer_width: 0,
       min_log_degree: 0,
@@ -4473,6 +4525,7 @@ mod tests {
         mode: ShrinkMode::Stark128Zk,
         params,
         compact_encoding: true,
+        blake3_air: false,
         hops: 1,
         zk_randomizer_width: 4,
         min_log_degree: u16::try_from(

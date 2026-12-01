@@ -149,7 +149,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let claim_bytes = std::fs::read(root_dir.join("root-claims.bin"))?;
     let layout_bytes = std::fs::read(&layout_path)?;
 
-    let inner_key = VerifyingKey::from_bytes(&vk_bytes)?;
+    let inner_key = VerifyingKey::from_bytes_with_shape(
+      &vk_bytes,
+      stark_shrinker::OUTER_SHAPE_LIMITS,
+    )?;
     let layout = FixedRoot::from_bytes(&layout_bytes)?;
     let inner_proof = AiurBatchProof::from_bytes(&proof_bytes)?;
     let claim_vals = decode_single_claim_bytes(&claim_bytes)?;
