@@ -54,7 +54,7 @@ fn validate(
   proof: &Proof<GoldilocksBlake3V6Config>,
 ) -> Result<(), String> {
   let matrices = shape.widths[0].len();
-  let rounds = usize::from(shape.log_trace);
+  let rounds = shape.fri_rounds();
   let p = &proof.opening_proof;
   if proof.active != shape.active
     || proof.log_degrees != shape.log_degrees
@@ -62,7 +62,7 @@ fn validate(
     || p.commit_phase_commits.len() != rounds
     || p.commit_phase_openings.len() != rounds
     || p.commit_pow_witnesses.len() != rounds
-    || p.final_poly.len() != 1
+    || p.final_poly.len() != shape.final_poly_len()
     || p.input_openings.len() != 4
     || proof.stage_1_opened_values.len() != matrices
     || proof.stage_2_opened_values.len() != matrices
@@ -109,12 +109,18 @@ fn validate(
       }
     }
   }
-  for opening in &p.commit_phase_openings {
-    if opening.log_arity != 1
+  for (opening, &expected_log_arity) in
+    p.commit_phase_openings.iter().zip(&shape.fri_log_arities)
+  {
+    let expected_siblings = (1usize << expected_log_arity) - 1;
+    if usize::from(opening.log_arity) != expected_log_arity
       || opening.sibling_values.len() != shape.queries
-      || opening.sibling_values.iter().any(|row| row.len() != 1)
+      || opening
+        .sibling_values
+        .iter()
+        .any(|row| row.len() != expected_siblings)
     {
-      return Err("binary FRI opening shape mismatch".into());
+      return Err("FRI opening shape mismatch".into());
     }
   }
   Ok(())
@@ -141,6 +147,50 @@ fn hash_fields(values: impl IntoIterator<Item = Val>) -> Digest {
     .flat_map(|v| v.as_canonical_u64().to_le_bytes())
     .collect();
   Blake3Domain::MerkleLeaf.hash_bytes(&bytes)
+}
+
+fn fold_fri_group_native(
+  mut cur: Vec<ExtVal3>,
+  cur_log_height: usize,
+  log_arity: usize,
+  group_index: usize,
+  beta: ExtVal3,
+) -> ExtVal3 {
+  let log_folded_height = cur_log_height - log_arity;
+  let rev_group = if log_folded_height == 0 {
+    0u64
+  } else {
+    u64::try_from(reverse_bits_len(group_index, log_folded_height)).unwrap()
+  };
+  let mut inv_s_pow =
+    Val::two_adic_generator(cur_log_height).inverse().exp_u64(rev_group);
+  let mut beta_step = beta;
+  let half_val = Val::ONE.halve();
+  for step in 0..log_arity {
+    let rem = log_arity - step;
+    let half = 1usize << (rem - 1);
+    let omega_inv = Val::two_adic_generator(rem).inverse();
+    let beta_scaled = beta_step * inv_s_pow;
+    let mut next = Vec::with_capacity(half);
+    for j in 0..half {
+      let lo = cur[2 * j];
+      let hi = cur[2 * j + 1];
+      let twiddle = if rem == 1 {
+        half_val
+      } else {
+        omega_inv
+          .exp_u64(u64::try_from(reverse_bits_len(j, rem - 1)).unwrap())
+          * half_val
+      };
+      next.push((lo + hi).halve() + (lo - hi) * (beta_scaled * twiddle));
+    }
+    cur = next;
+    if step + 1 < log_arity {
+      inv_s_pow = inv_s_pow.square();
+      beta_step = beta_step.square();
+    }
+  }
+  cur[0]
 }
 
 fn compress_pair(left: Digest, right: Digest) -> Digest {
@@ -323,8 +373,8 @@ pub(super) fn expand_after_lookup(
     })
     .collect();
   challenger.observe_algebra_slice(&p.final_poly);
-  for _ in &fri_betas {
-    challenger.observe(Val::ONE);
+  for &log_arity in &shape.fri_log_arities {
+    challenger.observe(Val::from_usize(log_arity));
   }
   let _ = challenger.check_witness(
     system.config.fri_parameters().query_proof_of_work_bits,
@@ -359,7 +409,7 @@ pub(super) fn expand_after_lookup(
       input_paths[query][batch] = path;
     }
   }
-  let rounds = usize::from(shape.log_trace);
+  let rounds = shape.fri_rounds();
   let mut fri_paths: Vec<Vec<Path>> = vec![vec![vec![]; rounds]; shape.queries];
   let mut folded = Vec::new();
   let mut reductions = Vec::new();
@@ -407,45 +457,61 @@ pub(super) fn expand_after_lookup(
     folded.push(reduced_by_height[&shape.log_lde].1);
     reductions.push(reduced_by_height);
   }
-  for (round, &beta) in fri_betas.iter().enumerate() {
-    let log_height = shape.log_lde - round - 1;
+  let mut bit_offset = 0usize;
+  let mut cur_log_height = shape.log_lde;
+  for (round, (&beta, &log_arity)) in
+    fri_betas.iter().zip(&shape.fri_log_arities).enumerate()
+  {
+    let arity = 1usize << log_arity;
+    let log_folded_height = cur_log_height - log_arity;
+    let next_bit_offset = bit_offset + log_arity;
     let indices: Vec<_> =
-      query_indices.iter().map(|i| i >> (round + 1)).collect();
-    let mut leaves = Vec::new();
+      query_indices.iter().map(|i| i >> next_bit_offset).collect();
+    let mut leaves = Vec::with_capacity(shape.queries);
+    let beta_inject = beta.exp_power_of_2(log_arity);
     for query in 0..shape.queries {
-      let sibling = p.commit_phase_openings[round].sibling_values[query][0];
-      let pair = if (query_indices[query] >> round) & 1 == 0 {
-        [folded[query], sibling]
-      } else {
-        [sibling, folded[query]]
-      };
+      let index_in_group = (query_indices[query] >> bit_offset) & (arity - 1);
+      let siblings = &p.commit_phase_openings[round].sibling_values[query];
+      let mut evals = vec![ExtVal3::ZERO; arity];
+      evals[index_in_group] = folded[query];
+      let mut sib_idx = 0usize;
+      for (j, slot) in evals.iter_mut().enumerate() {
+        if j != index_in_group {
+          *slot = siblings[sib_idx];
+          sib_idx += 1;
+        }
+      }
       leaves.push(hash_fields(
-        pair
+        evals
           .iter()
           .flat_map(
             <ExtVal3 as BasedVectorSpace<Val>>::as_basis_coefficients_slice,
           )
           .copied(),
       ));
-      let x = Val::two_adic_generator(log_height + 1).exp_u64(
-        u64::try_from(reverse_bits_len(indices[query], log_height)).unwrap(),
+      folded[query] = fold_fri_group_native(
+        evals,
+        cur_log_height,
+        log_arity,
+        indices[query],
+        beta,
       );
-      folded[query] = (pair[0] + pair[1]).halve()
-        + (pair[0] - pair[1]) * beta * x.inverse().halve();
-      if let Some((_, reduced)) = reductions[query].get(&log_height) {
-        folded[query] += beta.square() * *reduced;
+      if let Some((_, reduced)) = reductions[query].get(&log_folded_height) {
+        folded[query] += beta_inject * *reduced;
       }
     }
     let paths = expand_paths(
       &indices,
       &leaves,
-      log_height,
+      log_folded_height,
       &p.commit_phase_openings[round].opening_proof.sibling_hashes,
       &BTreeMap::new(),
     )?;
     for (query, path) in paths.into_iter().enumerate() {
       fri_paths[query][round] = path;
     }
+    bit_offset = next_bit_offset;
+    cur_log_height = log_folded_height;
   }
   Ok(ExpandedPcsWitness {
     proof: proof.clone(),
@@ -578,7 +644,12 @@ impl ExpandedPcsWitness {
     for (wires, root) in inputs.pcs.roots.iter().zip(&p.commit_phase_commits) {
       digest(&mut set, wires, root.roots()[0])?;
     }
-    extension(&mut set, inputs.pcs.final_poly, p.final_poly[0])?;
+    if inputs.pcs.final_poly.len() != p.final_poly.len() {
+      return Err("final polynomial length mismatch".into());
+    }
+    for (&wire, &value) in inputs.pcs.final_poly.iter().zip(&p.final_poly) {
+      extension(&mut set, wire, value)?;
+    }
     if self.input_paths.len() != inputs.shape.queries
       || self.fri_paths.len() != inputs.shape.queries
     {
@@ -610,11 +681,13 @@ impl ExpandedPcsWitness {
         return Err("FRI path round count mismatch".into());
       }
       for round in 0..wires.fri_siblings.len() {
-        extension(
-          &mut set,
-          wires.fri_siblings[round],
-          p.commit_phase_openings[round].sibling_values[query][0],
-        )?;
+        let siblings = &p.commit_phase_openings[round].sibling_values[query];
+        if wires.fri_siblings[round].len() != siblings.len() {
+          return Err("FRI sibling count mismatch".into());
+        }
+        for (&wire, &value) in wires.fri_siblings[round].iter().zip(siblings) {
+          extension(&mut set, wire, value)?;
+        }
         if self.fri_paths[query][round].len() != wires.fri_paths[round].len() {
           return Err("FRI path length mismatch".into());
         }
