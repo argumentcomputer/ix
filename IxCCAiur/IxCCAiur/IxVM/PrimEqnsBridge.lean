@@ -2178,17 +2178,20 @@ theorem boolPinned_of_natBeqOk {env : Env .anon}
     cases hbody : body with
     | forallE dom2 cod _ =>
       rw [hbody] at hty
-      have hcb : ((natBeqName : KKey) = natBeqName || (natBeqName : KKey) = natBleName) = true := by
-        decide
-      unfold natOpCod at hty
-      rw [ite_eq_left hcb] at hty
       simp only [Bool.and_eq_true] at hty
-      cases hb : env.find? boolName with
-      | none => rw [hb] at hty; cases hty.2.2
-      | some ci =>
-        rw [hb] at hty
-        have hpair := (Bool.and_eq_true _ _).mp hty.2.2
-        exact ⟨ci, hb, List.isEmpty_iff.mp hpair.1, eq_of_beq hpair.2⟩
+      have hcod := hty.2
+      unfold natOpCod at hcod
+      split at hcod
+      · simp only [Bool.and_eq_true] at hcod
+        have hfb := hcod.2
+        cases hb : env.find? boolName with
+        | none => rw [hb] at hfb; cases hfb
+        | some ci =>
+          rw [hb] at hfb
+          simp only [Bool.and_eq_true] at hfb
+          exact ⟨ci, hb, List.isEmpty_iff.mp hfb.1, eq_of_beq hfb.2⟩
+      · rename_i hneg
+        exact absurd (by decide) hneg
     | _ => rw [hbody] at hty; exact nomatch hty
   | _ => rw [hcv] at hty; exact nomatch hty
 
@@ -2202,17 +2205,17 @@ theorem boolCtorsStored_of_natBeqOk {env : Env .anon}
   unfold natOpGuard at hguard
   simp only [Bool.and_eq_true] at hguard
   have hbc := hguard.2
-  have hcb : ((natBeqName : KKey) = natBeqName || (natBeqName : KKey) = natBleName ||
-      (natDivModNames (md := .anon)).contains natBeqName) = true := by decide
-  rw [ite_eq_left hcb] at hbc
-  obtain ⟨hT, hF⟩ := (Bool.and_eq_true _ _).mp hbc
-  constructor
-  · cases hft : env.find? boolTrueName with
-    | none => rw [hft] at hT; cases hT
-    | some ci => rw [hft] at hT; exact ⟨ci, rfl, List.isEmpty_iff.mp hT⟩
-  · cases hff : env.find? boolFalseName with
-    | none => rw [hff] at hF; cases hF
-    | some ci => rw [hff] at hF; exact ⟨ci, rfl, List.isEmpty_iff.mp hF⟩
+  split at hbc
+  · obtain ⟨hT, hF⟩ := (Bool.and_eq_true _ _).mp hbc
+    constructor
+    · cases hft : env.find? boolTrueName with
+      | none => rw [hft] at hT; cases hT
+      | some ci => rw [hft] at hT; exact ⟨ci, rfl, List.isEmpty_iff.mp hT⟩
+    · cases hff : env.find? boolFalseName with
+      | none => rw [hff] at hF; cases hF
+      | some ci => rw [hff] at hF; exact ⟨ci, rfl, List.isEmpty_iff.mp hF⟩
+  · rename_i hneg
+    exact absurd (by decide) hneg
 
 set_option maxRecDepth 100000 in
 /-- Only `.ofDecideEqTrue` and `.ofDecideEqFalse` are walked anchors in groups `≥ 46`. -/
@@ -2365,14 +2368,13 @@ theorem iffPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
     rw [hf1] at hI
     cases c1 with
     | indInfo cvI _ =>
-      dsimp only at hI
+      simp only at hI
       cases hf2 : env.find? iffIntroName with
       | none => rw [hf2] at hIi; exact nomatch hIi
       | some c2 =>
         rw [hf2] at hIi
         cases c2 with
         | ctorInfo cvIi np nf =>
-          dsimp only at hIi
           simp only [Bool.and_eq_true] at hIi
           obtain rfl := Nat.eq_of_beq_eq_true hIi.1.1
           obtain rfl := Nat.eq_of_beq_eq_true hIi.1.2
@@ -2382,12 +2384,11 @@ theorem iffPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
             rw [hf3] at hIr
             cases c3 with
             | recInfo cvIr nrp nrf _ =>
-              dsimp only at hIr
               simp only [Bool.and_eq_true] at hIr
               obtain rfl := Nat.eq_of_beq_eq_true hIr.1.1
               obtain rfl := Nat.eq_of_beq_eq_true hIr.1.2
-              dsimp only
-              rw [hI, hIi.2, hIr.2, hpin]; rfl
+              simp only [hI, hIi.2, hIr.2, hpin]
+              rfl
             | _ => exact nomatch hIr
         | _ => exact nomatch hIi
     | _ => exact nomatch hI
@@ -2423,14 +2424,13 @@ theorem nonemptyPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
     rw [hf1] at hN
     cases c1 with
     | indInfo cvN _ =>
-      dsimp only at hN
+      simp only at hN
       cases hf2 : env.find? nonemptyIntroName with
       | none => rw [hf2] at hNi; exact nomatch hNi
       | some c2 =>
         rw [hf2] at hNi
         cases c2 with
         | ctorInfo cvNi np nf =>
-          dsimp only at hNi
           simp only [Bool.and_eq_true] at hNi
           obtain rfl := Nat.eq_of_beq_eq_true hNi.1.1
           obtain rfl := Nat.eq_of_beq_eq_true hNi.1.2
@@ -2440,12 +2440,11 @@ theorem nonemptyPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
             rw [hf3] at hNr
             cases c3 with
             | recInfo cvNr nrp nrf _ =>
-              dsimp only at hNr
               simp only [Bool.and_eq_true] at hNr
               obtain rfl := Nat.eq_of_beq_eq_true hNr.1.1
               obtain rfl := Nat.eq_of_beq_eq_true hNr.1.2
-              dsimp only
-              rw [hN, hNi.2, hNr.2, hpin]; rfl
+              simp only [hN, hNi.2, hNr.2, hpin]
+              rfl
             | _ => exact nomatch hNr
         | _ => exact nomatch hNi
     | _ => exact nomatch hN
