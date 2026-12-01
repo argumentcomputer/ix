@@ -88,7 +88,7 @@ FinalAudit}`) are independently replayed in the `certified-kernel` CI job.
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
 | Compression & IxVM I/O / ABI | `Blake3Spec` (24 standalone `EvalFn` contracts), `WitnessIO.{starkIo_read_channel_sound,kzgIo_read_stream_sound,ixvmIOWorld_of_check,ixvmIOWorld_of_blake3,ixvmIo_read_claim_sound,ixvmIo_read_info_sound,ixvmIo_read_tag_sound,ixvmIo_read_stream_sound,streamToDataByteList_sound,dataByteListToStream_sound,witness_stream_exists,witness_wrapper_sound,witness_wrapper_assertOk_sound}`, `CompressionIntrinsics.{bls12381_emulated_product_bound,bls12381_emulated_reduction_bound,lowerCompressionOps_plain,aliasEntry_sound,aliasEntry_sound_of_check}` |
 | Artifact certificates | `CompiledCert.{Cert,TypedCert,AliasedTypedCert}` (`AliasedTypedCert.{evalFn_alias_of_checkMemo,accepted_assertOk_nat}`) composing `IxCCAiur` with `Aiur.Audit` |
-| Single-source `IxCK` → `IxVM` bridge (experimental) | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,verifyClaim_kernel_sound,typedCert_ixvm_general_sound,typedCert_ixvm_slice_sound,aliased_ixvm_entry_sound,aliasedTypedCert_ixvm_general_sound,aliasedTypedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_verifyClaim_sound}` (compositional bridge theorems over `CompiledCert` + `IxCK`; see §6 *Current Verification Status & Known Gaps* for undischarged hypotheses and remaining gaps vs. hand-written `ComposedResidual`) |
+| Single-source `IxCK` → `IxVM` bridge (experimental) | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,typedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_slice_sound}` (diagnostic-slice bridges over `CompiledCert` + `IxCK`; provisional full `verifyClaim` scaffolds do not yet bind `env` to the public claim digest `d` and are tracked in §6 *Current Verification Status & Known Gaps*) |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
 ### What stays outside the Lean proof boundary
@@ -307,17 +307,19 @@ kernel directly to the exact `IxVM::verify_claim` ABI:
   `IxCK.Fixtures.IxonFixtures` constants sealed under pure-Lean BLAKE3
   (including forged proofs of `False`, tampered BLAKE3 digests, and retired
   variant `9`).
-- **End-to-end soundness (`Soundness.lean` pinned in `IxCCAiur.Audit`):**
+- **Provisional soundness scaffolds (`Soundness.lean` pinned in `IxCCAiur.Audit`):**
   Composes `CompiledCert.TypedCert` / `CompiledCert.AliasedTypedCert`
   (`accepted_assertOk_nat`), `CompressionIntrinsics.aliasEntry_sound_of_check`,
-  and `TypedClaim.typed_entry_source_sound_checked` directly with `IxCK`
+  and `TypedClaim.typed_entry_source_sound_checked` with `IxCK`
   capstones (`Ix.Kernel.Cached.AcceptsRef.{strongModel, model_values,
   no_proof_of_False}`, `Ix.Kernel.Model.no_proof_of_Empty_pure`,
   `AcceptsRefUnder`, `runCertifiedKernelTrie_bundle`,
   `runInterleavedCircuit_bundle`, and `verifyCheckCircuit_selfContained_sound`)
-  into `KernelAcceptedBundle` / `KernelModelBundle`. Every theorem depends
-  strictly on `[propext, Classical.choice, Quot.sound]` (zero `sorry`) and is
-  verified by full-closure `Scripts/KernelReplay.lean` and
+  into `KernelAcceptedBundle` / `KernelModelBundle` (for diagnostic slices; the
+  full `verifyClaim` scaffold does not yet bind the environment to the public
+  claim digest `d` or discharge the pipeline/front-end hypotheses listed below).
+  Every theorem depends strictly on `[propext, Classical.choice, Quot.sound]`
+  (zero `sorry`) and is verified by full-closure `Scripts/KernelReplay.lean` and
   `lake -d IxCCAiur env leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness`.
 
 ### Certified `IxCC` middle-end extensions
@@ -375,7 +377,7 @@ remains the **default certified verifier** (`tools/formal-aiur.keys`,
 is shipped **opt-in / non-default** while the following verified soundness,
 behaviour-parity, and performance gaps are closed:
 
-- **What is proved today:**
+- **What is proved and hardened today:**
   - The additive `IxCK` fast-checker (`IxCK/Kernel/{Env,Checker,Verify}/`)
     carries a top-level soundness theorem with no extra hypotheses beyond
     acceptance (`checkDeclsTrieFinalWithFinal_envModelT` in
@@ -385,34 +387,118 @@ behaviour-parity, and performance gaps are closed:
   - Individual `IxCC` and `IxCCAiur` compiler passes, `Aiur` optimizer rewrites
     (including `Builtin.ptrEq` soundness), and precompile chip contracts are
     proved in isolation and replayed under `Scripts/KernelReplay.lean`.
-- **Open soundness-chain gaps (relative to hand-written `ComposedResidual`):**
-  - *Theorem subject & digest binding:* `IxCCAiur.IxVM.Soundness`'s full
-    `verifyClaim` theorem currently concludes `∃ env, KernelModelBundle V env`
-    (which does not yet bind `env` to the public claim digest `d`), and the
-    Lean subject still carries placeholder `blake3Hash := id` / one-byte IO
-    stubs in `Wire.lean` rather than a single store-parametric verifier shared
+  - **Verifier-boundary hardening:**
+    - `Scripts/VerifyMultiStark.lean` calls the proved zero-residual entrypoint
+      `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`
+      (`Ix/Cert/MultiStark/Verifier.lean:425`, proved at
+      `Ix/Cert/MultiStark/VerifierRefinement/Batch.lean:510`) on its default
+      CLI path and enforces `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`)
+      even when explicit test-harness waivers (`--allow-below-floor`,
+      `--allow-inactive-prep`) are passed.
+    - `IxCCAiur.IxVM.RuntimeAudit` (`IxCCAiur/IxCCAiur/IxVM/RuntimeAudit.lean`,
+      built as a library root in `IxCCAiur/lakefile.toml`) enforces compiled-IR
+      runtime-closure audits (`partial`/`unsafe`/`@[extern]`/`implemented_by`/
+      `@[csimp]`) and standard-axiom guards rooted at
+      `IxCCAiur.IxVM.Entry.{verifyContains, verifyReveal, verifyClaim}` and
+      `IxCC.AiurBackend.Driver.lowerTyped` (zero project `@[extern]`, zero
+      `Blake3.Rust`/`Aiur.Trace.FFI`/`Aiur.Execution.FFI`, zero `assumed`
+      substitutions), with extensible root arrays ready for a future pure
+      `IxVM.verify` and verified key-derivation `build` entrypoint.
+- **Open verifier soundness & behaviour-parity gaps (in `IxCCAiur/IxCCAiur/IxVM/ClaimVerify.lean` vs. hand-written `IxVM`):**
+  - *Orphan recursor under assumption trees (D2′ — production soundness gap):*
+    `isAssumedOrOrphanRecCircuit` (`ClaimVerify.lean:5162-5182`) routes an
+    owned standalone, `muts`, or inline recursor whose major inductive block
+    lies in `st.assumedSet` through `stepAssumedAtCircuit` (`:5186-5204`),
+    installing it from its own stored type and rules
+    (`buildAssumedStandaloneRecCisCircuit`, `:4621`) without comparing it
+    against the recursor generated by the assumed inductive (unlike
+    hand-written `IxVM/IxVM/Source/KernelCheck.lean:3719-3774`
+    `check_recursor_member`). Because an orphan recursor is not in
+    `st.assumedSet`, it can even be accepted as the claim's own target,
+    breaking the partition theorem until checked against the generated recursor
+    or rejected.
+  - *Unenforced edges out of checked constants (`V1`–`V4`, D1):* "assumed" is
+    decided as outside the owned/advice sets, and assumption-tree membership is
+    consulted only on enforced edges. Four edge classes out of checked
+    constants currently bypass enforcement — (`V1`) implicit dependencies under
+    `CheckEnv`, (`V2`) dependencies of evidence proofs, (`V3`) dependencies of
+    the advice-named recursor family record, and (`V4`) dependencies of
+    Channel-7 advice records themselves — allowing checked constants (including
+    modelled-recursor justifications) to depend on unchecked non-leaf
+    constants.
+  - *Empty or incomplete role table in `Binding` (D5):* `verifyBindingCircuit`
+    (`ClaimVerify.lean:7607-7640`, `checkWRoleTable` in `IxonWire.lean:3284`)
+    runs `checkRoleEquationsPure` (`:7234`) only over bound entries present in
+    `rt.bound` without verifying that all 108 roles are bound (accepting an
+    empty or partial role table, whereas hand-written
+    `KernelRoles::assert_all_roles_bound` rejects it and `TableValid.AllBound`
+    requires all roles bound).
+  - *Annotation-erasing `Eval` comparison (D6):* `checkEvalEnvPair` compares
+    types and normal forms with `exprErasePwEqFO` (`ClaimVerify.lean:7493,
+    7499`), erasing binder annotations (`Expr.erasePw`) that the kernel's
+    `λ`/`∀` congruence rules (`IxCK/Kernel/Rules/Rel.lean:586-598`) require to
+    be equal; acceptance therefore does not yield definitional equality until
+    switched to strict `exprEqFO` (`IxCK/Kernel/Checker/EqFast.lean:308`),
+    and the `Eval` statement still needs a congruence proof over `evalNfFuel`.
+  - *Standalone recursor without assumption tree (D2) and owned projections:*
+    an owned standalone recursor emits no declaration at its own position and
+    is checked only if picked up by its inductive block, with no post-run check
+    that every claim seed was stored in the environment; owned projections of
+    assumed blocks similarly emit no check of the projection member itself.
+  - *Partition coherence — assuming-vs-owning store mismatches (`K1`–`K5`) &
+    assumed safety:* an assuming leaf currently installs different environment
+    entries than an owning leaf for five constant kinds — (`K1`) theorems
+    stored with placeholder `.sort .zero` value instead of the checked proof,
+    (`K2`) zero/multi-constructor inductives with computed capability data vs.
+    default, (`K3`) modelled blocks with computed capabilities/K-like/projection
+    table vs. default, (`K4`) recursors installed from their own stored record
+    vs. generated type/rules, and (`K5`) binder annotations kept unvalidated on
+    pre-annotated roots vs. recomputed/validated. In addition,
+    `collectAssumedNodeCircuit` (`:6522`) lacks safety/inert-role checks on
+    assumed constants, and modelled-block artifacts need leaf-local keys so
+    distinct shards cannot collide under one block-derived key.
+  - *Validators, native-op equations, and unspecified claim fields:* validators
+    3 and 4 are treated alike (native-op `Int`/`BitVec`/`String` equations are
+    currently hypotheses rather than derived from validated `Binding` role
+    shapes), and axioms-tree leaves / `eval_root` (validators 10 and 11) are
+    not yet validated or explicitly rejected.
+- **Open soundness-chain & compiler-pipeline gaps (relative to hand-written `ComposedResidual`):**
+  - *Theorem subject, digest binding, and vacuity:* `IxCCAiur.IxVM.Soundness`'s
+    provisional `verifyClaim` scaffold (and its `AliasedTypedCert` wrapper)
+    concludes only `∃ env, KernelModelBundle V env` (which does not bind `env`
+    to the public claim digest `d`), and the Lean subject still carries
+    placeholder `blake3Hash := id` / one-byte IO stubs in `Wire.lean` rather
+    than a single pure parameter-taking verifier (`VerifyParams`) shared
     between the theorem and compiled artifact.
-  - *Undischarged hypotheses:* `hClaim` (front-end grounding from the compiled
-    Ixon closure to the Lean verifier term) and `AssumedStepsSound` remain
-    explicit hypotheses rather than discharged end-to-end.
-  - *Pipeline & certificate mismatch:* `CompiledCert.AliasedTypedCert` covers
-    base `TypedLower.lowerProgram` and whole-program certified `Aiur.Optimized.compile`,
-    whereas the production `--preset ixvm` driver runs additional passes
-    (`FuelErase`, `DeadFieldErase`, `PolyFunSpecialize`, `SplitFastpath`,
-    `BigNatLower`, 5 precompile linkers whose `*BindingSpec.canonical`
-    obligations and `IxVMIO` linkage are not yet closed, optional explicit
-    `--skip-shape-check`, and `compileAndReplayPar` per-chip degree budgets) and
-    reads unhashed Ixon §7 binding metadata.
-  - *Completeness & fences:* Six `Aiur` completeness statements are currently
-    narrowed to `ptrEqFree` programs; production key derivation in
-    `tools/formal-aiur.keys` and runtime-closure (`partial`/`unsafe`/`extern`)
-    fences remain rooted at hand-written `IxVM` and `Admission.checkBytes`.
-- **Open behaviour-parity gaps vs. hand-written `IxVM`:**
-  - Full validation of Channel-7 model advice and model-witness sections under
-    assumption trees, checking owned standalone recursors, role-group admission
-    distinguishing validators 3 and 4 (and deriving native-op equations from
-    validated role equations rather than unvalidated claim role tables), and
-    validating axioms-tree leaves and `eval_root`.
+  - *Front-end link — grounding vs. direct translator route (CD3):* `hClaim`
+    (linking the compiled Ixon closure to the Lean verifier term) and
+    `AssumedStepsSound` remain undischarged hypotheses. On the current
+    `verifyClaim` closure, `Progress.checkShape` rejects the closure and the
+    grounding check refuses a subset of constants; the planned direct
+    Lean-to-`IxCC.Src` translator (`IxCC/IxCCTranslate/`, CD3) avoids both by
+    proving per-constant source-evaluator agreement in Lean alongside a decided
+    check that the build's source program matches the translated rows.
+  - *Pipeline, fragment, and certificate gaps:* `CompiledCert.AliasedTypedCert`
+    covers only base `TypedLower.lowerProgram` (whose `natCoreProgram` fragment
+    predicate is currently false on `verifyClaim` due to 7 word-op sites in
+    UTF-8 string decoding and byte helpers) and whole-program certified
+    `Aiur.Optimized.compile`. The production `--preset ixvm` driver runs
+    additional passes that are not yet composed end-to-end: `FuelErase` (whose
+    exactness theorem needs a clock bound not yet threaded from
+    `typed_backward_sound`), `DeadFieldErase`, `PolyFunSpecialize`,
+    `SplitFastpath`, non-empty `BigNatLower` (29 `KernelPrim::klimbs_*` chips
+    without a program-level theorem), 17 real-function precompile linkers plus
+    BLAKE3/IO bindings (whose `*BindingSpec.canonical` obligations are never
+    constructed), `InlineFuse` (whose side condition lacks a wired decision
+    procedure), and per-chip `compileAndReplayPar` — though whole-program
+    certified `Aiur.Optimized.compile` has been confirmed to produce a
+    **byte-identical** package on `verifyClaim` (~17 s compile overhead) and
+    needs only to become the driver's default path.
+  - *Completeness, key derivation, and aggregation:* six `Aiur` completeness
+    statements remain narrowed to `ptrEqFree` programs; production key
+    derivation in `tools/formal-aiur.keys`, the 128-bit CI fixture, and the
+    multi-shard aggregation theorems remain typed over and pinned to
+    hand-written `IxVM`.
 - **Open performance & full-corpus measurement gaps:**
   - Single-variant targets (`verifyContains.ixa`, `verifyReveal.ixa`) demonstrate
     ABI, `CompressWrap`, and negative-control wiring, but full-corpus

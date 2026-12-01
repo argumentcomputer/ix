@@ -33,12 +33,15 @@ path = ".."
 # Single-source IxVM circuit modules (`IxCCAiur.IxVM.*`) live under
 # `IxCCAiur/IxVM/` inside the `IxCCAiur` library; `IxCCAiur.IxVM.Soundness` is
 # imported by `IxCCAiur.Audit`, `IxCCAiur.IxVM.Fixtures` is listed as a root so
-# its `#guard` suite runs on every `lake -d IxCCAiur build`, and
+# its `#guard` suite runs on every `lake -d IxCCAiur build`,
+# `IxCCAiur.IxVM.RuntimeAudit` is listed as a root (and never imported by
+# `IxCCAiur.lean` or `IxCCAiur.Main`, since `IxCK.Kernel.Audit.Runtime`'s
+# negative controls declare an undefined `@[extern]` control symbol), and
 # `IxCCAiur.IxVM.Schedule` (which imports root `Ix.Compile.CircuitContract`) is
 # intentionally omitted from `roots` and compiled only from the root workspace.
 [[lean_lib]]
 name = "IxCCAiur"
-roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures"]
+roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.RuntimeAudit"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
