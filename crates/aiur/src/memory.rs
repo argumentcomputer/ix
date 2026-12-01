@@ -282,8 +282,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   #[inline(always)]
   pub(crate) fn cell(&self, type_id: usize, address: usize) -> Option<CellAt> {
     let bucket = self.layout.type_buckets[type_id];
-    (address < self.buckets[bucket].cells.len())
-      .then_some(CellAt { bucket, address })
+    let len = if self.track_meta {
+      self.buckets[bucket].cells.len()
+    } else {
+      self.buckets[bucket].words.len()
+    };
+    (address < len).then_some(CellAt { bucket, address })
   }
 
   /// Increment the cell's multiplicity and return its words in one bucket lookup.
@@ -460,7 +464,9 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   pub(crate) fn prefetch_cell(&self, cell: CellAt) {
     let bucket = &self.buckets[cell.bucket];
     crate::index::prefetch(bucket.words.row(cell.address).as_ptr());
-    crate::index::prefetch(bucket.cells.row(cell.address).as_ptr());
+    if self.track_meta {
+      crate::index::prefetch(bucket.cells.row(cell.address).as_ptr());
+    }
   }
 
   /// The only insertion path: equal encodings share one cell, regardless of

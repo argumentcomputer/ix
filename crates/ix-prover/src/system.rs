@@ -16,6 +16,7 @@ use std::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
   },
+  time::Instant,
 };
 
 use aiur::trace::{
@@ -274,7 +275,6 @@ impl From<Parameters> for ProtocolParameters {
 struct SystemInner {
   program: Program,
   parameters: ProtocolParameters,
-  plan: Arc<Plan>,
   verifier: Prover,
   key: Vec<u8>,
 }
@@ -297,15 +297,21 @@ impl System {
     program: &Program,
     parameters: ProtocolParameters,
   ) -> Result<Self, String> {
+    let t_prepare = Instant::now();
     let plan = program.plan()?;
     let verifier =
-      Backend::for_batch_verification(Arc::clone(&plan), parameters.into())?;
+      Backend::for_batch_verification(plan, parameters.into())?;
     let key = verifier.verifying_key_bytes()?;
     SYSTEMS.fetch_add(1, Ordering::Relaxed);
+    let entry = program.first_entry().unwrap_or("<unknown>");
+    eprintln!(
+      "[prover] prepare {entry}: {} circuits in {:.1}ms",
+      verifier.system().circuits.len(),
+      t_prepare.elapsed().as_secs_f64() * 1_000.0,
+    );
     Ok(Self(Arc::new(SystemInner {
       program: program.clone(),
       parameters,
-      plan,
       verifier,
       key,
     })))
@@ -364,17 +370,21 @@ impl System {
   }
 
   /// A proving backend on `device` (the CPU for `None`) whose key must equal
-  /// the system's. Each lane or single-claim scope owns its own.
+  /// the system's. Each lane or single-claim scope owns its own, reusing the
+  /// compiled constraint graphs and lookup plans prepared on this system.
   pub fn prover(&self, device: Option<i32>) -> Result<Prover, String> {
-    let prover = Backend::for_batch_on_device(
-      Arc::clone(&self.0.plan),
-      self.0.parameters.into(),
-      device,
-    )?;
+    let t_prover = Instant::now();
+    let prover = self.0.verifier.to_prover_on_device(device)?;
     PROVERS.fetch_add(1, Ordering::Relaxed);
     if prover.verifying_key_bytes()? != self.0.key {
       return Err("the proving key differs from the system's".into());
     }
+    let entry = self.0.program.first_entry().unwrap_or("<unknown>");
+    eprintln!(
+      "[prover] prover_init {entry} (device={device:?}): {} circuits in {:.1}ms",
+      prover.system().circuits.len(),
+      t_prover.elapsed().as_secs_f64() * 1_000.0,
+    );
     Ok(prover)
   }
 }

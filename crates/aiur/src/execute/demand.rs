@@ -44,20 +44,37 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// Sentinel `Frame::query` value for non-memoized calls in demand mode.
-const NO_MEMO_QUERY: usize = usize::MAX;
+pub(crate) const NO_MEMO_QUERY: usize = usize::MAX;
 
 /// Hard frame-stack depth cap guarding non-memoized calls against malformed
-/// cyclic programs.
-const MAX_DEMAND_FRAME_DEPTH: usize = 1 << 20;
+/// cyclic programs. Must stay comfortably above deep non-TCO worklist DFS loops
+/// (e.g. `collectCircuitFuel` on 3-shard `Init+Std` exceeds `1 << 20` frames).
+pub(crate) const MAX_DEMAND_FRAME_DEPTH: usize = 1 << 24;
 
 /// Minimum recorded rows before a non-reaching table is evaluated for
-/// low-hit-rate eviction.
-const ADAPTIVE_EVICT_ROWS: usize = 2048;
+/// low-hit-rate eviction when no frames of that function are active.
+pub(crate) const ADAPTIVE_EVICT_ROWS: usize = 2048;
+
+/// Minimum recorded rows before a non-reaching table transitions mid-recursion
+/// to non-memoized execution (preventing deep non-TCO tail-recursive loops
+/// whose `active > 0` never drops to zero during descent from retaining
+/// millions of unique query rows).
+pub(crate) const ADAPTIVE_EVICT_ACTIVE_ROWS: usize = 16_384;
 
 /// Inverse hit-rate threshold (`hits * 32 < rows`, i.e. `< 3.125%` cache hits)
 /// below which a non-reaching table is evicted and switched to non-memoized
 /// execution.
-const ADAPTIVE_EVICT_INV_RATE: u64 = 32;
+pub(crate) const ADAPTIVE_EVICT_INV_RATE: u64 = 32;
+
+/// Whether an in-flight `MemoAdaptive` table has grown past
+/// [`ADAPTIVE_EVICT_ACTIVE_ROWS`] with a low hit rate and should switch new
+/// calls to [`CallPolicy::NoMemo`] immediately.
+#[inline(always)]
+pub(crate) fn should_evict_active(table_len: usize, hits: u32) -> bool {
+  table_len >= ADAPTIVE_EVICT_ACTIVE_ROWS
+    && u64::from(hits).saturating_mul(ADAPTIVE_EVICT_INV_RATE)
+      < table_len as u64
+}
 
 /// Exclusive upper bound (`2^56`) for checked 7-byte field scalars.
 const U56_LIMIT: u64 = 1u64 << 56;
@@ -106,7 +123,7 @@ pub struct DemandExecution<B: FieldBackend = PrimeField> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum DemandIntercept {
+pub(crate) enum DemandIntercept {
   // BLAKE3
   Blake3Compress,
   Blake3HashBlocks {
@@ -299,7 +316,7 @@ enum DemandIntercept {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum CallPolicy {
+pub(crate) enum CallPolicy {
   Intercept(DemandIntercept),
   NoMemo,
   MemoRetained,
@@ -311,7 +328,7 @@ enum CallPolicy {
 /// [`CheckedProgram`] and reuse across every shard).
 #[derive(Clone, Debug)]
 pub struct DemandPlan {
-  policies: Vec<CallPolicy>,
+  pub(crate) policies: Vec<CallPolicy>,
   io_read_hint_sites: Vec<(usize, usize)>,
 }
 
@@ -1080,7 +1097,7 @@ impl DemandPlan {
       .count()
   }
 
-  fn resolve_io_read_arenas<F>(
+  pub(crate) fn resolve_io_read_arenas<F>(
     &self,
     sites: &[Vec<Option<HintSite<F>>>],
   ) -> Option<Arc<dyn DeviceArenas>> {
@@ -1226,7 +1243,7 @@ fn encode_digest_words<B: FieldBackend>(
   }
 }
 
-struct DemandScratch<E> {
+pub(crate) struct DemandScratch<E> {
   stream_digest_cache: FxHashMap<u64, [u8; 32]>,
   stream_arena_spans: FxHashMap<u64, (usize, usize, usize)>,
   stream_nil_ptr: Option<u64>,
@@ -1234,11 +1251,15 @@ struct DemandScratch<E> {
   addr_bucket: Option<usize>,
   scratch_bytes: Vec<u8>,
   io_key_buf: [E; 33],
-  intercept_out: [E; 32],
+  pub(crate) intercept_out: [E; 32],
 }
 
 impl<E: Copy> DemandScratch<E> {
-  fn new(zero: E, stream_bucket: Option<usize>, addr_bucket: Option<usize>) -> Self {
+  pub(crate) fn new(
+    zero: E,
+    stream_bucket: Option<usize>,
+    addr_bucket: Option<usize>,
+  ) -> Self {
     Self {
       stream_digest_cache: FxHashMap::default(),
       stream_arena_spans: FxHashMap::default(),
@@ -1252,7 +1273,7 @@ impl<E: Copy> DemandScratch<E> {
   }
 }
 
-enum InterceptOutcome {
+pub(crate) enum InterceptOutcome {
   Handled(usize),
   Fallback,
 }
@@ -1702,7 +1723,7 @@ fn stream_digest<B: FieldBackend>(
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn try_intercept<B: FieldBackend>(
+pub(crate) fn try_intercept<B: FieldBackend>(
   intercept: DemandIntercept,
   args: &[B::Element],
   memory: &mut Memory<B::Element>,
@@ -3557,9 +3578,14 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
             self.record.stats.evicted_tables += 1;
           }
         },
-        CallPolicy::Intercept(_)
-        | CallPolicy::NoMemo
-        | CallPolicy::MemoRetained => {},
+        CallPolicy::NoMemo => {
+          self.active[frame.function] -= 1;
+          if self.active[frame.function] == 0 {
+            self.record.queries.tables[frame.function].clear_storage();
+            self.record.stats.evicted_tables += 1;
+          }
+        },
+        CallPolicy::Intercept(_) | CallPolicy::MemoRetained => {},
       }
     }
     if let Some(parent) = self.frames.last_mut() {
@@ -4159,18 +4185,35 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     cursor = step.next;
                     continue;
                   }
-                  let outputs = table.widths().1;
-                  let query = match table.start(call_args, outputs, hash) {
-                    Ok(query) => query,
-                    Err(crate::budget::StorageError::Resource(e)) => {
-                      return Err(ExecutionError::from(e));
-                    },
-                    Err(crate::budget::StorageError::Invalid(e)) => {
-                      return Err(site_error(program, cur_fn, step.pc, e));
-                    },
-                  };
-                  active[callee] = active[callee].saturating_add(1);
-                  query
+                  if should_evict_active(table.len(), hits[callee]) {
+                    policies[callee] = CallPolicy::NoMemo;
+                    if active[callee] == 0 {
+                      table.clear_storage();
+                      stats.evicted_tables += 1;
+                    }
+                    if frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                      return Err(site_error(
+                        program,
+                        cur_fn,
+                        step.pc,
+                        "demand frame depth limit exceeded",
+                      ));
+                    }
+                    NO_MEMO_QUERY
+                  } else {
+                    let outputs = table.widths().1;
+                    let query = match table.start(call_args, outputs, hash) {
+                      Ok(query) => query,
+                      Err(crate::budget::StorageError::Resource(e)) => {
+                        return Err(ExecutionError::from(e));
+                      },
+                      Err(crate::budget::StorageError::Invalid(e)) => {
+                        return Err(site_error(program, cur_fn, step.pc, e));
+                      },
+                    };
+                    active[callee] = active[callee].saturating_add(1);
+                    query
+                  }
                 },
               };
 
@@ -4279,9 +4322,14 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                       stats.evicted_tables += 1;
                     }
                   },
-                  CallPolicy::Intercept(_)
-                  | CallPolicy::NoMemo
-                  | CallPolicy::MemoRetained => {},
+                  CallPolicy::NoMemo => {
+                    active[cur_fn] -= 1;
+                    if active[cur_fn] == 0 {
+                      table.clear_storage();
+                      stats.evicted_tables += 1;
+                    }
+                  },
+                  CallPolicy::Intercept(_) | CallPolicy::MemoRetained => {},
                 }
               }
               if let Some(parent) = frames.last_mut() {
@@ -4512,6 +4560,16 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                       dest,
                       output,
                     );
+                  } else if should_evict_active(
+                    table.len(),
+                    self.hits[*function],
+                  ) {
+                    self.policies[*function] = CallPolicy::NoMemo;
+                    if self.active[*function] == 0 {
+                      table.clear_storage();
+                      self.record.stats.evicted_tables += 1;
+                    }
+                    self.start_frame_no_memo(*function, FrameDest::Wide(dest))?;
                   } else {
                     self.start_frame_memo(
                       *function,
@@ -5588,5 +5646,99 @@ mod tests {
       res_dem.bytes(),
       res_full.bytes()
     );
+  }
+
+  #[test]
+  fn demand_deep_active_memo_adaptive_evicts_and_drains_cleanly() {
+    // fn 0: retained locator leaf
+    // fn 1: deep non-TCO countdown (MemoAdaptive, stays active > 0 during full
+    //       descent past ADAPTIVE_EVICT_ACTIVE_ROWS)
+    // fn 2: entry calling fn 1 twice and fn 0 once
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "retained_leaf".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+        Function {
+          name: "deep_countdown".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 6,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Binary {
+              dest: 3,
+              operator: BinOp::Sub,
+              left: 0,
+              right: 2,
+            },
+            Instruction::Binary {
+              dest: 4,
+              operator: BinOp::Add,
+              left: 1,
+              right: 2,
+            },
+            Instruction::Call {
+              function: 1,
+              args: vec![3, 4],
+              dest: vec![5],
+            },
+            Instruction::Ret { value: vec![5] },
+          ],
+        },
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 5,
+          code: vec![
+            Instruction::Literal { dest: 1, value: 0 },
+            Instruction::Call {
+              function: 1,
+              args: vec![0, 1],
+              dest: vec![2],
+            },
+            Instruction::Call {
+              function: 1,
+              args: vec![0, 2],
+              dest: vec![3],
+            },
+            Instruction::Call { function: 0, args: vec![3], dest: vec![4] },
+            Instruction::Ret { value: vec![4] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 2,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let depth = (ADAPTIVE_EVICT_ACTIVE_ROWS + 512) as u64;
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[0]);
+
+    let full = hints.execute("main", vec![depth]).unwrap();
+    let demand = hints.execute_demand("main", vec![depth], &plan).unwrap();
+
+    assert_eq!(demand.output, full.output);
+    assert_eq!(demand.output, vec![depth * 2]);
+    assert_eq!(demand.queries.callable_rows(1), Some(0));
+    assert_eq!(demand.stats.evicted_tables, 1);
   }
 }

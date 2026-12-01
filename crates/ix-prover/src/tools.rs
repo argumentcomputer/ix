@@ -304,14 +304,9 @@ fn bind_and_run(
       );
       if use_fast_demand {
         let t_demand = Instant::now();
-        let demand_rec = bound_eager
-          .hints
-          .execute_demand(
-            &bound_eager.entry,
-            bound_eager.args.clone(),
-            locator.demand_plan(),
-          )
-          .map_err(|e| format!("fast demand execution failed: {e}"))?;
+        let (demand_rec, _demand_ran) =
+          run_demand(program, &bound_eager, locator.demand_plan())
+            .map_err(|e| format!("fast demand execution failed: {e}"))?;
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
         if !demand_rec.output.is_empty() {
           // Never hand a DemandExecution to callers expecting a sound Execution:
@@ -754,6 +749,27 @@ fn run(
     &bound.hints,
     &bound.entry,
     bound.args.clone(),
+    &reservation,
+  );
+  Ok((record.map_err(|e| e.to_string())?, ran))
+}
+
+fn run_demand(
+  program: &Program,
+  bound: &crate::request::Bound<'_>,
+  plan: &aiur::DemandPlan,
+) -> Result<(aiur::DemandExecution<crate::Field>, &'static str), String> {
+  let executor = program.executor();
+  let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+  let reservation = pool
+    .try_admit()
+    .map_err(|e| e.to_string())?
+    .ok_or("record pool refused admission")?;
+  let (record, ran) = executor.execute_demand(
+    &bound.hints,
+    &bound.entry,
+    bound.args.clone(),
+    plan,
     &reservation,
   );
   Ok((record.map_err(|e| e.to_string())?, ran))

@@ -561,6 +561,123 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     Self::build(plan, parameters, true, rom_layout, device, true)
   }
 
+  /// Derive a proving backend on `device` from an already-committed backend
+  /// (such as [`Self::for_batch_verification`]), reusing its compiled and
+  /// retuned constraint graphs, lookup plans, placements, and metadata while
+  /// only committing preprocessed fixed tables and initializing device plans
+  /// on `device`. Verifying keys are bit-exact.
+  pub fn to_prover_on_device(
+    &self,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    use multi_stark::{config::ProofConfig, system::Circuit, traits::Pcs};
+
+    self.require_committed()?;
+    if device.is_some_and(|d| d < 0) {
+      return Err("negative CUDA device".into());
+    }
+    #[cfg(not(feature = "cuda"))]
+    if device.is_some() {
+      return Err(
+        "GPU device requested from a CPU build; build with the cuda feature"
+          .into(),
+      );
+    }
+    let gpu_lookup_only = device_lookups()?;
+    let config = GoldilocksBlake3V6Config::with_device(
+      self.parameters.commitment(),
+      self.parameters.fri(),
+      FriBatching::Tensor,
+      device,
+    );
+    let mut circuits = Vec::with_capacity(self.system.circuits.len());
+    for (i, circuit) in self.system.circuits.iter().enumerate() {
+      if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
+        return Err(format!(
+          "circuit {i}: source backend does not retain preprocessed matrix"
+        ));
+      }
+      circuits.push(Circuit {
+        graph: circuit.graph.clone(),
+        main_width: circuit.main_width,
+        preprocessed: circuit.preprocessed.clone(),
+        preprocessed_width: circuit.preprocessed_width,
+        preprocessed_height: circuit.preprocessed_height,
+        num_lookups: circuit.num_lookups,
+        stage_2_width: circuit.stage_2_width,
+        num_publics: circuit.num_publics,
+        lookup_group_size: circuit.lookup_group_size,
+        constraint_count: circuit.constraint_count,
+        max_constraint_degree: circuit.max_constraint_degree,
+      });
+    }
+    let (preprocessed_commit, preprocessed_data) = {
+      let pcs = config.pcs();
+      let mut prep_iter = self.system.circuits.iter().filter_map(|circuit| {
+        circuit.preprocessed.as_ref().map(|preprocessed| {
+          let domain = pcs.natural_domain_for_degree(preprocessed.height());
+          (domain, preprocessed.clone(), false)
+        })
+      });
+      match config.commit_preprocessed(&mut prep_iter) {
+        Some((commit, data)) => (Some(commit), Some(data)),
+        None => (None, None),
+      }
+    };
+    if preprocessed_commit.as_ref().map(|c| c.roots())
+      != self.system.preprocessed_commit.as_ref().map(|c| c.roots())
+    {
+      return Err(
+        "re-committed preprocessed digest differs from source backend".into(),
+      );
+    }
+    let system = System {
+      config,
+      circuits,
+      preprocessed_commit,
+      preprocessed_indices: self.system.preprocessed_indices.clone(),
+      vk_digest: self.system.vk_digest,
+    };
+    let key = ProverKey { preprocessed_data };
+    #[allow(unused_mut)]
+    let mut backend = Self {
+      id: NEXT_BACKEND_ID.fetch_add(1, Ordering::Relaxed),
+      plan: self.plan.clone(),
+      preparation_identity: std::sync::Arc::new(()),
+      system,
+      key,
+      names: self.names.clone(),
+      tables: self.tables.clone(),
+      rom: self.rom.clone(),
+      lookup_plans: self.lookup_plans.clone(),
+      member_lookup_plans: self.member_lookup_plans.clone(),
+      circuit_chips: self.circuit_chips.clone(),
+      members: self.members.clone(),
+      placements: self.placements.clone(),
+      parameters: self.parameters,
+      segmented_memory: self.segmented_memory,
+      gpu_lookup_only,
+      committed: true,
+      #[cfg(feature = "cuda")]
+      device: device.unwrap_or_else(|| {
+        std::env::var("MULTI_STARK_CUDA_DEVICE")
+          .ok()
+          .and_then(|v| v.parse().ok())
+          .unwrap_or(0)
+      }),
+      #[cfg(feature = "cuda")]
+      device_plans: None,
+    };
+    #[cfg(feature = "cuda")]
+    {
+      backend.device_plans = gpu::DevicePlans::from_env(&backend)?;
+      if let Some(plans) = &backend.device_plans {
+        eprintln!("[aiur/gpu] {}", plans.summary(&backend));
+      }
+    }
+    Ok(backend)
+  }
+
   /// [`Self::new`] without the security floor, for tests whose toy parameters
   /// keep proving fast. A verifier must never trust a proof from such a
   /// backend.

@@ -2,6 +2,7 @@
 //! table has its own immutable column span and each map its own multiplicity.
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct FixedTable {
   maps: Vec<usize>,
   pub(super) height: usize,
