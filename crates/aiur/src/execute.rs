@@ -151,6 +151,7 @@ impl HostPopulation {
   pub(crate) fn sharded(&self) -> bool {
     self.sharded_mode() != ShardedMode::Off
   }
+  #[cfg(all(test, feature = "cuda"))]
   pub(crate) fn set_sharded(&self, sharded: bool) {
     self.set_sharded_mode(if sharded {
       ShardedMode::Prefetch
