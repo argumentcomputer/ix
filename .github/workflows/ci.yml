@@ -1027,6 +1027,7 @@ jobs:
             IxCK.Kernel.Audit.TrieAudit \
             IxCK.Kernel.Audit.FinalAudit \
             IxCK.Kernel.Audit.DeclWeakenAudit \
+            IxCK.Kernel.Audit.PartitionAudit \
             IxCK.Kernel.Binding.Audit \
             IxCK.Kernel.Admission.Audit \
             Ix.Ixon.Authenticated.Audit \
@@ -1307,7 +1308,7 @@ jobs:
             IxVMRefinement.Endpoint.Companions \
             Ix.IxVM.ConsistencyAudit Ix.IxVM.ConsistencyModelAudit Ix.IxVM.Refinement.Audit Ix.Cert.Compile \
             Ix.Cert.MultiStark.Audit Ix.Cert.MultiStarkRefinement.Audit \
-            Ix.Cert.Aggr.Audit Ix.Cert.Aggr.MonolithicRom Ix.Cert.Compression.Audit \
+            Ix.Cert.Aggr.Audit Ix.Cert.Aggr.MonolithicRom Ix.Cert.Aggr.FixedIxvmKey Ix.Cert.Compression.Audit \
             Ix.Cert.Compression.Bls12381.Audit Ix.Cert.Compression.StarkShrinkerAudit \
             Ix.Cert.AiurCompression.Audit \
             Ix.Cert.MultiStark.Security128Audit Ix.Cert.Aggr.Security128Audit \
@@ -1353,6 +1354,7 @@ jobs:
               Ix.Cert.MultiStarkRefinement.Audit \
               Ix.Cert.Aggr.Audit \
               Ix.Cert.Aggr.MonolithicRom \
+              Ix.Cert.Aggr.FixedIxvmKey \
               Ix.Cert.Compression.Audit \
               Ix.Cert.Compression.Bls12381.Audit \
               Ix.Cert.Compression.StarkShrinkerAudit \

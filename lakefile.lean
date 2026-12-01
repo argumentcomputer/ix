@@ -1023,6 +1023,7 @@ def kernelReplayRoots : Array String := #[
   "IxCK.Kernel.Audit.TrieAudit",
   "IxCK.Kernel.Audit.FinalAudit",
   "IxCK.Kernel.Audit.DeclWeakenAudit",
+  "IxCK.Kernel.Audit.PartitionAudit",
   "IxCK.Kernel.Binding.Audit",
   "IxCK.Kernel.Admission.Audit",
   "Ix.Ixon.Projection.Audit", "Ix.Ixon.BlockOrder.Audit", "Ix.Ixon.Authenticated.Audit",
