@@ -48,7 +48,9 @@ use rustc_hash::FxHashSet;
 use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
-  request::{IXVM_ENTRY, LazyAssumedCache, bind_advice, leaf_advice},
+  request::{
+    IXVM_ENTRY, LazyAssumedCache, LeafAdvice, bind_advice, leaf_advice,
+  },
   system::{ProtocolParameters, Prover, System},
 };
 
@@ -1530,7 +1532,7 @@ impl Backend for Formal {
     let program = self.systems[0].program().checked();
     let mut report = serde_json::Map::new();
     let assume_binding = expected.context().is_some_and(|c| c.binding_assumed);
-    let (args, advice) = leaf_advice(
+    let LeafAdvice { args, advice, scope_constants } = leaf_advice(
       env,
       WitnessRequest::ShardCheckEnv { owned, inert, assume_binding },
       expected,
@@ -1579,8 +1581,10 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
-      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         self.systems[0].program().executor().is_native(),
+        owned.len(),
+        scope_constants,
       );
       if use_fast_demand {
         let pre_demand_bytes = reservation.bytes();
@@ -1876,11 +1880,17 @@ impl Backend for Formal {
             },
           }
         } else {
+          let owned_pct = owned
+            .len()
+            .saturating_mul(100)
+            .checked_div(scope_constants)
+            .unwrap_or(100);
           eprintln!(
-            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
             extracted.installed_count,
             extracted.needed.len(),
+            owned.len(),
           );
           let eager_args = bound_eager.args.clone();
           let charged = bound_eager.charged;

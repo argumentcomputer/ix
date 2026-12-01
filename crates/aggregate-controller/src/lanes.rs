@@ -756,6 +756,53 @@ fn descendants(
   Ok(out)
 }
 
+/// Env-var capping concurrent CPU claim executions before the first prepared
+/// item reaches the GPU prover queue (`"0"` / `"off"` disables the cap; unset
+/// defaults to `2 * lanes` so Claim 0 + Claim 1 avoid multi-way L3/DRAM
+/// contention before proving starts while keeping the GPU fed with zero bubble).
+pub const STARTUP_EXEC_JOBS_ENV: &str = "IX_STARTUP_EXEC_JOBS";
+
+fn parse_startup_exec_jobs(
+  raw: Option<&str>,
+  lanes: usize,
+  executions: usize,
+) -> Result<Option<usize>, String> {
+  match raw.map(str::trim).filter(|s| !s.is_empty()) {
+    None => Ok(Some(lanes.saturating_mul(2).clamp(1, executions.max(1)))),
+    Some(value)
+      if value == "0"
+        || value.eq_ignore_ascii_case("off")
+        || value.eq_ignore_ascii_case("none")
+        || value.eq_ignore_ascii_case("unlimited") =>
+    {
+      Ok(None)
+    },
+    Some(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .map(|n| Some(n.min(executions.max(1))))
+      .ok_or_else(|| {
+        format!(
+          "{STARTUP_EXEC_JOBS_ENV} must be a non-negative integer or 'off', got {value:?}"
+        )
+      }),
+  }
+}
+
+fn startup_exec_jobs_from_env(
+  lanes: usize,
+  executions: usize,
+) -> Result<Option<usize>, String> {
+  match std::env::var(STARTUP_EXEC_JOBS_ENV) {
+    Ok(value) => parse_startup_exec_jobs(Some(&value), lanes, executions),
+    Err(std::env::VarError::NotPresent) => {
+      parse_startup_exec_jobs(None, lanes, executions)
+    },
+    Err(error) => Err(format!("{STARTUP_EXEC_JOBS_ENV}: {error}")),
+  }
+}
+
 /// One pass over a manifest: the plan, the host budget it runs under, and
 /// a resident prover pair per device.
 struct Pass<B: Backend> {
@@ -774,6 +821,9 @@ struct Pass<B: Backend> {
   fresh: bool,
   /// CPU execution threads shared by every lane.
   executions: usize,
+  /// Optional cap on concurrent executions until the first prepared item
+  /// enters the prover queue, reducing Claim-0 CPU/DRAM contention at startup.
+  startup_exec_cap: Option<usize>,
   /// The record share `s` `ix shard` sizes claims for, also the overshoot
   /// buffer admission keeps free.
   share: usize,
@@ -884,6 +934,7 @@ fn plan_pass<B: Backend>(
   let executions = exec_jobs
     .checked_mul(cfg.lanes)
     .ok_or("execution thread count overflow")?;
+  let startup_exec_cap = startup_exec_jobs_from_env(cfg.lanes, executions)?;
   let cells = match std::env::var("AIUR_TRACE_SHARD_MAX_CELLS") {
     Ok(value) => value
       .parse::<usize>()
@@ -938,8 +989,14 @@ fn plan_pass<B: Backend>(
         })
     })
     .collect::<Result<Vec<_>, String>>()?;
+  let startup_note = match startup_exec_cap {
+    Some(cap) if cap < executions => {
+      format!(" (startup cap {cap} until first prepared)")
+    },
+    _ => String::new(),
+  };
   say(&format!(
-    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); executions admitted as the fixed policy up to {} at once, beyond that by predicted record with one share kept free for overshoot, on up to {executions} executor threads; {} prepared queue slots; {cells} trace cells",
+    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); executions admitted as the fixed policy up to {} at once, beyond that by predicted record with one share kept free for overshoot, on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
     format_gib(host.limit),
     if cfg.max_ram_bytes == 0 {
       format!("MemTotal less {}% reserved", record_pool::host::RESERVED_PERCENT)
@@ -976,6 +1033,7 @@ fn plan_pass<B: Backend>(
     index_dir,
     fresh: cfg.fresh,
     executions,
+    startup_exec_cap,
     share,
     guaranteed,
     claim_predictions,
@@ -1115,6 +1173,9 @@ struct Scheduler<'a, B: Backend> {
   /// The prediction each queued or executing unit was admitted by.
   predictions: FxHashMap<Work, Prediction>,
   executing: usize,
+  /// Whether at least one unit has finished execution and entered the prover
+  /// queue in this pass (unlocks full execution concurrency after startup).
+  first_prepared: bool,
   admission: AdmissionStats,
   /// Measured claim records by manifest shard id.
   measured: FxHashMap<u32, u64>,
@@ -1156,6 +1217,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       largest_aggregation: None,
       predictions: FxHashMap::default(),
       executing: 0,
+      first_prepared: false,
       admission: AdmissionStats { share: pass.share, ..Default::default() },
       measured: FxHashMap::default(),
     }
@@ -1252,6 +1314,16 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     self.pass.executions - self.free_executors
   }
 
+  /// Whether startup concurrency throttling should hold back further
+  /// dispatches until the first prepared item reaches the prover queue.
+  fn startup_throttled(&self) -> bool {
+    !self.first_prepared
+      && self
+        .pass
+        .startup_exec_cap
+        .is_some_and(|cap| self.busy_executors() >= cap)
+  }
+
   /// Accounts for `work` having left for an executor, admitted by
   /// `prediction`.
   fn queued(&mut self, work: Work, prediction: Prediction) {
@@ -1296,6 +1368,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       },
       Event::Prepared { executor, work, record_bytes, secs } => {
         self.executing -= 1;
+        self.first_prepared = true;
         self.executed(work, record_bytes);
         let predicted = self.predictions.remove(&work);
         #[allow(clippy::cast_precision_loss)]
@@ -1531,7 +1604,10 @@ fn run_manifest<B: Backend>(
       thread::ScopedJoinHandle<'_, (Vec<String>, usize)>,
     > = None;
     loop {
-      while scheduler.free_executors > 0 && scheduler.to_split.is_empty() {
+      while scheduler.free_executors > 0
+        && scheduler.to_split.is_empty()
+        && !scheduler.startup_throttled()
+      {
         let Some(work) = scheduler.next_work() else {
           break;
         };
@@ -1618,4 +1694,23 @@ fn run_manifest<B: Backend>(
   pool_stats.freezes += stats.freezes;
   pool_stats.frozen_time += stats.frozen_time;
   outcome
+}
+
+#[cfg(test)]
+mod tests {
+  use super::parse_startup_exec_jobs;
+
+  #[test]
+  fn startup_exec_jobs_parser_defaults_and_overrides() {
+    assert_eq!(parse_startup_exec_jobs(None, 1, 8).unwrap(), Some(2));
+    assert_eq!(parse_startup_exec_jobs(Some(""), 2, 16).unwrap(), Some(4));
+    assert_eq!(parse_startup_exec_jobs(None, 2, 1).unwrap(), Some(1));
+    assert_eq!(parse_startup_exec_jobs(Some("1"), 1, 8).unwrap(), Some(1));
+    assert_eq!(parse_startup_exec_jobs(Some(" 12 "), 1, 6).unwrap(), Some(6));
+    assert_eq!(parse_startup_exec_jobs(Some("0"), 1, 8).unwrap(), None);
+    assert_eq!(parse_startup_exec_jobs(Some("OFF"), 1, 8).unwrap(), None);
+    assert_eq!(parse_startup_exec_jobs(Some("unlimited"), 1, 8).unwrap(), None);
+    assert!(parse_startup_exec_jobs(Some("-1"), 1, 8).is_err());
+    assert!(parse_startup_exec_jobs(Some("bogus"), 1, 8).is_err());
+  }
 }

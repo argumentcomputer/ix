@@ -5,8 +5,8 @@ use crate::{
   PrepFailure,
   protocol::{Kind, Request},
   request::{
-    IXVM_ENTRY, LazyAssumedCache, Leaf, RECURSIVE_ENTRIES, Uncharged,
-    bind_advice, leaf_advice,
+    IXVM_ENTRY, LazyAssumedCache, Leaf, LeafAdvice, RECURSIVE_ENTRIES,
+    Uncharged, bind_advice, leaf_advice,
   },
   system::{Program, System},
 };
@@ -255,7 +255,7 @@ fn bind_and_run(
           assume_binding,
         },
       };
-      let (args, advice) = leaf_advice(
+      let LeafAdvice { args, advice, scope_constants } = leaf_advice(
         env.env(),
         witness_req,
         expected,
@@ -299,8 +299,10 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
-      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         program.executor().is_native(),
+        owned.len(),
+        scope_constants,
       );
       if use_fast_demand {
         let t_demand = Instant::now();
