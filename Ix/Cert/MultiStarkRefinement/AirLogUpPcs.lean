@@ -707,9 +707,9 @@ theorem verifyBatch_of_witness {sys : StarkSystem} {batch : BatchProof}
 theorem eg_mul_base_eq (w : K) (x : Fp) :
     w * (⟨x, 0, 0⟩ : K) = ⟨w.c0 * x, w.c1 * x, w.c2 * x⟩ := by
   ext
-  · simp only [Fp3Model.mul_c0]; ring
-  · simp only [Fp3Model.mul_c1]; ring
-  · simp only [Fp3Model.mul_c2]; ring
+  · simp only [Fp3Model.mul_c0, mul_zero, add_zero]
+  · simp only [Fp3Model.mul_c1, mul_zero, zero_add, add_zero]
+  · simp only [Fp3Model.mul_c2, mul_zero, zero_add, add_zero]
 
 /-- Model of precomputed OOD dot product `Σ w_j * z_j` (`Pcs::ro_fold_2pt` per point). -/
 def tensorDotExtModel : List K → List K → K
@@ -828,9 +828,10 @@ theorem mem_insertHeightDescModel (lt : Fp → Fp → Bool) (hs : List Fp) (lh x
       exact ⟨fun hm => Or.inr hm, fun hm => hm.elim Or.inl id⟩
     · have hne : ¬ (h - lh = 0) := mt sub_eq_zero.mp hhl
       simp only [hne, ↓reduceIte, h10.symm]
-      by_cases hlt : lt h lh = true
-      · simp only [hlt, ↓reduceIte, List.mem_cons]
-      · simp only [hlt, ↓reduceIte, List.mem_cons, ih]
+      cases lt h lh with
+      | true => simp only [↓reduceIte, List.mem_cons]
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih]
         constructor
         · rintro (rfl | rfl | hr)
           · exact Or.inr (Or.inl rfl)
