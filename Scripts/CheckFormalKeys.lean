@@ -96,6 +96,7 @@ def scrubbedEnvVars : Array String := #[
   "IX_VERIFIER_ARTIFACT_DIGEST",
   "IX_AGGR_ARTIFACT",
   "IX_AGGR_ARTIFACT_DIGEST",
+  "IX_AGGR_FIXED_IXVM_VK",
   "IX_FORMAL_KEYS"
 ]
 

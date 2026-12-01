@@ -89,6 +89,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "aggr-artifact" : String; "Trusted formal aggregation artifact for --aggregate/--lanes; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
+    "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for --compress stark-128 / stark-128-zk; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "direct-joins"; "With --aggregate/--lanes: accepted for compatibility; claims always join directly."

@@ -213,6 +213,25 @@ extern "C" fn rs_formal_program_identity(
   io(|| Ok(LeanByteArray::from_bytes(program.get().0.identity())))
 }
 
+/// `Ix.FormalProver.Program.fixedIxvmKey : @& Program → IO (Option ByteArray)`:
+/// the 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
+/// into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+/// aggregation and other programs.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_program_fixed_ixvm_key(
+  program: Borrowed<'_, FormalProgram>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    Ok(records::some_or_none(
+      program
+        .get()
+        .0
+        .fixed_ixvm_key()
+        .map(|info| LeanByteArray::from_bytes(&info.vk_digest)),
+    ))
+  })
+}
+
 /// `Ix.FormalProver.Program.executor : @& Program → IO (String × String × Bool)`:
 /// the executor the program runs on, its native fingerprint, and whether it
 /// records call heights for depth circuits.

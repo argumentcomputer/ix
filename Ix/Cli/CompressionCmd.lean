@@ -89,6 +89,7 @@ def layoutCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Require the IxVM artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AIUR_ARTIFACT_DIGEST)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
+    "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."
     headroom : Nat; "Extra doublings of every circuit's height beyond the largest execution (default 0)."
 
   ARGS:
@@ -105,6 +106,7 @@ def normalizeCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Require the IxVM artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AIUR_ARTIFACT_DIGEST)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
+    "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."
     "max-ram" : Nat; "RAM budget in GiB for proving the normalized root (default MemTotal less 20%)."
     "gpu-device" : Nat; "Prove the normalized root on this CUDA device (requires a CUDA build)."
     "compact-root"; "Normalize using compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)) for Endpoint 1 shrinking (also enabled by IX_COMPACT_ROOT=1)."

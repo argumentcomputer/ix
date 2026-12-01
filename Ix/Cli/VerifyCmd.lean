@@ -24,7 +24,7 @@ private def verifyDevelopmentInputs (p : Cli.Parsed) : IO UInt32 := do
     unless p.hasFlag "dev-srs" do
       throw <| IO.userError "development verifier requires --dev-srs"
     for flag in #["ixe", "ixes", "shard", "aggregate", "record", "structural-above", "binding-proof",
-        "l3-verifier", "l3-verifier-blake3"] do
+        "fixed-ixvm-vk", "l3-verifier", "l3-verifier-blake3"] do
       if p.hasFlag flag then
         throw <| IO.userError s!"--verifier-bundle cannot be combined with --{flag}"
     let inputs := p.variableArgsAs! String
@@ -193,6 +193,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
+    "fixed-ixvm-vk"; "With --aggregate: verify against a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) whose baked IxVM VK digest matches tools/formal-aiur.keys (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."

@@ -72,6 +72,12 @@ opaque Registry.system (registry : @& Registry) (program : @& Program)
 @[extern "rs_formal_program_identity"]
 opaque Program.identity (program : @& Program) : IO ByteArray
 
+/-- The 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
+into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+aggregation and other programs. -/
+@[extern "rs_formal_program_fixed_ixvm_key"]
+opaque Program.fixedIxvmKey (program : @& Program) : IO (Option ByteArray)
+
 /-- The executor `program` runs on (`interpreter`, or a linked native
 executor such as `native-ixvm`), the fingerprint a native executor generated
 from it carries, and whether it records call heights for depth circuits. -/
@@ -101,6 +107,14 @@ structure Compiler where
   identity : String
   digest : Target → String
   compile : Target → IO ByteArray
+  /-- Lowercase hex digest of the fixed-`IxVM`-VK aggregation compiler code. -/
+  fixedIxvmIdentity : Option String := none
+  /-- Program digest of a fixed-`IxVM`-VK aggregation program for `ixvmVkBytes`. -/
+  fixedIxvmDigest : ByteArray → Except String String :=
+    fun _ => .error "fixed-IxVM-VK compiler not linked"
+  /-- Compile a fixed-`IxVM`-VK aggregation package for `ixvmVkBytes`. -/
+  compileFixedIxvm : ByteArray → IO ByteArray :=
+    fun _ => throw (IO.userError "fixed-IxVM-VK compiler not linked")
 
 initialize compilerRef : IO.Ref (Option Compiler) ← IO.mkRef none
 

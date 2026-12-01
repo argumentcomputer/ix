@@ -69,6 +69,7 @@ struct ProgramInner {
   prepared_advice:
     Option<Arc<aiur::library::ixcc::PreparedAdviceProgram<Field>>>,
   final_trie_locator: Option<Arc<crate::lazy_assumed::FinalTrieLocator>>,
+  fixed_ixvm_key: Option<crate::fixed_ixvm_key::FixedIxvmKeyInfo>,
 }
 
 /// A checked program with its trace artifact. Cloning shares it.
@@ -103,6 +104,8 @@ impl Program {
     let executor = Executor::select(&checked)?;
     let final_trie_locator =
       crate::lazy_assumed::FinalTrieLocator::locate(&checked).map(Arc::new);
+    let fixed_ixvm_key =
+      crate::fixed_ixvm_key::FixedIxvmKeyInfo::detect(checked.program())?;
     PROGRAMS.fetch_add(1, Ordering::Relaxed);
     Ok(Self(Arc::new(ProgramInner {
       checked,
@@ -113,6 +116,7 @@ impl Program {
       advice: None,
       prepared_advice: None,
       final_trie_locator,
+      fixed_ixvm_key,
     })))
   }
 
@@ -138,6 +142,15 @@ impl Program {
     self.0.final_trie_locator.as_deref()
   }
 
+  /// Fixed-`kind=0` `IxVM` verifying-key metadata when this program was
+  /// compiled with `MultiStark.FixedIxvmKey` (`None` for dynamic-VK
+  /// aggregation and other programs).
+  pub fn fixed_ixvm_key(
+    &self,
+  ) -> Option<&crate::fixed_ixvm_key::FixedIxvmKeyInfo> {
+    self.0.fixed_ixvm_key.as_ref()
+  }
+
   /// Attach a pre-guess `ixcc-aiur --advice-out` program to this handle,
   /// validating its field modulus and `"ixcc.guess.*"` channel bindings
   /// immediately. Shares the underlying checked program and trace plan.
@@ -161,6 +174,7 @@ impl Program {
       advice: Some(Arc::new(advice)),
       prepared_advice: Some(prepared_advice),
       final_trie_locator: self.0.final_trie_locator.clone(),
+      fixed_ixvm_key: self.0.fixed_ixvm_key.clone(),
     })))
   }
 
@@ -319,6 +333,14 @@ impl System {
 
   pub fn program(&self) -> &Program {
     &self.0.program
+  }
+
+  /// Fixed-`kind=0` `IxVM` verifying-key metadata when this system's program
+  /// was compiled with `MultiStark.FixedIxvmKey`.
+  pub fn fixed_ixvm_key(
+    &self,
+  ) -> Option<&crate::fixed_ixvm_key::FixedIxvmKeyInfo> {
+    self.0.program.fixed_ixvm_key()
   }
 
   pub fn parameters(&self) -> ProtocolParameters {

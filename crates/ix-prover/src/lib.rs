@@ -4,10 +4,12 @@
 //! operations: single-claim proving, verification, key identity, execution
 //! checks and proof inspection, on the program and system handles of
 //! [`system`]. The `ix` CLI links it through FFI.
+pub mod aggr_compare;
 pub mod aggregate;
 pub mod codegen;
 mod executor;
 pub mod fft_compare;
+pub mod fixed_ixvm_key;
 pub mod lazy_assumed;
 mod output;
 pub mod protocol;

@@ -64,6 +64,7 @@ def codegenCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
     "aggr-artifact" : String; "With --out, use this trusted aggregation artifact instead of compiling one."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
+    "fixed-ixvm-vk"; "With --out, generate the aggregation native executor from the fixed kind=0 IxVM verifying-key circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "With --out, use this trusted recursive verifier artifact instead of compiling one."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
 ]

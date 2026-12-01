@@ -26,7 +26,7 @@ use aggregate_controller::{
   plan::PlanOp,
   protocol::{ChildKind, WordIdentity, packed_digest},
   store::{load_cached, persist_cached},
-  streams::{self, Child, Keys, Streams, Transport},
+  streams::{self, Child, IxvmVkMode, Keys, Streams, Transport},
 };
 use aiur::{
   Execution,
@@ -765,12 +765,28 @@ impl Lane {
   }
 }
 
+/// Select the `kind = 0` (`IxVM`) verifying-key advice mode for an aggregation
+/// system, failing closed if a fixed-`IxVM`-VK aggregation artifact was compiled
+/// for a different `IxVM` verifying key than `ixvm_key`.
+pub(crate) fn select_ixvm_vk_mode(
+  ixvm_key: &[u8],
+  fixed_ixvm_key: Option<&crate::fixed_ixvm_key::FixedIxvmKeyInfo>,
+) -> Result<IxvmVkMode, String> {
+  if let Some(fixed) = fixed_ixvm_key {
+    fixed.verify_against_vk(ixvm_key)?;
+    Ok(IxvmVkMode::FixedInCircuit)
+  } else {
+    Ok(IxvmVkMode::Dynamic)
+  }
+}
+
 /// The formal backend over the IxVM and aggregation systems the command
 /// selected, together with an LRU-bounded dynamic circuit registry for
 /// `ixcc-aiur` accelerator packages. Verification and keys come from the
 /// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  ixvm_vk_mode: IxvmVkMode,
   eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
@@ -799,6 +815,16 @@ impl Formal {
       return Err(
         "the IxVM and aggregation systems use different STARK parameters"
           .into(),
+      );
+    }
+    let ixvm_vk_mode = select_ixvm_vk_mode(ixvm.key(), aggr.fixed_ixvm_key())?;
+    if let Some(fixed) = aggr.fixed_ixvm_key() {
+      eprintln!(
+        "[lanes] fixed kind=0 IxVM VK aggregation enabled (vk_digest={}, circuits={}, nodes={}, lookups={})",
+        fixed.vk_digest_hex(),
+        fixed.circuit_count,
+        fixed.node_count,
+        fixed.lookup_count,
       );
     }
     let function_index = |system: &System, entry, arity| {
@@ -850,6 +876,7 @@ impl Formal {
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      ixvm_vk_mode,
       eager_prover: ChildKind::Ixvm,
       dynamic,
       identity,
@@ -862,6 +889,13 @@ impl Formal {
       lazy_assumed_cache,
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  /// How `kind = 0` (`IxVM`) verifying keys are supplied to `ix_aggr`
+  /// ([`IxvmVkMode::FixedInCircuit`] when the aggregation artifact bakes the
+  /// `IxVM` VK into `FixedIxvmKey` tables, [`IxvmVkMode::Dynamic`] otherwise).
+  pub fn ixvm_vk_mode(&self) -> IxvmVkMode {
+    self.ixvm_vk_mode
   }
 
   /// Select which fixed system (`Ixvm` or `Aggr`) is warmed on a background
@@ -1941,8 +1975,9 @@ impl Backend for Formal {
     let shape = spec.shape.ok_or("aggregate proof slot has no shape")?;
     let keys = self.keys();
     let streams = match (spec.op, children) {
-      (PlanOp::Join(..), [left, right]) => streams::pair(
+      (PlanOp::Join(..), [left, right]) => streams::pair_with_mode(
         keys,
+        self.ixvm_vk_mode,
         shape,
         child(left),
         child(right),
@@ -2037,8 +2072,9 @@ impl Backend for Formal {
     proof: &FormalProof,
     reservation: &RecordReservation,
   ) -> Result<FormalProof, String> {
-    let streams = streams::wrap(
+    let streams = streams::wrap_with_mode(
       self.keys(),
+      self.ixvm_vk_mode,
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
@@ -2069,8 +2105,9 @@ impl Backend for Formal {
     proof: &FormalProof,
     reservation: &RecordReservation,
   ) -> Result<Option<FormalProof>, String> {
-    let streams = streams::wrap(
+    let streams = streams::wrap_with_mode(
       self.keys(),
+      self.ixvm_vk_mode,
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
@@ -2106,14 +2143,17 @@ impl Backend for Formal {
     let keys = self.keys();
     let output = node.output();
     let streams = match node {
-      ExtraNode::Discharge { child, binding, output } => streams::discharge(
-        keys,
-        transport(child),
-        child.claim_bytes,
-        transport(binding),
-        binding.claim_bytes,
-        output,
-      )?,
+      ExtraNode::Discharge { child, binding, output } => {
+        streams::discharge_with_mode(
+          keys,
+          self.ixvm_vk_mode,
+          transport(child),
+          child.claim_bytes,
+          transport(binding),
+          binding.claim_bytes,
+          output,
+        )?
+      },
       ExtraNode::Catalog { shape, children, output, preimages, trees } => {
         if children.iter().any(|c| c.kind != ChildKind::Aggr) {
           return Err("a catalog join folds aggregate proofs".into());
@@ -2483,8 +2523,9 @@ fn execute_root_wrap(
     .verify(ChildKind::Aggr, &outer, &root)
     .map_err(|e| format!("aggregate root: {e}"))?;
   let claims = backend.claims_bytes(&outer);
-  let streams = streams::wrap(
+  let streams = streams::wrap_with_mode(
     backend.keys(),
+    backend.ixvm_vk_mode,
     aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
     Transport { kind: ChildKind::Aggr, proof: &root.raw, claims: &claims },
   );
@@ -3018,5 +3059,66 @@ mod tests {
     let claim =
       compact_prover.claim("Grouped::run", &public_args, &output).unwrap();
     parsed_vk.verify_normalized(&[claim], &proof).unwrap();
+  }
+
+  #[test]
+  fn select_ixvm_vk_mode_enforces_fixed_key_binding() {
+    let params = ProtocolParameters::default();
+    let grouping = load_system(GROUPING_FIXTURE, params);
+    let memory = load_system(MEMORY_FIXTURE, params);
+
+    // Dynamic-VK aggregation (`fixed_ixvm_key == None`) selects `Dynamic`.
+    assert_eq!(
+      select_ixvm_vk_mode(grouping.key(), None).unwrap(),
+      IxvmVkMode::Dynamic
+    );
+
+    // Construct exact `FixedIxvmKeyInfo` from `grouping.key()`.
+    let (sys, cp, fp) = stark_key::from_bytes(grouping.key()).unwrap();
+    let mut nodes = 0usize;
+    let mut ids = 0usize;
+    let mut lookups = 0usize;
+    for c in &sys.circuits {
+      nodes += c.graph.nodes.len();
+      ids += c.graph.zeros.len();
+      lookups += c.graph.lookups.len();
+      for lk in &c.graph.lookups {
+        ids += lk.args.len();
+      }
+    }
+    let fixed = crate::fixed_ixvm_key::FixedIxvmKeyInfo {
+      vk_digest: *blake3::hash(grouping.key()).as_bytes(),
+      system_vk_digest: sys.vk_digest,
+      params: [
+        u16::try_from(cp.log_blowup).unwrap(),
+        u16::try_from(cp.cap_height).unwrap(),
+        u16::try_from(fp.log_final_poly_len).unwrap(),
+        u16::try_from(fp.max_log_arity).unwrap(),
+        u16::try_from(fp.num_queries).unwrap(),
+        u16::try_from(fp.commit_proof_of_work_bits).unwrap(),
+        u16::try_from(fp.query_proof_of_work_bits).unwrap(),
+      ],
+      circuit_count: sys.circuits.len(),
+      node_count: nodes,
+      id_count: ids,
+      lookup_count: lookups,
+      tlimb_count: 18 + 7 * sys.circuits.len(),
+      preprocessed_commit: sys.preprocessed_commit.as_ref().map(|c| c.roots()[0]),
+    };
+
+    // Matching kind=0 IxVM VK selects `FixedInCircuit`.
+    assert_eq!(
+      select_ixvm_vk_mode(grouping.key(), Some(&fixed)).unwrap(),
+      IxvmVkMode::FixedInCircuit
+    );
+
+    // Wrong kind=0 IxVM VK (`memory.key()`) must fail closed.
+    let err = select_ixvm_vk_mode(memory.key(), Some(&fixed)).unwrap_err();
+    assert!(err.contains("pins IxVM VK digest"), "{err}");
+
+    // Tampered kind=0 VK bytes must fail closed.
+    let mut tampered = grouping.key().to_vec();
+    tampered[0] ^= 1;
+    assert!(select_ixvm_vk_mode(&tampered, Some(&fixed)).is_err());
   }
 }

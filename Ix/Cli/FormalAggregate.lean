@@ -68,18 +68,56 @@ def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : Byte
   MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
 
 /-- Load only the aggregation system and bind `allowed` against the pinned IxVM
-key digest & entry index (`FormalKeys.pinnedAllowedForAggr`). -/
+key digest & entry index (`FormalKeys.pinnedAllowedForAggr`), or in
+`--fixed-ixvm-vk` mode bind against the fixed-`IxVM`-VK aggregation artifact
+whose baked-in `FixedIxvmKey` digest equals the pinned IxVM key digest. -/
 def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
   let registry ← FormalProver.Registry.new
+  if ← FormalAiur.fixedIxvmVkEnabled p then
+    if let some aggrPath ← FormalAiur.fixedIxvmExternalArtifactPath? p then
+      let aggrSelected ← Selected.load registry aggrPath
+      checkExecutor .aggregation aggrSelected
+      let aggrSystem ← aggrSelected.system
+      let aggr ← identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      let allowed ← FormalKeys.pinnedAllowedForFixedIxvmAggr aggr.key aggr.index baked
+      return { aggrArtifact := aggrSelected.path, aggrSystem, aggr, allowed }
+    else
+      let ixvmSelected ← FormalAiur.artifact p registry
+      let ixvmSystem ← ixvmSelected.system
+      let ixvm ← identity ixvmSystem false
+      FormalKeys.check "ixvm" ixvm.key
+      FormalKeys.checkEntry "ixvm" ixvm.index
+      let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+      let aggrSystem ← aggrSelected.system
+      let aggr ← identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
+      return { aggrArtifact := aggrSelected.path, aggrSystem, aggr, allowed }
   let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
   let allowed ← FormalKeys.pinnedAllowedForAggr aggr.key aggr.index
   return { aggrArtifact := aggrSelected.path, aggrSystem, aggr, allowed }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowed`); the identity blob is
-built from the pins. -/
+built from the pins. In `--fixed-ixvm-vk` mode, IxVM is checked against its
+committed pin and the aggregation artifact's baked-in `FixedIxvmKey` digest
+must equal that pinned IxVM key digest (`FormalKeys.pinnedAllowedFixedIxvm`). -/
 def context (p : Cli.Parsed) : IO Context := do
   let registry ← FormalProver.Registry.new
+  if ← FormalAiur.fixedIxvmVkEnabled p then
+    let ixvmSelected ← FormalAiur.artifact p registry
+    let ixvmSystem ← ixvmSelected.system
+    let ixvm ← identity ixvmSystem false
+    FormalKeys.check "ixvm" ixvm.key
+    FormalKeys.checkEntry "ixvm" ixvm.index
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSystem ← aggrSelected.system
+    let aggr ← identity aggrSystem true
+    let baked ← aggrSelected.program.fixedIxvmKey
+    let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
+    return { ixvmArtifact := ixvmSelected.path, aggrArtifact := aggrSelected.path, ixvmSystem,
+             aggrSystem, ixvm, aggr, allowed }
   let selected ← selectAll p registry #[.ixvm, .aggregation]
   let (some ixvmSelected, some aggrSelected) := (selected[0]?, selected[1]?)
     | throw (IO.userError "missing selected programs")
