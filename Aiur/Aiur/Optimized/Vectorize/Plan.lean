@@ -1854,87 +1854,100 @@ def circuitFftCost (main stage2 quotient height : Nat)
 /-- Select the optimal safe horizontal lane count `K ∈ cfg.candidateLanes` (or `1` if none
 qualifies) for one ungrouped single chip `src`, respecting the narrow width cap, `< 195`
 GPU quotient slot ceiling, quotient-degree preservation, VK `u16` width cap, boolean lookup
-enables, `checkVectorize`, and strict FFT reduction. -/
+enables, `checkVectorize`, and strict FFT reduction.
+When `enablesAlreadyChecked = true`, skips the redundant `Tiling.Bridge.checkChipEnables src`
+call (used when the caller has already verified `checkChipEnables` across all chips). -/
 def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
-    (src : Circuit.Chip F) (isEntry : Bool) (rowCount? : Option Nat := none) :
+    (src : Circuit.Chip F) (isEntry : Bool) (rowCount? : Option Nat := none)
+    (enablesAlreadyChecked : Bool := false) :
     VectorizeDecision :=
-  let act := Activation.compile src
-  let blowup := 1 <<< cfg.logBlowup
-  let cc1 := MultiStarkSpec.retune
-    (MultiStarkSpec.compileCircuit (MultiStarkSpec.lowerSingleChip callableId act src.numVars) cfg.extDegree)
-    blowup cfg.extDegree
-  let evalRows := rowCount?.getD cfg.defaultEvalRows
-  let origH := paddedHeight evalRows
-  let origFft := circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree origH
-    cfg.logBlowup cfg.extDegree
-  let slots1 := estimateCircuitSlots cfg.slotMode cc1.mainWidth (compiledCircuitNodes cc1)
-    cc1.constraints.length cc1.lookups.length cfg.slotsPerLookup
-  let mkReject (reason : String) : VectorizeDecision :=
+  let rawMainWidth := src.numVars + 2
+  let mkFastReject (reason : String) : VectorizeDecision :=
     { name := src.name, chosenLanes := 1,
-      origMainWidth := cc1.mainWidth, vecMainWidth := cc1.mainWidth,
-      origStage2 := cc1.stage2Width, vecStage2 := cc1.stage2Width,
-      origQuotient := cc1.quotientDegree, vecQuotient := cc1.quotientDegree,
-      estSlots := slots1, origFft, vecFft := origFft, reason }
+      origMainWidth := rawMainWidth, vecMainWidth := rawMainWidth,
+      origStage2 := 0, vecStage2 := 0,
+      origQuotient := 0, vecQuotient := 0,
+      estSlots := 0, origFft := 0, vecFft := 0, reason }
   if isEntry then
-    mkReject "entry chip"
-  else if !src.wellFormed || !act.wellFormed then
-    mkReject "chip not well-formed"
-  else if !isZeroSilent act then
-    mkReject "activated chip not zero-silent"
-  else if !Tiling.Bridge.checkChipEnables src then
-    mkReject "enable booleanity check failed"
-  else if cc1.mainWidth > cfg.maxNarrowMainWidth then
-    mkReject s!"main_width {cc1.mainWidth} > maxNarrowMainWidth {cfg.maxNarrowMainWidth}"
+    mkFastReject "entry chip"
+  else if rawMainWidth > cfg.maxNarrowMainWidth then
+    mkFastReject s!"main_width {rawMainWidth} > maxNarrowMainWidth {cfg.maxNarrowMainWidth}"
   else if match rowCount? with | some n => decide (n < cfg.minLogicalRows) | none => false then
-    mkReject s!"row count below minLogicalRows {cfg.minLogicalRows}"
+    mkFastReject s!"row count below minLogicalRows {cfg.minLogicalRows}"
   else
-    let initBest : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat) := none
-    let evalCand (best : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat)) (k : Nat) :=
-      if k < 2 then best
-      else
-        let inpK := lowerVectorizedChip callableId act src.numVars k
-        let ccK := MultiStarkSpec.retune (MultiStarkSpec.compileCircuit inpK cfg.extDegree)
-          blowup cfg.extDegree
-        let slotsK := estimateCircuitSlots cfg.slotMode ccK.mainWidth (compiledCircuitNodes ccK)
-          ccK.constraints.length ccK.lookups.length cfg.slotsPerLookup
-        let vecH := paddedHeight (MultiStarkSpec.divCeil evalRows k)
-        let vecFft := circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree vecH
-          cfg.logBlowup cfg.extDegree
-        let qOk := !cfg.forbidQuotientIncrease || decide (ccK.quotientDegree ≤ cc1.quotientDegree)
-        let widthOk := decide (ccK.mainWidth ≤ cfg.maxTotalMainWidth) && decide (ccK.mainWidth < 65536)
-        let slotOk := decide (slotsK ≤ cfg.maxSlotCount)
-        let fftOk := decide (vecFft < origFft)
-        let certOk := checkVectorize act (vectorizeChip act k src.name) k
-        if qOk && widthOk && slotOk && fftOk && certOk then
-          match best with
-          | none => some (k, ccK, slotsK, vecFft)
-          | some (bk, _, _, bFft) =>
-              if decide (vecFft < bFft) || (vecFft == bFft && decide (k > bk)) then
-                some (k, ccK, slotsK, vecFft)
-              else
-                best
+    let act := Activation.compile src
+    let blowup := 1 <<< cfg.logBlowup
+    let cc1 := MultiStarkSpec.retune
+      (MultiStarkSpec.compileCircuit (MultiStarkSpec.lowerSingleChip callableId act src.numVars) cfg.extDegree)
+      blowup cfg.extDegree
+    let evalRows := rowCount?.getD cfg.defaultEvalRows
+    let origH := paddedHeight evalRows
+    let origFft := circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree origH
+      cfg.logBlowup cfg.extDegree
+    let slots1 := estimateCircuitSlots cfg.slotMode cc1.mainWidth (compiledCircuitNodes cc1)
+      cc1.constraints.length cc1.lookups.length cfg.slotsPerLookup
+    let mkReject (reason : String) : VectorizeDecision :=
+      { name := src.name, chosenLanes := 1,
+        origMainWidth := cc1.mainWidth, vecMainWidth := cc1.mainWidth,
+        origStage2 := cc1.stage2Width, vecStage2 := cc1.stage2Width,
+        origQuotient := cc1.quotientDegree, vecQuotient := cc1.quotientDegree,
+        estSlots := slots1, origFft, vecFft := origFft, reason }
+    if !src.wellFormed || !act.wellFormed then
+      mkReject "chip not well-formed"
+    else if !isZeroSilent act then
+      mkReject "activated chip not zero-silent"
+    else if !enablesAlreadyChecked && !Tiling.Bridge.checkChipEnables src then
+      mkReject "enable booleanity check failed"
+    else
+      let initBest : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat) := none
+      let evalCand (best : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat)) (k : Nat) :=
+        if k < 2 then best
         else
-          best
-    match cfg.candidateLanes.foldl evalCand initBest with
-    | none =>
-        mkReject s!"no candidate K passed slot cap ({cfg.maxSlotCount}), quotient cap, and FFT gain"
-    | some (k, ccK, slotsK, vecFft) =>
-        { name := src.name, chosenLanes := k,
-          origMainWidth := cc1.mainWidth, vecMainWidth := ccK.mainWidth,
-          origStage2 := cc1.stage2Width, vecStage2 := ccK.stage2Width,
-          origQuotient := cc1.quotientDegree, vecQuotient := ccK.quotientDegree,
-          estSlots := slotsK, origFft, vecFft,
-          reason := s!"selected K={k} (slots={slotsK} <= {cfg.maxSlotCount})" }
+          let inpK := lowerVectorizedChip callableId act src.numVars k
+          let ccK := MultiStarkSpec.retune (MultiStarkSpec.compileCircuit inpK cfg.extDegree)
+            blowup cfg.extDegree
+          let slotsK := estimateCircuitSlots cfg.slotMode ccK.mainWidth (compiledCircuitNodes ccK)
+            ccK.constraints.length ccK.lookups.length cfg.slotsPerLookup
+          let vecH := paddedHeight (MultiStarkSpec.divCeil evalRows k)
+          let vecFft := circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree vecH
+            cfg.logBlowup cfg.extDegree
+          let qOk := !cfg.forbidQuotientIncrease || decide (ccK.quotientDegree ≤ cc1.quotientDegree)
+          let widthOk := decide (ccK.mainWidth ≤ cfg.maxTotalMainWidth) && decide (ccK.mainWidth < 65536)
+          let slotOk := decide (slotsK ≤ cfg.maxSlotCount)
+          let fftOk := decide (vecFft < origFft)
+          if qOk && widthOk && slotOk && fftOk &&
+              checkVectorize act (vectorizeChip act k src.name) k then
+            match best with
+            | none => some (k, ccK, slotsK, vecFft)
+            | some (bk, _, _, bFft) =>
+                if decide (vecFft < bFft) || (vecFft == bFft && decide (k > bk)) then
+                  some (k, ccK, slotsK, vecFft)
+                else
+                  best
+          else
+            best
+      match cfg.candidateLanes.foldl evalCand initBest with
+      | none =>
+          mkReject s!"no candidate K passed slot cap ({cfg.maxSlotCount}), quotient cap, and FFT gain"
+      | some (k, ccK, slotsK, vecFft) =>
+          { name := src.name, chosenLanes := k,
+            origMainWidth := cc1.mainWidth, vecMainWidth := ccK.mainWidth,
+            origStage2 := cc1.stage2Width, vecStage2 := ccK.stage2Width,
+            origQuotient := cc1.quotientDegree, vecQuotient := ccK.quotientDegree,
+            estSlots := slotsK, origFft, vecFft,
+            reason := s!"selected K={k} (slots={slotsK} <= {cfg.maxSlotCount})" }
 
 /-- Run `selectChipLanes` over every ungrouped single chip in `plan.singles`, returning both
 the selected `(chipName, K)` specifications (`K ≥ 2`) and full per-chip diagnostics. -/
 def selectVectorizePlan {source : Circuit.System F} {id : String → Except String Nat}
     (cfg : VectorizeConfig) (plan : Grouping.Plan source id)
     (entries : List String) (callableId : String → Nat)
-    (rowCounts : String → Option Nat := fun _ => none) :
+    (rowCounts : String → Option Nat := fun _ => none)
+    (enablesAlreadyChecked : Bool := false) :
     List (String × Nat) × List VectorizeDecision :=
   let decisions := plan.singles.map fun src =>
     selectChipLanes cfg callableId src (entries.contains src.name) (rowCounts src.name)
+      enablesAlreadyChecked
   let specs := decisions.filterMap fun d =>
     if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
   (specs, decisions)

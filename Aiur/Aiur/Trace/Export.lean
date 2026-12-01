@@ -938,6 +938,31 @@ def putVectorizedEntry (name : String) (lanes : Nat) : PutM Unit := do
   str name
   nat lanes
 
+/-- Encode a list of `(chip_name, lanes)` pairs into the standalone `IXAIURV\0` wire format
+matching `crates/aiur/src/artifact.rs:encode_vectorization`. -/
+def encodeVectorizationEntries (entries : List (String × Nat)) : Except String ByteArray :=
+  Ixon.run do
+    raw Artifact.vectorizationMagic
+    nat Artifact.formatVersion
+    list entries fun (name, lanes) => putVectorizedEntry name lanes
+
+/-- Decode a standalone `IXAIURV\0` vectorization overlay matching
+`crates/aiur/src/artifact.rs:decode_vectorization`, rejecting bad magic, unsupported
+format versions, or trailing bytes. -/
+def decodeVectorization (bytes : ByteArray) : Except String (List (String × Nat)) :=
+  Ixon.decode (do
+    let magic ← Ixon.getRaw Artifact.vectorizationMagic.size
+    unless magic.data == Artifact.vectorizationMagic.data do
+      Ixon.fail "expected IXAIURV vectorization overlay header"
+    let version ← Ixon.getNat
+    unless version == Artifact.formatVersion do
+      Ixon.fail s!"unsupported vectorization overlay version {version} (expected {Artifact.formatVersion})"
+    let entries ← Ixon.getArray do
+      let name ← Ixon.getString
+      let lanes ← Ixon.getNat
+      return (name, lanes)
+    return entries.toList) bytes
+
 /-- Standalone certified horizontal vectorization overlay (`IXAIURV\0`), analogous to
 `exportGroups` (`IXAIURG\0`): pairs with an existing `planVersion = 3` package to enable
 `K`-lane horizontal vectorization on certified ungrouped single chips without altering default
@@ -950,10 +975,7 @@ def exportVectorization [Field F] [DecidableEq F] {source : Circuit.System F}
   for e in vplan.entries do
     unless e.lanes * (e.orig.numVars + 2) < 65536 do
       throw s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit"
-  Ixon.run do
-    raw Artifact.vectorizationMagic
-    nat Artifact.formatVersion
-    list vplan.entries fun e => putVectorizedEntry e.orig.name e.lanes
+  encodeVectorizationEntries (vplan.entries.map fun e => (e.orig.name, e.lanes))
 
 /-- Serialize a format-v4 trace section carrying certified horizontal vectorization entries
 immediately after `list(group)`. -/
@@ -1080,6 +1102,196 @@ def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     physical exported.bytecode cfg measures bytecode groups vectorize autoVectorize rowCounts replays
   return ({ exported with bytecode }, trace, decisions)
 
+/-- Timed parallel `IO` twin of `exportPreparedPlanWithVectorize`, combining
+`exportPreparedPlanTimedIO`'s parallel grouping and enable checks with parallel
+`Vectorize.selectChipLanes` (skipping redundant `checkChipEnables` once `enablesChecked`
+passes across all `system.chips`). Emits exact `planVersion = 3` when no chip is vectorized,
+and `planVersionVectorized = 4` after `VectorizedPlan.checkValid` + Protocol v6 `u16` width
+checks otherwise. Returns `(exported, traceBytes, decisions, appliedSpecs)`. -/
+def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (exported : Execution.Export F)
+    (groups : List (String × List String) := [])
+    (vectorize : List (String × Nat) := [])
+    (autoVectorize : Option Vectorize.VectorizeConfig := none)
+    (rowCounts : String → Option Nat := fun _ => none)
+    (replays : Option (List (Except String (Replay F))) := none) :
+    IO (Execution.Export F × ByteArray × List Vectorize.VectorizeDecision × List (String × Nat)) := do
+  let t0 ← IO.monoMsNow
+  let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
+  let t1 ← IO.monoMsNow
+  let system := Depth.system cfg physical.system
+  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  let callableMap : Std.HashMap String Nat :=
+    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
+      if m.contains nm then m else m.insert nm idx
+  let callableId (name : String) : Nat := callableMap[name]?.getD 0
+  let id := fun name => match callableMap[name]? with
+    | some idx => pure idx
+    | none => throw s!"unknown grouped callable {name}"
+  let mut used : List String := []
+  let mut selected : List (String × List (Circuit.Chip F)) := []
+  for (name, names) in groups do
+    let names := (names.map physical.representative).dedup
+    let chips := system.chips.filter fun c =>
+      names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
+    match chips with
+    | [] => continue
+    | [c] =>
+      if name == c.name || c.sends.length + c.memory.length < 2 then continue
+      used := used ++ [c.name]
+      selected := selected ++ [(name, [c])]
+    | _ =>
+      used := used ++ chips.map (·.name)
+      selected := selected ++ [(name, chips)]
+  let t2 ← IO.monoMsNow
+  let groupTasks ← selected.mapM fun (name, chips) =>
+    IO.asTask (prio := .default) do
+      let gs ← IO.monoMsNow
+      let res ← IO.ofExcept (Grouping.compile name id chips (maxDegree := artifact.config.maxDegree))
+      let ge ← IO.monoMsNow
+      let kept : Option (Grouping.Packed F id) := match chips with
+        | [c] =>
+          if singletonC2Profitable c res.layout then some ⟨[c], res⟩
+          else none
+        | cs => some ⟨cs, res⟩
+      pure (kept, name, chips.length, ge - gs)
+  let mut packed : List (Grouping.Packed F id) := []
+  let mut keptSingles : Nat := 0
+  let mut maxGrpMs : Nat := 0
+  let mut maxGrpDesc : String := "none"
+  for task in groupTasks do
+    let (p?, gname, gsz, gms) ← match ← IO.wait task with
+      | .ok v => pure v
+      | .error err => throw err
+    if let some p := p? then
+      packed := packed ++ [p]
+      if gsz == 1 then keptSingles := keptSingles + 1
+    if gms > maxGrpMs then
+      maxGrpMs := gms
+      maxGrpDesc := s!"{gname}({gsz}m,{gms}ms)"
+  let t3 ← IO.monoMsNow
+  IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
+    c2Singles={keptSingles}, slowest={maxGrpDesc})"
+  let plan ← IO.ofExcept (Grouping.preparePlan system id packed)
+  let t4 ← IO.monoMsNow
+  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
+    throw (IO.userError "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)")
+  let t5 ← IO.monoMsNow
+  let enableOrder := system.chips.toArray.qsort fun a b => a.constraints.length > b.constraints.length
+  let mut enableTasks : Array (Task (Except IO.Error (String × Bool × Nat))) :=
+    Array.emptyWithCapacity enableOrder.size
+  for c in enableOrder do
+    let t ← IO.asTask (prio := .default) do
+      let es ← IO.monoMsNow
+      let ok ← IO.lazyPure fun _ => Tiling.Bridge.checkChipEnables c
+      let ee ← IO.monoMsNow
+      let dt := ee - es
+      if dt ≥ 5000 then
+        IO.println s!"[slow-enables] {c.name}: {dt}ms \
+          (cs={c.constraints.length} sends={c.sends.length} mem={c.memory.length} ok={ok})"
+      pure (c.name, ok, dt)
+    enableTasks := enableTasks.push t
+  let mut enablesChecked : List (String × Bool) := []
+  let mut maxEnMs : Nat := 0
+  let mut maxEnDesc : String := "none"
+  for task in enableTasks do
+    let (cname, ok, ems) ← match ← IO.wait task with
+      | .ok v => pure v
+      | .error err => throw err
+    enablesChecked := (cname, ok) :: enablesChecked
+    if ems > maxEnMs then
+      maxEnMs := ems
+      maxEnDesc := s!"{cname}({ems}ms)"
+  let t6 ← IO.monoMsNow
+  IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
+  let safetyOk :=
+    physical.checkDepthPlan program cfg measures plan &&
+      allDistinctNames callableNames &&
+      allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) &&
+      enablesChecked.all (·.2)
+  unless safetyOk do
+    let badList := enablesChecked.filter (!·.2)
+    match badList with
+    | (badName, _) :: _ =>
+        if physical.checkDepthPlan program cfg measures plan &&
+            allDistinctNames callableNames &&
+            allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) then
+          IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
+          for (nm, _) in badList.take 3 do
+            if let some badChip := system.chips.find? (·.name == nm) then
+              IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
+          throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
+        else
+          throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+    | [] =>
+        throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+  let t7 ← IO.monoMsNow
+  let (specs, decisions) ←
+    if !vectorize.isEmpty then
+      pure (vectorize.map fun (nm, k) => (physical.representative nm, k), [])
+    else
+      match autoVectorize with
+      | some vcfg => do
+          let vecTasks ← plan.singles.mapM fun src =>
+            IO.asTask (prio := .default) do
+              IO.lazyPure fun _ =>
+                Vectorize.selectChipLanes vcfg callableId src
+                  (artifact.entries.contains src.name) (rowCounts src.name)
+                  (enablesAlreadyChecked := true)
+          let mut decsRev : List Vectorize.VectorizeDecision := []
+          for task in vecTasks do
+            let dec ← match ← IO.wait task with
+              | .ok v => pure v
+              | .error err => throw err
+            decsRev := dec :: decsRev
+          let decs := decsRev.reverse
+          let sp := decs.filterMap fun d =>
+            if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
+          pure (sp, decs)
+      | none => pure ([], [])
+  let t7b ← IO.monoMsNow
+  let (trace, appliedSpecs) ←
+    if specs.isEmpty then
+      let tr ← IO.ofExcept (serializeTraceSection encoding modulus encode program artifact physical
+        exported.bytecode cfg system plan replays)
+      pure (tr, [])
+    else
+      let vplan ← IO.ofExcept (Vectorize.VectorizedPlan.build plan specs)
+      unless vplan.checkValid do
+        throw (IO.userError "vectorization plan failed executable certificate check (VectorizedPlan.checkValid)")
+      for e in vplan.entries do
+        unless e.lanes * (e.orig.numVars + 2) < 65536 do
+          throw (IO.userError s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit")
+      let tr ← IO.ofExcept (serializeVectorizedTraceSection encoding modulus encode program artifact physical
+        exported.bytecode cfg system vplan replays)
+      pure (tr, vplan.entries.map fun e => (e.orig.name, e.lanes))
+  let t8 ← IO.monoMsNow
+  let k4Count := (appliedSpecs.filter fun (_, k) => k == 4).length
+  let k2Count := (appliedSpecs.filter fun (_, k) => k == 2).length
+  let modeLabel :=
+    if !vectorize.isEmpty then "explicit"
+    else match autoVectorize with
+      | some vcfg =>
+          match vcfg.slotMode with
+          | .pinned => s!"auto(pinned,maxW={vcfg.maxNarrowMainWidth},maxSlots={vcfg.maxSlotCount})"
+          | .streamedZeros => s!"auto(streamed-zeros,maxW={vcfg.maxNarrowMainWidth},maxSlots={vcfg.maxSlotCount})"
+          | .streamed => s!"auto(streamed,maxW={vcfg.maxNarrowMainWidth},maxSlots={vcfg.maxSlotCount})"
+      | none => "off"
+  IO.println s!"export-plan[vectorize]: {t7b - t7}ms ({modeLabel}, selected={appliedSpecs.length}/{plan.singles.length} \
+    [K4={k4Count}, K2={k2Count}], planVersion={if appliedSpecs.isEmpty then planVersion else planVersionVectorized})"
+  let chosenDecs := decisions.filter fun d => decide (d.chosenLanes ≥ 2)
+  unless chosenDecs.isEmpty do
+    let sample := (chosenDecs.take 8).map fun d =>
+      s!"{d.name}(K={d.chosenLanes},W1={d.origMainWidth}->{d.vecMainWidth},S2={d.origStage2}->{d.vecStage2},Q={d.vecQuotient},slots={d.estSlots})"
+    IO.println s!"export-plan[vectorize-sample]: {", ".intercalate sample}"
+  IO.println s!"export-plan: depth={t1 - t0}ms, depthSys={t2 - t1}ms, \
+    group={t3 - t2}ms (n={selected.length}, kept={packed.length}, c2Singles={keptSingles}, slowest={maxGrpDesc}), \
+    preparePlan={t4 - t3}ms, planCert={t5 - t4}ms, enables={t6 - t5}ms, \
+    depthPlan={t7 - t6}ms, vectorize={t7b - t7}ms, serialize={t8 - t7b}ms"
+  return ({ exported with bytecode }, trace, decisions, appliedSpecs)
+
 section SelfTests
 
 #guard allDistinctNames ["f", "g", "map0"] == true
@@ -1088,6 +1300,13 @@ section SelfTests
 #guard planVersion == 3
 #guard planVersionVectorized == 4
 #guard Artifact.vectorizationMagic.size == 8
+#guard (encodeVectorizationEntries [("chipA", 4), ("chipB", 2)] >>= decodeVectorization) ==
+  .ok [("chipA", 4), ("chipB", 2)]
+#guard (encodeVectorizationEntries [] >>= decodeVectorization) == .ok []
+#guard (match decodeVectorization "IXAIURG\x00".toUTF8 with | .error _ => true | .ok _ => false) == true
+#guard (match encodeVectorizationEntries [("chipA", 4)] with
+  | .ok bs => (match decodeVectorization (bs.push 0) with | .error _ => true | .ok _ => false)
+  | .error _ => false) == true
 
 end SelfTests
 

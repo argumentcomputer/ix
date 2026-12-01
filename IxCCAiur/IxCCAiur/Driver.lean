@@ -22,6 +22,7 @@ import IxCC.Recheck.Produce
 import IxCC.Src.AutoHints
 import IxCC.Fir.Proof.Lang
 import Aiur.Optimized.DegreeBudget
+import Aiur.Optimized.Vectorize.Plan
 import Aiur.Trace.Export
 import Aiur.Artifact
 
@@ -108,6 +109,27 @@ def CompressionOptions.toLinkConfig (c : CompressionOptions)
     linkBlake3 := c.linkBlake3
     witnessIO := c.witnessIO
     aliasSpec? := aliasSpec? }
+
+/-- Opt-in certified horizontal chip vectorization (`AIUR-1`, trace plan v4 / `IXAIURV\0`).
+When `auto = false` and `explicit = []` (the default), exports stay on `planVersion = 3`
+byte-identically. -/
+structure VectorizeOptions where
+  auto : Bool := false
+  slotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
+  maxNarrowMainWidth : Nat := 30
+  maxSlotCount : Nat := 194
+  explicit : List (String × Nat) := []
+  deriving BEq, Repr, Inhabited
+
+def VectorizeOptions.isActive (v : VectorizeOptions) : Bool :=
+  v.auto || !v.explicit.isEmpty
+
+def VectorizeOptions.toConfig (v : VectorizeOptions) (logBlowup : Nat) :
+    Aiur.Optimized.Vectorize.VectorizeConfig :=
+  { slotMode := v.slotMode
+    maxNarrowMainWidth := v.maxNarrowMainWidth
+    maxSlotCount := v.maxSlotCount
+    logBlowup := logBlowup }
 
 /-- Extract Ixon addresses carrying an explicit `@[circuit_intrinsic "..."]`
 directive so ANF inlining preserves their function boundaries for `FieldLower`. -/
@@ -1888,6 +1910,8 @@ structure Compiled where
   artifactFormatVersion : Nat := Aiur.Artifact.formatVersion
   chosenMaxDegree : Nat := 3
   groupCount : Nat := 0
+  vectorizedCount : Nat := 0
+  vectorizedSpecs : List (String × Nat) := []
 
 /-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
 def blake3Hex (bytes : ByteArray) : String :=
@@ -3949,7 +3973,8 @@ def compileTypedPackage (l : TypedLinked)
     (logBlowup : Nat := 2)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
-    (groupPlan? : Option (List (String × List String)) := none) : Except String Compiled := do
+    (groupPlan? : Option (List (String × List String)) := none)
+    (vectorize : VectorizeOptions := {}) : Except String Compiled := do
   let cp ←
     Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
@@ -3978,8 +4003,25 @@ def compileTypedPackage (l : TypedLinked)
         (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
-  let (execution, trace) ← Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
-    cp.program artifact physical execution finalGroups (some replays)
+  let (execution, trace, vecSpecs) ←
+    if vectorize.isActive then
+      let autoCfg? :=
+        if vectorize.auto && vectorize.explicit.isEmpty then
+          some (vectorize.toConfig logBlowup)
+        else none
+      let (ex, tr, decs) ← Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
+        cp.program artifact physical execution finalGroups vectorize.explicit autoCfg?
+        (replays := some replays)
+      let specs :=
+        if !vectorize.explicit.isEmpty then
+          vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
+        else
+          decs.filterMap fun d => if d.chosenLanes ≥ 2 then some (d.name, d.chosenLanes) else none
+      pure (ex, tr, specs)
+    else
+      let (ex, tr) ← Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+        cp.program artifact physical execution finalGroups (some replays)
+      pure (ex, tr, [])
   let programBytes ← Aiur.Artifact.package execution modulus ZMod.val none
   let bytes ← match kind with
     | .program => Aiur.Artifact.package execution modulus ZMod.val (some trace)
@@ -3992,6 +4034,8 @@ def compileTypedPackage (l : TypedLinked)
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := finalGroups.length
+    vectorizedCount := vecSpecs.length
+    vectorizedSpecs := vecSpecs
   }
 
 /-- The column budget of a compiled system at `logBlowup` (`DegreeBudget.budgetAnalysis`), as
@@ -4019,7 +4063,8 @@ def compileTypedPackageIO (l : TypedLinked)
     (logBlowup : Nat := 2)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
-    (groupPlan? : Option (List (String × List String)) := none) : IO Compiled := do
+    (groupPlan? : Option (List (String × List String)) := none)
+    (vectorize : VectorizeOptions := {}) : IO Compiled := do
   let t0 ← IO.monoMsNow
   let cp ←
     Aiur.Trace.compileAndReplayParTimedIO l.prepared.environment.source l.prepared.entries
@@ -4065,8 +4110,20 @@ def compileTypedPackageIO (l : TypedLinked)
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
   let t3 ← IO.monoMsNow
   IO.println s!"physical: {t3 - t2b}ms (groups={finalGroups.length})"
-  let (execution, trace) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-    cp.program artifact physical execution finalGroups (some replays)
+  let (execution, trace, vecSpecs) ←
+    if vectorize.isActive then
+      let autoCfg? :=
+        if vectorize.auto && vectorize.explicit.isEmpty then
+          some (vectorize.toConfig logBlowup)
+        else none
+      let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
+        cp.program artifact physical execution finalGroups vectorize.explicit autoCfg?
+        (replays := some replays)
+      pure (ex, tr, specs)
+    else
+      let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
+        cp.program artifact physical execution finalGroups (some replays)
+      pure (ex, tr, [])
   let t4 ← IO.monoMsNow
   let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
   let bytes ← IO.ofExcept (match kind with
@@ -4088,6 +4145,8 @@ def compileTypedPackageIO (l : TypedLinked)
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := finalGroups.length
+    vectorizedCount := vecSpecs.length
+    vectorizedSpecs := vecSpecs
   }
 
 /-- Certified whole-program compiler twin of `compileTypedPackageIO`: circuits come from
@@ -4105,7 +4164,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (logBlowup : Nat := 2)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
-    (groupPlan? : Option (List (String × List String)) := none) : IO Compiled := do
+    (groupPlan? : Option (List (String × List String)) := none)
+    (vectorize : VectorizeOptions := {}) : IO Compiled := do
   let t0 ← IO.monoMsNow
   let source := l.prepared.environment.source
   let entries := l.prepared.entries
@@ -4166,8 +4226,20 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
   let t4 ← IO.monoMsNow
   IO.println s!"physical: {t4 - t3b}ms (groups={finalGroups.length})"
-  let (execution, trace) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-    program artifact physical execution finalGroups (some replays)
+  let (execution, trace, vecSpecs) ←
+    if vectorize.isActive then
+      let autoCfg? :=
+        if vectorize.auto && vectorize.explicit.isEmpty then
+          some (vectorize.toConfig logBlowup)
+        else none
+      let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
+        program artifact physical execution finalGroups vectorize.explicit autoCfg?
+        (replays := some replays)
+      pure (ex, tr, specs)
+    else
+      let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
+        program artifact physical execution finalGroups (some replays)
+      pure (ex, tr, [])
   let t5 ← IO.monoMsNow
   let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
   let bytes ← IO.ofExcept (match kind with
@@ -4190,6 +4262,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := finalGroups.length
+    vectorizedCount := vecSpecs.length
+    vectorizedSpecs := vecSpecs
   }
 
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip

@@ -68,6 +68,12 @@ structure Options where
   certifiedCompile : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
+  autoVectorize : Bool := false
+  vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
+  vecMaxWidth : Nat := 30
+  vecMaxSlots : Nat := 194
+  vectorizePlan : Option String := none
+  vecOut : Option String := none
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { entryName := o.entryName
@@ -82,10 +88,17 @@ def usage : String :=
 [--exec] [--typed] [--inline-fuse] [--partial-eval] [--field-lower] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-slots N] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
 [--certified-compile] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+
+def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
+  | "pinned" => some .pinned
+  | "streamed-zeros" | "streamed_zeros" | "streamedZeros" => some .streamedZeros
+  | "streamed" => some .streamed
+  | _ => none
 
 /-- Apply a named CLI option preset.
 - `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
@@ -201,6 +214,28 @@ def parse : List String → Options → Except String Options
     | none => .error s!"invalid --max-degree '{nStr}' (expected natural number)"
   | "--drop-intrinsics" :: ps :: rest, o =>
     parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
+  | "--auto-vectorize" :: rest, o =>
+    parse rest { o with autoVectorize := true }
+  | "--vec-slot-mode" :: modeStr :: rest, o =>
+    match parseVecSlotMode? modeStr with
+    | some mode => parse rest { o with vecSlotMode := mode }
+    | none => .error s!"invalid --vec-slot-mode '{modeStr}' (expected pinned, streamed-zeros, or streamed)"
+  | "--vec-max-width" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n < 3 then .error "--vec-max-width must be >= 3"
+      else parse rest { o with vecMaxWidth := n }
+    | none => .error s!"invalid --vec-max-width '{nStr}' (expected natural number >= 3)"
+  | "--vec-max-slots" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--vec-max-slots must be positive (>= 1)"
+      else parse rest { o with vecMaxSlots := n }
+    | none => .error s!"invalid --vec-max-slots '{nStr}' (expected positive natural number)"
+  | "--vectorize-plan" :: path :: rest, o =>
+    parse rest { o with vectorizePlan := some path }
+  | "--vec-out" :: path :: rest, o =>
+    parse rest { o with vecOut := some path }
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
     else if o.closure.isNone then parse rest { o with closure := some arg }
@@ -224,9 +259,10 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
   let grpStr := if compiled.groupCount > 0 then s!", groups {compiled.groupCount}" else ""
+  let vecStr := if compiled.vectorizedCount > 0 then s!", vectorized {compiled.vectorizedCount}" else ""
   IO.println s!"package: {path}, {compiled.bytes.size} bytes, kind {compiled.kind.label}, \
     format v{compiled.artifactFormatVersion}, maxDegree {compiled.chosenMaxDegree}, \
-    chips {compiled.chips.length}{grpStr}, blake3 {compiled.digest} ({compileMs} ms)"
+    chips {compiled.chips.length}{grpStr}{vecStr}, blake3 {compiled.digest} ({compileMs} ms)"
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJson closureBytes equationsBytes? roots exportIdx entry args compiled
   let pinPath := s!"{path}.pin.json"
@@ -286,6 +322,37 @@ def loadGroupPlan? (path? : Option String) : IO (Option (List (String × List St
     IO.println s!"group-plan: loaded {plan.length} groups from {gpPath}"
     pure (some plan)
   | none => pure none
+
+def parseVectorizePlanJson (text : String) : Except String (List (String × Nat)) := do
+  let j ← Lean.Json.parse text
+  let .arr entries := j | throw "vectorize-plan: expected top-level JSON array"
+  entries.toList.mapM fun entry =>
+    match entry with
+    | .arr #[.str chipName, lanesJson] => do
+      match lanesJson.getNat? with
+      | .ok lanes => return (chipName, lanes)
+      | .error _ => throw s!"vectorize-plan: chip '{chipName}' lanes must be a natural number"
+    | _ => throw "vectorize-plan: each entry must be [chipName, lanes]"
+
+/-- Load an explicit vectorization overlay from either a binary `IXAIURV\0` sidecar
+(`Aiur.Trace.decodeVectorization`) or a JSON array `[["chip", lanes], ...]`. -/
+def loadVectorizePlan? (path? : Option String) : IO (List (String × Nat)) := do
+  match path? with
+  | some vpPath =>
+    let rawBytes ← IO.FS.readBinFile vpPath
+    if decide (rawBytes.size ≥ Aiur.Artifact.vectorizationMagic.size) &&
+        (rawBytes.extract 0 Aiur.Artifact.vectorizationMagic.size).data ==
+          Aiur.Artifact.vectorizationMagic.data then
+      let specs ← IO.ofExcept (Aiur.Trace.decodeVectorization rawBytes)
+      IO.println s!"vectorize-plan: loaded {specs.length} entries (IXAIURV) from {vpPath}"
+      pure specs
+    else
+      let some text := String.fromUTF8? rawBytes
+        | throw (IO.userError s!"vectorize-plan: {vpPath} is neither IXAIURV binary nor valid UTF-8 JSON")
+      let specs ← IO.ofExcept (parseVectorizePlanJson text)
+      IO.println s!"vectorize-plan: loaded {specs.length} entries (JSON) from {vpPath}"
+      pure specs
+  | none => pure []
 
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
@@ -398,6 +465,9 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       return 1
     if o.certifiedCompile then
       IO.eprintln "ixcc-aiur: --certified-compile is only supported for --field goldilocks"
+      return 1
+    if o.autoVectorize || o.vectorizePlan.isSome then
+      IO.eprintln "ixcc-aiur: --auto-vectorize / --vectorize-plan is only supported for --field goldilocks"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
@@ -527,20 +597,32 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.eprintln "ixcc-aiur: the evaluators do not agree on a value; no package written"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
+    let vecExplicit ← loadVectorizePlan? o.vectorizePlan
+    let vecOpts : Driver.VectorizeOptions := {
+      auto := o.autoVectorize
+      slotMode := o.vecSlotMode
+      maxNarrowMainWidth := o.vecMaxWidth
+      maxSlotCount := o.vecMaxSlots
+      explicit := vecExplicit
+    }
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ←
       if o.certifiedCompile then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
-          o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
+          o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
-          o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
+          o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats
+    if let some vecPath := o.vecOut then
+      let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
+      Aiur.Artifact.write vecPath vecBytes
+      IO.println s!"vectorization: {vecPath}, {vecBytes.size} bytes, entries {compiled.vectorizedSpecs.length}"
     writeDemandAdvice path front linked.firWork linked.lowered.program.functions linked.entry compiled
   else if o.stats then
     let start ← IO.monoMsNow
