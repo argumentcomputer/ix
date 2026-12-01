@@ -80,6 +80,7 @@ namespace Semantics
 section MapJ
 
 variable {J₁ J₂ : Judgements md} (hH : JudgementsHom J₁ J₂)
+include hH
 
 theorem ConstantValRunJ.mapJ {env : Env md} {cv : ConstantVal md} {type' : Expr md}
     (h : ConstantValRunJ J₁ env cv type') : ConstantValRunJ J₂ env cv type' := by
@@ -106,7 +107,7 @@ theorem DivModCertsJ.mapJ {env : Env md} {c : Key md} {annVal : Expr md} :
       DivModCertsJ J₁ env c annVal stmts proofs → DivModCertsJ J₂ env c annVal stmts proofs
   | _, _, .nil => .nil
   | _, _, .cons hg ha hi hd rest =>
-    .cons hg (hH.annot ha) (hH.infer hi) (hH.defeq hd) (rest.mapJ)
+    .cons hg (hH.annot ha) (hH.infer hi) (hH.defeq hd) (rest.mapJ hH)
 
 theorem DivModCertRunJ.mapJ {env env₂ : Env md} {c : Key md} {value' : Expr md}
     (h : DivModCertRunJ J₁ env env₂ c value') : DivModCertRunJ J₂ env env₂ c value' := by
@@ -142,12 +143,12 @@ theorem DeclAxiomRunJ.mapJ {env env₂ : Env md} {cv : ConstantVal md}
 theorem DefEqListJ.mapJ {env : Env md} {d : Nat} :
     ∀ {as bs : List (Expr md)}, DefEqListJ J₁ env d as bs → DefEqListJ J₂ env d as bs
   | [], [], _ => trivial
-  | _ :: _, _ :: _, ⟨h1, h2⟩ => ⟨hH.defeq h1, h2.mapJ⟩
+  | _ :: _, _ :: _, ⟨h1, h2⟩ => ⟨hH.defeq h1, h2.mapJ hH⟩
 
 theorem TypedListJ.mapJ {env : Env md} {d : Nat} :
     ∀ {as bs : List (Expr md)}, TypedListJ J₁ env d as bs → TypedListJ J₂ env d as bs
   | [], [], _ => trivial
-  | _ :: _, _ :: _, ⟨⟨ty, hi, hd⟩, h2⟩ => ⟨⟨ty, hH.infer hi, hH.defeq hd⟩, h2.mapJ⟩
+  | _ :: _, _ :: _, ⟨⟨ty, hi, hd⟩, h2⟩ => ⟨⟨ty, hH.infer hi, hH.defeq hd⟩, h2.mapJ hH⟩
 
 theorem IotaRunsJ.mapJ {envSelf : Env md} {depth : Nat}
     {idxL idxR domL domR preL preR lamL lamR : List (Expr md)}
@@ -171,8 +172,8 @@ theorem IndMembersRunJ.mapJ {blockNames : List (Key md)} {caps : IndCaps md} :
   | _, _, ci :: _, ⟨cvA, hmv, hrest⟩ => by
     refine ⟨cvA, hmv.mapJ hH, ?_⟩
     cases ci with
-    | indInfo _ _ => exact IndMembersRunJ.mapJ hrest
-    | ctorInfo _ _ _ => exact IndMembersRunJ.mapJ hrest
+    | indInfo _ _ => exact IndMembersRunJ.mapJ hH hrest
+    | ctorInfo _ _ _ => exact IndMembersRunJ.mapJ hH hrest
     | _ => exact hrest
 
 theorem ProvisionRecsRunJ.mapJ {blockNames : List (Key md)} :
@@ -182,7 +183,7 @@ theorem ProvisionRecsRunJ.mapJ {blockNames : List (Key md)} :
       ProvisionRecsRunJ J₂ blockNames envAcc recs envSelf checked
   | _, _, [], _, h => h
   | _, _, _ :: _, _, ⟨cvA, mI, rP, rules, rest', hci, hmv, hrest, hchk⟩ =>
-    ⟨cvA, mI, rP, rules, rest', hci, hmv.mapJ hH, ProvisionRecsRunJ.mapJ hrest, hchk⟩
+    ⟨cvA, mI, rP, rules, rest', hci, hmv.mapJ hH, ProvisionRecsRunJ.mapJ hH hrest, hchk⟩
 
 theorem IotaThmRunJ.mapJ {env' envSelf : Env md} {f : Key md → Key md} {cvName : Key md}
     {lps : List LevelParam} {tyA : Expr md} {mI rP j : Nat} {r : RecRule md}
@@ -225,14 +226,14 @@ theorem IotaRulesRunJ.mapJ {env' envSelf : Env md} {f : Key md → Key md} {cvNa
       IotaRulesRunJ J₁ env' envSelf f cvName lps tyA mI rP j rs out →
       IotaRulesRunJ J₂ env' envSelf f cvName lps tyA mI rP j rs out
   | _, [], _, h => h
-  | _, _ :: _, _, ⟨r', rest', h1, h2, h3⟩ => ⟨r', rest', h1.mapJ hH, IotaRulesRunJ.mapJ h2, h3⟩
+  | _, _ :: _, _, ⟨r', rest', h1, h2, h3⟩ => ⟨r', rest', h1.mapJ hH, IotaRulesRunJ.mapJ hH h2, h3⟩
 
 theorem IndRecsFoldRunJ.mapJ {blockNames : List (Key md)} {envBase envSelf : Env md} :
     ∀ {acc out : Env md} {checked : List (ConstantVal md × Nat × Nat × List (RecRule md))},
       IndRecsFoldRunJ J₁ blockNames envBase envSelf acc checked out →
       IndRecsFoldRunJ J₂ blockNames envBase envSelf acc checked out
   | _, _, [], h => h
-  | _, _, _ :: _, ⟨rules', h1, h2⟩ => ⟨rules', h1.mapJ hH, IndRecsFoldRunJ.mapJ h2⟩
+  | _, _, _ :: _, ⟨rules', h1, h2⟩ => ⟨rules', h1.mapJ hH, IndRecsFoldRunJ.mapJ hH h2⟩
 
 theorem IndRecsRunJ.mapJ {blockNames : List (Key md)} {env₂ env₃ : Env md}
     {recs : List (ConstantInfo md)} (h : IndRecsRunJ J₁ blockNames env₂ recs env₃) :
@@ -480,12 +481,12 @@ theorem EnvThmEquiv.natOpTyPinned_eq {env₁ env₂ : Env md} (heq : EnvThmEquiv
   unfold natOpTyPinned
   split
   · cases ty with
-    | forallE _ body _ => rw [heq.natOpCod_eq]
+    | forallE _ body _ => dsimp only; rw [heq.natOpCod_eq]
     | _ => rfl
   · cases ty with
     | forallE _ inner _ =>
       cases inner with
-      | forallE _ body _ => rw [heq.natOpCod_eq]
+      | forallE _ body _ => dsimp only; rw [heq.natOpCod_eq]
       | _ => rfl
     | _ => rfl
 
@@ -509,7 +510,7 @@ theorem EnvThmEquiv.natOpStoredOk_eq {env₁ env₂ : Env md} (heq : EnvThmEquiv
       rcases ConstantInfo.eraseThmVal_eq_iff.mp hk with ⟨_, _, _, rfl, rfl⟩ | rfl
       · rfl
       · cases c₁ with
-        | defnInfo cv _ _ => rw [heq.natOpTyPinned_eq]
+        | defnInfo cv _ _ => dsimp only; rw [heq.natOpTyPinned_eq]
         | _ => rfl
 
 theorem EnvThmEquiv.divModEnvGuard_eq {env₁ env₂ : Env md} (heq : EnvThmEquiv env₁ env₂)
@@ -770,7 +771,7 @@ theorem EnvThmEquiv.nativeFieldsOk_eq {env₁ env₂ : Env md} (heq : EnvThmEqui
   | some cA =>
     cases kinds[j]? with
     | none => rfl
-    | some ks => rw [heq.nativeOpenedOk_eq]
+    | some ks => dsimp only; rw [heq.nativeOpenedOk_eq]
 
 theorem EnvThmEquiv.checkNativeRules_ok {env₁ env₂ : Env md} (heq : EnvThmEquiv env₁ env₂)
     {rlps : List LevelParam} {T : Key md} {lps : List LevelParam}
@@ -854,6 +855,7 @@ theorem EnvThmEquiv.checkNativeTable_eq {env₁ env₂ env₁' : Env md}
         cases restS with
         | cons _ _ => obtain rfl := Except.ok.inj h; exact ⟨[], rfl, rfl⟩
         | nil =>
+          dsimp only at h ⊢
           by_cases h0 : (p.nIdx == 0) = true
           · rw [if_pos h0] at h ⊢
             obtain ⟨tbl, rfl, h2⟩ := heq.checkStructProjTable_eq h
