@@ -63,7 +63,11 @@ structure Options where
   fuelErase : Bool := true
   fuelEraseMin : Nat := FuelErase.depthRowBound
   deadFieldErase : Bool := true
+  constFold : Bool := true
   embeddedMeta : Bool := true
+  certifiedCompile : Bool := false
+  maxDegree : Option Nat := none
+  dropIntrinsics : List String := []
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { entryName := o.entryName
@@ -80,7 +84,8 @@ def usage : String :=
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
-[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats]"
+[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
+[--certified-compile] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 /-- Apply a named CLI option preset.
 - `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
@@ -187,7 +192,15 @@ def parse : List String → Options → Except String Options
     | some n => parse rest { o with fuelEraseMin := n }
     | none => .error s!"invalid --fuel-erase-min '{nStr}' (expected natural number)"
   | "--no-dead-field-erase" :: rest, o => parse rest { o with deadFieldErase := false }
+  | "--no-const-fold" :: rest, o => parse rest { o with constFold := false }
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
+  | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
+  | "--max-degree" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with maxDegree := some n }
+    | none => .error s!"invalid --max-degree '{nStr}' (expected natural number)"
+  | "--drop-intrinsics" :: ps :: rest, o =>
+    parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
     else if o.closure.isNone then parse rest { o with closure := some arg }
@@ -257,7 +270,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   let (lowered, advice?, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?, feRes, deadFields, splitArms, bigNatPlan, firWork, shapeDiag) ←
     if o.enableGuesses then
       let res ← IO.ofExcept (Driver.linkTypedWithGuesses front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold)
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
@@ -268,7 +281,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
         res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
       let res ← IO.ofExcept (Driver.lowerTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold)
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
         res.bigNatPlan, res.firWork, res.shapeDiag)
@@ -353,6 +366,9 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     unless agree do
       IO.eprintln "ixcc-aiur: the evaluators do not agree on a value; no package written"
       return 1
+    if o.certifiedCompile then
+      IO.eprintln "ixcc-aiur: --certified-compile is only supported for --field goldilocks"
+      return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
@@ -389,7 +405,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   let (linked, advice?, firWork) ←
     if o.enableGuesses then
       let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase
+        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
@@ -397,7 +413,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       pure (res.linked, res.advice, res.foldedFir)
     else
       let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase)
+        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold)
       pure (linked, none, linked.firWork)
   if o.fuelErase then
     let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
@@ -483,8 +499,13 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let groupPlan? ← loadGroupPlan? o.groupPlan
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
-    let compiled ← Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
-      o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
+    let compiled ←
+      if o.certifiedCompile then
+        Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
+          o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
+      else
+        Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
+          o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -512,6 +533,10 @@ def run (o : Options) : IO UInt32 := do
       match embedded? with
       | some (embSched, _) => pure (embSched, true)
       | none => pure (({} : Schedule.CircuitSchedule), false)
+  let (baseSched, droppedIntrinsics) := Driver.dropIntrinsics o.dropIntrinsics baseSched
+  unless o.dropIntrinsics.isEmpty do
+    IO.println s!"drop-intrinsics: removed {droppedIntrinsics.length} binding(s) with prefix \
+      {o.dropIntrinsics}: {droppedIntrinsics}"
   let embeddedGuesses : List Src.Proposal := match embedded? with
     | some (_, gs) => gs
     | none => []
