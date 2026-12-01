@@ -3411,21 +3411,85 @@ inductive NatBlobRes where
   | ok (n : Nat)
   deriving BEq, DecidableEq, Repr
 
-/-- Decode a canonical little-endian natural-number literal blob (`Ix.Kernel.Reader.canonicalNatural`:
-non-empty, and no trailing zero byte unless the blob is `[0]`). -/
-def decodeNatBlobResAux (mult acc : Nat) : ByteList → NatBlobRes
-  | .nil => .fail
-  | .cons b rest =>
-    match rest with
-    | .nil =>
-      if Nat.beq b 0 && Nat.blt 1 mult then .fail
-      else .ok (acc + b * mult)
-    | .cons _ _ =>
-      decodeNatBlobResAux (mult * 256) (acc + b * mult) rest
+/-- Monomorphic 4-byte little-endian chunk result (`val < 2^32`, stays native 1-column `Field`). -/
+structure NatChunk4 where
+  val : Nat
+  lastByte : Nat
+  count : Nat
+  rest : ByteList
+  deriving BEq, DecidableEq, Repr
+
+/-- Read up to 4 little-endian bytes (`val < 2^32`) with explicit 1-level matches
+(zero Lean `match_1` closures, zero `ByteList` shape pollution). -/
+def takeNatChunk4 (bs : ByteList) : NatChunk4 :=
+  match bs with
+  | .nil => { val := 0, lastByte := 0, count := 0, rest := .nil }
+  | .cons b0 r0 =>
+    match r0 with
+    | .nil => { val := b0, lastByte := b0, count := 1, rest := .nil }
+    | .cons b1 r1 =>
+      let v1 := Nat.add b0 (Nat.mul 256 b1)
+      match r1 with
+      | .nil => { val := v1, lastByte := b1, count := 2, rest := .nil }
+      | .cons b2 r2 =>
+        let v2 := Nat.add v1 (Nat.mul 65536 b2)
+        match r2 with
+        | .nil => { val := v2, lastByte := b2, count := 3, rest := .nil }
+        | .cons b3 r3 =>
+          { val := Nat.add v2 (Nat.mul 16777216 b3), lastByte := b3, count := 4, rest := r3 }
+
+/-- Read up to 3 little-endian bytes (`val < 2^24`, so `2^32 * val < 2^56` fits in a native
+56-bit `Field` without overflowing `Prog::check_u24`). -/
+def takeNatChunk3 (bs : ByteList) : NatChunk4 :=
+  match bs with
+  | .nil => { val := 0, lastByte := 0, count := 0, rest := .nil }
+  | .cons b0 r0 =>
+    match r0 with
+    | .nil => { val := b0, lastByte := b0, count := 1, rest := .nil }
+    | .cons b1 r1 =>
+      let v1 := Nat.add b0 (Nat.mul 256 b1)
+      match r1 with
+      | .nil => { val := v1, lastByte := b1, count := 2, rest := .nil }
+      | .cons b2 r2 =>
+        { val := Nat.add v1 (Nat.mul 65536 b2), lastByte := b2, count := 3, rest := r2 }
+
+/-- Decode a canonical little-endian natural-number literal blob (`Ix.Kernel.Reader.canonicalNatural`)
+in O(N) 8-byte 64-bit limbs: bytes 0..6 pack into a single `< 2^56` native `Field` (`4+3` bytes,
+satisfying `check_u24`), byte 7 shifts by `2^56` in BigNat, and remaining limbs shift by `2^64`
+(O(1) limb cons in `KernelPrim::klimbs_mul`), avoiding O(N²) byte-by-byte BigNat accumulation.
+`fuel` is erased in `.peel` mode by `FuelErase`. -/
+def decodeNatBlobResFuel : Nat → Bool → ByteList → NatBlobRes
+  | 0, _, _ => .fail
+  | fuel + 1, isFirst, bs =>
+    let pLo := takeNatChunk4 bs
+    match pLo.count with
+    | 0 => .fail
+    | _ =>
+      match pLo.rest with
+      | .nil =>
+        if Nat.beq pLo.lastByte 0 && !(isFirst && Nat.beq pLo.count 1) then .fail
+        else .ok pLo.val
+      | .cons _ _ =>
+        let pMid := takeNatChunk3 pLo.rest
+        let lo7 := Nat.add pLo.val (Nat.mul 4294967296 pMid.val)
+        match pMid.rest with
+        | .nil =>
+          if Nat.beq pMid.lastByte 0 then .fail
+          else .ok lo7
+        | .cons b7 r7 =>
+          let w := Nat.add lo7 (Nat.mul 72057594037927936 b7)
+          match r7 with
+          | .nil =>
+            if Nat.beq b7 0 then .fail
+            else .ok w
+          | .cons _ _ =>
+            match decodeNatBlobResFuel fuel false r7 with
+            | .fail => .fail
+            | .ok hi => .ok (Nat.add w (Nat.mul 18446744073709551616 hi))
 
 /-- Decode a canonical natural-number literal blob to monomorphic `NatBlobRes`. -/
 def canonicalNatBlobRes (bs : ByteList) : NatBlobRes :=
-  decodeNatBlobResAux 1 0 bs
+  decodeNatBlobResFuel wireParseFuel true bs
 
 /-- Decode a canonical natural-number literal blob to `Option Nat` (host/guard helper). -/
 def canonicalNatBlob? (bs : ByteList) : Option Nat :=
@@ -4758,6 +4822,16 @@ private def deepShareTable40 : List WExpr :=
 #guard canonicalNatBlob? .nil == none
 #guard canonicalNatBlob? (byteListOfNatList [0, 0]) == none
 #guard canonicalNatBlob? (byteListOfNatList [5, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 0, 0, 0, 1]) == some (2 ^ 56)
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 0, 0, 0, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [1, 0, 0, 0, 0, 0, 0, 0, 1]) == some (1 + 2 ^ 64)
+#guard canonicalNatBlob? (byteListOfNatList [1, 0, 0, 0, 0, 0, 0, 0, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 5]) ==
+  some (2 + 3 * 2 ^ 64 + 5 * 2 ^ 128)
+#guard canonicalNatBlob? (byteListOfNatList [255, 255, 255, 255, 255, 255, 255, 255]) ==
+  some (2 ^ 64 - 1)
+#guard canonicalNatBlob? (byteListOfNatList [255, 255, 255, 255, 255, 255, 255, 255, 255]) ==
+  some (2 ^ 72 - 1)
 
 -- 1-pass O(N) UTF-8 string literal decoding parity vs String.fromUTF8? across RFC 3629 boundaries
 #guard

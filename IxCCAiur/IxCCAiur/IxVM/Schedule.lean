@@ -933,7 +933,9 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.convertWCtorsCircuit
   IxCCAiur.IxVM.ClaimVerify.convertWRec
   IxCCAiur.IxVM.ClaimVerify.convertWRecRules
-  IxCCAiur.IxVM.IxonWire.decodeNatBlobResAux
+  IxCCAiur.IxVM.IxonWire.takeNatChunk4
+  IxCCAiur.IxVM.IxonWire.takeNatChunk3
+  IxCCAiur.IxVM.IxonWire.decodeNatBlobResFuel
   IxCCAiur.IxVM.IxonWire.convNatLitRes
   IxCCAiur.IxVM.IxonWire.convStrLitRes
   IxCCAiur.IxVM.IxonWire.validateUtf8ByteList
