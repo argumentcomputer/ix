@@ -59,12 +59,27 @@ pub fn auto_lazy_assumed_enabled() -> bool {
 /// codec / bytes / IO fast paths + minimal query/ROM records).
 ///
 /// Values:
-/// - unset or `"auto"`: enabled on both linked native kernels (via
-///   `NativeExecutor::execute_demand_reserved`) and bytecode-interpreter
-///   executors;
+/// - unset or `"auto"`: enabled on sparse claims (`owned / scope_constants <
+///   AUTO_FAST_DEMAND_MAX_OWNED_PCT`%, e.g. `6..=153+` shards and Mathlib),
+///   while dense claims (`>= 45%` owned, e.g. 1–3 shard `Init+Std` where
+///   `94.9%–100%` of installed constants remain closed) run 1-pass sound eager
+///   execution directly to avoid paying a second full pass;
 /// - `"0"` / `"false"` / `"off"`: disabled everywhere (full eager Pass 1);
-/// - `"1"` / `"true"` / `"force"`: explicitly enabled everywhere.
+/// - `"1"` / `"true"` / `"force"`: explicitly enabled everywhere regardless of
+///   claim density.
 pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
+
+/// Maximum `owned / scope_constants` percentage (exclusive) for which
+/// [`FastDemandMode::Auto`] selects 2-pass untrusted fast-demand + sound
+/// re-execution over 1-pass sound eager execution.
+///
+/// Empirically calibrated against `Init+Std`:
+/// - `1..=3` shards: `owned / scope ≈ 45%..100%` (`94.9%..100%` closed after
+///   structural closure), where 1-pass eager (`~212s`) beats 2-pass fast
+///   demand (`~342s`, `+130s`);
+/// - `6..=153+` shards / Mathlib: `owned / scope ≈ 2%..36%`, where fast demand
+///   cuts Pass-1 RAM ~45% and prunes substantial assumed-constant overhead.
+pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 45;
 
 /// Parsed [`FAST_DEMAND_ENV`] mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +104,27 @@ impl FastDemandMode {
       Self::Auto | Self::Force => true,
     }
   }
+
+  /// Returns whether fast Pass-1 demand execution should run for a claim owning
+  /// `owned_count` constants out of `scope_constants` total constants in its
+  /// advice scope (`CONSTANT_CHANNEL`).
+  pub fn enabled_for_claim(
+    self,
+    is_native: bool,
+    owned_count: usize,
+    scope_constants: usize,
+  ) -> bool {
+    match self {
+      Self::Disabled => false,
+      Self::Force => true,
+      Self::Auto => {
+        self.enabled_for_executor(is_native)
+          && scope_constants > 0
+          && owned_count.saturating_mul(100)
+            < scope_constants.saturating_mul(AUTO_FAST_DEMAND_MAX_OWNED_PCT)
+      },
+    }
+  }
 }
 
 /// Active [`FAST_DEMAND_ENV`] mode from the process environment.
@@ -100,6 +136,17 @@ pub fn fast_demand_mode() -> FastDemandMode {
 /// executor whose native-kernel status is `is_native`.
 pub fn fast_demand_for_executor(is_native: bool) -> bool {
   fast_demand_mode().enabled_for_executor(is_native)
+}
+
+/// Returns whether untrusted fast Pass-1 demand execution should run for a
+/// claim with `owned_count` owned constants and `scope_constants` total
+/// constants in its advice scope.
+pub fn fast_demand_for_claim(
+  is_native: bool,
+  owned_count: usize,
+  scope_constants: usize,
+) -> bool {
+  fast_demand_mode().enabled_for_claim(is_native, owned_count, scope_constants)
 }
 
 /// Returns `true` for interpreter-only callers (`fft-compare`) unless
@@ -3642,5 +3689,27 @@ mod tests {
     assert!(!FastDemandMode::Disabled.enabled_for_executor(true));
     assert!(FastDemandMode::Force.enabled_for_executor(false));
     assert!(FastDemandMode::Force.enabled_for_executor(true));
+  }
+
+  #[test]
+  fn fast_demand_auto_density_gate_splits_dense_vs_sparse_claims() {
+    // 1-shard (100% owned) and 3-shard Init+Std Claim 1 (~63.5% owned):
+    // Auto stays on 1-pass sound eager; Force overrides; Disabled stays off.
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 75_000, 75_000));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 25_000, 39_378));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 45, 100));
+    assert!(FastDemandMode::Force.enabled_for_claim(true, 25_000, 39_378));
+    assert!(!FastDemandMode::Disabled.enabled_for_claim(true, 500, 20_000));
+
+    // Sparse claims (6-shard ~33%, 9-shard ~24%, 153-shard ~2.5%, exact 44%
+    // boundary): Auto selects fast-demand.
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 44, 100));
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 12_500, 38_000));
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 8_300, 34_000));
+    assert!(FastDemandMode::Auto.enabled_for_claim(false, 500, 20_000));
+
+    // Degenerate zero-scope guard: Auto refuses, Force still forces.
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 0, 0));
+    assert!(FastDemandMode::Force.enabled_for_claim(true, 0, 0));
   }
 }
