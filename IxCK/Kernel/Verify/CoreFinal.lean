@@ -446,7 +446,7 @@ private theorem strLitDefEqStepRFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots 
 private theorem reducePrimFinal_at0 (fuel : Nat) (t : FinalTrie md) (d : Nat) (e : Expr md) :
     reducePrimFinal fuel (mkFinalEnvAt0 t) d e = reducePrimFastP PrimEnable.none fuel t 0 d e := by
   cases fuel with
-  | zero => rfl
+  | zero => simp only [reducePrimFinal, reducePrimFastP]
   | succ fuel =>
     unfold reducePrimFinal reducePrimFastP
     have hprim0 : (mkFinalEnvAt0 t).prim = PrimEnable.none := rfl
