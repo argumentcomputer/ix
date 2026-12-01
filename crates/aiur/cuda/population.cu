@@ -749,19 +749,66 @@ int aiur_gpu_free(int device, void* pointer) {
 int aiur_gpu_upload(int device, void* destination, const void* source, size_t bytes) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || bytes == 0) return status;
-    return cudaMemcpy(destination, source, bytes, cudaMemcpyHostToDevice);
+    status = cudaMemcpyAsync(destination, source, bytes, cudaMemcpyHostToDevice,
+                             cudaStreamPerThread);
+    if (status != cudaSuccess) return status;
+    return cudaStreamSynchronize(cudaStreamPerThread);
+}
+
+int aiur_gpu_upload_async(int device, void* destination, const void* source, size_t bytes) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess || bytes == 0) return status;
+    return cudaMemcpyAsync(destination, source, bytes, cudaMemcpyHostToDevice,
+                           cudaStreamPerThread);
+}
+
+int aiur_gpu_stream_synchronize(int device) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    return cudaStreamSynchronize(cudaStreamPerThread);
+}
+
+int aiur_gpu_event_create(int device, void** output) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    cudaEvent_t event = nullptr;
+    status = cudaEventCreateWithFlags(&event, cudaEventDisableTiming);
+    if (status != cudaSuccess) return status;
+    *output = event;
+    return cudaSuccess;
+}
+
+int aiur_gpu_event_destroy(int device, void* event) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess || event == nullptr) return status;
+    return cudaEventDestroy(static_cast<cudaEvent_t>(event));
+}
+
+int aiur_gpu_event_record(int device, void* event) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    return cudaEventRecord(static_cast<cudaEvent_t>(event), cudaStreamPerThread);
+}
+
+int aiur_gpu_event_synchronize(int device, void* event) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess) return status;
+    return cudaEventSynchronize(static_cast<cudaEvent_t>(event));
 }
 
 int aiur_gpu_download(int device, void* destination, const void* source, size_t bytes) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || bytes == 0) return status;
-    return cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost);
+    status = cudaMemcpyAsync(destination, source, bytes, cudaMemcpyDeviceToHost,
+                             cudaStreamPerThread);
+    if (status != cudaSuccess) return status;
+    return cudaStreamSynchronize(cudaStreamPerThread);
 }
 
 int aiur_gpu_canonicalize(int device, uint64_t* words, uint64_t count) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || count == 0) return status;
-    canonicalize_kernel<<<blocks_for(count, 4096), BLOCK>>>(words, count);
+    canonicalize_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(words, count);
     status = cudaGetLastError();
     if (status != cudaSuccess) return status;
     return cudaStreamSynchronize(cudaStreamPerThread);
@@ -776,7 +823,8 @@ int aiur_gpu_build_index(int device, const uint64_t* rows, uint64_t count, uint3
     if (status != cudaSuccess || count == 0) {
         return status != cudaSuccess ? status : cudaStreamSynchronize(cudaStreamPerThread);
     }
-    index_kernel<<<blocks_for(count, 4096), BLOCK>>>(rows, count, inputs, row_stride, index, mask);
+    index_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(
+        rows, count, inputs, row_stride, index, mask);
     status = cudaGetLastError();
     if (status != cudaSuccess) return status;
     return cudaStreamSynchronize(cudaStreamPerThread);

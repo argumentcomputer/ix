@@ -884,8 +884,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   /// Per shard of `layout`: the device image bound planning charges and the
   /// image the gather builds when every device circuit is populated from
   /// per-shard images, in bytes, with the gather's seconds, beside the
-  /// whole device record's bytes; `null` without device plans or usable
-  /// row references. Gathered bytes never exceed the bound.
+  /// whole device record's bytes; `null` without device plans. Gathered bytes
+  /// never exceed the bound.
   #[cfg(feature = "cuda")]
   pub fn shard_image_report(
     &self,
@@ -1746,13 +1746,16 @@ impl<B: WitnessField> Backend<'_, '_, B> {
 
   /// [`Self::plan_forced`] of a validated layout with `terms`, when the
   /// device populates the `generated` circuits from a record of `bytes`
-  /// (see [`Self::plan_terms`]), without reading the record.
+  /// (or per-shard `shard_bytes` for a per-shard record; see
+  /// [`Self::plan_terms`]), without reading the record.
   #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+  #[allow(clippy::too_many_arguments)]
   pub(super) fn plan_forced_terms(
     &self,
     terms: &LayoutTerms,
     generated: &[bool],
     bytes: u64,
+    shard_bytes: Option<&[u64]>,
     options: &planning::Options,
     resident: u64,
   ) -> Result<planning::BatchPlan, String> {
@@ -1760,6 +1763,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       terms,
       generated,
       bytes,
+      shard_bytes,
       ram_budget(options),
       resident,
       options.retention,
@@ -1901,23 +1905,25 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .map(|ci| self.generated_circuit(record, ci))
       .collect();
     #[cfg(feature = "cuda")]
-    let bytes = self
-      .device_plans_for(record)
-      .map(|p| {
-        if record.host_population.sharded() {
-          p.record_bytes_for(self, record, layout)
-        } else {
-          p.record_bytes(self, record)
-        }
-      })
-      .transpose()?
-      .unwrap_or(0);
+    let (bytes, shard_bytes) = match self.device_plans_for(record) {
+      Some(p) if record.host_population.sharded() => {
+        let prefetch = record.host_population.sharded_mode()
+          != crate::execute::ShardedMode::SingleImage;
+        let per_shard =
+          p.shard_record_bytes_for(self, record, layout, prefetch)?;
+        let max = per_shard.iter().copied().max().unwrap_or(0);
+        (max, Some(per_shard))
+      },
+      Some(p) => (p.record_bytes(self, record)?, None),
+      None => (0, None),
+    };
     #[cfg(not(feature = "cuda"))]
-    let bytes = 0;
+    let (bytes, shard_bytes) = (0u64, None::<Vec<u64>>);
     Ok(self.plan_terms(
       &self.layout_terms(layout),
       &generated,
       bytes,
+      shard_bytes.as_deref(),
       budget,
       resident,
       policy,
@@ -2020,6 +2026,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     terms: &LayoutTerms,
     generated: &[bool],
     device_record_bytes: u64,
+    shard_record_bytes: Option<&[u64]>,
     budget: u64,
     resident: u64,
     policy: planning::RetentionPolicy,
@@ -2038,7 +2045,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut stage1_cells = 0;
     let mut host_cells = 0;
     let mut max_rows = 0;
-    for shard in &terms.shards {
+    for (s, shard) in terms.shards.iter().enumerate() {
       let main: u128 = shard
         .main
         .iter()
@@ -2056,13 +2063,16 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         lookup,
         ..
       } = *shard;
+      let record_bytes = shard_record_bytes
+        .and_then(|per_shard| per_shard.get(s).copied())
+        .unwrap_or(device_record_bytes);
       shard_cells = shard_cells.max(committed);
       stage1_cells += cells;
       host_cells += main;
       device_peak = device_peak.max(self.device_peak(
         committed,
         population,
-        device_record_bytes,
+        record_bytes,
         tallest,
       ));
       max_rows = max_rows.max(shard.max_rows);
