@@ -3891,7 +3891,7 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
               exact List.append_cancel_left hL
             have hnd : ∀ k < 10, natDigits k = [Nat.digitChar k] := fun k hk => by
               unfold natDigits
-              exact dif_pos hk
+              exact dite_eq_left hk
             rw [hnd i (by omega), hnd j (by omega)] at hDig
             simp only [List.cons.injEq, and_true] at hDig
             have hInj : ∀ x : Fin 10, ∀ y : Fin 10,
