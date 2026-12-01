@@ -106,8 +106,9 @@ theorem sysCircuitData_stage2Width_eq (c : SysCircuitData) :
 
 theorem sysCircuitData_constraintCount_eq (c : SysCircuitData) :
     (sysCircuitDataToSysCircuit c).constraintCount = c.constraintCount := by
-  simp [SysCircuit.constraintCount, SysCircuitData.constraintCount,
-    SysCircuitData.stage2Width, sysCircuitDataToSysCircuit, sysCircuitData_logupGroupCount_eq]
+  rw [SysCircuit.constraintCount, SysCircuitData.constraintCount, SysCircuitData.stage2Width,
+    sysCircuitData_logupGroupCount_eq]
+  rfl
 
 /-- `digestWords` matches `packDigest8` word-for-word on every `Address.blake3Pure vkBytes`. -/
 theorem digestWords_eq_packDigest8 (vkBytes : ByteArray) (i : Fin 8) :
@@ -121,14 +122,25 @@ theorem digestWords_size_and_bound (d : ByteArray) :
   refine ⟨rfl, fun i => ?_⟩
   have hb : ∀ k, (d.data.getD k 0).toNat < 256 := fun k => UInt8.toNat_lt _
   have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
-  have h0 := hb (4 * i.val)
-  have h1 := hb (4 * i.val + 1)
-  have h2 := hb (4 * i.val + 2)
-  have h3 := hb (4 * i.val + 3)
-  fin_cases i
-  all_goals
-    dsimp [digestWords, Array.getD] at h0 h1 h2 h3 ⊢
+  have hword : ∀ k,
+      (d.data.getD (4 * k) 0).toNat + 256 * (d.data.getD (4 * k + 1) 0).toNat +
+        65536 * (d.data.getD (4 * k + 2) 0).toNat +
+        16777216 * (d.data.getD (4 * k + 3) 0).toNat < Goldilocks.order := by
+    intro k
+    have h0 := hb (4 * k)
+    have h1 := hb (4 * k + 1)
+    have h2 := hb (4 * k + 2)
+    have h3 := hb (4 * k + 3)
     omega
+  fin_cases i
+  · exact hword 0
+  · exact hword 1
+  · exact hword 2
+  · exact hword 3
+  · exact hword 4
+  · exact hword 5
+  · exact hword 6
+  · exact hword 7
 
 /-! ## 2. Structural Invariants of `parseIxvmKey` -/
 
@@ -138,8 +150,30 @@ private theorem except_bind_ok' {α β : Type} {x : Except String α} {f : α �
   | error _ => simp [bind, Except.bind] at h
   | ok a => exact ⟨a, rfl, h⟩
 
+private theorem except_unless_bool_ok {β : Type} {b : Bool} {msg : String}
+    {k : Except String β} {r : β}
+    (h : (do
+        unless b do
+          .error msg
+        k) = .ok r) :
+    b = true ∧ k = .ok r := by
+  cases b with
+  | false => cases h
+  | true => exact ⟨rfl, h⟩
+
+private theorem except_unless_prop_ok {β : Type} {P : Prop} [Decidable P] {msg : String}
+    {k : Except String β} {r : β}
+    (h : (do
+        unless P do
+          .error msg
+        k) = .ok r) :
+    P ∧ k = .ok r := by
+  split at h
+  · next hp => exact ⟨hp, h⟩
+  · cases h
+
 /-- Well-formedness predicate for a single decoded `SysNodeData` at index `idx`. -/
-def SysNodeData.WellFormedAt (idx : Nat) : SysNodeData → Prop
+def sysNodeWellFormedAt (idx : Nat) : SysNodeData → Prop
   | .const v => v < Goldilocks.order
   | .var src off _ => src ≤ 2 ∧ off ≤ 1
   | .publicInput _ => True
@@ -147,23 +181,26 @@ def SysNodeData.WellFormedAt (idx : Nat) : SysNodeData → Prop
   | .add a b | .sub a b | .mul a b => a < idx ∧ b < idx
   | .neg a => a < idx
 
-theorem SysNodeData.wellFormedAt_implies_childrenBefore {idx : Nat} {nd : SysNodeData}
-    (h : nd.WellFormedAt idx) : (sysNodeDataToGraphNode nd).ChildrenBefore idx := by
+theorem sysNodeWellFormedAt_implies_childrenBefore {idx : Nat} {nd : SysNodeData}
+    (h : sysNodeWellFormedAt idx nd) : (sysNodeDataToGraphNode nd).ChildrenBefore idx := by
   cases nd with
   | const _ | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition =>
-      simp [sysNodeDataToGraphNode, GraphNode.ChildrenBefore, GraphNode.childrenInRange]
+      rfl
   | add a b | sub a b | mul a b =>
-      simp [sysNodeDataToGraphNode, GraphNode.ChildrenBefore, GraphNode.childrenInRange,
-        h.1, h.2]
+      simp only [sysNodeDataToGraphNode, GraphNode.ChildrenBefore, GraphNode.childrenInRange,
+        Bool.and_eq_true, decide_eq_true_eq]
+      exact h
   | neg a =>
-      simp [sysNodeDataToGraphNode, GraphNode.ChildrenBefore, GraphNode.childrenInRange, h]
+      simp only [sysNodeDataToGraphNode, GraphNode.ChildrenBefore, GraphNode.childrenInRange,
+        decide_eq_true_eq]
+      exact h
 
 private theorem readNodesGo_spec (bytes : ByteArray) :
     ∀ (rem pos nodeIdx : Nat) (acc res : Array SysNodeData) (pos' : Nat),
       acc.size = nodeIdx →
-      (∀ i (hi : i < acc.size), acc[i].WellFormedAt i) →
+      (∀ i (hi : i < acc.size), sysNodeWellFormedAt i acc[i]) →
       readNodesGo bytes pos nodeIdx rem acc = .ok (res, pos') →
-      res.size = nodeIdx + rem ∧ ∀ i (hi : i < res.size), res[i].WellFormedAt i := by
+      res.size = nodeIdx + rem ∧ ∀ i (hi : i < res.size), sysNodeWellFormedAt i res[i] := by
   intro rem
   induction rem with
   | zero =>
@@ -176,7 +213,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
     unfold readNodesGo at h
     obtain ⟨⟨tagB, p1⟩, _, h1⟩ := except_bind_ok' h
     obtain ⟨⟨nd, p2⟩, hnd, h2⟩ := except_bind_ok' h1
-    have hndWf : nd.WellFormedAt nodeIdx := by
+    have hndWf : sysNodeWellFormedAt nodeIdx nd := by
       have hmodEq : MultiStark.modulus = Goldilocks.order := rfl
       match htag : tagB.toNat with
       | 0 =>
@@ -191,7 +228,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
         rcases hc2 with ⟨rfl, _⟩
         have hb0 := b0.toNat_lt; have hb1 := b1.toNat_lt
         have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
-        simp only [SysNodeData.WellFormedAt]; omega
+        simp only [sysNodeWellFormedAt]; omega
       | 1 =>
         simp only [htag] at hnd
         obtain ⟨⟨c, _⟩, _, hc⟩ := except_bind_ok' hnd
@@ -199,7 +236,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
         · next hlt =>
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
           rcases hc with ⟨rfl, _⟩
-          simpa [SysNodeData.WellFormedAt, hmodEq] using hlt
+          simpa [sysNodeWellFormedAt, hmodEq] using hlt
         · cases hc
       | 2 =>
         simp only [htag] at hnd
@@ -290,7 +327,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
       | _ + 16 =>
         simp only [htag] at hnd
         cases hnd
-    have hacc' : ∀ i (hi : i < (acc.push nd).size), (acc.push nd)[i].WellFormedAt i := by
+    have hacc' : ∀ i (hi : i < (acc.push nd).size), sysNodeWellFormedAt i (acc.push nd)[i] := by
       intro i hi
       rw [Array.size_push] at hi
       by_cases hlt : i < acc.size
@@ -301,17 +338,17 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
         rw [Array.getElem_push_eq]
         simpa [hsize] using hndWf
     have hstep := ih p2 (nodeIdx + 1) (acc.push nd) res pos'
-      (by simp [hsize]) hacc' h2
+      (by rw [Array.size_push, hsize]) hacc' h2
     exact ⟨by omega, hstep.2⟩
 
 /-- Well-formedness invariants guaranteed for every circuit decoded by `readCircuit`. -/
-def SysCircuitData.WellFormed (c : SysCircuitData) : Prop :=
+def sysCircuitWellFormed (c : SysCircuitData) : Prop :=
   (c.preprocessedWidth == 0) = (c.preprocessedHeight == 0) ∧
   1 ≤ c.lookupGroupSize ∧ c.lookupGroupSize ≤ 8 ∧
   c.lookupPrefixLen ≤ c.nodes.size ∧
-  (∀ i (hi : i < c.nodes.size), c.nodes[i].WellFormedAt i)
+  (∀ i (hi : i < c.nodes.size), sysNodeWellFormedAt i c.nodes[i])
 
-theorem SysCircuitData.wellFormed_topological {c : SysCircuitData} (h : c.WellFormed) :
+theorem sysCircuitWellFormed_topological {c : SysCircuitData} (h : sysCircuitWellFormed c) :
     (sysCircuitDataToSysCircuit c).Topological := by
   intro i node hnode
   unfold sysCircuitDataToSysCircuit at hnode
@@ -325,53 +362,40 @@ theorem SysCircuitData.wellFormed_topological {c : SysCircuitData} (h : c.WellFo
     rw [Array.getElem?_eq_getElem hi, Option.some.injEq] at hnd
     exact hnd
   rw [← hndEq]
-  exact SysNodeData.wellFormedAt_implies_childrenBefore (h.2.2.2.2 i hi)
+  exact sysNodeWellFormedAt_implies_childrenBefore (h.2.2.2.2 i hi)
 
 private theorem readCircuit_wellFormed {bytes : ByteArray} {pos pos' : Nat} {c : SysCircuitData}
-    (h : readCircuit bytes pos = .ok (c, pos')) : c.WellFormed := by
+    (h : readCircuit bytes pos = .ok (c, pos')) : sysCircuitWellFormed c := by
   unfold readCircuit at h
   obtain ⟨⟨_, p1⟩, _, h1⟩ := except_bind_ok' h
   obtain ⟨⟨pw, p2⟩, _, h2⟩ := except_bind_ok' h1
   obtain ⟨⟨ph, p3⟩, _, h3⟩ := except_bind_ok' h2
-  have hpwph : (pw == 0) = (ph == 0) := by
-    cases hc : ((pw == 0) == (ph == 0)) with
-    | true => exact beq_iff_eq.mp hc
-    | false => simp [hc, bind, Except.bind] at h3
-  simp only [hpwph, beq_self_eq_true, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h3
-  cases hpow : (ph == 0 || (ph &&& (ph - 1)) == 0) with
-  | false => simp [hpow] at h3
-  | true =>
-    simp only [hpow, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h3
-    obtain ⟨⟨_, p4⟩, _, h4⟩ := except_bind_ok' h3
-    obtain ⟨⟨kB, p5⟩, _, h5⟩ := except_bind_ok' h4
-    cases hk : (decide (1 ≤ kB.toNat) && decide (kB.toNat ≤ 8)) with
-    | false => simp [hk] at h5
-    | true =>
-      simp only [hk, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h5
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hk
-      obtain ⟨⟨ncount, p6⟩, _, h6⟩ := except_bind_ok' h5
-      obtain ⟨⟨lplen, p7⟩, _, h7⟩ := except_bind_ok' h6
-      cases hlp : decide (lplen ≤ ncount) with
-      | false => simp [hlp] at h7
-      | true =>
-        simp only [hlp, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h7
-        have hlpLe : lplen ≤ ncount := of_decide_eq_true hlp
-        obtain ⟨⟨nodes, p8⟩, hnodes, h8⟩ := except_bind_ok' h7
-        obtain ⟨hnsize, hnwf⟩ := readNodesGo_spec bytes ncount p7 0 (Array.mkEmpty ncount)
-          nodes p8 rfl (fun _ hi => by simp at hi) hnodes
-        obtain ⟨⟨_, p9⟩, _, h9⟩ := except_bind_ok' h8
-        obtain ⟨⟨_, p10⟩, _, h10⟩ := except_bind_ok' h9
-        obtain ⟨⟨_, p11⟩, _, h11⟩ := except_bind_ok' h10
-        obtain ⟨⟨_, _⟩, _, h12⟩ := except_bind_ok' h11
-        simp only [Except.ok.injEq, Prod.mk.injEq] at h12
-        rcases h12 with ⟨rfl, _⟩
-        exact ⟨hpwph, hk.1, hk.2, by omega, hnwf⟩
+  obtain ⟨hpwphB, h3a⟩ := except_unless_bool_ok h3
+  obtain ⟨_, h3b⟩ := except_unless_bool_ok h3a
+  obtain ⟨⟨_, p4⟩, _, h4⟩ := except_bind_ok' h3b
+  obtain ⟨⟨kB, p5⟩, _, h5⟩ := except_bind_ok' h4
+  obtain ⟨hkB, h5a⟩ := except_unless_bool_ok h5
+  obtain ⟨⟨ncount, p6⟩, _, h6⟩ := except_bind_ok' h5a
+  obtain ⟨⟨lplen, p7⟩, _, h7⟩ := except_bind_ok' h6
+  obtain ⟨hlpLe, h7a⟩ := except_unless_prop_ok h7
+  obtain ⟨⟨nodes, p8⟩, hnodes, h8⟩ := except_bind_ok' h7a
+  obtain ⟨hnsize, hnwf⟩ := readNodesGo_spec bytes ncount p7 0 (Array.mkEmpty ncount)
+    nodes p8 rfl (fun _ hi => absurd hi (Nat.not_lt_zero _)) hnodes
+  obtain ⟨⟨_, p9⟩, _, h9⟩ := except_bind_ok' h8
+  obtain ⟨⟨_, p10⟩, _, h10⟩ := except_bind_ok' h9
+  obtain ⟨⟨_, p11⟩, _, h11⟩ := except_bind_ok' h10
+  obtain ⟨⟨_, _⟩, _, h12⟩ := except_bind_ok' h11
+  cases h12
+  have hpwph : (pw == 0) = (ph == 0) := beq_iff_eq.mp hpwphB
+  have hk : 1 ≤ kB.toNat ∧ kB.toNat ≤ 8 := by
+    simpa [Bool.and_eq_true, decide_eq_true_eq] using hkB
+  exact ⟨hpwph, hk.1, hk.2, by omega, hnwf⟩
 
 private theorem readCircuitsGo_spec (bytes : ByteArray) :
     ∀ (rem pos : Nat) (acc res : Array SysCircuitData) (pos' : Nat),
-      (∀ c ∈ acc, c.WellFormed) →
+      (∀ c ∈ acc, sysCircuitWellFormed c) →
       readCircuitsGo bytes pos rem acc = .ok (res, pos') →
-      res.size = acc.size + rem ∧ ∀ c ∈ res, c.WellFormed := by
+      res.size = acc.size + rem ∧ ∀ c ∈ res, sysCircuitWellFormed c := by
   intro rem
   induction rem with
   | zero =>
@@ -384,7 +408,7 @@ private theorem readCircuitsGo_spec (bytes : ByteArray) :
     unfold readCircuitsGo at h
     obtain ⟨⟨c, p1⟩, hc, h1⟩ := except_bind_ok' h
     have hcWf := readCircuit_wellFormed hc
-    have hacc' : ∀ x ∈ acc.push c, x.WellFormed := by
+    have hacc' : ∀ x ∈ acc.push c, sysCircuitWellFormed x := by
       intro x hx
       rw [Array.mem_push] at hx
       rcases hx with hx | rfl
@@ -411,16 +435,10 @@ private theorem readOptIndicesGo_size (bytes : ByteArray) :
     split at h1
     · have hstep := ih p1 cnt hasCommit (acc.push none) res pos' h1
       rw [Array.size_push] at hstep; omega
-    · cases hasCommit with
-      | false => simp [bind, Except.bind] at h1
-      | true =>
-        simp only [↓reduceIte, pure, Except.pure, bind, Except.bind] at h1
-        cases hv : (v == cnt) with
-        | false => simp [hv] at h1
-        | true =>
-          simp only [hv, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h1
-          have hstep := ih p1 (cnt + 1) true (acc.push (some v)) res pos' h1
-          rw [Array.size_push] at hstep; omega
+    · obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
+      obtain ⟨_, h1b⟩ := except_unless_bool_ok h1a
+      have hstep := ih p1 (cnt + 1) hasCommit (acc.push (some v)) res pos' h1b
+      rw [Array.size_push] at hstep; omega
 
 private theorem readBytesExact_size {bytes : ByteArray} {pos n pos' : Nat} {out : ByteArray}
     (h : readBytesExact bytes pos n = .ok (out, pos')) : out.size = n := by
@@ -440,75 +458,59 @@ private theorem readOptCommit_size {bytes : ByteArray} {pos pos' : Nat} {out : O
   obtain ⟨⟨tagB, p1⟩, _, h1⟩ := except_bind_ok' h
   match htag : tagB.toNat with
   | 0 =>
-    simp only [htag, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-    rcases h1 with ⟨rfl, _⟩
+    simp only [htag] at h1
+    cases h1
     intro _ hsome; cases hsome
   | 1 =>
     simp only [htag] at h1
-    obtain ⟨⟨n, p2⟩, _, h2⟩ := except_bind_ok' h1
-    cases hn : (n == 1) with
-    | false => simp [hn, bind, Except.bind] at h2
-    | true =>
-      simp only [hn, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h2
-      obtain ⟨⟨cap, p3⟩, hcap, h3⟩ := except_bind_ok' h2
-      simp only [Except.ok.injEq, Prod.mk.injEq] at h3
-      rcases h3 with ⟨rfl, _⟩
-      intro cap' heq
-      cases heq
-      exact readBytesExact_size hcap
+    obtain ⟨⟨_, p2⟩, _, h2⟩ := except_bind_ok' h1
+    obtain ⟨_, h2a⟩ := except_unless_bool_ok h2
+    obtain ⟨⟨cap, p3⟩, hcap, h3⟩ := except_bind_ok' h2a
+    cases h3
+    intro cap' heq
+    cases heq
+    exact readBytesExact_size hcap
   | _ + 2 =>
     simp only [htag] at h1
     cases h1
 
 /-- Structural invariants guaranteed by any successful `parseIxvmKey bytes = .ok pk`:
 exact 32-byte header digest, matching preprocessed-index array length, 32-byte single-root
-preprocessed cap when present, and `WellFormed` (topological, canonical constants, valid
-group sizes & lookup prefixes) for every circuit. -/
+preprocessed cap when present, and `sysCircuitWellFormed` (topological, canonical constants,
+valid group sizes & lookup prefixes) for every circuit. -/
 theorem parseIxvmKey_invariants {bytes : ByteArray} {pk : ParsedIxvmKey}
     (h : parseIxvmKey bytes = .ok pk) :
     pk.vkDigestBytes.size = 32 ∧
     pk.preprocessedIndices.size = pk.circuits.size ∧
     (∀ cap, pk.preprocessedCommit = some cap → cap.size = 32) ∧
-    (∀ c ∈ pk.circuits, c.WellFormed) := by
+    (∀ c ∈ pk.circuits, sysCircuitWellFormed c) := by
   unfold parseIxvmKey at h
-  obtain ⟨⟨protoVer, p1⟩, _, h1⟩ := except_bind_ok' h
-  cases hpv : (protoVer == 6) with
-  | false => simp [hpv, bind, Except.bind] at h1
-  | true =>
-    simp only [hpv, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h1
-    obtain ⟨⟨extDeg, p2⟩, _, h2⟩ := except_bind_ok' h1
-    cases hed : (extDeg == 3) with
-    | false => simp [hed, bind, Except.bind] at h2
-    | true =>
-      simp only [hed, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h2
-      obtain ⟨⟨fb, p3⟩, _, h3⟩ := except_bind_ok' h2
-      cases hfb : (fb == 1) with
-      | false => simp [hfb, bind, Except.bind] at h3
-      | true =>
-        simp only [hfb, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h3
-        obtain ⟨⟨_, p4⟩, hvk, h4⟩ := except_bind_ok' h3
-        obtain ⟨⟨_, q1⟩, _, hq1⟩ := except_bind_ok' h4
-        obtain ⟨⟨_, q2⟩, _, hq2⟩ := except_bind_ok' hq1
-        obtain ⟨⟨_, q3⟩, _, hq3⟩ := except_bind_ok' hq2
-        obtain ⟨⟨_, q4⟩, _, hq4⟩ := except_bind_ok' hq3
-        obtain ⟨⟨_, q5⟩, _, hq5⟩ := except_bind_ok' hq4
-        obtain ⟨⟨_, q6⟩, _, hq6⟩ := except_bind_ok' hq5
-        obtain ⟨⟨_, q7⟩, _, hq7⟩ := except_bind_ok' hq6
-        obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7
-        obtain ⟨⟨circuits, q9⟩, hcircs, hq9⟩ := except_bind_ok' hq8
-        obtain ⟨⟨commit, q10⟩, hcom, hq10⟩ := except_bind_ok' hq9
-        obtain ⟨⟨indices, q11⟩, hidx, hq11⟩ := except_bind_ok' hq10
-        cases heof : (q11 == bytes.size) with
-        | false => simp [heof, bind, Except.bind] at hq11
-        | true =>
-          simp only [heof, ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq] at hq11
-          subst hq11
-          obtain ⟨hcSize, hcWf⟩ := readCircuitsGo_spec bytes n q8 (Array.mkEmpty n)
-            circuits q9 (fun _ hx => by simp at hx) hcircs
-          have hiSize := readOptIndicesGo_size bytes n q10 0 commit.isSome
-            (Array.mkEmpty n) indices q11 hidx
-          simp only [Array.size_mkEmpty, Nat.zero_add] at hcSize hiSize
-          exact ⟨readBytesExact_size hvk, by omega, readOptCommit_size hcom, hcWf⟩
+  obtain ⟨⟨_, p1⟩, _, h1⟩ := except_bind_ok' h
+  obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
+  obtain ⟨⟨_, p2⟩, _, h2⟩ := except_bind_ok' h1a
+  obtain ⟨_, h2a⟩ := except_unless_bool_ok h2
+  obtain ⟨⟨_, p3⟩, _, h3⟩ := except_bind_ok' h2a
+  obtain ⟨_, h3a⟩ := except_unless_bool_ok h3
+  obtain ⟨⟨_, p4⟩, hvk, h4⟩ := except_bind_ok' h3a
+  obtain ⟨⟨_, q1⟩, _, hq1⟩ := except_bind_ok' h4
+  obtain ⟨⟨_, q2⟩, _, hq2⟩ := except_bind_ok' hq1
+  obtain ⟨⟨_, q3⟩, _, hq3⟩ := except_bind_ok' hq2
+  obtain ⟨⟨_, q4⟩, _, hq4⟩ := except_bind_ok' hq3
+  obtain ⟨⟨_, q5⟩, _, hq5⟩ := except_bind_ok' hq4
+  obtain ⟨⟨_, q6⟩, _, hq6⟩ := except_bind_ok' hq5
+  obtain ⟨⟨_, q7⟩, _, hq7⟩ := except_bind_ok' hq6
+  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7
+  obtain ⟨⟨circuits, q9⟩, hcircs, hq9⟩ := except_bind_ok' hq8
+  obtain ⟨⟨commit, q10⟩, hcom, hq10⟩ := except_bind_ok' hq9
+  obtain ⟨⟨indices, q11⟩, hidx, hq11⟩ := except_bind_ok' hq10
+  obtain ⟨_, hq11a⟩ := except_unless_bool_ok hq11
+  cases hq11a
+  obtain ⟨hcSize, hcWf⟩ := readCircuitsGo_spec bytes n q8 (Array.mkEmpty n)
+    circuits q9 (fun _ hx => by simp at hx) hcircs
+  have hiSize := readOptIndicesGo_size bytes n q10 0 commit.isSome
+    (Array.mkEmpty n) indices q11 hidx
+  rw [Array.size_emptyWithCapacity, Nat.zero_add] at hcSize hiSize
+  exact ⟨readBytesExact_size hvk, by omega, readOptCommit_size hcom, hcWf⟩
 
 /-! ## 3. Exact Flat-Table Layout Theorems (`FlatIxvmTables.ofParsed`) -/
 
@@ -525,7 +527,8 @@ private theorem array_getElem?_append_right_offset {α : Type} (a b : Array α) 
 
 private theorem array_getElem?_push_lt {α : Type} (a : Array α) (x : α) {i : Nat}
     (hi : i < a.size) : (a.push x)[i]? = a[i]? := by
-  rw [Array.getElem?_push, if_pos hi]
+  rw [← Array.getElem?_toList, Array.toList_push,
+    List.getElem?_append_left (by simpa using hi), Array.getElem?_toList]
 
 private theorem addLookups_spec :
     ∀ (lks : List SysLookupData) (ids : Array Nat) (lkRows : Array LookupSpan),
@@ -543,6 +546,7 @@ private theorem addLookups_spec :
   induction lks with
   | nil =>
     intro ids lkRows
+    dsimp only [addLookups]
     exact ⟨Nat.le_refl _, by simp, fun _ _ => rfl, fun _ _ => rfl, fun _ hl => by simp at hl⟩
   | cons lk rest ih =>
     intro ids lkRows
@@ -565,6 +569,7 @@ private theorem addLookups_spec :
     · intro l hl
       cases l with
       | zero =>
+        dsimp only [List.getElem_cons_zero]
         refine ⟨sp0, ?_, rfl, rfl, ?_⟩
         · rw [Nat.add_zero, hih.2.2.2.1 lkRows.size (by rw [hlkSize]; omega)]
           simp [lkRows']
@@ -618,6 +623,7 @@ private theorem addCircuits_spec :
   induction items with
   | nil =>
     intro nodes ids lkRows circRows spans
+    dsimp only [addCircuits]
     exact ⟨Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, by simp, by simp,
       fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
       fun _ hci => by simp at hci⟩
@@ -629,9 +635,6 @@ private theorem addCircuits_spec :
     let zeroBase := ids.size
     let ids1 := ids ++ c.zeros
     let lkBase := lkRows.size
-    let lkRes := addLookups c.lookups.toList ids1 lkRows
-    let ids2 := lkRes.1
-    let lkRows' := lkRes.2
     let prepPlus1 := match prepOpt with | none => 0 | some v => v + 1
     let cRow : Array Nat :=
       #[ nodeBase, c.nodes.size, zeroBase, c.zeros.size,
@@ -642,8 +645,11 @@ private theorem addCircuits_spec :
     let sp0 : CircuitSpan := ⟨nodeBase, zeroBase, lkBase⟩
     let spans' := spans.push sp0
     have hlk := addLookups_spec c.lookups.toList ids1 lkRows
-    have hih := ih nodes' ids2 lkRows' circRows' spans'
     dsimp only [addCircuits]
+    rcases hlkEq : addLookups c.lookups.toList ids1 lkRows with ⟨ids2, lkRows'⟩
+    rw [hlkEq] at hlk
+    dsimp only at hlk
+    have hih := ih nodes' ids2 lkRows' circRows' spans'
     have hnodesLe : nodes.size ≤ nodes'.size := by simp [nodes']
     have hids1Le : ids.size ≤ ids1.size := by simp [ids1]
     have hids2Le : ids1.size ≤ ids2.size := hlk.1
@@ -675,6 +681,7 @@ private theorem addCircuits_spec :
     · intro ci hci
       cases ci with
       | zero =>
+        dsimp only [List.getElem_cons_zero]
         refine ⟨sp0, ?_, ?_, ?_, ?_, ?_⟩
         · rw [Nat.add_zero, hih.2.2.2.2.2.2.2.2.2.1 spans.size (by rw [hspanSize]; omega)]
           simp [spans']
@@ -775,7 +782,6 @@ theorem flatTables_sizes (pk : ParsedIxvmKey) (digestBytes : ByteArray) :
     have hd4 : (digest32Limbs pk.vkDigestBytes).toList.length = 4 := rfl
     simp only [List.size_toArray, List.length_append, List.length_cons, List.length_nil,
       hd4, hflat]
-    omega
   refine ⟨?_, ?_, htlimbs, rfl, ?_, ?_⟩
   · have h := hspec.2.2.2.1; simp [hlen] at h; exact h.symm
   · have h := hspec.2.2.2.2.1; simp [hlen] at h; exact h.symm
@@ -959,8 +965,8 @@ private theorem foldlM_sweep_prefix_and_elem
   induction l with
   | nil =>
     intro init vals h
-    simp only [List.foldlM_nil, pure, Option.pure_def, Option.some.injEq] at h
-    subst h
+    simp only [List.foldlM_nil] at h
+    cases h
     exact ⟨by simp, fun _ _ => rfl, fun _ hk => by simp at hk⟩
   | cons hd tl ih =>
     intro init vals h
@@ -969,7 +975,7 @@ private theorem foldlM_sweep_prefix_and_elem
         isFirst isLast isTrans init hd with
     | none => simp [hv] at h
     | some v =>
-      simp only [hv, pure, Option.pure_def] at h
+      simp only [hv] at h
       have hih := ih (init.push v) vals h
       have hsize : (init.push v).size = init.size + 1 := Array.size_push ..
       have hpref : ∀ j < init.size, vals[j]? = init[j]? := by
@@ -1017,7 +1023,7 @@ out-of-circuit `sweepGraph?` evaluates to `some vals`, `evalAtFixedModel` (model
 node `i < c.nodes.size` and every `fuel > i`! -/
 theorem evalAtFixedModel_eq_sweepGraph
     {nodes : Array SysNodeData} {nodeBase : Nat} {c : SysCircuitData}
-    (hcWf : c.WellFormed)
+    (hcWf : sysCircuitWellFormed c)
     (hnodes : ∀ i (hi : i < c.nodes.size), nodes[nodeBase + i]? = some c.nodes[i])
     {prepCur prepNext mainCur mainNext s2Cur s2Next publics : Array EF}
     {isFirst isLast isTrans : EF} {vals : Array EF}
@@ -1043,8 +1049,8 @@ theorem evalAtFixedModel_eq_sweepGraph
       have hndEq : (sysCircuitDataToSysCircuit c).nodes.toList[i] =
           sysNodeDataToGraphNode c.nodes[i] := by
         simp [sysCircuitDataToSysCircuit]
-      rw [hndEq, Array.size_mkEmpty, Nat.zero_add]
-      exact SysNodeData.wellFormedAt_implies_childrenBefore (hcWf.2.2.2.2 i hi)
+      rw [hndEq, Array.size_emptyWithCapacity, Nat.zero_add]
+      exact sysNodeWellFormedAt_implies_childrenBefore (hcWf.2.2.2.2 i hi)
     have h := hspec.2.2 i hiL htopo
     simpa [sysCircuitDataToSysCircuit] using h
   intro i
@@ -1106,7 +1112,7 @@ def foldRootsFixedModel (tbl : FlatIxvmTables) (nodeBase : Nat)
 /-- `foldRootsFixedModel` matches folding `c.zeros` against swept `vals` identically. -/
 theorem foldRootsFixedModel_eq
     {pk : ParsedIxvmKey} {digestBytes : ByteArray} {ci : Nat} (hci : ci < pk.circuits.size)
-    (hcWf : pk.circuits[ci].WellFormed)
+    (hcWf : sysCircuitWellFormed pk.circuits[ci])
     {prepCur prepNext mainCur mainNext s2Cur s2Next publics : Array EF}
     {isFirst isLast isTrans alpha : EF} {vals : Array EF}
     (hsweep : sweepGraph? (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes
@@ -1189,7 +1195,7 @@ def logupFingerprintFixedModel (tbl : FlatIxvmTables) (nodeBase : Nat) (g0 g1 g2
 on every lookup of every circuit. -/
 theorem logupFingerprintFixedModel_eq
     {pk : ParsedIxvmKey} {digestBytes : ByteArray} {ci : Nat} (hci : ci < pk.circuits.size)
-    (hcWf : pk.circuits[ci].WellFormed)
+    (hcWf : sysCircuitWellFormed pk.circuits[ci])
     {prepCur prepNext mainCur mainNext s2Cur s2Next publics : Array EF}
     {isFirst isLast isTrans g0 g1 g2 : EF} {vals : Array EF}
     (hsweep : sweepGraph? (sysCircuitDataToSysCircuit pk.circuits[ci]).nodes
@@ -1211,16 +1217,18 @@ theorem logupFingerprintFixedModel_eq
   obtain ⟨lkSp', hlkSp', _, hac, harg⟩ := hlks l hl
   rw [hlkSp] at hlkSp'; cases hlkSp'
   have heval := evalAtFixedModel_eq_sweepGraph hcWf hnodes hsweep
+  let stepFn : Nat → EF × EF × EF → Option (EF × EF × EF) :=
+    fun nodeId (f0, f1, f2) => do
+      let av ← vals[nodeId]?
+      let (m0, m1, m2) := tripleMul f0 f1 f2 g0 g1 g2
+      pure (m0.add av, m1, m2)
   have hrem : ∀ (rem off : Nat), off + rem = pk.circuits[ci].lookups[l].args.size →
       logupFingerprintFixedModel (FlatIxvmTables.ofParsed pk digestBytes) sp.nodeBase g0 g1 g2
         prepCur prepNext mainCur mainNext s2Cur s2Next publics isFirst isLast isTrans
         pk.circuits[ci].nodes.size (lkSp.argBase + off) rem =
       (pk.circuits[ci].lookups[l].args.toList.drop off).foldrM
         (init := (GoldilocksExt3.zero, GoldilocksExt3.zero, GoldilocksExt3.zero))
-        (fun nodeId (f0, f1, f2) => do
-          let av ← vals[nodeId]?
-          let (m0, m1, m2) := tripleMul f0 f1 f2 g0 g1 g2
-          pure (m0.add av, m1, m2)) := by
+        stepFn := by
     intro rem
     induction rem with
     | zero =>
@@ -1241,20 +1249,21 @@ theorem logupFingerprintFixedModel_eq
       have hidx : lkSp.argBase + off + 1 = lkSp.argBase + (off + 1) := by omega
       rw [hidx, ih (off + 1) (by omega)]
       simp only [bind, Option.bind]
-      cases (pk.circuits[ci].lookups[l].args.toList.drop (off + 1)).foldrM _ _ with
+      cases (pk.circuits[ci].lookups[l].args.toList.drop (off + 1)).foldrM stepFn
+          (GoldilocksExt3.zero, GoldilocksExt3.zero, GoldilocksExt3.zero) with
       | none => rfl
       | some f =>
         rcases f with ⟨f0, f1, f2⟩
         rw [harg off hoffLt]
         have haLt : pk.circuits[ci].lookups[l].args[off] < pk.circuits[ci].nodes.size :=
           hargsIn _ (Array.getElem_mem hoffLt)
-        simp only [heval _ haLt _ haLt]
+        simp only [stepFn, bind, Option.bind, heval _ haLt _ haLt]
         cases vals[pk.circuits[ci].lookups[l].args[off]]? with
         | none => rfl
         | some _ => rfl
   unfold logupFingerprint?
   rw [← Array.foldrM_toList, hac]
-  simpa using hrem pk.circuits[ci].lookups[l].args.size 0 (by omega)
+  simpa [stepFn] using hrem pk.circuits[ci].lookups[l].args.size 0 (by omega)
 
 /-! ### `MEMSEG = 16` ROM Width & Row-Weight Equivalence (`circuit_memseg_width_fixed`) -/
 
@@ -1403,10 +1412,10 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
   exact hconv.trans (hgen c.lookups.toList)
 
 /-- `circuitMemsegWidthFixedModel` matches `Ix.Cert.MultiStark.circuitMemsegWidth?` identically
-whenever lookup args are in bounds (`< c.nodes.size`) and `c.WellFormed`. -/
+whenever lookup args are in bounds (`< c.nodes.size`) and `sysCircuitWellFormed c`. -/
 theorem circuitMemsegWidthFixedModel_eq
     {pk : ParsedIxvmKey} {digestBytes : ByteArray} {ci : Nat} (hci : ci < pk.circuits.size)
-    (hcWf : pk.circuits[ci].WellFormed)
+    (hcWf : sysCircuitWellFormed pk.circuits[ci])
     (hargsIn : ∀ lk ∈ pk.circuits[ci].lookups, ∀ a ∈ lk.args, a < pk.circuits[ci].nodes.size)
     {sp : CircuitSpan} (hsp : (FlatIxvmTables.ofParsed pk digestBytes).circuitSpans[ci]? = some sp) :
     circuitMemsegWidthFixedModel (FlatIxvmTables.ofParsed pk digestBytes)
@@ -1493,7 +1502,7 @@ theorem circuitMemsegWidthFixedModel_eq
 /-- `circuitRowWeightFixedModel` matches `Ix.Cert.MultiStark.circuitRowWeight` identically. -/
 theorem circuitRowWeightFixedModel_eq
     {pk : ParsedIxvmKey} {digestBytes : ByteArray} {ci : Nat} (hci : ci < pk.circuits.size)
-    (hcWf : pk.circuits[ci].WellFormed)
+    (hcWf : sysCircuitWellFormed pk.circuits[ci])
     (hargsIn : ∀ lk ∈ pk.circuits[ci].lookups, ∀ a ∈ lk.args, a < pk.circuits[ci].nodes.size) :
     circuitRowWeightFixedModel (FlatIxvmTables.ofParsed pk digestBytes) ci =
       some (circuitRowWeight (sysCircuitDataToSysCircuit pk.circuits[ci])) := by
@@ -1566,7 +1575,7 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
   have hsizes := flatTables_sizes pk (Address.blake3Pure vkBytes).hash
   refine ⟨fun i => digestWords_eq_packDigest8 vkBytes i, hsizes.1, hsizes.2.2.1, hidxSz, ?_⟩
   intro ci hci
-  have hcWf : pk.circuits[ci].WellFormed := hcAllWf _ (Array.getElem_mem hci)
+  have hcWf : sysCircuitWellFormed pk.circuits[ci] := hcAllWf _ (Array.getElem_mem hci)
   obtain ⟨sp, hsp, _, hnodes, hzeros, hlks⟩ :=
     flatTables_circuit_lookup pk (Address.blake3Pure vkBytes).hash ci hci
   refine ⟨sp, hsp, hnodes, hzeros, hlks, ?_, ?_⟩
