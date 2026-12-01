@@ -1975,7 +1975,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_monolithic_sponge_aggrTree_rom_sound
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.shardTensorChallengeCapOk_of_staticTensorCap' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.shardTensorChallengeCapOk_of_staticTensorCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.shardTensorChallengeCapOk_of_staticTensorCap
 
