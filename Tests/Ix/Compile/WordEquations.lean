@@ -43,7 +43,7 @@ def elaborate (dir : System.FilePath) (file : String) (text : String) : IO Envir
 def wordTheorems (names : List Name) : List Name :=
   names.filter fun n => n.getPrefix == `IxWordEquations
 
-def suite : IO (List LSpec.TestSeq) := do
+def suite : IO LSpec.Spec := do
   IO.FS.withTempDir fun dir => do
     let plain ← elaborate dir "Plain.lean" plainSource
     let all := Ix.Compile.WordEquations.all
@@ -80,25 +80,25 @@ def suite : IO (List LSpec.TestSeq) := do
     let named := Ix.Compile.WordEquations.all.filter (added.contains ·.theoremName)
     let subjects : List String := listed.map (·.2.1)
     let sorted : Bool := subjects == subjects.mergeSort (fun a b => decide (a ≤ b))
-    return [
-      test "68 equations: per width one per primitive operation (17; `ofNat`'s is the bridge)"
-        (all.length == 68),
-      test "every equation elaborates as a level-monomorphic theorem" allTheorems,
-      test "a closure without words gets no equation"
-        (wordTheorems (plainClosed.map (·.1))).isEmpty,
-      test "no unfolding-theorem failure on the word source" failed.isEmpty,
-      test s!"the word source's closure holds the theorems of its operations and bridges, and only \
+    return do
+      itBool "68 equations: per width one per primitive operation (17; `ofNat`'s is the bridge)"
+        (all.length == 68)
+      itBool "every equation elaborates as a level-monomorphic theorem" allTheorems
+      itBool "a closure without words gets no equation"
+        (wordTheorems (plainClosed.map (·.1))).isEmpty
+      itBool "no unfolding-theorem failure on the word source" failed.isEmpty
+      itBool s!"the word source's closure holds the theorems of its operations and bridges, and only \
           those: {added}"
-        (expected.all added.contains && added.length == expected.length),
-      test s!"the walk reaches four operations outside theorems, not UInt64.toNat (in the closure, \
-          inside UInt64.toUInt8's body): {reached.toList}" exact,
-      test s!"the output's theorems name each equation of the closure with its operation: {listed}"
+        (expected.all added.contains && added.length == expected.length)
+      itBool s!"the walk reaches four operations outside theorems, not UInt64.toNat (in the closure, \
+          inside UInt64.toUInt8's body): {reached.toList}" exact
+      itBool s!"the output's theorems name each equation of the closure with its operation: {listed}"
         (listed.length == added.length && named.all fun e =>
-          listed.contains ("word", e.operation.toString, e.theoremName.toString)),
-      test "the output's theorems are sorted by subject" sorted,
-      test "with words off (`ix compile --no-word-equations`) the word source gets no equation"
-        (wordTheorems (closedOff.map (·.1))).isEmpty,
-      test "a closure without words gets no theorem proposal"
-        (Ix.Compile.Equations.theorems (plainClosed.map (·.1))).isEmpty]
+          listed.contains ("word", e.operation.toString, e.theoremName.toString))
+      itBool "the output's theorems are sorted by subject" sorted
+      itBool "with words off (`ix compile --no-word-equations`) the word source gets no equation"
+        (wordTheorems (closedOff.map (·.1))).isEmpty
+      itBool "a closure without words gets no theorem proposal"
+        (Ix.Compile.Equations.theorems (plainClosed.map (·.1))).isEmpty
 
 end Tests.Ix.Compile.WordEquations
