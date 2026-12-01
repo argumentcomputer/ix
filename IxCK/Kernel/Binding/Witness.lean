@@ -2959,8 +2959,8 @@ private theorem iffPinned_of_check {env : Env .anon} (h : iffEnvCheck env = true
   unfold Ix.Kernel.stdAxiomOk
   rw [if_pos hnm, hmp]
   unfold iffEnvCheck Ix.Kernel.stdAxiomOk at h
-  have hpe : propextA.name = propextName := by decide
-  have hmp0 : Ix.Kernel.ConstantVal.matchesPin propextA propextA = true := by decide
+  have hpe : (propextA (md := .anon)).name = propextName := by decide
+  have hmp0 : Ix.Kernel.ConstantVal.matchesPin (propextA (md := .anon)) propextA = true := by decide
   rw [if_pos hpe, hmp0] at h
   exact h
 
@@ -2974,9 +2974,9 @@ private theorem nonemptyPinned_of_check {env : Env .anon} (h : nonemptyEnvCheck 
   have hne : cvA.name ≠ propextName := by rw [hnm]; decide
   rw [if_neg hne, if_pos hnm, hmp]
   unfold nonemptyEnvCheck Ix.Kernel.stdAxiomOk at h
-  have hne0 : choiceA.name ≠ propextName := by decide
-  have hch0 : choiceA.name = choiceName := by decide
-  have hmp0 : Ix.Kernel.ConstantVal.matchesPin choiceA choiceA = true := by decide
+  have hne0 : (choiceA (md := .anon)).name ≠ propextName := by decide
+  have hch0 : (choiceA (md := .anon)).name = choiceName := by decide
+  have hmp0 : Ix.Kernel.ConstantVal.matchesPin (choiceA (md := .anon)) choiceA = true := by decide
   rw [if_neg hne0, if_pos hch0, hmp0] at h
   exact h
 
@@ -3152,57 +3152,66 @@ private def fullCheck : Bool :=
   | .error _ => false
   | .ok env => allPostChecks env
 
-private theorem probe_propWhen_ok :
-    (PropWhen.ifAllZero [1, 0] == PropWhen.ifAllZero [0, 1] &&
-     PropWhen.ifAllZero [0, 1, 2] == PropWhen.ifAllZero [2, 1, 0]) = true := by
+private theorem probe_addr_eq :
+    ((decRecKey == decRecKey) && !(decRecKey == intRecKey)) = true := by
   decide +kernel
 
-private theorem probe_natOps_ok :
-    (Nat.div 17 5 == 3 && Nat.mod 17 5 == 2 && Nat.gcd 12 8 == 4 &&
-     Nat.land 6 3 == 2 && Nat.lor 6 3 == 7 && Nat.xor 6 3 == 5 &&
-     Nat.shiftLeft 3 2 == 12 && Nat.shiftRight 12 2 == 3) = true := by
-  decide +kernel
-
-private theorem probe_keyTrie_ok :
-    ((((Ix.Kernel.KeyTrie.empty (md := .anon) (α := Unit)).insert divFuelKey ()).insert
-      modFuelKey ()).insert natDivName ()).contains divFuelKey = true := by
-  decide +kernel
-
-private theorem probe_evidenceLocalTrie_ok :
-    Ix.Kernel.evidenceLocalTrie (md := .anon) (fun _ => none) natDivName
-      (.const natName []) [.const natName []] = true := by
-  decide +kernel
-
-private theorem probe_isDefEqCore_ok :
-    (match isDefEqCore .verified Env.empty 16 0 kNat kNat with
-     | .ok true => true
-     | _ => false) = true := by
-  decide +kernel
-
-private theorem probe_roleTypeExact_ok :
-    ((roleTypeExact .intAdd).isSome &&
-     (roleTypeExact .ifThenElse).isSome &&
-     (roleTypeExact .charUtf8Size).isSome &&
-     (posOf [0] (exactRoleTy .ifThenElse) == exactRoleTy .ifThenElse)) = true := by
-  decide +kernel
-
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 200000 in
-private theorem probe_chunk1b_ok :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences (chunk1a ++ chunk1b)).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 8000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_chunk2_ok :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences (chunk1a ++ chunk1b ++ chunk2)).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 16000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_chunk3_natDiv_ok :
+private theorem probe_not_only :
     (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      (chunk1a ++ chunk1b ++ chunk2 ++ [divFuelDefn, natDivDefn])).toExcept.isOk = true := by
+      [.basisDecl .falseK, notDefn]).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_decidable_only :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      [.basisDecl .falseK, notDefn, decidableSpec.toDecl]).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_int_only :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      [.basisDecl .natK, intSpec.toDecl]).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_list_only :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      [listSpec.toDecl]).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_anchors_only :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      [.basisDecl .natK, .basisDecl .punitK, listSpec.toDecl,
+       charDefn, charOfNatDefn, stringDefn, stringOfListDefn,
+       byteArrayDefn, byteArrayEmptyDefn, bitVecDefn]).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_1a_plus_not :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      (chunk1a ++ [notDefn])).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_1a_plus_dec :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      (chunk1a ++ [notDefn, decidableSpec.toDecl])).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_1a_plus_int :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      (chunk1a ++ [notDefn, decidableSpec.toDecl, intSpec.toDecl])).toExcept.isOk = true := by
   decide +kernel
 
 set_option maxHeartbeats 64000000 in
