@@ -291,6 +291,14 @@ pub struct ChipDepth {
   pub slots: Vec<DepthSlot>,
 }
 
+/// Certified horizontal vectorization entry (`K`-lane packing of an ungrouped
+/// chip, exported in `planVersion = 4` or an `IXAIURV\0` sidecar).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VectorizedChip {
+  pub chip: String,
+  pub lanes: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct TraceArtifact<F = u64> {
   pub version: u32,
@@ -305,6 +313,11 @@ pub struct TraceArtifact<F = u64> {
   /// list selects the identical logical program with singleton circuits.
   #[serde(default)]
   pub groups: Vec<FunctionGroup<F>>,
+  /// Opt-in certified horizontal vectorization entries (`K >= 2` lanes per row
+  /// on ungrouped chips). Clearing this list selects the identical logical
+  /// program with scalar 1-lane chips.
+  #[serde(default)]
+  pub vectorized: Vec<VectorizedChip>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +363,9 @@ pub struct Placement<W = u64> {
   pub columns: Vec<usize>,
   pub selector: usize,
   pub writes: Vec<GroupWrite<W>>,
+  /// Horizontal vectorization lane count (`1` for scalar chips and function
+  /// groups, `K >= 2` for `K`-lane vectorized ungrouped chips).
+  pub lanes: usize,
 }
 
 /// The artifact source of one physical function circuit.
@@ -507,7 +523,9 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
   ) -> Result<Self, String> {
     let shared = program.into();
     let program = &*shared;
-    if artifact.version != 3 || artifact.modulus != program.field.modulus() {
+    if (artifact.version != 3 && artifact.version != 4)
+      || artifact.modulus != program.field.modulus()
+    {
       return Err("trace version or field mismatch".into());
     }
     if artifact.functions.len() != program.program.functions.len() {
@@ -901,6 +919,25 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
         }
       }
     }
+    let mut vectorized = FxHashMap::default();
+    for entry in &artifact.vectorized {
+      if entry.lanes < 2 {
+        return Err(format!(
+          "vectorized chip {:?} has invalid lane count {} (expected >= 2)",
+          entry.chip, entry.lanes
+        ));
+      }
+      if vectorized.insert(entry.chip.as_str(), entry.lanes).is_some() {
+        return Err(format!("duplicate vectorized chip {:?}", entry.chip));
+      }
+      if grouped.contains_key(entry.chip.as_str()) {
+        return Err(format!(
+          "vectorized chip {:?} also appears in a function group",
+          entry.chip
+        ));
+      }
+    }
+    let mut matched_vectorized = 0usize;
     let mut placements: Vec<Option<Placement<B::Word>>> =
       (0..artifact.chips.len()).map(|_| None).collect();
     let mut circuits = vec![];
@@ -929,6 +966,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
             columns: member.columns.clone(),
             selector: member.selector,
             writes: member.writes.clone(),
+            lanes: 1,
           });
         }
         circuits.push(FunctionCircuit::Group(gi));
@@ -937,17 +975,40 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
       if chip.width >= u32::MAX as usize {
         return Err("too many circuit columns".into());
       }
+      let lanes = match vectorized.get(chip.name.as_str()) {
+        Some(&k) => {
+          matched_vectorized += 1;
+          k
+        },
+        None => 1,
+      };
+      if lanes > 1
+        && chip
+          .width
+          .checked_add(1)
+          .and_then(|w| w.checked_mul(lanes))
+          .is_none_or(|w| w > usize::from(u16::MAX))
+      {
+        return Err(format!(
+          "vectorized chip {:?} ({lanes} lanes, width {}) exceeds Protocol v6 u16 main_width limit",
+          chip.name, chip.width
+        ));
+      }
       placements[ci] = Some(Placement {
         grouped: false,
         circuit: circuits.len(),
         columns: (0..chip.width).collect(),
         selector: chip.activation,
         writes: vec![],
+        lanes,
       });
       circuits.push(FunctionCircuit::Chip(ci));
     }
     if emitted.contains(&false) {
       return Err("unknown function group members".into());
+    }
+    if matched_vectorized != vectorized.len() {
+      return Err("unknown vectorized chip".into());
     }
     let placements = placements
       .into_iter()

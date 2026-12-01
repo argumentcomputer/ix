@@ -1514,3 +1514,124 @@ fn prefetch_headroom_rejects_tight_vram_budgets() {
   assert!(planning::prefetch_peak_has_headroom(78 * gib, Some(102 * gib)));
   assert!(planning::prefetch_peak_has_headroom(101 * gib, None));
 }
+
+/// Horizontally vectorized chips (`K = 2` and `K = 4`, with odd logical row
+/// counts exercising tail padding and depth gap slots) populate on the GPU to
+/// bit-exact host words across whole traces, truncated slices, wrapped lookup
+/// halos, and multi-shard streaming proofs (both `Active` and `Refs` sharding).
+#[test]
+fn vectorized_device_tiles_and_sharded_proofs_match_host() {
+  use crate::{execute::ShardedMode, trace::VectorizedChip};
+  use multi_stark::batch::Retention;
+
+  for use_refs in [false, true] {
+    let (mut program, mut artifact) = depth::depth_fixture();
+    artifact.version = 4;
+    artifact.vectorized = vec![
+      VectorizedChip { chip: "Depth::fib".into(), lanes: 4 },
+      VectorizedChip { chip: "Depth::even".into(), lanes: 2 },
+      VectorizedChip { chip: "Depth::odd".into(), lanes: 2 },
+    ];
+    if use_refs {
+      program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
+    }
+    let plan = TracePlan::new(&program, artifact).unwrap();
+    let mut backend =
+      Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+        .unwrap();
+    let entry = "Depth::run";
+    let args = vec![depth::at(12)];
+    let record = program.execute(entry, args.clone()).unwrap();
+    let expected: Vec<Vec<u64>> = backend
+      .generate_stage_1(&record, entry, &args)
+      .unwrap()
+      .into_iter()
+      .map(|m| m.values.iter().map(|v| v.as_canonical_u64()).collect())
+      .collect();
+    let rows = backend.record_rows(&record).unwrap();
+    let plans = DevicePlans::new(&backend);
+    let device = DeviceRecord::upload(&backend, &plans, &record, 0).unwrap();
+
+    for name in ["Depth::fib", "Depth::even", "Depth::odd"] {
+      let ci = backend.names.iter().position(|n| n == name).unwrap();
+      assert!(plans.circuits[ci], "{name} must run on GPU interpreter");
+      let height = device.height(ci).unwrap();
+      let width = backend.system.circuits[ci].main_width;
+      assert_eq!(height, expected[ci].len() / width, "{name} height");
+      let whole = device
+        .tile_words(ci, None, 0, 0, height, height, rows[ci], GARBAGE)
+        .unwrap();
+      assert_eq!(whole, expected[ci], "{name} whole trace (refs={use_refs})");
+
+      // Truncating by one physical row zeroes that row and all trailing rows.
+      let short_rows = rows[ci] - 1;
+      let short = device
+        .tile_words(ci, None, 0, 0, height, height, short_rows, GARBAGE)
+        .unwrap();
+      let mut expected_short = expected[ci].clone();
+      expected_short[short_rows * width..].fill(0);
+      assert_eq!(short, expected_short, "{name} truncated slice");
+
+      // 1-row tiles and wrapped lookup halo (`height + 1`).
+      for first in 0..height {
+        let tile = device
+          .tile_words(ci, None, 0, first, 1, height, rows[ci], GARBAGE)
+          .unwrap();
+        assert_eq!(
+          tile,
+          expected[ci][first * width..(first + 1) * width],
+          "{name} row {first}"
+        );
+      }
+      let halo = device
+        .tile_words(ci, None, 0, 1, height + 1, height, rows[ci], GARBAGE)
+        .unwrap();
+      let wrapped: Vec<u64> = (0..=height)
+        .flat_map(|r| {
+          let row = (1 + r) % height;
+          expected[ci][row * width..(row + 1) * width].iter().copied()
+        })
+        .collect();
+      assert_eq!(halo, wrapped, "{name} wrapped halo");
+    }
+    drop(device);
+
+    // Multi-shard streaming GPU proof (`SingleImage`, max 2 physical rows per
+    // shard) must produce byte-for-byte identical proof to CPU host population.
+    let layout = backend.uniform_layout(&record, 2).unwrap();
+    assert!(layout.shards.len() >= 2);
+    backend.device_plans = Some(plans);
+    record.host_population.set_sharded_mode(ShardedMode::SingleImage);
+    let device_proof = backend
+      .prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        Retention::Regenerate,
+      )
+      .unwrap();
+    backend
+      .verify_batch(entry, &args, &record.output, &device_proof)
+      .unwrap();
+    let device_bytes = device_proof.to_bytes().unwrap();
+    backend.device_plans = None;
+    let host_bytes = backend
+      .prove_incremental(
+        &record,
+        entry,
+        &args,
+        &record.output,
+        &layout,
+        Retention::Regenerate,
+      )
+      .unwrap()
+      .to_bytes()
+      .unwrap();
+    assert_eq!(
+      device_bytes, host_bytes,
+      "sharded GPU vs host vectorized proof parity (refs={use_refs})"
+    );
+  }
+}

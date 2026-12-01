@@ -482,6 +482,13 @@ pub(super) fn compile_member_lookup_plans(
     .iter()
     .map(|placement| {
       let circuit = &circuits[placement.circuit];
+      if placement.lanes > 1 {
+        return Ok(MemberLookupPlan {
+          plan: LookupPlan::compile(&circuit.graph)?,
+          selector: placement.selector,
+          zero_cols: vec![],
+        });
+      }
       let main_width = circuit.main_width;
       let mut written = vec![false; main_width];
       for &col in &placement.columns {
@@ -568,6 +575,7 @@ pub(super) struct WitnessView<'v, 'a, B: WitnessField> {
   pub(super) lookup_plans: &'v [LookupPlan],
   pub(super) member_lookup_plans: &'v [MemberLookupPlan],
   pub(super) circuit_chips: &'v [Vec<usize>],
+  pub(super) circuit_lanes: &'v [usize],
   pub(super) members: &'v [Vec<usize>],
   pub(super) placements: &'v [grouping::Placement],
 }
@@ -599,10 +607,11 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
         let (trace, lookups) = empty(ci);
         Ok((trace, lookups, RangeCounts::default()))
       } else if ci < functions {
-        let rows: usize = self.members[ci]
+        let logical: usize = self.members[ci]
           .iter()
           .map(|&f| record.queries.tables[f].len())
           .sum();
+        let rows = logical.div_ceil(self.circuit_lanes[ci]);
         let target = if rows == 0 || min_active_height == 0 {
           None
         } else {
@@ -688,10 +697,12 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
           .map(|query| (function, query)),
       );
     }
-    let natural_height = if rows.is_empty() {
+    let lanes = self.circuit_lanes[ci];
+    let phys_rows = rows.len().div_ceil(lanes);
+    let natural_height = if phys_rows == 0 {
       0
     } else {
-      rows.len().checked_next_power_of_two().ok_or("trace height overflow")?
+      phys_rows.checked_next_power_of_two().ok_or("trace height overflow")?
     };
     let height = match min_height {
       Some(target) => {
@@ -720,74 +731,142 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
                     cells: &mut [Val],
                     lookups: &mut [LookupRowMut<'_, Val>]| {
       for (i, row) in cells.chunks_mut(width).enumerate() {
-        let (function, query) = rows[batch * ROW_BATCH + i];
-        let table = &record.queries.tables[function];
-        let multiplicity = table.count(query);
-        if multiplicity >= Val::ORDER_U64 {
-          return Err("function count reaches field characteristic".into());
-        }
-        let chip = self.plan.members[function];
-        let placement = &self.placements[chip];
-        let name = &self.plan.artifact.functions[function].name;
-        if self.plan.depth.fills[chip].is_empty() {
-          self.plan.fills[function]
-            .fill_into(
-              record,
-              (table, query),
-              &mut worker.scratch,
-              &mut worker.buffer,
-              |column, value| {
-                row[placement.columns[column]] = B::into_stark(value)
-              },
-            )
-            .map_err(|e| format!("{name} query {query}: {e}"))?;
-        } else {
-          // Depth columns are computed from the circuit's own columns: fill
-          // the depth circuit's row, then place it.
-          let source = &mut worker.row;
-          let activation = self.plan.artifact.chips[chip].activation;
-          source.clear();
-          source.resize(activation + 1, field.zero());
-          source[activation] = field.one();
-          self.plan.fills[function]
-            .fill(
-              record,
-              (table, query),
-              &mut worker.scratch,
-              &mut worker.buffer,
-              source,
-            )
-            .and_then(|()| {
-              self.plan.depth.fill(
-                chip,
-                record,
-                table.depth(query),
-                source,
-                field,
-                &mut worker.buffer,
-                Some(ranges),
-              )
-            })
-            .map_err(|e| format!("{name} query {query}: {e}"))?;
-          for (&column, &value) in placement.columns.iter().zip(source.iter()) {
-            row[column] = B::into_stark(value);
+        if lanes == 1 {
+          let (function, query) = rows[batch * ROW_BATCH + i];
+          let table = &record.queries.tables[function];
+          let multiplicity = table.count(query);
+          if multiplicity >= Val::ORDER_U64 {
+            return Err("function count reaches field characteristic".into());
           }
-        }
-        placement.finish(row, multiplicity);
-        if LOOKUPS {
-          self.member_lookup_plans[chip].plan.fill(
-            row,
-            &[],
-            worker,
-            &mut lookups[i],
-          );
+          let chip = self.plan.members[function];
+          let placement = &self.placements[chip];
+          let name = &self.plan.artifact.functions[function].name;
+          if self.plan.depth.fills[chip].is_empty() {
+            self.plan.fills[function]
+              .fill_into(
+                record,
+                (table, query),
+                &mut worker.scratch,
+                &mut worker.buffer,
+                |column, value| {
+                  row[placement.columns[column]] = B::into_stark(value)
+                },
+              )
+              .map_err(|e| format!("{name} query {query}: {e}"))?;
+          } else {
+            // Depth columns are computed from the circuit's own columns: fill
+            // the depth circuit's row, then place it.
+            let source = &mut worker.row;
+            let activation = self.plan.artifact.chips[chip].activation;
+            source.clear();
+            source.resize(activation + 1, field.zero());
+            source[activation] = field.one();
+            self.plan.fills[function]
+              .fill(
+                record,
+                (table, query),
+                &mut worker.scratch,
+                &mut worker.buffer,
+                source,
+              )
+              .and_then(|()| {
+                self.plan.depth.fill(
+                  chip,
+                  record,
+                  table.depth(query),
+                  source,
+                  field,
+                  &mut worker.buffer,
+                  Some(ranges),
+                )
+              })
+              .map_err(|e| format!("{name} query {query}: {e}"))?;
+            for (&column, &value) in placement.columns.iter().zip(source.iter())
+            {
+              row[column] = B::into_stark(value);
+            }
+          }
+          placement.finish(row, multiplicity);
+          if LOOKUPS {
+            self.member_lookup_plans[chip].plan.fill(
+              row,
+              &[],
+              worker,
+              &mut lookups[i],
+            );
+          }
+        } else {
+          let logical_base = (batch * ROW_BATCH + i) * lanes;
+          let logical_end = (logical_base + lanes).min(rows.len());
+          for lane in 0..(logical_end - logical_base) {
+            let (function, query) = rows[logical_base + lane];
+            let table = &record.queries.tables[function];
+            let multiplicity = table.count(query);
+            if multiplicity >= Val::ORDER_U64 {
+              return Err("function count reaches field characteristic".into());
+            }
+            let chip = self.plan.members[function];
+            let placement = &self.placements[chip];
+            let lane_width = self.plan.artifact.chips[chip].width;
+            let lane_offset = lane * lane_width;
+            let name = &self.plan.artifact.functions[function].name;
+            if self.plan.depth.fills[chip].is_empty() {
+              self.plan.fills[function]
+                .fill_into(
+                  record,
+                  (table, query),
+                  &mut worker.scratch,
+                  &mut worker.buffer,
+                  |column, value| {
+                    row[lane_offset + placement.columns[column]] =
+                      B::into_stark(value)
+                  },
+                )
+                .map_err(|e| format!("{name} query {query}: {e}"))?;
+            } else {
+              let source = &mut worker.row;
+              let activation = self.plan.artifact.chips[chip].activation;
+              source.clear();
+              source.resize(activation + 1, field.zero());
+              source[activation] = field.one();
+              self.plan.fills[function]
+                .fill(
+                  record,
+                  (table, query),
+                  &mut worker.scratch,
+                  &mut worker.buffer,
+                  source,
+                )
+                .and_then(|()| {
+                  self.plan.depth.fill(
+                    chip,
+                    record,
+                    table.depth(query),
+                    source,
+                    field,
+                    &mut worker.buffer,
+                    Some(ranges),
+                  )
+                })
+                .map_err(|e| format!("{name} query {query}: {e}"))?;
+              for (&column, &value) in
+                placement.columns.iter().zip(source.iter())
+              {
+                row[lane_offset + column] = B::into_stark(value);
+              }
+            }
+            placement.finish_lane(row, lane, lane_width, multiplicity);
+          }
+          if LOOKUPS {
+            lookup_plan.fill(row, &[], worker, &mut lookups[i]);
+          }
         }
       }
       Ok::<_, String>(())
     };
-    let real_values = &mut values[..rows.len() * width];
+    let real_values = &mut values[..phys_rows * width];
     let real_writers =
-      if LOOKUPS { &mut writers[..rows.len()] } else { &mut [] };
+      if LOOKUPS { &mut writers[..phys_rows] } else { &mut [] };
     #[cfg(feature = "parallel")]
     let ranges = if rows.len() >= PARALLEL_ROW_THRESHOLD {
       let start = || (Worker::<B::Element>::default(), RangeCounts::default());
@@ -876,7 +955,9 @@ impl<B: WitnessField> WitnessView<'_, '_, B> {
     let mut writers = builder.rows_mut();
     let active_writers = &mut writers[..active_rows];
     let fixed = self.circuits[ci].preprocessed.as_ref();
-    let chips = self.circuit_chips.get(ci).map(Vec::as_slice);
+    let chips = (self.circuit_lanes.get(ci).copied().unwrap_or(1) == 1)
+      .then(|| self.circuit_chips.get(ci).map(Vec::as_slice))
+      .flatten();
     let populate = |worker: &mut Worker<B::Element>,
                     batch: usize,
                     lookups: &mut [LookupRowMut<'_, Val>]| {
@@ -1209,10 +1290,12 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           .map(|query| (function, query)),
       );
     }
-    let natural_height = if rows.is_empty() {
+    let lanes = self.circuit_lanes[ci];
+    let phys_rows = rows.len().div_ceil(lanes);
+    let natural_height = if phys_rows == 0 {
       0
     } else {
-      rows.len().checked_next_power_of_two().ok_or("trace height overflow")?
+      phys_rows.checked_next_power_of_two().ok_or("trace height overflow")?
     };
     let height = match min_height {
       Some(target) => {
@@ -1241,74 +1324,142 @@ impl<B: WitnessField> Backend<'_, '_, B> {
                     cells: &mut [Val],
                     lookups: &mut [LookupRowMut<'_, Val>]| {
       for (i, row) in cells.chunks_mut(width).enumerate() {
-        let (function, query) = rows[batch * ROW_BATCH + i];
-        let table = &record.queries.tables[function];
-        let multiplicity = table.count(query);
-        if multiplicity >= Val::ORDER_U64 {
-          return Err("function count reaches field characteristic".into());
-        }
-        let chip = self.plan.members[function];
-        let placement = &self.placements[chip];
-        let name = &self.plan.artifact.functions[function].name;
-        if self.plan.depth.fills[chip].is_empty() {
-          self.plan.fills[function]
-            .fill_into(
-              record,
-              (table, query),
-              &mut worker.scratch,
-              &mut worker.buffer,
-              |column, value| {
-                row[placement.columns[column]] = B::into_stark(value)
-              },
-            )
-            .map_err(|e| format!("{name} query {query}: {e}"))?;
-        } else {
-          // Depth columns are computed from the circuit's own columns: fill
-          // the depth circuit's row, then place it.
-          let source = &mut worker.row;
-          let activation = self.plan.artifact.chips[chip].activation;
-          source.clear();
-          source.resize(activation + 1, field.zero());
-          source[activation] = field.one();
-          self.plan.fills[function]
-            .fill(
-              record,
-              (table, query),
-              &mut worker.scratch,
-              &mut worker.buffer,
-              source,
-            )
-            .and_then(|()| {
-              self.plan.depth.fill(
-                chip,
-                record,
-                table.depth(query),
-                source,
-                field,
-                &mut worker.buffer,
-                Some(ranges),
-              )
-            })
-            .map_err(|e| format!("{name} query {query}: {e}"))?;
-          for (&column, &value) in placement.columns.iter().zip(source.iter()) {
-            row[column] = B::into_stark(value);
+        if lanes == 1 {
+          let (function, query) = rows[batch * ROW_BATCH + i];
+          let table = &record.queries.tables[function];
+          let multiplicity = table.count(query);
+          if multiplicity >= Val::ORDER_U64 {
+            return Err("function count reaches field characteristic".into());
           }
-        }
-        placement.finish(row, multiplicity);
-        if LOOKUPS {
-          self.member_lookup_plans[chip].plan.fill(
-            row,
-            &[],
-            worker,
-            &mut lookups[i],
-          );
+          let chip = self.plan.members[function];
+          let placement = &self.placements[chip];
+          let name = &self.plan.artifact.functions[function].name;
+          if self.plan.depth.fills[chip].is_empty() {
+            self.plan.fills[function]
+              .fill_into(
+                record,
+                (table, query),
+                &mut worker.scratch,
+                &mut worker.buffer,
+                |column, value| {
+                  row[placement.columns[column]] = B::into_stark(value)
+                },
+              )
+              .map_err(|e| format!("{name} query {query}: {e}"))?;
+          } else {
+            // Depth columns are computed from the circuit's own columns: fill
+            // the depth circuit's row, then place it.
+            let source = &mut worker.row;
+            let activation = self.plan.artifact.chips[chip].activation;
+            source.clear();
+            source.resize(activation + 1, field.zero());
+            source[activation] = field.one();
+            self.plan.fills[function]
+              .fill(
+                record,
+                (table, query),
+                &mut worker.scratch,
+                &mut worker.buffer,
+                source,
+              )
+              .and_then(|()| {
+                self.plan.depth.fill(
+                  chip,
+                  record,
+                  table.depth(query),
+                  source,
+                  field,
+                  &mut worker.buffer,
+                  Some(ranges),
+                )
+              })
+              .map_err(|e| format!("{name} query {query}: {e}"))?;
+            for (&column, &value) in placement.columns.iter().zip(source.iter())
+            {
+              row[column] = B::into_stark(value);
+            }
+          }
+          placement.finish(row, multiplicity);
+          if LOOKUPS {
+            self.member_lookup_plans[chip].plan.fill(
+              row,
+              &[],
+              worker,
+              &mut lookups[i],
+            );
+          }
+        } else {
+          let logical_base = (batch * ROW_BATCH + i) * lanes;
+          let logical_end = (logical_base + lanes).min(rows.len());
+          for lane in 0..(logical_end - logical_base) {
+            let (function, query) = rows[logical_base + lane];
+            let table = &record.queries.tables[function];
+            let multiplicity = table.count(query);
+            if multiplicity >= Val::ORDER_U64 {
+              return Err("function count reaches field characteristic".into());
+            }
+            let chip = self.plan.members[function];
+            let placement = &self.placements[chip];
+            let lane_width = self.plan.artifact.chips[chip].width;
+            let lane_offset = lane * lane_width;
+            let name = &self.plan.artifact.functions[function].name;
+            if self.plan.depth.fills[chip].is_empty() {
+              self.plan.fills[function]
+                .fill_into(
+                  record,
+                  (table, query),
+                  &mut worker.scratch,
+                  &mut worker.buffer,
+                  |column, value| {
+                    row[lane_offset + placement.columns[column]] =
+                      B::into_stark(value)
+                  },
+                )
+                .map_err(|e| format!("{name} query {query}: {e}"))?;
+            } else {
+              let source = &mut worker.row;
+              let activation = self.plan.artifact.chips[chip].activation;
+              source.clear();
+              source.resize(activation + 1, field.zero());
+              source[activation] = field.one();
+              self.plan.fills[function]
+                .fill(
+                  record,
+                  (table, query),
+                  &mut worker.scratch,
+                  &mut worker.buffer,
+                  source,
+                )
+                .and_then(|()| {
+                  self.plan.depth.fill(
+                    chip,
+                    record,
+                    table.depth(query),
+                    source,
+                    field,
+                    &mut worker.buffer,
+                    Some(ranges),
+                  )
+                })
+                .map_err(|e| format!("{name} query {query}: {e}"))?;
+              for (&column, &value) in
+                placement.columns.iter().zip(source.iter())
+              {
+                row[lane_offset + column] = B::into_stark(value);
+              }
+            }
+            placement.finish_lane(row, lane, lane_width, multiplicity);
+          }
+          if LOOKUPS {
+            lookup_plan.fill(row, &[], worker, &mut lookups[i]);
+          }
         }
       }
       Ok::<_, String>(())
     };
-    let real_values = &mut values[..rows.len() * width];
+    let real_values = &mut values[..phys_rows * width];
     let real_writers =
-      if LOOKUPS { &mut writers[..rows.len()] } else { &mut [] };
+      if LOOKUPS { &mut writers[..phys_rows] } else { &mut [] };
     #[cfg(feature = "parallel")]
     let ranges = if rows.len() >= PARALLEL_ROW_THRESHOLD {
       let start = || (Worker::<B::Element>::default(), RangeCounts::default());
@@ -1405,7 +1556,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut writers = builder.rows_mut();
     let active_writers = &mut writers[..active_rows];
     let fixed = self.system.circuits[ci].preprocessed.as_ref();
-    let chips = self.circuit_chips.get(ci).map(Vec::as_slice);
+    let chips = (self.circuit_lanes.get(ci).copied().unwrap_or(1) == 1)
+      .then(|| self.circuit_chips.get(ci).map(Vec::as_slice))
+      .flatten();
     let populate = |worker: &mut Worker<B::Element>,
                     batch: usize,
                     lookups: &mut [LookupRowMut<'_, Val>]| {

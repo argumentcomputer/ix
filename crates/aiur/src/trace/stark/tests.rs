@@ -14,6 +14,7 @@ mod memo_cycle;
 mod parameters;
 mod spec_parity;
 mod streaming;
+mod vectorize;
 
 fn f() -> Json {
   json!({"kind":"field"})

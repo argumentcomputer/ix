@@ -301,13 +301,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut rows = self
       .members
       .iter()
-      .map(|members| {
-        members.iter().try_fold(0usize, |n, &f| {
+      .enumerate()
+      .map(|(ci, members)| {
+        let logical = members.iter().try_fold(0usize, |n, &f| {
           n.checked_add(record.queries.tables[f].len())
             .ok_or("circuit row count overflow")
-        })
+        })?;
+        Ok(logical.div_ceil(self.circuit_lanes[ci]))
       })
-      .collect::<Result<Vec<_>, _>>()?;
+      .collect::<Result<Vec<_>, String>>()?;
     rows.extend(
       self
         .system
@@ -1569,90 +1571,237 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         .members
         .get(ci)
         .ok_or("prepared record grouping mismatch")?;
-      let slice_end = slice.first + slice.rows;
-      let start_member = members.partition_point(|m| m.end <= slice.first);
+      let lanes = self.circuit_lanes[ci];
       let real = &mut values[..slice.rows * width];
-      let mut covered = slice.first;
       #[cfg(feature = "parallel")]
       let mut fill_ns = 0u64;
       let mut scratch = Scratch::default();
-      for member in &members[start_member..] {
-        if member.first >= slice_end {
-          break;
+      if lanes == 1 {
+        let slice_end = slice.first + slice.rows;
+        let start_member = members.partition_point(|m| m.end <= slice.first);
+        let mut covered = slice.first;
+        for member in &members[start_member..] {
+          if member.first >= slice_end {
+            break;
+          }
+          let span_lo = slice.first.max(member.first);
+          if span_lo != covered {
+            return Err("slice exceeds prepared member rows".into());
+          }
+          let span_hi = slice_end.min(member.end);
+          let span_rows = span_hi - span_lo;
+          covered = span_hi;
+          if span_rows == 0 {
+            continue;
+          }
+          let table = &prepared.record.queries.tables[member.function];
+          let chip = self.plan.members[member.function];
+          let placement = &self.placements[chip];
+          let name = &self.plan.artifact.functions[member.function].name;
+          let has_depth = !self.plan.depth.fills[chip].is_empty();
+          let count_member_gaps =
+            collect_ranges && self.plan.gap_fills[member.function].is_some();
+          let fill_plan = &self.plan.fills[member.function];
+          let query_base = span_lo - member.first;
+          let row_offset = span_lo - slice.first;
+          let span_cells =
+            &mut real[row_offset * width..(row_offset + span_rows) * width];
+          let fill_row = |scratch: &mut Scratch<B::Element>,
+                          local_idx: usize,
+                          row: &mut [Val]| {
+            let query = query_base + local_idx;
+            let multiplicity = table.count(query);
+            if multiplicity >= Val::ORDER_U64 {
+              return Err("function count reaches field characteristic".into());
+            }
+            if !has_depth {
+              fill_plan
+                .fill_into(
+                  prepared.record,
+                  (table, query),
+                  &mut scratch.scratch,
+                  &mut scratch.buffer,
+                  |column, value| {
+                    row[placement.columns[column]] = B::into_stark(value)
+                  },
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+            } else {
+              let Scratch { scratch, buffer, source, ranges } = scratch;
+              self
+                .fill_depth_source(
+                  prepared.record,
+                  member.function,
+                  query,
+                  (scratch, buffer),
+                  source,
+                  count_member_gaps.then_some(ranges),
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+              for (&column, &value) in
+                placement.columns.iter().zip(source.iter())
+              {
+                row[column] = B::into_stark(value);
+              }
+            }
+            placement.finish(row, multiplicity);
+            Ok::<_, String>(())
+          };
+          #[cfg(feature = "parallel")]
+          if span_rows >= 256 {
+            let busy = AtomicU64::new(0);
+            if count_member_gaps {
+              let span_ranges = span_cells
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
+                  let start = Instant::now();
+                  for (i, row) in cells.chunks_mut(width).enumerate() {
+                    fill_row(&mut scratch, batch * 64 + i, row)?;
+                  }
+                  busy.fetch_add(
+                    u64::try_from(start.elapsed().as_nanos())
+                      .unwrap_or(u64::MAX),
+                    Ordering::Relaxed,
+                  );
+                  Ok::<_, String>(scratch)
+                })
+                .map(|folded| folded.map(|s| s.ranges))
+                .try_reduce(RangeCounts::default, |a, b| Ok(a.merge(b)))?;
+              ranges = ranges.merge(span_ranges);
+            } else {
+              span_cells
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_for_each_init(
+                  Scratch::default,
+                  |scratch, (batch, cells)| {
+                    let start = Instant::now();
+                    for (i, row) in cells.chunks_mut(width).enumerate() {
+                      fill_row(scratch, batch * 64 + i, row)?;
+                    }
+                    busy.fetch_add(
+                      u64::try_from(start.elapsed().as_nanos())
+                        .unwrap_or(u64::MAX),
+                      Ordering::Relaxed,
+                    );
+                    Ok::<_, String>(())
+                  },
+                )?;
+            }
+            fill_ns = fill_ns.saturating_add(busy.into_inner());
+          } else {
+            let start = Instant::now();
+            for (i, row) in span_cells.chunks_mut(width).enumerate() {
+              fill_row(&mut scratch, i, row)?;
+            }
+            fill_ns = fill_ns.saturating_add(
+              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            );
+          }
+          #[cfg(not(feature = "parallel"))]
+          for (i, row) in span_cells.chunks_mut(width).enumerate() {
+            fill_row(&mut scratch, i, row)?;
+          }
         }
-        let span_lo = slice.first.max(member.first);
-        if span_lo != covered {
+        if covered != slice_end {
           return Err("slice exceeds prepared member rows".into());
         }
-        let span_hi = slice_end.min(member.end);
-        let span_rows = span_hi - span_lo;
-        covered = span_hi;
-        if span_rows == 0 {
-          continue;
+      } else {
+        let mut expected = 0usize;
+        for member in members {
+          if member.first != expected || member.end < member.first {
+            return Err("slice exceeds prepared member rows".into());
+          }
+          expected = member.end;
         }
-        let table = &prepared.record.queries.tables[member.function];
-        let chip = self.plan.members[member.function];
-        let placement = &self.placements[chip];
-        let name = &self.plan.artifact.functions[member.function].name;
-        let has_depth = !self.plan.depth.fills[chip].is_empty();
-        let count_member_gaps =
-          collect_ranges && self.plan.gap_fills[member.function].is_some();
-        let fill_plan = &self.plan.fills[member.function];
-        let query_base = span_lo - member.first;
-        let row_offset = span_lo - slice.first;
-        let span_cells =
-          &mut real[row_offset * width..(row_offset + span_rows) * width];
-        let fill_row = |scratch: &mut Scratch<B::Element>,
-                        local_idx: usize,
-                        row: &mut [Val]| {
-          let query = query_base + local_idx;
-          let multiplicity = table.count(query);
-          if multiplicity >= Val::ORDER_U64 {
-            return Err("function count reaches field characteristic".into());
-          }
-          if !has_depth {
-            fill_plan
-              .fill_into(
-                prepared.record,
-                (table, query),
-                &mut scratch.scratch,
-                &mut scratch.buffer,
-                |column, value| {
-                  row[placement.columns[column]] = B::into_stark(value)
-                },
-              )
-              .map_err(|error| format!("{name} query {query}: {error}"))?;
-          } else {
-            let Scratch { scratch, buffer, source, ranges } = scratch;
-            self
-              .fill_depth_source(
-                prepared.record,
-                member.function,
-                query,
-                (scratch, buffer),
-                source,
-                count_member_gaps.then_some(ranges),
-              )
-              .map_err(|error| format!("{name} query {query}: {error}"))?;
-            for (&column, &value) in placement.columns.iter().zip(source.iter())
-            {
-              row[column] = B::into_stark(value);
+        let total_logical = expected;
+        let logical_lo = slice
+          .first
+          .checked_mul(lanes)
+          .ok_or("slice logical offset overflow")?;
+        let logical_hi = slice
+          .first
+          .checked_add(slice.rows)
+          .and_then(|end| end.checked_mul(lanes))
+          .ok_or("slice logical offset overflow")?
+          .min(total_logical);
+        if slice.rows > 0 && logical_lo >= total_logical {
+          return Err("slice exceeds prepared member rows".into());
+        }
+        let fill_phys_row = |scratch: &mut Scratch<B::Element>,
+                             phys_local: usize,
+                             row: &mut [Val]| {
+          let row_logical_lo = (slice.first + phys_local) * lanes;
+          let row_logical_hi = (row_logical_lo + lanes).min(logical_hi);
+          for lane in 0..(row_logical_hi - row_logical_lo) {
+            let logical = row_logical_lo + lane;
+            let member =
+              &members[members.partition_point(|m| m.end <= logical)];
+            let query = logical - member.first;
+            let table = &prepared.record.queries.tables[member.function];
+            let multiplicity = table.count(query);
+            if multiplicity >= Val::ORDER_U64 {
+              return Err("function count reaches field characteristic".into());
             }
+            let chip = self.plan.members[member.function];
+            let placement = &self.placements[chip];
+            let lane_width = self.plan.artifact.chips[chip].width;
+            let lane_offset = lane * lane_width;
+            let name = &self.plan.artifact.functions[member.function].name;
+            let has_depth = !self.plan.depth.fills[chip].is_empty();
+            let count_member_gaps =
+              collect_ranges && self.plan.gap_fills[member.function].is_some();
+            if !has_depth {
+              self.plan.fills[member.function]
+                .fill_into(
+                  prepared.record,
+                  (table, query),
+                  &mut scratch.scratch,
+                  &mut scratch.buffer,
+                  |column, value| {
+                    row[lane_offset + placement.columns[column]] =
+                      B::into_stark(value)
+                  },
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+            } else {
+              let Scratch { scratch, buffer, source, ranges } = scratch;
+              self
+                .fill_depth_source(
+                  prepared.record,
+                  member.function,
+                  query,
+                  (scratch, buffer),
+                  source,
+                  count_member_gaps.then_some(ranges),
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+              for (&column, &value) in
+                placement.columns.iter().zip(source.iter())
+              {
+                row[lane_offset + column] = B::into_stark(value);
+              }
+            }
+            placement.finish_lane(row, lane, lane_width, multiplicity);
           }
-          placement.finish(row, multiplicity);
           Ok::<_, String>(())
         };
         #[cfg(feature = "parallel")]
-        if span_rows >= 256 {
+        if slice.rows >= 256 {
+          let any_member_gaps = collect_ranges
+            && members
+              .iter()
+              .any(|m| self.plan.gap_fills[m.function].is_some());
           let busy = AtomicU64::new(0);
-          if count_member_gaps {
-            let span_ranges = span_cells
+          if any_member_gaps {
+            let span_ranges = real
               .par_chunks_mut(width * 64)
               .enumerate()
               .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
                 let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
-                  fill_row(&mut scratch, batch * 64 + i, row)?;
+                  fill_phys_row(&mut scratch, batch * 64 + i, row)?;
                 }
                 busy.fetch_add(
                   u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -1664,12 +1813,12 @@ impl<B: WitnessField> Backend<'_, '_, B> {
               .try_reduce(RangeCounts::default, |a, b| Ok(a.merge(b)))?;
             ranges = ranges.merge(span_ranges);
           } else {
-            span_cells.par_chunks_mut(width * 64).enumerate().try_for_each_init(
+            real.par_chunks_mut(width * 64).enumerate().try_for_each_init(
               Scratch::default,
               |scratch, (batch, cells)| {
                 let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
-                  fill_row(scratch, batch * 64 + i, row)?;
+                  fill_phys_row(scratch, batch * 64 + i, row)?;
                 }
                 busy.fetch_add(
                   u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -1682,20 +1831,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           fill_ns = fill_ns.saturating_add(busy.into_inner());
         } else {
           let start = Instant::now();
-          for (i, row) in span_cells.chunks_mut(width).enumerate() {
-            fill_row(&mut scratch, i, row)?;
+          for (i, row) in real.chunks_mut(width).enumerate() {
+            fill_phys_row(&mut scratch, i, row)?;
           }
           fill_ns = fill_ns.saturating_add(
             u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
           );
         }
         #[cfg(not(feature = "parallel"))]
-        for (i, row) in span_cells.chunks_mut(width).enumerate() {
-          fill_row(&mut scratch, i, row)?;
+        for (i, row) in real.chunks_mut(width).enumerate() {
+          fill_phys_row(&mut scratch, i, row)?;
         }
-      }
-      if covered != slice_end {
-        return Err("slice exceeds prepared member rows".into());
       }
       if collect_ranges && !scratch.ranges.0.is_empty() {
         ranges = ranges.merge(scratch.ranges);

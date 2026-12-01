@@ -1014,10 +1014,10 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   ) -> Result<RecordShape, String> {
     self.plan.validate_record_shape(record)?;
     let mut heights = Vec::new();
-    for members in &self.members {
-      heights.push(padded(
-        members.iter().map(|&i| record.queries.tables[i].len()).sum(),
-      )?);
+    for (ci, members) in self.members.iter().enumerate() {
+      let logical: usize =
+        members.iter().map(|&i| record.queries.tables[i].len()).sum();
+      heights.push(padded(logical.div_ceil(self.circuit_lanes[ci]))?);
     }
     heights.extend(
       self

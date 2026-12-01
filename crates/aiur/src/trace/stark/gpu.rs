@@ -148,7 +148,7 @@ struct AiurCircuit {
   member_count: u32,
   width: u32,
   scratch: u32,
-  pad: u32,
+  lanes: u32,
 }
 
 #[repr(C)]
@@ -1410,13 +1410,16 @@ impl DevicePlans {
             return vec![];
           }
           let mut rows: FxHashMap<usize, usize> = FxHashMap::default();
+          let lanes = circuit.lanes as usize;
+          let slice_lo = slice.first * lanes;
+          let slice_hi = (slice.first + slice.rows) * lanes;
           for m in &circuit.members {
             let Source::Function(f) = image.tables[m.table].source else {
               continue;
             };
             let first = m.first as usize;
-            let lo = slice.first.max(first);
-            let hi = (slice.first + slice.rows).min(first + tables[f].len());
+            let lo = slice_lo.max(first);
+            let hi = slice_hi.min(first + tables[f].len());
             if lo >= hi {
               continue;
             }
@@ -1485,14 +1488,16 @@ impl DevicePlans {
                   return vec![];
                 }
                 let mut out = vec![];
+                let lanes = circuit.lanes as usize;
+                let slice_lo = slice.first * lanes;
+                let slice_hi = (slice.first + slice.rows) * lanes;
                 for m in &circuit.members {
                   let Source::Function(f) = image.tables[m.table].source else {
                     continue;
                   };
                   let first = m.first as usize;
-                  let lo = slice.first.max(first);
-                  let hi =
-                    (slice.first + slice.rows).min(first + tables[f].len());
+                  let lo = slice_lo.max(first);
+                  let hi = slice_hi.min(first + tables[f].len());
                   if lo < hi {
                     out.push((m.table, lo - first, hi - first));
                   }
@@ -2306,6 +2311,7 @@ struct CircuitImage {
   real: u64,
   width: u32,
   scratch: u32,
+  lanes: u32,
   /// Whether a member has gap slots, whose limbs use the range tables.
   gaps: bool,
 }
@@ -2435,11 +2441,13 @@ impl Image {
         first += tables[f].len() as u64;
         scratch = scratch.max(program.scratch);
       }
+      let lanes = backend.circuit_lanes[ci];
       let real = usize::try_from(first).map_err(|_| "row count overflow")?;
-      heights[ci] = if real == 0 {
+      let phys_rows = real.div_ceil(lanes);
+      heights[ci] = if phys_rows == 0 {
         0
       } else {
-        real.checked_next_power_of_two().ok_or("trace height overflow")?
+        phys_rows.checked_next_power_of_two().ok_or("trace height overflow")?
       };
       circuits[ci] = Some(CircuitImage {
         members,
@@ -2447,6 +2455,8 @@ impl Image {
         width: u32::try_from(backend.system.circuits[ci].main_width)
           .map_err(|_| "circuit width overflow")?,
         scratch,
+        lanes: u32::try_from(lanes)
+          .map_err(|e| format!("circuit lanes overflow: {e}"))?,
         gaps: backend.members[ci].iter().any(|&f| {
           backend.plan.depth.fills[backend.plan.members[f]]
             .slots
@@ -2776,7 +2786,7 @@ impl Image {
           member_count: members.len() as u32,
           width: circuit.width,
           scratch: circuit.scratch,
-          pad: 0,
+          lanes: circuit.lanes,
         };
         descriptors.push(buffer);
         Ok(Some(descriptor))
@@ -3127,14 +3137,17 @@ impl Image {
         indexed[slot] = true;
         callee_table[table] = true;
       }
+      let lanes = circuit.lanes as usize;
+      let slice_lo = slice.first * lanes;
+      let slice_hi = (slice.first + slice.rows) * lanes;
       for m in &circuit.members {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
         let first = m.first as usize;
         let end = first + record.queries.tables[f].len();
-        let lo = slice.first.max(first);
-        let hi = (slice.first + slice.rows).min(end);
+        let lo = slice_lo.max(first);
+        let hi = slice_hi.min(end);
         if lo >= hi {
           continue;
         }
@@ -3222,14 +3235,17 @@ impl Image {
       for &slot in &sharding.circuit_slots[ci] {
         indexed[slot] = true;
       }
+      let lanes = circuit.lanes as usize;
+      let slice_lo = slice.first * lanes;
+      let slice_hi = (slice.first + slice.rows) * lanes;
       for m in &circuit.members {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
         let first = m.first as usize;
         let end = first + tables[f].len();
-        let lo = slice.first.max(first);
-        let hi = (slice.first + slice.rows).min(end);
+        let lo = slice_lo.max(first);
+        let hi = slice_hi.min(end);
         if lo >= hi {
           continue;
         }
@@ -3285,11 +3301,12 @@ impl Image {
         else {
           return vec![];
         };
+        let slice_lo = slice.first * (circuit.lanes as usize);
         circuit
           .members
           .iter()
           .map(|m| {
-            let lo = slice.first.saturating_sub(m.first as usize) as u32;
+            let lo = slice_lo.saturating_sub(m.first as usize) as u32;
             let position = ids[m.table].partition_point(|&id| id < lo) as u32;
             u64::from(lo - position.min(lo))
           })
@@ -3845,13 +3862,15 @@ impl DeviceRecord {
         },
       )?;
       for &ci in &counted {
+        let lanes =
+          u64::from(self.image.circuits[ci].as_ref().map_or(1, |c| c.lanes));
         let slice = shard.circuits[ci];
         self.count_circuit(
           &resident,
           state.arenas.as_ref(),
           ci,
-          slice.first as u64,
-          (slice.first + slice.rows) as u64,
+          (slice.first as u64) * lanes,
+          ((slice.first + slice.rows) as u64) * lanes,
           &ranges,
         )?;
       }
@@ -4411,9 +4430,12 @@ impl DeviceRecord {
     let state = self.resident(shard)?;
     let resident = state.resident.as_ref().expect("resident record");
     let mut circuit = resident.circuits[ci].ok_or("not a device circuit")?;
-    circuit.real = circuit
-      .real
-      .min(base.checked_add(real_rows).ok_or("device slice overflow")? as u64);
+    let lanes = u64::from(circuit.lanes.max(1));
+    let slice_end = (base.checked_add(real_rows).ok_or("device slice overflow")?
+      as u64)
+      .checked_mul(lanes)
+      .ok_or("device slice overflow")?;
+    circuit.real = circuit.real.min(slice_end);
     if let Some(selection) = &self.compiled
       && selection.covers(ci)
     {

@@ -213,7 +213,7 @@ pub(super) fn select<B: WitnessField>(
         compiled.name
       ));
     }
-    if circuits[ci] {
+    if circuits[ci] && backend.circuit_lanes[ci] == 1 {
       chosen[ci] = Some(compiled);
     }
   }
