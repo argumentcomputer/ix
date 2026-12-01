@@ -198,6 +198,8 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.buildShareTables
   IxCCAiur.IxVM.IxonWire.buildBinderTables
   IxCCAiur.IxVM.IxonWire.lookupBinderTree
+  IxCCAiur.IxVM.IxonWire.takeNatChunk4
+  IxCCAiur.IxVM.IxonWire.takeNatChunk3
   IxCCAiur.IxVM.IxonWire.convNatLitRes
   IxCCAiur.IxVM.IxonWire.convStrLitRes
   IxCCAiur.IxVM.IxonWire.validateUtf8Multi
@@ -302,7 +304,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.isAssumedOrOrphanRecCircuit
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAtCircuit
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAtCircuit
-  IxCCAiur.IxVM.ClaimVerify.hasLetEFO
   IxCCAiur.IxVM.ClaimVerify.listTakeConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseInterleavedStep
@@ -1054,7 +1055,6 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.isAssumedOrOrphanRecCircuit
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAtCircuit
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAtCircuit
-  IxCCAiur.IxVM.ClaimVerify.hasLetEFO
   IxCCAiur.IxVM.ClaimVerify.listTakeConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseInterleavedStepAux

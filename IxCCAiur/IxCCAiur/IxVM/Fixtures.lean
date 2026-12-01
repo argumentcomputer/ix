@@ -696,6 +696,39 @@ private def sealedOwnedUsesAsmForged := sealConst ownedUsesAsmForged
              (.lam (.sort .zero) (.app (.bvar 1) (.bvar 0)) m) default) m) ==
        .lam (.sort .zero) (.lam (.sort .zero) (.app (.bvar 1) (.bvar 0)) m) m
 
+-- Bottom-up `zetaElimAssumedFuel` guards:
+-- (1a) Unused `let` shifts loose outer `bvar 1` down to `bvar 0`:
+#guard let m := Ix.Kernel.BinderMeta.leanAlways
+       let s0 : Ix.Kernel.Expr .anon := .sort .zero
+       let s1 : Ix.Kernel.Expr .anon := .sort (.succ .zero)
+       zetaElimAssumedFuel 16
+         (.lam s0 (.letE s0 s1 (.bvar 1) default) m) ==
+       .lam s0 (.bvar 0) m
+
+-- (1b) Unused `let` shifts loose outer `bvar 2` down to `bvar 1` under an inner `lam`:
+#guard let m := Ix.Kernel.BinderMeta.leanAlways
+       let s0 : Ix.Kernel.Expr .anon := .sort .zero
+       let s1 : Ix.Kernel.Expr .anon := .sort (.succ .zero)
+       zetaElimAssumedFuel 16
+         (.lam s0 (.letE s0 s1 (.lam s0 (.app (.bvar 2) (.bvar 0)) m) default) m) ==
+       .lam s0 (.lam s0 (.app (.bvar 1) (.bvar 0)) m) m
+
+-- (2) Nested dependent `let` tower (`let x := s0; let y := app x s1; app y x`):
+#guard let s0 : Ix.Kernel.Expr .anon := .sort .zero
+       let s1 : Ix.Kernel.Expr .anon := .sort (.succ .zero)
+       zetaElimAssumedFuel 16
+         (.letE s1 s0
+           (.letE s1 (.app (.bvar 0) s1) (.app (.bvar 0) (.bvar 1)) default) default) ==
+       .app (.app s0 s1) s0
+
+-- (3) `let` nested inside a `let` value (`let x := (let y := s0; app y s1); app x x`):
+#guard let s0 : Ix.Kernel.Expr .anon := .sort .zero
+       let s1 : Ix.Kernel.Expr .anon := .sort (.succ .zero)
+       zetaElimAssumedFuel 16
+         (.letE s1 (.letE s1 s0 (.app (.bvar 0) s1) default)
+           (.app (.bvar 0) (.bvar 0)) default) ==
+       .app (.app s0 s1) (.app s0 s1)
+
 -- 29f. 108/108 bit-exact parity of first-order `roleEqnsSpec?` against `Role.spec`
 private def eqnEqTest (a b : Ix.Kernel.Equation .anon) : Bool :=
   Ix.Kernel.exprListEqFO a.vars b.vars &&
