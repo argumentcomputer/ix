@@ -2341,6 +2341,7 @@ private theorem noUserCalls_boolPairExpr
       exact ⟨by simp [noUserCallsExpr, mk, exprCallsBool, exprListCallsBool],
              by simp [noUserCallsExpr, mk, exprCallsBool, exprListCallsBool]⟩
   | irr | nat _ | w8 | w16 | w32 | w64 | data _ =>
+    dsimp only at h
     exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
 
 omit [Field F] [DecidableEq F] in
@@ -2361,7 +2362,7 @@ private theorem noUserCalls_constCmpExpr {xExpr hitE missE : Lower.Expr} {bound 
       intro arm harm
       obtain ⟨_, _, rfl⟩ := List.mem_map.mp harm
       exact hh
-    · simpa [noUserCallsArms, exprArmsCallsBool] using hm
+    · simpa [noUserCallsArms, exprArmsCallsBool, noUserCallsExpr] using hm
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg}

@@ -902,25 +902,30 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
       pairs ≠ [] →
       teleAtomsOk idx (pairs.map Prod.fst) body = true →
       Rules.Infer env .full idx (foldTelescopeMetas true idx pairs body) ty →
-      ∃ (pw : PropWhen) (bt btt : KExpr) (v : KLevel),
+      ∃ (pw : PropWhen) (bt : KExpr),
         pairs = (pairs.map Prod.fst).map (fun d => (d, pw)) ∧
         Rules.Infer env .full (idx + pairs.length) body bt ∧
-        Rules.Infer env .io (idx + pairs.length) bt btt ∧
-        Rules.Red env (idx + pairs.length) btt (.sort v) ∧
-        v.zeronessOf = pw
+        ((∃ (btt : KExpr) (v : KLevel),
+            Rules.Infer env .io (idx + pairs.length) bt btt ∧
+            Rules.Red env (idx + pairs.length) btt (.sort v) ∧
+            v.zeronessOf = pw) ∨
+          typeSortPW env.find? bt = some pw)
   | [], _, _, _, hne, _, _ => absurd rfl hne
   | [(dom, pw)], idx, body, ty, _, hok, hInf => by
     simp only [List.map_cons, List.map_nil, teleAtomsOk, List.all_nil, Bool.and_true,
       Bool.and_eq_true] at hok
     simp only [foldTelescopeMetas, mkTeleBinder] at hInf
+    have hopen : (body.abstract1 idx 0).instantiate1 (.fvar idx dom) 0 = body :=
+      instantiate1_abstract1_of_fvarAtHasTy idx dom body 0 hok.2.2 hok.1.2
     cases hInf with
     | lam _ _ hbt _ hbtt hrt hz =>
-      have hopen : (body.abstract1 idx 0).instantiate1 (.fvar idx dom) 0 = body :=
-        instantiate1_abstract1_of_fvarAtHasTy idx dom body 0 hok.2.2 hok.1.2
       have hnone : (body.abstract1 idx 0).lamPw = none := by
         rw [lamPw_abstract1]; exact lamPw_of_isAtomExpr hok.2.1
       rw [hopen] at hbt
-      exact ⟨pw, _, _, _, rfl, hbt, hbtt hnone, hrt hnone, hz hnone⟩
+      exact ⟨pw, _, rfl, hbt, Or.inl ⟨_, _, hbtt hnone, hrt hnone, hz hnone⟩⟩
+    | lamPW _ _ hbt _ hts =>
+      rw [hopen] at hbt
+      exact ⟨pw, _, rfl, hbt, Or.inr hts⟩
   | (dom, pw) :: (dom2, pw2) :: rest, idx, body, ty, _, hok, hInf => by
     change ((((isAtomExpr dom && dom.looseBVarsBounded 0) &&
         (((dom2, pw2) :: rest).map Prod.fst).all (fvarAtHasTy idx dom)) &&
@@ -932,6 +937,11 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
     change Rules.Infer env .full idx
       (.lam dom ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0) { pw })
       ty at hInf
+    have hsome :
+        ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0).lamPw =
+          some pw2 := by
+      rw [lamPw_abstract1]
+      rfl
     cases hInf with
     | lam _ _ hbt hpw _ _ _ =>
       have hopen :
@@ -941,14 +951,9 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
         instantiate1_abstract1_of_fvarAtHasTy idx dom _ 0
           (foldTelescopeMetas_lbb0 true ((dom2, pw2) :: rest) (idx + 1) body hok1.2)
           (foldTelescopeMetas_fvarAtHasTy true idx dom ((dom2, pw2) :: rest) (idx + 1) body hok3.2 hok2.2)
-      have hsome :
-          ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0).lamPw =
-            some pw2 := by
-        rw [lamPw_abstract1]
-        rfl
       have hpwEq : pw = pw2 := hpw pw2 hsome
       rw [hopen] at hbt
-      obtain ⟨pw', bt, btt, v, hrestEq, hIbt, hIbtt, hRv, hvz⟩ :=
+      obtain ⟨pw', bt, hrestEq, hIbt, hsort⟩ :=
         infer_lam_foldTelescopeMetas_inv ((dom2, pw2) :: rest) (idx + 1) body _
           (by simp) hok1.2 hbt
       have hpw2Eq : pw2 = pw' := by
@@ -961,10 +966,16 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
           idx + ((dom, pw') :: (dom2, pw') :: rest).length := by
         simp only [List.length_cons]
         omega
-      refine ⟨pw', bt, btt, v, ?_, hlen ▸ hIbt, hlen ▸ hIbtt, hlen ▸ hRv, hvz⟩
-      change (dom, pw') :: (dom2, pw') :: rest =
-        (dom, pw') :: (((dom2, pw') :: rest).map Prod.fst).map (fun d => (d, pw'))
-      exact congrArg (List.cons (dom, pw')) hrestEq
+      refine ⟨pw', bt, ?_, hlen ▸ hIbt, ?_⟩
+      · change (dom, pw') :: (dom2, pw') :: rest =
+          (dom, pw') :: (((dom2, pw') :: rest).map Prod.fst).map (fun d => (d, pw'))
+        exact congrArg (List.cons (dom, pw')) hrestEq
+      · rcases hsort with ⟨btt, v, hIbtt, hRv, hvz⟩ | hts
+        · exact Or.inl ⟨btt, v, hlen ▸ hIbtt, hlen ▸ hRv, hvz⟩
+        · exact Or.inr hts
+    | lamPW _ _ _ hnone _ =>
+      rw [hsome] at hnone
+      exact nomatch hnone
 
 /-! ## Section 4: Automatic `annotateFinal` identity on `allBindersPwWritten` terms -/
 
@@ -1293,12 +1304,15 @@ theorem fvarRange_eq_zero_of_hasFvar_false {e : KExpr} (h : e.hasFvar = false) :
 structure EqnCheckSideCond (ctx : FinalEnv .anon) (env : Env .anon) : Prop where
   defeqSidePw : ∀ (r : Role) (e : Equation .anon),
     roleSpecKindNat r = 5 → e ∈ eqnsOfRole r → e.hyps = [] → e.vars ≠ [] →
-    ∀ (side bt btt : KExpr) (v : KLevel),
+    ∀ (side bt : KExpr) (pw : PropWhen),
       (side = e.lhs ∨ side = e.rhs) →
       Rules.Infer env .full e.vars.length side bt →
-      Rules.Infer env .io e.vars.length bt btt →
-      Rules.Red env e.vars.length btt (.sort v) →
-      v.zeronessOf = e.level.zeronessOf
+      ((∃ (btt : KExpr) (v : KLevel),
+          Rules.Infer env .io e.vars.length bt btt ∧
+          Rules.Red env e.vars.length btt (.sort v) ∧
+          v.zeronessOf = pw) ∨
+        typeSortPW env.find? bt = some pw) →
+      pw = e.level.zeronessOf
   proofTyAnnotEq : ∀ (r : Role) (e : Equation .anon) (k : KKey) (ci : ConstantInfo .anon)
       (tyA : KExpr),
     roleSpecKindNat r = 5 → e ∈ eqnsOfRole r →
@@ -1488,22 +1502,22 @@ theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
                                       rw [hmapL]; exact hatom.1.2
                                     have hokR : teleAtomsOk 0 (pR.map Prod.fst) eq.rhs = true := by
                                       rw [hmapR]; exact hatom.2
-                                    obtain ⟨pwL, btL, bttL, vL, hpLeq, hIbtL, hIbttL, hRvL, hvzL⟩ :=
+                                    obtain ⟨pwL, btL, hpLeq, hIbtL, hsortL⟩ :=
                                       infer_lam_foldTelescopeMetas_inv pL 0 eq.lhs lTy hneL hokL hiLR
-                                    obtain ⟨pwR, btR, bttR, vR, hpReq, hIbtR, hIbttR, hRvR, hvzR⟩ :=
+                                    obtain ⟨pwR, btR, hpReq, hIbtR, hsortR⟩ :=
                                       infer_lam_foldTelescopeMetas_inv pR 0 eq.rhs rTy hneR hokR hiRR
                                     have hlenL : pL.length = eq.vars.length := by
                                       rw [← hmapL, List.length_map]
                                     have hlenR : pR.length = eq.vars.length := by
                                       rw [← hmapR, List.length_map]
-                                    rw [Nat.zero_add, hlenL] at hIbtL hIbttL hRvL
-                                    rw [Nat.zero_add, hlenR] at hIbtR hIbttR hRvR
+                                    rw [Nat.zero_add, hlenL] at hIbtL hsortL
+                                    rw [Nat.zero_add, hlenR] at hIbtR hsortR
                                     have hpwL : pwL = eq.level.zeronessOf :=
-                                      hvzL.symm.trans (hside.defeqSidePw r eq h5 hmemR hhyps hneVars
-                                        eq.lhs btL bttL vL (Or.inl rfl) hIbtL hIbttL hRvL)
+                                      hside.defeqSidePw r eq h5 hmemR hhyps hneVars
+                                        eq.lhs btL pwL (Or.inl rfl) hIbtL hsortL
                                     have hpwR : pwR = eq.level.zeronessOf :=
-                                      hvzR.symm.trans (hside.defeqSidePw r eq h5 hmemR hhyps hneVars
-                                        eq.rhs btR bttR vR (Or.inr rfl) hIbtR hIbttR hRvR)
+                                      hside.defeqSidePw r eq h5 hmemR hhyps hneVars
+                                        eq.rhs btR pwR (Or.inr rfl) hIbtR hsortR
                                     rw [hpLeq, hmapL, hpwL, foldTelescopeMetas_uniform] at hdeLR
                                     rw [hpReq, hmapR, hpwR, foldTelescopeMetas_uniform] at hdeLR
                                     simpa [bmeta, hvars] using hdeLR
@@ -1828,7 +1842,8 @@ theorem annotateFinal_eq_self_of_pwWrittenProj {ctx : FinalEnv .anon} :
       · exact nomatch h
     | letE _ _ _ _ => exact nomatch hpw
     | proj sn i pe =>
-      simp only [annotateFinal] at h
+      simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
       split at h
       · rename_i hk
         have hlt := (clampDepthFO_lt hk).2
@@ -2970,9 +2985,9 @@ theorem checkOneRoleEqPureStrict_sound {env : Env .anon} {ctx : FinalEnv .anon}
                                       rw [hmapL]; exact hatom.1.2
                                     have hokR : teleAtomsOk 0 (pR.map Prod.fst) eq.rhs = true := by
                                       rw [hmapR]; exact hatom.2
-                                    obtain ⟨pwL, _, _, _, hpLeq, _, _, _, _⟩ :=
+                                    obtain ⟨pwL, _, hpLeq, _, _⟩ :=
                                       infer_lam_foldTelescopeMetas_inv pL 0 eq.lhs lTy hneL hokL hiLR
-                                    obtain ⟨pwR, _, _, _, hpReq, _, _, _, _⟩ :=
+                                    obtain ⟨pwR, _, hpReq, _, _⟩ :=
                                       infer_lam_foldTelescopeMetas_inv pR 0 eq.rhs rTy hneR hokR hiRR
                                     have hpwL : pwL = eq.level.zeronessOf :=
                                       outerLamPwOk_foldTelescopeMetas hneL hpLeq hPwL
