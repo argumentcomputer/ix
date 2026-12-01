@@ -1262,14 +1262,14 @@ fn map_intern_err<B: FieldBackend>(
   program: &CheckedProgram<B>,
   caller_fn: usize,
   caller_pc: usize,
-  err: InternBumpError,
+  err: &InternBumpError,
 ) -> ExecutionError {
   match err {
     InternBumpError::Storage(crate::budget::StorageError::Resource(e)) => {
-      ExecutionError::from(e)
+      ExecutionError::from(*e)
     },
     InternBumpError::Storage(crate::budget::StorageError::Invalid(e)) => {
-      site_error(program, caller_fn, caller_pc, e)
+      site_error(program, caller_fn, caller_pc, *e)
     },
     InternBumpError::MultiplicityOverflow => ExecutionError {
       function: "<ROM>".into(),
@@ -1297,7 +1297,7 @@ fn get_or_intern_nil<B: FieldBackend>(
   let nil_cell = [field.from_u64(stream_nil_tag), field.zero(), field.zero()];
   let ptr = memory
     .intern_demand(stream_memory_type, &nil_cell, field.modulus())
-    .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+    .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
   scratch.stream_nil_ptr = Some(ptr);
   Ok(ptr)
 }
@@ -1621,7 +1621,7 @@ fn read_byte_stream_impl<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.stream_arena_spans.insert(ptr, (channel, idx, len));
       ptr
     },
@@ -1637,7 +1637,7 @@ fn read_byte_stream_impl<B: FieldBackend>(
         let cell = [cons_tag_elem, field.from_u64(w), field.from_u64(ptr)];
         ptr = memory
           .intern_demand(stream_memory_type, &cell, field.modulus())
-          .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+          .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       }
       ptr
     },
@@ -1809,7 +1809,7 @@ fn try_intercept<B: FieldBackend>(
       }
       let push_ptr = memory
         .intern_demand(layer_memory_type, &push_cell, field.modulus())
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(push_ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -1885,7 +1885,7 @@ fn try_intercept<B: FieldBackend>(
         std::array::from_fn(|i| field.from_u64(u64::from(digest[i])));
       let addr_ptr = memory
         .intern_demand(addr_memory_type, &addr_cell, field.modulus())
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(addr_ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2206,7 +2206,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2261,7 +2261,7 @@ fn try_intercept<B: FieldBackend>(
       scratch.intercept_out[3] = field.from_u64((b >> 6) & 3);
       Ok(InterceptOutcome::Handled(4))
     },
-    DemandIntercept::BytesPrimDigestWordsEq => {
+    DemandIntercept::BytesPrimDigestWordsEq | DemandIntercept::UInt64Eq => {
       let eq = args[..8] == args[8..16];
       scratch.intercept_out[0] = field.from_u64(u64::from(eq));
       Ok(InterceptOutcome::Handled(1))
@@ -2296,7 +2296,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2339,7 +2339,7 @@ fn try_intercept<B: FieldBackend>(
         std::array::from_fn(|i| field.from_u64(u64::from(bytes[i])));
       let ptr = memory
         .intern_demand(addr_memory_type, &addr_cell, field.modulus())
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2384,7 +2384,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2417,7 +2417,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2456,7 +2456,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -2585,7 +2585,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -3061,7 +3061,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       if let Some(&(ch, off, total)) = scratch.stream_arena_spans.get(&s_ptr)
         && n <= total
       {
@@ -3144,7 +3144,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -3172,7 +3172,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -3202,7 +3202,7 @@ fn try_intercept<B: FieldBackend>(
           |p| field.from_u64(p),
           field.modulus(),
         )
-        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, e))?;
+        .map_err(|e| map_intern_err(program, caller_fn, caller_pc, &e))?;
       scratch.intercept_out[0] = field.from_u64(ptr);
       Ok(InterceptOutcome::Handled(1))
     },
@@ -3284,11 +3284,6 @@ fn try_intercept<B: FieldBackend>(
     DemandIntercept::UInt64IsZero => {
       let is_z = args[..8].iter().all(|&x| x == field.zero());
       scratch.intercept_out[0] = field.from_u64(u64::from(is_z));
-      Ok(InterceptOutcome::Handled(1))
-    },
-    DemandIntercept::UInt64Eq => {
-      let eq = args[..8] == args[8..16];
-      scratch.intercept_out[0] = field.from_u64(u64::from(eq));
       Ok(InterceptOutcome::Handled(1))
     },
     DemandIntercept::UInt64Add => {
@@ -3953,7 +3948,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   )
                 },
               }
-              .map_err(|e| map_intern_err(program, cur_fn, step.pc, e))?;
+              .map_err(|e| map_intern_err(program, cur_fn, step.pc, &e))?;
               regs[*dest as usize] = field.from_u64(address);
               cursor = step.next;
             },
@@ -4539,7 +4534,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 .record
                 .memory
                 .intern_demand(memory_type, &self.arguments, field.modulus())
-                .map_err(|e| map_intern_err(program, cur_fn, pc, e))?;
+                .map_err(|e| map_intern_err(program, cur_fn, pc, &e))?;
               self.reg_stack[reg_base + *dest] = field.from_u64(address);
             },
             Load { pointer, dest, .. } => {
