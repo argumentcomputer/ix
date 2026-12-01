@@ -173,10 +173,9 @@ theorem MemoDerivation.acyclic_of_steps (graph : MemoDerivation system rom messa
 
 private theorem transGen_of_reflTransGen_single {α : Type} {r : α → α → Prop} {a b c : α}
     (path : Relation.ReflTransGen r a b) (step : r b c) : Relation.TransGen r a c := by
-  revert c step
-  induction path with
-  | refl => intro _ step; exact .single step
-  | tail _ edge ih => intro _ step; exact .tail (ih _ edge) step
+  induction path generalizing c with
+  | refl => exact .single step
+  | tail _ edge ih => exact .tail (ih edge) step
 
 /-- An acyclic memoized graph supplies a finite derivation of its root claim whose
 height is at most the number of dynamic row nodes in the graph. -/
@@ -195,8 +194,12 @@ theorem MemoDerivation.derives_bounded_of_acyclic (graph : MemoDerivation system
             exact ⟨.table member, Nat.zero_le _⟩
         | node chip row lookup valid =>
             have hiRows : i ∈ graph.rows := by
-              simp [MemoDerivation.rows, rule, RuleInstance.isNode]
-            have hiDesc : i ∈ desc i := Finset.mem_filter.mpr ⟨hiRows, .refl⟩
+              simp only [MemoDerivation.rows, Finset.mem_filter, Finset.mem_univ, true_and]
+              rw [rule]
+              rfl
+            have hiDesc : i ∈ desc i := by
+              simp only [desc, Finset.mem_filter]
+              exact ⟨hiRows, .refl⟩
             have hiPos : 0 < (desc i).card := Finset.card_pos.mpr ⟨i, hiDesc⟩
             have premises : ∀ premise ∈ chip.premises row,
                 DerivesBounded system rom ((desc i).card - 1) premise := by
@@ -228,7 +231,8 @@ theorem MemoDerivation.derives_bounded_of_acyclic (graph : MemoDerivation system
               rwa [hclaim] at child
             obtain ⟨children, hchildren⟩ := derivations_bounded_iff.mpr premises
             exact ⟨.node chip row lookup valid children, by simp only [Derivation.height]; omega⟩
-  rw [← graph.root_claim]
-  exact (nodeBound graph.root).mono (Finset.card_filter_le _ _)
+  have hroot : DerivesBounded system rom graph.rows.card (graph.node graph.root).conclusion :=
+    (nodeBound graph.root).mono (Finset.card_filter_le _ _)
+  rwa [graph.root_claim] at hroot
 
 end Aiur.Circuit

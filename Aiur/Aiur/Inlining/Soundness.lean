@@ -238,8 +238,10 @@ theorem soundExprWith [Field F] [DecidableEq F]
           obtain ⟨shape,inputGood,middleGood⟩ := Tree.typed checkedProgram closed valueEval heapGood localsGood valueType
           have bindingShape := patternTypes_bindings (caller := "$inline")
             (by rw [shape]; exact checkPattern_types (except_toOption_some_iff.mp patType)) inputGood.1 matched
+          have hbranchMem : branch.expandDepth ∈ arms.map (fun a => a.2.expandDepth) :=
+            List.mem_map.mpr ⟨(pat, branch), member, rfl⟩
           have hbranchLe : branch.expandDepth ≤ max value.expandDepth (maxNatList (arms.map fun a => a.2.expandDepth)) :=
-            (le_maxNatList (List.mem_map.mpr ⟨(pat, branch), member, rfl⟩)).trans (Nat.le_max_right _ _)
+            (le_maxNatList hbranchMem).trans (Nat.le_max_right _ _)
           exact .matchValue
             ((sub value (by simp_wf; omega) locals _ _ _ safe.1 valueType valueEval heapGood localsGood).mapCalls
               (fun _ _ _ _ _ h => mono (Nat.add_le_add_left (Nat.le_max_left _ _) k) _ _ _ _ _ h))
@@ -265,7 +267,9 @@ theorem soundExprWith [Field F] [DecidableEq F]
                 rename_i values
                 obtain ⟨argsEval,shape,argsGood,middleGood⟩ := children es
                   (max (maxNatList (es.map Tree.expandDepth)) (body.expandDepth + 1))
-                  (fun e he => (le_maxNatList (List.mem_map.mpr ⟨e, he, rfl⟩)).trans (Nat.le_max_left _ _))
+                  (fun e he =>
+                    have hmem : e.expandDepth ∈ es.map Tree.expandDepth := List.mem_map.mpr ⟨e, he, rfl⟩
+                    (le_maxNatList hmem).trans (Nat.le_max_left _ _))
                   (by intros; simp_wf; have := List.sizeOf_lt_of_mem ‹_ ∈ _›; omega) safe.2.2.2.2.2 argsTyped items heapGood
                 have typesEq := shape.trans sameTypes
                 have length : (f.params.map Prod.fst).length = values.length := by
@@ -335,7 +339,7 @@ theorem soundExpr_bounded [Field F] [DecidableEq F]
       locals tree.source before result after :=
   soundExprWith (target := OpenCore.CoreCallBound p)
     (fun hle _ _ _ _ _ h => OpenCore.CoreCallBound.mono hle h)
-    (fun {d} prep body => by
+    (fun {d _ _ _ _ _ _ _} prep body => by
       cases d with
       | zero => exact ⟨_, _, prep, body⟩
       | succ _ => exact ⟨_, _, prep, body⟩)
