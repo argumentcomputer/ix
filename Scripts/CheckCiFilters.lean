@@ -148,7 +148,7 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 def projectRoots : List String :=
   ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
-   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCAiur",
+   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxCCAiur",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
@@ -174,7 +174,7 @@ def moduleToSourcePath (modName : String) : String :=
   match parts with
   | "IxSetTheoryModel" :: _ => "Models/SetTheory/" ++ rel
   | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
-  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ => "IxCC/" ++ rel
+  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ => "IxCC/" ++ rel
   | "IxCCAiur" :: "Compression" :: _ => rel
   | "IxCCAiur" :: "Examples" :: _ => rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
@@ -327,6 +327,7 @@ def selfCheck : IO Unit := do
     ("IxCCTests.Recheck.Artifacts.Gcd", "IxCC/IxCCTests/Recheck/Artifacts/Gcd.lean"),
     ("IxCCGrounding.Fence", "IxCC/IxCCGrounding/Fence.lean"),
     ("IxCCCorrect.Fence", "IxCC/IxCCCorrect/Fence.lean"),
+    ("IxCCTranslate.Core", "IxCC/IxCCTranslate/Core.lean"),
     ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
     ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
     ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
@@ -585,6 +586,8 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCC.Recheck.Proof.RunFir",
     "IxCCGrounding.Fence",
     "IxCCCorrect.Fence",
+    "IxCCTranslate",
+    "IxCCTranslate.Tools.DumpMain",
     "IxCCTests.Recheck.Audit"]),
   ("ixcc-aiur transitive closure", "ixcc-aiur", #[
     "IxCCAiur",
@@ -595,6 +598,10 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.IxVM.Fixtures",
     "IxCCAiur.IxVM.RuntimeAudit",
     "IxCCAiur.IxVM.Schedule",
+    "IxCCAiur.Translate.Front",
+    "IxCCAiur.Translate.Tool",
+    "IxCCAiur.Translate.CheckSlice",
+    "IxCCAiur.Translate.Slice.Root",
     "IxCCAiur.FirPassCompose",
     "IxCCAiur.InlineFuseCheck",
     "IxCCAiur.TypedWordBackward",
