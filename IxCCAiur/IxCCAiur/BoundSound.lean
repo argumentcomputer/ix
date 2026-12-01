@@ -2605,42 +2605,31 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
 omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_projE (cx : Lower.Cx) (nx : String) (c : CtorKey) (i : Nat) :
     noUserCallsExpr (Lower.projE cx nx c i) = true := by
+  have hAux : ∀ (arms : List (Lower.Pat × Lower.Expr)),
+      noUserCallsArms arms = true →
+      noUserCallsExpr (if arms.isEmpty then trapE "projection of a missing field"
+        else matchE (vE nx) arms) = true := by
+    intro arms harms
+    by_cases hemp : arms.isEmpty = true
+    · simp only [hemp, ↓reduceIte]
+      simp [noUserCallsExpr, trapE, seqE, litE, erasedE, mk, exprCallsBool, exprListCallsBool]
+    · simp only [hemp, ↓reduceIte, noUserCallsExpr, matchE, vE, exprCallsBool, Bool.true_and]
+      exact harms
   unfold Lower.projE
-  dsimp only
-  generalize htabDef : (match cx.ctorEntry? c with
-      | some (idx, entry) =>
-        if i < entry.arity then
-          [(pC (ctorNameOf idx entry.key)
-              ((List.range entry.arity).map fun j => if j = i then .bind "q" else .wildcard),
-            Aiur.Generic.Expr.load (vE "q"))]
-        else []
-      | none => []) = tableArm
-  generalize hnatDef : (if cx.P.known.natSucc == some c && i == 0 then
-      [(pN (.bind "q"), matchE (vE "q")
-        [(.literal 0, trapE "Nat.zero has no field"),
-         (.wildcard, natE (subE (vE "q") (litE 1)))])]
-      else []) = natArm
-  have htab : noUserCallsArms tableArm = true := by
-    rw [← htabDef]
-    cases cx.ctorEntry? c with
+  apply hAux
+  apply noUserCallsArms_append
+  · cases cx.ctorEntry? c with
     | none => rfl
     | some ie =>
       rcases ie with ⟨idx, entry⟩
+      dsimp only
       by_cases hi : i < entry.arity
       · simp [hi, noUserCallsArms, exprArmsCallsBool, vE, exprCallsBool]
       · simp [hi, noUserCallsArms, exprArmsCallsBool]
-  have hnat : noUserCallsArms natArm = true := by
-    rw [← hnatDef]
-    by_cases hn : (cx.P.known.natSucc == some c && i == 0) = true
+  · by_cases hn : (cx.P.known.natSucc == some c && i == 0) = true
     · simp [hn, noUserCallsArms, exprArmsCallsBool, matchE, vE, trapE, seqE, litE, erasedE,
         mk, natE, subE, exprCallsBool, exprListCallsBool]
     · simp [hn, noUserCallsArms, exprArmsCallsBool]
-  have hall := noUserCallsArms_append htab hnat
-  by_cases hemp : (tableArm ++ natArm).isEmpty = true
-  · simp only [hemp, ↓reduceIte]
-    simp [noUserCallsExpr, trapE, seqE, litE, erasedE, mk, exprCallsBool, exprListCallsBool]
-  · simp only [hemp, ↓reduceIte, noUserCallsExpr, matchE, vE, exprCallsBool, Bool.true_and]
-    exact hall
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_tRhsE_noncall {cx : TCx} {vm : TVarMap} {nz : List Var}
