@@ -672,8 +672,30 @@ impl<'a> VerifierPlan<'a> {
     schema: Statement<StatementSlot>,
     options: ImplementationOptions,
   ) -> Result<(Circuit<Val>, VerifierInputs), VerifierError> {
+    self.build_with_backend(schema, options, false)
+  }
+
+  /// Build the verifier circuit using the native 16-row `Blake3Air` hash
+  /// backend directly when `options.compact_blake3` is enabled.
+  pub fn build_with_blake3_air(
+    &self,
+    schema: Statement<StatementSlot>,
+    options: ImplementationOptions,
+  ) -> Result<(Circuit<Val>, VerifierInputs), VerifierError> {
+    self.build_with_backend(schema, options, options.compact_blake3)
+  }
+
+  fn build_with_backend(
+    &self,
+    schema: Statement<StatementSlot>,
+    options: ImplementationOptions,
+    blake3_air: bool,
+  ) -> Result<(Circuit<Val>, VerifierInputs), VerifierError> {
     self.check_statement(&schema)?;
     let mut b = CircuitBuilder::new();
+    if blake3_air {
+      b.enable_blake3_air();
+    }
     let mut index = 0;
     let bindings = map_statement(schema, |s| match s {
       StatementSlot::Constant(c) => StatementBinding::Constant(c),

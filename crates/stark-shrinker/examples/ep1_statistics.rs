@@ -4,7 +4,7 @@
 //! without generating any proof or witness.
 //!
 //! Usage:
-//!   `ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--all-hops]`
+//!   `ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--blake3-air] [--max-log-height N] [--all-hops]`
 
 use aiur::{
   artifact::Package,
@@ -26,21 +26,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let mut positional = Vec::new();
   let mut is_zk = false;
   let mut compact = false;
+  let mut blake3_air = false;
+  let mut max_log_height: Option<u32> = None;
   let mut all_hops = false;
-  for arg in &args {
-    match arg.as_str() {
+  let mut i = 0;
+  while i < args.len() {
+    match args[i].as_str() {
       "--zk" => is_zk = true,
       "--compact" => compact = true,
+      "--blake3-air" => blake3_air = true,
       "--all-hops" => all_hops = true,
+      "--max-log-height" => {
+        i += 1;
+        let val = args
+          .get(i)
+          .ok_or("--max-log-height requires an integer argument")?;
+        max_log_height = Some(val.parse::<u32>()?);
+      },
       other if other.starts_with("--") => {
         return Err(format!("unknown flag: {other}").into());
       },
       other => positional.push(other),
     }
+    i += 1;
   }
   let [ixa_path, layout_path] = positional.as_slice() else {
     return Err(
-      "usage: ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--all-hops]"
+      "usage: ep1_statistics AGGREGATE.ixa LAYOUT.ixl [--zk] [--compact] [--blake3-air] [--max-log-height N] [--all-hops]"
         .into(),
     );
   };
@@ -65,9 +77,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   } else {
     OuterFriParams::COMPACT_400KB_BALANCED
   };
+  let mut options = if blake3_air {
+    PlonkishOptions::blake3_air()
+  } else {
+    PlonkishOptions::default()
+  };
+  if let Some(log_h) = max_log_height {
+    options.max_trace_height = 1usize << log_h;
+  }
   eprintln!(
-    "artifact={art_digest} inner_vk={vk_digest} layout={layout_digest} mode={} params=({},{},{},{})",
+    "artifact={art_digest} inner_vk={vk_digest} layout={layout_digest} mode={} blake3_air={} max_h=2^{} params=({},{},{},{})",
     mode.protocol_name(),
+    options.blake3_air,
+    options.max_trace_height.ilog2(),
     params.log_blowup,
     params.num_queries,
     params.commit_proof_of_work_bits,
@@ -79,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     &layout,
     mode,
     params,
-    PlonkishOptions::default(),
+    options,
   )?;
   eprintln!(
     "derived {} hops, outer_circuits={}, shrinker_vk={}",

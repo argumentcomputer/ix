@@ -375,16 +375,20 @@ impl OuterFriParams {
 pub struct PlonkishOptions {
   pub max_trace_height: usize,
   pub compact_blake3: bool,
+  /// Lower offloaded BLAKE3 calls through the native 16-row/compression
+  /// `Blake3Air` chip with a 3-byte Plonkish computation bridge instead of
+  /// the 256-row Plonkish `B3_All` custom-gate decomposition.
+  pub blake3_air: bool,
   pub merge_tables: bool,
   pub merge_blake3_and_tables: bool,
   /// Align auxiliary/tail trace heights to `max_log - k * max_log_arity` to
   /// eliminate forced low-arity FRI rounds.
   pub align_heights_to_fri_arity: bool,
-  /// When `Comp` exceeds `B3_All`'s height by <= 3x, cap `Comp` shards at
-  /// `B3_All`'s height to eliminate the tallest forced binary FRI round and
-  /// reduce `max_log` by 1 (adding at most 3 width-3 main columns).
+  /// When `Comp` exceeds the BLAKE3 height, cap `Comp` shards to the BLAKE3
+  /// height to avoid inflating wide BLAKE3 traces and eliminate forced binary
+  /// FRI rounds.
   pub cap_comp_to_b3_height: bool,
-  /// Horizontally pack all merged circuits (`Comp`, `B3_All`, `UnifiedTable`)
+  /// Horizontally pack all merged circuits (`Comp`, BLAKE3, `UnifiedTable`)
   /// into ONE single uniform-height `multi-stark` circuit (`num_circuits == 1`),
   /// yielding 1 quotient polynomial, 1 height group, and zero `acc_mask` in `v6-zk`.
   pub pack_single_circuit: bool,
@@ -397,6 +401,7 @@ impl Default for PlonkishOptions {
     Self {
       max_trace_height: 1 << 24,
       compact_blake3: true,
+      blake3_air: false,
       merge_tables: true,
       merge_blake3_and_tables: true,
       align_heights_to_fri_arity: true,
@@ -405,6 +410,15 @@ impl Default for PlonkishOptions {
       retune_lookup_groups: true,
       compact_encoding: true,
     }
+  }
+}
+
+impl PlonkishOptions {
+  /// Preset enabling the native 16-row/compression `Blake3Air` chip and 3-byte
+  /// Plonkish computation bridge alongside unified table merging and 1-circuit
+  /// horizontal packing.
+  pub fn blake3_air() -> Self {
+    Self { blake3_air: true, ..Self::default() }
   }
 }
 
@@ -519,6 +533,41 @@ fn tune_lookup_group_size(
   Ok(())
 }
 
+/// Choose a sharded computation-trace height cap so narrow `Comp` shards do not
+/// inflate wide BLAKE3 traces when horizontally packed.
+fn effective_comp_max_height(
+  est: &multi_stark::plonkish::MultiStarkLayout,
+  max_h: usize,
+) -> usize {
+  if est.custom_traces.len() == 9 {
+    // Compact B3_All: t0..t3 have identical active rows <= h0; total active rows
+    // of t0..t5 is tightly bounded around 4 * h0.
+    let h0 = est.custom_traces[0].0;
+    let b3_est = (h0.saturating_mul(4)).next_power_of_two().min(max_h);
+    if est.main_height > b3_est
+      && est.used_rows <= b3_est.saturating_mul(3)
+      && b3_est >= (1 << 18)
+    {
+      return b3_est;
+    }
+  } else if est.custom_traces.len() == multi_stark::blake3_air::NUM_CIRCUITS {
+    // Native Blake3Air (width 224) + UnifiedTable (2^18): cap narrow Comp shards
+    // (width 3) at `max(air_h, 2^18)` when <= 8 shards suffice, avoiding 2x-4x
+    // height inflation of the 224-wide Blake3Air trace.
+    let air_h = est.custom_traces[0].0.max(1 << 18).min(max_h);
+    if est.main_height > air_h && est.used_rows <= air_h.saturating_mul(8) {
+      return air_h;
+    }
+    let double_air = air_h.saturating_mul(2).min(max_h);
+    if est.main_height > double_air
+      && est.used_rows <= double_air.saturating_mul(8)
+    {
+      return double_air;
+    }
+  }
+  max_h
+}
+
 /// Lower a Plonkish `Circuit<Val>` into `multi-stark` circuit definitions,
 /// optionally applying vertical merging of BLAKE3 + table circuits, FRI-arity
 /// height alignment, and enforcing `v6-zk` minimum height & quotient degree.
@@ -536,6 +585,8 @@ fn lower_circuit_for_mode(
   ),
   String,
 > {
+  let circuit =
+    if options.blake3_air { circuit.with_blake3_air() } else { circuit };
   let public_count = circuit.public_values().len();
   let mut effective_max_height = options.max_trace_height;
   if options.cap_comp_to_b3_height
@@ -543,19 +594,9 @@ fn lower_circuit_for_mode(
     && options.merge_tables
     && let Ok(layout_est) =
       circuit.multi_stark_layout_with_max_height(options.max_trace_height)
-    && layout_est.custom_traces.len() == 9
   {
-    // Estimate B3_All active height: t0..t3 have identical active rows <= h_0;
-    // total active rows of t0..t5 is tightly bounded by sum(h_0..h_5) / 2..sum.
-    let h0 = layout_est.custom_traces[0].0;
-    let b3_est =
-      (h0.saturating_mul(4)).next_power_of_two().min(options.max_trace_height);
-    if layout_est.main_height > b3_est
-      && layout_est.used_rows <= b3_est.saturating_mul(3)
-      && b3_est >= (1 << 18)
-    {
-      effective_max_height = b3_est;
-    }
+    effective_max_height =
+      effective_comp_max_height(&layout_est, options.max_trace_height);
   }
 
   let mut compiled = circuit
@@ -639,20 +680,26 @@ fn finalize_definitions(
   Ok(())
 }
 
-/// Guaranteed lower bound on `B3_All` active rows from a compact-BLAKE3
-/// `MultiStarkLayout`: each custom trace `t0..t5` has power-of-two padded height
-/// `h`, so its active row count is strictly `> h / 2` whenever `h > 2`.
+/// Guaranteed lower bound on the BLAKE3 trace's active rows from a lowered
+/// `MultiStarkLayout`:
+/// - For compact BLAKE3 (`9` custom traces): each `t0..t5` has power-of-two
+///   padded height `h`, so its active row count is strictly `> h / 2` for `h > 2`.
+/// - For native `Blake3Air` (`5` custom traces): `custom_traces[0].0` is the
+///   exact power-of-two height of the `Blake3Air` trace.
 fn b3_lower_bound(
   est: &multi_stark::plonkish::MultiStarkLayout,
 ) -> Option<usize> {
-  if est.custom_traces.len() != 9 {
-    return None;
+  if est.custom_traces.len() == 9 {
+    let sum: usize = est.custom_traces[..6]
+      .iter()
+      .map(|&(h, _, _)| if h <= 2 { 1 } else { h / 2 + 1 })
+      .sum();
+    Some(sum)
+  } else if est.custom_traces.len() == multi_stark::blake3_air::NUM_CIRCUITS {
+    Some(est.custom_traces[0].0)
+  } else {
+    None
   }
-  let sum: usize = est.custom_traces[..6]
-    .iter()
-    .map(|&(h, _, _)| if h <= 2 { 1 } else { h / 2 + 1 })
-    .sum();
-  Some(sum)
 }
 
 enum HopLowering {
@@ -693,6 +740,8 @@ fn plan_hop_lowering(
   params: OuterFriParams,
   hop: u8,
 ) -> Result<HopLowering, String> {
+  let circuit =
+    if options.blake3_air { circuit.with_blake3_air() } else { circuit };
   if !options.merge_blake3_and_tables
     || !options.merge_tables
     || hop >= MAX_PLONKISH_HOPS
@@ -791,20 +840,12 @@ fn plan_hop_lowering(
     });
   }
 
-  // Circuit may fit inside `max_h`: lower once with 3x comp-cap heuristic.
+  // Circuit may fit inside `max_h`: lower once with comp-cap heuristic.
   let mut effective_max_height = max_h;
   if options.cap_comp_to_b3_height
     && let Ok(est) = &layout_est
-    && est.custom_traces.len() == 9
   {
-    let h0 = est.custom_traces[0].0;
-    let b3_est = (h0.saturating_mul(4)).next_power_of_two().min(max_h);
-    if est.main_height > b3_est
-      && est.used_rows <= b3_est.saturating_mul(3)
-      && b3_est >= (1 << 18)
-    {
-      effective_max_height = b3_est;
-    }
+    effective_max_height = effective_comp_max_height(est, max_h);
   }
   let mut compiled = circuit
     .lower_to_multi_stark_sharded(
@@ -929,6 +970,21 @@ fn next_hop_verifier_plan<'a>(
   Ok((plan, stmt_schema, profile))
 }
 
+fn build_plan_circuit(
+  plan: &VerifierPlan<'_>,
+  schema: Statement<StatementSlot>,
+  options: PlonkishOptions,
+) -> Result<(Circuit<Val>, ix_proof_compression::fri::VerifierInputs), String> {
+  let impl_opts =
+    ImplementationOptions { compact_blake3: options.compact_blake3 };
+  if options.blake3_air {
+    plan.build_with_blake3_air(schema, impl_opts)
+  } else {
+    plan.build(schema, impl_opts)
+  }
+  .map_err(|e| format!("verifier circuit build failed: {e}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_intermediate_hop(
   compiled: MultiStarkCircuit<Val>,
@@ -1000,12 +1056,9 @@ fn prove_intermediate_hop(
       "hop {hop} proof profile mismatch (active/log_degrees)"
     ));
   }
-  let (next_circuit, inputs) = plan
-    .build(
-      stmt_schema,
-      ImplementationOptions { compact_blake3: options.compact_blake3 },
-    )
-    .map_err(|e| format!("hop {} circuit build failed: {e}", hop + 1))?;
+  let (next_circuit, inputs) =
+    build_plan_circuit(&plan, stmt_schema, options)
+      .map_err(|e| format!("hop {} {e}", hop + 1))?;
   let expanded = plan
     .expand_witness(ProofEnvelope::Ordinary { proof: &proof, claims: &claims })
     .map_err(|e| format!("hop {} witness expansion failed: {e}", hop + 1))?;
@@ -1896,9 +1949,12 @@ impl PlonkishCircuitVerifier {
     params: OuterFriParams,
     options: PlonkishOptions,
   ) -> Result<Self, String> {
-    let mut circuit = layout
-      .circuit(inner_key, VerifierLimits::default())
-      .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+    let mut circuit = if options.blake3_air {
+      layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
+    } else {
+      layout.circuit(inner_key, VerifierLimits::default())
+    }
+    .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
     for hop in 1..=MAX_PLONKISH_HOPS {
       match plan_hop_lowering(circuit, options, mode, params, hop)? {
         HopLowering::Final { definitions, schema, .. } => {
@@ -1935,14 +1991,9 @@ impl PlonkishCircuitVerifier {
           let hop_vk = VerifierKey::new(sys);
           let (plan, stmt_schema, _profile) =
             next_hop_verifier_plan(&hop_vk, &schema)?;
-          let (next_circuit, _inputs) = plan
-            .build(
-              stmt_schema,
-              ImplementationOptions { compact_blake3: options.compact_blake3 },
-            )
-            .map_err(|e| {
-              format!("hop {} circuit build failed: {e}", hop + 1)
-            })?;
+          let (next_circuit, _inputs) =
+            build_plan_circuit(&plan, stmt_schema, options)
+              .map_err(|e| format!("hop {} {e}", hop + 1))?;
           circuit = next_circuit;
         },
       }
@@ -2215,9 +2266,12 @@ pub fn derive_fixed_root_hop_statistics(
   params: OuterFriParams,
   options: PlonkishOptions,
 ) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
-  let mut circuit = layout
-    .circuit(inner_key, VerifierLimits::default())
-    .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+  let mut circuit = if options.blake3_air {
+    layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
+  } else {
+    layout.circuit(inner_key, VerifierLimits::default())
+  }
+  .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
   let mut stats = Vec::new();
   for hop in 1..=MAX_PLONKISH_HOPS {
     match plan_hop_lowering(circuit, options, mode, params, hop)? {
@@ -2264,12 +2318,9 @@ pub fn derive_fixed_root_hop_statistics(
         let hop_vk = VerifierKey::new(sys);
         let (plan, stmt_schema, _profile) =
           next_hop_verifier_plan(&hop_vk, &schema)?;
-        let (next_circuit, _inputs) = plan
-          .build(
-            stmt_schema,
-            ImplementationOptions { compact_blake3: options.compact_blake3 },
-          )
-          .map_err(|e| format!("hop {} circuit build failed: {e}", hop + 1))?;
+        let (next_circuit, _inputs) =
+          build_plan_circuit(&plan, stmt_schema, options)
+            .map_err(|e| format!("hop {} {e}", hop + 1))?;
         circuit = next_circuit;
       },
     }
@@ -2303,9 +2354,22 @@ pub fn shrink_fixed_root(
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let start = Instant::now();
-  let prepared = layout
-    .prepare(inner_key, inner_proof, expected_claim, VerifierLimits::default())
-    .map_err(|e| format!("fixed root preparation failed: {e}"))?;
+  let prepared = if options.blake3_air {
+    layout.prepare_with_blake3_air(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  } else {
+    layout.prepare(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  }
+  .map_err(|e| format!("fixed root preparation failed: {e}"))?;
   let (mut circuit, mut assignment) = prepared.into_parts();
   let inner_vk_digest = layout.identity(inner_key);
   let claim_digest = hash_publics(expected_claim);
@@ -2370,9 +2434,22 @@ pub fn shrink_fixed_root_1hop(
   options: PlonkishOptions,
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
-  let prepared = layout
-    .prepare(inner_key, inner_proof, expected_claim, VerifierLimits::default())
-    .map_err(|e| format!("fixed root preparation failed: {e}"))?;
+  let prepared = if options.blake3_air {
+    layout.prepare_with_blake3_air(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  } else {
+    layout.prepare(
+      inner_key,
+      inner_proof,
+      expected_claim,
+      VerifierLimits::default(),
+    )
+  }
+  .map_err(|e| format!("fixed root preparation failed: {e}"))?;
   let (circuit, assignment) = prepared.into_parts();
   let inner_vk_digest = layout.identity(inner_key);
   let claim_digest = hash_publics(expected_claim);
@@ -2404,11 +2481,7 @@ pub fn shrink_single_batch_1hop(
   let plan =
     VerifierPlan::validate(inner_key, profile, VerifierLimits::default())
       .map_err(|e| format!("inner plan invalid: {e}"))?;
-  let impl_opts =
-    ImplementationOptions { compact_blake3: options.compact_blake3 };
-  let (circuit, inputs) = plan
-    .build(schema, impl_opts)
-    .map_err(|e| format!("plonkish verifier build failed: {e}"))?;
+  let (circuit, inputs) = build_plan_circuit(&plan, schema, options)?;
   let expanded = plan
     .expand_witness(ProofEnvelope::SingleBatch(inner_proof))
     .map_err(|e| format!("inner witness expansion failed: {e}"))?;
@@ -2476,12 +2549,8 @@ pub fn shrink_single_batch_2hop(
   let plan1 =
     VerifierPlan::validate(inner_key, profile, VerifierLimits::default())
       .map_err(|e| format!("hop1 inner plan invalid: {e}"))?;
-  let (circuit1, inputs1) = plan1
-    .build(
-      schema,
-      ImplementationOptions { compact_blake3: hop1_options.compact_blake3 },
-    )
-    .map_err(|e| format!("hop1 verifier build failed: {e}"))?;
+  let (circuit1, inputs1) = build_plan_circuit(&plan1, schema, hop1_options)
+    .map_err(|e| format!("hop1 {e}"))?;
   let expanded1 = plan1
     .expand_witness(ProofEnvelope::SingleBatch(inner_proof))
     .map_err(|e| format!("hop1 witness expansion failed: {e}"))?;
@@ -2589,12 +2658,9 @@ pub fn shrink_single_batch_2hop(
   let plan2 =
     VerifierPlan::validate(&hop1_vk, hop2_profile, VerifierLimits::default())
       .map_err(|e| format!("hop2 plan invalid: {e}"))?;
-  let (circuit2, inputs2) = plan2
-    .build(
-      hop2_stmt_schema,
-      ImplementationOptions { compact_blake3: hop2_options.compact_blake3 },
-    )
-    .map_err(|e| format!("hop2 circuit build failed: {e}"))?;
+  let (circuit2, inputs2) =
+    build_plan_circuit(&plan2, hop2_stmt_schema, hop2_options)
+      .map_err(|e| format!("hop2 {e}"))?;
   let expanded2 = plan2
     .expand_witness(ProofEnvelope::Ordinary {
       proof: &hop1_proof,
@@ -4360,6 +4426,115 @@ mod tests {
         out.envelope_bytes.len(),
         to_kib(out.envelope_bytes.len()),
         out.breakdown.summary_line(),
+      );
+    }
+  }
+
+  #[test]
+  fn plonkish_fixed_root_blake3_air_roundtrip_and_shrinks_height() {
+    #[cfg(feature = "cuda")]
+    let _gpu_guard = gpu_test_guard();
+    let (inner_vk, fixed, inner_proof, expected) = build_fixed_root_fixture();
+
+    let outer_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 75,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    };
+    let baseline_opts = PlonkishOptions::default();
+    let air_opts = PlonkishOptions::blake3_air();
+    let inner_id = fixed.identity(&inner_vk);
+    let claim_digest = hash_publics(&expected);
+
+    let (base_stats, _) = derive_fixed_root_hop_statistics(
+      &inner_vk,
+      &fixed,
+      ShrinkMode::Stark128,
+      outer_params,
+      baseline_opts,
+    )
+    .unwrap();
+    let (air_stats, _) = derive_fixed_root_hop_statistics(
+      &inner_vk,
+      &fixed,
+      ShrinkMode::Stark128,
+      outer_params,
+      air_opts,
+    )
+    .unwrap();
+    assert_eq!(air_stats.len(), 1);
+    assert_eq!(air_stats[0].circuits.len(), 1);
+    assert!(
+      air_stats[0].circuits[0].height < base_stats[0].circuits[0].height,
+      "Blake3Air height ({}) must be strictly smaller than B3_All height ({})",
+      air_stats[0].circuits[0].height,
+      base_stats[0].circuits[0].height,
+    );
+
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let ver = PlonkishCircuitVerifier::derive_fixed_root(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+      )
+      .unwrap();
+      assert_eq!(ver.num_outer_circuits(), 1);
+      assert_eq!(ver.hops(), 1);
+
+      let (out, _) = shrink_fixed_root(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+      )
+      .unwrap();
+      assert_eq!(out.vk_digest, *ver.vk_digest());
+      assert_eq!(out.trace_dimensions.len(), 1);
+      assert_eq!(out.report.header.mode, mode);
+      assert_eq!(out.report.header.hops, 1);
+
+      let rep = ver
+        .verify_report(&out.envelope_bytes, &expected, &inner_id, &claim_digest)
+        .unwrap();
+      assert_eq!(rep.header.mode, mode);
+      assert_eq!(rep.header.hops, 1);
+
+      // Tampered public claim rejected fail-closed.
+      let wrong = [expected[0] + Val::ONE, expected[1]];
+      let wrong_digest = hash_publics(&wrong);
+      let mut reheadered =
+        PlonkishEnvelope::from_bytes(&out.envelope_bytes).unwrap();
+      reheadered.header.claim_digest = wrong_digest;
+      let err = ver
+        .verify(
+          &reheadered.to_bytes().unwrap(),
+          &wrong,
+          &inner_id,
+          &wrong_digest,
+        )
+        .unwrap_err();
+      assert!(err.contains("verification failed"), "{err}");
+
+      eprintln!(
+        "[FIXED_ROOT_BLAKE3_AIR {}] dims={:?} (vs B3_All h={}) hops={} prove={:.1}ms verify={:.2}ms env={}B ({:.1}KB)",
+        mode.cli_flag(),
+        out.trace_dimensions,
+        base_stats[0].circuits[0].height,
+        rep.header.hops,
+        out.prove_ms,
+        rep.verify_ms,
+        rep.envelope_bytes,
+        to_kib(rep.envelope_bytes),
       );
     }
   }
