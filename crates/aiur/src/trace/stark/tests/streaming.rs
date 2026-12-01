@@ -1,4 +1,5 @@
 use super::*;
+use crate::trace::stark::streaming::{BatchLayout, CircuitSlice, ShardLayout};
 use multi_stark::batch::Retention;
 
 fn grouped() -> (CheckedProgram, TraceArtifact) {
