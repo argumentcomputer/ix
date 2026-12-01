@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Env.Indexed
+public import IxCK.Kernel.Checker.PrimOps
 
 @[expose] public section
 
@@ -57,40 +58,123 @@ def punitReadyIdx (final : FinalTrie md) (limit : Nat) : Bool :=
       | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
       | .indInfo _ _ => false | .ctorInfo _ _ _ => false | .projInfo _ => false)
 
+/-- Cold environment capability bundle, stored behind a 1-word `&D_EnvCaps`
+ROM pointer (`2`-constructor sum of width `> 3` ⇒ pointer-boxed by `TypedRep`).
+Keeps `FinalEnv` at 4 words (`trie` [2] + `hasNat` [1] + `caps` [1]). -/
+inductive EnvCaps where
+  | basic (hasStr hasPUnit : Bool)
+  | withPrim (hasStr hasPUnit : Bool) (prim : PrimEnable)
+      (hasIntCtors hasBoolCtors hasStrToBA hasStrDecEq : Bool)
+  deriving DecidableEq, Repr
+
 /-- Shard-immutable environment bundle passed to `CoreFinal` (single boxed
-pointer, zero `limit` column, O(1) capability flags). -/
+pointer, zero `limit` column, 4-word ROM payload: `trie` + `hasNat` + `&EnvCaps`). -/
 structure FinalEnv (md : Mode) where
   trie : FinalTrie md
   hasNat : Bool
-  hasStr : Bool
-  hasPUnit : Bool
+  caps : EnvCaps := .basic false false
 
-/-- Construct a `FinalEnv` from `(final, limit)` by reading its three monotone
-capability flags once. -/
+/-- Cold `String`-literal support capability flag on `ctx`. -/
+@[inline] def FinalEnv.hasStr (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic h _ => h
+  | .withPrim h _ _ _ _ _ _ => h
+
+/-- Cold `PUnit` readiness capability flag on `ctx`. -/
+@[inline] def FinalEnv.hasPUnit (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic _ h => h
+  | .withPrim _ h _ _ _ _ _ => h
+
+/-- Active non-`Nat` primitive family enable flags on `ctx`. -/
+@[inline] def FinalEnv.prim (ctx : FinalEnv md) : PrimEnable :=
+  match ctx.caps with
+  | .basic _ _ => PrimEnable.none
+  | .withPrim _ _ p _ _ _ _ => p
+
+/-- Cold `Int` constructor support capability flag on `ctx`. -/
+@[inline] def FinalEnv.hasIntCtors (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic _ _ => false
+  | .withPrim _ _ _ h _ _ _ => h
+
+/-- Cold `Bool` constructor support capability flag on `ctx`. -/
+@[inline] def FinalEnv.hasBoolCtors (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic _ _ => false
+  | .withPrim _ _ _ _ h _ _ => h
+
+/-- Cold `String.toByteArray` output support capability flag on `ctx`. -/
+@[inline] def FinalEnv.hasStrToBA (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic _ _ => false
+  | .withPrim _ _ _ _ _ h _ => h
+
+/-- Cold `String.decEq` output support capability flag on `ctx`. -/
+@[inline] def FinalEnv.hasStrDecEq (ctx : FinalEnv md) : Bool :=
+  match ctx.caps with
+  | .basic _ _ => false
+  | .withPrim _ _ _ _ _ _ h => h
+
+/-- Construct a `FinalEnv` from `(final, limit)` with non-`Nat` primitive
+reduction disabled (`PrimEnable.none`). -/
 def mkFinalEnv (final : FinalTrie md) (limit : Nat) : FinalEnv md :=
   ⟨final,
     natLitSupportedIdx final limit,
-    strLitSupportedIdx final limit,
-    punitReadyIdx final limit⟩
+    .basic (strLitSupportedIdx final limit) (punitReadyIdx final limit)⟩
+
+/-- Construct a `FinalEnv` from `(prim, final, limit)` reading all enabled
+monotone capability flags once. -/
+def mkFinalEnvWithPrim (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) : FinalEnv md :=
+  ⟨final,
+    natLitSupportedIdx final limit,
+    .withPrim
+      (strLitSupportedIdx final limit)
+      (punitReadyIdx final limit)
+      prim
+      (if prim.int then intCtorsSupportedIdx final limit else false)
+      (if prim.bitVec then boolCtorsSupportedIdx final limit else false)
+      (if prim.str then strToBASupportedIdx final limit else false)
+      (if prim.str then strDecEqSupportedIdx final limit else false)⟩
 
 /-- Construct a `FinalEnv` from a counter-`0` trie (`mkTrieOfEnv` / overlays). -/
 @[inline] def mkFinalEnvAt0 (trie : FinalTrie md) : FinalEnv md :=
   mkFinalEnv trie 0
 
-/-- Refresh the three monotone capability booleans after advancing to `limit`.
-Short-circuits in 3 boolean tests with zero trie lookups and zero allocation
-once all three flags are `true` (and preserves pointer identity whenever no
-flag transitions). -/
+/-- Refresh all monotone capability booleans after advancing to `limit`.
+Short-circuits with zero trie lookups and zero allocation once all enabled flags
+are `true` (and preserves pointer identity whenever no flag transitions). -/
 @[inline] def refreshFinalEnvCaps (ctx : FinalEnv md) (limit : Nat) : FinalEnv md :=
-  if ctx.hasNat && ctx.hasStr && ctx.hasPUnit then ctx
-  else
-    let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
-    let hStr := ctx.hasStr || strLitSupportedIdx ctx.trie limit
-    let hPUnit := ctx.hasPUnit || punitReadyIdx ctx.trie limit
-    if boolEqFO hNat ctx.hasNat && boolEqFO hStr ctx.hasStr && boolEqFO hPUnit ctx.hasPUnit then
-      ctx
+  match ctx.caps with
+  | .basic hStr0 hPUnit0 =>
+    if ctx.hasNat && hStr0 && hPUnit0 then ctx
     else
-      ⟨ctx.trie, hNat, hStr, hPUnit⟩
+      let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
+      let hStr := hStr0 || strLitSupportedIdx ctx.trie limit
+      let hPUnit := hPUnit0 || punitReadyIdx ctx.trie limit
+      if boolEqFO hNat ctx.hasNat && boolEqFO hStr hStr0 && boolEqFO hPUnit hPUnit0 then
+        ctx
+      else
+        ⟨ctx.trie, hNat, .basic hStr hPUnit⟩
+  | .withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+    if ctx.hasNat && hStr0 && hPUnit0 &&
+        (!prim.int || hInt0) &&
+        (!prim.bitVec || hBool0) &&
+        (!prim.str || (hToBA0 && hDecEq0)) then ctx
+    else
+      let hNat := ctx.hasNat || natLitSupportedIdx ctx.trie limit
+      let hStr := hStr0 || strLitSupportedIdx ctx.trie limit
+      let hPUnit := hPUnit0 || punitReadyIdx ctx.trie limit
+      let hInt := if prim.int then hInt0 || intCtorsSupportedIdx ctx.trie limit else false
+      let hBool := if prim.bitVec then hBool0 || boolCtorsSupportedIdx ctx.trie limit else false
+      let hToBA := if prim.str then hToBA0 || strToBASupportedIdx ctx.trie limit else false
+      let hDecEq := if prim.str then hDecEq0 || strDecEqSupportedIdx ctx.trie limit else false
+      if boolEqFO hNat ctx.hasNat && boolEqFO hStr hStr0 && boolEqFO hPUnit hPUnit0 &&
+          boolEqFO hInt hInt0 && boolEqFO hBool hBool0 &&
+          boolEqFO hToBA hToBA0 && boolEqFO hDecEq hDecEq0 then
+        ctx
+      else
+        ⟨ctx.trie, hNat, .withPrim hStr hPUnit prim hInt hBool hToBA hDecEq⟩
 
 /-- Limit-free lookup in `final : FinalTrie md`. -/
 @[inline] def finalFind? (final : FinalTrie md) (k : Key md) : Option (ConstantInfo md) :=

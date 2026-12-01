@@ -1,7 +1,9 @@
 module
 
 public import IxCK.Kernel.Checker.CoreFinal
-public import IxCK.Kernel.Checker.Indexed
+public import IxCK.Kernel.Checker.NativeFast
+public import IxCK.Kernel.Checker.EvidencePure
+public import IxCK.Kernel.Cached.Policy
 
 @[expose] public section
 
@@ -346,7 +348,7 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
   let (ctx, limit, env) := st
   match d with
   | .defnDecl cv value hint =>
-    if keyIsCompilerTrustFO cv.name then .error ()
+    if keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name) then .error ()
     else
       match checkConstantValFinal fuel preAnnotated ctx limit cv with
       | .error _ => .error ()
@@ -380,7 +382,7 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
               | .error _ => .error ()
             else .ok (ctx2, limit2, env2)
   | .thmDecl cv value =>
-    if keyIsCompilerTrustFO cv.name then .error ()
+    if keyIsCompilerTrustFO cv.name || (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name) then .error ()
     else
       match checkConstantValFinal fuel preAnnotated ctx limit cv with
       | .error _ => .error ()
@@ -397,7 +399,8 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
           | .ok _ => .ok (ctx, limit, env)
           | .error _ => .error ()
       else .error ()
-    else if keyIsCompilerTrustAxiomFO cv.name then .error ()
+    else if keyIsCompilerTrustAxiomFO cv.name ||
+        (ctx.prim.any && keyIsEnabledPrimOpFO ctx.prim cv.name) then .error ()
     else
       match checkConstantValFinal fuel preAnnotated ctx limit cv with
       | .error _ => .error ()
@@ -456,7 +459,8 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
             let k := env'.consts.length - env.consts.length
             let added := env'.consts.take k
             if constantInfoListEqFO (env'.consts.drop k) env.consts then
-              if !addedNoBackAuxIdx ctx.trie limit added then .error ()
+              if !addedNoBackAuxIdx ctx.trie limit added ||
+                  (ctx.prim.any && constListTouchesPrimOpFO ctx.prim added) then .error ()
               else
                 match slotAdvanceRev? ctx.trie limit added with
                 | some limit' =>

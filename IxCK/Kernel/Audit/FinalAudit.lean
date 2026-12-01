@@ -57,6 +57,9 @@ theorem checkDeclsTrieFinalFrom_model_values {V : Type w} [SetTheory V]
   exact ⟨m.model, m.valueClauses⟩
 
 #guard_module_axioms
+  IxCK.Kernel.Rules.PrimEqn
+  IxCK.Kernel.Checker.PrimOps
+  IxCK.Kernel.Verify.PrimOps
   IxCK.Kernel.Env.FinalEnv
   IxCK.Kernel.Checker.CoreFinal
   IxCK.Kernel.Checker.FinalCheck

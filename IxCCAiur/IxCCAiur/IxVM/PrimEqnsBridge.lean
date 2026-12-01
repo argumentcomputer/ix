@@ -219,7 +219,8 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
     StoreClosed env ∧
     RecCtorsResolved env ∧
     NatOpGuardInv env ∧
-    EnvModelT V .verified env := by
+    EnvModelT V .verified env ∧
+    PrimEnableValid ctx.prim env := by
   unfold checkDeclsTrieFinalFromWithFinal at h
   dsimp only at h
   by_cases hrcOk :
@@ -247,8 +248,9 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
       have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
-      obtain ⟨htrie', _, hag', _, hrc', hfa', hm'⟩ :=
-        checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0 hrc0 h0 hl
+      obtain ⟨htrie', _, _, hag', _, hrc', hfa', hprim', hm'⟩ :=
+        checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
+          (PrimEnableValid.none env₀) h0 hl
       have htrieEq : ctx1.trie = mkFinalTrieFrom env₀ plannedNew := htrie'
       have hag1 : EnvAgree (mkFinalTrieFrom env₀ plannedNew) limit1 env1 := hag'
       have hfind : ∀ k, finalFind? ctx1.trie k = env1.find? k := by
@@ -264,7 +266,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
       obtain ⟨⟨mp, hT⟩, hE⟩ := hm'
       have hwf : EnvWF env1 := mp.base2.wf
       exact ⟨htrieEq.symm ▸ hinv, hfa', hfind, hwf, StoreClosed.of_envWF hwf,
-        hrc', mp.toEnvFacts.nat_op_guard, ⟨⟨mp, hT⟩, hE⟩⟩
+        hrc', mp.toEnvFacts.nat_op_guard, ⟨⟨mp, hT⟩, hE⟩, hprim'⟩
     · exact nomatch h
 
 /-- Complete environment and lookup invariants extracted from an accepted
@@ -281,7 +283,8 @@ theorem checkDeclsTrieFinalWithFinal_facts (V : Type w) [SetTheory V]
     StoreClosed env ∧
     RecCtorsResolved env ∧
     NatOpGuardInv env ∧
-    EnvModelT V .verified env :=
+    EnvModelT V .verified env ∧
+    PrimEnableValid ctx.prim env :=
   checkDeclsTrieFinalFromWithFinal_facts V EnvModelT.empty h
 
 /-- Environment and lookup invariants extracted from `ClaimVerify.runCertifiedKernelTrie`. -/
@@ -296,7 +299,8 @@ theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
     StoreClosed env ∧
     RecCtorsResolved env ∧
     NatOpGuardInv env ∧
-    EnvModelT V .verified env := by
+    EnvModelT V .verified env ∧
+    PrimEnableValid ctx.prim env := by
   unfold runCertifiedKernelTrie at h
   cases hp : planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
   | none => simp only [hp] at h; cases h
@@ -1342,6 +1346,7 @@ theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
     (hfa : FinalEnvAgree env ctx)
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     (heqA : env.find? eqName = some eqA)
     (hside : EqnCheckSideCond ctx env)
     {r : Role} {lv : Nat} {ty : KExpr} {eqs : List (Equation .anon)}
@@ -1381,7 +1386,7 @@ theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
       | error _ => simp only [hinf] at hchk; cases hchk
       | ok sTy =>
         simp only [hinf] at hchk
-        obtain ⟨hinfR, _⟩ := inferFinal_sound hfa hwf hrc hnop hstmtARes hinf
+        obtain ⟨hinfR, _⟩ := inferFinal_sound hfa hwf hrc hnop hprim hstmtARes hinf
         have hstmtEq : stmtA = eqnsStmtExact eq :=
           stmtA_eq_eqnsStmtExact heqA hatom hannR hinfR
         cases hsort : ensureSortFinal claimKernelFuel ctx 0 sTy with
@@ -1431,8 +1436,8 @@ theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
                         | error _ => simp only [hiR] at hchk; cases hchk
                         | ok rTy =>
                           simp only [hiR] at hchk
-                          obtain ⟨hiLR, _⟩ := inferFinal_sound hfa hwf hrc hnop hlARes hiL
-                          obtain ⟨hiRR, _⟩ := inferFinal_sound hfa hwf hrc hnop hrARes hiR
+                          obtain ⟨hiLR, _⟩ := inferFinal_sound hfa hwf hrc hnop hprim hlARes hiL
+                          obtain ⟨hiRR, _⟩ := inferFinal_sound hfa hwf hrc hnop hprim hrARes hiR
                           cases hdT : isDefEqFinal claimKernelFuel ctx 0 lTy rTy with
                           | error _ => simp only [hdT] at hchk; cases hchk
                           | ok eqTy =>
@@ -1449,7 +1454,7 @@ theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
                                 | false => cases hchk
                                 | true =>
                                   have hdeLR : Rules.DefEq env 0 lA rA :=
-                                    isDefEqFinal_sound hfa hwf hrc hnop hlARes hrARes hdV
+                                    isDefEqFinal_sound hfa hwf hrc hnop hprim hlARes hrARes hdV
                                   simp only [eqnAtomsOk, Bool.and_eq_true] at hatom
                                   rw [closeRoleTelescopePure_eq] at hanLR hanRR
                                   obtain ⟨pL, hmapL, rfl⟩ :=
@@ -1540,7 +1545,7 @@ theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
                         | false => cases hchk
                         | true =>
                           have hdeTy : Rules.DefEq env 0 tyA stmtA :=
-                            isDefEqFinal_sound hfa hwf hrc hnop htyARes hstmtARes hdTy
+                            isDefEqFinal_sound hfa hwf hrc hnop hprim htyARes hstmtARes hdTy
                           have hlvCi : roleSpecLevels r = some ci.toConstantVal.levelParams.length := by
                             rw [hciCv, hlen]; exact hlvR
                           have htyAEq : tyA = posOf ci.toConstantVal.levelParams ci.toConstantVal.type :=
@@ -1604,6 +1609,7 @@ theorem shapes_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon
     (hfa : FinalEnvAgree env ctx)
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     (hstr : ctx.hasStr = true)
     (hall : AllEqnsBound rt)
     (hbr : BindingRoleShapes env)
@@ -1630,7 +1636,7 @@ theorem shapes_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon
         refine ⟨hty, hanc, fun eq hmem => ?_⟩
         rw [heqsR] at hmem
         obtain ⟨ev, hev⟩ := checkRoleEquationsPure_mem hchk hspec (hall r h5) eq hmem
-        exact checkOneRoleEqPure_sound hfa hfind hwf hrc hnop hbr.eqStored hside hspec hmem hev,
+        exact checkOneRoleEqPure_sound hfa hfind hwf hrc hnop hprim hbr.eqStored hside hspec hmem hev,
        fun h1 haw => hbr.walkedAnchorTys r h46 h1 haw⟩ }
 
 /-- Certified `Int` primitive equation reductions from `checkRoleEquationsPure`. -/
@@ -1639,6 +1645,7 @@ theorem intPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv 
     (hfa : FinalEnvAgree env ctx)
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     (hstr : ctx.hasStr = true)
     (hall : AllEqnsBound rt)
     (hbr : BindingRoleShapes env)
@@ -1646,7 +1653,7 @@ theorem intPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv 
     (hchk : checkRoleEquationsPure ctx rt evs = true) :
     IntPrimEqns env :=
   intPrimEqns_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr)
-    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk)
+    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk)
 
 /-- Certified `String`/`Char` primitive equation reductions from `checkRoleEquationsPure`. -/
 theorem strPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon}
@@ -1654,6 +1661,7 @@ theorem strPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv 
     (hfa : FinalEnvAgree env ctx)
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     (hstr : ctx.hasStr = true)
     (hall : AllEqnsBound rt)
     (hbr : BindingRoleShapes env)
@@ -1661,7 +1669,7 @@ theorem strPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv 
     (hchk : checkRoleEquationsPure ctx rt evs = true) :
     StrPrimEqns env :=
   strPrimEqns_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr) (hfa.hasStr.symm.trans hstr)
-    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk)
+    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk)
 
 /-- Certified complete `PrimEqnEnv env` (`Int`, `String`/`Char`, and `BitVec` — all 18
 equation-specified native operations) from `checkRoleEquationsPure`. -/
@@ -1670,6 +1678,7 @@ theorem primEqnEnv_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .
     (hfa : FinalEnvAgree env ctx)
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
     (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hprim : PrimEnableValid ctx.prim env)
     (hstr : ctx.hasStr = true)
     (hall : AllEqnsBound rt)
     (hbr : BindingRoleShapes env)
@@ -1677,7 +1686,7 @@ theorem primEqnEnv_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .
     (hchk : checkRoleEquationsPure ctx rt evs = true) :
     PrimEqnEnv env :=
   primEqnEnv_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr) (hfa.hasStr.symm.trans hstr)
-    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk)
+    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk)
 
 /-- End-to-end `PrimEqnEnv env` from `ClaimVerify.runCertifiedKernelTrie` +
 `ClaimVerify.checkRoleEquationsPure` in any set theory `V`. -/
@@ -1691,8 +1700,8 @@ theorem primEqnEnv_of_runCertifiedKernelTrie (V : Type w) [SetTheory V]
     (hbr : BindingRoleShapes env)
     (hside : EqnCheckSideCond ctx env) :
     PrimEqnEnv env := by
-  obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, _⟩ := runCertifiedKernelTrie_facts V hrun
-  exact primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk
+  obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, _, hprim⟩ := runCertifiedKernelTrie_facts V hrun
+  exact primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk
 
 private theorem runCertifiedKernelTrie_facts_prod (V : Type w) [SetTheory V]
     {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
@@ -1705,7 +1714,8 @@ private theorem runCertifiedKernelTrie_facts_prod (V : Type w) [SetTheory V]
     StoreClosed res.2 ∧
     RecCtorsResolved res.2 ∧
     NatOpGuardInv res.2 ∧
-    EnvModelT V .verified res.2 := by
+    EnvModelT V .verified res.2 ∧
+    PrimEnableValid res.1.prim res.2 := by
   cases res with
   | mk ctx env => exact runCertifiedKernelTrie_facts V h
 
@@ -1734,10 +1744,10 @@ theorem primEqnEnv_of_verifyBindingCircuit (V : Type w) [SetTheory V]
   all_goals
     have hrun := ‹runCertifiedKernelTrie _ _ _ = some _›
     have hchk := ‹checkRoleEquationsPure _ _ _ = true›
-    obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm⟩ := runCertifiedKernelTrie_facts_prod V hrun
+    obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm, hprim⟩ := runCertifiedKernelTrie_facts_prod V hrun
     obtain ⟨hstr, hall, hbr, hside⟩ := hOk ‹WRoleTable› _ _ hfa hfind hwf
     exact ⟨‹WRoleTable›, _, _, hall, hfa, hm,
-      primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk⟩
+      primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk⟩
 
 /-! ## Section 7: Axiom Audit Fences -/
 

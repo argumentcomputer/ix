@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Checker.CoreFast
 public import IxCK.Kernel.Verify.LevelFast
+public import IxCK.Kernel.Verify.PrimOps
 public import IxCK.Kernel.Rules.Derived
 public import IxCK.Kernel.Rules.Transport
 public import IxCK.Kernel.Rules.Annot
@@ -1037,16 +1038,33 @@ private theorem classifyNatRedFO_succ {e b : Expr md}
           obtain rfl := eq_of_beq hc
           obtain rfl := NatRedShape.succ.inj h
           rfl
-        · rw [if_neg hc] at h; split at h <;> exact nomatch h
+        · rw [if_neg hc] at h
+          split at h
+          · exact nomatch h
+          · split at h <;> exact nomatch h
       | cons _ _ => exact nomatch h
     | app f₁ a =>
-      unfold classifyNatRedFO at h; dsimp only at h
-      cases hhd : exprAsConst? f₁ with
-      | none => simp only [hhd] at h; exact nomatch h
-      | some hd =>
-        simp only [hhd] at h
-        rcases hd with ⟨_, lvs⟩
-        cases lvs <;> exact nomatch h
+      cases f₁ with
+      | const c us =>
+        cases us with
+        | nil =>
+          unfold classifyNatRedFO at h; dsimp only at h
+          split at h
+          · exact nomatch h
+          · split at h <;> exact nomatch h
+        | cons _ _ => exact nomatch h
+      | app f₂ _ =>
+        cases f₂ with
+        | const c us =>
+          cases us with
+          | nil =>
+            unfold classifyNatRedFO at h; dsimp only at h
+            split at h <;> exact nomatch h
+          | cons _ _ => exact nomatch h
+        | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
+        | letE _ _ _ _ | lit _ | proj _ _ _ => exact nomatch h
+      | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _
+      | letE _ _ _ _ | lit _ | proj _ _ _ => exact nomatch h
     | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => exact nomatch h
   | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
@@ -1070,16 +1088,30 @@ private theorem classifyNatRedFO_pred {e b : Expr md}
             obtain rfl := eq_of_beq hc2
             obtain rfl := NatRedShape.pred.inj h
             rfl
-          · rw [if_neg hc2] at h; exact nomatch h
+          · rw [if_neg hc2] at h; split at h <;> exact nomatch h
       | cons _ _ => exact nomatch h
     | app f₁ a =>
-      unfold classifyNatRedFO at h; dsimp only at h
-      cases hhd : exprAsConst? f₁ with
-      | none => simp only [hhd] at h; exact nomatch h
-      | some hd =>
-        simp only [hhd] at h
-        rcases hd with ⟨_, lvs⟩
-        cases lvs <;> exact nomatch h
+      cases f₁ with
+      | const c us =>
+        cases us with
+        | nil =>
+          unfold classifyNatRedFO at h; dsimp only at h
+          split at h
+          · exact nomatch h
+          · split at h <;> exact nomatch h
+        | cons _ _ => exact nomatch h
+      | app f₂ _ =>
+        cases f₂ with
+        | const c us =>
+          cases us with
+          | nil =>
+            unfold classifyNatRedFO at h; dsimp only at h
+            split at h <;> exact nomatch h
+          | cons _ _ => exact nomatch h
+        | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
+        | letE _ _ _ _ | lit _ | proj _ _ _ => exact nomatch h
+      | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _
+      | letE _ _ _ _ | lit _ | proj _ _ _ => exact nomatch h
     | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => exact nomatch h
   | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
@@ -1096,21 +1128,33 @@ private theorem classifyNatRedFO_bin {e a b : Expr md} {c : Key md}
         unfold classifyNatRedFO at h; dsimp only at h
         split at h
         · exact nomatch h
-        · split at h <;> exact nomatch h
+        · split at h
+          · exact nomatch h
+          · split at h <;> exact nomatch h
       | cons _ _ => exact nomatch h
     | app f₁ a' =>
-      unfold classifyNatRedFO at h; dsimp only at h
-      cases hhd : exprAsConst? f₁ with
-      | none => simp only [hhd] at h; exact nomatch h
-      | some hd =>
-        simp only [hhd] at h
-        have hf1 := exprAsConst?_eq_some hhd
-        rcases hd with ⟨hdName, hdLevels⟩
-        cases hdLevels with
+      cases f₁ with
+      | const c' us =>
+        cases us with
         | cons _ _ => exact nomatch h
         | nil =>
-          obtain ⟨rfl, rfl, rfl⟩ := NatRedShape.bin.inj h
-          rw [hf1]
+          unfold classifyNatRedFO at h; dsimp only at h
+          split at h
+          · obtain ⟨rfl, rfl, rfl⟩ := NatRedShape.bin.inj h
+            rfl
+          · split at h <;> exact nomatch h
+      | app f₂ _ =>
+        cases f₂ with
+        | const c' us =>
+          cases us with
+          | nil =>
+            unfold classifyNatRedFO at h; dsimp only at h
+            split at h <;> exact nomatch h
+          | cons _ _ => exact nomatch h
+        | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _
+        | letE _ _ _ _ | lit _ | proj _ _ _ => exact nomatch h
+      | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _
+      | letE _ _ _ _ | lit _ | proj _ _ _ => exact nomatch h
     | bvar _ | fvar _ _ | sort _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
     | lit _ | proj _ _ _ => exact nomatch h
   | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
@@ -1514,20 +1558,300 @@ private theorem natOpResult_hasFvar_false {c : Key md} {n₁ n₂ : Nat} {out : 
   · rw [if_pos h15] at h; obtain rfl := Option.some.inj h; rfl
   rw [if_neg h15] at h; exact nomatch h
 
-private theorem reduceNatFast_closed {fuel : Nat} {final : FinalTrie md} {limit d : Nat}
-    {e out : Expr md} (he : e.hasFvar = false)
-    (h : reduceNatFast fuel final limit d e = .ok (some out)) :
+private theorem mkIntExpr_hasFvar_false (s : SignedNat) :
+    (mkIntExpr (md := md) s).hasFvar = false := by
+  unfold mkIntExpr
+  split
+  · rfl
+  · split <;> rfl
+
+private theorem evalIntUn1Prim_hasFvar_false (r : Role) (sa : SignedNat) :
+    (evalIntUn1Prim (md := md) r sa).hasFvar = false := by
+  unfold evalIntUn1Prim
+  split
+  · exact mkIntExpr_hasFvar_false _
+  · rfl
+
+private theorem evalStrLitUn1Prim_hasFvar_false {r : Role} {s : String} {out : Expr md}
+    (h : evalStrLitUn1Prim r s = some out) : out.hasFvar = false := by
+  unfold evalStrLitUn1Prim at h
+  split at h
+  · obtain rfl := Option.some.inj h; rfl
+  · split at h
+    · obtain rfl := Option.some.inj h; rfl
+    · split at h
+      · obtain rfl := Option.some.inj h; rfl
+      · exact nomatch h
+
+private theorem evalIntBin2Prim_hasFvar_false (r : Role) (sa sb : SignedNat) :
+    (evalIntBin2Prim (md := md) r sa sb).hasFvar = false := by
+  unfold evalIntBin2Prim
+  split
+  · exact mkIntExpr_hasFvar_false _
+  · split
+    · exact mkIntExpr_hasFvar_false _
+    · split
+      · exact mkIntExpr_hasFvar_false _
+      · split
+        · exact mkIntExpr_hasFvar_false _
+        · exact mkIntExpr_hasFvar_false _
+
+private theorem evalIntNatPrim_hasFvar_false {r : Role} {sa : SignedNat} {n : Nat} {out : Expr md}
+    (h : evalIntNatPrim r sa n = some out) : out.hasFvar = false := by
+  unfold evalIntNatPrim at h
+  split at h
+  · split at h
+    · obtain rfl := Option.some.inj h; exact mkIntExpr_hasFvar_false _
+    · exact nomatch h
+  · split at h
+    · obtain rfl := Option.some.inj h; exact mkIntExpr_hasFvar_false _
+    · obtain rfl := Option.some.inj h; exact mkIntExpr_hasFvar_false _
+
+private theorem evalStrLitBin2Prim_hasFvar_false {r : Role} {s₁ s₂ : String} {out : Expr md}
+    (h : evalStrLitBin2Prim r s₁ s₂ = some out) : out.hasFvar = false := by
+  unfold evalStrLitBin2Prim at h
+  split at h
+  · split at h
+    · obtain rfl := Option.some.inj h; rfl
+    · exact nomatch h
+  · obtain rfl := Option.some.inj h; rfl
+
+private theorem reducePrimUn1FastP_closed {prim : PrimEnable} {fuel : Nat}
+    {final : FinalTrie md} {limit d : Nat} {r : Role} {a out : Expr md}
+    (h : reducePrimUn1FastP prim fuel final limit d r a = .ok (some out)) :
     out.hasFvar = false := by
   cases fuel with
-  | zero => unfold reduceNatFast at h; exact nomatch h
+  | zero => unfold reducePrimUn1FastP at h; exact nomatch h
   | succ fuel =>
-    unfold reduceNatFast at h
+    unfold reducePrimUn1FastP at h
+    by_cases h1 : roleEqFO r .stringOfList = true
+    · rw [if_pos h1] at h
+      split at h
+      · cases hf : foldCharListFastP prim fuel final limit d a with
+        | error _ => simp only [hf] at h; exact nomatch h
+        | ok opt =>
+          simp only [hf] at h
+          cases opt with
+          | none => exact nomatch h
+          | some _ => obtain rfl := Option.some.inj (SilentM.ok.inj h); rfl
+      · exact nomatch h
+    rw [if_neg h1] at h
+    by_cases h2 : isIntUn1Role r = true
+    · rw [if_pos h2] at h
+      split at h
+      · cases ha : extractIntFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok opt =>
+          simp only [ha] at h
+          cases opt with
+          | none => exact nomatch h
+          | some sa =>
+            obtain rfl := Option.some.inj (SilentM.ok.inj h)
+            exact evalIntUn1Prim_hasFvar_false r sa
+      · exact nomatch h
+    rw [if_neg h2] at h
+    by_cases h4 : roleEqFO r .charUtf8Size = true
+    · rw [if_pos h4] at h
+      split at h
+      · cases ha : extractCharFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok opt =>
+          simp only [ha] at h
+          cases opt with
+          | none => exact nomatch h
+          | some _ => obtain rfl := Option.some.inj (SilentM.ok.inj h); rfl
+      · exact nomatch h
+    rw [if_neg h4] at h
+    by_cases h5 : isStrLitUn1Role r = true
+    · rw [if_pos h5] at h
+      split at h
+      · cases hwa : whnfFastP prim fuel final limit d a with
+        | error _ => simp only [hwa] at h; exact nomatch h
+        | ok wa =>
+          simp only [hwa] at h
+          cases hs : exprAsStrLit? wa with
+          | none => simp only [hs] at h; exact nomatch h
+          | some _ =>
+            simp only [hs] at h
+            exact evalStrLitUn1Prim_hasFvar_false (SilentM.ok.inj h)
+      · exact nomatch h
+    rw [if_neg h5] at h; exact nomatch h
+
+private theorem reducePrimBin2FastP_closed {prim : PrimEnable} {fuel : Nat}
+    {final : FinalTrie md} {limit d : Nat} {r : Role} {a b out : Expr md}
+    (h : reducePrimBin2FastP prim fuel final limit d r a b = .ok (some out)) :
+    out.hasFvar = false := by
+  cases fuel with
+  | zero => unfold reducePrimBin2FastP at h; exact nomatch h
+  | succ fuel =>
+    unfold reducePrimBin2FastP at h
+    by_cases h1 : isIntBin2Role r = true
+    · rw [if_pos h1] at h
+      split at h
+      · cases ha : extractIntFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok optA =>
+          simp only [ha] at h
+          cases optA with
+          | none => exact nomatch h
+          | some sa =>
+            try dsimp only at h
+            cases hb : extractIntFastP prim fuel final limit d b with
+            | error _ => simp only [hb] at h; exact nomatch h
+            | ok optB =>
+              simp only [hb] at h
+              cases optB with
+              | none => exact nomatch h
+              | some sb =>
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                exact evalIntBin2Prim_hasFvar_false r sa sb
+      · exact nomatch h
+    rw [if_neg h1] at h
+    by_cases h2 : isIntNatRole r = true
+    · rw [if_pos h2] at h
+      split at h
+      · cases ha : extractIntFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok optA =>
+          simp only [ha] at h
+          cases optA with
+          | none => exact nomatch h
+          | some _ =>
+            try dsimp only at h
+            cases hb : extractNatFastP prim fuel final limit d b with
+            | error _ => simp only [hb] at h; exact nomatch h
+            | ok optN =>
+              simp only [hb] at h
+              cases optN with
+              | none => exact nomatch h
+              | some _ => exact evalIntNatPrim_hasFvar_false (SilentM.ok.inj h)
+      · exact nomatch h
+    rw [if_neg h2] at h
+    by_cases h3 : roleEqFO r .bitVecToNat = true
+    · rw [if_pos h3] at h
+      split at h
+      · cases ha : extractNatFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok optW =>
+          simp only [ha] at h
+          cases optW with
+          | none => exact nomatch h
+          | some w =>
+            try dsimp only at h
+            split at h
+            · cases hb : extractBvOfNatFastP prim fuel final limit d w b with
+              | error _ => simp only [hb] at h; exact nomatch h
+              | ok optN =>
+                simp only [hb] at h
+                cases optN with
+                | none => exact nomatch h
+                | some _ => obtain rfl := Option.some.inj (SilentM.ok.inj h); rfl
+            · exact nomatch h
+      · exact nomatch h
+    rw [if_neg h3] at h
+    by_cases h4 : isStrLitBin2Role r = true
+    · rw [if_pos h4] at h
+      split at h
+      · cases hwa : whnfFastP prim fuel final limit d a with
+        | error _ => simp only [hwa] at h; exact nomatch h
+        | ok wa =>
+          simp only [hwa] at h
+          cases hs1 : exprAsStrLit? wa with
+          | none => simp only [hs1] at h; exact nomatch h
+          | some _ =>
+            simp only [hs1] at h
+            cases hwb : whnfFastP prim fuel final limit d b with
+            | error _ => simp only [hwb] at h; exact nomatch h
+            | ok wb =>
+              simp only [hwb] at h
+              cases hs2 : exprAsStrLit? wb with
+              | none => simp only [hs2] at h; exact nomatch h
+              | some _ =>
+                simp only [hs2] at h
+                exact evalStrLitBin2Prim_hasFvar_false (SilentM.ok.inj h)
+      · exact nomatch h
+    rw [if_neg h4] at h; exact nomatch h
+
+private theorem reducePrimTri3FastP_closed {prim : PrimEnable} {fuel : Nat}
+    {final : FinalTrie md} {limit d : Nat} {r : Role} {a b c out : Expr md}
+    (h : reducePrimTri3FastP prim fuel final limit d r a b c = .ok (some out)) :
+    out.hasFvar = false := by
+  cases fuel with
+  | zero => unfold reducePrimTri3FastP at h; exact nomatch h
+  | succ fuel =>
+    unfold reducePrimTri3FastP at h
+    by_cases h1 : roleEqFO r .bitVecUlt = true
+    · rw [if_pos h1] at h
+      split at h
+      · cases ha : extractNatFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok optW =>
+          simp only [ha] at h
+          cases optW with
+          | none => exact nomatch h
+          | some w =>
+            try dsimp only at h
+            split at h
+            · cases hb : extractBvOfNatFastP prim fuel final limit d w b with
+              | error _ => simp only [hb] at h; exact nomatch h
+              | ok optL =>
+                simp only [hb] at h
+                cases optL with
+                | none => exact nomatch h
+                | some _ =>
+                  try dsimp only at h
+                  cases hc : extractBvOfNatFastP prim fuel final limit d w c with
+                  | error _ => simp only [hc] at h; exact nomatch h
+                  | ok optR =>
+                    simp only [hc] at h
+                    cases optR with
+                    | none => exact nomatch h
+                    | some _ => obtain rfl := Option.some.inj (SilentM.ok.inj h); rfl
+            · exact nomatch h
+      · exact nomatch h
+    rw [if_neg h1] at h; exact nomatch h
+
+private theorem reducePrimFastP_closed {prim : PrimEnable} {fuel : Nat}
+    {final : FinalTrie md} {limit d : Nat} {e out : Expr md}
+    (h : reducePrimFastP prim fuel final limit d e = .ok (some out)) :
+    out.hasFvar = false := by
+  cases fuel with
+  | zero => unfold reducePrimFastP at h; exact nomatch h
+  | succ fuel =>
+    unfold reducePrimFastP at h
+    cases hcl : classifyPrimRedFO prim e with
+    | none => simp only [hcl] at h; exact nomatch h
+    | un1 r a =>
+      simp only [hcl] at h
+      split at h
+      · exact reducePrimUn1FastP_closed h
+      · exact nomatch h
+    | bin2 r a b =>
+      simp only [hcl] at h
+      split at h
+      · exact reducePrimBin2FastP_closed h
+      · exact nomatch h
+    | tri3 r a b c =>
+      simp only [hcl] at h
+      split at h
+      · exact reducePrimTri3FastP_closed h
+      · exact nomatch h
+
+private theorem reduceNatFastP_closed {prim : PrimEnable} {fuel : Nat} {final : FinalTrie md}
+    {limit d : Nat} {e out : Expr md} (he : e.hasFvar = false)
+    (h : reduceNatFastP prim fuel final limit d e = .ok (some out)) :
+    out.hasFvar = false := by
+  cases fuel with
+  | zero => unfold reduceNatFastP at h; exact nomatch h
+  | succ fuel =>
+    unfold reduceNatFastP at h
     cases hsh : classifyNatRedFO e with
     | none => simp only [hsh] at h; exact nomatch h
+    | prim => simp only [hsh] at h; exact reducePrimFastP_closed h
     | succ b =>
       simp only [hsh] at h
       split at h
-      · cases hw : whnfFast fuel final limit d b with
+      · cases hw : whnfFastP prim fuel final limit d b with
         | error _ => simp only [hw] at h; exact nomatch h
         | ok wa =>
           simp only [hw] at h
@@ -1540,7 +1864,7 @@ private theorem reduceNatFast_closed {fuel : Nat} {final : FinalTrie md} {limit 
     | pred b =>
       simp only [hsh] at h
       split at h
-      · cases hw : whnfFast fuel final limit d b with
+      · cases hw : whnfFastP prim fuel final limit d b with
         | error _ => simp only [hw] at h; exact nomatch h
         | ok wa =>
           simp only [hw] at h
@@ -1556,14 +1880,14 @@ private theorem reduceNatFast_closed {fuel : Nat} {final : FinalTrie md} {limit 
       rw [hbinE] at he
       simp only [Expr.hasFvar, Bool.or_eq_false_iff] at he
       split at h
-      · cases hwa : whnfFast fuel final limit d a with
+      · cases hwa : whnfFastP prim fuel final limit d a with
         | error _ => simp only [hwa] at h; exact nomatch h
         | ok wa =>
           simp only [hwa] at h
           cases hra : rawNatLit?FO wa with
           | some n₁ =>
             simp only [hra] at h
-            cases hwb : whnfFast fuel final limit d b with
+            cases hwb : whnfFastP prim fuel final limit d b with
             | error _ => simp only [hwb] at h; exact nomatch h
             | ok wb =>
               simp only [hwb] at h
@@ -2252,9 +2576,36 @@ private theorem stuckEtaROrIrrel_spec (env : Env md) (d : Nat) (a' b' : Expr md)
     StuckActionSpec env d a' b' (stuckEtaROrIrrel b') := by
   cases b' <;> simp [stuckEtaROrIrrel, StuckActionSpec]
 
+theorem matchStringOfListFO_eq_some {e x : Expr md}
+    (h : matchStringOfListFO e = some x) :
+    e = .app (.const stringOfListName []) x := by
+  cases e with
+  | app f a =>
+    unfold matchStringOfListFO at h
+    cases hhd : exprAsConst? f with
+    | none => simp only [hhd] at h; exact nomatch h
+    | some hd =>
+      simp only [hhd] at h
+      have hf := exprAsConst?_eq_some hhd
+      rcases hd with ⟨hdName, hdLevels⟩
+      subst hf
+      cases hdLevels with
+      | cons _ _ => exact nomatch h
+      | nil =>
+        dsimp only at h
+        by_cases hc : keyEqFO hdName stringOfListName = true
+        · rw [if_pos hc] at h
+          obtain rfl := Option.some.inj h
+          have hn : hdName = stringOfListName := eq_of_beq (keyEqFO_eq hdName stringOfListName ▸ hc)
+          subst hn; rfl
+        · rw [if_neg hc] at h; exact nomatch h
+  | bvar _ | fvar _ _ | sort _ | const _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+  | lit _ | proj _ _ _ => exact nomatch h
+
 private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) :
     StuckActionSpec env d a' b' (classifyStuckFO a' b') := by
-  unfold classifyStuckFO
+  unfold classifyStuckFO classifyStuckLitLFO classifyStuckConstFO classifyStuckAppFO
+    stuckStrLitROrEtaROrIrrel
   cases a' with
   | sort u =>
     cases b' with
@@ -2270,8 +2621,13 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
         obtain rfl := Nat.eq_of_beq_eq_true hij
         exact .fvar
       · rw [if_neg hij]; trivial
-    | bvar _ | sort _ | const _ _ | app _ _ | lam _ _ _ | forallE _ _ _
-    | letE _ _ _ _ | lit _ | proj _ _ _ => exact stuckEtaROrIrrel_spec env d _ _
+    | lit l₂ =>
+      cases l₂ with
+      | natVal _ => dsimp only [exprAsFvarIdx?]; trivial
+      | strVal _ => dsimp only [exprAsFvarIdx?]; exact fun hsup hde => .strLitR hsup hde
+    | lam _ _ _ => dsimp only [exprAsFvarIdx?]; rfl
+    | bvar _ | sort _ | const _ _ | app _ _ | forallE _ _ _
+    | letE _ _ _ _ | proj _ _ _ => dsimp only [exprAsFvarIdx?]; trivial
   | forallE ty₁ body₁ m₁ =>
     cases b' with
     | forallE ty₂ body₂ m₂ => exact fun h1 h2 h3 => .forallE h1 h2 h3
@@ -2292,8 +2648,13 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
         obtain ⟨rfl, rfl⟩ := hsi
         exact fun h => .proj h
       · rw [if_neg hsi]; trivial
-    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | forallE _ _ _
-    | letE _ _ _ _ | lit _ => exact stuckEtaROrIrrel_spec env d _ _
+    | lit l₂ =>
+      cases l₂ with
+      | natVal _ => dsimp only [exprAsProj?]; trivial
+      | strVal _ => dsimp only [exprAsProj?]; exact fun hsup hde => .strLitR hsup hde
+    | lam _ _ _ => dsimp only [exprAsProj?]; rfl
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _
+    | letE _ _ _ _ => dsimp only [exprAsProj?]; trivial
   | bvar _ | letE _ _ _ _ => exact stuckEtaROrIrrel_spec env d _ _
   | const n us =>
     cases b' with
@@ -2314,7 +2675,7 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
             · rw [if_neg hk]; trivial
           · rw [if_neg hc]; trivial
         | cons _ _ => trivial
-      | strVal _ => trivial
+      | strVal _ => exact fun hsup hde => .strLitR hsup hde
     | const n' us' =>
       dsimp only
       by_cases hc : keyEqFO n n' = true
@@ -2326,17 +2687,29 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
     | lam ty₂ body₂ m₂ => rfl
     | bvar _ | fvar _ _ | sort _ | app _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
   | lit l₁ =>
-    cases b' with
-    | lit l₂ =>
-      dsimp only
-      by_cases hl : litEqFO l₁ l₂ = true
-      · rw [if_pos hl]
-        have heq : l₁ = l₂ := eq_of_beq (litEqFO_eq l₁ l₂ ▸ hl)
-        subst heq; exact .lit
-      · rw [if_neg hl]; trivial
-    | const c us =>
-      cases l₁ with
-      | natVal n =>
+    cases l₁ with
+    | strVal st =>
+      cases b' with
+      | lit l₂ =>
+        dsimp only
+        by_cases hl : litEqFO (.strVal st) l₂ = true
+        · rw [if_pos hl]
+          have heq : Literal.strVal st = l₂ := eq_of_beq (litEqFO_eq (.strVal st) l₂ ▸ hl)
+          subst heq; exact .lit
+        · rw [if_neg hl]; trivial
+      | const _ _ | app _ _ | fvar _ _ | proj _ _ _ => exact fun hsup hde => .strLitL hsup hde
+      | lam _ _ _ => rfl
+      | bvar _ | sort _ | forallE _ _ _ | letE _ _ _ _ => trivial
+    | natVal n =>
+      cases b' with
+      | lit l₂ =>
+        dsimp only
+        by_cases hl : litEqFO (.natVal n) l₂ = true
+        · rw [if_pos hl]
+          have heq : Literal.natVal n = l₂ := eq_of_beq (litEqFO_eq (.natVal n) l₂ ▸ hl)
+          subst heq; exact .lit
+        · rw [if_neg hl]; trivial
+      | const c us =>
         cases us with
         | nil =>
           dsimp only
@@ -2351,20 +2724,17 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
             · rw [if_neg hn]; trivial
           · rw [if_neg hc]; trivial
         | cons _ _ => trivial
-      | strVal _ => trivial
-    | app f x =>
-      dsimp only
-      cases hhd : exprAsConst? f with
-      | none => trivial
-      | some hd =>
-        have hf := exprAsConst?_eq_some hhd
-        rcases hd with ⟨hdName, hdLevels⟩
-        subst hf
-        cases hdLevels with
-        | cons _ _ => trivial
-        | nil =>
-          cases l₁ with
-          | natVal n =>
+      | app f x =>
+        dsimp only
+        cases hhd : exprAsConst? f with
+        | none => trivial
+        | some hd =>
+          have hf := exprAsConst?_eq_some hhd
+          rcases hd with ⟨hdName, hdLevels⟩
+          subst hf
+          cases hdLevels with
+          | cons _ _ => trivial
+          | nil =>
             cases n with
             | zero => trivial
             | succ k =>
@@ -2375,29 +2745,23 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
                 subst hn
                 exact fun h => .natSucc h
               · rw [if_neg hc]; trivial
-          | strVal st =>
-            dsimp only
-            by_cases hc : keyEqFO hdName stringOfListName = true
-            · rw [if_pos hc]
-              exact fun hsup hde => .strLitL hsup hde
-            · rw [if_neg hc]; trivial
-    | lam ty₂ body₂ m₂ => rfl
-    | bvar _ | fvar _ _ | sort _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
+      | lam _ _ _ => rfl
+      | bvar _ | fvar _ _ | sort _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
   | app f₁ a₁ =>
     cases b' with
     | lit l₂ =>
       dsimp only
-      cases hhd : exprAsConst? f₁ with
-      | none => trivial
-      | some hd =>
-        have hf := exprAsConst?_eq_some hhd
-        rcases hd with ⟨hdName, hdLevels⟩
-        subst hf
-        cases hdLevels with
-        | cons _ _ => trivial
-        | nil =>
-          cases l₂ with
-          | natVal n =>
+      cases l₂ with
+      | natVal n =>
+        cases hhd : exprAsConst? f₁ with
+        | none => trivial
+        | some hd =>
+          have hf := exprAsConst?_eq_some hhd
+          rcases hd with ⟨hdName, hdLevels⟩
+          subst hf
+          cases hdLevels with
+          | cons _ _ => trivial
+          | nil =>
             cases n with
             | zero => trivial
             | succ k =>
@@ -2408,12 +2772,7 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
                 subst hn
                 exact fun h => .natSuccR h
               · rw [if_neg hc]; trivial
-          | strVal st =>
-            dsimp only
-            by_cases hc : keyEqFO hdName stringOfListName = true
-            · rw [if_pos hc]
-              exact fun hsup hde => .strLitR hsup hde
-            · rw [if_neg hc]; trivial
+      | strVal _ => exact fun hsup hde => .strLitR hsup hde
     | app f₂ a₂ =>
       dsimp only
       split
@@ -2425,96 +2784,124 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
 
 /-! ## Bundled mutual soundness invariant at fuel `fuel` -/
 
-private structure CoreFastSound (final : FinalTrie md) (limit : Nat) (env : Env md)
+private structure CoreFastSound (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) (env : Env md)
     (fuel : Nat) : Prop where
-  reduceNat : ∀ d e out, reduceNatFast fuel final limit d e = .ok (some out) → Red env d e out
+  reduceNat : ∀ d e out, reduceNatFastP prim fuel final limit d e = .ok (some out) → Red env d e out
+  extractNat : ∀ d e n, natLitSupported env = true →
+    extractNatFastP prim fuel final limit d e = .ok (some n) → Red env d e (.lit (.natVal n))
+  extractInt : ∀ d e s, natLitSupported env = true →
+    extractIntFastP prim fuel final limit d e = .ok (some s) → Red env d e (intLitExpr s.toInt)
+  extractBvOfNat : ∀ d w e n, natLitSupported env = true →
+    extractBvOfNatFastP prim fuel final limit d w e = .ok (some n) →
+    Red env d e (.app (.app (.const bitVecOfNatName []) (.lit (.natVal w))) (.lit (.natVal n)))
+  extractChar : ∀ d e cp, natLitSupported env = true →
+    extractCharFastP prim fuel final limit d e = .ok (some cp) →
+    isValidCharScalarFO cp = true ∧
+      Red env d e (.app (.const charOfNatName []) (.lit (.natVal cp)))
+  foldCharList : ∀ d e buf, strLitSupported env = true →
+    foldCharListFastP prim fuel final limit d e = .ok (some buf) →
+    ∃ cs : List Char, buf.bytes = cs.flatMap String.utf8EncodeChar ∧ Red env d e (strLitList cs)
+  reducePrimUn1 : ∀ d r a out,
+    isPrimArity1Role prim r = true → (env.find? (.role r)).isSome = true →
+    reducePrimUn1FastP prim fuel final limit d r a = .ok (some out) →
+    Red env d (.app (.const (.role r) []) a) out
+  reducePrimBin2 : ∀ d r a b out,
+    isPrimArity2Role prim r = true → (env.find? (.role r)).isSome = true →
+    reducePrimBin2FastP prim fuel final limit d r a b = .ok (some out) →
+    Red env d (.app (.app (.const (.role r) []) a) b) out
+  reducePrimTri3 : ∀ d r a b c out,
+    isPrimArity3Role prim r = true → (env.find? (.role r)).isSome = true →
+    reducePrimTri3FastP prim fuel final limit d r a b c = .ok (some out) →
+    Red env d (.app (.app (.app (.const (.role r) []) a) b) c) out
+  reducePrim : ∀ d e out, reducePrimFastP prim fuel final limit d e = .ok (some out) → Red env d e out
   iotaRec : ∀ d (h : IotaRecHead md) out,
     env.find? h.recName = some (.recInfo h.cv h.majorIdx h.ruleParams h.rules) →
     h.args.length = h.majorIdx + 1 →
     h.us.length = h.cv.levelParams.length →
-    iotaRecFast fuel final limit d h = .ok (some out) →
+    iotaRecFastP prim fuel final limit d h = .ok (some out) →
     Red env d (Expr.mkAppN (.const h.recName h.us) h.args) out
   majorToCtor : ∀ d recName cv mI rP rules major out,
     env.find? recName = some (.recInfo cv mI rP rules) →
-    majorToCtorFast fuel final limit d rules major = .ok out → Red env d major out
+    majorToCtorFastP prim fuel final limit d rules major = .ok out → Red env d major out
   structEtaCertWith : ∀ d a b tb wtb,
     Infer env .io d b tb → Red env d tb wtb →
-    structEtaCertWithFast fuel final limit d a b wtb = .ok true → DefEq env d a b
+    structEtaCertWithFastP prim fuel final limit d a b wtb = .ok true → DefEq env d a b
   structEtaCertWith_proj : ∀ d a b wtb T us' cvT caps,
     wtb.getAppFn = .const T us' →
     env.find? T = some (.indInfo cvT caps) →
     towerSlotsAll env T caps.etaFields = false →
-    structEtaCertWithFast fuel final limit d a b wtb = .ok true →
+    structEtaCertWithFastP prim fuel final limit d a b wtb = .ok true →
     EtaProjCerts env d T us' wtb.getAppArgs b cvT.levelParams (List.range caps.etaFields)
-  defeqCore : ∀ d pi a b, defeqCoreFast fuel final limit d pi a b = .ok true → DefEq env d a b
-  whnfCore : ∀ d e out, whnfCoreFast fuel final limit d e = .ok out → Red env d e out
-  inferIO : ∀ d e t, inferIOFast fuel final limit d e = .ok t → Infer env .io d e t
-  structUnitCert : ∀ d a b, structUnitCertFast fuel final limit d a b = .ok true → DefEq env d a b
-  proofIrrel : ∀ d a b, proofIrrelFast fuel final limit d a b = .ok true → DefEq env d a b
-  propIrrel : ∀ d a b, propIrrelFast fuel final limit d a b = .ok true → DefEq env d a b
-  stuckIrrel : ∀ d a b, stuckIrrelFast fuel final limit d a b = .ok true → DefEq env d a b
-  defeqStuck : ∀ d a' b', defeqStuckFast fuel final limit d a' b' = .ok true → DefEq env d a' b'
-  whnf : ∀ d e out, whnfFast fuel final limit d e = .ok out → Red env d e out
+  defeqCore : ∀ d pi a b, defeqCoreFastP prim fuel final limit d pi a b = .ok true → DefEq env d a b
+  whnfCore : ∀ d e out, whnfCoreFastP prim fuel final limit d e = .ok out → Red env d e out
+  inferIO : ∀ d e t, inferIOFastP prim fuel final limit d e = .ok t → Infer env .io d e t
+  structUnitCert : ∀ d a b, structUnitCertFastP prim fuel final limit d a b = .ok true → DefEq env d a b
+  proofIrrel : ∀ d a b, proofIrrelFastP prim fuel final limit d a b = .ok true → DefEq env d a b
+  propIrrel : ∀ d a b, propIrrelFastP prim fuel final limit d a b = .ok true → DefEq env d a b
+  stuckIrrel : ∀ d a b, stuckIrrelFastP prim fuel final limit d a b = .ok true → DefEq env d a b
+  defeqStuck : ∀ d a' b', defeqStuckFastP prim fuel final limit d a' b' = .ok true → DefEq env d a' b'
+  whnf : ∀ d e out, whnfFastP prim fuel final limit d e = .ok out → Red env d e out
   iotaCertsSpine : ∀ d lic tySpine subsRev args,
     allBVarClosedFO subsRev = true →
-    iotaCertsSpineFast fuel final limit d lic tySpine subsRev args = .ok true →
+    iotaCertsSpineFastP prim fuel final limit d lic tySpine subsRev args = .ok true →
     Certs env d lic (tySpine.instantiateList subsRev 0) args
   structEtaProjCerts : ∀ d T us' targs b lpsT idxs,
-    structEtaProjCertsFast fuel final limit d T us' targs b lpsT idxs = .ok true →
+    structEtaProjCertsFastP prim fuel final limit d T us' targs b lpsT idxs = .ok true →
     EtaProjCerts env d T us' targs b lpsT idxs
   etaCert : ∀ d ty₁ body₁ m₁ b,
-    etaCertFast fuel final limit d ty₁ body₁ m₁ b = .ok true →
+    etaCertFastP prim fuel final limit d ty₁ body₁ m₁ b = .ok true →
     DefEq env d (.lam ty₁ body₁ m₁) b
-  defEqList : ∀ d as bs, defEqListFast fuel final limit d as bs = .ok true →
+  defEqList : ∀ d as bs, defEqListFastP prim fuel final limit d as bs = .ok true →
     DefEqList env d as bs
-  defeq : ∀ d pi a b, defeqFast fuel final limit d pi a b = .ok true → DefEq env d a b
+  defeq : ∀ d pi a b, defeqFastP prim fuel final limit d pi a b = .ok true → DefEq env d a b
   whnfBetaSpine : ∀ d e subsRev args out,
     allBVarClosedFO subsRev = true →
-    whnfBetaSpineFast fuel final limit d e subsRev args = .ok out →
+    whnfBetaSpineFastP prim fuel final limit d e subsRev args = .ok out →
     Red env d (Expr.mkAppN (e.instantiateList subsRev 0) args) out
   inferIOAppSpine : ∀ d f tySpine subsRev args out,
     allBVarClosedFO subsRev = true →
     Infer env .io d f (tySpine.instantiateList subsRev 0) →
-    inferIOAppSpineFast fuel final limit d tySpine subsRev args = .ok out →
+    inferIOAppSpineFastP prim fuel final limit d tySpine subsRev args = .ok out →
     Infer env .io d (Expr.mkAppN f args) out
   inferIOForallTele : ∀ d e fvsRev u,
     allBVarClosedFO fvsRev = true →
-    inferIOForallTeleFast fuel final limit d e fvsRev = .ok u →
+    inferIOForallTeleFastP prim fuel final limit d e fvsRev = .ok u →
     ∃ sb, Infer env .io d (e.instantiateList fvsRev 0) sb ∧ Red env d sb (.sort u)
   inferIOLamTele : ∀ baseDepth k e fvsRev res,
     fvsRev.length = k →
     IsFvarChain baseDepth fvsRev →
     e.fvarRange ≤ baseDepth →
     e.bvarBound ≤ k →
-    inferIOLamTeleFast fuel final limit baseDepth k e fvsRev = .ok res →
+    inferIOLamTeleFastP prim fuel final limit baseDepth k e fvsRev = .ok res →
     ∃ rawTy, Infer env .io (baseDepth + k) (e.instantiateList fvsRev 0) rawTy ∧
       res = rawTy.abstractRange baseDepth k 0
   defeqTele : ∀ d isForall a b fvsRev,
     allBVarClosedFO fvsRev = true →
-    defeqTeleFast fuel final limit d isForall a b fvsRev = .ok true →
+    defeqTeleFastP prim fuel final limit d isForall a b fvsRev = .ok true →
     DefEq env d (a.instantiateList fvsRev 0) (b.instantiateList fvsRev 0)
 
 /-! ## Step lemmas (one per mutual function) -/
 
 section Steps
 
-variable {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
+variable {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
 
 private theorem step_reduceNat (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d e out, reduceNatFast (fuel + 1) final limit d e = .ok (some out) → Red env d e out := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e out, reduceNatFastP prim (fuel + 1) final limit d e = .ok (some out) → Red env d e out := by
   intro d e out h
-  unfold reduceNatFast at h
+  unfold reduceNatFastP at h
   simp only [rawNatLit?FO_eq, natOpResultFO_eq, keyEqFO_eq, natBeq_eq_beq] at h
   cases hsh : classifyNatRedFO e with
   | none => simp only [hsh] at h; exact nomatch h
+  | prim => simp only [hsh] at h; exact ih.reducePrim d e out h
   | succ arg =>
     simp only [hsh] at h
     have he := classifyNatRedFO_succ hsh; subst he
     by_cases hsup : natLitSupportedIdx final limit = true
     · rw [if_pos hsup] at h
       rw [natLitSupportedIdx_eq hag] at hsup
-      cases hw : whnfFast fuel final limit d arg with
+      cases hw : whnfFastP prim fuel final limit d arg with
       | error _ => simp only [hw] at h; exact nomatch h
       | ok wa =>
         simp only [hw] at h
@@ -2531,7 +2918,7 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
     by_cases hst : natOpStoredIdx final limit natPredName = true
     · rw [if_pos hst] at h
       rw [natOpStoredIdx_eq hag] at hst
-      cases hw : whnfFast fuel final limit d arg with
+      cases hw : whnfFastP prim fuel final limit d arg with
       | error _ => simp only [hw] at h; exact nomatch h
       | ok wa =>
         simp only [hw] at h
@@ -2549,14 +2936,14 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
     · rw [if_pos hbin] at h
       obtain ⟨hmem, hst⟩ := (Bool.and_eq_true _ _).mp hbin
       rw [natOpStoredIdx_eq hag] at hst
-      cases hwa : whnfFast fuel final limit d a with
+      cases hwa : whnfFastP prim fuel final limit d a with
       | error _ => simp only [hwa] at h; exact nomatch h
       | ok wa =>
         simp only [hwa] at h
         cases hra : rawNatLit? wa with
         | some n₁ =>
           simp only [hra] at h
-          cases hwb : whnfFast fuel final limit d arg with
+          cases hwb : whnfFastP prim fuel final limit d arg with
           | error _ => simp only [hwb] at h; exact nomatch h
           | ok wb =>
             simp only [hwb] at h
@@ -2589,13 +2976,921 @@ private theorem step_reduceNat (hag : EnvAgree final limit env)
           · rw [if_neg hadd] at h; exact nomatch h
     · rw [if_neg hbin] at h; exact nomatch h
 
-private theorem step_iotaCertsSpine (ih : CoreFastSound final limit env fuel) :
+private theorem red_rawNatLit {env : Env md} {d : Nat} {w : Expr md} {n : Nat}
+    (hnat : natLitSupported env = true) (hr : rawNatLit? w = some n) :
+    Red env d w (.lit (.natVal n)) := by
+  cases w with
+  | lit l =>
+    cases l with
+    | natVal k => obtain rfl := Option.some.inj hr; exact .refl
+    | strVal _ => exact nomatch hr
+  | const c us =>
+    cases us with
+    | cons _ _ => exact nomatch hr
+    | nil =>
+      unfold rawNatLit? at hr; dsimp only at hr
+      split at hr
+      · rename_i hc; subst hc; obtain rfl := Option.some.inj hr
+        exact .natZeroLit hnat
+      · exact nomatch hr
+  | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+  | proj _ _ _ => exact nomatch hr
+
+private theorem step_extractNat (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e n, natLitSupported env = true →
+      extractNatFastP prim (fuel + 1) final limit d e = .ok (some n) →
+      Red env d e (.lit (.natVal n)) := by
+  intro d e n hnat h
+  unfold extractNatFastP at h
+  simp only [rawNatLit?FO_eq] at h
+  cases hr : rawNatLit? e with
+  | some k =>
+    simp only [hr] at h
+    obtain rfl := Option.some.inj (SilentM.ok.inj h)
+    exact red_rawNatLit hnat hr
+  | none =>
+    simp only [hr] at h
+    cases hw : whnfFastP prim fuel final limit d e with
+    | error _ => simp only [hw] at h; exact nomatch h
+    | ok w =>
+      simp only [hw] at h
+      exact .trans (ih.whnf d e w hw) (red_rawNatLit hnat (SilentM.ok.inj h))
+
+private theorem step_extractInt (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e s, natLitSupported env = true →
+      extractIntFastP prim (fuel + 1) final limit d e = .ok (some s) →
+      Red env d e (intLitExpr s.toInt) := by
+  intro d e s hnat h
+  have hOfNat {x a : Expr md} (hx : Red env d x (.app (.const intOfNatName []) a))
+      (h' : (match extractNatFastP prim fuel final limit d a with
+             | .error _ => .error ()
+             | .ok optN =>
+               match optN with
+               | some n => .ok (some ⟨false, n⟩)
+               | none => .ok none : SilentM md (Option SignedNat)) = .ok (some s)) :
+      Red env d x (intLitExpr s.toInt) := by
+    cases hn : extractNatFastP prim fuel final limit d a with
+    | error _ => simp only [hn] at h'; exact nomatch h'
+    | ok optN =>
+      simp only [hn] at h'
+      cases optN with
+      | none => exact nomatch h'
+      | some n =>
+        obtain rfl := Option.some.inj (SilentM.ok.inj h')
+        rw [SignedNat.toInt_false]
+        exact .trans hx (.appArg (ih.extractNat d a n hnat hn))
+  have hNegSucc {x a : Expr md} (hx : Red env d x (.app (.const intNegSuccName []) a))
+      (h' : (match extractNatFastP prim fuel final limit d a with
+             | .error _ => .error ()
+             | .ok optN =>
+               match optN with
+               | some n => .ok (some ⟨true, n + 1⟩)
+               | none => .ok none : SilentM md (Option SignedNat)) = .ok (some s)) :
+      Red env d x (intLitExpr s.toInt) := by
+    cases hn : extractNatFastP prim fuel final limit d a with
+    | error _ => simp only [hn] at h'; exact nomatch h'
+    | ok optN =>
+      simp only [hn] at h'
+      cases optN with
+      | none => exact nomatch h'
+      | some n =>
+        obtain rfl := Option.some.inj (SilentM.ok.inj h')
+        have hti : (SignedNat.mk true (n + 1)).toInt = Int.negSucc n := rfl
+        rw [hti]
+        exact .trans hx (.appArg (ih.extractNat d a n hnat hn))
+  unfold extractIntFastP at h
+  cases hm : matchIntCtorFO e with
+  | ofNat a =>
+    simp only [hm] at h
+    exact hOfNat (matchIntCtorFO_ofNat hm ▸ .refl) h
+  | negSucc a =>
+    simp only [hm] at h
+    exact hNegSucc (matchIntCtorFO_negSucc hm ▸ .refl) h
+  | none =>
+    simp only [hm] at h
+    cases hw : whnfFastP prim fuel final limit d e with
+    | error _ => simp only [hw] at h; exact nomatch h
+    | ok w =>
+      simp only [hw] at h
+      cases hmw : matchIntCtorFO w with
+      | ofNat a =>
+        simp only [hmw] at h
+        exact hOfNat (matchIntCtorFO_ofNat hmw ▸ ih.whnf d e w hw) h
+      | negSucc a =>
+        simp only [hmw] at h
+        exact hNegSucc (matchIntCtorFO_negSucc hmw ▸ ih.whnf d e w hw) h
+      | none => simp only [hmw] at h; exact nomatch h
+
+private theorem step_extractBvOfNat (hag : EnvAgree final limit env)
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d w e n, natLitSupported env = true →
+      extractBvOfNatFastP prim (fuel + 1) final limit d w e = .ok (some n) →
+      Red env d e (.app (.app (.const bitVecOfNatName []) (.lit (.natVal w))) (.lit (.natVal n))) := by
+  intro d w e n hnat h
+  have hMatch {x : Expr md} {p : BvOfNatParts md}
+      (hx : Red env d x (.app (.app (.const bitVecOfNatName []) p.width) p.val))
+      (h' : (match extractNatFastP prim fuel final limit d p.width with
+             | .error _ => .error ()
+             | .ok optW =>
+               match optW with
+               | some vw =>
+                 if Nat.beq vw w then extractNatFastP prim fuel final limit d p.val
+                 else .ok none
+               | none => .ok none : SilentM md (Option Nat)) = .ok (some n)) :
+      Red env d x (.app (.app (.const bitVecOfNatName []) (.lit (.natVal w))) (.lit (.natVal n))) := by
+    cases hw : extractNatFastP prim fuel final limit d p.width with
+    | error _ => simp only [hw] at h'; exact nomatch h'
+    | ok optW =>
+      simp only [hw] at h'
+      cases optW with
+      | none => exact nomatch h'
+      | some vw =>
+        dsimp only at h'
+        by_cases heq : Nat.beq vw w = true
+        · rw [if_pos heq] at h'
+          obtain rfl : vw = w := Nat.eq_of_beq_eq_true heq
+          exact .trans hx
+            (.trans (.appFn (.appArg (ih.extractNat d p.width vw hnat hw)))
+              (.appArg (ih.extractNat d p.val n hnat h')))
+        · rw [if_neg heq] at h'; exact nomatch h'
+  unfold extractBvOfNatFastP at h
+  cases hm : matchBvOfNatFO e with
+  | some p =>
+    simp only [hm] at h
+    exact hMatch (matchBvOfNatFO_some hm ▸ .refl) h
+  | none =>
+    simp only [hm] at h
+    cases hwc : whnfCoreFastP prim fuel final limit d e with
+    | error _ => simp only [hwc] at h; exact nomatch h
+    | ok w1 =>
+      simp only [hwc] at h
+      cases hmw : matchBvOfNatFO w1 with
+      | some p =>
+        simp only [hmw] at h
+        exact hMatch (matchBvOfNatFO_some hmw ▸ ih.whnfCore d e w1 hwc) h
+      | none =>
+        simp only [hmw] at h
+        rw [unfoldDefinitionIdx_eq hag] at h
+        cases hud : unfoldDefinition env w1 with
+        | none => simp only [hud] at h; exact nomatch h
+        | some w2 =>
+          simp only [hud] at h
+          exact .trans (ih.whnfCore d e w1 hwc)
+            (.trans (.delta hud) (ih.extractBvOfNat d w w2 n hnat h))
+
+private theorem step_extractChar (hag : EnvAgree final limit env)
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e cp, natLitSupported env = true →
+      extractCharFastP prim (fuel + 1) final limit d e = .ok (some cp) →
+      isValidCharScalarFO cp = true ∧
+        Red env d e (.app (.const charOfNatName []) (.lit (.natVal cp))) := by
+  intro d e cp hnat h
+  have hMatch {x a : Expr md} (hx : Red env d x (.app (.const charOfNatName []) a))
+      (h' : (match extractNatFastP prim fuel final limit d a with
+             | .error _ => .error ()
+             | .ok optCp =>
+               match optCp with
+               | some c => if isValidCharScalarFO c then .ok (some c) else .ok none
+               | none => .ok none : SilentM md (Option Nat)) = .ok (some cp)) :
+      isValidCharScalarFO cp = true ∧
+        Red env d x (.app (.const charOfNatName []) (.lit (.natVal cp))) := by
+    cases hn : extractNatFastP prim fuel final limit d a with
+    | error _ => simp only [hn] at h'; exact nomatch h'
+    | ok optCp =>
+      simp only [hn] at h'
+      cases optCp with
+      | none => exact nomatch h'
+      | some c =>
+        dsimp only at h'
+        by_cases hv : isValidCharScalarFO c = true
+        · rw [if_pos hv] at h'
+          obtain rfl := Option.some.inj (SilentM.ok.inj h')
+          exact ⟨hv, .trans hx (.appArg (ih.extractNat d a c hnat hn))⟩
+        · rw [if_neg hv] at h'; exact nomatch h'
+  unfold extractCharFastP at h
+  cases hm : matchCharOfNatFO e with
+  | some a =>
+    simp only [hm] at h
+    exact hMatch (matchCharOfNatFO_some hm ▸ .refl) h
+  | none =>
+    simp only [hm] at h
+    cases hwc : whnfCoreFastP prim fuel final limit d e with
+    | error _ => simp only [hwc] at h; exact nomatch h
+    | ok w1 =>
+      simp only [hwc] at h
+      cases hmw : matchCharOfNatFO w1 with
+      | some a =>
+        simp only [hmw] at h
+        exact hMatch (matchCharOfNatFO_some hmw ▸ ih.whnfCore d e w1 hwc) h
+      | none =>
+        simp only [hmw] at h
+        have hUnfold (hu : (match unfoldDefinitionIdx final limit w1 with
+            | some w2 => extractCharFastP prim fuel final limit d w2
+            | none => .ok none) = .ok (some cp)) :
+            isValidCharScalarFO cp = true ∧
+              Red env d e (.app (.const charOfNatName []) (.lit (.natVal cp))) := by
+          rw [unfoldDefinitionIdx_eq hag] at hu
+          cases hud : unfoldDefinition env w1 with
+          | none => simp only [hud] at hu; exact nomatch hu
+          | some w2 =>
+            simp only [hud] at hu
+            obtain ⟨hv, hr⟩ := ih.extractChar d w2 cp hnat hu
+            exact ⟨hv, .trans (ih.whnfCore d e w1 hwc) (.trans (.delta hud) hr)⟩
+        by_cases hpc : (prim.any && isPrimRedCandidate prim w1) = true
+        · rw [if_pos hpc] at h
+          cases hrp : reducePrimFastP prim fuel final limit d w1 with
+          | error _ => simp only [hrp] at h; exact nomatch h
+          | ok optR =>
+            simp only [hrp] at h
+            cases optR with
+            | some w2 =>
+              obtain ⟨hv, hr⟩ := ih.extractChar d w2 cp hnat h
+              exact ⟨hv, .trans (ih.whnfCore d e w1 hwc) (.trans (ih.reducePrim d w1 w2 hrp) hr)⟩
+            | none => exact hUnfold h
+        · rw [if_neg hpc] at h
+          exact hUnfold h
+
+private theorem step_foldCharList (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e buf, strLitSupported env = true →
+      foldCharListFastP prim (fuel + 1) final limit d e = .ok (some buf) →
+      ∃ cs : List Char, buf.bytes = cs.flatMap String.utf8EncodeChar ∧
+        Red env d e (strLitList cs) := by
+  intro d e buf hstr h
+  have hnat := natLitSupported_of_strLitSupported hstr
+  have hTyRed : ∀ tyE : Expr md,
+      (if isCharConstFO tyE then .ok true
+       else
+         match whnfFastP prim fuel final limit d tyE with
+         | .error _ => .error ()
+         | .ok wTy => .ok (isCharConstFO wTy) : SilentM md Bool) = .ok true →
+      Red env d tyE (.const charName []) := by
+    intro tyE ht
+    by_cases hc : isCharConstFO tyE = true
+    · exact isCharConstFO_eq_true hc ▸ .refl
+    · rw [if_neg hc] at ht
+      cases hw : whnfFastP prim fuel final limit d tyE with
+      | error _ => simp only [hw] at ht; exact nomatch ht
+      | ok wTy =>
+        simp only [hw] at ht
+        exact isCharConstFO_eq_true (SilentM.ok.inj ht) ▸ ih.whnf d tyE wTy hw
+  have hAfterStep : ∀ (st : CharListStep md),
+      (match st with
+       | .none => True
+       | .nil tyE => Red env d e (.app (.const listNilName [.zero]) tyE)
+       | .cons tyE chE tlE =>
+         Red env d e (.app (.app (.app (.const listConsName [.zero]) tyE) chE) tlE)) →
+      (match st with
+       | .none => .ok none
+       | .nil tyE =>
+         let tyOk : SilentM md Bool :=
+           if isCharConstFO tyE then .ok true
+           else
+             match whnfFastP prim fuel final limit d tyE with
+             | .error _ => .error ()
+             | .ok wTy => .ok (isCharConstFO wTy)
+         match tyOk with
+         | .error _ => .error ()
+         | .ok ok =>
+           match ok with
+           | true => .ok (some Utf8Buf.empty)
+           | false => .ok none
+       | .cons tyE chE tlE =>
+         let tyOk : SilentM md Bool :=
+           if isCharConstFO tyE then .ok true
+           else
+             match whnfFastP prim fuel final limit d tyE with
+             | .error _ => .error ()
+             | .ok wTy => .ok (isCharConstFO wTy)
+         match tyOk with
+         | .error _ => .error ()
+         | .ok ok =>
+           match ok with
+           | false => .ok none
+           | true =>
+             match extractCharFastP prim fuel final limit d chE with
+             | .error _ => .error ()
+             | .ok optCp =>
+               match optCp with
+               | none => .ok none
+               | some cp =>
+                 match hcp : isValidCharScalarFO cp with
+                 | false => .ok none
+                 | true =>
+                   match foldCharListFastP prim fuel final limit d tlE with
+                   | .error _ => .error ()
+                   | .ok optTl =>
+                     match optTl with
+                     | none => .ok none
+                     | some tlBuf => .ok (some (Utf8Buf.prependChar cp hcp tlBuf)) :
+        SilentM md (Option Utf8Buf)) = .ok (some buf) →
+      ∃ cs : List Char, buf.bytes = cs.flatMap String.utf8EncodeChar ∧
+        Red env d e (strLitList cs) := by
+    intro st hst h'
+    cases st with
+    | none => exact nomatch h'
+    | nil tyE =>
+      dsimp only at h'
+      cases htok : (if isCharConstFO tyE then SilentM.ok true
+          else match whnfFastP prim fuel final limit d tyE with
+            | .error _ => SilentM.error ()
+            | .ok wTy => SilentM.ok (isCharConstFO wTy) : SilentM md Bool) with
+      | error _ => simp only [htok] at h'; exact nomatch h'
+      | ok ok =>
+        simp only [htok] at h'
+        cases ok with
+        | false => exact nomatch h'
+        | true =>
+          obtain rfl := Option.some.inj (SilentM.ok.inj h')
+          exact ⟨[], rfl, .trans hst (.appArg (hTyRed tyE htok))⟩
+    | cons tyE chE tlE =>
+      dsimp only at h'
+      cases htok : (if isCharConstFO tyE then SilentM.ok true
+          else match whnfFastP prim fuel final limit d tyE with
+            | .error _ => SilentM.error ()
+            | .ok wTy => SilentM.ok (isCharConstFO wTy) : SilentM md Bool) with
+      | error _ => simp only [htok] at h'; exact nomatch h'
+      | ok ok =>
+        simp only [htok] at h'
+        cases ok with
+        | false => exact nomatch h'
+        | true =>
+          cases hch : extractCharFastP prim fuel final limit d chE with
+          | error _ => simp only [hch] at h'; exact nomatch h'
+          | ok optCp =>
+            simp only [hch] at h'
+            cases optCp with
+            | none => exact nomatch h'
+            | some cp =>
+              dsimp only at h'
+              split at h'
+              · exact nomatch h'
+              · rename_i hcp
+                cases htl : foldCharListFastP prim fuel final limit d tlE with
+                | error _ => simp only [htl] at h'; exact nomatch h'
+                | ok optTl =>
+                  simp only [htl] at h'
+                  cases optTl with
+                  | none => exact nomatch h'
+                  | some tlBuf =>
+                    obtain rfl := Option.some.inj (SilentM.ok.inj h')
+                    obtain ⟨_, hredCh⟩ := ih.extractChar d chE cp hnat hch
+                    obtain ⟨cs, htlBytes, hredTl⟩ := ih.foldCharList d tlE tlBuf hstr htl
+                    let ch : Char := Char.ofNatAux cp (isValidCharScalarFO_valid hcp)
+                    have hchNat : ch.toNat = cp := rfl
+                    refine ⟨ch :: cs, ?_, ?_⟩
+                    · change primUtf8EncodePrepend (UInt32.ofNat cp).toNat tlBuf.bytes =
+                        String.utf8EncodeChar ch ++ cs.flatMap String.utf8EncodeChar
+                      rw [uint32_ofNat_toNat_of_valid hcp, ← hchNat,
+                        primUtf8EncodePrepend_char ch tlBuf.bytes, htlBytes]
+                    · have htyR := hTyRed tyE htok
+                      rw [← hchNat] at hredCh
+                      exact .trans hst
+                        (.trans (.appFn (.appFn (.appArg htyR)))
+                          (.trans (.appFn (.appArg hredCh)) (.appArg hredTl)))
+  unfold foldCharListFastP at h
+  cases hm : matchCharListHeadFO e with
+  | nil tyE =>
+    simp only [hm] at h
+    exact hAfterStep (.nil tyE) (matchCharListHeadFO_nil hm ▸ .refl) h
+  | cons tyE chE tlE =>
+    simp only [hm] at h
+    exact hAfterStep (.cons tyE chE tlE) (matchCharListHeadFO_cons hm ▸ .refl) h
+  | none =>
+    simp only [hm] at h
+    cases hw : whnfFastP prim fuel final limit d e with
+    | error _ => simp only [hw] at h; exact nomatch h
+    | ok w =>
+      simp only [hw] at h
+      cases hmw : matchCharListHeadFO w with
+      | none => simp only [hmw] at h; exact nomatch h
+      | nil tyE =>
+        simp only [hmw] at h
+        have hred : Red env d e (.app (.const listNilName [.zero]) tyE) :=
+          matchCharListHeadFO_nil hmw ▸ ih.whnf d e w hw
+        exact hAfterStep (.nil tyE) hred h
+      | cons tyE chE tlE =>
+        simp only [hmw] at h
+        have hred : Red env d e (.app (.app (.app (.const listConsName [.zero]) tyE) chE) tlE) :=
+          matchCharListHeadFO_cons hmw ▸ ih.whnf d e w hw
+        exact hAfterStep (.cons tyE chE tlE) hred h
+
+private theorem step_reducePrimUn1 (hag : EnvAgree final limit env)
+    (hprim : PrimEnableValid prim env) (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d r a out,
+      isPrimArity1Role prim r = true → (env.find? (.role r)).isSome = true →
+      reducePrimUn1FastP prim (fuel + 1) final limit d r a = .ok (some out) →
+      Red env d (.app (.const (.role r) []) a) out := by
+  intro d r a out hrole hfind h
+  unfold reducePrimUn1FastP at h
+  by_cases h1 : roleEqFO r .stringOfList = true
+  · rw [if_pos h1] at h
+    obtain rfl : r = .stringOfList := by rw [roleEqFO_eq, beq_iff_eq] at h1; exact h1
+    by_cases hs : strLitSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      rw [strLitSupportedIdx_eq hag] at hs
+      cases hf : foldCharListFastP prim fuel final limit d a with
+      | error _ => simp only [hf] at h; exact nomatch h
+      | ok optBuf =>
+        simp only [hf] at h
+        cases optBuf with
+        | none => exact nomatch h
+        | some buf =>
+          obtain rfl := Option.some.inj (SilentM.ok.inj h)
+          obtain ⟨cs, hbytes, hredA⟩ := ih.foldCharList d a buf hs hf
+          have hstrEq : buf.toString = String.ofList cs := utf8Buf_toString_of_chars buf cs hbytes
+          have htlEq : buf.toString.toList = cs := by rw [hstrEq, String.toList_ofList]
+          have hctor : strLitToConstructor (md := md) buf.toString =
+              .app (.const stringOfListName []) (strLitList cs) := by
+            rw [strLitToConstructor_eq, htlEq]
+          exact .trans (.appArg hredA) (hctor ▸ .strLitFold hs)
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg h1] at h
+  by_cases h2 : isIntUn1Role r = true
+  · rw [if_pos h2] at h
+    unfold isIntUn1Role at h2
+    unfold intUn1CapOk at h
+    by_cases hneg : roleEqFO r .intNeg = true
+    · rw [if_pos hneg] at h
+      obtain rfl : r = .intNeg := by rw [roleEqFO_eq, beq_iff_eq] at hneg; exact hneg
+      have hInt : IntPrimEqns env := hprim.1 hrole
+      by_cases hs : intCtorsSupportedIdx final limit = true
+      · rw [if_pos hs] at h
+        rw [intCtorsSupportedIdx_eq hag] at hs
+        cases ha : extractIntFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok optA =>
+          simp only [ha] at h
+          cases optA with
+          | none => exact nomatch h
+          | some sa =>
+            change SilentM.ok (some (mkIntExpr (primIntNeg sa))) = .ok (some out) at h
+            obtain rfl := Option.some.inj (SilentM.ok.inj h)
+            rw [mkIntExpr_eq, primIntNeg_toInt]
+            exact .trans (.appArg (ih.extractInt d a sa (natLitSupported_of_intCtorsSupported hs) ha))
+              (hInt.intNeg d sa.toInt hfind)
+      · rw [if_neg hs] at h; exact nomatch h
+    · rw [if_neg hneg] at h
+      have hna : r = .intNatAbs := by
+        simp only [roleEqFO_eq, Bool.or_eq_true, beq_iff_eq] at h2 hneg
+        rcases h2 with rfl | rfl
+        · exact absurd rfl hneg
+        · rfl
+      subst hna
+      have hInt : IntPrimEqns env := hprim.1 hrole
+      by_cases hs : natLitSupportedIdx final limit = true
+      · rw [if_pos hs] at h
+        rw [natLitSupportedIdx_eq hag] at hs
+        cases ha : extractIntFastP prim fuel final limit d a with
+        | error _ => simp only [ha] at h; exact nomatch h
+        | ok optA =>
+          simp only [ha] at h
+          cases optA with
+          | none => exact nomatch h
+          | some sa =>
+            change SilentM.ok (some (.lit (.natVal (primIntNatAbs sa)))) = .ok (some out) at h
+            obtain rfl := Option.some.inj (SilentM.ok.inj h)
+            rw [primIntNatAbs_eq]
+            exact .trans (.appArg (ih.extractInt d a sa hs ha)) (hInt.intNatAbs d sa.toInt hfind)
+      · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg h2] at h
+  by_cases h4 : roleEqFO r .charUtf8Size = true
+  · rw [if_pos h4] at h
+    obtain rfl : r = .charUtf8Size := by rw [roleEqFO_eq, beq_iff_eq] at h4; exact h4
+    have hStr : StrPrimEqns env := hprim.2.2 hrole
+    by_cases hs : natLitSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      rw [natLitSupportedIdx_eq hag] at hs
+      cases ha : extractCharFastP prim fuel final limit d a with
+      | error _ => simp only [ha] at h; exact nomatch h
+      | ok optCp =>
+        simp only [ha] at h
+        cases optCp with
+        | none => exact nomatch h
+        | some cp =>
+          obtain rfl := Option.some.inj (SilentM.ok.inj h)
+          obtain ⟨hcp, hredA⟩ := ih.extractChar d a cp hs ha
+          let ch : Char := Char.ofNatAux cp (isValidCharScalarFO_valid hcp)
+          have hchNat : ch.toNat = cp := rfl
+          rw [← hchNat, primCharUtf8Size_eq ch]
+          rw [← hchNat] at hredA
+          exact .trans (.appArg hredA) (hStr.charUtf8Size d ch hfind)
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg h4] at h
+  by_cases h5 : isStrLitUn1Role r = true
+  · rw [if_pos h5] at h
+    unfold isStrLitUn1Role at h5
+    unfold strLitUn1CapOk at h
+    by_cases hub : roleEqFO r .stringUtf8ByteSize = true
+    · rw [if_pos hub] at h
+      obtain rfl : r = .stringUtf8ByteSize := by rw [roleEqFO_eq, beq_iff_eq] at hub; exact hub
+      have hStr : StrPrimEqns env := hprim.2.2 hrole
+      by_cases hs : natLitSupportedIdx final limit = true
+      · rw [if_pos hs] at h
+        cases hw : whnfFastP prim fuel final limit d a with
+        | error _ => simp only [hw] at h; exact nomatch h
+        | ok wa =>
+          simp only [hw] at h
+          cases hsl : exprAsStrLit? wa with
+          | none => simp only [hsl] at h; exact nomatch h
+          | some s =>
+            simp only [hsl] at h
+            change SilentM.ok (some (.lit (.natVal (primBytesLen s.toByteArray.data.toList)))) = .ok (some out) at h
+            obtain rfl := Option.some.inj (SilentM.ok.inj h)
+            rw [primBytesLen_eq s]
+            exact .trans (.appArg (exprAsStrLit?_eq_some hsl ▸ ih.whnf d a wa hw))
+              (hStr.strUtf8ByteSize d s hfind)
+      · rw [if_neg hs] at h; exact nomatch h
+    rw [if_neg hub] at h
+    by_cases hbk : roleEqFO r .stringBack = true
+    · rw [if_pos hbk] at h
+      obtain rfl : r = .stringBack := by rw [roleEqFO_eq, beq_iff_eq] at hbk; exact hbk
+      have hStr : StrPrimEqns env := hprim.2.2 hrole
+      by_cases hs : strLitSupportedIdx final limit = true
+      · rw [if_pos hs] at h
+        cases hw : whnfFastP prim fuel final limit d a with
+        | error _ => simp only [hw] at h; exact nomatch h
+        | ok wa =>
+          simp only [hw] at h
+          cases hsl : exprAsStrLit? wa with
+          | none => simp only [hsl] at h; exact nomatch h
+          | some s =>
+            simp only [hsl] at h
+            change SilentM.ok (some (.app (.const charOfNatName [])
+              (.lit (.natVal (primUtf8LastChar s.toByteArray.data.toList))))) = .ok (some out) at h
+            obtain rfl := Option.some.inj (SilentM.ok.inj h)
+            rw [primUtf8LastChar_eq s]
+            exact .trans (.appArg (exprAsStrLit?_eq_some hsl ▸ ih.whnf d a wa hw))
+              (hStr.strBack d s hfind)
+      · rw [if_neg hs] at h; exact nomatch h
+    rw [if_neg hbk] at h
+    have hba : r = .stringToByteArray := by
+      simp only [roleEqFO_eq, Bool.or_eq_true, beq_iff_eq] at h5 hub hbk
+      rcases h5 with (rfl | rfl) | rfl
+      · exact absurd rfl hub
+      · exact absurd rfl hbk
+      · rfl
+    subst hba
+    have hStr : StrPrimEqns env := hprim.2.2 hrole
+    by_cases hs : strToBASupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      cases hw : whnfFastP prim fuel final limit d a with
+      | error _ => simp only [hw] at h; exact nomatch h
+      | ok wa =>
+        simp only [hw] at h
+        cases hsl : exprAsStrLit? wa with
+        | none => simp only [hsl] at h; exact nomatch h
+        | some s =>
+          simp only [hsl] at h
+          change SilentM.ok (if primBytesIsEmpty s.toByteArray.data.toList then
+            some (.const byteArrayEmptyName []) else none) = .ok (some out) at h
+          by_cases hemp : primBytesIsEmpty s.toByteArray.data.toList = true
+          · rw [if_pos hemp] at h
+            obtain rfl := Option.some.inj (SilentM.ok.inj h)
+            have hs0 : s = "" := (primBytesIsEmpty_eq s).mp hemp
+            subst hs0
+            exact .trans (.appArg (exprAsStrLit?_eq_some hsl ▸ ih.whnf d a wa hw))
+              (hStr.strToByteArrayEmpty d hfind)
+          · rw [if_neg hemp] at h; exact nomatch h
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg h5] at h; exact nomatch h
+
+private theorem step_reducePrimBin2 (hag : EnvAgree final limit env)
+    (hprim : PrimEnableValid prim env) (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d r a b out,
+      isPrimArity2Role prim r = true → (env.find? (.role r)).isSome = true →
+      reducePrimBin2FastP prim (fuel + 1) final limit d r a b = .ok (some out) →
+      Red env d (.app (.app (.const (.role r) []) a) b) out := by
+  intro d r a b out hrole hfind h
+  unfold reducePrimBin2FastP at h
+  by_cases hg1 : isIntBin2Role r = true
+  · rw [if_pos hg1] at h
+    unfold isIntBin2Role at hg1
+    by_cases hs : intCtorsSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      rw [intCtorsSupportedIdx_eq hag] at hs
+      have hnat := natLitSupported_of_intCtorsSupported hs
+      cases ha : extractIntFastP prim fuel final limit d a with
+      | error _ => simp only [ha] at h; exact nomatch h
+      | ok optA =>
+        simp only [ha] at h
+        cases optA with
+        | none => exact nomatch h
+        | some sa =>
+          cases hb : extractIntFastP prim fuel final limit d b with
+          | error _ => simp only [hb] at h; exact nomatch h
+          | ok optB =>
+            simp only [hb] at h
+            cases optB with
+            | none => exact nomatch h
+            | some sb =>
+              try dsimp only at h
+              unfold evalIntBin2Prim at h
+              have hargs : Red env d (.app (.app (.const (.role r) []) a) b)
+                  (.app (.app (.const (.role r) []) (intLitExpr sa.toInt)) (intLitExpr sb.toInt)) :=
+                .trans (.appFn (.appArg (ih.extractInt d a sa hnat ha)))
+                  (.appArg (ih.extractInt d b sb hnat hb))
+              simp only [roleEqFO_eq, Bool.or_eq_true, beq_iff_eq] at hg1
+              by_cases ha1 : roleEqFO r .intAdd = true
+              · rw [if_pos ha1] at h
+                obtain rfl : r = .intAdd := by rw [roleEqFO_eq, beq_iff_eq] at ha1; exact ha1
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                rw [mkIntExpr_eq, primIntAdd_toInt]
+                exact .trans hargs ((hprim.1 hrole).intAdd d sa.toInt sb.toInt hfind)
+              rw [if_neg ha1] at h
+              by_cases ha2 : roleEqFO r .intSub = true
+              · rw [if_pos ha2] at h
+                obtain rfl : r = .intSub := by rw [roleEqFO_eq, beq_iff_eq] at ha2; exact ha2
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                rw [mkIntExpr_eq, primIntSub_toInt]
+                exact .trans hargs ((hprim.1 hrole).intSub d sa.toInt sb.toInt hfind)
+              rw [if_neg ha2] at h
+              by_cases ha3 : roleEqFO r .intMul = true
+              · rw [if_pos ha3] at h
+                obtain rfl : r = .intMul := by rw [roleEqFO_eq, beq_iff_eq] at ha3; exact ha3
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                rw [mkIntExpr_eq, primIntMul_toInt]
+                exact .trans hargs ((hprim.1 hrole).intMul d sa.toInt sb.toInt hfind)
+              rw [if_neg ha3] at h
+              by_cases ha4 : roleEqFO r .intEdiv = true
+              · rw [if_pos ha4] at h
+                obtain rfl : r = .intEdiv := by rw [roleEqFO_eq, beq_iff_eq] at ha4; exact ha4
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                rw [mkIntExpr_eq, primIntEdiv_toInt]
+                exact .trans hargs ((hprim.1 hrole).intEdiv d sa.toInt sb.toInt hfind)
+              rw [if_neg ha4] at h
+              have hr5 : r = .intEmod := by
+                simp only [roleEqFO_eq, beq_iff_eq] at ha1 ha2 ha3 ha4
+                rcases hg1 with (((rfl | rfl) | rfl) | rfl) | rfl
+                · exact absurd rfl ha1
+                · exact absurd rfl ha2
+                · exact absurd rfl ha3
+                · exact absurd rfl ha4
+                · rfl
+              subst hr5
+              obtain rfl := Option.some.inj (SilentM.ok.inj h)
+              rw [mkIntExpr_eq, primIntEmod_toInt]
+              exact .trans hargs ((hprim.1 hrole).intEmod d sa.toInt sb.toInt hfind)
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg hg1] at h
+  by_cases hg2 : isIntNatRole r = true
+  · rw [if_pos hg2] at h
+    unfold isIntNatRole at hg2
+    by_cases hs : intCtorsSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      rw [intCtorsSupportedIdx_eq hag] at hs
+      have hnat := natLitSupported_of_intCtorsSupported hs
+      cases ha : extractIntFastP prim fuel final limit d a with
+      | error _ => simp only [ha] at h; exact nomatch h
+      | ok optA =>
+        simp only [ha] at h
+        cases optA with
+        | none => exact nomatch h
+        | some sa =>
+          cases hb : extractNatFastP prim fuel final limit d b with
+          | error _ => simp only [hb] at h; exact nomatch h
+          | ok optN =>
+            simp only [hb] at h
+            cases optN with
+            | none => exact nomatch h
+            | some n =>
+              try dsimp only at h
+              unfold evalIntNatPrim at h
+              have hargs : Red env d (.app (.app (.const (.role r) []) a) b)
+                  (.app (.app (.const (.role r) []) (intLitExpr sa.toInt)) (.lit (.natVal n))) :=
+                .trans (.appFn (.appArg (ih.extractInt d a sa hnat ha)))
+                  (.appArg (ih.extractNat d b n hnat hb))
+              simp only [roleEqFO_eq, Bool.or_eq_true, beq_iff_eq] at hg2
+              by_cases hb1 : roleEqFO r .intPow = true
+              · rw [if_pos hb1] at h
+                obtain rfl : r = .intPow := by rw [roleEqFO_eq, beq_iff_eq] at hb1; exact hb1
+                by_cases hcap : Nat.ble n primCapMax = true
+                · rw [if_pos hcap] at h
+                  obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                  rw [mkIntExpr_eq, primIntPow_toInt]
+                  exact .trans hargs
+                    ((hprim.1 hrole).intPow d sa.toInt n (Nat.le_of_ble_eq_true hcap) hfind)
+                · rw [if_neg hcap] at h; exact nomatch h
+              rw [if_neg hb1] at h
+              by_cases hb2 : roleEqFO r .intBmod = true
+              · rw [if_pos hb2] at h
+                obtain rfl : r = .intBmod := by rw [roleEqFO_eq, beq_iff_eq] at hb2; exact hb2
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                rw [mkIntExpr_eq, primIntBmod_toInt]
+                exact .trans hargs ((hprim.1 hrole).intBmod d sa.toInt n hfind)
+              rw [if_neg hb2] at h
+              have hr3 : r = .intBdiv := by
+                simp only [roleEqFO_eq, beq_iff_eq] at hb1 hb2
+                rcases hg2 with (rfl | rfl) | rfl
+                · exact absurd rfl hb1
+                · exact absurd rfl hb2
+                · rfl
+              subst hr3
+              obtain rfl := Option.some.inj (SilentM.ok.inj h)
+              rw [mkIntExpr_eq, primIntBdiv_toInt]
+              exact .trans hargs ((hprim.1 hrole).intBdiv d sa.toInt n hfind)
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg hg2] at h
+  by_cases hg3 : roleEqFO r .bitVecToNat = true
+  · rw [if_pos hg3] at h
+    obtain rfl : r = .bitVecToNat := by rw [roleEqFO_eq, beq_iff_eq] at hg3; exact hg3
+    have hBv : BitVecPrimEqns env := hprim.2.1 hrole
+    by_cases hs : natLitSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      rw [natLitSupportedIdx_eq hag] at hs
+      cases ha : extractNatFastP prim fuel final limit d a with
+      | error _ => simp only [ha] at h; exact nomatch h
+      | ok optW =>
+        simp only [ha] at h
+        cases optW with
+        | none => exact nomatch h
+        | some w =>
+          dsimp only at h
+          by_cases hcap : Nat.ble w primCapMax = true
+          · rw [if_pos hcap] at h
+            cases hb : extractBvOfNatFastP prim fuel final limit d w b with
+            | error _ => simp only [hb] at h; exact nomatch h
+            | ok optN =>
+              simp only [hb] at h
+              cases optN with
+              | none => exact nomatch h
+              | some n =>
+                obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                rw [primBitVecToNat_eq]
+                exact .trans (.appFn (.appArg (ih.extractNat d a w hs ha)))
+                  (.trans (.appArg (ih.extractBvOfNat d w b n hs hb))
+                    (hBv.bitVecToNat d w n (Nat.le_of_ble_eq_true hcap) hfind))
+          · rw [if_neg hcap] at h; exact nomatch h
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg hg3] at h
+  by_cases hg4 : isStrLitBin2Role r = true
+  · rw [if_pos hg4] at h
+    unfold isStrLitBin2Role at hg4
+    unfold strLitBin2CapOk at h
+    by_cases hdeq : roleEqFO r .stringDecEq = true
+    · rw [if_pos hdeq] at h
+      obtain rfl : r = .stringDecEq := by rw [roleEqFO_eq, beq_iff_eq] at hdeq; exact hdeq
+      have hStr : StrPrimEqns env := hprim.2.2 hrole
+      by_cases hs : strDecEqSupportedIdx final limit = true
+      · rw [if_pos hs] at h
+        cases hwa : whnfFastP prim fuel final limit d a with
+        | error _ => simp only [hwa] at h; exact nomatch h
+        | ok wa =>
+          simp only [hwa] at h
+          cases hs1 : exprAsStrLit? wa with
+          | none => simp only [hs1] at h; exact nomatch h
+          | some s₁ =>
+            simp only [hs1] at h
+            cases hwb : whnfFastP prim fuel final limit d b with
+            | error _ => simp only [hwb] at h; exact nomatch h
+            | ok wb =>
+              simp only [hwb] at h
+              cases hs2 : exprAsStrLit? wb with
+              | none => simp only [hs2] at h; exact nomatch h
+              | some s₂ =>
+                simp only [hs2] at h
+                change SilentM.ok (if primBytesEq s₁.toByteArray.data.toList s₂.toByteArray.data.toList then
+                  some (mkStrDecEqReflExpr s₁) else none) = .ok (some out) at h
+                by_cases heq : primBytesEq s₁.toByteArray.data.toList s₂.toByteArray.data.toList = true
+                · rw [if_pos heq] at h
+                  obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                  have hsEq : s₁ = s₂ := beq_iff_eq.mp (primBytesEq_eq s₁ s₂ ▸ heq)
+                  subst hsEq
+                  exact .trans (.appFn (.appArg (exprAsStrLit?_eq_some hs1 ▸ ih.whnf d a wa hwa)))
+                    (.trans (.appArg (exprAsStrLit?_eq_some hs2 ▸ ih.whnf d b wb hwb))
+                      (hStr.strDecEqRefl d s₁ hfind))
+                · rw [if_neg heq] at h; exact nomatch h
+      · rw [if_neg hs] at h; exact nomatch h
+    rw [if_neg hdeq] at h
+    have happ : r = .stringAppend := by
+      simp only [roleEqFO_eq, Bool.or_eq_true, beq_iff_eq] at hg4 hdeq
+      rcases hg4 with rfl | rfl
+      · exact absurd rfl hdeq
+      · rfl
+    subst happ
+    have hStr : StrPrimEqns env := hprim.2.2 hrole
+    by_cases hs : strLitSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      cases hwa : whnfFastP prim fuel final limit d a with
+      | error _ => simp only [hwa] at h; exact nomatch h
+      | ok wa =>
+        simp only [hwa] at h
+        cases hs1 : exprAsStrLit? wa with
+        | none => simp only [hs1] at h; exact nomatch h
+        | some s₁ =>
+          simp only [hs1] at h
+          cases hwb : whnfFastP prim fuel final limit d b with
+          | error _ => simp only [hwb] at h; exact nomatch h
+          | ok wb =>
+            simp only [hwb] at h
+            cases hs2 : exprAsStrLit? wb with
+            | none => simp only [hs2] at h; exact nomatch h
+            | some s₂ =>
+              simp only [hs2] at h
+              change SilentM.ok (some (.lit (.strVal (primStringAppend s₁ s₂)))) = .ok (some out) at h
+              obtain rfl := Option.some.inj (SilentM.ok.inj h)
+              rw [primStringAppend_eq s₁ s₂]
+              exact .trans (.appFn (.appArg (exprAsStrLit?_eq_some hs1 ▸ ih.whnf d a wa hwa)))
+                (.trans (.appArg (exprAsStrLit?_eq_some hs2 ▸ ih.whnf d b wb hwb))
+                  (hStr.strAppend d s₁ s₂ hfind))
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg hg4] at h; exact nomatch h
+
+private theorem step_reducePrimTri3 (hag : EnvAgree final limit env)
+    (hprim : PrimEnableValid prim env) (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d r a b c out,
+      isPrimArity3Role prim r = true → (env.find? (.role r)).isSome = true →
+      reducePrimTri3FastP prim (fuel + 1) final limit d r a b c = .ok (some out) →
+      Red env d (.app (.app (.app (.const (.role r) []) a) b) c) out := by
+  intro d r a b c out hrole hfind h
+  unfold reducePrimTri3FastP at h
+  by_cases hg : roleEqFO r .bitVecUlt = true
+  · rw [if_pos hg] at h
+    obtain rfl : r = .bitVecUlt := by rw [roleEqFO_eq, beq_iff_eq] at hg; exact hg
+    have hBv : BitVecPrimEqns env := hprim.2.1 hrole
+    by_cases hs : (natLitSupportedIdx final limit && boolCtorsSupportedIdx final limit) = true
+    · rw [if_pos hs] at h
+      have hnat : natLitSupported env = true := by
+        rw [← natLitSupportedIdx_eq hag]; exact (Bool.and_eq_true _ _ |>.mp hs).1
+      cases ha : extractNatFastP prim fuel final limit d a with
+      | error _ => simp only [ha] at h; exact nomatch h
+      | ok optW =>
+        simp only [ha] at h
+        cases optW with
+        | none => exact nomatch h
+        | some w =>
+          dsimp only at h
+          by_cases hcap : Nat.ble w primCapMax = true
+          · rw [if_pos hcap] at h
+            cases hb : extractBvOfNatFastP prim fuel final limit d w b with
+            | error _ => simp only [hb] at h; exact nomatch h
+            | ok optL =>
+              simp only [hb] at h
+              cases optL with
+              | none => exact nomatch h
+              | some l =>
+                cases hc : extractBvOfNatFastP prim fuel final limit d w c with
+                | error _ => simp only [hc] at h; exact nomatch h
+                | ok optR =>
+                  simp only [hc] at h
+                  cases optR with
+                  | none => exact nomatch h
+                  | some rVal =>
+                    obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                    have hif : (if primBitVecUlt w l rVal then (boolTrueName : Key md) else boolFalseName) =
+                        (if l % 2 ^ w < rVal % 2 ^ w then boolTrueName else boolFalseName) := by
+                      rw [primBitVecUlt_eq w l rVal]
+                      by_cases hlt : l % 2 ^ w < rVal % 2 ^ w
+                      · rw [if_pos (decide_eq_true hlt), if_pos hlt]
+                      · rw [if_neg (by rw [decide_eq_false hlt]; decide), if_neg hlt]
+                    rw [hif]
+                    exact .trans (.appFn (.appFn (.appArg (ih.extractNat d a w hnat ha))))
+                      (.trans (.appFn (.appArg (ih.extractBvOfNat d w b l hnat hb)))
+                        (.trans (.appArg (ih.extractBvOfNat d w c rVal hnat hc))
+                          (hBv.bitVecUlt d w l rVal (Nat.le_of_ble_eq_true hcap) hfind)))
+          · rw [if_neg hcap] at h; exact nomatch h
+    · rw [if_neg hs] at h; exact nomatch h
+  rw [if_neg hg] at h; exact nomatch h
+
+private theorem step_reducePrim (hag : EnvAgree final limit env)
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e out, reducePrimFastP prim (fuel + 1) final limit d e = .ok (some out) →
+      Red env d e out := by
+  intro d e out h
+  unfold reducePrimFastP at h
+  cases hcl : classifyPrimRedFO prim e with
+  | none => simp only [hcl] at h; exact nomatch h
+  | un1 r a =>
+    simp only [hcl] at h
+    obtain ⟨rfl, hrole⟩ := classifyPrimRedFO_un1 hcl
+    by_cases hf : (indexedFind? final limit (.role r)).isSome = true
+    · rw [if_pos hf] at h
+      rw [hag (.role r)] at hf
+      exact ih.reducePrimUn1 d r a out hrole hf h
+    · rw [if_neg hf] at h; exact nomatch h
+  | bin2 r a b =>
+    simp only [hcl] at h
+    obtain ⟨rfl, hrole⟩ := classifyPrimRedFO_bin2 hcl
+    by_cases hf : (indexedFind? final limit (.role r)).isSome = true
+    · rw [if_pos hf] at h
+      rw [hag (.role r)] at hf
+      exact ih.reducePrimBin2 d r a b out hrole hf h
+    · rw [if_neg hf] at h; exact nomatch h
+  | tri3 r a b c =>
+    simp only [hcl] at h
+    obtain ⟨rfl, hrole⟩ := classifyPrimRedFO_tri3 hcl
+    by_cases hf : (indexedFind? final limit (.role r)).isSome = true
+    · rw [if_pos hf] at h
+      rw [hag (.role r)] at hf
+      exact ih.reducePrimTri3 d r a b c out hrole hf h
+    · rw [if_neg hf] at h; exact nomatch h
+
+private theorem step_iotaCertsSpine (ih : CoreFastSound prim final limit env fuel) :
     ∀ d lic tySpine subsRev args,
       allBVarClosedFO subsRev = true →
-      iotaCertsSpineFast (fuel + 1) final limit d lic tySpine subsRev args = .ok true →
+      iotaCertsSpineFastP prim (fuel + 1) final limit d lic tySpine subsRev args = .ok true →
       Certs env d lic (tySpine.instantiateList subsRev 0) args := by
   intro d lic tySpine subsRev args hsubs h
-  unfold iotaCertsSpineFast at h
+  unfold iotaCertsSpineFastP at h
   cases args with
   | nil => exact .nil
   | cons arg rest =>
@@ -2617,12 +3912,12 @@ private theorem step_iotaCertsSpine (ih : CoreFastSound final limit env fuel) :
           rw [Expr.instantiateList]
           exact .skip hlic hnev hnext
         · rw [if_neg hsk] at h
-          cases hta : inferIOFast fuel final limit d arg with
+          cases hta : inferIOFastP prim fuel final limit d arg with
           | error _ => simp only [hta] at h; exact nomatch h
           | ok ta =>
             simp only [hta] at h
             rw [instantiateListClosedFO_eq p.ty subsRev hsubs 0] at h
-            cases hde : defeqFast fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
+            cases hde : defeqFastP prim fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
             | error _ => simp only [hde] at h; exact nomatch h
             | ok b =>
               simp only [hde] at h
@@ -2635,11 +3930,11 @@ private theorem step_iotaCertsSpine (ih : CoreFastSound final limit env fuel) :
                 exact .cert (ih.inferIO d arg ta hta) (ih.defeq d true ta _ hde) hnext
       · rw [if_neg hbb] at h; exact nomatch h
 
-private theorem step_defEqList (ih : CoreFastSound final limit env fuel) :
-    ∀ d as bs, defEqListFast (fuel + 1) final limit d as bs = .ok true →
+private theorem step_defEqList (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d as bs, defEqListFastP prim (fuel + 1) final limit d as bs = .ok true →
       DefEqList env d as bs := by
   intro d as bs h
-  unfold defEqListFast at h
+  unfold defEqListFastP at h
   cases as with
   | nil =>
     cases bs with
@@ -2650,7 +3945,7 @@ private theorem step_defEqList (ih : CoreFastSound final limit env fuel) :
     | nil => exact nomatch h
     | cons b bs' =>
       dsimp only at h
-      cases h1 : defeqFast fuel final limit d true a b with
+      cases h1 : defeqFastP prim fuel final limit d true a b with
       | error _ => simp only [h1] at h; exact nomatch h
       | ok ok1 =>
         simp only [h1] at h
@@ -2659,26 +3954,26 @@ private theorem step_defEqList (ih : CoreFastSound final limit env fuel) :
         | true => exact .cons (ih.defeq d true a b h1) (ih.defEqList d as' bs' h)
 
 private theorem step_proofIrrel (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d a b, proofIrrelFast (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d a b, proofIrrelFastP prim (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
   intro d a b h
-  unfold proofIrrelFast at h
-  cases hta : inferIOFast fuel final limit d a with
+  unfold proofIrrelFastP at h
+  cases hta : inferIOFastP prim fuel final limit d a with
   | error _ => simp only [hta] at h; exact nomatch h
   | ok ta =>
     simp only [hta] at h
-    cases hwta : whnfFast fuel final limit d ta with
+    cases hwta : whnfFastP prim fuel final limit d ta with
     | error _ => simp only [hwta] at h; exact nomatch h
     | ok wta =>
       simp only [hwta] at h
       by_cases hu : isUnitLikeTyIdx final limit wta = true
       · rw [if_pos hu] at h
         rw [isUnitLikeTyIdx_eq hag] at hu
-        cases htb : inferIOFast fuel final limit d b with
+        cases htb : inferIOFastP prim fuel final limit d b with
         | error _ => simp only [htb] at h; exact nomatch h
         | ok tb =>
           simp only [htb] at h
-          cases hwtb : whnfFast fuel final limit d tb with
+          cases hwtb : whnfFastP prim fuel final limit d tb with
           | error _ => simp only [hwtb] at h; exact nomatch h
           | ok wtb =>
             simp only [hwtb] at h
@@ -2687,11 +3982,11 @@ private theorem step_proofIrrel (hag : EnvAgree final limit env)
             exact .unitLike (ih.inferIO d a ta hta) (ih.whnf d ta wta hwta) hu
               (ih.inferIO d b tb htb) (ih.whnf d tb wtb hwtb) hub
       · rw [if_neg hu] at h
-        cases htta : inferIOFast fuel final limit d ta with
+        cases htta : inferIOFastP prim fuel final limit d ta with
         | error _ => simp only [htta] at h; exact nomatch h
         | ok tta =>
           simp only [htta] at h
-          cases hwa : whnfFast fuel final limit d tta with
+          cases hwa : whnfFastP prim fuel final limit d tta with
           | error _ => simp only [hwa] at h; exact nomatch h
           | ok wa =>
             simp only [hwa] at h
@@ -2702,15 +3997,15 @@ private theorem step_proofIrrel (hag : EnvAgree final limit env)
               have hwaS := exprAsSort?_eq_some hsa; subst hwaS
               by_cases hokA : Level.isAlwaysZero uT = true
               · rw [if_pos hokA] at h
-                cases htb : inferIOFast fuel final limit d b with
+                cases htb : inferIOFastP prim fuel final limit d b with
                 | error _ => simp only [htb] at h; exact nomatch h
                 | ok tb =>
                   simp only [htb] at h
-                  cases httb : inferIOFast fuel final limit d tb with
+                  cases httb : inferIOFastP prim fuel final limit d tb with
                   | error _ => simp only [httb] at h; exact nomatch h
                   | ok ttb =>
                     simp only [httb] at h
-                    cases hwb : whnfFast fuel final limit d ttb with
+                    cases hwb : whnfFastP prim fuel final limit d ttb with
                     | error _ => simp only [hwb] at h; exact nomatch h
                     | ok wb =>
                       simp only [hwb] at h
@@ -2728,10 +4023,10 @@ private theorem step_proofIrrel (hag : EnvAgree final limit env)
               · rw [if_neg hokA] at h; exact nomatch h
 
 private theorem step_propIrrel (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d a b, propIrrelFast (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d a b, propIrrelFastP prim (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
   intro d a b h
-  unfold propIrrelFast at h
+  unfold propIrrelFastP at h
   cases hp : proofFastPairIdx final limit a b with
   | no => rw [hp] at h; exact nomatch h
   | yes =>
@@ -2739,15 +4034,15 @@ private theorem step_propIrrel (hag : EnvAgree final limit env)
     exact .proofFast ha hb
   | slow =>
     rw [hp] at h; dsimp only at h
-    cases hta : inferIOFast fuel final limit d a with
+    cases hta : inferIOFastP prim fuel final limit d a with
     | error _ => simp only [hta] at h; exact nomatch h
     | ok ta =>
       simp only [hta] at h
-      cases htta : inferIOFast fuel final limit d ta with
+      cases htta : inferIOFastP prim fuel final limit d ta with
       | error _ => simp only [htta] at h; exact nomatch h
       | ok tta =>
         simp only [htta] at h
-        cases hwa : whnfFast fuel final limit d tta with
+        cases hwa : whnfFastP prim fuel final limit d tta with
         | error _ => simp only [hwa] at h; exact nomatch h
         | ok wa =>
           simp only [hwa] at h
@@ -2758,15 +4053,15 @@ private theorem step_propIrrel (hag : EnvAgree final limit env)
             have hwaS := exprAsSort?_eq_some hsa; subst hwaS
             by_cases hokA : Level.isAlwaysZero uT = true
             · rw [if_pos hokA] at h
-              cases htb : inferIOFast fuel final limit d b with
+              cases htb : inferIOFastP prim fuel final limit d b with
               | error _ => simp only [htb] at h; exact nomatch h
               | ok tb =>
                 simp only [htb] at h
-                cases httb : inferIOFast fuel final limit d tb with
+                cases httb : inferIOFastP prim fuel final limit d tb with
                 | error _ => simp only [httb] at h; exact nomatch h
                 | ok ttb =>
                   simp only [httb] at h
-                  cases hwb : whnfFast fuel final limit d ttb with
+                  cases hwb : whnfFastP prim fuel final limit d ttb with
                   | error _ => simp only [hwb] at h; exact nomatch h
                   | ok wb =>
                     simp only [hwb] at h
@@ -2784,12 +4079,12 @@ private theorem step_propIrrel (hag : EnvAgree final limit env)
             · rw [if_neg hokA] at h; exact nomatch h
 
 private theorem step_structEtaProjCerts (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
+    (ih : CoreFastSound prim final limit env fuel) :
     ∀ d T us' targs b lpsT idxs,
-      structEtaProjCertsFast (fuel + 1) final limit d T us' targs b lpsT idxs = .ok true →
+      structEtaProjCertsFastP prim (fuel + 1) final limit d T us' targs b lpsT idxs = .ok true →
       EtaProjCerts env d T us' targs b lpsT idxs := by
   intro d T us' targs b lpsT idxs h
-  unfold structEtaProjCertsFast at h
+  unfold structEtaProjCertsFastP at h
   simp only [natListEqFO_eq, stripPisFO_eq, exprInstLevelParamsFO_eq] at h
   cases idxs with
   | nil => exact .nil
@@ -2809,7 +4104,7 @@ private theorem step_structEtaProjCerts (hag : EnvAgree final limit env)
             (rp.cv.type.stripPis (targs.length + 1)).isSome) = true
         · rw [if_pos hcond] at h
           obtain ⟨hlp, hsp⟩ := Bool.and_eq_true _ _ |>.mp hcond
-          cases hic : iotaCertsSpineFast fuel final limit d false
+          cases hic : iotaCertsSpineFastP prim fuel final limit d false
               (rp.cv.type.instantiateLevelParams rp.cv.levelParams us') [] (targs ++ [b]) with
           | error _ => simp only [hic] at h; exact nomatch h
           | ok ok1 =>
@@ -2824,9 +4119,9 @@ private theorem step_structEtaProjCerts (hag : EnvAgree final limit env)
         · rw [if_neg hcond] at h; exact nomatch h
 
 private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel)
+    (ih : CoreFastSound prim final limit env fuel)
     {d : Nat} {a b wtb : Expr md}
-    (h : structEtaCertWithFast (fuel + 1) final limit d a b wtb = .ok true) :
+    (h : structEtaCertWithFastP prim (fuel + 1) final limit d a b wtb = .ok true) :
     ∃ c us cvc cnP cnF T us' cvT caps,
       a.getAppFn = .const c us ∧
       env.find? c = some (.ctorInfo cvc cnP cnF) ∧
@@ -2847,7 +4142,7 @@ private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
       DefEqList env d (a.getAppArgs.take caps.etaParams) wtb.getAppArgs ∧
       DefEqList env d (a.getAppArgs.drop caps.etaParams)
         (etaProjs env T us' wtb.getAppArgs b caps.etaFields) := by
-  unfold structEtaCertWithFast at h
+  unfold structEtaCertWithFastP at h
   cases hhd : structEtaHeadIdx final limit a wtb with
   | none => simp only [hhd] at h; exact nomatch h
   | some hd =>
@@ -2862,7 +4157,7 @@ private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
       cases bok with
       | false => exact nomatch h
       | true =>
-        cases hic : iotaCertsSpineFast fuel final limit d false
+        cases hic : iotaCertsSpineFastP prim fuel final limit d false
             (hd.cvT.type.instantiateLevelParams hd.cvT.levelParams hd.us') [] wtb.getAppArgs with
         | error _ => simp only [hic] at h; exact nomatch h
         | ok okic =>
@@ -2874,14 +4169,14 @@ private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
                 (towerSlotsAll env hd.T hd.caps.etaFields = false →
                   EtaProjCerts env d hd.T hd.us' wtb.getAppArgs b hd.cvT.levelParams
                     (List.range hd.caps.etaFields)) ∧
-                (match defEqListFast fuel final limit d
+                (match defEqListFastP prim fuel final limit d
                     (a.getAppArgs.take hd.caps.etaParams) wtb.getAppArgs with
                  | .error _ => .error ()
                  | .ok okd =>
                    match okd with
                    | false => .ok false
                    | true =>
-                     defEqListFast fuel final limit d
+                     defEqListFastP prim fuel final limit d
                        (a.getAppArgs.drop hd.caps.etaParams)
                        (etaProjs env hd.T hd.us' wtb.getAppArgs b hd.caps.etaFields) :
                    SilentM md Bool) = .ok true := by
@@ -2889,7 +4184,7 @@ private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
               · rw [if_pos hts] at h
                 exact ⟨fun hf => absurd hts (by rw [hf]; decide), h⟩
               · rw [if_neg hts] at h
-                cases hp : structEtaProjCertsFast fuel final limit d hd.T hd.us'
+                cases hp : structEtaProjCertsFastP prim fuel final limit d hd.T hd.us'
                     wtb.getAppArgs b hd.cvT.levelParams (List.range hd.caps.etaFields) with
                 | error _ => simp only [hp] at h; exact nomatch h
                 | ok okp =>
@@ -2900,7 +4195,7 @@ private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
                     exact ⟨fun _ => ih.structEtaProjCerts d hd.T hd.us' wtb.getAppArgs b
                       hd.cvT.levelParams (List.range hd.caps.etaFields) hp, h⟩
             obtain ⟨hprojC, hrest⟩ := hproj
-            cases hdp : defEqListFast fuel final limit d
+            cases hdp : defEqListFastP prim fuel final limit d
                 (a.getAppArgs.take hd.caps.etaParams) wtb.getAppArgs with
             | error _ => simp only [hdp] at hrest; exact nomatch hrest
             | ok okp =>
@@ -2918,15 +4213,15 @@ private theorem step_structEtaCertWith_both (hag : EnvAgree final limit env)
                   ih.defEqList d _ _ hdp, ih.defEqList d _ _ hrest⟩
 
 private theorem step_structUnitCert (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d a b, structUnitCertFast (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d a b, structUnitCertFastP prim (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
   intro d a b h
-  unfold structUnitCertFast at h
-  cases hta : inferIOFast fuel final limit d a with
+  unfold structUnitCertFastP at h
+  cases hta : inferIOFastP prim fuel final limit d a with
   | error _ => simp only [hta] at h; exact nomatch h
   | ok ta =>
     simp only [hta] at h
-    cases hwta : whnfFast fuel final limit d ta with
+    cases hwta : whnfFastP prim fuel final limit d ta with
     | error _ => simp only [hwta] at h; exact nomatch h
     | ok wta =>
       simp only [hwta] at h
@@ -2937,15 +4232,15 @@ private theorem step_structUnitCert (hag : EnvAgree final limit env)
         obtain ⟨T, caps, hfn, hfT, hwArgs, hul, hrT, hlen, husl⟩ :=
           structUnitHeadIdx_spec hag hhd
         rw [hwArgs] at h
-        cases htb : inferIOFast fuel final limit d b with
+        cases htb : inferIOFastP prim fuel final limit d b with
         | error _ => simp only [htb] at h; exact nomatch h
         | ok tb =>
           simp only [htb] at h
-          cases hwtb : whnfFast fuel final limit d tb with
+          cases hwtb : whnfFastP prim fuel final limit d tb with
           | error _ => simp only [hwtb] at h; exact nomatch h
           | ok wtb =>
             simp only [hwtb] at h
-            cases hde : defeqFast fuel final limit d true wta wtb with
+            cases hde : defeqFastP prim fuel final limit d true wta wtb with
             | error _ => simp only [hde] at h; exact nomatch h
             | ok okd =>
               simp only [hde] at h
@@ -2959,18 +4254,18 @@ private theorem step_structUnitCert (hag : EnvAgree final limit env)
                   (ih.inferIO d b tb htb) (ih.whnf d tb wtb hwtb)
                   (ih.defeq d true wta wtb hde) hcerts
 
-private theorem step_etaCert (ih : CoreFastSound final limit env fuel) :
+private theorem step_etaCert (ih : CoreFastSound prim final limit env fuel) :
     ∀ d ty₁ body₁ m₁ b,
-      etaCertFast (fuel + 1) final limit d ty₁ body₁ m₁ b = .ok true →
+      etaCertFastP prim (fuel + 1) final limit d ty₁ body₁ m₁ b = .ok true →
       DefEq env d (.lam ty₁ body₁ m₁) b := by
   intro d ty₁ body₁ m₁ b h
-  unfold etaCertFast at h
+  unfold etaCertFastP at h
   simp only [pwEqFO_eq, instantiate1FO_eq] at h
-  cases htb : inferIOFast fuel final limit d b with
+  cases htb : inferIOFastP prim fuel final limit d b with
   | error _ => simp only [htb] at h; exact nomatch h
   | ok tb =>
     simp only [htb] at h
-    cases hwtb : whnfFast fuel final limit d tb with
+    cases hwtb : whnfFastP prim fuel final limit d tb with
     | error _ => simp only [hwtb] at h; exact nomatch h
     | ok wtb =>
       simp only [hwtb] at h
@@ -2979,14 +4274,14 @@ private theorem step_etaCert (ih : CoreFastSound final limit env fuel) :
       | some p =>
         simp only [hp] at h
         have hw := exprAsForall?_eq_some hp; subst hw
-        cases hty : defeqFast fuel final limit d true p.ty ty₁ with
+        cases hty : defeqFastP prim fuel final limit d true p.ty ty₁ with
         | error _ => simp only [hty] at h; exact nomatch h
         | ok ok1 =>
           simp only [hty] at h
           cases ok1 with
           | false => exact nomatch h
           | true =>
-            cases hbd : defeqFast fuel final limit (d + 1) true
+            cases hbd : defeqFastP prim fuel final limit (d + 1) true
                 (body₁.instantiate1 (.fvar d ty₁)) (.app b (.fvar d ty₁)) with
             | error _ => simp only [hbd] at h; exact nomatch h
             | ok ok2 =>
@@ -3000,21 +4295,21 @@ private theorem step_etaCert (ih : CoreFastSound final limit env fuel) :
                     (ih.defeq d true p.ty ty₁ hty) (ih.defeq (d + 1) true _ _ hbd) (eq_of_beq hpw)
                 · rw [if_neg hpw] at h; exact nomatch h
 
-private theorem step_stuckIrrel (ih : CoreFastSound final limit env fuel) :
-    ∀ d a b, stuckIrrelFast (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
+private theorem step_stuckIrrel (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d a b, stuckIrrelFastP prim (fuel + 1) final limit d a b = .ok true → DefEq env d a b := by
   intro d a b h
-  unfold stuckIrrelFast at h
+  unfold stuckIrrelFastP at h
   dsimp only at h
   have hTail :
-      (match structUnitCertFast fuel final limit d a b with
+      (match structUnitCertFastP prim fuel final limit d a b with
        | .error _ => .error ()
        | .ok okU =>
          match okU with
          | true => .ok true
-         | false => proofIrrelFast fuel final limit d a b : SilentM md Bool) = .ok true →
+         | false => proofIrrelFastP prim fuel final limit d a b : SilentM md Bool) = .ok true →
       DefEq env d a b := by
     intro ht
-    cases h3 : structUnitCertFast fuel final limit d a b with
+    cases h3 : structUnitCertFastP prim fuel final limit d a b with
     | error _ => simp only [h3] at ht; exact nomatch ht
     | ok ok3 =>
       simp only [h3] at ht
@@ -3023,37 +4318,37 @@ private theorem step_stuckIrrel (ih : CoreFastSound final limit env fuel) :
       | false => exact ih.proofIrrel d a b ht
   have hAfterL :
       (match (if etaCtorShapeIdx final limit b then
-          match inferIOFast fuel final limit d a with
+          match inferIOFastP prim fuel final limit d a with
           | .error _ => .error ()
           | .ok ta =>
-            match whnfFast fuel final limit d ta with
+            match whnfFastP prim fuel final limit d ta with
             | .error _ => .error ()
-            | .ok wta => structEtaCertWithFast fuel final limit d b a wta
+            | .ok wta => structEtaCertWithFastP prim fuel final limit d b a wta
           else .ok false : SilentM md Bool) with
        | .error _ => .error ()
        | .ok okR =>
          match okR with
          | true => .ok true
          | false =>
-           match structUnitCertFast fuel final limit d a b with
+           match structUnitCertFastP prim fuel final limit d a b with
            | .error _ => .error ()
            | .ok okU =>
              match okU with
              | true => .ok true
-             | false => proofIrrelFast fuel final limit d a b : SilentM md Bool) = .ok true →
+             | false => proofIrrelFastP prim fuel final limit d a b : SilentM md Bool) = .ok true →
       DefEq env d a b := by
     intro hR
     by_cases hsh : etaCtorShapeIdx final limit b = true
     · rw [if_pos hsh] at hR
-      cases hta : inferIOFast fuel final limit d a with
+      cases hta : inferIOFastP prim fuel final limit d a with
       | error _ => simp only [hta] at hR; exact nomatch hR
       | ok ta =>
         simp only [hta] at hR
-        cases hwta : whnfFast fuel final limit d ta with
+        cases hwta : whnfFastP prim fuel final limit d ta with
         | error _ => simp only [hwta] at hR; exact nomatch hR
         | ok wta =>
           simp only [hwta] at hR
-          cases hse : structEtaCertWithFast fuel final limit d b a wta with
+          cases hse : structEtaCertWithFastP prim fuel final limit d b a wta with
           | error _ => simp only [hse] at hR; exact nomatch hR
           | ok okR =>
             simp only [hse] at hR
@@ -3066,15 +4361,15 @@ private theorem step_stuckIrrel (ih : CoreFastSound final limit env fuel) :
       exact hTail hR
   by_cases hsh : etaCtorShapeIdx final limit a = true
   · rw [if_pos hsh] at h
-    cases htb : inferIOFast fuel final limit d b with
+    cases htb : inferIOFastP prim fuel final limit d b with
     | error _ => simp only [htb] at h; exact nomatch h
     | ok tb =>
       simp only [htb] at h
-      cases hwtb : whnfFast fuel final limit d tb with
+      cases hwtb : whnfFastP prim fuel final limit d tb with
       | error _ => simp only [hwtb] at h; exact nomatch h
       | ok wtb =>
         simp only [hwtb] at h
-        cases hse : structEtaCertWithFast fuel final limit d a b wtb with
+        cases hse : structEtaCertWithFastP prim fuel final limit d a b wtb with
         | error _ => simp only [hse] at h; exact nomatch h
         | ok okL =>
           simp only [hse] at h
@@ -3087,13 +4382,13 @@ private theorem step_stuckIrrel (ih : CoreFastSound final limit env fuel) :
     exact hAfterL h
 
 private theorem step_majorToCtor (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
+    (ih : CoreFastSound prim final limit env fuel) :
     ∀ d recName cv mI rP rules major out,
       env.find? recName = some (.recInfo cv mI rP rules) →
-      majorToCtorFast (fuel + 1) final limit d rules major = .ok out →
+      majorToCtorFastP prim (fuel + 1) final limit d rules major = .ok out →
       Red env d major out := by
   intro d recName cv mI rP rules major out hrec h
-  unfold majorToCtorFast at h
+  unfold majorToCtorFastP at h
   simp only [keyEqFO_eq, natBeq_eq_beq, capsNeverZeroFO_eq, exprInstLevelParamsFO_eq,
     collectAppSpineAcc_nil_fn, collectAppSpineAcc_nil_args, looseBVarsBoundedFO_eq] at h
   cases hpl : rescuePlanIdx final limit rules major with
@@ -3101,11 +4396,11 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
   | k rl cvj cnP T =>
     simp only [hpl] at h
     obtain ⟨cnF, tus, cvT, caps, rfl, hk, hfc, hpi, hfT⟩ := rescuePlanIdx_k hag hpl
-    cases htm : inferIOFast fuel final limit d major with
+    cases htm : inferIOFastP prim fuel final limit d major with
     | error _ => simp only [htm] at h; exact nomatch h
     | ok tm =>
       simp only [htm] at h
-      cases hwtm : whnfFast fuel final limit d tm with
+      cases hwtm : whnfFastP prim fuel final limit d tm with
       | error _ => simp only [hwtm] at h; exact nomatch h
       | ok tmaj =>
         simp only [hwtm] at h
@@ -3140,7 +4435,7 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                   hconst | ⟨a, ha, hla⟩
                 · simp only [Expr.fvarLeaves, List.not_mem_nil] at hconst
                 · exact exprListFvarLeavesSubFO_sound major hlv0 a ha l hla
-              cases hic : iotaCertsSpineFast fuel final limit d false
+              cases hic : iotaCertsSpineFastP prim fuel final limit d false
                   (cvj.type.instantiateLevelParams cvj.levelParams hd.levels) []
                   (tmaj.getAppArgs.take cnP) with
               | error _ => simp only [hic] at h; exact nomatch h
@@ -3149,18 +4444,18 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                 cases okic with
                 | false => obtain rfl := SilentM.ok.inj h; exact .refl
                 | true =>
-                  cases htf : inferIOFast fuel final limit d fab with
+                  cases htf : inferIOFastP prim fuel final limit d fab with
                   | error _ => simp only [htf] at h; exact nomatch h
                   | ok tf =>
                     simp only [htf] at h
-                    cases hde : defeqFast fuel final limit d true tmaj tf with
+                    cases hde : defeqFastP prim fuel final limit d true tmaj tf with
                     | error _ => simp only [hde] at h; exact nomatch h
                     | ok okde =>
                       simp only [hde] at h
                       cases okde with
                       | false => obtain rfl := SilentM.ok.inj h; exact .refl
                       | true =>
-                        cases hpi' : proofIrrelFast fuel final limit d fab major with
+                        cases hpi' : proofIrrelFastP prim fuel final limit d fab major with
                         | error _ => simp only [hpi'] at h; exact nomatch h
                         | ok okpi =>
                           simp only [hpi'] at h
@@ -3182,11 +4477,11 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
   | eta rl cvj T cvT caps =>
     simp only [hpl] at h
     obtain ⟨cnP, cnF, tus, rfl, heta, hfc, hpi, hfT⟩ := rescuePlanIdx_eta hag hpl
-    cases htm : inferIOFast fuel final limit d major with
+    cases htm : inferIOFastP prim fuel final limit d major with
     | error _ => simp only [htm] at h; exact nomatch h
     | ok tm =>
       simp only [htm] at h
-      cases hwtm : whnfFast fuel final limit d tm with
+      cases hwtm : whnfFastP prim fuel final limit d tm with
       | error _ => simp only [hwtm] at h; exact nomatch h
       | ok tmaj =>
         simp only [hwtm] at h
@@ -3224,7 +4519,7 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                   hconst | ⟨a, ha, hla⟩
                 · simp only [Expr.fvarLeaves, List.not_mem_nil] at hconst
                 · exact fvarLeaves_etaFabArgsE hlv0 a ha l hla
-              cases hic : iotaCertsSpineFast fuel final limit d false
+              cases hic : iotaCertsSpineFastP prim fuel final limit d false
                   (cvj.type.instantiateLevelParams cvj.levelParams hd.levels) [] fabArgs with
               | error _ => simp only [hic] at h; exact nomatch h
               | ok okic =>
@@ -3234,7 +4529,7 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                 | true =>
                   have hcerts := ih.iotaCertsSpine d false _ [] fabArgs rfl hic
                   rw [Expr.instantiateList_nil] at hcerts
-                  cases hse : structEtaCertWithFast fuel final limit d fab major tmaj with
+                  cases hse : structEtaCertWithFastP prim fuel final limit d fab major tmaj with
                   | error _ => simp only [hse] at h; exact nomatch h
                   | ok okse =>
                     simp only [hse] at h
@@ -3257,7 +4552,7 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                       by_cases hz : (caps.etaFields == 0) = true
                       · rw [if_pos hz] at h
                         have hz0 : caps.etaFields = 0 := eq_of_beq hz
-                        cases hpi' : proofIrrelFast fuel final limit d fab major with
+                        cases hpi' : proofIrrelFastP prim fuel final limit d fab major with
                         | error _ => simp only [hpi'] at h; exact nomatch h
                         | ok okpi =>
                           simp only [hpi'] at h
@@ -3278,11 +4573,11 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
   | andR rl cvj cnP =>
     simp only [hpl] at h
     obtain ⟨cnF, tus, cvT, caps, rfl, hfc, hpi, hfT⟩ := rescuePlanIdx_andR hag hpl
-    cases htm : inferIOFast fuel final limit d major with
+    cases htm : inferIOFastP prim fuel final limit d major with
     | error _ => simp only [htm] at h; exact nomatch h
     | ok tm =>
       simp only [htm] at h
-      cases hwtm : whnfFast fuel final limit d tm with
+      cases hwtm : whnfFastP prim fuel final limit d tm with
       | error _ => simp only [hwtm] at h; exact nomatch h
       | ok tmaj =>
         simp only [hwtm] at h
@@ -3325,7 +4620,7 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                   · exact exprListFvarLeavesSubFO_sound major hlv0 a h1 l hla
                   · simp only [List.mem_cons, List.not_mem_nil, or_false] at h2
                     rcases h2 with rfl | rfl <;> (simp only [Expr.fvarLeaves] at hla; exact hla)
-              cases hic : iotaCertsSpineFast fuel final limit d false
+              cases hic : iotaCertsSpineFastP prim fuel final limit d false
                   (cvj.type.instantiateLevelParams cvj.levelParams hd.levels) [] fabArgs with
               | error _ => simp only [hic] at h; exact nomatch h
               | ok okic =>
@@ -3335,18 +4630,18 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
                 | true =>
                   have hcerts := ih.iotaCertsSpine d false _ [] fabArgs rfl hic
                   rw [Expr.instantiateList_nil] at hcerts
-                  cases htf : inferIOFast fuel final limit d fab with
+                  cases htf : inferIOFastP prim fuel final limit d fab with
                   | error _ => simp only [htf] at h; exact nomatch h
                   | ok tf =>
                     simp only [htf] at h
-                    cases hde : defeqFast fuel final limit d true tmaj tf with
+                    cases hde : defeqFastP prim fuel final limit d true tmaj tf with
                     | error _ => simp only [hde] at h; exact nomatch h
                     | ok okde =>
                       simp only [hde] at h
                       cases okde with
                       | false => obtain rfl := SilentM.ok.inj h; exact .refl
                       | true =>
-                        cases hpi' : proofIrrelFast fuel final limit d fab major with
+                        cases hpi' : proofIrrelFastP prim fuel final limit d fab major with
                         | error _ => simp only [hpi'] at h; exact nomatch h
                         | ok okpi =>
                           simp only [hpi'] at h
@@ -3369,12 +4664,12 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
           · rw [if_neg hc3] at h; obtain rfl := SilentM.ok.inj h; exact .refl
 
 private theorem step_iotaRec (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
+    (ih : CoreFastSound prim final limit env fuel) :
     ∀ d (hd : IotaRecHead md) out,
       env.find? hd.recName = some (.recInfo hd.cv hd.majorIdx hd.ruleParams hd.rules) →
       hd.args.length = hd.majorIdx + 1 →
       hd.us.length = hd.cv.levelParams.length →
-      iotaRecFast (fuel + 1) final limit d hd = .ok (some out) →
+      iotaRecFastP prim (fuel + 1) final limit d hd = .ok (some out) →
       Red env d (Expr.mkAppN (.const hd.recName hd.us) hd.args) out := by
   intro d hd out hfc halen husl h
   let e : Expr md := Expr.mkAppN (.const hd.recName hd.us) hd.args
@@ -3383,7 +4678,7 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
   have hargs : e.getAppArgs = hd.args := hga.2
   have halenE : e.getAppArgs.length = hd.majorIdx + 1 := by rw [hargs]; exact halen
   change Red env d e out
-  unfold iotaRecFast at h
+  unfold iotaRecFastP at h
   simp only [natBeq_eq_beq, recRuleKFO_eq, strLitToConstructorFO_eq, recRuleFireIsInertFO_eq,
     recFireComparandsFO_eq, exprInstLevelParamsFO_eq, piResidualFO_eq] at h
   split at h
@@ -3404,7 +4699,7 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
             exact ⟨.refl, hmr0⟩
           | none =>
             simp only [hmr0] at hph
-            cases hm1 : majorToCtorFast fuel final limit d hd.rules (hd.args.getD hd.majorIdx (.bvar 0)) with
+            cases hm1 : majorToCtorFastP prim fuel final limit d hd.rules (hd.args.getD hd.majorIdx (.bvar 0)) with
             | error _ => simp only [hm1] at hph; exact nomatch hph
             | ok majorK =>
               simp only [hm1] at hph
@@ -3428,7 +4723,7 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
               exact ⟨natAddSuccStepIdx_sound hag hns0, hmr0⟩
           | none =>
             simp only [hns0] at hph
-            cases hw0 : whnfFast fuel final limit d (hd.args.getD hd.majorIdx (.bvar 0)) with
+            cases hw0 : whnfFastP prim fuel final limit d (hd.args.getD hd.majorIdx (.bvar 0)) with
             | error _ => simp only [hw0] at hph; exact nomatch hph
             | ok major₀ =>
               simp only [hw0] at hph
@@ -3451,13 +4746,24 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
                     | strExpand s =>
                       simp only [hcl] at hlitM
                       have hm0 := classifyLitFO_str hcl
+                      unfold strLitWhnfStepIdx at hlitM
                       by_cases hs : strLitSupportedIdx final limit = true
                       · rw [if_pos hs] at hlitM
+                        simp only [strLitToConstructorFO_eq] at hlitM
                         rw [strLitSupportedIdx_eq hag] at hs
-                        exact hm0 ▸ .strLitWhnf hs (ih.whnf d _ major₁ hlitM)
+                        cases hud : unfoldDefinitionIdx final limit (strLitToConstructor s) with
+                        | none =>
+                          simp only [hud] at hlitM
+                          obtain rfl := SilentM.ok.inj hlitM
+                          exact hm0 ▸ .strLit hs
+                        | some eStr' =>
+                          simp only [hud] at hlitM
+                          rw [unfoldDefinitionIdx_eq hag] at hud
+                          exact hm0 ▸ .strLitWhnf hs (.trans (.delta hud) (ih.whnf d eStr' major₁ hlitM))
                       · rw [if_neg hs] at hlitM
+                        dsimp only at hlitM
                         obtain rfl := SilentM.ok.inj hlitM
-                        exact .refl
+                        rw [hm0]; exact .refl
                     | natCtor n =>
                       simp only [hcl] at hlitM
                       obtain rfl := SilentM.ok.inj hlitM
@@ -3474,7 +4780,7 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
                     exact ⟨.trans (ih.whnf d _ major₀ hw0) hred1, hmr1⟩
                   | none =>
                     simp only [hmr1] at hph
-                    cases hm2 : majorToCtorFast fuel final limit d hd.rules major₁ with
+                    cases hm2 : majorToCtorFastP prim fuel final limit d hd.rules major₁ with
                     | error _ => simp only [hm2] at hph; exact nomatch hph
                     | ok major =>
                       simp only [hm2] at hph
@@ -3614,16 +4920,16 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
                       exact .trans hiota (iotaApplyRhsFO_red _ _)
 
 private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d e out, whnfCoreFast (fuel + 1) final limit d e = .ok out → Red env d e out := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e out, whnfCoreFastP prim (fuel + 1) final limit d e = .ok out → Red env d e out := by
   intro d e out h
-  unfold whnfCoreFast at h
+  unfold whnfCoreFastP at h
   simp only [natBeq_eq_beq, hasFvarFO_eq, strLitToConstructorFO_eq, keyEqFO_eq,
     exprInstLevelParamsFO_eq, collectAppSpineAcc_nil_fn, collectAppSpineAcc_nil_args,
     collectAppSpineAcc_singleton_fn, collectAppSpineAcc_singleton_args] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
-        match whnfCoreFast fuel final limit (clampDepthFO d e₀) e₀ with
+        match whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
         | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
         | .error _ => .error ()
       else kCont) = .ok out)
@@ -3631,7 +4937,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
     by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
     · rw [if_pos hreb] at hk
       obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-      cases h0 : whnfCoreFast fuel final limit (clampDepthFO d e₀) e₀ with
+      cases h0 : whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
       | error _ => simp only [h0] at hk; exact nomatch hk
       | ok r0 =>
         simp only [h0] at hk
@@ -3691,7 +4997,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
         have hfc' : env.find? hd.recName = some (.recInfo hd.cv hd.majorIdx hd.ruleParams hd.rules) := by
           rw [hrn]; exact hfc
         have husl' : hd.us.length = hd.cv.levelParams.length := by rw [hus]; exact husl
-        cases hiota : iotaRecFast fuel final limit d hd with
+        cases hiota : iotaRecFastP prim fuel final limit d hd with
         | error _ => simp only [hiota] at h; exact nomatch h
         | ok opt =>
           simp only [hiota] at h
@@ -3719,7 +5025,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
       simp only [hfn] at h
       have hmk : Expr.mkAppN (.proj sn i pe) (Expr.app f a).getAppArgs = .app f a := by
         rw [← hfn]; exact Expr.mkAppN_getApp' (.app f a)
-      cases hwc : whnfCoreFast fuel final limit d (.proj sn i pe) with
+      cases hwc : whnfCoreFastP prim fuel final limit d (.proj sn i pe) with
       | error _ => simp only [hwc] at h; exact nomatch h
       | ok fn' =>
         simp only [hwc] at h
@@ -3764,7 +5070,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
             have hfc' : env.find? hd.recName = some (.recInfo hd.cv hd.majorIdx hd.ruleParams hd.rules) := by
               rw [hrn]; exact hfc
             have husl' : hd.us.length = hd.cv.levelParams.length := by rw [hus]; exact husl
-            cases hiota : iotaRecFast fuel final limit d hd with
+            cases hiota : iotaRecFastP prim fuel final limit d hd with
             | error _ => simp only [hiota] at h; exact nomatch h
             | ok opt =>
               simp only [hiota] at h
@@ -3795,7 +5101,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
   | proj sn i pe =>
     dsimp only at h
     refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
-    cases hpe : whnfFast fuel final limit d pe with
+    cases hpe : whnfFastP prim fuel final limit d pe with
     | error _ => simp only [hpe] at h; exact nomatch h
     | ok e₀ =>
       simp only [hpe] at h
@@ -3822,7 +5128,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
                        else
                          let ctorTyInst := cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels
                          if slotsNeverFO ctorTyInst ctorArity then .ok true
-                         else iotaCertsSpineFast fuel final limit d true ctorTyInst [] e'.getAppArgs
+                         else iotaCertsSpineFastP prim fuel final limit d true ctorTyInst [] e'.getAppArgs
                      match okicStep with
                      | .error _ => .error ()
                      | .ok okic =>
@@ -3830,7 +5136,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
                        | true =>
                          let projOut := e'.getAppArgs.getD (entry.numParams + i) (.bvar 0)
                          if exprNeedsWhnfCoreFO projOut then
-                           whnfCoreFast fuel final limit d projOut
+                           whnfCoreFastP prim fuel final limit d projOut
                          else .ok projOut
                        | false => .ok (.proj sn i e₀)
                else .ok (.proj sn i e₀) : SilentM md (Expr md)) = .ok out →
@@ -3867,7 +5173,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
                   cases hic : (if slotsNeverFO cp.cv.type (entry.numParams + entry.numFields) then .ok true
                       else if slotsNeverFO (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
                           (entry.numParams + entry.numFields) then .ok true
-                      else iotaCertsSpineFast fuel final limit d true
+                      else iotaCertsSpineFastP prim fuel final limit d true
                           (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels) []
                           e'.getAppArgs : SilentM md Bool) with
                   | error _ => simp only [hic] at h; exact nomatch h
@@ -3901,22 +5207,36 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
       | some s =>
         simp only [hsl] at h
         have he0 := exprAsStrLit?_eq_some hsl
+        unfold strLitWhnfStepIdx at h
         by_cases hs : strLitSupportedIdx final limit = true
         · rw [if_pos hs] at h
-          cases hws : whnfFast fuel final limit d (strLitToConstructor s) with
-          | error _ => simp only [hws] at h; exact nomatch h
-          | ok e' =>
-            simp only [hws] at h
+          simp only [strLitToConstructorFO_eq] at h
+          cases hud : unfoldDefinitionIdx final limit (strLitToConstructor s) with
+          | none =>
+            simp only [hud] at h
             rw [strLitSupportedIdx_eq hag] at hs
-            exact hAfterLit e' (.trans (ih.whnf d pe e₀ hpe) (he0 ▸ .strLitWhnf hs (ih.whnf d _ e' hws))) h
+            exact hAfterLit (strLitToConstructor s)
+              (.trans (ih.whnf d pe e₀ hpe) (he0 ▸ .strLit hs)) h
+          | some eStr' =>
+            simp only [hud] at h
+            cases hws : whnfFastP prim fuel final limit d eStr' with
+            | error _ => simp only [hws] at h; exact nomatch h
+            | ok e' =>
+              simp only [hws] at h
+              rw [strLitSupportedIdx_eq hag] at hs
+              rw [unfoldDefinitionIdx_eq hag] at hud
+              exact hAfterLit e'
+                (.trans (ih.whnf d pe e₀ hpe)
+                  (he0 ▸ .strLitWhnf hs (.trans (.delta hud) (ih.whnf d eStr' e' hws)))) h
         · rw [if_neg hs] at h
-          exact hAfterLit e₀ (ih.whnf d pe e₀ hpe) h
+          dsimp only at h
+          exact hAfterLit (.lit (.strVal s)) (by rw [← he0]; exact ih.whnf d pe e₀ hpe) h
 
 private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d e out, whnfFast (fuel + 1) final limit d e = .ok out → Red env d e out := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e out, whnfFastP prim (fuel + 1) final limit d e = .ok out → Red env d e out := by
   intro d e out h
-  unfold whnfFast at h
+  unfold whnfFastP at h
   simp only [natBeq_eq_beq, hasFvarFO_eq] at h
   cases hk : classifyWhnfKind e with
   | val => simp only [hk] at h; obtain rfl := SilentM.ok.inj h; exact .refl
@@ -3926,7 +5246,7 @@ private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed en
     have hfv : e.hasFvar = false := classifyWhnfKind_const hk
     by_cases hnz : (!(d == 0)) = true
     · rw [if_pos hnz] at h
-      cases h0 : whnfFast fuel final limit 0 e with
+      cases h0 : whnfFastP prim fuel final limit 0 e with
       | error _ => simp only [h0] at h; exact nomatch h
       | ok r0 =>
         simp only [h0] at h
@@ -3951,7 +5271,7 @@ private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed en
     by_cases hreb : Nat.blt (clampDepthFO d e) d = true
     · rw [if_pos hreb] at h
       obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-      cases h0 : whnfFast fuel final limit (clampDepthFO d e) e with
+      cases h0 : whnfFastP prim fuel final limit (clampDepthFO d e) e with
       | error _ => simp only [h0] at h; exact nomatch h
       | ok r0 =>
         simp only [h0] at h
@@ -3962,27 +5282,31 @@ private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed en
             (fvarsLtDeep_of_fvarBoundDeepLeFO hrz) (ih.whnf _ e r0 h0)
         · rw [if_neg hrz] at h; exact nomatch h
     · rw [if_neg hreb] at h
-      cases hwc : whnfCoreFast fuel final limit d e with
+      cases hwc : whnfCoreFastP prim fuel final limit d e with
       | error _ => simp only [hwc] at h; exact nomatch h
       | ok e₁ =>
         simp only [hwc] at h
-        cases hnat : (if isNatRedCandidate e₁ then reduceNatFast fuel final limit d e₁ else .ok none) with
+        cases hnat : (if isNativeRedCandidate e₁ then
+            reduceNatFastP prim fuel final limit d e₁
+          else .ok none) with
         | error _ => simp only [hnat] at h; exact nomatch h
         | ok res =>
           simp only [hnat] at h
           cases res with
           | some e₂ =>
             dsimp only at h
-            by_cases hcand : isNatRedCandidate e₁ = true
-            · rw [if_pos hcand] at hnat
-              by_cases hlit : exprIsLitFO e₂ = true
-              · rw [if_pos hlit] at h
-                obtain rfl := SilentM.ok.inj h
-                exact .trans (ih.whnfCore d e e₁ hwc) (ih.reduceNat d e₁ e₂ hnat)
-              · rw [if_neg hlit] at h
-                exact .trans (ih.whnfCore d e e₁ hwc)
-                  (.trans (ih.reduceNat d e₁ e₂ hnat) (ih.whnf d e₂ out h))
-            · rw [if_neg hcand] at hnat; exact nomatch hnat
+            have hred12 : Red env d e₁ e₂ := by
+              by_cases hcand : isNativeRedCandidate e₁ = true
+              · rw [if_pos hcand] at hnat
+                exact ih.reduceNat d e₁ e₂ hnat
+              · rw [if_neg hcand] at hnat; exact nomatch hnat
+            by_cases hlit : exprIsLitFO e₂ = true
+            · rw [if_pos hlit] at h
+              obtain rfl := SilentM.ok.inj h
+              exact .trans (ih.whnfCore d e e₁ hwc) hred12
+            · rw [if_neg hlit] at h
+              exact .trans (ih.whnfCore d e e₁ hwc)
+                (.trans hred12 (ih.whnf d e₂ out h))
           | none =>
             rw [unfoldDefinitionIdx_eq hag] at h
             cases hud : unfoldDefinition env e₁ with
@@ -3993,10 +5317,10 @@ private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed en
                 (.trans (.delta hud) (ih.whnf d e₂ out h))
 
 private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d e t, inferIOFast (fuel + 1) final limit d e = .ok t → Infer env .io d e t := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e t, inferIOFastP prim (fuel + 1) final limit d e = .ok t → Infer env .io d e t := by
   intro d e t h
-  unfold inferIOFast at h
+  unfold inferIOFastP at h
   simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
     exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange,
     exprInstLevelParamsFO_eq, pwEqFO_eq, keyEqFO_eq, instantiate1FO_eq, abstract1FO_eq,
@@ -4004,7 +5328,7 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
     collectAppSpineAcc_singleton_fn, collectAppSpineAcc_singleton_args] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
-        match inferIOFast fuel final limit (clampDepthFO d e₀) e₀ with
+        match inferIOFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
         | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
         | .error _ => .error ()
       else kCont) = .ok t)
@@ -4012,7 +5336,7 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
     by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
     · rw [if_pos hreb] at hk
       obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-      cases h0 : inferIOFast fuel final limit (clampDepthFO d e₀) e₀ with
+      cases h0 : inferIOFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
       | error _ => simp only [h0] at hk; exact nomatch hk
       | ok r0 =>
         simp only [h0] at hk
@@ -4066,11 +5390,11 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
   | forallE ty body mb =>
     dsimp only at h
     refine hrebStep (e₀ := .forallE ty body mb) h fun h => ?_
-    cases hty : inferIOFast fuel final limit d ty with
+    cases hty : inferIOFastP prim fuel final limit d ty with
     | error _ => simp only [hty] at h; exact nomatch h
     | ok sty =>
       simp only [hty] at h
-      cases hwty : whnfFast fuel final limit d sty with
+      cases hwty : whnfFastP prim fuel final limit d sty with
       | error _ => simp only [hwty] at h; exact nomatch h
       | ok wty =>
         simp only [hwty] at h
@@ -4079,7 +5403,7 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
         | some u =>
           simp only [hsu] at h
           have hw := exprAsSort?_eq_some hsu; subst hw
-          cases hb : inferIOForallTeleFast fuel final limit (d + 1) body [.fvar d ty] with
+          cases hb : inferIOForallTeleFastP prim fuel final limit (d + 1) body [.fvar d ty] with
           | error _ => simp only [hb] at h; exact nomatch h
           | ok v =>
             simp only [hb] at h
@@ -4105,7 +5429,7 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
       subst ht
       exact hinf
     · rw [if_neg htele] at h
-      cases hb : inferIOFast fuel final limit (d + 1) (body.instantiate1 (.fvar d ty) 0) with
+      cases hb : inferIOFastP prim fuel final limit (d + 1) (body.instantiate1 (.fvar d ty) 0) with
       | error _ => simp only [hb] at h; exact nomatch h
       | ok bt =>
         simp only [hb] at h
@@ -4124,11 +5448,11 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
           · rw [if_neg hpw] at h; exact nomatch h
         | none =>
           simp only [hlpw] at h
-          cases hbtt : inferIOFast fuel final limit (d + 1) bt with
+          cases hbtt : inferIOFastP prim fuel final limit (d + 1) bt with
           | error _ => simp only [hbtt] at h; exact nomatch h
           | ok btt =>
             simp only [hbtt] at h
-            cases hwb : whnfFast fuel final limit (d + 1) btt with
+            cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
             | error _ => simp only [hwb] at h; exact nomatch h
             | ok wb =>
               simp only [hwb] at h
@@ -4150,7 +5474,7 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
   | app f a =>
     dsimp only at h
     refine hrebStep (e₀ := .app f a) h fun h => ?_
-    cases hf : inferIOFast fuel final limit d (Expr.app f a).getAppFn with
+    cases hf : inferIOFastP prim fuel final limit d (Expr.app f a).getAppFn with
     | error _ => simp only [hf] at h; exact nomatch h
     | ok tf =>
       simp only [hf] at h
@@ -4161,11 +5485,11 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
   | proj sn i pe =>
     dsimp only at h
     refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
-    cases hpe : inferIOFast fuel final limit d pe with
+    cases hpe : inferIOFastP prim fuel final limit d pe with
     | error _ => simp only [hpe] at h; exact nomatch h
     | ok tpe =>
       simp only [hpe] at h
-      cases hw : whnfFast fuel final limit d tpe with
+      cases hw : whnfFastP prim fuel final limit d tpe with
       | error _ => simp only [hw] at h; exact nomatch h
       | ok te =>
         simp only [hw] at h
@@ -4194,10 +5518,10 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
   | letE _ _ _ _ | bvar _ => exact nomatch h
 
 private theorem step_defeqStuck (hag : EnvAgree final limit env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d a' b', defeqStuckFast (fuel + 1) final limit d a' b' = .ok true → DefEq env d a' b' := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d a' b', defeqStuckFastP prim (fuel + 1) final limit d a' b' = .ok true → DefEq env d a' b' := by
   intro d a' b' h
-  unfold defeqStuckFast at h
+  unfold defeqStuckFastP at h
   simp only [pwEqFO_eq, strLitToConstructorFO_eq] at h
   have hspec := classifyStuckFO_spec env d a' b'
   cases hact : classifyStuckFO a' b' with
@@ -4220,30 +5544,68 @@ private theorem step_defeqStuck (hag : EnvAgree final limit env)
     exact hspec (ih.defeq d true x y h)
   | strLitL st =>
     simp only [hact] at h hspec
+    unfold strLitDefEqStepLIdx at h
     rw [strLitSupportedIdx_eq hag] at h
     by_cases hs : strLitSupported env = true
     · rw [if_pos hs] at h
-      exact hspec hs (ih.defeq d true _ b' h)
+      simp only [strLitToConstructorFO_eq] at h
+      cases hud : unfoldDefinitionIdx final limit (strLitToConstructor st) with
+      | some eStr' =>
+        simp only [hud] at h
+        rw [unfoldDefinitionIdx_eq hag] at hud
+        exact hspec hs (.deltaL hud (ih.defeq d true eStr' b' h))
+      | none =>
+        simp only [hud] at h
+        cases hm : matchStringOfListFO b' with
+        | some x =>
+          simp only [hm] at h
+          have hde : DefEq env d (strLitToConstructor st) b' := by
+            rw [matchStringOfListFO_eq_some hm, ← strLitToConstructorFO_eq, strLitToConstructorFO]
+            exact .app .refl (ih.defeq d true _ x h)
+          exact hspec hs hde
+        | none =>
+          simp only [hm] at h
+          exact ih.stuckIrrel d a' b' h
     · rw [if_neg hs] at h
+      dsimp only at h
       exact ih.stuckIrrel d a' b' h
   | strLitR st =>
     simp only [hact] at h hspec
+    unfold strLitDefEqStepRIdx at h
     rw [strLitSupportedIdx_eq hag] at h
     by_cases hs : strLitSupported env = true
     · rw [if_pos hs] at h
-      exact hspec hs (ih.defeq d true a' _ h)
+      simp only [strLitToConstructorFO_eq] at h
+      cases hud : unfoldDefinitionIdx final limit (strLitToConstructor st) with
+      | some eStr' =>
+        simp only [hud] at h
+        rw [unfoldDefinitionIdx_eq hag] at hud
+        exact hspec hs (.deltaR hud (ih.defeq d true a' eStr' h))
+      | none =>
+        simp only [hud] at h
+        cases hm : matchStringOfListFO a' with
+        | some x =>
+          simp only [hm] at h
+          have hde : DefEq env d a' (strLitToConstructor st) := by
+            rw [matchStringOfListFO_eq_some hm, ← strLitToConstructorFO_eq, strLitToConstructorFO]
+            exact .app .refl (ih.defeq d true x _ h)
+          exact hspec hs hde
+        | none =>
+          simp only [hm] at h
+          exact ih.stuckIrrel d a' b' h
     · rw [if_neg hs] at h
+      dsimp only at h
       exact ih.stuckIrrel d a' b' h
   | binders isForall ty₁ body₁ m₁ ty₂ body₂ m₂ =>
     simp only [hact] at h hspec
-    cases h1 : defeqFast fuel final limit d true ty₁ ty₂ with
+    cases h1 : defeqFastP prim fuel final limit d true ty₁ ty₂ with
     | error _ => simp only [h1] at h; exact nomatch h
     | ok b1 =>
       simp only [h1] at h
       cases b1 with
       | false => exact nomatch h
       | true =>
-        cases h2 : defeqTeleFast fuel final limit (d + 1) isForall body₁ body₂ [.fvar d ty₂] with
+        cases h2 : defeqTeleFastP prim fuel final limit (d + 1) isForall body₁ body₂ [.fvar d ty₂] with
         | error _ => simp only [h2] at h; exact nomatch h
         | ok b2 =>
           simp only [h2] at h
@@ -4259,14 +5621,14 @@ private theorem step_defeqStuck (hag : EnvAgree final limit env)
   | appApp fn₁ fn₂ as₁ as₂ =>
     simp only [hact] at h hspec
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hspec
-    cases hfn : defeqFast fuel final limit d true a'.getAppFn b'.getAppFn with
+    cases hfn : defeqFastP prim fuel final limit d true a'.getAppFn b'.getAppFn with
     | error _ => simp only [hfn] at h; exact nomatch h
     | ok bfn =>
       simp only [hfn] at h
       cases bfn with
       | false => exact ih.stuckIrrel d a' b' h
       | true =>
-        cases hargs : defEqListFast fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
+        cases hargs : defEqListFastP prim fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
         | error _ => simp only [hargs] at h; exact nomatch h
         | ok bargs =>
           simp only [hargs] at h
@@ -4275,7 +5637,7 @@ private theorem step_defeqStuck (hag : EnvAgree final limit env)
           | false => exact ih.stuckIrrel d a' b' h
   | projSub e₁ e₂ =>
     simp only [hact] at h hspec
-    cases he1 : defeqFast fuel final limit d true e₁ e₂ with
+    cases he1 : defeqFastP prim fuel final limit d true e₁ e₂ with
     | error _ => simp only [he1] at h; exact nomatch h
     | ok be1 =>
       simp only [he1] at h
@@ -4284,7 +5646,7 @@ private theorem step_defeqStuck (hag : EnvAgree final limit env)
       | false => exact ih.stuckIrrel d a' b' h
   | etaL ty₁ body₁ m₁ =>
     simp only [hact] at h hspec
-    cases he : etaCertFast fuel final limit d ty₁ body₁ m₁ b' with
+    cases he : etaCertFastP prim fuel final limit d ty₁ body₁ m₁ b' with
     | error _ => simp only [he] at h; exact nomatch h
     | ok be =>
       simp only [he] at h
@@ -4293,7 +5655,7 @@ private theorem step_defeqStuck (hag : EnvAgree final limit env)
       | false => exact ih.stuckIrrel d a' b' h
   | etaR ty₂ body₂ m₂ =>
     simp only [hact] at h hspec
-    cases he : etaCertFast fuel final limit d ty₂ body₂ m₂ a' with
+    cases he : etaCertFastP prim fuel final limit d ty₂ body₂ m₂ a' with
     | error _ => simp only [he] at h; exact nomatch h
     | ok be =>
       simp only [he] at h
@@ -4305,10 +5667,10 @@ private theorem step_defeqStuck (hag : EnvAgree final limit env)
     exact ih.stuckIrrel d a' b' h
 
 private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d pi a' b', defeqCoreFast (fuel + 1) final limit d pi a' b' = .ok true → DefEq env d a' b' := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d pi a' b', defeqCoreFastP prim (fuel + 1) final limit d pi a' b' = .ok true → DefEq env d a' b' := by
   intro d pi a' b' h
-  unfold defeqCoreFast at h
+  unfold defeqCoreFastP at h
   simp only [exprEqFO_eq, natBeq_eq_beq, hasFvarFO_eq, fvarBoundFO_eq, exprQuickPairFO_eq,
     reducibilityHintLtFO_eq] at h
   by_cases heq' : (a' == b') = true
@@ -4331,7 +5693,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
   rw [if_neg hfp] at h
   try dsimp only at h
   cases hpr : (if pi && !a'.quickPair b' then
-      propIrrelFast fuel final limit d a' b' else .ok false) with
+      propIrrelFastP prim fuel final limit d a' b' else .ok false) with
   | error _ => simp only [hpr] at h; exact nomatch h
   | ok bpr =>
     simp only [hpr] at h
@@ -4342,58 +5704,60 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
       · rw [if_neg hpc] at hpr; exact nomatch hpr
     | false =>
       try dsimp only at h
-      cases hrl : (if isNatRedCandidate a' && (a'.fvarRange == 0) then
-          reduceNatFast fuel final limit 0 a' else .ok none) with
+      cases hrl : (if isNativeRedCandidate a' && (a'.fvarRange == 0) then
+          reduceNatFastP prim fuel final limit 0 a'
+        else .ok none) with
       | error _ => simp only [hrl] at h; exact nomatch h
       | ok resL =>
         simp only [hrl] at h
         cases resL with
         | some a₂ =>
           dsimp only at h
-          by_cases hcl : (isNatRedCandidate a' && (a'.fvarRange == 0)) = true
-          · rw [if_pos hcl] at hrl
-            have ha'F : a'.hasFvar = false :=
-              Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
-            have hredD : Red env d a' a₂ :=
-              red_lift_closed hSC ha'F (reduceNatFast_closed ha'F hrl) (ih.reduceNat 0 a' a₂ hrl)
-            by_cases hlit : exprIsLitFO a₂ = true
-            · rw [if_pos hlit] at h
-              exact .redL hredD (ih.defeqCore d true a₂ b' h)
-            · rw [if_neg hlit] at h
-              cases hwa : whnfCoreFast fuel final limit d a₂ with
-              | error _ => simp only [hwa] at h; exact nomatch h
-              | ok a₂' =>
-                simp only [hwa] at h
-                exact .redL (.trans hredD (ih.whnfCore d a₂ a₂' hwa))
-                  (ih.defeqCore d true a₂' b' h)
-          · rw [if_neg hcl] at hrl; exact nomatch hrl
+          have hredD : Red env d a' a₂ := by
+            by_cases hcl : (isNativeRedCandidate a' && (a'.fvarRange == 0)) = true
+            · rw [if_pos hcl] at hrl
+              have ha'F : a'.hasFvar = false :=
+                Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
+              exact red_lift_closed hSC ha'F (reduceNatFastP_closed ha'F hrl) (ih.reduceNat 0 a' a₂ hrl)
+            · rw [if_neg hcl] at hrl; exact nomatch hrl
+          by_cases hlit : exprIsLitFO a₂ = true
+          · rw [if_pos hlit] at h
+            exact .redL hredD (ih.defeqCore d true a₂ b' h)
+          · rw [if_neg hlit] at h
+            cases hwa : whnfCoreFastP prim fuel final limit d a₂ with
+            | error _ => simp only [hwa] at h; exact nomatch h
+            | ok a₂' =>
+              simp only [hwa] at h
+              exact .redL (.trans hredD (ih.whnfCore d a₂ a₂' hwa))
+                (ih.defeqCore d true a₂' b' h)
         | none =>
           try dsimp only at h
-          cases hrr : (if isNatRedCandidate b' && (b'.fvarRange == 0) then
-              reduceNatFast fuel final limit 0 b' else .ok none) with
+          cases hrr : (if isNativeRedCandidate b' && (b'.fvarRange == 0) then
+              reduceNatFastP prim fuel final limit 0 b'
+            else .ok none) with
           | error _ => simp only [hrr] at h; exact nomatch h
           | ok resR =>
             simp only [hrr] at h
             cases resR with
             | some b₂ =>
               dsimp only at h
-              by_cases hcl : (isNatRedCandidate b' && (b'.fvarRange == 0)) = true
-              · rw [if_pos hcl] at hrr
-                have hb'F : b'.hasFvar = false :=
-                  Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
-                have hredD : Red env d b' b₂ :=
-                  red_lift_closed hSC hb'F (reduceNatFast_closed hb'F hrr) (ih.reduceNat 0 b' b₂ hrr)
-                by_cases hlit : exprIsLitFO b₂ = true
-                · rw [if_pos hlit] at h
-                  exact .redR hredD (ih.defeqCore d true a' b₂ h)
-                · rw [if_neg hlit] at h
-                  cases hwb : whnfCoreFast fuel final limit d b₂ with
-                  | error _ => simp only [hwb] at h; exact nomatch h
-                  | ok b₂' =>
-                    simp only [hwb] at h
-                    exact .redR (.trans hredD (ih.whnfCore d b₂ b₂' hwb))
-                      (ih.defeqCore d true a' b₂' h)
-              · rw [if_neg hcl] at hrr; exact nomatch hrr
+              have hredD : Red env d b' b₂ := by
+                by_cases hcl : (isNativeRedCandidate b' && (b'.fvarRange == 0)) = true
+                · rw [if_pos hcl] at hrr
+                  have hb'F : b'.hasFvar = false :=
+                    Expr.hasFvar_eq_false_iff.mpr (eq_of_beq ((Bool.and_eq_true _ _).mp hcl).2)
+                  exact red_lift_closed hSC hb'F (reduceNatFastP_closed hb'F hrr) (ih.reduceNat 0 b' b₂ hrr)
+                · rw [if_neg hcl] at hrr; exact nomatch hrr
+              by_cases hlit : exprIsLitFO b₂ = true
+              · rw [if_pos hlit] at h
+                exact .redR hredD (ih.defeqCore d true a' b₂ h)
+              · rw [if_neg hlit] at h
+                cases hwb : whnfCoreFastP prim fuel final limit d b₂ with
+                | error _ => simp only [hwb] at h; exact nomatch h
+                | ok b₂' =>
+                  simp only [hwb] at h
+                  exact .redR (.trans hredD (ih.whnfCore d b₂ b₂' hwb))
+                    (ih.defeqCore d true a' b₂' h)
             | none =>
               try dsimp only at h
               have hAfterOff :
@@ -4402,13 +5766,13 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                      match unfoldInfoIdx final limit b' with
                      | some infoB =>
                        if ReducibilityHint.lt infoB.hint infoA.hint then
-                         match whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                         match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
                          | .error _ => .error ()
-                         | .ok a₂' => defeqCoreFast fuel final limit d false a₂' b'
+                         | .ok a₂' => defeqCoreFastP prim fuel final limit d false a₂' b'
                        else if ReducibilityHint.lt infoA.hint infoB.hint then
-                         match whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                         match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
                          | .error _ => .error ()
-                         | .ok b₂' => defeqCoreFast fuel final limit d false a' b₂'
+                         | .ok b₂' => defeqCoreFastP prim fuel final limit d false a' b₂'
                        else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
                          let sameHeadStep : SilentM md Bool :=
                            match sameHeadMatchFO a' b' with
@@ -4416,7 +5780,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                              match Level.isEquivListPure fuel us us' with
                              | some blv =>
                                match blv with
-                               | true => defEqListFast fuel final limit d as bs
+                               | true => defEqListFastP prim fuel final limit d as bs
                                | false => .ok false
                              | none => .ok false
                            | .fvarEq _ _ => .ok false
@@ -4427,23 +5791,23 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                            match bsh with
                            | true => .ok true
                            | false =>
-                             defeqFast fuel final limit d false
+                             defeqFastP prim fuel final limit d false
                                (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
                        else
-                         defeqFast fuel final limit d false
+                         defeqFastP prim fuel final limit d false
                            (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
                      | none =>
-                       match whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                       match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
                        | .error _ => .error ()
-                       | .ok a₂' => defeqCoreFast fuel final limit d false a₂' b'
+                       | .ok a₂' => defeqCoreFastP prim fuel final limit d false a₂' b'
                    | none =>
                      match unfoldInfoIdx final limit b' with
                      | some infoB =>
-                       match whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                       match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
                        | .error _ => .error ()
-                       | .ok b₂' => defeqCoreFast fuel final limit d false a' b₂'
+                       | .ok b₂' => defeqCoreFastP prim fuel final limit d false a' b₂'
                      | none =>
-                       defeqStuckFast fuel final limit d a' b' : SilentM md Bool) = .ok true →
+                       defeqStuckFastP prim fuel final limit d a' b' : SilentM md Bool) = .ok true →
                   DefEq env d a' b' := by
                 intro h
                 cases hua : unfoldInfoIdx final limit a' with
@@ -4456,7 +5820,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                     have hdb := unfoldInfoIdx_unfold_eq hag hub
                     by_cases hlt1 : ReducibilityHint.lt infoB.hint infoA.hint = true
                     · rw [if_pos hlt1] at h
-                      cases hwa : whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                      cases hwa : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
                       | error _ => simp only [hwa] at h; exact nomatch h
                       | ok a₂' =>
                         simp only [hwa] at h
@@ -4465,7 +5829,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                     rw [if_neg hlt1] at h
                     by_cases hlt2 : ReducibilityHint.lt infoA.hint infoB.hint = true
                     · rw [if_pos hlt2] at h
-                      cases hwb : whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                      cases hwb : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
                       | error _ => simp only [hwb] at h; exact nomatch h
                       | ok b₂' =>
                         simp only [hwb] at h
@@ -4497,7 +5861,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                             exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
                           | true =>
                             try dsimp only at h
-                            cases hdl : defEqListFast fuel final limit d a'.getAppArgs b'.getAppArgs with
+                            cases hdl : defEqListFastP prim fuel final limit d a'.getAppArgs b'.getAppArgs with
                             | error _ => simp only [hdl] at h; exact nomatch h
                             | ok bsh =>
                               simp only [hdl] at h
@@ -4512,7 +5876,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                       exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
                   | none =>
                     simp only [hub] at h
-                    cases hwa : whnfCoreFast fuel final limit d (applyUnfoldInfo infoA a') with
+                    cases hwa : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
                     | error _ => simp only [hwa] at h; exact nomatch h
                     | ok a₂' =>
                       simp only [hwa] at h
@@ -4524,7 +5888,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                   | some infoB =>
                     simp only [hub] at h
                     have hdb := unfoldInfoIdx_unfold_eq hag hub
-                    cases hwb : whnfCoreFast fuel final limit d (applyUnfoldInfo infoB b') with
+                    cases hwb : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
                     | error _ => simp only [hwb] at h; exact nomatch h
                     | ok b₂' =>
                       simp only [hwb] at h
@@ -4542,7 +5906,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                 by_cases hg : (natLitSupportedIdx final limit &&
                     (!needsAdd || natAddTyOkIdx final limit)) = true
                 · rw [if_pos hg] at h
-                  cases hoff : defeqFast fuel final limit d true ba bb with
+                  cases hoff : defeqFastP prim fuel final limit d true ba bb with
                   | error _ => simp only [hoff] at h; exact nomatch h
                   | ok boff =>
                     simp only [hoff] at h
@@ -4570,7 +5934,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                 simp only [hmp] at h
                 by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
                 · rw [if_pos hg] at h
-                  cases hoff : defeqFast fuel final limit d true ba b' with
+                  cases hoff : defeqFastP prim fuel final limit d true ba b' with
                   | error _ => simp only [hoff] at h; exact nomatch h
                   | ok boff =>
                     simp only [hoff] at h
@@ -4591,7 +5955,7 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                 simp only [hmp] at h
                 by_cases hg : (natLitSupportedIdx final limit && natAddTyOkIdx final limit) = true
                 · rw [if_pos hg] at h
-                  cases hoff : defeqFast fuel final limit d true a' bb with
+                  cases hoff : defeqFastP prim fuel final limit d true a' bb with
                   | error _ => simp only [hoff] at h; exact nomatch h
                   | ok boff =>
                     simp only [hoff] at h
@@ -4610,10 +5974,10 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
                   exact hAfterOff h
 
 private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : CoreFastSound final limit env fuel) :
-    ∀ d pi a b, defeqFast (fuel + 1) final limit d pi a b = .ok true → DefEq env d a b := by
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d pi a b, defeqFastP prim (fuel + 1) final limit d pi a b = .ok true → DefEq env d a b := by
   intro d pi a b h
-  unfold defeqFast at h
+  unfold defeqFastP at h
   simp only [exprEqFO_eq, natBeq_eq_beq, hasFvarFO_eq, exprQuickPairFO_eq] at h
   by_cases heq : (a == b) = true
   · obtain rfl := eq_of_beq heq; exact .refl
@@ -4649,7 +6013,7 @@ private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed e
       · exact eq_of_beq h0
       · rw [if_neg h0] at hca; exact nomatch hca
     subst hd0
-    cases hw : whnfFast fuel final limit 0 a with
+    cases hw : whnfFastP prim fuel final limit 0 a with
     | error _ => simp only [hw] at h; exact nomatch h
     | ok w =>
       simp only [hw] at h
@@ -4675,7 +6039,7 @@ private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed e
       · exact eq_of_beq h0
       · rw [if_neg h0] at hca; exact nomatch hca
     subst hd0
-    cases hw : whnfFast fuel final limit 0 b with
+    cases hw : whnfFastP prim fuel final limit 0 b with
     | error _ => simp only [hw] at h; exact nomatch h
     | ok w =>
       simp only [hw] at h
@@ -4696,7 +6060,7 @@ private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed e
           · rw [if_neg hck] at h; exact nomatch h
   | neither =>
     simp only [hca] at h
-    cases hwa : (if exprNeedsWhnfCoreFO a then whnfCoreFast fuel final limit d a else .ok a) with
+    cases hwa : (if exprNeedsWhnfCoreFO a then whnfCoreFastP prim fuel final limit d a else .ok a) with
     | error _ => simp only [hwa] at h; exact nomatch h
     | ok a' =>
       simp only [hwa] at h
@@ -4704,7 +6068,7 @@ private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed e
         by_cases hn : exprNeedsWhnfCoreFO a = true
         · rw [if_pos hn] at hwa; exact ih.whnfCore d a a' hwa
         · rw [if_neg hn] at hwa; obtain rfl := SilentM.ok.inj hwa; exact .refl
-      cases hwb : (if exprNeedsWhnfCoreFO b then whnfCoreFast fuel final limit d b else .ok b) with
+      cases hwb : (if exprNeedsWhnfCoreFO b then whnfCoreFastP prim fuel final limit d b else .ok b) with
       | error _ => simp only [hwb] at h; exact nomatch h
       | ok b' =>
         simp only [hwb] at h
@@ -4714,13 +6078,13 @@ private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed e
           · rw [if_neg hn] at hwb; obtain rfl := SilentM.ok.inj hwb; exact .refl
         exact .redBoth hredA hredB (ih.defeqCore d pi' a' b' h)
 
-private theorem step_whnfBetaSpine (ih : CoreFastSound final limit env fuel) :
+private theorem step_whnfBetaSpine (ih : CoreFastSound prim final limit env fuel) :
     ∀ d e subsRev args out,
       allBVarClosedFO subsRev = true →
-      whnfBetaSpineFast (fuel + 1) final limit d e subsRev args = .ok out →
+      whnfBetaSpineFastP prim (fuel + 1) final limit d e subsRev args = .ok out →
       Red env d (Expr.mkAppN (e.instantiateList subsRev 0) args) out := by
   intro d e subsRev args out hsubs h
-  unfold whnfBetaSpineFast at h
+  unfold whnfBetaSpineFastP at h
   cases args with
   | nil =>
     dsimp only [Expr.mkAppN] at h ⊢
@@ -4750,12 +6114,12 @@ private theorem step_whnfBetaSpine (ih : CoreFastSound final limit env fuel) :
           rw [Expr.instantiateList]
           exact .trans (red_mkAppN_fn (.betaGate hnev) rest) hnext
         · rw [if_neg hnev] at h
-          cases hta : inferIOFast fuel final limit d arg with
+          cases hta : inferIOFastP prim fuel final limit d arg with
           | error _ => simp only [hta] at h; exact nomatch h
           | ok ta =>
             simp only [hta] at h
             rw [instantiateListClosedFO_eq p.ty subsRev hsubs 0] at h
-            cases hde : defeqFast fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
+            cases hde : defeqFastP prim fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
             | error _ => simp only [hde] at h; exact nomatch h
             | ok okd =>
               simp only [hde] at h
@@ -4776,14 +6140,14 @@ private theorem step_whnfBetaSpine (ih : CoreFastSound final limit env fuel) :
         obtain rfl := SilentM.ok.inj h
         exact .refl
 
-private theorem step_inferIOAppSpine (ih : CoreFastSound final limit env fuel) :
+private theorem step_inferIOAppSpine (ih : CoreFastSound prim final limit env fuel) :
     ∀ d f tySpine subsRev args out,
       allBVarClosedFO subsRev = true →
       Infer env .io d f (tySpine.instantiateList subsRev 0) →
-      inferIOAppSpineFast (fuel + 1) final limit d tySpine subsRev args = .ok out →
+      inferIOAppSpineFastP prim (fuel + 1) final limit d tySpine subsRev args = .ok out →
       Infer env .io d (Expr.mkAppN f args) out := by
   intro d f tySpine subsRev args out hsubs hf h
-  unfold inferIOAppSpineFast at h
+  unfold inferIOAppSpineFastP at h
   cases args with
   | nil =>
     dsimp only [Expr.mkAppN] at h ⊢
@@ -4809,12 +6173,12 @@ private theorem step_inferIOAppSpine (ih : CoreFastSound final limit env fuel) :
           rw [← Expr.instantiateList_cons subsRev p.body arg 0] at hfa
           exact ih.inferIOAppSpine d (.app f arg) p.body (arg :: subsRev) rest out hsubs' hfa h
         · rw [if_neg hnev] at h
-          cases hta : inferIOFast fuel final limit d arg with
+          cases hta : inferIOFastP prim fuel final limit d arg with
           | error _ => simp only [hta] at h; exact nomatch h
           | ok ta =>
             simp only [hta] at h
             rw [instantiateListClosedFO_eq p.ty subsRev hsubs 0] at h
-            cases hde : defeqFast fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
+            cases hde : defeqFastP prim fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
             | error _ => simp only [hde] at h; exact nomatch h
             | ok okd =>
               simp only [hde] at h
@@ -4829,7 +6193,7 @@ private theorem step_inferIOAppSpine (ih : CoreFastSound final limit env fuel) :
       | none =>
         simp only [hp] at h
         rw [instantiateListClosedFO_eq tySpine subsRev hsubs 0] at h
-        cases hwf : whnfFast fuel final limit d (tySpine.instantiateList subsRev 0) with
+        cases hwf : whnfFastP prim fuel final limit d (tySpine.instantiateList subsRev 0) with
         | error _ => simp only [hwf] at h; exact nomatch h
         | ok wf =>
           simp only [hwf] at h
@@ -4848,11 +6212,11 @@ private theorem step_inferIOAppSpine (ih : CoreFastSound final limit env fuel) :
                 rwa [Expr.instantiateList_cons, Expr.instantiateList_nil]
               exact ih.inferIOAppSpine d (.app f arg) p.body [arg] rest out hsubs1 hfa' h
             · rw [if_neg hnev] at h
-              cases hta : inferIOFast fuel final limit d arg with
+              cases hta : inferIOFastP prim fuel final limit d arg with
               | error _ => simp only [hta] at h; exact nomatch h
               | ok ta =>
                 simp only [hta] at h
-                cases hde : defeqFast fuel final limit d true ta p.ty with
+                cases hde : defeqFastP prim fuel final limit d true ta p.ty with
                 | error _ => simp only [hde] at h; exact nomatch h
                 | ok okd =>
                   simp only [hde] at h
@@ -4867,24 +6231,24 @@ private theorem step_inferIOAppSpine (ih : CoreFastSound final limit env fuel) :
                     exact ih.inferIOAppSpine d (.app f arg) p.body [arg] rest out hsubs1 hfa' h
     · rw [if_neg hbb] at h; exact nomatch h
 
-private theorem step_inferIOForallTele (ih : CoreFastSound final limit env fuel) :
+private theorem step_inferIOForallTele (ih : CoreFastSound prim final limit env fuel) :
     ∀ d e fvsRev u,
       allBVarClosedFO fvsRev = true →
-      inferIOForallTeleFast (fuel + 1) final limit d e fvsRev = .ok u →
+      inferIOForallTeleFastP prim (fuel + 1) final limit d e fvsRev = .ok u →
       ∃ sb, Infer env .io d (e.instantiateList fvsRev 0) sb ∧ Red env d sb (.sort u) := by
   intro d e fvsRev u hsubs h
-  unfold inferIOForallTeleFast at h
+  unfold inferIOForallTeleFastP at h
   simp only [pwEqFO_eq] at h
   cases hp : exprAsForall? e with
   | some p =>
     simp only [hp] at h
     have he := exprAsForall?_eq_some hp; subst he
     rw [instantiateListClosedFO_eq p.ty fvsRev hsubs 0] at h
-    cases hty : inferIOFast fuel final limit d (p.ty.instantiateList fvsRev 0) with
+    cases hty : inferIOFastP prim fuel final limit d (p.ty.instantiateList fvsRev 0) with
     | error _ => simp only [hty] at h; exact nomatch h
     | ok sty =>
       simp only [hty] at h
-      cases hwty : whnfFast fuel final limit d sty with
+      cases hwty : whnfFastP prim fuel final limit d sty with
       | error _ => simp only [hwty] at h; exact nomatch h
       | ok wty =>
         simp only [hwty] at h
@@ -4895,7 +6259,7 @@ private theorem step_inferIOForallTele (ih : CoreFastSound final limit env fuel)
           have hw := exprAsSort?_eq_some hsu; subst hw
           have hsubs' : allBVarClosedFO (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) = true := by
             simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
-          cases hrec : inferIOForallTeleFast fuel final limit (d + 1) p.body
+          cases hrec : inferIOForallTeleFastP prim fuel final limit (d + 1) p.body
               (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) with
           | error _ => simp only [hrec] at h; exact nomatch h
           | ok v =>
@@ -4912,11 +6276,11 @@ private theorem step_inferIOForallTele (ih : CoreFastSound final limit env fuel)
   | none =>
     simp only [hp] at h
     rw [instantiateListClosedFO_eq e fvsRev hsubs 0] at h
-    cases hsb : inferIOFast fuel final limit d (e.instantiateList fvsRev 0) with
+    cases hsb : inferIOFastP prim fuel final limit d (e.instantiateList fvsRev 0) with
     | error _ => simp only [hsb] at h; exact nomatch h
     | ok sb =>
       simp only [hsb] at h
-      cases hwb : whnfFast fuel final limit d sb with
+      cases hwb : whnfFastP prim fuel final limit d sb with
       | error _ => simp only [hwb] at h; exact nomatch h
       | ok wb =>
         simp only [hwb] at h
@@ -4928,17 +6292,17 @@ private theorem step_inferIOForallTele (ih : CoreFastSound final limit env fuel)
           obtain rfl := SilentM.ok.inj h
           exact ⟨sb, ih.inferIO d _ sb hsb, ih.whnf d sb (.sort v) hwb⟩
 
-private theorem step_inferIOLamTele (ih : CoreFastSound final limit env fuel) :
+private theorem step_inferIOLamTele (ih : CoreFastSound prim final limit env fuel) :
     ∀ baseDepth k e fvsRev res,
       fvsRev.length = k →
       IsFvarChain baseDepth fvsRev →
       e.fvarRange ≤ baseDepth →
       e.bvarBound ≤ k →
-      inferIOLamTeleFast (fuel + 1) final limit baseDepth k e fvsRev = .ok res →
+      inferIOLamTeleFastP prim (fuel + 1) final limit baseDepth k e fvsRev = .ok res →
       ∃ rawTy, Infer env .io (baseDepth + k) (e.instantiateList fvsRev 0) rawTy ∧
         res = rawTy.abstractRange baseDepth k 0 := by
   intro baseDepth k e fvsRev res hlen hchain hfv hbb h
-  unfold inferIOLamTeleFast at h
+  unfold inferIOLamTeleFastP at h
   simp only [pwEqFO_eq] at h
   cases hlam : exprAsLam? e with
   | none => simp only [hlam] at h; exact nomatch h
@@ -4962,7 +6326,7 @@ private theorem step_inferIOLamTele (ih : CoreFastSound final limit env fuel) :
         (lamPw_instantiateList_fvarChain hchain p.body 1).trans hlpw
       by_cases hpw : (p.bmeta.pw == pwI) = true
       · rw [if_pos hpw] at h
-        cases hrec : inferIOLamTeleFast fuel final limit baseDepth (k + 1) p.body
+        cases hrec : inferIOLamTeleFastP prim fuel final limit baseDepth (k + 1) p.body
             (.fvar (baseDepth + k) (p.ty.instantiateList fvsRev 0) :: fvsRev) with
         | error _ => simp only [hrec] at h; exact nomatch h
         | ok resBody =>
@@ -4987,16 +6351,16 @@ private theorem step_inferIOLamTele (ih : CoreFastSound final limit env fuel) :
       have hlpw' : (p.body.instantiateList fvsRev 1).lamPw = none :=
         (lamPw_instantiateList_fvarChain hchain p.body 1).trans hlpw
       rw [instantiateListClosedFO_eq p.body _ hchain'.allBVarClosed 0] at h
-      cases hbt0 : inferIOFast fuel final limit (baseDepth + k + 1)
+      cases hbt0 : inferIOFastP prim fuel final limit (baseDepth + k + 1)
           (p.body.instantiateList (.fvar (baseDepth + k) (p.ty.instantiateList fvsRev 0) :: fvsRev) 0) with
       | error _ => simp only [hbt0] at h; exact nomatch h
       | ok bt =>
         simp only [hbt0] at h
-        cases hbtt : inferIOFast fuel final limit (baseDepth + k + 1) bt with
+        cases hbtt : inferIOFastP prim fuel final limit (baseDepth + k + 1) bt with
         | error _ => simp only [hbtt] at h; exact nomatch h
         | ok btt =>
           simp only [hbtt] at h
-          cases hwb : whnfFast fuel final limit (baseDepth + k + 1) btt with
+          cases hwb : whnfFastP prim fuel final limit (baseDepth + k + 1) btt with
           | error _ => simp only [hwb] at h; exact nomatch h
           | ok wb =>
             simp only [hwb] at h
@@ -5022,13 +6386,13 @@ private theorem step_inferIOLamTele (ih : CoreFastSound final limit env fuel) :
                 · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
               · rw [if_neg hpw] at h; exact nomatch h
 
-private theorem step_defeqTele (ih : CoreFastSound final limit env fuel) :
+private theorem step_defeqTele (ih : CoreFastSound prim final limit env fuel) :
     ∀ d isForall a b fvsRev,
       allBVarClosedFO fvsRev = true →
-      defeqTeleFast (fuel + 1) final limit d isForall a b fvsRev = .ok true →
+      defeqTeleFastP prim (fuel + 1) final limit d isForall a b fvsRev = .ok true →
       DefEq env d (a.instantiateList fvsRev 0) (b.instantiateList fvsRev 0) := by
   intro d isForall a b fvsRev hsubs h
-  unfold defeqTeleFast at h
+  unfold defeqTeleFastP at h
   simp only [exprEqFO_eq, pwEqFO_eq] at h
   by_cases heq : (a == b) = true
   · obtain rfl := eq_of_beq heq; exact .refl
@@ -5044,7 +6408,7 @@ private theorem step_defeqTele (ih : CoreFastSound final limit env fuel) :
     rw [instantiateListClosedFO_eq bp.ty₁ fvsRev hsubs 0,
       instantiateListClosedFO_eq bp.ty₂ fvsRev hsubs 0] at h
     have hdom : DefEq env d (bp.ty₁.instantiateList fvsRev 0) (bp.ty₂.instantiateList fvsRev 0) ∧
-        (match defeqTeleFast fuel final limit (d + 1) isForall bp.body₁ bp.body₂
+        (match defeqTeleFastP prim fuel final limit (d + 1) isForall bp.body₁ bp.body₂
             (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) with
          | .error _ => .error ()
          | .ok b2 =>
@@ -5056,7 +6420,7 @@ private theorem step_defeqTele (ih : CoreFastSound final limit env fuel) :
         have hte := eq_of_beq hteq
         rw [hte]; exact ⟨.refl, h⟩
       · rw [if_neg hteq] at h
-        cases h1 : defeqFast fuel final limit d true
+        cases h1 : defeqFastP prim fuel final limit d true
             (bp.ty₁.instantiateList fvsRev 0) (bp.ty₂.instantiateList fvsRev 0) with
         | error _ => simp only [h1] at h; exact nomatch h
         | ok b1 =>
@@ -5067,7 +6431,7 @@ private theorem step_defeqTele (ih : CoreFastSound final limit env fuel) :
     obtain ⟨hde1, h⟩ := hdom
     have hsubs' : allBVarClosedFO (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) = true := by
       simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
-    cases h2 : defeqTeleFast fuel final limit (d + 1) isForall bp.body₁ bp.body₂
+    cases h2 : defeqTeleFastP prim fuel final limit (d + 1) isForall bp.body₁ bp.body₂
         (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) with
     | error _ => simp only [h2] at h; exact nomatch h
     | ok b2 =>
@@ -5095,37 +6459,56 @@ end Steps
 
 /-! ## Master fuel induction and public soundness corollaries -/
 
-private theorem coreFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env) :
-    ∀ fuel : Nat, CoreFastSound final limit env fuel
+private theorem coreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat}
+    {env : Env md} (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    (hprim : PrimEnableValid prim env) :
+    ∀ fuel : Nat, CoreFastSound prim final limit env fuel
   | 0 =>
-    { reduceNat := fun _ _ _ h => by unfold reduceNatFast at h; exact nomatch h
-      iotaRec := fun _ _ _ _ _ _ h => by unfold iotaRecFast at h; exact nomatch h
-      majorToCtor := fun _ _ _ _ _ _ _ _ _ h => by unfold majorToCtorFast at h; exact nomatch h
-      structEtaCertWith := fun _ _ _ _ _ _ _ h => by unfold structEtaCertWithFast at h; exact nomatch h
-      structEtaCertWith_proj := fun _ _ _ _ _ _ _ _ _ _ _ h => by unfold structEtaCertWithFast at h; exact nomatch h
-      defeqCore := fun _ _ _ _ h => by unfold defeqCoreFast at h; exact nomatch h
-      whnfCore := fun _ _ _ h => by unfold whnfCoreFast at h; exact nomatch h
-      inferIO := fun _ _ _ h => by unfold inferIOFast at h; exact nomatch h
-      structUnitCert := fun _ _ _ h => by unfold structUnitCertFast at h; exact nomatch h
-      proofIrrel := fun _ _ _ h => by unfold proofIrrelFast at h; exact nomatch h
-      propIrrel := fun _ _ _ h => by unfold propIrrelFast at h; exact nomatch h
-      stuckIrrel := fun _ _ _ h => by unfold stuckIrrelFast at h; exact nomatch h
-      defeqStuck := fun _ _ _ h => by unfold defeqStuckFast at h; exact nomatch h
-      whnf := fun _ _ _ h => by unfold whnfFast at h; exact nomatch h
-      iotaCertsSpine := fun _ _ _ _ _ _ h => by unfold iotaCertsSpineFast at h; exact nomatch h
-      structEtaProjCerts := fun _ _ _ _ _ _ _ h => by unfold structEtaProjCertsFast at h; exact nomatch h
-      etaCert := fun _ _ _ _ _ h => by unfold etaCertFast at h; exact nomatch h
-      defEqList := fun _ _ _ h => by unfold defEqListFast at h; exact nomatch h
-      defeq := fun _ _ _ _ h => by unfold defeqFast at h; exact nomatch h
-      whnfBetaSpine := fun _ _ _ _ _ _ h => by unfold whnfBetaSpineFast at h; exact nomatch h
-      inferIOAppSpine := fun _ _ _ _ _ _ _ _ h => by unfold inferIOAppSpineFast at h; exact nomatch h
-      inferIOForallTele := fun _ _ _ _ _ h => by unfold inferIOForallTeleFast at h; exact nomatch h
-      inferIOLamTele := fun _ _ _ _ _ _ _ _ _ h => by unfold inferIOLamTeleFast at h; exact nomatch h
-      defeqTele := fun _ _ _ _ _ _ h => by unfold defeqTeleFast at h; exact nomatch h }
+    { reduceNat := fun _ _ _ h => by unfold reduceNatFastP at h; exact nomatch h
+      extractNat := fun _ _ _ _ h => by unfold extractNatFastP at h; exact nomatch h
+      extractInt := fun _ _ _ _ h => by unfold extractIntFastP at h; exact nomatch h
+      extractBvOfNat := fun _ _ _ _ _ h => by unfold extractBvOfNatFastP at h; exact nomatch h
+      extractChar := fun _ _ _ _ h => by unfold extractCharFastP at h; exact nomatch h
+      foldCharList := fun _ _ _ _ h => by unfold foldCharListFastP at h; exact nomatch h
+      reducePrimUn1 := fun _ _ _ _ _ _ h => by unfold reducePrimUn1FastP at h; exact nomatch h
+      reducePrimBin2 := fun _ _ _ _ _ _ _ h => by unfold reducePrimBin2FastP at h; exact nomatch h
+      reducePrimTri3 := fun _ _ _ _ _ _ _ _ h => by unfold reducePrimTri3FastP at h; exact nomatch h
+      reducePrim := fun _ _ _ h => by unfold reducePrimFastP at h; exact nomatch h
+      iotaRec := fun _ _ _ _ _ _ h => by unfold iotaRecFastP at h; exact nomatch h
+      majorToCtor := fun _ _ _ _ _ _ _ _ _ h => by unfold majorToCtorFastP at h; exact nomatch h
+      structEtaCertWith := fun _ _ _ _ _ _ _ h => by unfold structEtaCertWithFastP at h; exact nomatch h
+      structEtaCertWith_proj := fun _ _ _ _ _ _ _ _ _ _ _ h => by unfold structEtaCertWithFastP at h; exact nomatch h
+      defeqCore := fun _ _ _ _ h => by unfold defeqCoreFastP at h; exact nomatch h
+      whnfCore := fun _ _ _ h => by unfold whnfCoreFastP at h; exact nomatch h
+      inferIO := fun _ _ _ h => by unfold inferIOFastP at h; exact nomatch h
+      structUnitCert := fun _ _ _ h => by unfold structUnitCertFastP at h; exact nomatch h
+      proofIrrel := fun _ _ _ h => by unfold proofIrrelFastP at h; exact nomatch h
+      propIrrel := fun _ _ _ h => by unfold propIrrelFastP at h; exact nomatch h
+      stuckIrrel := fun _ _ _ h => by unfold stuckIrrelFastP at h; exact nomatch h
+      defeqStuck := fun _ _ _ h => by unfold defeqStuckFastP at h; exact nomatch h
+      whnf := fun _ _ _ h => by unfold whnfFastP at h; exact nomatch h
+      iotaCertsSpine := fun _ _ _ _ _ _ h => by unfold iotaCertsSpineFastP at h; exact nomatch h
+      structEtaProjCerts := fun _ _ _ _ _ _ _ h => by unfold structEtaProjCertsFastP at h; exact nomatch h
+      etaCert := fun _ _ _ _ _ h => by unfold etaCertFastP at h; exact nomatch h
+      defEqList := fun _ _ _ h => by unfold defEqListFastP at h; exact nomatch h
+      defeq := fun _ _ _ _ h => by unfold defeqFastP at h; exact nomatch h
+      whnfBetaSpine := fun _ _ _ _ _ _ h => by unfold whnfBetaSpineFastP at h; exact nomatch h
+      inferIOAppSpine := fun _ _ _ _ _ _ _ _ h => by unfold inferIOAppSpineFastP at h; exact nomatch h
+      inferIOForallTele := fun _ _ _ _ _ h => by unfold inferIOForallTeleFastP at h; exact nomatch h
+      inferIOLamTele := fun _ _ _ _ _ _ _ _ _ h => by unfold inferIOLamTeleFastP at h; exact nomatch h
+      defeqTele := fun _ _ _ _ _ _ h => by unfold defeqTeleFastP at h; exact nomatch h }
   | fuel + 1 =>
-    let ih := coreFast_sound hag hSC fuel
+    let ih := coreFast_soundP hag hSC hprim fuel
     { reduceNat := step_reduceNat hag ih
+      extractNat := step_extractNat ih
+      extractInt := step_extractInt ih
+      extractBvOfNat := step_extractBvOfNat hag ih
+      extractChar := step_extractChar hag ih
+      foldCharList := step_foldCharList ih
+      reducePrimUn1 := step_reducePrimUn1 hag hprim ih
+      reducePrimBin2 := step_reducePrimBin2 hag hprim ih
+      reducePrimTri3 := step_reducePrimTri3 hag hprim ih
+      reducePrim := step_reducePrim hag ih
       iotaRec := step_iotaRec hag ih
       majorToCtor := step_majorToCtor hag ih
       structEtaCertWith := fun d a b tb wtb htb hred h => by
@@ -5161,30 +6544,30 @@ private theorem coreFast_sound {final : FinalTrie md} {limit : Nat} {env : Env m
       inferIOLamTele := step_inferIOLamTele ih
       defeqTele := step_defeqTele ih }
 
-/-- Soundness of `whnfCoreFast` into `Rules.Red`. -/
-theorem whnfCoreFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+/-- Soundness of `whnfCoreFastP` into `Rules.Red`. -/
+theorem whnfCoreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {e out : Expr md}
-    (h : whnfCoreFast fuel final limit d e = .ok out) :
+    (h : whnfCoreFastP prim fuel final limit d e = .ok out) :
     Rules.Red env d e out :=
-  (coreFast_sound hag hSC fuel).whnfCore d e out h
+  (coreFast_soundP hag hSC hprim fuel).whnfCore d e out h
 
-/-- Soundness of `whnfFast` into `Rules.Red`. -/
-theorem whnfFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+/-- Soundness of `whnfFastP` into `Rules.Red`. -/
+theorem whnfFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {e out : Expr md}
-    (h : whnfFast fuel final limit d e = .ok out) :
+    (h : whnfFastP prim fuel final limit d e = .ok out) :
     Rules.Red env d e out :=
-  (coreFast_sound hag hSC fuel).whnf d e out h
+  (coreFast_soundP hag hSC hprim fuel).whnf d e out h
 
-/-- Soundness of `ensureSortFast` into `Rules.Red env d e (.sort u)`. -/
-theorem ensureSortFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+/-- Soundness of `ensureSortFastP` into `Rules.Red env d e (.sort u)`. -/
+theorem ensureSortFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {e : Expr md} {u : Level}
-    (h : ensureSortFast fuel final limit d e = .ok u) :
+    (h : ensureSortFastP prim fuel final limit d e = .ok u) :
     Rules.Red env d e (.sort u) := by
-  unfold ensureSortFast at h
-  cases hw : whnfFast fuel final limit d e with
+  unfold ensureSortFastP at h
+  cases hw : whnfFastP prim fuel final limit d e with
   | error _ => simp only [hw] at h; exact nomatch h
   | ok w =>
     simp only [hw] at h
@@ -5194,59 +6577,59 @@ theorem ensureSortFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
       simp only [hs] at h
       have hws := exprAsSort?_eq_some hs; subst hws
       obtain rfl := SilentM.ok.inj h
-      exact whnfFast_sound hag hSC hw
+      exact whnfFast_soundP hag hSC hprim hw
 
-/-- Soundness of `inferIOFast` into `Rules.Infer env .io`. -/
-theorem inferIOFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+/-- Soundness of `inferIOFastP` into `Rules.Infer env .io`. -/
+theorem inferIOFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {e t : Expr md}
-    (h : inferIOFast fuel final limit d e = .ok t) :
+    (h : inferIOFastP prim fuel final limit d e = .ok t) :
     Rules.Infer env .io d e t :=
-  (coreFast_sound hag hSC fuel).inferIO d e t h
+  (coreFast_soundP hag hSC hprim fuel).inferIO d e t h
 
-/-- Soundness of `defeqFast` into `Rules.DefEq`. -/
-theorem defeqFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+/-- Soundness of `defeqFastP` into `Rules.DefEq`. -/
+theorem defeqFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {pi : Bool} {a b : Expr md}
-    (h : defeqFast fuel final limit d pi a b = .ok true) :
+    (h : defeqFastP prim fuel final limit d pi a b = .ok true) :
     Rules.DefEq env d a b :=
-  (coreFast_sound hag hSC fuel).defeq d pi a b h
+  (coreFast_soundP hag hSC hprim fuel).defeq d pi a b h
 
-/-- Soundness of `isDefEqFast` into `Rules.DefEq`. -/
-theorem isDefEqFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+/-- Soundness of `isDefEqFastP` into `Rules.DefEq`. -/
+theorem isDefEqFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {a b : Expr md}
-    (h : isDefEqFast fuel final limit d a b = .ok true) :
+    (h : isDefEqFastP prim fuel final limit d a b = .ok true) :
     Rules.DefEq env d a b :=
-  defeqFast_sound hag hSC h
+  defeqFast_soundP hag hSC hprim h
 
-private structure InferFastSound (final : FinalTrie md) (limit : Nat) (env : Env md)
+private structure InferFastSound (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) (env : Env md)
     (fuel : Nat) : Prop where
-  infer : ∀ d e t, inferFast fuel final limit d e = .ok t → Infer env .full d e t
+  infer : ∀ d e t, inferFastP prim fuel final limit d e = .ok t → Infer env .full d e t
   inferAppSpine : ∀ d f tySpine subsRev args out,
     allBVarClosedFO subsRev = true →
     Infer env .full d f (tySpine.instantiateList subsRev 0) →
-    inferAppSpineFast fuel final limit d tySpine subsRev args = .ok out →
+    inferAppSpineFastP prim fuel final limit d tySpine subsRev args = .ok out →
     Infer env .full d (Expr.mkAppN f args) out
   inferForallTele : ∀ d e fvsRev u,
     allBVarClosedFO fvsRev = true →
-    inferForallTeleFast fuel final limit d e fvsRev = .ok u →
+    inferForallTeleFastP prim fuel final limit d e fvsRev = .ok u →
     ∃ sb, Infer env .full d (e.instantiateList fvsRev 0) sb ∧ Red env d sb (.sort u)
   inferLamTele : ∀ baseDepth k e fvsRev res,
     fvsRev.length = k →
     IsFvarChain baseDepth fvsRev →
     e.fvarRange ≤ baseDepth →
     e.bvarBound ≤ k →
-    inferLamTeleFast fuel final limit baseDepth k e fvsRev = .ok res →
+    inferLamTeleFastP prim fuel final limit baseDepth k e fvsRev = .ok res →
     ∃ rawTy, Infer env .full (baseDepth + k) (e.instantiateList fvsRev 0) rawTy ∧
       res = rawTy.abstractRange baseDepth k 0
 
-private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : InferFastSound final limit env fuel) :
-    ∀ d e t, inferFast (fuel + 1) final limit d e = .ok t → Infer env .full d e t := by
+private theorem step_inferFull {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
+    (ih : InferFastSound prim final limit env fuel) :
+    ∀ d e t, inferFastP prim (fuel + 1) final limit d e = .ok t → Infer env .full d e t := by
   intro d e t h
-  unfold inferFast at h
+  unfold inferFastP at h
   simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
     exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange,
     exprInstLevelParamsFO_eq, pwEqFO_eq, keyEqFO_eq, instantiate1FO_eq, abstract1FO_eq,
@@ -5254,7 +6637,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
     collectAppSpineAcc_singleton_fn, collectAppSpineAcc_singleton_args] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
-        match inferFast fuel final limit (clampDepthFO d e₀) e₀ with
+        match inferFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
         | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
         | .error _ => .error ()
       else kCont) = .ok t)
@@ -5262,7 +6645,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
     by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
     · rw [if_pos hreb] at hk
       obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-      cases h0 : inferFast fuel final limit (clampDepthFO d e₀) e₀ with
+      cases h0 : inferFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
       | error _ => simp only [h0] at hk; exact nomatch hk
       | ok r0 =>
         simp only [h0] at hk
@@ -5316,11 +6699,11 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
   | forallE ty body mb =>
     dsimp only at h
     refine hrebStep (e₀ := .forallE ty body mb) h fun h => ?_
-    cases hty : inferFast fuel final limit d ty with
+    cases hty : inferFastP prim fuel final limit d ty with
     | error _ => simp only [hty] at h; exact nomatch h
     | ok sty =>
       simp only [hty] at h
-      cases hwty : whnfFast fuel final limit d sty with
+      cases hwty : whnfFastP prim fuel final limit d sty with
       | error _ => simp only [hwty] at h; exact nomatch h
       | ok wty =>
         simp only [hwty] at h
@@ -5329,7 +6712,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
         | some u =>
           simp only [hsu] at h
           have hw := exprAsSort?_eq_some hsu; subst hw
-          cases hb : inferForallTeleFast fuel final limit (d + 1) body [.fvar d ty] with
+          cases hb : inferForallTeleFastP prim fuel final limit (d + 1) body [.fvar d ty] with
           | error _ => simp only [hb] at h; exact nomatch h
           | ok v =>
             simp only [hb] at h
@@ -5337,7 +6720,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
             · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
               obtain ⟨sb, hsb, hred⟩ := ih.inferForallTele (d + 1) body [.fvar d ty] v rfl hb
               rw [Expr.instantiateList_cons, Expr.instantiateList_nil] at hsb
-              exact .forallE (ih.infer d ty sty hty) (whnfFast_sound hag hSC hwty)
+              exact .forallE (ih.infer d ty sty hty) (whnfFast_soundP hag hSC hprim hwty)
                 hsb hred (eq_of_beq hpw)
             · rw [if_neg hpw] at h; exact nomatch h
   | lam ty body mb =>
@@ -5355,11 +6738,11 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
       subst ht
       exact hinf
     · rw [if_neg htele] at h
-      cases hty : inferFast fuel final limit d ty with
+      cases hty : inferFastP prim fuel final limit d ty with
       | error _ => simp only [hty] at h; exact nomatch h
       | ok sty =>
         simp only [hty] at h
-        cases hwty : whnfFast fuel final limit d sty with
+        cases hwty : whnfFastP prim fuel final limit d sty with
         | error _ => simp only [hwty] at h; exact nomatch h
         | ok wty =>
           simp only [hwty] at h
@@ -5368,7 +6751,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
           | some u =>
             simp only [hsu] at h
             have hw := exprAsSort?_eq_some hsu; subst hw
-            cases hb : inferFast fuel final limit (d + 1) (body.instantiate1 (.fvar d ty) 0) with
+            cases hb : inferFastP prim fuel final limit (d + 1) (body.instantiate1 (.fvar d ty) 0) with
             | error _ => simp only [hb] at h; exact nomatch h
             | ok bt =>
               simp only [hb] at h
@@ -5379,7 +6762,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
                 · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
                   exact .lam (btt := .bvar 0) (v := .zero)
                     (fun _ => ih.infer d ty sty hty)
-                    (fun _ => whnfFast_sound hag hSC hwty)
+                    (fun _ => whnfFast_soundP hag hSC hprim hwty)
                     (ih.infer (d + 1) _ bt hb)
                     (fun pw' h' => by simp only [hlpw] at h'; obtain rfl := Option.some.inj h'; exact eq_of_beq hpw)
                     (fun h' => by simp only [hlpw] at h'; exact nomatch h')
@@ -5388,11 +6771,11 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
                 · rw [if_neg hpw] at h; exact nomatch h
               | none =>
                 simp only [hlpw] at h
-                cases hbtt : inferIOFast fuel final limit (d + 1) bt with
+                cases hbtt : inferIOFastP prim fuel final limit (d + 1) bt with
                 | error _ => simp only [hbtt] at h; exact nomatch h
                 | ok btt =>
                   simp only [hbtt] at h
-                  cases hwb : whnfFast fuel final limit (d + 1) btt with
+                  cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
                   | error _ => simp only [hwb] at h; exact nomatch h
                   | ok wb =>
                     simp only [hwb] at h
@@ -5405,17 +6788,17 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
                       · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
                         exact .lam
                           (fun _ => ih.infer d ty sty hty)
-                          (fun _ => whnfFast_sound hag hSC hwty)
+                          (fun _ => whnfFast_soundP hag hSC hprim hwty)
                           (ih.infer (d + 1) _ bt hb)
                           (fun _ h' => by simp only [hlpw] at h'; exact nomatch h')
-                          (fun _ => inferIOFast_sound hag hSC hbtt)
-                          (fun _ => whnfFast_sound hag hSC hwb)
+                          (fun _ => inferIOFast_soundP hag hSC hprim hbtt)
+                          (fun _ => whnfFast_soundP hag hSC hprim hwb)
                           (fun _ => eq_of_beq hpw)
                       · rw [if_neg hpw] at h; exact nomatch h
   | app f a =>
     dsimp only at h
     refine hrebStep (e₀ := .app f a) h fun h => ?_
-    cases hf : inferFast fuel final limit d (Expr.app f a).getAppFn with
+    cases hf : inferFastP prim fuel final limit d (Expr.app f a).getAppFn with
     | error _ => simp only [hf] at h; exact nomatch h
     | ok tf =>
       simp only [hf] at h
@@ -5426,11 +6809,11 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
   | proj sn i pe =>
     dsimp only at h
     refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
-    cases hpe : inferFast fuel final limit d pe with
+    cases hpe : inferFastP prim fuel final limit d pe with
     | error _ => simp only [hpe] at h; exact nomatch h
     | ok tpe =>
       simp only [hpe] at h
-      cases hw : whnfFast fuel final limit d tpe with
+      cases hw : whnfFastP prim fuel final limit d tpe with
       | error _ => simp only [hw] at h; exact nomatch h
       | ok te =>
         simp only [hw] at h
@@ -5453,21 +6836,21 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
               simp only [Bool.and_eq_true, beq_iff_eq] at hcond
               obtain ⟨⟨⟨hname, hlen⟩, husl⟩, hfire⟩ := hcond
               rw [hname] at hfn hfp
-              exact .proj (ih.infer d pe tpe hpe) (whnfFast_sound hag hSC hw)
+              exact .proj (ih.infer d pe tpe hpe) (whnfFast_soundP hag hSC hprim hw)
                 hfn hfp hlen husl (fireOkPure_sem hfire)
             · rw [if_neg hcond] at h; exact nomatch h
   | letE _ _ _ _ | bvar _ => exact nomatch h
 
-private theorem step_inferAppSpine {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : InferFastSound final limit env fuel) :
+private theorem step_inferAppSpine {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
+    (ih : InferFastSound prim final limit env fuel) :
     ∀ d f tySpine subsRev args out,
       allBVarClosedFO subsRev = true →
       Infer env .full d f (tySpine.instantiateList subsRev 0) →
-      inferAppSpineFast (fuel + 1) final limit d tySpine subsRev args = .ok out →
+      inferAppSpineFastP prim (fuel + 1) final limit d tySpine subsRev args = .ok out →
       Infer env .full d (Expr.mkAppN f args) out := by
   intro d f tySpine subsRev args out hsubs hf h
-  unfold inferAppSpineFast at h
+  unfold inferAppSpineFastP at h
   cases args with
   | nil =>
     dsimp only [Expr.mkAppN] at h ⊢
@@ -5485,12 +6868,12 @@ private theorem step_inferAppSpine {final : FinalTrie md} {limit : Nat} {env : E
         simp only [hp] at h
         have hty := exprAsForall?_eq_some hp; subst hty
         rw [Expr.instantiateList] at hf
-        cases hta : inferFast fuel final limit d arg with
+        cases hta : inferFastP prim fuel final limit d arg with
         | error _ => simp only [hta] at h; exact nomatch h
         | ok ta =>
           simp only [hta] at h
           rw [instantiateListClosedFO_eq p.ty subsRev hsubs 0] at h
-          cases hde : defeqFast fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
+          cases hde : defeqFastP prim fuel final limit d true ta (p.ty.instantiateList subsRev 0) with
           | error _ => simp only [hde] at h; exact nomatch h
           | ok okd =>
             simp only [hde] at h
@@ -5499,13 +6882,13 @@ private theorem step_inferAppSpine {final : FinalTrie md} {limit : Nat} {env : E
             | true =>
               have hfa : Infer env .full d (.app f arg)
                   ((p.body.instantiateList subsRev 1).instantiate1 arg 0) :=
-                .app hf .refl (ih.infer d arg ta hta) (defeqFast_sound hag hSC hde)
+                .app hf .refl (ih.infer d arg ta hta) (defeqFast_soundP hag hSC hprim hde)
               rw [← Expr.instantiateList_cons subsRev p.body arg 0] at hfa
               exact ih.inferAppSpine d (.app f arg) p.body (arg :: subsRev) rest out hsubs' hfa h
       | none =>
         simp only [hp] at h
         rw [instantiateListClosedFO_eq tySpine subsRev hsubs 0] at h
-        cases hwf : whnfFast fuel final limit d (tySpine.instantiateList subsRev 0) with
+        cases hwf : whnfFastP prim fuel final limit d (tySpine.instantiateList subsRev 0) with
         | error _ => simp only [hwf] at h; exact nomatch h
         | ok wf =>
           simp only [hwf] at h
@@ -5516,11 +6899,11 @@ private theorem step_inferAppSpine {final : FinalTrie md} {limit : Nat} {env : E
             have hwfF := exprAsForall?_eq_some hp2; subst hwfF
             have hsubs1 : allBVarClosedFO [arg] = true := by
               simp only [allBVarClosedFO, hbb, Bool.and_true]
-            cases hta : inferFast fuel final limit d arg with
+            cases hta : inferFastP prim fuel final limit d arg with
             | error _ => simp only [hta] at h; exact nomatch h
             | ok ta =>
               simp only [hta] at h
-              cases hde : defeqFast fuel final limit d true ta p.ty with
+              cases hde : defeqFastP prim fuel final limit d true ta p.ty with
               | error _ => simp only [hde] at h; exact nomatch h
               | ok okd =>
                 simp only [hde] at h
@@ -5528,33 +6911,33 @@ private theorem step_inferAppSpine {final : FinalTrie md} {limit : Nat} {env : E
                 | false => exact nomatch h
                 | true =>
                   have hfa : Infer env .full d (.app f arg) (p.body.instantiate1 arg 0) :=
-                    .app hf (whnfFast_sound hag hSC hwf) (ih.infer d arg ta hta)
-                      (defeqFast_sound hag hSC hde)
+                    .app hf (whnfFast_soundP hag hSC hprim hwf) (ih.infer d arg ta hta)
+                      (defeqFast_soundP hag hSC hprim hde)
                   have hfa' : Infer env .full d (.app f arg) (p.body.instantiateList [arg] 0) := by
                     rwa [Expr.instantiateList_cons, Expr.instantiateList_nil]
                   exact ih.inferAppSpine d (.app f arg) p.body [arg] rest out hsubs1 hfa' h
     · rw [if_neg hbb] at h; exact nomatch h
 
-private theorem step_inferForallTele {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : InferFastSound final limit env fuel) :
+private theorem step_inferForallTele {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
+    (ih : InferFastSound prim final limit env fuel) :
     ∀ d e fvsRev u,
       allBVarClosedFO fvsRev = true →
-      inferForallTeleFast (fuel + 1) final limit d e fvsRev = .ok u →
+      inferForallTeleFastP prim (fuel + 1) final limit d e fvsRev = .ok u →
       ∃ sb, Infer env .full d (e.instantiateList fvsRev 0) sb ∧ Red env d sb (.sort u) := by
   intro d e fvsRev u hsubs h
-  unfold inferForallTeleFast at h
+  unfold inferForallTeleFastP at h
   simp only [pwEqFO_eq] at h
   cases hp : exprAsForall? e with
   | some p =>
     simp only [hp] at h
     have he := exprAsForall?_eq_some hp; subst he
     rw [instantiateListClosedFO_eq p.ty fvsRev hsubs 0] at h
-    cases hty : inferFast fuel final limit d (p.ty.instantiateList fvsRev 0) with
+    cases hty : inferFastP prim fuel final limit d (p.ty.instantiateList fvsRev 0) with
     | error _ => simp only [hty] at h; exact nomatch h
     | ok sty =>
       simp only [hty] at h
-      cases hwty : whnfFast fuel final limit d sty with
+      cases hwty : whnfFastP prim fuel final limit d sty with
       | error _ => simp only [hwty] at h; exact nomatch h
       | ok wty =>
         simp only [hwty] at h
@@ -5565,7 +6948,7 @@ private theorem step_inferForallTele {final : FinalTrie md} {limit : Nat} {env :
           have hw := exprAsSort?_eq_some hsu; subst hw
           have hsubs' : allBVarClosedFO (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) = true := by
             simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
-          cases hrec : inferForallTeleFast fuel final limit (d + 1) p.body
+          cases hrec : inferForallTeleFastP prim fuel final limit (d + 1) p.body
               (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) with
           | error _ => simp only [hrec] at h; exact nomatch h
           | ok v =>
@@ -5576,17 +6959,17 @@ private theorem step_inferForallTele {final : FinalTrie md} {limit : Nat} {env :
               rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hsb
               refine ⟨.sort (.imax u₀ v), ?_, .refl⟩
               rw [Expr.instantiateList]
-              exact .forallE (ih.infer d _ sty hty) (whnfFast_sound hag hSC hwty)
+              exact .forallE (ih.infer d _ sty hty) (whnfFast_soundP hag hSC hprim hwty)
                 hsb hred (eq_of_beq hpw)
             · rw [if_neg hpw] at h; exact nomatch h
   | none =>
     simp only [hp] at h
     rw [instantiateListClosedFO_eq e fvsRev hsubs 0] at h
-    cases hsb : inferFast fuel final limit d (e.instantiateList fvsRev 0) with
+    cases hsb : inferFastP prim fuel final limit d (e.instantiateList fvsRev 0) with
     | error _ => simp only [hsb] at h; exact nomatch h
     | ok sb =>
       simp only [hsb] at h
-      cases hwb : whnfFast fuel final limit d sb with
+      cases hwb : whnfFastP prim fuel final limit d sb with
       | error _ => simp only [hwb] at h; exact nomatch h
       | ok wb =>
         simp only [hwb] at h
@@ -5596,21 +6979,21 @@ private theorem step_inferForallTele {final : FinalTrie md} {limit : Nat} {env :
           simp only [hsv] at h
           have hwbS := exprAsSort?_eq_some hsv; subst hwbS
           obtain rfl := SilentM.ok.inj h
-          exact ⟨sb, ih.infer d _ sb hsb, whnfFast_sound hag hSC hwb⟩
+          exact ⟨sb, ih.infer d _ sb hsb, whnfFast_soundP hag hSC hprim hwb⟩
 
-private theorem step_inferLamTele {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    (ih : InferFastSound final limit env fuel) :
+private theorem step_inferLamTele {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md} {fuel : Nat}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
+    (ih : InferFastSound prim final limit env fuel) :
     ∀ baseDepth k e fvsRev res,
       fvsRev.length = k →
       IsFvarChain baseDepth fvsRev →
       e.fvarRange ≤ baseDepth →
       e.bvarBound ≤ k →
-      inferLamTeleFast (fuel + 1) final limit baseDepth k e fvsRev = .ok res →
+      inferLamTeleFastP prim (fuel + 1) final limit baseDepth k e fvsRev = .ok res →
       ∃ rawTy, Infer env .full (baseDepth + k) (e.instantiateList fvsRev 0) rawTy ∧
         res = rawTy.abstractRange baseDepth k 0 := by
   intro baseDepth k e fvsRev res hlen hchain hfv hbb h
-  unfold inferLamTeleFast at h
+  unfold inferLamTeleFastP at h
   simp only [pwEqFO_eq] at h
   cases hlam : exprAsLam? e with
   | none => simp only [hlam] at h; exact nomatch h
@@ -5619,11 +7002,11 @@ private theorem step_inferLamTele {final : FinalTrie md} {limit : Nat} {env : En
     have he := exprAsLam?_eq_some hlam; subst he
     simp only [Expr.fvarRange, Expr.bvarBound, Nat.max_le] at hfv hbb
     rw [instantiateListClosedFO_eq p.ty fvsRev hchain.allBVarClosed 0] at h
-    cases hty : inferFast fuel final limit (baseDepth + k) (p.ty.instantiateList fvsRev 0) with
+    cases hty : inferFastP prim fuel final limit (baseDepth + k) (p.ty.instantiateList fvsRev 0) with
     | error _ => simp only [hty] at h; exact nomatch h
     | ok sty =>
       simp only [hty] at h
-      cases hwty : whnfFast fuel final limit (baseDepth + k) sty with
+      cases hwty : whnfFastP prim fuel final limit (baseDepth + k) sty with
       | error _ => simp only [hwty] at h; exact nomatch h
       | ok wty =>
         simp only [hwty] at h
@@ -5647,7 +7030,7 @@ private theorem step_inferLamTele {final : FinalTrie md} {limit : Nat} {env : En
               (lamPw_instantiateList_fvarChain hchain p.body 1).trans hlpw
             by_cases hpw : (p.bmeta.pw == pwI) = true
             · rw [if_pos hpw] at h
-              cases hrec : inferLamTeleFast fuel final limit baseDepth (k + 1) p.body
+              cases hrec : inferLamTeleFastP prim fuel final limit baseDepth (k + 1) p.body
                   (.fvar (baseDepth + k) (p.ty.instantiateList fvsRev 0) :: fvsRev) with
               | error _ => simp only [hrec] at h; exact nomatch h
               | ok resBody =>
@@ -5661,7 +7044,7 @@ private theorem step_inferLamTele {final : FinalTrie md} {limit : Nat} {env : En
                 · rw [Expr.instantiateList]
                   exact .lam (btt := .bvar 0) (v := .zero)
                     (fun _ => ih.infer (baseDepth + k) _ sty hty)
-                    (fun _ => whnfFast_sound hag hSC hwty) hbt
+                    (fun _ => whnfFast_soundP hag hSC hprim hwty) hbt
                     (fun pw' h' => by rw [hlpw'] at h'; obtain rfl := Option.some.inj h'; exact eq_of_beq hpw)
                     (fun h' => by rw [hlpw'] at h'; exact nomatch h')
                     (fun h' => by rw [hlpw'] at h'; exact nomatch h')
@@ -5674,16 +7057,16 @@ private theorem step_inferLamTele {final : FinalTrie md} {limit : Nat} {env : En
             have hlpw' : (p.body.instantiateList fvsRev 1).lamPw = none :=
               (lamPw_instantiateList_fvarChain hchain p.body 1).trans hlpw
             rw [instantiateListClosedFO_eq p.body _ hchain'.allBVarClosed 0] at h
-            cases hbt0 : inferFast fuel final limit (baseDepth + k + 1)
+            cases hbt0 : inferFastP prim fuel final limit (baseDepth + k + 1)
                 (p.body.instantiateList (.fvar (baseDepth + k) (p.ty.instantiateList fvsRev 0) :: fvsRev) 0) with
             | error _ => simp only [hbt0] at h; exact nomatch h
             | ok bt =>
               simp only [hbt0] at h
-              cases hbtt : inferIOFast fuel final limit (baseDepth + k + 1) bt with
+              cases hbtt : inferIOFastP prim fuel final limit (baseDepth + k + 1) bt with
               | error _ => simp only [hbtt] at h; exact nomatch h
               | ok btt =>
                 simp only [hbtt] at h
-                cases hwb : whnfFast fuel final limit (baseDepth + k + 1) btt with
+                cases hwb : whnfFastP prim fuel final limit (baseDepth + k + 1) btt with
                 | error _ => simp only [hwb] at h; exact nomatch h
                 | ok wb =>
                   simp only [hwb] at h
@@ -5702,47 +7085,47 @@ private theorem step_inferLamTele {final : FinalTrie md} {limit : Nat} {env : En
                       · rw [Expr.instantiateList]
                         exact .lam
                           (fun _ => ih.infer (baseDepth + k) _ sty hty)
-                          (fun _ => whnfFast_sound hag hSC hwty) hbt
+                          (fun _ => whnfFast_soundP hag hSC hprim hwty) hbt
                           (fun _ h' => by rw [hlpw'] at h'; exact nomatch h')
-                          (fun _ => inferIOFast_sound hag hSC hbtt)
-                          (fun _ => whnfFast_sound hag hSC hwb)
+                          (fun _ => inferIOFast_soundP hag hSC hprim hbtt)
+                          (fun _ => whnfFast_soundP hag hSC hprim hwb)
                           (fun _ => eq_of_beq hpw)
                       · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
                     · rw [if_neg hpw] at h; exact nomatch h
 
-private theorem inferFast_sound_all {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env) :
-    ∀ fuel : Nat, InferFastSound final limit env fuel
+private theorem inferFast_sound_allP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env) :
+    ∀ fuel : Nat, InferFastSound prim final limit env fuel
   | 0 =>
-    { infer := fun _ _ _ h => by unfold inferFast at h; exact nomatch h
-      inferAppSpine := fun _ _ _ _ _ _ _ _ h => by unfold inferAppSpineFast at h; exact nomatch h
-      inferForallTele := fun _ _ _ _ _ h => by unfold inferForallTeleFast at h; exact nomatch h
-      inferLamTele := fun _ _ _ _ _ _ _ _ _ h => by unfold inferLamTeleFast at h; exact nomatch h }
+    { infer := fun _ _ _ h => by unfold inferFastP at h; exact nomatch h
+      inferAppSpine := fun _ _ _ _ _ _ _ _ h => by unfold inferAppSpineFastP at h; exact nomatch h
+      inferForallTele := fun _ _ _ _ _ h => by unfold inferForallTeleFastP at h; exact nomatch h
+      inferLamTele := fun _ _ _ _ _ _ _ _ _ h => by unfold inferLamTeleFastP at h; exact nomatch h }
   | fuel + 1 =>
-    let ih := inferFast_sound_all hag hSC fuel
-    { infer := step_inferFull hag hSC ih
-      inferAppSpine := step_inferAppSpine hag hSC ih
-      inferForallTele := step_inferForallTele hag hSC ih
-      inferLamTele := step_inferLamTele hag hSC ih }
+    let ih := inferFast_sound_allP hag hSC hprim fuel
+    { infer := step_inferFull hag hSC hprim ih
+      inferAppSpine := step_inferAppSpine hag hSC hprim ih
+      inferForallTele := step_inferForallTele hag hSC hprim ih
+      inferLamTele := step_inferLamTele hag hSC hprim ih }
 
 /-- Soundness of standalone `inferFast` into `Rules.Infer env .full`. -/
-theorem inferFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+theorem inferFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
     {fuel d : Nat} {e t : Expr md}
-    (h : inferFast fuel final limit d e = .ok t) :
+    (h : inferFastP prim fuel final limit d e = .ok t) :
     Rules.Infer env .full d e t :=
-  (inferFast_sound_all hag hSC fuel).infer d e t h
+  (inferFast_sound_allP hag hSC hprim fuel).infer d e t h
 
 /-- Soundness of standalone `annotateFast` into `Rules.Annot` (for any `preAnnotated : Bool`). -/
-theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+theorem annotateFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
     (_hag : EnvAgree final limit env) (_hSC : StoreClosed env)
     {fuel : Nat} {pre : Bool} {d : Nat} {e e' : Expr md}
-    (h : annotateFast fuel final limit pre d e = .ok e') :
+    (h : annotateFastP prim fuel final limit pre d e = .ok e') :
     Rules.Annot d e e' := by
   induction fuel generalizing d e e' with
-  | zero => unfold annotateFast at h; exact nomatch h
+  | zero => unfold annotateFastP at h; exact nomatch h
   | succ fuel ih =>
-    unfold annotateFast at h
+    unfold annotateFastP at h
     simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
       exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange, keyEqFO_eq,
       instantiate1FO_eq, abstract1FO_eq, collectAppSpineAcc_nil_fn,
@@ -5762,7 +7145,7 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
         exact hfall hk
     have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
         (hk : (if Nat.blt (clampDepthFO d e₀) d then
-          match annotateFast fuel final limit pre (clampDepthFO d e₀) e₀ with
+          match annotateFastP prim fuel final limit pre (clampDepthFO d e₀) e₀ with
           | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
           | .error _ => .error ()
         else kCont) = .ok e')
@@ -5770,7 +7153,7 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
       by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
       · rw [if_pos hreb] at hk
         obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-        cases h0 : annotateFast fuel final limit pre (clampDepthFO d e₀) e₀ with
+        cases h0 : annotateFastP prim fuel final limit pre (clampDepthFO d e₀) e₀ with
         | error _ => simp only [h0] at hk; exact nomatch hk
         | ok r0 =>
           simp only [h0] at hk
@@ -5807,11 +7190,11 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
       dsimp only at h
       refine hskipStep (e₀ := .app f a) h fun h => ?_
       refine hrebStep (e₀ := .app f a) h fun h => ?_
-      cases hf : annotateFast fuel final limit pre d f with
+      cases hf : annotateFastP prim fuel final limit pre d f with
       | error _ => simp only [hf] at h; exact nomatch h
       | ok f' =>
         simp only [hf] at h
-        cases ha : annotateFast fuel final limit pre d a with
+        cases ha : annotateFastP prim fuel final limit pre d a with
         | error _ => simp only [ha] at h; exact nomatch h
         | ok a' =>
           simp only [ha] at h; obtain rfl := SilentM.ok.inj h
@@ -5820,11 +7203,11 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
       dsimp only at h
       refine hskipStep (e₀ := .forallE ty body mb) h fun h => ?_
       refine hrebStep (e₀ := .forallE ty body mb) h fun h => ?_
-      cases hty : annotateFast fuel final limit pre d ty with
+      cases hty : annotateFastP prim fuel final limit pre d ty with
       | error _ => simp only [hty] at h; exact nomatch h
       | ok ty' =>
         simp only [hty] at h
-        cases hb : annotateFast fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
+        cases hb : annotateFastP prim fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
         | error _ => simp only [hb] at h; exact nomatch h
         | ok body' =>
           simp only [hb] at h
@@ -5840,11 +7223,11 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
               exact .forallE (ih hty) (ih hb)
             | none =>
               simp only [hts] at h
-              cases hinf : inferIOFast fuel final limit (d + 1) body' with
+              cases hinf : inferIOFastP prim fuel final limit (d + 1) body' with
               | error _ => simp only [hinf] at h; exact nomatch h
               | ok sb =>
                 simp only [hinf] at h
-                cases hwb : whnfFast fuel final limit (d + 1) sb with
+                cases hwb : whnfFastP prim fuel final limit (d + 1) sb with
                 | error _ => simp only [hwb] at h; exact nomatch h
                 | ok wb =>
                   simp only [hwb] at h
@@ -5858,11 +7241,11 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
       dsimp only at h
       refine hskipStep (e₀ := .lam ty body mb) h fun h => ?_
       refine hrebStep (e₀ := .lam ty body mb) h fun h => ?_
-      cases hty : annotateFast fuel final limit pre d ty with
+      cases hty : annotateFastP prim fuel final limit pre d ty with
       | error _ => simp only [hty] at h; exact nomatch h
       | ok ty' =>
         simp only [hty] at h
-        cases hb : annotateFast fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
+        cases hb : annotateFastP prim fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
         | error _ => simp only [hb] at h; exact nomatch h
         | ok body' =>
           simp only [hb] at h
@@ -5878,15 +7261,15 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
               exact .lam (ih hty) (ih hb)
             | none =>
               simp only [hts] at h
-              cases hinf : inferIOFast fuel final limit (d + 1) body' with
+              cases hinf : inferIOFastP prim fuel final limit (d + 1) body' with
               | error _ => simp only [hinf] at h; exact nomatch h
               | ok bt =>
                 simp only [hinf] at h
-                cases hinf2 : inferIOFast fuel final limit (d + 1) bt with
+                cases hinf2 : inferIOFastP prim fuel final limit (d + 1) bt with
                 | error _ => simp only [hinf2] at h; exact nomatch h
                 | ok btt =>
                   simp only [hinf2] at h
-                  cases hwb : whnfFast fuel final limit (d + 1) btt with
+                  cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
                   | error _ => simp only [hwb] at h; exact nomatch h
                   | ok wb =>
                     simp only [hwb] at h
@@ -5899,15 +7282,15 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
     | letE ty v b lm =>
       dsimp only at h
       refine hrebStep (e₀ := .letE ty v b lm) h fun h => ?_
-      cases hty : annotateFast fuel final limit pre d ty with
+      cases hty : annotateFastP prim fuel final limit pre d ty with
       | error _ => simp only [hty] at h; exact nomatch h
       | ok ty' =>
         simp only [hty] at h
-        cases hity : inferFast fuel final limit d ty' with
+        cases hity : inferFastP prim fuel final limit d ty' with
         | error _ => simp only [hity] at h; exact nomatch h
         | ok sty =>
           simp only [hity] at h
-          cases hsort : whnfFast fuel final limit d sty with
+          cases hsort : whnfFastP prim fuel final limit d sty with
           | error _ => simp only [hsort] at h; exact nomatch h
           | ok w =>
             simp only [hsort] at h
@@ -5915,15 +7298,15 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
             | none => simp only [hs] at h; exact nomatch h
             | some _ =>
               simp only [hs] at h
-              cases hv : annotateFast fuel final limit pre d v with
+              cases hv : annotateFastP prim fuel final limit pre d v with
               | error _ => simp only [hv] at h; exact nomatch h
               | ok v' =>
                 simp only [hv] at h
-                cases hiv : inferFast fuel final limit d v' with
+                cases hiv : inferFastP prim fuel final limit d v' with
                 | error _ => simp only [hiv] at h; exact nomatch h
                 | ok tv =>
                   simp only [hiv] at h
-                  cases hde : defeqFast fuel final limit d true tv ty' with
+                  cases hde : defeqFastP prim fuel final limit d true tv ty' with
                   | error _ => simp only [hde] at h; exact nomatch h
                   | ok bde =>
                     simp only [hde] at h
@@ -5933,15 +7316,15 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
     | proj sn i pe =>
       dsimp only at h
       refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
-      cases hpe : annotateFast fuel final limit pre d pe with
+      cases hpe : annotateFastP prim fuel final limit pre d pe with
       | error _ => simp only [hpe] at h; exact nomatch h
       | ok pe' =>
         simp only [hpe] at h
-        cases hinf : inferIOFast fuel final limit d pe' with
+        cases hinf : inferIOFastP prim fuel final limit d pe' with
         | error _ => simp only [hinf] at h; exact nomatch h
         | ok tpe =>
           simp only [hinf] at h
-          cases hw : whnfFast fuel final limit d tpe with
+          cases hw : whnfFastP prim fuel final limit d tpe with
           | error _ => simp only [hw] at h; exact nomatch h
           | ok te =>
             simp only [hw] at h
@@ -5957,5 +7340,63 @@ theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
                 · rw [if_pos hcond] at h; obtain rfl := SilentM.ok.inj h
                   exact .proj (ih hpe)
                 · rw [if_neg hcond] at h; exact nomatch h
+
+/-! ## Unparameterized (`PrimEnable.none`) soundness aliases -/
+
+theorem whnfCoreFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {e out : Expr md}
+    (h : whnfCoreFast fuel final limit d e = .ok out) :
+    Rules.Red env d e out :=
+  whnfCoreFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem whnfFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {e out : Expr md}
+    (h : whnfFast fuel final limit d e = .ok out) :
+    Rules.Red env d e out :=
+  whnfFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem ensureSortFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {e : Expr md} {u : Level}
+    (h : ensureSortFast fuel final limit d e = .ok u) :
+    Rules.Red env d e (.sort u) :=
+  ensureSortFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem inferIOFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {e t : Expr md}
+    (h : inferIOFast fuel final limit d e = .ok t) :
+    Rules.Infer env .io d e t :=
+  inferIOFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem defeqFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {pi : Bool} {a b : Expr md}
+    (h : defeqFast fuel final limit d pi a b = .ok true) :
+    Rules.DefEq env d a b :=
+  defeqFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem isDefEqFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {a b : Expr md}
+    (h : isDefEqFast fuel final limit d a b = .ok true) :
+    Rules.DefEq env d a b :=
+  isDefEqFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem inferFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel d : Nat} {e t : Expr md}
+    (h : inferFast fuel final limit d e = .ok t) :
+    Rules.Infer env .full d e t :=
+  inferFast_soundP hag hSC (PrimEnableValid.none env) h
+
+theorem annotateFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    {fuel : Nat} {pre : Bool} {d : Nat} {e e' : Expr md}
+    (h : annotateFast fuel final limit pre d e = .ok e') :
+    Rules.Annot d e e' :=
+  annotateFast_soundP hag hSC h
 
 end Ix.Kernel
