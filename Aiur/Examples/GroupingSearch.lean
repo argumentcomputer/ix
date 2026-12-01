@@ -2640,31 +2640,33 @@ private def testVecKeepsHotUngroupedPacksCold : Bool :=
 #guard testVecKeepsHotUngroupedPacksCold
 
 -- 18. Starting from a pre-grouped baseline mega-group `[hot_0, hot_1, hot_2, cold_0, cold_1]`
---     where single-member Phase A splits are trapped in a power-of-two height local minimum,
---     Phase B2 jointly splits out `[hot_0, hot_1, hot_2]` as `K = 4` vectorized singletons
---     while keeping `[cold_0, cold_1]` packed together.
+--     where single-member Phase A splits are trapped in a power-of-two height local minimum
+--     (`3 * 160k` and `2 * 160k` both pad to `524,288`), Phase B2 jointly splits out
+--     `[hot_0, hot_1, hot_2]` as `K = 8` vectorized singletons while keeping `[cold_0, cold_1]`
+--     packed together.
 private def testVecBaselineJointSplitEscapesLocalMin : Bool :=
   let mk (nm : String) : Chip := {
-    name := nm, privateColumns := 6, lifted := 0, shared := 34,
+    name := nm, privateColumns := 4, lifted := 0, shared := 16,
     lookups := #[(1, 1), (1, 1)], constraintDegree := 2,
     nodes := 100, zeros := 12, gpuEligible := true }
   let chips := #[mk "hot_0", mk "hot_1", mk "hot_2", mk "cold_0", mk "cold_1"]
   let ctx := mkTestCtx chips #[false, false, false, false, false] 1
-    #[#[(0, 70000)], #[(0, 70000)], #[(0, 70000)], #[], #[]]
+    #[#[(0, 160000)], #[(0, 160000)], #[(0, 160000)], #[], #[]]
     5 none .streamed 0 8 60 256 194 0 (some .streamed)
   let start := #[ctx.buildGroup #[0, 1, 2, 3, 4]]
   let cache := (Array.range 5).map fun i => (ctx.buildGroup #[i]).cost
   let opts := { testOpts with
+    colWeightMilli := 1, circuitWeightMilli := 1,
     aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000,
     quotSlotMode := .streamed, vecMaxLanes := 8, vecMaxWidth := 60 }
   let (groups, initCost, curCost, _) := searchPure ctx opts start cache
   let ordered := (groups.filter (·.alive)).qsort fun a b => a.members[0]! < b.members[0]!
-  let (vecTot, _, _, v4, _) := vecGroupStats ordered
+  let (vecTot, _, v8, _, _) := vecGroupStats ordered
   ordered.size == 4 &&
-    vecTot == 3 && v4 == 3 &&
-    ordered.any (fun g => g.members == #[0] && g.vecLanes == 4) &&
-    ordered.any (fun g => g.members == #[1] && g.vecLanes == 4) &&
-    ordered.any (fun g => g.members == #[2] && g.vecLanes == 4) &&
+    vecTot == 3 && v8 == 3 &&
+    ordered.any (fun g => g.members == #[0] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[1] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[2] && g.vecLanes == 8) &&
     ordered.any (fun g => g.members == #[3, 4] && g.vecLanes == 1) &&
     totalProverCost opts curCost 1 < totalProverCost opts initCost 1 &&
     totalCost groups 1 == curCost
