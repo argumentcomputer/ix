@@ -667,8 +667,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       usize::try_from(unpadded_cells.div_ceil(room.max(1)))
         .unwrap_or(MAX_SHARDS)
         .max(max_base_chunks)
-        .max(2)
-        .min(MAX_SHARDS)
+        .clamp(2, MAX_SHARDS)
     };
 
     let mut pieces = Vec::new();
