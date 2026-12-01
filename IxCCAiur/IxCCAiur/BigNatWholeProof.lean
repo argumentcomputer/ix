@@ -231,7 +231,7 @@ end
 
 theorem BVR.type_eq {P : Program} {e be : String} {h : Heap F} {v : Fir.Val} {w : SourceValue F}
     (hb : BVR P e be h v w) : w.type = .enum e := by
-  cases hb <;> rfl
+  cases hb <;> simp [Value.type]
 
 theorem BVRs.length_eq {P : Program} {e be : String} {h : Heap F} :
     ∀ {vs : List Fir.Val} {ps : List (SourceValue F)}, BVRs P e be h vs ps → vs.length = ps.length
@@ -277,7 +277,9 @@ theorem BVR_erased_inv {P : Program} {e be : String} {h : Heap F} {v : Fir.Val}
   generalize hw : (Value.construct e "E" [] : SourceValue F) = w at hb
   cases hb with
   | erased => rfl
-  | nat _ | natBig _ | str _ => cases hw
+  | nat _ | natBig _ | str _ =>
+    simp only [Value.construct.injEq] at hw
+    exact absurd hw.2.1 (by decide)
   | ctor _ _ _ _ =>
     simp only [Value.construct.injEq] at hw
     exact False.elim (Lower.ctorNameOf_ne_E _ _ hw.2.1.symm)
@@ -290,7 +292,9 @@ theorem BVR_nat_inv {P : Program} {e be : String} {h : Heap F} {v : Fir.Val} {w 
   | nat hs =>
     simp only [Value.construct.injEq, List.cons.injEq, and_true] at hw
     exact ⟨_, hs, rfl, hw.2.2⟩
-  | erased | natBig _ | str _ => cases hw
+  | erased | natBig _ | str _ =>
+    simp only [Value.construct.injEq] at hw
+    exact absurd hw.2.1 (by decide)
   | ctor _ _ _ _ =>
     simp only [Value.construct.injEq] at hw
     exact False.elim (Lower.ctorNameOf_ne_N _ _ hw.2.1.symm)
@@ -304,7 +308,9 @@ theorem BVR_natBig_inv {P : Program} {e be : String} {h : Heap F} {v : Fir.Val} 
     simp only [Value.construct.injEq, List.cons.injEq, and_true] at hw
     rw [hw.2.2]
     exact ⟨_, rfl, hp⟩
-  | erased | nat _ | str _ => cases hw
+  | erased | nat _ | str _ =>
+    simp only [Value.construct.injEq] at hw
+    exact absurd hw.2.1 (by decide)
   | ctor _ _ _ _ =>
     simp only [Value.construct.injEq] at hw
     exact False.elim (ctorNameOf_ne_BN _ _ hw.2.1.symm)
@@ -618,7 +624,7 @@ theorem BTVR.fieldNat_inv {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {
     cases rb with
     | nat b =>
       obtain ⟨n, hsm, rfl, rfl⟩ := BTVR_nat_inv hr
-      exact ⟨n, (Nat.lt_min.mp hsm).1, (Nat.lt_min.mp hsm).2, rfl, rfl⟩
+      exact ⟨n, hsm, (Nat.lt_min.mp hsm).2, rfl, rfl⟩
     | w8 =>
       obtain ⟨n, hsm, rfl, rfl⟩ := BTVR_w8_inv hr
       exact ⟨n, hsm, lt_trans hsm (by decide), rfl, rfl⟩
@@ -683,12 +689,12 @@ private theorem bytesRep_heapValueEq_inj (fc : FieldCompatible F) {be : String} 
     ∀ {bs₁ bs₂ : List UInt8} {v₁ v₂ : SourceValue F},
       BytesRep be h bs₁ v₁ → BytesRep be h bs₂ v₂ → HeapValueEq h v₁ v₂ → bs₁ = bs₂
   | _, _, _, _, .nil, .nil, _ => rfl
-  | _, _, _, _, .nil, .cons _ _ _, heq => by
+  | _, _, _, _, .nil, .cons _ _, heq => by
     obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
-    cases hc
-  | _, _, _, _, .cons _ _ _, .nil, heq => by
+    exact absurd hc (by decide)
+  | _, _, _, _, .cons _ _, .nil, heq => by
     obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
-    cases hc
+    exact absurd hc (by decide)
   | _, _, _, _, .cons (b := b₁) ha₁ htl₁, .cons (b := b₂) ha₂ htl₂, heq => by
     obtain ⟨_, _, hfor⟩ := heapValueEq_construct_inv heq
     cases hfor with | cons eB hfor =>
@@ -748,21 +754,21 @@ theorem BVR_heapValueEq_inj (fc : FieldCompatible F) {P : Program} {e be : Strin
     cases hfor
     have hnat := fc.natCast_inj56 hs₁ hs₂ (heapValueEq_field_inv eF)
     subst hnat
-    exact .lit
+    exact .lit _
   | _, _, _, _, .natBig hp₁, .natBig hp₂, heq => by
     obtain ⟨_, _, hfor⟩ := heapValueEq_construct_inv heq
     cases hfor with | cons eP hfor =>
     cases hfor
     have hnat := RepLimbs_heapValueEq_inj fc hp₁ hp₂ eP
     subst hnat
-    exact .lit
+    exact .lit _
   | _, _, _, _, .str hbs₁, .str hbs₂, heq => by
     obtain ⟨_, _, hfor⟩ := heapValueEq_construct_inv heq
     cases hfor with | cons eS hfor =>
     cases hfor
     have hstr := str_toUTF8_toList_inj_big (bytesRep_heapValueEq_inj fc hbs₁ hbs₂ eS)
     subst hstr
-    exact .lit
+    exact .lit _
   | _, _, _, _, .ctor hi₁ hk₁ _ hfs₁, .ctor hi₂ hk₂ _ hfs₂, heq => by
     obtain ⟨_, hcn, hfor⟩ := heapValueEq_construct_inv heq
     obtain ⟨_, hkeq⟩ := objCtorNames_idx_inj hnd hi₁ hi₂ hk₁ hk₂ hcn
@@ -773,7 +779,8 @@ theorem BVR_heapValueEq_inj (fc : FieldCompatible F) {P : Program} {e be : Strin
   | _, _, _, _, .natBig _, .erased, heq | _, _, _, _, .natBig _, .nat _, heq
   | _, _, _, _, .natBig _, .str _, heq | _, _, _, _, .str _, .erased, heq
   | _, _, _, _, .str _, .nat _, heq | _, _, _, _, .str _, .natBig _, heq => by
-    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq; cases hc
+    obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
+    exact absurd hc (by decide)
   | _, _, _, _, .erased, .ctor _ _ _ _, heq => by
     obtain ⟨_, hc, _⟩ := heapValueEq_construct_inv heq
     exact False.elim (Lower.ctorNameOf_ne_E _ _ hc.symm)
@@ -847,23 +854,23 @@ theorem BTVR_heapValueEq_inj (fc : FieldCompatible F)
       HeapValueEq h w₁ w₂ → PtrEqReflect.FirValKeyEq v₁ v₂
   | _, _, _, _, _, .bigNat hp₁, .bigNat hp₂, heq => by
     have hnat := RepLimbs_heapValueEq_inj fc hp₁ hp₂ heq
-    subst hnat; exact .lit
+    subst hnat; exact .lit _
   | _, _, _, _, _, .irr, .irr, _ => .erased
   | _, _, _, _, _, .nat hs₁, .nat hs₂, heq => by
     have hnat := fc.natCast_inj56 (Nat.lt_min.mp hs₁).2 (Nat.lt_min.mp hs₂).2 (heapValueEq_field_inv heq)
-    subst hnat; exact .lit
+    subst hnat; exact .lit _
   | _, _, _, _, _, .w8 hs₁, .w8 hs₂, heq => by
     have hnat := fc.natCast_inj56 (lt_trans hs₁ (by decide)) (lt_trans hs₂ (by decide)) (heapValueEq_field_inv heq)
-    subst hnat; exact .lit
+    subst hnat; exact .lit _
   | _, _, _, _, _, .w16 hs₁, .w16 hs₂, heq => by
     have hnat := fc.natCast_inj56 (lt_trans hs₁ (by decide)) (lt_trans hs₂ (by decide)) (heapValueEq_field_inv heq)
-    subst hnat; exact .lit
+    subst hnat; exact .lit _
   | _, _, _, _, _, .w32 hw₁, .w32 hw₂, heq => by
     have hnat := isU32Val_heapValueEq_unique fc hw₁ hw₂ heq
-    subst hnat; exact .lit
+    subst hnat; exact .lit _
   | _, _, _, _, _, .w64 hw₁, .w64 hw₂, heq => by
     have hnat := isU64Val_heapValueEq_unique fc hw₁ hw₂ heq
-    subst hnat; exact .lit
+    subst hnat; exact .lit _
   | _, _, _, _, _, .enumVal _ _ hi₁ hk₁ _, .enumVal _ _ hi₂ hk₂ _, heq => by
     obtain ⟨_, hcn, _⟩ := heapValueEq_construct_inv heq
     obtain ⟨_, hkeq⟩ := objCtorNames_idx_inj hnd hi₁ hi₂ hk₁ hk₂ hcn
@@ -1280,6 +1287,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
               objUnboxHelpersOf stFinal ++
               bigDemandedDataCoerceFns cx stFinal.needBigNat stFinal.base.demand) := by
     intro fMark hMark hrun
+    dsimp only at hrun ⊢
     set feat := scanFeatures P
     set fast := buildFastRepEnv P cert feat
     set bigPlan := inferBigNatPlanFast P cert sched fast
@@ -1296,7 +1304,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
     | false =>
       simp only [hemp, Bool.false_eq_true, ↓reduceIte] at hrun
       by_cases hk : allDistinct (P.ctors.map (·.key)) = true
-      · simp only [hk, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hrun
+      · simp only [hk, ↓reduceIte] at hrun
         by_cases hn : allDistinct (objCtorNames P) = true
         · simp only [hn, ↓reduceIte] at hrun
           set cx : BigCx := { base := { P, cert, feat, sched }, bigPlan, fast }
@@ -1328,17 +1336,13 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
                 · exact hm2 (hh1 hhit)
                 · exact hh2 ⟨x, htl, hhit⟩
           have hDatas : ∃ stDatas : BState,
-              (forIn (cert.datas.zipIdx) PUnit.unit fun entry _ =>
-                if fast.validDataArr.getD entry.2 false = true then
-                  StateT.bind
-                    (forIn entry.1.ctors.zipIdx PUnit.unit fun x _ =>
-                      StateT.bind
-                        (forIn x.1.2.zipIdx PUnit.unit fun sf _ =>
-                          StateT.bind (fMark (cx.dataFieldRep entry.2 x.2 sf.2 sf.1)) fun _ =>
-                            StateT.pure (ForInStep.yield PUnit.unit))
-                        fun _ => StateT.pure (ForInStep.yield PUnit.unit))
-                    fun _ => StateT.pure (ForInStep.yield PUnit.unit)
-                else StateT.pure (ForInStep.yield PUnit.unit) : BLowerM PUnit) {} =
+              (for entry in cx.base.cert.datas.zipIdx do
+                let D : IxCC.Shape.DataDecl CtorKey := entry.1
+                let d : Nat := entry.2
+                if cx.fast.validDataArr.getD d false then
+                  for ((_, fl), ci) in D.ctors.zipIdx do
+                    for (sh, fi) in fl.zipIdx do
+                      fMark (cx.dataFieldRep d ci fi sh) : BLowerM PUnit) {} =
                 .ok (PUnit.unit, stDatas) ∧
               stDatas.base.lifted = [] ∧
               (∀ d D ci k fl fi sh, cert.data? d = some D → fast.validDataArr.getD d false = true →
@@ -1379,44 +1383,67 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
                           exact ⟨s4, by simp [StateT.bind, StateT.pure, hm], hlf4, hmo4, hbn4⟩) s0
                       exact ⟨s3, by simp [StateT.bind, StateT.pure, h3eq], hlf3, hm3, hh3⟩) s
                   exact ⟨s2, by simp [StateT.bind, StateT.pure, h2eq], hlf2, hm2, fun ⟨_, hex⟩ => hh2 hex⟩
-                · simp only [hv]
-                  exact ⟨s, rfl, rfl, id, fun ⟨hv', _⟩ => False.elim (hv hv')⟩) {}
+                · refine ⟨s, ?_, rfl, id, fun ⟨hv', _⟩ => False.elim (hv hv')⟩
+                  simp only [hv, ↓reduceIte]; rfl) {}
             refine ⟨stDatas, hEq, hlf, fun d D ci k fl fi sh hD hv hc hsh hbig => ?_⟩
             have hdLt : d < cert.datas.length := (List.getElem?_eq_some_iff.mp hD).1
             have hdGet := (List.getElem?_eq_some_iff.mp hD).2
             have hmemD : (D, d) ∈ cert.datas.zipIdx :=
-              List.mem_of_getElem? (show (cert.datas.zipIdx)[d]? = some (D, d) by simp [List.getElem?_zipIdx, hdLt, hdGet])
+              List.mem_of_getElem? (show (cert.datas.zipIdx)[d]? = some (D, d) by simp [hdLt, hdGet])
             have hciLt : ci < D.ctors.length := (List.getElem?_eq_some_iff.mp hc).1
             have hciGet := (List.getElem?_eq_some_iff.mp hc).2
             have hmemC : ((k, fl), ci) ∈ D.ctors.zipIdx :=
-              List.mem_of_getElem? (show (D.ctors.zipIdx)[ci]? = some ((k, fl), ci) by simp [List.getElem?_zipIdx, hciLt, hciGet])
+              List.mem_of_getElem? (show (D.ctors.zipIdx)[ci]? = some ((k, fl), ci) by simp [hciLt, hciGet])
             have hfiLt : fi < fl.length := (List.getElem?_eq_some_iff.mp hsh).1
             have hfiGet := (List.getElem?_eq_some_iff.mp hsh).2
             have hmemF : (sh, fi) ∈ fl.zipIdx :=
-              List.mem_of_getElem? (show (fl.zipIdx)[fi]? = some (sh, fi) by simp [List.getElem?_zipIdx, hfiLt, hfiGet])
+              List.mem_of_getElem? (show (fl.zipIdx)[fi]? = some (sh, fi) by simp [hfiLt, hfiGet])
             exact hhit ⟨(D, d), hmemD, hv, ((k, fl), ci), hmemC, (sh, fi), hmemF, hbig⟩
           obtain ⟨stDatas, hDatasEq, hDatasLifted, hDatasMarkBig⟩ := hDatas
-          simp only [StateT.run, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure] at hrun
-          rw [hDatasEq] at hrun
-          simp only at hrun
-          cases hfg : P.funList.mapM (m := BLowerM)
-              (fun (f, fd) => tFunBigE cx f fd (ptrEqWraps.find? (·.fid == f))) stDatas with
-          | error err => simp [hfg] at hrun
-          | ok res1 =>
-            rcases res1 with ⟨fnGroups, stFuns⟩
-            simp only [hfg] at hrun
-            cases hen : ((List.range P.exports.length).zip P.exports).mapM (m := BLowerM)
-                (fun (i, f) => tEntryBigE cx i f) stFuns with
-            | error err => simp [hen] at hrun
-            | ok res2 =>
-              rcases res2 with ⟨entries, stFinal⟩
-              simp only [hen, Except.ok.injEq, Prod.mk.injEq] at hrun
-              obtain ⟨rfl, rfl⟩ := hrun
-              exact ⟨rfl, hemp, (allDistinct_iff_nodup _).mp hk, (allDistinct_iff_nodup _).mp hn,
-                stDatas, stFuns, stFinal, fnGroups, entries, hDatasLifted, hDatasMarkBig, hfg, hen,
-                rfl, rfl, rfl, rfl, rfl⟩
+          cases hbl : (do
+            for entry in cx.base.cert.datas.zipIdx do
+              let D : IxCC.Shape.DataDecl CtorKey := entry.1
+              let d : Nat := entry.2
+              if cx.fast.validDataArr.getD d false then
+                for ((_, fl), ci) in D.ctors.zipIdx do
+                  for (sh, fi) in fl.zipIdx do
+                    fMark (cx.dataFieldRep d ci fi sh)
+            let fnGroups ← P.funList.mapM fun (f, fd) =>
+              tFunBigE cx f fd (ptrEqWraps.find? (·.fid == f))
+            let entries ← ((List.range P.exports.length).zip P.exports).mapM fun (i, f) => tEntryBigE cx i f
+            pure (fnGroups.flatten, entries) : BLowerM _) {} with
+          | error err =>
+            simp [StateT.run, bind, Except.bind, hbl] at hrun
+          | ok resBl =>
+            rcases resBl with ⟨⟨fns, entriesWithReps⟩, stFinal0⟩
+            simp only [StateT.run, bind, Except.bind, pure, Except.pure, hbl,
+              Except.ok.injEq, Prod.mk.injEq] at hrun
+            obtain ⟨rfl, rfl⟩ := hrun
+            have hPeel : ∀ {α β : Type} (m : BLowerM α) (k : α → BLowerM β) {s : BState} {r : β × BState},
+                (m >>= k) s = .ok r → ∀ a s1, m s = .ok (a, s1) → k a s1 = .ok r := by
+              intro α β m k s r hmk a s1 hm
+              simp only [bind, StateT.bind, Except.bind, hm] at hmk
+              exact hmk
+            have hbl1 := hPeel _ _ hbl PUnit.unit stDatas hDatasEq
+            cases hfg : P.funList.mapM (m := BLowerM)
+                (fun (f, fd) => tFunBigE cx f fd (ptrEqWraps.find? (·.fid == f))) stDatas with
+            | error err => simp [bind, StateT.bind, Except.bind, hfg] at hbl1
+            | ok res1 =>
+              rcases res1 with ⟨fnGroups, stFuns⟩
+              have hbl2 := hPeel _ _ hbl1 fnGroups stFuns hfg
+              cases hen : ((List.range P.exports.length).zip P.exports).mapM (m := BLowerM)
+                  (fun (i, f) => tEntryBigE cx i f) stFuns with
+              | error err => simp [bind, StateT.bind, Except.bind, hen] at hbl2
+              | ok res2 =>
+                rcases res2 with ⟨entries, stFinal⟩
+                have hbl3 := hPeel _ _ hbl2 entries stFinal hen
+                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hbl3
+                obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hbl3
+                exact ⟨rfl, hemp, (allDistinct_iff_nodup _).mp hk, (allDistinct_iff_nodup _).mp hn,
+                  stDatas, stFuns, stFinal, fnGroups, entries, hDatasLifted, hDatasMarkBig, hfg, hen,
+                  rfl, rfl, rfl, rfl, rfl⟩
         · have hnf : allDistinct (objCtorNames P) = false := Bool.eq_false_iff.mpr hn
-          simp [hnf, throw, throwThe, MonadExceptOf.throw] at hrun
+          simp [hnf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hrun
       · have hkf : allDistinct (P.ctors.map (·.key)) = false := Bool.eq_false_iff.mpr hk
         simp [hkf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hrun
   exact hStep _ (fun r s => by cases r with
@@ -1489,7 +1516,7 @@ theorem bigProgramState_of_lowered {P : Program} {cert : ShapeCert} {sched : Cir
   refine ⟨⟨stDatas, stFuns, stFinal, fnGroups, entries, hplan, hplan ▸ hne', hkeys, hnd, hlf,
     ?_, ?_, ?_, hdem, hcert, hexp, htier, ?_⟩⟩
   · intro d D ci k fl fi sh hD hv hc hsh hbig
-    exact hdm d D ci k fl fi sh hD hv hc hsh (by simpa [bigDataFieldRep, BigCx.dataFieldRep, hplan] using hbig)
+    exact hdm d D ci k fl fi sh hD hv hc hsh (by simpa [bigDataFieldRep, BigCx.dataFieldRep, bigFast, hplan] using hbig)
   · simpa [hplan] using hfg
   · simpa [hplan] using hen
   · simpa [hplan] using hfuncs
@@ -1528,7 +1555,7 @@ theorem BigProgramState.tier_eq_u64_of_needU64 {P : Program} {cert : ShapeCert}
   dsimp only at ht
   rw [← ps.hDemand] at ht
   have hor : (lp.demand.needU64Bitwise || ps.stFinal.needBigNat) = true := by
-    rcases hu with h1 | h2 <;> simp [h1, h2]
+    rcases hu with h | h <;> simp [h]
   rw [ht, hor]
   by_cases hdl : sched.demandLink = true <;> simp [hdl]
 
@@ -1555,17 +1582,17 @@ theorem BigProgramState.hasObjHelper {F : Type} [Field F] [DecidableEq F]
   exact List.mem_append_right _ (List.mem_append_left _ (List.mem_append_right _ hg))
 
 private theorem mem_demandedHelpers_checkU8 {d : Demand} {usePair : Bool}
-    (h : d.needCheckU56 = true ∨ d.needCheckU16 = true ∨ d.needCheckU24 = true) :
+    (h : d.needCheckU56 = true ∨ d.needMul56 = true ∨ d.needDivMod56 = true) :
     checkU8Fn usePair ∈ demandedHelpers d usePair := by
-  have hor : (d.needCheckU56 || d.needCheckU16 || d.needCheckU24) = true := by
-    rcases h with h1 | h2 | h3 <;> simp [h1, h2, h3]
+  have hor : (d.needCheckU56 || d.needMul56 || d.needDivMod56) = true := by
+    rcases h with h | h | h <;> simp [h]
   unfold demandedHelpers; simp [hor]
 
 private theorem mem_demandedHelpers_checkU56 {d : Demand} {usePair : Bool}
     (h : d.needCheckU56 = true ∨ d.needMul56 = true ∨ d.needDivMod56 = true) :
     checkU56Fn usePair ∈ demandedHelpers d usePair := by
   have hor : (d.needCheckU56 || d.needMul56 || d.needDivMod56) = true := by
-    rcases h with h1 | h2 | h3 <;> simp [h1, h2, h3]
+    rcases h with h | h | h <;> simp [h]
   unfold demandedHelpers; simp [hor]
 
 private theorem mem_demandedHelpers_checkU16 {d : Demand} {usePair : Bool}
@@ -1574,10 +1601,10 @@ private theorem mem_demandedHelpers_checkU16 {d : Demand} {usePair : Bool}
   unfold demandedHelpers; simp [h]
 
 private theorem mem_demandedHelpers_checkU24 {d : Demand} {usePair : Bool}
-    (h : d.needCheckU24 = true ∨ d.needMul56 = true ∨ d.needDivMod56 = true) :
+    (h : d.needCheckU24 = true ∨ d.needMul56 = true) :
     checkU24Fn usePair ∈ demandedHelpers d usePair := by
-  have hor : (d.needCheckU24 || d.needMul56 || d.needDivMod56) = true := by
-    rcases h with h1 | h2 | h3 <;> simp [h1, h2, h3]
+  have hor : (d.needCheckU24 || d.needMul56) = true := by
+    rcases h with h | h <;> simp [h]
   unfold demandedHelpers; simp [hor]
 
 private theorem mem_demandedHelpers_subBorrow56 {d : Demand} {usePair : Bool}
@@ -1596,18 +1623,14 @@ private theorem mem_demandedHelpers_subBorrowU16 {d : Demand} {usePair : Bool}
   unfold demandedHelpers; simp [h]
 
 private theorem mem_demandedHelpers_split32_24 {d : Demand} {usePair : Bool}
-    (h : d.needMul56 = true ∨ d.needDivMod56 = true) :
+    (h : d.needMul56 = true) :
     split32_24Fn usePair ∈ demandedHelpers d usePair := by
-  have hor : (d.needMul56 || d.needDivMod56) = true := by
-    rcases h with h1 | h2 <;> simp [h1, h2]
-  unfold demandedHelpers; simp [hor]
+  unfold demandedHelpers; simp [h]
 
 private theorem mem_demandedHelpers_mul56 {d : Demand} {usePair : Bool}
-    (h : d.needMul56 = true ∨ d.needDivMod56 = true) :
+    (h : d.needMul56 = true) :
     mul56Fn ∈ demandedHelpers d usePair := by
-  have hor : (d.needMul56 || d.needDivMod56) = true := by
-    rcases h with h1 | h2 <;> simp [h1, h2]
-  unfold demandedHelpers; simp [hor]
+  unfold demandedHelpers; simp [h]
 
 private theorem mem_demandedHelpers_divmod56 {d : Demand} {usePair : Bool}
     (h : d.needDivMod56 = true) :
@@ -1662,7 +1685,7 @@ variable {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
 
 theorem BigProgramState.hasCheckU8 (lw : BigLoweredWorld P cert sched lp plan world)
     (ps : BigProgramState P cert sched lp plan)
-    (h : lp.demand.needCheckU56 = true ∨ lp.demand.needCheckU16 = true ∨ lp.demand.needCheckU24 = true) :
+    (h : lp.demand.needCheckU56 = true ∨ lp.demand.needMul56 = true ∨ lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "check_u8") ["x"]
       (qualifyExprF F (checkU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU8 h)
@@ -1682,7 +1705,7 @@ theorem BigProgramState.hasCheckU16 (lw : BigLoweredWorld P cert sched lp plan w
 
 theorem BigProgramState.hasCheckU24 (lw : BigLoweredWorld P cert sched lp plan world)
     (ps : BigProgramState P cert sched lp plan)
-    (h : lp.demand.needCheckU24 = true ∨ lp.demand.needMul56 = true ∨ lp.demand.needDivMod56 = true) :
+    (h : lp.demand.needCheckU24 = true ∨ lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "check_u24") ["x"]
       (qualifyExprF F (checkU24Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU24 h)
@@ -1706,15 +1729,13 @@ theorem BigProgramState.hasSubBorrowU16 (lw : BigLoweredWorld P cert sched lp pl
   ps.hasHelper lw (mem_demandedHelpers_subBorrowU16 h)
 
 theorem BigProgramState.hasSplit32_24 (lw : BigLoweredWorld P cert sched lp plan world)
-    (ps : BigProgramState P cert sched lp plan)
-    (h : lp.demand.needMul56 = true ∨ lp.demand.needDivMod56 = true) :
+    (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "split_32_24") ["x"]
       (qualifyExprF F (split32_24Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_split32_24 h)
 
 theorem BigProgramState.hasMul56 (lw : BigLoweredWorld P cert sched lp plan world)
-    (ps : BigProgramState P cert sched lp plan)
-    (h : lp.demand.needMul56 = true ∨ lp.demand.needDivMod56 = true) :
+    (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "mul_56") ["x", "y"] (qualifyExprF F mul56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_mul56 h)
 
@@ -1773,7 +1794,9 @@ theorem BigProgramState.hasKlimbsSingleToObj (lw : BigLoweredWorld P cert sched 
     WorldHasFn world (qualified "klimbs_single_to_obj") ["lo", "p"]
       (qualifyExprF F klimbsSingleToObjFn.body) := by
   have hor : (ps.stFinal.needKlimbsToObj || (ps.stFinal.base.demand.needDataCoerce && ps.stFinal.needBigNat)) = true := by
-    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩ <;> simp [h1, h2]
+    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩
+    · simp [h1]
+    · simp [h1, h2]
   exact ps.hasObjHelper lw (by unfold objUnboxHelpersOf; simp [hor])
 
 theorem BigProgramState.hasKlimbsToObj (lw : BigLoweredWorld P cert sched lp plan world)
@@ -1782,7 +1805,9 @@ theorem BigProgramState.hasKlimbsToObj (lw : BigLoweredWorld P cert sched lp pla
     WorldHasFn world (qualified "klimbs_to_obj") ["p"]
       (qualifyExprF F klimbsToObjFn.body) := by
   have hor : (ps.stFinal.needKlimbsToObj || (ps.stFinal.base.demand.needDataCoerce && ps.stFinal.needBigNat)) = true := by
-    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩ <;> simp [h1, h2]
+    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩
+    · simp [h1]
+    · simp [h1, h2]
   exact ps.hasObjHelper lw (by unfold objUnboxHelpersOf; simp [hor])
 
 theorem BigProgramState.hasObjToKlimbs (lw : BigLoweredWorld P cert sched lp plan world)
@@ -1791,7 +1816,9 @@ theorem BigProgramState.hasObjToKlimbs (lw : BigLoweredWorld P cert sched lp pla
     WorldHasFn world (qualified "obj_to_klimbs") ["x"]
       (qualifyExprF F objToKlimbsFn.body) := by
   have hor : (ps.stFinal.needObjToKlimbs || (ps.stFinal.base.demand.needDataCoerce && ps.stFinal.needBigNat)) = true := by
-    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩ <;> simp [h1, h2]
+    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩
+    · simp [h1]
+    · simp [h1, h2]
   exact ps.hasObjHelper lw (by unfold objUnboxHelpersOf; simp [hor])
 
 theorem BigProgramState.hasObjToField (lw : BigLoweredWorld P cert sched lp plan world)
@@ -1800,7 +1827,9 @@ theorem BigProgramState.hasObjToField (lw : BigLoweredWorld P cert sched lp plan
     WorldHasFn world (qualified "obj_to_field") ["x"]
       (qualifyExprF F objToFieldFn.body) := by
   have hor : (ps.stFinal.needObjToField || (ps.stFinal.base.demand.needDataCoerce && ps.stFinal.needBigNat)) = true := by
-    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩ <;> simp [h1, h2]
+    rw [← ps.hDemand]; rcases h with h1 | ⟨h1, h2⟩
+    · simp [h1]
+    · simp [h1, h2]
   exact ps.hasObjHelper lw (by unfold objUnboxHelpersOf; simp [hor])
 
 theorem BigProgramState.hasObjNatBeq (lw : BigLoweredWorld P cert sched lp plan world)
@@ -1923,7 +1952,7 @@ theorem BigProgramState.hasBigDataToObj (lw : BigLoweredWorld P cert sched lp pl
     have hdLt : d < cert.datas.length := (List.getElem?_eq_some_iff.mp hD).1
     have hget := (List.getElem?_eq_some_iff.mp hD).2
     have hzip : (cert.datas.zipIdx)[d]? = some (D, d) := by
-      simp [List.getElem?_zipIdx, hdLt, hget]
+      simp [hdLt, hget]
     exact List.mem_of_getElem? hzip
   have hmemCoerce : bigDataToObjFn cx ps.stFinal.needBigNat d D ∈
       bigDemandedDataCoerceFns cx ps.stFinal.needBigNat ps.stFinal.base.demand := by
@@ -1950,7 +1979,7 @@ theorem BigProgramState.hasBigObjToData (lw : BigLoweredWorld P cert sched lp pl
     have hdLt : d < cert.datas.length := (List.getElem?_eq_some_iff.mp hD).1
     have hget := (List.getElem?_eq_some_iff.mp hD).2
     have hzip : (cert.datas.zipIdx)[d]? = some (D, d) := by
-      simp [List.getElem?_zipIdx, hdLt, hget]
+      simp [hdLt, hget]
     exact List.mem_of_getElem? hzip
   have hmemCoerce : bigObjToDataFn cx ps.stFinal.needBigNat d D ∈
       bigDemandedDataCoerceFns cx ps.stFinal.needBigNat ps.stFinal.base.demand := by
@@ -2267,19 +2296,19 @@ theorem fastPtrMatch_dataField {P : Program} {cert : ShapeCert} {feat : Features
   have hg := (List.getElem?_eq_some_iff.mp hD).2
   have hmemZip : (D, d) ∈ cert.datas.zipIdx := by
     have hzip : (cert.datas.zipIdx)[d]? = some (D, d) := by
-      simp [List.getElem?_zipIdx, hd, hg]
+      simp [hd, hg]
     exact List.mem_of_getElem? hzip
   have hci : ci < D.ctors.length := (List.getElem?_eq_some_iff.mp hc).1
   have hgc := (List.getElem?_eq_some_iff.mp hc).2
   have hmemC : ((k, fl), ci) ∈ D.ctors.zipIdx := by
     have hzip : (D.ctors.zipIdx)[ci]? = some ((k, fl), ci) := by
-      simp [List.getElem?_zipIdx, hci, hgc]
+      simp [hci, hgc]
     exact List.mem_of_getElem? hzip
   have hfi : fi < fl.length := (List.getElem?_eq_some_iff.mp hsh).1
   have hgf := (List.getElem?_eq_some_iff.mp hsh).2
   have hmemF : (sh, fi) ∈ fl.zipIdx := by
     have hzip : (fl.zipIdx)[fi]? = some (sh, fi) := by
-      simp [List.getElem?_zipIdx, hfi, hgf]
+      simp [hfi, hgf]
     exact List.mem_of_getElem? hzip
   have h1 := List.all_eq_true.mp hpm.1.2 (D, d) hmemZip
   have h2 := List.all_eq_true.mp h1 ((k, fl), ci) hmemC
@@ -10478,7 +10507,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
             have hs2 := hst2 _ _ hm2 (fun _ _ => rfl)
             obtain ⟨_, rfl⟩ := bFreshLocal_poly htmp (fun _ => rfl)
-            exact hdem.needCheckU56 (by simpa [hs2])
+            exact hdem.needCheckU56 (by simp [hs2])
           have hqK2F : qualifyName "KernelPrim::klimbs_to_field" = "KernelPrim::klimbs_to_field" := rfl
           have hqU8 : qualifyName "check_u8" = qualified "check_u8" := rfl
           simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat, hqK2F, hqU8,
@@ -10516,7 +10545,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
             have hs2 := hst2 _ _ hm2 (fun _ _ => rfl)
             obtain ⟨_, rfl⟩ := bFreshLocal_poly htmp (fun _ => rfl)
-            exact hdem.needCheckU16 (by simpa [hs2])
+            exact hdem.needCheckU16 (by simp [hs2])
           have hqK2F : qualifyName "KernelPrim::klimbs_to_field" = "KernelPrim::klimbs_to_field" := rfl
           have hqU16 : qualifyName "check_u16" = qualified "check_u16" := rfl
           simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat, hqK2F, hqU16,
@@ -10621,7 +10650,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
                     s1.base.demand = u st.base.demand := fun _ _ hf hd => by
                   rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
                 have hs1 := hst1 _ _ hm1 (fun _ _ => rfl)
-                exact hdem.needDataCoerce (by simpa [hs1])
+                exact hdem.needDataCoerce (by simp [hs1])
               have hqD : qualifyName (dataToObjFnName d) = qualified (dataToObjFnName d) := by
                 simp [qualifyName, dataToObjFnName, qualified]
               simp only [callE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
@@ -10670,7 +10699,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               apply hfl.needObjToField
               simpa [hs2Eq] using hMarkObj2F hm1 (fun _ => rfl)
             have hneed56 : lp.demand.needCheckU56 = true :=
-              hdem.needCheckU56 (by simpa [hs2Eq])
+              hdem.needCheckU56 (by simp [hs2Eq])
             have hqO2F : qualifyName "obj_to_field" = qualified "obj_to_field" := rfl
             have hqU8 : qualifyName "check_u8" = qualified "check_u8" := rfl
             simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat, hqO2F, hqU8,
@@ -10711,7 +10740,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               apply hfl.needObjToField
               simpa [hs2Eq] using hMarkObj2F hm1 (fun _ => rfl)
             have hneed16 : lp.demand.needCheckU16 = true :=
-              hdem.needCheckU16 (by simpa [hs2Eq])
+              hdem.needCheckU16 (by simp [hs2Eq])
             have hqO2F : qualifyName "obj_to_field" = qualified "obj_to_field" := rfl
             have hqU16 : qualifyName "check_u16" = qualified "check_u16" := rfl
             simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat, hqO2F, hqU16,
@@ -10749,7 +10778,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
                     s1.base.demand = u st.base.demand := fun _ _ hf hd => by
                   rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
                 have hs1 := hst1 _ _ hm1 (fun _ _ => rfl)
-                exact hdem.needDataCoerce (by simpa [hs1])
+                exact hdem.needDataCoerce (by simp [hs1])
               have hqD : qualifyName (objToDataFnName d) = qualified (objToDataFnName d) := by
                 simp [qualifyName, objToDataFnName, qualified]
               simp only [callE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
