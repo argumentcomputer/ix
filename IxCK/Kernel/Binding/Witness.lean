@@ -2,8 +2,8 @@ import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Ixon.RoleTable
 import IxCK.Kernel.Ingress.Records
 import IxCK.Kernel.Denotes
-import IxCK.Kernel.Checker.TrieCheck
-import IxCK.Kernel.Verify.Cached.TrieRef
+import IxCK.Kernel.Verify.IndexedEnv
+import IxCK.Kernel.Verify.SubstFast
 import IxCK.Kernel.Verify.Cached.SilentRef
 
 set_option linter.unusedVariables false
@@ -302,13 +302,13 @@ def NativeSpec.toDecl (s : NativeSpec) : Declaration .anon :=
   .indDecl block s.nP
 
 /-- Pure post-install environment predictor for a pre-annotated `NativeSpec`
-(mirrors `checkNativeTailFast` without running typechecking). -/
+(mirrors `checkNativeTail` without running typechecking). -/
 def NativeSpec.installInto (s : NativeSpec) (env : Env .anon) : Env .anon :=
-  let kinds := (Ix.Kernel.mapRecCtorKinds s.cvT.name s.cvT.levelParams s.nP 0 s.ctors).getD []
-  let isRec := Ix.Kernel.nativeIsRecFO kinds
-  let isProp := Ix.Kernel.levelIsZeroFO s.resSort
+  let kinds := s.kinds
+  let isRec := Ix.Kernel.nativeIsRec kinds
+  let isProp := Ix.Kernel.Level.isZero s.resSort
   let caps : IndCaps .anon :=
-    Ix.Kernel.nativeCapsAtFO
+    Ix.Kernel.nativeCapsAt
       { cvT := s.cvT, ctors := s.ctors, nP := s.nP, nIdx := 0,
         cvR := ⟨s.recName, s.recLps, .sort lvl0⟩,
         elim := s.elim, resSort := s.resSort, rhss := [],
@@ -317,22 +317,21 @@ def NativeSpec.installInto (s : NativeSpec) (env : Env .anon) : Env .anon :=
   let env2 : Env .anon := Ix.Kernel.consSumCtors s.nP s.ctors env1
   let mI := s.nP + 1 + s.ctors.length
   let rP := mI
-  let ctors4 := Ix.Kernel.nativeCtors4FO s.ctors kinds
-  let recTy := (Ix.Kernel.structRecTyRFast s.cvT.name s.cvT.levelParams s.elim s.large s.nP 0
+  let ctors4 := nativeCtors4 s.ctors kinds
+  let recTy := (structRecTyR s.cvT.name s.cvT.levelParams s.elim s.large s.nP 0
     s.cvT.type ctors4).getD default
   let cvRa : ConstantVal .anon := ⟨s.recName, s.recLps, recTy⟩
-  let rlvls := Ix.Kernel.levelParamsToLevels s.recLps
+  let rlvls := s.recLps.map Level.param
   let rhss := (List.range s.ctors.length).map fun j =>
-    (Ix.Kernel.structRecRhsRFast s.cvT.name s.cvT.levelParams s.elim s.large s.nP 0
+    (structRecRhsR s.cvT.name s.cvT.levelParams s.elim s.large s.nP 0
       s.cvT.type ctors4 s.recName rlvls j).getD default
-  let trie2 := Ix.Kernel.mkTrieOfEnv env2
-  let rules := Ix.Kernel.sumRulesIdx trie2 s.recName s.nP mI rP recTy s.ctors rhss
+  let rules := Ix.Kernel.sumRules env2.find? s.recName s.nP mI rP recTy s.ctors rhss
   let env3 : Env .anon := ⟨.recInfo cvRa mI rP rules :: env2.consts⟩
   match s.ctors, s.fieldSorts with
   | [(c, nF)], [sorts] =>
-    match Ix.Kernel.structProjBodiesFO s.cvT.name s.nP nF c.type with
+    match Ix.Kernel.structProjBodies s.cvT.name s.nP nF c.type with
     | some bodies =>
-      let guards := Ix.Kernel.structProjGuardsFO c.type s.nP nF sorts
+      let guards := Ix.Kernel.structProjGuards c.type s.nP nF sorts
       ⟨.projInfo ⟨s.cvT.name, s.cvT.levelParams, s.nP, c.name, nF, s.resSort, bodies, guards, 1⟩ :: env3.consts⟩
     | none => env3
   | _, _ => env3
@@ -383,7 +382,7 @@ def iffSpec : NativeSpec where
   elim := 0
   large := true
   resSort := lvl0
-  fieldSorts := [[lvl0, lvl0]]
+  fieldSorts := [[.imax lvl0 lvl0, .imax lvl0 lvl0]]
 
 def nonemptySpec : NativeSpec where
   cvT := ⟨nonemptyName, [0], bPiT 0 (.sort lvlU0) fun _ _ => kProp⟩
@@ -439,11 +438,11 @@ def listSpec : NativeSpec where
 
 def trueDefn : Declaration .anon :=
   .defnDecl ⟨trueName, [], kProp⟩
-    (bPiP 0 kProp fun p d => bPiP d (p d) fun _ d => p d) (.regular 0)
+    (bPiP 0 kProp fun p d => bPiP d (p d) fun _ d => p d) .abbrev
 
 def trueIntroDefn : Declaration .anon :=
   .defnDecl ⟨trueIntroName, [], kC trueName⟩
-    (bLmP 0 kProp fun p d => bLmP d (p d) fun h d => h d) (.regular 0)
+    (bLmP 0 kProp fun p d => bLmP d (p d) fun h d => h d) .abbrev
 
 def sorryAxDecl : Declaration .anon :=
   .axiomDecl ⟨.role .sorryAx, [0],
@@ -477,33 +476,33 @@ def chunk1a : List (Declaration .anon) :=
 
 def notDefn : Declaration .anon :=
   .defnDecl ⟨.role .notProp, [], exactRoleTy .notProp⟩
-    (bLmT 0 kProp fun p d => bPiP d (p d) fun _ _ => kFalseP) (.regular 0)
+    (bLmT 0 kProp fun p d => bPiP d (p d) fun _ _ => kFalseP) .abbrev
 
 def charDefn : Declaration .anon :=
-  .defnDecl ⟨charName, [], kType⟩ kNat (.regular 0)
+  .defnDecl ⟨charName, [], kType⟩ kNat .abbrev
 
 def charOfNatDefn : Declaration .anon :=
   .defnDecl ⟨charOfNatName, [], bPiT 0 kNat fun _ _ => kChar⟩
-    (bLmT 0 kNat fun n d => n d) (.regular 0)
+    (bLmT 0 kNat fun n d => n d) .abbrev
 
 def stringDefn : Declaration .anon :=
-  .defnDecl ⟨stringName, [], kType⟩ (kList lvl0 kChar) (.regular 0)
+  .defnDecl ⟨stringName, [], kType⟩ (kList lvl0 kChar) .abbrev
 
 def stringOfListDefn : Declaration .anon :=
   .defnDecl ⟨stringOfListName, [], bPiT 0 (kList lvl0 kChar) fun _ _ => kStr⟩
-    (bLmT 0 (kList lvl0 kChar) fun l d => l d) (.regular 0)
+    (bLmT 0 (kList lvl0 kChar) fun l d => l d) .abbrev
 
 def byteArrayDefn : Declaration .anon :=
   .defnDecl ⟨.role .byteArray, [], exactRoleTy .byteArray⟩
-    (kC punitName [lvl1]) (.regular 0)
+    (kC punitName [lvl1]) .abbrev
 
 def byteArrayEmptyDefn : Declaration .anon :=
   .defnDecl ⟨.role .byteArrayEmpty, [], exactRoleTy .byteArrayEmpty⟩
-    (kC punitUnitName [lvl1]) (.regular 0)
+    (kC punitUnitName [lvl1]) .abbrev
 
 def bitVecDefn : Declaration .anon :=
   .defnDecl ⟨.role .bitVec, [], exactRoleTy .bitVec⟩
-    (bLmT 0 kNat fun _ _ => kNat) (.regular 0)
+    (bLmT 0 kNat fun _ _ => kNat) .abbrev
 
 def chunk1b : List (Declaration .anon) :=
   [notDefn, decidableSpec.toDecl, intSpec.toDecl, listSpec.toDecl,
@@ -520,31 +519,31 @@ def natPredDefn : Declaration .anon :=
   .defnDecl ⟨natPredName, [], natUnTy⟩
     (bLmT 0 kNat fun n d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kNat) kZero
-        (bLmT d kNat fun k d => bLmT d kNat fun _ d => k d) (n d)) (.regular 0)
+        (bLmT d kNat fun k d => bLmT d kNat fun _ d => k d) (n d)) .abbrev
 
 def natAddDefn : Declaration .anon :=
   .defnDecl ⟨natAddName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kNat) (x d)
-        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kSucc (ih d)) (y d)) (.regular 0)
+        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kSucc (ih d)) (y d)) .abbrev
 
 def natSubDefn : Declaration .anon :=
   .defnDecl ⟨natSubName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kNat) (x d)
-        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kPred (ih d)) (y d)) (.regular 0)
+        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kPred (ih d)) (y d)) .abbrev
 
 def natMulDefn : Declaration .anon :=
   .defnDecl ⟨natMulName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kNat) kZero
-        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kAdd (ih d) (x d)) (y d)) (.regular 0)
+        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kAdd (ih d) (x d)) (y d)) .abbrev
 
 def natPowDefn : Declaration .anon :=
   .defnDecl ⟨natPowName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kNat) kOne
-        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kMul (ih d) (x d)) (y d)) (.regular 0)
+        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kMul (ih d) (x d)) (y d)) .abbrev
 
 def natBeqDefn : Declaration .anon :=
   .defnDecl ⟨natBeqName, [], natCmpTy⟩
@@ -557,7 +556,7 @@ def natBeqDefn : Declaration .anon :=
           bLmT d kNat fun y d =>
             kNatRec lvl1 (bLmT d kNat fun _ _ => kBool) kFalse
               (bLmT d kNat fun y' d => bLmT d kBool fun _ d => ap (ih d) (y' d)) (y d))
-        (x d)) (.regular 0)
+        (x d)) .abbrev
 
 def natBleDefn : Declaration .anon :=
   .defnDecl ⟨natBleName, [], natCmpTy⟩
@@ -568,12 +567,12 @@ def natBleDefn : Declaration .anon :=
           bLmT d kNat fun y d =>
             kNatRec lvl1 (bLmT d kNat fun _ _ => kBool) kFalse
               (bLmT d kNat fun y' d => bLmT d kBool fun _ d => ap (ih d) (y' d)) (y d))
-        (x d)) (.regular 0)
+        (x d)) .abbrev
 
 def natLeDefn : Declaration .anon :=
   .defnDecl ⟨.role .natLe, [], exactRoleTy .natLe⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d => kEq1 kBool (kBle (x d) (y d)) kTrue)
-    (.regular 0)
+    .abbrev
 
 def chunk2 : List (Declaration .anon) :=
   [natPredDefn, natAddDefn, natSubDefn, natMulDefn, natPowDefn, natBeqDefn, natBleDefn, natLeDefn]
@@ -829,14 +828,14 @@ def divFuelDefn : Declaration .anon :=
             kBoolIf kNat kZero
               (kBoolIf kNat kZero (kSucc (ap2 (ih d) (kSub (x d) (y d)) (y d))) (kBle kOne (y d)))
               (kBle (y d) (x d)))
-        (f d)) (.regular 0)
+        (f d)) .abbrev
 
 def kDivFuel (f x y : KExpr) : KExpr := ap3 (kC divFuelKey) f x y
 
 def natDivDefn : Declaration .anon :=
   .defnDecl ⟨natDivName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d => kDivFuel (kSucc (x d)) (x d) (y d))
-    (.regular 0)
+    .abbrev
 
 def divBaseGtCert : KExpr :=
   bLmP 0 kNat fun x d => bLmP d kNat fun y d =>
@@ -1029,14 +1028,14 @@ def modFuelDefn : Declaration .anon :=
             kBoolIf kNat (x d)
               (kBoolIf kNat (x d) (ap2 (ih d) (kSub (x d) (y d)) (y d)) (kBle kOne (y d)))
               (kBle (y d) (x d)))
-        (f d)) (.regular 0)
+        (f d)) .abbrev
 
 def kModFuel (f x y : KExpr) : KExpr := ap3 (kC modFuelKey) f x y
 
 def natModDefn : Declaration .anon :=
   .defnDecl ⟨natModName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d => kModFuel (kSucc (x d)) (x d) (y d))
-    (.regular 0)
+    .abbrev
 
 def modBaseGtCert : KExpr :=
   bLmP 0 kNat fun x d => bLmP d kNat fun y d =>
@@ -1218,7 +1217,7 @@ def modRecCert : KExpr :=
 
 def bitVecOfNatDefn : Declaration .anon :=
   .defnDecl ⟨.role .bitVecOfNat, [], exactRoleTy .bitVecOfNat⟩
-    (bLmT 0 kNat fun n d => bLmT d kNat fun i d => kMod (i d) (kPow kTwo (n d))) (.regular 0)
+    (bLmT 0 kNat fun n d => bLmT d kNat fun i d => kMod (i d) (kPow kTwo (n d))) .abbrev
 
 def chunk3a : List (Declaration .anon) := [divFuelDefn, natDivDefn]
 def chunk3b : List (Declaration .anon) := [modFuelDefn, natModDefn, bitVecOfNatDefn]
@@ -1236,13 +1235,13 @@ def gcdFuelDefn : Declaration .anon :=
               (bLmT d kNat fun _ d => bLmT d kNat fun _ d =>
                 ap2 (ih d) (kMod (y d) (x d)) (x d))
               (x d))
-        (f d)) (.regular 0)
+        (f d)) .abbrev
 
 def kGcdFuel (f x y : KExpr) : KExpr := ap3 (kC gcdFuelKey) f x y
 
 def natGcdDefn : Declaration .anon :=
   .defnDecl ⟨natGcdName, [], natBinTy⟩
-    (bLmT 0 kNat fun x d => bLmT d kNat fun y d => kGcdFuel (x d) (x d) (y d)) (.regular 0)
+    (bLmT 0 kNat fun x d => bLmT d kNat fun y d => kGcdFuel (x d) (x d) (y d)) .abbrev
 
 def gcdBaseCert : KExpr :=
   bLmP 0 kNat fun x d => bLmP d kNat fun y d =>
@@ -1450,7 +1449,7 @@ def natShiftLeftDefn : Declaration .anon :=
         (bLmT d kNat fun a d => a d)
         (bLmT d kNat fun _ d => bLmT d natUnTy fun ih d =>
           bLmT d kNat fun a d => ap (ih d) (kMul kTwo (a d)))
-        (y d)) (x d)) (.regular 0)
+        (y d)) (x d)) .abbrev
 
 def shiftLeftRecCert : KExpr :=
   bLmP 0 kNat fun x d => bLmP d kNat fun y d =>
@@ -1488,7 +1487,7 @@ def natShiftRightDefn : Declaration .anon :=
   .defnDecl ⟨natShiftRightName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kNat) (x d)
-        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kDiv (ih d) kTwo) (y d)) (.regular 0)
+        (bLmT d kNat fun _ d => bLmT d kNat fun ih d => kDiv (ih d) kTwo) (y d)) .abbrev
 
 def shiftRightRecCert : KExpr :=
   bLmP 0 kNat fun x d => bLmP d kNat fun y d =>
@@ -1542,7 +1541,7 @@ def bitFuelDefn : Declaration .anon :=
                 kAdd (kMul kTwo (ap2 (ih d) (kDiv (x d) kTwo) (kDiv (y d) kTwo)))
                   (ap2 (comb d) (kMod (x d) kTwo) (kMod (y d) kTwo)))
               (x d))
-        (f d)) (.regular 0)
+        (f d)) .abbrev
 
 def kBitFuel (base comb f x y : KExpr) : KExpr :=
   apN (kC bitFuelKey) [base, comb, f, x, y]
@@ -1561,17 +1560,17 @@ def xorCombFn : KExpr :=
 def natLandDefn : Declaration .anon :=
   .defnDecl ⟨natLandName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
-      kBitFuel landBaseFn landCombFn (x d) (x d) (y d)) (.regular 0)
+      kBitFuel landBaseFn landCombFn (x d) (x d) (y d)) .abbrev
 
 def natLorDefn : Declaration .anon :=
   .defnDecl ⟨natLorName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
-      kBitFuel lorBaseFn lorCombFn (x d) (x d) (y d)) (.regular 0)
+      kBitFuel lorBaseFn lorCombFn (x d) (x d) (y d)) .abbrev
 
 def natXorDefn : Declaration .anon :=
   .defnDecl ⟨natXorName, [], natBinTy⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
-      kBitFuel xorBaseFn xorCombFn (x d) (x d) (y d)) (.regular 0)
+      kBitFuel xorBaseFn xorCombFn (x d) (x d) (y d)) .abbrev
 
 /-- `∀ f n, ble (divFuel f n 2) n = true` and `∀ k, ble (div (succ k) 2) k = true`. -/
 def divTwoLeTy : KExpr :=
@@ -1828,7 +1827,7 @@ def decidableDecideDefn : Declaration .anon :=
     (bLmT 0 kProp fun p d => bLmT d (kDec (p d)) fun h d =>
       kDecRec lvl1 (p d) (bLmT d (kDec (p d)) fun _ _ => kBool)
         (bLmT d (kNot (p d)) fun _ _ => kFalse)
-        (bLmT d (p d) fun _ _ => kTrue) (h d)) (.regular 0)
+        (bLmT d (p d) fun _ _ => kTrue) (h d)) .abbrev
 
 def decideExtCertDecl : Declaration .anon :=
   .thmDecl ⟨decideExtCertKey, [], exactEqnStmt .decidableDecide 2⟩
@@ -1872,7 +1871,7 @@ def ofDecideEqTrueDefn : Declaration .anon :=
         (bLmP d (kNot (p d)) fun _ d => bLmP d (kEq1 kBool kFalse kTrue) fun h d =>
           kFalseRec lvl0 (bLmT d kFalseP fun _ d => p d) (kBoolFT kFalseP (h d)))
         (bLmP d (p d) fun hp d => bLmP d (kEq1 kBool kTrue kTrue) fun _ d => hp d)
-        (inst d)) (.regular 0)
+        (inst d)) .abbrev
 
 def ofDecideEqFalseDefn : Declaration .anon :=
   .defnDecl ⟨.role .ofDecideEqFalse, [], exactRoleTy .ofDecideEqFalse⟩
@@ -1883,7 +1882,7 @@ def ofDecideEqFalseDefn : Declaration .anon :=
         (bLmP d (kNot (p d)) fun hnp d => bLmP d (kEq1 kBool kFalse kFalse) fun _ d => hnp d)
         (bLmP d (p d) fun _ d => bLmP d (kEq1 kBool kTrue kFalse) fun h d =>
           kFalseRec lvl0 (bLmT d kFalseP fun _ d => kNot (p d)) (kBoolTF kFalseP (h d)))
-        (inst d)) (.regular 0)
+        (inst d)) .abbrev
 
 def iteDefn : Declaration .anon :=
   .defnDecl ⟨.role .ifThenElse, [0], exactRoleTy .ifThenElse⟩
@@ -1895,7 +1894,7 @@ def iteDefn : Declaration .anon :=
               kDecRec lvlU0 (c d) (bLmT d (kDec (c d)) fun _ d => α d)
                 (bLmU 0 d (kNot (c d)) fun _ d => e d)
                 (bLmU 0 d (c d) fun _ d => t d)
-                (h d)) (.regular 0)
+                (h d)) .abbrev
 
 /-- Build `Decidable p` from a boolean `b` with soundness and completeness proofs. -/
 def mkDecDefn : Declaration .anon :=
@@ -1914,7 +1913,7 @@ def mkDecDefn : Declaration .anon :=
         (bLmT d (bPiP d (kEq1 kBool kTrue kTrue) fun _ d => p d) fun ht d =>
           bLmT d (bPiP d (kEq1 kBool kTrue kFalse) fun _ d => kNot (p d)) fun _ d =>
             kIsTrue (p d) (ap (ht d) (kRefl1 kBool kTrue)))
-        (b d)) (.regular 0)
+        (b d)) .abbrev
 
 def kMkDec (p b ht hf : KExpr) : KExpr := apN (kC mkDecKey) [p, b, ht, hf]
 
@@ -2003,7 +2002,7 @@ def natDecEqDefn : Declaration .anon :=
       kMkDec (kEq1 kNat (x d) (y d)) (kBeq (x d) (y d))
         (ap2 (kC natBeqSoundKey) (x d) (y d))
         (completeFromRefl d kNat (kC natBeqName) x y (fun d => ap (kC natBeqReflKey) (x d))))
-    (.regular 0)
+    .abbrev
 
 def natDecEqCertDecl : Declaration .anon :=
   .thmDecl ⟨natDecEqCertKey, [], exactEqnStmt .natDecEq 0⟩
@@ -2025,7 +2024,7 @@ def natDecLeDefn : Declaration .anon :=
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kMkDec (ap2 (kR .natLe) (x d) (y d)) (kBle (x d) (y d))
         (bLmP d (kEq1 kBool (kBle (x d) (y d)) kTrue) fun h d => h d)
-        (eqTrueComplete d (fun d => kBle (x d) (y d)))) (.regular 0)
+        (eqTrueComplete d (fun d => kBle (x d) (y d)))) .abbrev
 
 def natDecLeCertDecl : Declaration .anon :=
   .thmDecl ⟨natDecLeCertKey, [], exactEqnStmt .natDecLe 0⟩
@@ -2038,11 +2037,14 @@ def natDecLeCertDecl : Declaration .anon :=
 def natDecLtDefn : Declaration .anon :=
   .defnDecl ⟨.role .natDecLt, [], exactRoleTy .natDecLt⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d => ap2 (kR .natDecLe) (kSucc (x d)) (y d))
-    (.regular 0)
+    .abbrev
 
-def chunk6 : List (Declaration .anon) :=
+def chunk6a : List (Declaration .anon) :=
   [decidableDecideDefn, decideExtCertDecl, ofDecideEqTrueDefn, ofDecideEqFalseDefn,
-   iteDefn, mkDecDefn, decideMkDecDecl, natBeqReflDecl, natBeqSoundDecl,
+   iteDefn, mkDecDefn, decideMkDecDecl]
+
+def chunk6b : List (Declaration .anon) :=
+  [natBeqReflDecl, natBeqSoundDecl,
    natDecEqDefn, natDecEqCertDecl, natDecLeDefn, natDecLeCertDecl, natDecLtDefn]
 
 /-! ## Chunk 7: `Int` arithmetic operations and certificates -/
@@ -2059,24 +2061,24 @@ def intLeBoolDefn : Declaration .anon :=
           kIntRec lvl1 (bLmT d kInt fun _ _ => kBool)
             (bLmT d kNat fun _ _ => kTrue)
             (bLmT d kNat fun y d => kBle (y d) (x d)) (b d))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intLeDefn : Declaration .anon :=
   .defnDecl ⟨.role .intLe, [], exactRoleTy .intLe⟩
     (bLmT 0 kInt fun a d => bLmT d kInt fun b d =>
-      kEq1 kBool (ap2 (kC intLeBoolKey) (a d) (b d)) kTrue) (.regular 0)
+      kEq1 kBool (ap2 (kC intLeBoolKey) (a d) (b d)) kTrue) .abbrev
 
 def intNegOfNatDefn : Declaration .anon :=
   .defnDecl ⟨.role .intNegOfNat, [], exactRoleTy .intNegOfNat⟩
     (bLmT 0 kNat fun n d =>
       kNatRec lvl1 (bLmT d kNat fun _ _ => kInt) (kOfNat kZero)
-        (bLmT d kNat fun k d => bLmT d kInt fun _ d => kNegSucc (k d)) (n d)) (.regular 0)
+        (bLmT d kNat fun k d => bLmT d kInt fun _ d => kNegSucc (k d)) (n d)) .abbrev
 
 def intSubNatNatDefn : Declaration .anon :=
   .defnDecl ⟨.role .intSubNatNat, [], exactRoleTy .intSubNatNat⟩
     (bLmT 0 kNat fun x d => bLmT d kNat fun y d =>
       kBoolIf kInt (kNegSucc (kPred (kSub (y d) (x d)))) (kOfNat (kSub (x d) (y d)))
-        (kBle (y d) (x d))) (.regular 0)
+        (kBle (y d) (x d))) .abbrev
 
 def intSubNatNatGeCertDecl : Declaration .anon :=
   .thmDecl ⟨intSubNatNatGeCertKey, [], exactEqnStmt .intSubNatNat 0⟩
@@ -2105,7 +2107,7 @@ def intNegDefn : Declaration .anon :=
     (bLmT 0 kInt fun a d =>
       kIntRec lvl1 (bLmT d kInt fun _ _ => kInt)
         (bLmT d kNat fun x d => ap (kR .intNegOfNat) (x d))
-        (bLmT d kNat fun x d => kOfNat (kSucc (x d))) (a d)) (.regular 0)
+        (bLmT d kNat fun x d => kOfNat (kSucc (x d))) (a d)) .abbrev
 
 def intAddDefn : Declaration .anon :=
   .defnDecl ⟨.role .intAdd, [], exactRoleTy .intAdd⟩
@@ -2119,12 +2121,12 @@ def intAddDefn : Declaration .anon :=
           kIntRec lvl1 (bLmT d kInt fun _ _ => kInt)
             (bLmT d kNat fun y d => ap2 (kR .intSubNatNat) (y d) (kSucc (x d)))
             (bLmT d kNat fun y d => kNegSucc (kSucc (kAdd (x d) (y d)))) (b d))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intSubDefn : Declaration .anon :=
   .defnDecl ⟨.role .intSub, [], exactRoleTy .intSub⟩
     (bLmT 0 kInt fun a d => bLmT d kInt fun b d =>
-      ap2 (kR .intAdd) (a d) (ap (kR .intNeg) (b d))) (.regular 0)
+      ap2 (kR .intAdd) (a d) (ap (kR .intNeg) (b d))) .abbrev
 
 def intMulDefn : Declaration .anon :=
   .defnDecl ⟨.role .intMul, [], exactRoleTy .intMul⟩
@@ -2138,14 +2140,14 @@ def intMulDefn : Declaration .anon :=
           kIntRec lvl1 (bLmT d kInt fun _ _ => kInt)
             (bLmT d kNat fun y d => ap (kR .intNegOfNat) (kMul (kSucc (x d)) (y d)))
             (bLmT d kNat fun y d => kOfNat (kMul (kSucc (x d)) (kSucc (y d)))) (b d))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intNatAbsDefn : Declaration .anon :=
   .defnDecl ⟨.role .intNatAbs, [], exactRoleTy .intNatAbs⟩
     (bLmT 0 kInt fun a d =>
       kIntRec lvl1 (bLmT d kInt fun _ _ => kNat)
         (bLmT d kNat fun x d => x d)
-        (bLmT d kNat fun x d => kSucc (x d)) (a d)) (.regular 0)
+        (bLmT d kNat fun x d => kSucc (x d)) (a d)) .abbrev
 
 def intEdivDefn : Declaration .anon :=
   .defnDecl ⟨.role .intEdiv, [], exactRoleTy .intEdiv⟩
@@ -2162,7 +2164,7 @@ def intEdivDefn : Declaration .anon :=
                 (bLmT d kNat fun y' d => bLmT d kInt fun _ d =>
                   kNegSucc (kDiv (x d) (kSucc (y' d)))) (y d))
             (bLmT d kNat fun y d => kOfNat (kSucc (kDiv (x d) (kSucc (y d))))) (b d))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intEmodDefn : Declaration .anon :=
   .defnDecl ⟨.role .intEmod, [], exactRoleTy .intEmod⟩
@@ -2177,7 +2179,7 @@ def intEmodDefn : Declaration .anon :=
             (bLmT d kNat fun y d => ap2 (kR .intSubNatNat) (y d) (kSucc (kMod (x d) (y d))))
             (bLmT d kNat fun y d =>
               ap2 (kR .intSubNatNat) (kSucc (y d)) (kSucc (kMod (x d) (kSucc (y d))))) (b d))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intPowDefn : Declaration .anon :=
   .defnDecl ⟨.role .intPow, [], exactRoleTy .intPow⟩
@@ -2189,7 +2191,7 @@ def intPowDefn : Declaration .anon :=
             (ap (kR .intNeg) (kOfNat (kPow (kSucc (x d)) (y d))))
             (kOfNat (kPow (kSucc (x d)) (y d)))
             (kBeq (kMod (y d) kTwo) kZero))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intPowEvenCertDecl : Declaration .anon :=
   .thmDecl ⟨intPowEvenCertKey, [], exactEqnStmt .intPow 1⟩
@@ -2237,7 +2239,7 @@ def intEqBoolDefn : Declaration .anon :=
           kIntRec lvl1 (bLmT d kInt fun _ _ => kBool)
             (bLmT d kNat fun _ _ => kFalse)
             (bLmT d kNat fun y d => kBeq (x d) (y d)) (b d))
-        (a d)) (.regular 0)
+        (a d)) .abbrev
 
 def intEqReflDecl : Declaration .anon :=
   .thmDecl ⟨intEqReflKey, [],
@@ -2288,7 +2290,7 @@ def intDecEqDefn : Declaration .anon :=
       kMkDec (kEq1 kInt (a d) (b d)) (ap2 (kC intEqBoolKey) (a d) (b d))
         (ap2 (kC intEqSoundKey) (a d) (b d))
         (completeFromRefl d kInt (kC intEqBoolKey) a b (fun d => ap (kC intEqReflKey) (a d))))
-    (.regular 0)
+    .abbrev
 
 def intDecEqOOCertDecl : Declaration .anon :=
   .thmDecl ⟨intDecEqOOCertKey, [], exactEqnStmt .intDecEq 0⟩
@@ -2318,7 +2320,7 @@ def intDecLeDefn : Declaration .anon :=
       kMkDec (ap2 (kR .intLe) (a d) (b d)) (ap2 (kC intLeBoolKey) (a d) (b d))
         (bLmP d (kEq1 kBool (ap2 (kC intLeBoolKey) (a d) (b d)) kTrue) fun h d => h d)
         (eqTrueComplete d (fun d => ap2 (kC intLeBoolKey) (a d) (b d))))
-    (.regular 0)
+    .abbrev
 
 def intDecLeOOCertDecl : Declaration .anon :=
   .thmDecl ⟨intDecLeOOCertKey, [], exactEqnStmt .intDecLe 0⟩
@@ -2341,13 +2343,13 @@ def intDecLeNNCertDecl : Declaration .anon :=
 def intDecLtDefn : Declaration .anon :=
   .defnDecl ⟨.role .intDecLt, [], exactRoleTy .intDecLt⟩
     (bLmT 0 kInt fun a d => bLmT d kInt fun b d =>
-      ap2 (kR .intDecLe) (ap2 (kR .intAdd) (a d) (kOfNat kOne)) (b d)) (.regular 0)
+      ap2 (kR .intDecLe) (ap2 (kR .intAdd) (a d) (kOfNat kOne)) (b d)) .abbrev
 
 def intBmodDefn : Declaration .anon :=
   .defnDecl ⟨.role .intBmod, [], exactRoleTy .intBmod⟩
     (bLmT 0 kInt fun x d => bLmT d kNat fun m d =>
       let r := ap2 (kR .intEmod) (x d) (kOfNat (m d))
-      bmodIte (x d) (m d) r (ap2 (kR .intSub) r (kOfNat (m d)))) (.regular 0)
+      bmodIte (x d) (m d) r (ap2 (kR .intSub) r (kOfNat (m d)))) .abbrev
 
 def intBdivDefn : Declaration .anon :=
   .defnDecl ⟨.role .intBdiv, [], exactRoleTy .intBdiv⟩
@@ -2355,16 +2357,16 @@ def intBdivDefn : Declaration .anon :=
       let q := ap2 (kR .intEdiv) (x d) (kOfNat (m d))
       apN (kR .ifThenElse [lvl1])
         [kInt, kEq1 kNat (m d) kZero, ap2 (kR .natDecEq) (m d) kZero, kOfNat kZero,
-         bmodIte (x d) (m d) q (ap2 (kR .intAdd) q (kOfNat kOne))]) (.regular 0)
+         bmodIte (x d) (m d) q (ap2 (kR .intAdd) q (kOfNat kOne))]) .abbrev
 
 def bitVecToNatDefn : Declaration .anon :=
   .defnDecl ⟨.role .bitVecToNat, [], exactRoleTy .bitVecToNat⟩
-    (bLmT 0 kNat fun w d => bLmT d (ap (kR .bitVec) (w d)) fun x d => x d) (.regular 0)
+    (bLmT 0 kNat fun w d => bLmT d (ap (kR .bitVec) (w d)) fun x d => x d) .abbrev
 
 def bitVecUltDefn : Declaration .anon :=
   .defnDecl ⟨.role .bitVecUlt, [], exactRoleTy .bitVecUlt⟩
     (bLmT 0 kNat fun w d => bLmT d (ap (kR .bitVec) (w d)) fun x d =>
-      bLmT d (ap (kR .bitVec) (w d)) fun y d => kBle (kSucc (x d)) (y d)) (.regular 0)
+      bLmT d (ap (kR .bitVec) (w d)) fun y d => kBle (kSucc (x d)) (y d)) .abbrev
 
 def chunk8 : List (Declaration .anon) :=
   [intEqBoolDefn, intEqReflDecl, intEqSoundDecl,
@@ -2391,7 +2393,7 @@ def listNatBeqDefn : Declaration .anon :=
                 (bLmT d kChar fun h2 d => bLmT d (kList lvl0 kChar) fun t2 d =>
                   bLmT d kBool fun _ d => kBoolIf kBool kFalse (ap (ih d) (t2 d)) (kBeq (h1 d) (h2 d)))
                 (ys d))
-        (xs d)) (.regular 0)
+        (xs d)) .abbrev
 
 def listNatBeqReflDecl : Declaration .anon :=
   .thmDecl ⟨listNatBeqReflKey, [],
@@ -2483,7 +2485,7 @@ def stringDecEqDefn : Declaration .anon :=
       kMkDec (kEq1 kStr (a d) (b d)) (ap2 (kC listNatBeqKey) (a d) (b d))
         (ap2 (kC listNatBeqSoundKey) (a d) (b d))
         (completeFromRefl d kStr (kC listNatBeqKey) a b (fun d => ap (kC listNatBeqReflKey) (a d))))
-    (.regular 0)
+    .abbrev
 
 def stringDecEqCertDecl : Declaration .anon :=
   .thmDecl ⟨stringDecEqCertKey, [], exactEqnStmt .stringDecEq 0⟩
@@ -2500,7 +2502,7 @@ def stringDecEqCertDecl : Declaration .anon :=
 
 def stringToByteArrayDefn : Declaration .anon :=
   .defnDecl ⟨.role .stringToByteArray, [], exactRoleTy .stringToByteArray⟩
-    (bLmT 0 kStr fun _ _ => kR .byteArrayEmpty) (.regular 0)
+    (bLmT 0 kStr fun _ _ => kR .byteArrayEmpty) .abbrev
 
 def listAppendDefn : Declaration .anon :=
   .defnDecl ⟨.role .listAppend, [0], exactRoleTy .listAppend⟩
@@ -2511,12 +2513,12 @@ def listAppendDefn : Declaration .anon :=
           (ys d)
           (bLmT d (α d) fun hd d => bLmT d (kList lvlU0 (α d)) fun _ d =>
             bLmT d (kList lvlU0 (α d)) fun ih d => kCons lvlU0 (α d) (hd d) (ih d))
-          (xs d)) (.regular 0)
+          (xs d)) .abbrev
 
 def stringAppendDefn : Declaration .anon :=
   .defnDecl ⟨.role .stringAppend, [], exactRoleTy .stringAppend⟩
     (bLmT 0 kStr fun xs d => bLmT d kStr fun ys d =>
-      ap3 (kR .listAppend [lvl0]) kChar (xs d) (ys d)) (.regular 0)
+      ap3 (kR .listAppend [lvl0]) kChar (xs d) (ys d)) .abbrev
 
 def bleTransThmDecl : Declaration .anon :=
   .thmDecl ⟨bleTransKey, [], bleTransTy⟩ bleTransProof
@@ -2531,7 +2533,7 @@ def charUtf8SizeDefn : Declaration .anon :=
         (kBoolIf kNat
           (kBoolIf kNat (specNum 4) (specNum 3) (kBle (kSucc (n d)) (specNum 0x10000)))
           (specNum 2) (kBle (kSucc (n d)) (specNum 0x800)))
-        (specNum 1) (kBle (kSucc (n d)) (specNum 0x80))) (.regular 0)
+        (specNum 1) (kBle (kSucc (n d)) (specNum 0x80))) .abbrev
 
 def charUtf8Size1CertDecl : Declaration .anon :=
   .thmDecl ⟨charUtf8Size1CertKey, [], exactEqnStmt .charUtf8Size 0⟩
@@ -2669,7 +2671,7 @@ def stringUtf8ByteSizeDefn : Declaration .anon :=
       kListRec lvl1 lvl0 kChar (bLmT d (kList lvl0 kChar) fun _ _ => kNat) kZero
         (bLmT d kChar fun c d => bLmT d (kList lvl0 kChar) fun _ d =>
           bLmT d kNat fun ih d => kAdd (ap (kR .charUtf8Size) (c d)) (ih d))
-        (s d)) (.regular 0)
+        (s d)) .abbrev
 
 def stringBackDefn : Declaration .anon :=
   .defnDecl ⟨.role .stringBack, [], exactRoleTy .stringBack⟩
@@ -2682,23 +2684,26 @@ def stringBackDefn : Declaration .anon :=
               (bLmT d kChar fun _ d => bLmT d (kList lvl0 kChar) fun _ d =>
                 bLmT d kChar fun _ d => ih d)
               (cs d))
-        (s d)) (.regular 0)
+        (s d)) .abbrev
 
 def chunk9a : List (Declaration .anon) :=
   [listNatBeqDefn, listNatBeqReflDecl, listNatBeqSoundDecl,
    stringDecEqDefn, stringDecEqCertDecl, stringToByteArrayDefn,
    listAppendDefn, stringAppendDefn]
 
-def chunk9b : List (Declaration .anon) :=
+def chunk9b1 : List (Declaration .anon) :=
   [bleTransThmDecl, bleSuccFalseThmDecl,
-   charUtf8SizeDefn, charUtf8Size1CertDecl, charUtf8Size2CertDecl,
-   charUtf8Size3CertDecl, charUtf8Size4CertDecl, charUtf8Size5CertDecl,
+   charUtf8SizeDefn, charUtf8Size1CertDecl, charUtf8Size2CertDecl]
+
+def chunk9b2 : List (Declaration .anon) :=
+  [charUtf8Size3CertDecl, charUtf8Size4CertDecl, charUtf8Size5CertDecl,
    stringUtf8ByteSizeDefn, stringBackDefn]
 
-/-- The complete synthetic 108-role declaration stream (left-associated concatenation of 15 chunks). -/
+/-- The complete synthetic 108-role declaration stream (left-associated concatenation of 17 chunks). -/
 def synthDecls : List (Declaration .anon) :=
   chunk1a ++ chunk1b ++ chunk2 ++ chunk3a ++ chunk3b ++ chunk4a ++ chunk4b ++
-  chunk5a ++ chunk5b ++ chunk5c ++ chunk6 ++ chunk7 ++ chunk8 ++ chunk9a ++ chunk9b
+  chunk5a ++ chunk5b ++ chunk5c ++ chunk6a ++ chunk6b ++ chunk7 ++ chunk8 ++
+  chunk9a ++ chunk9b1 ++ chunk9b2
 
 /-- Fuel sufficient to check every declaration and closed equation. -/
 def synthFuel : Nat := 256
@@ -2743,13 +2748,15 @@ def env4b : Env .anon := chunk4b.foldl pushDeclEnv env4a
 def env5a : Env .anon := chunk5a.foldl pushDeclEnv env4b
 def env5b : Env .anon := chunk5b.foldl pushDeclEnv env5a
 def env5c : Env .anon := chunk5c.foldl pushDeclEnv env5b
-def env6 : Env .anon := chunk6.foldl pushDeclEnv env5c
-def env7 : Env .anon := chunk7.foldl pushDeclEnv env6
+def env6a : Env .anon := chunk6a.foldl pushDeclEnv env5c
+def env6b : Env .anon := chunk6b.foldl pushDeclEnv env6a
+def env7 : Env .anon := chunk7.foldl pushDeclEnv env6b
 def env8 : Env .anon := chunk8.foldl pushDeclEnv env7
 def env9a : Env .anon := chunk9a.foldl pushDeclEnv env8
+def env9b1 : Env .anon := chunk9b1.foldl pushDeclEnv env9a
 
 /-- The kernel-checked synthetic 108-role environment. -/
-def synthEnv : Env .anon := chunk9b.foldl pushDeclEnv env9a
+def synthEnv : Env .anon := chunk9b2.foldl pushDeclEnv env9b1
 
 /-- Persistent `KeyTrie` index of `synthEnv` (`EnvAgree synthTrie 0 synthEnv`). -/
 def synthTrie : Ix.Kernel.FinalTrie .anon := Ix.Kernel.mkTrieOfEnv synthEnv
@@ -3201,53 +3208,9 @@ private theorem roleShape_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env
     rw [if_pos h1b] at hR
     exact roleExactTy_of_check hag hR
 
-/-- `isDefEqFast`-backed equation check used solely for universe-polymorphic `ite`
-(2 one-step `Decidable.rec` iota reductions, avoiding `Level.leq` on `Sort u`). -/
-private def eqnValidCheckFast (trie : Ix.Kernel.FinalTrie .anon) (fuel : Nat)
-    (e : Ix.Kernel.Equation .anon) : Bool :=
-  e.hyps.isEmpty &&
-  (match Ix.Kernel.isDefEqFast fuel trie 0 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
-   | .ok true => true
-   | _ => false)
-
-private theorem eqnValid_of_checkFast {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
-    {fuel : Nat} {r : Role} {e : Ix.Kernel.Equation .anon}
-    (hag : Ix.Kernel.EnvAgree trie 0 env) (hSC : Ix.Kernel.StoreClosed env)
-    (h : eqnValidCheckFast trie fuel e = true) : EqnValid env r e := by
-  unfold eqnValidCheckFast at h
-  simp only [Bool.and_eq_true] at h
-  cases hde : Ix.Kernel.isDefEqFast fuel trie 0 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
-  | error _ => rw [hde] at h; cases h.2
-  | ok b =>
-    cases b with
-    | false => rw [hde] at h; cases h.2
-    | true => exact Or.inl ⟨h.1, Ix.Kernel.isDefEqFast_sound hag hSC hde⟩
-
-private def roleShapeCheckFast (trie : Ix.Kernel.FinalTrie .anon) (fuel : Nat) (r : Role) : Bool :=
-  roleExactTyCheck trie r &&
-  (eqnsAnchorsOf r).all (roleExactTyCheck trie) &&
-  (eqnsOfRole r).all (eqnValidCheckFast trie fuel)
-
-private theorem roleShape_of_checkFast {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
-    {fuel : Nat} {r : Role} (hag : Ix.Kernel.EnvAgree trie 0 env)
-    (hSC : Ix.Kernel.StoreClosed env) (h5not1 : roleSpecKindNat r ≠ 1)
-    (h : roleShapeCheckFast trie fuel r = true) : EqnsRoleShape env r := by
-  unfold roleShapeCheckFast at h
-  simp only [Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hrty, hanc, heqns⟩ := h
-  constructor
-  · intro _
-    refine ⟨roleExactTy_of_check hag hrty, ?_, ?_⟩
-    · intro ar har
-      exact roleExactTy_of_check hag (List.all_eq_true.mp hanc ar har)
-    · intro e he
-      exact eqnValid_of_checkFast hag hSC (List.all_eq_true.mp heqns e he)
-  · intro h1 _
-    exact absurd h1 h5not1
-
 private def eqnsBatch1 : List Role :=
   [.decidableDecide, .ofDecideEqTrue, .ofDecideEqFalse, .natDecEq, .natDecLe, .natDecLt,
-   .bitVecToNat, .bitVecUlt, .listAppend]
+   .ifThenElse, .bitVecToNat, .bitVecUlt, .listAppend]
 
 private def eqnsBatch2 : List Role :=
   [.intNegOfNat, .intSubNatNat, .intNeg, .intAdd, .intSub, .intMul, .intNatAbs,
@@ -3260,7 +3223,7 @@ private def eqnsBatch3 : List Role :=
 
 set_option maxRecDepth 100000 in
 private theorem eqns_batches_cover (r : Role) (h46 : 46 ≤ groupOf r) :
-    r = .ifThenElse ∨ r ∈ eqnsBatch1 ∨ r ∈ eqnsBatch2 ∨ r ∈ eqnsBatch3 := by
+    r ∈ eqnsBatch1 ∨ r ∈ eqnsBatch2 ∨ r ∈ eqnsBatch3 := by
   cases r <;> first | exact absurd h46 (by decide) | decide
 
 /-! ### 3. Compositional `checkDeclsSilentPreFrom` + kernel-reducible `Level.leq` refinement -/
@@ -3306,8 +3269,9 @@ private theorem level_leq_one_one : Ix.Kernel.Level.leq lvl1 lvl1 = some true :=
   rw [if_neg (by decide), if_neg (by decide), Ix.Kernel.Level.rest]
   rw [show (9999 : Nat) = 9998 + 1 from rfl, Ix.Kernel.Level.leqCore]
   rw [if_neg (by decide), if_neg (by decide), Ix.Kernel.Level.rest]
-  rw [show (9998 : Nat) = 9997 + 1 from rfl, Ix.Kernel.Level.leqCore]
-  rw [if_pos (by decide)]
+  · rw [show (9998 : Nat) = 9997 + 1 from rfl, Ix.Kernel.Level.leqCore]
+    rw [if_pos (by decide)]
+  · intro s h; cases h
 
 private theorem level_leq_succU_succU :
     Ix.Kernel.Level.leq (.succ lvlU0) (.succ lvlU0) = some true := by
@@ -3317,9 +3281,10 @@ private theorem level_leq_succU_succU :
   rw [if_neg (by decide), if_neg (by decide), Ix.Kernel.Level.rest]
   rw [show (9999 : Nat) = 9998 + 1 from rfl, Ix.Kernel.Level.leqCore]
   rw [if_neg (by decide), if_neg (by decide), Ix.Kernel.Level.rest]
-  rw [show (9998 : Nat) = 9997 + 1 from rfl, Ix.Kernel.Level.leqCore]
-  rw [if_neg (by decide), if_neg (by decide), Ix.Kernel.Level.rest]
-  decide
+  · rw [show (9998 : Nat) = 9997 + 1 from rfl, Ix.Kernel.Level.leqCore]
+    rw [if_neg (by decide), if_neg (by decide), Ix.Kernel.Level.rest]
+    decide
+  · intro s h; cases h
 
 private theorem leqWhitelisted_refines (F : Nat) (pre : Bool) (u s : Level) (b : Bool)
     (h : leqWhitelisted u s = .ok b) :
@@ -3367,8 +3332,11 @@ private theorem checkSumTele_fastLeq (F : Nat) (pre : Bool) (env : Env .anon)
   | none =>
     exact silentBind_congr (whnfTelescope_fastLeq F pre env 0 n cvTa₀.type) fun _ => rfl
   | some p =>
-    cases p.2 <;> try rfl
-    all_goals exact silentBind_congr (whnfTelescope_fastLeq F pre env 0 n cvTa₀.type) fun _ => rfl
+    obtain ⟨_, b⟩ := p
+    cases b <;> dsimp only
+    all_goals first
+      | rfl
+      | exact silentBind_congr (whnfTelescope_fastLeq F pre env 0 n cvTa₀.type) fun _ => rfl
 
 private theorem checkSumInd_fastLeq (F : Nat) (pre : Bool) (env : Env .anon)
     (p : Ix.Kernel.InductiveShape .anon)
@@ -3389,18 +3357,18 @@ private theorem normPosDom_fastLeq (F : Nat) (pre : Bool) (env : Env .anon) (T :
     cases e.mentionsConst T with
     | false => rfl
     | true =>
-      dsimp only
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
       refine silentBind_congr rfl fun w => ?_
       cases w.mentionsConst T with
       | false => rfl
       | true =>
-        dsimp only
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
         cases w with
         | forallE dom body bm =>
           cases dom.mentionsConst T with
           | true => rfl
           | false =>
-            dsimp only
+            simp only [Bool.false_eq_true, ↓reduceIte]
             exact silentBind_congr (normPosDom_fastLeq F pre env T (d + 1) fuel _) fun _ => rfl
         | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _
         | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
@@ -3435,16 +3403,29 @@ private theorem checkStructDomsAt_fastLeq (F : Nat) (pre : Bool) (env : Env .ano
   | 0 => rfl
   | j + 1 => by
     unfold Ix.Kernel.checkStructDomsAt
-    exact silentBind_congr rfl fun _ =>
-      silentBind_congr rfl fun _ =>
-        silentBind_congr rfl fun _ =>
-          checkStructDomsAt_fastLeq F pre env off fvs doms j
+    have ih := checkStructDomsAt_fastLeq F pre env off fvs doms j
+    simp only [ih]
+    all_goals rfl
 
 private theorem checkNativeRec_fastLeq (F : Nat) (pre : Bool) (env : Env .anon)
     (p : Ix.Kernel.NativeParts .anon) (cvTa : ConstantVal .anon)
     (ctorsA : List (ConstantVal .anon × Nat)) :
     Ix.Kernel.checkNativeRec (opsFastLeq F pre) env p cvTa ctorsA =
     Ix.Kernel.checkNativeRec (Ix.Kernel.fueledOpsSilent .verified F pre) env p cvTa ctorsA := rfl
+
+private theorem checkStructFieldSortsI_prop_fastLeq (F : Nat) (pre : Bool)
+    (env : Env .anon) (large : Bool) (s : Level) (nP : Nat)
+    (fvs idxArgs : List KExpr) :
+    ∀ j : Nat,
+      Ix.Kernel.checkStructFieldSortsI (opsFastLeq F pre) env true large s nP fvs idxArgs j =
+      Ix.Kernel.checkStructFieldSortsI (Ix.Kernel.fueledOpsSilent .verified F pre) env true large s nP fvs idxArgs j
+  | 0 => rfl
+  | j + 1 => by
+    unfold Ix.Kernel.checkStructFieldSortsI
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    have ih := checkStructFieldSortsI_prop_fastLeq F pre env large s nP fvs idxArgs j
+    simp only [ih]
+    all_goals rfl
 
 private theorem checkStructFieldSortsI_of_fastLeq (F : Nat) (pre : Bool)
     (env : Env .anon) (isProp large : Bool) (s : Level) (nP : Nat)
@@ -3454,19 +3435,39 @@ private theorem checkStructFieldSortsI_of_fastLeq (F : Nat) (pre : Bool)
       Ix.Kernel.checkStructFieldSortsI (Ix.Kernel.fueledOpsSilent .verified F pre) env isProp large s nP fvs idxArgs j = .ok res
   | 0, _, h => h
   | j + 1, _, h => by
-    unfold Ix.Kernel.checkStructFieldSortsI at h ⊢
-    refine silentBind_mono (fun _ h => h) (fun fv h => ?_) h
-    refine silentBind_mono (fun _ h => h) (fun ty h => ?_) h
-    refine silentBind_mono (fun _ h => h) (fun u h => ?_) h
-    refine silentBind_mono ?_ (fun _ h => ?_) h
-    · cases isProp with
-      | true => exact fun _ h => h
-      | false =>
-        intro _ h
-        exact silentBind_mono (leqWhitelisted_refines F pre u s) (fun _ h => h) h
-    · exact silentBind_mono
-        (fun _ => checkStructFieldSortsI_of_fastLeq F pre env isProp large s nP fvs idxArgs j)
-        (fun _ h => h) h
+    cases isProp with
+    | true =>
+      rw [checkStructFieldSortsI_prop_fastLeq] at h
+      exact h
+    | false =>
+      unfold Ix.Kernel.checkStructFieldSortsI at h ⊢
+      refine silentBind_mono (fun _ h => h) (fun fv h => ?_) h
+      refine silentBind_mono (fun _ h => h) (fun ty h => ?_) h
+      refine silentBind_mono (fun _ h => h) (fun u h => ?_) h
+      simp only [Bool.not_false, ↓reduceIte] at h ⊢
+      cases hleq : leqWhitelisted u s with
+      | error _ =>
+        have h1 : (opsFastLeq F pre).leqLevel u s = .error () := hleq
+        simp only [h1, Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+        exact nomatch h
+      | ok b =>
+        have h1 : (opsFastLeq F pre).leqLevel u s = .ok b := hleq
+        have h2 : (Ix.Kernel.fueledOpsSilent .verified F pre).leqLevel u s = .ok b :=
+          leqWhitelisted_refines F pre u s b hleq
+        simp only [h1, h2, Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.error_bind,
+          Ix.Kernel.SilentM.pure_eq, Ix.Kernel.SilentM.throw_eq,
+          Ix.Kernel.SilentM.seqRight_ok, Ix.Kernel.SilentM.seqRight_error] at h ⊢
+        cases b with
+        | false =>
+          simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+            Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+          exact nomatch h
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+            Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+          exact silentBind_mono
+            (fun _ => checkStructFieldSortsI_of_fastLeq F pre env false large s nP fvs idxArgs j)
+            (fun _ h => h) h
 
 private theorem checkSumCtor_of_fastLeq (F : Nat) (pre : Bool) (env₀ env : Env .anon)
     (T : KKey) (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level) (isProp large : Bool)
@@ -3476,19 +3477,58 @@ private theorem checkSumCtor_of_fastLeq (F : Nat) (pre : Bool) (env₀ env : Env
     Ix.Kernel.checkSumCtor (Ix.Kernel.fueledOpsSilent .verified F pre) env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa = .ok res := by
   unfold Ix.Kernel.checkSumCtor at h ⊢
   simp only [checkConstantVal_fastLeq, normCtorVal_fastLeq, checkStructDomsAt_fastLeq] at h ⊢
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  exact silentBind_mono (fun _ => checkStructFieldSortsI_of_fastLeq F pre env isProp large resSort nP _ _ nF)
-    (fun _ h => h) h
+  refine silentBind_mono (fun _ h => h) (fun cvCa₀ h => ?_) h
+  refine silentBind_mono (fun _ h => h) (fun cvCa h => ?_) h
+  refine silentBind_mono (fun _ h => h) (fun p h => ?_) h
+  obtain ⟨_, cbody⟩ := p
+  dsimp only at h ⊢
+  cases Ix.Kernel.structCtorResidOk T lps nP nF nIdx cbody with
+  | false =>
+    simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+      Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+    exact nomatch h
+  | true =>
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+      Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+    refine silentBind_mono (fun _ h => h) (fun cq h => ?_) h
+    refine silentBind_mono (fun _ h => h) (fun tq h => ?_) h
+    cases hdom : Ix.Kernel.checkStructDomsAt (Ix.Kernel.fueledOpsSilent .verified F pre) env 0 cq.1
+        (tq.1.map Expr.fvarTypeD) nP with
+    | error _ =>
+      simp only [hdom, Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+      exact nomatch h
+    | ok _ =>
+      simp only [hdom, Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+      refine silentBind_mono (fun _ h => h) (fun xq h => ?_) h
+      cases (xq.2.getAppFn == Expr.const T (lps.map .param) &&
+          xq.2.getAppArgs.take nP == cq.1 && xq.2.getAppArgs.length == nP + nIdx) with
+      | false =>
+        simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+          Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+        exact nomatch h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+          Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+        cases (xq.1.all fun x => x.fvarTypeD.constsResolve env₀) with
+        | false =>
+          simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+            Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+          exact nomatch h
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+            Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+          cases ((xq.2.getAppArgs.drop nP).all fun e => e.constsResolve env₀) with
+          | false =>
+            simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+              Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+            exact nomatch h
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+              Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+            exact silentBind_mono
+              (fun _ => checkStructFieldSortsI_of_fastLeq F pre env isProp large resSort nP xq.1
+                (xq.2.getAppArgs.drop nP) nF)
+              (fun _ h => h) h
 
 private theorem checkSumCtors_of_fastLeq (F : Nat) (pre : Bool) (env₀ env : Env .anon)
     (T : KKey) (lps : List LevelParam) (nP nIdx : Nat) (resSort : Level) (isProp large : Bool)
@@ -3516,31 +3556,37 @@ private theorem checkNativePass_of_fastLeq (F : Nat) (pre : Bool) (env : Env .an
   refine silentBind_mono (fun _ => checkSumCtors_of_fastLeq F pre _ _ _ _ _ _ _ _ _ _ _) (fun _ h => ?_) h
   exact h
 
-private theorem checkNativeTail_of_fastLeq (F : Nat) (pre : Bool) (env : Env .anon)
-    (q : Ix.Kernel.NativePass .anon (Env .anon)) {res : Env .anon}
-    (h : Ix.Kernel.checkNativeTail (opsFastLeq F pre) env q = .ok res) :
-    Ix.Kernel.checkNativeTail (Ix.Kernel.fueledOpsSilent .verified F pre) env q = .ok res := by
-  unfold Ix.Kernel.checkNativeTail at h ⊢
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ => checkStructFieldSortsI_of_fastLeq F pre _ true false _ _ _ _ _)
-    (fun _ h => ?_) h
-  simp only [checkNativeRec_fastLeq] at h ⊢
-  exact h
+private theorem checkNativeTail_fastLeq (F : Nat) (pre : Bool) (env : Env .anon)
+    (q : Ix.Kernel.NativePass .anon (Env .anon)) :
+    Ix.Kernel.checkNativeTail (opsFastLeq F pre) env q =
+    Ix.Kernel.checkNativeTail (Ix.Kernel.fueledOpsSilent .verified F pre) env q := by
+  unfold Ix.Kernel.checkNativeTail
+  simp only [checkStructFieldSortsI_prop_fastLeq, checkNativeRec_fastLeq]
+  all_goals rfl
 
 private theorem checkNative_of_fastLeq (F : Nat) (pre : Bool) (env : Env .anon)
     (p₀ : Ix.Kernel.NativeParts .anon) {res : Env .anon}
     (h : Ix.Kernel.checkNative (opsFastLeq F pre) env p₀ = .ok res) :
     Ix.Kernel.checkNative (Ix.Kernel.fueledOpsSilent .verified F pre) env p₀ = .ok res := by
   unfold Ix.Kernel.checkNative at h ⊢
-  refine silentBind_mono (fun _ h => h) (fun _ h => ?_) h
-  refine silentBind_mono (fun _ => checkNativePass_of_fastLeq F pre env p₀ _) (fun r h => ?_) h
-  cases r.2 with
-  | true => exact checkNativeTail_of_fastLeq F pre env r.1 h
-  | false =>
+  simp only [checkNativeTail_fastLeq] at h ⊢
+  by_cases hnd : (p₀.ctors.map (·.1.name)).Nodup
+  · simp only [hnd, decide_true, Bool.not_true, Bool.false_eq_true, not_true_eq_false, ↓reduceIte,
+      Ix.Kernel.SilentM.pure_eq, Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
+    refine silentBind_mono (fun _ => checkNativePass_of_fastLeq F pre env p₀ _) (fun r h => ?_) h
+    obtain ⟨q, settled⟩ := r
     dsimp only at h ⊢
-    refine silentBind_mono (fun _ => checkNativePass_of_fastLeq F pre env p₀ _) (fun r' h => ?_) h
-    exact silentBind_mono (fun _ h => h) (fun _ => checkNativeTail_of_fastLeq F pre env r'.1) h
+    cases settled with
+    | true =>
+      simp only [↓reduceIte] at h ⊢
+      exact h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+      exact silentBind_mono (fun _ => checkNativePass_of_fastLeq F pre env p₀ _)
+        (fun _ h => h) h
+  · simp only [hnd, decide_false, Bool.not_false, Bool.false_eq_true, not_false_eq_true, ↓reduceIte,
+      Ix.Kernel.SilentM.throw_eq, Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
+    exact nomatch h
 
 private def checkDeclFastLeq (F : Nat) (ev : Evidences .anon)
     (env : Env .anon) (dp : Declaration .anon × Bool) : Ix.Kernel.SilentM .anon (Env .anon) :=
@@ -3564,14 +3610,17 @@ private theorem checkDeclFastLeq_refines {F : Nat} {ev : Evidences .anon}
   obtain ⟨d, pre⟩ := dp
   cases d with
   | indDecl block nP =>
-    unfold checkDeclFastLeq Ix.Kernel.checkDeclSilentPre Ix.Kernel.checkDeclSilentWith at h ⊢
+    unfold checkDeclFastLeq at h
+    unfold Ix.Kernel.checkDeclSilentPre Ix.Kernel.checkDeclSilentWith at ⊢
     dsimp only at h ⊢
     cases hsh : Ix.Kernel.indShapeOk env.find? block with
     | false =>
-      simp only [hsh, Bool.false_eq_true, ↓reduceIte, Bind.bind, Ix.Kernel.SilentM.bind] at h
+      simp only [hsh, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+        Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
       exact nomatch h
     | true =>
-      simp only [hsh, ↓reduceIte, Pure.pure, Ix.Kernel.SilentM.pure, Bind.bind, Ix.Kernel.SilentM.bind] at h ⊢
+      simp only [hsh, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        Ix.Kernel.SilentM.pure_eq, Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
       cases hpin : Ix.Kernel.basisPinHit block with
       | some kind => simp only [hpin] at h ⊢; exact h
       | none =>
@@ -3623,6 +3672,7 @@ private theorem eq_ok_env_of_isOkEnv {r : Ix.Kernel.SilentM .anon (Env .anon)}
   | error _ => cases h
   | ok e =>
     unfold isOkEnv at h
+    dsimp only at h
     rw [Ix.Kernel.constantInfoListEqFO_eq] at h
     have heq : e.consts = expected.consts := eq_of_beq h
     cases e; cases expected
@@ -3630,7 +3680,7 @@ private theorem eq_ok_env_of_isOkEnv {r : Ix.Kernel.SilentM .anon (Env .anon)}
     subst heq
     rfl
 
-/-! ### 4. Independent chunked kernel checks (15 chunks + 9 post-checks) -/
+/-! ### 4. Independent chunked kernel checks (17 chunks + 8 post-checks) -/
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
@@ -3694,14 +3744,20 @@ private theorem chunk5c_ok :
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk6_ok :
-    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env5c (chunk6.map (·, true)) = .ok env6 :=
+private theorem chunk6a_ok :
+    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env5c (chunk6a.map (·, true)) = .ok env6a :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk6b_ok :
+    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env6a (chunk6b.map (·, true)) = .ok env6b :=
   eq_ok_env_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
 private theorem chunk7_ok :
-    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env6 (chunk7.map (·, true)) = .ok env7 :=
+    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env6b (chunk7.map (·, true)) = .ok env7 :=
   eq_ok_env_of_isOkEnv (by decide +kernel)
 
 set_option maxHeartbeats 16000000 in
@@ -3718,8 +3774,14 @@ private theorem chunk9a_ok :
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
-private theorem chunk9b_ok :
-    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env9a (chunk9b.map (·, true)) = .ok synthEnv :=
+private theorem chunk9b1_ok :
+    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env9a (chunk9b1.map (·, true)) = .ok env9b1 :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk9b2_ok :
+    Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences env9b1 (chunk9b2.map (·, true)) = .ok synthEnv :=
   eq_ok_env_of_isOkEnv (by decide +kernel)
 
 /-- The full 108-role synthetic stream is accepted by IxCK's certified `.verified` silent checker. -/
@@ -3734,11 +3796,13 @@ theorem synthDecls_accepted :
   have h := checkDeclsSilentPreFrom_append_map h chunk5a_ok
   have h := checkDeclsSilentPreFrom_append_map h chunk5b_ok
   have h := checkDeclsSilentPreFrom_append_map h chunk5c_ok
-  have h := checkDeclsSilentPreFrom_append_map h chunk6_ok
+  have h := checkDeclsSilentPreFrom_append_map h chunk6a_ok
+  have h := checkDeclsSilentPreFrom_append_map h chunk6b_ok
   have h := checkDeclsSilentPreFrom_append_map h chunk7_ok
   have h := checkDeclsSilentPreFrom_append_map h chunk8_ok
   have h := checkDeclsSilentPreFrom_append_map h chunk9a_ok
-  exact checkDeclsSilentPreFrom_append_map h chunk9b_ok
+  have h := checkDeclsSilentPreFrom_append_map h chunk9b1_ok
+  exact checkDeclsSilentPreFrom_append_map h chunk9b2_ok
 
 /-- The synthetic 108-role environment has a set-theoretic model in every `SetTheory V`. -/
 theorem synthEnv_has_model (V : Type w) [SetTheory V] :
@@ -3773,12 +3837,6 @@ private theorem synthEnv_iff_ok : iffEnvCheck synthEnv = true := by
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
 private theorem synthEnv_ne_ok : nonemptyEnvCheck synthEnv = true := by
-  decide +kernel
-
-set_option maxHeartbeats 8000000 in
-set_option maxRecDepth 200000 in
-private theorem synthEnv_ite_ok :
-    roleShapeCheckFast synthTrie 32 .ifThenElse = true := by
   decide +kernel
 
 set_option maxHeartbeats 16000000 in
@@ -3826,8 +3884,7 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
       iff := fun _ => iffPinned_of_check synthEnv_iff_ok
       nonempty := fun _ => nonemptyPinned_of_check synthEnv_ne_ok
       eqns := fun r h46 _ => by
-        rcases eqns_batches_cover r h46 with rfl | h1 | h2 | h3
-        · exact roleShape_of_checkFast hag synthEnv_storeClosed (by decide) synthEnv_ite_ok
+        rcases eqns_batches_cover r h46 with h1 | h2 | h3
         · exact roleShape_of_check hag (List.all_eq_true.mp synthEnv_eqns1_ok r h1)
         · exact roleShape_of_check hag (List.all_eq_true.mp synthEnv_eqns2_ok r h2)
         · exact roleShape_of_check hag (List.all_eq_true.mp synthEnv_eqns3_ok r h3) }
