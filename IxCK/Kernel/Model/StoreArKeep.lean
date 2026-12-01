@@ -306,6 +306,11 @@ theorem infer_full_arOk {env : Env md} :
     have hty := infer_full_arOk (hs hg) rfl hl'.1
     have hb := infer_full_arOk hbt hg (Ix.Kernel.Rules.leaves_open _ hty hl'.1 hl'.2)
     exact Ix.Kernel.Rules.arOk_lam.mpr ⟨hty, arOk_of_instantiate1 body 0 hb⟩
+  | _, _, _, _, .lamPW (ty := ty) (body := body) hs _ hbt _ _, hg, hl => by
+    have hl' := Ix.Kernel.Rules.leaves_lam hl
+    have hty := infer_full_arOk (hs hg) rfl hl'.1
+    have hb := infer_full_arOk hbt hg (Ix.Kernel.Rules.leaves_open _ hty hl'.1 hl'.2)
+    exact Ix.Kernel.Rules.arOk_lam.mpr ⟨hty, arOk_of_instantiate1 body 0 hb⟩
   | _, _, _, _, .app htf _ hta _, hg, hl => by
     have hl' := Ix.Kernel.Rules.leaves_app hl
     exact arOk_app.mpr ⟨infer_full_arOk htf hg hl'.1, infer_full_arOk hta hg hl'.2⟩

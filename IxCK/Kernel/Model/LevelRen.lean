@@ -1076,6 +1076,35 @@ theorem infer_lr {env : Env md} {ks : List LevelParam} {ws : List Level} (h : Lv
         have i₂ := infer_lr h (hbtt (hnone hn)) (arOk_fvarLeaves hbt) (fun _ => hbt)
         exact (red_lr h (hv (hnone hn)) i₂.2.1).2)
       (fun hn => by rw [Level.zeronessOf_subst, hz (hnone hn)])
+  | g, d, _, _, .lamPW (ty := ty) (body := body) (bt := bt) (mb := mb) hs hu hbt hnone hts,
+      hl, hio => by
+    have hl' := leaves_lam hl
+    have hty : AR ty := by
+      by_cases hgf : g = .full
+      · exact (infer_lr h (hs hgf) hl'.1 (fun hg => nomatch hg)).1
+      · have hgi : g = .io := by
+          cases g with
+          | full => exact absurd rfl hgf
+          | io => rfl
+        exact (arOk_lam.mp (hio hgi)).1
+    have hbo := leaves_open d hty hl'.1 hl'.2
+    have ibt := infer_lr h hbt hbo
+      (fun hg => arOk_instantiate1 (v := .fvar d ty) hty body 0 (arOk_lam.mp (hio hg)).2)
+    have hbody : AR body := arOk_of_instantiate1 body 0 ibt.1
+    have hbt' := ibt.2.1
+    rw [inst_instantiate1] at ibt
+    have habs : (Expr.forallE ty (bt.abstract1 d) mb).instantiateLevelParams ks ws =
+        .forallE ⌜ty⌝ ((⌜bt⌝).abstract1 d) { mb with pw := Level.substPW ks ws mb.pw } := by
+      show Expr.forallE ⌜ty⌝ ((bt.abstract1 d 0).instantiateLevelParams ks ws) _ = _
+      rw [inst_abstract1]
+    refine ⟨arOk_lam.mpr ⟨hty, hbody⟩, arOk_bind.mpr ⟨hty, arOk_abstract1 d bt 0 hbt'⟩, ?_⟩
+    rw [habs]
+    exact .lamPW (fun hg => (infer_lr h (hs hg) hl'.1 (fun hg' => nomatch hg')).2.2)
+      (fun hg => (red_lr h (hu hg) (infer_lr h (hs hg) hl'.1
+        (fun hg' => nomatch hg')).2.1).2)
+      ibt.2.2
+      (by rw [lamPw_inst, hnone]; rfl)
+      (by rw [typeSortPW_inst_eq h.ren h.lv, hts]; rfl)
   | _, _, _, _, .app (f := f) (a := a) (body := body) htf hw hta hd', hl, hio => by
     have hl' := leaves_app hl
     have itf := infer_lr h htf hl'.1 (fun hg => (arOk_app.mp (hio hg)).1)

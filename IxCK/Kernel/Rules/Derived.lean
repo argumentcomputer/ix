@@ -220,5 +220,6 @@ theorem Infer.lam_shape {g : Grade} {d : Nat} {ty body t : Expr md}
     ∃ bt, t = .forallE ty bt mb := by
   cases h with
   | lam _ _ _ _ _ _ _ => exact ⟨_, rfl⟩
+  | lamPW _ _ _ _ _ => exact ⟨_, rfl⟩
 
 end Ix.Kernel.Rules

@@ -522,6 +522,17 @@ theorem infer_tr {env env' : Env md} {ρ δ : Nat → Nat} {ok : Nat → Prop}
         have := red_tr hT (hv (by rwa [lamPw_renFV] at h)) (hT.ok_succ hd)
         rwa [hT.δ_succ hd] at this)
       (fun h => hz (by rwa [lamPw_renFV] at h))
+  | _, d, _, _, .lamPW (ty := ty) (bt := bt) (mb := mb) hs hu hbt hnone hts, hd => by
+    have ibt := infer_tr hT hbt (hT.ok_succ hd)
+    simp only [hT.δ_succ hd, hT.renFV_open hd] at ibt
+    have habs : (Expr.forallE ty (bt.abstract1 d) mb).renFV ρ =
+        .forallE (ty.renFV ρ) ((bt.renFV ρ).abstract1 (δ d)) mb := by
+      show Expr.forallE (ty.renFV ρ) ((bt.abstract1 d 0).renFV ρ) mb = _
+      rw [renFV_abstract1 hT.inj d bt 0, hT.open_eq hd]
+    rw [habs]
+    exact .lamPW (fun hg => infer_tr hT (hs hg) hd) (fun hg => red_tr hT (hu hg) hd) ibt
+      (by rw [lamPw_renFV]; exact hnone)
+      (by rw [typeSortPW_renFV]; exact hT.ext.typeSortPW_mono hts)
   | _, _, _, _, .app htf hw hta hd', hd => by
     rw [renFV_instantiate1]
     exact .app (infer_tr hT htf hd) (red_tr hT hw hd) (infer_tr hT hta hd) (defEq_tr hT hd' hd)

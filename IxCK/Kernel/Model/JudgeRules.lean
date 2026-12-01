@@ -103,6 +103,10 @@ theorem annot_wscoped {d : Nat} {e e' : Expr md} (h : Annot d e e') :
     intro hw
     simp only [Expr.WScoped] at hw
     exact ih (Expr.WScoped.instantiate1_gen hw.2.1 0 hw.2.2)
+  | letE' _ _ ihv ihb =>
+    intro hw
+    simp only [Expr.WScoped] at hw
+    exact ihb (Expr.WScoped.instantiate1_gen (ihv hw.2.1) 0 hw.2.2)
 
 theorem annot_bounded {d : Nat} {e e' : Expr md} (h : Annot d e e') :
     e.looseBVarsBounded 0 = true → e'.looseBVarsBounded 0 = true := by
@@ -130,6 +134,10 @@ theorem annot_bounded {d : Nat} {e e' : Expr md} (h : Annot d e e') :
     intro hb
     simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hb
     exact ih (Expr.looseBVarsBounded_instantiate1_gen hb.1.2 hb.2)
+  | letE' _ _ ihv ihb =>
+    intro hb
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    exact ihb (Expr.looseBVarsBounded_instantiate1_gen (ihv hb.1.2) hb.2)
 
 theorem annot_leaves {d : Nat} {e e' : Expr md} (h : Annot d e e') :
     Expr.WScoped d e → e.looseBVarsBounded 0 = true →
@@ -196,6 +204,16 @@ theorem annot_leaves {d : Nat} {e e' : Expr md} (h : Annot d e e') :
     rcases Expr.fvarLeaves_instantiate1 _ 0 (hsub l hl) with h2 | h2
     · exact Or.inr h2
     · exact Or.inl (Or.inr h2)
+  | letE' hv _ ihv ihb =>
+    intro hw hb l hl
+    simp only [Expr.WScoped] at hw
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    have hsub := ihb (Expr.WScoped.instantiate1_gen (annot_wscoped hv hw.2.1) 0 hw.2.2)
+      (Expr.looseBVarsBounded_instantiate1_gen (annot_bounded hv hb.1.2) hb.2)
+    simp only [Expr.fvarLeaves, List.mem_append]
+    rcases Expr.fvarLeaves_instantiate1 _ 0 (hsub l hl) with h2 | h2
+    · exact Or.inr h2
+    · exact Or.inl (Or.inr (ihv hw.2.1 hb.1.2 l h2))
 
 /-- **The derivation package's annotations keep scoping.** -/
 theorem judgeFrames_rulesJ (env : Env md) : JudgeFrames rulesJ env where
@@ -437,6 +455,12 @@ theorem infer_projSlots {env : Env md} :
       (Expr.FvarTysOk.instantiate1 (Expr.fvarTysOk_fvar.mpr hty) body 0 hf.2)
     exact Expr.projSlotsOk_forallE.mpr ⟨hty, projSlotsOk_of_instantiate1 body 0 hb⟩
   | _, _, _, _, .lam (ty := ty) (body := body) hs _ hbt _ _ _ _, hg, hf => by
+    rw [Expr.fvarTysOk_lam] at hf
+    have hty := infer_projSlots (hs hg) rfl hf.1
+    have hb := infer_projSlots hbt hg
+      (Expr.FvarTysOk.instantiate1 (Expr.fvarTysOk_fvar.mpr hty) body 0 hf.2)
+    exact Expr.projSlotsOk_lam.mpr ⟨hty, projSlotsOk_of_instantiate1 body 0 hb⟩
+  | _, _, _, _, .lamPW (ty := ty) (body := body) hs _ hbt _ _, hg, hf => by
     rw [Expr.fvarTysOk_lam] at hf
     have hty := infer_projSlots (hs hg) rfl hf.1
     have hb := infer_projSlots hbt hg
