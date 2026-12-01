@@ -2951,40 +2951,21 @@ private theorem baseKit_of_check {env : Env .anon} (hwf : Ix.Kernel.EnvWF env)
       boolCtorsTyped := ⟨⟨ciT, hfT, htyT⟩, ⟨ciF, hfF, htyF⟩⟩ }
 
 private def iffEnvCheck (env : Env .anon) : Bool :=
-  decide (env.find? eqName = some eqA) &&
-  (match env.find? iffName with
-   | some (.indInfo cvI _) => Ix.Kernel.ConstantVal.matchesPin cvI Ix.Kernel.iffA.toConstantVal
-   | _ => false) &&
-  (match env.find? iffIntroName with
-   | some (.ctorInfo cvIi 2 2) =>
-     Ix.Kernel.ConstantVal.matchesPin cvIi Ix.Kernel.iffIntroA.toConstantVal
-   | _ => false) &&
-  (match env.find? iffRecName with
-   | some (.recInfo cvIr 4 4 _) =>
-     Ix.Kernel.ConstantVal.matchesPin cvIr Ix.Kernel.iffRecA.toConstantVal
-   | _ => false)
+  Ix.Kernel.stdAxiomOk env propextA
 
 private theorem iffPinned_of_check {env : Env .anon} (h : iffEnvCheck env = true) :
     IffPinned env := by
   intro cvA hnm hmp
   unfold Ix.Kernel.stdAxiomOk
   rw [if_pos hnm, hmp]
-  unfold iffEnvCheck at h
-  simpa only [Bool.and_true] using h
+  unfold iffEnvCheck Ix.Kernel.stdAxiomOk at h
+  have hpe : propextA.name = propextName := by decide
+  have hmp0 : Ix.Kernel.ConstantVal.matchesPin propextA propextA = true := by decide
+  rw [if_pos hpe, hmp0] at h
+  exact h
 
 private def nonemptyEnvCheck (env : Env .anon) : Bool :=
-  (match env.find? nonemptyName with
-   | some (.indInfo cvN _) =>
-     Ix.Kernel.ConstantVal.matchesPin cvN Ix.Kernel.nonemptyA.toConstantVal
-   | _ => false) &&
-  (match env.find? nonemptyIntroName with
-   | some (.ctorInfo cvNi 1 1) =>
-     Ix.Kernel.ConstantVal.matchesPin cvNi Ix.Kernel.nonemptyIntroA.toConstantVal
-   | _ => false) &&
-  (match env.find? nonemptyRecName with
-   | some (.recInfo cvNr 3 3 _) =>
-     Ix.Kernel.ConstantVal.matchesPin cvNr Ix.Kernel.nonemptyRecA.toConstantVal
-   | _ => false)
+  Ix.Kernel.stdAxiomOk env choiceA
 
 private theorem nonemptyPinned_of_check {env : Env .anon} (h : nonemptyEnvCheck env = true) :
     NonemptyPinned env := by
@@ -2992,8 +2973,12 @@ private theorem nonemptyPinned_of_check {env : Env .anon} (h : nonemptyEnvCheck 
   unfold Ix.Kernel.stdAxiomOk
   have hne : cvA.name ≠ propextName := by rw [hnm]; decide
   rw [if_neg hne, if_pos hnm, hmp]
-  unfold nonemptyEnvCheck at h
-  simpa only [Bool.and_true] using h
+  unfold nonemptyEnvCheck Ix.Kernel.stdAxiomOk at h
+  have hne0 : choiceA.name ≠ propextName := by decide
+  have hch0 : choiceA.name = choiceName := by decide
+  have hmp0 : Ix.Kernel.ConstantVal.matchesPin choiceA choiceA = true := by decide
+  rw [if_neg hne0, if_pos hch0, hmp0] at h
+  exact h
 
 private def roleExactTyCheck (env : Env .anon) (r : Role) : Bool :=
   match env.find? (.role r), roleSpecLevels r, roleTypeExact r with
@@ -3167,45 +3152,61 @@ private def fullCheck : Bool :=
   | .error _ => false
   | .ok env => allPostChecks env
 
-private def declTag : Declaration .anon → String
-  | .defnDecl cv _ _ => s!"defn {cv.name}"
-  | .thmDecl cv _ => s!"thm {cv.name}"
-  | .opaqueDecl cv _ => s!"opaque {cv.name}"
-  | .axiomDecl cv => s!"axiom {cv.name}"
-  | .basisDecl _ => "basis"
-  | .indDecl b _ => s!"ind {(b.head?.map (fun c => toString c.name)).getD "?"}"
-  | .quotDecl _ cv => s!"quot {cv.name}"
+private theorem probe_propWhen_ok :
+    (PropWhen.ifAllZero [1, 0] == PropWhen.ifAllZero [0, 1] &&
+     PropWhen.ifAllZero [0, 1, 2] == PropWhen.ifAllZero [2, 1, 0]) = true := by
+  decide +kernel
 
-private def witnessDiagGo (i : Nat) (env : Env .anon) : List (Declaration .anon) → String
-  | [] =>
-    let wfOk := envWFCheck env
-    let bkOk := baseKitCheck env
-    let strOk := Ix.Kernel.strLitSupported env
-    let iffOk := iffEnvCheck env
-    let neOk := nonemptyEnvCheck env
-    let bad1 := eqnsBatch1.filter (fun r => !roleShapeCheck env 64 r)
-    let bad2 := eqnsBatch2.filter (fun r => !roleShapeCheck env 64 r)
-    let bad3 := eqnsBatch3.filter (fun r => !roleShapeCheck env 64 r)
-    let silentOk := match fullRunSilent with | .ok _ => true | .error _ => false
-    s!"PURE_OK(n={env.consts.length}) silent={silentOk} wf={wfOk} bk={bkOk} str={strOk} iff={iffOk} ne={neOk} bad1={repr bad1} bad2={repr bad2} bad3={repr bad3}"
-  | d :: ds =>
-    match checkDecl .verified (fueledOps .verified synthFuel) synthEvidences env d with
-    | .error e => s!"PURE_FAIL #{i} ({declTag d}): {e}"
-    | .ok env' =>
-      match Ix.Kernel.checkDeclSilent .verified synthFuel synthEvidences env d with
-      | .error _ => s!"SILENT_FAIL #{i} ({declTag d})"
-      | .ok _ => witnessDiagGo (i + 1) env' ds
+private theorem probe_natOps_ok :
+    (Nat.div 17 5 == 3 && Nat.mod 17 5 == 2 && Nat.gcd 12 8 == 4 &&
+     Nat.land 6 3 == 2 && Nat.lor 6 3 == 7 && Nat.xor 6 3 == 5 &&
+     Nat.shiftLeft 3 2 == 12 && Nat.shiftRight 12 2 == 3) = true := by
+  decide +kernel
 
-#eval witnessDiagGo 0 Env.empty synthDecls
+private theorem probe_keyTrie_ok :
+    ((((Ix.Kernel.KeyTrie.empty (md := .anon) (α := Unit)).insert divFuelKey ()).insert
+      modFuelKey ()).insert natDivName ()).contains divFuelKey = true := by
+  decide +kernel
 
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 200000 in
-private theorem chunk1a_silent_ok :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences chunk1a).toExcept.isOk = true := by
+private theorem probe_evidenceLocalTrie_ok :
+    Ix.Kernel.evidenceLocalTrie (md := .anon) (fun _ => none) natDivName
+      (.const natName []) [.const natName []] = true := by
+  decide +kernel
+
+private theorem probe_isDefEqCore_ok :
+    (match isDefEqCore .verified Env.empty 16 0 kNat kNat with
+     | .ok true => true
+     | _ => false) = true := by
+  decide +kernel
+
+private theorem probe_roleTypeExact_ok :
+    ((roleTypeExact .intAdd).isSome &&
+     (roleTypeExact .ifThenElse).isSome &&
+     (roleTypeExact .charUtf8Size).isSome &&
+     (posOf [0] (exactRoleTy .ifThenElse) == exactRoleTy .ifThenElse)) = true := by
   decide +kernel
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
+private theorem probe_chunk1b_ok :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences (chunk1a ++ chunk1b)).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_chunk2_ok :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences (chunk1a ++ chunk1b ++ chunk2)).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem probe_chunk3_natDiv_ok :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+      (chunk1a ++ chunk1b ++ chunk2 ++ [divFuelDefn, natDivDefn])).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 64000000 in
+set_option maxRecDepth 500000 in
 private theorem fullCheck_ok : fullCheck = true := by
   decide +kernel
 
