@@ -600,8 +600,8 @@ theorem isEquivListPure_sound {fuel : Nat} :
 end Level
 
 /-- `ProjEntry.fireOkPure` establishes `Rules.FireSem` (zero `HashMap`, zero fuel). -/
-theorem fireOkPure_sem {fuel : Nat} {entry : ProjEntry md} {us : List Level}
-    (h : entry.fireOkPure fuel us = true) : Rules.FireSem entry us := by
+theorem fireOkPure_sem {entry : ProjEntry md} {us : List Level}
+    (h : entry.fireOkPure us = true) : Rules.FireSem entry us := by
   intro hstruct
   unfold ProjEntry.fireOkPure at h
   simp only [levelSubstFO_eq] at h
@@ -615,14 +615,14 @@ theorem fireOkPure_sem {fuel : Nat} {entry : ProjEntry md} {us : List Level}
     exact Level.isAlwaysZero_sound h
 
 /-- `andRescueSlotsPure` establishes `Rules.AndRescueSlotsSem` under `EnvAgree`. -/
-theorem andRescueSlotsPure_sem {fuel : Nat} {final : FinalTrie md} {limit : Nat} {env : Env md}
+theorem andRescueSlotsPure_sem {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) {ctor : Key md} {nP : Nat} {ust : List Level}
-    (h : andRescueSlotsPure fuel final limit ctor nP ust = true) :
+    (h : andRescueSlotsPure final limit ctor nP ust = true) :
     Rules.AndRescueSlotsSem env ctor nP ust := by
   intro j hj
   unfold andRescueSlotsPure at h
   obtain ⟨h0, h1⟩ := Bool.and_eq_true _ _ |>.mp h
-  have hslot : andRescueSlotOkPure fuel final limit ctor nP ust j = true := by
+  have hslot : andRescueSlotOkPure final limit ctor nP ust j = true := by
     cases j with
     | zero => exact h0
     | succ j' =>

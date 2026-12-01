@@ -64,18 +64,18 @@ local macro "close_at0" : tactic =>
       | (split <;> (try (rename_i h_sp; try simp only [h_sp, ↓reduceIte])) <;> (try dsimp only))))))
 
 private theorem andRescueSlotsFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
-    (fuel : Nat) (ctor : Key md) (nP : Nat) (ust : List Level) :
-    andRescueSlotsFinal fuel (mkFinalEnvAt0 t) ctor nP ust =
-      andRescueSlotsPure fuel t 0 ctor nP ust := by
+    (ctor : Key md) (nP : Nat) (ust : List Level) :
+    andRescueSlotsFinal (mkFinalEnvAt0 t) ctor nP ust =
+      andRescueSlotsPure t 0 ctor nP ust := by
   unfold andRescueSlotsFinal andRescueSlotsPure andRescueSlotOkFinal andRescueSlotOkPure
   simp only [mkFinalEnvAt0, mkFinalEnv, hz.finalFindProj?_eq]
   close_at0
 
 private theorem andRescueSlotsFinal_eq {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hand : (env.find? andName).isSome = true)
-    (fuel : Nat) (ctor : Key md) (nP : Nat) (ust : List Level) :
-    andRescueSlotsFinal fuel ctx ctor nP ust =
-      andRescueSlotsPure fuel (mkTrieOfEnv env) 0 ctor nP ust := by
+    (ctor : Key md) (nP : Nat) (ust : List Level) :
+    andRescueSlotsFinal ctx ctor nP ust =
+      andRescueSlotsPure (mkTrieOfEnv env) 0 ctor nP ust := by
   unfold andRescueSlotsFinal andRescueSlotsPure andRescueSlotOkFinal andRescueSlotOkPure
   rw [hfa.findProj hand, hfa.findProj hand,
     EnvAgree.findProj?_eq (mkTrieOfEnv_agree env), EnvAgree.findProj?_eq (mkTrieOfEnv_agree env)]
@@ -2798,7 +2798,7 @@ private theorem step_sim_majorToCtor {env : Env md} {ctx : FinalEnv md}
           by_cases hcond : (keyEqFO hd.name andName &&
               Nat.beq (collectAppSpineAcc tmaj []).args.length cnP &&
               Nat.beq cvj.levelParams.length hd.levels.length &&
-              andRescueSlotsPure fuel (mkTrieOfEnv env) 0 rl.ctor cnP hd.levels) = true
+              andRescueSlotsPure (mkTrieOfEnv env) 0 rl.ctor cnP hd.levels) = true
           · (rw [if_pos hcond] <;> try rw [if_pos hcond])
             have hfabArgs : ∀ a ∈ (collectAppSpineAcc tmaj []).args ++
                 [.proj andName 0 major, .proj andName 1 major], a.constsResolve env = true := by
@@ -3588,7 +3588,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     if keyEqFO hd.name entry.ctor && i < entry.numFields &&
                         Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
                         Nat.beq hd.levels.length entry.levelParams.length &&
-                        entry.fireOkPure fuel hd.levels then
+                        entry.fireOkPure hd.levels then
                       match finalFind? ctx.trie hd.name with
                       | none => .ok (.proj sn i e₀)
                       | some ci =>
@@ -3626,7 +3626,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     if keyEqFO hd.name entry.ctor && i < entry.numFields &&
                         Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
                         Nat.beq hd.levels.length entry.levelParams.length &&
-                        entry.fireOkPure fuel hd.levels then
+                        entry.fireOkPure hd.levels then
                       match indexedFind? (mkTrieOfEnv env) 0 hd.name with
                       | none => .ok (.proj sn i e₀)
                       | some ci =>
@@ -3680,7 +3680,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     by_cases hcond : (keyEqFO cn entry.ctor && i < entry.numFields &&
                         Nat.beq (collectAppSpineAcc e₁ []).args.length (entry.numParams + entry.numFields) &&
                         Nat.beq cus.length entry.levelParams.length &&
-                        entry.fireOkPure fuel cus) = true
+                        entry.fireOkPure cus) = true
                     · (rw [if_pos hcond] <;> try rw [if_pos hcond])
                       rw [hfa.find_of_isSome hfnRes, hag cn]
                       cases hf : env.find? cn with
@@ -3993,7 +3993,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                     by_cases hcond : (keyEqFO T sn &&
                         Nat.beq (collectAppSpineAcc wt []).args.length entry.numParams &&
                         Nat.beq us.length entry.levelParams.length &&
-                        entry.fireOkPure fuel us) = true
+                        entry.fireOkPure us) = true
                     · (rw [if_pos hcond] <;> try rw [if_pos hcond])
                       refine ⟨by close_at0, fun out hout => ?_⟩
                       cases hpe : projEntryTypeAtClosedFO? entry us (collectAppSpineAcc wt []).args sub with
@@ -5346,7 +5346,7 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                     by_cases hcond : (keyEqFO T sn &&
                         Nat.beq (collectAppSpineAcc wt []).args.length entry.numParams &&
                         Nat.beq us.length entry.levelParams.length &&
-                        entry.fireOkPure fuel us) = true
+                        entry.fireOkPure us) = true
                     · (rw [if_pos hcond] <;> try rw [if_pos hcond])
                       refine ⟨by close_at0, fun out hout => ?_⟩
                       cases hpe : projEntryTypeAtClosedFO? entry us (collectAppSpineAcc wt []).args sub with

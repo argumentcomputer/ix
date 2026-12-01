@@ -1386,7 +1386,7 @@ def majorToCtorFast : Nat → FinalTrie md → Nat → Nat → List (RecRule md)
           | some hd =>
             if keyEqFO hd.name andName && Nat.beq sp.args.length cnP &&
                 Nat.beq cvj.levelParams.length hd.levels.length &&
-                andRescueSlotsPure fuel final limit rl.ctor cnP hd.levels then
+                andRescueSlotsPure final limit rl.ctor cnP hd.levels then
               let fabArgs := sp.args ++ [.proj andName 0 major, .proj andName 1 major]
               let fab := Expr.mkAppN (.const rl.ctor hd.levels) fabArgs
               if wscopedFO depth major && exprListWscopedFO depth sp.args &&
@@ -1697,7 +1697,7 @@ def whnfCoreFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM 
                 if keyEqFO hd.name entry.ctor && i < entry.numFields &&
                     Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure fuel hd.levels then
+                    entry.fireOkPure hd.levels then
                   match indexedFind? final limit hd.name with
                   | none => .ok (.proj sn i e₀)
                   | some ci =>
@@ -1835,7 +1835,7 @@ def inferIOFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM m
               | some entry =>
                 if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure fuel hd.levels then
+                    entry.fireOkPure hd.levels then
                   liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
                 else .error ()
               | none => .error ()
@@ -2606,7 +2606,7 @@ def inferFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM md 
               | some entry =>
                 if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure fuel hd.levels then
+                    entry.fireOkPure hd.levels then
                   liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
                 else .error ()
               | none => .error ()

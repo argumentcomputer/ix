@@ -19,9 +19,10 @@ comparison engine:
   `fuel : Nat` only at entry (`| 0 => none | fuel + 1 => ...`) and passes
   `fuel` verbatim only to members of the same SCC (100% compliant with
   Certified Fuel Erasure and zero `_sparseCasesOn` / continuation closures).
-* `Level.leqPure`, `Level.isEquivPure`, `Level.isEquivListPure`,
-  `ProjEntry.fireOkPure`, `andRescueSlotsPure`: `.pass` wrappers threading
-  `fuel : Nat` verbatim.
+* `Level.leqPure`, `Level.isEquivPure`, `Level.isEquivListPure`: `.pass` wrappers
+  threading `fuel : Nat` verbatim.
+* `ProjEntry.fireOkPure`, `andRescueSlotOkPure`, `andRescueSlotsPure`: zero-fuel
+  tower and `And`-rescue guards over `Level.evalOne` and `Level.isAlwaysZero`.
 
 Soundness is proved in `IxCK/Kernel/Verify/LevelFast.lean`.
 -/
@@ -302,27 +303,26 @@ def isEquivListPure (fuel : Nat) : List Level → List Level → Option Bool
 
 end Level
 
-/-- Fuel-erasure-ready, `HashMap`-free tower fire guard for a `ProjEntry`.
+/-- Zero-fuel, `HashMap`-free tower fire guard for a `ProjEntry`.
 Uses zero-fuel `Level.evalOne` on `structSort` and zero-fuel `Level.isAlwaysZero`
 on the instantiated `fieldSort`. -/
-def ProjEntry.fireOkPure (_fuel : Nat) (entry : ProjEntry md) (us : List Level) : Bool :=
+def ProjEntry.fireOkPure (entry : ProjEntry md) (us : List Level) : Bool :=
   if !Nat.beq entry.structSort.evalOne 0 then true
   else Level.isAlwaysZero (levelSubstFO entry.levelParams us entry.fieldSort)
 
-/-- Indexed + fuel-erasure-ready single `And` rescue slot guard (`j ∈ {0, 1}`). -/
-def andRescueSlotOkPure (fuel : Nat) (final : FinalTrie md) (limit : Nat)
+/-- Indexed, zero-fuel single `And` rescue slot guard (`j ∈ {0, 1}`). -/
+def andRescueSlotOkPure (final : FinalTrie md) (limit : Nat)
     (ctor : Key md) (nP : Nat) (ust : List Level) (j : Nat) : Bool :=
   match indexedFindProj? final limit andName j with
   | some e =>
     keyEqFO e.ctor ctor && Nat.beq e.numParams nP && Nat.beq e.numFields 2 &&
-      e.fireOkPure fuel ust
+      e.fireOkPure ust
   | none => false
 
-/-- Indexed + fuel-erasure-ready `And` rescue slot guard (unrolled over `{0, 1}`
-so `fuel` is forwarded first-order with zero closure capture). -/
-def andRescueSlotsPure (fuel : Nat) (final : FinalTrie md) (limit : Nat)
+/-- Indexed, zero-fuel `And` rescue slot guard (unrolled over `{0, 1}`). -/
+def andRescueSlotsPure (final : FinalTrie md) (limit : Nat)
     (ctor : Key md) (nP : Nat) (ust : List Level) : Bool :=
-  andRescueSlotOkPure fuel final limit ctor nP ust 0 &&
-  andRescueSlotOkPure fuel final limit ctor nP ust 1
+  andRescueSlotOkPure final limit ctor nP ust 0 &&
+  andRescueSlotOkPure final limit ctor nP ust 1
 
 end Ix.Kernel

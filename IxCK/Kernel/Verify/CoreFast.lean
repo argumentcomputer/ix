@@ -3301,7 +3301,7 @@ private theorem step_majorToCtor (hag : EnvAgree final limit env)
           have hfn := exprAsConst?_eq_some hhd
           by_cases hc3 : (hd.name == andName && tmaj.getAppArgs.length == cnP &&
               cvj.levelParams.length == hd.levels.length &&
-              andRescueSlotsPure fuel final limit rl.ctor cnP hd.levels) = true
+              andRescueSlotsPure final limit rl.ctor cnP hd.levels) = true
           · rw [if_pos hc3] at h
             simp only [Bool.and_eq_true, beq_iff_eq] at hc3
             obtain ⟨⟨⟨hTT, hplen⟩, hlps⟩, hslots⟩ := hc3
@@ -3817,7 +3817,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
                if hd.name == entry.ctor && decide (i < entry.numFields) &&
                    e'.getAppArgs.length == entry.numParams + entry.numFields &&
                    hd.levels.length == entry.levelParams.length &&
-                   entry.fireOkPure fuel hd.levels then
+                   entry.fireOkPure hd.levels then
                  match indexedFind? final limit hd.name with
                  | none => .ok (.proj sn i e₀)
                  | some ci =>
@@ -3857,7 +3857,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
             by_cases hcond : (hd.name == entry.ctor && decide (i < entry.numFields) &&
                 e'.getAppArgs.length == entry.numParams + entry.numFields &&
                 hd.levels.length == entry.levelParams.length &&
-                entry.fireOkPure fuel hd.levels) = true
+                entry.fireOkPure hd.levels) = true
             · rw [if_pos hcond] at h
               simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
               obtain ⟨⟨⟨⟨hname, hi⟩, hlen⟩, husl⟩, hfire⟩ := hcond
@@ -4189,7 +4189,7 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
             simp only [hfp] at h
             by_cases hcond : (hd.name == sn && te.getAppArgs.length == entry.numParams &&
                 hd.levels.length == entry.levelParams.length &&
-                entry.fireOkPure fuel hd.levels) = true
+                entry.fireOkPure hd.levels) = true
             · rw [if_pos hcond] at h
               have hres := projEntryTypeAtClosedFO?_eq_some (liftOptSilent_ok h)
               subst hres
@@ -5454,7 +5454,7 @@ private theorem step_inferFull {final : FinalTrie md} {limit : Nat} {env : Env m
             simp only [hfp] at h
             by_cases hcond : (hd.name == sn && te.getAppArgs.length == entry.numParams &&
                 hd.levels.length == entry.levelParams.length &&
-                entry.fireOkPure fuel hd.levels) = true
+                entry.fireOkPure hd.levels) = true
             · rw [if_pos hcond] at h
               have hres := projEntryTypeAtClosedFO?_eq_some (liftOptSilent_ok h)
               subst hres

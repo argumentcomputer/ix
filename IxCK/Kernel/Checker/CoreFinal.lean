@@ -182,20 +182,20 @@ def structUnitHeadFinal (ctx : FinalEnv md) (wta : Expr md) : Option (StructUnit
           some ⟨hd.levels, ip.cv, sp.args⟩
         else none
 
-/-- Limit-free single `And` rescue slot guard (`j ∈ {0, 1}`). -/
-def andRescueSlotOkFinal (fuel : Nat) (ctx : FinalEnv md)
+/-- Limit-free, zero-fuel single `And` rescue slot guard (`j ∈ {0, 1}`). -/
+def andRescueSlotOkFinal (ctx : FinalEnv md)
     (ctor : Key md) (nP : Nat) (ust : List Level) (j : Nat) : Bool :=
   match finalFindProj? ctx.trie andName j with
   | some e =>
     keyEqFO e.ctor ctor && Nat.beq e.numParams nP && Nat.beq e.numFields 2 &&
-      e.fireOkPure fuel ust
+      e.fireOkPure ust
   | none => false
 
-/-- Limit-free `And` rescue slot guard (unrolled over `{0, 1}`). -/
-def andRescueSlotsFinal (fuel : Nat) (ctx : FinalEnv md)
+/-- Limit-free, zero-fuel `And` rescue slot guard (unrolled over `{0, 1}`). -/
+def andRescueSlotsFinal (ctx : FinalEnv md)
     (ctor : Key md) (nP : Nat) (ust : List Level) : Bool :=
-  andRescueSlotOkFinal fuel ctx ctor nP ust 0 &&
-  andRescueSlotOkFinal fuel ctx ctor nP ust 1
+  andRescueSlotOkFinal ctx ctor nP ust 0 &&
+  andRescueSlotOkFinal ctx ctor nP ust 1
 
 /-- Limit-free single-lookup saturated/over-applied recursor head builder. -/
 def recHeadFinal (ctx : FinalEnv md) (n : Key md) (us : List Level)
@@ -562,7 +562,7 @@ def majorToCtorFinal : Nat → FinalEnv md → Nat → List (RecRule md) → Exp
           | some hd =>
             if keyEqFO hd.name andName && Nat.beq sp.args.length cnP &&
                 Nat.beq cvj.levelParams.length hd.levels.length &&
-                andRescueSlotsFinal fuel ctx rl.ctor cnP hd.levels then
+                andRescueSlotsFinal ctx rl.ctor cnP hd.levels then
               let fabArgs := sp.args ++ [.proj andName 0 major, .proj andName 1 major]
               let fab := Expr.mkAppN (.const rl.ctor hd.levels) fabArgs
               if wscopedFO depth major && exprListWscopedFO depth sp.args &&
@@ -872,7 +872,7 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
                 if keyEqFO hd.name entry.ctor && i < entry.numFields &&
                     Nat.beq sp.args.length (entry.numParams + entry.numFields) &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure fuel hd.levels then
+                    entry.fireOkPure hd.levels then
                   match finalFind? ctx.trie hd.name with
                   | none => .ok (.proj sn i e₀)
                   | some ci =>
@@ -1010,7 +1010,7 @@ def inferIOFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr 
               | some entry =>
                 if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure fuel hd.levels then
+                    entry.fireOkPure hd.levels then
                   liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
                 else .error ()
               | none => .error ()
@@ -1781,7 +1781,7 @@ def inferFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md
               | some entry =>
                 if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams &&
                     Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure fuel hd.levels then
+                    entry.fireOkPure hd.levels then
                   liftOptSilent (md := md) (projEntryTypeAtClosedFO? entry hd.levels sp.args pe)
                 else .error ()
               | none => .error ()
