@@ -549,9 +549,15 @@ def exprAllLevelParamsDefinedGoFO (params : List LevelParam) (e : Expr md) : Boo
     | .lit _ => true
     | .proj _ _ sub => exprAllLevelParamsDefinedGoFO params sub
 
-/-- First-order `Expr.allLevelParamsDefined` (guarded by `exprHasLevelParamFO`). -/
+/-- First-order `Expr.allLevelParamsDefined` (O(1) short-circuit on
+`!exprHasLevelParamFO e` or `params = []` without calling
+`exprAllLevelParamsDefinedGoFO`). -/
 @[inline] def exprAllLevelParamsDefinedFO (params : List LevelParam) (e : Expr md) : Bool :=
-  exprAllLevelParamsDefinedGoFO params e
+  if !exprHasLevelParamFO e then true
+  else
+    match params with
+    | [] => false
+    | _ :: _ => exprAllLevelParamsDefinedGoFO params e
 
 /-- Guarded first-order `Expr.instantiateLevelParams` (O(1) subtree skip whenever
 `!exprHasLevelParamFO e`, zero `List.map` / `PropWhen.bindZ` closures). -/
