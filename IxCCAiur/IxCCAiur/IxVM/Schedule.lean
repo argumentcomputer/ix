@@ -409,7 +409,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.primDisableBySteps
 
 attribute [circuit_split_fastpath]
-  Ix.Kernel.instantiateListClosedGoFO
+  Ix.Kernel.constsResolveIdx
+  Ix.Kernel.whnfCoreFinal
+  Ix.Kernel.exprEqFO
+  Ix.Kernel.exprErasePwEqFO
+  IxCCAiur.IxVM.IxonWire.annotateWExprWithBindersFuel
 
 /-! ## C5 `IxVMIO` & `Blake3` Intrinsic Bindings (Zero Ixon Address Mutation) -/
 
@@ -1062,21 +1066,29 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.execInterleavedFinalLoop
   IxCCAiur.IxVM.ClaimVerify.runInterleavedCircuit
 
-attribute [circuit_group "ixvm_k_trie"]
+attribute [circuit_group "ixvm_hot_keytrie_find"]
   Ix.Kernel.KeyTrie.find?
-  Ix.Kernel.KeyTrie.insert
+
+attribute [circuit_group "ixvm_hot_addrtrie_find"]
   Ix.Kernel.AddrTrie.findGo
+
+attribute [circuit_group "ixvm_hot_roletrie_find"]
+  Ix.Kernel.RoleTrie.findGo
+
+attribute [circuit_group "ixvm_hot_keynode_find"]
+  Ix.Kernel.KeyNode.findPath
+  Ix.Kernel.auxFind?
+
+attribute [circuit_group "ixvm_k_trie"]
+  Ix.Kernel.KeyTrie.insert
   Ix.Kernel.AddrTrie.upsertGo
   Ix.Kernel.AddrTrie.insertKeyNodeGo
   Ix.Kernel.AddrTrie.splitLeaf
-  Ix.Kernel.RoleTrie.findGo
   Ix.Kernel.RoleTrie.upsertGo
   Ix.Kernel.RoleTrie.insertKeyNodeGo
   Ix.Kernel.RoleTrie.splitLeaf
   Ix.Kernel.nameAssocInsertKeyNode
-  Ix.Kernel.KeyNode.findPath
   Ix.Kernel.KeyNode.insertPath
-  Ix.Kernel.auxFind?
   Ix.Kernel.auxInsert
   Ix.Kernel.splitKeyAux
   Ix.Kernel.derivedListEqFO
@@ -1168,8 +1180,10 @@ attribute [circuit_group "ixvm_hot_slots_never"]
 attribute [circuit_group "ixvm_hot_collect_spine_rev"]
   Ix.Kernel.collectAppSpineRev
 
-attribute [circuit_group "ixvm_hot_peel_beta"]
+attribute [circuit_group "ixvm_hot_peel_beta_loop"]
   Ix.Kernel.peelBetaNeverFO
+
+attribute [circuit_group "ixvm_hot_peel_beta"]
   Ix.Kernel.runBetaPeelNeverFO
 
 attribute [circuit_group "ixvm_hot_iota_apply_rhs"]
@@ -1258,12 +1272,16 @@ attribute [circuit_group "ixvm_hot_unfold_info"]
 attribute [circuit_group "ixvm_hot_unfold_const"]
   Ix.Kernel.unfoldConstHeadFinal
 
-attribute [circuit_group "ixvm_k_subst_aux"]
+attribute [circuit_group "ixvm_hot_list_nth_bvar"]
+  Ix.Kernel.listNthOrBvar
+
+attribute [circuit_group "ixvm_hot_all_bvar_closed"]
   Ix.Kernel.allBVarClosedFO
+
+attribute [circuit_group "ixvm_k_subst_aux"]
   Ix.Kernel.levelHasParamFO
   Ix.Kernel.levelListHasParamFO
   Ix.Kernel.listNthExpr?
-  Ix.Kernel.listNthOrBvar
   Ix.Kernel.exprMetaMergeLetEFO
 
 attribute [circuit_group "ixvm_hot_expr_eq"]
@@ -1440,6 +1458,9 @@ attribute [circuit_group "ixvm_k_str_cold"]
   Ix.Kernel.strLitDefEqStepLFinal
   Ix.Kernel.strLitDefEqStepRFinal
 
+attribute [circuit_group "ixvm_hot_consts_resolve"]
+  Ix.Kernel.constsResolveIdx
+
 attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.checkDecl
   Ix.Kernel.checkDeclsPure
@@ -1492,7 +1513,6 @@ attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.checkDivModCertsFinal
   Ix.Kernel.checkDivModEvidenceFinal
   Ix.Kernel.stdAxiomOkIdx
-  Ix.Kernel.constsResolveIdx
   Ix.Kernel.allExprsResolveIdx
   Ix.Kernel.allNatOpDefsEmptyIdx
   Ix.Kernel.allNatOpStoredOkIdx
