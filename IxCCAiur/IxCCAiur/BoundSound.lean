@@ -3548,7 +3548,7 @@ theorem BoundLoweredWorld.hasUnboundFun {P : Program} {cert : ShapeCert}
         WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
           (qualifyExprF F (Peephole.rewriteExpr g.body))) := by
   obtain ⟨baseIdx, stIn, stOut, body, hnl, hlf, hcode, hdemLp, hclean, hwfMain, hwfLifted⟩ :=
-    blw.toMaskWorld.hasFun hnc hfun hsz
+    blw.toMaskWorld.hasFun (natCoreProgram_coreProgram hnc) hfun hsz
   refine ⟨baseIdx, stIn, stOut, body, hnl, hlf, hcode, hdemLp, hclean, ?_, ?_⟩
   · rcases hwfMain with hDirect | ⟨w, p0, p1, hlen, hdrop, hwMem, hwFid, hWrap, hSlow⟩
     · left
