@@ -55,6 +55,34 @@ pub struct Execution<B: FieldBackend = PrimeField> {
   pub(crate) host_population: HostPopulation,
 }
 
+/// How a device record is uploaded for a multi-shard proof.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum ShardedMode {
+  /// Upload the whole device record once.
+  #[default]
+  Off = 0,
+  /// Upload one shard image at a time, prefetching the next shard's image
+  /// while the current shard proves (up to two shard images resident at once).
+  Prefetch = 1,
+  /// Upload one shard image at a time without prefetching (at most one shard
+  /// image resident at once; reuses unchanged tables across shards after
+  /// freeing stale ones first).
+  SingleImage = 2,
+}
+
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+impl ShardedMode {
+  fn from_u8(value: u8) -> Self {
+    match value {
+      1 => Self::Prefetch,
+      2 => Self::SingleImage,
+      _ => Self::Off,
+    }
+  }
+}
+
 /// A record's population override, kept by value through clones: whether
 /// the whole trace stays on the host, and otherwise, when set, which
 /// function circuits the device may populate.
@@ -66,9 +94,10 @@ pub(crate) struct HostPopulation {
   /// the planning inputs it searched under, so that planning the record
   /// again under the same inputs reuses it.
   admitted: std::sync::Mutex<Option<(String, std::sync::Arc<Admission>)>>,
-  /// Whether the device record is uploaded one shard image at a time,
-  /// which the planner chooses only when the whole record does not fit.
-  sharded: std::sync::atomic::AtomicBool,
+  /// How the device record is uploaded for multi-shard proofs
+  /// ([`ShardedMode`]), which the planner upgrades only when the whole
+  /// record does not fit.
+  sharded: std::sync::atomic::AtomicU8,
 }
 
 /// What a planner's population search decided.
@@ -76,6 +105,9 @@ pub(crate) struct HostPopulation {
 pub(crate) struct Admission {
   /// The device circuits admitted.
   pub(crate) circuits: Vec<bool>,
+  /// Upload mode chosen for the admitted circuits.
+  #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+  pub(crate) sharded: ShardedMode,
 }
 
 #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
@@ -108,11 +140,24 @@ impl HostPopulation {
     *self.admitted.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
       Some((key, std::sync::Arc::new(admission)));
   }
-  pub(crate) fn sharded(&self) -> bool {
-    self.sharded.load(std::sync::atomic::Ordering::Acquire)
+  pub(crate) fn sharded_mode(&self) -> ShardedMode {
+    ShardedMode::from_u8(
+      self.sharded.load(std::sync::atomic::Ordering::Acquire),
+    )
   }
+  pub(crate) fn set_sharded_mode(&self, mode: ShardedMode) {
+    self.sharded.store(mode as u8, std::sync::atomic::Ordering::Release);
+  }
+  pub(crate) fn sharded(&self) -> bool {
+    self.sharded_mode() != ShardedMode::Off
+  }
+  #[cfg(all(test, feature = "cuda"))]
   pub(crate) fn set_sharded(&self, sharded: bool) {
-    self.sharded.store(sharded, std::sync::atomic::Ordering::Release);
+    self.set_sharded_mode(if sharded {
+      ShardedMode::Prefetch
+    } else {
+      ShardedMode::Off
+    });
   }
   /// Whether the device may populate function circuit `ci`.
   pub(crate) fn admits(&self, ci: usize) -> bool {
@@ -132,7 +177,7 @@ impl Clone for HostPopulation {
           .unwrap_or_else(std::sync::PoisonError::into_inner)
           .clone(),
       ),
-      sharded: std::sync::atomic::AtomicBool::new(self.sharded()),
+      sharded: std::sync::atomic::AtomicU8::new(self.sharded_mode() as u8),
     }
   }
 }
