@@ -59,11 +59,12 @@ pub fn auto_lazy_assumed_enabled() -> bool {
 /// codec / bytes / IO fast paths + minimal query/ROM records).
 ///
 /// Values:
-/// - unset or `"auto"`: enabled on sparse claims (`owned / scope_constants <
-///   AUTO_FAST_DEMAND_MAX_OWNED_PCT`%, e.g. `6..=153+` shards and Mathlib),
-///   while dense claims (`>= 45%` owned, e.g. 1–3 shard `Init+Std` where
-///   `94.9%–100%` of installed constants remain closed) run 1-pass sound eager
-///   execution directly to avoid paying a second full pass;
+/// - unset or `"auto"`: enabled on genuinely sparse claims (`owned /
+///   scope_constants < AUTO_FAST_DEMAND_MAX_OWNED_PCT`%, e.g. `20..=153+`
+///   shards and Mathlib), while dense/medium claims (`>= 20%` owned, e.g. 1–9
+///   shard `Init+Std` where `85%–100%` of installed constants remain closed)
+///   run 1-pass sound eager execution directly to avoid paying a second full
+///   pass;
 /// - `"0"` / `"false"` / `"off"`: disabled everywhere (full eager Pass 1);
 /// - `"1"` / `"true"` / `"force"`: explicitly enabled everywhere regardless of
 ///   claim density.
@@ -73,13 +74,13 @@ pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
 /// [`FastDemandMode::Auto`] selects 2-pass untrusted fast-demand + sound
 /// re-execution over 1-pass sound eager execution.
 ///
-/// Empirically calibrated against `Init+Std`:
-/// - `1..=3` shards: `owned / scope ≈ 45%..100%` (`94.9%..100%` closed after
-///   structural closure), where 1-pass eager (`~212s`) beats 2-pass fast
-///   demand (`~342s`, `+130s`);
-/// - `6..=153+` shards / Mathlib: `owned / scope ≈ 2%..36%`, where fast demand
+/// Empirically calibrated against Blackwell `Init+Std` A/B runs:
+/// - `1..=9` shards: `owned / scope ≈ 24%..100%` (`85.5%..100%` closed after
+///   structural closure), where 1-pass sound eager beats 2-pass fast-demand by
+///   `-38s` to `-131s` (`6sh`: `8m 25s` vs `9m 09s`, `9sh`: `8m 30s` vs `9m 08s`);
+/// - `20..=153+` shards / Mathlib: `owned / scope ≈ 1%..18%`, where fast demand
 ///   cuts Pass-1 RAM ~45% and prunes substantial assumed-constant overhead.
-pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 45;
+pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 20;
 
 /// Parsed [`FAST_DEMAND_ENV`] mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3693,19 +3694,21 @@ mod tests {
 
   #[test]
   fn fast_demand_auto_density_gate_splits_dense_vs_sparse_claims() {
-    // 1-shard (100% owned) and 3-shard Init+Std Claim 1 (~63.5% owned):
+    // 1..=9 shard Init+Std claims (100%, 63.5%, 36%, 24%, exact 20% boundary):
     // Auto stays on 1-pass sound eager; Force overrides; Disabled stays off.
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 75_000, 75_000));
     assert!(!FastDemandMode::Auto.enabled_for_claim(true, 25_000, 39_378));
-    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 45, 100));
-    assert!(FastDemandMode::Force.enabled_for_claim(true, 25_000, 39_378));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 9_239, 25_129));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 8_300, 34_000));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 20, 100));
+    assert!(FastDemandMode::Force.enabled_for_claim(true, 9_239, 25_129));
     assert!(!FastDemandMode::Disabled.enabled_for_claim(true, 500, 20_000));
 
-    // Sparse claims (6-shard ~33%, 9-shard ~24%, 153-shard ~2.5%, exact 44%
-    // boundary): Auto selects fast-demand.
-    assert!(FastDemandMode::Auto.enabled_for_claim(true, 44, 100));
-    assert!(FastDemandMode::Auto.enabled_for_claim(true, 12_500, 38_000));
-    assert!(FastDemandMode::Auto.enabled_for_claim(true, 8_300, 34_000));
+    // Genuinely sparse claims (50-shard ~8%, 153-shard ~2.5%, exact 19%
+    // boundary, Mathlib): Auto selects 2-pass fast-demand.
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 19, 100));
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 2_000, 25_000));
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 500, 20_000));
     assert!(FastDemandMode::Auto.enabled_for_claim(false, 500, 20_000));
 
     // Degenerate zero-scope guard: Auto refuses, Force still forces.
