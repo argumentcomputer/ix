@@ -213,10 +213,12 @@ private theorem romEvalCallN_realize {rom : ROM F} (valid : rom.Valid) {program 
       obtain ⟨source, after, evaluated, grows, output⟩ :=
         romEvalExprWith_realize valid (fun _ _ _ h => False.elim h) body heap locals environment
       exact ⟨source, after, ⟨locals, _, prepareSource, evaluated⟩, grows, output⟩
-  | _ + 1, _, _, _, ⟨_, _, prepared, body⟩, heap, _, related => by
+  | d + 1, _, _, _, ⟨_, _, prepared, body⟩, heap, _, related => by
       obtain ⟨locals, prepareSource, environment⟩ := prepareCall_represents related prepared
       obtain ⟨source, after, evaluated, grows, output⟩ :=
-        romEvalExprWith_realize valid (fun _ _ _ h _ _ hr => romEvalCallN_realize valid h hr)
+        romEvalExprWith_realize (calls := ROMEvalCallN rom program d)
+          (sourceCalls := Generic.OpenCore.CoreEvalFnN program d) valid
+          (fun _ _ _ h _ _ hr => romEvalCallN_realize valid h hr)
           body heap locals environment
       exact ⟨source, after, ⟨locals, _, prepareSource, evaluated⟩, grows, output⟩
 
