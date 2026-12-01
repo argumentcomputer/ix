@@ -1,7 +1,9 @@
 import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Ixon.RoleTable
+import IxCK.Kernel.Ingress.Records
 import IxCK.Kernel.Denotes
 import IxCK.Kernel.Checker
+import IxCK.Kernel.Verify.Silent
 import IxCK.Kernel.Model.Fold
 import IxCK.Kernel.Model.Iota
 import IxCK.Kernel.Verify.Rules.Bridge
@@ -2662,18 +2664,15 @@ def synthDecls : List (Declaration .anon) :=
 /-- Fuel sufficient to check every declaration and closed equation. -/
 def synthFuel : Nat := 128
 
-/-- Extract the accepted value of a run, or fall back to `d`. -/
-def okOr {ε : Type _} {α : Type _} (r : Except ε α) (d : α) : α :=
-  match r with
-  | .ok x => x
-  | .error _ => d
-
-/-- Full `.verified` kernel check of the 108-role synthetic stream. -/
-def fullRun : Except (Ix.Kernel.CheckError .anon) (Env .anon) :=
-  checkDeclsPure .verified (fueledOps .verified synthFuel) synthEvidences synthDecls
+/-- Full `.verified` silent (`KeyTrie`-backed, `HashSet`-free) kernel check of `synthDecls`. -/
+def fullRunSilent : Ix.Kernel.SilentM .anon (Env .anon) :=
+  Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences synthDecls
 
 /-- The kernel-checked synthetic 108-role environment. -/
-def synthEnv : Env .anon := okOr fullRun Env.empty
+def synthEnv : Env .anon :=
+  match fullRunSilent with
+  | .ok e => e
+  | .error _ => Env.empty
 
 /-! ## Certificate map for `.eqns` roles and the 108-role `RoleTable` -/
 
@@ -2749,10 +2748,59 @@ private theorem eq_ok_unit_of_isOkUnit {ε : Type} {r : Except ε Unit}
   | ok u => cases u; rfl
   | error _ => cases h
 
+private def firstRepeatStep (acc : Option Address × Std.HashSet Address) (a : Address) :
+    Option Address × Std.HashSet Address :=
+  match acc.1 with
+  | some _ => acc
+  | none => if acc.2.contains a then (some a, acc.2) else (none, acc.2.insert a)
+
+private theorem foldl_firstRepeatStep_of_nodup :
+    ∀ (l pre : List Address) (s : Std.HashSet Address),
+      (∀ x, s.contains x = true ↔ x ∈ pre) →
+      (pre ++ l).Nodup →
+      (l.foldl firstRepeatStep (none, s)).1 = none
+  | [], _, _, _, _ => rfl
+  | x :: l, pre, s, hs, hn => by
+    simp only [List.foldl_cons]
+    have hxnot : x ∉ pre := by
+      intro hmem
+      have hnd := List.nodup_append.mp hn
+      exact hnd.2.2 x hmem x (List.mem_cons.mpr (Or.inl rfl)) rfl
+    have hsc : s.contains x = false := by
+      cases hc : s.contains x with
+      | false => rfl
+      | true => exact absurd ((hs x).mp hc) hxnot
+    simp only [firstRepeatStep, hsc, Bool.false_eq_true, ↓reduceIte]
+    have hs' : ∀ y, (s.insert x).contains y = true ↔ y ∈ pre ++ [x] := by
+      intro y
+      rw [Std.HashSet.contains_insert, Bool.or_eq_true, hs y, beq_iff_eq,
+        List.mem_append, List.mem_singleton]
+      constructor
+      · rintro (rfl | hy)
+        · exact Or.inr rfl
+        · exact Or.inl hy
+      · rintro (hy | rfl)
+        · exact Or.inr hy
+        · exact Or.inl rfl
+    have hn' : ((pre ++ [x]) ++ l).Nodup := by simpa [List.append_assoc] using hn
+    exact foldl_firstRepeatStep_of_nodup l (pre ++ [x]) (s.insert x) hs' hn'
+
+private theorem firstRepeat_eq_none_of_nodup {as : List Address} (h : as.Nodup) :
+    RoleTable.firstRepeat as = none :=
+  foldl_firstRepeatStep_of_nodup as [] {} (by simp) (by simpa using h)
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 100000 in
+private theorem synthRoleTable_addrs_nodup :
+    (synthRoleTable.bound.toList.map (·.2)).Nodup := by
+  decide +kernel
+
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in
-theorem synthRoleTable_check : synthRoleTable.check = .ok () :=
-  eq_ok_unit_of_isOkUnit (by decide +kernel)
+theorem synthRoleTable_check : synthRoleTable.check = .ok () := by
+  unfold RoleTable.check
+  rw [firstRepeat_eq_none_of_nodup synthRoleTable_addrs_nodup]
+  exact eq_ok_unit_of_isOkUnit (by decide +kernel)
 
 theorem synthRoleTable_wf : synthRoleTable.wf = true := by
   rw [RoleTable.wf, synthRoleTable_check]
@@ -2865,7 +2913,7 @@ private theorem boolStored_of_check {env : Env .anon} {k : KKey} {ty : KExpr}
     rw [hf] at h
     dsimp only at h
     simp only [Bool.and_eq_true, List.isEmpty_iff] at h
-    exact ⟨ci, hf, h.1, of_decide_eq_true h.2⟩
+    exact ⟨ci, rfl, h.1, of_decide_eq_true h.2⟩
 
 private def baseKitCheck (env : Env .anon) : Bool :=
   decide (env.find? eqName = some eqA) &&
@@ -2921,7 +2969,7 @@ private theorem iffPinned_of_check {env : Env .anon} (h : iffEnvCheck env = true
   intro cvA hnm hmp
   unfold Ix.Kernel.stdAxiomOk
   rw [if_pos hnm, hmp]
-  change iffEnvCheck env && true = true
+  change (iffEnvCheck env && true) = true
   rw [h]
   rfl
 
@@ -2945,7 +2993,7 @@ private theorem nonemptyPinned_of_check {env : Env .anon} (h : nonemptyEnvCheck 
   unfold Ix.Kernel.stdAxiomOk
   have hne : cvA.name ≠ propextName := by rw [hnm]; decide
   rw [if_neg hne, if_pos hnm, hmp]
-  change nonemptyEnvCheck env && true = true
+  change (nonemptyEnvCheck env && true) = true
   rw [h]
   rfl
 
@@ -3117,7 +3165,7 @@ private theorem allPostChecks_split {env : Env .anon} (h : allPostChecks env = t
 /-! ### 3. Single-pass certified kernel acceptance and witness projections -/
 
 private def fullCheck : Bool :=
-  match fullRun with
+  match fullRunSilent with
   | .error _ => false
   | .ok env => allPostChecks env
 
@@ -3126,12 +3174,12 @@ set_option maxRecDepth 500000 in
 private theorem fullCheck_ok : fullCheck = true := by
   decide +kernel
 
-private theorem fullRun_and_post :
-    fullRun = .ok synthEnv ∧ allPostChecks synthEnv = true := by
+private theorem fullRunSilent_and_post :
+    fullRunSilent = .ok synthEnv ∧ allPostChecks synthEnv = true := by
   have h := fullCheck_ok
   unfold fullCheck at h
-  unfold synthEnv okOr
-  cases hr : fullRun with
+  unfold synthEnv
+  cases hr : fullRunSilent with
   | error _ => rw [hr] at h; cases h
   | ok env =>
     rw [hr] at h
@@ -3140,7 +3188,7 @@ private theorem fullRun_and_post :
 /-- The full 108-role synthetic stream is accepted by IxCK's `.verified` checker. -/
 theorem synthDecls_accepted :
     checkDeclsPure .verified (fueledOps .verified synthFuel) synthEvidences synthDecls = .ok synthEnv :=
-  fullRun_and_post.1
+  Ix.Kernel.checkDeclsSilent_sound_pure fullRunSilent_and_post.1
 
 /-- The synthetic 108-role environment has a set-theoretic model in every `SetTheory V`. -/
 theorem synthEnv_has_model (V : Type w) [SetTheory V] :
@@ -3154,16 +3202,16 @@ theorem synthEnv_consistent (V : Type w) [SetTheory V] :
   Ix.Kernel.consistent_of_model V (synthEnv_has_model V)
 
 theorem synthEnv_wf : Ix.Kernel.EnvWF synthEnv :=
-  envWFCheck_sound (allPostChecks_split fullRun_and_post.2).1
+  envWFCheck_sound (allPostChecks_split fullRunSilent_and_post.2).1
 
 theorem synthEnv_storeClosed : Ix.Kernel.StoreClosed synthEnv :=
   Ix.Kernel.StoreClosed.of_envWF synthEnv_wf
 
 theorem synthEnv_baseKit : BaseKit synthEnv :=
-  baseKit_of_check synthEnv_wf (allPostChecks_split fullRun_and_post.2).2.1
+  baseKit_of_check synthEnv_wf (allPostChecks_split fullRunSilent_and_post.2).2.1
 
 theorem synthEnv_strLitSupported : Ix.Kernel.strLitSupported synthEnv = true :=
-  (allPostChecks_split fullRun_and_post.2).2.2.1
+  (allPostChecks_split fullRunSilent_and_post.2).2.2.1
 
 /-- All 77 role groups (all 108 roles) satisfy `Shapes (· < 77)` in `synthEnv`. -/
 theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
@@ -3171,7 +3219,7 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
   unfold Ix.Kernel.strLitSupported at hstr
   simp only [Bool.and_eq_true, and_assoc] at hstr
   obtain ⟨_, hStrTy, hStrOfList, hListTy, hListNil, hListCons, hCharTy, hCharOfNat⟩ := hstr
-  obtain ⟨_, _, _, hIff, hNonempty, hB1, hB2, hB3⟩ := allPostChecks_split fullRun_and_post.2
+  obtain ⟨_, _, _, hIff, hNonempty, hB1, hB2, hB3⟩ := allPostChecks_split fullRunSilent_and_post.2
   exact
     { bool := fun _ => ⟨synthEnv_baseKit.boolPinned, synthEnv_baseKit.boolCtorsStored,
         synthEnv_baseKit.boolCtorsTyped⟩
