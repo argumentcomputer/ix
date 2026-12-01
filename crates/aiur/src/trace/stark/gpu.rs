@@ -4222,6 +4222,29 @@ impl DeviceRecord {
       .sum()
   }
 
+  /// Whether a prefetched next-shard image is currently waiting in `state.next`.
+  #[cfg(test)]
+  pub(super) fn has_prefetched(&self) -> bool {
+    self
+      .state
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .next
+      .is_some()
+  }
+
+  /// Whether `state.next` currently holds `rows`' prefetched image.
+  #[cfg(test)]
+  pub(super) fn prefetched_shard_matches(&self, rows: &Arc<ShardRows>) -> bool {
+    self
+      .state
+      .read()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .next
+      .as_ref()
+      .is_some_and(|(next, _)| Arc::ptr_eq(next, rows))
+  }
+
   fn prefetch_now(
     &self,
     rows: &Arc<ShardRows>,
@@ -4230,9 +4253,9 @@ impl DeviceRecord {
     let Ok(_prefetching) = self.prefetching.lock() else { return };
     {
       let Ok(state) = self.state.read() else { return };
-      let pending =
-        state.next.as_ref().is_some_and(|(n, _)| Arc::ptr_eq(n, rows));
-      if pending || self.holds(&state, Some(rows)) {
+      // Never overwrite an unconsumed prefetched image in `state.next`, and
+      // never re-upload the shard that is already resident.
+      if state.next.is_some() || self.holds(&state, Some(rows)) {
         return;
       }
     }
@@ -4246,7 +4269,7 @@ impl DeviceRecord {
     };
     drop(restore);
     let Ok(mut state) = self.state.write() else { return };
-    if !self.holds(&state, Some(rows)) {
+    if state.next.is_none() && !self.holds(&state, Some(rows)) {
       state.next = Some((rows.clone(), resident));
     }
   }
@@ -4261,21 +4284,23 @@ impl DeviceRecord {
     }
     let mut state =
       self.state.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if self.sharding.is_some() && state.resident.is_none() {
-      if self.restore.read().is_ok_and(|r| r.is_some()) {
-        state.next = None;
-        state.arenas = None;
-      }
-      return;
-    }
-    let Some(resident) = &state.resident else { return };
     if self.sharding.is_some() {
       // A shard image is gathered again from the attached record; without
       // one it stays.
-      if self.restore.read().map_or(true, |r| r.is_none()) {
+      if !self.restore.read().is_ok_and(|r| r.is_some()) {
         return;
       }
-      state.next = None;
+      // Shed any speculative prefetched next-shard image first while keeping
+      // the active shard's resident image and advice arenas intact: callers
+      // re-measure free VRAM after each release and stop once headroom is
+      // restored, avoiding mid-shard eviction thrashing.
+      if state.next.take().is_some() {
+        return;
+      }
+      if state.resident.is_none() {
+        state.arenas = None;
+        return;
+      }
       state.resident = None;
       state.shard = None;
       state.arenas = None;
@@ -4286,6 +4311,7 @@ impl DeviceRecord {
         .clear();
       return;
     }
+    let Some(resident) = &state.resident else { return };
     let attached = self
       .restore
       .read()

@@ -1396,3 +1396,121 @@ fn plan_population_prefers_sharded_before_evicting() {
     assert_eq!(device_proof, host_proof);
   }
 }
+
+/// Prefetching a later shard while an earlier prefetched shard has not yet been
+/// consumed must never clobber `state.next`, and `release` must shed the
+/// speculative `state.next` image first while keeping the active shard's
+/// resident image intact.
+#[test]
+fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
+  use crate::execute::ShardedMode;
+  use multi_stark::cuda::reserved_device_bytes;
+  let (mut program, artifact) = depth::depth_fixture();
+  program.record_refs(|_| true, &crate::trace::lookup_aliases(&artifact));
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let mut backend =
+    Backend::build_with_lookup_policy(&plan, parameters(), true, None, true)
+      .unwrap();
+  let (entry, args) = ("Depth::run", vec![depth::at(12)]);
+  let record = program.execute(entry, args).unwrap();
+  let layout = backend.uniform_layout(&record, 1).unwrap();
+  assert!(layout.shards.len() >= 2);
+  let plans = DevicePlans::new(&backend);
+  backend.device_plans = Some(DevicePlans::new(&backend));
+  record.host_population.set_sharded_mode(ShardedMode::Prefetch);
+  let device = std::sync::Arc::new(
+    DeviceRecord::upload_sharded(&backend, &plans, &record, 0, &layout)
+      .unwrap(),
+  );
+  let _attached = unsafe { device.attach(&record) }.unwrap();
+  let rows0 = device.shard_rows(&record, &layout.shards[0]).unwrap().unwrap();
+  let rows1 = device.shard_rows(&record, &layout.shards[1]).unwrap().unwrap();
+
+  // Prefetch shard 0 and wait for it to land in `state.next`.
+  device.prefetch(&rows0);
+  let start = std::time::Instant::now();
+  while !device.prefetched_shard_matches(&rows0) {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(30),
+      "shard 0 prefetch did not populate state.next"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+  }
+
+  // Prefetching shard 1 before shard 0 is consumed must NOT overwrite shard 0
+  // and must release its reservation cleanly when returning early.
+  let baseline = reserved_device_bytes(0);
+  device.reserve_next(1);
+  device.prefetch(&rows1);
+  let start = std::time::Instant::now();
+  while reserved_device_bytes(0) != baseline {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(30),
+      "skipped shard 1 prefetch did not release its reservation"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+  }
+  assert!(
+    device.prefetched_shard_matches(&rows0),
+    "prefetching shard 1 overwrote unconsumed shard 0 in state.next"
+  );
+
+  // Consuming shard 0 via a tile promotes `rows0` into `state.resident` and
+  // empties `state.next`.
+  let ci = device_circuits(&plans)
+    .into_iter()
+    .find(|&ci| layout.shards[0].circuits[ci].height > 0)
+    .expect("shard 0 has an active device circuit");
+  let slice = layout.shards[0].circuits[ci];
+  device
+    .tile_words(
+      ci,
+      Some(&rows0),
+      slice.first,
+      0,
+      slice.height,
+      slice.height,
+      slice.rows,
+      GARBAGE,
+    )
+    .unwrap();
+  assert!(device.is_resident());
+  assert!(!device.has_prefetched());
+
+  // Now prefetch shard 1 alongside active shard 0.
+  device.prefetch(&rows1);
+  let start = std::time::Instant::now();
+  while !device.prefetched_shard_matches(&rows1) {
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(30),
+      "shard 1 prefetch did not populate state.next"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(5));
+  }
+  assert!(device.is_resident());
+
+  // First `release` must shed only speculative `state.next`, preserving active
+  // shard 0's resident image.
+  device.release(0);
+  assert!(!device.has_prefetched(), "first release should shed state.next");
+  assert!(
+    device.is_resident(),
+    "first release evicted the active shard instead of shedding state.next"
+  );
+
+  // Second `release` (with `state.next` empty) releases the resident image.
+  device.release(0);
+  assert!(!device.is_resident());
+}
+
+/// `prefetch_peak_has_headroom` rejects tight VRAM plans (such as ~1 GiB free
+/// on a 102 GiB GPU) so the planner stays in `SingleImage` instead of starving
+/// multi-stark's resident LDEs.
+#[test]
+fn prefetch_headroom_rejects_tight_vram_budgets() {
+  let gib = 1u64 << 30;
+  assert!(!planning::prefetch_peak_has_headroom(101 * gib, Some(102 * gib)));
+  assert!(!planning::prefetch_peak_has_headroom(85 * gib, Some(102 * gib)));
+  assert!(planning::prefetch_peak_has_headroom(78 * gib, Some(102 * gib)));
+  assert!(planning::prefetch_peak_has_headroom(101 * gib, None));
+}
