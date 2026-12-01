@@ -5,8 +5,8 @@ import IxCCAiur.IxVM.Entry
 /-! # Sidecar `Ix.Circuit` Schedule Annotations (`IxCCAiur.IxVM.Schedule`)
 
 Applies scoped `Ix.Circuit` scheduling directives (`@[circuit_inline]`,
-`@[circuit_noinline]`, `@[circuit_group "..."]`, `@[circuit_intrinsic "..."]`,
-`@[circuit_guess ...]`) post-hoc to `IxCCAiur.IxVM.{Wire, IxonWire, ClaimVerify, Entry}`
+`@[circuit_noinline]`, `@[circuit_group "..."]`, `@[circuit_intrinsic "..."]`) post-hoc to
+`IxCCAiur.IxVM.{Wire, IxonWire, ClaimVerify, Entry}`
 and the unmodified `Ix.Kernel` pure knot without editing any `IxCK/**` file or
 mutating any elaborated `Lean.ConstantInfo` / Ixon content address.
 
@@ -58,6 +58,8 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Wire.bitVal64
   IxCCAiur.IxVM.Wire.bitVal128
   IxCCAiur.IxVM.Wire.bitVal256
+  IxCCAiur.IxVM.Wire.quadOfNatMod4
+  IxCCAiur.IxVM.Wire.bitOfNatMod2
   IxCCAiur.IxVM.Wire.parseU8
   IxCCAiur.IxVM.Wire.packWordLE
   IxCCAiur.IxVM.Wire.popWordLE
@@ -69,6 +71,7 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Wire.ioReadTagWords
   IxCCAiur.IxVM.Wire.ioReadAuthChannel
   IxCCAiur.IxVM.IxonWire.quadAt
+  IxCCAiur.IxVM.IxonWire.quadOfCrumb
   IxCCAiur.IxVM.IxonWire.validDefAssertsCode
   IxCCAiur.IxVM.IxonWire.validAllModeCode
   IxCCAiur.IxVM.IxonWire.parseTagN0Small
@@ -132,12 +135,10 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.Wire.blake3Hash
   IxCCAiur.IxVM.Wire.blake3HashWords
   IxCCAiur.IxVM.Wire.splitTag4
-  IxCCAiur.IxVM.Wire.splitTag2
   IxCCAiur.IxVM.Wire.splitByte8
   IxCCAiur.IxVM.Wire.splitByte256
-  IxCCAiur.IxVM.Wire.splitWord4
   IxCCAiur.IxVM.Wire.splitQuad
-  IxCCAiur.IxVM.Wire.splitRadix6
+  IxCCAiur.IxVM.IxonWire.splitRadix6Fast
   IxCCAiur.IxVM.Wire.unpackBits9
   IxCCAiur.IxVM.Wire.parseClaimHeader
   IxCCAiur.IxVM.Wire.finishClaimHeader
@@ -367,56 +368,6 @@ attribute [circuit_noinline]
   Ix.Kernel.closedCtorHeadFinal
   Ix.Kernel.classifyCtorPairFinal
   Ix.Kernel.recHeadFinal
-
-/-! ## Tier-2 `@[circuit_guess]` Division-Free Scalar Splitters (Zero Ixon Address Mutation) -/
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitTag4Check
-  IxCCAiur.IxVM.Wire.splitTag4_sound
-  IxCCAiur.IxVM.Wire.splitTag4_complete]
-  IxCCAiur.IxVM.Wire.splitTag4
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitTag2Check
-  IxCCAiur.IxVM.Wire.splitTag2_sound
-  IxCCAiur.IxVM.Wire.splitTag2_complete]
-  IxCCAiur.IxVM.Wire.splitTag2
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitByte8Check
-  IxCCAiur.IxVM.Wire.splitByte8_sound
-  IxCCAiur.IxVM.Wire.splitByte8_complete]
-  IxCCAiur.IxVM.Wire.splitByte8
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitByte256Check
-  IxCCAiur.IxVM.Wire.splitByte256_sound
-  IxCCAiur.IxVM.Wire.splitByte256_complete]
-  IxCCAiur.IxVM.Wire.splitByte256
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitWord4Check
-  IxCCAiur.IxVM.Wire.splitWord4_sound
-  IxCCAiur.IxVM.Wire.splitWord4_complete]
-  IxCCAiur.IxVM.Wire.splitWord4
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitQuadCheck
-  IxCCAiur.IxVM.Wire.splitQuad_sound
-  IxCCAiur.IxVM.Wire.splitQuad_complete]
-  IxCCAiur.IxVM.Wire.splitQuad
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.splitRadix6Check
-  IxCCAiur.IxVM.Wire.splitRadix6_sound
-  IxCCAiur.IxVM.Wire.splitRadix6_complete]
-  IxCCAiur.IxVM.Wire.splitRadix6
-
-attribute [circuit_guess
-  IxCCAiur.IxVM.Wire.unpackBits9Check
-  IxCCAiur.IxVM.Wire.unpackBits9_sound
-  IxCCAiur.IxVM.Wire.unpackBits9_complete]
-  IxCCAiur.IxVM.Wire.unpackBits9
 
 attribute [circuit_split_fastpath]
   Ix.Kernel.instantiateListClosedGoFO
