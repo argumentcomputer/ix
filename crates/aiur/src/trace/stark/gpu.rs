@@ -2455,7 +2455,8 @@ impl Image {
         width: u32::try_from(backend.system.circuits[ci].main_width)
           .map_err(|_| "circuit width overflow")?,
         scratch,
-        lanes: u32::try_from(lanes).map_err(|_| "circuit lanes overflow")?,
+        lanes: u32::try_from(lanes)
+          .map_err(|e| format!("circuit lanes overflow: {e}"))?,
         gaps: backend.members[ci].iter().any(|&f| {
           backend.plan.depth.fills[backend.plan.members[f]]
             .slots
