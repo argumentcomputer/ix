@@ -315,8 +315,8 @@ theorem worldSub_maskBoundWorld (world : World F) (boundFids : List FunId) :
   refine ⟨sameAuxWorld_maskBoundWorld world boundFids, fun nm args res hprep => ?_⟩
   simp only [maskBoundWorld] at hprep
   by_cases hb : isBoundFunQName boundFids nm = true
-  · rw [if_pos hb] at hprep; cases hprep
-  · rwa [if_neg hb] at hprep
+  · simp [hb] at hprep
+  · simp only [hb, ↓reduceIte] at hprep; exact hprep
 
 omit [Field F] [DecidableEq F] in
 theorem maskBoundWorld_prepare_of_false (world : World F) (boundFids : List FunId)
@@ -931,7 +931,7 @@ mutual
 theorem exprCallsBool_qualifyExpr (p : String → Bool) :
     ∀ (e : Lower.Expr),
       exprCallsBool p (qualifyExpr e) = exprCallsBool (fun nm => p (qualifyName nm)) e
-  | .literal _ | .var _ | .global _ _ => rfl
+  | .literal _ | .var _ | .global _ _ => by simp [qualifyExpr, exprCallsBool]
   | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
   | .record _ xs | .update _ xs | .builtin _ xs => by
     simp [qualifyExpr, exprCallsBool, exprListCallsBool_qualifyExpr p xs]
@@ -946,6 +946,7 @@ theorem exprCallsBool_qualifyExpr (p : String → Bool) :
   | .matchValue x arms => by
     simp [qualifyExpr, exprCallsBool,
       exprCallsBool_qualifyExpr p x, exprArmsCallsBool_qualifyExpr p arms]
+termination_by e => sizeOf e
 
 theorem exprListCallsBool_qualifyExpr (p : String → Bool) :
     ∀ (xs : List Lower.Expr),
@@ -955,6 +956,7 @@ theorem exprListCallsBool_qualifyExpr (p : String → Bool) :
   | x :: xs => by
     simp [List.map_cons, exprListCallsBool,
       exprCallsBool_qualifyExpr p x, exprListCallsBool_qualifyExpr p xs]
+termination_by xs => sizeOf xs
 
 theorem exprArmsCallsBool_qualifyExpr (p : String → Bool) :
     ∀ (arms : List (Lower.Pat × Lower.Expr)),
@@ -964,6 +966,7 @@ theorem exprArmsCallsBool_qualifyExpr (p : String → Bool) :
   | (_, b) :: rest => by
     simp [List.map_cons, exprArmsCallsBool,
       exprCallsBool_qualifyExpr p b, exprArmsCallsBool_qualifyExpr p rest]
+termination_by arms => sizeOf arms
 
 end
 

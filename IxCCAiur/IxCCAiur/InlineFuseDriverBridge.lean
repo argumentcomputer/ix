@@ -114,6 +114,7 @@ theorem exprCallsSatisfy_mono {P Q : String → Prop} {types : Types}
   | .binary _ _ _, h => ⟨exprCallsSatisfy_mono himp h.1, exprCallsSatisfy_mono himp h.2⟩
   | .call _ _ _, h => ⟨himp _ h.1, exprListCallsSatisfy_mono himp h.2⟩
   | .matchValue _ _, h => ⟨exprCallsSatisfy_mono himp h.1, exprArmsCallsSatisfy_mono himp h.2⟩
+termination_by e _ => sizeOf e
 
 theorem exprListCallsSatisfy_mono {P Q : String → Prop} {types : Types}
     (himp : ∀ x, P x → Q x) :
@@ -121,6 +122,7 @@ theorem exprListCallsSatisfy_mono {P Q : String → Prop} {types : Types}
       exprListCallsSatisfy P types xs → exprListCallsSatisfy Q types xs
   | [], _ => trivial
   | _ :: _, h => ⟨exprCallsSatisfy_mono himp h.1, exprListCallsSatisfy_mono himp h.2⟩
+termination_by xs _ => sizeOf xs
 
 theorem exprArmsCallsSatisfy_mono {P Q : String → Prop} {types : Types}
     (himp : ∀ x, P x → Q x) :
@@ -128,6 +130,7 @@ theorem exprArmsCallsSatisfy_mono {P Q : String → Prop} {types : Types}
       exprArmsCallsSatisfy P types arms → exprArmsCallsSatisfy Q types arms
   | [], _ => trivial
   | (_, _) :: _, h => ⟨exprCallsSatisfy_mono himp h.1, exprArmsCallsSatisfy_mono himp h.2⟩
+termination_by arms _ => sizeOf arms
 
 end
 
@@ -543,11 +546,15 @@ mutual
 
 theorem exprCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     ∀ (e : Aiur.Generic.Expr α), exprCallsBool p (e.map f) = exprCallsBool p e
-  | .literal _ | .var _ | .global _ _ => rfl
+  | .literal _ | .var _ | .global _ _ => by simp [Aiur.Generic.Expr.map, exprCallsBool]
   | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs => exprListCallsBool_map p f xs
+  | .record _ xs | .update _ xs | .builtin _ xs => by
+    simp only [Aiur.Generic.Expr.map, exprCallsBool]
+    exact exprListCallsBool_map p f xs
   | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _
-  | .store v | .load v | .hint _ v _ | .neg v | .control _ v => exprCallsBool_map p f v
+  | .store v | .load v | .hint _ v _ | .neg v | .control _ v => by
+    simp only [Aiur.Generic.Expr.map, exprCallsBool]
+    exact exprCallsBool_map p f v
   | .letValue _ v b => by
     simp only [Aiur.Generic.Expr.map, exprCallsBool,
       exprCallsBool_map p f v, exprCallsBool_map p f b]
@@ -559,6 +566,7 @@ theorem exprCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
   | .matchValue s arms => by
     simp only [Aiur.Generic.Expr.map, exprCallsBool,
       exprCallsBool_map p f s, exprArmsCallsBool_map p f arms]
+termination_by e => sizeOf e
 
 theorem exprListCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     ∀ (xs : List (Aiur.Generic.Expr α)),
@@ -567,6 +575,7 @@ theorem exprListCallsBool_map {α β : Type} (p : String → Bool) (f : α → �
   | x :: xs => by
     simp only [List.map_cons, exprListCallsBool,
       exprCallsBool_map p f x, exprListCallsBool_map p f xs]
+termination_by xs => sizeOf xs
 
 theorem exprArmsCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     ∀ (arms : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α)),
@@ -576,6 +585,7 @@ theorem exprArmsCallsBool_map {α β : Type} (p : String → Bool) (f : α → �
   | (_, b) :: rest => by
     simp only [List.map_cons, exprArmsCallsBool,
       exprCallsBool_map p f b, exprArmsCallsBool_map p f rest]
+termination_by arms => sizeOf arms
 
 end
 
@@ -602,6 +612,7 @@ theorem exprCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {ty
   | .matchValue _ _, h => by
     simp only [exprCallsBool, Bool.and_eq_true] at h
     exact ⟨exprCallsSatisfy_of_bool himp h.1, exprArmsCallsSatisfy_of_bool himp h.2⟩
+termination_by e _ => sizeOf e
 
 theorem exprListCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {types : Types}
     (himp : ∀ name ts, p name = true → P (instanceName types name ts)) :
@@ -611,6 +622,7 @@ theorem exprListCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop}
   | _ :: _, h => by
     simp only [exprListCallsBool, Bool.and_eq_true] at h
     exact ⟨exprCallsSatisfy_of_bool himp h.1, exprListCallsSatisfy_of_bool himp h.2⟩
+termination_by xs _ => sizeOf xs
 
 theorem exprArmsCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {types : Types}
     (himp : ∀ name ts, p name = true → P (instanceName types name ts)) :
@@ -620,6 +632,7 @@ theorem exprArmsCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop}
   | (_, _) :: _, h => by
     simp only [exprArmsCallsBool, Bool.and_eq_true] at h
     exact ⟨exprCallsSatisfy_of_bool himp h.1, exprArmsCallsSatisfy_of_bool himp h.2⟩
+termination_by arms _ => sizeOf arms
 
 end
 
@@ -687,7 +700,7 @@ theorem sourceFunction?_eq_some {p : Aiur.Generic.Program F} {nm : String}
       | none => simp [hof, hf, ha] at h
       | some tenv =>
         simp only [hof, hf, ha, bind, Option.bind, pure, Option.some.injEq] at h
-        exact ⟨key, sfn, tenv, rfl, rfl, rfl, h.symm⟩
+        exact ⟨key, sfn, tenv, hof, hf, ha, h.symm⟩
 
 omit [Field F] [DecidableEq F] in
 theorem sameAuxWorld_stripProgWorld (w : World F) : SameAuxWorld (stripProgWorld w) w :=
@@ -713,14 +726,14 @@ theorem worldSub_stripProgWorld (w : World F) : WorldSub (stripProgWorld w) w :=
     rw [hof] at hprep
     dsimp only at hprep
     by_cases hp : isProgQName key.name = true
-    · rw [if_pos hp] at hprep; cases hprep
-    · rwa [if_neg hp] at hprep
+    · simp [hp] at hprep
+    · simp only [hp, ↓reduceIte] at hprep; exact hprep
 
 omit [Field F] [DecidableEq F] in
 theorem stripBogusProgDollar_prepare_of_noDollar (w : World F) {nm : String}
     (hnd : nm.toList.head? ≠ some '$') (args : List (SourceValue F)) :
     (stripBogusProgDollar w).prepare nm args = w.prepare nm args := by
-  simp only [stripBogusProgDollar, if_neg hnd]
+  simp only [stripBogusProgDollar, hnd, ↓reduceIte]
 
 omit [DecidableEq F] in
 theorem stripBogusProgDollar_prepare_nonProg (w : World F) (fns : List Fn)
@@ -729,8 +742,8 @@ theorem stripBogusProgDollar_prepare_nonProg (w : World F) (fns : List Fn)
   rw [unfusedWorld, overlayWorld_prepare_nonProg (stripProgWorld w) fns hnp args]
   simp only [stripBogusProgDollar, stripProgWorld]
   by_cases hdol : nm.toList.head? = some '$'
-  · rw [if_pos hdol]
-  · rw [if_neg hdol]
+  · simp only [hdol, ↓reduceIte]
+  · simp only [hdol, ↓reduceIte]
     have hof : (Instance.ofSymbol nm).toOption = some ⟨nm, []⟩ := by
       cases hlist : nm.toList with
       | nil => simp [Instance.ofSymbol, hlist, Except.toOption]
@@ -807,9 +820,7 @@ private theorem nonBogusName_instanceName (types : Types) {name : String}
       simp [Instance.symbol]
     have hhd : (Instance.mk name (t :: rest)).symbol.toList.head? = some '$' := by
       rw [hsym, String.toList_ofList]; rfl
-    unfold NonBogusName
-    rw [if_pos hhd, hof]
-    simp [Except.toOption]
+    simp [NonBogusName, hhd, hof, Except.toOption]
 
 omit [Field F] in
 private theorem sourceFunction?_none_of_nonGeneric_dollar {s : Generic.Source F}
@@ -857,9 +868,9 @@ private theorem stripBogusProgDollar_prepare_of_nonBogus {s : Generic.Source F}
     (stripBogusProgDollar s.world).prepare nm args = .ok res := by
   simp only [stripBogusProgDollar]
   by_cases hdol : nm.toList.head? = some '$'
-  · rw [if_pos hdol]
+  · simp only [hdol, ↓reduceIte]
     unfold NonBogusName at hnb
-    rw [if_pos hdol] at hnb
+    simp only [hdol, ↓reduceIte] at hnb
     cases hof : Instance.ofSymbol nm with
     | error _ => simp only [hof, Except.toOption]; exact hprep
     | ok key =>
@@ -869,8 +880,8 @@ private theorem stripBogusProgDollar_prepare_of_nonBogus {s : Generic.Source F}
         have hsf := sourceFunction?_none_of_nonGeneric_dollar hng hof hp hne
         have ⟨_, hlm⟩ := lookupMap_err_of_noDollarMaps hmaps hdol args
         simp [Source.world, sourceWorld, hsf, hlm, bind, Except.bind] at hprep
-      · rw [if_neg hp]; exact hprep
-  · rw [if_neg hdol]; exact hprep
+      · simp only [hp, ↓reduceIte]; exact hprep
+  · simp only [hdol, ↓reduceIte]; exact hprep
 
 /-- Lift any `EvalFn` in `s.world` on a non-`$` entrypoint into `stripBogusProgDollar s.world`. -/
 theorem evalFn_to_stripBogusProgDollar {s : Generic.Source F}

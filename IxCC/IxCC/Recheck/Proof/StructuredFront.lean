@@ -852,11 +852,11 @@ def StructuredVal (f : FrontFir) (sv : Src.Value) (fv : Fir.Val) : Prop :=
 
 theorem StructuredVal.nat (f : FrontFir) (n : Nat) :
     StructuredVal f (.lit n) (.lit (.nat n)) :=
-  ⟨.lit (.nat n), rfl, fun _ => .lit, .lit (.nat n)⟩
+  ⟨.lit (.nat n), rfl, fun _ => by simp only [Anf.lamOfFO]; exact .lit, .lit (.nat n)⟩
 
 theorem StructuredVal.str (f : FrontFir) (s : String) :
     StructuredVal f (.str s) (.lit (.str s)) :=
-  ⟨.lit (.str s), rfl, fun _ => .str, .lit (.str s)⟩
+  ⟨.lit (.str s), rfl, fun _ => by simp only [Anf.lamOfFO]; exact .str, .lit (.str s)⟩
 
 /-- A structured first-order argument list aligned across `Src`, `Lam`, `Anf`, and `Fir`
 for a `FrontFir` artifact `f`. -/
@@ -869,7 +869,7 @@ def StructuredArgs (f : FrontFir) (srcArgs : List Src.Value) (firArgs : List Fir
     Fir.Proof.VRs f.anf anfArgs firArgs
 
 theorem StructuredArgs.nil (f : FrontFir) : StructuredArgs f [] [] :=
-  ⟨[], fun _ h => nomatch h, fun _ => .nil, .nil⟩
+  ⟨[], (fun _ h => by cases h), fun _ => Lam.Erase.Proof.Forall2.nil, IxCC.Sem.Forall2.nil⟩
 
 theorem StructuredArgs.cons {f : FrontFir} {sv : Src.Value} {fv : Fir.Val}
     {srcArgs : List Src.Value} {firArgs : List Fir.Val}
@@ -1051,7 +1051,9 @@ theorem fir_evalRhs_ne_resource (P : Fir.Program) (ρ : Fir.Env) (r : Fir.Rhs)
     unfold Fir.projVal
     cases v.asCtor P.known with
     | none => simp
-    | some _ =>
+    | some p =>
+      rcases p with ⟨c', fs⟩
+      dsimp only
       split
       · exact result_ofOption_ne_resource _ fl
       · simp
