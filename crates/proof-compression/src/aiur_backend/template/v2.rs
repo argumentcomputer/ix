@@ -100,6 +100,9 @@ pub fn compress_stages<W: aiur::field::Word>(
       _ => None,
     })
     .collect();
+  if arms.is_empty() {
+    return Ok(1);
+  }
   let [k] = arms[..] else {
     return Err(format!(
       "{}: expected one branch on the stage argument, found {}",
@@ -1532,27 +1535,29 @@ impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
       let calls: Vec<usize> = (1..g.lookups.len())
         .filter(|&j| constant(g.lookups[j].args[1]) == Some(function as u64))
         .collect();
-      let [selfcall] = calls[..] else {
-        return Err("Blake3::compress: expected one self-call".into());
-      };
-      let sel_col = var(g.lookups[selfcall].multiplicity)
-        .ok_or("self-call multiplicity is not a column")?;
-      let stage_col =
-        var(g.lookups[0].args[2]).ok_or("stage argument is not a column")?;
-      let recv_mult_col = var(g.lookups[0].multiplicity)
-        .ok_or("compress receive multiplicity is not a column")?;
-      let main_width = compiler.inputs()[circuit].main_width;
-      let stages = compress_stages(&program.functions[function])?;
-      unrolled = Some(Unrolled {
-        circuit,
-        function,
-        selfcall,
-        stage_col,
-        sel_col,
-        act_col: main_width - 2,
-        stages,
-        recv_mult_col,
-      });
+      if !calls.is_empty() {
+        let [selfcall] = calls[..] else {
+          return Err("Blake3::compress: expected one self-call".into());
+        };
+        let sel_col = var(g.lookups[selfcall].multiplicity)
+          .ok_or("self-call multiplicity is not a column")?;
+        let stage_col =
+          var(g.lookups[0].args[2]).ok_or("stage argument is not a column")?;
+        let recv_mult_col = var(g.lookups[0].multiplicity)
+          .ok_or("compress receive multiplicity is not a column")?;
+        let main_width = compiler.inputs()[circuit].main_width;
+        let stages = compress_stages(&program.functions[function])?;
+        unrolled = Some(Unrolled {
+          circuit,
+          function,
+          selfcall,
+          stage_col,
+          sel_col,
+          act_col: main_width - 2,
+          stages,
+          recv_mult_col,
+        });
+      }
     }
     let templates = (0..nf)
       .into_par_iter()
