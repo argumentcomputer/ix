@@ -746,7 +746,9 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
     intro j _
     unfold MultiStarkSpec.lowerSingleChip
     dsimp only
-    rw [List.map_append, List.map_cons, MultiStarkSpec.ungroupedLogUpSum_append, hconsSum]
+    rw [List.map_append, List.map_cons, MultiStarkSpec.ungroupedLogUpSum_append]
+    congr 1
+    exact (hconsSum _ _).symm
 
 end MultiStarkLowering
 
@@ -1003,6 +1005,7 @@ private theorem weighRow_liftRow_eq (vplan : VectorizedPlan source id)
   cases r with
   | scalar w =>
       unfold VectorizedPlan.weighRow at hweigh
+      dsimp only at hweigh
       cases hw : vplan.base.weigh rom w with
       | error err => rw [hw] at hweigh; cases hweigh
       | ok opt =>
@@ -1018,13 +1021,15 @@ private theorem weighRow_liftRow_eq (vplan : VectorizedPlan source id)
               exact ⟨[some rule], mapM_singleton_ok hw, rfl⟩
   | vectorized row mults =>
       unfold VectorizedPlan.weighRow at hweigh
+      dsimp only at hweigh
       cases hfind : vplan.entries.find? (·.orig.name == row.chip) with
       | none => rw [hfind] at hweigh; cases hweigh
       | some e =>
           simp only [hfind] at hweigh
-          by_cases hlen : (mults.length != e.lanes) = true
-          · simp only [hlen, ↓reduceIte] at hweigh; cases hweigh
-          · simp only [hlen, ↓reduceIte] at hweigh
+          cases hlen : (mults.length != e.lanes) with
+          | true => simp only [hlen, ↓reduceIte] at hweigh; cases hweigh
+          | false =>
+            simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hweigh
             cases hchk : e.vec.checkRow rom row with
             | error err => rw [hchk] at hweigh; cases hweigh
             | ok _ =>
@@ -1421,10 +1426,10 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                 unfold weighVecLane
                 dsimp only
                 change (if (unpackLaneRow e.orig.name act.numVars packed m).assignment e.orig.numVars = 1 then
-                  .ok (some ((act.receive (unpackLaneRow e.orig.name act.numVars packed m),
+                  Except.ok (some ((act.receive (unpackLaneRow e.orig.name act.numVars packed m),
                               act.premises (unpackLaneRow e.orig.name act.numVars packed m)), batch[m].multiplicity))
-                  else if batch[m].multiplicity = 0 then .ok none
-                  else .error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = .ok opt
+                  else if batch[m].multiplicity = 0 then Except.ok none
+                  else Except.error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = Except.ok opt
                 rw [hunpackM, List.getElem?_eq_getElem hmb]
                 dsimp only
                 have hc := hchips batch[m] (List.getElem_mem hmb)
@@ -1470,10 +1475,10 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                 unfold weighVecLane
                 dsimp only
                 change (if (unpackLaneRow e.orig.name act.numVars packed m).assignment e.orig.numVars = 1 then
-                  .ok (some ((act.receive (unpackLaneRow e.orig.name act.numVars packed m),
+                  Except.ok (some ((act.receive (unpackLaneRow e.orig.name act.numVars packed m),
                               act.premises (unpackLaneRow e.orig.name act.numVars packed m)), (0 : Int)))
-                  else if (0 : Int) = 0 then .ok none
-                  else .error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = .ok none
+                  else if (0 : Int) = 0 then Except.ok none
+                  else Except.error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = Except.ok none
                 rw [hunpackM, List.getElem?_eq_none hge]
                 dsimp only
                 have hzeroAssign : (⟨e.orig.name, List.replicate act.numVars 0⟩ : Row F).assignment e.orig.numVars = 0 := by
