@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Env.KeyTrie
 public import IxCK.Kernel.Checker
 public import IxCK.Kernel.Checker.SubstFast
+public import IxCK.Kernel.Checker.Utf8Nat
 
 @[expose] public section
 
@@ -820,9 +821,10 @@ def strLitToConstructorListFO : List Char → Expr md
       (.app (.const charOfNatName []) (.lit (.natVal c.toNat))))
       (strLitToConstructorListFO rest)
 
-/-- First-order `strLitToConstructor` (zero `List.foldr` closure). -/
+/-- First-order `strLitToConstructor` decoded directly from UTF-8 bytes using pure `Nat`
+arithmetic (zero `String.toList`, zero `Char`, zero `UInt32`, zero `Nat.pow`). -/
 @[inline] def strLitToConstructorFO (s : String) : Expr md :=
-  .app (.const stringOfListName []) (strLitToConstructorListFO s.toList)
+  .app (.const stringOfListName []) (strLitToConstructorListNatFO s)
 
 /-! ## First-order `RecFieldKind`, `Nat`/String literal guards, and `Eq` check -/
 

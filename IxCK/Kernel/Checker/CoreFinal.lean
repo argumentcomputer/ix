@@ -280,7 +280,7 @@ def strLitDefEqStepLFinal (ctx : FinalEnv md) (st : String) (b' : Expr md) :
     | some eStr' => some ⟨eStr', b'⟩
     | none =>
       match matchStringOfListFO b' with
-      | some x => some ⟨strLitToConstructorListFO st.toList, x⟩
+      | some x => some ⟨strLitToConstructorListNatFO st, x⟩
       | none => none
   else none
 
@@ -292,7 +292,7 @@ def strLitDefEqStepRFinal (ctx : FinalEnv md) (a' : Expr md) (st : String) :
     | some eStr' => some ⟨a', eStr'⟩
     | none =>
       match matchStringOfListFO a' with
-      | some x => some ⟨x, strLitToConstructorListFO st.toList⟩
+      | some x => some ⟨x, strLitToConstructorListNatFO st⟩
       | none => none
   else none
 
