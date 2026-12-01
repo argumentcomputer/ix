@@ -4462,6 +4462,7 @@ private theorem boolPairExpr_spec {cx : TCx} {target : Rep} {st st' : TState}
       exact ⟨hle1, by simp [mk, isCleanNoU32, isCleanNoU32List],
         by simp [mk, isCleanNoU32, isCleanNoU32List]⟩
   | irr | nat _ | w8 | w16 | w32 | w64 | data _ =>
+    dsimp only at h
     exact False.elim (tLift_throw_elim h (fun _ _ => rfl))
 
 theorem tDivModE_spec {isMod : Bool} {cx : TCx} {vm : TVarMap} {a b : Arg} {target : Rep}
@@ -10487,6 +10488,7 @@ theorem eval_boolPairExpr {P : Program} {cert : ShapeCert} {sched : CircuitSched
         rw [hkeyT, ← hctKey]
         exact .obj (.ctor hgetT (hkeyT.trans hctKey.symm) (by simp [hetAr]) .nil)
   | irr | nat _ | w8 | w16 | w32 | w64 | data _ =>
+    dsimp only at hb
     exact False.elim (tLift_throw_elim hb (fun _ _ => rfl))
 
 /-! ### Backward Simulation of `tPrimE`, `stepDownNat`, `tRhsE`, and `tCaseE` -/
@@ -11986,9 +11988,10 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
         have evBool := hcont n1 hn1 rfl
         have hltEq : decide (n1 < k + 1) = decide (n1 ≤ k) := by simp only [Nat.lt_succ_iff]
         rw [hltEq] at evBool
+        have hbEv : (Arg.lit (.nat k)).eval ρ = some (.lit (.nat k)) := rfl
         obtain ⟨v, hbv, htvr, rfl⟩ := eval_boolPairExpr hkeys hbp evBool
-          (fun v hv => hTarget v (by simp [evalRhs, evalArgs, Arg.eval, haEv, primResult, natArgs, hv, Sem.Result.ofOption]))
-        exact ⟨v, by simp [evalRhs, evalArgs, Arg.eval, haEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extA⟩
+          (fun v hv => hTarget v (by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hv, Sem.Result.ofOption]))
+        exact ⟨v, by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extA⟩
       | none =>
         simp only [hkb] at hprim
         cases hka : smallLitNat? 3 a with
@@ -12015,9 +12018,10 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
             · have hlt : n2 < k := by omega
               simp [hle, hlt]
           rw [hflip] at evBool
+          have haEv : (Arg.lit (.nat k)).eval ρ = some (.lit (.nat k)) := rfl
           obtain ⟨v, hbv, htvr, rfl⟩ := eval_boolPairExpr hkeys hbp evBool
-            (fun v hv => hTarget v (by simp [evalRhs, evalArgs, Arg.eval, hbEv, primResult, natArgs, hv, Sem.Result.ofOption]))
-          exact ⟨v, by simp [evalRhs, evalArgs, Arg.eval, hbEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extB⟩
+            (fun v hv => hTarget v (by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hv, Sem.Result.ofOption]))
+          exact ⟨v, by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extB⟩
         | none =>
           simp only [hka] at hprim
           obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv hprim
@@ -12098,9 +12102,10 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
         obtain ⟨n1, haEv, _, hn1, rfl, extA⟩ :=
           eval_tArgRaw_to_nat fc lw hwf hkeys hnd hdatas hrawA hcoA hvmCore hdemS2 henv evX
         have evBool := hcont n1 hn1 rfl
+        have hbEv : (Arg.lit (.nat k)).eval ρ = some (.lit (.nat k)) := rfl
         obtain ⟨v, hbv, htvr, rfl⟩ := eval_boolPairExpr hkeys hbp evBool
-          (fun v hv => hTarget v (by simp [evalRhs, evalArgs, Arg.eval, haEv, primResult, natArgs, hv, Sem.Result.ofOption]))
-        exact ⟨v, by simp [evalRhs, evalArgs, Arg.eval, haEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extA⟩
+          (fun v hv => hTarget v (by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hv, Sem.Result.ofOption]))
+        exact ⟨v, by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extA⟩
       | none =>
         simp only [hkb] at hprim
         cases hka : smallLitNat? 3 a with
@@ -12128,9 +12133,10 @@ theorem eval_tPrimE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
             · have hle : n2 < k + 1 := by omega
               simp [hlt, hle]
           rw [hflip] at evBool
+          have haEv : (Arg.lit (.nat k)).eval ρ = some (.lit (.nat k)) := rfl
           obtain ⟨v, hbv, htvr, rfl⟩ := eval_boolPairExpr hkeys hbp evBool
-            (fun v hv => hTarget v (by simp [evalRhs, evalArgs, Arg.eval, hbEv, primResult, natArgs, hv, Sem.Result.ofOption]))
-          exact ⟨v, by simp [evalRhs, evalArgs, Arg.eval, hbEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extB⟩
+            (fun v hv => hTarget v (by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hv, Sem.Result.ofOption]))
+          exact ⟨v, by simp [evalRhs, evalArgs, haEv, hbEv, primResult, natArgs, hbv, Sem.Result.ofOption], htvr, extB⟩
         | none =>
           simp only [hka] at hprim
           obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv hprim
