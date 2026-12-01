@@ -957,6 +957,45 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
       if env.isUnboundedNat fs.ret then
         st := st.markRet f
     | _ => ()
+  -- Seed multi-limb `ixvm.prim.*` intrinsics whose bodies are skipped below so their
+  -- arbitrary-precision `Nat` / `Int` slots stay `BigNat::Limbs` instead of trapping on `to_field`.
+  let markDataNatFields (s0 : InferSt) (sh : Shape) : InferSt :=
+    match sh with
+    | .data d =>
+      match env.datasArr[d]? with
+      | some D => Id.run do
+        let mut s := s0
+        for ((_, fl), ci) in D.ctors.zipIdx do
+          for (fsh, fi) in fl.zipIdx do
+            if env.isUnboundedNat fsh then
+              s := s.markField d ci fi
+        return s
+      | none => s0
+    | _ => s0
+  for (f, fd) in P.funList do
+    match (sched.forFun f).intrinsic with
+    | some intr =>
+      let fs := cert.fn f
+      let isMultiLimbNatRet :=
+        intr == "ixvm.prim.int_nat_abs" || intr == "ixvm.prim.bitvec_to_nat" ||
+        (intr.startsWith "ixvm.prim.nat_" &&
+          intr != "ixvm.prim.nat_beq" && intr != "ixvm.prim.nat_ble" &&
+          intr != "ixvm.prim.nat_blt" && intr != "ixvm.prim.nat_div_mod")
+      let isMultiLimbInt := intr.startsWith "ixvm.prim.int_"
+      let isMultiLimbNatParam :=
+        intr.startsWith "ixvm.prim.nat_" || intr.startsWith "ixvm.prim.bitvec_" ||
+        intr == "ixvm.prim.int_bdiv" || intr == "ixvm.prim.int_bmod" || intr == "ixvm.prim.int_pow"
+      if isMultiLimbNatParam then
+        for (p, _) in fd.params do
+          if env.isUnboundedNat (fs.var p) then
+            st := st.markVar f p
+      if isMultiLimbNatRet && env.isUnboundedNat fs.ret then
+        st := st.markRet f
+      if intr == "ixvm.prim.nat_div_mod" || isMultiLimbInt then
+        st := markDataNatFields st fs.ret
+        for (p, _) in fd.params do
+          st := markDataNatFields st (fs.var p)
+    | none => ()
   -- Strictly forward fixed-point propagation (bounded to 64 rounds).
   -- Skip dummy placeholder bodies of `@[circuit_intrinsic "..."]` functions (replaced
   -- downstream by `WitnessIO`/`CompressionIntrinsics`/`FieldLower`) so placeholder

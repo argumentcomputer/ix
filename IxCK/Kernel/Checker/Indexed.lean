@@ -211,18 +211,6 @@ def certifyNatEqsIndexed (fuel : Nat) (final : FinalTrie md) (limit : Nat) :
       | true => certifyNatEqsIndexed fuel final limit rest
       | false => .ok false
 
-/-- First-order `hyps.map (Expr.substConst0 c annVal)` (zero `List.map` closure). -/
-def substConst0List (c : Key md) (annVal : Expr md) : List (Expr md) → List (Expr md)
-  | [] => []
-  | h :: rest => exprSubstConst0FO c annVal h :: substConst0List c annVal rest
-
-/-- First-order equation-pair substitution for `natOpEquations` (zero `List.map` closure). -/
-def substNatOpEqs (c : Key md) (val : Expr md) :
-    List (Expr md × Expr md) → List (Expr md × Expr md)
-  | [] => []
-  | eq :: rest =>
-    (exprSubstConst0FO c val eq.1, exprSubstConst0FO c val eq.2) :: substNatOpEqs c val rest
-
 /-- First-order indexed twin of `refClosureTrie (indexedFind? final limit)`. -/
 def refClosureIdx (final : FinalTrie md) (limit : Nat) :
     Nat → List (Key md) → KeyTrie md Unit → Nat → Option (KeyTrie md Unit)

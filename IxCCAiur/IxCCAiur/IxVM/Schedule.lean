@@ -340,7 +340,6 @@ attribute [circuit_noinline]
   Ix.Kernel.checkNativePass
   Ix.Kernel.checkNativeRec
   Ix.Kernel.checkModeled
-  Ix.Kernel.checkModeledFast
   Ix.Kernel.checkIndMember
   Ix.Kernel.checkIndRecs
   Ix.Kernel.checkProjIota
@@ -368,6 +367,46 @@ attribute [circuit_noinline]
   Ix.Kernel.closedCtorHeadFinal
   Ix.Kernel.classifyCtorPairFinal
   Ix.Kernel.recHeadFinal
+  Ix.Kernel.primIntNeg
+  Ix.Kernel.primIntNatAbs
+  Ix.Kernel.primIntAdd
+  Ix.Kernel.primIntSub
+  Ix.Kernel.primIntMul
+  Ix.Kernel.primIntEdiv
+  Ix.Kernel.primIntEmod
+  Ix.Kernel.primIntBdiv
+  Ix.Kernel.primIntBmod
+  Ix.Kernel.primIntPow
+  Ix.Kernel.primBitVecToNat
+  Ix.Kernel.primBitVecUlt
+  Ix.Kernel.primBytesEq
+  Ix.Kernel.primBytesAppend
+  Ix.Kernel.primBytesLen
+  Ix.Kernel.primUtf8LastChar
+  Ix.Kernel.primUtf8EncodePrepend
+  Ix.Kernel.strLitWhnfStepFinal
+  Ix.Kernel.strLitDefEqStepLFinal
+  Ix.Kernel.strLitDefEqStepRFinal
+  Ix.Kernel.classifyPrimRedFO
+  Ix.Kernel.reducePrimFinal
+  Ix.Kernel.reducePrimUn1Final
+  Ix.Kernel.reducePrimBin2Final
+  Ix.Kernel.reducePrimTri3Final
+  Ix.Kernel.extractNatFinal
+  Ix.Kernel.extractIntFinal
+  Ix.Kernel.extractBvOfNatFinal
+  Ix.Kernel.extractCharFinal
+  Ix.Kernel.foldCharListFinal
+  Ix.Kernel.mkIntExpr
+  Ix.Kernel.mkStrDecEqReflExpr
+  Ix.Kernel.mkFinalEnvWithPrim
+  Ix.Kernel.intCtorsSupportedIdx
+  Ix.Kernel.boolCtorsSupportedIdx
+  Ix.Kernel.strToBASupportedIdx
+  Ix.Kernel.strDecEqSupportedIdx
+  Ix.Kernel.constListTouchesPrimOpFO
+  IxCCAiur.IxVM.ClaimVerify.primEnableForPlan
+  IxCCAiur.IxVM.ClaimVerify.primDisableBySteps
 
 attribute [circuit_split_fastpath]
   Ix.Kernel.instantiateListClosedGoFO
@@ -464,6 +503,57 @@ attribute [circuit_intrinsic "ixvm.map.addr_insert"]
 attribute [circuit_intrinsic "ixvm.map.addr_find"]
   IxCCAiur.IxVM.ClaimVerify.constTrieLookup
 
+attribute [circuit_intrinsic "ixvm.prim.int_neg"]
+  Ix.Kernel.primIntNeg
+
+attribute [circuit_intrinsic "ixvm.prim.int_nat_abs"]
+  Ix.Kernel.primIntNatAbs
+
+attribute [circuit_intrinsic "ixvm.prim.int_add"]
+  Ix.Kernel.primIntAdd
+
+attribute [circuit_intrinsic "ixvm.prim.int_sub"]
+  Ix.Kernel.primIntSub
+
+attribute [circuit_intrinsic "ixvm.prim.int_mul"]
+  Ix.Kernel.primIntMul
+
+attribute [circuit_intrinsic "ixvm.prim.int_ediv"]
+  Ix.Kernel.primIntEdiv
+
+attribute [circuit_intrinsic "ixvm.prim.int_emod"]
+  Ix.Kernel.primIntEmod
+
+attribute [circuit_intrinsic "ixvm.prim.int_bdiv"]
+  Ix.Kernel.primIntBdiv
+
+attribute [circuit_intrinsic "ixvm.prim.int_bmod"]
+  Ix.Kernel.primIntBmod
+
+attribute [circuit_intrinsic "ixvm.prim.int_pow"]
+  Ix.Kernel.primIntPow
+
+attribute [circuit_intrinsic "ixvm.prim.bitvec_to_nat"]
+  Ix.Kernel.primBitVecToNat
+
+attribute [circuit_intrinsic "ixvm.prim.bitvec_ult"]
+  Ix.Kernel.primBitVecUlt
+
+attribute [circuit_intrinsic "ixvm.prim.str_eq"]
+  Ix.Kernel.primBytesEq
+
+attribute [circuit_intrinsic "ixvm.prim.str_append"]
+  Ix.Kernel.primBytesAppend
+
+attribute [circuit_intrinsic "ixvm.prim.str_byte_size"]
+  Ix.Kernel.primBytesLen
+
+attribute [circuit_intrinsic "ixvm.prim.str_last_char"]
+  Ix.Kernel.primUtf8LastChar
+
+attribute [circuit_intrinsic "ixvm.prim.str_utf8_encode"]
+  Ix.Kernel.primUtf8EncodePrepend
+
 /-! ## Unmodified `Ix.Kernel` Pure-Knot & `SilentM` Inlining Directives
 
 Inlining the open-recursion record constructors (`fueledOps`, `pureFns`,
@@ -492,7 +582,6 @@ attribute [circuit_inline]
   Ix.Kernel.annotateCore
   Ix.Kernel.ensureSortCore
   Ix.Kernel.fueledOpsSilent
-  Ix.Kernel.fastOpsSilent
   Ix.Kernel.coreKnotSilent
   Ix.Kernel.whnfCoreSilent
   Ix.Kernel.whnfSilent
@@ -505,6 +594,13 @@ attribute [circuit_inline]
   Ix.Kernel.finalFind?
   Ix.Kernel.finalFindProj?
   Ix.Kernel.mkFinalEnvAt0
+  Ix.Kernel.FinalEnv.hasStr
+  Ix.Kernel.FinalEnv.hasPUnit
+  Ix.Kernel.FinalEnv.prim
+  Ix.Kernel.FinalEnv.hasIntCtors
+  Ix.Kernel.FinalEnv.hasBoolCtors
+  Ix.Kernel.FinalEnv.hasStrToBA
+  Ix.Kernel.FinalEnv.hasStrDecEq
   Ix.Kernel.refreshFinalEnvCaps
   Ix.Kernel.isUnitLikeTyFinal
   Ix.Kernel.addedNoBackAuxOneIdx
@@ -583,6 +679,38 @@ attribute [circuit_inline]
   Ix.Kernel.liftOptSilent
   Ix.Kernel.isNatBinOp
   Ix.Kernel.isNatRedCandidate
+  Ix.Kernel.isNativeRedCandidate
+  Ix.Kernel.isPrimUn1KeyFO
+  Ix.Kernel.isPrimBin2KeyFO
+  Ix.Kernel.isPrimRedCandidate
+  Ix.Kernel.PrimEnable.any
+  Ix.Kernel.SignedNat.norm
+  Ix.Kernel.isPrimArity1Role
+  Ix.Kernel.isPrimArity2Role
+  Ix.Kernel.isPrimArity3Role
+  Ix.Kernel.isIntUn1Role
+  Ix.Kernel.intUn1CapOk
+  Ix.Kernel.isStrLitUn1Role
+  Ix.Kernel.strLitUn1CapOk
+  Ix.Kernel.isIntBin2Role
+  Ix.Kernel.isIntNatRole
+  Ix.Kernel.isStrLitBin2Role
+  Ix.Kernel.strLitBin2CapOk
+  Ix.Kernel.stuckEtaROrIrrel
+  Ix.Kernel.stuckStrLitROrEtaROrIrrel
+  Ix.Kernel.classifyStuckLitLFO
+  Ix.Kernel.classifyStuckConstFO
+  Ix.Kernel.classifyStuckAppFO
+  Ix.Kernel.keyIsEnabledPrimOpFO
+  Ix.Kernel.primBytesIsEmpty
+  Ix.Kernel.primCharUtf8Size
+  Ix.Kernel.isValidCharScalarFO
+  Ix.Kernel.Utf8Buf.empty
+  Ix.Kernel.Utf8Buf.prependChar
+  Ix.Kernel.Utf8Buf.toString
+  Ix.Kernel.primStringAppend
+  Ix.Kernel.isLevelZero1FO
+  Ix.Kernel.isCharConstFO
   Ix.Kernel.ensureSortFinal
   Ix.Kernel.isDefEqFinal
   Ix.Kernel.Level.leqPure
@@ -1304,8 +1432,13 @@ attribute [circuit_group "ixvm_k_core"]
   Ix.Kernel.structEtaHeadFinal
   Ix.Kernel.structUnitHeadFinal
   Ix.Kernel.sameHeadMatchFO
-  Ix.Kernel.stuckEtaROrIrrel
   Ix.Kernel.classifyStuckFO
+
+attribute [circuit_group "ixvm_k_str_cold"]
+  Ix.Kernel.matchStringOfListFO
+  Ix.Kernel.strLitWhnfStepFinal
+  Ix.Kernel.strLitDefEqStepLFinal
+  Ix.Kernel.strLitDefEqStepRFinal
 
 attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.checkDecl
@@ -1374,7 +1507,6 @@ attribute [circuit_group "ixvm_k_ind"]
   Ix.Kernel.checkNativeRules
   Ix.Kernel.checkNativeTable
   Ix.Kernel.checkModeled
-  Ix.Kernel.checkModeledFast
   Ix.Kernel.checkIndMember
   Ix.Kernel.checkIndRecs
   Ix.Kernel.checkProjIota
@@ -1511,3 +1643,70 @@ attribute [circuit_group "ixvm_k_ind"]
   Ix.Kernel.installModeledRecsFast
   Ix.Kernel.checkIndRecsFast
   Ix.Kernel.checkModeledFO
+
+attribute [circuit_group "ixvm_k_prim_dispatch"]
+  Ix.Kernel.reducePrimFinal
+  Ix.Kernel.classifyPrimRedFO
+
+attribute [circuit_group "ixvm_k_prim_un1"]
+  Ix.Kernel.reducePrimUn1Final
+  Ix.Kernel.evalIntUn1Prim
+  Ix.Kernel.evalStrLitUn1Prim
+
+attribute [circuit_group "ixvm_k_prim_bin2"]
+  Ix.Kernel.reducePrimBin2Final
+  Ix.Kernel.evalIntBin2Prim
+  Ix.Kernel.evalIntNatPrim
+  Ix.Kernel.evalStrLitBin2Prim
+  Ix.Kernel.mkStrDecEqReflExpr
+
+attribute [circuit_group "ixvm_k_prim_tri3"]
+  Ix.Kernel.reducePrimTri3Final
+
+attribute [circuit_group "ixvm_k_prim_extract"]
+  Ix.Kernel.extractNatFinal
+  Ix.Kernel.extractIntFinal
+  Ix.Kernel.extractBvOfNatFinal
+  Ix.Kernel.extractCharFinal
+  Ix.Kernel.foldCharListFinal
+  Ix.Kernel.mkIntExpr
+  Ix.Kernel.matchIntCtorFO
+  Ix.Kernel.matchBvOfNatFO
+  Ix.Kernel.matchCharOfNatFO
+  Ix.Kernel.matchCharListHeadFO
+
+attribute [circuit_group "ixvm_k_prim_intr"]
+  Ix.Kernel.primIntNeg
+  Ix.Kernel.primIntNatAbs
+  Ix.Kernel.primIntAdd
+  Ix.Kernel.primIntSub
+  Ix.Kernel.primIntMul
+  Ix.Kernel.primIntEdiv
+  Ix.Kernel.primIntEmod
+  Ix.Kernel.primIntBdiv
+  Ix.Kernel.primIntBmod
+  Ix.Kernel.primIntPow
+  Ix.Kernel.primBitVecToNat
+  Ix.Kernel.primBitVecUlt
+  Ix.Kernel.primBytesEq
+  Ix.Kernel.primBytesAppend
+  Ix.Kernel.primBytesLen
+  Ix.Kernel.primUtf8LastChar
+  Ix.Kernel.primUtf8EncodePrepend
+
+attribute [circuit_group "ixvm_k_prim_caps"]
+  Ix.Kernel.intCtorsSupportedIdx
+  Ix.Kernel.boolCtorsSupportedIdx
+  Ix.Kernel.strToBASupportedIdx
+  Ix.Kernel.strDecEqSupportedIdx
+  Ix.Kernel.mkFinalEnvWithPrim
+  Ix.Kernel.constListTouchesPrimOpFO
+  IxCCAiur.IxVM.ClaimVerify.finalHasIntPrimOps
+  IxCCAiur.IxVM.ClaimVerify.finalHasBitVecPrimOps
+  IxCCAiur.IxVM.ClaimVerify.finalHasStrPrimOps
+  IxCCAiur.IxVM.ClaimVerify.primDisableByKey
+  IxCCAiur.IxVM.ClaimVerify.primDisableByConstList
+  IxCCAiur.IxVM.ClaimVerify.primDisableByDecl
+  IxCCAiur.IxVM.ClaimVerify.primDisableByDecls
+  IxCCAiur.IxVM.ClaimVerify.primDisableBySteps
+  IxCCAiur.IxVM.ClaimVerify.primEnableForPlan

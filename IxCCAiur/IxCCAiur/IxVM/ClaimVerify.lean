@@ -5514,6 +5514,87 @@ def execInterleavedFinalLoop (ev : Evidences .anon) :
       | .error _ => none
       | .ok acc' => execInterleavedFinalLoop ev acc' rest
 
+/-- True iff `final` contains any of the 10 equation-specified `Int` native ops. -/
+def finalHasIntPrimOps (final : FinalTrie .anon) : Bool :=
+  (final.find? intNegName).isSome ||
+  (final.find? intAddName).isSome ||
+  (final.find? intSubName).isSome ||
+  (final.find? intMulName).isSome ||
+  (final.find? intNatAbsName).isSome ||
+  (final.find? intEdivName).isSome ||
+  (final.find? intEmodName).isSome ||
+  (final.find? intPowName).isSome ||
+  (final.find? intBmodName).isSome ||
+  (final.find? intBdivName).isSome
+
+/-- True iff `final` contains either of the 2 equation-specified `BitVec` native ops. -/
+def finalHasBitVecPrimOps (final : FinalTrie .anon) : Bool :=
+  (final.find? bitVecToNatName).isSome ||
+  (final.find? bitVecUltName).isSome
+
+/-- True iff `final` contains any of the 6 equation-specified `String`/`Char` native ops. -/
+def finalHasStrPrimOps (final : FinalTrie .anon) : Bool :=
+  (final.find? stringDecEqName).isSome ||
+  (final.find? stringToByteArrayName).isSome ||
+  (final.find? stringAppendName).isSome ||
+  (final.find? charUtf8SizeName).isSome ||
+  (final.find? stringUtf8ByteSizeName).isSome ||
+  (final.find? stringBackName).isSome
+
+/-- Disable the equation-specified primitive family of `k` (if any) in `p`. -/
+def primDisableByKey (p : PrimEnable) : Key .anon → PrimEnable
+  | .role r =>
+    let idx := r.toIdx
+    if p.int && (Nat.beq idx 75 || Nat.beq idx 76 || Nat.beq idx 77 || Nat.beq idx 78 ||
+        Nat.beq idx 79 || Nat.beq idx 80 || Nat.beq idx 81 || Nat.beq idx 82 ||
+        Nat.beq idx 98 || Nat.beq idx 99) then { p with int := false }
+    else if p.bitVec && (Nat.beq idx 85 || Nat.beq idx 86) then { p with bitVec := false }
+    else if p.str && (Nat.beq idx 87 || Nat.beq idx 90 || Nat.beq idx 92 ||
+        Nat.beq idx 100 || Nat.beq idx 101 || Nat.beq idx 102) then { p with str := false }
+    else p
+  | .id _ => p
+  | .aux _ _ => p
+
+/-- Disable any equation-specified primitive family touched by constants in `cis`. -/
+def primDisableByConstList (p : PrimEnable) : List (ConstantInfo .anon) → PrimEnable
+  | [] => p
+  | ci :: rest => primDisableByConstList (primDisableByKey p ci.name) rest
+
+/-- Disable any equation-specified primitive family touched by an owned declaration `d`. -/
+def primDisableByDecl (p : PrimEnable) : Declaration .anon → PrimEnable
+  | .axiomDecl cv => primDisableByKey p cv.name
+  | .defnDecl cv _ _ => primDisableByKey p cv.name
+  | .thmDecl cv _ => primDisableByKey p cv.name
+  | .opaqueDecl cv _ => primDisableByKey p cv.name
+  | .basisDecl _ => p
+  | .indDecl block _ => primDisableByConstList p block
+  | .quotDecl _ cv => primDisableByKey p cv.name
+
+/-- Fold `primDisableByDecl` across an owned declaration list. -/
+def primDisableByDecls (p : PrimEnable) : List (Declaration .anon) → PrimEnable
+  | [] => p
+  | d :: rest => primDisableByDecls (primDisableByDecl p d) rest
+
+/-- Fold `primDisableByDecls` across `.owned` steps of an interleaved plan. -/
+def primDisableBySteps (p : PrimEnable) : List InterleavedStep → PrimEnable
+  | [] => p
+  | step :: rest =>
+    match step with
+    | .assumed _ => primDisableBySteps p rest
+    | .owned ds _ => primDisableBySteps (primDisableByDecls p ds) rest
+
+/-- Compute the non-circular per-shard `PrimEnable` configuration for a planned interleaved
+shard: enable each non-`Nat` primitive family present in `final` unless an owned declaration
+in `steps` defines an equation-specified operation of that family (`strOfList` needs no
+equation contract and is enabled whenever `String.ofList` is present in `final`). -/
+def primEnableForPlan (final : FinalTrie .anon) (steps : List InterleavedStep) : PrimEnable :=
+  let init : PrimEnable :=
+    { int := finalHasIntPrimOps final
+      bitVec := finalHasBitVecPrimOps final
+      str := finalHasStrPrimOps final
+      strOfList := (final.find? stringOfListName).isSome }
+  if init.int || init.bitVec || init.str then primDisableBySteps init steps else init
+
 /-- Unified interleaved compositional kernel runner (circuit version) over ONE shard-wide
 immutable `FinalEnv` (`mkFinalTrie planned` + `execInterleavedFinalLoop` + exact final ceiling
 check `Nat.beq limit' planned.length` discharging `NoLateAux`). -/
@@ -5525,7 +5606,7 @@ def runInterleavedCircuit (rt : WRoleTable) (st : LoadedEnv) :
   | none => none
   | some (planned, steps) =>
     let final := mkFinalTrie planned
-    let ctx0 := mkFinalEnv final 0
+    let ctx0 := mkFinalEnvWithPrim (primEnableForPlan final steps) final 0
     match execInterleavedFinalLoop evRes.1 (ctx0, 0, Env.empty) steps with
     | none => none
     | some (ctx', limit', env') =>
@@ -6092,7 +6173,7 @@ def runInterleaved (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
   | none => none
   | some (planned, steps) =>
     let final := mkFinalTrie planned
-    let ctx0 := mkFinalEnv final 0
+    let ctx0 := mkFinalEnvWithPrim (primEnableForPlan final steps) final 0
     match execInterleavedFinalLoop evRes.1 (ctx0, 0, Env.empty) steps with
     | none => none
     | some (ctx', limit', env') =>
