@@ -14,6 +14,8 @@ namespace Tests.Ix.CircuitMeta
 
 open Ixon LSpec
 
+set_option compiler.extract_closed false
+
 private def repAddr (b : UInt8) : Address :=
   ⟨⟨(List.replicate 32 b).toArray⟩⟩
 
@@ -97,7 +99,7 @@ def expectedGoldenSectionBytes : ByteArray :=
 private def patchByte (ba : ByteArray) (idx : Nat) (val : UInt8) : ByteArray :=
   ⟨ba.data.set! idx val⟩
 
-private def sampleEnv : Env := Id.run do
+private def mkSampleEnv (_ : Unit) : Env := Id.run do
   let defn : Definition := {
     kind := .defn, safety := .safe, lvls := 0, typ := .sort 0, value := .sort 0
   }
@@ -116,111 +118,117 @@ private def allFullReadersReject (bytes : ByteArray) : Bool :=
   (rsDeEnv bytes).toOption.isNone &&
   (deEnvAnon bytes).toOption.isNone
 
-public def units : TestSeq :=
-  let secOk : Bool := match CircuitMeta.serSection goldenMeta with
-    | .ok b => b == expectedGoldenSectionBytes && b.size == 239
-    | .error _ => false
-  let secRoundTrip : Bool := match runGetExact CircuitMeta.getSection expectedGoldenSectionBytes with
-    | .ok cm => cm == goldenMeta
-    | .error _ => false
-  let canonicalSort : Bool :=
-    let reversed : CircuitMeta := { goldenMeta with byAddress := goldenMeta.byAddress.reverse }
-    match CircuitMeta.serSection reversed with
-    | .ok b => b == expectedGoldenSectionBytes
-    | .error _ => false
-  let dupRejected : Bool :=
-    let dupAddr : CircuitMeta := { goldenMeta with byAddress := goldenMeta.byAddress.push goldenMeta.byAddress[0]! }
-    let dupFun : CircuitMeta := { goldenMeta with byFun := goldenMeta.byFun.push goldenMeta.byFun[0]! }
-    let dupGroup : CircuitMeta := { goldenMeta with groups := goldenMeta.groups.push goldenMeta.groups[0]! }
-    let dupGuess : CircuitMeta := { goldenMeta with guesses := goldenMeta.guesses.push goldenMeta.guesses[0]! }
-    (CircuitMeta.serSection dupAddr).toOption.isNone &&
-    (CircuitMeta.serSection dupFun).toOption.isNone &&
-    (CircuitMeta.serSection dupGroup).toOption.isNone &&
-    (CircuitMeta.serSection dupGuess).toOption.isNone
-  let writerInvariants :=
-    let conflictFuel : CircuitMeta := {
-      byAddress := #[(repAddr 0x01, { fuelParam := some "n", noFuel := true })]
-    }
-    let zeroUnroll : CircuitMeta := {
-      byAddress := #[(repAddr 0x01, { unroll := some 0 })]
-    }
-    let zeroLanes : CircuitMeta := {
-      byAddress := #[(repAddr 0x01, { lanes := some 0 })]
-    }
-    let emptyGroup : CircuitMeta := {
-      byAddress := #[(repAddr 0x01, { group := some "" })]
-    }
-    let zeroLimbs : CircuitMeta := {
-      byAddress := #[(repAddr 0x01, { repr := some (.limbs 0 64) })]
-    }
-    let zeroFlat : CircuitMeta := {
-      byAddress := #[(repAddr 0x01, { repr := some (.flatArray 0) })]
-    }
-    [conflictFuel, zeroUnroll, zeroLanes, emptyGroup, zeroLimbs, zeroFlat].all fun cm =>
-      (CircuitMeta.serSection cm).toOption.isNone
-
-  let env := sampleEnv
-  let plainBytes := (serEnv env).toOption.getD ByteArray.empty
-  let withMetaBytes := (serEnvWithCircuitMeta env (some goldenMeta)).toOption.getD ByteArray.empty
-  let appendedBytes := (appendCircuitMetaSection plainBytes goldenMeta).toOption.getD ByteArray.empty
-
-  let prefixIdentical :=
-    !plainBytes.isEmpty &&
-    withMetaBytes == appendedBytes &&
-    withMetaBytes.size == plainBytes.size + expectedGoldenSectionBytes.size &&
-    withMetaBytes.extract 0 plainBytes.size == plainBytes
-
-  let fullDecodeOk :=
-    match deEnvWithCircuitMeta withMetaBytes, deEnv withMetaBytes, deEnvVerifiedLazy withMetaBytes with
-    | .ok (e1, some cm1), .ok e2, .ok parts =>
-      cm1 == goldenMeta &&
-      parts.circuitMeta == some goldenMeta &&
-      e1.merkleRoot == env.merkleRoot &&
-      e2.merkleRoot == env.merkleRoot &&
-      parts.env.merkleRoot == env.merkleRoot
-    | _, _, _ => false
-
-  let legacyDecodeNone :=
-    match deEnvWithCircuitMeta plainBytes, deEnvVerifiedLazy plainBytes with
-    | .ok (e1, none), .ok parts =>
-      parts.circuitMeta.isNone && e1.merkleRoot == env.merkleRoot
-    | _, _ => false
-
-  let rustReadersOk :=
-    match rsDeEnv withMetaBytes, deEnvAnon withMetaBytes, rsDeEnvAnon withMetaBytes with
-    | .ok eFull, .ok eLazy, .ok eAnon =>
-      eFull.merkleRoot == env.merkleRoot &&
-      eLazy.merkleRoot == env.merkleRoot &&
-      eAnon.merkleRoot == env.merkleRoot
-    | _, _, _ => false
-
-  let badVersion := plainBytes ++ patchByte expectedGoldenSectionBytes 4 2
-  let badHeaderFlag := plainBytes ++ patchByte expectedGoldenSectionBytes 5 0x20
-  let badRangeCheck := plainBytes ++ patchByte expectedGoldenSectionBytes 5 0x03
-  let badAiurBit := plainBytes ++ patchByte expectedGoldenSectionBytes 8 0x80
-  let badBudgetBit := plainBytes ++ patchByte expectedGoldenSectionBytes 9 0x20
-  let truncatedSec := plainBytes ++ expectedGoldenSectionBytes.extract 0 (expectedGoldenSectionBytes.size - 1)
-  let trailingAfterSec := withMetaBytes ++ ByteArray.mk #[0x00]
-  let legacyTrailingZero := plainBytes ++ ByteArray.mk #[0x00]
-  let legacyTrailingTwo := plainBytes ++ ByteArray.mk #[0x00, 0x00]
-
-  test "circuit_meta: cross-language 239-byte golden vector matches" (secOk = true) ++
-  test "circuit_meta: golden section roundtrips" (secRoundTrip = true) ++
-  test "circuit_meta: writer canonicalizes unsorted keys" (canonicalSort = true) ++
-  test "circuit_meta: writer rejects duplicate keys" (dupRejected = true) ++
-  test "circuit_meta: writer enforces field invariants" (writerInvariants = true) ++
-  test "circuit_meta: §7 appends cleanly with byte-identical header/Merkle root/§1..§6 prefix" (prefixIdentical = true) ++
-  test "circuit_meta: Lean deEnv / deEnvWithCircuitMeta / deEnvVerifiedLazy decode §7" (fullDecodeOk = true) ++
-  test "circuit_meta: legacy .ixe without §7 decodes to none" (legacyDecodeNone = true) ++
-  test "circuit_meta: Rust rsDeEnv / deEnvAnon / rsDeEnvAnon accept .ixe with §7" (rustReadersOk = true) ++
-  test "circuit_meta: Lean+Rust reject bad version in §7" (allFullReadersReject badVersion = true) ++
-  test "circuit_meta: Lean+Rust reject reserved header flag in §7" (allFullReadersReject badHeaderFlag = true) ++
-  test "circuit_meta: Lean+Rust reject invalid rangeCheck tag in §7" (allFullReadersReject badRangeCheck = true) ++
-  test "circuit_meta: Lean+Rust reject reserved aiurConfig bit in §7" (allFullReadersReject badAiurBit = true) ++
-  test "circuit_meta: Lean+Rust reject reserved budget bit in §7" (allFullReadersReject badBudgetBit = true) ++
-  test "circuit_meta: Lean+Rust reject truncated §7 section" (allFullReadersReject truncatedSec = true) ++
-  test "circuit_meta: Lean+Rust reject trailing bytes after §7" (allFullReadersReject trailingAfterSec = true) ++
-  test "circuit_meta: legacy trailing garbage still rejected by Lean+Rust"
-    (allFullReadersReject legacyTrailingZero = true ∧ allFullReadersReject legacyTrailingTwo = true)
+public def units : LSpec.Spec := do
+  itBool "circuit_meta: cross-language 239-byte golden vector matches"
+    (match CircuitMeta.serSection goldenMeta with
+     | .ok b => b == expectedGoldenSectionBytes && b.size == 239
+     | .error _ => false)
+  itBool "circuit_meta: golden section roundtrips"
+    (match runGetExact CircuitMeta.getSection expectedGoldenSectionBytes with
+     | .ok cm => cm == goldenMeta
+     | .error _ => false)
+  itBool "circuit_meta: writer canonicalizes unsorted keys"
+    (let reversed : CircuitMeta := { goldenMeta with byAddress := goldenMeta.byAddress.reverse }
+     match CircuitMeta.serSection reversed with
+     | .ok b => b == expectedGoldenSectionBytes
+     | .error _ => false)
+  itBool "circuit_meta: writer rejects duplicate keys"
+    (let dupAddr : CircuitMeta := { goldenMeta with byAddress := goldenMeta.byAddress.push goldenMeta.byAddress[0]! }
+     let dupFun : CircuitMeta := { goldenMeta with byFun := goldenMeta.byFun.push goldenMeta.byFun[0]! }
+     let dupGroup : CircuitMeta := { goldenMeta with groups := goldenMeta.groups.push goldenMeta.groups[0]! }
+     let dupGuess : CircuitMeta := { goldenMeta with guesses := goldenMeta.guesses.push goldenMeta.guesses[0]! }
+     (CircuitMeta.serSection dupAddr).toOption.isNone &&
+     (CircuitMeta.serSection dupFun).toOption.isNone &&
+     (CircuitMeta.serSection dupGroup).toOption.isNone &&
+     (CircuitMeta.serSection dupGuess).toOption.isNone)
+  itBool "circuit_meta: writer enforces field invariants"
+    (let conflictFuel : CircuitMeta := {
+       byAddress := #[(repAddr 0x01, { fuelParam := some "n", noFuel := true })]
+     }
+     let zeroUnroll : CircuitMeta := {
+       byAddress := #[(repAddr 0x01, { unroll := some 0 })]
+     }
+     let zeroLanes : CircuitMeta := {
+       byAddress := #[(repAddr 0x01, { lanes := some 0 })]
+     }
+     let emptyGroup : CircuitMeta := {
+       byAddress := #[(repAddr 0x01, { group := some "" })]
+     }
+     let zeroLimbs : CircuitMeta := {
+       byAddress := #[(repAddr 0x01, { repr := some (.limbs 0 64) })]
+     }
+     let zeroFlat : CircuitMeta := {
+       byAddress := #[(repAddr 0x01, { repr := some (.flatArray 0) })]
+     }
+     [conflictFuel, zeroUnroll, zeroLanes, emptyGroup, zeroLimbs, zeroFlat].all fun cm =>
+       (CircuitMeta.serSection cm).toOption.isNone)
+  it "circuit_meta: §7 appends cleanly with byte-identical header/Merkle root/§1..§6 prefix" do
+    let env := mkSampleEnv ()
+    let plainBytes := (serEnv env).toOption.getD ByteArray.empty
+    let withMetaBytes := (serEnvWithCircuitMeta env (some goldenMeta)).toOption.getD ByteArray.empty
+    let appendedBytes := (appendCircuitMetaSection plainBytes goldenMeta).toOption.getD ByteArray.empty
+    expect (!plainBytes.isEmpty &&
+      withMetaBytes == appendedBytes &&
+      withMetaBytes.size == plainBytes.size + expectedGoldenSectionBytes.size &&
+      withMetaBytes.extract 0 plainBytes.size == plainBytes)
+  it "circuit_meta: Lean deEnv / deEnvWithCircuitMeta / deEnvVerifiedLazy decode §7" do
+    let env := mkSampleEnv ()
+    let withMetaBytes := (serEnvWithCircuitMeta env (some goldenMeta)).toOption.getD ByteArray.empty
+    let fullDecodeOk :=
+      match deEnvWithCircuitMeta withMetaBytes, deEnv withMetaBytes, deEnvVerifiedLazy withMetaBytes with
+      | .ok (e1, some cm1), .ok e2, .ok parts =>
+        cm1 == goldenMeta &&
+        parts.circuitMeta == some goldenMeta &&
+        e1.merkleRoot == env.merkleRoot &&
+        e2.merkleRoot == env.merkleRoot &&
+        parts.env.merkleRoot == env.merkleRoot
+      | _, _, _ => false
+    expect fullDecodeOk
+  it "circuit_meta: legacy .ixe without §7 decodes to none" do
+    let env := mkSampleEnv ()
+    let plainBytes := (serEnv env).toOption.getD ByteArray.empty
+    let legacyDecodeNone :=
+      match deEnvWithCircuitMeta plainBytes, deEnvVerifiedLazy plainBytes with
+      | .ok (e1, none), .ok parts =>
+        parts.circuitMeta.isNone && e1.merkleRoot == env.merkleRoot
+      | _, _ => false
+    expect legacyDecodeNone
+  it "circuit_meta: Rust rsDeEnv / deEnvAnon / rsDeEnvAnon accept .ixe with §7" do
+    let env := mkSampleEnv ()
+    let withMetaBytes := (serEnvWithCircuitMeta env (some goldenMeta)).toOption.getD ByteArray.empty
+    let rustReadersOk :=
+      match rsDeEnv withMetaBytes, deEnvAnon withMetaBytes, rsDeEnvAnon withMetaBytes with
+      | .ok eFull, .ok eLazy, .ok eAnon =>
+        eFull.merkleRoot == env.merkleRoot &&
+        eLazy.merkleRoot == env.merkleRoot &&
+        eAnon.merkleRoot == env.merkleRoot
+      | _, _, _ => false
+    expect rustReadersOk
+  it "circuit_meta: Lean+Rust reject bad version in §7" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (plainBytes ++ patchByte expectedGoldenSectionBytes 4 2))
+  it "circuit_meta: Lean+Rust reject reserved header flag in §7" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (plainBytes ++ patchByte expectedGoldenSectionBytes 5 0x20))
+  it "circuit_meta: Lean+Rust reject invalid rangeCheck tag in §7" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (plainBytes ++ patchByte expectedGoldenSectionBytes 5 0x03))
+  it "circuit_meta: Lean+Rust reject reserved aiurConfig bit in §7" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (plainBytes ++ patchByte expectedGoldenSectionBytes 8 0x80))
+  it "circuit_meta: Lean+Rust reject reserved budget bit in §7" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (plainBytes ++ patchByte expectedGoldenSectionBytes 9 0x20))
+  it "circuit_meta: Lean+Rust reject truncated §7 section" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    let truncatedSec := plainBytes ++ expectedGoldenSectionBytes.extract 0 (expectedGoldenSectionBytes.size - 1)
+    expect (allFullReadersReject truncatedSec)
+  it "circuit_meta: Lean+Rust reject trailing bytes after §7" do
+    let withMetaBytes := (serEnvWithCircuitMeta (mkSampleEnv ()) (some goldenMeta)).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (withMetaBytes ++ ByteArray.mk #[0x00]))
+  it "circuit_meta: legacy trailing garbage still rejected by Lean+Rust" do
+    let plainBytes := (serEnv (mkSampleEnv ())).toOption.getD ByteArray.empty
+    expect (allFullReadersReject (plainBytes ++ ByteArray.mk #[0x00]) &&
+      allFullReadersReject (plainBytes ++ ByteArray.mk #[0x00, 0x00]))
 
 end Tests.Ix.CircuitMeta

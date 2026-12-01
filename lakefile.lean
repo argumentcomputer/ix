@@ -22,7 +22,7 @@ require «certifri-proofs» from git
   "https://github.com/argumentcomputer/CertiFRI" @ "2baa40411f32521987069a8526ac3db50c7a5154" / "Proofs"
 
 require LSpec from git
-  "https://github.com/argumentcomputer/LSpec" @ "d8eb3e0d9a8e33fc116e6700df0418a1d8114508"
+  "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
 
 /- The pinned package supplies the pure Lean hash and host C/Rust
 accelerators. -/
@@ -397,7 +397,8 @@ lean_exe «gen-paper-fixtures» where
 
 section Tests
 
-lean_lib Tests
+lean_lib Tests where
+  moreLeanArgs := #["-Dcompiler.extract_closed=false"]
 
 /-- The certified entry's host cases (`Tests.Ix.Kernel.EntryCaseDefs`), built as a
 library of their own so that suites can import them at run time (some host cases
