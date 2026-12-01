@@ -754,15 +754,31 @@ private def eqnListEqTest : List (Ix.Kernel.Equation .anon) → List (Ix.Kernel.
 
 -- Suite 30: Stage 1 soundness controls (`D2′`, `D2`, `V1–V4`, `D5`, `D6`, `K2`)
 
--- 30a (`D2′`): owned standalone `.recr` whose major inductive block is in `asmSet` MUST be rejected!
--- (`sepFalseRec` is owned; `falseFamily` & `sepFalseProj` are assumed)
-#guard let ownedT := mkSingleLeafTree sealedSepRec.1
+-- 30a (`D2′`): owned standalone `.recr` over an assumed major inductive block is NEVER installed
+-- unchecked: the major block is promoted to owned and kernel-checked together with the recursor
+-- by `IxCK.checkNativeFast` — honest `sepFalseRec` is ACCEPTED, forged `forgedSepFalseRec` is REJECTED!
+private def forgedSepFalseRec : Ixon.Constant :=
+  let falseType := Ixon.Expr.ref 0 #[]
+  let motive := Ixon.Expr.leanAll falseType (.sort 1)
+  let r : Ixon.Recursor :=
+    ⟨false, false, 1, 0, 0, 1, 0,
+      .leanAll motive (.leanAll falseType falseType), #[]⟩
+  ⟨.recr r, #[], #[realConstAddr sepFalseProj], #[.zero, .var 0], #[]⟩
+private def sealedForgedSepRec := sealConst forgedSepFalseRec
+
+#guard let ownedOkT := mkSingleLeafTree sealedSepRec.1
+       let ownedBadT := mkSingleLeafTree sealedForgedSepRec.1
        let asmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
-       let store : PureStore :=
+       let storeOk : PureStore :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
-           trees := [ownedT, asmT]
+           trees := [ownedOkT, asmT]
            consts := [sealedFalseFam, sealedSepProj, sealedSepRec] }
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isNone
+       let storeBad : PureStore :=
+         { roles := [(emptyRoleAddr, emptyRoleBytes)]
+           trees := [ownedBadT, asmT]
+           consts := [sealedFalseFam, sealedSepProj, sealedForgedSepRec] }
+       (verifyCheckEnvWithAsmPure storeOk realBlake3 emptyRoleAddr ownedOkT.1 (some asmT.1)).isSome &&
+       (verifyCheckEnvWithAsmPure storeBad realBlake3 emptyRoleAddr ownedBadT.1 (some asmT.1)).isNone
 
 -- 30b (`D2`): unattached standalone `.recr` (no inductive block picks it up) as `Check` seed
 -- MUST be rejected, while non-empty `.muts` blocks (`falseBlock`, `boxBlock`) as seeds are accepted!
@@ -927,8 +943,8 @@ private def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
        runVerifyOn { base with claim := mkCheckClaim sealedForgedFalse.1 } == 0 &&
        runVerifyOn { base with claim := mkCheckClaim sealedUnattachedRec.1 } == 0
 
--- 31d. `CheckEnv` (Variant 5, validator 4): self-contained, compositional with `Store.absent`
--- (unused assumed constant omitted cleanly!), and `D2′` orphan-recursor rejection!
+-- 31d. `CheckEnv` (Variant 5, validator 4): self-contained, compositional with `Store.absent`,
+-- and `D2′` standalone `.recr` over assumed block (honest accepted via `IxCK`, forged rejected!)
 #guard let mkCheckEnvClaim (ownedR : ByteList) (asmR? : Option ByteList) : ByteList :=
          let asmTail := match asmR? with
            | none => .cons 0 .nil
@@ -938,8 +954,9 @@ private def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
              (byteListAppend ownedR asmTail))
        let ownedT := mkSingleLeafTree sealedAliasId.1
        let asmT := mkSingleLeafTree sealedId.1
-       let orphanOwnedT := mkSingleLeafTree sealedSepRec.1
-       let orphanAsmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
+       let recOkOwnedT := mkSingleLeafTree sealedSepRec.1
+       let recBadOwnedT := mkSingleLeafTree sealedForgedSepRec.1
+       let recAsmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
        let pSelf : IxCCAiur.IxVM.VerifyParams :=
          { claim := mkCheckEnvClaim treeRoot none
            roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
@@ -950,14 +967,20 @@ private def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
            roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
            trees := [wordEntry ownedT, wordEntry asmT]
            consts := [wordEntry sealedId, wordEntry sealedAliasId] }
-       let pOrphan : IxCCAiur.IxVM.VerifyParams :=
-         { claim := mkCheckEnvClaim orphanOwnedT.1 (some orphanAsmT.1)
+       let pRecOk : IxCCAiur.IxVM.VerifyParams :=
+         { claim := mkCheckEnvClaim recOkOwnedT.1 (some recAsmT.1)
            roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
-           trees := [wordEntry orphanOwnedT, wordEntry orphanAsmT]
+           trees := [wordEntry recOkOwnedT, wordEntry recAsmT]
            consts := [wordEntry sealedFalseFam, wordEntry sealedSepProj, wordEntry sealedSepRec] }
+       let pRecBad : IxCCAiur.IxVM.VerifyParams :=
+         { claim := mkCheckEnvClaim recBadOwnedT.1 (some recAsmT.1)
+           roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
+           trees := [wordEntry recBadOwnedT, wordEntry recAsmT]
+           consts := [wordEntry sealedFalseFam, wordEntry sealedSepProj, wordEntry sealedForgedSepRec] }
        runVerifyOn pSelf == 1 &&
        runVerifyOn pComp == 1 &&
-       runVerifyOn pOrphan == 0
+       runVerifyOn pRecOk == 1 &&
+       runVerifyOn pRecBad == 0
 
 -- 31e. `Eval` (Variant 3, validator 3): positive (`evalInConst ↦ evalOutConst`) & negative
 #guard let mkEvalClaim (inA outA : ByteList) : ByteList :=

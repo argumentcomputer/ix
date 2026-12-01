@@ -5183,19 +5183,94 @@ def buildAssumedSingletonCisCircuit (rt : WRoleTable) (st : LoadedEnv)
             some [.defnInfo cv valA (hintOfTag lc.hintTag)]
   | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => some []
 
+/-- True iff `recs` contains at least one standalone recursor record NOT marked assumed. -/
+def anyRecNotAssumed (assumedSet : AddrNatTrie) : List LoadedConst → Bool
+  | [] => false
+  | lc :: rest =>
+    match addrSetContains assumedSet lc.addr with
+    | false => true
+    | true => anyRecNotAssumed assumedSet rest
+
+/-- True iff `blockAddr` (`lc.c.info = .muts ms`) is a 1-inductive native (non-modeled) block
+that has an owned standalone recursor in `st.recsByMajor` (`D2′`): such an assumed block is
+promoted to owned in `planInterleavedLoopCircuit` so unmodified `IxCK.checkNativeFast`
+kernel-checks the block together with its owned standalone recursor (zero unchecked installs). -/
+def hasOwnedStandaloneRecCircuit (st : LoadedEnv) (blockAddr : DigestWords)
+    (c : WConstant) (ms : List WMutConst) : Bool :=
+  match mutsHasIndc ms && Nat.beq (mutsIndcCount ms) 1 && !blockIsModeledCircuit st blockAddr c ms with
+  | false => false
+  | true =>
+    match findFirstIndc 0 ms with
+    | none => false
+    | some (firstPos, firstInd) =>
+      let firstIndAddr := mutMemberProjAddrCircuit blockAddr firstPos (.indc firstInd)
+      anyRecNotAssumed st.assumedSet (recsTrieLookup st.recsByMajor firstIndAddr)
+
+/-- True iff `blockAddr` in `st.consts` is promoted from assumed to owned by an owned
+standalone recursor (`D2′`). -/
+def blockPromotedToOwnedCircuit (st : LoadedEnv) (blockAddr : DigestWords) : Bool :=
+  match constTrieLookup st.consts blockAddr with
+  | none => false
+  | some lc =>
+    match lc.c.info with
+    | .muts ms => hasOwnedStandaloneRecCircuit st blockAddr lc.c ms
+    | _ => false
+
+/-- True iff `blockAddr` in `st.consts` is a modeled inductive `.muts` block. -/
+def blockIsModeledAtCircuit (st : LoadedEnv) (blockAddr : DigestWords) : Bool :=
+  match constTrieLookup st.consts blockAddr with
+  | none => false
+  | some lc =>
+    match lc.c.info with
+    | .muts ms => mutsHasIndc ms && blockIsModeledCircuit st blockAddr lc.c ms
+    | _ => false
+
+/-- Scan `seeds` (already loaded in `st.consts`) for any owned standalone `.recr` or
+pure-recursor `.muts` block whose major inductive block is both modeled and in `st.assumedSet`.
+Returns `(extraAdv, found)` so `prepareCheck*Circuit` can re-collect with those major blocks
+in `adviceSet` (kernel-checking them with Channel-7 model advice via `IxCK.checkModeledFO`). -/
+def findAssumedModeledMajorsCircuit (rt : WRoleTable) (st : LoadedEnv) :
+    List DigestWords → AddrNatTrie → Bool → AddrNatTrie × Bool
+  | [], acc, found => (acc, found)
+  | addr :: rest, acc, found =>
+    match constTrieLookup st.consts addr with
+    | none => findAssumedModeledMajorsCircuit rt st rest acc found
+    | some lc =>
+      let blkOpt : Option DigestWords :=
+        match lc.c.info with
+        | .recr r =>
+          match majorIndInfoCircuit rt st lc.c r with
+          | some mInfo => some mInfo.blockAddr
+          | none => none
+        | .muts ms =>
+          match mutsAllRecr ms with
+          | true =>
+            match findFirstMutsRecInfoCircuit rt st lc.c ms with
+            | some mInfo => some mInfo.blockAddr
+            | none => none
+          | false => none
+        | _ => none
+      match blkOpt with
+      | some blk =>
+        match addrSetContains st.assumedSet blk && blockIsModeledAtCircuit st blk with
+        | true => findAssumedModeledMajorsCircuit rt st rest (addrSetInsert acc blk) true
+        | false => findAssumedModeledMajorsCircuit rt st rest acc found
+      | none => findAssumedModeledMajorsCircuit rt st rest acc found
+
 /-- True iff `addr` takes the assumed-installation branch in `planInterleavedLoopCircuit`:
-either `addr ∈ st.assumedSet`, or `addr` is an inline `.rPrj _ b` projecting from an
-already-assumed inductive block `b ∈ st.assumedSet` (whose owner leaf checked `b` in full).
-Owned standalone `.recr` and pure-recursor `.muts` blocks are NEVER routed here (`D2′`). -/
+either `addr ∈ st.assumedSet` (and NOT promoted to owned by an owned standalone recursor),
+or `addr` is an inline `.rPrj _ b` projecting from an unpromoted assumed block `b ∈ st.assumedSet`.
+Owned standalone `.recr` and pure-recursor `.muts` blocks are NEVER installed unchecked (`D2′`):
+their major inductive block is promoted to owned and kernel-checked together with them by `IxCK`. -/
 def isAssumedStepNodeCircuit (st : LoadedEnv) (addr : DigestWords) : Bool :=
   match addrSetContains st.assumedSet addr with
-  | true => true
+  | true => !blockPromotedToOwnedCircuit st addr
   | false =>
     match constTrieLookup st.consts addr with
     | none => false
     | some lc =>
       match lc.c.info with
-      | .rPrj _ b => addrSetContains st.assumedSet b
+      | .rPrj _ b => addrSetContains st.assumedSet b && !blockPromotedToOwnedCircuit st b
       | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
 
 /-- Build `(emitted', cis)` for one assumed (or orphan-recursor-of-assumed-block) step
@@ -5262,9 +5337,12 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
       match majorIndInfoCircuit rt st lc.c r with
       | some mInfo =>
         match addrSetContains st.assumedSet mInfo.blockAddr with
-        | true => none
         | false => some (emitted, [], true)
-      | none => some (emitted, [], true)
+        | true =>
+          match blockPromotedToOwnedCircuit st mInfo.blockAddr with
+          | true => some (emitted, [], true)
+          | false => none
+      | none => none
     | .cPrj _ _ _ | .rPrj _ _ | .iPrj _ _ | .dPrj _ _ => some (emitted, [], true)
     | .muts ms =>
       match addrSetContains emitted addr with
@@ -5273,18 +5351,24 @@ def buildOwnedDeclsAtCircuit (rt : WRoleTable) (st : LoadedEnv) (emitted : AddrN
         let emitted' := addrSetInsert emitted addr
         match mutsHasIndc ms with
         | true =>
-          match convertMutsIndBlockCircuit rt st addr lc.c ms with
-          | some d => some (emitted', [d], false)
-          | none => none
+          match wConstIsUnsafe lc.c with
+          | true => none
+          | false =>
+            match convertMutsIndBlockCircuit rt st addr lc.c ms with
+            | some d => some (emitted', [d], false)
+            | none => none
         | false =>
           match mutsAllRecr ms with
           | true =>
             match findFirstMutsRecInfoCircuit rt st lc.c ms with
             | some mInfo =>
               match addrSetContains st.assumedSet mInfo.blockAddr with
-              | true => none
               | false => some (emitted', [], true)
-            | none => some (emitted', [], true)
+              | true =>
+                match blockPromotedToOwnedCircuit st mInfo.blockAddr with
+                | true => some (emitted', [], true)
+                | false => none
+            | none => none
           | false =>
             match convertMutsDefnBlockCircuit rt st addr lc.c ms with
             | some (ds, pre) => some (emitted', ds, pre)
@@ -6063,15 +6147,72 @@ def buildAssumedMutsDefnCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
     | _ :: _ => none
   go 0 0 trie [] ms
 
-def isAssumedStepNode (st : LoadedEnv) (addr : DigestWords) : Bool :=
+def hasOwnedStandaloneRec (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (blockAddr : DigestWords) (c : WConstant) (ms : List WMutConst) : Bool :=
+  match mutsHasIndc ms && Nat.beq (mutsIndcCount ms) 1 && !blockIsModeled hashWordsFn st blockAddr c ms with
+  | false => false
+  | true =>
+    match findFirstIndc 0 ms with
+    | none => false
+    | some (firstPos, firstInd) =>
+      let firstIndAddr := mutMemberProjAddr hashWordsFn blockAddr firstPos (.indc firstInd)
+      anyRecNotAssumed st.assumedSet (recsTrieLookup st.recsByMajor firstIndAddr)
+
+def blockPromotedToOwned (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (blockAddr : DigestWords) : Bool :=
+  match constTrieLookup st.consts blockAddr with
+  | none => false
+  | some lc =>
+    match lc.c.info with
+    | .muts ms => hasOwnedStandaloneRec hashWordsFn st blockAddr lc.c ms
+    | _ => false
+
+def blockIsModeledAt (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (blockAddr : DigestWords) : Bool :=
+  match constTrieLookup st.consts blockAddr with
+  | none => false
+  | some lc =>
+    match lc.c.info with
+    | .muts ms => mutsHasIndc ms && blockIsModeled hashWordsFn st blockAddr lc.c ms
+    | _ => false
+
+def findAssumedModeledMajors (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) :
+    List DigestWords → AddrNatTrie → Bool → AddrNatTrie × Bool
+  | [], acc, found => (acc, found)
+  | addr :: rest, acc, found =>
+    match constTrieLookup st.consts addr with
+    | none => findAssumedModeledMajors rt hashWordsFn st rest acc found
+    | some lc =>
+      let blkOpt : Option DigestWords :=
+        match lc.c.info with
+        | .recr r =>
+          match majorIndInfo rt hashWordsFn st lc.c r with
+          | some mInfo => some mInfo.blockAddr
+          | none => none
+        | .muts ms =>
+          match mutsAllRecr ms with
+          | true =>
+            match findFirstMutsRecInfo rt hashWordsFn st lc.c ms with
+            | some mInfo => some mInfo.blockAddr
+            | none => none
+          | false => none
+        | _ => none
+      match blkOpt with
+      | some blk =>
+        match addrSetContains st.assumedSet blk && blockIsModeledAt hashWordsFn st blk with
+        | true => findAssumedModeledMajors rt hashWordsFn st rest (addrSetInsert acc blk) true
+        | false => findAssumedModeledMajors rt hashWordsFn st rest acc found
+      | none => findAssumedModeledMajors rt hashWordsFn st rest acc found
+
+def isAssumedStepNode (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) (addr : DigestWords) : Bool :=
   match addrSetContains st.assumedSet addr with
-  | true => true
+  | true => !blockPromotedToOwned hashWordsFn st addr
   | false =>
     match constTrieLookup st.consts addr with
     | none => false
     | some lc =>
       match lc.c.info with
-      | .rPrj _ b => addrSetContains st.assumedSet b
+      | .rPrj _ b => addrSetContains st.assumedSet b && !blockPromotedToOwned hashWordsFn st b
       | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ => false
 
 def stepAssumedAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -6134,9 +6275,12 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
       match majorIndInfo rt hashWordsFn st lc.c r with
       | some mInfo =>
         match addrSetContains st.assumedSet mInfo.blockAddr with
-        | true => none
         | false => some (emitted, [], true)
-      | none => some (emitted, [], true)
+        | true =>
+          match blockPromotedToOwned hashWordsFn st mInfo.blockAddr with
+          | true => some (emitted, [], true)
+          | false => none
+      | none => none
     | .cPrj _ _ _ | .rPrj _ _ | .iPrj _ _ | .dPrj _ _ => some (emitted, [], true)
     | .muts ms =>
       match addrSetContains emitted addr with
@@ -6145,18 +6289,24 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
         let emitted' := addrSetInsert emitted addr
         match mutsHasIndc ms with
         | true =>
-          match convertMutsIndBlock rt hashWordsFn st addr lc.c ms with
-          | some d => some (emitted', [d], false)
-          | none => none
+          match wConstIsUnsafe lc.c with
+          | true => none
+          | false =>
+            match convertMutsIndBlock rt hashWordsFn st addr lc.c ms with
+            | some d => some (emitted', [d], false)
+            | none => none
         | false =>
           match mutsAllRecr ms with
           | true =>
             match findFirstMutsRecInfo rt hashWordsFn st lc.c ms with
             | some mInfo =>
               match addrSetContains st.assumedSet mInfo.blockAddr with
-              | true => none
               | false => some (emitted', [], true)
-            | none => some (emitted', [], true)
+              | true =>
+                match blockPromotedToOwned hashWordsFn st mInfo.blockAddr with
+                | true => some (emitted', [], true)
+                | false => none
+            | none => none
           | false =>
             match convertMutsDefnBlock rt hashWordsFn st addr lc.c ms with
             | some (ds, pre) => some (emitted', ds, pre)
@@ -6169,7 +6319,7 @@ def planInterleavedLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
   | _, acc, revSteps, [] =>
     some (listReverseConstInfo acc.revPlanned, listReverseInterleavedStep revSteps)
   | emitted, acc, revSteps, addr :: rest =>
-    match isAssumedStepNode st addr with
+    match isAssumedStepNode hashWordsFn st addr with
     | true =>
       match stepAssumedAt rt hashWordsFn st emitted addr acc.trie with
       | none => none
@@ -7611,17 +7761,31 @@ def prepareCheckCircuit (validator : Nat) (payload : ByteList) : Option Prepared
                         match collectCircuitFuel rt pAsm.hasAddr false useAsmSkipHint asmSet ownedSet claimWalkFuel
                                 [.enter pTarget.addr false false] .empty st0 with
                         | none => none
-                        | some st =>
-                          match addrSetContains st.assumedSet pTarget.addr with
-                          | true => none
-                          | false =>
+                        | some st1 =>
+                          let stOpt : Option LoadedEnv :=
                             match pAsm.hasAddr with
+                            | false => some st1
+                            | true =>
+                              let (extraAdv, hasMod) :=
+                                findAssumedModeledMajorsCircuit rt st1 [pTarget.addr] .empty false
+                              match hasMod with
+                              | false => some st1
+                              | true =>
+                                collectCircuitFuel rt true false useAsmSkipHint asmSet ownedSet claimWalkFuel
+                                  [.enter pTarget.addr false false] .empty { (default : LoadedEnv) with adviceSet := extraAdv }
+                          match stOpt with
+                          | none => none
+                          | some st =>
+                            match addrSetContains st.assumedSet pTarget.addr with
+                            | true => none
                             | false =>
-                              match buildDeclsFromLoadedCircuit rt st with
-                              | none => none
-                              | some (ds, ev, preOk) =>
-                                some (.selfContained rt st [pTarget.addr] ds ev preOk)
-                            | true => some (.compositional rt st [pTarget.addr])
+                              match pAsm.hasAddr with
+                              | false =>
+                                match buildDeclsFromLoadedCircuit rt st with
+                                | none => none
+                                | some (ds, ev, preOk) =>
+                                  some (.selfContained rt st [pTarget.addr] ds ev preOk)
+                              | true => some (.compositional rt st [pTarget.addr])
 
 /-- Deterministic assumption-frontier extractor for Variant 4 (`Check`):
 returns `some (rt, st)` iff `optAsm = some _` and preparation succeeds, else `none`. -/
@@ -7708,17 +7872,31 @@ def prepareCheckEnvCircuit (validator : Nat) (payload : ByteList) : Option Prepa
                           match collectCircuitFuel rt pAsm.hasAddr pAsm.hasAddr useAsmSkipHint asmSet ownedSet claimWalkFuel
                                   (mkWorkItems pAsm.hasAddr ownedList) .empty default with
                           | none => none
-                          | some st =>
-                            match anyDigestInSet st.assumedSet ownedList with
-                            | true => none
-                            | false =>
+                          | some st1 =>
+                            let stOpt : Option LoadedEnv :=
                               match pAsm.hasAddr with
+                              | false => some st1
+                              | true =>
+                                let (extraAdv, hasMod) :=
+                                  findAssumedModeledMajorsCircuit rt st1 ownedList .empty false
+                                match hasMod with
+                                | false => some st1
+                                | true =>
+                                  collectCircuitFuel rt true true useAsmSkipHint asmSet ownedSet claimWalkFuel
+                                    (mkWorkItems true ownedList) .empty { (default : LoadedEnv) with adviceSet := extraAdv }
+                            match stOpt with
+                            | none => none
+                            | some st =>
+                              match anyDigestInSet st.assumedSet ownedList with
+                              | true => none
                               | false =>
-                                match buildDeclsFromLoadedCircuit rt st with
-                                | none => none
-                                | some (ds, ev, preOk) =>
-                                  some (.selfContained rt st ownedList ds ev preOk)
-                              | true => some (.compositional rt st ownedList)
+                                match pAsm.hasAddr with
+                                | false =>
+                                  match buildDeclsFromLoadedCircuit rt st with
+                                  | none => none
+                                  | some (ds, ev, preOk) =>
+                                    some (.selfContained rt st ownedList ds ev preOk)
+                                | true => some (.compositional rt st ownedList)
 
 /-- Deterministic assumption-frontier extractor for Variant 5 (`CheckEnv`):
 returns `some (rt, st)` iff `optAsm = some _` and preparation succeeds, else `none`. -/
@@ -8625,28 +8803,42 @@ def verifyCheckEnvWithAsmPure (store : PureStore) (hashFn : ByteList → ByteLis
                     match collectPureFuel store hashWordsFn rt hasAsm hasAsm asmSet ownedSet claimWalkFuel
                             (mkWorkItems hasAsm ownedList) .empty default with
                     | none => none
-                    | some st =>
-                      match anyDigestInSet st.assumedSet ownedList with
-                      | true => none
-                      | false =>
+                    | some st1 =>
+                      let stOpt : Option LoadedEnv :=
                         match hasAsm with
+                        | false => some st1
+                        | true =>
+                          let (extraAdv, hasMod) :=
+                            findAssumedModeledMajors rt hashWordsFn st1 ownedList .empty false
+                          match hasMod with
+                          | false => some st1
+                          | true =>
+                            collectPureFuel store hashWordsFn rt true true asmSet ownedSet claimWalkFuel
+                              (mkWorkItems true ownedList) .empty { (default : LoadedEnv) with adviceSet := extraAdv }
+                      match stOpt with
+                      | none => none
+                      | some st =>
+                        match anyDigestInSet st.assumedSet ownedList with
+                        | true => none
                         | false =>
-                          match buildDeclsFromLoaded rt hashWordsFn st with
-                          | none => none
-                          | some (ds, ev, preOk) =>
-                            match runCertifiedKernelTrie preOk ev ds with
+                          match hasAsm with
+                          | false =>
+                            match buildDeclsFromLoaded rt hashWordsFn st with
+                            | none => none
+                            | some (ds, ev, preOk) =>
+                              match runCertifiedKernelTrie preOk ev ds with
+                              | none => none
+                              | some res =>
+                                match seedsStored rt hashWordsFn st res.1.trie ownedList with
+                                | true => some res.2
+                                | false => none
+                          | true =>
+                            match runInterleaved rt hashWordsFn st with
                             | none => none
                             | some res =>
                               match seedsStored rt hashWordsFn st res.1.trie ownedList with
                               | true => some res.2
                               | false => none
-                        | true =>
-                          match runInterleaved rt hashWordsFn st with
-                          | none => none
-                          | some res =>
-                            match seedsStored rt hashWordsFn st res.1.trie ownedList with
-                            | true => some res.2
-                            | false => none
 
 /-- Pure host-testable `Eval` verification sharing 100% of `IxonWire`,
 `buildDeclsFromLoaded`, unmodified `Ix.Kernel.checkDeclsPure .verified`, `evalNfFuel`,

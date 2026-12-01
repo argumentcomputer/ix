@@ -319,6 +319,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCisCircuit
   IxCCAiur.IxVM.ClaimVerify.loadBlockCachedCircuit
   IxCCAiur.IxVM.ClaimVerify.finishAssumedRefsCircuit
+  IxCCAiur.IxVM.ClaimVerify.anyRecNotAssumed
+  IxCCAiur.IxVM.ClaimVerify.hasOwnedStandaloneRecCircuit
+  IxCCAiur.IxVM.ClaimVerify.blockPromotedToOwnedCircuit
+  IxCCAiur.IxVM.ClaimVerify.blockIsModeledAtCircuit
+  IxCCAiur.IxVM.ClaimVerify.findAssumedModeledMajorsCircuit
   IxCCAiur.IxVM.ClaimVerify.isAssumedStepNodeCircuit
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAtCircuit
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAtCircuit
@@ -1089,6 +1094,11 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedOneMutsDefnCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsDefnCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCisCircuit
+  IxCCAiur.IxVM.ClaimVerify.anyRecNotAssumed
+  IxCCAiur.IxVM.ClaimVerify.hasOwnedStandaloneRecCircuit
+  IxCCAiur.IxVM.ClaimVerify.blockPromotedToOwnedCircuit
+  IxCCAiur.IxVM.ClaimVerify.blockIsModeledAtCircuit
+  IxCCAiur.IxVM.ClaimVerify.findAssumedModeledMajorsCircuit
   IxCCAiur.IxVM.ClaimVerify.isAssumedStepNodeCircuit
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAtCircuit
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAtCircuit

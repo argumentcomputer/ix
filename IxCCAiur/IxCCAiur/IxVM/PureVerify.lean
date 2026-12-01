@@ -980,17 +980,31 @@ def prepareCheckStore (s : Store) (validator : Nat) (payload : ByteList) :
                         match collectStoreFuel s rt pAsm.hasAddr false asmSet ownedSet claimWalkFuel
                                 [.enter pTarget.addr false false] .empty st0 with
                         | none => none
-                        | some st =>
-                          match addrSetContains st.assumedSet pTarget.addr with
-                          | true => none
-                          | false =>
+                        | some st1 =>
+                          let stOpt : Option LoadedEnv :=
                             match pAsm.hasAddr with
+                            | false => some st1
+                            | true =>
+                              let (extraAdv, hasMod) :=
+                                findAssumedModeledMajors rt blake3PureWords st1 [pTarget.addr] .empty false
+                              match hasMod with
+                              | false => some st1
+                              | true =>
+                                collectStoreFuel s rt true false asmSet ownedSet claimWalkFuel
+                                  [.enter pTarget.addr false false] .empty { (default : LoadedEnv) with adviceSet := extraAdv }
+                          match stOpt with
+                          | none => none
+                          | some st =>
+                            match addrSetContains st.assumedSet pTarget.addr with
+                            | true => none
                             | false =>
-                              match buildDeclsFromLoaded rt blake3PureWords st with
-                              | none => none
-                              | some (ds, ev, preOk) =>
-                                some (.selfContained rt st [pTarget.addr] ds ev preOk)
-                            | true => some (.compositional rt st [pTarget.addr])
+                              match pAsm.hasAddr with
+                              | false =>
+                                match buildDeclsFromLoaded rt blake3PureWords st with
+                                | none => none
+                                | some (ds, ev, preOk) =>
+                                  some (.selfContained rt st [pTarget.addr] ds ev preOk)
+                              | true => some (.compositional rt st [pTarget.addr])
 
 def checkStoreFrontier (s : Store) (validator : Nat) (payload : ByteList) :
     Option (WRoleTable × LoadedEnv) :=
@@ -1069,17 +1083,31 @@ def prepareCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) :
                           match collectStoreFuel s rt pAsm.hasAddr pAsm.hasAddr asmSet ownedSet claimWalkFuel
                                   (mkWorkItems pAsm.hasAddr ownedList) .empty default with
                           | none => none
-                          | some st =>
-                            match anyDigestInSet st.assumedSet ownedList with
-                            | true => none
-                            | false =>
+                          | some st1 =>
+                            let stOpt : Option LoadedEnv :=
                               match pAsm.hasAddr with
+                              | false => some st1
+                              | true =>
+                                let (extraAdv, hasMod) :=
+                                  findAssumedModeledMajors rt blake3PureWords st1 ownedList .empty false
+                                match hasMod with
+                                | false => some st1
+                                | true =>
+                                  collectStoreFuel s rt true true asmSet ownedSet claimWalkFuel
+                                    (mkWorkItems true ownedList) .empty { (default : LoadedEnv) with adviceSet := extraAdv }
+                            match stOpt with
+                            | none => none
+                            | some st =>
+                              match anyDigestInSet st.assumedSet ownedList with
+                              | true => none
                               | false =>
-                                match buildDeclsFromLoaded rt blake3PureWords st with
-                                | none => none
-                                | some (ds, ev, preOk) =>
-                                  some (.selfContained rt st ownedList ds ev preOk)
-                              | true => some (.compositional rt st ownedList)
+                                match pAsm.hasAddr with
+                                | false =>
+                                  match buildDeclsFromLoaded rt blake3PureWords st with
+                                  | none => none
+                                  | some (ds, ev, preOk) =>
+                                    some (.selfContained rt st ownedList ds ev preOk)
+                                | true => some (.compositional rt st ownedList)
 
 def checkEnvStoreFrontier (s : Store) (validator : Nat) (payload : ByteList) :
     Option (WRoleTable × LoadedEnv) :=
