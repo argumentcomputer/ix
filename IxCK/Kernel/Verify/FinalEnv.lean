@@ -192,7 +192,7 @@ theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
             boolEqFO (if prim.str then hToBA0 || strToBASupportedIdx trie limit else false) hToBA0 &&
             boolEqFO (if prim.str then hDecEq0 || strDecEqSupportedIdx trie limit else false) hDecEq0) = true
         · rw [if_pos hsame]
-        · rw [if_neg hsame]
+        · rw [if_neg hsame]; rfl
 
 theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
