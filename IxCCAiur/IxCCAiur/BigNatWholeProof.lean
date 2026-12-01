@@ -2546,16 +2546,16 @@ private theorem bBind_step_inv {α β : Type} {m : BLowerM α} {f : α → BLowe
   | error _ => simp [h1] at h
   | ok r1 => rcases r1 with ⟨a, st1⟩; simp only [h1] at h; exact ⟨a, st1, rfl, h⟩
 
+private def isExceptOk {ε α : Type} : Except ε α → Bool
+  | .ok _ => true
+  | .error _ => false
+
+private theorem except_err_elim {ε α : Type} {x : Except ε α} {a : α}
+    (h : x = .ok a) (he : isExceptOk x = false) : False := by
+  rw [h] at he; cases he
+
 private theorem bLift_throw_elim {α : Type} {fL : {β : Type} → Except String β → BLowerM β}
     {msg : String} {st st' : BState} {r : α}
-    (h : fL (throw msg) st = .ok (r, st'))
-    (hdef : ∀ {β : Type} (e : Except String β) s, fL e s = match e with | .ok a => .ok (a, s) | .error err => .error err) :
-    False := by
-  rw [hdef] at h
-  simp [throw, throwThe, MonadExceptOf.throw] at h
-
-private theorem tLift_throw_elim_spec {α : Type} {fL : {β : Type} → Except String β → TLowerM β}
-    {msg : String} {st st' : TState} {r : α}
     (h : fL (throw msg) st = .ok (r, st'))
     (hdef : ∀ {β : Type} (e : Except String β) s, fL e s = match e with | .ok a => .ok (a, s) | .error err => .error err) :
     False := by
@@ -3047,7 +3047,7 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
           refine ⟨hle1, fun _ _ _ he => ?_⟩
           simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, he]
         | irr | «enum» _ | data _ =>
-          exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+          exact False.elim (except_err_elim hco rfl)
     | base r1 =>
       cases toR with
       | bigNat =>
@@ -3085,7 +3085,7 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
           refine ⟨hle1, fun _ _ _ he => ?_⟩
           simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, he]
         | irr | «enum» _ | data _ =>
-          exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+          exact False.elim (except_err_elim hco rfl)
       | base r2 =>
         cases r1 with
         | obj =>
@@ -3186,7 +3186,7 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
               refine ⟨hle1, fun _ _ _ he => ?_⟩
               exact isCleanNoU32_callE (isPeepholeU32Name_objToData_b d) (by simp [isCleanNoU32List, he])
             · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hco
-              exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+              exact False.elim (except_err_elim hco rfl)
           | irr | «enum» _ | obj =>
             dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
@@ -3235,7 +3235,7 @@ theorem coerceBigE_spec {cx : BigCx} {fromR toR : BigRep} {e res : Lower.Expr} {
               refine ⟨hle1, fun _ _ _ he => ?_⟩
               exact isCleanNoU32_callE (isPeepholeU32Name_dataToObj_b d) (by simp [isCleanNoU32List, he])
             · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hco
-              exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+              exact False.elim (except_err_elim hco rfl)
           | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
             dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
@@ -3255,7 +3255,7 @@ theorem tArgBigRaw_spec {vm : BVarMap} {a : Arg} {st st' : BState} {e : Lower.Ex
   | var x =>
     unfold tArgBigRaw at ha
     cases hl : vm.lookup x with
-    | none => simp only [hl] at ha; exact False.elim (bLift_throw_elim ha (fun _ _ => rfl))
+    | none => simp only [hl] at ha; exact False.elim (except_err_elim ha rfl)
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       simp only [hl, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
@@ -3379,7 +3379,7 @@ theorem tArgBigE_spec {cx : BigCx} {vm : BVarMap} {a : Arg} {target : BigRep}
             obtain ⟨rfl, rfl⟩ := ha
             exact ⟨hle1, fun _ ht _ => by simp [isBigCoreRep, isNatCoreRep] at ht⟩
           · simp only [hn, ↓reduceIte] at ha
-            exact False.elim (bLift_throw_elim ha (fun _ _ => rfl))
+            exact False.elim (except_err_elim ha rfl)
         | irr | nat _ | w8 | w16 | w32 | «enum» _ | data _ | obj => exact hFallback ha
     | str _ => exact hFallback ha
   | var _ | erased => exact hFallback ha
@@ -3435,19 +3435,19 @@ private theorem dummyOfBigRepAux_poly_spec {cx : BigCx}
          | 0 => fLift (throw s!"dummy: data {d} exceeded depth")
          | fuel' + 1 => do
            let some D := cx.fast.datasArr[d]? | fLift (throw s!"dummy: missing data {d}")
-           let indexed := D.ctors.zipIdx
+           let indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
            let basePick :=
-             indexed.find? (fun ((_, (fl : List Shape)), _) =>
+             indexed.find? (fun ((_, fl), _) =>
                fl.all fun s => match cx.fast.repOf s with | .data _ => false | _ => true)
              |>.orElse fun _ =>
-               indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s => cx.fast.repOf s != .data d)
+               indexed.find? (fun ((_, fl), _) => fl.all fun s => cx.fast.repOf s != Rep.data d)
            let some ((k, fl), ci) := basePick
              | fLift (throw s!"dummy: data {d} has no base constructor")
            let some (idx, e) := cx.fast.ctorEntry? cx.base.P k | fLift (throw "dummy: missing data ctor")
            let args ← fl.zipIdx.mapM fun (s, fi) => do
              let fr := cx.dataFieldRep d ci fi s
              let dv ← fDummy fuel' cx fr
-             return if cx.dataFieldNeedsPtr d fr then (Lower.Expr.store dv) else dv
+             return if cx.dataFieldNeedsPtr d fr then (Aiur.Generic.Expr.store dv) else dv
            let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
            return if cx.isPtrData d then .store node else node
        | .base .obj => do fMark fun d => { d with needObj := true }; pure erasedE) st) :
@@ -3562,13 +3562,12 @@ private theorem dummyOfBigRepAux_poly_spec {cx : BigCx}
         | none => simp only [hD] at h; exact False.elim (bLift_throw_elim h hLift)
         | some D =>
           simp only [hD] at h
-          dsimp only at h
-          set indexed := D.ctors.zipIdx
+          set indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
           set basePick :=
-            indexed.find? (fun ((_, (fl : List Shape)), _) =>
+            indexed.find? (fun ((_, fl), _) =>
               fl.all fun s => match cx.fast.repOf s with | .data _ => false | _ => true)
             |>.orElse fun _ =>
-              indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s => cx.fast.repOf s != .data d)
+              indexed.find? (fun ((_, fl), _) => fl.all fun s => cx.fast.repOf s != Rep.data d)
           cases hbp : basePick with
           | none => simp only [hbp] at h; exact False.elim (bLift_throw_elim h hLift)
           | some p =>
@@ -3669,7 +3668,7 @@ private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as 
   · unfold TypedLower.tPrimE at hprim
     dsimp only at hprim
     rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
     · have hNonNat : ∀ (a0 : Arg),
           (do let (ea, ra) ← TypedLower.tArgRaw cx vm a0
               let xa ← TypedLower.coerceE cx ra (.nat natLimit) ea
@@ -3719,13 +3718,13 @@ private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as 
         | str s => exact hNonNat (.lit (.str s)) hprim
       | var x => exact hNonNat (.var x) hprim
       | erased => exact hNonNat .erased hprim
-    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   all_goals
     unfold TypedLower.tPrimE at hprim
     dsimp only at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · simp only [bind, StateT.bind, Except.bind] at hprim
       cases h1 : TypedLower.tArgE cx vm a .w8 st with
       | error _ => simp [h1] at hprim
@@ -3744,7 +3743,7 @@ private theorem tPrimE_w8_spec {cx : TCx} {vm : TVarMap} {wop : Src.WordOp} {as 
           apply hcl3 rfl ht hd
           simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name,
             hcl1 hvm rfl hd, hcl2 hvm rfl hd]
-    · exact False.elim (tLift_throw_elim_spec hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
 
 private theorem wrapBigBool_poly_spec {cx : BigCx}
     (fWrap : BigCx → Lower.Expr → BigRep → BLowerM Lower.Expr)
@@ -3834,14 +3833,14 @@ private theorem withUnboxedWordArgs_w8_false_spec {cx : BigCx}
     (h0 : fGo vm0 rev0 as0 s0 = .ok (e0, s1)) : False := by
   induction as0 generalizing vm0 rev0 s0 e0 s1 with
   | nil =>
-    rw [hN] at h0; exact hk _ _ _ _ _ (by simp; omega) h0
+    rw [hN] at h0; exact hk _ _ _ _ _ (by simp only [List.length_reverse, List.length_nil] at hlen ⊢; omega) h0
   | cons a tl ih =>
     rw [hC] at h0
     cases a with
-    | lit _ | erased => exact ih _ _ _ _ _ (by simp; omega) h0
+    | lit _ | erased => exact ih _ _ _ _ _ (by simp only [List.length_cons] at hlen ⊢; omega) h0
     | var x =>
       cases hl : vm0.lookup x with
-      | none => simp only [hl] at h0; exact ih _ _ _ _ _ (by simp; omega) h0
+      | none => simp only [hl] at h0; exact ih _ _ _ _ _ (by simp only [List.length_cons] at hlen ⊢; omega) h0
       | some nr =>
         rcases nr with ⟨nx, rx⟩
         cases rx with
@@ -3850,7 +3849,7 @@ private theorem withUnboxedWordArgs_w8_false_spec {cx : BigCx}
           obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
           obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
           obtain ⟨_, _, hb0, _⟩ := bBind_step_inv h0
-          exact ih _ _ _ _ _ (by simp; omega) hb0
+          exact ih _ _ _ _ _ (by simp only [List.length_cons] at hlen ⊢; omega) hb0
         | base rb =>
           cases rb with
           | obj =>
@@ -3858,9 +3857,9 @@ private theorem withUnboxedWordArgs_w8_false_spec {cx : BigCx}
             obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
             obtain ⟨_, _, _, h0⟩ := bBind_step_inv h0
             obtain ⟨_, _, hb0, _⟩ := bBind_step_inv h0
-            exact ih _ _ _ _ _ (by simp; omega) hb0
+            exact ih _ _ _ _ _ (by simp only [List.length_cons] at hlen ⊢; omega) hb0
           | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ =>
-            simp only [hl] at h0; exact ih _ _ _ _ _ (by simp; omega) h0
+            simp only [hl] at h0; exact ih _ _ _ _ _ (by simp only [List.length_cons] at hlen ⊢; omega) h0
 
 private theorem withUnboxedWordArgs_w8_spec {cx : BigCx} {target : BigRep}
     (as0 : List Arg) (vm0 : BVarMap) (rev0 : List Arg) (s0 : BState)
@@ -4004,6 +4003,127 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
       BStateLe s0 s1 := fun hf hd hle => by
     rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf)
     exact hle
+  have hBigArg1 : ∀ {fn : String} {a0 : Arg} {s1 : BState},
+      (tArgBigE cx vm a0 .bigNat >>= fun xa =>
+        pure (callE fn [xa]) >>= fun r0 =>
+        coerceBigE cx .bigNat target r0) s1 = .ok (res, st') →
+      isPeepholeU32Name fn = false →
+      BStateLe s1 st' ∧
+      ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+       datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+       isCleanNoU32 res = true) := by
+    intro fn a0 s1 hp hfn
+    obtain ⟨xa, s2, hxa, hp⟩ := bBind_step_inv hp
+    obtain ⟨r0, s3, hr0, hco⟩ := bBind_step_inv hp
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr0
+    obtain ⟨rfl, rfl⟩ := hr0
+    obtain ⟨hleA, hclA⟩ := tArgBigE_spec hxa
+    obtain ⟨hleC, hclC⟩ := coerceBigE_spec hco
+    exact ⟨hleA.trans hleC, fun hvm ht hd =>
+      hclC rfl ht hd (isCleanNoU32_callE hfn (by simp [isCleanNoU32List, hclA hvm rfl hd]))⟩
+  have hBigArg2 : ∀ {fn : String} {a0 b0 : Arg} {s1 : BState},
+      (tArgBigE cx vm a0 .bigNat >>= fun xa =>
+        tArgBigE cx vm b0 .bigNat >>= fun xb =>
+        pure (callE fn [xa, xb]) >>= fun r0 =>
+        coerceBigE cx .bigNat target r0) s1 = .ok (res, st') →
+      isPeepholeU32Name fn = false →
+      BStateLe s1 st' ∧
+      ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+       datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+       isCleanNoU32 res = true) := by
+    intro fn a0 b0 s1 hp hfn
+    obtain ⟨xa, s2, hxa, hp⟩ := bBind_step_inv hp
+    obtain ⟨xb, s3, hxb, hp⟩ := bBind_step_inv hp
+    obtain ⟨r0, s4, hr0, hco⟩ := bBind_step_inv hp
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr0
+    obtain ⟨rfl, rfl⟩ := hr0
+    obtain ⟨hleA, hclA⟩ := tArgBigE_spec hxa
+    obtain ⟨hleB, hclB⟩ := tArgBigE_spec hxb
+    obtain ⟨hleC, hclC⟩ := coerceBigE_spec hco
+    exact ⟨(hleA.trans hleB).trans hleC, fun hvm ht hd =>
+      hclC rfl ht hd (isCleanNoU32_callE hfn (by simp [isCleanNoU32List, hclA hvm rfl hd, hclB hvm rfl hd]))⟩
+  have hObj1 : ∀ {fn : String} {a0 b0 : Arg} {fK2O fO2K : BLowerM Unit}
+      {fM : (BState → BState) → BLowerM Unit} {u : BState → BState},
+      (fK2O >>= fun _ => fO2K >>= fun _ =>
+        tArgBigE cx vm a0 (.base .obj) >>= fun xa =>
+        tArgBigE cx vm b0 (.base .obj) >>= fun xb =>
+        fM u >>= fun _ =>
+        pure fn >>= fun fnName =>
+        coerceBigE cx (.base .obj) target (callE fnName [xa, xb])) st = .ok (res, st') →
+      isPeepholeU32Name fn = false →
+      (∀ s, fK2O s = .ok ((), { s with
+        needBigNat := true, needKlimbsToObj := true,
+        base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
+      (∀ s, fO2K s = .ok ((), { s with
+        needBigNat := true, needObjToKlimbs := true,
+        base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
+      (∀ u' s, fM u' s = .ok ((), u' s)) →
+      (∀ s, BStateLe s (u s)) →
+      BStateLe st st' ∧
+      ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+       datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+       isCleanNoU32 res = true) := by
+    intro fn a0 b0 fK2O fO2K fM u hp hfn hK hO hS hu
+    obtain ⟨_, s1, h1, hp⟩ := bBind_step_inv hp
+    obtain ⟨_, s2, h2, hp⟩ := bBind_step_inv hp
+    obtain ⟨xa, s3, hxa, hp⟩ := bBind_step_inv hp
+    obtain ⟨xb, s4, hxb, hp⟩ := bBind_step_inv hp
+    obtain ⟨_, s5, hm, hp⟩ := bBind_step_inv hp
+    obtain ⟨fnNm, s6, hfn0, hco⟩ := bBind_step_inv hp
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn0
+    obtain ⟨rfl, rfl⟩ := hfn0
+    have hle1 := hMarkK2OLe h1 hK
+    have hle2 := hMarkO2KLe h2 hO
+    obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxa
+    obtain ⟨hle4, hcl4⟩ := tArgBigE_spec hxb
+    have hle5 := hMarkStLe hm hS (hu s4)
+    obtain ⟨hle6, hcl6⟩ := coerceBigE_spec hco
+    exact ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6, fun hvm ht hd =>
+      hcl6 rfl ht hd (isCleanNoU32_callE hfn (by simp [isCleanNoU32List, hcl3 hvm rfl hd, hcl4 hvm rfl hd]))⟩
+  have hObj2 : ∀ {fn : String} {a0 b0 : Arg} {fK2O fO2K : BLowerM Unit}
+      {fD : (Demand → Demand) → BLowerM Unit} {ud : Demand → Demand}
+      {fM : (BState → BState) → BLowerM Unit} {u : BState → BState},
+      (fK2O >>= fun _ => fO2K >>= fun _ =>
+        tArgBigE cx vm a0 (.base .obj) >>= fun xa =>
+        tArgBigE cx vm b0 (.base .obj) >>= fun xb =>
+        fD ud >>= fun _ =>
+        fM u >>= fun _ =>
+        pure fn >>= fun fnName =>
+        coerceBigE cx (.base .obj) target (callE fnName [xa, xb])) st = .ok (res, st') →
+      isPeepholeU32Name fn = false →
+      (∀ s, fK2O s = .ok ((), { s with
+        needBigNat := true, needKlimbsToObj := true,
+        base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
+      (∀ s, fO2K s = .ok ((), { s with
+        needBigNat := true, needObjToKlimbs := true,
+        base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
+      (∀ u' s, fD u' s = .ok ((), { s with base := { s.base with demand := u' s.base.demand } })) →
+      (∀ d, DemandLe d (ud d)) →
+      (∀ u' s, fM u' s = .ok ((), u' s)) →
+      (∀ s, BStateLe s (u s)) →
+      BStateLe st st' ∧
+      ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+       datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+       isCleanNoU32 res = true) := by
+    intro fn a0 b0 fK2O fO2K fD ud fM u hp hfn hK hO hD hud hS hu
+    obtain ⟨_, s1, h1, hp⟩ := bBind_step_inv hp
+    obtain ⟨_, s2, h2, hp⟩ := bBind_step_inv hp
+    obtain ⟨xa, s3, hxa, hp⟩ := bBind_step_inv hp
+    obtain ⟨xb, s4, hxb, hp⟩ := bBind_step_inv hp
+    obtain ⟨_, s5, hm1, hp⟩ := bBind_step_inv hp
+    obtain ⟨_, s6, hm2, hp⟩ := bBind_step_inv hp
+    obtain ⟨fnNm, s7, hfn0, hco⟩ := bBind_step_inv hp
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn0
+    obtain ⟨rfl, rfl⟩ := hfn0
+    have hle1 := hMarkK2OLe h1 hK
+    have hle2 := hMarkO2KLe h2 hO
+    obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxa
+    obtain ⟨hle4, hcl4⟩ := tArgBigE_spec hxb
+    have hle5 := hMarkDemLe hm1 hD (hud s4.base.demand)
+    have hle6 := hMarkStLe hm2 hS (hu s5)
+    obtain ⟨hle7, hcl7⟩ := coerceBigE_spec hco
+    exact ⟨(((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6).trans hle7, fun hvm ht hd =>
+      hcl7 rfl ht hd (isCleanNoU32_callE hfn (by simp [isCleanNoU32List, hcl3 hvm rfl hd, hcl4 hvm rfl hd]))⟩
   cases op with
   | arr _ => simp [bigAllowedPrim] at hallow
   | natPred =>
@@ -4011,7 +4131,7 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
     dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+      · exact False.elim (except_err_elim hprim rfl)
       · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
         obtain ⟨xa, s2, h2, hco⟩ := bBind_step_inv hprim
         have hle1 := hMarkBigLe h1 (fun _ => rfl)
@@ -4019,10 +4139,10 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
         obtain ⟨hle3, hcl3⟩ := coerceBigE_spec hco
         refine ⟨(hle1.trans hle2).trans hle3, fun hvm ht hd => ?_⟩
         exact hcl3 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl2 hvm rfl hd])
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+      · exact False.elim (except_err_elim hprim rfl)
     · split at hprim
       · rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
           obtain ⟨_, s2, h2, hprim⟩ := bBind_step_inv hprim
           obtain ⟨xa, s3, h3, hco⟩ := bBind_step_inv hprim
@@ -4033,121 +4153,213 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
           obtain ⟨hle4, hcl4⟩ := coerceBigE_spec hco
           refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hd => ?_⟩
           exact hcl4 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl3 hvm rfl hd])
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
       · cases target with
-        | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
         | base tr =>
           dsimp only at hprim
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-          obtain ⟨hle, hcl⟩ := tPrimE_spec (by rfl) hm
-          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl (hvmBaseCore hvm) ht hd⟩
-  | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd
-  | natLand | natLor | natXor | natShl | natShr =>
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
+  | natAdd =>
     unfold tPrimBigE at hprim
     dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+      · exact False.elim (except_err_elim hprim rfl)
+      · exact False.elim (except_err_elim hprim rfl)
       · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
         have hle1 := hMarkBigLe h1 (fun _ => rfl)
-        obtain ⟨res0, s2, h2, hco⟩ := bBind_step_inv hprim
-        obtain ⟨hle3, hcl3⟩ := coerceBigE_spec hco
-        have hres0 : BStateLe s1 s2 ∧
-            ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) →
+        have hrest : BStateLe s1 st' ∧
+            ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
              datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
-             isCleanNoU32 res0 = true) := by
-          dsimp only at h2
-          split at h2
-          · obtain ⟨xa, s2', hxa, h2⟩ := bBind_step_inv h2
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
-            obtain ⟨rfl, rfl⟩ := h2
-            obtain ⟨hleA, hclA⟩ := tArgBigE_spec hxa
-            exact ⟨hleA, fun hvm hd => by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hclA hvm rfl hd]⟩
-          · obtain ⟨xb, s2', hxb, h2⟩ := bBind_step_inv h2
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
-            obtain ⟨rfl, rfl⟩ := h2
-            obtain ⟨hleB, hclB⟩ := tArgBigE_spec hxb
-            exact ⟨hleB, fun hvm hd => by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hclB hvm rfl hd]⟩
-          · obtain ⟨xa, s2', hxa, h2⟩ := bBind_step_inv h2
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
-            obtain ⟨rfl, rfl⟩ := h2
-            obtain ⟨hleA, hclA⟩ := tArgBigE_spec hxa
-            exact ⟨hleA, fun hvm hd => by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hclA hvm rfl hd]⟩
-          · obtain ⟨xa, sm, hxa, h2⟩ := bBind_step_inv h2
-            obtain ⟨xb, sm2, hxb, h2⟩ := bBind_step_inv h2
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
-            obtain ⟨rfl, rfl⟩ := h2
-            obtain ⟨hleA, hclA⟩ := tArgBigE_spec hxa
-            obtain ⟨hleB, hclB⟩ := tArgBigE_spec hxb
-            refine ⟨hleA.trans hleB, fun hvm hd => ?_⟩
-            apply isCleanNoU32_callE
-            · split <;> rfl
-            · simp [isCleanNoU32List, hclA hvm rfl hd, hclB hvm rfl hd]
-        exact ⟨(hle1.trans hres0.1).trans hle3, fun hvm ht hd => hcl3 rfl ht hd (hres0.2 hvm hd)⟩
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+             isCleanNoU32 res = true) := by
+          have hNotB1 : ∀ (a0 b0 : Arg),
+              (match a0 with
+               | .lit (.nat 1) => tArgBigE cx vm b0 .bigNat >>= fun xb => pure (callE "KernelPrim::klimbs_succ" [xb]) >>= fun r0 => coerceBigE cx .bigNat target r0
+               | _ => tArgBigE cx vm a0 .bigNat >>= fun xa => tArgBigE cx vm b0 .bigNat >>= fun xb =>
+                 pure (callE "KernelPrim::klimbs_add" [xa, xb]) >>= fun r0 => coerceBigE cx .bigNat target r0) s1 = .ok (res, st') →
+              BStateLe s1 st' ∧
+              ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+               datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+               isCleanNoU32 res = true) := by
+            intro a0 b0 hp0
+            cases a0 with
+            | var _ | erased => exact hBigArg2 hp0 rfl
+            | lit la => cases la with
+              | str _ => exact hBigArg2 hp0 rfl
+              | nat na => cases na with
+                | zero => exact hBigArg2 hp0 rfl
+                | succ ma => cases ma with
+                  | zero => exact hBigArg1 hp0 rfl
+                  | succ _ => exact hBigArg2 hp0 rfl
+          cases b with
+          | var x => exact hNotB1 a (.var x) hprim
+          | erased => exact hNotB1 a .erased hprim
+          | lit lb => cases lb with
+            | str s => exact hNotB1 a (.lit (.str s)) hprim
+            | nat nb => cases nb with
+              | zero => exact hNotB1 a (.lit (.nat 0)) hprim
+              | succ mb => cases mb with
+                | zero => exact hBigArg1 hprim rfl
+                | succ k => exact hNotB1 a (.lit (.nat (k + 2))) hprim
+        exact ⟨hle1.trans hrest.1, hrest.2⟩
+      · exact False.elim (except_err_elim hprim rfl)
     · split at hprim
       · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
-        · dsimp only at hprim
-          split at hprim
-          · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
-            obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
-            obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
-            exact ⟨hle1.trans hle2, fun hvm ht hd => hcl2 rfl ht hd (hcl1 hvm rfl hd)⟩
-          · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-            obtain ⟨_, s2, h2, hprim⟩ := bBind_step_inv hprim
-            obtain ⟨xa, s3, hxa, hco⟩ := bBind_step_inv hprim
-            have hle1 := hMarkK2OLe h1 (fun _ => rfl)
-            have hle2 := hMarkStLe h2 (fun _ _ => rfl)
-              ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩
-            obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxa
-            obtain ⟨hle4, hcl4⟩ := coerceBigE_spec hco
-            exact ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hd =>
-              hcl4 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl3 hvm rfl hd])⟩
-          · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
-            obtain ⟨_, s2, h2, hprim⟩ := bBind_step_inv hprim
-            obtain ⟨xa, s3, hxa, hprim⟩ := bBind_step_inv hprim
-            obtain ⟨xb, s4, hxb, hprim⟩ := bBind_step_inv hprim
-            obtain ⟨fnNm, s5, hfn, hco⟩ := bBind_step_inv hprim
-            have hle1 := hMarkK2OLe h1 (fun _ => rfl)
-            have hle2 := hMarkO2KLe h2 (fun _ => rfl)
-            obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxa
-            obtain ⟨hle4, hcl4⟩ := tArgBigE_spec hxb
-            obtain ⟨hle6, hcl6⟩ := coerceBigE_spec hco
-            have hfnSpec : BStateLe s4 s5 ∧ isPeepholeU32Name fnNm = false := by
-              dsimp only at hfn
-              first
-              | (obtain ⟨_, s4', hm1, hfn⟩ := bBind_step_inv hfn
-                 obtain ⟨_, s4'', hm2, hfn⟩ := bBind_step_inv hfn
-                 simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-                 obtain ⟨rfl, rfl⟩ := hfn
-                 exact ⟨(hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))).trans
-                   (hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩), rfl⟩)
-              | (obtain ⟨_, s4', hm, hfn⟩ := bBind_step_inv hfn
-                 simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-                 obtain ⟨rfl, rfl⟩ := hfn
-                 exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩)
-            refine ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hfnSpec.1).trans hle6,
-              fun hvm ht hd => ?_⟩
-            exact hcl6 rfl ht hd (isCleanNoU32_callE hfnSpec.2
-              (by simp [isCleanNoU32List, hcl3 hvm rfl hd, hcl4 hvm rfl hd]))
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact hObj1 hprim rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
+            (fun _ => ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩)
+        · exact False.elim (except_err_elim hprim rfl)
       · cases target with
-        | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
         | base tr =>
           dsimp only at hprim
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-          obtain ⟨hle, hcl⟩ := tPrimE_spec (by rfl) hm
-          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl (hvmBaseCore hvm) ht hd⟩
-  | natBeq | natBle | natBlt =>
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
+  | natSub =>
     unfold tPrimBigE at hprim
     dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+      · exact False.elim (except_err_elim hprim rfl)
+      · exact False.elim (except_err_elim hprim rfl)
+      · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
+        have hle1 := hMarkBigLe h1 (fun _ => rfl)
+        have hrest : BStateLe s1 st' ∧
+            ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+             datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+             isCleanNoU32 res = true) := by
+          cases b with
+          | var _ | erased => exact hBigArg2 hprim rfl
+          | lit lb => cases lb with
+            | str _ => exact hBigArg2 hprim rfl
+            | nat nb => cases nb with
+              | zero => exact hBigArg2 hprim rfl
+              | succ mb => cases mb with
+                | zero => exact hBigArg1 hprim rfl
+                | succ _ => exact hBigArg2 hprim rfl
+        exact ⟨hle1.trans hrest.1, hrest.2⟩
+      · exact False.elim (except_err_elim hprim rfl)
+    · split at hprim
+      · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
+        · have hSubObjGen : ∀ (b0 : Arg),
+              ((fun (s : BState) => .ok ((), { s with
+                  needBigNat := true, needKlimbsToObj := true,
+                  base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) >>= fun _ =>
+                (fun (s : BState) => .ok ((), { s with
+                  needBigNat := true, needObjToKlimbs := true,
+                  base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) >>= fun _ =>
+                tArgBigE cx vm a (.base .obj) >>= fun xa =>
+                tArgBigE cx vm b0 (.base .obj) >>= fun xb =>
+                (fun (s : BState) => .ok ((), { s with base := { s.base with demand := { s.base.demand with needSubBorrow56 := true } } })) >>= fun _ =>
+                (fun (s : BState) => .ok ((), { s with needObjNatSub := true })) >>= fun _ =>
+                pure "obj_nat_sub" >>= fun fnName =>
+                coerceBigE cx (.base .obj) target (callE fnName [xa, xb])) st = .ok (res, st') →
+              BStateLe st st' ∧
+              ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
+               datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
+               isCleanNoU32 res = true) := fun _ hp =>
+            hObj2 (fD := fun u s => .ok ((), { s with base := { s.base with demand := u s.base.demand } }))
+              (fM := fun u s => .ok ((), u s)) hp rfl (fun _ => rfl) (fun _ => rfl)
+              (fun _ _ => rfl) (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+              (fun _ _ => rfl) (fun _ => ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩)
+          cases b with
+          | var x => exact hSubObjGen (.var x) hprim
+          | erased => exact hSubObjGen .erased hprim
+          | lit lb => cases lb with
+            | str s => exact hSubObjGen (.lit (.str s)) hprim
+            | nat nb => cases nb with
+              | zero =>
+                obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
+                obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
+                obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
+                exact ⟨hle1.trans hle2, fun hvm ht hd => hcl2 rfl ht hd (hcl1 hvm rfl hd)⟩
+              | succ mb => cases mb with
+                | zero =>
+                  obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
+                  obtain ⟨_, s2, h2, hprim⟩ := bBind_step_inv hprim
+                  obtain ⟨xa, s3, hxa, hco⟩ := bBind_step_inv hprim
+                  have hle1 := hMarkK2OLe h1 (fun _ => rfl)
+                  have hle2 := hMarkStLe h2 (fun _ _ => rfl)
+                    ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩
+                  obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxa
+                  obtain ⟨hle4, hcl4⟩ := coerceBigE_spec hco
+                  exact ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm ht hd =>
+                    hcl4 rfl ht hd (by simp [callE, isCleanNoU32, isCleanNoU32List, isPeepholeU32Name, hcl3 hvm rfl hd])⟩
+                | succ k => exact hSubObjGen (.lit (.nat (k + 2))) hprim
+        · exact False.elim (except_err_elim hprim rfl)
+      · cases target with
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
+        | base tr =>
+          dsimp only at hprim
+          obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
+  | natLand | natLor | natXor =>
+    unfold tPrimBigE at hprim
+    dsimp only at hprim
+    split at hprim
+    · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+      · exact False.elim (except_err_elim hprim rfl)
+      · exact False.elim (except_err_elim hprim rfl)
+      · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
+        have hle1 := hMarkBigLe h1 (fun _ => rfl)
+        obtain ⟨hle2, hcl2⟩ := hBigArg2 hprim rfl
+        exact ⟨hle1.trans hle2, hcl2⟩
+      · exact False.elim (except_err_elim hprim rfl)
+    · split at hprim
+      · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact hObj1 hprim rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
+            (fun _ => ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩)
+        · exact False.elim (except_err_elim hprim rfl)
+      · cases target with
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
+        | base tr =>
+          dsimp only at hprim
+          obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
+  | natMul | natDiv | natMod | natPow | natGcd | natShl | natShr =>
+    unfold tPrimBigE at hprim
+    dsimp only at hprim
+    split at hprim
+    · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+      · exact False.elim (except_err_elim hprim rfl)
+      · exact False.elim (except_err_elim hprim rfl)
+      · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
+        have hle1 := hMarkBigLe h1 (fun _ => rfl)
+        obtain ⟨hle2, hcl2⟩ := hBigArg2 hprim rfl
+        exact ⟨hle1.trans hle2, hcl2⟩
+      · exact False.elim (except_err_elim hprim rfl)
+    · split at hprim
+      · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact hObj2 hprim rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
+            (fun _ => by constructor <;> first | exact id | (intro _; rfl)) (fun _ _ => rfl)
+            (fun _ => ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩)
+        · exact False.elim (except_err_elim hprim rfl)
+      · cases target with
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
+        | base tr =>
+          dsimp only at hprim
+          obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
+  | natBeq =>
+    unfold tPrimBigE at hprim
+    dsimp only at hprim
+    split at hprim
+    · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+      · exact False.elim (except_err_elim hprim rfl)
+      · exact False.elim (except_err_elim hprim rfl)
       · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
         obtain ⟨xa, s2, hxa, hprim⟩ := bBind_step_inv hprim
         obtain ⟨xb, s3, hxb, hwrap⟩ := bBind_step_inv hprim
@@ -4156,48 +4368,83 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
         obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxb
         obtain ⟨hle4, hcl4⟩ := wrapBigBool_poly_spec _ _ _ (fun _ _ => rfl) (fun _ _ => rfl)
           (fun _ _ _ => rfl) hwrap
-        refine ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm _ hd => ?_⟩
-        apply hcl4
-        apply isCleanNoU32_callE
-        · rfl
-        · simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        exact ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm _ hd =>
+          hcl4 (isCleanNoU32_callE rfl (by simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]))⟩
+      · exact False.elim (except_err_elim hprim rfl)
     · split at hprim
       · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
           obtain ⟨xa, s2, hxa, hprim⟩ := bBind_step_inv hprim
           obtain ⟨xb, s3, hxb, hprim⟩ := bBind_step_inv hprim
-          obtain ⟨fnNm, s4, hfn, hwrap⟩ := bBind_step_inv hprim
+          obtain ⟨_, s4, hm, hprim⟩ := bBind_step_inv hprim
+          obtain ⟨fnNm, s5, hfn, hwrap⟩ := bBind_step_inv hprim
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+          obtain ⟨rfl, rfl⟩ := hfn
           have hle1 := hMarkO2KLe h1 (fun _ => rfl)
           obtain ⟨hle2, hcl2⟩ := tArgBigE_spec hxa
           obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxb
+          have hle4 := hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩
           obtain ⟨hle5, hcl5⟩ := wrapBigBool_poly_spec _ _ _ (fun _ _ => rfl) (fun _ _ => rfl)
             (fun _ _ _ => rfl) hwrap
-          have hfnSpec : BStateLe s3 s4 ∧ isPeepholeU32Name fnNm = false := by
-            dsimp only at hfn
-            first
-            | (obtain ⟨_, s3', hm1, hfn⟩ := bBind_step_inv hfn
-               obtain ⟨_, s3'', hm2, hfn⟩ := bBind_step_inv hfn
-               simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-               obtain ⟨rfl, rfl⟩ := hfn
-               exact ⟨(hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))).trans
-                 (hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩), rfl⟩)
-            | (obtain ⟨_, s3', hm, hfn⟩ := bBind_step_inv hfn
-               simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
-               obtain ⟨rfl, rfl⟩ := hfn
-               exact ⟨hMarkStLe hm (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩, rfl⟩)
-          refine ⟨(((hle1.trans hle2).trans hle3).trans hfnSpec.1).trans hle5, fun hvm _ hd => ?_⟩
-          exact hcl5 (isCleanNoU32_callE hfnSpec.2 (by simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]))
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+          exact ⟨(((hle1.trans hle2).trans hle3).trans hle4).trans hle5, fun hvm _ hd =>
+            hcl5 (isCleanNoU32_callE rfl (by simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]))⟩
+        · exact False.elim (except_err_elim hprim rfl)
       · cases target with
-        | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
         | base tr =>
           dsimp only at hprim
           obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-          obtain ⟨hle, hcl⟩ := tPrimE_spec (by rfl) hm
-          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl (hvmBaseCore hvm) ht hd⟩
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
+  | natBle | natBlt =>
+    unfold tPrimBigE at hprim
+    dsimp only at hprim
+    split at hprim
+    · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+      · exact False.elim (except_err_elim hprim rfl)
+      · exact False.elim (except_err_elim hprim rfl)
+      · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
+        obtain ⟨xa, s2, hxa, hprim⟩ := bBind_step_inv hprim
+        obtain ⟨xb, s3, hxb, hwrap⟩ := bBind_step_inv hprim
+        have hle1 := hMarkBigLe h1 (fun _ => rfl)
+        obtain ⟨hle2, hcl2⟩ := tArgBigE_spec hxa
+        obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxb
+        obtain ⟨hle4, hcl4⟩ := wrapBigBool_poly_spec _ _ _ (fun _ _ => rfl) (fun _ _ => rfl)
+          (fun _ _ _ => rfl) hwrap
+        exact ⟨((hle1.trans hle2).trans hle3).trans hle4, fun hvm _ hd =>
+          hcl4 (isCleanNoU32_callE rfl (by simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]))⟩
+      · exact False.elim (except_err_elim hprim rfl)
+    · split at hprim
+      · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
+        · obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
+          obtain ⟨xa, s2, hxa, hprim⟩ := bBind_step_inv hprim
+          obtain ⟨xb, s3, hxb, hprim⟩ := bBind_step_inv hprim
+          obtain ⟨_, s4, hm1, hprim⟩ := bBind_step_inv hprim
+          obtain ⟨_, s5, hm2, hprim⟩ := bBind_step_inv hprim
+          obtain ⟨fnNm, s6, hfn, hwrap⟩ := bBind_step_inv hprim
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfn
+          obtain ⟨rfl, rfl⟩ := hfn
+          have hle1 := hMarkO2KLe h1 (fun _ => rfl)
+          obtain ⟨hle2, hcl2⟩ := tArgBigE_spec hxa
+          obtain ⟨hle3, hcl3⟩ := tArgBigE_spec hxb
+          have hle4 := hMarkDemLe hm1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))
+          have hle5 := hMarkStLe hm2 (fun _ _ => rfl) ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩
+          obtain ⟨hle6, hcl6⟩ := wrapBigBool_poly_spec _ _ _ (fun _ _ => rfl) (fun _ _ => rfl)
+            (fun _ _ _ => rfl) hwrap
+          exact ⟨((((hle1.trans hle2).trans hle3).trans hle4).trans hle5).trans hle6, fun hvm _ hd =>
+            hcl6 (isCleanNoU32_callE rfl (by simp [isCleanNoU32List, hcl2 hvm rfl hd, hcl3 hvm rfl hd]))⟩
+        · exact False.elim (except_err_elim hprim rfl)
+      · cases target with
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
+        | base tr =>
+          dsimp only at hprim
+          obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
+          obtain ⟨hle, hcl⟩ := tPrimE_spec hm
+          exact ⟨⟨hle, BFlagsLe.withBase _ _⟩, fun hvm ht hd => hcl rfl (hvmBaseCore hvm) ht hd⟩
   | word w wop =>
     cases w with
     | w16 | w32 | w64 => simp [bigAllowedPrim] at hallow
@@ -4220,12 +4467,12 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
                 obtain ⟨e0, s1, h1, _⟩ := bBind_step_inv hf
                 obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
                 unfold TypedLower.tPrimE at hm; dsimp only at hm
-                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+                exact except_err_elim hm rfl
               exact hFalse _ hprim (fun _ _ => rfl))
           · obtain ⟨e0, s1, h1, _⟩ := bBind_step_inv hprim
             obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
             unfold TypedLower.tPrimE at hm; dsimp only at hm
-            exact False.elim (tLift_throw_elim_spec hm (fun _ _ => rfl))
+            exact False.elim (except_err_elim hm rfl)
         · have hOfNatNonLit : ∀ (a0 : Arg),
               (if isBigArgPub vm a0 then
                 (fun (s : BState) => .ok ((), { s with
@@ -4330,7 +4577,7 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
             · simp at hlen
             · simp at hlen
             · unfold TypedLower.tPrimE at hm; dsimp only at hm
-              exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+              exact except_err_elim hm rfl
           dsimp only at hprim
           exact False.elim (by
             split at hprim
@@ -4364,10 +4611,10 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
                 h0 (fun _ _ => rfl)
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
               · unfold TypedLower.tPrimE at hm; dsimp only at hm
-                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+                exact except_err_elim hm rfl
               · simp at hne
               · unfold TypedLower.tPrimE at hm; dsimp only at hm
-                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+                exact except_err_elim hm rfl
           dsimp only at hprim
           exact False.elim (by
             split at hprim
@@ -4393,7 +4640,7 @@ theorem tPrimBigE_spec {cx : BigCx} {vm : BVarMap} {op : Prim} {as : List Arg}
               · simp at hlen
               · simp at hlen
               · unfold TypedLower.tPrimE at hm; dsimp only at hm
-                exact tLift_throw_elim_spec hm (fun _ _ => rfl)
+                exact except_err_elim hm rfl
           dsimp only at hprim
           exact False.elim (by
             split at hprim
@@ -4571,12 +4818,12 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
              match cx.fast.datasArr[d]? with
              | none => .error s!"dummy: missing data {d}"
              | some D =>
-               let indexed := D.ctors.zipIdx
+               let indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
                let basePick :=
-                 indexed.find? (fun ((_, (fl : List Shape)), _) =>
+                 indexed.find? (fun ((_, fl), _) =>
                    fl.all fun s0 => match cx.fast.repOf s0 with | .data _ => false | _ => true)
                  |>.orElse fun _ =>
-                   indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s0 => cx.fast.repOf s0 != .data d)
+                   indexed.find? (fun ((_, fl), _) => fl.all fun s0 => cx.fast.repOf s0 != Rep.data d)
                match basePick with
                | none => .error s!"dummy: data {d} has no base constructor"
                | some ((k, fl), ci) =>
@@ -4586,7 +4833,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
                    (do let args ← fl.zipIdx.mapM fun (sh, fi) => do
                          let fr := cx.dataFieldRep d ci fi sh
                          let dv ← fDummy fuel' cx fr
-                         return if cx.dataFieldNeedsPtr d fr then (Lower.Expr.store dv) else dv
+                         return if cx.dataFieldNeedsPtr d fr then (Aiur.Generic.Expr.store dv) else dv
                        let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
                        return if cx.isPtrData d then .store node else node) s
          | .base .obj => fun s => .ok (erasedE,
@@ -4621,39 +4868,38 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
   | ctor c as =>
     unfold tRhsBigE at hrhs
     cases hce : cx.fast.ctorEntry? cx.base.P c.key with
-    | none => simp only [hce] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+    | none => simp only [hce] at hrhs; exact False.elim (except_err_elim hrhs rfl)
     | some ie =>
       rcases ie with ⟨idx, entry⟩
       simp only [hce] at hrhs
       by_cases har : (as.length == entry.arity && c.arity == entry.arity) = true
       · simp only [har, ↓reduceIte] at hrhs
-        obtain ⟨e1, s1, he1, hrhs⟩ := bBind_step_inv hrhs
-        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
-        obtain ⟨⟨rfl, _⟩, rfl⟩ := hrhs
         cases target with
         | base rb =>
           cases rb with
           | «enum» ind =>
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he1
-            obtain ⟨rfl, rfl⟩ := he1
+            simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+              Except.ok.injEq, Prod.mk.injEq] at hrhs
+            obtain ⟨⟨rfl, _⟩, rfl⟩ := hrhs
             exact ⟨BStateLe.refl _, fun _ _ _ _ _ => rfl⟩
           | data d =>
             cases hD : cx.fast.datasArr[d]? with
-            | none => simp only [hD] at he1; exact False.elim (bLift_throw_elim he1 (fun _ _ => rfl))
+            | none => simp only [hD] at hrhs; exact False.elim (except_err_elim hrhs rfl)
             | some D =>
-              simp only [hD] at he1
+              simp only [hD] at hrhs
               have hdci := dataCtorIdx_poly (fDCI := _) (fun _ _ => ⟨_, rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩) D c.key
-              rw [hdci] at he1
+              rw [hdci] at hrhs
               cases hci : dataCtorIdxPub D c.key with
               | none =>
-                simp only [hci] at he1
-                exact False.elim (bLift_throw_elim he1 (fun _ _ => rfl))
+                simp only [hci] at hrhs
+                exact False.elim (except_err_elim hrhs rfl)
               | some cf =>
                 rcases cf with ⟨ci, fl⟩
-                simp only [hci] at he1
-                obtain ⟨fes, s2, hmap, he1⟩ := bBind_step_inv he1
-                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he1
-                obtain ⟨rfl, rfl⟩ := he1
+                simp only [hci] at hrhs
+                obtain ⟨fes, s2, hmap, hrhs⟩ := bBind_step_inv hrhs
+                simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+                  Except.ok.injEq, Prod.mk.injEq] at hrhs
+                obtain ⟨⟨rfl, _⟩, rfl⟩ := hrhs
                 have hstepLe : ∀ p ∈ (as.zip fl).zipIdx, ∀ s0 e0 s1',
                     (do let fr := cx.dataFieldRep d ci p.2 p.1.2
                         let ae ← tArgBigE cx vm p.1.1 fr
@@ -4717,8 +4963,11 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
                     exact (List.of_mem_zip hp1).2) hmap
                 split <;> simp [isCleanNoU32, hfesCl]
           | irr | nat _ | w8 | w16 | w32 | w64 | obj =>
-            obtain ⟨_, s1', h1, he1⟩ := bBind_step_inv he1
-            obtain ⟨argEs, s2, hmap, hco⟩ := bBind_step_inv he1
+            obtain ⟨_, s1', h1, hrhs⟩ := bBind_step_inv hrhs
+            obtain ⟨argEs, s2, hmap, hrhs⟩ := bBind_step_inv hrhs
+            obtain ⟨e1, s3, hco, hrhs⟩ := bBind_step_inv hrhs
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
+            obtain ⟨⟨rfl, _⟩, rfl⟩ := hrhs
             have hle1 : BStateLe st s1' := by
               have hs : ∀ (fM : (Demand → Demand) → BLowerM Unit) (upd : Demand → Demand),
                   fM upd st = .ok ((), s1') →
@@ -4761,8 +5010,11 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
               exact aux as s1' s2 argEs hmap
             exact hclC rfl ht hd (by simp [mk, isCleanNoU32, hargsCl])
         | bigNat =>
-          obtain ⟨_, s1', h1, he1⟩ := bBind_step_inv he1
-          obtain ⟨argEs, s2, hmap, hco⟩ := bBind_step_inv he1
+          obtain ⟨_, s1', h1, hrhs⟩ := bBind_step_inv hrhs
+          obtain ⟨argEs, s2, hmap, hrhs⟩ := bBind_step_inv hrhs
+          obtain ⟨e1, s3, hco, hrhs⟩ := bBind_step_inv hrhs
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
+          obtain ⟨⟨rfl, _⟩, rfl⟩ := hrhs
           have hle1 : BStateLe st s1' := by
             have hs : ∀ (fM : (Demand → Demand) → BLowerM Unit) (upd : Demand → Demand),
                 fM upd st = .ok ((), s1') →
@@ -4805,11 +5057,11 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
             exact aux as s1' s2 argEs hmap
           exact hclC rfl ht hd (by simp [mk, isCleanNoU32, hargsCl])
       · simp only [har, Bool.false_eq_true, ↓reduceIte] at hrhs
-        exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+        exact False.elim (except_err_elim hrhs rfl)
   | proj x c i =>
     unfold tRhsBigE at hrhs
     cases hl : vm.lookup x with
-    | none => simp only [hl] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+    | none => simp only [hl] at hrhs; exact False.elim (except_err_elim hrhs rfl)
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       simp only [hl] at hrhs
@@ -4876,7 +5128,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
             exact ⟨hle1, fun _ ht _ hd hfok => hcl1 ht hd hfok⟩
         | data d =>
           cases hD : cx.fast.datasArr[d]? with
-          | none => simp only [hD] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+          | none => simp only [hD] at hrhs; exact False.elim (except_err_elim hrhs rfl)
           | some D =>
             simp only [hD] at hrhs
             have hdci := dataCtorIdx_poly (fDCI := _) (fun _ _ => ⟨_, rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩) D c
@@ -5079,7 +5331,7 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
   | call f as =>
     unfold tRhsBigE at hrhs
     cases hf : cx.base.P.fun? f with
-    | none => simp only [hf] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+    | none => simp only [hf] at hrhs; exact False.elim (except_err_elim hrhs rfl)
     | some fd =>
       simp only [hf] at hrhs
       by_cases hsz : f < cx.base.P.size
@@ -5122,9 +5374,9 @@ theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap
               rw [← hqEq]; exact hfParams q hq) hmap
           exact hcl2 hfRet ht hd (isCleanNoU32_callE (isPeepholeU32Name_funName_b f) hargsCl)
         · simp only [har, Bool.false_eq_true, ↓reduceIte] at hrhs
-          exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+          exact False.elim (except_err_elim hrhs rfl)
       · simp only [hsz, ↓reduceIte] at hrhs
-        exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+        exact False.elim (except_err_elim hrhs rfl)
 
 theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
     {alts : List (CtorKey × Lower.Expr)} {d : Option Lower.Expr}
@@ -5167,12 +5419,12 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
              match cx.fast.datasArr[dd]? with
              | none => .error s!"dummy: missing data {dd}"
              | some D =>
-               let indexed := D.ctors.zipIdx
+               let indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
                let basePick :=
-                 indexed.find? (fun ((_, (fl : List Shape)), _) =>
+                 indexed.find? (fun ((_, fl), _) =>
                    fl.all fun s0 => match cx.fast.repOf s0 with | .data _ => false | _ => true)
                  |>.orElse fun _ =>
-                   indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s0 => cx.fast.repOf s0 != .data dd)
+                   indexed.find? (fun ((_, fl), _) => fl.all fun s0 => cx.fast.repOf s0 != Rep.data dd)
                match basePick with
                | none => .error s!"dummy: data {dd} has no base constructor"
                | some ((k, fl), ci) =>
@@ -5182,7 +5434,7 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
                    (do let args ← fl.zipIdx.mapM fun (sh, fi) => do
                          let fr := cx.dataFieldRep dd ci fi sh
                          let dv ← fDummy fuel' cx fr
-                         return if cx.dataFieldNeedsPtr dd fr then (Lower.Expr.store dv) else dv
+                         return if cx.dataFieldNeedsPtr dd fr then (Aiur.Generic.Expr.store dv) else dv
                        let node : Lower.Expr := .construct (dataName dd) (some []) (ctorNameOf idx e.key) args
                        return if cx.isPtrData dd then .store node else node) s
          | .base .obj => fun s => .ok (erasedE,
@@ -5224,19 +5476,32 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
           · exact List.mem_cons_of_mem _ (ih _ _ htl)
     exact hall a (hmem [] alts a ha)
   unfold tCaseBigE at hcase
-  obtain ⟨fb, sFb, hfb, hcase⟩ := bBind_step_inv hcase
+  have hExtract : ∀ {α : Type} {g : BLowerM Lower.Expr} {f : Lower.Expr → BLowerM α}
+      {r0 : α} {s' : BState},
+      (match d with
+       | some e => (pure e : BLowerM Lower.Expr) >>= f
+       | none => g >>= f) st = .ok (r0, s') →
+      ∃ fb sFb,
+        ((∃ e, d = some e ∧ fb = e ∧ sFb = st) ∨ (d = none ∧ g st = .ok (fb, sFb))) ∧
+        f fb sFb = .ok (r0, s') := by
+    intro α g f r0 s' h0
+    cases d with
+    | some e =>
+      obtain ⟨fb, sFb, h1, h2⟩ := bBind_step_inv h0
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+      obtain ⟨hfbEq, hsEq⟩ := h1; subst hfbEq; subst hsEq
+      exact ⟨e, st, Or.inl ⟨e, rfl, rfl, rfl⟩, h2⟩
+    | none =>
+      obtain ⟨fb, sFb, h1, h2⟩ := bBind_step_inv h0
+      exact ⟨fb, sFb, Or.inr ⟨rfl, h1⟩, h2⟩
+  obtain ⟨fb, sFb, hfbRaw, hcase⟩ := hExtract hcase
   have hfbSpec : BStateLe st sFb ∧
       (isBigCoreRep retR = true → datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
        fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
        (∀ de, d = some de → isCleanNoU32 de = true) → isCleanNoU32 fb = true) := by
-    cases hd : d with
-    | some de =>
-      simp only [hd, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfb
-      obtain ⟨rfl, rfl⟩ := hfb
-      exact ⟨BStateLe.refl _, fun _ _ _ hde => hde de rfl⟩
-    | none =>
-      simp only [hd] at hfb
-      obtain ⟨_, hle, hcl⟩ := hBTrap hfb (fun _ _ _ => rfl)
+    rcases hfbRaw with ⟨de, hdEq, rfl, rfl⟩ | ⟨_, hfb⟩
+    · exact ⟨BStateLe.refl _, fun _ _ _ hde => hde de hdEq⟩
+    · obtain ⟨_, hle, hcl⟩ := hBTrap hfb (fun _ _ _ => rfl)
         (fun fuel r' _ => by cases r' with | bigNat => rfl | base rb => cases rb with | data _ => cases fuel <;> rfl | _ => rfl)
       exact ⟨hle, fun hret hda hfok _ => hcl hret hda hfok⟩
   cases rx with
@@ -5341,7 +5606,7 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
           hcl2 hret hda hfok halts hde, hcl3 hret hda hfok halts hde]⟩
     | «enum» ind =>
       cases he : cx.base.cert.enum? ind with
-      | none => simp only [he] at hcase; exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+      | none => simp only [he] at hcase; exact False.elim (except_err_elim hcase rfl)
       | some ks =>
         simp only [he] at hcase
         obtain ⟨arms, s1, hfm, hcase⟩ := bBind_step_inv hcase
@@ -5406,7 +5671,7 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
           simp [matchE, vE, isCleanNoU32, isCleanNoU32Arms_append_b (harmsCl (hFirstsCl halts)) hdArm]
     | data did =>
       cases hD : cx.fast.datasArr[did]? with
-      | none => simp only [hD] at hcase; exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+      | none => simp only [hD] at hcase; exact False.elim (except_err_elim hcase rfl)
       | some D =>
         simp only [hD] at hcase
         obtain ⟨arms, s1, hfm, hcase⟩ := bBind_step_inv hcase
@@ -5578,7 +5843,7 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
       obtain ⟨_, hle2, hcl2⟩ := hBTrap hcase (fun _ _ _ => rfl)
         (fun fuel r' _ => by cases r' with | bigNat => rfl | base rb => cases rb with | data _ => cases fuel <;> rfl | _ => rfl)
       exact ⟨hfbSpec.1.trans hle2, fun _ hret hda hfok _ _ => hcl2 hret hda hfok⟩
-    | w32 | w64 => exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+    | w32 | w64 => exact False.elim (except_err_elim hcase rfl)
 
 /-- Join-point environment core-rep and clean-name invariant. -/
 def BJEnvCoreOk (jenv : List BJEntry) : Prop :=
@@ -5788,7 +6053,7 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
   | vm, jenv, nz, offs, loaded, .jmp j as, st, st', res, _, hcode => by
     unfold tCodeBigE at hcode
     cases hj : jenv.find? (·.id == j) with
-    | none => simp only [hj] at hcode; exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+    | none => simp only [hj] at hcode; exact False.elim (except_err_elim hcode rfl)
     | some ji =>
       simp only [hj] at hcode
       by_cases har : (as.length == ji.paramReps.length) = true
@@ -5834,13 +6099,13 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
           · exact hargsCl e h2
         exact ⟨isCleanNoU32_callE hnm hallCl, by simpa [hle1.base.lifted] using hlft⟩
       · simp only [har, Bool.false_eq_true, ↓reduceIte] at hcode
-        exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+        exact False.elim (except_err_elim hcode rfl)
   | vm, jenv, nz, offs, loaded, .case x alts d, st, st', res, hok, hcode => by
     simp only [codeBigOk, Bool.and_eq_true] at hok
     obtain ⟨halOk, hdOk⟩ := hok
     unfold tCodeBigE at hcode
     cases hl : vm.lookup x with
-    | none => simp only [hl] at hcode; exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+    | none => simp only [hl] at hcode; exact False.elim (except_err_elim hcode rfl)
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       simp only [hl] at hcode
@@ -5924,7 +6189,7 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
   | vm, jenv, nz, offs, loaded, .tcall f as, st, st', res, _, hcode => by
     unfold tCodeBigE at hcode
     cases hf : cx.base.P.fun? f with
-    | none => simp only [hf] at hcode; exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+    | none => simp only [hf] at hcode; exact False.elim (except_err_elim hcode rfl)
     | some fd =>
       simp only [hf] at hcode
       by_cases hsz : f < cx.base.P.size
@@ -5965,9 +6230,9 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
           exact ⟨hcl2 hfRet hret hda (isCleanNoU32_callE (isPeepholeU32Name_funName_b f) hargsCl),
             by simpa [hle2.base.lifted, hle1.base.lifted] using hlft⟩
         · simp only [har, Bool.false_eq_true, ↓reduceIte] at hcode
-          exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+          exact False.elim (except_err_elim hcode rfl)
       · simp only [hsz, ↓reduceIte] at hcode
-        exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+        exact False.elim (except_err_elim hcode rfl)
   | vm, jenv, nz, offs, loaded, .trap, st, st', res, _, hcode => by
     unfold tCodeBigE at hcode
     obtain ⟨_, hle, hcl⟩ := bTrapE_poly_spec _ _ (fun _ _ _ => rfl)
@@ -6272,7 +6537,7 @@ theorem tEntryBigE_spec {cx : BigCx} {i : Nat} {f : FunId} {st st' : BState}
       } := by
   unfold tEntryBigE at hent
   cases hf : cx.base.P.fun? f with
-  | none => simp only [hf] at hent; exact False.elim (bLift_throw_elim hent (fun _ _ => rfl))
+  | none => simp only [hf] at hent; exact False.elim (except_err_elim hent rfl)
   | some fd =>
     simp only [hf] at hent
     by_cases hsz : f < cx.base.P.size
@@ -6303,7 +6568,7 @@ theorem tEntryBigE_spec {cx : BigCx} {i : Nat} {f : FunId} {st st' : BState}
       obtain ⟨hle2, _, _⟩ := mem_mapM_stateT_B hstepLe hmap
       exact ⟨hs1.1.trans hle2, fd, s1, argEs, hf, hsz, rfl, hs1.1, hs1.2, hmap, rfl⟩
     · simp only [hsz, ↓reduceIte] at hent
-      exact False.elim (bLift_throw_elim hent (fun _ _ => rfl))
+      exact False.elim (except_err_elim hent rfl)
 
 /-- Extract lowered function body (direct or `ptrEq`-wrapped), lifted join points,
 `isCleanNoU32`, and `BFlagsLe`/`DemandLe` from `BigProgramState` for any function `f` in `P`. -/
@@ -10468,7 +10733,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
       | base rb =>
         cases rb with
         | w32 | w64 => simp [isBigCoreRep, isNatCoreRep] at hct
-        | irr | «enum» _ | data _ => exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+        | irr | «enum» _ | data _ => exact False.elim (except_err_elim hco rfl)
         | nat b =>
           obtain ⟨_, s1, _, hco⟩ := bBind_step_inv hco
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
@@ -10577,7 +10842,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
       | bigNat =>
         cases r1 with
         | w32 | w64 => simp [isBigCoreRep, isNatCoreRep] at hcf
-        | irr | «enum» _ | data _ => exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+        | irr | «enum» _ | data _ => exact False.elim (except_err_elim hco rfl)
         | nat _ | w8 | w16 =>
           obtain ⟨_, s1, _, hco⟩ := bBind_step_inv hco
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
@@ -10650,7 +10915,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               exact ⟨v, hvQ, hbObj, ext1.trans ext2⟩
             · have hvf : cx.fast.validDataArr.getD d false = false := Bool.eq_false_iff.mpr hv
               simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hco
-              exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+              exact False.elim (except_err_elim hco rfl)
           | w32 | w64 => simp [isNatCoreRep] at hctB
           | irr | nat _ | w8 | w16 | «enum» _ | data _ =>
             dsimp only at hco
@@ -10782,7 +11047,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               exact ⟨v, hvQ, hbD, ext1.trans ext2⟩
             · have hvf : cx.fast.validDataArr.getD d false = false := Bool.eq_false_iff.mpr hv
               simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hco
-              exact False.elim (bLift_throw_elim hco (fun _ _ => rfl))
+              exact False.elim (except_err_elim hco rfl)
 
 /-- Backward simulation of `BigNatLower.tArgBigRaw`. -/
 theorem eval_tArgBigRaw {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
@@ -10798,7 +11063,7 @@ theorem eval_tArgBigRaw {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
   | var x =>
     unfold tArgBigRaw at ha
     cases hl : vm.lookup x with
-    | none => simp only [hl] at ha; exact False.elim (bLift_throw_elim ha (fun _ _ => rfl))
+    | none => simp only [hl] at ha; exact False.elim (except_err_elim ha rfl)
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       simp only [hl, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
@@ -11191,13 +11456,6 @@ private theorem tBind_step_inv_b {α β : Type} {m : TLowerM α} {f : α → TLo
   | error _ => simp [h1] at h
   | ok r1 => rcases r1 with ⟨a, st1⟩; simp only [h1] at h; exact ⟨a, st1, rfl, h⟩
 
-private theorem tLift_throw_elim_b {α : Type} {fL : {β : Type} → Except String β → TLowerM β}
-    {msg : String} {st st' : TState} {r : α}
-    (h : fL (throw msg) st = .ok (r, st'))
-    (hdef : ∀ {β : Type} (e : Except String β) s, fL e s = match e with | .ok a => .ok (a, s) | .error err => .error err) :
-    False := by
-  rw [hdef] at h; simp [throw, throwThe, MonadExceptOf.throw] at h
-
 private theorem tMark_step_inv_b {α : Type} {fM : (Demand → Demand) → TLowerM Unit}
     {u : Demand → Demand} {k : Unit → TLowerM α} {st st' : TState} {r : α}
     (h : (fM u >>= k) st = .ok (r, st'))
@@ -11312,7 +11570,7 @@ private theorem eval_tArgRaw_base {P : Program} {cert : ShapeCert} {sched : Circ
     unfold TypedLower.tArgRaw at ha
     rw [lookup_bvmToTvmPub] at ha
     cases hl : vm.lookup x with
-    | none => simp only [hl, Option.map_none] at ha; exact False.elim (tLift_throw_elim_b ha (fun _ _ => rfl))
+    | none => simp only [hl, Option.map_none] at ha; exact False.elim (except_err_elim ha rfl)
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       cases rx with
@@ -11335,7 +11593,7 @@ private theorem eval_tArgRaw_base {P : Program} {cert : ShapeCert} {sched : Circ
         simp only [litE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
         obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev
         exact ⟨.lit (.nat n), rfl, .nat (Nat.lt_min.mpr ⟨Nat.lt_succ_self _, hn⟩), Heap.Extends.refl _⟩
-      · simp only [hn, ↓reduceIte] at ha; exact False.elim (tLift_throw_elim_b ha (fun _ _ => rfl))
+      · simp only [hn, ↓reduceIte] at ha; exact False.elim (except_err_elim ha rfl)
     | str s =>
       unfold TypedLower.tArgRaw at ha
       obtain ⟨_, _, _, ha⟩ := tMark_step_inv_b ha (fun _ _ => rfl)
@@ -11476,7 +11734,7 @@ private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : 
         split at hraw
         · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hraw
           obtain ⟨⟨_, rfl⟩, _⟩ := hraw; simp
-        · exact False.elim (tLift_throw_elim_b hraw (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hraw rfl)
       obtain ⟨v, hev, hb, ext⟩ := eval_coerceE_base fc lw ps hbc hwf hco hraCore rfl
         (fun h0 => False.elim (hraNotObj h0)) hdem ev
         (fun w0 hm ev0 => eval_tArgRaw_base hraw hnotBig henv ev0) (fun _ _ => trivial)
@@ -11497,7 +11755,7 @@ private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : 
       unfold TypedLower.tArgRaw at hraw
       rw [lookup_bvmToTvmPub] at hraw
       cases hl : vm.lookup x with
-      | none => simp only [hl, Option.map_none] at hraw; exact False.elim (tLift_throw_elim_b hraw (fun _ _ => rfl))
+      | none => simp only [hl, Option.map_none] at hraw; exact False.elim (except_err_elim hraw rfl)
       | some nr =>
         rcases nr with ⟨nx, rx⟩
         cases rx with
@@ -12052,7 +12310,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
   | natPred =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv_b hprim
       dsimp only at hprim
       obtain ⟨xf, s2, hcoA, hprim⟩ := tBind_step_inv_b hprim
@@ -12093,12 +12351,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         rw [← hsub, ← Nat.cast_sub hnPos]
         exact ⟨.lit (.nat (n - 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
           .nat (Nat.lt_min.mpr ⟨by omega, by omega⟩), ext1⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natAdd =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv_b hprim
       dsimp only at hprim
       obtain ⟨⟨eb, rb⟩, s2, hrawB, hprim⟩ := tBind_step_inv_b hprim
@@ -12243,12 +12501,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
             have hsumLt : n1 + n2 < natLimit := hsumEq ▸ hmLt
             exact ⟨.lit (.nat (n1 + n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
               .nat (Nat.lt_min.mpr ⟨hsumLt, hsumLt⟩), ext1.trans ext2⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natSub =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv_b hprim
       dsimp only at hprim
       obtain ⟨xa, s2, hcoA, hprim⟩ := tBind_step_inv_b hprim
@@ -12323,12 +12581,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
             · simp only [hk4, ↓reduceIte] at hprim; exact hsubSlow hprim
         | str _ => exact hsubSlow hprim
       | var _ | erased => exact hsubSlow hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natMul =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv_b hprim
       dsimp only at hprim
       obtain ⟨⟨eb, rb⟩, s2, hrawB, hprim⟩ := tBind_step_inv_b hprim
@@ -12386,30 +12644,30 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           (ps.hasCheckU56 lw (Or.inl hneedU56)) (ps.hasMul56 lw hneedMul) hn1 hn2 hcal.toEvalFn
         exact ⟨.lit (.nat (n1 * n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
           .nat (Nat.lt_min.mpr ⟨hprodLt, hprodLt⟩), ext1.trans ext2⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natDiv =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · exact eval_tDivModE_base (isMod := false) fc lw ps hbc hwf hvmCore
         (hnoBig a List.mem_cons_self) (hnoBig b (List.mem_cons_of_mem _ List.mem_cons_self))
         hlocVm htCore hdem henv hprim ev hTarget
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natMod =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · exact eval_tDivModE_base (isMod := true) fc lw ps hbc hwf hvmCore
         (hnoBig a List.mem_cons_self) (hnoBig b (List.mem_cons_of_mem _ List.mem_cons_self))
         hlocVm htCore hdem henv hprim ev hTarget
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natPow =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -12441,12 +12699,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         (ps.hasPow56Loop lw hneedPow) (ps.hasPow56 lw hneedPow) hn1 hn2 hcal.toEvalFn
       exact ⟨.lit (.nat (n1 ^ n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
         .nat (Nat.lt_min.mpr ⟨hpowLt, hpowLt⟩), ext1.trans ext2⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natGcd =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -12478,12 +12736,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         (ps.hasGcd56 lw hneedGcd) hn1 hn2 hcal.toEvalFn
       exact ⟨.lit (.nat (Nat.gcd n1 n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
         .nat (Nat.lt_min.mpr ⟨hgcdLt, hgcdLt⟩), ext1.trans ext2⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natShl =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -12517,12 +12775,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         hn1 hn2 hcal.toEvalFn
       exact ⟨.lit (.nat (n1 <<< n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
         .nat (Nat.lt_min.mpr ⟨hshlLt, hshlLt⟩), ext1.trans ext2⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natShr =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -12556,12 +12814,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         hn1 hn2 hcal.toEvalFn
       exact ⟨.lit (.nat (n1 >>> n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
         .nat (Nat.lt_min.mpr ⟨hshrLt, hshrLt⟩), ext1.trans ext2⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natBeq =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · simp only [argIsW64Var_bvmToTvmPub_false hvmCore, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hprim
       obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨xb, s2, hargB, hwrap⟩ := tBind_step_inv_b hprim
@@ -12604,12 +12862,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
         (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
       exact ⟨v, by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hbv], hb, ext⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natBle =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · simp only [argIsW64Var_bvmToTvmPub_false hvmCore, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hprim
       obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv_b hprim
       dsimp only at hprim
@@ -12657,12 +12915,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
         (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
       exact ⟨v, by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hbv], hb, ext⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natBlt =>
     unfold TypedLower.tPrimE at hprim
     rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> dsimp only at hprim
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
+    · exact False.elim (except_err_elim hprim rfl)
     · simp only [argIsW64Var_bvmToTvmPub_false hvmCore, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hprim
       obtain ⟨⟨ea, ra⟩, s1, hrawA, hprim⟩ := tBind_step_inv_b hprim
       dsimp only at hprim
@@ -12721,7 +12979,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
         (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
       exact ⟨v, by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hbv], hb, ext⟩
-    · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+    · exact False.elim (except_err_elim hprim rfl)
   | natLand | natLor | natXor =>
     have hbit : ∀ {opB : Prim}, (opB = .natLand ∨ opB = .natLor ∨ opB = .natXor) →
         TypedLower.tPrimE cx (bvmToTvmPub vm) opB as target st = .ok (res, st') →
@@ -12730,8 +12988,8 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           BTVR P cert plan (bigFast P cert) h' (.base target) v r ∧ Heap.Extends h h' := by
       intro opB hopB hpB hTB
       rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-      · rcases hopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hpB; exact False.elim (tLift_throw_elim_b hpB (fun _ _ => rfl)))
-      · rcases hopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hpB; exact False.elim (tLift_throw_elim_b hpB (fun _ _ => rfl)))
+      · rcases hopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hpB; exact False.elim (except_err_elim hpB rfl))
+      · rcases hopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hpB; exact False.elim (except_err_elim hpB rfl))
       · have hBody : (do
             let (ea, ra) ← TypedLower.tArgRaw cx (bvmToTvmPub vm) a
             let (eb, rb) ← TypedLower.tArgRaw cx (bvmToTvmPub vm) b
@@ -12870,7 +13128,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
             obtain ⟨hltRes, rfl, rfl⟩ := hu64.to_field (n1 ^^^ n2) wRes _ _ _ huRes hToF.toEvalFn
             exact ⟨.lit (.nat (n1 ^^^ n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
               .nat (Nat.lt_min.mpr ⟨hltRes, hltRes⟩), ext1.trans ext2⟩
-      · rcases hopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hpB; exact False.elim (tLift_throw_elim_b hpB (fun _ _ => rfl)))
+      · rcases hopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hpB; exact False.elim (except_err_elim hpB rfl))
     first
     | exact hbit (Or.inl rfl) hprim hTarget
     | exact hbit (Or.inr (Or.inl rfl)) hprim hTarget
@@ -12890,7 +13148,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       · -- .word .w8 .ofNat
         unfold TypedLower.tPrimE at hprim
         rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
         · have hnbA := hnoBig a List.mem_cons_self
           have hGen : (do
               let (ea, ra) ← TypedLower.tArgRaw cx (bvmToTvmPub vm) a
@@ -12956,12 +13214,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
                 .w8 (Nat.mod_lt n (by decide)), Heap.Extends.refl _⟩
             | str _ => exact hGen hprim
           | var _ | erased => exact hGen hprim
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
       · -- .word .w8 .land
         unfold TypedLower.tPrimE at hprim
         rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
           obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
           obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -12988,12 +13246,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           obtain ⟨rfl, rfl⟩ := hu32.u8_raw_and n1 n2 _ _ _ hn1 hn2 hAnd.toEvalFn
           exact ⟨.lit (.nat (n1 &&& n2)), evalRhs_w8_land haEv hbEv hn1 hn2,
             .w8 (TypedWorld.land_lt_256 hn1 hn2), ext1.trans ext2⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
       · -- .word .w8 .lor
         unfold TypedLower.tPrimE at hprim
         rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
           obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
           obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -13020,12 +13278,12 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           obtain ⟨rfl, rfl⟩ := hu32.u8_raw_or n1 n2 _ _ _ hn1 hn2 hOr.toEvalFn
           exact ⟨.lit (.nat (n1 ||| n2)), evalRhs_w8_lor haEv hbEv hn1 hn2,
             .w8 (TypedWorld.lor_lt_256 hn1 hn2), ext1.trans ext2⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
       · -- .word .w8 .xor
         unfold TypedLower.tPrimE at hprim
         rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
+        · exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨xa, s1, hargA, hprim⟩ := tBind_step_inv_b hprim
           obtain ⟨xb, s2, hargB, hprim⟩ := tBind_step_inv_b hprim
           obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b hprim (fun _ _ => rfl)
@@ -13052,7 +13310,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           obtain ⟨rfl, rfl⟩ := hu32.u8_raw_xor n1 n2 _ _ _ hn1 hn2 hXor.toEvalFn
           exact ⟨.lit (.nat (n1 ^^^ n2)), evalRhs_w8_xor haEv hbEv hn1 hn2,
             .w8 (xor_lt_256_b hn1 hn2), ext1.trans ext2⟩
-        · exact False.elim (tLift_throw_elim_b hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
 
 omit [Field F] [DecidableEq F] in
 private theorem isBigArgPub_false_of_tArgE_w8_ok {cx : TCx} {vm : BVarMap} {a : Arg}
@@ -13073,7 +13331,7 @@ private theorem isBigArgPub_false_of_tArgE_w8_ok {cx : TCx} {vm : BVarMap} {a : 
       by_cases hn : n < natLimit
       · simp [isBigArgPub]; omega
       · simp only [hn, ↓reduceIte] at hraw
-        exact False.elim (tLift_throw_elim_b hraw (fun _ _ => rfl))
+        exact False.elim (except_err_elim hraw rfl)
 
 private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
@@ -13409,7 +13667,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
     dsimp only at hprim
     split at hprim
     · rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+      · exact False.elim (except_err_elim hprim rfl)
       · obtain ⟨_, s1, _, hprim⟩ := bBind_step_inv hprim
         obtain ⟨xa, s2, hxa, hco⟩ := bBind_step_inv hprim
         have hleCo := (coerceBigE_spec hco).1
@@ -13425,11 +13683,11 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
         obtain ⟨ext2, hres⟩ := kp.nat_pred n1 vp hm1 _ _ hp1 hcal.toEvalFn
         exact ⟨.lit (.nat (n1 - 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
           .bigNat hres.toRepLimbs, ext1.trans ext2⟩
-      · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+      · exact False.elim (except_err_elim hprim rfl)
     · rename_i hNotBig
       split at hprim
       · rcases as with _ | ⟨a, _ | ⟨_, _⟩⟩
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨_, s1, hm1, hprim⟩ := bBind_step_inv hprim
           obtain ⟨_, s2, hm2, hprim⟩ := bBind_step_inv hprim
           obtain ⟨xa, s3, hxa, hco⟩ := bBind_step_inv hprim
@@ -13454,9 +13712,9 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             (ps.hasObjNatPred lw hneedPred) (BTVR_obj_inv hb1) hcal.toEvalFn
           exact ⟨.lit (.nat (n1 - 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
             .obj hbvr, ext1.trans ext2⟩
-        · exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        · exact False.elim (except_err_elim hprim rfl)
       · cases target with
-        | bigNat => exact False.elim (bLift_throw_elim hprim (fun _ _ => rfl))
+        | bigNat => exact False.elim (except_err_elim hprim rfl)
         | base tr =>
           dsimp only at hprim
           have hnb : (BigRep.base tr == .bigNat || as.any (isBigArgPub vm) || as.any (isW64ArgPub vm)) = false :=
@@ -13484,22 +13742,21 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             (match as with
             | [a, b] => do
               (fun (s : BState) => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
-              let r0 ← match op2, a, b with
-                | .natAdd, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; pure (callE "KernelPrim::klimbs_succ" [xa])
-                | .natAdd, .lit (.nat 1), _ => do let xb ← tArgBigE cx vm b .bigNat; pure (callE "KernelPrim::klimbs_succ" [xb])
-                | .natSub, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; pure (callE "KernelPrim::klimbs_dec" [xa])
-                | _, _, _ => do
-                  let xa ← tArgBigE cx vm a .bigNat
-                  let xb ← tArgBigE cx vm b .bigNat
-                  let fnName := match op2 with
-                    | .natAdd => "KernelPrim::klimbs_add" | .natSub => "KernelPrim::klimbs_sub"
-                    | .natMul => "KernelPrim::klimbs_mul" | .natDiv => "KernelPrim::klimbs_div"
-                    | .natMod => "KernelPrim::klimbs_mod" | .natPow => "KernelPrim::klimbs_pow"
-                    | .natGcd => "KernelPrim::klimbs_gcd" | .natLand => "KernelPrim::klimbs_land"
-                    | .natLor => "KernelPrim::klimbs_lor" | .natXor => "KernelPrim::klimbs_xor"
-                    | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
-                  pure (callE fnName [xa, xb])
-              coerceBigE cx .bigNat target r0
+              match op2, a, b with
+              | .natAdd, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; coerceBigE cx .bigNat target (callE "KernelPrim::klimbs_succ" [xa])
+              | .natAdd, .lit (.nat 1), _ => do let xb ← tArgBigE cx vm b .bigNat; coerceBigE cx .bigNat target (callE "KernelPrim::klimbs_succ" [xb])
+              | .natSub, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; coerceBigE cx .bigNat target (callE "KernelPrim::klimbs_dec" [xa])
+              | _, _, _ => do
+                let xa ← tArgBigE cx vm a .bigNat
+                let xb ← tArgBigE cx vm b .bigNat
+                let fnName := match op2 with
+                  | .natAdd => "KernelPrim::klimbs_add" | .natSub => "KernelPrim::klimbs_sub"
+                  | .natMul => "KernelPrim::klimbs_mul" | .natDiv => "KernelPrim::klimbs_div"
+                  | .natMod => "KernelPrim::klimbs_mod" | .natPow => "KernelPrim::klimbs_pow"
+                  | .natGcd => "KernelPrim::klimbs_gcd" | .natLand => "KernelPrim::klimbs_land"
+                  | .natLor => "KernelPrim::klimbs_lor" | .natXor => "KernelPrim::klimbs_xor"
+                  | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
+                coerceBigE cx .bigNat target (callE fnName [xa, xb])
             | _ => fun (_ : BState) => .error s!"{op2.name}: arity mismatch" : BLowerM Lower.Expr)
           else if as.any (isObjArgPub vm) then
             (match as with
@@ -13542,11 +13799,6 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
         · simp at hUnfold
         · simp at hUnfold
         · obtain ⟨_, s1, _, hUnfold⟩ := bBind_step_inv hUnfold
-          obtain ⟨r0, s2, hr0, hco⟩ := bBind_step_inv hUnfold
-          have hleCo := (coerceBigE_spec hco).1
-          refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
-            (Q := fun v => Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v)
-            (fun w0 hm evR0 => ?_) hT2
           have hGenBig : (do
               let xa ← tArgBigE cx vm a .bigNat
               let xb ← tArgBigE cx vm b .bigNat
@@ -13557,15 +13809,17 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 | .natGcd => "KernelPrim::klimbs_gcd" | .natLand => "KernelPrim::klimbs_land"
                 | .natLor => "KernelPrim::klimbs_lor" | .natXor => "KernelPrim::klimbs_xor"
                 | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
-              pure (callE fnName [xa, xb])) s1 = .ok (r0, s2) →
+              coerceBigE cx .bigNat target (callE fnName [xa, xb])) s1 = .ok (res, st') →
               ∃ v, Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v ∧
-                BTVR P cert plan fast hm .bigNat v w0 ∧ Heap.Extends h hm := by
+                BTVR P cert plan fast h' target v r ∧ Heap.Extends h h' := by
             intro hG
             obtain ⟨xa, sA, hxa, hG⟩ := bBind_step_inv hG
-            obtain ⟨xb, sB, hxb, hG⟩ := bBind_step_inv hG
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hG
-            obtain ⟨rfl, rfl⟩ := hG
+            obtain ⟨xb, sB, hxb, hco⟩ := bBind_step_inv hG
+            have hleCo := (coerceBigE_spec hco).1
             have hleXb := (tArgBigE_spec hxb).1
+            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
+              (Q := fun v => Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v)
+              (fun w0 hm evR0 => ?_) hT2
             simp only [callE, qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, va, vb, hm1, hm2, _, evA, evB, hcal⟩ := evalExprN_call2_inv evR0
             obtain ⟨v1, haEv, hb1, ext1⟩ := eval_tArgBigE fc lw ps hbc hwf hxa hvmCore rfl
@@ -13625,11 +13879,13 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_shr n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
               exact ⟨.lit (.nat (n1 >>> n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
-          split at hr0
+          split at hUnfold
           · -- .natAdd, _, .lit (.nat 1)
-            obtain ⟨xa, sA, hxa, hr0⟩ := bBind_step_inv hr0
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr0
-            obtain ⟨rfl, rfl⟩ := hr0
+            obtain ⟨xa, sA, hxa, hco⟩ := bBind_step_inv hUnfold
+            have hleCo := (coerceBigE_spec hco).1
+            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
+              (Q := fun v => Fir.evalRhs P ρ (.prim .natAdd [a, .lit (.nat 1)]) = .ok v)
+              (fun w0 hm evR0 => ?_) hT2
             have hq : qualifyName "KernelPrim::klimbs_succ" = "KernelPrim::klimbs_succ" := rfl
             simp only [callE, qualifyExprF, qualifyExpr, hq, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, vp, hm1, _, evA, hcal⟩ := evalExprN_call1_inv evR0
@@ -13640,9 +13896,11 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             exact ⟨.lit (.nat (n1 + 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs],
               .bigNat hr, ext1.trans ext2⟩
           · -- .natAdd, .lit (.nat 1), _
-            obtain ⟨xb, sB, hxb, hr0⟩ := bBind_step_inv hr0
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr0
-            obtain ⟨rfl, rfl⟩ := hr0
+            obtain ⟨xb, sB, hxb, hco⟩ := bBind_step_inv hUnfold
+            have hleCo := (coerceBigE_spec hco).1
+            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
+              (Q := fun v => Fir.evalRhs P ρ (.prim .natAdd [.lit (.nat 1), b]) = .ok v)
+              (fun w0 hm evR0 => ?_) hT2
             have hq : qualifyName "KernelPrim::klimbs_succ" = "KernelPrim::klimbs_succ" := rfl
             simp only [callE, qualifyExprF, qualifyExpr, hq, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, vp, hm1, _, evB, hcal⟩ := evalExprN_call1_inv evR0
@@ -13654,9 +13912,11 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               ?_, ext1.trans ext2⟩
             rw [Nat.add_comm]; exact .bigNat hr
           · -- .natSub, _, .lit (.nat 1)
-            obtain ⟨xa, sA, hxa, hr0⟩ := bBind_step_inv hr0
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr0
-            obtain ⟨rfl, rfl⟩ := hr0
+            obtain ⟨xa, sA, hxa, hco⟩ := bBind_step_inv hUnfold
+            have hleCo := (coerceBigE_spec hco).1
+            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
+              (Q := fun v => Fir.evalRhs P ρ (.prim .natSub [a, .lit (.nat 1)]) = .ok v)
+              (fun w0 hm evR0 => ?_) hT2
             have hq : qualifyName "KernelPrim::klimbs_dec" = "KernelPrim::klimbs_dec" := rfl
             simp only [callE, qualifyExprF, qualifyExpr, hq, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, vp, hm1, _, evA, hcal⟩ := evalExprN_call1_inv evR0
@@ -13666,7 +13926,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             obtain ⟨ext2, hr⟩ := kp.nat_pred n1 vp hm1 _ _ hp1 hcal.toEvalFn
             exact ⟨.lit (.nat (n1 - 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs],
               .bigNat hr.toRepLimbs, ext1.trans ext2⟩
-          · exact hGenBig hr0
+          · exact hGenBig hUnfold
         · simp at hUnfold
       · have hBigF : (target == .bigNat || as.any (isBigArgPub vm) || as.any (isW64ArgPub vm) ||
             ((op2 == .natPow || op2 == .natShl) && as.any (isObjArgPub vm))) = false :=
@@ -14295,12 +14555,12 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 obtain ⟨e0, _, h1, _⟩ := bBind_step_inv hf
                 obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
                 unfold TypedLower.tPrimE at hm; dsimp only at hm
-                exact tLift_throw_elim_b hm (fun _ _ => rfl)
+                exact except_err_elim hm rfl
               exact hF _ hprim (fun _ _ => rfl))
           · obtain ⟨e0, _, h1, _⟩ := bBind_step_inv hprim
             obtain ⟨b', hm, _⟩ := liftBase_ok_inv h1 (fun _ _ => rfl)
             unfold TypedLower.tPrimE at hm; dsimp only at hm
-            exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl))
+            exact False.elim (except_err_elim hm rfl)
         · have hNonNat :
               (if isBigArgPub vm a then
                 (fun (s : BState) => .ok ((), { s with
@@ -14425,7 +14685,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
               · simp at hlen
               · simp at hlen
-              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl
             split at hprim
             · exact withUnboxedWordArgs_w8_false_spec _ vm [] st res st' _ _ (fun _ _ _ => rfl)
                 (fun vm' revAs a rest s => by
@@ -14456,9 +14716,9 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 (fB := fun k (s0 : BState) => match k s0.base with | .ok (x, b') => .ok (x, { s0 with base := b' }) | .error err => .error err)
                 h0 (fun _ _ => rfl)
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
-              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl
               · exact hne rfl
-              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl
           dsimp only at hprim
           exact False.elim (by
             split at hprim
@@ -14492,7 +14752,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
               · simp at hlen
               · simp at hlen
-              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact tLift_throw_elim_b hm (fun _ _ => rfl)
+              · unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl
           dsimp only at hprim
           exact False.elim (by
             split at hprim
@@ -14539,7 +14799,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             have hnoBigAll : ∀ a ∈ as, isBigArgPub vm1 a = false := by
               rcases as with _ | ⟨a0, _ | ⟨b0, _ | ⟨_, _⟩⟩⟩
               · intro _ h; cases h
-              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; dsimp only at hm; exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl)))
+              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; dsimp only at hm; exact False.elim (except_err_elim hm rfl))
               · have hAB : ∃ ea1 s1' eb1 s2',
                     TypedLower.tArgE cx.base (bvmToTvmPub vm1) a0 .w8 st1.base = .ok (ea1, s1') ∧
                     TypedLower.tArgE cx.base (bvmToTvmPub vm1) b0 .w8 s1' = .ok (eb1, s2') := by
@@ -14555,7 +14815,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 rcases ha with rfl | rfl
                 · exact isBigArgPub_false_of_tArgE_w8_ok ha1 (fun x hx => (hnoVar _ List.mem_cons_self x hx).1)
                 · exact isBigArgPub_false_of_tArgE_w8_ok hb1 (fun x hx => (hnoVar _ (List.mem_cons_of_mem _ List.mem_cons_self) x hx).1)
-              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; dsimp only at hm; exact False.elim (tLift_throw_elim_b hm (fun _ _ => rfl)))
+              · rcases hwopB with rfl | rfl | rfl <;> (unfold TypedLower.tPrimE at hm; dsimp only at hm; exact False.elim (except_err_elim hm rfl))
             have hnoObjAll : ∀ a ∈ as, isObjArgPub vm1 a = false := by
               intro a ha; cases a with
               | lit _ | erased => rfl
@@ -14862,12 +15122,12 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
            match cx.fast.datasArr[d]? with
            | none => .error s!"dummy: missing data {d}"
            | some D =>
-             let indexed := D.ctors.zipIdx
+             let indexed : List ((CtorKey × List Shape) × Nat) := D.ctors.zipIdx
              let basePick :=
-               indexed.find? (fun ((_, (fl : List Shape)), _) =>
+               indexed.find? (fun ((_, fl), _) =>
                  fl.all fun s0 => match cx.fast.repOf s0 with | .data _ => false | _ => true)
                |>.orElse fun _ =>
-                 indexed.find? (fun ((_, (fl : List Shape)), _) => fl.all fun s0 => cx.fast.repOf s0 != .data d)
+                 indexed.find? (fun ((_, fl), _) => fl.all fun s0 => cx.fast.repOf s0 != Rep.data d)
              match basePick with
              | none => .error s!"dummy: data {d} has no base constructor"
              | some ((k, fl), ci) =>
@@ -14878,7 +15138,7 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
                    let args ← fl.zipIdx.mapM fun (sh, fi) => do
                      let fr := cx.dataFieldRep d ci fi sh
                      let dv ← fDummy fuel' cx fr
-                     pure (if cx.dataFieldNeedsPtr d fr then (Lower.Expr.store dv) else dv)
+                     pure (if cx.dataFieldNeedsPtr d fr then (Aiur.Generic.Expr.store dv) else dv)
                    let node : Lower.Expr := .construct (dataName d) (some []) (ctorNameOf idx e.key) args
                    pure (if cx.isPtrData d then .store node else node)) s
        | .base .obj => fun s => .ok (erasedE,
@@ -14896,9 +15156,9 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
       cases r' with
       | bigNat => rfl
       | base rb => cases rb with
-        | data _ => cases fuel <;> rfl
-        | «enum» _ => rfl
-        | _ => rfl)
+        | irr | nat _ | w8 | w16 | w32 | w64 | obj => rfl
+        | «enum» ind => cases cx.base.cert.enum? ind with | none => rfl | some ks => cases ks with | nil => rfl | cons k _ => cases cx.fast.ctorEntry? cx.base.P k <;> rfl
+        | data d => cases fuel with | zero => rfl | succ fuel' => cases cx.fast.datasArr[d]? with | none => rfl | some D => rfl)
   have ⟨htrp, hle, _⟩ := bTrapE_poly_spec fDummy fTrap hTrapDef hDummySpec h
   exact ⟨htrp, hle⟩
 
@@ -15515,7 +15775,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
       simpa [bigAllowedRhs, beq_iff_eq] using hallow
     unfold tRhsBigE at hrhs
     cases hce : cx.fast.ctorEntry? cx.base.P c.key with
-    | none => simp only [hce] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+    | none => simp only [hce] at hrhs; exact False.elim (except_err_elim hrhs rfl)
     | some ie =>
       rcases ie with ⟨idx, entry⟩
       simp only [hce] at hrhs
@@ -15554,7 +15814,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
             | none =>
               simp only [hD] at hrhs
               obtain ⟨_, _, htr, _⟩ := bBind_step_inv hrhs
-              exact False.elim (bLift_throw_elim htr (fun _ _ => rfl))
+              exact False.elim (except_err_elim htr rfl)
             | some D =>
               simp only [hD] at hrhs
               have hStepData : ∀ (fD : DataDecl CtorKey → CtorKey → Option (Nat × List Shape)),
@@ -15586,7 +15846,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 | none =>
                   simp only [hci] at h0
                   obtain ⟨_, _, htr, _⟩ := bBind_step_inv h0
-                  exact False.elim (bLift_throw_elim htr (fun _ _ => rfl))
+                  exact False.elim (except_err_elim htr rfl)
                 | some cifl =>
                   rcases cifl with ⟨ci, fl⟩
                   simp only [hci] at h0
@@ -15967,13 +16227,13 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
             fun _ _ ho => by cases ho⟩
       · simp only [har, Bool.false_eq_true, ↓reduceIte] at hrhs
         obtain ⟨_, _, h1, _⟩ := bBind_step_inv hrhs
-        exact False.elim (bLift_throw_elim h1 (fun _ _ => rfl))
+        exact False.elim (except_err_elim h1 rfl)
   | proj x c i =>
     have hceEq : fast.ctorEntry? P c = ctorEntry? P c := by
       simpa [bigAllowedRhs, beq_iff_eq] using hallow
     unfold tRhsBigE at hrhs
     cases hlook : vm.lookup x with
-    | none => simp only [hlook] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+    | none => simp only [hlook] at hrhs; exact False.elim (except_err_elim hrhs rfl)
     | some nr =>
       rcases nr with ⟨nx, rx⟩
       simp only [hlook] at hrhs
@@ -16147,7 +16407,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
             exact False.elim (evalExprN_of_isTrapExpr htrp ev)
         | data d =>
           cases hD : cx.fast.datasArr[d]? with
-          | none => simp only [hD] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+          | none => simp only [hD] at hrhs; exact False.elim (except_err_elim hrhs rfl)
           | some D =>
             simp only [hD] at hrhs
             have hStepProj : ∀ (fD : DataDecl CtorKey → CtorKey → Option (Nat × List Shape))
@@ -17001,7 +17261,7 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             exact ⟨ks, [.lit (.nat m)], _, locals, by simp [Fir.Val.asCtor, hks], hpickSome ks evS, evS, Or.inl rfl⟩
     | «enum» ind =>
       cases hE : cx.base.cert.enum? ind with
-      | none => simp only [hE] at hcase; exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+      | none => simp only [hE] at hcase; exact False.elim (except_err_elim hcase rfl)
       | some ks =>
         simp only [hE] at hcase
         obtain ⟨arms, sA, hmap, hcase⟩ := bBind_step_inv hcase
@@ -17046,7 +17306,7 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               exact ⟨c.key, [], de, locals, rfl, Or.inr ⟨hffNone, rfl⟩, evB, Or.inl rfl⟩
     | data did =>
       cases hD : cx.fast.datasArr[did]? with
-      | none => simp only [hD] at hcase; exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+      | none => simp only [hD] at hcase; exact False.elim (except_err_elim hcase rfl)
       | some D =>
         simp only [hD] at hcase
         obtain ⟨arms, sA, hmap, hcase⟩ := bBind_step_inv hcase
@@ -17776,7 +18036,7 @@ private theorem eval_tCaseBigE_scrut_loc {P : Program} {cert : ShapeCert} {sched
       exact ⟨w, hlx⟩
     | «enum» ind =>
       cases he : cert.enum? ind with
-      | none => simp only [he] at hcase; exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+      | none => simp only [he] at hcase; exact False.elim (except_err_elim hcase rfl)
       | some ks =>
         simp only [he] at hcase
         obtain ⟨_, _, _, hcase⟩ := bBind_step_inv hcase
@@ -17792,7 +18052,7 @@ private theorem eval_tCaseBigE_scrut_loc {P : Program} {cert : ShapeCert} {sched
           exact ⟨w, hlx⟩
     | data did =>
       cases hd : (bigFast P cert).datasArr[did]? with
-      | none => simp only [hd] at hcase; exact False.elim (bLift_throw_elim hcase (fun _ _ => rfl))
+      | none => simp only [hd] at hcase; exact False.elim (except_err_elim hcase rfl)
       | some D =>
         simp only [hd] at hcase
         obtain ⟨_, _, _, hcase⟩ := bBind_step_inv hcase
@@ -18442,7 +18702,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                 unfold tRhsBigE at hrhs
                 dsimp only [cx] at hrhs
                 cases hfun : P.fun? g with
-                | none => simp only [hfun] at hrhs; exact False.elim (bLift_throw_elim hrhs (fun _ _ => rfl))
+                | none => simp only [hfun] at hrhs; exact False.elim (except_err_elim hrhs rfl)
                 | some gd =>
                   simp only [hfun] at hrhs
                   by_cases hsz : g < P.size
@@ -18523,10 +18783,10 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     · have harf : (as.length == gd.params.length) = false := Bool.eq_false_iff.mpr har
                       simp only [harf, Bool.false_eq_true, ↓reduceIte] at hrhs
                       obtain ⟨_, _, h1, _⟩ := bBind_step_inv hrhs
-                      exact False.elim (bLift_throw_elim h1 (fun _ _ => rfl))
+                      exact False.elim (except_err_elim h1 rfl)
                   · simp only [hsz, ↓reduceIte] at hrhs
                     obtain ⟨_, _, h1, _⟩ := bBind_step_inv hrhs
-                    exact False.elim (bLift_throw_elim h1 (fun _ _ => rfl))
+                    exact False.elim (except_err_elim h1 rfl)
               · have hnotCall : ∀ g as, rhs ≠ .call g as := fun g as heq => hcall ⟨g, as, heq⟩
                 obtain ⟨v1, hEvalRhs, hv1Ok, hbtvr1, ext1, hxOff⟩ :=
                   eval_tRhsBigE_noncall fc lw ps hbc hwf hrAllow hrhsOk hEnvOk hvmCore hvmRep
@@ -18886,7 +19146,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
           | jmp hArgsOk =>
             unfold tCodeBigE at hcode
             cases hf : jenv.find? (·.id == j) with
-            | none => simp only [hf] at hcode; exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+            | none => simp only [hf] at hcode; exact False.elim (except_err_elim hcode rfl)
             | some ji =>
               simp only [hf] at hcode
               by_cases har : (as.length == ji.paramReps.length) = true
@@ -18944,7 +19204,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
               · have harf : (as.length == ji.paramReps.length) = false := Bool.eq_false_iff.mpr har
                 simp only [harf, Bool.false_eq_true, ↓reduceIte] at hcode
                 obtain ⟨_, _, h1, _⟩ := bBind_step_inv hcode
-                exact False.elim (bLift_throw_elim h1 (fun _ _ => rfl))
+                exact False.elim (except_err_elim h1 rfl)
         | case x alts dOpt =>
           cases hCodeOk with
           | case hAltsOk hOptOk =>
@@ -18952,7 +19212,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
             obtain ⟨hAltsBigOk, hOptBigOk⟩ := hbigOk
             unfold tCodeBigE at hcode
             cases hlook : vm.lookup x with
-            | none => simp only [hlook] at hcode; exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+            | none => simp only [hlook] at hcode; exact False.elim (except_err_elim hcode rfl)
             | some nr =>
               rcases nr with ⟨nx, rx⟩
               simp only [hlook] at hcode
@@ -19177,7 +19437,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
             unfold tCodeBigE at hcode
             dsimp only [cx] at hcode
             cases hfun : P.fun? g with
-            | none => simp only [hfun] at hcode; exact False.elim (bLift_throw_elim hcode (fun _ _ => rfl))
+            | none => simp only [hfun] at hcode; exact False.elim (except_err_elim hcode rfl)
             | some gd =>
               simp only [hfun] at hcode
               by_cases hsz : g < P.size
@@ -19237,10 +19497,10 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                 · have harf : (as.length == gd.params.length) = false := Bool.eq_false_iff.mpr har
                   simp only [harf, Bool.false_eq_true, ↓reduceIte] at hcode
                   obtain ⟨_, _, h1, _⟩ := bBind_step_inv hcode
-                  exact False.elim (bLift_throw_elim h1 (fun _ _ => rfl))
+                  exact False.elim (except_err_elim h1 rfl)
               · simp only [hsz, ↓reduceIte] at hcode
                 obtain ⟨_, _, h1, _⟩ := bBind_step_inv hcode
-                exact False.elim (bLift_throw_elim h1 (fun _ _ => rfl))
+                exact False.elim (except_err_elim h1 rfl)
         | trap =>
           unfold tCodeBigE at hcode
           have htrp := (bTrapE_poly_isTrap hcode (fun _ _ _ => rfl)
