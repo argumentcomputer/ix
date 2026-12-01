@@ -79,7 +79,12 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.IxonWire.tagN4ByteLen
   IxCCAiur.IxVM.IxonWire.addrSetContains
   IxCCAiur.IxVM.IxonWire.addrSetInsert
+  IxCCAiur.IxVM.IxonWire.wLetHdrNonDep
+  IxCCAiur.IxVM.IxonWire.emptyWBlobRefs
   IxCCAiur.IxVM.IxonWire.emptyWConstRefs
+  IxCCAiur.IxVM.IxonWire.WConstRefs.blobRefs
+  IxCCAiur.IxVM.IxonWire.WConstRefs.hasNatLit
+  IxCCAiur.IxVM.IxonWire.WConstRefs.hasStrLit
   IxCCAiur.IxVM.IxonWire.wBinderNodeToMeta?
   IxCCAiur.IxVM.IxonWire.keyOfAddrWith
   IxCCAiur.IxVM.IxonWire.idxShareSlotInsert
@@ -175,7 +180,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.parseWConstantExact
   IxCCAiur.IxVM.IxonWire.parseWConstInfo
   IxCCAiur.IxVM.IxonWire.parseWConstFlag13
+  IxCCAiur.IxVM.IxonWire.parseWRefPoly
+  IxCCAiur.IxVM.IxonWire.parseWRef
   IxCCAiur.IxVM.IxonWire.parseWExprFuel
+  IxCCAiur.IxVM.IxonWire.parseWAppHeadFuel
+  IxCCAiur.IxVM.IxonWire.parseWExprWarmFuel
   IxCCAiur.IxVM.IxonWire.parseWExprColdFuel
   IxCCAiur.IxVM.IxonWire.parseWAppFoldFuel
   IxCCAiur.IxVM.IxonWire.parseWLamFoldFuel
@@ -815,8 +824,15 @@ attribute [circuit_group "ixvm_hot_skip_expr"]
 attribute [circuit_group "ixvm_hot_parse_expr"]
   IxCCAiur.IxVM.IxonWire.parseWExprFuel
 
+attribute [circuit_group "ixvm_hot_parse_ref"]
+  IxCCAiur.IxVM.IxonWire.parseWRef
+
 attribute [circuit_group "ixvm_hot_parse_app_fold"]
+  IxCCAiur.IxVM.IxonWire.parseWAppHeadFuel
   IxCCAiur.IxVM.IxonWire.parseWAppFoldFuel
+
+attribute [circuit_group "ixvm_warm_parse_expr"]
+  IxCCAiur.IxVM.IxonWire.parseWExprWarmFuel
 
 attribute [circuit_group "ixvm_hot_parse_binder_fold"]
   IxCCAiur.IxVM.IxonWire.parseWLamFoldFuel
@@ -831,6 +847,7 @@ attribute [circuit_group "ixvm_hot_parse_univ"]
 
 attribute [circuit_group "ixvm_ixon_dec"]
   IxCCAiur.IxVM.IxonWire.parseTagN0List
+  IxCCAiur.IxVM.IxonWire.parseWRefPoly
   IxCCAiur.IxVM.IxonWire.parseWExprColdFuel
   IxCCAiur.IxVM.IxonWire.wExprHasShareFuel
   IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs

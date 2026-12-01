@@ -2140,8 +2140,10 @@ def collectWExprRefsFuel : Nat → WConstRefs → WExpr → WConstRefs
     | .recur _ _ => acc
     | .share _ => acc
     | .ref idx _ => recordConstRefIdx acc idx
-    | .prj tyIdx _ val =>
-      collectWExprRefsFuel fuel (recordConstRefIdx acc tyIdx) val
+    | .prj tyIdx tail =>
+      collectWExprRefsFuel fuel (recordConstRefIdx acc tyIdx) tail
+    | .prjTail _ val =>
+      collectWExprRefsFuel fuel acc val
     | .nat idx => recordNatBlobRefIdx acc idx
     | .str idx => recordStrBlobRefIdx acc idx
     | .app f a =>
@@ -2150,10 +2152,10 @@ def collectWExprRefsFuel : Nat → WConstRefs → WExpr → WConstRefs
       collectWExprRefsFuel fuel (collectWExprRefsFuel fuel acc f) a
     | .all f a =>
       collectWExprRefsFuel fuel (collectWExprRefsFuel fuel acc f) a
-    | .letE _ _ t v b =>
-      let a1 := collectWExprRefsFuel fuel acc t
-      let a2 := collectWExprRefsFuel fuel a1 v
-      collectWExprRefsFuel fuel a2 b
+    | .letE _ args =>
+      collectWExprRefsFuel fuel acc args
+    | .letTail a b =>
+      collectWExprRefsFuel fuel (collectWExprRefsFuel fuel acc a) b
 
 def collectWExprRefs (acc : WConstRefs) (e : WExpr) : WConstRefs :=
   collectWExprRefsFuel wireParseFuel acc e
@@ -2184,10 +2186,7 @@ def collectWMutsRefs (acc : WConstRefs) : List WMutConst → WConstRefs
 
 /-- All constant/blob ref indices and literal-kind flags referenced by a `WConstant`. -/
 def usedRefIdxsOfWConst (c : WConstant) : WConstRefs :=
-  let init : WConstRefs :=
-    { constRefs := [], constRefSet := .empty, blobRefs := [], blobRefSet := .empty,
-      hasNatLit := false, hasStrLit := false }
-  let a0 := collectWExprListRefs init c.sharing
+  let a0 := collectWExprListRefs emptyWConstRefs c.sharing
   match c.info with
   | .defn d =>
     let a1 := collectWExprRefs a0 d.typ
@@ -2234,9 +2233,11 @@ def collectWExprRefsFollowShareFuel (rawTree : IdxWExprTree) :
         | none => st1
         | some se => collectWExprRefsFollowShareFuel rawTree fuel st1 se
     | .ref idx _ => { st with refs := recordConstRefIdx st.refs idx }
-    | .prj tyIdx _ val =>
+    | .prj tyIdx tail =>
       collectWExprRefsFollowShareFuel rawTree fuel
-        { st with refs := recordConstRefIdx st.refs tyIdx } val
+        { st with refs := recordConstRefIdx st.refs tyIdx } tail
+    | .prjTail _ val =>
+      collectWExprRefsFollowShareFuel rawTree fuel st val
     | .nat idx => { st with refs := recordNatBlobRefIdx st.refs idx }
     | .str idx => { st with refs := recordStrBlobRefIdx st.refs idx }
     | .app f a =>
@@ -2248,10 +2249,11 @@ def collectWExprRefsFollowShareFuel (rawTree : IdxWExprTree) :
     | .all f a =>
       collectWExprRefsFollowShareFuel rawTree fuel
         (collectWExprRefsFollowShareFuel rawTree fuel st f) a
-    | .letE _ _ t v b =>
-      let s1 := collectWExprRefsFollowShareFuel rawTree fuel st t
-      let s2 := collectWExprRefsFollowShareFuel rawTree fuel s1 v
-      collectWExprRefsFollowShareFuel rawTree fuel s2 b
+    | .letE _ args =>
+      collectWExprRefsFollowShareFuel rawTree fuel st args
+    | .letTail a b =>
+      collectWExprRefsFollowShareFuel rawTree fuel
+        (collectWExprRefsFollowShareFuel rawTree fuel st a) b
 
 /-- Collect only `.share` indices reachable from `e` (for filtered `IdxShareSlotTree` on assumed `.thm`/`.opaque` types). -/
 def collectUsedShareIdxsFuel (rawTree : IdxWExprTree) : Nat → IdxBoolTree → WExpr → IdxBoolTree
@@ -2272,17 +2274,17 @@ def collectUsedShareIdxsFuel (rawTree : IdxWExprTree) : Nat → IdxBoolTree → 
         match idxWExprLookup rawTree idx with
         | none => vis1
         | some se => collectUsedShareIdxsFuel rawTree fuel vis1 se
-    | .prj _ _ val => collectUsedShareIdxsFuel rawTree fuel vis val
+    | .prj _ tail => collectUsedShareIdxsFuel rawTree fuel vis tail
+    | .prjTail _ val => collectUsedShareIdxsFuel rawTree fuel vis val
     | .app f a =>
       collectUsedShareIdxsFuel rawTree fuel (collectUsedShareIdxsFuel rawTree fuel vis f) a
     | .lam f a =>
       collectUsedShareIdxsFuel rawTree fuel (collectUsedShareIdxsFuel rawTree fuel vis f) a
     | .all f a =>
       collectUsedShareIdxsFuel rawTree fuel (collectUsedShareIdxsFuel rawTree fuel vis f) a
-    | .letE _ _ t v b =>
-      let v1 := collectUsedShareIdxsFuel rawTree fuel vis t
-      let v2 := collectUsedShareIdxsFuel rawTree fuel v1 v
-      collectUsedShareIdxsFuel rawTree fuel v2 b
+    | .letE _ args => collectUsedShareIdxsFuel rawTree fuel vis args
+    | .letTail a b =>
+      collectUsedShareIdxsFuel rawTree fuel (collectUsedShareIdxsFuel rawTree fuel vis a) b
 
 /-- State for share-following ref + `.recur` collection on a single assumed `.dPrj idx blockAddr`. -/
 structure FollowShareRefsRecur where
@@ -2317,9 +2319,11 @@ def collectWExprRefsAndRecurFollowShareFuel (rawTree : IdxWExprTree) :
         | none => st1
         | some se => collectWExprRefsAndRecurFollowShareFuel rawTree fuel st1 se
     | .ref idx _ => { st with refs := recordConstRefIdx st.refs idx }
-    | .prj tyIdx _ val =>
+    | .prj tyIdx tail =>
       collectWExprRefsAndRecurFollowShareFuel rawTree fuel
-        { st with refs := recordConstRefIdx st.refs tyIdx } val
+        { st with refs := recordConstRefIdx st.refs tyIdx } tail
+    | .prjTail _ val =>
+      collectWExprRefsAndRecurFollowShareFuel rawTree fuel st val
     | .nat idx => { st with refs := recordNatBlobRefIdx st.refs idx }
     | .str idx => { st with refs := recordStrBlobRefIdx st.refs idx }
     | .app f a =>
@@ -2331,10 +2335,11 @@ def collectWExprRefsAndRecurFollowShareFuel (rawTree : IdxWExprTree) :
     | .all f a =>
       collectWExprRefsAndRecurFollowShareFuel rawTree fuel
         (collectWExprRefsAndRecurFollowShareFuel rawTree fuel st f) a
-    | .letE _ _ t v b =>
-      let s1 := collectWExprRefsAndRecurFollowShareFuel rawTree fuel st t
-      let s2 := collectWExprRefsAndRecurFollowShareFuel rawTree fuel s1 v
-      collectWExprRefsAndRecurFollowShareFuel rawTree fuel s2 b
+    | .letE _ args =>
+      collectWExprRefsAndRecurFollowShareFuel rawTree fuel st args
+    | .letTail a b =>
+      collectWExprRefsAndRecurFollowShareFuel rawTree fuel
+        (collectWExprRefsAndRecurFollowShareFuel rawTree fuel st a) b
 
 /-- State collecting ONLY reachable `.share` indices and `.recur j` indices for lazy conversion
 of a single `.dPrj idx blockAddr` member. -/
@@ -2369,7 +2374,8 @@ def collectUsedShareAndRecurFuel (rawTree : IdxWExprTree) :
         match idxWExprLookup rawTree idx with
         | none => st1
         | some se => collectUsedShareAndRecurFuel rawTree fuel st1 se
-    | .prj _ _ val => collectUsedShareAndRecurFuel rawTree fuel st val
+    | .prj _ tail => collectUsedShareAndRecurFuel rawTree fuel st tail
+    | .prjTail _ val => collectUsedShareAndRecurFuel rawTree fuel st val
     | .app f a =>
       collectUsedShareAndRecurFuel rawTree fuel
         (collectUsedShareAndRecurFuel rawTree fuel st f) a
@@ -2379,10 +2385,11 @@ def collectUsedShareAndRecurFuel (rawTree : IdxWExprTree) :
     | .all f a =>
       collectUsedShareAndRecurFuel rawTree fuel
         (collectUsedShareAndRecurFuel rawTree fuel st f) a
-    | .letE _ _ t v b =>
-      let s1 := collectUsedShareAndRecurFuel rawTree fuel st t
-      let s2 := collectUsedShareAndRecurFuel rawTree fuel s1 v
-      collectUsedShareAndRecurFuel rawTree fuel s2 b
+    | .letE _ args =>
+      collectUsedShareAndRecurFuel rawTree fuel st args
+    | .letTail a b =>
+      collectUsedShareAndRecurFuel rawTree fuel
+        (collectUsedShareAndRecurFuel rawTree fuel st a) b
 
 def collectWCtorsFollowShare (rawTree : IdxWExprTree) (st : FollowShareRefs) :
     List WCtor → FollowShareRefs
@@ -2487,22 +2494,19 @@ def mutsHasThmOrOpaq : List WMutConst → Bool
 for `.thm` and `.opaq`, inspects ONLY `d.typ` (following only `.share` nodes reachable from `d.typ`)
 and completely skips `d.value` proof bodies! -/
 def usedRefIdxsOfAssumedWConst (c : WConstant) : WConstRefs :=
-  let emptyRefs : WConstRefs :=
-    { constRefs := [], constRefSet := .empty, blobRefs := [], blobRefSet := .empty,
-      hasNatLit := false, hasStrLit := false }
   match c.info with
   | .defn d =>
     match d.kind with
     | .thm | .opaq =>
       let rawTree := buildRawWExprTree c.sharing
-      let fs : FollowShareRefs := { refs := emptyRefs, visitedShare := .empty }
+      let fs : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
       (collectWExprRefsFollowShareFuel rawTree wExprDepthFuel fs d.typ).refs
     | .defn => usedRefIdxsOfWConst c
   | .muts ms =>
     match mutsHasThmOrOpaq ms with
     | true =>
       let rawTree := buildRawWExprTree c.sharing
-      let fs : FollowShareRefs := { refs := emptyRefs, visitedShare := .empty }
+      let fs : FollowShareRefs := { refs := emptyWConstRefs, visitedShare := .empty }
       (collectWMutsAssumedRefs rawTree fs ms).refs
     | false => usedRefIdxsOfWConst c
   | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
@@ -2730,8 +2734,8 @@ def wRecMajorIndAddr? (c : WConstant) (r : WRec) : Option DigestWords :=
     | .all dom _ =>
       match wAppHeadFuel c.sharing (64 + uf) dom with
       | .ref idx _ => nthDigestWords? c.refs idx
-      | .sort _ | .var _ | .recur _ _ | .prj .. | .str _ | .nat _ | .app .. | .lam .. | .all .. | .letE .. | .share _ => none
-    | .sort _ | .var _ | .ref .. | .recur _ _ | .prj .. | .str _ | .nat _ | .app .. | .lam .. | .letE .. | .share _ => none
+      | .sort _ | .var _ | .recur _ _ | .prj .. | .prjTail .. | .str _ | .nat _ | .app .. | .lam .. | .all .. | .letE .. | .letTail .. | .share _ => none
+    | .sort _ | .var _ | .ref .. | .recur _ _ | .prj .. | .prjTail .. | .str _ | .nat _ | .app .. | .lam .. | .letE .. | .letTail .. | .share _ => none
 
 /-- Extract the `.recur mPos _` major-inductive member index of an inline `.recr` in a `.muts` block. -/
 def wRecMajorRecurIdx? (c : WConstant) (r : WRec) : Option Nat :=
@@ -2744,8 +2748,8 @@ def wRecMajorRecurIdx? (c : WConstant) (r : WRec) : Option Nat :=
     | .all dom _ =>
       match wAppHeadFuel c.sharing (64 + uf) dom with
       | .recur mPos _ => some mPos
-      | .sort _ | .var _ | .ref .. | .prj .. | .str _ | .nat _ | .app .. | .lam .. | .all .. | .letE .. | .share _ => none
-    | .sort _ | .var _ | .ref .. | .recur _ _ | .prj .. | .str _ | .nat _ | .app .. | .lam .. | .letE .. | .share _ => none
+      | .sort _ | .var _ | .ref .. | .prj .. | .prjTail .. | .str _ | .nat _ | .app .. | .lam .. | .all .. | .letE .. | .letTail .. | .share _ => none
+    | .sort _ | .var _ | .ref .. | .recur _ _ | .prj .. | .prjTail .. | .str _ | .nat _ | .app .. | .lam .. | .letE .. | .letTail .. | .share _ => none
 
 /-- Count `.indc` members in a `muts` block. -/
 def mutsIndcCount : List WMutConst → Nat
@@ -3136,8 +3140,10 @@ def wExprMentionsSelfStackFuel (mentionsTree : IdxBoolTree) (refsTree : IdxDiges
     | .app f a => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (f :: a :: rest)
     | .lam t b => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (t :: b :: rest)
     | .all t b => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (t :: b :: rest)
-    | .letE _ _ t v b => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (t :: v :: b :: rest)
-    | .prj _ _ x => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (x :: rest)
+    | .letE _ args => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (args :: rest)
+    | .letTail a b => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (a :: b :: rest)
+    | .prj _ tail => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (tail :: rest)
+    | .prjTail _ x => wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel (x :: rest)
     | .sort _ | .var _ | .nat _ | .str _ =>
       wExprMentionsSelfStackFuel mentionsTree refsTree selfPos selfAddr fuel rest
 
@@ -3190,8 +3196,10 @@ def wExprHasNestedStackFuel (rawTree : IdxWExprTree) (mentionsTree nestedTree : 
         wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel nextStack
     | .lam t b => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (t :: b :: rest)
     | .all t b => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (t :: b :: rest)
-    | .letE _ _ t v b => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (t :: v :: b :: rest)
-    | .prj _ _ x => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (x :: rest)
+    | .letE _ args => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (args :: rest)
+    | .letTail a b => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (a :: b :: rest)
+    | .prj _ tail => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (tail :: rest)
+    | .prjTail _ x => wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel (x :: rest)
     | .sort _ | .var _ | .ref _ _ | .recur _ _ | .nat _ | .str _ =>
       wExprHasNestedStackFuel rawTree mentionsTree nestedTree refsTree st selfPos selfAddr fuel rest
 
@@ -3206,7 +3214,13 @@ def peelForallsWExprFuel (rawTree : IdxWExprTree) : Nat → Nat → WExpr → WE
       | some se => peelForallsWExprFuel rawTree fuel n se
       | none => e
     | .all _ b => peelForallsWExprFuel rawTree fuel (Nat.sub n 1) b
-    | .letE _ _ _ _ b => peelForallsWExprFuel rawTree fuel n b
+    | .letE _ args =>
+      match args with
+      | .letTail _ tail2 =>
+        match tail2 with
+        | .letTail _ b => peelForallsWExprFuel rawTree fuel n b
+        | _ => e
+      | _ => e
     | other => other
 
 /-- Precomputed bottom-up DAG tables for O(|sharing|) nested-occurrence detection. -/
@@ -8052,9 +8066,7 @@ def collectAssumedNodePure (store : PureStore) (hashWordsFn : ByteList → Diges
     (rt : WRoleTable) (ownedSet : AddrNatTrie) (addr : DigestWords) (c : WConstant)
     (alreadyCached : Bool) (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
   let fail : CollectNodeStep := { ok := false, st := st, nextTodo := todo }
-  let emptyRefs : WConstRefs :=
-    { constRefs := [], constRefSet := .empty, blobRefs := [], blobRefSet := .empty,
-      hasNatLit := false, hasStrLit := false }
+  let emptyRefs : WConstRefs := emptyWConstRefs
   match c.info with
   | .quot _ =>
     let eqDeps := lookupRoleListAddrs rt [.eq]
@@ -8252,11 +8264,8 @@ def collectPureFuel (store : PureStore) (hashWordsFn : ByteList → DigestWords)
                             if !mutsHasIndc ms then some (stB, [])
                             else match nthMutConst? idx ms with
                             | some (.recr r) =>
-                              let emptyRefs : WConstRefs :=
-                                { constRefs := [], constRefSet := .empty, blobRefs := [],
-                                  blobRefSet := .empty, hasNatLit := false, hasStrLit := false }
                               let rawTree := buildRawWExprTree blkC.sharing
-                              let rInfo := (collectWRecFollowShare rawTree { refs := emptyRefs, visitedShare := .empty } r).refs
+                              let rInfo := (collectWRecFollowShare rawTree { refs := emptyWConstRefs, visitedShare := .empty } r).refs
                               let bRefsTree := buildIdxDigestTree blkC.refs
                               match resolveRefAddrsTree bRefsTree rInfo.constRefs,
                                     resolveRefAddrsTree bRefsTree rInfo.blobRefs with
