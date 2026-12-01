@@ -440,10 +440,52 @@ end
 
 /-! ## Combined Program Pass: Inline Small `isInline` Functions + Fold Ctors + Peephole -/
 
+mutual
+
+def countCallsExpr (acc : Std.HashMap String Nat) : Expr → Std.HashMap String Nat
+  | .call nm _ xs =>
+    let acc' := acc.insert nm (acc.getD nm 0 + 1)
+    countCallsExprList acc' xs
+  | .literal _ | .var _ | .global _ _ | .control _ _ => acc
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => countCallsExprList acc xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x => countCallsExpr acc x
+  | .letValue _ x b | .binary _ x b => countCallsExpr (countCallsExpr acc x) b
+  | .matchValue x arms => countCallsArms (countCallsExpr acc x) arms
+
+def countCallsExprList (acc : Std.HashMap String Nat) : List Expr → Std.HashMap String Nat
+  | [] => acc
+  | x :: xs => countCallsExprList (countCallsExpr acc x) xs
+
+def countCallsArms (acc : Std.HashMap String Nat) :
+    List (Pat × Expr) → Std.HashMap String Nat
+  | [] => acc
+  | (_, b) :: rest => countCallsArms (countCallsExpr acc b) rest
+
+end
+
+def countCallsInFns (fns : List Fn) : Std.HashMap String Nat :=
+  fns.foldl (init := {}) fun acc f => countCallsExpr acc f.body
+
+def inlineNodeLimit (maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes : Nat)
+    (callCounts : Std.HashMap String Nat) (f : Fn) : Nat :=
+  if callCounts.getD f.name 0 == 1 then
+    if f.name.startsWith "j" then max maxInlineNodes maxSingleCallJpNodes
+    else if f.name.startsWith "f" then max maxInlineNodes maxSingleCallFunNodes
+    else maxInlineNodes
+  else maxInlineNodes
+
 /-- Build the table of small non-recursive `isInline = true` functions eligible for
 pre-peephole inlining (excluding self-recursive functions and functions larger than
-`maxInlineNodes`). -/
-def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256) : List (String × Fn) :=
+their size limit). Single-call non-recursive `j*` join points and `f*` helpers that
+are already marked `isInline = true` get a higher AST node cap (`maxSingleCallJpNodes`
+/ `maxSingleCallFunNodes`) with zero code duplication so `simpExpr`, `flattenLets`,
+and `Peephole.rewriteExpr` fold across the boundary before `Aiur.Inlining`. -/
+def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256)
+    (maxSingleCallJpNodes : Nat := 1536) (maxSingleCallFunNodes : Nat := 768) :
+    List (String × Fn) :=
+  let callCounts := countCallsInFns fns
   fns.filterMap fun f =>
     -- Only inline lowered user functions (`f*`, `j*`), never arithmetic helpers like
     -- `u32_of_field` (whose constant calls are matched directly by `Peephole.rewriteExpr`).
@@ -451,7 +493,8 @@ def buildInlineMap (fns : List Fn) (maxInlineNodes : Nat := 256) : List (String 
         (f.name.startsWith "f" || f.name.startsWith "j") &&
         !Lower.hasDoubleColon f.name.toList &&
         Lower.allDistinct (f.params.map Prod.fst) &&
-        !callsAny [f.name] f.body && exprNodes f.body ≤ maxInlineNodes then
+        !callsAny [f.name] f.body &&
+        exprNodes f.body ≤ inlineNodeLimit maxInlineNodes maxSingleCallJpNodes maxSingleCallFunNodes callCounts f then
       some (f.name, f)
     else none
 
