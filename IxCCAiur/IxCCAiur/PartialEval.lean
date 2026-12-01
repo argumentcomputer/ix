@@ -798,10 +798,10 @@ theorem peExpr_binds_plain (cfg : PEConfig) (fnMap : List (String × Fn))
     have hx := peExpr_binds_plain cfg fnMap hfnPlain fuel cur dyn senv x st h
     rcases hres : peExpr cfg fnMap fuel cur dyn senv x st with ⟨⟨bs, sv⟩, st1⟩
     rw [hres] at hx; dsimp only at hx ⊢
-    cases hds : cfg.deferStore with
-    | true => simp only [hds, ↓reduceIte]; exact hx
+    cases cfg.deferStore with
+    | true => simp only [↓reduceIte]; exact hx
     | false =>
-      simp only [hds, Bool.false_eq_true, ↓reduceIte]
+      simp only [Bool.false_eq_true, ↓reduceIte]
       exact emitResidual_plain bs _ st1 hx (isPlainExpr_reifySVal sv)
   | fuel, cur, dyn, senv, .load x, st, h => by
     rw [peExpr]
