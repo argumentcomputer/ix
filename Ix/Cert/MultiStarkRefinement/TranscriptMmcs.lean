@@ -126,7 +126,7 @@ def bitsToNumModel : List Fp → Fp
 (replacing the recursive `Pcs::bits_to_num(aparent_bits)` call). -/
 theorem frontier_parent_inv2 (b : Fp) (bs : List Fp) :
     (bitsToNumModel (b :: bs) - b) * (9223372034707292161 : Fp) = bitsToNumModel bs := by
-  unfold bitsToNumModel
+  rw [show bitsToNumModel (b :: bs) = b + 2 * bitsToNumModel bs from rfl]
   calc (b + 2 * bitsToNumModel bs - b) * (9223372034707292161 : Fp)
       = bitsToNumModel bs * ((2 : Fp) * (9223372034707292161 : Fp)) := by ring
     _ = bitsToNumModel bs * 1 := by rw [goldilocks_inv_two]
@@ -137,7 +137,8 @@ in `Fp` iff `aparent = bparent` (`bits_to_num abs = bits_to_num bbs`). -/
 theorem frontier_same_parent_iff (ab bb : Fp) (abs bbs : List Fp) :
     (bitsToNumModel (ab :: abs) - ab) - (bitsToNumModel (bb :: bbs) - bb) = 0 ↔
       bitsToNumModel abs = bitsToNumModel bbs := by
-  unfold bitsToNumModel
+  rw [show bitsToNumModel (ab :: abs) = ab + 2 * bitsToNumModel abs from rfl,
+      show bitsToNumModel (bb :: bbs) = bb + 2 * bitsToNumModel bbs from rfl]
   have h2ne : (2 : Fp) ≠ 0 := by decide
   constructor
   · intro h
@@ -228,9 +229,9 @@ private theorem ite_nat_le_one (p : Prop) [Decidable p] : (if p then 1 else 0 : 
 
 private theorem ite_nat_eq_one_imp {p : Prop} [Decidable p]
     (h : (if p then 1 else 0 : Nat) = 1) : p := by
-  split_ifs at h with hp
+  by_cases hp : p
   · exact hp
-  · omega
+  · simp [hp] at h
 
 /-- `StarkHash::digest_eq` returns `1` iff the two `[UInt32::U32; 8]` digests are equal. -/
 theorem digest32EqModel_eq_one_iff (a b : Fin 8 → Fin 4 → UInt8) :
@@ -313,9 +314,9 @@ theorem digestToB3_b3ToDigest (h : Fin 8 → Fin 4 → UInt8) :
   funext ⟨w, hw⟩ ⟨j, hj⟩
   unfold digestToB3Model b3ToDigestModel
   have h1 : (⟨2 * (w / 2) + (4 * (w % 2) + j) / 4, by omega⟩ : Fin 8) = ⟨w, hw⟩ :=
-    Fin.ext (by omega)
+    Fin.ext (by dsimp only; omega)
   have h2 : (⟨(4 * (w % 2) + j) % 4, by omega⟩ : Fin 4) = ⟨j, hj⟩ :=
-    Fin.ext (by omega)
+    Fin.ext (by dsimp only; omega)
   exact congr (congrArg h h1) h2
 
 theorem b3ToDigest_digestToB3 (d : Fin 4 → Fin 8 → UInt8) :
@@ -323,9 +324,9 @@ theorem b3ToDigest_digestToB3 (d : Fin 4 → Fin 8 → UInt8) :
   funext ⟨r, hr⟩ ⟨k, hk⟩
   unfold b3ToDigestModel digestToB3Model
   have h1 : (⟨(2 * r + k / 4) / 2, by omega⟩ : Fin 4) = ⟨r, hr⟩ :=
-    Fin.ext (by omega)
+    Fin.ext (by dsimp only; omega)
   have h2 : (⟨4 * ((2 * r + k / 4) % 2) + k % 4, by omega⟩ : Fin 8) = ⟨k, hk⟩ :=
-    Fin.ext (by omega)
+    Fin.ext (by dsimp only; omega)
   exact congr (congrArg d h1) h2
 
 /-- Certifies `StarkHash::digest_eq_cap` at the MMCS root comparison: comparing

@@ -745,7 +745,7 @@ theorem tensorRoFold_eq_sub_hoisted :
   | x :: xs, z :: zs, w :: ws, hlen, hw => by
       have hlen' : xs.length = zs.length := by simp only [List.length_cons] at hlen; omega
       have hw' : zs.length ≤ ws.length := by simp only [List.length_cons] at hw; omega
-      unfold tensorRoFoldModel tensorDotExtModel tensorDotBaseModel
+      dsimp only [tensorRoFoldModel, tensorDotExtModel, tensorDotBaseModel]
       rw [tensorRoFold_eq_sub_hoisted xs zs ws hlen' hw', ← eg_mul_base_eq w x]
       ring
 
@@ -798,7 +798,7 @@ theorem hasHeightModel_eq_ite (hs : List Fp) (target : Fp) :
   induction hs with
   | nil => simp [hasHeightModel]
   | cons h rest ih =>
-    unfold hasHeightModel isZeroFp
+    dsimp only [hasHeightModel, isZeroFp]
     by_cases hht : h = target
     · subst hht
       simp only [sub_self, ↓reduceIte, List.mem_cons, true_or]
@@ -821,7 +821,7 @@ theorem mem_insertHeightDescModel (lt : Fp → Fp → Bool) (hs : List Fp) (lh x
   induction hs with
   | nil => simp [insertHeightDescModel]
   | cons h rest ih =>
-    unfold insertHeightDescModel isZeroFp
+    dsimp only [insertHeightDescModel, isZeroFp]
     by_cases hhl : h = lh
     · subst hhl
       simp only [sub_self, ↓reduceIte, List.mem_cons]
@@ -851,7 +851,7 @@ theorem mem_collectHeightsDescModel (lt : Fp → Fp → Bool) (hs acc : List Fp)
   induction hs generalizing acc with
   | nil => simp [collectHeightsDescModel]
   | cons h rest ih =>
-    unfold collectHeightsDescModel
+    dsimp only [collectHeightsDescModel]
     rw [ih (insertHeightDescModel lt acc h), mem_insertHeightDescModel]
     simp only [List.mem_cons]
     constructor
@@ -885,7 +885,7 @@ theorem mem_collectHeightsDescFoldrModel (lt : Fp → Fp → Bool) (hs : List Fp
   induction hs with
   | nil => simp [collectHeightsDescFoldrModel]
   | cons h rest ih =>
-    unfold collectHeightsDescFoldrModel
+    dsimp only [collectHeightsDescFoldrModel]
     rw [mem_insertHeightDescModel, ih, List.mem_cons]
 
 /-- Certifies `Pcs::heights_prep`'s deduplicated `distinct_ph` height list for preprocessed MMCS. -/
