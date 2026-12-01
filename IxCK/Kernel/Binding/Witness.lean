@@ -49,7 +49,7 @@ open Ix.Kernel (Role RoleTable Evidence Evidences Env Expr Level LevelParam Key
   natPredName natAddName natSubName natMulName natPowName natBeqName natBleName
   natDivName natModName natGcdName natLandName natLorName natXorName
   natShiftLeftName natShiftRightName
-  sorryAxSpecTy trustCompilerSpecTy reduceBoolSpecTy reduceNatSpecTy
+  trustCompilerSpecTy reduceBoolSpecTy reduceNatSpecTy
   ofReduceBoolSpecTy ofReduceNatSpecTy
   specNum specC specEq1 specNat specBool specTrue specFalse specZero specSucc specTwo specOne
   specDec specDecide specNot specInt specOfNat specNegSucc specNatOp
@@ -300,6 +300,42 @@ def NativeSpec.toDecl (s : NativeSpec) : Declaration .anon :=
     [.recInfo ⟨s.recName, s.recLps, s.recTy⟩ rP rP rawRules]
   .indDecl block s.nP
 
+/-- Pure post-install environment predictor for a pre-annotated `NativeSpec`
+(mirrors `checkNativeTailFast` without running typechecking). -/
+def NativeSpec.installInto (s : NativeSpec) (env : Env .anon) : Env .anon :=
+  let kinds := (Ix.Kernel.mapRecCtorKinds s.cvT.name s.cvT.levelParams s.nP 0 s.ctors).getD []
+  let isRec := Ix.Kernel.nativeIsRecFO kinds
+  let isProp := Ix.Kernel.levelIsZeroFO s.resSort
+  let caps : IndCaps .anon :=
+    Ix.Kernel.nativeCapsAtFO
+      { cvT := s.cvT, ctors := s.ctors, nP := s.nP, nIdx := 0,
+        cvR := ⟨s.recName, s.recLps, .sort lvl0⟩,
+        elim := s.elim, resSort := s.resSort, rhss := [],
+        large := s.large, isProp := isProp } isRec
+  let env1 : Env .anon := ⟨.indInfo s.cvT caps :: env.consts⟩
+  let env2 : Env .anon := Ix.Kernel.consSumCtors s.nP s.ctors env1
+  let mI := s.nP + 1 + s.ctors.length
+  let rP := mI
+  let ctors4 := Ix.Kernel.nativeCtors4FO s.ctors kinds
+  let recTy := (Ix.Kernel.structRecTyRFast s.cvT.name s.cvT.levelParams s.elim s.large s.nP 0
+    s.cvT.type ctors4).getD default
+  let cvRa : ConstantVal .anon := ⟨s.recName, s.recLps, recTy⟩
+  let rlvls := Ix.Kernel.levelParamsToLevels s.recLps
+  let rhss := (List.range s.ctors.length).map fun j =>
+    (Ix.Kernel.structRecRhsRFast s.cvT.name s.cvT.levelParams s.elim s.large s.nP 0
+      s.cvT.type ctors4 s.recName rlvls j).getD default
+  let trie2 := Ix.Kernel.mkTrieOfEnv env2
+  let rules := Ix.Kernel.sumRulesIdx trie2 s.recName s.nP mI rP recTy s.ctors rhss
+  let env3 : Env .anon := ⟨.recInfo cvRa mI rP rules :: env2.consts⟩
+  match s.ctors, s.fieldSorts with
+  | [(c, nF)], [sorts] =>
+    match Ix.Kernel.structProjBodiesFO s.cvT.name s.nP nF c.type with
+    | some bodies =>
+      let guards := Ix.Kernel.structProjGuardsFO c.type s.nP nF sorts
+      ⟨.projInfo ⟨s.cvT.name, s.cvT.levelParams, s.nP, c.name, nF, s.resSort, bodies, guards, 1⟩ :: env3.consts⟩
+    | none => env3
+  | _, _ => env3
+
 /-- Exact type of a role from `roleTypeExact`. -/
 def exactRoleTy (r : Role) : KExpr := (roleTypeExact r).getD default
 
@@ -409,7 +445,8 @@ def trueIntroDefn : Declaration .anon :=
     (bLmP 0 kProp fun p d => bLmP d (p d) fun h d => h d) (.regular 0)
 
 def sorryAxDecl : Declaration .anon :=
-  .axiomDecl ⟨.role .sorryAx, [0], sorryAxSpecTy⟩
+  .axiomDecl ⟨.role .sorryAx, [0],
+    bPiU 0 0 (.sort lvlU0) fun α d => bPiU 0 d kBool fun _ d => α d⟩
 
 def trustCompilerDecl : Declaration .anon :=
   .axiomDecl ⟨.role .trustCompiler, [], trustCompilerSpecTy⟩
@@ -1182,8 +1219,8 @@ def bitVecOfNatDefn : Declaration .anon :=
   .defnDecl ⟨.role .bitVecOfNat, [], exactRoleTy .bitVecOfNat⟩
     (bLmT 0 kNat fun n d => bLmT d kNat fun i d => kMod (i d) (kPow kTwo (n d))) (.regular 0)
 
-def chunk3 : List (Declaration .anon) :=
-  [divFuelDefn, natDivDefn, modFuelDefn, natModDefn, bitVecOfNatDefn]
+def chunk3a : List (Declaration .anon) := [divFuelDefn, natDivDefn]
+def chunk3b : List (Declaration .anon) := [modFuelDefn, natModDefn, bitVecOfNatDefn]
 
 /-! ## Chunk 4: `Nat.gcd`, `Nat.shiftLeft`, `Nat.shiftRight` -/
 
@@ -1484,8 +1521,8 @@ def shiftRightBaseCert : KExpr :=
             kBoolTF (kEq1 kNat (ap2 (kC natShiftRightName) (x d) (kSucc (k d))) (x d)) (h d))
       (y d)
 
-def chunk4 : List (Declaration .anon) :=
-  [gcdFuelDefn, natGcdDefn, natShiftLeftDefn, natShiftRightDefn]
+def chunk4a : List (Declaration .anon) := [gcdFuelDefn, natGcdDefn]
+def chunk4b : List (Declaration .anon) := [natShiftLeftDefn, natShiftRightDefn]
 
 /-! ## Chunk 5: `bitFuel`, `Nat.land`, `Nat.lor`, `Nat.xor` -/
 
@@ -1748,8 +1785,9 @@ def bitRecCert (base comb : KExpr) : KExpr :=
     bleTransProof)
   bleReflProof
 
-def chunk5 : List (Declaration .anon) :=
-  [bitFuelDefn, natLandDefn, natLorDefn, natXorDefn]
+def chunk5a : List (Declaration .anon) := [bitFuelDefn, natLandDefn]
+def chunk5b : List (Declaration .anon) := [natLorDefn]
+def chunk5c : List (Declaration .anon) := [natXorDefn]
 
 /-! ## Evidence list for all 15 certified `Nat` operations -/
 
@@ -2645,31 +2683,75 @@ def stringBackDefn : Declaration .anon :=
               (cs d))
         (s d)) (.regular 0)
 
-def chunk9 : List (Declaration .anon) :=
+def chunk9a : List (Declaration .anon) :=
   [listNatBeqDefn, listNatBeqReflDecl, listNatBeqSoundDecl,
    stringDecEqDefn, stringDecEqCertDecl, stringToByteArrayDefn,
-   listAppendDefn, stringAppendDefn, bleTransThmDecl, bleSuccFalseThmDecl,
+   listAppendDefn, stringAppendDefn]
+
+def chunk9b : List (Declaration .anon) :=
+  [bleTransThmDecl, bleSuccFalseThmDecl,
    charUtf8SizeDefn, charUtf8Size1CertDecl, charUtf8Size2CertDecl,
    charUtf8Size3CertDecl, charUtf8Size4CertDecl, charUtf8Size5CertDecl,
    stringUtf8ByteSizeDefn, stringBackDefn]
 
-/-- The complete synthetic 108-role declaration stream. -/
+/-- The complete synthetic 108-role declaration stream (left-associated concatenation of 15 chunks). -/
 def synthDecls : List (Declaration .anon) :=
-  chunk1a ++ chunk1b ++ chunk2 ++ chunk3 ++ chunk4 ++ chunk5 ++ chunk6 ++ chunk7 ++ chunk8 ++ chunk9
+  chunk1a ++ chunk1b ++ chunk2 ++ chunk3a ++ chunk3b ++ chunk4a ++ chunk4b ++
+  chunk5a ++ chunk5b ++ chunk5c ++ chunk6 ++ chunk7 ++ chunk8 ++ chunk9a ++ chunk9b
 
 /-- Fuel sufficient to check every declaration and closed equation. -/
 def synthFuel : Nat := 256
 
-/-- Full `.verified` zero-oracle growing-trie (`KeyTrie` + `CoreFast` + `NativeFast`)
-kernel check of the 108-role synthetic stream. -/
-def fullRunTrie : Ix.Kernel.SilentM .anon (Env .anon) :=
-  Ix.Kernel.checkDeclsTrie synthFuel false synthEvidences synthDecls
+/-- Purely install a pinned basis block into `env`. -/
+def pushBasisEnv (env : Env .anon) (kind : BasisKind) : Env .anon :=
+  kind.declsA.foldl (fun e ci => ⟨ci :: e.consts⟩) env
+
+/-- Purely install a pre-annotated non-inductive declaration into `env`. -/
+def pushDeclEnv (env : Env .anon) : Declaration .anon → Env .anon
+  | .defnDecl cv v h => ⟨.defnInfo cv v h :: env.consts⟩
+  | .thmDecl cv v => ⟨.thmInfo cv v :: env.consts⟩
+  | .axiomDecl cv =>
+    if Ix.Kernel.keyEqFO cv.name propextName || Ix.Kernel.keyEqFO cv.name choiceName then
+      ⟨.axiomInfo cv :: env.consts⟩
+    else env
+  | .opaqueDecl _ _ => env
+  | .basisDecl kind => pushBasisEnv env kind
+  | _ => env
+
+/-- Explicit post-chunk environments (`env1a .. env9a, synthEnv`) constructed directly
+without re-evaluating earlier checker chunks. -/
+def env1a : Env .anon :=
+  let e := ([.eqK, .natK, .punitK, .emptyK, .falseK, .quotK] : List BasisKind).foldl
+    pushBasisEnv Env.empty
+  let e := boolSpec.installInto e
+  let e := pushDeclEnv (pushDeclEnv e trueDefn) trueIntroDefn
+  let e := nonemptySpec.installInto (iffSpec.installInto (andSpec.installInto e))
+  pushDeclEnv (pushDeclEnv e (.axiomDecl propextA)) (.axiomDecl choiceA)
+
+def env1b : Env .anon :=
+  let e := pushDeclEnv env1a notDefn
+  let e := listSpec.installInto (intSpec.installInto (decidableSpec.installInto e))
+  [charDefn, charOfNatDefn, stringDefn, stringOfListDefn,
+   byteArrayDefn, byteArrayEmptyDefn, bitVecDefn].foldl pushDeclEnv e
+
+def env2 : Env .anon := chunk2.foldl pushDeclEnv env1b
+def env3a : Env .anon := chunk3a.foldl pushDeclEnv env2
+def env3b : Env .anon := chunk3b.foldl pushDeclEnv env3a
+def env4a : Env .anon := chunk4a.foldl pushDeclEnv env3b
+def env4b : Env .anon := chunk4b.foldl pushDeclEnv env4a
+def env5a : Env .anon := chunk5a.foldl pushDeclEnv env4b
+def env5b : Env .anon := chunk5b.foldl pushDeclEnv env5a
+def env5c : Env .anon := chunk5c.foldl pushDeclEnv env5b
+def env6 : Env .anon := chunk6.foldl pushDeclEnv env5c
+def env7 : Env .anon := chunk7.foldl pushDeclEnv env6
+def env8 : Env .anon := chunk8.foldl pushDeclEnv env7
+def env9a : Env .anon := chunk9a.foldl pushDeclEnv env8
 
 /-- The kernel-checked synthetic 108-role environment. -/
-def synthEnv : Env .anon :=
-  match fullRunTrie with
-  | .ok e => e
-  | .error _ => Env.empty
+def synthEnv : Env .anon := chunk9b.foldl pushDeclEnv env9a
+
+/-- Persistent `KeyTrie` index of `synthEnv` (`EnvAgree synthTrie 0 synthEnv`). -/
+def synthTrie : Ix.Kernel.FinalTrie .anon := Ix.Kernel.mkTrieOfEnv synthEnv
 
 /-! ## Certificate map for `.eqns` roles and the 108-role `RoleTable` -/
 
@@ -2812,51 +2894,58 @@ theorem synthDecls_anchors_ok :
 
 /-! ### 2. Decidable post-install checks (`EnvWF`, `BaseKit`, `Shapes`) -/
 
-private def constWFCheck (env : Env .anon) (c : ConstantInfo .anon) : Bool :=
+private def constWFCheck (trie : Ix.Kernel.FinalTrie .anon) (c : ConstantInfo .anon) : Bool :=
   let cv := c.toConstantVal
-  !cv.type.hasFvar &&
-  cv.type.allLevelParamsDefined cv.levelParams &&
-  cv.type.constsResolve env &&
-  cv.type.looseBVarsBounded 0 &&
+  !Ix.Kernel.hasFvarFO cv.type &&
+  Ix.Kernel.exprAllLevelParamsDefinedFO cv.levelParams cv.type &&
+  Ix.Kernel.constsResolveIdx trie 0 cv.type &&
+  Ix.Kernel.looseBVarsBoundedFO 0 cv.type &&
   (match c with
    | .defnInfo cv v _ =>
-     !v.hasFvar && v.allLevelParamsDefined cv.levelParams &&
-     v.constsResolve env && v.looseBVarsBounded 0
+     !Ix.Kernel.hasFvarFO v && Ix.Kernel.exprAllLevelParamsDefinedFO cv.levelParams v &&
+     Ix.Kernel.constsResolveIdx trie 0 v && Ix.Kernel.looseBVarsBoundedFO 0 v
    | .recInfo cv _ _ rules =>
      rules.all fun r =>
-       !r.rhs.hasFvar && r.rhs.allLevelParamsDefined cv.levelParams &&
-       r.rhs.constsResolve env && r.rhs.looseBVarsBounded 0 &&
+       !Ix.Kernel.hasFvarFO r.rhs && Ix.Kernel.exprAllLevelParamsDefinedFO cv.levelParams r.rhs &&
+       Ix.Kernel.constsResolveIdx trie 0 r.rhs && Ix.Kernel.looseBVarsBoundedFO 0 r.rhs &&
        (match r.fire with | .nested _ _ => false | _ => true)
    | .projInfo tbl =>
      tbl.bodies.size == tbl.numFields &&
      tbl.bodies.toList.all fun b =>
-       !b.hasFvar && b.allLevelParamsDefined tbl.levelParams &&
-       b.constsResolve env && b.looseBVarsBounded (tbl.numParams + 1)
+       !Ix.Kernel.hasFvarFO b && Ix.Kernel.exprAllLevelParamsDefinedFO tbl.levelParams b &&
+       Ix.Kernel.constsResolveIdx trie 0 b && Ix.Kernel.looseBVarsBoundedFO (tbl.numParams + 1) b
    | .indInfo cv caps =>
      (!caps.unitlike || (cv.type.stripPis caps.unitParams).isSome) &&
      (!caps.eta || (cv.type.stripPis caps.etaParams).isSome)
    | _ => true)
 
-private def envWFCheck (env : Env .anon) : Bool :=
-  env.consts.all (constWFCheck env)
+private def envWFCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) : Bool :=
+  env.consts.all (constWFCheck trie)
 
-private theorem envWFCheck_sound {env : Env .anon} (h : envWFCheck env = true) :
+private theorem envWFCheck_sound {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
+    (hag : Ix.Kernel.EnvAgree trie 0 env) (h : envWFCheck trie env = true) :
     Ix.Kernel.EnvWF env := by
   intro c hc
   have h1 := List.all_eq_true.mp h c hc
   unfold constWFCheck at h1
-  simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at h1
+  simp only [Bool.and_eq_true, Bool.not_eq_true', Ix.Kernel.hasFvarFO_eq,
+    Ix.Kernel.exprAllLevelParamsDefinedFO_eq, Ix.Kernel.constsResolveIdx_eq hag,
+    Ix.Kernel.looseBVarsBoundedFO_eq, and_assoc] at h1
   obtain ⟨ht1, ht2, ht3, ht4, hkind⟩ := h1
   refine ⟨ht1, ht2, ht3, ht4, ?_, ?_, ?_, ?_⟩
   · intro cv v hint heq
     subst heq
-    simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at hkind
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Ix.Kernel.hasFvarFO_eq,
+      Ix.Kernel.exprAllLevelParamsDefinedFO_eq, Ix.Kernel.constsResolveIdx_eq hag,
+      Ix.Kernel.looseBVarsBoundedFO_eq, and_assoc] at hkind
     obtain ⟨hv1, hv2, hv3, hv4⟩ := hkind
     exact ⟨hv1, hv2, hv3, hv4⟩
   · intro cv mI rP rules heq r hr
     subst heq
     have hr' := List.all_eq_true.mp hkind r hr
-    simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at hr'
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Ix.Kernel.hasFvarFO_eq,
+      Ix.Kernel.exprAllLevelParamsDefinedFO_eq, Ix.Kernel.constsResolveIdx_eq hag,
+      Ix.Kernel.looseBVarsBoundedFO_eq, and_assoc] at hr'
     obtain ⟨hr1, hr2, hr3, hr4, hr5⟩ := hr'
     refine ⟨hr1, hr2, hr3, hr4, ?_⟩
     intro lvls pins hfire
@@ -2879,7 +2968,9 @@ private theorem envWFCheck_sound {env : Env .anon} (h : envWFCheck env = true) :
       rw [← heqb]
       exact Array.getElem_mem_toList hlt
     have hb' := List.all_eq_true.mp hkind.2 b hmem
-    simp only [Bool.and_eq_true, Bool.not_eq_true', and_assoc] at hb'
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Ix.Kernel.hasFvarFO_eq,
+      Ix.Kernel.exprAllLevelParamsDefinedFO_eq, Ix.Kernel.constsResolveIdx_eq hag,
+      Ix.Kernel.looseBVarsBoundedFO_eq, and_assoc] at hb'
     obtain ⟨hb1, hb2, hb3, hb4⟩ := hb'
     exact ⟨hb1, hb2, hb3, hb4⟩
   · intro cv caps heq
@@ -2977,17 +3068,19 @@ private theorem nonemptyPinned_of_check {env : Env .anon} (h : nonemptyEnvCheck 
   rw [if_neg hne0, if_pos hch0, hmp0] at h
   exact h
 
-private def roleExactTyCheck (env : Env .anon) (r : Role) : Bool :=
-  match env.find? (.role r), roleSpecLevels r, roleTypeExact r with
+private def roleExactTyCheck (trie : Ix.Kernel.FinalTrie .anon) (r : Role) : Bool :=
+  match Ix.Kernel.indexedFind? trie 0 (.role r), roleSpecLevels r, roleTypeExact r with
   | some ci, some n, some T0 =>
     !ci.isTowerEntry &&
     ci.toConstantVal.levelParams.length == n &&
     posOf ci.toConstantVal.levelParams ci.toConstantVal.type == T0
   | _, _, _ => false
 
-private theorem roleExactTy_of_check {env : Env .anon} {r : Role}
-    (h : roleExactTyCheck env r = true) : RoleExactTy env r := by
+private theorem roleExactTy_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon} {r : Role}
+    (hag : Ix.Kernel.EnvAgree trie 0 env)
+    (h : roleExactTyCheck trie r = true) : RoleExactTy env r := by
   unfold roleExactTyCheck at h
+  rw [hag] at h
   cases hf : env.find? (.role r) with
   | none => rw [hf] at h; cases h
   | some ci =>
@@ -3005,7 +3098,7 @@ private theorem roleExactTy_of_check {env : Env .anon} {r : Role}
         · rw [hlv, hlen]
         · rw [hty]; exact .refl
 
-private def eqnValidCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) (fuel : Nat)
+private def eqnValidCheck (trie : Ix.Kernel.FinalTrie .anon) (fuel : Nat)
     (r : Role) (e : Ix.Kernel.Equation .anon) (certKey? : Option KKey) : Bool :=
   match certKey? with
   | none =>
@@ -3014,7 +3107,7 @@ private def eqnValidCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) (
      | .ok true => true
      | _ => false)
   | some kThm =>
-    match env.find? kThm, roleSpecLevels r with
+    match Ix.Kernel.indexedFind? trie 0 kThm, roleSpecLevels r with
     | some ci, some n =>
       !ci.isTowerEntry &&
       ci.toConstantVal.levelParams.length == n &&
@@ -3024,7 +3117,7 @@ private def eqnValidCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) (
 private theorem eqnValid_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
     {fuel : Nat} {r : Role} {e : Ix.Kernel.Equation .anon} {certKey? : Option KKey}
     (hag : Ix.Kernel.EnvAgree trie 0 env) (hSC : Ix.Kernel.StoreClosed env)
-    (h : eqnValidCheck trie env fuel r e certKey? = true) : EqnValid env r e := by
+    (h : eqnValidCheck trie fuel r e certKey? = true) : EqnValid env r e := by
   unfold eqnValidCheck at h
   cases certKey? with
   | none =>
@@ -3038,6 +3131,7 @@ private theorem eqnValid_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env 
       | true => exact Or.inl ⟨h.1, Ix.Kernel.isDefEqFast_sound hag hSC hde⟩
   | some kThm =>
     dsimp only at h
+    rw [hag] at h
     cases hf : env.find? kThm with
     | none => rw [hf] at h; cases h
     | some ci =>
@@ -3052,18 +3146,18 @@ private theorem eqnValid_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env 
         · rw [hlv, hlen]
         · rw [hty]; exact .refl
 
-private def eqnsListCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) (fuel : Nat)
+private def eqnsListCheck (trie : Ix.Kernel.FinalTrie .anon) (fuel : Nat)
     (r : Role) (es : List (Ix.Kernel.Equation .anon)) (cs : List (Option KKey)) : Bool :=
   match es, cs with
   | [], [] => true
-  | e :: es', c :: cs' => eqnValidCheck trie env fuel r e c && eqnsListCheck trie env fuel r es' cs'
+  | e :: es', c :: cs' => eqnValidCheck trie fuel r e c && eqnsListCheck trie fuel r es' cs'
   | _, _ => false
 
 private theorem eqnsList_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
     {fuel : Nat} {r : Role} (hag : Ix.Kernel.EnvAgree trie 0 env)
     (hSC : Ix.Kernel.StoreClosed env) :
     ∀ {es : List (Ix.Kernel.Equation .anon)} {cs : List (Option KKey)},
-      eqnsListCheck trie env fuel r es cs = true →
+      eqnsListCheck trie fuel r es cs = true →
       ∀ e ∈ es, EqnValid env r e
   | [], [], _, _, he => by cases he
   | [], _ :: _, h, _, _ => by cases h
@@ -3074,20 +3168,20 @@ private theorem eqnsList_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env 
     · exact eqnValid_of_check hag hSC h.1
     · exact eqnsList_of_check hag hSC h.2 e hmem
 
-private def roleShapeCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon)
+private def roleShapeCheck (trie : Ix.Kernel.FinalTrie .anon)
     (fuel : Nat) (r : Role) : Bool :=
   (if roleSpecKindNat r == 5 then
-     roleExactTyCheck env r &&
-     (eqnsAnchorsOf r).all (roleExactTyCheck env) &&
-     eqnsListCheck trie env fuel r (eqnsOfRole r) (eqnsCertsOf r)
+     roleExactTyCheck trie r &&
+     (eqnsAnchorsOf r).all (roleExactTyCheck trie) &&
+     eqnsListCheck trie fuel r (eqnsOfRole r) (eqnsCertsOf r)
    else true) &&
   (if roleSpecKindNat r == 1 && anchorWalked r then
-     roleExactTyCheck env r
+     roleExactTyCheck trie r
    else true)
 
 private theorem roleShape_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
     {fuel : Nat} {r : Role} (hag : Ix.Kernel.EnvAgree trie 0 env)
-    (hSC : Ix.Kernel.StoreClosed env) (h : roleShapeCheck trie env fuel r = true) :
+    (hSC : Ix.Kernel.StoreClosed env) (h : roleShapeCheck trie fuel r = true) :
     EqnsRoleShape env r := by
   unfold roleShapeCheck at h
   simp only [Bool.and_eq_true] at h
@@ -3098,14 +3192,14 @@ private theorem roleShape_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env
     rw [if_pos h5b] at hL
     simp only [Bool.and_eq_true, and_assoc] at hL
     obtain ⟨hrty, hanc, heqns⟩ := hL
-    refine ⟨roleExactTy_of_check hrty, ?_, eqnsList_of_check hag hSC heqns⟩
+    refine ⟨roleExactTy_of_check hag hrty, ?_, eqnsList_of_check hag hSC heqns⟩
     intro ar har
-    exact roleExactTy_of_check (List.all_eq_true.mp hanc ar har)
+    exact roleExactTy_of_check hag (List.all_eq_true.mp hanc ar har)
   · intro h1 haw
     have h1b : (roleSpecKindNat r == 1) = true ∧ anchorWalked r = true := ⟨by simp [h1], haw⟩
     have hR := h.2
     rw [if_pos h1b] at hR
-    exact roleExactTy_of_check hR
+    exact roleExactTy_of_check hag hR
 
 private def eqnsBatch1 : List Role :=
   [.decidableDecide, .ofDecideEqTrue, .ofDecideEqFalse, .natDecEq, .natDecLe, .natDecLt,
@@ -3125,58 +3219,419 @@ private theorem eqns_batches_cover (r : Role) (h46 : 46 ≤ groupOf r) :
     r ∈ eqnsBatch1 ∨ r ∈ eqnsBatch2 ∨ r ∈ eqnsBatch3 := by
   cases r <;> first | exact absurd h46 (by decide) | decide
 
-private def allPostChecks (env : Env .anon) : Bool :=
-  let trie := Ix.Kernel.mkTrieOfEnv env
-  envWFCheck env &&
-  baseKitCheck env &&
-  Ix.Kernel.strLitSupported env &&
-  iffEnvCheck env &&
-  nonemptyEnvCheck env &&
-  eqnsBatch1.all (roleShapeCheck trie env 128) &&
-  eqnsBatch2.all (roleShapeCheck trie env 128) &&
-  eqnsBatch3.all (roleShapeCheck trie env 128)
+/-! ### 3. Compositional chunked `checkDeclsTrie` composition lemmas -/
 
-private theorem allPostChecks_split {env : Env .anon} (h : allPostChecks env = true) :
-    envWFCheck env = true ∧
-    baseKitCheck env = true ∧
-    Ix.Kernel.strLitSupported env = true ∧
-    iffEnvCheck env = true ∧
-    nonemptyEnvCheck env = true ∧
-    eqnsBatch1.all (roleShapeCheck (Ix.Kernel.mkTrieOfEnv env) env 128) = true ∧
-    eqnsBatch2.all (roleShapeCheck (Ix.Kernel.mkTrieOfEnv env) env 128) = true ∧
-    eqnsBatch3.all (roleShapeCheck (Ix.Kernel.mkTrieOfEnv env) env 128) = true := by
-  unfold allPostChecks at h
+private theorem overlayList_append (t : Ix.Kernel.FinalTrie .anon) :
+    ∀ (l₁ l₂ : List (ConstantInfo .anon)),
+      t.overlayList (l₁ ++ l₂) = (t.overlayList l₂).overlayList l₁
+  | [], _ => rfl
+  | ci :: rest, l₂ => by
+    simp only [List.cons_append, Ix.Kernel.FinalTrie.overlayList]
+    rw [overlayList_append t rest l₂]
+
+private theorem installBasisListTrie_eq_mkTrie :
+    ∀ {cis : List (ConstantInfo .anon)} {env env' : Env .anon}
+      {trie' : Ix.Kernel.FinalTrie .anon},
+      Ix.Kernel.installBasisListTrie (Ix.Kernel.mkTrieOfEnv env, env) cis = .ok (trie', env') →
+      trie' = Ix.Kernel.mkTrieOfEnv env'
+  | [], _, _, _, h => by
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+    rfl
+  | ci :: rest, env, env', trie', h => by
+    simp only [Ix.Kernel.installBasisListTrie] at h
+    cases h1 : Ix.Kernel.installBasisDeclTrie (Ix.Kernel.mkTrieOfEnv env, env) ci with
+    | error _ => simp only [h1] at h; exact nomatch h
+    | ok st1 =>
+      obtain ⟨trie1, env1⟩ := st1
+      simp only [h1] at h
+      unfold Ix.Kernel.installBasisDeclTrie at h1
+      dsimp only at h1
+      split at h1
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h1)
+        exact installBasisListTrie_eq_mkTrie (env := ⟨ci :: env.consts⟩) h
+      · exact nomatch h1
+
+private theorem checkBasisDeclTrie_eq_mkTrie {env env' : Env .anon}
+    {trie' : Ix.Kernel.FinalTrie .anon} {kind : BasisKind}
+    (h : Ix.Kernel.checkBasisDeclTrie (Ix.Kernel.mkTrieOfEnv env, env) kind = .ok (trie', env')) :
+    trie' = Ix.Kernel.mkTrieOfEnv env' := by
+  unfold Ix.Kernel.checkBasisDeclTrie at h
   dsimp only at h
-  simp only [Bool.and_eq_true, and_assoc] at h
-  exact h
+  split at h
+  · split at h
+    · exact installBasisListTrie_eq_mkTrie h
+    · exact nomatch h
+  · exact installBasisListTrie_eq_mkTrie h
 
-/-! ### 3. Single-pass certified kernel acceptance and witness projections -/
+private theorem checkDefnValTrie_eq_mkTrie {fuel : Nat} {pre : Bool}
+    {env env' : Env .anon} {trie' : Ix.Kernel.FinalTrie .anon}
+    {cv : ConstantVal .anon} {value value' : KExpr} {hint : ReducibilityHint}
+    (h : Ix.Kernel.checkDefnValTrie fuel pre (Ix.Kernel.mkTrieOfEnv env) env cv value hint =
+      .ok (trie', env', value')) :
+    trie' = Ix.Kernel.mkTrieOfEnv env' := by
+  unfold Ix.Kernel.checkDefnValTrie at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  have h' := Ix.Kernel.SilentM.ok.inj h
+  obtain ⟨rfl, h2⟩ := Prod.mk.inj h'
+  obtain ⟨rfl, _⟩ := Prod.mk.inj h2
+  rfl
 
-private def fullCheck : Bool :=
-  match fullRunTrie with
+private theorem checkThmValTrie_eq_mkTrie {fuel : Nat} {pre : Bool}
+    {env env' : Env .anon} {trie' : Ix.Kernel.FinalTrie .anon}
+    {cv : ConstantVal .anon} {value : KExpr}
+    (h : Ix.Kernel.checkThmValTrie fuel pre (Ix.Kernel.mkTrieOfEnv env) env cv value =
+      .ok (trie', env')) :
+    trie' = Ix.Kernel.mkTrieOfEnv env' := by
+  unfold Ix.Kernel.checkThmValTrie at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+  rfl
+
+private theorem checkOpaqueValTrie_eq_mkTrie {fuel : Nat} {pre : Bool}
+    {env env' : Env .anon} {trie' : Ix.Kernel.FinalTrie .anon}
+    {cv : ConstantVal .anon} {value : KExpr}
+    (h : Ix.Kernel.checkOpaqueValTrie fuel pre (Ix.Kernel.mkTrieOfEnv env) env cv value =
+      .ok (trie', env')) :
+    trie' = Ix.Kernel.mkTrieOfEnv env' := by
+  unfold Ix.Kernel.checkOpaqueValTrie at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+  rfl
+
+private theorem defnTail_eq {r1 : Ix.Kernel.SilentM .anon Unit}
+    {b : Bool} {r2 : Ix.Kernel.SilentM .anon Unit}
+    {trie2 trie' : Ix.Kernel.FinalTrie .anon} {env2 env' : Env .anon}
+    (h : (match r1 with
+          | .error _ => .error ()
+          | .ok _ =>
+            if b then
+              match r2 with
+              | .ok _ => .ok (trie2, env2)
+              | .error _ => .error ()
+            else .ok (trie2, env2)) = .ok (trie', env')) :
+    trie' = trie2 ∧ env' = env2 := by
+  cases r1 with
+  | error _ => exact nomatch h
+  | ok _ =>
+    dsimp only at h
+    cases b with
+    | false =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+      exact ⟨rfl, rfl⟩
+    | true =>
+      cases r2 with
+      | error _ => exact nomatch h
+      | ok _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+        exact ⟨rfl, rfl⟩
+
+private theorem indTail_eq {r : Ix.Kernel.SilentM .anon (Env .anon)}
+    {env env' : Env .anon} {trie' : Ix.Kernel.FinalTrie .anon}
+    (h : (match r with
+          | .error _ => .error ()
+          | .ok e2 =>
+            let k := e2.consts.length - env.consts.length
+            let added := e2.consts.take k
+            if Ix.Kernel.constantInfoListEqFO (e2.consts.drop k) env.consts then
+              .ok ((Ix.Kernel.mkTrieOfEnv env).overlayList added, e2)
+            else .error ()) = .ok (trie', env')) :
+    trie' = Ix.Kernel.mkTrieOfEnv env' := by
+  cases r with
+  | error _ => exact nomatch h
+  | ok e2 =>
+    dsimp only at h
+    by_cases hdrop : Ix.Kernel.constantInfoListEqFO
+        (e2.consts.drop (e2.consts.length - env.consts.length)) env.consts = true
+    · rw [if_pos hdrop] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+      rw [Ix.Kernel.constantInfoListEqFO_eq] at hdrop
+      have hdeq : e2.consts.drop (e2.consts.length - env.consts.length) = env.consts :=
+        eq_of_beq hdrop
+      unfold Ix.Kernel.mkTrieOfEnv
+      rw [← overlayList_append, ← hdeq, List.take_append_drop]
+    · rw [if_neg hdrop] at h; exact nomatch h
+
+private theorem checkDeclTrie_eq_mkTrie {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env env' : Env .anon} {trie' : Ix.Kernel.FinalTrie .anon} {d : Declaration .anon}
+    (h : Ix.Kernel.checkDeclTrie fuel pre ev (Ix.Kernel.mkTrieOfEnv env, env) d = .ok (trie', env')) :
+    trie' = Ix.Kernel.mkTrieOfEnv env' := by
+  unfold Ix.Kernel.checkDeclTrie at h
+  dsimp only at h
+  cases d with
+  | defnDecl cv value hint =>
+    dsimp only at h
+    split at h; · exact nomatch h
+    cases hccv : Ix.Kernel.checkConstantValIndexed fuel pre (Ix.Kernel.mkTrieOfEnv env) 0 cv with
+    | error _ => simp only [hccv] at h; exact nomatch h
+    | ok cv' =>
+      simp only [hccv] at h
+      cases hdef : Ix.Kernel.checkDefnValTrie fuel pre (Ix.Kernel.mkTrieOfEnv env) env cv' value hint with
+      | error _ => simp only [hdef] at h; exact nomatch h
+      | ok res =>
+        obtain ⟨trie2, env2, value'⟩ := res
+        simp only [hdef] at h
+        obtain ⟨rfl, rfl⟩ := defnTail_eq h
+        exact checkDefnValTrie_eq_mkTrie hdef
+  | thmDecl cv value =>
+    dsimp only at h
+    split at h; · exact nomatch h
+    split at h; · exact nomatch h
+    exact checkThmValTrie_eq_mkTrie h
+  | opaqueDecl cv value =>
+    dsimp only at h
+    split at h
+    · split at h
+      · split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+        · exact nomatch h
+      · exact nomatch h
+    · split at h; · exact nomatch h
+      split at h; · exact nomatch h
+      exact checkOpaqueValTrie_eq_mkTrie h
+  | axiomDecl cv =>
+    dsimp only at h
+    split at h
+    · split at h
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+      · exact nomatch h
+    · split at h
+      · split at h
+        · split at h; · exact nomatch h
+          split at h
+          · split at h
+            · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+            · exact nomatch h
+          · split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            split at h; · exact nomatch h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+        · exact nomatch h
+      · split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+        · split at h; · exact nomatch h
+          split at h
+          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+          · exact nomatch h
+  | basisDecl kind => exact checkBasisDeclTrie_eq_mkTrie h
+  | indDecl block nP =>
+    dsimp only at h
+    split at h; · exact nomatch h
+    split at h
+    · exact checkBasisDeclTrie_eq_mkTrie h
+    · split at h
+      · exact indTail_eq h
+      · exact nomatch h
+  | quotDecl k cv =>
+    dsimp only at h
+    split at h
+    · cases k with
+      | type => exact checkBasisDeclTrie_eq_mkTrie h
+      | ctor | lift | ind | sound =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h); rfl
+    · exact nomatch h
+
+private theorem checkDeclsTrieLoop_eq_mkTrie {fuel : Nat} {pre : Bool} {ev : Evidences .anon} :
+    ∀ {ds : List (Declaration .anon)} {env env' : Env .anon} {trie' : Ix.Kernel.FinalTrie .anon},
+      Ix.Kernel.checkDeclsTrieLoop fuel pre ev (Ix.Kernel.mkTrieOfEnv env, env) ds = .ok (trie', env') →
+      trie' = Ix.Kernel.mkTrieOfEnv env'
+  | [], _, _, _, h => by
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Ix.Kernel.SilentM.ok.inj h)
+    rfl
+  | d :: ds, env, env', trie', h => by
+    simp only [Ix.Kernel.checkDeclsTrieLoop] at h
+    cases hd : Ix.Kernel.checkDeclTrie fuel pre ev (Ix.Kernel.mkTrieOfEnv env, env) d with
+    | error _ => simp only [hd] at h; exact nomatch h
+    | ok st1 =>
+      obtain ⟨trie1, env1⟩ := st1
+      simp only [hd] at h
+      have ht1 := checkDeclTrie_eq_mkTrie hd
+      subst ht1
+      exact checkDeclsTrieLoop_eq_mkTrie h
+
+private theorem checkDeclsTrieFrom_append {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env₀ env₁ env₂ : Env .anon} {ds₁ ds₂ : List (Declaration .anon)}
+    (h₁ : Ix.Kernel.checkDeclsTrieFrom fuel pre ev env₀ ds₁ = .ok env₁)
+    (h₂ : Ix.Kernel.checkDeclsTrieFrom fuel pre ev env₁ ds₂ = .ok env₂) :
+    Ix.Kernel.checkDeclsTrieFrom fuel pre ev env₀ (ds₁ ++ ds₂) = .ok env₂ := by
+  unfold Ix.Kernel.checkDeclsTrieFrom Ix.Kernel.checkDeclsTrieFromWithFinal at h₁ h₂ ⊢
+  cases hl₁ : Ix.Kernel.checkDeclsTrieLoop fuel pre ev (Ix.Kernel.mkTrieOfEnv env₀, env₀) ds₁ with
+  | error _ => simp only [hl₁] at h₁; exact nomatch h₁
+  | ok st₁ =>
+    obtain ⟨t₁, e₁⟩ := st₁
+    simp only [hl₁] at h₁
+    obtain rfl := Ix.Kernel.SilentM.ok.inj h₁
+    have ht₁ := checkDeclsTrieLoop_eq_mkTrie hl₁
+    subst ht₁
+    cases hl₂ : Ix.Kernel.checkDeclsTrieLoop fuel pre ev (Ix.Kernel.mkTrieOfEnv e₁, e₁) ds₂ with
+    | error _ => simp only [hl₂] at h₂; exact nomatch h₂
+    | ok st₂ =>
+      obtain ⟨t₂, e₂⟩ := st₂
+      simp only [hl₂] at h₂
+      obtain rfl := Ix.Kernel.SilentM.ok.inj h₂
+      have happ := (Ix.Kernel.checkDeclsTrieLoop_append fuel pre ev ds₁ ds₂
+        (Ix.Kernel.mkTrieOfEnv env₀, env₀) (t₂, e₂)).mpr
+        ⟨(Ix.Kernel.mkTrieOfEnv e₁, e₁), hl₁, hl₂⟩
+      rw [happ]
+
+private def isOkEnv (r : Ix.Kernel.SilentM .anon (Env .anon)) (expected : Env .anon) : Bool :=
+  match r with
+  | .ok e => Ix.Kernel.constantInfoListEqFO e.consts expected.consts
   | .error _ => false
-  | .ok env => allPostChecks env
 
-set_option maxHeartbeats 64000000 in
-set_option maxRecDepth 500000 in
-private theorem fullCheck_ok : fullCheck = true := by
-  decide +kernel
+private theorem eq_ok_env_of_isOkEnv {r : Ix.Kernel.SilentM .anon (Env .anon)}
+    {expected : Env .anon} (h : isOkEnv r expected = true) : r = .ok expected := by
+  cases r with
+  | error _ => cases h
+  | ok e =>
+    unfold isOkEnv at h
+    rw [Ix.Kernel.constantInfoListEqFO_eq] at h
+    have heq : e.consts = expected.consts := eq_of_beq h
+    cases e; cases expected
+    dsimp only at heq
+    subst heq
+    rfl
 
-private theorem fullRunTrie_and_post :
-    fullRunTrie = .ok synthEnv ∧ allPostChecks synthEnv = true := by
-  have h := fullCheck_ok
-  unfold fullCheck at h
-  unfold synthEnv
-  cases hr : fullRunTrie with
-  | error _ => rw [hr] at h; cases h
-  | ok env =>
-    rw [hr] at h
-    exact ⟨rfl, h⟩
+/-! ### 4. Independent chunked kernel checks (15 chunks + 8 post-checks) -/
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk1a_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences Env.empty chunk1a = .ok env1a :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk1b_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env1a chunk1b = .ok env1b :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk2_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env1b chunk2 = .ok env2 :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk3a_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env2 chunk3a = .ok env3a :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk3b_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env3a chunk3b = .ok env3b :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk4a_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env3b chunk4a = .ok env4a :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk4b_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env4a chunk4b = .ok env4b :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk5a_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env4b chunk5a = .ok env5a :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk5b_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env5a chunk5b = .ok env5b :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk5c_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env5b chunk5c = .ok env5c :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk6_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env5c chunk6 = .ok env6 :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk7_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env6 chunk7 = .ok env7 :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk8_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env7 chunk8 = .ok env8 :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk9a_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env8 chunk9a = .ok env9a :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk9b_ok :
+    Ix.Kernel.checkDeclsTrieFrom synthFuel true synthEvidences env9a chunk9b = .ok synthEnv :=
+  eq_ok_env_of_isOkEnv (by decide +kernel)
 
 /-- The full 108-role synthetic stream is accepted by IxCK's zero-oracle growing-trie checker. -/
 theorem synthDecls_accepted :
-    Ix.Kernel.checkDeclsTrie synthFuel false synthEvidences synthDecls = .ok synthEnv :=
-  fullRunTrie_and_post.1
+    Ix.Kernel.checkDeclsTrie synthFuel true synthEvidences synthDecls = .ok synthEnv := by
+  have h := checkDeclsTrieFrom_append chunk1a_ok chunk1b_ok
+  have h := checkDeclsTrieFrom_append h chunk2_ok
+  have h := checkDeclsTrieFrom_append h chunk3a_ok
+  have h := checkDeclsTrieFrom_append h chunk3b_ok
+  have h := checkDeclsTrieFrom_append h chunk4a_ok
+  have h := checkDeclsTrieFrom_append h chunk4b_ok
+  have h := checkDeclsTrieFrom_append h chunk5a_ok
+  have h := checkDeclsTrieFrom_append h chunk5b_ok
+  have h := checkDeclsTrieFrom_append h chunk5c_ok
+  have h := checkDeclsTrieFrom_append h chunk6_ok
+  have h := checkDeclsTrieFrom_append h chunk7_ok
+  have h := checkDeclsTrieFrom_append h chunk8_ok
+  have h := checkDeclsTrieFrom_append h chunk9a_ok
+  exact checkDeclsTrieFrom_append h chunk9b_ok
 
 /-- The synthetic 108-role environment has a set-theoretic model in every `SetTheory V`. -/
 theorem synthEnv_has_model (V : Type w) [SetTheory V] :
@@ -3188,17 +3643,57 @@ theorem synthEnv_consistent (V : Type w) [SetTheory V] :
     Ix.Kernel.Consistent synthEnv :=
   Ix.Kernel.consistent_of_model V (synthEnv_has_model V)
 
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_wf_ok : envWFCheck synthTrie synthEnv = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_bk_ok : baseKitCheck synthEnv = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+theorem synthEnv_strLitSupported : Ix.Kernel.strLitSupported synthEnv = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_iff_ok : iffEnvCheck synthEnv = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_ne_ok : nonemptyEnvCheck synthEnv = true := by
+  decide +kernel
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_eqns1_ok :
+    eqnsBatch1.all (roleShapeCheck synthTrie 128) = true := by
+  decide +kernel
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_eqns2_ok :
+    eqnsBatch2.all (roleShapeCheck synthTrie 128) = true := by
+  decide +kernel
+
+set_option maxHeartbeats 16000000 in
+set_option maxRecDepth 200000 in
+private theorem synthEnv_eqns3_ok :
+    eqnsBatch3.all (roleShapeCheck synthTrie 128) = true := by
+  decide +kernel
+
 theorem synthEnv_wf : Ix.Kernel.EnvWF synthEnv :=
-  envWFCheck_sound (allPostChecks_split fullRunTrie_and_post.2).1
+  envWFCheck_sound (Ix.Kernel.mkTrieOfEnv_agree synthEnv) synthEnv_wf_ok
 
 theorem synthEnv_storeClosed : Ix.Kernel.StoreClosed synthEnv :=
   Ix.Kernel.StoreClosed.of_envWF synthEnv_wf
 
 theorem synthEnv_baseKit : BaseKit synthEnv :=
-  baseKit_of_check synthEnv_wf (allPostChecks_split fullRunTrie_and_post.2).2.1
-
-theorem synthEnv_strLitSupported : Ix.Kernel.strLitSupported synthEnv = true :=
-  (allPostChecks_split fullRunTrie_and_post.2).2.2.1
+  baseKit_of_check synthEnv_wf synthEnv_bk_ok
 
 /-- All 77 role groups (all 108 roles) satisfy `Shapes (· < 77)` in `synthEnv`. -/
 theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
@@ -3206,7 +3701,6 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
   unfold Ix.Kernel.strLitSupported at hstr
   simp only [Bool.and_eq_true, and_assoc] at hstr
   obtain ⟨_, hStrTy, hStrOfList, hListTy, hListNil, hListCons, hCharTy, hCharOfNat⟩ := hstr
-  obtain ⟨_, _, _, hIff, hNonempty, hB1, hB2, hB3⟩ := allPostChecks_split fullRunTrie_and_post.2
   have hag := Ix.Kernel.mkTrieOfEnv_agree synthEnv
   exact
     { bool := fun _ => ⟨synthEnv_baseKit.boolPinned, synthEnv_baseKit.boolCtorsStored,
@@ -3216,19 +3710,19 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
       list := fun _ => ⟨hListTy, hListNil, hListCons⟩
       charOfNat := fun _ => hCharOfNat
       stringOfList := fun _ => hStrOfList
-      iff := fun _ => iffPinned_of_check hIff
-      nonempty := fun _ => nonemptyPinned_of_check hNonempty
+      iff := fun _ => iffPinned_of_check synthEnv_iff_ok
+      nonempty := fun _ => nonemptyPinned_of_check synthEnv_ne_ok
       eqns := fun r h46 _ => by
         rcases eqns_batches_cover r h46 with h1 | h2 | h3
-        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp hB1 r h1)
-        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp hB2 r h2)
-        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp hB3 r h3) }
+        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp synthEnv_eqns1_ok r h1)
+        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp synthEnv_eqns2_ok r h2)
+        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp synthEnv_eqns3_ok r h3) }
 
 /-- `synthEnv` witnesses `PrimEqnEnv` for all 18 equation-specified primitive operations. -/
 theorem synthEnv_primEqnEnv : PrimEqnEnv synthEnv :=
   primEqnEnv_of_shapes synthEnv_baseKit synthEnv_strLitSupported synthEnv_shapes
 
-/-! ### 4. Headline 108-role `Binding` non-vacuity witness -/
+/-! ### 5. Headline 108-role `Binding` non-vacuity witness -/
 
 /-- **Non-vacuity of the 108-role `Binding` specification**: there exist a canonical
 108-role `RoleTable` (all 108 roles bound, wire-canonical, `check = .ok ()`) and a
@@ -3243,7 +3737,7 @@ theorem binding_108_witness (V : Type w) [SetTheory V] :
       tbl.wireWF = true ∧
       RoleTable.ofBytes tbl.toBytes = some tbl ∧
       tbl.check = .ok () ∧
-      Ix.Kernel.checkDeclsTrie F false ev ds = .ok env ∧
+      Ix.Kernel.checkDeclsTrie F true ev ds = .ok env ∧
       Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.Consistent env ∧
       BaseKit env ∧
