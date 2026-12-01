@@ -1362,32 +1362,40 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
     | cons lk rest ih =>
       rw [List.findSome?_cons]
       simp +zetaHave only [List.forIn_cons, lookupMemsegWidthOf]
-      by_cases h3 : (lk.args.size == 3) = true
-      · simp only [h3, ↓reduceIte]
+      cases lk.args.size == 3 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact ih
+      | true =>
+        simp only [↓reduceIte]
         cases lk.args[0]? with
         | none => exact ih
         | some tagId =>
           cases lk.args[1]? with
           | none => exact ih
           | some wId =>
+            dsimp only
             cases c.nodes[tagId]? with
             | none => exact ih
             | some n0 =>
-              cases n0 with
-              | const tagVal =>
-                cases c.nodes[wId]? with
-                | none => exact ih
-                | some n1 =>
+              cases c.nodes[wId]? with
+              | none => exact ih
+              | some n1 =>
+                cases n0 with
+                | const tagVal =>
                   cases n1 with
                   | const wVal =>
-                    by_cases hch : (tagVal.toNat == MEMSEG_CHANNEL) = true
-                    · simp only [hch, ↓reduceIte] <;> rfl
-                    · simp only [hch]; exact ih
+                    dsimp only
+                    cases tagVal.toNat == MEMSEG_CHANNEL with
+                    | true =>
+                      simp only [↓reduceIte] <;> rfl
+                    | false =>
+                      simp only [Bool.false_eq_true, ↓reduceIte]
+                      exact ih
                   | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
                   | add _ _ | sub _ _ | mul _ _ | neg _ => exact ih
-              | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
-              | add _ _ | sub _ _ | mul _ _ | neg _ => exact ih
-      · simp only [h3]; exact ih
+                | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
+                | add _ _ | sub _ _ | mul _ _ | neg _ => exact ih
   unfold circuitMemsegWidth?
   rw [← Array.forIn_toList]
   exact hgen c.lookups.toList
@@ -1462,7 +1470,6 @@ theorem circuitMemsegWidthFixedModel_eq
               some (sysNodeDataToGraphNode pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].args[1]]) := by
             simp [sysCircuitDataToSysCircuit, Array.getElem?_eq_getElem ha1In]
           rw [hgn0, hgn1]
-          dsimp only
           have hwf0 := hcWf.2.2.2.2 _ ha0In
           have hwf1 := hcWf.2.2.2.2 _ ha1In
           cases hnd0 : pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].args[0]] with
@@ -1709,10 +1716,12 @@ private theorem findModuleFunction?_patchFixedIxvmModule
   | none => rfl
   | some m =>
     simp only [Option.map_some, bind, Option.bind]
-    by_cases hm : (m.name == "FixedIxvmKey") = true
-    · simp only [hm, ↓reduceIte]
+    cases m.name == "FixedIxvmKey" with
+    | true =>
+      simp only [↓reduceIte]
       cases m.body <;> rfl
-    · simp only [hm]
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
 
 private theorem aggregateSourceWithIxvmKeyFromDigest_eq_patch
     {vkBytes digestBytes : ByteArray} {src : Modules.Program Nat}
