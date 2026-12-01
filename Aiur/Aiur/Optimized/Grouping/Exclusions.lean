@@ -953,7 +953,7 @@ private theorem deriveFromProduct_valid {ctx : ExclCtx F} {cs : List (Polynomial
               cases restNeg with
               | cons _ _ => exact hv1
               | nil =>
-                  refine deriveFromTriangular_valid hv1 hmul fun a => ⟨fun h => nomatch h, fun _ => ?_⟩
+                  refine deriveFromTriangular_valid hv1 hmul fun a => ⟨(fun h => nomatch h), fun _ => ?_⟩
                   have h := hrhsEq a
                   simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero] at h
                   exact h.symm
