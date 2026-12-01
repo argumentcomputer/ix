@@ -2297,10 +2297,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                 rw [← @ByteArray.append_empty (byteArrayOfByteList cTy)]
                 refine Reads.bind (hrTy f' hf') ?_
                 rw [← @ByteArray.append_empty ByteArray.empty]
-                refine Reads.bind ?_ ?_
-                · unfold Ixon.getExprLamBinders
-                  exact Reads.pure []
-                · exact Reads.pure _
+                refine Reads.bind (show Reads (Ixon.getExprLamBinders (Ixon.getExprFuel f') 0)
+                  ByteArray.empty [] from Reads.pure []) (Reads.pure _)
           | succ m =>
             simp only at h
             generalize hpRestDef : parseWLamFoldFuel fuel (Nat.succ m) pTy.refs pTy.rest = pRest at h
@@ -2386,10 +2384,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                 rw [← @ByteArray.append_empty (byteArrayOfByteList cTy)]
                 refine Reads.bind (hrTy f' hf') ?_
                 rw [← @ByteArray.append_empty ByteArray.empty]
-                refine Reads.bind ?_ ?_
-                · unfold Ixon.getExprAllBinders
-                  exact Reads.pure []
-                · exact Reads.pure _
+                refine Reads.bind (show Reads (Ixon.getExprAllBinders (Ixon.getExprFuel f') 0)
+                  ByteArray.empty [] from Reads.pure []) (Reads.pure _)
           | succ m =>
             simp only at h
             generalize hpRestDef : parseWAllFoldFuel fuel (Nat.succ m) pTy.refs pTy.rest = pRest at h
@@ -2757,7 +2753,8 @@ theorem parseWRec_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                         uint64_ofNat_toNat_lt hMinLt, heTyp, hrs]
                     · unfold Ixon.getRecursor
                       refine PrefixReadsN.bind_k 7 (by decide) hrF ?_
-                      rw [ite_eq_right hNotGt3, pure_bind]
+                      rw [ite_eq_right hNotGt3]
+                      try rw [getm_pure_seqRight]
                       refine PrefixReadsN.bind_k 6 (by decide) hrLvls ?_
                       refine PrefixReadsN.bind_k 5 (by decide) hrPar ?_
                       refine PrefixReadsN.bind_k 4 (by decide) hrIdx ?_
@@ -2846,7 +2843,7 @@ theorem parseWQuot_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
             hkv | hkv | hkv | hkv
           all_goals
             simp only [qk, hkv]
-            try rw [pure_bind]
+            refine PrefixReadsN.bind_k 2 (by decide) (PrefixReadsN.pure _) ?_
             refine PrefixReadsN.bind_k 1 (by decide) hrLvls ?_
             refine PrefixReadsN.bind_k 0 (by decide) hrTyp ?_
             exact PrefixReadsN.pure _
@@ -2991,7 +2988,8 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                       Ixon.FieldModes.toArray, heTyp]; rfl
                   · unfold Ixon.getConstructor
                     refine PrefixReadsN.bind_k 5 (by decide) hrF ?_
-                    rw [ite_eq_right hNotGt3, pure_bind]
+                    rw [ite_eq_right hNotGt3]
+                    try rw [getm_pure_seqRight]
                     refine PrefixReadsN.bind_k 4 (by decide) hrLvls ?_
                     refine PrefixReadsN.bind_k 3 (by decide) hrCidx ?_
                     refine PrefixReadsN.bind_k 2 (by decide) hrPar ?_
@@ -3032,7 +3030,8 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                         Ixon.FieldModes.toArray, heTyp, hmodesEq]; rfl
                     · unfold Ixon.getConstructor
                       refine PrefixReadsN.bind_k 5 (by decide) hrF ?_
-                      rw [ite_eq_right hNotGt3, pure_bind]
+                      rw [ite_eq_right hNotGt3]
+                      try rw [getm_pure_seqRight]
                       refine PrefixReadsN.bind_k 4 (by decide) hrLvls ?_
                       refine PrefixReadsN.bind_k 3 (by decide) hrCidx ?_
                       refine PrefixReadsN.bind_k 2 (by decide) hrPar ?_
@@ -4189,20 +4188,20 @@ private theorem claimGet_eq_hdr_bind :
   | error _ _ => rfl
   | ok tag s1 =>
     dsimp only
-    cases h1 : (tag.flag != Claim.FLAG_CLAIM) with
+    cases (tag.flag != Claim.FLAG_CLAIM) with
     | true =>
-      simp only [h1, ↓reduceIte]
+      simp only [↓reduceIte]
       rfl
     | false =>
-      simp only [h1, Bool.false_eq_true, ↓reduceIte]
-      dsimp only [bind, seqRight, EStateM.bind, pure, EStateM.pure]
-      cases h2 : (tag.value == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) with
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      dsimp only [bind, SeqRight.seqRight, EStateM.bind, pure, EStateM.pure]
+      cases (tag.value == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) with
       | true =>
-        simp only [h2, ↓reduceIte]
+        simp only [↓reduceIte]
         rfl
       | false =>
-        simp only [h2, Bool.false_eq_true, ↓reduceIte]
-        dsimp only [bind, seqRight, EStateM.bind, pure, EStateM.pure]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        dsimp only [bind, SeqRight.seqRight, EStateM.bind, pure, EStateM.pure]
         cases Claim.getScope tag.value s1 <;> rfl
 
 /-- Forward refinement for `Binding` claims (variant `10`, validator `3`): any byte stream
@@ -4655,8 +4654,8 @@ private theorem getContext_ok_inv {s s' : Ixon.GetState} {ctx : ClaimContext}
     rw [hpSpec.2.2.1, hspec, digestWordsOfAddress_ofDigestWords digestWordsOk_specDigestWords]
   have hEqSpec : digestWordsEq (parseAddrWords (tailByteList s.bytes s.idx)).addr specDigestWords = true :=
     (digestWordsEq_iff _ _).mpr hSpecDig
-  have hSpecIdx : s.idx ≤ s1.idx := by obtain ⟨rfl, _⟩ := hc1; omega
-  have hBindIdx : s1.idx ≤ s2.idx := by obtain ⟨rfl, _⟩ := hc2; omega
+  have hSpecIdx : s.idx ≤ s1.idx := by obtain ⟨rfl, _⟩ := hc1; dsimp only; exact Nat.le_add_right _ _
+  have hBindIdx : s1.idx ≤ s2.idx := by obtain ⟨rfl, _⟩ := hc2; dsimp only; exact Nat.le_add_right _ _
   dsimp only [parseClaimContext]
   rw [hpSpec.1, hEqSpec, hpSpec.2.1, hpBind.1, hpBind.2.1, hAxOk, hAxRest]
   exact ⟨rfl, rfl, hpBind.2.2.2, hAxVal, by omega, (hs3Bytes.trans hs2Bytes).trans hs1Bytes⟩
@@ -4804,7 +4803,7 @@ private theorem runGetExact_claim_inv {bytes : ByteArray} {c : Claim}
     dsimp only at h
     split at h
     · rename_i hidx
-      injection h with ha; subst ha
+      injection h with ha; subst a
       change Claim.get { idx := 0, bytes } = .ok c s3 at hrun
       unfold Claim.get at hrun
       obtain ⟨tag, s1, htag, hrun⟩ := Ixon.Verify.TagN.bind_ok_inv hrun
@@ -5031,7 +5030,7 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
       rcases hval34 with rfl | rfl <;> rfl
     obtain ⟨hcTgt, _, hleTgt⟩ := getAddr_ok_inv hTgt
     have hs2bBytes : s2b.bytes = s2a.bytes := by obtain ⟨rfl, _⟩ := hcTgt; rfl
-    have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcTgt; omega
+    have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcTgt; dsimp only; exact Nat.le_add_right _ _
     -- Propagate bytes equality through getContext, getAddr, getOptAddr
     have hctxBytes : s2a.bytes = bytes := by
       unfold Claim.getContext at hCtx
@@ -5133,7 +5132,7 @@ theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
       rcases hval34 with rfl | rfl <;> rfl
     obtain ⟨hcRoot, _, hleRoot⟩ := getAddr_ok_inv hRoot
     have hs2bBytes : s2b.bytes = s2a.bytes := by obtain ⟨rfl, _⟩ := hcRoot; rfl
-    have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcRoot; omega
+    have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcRoot; dsimp only; exact Nat.le_add_right _ _
     have hctxBytes : s2a.bytes = bytes := by
       unfold Claim.getContext at hCtx
       obtain ⟨_, t1, g1, hCtx⟩ := Ixon.Verify.TagN.bind_ok_inv hCtx
@@ -5221,8 +5220,8 @@ theorem claimDe_eval_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     obtain ⟨hcOut, _, hleOut⟩ := getAddr_ok_inv hOut
     have hs2bBytes : s2b.bytes = s2a.bytes := by obtain ⟨rfl, _⟩ := hcIn; rfl
     have hs2cBytes : s2c.bytes = s2b.bytes := by obtain ⟨rfl, _⟩ := hcOut; rfl
-    have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcIn; omega
-    have hs2bLe : s2b.idx ≤ s2c.idx := by obtain ⟨rfl, _⟩ := hcOut; omega
+    have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcIn; dsimp only; exact Nat.le_add_right _ _
+    have hs2bLe : s2b.idx ≤ s2c.idx := by obtain ⟨rfl, _⟩ := hcOut; dsimp only; exact Nat.le_add_right _ _
     have hctxBytes : s2a.bytes = bytes := by
       unfold Claim.getContext at hCtx
       obtain ⟨_, t1, g1, hCtx⟩ := Ixon.Verify.TagN.bind_ok_inv hCtx
@@ -5415,14 +5414,14 @@ theorem parseATreeBodyCircuit_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
             simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
               show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
               Bool.false_eq_true, ↓reduceIte]
-            exact PrefixReadsN.pure .padding
+            exact PrefixReadsN.pure AssumptionTree.padding
           | succ _ =>
             unfold AssumptionTree.getBody
             refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
             simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
               show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
               Bool.false_eq_true, ↓reduceIte]
-            exact PrefixReadsN.pure .padding
+            exact PrefixReadsN.pure AssumptionTree.padding
         | false =>
           simp only [h1] at h
           cases h2 : Nat.beq tag 2 with
@@ -5486,9 +5485,14 @@ theorem parseATree_refines_assumptionTreeDe {fuel : Nat} {body : ByteList} {res 
     parseATreeBodyCircuit_refines_getBody fuel hok h ht
   have hrMax := hrBody AssumptionTree.maxDepth (by omega)
   rw [hEnd] at hrMax
-  have hokHdr : ByteListOk (.cons 226 body) := ⟨by decide, hok⟩
-  have hrTag : PrefixReadsN (Ixon.getTagN 4) 1 (.cons 226 body) body ⟨0xE, 2⟩ :=
-    (parseTagN4_reads hokHdr rfl rfl).2.2.2.2
+  have hrTag : PrefixReadsN (Ixon.getTagN 4) 1 (.cons 226 body) body ⟨0xE, 2⟩ := by
+    unfold Ixon.getTagN
+    refine PrefixReadsN.bind_ge (Nat.le_refl 1) (getU8_reads_byteList 226 (by decide) body) ?_
+    rw [show (UInt8.ofNat 226).toNat = 226 by decide,
+      show 2 ^ (8 - 4) = 16 by decide,
+      show 2 ^ (8 - 4 - 1) = 8 by decide,
+      ite_eq_left (by decide : 226 % 16 < 8)]
+    exact PrefixReadsN.pure ⟨0xE, 2⟩
   have hrFull : PrefixReadsN AssumptionTree.get 1 (.cons 226 body) .nil t := by
     unfold AssumptionTree.get
     refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
