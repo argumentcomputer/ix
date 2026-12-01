@@ -27,6 +27,28 @@ pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
 /// of 1.5e9 cells took 30–32 s at 2^23 rows and 34.5–36 s at 2^24.
 pub const DEFAULT_DEVICE_ROWS: usize = 1 << 23;
 
+/// Minimum spare VRAM headroom required to prefer `ShardedMode::Prefetch`
+/// (which holds two adjacent shard images concurrently) over
+/// `ShardedMode::SingleImage`. Without generous headroom, concurrent shard
+/// images starve multi-stark's resident LDEs and trigger mid-shard spills.
+#[cfg(feature = "cuda")]
+pub(super) fn prefetch_peak_has_headroom(
+  device_peak_bytes: u64,
+  device_budget_bytes: Option<u64>,
+) -> bool {
+  let Some(budget) = device_budget_bytes else { return true };
+  // Require at least 20% of the device budget (and at least 16 GiB on GPUs
+  // whose budget exceeds 32 GiB) of spare headroom above the prefetched peak.
+  let min_headroom =
+    if budget > (32 << 30) { (budget / 5).max(16 << 30) } else { budget / 5 };
+  device_peak_bytes.saturating_add(min_headroom) <= budget
+}
+
+#[cfg(feature = "cuda")]
+fn prefetch_has_headroom(plan: &BatchPlan) -> bool {
+  prefetch_peak_has_headroom(plan.device_peak_bytes, plan.device_budget_bytes)
+}
+
 /// What [`Backend::fit_device_circuits`] found, for its report.
 #[cfg(feature = "cuda")]
 #[derive(Default)]
@@ -558,15 +580,22 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let mut device =
         self.plan_forced(record, layout.clone(), options, resident)?;
       if !keeps(&device) && layout.shards.len() > 1 {
-        // The whole record does not fit: try per-shard device images with
-        // prefetch (up to two adjacent shard images resident at once).
+        // The whole record does not fit: allow per-shard prefetch only when
+        // two concurrent shard images still leave generous headroom for
+        // multi-stark's resident LDEs.
         record.host_population.set_sharded_mode(ShardedMode::Prefetch);
-        device = self.plan_forced(record, layout.clone(), options, resident)?;
+        let candidate =
+          self.plan_forced(record, layout.clone(), options, resident)?;
+        if keeps(&candidate) && prefetch_has_headroom(&candidate) {
+          device = candidate;
+        } else {
+          record.host_population.set_sharded_mode(ShardedMode::Off);
+        }
       }
       if !keeps(&device) && layout.shards.len() > 1 {
-        // Two concurrent shard images do not fit: try single-image per-shard
-        // residency (at most one shard image resident at a time, reusing
-        // unchanged tables across shards).
+        // Prefer single-image per-shard residency (at most one shard image
+        // resident at a time, reusing unchanged tables across shards) whenever
+        // prefetch would starve multi-stark VRAM.
         record.host_population.set_sharded_mode(ShardedMode::SingleImage);
         device = self.plan_forced(record, layout.clone(), options, resident)?;
       }
@@ -856,7 +885,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         let prefetch_model =
           plans.record_model_for(self, record, layout, true)?;
         trials += 1;
-        if keeps(&eval_plan(&prefetch_model, &admitted)?) {
+        let prefetch_plan = eval_plan(&prefetch_model, &admitted)?;
+        if keeps(&prefetch_plan) && prefetch_has_headroom(&prefetch_plan) {
           chosen_mode = ShardedMode::Prefetch;
         }
       }
