@@ -1757,6 +1757,11 @@ inductive VectorizeSlotMode where
   | streamed
   deriving Repr, BEq, DecidableEq, Inhabited
 
+/-- Power-of-two horizontal lane candidates up to `maxLanes` (capped at `16`,
+descending so largest profitable valid `K` wins ties). -/
+def candidateLanesForMax (maxLanes : Nat) : List Nat :=
+  ([16, 8, 4, 2] : List Nat).filter fun k => decide (k ≤ maxLanes)
+
 /-- Configuration for narrow hot chip horizontal vectorization selection. -/
 structure VectorizeConfig where
   /-- Maximum unvectorized activated `main_width` (`src.numVars + 2`) eligible for vectorization. -/
@@ -1771,7 +1776,8 @@ structure VectorizeConfig where
   slotsPerLookup : Nat := 4
   /-- Upper bound on post-vectorization stage-1 `main_width` (must also be `< 65536` for VK `u16`). -/
   maxTotalMainWidth : Nat := 256
-  /-- Forbid lane counts whose `lookup_groups::retune` bumps quotient degree `qVec > qOrig`. -/
+  /-- Forbid lane counts whose `lookup_groups::retune` bumps quotient degree above `max qOrig 2`
+  (allowing profitable `q = 1 → 2` retune upgrades on degree-2 chips while forbidding any `q ≥ 4` bump). -/
   forbidQuotientIncrease : Bool := true
   /-- Minimum measured logical rows before vectorizing a chip when profile counts are provided. -/
   minLogicalRows : Nat := 1024
@@ -1901,21 +1907,34 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
     else
       let initBest : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat) := none
       let evalCand (best : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat)) (k : Nat) :=
-        if k < 2 then best
+        let predMainWidth := k * rawMainWidth
+        let predZeros := k * (act.constraints.length + 1)
+        let predLookups := k * (1 + act.sends.length + act.memory.length)
+        if decide (k < 2) || decide (predMainWidth > cfg.maxTotalMainWidth) ||
+            decide (predMainWidth ≥ 65536) || decide (predZeros ≥ 65536) ||
+            decide (predLookups ≥ 65536) then
+          best
         else
           let inpK := lowerVectorizedChip callableId act src.numVars k
           let ccK := MultiStarkSpec.retune (MultiStarkSpec.compileCircuit inpK cfg.extDegree)
             blowup cfg.extDegree
-          let slotsK := estimateCircuitSlots cfg.slotMode ccK.mainWidth (compiledCircuitNodes ccK)
+          let nodesK := compiledCircuitNodes ccK
+          let slotsK := estimateCircuitSlots cfg.slotMode ccK.mainWidth nodesK
             ccK.constraints.length ccK.lookups.length cfg.slotsPerLookup
           let vecH := paddedHeight (MultiStarkSpec.divCeil evalRows k)
           let vecFft := circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree vecH
             cfg.logBlowup cfg.extDegree
-          let qOk := !cfg.forbidQuotientIncrease || decide (ccK.quotientDegree ≤ cc1.quotientDegree)
+          let qOk := !cfg.forbidQuotientIncrease ||
+            decide (ccK.quotientDegree ≤ max cc1.quotientDegree 2)
           let widthOk := decide (ccK.mainWidth ≤ cfg.maxTotalMainWidth) && decide (ccK.mainWidth < 65536)
+          let wireOk :=
+            decide (nodesK < 65536) &&
+            decide (ccK.constraints.length < 65536) &&
+            decide (ccK.lookups.length < 65536) &&
+            decide (ccK.lookupGroupSize ≤ 255)
           let slotOk := decide (slotsK ≤ cfg.maxSlotCount)
           let fftOk := decide (vecFft < origFft)
-          if qOk && widthOk && slotOk && fftOk &&
+          if qOk && widthOk && wireOk && slotOk && fftOk &&
               checkVectorize act (vectorizeChip act k src.name) k then
             match best with
             | none => some (k, ccK, slotsK, vecFft)
@@ -2090,6 +2109,39 @@ private def decColdPinned :=
 #guard decEntryPinned.chosenLanes == 1
 #guard decColdPinned.chosenLanes == 1
 
+-- 2b. Check `K = 8`, `K = 16`, wider `maxNarrowMainWidth`, and degree-2 `q = 1 → 2` retune unlock.
+private def decNarrow8Streamed :=
+  selectChipLanes
+    ({ slotMode := .streamed, candidateLanes := candidateLanesForMax 8 } : VectorizeConfig)
+    demoCallableId narrowChip8 false (some 65536)
+private def decNarrow16Streamed :=
+  selectChipLanes
+    ({ slotMode := .streamed, candidateLanes := candidateLanesForMax 16 } : VectorizeConfig)
+    demoCallableId narrowChip8 false (some 65536)
+private def decWide60Streamed :=
+  selectChipLanes
+    ({ slotMode := .streamed, maxNarrowMainWidth := 60,
+       candidateLanes := candidateLanesForMax 8 } : VectorizeConfig)
+    demoCallableId wideChip34 false (some 65536)
+
+#guard candidateLanesForMax 16 == [16, 8, 4, 2]
+#guard candidateLanesForMax 8 == [8, 4, 2]
+#guard candidateLanesForMax 4 == [4, 2]
+#guard candidateLanesForMax 2 == [2]
+#guard candidateLanesForMax 1 == []
+#guard decNarrow8Streamed.chosenLanes == 8
+#guard decNarrow8Streamed.estSlots < 195
+#guard decNarrow8Streamed.vecFft < decNarrowPinned.vecFft
+#guard decNarrow8Streamed.vecQuotient ≤ decNarrow8Streamed.origQuotient
+#guard decNarrow16Streamed.chosenLanes == 16
+#guard decNarrow16Streamed.vecMainWidth == 160
+#guard decNarrow16Streamed.estSlots < 195
+#guard decNarrow16Streamed.vecFft < decNarrow8Streamed.vecFft
+#guard decWide60Streamed.chosenLanes == 4
+#guard decWide60Streamed.estSlots < 195
+#guard decWide60Streamed.vecFft < decWide60Streamed.origFft
+#guard decWide60Streamed.vecQuotient ≤ 2
+
 -- 3. End-to-end `VectorizedPlan` build, memo pack/check/lift round-trip, and negative controls.
 private def demoPlanRoundTrip : Bool :=
   match Grouping.preparePlan demoSystem demoId [] with
@@ -2136,6 +2188,39 @@ private def demoPlanRoundTrip : Bool :=
           badDup && badK1 && badUnknown
 
 #guard demoPlanRoundTrip == true
+
+-- 4. End-to-end `K = 8` `VectorizedPlan` build, checkValid, and 8-row -> 1-row memo round-trip.
+private def demoPlanK8RoundTrip : Bool :=
+  match Grouping.preparePlan demoSystem demoId [] with
+  | .error _ => false
+  | .ok basePlan =>
+      match VectorizedPlan.build basePlan [("narrow8", 8)] with
+      | .error _ => false
+      | .ok vplan =>
+          let emptyRom : WireROM GF := ⟨[]⟩
+          let mkNarrowRow (a b : GF) : WeightedRow GF :=
+            let t0 := a * b
+            let t1 := t0 + a
+            let t2 := t1 + b
+            let t3 := t2 + 1
+            ⟨⟨"narrow8", [a, b, t3, t0, t1, t2, t3, 1, 1]⟩, 1⟩
+          let r0 := mkNarrowRow 2 3
+          let wrows : List (WeightedRow GF) :=
+            r0 :: (List.range 7).map fun i =>
+              ⟨(mkNarrowRow ((i + 3 : Nat) : GF) ((i + 4 : Nat) : GF)).row, 0⟩
+          let root : Message GF :=
+            ⟨"narrow8", [WireValue.field (2 : GF), WireValue.field (3 : GF)], WireValue.field (12 : GF)⟩
+          let packed := vplan.packWeightedRowsFromBase wrows
+          let lifted := vplan.liftWeightedRows packed
+          vplan.checkValid &&
+          (vplan.lanesOf "narrow8" == 8) &&
+          (basePlan.checkMemo emptyRom root wrows == .ok ()) &&
+          (vplan.checkMemo emptyRom root packed == .ok ()) &&
+          (basePlan.checkMemo emptyRom root lifted == .ok ()) &&
+          (vecPlanPhysicalRowCount "narrow8" packed == 1) &&
+          (vplan.weightedRowCount packed == 8)
+
+#guard demoPlanK8RoundTrip == true
 
 end PlanSmokeTests
 

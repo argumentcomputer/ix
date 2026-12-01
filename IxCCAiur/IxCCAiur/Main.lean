@@ -71,7 +71,12 @@ structure Options where
   autoVectorize : Bool := false
   vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
   vecMaxWidth : Nat := 30
+  vecMaxLanes : Nat := 4
+  vecMaxTotalWidth : Nat := 256
   vecMaxSlots : Nat := 194
+  vecMinRows : Nat := 1024
+  vecUngroupNarrow : Bool := false
+  vecProfile : Option String := none
   vectorizePlan : Option String := none
   vecOut : Option String := none
 
@@ -88,7 +93,7 @@ def usage : String :=
 [--exec] [--typed] [--inline-fuse] [--partial-eval] [--field-lower] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
-[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-slots N] [--vectorize-plan FILE] [--vec-out FILE] \
+[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
@@ -226,12 +231,32 @@ def parse : List String → Options → Except String Options
       if n < 3 then .error "--vec-max-width must be >= 3"
       else parse rest { o with vecMaxWidth := n }
     | none => .error s!"invalid --vec-max-width '{nStr}' (expected natural number >= 3)"
+  | "--vec-max-lanes" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n < 2 then .error "--vec-max-lanes must be >= 2"
+      else parse rest { o with vecMaxLanes := n }
+    | none => .error s!"invalid --vec-max-lanes '{nStr}' (expected natural number >= 2)"
+  | "--vec-max-total-width" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n < 8 then .error "--vec-max-total-width must be >= 8"
+      else parse rest { o with vecMaxTotalWidth := n }
+    | none => .error s!"invalid --vec-max-total-width '{nStr}' (expected natural number >= 8)"
   | "--vec-max-slots" :: nStr :: rest, o =>
     match nStr.toNat? with
     | some n =>
       if n == 0 then .error "--vec-max-slots must be positive (>= 1)"
       else parse rest { o with vecMaxSlots := n }
     | none => .error s!"invalid --vec-max-slots '{nStr}' (expected positive natural number)"
+  | "--vec-min-rows" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with vecMinRows := n }
+    | none => .error s!"invalid --vec-min-rows '{nStr}' (expected natural number)"
+  | "--vec-ungroup-narrow" :: rest, o =>
+    parse rest { o with vecUngroupNarrow := true }
+  | "--vec-profile" :: path :: rest, o =>
+    parse rest { o with vecProfile := some path }
   | "--vectorize-plan" :: path :: rest, o =>
     parse rest { o with vectorizePlan := some path }
   | "--vec-out" :: path :: rest, o =>
@@ -352,6 +377,61 @@ def loadVectorizePlan? (path? : Option String) : IO (List (String × Nat)) := do
       let specs ← IO.ofExcept (parseVectorizePlanJson text)
       IO.println s!"vectorize-plan: loaded {specs.length} entries (JSON) from {vpPath}"
       pure specs
+  | none => pure []
+
+/-- Parse a per-chip row-count profile JSON for `--vec-profile`, accepting:
+1. Multi-shard `ix-prover fft-compare --dump-profile` (`chip_names` + `shards[].chip_rows`,
+   recording each chip's peak per-shard logical row count, with `0` for uninvoked chips),
+2. Single-shard `function_rows` array (`[{"chip": ..., "rows": N}, ...]`), or
+3. Flat JSON object (`{"chipName": count, ...}`). -/
+def parseVectorizeProfileJson (text : String) : Except String (List (String × Nat)) := do
+  let j ← Lean.Json.parse text
+  match j.getObjValAs? (Array String) "chip_names", j.getObjValAs? (Array Lean.Json) "shards" with
+  | .ok chipNames, .ok shardsJson =>
+    let mut peak : Std.HashMap String Nat := {}
+    for nm in chipNames do
+      peak := peak.insert nm 0
+    for sj in shardsJson do
+      let pairs ← sj.getObjValAs? (Array (Array Nat)) "chip_rows"
+      let mut shardAcc : Std.HashMap String Nat := {}
+      for pair in pairs do
+        let pIdx := pair[0]?.getD 0
+        let r := pair[1]?.getD 0
+        if r > 0 then
+          if let some nm := chipNames[pIdx]? then
+            shardAcc := shardAcc.insert nm (shardAcc.getD nm 0 + r)
+      for (nm, r) in shardAcc.toList do
+        let prev := peak.getD nm 0
+        if r > prev then
+          peak := peak.insert nm r
+    return peak.toList
+  | _, _ =>
+    match j.getObjValAs? (Array Lean.Json) "function_rows" with
+    | .ok fnRows =>
+      let mut acc : Std.HashMap String Nat := {}
+      for row in fnRows do
+        let nm ← row.getObjValAs? String "chip"
+        let r := (row.getObjValAs? Nat "rows").toOption.getD 0
+        acc := acc.insert nm (acc.getD nm 0 + r)
+      return acc.toList
+    | .error _ =>
+      match j with
+      | .obj m =>
+        m.toList.mapM fun (nm, v) =>
+          match v.getNat? with
+          | .ok n => .ok (nm, n)
+          | .error _ => throw s!"vec-profile: chip '{nm}' row count must be a natural number"
+      | _ =>
+        throw "vec-profile: expected shard-profile JSON, function_rows JSON, or {chip: rows} object"
+
+def loadVectorizeProfile? (path? : Option String) : IO (List (String × Nat)) := do
+  match path? with
+  | some p =>
+    let text ← IO.FS.readFile p
+    let rows ← IO.ofExcept (parseVectorizeProfileJson text)
+    let hot := (rows.filter fun (_, n) => decide (n > 0)).length
+    IO.println s!"vec-profile: loaded {rows.length} chips ({hot} active) from {p}"
+    pure rows
   | none => pure []
 
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
@@ -598,11 +678,17 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
     let vecExplicit ← loadVectorizePlan? o.vectorizePlan
+    let vecProfileRows ← loadVectorizeProfile? o.vecProfile
     let vecOpts : Driver.VectorizeOptions := {
       auto := o.autoVectorize
       slotMode := o.vecSlotMode
       maxNarrowMainWidth := o.vecMaxWidth
+      maxLanes := o.vecMaxLanes
+      maxTotalMainWidth := o.vecMaxTotalWidth
       maxSlotCount := o.vecMaxSlots
+      minLogicalRows := o.vecMinRows
+      ungroupNarrow := o.vecUngroupNarrow
+      profileRows := vecProfileRows
       explicit := vecExplicit
     }
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
