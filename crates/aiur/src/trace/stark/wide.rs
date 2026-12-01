@@ -22,7 +22,6 @@ use super::{
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
-  batch::ShardInput,
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
@@ -807,12 +806,17 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
       .map(convert)
       .collect::<Result<Vec<_>, String>>()?;
     drop(generated);
-    let witness = self.witness(traces);
-    let proof = self.system.prove_batch(
-      &self.key,
-      vec![ShardInput { claims: vec![claim.clone()], witness }],
-      vec![],
-    );
+    let mut witness = Some(self.witness(traces));
+    let proof = self
+      .system
+      .prove_batch_with(
+        &self.key,
+        &[vec![claim.clone()]],
+        vec![],
+        multi_stark::batch::Retention::Retain,
+        |_| witness.take().expect("a retained shard is built once"),
+      )
+      .map_err(|e| e.to_string())?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok((claim, proof))
   }

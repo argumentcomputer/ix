@@ -3,6 +3,8 @@
 use super::*;
 use multi_stark::{
   batch::{BatchMessage, Retention},
+  config::ProofConfig,
+  pinning::BatchPins,
   system::Circuit,
   witness::{PreparedWitness, TraceSource},
 };
@@ -589,6 +591,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   /// kept across the barrier instead of being regenerated, at no cost in
   /// peak memory, and only the other shards are supplied again. Commitment
   /// order does not enter the transcript, which sees the headers by shard.
+  ///
+  /// Under stage-1 pinning the lookup challenges depend on every shard's
+  /// values at `z₀`, which a regenerated shard evaluates from its witness:
+  /// those shards are supplied once more, in shard order, between the two
+  /// rounds (round index 1; round two is then index 2).
   pub(super) fn supply_order(
     &self,
     shards: usize,
@@ -598,7 +605,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       && matches!(retention, Retention::Retain);
     let mut order: Vec<_> = (0..shards).rev().map(|shard| (0, shard)).collect();
     if !retain {
-      order.extend((1..shards).map(|shard| (1, shard)));
+      let pinning = usize::from(self.system.config.stage_1_pinning());
+      for round in 1..=1 + pinning {
+        order.extend((1..shards).map(|shard| (round, shard)));
+      }
     }
     order
   }
@@ -621,7 +631,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// Each supplied witness owns only one shard; `supply` is called in
   /// [`Self::supply_order`]. Regenerated commitments must match the headers
-  /// that fixed the batch transcript.
+  /// that fixed the batch transcript, and are checked against them. The
+  /// witness a pinning-round supply returns must be the shard it committed:
+  /// it is evaluated at `z₀` without committing, and the proof fails with
+  /// an error when those values disagree with the shard's opening.
   pub fn prove_streamed(
     &self,
     entry: &str,
@@ -684,6 +697,23 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     }
     let headers = headers.into_iter().map(Option::unwrap).collect();
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
+    let (transcript, pins) = if self.system.config.stage_1_pinning() {
+      let pinning = self.system.pinning_transcript(&preamble);
+      let pins = self.system.batch_pins(
+        &self.key,
+        &preamble,
+        pinning.point(),
+        &retained,
+        |shard| {
+          let witness = supply(shard)?;
+          self.check_prepared_shape(&witness)?;
+          Ok::<_, String>(witness)
+        },
+      )?;
+      (pinning.absorb(pins.values()), pins)
+    } else {
+      (self.system.batch_transcript(&preamble), BatchPins::default())
+    };
     let mut proofs = Vec::new();
     for (shard, cached) in retained.into_iter().enumerate() {
       let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
@@ -698,13 +728,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         }
         stage
       };
-      proofs.push(
-        self
-          .system
-          .prove_batch_shard(&self.key, stage, &claims, &preamble, shard),
-      );
+      let proof = self
+        .system
+        .prove_batch_shard(&self.key, stage, &claims, &transcript, &pins, shard)
+        .map_err(|e| e.to_string())?;
+      proofs.push(proof);
     }
-    let proof = BatchProof { preamble, proofs };
+    let proof = BatchProof { preamble, proofs, pinned: pins.into_values() };
     self.verify_batch(entry, args, output, &proof)?;
     Ok(proof)
   }
@@ -1112,18 +1142,22 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     } else {
       retention
     };
-    // Shards are supplied in order, once per round: twice when regenerated.
-    // The source matrices remain resident until their last supply.
-    let supplies = if matches!(retention, Retention::Retain) { 1 } else { 2 };
+    // Shards are supplied in order, once per round: twice when regenerated,
+    // and once more under stage-1 pinning, between the rounds, to evaluate
+    // the shard at `z₀`. The source matrices remain resident until their last
+    // supply.
+    let supplies = match retention {
+      Retention::Retain => 1,
+      Retention::Regenerate => {
+        2 + u8::from(self.system.config.stage_1_pinning())
+      },
+    };
     let mut supplied = vec![0u8; shards];
     let fixed_cells: Vec<_> = traces.iter().map(|t| t.values.len()).collect();
     let mut traces = traces;
-    let proof = self.system.prove_batch_with(
-      &self.key,
-      &claims,
-      messages,
-      retention,
-      |shard| {
+    let proof = self
+      .system
+      .prove_batch_with(&self.key, &claims, messages, retention, |shard| {
         #[cfg(feature = "trace-profile")]
         let profile = super::profile::Span::new("shard_copy", 0);
         supplied[shard] += 1;
@@ -1144,8 +1178,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
           );
         }
         PreparedWitness::from(self.witness_from_main(sliced))
-      },
-    );
+      })
+      .map_err(|e| e.to_string())?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok(proof)
   }
@@ -1394,14 +1428,17 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       ));
     }
     let witness = self.witness_from_main(traces);
-    let proof = self.system.prove_batch(
-      &self.key,
-      vec![multi_stark::batch::ShardInput {
-        claims: vec![claim.clone()],
-        witness,
-      }],
-      messages,
-    );
+    let mut witness = Some(witness);
+    let proof = self
+      .system
+      .prove_batch_with(
+        &self.key,
+        &[vec![claim.clone()]],
+        messages,
+        Retention::Retain,
+        |_| witness.take().expect("a retained shard is built once"),
+      )
+      .map_err(|e| e.to_string())?;
     self.verify_normalized(entry, args, output, &proof)?;
     Ok((claim, proof))
   }

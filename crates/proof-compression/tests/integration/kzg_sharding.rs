@@ -42,7 +42,7 @@ fn regenerated_kzg_shards_preserve_global_copy_constraints() {
       calls[shard] += 1;
       SystemWitness::from_stage_1(shards.traces(shard).unwrap(), &system)
     },
-  );
+  ).unwrap();
   assert_eq!(calls, [2; 3]);
   system.verify_batch(&proof).unwrap();
   assert!(
@@ -57,7 +57,7 @@ fn regenerated_kzg_shards_preserve_global_copy_constraints() {
     vec![],
     Retention::Retain,
     |shard| SystemWitness::from_stage_1(shards.traces(shard).unwrap(), &system),
-  );
+  ).unwrap();
   system.verify_batch(&retained).unwrap();
   assert!(retained.preamble.headers == proof.preamble.headers);
   assert_eq!(retained.preamble.messages.len(), proof.preamble.messages.len());
@@ -100,7 +100,7 @@ fn regenerated_kzg_shards_preserve_global_copy_constraints() {
       }
       SystemWitness::from_stage_1(traces, &system)
     },
-  );
+  ).unwrap();
   assert!(system.verify_batch(&forged).is_err());
 
   // Reprove with a disconnected partition omitted, rather than merely
@@ -111,7 +111,7 @@ fn regenerated_kzg_shards_preserve_global_copy_constraints() {
     vec![],
     Retention::Regenerate,
     |shard| SystemWitness::from_stage_1(shards.traces(shard).unwrap(), &system),
-  );
+  ).unwrap();
   assert!(system.verify_batch(&omitted).is_err());
   let mut wrong = proof.clone();
   wrong.preamble.headers[0].claims[1][3] += Scalar::ONE;
