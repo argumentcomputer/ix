@@ -503,6 +503,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCK/Kernel/Verify/CoreFastThmBlind.lean", "kernel"),
   ("IxCK/Kernel/Model/PartitionCoherence.lean", "kernel"),
   ("IxCK/Kernel/Binding/Audit.lean", "kernel"),
+  ("IxCK/Kernel/Binding/Witness.lean", "kernel"),
   ("IxCK/Kernel/Binding/BitVecEqns.lean", "kernel"),
   ("IxCK/Kernel/Binding/BitVecEqns.lean", "ixcc-aiur"),
   ("IxCK/Kernel/Checker/EqFast.lean", "kernel"),
