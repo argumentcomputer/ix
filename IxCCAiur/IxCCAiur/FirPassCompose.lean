@@ -221,7 +221,7 @@ theorem runDeadFieldErase_step (P : Program) (protectedFuns : Std.HashSet FunId)
   all_goals subst hr
   all_goals first
     | exact ⟨fun _ _ => false, Or.inl rfl⟩
-    | (refine ⟨_, Or.inr ?_⟩; assumption)
+    | (rename_i heq; exact ⟨_, Or.inr heq⟩)
 
 /-- `runSplitFastpath` returns its input or a program accepted by `checkSplitProgram`. -/
 theorem runSplitFastpath_step (P : Program) (sched : Schedule.CircuitSchedule)
