@@ -8,6 +8,7 @@
 
 use multi_stark::{
   batch::{BatchMessage, BatchProof, ShardInput},
+  config::ProofConfig,
   expr::{ColRef, Expr, RowOffset, Source},
   graph::Node,
   lookup::Lookup,
@@ -177,6 +178,10 @@ fn wire_verify_system(
   assert_eq!(c.read_u16_le()?, expected_fp.num_queries);
   assert_eq!(c.read_u16_le()?, expected_fp.commit_proof_of_work_bits);
   assert_eq!(c.read_u16_le()?, expected_fp.query_proof_of_work_bits);
+  assert_eq!(
+    c.read_u16_le()?,
+    usize::from(expected_system.config.stage_1_pinning())
+  );
 
   let circuit_count = c.read_u16_le()?;
   assert_eq!(circuit_count, expected_system.circuits.len());
@@ -449,6 +454,25 @@ fn wire_verify_batch_proof(
     assert_opened_round_eq(&s2_opened, &exp_p.stage_2_opened_values);
   }
 
+  // Under stage-1 pinning, the claimed values at z0 by shard, active circuit
+  // and column; nothing without it.
+  if !expected.pinned.is_empty() {
+    let pinned = c.read_vec(|cur| {
+      cur.read_vec(|cur| cur.read_vec(WireCursor::read_ef))
+    })?;
+    let exp_pinned: Vec<Vec<Vec<[u64; 3]>>> = expected
+      .pinned
+      .iter()
+      .map(|shard| {
+        shard
+          .iter()
+          .map(|row| row.iter().copied().map(ef_to_triple).collect())
+          .collect()
+      })
+      .collect();
+    assert_eq!(pinned, exp_pinned);
+  }
+
   c.ensure_eof()?;
   Ok(())
 }
@@ -595,7 +619,10 @@ fn two_circuit_system_ordered(
   };
 
   let circuits = if prep_first { vec![c1, c0] } else { vec![c0, c1] };
-  System::new(GoldilocksBlake3V6Config::new(cp, fp), circuits)
+  System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    circuits,
+  )
 }
 
 fn c0_trace() -> RowMajorMatrix<Val> {
@@ -678,6 +705,21 @@ fn dump_and_verify_fixture(
   decoded_sys
     .verify_batch(&decoded_proof)
     .expect("decoded system verifies decoded proof");
+  // The size rule of the key: row budgets under pinning, one shard without.
+  stark_key::admission::check_batch(
+    &decoded_sys,
+    proof
+      .preamble
+      .headers
+      .iter()
+      .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+  )
+  .unwrap_or_else(|e| panic!("{description}: batch size rule: {e}"));
+  assert_eq!(
+    proof.pinned.is_empty(),
+    !system.config.stage_1_pinning(),
+    "{description}: values at z0 exactly under pinning"
+  );
 
   // Strict byte-for-byte mirror of `Ix/Cert/MultiStark/Wire.lean`
   wire_verify_system(&system_bytes, system, cp, fp).unwrap_or_else(|e| {
@@ -711,6 +753,16 @@ fn dump_and_verify_fixture(
   let mut bad_proof = proof.clone();
   bad_proof.proofs[0].stage_1_opened_values[0][0][0] += ExtVal3::ONE;
   assert!(system.verify_batch(&bad_proof).is_err());
+  if !proof.pinned.is_empty() {
+    // A changed value at z0, or values stripped from a pinned batch.
+    let mut changed = proof.clone();
+    *changed.pinned.last_mut().unwrap()[0].last_mut().unwrap() += ExtVal3::ONE;
+    assert!(system.verify_batch(&changed).is_err());
+    let mut stripped = proof.clone();
+    stripped.pinned.clear();
+    assert!(system.verify_batch(&stripped).is_err());
+    assert!(decoded_sys.verify_batch(&stripped).is_err());
+  }
 
   let claims_u64: Vec<Vec<u64>> = all_claims
     .iter()
@@ -734,6 +786,7 @@ fn dump_and_verify_fixture(
     "num_shards": proof.proofs.len(),
     "num_circuits": system.circuits.len(),
     "num_messages": proof.preamble.messages.len(),
+    "stage_1_pinning": system.config.stage_1_pinning(),
     "vk_digest": vk_digest,
     "proof_digest": proof_digest,
     "claims_digest": claims_digest,
@@ -1021,7 +1074,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let memseg = Expr::constant(Val::from_u64(16));
   let width_one = Expr::constant(Val::ONE);
   let (sys_ms, pk_ms) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![

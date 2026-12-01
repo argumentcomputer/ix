@@ -23,6 +23,7 @@
   "proof_digest": "084ec638bd3c6a3b33adccf3feeb38e7b9fe26a9f6b626c55dee4d66ecd31293",
   "proof_of_work_bits": 10,
   "query_proof_of_work_bits": 10,
-  "system_bytes_len": 130,
-  "vk_digest": "0398e901eb36b3eb9acd6d09647d48854b58fe71d7349d7e3fdc42ac37742533"
+  "stage_1_pinning": false,
+  "system_bytes_len": 132,
+  "vk_digest": "720861396127638f693de55b3b7aef45724c7d3b4ff443b97edb57d5f6174199"
 }
