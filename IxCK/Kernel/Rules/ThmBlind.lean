@@ -66,6 +66,18 @@ def ConstantInfo.eraseThmVal : ConstantInfo md → ConstantInfo md
     c.eraseThmVal.eraseThmVal = c.eraseThmVal := by
   cases c <;> rfl
 
+/-- Whether a stored constant is a theorem (the only constant kind affected by
+`ConstantInfo.eraseThmVal`). -/
+def ConstantInfo.isThm : ConstantInfo md → Bool
+  | .thmInfo _ _ => true
+  | _ => false
+
+theorem ConstantInfo.isThm_false_iff {c : ConstantInfo md} :
+    c.isThm = false ↔ ∀ cv v, c ≠ .thmInfo cv v := by
+  cases c with
+  | thmInfo cv v => exact ⟨fun h => nomatch h, fun h => absurd rfl (h cv v)⟩
+  | _ => exact ⟨fun _ _ _ h => nomatch h, fun _ => rfl⟩
+
 theorem ConstantInfo.eraseThmVal_of_nonThm {c : ConstantInfo md}
     (h : ∀ cv v, c ≠ .thmInfo cv v) : c.eraseThmVal = c := by
   cases c with
@@ -96,6 +108,10 @@ theorem ConstantInfo.eraseThmVal_eq_nonThm_iff {c c' : ConstantInfo md}
   | thmInfo cv v =>
     exact ⟨fun h => absurd h.symm (hnt cv (.bvar 0)), fun h => absurd h.symm (hnt cv v)⟩
   | _ => exact Iff.rfl
+
+theorem ConstantInfo.eraseThmVal_eq_nonThm_mp {c c' : ConstantInfo md}
+    (h : c.eraseThmVal = c') (hnt : c'.isThm = false) : c = c' :=
+  (ConstantInfo.eraseThmVal_eq_nonThm_iff (ConstantInfo.isThm_false_iff.mp hnt)).mp h
 
 theorem ConstantInfo.eraseThmVal_eq_iff {c₁ c₂ : ConstantInfo md} :
     c₁.eraseThmVal = c₂.eraseThmVal ↔
@@ -202,6 +218,16 @@ theorem Env.find?_eraseThmVals_nonThm_iff {env : Env md} {k : Key md} {c : Const
   · intro hc
     exact ⟨c, hc, ConstantInfo.eraseThmVal_of_nonThm hnt⟩
 
+theorem Env.find?_eraseThmVals_nonThm_mp {env : Env md} {k : Key md} {c : ConstantInfo md}
+    (hf : env.eraseThmVals.find? k = some c) (hnt : c.isThm = false) :
+    env.find? k = some c :=
+  (Env.find?_eraseThmVals_nonThm_iff (ConstantInfo.isThm_false_iff.mp hnt)).mp hf
+
+theorem Env.find?_eraseThmVals_nonThm_mpr {env : Env md} {k : Key md} {c : ConstantInfo md}
+    (hf : env.find? k = some c) (hnt : c.isThm = false) :
+    env.eraseThmVals.find? k = some c :=
+  (Env.find?_eraseThmVals_nonThm_iff (ConstantInfo.isThm_false_iff.mp hnt)).mpr hf
+
 theorem Env.findProj?_eraseThmVals (env : Env md) (T : Key md) (i : Nat) :
     env.eraseThmVals.findProj? T i = env.findProj? T i := by
   unfold Env.findProj?
@@ -262,7 +288,7 @@ theorem headTypePW_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)}
     (e : Expr md) (n : Nat) : headTypePW f₁ e n = headTypePW f₂ e n := by
   cases e with
   | const I us =>
-    unfold headTypePW
+    simp only [headTypePW]
     exact option_map_eraseThmVal_eq_of_pred (hf I)
       (fun o => match o with
         | some ci =>
@@ -279,14 +305,17 @@ theorem headTypePW_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)}
 theorem typeSortPW_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)}
     (hf : ∀ k, (f₁ k).map ConstantInfo.eraseThmVal = (f₂ k).map ConstantInfo.eraseThmVal)
     (T : Expr md) : typeSortPW f₁ T = typeSortPW f₂ T := by
-  cases T <;> first | rfl | exact headTypePW_of_thmEquiv hf _ _
+  unfold typeSortPW
+  cases T with
+  | forallE _ _ _ | sort _ => rfl
+  | _ => dsimp only; exact headTypePW_of_thmEquiv hf _ _
 
 theorem headProofPW_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)}
     (hf : ∀ k, (f₁ k).map ConstantInfo.eraseThmVal = (f₂ k).map ConstantInfo.eraseThmVal)
     (e : Expr md) : headProofPW f₁ e = headProofPW f₂ e := by
   cases e with
   | const c us =>
-    unfold headProofPW
+    simp only [headProofPW]
     have hts : ∀ ty, typeSortPW f₁ ty = typeSortPW f₂ ty := typeSortPW_of_thmEquiv hf
     cases h1 : f₁ c with
     | none =>
@@ -308,13 +337,18 @@ theorem headProofPW_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)
         have hcv : ci₁.toConstantVal = ci₂.toConstantVal := by
           rw [← ConstantInfo.eraseThmVal_toConstantVal ci₁, h2, ConstantInfo.eraseThmVal_toConstantVal]
         simp only [ht, hcv, hts]
-  | fvar _ ty => exact typeSortPW_of_thmEquiv hf ty
+  | fvar _ ty =>
+    simp only [headProofPW]
+    exact typeSortPW_of_thmEquiv hf ty
   | _ => rfl
 
 theorem proofPW_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)}
     (hf : ∀ k, (f₁ k).map ConstantInfo.eraseThmVal = (f₂ k).map ConstantInfo.eraseThmVal)
     (a : Expr md) : proofPW f₁ a = proofPW f₂ a := by
-  cases a <;> first | rfl | exact headProofPW_of_thmEquiv hf _
+  unfold proofPW
+  cases a with
+  | lam _ _ _ => rfl
+  | _ => dsimp only; exact headProofPW_of_thmEquiv hf _
 
 theorem isProofFast_of_thmEquiv {f₁ f₂ : Key md → Option (ConstantInfo md)}
     (hf : ∀ k, (f₁ k).map ConstantInfo.eraseThmVal = (f₂ k).map ConstantInfo.eraseThmVal)
@@ -424,22 +458,13 @@ theorem isUnitLikeTy_eraseThmVals (env : Env md) (e : Expr md) :
     isUnitLikeTy env.eraseThmVals e = isUnitLikeTy env e := by
   cases e with
   | const c us =>
-    unfold isUnitLikeTy
-    have h1 : (match env.eraseThmVals.find? punitName with
-        | some (.indInfo cv _) => cv.levelParams.length == 1
-        | _ => false) =
-      (match env.find? punitName with
-        | some (.indInfo cv _) => cv.levelParams.length == 1
-        | _ => false) := by
-      rw [Env.find?_eraseThmVals]; cases env.find? punitName with | none => rfl | some ci => cases ci <;> rfl
-    have h2 : (match env.eraseThmVals.find? punitRecName with
-        | some (.recInfo _ _ _ [_]) => true
-        | _ => false) =
-      (match env.find? punitRecName with
-        | some (.recInfo _ _ _ [_]) => true
-        | _ => false) := by
-      rw [Env.find?_eraseThmVals]; cases env.find? punitRecName with | none => rfl | some ci => cases ci <;> rfl
-    rw [h1, h2]
+    simp only [isUnitLikeTy]
+    congr 1
+    · congr 1
+      rw [Env.find?_eraseThmVals]
+      cases env.find? punitName with | none => rfl | some ci => cases ci <;> rfl
+    · rw [Env.find?_eraseThmVals]
+      cases env.find? punitRecName with | none => rfl | some ci => cases ci <;> rfl
   | _ => rfl
 
 theorem isProofFast_eraseThmVals (env : Env md) (a : Expr md) :
@@ -529,11 +554,46 @@ theorem findProj?_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂) (T
   unfold Env.findProj?
   rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals, h (projTableName T)]
 
+theorem find_cases {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂) (k : Key md) :
+    (env₁.find? k = none ∧ env₂.find? k = none) ∨
+    (∃ cv v₁ v₂, env₁.find? k = some (.thmInfo cv v₁) ∧ env₂.find? k = some (.thmInfo cv v₂)) ∨
+    (∃ c, env₁.find? k = some c ∧ env₂.find? k = some c) := by
+  have hk := h k
+  cases h1 : env₁.find? k with
+  | none =>
+    rw [h1] at hk
+    cases h2 : env₂.find? k with
+    | none => exact Or.inl ⟨rfl, rfl⟩
+    | some _ => rw [h2] at hk; exact nomatch hk
+  | some c₁ =>
+    rw [h1] at hk
+    cases h2 : env₂.find? k with
+    | none => rw [h2] at hk; exact nomatch hk
+    | some c₂ =>
+      rw [h2] at hk
+      simp only [Option.map_some, Option.some.injEq] at hk
+      rcases ConstantInfo.eraseThmVal_eq_iff.mp hk with ⟨cv, v₁, v₂, rfl, rfl⟩ | rfl
+      · exact Or.inr (Or.inl ⟨cv, v₁, v₂, rfl, rfl⟩)
+      · exact Or.inr (Or.inr ⟨c₁, rfl, rfl⟩)
+
 theorem find?_nonThm_iff {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
     {k : Key md} {c : ConstantInfo md} (hnt : ∀ cv v, c ≠ .thmInfo cv v) :
     env₁.find? k = some c ↔ env₂.find? k = some c := by
-  rw [← Env.find?_eraseThmVals_nonThm_iff hnt, ← Env.find?_eraseThmVals_nonThm_iff hnt,
+  rw [← Env.find?_eraseThmVals_nonThm_iff (env := env₁) hnt,
+    ← Env.find?_eraseThmVals_nonThm_iff (env := env₂) hnt,
     Env.find?_eraseThmVals, Env.find?_eraseThmVals, h k]
+
+theorem find?_nonThm_mp {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {k : Key md} {c : ConstantInfo md}
+    (hf : env₁.find? k = some c) (hnt : c.isThm = false) :
+    env₂.find? k = some c :=
+  (h.find?_nonThm_iff (ConstantInfo.isThm_false_iff.mp hnt)).mp hf
+
+theorem find?_nonThm_mpr {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
+    {k : Key md} {c : ConstantInfo md}
+    (hf : env₂.find? k = some c) (hnt : c.isThm = false) :
+    env₁.find? k = some c :=
+  (h.find?_nonThm_iff (ConstantInfo.isThm_false_iff.mp hnt)).mpr hf
 
 theorem find?_thmInfo_iff {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂)
     {k : Key md} {cv : ConstantVal md} :
@@ -550,20 +610,20 @@ theorem find?_thmInfo_iff {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env�
 
 theorem constsResolve_eq {env₁ env₂ : Env md} (h : EnvThmEquiv env₁ env₂) (e : Expr md) :
     e.constsResolve env₁ = e.constsResolve env₂ := by
-  rw [← Expr.constsResolve_eraseThmVals env₁, ← Expr.constsResolve_eraseThmVals env₂]
+  have his : ∀ k, (env₁.find? k).isSome = (env₂.find? k).isSome := h.find?_isSome
   induction e with
   | bvar _ | sort _ => rfl
   | lit l =>
     cases l with
-    | natVal _ => simp only [Expr.constsResolve, Env.find?_eraseThmVals, h]
-    | strVal _ => simp only [Expr.constsResolve, Env.find?_eraseThmVals, h]
-  | const n _ => simp only [Expr.constsResolve, Env.find?_eraseThmVals, h]
+    | natVal _ => simp only [Expr.constsResolve, his]
+    | strVal _ => simp only [Expr.constsResolve, his]
+  | const n _ => simp only [Expr.constsResolve, his]
   | fvar _ ty ih => exact ih
   | app f a ihf iha => simp only [Expr.constsResolve, ihf, iha]
   | lam ty b _ iht ihb => simp only [Expr.constsResolve, iht, ihb]
   | forallE ty b _ iht ihb => simp only [Expr.constsResolve, iht, ihb]
   | letE ty v b _ iht ihv ihb => simp only [Expr.constsResolve, iht, ihv, ihb]
-  | proj s _ e ih => simp only [Expr.constsResolve, Env.find?_eraseThmVals, h, ih]
+  | proj s _ e ih => simp only [Expr.constsResolve, his, ih]
 
 end EnvThmEquiv
 
@@ -599,12 +659,12 @@ theorem of_thmEquiv {env env' : Env md} (h : EnvThmEquiv env env') : EnvExtThmBl
   find := fun {k} {c} hf => by
     cases c with
     | thmInfo cv v => exact (h.find?_thmInfo_iff (k := k) (cv := cv)).mp ⟨v, hf⟩
-    | axiomInfo cv => exact (h.find?_nonThm_iff (fun _ _ e => nomatch e)).mp hf
-    | defnInfo cv v hi => exact (h.find?_nonThm_iff (fun _ _ e => nomatch e)).mp hf
-    | indInfo cv caps => exact (h.find?_nonThm_iff (fun _ _ e => nomatch e)).mp hf
-    | ctorInfo cv nP nF => exact (h.find?_nonThm_iff (fun _ _ e => nomatch e)).mp hf
-    | recInfo cv mI rP rs => exact (h.find?_nonThm_iff (fun _ _ e => nomatch e)).mp hf
-    | projInfo tbl => exact (h.find?_nonThm_iff (fun _ _ e => nomatch e)).mp hf
+    | axiomInfo _ => exact h.find?_nonThm_mp hf rfl
+    | defnInfo _ _ _ => exact h.find?_nonThm_mp hf rfl
+    | indInfo _ _ => exact h.find?_nonThm_mp hf rfl
+    | ctorInfo _ _ _ => exact h.find?_nonThm_mp hf rfl
+    | recInfo _ _ _ _ => exact h.find?_nonThm_mp hf rfl
+    | projInfo _ => exact h.find?_nonThm_mp hf rfl
   tables := fun {T} _ _ _ => (h (projTableName T)).symm
 
 theorem of_eraseThmVals_left (env : Env md) : EnvExtThmBlind env.eraseThmVals env :=
@@ -650,7 +710,7 @@ theorem toEnvExt_eraseThmVals {env env' : Env md} (h : EnvExtThmBlind env env') 
     | projInfo _ => rw [h.find hc₀]; rfl
   tables := fun {T} {cv} {caps} hT => by
     have hT₀ : env.find? T = some (.indInfo cv caps) :=
-      (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hT
+      Env.find?_eraseThmVals_nonThm_mp hT rfl
     rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals]
     exact h.tables hT₀
 
@@ -662,21 +722,15 @@ theorem of_envExt_eraseThmVals {env env' : Env md}
     cases c with
     | thmInfo cv _ =>
       exact (Env.find?_eraseThmVals_thmInfo hfE).2
-    | axiomInfo _ =>
-      exact (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hfE
-    | defnInfo _ _ _ =>
-      exact (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hfE
-    | indInfo _ _ =>
-      exact (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hfE
-    | ctorInfo _ _ _ =>
-      exact (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hfE
-    | recInfo _ _ _ _ =>
-      exact (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hfE
-    | projInfo _ =>
-      exact (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mp hfE
+    | axiomInfo _ => exact Env.find?_eraseThmVals_nonThm_mp hfE rfl
+    | defnInfo _ _ _ => exact Env.find?_eraseThmVals_nonThm_mp hfE rfl
+    | indInfo _ _ => exact Env.find?_eraseThmVals_nonThm_mp hfE rfl
+    | ctorInfo _ _ _ => exact Env.find?_eraseThmVals_nonThm_mp hfE rfl
+    | recInfo _ _ _ _ => exact Env.find?_eraseThmVals_nonThm_mp hfE rfl
+    | projInfo _ => exact Env.find?_eraseThmVals_nonThm_mp hfE rfl
   tables := fun {T} {cv} {caps} hT => by
     have hT₀ : env.eraseThmVals.find? T = some (.indInfo cv caps) :=
-      (Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mpr hT
+      Env.find?_eraseThmVals_nonThm_mpr hT rfl
     have ht := h.tables hT₀
     rw [Env.find?_eraseThmVals, Env.find?_eraseThmVals] at ht
     exact ht
@@ -686,15 +740,15 @@ theorem iff_envExt_eraseThmVals {env env' : Env md} :
   ⟨toEnvExt_eraseThmVals, of_envExt_eraseThmVals⟩
 
 theorem find_nonThm {env env' : Env md} (h : EnvExtThmBlind env env')
-    {k : Key md} {c : ConstantInfo md} (hnt : ∀ cv v, c ≠ .thmInfo cv v)
-    (hf : env.find? k = some c) : env'.find? k = some c := by
-  have hfE := h.toEnvExt_eraseThmVals.find ((Env.find?_eraseThmVals_nonThm_iff hnt).mpr hf)
-  exact (Env.find?_eraseThmVals_nonThm_iff hnt).mp hfE
+    {k : Key md} {c : ConstantInfo md}
+    (hf : env.find? k = some c) (hnt : c.isThm = false) : env'.find? k = some c := by
+  have hfE := h.toEnvExt_eraseThmVals.find (Env.find?_eraseThmVals_nonThm_mpr hf hnt)
+  exact Env.find?_eraseThmVals_nonThm_mp hfE hnt
 
 theorem find_erase_nonThm {env env' : Env md} (h : EnvExtThmBlind env env')
-    {k : Key md} {c : ConstantInfo md} (hnt : ∀ cv v, c ≠ .thmInfo cv v)
-    (hf : env.eraseThmVals.find? k = some c) : env'.find? k = some c :=
-  h.find_nonThm hnt ((Env.find?_eraseThmVals_nonThm_iff hnt).mp hf)
+    {k : Key md} {c : ConstantInfo md}
+    (hf : env.eraseThmVals.find? k = some c) (hnt : c.isThm = false) : env'.find? k = some c :=
+  h.find_nonThm (Env.find?_eraseThmVals_nonThm_mp hf hnt) hnt
 
 theorem find_erase_any {env env' : Env md} (h : EnvExtThmBlind env env')
     {k : Key md} {c : ConstantInfo md} (hf : env.eraseThmVals.find? k = some c) :
@@ -718,8 +772,7 @@ theorem findProj?_eq {env env' : Env md} (h : EnvExtThmBlind env env')
     (hT : env.find? T = some (.indInfo cv caps)) (j : Nat) :
     env'.findProj? T j = env.findProj? T j := by
   rw [← Env.findProj?_eraseThmVals env', ← Env.findProj?_eraseThmVals env]
-  exact h.toEnvExt_eraseThmVals.findProj?_eq
-    ((Env.find?_eraseThmVals_nonThm_iff (fun _ _ e => nomatch e)).mpr hT) j
+  exact h.toEnvExt_eraseThmVals.findProj?_eq (Env.find?_eraseThmVals_nonThm_mpr hT rfl) j
 
 theorem towerSlotsAll_eq_of_erase {env env' : Env md} (h : EnvExtThmBlind env env')
     {T : Key md} {cv : ConstantVal md} {caps : IndCaps md}
@@ -865,7 +918,7 @@ theorem redND_to_red {env env' : Env md} (hx : EnvExtThmBlind env env') :
   | _, _, _, .beta hta hd => .beta (inferND_to_infer hx hta) (defEqND_to_defEq hx hd)
   | _, _, _, .delta hu => .delta (hx.unfoldDefinition_mono_of_erase hu)
   | _, _, _, .deltaThm hf _ _ hvb _ _ _ _ _ =>
-    exact absurd hvb (no_deltaThm_eraseThmVals hf)
+    absurd hvb (no_deltaThm_eraseThmVals hf)
   | _, _, _, .eqProof hhead hfE hp hwp hbp hlp ha hda hb hdb hTT hred hv => by
     obtain ⟨ci', hci', -, -⟩ := hx.find_erase_any hfE
     exact .eqProof hhead hci' (inferND_to_infer hx hp) hwp hbp hlp
@@ -895,20 +948,20 @@ theorem redND_to_red {env env' : Env md} (hx : EnvExtThmBlind env env') :
       (redND_to_red hx hw) hn
   | _, _, _, .proj hent hhead hi hlen hus hfire hctor hcerts =>
     .proj (hx.findProj?_of_erase hent) hhead hi hlen hus hfire
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) (certsND_to_certs hx hcerts)
+      (hx.find_erase_nonThm hctor rfl) (certsND_to_certs hx hcerts)
   | _, _, _, .iota hhead hrec hlen hus hmajor hmhead hctor hrule hmlen hfire hlv
       hparams hcertR hcertC hres hidx =>
-    .iota hhead (hx.find_erase_nonThm (fun _ _ e => nomatch e) hrec) hlen hus
+    .iota hhead (hx.find_erase_nonThm hrec rfl) hlen hus
       (redND_to_red hx hmajor) hmhead
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) hrule hmlen hfire hlv
+      (hx.find_erase_nonThm hctor rfl) hrule hmlen hfire hlv
       (fun hc => defEqListND_to_defEqList hx (hparams hc))
       (certsND_to_certs hx hcertR) (certsND_to_certs hx hcertC) hres
       (fun hne => defEqListND_to_defEqList hx (hidx hne))
   | _, _, _, .rescueK hrec hk hctor hres hind htm htmaj hthead hlv hnP hfab hws hb hlv'
       hcerts htf hdt hpi =>
-    .rescueK (hx.find_erase_nonThm (fun _ _ e => nomatch e) hrec) hk
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) hres
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind)
+    .rescueK (hx.find_erase_nonThm hrec rfl) hk
+      (hx.find_erase_nonThm hctor rfl) hres
+      (hx.find_erase_nonThm hind rfl)
       (inferND_to_infer hx htm) (redND_to_red hx htmaj) hthead hlv hnP hfab hws hb hlv'
       (certsND_to_certs hx hcerts) (inferND_to_infer hx htf)
       (defEqND_to_defEq hx hdt) (defEqND_to_defEq hx hpi)
@@ -916,9 +969,9 @@ theorem redND_to_red {env env' : Env md} (hx : EnvExtThmBlind env env') :
       hrec heta hctor hres hind htm htmaj hthead hlen hlv hnz hfab hws hb hlv'
       hcerts hproj hpi => by
     have hargs := hx.etaFabArgsE_eq_of_erase hind ust tmaj.getAppArgs major caps.etaFields
-    exact .rescueEta (hx.find_erase_nonThm (fun _ _ e => nomatch e) hrec) heta
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) hres
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind)
+    exact .rescueEta (hx.find_erase_nonThm hrec rfl) heta
+      (hx.find_erase_nonThm hctor rfl) hres
+      (hx.find_erase_nonThm hind rfl)
       (inferND_to_infer hx htm) (redND_to_red hx htmaj) hthead hlen hlv hnz
       (by rw [hargs]; exact hfab) hws hb hlv'
       (by rw [hargs]; exact certsND_to_certs hx hcerts)
@@ -928,9 +981,9 @@ theorem redND_to_red {env env' : Env md} (hx : EnvExtThmBlind env env') :
       (defEqND_to_defEq hx hpi)
   | _, _, _, .rescueAnd hrec hctor hres hind htm htmaj hthead hlen hlv hslots hfab hws hb hlv'
       hcerts htf hdt hpi =>
-    .rescueAnd (hx.find_erase_nonThm (fun _ _ e => nomatch e) hrec)
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) hres
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind)
+    .rescueAnd (hx.find_erase_nonThm hrec rfl)
+      (hx.find_erase_nonThm hctor rfl) hres
+      (hx.find_erase_nonThm hind rfl)
       (inferND_to_infer hx htm) (redND_to_red hx htmaj) hthead hlen hlv
       (fun j hj => by
         obtain ⟨e, hfe, hct, hnP, hnF, hfire⟩ := hslots j hj
@@ -971,11 +1024,11 @@ theorem defEqND_to_defEq {env env' : Env md} (hx : EnvExtThmBlind env env') :
       (hx.isUnitLikeTy_mono_of_erase hua)
       (inferND_to_infer hx htb) (redND_to_red hx hwtb)
       (hx.isUnitLikeTy_mono_of_erase hub)
-  | _, _, _, .structEta (b := b) (wtb := wtb) (us' := us') (caps := caps)
+  | _, _, _, .structEta (b := b) (wtb := wtb) (T := T) (us' := us') (caps := caps)
       htb hwtb hhead hctor hlen hthead hind heta hetaCtor hresT hresc htlen hlv hlps
       hslots hus hcerts hproj hparams hfields => by
-    have hslots' : (towerSlotsAll env' _ caps.etaFields ||
-        recSlotsAll env' _ caps.etaFields) = true := by
+    have hslots' : (towerSlotsAll env' T caps.etaFields ||
+        recSlotsAll env' T caps.etaFields) = true := by
       rw [hx.towerSlotsAll_eq_of_erase hind]
       rw [Bool.or_eq_true] at hslots
       rcases hslots with ht | hr
@@ -983,8 +1036,8 @@ theorem defEqND_to_defEq {env env' : Env md} (hx : EnvExtThmBlind env env') :
       · simp only [hx.recSlotsAll_mono_of_erase hr, Bool.or_true]
     have hprojs := hx.etaProjs_eq_of_erase hind us' wtb.getAppArgs b caps.etaFields
     exact .structEta (inferND_to_infer hx htb) (redND_to_red hx hwtb) hhead
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) hlen hthead
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind) heta hetaCtor hresT hresc
+      (hx.find_erase_nonThm hctor rfl) hlen hthead
+      (hx.find_erase_nonThm hind rfl) heta hetaCtor hresT hresc
       htlen hlv hlps hslots' hus (certsND_to_certs hx hcerts)
       (fun hno => by
         rw [hx.towerSlotsAll_eq_of_erase hind] at hno
@@ -993,7 +1046,7 @@ theorem defEqND_to_defEq {env env' : Env md} (hx : EnvExtThmBlind env env') :
       (by rw [hprojs]; exact defEqListND_to_defEqList hx hfields)
   | _, _, _, .structUnit hta hwta hthead hind hunit hresT htlen hlv htb hwtb hd hcerts =>
     .structUnit (inferND_to_infer hx hta) (redND_to_red hx hwta) hthead
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind) hunit hresT htlen hlv
+      (hx.find_erase_nonThm hind rfl) hunit hresT htlen hlv
       (inferND_to_infer hx htb) (redND_to_red hx hwtb) (defEqND_to_defEq hx hd)
       (certsND_to_certs hx hcerts)
   | _, _, _, .proofIrrelTy hta htta hu hu0 htb hde =>
@@ -1001,14 +1054,14 @@ theorem defEqND_to_defEq {env env' : Env md} (hx : EnvExtThmBlind env env') :
       (inferND_to_infer hx htb) (defEqND_to_defEq hx hde)
   | _, _, _, .unitLikeTy hta hwta hthead hind hunit htlen hcerts hres htb hde =>
     .unitLikeTy (inferND_to_infer hx hta) (redND_to_red hx hwta) hthead
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind) hunit htlen
+      (hx.find_erase_nonThm hind rfl) hunit htlen
       (certsND_to_certs hx hcerts)
       (hres.elim Or.inl (fun hu => Or.inr (hx.isUnitLikeTy_mono_of_erase hu)))
       (inferND_to_infer hx htb) (defEqND_to_defEq hx hde)
   | _, _, _, .structEtaTy hhead hctor hlen hind heta hetaCtor hpos htw hta hwta hcerts
       htb hde hfields =>
-    .structEtaTy hhead (hx.find_erase_nonThm (fun _ _ e => nomatch e) hctor) hlen
-      (hx.find_erase_nonThm (fun _ _ e => nomatch e) hind) heta hetaCtor hpos
+    .structEtaTy hhead (hx.find_erase_nonThm hctor rfl) hlen
+      (hx.find_erase_nonThm hind rfl) heta hetaCtor hpos
       (by rw [hx.towerSlotsAll_eq_of_erase hind]; exact htw)
       (inferND_to_infer hx hta) (redND_to_red hx hwta) (certsND_to_certs hx hcerts)
       (inferND_to_infer hx htb) (defEqND_to_defEq hx hde) (defEqListND_to_defEqList hx hfields)
@@ -1029,11 +1082,13 @@ theorem inferND_to_infer {env env' : Env md} (hx : EnvExtThmBlind env env') :
     ∀ {g : Grade} {d : Nat} {e t : Expr md}, InferND env g d e t → Infer env' g d e t
   | _, _, _, _, .sort => .sort
   | _, _, _, _, .fvar h => .fvar h
-  | _, _, _, _, .const (ci := ci) hf hnt hlen => by
+  | g, d, _, _, .const (n := n) (us := us) (ci := ci) hf hnt hlen => by
     obtain ⟨ci', hci', ht, hcv⟩ := hx.find_erase_any hf
-    have hconst := Infer.const (env := env') hci' (by rw [ht]; exact hnt)
-      (by rw [hcv]; exact hlen)
-    rwa [hcv] at hconst
+    have hconst : Infer env' g d (.const n us)
+        (ci'.toConstantVal.type.instantiateLevelParams ci'.toConstantVal.levelParams us) :=
+      Infer.const hci' (by rw [ht]; exact hnt) (by rw [hcv]; exact hlen)
+    rw [hcv] at hconst
+    exact hconst
   | _, _, _, _, .natLit h => .natLit (hx.natLitSupported_mono_of_erase h)
   | _, _, _, _, .strLit h => .strLit (hx.strLitSupported_mono_of_erase h)
   | _, _, _, _, .forallE hty hu hb hv hpw =>
@@ -1071,7 +1126,7 @@ theorem etaProjCertsND_to_etaProjCerts {env env' : Env md} (hx : EnvExtThmBlind 
       EtaProjCertsND env d T us' targs b lpsT is → EtaProjCerts env' d T us' targs b lpsT is
   | _, _, _, _, _, _, _, .nil => .nil
   | _, _, _, _, _, _, _, .cons hf hlps hsp hcerts rest =>
-    .cons (hx.find_erase_nonThm (fun _ _ e => nomatch e) hf) hlps hsp
+    .cons (hx.find_erase_nonThm hf rfl) hlps hsp
       (certsND_to_certs hx hcerts) (etaProjCertsND_to_etaProjCerts hx rest)
 
 theorem piRedND_to_piRed {env env' : Env md} (hx : EnvExtThmBlind env env') :
@@ -1109,9 +1164,9 @@ theorem StoreClosed.of_thmEquiv {env₁ env₂ : Env md} (heq : EnvThmEquiv env�
       rw [← ConstantInfo.eraseThmVal_toConstantVal c₁, hce, ConstantInfo.eraseThmVal_toConstantVal]
     rw [← hcv]
     exact h.type hc₁
-  defn := fun hf => h.defn ((heq.find?_nonThm_iff (fun _ _ e => nomatch e)).mpr hf)
-  rhs := fun hf => h.rhs ((heq.find?_nonThm_iff (fun _ _ e => nomatch e)).mpr hf)
-  proj := fun hf => h.proj (by rwa [heq.findProj?_eq])
+  defn := fun hf => h.defn (heq.find?_nonThm_mpr hf rfl)
+  rhs := fun hf => h.rhs (heq.find?_nonThm_mpr hf rfl)
+  proj := fun hf => h.proj (by rw [heq.findProj?_eq]; exact hf)
 
 theorem StoreClosed.eraseThmVals {env : Env md} (h : StoreClosed env) :
     StoreClosed env.eraseThmVals :=

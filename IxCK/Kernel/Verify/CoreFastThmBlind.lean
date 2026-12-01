@@ -98,18 +98,18 @@ theorem hasStrDecEq {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ct
     ctx₁.hasStrDecEq = ctx₂.hasStrDecEq := by
   unfold FinalEnv.hasStrDecEq; rw [h.caps]
 
-/-- Any function of `finalFind? ctx.trie k` that ignores the value field of `.thmInfo`
-returns the exact same result on `FinalThmBlindEq` environments. -/
-theorem congr_find {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂) (k : Key md)
-    {α : Type} (p : Option (ConstantInfo md) → α)
-    (hp : ∀ cv v₁ v₂, p (some (.thmInfo cv v₁)) = p (some (.thmInfo cv v₂))) :
-    p (finalFind? ctx₁.trie k) = p (finalFind? ctx₂.trie k) := by
+/-- Case split on `finalFind?` agreement up to stored theorem values. -/
+theorem find_cases {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂) (k : Key md) :
+    (finalFind? ctx₁.trie k = none ∧ finalFind? ctx₂.trie k = none) ∨
+    (∃ cv v₁ v₂, finalFind? ctx₁.trie k = some (.thmInfo cv v₁) ∧
+      finalFind? ctx₂.trie k = some (.thmInfo cv v₂)) ∨
+    (∃ c, finalFind? ctx₁.trie k = some c ∧ finalFind? ctx₂.trie k = some c) := by
   have hk := h.find k
   cases h1 : finalFind? ctx₁.trie k with
   | none =>
     rw [h1] at hk
     cases h2 : finalFind? ctx₂.trie k with
-    | none => rfl
+    | none => exact Or.inl ⟨rfl, rfl⟩
     | some _ => rw [h2] at hk; exact nomatch hk
   | some c₁ =>
     rw [h1] at hk
@@ -119,22 +119,15 @@ theorem congr_find {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx
       rw [h2] at hk
       simp only [Option.map_some, Option.some.injEq] at hk
       rcases ConstantInfo.eraseThmVal_eq_iff.mp hk with ⟨cv, v₁, v₂, rfl, rfl⟩ | rfl
-      · exact hp cv v₁ v₂
-      · rfl
+      · exact Or.inr (Or.inl ⟨cv, v₁, v₂, rfl, rfl⟩)
+      · exact Or.inr (Or.inr ⟨c₁, rfl, rfl⟩)
 
 theorem findProj?_eq {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂)
     (sn : Key md) (i : Nat) :
     finalFindProj? ctx₁.trie sn i = finalFindProj? ctx₂.trie sn i := by
   unfold finalFindProj?
-  exact h.congr_find (projTableName sn)
-    (fun o => match o with
-      | none => none
-      | some ci =>
-        match ci with
-        | .projInfo tbl => if i < tbl.numFields then some (tbl.entry i) else none
-        | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
-        | .indInfo _ _ => none | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none)
-    (fun _ _ _ => rfl)
+  rcases h.find_cases (projTableName sn) with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;>
+    rw [h1, h2]
 
 end FinalThmBlindEq
 
@@ -146,7 +139,7 @@ private theorem litToCtorIfNatFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   cases e with
   | lit l =>
     cases l with
-    | natVal _ => unfold litToCtorIfNatFinal; rw [h.hasNat]
+    | natVal _ => simp only [litToCtorIfNatFinal, h.hasNat]
     | strVal _ => rfl
   | _ => rfl
 
@@ -156,21 +149,15 @@ private theorem isCtorAppFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   unfold isCtorAppFinal
   cases e.getAppFn with
   | const c _ =>
-    exact h.congr_find c
-      (fun o => match o with
-        | none => false
-        | some ci => match ci with
-          | .ctorInfo _ _ _ => true
-          | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-          | .indInfo _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false)
-      (fun _ _ _ => rfl)
+    dsimp only
+    rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
   | _ => rfl
 
 private theorem isUnitLikeTyFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (e : Expr md) :
     isUnitLikeTyFinal ctx₁ e = isUnitLikeTyFinal ctx₂ e := by
   cases e with
-  | const _ _ => unfold isUnitLikeTyFinal; rw [h.hasPUnit]
+  | const _ _ => simp only [isUnitLikeTyFinal, h.hasPUnit]
   | _ => rfl
 
 private theorem unfoldDefinitionFinal_tb {ctx₁ ctx₂ : FinalEnv md}
@@ -178,18 +165,9 @@ private theorem unfoldDefinitionFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     unfoldDefinitionFinal ctx₁ e = unfoldDefinitionFinal ctx₂ e := by
   unfold unfoldDefinitionFinal
   cases e.getAppFn with
-  | const n us =>
-    exact h.congr_find n
-      (fun o => match o with
-        | none => none
-        | some ci => match ci with
-          | .defnInfo cv value _ =>
-            if Nat.beq us.length cv.levelParams.length then
-              some (Expr.mkAppN (exprInstLevelParamsFO cv.levelParams us value) e.getAppArgsFast)
-            else none
-          | .axiomInfo _ => none | .thmInfo _ _ => none | .indInfo _ _ => none
-          | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none)
-      (fun _ _ _ => rfl)
+  | const n _ =>
+    dsimp only
+    rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
   | _ => rfl
 
 private theorem unfoldInfoFinal_tb {ctx₁ ctx₂ : FinalEnv md}
@@ -197,62 +175,38 @@ private theorem unfoldInfoFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     unfoldInfoFinal ctx₁ e = unfoldInfoFinal ctx₂ e := by
   unfold unfoldInfoFinal
   cases e.getAppFn with
-  | const n us =>
-    exact h.congr_find n
-      (fun o => match o with
-        | none => none
-        | some ci => match ci with
-          | .defnInfo cv value hint =>
-            if Nat.beq us.length cv.levelParams.length then
-              some ⟨hint, cv.levelParams, us, value⟩
-            else none
-          | .axiomInfo _ => none | .thmInfo _ _ => none | .indInfo _ _ => none
-          | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none)
-      (fun _ _ _ => rfl)
+  | const n _ =>
+    dsimp only
+    rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
   | _ => rfl
 
 private theorem natOpStoredFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (c : Key md) :
     natOpStoredFinal ctx₁ c = natOpStoredFinal ctx₂ c := by
   unfold natOpStoredFinal
-  exact h.congr_find c
-    (fun o => match o with
-      | none => false
-      | some ci => match ci with
-        | .defnInfo _ _ _ => true
-        | .axiomInfo _ => false | .thmInfo _ _ => false | .indInfo _ _ => false
-        | .ctorInfo _ _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false)
-    (fun _ _ _ => rfl)
+  rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem natAddTyOkFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) :
-    natAddTyOkFinal ctx₁ = natAddTyOkFinal ctx₂ :=
-  h.congr_find natAddName natAddTyOkFO (fun _ _ _ => rfl)
+    natAddTyOkFinal ctx₁ = natAddTyOkFinal ctx₂ := by
+  unfold natAddTyOkFinal
+  rcases h.find_cases natAddName with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem towerSlotsAllFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (T : Key md) :
     ∀ n : Nat, towerSlotsAllFinal ctx₁ T n = towerSlotsAllFinal ctx₂ T n
   | 0 => rfl
   | n + 1 => by
-    unfold towerSlotsAllFinal
-    rw [towerSlotsAllFinal_tb h T n, h.findProj?_eq T n]
+    simp only [towerSlotsAllFinal, towerSlotsAllFinal_tb h T n, h.findProj?_eq T n]
 
 private theorem recSlotsAllFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (T : Key md) :
     ∀ n : Nat, recSlotsAllFinal ctx₁ T n = recSlotsAllFinal ctx₂ T n
   | 0 => rfl
   | n + 1 => by
-    unfold recSlotsAllFinal
-    rw [recSlotsAllFinal_tb h T n]
-    congr 1
-    exact h.congr_find (projFnName T n)
-      (fun o => match o with
-        | none => false
-        | some ci => match ci with
-          | .recInfo _ _ _ _ => true
-          | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-          | .indInfo _ _ => false | .ctorInfo _ _ _ => false | .projInfo _ => false)
-      (fun _ _ _ => rfl)
+    simp only [recSlotsAllFinal, recSlotsAllFinal_tb h T n]
+    rcases h.find_cases (projFnName T n) with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;>
+      rw [h1, h2]
 
 private theorem etaProjsFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (T : Key md) (us : List Level)
@@ -267,14 +221,8 @@ private theorem etaCtorShapeFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   unfold etaCtorShapeFinal
   cases a.getAppFn with
   | const c _ =>
-    exact h.congr_find c
-      (fun o => match o with
-        | none => false
-        | some ci => match ci with
-          | .ctorInfo _ cnP cnF => Nat.beq a.getAppArgsFast.length (cnP + cnF)
-          | .axiomInfo _ => false | .defnInfo _ _ _ => false | .thmInfo _ _ => false
-          | .indInfo _ _ => false | .recInfo _ _ _ _ => false | .projInfo _ => false)
-      (fun _ _ _ => rfl)
+    dsimp only
+    rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
   | _ => rfl
 
 private theorem etaFabArgsEFinal_tb {ctx₁ ctx₂ : FinalEnv md}
@@ -288,82 +236,50 @@ private theorem headTypePWFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (e : Expr md) (n : Nat) :
     headTypePWFinal ctx₁ e n = headTypePWFinal ctx₂ e n := by
   cases e with
-  | const I us =>
-    unfold headTypePWFinal
-    exact h.congr_find I
-      (fun o => match o with
-        | some ci =>
-          if ci.isTowerEntry then none
-          else
-            let cv := ci.toConstantVal
-            if Nat.beq us.length cv.levelParams.length then
-              match residualPW (cv.type.peelNeverPis n) with
-              | some pw => some (substPWFO cv.levelParams us pw)
-              | none => none
-            else none
-        | none => none)
-      (fun _ _ _ => rfl)
+  | const I _ =>
+    simp only [headTypePWFinal]
+    rcases h.find_cases I with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
   | _ => rfl
 
 private theorem typeSortPWFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (T : Expr md) :
     typeSortPWFinal ctx₁ T = typeSortPWFinal ctx₂ T := by
-  cases T <;> first | rfl | exact headTypePWFinal_tb h _ _
+  cases T with
+  | const I us => exact headTypePWFinal_tb h (.const I us) 0
+  | fvar i ty => exact headTypePWFinal_tb h (.fvar i ty) 0
+  | app f _ => exact headTypePWFinal_tb h f.getAppFn (f.numArgs + 1)
+  | _ => rfl
 
 private theorem headProofPWFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (e : Expr md) :
     headProofPWFinal ctx₁ e = headProofPWFinal ctx₂ e := by
   cases e with
-  | const c us =>
-    unfold headProofPWFinal
+  | const c _ =>
+    simp only [headProofPWFinal]
     have hts : ∀ ty, typeSortPWFinal ctx₁ ty = typeSortPWFinal ctx₂ ty := typeSortPWFinal_tb h
-    have hstep :
-        (match finalFind? ctx₁.trie c with
-         | some ci =>
-           if ci.isTowerEntry then none
-           else
-             let cv := ci.toConstantVal
-             if Nat.beq us.length cv.levelParams.length then
-               match typeSortPWFinal ctx₁ cv.type with
-               | some pw => some (substPWFO cv.levelParams us pw)
-               | none => none
-             else none
-         | none => none) =
-        (match finalFind? ctx₁.trie c with
-         | some ci =>
-           if ci.isTowerEntry then none
-           else
-             let cv := ci.toConstantVal
-             if Nat.beq us.length cv.levelParams.length then
-               match typeSortPWFinal ctx₂ cv.type with
-               | some pw => some (substPWFO cv.levelParams us pw)
-               | none => none
-             else none
-         | none => none) := by
-      cases finalFind? ctx₁.trie c with
-      | none => rfl
-      | some ci => simp only [hts]
-    rw [hstep]
-    exact h.congr_find c
-      (fun o => match o with
-        | some ci =>
-          if ci.isTowerEntry then none
-          else
-            let cv := ci.toConstantVal
-            if Nat.beq us.length cv.levelParams.length then
-              match typeSortPWFinal ctx₂ cv.type with
-              | some pw => some (substPWFO cv.levelParams us pw)
-              | none => none
-            else none
-        | none => none)
-      (fun _ _ _ => rfl)
-  | fvar _ ty => exact typeSortPWFinal_tb h ty
+    rcases h.find_cases c with ⟨h1, h2⟩ | ⟨cv, v₁, v₂, h1, h2⟩ | ⟨ci, h1, h2⟩
+    · rw [h1, h2]
+    · rw [h1, h2]
+      have ht1 : (ConstantInfo.thmInfo cv v₁).isTowerEntry = false := rfl
+      have ht2 : (ConstantInfo.thmInfo cv v₂).isTowerEntry = false := rfl
+      have hcv1 : (ConstantInfo.thmInfo cv v₁).toConstantVal = cv := rfl
+      have hcv2 : (ConstantInfo.thmInfo cv v₂).toConstantVal = cv := rfl
+      rw [ht1, ht2, hcv1, hcv2, hts cv.type]
+    · rw [h1, h2]
+      rw [hts ci.toConstantVal.type]
+  | fvar _ ty =>
+    simp only [headProofPWFinal]
+    exact typeSortPWFinal_tb h ty
   | _ => rfl
 
 private theorem proofPWFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (a : Expr md) :
     proofPWFinal ctx₁ a = proofPWFinal ctx₂ a := by
-  cases a <;> first | rfl | exact headProofPWFinal_tb h _
+  cases a with
+  | const c us => exact headProofPWFinal_tb h (.const c us)
+  | fvar i ty => exact headProofPWFinal_tb h (.fvar i ty)
+  | app f _ => exact headProofPWFinal_tb h f.getAppFn
+  | _ => rfl
 
 private theorem proofFastPairFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (a b : Expr md) :
@@ -375,118 +291,41 @@ private theorem ctorShortcutHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (c : Key md) :
     ctorShortcutHeadFinal ctx₁ c = ctorShortcutHeadFinal ctx₂ c := by
   unfold ctorShortcutHeadFinal
-  have hinner : ∀ (T : Key md) (cvc : ConstantVal md) (nP nF : Nat),
-      (match finalFind? ctx₁.trie T with
-       | none => none
-       | some ciT =>
-         match ciT with
-         | .indInfo cvT caps =>
-           if !caps.eta && !caps.unitlike then
-             some (CtorShortcutInfo.mk (nP + nF) cvc.levelParams.length cvT.levelParams caps)
-           else none
-         | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
-         | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none) =
-      (match finalFind? ctx₂.trie T with
-       | none => none
-       | some ciT =>
-         match ciT with
-         | .indInfo cvT caps =>
-           if !caps.eta && !caps.unitlike then
-             some (CtorShortcutInfo.mk (nP + nF) cvc.levelParams.length cvT.levelParams caps)
-           else none
-         | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
-         | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none) :=
-    fun T cvc nP nF => h.congr_find T _ (fun _ _ _ => rfl)
-  trans (match finalFind? ctx₁.trie c with
-    | none => none
-    | some ci =>
-      match ci with
-      | .ctorInfo cvc nP nF =>
-        match (cvc.type.piResult).getAppFn with
-        | .const T _ =>
-          if keyEqFO T natName then none
-          else
-            match finalFind? ctx₂.trie T with
-            | none => none
-            | some ciT =>
-              match ciT with
-              | .indInfo cvT caps =>
-                if !caps.eta && !caps.unitlike then
-                  some ⟨nP + nF, cvc.levelParams.length, cvT.levelParams, caps⟩
-                else none
-              | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
-              | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none
-        | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .app _ _ => none
-        | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none
-        | .lit _ => none | .proj _ _ _ => none
-      | .axiomInfo _ => none | .defnInfo _ _ _ => none | .thmInfo _ _ => none
-      | .indInfo _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none)
-  · cases finalFind? ctx₁.trie c with
-    | none => rfl
-    | some ci =>
-      cases ci with
-      | ctorInfo cvc nP nF =>
-        cases (cvc.type.piResult).getAppFn with
-        | const T _ =>
-          dsimp only
-          split
-          · rfl
-          · exact hinner T cvc nP nF
-        | _ => rfl
+  rcases h.find_cases c with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨ci, h1, h2⟩
+  · rw [h1, h2]
+  · rw [h1, h2]
+  · rw [h1, h2]
+    cases ci with
+    | ctorInfo cvc _ _ =>
+      dsimp only
+      cases (cvc.type.piResult).getAppFn with
+      | const T _ =>
+        dsimp only
+        rcases h.find_cases T with ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨_, ht1, ht2⟩ <;>
+          rw [ht1, ht2]
       | _ => rfl
-  · exact h.congr_find c _ (fun _ _ _ => rfl)
+    | _ => rfl
 
 private theorem unfoldConstHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (e : Expr md) :
     unfoldConstHeadFinal ctx₁ e = unfoldConstHeadFinal ctx₂ e := by
   cases e with
-  | const n us =>
-    unfold unfoldConstHeadFinal
-    exact h.congr_find n
-      (fun o => match o with
-        | none => none
-        | some ci => match ci with
-          | .defnInfo cv value _ =>
-            if Nat.beq us.length cv.levelParams.length then
-              some (exprInstLevelParamsFO cv.levelParams us value)
-            else none
-          | .axiomInfo _ => none | .thmInfo _ _ => none | .indInfo _ _ => none
-          | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none)
-      (fun _ _ _ => rfl)
+  | const n _ =>
+    simp only [unfoldConstHeadFinal]
+    rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
   | _ => rfl
 
 private theorem recArityFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (n : Key md) (us : List Level) (nArgs : Nat) :
     recArityFinal ctx₁ n us nArgs = recArityFinal ctx₂ n us nArgs := by
   unfold recArityFinal
-  exact h.congr_find n
-    (fun o => match o with
-      | none => none
-      | some ci => match ciAsRecInfo? ci with
-        | none => none
-        | some rp =>
-          let need := rp.majorIdx + 1
-          if Nat.ble need nArgs && Nat.beq us.length rp.cv.levelParams.length then
-            some need
-          else none)
-    (fun _ _ _ => rfl)
+  rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem recHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (n : Key md) (us : List Level) (args : List (Expr md)) :
     recHeadFinal ctx₁ n us args = recHeadFinal ctx₂ n us args := by
   unfold recHeadFinal
-  exact h.congr_find n
-    (fun o => match o with
-      | none => none
-      | some ci => match ciAsRecInfo? ci with
-        | none => none
-        | some rp =>
-          let need := rp.majorIdx + 1
-          if Nat.ble need args.length && Nat.beq us.length rp.cv.levelParams.length then
-            let recArgs := if Nat.beq args.length need then args else args.take need
-            some ⟨n, us, rp.cv, rp.majorIdx, rp.ruleParams, rp.rules, recArgs⟩
-          else none)
-    (fun _ _ _ => rfl)
+  rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem iotaRecHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (e : Expr md) :
@@ -495,7 +334,9 @@ private theorem iotaRecHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   dsimp only
   cases exprAsConst? (collectAppSpineAcc e []).fn with
   | none => rfl
-  | some hd => exact h.congr_find hd.name _ (fun _ _ _ => rfl)
+  | some hd =>
+    dsimp only
+    rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem iotaMajorRuleFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (rules : List (RecRule md)) (major : Expr md) :
@@ -504,7 +345,9 @@ private theorem iotaMajorRuleFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   dsimp only
   cases exprAsConst? (collectAppSpineAcc major []).fn with
   | none => rfl
-  | some hd => exact h.congr_find hd.name _ (fun _ _ _ => rfl)
+  | some hd =>
+    dsimp only
+    rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem rescuePlanFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (rules : List (RecRule md)) (major : Expr md) :
@@ -519,51 +362,21 @@ private theorem rescuePlanFinal_tb {ctx₁ ctx₂ : FinalEnv md}
       cases rest with
       | cons _ _ => rfl
       | nil =>
-        have hT : ∀ (hd : ConstHead md) (cp : CtorParts md),
-            (match finalFind? ctx₁.trie hd.name with
-             | none => RescuePlan.none
-             | some ciT => match ciAsIndInfo? ciT with
-               | none => .none
-               | some ip =>
-                 if rl.k then .k rl cp.cv cp.nParams hd.name
-                 else if rl.eta then .eta rl cp.cv hd.name ip.cv ip.caps
-                 else if keyEqFO hd.name andName then .andR rl cp.cv cp.nParams
-                 else .none) =
-            (match finalFind? ctx₂.trie hd.name with
-             | none => RescuePlan.none
-             | some ciT => match ciAsIndInfo? ciT with
-               | none => .none
-               | some ip =>
-                 if rl.k then .k rl cp.cv cp.nParams hd.name
-                 else if rl.eta then .eta rl cp.cv hd.name ip.cv ip.caps
-                 else if keyEqFO hd.name andName then .andR rl cp.cv cp.nParams
-                 else .none) :=
-          fun hd cp => h.congr_find hd.name _ (fun _ _ _ => rfl)
-        trans (match finalFind? ctx₁.trie rl.ctor with
-          | none => .none
-          | some cic => match ciAsCtorInfo? cic with
-            | none => .none
-            | some cp => match exprAsConst? (cp.cv.type.piResult).getAppFn with
-              | none => .none
-              | some hd => match finalFind? ctx₂.trie hd.name with
-                | none => .none
-                | some ciT => match ciAsIndInfo? ciT with
-                  | none => .none
-                  | some ip =>
-                    if rl.k then .k rl cp.cv cp.nParams hd.name
-                    else if rl.eta then .eta rl cp.cv hd.name ip.cv ip.caps
-                    else if keyEqFO hd.name andName then .andR rl cp.cv cp.nParams
-                    else .none)
-        · cases finalFind? ctx₁.trie rl.ctor with
+        dsimp only
+        rcases h.find_cases rl.ctor with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨cic, h1, h2⟩
+        · rw [h1, h2]
+        · rw [h1, h2]
+        · rw [h1, h2]
+          cases ciAsCtorInfo? cic with
           | none => rfl
-          | some cic =>
-            cases ciAsCtorInfo? cic with
+          | some cp =>
+            dsimp only
+            cases exprAsConst? (cp.cv.type.piResult).getAppFn with
             | none => rfl
-            | some cp =>
-              cases exprAsConst? (cp.cv.type.piResult).getAppFn with
-              | none => rfl
-              | some hd => exact hT hd cp
-        · exact h.congr_find rl.ctor _ (fun _ _ _ => rfl)
+            | some hd =>
+              dsimp only
+              rcases h.find_cases hd.name with ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨_, ht1, ht2⟩ <;>
+                rw [ht1, ht2]
 
 private theorem structEtaHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (a wtb : Expr md) :
@@ -573,105 +386,31 @@ private theorem structEtaHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   cases exprAsConst? (collectAppSpineAcc a []).fn with
   | none => rfl
   | some hda =>
-    have hinner : ∀ (cp : CtorParts md) (hdw : ConstHead md),
-        (match finalFind? ctx₁.trie hdw.name with
-         | none => (none : Option (StructEtaHead md))
-         | some ciT => match ciAsIndInfo? ciT with
-           | none => none
-           | some ip =>
-             if ip.caps.eta && optKeyEqFO ip.caps.etaCtor (some hda.name) &&
-                 !keyListContainsFO reservedBasisNames hdw.name &&
-                 !keyListContainsFO reservedBasisNames hda.name &&
-                 Nat.beq (collectAppSpineAcc wtb []).args.length ip.caps.etaParams &&
-                 Nat.beq hdw.levels.length ip.cv.levelParams.length &&
-                 natListEqFO cp.cv.levelParams ip.cv.levelParams &&
-                 (towerSlotsAllFinal ctx₁ hdw.name ip.caps.etaFields ||
-                   recSlotsAllFinal ctx₁ hdw.name ip.caps.etaFields) then
-               some ⟨hda.levels, (collectAppSpineAcc a []).args, hdw.name, hdw.levels, ip.cv,
-                 ip.caps, (collectAppSpineAcc wtb []).args⟩
-             else none) =
-        (match finalFind? ctx₂.trie hdw.name with
-         | none => none
-         | some ciT => match ciAsIndInfo? ciT with
-           | none => none
-           | some ip =>
-             if ip.caps.eta && optKeyEqFO ip.caps.etaCtor (some hda.name) &&
-                 !keyListContainsFO reservedBasisNames hdw.name &&
-                 !keyListContainsFO reservedBasisNames hda.name &&
-                 Nat.beq (collectAppSpineAcc wtb []).args.length ip.caps.etaParams &&
-                 Nat.beq hdw.levels.length ip.cv.levelParams.length &&
-                 natListEqFO cp.cv.levelParams ip.cv.levelParams &&
-                 (towerSlotsAllFinal ctx₂ hdw.name ip.caps.etaFields ||
-                   recSlotsAllFinal ctx₂ hdw.name ip.caps.etaFields) then
-               some ⟨hda.levels, (collectAppSpineAcc a []).args, hdw.name, hdw.levels, ip.cv,
-                 ip.caps, (collectAppSpineAcc wtb []).args⟩
-             else none) := by
-      intro cp hdw
-      have htw : ∀ n, towerSlotsAllFinal ctx₁ hdw.name n = towerSlotsAllFinal ctx₂ hdw.name n :=
-        towerSlotsAllFinal_tb h hdw.name
-      have hrc : ∀ n, recSlotsAllFinal ctx₁ hdw.name n = recSlotsAllFinal ctx₂ hdw.name n :=
-        recSlotsAllFinal_tb h hdw.name
-      trans (match finalFind? ctx₁.trie hdw.name with
-        | none => none
-        | some ciT => match ciAsIndInfo? ciT with
-          | none => none
-          | some ip =>
-            if ip.caps.eta && optKeyEqFO ip.caps.etaCtor (some hda.name) &&
-                !keyListContainsFO reservedBasisNames hdw.name &&
-                !keyListContainsFO reservedBasisNames hda.name &&
-                Nat.beq (collectAppSpineAcc wtb []).args.length ip.caps.etaParams &&
-                Nat.beq hdw.levels.length ip.cv.levelParams.length &&
-                natListEqFO cp.cv.levelParams ip.cv.levelParams &&
-                (towerSlotsAllFinal ctx₂ hdw.name ip.caps.etaFields ||
-                  recSlotsAllFinal ctx₂ hdw.name ip.caps.etaFields) then
-              some ⟨hda.levels, (collectAppSpineAcc a []).args, hdw.name, hdw.levels, ip.cv,
-                ip.caps, (collectAppSpineAcc wtb []).args⟩
-            else none)
-      · cases finalFind? ctx₁.trie hdw.name with
-        | none => rfl
-        | some ciT =>
-          cases ciAsIndInfo? ciT with
-          | none => rfl
-          | some ip => simp only [htw, hrc]
-      · exact h.congr_find hdw.name _ (fun _ _ _ => rfl)
-    trans (match finalFind? ctx₁.trie hda.name with
-      | none => none
-      | some cic => match ciAsCtorInfo? cic with
-        | none => none
-        | some cp =>
-          if Nat.beq (collectAppSpineAcc a []).args.length (cp.nParams + cp.nFields) then
-            match exprAsConst? (collectAppSpineAcc wtb []).fn with
-            | none => none
-            | some hdw =>
-              match finalFind? ctx₂.trie hdw.name with
-              | none => none
-              | some ciT => match ciAsIndInfo? ciT with
-                | none => none
-                | some ip =>
-                  if ip.caps.eta && optKeyEqFO ip.caps.etaCtor (some hda.name) &&
-                      !keyListContainsFO reservedBasisNames hdw.name &&
-                      !keyListContainsFO reservedBasisNames hda.name &&
-                      Nat.beq (collectAppSpineAcc wtb []).args.length ip.caps.etaParams &&
-                      Nat.beq hdw.levels.length ip.cv.levelParams.length &&
-                      natListEqFO cp.cv.levelParams ip.cv.levelParams &&
-                      (towerSlotsAllFinal ctx₂ hdw.name ip.caps.etaFields ||
-                        recSlotsAllFinal ctx₂ hdw.name ip.caps.etaFields) then
-                    some ⟨hda.levels, (collectAppSpineAcc a []).args, hdw.name, hdw.levels, ip.cv,
-                      ip.caps, (collectAppSpineAcc wtb []).args⟩
-                  else none
-          else none)
-    · cases finalFind? ctx₁.trie hda.name with
+    dsimp only
+    rcases h.find_cases hda.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨cic, h1, h2⟩
+    · rw [h1, h2]
+    · rw [h1, h2]
+    · rw [h1, h2]
+      cases ciAsCtorInfo? cic with
       | none => rfl
-      | some cic =>
-        cases ciAsCtorInfo? cic with
-        | none => rfl
-        | some cp =>
-          split
-          · cases exprAsConst? (collectAppSpineAcc wtb []).fn with
-            | none => rfl
-            | some hdw => exact hinner cp hdw
-          · rfl
-    · exact h.congr_find hda.name _ (fun _ _ _ => rfl)
+      | some cp =>
+        dsimp only
+        split
+        · cases exprAsConst? (collectAppSpineAcc wtb []).fn with
+          | none => rfl
+          | some hdw =>
+            dsimp only
+            rcases h.find_cases hdw.name with ⟨ht1, ht2⟩ | ⟨_, _, _, ht1, ht2⟩ | ⟨ciT, ht1, ht2⟩
+            · rw [ht1, ht2]
+            · rw [ht1, ht2]
+            · rw [ht1, ht2]
+              cases ciAsIndInfo? ciT with
+              | none => rfl
+              | some ip =>
+                dsimp only
+                rw [towerSlotsAllFinal_tb h hdw.name ip.caps.etaFields,
+                  recSlotsAllFinal_tb h hdw.name ip.caps.etaFields]
+        · rfl
 
 private theorem structUnitHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (wta : Expr md) :
@@ -680,7 +419,9 @@ private theorem structUnitHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
   dsimp only
   cases exprAsConst? (collectAppSpineAcc wta []).fn with
   | none => rfl
-  | some hd => exact h.congr_find hd.name _ (fun _ _ _ => rfl)
+  | some hd =>
+    dsimp only
+    rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
 
 private theorem andRescueSlotsFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (ctor : Key md) (nP : Nat) (ust : List Level) :
@@ -692,16 +433,13 @@ private theorem closedCtorHeadFinal_tb {ctx₁ ctx₂ : FinalEnv md}
     (h : FinalThmBlindEq ctx₁ ctx₂) (e : Expr md) :
     closedCtorHeadFinal ctx₁ e = closedCtorHeadFinal ctx₂ e := by
   cases e with
-  | const c us =>
-    unfold closedCtorHeadFinal
-    rw [ctorShortcutHeadFinal_tb h c]
+  | const c _ =>
+    simp only [closedCtorHeadFinal, ctorShortcutHeadFinal_tb h c]
   | app f a =>
-    unfold closedCtorHeadFinal
-    dsimp only
+    simp only [closedCtorHeadFinal]
     cases (collectAppSpineRev (.app f a)).fn with
-    | const c us =>
-      dsimp only
-      rw [ctorShortcutHeadFinal_tb h c]
+    | const c _ =>
+      simp only [ctorShortcutHeadFinal_tb h c]
     | _ => rfl
   | _ => rfl
 
@@ -872,7 +610,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         unfold defeqCoreFinal
         simp only [h.hasNat, natAddTyOkFinal_tb h, proofFastPairFinal_tb h, unfoldInfoFinal_tb h,
           ih.reduceNat, ih.whnfCore, ih.defeqCore, ih.defeq, ih.defEqList, ih.propIrrel,
-          ih.stuckIrrel, ih.defeqStuck, ih.defeqTele]
+          ih.defeqStuck]
       whnfCore := fun d e => by
         unfold whnfCoreFinal
         cases e with
@@ -905,7 +643,8 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
                     dsimp only
                     split
                     · simp only [ih.iotaCertsSpine, ih.whnfCore]
-                      exact h.congr_find hd.name _ (fun _ _ _ => rfl)
+                      rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;>
+                        rw [h1, h2]
                     · rfl
         | app _ _ =>
           simp only [recHeadFinal_tb h, ih.whnfCore, ih.whnfBetaSpine, ih.iotaRec]
@@ -913,18 +652,9 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
       inferIO := fun d e => by
         unfold inferIOFinal
         cases e with
-        | const n us =>
-          exact h.congr_find n
-            (fun o => match o with
-              | none => .error ()
-              | some ci =>
-                if ci.isTowerEntry then .error ()
-                else
-                  let cv := ci.toConstantVal
-                  if Nat.beq us.length cv.levelParams.length then
-                    .ok (exprInstLevelParamsFO cv.levelParams us cv.type)
-                  else .error ())
-            (fun _ _ _ => rfl)
+        | const n _ =>
+          dsimp only
+          rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
         | lit l =>
           cases l with
           | natVal _ => dsimp only; rw [h.hasNat]
@@ -940,7 +670,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         simp only [structUnitHeadFinal_tb h, ih.inferIO, ih.whnf, ih.defeq, ih.iotaCertsSpine]
       proofIrrel := fun d a b => by
         unfold proofIrrelFinal
-        simp only [isUnitLikeTyFinal_tb h, ih.inferIO, ih.whnf, ih.defeq, ih.structUnitCert]
+        simp only [isUnitLikeTyFinal_tb h, ih.inferIO, ih.whnf]
       propIrrel := fun d a b => by
         unfold propIrrelFinal
         simp only [proofFastPairFinal_tb h, ih.inferIO, ih.whnf]
@@ -958,7 +688,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
           ih.whnfCore, ih.reduceNat]
       iotaCertsSpine := fun d lic ty subsRev args => by
         unfold iotaCertsSpineFinal
-        simp only [ih.whnf, ih.inferIO, ih.defeq, ih.iotaCertsSpine]
+        simp only [ih.inferIO, ih.defeq, ih.iotaCertsSpine]
       structEtaProjCerts := fun d T us' targs b lpsT idxs => by
         unfold structEtaProjCertsFinal
         cases idxs with
@@ -966,7 +696,8 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         | cons i rest =>
           dsimp only
           simp only [ih.iotaCertsSpine, ih.structEtaProjCerts]
-          exact h.congr_find (projFnName T i) _ (fun _ _ _ => rfl)
+          rcases h.find_cases (projFnName T i) with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;>
+            rw [h1, h2]
       etaCert := fun d ty₁ body₁ m₁ b => by
         unfold etaCertFinal
         simp only [ih.inferIO, ih.whnf, ih.defeq]
@@ -1018,18 +749,9 @@ private theorem inferFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmB
     { infer := fun d e => by
         unfold inferFinal
         cases e with
-        | const n us =>
-          exact h.congr_find n
-            (fun o => match o with
-              | none => .error ()
-              | some ci =>
-                if ci.isTowerEntry then .error ()
-                else
-                  let cv := ci.toConstantVal
-                  if Nat.beq us.length cv.levelParams.length then
-                    .ok (exprInstLevelParamsFO cv.levelParams us cv.type)
-                  else .error ())
-            (fun _ _ _ => rfl)
+        | const n _ =>
+          dsimp only
+          rcases h.find_cases n with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;> rw [h1, h2]
         | lit l =>
           cases l with
           | natVal _ => dsimp only; rw [h.hasNat]
@@ -1166,13 +888,11 @@ theorem EnvWF.eraseThmVals {env : Env md} (hwf : EnvWF env) : EnvWF env.eraseThm
   · rw [ConstantInfo.eraseThmVal_toConstantVal, Expr.constsResolve_eraseThmVals]; exact h3
   · simpa only [ConstantInfo.eraseThmVal_toConstantVal] using h4
   · intro cv value hint heq
-    have hcEq : c = .defnInfo cv value hint :=
-      (ConstantInfo.eraseThmVal_eq_nonThm_iff (fun _ _ e => nomatch e)).mp heq
+    have hcEq : c = .defnInfo cv value hint := ConstantInfo.eraseThmVal_eq_nonThm_mp heq rfl
     obtain ⟨g1, g2, g3, g4⟩ := h5 cv value hint hcEq
     exact ⟨g1, g2, by rw [Expr.constsResolve_eraseThmVals]; exact g3, g4⟩
   · intro cv mI rP rules heq r hr
-    have hcEq : c = .recInfo cv mI rP rules :=
-      (ConstantInfo.eraseThmVal_eq_nonThm_iff (fun _ _ e => nomatch e)).mp heq
+    have hcEq : c = .recInfo cv mI rP rules := ConstantInfo.eraseThmVal_eq_nonThm_mp heq rfl
     obtain ⟨g1, g2, g3, g4, g5⟩ := h6 cv mI rP rules hcEq r hr
     refine ⟨g1, g2, by rw [Expr.constsResolve_eraseThmVals]; exact g3, g4, ?_⟩
     intro lvls pins hfr
@@ -1181,23 +901,20 @@ theorem EnvWF.eraseThmVals {env : Env md} (hwf : EnvWF env) : EnvWF env.eraseThm
       let ⟨p1, p2, p3, p4⟩ := n3 pin hpin
       ⟨p1, p2, by rw [Expr.constsResolve_eraseThmVals]; exact p3, p4⟩, n4⟩
   · intro tbl heq
-    have hcEq : c = .projInfo tbl :=
-      (ConstantInfo.eraseThmVal_eq_nonThm_iff (fun _ _ e => nomatch e)).mp heq
+    have hcEq : c = .projInfo tbl := ConstantInfo.eraseThmVal_eq_nonThm_mp heq rfl
     obtain ⟨g0, g⟩ := h8 tbl hcEq
     exact ⟨g0, fun i b hb =>
       let ⟨g1, g2, g3, g4⟩ := g i b hb
       ⟨g1, g2, by rw [Expr.constsResolve_eraseThmVals]; exact g3, g4⟩⟩
   · intro cv caps heq
-    have hcEq : c = .indInfo cv caps :=
-      (ConstantInfo.eraseThmVal_eq_nonThm_iff (fun _ _ e => nomatch e)).mp heq
+    have hcEq : c = .indInfo cv caps := ConstantInfo.eraseThmVal_eq_nonThm_mp heq rfl
     exact h9 cv caps hcEq
 
 theorem RecCtorsResolved.eraseThmVals {env : Env md} (hrc : RecCtorsResolved env) :
     RecCtorsResolved env.eraseThmVals := by
   intro c' hc' cv mI rP rules heq rl hrl
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
-  have hcEq : c = .recInfo cv mI rP rules :=
-    (ConstantInfo.eraseThmVal_eq_nonThm_iff (fun _ _ e => nomatch e)).mp heq
+  have hcEq : c = .recInfo cv mI rP rules := ConstantInfo.eraseThmVal_eq_nonThm_mp heq rfl
   rw [Env.find?_eraseThmVals_isSome]
   exact hrc c hc cv mI rP rules hcEq rl hrl
 
@@ -1242,16 +959,15 @@ theorem finalFind?_overlayList {t : FinalTrie md} (hwf : t.WF) :
         | none => finalFind? t k
   | [], _ => rfl
   | ci :: rest, k => by
-    unfold FinalTrie.overlayList FinalTrie.overlay finalFind?
+    simp only [FinalTrie.overlayList, FinalTrie.overlay, finalFind?, List.find?_cons]
     rw [KeyTrie.find?_insert (FinalTrie.WF_overlayList hwf rest)]
-    simp only [List.find?_cons]
     by_cases hck : ci.name = k
     · have h1 : (k == ci.name) = true := beq_iff_eq.mpr hck.symm
       have h2 : (ci.name == k) = true := beq_iff_eq.mpr hck
-      rw [if_pos h1, h2]
+      simp only [h1, ↓reduceIte, h2]
     · have h1 : (k == ci.name) = false := beq_false_of_ne (Ne.symm hck)
       have h2 : (ci.name == k) = false := beq_false_of_ne hck
-      rw [if_neg h1, h2]
+      simp only [h1, Bool.false_eq_true, ↓reduceIte, h2]
       exact finalFind?_overlayList hwf rest k
 
 theorem finalThmBlindEq_eraseOverlayCtx {env : Env md} {ctx : FinalEnv md}
@@ -1290,8 +1006,9 @@ theorem finalEnvAgree_eraseOverlayCtx {env : Env md} {ctx : FinalEnv md}
       projFn := fun {T} {j} hT => by
         rw [Env.find?_eraseThmVals_isSome] at hT
         have hrecEq : recInfoOnly (finalFind? (eraseOverlayCtx ctx env).trie (projFnName T j)) =
-            recInfoOnly (finalFind? ctx.trie (projFnName T j)) :=
-          (htb.congr_find (projFnName T j) recInfoOnly (fun _ _ _ => rfl)).symm
+            recInfoOnly (finalFind? ctx.trie (projFnName T j)) := by
+          rcases htb.find_cases (projFnName T j) with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩ <;>
+            rw [h1, h2]
         have hrecEnv : recInfoOnly (env.eraseThmVals.find? (projFnName T j)) =
             recInfoOnly (env.find? (projFnName T j)) := by
           rw [Env.find?_eraseThmVals]
@@ -1519,6 +1236,12 @@ theorem Semantics.judgementsWeaken_rulesJND :
   infer := fun hx h => Rules.InferND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
   defeq := fun hx h => Rules.DefEqND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
   sort := fun hx h => Rules.RedND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
+
+private theorem liftOptSilent_ok' {α : Type} {o : Option α} {a : α}
+    (h : liftOptSilent (md := md) o = .ok a) : o = some a := by
+  cases o with
+  | none => exact nomatch h
+  | some b => exact congrArg some (SilentM.ok.inj h)
 
 /-- `fastOpsSilent fuel pre` satisfies `FastOpsPack` directly for `Semantics.rulesJND`. -/
 theorem fastOpsPack_rulesJND (fuel : Nat) (pre : Bool) :
