@@ -293,10 +293,10 @@ private theorem evalExpr_var_eq {world : World F} {types : Types} {locals : Envi
     {nm : String} {v r : SourceValue F} {h h' : Heap F}
     (hl : locals.find? (·.1 == nm) = some (nm, v))
     (ev : EvalExpr world types locals (.var nm) h r h') :
-    r = v ∧ h = h' := by
+    v = r ∧ h = h' := by
   obtain ⟨hf, rfl⟩ := evalExpr_var_inv ev
   rw [hl, Option.some.injEq, Prod.mk.injEq] at hf
-  exact ⟨hf.2.symm, rfl⟩
+  exact ⟨hf.2, rfl⟩
 
 private theorem evalExpr_call3_inv {world : World F} {locals : Environment F Nat}
     {name : String} {e0 e1 e2 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
@@ -620,7 +620,7 @@ private theorem TVRDataFields_natWords_inv {P : Program} {cert : ShapeCert} {h :
         ws = ns.map (fun (n : Nat) => (Value.field (n : F) : SourceValue F))
   | [], _, _, _, hfs => by
     cases hfs
-    exact ⟨[], rfl, fun _ h => by cases h, rfl, rfl⟩
+    exact ⟨[], rfl, (fun _ h => by cases h), rfl, rfl⟩
   | sh :: fl, _, _, hreps, hfs => by
     have hsh := hreps sh List.mem_cons_self
     cases hfs with
@@ -738,7 +738,7 @@ theorem isPlainExpr_unpackDigestWordsBody (dIn : Nat) (ctorNm : String) (boxed :
       (((List.range 8).map fun i => s!"_bp_{pfx}_{i}").map .var) : Aiur.Generic.Expr F) = true := by
     simp only [isPlainExpr]
     exact isPlainList_vars _
-  cases boxed <;> simp only [isPlainExpr, isPlainArms, he, hk _ ha, Bool.and_self]
+  cases boxed <;> simp [isPlainExpr, isPlainArms, he, hk _ ha]
 
 /-- Operational inversion for `unpackDigestWordsBody` on a `TVR`-related `DigestWordsInLayout` input. -/
 theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world : World F}
@@ -773,7 +773,7 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook evP
       obtain ⟨addr, node, rfl, hat, hnd⟩ := TVR_data_ptr_inv hptr htvr
       have hndTy : node.type = .enum (dataQName dIn) := by
-        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := hnd; simp [Value.type]
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := hnd; simp
       simp [loadValue, hat, hndTy] at hload
       subst hload
       exact ⟨rfl, hnd⟩
@@ -790,14 +790,10 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
       List.length_map, List.length_range, hlen8, Bool.or_false] at hmatch
     split at hmatch
     · simp at hmatch
-    · simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append,
-        List.map_cons, List.map_nil, List.attach_cons, List.attach_nil,
-        matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure,
-        Option.bind_some, Except.ok.injEq, Option.some.injEq] at hmatch
+    · simp [List.range_succ, matchListWith, matchPatternWith] at hmatch
       subst hmatch
       refine ⟨c', [n0, n1, n2, n3, n4, n5, n6, n7], hk, rfl, hlt, hv, ?_⟩
-      simpa [List.range_succ, List.range_zero, List.zip_cons_cons,
-        List.map_cons, List.map_nil, List.cons_append, List.nil_append] using evArm
+      simpa [List.range_succ] using evArm
   · exfalso
     exact Blake3Spec.selectArm_nil_inv hsel2
 
@@ -982,11 +978,14 @@ theorem eval_wrapQuadBody_inv {P : Program} {cert : ShapeCert} {world : World F}
         [.field (n0 : F), .field (n1 : F), .field (n2 : F), .field (n3 : F)]])[hm1.length]? =
         some (.construct (dataQName dOut) (ctorNameOf idx cOut.key)
         [.field (n0 : F), .field (n1 : F), .field (n2 : F), .field (n3 : F)]) := by simp
-    exact ⟨Heap.Extends.snoc hm1 _, by
-      simpa [Value.type] using
-        TVR.dataPtrVal hptr hat hlay.hdata hlay.hctor hlay.atIdx hlay.keyEq
-          (by simp [hlay.arityEq]) (by rw [hlay.flLen, hlay.arityEq])
-          (TVRDataFields_quad4 hlay h0 h1 h2 h3)⟩
+    have htvr : TVR P cert (scanFeatures P)
+        (hm1 ++ [.construct (dataQName dOut) (ctorNameOf idx cOut.key)
+          [.field (n0 : F), .field (n1 : F), .field (n2 : F), .field (n3 : F)]])
+        (.data dOut) (firQuad4 cOut n0 n1 n2 n3) (.ptr (.enum (dataQName dOut)) hm1.length) :=
+      .dataPtrVal hptr hat hlay.hdata hlay.hctor hlay.atIdx hlay.keyEq
+        (by simp [hlay.arityEq]) (by rw [hlay.flLen, hlay.arityEq])
+        (TVRDataFields_quad4 hlay h0 h1 h2 h3)
+    exact ⟨Heap.Extends.snoc hm1 _, by simpa using htvr⟩
 
 /-! ### 1.4 `DataByteListLayout` and Unified `StreamInBridge` / `StreamOutBridge` -/
 
@@ -1066,7 +1065,7 @@ theorem DataByteListRel_to_TVR {P : Program} {cert : ShapeCert}
       · rw [h8]; rfl
       · rw [hNat]; rfl
     have hTailTy : tailVal.type = .enum (dataQName dByte) := by
-      cases htl <;> simp [Value.type]
+      cases htl <;> simp
     have hFields : TVRDataFields P cert (scanFeatures P) h dByte [L.shHead, L.shTail]
         [.lit (.nat b.toNat), firByteList cNil cCons tl]
         [.field (b.toNat : F), .ptr (.enum (dataQName dByte)) addr] := by
@@ -1130,14 +1129,13 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
           bne_self_eq_false, Bool.false_or, List.length_nil, Bool.or_false] at hm
         split at hm
         · simp at hm
-        · simp only [matchListWith, List.attach_nil, pure, Except.pure, Except.ok.injEq,
-            Option.some.injEq] at hm
+        · simp [matchListWith] at hm
           subst hm
           obtain ⟨_, _, evC, rfl, rfl⟩ := evalExprN_store_inv (by simpa using evArm)
           cases evC with
           | construct ha =>
             cases ha; rw [hinst]
-            exact ⟨Heap.Extends.snoc _ _, [], .nil hkNil, by simpa [Value.type] using ByteStreamRel.allocNil _⟩
+            exact ⟨Heap.Extends.snoc _ _, [], .nil hkNil, by simpa using ByteStreamRel.allocNil _⟩
       · exfalso
         rcases selectArm_cons_inv hsel2 with ⟨hm2, _⟩ | ⟨_, hsel3⟩
         · simp [DataByteListLayout.toDesc, World.matchPattern, matchPatternWith, hctor] at hm2
@@ -1166,9 +1164,7 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
                 Bool.or_false] at hm2
               split at hm2
               · simp at hm2
-              · simp only [List.attach_cons, List.attach_nil, matchListWith, matchPatternWith,
-                  bind, Except.bind, pure, Except.pure, Option.bind_some, Except.ok.injEq,
-                  Option.some.injEq] at hm2
+              · simp [matchListWith, matchPatternWith] at hm2
                 subst hm2
                 obtain ⟨_, _, evC, rfl, rfl⟩ := evalExprN_store_inv (by simpa using evArm)
                 cases evC with
@@ -1201,7 +1197,7 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
                   rw [hinst]
                   refine ⟨extTl.trans (Heap.Extends.snoc _ _), b :: restBs,
                     by rw [← hbToNat]; exact .cons hkCons hFirTl, ?_⟩
-                  simpa [Value.type, bv, hbToNat] using ByteStreamRel.allocCons (b := b) hStrTl
+                  simpa [bv, hbToNat] using ByteStreamRel.allocCons (b := b) hStrTl
             · exfalso; exact Blake3Spec.selectArm_nil_inv hsel3
         | consInline hnp _ _ =>
           rw [L.hTailRep, L.hTailPtr] at hnp; cases hnp
@@ -1365,8 +1361,8 @@ private theorem evalExpr_bpArray_behind {world : World F} {locals : Environment 
     (ev : EvalExpr world []
       ((((List.range 8).map fun i => s!"_bp_{pfx2}_{i}").zip
         (ns2.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
-       (((List.range 8).map fun i => s!"_bp_{pfx1}_{i}").zip
-        (ns1.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ locals)
+       ((((List.range 8).map fun i => s!"_bp_{pfx1}_{i}").zip
+        (ns1.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ locals))
       (.array (((List.range 8).map fun i => s!"_bp_{pfx1}_{i}").map .var)) h v h') :
     v = .tuple (ns1.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) ∧ h' = h := by
   cases ev with
@@ -1405,7 +1401,7 @@ theorem bytesPrim_digest_words_eq_chipSpec {P : Program} {cert : ShapeCert} {wor
     (hlay : DigestWordsInLayout P cert dIn cIn idx entry b)
     (LBool : BoolOutLayout P cert rBool)
     (hab : aNm ≠ bNm)
-    (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_a_{i}")
+    (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_{"a"}_{i}")
     (hwf : WorldHasFn world chip [aNm, bNm]
       (bytesDigestWordsEqBody (F := F) LBool dIn (ctorNameOf idx cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) aNm bNm))
@@ -1433,7 +1429,7 @@ theorem bytesPrim_digest_words_eq_chipSpec {P : Program} {cert : ShapeCert} {wor
     obtain ⟨v1, h1, evU, hWrap⟩ := LBool.eval_wrapExpr_inv evBody
     obtain ⟨cA, nsA, hkA, hlenA, hltA, rfl, evU2⟩ :=
       eval_unpackDigestWordsBody_inv hlay (by simp) htvrA evU
-    have hLookB : ((((List.range 8).map fun i => s!"_bp_a_{i}").zip
+    have hLookB : ((((List.range 8).map fun i => s!"_bp_{"a"}_{i}").zip
         (nsA.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ [(aNm, wA), (bNm, wB)]).find?
         (·.1 == bNm) = some (bNm, wB) := by
       rw [find?_behind_bp hbFresh]; simp [beq_false_of_ne hab]
@@ -1483,7 +1479,7 @@ theorem bytesPrim_digest_words_eq_boundSound_of_check {P : Program} {cert : Shap
     (fc : FieldCompatible F) (hchk : checkBytesPrimWorld s = true)
     (hlay : DigestWordsInLayout P cert dIn cIn idx entry b)
     (LBool : BoolOutLayout P cert rBool)
-    (hab : aNm ≠ bNm) (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_a_{i}")
+    (hab : aNm ≠ bNm) (hbFresh : bNm ∉ (List.range 8).map fun i => s!"_bp_{"a"}_{i}")
     (hwf : WorldHasFn s.world chip [aNm, bNm]
       (bytesDigestWordsEqBody (F := F) LBool dIn (ctorNameOf idx cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) aNm bNm))
@@ -1664,7 +1660,7 @@ theorem bytesPrim_prepend_digest_chipSpec {P : Program} {cert : ShapeCert} {worl
     (sIn : StreamInBridge P cert world rTail)
     (sOut : StreamOutBridge P cert world rOut)
     (hdt : dNm ≠ tNm)
-    (htFresh : tNm ∉ (List.range 8).map fun i => s!"_bp_d_{i}")
+    (htFresh : tNm ∉ (List.range 8).map fun i => s!"_bp_{"d"}_{i}")
     (hwf : WorldHasFn world chip [dNm, tNm]
       (sOut.wrapExpr <|
         unpackDigestWordsBody dIn (ctorNameOf idx cIn.key)
@@ -1696,7 +1692,7 @@ theorem bytesPrim_prepend_digest_chipSpec {P : Program} {cert : ShapeCert} {worl
       eval_unpackDigestWordsBody_inv hlay (by simp) htvrD evU
     obtain ⟨vd, vt, hD1, hT1, evEd, evEt, cal⟩ := evalExpr_call2_inv evCal
     obtain ⟨rfl, rfl⟩ := evalExpr_bpArray_front hlen evEd
-    have hLookT : ((((List.range 8).map fun i => s!"_bp_d_{i}").zip
+    have hLookT : ((((List.range 8).map fun i => s!"_bp_{"d"}_{i}").zip
         (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ [(dNm, wD), (tNm, wT)]).find?
         (·.1 == tNm) = some (tNm, wT) := by
       rw [find?_behind_bp htFresh]; simp [beq_false_of_ne hdt]
@@ -1719,7 +1715,7 @@ theorem bytesPrim_prepend_digest_boundSound_of_check {P : Program} {cert : Shape
     (hlay : DigestWordsInLayout P cert dIn cIn idx entry b)
     (sIn : StreamInBridge P cert s.world rTail)
     (sOut : StreamOutBridge P cert s.world rOut)
-    (hdt : dNm ≠ tNm) (htFresh : tNm ∉ (List.range 8).map fun i => s!"_bp_d_{i}")
+    (hdt : dNm ≠ tNm) (htFresh : tNm ∉ (List.range 8).map fun i => s!"_bp_{"d"}_{i}")
     (hwf : WorldHasFn s.world chip [dNm, tNm]
       (sOut.wrapExpr <|
         unpackDigestWordsBody dIn (ctorNameOf idx cIn.key)
@@ -1834,7 +1830,7 @@ theorem bytesPrim_blake3_hash_node65_chipSpec {P : Program} {cert : ShapeCert} {
     (hR : DigestWordsInLayout P cert dR cR idxR eR bR)
     (hOut : DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
     (hlr : lNm ≠ rNm)
-    (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_l_{i}")
+    (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_{"l"}_{i}")
     (hwf : WorldHasFn world chip [lNm, rNm]
       (unpackDigestWordsBody dL (ctorNameOf idxL cL.key)
         (dataIsPtr P cert (scanFeatures P) dL) "l" (.var lNm) fun el =>
@@ -1872,7 +1868,7 @@ theorem bytesPrim_blake3_hash_node65_chipSpec {P : Program} {cert : ShapeCert} {
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨cL', nsL, hkL, hlenL, hltL, rfl, evU2⟩ :=
       eval_unpackDigestWordsBody_inv hL (by simp) htvrL evBody
-    have hLookR : ((((List.range 8).map fun i => s!"_bp_l_{i}").zip
+    have hLookR : ((((List.range 8).map fun i => s!"_bp_{"l"}_{i}").zip
         (nsL.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ [(lNm, wL), (rNm, wR)]).find?
         (·.1 == rNm) = some (rNm, wR) := by
       rw [find?_behind_bp hrFresh]; simp [beq_false_of_ne hlr]
@@ -1907,7 +1903,7 @@ theorem bytesPrim_blake3_hash_node65_boundSound_of_check {P : Program} {cert : S
     (hL : DigestWordsInLayout P cert dL cL idxL eL bL)
     (hR : DigestWordsInLayout P cert dR cR idxR eR bR)
     (hOut : DigestWordsLayout P cert dOut cOut idxOut eOut bOut)
-    (hlr : lNm ≠ rNm) (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_l_{i}")
+    (hlr : lNm ≠ rNm) (hrFresh : rNm ∉ (List.range 8).map fun i => s!"_bp_{"l"}_{i}")
     (hwf : WorldHasFn s.world chip [lNm, rNm]
       (unpackDigestWordsBody dL (ctorNameOf idxL cL.key)
         (dataIsPtr P cert (scanFeatures P) dL) "l" (.var lNm) fun el =>
@@ -1950,7 +1946,7 @@ theorem bytesPrim_blake3_hash_proj_chipSpec {P : Program} {cert : ShapeCert} {wo
     (hRepHc : ∃ b0, rHc = .nat b0)
     (hRepC : rC = .w8 ∨ ∃ b0, rC = .nat b0)
     (hNodup : [tbNm, iNm, hcNm, cNm, bNm].Nodup)
-    (hFresh : ∀ x ∈ [tbNm, iNm, hcNm, cNm], x ∉ (List.range 8).map fun i => s!"_bp_b_{i}")
+    (hFresh : ∀ x ∈ [tbNm, iNm, hcNm, cNm], x ∉ (List.range 8).map fun i => s!"_bp_{"b"}_{i}")
     (hwf : WorldHasFn world chip [tbNm, iNm, hcNm, cNm, bNm]
       (unpackDigestWordsBody dIn (ctorNameOf idxIn cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) "b" (.var bNm) fun eb =>
@@ -2012,25 +2008,25 @@ theorem bytesPrim_blake3_hash_proj_chipSpec {P : Program} {cert : ShapeCert} {wo
     obtain ⟨vOut, h1, evCal, hWrap⟩ := eval_packDigestWordsBody_inv hOut evPack
     obtain ⟨v0, v1, v2, v3, v4, _, _, _, _, _, ev0, ev1, ev2, ev3, ev4, cal⟩ :=
       evalExpr_call5_inv evCal
-    have hL0 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
+    have hL0 : ((((List.range 8).map fun i => s!"_bp_{"b"}_{i}").zip
         (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == tbNm) =
         some (tbNm, .field (nTb : F)) := by
       rw [find?_behind_bp (hFresh tbNm (by simp))]; simp
-    have hL1 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
+    have hL1 : ((((List.range 8).map fun i => s!"_bp_{"b"}_{i}").zip
         (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == iNm) =
         some (iNm, .field (nI : F)) := by
       rw [find?_behind_bp (hFresh iNm (by simp))]; simp [beq_false_of_ne hTbI]
-    have hL2 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
+    have hL2 : ((((List.range 8).map fun i => s!"_bp_{"b"}_{i}").zip
         (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == hcNm) =
         some (hcNm, .field (nHc : F)) := by
       rw [find?_behind_bp (hFresh hcNm (by simp))]; simp [beq_false_of_ne hTbHc, beq_false_of_ne hIHc]
-    have hL3 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
+    have hL3 : ((((List.range 8).map fun i => s!"_bp_{"b"}_{i}").zip
         (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == cNm) =
@@ -2081,7 +2077,7 @@ theorem bytesPrim_blake3_hash_proj_boundSound_of_check {P : Program} {cert : Sha
     (hRepHc : ∃ b0, rHc = .nat b0)
     (hRepC : rC = .w8 ∨ ∃ b0, rC = .nat b0)
     (hNodup : [tbNm, iNm, hcNm, cNm, bNm].Nodup)
-    (hFresh : ∀ x ∈ [tbNm, iNm, hcNm, cNm], x ∉ (List.range 8).map fun i => s!"_bp_b_{i}")
+    (hFresh : ∀ x ∈ [tbNm, iNm, hcNm, cNm], x ∉ (List.range 8).map fun i => s!"_bp_{"b"}_{i}")
     (hwf : WorldHasFn s.world chip [tbNm, iNm, hcNm, cNm, bNm]
       (unpackDigestWordsBody dIn (ctorNameOf idxIn cIn.key)
         (dataIsPtr P cert (scanFeatures P) dIn) "b" (.var bNm) fun eb =>
@@ -2346,10 +2342,13 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
           .consInline (by rw [rLoEq]; rfl) (by rw [rLoEq]; exact .nat hLoLt) <|
           .consInline (by rw [rHiEq]; rfl) (by rw [rHiEq]; exact .nat hHiLt) <|
           .consInline (by rw [rRestEq]; exact L.hRestNoPtr) (by rw [rRestEq]; exact htvrRest) .nil
-      refine ⟨extRest, ?_⟩
-      simpa [ParseTagNLayout.firVal, loN, hiN] using
-        TVR.dataVal L.hnoPtr L.hdata L.hctor L.atIdx L.keyEq
+      have htvr : TVR P cert (scanFeatures P) h2 (.data dOut)
+          (.ctor cOut [L.okL.firBool ok, .lit (.nat loN), .lit (.nat hiN), sOut.firOut restBs])
+          (.construct (dataQName dOut) (ctorNameOf idx cOut.key)
+            [wOk, .field (loN : F), .field (hiN : F), wRest]) :=
+        .dataVal L.hnoPtr L.hdata L.hctor L.atIdx L.keyEq
           (by simp [hAr]) (by simp [hflEq, hAr]) hFields
+      exact ⟨extRest, by simpa [ParseTagNLayout.firVal, loN, hiN] using htvr⟩
     | true =>
       simp only [↓reduceIte] at evBodyC hFr hAr
       obtain ⟨sOk, sFl, sLo, sHi, sRest, hflEq, rOkEq, rFlEq, rLoEq, rHiEq, rRestEq⟩ := hFr
@@ -2370,9 +2369,13 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
             .consInline (by rw [rLoEq]; rfl) (by rw [rLoEq]; exact .nat hLoLt) <|
             .consInline (by rw [rHiEq]; rfl) (by rw [rHiEq]; exact .nat hHiLt) <|
             .consInline (by rw [rRestEq]; exact L.hRestNoPtr) (by rw [rRestEq]; exact htvrRest) .nil
-        simpa [ParseTagNLayout.firVal, flN, loN, hiN] using
-          TVR.dataVal L.hnoPtr L.hdata L.hctor L.atIdx L.keyEq
+        have htvr : TVR P cert (scanFeatures P) h2 (.data dOut)
+            (.ctor cOut [L.okL.firBool ok, .lit (.nat flN), .lit (.nat loN), .lit (.nat hiN), sOut.firOut restBs])
+            (.construct (dataQName dOut) (ctorNameOf idx cOut.key)
+              [wOk, .field (flN : F), .field (loN : F), .field (hiN : F), wRest]) :=
+          .dataVal L.hnoPtr L.hdata L.hctor L.atIdx L.keyEq
             (by simp [hAr]) (by simp [hflEq, hAr]) hFields
+        simpa [ParseTagNLayout.firVal, flN, loN, hiN] using htvr
       cases hasFlagInput with
       | true =>
         simp only [↓reduceIte] at evBodyC
@@ -2452,9 +2455,14 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
     have hHi32Eq : ((lo56 + natLimit * hi8) / 4294967296) = hiN := by
       rw [hSum]; cases ok <;> simp [hiN, tagLimbs]
     rw [hLo32Eq, hHi32Eq] at evOut
-    exact hMkOut _ "_c_lo32" "_c_hi32" (by decide) (by decide) (by decide)
+    exact hMkOut
+      (("_c_lo32", .field (loN : F)) :: ("_c_hi32", .field (hiN : F)) :: locals)
+      "_c_lo32" "_c_hi32" (by decide) (by decide) (by decide)
       (by decide) (by decide) (by decide)
-      hLookOk hLookFl rfl rfl hLookRest evOut
+      (by change locals.find? _ = _; exact hLookOk)
+      (fun h => by change locals.find? _ = _; exact hLookFl h)
+      rfl rfl
+      (by change locals.find? _ = _; exact hLookRest) evOut
 
 /-! ### 3.2 `ixvm.codec.read_tag0` (`IxCodec::read_tag0`) -/
 
@@ -3041,7 +3049,7 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
       obtain ⟨hvOk, hvWs, hvRest⟩ := hTup
       have hvWs' : vWs = .tuple (wsN.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) := by
         rw [hvWs]; congr 1
-        clear hvOk hvWs hvRest hRestStr hD hDec hTup hlen hlt
+        clear hvOk hvWs hvRest hRestStr hD hTup hlen hlt
         induction wsN with
         | nil => rfl
         | cons _ _ ih => simp [ih]
@@ -3678,9 +3686,7 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
   cases hRep with
   | none =>
     rcases selectArm_cons_inv hsel with ⟨hm, rfl⟩ | ⟨hnoM, _⟩
-    · simp only [World.matchPattern, matchPatternWith, hCtorNm, bne_self_eq_false, Bool.false_or,
-        List.length_nil, Bool.or_false,
-        List.attach_nil, matchListWith, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hm
+    · simp [World.matchPattern, matchPatternWith, hCtorNm, matchListWith] at hm
       subst hm
       cases hptr : dataIsPtr P cert (scanFeatures P) dOpt with
       | false =>
@@ -3697,10 +3703,12 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
         cases hargs
         have hat : (h1 ++ [.construct (dataQName dOpt) (ctorNameOf idxNone cNone.key) []])[h1.length]? =
             some (.construct (dataQName dOpt) (ctorNameOf idxNone cNone.key) []) := by simp
-        exact ⟨Heap.Extends.snoc h1 _, by
-          simpa [Value.type] using
-            TVR.dataPtrVal hptr hat L.hdata L.hNoneCtor L.atNone L.keyNone
-              (by simp [L.arityNone]) (by simp [L.arityNone]) .nil⟩
+        have htvr : TVR P cert (scanFeatures P)
+            (h1 ++ [.construct (dataQName dOpt) (ctorNameOf idxNone cNone.key) []])
+            (.data dOpt) (L.firOption none) (.ptr (.enum (dataQName dOpt)) h1.length) :=
+          .dataPtrVal hptr hat L.hdata L.hNoneCtor L.atNone L.keyNone
+            (by simp [L.arityNone]) (by simp [L.arityNone]) .nil
+        exact ⟨Heap.Extends.snoc h1 _, by simpa using htvr⟩
     · exfalso
       simp [World.matchPattern, matchPatternWith, hCtorNm, matchListWith] at hnoM
   | @some x vx hvx =>
@@ -3708,10 +3716,7 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
     · exfalso
       simp [World.matchPattern, matchPatternWith, hCtorNm] at hm1
     · rcases selectArm_cons_inv hsel2 with ⟨hm2, rfl⟩ | ⟨_, hsel3⟩
-      · simp only [World.matchPattern, matchPatternWith, hCtorNm, bne_self_eq_false, Bool.false_or,
-          List.length_cons, List.length_nil, Bool.or_false,
-          List.attach_cons, List.attach_nil, matchListWith, bind, Except.bind, pure, Except.pure,
-          Option.bind_some, Except.ok.injEq, Option.some.injEq] at hm2
+      · simp [World.matchPattern, matchPatternWith, hCtorNm, matchListWith] at hm2
         subst hm2
         cases hptr : dataIsPtr P cert (scanFeatures P) dOpt with
         | false =>
@@ -3741,10 +3746,12 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
               (by rw [L.hValRep]; exact hvx.extend ext) .nil
           have hat : (h1 ++ [.construct (dataQName dOpt) (ctorNameOf idxSome cSome.key) [vx]])[h1.length]? =
               some (.construct (dataQName dOpt) (ctorNameOf idxSome cSome.key) [vx]) := by simp
-          exact ⟨ext, by
-            simpa [Value.type] using
-              TVR.dataPtrVal hptr hat L.hdata L.hSomeCtor L.atSome L.keySome
-                (by simp [L.aritySome]) (by simp [L.aritySome]) hFields⟩
+          have htvr : TVR P cert (scanFeatures P)
+              (h1 ++ [.construct (dataQName dOpt) (ctorNameOf idxSome cSome.key) [vx]])
+              (.data dOpt) (L.firOption (some x)) (.ptr (.enum (dataQName dOpt)) h1.length) :=
+            .dataPtrVal hptr hat L.hdata L.hSomeCtor L.atSome L.keySome
+              (by simp [L.aritySome]) (by simp [L.aritySome]) hFields
+          exact ⟨ext, by simpa using htvr⟩
       · exfalso
         exact Blake3Spec.selectArm_nil_inv hsel3
 
@@ -3797,9 +3804,9 @@ def AddrKeyInBridge.ofAddressRef {P : Program} {cert : ShapeCert} {world : World
   isPlain_wrap := fun _ _ hb => hb
   isPlain_key := fun _ => rfl
   eval_wrap := fun _ _ _ _ _ _ _ _ hlook htvr ev =>
-    ⟨[], fun _ h => by cases h, ev, fun pk h1 evK => by
+    ⟨[], (fun _ h => by cases h), ev, (fun pk h1 evK => by
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook evK
-      exact ⟨Heap.Extends.refl _, hBridge _ _ _ htvr⟩⟩
+      exact ⟨Heap.Extends.refl _, hBridge _ _ _ htvr⟩)⟩
 
 /-- Unboxed 8-word `DigestWords` key input bridge matching `ContainerPrimLink.unwrapAddrKeyParam`
 (unpacks 8 fields via `.letValue` and converts via `ContainerPrim::addr_of_words8`). -/
@@ -3841,10 +3848,7 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
         List.length_map, List.length_range, hlen8, Bool.or_false] at hm
       split at hm
       · simp at hm
-      · simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append,
-          List.map_cons, List.map_nil, List.attach_cons, List.attach_nil,
-          matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure,
-          Option.bind_some, Except.ok.injEq, Option.some.injEq] at hm
+      · simp [List.range_succ, matchListWith, matchPatternWith] at hm
         subst hm
         let extEnv : Environment F Nat :=
           [("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 0), .field (n0 : F)),
@@ -3859,7 +3863,7 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
         · intro x hx
           simp only [extEnv, List.mem_cons, List.not_mem_nil, or_false] at hx
           rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-            simp [List.range_succ, List.range_zero]
+            simp [List.range_succ]
         · intro pk h1 evKey
           simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append,
             List.map_cons, List.map_nil] at evKey
