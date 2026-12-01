@@ -23,7 +23,7 @@ open Ix.Kernel.Semantics
 open Ix.Kernel.Rules
 
 /-- The derivation package `rulesJ` weakens along every `EnvExt`. -/
-theorem judgementsWeaken_rulesJ : JudgementsWeaken (rulesJ (md := md)) where
+theorem judgementsWeaken_rulesJ {md : Ix.Kernel.Mode} : JudgementsWeaken (rulesJ (md := md)) where
   annot := fun _ h => h
   infer := fun hx h => Infer.weaken hx h
   defeq := fun hx h => DefEq.weaken hx h

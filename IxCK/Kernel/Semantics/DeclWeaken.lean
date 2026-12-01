@@ -35,6 +35,97 @@ the weakened step installs the exact same list `added` over `X`
 (`⟨added ++ X.consts⟩`).
 -/
 
+namespace Ix.Kernel
+
+/-! ## `EnvExt` combinators -/
+
+theorem EnvExt.find?_eq_none_of {env X : Env md} (hx : EnvExt env X) {k : Key md}
+    (hX : X.find? k = none) : env.find? k = none := by
+  cases h : env.find? k with
+  | none => rfl
+  | some _ =>
+    have hf := hx.find h
+    rw [hX] at hf
+    exact nomatch hf
+
+theorem EnvExt.findCV? {env X : Env md} (hx : EnvExt env X) {k : Key md} {cv : ConstantVal md}
+    (h : env.findCV? k = some cv) : X.findCV? k = some cv := by
+  unfold Env.findCV? at h ⊢
+  obtain ⟨ci, hci, rfl⟩ := Option.map_eq_some_iff.mp h
+  rw [hx.find hci]
+  rfl
+
+/-- Consing the same non-inductive constant onto both sides preserves `EnvExt`
+unconditionally. -/
+theorem EnvExt.cons_same_nonind {env X : Env md} (hx : EnvExt env X) {c : ConstantInfo md}
+    (hni : ∀ cv caps, c ≠ .indInfo cv caps) :
+    EnvExt ⟨c :: env.consts⟩ ⟨c :: X.consts⟩ where
+  find := fun {k} {_} h => by
+    rw [Env.find?_cons] at h ⊢
+    by_cases hck : c.name = k
+    · rw [if_pos hck] at h ⊢; exact h
+    · rw [if_neg hck] at h ⊢; exact hx.find h
+  tables := fun {T} {cv} {caps} hT => by
+    rw [Env.find?_cons] at hT
+    by_cases hcT : c.name = T
+    · rw [if_pos hcT] at hT
+      exact absurd (Option.some.inj hT) (hni cv caps)
+    · rw [if_neg hcT] at hT
+      rw [Env.find?_cons, Env.find?_cons]
+      by_cases hcp : c.name = projTableName T
+      · rw [if_pos hcp, if_pos hcp]
+      · rw [if_neg hcp, if_neg hcp]
+        exact hx.tables hT
+
+/-- Consing the same constant onto both sides preserves `EnvExt` whenever an inductive's
+projection table is fresh in `X`. -/
+theorem EnvExt.cons_same {env X : Env md} (hx : EnvExt env X) {c : ConstantInfo md}
+    (hpt : ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none) :
+    EnvExt ⟨c :: env.consts⟩ ⟨c :: X.consts⟩ where
+  find := fun {k} {_} h => by
+    rw [Env.find?_cons] at h ⊢
+    by_cases hck : c.name = k
+    · rw [if_pos hck] at h ⊢; exact h
+    · rw [if_neg hck] at h ⊢; exact hx.find h
+  tables := fun {T} {cv} {caps} hT => by
+    rw [Env.find?_cons] at hT
+    by_cases hcT : c.name = T
+    · rw [if_pos hcT] at hT
+      obtain rfl := Option.some.inj hT
+      have hTname : cv.name = T := hcT
+      rw [Env.find?_cons, Env.find?_cons]
+      by_cases hcp : (ConstantInfo.indInfo cv caps).name = projTableName T
+      · rw [if_pos hcp, if_pos hcp]
+      · rw [if_neg hcp, if_neg hcp]
+        have hXnone : X.find? (projTableName T) = none := by
+          rw [← hTname]; exact hpt cv caps rfl
+        rw [hXnone, hx.find?_eq_none_of hXnone]
+    · rw [if_neg hcT] at hT
+      rw [Env.find?_cons, Env.find?_cons]
+      by_cases hcp : c.name = projTableName T
+      · rw [if_pos hcp, if_pos hcp]
+      · rw [if_neg hcp, if_neg hcp]
+        exact hx.tables hT
+
+/-- Appending the same list of non-inductive constants onto both sides preserves `EnvExt`. -/
+theorem EnvExt.append_same_nonind {env X : Env md} (hx : EnvExt env X) :
+    ∀ {cs : List (ConstantInfo md)},
+      (∀ c ∈ cs, ∀ cv caps, c ≠ .indInfo cv caps) →
+      EnvExt ⟨cs ++ env.consts⟩ ⟨cs ++ X.consts⟩
+  | [], _ => hx
+  | c :: cs, hni =>
+    (EnvExt.append_same_nonind hx fun x hx' => hni x (List.mem_cons_of_mem c hx')).cons_same_nonind
+      (hni c List.mem_cons_self)
+
+theorem EnvExt.consSumCtors_same {nP : Nat} :
+    ∀ {ctorsA : List (ConstantVal md × Nat)} {env X : Env md},
+      EnvExt env X → EnvExt (consSumCtors nP ctorsA env) (consSumCtors nP ctorsA X)
+  | [], _, _, hx => hx
+  | _ :: _, _, _, hx =>
+    EnvExt.consSumCtors_same (hx.cons_same_nonind fun _ _ h => nomatch h)
+
+end Ix.Kernel
+
 namespace Ix.Kernel.Semantics
 
 open Ix.Kernel (Env Expr Key Level LevelParam ConstantVal ConstantInfo IndCaps
@@ -61,85 +152,7 @@ structure JudgementsWeaken (J : Judgements md) : Prop where
   sort : ∀ {E X : Env md} {d : Nat} {t : Expr md} {u : Level},
     EnvExt E X → J.sort E d t u → J.sort X d t u
 
-/-! ## `EnvExt` and lookup combinators -/
-
-theorem EnvExt.find?_eq_none_of {env X : Env md} (hx : EnvExt env X) {k : Key md}
-    (hX : X.find? k = none) : env.find? k = none := by
-  cases h : env.find? k with
-  | none => rfl
-  | some _ =>
-    have hf := hx.find h
-    rw [hX] at hf
-    exact nomatch hf
-
-theorem EnvExt.findCV? {env X : Env md} (hx : EnvExt env X) {k : Key md} {cv : ConstantVal md}
-    (h : env.findCV? k = some cv) : X.findCV? k = some cv := by
-  unfold Ix.Kernel.Env.findCV? at h ⊢
-  obtain ⟨ci, hci, rfl⟩ := Option.map_eq_some_iff.mp h
-  rw [hx.find hci]
-  rfl
-
-/-- Consing the same non-inductive constant onto both sides preserves `EnvExt`
-unconditionally. -/
-theorem EnvExt.cons_same_nonind {env X : Env md} (hx : EnvExt env X) {c : ConstantInfo md}
-    (hni : ∀ cv caps, c ≠ .indInfo cv caps) :
-    EnvExt ⟨c :: env.consts⟩ ⟨c :: X.consts⟩ where
-  find := fun {k} {_} h => by
-    rw [Ix.Kernel.Env.find?_cons] at h ⊢
-    by_cases hck : c.name = k
-    · rw [if_pos hck] at h ⊢; exact h
-    · rw [if_neg hck] at h ⊢; exact hx.find h
-  tables := fun {T} {cv} {caps} hT => by
-    rw [Ix.Kernel.Env.find?_cons] at hT
-    by_cases hcT : c.name = T
-    · rw [if_pos hcT] at hT
-      exact absurd (Option.some.inj hT) (hni cv caps)
-    · rw [if_neg hcT] at hT
-      rw [Ix.Kernel.Env.find?_cons, Ix.Kernel.Env.find?_cons]
-      by_cases hcp : c.name = projTableName T
-      · rw [if_pos hcp, if_pos hcp]
-      · rw [if_neg hcp, if_neg hcp]
-        exact hx.tables hT
-
-/-- Consing the same constant onto both sides preserves `EnvExt` whenever an inductive's
-projection table is fresh in `X`. -/
-theorem EnvExt.cons_same {env X : Env md} (hx : EnvExt env X) {c : ConstantInfo md}
-    (hpt : ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none) :
-    EnvExt ⟨c :: env.consts⟩ ⟨c :: X.consts⟩ where
-  find := fun {k} {_} h => by
-    rw [Ix.Kernel.Env.find?_cons] at h ⊢
-    by_cases hck : c.name = k
-    · rw [if_pos hck] at h ⊢; exact h
-    · rw [if_neg hck] at h ⊢; exact hx.find h
-  tables := fun {T} {cv} {caps} hT => by
-    rw [Ix.Kernel.Env.find?_cons] at hT
-    by_cases hcT : c.name = T
-    · rw [if_pos hcT] at hT
-      obtain rfl := Option.some.inj hT
-      have hTname : cv.name = T := hcT
-      rw [Ix.Kernel.Env.find?_cons, Ix.Kernel.Env.find?_cons]
-      by_cases hcp : (ConstantInfo.indInfo cv caps).name = projTableName T
-      · rw [if_pos hcp, if_pos hcp]
-      · rw [if_neg hcp, if_neg hcp]
-        have hXnone : X.find? (projTableName T) = none := by
-          rw [← hTname]; exact hpt cv caps rfl
-        rw [hXnone, hx.find?_eq_none_of hXnone]
-    · rw [if_neg hcT] at hT
-      rw [Ix.Kernel.Env.find?_cons, Ix.Kernel.Env.find?_cons]
-      by_cases hcp : c.name = projTableName T
-      · rw [if_pos hcp, if_pos hcp]
-      · rw [if_neg hcp, if_neg hcp]
-        exact hx.tables hT
-
-/-- Appending the same list of non-inductive constants onto both sides preserves `EnvExt`. -/
-theorem EnvExt.append_same_nonind {env X : Env md} (hx : EnvExt env X) :
-    ∀ {cs : List (ConstantInfo md)},
-      (∀ c ∈ cs, ∀ cv caps, c ≠ .indInfo cv caps) →
-      EnvExt ⟨cs ++ env.consts⟩ ⟨cs ++ X.consts⟩
-  | [], _ => hx
-  | c :: cs, hni =>
-    (EnvExt.append_same_nonind hx fun x hx' => hni x (List.mem_cons_of_mem c hx')).cons_same_nonind
-      (hni c List.mem_cons_self)
+/-! ## Lookup and syntax helpers -/
 
 /-- If a key is absent from `added ++ env` and absent from `X`, it is absent from
 `added ++ X`. -/
@@ -170,17 +183,11 @@ theorem consSumCtors_eq_append (nP : Nat) :
     simp only [consSumCtors, consSumCtors_eq_append nP cs, sumCtorInfos, List.map_cons,
       List.reverse_cons, List.append_assoc, List.singleton_append]
 
-theorem EnvExt.consSumCtors_same {nP : Nat} :
-    ∀ {ctorsA : List (ConstantVal md × Nat)} {env X : Env md},
-      EnvExt env X → EnvExt (consSumCtors nP ctorsA env) (consSumCtors nP ctorsA X)
-  | [], _, _, hx => hx
-  | _ :: _, _, _, hx =>
-    EnvExt.consSumCtors_same (hx.cons_same_nonind fun _ _ h => nomatch h)
-
 theorem constsResolve_piResult {env : Env md} :
     ∀ {e : Expr md}, e.constsResolve env = true → e.piResult.constsResolve env = true
   | .forallE _ b _, h => by
     simp only [Ix.Kernel.Expr.constsResolve, Bool.and_eq_true] at h
+    simp only [Ix.Kernel.Expr.piResult]
     exact constsResolve_piResult h.2
   | .bvar _, h | .fvar _ _, h | .sort _, h | .const _ _, h | .app _ _, h
   | .lam _ _ _, h | .letE _ _ _ _, h | .lit _, h | .proj _ _ _, h => h
@@ -189,6 +196,7 @@ theorem constsResolve_getAppFn {env : Env md} :
     ∀ {e : Expr md}, e.constsResolve env = true → e.getAppFn.constsResolve env = true
   | .app f _, h => by
     simp only [Ix.Kernel.Expr.constsResolve, Bool.and_eq_true] at h
+    simp only [Ix.Kernel.Expr.getAppFn]
     exact constsResolve_getAppFn h.1
   | .bvar _, h | .fvar _ _, h | .sort _, h | .const _ _, h | .lam _ _ _, h
   | .forallE _ _ _, h | .letE _ _ _ _, h | .lit _, h | .proj _ _ _, h => h
@@ -207,6 +215,7 @@ theorem piResult_of_stripPis :
     simp only [Ix.Kernel.Expr.stripPis, Option.map_eq_some_iff] at h
     obtain ⟨⟨_, _⟩, h', heq⟩ := h
     obtain ⟨-, rfl⟩ := Prod.mk.inj heq
+    simp only [Ix.Kernel.Expr.piResult]
     exact piResult_of_stripPis h'
   | _ + 1, .bvar _, _, _, h | _ + 1, .fvar _ _, _, _, h | _ + 1, .sort _, _, _, h
   | _ + 1, .const _ _, _, _, h | _ + 1, .app _ _, _, _, h | _ + 1, .lam _ _ _, _, _, h
@@ -224,7 +233,7 @@ def CtorTypesResolve (env : Env md) : Prop :=
   ∀ {k : Key md} {cv : ConstantVal md} {cnP cnF : Nat},
     env.find? k = some (.ctorInfo cv cnP cnF) → cv.type.constsResolve env = true
 
-theorem EnvWF.ctorTypesResolve {env : Env md} (henv : EnvWF env) : CtorTypesResolve env :=
+theorem ctorTypesResolve_of_envWF {env : Env md} (henv : EnvWF env) : CtorTypesResolve env :=
   fun h => (henv _ (List.mem_of_find?_eq_some h)).2.2.1
 
 theorem Forall₂.imp {α β : Type} {R S : α → β → Prop} (hRS : ∀ a b, R a b → S a b) :
@@ -332,9 +341,7 @@ theorem natOpGuard_ext {env X : Env md} (hx : EnvExt env X) {c : Key md}
       · cases hf : env.find? boolFalseName with
         | none => rw [hf] at hbool; exact nomatch hbool.2
         | some _ => rw [hx.find hf]; rw [hf] at hbool; exact hbool.2
-    · next hc =>
-      rw [if_neg hc] at hbool
-      exact hbool
+    · rfl
 
 theorem divModEnvGuard_ext {env X : Env md} (hx : EnvExt env X) {c : Key md}
     (h : divModEnvGuard env c = true) : divModEnvGuard X c = true := by
@@ -447,6 +454,7 @@ theorem recRuleKOf_eq_of_ext {env X : Env md} (hx : EnvExt env X) {ctor : Key md
     rw [hd] at hfn
     simp only [Ix.Kernel.Expr.constsResolve] at hfn
     obtain ⟨cT, hcT⟩ := Option.isSome_iff_exists.mp hfn
+    dsimp only
     rw [hcT, hx.find hcT]
   | _ => rfl
 
@@ -465,6 +473,7 @@ theorem recRuleEtaOf_eq_of_ext {env X : Env md} (hx : EnvExt env X) {recName cto
     rw [hd] at hfn
     simp only [Ix.Kernel.Expr.constsResolve] at hfn
     obtain ⟨cT, hcT⟩ := Option.isSome_iff_exists.mp hfn
+    dsimp only
     rw [hcT, hx.find hcT]
   | _ => rfl
 
@@ -547,6 +556,7 @@ theorem nestedRuleShape_ext {env' X' envSelf XSelf : Env md}
         rw [hst] at h
         cases p with
         | mk _ rest =>
+          dsimp only at h ⊢
           cases rest with
           | forallE dom _ _ =>
             dsimp only at h ⊢
@@ -589,12 +599,14 @@ theorem nativeOpenedOk_ext {env X : Env md} (hx : EnvExt env X) {T : Key md}
     rw [ho1] at h
     cases p1 with
     | mk fvsP crest =>
+      dsimp only at h ⊢
       cases ho2 : openPisAtFvars nF crest nP with
       | none => rw [ho2] at h; exact nomatch h
       | some p2 =>
         rw [ho2] at h
         cases p2 with
         | mk xFvs xrest =>
+          dsimp only at h ⊢
           simp only [Bool.and_eq_true] at h ⊢
           obtain ⟨hrest, hfields⟩ := h
           refine ⟨?_, ?_⟩
@@ -608,12 +620,15 @@ theorem nativeOpenedOk_ext {env X : Env md} (hx : EnvExt env X) {T : Key md}
             | none => rw [hx_i] at hfi; exact nomatch hfi
             | some x =>
               rw [hx_i] at hfi
+              dsimp only at hfi ⊢
               cases hks : ks.getD i .ordinary with
               | ordinary =>
                 rw [hks] at hfi
+                dsimp only at hfi ⊢
                 exact constsResolveShallow_ext hx hfi
               | recursive =>
                 rw [hks] at hfi
+                dsimp only at hfi ⊢
                 simp only [Bool.and_eq_true] at hfi ⊢
                 obtain ⟨⟨⟨⟨⟨hr1, hr2⟩, hr3⟩, hr4⟩, hr5⟩, hr6⟩ := hfi
                 refine ⟨⟨⟨⟨⟨hr1, hr2⟩, hr3⟩, ?_⟩, hr5⟩, hr6⟩
@@ -622,12 +637,14 @@ theorem nativeOpenedOk_ext {env X : Env md} (hx : EnvExt env X) {T : Key md}
                 exact constsResolveShallow_ext hx (hr4 e he)
               | reflexive =>
                 rw [hks] at hfi
+                dsimp only at hfi ⊢
                 cases ho3 : openPisAtFvars (x.fvarTypeD.piBinders).1.length x.fvarTypeD (nP + i) with
                 | none => rw [ho3] at hfi; exact nomatch hfi
                 | some p3 =>
                   rw [ho3] at hfi
                   cases p3 with
                   | mk afvs body =>
+                    dsimp only at hfi ⊢
                     simp only [Bool.and_eq_true] at hfi ⊢
                     obtain ⟨⟨⟨⟨⟨⟨⟨hx1, hx2⟩, hx3⟩, hx4⟩, hx5⟩, hx6⟩, hx7⟩, hx8⟩ := hfi
                     refine ⟨⟨⟨⟨⟨⟨⟨hx1, ?_⟩, hx3⟩, hx4⟩, hx5⟩, ?_⟩, hx7⟩, hx8⟩
@@ -656,10 +673,12 @@ theorem nativeFieldsOk_ext {env X : Env md} (hx : EnvExt env X) {T : Key md}
   | none => rw [hc] at hfj; exact nomatch hfj
   | some cA =>
     rw [hc] at hfj
+    dsimp only at hfj ⊢
     cases hk : kinds[j]? with
     | none => rw [hk] at hfj; exact nomatch hfj
     | some ks =>
       rw [hk] at hfj
+      dsimp only at hfj ⊢
       simp only [Bool.and_eq_true] at hfj ⊢
       exact ⟨hfj.1, nativeOpenedOk_ext hx hfj.2⟩
 
@@ -734,12 +753,16 @@ theorem sumRules_eq_of_ext {env X : Env md} (hx : EnvExt env X) {recName : Key m
       unfold recRuleKOf
       rw [hfc, hx.find hfc]
       dsimp only
-      rw [hfn, hcT, hx.find hcT]
+      rw [hfn]
+      dsimp only
+      rw [hcT, hx.find hcT]
     have hE : recRuleEtaOf X.find? recName c.1.name = recRuleEtaOf env.find? recName c.1.name := by
       unfold recRuleEtaOf
       rw [hfc, hx.find hfc]
       dsimp only
-      rw [hfn, hcT, hx.find hcT]
+      rw [hfn]
+      dsimp only
+      rw [hcT, hx.find hcT]
     have hbits : recRuleBits X.find? recName
         { ctor := c.1.name, nfields := c.2, ctorParams := nP,
           fire := if Expr.recRulePlain recTy mI rP nP c.1.levelParams then .plain else .inert,
@@ -863,7 +886,8 @@ theorem DeclAxiomRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧ DeclAxiomRunJ J X cv ⟨added ++ X.consts⟩ := by
   rcases h with ⟨-, rfl⟩ | ⟨type', hcv, ⟨hok, rfl⟩ | ⟨-, -, -, -, rfl⟩⟩
   · exact Or.inl rfl
-  · have hfresh : X.find? cv.name = none := hf (stdAxiomOk_name_eq hok)
+  · have hname := stdAxiomOk_name_eq hok
+    have hfresh : X.find? cv.name = none := hf hname
     exact Or.inr ⟨[.axiomInfo ⟨cv.name, cv.levelParams, type'⟩], rfl,
       Or.inr ⟨type', hcv.weaken hJ hx (Option.isNone_iff_eq_none.mpr hfresh),
         Or.inl ⟨stdAxiomOk_ext hx hok, rfl⟩⟩⟩
@@ -986,20 +1010,26 @@ private theorem IndMembersRunJ.ne_of_find?_some {J : Judgements md} {blockNames 
     have hfr : env'.find? ci.toConstantVal.name = none := Option.isNone_iff_eq_none.mp hcv.1
     cases ci with
     | indInfo cv _ =>
+      dsimp only [ConstantInfo.toConstantVal] at hfr hcvA
       have hne : cv.name ≠ k := fun e => by rw [e, hfk] at hfr; exact nomatch hfr
       rcases List.mem_cons.mp hc with rfl | hc'
       · exact hne
       · have hcvAn : cvA.name = cv.name := by rw [hcvA]
         exact IndMembersRunJ.ne_of_find?_some hm
-          (by rw [Ix.Kernel.Env.find?_cons, if_neg (by show cvA.name ≠ k; rw [hcvAn]; exact hne)]
+          (by rw [Ix.Kernel.Env.find?_cons]
+              dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+              rw [if_neg (by rw [hcvAn]; exact hne)]
               exact hfk) c hc'
     | ctorInfo cv _ _ =>
+      dsimp only [ConstantInfo.toConstantVal] at hfr hcvA
       have hne : cv.name ≠ k := fun e => by rw [e, hfk] at hfr; exact nomatch hfr
       rcases List.mem_cons.mp hc with rfl | hc'
       · exact hne
       · have hcvAn : cvA.name = cv.name := by rw [hcvA]
         exact IndMembersRunJ.ne_of_find?_some hm
-          (by rw [Ix.Kernel.Env.find?_cons, if_neg (by show cvA.name ≠ k; rw [hcvAn]; exact hne)]
+          (by rw [Ix.Kernel.Env.find?_cons]
+              dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+              rw [if_neg (by rw [hcvAn]; exact hne)]
               exact hfk) c hc'
     | axiomInfo _ => exact nomatch hm
     | defnInfo _ _ _ => exact nomatch hm
@@ -1026,10 +1056,11 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     exact ⟨[], rfl, rfl, hx, hct⟩
   | env', _, X', ci :: rest, hx, hct, hfr, hpt, h => by
     obtain ⟨cvA, hmv, hm⟩ := h
-    obtain ⟨_, hcv, hcvA, -⟩ := hmv
+    have ⟨_, hcv, hcvA, -⟩ := hmv
     have hsh : cvA.name.isProjFnShape = false := by rw [hcvA]; exact hcv.2.2.1
     cases ci with
     | indInfo cv caps' =>
+      dsimp only [ConstantInfo.toConstantVal] at hmv hcv hcvA
       have hname : cvA.name = cv.name := by rw [hcvA]
       have hXci : X'.find? cv.name = none := hfr _ List.mem_cons_self
       have hmvX : MemberValRunJ J X' blockNames cv cvA := hmv.weaken hJ hx hXci
@@ -1052,12 +1083,16 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
         IndMembersRunJ.ne_of_find?_some hm (Ix.Kernel.Env.find?_cons_self _ env')
       have hfr1 : ∀ c ∈ rest, (⟨.indInfo cvA caps :: X'.consts⟩ : Env md).find? c.name = none := by
         intro c hc
-        rw [Ix.Kernel.Env.find?_cons, if_neg (Ne.symm (hneRest c hc))]
+        rw [Ix.Kernel.Env.find?_cons]
+        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+        rw [if_neg (Ne.symm (hneRest c hc))]
         exact hfr c (List.mem_cons_of_mem _ hc)
       have hpt1 : ∀ c ∈ rest, (∃ cv₀ caps₀, c = .indInfo cv₀ caps₀) →
           (⟨.indInfo cvA caps :: X'.consts⟩ : Env md).find? (projTableName c.name) = none := by
         intro c hc hi
-        rw [Ix.Kernel.Env.find?_cons, if_neg (ne_projTableName_of_shape hsh c.name)]
+        rw [Ix.Kernel.Env.find?_cons]
+        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+        rw [if_neg (ne_projTableName_of_shape hsh c.name)]
         exact hpt c (List.mem_cons_of_mem _ hc) hi
       obtain ⟨addedR, henv₂, hmX, hx₂, hct₂⟩ := IndMembersRunJ.weaken hJ hx1 hct1 hfr1 hpt1 hm
       refine ⟨addedR ++ [.indInfo cvA caps], ?_, ?_, ?_, hct₂⟩
@@ -1066,6 +1101,7 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
         simpa [List.append_assoc] using hmX
       · simpa [List.append_assoc] using hx₂
     | ctorInfo cv nP nF =>
+      dsimp only [ConstantInfo.toConstantVal] at hmv hcv hcvA
       have hXci : X'.find? cv.name = none := hfr _ List.mem_cons_self
       have hmvX : MemberValRunJ J X' blockNames cv cvA := hmv.weaken hJ hx hXci
       have hx1 : EnvExt ⟨.ctorInfo cvA nP nF :: env'.consts⟩
@@ -1087,12 +1123,16 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       have hfr1 : ∀ c ∈ rest,
           (⟨.ctorInfo cvA nP nF :: X'.consts⟩ : Env md).find? c.name = none := by
         intro c hc
-        rw [Ix.Kernel.Env.find?_cons, if_neg (Ne.symm (hneRest c hc))]
+        rw [Ix.Kernel.Env.find?_cons]
+        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+        rw [if_neg (Ne.symm (hneRest c hc))]
         exact hfr c (List.mem_cons_of_mem _ hc)
       have hpt1 : ∀ c ∈ rest, (∃ cv₀ caps₀, c = .indInfo cv₀ caps₀) →
           (⟨.ctorInfo cvA nP nF :: X'.consts⟩ : Env md).find? (projTableName c.name) = none := by
         intro c hc hi
-        rw [Ix.Kernel.Env.find?_cons, if_neg (ne_projTableName_of_shape hsh c.name)]
+        rw [Ix.Kernel.Env.find?_cons]
+        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+        rw [if_neg (ne_projTableName_of_shape hsh c.name)]
         exact hpt c (List.mem_cons_of_mem _ hc) hi
       obtain ⟨addedR, henv₂, hmX, hx₂, hct₂⟩ := IndMembersRunJ.weaken hJ hx1 hct1 hfr1 hpt1 hm
       refine ⟨addedR ++ [.ctorInfo cvA nP nF], ?_, ?_, ?_, hct₂⟩
@@ -1124,7 +1164,9 @@ private theorem ProvisionRecsRunJ.ne_of_find?_some {J : Judgements md}
     · exact hne
     · have hcvAn : cvA.name = ci.name := by rw [hcvA, hcin]
       exact ProvisionRecsRunJ.ne_of_find?_some hrec
-        (by rw [Ix.Kernel.Env.find?_cons, if_neg (by show cvA.name ≠ k; rw [hcvAn]; exact hne)]
+        (by rw [Ix.Kernel.Env.find?_cons]
+            dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+            rw [if_neg (by rw [hcvAn]; exact hne)]
             exact hfk) c hc'
 
 theorem ProvisionRecsRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
@@ -1155,7 +1197,9 @@ theorem ProvisionRecsRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     have hfr1 : ∀ c ∈ rest,
         (⟨.recInfo cvA mI rP [] :: XAcc.consts⟩ : Env md).find? c.name = none := by
       intro c hc
-      rw [Ix.Kernel.Env.find?_cons, if_neg (Ne.symm (hneRest c hc))]
+      rw [Ix.Kernel.Env.find?_cons]
+      dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
+      rw [if_neg (Ne.symm (hneRest c hc))]
       exact hfr c (List.mem_cons_of_mem ci hc)
     obtain ⟨addedR, henvS, hrecX, hx₂⟩ := ProvisionRecsRunJ.weaken hJ hx1 hfr1 hrec
     refine ⟨addedR ++ [.recInfo cvA mI rP []], ?_, ?_, ?_⟩
@@ -1273,30 +1317,29 @@ theorem DeclIndRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       X.find? (projTableName ci.name) = none)
     (h : DeclIndRunJ J env block env₂) :
     ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧ DeclIndRunJ J X block ⟨added ++ X.consts⟩ := by
+  unfold DeclIndRunJ at h ⊢
+  dsimp only at h ⊢
   obtain ⟨hsplit, envM, hmem, hrecs⟩ := h
-  let recs := block.filter (fun ci => match ci with | .recInfo _ _ _ _ => true | _ => false)
-  let nonrecs := block.filter (fun ci => match ci with | .recInfo _ _ _ _ => false | _ => true)
-  have hmemNon : ∀ ci ∈ nonrecs, ci ∈ block := fun ci hci => (List.mem_filter.mp hci).1
-  have hmemRec : ∀ ci ∈ recs, ci ∈ block := fun ci hci => (List.mem_filter.mp hci).1
   obtain ⟨addedM, henvM, hmemX, hxM, hctM⟩ := IndMembersRunJ.weaken hJ hx hct
-    (fun ci hci => hfresh ci (hmemNon ci hci))
-    (fun ci hci hi => hpt ci (hmemNon ci hci) hi)
+    (fun ci hci => hfresh ci (List.mem_filter.mp hci).1)
+    (fun ci hci hi => hpt ci (List.mem_filter.mp hci).1 hi)
     hmem
   subst henvM
-  have hfrRecs : ∀ ci ∈ recs, (⟨addedM ++ X.consts⟩ : Env md).find? ci.name = none := by
-    intro ci hci
-    rcases hrecs with ⟨hnil, -⟩ | ⟨-, -, _, _, hprov, -⟩
-    · rw [hnil] at hci; exact nomatch hci
-    · have hbaseNone : (⟨addedM ++ env.consts⟩ : Env md).find? ci.name = none := by
-        cases hfk : (⟨addedM ++ env.consts⟩ : Env md).find? ci.name with
-        | none => rfl
-        | some _ =>
-          exact absurd rfl (ProvisionRecsRunJ.ne_of_find?_some hprov hfk ci hci)
-      exact find?_append_none_of_base hbaseNone (hfresh ci (hmemRec ci hci))
-  obtain ⟨addedR, henv₂, hrecsX⟩ := IndRecsRunJ.weaken hJ hxM hctM hfrRecs hrecs
+  obtain ⟨addedR, henv₂, hrecsX⟩ := IndRecsRunJ.weaken hJ hxM hctM
+    (fun ci hci => by
+      rcases hrecs with ⟨hnil, -⟩ | ⟨-, -, _, _, hprov, -⟩
+      · rw [hnil] at hci; exact nomatch hci
+      · have hbaseNone : (⟨addedM ++ env.consts⟩ : Env md).find? ci.name = none := by
+          cases hfk : (⟨addedM ++ env.consts⟩ : Env md).find? ci.name with
+          | none => rfl
+          | some _ =>
+            exact absurd rfl (ProvisionRecsRunJ.ne_of_find?_some hprov hfk ci hci)
+        exact find?_append_none_of_base hbaseNone (hfresh ci (List.mem_filter.mp hci).1))
+    hrecs
   refine ⟨addedR ++ addedM, ?_, hsplit, ⟨addedM ++ X.consts⟩, hmemX, ?_⟩
   · simpa [List.append_assoc] using henv₂
-  · simpa [List.append_assoc] using hrecsX
+  · rw [List.append_assoc]
+    exact hrecsX
 
 /-! ## Native inductive weakening (`DeclNativeRunJ`, `DeclNativeNoRecRunJ`, `DeclRecTwinRunJ`) -/
 
@@ -1329,15 +1372,12 @@ theorem SumIndRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
   · exact Or.inl rfl
   · exact Or.inr ⟨ty, h₁.weaken hJ hx hf⟩
 
-theorem FieldSortsJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
+theorem FieldSortsJ.weakenJ {J : Judgements md} (hJ : JudgementsWeaken J)
     {env X : Env md} {isProp large : Bool} {s : Level} {nP : Nat}
     {fvs idxArgs : List (Expr md)} {n : Nat} {sorts : List Level}
     (hx : EnvExt env X) (h : FieldSortsJ J env isProp large s nP fvs idxArgs n sorts) :
-    FieldSortsJ J X isProp large s nP fvs idxArgs n sorts := by
-  obtain ⟨hlen, hall⟩ := h
-  refine ⟨hlen, fun i hi => ?_⟩
-  obtain ⟨fv, ty, u, hfv, hu, hinf, hsort, hdata, hprop⟩ := hall i hi
-  exact ⟨fv, ty, u, hfv, hu, hJ.infer hx hinf, hJ.sort hx hsort, hdata, hprop⟩
+    FieldSortsJ J X isProp large s nP fvs idxArgs n sorts :=
+  FieldSortsJ.weaken (fun hx' => hJ.infer hx') (fun hx' => hJ.sort hx') hx h
 
 theorem StructDomsJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     {env X : Env md} {off : Nat} {fvs doms : List (Expr md)} {n : Nat}
@@ -1368,7 +1408,7 @@ theorem SumCtorRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     ho1, ho2, ?_, ho3, hidx,
     fun x hx' => constsResolve_ext hx₀ (hfx x hx'),
     fun e he' => constsResolve_ext hx₀ (hfe e he'),
-    hfs.weaken hJ hx⟩
+    hfs.weakenJ hJ hx⟩
   · rcases hbr with rfl | ⟨ty', h₁⟩
     · exact Or.inl rfl
     · exact Or.inr ⟨ty', h₁.weaken hJ hx hf⟩
@@ -1486,8 +1526,8 @@ theorem DeclNativeRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     intro c hc
     obtain ⟨hlen, -, hall⟩ := hCtors
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hc
-    have hj' : j < ctorsA.length := by
-      have := (List.getElem?_eq_some_iff.mp hj).1; omega
+    have hj' : j < ctorsA.length :=
+      Nat.lt_of_lt_of_eq (List.getElem?_eq_some_iff.mp hj).1 hlen.symm
     obtain ⟨-, _, -, hrun⟩ := hall j c ctorsA[j] hj (List.getElem?_eq_getElem hj')
     have hbase : (⟨[indCI] ++ env.consts⟩ : Env md).find? c.1.name = none := by
       change (⟨indCI :: env.consts⟩ : Env md).find? c.1.name = none
@@ -1519,8 +1559,8 @@ theorem DeclNativeRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     obtain ⟨cA, hcA, hcn⟩ := List.mem_map.mp hmem
     obtain ⟨hlen, -, hall⟩ := hCtors
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
-    have hj' : j < p'.ctors.length := by
-      have := (List.getElem?_eq_some_iff.mp hj).1; omega
+    have hj' : j < p'.ctors.length :=
+      Nat.lt_of_lt_of_eq (List.getElem?_eq_some_iff.mp hj).1 hlen
     obtain ⟨-, _, -, hrun⟩ := hall j p'.ctors[j] cA (List.getElem?_eq_getElem hj') hj
     have hfn : env₁.find? cA.1.name = none := by rw [hrun.names.1]; exact hrun.names.2.2.1
     rw [hcn, henv₁] at hfn
@@ -1535,8 +1575,8 @@ theorem DeclNativeRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       ?_, ?_⟩
     · obtain ⟨hlen, -, hall⟩ := hCtors
       obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
-      have hj' : j < p'.ctors.length := by
-        have := (List.getElem?_eq_some_iff.mp hj).1; omega
+      have hj' : j < p'.ctors.length :=
+        Nat.lt_of_lt_of_eq (List.getElem?_eq_some_iff.mp hj).1 hlen
       obtain ⟨-, _, -, hrun⟩ := hall j p'.ctors[j] cA (List.getElem?_eq_getElem hj') hj
       obtain ⟨-, ⟨_, _, hstrip, -⟩, -⟩ := hrun
       rw [piResult_of_stripPis hstrip, piResult_mkAppN _ _ rfl, Ix.Kernel.Expr.getAppFn_mkAppN]
@@ -1564,7 +1604,7 @@ theorem DeclNativeRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
   · obtain ⟨hlenA, hI0⟩ := hst
     obtain ⟨cA, rfl⟩ := eq_singleton_of_length_eq_one hlenA
     obtain ⟨sorts, rfl⟩ := eq_singleton_of_length_eq_one
-      (by have := hCtors.1; have := hCtors.2.1; omega : sortss.length = 1)
+      (hCtors.2.1.trans hCtors.1.symm)
     rw [checkNativeTable_one hI0] at hTbl
     change checkStructProjTable (m := Ix.Kernel.CheckM md) p'.cvT.name cA.1.name
       p'.cvT.levelParams p'.nP cA.2 p'.resSort
@@ -1595,7 +1635,7 @@ theorem DeclNativeRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     obtain ⟨tbl, henv₂, hTblX⟩ := checkStructProjTable_ext hxRec hfnX htnX hTbl
     refine ⟨.projInfo tbl :: addedPre, ?_, hnd, isRec, X₁, cvTa,
       p₀.toInductiveShape.withSort s, p', [cA], [sorts], kinds, cvRa, rhss, tfvs, trest, isorts,
-      hIndX, rfl, hCtorsX, hcls, hcaps, helim, hop, hfs.weaken hJ hx₁,
+      hIndX, rfl, hCtorsX, hcls, hcaps, helim, hop, hfs.weakenJ hJ hx₁,
       nativeFieldsOk_ext hx hfields, hRecX, ?_, hread.weaken hx₁⟩
     · rw [henv₂, henvRec_app]; rfl
     · rw [checkNativeTable_one hI0]
@@ -1610,7 +1650,7 @@ theorem DeclNativeRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     obtain rfl := Except.ok.inj hTbl
     refine ⟨addedPre, henvRec_app, hnd, isRec, X₁, cvTa,
       p₀.toInductiveShape.withSort s, p', ctorsA, sortss, kinds, cvRa, rhss, tfvs, trest, isorts,
-      hIndX, rfl, hCtorsX, hcls, hcaps, helim, hop, hfs.weaken hJ hx₁,
+      hIndX, rfl, hCtorsX, hcls, hcaps, helim, hop, hfs.weakenJ hJ hx₁,
       nativeFieldsOk_ext hx hfields, hRecX, ?_, hread.weaken hx₁⟩
     change checkNativeTable _ _ _
       ⟨.recInfo cvRa p'.majorIdx p'.rulePrefix
@@ -1655,8 +1695,8 @@ theorem DeclNativeNoRecRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     intro c hc
     obtain ⟨hlen, -, hall⟩ := hCtors
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hc
-    have hj' : j < ctorsA.length := by
-      have := (List.getElem?_eq_some_iff.mp hj).1; omega
+    have hj' : j < ctorsA.length :=
+      Nat.lt_of_lt_of_eq (List.getElem?_eq_some_iff.mp hj).1 hlen.symm
     obtain ⟨-, _, -, hrun⟩ := hall j c ctorsA[j] hj (List.getElem?_eq_getElem hj')
     have hbase : (⟨[indCI] ++ env.consts⟩ : Env md).find? c.1.name = none := by
       change (⟨indCI :: env.consts⟩ : Env md).find? c.1.name = none
@@ -1680,7 +1720,7 @@ theorem DeclNativeNoRecRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
   · obtain ⟨hlenA, hI0⟩ := hst
     obtain ⟨cA, rfl⟩ := eq_singleton_of_length_eq_one hlenA
     obtain ⟨sorts, rfl⟩ := eq_singleton_of_length_eq_one
-      (by have := hCtors.1; have := hCtors.2.1; omega : sortss.length = 1)
+      (hCtors.2.1.trans hCtors.1.symm)
     rw [checkNativeTable_one hI0] at hTbl
     change checkStructProjTable (m := Ix.Kernel.CheckM md) p'.cvT.name cA.1.name
       p'.cvT.levelParams p'.nP cA.2 p'.resSort
@@ -1711,7 +1751,7 @@ theorem DeclNativeNoRecRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     obtain ⟨tbl, henv₂, hTblX⟩ := checkStructProjTable_ext hxC hfnX htnX hTbl
     refine ⟨.projInfo tbl :: addedPre, ?_, hnd, isRec, X₁, cvTa,
       p₀.toInductiveShape.withSort s, p', [cA], [sorts], kinds, tfvs, trest, isorts,
-      hIndX, rfl, hCtorsX, hcls, hcaps, hop, hfs.weaken hJ hx₁,
+      hIndX, rfl, hCtorsX, hcls, hcaps, hop, hfs.weakenJ hJ hx₁,
       nativeFieldsOk_ext hx hfields, ?_, hread.weaken hx₁⟩
     · rw [henv₂, henvC_app]; rfl
     · rw [checkNativeTable_one hI0]
@@ -1721,7 +1761,7 @@ theorem DeclNativeNoRecRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     obtain rfl := Except.ok.inj hTbl
     refine ⟨addedPre, henvC_app, hnd, isRec, X₁, cvTa,
       p₀.toInductiveShape.withSort s, p', ctorsA, sortss, kinds, tfvs, trest, isorts,
-      hIndX, rfl, hCtorsX, hcls, hcaps, hop, hfs.weaken hJ hx₁,
+      hIndX, rfl, hCtorsX, hcls, hcaps, hop, hfs.weakenJ hJ hx₁,
       nativeFieldsOk_ext hx hfields, ?_, hread.weaken hx₁⟩
     exact (checkNativeTable_pure (p := p') (ctorsA := ctorsA) (sortss := sortss) hst XC).trans
       (by rw [hXC_app])
@@ -1824,9 +1864,11 @@ theorem DeclRecTwinRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     | some m =>
       rcases m with ⟨_, _, _⟩
       rw [hm] at hmodSpec
+      dsimp only at hmodSpec ⊢
       exact hx.find hmodSpec
     | none =>
       rw [hm] at hmodSpec
+      dsimp only at hmodSpec ⊢
       exact ⟨hcompat.noLateModel hfkC hmodSpec.1, hmodSpec.2⟩
   · rcases htyBr with rfl | ⟨h1, h2, h3, h4, sty, hinf⟩ | hsym
     · exact Or.inl rfl
@@ -1841,49 +1883,55 @@ private theorem sumSplit_mem_ctor :
     ∀ {rest : List (ConstantInfo md)} {cs : List (ConstantVal md × Nat × Nat)}
       {cvR : ConstantVal md} {mI rP : Nat} {rules : List (RecRule md)},
       Ix.Kernel.sumSplit rest = some (cs, cvR, mI, rP, rules) →
-      ∀ c ∈ cs, ConstantInfo.ctorInfo c.1 c.2.1 c.2.2 ∈ rest
-  | [.recInfo _ _ _ _], _, _, _, _, h, _, hc => by
-    simp only [Ix.Kernel.sumSplit, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact nomatch hc
-  | .ctorInfo _ _ _ :: _, _, _, _, _, h, c, hc => by
-    simp only [Ix.Kernel.sumSplit, Option.map_eq_some_iff] at h
-    obtain ⟨⟨_, _⟩, hq, heq⟩ := h
-    simp only [Prod.mk.injEq] at heq
-    obtain ⟨rfl, rfl⟩ := heq
-    rcases List.mem_cons.mp hc with rfl | hc'
-    · exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (sumSplit_mem_ctor hq c hc')
-  | [], _, _, _, _, h, _, _ => nomatch h
-  | .recInfo _ _ _ _ :: _ :: _, _, _, _, _, h, _, _ => nomatch h
-  | .axiomInfo _ :: _, _, _, _, _, h, _, _ => nomatch h
-  | .defnInfo _ _ _ :: _, _, _, _, _, h, _, _ => nomatch h
-  | .thmInfo _ _ :: _, _, _, _, _, h, _, _ => nomatch h
-  | .indInfo _ _ :: _, _, _, _, _, h, _, _ => nomatch h
-  | .projInfo _ :: _, _, _, _, _, h, _, _ => nomatch h
+      ∀ c ∈ cs, ConstantInfo.ctorInfo c.1 c.2.1 c.2.2 ∈ rest := by
+  intro rest
+  induction rest with
+  | nil => intro _ _ _ _ _ h; exact nomatch h
+  | cons ci tail ih =>
+    intro cs cvR mI rP rules h c hc
+    cases ci with
+    | recInfo _ _ _ _ =>
+      cases tail with
+      | nil =>
+        simp only [Ix.Kernel.sumSplit, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, -⟩ := h
+        exact nomatch hc
+      | cons _ _ => exact nomatch h
+    | ctorInfo _ _ _ =>
+      simp only [Ix.Kernel.sumSplit, Option.map_eq_some_iff] at h
+      obtain ⟨⟨cs', q⟩, hq, heq⟩ := h
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      rcases List.mem_cons.mp hc with rfl | hc'
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (ih hq c hc')
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | projInfo _ => exact nomatch h
 
 private theorem sumSplit_mem_rec :
     ∀ {rest : List (ConstantInfo md)} {cs : List (ConstantVal md × Nat × Nat)}
       {cvR : ConstantVal md} {mI rP : Nat} {rules : List (RecRule md)},
       Ix.Kernel.sumSplit rest = some (cs, cvR, mI, rP, rules) →
-      ConstantInfo.recInfo cvR mI rP rules ∈ rest
-  | [.recInfo _ _ _ _], _, _, _, _, h => by
-    simp only [Ix.Kernel.sumSplit, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
-    exact List.mem_cons_self
-  | .ctorInfo _ _ _ :: _, _, _, _, _, h => by
-    simp only [Ix.Kernel.sumSplit, Option.map_eq_some_iff] at h
-    obtain ⟨⟨_, _⟩, hq, heq⟩ := h
-    simp only [Prod.mk.injEq] at heq
-    obtain ⟨-, rfl, rfl, rfl, rfl⟩ := heq
-    exact List.mem_cons_of_mem _ (sumSplit_mem_rec hq)
-  | [], _, _, _, _, h => nomatch h
-  | .recInfo _ _ _ _ :: _ :: _, _, _, _, _, h => nomatch h
-  | .axiomInfo _ :: _, _, _, _, _, h => nomatch h
-  | .defnInfo _ _ _ :: _, _, _, _, _, h => nomatch h
-  | .thmInfo _ _ :: _, _, _, _, _, h => nomatch h
-  | .indInfo _ _ :: _, _, _, _, _, h => nomatch h
-  | .projInfo _ :: _, _, _, _, _, h => nomatch h
+      ConstantInfo.recInfo cvR mI rP rules ∈ rest := by
+  intro rest
+  induction rest with
+  | nil => intro _ _ _ _ _ h; exact nomatch h
+  | cons ci tail ih =>
+    intro cs cvR mI rP rules h
+    cases ci with
+    | recInfo _ _ _ _ =>
+      cases tail with
+      | nil =>
+        simp only [Ix.Kernel.sumSplit, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl, rfl, rfl, rfl⟩ := h
+        exact List.mem_cons_self
+      | cons _ _ => exact nomatch h
+    | ctorInfo _ _ _ =>
+      simp only [Ix.Kernel.sumSplit, Option.map_eq_some_iff] at h
+      obtain ⟨⟨_, q⟩, hq, heq⟩ := h
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨-, rfl⟩ := heq
+      exact List.mem_cons_of_mem _ (ih hq)
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | projInfo _ => exact nomatch h
 
 private theorem nativeParts?_members {nPd : Nat} {block : List (ConstantInfo md)}
     {p₀ : NativeParts md} (h : Ix.Kernel.nativeParts? nPd block = some p₀) :
@@ -1927,25 +1975,29 @@ private theorem nativePartsNoRec?_members {nPd : Nat} {block : List (ConstantInf
   | cons ci rest =>
     cases ci with
     | indInfo cvT caps =>
+      dsimp only at h
       split at h
       · next hall =>
         obtain ⟨⟨_, hT⟩, hC, -⟩ := nativeParts?_members h
         refine ⟨⟨caps, ?_⟩, fun c hc => ?_⟩
         · rcases List.mem_cons.mp hT with heq | hmem
-          · obtain ⟨rfl, -⟩ := ConstantInfo.indInfo.inj heq
+          · have hcvT : p₀.cvT = cvT := (ConstantInfo.indInfo.inj heq).1
+            rw [hcvT]
             exact List.mem_cons_self
           · exfalso
             rcases List.mem_append.mp hmem with hrest | hstub
             · have := List.all_eq_true.mp hall _ hrest
               exact nomatch this
-            · simp only [List.mem_singleton, nativeRecStub] at hstub
+            · rw [List.mem_singleton] at hstub
+              unfold nativeRecStub at hstub
               exact nomatch hstub
         · obtain ⟨nPc, hmem⟩ := hC c hc
           rcases List.mem_cons.mp hmem with heq | hmem'
           · exact nomatch heq
           · rcases List.mem_append.mp hmem' with hrest | hstub
             · exact ⟨nPc, List.mem_cons_of_mem _ hrest⟩
-            · simp only [List.mem_singleton, nativeRecStub] at hstub
+            · rw [List.mem_singleton] at hstub
+              unfold nativeRecStub at hstub
               exact nomatch hstub
       · exact nomatch h
     | _ => exact nomatch h
