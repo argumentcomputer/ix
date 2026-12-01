@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import IxCK.Ixon.Codec
 import IxCK.Fixtures.IxonFixtures
 import IxCC.Ixon.PureHash
@@ -871,5 +872,114 @@ private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
            | _ => false
          | _ => false
        | none => false
+
+-- Suite 31: Pure `VerifyParams` unified verifier (`IxCCAiur.IxVM.verify`) across ALL 6 claim variants
+-- (`Contains`, `Reveal`, `Check`, `CheckEnv` self-contained & compositional with `Store.absent`,
+-- `Eval`, `Binding` D5 reject), retired Variant 9 reject, tampered digest reject, and `D2′`/`D2`/`V1`!
+private def runVerifyOn (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
+  let d := IxCCAiur.IxVM.blake3PureWords p.claim
+  IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+
+private def wordEntry (kv : ByteList × ByteList) : DigestWords × ByteList :=
+  (digestWordsOfByteList kv.1, kv.2)
+
+private def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
+  prependDigestWords specDigestWords (byteListAppend bindingAddr (.cons 0 .nil))
+
+-- 31a. `Contains` (Variant 7, validator 0): positive & negative
+#guard let claimOk := byteListAppend (byteListOfNatList [231, 4, 0])
+         (byteListAppend treeRoot leaf1)
+       let claimBad := byteListAppend (byteListOfNatList [231, 4, 0])
+         (byteListAppend treeRoot leafMissing)
+       let pOk : IxCCAiur.IxVM.VerifyParams :=
+         { claim := claimOk, trees := [wordEntry (treeRoot, treeBytes)] }
+       let pBad : IxCCAiur.IxVM.VerifyParams :=
+         { pOk with claim := claimBad }
+       runVerifyOn pOk == 1 && runVerifyOn pBad == 0 &&
+       -- Tampered digest rejected:
+       IxCCAiur.IxVM.verify pOk 0 0 0 0 0 0 0 0 == 0
+
+-- 31b. `Reveal` (Variant 6, validator 0): `Defn` kind=0 (`defn`) accepted, kind=2 (`thm`) rejected
+#guard let claimOk := byteListAppend (byteListOfNatList [230, 4, 0])
+         (byteListAppend sealedId.1 (byteListOfNatList [0, 1, 0, 0]))
+       let claimBad := byteListAppend (byteListOfNatList [230, 4, 0])
+         (byteListAppend sealedId.1 (byteListOfNatList [0, 1, 2, 0]))
+       let pOk : IxCCAiur.IxVM.VerifyParams :=
+         { claim := claimOk, consts := [wordEntry sealedId] }
+       let pBad : IxCCAiur.IxVM.VerifyParams :=
+         { pOk with claim := claimBad }
+       runVerifyOn pOk == 1 && runVerifyOn pBad == 0
+
+-- 31c. `Check` (Variant 4, validator 4): positive (`aliasIdentity`), negative (`forgedFalseThm`),
+-- and `D2` negative (`unattachedRec`)
+#guard let mkCheckClaim (target : ByteList) : ByteList :=
+         byteListAppend (byteListOfNatList [228, 4, 4])
+           (byteListAppend (mkClaimCtxBytes emptyRoleAddr)
+             (byteListAppend target (.cons 0 .nil)))
+       let base : IxCCAiur.IxVM.VerifyParams :=
+         { claim := .nil
+           roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
+           consts := [wordEntry sealedId, wordEntry sealedAliasId,
+                      wordEntry sealedFalseBlk, wordEntry sealedFalseProj,
+                      wordEntry sealedRecProj, wordEntry sealedForgedFalse,
+                      wordEntry sealedUnattachedRec] }
+       runVerifyOn { base with claim := mkCheckClaim sealedAliasId.1 } == 1 &&
+       runVerifyOn { base with claim := mkCheckClaim sealedForgedFalse.1 } == 0 &&
+       runVerifyOn { base with claim := mkCheckClaim sealedUnattachedRec.1 } == 0
+
+-- 31d. `CheckEnv` (Variant 5, validator 4): self-contained, compositional with `Store.absent`
+-- (unused assumed constant omitted cleanly!), and `D2′` orphan-recursor rejection!
+#guard let mkCheckEnvClaim (ownedR : ByteList) (asmR? : Option ByteList) : ByteList :=
+         let asmTail := match asmR? with
+           | none => .cons 0 .nil
+           | some a => .cons 1 a
+         byteListAppend (byteListOfNatList [229, 4, 4])
+           (byteListAppend (mkClaimCtxBytes emptyRoleAddr)
+             (byteListAppend ownedR asmTail))
+       let ownedT := mkSingleLeafTree sealedAliasId.1
+       let asmT := mkSingleLeafTree sealedId.1
+       let orphanOwnedT := mkSingleLeafTree sealedSepRec.1
+       let orphanAsmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
+       let pSelf : IxCCAiur.IxVM.VerifyParams :=
+         { claim := mkCheckEnvClaim treeRoot none
+           roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
+           trees := [wordEntry (treeRoot, treeBytes)]
+           consts := [wordEntry sealedId, wordEntry sealedSharedId] }
+       let pComp : IxCCAiur.IxVM.VerifyParams :=
+         { claim := mkCheckEnvClaim ownedT.1 (some asmT.1)
+           roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
+           trees := [wordEntry ownedT, wordEntry asmT]
+           consts := [wordEntry sealedId, wordEntry sealedAliasId] }
+       let pOrphan : IxCCAiur.IxVM.VerifyParams :=
+         { claim := mkCheckEnvClaim orphanOwnedT.1 (some orphanAsmT.1)
+           roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
+           trees := [wordEntry orphanOwnedT, wordEntry orphanAsmT]
+           consts := [wordEntry sealedFalseFam, wordEntry sealedSepProj, wordEntry sealedSepRec] }
+       runVerifyOn pSelf == 1 &&
+       runVerifyOn pComp == 1 &&
+       runVerifyOn pOrphan == 0
+
+-- 31e. `Eval` (Variant 3, validator 3): positive (`evalInConst ↦ evalOutConst`) & negative
+#guard let mkEvalClaim (inA outA : ByteList) : ByteList :=
+         byteListAppend (byteListOfNatList [227, 4, 3])
+           (byteListAppend (mkClaimCtxBytes emptyRoleAddr)
+             (byteListAppend inA (byteListAppend outA (.cons 0 .nil))))
+       let pOk : IxCCAiur.IxVM.VerifyParams :=
+         { claim := mkEvalClaim sealedEvalIn.1 sealedEvalOut.1
+           roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)]
+           consts := [wordEntry sealedEvalIn, wordEntry sealedEvalOut] }
+       let pBad : IxCCAiur.IxVM.VerifyParams :=
+         { pOk with claim := mkEvalClaim sealedEvalIn.1 sealedEvalIn.1 }
+       runVerifyOn pOk == 1 && runVerifyOn pBad == 0
+
+-- 31f. `Binding` (Variant 10, validator 3) `D5` rejects empty table & Variant 9 retired rejected
+#guard let bindingClaim :=
+         byteListAppend (byteListOfNatList [232, 2, 4, 3])
+           (prependDigestWords specDigestWords emptyRoleAddr)
+       let retiredClaim := byteListOfNatList [232, 1, 4, 2]
+       let pBind : IxCCAiur.IxVM.VerifyParams :=
+         { claim := bindingClaim, roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)] }
+       let pRet : IxCCAiur.IxVM.VerifyParams := { claim := retiredClaim }
+       runVerifyOn pBind == 0 && runVerifyOn pRet == 0
 
 end IxCCAiur.IxVM.Fixtures

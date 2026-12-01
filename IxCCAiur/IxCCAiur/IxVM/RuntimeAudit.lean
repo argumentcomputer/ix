@@ -1,4 +1,5 @@
 import IxCCAiur.IxVM.Entry
+import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.Driver
 import IxCK.Kernel.Audit.Runtime
 
@@ -102,10 +103,10 @@ def standaloneEntryRoots : Array Lean.Name :=
   #[``IxCCAiur.IxVM.Entry.verifyContains, ``IxCCAiur.IxVM.Entry.verifyReveal]
 
 /-- Compiled `IxVM` verifier roots invoking the certified `IxCK` kernel
-(`verifyClaimRulings`). Extend this array when a pure parameter-taking
-`IxVM.verify` entrypoint is added alongside `Entry.verifyClaim`. -/
+(`verifyClaimRulings`): both the IO-intrinsic `Entry.verifyClaim` and the pure
+parameter-taking `IxCCAiur.IxVM.verify` entrypoint. -/
 def kernelEntryRoots : Array Lean.Name :=
-  #[``IxCCAiur.IxVM.Entry.verifyClaim]
+  #[``IxCCAiur.IxVM.Entry.verifyClaim, ``IxCCAiur.IxVM.verify]
 
 /-- Typed compiler-driver roots audited under `lowerTypedRulings`. Extend this
 array when a top-level verified key-derivation `build` entry is added. -/
@@ -125,7 +126,7 @@ audited root depends on no axiom beyond `[propext, Classical.choice,
 Quot.sound]`. -/
 
 #guard_module_axioms IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire
-  IxCCAiur.IxVM.ClaimVerify IxCCAiur.IxVM.Entry
+  IxCCAiur.IxVM.ClaimVerify IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Entry
 
 run_cmd do
   let env ← Lean.getEnv
