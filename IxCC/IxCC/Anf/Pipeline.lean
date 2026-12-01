@@ -336,6 +336,42 @@ def closurePart (r rc : Inline.Round) : Inline.Round :=
     let cs := cs.filter (ok.contains ·)
     if cs.isEmpty then none else some (f, cs)
 
+/-- Producer-only helper: collect one-step `.recStar` unfoldings into non-self
+callers where unfolding + shrinking strictly reduces the caller's calls to those
+`.recStar` globals (e.g. non-recursive sparse `casesOn` matches whose inductive
+hypothesis thunk becomes dead after beta-reduction). Genuinely recursive callers
+and callers whose shrink hits a budget are left untouched. -/
+private def recStarUnfoldRound (B : Budgets) (P : Program) : Inline.Round :=
+  let recStars : Src.NatSet :=
+    P.globalList.foldl (init := Src.NatSet.ofList []) fun s (g, gd) =>
+      match gd.key with | .recStar .. => Src.NatSet.insert s g | _ => s
+  if recStars.toList.isEmpty then []
+  else
+    P.globalList.filterMap fun (f, gd) =>
+      let cs := (gd.body.sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
+        fun (seen, acc) g =>
+          if g != f && recStars.contains g && !seen.contains g then
+            match P.global? g with
+            | some gd' =>
+              if Inline.inlineAllowedFor B.inline gd.key gd'.key then
+                (Src.NatSet.insert seen g, g :: acc)
+              else (seen, acc)
+            | none => (seen, acc)
+          else (seen, acc)).2.reverse.take Inline.maxCertCallees
+      if cs.isEmpty then none
+      else
+        let beforeSites := (gd.body.sites.filter (cs.contains ·)).length
+        match Inline.round P [(f, cs)] with
+        | .error _ => none
+        | .ok (p1, _) =>
+          match p1.global? f with
+          | none => none
+          | some gd1 =>
+            let (gd2, _, _) :=
+              Shrink.fixpointChecked p1 B.shrink.params gd1 B.shrink.rounds 0 0
+            let afterSites := (gd2.body.sites.filter (cs.contains ·)).length
+            if afterSites < beforeSites then some (f, cs) else none
+
 /-- The Phase 1 schedule with the default oracles, within what the re-run
 accepts: P1 and every shrink step are followed by the re-run's size, depth
 and back-end work check (`checkGlobalNodes`), and a program that fails it is
@@ -404,6 +440,15 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
       P ← checkGlobalNodes P2; fires := fires.add f
       steps := steps.push (.shrink c); stages := stages.push ("P2", P)
       (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
+  if !firstOrder P && steps.size + 3 ≤ maxSteps then
+    let rr := recStarUnfoldRound B P
+    if !rr.isEmpty then
+      if let some (r, P3) := takeRound B P rr then
+        steps := steps.push (.inline r); stages := stages.push ("P3", P3)
+        let (c, P2, f) ← Shrink.produce B.shrink P3
+        P ← checkGlobalNodes P2; fires := fires.add f
+        steps := steps.push (.shrink c); stages := stages.push ("P2", P)
+        (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
   P := Prune.run P
   steps := steps.push .prune; stages := stages.push ("prune", P)
   let (post, postOut) : Option PostCert × Option Program :=

@@ -638,10 +638,16 @@ def walkFrames (c : CurveParams) (circuits : CircuitList) (active : FList) (cur 
   match circuits, active with
   | .nil, .nil =>
     let cursorEmpty :=
-      match cur.logs, cur.mainShapes, cur.stage2Shapes, cur.quotientShapes, cur.accumulators,
-            cur.mainOpen, cur.stage2Open, cur.quotientOpen, cur.fixedShapes, cur.fixedOpen with
-      | .nil, .nil, .nil, .nil, .nil, .nil, .nil, .nil, .nil, .nil => true
-      | _, _, _, _, _, _, _, _, _, _ => false
+      (match cur.logs with | .nil => true | .cons _ _ => false) &&
+      (match cur.mainShapes with | .nil => true | .cons _ _ => false) &&
+      (match cur.stage2Shapes with | .nil => true | .cons _ _ => false) &&
+      (match cur.quotientShapes with | .nil => true | .cons _ _ => false) &&
+      (match cur.accumulators with | .nil => true | .cons _ _ => false) &&
+      (match cur.mainOpen with | .nil => true | .cons _ _ => false) &&
+      (match cur.stage2Open with | .nil => true | .cons _ _ => false) &&
+      (match cur.quotientOpen with | .nil => true | .cons _ _ => false) &&
+      (match cur.fixedShapes with | .nil => true | .cons _ _ => false) &&
+      (match cur.fixedOpen with | .nil => true | .cons _ _ => false)
     let slotsEmpty := match sh.slots with | .nil => true | .cons _ _ => false
     let sharedOk := if sh.shared == 0 then true else sh.count < sh.readers
     let rowBound := 549755813888 -- 2^39
@@ -1207,10 +1213,24 @@ def statementFromLimbs (low high : Nat) : Nat × DigestWords :=
 /-- Take 8 field elements as `DigestWords`, returning `(ok, digest, rest)` (`CompressBN::take8`). -/
 def takeDigest8 (xs : FList) : Nat × DigestWords × FList :=
   let z : DigestWords := { d0 := 0, d1 := 0, d2 := 0, d3 := 0, d4 := 0, d5 := 0, d6 := 0, d7 := 0 }
+  let fail := (0, z, .nil)
   match xs with
-  | .cons d0 (.cons d1 (.cons d2 (.cons d3 (.cons d4 (.cons d5 (.cons d6 (.cons d7 rest))))))) =>
-    (1, { d0, d1, d2, d3, d4, d5, d6, d7 }, rest)
-  | _ => (0, z, .nil)
+  | .nil => fail
+  | .cons d0 r0 => match r0 with
+    | .nil => fail
+    | .cons d1 r1 => match r1 with
+      | .nil => fail
+      | .cons d2 r2 => match r2 with
+        | .nil => fail
+        | .cons d3 r3 => match r3 with
+          | .nil => fail
+          | .cons d4 r4 => match r4 with
+            | .nil => fail
+            | .cons d5 r5 => match r5 with
+              | .nil => fail
+              | .cons d6 r6 => match r6 with
+                | .nil => fail
+                | .cons d7 rest => (1, { d0, d1, d2, d3, d4, d5, d6, d7 }, rest)
 
 /-- Check stage-1 CompressGL predecessor claim (`[1, glEntry, 0×8, statement×8]`, `CompressBN::previous` stage 1). -/
 def checkPredecessorStage1 (pol : ChainPolicy) (statement : DigestWords) (claims : FListList) :
