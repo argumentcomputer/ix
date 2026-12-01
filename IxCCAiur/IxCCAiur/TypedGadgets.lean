@@ -135,6 +135,8 @@ section PlainAndQualify
     qualifyName "sub_borrow_u8" = qualified "sub_borrow_u8" := rfl
 @[simp] theorem qualifyName_sub_borrow_u16 :
     qualifyName "sub_borrow_u16" = qualified "sub_borrow_u16" := rfl
+@[simp] theorem qualifyName_sub_borrow_u32 :
+    qualifyName "sub_borrow_u32" = qualified "sub_borrow_u32" := rfl
 @[simp] theorem qualifyName_split_32_24 :
     qualifyName "split_32_24" = qualified "split_32_24" := rfl
 @[simp] theorem qualifyName_mul_56 : qualifyName "mul_56" = qualified "mul_56" := rfl
@@ -182,6 +184,10 @@ theorem isPlainExpr_subBorrowU8Fn (usePair : Bool) :
 
 theorem isPlainExpr_subBorrowU16Fn (usePair : Bool) :
     isPlainExpr (subBorrowU16Fn usePair).body = true := by
+  cases usePair <;> rfl
+
+theorem isPlainExpr_subBorrowU32Fn (usePair : Bool) :
+    isPlainExpr (subBorrowU32Fn usePair).body = true := by
   cases usePair <;> rfl
 
 theorem isPlainExpr_split32_24Fn (usePair : Bool) :
@@ -265,8 +271,8 @@ theorem isPlainExpr_demandedHelpers (d : Demand) (usePair : Bool) :
       (h2 _ _ _ (isPlainExpr_checkU8Fn usePair) (isPlainExpr_checkU56Fn usePair))
       (h1 _ _ (isPlainExpr_checkU16Fn usePair)))
       (h1 _ _ (isPlainExpr_checkU24Fn usePair)))
-      (h3 _ _ _ _ (isPlainExpr_subBorrow56Fn usePair) (isPlainExpr_subBorrowU8Fn usePair)
-        (isPlainExpr_subBorrowU16Fn usePair)))
+      (h4 _ _ _ _ _ (isPlainExpr_subBorrow56Fn usePair) (isPlainExpr_subBorrowU8Fn usePair)
+        (isPlainExpr_subBorrowU16Fn usePair) (isPlainExpr_subBorrowU32Fn usePair)))
       (h1 _ _ (isPlainExpr_split32_24Fn usePair)))
       (h1 _ _ isPlainExpr_mul56Fn))
       (h4 _ _ _ _ _ isPlainExpr_divmod56Fn (isPlainExpr_divmodU8Fn usePair)
@@ -506,6 +512,42 @@ theorem evalExpr_let_wild_tuple2_inv {world : World F} {types : Types} {locals :
         simp [World.matchPattern, matchPatternWith, matchListWith] at hm
       subst hm
       exact ⟨v0, v1, _, hv, hb⟩
+    | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
+
+private theorem evalExpr_let_array4_wild3_inv {world : World F} {types : Types} {locals : Environment F Nat}
+    {x0 x1 x2 : String} {e b : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world types locals
+      (.letValue (.array [.bind x0, .bind x1, .bind x2, .wildcard]) e b) h r h') :
+    ∃ v0 v1 v2 v3 hm,
+      EvalExpr world types locals e h (.tuple [v0, v1, v2, v3]) hm ∧
+      EvalExpr world types ([(x0, v0), (x1, v1), (x2, v2)] ++ locals) b hm r h' := by
+  cases ev with
+  | letValue hv hm hb =>
+    rename_i inp _ bindings
+    cases inp with
+    | tuple vs =>
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | _⟩⟩⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith] at hm
+      subst hm
+      exact ⟨v0, v1, v2, v3, _, hv, hb⟩
+    | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
+
+private theorem evalExpr_let_array4_inv {world : World F} {types : Types} {locals : Environment F Nat}
+    {x0 x1 x2 x3 : String} {e b : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world types locals
+      (.letValue (.array [.bind x0, .bind x1, .bind x2, .bind x3]) e b) h r h') :
+    ∃ v0 v1 v2 v3 hm,
+      EvalExpr world types locals e h (.tuple [v0, v1, v2, v3]) hm ∧
+      EvalExpr world types ([(x0, v0), (x1, v1), (x2, v2), (x3, v3)] ++ locals) b hm r h' := by
+  cases ev with
+  | letValue hv hm hb =>
+    rename_i inp _ bindings
+    cases inp with
+    | tuple vs =>
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | _⟩⟩⟩⟩ <;>
+        simp [World.matchPattern, matchPatternWith, matchListWith] at hm
+      subst hm
+      exact ⟨v0, v1, v2, v3, _, hv, hb⟩
     | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
 
 theorem evalExpr_match_lit_wild_inv {world : World F} {locals : Environment F Nat}
@@ -1381,9 +1423,8 @@ private theorem body_subBorrowU8Fn_false :
     (subBorrowU8Fn false).body =
       .letValue (.bind "z")
         (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal 256))
-        (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                            .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-          (.hint (.array .field 8) (.var "z") "bytes_le")
+        (.letValue (.tuple [.bind "b1", .bind "b0"])
+          (.hint (.tuple [.field, .field]) (.tuple [.var "z", .literal 256]) "ixcc.divmod")
           (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b0"])
             subBorrowU8TailNatExpr)) := rfl
 
@@ -1391,9 +1432,8 @@ private theorem body_subBorrowU8Fn_true :
     (subBorrowU8Fn true).body =
       .letValue (.bind "z")
         (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal 256))
-        (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                            .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-          (.hint (.array .field 8) (.var "z") "bytes_le")
+        (.letValue (.tuple [.bind "b1", .bind "b0"])
+          (.hint (.tuple [.field, .field]) (.tuple [.var "z", .literal 256]) "ixcc.divmod")
           (.letValue .wildcard (.call "UInt8::from_fields" (some []) [.var "b0", .literal 0])
             subBorrowU8TailNatExpr)) := rfl
 
@@ -1413,17 +1453,16 @@ theorem eval_sub_borrow_u8 {world : World F} {usePair : Bool}
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn
     (by rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_subBorrowU8Fn usePair) ev
   have htail :
-      ∀ (b0 : Nat) (v1 v2 v3 v4 v5 v6 v7 : SourceValue F),
+      ∀ (b0 : Nat) (v1 : SourceValue F),
         b0 < 256 →
         EvalExpr world []
-          ([("b0", .field (b0 : F)), ("b1", v1), ("b2", v2), ("b3", v3),
-            ("b4", v4), ("b5", v5), ("b6", v6), ("b7", v7)] ++
-           [("z", .field ((x : F) - (y : F) + ((256 : Nat) : F))),
+          ([("b1", v1), ("b0", .field (b0 : F)),
+            ("z", .field ((x : F) - (y : F) + ((256 : Nat) : F))),
             ("x", .field (x : F)), ("y", .field (y : F))])
           (qualifyExprF F subBorrowU8TailNatExpr) h r h' →
         h' = h ∧
         r = .tuple [.field ((x - y : Nat) : F), .field (if y ≤ x then (1 : F) else 0)] := by
-    intro b0 v1 v2 v3 v4 v5 v6 v7 hb0 k
+    intro b0 v1 hb0 k
     simp only [subBorrowU8TailNatExpr, qualifyExprF, qualifyExpr, qualifyPat,
       Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero, Nat.cast_one] at k
     obtain ⟨_, _, hbool, k1⟩ := evalExpr_let_wildcard_inv k
@@ -1487,16 +1526,14 @@ theorem eval_sub_borrow_u8 {world : World F} {usePair : Bool}
         EvalExpr world [] [("x", .field (x : F)), ("y", .field (y : F))]
           (.letValue (.bind "z")
             (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal ((256 : Nat) : F)))
-            (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                                .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-              (.hint (.array .field 8) (.var "z") "bytes_le")
+            (.letValue (.tuple [.bind "b1", .bind "b0"])
+              (.hint (.tuple [.field, .field]) (.tuple [.var "z", .literal ((256 : Nat) : F)]) "ixcc.divmod")
               cont))
           h r h' →
-        ∃ v0 v1 v2 v3 v4 v5 v6 v7,
+        ∃ v1 v0,
           EvalExpr world []
-            ([("b0", v0), ("b1", v1), ("b2", v2), ("b3", v3),
-              ("b4", v4), ("b5", v5), ("b6", v6), ("b7", v7)] ++
-             [("z", .field ((x : F) - (y : F) + ((256 : Nat) : F))),
+            ([("b1", v1), ("b0", v0),
+              ("z", .field ((x : F) - (y : F) + ((256 : Nat) : F))),
               ("x", .field (x : F)), ("y", .field (y : F))])
             cont h r h' := by
     intro cont ev0
@@ -1508,26 +1545,28 @@ theorem eval_sub_borrow_u8 {world : World F} {usePair : Bool}
     simp only [evalBinOp, Except.ok.injEq] at hsubz; subst hsubz
     obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evlim
     simp only [evalBinOp, Except.ok.injEq] at haddz; subst haddz
-    obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, _, evh, k⟩ := evalExpr_let_array8_inv k0
+    obtain ⟨v1, v0, _, evh, k⟩ := evalExpr_let_tuple2_inv k0
     obtain ⟨_, evzh⟩ := evalExpr_hint_inv evh
-    obtain ⟨_, rfl⟩ := evalExpr_var_inv evzh
-    exact ⟨v0, v1, v2, v3, v4, v5, v6, v7, k⟩
+    obtain ⟨_, _, _, evz', ev256, _⟩ := evalExpr_tuple2_inv evzh
+    obtain ⟨_, rfl⟩ := evalExpr_var_inv evz'
+    obtain ⟨_, rfl⟩ := evalExpr_literal_inv ev256
+    exact ⟨v1, v0, k⟩
   cases usePair with
   | false =>
     rw [body_subBorrowU8Fn_false] at body
     simp only [qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, qualifyName_u8Byte_check,
       Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
-    obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, k⟩ := hzStep _ body
+    obtain ⟨v1, v0, k⟩ := hzStep _ body
     obtain ⟨b0, hb0, rfl, k1⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k
-    exact htail b0 v1 v2 v3 v4 v5 v6 v7 hb0 k1
+    exact htail b0 v1 hb0 k1
   | true =>
     rw [body_subBorrowU8Fn_true] at body
     simp only [qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, qualifyName_u8_from_fields,
       Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map,
       Nat.cast_zero] at body
-    obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, k⟩ := hzStep _ body
+    obtain ⟨v1, v0, k⟩ := hzStep _ body
     obtain ⟨b0, hb0, rfl, k1⟩ := eval_pair_seq_var0 hbc (by simp; rfl) k
-    exact htail b0 v1 v2 v3 v4 v5 v6 v7 hb0 k1
+    exact htail b0 v1 hb0 k1
 
 /-! ### `sub_borrow_u16` -/
 
@@ -1546,9 +1585,8 @@ private theorem body_subBorrowU16Fn_false :
     (subBorrowU16Fn false).body =
       .letValue (.bind "z")
         (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal 65536))
-        (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                            .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-          (.hint (.array .field 8) (.var "z") "bytes_le")
+        (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .wildcard])
+          (.hint (.array .field 4) (.var "z") "u32.bytes")
           (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b0"])
             (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b1"])
               subBorrowU16TailNatExpr))) := rfl
@@ -1557,9 +1595,8 @@ private theorem body_subBorrowU16Fn_true :
     (subBorrowU16Fn true).body =
       .letValue (.bind "z")
         (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal 65536))
-        (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                            .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-          (.hint (.array .field 8) (.var "z") "bytes_le")
+        (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .wildcard])
+          (.hint (.array .field 4) (.var "z") "u32.bytes")
           (.letValue .wildcard (.call "UInt8::from_fields" (some []) [.var "b0", .var "b1"])
             subBorrowU16TailNatExpr)) := rfl
 
@@ -1579,17 +1616,16 @@ theorem eval_sub_borrow_u16 {world : World F} {usePair : Bool}
   obtain ⟨_, body⟩ := evalFn_plain_inv hfn
     (by rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_subBorrowU16Fn usePair) ev
   have htail :
-      ∀ (b0 b1 : Nat) (v2 v3 v4 v5 v6 v7 : SourceValue F),
+      ∀ (b0 b1 : Nat) (v2 : SourceValue F),
         b0 < 256 → b1 < 256 →
         EvalExpr world []
-          ([("b0", .field (b0 : F)), ("b1", .field (b1 : F)), ("b2", v2), ("b3", v3),
-            ("b4", v4), ("b5", v5), ("b6", v6), ("b7", v7)] ++
+          ([("b0", .field (b0 : F)), ("b1", .field (b1 : F)), ("b2", v2)] ++
            [("z", .field ((x : F) - (y : F) + ((65536 : Nat) : F))),
             ("x", .field (x : F)), ("y", .field (y : F))])
           (qualifyExprF F subBorrowU16TailNatExpr) h r h' →
         h' = h ∧
         r = .tuple [.field ((x - y : Nat) : F), .field (if y ≤ x then (1 : F) else 0)] := by
-    intro b0 b1 v2 v3 v4 v5 v6 v7 hb0 hb1 k
+    intro b0 b1 v2 hb0 hb1 k
     simp only [subBorrowU16TailNatExpr, qualifyExprF, qualifyExpr, qualifyPat,
       Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero, Nat.cast_one] at k
     obtain ⟨_, _, hbool, k1⟩ := evalExpr_let_wildcard_inv k
@@ -1659,15 +1695,13 @@ theorem eval_sub_borrow_u16 {world : World F} {usePair : Bool}
         EvalExpr world [] [("x", .field (x : F)), ("y", .field (y : F))]
           (.letValue (.bind "z")
             (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal ((65536 : Nat) : F)))
-            (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
-                                .bind "b4", .bind "b5", .bind "b6", .bind "b7"])
-              (.hint (.array .field 8) (.var "z") "bytes_le")
+            (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .wildcard])
+              (.hint (.array .field 4) (.var "z") "u32.bytes")
               cont))
           h r h' →
-        ∃ v0 v1 v2 v3 v4 v5 v6 v7,
+        ∃ v0 v1 v2,
           EvalExpr world []
-            ([("b0", v0), ("b1", v1), ("b2", v2), ("b3", v3),
-              ("b4", v4), ("b5", v5), ("b6", v6), ("b7", v7)] ++
+            ([("b0", v0), ("b1", v1), ("b2", v2)] ++
              [("z", .field ((x : F) - (y : F) + ((65536 : Nat) : F))),
               ("x", .field (x : F)), ("y", .field (y : F))])
             cont h r h' := by
@@ -1680,27 +1714,226 @@ theorem eval_sub_borrow_u16 {world : World F} {usePair : Bool}
     simp only [evalBinOp, Except.ok.injEq] at hsubz; subst hsubz
     obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evlim
     simp only [evalBinOp, Except.ok.injEq] at haddz; subst haddz
-    obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, _, evh, k⟩ := evalExpr_let_array8_inv k0
+    obtain ⟨v0, v1, v2, _, _, evh, k⟩ := evalExpr_let_array4_wild3_inv k0
     obtain ⟨_, evzh⟩ := evalExpr_hint_inv evh
     obtain ⟨_, rfl⟩ := evalExpr_var_inv evzh
-    exact ⟨v0, v1, v2, v3, v4, v5, v6, v7, k⟩
+    exact ⟨v0, v1, v2, k⟩
   cases usePair with
   | false =>
     rw [body_subBorrowU16Fn_false] at body
     simp only [qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, qualifyName_u8Byte_check,
       Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
-    obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, k⟩ := hzStep _ body
+    obtain ⟨v0, v1, v2, k⟩ := hzStep _ body
     obtain ⟨b0, hb0, rfl, k1⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k
     obtain ⟨b1, hb1, rfl, k2⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k1
-    exact htail b0 b1 v2 v3 v4 v5 v6 v7 hb0 hb1 k2
+    exact htail b0 b1 v2 hb0 hb1 k2
   | true =>
     rw [body_subBorrowU16Fn_true] at body
     simp only [qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, qualifyName_u8_from_fields,
       Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
-    obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, k⟩ := hzStep _ body
+    obtain ⟨v0, v1, v2, k⟩ := hzStep _ body
     obtain ⟨b0, b1, hb0, hb1, rfl, rfl, k1⟩ :=
       eval_pair_seq_vars hbc (by simp; rfl) (by simp; rfl) k
-    exact htail b0 b1 v2 v3 v4 v5 v6 v7 hb0 hb1 k1
+    exact htail b0 b1 v2 hb0 hb1 k1
+
+/-! ### `sub_borrow_u32` -/
+
+private def subBorrowU32TailNatExpr : Lower.Expr :=
+  .letValue .wildcard
+    (.builtin (.assertEq (assertion "sub_borrow_u32: b4 not boolean"))
+      [.binary .mul (.var "b4") (.binary .sub (.var "b4") (.literal 1)), .literal 0])
+    (.letValue (.bind "lo")
+      (.binary .add (.var "b0")
+        (.binary .add (.binary .mul (.literal 256) (.var "b1"))
+          (.binary .add (.binary .mul (.literal 65536) (.var "b2"))
+            (.binary .mul (.literal 16777216) (.var "b3")))))
+      (.letValue .wildcard
+        (.builtin (.assertEq (assertion "sub_borrow_u32: recomposition failed"))
+          [.binary .add (.var "lo") (.binary .mul (.literal 4294967296) (.var "b4")), .var "z"])
+        (.tuple [.binary .mul (.var "b4") (.var "lo"), .var "b4"])))
+
+private theorem body_subBorrowU32Fn_false :
+    (subBorrowU32Fn false).body =
+      .letValue (.bind "z")
+        (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal 4294967296))
+        (.letValue (.tuple [.bind "b4", .bind "loH"])
+          (.hint (.tuple [.field, .field]) (.tuple [.var "z", .literal 4294967296]) "ixcc.divmod")
+          (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+            (.hint (.array .field 4) (.var "loH") "u32.bytes")
+            (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b0"])
+              (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b1"])
+                (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b2"])
+                  (.letValue .wildcard (.call "U8Byte::check" (some []) [.var "b3"])
+                    subBorrowU32TailNatExpr)))))) := rfl
+
+private theorem body_subBorrowU32Fn_true :
+    (subBorrowU32Fn true).body =
+      .letValue (.bind "z")
+        (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal 4294967296))
+        (.letValue (.tuple [.bind "b4", .bind "loH"])
+          (.hint (.tuple [.field, .field]) (.tuple [.var "z", .literal 4294967296]) "ixcc.divmod")
+          (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+            (.hint (.array .field 4) (.var "loH") "u32.bytes")
+            (.letValue .wildcard (.call "UInt8::from_fields" (some []) [.var "b0", .var "b1"])
+              (.letValue .wildcard (.call "UInt8::from_fields" (some []) [.var "b2", .var "b3"])
+                subBorrowU32TailNatExpr)))) := rfl
+
+/-- Exact operational soundness of `Prog::sub_borrow_u32`:
+for `x, y < 2^32`, returns `(.field ((x - y : Nat) : F), .field (if y ≤ x then 1 else 0))`,
+leaving the heap unchanged. -/
+theorem eval_sub_borrow_u32 {world : World F} {usePair : Bool}
+    (fc : FieldCompatible64 F)
+    (hbc : ByteCheckSpec world usePair)
+    (hfn : WorldHasFn world (qualified "sub_borrow_u32") ["x", "y"]
+      (qualifyExprF F (subBorrowU32Fn usePair).body))
+    {x y : Nat} (hx : x < 4294967296) (hy : y < 4294967296)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world (qualified "sub_borrow_u32") [.field (x : F), .field (y : F)] h r h') :
+    h' = h ∧
+    r = .tuple [.field ((x - y : Nat) : F), .field (if y ≤ x then (1 : F) else 0)] := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hfn
+    (by rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_subBorrowU32Fn usePair) ev
+  have htail :
+      ∀ (b0 b1 b2 b3 : Nat) (v4 vloH : SourceValue F),
+        b0 < 256 → b1 < 256 → b2 < 256 → b3 < 256 →
+        EvalExpr world []
+          ([("b0", .field (b0 : F)), ("b1", .field (b1 : F)),
+            ("b2", .field (b2 : F)), ("b3", .field (b3 : F))] ++
+           [("b4", v4), ("loH", vloH),
+            ("z", .field ((x : F) - (y : F) + ((4294967296 : Nat) : F))),
+            ("x", .field (x : F)), ("y", .field (y : F))])
+          (qualifyExprF F subBorrowU32TailNatExpr) h r h' →
+        h' = h ∧
+        r = .tuple [.field ((x - y : Nat) : F), .field (if y ≤ x then (1 : F) else 0)] := by
+    intro b0 b1 b2 b3 v4 vloH hb0 hb1 hb2 hb3 k
+    simp only [subBorrowU32TailNatExpr, qualifyExprF, qualifyExpr, qualifyPat,
+      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero, Nat.cast_one] at k
+    obtain ⟨_, _, hbool, k1⟩ := evalExpr_let_wildcard_inv k
+    obtain ⟨vlb, vrb, _, evlb, evrb, hboolEq, _⟩ := evalExpr_assertEq_inv hbool
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evrb
+    obtain ⟨v4l, v4r, _, ev4l, ev4r, hmulb⟩ := evalExpr_binary_inv evlb
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ev4l
+    obtain ⟨v4s, v4c, _, ev4s, ev4c, hsubb⟩ := evalExpr_binary_inv ev4r
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ev4s
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev4c
+    cases v4s with
+    | tuple _ | ptr _ _ | construct _ _ _ => simp [evalBinOp] at hsubb
+    | field b4f =>
+      simp only [evalBinOp, Except.ok.injEq] at hsubb; subst hsubb
+      simp only [evalBinOp, Except.ok.injEq] at hmulb; subst hmulb
+      have hb4bool : b4f = 0 ∨ b4f = 1 :=
+        (U32.binary_carry b4f).mp (Value.field.inj hboolEq)
+      obtain ⟨vlo, _, evlo, k2⟩ := evalExpr_let_bind_inv k1
+      obtain ⟨rfl, rfl⟩ := evalExpr_add_fields
+        (fun _ _ e => evalExpr_var_eq (by simp; rfl) e)
+        (fun _ _ e => evalExpr_add_fields
+          (fun _ _ e => evalExpr_mul_lit_var_eq (by simp; rfl) e)
+          (fun _ _ e => evalExpr_add_fields
+            (fun _ _ e => evalExpr_mul_lit_var_eq (by simp; rfl) e)
+            (fun _ _ e => evalExpr_mul_lit_var_eq (by simp; rfl) e) e) e) evlo
+      set lo : Nat := b0 + (256 * b1 + (65536 * b2 + 16777216 * b3))
+      have hloLt : lo < 4294967296 := by omega
+      obtain ⟨_, _, hrec, k3⟩ := evalExpr_let_wildcard_inv k2
+      obtain ⟨vlr, vrr, _, evlr, evrr, hrecEq, _⟩ := evalExpr_assertEq_inv hrec
+      obtain ⟨va1, va2, _, eva1, eva2, haddr⟩ := evalExpr_binary_inv evlr
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva1
+      obtain ⟨vm1, vm2, _, evm1, evm2, hmulr⟩ := evalExpr_binary_inv eva2
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evm1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evm2
+      simp only [evalBinOp, Except.ok.injEq] at hmulr; subst hmulr
+      simp only [evalBinOp, Except.ok.injEq] at haddr; subst haddr
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evrr
+      have hrecF :
+          (lo : F) + ((4294967296 : Nat) : F) * b4f =
+            (x : F) - (y : F) + ((4294967296 : Nat) : F) :=
+        Value.field.inj hrecEq
+      obtain ⟨vr0, vr1, _, evr0, evr1, rfl⟩ := evalExpr_tuple2_inv k3
+      obtain ⟨vrm1, vrm2, _, evrm1, evrm2, hmulret⟩ := evalExpr_binary_inv evr0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evrm1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evrm2
+      simp only [evalBinOp, Except.ok.injEq] at hmulret; subst hmulret
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evr1
+      have hzCast :
+          ((x + 4294967296 - y : Nat) : F) = (x : F) - (y : F) + ((4294967296 : Nat) : F) := by
+        have hle : y ≤ x + 4294967296 := by omega
+        rw [Nat.cast_sub hle, Nat.cast_add]
+        ring
+      rcases hb4bool with rfl | rfl
+      · have hloEq : lo = x + 4294967296 - y := by
+          apply fc.natCast_inj
+            (by unfold fieldBound64; omega)
+            (by unfold fieldBound64; omega)
+          rw [hzCast]
+          simpa using hrecF
+        have hnle : ¬ y ≤ x := by omega
+        have hsub0 : x - y = 0 := by omega
+        simp [hnle, hsub0]
+      · have hloEq : lo + 4294967296 = x + 4294967296 - y := by
+          apply fc.natCast_inj
+            (by unfold fieldBound64; omega)
+            (by unfold fieldBound64; omega)
+          rw [hzCast, Nat.cast_add]
+          simpa using hrecF
+        have hle : y ≤ x := by omega
+        have hloSub : lo = x - y := by omega
+        simp [hle, hloSub]
+  have hzStep :
+      ∀ (cont : Aiur.Generic.Expr F),
+        EvalExpr world [] [("x", .field (x : F)), ("y", .field (y : F))]
+          (.letValue (.bind "z")
+            (.binary .add (.binary .sub (.var "x") (.var "y")) (.literal ((4294967296 : Nat) : F)))
+            (.letValue (.tuple [.bind "b4", .bind "loH"])
+              (.hint (.tuple [.field, .field]) (.tuple [.var "z", .literal ((4294967296 : Nat) : F)]) "ixcc.divmod")
+              (.letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+                (.hint (.array .field 4) (.var "loH") "u32.bytes")
+                cont)))
+          h r h' →
+        ∃ v0 v1 v2 v3 v4 vloH,
+          EvalExpr world []
+            ([("b0", v0), ("b1", v1), ("b2", v2), ("b3", v3)] ++
+             [("b4", v4), ("loH", vloH),
+              ("z", .field ((x : F) - (y : F) + ((4294967296 : Nat) : F))),
+              ("x", .field (x : F)), ("y", .field (y : F))])
+            cont h r h' := by
+    intro cont ev0
+    obtain ⟨vz, _, evz, k0⟩ := evalExpr_let_bind_inv ev0
+    obtain ⟨vsub, vlim, _, evsub, evlim, haddz⟩ := evalExpr_binary_inv evz
+    obtain ⟨vx', vy', _, evx', evy', hsubz⟩ := evalExpr_binary_inv evsub
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evx'
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evy'
+    simp only [evalBinOp, Except.ok.injEq] at hsubz; subst hsubz
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evlim
+    simp only [evalBinOp, Except.ok.injEq] at haddz; subst haddz
+    obtain ⟨v4, vloH, _, evh1, k1⟩ := evalExpr_let_tuple2_inv k0
+    obtain ⟨_, evzh⟩ := evalExpr_hint_inv evh1
+    obtain ⟨_, _, _, evz', evc, _⟩ := evalExpr_tuple2_inv evzh
+    obtain ⟨_, rfl⟩ := evalExpr_var_inv evz'
+    obtain ⟨_, rfl⟩ := evalExpr_literal_inv evc
+    obtain ⟨v0, v1, v2, v3, _, evh2, k2⟩ := evalExpr_let_array4_inv k1
+    obtain ⟨_, evlh⟩ := evalExpr_hint_inv evh2
+    obtain ⟨_, rfl⟩ := evalExpr_var_inv evlh
+    exact ⟨v0, v1, v2, v3, v4, vloH, k2⟩
+  cases usePair with
+  | false =>
+    rw [body_subBorrowU32Fn_false] at body
+    simp only [qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, qualifyName_u8Byte_check,
+      Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+    obtain ⟨v0, v1, v2, v3, v4, vloH, k⟩ := hzStep _ body
+    obtain ⟨b0, hb0, rfl, k1⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k
+    obtain ⟨b1, hb1, rfl, k2⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k1
+    obtain ⟨b2, hb2, rfl, k3⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k2
+    obtain ⟨b3, hb3, rfl, k4⟩ := eval_u8Byte_seq_var hbc (by simp; rfl) k3
+    exact htail b0 b1 b2 b3 v4 vloH hb0 hb1 hb2 hb3 k4
+  | true =>
+    rw [body_subBorrowU32Fn_true] at body
+    simp only [qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, qualifyName_u8_from_fields,
+      Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+    obtain ⟨v0, v1, v2, v3, v4, vloH, k⟩ := hzStep _ body
+    obtain ⟨b0, b1, hb0, hb1, rfl, rfl, k1⟩ :=
+      eval_pair_seq_vars hbc (by simp; rfl) (by simp; rfl) k
+    obtain ⟨b2, b3, hb2, hb3, rfl, rfl, k2⟩ :=
+      eval_pair_seq_vars hbc (by simp; rfl) (by simp; rfl) k1
+    exact htail b0 b1 b2 b3 v4 vloH hb0 hb1 hb2 hb3 k2
 
 /-! ### `split_32_24` -/
 

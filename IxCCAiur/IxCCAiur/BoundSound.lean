@@ -936,7 +936,9 @@ private theorem noUserCallName_subBorrowFnName (ra rb : Rep) :
   unfold subBorrowFnName
   split
   · decide
-  · split <;> decide
+  · split
+    · decide
+    · split <;> decide
 
 end NoUserCallsAndWrappers
 
@@ -2309,6 +2311,59 @@ private theorem noUserCalls_constSubMatch (fCS : Lower.Expr → Nat → Lower.Ex
   · simpa [noUserCallsArms, exprArmsCallsBool, subE, litE, noUserCallsExpr, exprCallsBool] using hx
 
 omit [Field F] [DecidableEq F] in
+private theorem noUserCalls_boolPairExpr
+    {cx : TCx} {target : Rep} {ttE ffE : Lower.Expr} {st st' : TState}
+    (h : boolPairExpr cx target st = .ok ((ttE, ffE), st')) :
+    noUserCallsExpr ttE = true ∧ noUserCallsExpr ffE = true := by
+  unfold boolPairExpr at h
+  cases target with
+  | «enum» ind =>
+    cases hbe : cx.boolEnum? with
+    | none =>
+      simp only [hbe] at h
+      exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+    | some _ =>
+      simp only [hbe] at h
+      rcases ite_tlower_inv h with h1 | h1
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨⟨rfl, rfl⟩, _⟩ := h1
+        exact ⟨rfl, rfl⟩
+      · exact False.elim (tLift_throw_elim h1 (fun x s => by cases x <;> rfl))
+  | obj =>
+    obtain ⟨_, _, _, h⟩ := tBind_step_inv h
+    cases hbn : (Lower.Cx.mk cx.P).boolNames with
+    | none =>
+      simp only [hbn] at h
+      exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+    | some _ =>
+      simp only [hbn, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨⟨rfl, rfl⟩, _⟩ := h
+      exact ⟨by simp [noUserCallsExpr, mk, exprCallsBool, exprListCallsBool],
+             by simp [noUserCallsExpr, mk, exprCallsBool, exprListCallsBool]⟩
+  | irr | nat _ | w8 | w16 | w32 | w64 | data _ =>
+    exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+
+omit [Field F] [DecidableEq F] in
+private theorem noUserCalls_constCmpExpr {xExpr hitE missE : Lower.Expr} {bound : Nat}
+    (hx : noUserCallsExpr xExpr = true)
+    (hh : noUserCallsExpr hitE = true)
+    (hm : noUserCallsExpr missE = true) :
+    noUserCallsExpr (constCmpExpr xExpr bound hitE missE) = true := by
+  unfold constCmpExpr
+  split
+  · simpa [noUserCallsExpr, seqE, exprCallsBool, Bool.and_eq_true] using ⟨hx, hm⟩
+  · simp only [noUserCallsExpr, matchE, exprCallsBool, Bool.and_eq_true]
+    refine ⟨hx, ?_⟩
+    change noUserCallsArms (((List.range bound).map fun i => (.literal i, hitE)) ++
+      [(.wildcard, missE)]) = true
+    apply noUserCallsArms_append
+    · rw [noUserCallsArms_iff]
+      intro arm harm
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp harm
+      exact hh
+    · simpa [noUserCallsArms, exprArmsCallsBool] using hm
+
+omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg}
     {target : Rep} {st st' : TState} {e : Lower.Expr}
     (hnoW : op.isWord = false)
@@ -2490,7 +2545,7 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natBle =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
+    rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2502,20 +2557,44 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
           exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::sub_with_borrow" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
-    · obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
-      obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
-      exact noUserCalls_wrapBool h1 (by
-        simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
-          noUserCallName_subBorrowFnName ra rb])
-        (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
+    · cases hkb : smallLitNat? 3 b with
+      | some _ =>
+        simp only [hkb] at h1
+        obtain ⟨⟨_, _⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+        obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+        obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨rfl, _⟩ := h1
+        obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+        exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)) htt hff
+      | none =>
+        simp only [hkb] at h1
+        cases hka : smallLitNat? 3 a with
+        | some _ =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, _⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+          obtain ⟨rfl, _⟩ := h1
+          obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+          exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)) hff htt
+        | none =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
+          exact noUserCalls_wrapBool h1 (by
+            simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
+              noUserCallName_subBorrowFnName ra rb])
+            (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natBlt =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
+    rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2527,17 +2606,41 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
           exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::sub_with_borrow" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
-    · obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
-      obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
-      exact noUserCalls_wrapBool h1 (by
-        simp [noUserCallsExpr, subE, litE, callE, exprCallsBool, exprListCallsBool,
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
-          noUserCallName_subBorrowFnName ra rb])
-        (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
+    · cases hkb : smallLitNat? 4 b with
+      | some _ =>
+        simp only [hkb] at h1
+        obtain ⟨⟨_, _⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+        obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+        obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨rfl, _⟩ := h1
+        obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+        exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)) htt hff
+      | none =>
+        simp only [hkb] at h1
+        cases hka : smallLitNat? 3 a with
+        | some _ =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, _⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+          obtain ⟨rfl, _⟩ := h1
+          obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+          exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)) hff htt
+        | none =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
+          exact noUserCalls_wrapBool h1 (by
+            simp [noUserCallsExpr, subE, litE, callE, exprCallsBool, exprListCallsBool,
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
+              noUserCallName_subBorrowFnName ra rb])
+            (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natLand =>
     unfold tPrimE at h
     rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
