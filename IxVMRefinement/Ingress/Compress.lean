@@ -587,13 +587,13 @@ theorem permute_state_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' :
       obtain ⟨hpr, rfl⟩ := obsIdx_inv find_head de
       by_cases h16 : i < 16
       · simp only [h16, ↓reduceDIte]
-        exact ⟨(ok_inj ((proj_stateV_lo s m i h16).symm.trans hpr)).symm, rfl⟩
+        exact ⟨(ok_inj ((proj_stateV_lo s m i h16).symm.trans hpr)).symm, trivial⟩
       · have hhi : i - 16 < 16 := by have := hi32 i hi; omega
         have hproj : projectValue (stateV s m : SourceValue F) i = .ok (wv m[i - 16]) := by
           have h16eq : 16 + (i - 16) = i := by omega
           simpa only [h16eq] using proj_stateV_hi s m (i - 16) hhi
         simp only [h16, ↓reduceDIte, hhi]
-        exact ⟨(ok_inj (hproj.symm.trans hpr)).symm, rfl⟩) d0
+        exact ⟨(ok_inj (hproj.symm.trans hpr)).symm, trivial⟩) d0
   exact ⟨rfl, rfl⟩
 
 /-- Byte `i` of a 64-bit counter. -/
@@ -865,7 +865,7 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
       have hlt : i < 8 := List.mem_range.mp hi
       obtain ⟨hpr, rfl⟩ := obsIdx_inv (by find_loc) di
       simp only [hlt, ↓reduceDIte]
-      exact ⟨(ok_inj ((proj_vecV cv i hlt).symm.trans hpr)).symm, rfl⟩) dcv
+      exact ⟨(ok_inj ((proj_vecV cv i hlt).symm.trans hpr)).symm, trivial⟩) dcv
   obtain ⟨v_iv0, _, hm0, _, _, rfl, div0, dm1, -⟩ := dmid.cons_inv
   obtain ⟨v_iv1, _, hm1, _, _, rfl, div1, dm2, -⟩ := dm1.cons_inv
   obtain ⟨v_iv2, _, hm2, _, _, rfl, div2, dm3, -⟩ := dm2.cons_inv
@@ -889,7 +889,7 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
       have hlt : i < 16 := List.mem_range.mp hi
       obtain ⟨hpr, rfl⟩ := obsIdx_inv (by find_loc) di
       simp only [hlt, ↓reduceDIte]
-      exact ⟨(ok_inj ((proj_vecV m i hlt).symm.trans hpr)).symm, rfl⟩) dhi
+      exact ⟨(ok_inj ((proj_vecV m i hlt).symm.trans hpr)).symm, trivial⟩) dhi
   have hst : (Value.tuple (
       ((List.range 8).map fun i => if hi : i < 8 then wv cv[i] else (.field 0 : SourceValue F)) ++
       [wv Blake3.Pure.iv[0], wv Blake3.Pure.iv[1], wv Blake3.Pure.iv[2], wv Blake3.Pure.iv[3],
