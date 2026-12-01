@@ -4908,8 +4908,8 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
       cases target with
       | bigNat => exact False.elim (except_err_elim hprim rfl)
       | base tr =>
-        obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := bLiftBasePub)
-          (m := TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .toNat) [] tr) hprim (fun _ _ => rfl)
+        dsimp only at hprim
+        obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
         unfold TypedLower.tPrimE at hm; dsimp only at hm
         exact False.elim (except_err_elim hm rfl)
     · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
@@ -4925,8 +4925,8 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
               cases target with
               | bigNat => exact except_err_elim h0 rfl
               | base tr =>
-                obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := bLiftBasePub)
-                  (m := TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr) h0 (fun _ _ => rfl)
+                dsimp only at h0
+                obtain ⟨b', hm, _⟩ := liftBase_ok_inv h0 (fun _ _ => rfl)
                 rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
                 · simp at hlen
                 · simp at hlen
@@ -4936,8 +4936,8 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
         · cases target with
           | bigNat => exact except_err_elim hprim rfl
           | base tr =>
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := bLiftBasePub)
-              (m := TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .toNat) (a :: b :: rest) tr) hprim (fun _ _ => rfl)
+            dsimp only at hprim
+            obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
             unfold TypedLower.tPrimE at hm; dsimp only at hm
             exact except_err_elim hm rfl)
   all_goals
@@ -5883,7 +5883,8 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
                       rcases ie with ⟨idx, entry⟩
                       simp only [hce, Option.some.injEq] at hfa; subst hfa
                       exact ⟨rfl, hs (k, body) List.mem_cons_self⟩
-                  · simp [hk] at hfa
+                  · have hkf : ks.contains k = false := Bool.eq_false_iff.mpr hk
+                    simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hfa; cases hfa
                 simp [isCleanNoU32Arms, hp.1, hp.2, iht (fun a ha => hs a (List.mem_cons_of_mem _ ha))]
           exact aux (firstPerKey [] alts) hsub
         rcases ite_blower_inv hcase with hcase | hcase
@@ -7354,9 +7355,9 @@ private theorem evalExpr_qLet_array8_inv {world : World F} {locals : Environment
   exact Gadgets.evalExpr_let_array8_inv ev
 
 private theorem evalExpr_qCall1_array8_vars_inv {world : World F} {locals : Environment F Nat}
-    {fn h0 h1 h2 h3 h4 h5 h6 h7 : String} {h h' : Heap F} {r : SourceValue F}
+    {fnName h0 h1 h2 h3 h4 h5 h6 h7 : String} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExpr world [] locals
-      (qualifyExprF F (callE fn [.array [vE h0, vE h1, vE h2, vE h3, vE h4, vE h5, vE h6, vE h7]])) h r h') :
+      (qualifyExprF F (callE fnName [.array [vE h0, vE h1, vE h2, vE h3, vE h4, vE h5, vE h6, vE h7]])) h r h') :
     ∃ w0 w1 w2 w3 w4 w5 w6 w7 hm1 hm2 hm3 hm4 hm5 hm6 hm7 hm8,
       EvalExpr world [] locals (.var h0) h w0 hm1 ∧
       EvalExpr world [] locals (.var h1) hm1 w1 hm2 ∧
@@ -7366,7 +7367,7 @@ private theorem evalExpr_qCall1_array8_vars_inv {world : World F} {locals : Envi
       EvalExpr world [] locals (.var h5) hm5 w5 hm6 ∧
       EvalExpr world [] locals (.var h6) hm6 w6 hm7 ∧
       EvalExpr world [] locals (.var h7) hm7 w7 hm8 ∧
-      EvalFn world (qualifyName fn) [.tuple [w0, w1, w2, w3, w4, w5, w6, w7]] hm8 r h' := by
+      EvalFn world (qualifyName fnName) [.tuple [w0, w1, w2, w3, w4, w5, w6, w7]] hm8 r h' := by
   simp only [callE, vE, qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map] at ev
   obtain ⟨va8, hm8, evA8, cal⟩ := Gadgets.evalExpr_call1_inv ev
   obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7, hm1, hm2, hm3, hm4, hm5, hm6, hm7,
@@ -7484,8 +7485,10 @@ theorem eval_klimbsToObj {P : Program} {world : World F}
           have hqSing : qualifyName "klimbs_single_to_obj" = qualified "klimbs_single_to_obj" := rfl
           rw [hqSing] at evSing
           obtain ⟨va, vb, _, _, eva, evb, calSing⟩ := Gadgets.evalExpr_call2_inv evSing
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) eva
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evb
+          obtain ⟨hva, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) eva
+          subst va
+          obtain ⟨hvb, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evb
+          subst vb
           have hnEq : n = l.toNat := by rw [← hval, limbsVal_cons, limbsVal_nil]; omega
           have hlo : isU64Val n vl := hnEq ▸ (repU64_iff_isU64Val _ l vl).mp hU64l
           exact eval_klimbsSingleToObj kp hsingle hlo ⟨[l], hls, hval⟩ calSing
@@ -11971,7 +11974,7 @@ private theorem tMark_step_inv_b {α : Type} {fM : (Demand → Demand) → TLowe
     (hdef : ∀ u' s, fM u' s = .ok ((), { s with demand := u' s.demand }))
     (hle : ∀ d, DemandLe d (u d)) :
     ∃ s1, TStateLe st s1 ∧ s1.demand = u st.demand ∧ k () s1 = .ok (r, st') := by
-  obtain ⟨_, s1, hm, hk⟩ := tBind_step_inv_b h
+  obtain ⟨⟨⟩, s1, hm, hk⟩ := tBind_step_inv_b h
   rw [hdef] at hm; simp only [Except.ok.injEq, Prod.mk.injEq] at hm
   obtain ⟨_, rfl⟩ := hm
   exact ⟨_, ⟨Nat.le_refl _, Nat.le_refl _, rfl, hle _⟩, rfl, hk⟩
@@ -12077,6 +12080,7 @@ private theorem eval_tArgRaw_base {P : Program} {cert : ShapeCert} {sched : Circ
   cases a with
   | var x =>
     unfold TypedLower.tArgRaw at ha
+    dsimp only at ha
     rw [lookup_bvmToTvmPub] at ha
     cases hl : vm.lookup x with
     | none => simp only [hl, Option.map_none] at ha; exact False.elim (except_err_elim ha rfl)
@@ -12242,7 +12246,7 @@ private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : 
       obtain ⟨w0, hm, bs, body, evStr, hsel, _⟩ := evalExprN_match_inv ev
       obtain ⟨ws, _, rfl⟩ := evalExprN_construct_inv evStr
       simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, constructorName,
-        Ty.subst, Ty.toCore, Instance.symbol] at hsel
+        Ty.toCore, Instance.symbol] at hsel
     | nat n =>
       have hraNotObj : ra ≠ .obj := by
         unfold TypedLower.tArgRaw at hraw
@@ -12269,6 +12273,7 @@ private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : 
   | var x =>
     have hraNotObj : ra ≠ .obj := by
       unfold TypedLower.tArgRaw at hraw
+      dsimp only at hraw
       rw [lookup_bvmToTvmPub] at hraw
       cases hl : vm.lookup x with
       | none => simp only [hl, Option.map_none] at hraw; exact False.elim (except_err_elim hraw rfl)
@@ -12480,13 +12485,13 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
       have hmodOut : n1 % n2 < min outBound natLimit := lt_of_le_of_lt (Nat.mod_le n1 n2) hn1Out
       cases isMod with
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, projectValue, List.getElem?_cons_zero,
-          pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+        simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+        subst hproj
         exact ⟨.lit (.nat (n1 / n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
           .nat hdivOut, ext1.trans ext2⟩
       | true =>
-        simp only [↓reduceIte, projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+        simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+        subst hproj
         exact ⟨.lit (.nat (n1 % n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
           .nat hmodOut, ext1.trans ext2⟩
   cases b with
@@ -12500,10 +12505,10 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
         by_cases hkEq1 : (k == 1) = true
         · simp only [hkEq1, ↓reduceIte] at h0
           have hk1Eq : k = 1 := beq_iff_eq.mp hkEq1; subst hk1Eq
-          have hdemS2 : DemandLe s2.demand lp.demand := (coerceE_spec h0).1.demand.trans hdem
           cases isMod with
           | true =>
             simp only [↓reduceIte] at h0
+            have hdemS2 : DemandLe s2.demand lp.demand := (coerceE_spec h0).1.demand.trans hdem
             refine eval_coerceE_base fc lw ps hbc hwf h0 rfl htCore (fun h => by cases h) hdem ev
               (Q := fun v => Fir.evalRhs P ρ (.prim .natMod [a, .lit (.nat 1)]) = .ok v)
               (fun w0 hm evS => ?_) hTarget
@@ -12517,6 +12522,7 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
               .nat (by unfold natLimit; omega), ext1⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at h0
+            have hdemS2 : DemandLe s2.demand lp.demand := (coerceE_spec h0).1.demand.trans hdem
             refine eval_coerceE_base fc lw ps hbc hwf h0 rfl htCore (fun h => by cases h) hdem ev
               (Q := fun v => Fir.evalRhs P ρ (.prim .natDiv [a, .lit (.nat 1)]) = .ok v)
               (fun w0 hm evXa => ?_) hTarget
@@ -12550,13 +12556,13 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
             have hvt := Value.tuple.inj hvtEq; subst hvt
             cases isMod with
             | false =>
-              simp only [Bool.false_eq_true, ↓reduceIte, projectValue, List.getElem?_cons_zero,
-                pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+              simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+              subst hproj
               exact ⟨.lit (.nat (n1 / k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                 .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 k) (by omega), lt_of_le_of_lt (Nat.div_le_self n1 k) hn1⟩), ext1⟩
             | true =>
-              simp only [↓reduceIte, projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-                pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+              simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+              subst hproj
               exact ⟨.lit (.nat (n1 % k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                 .nat (Nat.lt_min.mpr ⟨Nat.lt_min.mpr ⟨Nat.mod_lt n1 (by omega), lt_of_le_of_lt (Nat.mod_le n1 k) (by omega)⟩, lt_of_le_of_lt (Nat.mod_le n1 k) hn1⟩), ext1⟩
           · simp only [hu8, Bool.false_eq_true, ↓reduceIte] at h0
@@ -12568,7 +12574,6 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
               have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
               have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
               have hneedDm : lp.demand.needDivMod56 = true := hdemS3.needDivMod56 (by rw [hdem3])
-              have hneedU56 : lp.demand.needCheckU56 = true := hdemS3.needCheckU56 (by rw [hdem3])
               have hneNone := ps.tier_ne_none_of_usesRangeCheck (by simp [hneedDm])
               refine eval_coerceE_base fc lw ps hbc hwf hco rfl htCore (fun h => by cases h) hdem ev
                 (Q := fun v => Fir.evalRhs P ρ (.prim (if isMod then .natMod else .natDiv) [a, .lit (.nat 256)]) = .ok v)
@@ -12581,17 +12586,17 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
               obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
                 eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnoBigA hdemS2 henv evXa
               obtain ⟨rfl, hvtEq⟩ := eval_divmod_256_56 fc (lw.byteCheck hneNone)
-                (ps.hasCheckU56 lw (Or.inl hneedU56)) (ps.hasDivMod256_56 lw hneedDm) hn1 hcal.toEvalFn
+                (ps.hasDivMod256_56 lw hneedDm) hn1 hcal.toEvalFn
               have hvt := Value.tuple.inj hvtEq; subst hvt
               cases isMod with
               | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte, projectValue, List.getElem?_cons_zero,
-                  pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+                simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                subst hproj
                 exact ⟨.lit (.nat (n1 / 256)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                   .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 256) hn1, lt_of_le_of_lt (Nat.div_le_self n1 256) hn1⟩), ext1⟩
               | true =>
-                simp only [↓reduceIte, projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-                  pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+                simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                subst hproj
                 exact ⟨.lit (.nat (n1 % 256)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                   .nat (Nat.lt_min.mpr ⟨Nat.mod_lt n1 (by decide), lt_of_le_of_lt (Nat.mod_le n1 256) hn1⟩), ext1⟩
             · simp only [hk256, Bool.false_eq_true, ↓reduceIte] at h0
@@ -12620,13 +12625,13 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
                 have hvt := Value.tuple.inj hvtEq; subst hvt
                 cases isMod with
                 | false =>
-                  simp only [Bool.false_eq_true, ↓reduceIte, projectValue, List.getElem?_cons_zero,
-                    pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+                  simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
                   exact ⟨.lit (.nat (n1 / k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                     .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 k) hn1, lt_of_le_of_lt (Nat.div_le_self n1 k) hn1⟩), ext1⟩
                 | true =>
-                  simp only [↓reduceIte, projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-                    pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+                  simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
                   exact ⟨.lit (.nat (n1 % k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                     .nat (Nat.lt_min.mpr ⟨Nat.mod_lt n1 (by omega), lt_of_le_of_lt (Nat.mod_le n1 k) hn1⟩), ext1⟩
               · simp only [hk255, ↓reduceIte] at h0
@@ -12658,13 +12663,13 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
                 have hvt := Value.tuple.inj hvtEq; subst hvt
                 cases isMod with
                 | false =>
-                  simp only [Bool.false_eq_true, ↓reduceIte, projectValue, List.getElem?_cons_zero,
-                    pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+                  simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
                   exact ⟨.lit (.nat (n1 / k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                     .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 k) hn1, lt_of_le_of_lt (Nat.div_le_self n1 k) hn1⟩), ext1⟩
                 | true =>
-                  simp only [↓reduceIte, projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-                    pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+                  simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+                  subst hproj
                   exact ⟨.lit (.nat (n1 % k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
                     .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.mod_le n1 k) hn1, lt_of_le_of_lt (Nat.mod_le n1 k) hn1⟩), ext1⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h0
@@ -12734,6 +12739,10 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         simp only [TypedLower.isLitNat, beq_iff_eq] at hlit
         simp only [Arg.eval, Option.some.injEq, Fir.Val.lit.injEq, Lam.Lit.nat.injEq] at hev
         exact hev.symm.trans hlit
+  let fLT : {α : Type} → Except String α → TLowerM α := fun x s0 =>
+    match x with | .ok a => .ok (a, s0) | .error e => .error e
+  let fMT : (Demand → Demand) → TLowerM Unit := fun u s0 =>
+    .ok ((), { s0 with demand := u s0.demand })
   have hWrapStateLe : ∀ {fW : TCx → Lower.Expr → Rep → TLowerM Lower.Expr}
       {ce res0 : Lower.Expr} {sa sb : TState},
       fW cx ce target sa = .ok (res0, sb) →
@@ -12746,35 +12755,35 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
                pure (matchE ce'
                  [(.literal 0, .construct (enumName ind) (some []) ff []),
                   (.wildcard, .construct (enumName ind) (some []) tt [])])
-             else (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBool: enum mismatch")
-           | none => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBool: Bool enum missing")
+             else fLT (throw "wrapBool: enum mismatch")
+           | none => fLT (throw "wrapBool: Bool enum missing")
          | .obj => do
-           (fun u s0 => .ok ((), { s0 with demand := u s0.demand })) (fun d => { d with needObj := true })
+           fMT fun d => { d with needObj := true }
            let some (tt, ff) := (Lower.Cx.mk cx'.P).boolNames
-             | (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBool: Bool pins missing")
+             | fLT (throw "wrapBool: Bool pins missing")
            pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-         | _ => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBool: unexpected target rep {reprStr tgt}")) s) →
+         | _ => fLT (throw s!"wrapBool: unexpected target rep {reprStr tgt}")) s) →
       TStateLe sa sb := by
     intro fW ce res0 sa sb hw hdef
     rw [hdef] at hw
     cases target with
     | «enum» ind =>
       cases hbe : cx.boolEnum? with
-      | none => simp [hbe, throw, throwThe, MonadExceptOf.throw] at hw
+      | none => simp [hbe, fLT, throw, throwThe, MonadExceptOf.throw] at hw
       | some p =>
         simp only [hbe] at hw; split at hw
         · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
           obtain ⟨_, rfl⟩ := hw; exact TStateLe.refl _
-        · simp [throw, throwThe, MonadExceptOf.throw] at hw
+        · simp [fLT, throw, throwThe, MonadExceptOf.throw] at hw
     | obj =>
-      obtain ⟨_, hleM, _, hw⟩ := tMark_step_inv_b hw (fun _ _ => rfl)
+      obtain ⟨_, hleM, _, hw⟩ := tMark_step_inv_b (fM := fMT) hw (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
       cases hbn : (Lower.Cx.mk cx.P).boolNames with
-      | none => simp [hbn, throw, throwThe, MonadExceptOf.throw] at hw
+      | none => simp [hbn, fLT, throw, throwThe, MonadExceptOf.throw] at hw
       | some p =>
         simp only [hbn, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
         obtain ⟨_, rfl⟩ := hw; exact hleM
-    | _ => simp [throw, throwThe, MonadExceptOf.throw] at hw
+    | _ => simp [fLT, throw, throwThe, MonadExceptOf.throw] at hw
   have hWrapScrut : ∀ {fW : TCx → Lower.Expr → Rep → TLowerM Lower.Expr}
       {ce res0 : Lower.Expr} {sa sb : TState},
       fW cx ce target sa = .ok (res0, sb) →
@@ -12787,14 +12796,14 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
                pure (matchE ce'
                  [(.literal 0, .construct (enumName ind) (some []) ff []),
                   (.wildcard, .construct (enumName ind) (some []) tt [])])
-             else (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBool: enum mismatch")
-           | none => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBool: Bool enum missing")
+             else fLT (throw "wrapBool: enum mismatch")
+           | none => fLT (throw "wrapBool: Bool enum missing")
          | .obj => do
-           (fun u s0 => .ok ((), { s0 with demand := u s0.demand })) (fun d => { d with needObj := true })
+           fMT fun d => { d with needObj := true }
            let some (tt, ff) := (Lower.Cx.mk cx'.P).boolNames
-             | (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBool: Bool pins missing")
+             | fLT (throw "wrapBool: Bool pins missing")
            pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-         | _ => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBool: unexpected target rep {reprStr tgt}")) s) →
+         | _ => fLT (throw s!"wrapBool: unexpected target rep {reprStr tgt}")) s) →
       EvalExprN world dDepth [] locals (qualifyExprF F res0) h r h' →
       ∃ v hm, EvalExprN world dDepth [] locals (qualifyExprF F ce) h v hm := by
     intro fW ce res0 sa sb hw hdef ev0
@@ -12802,25 +12811,25 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
     cases target with
     | «enum» ind =>
       cases hbe : cx.boolEnum? with
-      | none => simp [hbe, throw, throwThe, MonadExceptOf.throw] at hw
+      | none => simp [hbe, fLT, throw, throwThe, MonadExceptOf.throw] at hw
       | some p =>
         simp only [hbe] at hw; split at hw
         · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
           obtain ⟨rfl, rfl⟩ := hw
           obtain ⟨v0, hm0, evC, _⟩ := evalExprN_match_lit_wild_inv ev0
           exact ⟨v0, hm0, evC⟩
-        · simp [throw, throwThe, MonadExceptOf.throw] at hw
+        · simp [fLT, throw, throwThe, MonadExceptOf.throw] at hw
     | obj =>
-      obtain ⟨_, _, _, hw⟩ := tMark_step_inv_b hw (fun _ _ => rfl)
+      obtain ⟨_, _, _, hw⟩ := tMark_step_inv_b (fM := fMT) hw (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
       cases hbn : (Lower.Cx.mk cx.P).boolNames with
-      | none => simp [hbn, throw, throwThe, MonadExceptOf.throw] at hw
+      | none => simp [hbn, fLT, throw, throwThe, MonadExceptOf.throw] at hw
       | some p =>
         simp only [hbn, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
         obtain ⟨rfl, rfl⟩ := hw
         obtain ⟨v0, hm0, evC, _⟩ := evalExprN_match_lit_wild_inv ev0
         exact ⟨v0, hm0, evC⟩
-    | _ => simp [throw, throwThe, MonadExceptOf.throw] at hw
+    | _ => simp [fLT, throw, throwThe, MonadExceptOf.throw] at hw
   cases op with
   | arr _ => simp [bigAllowedPrim] at hallow
   | natPred =>
@@ -13060,7 +13069,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         obtain ⟨rfl, hvtEq⟩ :=
           eval_subBorrowFnName_b fc lw ps hneNone hneedSub (Or.inl ⟨hfb1, hfb2⟩) hn1 hn2 hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
-        simp only [projectValue, List.getElem?_cons_zero, pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hproj; subst hproj
         exact ⟨.lit (.nat (n1 - n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
           .nat (Nat.lt_min.mpr ⟨by omega, by omega⟩), ext1.trans ext2⟩
       cases b with
@@ -13425,8 +13434,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         obtain ⟨rfl, hvtEq⟩ :=
           eval_subBorrowFnName_b fc lw ps hneNone hneedSub (Or.inr ⟨hfb2, hfb1⟩) hn2' hn1' hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
-        simp only [projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj; subst hproj
         exact ⟨by by_cases hle : n1 ≤ n2 <;> simp [hle], ext1.trans ext2⟩
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
         (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
@@ -13483,8 +13491,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         obtain ⟨rfl, hvtEq⟩ :=
           eval_subBorrowFnName_b fc lw ps hneNone hneedSub (Or.inl ⟨hfb1, hfb2⟩) hn1' hn2' hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
-        simp only [projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj; subst hproj
         simp only [evalBinOp, Except.ok.injEq] at hsub; subst hsub
         refine ⟨?_, ext1.trans ext2⟩
         by_cases hlt : n1 < n2
@@ -13712,10 +13719,10 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
               obtain ⟨n1, haEv, _, hn1, rfl, ext1⟩ :=
                 eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnbA hdemS2 henv evXa
               obtain ⟨rfl, hvtEq⟩ := eval_divmod_256_56 fc (lw.byteCheck hneNone)
-                (ps.hasCheckU56 lw (Or.inl hneedU56)) (ps.hasDivMod256_56 lw hneedDm) hn1 hcal.toEvalFn
+                (ps.hasDivMod256_56 lw hneedDm) hn1 hcal.toEvalFn
               have hvt := Value.tuple.inj hvtEq; subst hvt
-              simp only [projectValue, List.getElem?_cons_succ, List.getElem?_cons_zero,
-                pure, Except.pure, Except.ok.injEq] at hproj; subst hproj
+              simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
+              subst hproj
               exact ⟨.lit (.nat (n1 % 256)), evalRhs_w8_ofNat haEv, .w8 (Nat.mod_lt n1 (by decide)), ext1⟩
           cases a with
           | lit l =>
@@ -14012,7 +14019,7 @@ private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sc
             intro s hs
             simp only [List.map_cons, List.mem_cons] at hs
             rcases hs with rfl | htl
-            · exact ⟨st.base.nextLocal, rfl, Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hleCo.base.nextLocal⟩
+            · exact ⟨st.base.nextLocal, Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hleCo.base.nextLocal, rfl⟩
             · exact hlocVm.mono (Nat.le_trans (Nat.le_succ _) hleCo.base.nextLocal) s htl
           have hrev1 : ∀ b ∈ Arg.var x :: rev0, ∀ y, b = .var y →
               isBigArgPub ((x, localName st.base.nextLocal, BigRep.base .w8) :: vm0) (.var y) = false ∧
@@ -14023,7 +14030,7 @@ private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sc
             · subst hyx; simp [isBigArgPub, isObjArgPub]
             · have hneB : (y == x) = false := beq_false_of_ne hyx
               rcases List.mem_cons.mp hb with heq | htl
-              · exact False.elim (hyx (Arg.var.inj heq).symm)
+              · exact False.elim (hyx (Arg.var.inj heq))
               · obtain ⟨h1, h2⟩ := hrev (.var y) htl y rfl
                 simp only [isBigArgPub, isObjArgPub, List.lookup_cons, hneB]
                 exact ⟨h1, h2⟩
@@ -14114,6 +14121,10 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
     intro b0 b1 b2 l h a ha
     simp only [Bool.or_eq_false_iff, List.any_eq_false] at h
     exact Bool.eq_false_iff.mpr (h.1.1.2 a ha)
+  let fLB : {α : Type} → Except String α → BLowerM α := fun x s0 =>
+    match x with | .ok a => .ok (a, s0) | .error e => .error e
+  let fMB : (Demand → Demand) → BLowerM Unit := fun u s0 =>
+    .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })
   have hWrapBigScrut : ∀ {fW : BigCx → Lower.Expr → BigRep → BLowerM Lower.Expr}
       {ce res0 : Lower.Expr} {sa sb : BState},
       fW cx ce target sa = .ok (res0, sb) →
@@ -14126,42 +14137,42 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                pure (matchE ce'
                  [(.literal 0, .construct (enumName ind) (some []) ff []),
                   (.wildcard, .construct (enumName ind) (some []) tt [])])
-             else (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
-           | none => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
+             else fLB (throw "wrapBigBool: enum mismatch")
+           | none => fLB (throw "wrapBigBool: Bool enum missing")
          | .base .obj => do
-           (fun u s0 => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
+           fMB fun d => { d with needObj := true }
            let some (tt, ff) := (Lower.Cx.mk cx'.base.P).boolNames
-             | (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
+             | fLB (throw "wrapBigBool: Bool pins missing")
            pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-         | _ => (fun x s0 => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s) →
+         | _ => fLB (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s) →
       EvalExprN world dDepth [] locals (qualifyExprF F res0) h r h' →
       ∃ v hm, EvalExprN world dDepth [] locals (qualifyExprF F ce) h v hm := by
     intro fW ce res0 sa sb hw hdef ev0
     rw [hdef] at hw
     cases target with
-    | bigNat => simp [throw, throwThe, MonadExceptOf.throw] at hw
+    | bigNat => simp [fLB, throw, throwThe, MonadExceptOf.throw] at hw
     | base tr =>
       cases tr with
       | «enum» ind =>
         cases hbe : cx.base.boolEnum? with
-        | none => simp [hbe, throw, throwThe, MonadExceptOf.throw] at hw
+        | none => simp [hbe, fLB, throw, throwThe, MonadExceptOf.throw] at hw
         | some p =>
           simp only [hbe] at hw; split at hw
           · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
             obtain ⟨rfl, rfl⟩ := hw
             obtain ⟨v0, hm0, evC, _⟩ := evalExprN_match_lit_wild_inv ev0
             exact ⟨v0, hm0, evC⟩
-          · simp [throw, throwThe, MonadExceptOf.throw] at hw
+          · simp [fLB, throw, throwThe, MonadExceptOf.throw] at hw
       | obj =>
         obtain ⟨_, _, _, hw⟩ := bBind_step_inv hw
         cases hbn : (Lower.Cx.mk cx.base.P).boolNames with
-        | none => simp [hbn, throw, throwThe, MonadExceptOf.throw] at hw
+        | none => simp [hbn, fLB, throw, throwThe, MonadExceptOf.throw] at hw
         | some p =>
           simp only [hbn, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
           obtain ⟨rfl, rfl⟩ := hw
           obtain ⟨v0, hm0, evC, _⟩ := evalExprN_match_lit_wild_inv ev0
           exact ⟨v0, hm0, evC⟩
-      | _ => simp [throw, throwThe, MonadExceptOf.throw] at hw
+      | _ => simp [fLB, throw, throwThe, MonadExceptOf.throw] at hw
   cases op with
   | arr _ => simp [bigAllowedPrim] at hallow
   | natPred =>
@@ -15196,8 +15207,8 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           cases target with
           | bigNat => exact False.elim (except_err_elim hprim rfl)
           | base tr =>
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := bLiftBasePub)
-              (m := TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .toNat) [] tr) hprim (fun _ _ => rfl)
+            dsimp only at hprim
+            obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
             unfold TypedLower.tPrimE at hm; dsimp only at hm
             exact False.elim (except_err_elim hm rfl)
         · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
@@ -15218,8 +15229,8 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                   cases target with
                   | bigNat => exact except_err_elim h0 rfl
                   | base tr =>
-                    obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := bLiftBasePub)
-                      (m := TypedLower.tPrimE cx.base (bvmToTvmPub vm') (.word .w8 .toNat) as' tr) h0 (fun _ _ => rfl)
+                    dsimp only at h0
+                    obtain ⟨b', hm, _⟩ := liftBase_ok_inv h0 (fun _ _ => rfl)
                     rcases as' with _ | ⟨_, _ | ⟨_, _⟩⟩
                     · simp at hlen
                     · simp at hlen
@@ -15228,8 +15239,8 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             · cases target with
               | bigNat => exact except_err_elim hprim rfl
               | base tr =>
-                obtain ⟨b', hm, _⟩ := liftBase_ok_inv (fB := bLiftBasePub)
-                  (m := TypedLower.tPrimE cx.base (bvmToTvmPub vm) (.word .w8 .toNat) (a :: b :: rest) tr) hprim (fun _ _ => rfl)
+                dsimp only at hprim
+                obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
                 unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl)
       · -- .word .w8 {.land, .lor, .xor}
         have hW8Bit : ∀ {wopB : Src.WordOp}, (wopB = .land ∨ wopB = .lor ∨ wopB = .xor) →
@@ -15611,7 +15622,6 @@ private theorem bTrapE_poly_isTrap {cx : BigCx}
   let ⟨htrp, hle, _⟩ := bTrapE_ok_inv h hTrapDef hDummyDef
   ⟨htrp, hle⟩
 
-omit [Field F] in
 private theorem selectArm_ctorArms_miss_b {P : Program} {world : World F} {h : Heap F}
     {cname : String} {ps : List (SourceValue F)}
     (hmiss : ∀ idx k, ctorNameOf idx k ≠ cname) :
@@ -15633,7 +15643,6 @@ private theorem selectArm_ctorArms_miss_b {P : Program} {world : World F} {h : H
         Bool.or_true, Bool.true_or, ↓reduceIte, bind, Except.bind, pure, Except.pure]
       exact selectArm_ctorArms_miss_b hmiss rest
 
-omit [Field F] in
 private theorem selectArm_ctorArms_ctor_b {P : Program} {world : World F} {h : Heap F}
     (hnd : (objCtorNames P).Nodup) (hkeys : (P.ctors.map (·.key)).Nodup)
     {idx : Nat} {entry : Lam.CtorInfo} {ps : List (SourceValue F)}
@@ -16041,7 +16050,7 @@ private theorem eval_stepDownBigNat_poly {P : Program} {cert : ShapeCert} {sched
           cases hEq0
           simp only [evalBinOp, Except.ok.injEq] at hsub
           rw [← hsub, ← Nat.cast_sub hpos]
-          exact ⟨.lit (.nat (n0 - 1)), ⟨rfl, hnLim0⟩,
+          exact ⟨.lit (.nat (n - 1)), ⟨rfl, hnLim0⟩,
             .nat (Nat.lt_min.mpr ⟨by omega, by omega⟩), Heap.Extends.refl _⟩)
         (fun _ ⟨heq, _⟩ => heq ▸ hTarget)
     subst hv'Eq
@@ -16192,6 +16201,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
   have kp : KernelPrimContracts world := lw.kprim ps.planNe
   have hTargetOfRhs : ∀ v, Fir.evalRhs P ρ rhs = .ok v → BCoerceTargetOk P cert feat target v :=
     fun v hv => BCoerceTargetOk.of_valOk_var (Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hv) hrepBind
+  change tRhsBigE cx vm nz offs loaded rhs target st = .ok ((res, xOff?), st') at hrhs
   cases rhs with
   | call f as => exact False.elim (hnotCall f as rfl)
   | arg a =>
@@ -16926,7 +16936,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                     obtain ⟨body, sB, hco, h0⟩ := bBind_step_inv h0
                     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
                     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h0
-                    exact ⟨ci, fl, idx, entry, sh, q, sQ, body, rfl, rfl, rfl, hco, rfl, rfl⟩
+                    exact ⟨ci, fl, idx, entry, sh, q, sQ, body, rfl, rfl, hfli, hco, rfl, rfl⟩
             obtain ⟨ci, fl, idx, entry, sh, q, sQ, body, hci, hce, hfli, hco, rfl, rfl⟩ :=
               hStepProj hrhs
                 (dataCtorIdx_poly _ fun _ _ => ⟨_, rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩)
@@ -17569,6 +17579,7 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
   have hnd := ps.namesNd
   have kp : KernelPrimContracts world := lw.kprim ps.planNe
   set firsts := Lower.firstPerKey [] altEs
+  change tCaseBigE cx nx rx retR altEs dE st = .ok (res, st') at hcase
   unfold tCaseBigE at hcase
   have hExtract : ∀ {α : Type} {g : BLowerM Lower.Expr} {f : Lower.Expr → BLowerM α}
       {r0 : α} {s' : BState},
