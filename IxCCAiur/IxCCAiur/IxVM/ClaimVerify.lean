@@ -4267,21 +4267,8 @@ def zetaElimAssumedFuel : Nat → Ix.Kernel.Expr .anon → Ix.Kernel.Expr .anon
         | true => instantiate1LiftFO b' (zetaElimAssumedFuel fuel v)
         | false => instantiate1LiftFO b' (.bvar 0)
 
-/-- First-order check whether `e` contains any `.letE` node (explicit 10-ctor match). -/
-def hasLetEFO : Ix.Kernel.Expr .anon → Bool
-  | .letE _ _ _ _ => true
-  | .app f a => hasLetEFO f || hasLetEFO a
-  | .lam t b _ => hasLetEFO t || hasLetEFO b
-  | .forallE t b _ => hasLetEFO t || hasLetEFO b
-  | .proj _ _ x => hasLetEFO x
-  | .fvar _ t => hasLetEFO t
-  | .bvar _ => false
-  | .sort _ => false
-  | .const _ _ => false
-  | .lit _ => false
-
 /-- Finalize a converted assumed expression: if pre-annotated by v5 `BinderBlock`,
-short-circuits in O(1) when `!hasLetProjFO` / `!hasLetEFO` and otherwise zeta-eliminates
+short-circuits in O(1) when `!hasLetFO` and otherwise zeta-eliminates
 syntactically with zero kernel calls; otherwise annotates against `mkFinalEnvAt0 trie₀`
 via `annotateFinal` (`preAnnotated := false`). -/
 def finalizeAssumedExpr (trie₀ : FinalTrie .anon) (r : RootConvRes) :
@@ -5310,8 +5297,8 @@ structure PlanAcc where
   revPlanned : List (ConstantInfo .anon)
 
 /-- Predict the annotated expression that `checkDeclTrieFinal` will store in `FinalTrie`:
-- When `preAnnotated = true`: O(1) zero-allocation return `some e` if `!hasLetProjFO e` or
-  `!hasLetEFO e`, otherwise syntactic `zetaElimAssumedFuel` (zero kernel calls).
+- When `preAnnotated = true`: O(1) zero-allocation return `some e` if `!hasLetFO e`,
+  otherwise syntactic `zetaElimAssumedFuel` (zero kernel calls).
 - When `preAnnotated = false`: calls `annotateFinal` against `mkFinalEnvAt0 planTrie`. -/
 def planAnnotExpr (planTrie : FinalTrie .anon) (preAnnotated : Bool)
     (e : Ix.Kernel.Expr .anon) : Option (Ix.Kernel.Expr .anon) :=

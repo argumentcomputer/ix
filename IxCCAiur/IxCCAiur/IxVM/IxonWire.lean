@@ -4822,6 +4822,15 @@ private def deepShareTable40 : List WExpr :=
 #guard canonicalNatBlob? .nil == none
 #guard canonicalNatBlob? (byteListOfNatList [0, 0]) == none
 #guard canonicalNatBlob? (byteListOfNatList [5, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 1]) == some (2 ^ 16)
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 1]) == some (2 ^ 24)
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 1]) == some (2 ^ 32)
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 0]) == none
+#guard canonicalNatBlob? (byteListOfNatList [255, 255, 255, 255, 255, 255, 255]) ==
+  some (2 ^ 56 - 1)
+#guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 0, 0, 0]) == none
 #guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 0, 0, 0, 1]) == some (2 ^ 56)
 #guard canonicalNatBlob? (byteListOfNatList [0, 0, 0, 0, 0, 0, 0, 0]) == none
 #guard canonicalNatBlob? (byteListOfNatList [1, 0, 0, 0, 0, 0, 0, 0, 1]) == some (1 + 2 ^ 64)
