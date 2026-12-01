@@ -1085,7 +1085,8 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       have hpt1 : ∀ c ∈ rest, (∃ cv₀ caps₀, c = .indInfo cv₀ caps₀) →
           (⟨.indInfo cvA caps :: X'.consts⟩ : Env md).find? (projTableName c.name) = none := by
         intro c hc hi
-        rw [Ix.Kernel.EnvExt.find?_cons_ne (ne_projTableName_of_shape hsh c.name)]
+        rw [Ix.Kernel.EnvExt.find?_cons_ne (c := .indInfo cvA caps)
+          (ne_projTableName_of_shape hsh c.name)]
         exact hpt c (List.mem_cons_of_mem _ hc) hi
       obtain ⟨addedR, henv₂, hmX, hx₂, hct₂⟩ := IndMembersRunJ.weaken hJ hx1 hct1 hfr1 hpt1 hm
       refine ⟨addedR ++ [.indInfo cvA caps], ?_, ?_, ?_, hct₂⟩
@@ -1108,8 +1109,8 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
         split at hfc
         · obtain ⟨rfl, -, -⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj hfc)
           obtain ⟨-, -, -, -, -, -, -, -, hcr, -⟩ := hcv
-          rw [hcvA]
-          exact constsResolve_ext hstep hcr
+          have hty : cvA.type.constsResolve env' = true := by rw [hcvA]; exact hcr
+          exact constsResolve_ext hstep hty
         · exact constsResolve_ext hstep (hct hfc)
       have hneRest : ∀ c ∈ rest, c.name ≠ cvA.name :=
         IndMembersRunJ.ne_of_find?_some hm (Ix.Kernel.Env.find?_cons_self _ env')
@@ -1121,7 +1122,8 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       have hpt1 : ∀ c ∈ rest, (∃ cv₀ caps₀, c = .indInfo cv₀ caps₀) →
           (⟨.ctorInfo cvA nP nF :: X'.consts⟩ : Env md).find? (projTableName c.name) = none := by
         intro c hc hi
-        rw [Ix.Kernel.EnvExt.find?_cons_ne (ne_projTableName_of_shape hsh c.name)]
+        rw [Ix.Kernel.EnvExt.find?_cons_ne (c := .ctorInfo cvA nP nF)
+          (ne_projTableName_of_shape hsh c.name)]
         exact hpt c (List.mem_cons_of_mem _ hc) hi
       obtain ⟨addedR, henv₂, hmX, hx₂, hct₂⟩ := IndMembersRunJ.weaken hJ hx1 hct1 hfr1 hpt1 hm
       refine ⟨addedR ++ [.ctorInfo cvA nP nF], ?_, ?_, ?_, hct₂⟩
