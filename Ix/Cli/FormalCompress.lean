@@ -28,5 +28,15 @@ def normalize (p : Cli.Parsed) (ctx : Context) (wrapper : Ixon.Proof) (layout : 
     { device := options.device, options := options.job } layout
     (Ix.Claim.ser wrapper.claim) wrapper.proof
 
+/-- Like `normalize`, proving the single-shard wrap under compact 8-ary FRI
+(`lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)`), returning
+`(compactRootVk, rawNormalizedProof)`. -/
+def normalizeCompact (p : Cli.Parsed) (ctx : Context) (wrapper : Ixon.Proof) (layout : ByteArray) :
+    IO (ByteArray × ByteArray) := do
+  let options ← hostOptions p
+  FormalProver.normalizeRootCompact ctx.ixvmSystem ctx.aggrSystem
+    { device := options.device, options := options.job } layout
+    (Ix.Claim.ser wrapper.claim) wrapper.proof
+
 end Ix.Cli.FormalCompress
 end

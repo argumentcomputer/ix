@@ -56,10 +56,23 @@ def runNormalize (p : Cli.Parsed) : IO UInt32 := do
     let out := p.positionalArg! "out" |>.as! String
     let ctx ← FormalAggregate.context p
     let layout ← Compression.releaseRootLayout ctx.aggr.key
-    IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout."
-    let root ← FormalCompress.normalize p ctx wrapper layout
+    let envCompactRoot ← match ← IO.getEnv "IX_COMPACT_ROOT" with
+      | none => pure false
+      | some raw =>
+        match raw.trimAscii.toString.toLower with
+        | "" | "0" | "false" | "no" => pure false
+        | "1" | "true" | "yes" => pure true
+        | other => throw <| IO.userError s!"invalid IX_COMPACT_ROOT={other}: expected 0 or 1"
+    let compactRoot := p.hasFlag "compact-root" || envCompactRoot
+    let (rootVk, root) ← if compactRoot then do
+        IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout with compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3)."
+        FormalCompress.normalizeCompact p ctx wrapper layout
+      else do
+        IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout."
+        let root ← FormalCompress.normalize p ctx wrapper layout
+        pure (ctx.aggr.key, root)
     let claim := Ix.Claim.ser wrapper.claim
-    Compression.writeRoot ctx.aggr.key root claim
+    Compression.writeRoot rootVk root claim
       (FormalAggregate.statementBytes ctx.toKeys wrapper.claim) layout out
     IO.println out
     return 0
@@ -94,6 +107,7 @@ def normalizeCmd : Cli.Cmd := `[Cli|
     "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
     "max-ram" : Nat; "RAM budget in GiB for proving the normalized root (default MemTotal less 20%)."
     "gpu-device" : Nat; "Prove the normalized root on this CUDA device (requires a CUDA build)."
+    "compact-root"; "Normalize using compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)) for Endpoint 1 shrinking (also enabled by IX_COMPACT_ROOT=1)."
 
   ARGS:
     proof : String; "Aggregate Ixon.Proof file or content address in the ix store."

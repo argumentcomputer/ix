@@ -414,18 +414,23 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"Plonkish v2 shrunk STARK proof {addr} requires a CheckEnv claim")
       pure (2 : UInt16)
+    | some 3 =>
+      let .checkEnv .. := wrapper.claim
+        | throw (IO.userError s!"Plonkish v3 (Blake3Air) shrunk STARK proof {addr} requires a CheckEnv claim")
+      pure (3 : UInt16)
     | some 1 => pure (1 : UInt16)
     | some v =>
-      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1 or 2)")
+      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1, 2 or 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
-  let banner ← if ver == 2 then
+  let banner ← if ver == 2 || ver == 3 then
       let layout ← Compression.releaseRootLayout vctx.aggr.key
-      StarkShrinker.verifyFixedRootRaw vctx.aggr.key layout wrapper.proof stmtBytes
+      StarkShrinker.verifyFixedRootWithSystemRaw vctx.aggrSystem vctx.aggr.key layout
+        wrapper.proof stmtBytes
     else
       let verifierPath ← verifierArtifactPath p
       let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
