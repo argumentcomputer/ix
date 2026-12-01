@@ -3,6 +3,7 @@ import Aiur.Trace.Parallel
 import Aiur.Optimized.Activation
 import Aiur.Optimized.Physical
 import Aiur.Optimized.Grouping.Plan
+import Aiur.Optimized.Vectorize.Plan
 import Aiur.Optimized.EndToEnd
 import Aiur.Optimized.DegreeBudget
 import Aiur.Optimized.Depth.Basic
@@ -924,11 +925,169 @@ def compileAndReplayParTimedIO [Field F] [DecidableEq F]
     return { program, typechecked := inlined.valid.1, artifact, replays, maxChosenDegree := maxChosenDeg }
   else throw (IO.userError "optimized degree bound failed")
 
+/-! ## Opt-in Certified Horizontal Vectorization Export (Trace Plan v4 & `IXAIURV\0` Sidecar) -/
+
+/-- Trace plan semantics version adding an optional trailing list of certified horizontally
+vectorized ungrouped single chips `list(string(chip_name) nat(lanes))` immediately after
+`list(group)`. Default exports with no vectorized chips continue emitting `planVersion = 3`
+byte-identically. -/
+def planVersionVectorized : Nat := 4
+
+/-- Encode one certified horizontal vectorization entry `(chip_name, lanes)`. -/
+def putVectorizedEntry (name : String) (lanes : Nat) : PutM Unit := do
+  str name
+  nat lanes
+
+/-- Standalone certified horizontal vectorization overlay (`IXAIURV\0`), analogous to
+`exportGroups` (`IXAIURG\0`): pairs with an existing `planVersion = 3` package to enable
+`K`-lane horizontal vectorization on certified ungrouped single chips without altering default
+package bytes. Fails closed unless `vplan.checkValid` and Protocol v6 `u16` width bounds hold. -/
+def exportVectorization [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (vplan : Vectorize.VectorizedPlan source id) : Except String ByteArray := do
+  unless vplan.checkValid do
+    throw "vectorization plan failed executable certificate check (VectorizedPlan.checkValid)"
+  for e in vplan.entries do
+    unless e.lanes * (e.orig.numVars + 2) < 65536 do
+      throw s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit"
+  Ixon.run do
+    raw Artifact.vectorizationMagic
+    nat Artifact.formatVersion
+    list vplan.entries fun e => putVectorizedEntry e.orig.name e.lanes
+
+/-- Serialize a format-v4 trace section carrying certified horizontal vectorization entries
+immediately after `list(group)`. -/
+private def serializeVectorizedTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (original : Execution.Bytecode F) (cfg : Depth.Config)
+    (system : Circuit.System F) {id : String → Except String Nat}
+    (vplan : Vectorize.VectorizedPlan system id)
+    (replays : Option (List (Except String (Replay F))) := none) : Except String ByteArray := do
+  let replaysArr := replays.map List.toArray
+  Ixon.run do
+    nat planVersionVectorized
+    encoding.putModulus modulus
+    nats cfg.limbs
+    withNodesWithEncoding encoding (modulus := some modulus) do
+      listP ((program.functions.zip artifact.layouts).zip original.functions).zipIdx
+          fun (((func, layout), code), index) => do
+        unless func.name == code.name do throw "trace bytecode function order mismatch"
+        let replay ← match replaysArr with
+          | some arr => MonadExcept.ofExcept (arr[index]?.getD (throw "missing trace replay"))
+          | none => MonadExcept.ofExcept (replayFunction program artifact.config func
+              (artifact.entries.contains func.name))
+        putFunctionOf encode artifact.config func replay layout (physical.representative func.name) code
+      listP (system.chips.zip physical.system.chips) fun (chip, source) => do
+        putChip encode chip
+        putDepth cfg source
+      listP vplan.base.groups fun p => putGroup encode p.checked.layout
+    list vplan.entries fun e => putVectorizedEntry e.orig.name e.lanes
+
+/-- Trace section exporter with opt-in certified horizontal vectorization (`K ∈ {2, 4}`).
+* When `vectorize` is non-empty, certifies the explicit `(chipName, lanes)` overlay.
+* Otherwise, when `autoVectorize = some vcfg`, runs `Vectorize.selectVectorizePlan` over
+  ungrouped single chips (enforcing `main_width ≤ 30`, GPU quotient slot cap `< 195`,
+  quotient-degree preservation, and strict FFT reduction).
+* When no chips are vectorized, emits the exact byte-identical `planVersion = 3` trace section.
+* Otherwise, emits `planVersionVectorized = 4` after checking `VectorizedPlan.checkValid`,
+  `Grouping.checkPlanCertificate`, `exportSafetyOk`, and Protocol v6 `u16` width bounds. -/
+def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (original : Execution.Bytecode F) (cfg : Depth.Config) (measures : Depth.Structural.Plan)
+    (bytecode : Execution.Bytecode F)
+    (groups : List (String × List String) := [])
+    (vectorize : List (String × Nat) := [])
+    (autoVectorize : Option Vectorize.VectorizeConfig := none)
+    (rowCounts : String → Option Nat := fun _ => none)
+    (replays : Option (List (Except String (Replay F))) := none) :
+    Except String (ByteArray × List Vectorize.VectorizeDecision) := do
+  let system := Depth.system cfg physical.system
+  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  let callableMap : Std.HashMap String Nat :=
+    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
+      if m.contains nm then m else m.insert nm idx
+  let callableId (name : String) : Nat := callableMap[name]?.getD 0
+  let id := fun name => match callableMap[name]? with
+    | some idx => pure idx
+    | none => throw s!"unknown grouped callable {name}"
+  let mut used : List String := []
+  let mut selected : List (String × List (Circuit.Chip F)) := []
+  for (name, names) in groups do
+    let names := (names.map physical.representative).dedup
+    let chips := system.chips.filter fun c =>
+      names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
+    match chips with
+    | [] => continue
+    | [c] =>
+      if name == c.name || c.sends.length + c.memory.length < 2 then continue
+      used := used ++ [c.name]
+      selected := selected ++ [(name, [c])]
+    | _ =>
+      used := used ++ chips.map (·.name)
+      selected := selected ++ [(name, chips)]
+  let packedOpt ← selected.parMapM fun (name, chips) => do
+    let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
+    match chips with
+    | [c] =>
+      if singletonC2Profitable c res.layout then
+        return some (⟨[c], res⟩ : Grouping.Packed F id)
+      else
+        return none
+    | cs => return some (⟨cs, res⟩ : Grouping.Packed F id)
+  let plan ← Grouping.preparePlan system id (packedOpt.filterMap _root_.id)
+  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
+    throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
+  unless exportSafetyOk program physical cfg measures callableNames system.chips plan do
+    throw (exportSafetyError program physical cfg measures callableNames system.chips plan)
+  let (specs, decisions) :=
+    if !vectorize.isEmpty then
+      (vectorize.map fun (nm, k) => (physical.representative nm, k), [])
+    else
+      match autoVectorize with
+      | some vcfg =>
+          Vectorize.selectVectorizePlan vcfg plan artifact.entries callableId rowCounts
+      | none => ([], [])
+  if specs.isEmpty then
+    let trace ← serializeTraceSection encoding modulus encode program artifact physical
+      original cfg system plan replays
+    return (trace, decisions)
+  else
+    let vplan ← Vectorize.VectorizedPlan.build plan specs
+    unless vplan.checkValid do
+      throw "vectorization plan failed executable certificate check (VectorizedPlan.checkValid)"
+    for e in vplan.entries do
+      unless e.lanes * (e.orig.numVars + 2) < 65536 do
+        throw s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit"
+    let trace ← serializeVectorizedTraceSection encoding modulus encode program artifact physical
+      original cfg system vplan replays
+    return (trace, decisions)
+
+/-- Prepared plan exporter with opt-in certified horizontal chip vectorization. -/
+def exportPreparedPlanWithVectorize [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F) (physical : Physical.Prepared artifact)
+    (exported : Execution.Export F)
+    (groups : List (String × List String) := [])
+    (vectorize : List (String × Nat) := [])
+    (autoVectorize : Option Vectorize.VectorizeConfig := none)
+    (rowCounts : String → Option Nat := fun _ => none)
+    (replays : Option (List (Except String (Replay F))) := none) :
+    Except String (Execution.Export F × ByteArray × List Vectorize.VectorizeDecision) := do
+  let (cfg, measures, bytecode) ← exportBytecode modulus program artifact physical exported replays
+  let (trace, decisions) ← exportTraceSectionWithVectorize encoding modulus encode program artifact
+    physical exported.bytecode cfg measures bytecode groups vectorize autoVectorize rowCounts replays
+  return ({ exported with bytecode }, trace, decisions)
+
 section SelfTests
 
 #guard allDistinctNames ["f", "g", "map0"] == true
 #guard allDistinctNames ["f", "g", "f"] == false
 #guard allDistinctNames ["chipA", "chipB", "chipA"] == false
+#guard planVersion == 3
+#guard planVersionVectorized == 4
+#guard Artifact.vectorizationMagic.size == 8
 
 end SelfTests
 
