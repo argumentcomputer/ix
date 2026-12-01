@@ -171,4 +171,64 @@ theorem MemoDerivation.acyclic_of_steps (graph : MemoDerivation system rom messa
   rintro u v ⟨j, rfl⟩
   exact step u j
 
+private theorem transGen_of_reflTransGen_single {α : Type} {r : α → α → Prop} {a b c : α}
+    (path : Relation.ReflTransGen r a b) (step : r b c) : Relation.TransGen r a c := by
+  revert c step
+  induction path with
+  | refl => intro _ step; exact .single step
+  | tail _ edge ih => intro _ step; exact .tail (ih _ edge) step
+
+/-- An acyclic memoized graph supplies a finite derivation of its root claim whose
+height is at most the number of dynamic row nodes in the graph. -/
+theorem MemoDerivation.derives_bounded_of_acyclic (graph : MemoDerivation system rom message)
+    (acyclic : graph.Acyclic) : DerivesBounded system rom graph.rows.card message := by
+  classical
+  let desc (i : Fin graph.size) : Finset (Fin graph.size) :=
+    graph.rows.filter fun u => Relation.ReflTransGen graph.Dependency u i
+  have nodeBound : ∀ i : Fin graph.size,
+      DerivesBounded system rom (desc i).card (graph.node i).conclusion := by
+    intro i
+    induction i using acyclic.wellFounded.induction with
+    | h i ih =>
+        cases rule : graph.node i with
+        | table _ member =>
+            exact ⟨.table member, Nat.zero_le _⟩
+        | node chip row lookup valid =>
+            have hiRows : i ∈ graph.rows := by
+              simp [MemoDerivation.rows, rule, RuleInstance.isNode]
+            have hiDesc : i ∈ desc i := Finset.mem_filter.mpr ⟨hiRows, .refl⟩
+            have hiPos : 0 < (desc i).card := Finset.card_pos.mpr ⟨i, hiDesc⟩
+            have premises : ∀ premise ∈ chip.premises row,
+                DerivesBounded system rom ((desc i).card - 1) premise := by
+              intro premise member
+              have member' : premise ∈ (graph.node i).premises := by
+                rw [rule]
+                exact member
+              obtain ⟨j, bounded, same⟩ := List.mem_iff_getElem.mp member'
+              let c := graph.target i ⟨j, bounded⟩
+              have edge : graph.Dependency c i := ⟨⟨j, bounded⟩, rfl⟩
+              have hsub : desc c ⊆ desc i := by
+                intro u hu
+                obtain ⟨huRows, huPath⟩ := Finset.mem_filter.mp hu
+                exact Finset.mem_filter.mpr ⟨huRows, huPath.tail edge⟩
+              have hnot : i ∉ desc c := by
+                intro hmem
+                exact acyclic i (transGen_of_reflTransGen_single (Finset.mem_filter.mp hmem).2 edge)
+              have hsubErase : desc c ⊆ (desc i).erase i := by
+                intro u hu
+                refine Finset.mem_erase.mpr ⟨?_, hsub hu⟩
+                intro heq
+                subst heq
+                exact hnot hu
+              have hleErase : (desc c).card ≤ (desc i).card - 1 := by
+                simpa [Finset.card_erase_of_mem hiDesc] using Finset.card_le_card hsubErase
+              have child := (ih c edge).mono hleErase
+              have hclaim : (graph.node c).conclusion = premise :=
+                (graph.target_claim i ⟨j, bounded⟩).trans same
+              rwa [hclaim] at child
+            obtain ⟨children, hchildren⟩ := derivations_bounded_iff.mpr premises
+            exact ⟨.node chip row lookup valid children, by simp only [Derivation.height]; omega⟩
+  rw [← graph.root_claim]
+  exact (nodeBound graph.root).mono (Finset.card_filter_le _ _)
+
 end Aiur.Circuit

@@ -69,6 +69,62 @@ mutual
     | .cons head tail => head.rows ++ tail.rows
 end
 
+mutual
+  /-- Longest chain of dynamic chip rules along any root-to-leaf path. Fixed table claims have height `0`. -/
+  def Derivation.height [Field F] [DecidableEq F] {system : System F} {message : Message F} :
+      Derivation system rom message → Nat
+    | .node _ _ _ _ children => children.height + 1
+    | .table _ => 0
+
+  /-- Maximum derivation height across a premise forest. -/
+  def Derivations.height [Field F] [DecidableEq F] {system : System F} {messages : List (Message F)} :
+      Derivations system rom messages → Nat
+    | .nil => 0
+    | .cons head tail => max head.height tail.height
+end
+
+/-- Bounded-height derivability: a closed derivation tree whose height is at most `bound`. -/
+def DerivesBounded [Field F] [DecidableEq F] (system : System F) (rom : WireROM F)
+    (bound : Nat) (message : Message F) : Prop :=
+  ∃ tree : Derivation system rom message, tree.height ≤ bound
+
+theorem DerivesBounded.toDerives [Field F] [DecidableEq F] {system : System F}
+    {bound : Nat} {message : Message F}
+    (derived : DerivesBounded system rom bound message) : Derives system rom message :=
+  let ⟨tree, _⟩ := derived
+  ⟨tree⟩
+
+theorem DerivesBounded.mono [Field F] [DecidableEq F] {system : System F}
+    {b₁ b₂ : Nat} {message : Message F} (hle : b₁ ≤ b₂)
+    (derived : DerivesBounded system rom b₁ message) : DerivesBounded system rom b₂ message :=
+  let ⟨tree, htree⟩ := derived
+  ⟨tree, htree.trans hle⟩
+
+/-- Assemble a bounded-height forest from bounded-height proofs of every premise. -/
+theorem derivations_bounded_iff [Field F] [DecidableEq F] {system : System F}
+    {messages : List (Message F)} {bound : Nat} :
+    (∃ children : Derivations system rom messages, children.height ≤ bound) ↔
+      ∀ message ∈ messages, DerivesBounded system rom bound message := by
+  induction messages with
+  | nil =>
+      constructor
+      · intros; contradiction
+      · intro _; exact ⟨.nil, Nat.zero_le _⟩
+  | cons message messages ih =>
+      constructor
+      · rintro ⟨children, hbound⟩
+        cases children with
+        | cons head tail =>
+            simp only [Derivations.height, Nat.max_le] at hbound
+            intro next member
+            rcases List.mem_cons.mp member with same | member
+            · subst next; exact ⟨head, hbound.1⟩
+            · exact ih.mp ⟨tail, hbound.2⟩ next member
+      · intro premises
+        obtain ⟨head, hhead⟩ := premises message (by simp)
+        obtain ⟨tail, htail⟩ := ih.mpr (fun next member => premises next (by simp [member]))
+        exact ⟨.cons head tail, Nat.max_le.mpr ⟨hhead, htail⟩⟩
+
 theorem Derivation.rows_ne_nil [Field F] [DecidableEq F] {system : System F}
     {message : Message F} (derivation : Derivation system rom message)
     (dynamic : ¬ system.MapClaim message) : derivation.rows ≠ [] := by

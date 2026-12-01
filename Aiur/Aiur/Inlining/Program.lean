@@ -926,4 +926,92 @@ theorem Prepared.entry_iff (q : Prepared p names entries) (selected : name ∈ e
     Aiur.EvalFn p name args [] result heap ↔ Aiur.EvalFn q.program name args [] result heap :=
   ⟨q.complete (q.valid.2.2 name selected).1,q.entry_sound selected⟩
 
+omit [Field F] in
+/-- Maximum inline expansion depth across all functions of `p` in this inlining certificate. -/
+def Prepared.maxExpandDepth (q : Prepared p names entries) : Nat :=
+  maxNatList (p.functions.map fun f => (q.bodies.body f.name).expandDepth)
+
+omit [Field F] in
+theorem Prepared.expandDepth_le (q : Prepared p names entries)
+    {f : Aiur.Function F} (hf : f ∈ p.functions) :
+    (q.bodies.body f.name).expandDepth ≤ q.maxExpandDepth :=
+  le_maxNatList (List.mem_map.mpr ⟨f, hf, rfl⟩)
+
+omit [Field F] in
+theorem Prepared.maxExpandDepth_eq_zero_of_nil (q : Prepared p [] entries) :
+    q.maxExpandDepth = 0 := by
+  apply maxNatList_eq_zero
+  intro d hd
+  obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hd
+  exact Tree.expandDepth_eq_zero_of_safe_nil _ (q.valid.2.1 f hf).2.1
+
+theorem Prepared.prepare_sound_bounded (q : Prepared p names entries) {calls : Generic.CallRelation F}
+    (k : Nat)
+    (closed : ∀ n args b v a, calls n args b v a → Aiur.EvalFn q.program n args b v a)
+    (reflect : ∀ n args b v a, calls n args b v a → b.Good q.program.enums →
+      (∀ arg ∈ args, arg.Good q.program.enums) → OpenCore.CoreCallBound p k n args b v a)
+    (prepared : prepareCall q.program name args = .ok (locals, expr))
+    (evaluated : OpenCore.EvalExpr (.ofProgram q.program) calls locals expr before result after)
+    (heapGood : before.Good q.program.enums) (argsGood : ∀ arg ∈ args, arg.Good q.program.enums) :
+    OpenCore.CoreEvalFnN p (k + q.maxExpandDepth) name args before result after := by
+  rcases q.backward prepared with ⟨f, found, types, formed, rfl, rfl⟩ | ⟨v, prep, rfl, rfl⟩
+  · have hfMem : f ∈ p.functions := List.mem_of_find?_eq_some found
+    have cert := q.valid.2.1 f hfMem
+    have localsGood : Environment.Good q.program.enums ((f.params.map Prod.fst).zip args) :=
+      fun binding member => argsGood binding.2 (List.of_mem_zip member).2
+    have body := soundExpr_bounded (p := p) (q := q.program) k rfl q.valid.1 closed reflect
+      (q.bodies.body f.name) _ _ _ _ cert.2.1
+      (by rw [parameterTypes f.params args types]; exact cert.2.2.1) evaluated heapGood localsGood
+    rw [cert.1] at body
+    have body' : OpenCore.EvalExpr (.ofProgram p) (OpenCore.CoreCallBound p (k + q.maxExpandDepth))
+        ((f.params.map Prod.fst).zip args) f.body before result after :=
+      body.mapCalls (fun _ _ _ _ _ h =>
+        OpenCore.CoreCallBound.mono (Nat.add_le_add_left (q.expandDepth_le hfMem) k) h)
+    have hprep : (Engine.World.ofProgram p).prepare name args =
+        .ok ((f.params.map Prod.fst).zip args, f.body) :=
+      prepareCall_of_types found types formed
+    cases hk : k + q.maxExpandDepth with
+    | zero =>
+        rw [hk] at body'
+        exact ⟨_, _, hprep, body'⟩
+    | succ _ =>
+        rw [hk] at body'
+        exact ⟨_, _, hprep, body'⟩
+  · obtain ⟨rfl, rfl⟩ := Aiur.EvalExpr.constant_result v (evaluated.toProgram closed)
+    have h0 : OpenCore.CoreEvalFnN p 0 name args after v.toValue after :=
+      ⟨[], v.toExpr, prep, OpenCore.constant_evaluates v⟩
+    exact h0.mono (Nat.zero_le _)
+
+theorem Prepared.sound_bounded (q : Prepared p names entries) :
+    ∀ {d name args before result after},
+      OpenCore.CoreEvalFnN q.program d name args before result after →
+      before.Good q.program.enums → (∀ arg ∈ args, arg.Good q.program.enums) →
+      OpenCore.CoreEvalFnN p (d * (q.maxExpandDepth + 1) + q.maxExpandDepth)
+        name args before result after
+  | 0, _, _, _, _, _, ⟨_, _, prep, body⟩, hg, ag => by
+      simpa using q.prepare_sound_bounded 0
+        (fun _ _ _ _ _ h => False.elim h)
+        (fun _ _ _ _ _ h _ _ => False.elim h)
+        prep body hg ag
+  | d + 1, _, _, _, _, _, ⟨_, _, prep, body⟩, hg, ag => by
+      have hstep := q.prepare_sound_bounded (d * (q.maxExpandDepth + 1) + q.maxExpandDepth + 1)
+        (fun _ _ _ _ _ h => Engine.core_iff.mp h.toEngineEvalFn)
+        (fun _ _ _ _ _ h hb ha => q.sound_bounded h hb ha)
+        prep body hg ag
+      have heq : d * (q.maxExpandDepth + 1) + q.maxExpandDepth + 1 + q.maxExpandDepth =
+          (d + 1) * (q.maxExpandDepth + 1) + q.maxExpandDepth := by
+        rw [Nat.succ_mul]
+        omega
+      rwa [heq] at hstep
+
+theorem Prepared.entry_sound_bounded (q : Prepared p names entries) (selected : name ∈ entries)
+    {d : Nat} (evaluated : OpenCore.CoreEvalFnN q.program d name args [] result heap) :
+    OpenCore.CoreEvalFnN p (d * (q.maxExpandDepth + 1) + q.maxExpandDepth)
+      name args [] result heap := by
+  have entry := (q.valid.2.2 name selected).2
+  have full := Engine.core_iff.mp evaluated.toEngineEvalFn
+  exact q.sound_bounded evaluated (by simp [Heap.Good]) (fun arg member =>
+    ⟨(full.publicArguments entry arg member).2,
+      Value.pointerNames_of_free (full.public_pointerFree entry arg member)⟩)
+
 end Aiur.Inlining

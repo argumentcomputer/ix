@@ -2841,62 +2841,103 @@ def natCoreRepsOk (P : Program) (cert : ShapeCert) : Bool :=
     (fd.params.map Prod.fst).all (fun p => isNatCoreRep (repOf P cert feat (fsh.var p))) &&
     codeNatCoreReps P cert feat fsh fd.body
 
-/-- **Checkable predicate for the certified typed `Nat`/enum/data/obj core fragment.**
-Satisfied by every K1 benchmark (`fib`, `sum-loop`, `ackermann`, `tak`, `gcd`,
-`collatz`, `prime-count`, `even-odd`, `sfib`) and `P2Test.entry` under
-`TypedRep.inferCheckedShapes`. -/
-def natCoreProgram (P : Program) (cert : ShapeCert) : Bool :=
+/-- **Checkable predicate for the certified typed `Nat`/enum/data/obj core fragment**
+(without the flat `Nat`-only export-parameter requirement `exportParamsOk`, so structured
+entrypoints share the full internal-function backward simulation). -/
+def coreProgram (P : Program) (cert : ShapeCert) : Bool :=
   Fir.Shape.check P cert &&
-  exportParamsOk P cert &&
   paramsNodup P &&
   natPinsDistinct P &&
   noWordPrims P &&
   !(scanFeatures P).usesW32 &&
   natCoreRepsOk P cert
 
-/-! ### Projections from `natCoreProgram` -/
+/-- **Checkable predicate for the certified typed `Nat`/enum/data/obj core fragment
+with flat `Nat` export parameters.**
+Satisfied by every K1 benchmark (`fib`, `sum-loop`, `ackermann`, `tak`, `gcd`,
+`collatz`, `prime-count`, `even-odd`, `sfib`) and `P2Test.entry` under
+`TypedRep.inferCheckedShapes`. -/
+def natCoreProgram (P : Program) (cert : ShapeCert) : Bool :=
+  coreProgram P cert &&
+  exportParamsOk P cert
+
+/-! ### Projections from `coreProgram` and `natCoreProgram` -/
+
+theorem coreProgram_checked {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) : Checked P cert := by
+  simp only [coreProgram, Bool.and_eq_true] at h
+  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1
+
+theorem coreProgram_paramsNodup {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) : paramsNodup P = true := by
+  simp only [coreProgram, Bool.and_eq_true] at h
+  exact h.1.1.1.1.2
+
+theorem coreProgram_natPinsDistinct {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) : natPinsDistinct P = true := by
+  simp only [coreProgram, Bool.and_eq_true] at h
+  exact h.1.1.1.2
+
+theorem coreProgram_noWordPrims {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) : noWordPrims P = true := by
+  simp only [coreProgram, Bool.and_eq_true] at h
+  exact h.1.1.2
+
+theorem coreProgram_not_usesW32 {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) : (scanFeatures P).usesW32 = false := by
+  simp only [coreProgram, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h.1.2
+
+theorem coreProgram_natCoreRepsOk {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) : natCoreRepsOk P cert = true := by
+  simp only [coreProgram, Bool.and_eq_true] at h
+  exact h.2
+
+theorem coreProgram_datasNatCoreReps {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) :
+    datasNatCoreReps P cert (scanFeatures P) = true := by
+  have hr := coreProgram_natCoreRepsOk h
+  simp only [natCoreRepsOk, Bool.and_eq_true] at hr
+  exact hr.1
+
+theorem natCoreProgram_coreProgram {P : Program} {cert : ShapeCert}
+    (h : natCoreProgram P cert = true) : coreProgram P cert = true := by
+  simp only [natCoreProgram, Bool.and_eq_true] at h
+  exact h.1
 
 theorem natCoreProgram_checked {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) : Checked P cert := by
-  simp only [natCoreProgram, Bool.and_eq_true] at h
-  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1.1
+    (h : natCoreProgram P cert = true) : Checked P cert :=
+  coreProgram_checked (natCoreProgram_coreProgram h)
 
 theorem natCoreProgram_exportParamsOk {P : Program} {cert : ShapeCert}
     (h : natCoreProgram P cert = true) : exportParamsOk P cert = true := by
   simp only [natCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.1.1.2
+  exact h.2
 
 theorem natCoreProgram_paramsNodup {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) : paramsNodup P = true := by
-  simp only [natCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.1.2
+    (h : natCoreProgram P cert = true) : paramsNodup P = true :=
+  coreProgram_paramsNodup (natCoreProgram_coreProgram h)
 
 theorem natCoreProgram_natPinsDistinct {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) : natPinsDistinct P = true := by
-  simp only [natCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.2
+    (h : natCoreProgram P cert = true) : natPinsDistinct P = true :=
+  coreProgram_natPinsDistinct (natCoreProgram_coreProgram h)
 
 theorem natCoreProgram_noWordPrims {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) : noWordPrims P = true := by
-  simp only [natCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.2
+    (h : natCoreProgram P cert = true) : noWordPrims P = true :=
+  coreProgram_noWordPrims (natCoreProgram_coreProgram h)
 
 theorem natCoreProgram_not_usesW32 {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) : (scanFeatures P).usesW32 = false := by
-  simp only [natCoreProgram, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1.2
+    (h : natCoreProgram P cert = true) : (scanFeatures P).usesW32 = false :=
+  coreProgram_not_usesW32 (natCoreProgram_coreProgram h)
 
 theorem natCoreProgram_natCoreRepsOk {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) : natCoreRepsOk P cert = true := by
-  simp only [natCoreProgram, Bool.and_eq_true] at h
-  exact h.2
+    (h : natCoreProgram P cert = true) : natCoreRepsOk P cert = true :=
+  coreProgram_natCoreRepsOk (natCoreProgram_coreProgram h)
 
 theorem natCoreProgram_datasNatCoreReps {P : Program} {cert : ShapeCert}
     (h : natCoreProgram P cert = true) :
-    datasNatCoreReps P cert (scanFeatures P) = true := by
-  have hr := natCoreProgram_natCoreRepsOk h
-  simp only [natCoreRepsOk, Bool.and_eq_true] at hr
-  exact hr.1
+    datasNatCoreReps P cert (scanFeatures P) = true :=
+  coreProgram_datasNatCoreReps (natCoreProgram_coreProgram h)
 
 theorem datasNatCoreReps_field {P : Program} {cert : ShapeCert} {feat : Features}
     (h : datasNatCoreReps P cert feat = true) {d : Nat} {D : DataDecl CtorKey}
@@ -2913,8 +2954,8 @@ theorem funList_mem_of_fun? {P : Program} {f : FunId} {fd : Fun}
   simp only [Fir.Program.funList, List.mem_filterMap, List.mem_range]
   exact ⟨f, hsz, by simp [hfun]⟩
 
-theorem natCoreProgram_funInfo {P : Program} {cert : ShapeCert}
-    (h : natCoreProgram P cert = true) {f : FunId} {fd : Fun}
+theorem coreProgram_funInfo {P : Program} {cert : ShapeCert}
+    (h : coreProgram P cert = true) {f : FunId} {fd : Fun}
     (hfun : P.fun? f = some fd) (hsz : f < P.size) :
     (fd.params.map Prod.fst).Nodup ∧
     codeParamsNodup fd.body = true ∧
@@ -2924,15 +2965,27 @@ theorem natCoreProgram_funInfo {P : Program} {cert : ShapeCert}
       isNatCoreRep (repOf P cert (scanFeatures P) ((cert.fn f).var p)) = true) ∧
     codeNatCoreReps P cert (scanFeatures P) (cert.fn f) fd.body = true := by
   have hmem := funList_mem_of_fun? hfun hsz
-  have hpn := List.all_eq_true.mp (natCoreProgram_paramsNodup h) (f, fd) hmem
+  have hpn := List.all_eq_true.mp (coreProgram_paramsNodup h) (f, fd) hmem
   simp only [Bool.and_eq_true] at hpn
-  have hnw := List.all_eq_true.mp (natCoreProgram_noWordPrims h) (f, fd) hmem
-  have hr := natCoreProgram_natCoreRepsOk h
+  have hnw := List.all_eq_true.mp (coreProgram_noWordPrims h) (f, fd) hmem
+  have hr := coreProgram_natCoreRepsOk h
   simp only [natCoreRepsOk, Bool.and_eq_true] at hr
   have hfr := List.all_eq_true.mp hr.2 (f, fd) hmem
   simp only [Bool.and_eq_true] at hfr
   exact ⟨(Lower.allDistinct_iff_nodup _).mp hpn.1, hpn.2, hnw,
     hfr.1.1, fun p hp => List.all_eq_true.mp hfr.1.2 p hp, hfr.2⟩
+
+theorem natCoreProgram_funInfo {P : Program} {cert : ShapeCert}
+    (h : natCoreProgram P cert = true) {f : FunId} {fd : Fun}
+    (hfun : P.fun? f = some fd) (hsz : f < P.size) :
+    (fd.params.map Prod.fst).Nodup ∧
+    codeParamsNodup fd.body = true ∧
+    codeNoWordPrims fd.body = true ∧
+    isNatCoreRep (repOf P cert (scanFeatures P) (cert.fn f).ret) = true ∧
+    (∀ p ∈ fd.params.map Prod.fst,
+      isNatCoreRep (repOf P cert (scanFeatures P) ((cert.fn f).var p)) = true) ∧
+    codeNatCoreReps P cert (scanFeatures P) (cert.fn f) fd.body = true :=
+  coreProgram_funInfo (natCoreProgram_coreProgram h) hfun hsz
 
 theorem natCoreProgram_exportParam_le {P : Program} {cert : ShapeCert}
     (h : natCoreProgram P cert = true) {i : Nat} {f : FunId} {fd : Fun}
@@ -5070,12 +5123,17 @@ def FunCoreRepsOk (cx : TCx) : Prop :=
     isNatCoreRep (cx.rep (cx.funShapes f).ret) = true ∧
     ∀ p ∈ fd.params.map Prod.fst, isNatCoreRep (cx.rep ((cx.funShapes f).var p)) = true
 
-theorem funCoreRepsOk_of_natCoreProgram {P : Program} {cert : ShapeCert}
-    {sched : CircuitSchedule} (h : natCoreProgram P cert = true) :
+theorem funCoreRepsOk_of_coreProgram {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} (h : coreProgram P cert = true) :
     FunCoreRepsOk { P, cert, feat := scanFeatures P, sched } := by
   intro f fd hfun hsz
-  obtain ⟨_, _, _, hret, hparams, _⟩ := natCoreProgram_funInfo h hfun hsz
+  obtain ⟨_, _, _, hret, hparams, _⟩ := coreProgram_funInfo h hfun hsz
   exact ⟨hret, hparams⟩
+
+theorem funCoreRepsOk_of_natCoreProgram {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} (h : natCoreProgram P cert = true) :
+    FunCoreRepsOk { P, cert, feat := scanFeatures P, sched } :=
+  funCoreRepsOk_of_coreProgram (natCoreProgram_coreProgram h)
 
 theorem tRhsE_spec {cx : TCx} {vm : TVarMap} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
     {r : Rhs} {target : Rep} {st st' : TState} {e : Lower.Expr} {off? : Option (String × Nat)}
@@ -6419,7 +6477,7 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun}
         [] [] initOffs [] fd.body stBodyIn = .ok (body, stBodyOut) ∧
       DemandLe stBodyOut.demand st'.demand ∧
       fns = tFunBuildFns cx fid fd ptrEqWrap? pns paramReps retR body stBodyOut.lifted ∧
-      (natCoreProgram cx.P cx.cert = true → cx.feat = scanFeatures cx.P →
+      (coreProgram cx.P cx.cert = true → cx.feat = scanFeatures cx.P →
         cx.P.fun? fid = some fd → fid < cx.P.size →
         isCleanNoU32 body = true ∧ ∀ g ∈ stBodyOut.lifted, isCleanNoU32 g.body = true) := by
   unfold tFunE at h
@@ -6484,12 +6542,12 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun}
            hlePre.demand.trans hleCode.demand⟩,
           { s2 with nextLocal := st.nextLocal + fd.params.length, lifted := [] },
           stOut, body, rfl, rfl, hlePre.demand, hcode, DemandLe.refl _, hfnsEq.symm, ?_⟩
-  intro hnc hfeat hfun hsz
-  obtain ⟨_, _, hnw, hretCore, hparamCore, hcodeCore⟩ := natCoreProgram_funInfo hnc hfun hsz
-  have hdatas := natCoreProgram_datasNatCoreReps hnc
+  intro hcore hfeat hfun hsz
+  obtain ⟨_, _, hnw, hretCore, hparamCore, hcodeCore⟩ := coreProgram_funInfo hcore hfun hsz
+  have hdatas := coreProgram_datasNatCoreReps hcore
   have hfc : FunCoreRepsOk cx := by
     intro f' fd' hfun' hsz'
-    obtain ⟨_, _, _, hr, hp, _⟩ := natCoreProgram_funInfo hnc hfun' hsz'
+    obtain ⟨_, _, _, hr, hp, _⟩ := coreProgram_funInfo hcore hfun' hsz'
     simp only [TCx.rep, TCx.funShapes, hfeat]; exact ⟨hr, hp⟩
   have hvmCore : ∀ p ∈ bindTVm [] (fd.params.map Prod.fst)
       (((List.range fd.params.length).map fun i => localName (st.nextLocal + i)).zip
@@ -6657,7 +6715,7 @@ and certified `ptrEq` wrapper splitting). -/
 theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     {world : World F} (lw : TypedLoweredWorld P cert sched lp world)
-    (hnc : natCoreProgram P cert = true)
+    (hcore : coreProgram P cert = true)
     {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size) :
     let feat := scanFeatures P
     let ptrEqPlan := discoverPtrEqPlan P cert feat sched
@@ -6700,7 +6758,7 @@ theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
     (fun (p : Nat × FunId) _ _ _ _ he => (tEntryE_spec he).1) hen
   obtain ⟨fns, st1, st2, hfnsMem, hfunE, _, hle2Funs⟩ := hallFuns (f, fd) hmemFL
   obtain ⟨_, stIn, stOut, body, hnl, hlf, _, hcode, hdOut2, hfnsEq, hclean⟩ := tFunE_spec hfunE
-  obtain ⟨hbodyClean, hliftClean⟩ := hclean hnc rfl hfun hsz
+  obtain ⟨hbodyClean, hliftClean⟩ := hclean hcore rfl hfun hsz
   have hdemLp : DemandLe stOut.demand lp.demand := by
     rw [hdem]
     exact (hdOut2.trans hle2Funs.demand).trans hleEnt.demand
@@ -8030,6 +8088,85 @@ theorem evalCapArgs_of_capAgree {localsDef localsCur : Environment F Nat} :
   | [], _ :: _, _, h => False.elim h
   | _ :: _, [], _, h => False.elim h
 
+/-- Optional Fir clock budget for backward simulation:
+- `none`: unbounded (`True`), matching the unconstrained `∃ k` simulation.
+- `some slack`: `k ≤ bound + slack` (`slack = 0` gives exact `k ≤ bound` for the
+  `ptrEq`-free core; `slack = B` gives `k ≤ bound + B` when every `ptrEq` short-circuit
+  finishes within clock `B`). -/
+def ClockBound (oB : Option Nat) (bound k : Nat) : Prop :=
+  match oB with
+  | none => True
+  | some slack => k ≤ bound + slack
+
+theorem ClockBound.zero {oB : Option Nat} {bound : Nat} : ClockBound oB bound 0 := by
+  cases oB <;> simp [ClockBound]
+
+theorem ClockBound.mono_bound {oB : Option Nat} {d₁ d₂ k : Nat} (hle : d₁ ≤ d₂)
+    (hk : ClockBound oB d₁ k) : ClockBound oB d₂ k := by
+  cases oB with
+  | none => trivial
+  | some _ => simp only [ClockBound] at hk ⊢; omega
+
+theorem ClockBound.max {oB : Option Nat} {d k₁ k₂ : Nat}
+    (h1 : ClockBound oB d k₁) (h2 : ClockBound oB d k₂) :
+    ClockBound oB d (max k₁ k₂) := by
+  cases oB with
+  | none => trivial
+  | some _ => simp only [ClockBound] at h1 h2 ⊢; omega
+
+theorem ClockBound.succ {oB : Option Nat} {d k : Nat} (hk : ClockBound oB d k) :
+    ClockBound oB (d + 1) (k + 1) := by
+  cases oB with
+  | none => trivial
+  | some _ => simp only [ClockBound] at hk ⊢; omega
+
+theorem ClockBound.succ_of_lt {oB : Option Nat} {d' d k : Nat} (hlt : d' < d)
+    (hk : ClockBound oB d' k) : ClockBound oB d (k + 1) :=
+  (hk.succ).mono_bound hlt
+
+theorem ClockBound.of_le_slack {B d k : Nat} (hk : k ≤ B) :
+    ClockBound (some B) d k := by
+  simp only [ClockBound]; omega
+
+/-- Optional clock budget for certified `ptrEq` reflexivity short-circuits over values live
+on heap `H`:
+- `none`: unconstrained (`True`), used by the unbounded backward simulation.
+- `some B`: every wrapped candidate `w` finishes its reflexivity call `Fir.evalCall P k w.fid`
+  within clock `B` on every key-equivalent pair `(v₁, v₂)` related by `TVR` on `H`.
+Vacuously holds with `B = 0` whenever `(discoverPtrEqPlan P cert (scanFeatures P) sched).wraps = []`. -/
+def PtrEqClockBudget (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (H : Heap F) (oB : Option Nat) : Prop :=
+  match oB with
+  | none => True
+  | some B =>
+    let feat := scanFeatures P
+    let plan := discoverPtrEqPlan P cert feat sched
+    ∀ w ∈ plan.wraps, ∀ pfxVals v₁ v₂ w₁ w₂,
+      pfxVals.length = w.prefixLen →
+      TVR P cert feat H (.data w.dataId) v₁ w₁ →
+      TVR P cert feat H (.data w.dataId) v₂ w₂ →
+      Fir.Shape.ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]) →
+      FirValKeyEq v₁ v₂ →
+      ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+        ci.key = w.trueCtor
+
+theorem ptrEqClockBudget_none (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (H : Heap F) : PtrEqClockBudget P cert sched H none := trivial
+
+theorem ptrEqClockBudget_of_wraps_nil {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    (H : Heap F) (hwraps : (discoverPtrEqPlan P cert (scanFeatures P) sched).wraps = []) :
+    PtrEqClockBudget P cert sched H (some 0) := by
+  intro w hw
+  simp [hwraps] at hw
+
+theorem ptrEqClockBudget_mono {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {H : Heap F} {B₁ B₂ : Nat} (hle : B₁ ≤ B₂)
+    (h : PtrEqClockBudget P cert sched H (some B₁)) :
+    PtrEqClockBudget P cert sched H (some B₂) := by
+  intro w hw pfxVals v₁ v₂ w₁ w₂ hpfx h1 h2 hvs heq
+  obtain ⟨k, ci, hk, hcall, hkey⟩ := h w hw pfxVals v₁ v₂ w₁ w₂ hpfx h1 h2 hvs heq
+  exact ⟨k, ci, hk.trans hle, hcall, hkey⟩
+
 end TypedEnvsOnly
 
 section TypedEnvsDec
@@ -8037,10 +8174,11 @@ section TypedEnvsDec
 variable {F : Type} [Field F] [DecidableEq F]
 
 /-- Depth-indexed typed join-point stack relation. -/
-inductive TJEnvRel (P : Program) (cert : ShapeCert) (feat : Features) (world : World F) :
+inductive TJEnvRel (P : Program) (cert : ShapeCert) (feat : Features) (world : World F)
+    (H : Heap F) (oB : Option Nat) :
     Nat → Heap F → FunShapes → List TJEntry → List Fir.JEntry → Environment F Nat → Prop where
   | nil {d : Nat} {h : Heap F} {fsh : FunShapes} {locals : Environment F Nat} :
-      TJEnvRel P cert feat world d h fsh [] [] locals
+      TJEnvRel P cert feat world H oB d h fsh [] [] locals
   | cons {d : Nat} {h : Heap F} {fsh : FunShapes} {ji : TJEntry} {jrest : List TJEntry}
       {je : Fir.JEntry} {Jrest : List Fir.JEntry} {locals localsDef : Environment F Nat}
       (idEq : ji.id = je.id)
@@ -8051,20 +8189,23 @@ inductive TJEnvRel (P : Program) (cert : ShapeCert) (feat : Features) (world : W
       (capAgree : CapAgree (ji.capVars.map Prod.fst) localsDef locals)
       (sound : ∀ d' < d, ∀ h1, Heap.Extends h h1 →
         ∀ capWs vs ws r h2,
+          Heap.Extends h2 H →
           EvalCapArgs localsDef (ji.capVars.map Prod.fst) capWs →
           TVRs P cert feat h1 ji.paramReps vs ws →
           Fir.Shape.ValsOk cert dummyEnc (fsh.join je.id) vs →
           EvalFnN world d' (qualified ji.fnName) (capWs ++ ws) h1 r h2 →
-          ∃ k v, Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
+          ∃ k v, ClockBound oB d' k ∧
+            Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
             TVR P cert feat h2 (repOf P cert feat fsh.ret) v r)
-      (tail : TJEnvRel P cert feat world d h fsh jrest Jrest locals) :
-      TJEnvRel P cert feat world d h fsh (ji :: jrest) (je :: Jrest) locals
+      (tail : TJEnvRel P cert feat world H oB d h fsh jrest Jrest locals) :
+      TJEnvRel P cert feat world H oB d h fsh (ji :: jrest) (je :: Jrest) locals
 
 theorem TJEnvRel.extend {P : Program} {cert : ShapeCert} {feat : Features} {world : World F}
+    {H : Heap F} {oB : Option Nat}
     {d : Nat} {h h' : Heap F} (ext : Heap.Extends h h')
     {fsh : FunShapes} {jenv : List TJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
-    (hr : TJEnvRel P cert feat world d h fsh jenv J locals) :
-    TJEnvRel P cert feat world d h' fsh jenv J locals := by
+    (hr : TJEnvRel P cert feat world H oB d h fsh jenv J locals) :
+    TJEnvRel P cert feat world H oB d h' fsh jenv J locals := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk rEq retEq ca snd _ ih =>
@@ -8072,11 +8213,12 @@ theorem TJEnvRel.extend {P : Program} {cert : ShapeCert} {feat : Features} {worl
       (fun d' hd' h1 ext1 => snd d' hd' h1 (ext.trans ext1)) ih
 
 theorem TJEnvRel.mono_depth {P : Program} {cert : ShapeCert} {feat : Features} {world : World F}
+    {H : Heap F} {oB : Option Nat}
     {d₁ d₂ : Nat} (hle : d₁ ≤ d₂)
     {h : Heap F} {fsh : FunShapes} {jenv : List TJEntry} {J : List Fir.JEntry}
     {locals : Environment F Nat}
-    (hr : TJEnvRel P cert feat world d₂ h fsh jenv J locals) :
-    TJEnvRel P cert feat world d₁ h fsh jenv J locals := by
+    (hr : TJEnvRel P cert feat world H oB d₂ h fsh jenv J locals) :
+    TJEnvRel P cert feat world H oB d₁ h fsh jenv J locals := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk rEq retEq ca snd _ ih =>
@@ -8084,11 +8226,12 @@ theorem TJEnvRel.mono_depth {P : Program} {cert : ShapeCert} {feat : Features} {
       (fun d' hd' => snd d' (Nat.lt_of_lt_of_le hd' hle)) ih
 
 theorem TJEnvRel.cons_unused {P : Program} {cert : ShapeCert} {feat : Features} {world : World F}
+    {H : Heap F} {oB : Option Nat}
     {d : Nat} {h : Heap F} {fsh : FunShapes} {jenv : List TJEntry} {J : List Fir.JEntry}
     {locals : Environment F Nat} {nx : String} {wx : SourceValue F}
     (hfresh : nx ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst))
-    (hr : TJEnvRel P cert feat world d h fsh jenv J locals) :
-    TJEnvRel P cert feat world d h fsh jenv J ((nx, wx) :: locals) := by
+    (hr : TJEnvRel P cert feat world H oB d h fsh jenv J locals) :
+    TJEnvRel P cert feat world H oB d h fsh jenv J ((nx, wx) :: locals) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk rEq retEq ca snd _ ih =>
@@ -8096,22 +8239,24 @@ theorem TJEnvRel.cons_unused {P : Program} {cert : ShapeCert} {feat : Features} 
     exact .cons idEq fnQual pOk rEq retEq (ca.cons_unused hfresh.1) snd (ih hfresh.2)
 
 theorem TJEnvRel.of_capZip {P : Program} {cert : ShapeCert} {feat : Features} {world : World F}
+    {H : Heap F} {oB : Option Nat}
     {d : Nat} {h : Heap F} {fsh : FunShapes} {jenv : List TJEntry} {J : List Fir.JEntry}
     {locals : Environment F Nat} {capNames : List String} {capVals : List (SourceValue F)}
     (hnd : capNames.Nodup) (hcap : EvalCapArgs locals capNames capVals)
-    (hr : TJEnvRel P cert feat world d h fsh jenv J locals) :
-    TJEnvRel P cert feat world d h fsh jenv J (capNames.zip capVals) := by
+    (hr : TJEnvRel P cert feat world H oB d h fsh jenv J locals) :
+    TJEnvRel P cert feat world H oB d h fsh jenv J (capNames.zip capVals) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk rEq retEq ca snd _ ih =>
     exact .cons idEq fnQual pOk rEq retEq (ca.of_capZip hnd hcap) snd (ih hcap)
 
 theorem TJEnvRel.append_right {P : Program} {cert : ShapeCert} {feat : Features} {world : World F}
+    {H : Heap F} {oB : Option Nat}
     {d : Nat} {h : Heap F} {fsh : FunShapes} {jenv : List TJEntry} {J : List Fir.JEntry}
     {base extra : Environment F Nat}
     (hdisj : ∀ p ∈ extra, p.1 ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst))
-    (hr : TJEnvRel P cert feat world d h fsh jenv J base) :
-    TJEnvRel P cert feat world d h fsh jenv J (base ++ extra) := by
+    (hr : TJEnvRel P cert feat world H oB d h fsh jenv J base) :
+    TJEnvRel P cert feat world H oB d h fsh jenv J (base ++ extra) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk rEq retEq ca snd _ ih =>
@@ -8121,9 +8266,10 @@ theorem TJEnvRel.append_right {P : Program} {cert : ShapeCert} {feat : Features}
       (ih (fun p hp hm => hdisj p hp (List.mem_append_right _ hm)))
 
 theorem TJEnvRel.find_lookup {P : Program} {cert : ShapeCert} {feat : Features} {world : World F}
+    {H : Heap F} {oB : Option Nat}
     {d : Nat} {h : Heap F} {fsh : FunShapes} {jenv : List TJEntry} {J : List Fir.JEntry}
     {locals : Environment F Nat}
-    (hr : TJEnvRel P cert feat world d h fsh jenv J locals)
+    (hr : TJEnvRel P cert feat world H oB d h fsh jenv J locals)
     {j : JoinId} {ji : TJEntry} (hfind : jenv.find? (·.id == j) = some ji) :
     ∃ je Jrest localsDef,
       lookupJ j J = some (je, Jrest) ∧
@@ -8133,11 +8279,13 @@ theorem TJEnvRel.find_lookup {P : Program} {cert : ShapeCert} {feat : Features} 
       CapAgree (ji.capVars.map Prod.fst) localsDef locals ∧
       (∀ d' < d, ∀ h1, Heap.Extends h h1 →
         ∀ capWs vs ws r h2,
+          Heap.Extends h2 H →
           EvalCapArgs localsDef (ji.capVars.map Prod.fst) capWs →
           TVRs P cert feat h1 ji.paramReps vs ws →
           Fir.Shape.ValsOk cert dummyEnc (fsh.join j) vs →
           EvalFnN world d' (qualified ji.fnName) (capWs ++ ws) h1 r h2 →
-          ∃ k v, Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
+          ∃ k v, ClockBound oB d' k ∧
+            Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
             TVR P cert feat h2 (repOf P cert feat fsh.ret) v r) := by
   induction hr with
   | nil => simp at hfind
@@ -8213,15 +8361,16 @@ theorem CoerceTargetOk.enum_inv {P : Program} {cert : ShapeCert} {feat : Feature
   · exact (valOk_enum_inv hrep hv).2
 
 /-- Depth-indexed typed function soundness hypothesis for `Prog::f<f>`. -/
-def TFunSoundN (P : Program) (cert : ShapeCert) (feat : Features) (world : World F) (d : Nat) :
-    Prop :=
+def TFunSoundN (P : Program) (cert : ShapeCert) (feat : Features) (world : World F)
+    (H : Heap F) (oB : Option Nat) (d : Nat) : Prop :=
   ∀ d' < d, ∀ (f : FunId) (fd : Fun),
     P.fun? f = some fd → f < P.size →
     ∀ (vs : List Fir.Val) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      Heap.Extends h' H →
       TVRs P cert feat h ((fd.params.map Prod.fst).map fun p => repOf P cert feat ((cert.fn f).var p)) vs ws →
       Fir.Shape.ValsOk cert dummyEnc (cert.fn f).params vs →
       EvalFnN world d' (qualified (funName f)) ws h r h' →
-      ∃ k v, Fir.evalCall P k f vs = .ok v ∧
+      ∃ k v, ClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
         TVR P cert feat h' (repOf P cert feat (cert.fn f).ret) v r
 
 /-! ### Backward Simulation of `coerceE`, `tArgRaw`, `tArgE`, `tArgEs`, `wrapBool` -/
@@ -9077,7 +9226,7 @@ private theorem eval_dataCoerce_sound_N {P : Program} {cert : ShapeCert} {sched 
         exact .dataPtrVal hp (by rw [hck, ← hkey]; exact hat) hD (hck ▸ hmemD)
           hget (hkey.trans hck.symm) hflen hflLen (hdf.extend extSt)
 
-theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+theorem eval_coerceE_ext {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
     (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
     (hwf : cert.WF) (_hkeys : (P.ctors.map (·.key)).Nodup) (hnd : (objCtorNames P).Nodup)
@@ -9090,6 +9239,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     (hdem : DemandLe st'.demand lp.demand)
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
     (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+      Heap.Extends hm h' →
       ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm)
     (hTarget : ∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) :
     ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' := by
@@ -9100,7 +9250,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     obtain ⟨rfl, rfl⟩ := hco
     have hfrEq : fromR = toR := beq_iff_eq.mp heq
     subst hfrEq
-    exact he r h' ev
+    exact he r h' ev (Heap.Extends.refl h')
   · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hco
     -- Abstract private helpers `tLift`, `tFreshLocal`, `tMark` inside `coerceEAux 0`.
     have go : ∀ (fromR toR : Rep)
@@ -9194,6 +9344,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
         isNatCoreRep fromR = true →
         isNatCoreRep toR = true →
         (∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+          Heap.Extends hm h' →
           ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm) →
         (∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) →
         ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' := by
@@ -9209,7 +9360,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           simp only [seqE, erasedE, mk, qualifyExprF, qualifyExpr, qualifyPat, qualifyName_obj,
             Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, evE, evEr⟩ := evalExprN_let_wildcard_inv ev
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evEr.heap_extends
           obtain ⟨rfl, rfl⟩ := TVR_irr_inv htvr
           obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evEr
           cases hargs
@@ -9221,7 +9372,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
               (simp only [hab, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq,
                 Prod.mk.injEq] at h0; exact h0.1.symm)
           subst hres
-          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev
+          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev (Heap.Extends.refl h')
           obtain ⟨n, _, hn, rfl, rfl⟩ := TVR_nat_inv htvr
           exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound hn), ext⟩
         · -- .nat a, .w8
@@ -9229,7 +9380,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           by_cases ha : a ≤ 256
           · simp only [ha, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
             obtain ⟨rfl, rfl⟩ := h0
-            obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev
+            obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev (Heap.Extends.refl h')
             obtain ⟨n, hsm, _, rfl, rfl⟩ := TVR_nat_inv htvr
             exact ⟨.lit (.nat n), hvQ, .w8 (by omega), ext⟩
           · simp only [ha, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
@@ -9239,7 +9390,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
               qualifyName_check_u8, Option.map_some, Aiur.Generic.Expr.map,
               Aiur.Generic.Pattern.map, List.map] at ev
             obtain ⟨w0, hm, evE, evBody⟩ := evalExprN_let_bind_inv ev
-            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evBody.heap_extends
             obtain ⟨n, _, hn, rfl, rfl⟩ := TVR_nat_inv htvr
             obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
             obtain ⟨_, v1, hm1, _, ev1, hcal⟩ := evalExprN_call1_inv evChk
@@ -9262,7 +9413,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           by_cases ha : a ≤ 65536
           · simp only [ha, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
             obtain ⟨rfl, rfl⟩ := h0
-            obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev
+            obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev (Heap.Extends.refl h')
             obtain ⟨n, hsm, _, rfl, rfl⟩ := TVR_nat_inv htvr
             exact ⟨.lit (.nat n), hvQ, .w16 (by omega), ext⟩
           · simp only [ha, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure,
@@ -9272,7 +9423,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
               qualifyName_check_u16, Option.map_some, Aiur.Generic.Expr.map,
               Aiur.Generic.Pattern.map, List.map] at ev
             obtain ⟨w0, hm, evE, evBody⟩ := evalExprN_let_bind_inv ev
-            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evBody.heap_extends
             obtain ⟨n, _, hn, rfl, rfl⟩ := TVR_nat_inv htvr
             obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
             obtain ⟨_, v1, hm1, _, ev1, hcal⟩ := evalExprN_call1_inv evChk
@@ -9299,19 +9450,19 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
           cases hargs with | cons evE htl =>
           cases htl
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he _ h' evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he _ h' evE (Heap.Extends.refl h')
           obtain ⟨n, _, hn, rfl, rfl⟩ := TVR_nat_inv htvr
           exact ⟨.lit (.nat n), hvQ, .obj (.nat hn), ext1⟩
         · -- .w8, .nat b
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
           obtain ⟨rfl, rfl⟩ := h0
-          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev
+          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev (Heap.Extends.refl h')
           obtain ⟨n, hn8, rfl, rfl⟩ := TVR_w8_inv htvr
           exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound (lt_trans hn8 (by decide))), ext⟩
         · -- .w8, .w16
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
           obtain ⟨rfl, rfl⟩ := h0
-          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev
+          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev (Heap.Extends.refl h')
           obtain ⟨n, hn8, rfl, rfl⟩ := TVR_w8_inv htvr
           exact ⟨.lit (.nat n), hvQ, .w16 (by omega), ext⟩
         · -- .w8, .obj
@@ -9323,13 +9474,13 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
           cases hargs with | cons evE htl =>
           cases htl
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he _ h' evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he _ h' evE (Heap.Extends.refl h')
           obtain ⟨n, hn8, rfl, rfl⟩ := TVR_w8_inv htvr
           exact ⟨.lit (.nat n), hvQ, .obj (.nat (lt_trans hn8 (by decide))), ext1⟩
         · -- .w16, .nat b
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
           obtain ⟨rfl, rfl⟩ := h0
-          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev
+          obtain ⟨v, hvQ, htvr, ext⟩ := he r h' ev (Heap.Extends.refl h')
           obtain ⟨n, hn16, rfl, rfl⟩ := TVR_w16_inv htvr
           exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound (lt_trans hn16 (by decide))), ext⟩
         · -- .w16, .obj
@@ -9341,7 +9492,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
           cases hargs with | cons evE htl =>
           cases htl
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he _ h' evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he _ h' evE (Heap.Extends.refl h')
           obtain ⟨n, hn16, rfl, rfl⟩ := TVR_w16_inv htvr
           exact ⟨.lit (.nat n), hvQ, .obj (.nat (lt_trans hn16 (by decide))), ext1⟩
         · -- .enum ind, .obj
@@ -9357,7 +9508,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
             obtain ⟨rfl, rfl⟩ := h0
             simp only [matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
             obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evB.heap_extends
             obtain ⟨ks', c, idx, entry, hE', hmem', hget, hkey, har, rfl, rfl⟩ := TVR_enum_inv htvr
             have hselInv : ∀ (ls : List CtorKey) (sA sB : TState) (as_ : List (Lower.Pat × Lower.Expr))
                 (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
@@ -9425,7 +9576,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
             simp only [callE, qualifyExprF, qualifyExpr, qualifyName_dataToObjFnName,
               Option.map_some, Aiur.Generic.Expr.map, List.map] at ev
             obtain ⟨d', w0, hm, _, evE, evCal⟩ := evalExprN_call1_inv ev
-            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evCal.heap_extends
             obtain ⟨htvrObj, ext2⟩ :=
               (eval_dataCoerce_sound_N lw hwf hnd hdatas hdemDC d').1 d w0 r hm h' v hv htvr evCal
             exact ⟨v, hvQ, htvrObj, ext1.trans ext2⟩
@@ -9438,7 +9589,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           simp only [matchE, pC, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy,
             qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evB.heap_extends
           have hvr := TVR_obj_inv htvr
           cases w0 with
           | field _ | tuple _ | ptr _ _ =>
@@ -9472,7 +9623,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           simp only [matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy,
             qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evB.heap_extends
           have hvr := TVR_obj_inv htvr
           cases w0 with
           | field _ | tuple _ | ptr _ _ =>
@@ -9506,7 +9657,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           simp only [matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy,
             qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evB.heap_extends
           have hvr := TVR_obj_inv htvr
           cases w0 with
           | field _ | tuple _ | ptr _ _ =>
@@ -9540,7 +9691,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           simp only [matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy,
             qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evB.heap_extends
           have hvr := TVR_obj_inv htvr
           cases w0 with
           | field _ | tuple _ | ptr _ _ =>
@@ -9580,7 +9731,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
             obtain ⟨rfl, rfl⟩ := h0
             simp only [matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
             obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evB.heap_extends
             have hvr := TVR_obj_inv htvr
             have hselInv : ∀ (ls : List CtorKey) (sA sB : TState) (as_ : List (Lower.Pat × Lower.Expr))
                 (bs : Environment F Nat) (body : Aiur.Generic.Expr F),
@@ -9672,7 +9823,7 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
             simp only [callE, qualifyExprF, qualifyExpr, qualifyName_objToDataFnName,
               Option.map_some, Aiur.Generic.Expr.map, List.map] at ev
             obtain ⟨d', w0, hm, _, evE, evCal⟩ := evalExprN_call1_inv ev
-            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE
+            obtain ⟨v, hvQ, htvr, ext1⟩ := he w0 hm evE evCal.heap_extends
             obtain ⟨htvrD, ext2⟩ :=
               (eval_dataCoerce_sound_N lw hwf hnd hdatas hdemDC d').2 d w0 r hm h' v hv htvr
                 (hTarget v hvQ) evCal
@@ -9680,6 +9831,24 @@ theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
           · have hvf : validData cx.P cx.cert d = false := Bool.eq_false_iff.mpr hv
             simp [hvf, hfL, throw, throwThe, MonadExceptOf.throw] at h0
     exact go fromR toR hco (fun _ _ => rfl) (fun _ => rfl) (fun _ _ => rfl) hcf hct he hTarget
+
+theorem eval_coerceE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
+    (hwf : cert.WF) (hkeys : (P.ctors.map (·.key)).Nodup) (hnd : (objCtorNames P).Nodup)
+    (hdatas : datasNatCoreReps P cert (scanFeatures P) = true)
+    {fromR toR : Rep} {e : Lower.Expr} {st st' : TState} {res : Lower.Expr}
+    {dDepth : Nat} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
+    {Q : Fir.Val → Prop}
+    (hco : coerceE { P, cert, feat := scanFeatures P, sched } fromR toR e st = .ok (res, st'))
+    (hcf : isNatCoreRep fromR = true) (hct : isNatCoreRep toR = true)
+    (hdem : DemandLe st'.demand lp.demand)
+    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
+    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+      ∃ v, Q v ∧ TVR P cert (scanFeatures P) hm fromR v w0 ∧ Heap.Extends h hm)
+    (hTarget : ∀ v, Q v → CoerceTargetOk P cert (scanFeatures P) toR v) :
+    ∃ v, Q v ∧ TVR P cert (scanFeatures P) h' toR v r ∧ Heap.Extends h h' :=
+  eval_coerceE_ext fc lw hwf hkeys hnd hdatas hco hcf hct hdem ev (fun w0 hm evE _ => he w0 hm evE) hTarget
 
 theorem eval_tArgRaw {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {world : World F} {dDepth : Nat} {fsh : FunShapes} {vm : TVarMap}
@@ -13629,6 +13798,17 @@ section MainTypedProof
 
 variable {F : Type} [Field F] [DecidableEq F]
 
+/-- Discharge `TypedLoweredWorld` purely from `checkTypedWorld` for any `coreProgram`
+(since `coreProgram` rules out `usesW32`, hence `lp.tier ≠ .u32`). -/
+theorem typedLoweredWorld_of_core (fc : FieldCompatible64 F)
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    (hcore : coreProgram P cert = true)
+    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    (s : Generic.Source F) (hchk : checkTypedWorld s lp = true) :
+    TypedLoweredWorld P cert sched lp s.world :=
+  typedLoweredWorld_of_check_noU32 fc hlow
+    (tier_ne_u32_of_not_usesW32 hlow (coreProgram_not_usesW32 hcore)) s hchk
+
 /-- Discharge `TypedLoweredWorld` purely from `checkTypedWorld` for any `natCoreProgram`
 (since `natCoreProgram` rules out `usesW32`, hence `lp.tier ≠ .u32`). -/
 theorem typedLoweredWorld_of_natCore (fc : FieldCompatible64 F)
@@ -13637,8 +13817,7 @@ theorem typedLoweredWorld_of_natCore (fc : FieldCompatible64 F)
     (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
     (s : Generic.Source F) (hchk : checkTypedWorld s lp = true) :
     TypedLoweredWorld P cert sched lp s.world :=
-  typedLoweredWorld_of_check_noU32 fc hlow
-    (tier_ne_u32_of_not_usesW32 hlow (natCoreProgram_not_usesW32 hnc)) s hchk
+  typedLoweredWorld_of_core fc (natCoreProgram_coreProgram hnc) hlow s hchk
 
 omit [Field F] [DecidableEq F] in
 theorem isCleanNoU32_rewriteExpr {e : Lower.Expr} (hc : isCleanNoU32 e = true) :
@@ -13953,13 +14132,14 @@ private theorem tOptE_some_inv {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR 
 
 /-- Depth-indexed inductive invariant for typed `Fir.Code` backward simulation. -/
 def TCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
-    (lp : LoweredProgram) (world : World F) (d : Nat) : Prop :=
+    (lp : LoweredProgram) (world : World F) (H : Heap F) (oB : Option Nat) (d : Nat) : Prop :=
   ∀ (fid : FunId) (fsh : FunShapes) (retR : Rep)
     (vm : TVarMap) (jenv : List TJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
     (c : Code) (st st' : TState) (e : Lower.Expr)
     (ρ : Env) (J : List Fir.JEntry) (locals : Environment F Nat)
     (h : Heap F) (r : SourceValue F) (h' : Heap F),
     let feat := scanFeatures P
+    Heap.Extends h' H →
     retR = repOf P cert feat fsh.ret →
     isNatCoreRep retR = true →
     CodeOk P cert fsh c →
@@ -13980,12 +14160,12 @@ def TCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
         (qualifyExprF F (Peephole.rewriteExpr g.body))) →
     EnvOk cert dummyEnc fsh ρ →
     TEnvRel P cert feat h fsh vm ρ locals →
-    TJEnvRel P cert feat world d h fsh jenv J locals →
+    TJEnvRel P cert feat world H oB d h fsh jenv J locals →
     NzRel ρ nz →
     OffsRel ρ locals offs →
     LoadedRel P cert feat h ρ vm locals loaded →
     EvalExprN world d [] locals (qualifyExprF F e) h r h' →
-    ∃ k v, Fir.eval P k ρ J c = .ok v ∧
+    ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
       TVR P cert feat h' retR v r
 
 theorem find?_zip_of_nodup {α : Type} :
@@ -14033,30 +14213,25 @@ theorem evalArgsN_map_var {world : World F} {d : Nat} {locals : Environment F Na
         (fun p hp => hloc p (by simp [hp])) evTail
       exact ⟨rfl, rfl⟩
 
-/-- **Operational Soundness of `TypedLower.ptrEqWrapperBody`**:
-evaluating `ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1` on `pfxWs ++ [w1, w2]`
-(with `w1, w2` related by `TVR` to `v1, v2` and `pfxVs.length = w.prefixLen`)
-under a certified `checkReflEqProgram` / `checkWrapSpec` either:
-* short-circuits on `ptrEq = 1`, proving `h' = h` and `∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧ TVR P cert feat h' (.enum w.retEnumId) v r` via `TVR_heapValueEq_inj` + `evalCall_refl_of_checkReflEq`; OR
-* falls through on `ptrEq = 0` to `EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h'` at strictly smaller call depth `d'' < d`. -/
-theorem eval_ptrEqWrapperBody_sound
+private theorem eval_ptrEqWrapperBody_sound_with
     (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {feat : Features}
     {world : World F} {d : Nat}
     {cands : List PtrEqCand} {w : PtrEqWrapSpec} {pfxNames : List String} {p0 p1 : String}
     {pfxVs : List Fir.Val} {v1 v2 : Fir.Val}
     {pfxWs : List (SourceValue F)} {w1 w2 r : SourceValue F} {h h' : Heap F}
+    {PClock : Nat → Prop}
     (hchk : Checked P cert) (hnd : (objCtorNames P).Nodup)
-    (hrefl : checkReflEqProgram P cert cands = true)
     (hwrap : checkWrapSpec P cert feat cands w = true)
+    (hReflCall : FirValKeyEq v1 v2 →
+      ∃ k ci, PClock k ∧ Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok (.ctor ci []) ∧
+        ci.key = w.trueCtor)
     (hpnsNd : (pfxNames ++ [p0, p1]).Nodup)
-    (hpfxVLen : pfxVs.length = w.prefixLen)
     (hpfxWLen : pfxNames.length = pfxWs.length)
     (htvr1 : TVR P cert feat h (.data w.dataId) v1 w1)
     (htvr2 : TVR P cert feat h (.data w.dataId) v2 w2)
-    (hvsOk : ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVs ++ [v1, v2]))
     (ev : EvalExprN world d [] ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2]))
       (qualifyExprF F (ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1)) h r h') :
-    (h' = h ∧ ∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
+    (h' = h ∧ ∃ k v, PClock k ∧ Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
       TVR P cert feat h' (.enum w.retEnumId) v r) ∨
     (∃ d'', d'' < d ∧
       EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h') := by
@@ -14091,7 +14266,7 @@ theorem eval_ptrEqWrapperBody_sound
     have hkeq : FirValKeyEq v1 v2 := TVR_heapValueEq_inj fc hnd hchk.wf htvr1 htvr2 hveq
     unfold checkWrapSpec at hwrap
     simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hwrap
-    obtain ⟨⟨⟨⟨⟨cand, hcandMem, ⟨hcandFid, hcandTc⟩, hcandPfx⟩, _⟩, _⟩, henumCheck⟩, hctorCheck⟩ := hwrap
+    obtain ⟨⟨⟨⟨_, _⟩, _⟩, henumCheck⟩, hctorCheck⟩ := hwrap
     cases henum : cert.enum? w.retEnumId with
     | none => simp [henum] at henumCheck
     | some ks =>
@@ -14101,16 +14276,12 @@ theorem eval_ptrEqWrapperBody_sound
       | some entry =>
         simp only [hatIdx, Bool.and_eq_true, beq_iff_eq] at hctorCheck
         obtain ⟨⟨hentryKey, hentryAr⟩, hnmEq⟩ := hctorCheck
-        have hvsOk' : ValsOk cert Fir.Shape.arrEnc (cert.fn cand.fid).params (pfxVs ++ [v1, v2]) :=
-          hcandFid.symm ▸ hvsOk
-        obtain ⟨k, ci, hcall, hkci⟩ :=
-          evalCall_refl_of_checkReflEq hchk hrefl hcandMem (hpfxVLen.trans hcandPfx.symm) hvsOk' hkeq
+        obtain ⟨k, ci, hkP, hcall, hciKey⟩ := hReflCall hkeq
         simp only [qualifyExprF, qualifyExpr, qualifyName_enumName, Option.map_some, List.map_nil,
           Aiur.Generic.Expr.map] at evArm1
         obtain ⟨_, evArgs, rfl⟩ := evalExprN_construct_inv evArm1
         cases evArgs
-        refine ⟨rfl, k, .ctor ci [], hcandFid ▸ hcall, ?_⟩
-        have hciKey : ci.key = w.trueCtor := hkci.trans hcandTc
+        refine ⟨rfl, k, .ctor ci [], hkP, hcall, ?_⟩
         rw [hnmEq, ← hciKey]
         exact .enumVal henum (hciKey.symm ▸ henumCheck) hatIdx (hentryKey.trans hciKey.symm) hentryAr
   · right
@@ -14123,20 +14294,64 @@ theorem eval_ptrEqWrapperBody_sound
       (fun p hp => find?_zip_of_nodup hpnsNd hp) evArgs
     exact ⟨d'', hd'', evSlow⟩
 
-/-- Derive `TFunSoundN P cert (scanFeatures P) world d` from `∀ d' < d, TCodeSoundAt ... d'`. -/
+/-- **Operational Soundness of `TypedLower.ptrEqWrapperBody`**:
+evaluating `ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1` on `pfxWs ++ [w1, w2]`
+(with `w1, w2` related by `TVR` to `v1, v2` and `pfxVs.length = w.prefixLen`)
+under a certified `checkReflEqProgram` / `checkWrapSpec` either:
+* short-circuits on `ptrEq = 1`, proving `h' = h` and `∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧ TVR P cert feat h' (.enum w.retEnumId) v r` via `TVR_heapValueEq_inj` + `evalCall_refl_of_checkReflEq`; OR
+* falls through on `ptrEq = 0` to `EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h'` at strictly smaller call depth `d'' < d`. -/
+theorem eval_ptrEqWrapperBody_sound
+    (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {feat : Features}
+    {world : World F} {d : Nat}
+    {cands : List PtrEqCand} {w : PtrEqWrapSpec} {pfxNames : List String} {p0 p1 : String}
+    {pfxVs : List Fir.Val} {v1 v2 : Fir.Val}
+    {pfxWs : List (SourceValue F)} {w1 w2 r : SourceValue F} {h h' : Heap F}
+    (hchk : Checked P cert) (hnd : (objCtorNames P).Nodup)
+    (hrefl : checkReflEqProgram P cert cands = true)
+    (hwrap : checkWrapSpec P cert feat cands w = true)
+    (hpnsNd : (pfxNames ++ [p0, p1]).Nodup)
+    (hpfxVLen : pfxVs.length = w.prefixLen)
+    (hpfxWLen : pfxNames.length = pfxWs.length)
+    (htvr1 : TVR P cert feat h (.data w.dataId) v1 w1)
+    (htvr2 : TVR P cert feat h (.data w.dataId) v2 w2)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVs ++ [v1, v2]))
+    (ev : EvalExprN world d [] ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2]))
+      (qualifyExprF F (ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1)) h r h') :
+    (h' = h ∧ ∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
+      TVR P cert feat h' (.enum w.retEnumId) v r) ∨
+    (∃ d'', d'' < d ∧
+      EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h') := by
+  have hres := eval_ptrEqWrapperBody_sound_with (PClock := fun _ => True) fc hchk hnd hwrap
+    (fun hkeq => by
+      have hwrap' := hwrap
+      unfold checkWrapSpec at hwrap'
+      simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hwrap'
+      obtain ⟨⟨⟨⟨⟨cand, hcandMem, ⟨hcandFid, hcandTc⟩, hcandPfx⟩, _⟩, _⟩, _⟩, _⟩ := hwrap'
+      have hvsOk' : ValsOk cert Fir.Shape.arrEnc (cert.fn cand.fid).params (pfxVs ++ [v1, v2]) :=
+        hcandFid.symm ▸ hvsOk
+      obtain ⟨k, ci, hcall, hkci⟩ :=
+        evalCall_refl_of_checkReflEq hchk hrefl hcandMem (hpfxVLen.trans hcandPfx.symm) hvsOk' hkeq
+      exact ⟨k, ci, trivial, hcandFid ▸ hcall, hkci.trans hcandTc⟩)
+    hpnsNd hpfxWLen htvr1 htvr2 ev
+  rcases hres with ⟨hh, k, v, _, hcall, htvr⟩ | hfall
+  · exact Or.inl ⟨hh, k, v, hcall, htvr⟩
+  · exact Or.inr hfall
+
+/-- Derive `TFunSoundN P cert (scanFeatures P) world H oB d` from `∀ d' < d, TCodeSoundAt ... d'`. -/
 theorem tFunSoundN_of_tCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {world : World F}
+    {lp : LoweredProgram} {world : World F} {H : Heap F} {oB : Option Nat}
     (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
-    (hnc : natCoreProgram P cert = true) {d : Nat}
-    (hCode : ∀ d' < d, TCodeSoundAt P cert sched lp world d') :
-    TFunSoundN P cert (scanFeatures P) world d := by
-  intro d' hd' f fd hfun hsz vs ws h r h' htvrs hvsOk evFn
-  have hchk := natCoreProgram_checked hnc
+    (hcore : coreProgram P cert = true)
+    (hbud : PtrEqClockBudget P cert sched H oB) {d : Nat}
+    (hCode : ∀ d' < d, TCodeSoundAt P cert sched lp world H oB d') :
+    TFunSoundN P cert (scanFeatures P) world H oB d := by
+  intro d' hd' f fd hfun hsz vs ws h r h' extH' htvrs hvsOk evFn
+  have hchk := coreProgram_checked hcore
   obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs f fd hfun
   obtain ⟨hpsNodup, hcodeNd, hcodeNoW, hretCore, hparamCore, hcodeCore⟩ :=
-    natCoreProgram_funInfo hnc hfun hsz
+    coreProgram_funInfo hcore hfun hsz
   obtain ⟨baseIdx, stIn, stOut, body, hnl, _, hcode, hdemLp, hbodyClean, hwfMain, hwfLifted⟩ :=
-    lw.hasFun hnc hfun hsz
+    lw.hasFun hcore hfun hsz
   set feat := scanFeatures P
   set fsh := cert.fn f
   set ps := fd.params.map Prod.fst
@@ -14186,22 +14401,23 @@ theorem tFunSoundN_of_tCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
   have hlocLoaded : AllLocalLt stIn.nextLocal (([] : LoadedMap).map fun p => p.2.1) := by
     intro s hs; simp at hs
   have hnz : NzRel (Fir.bindAll .leaf ps vs) [] := fun _ hx => by cases hx
-  have hRunBody : ∀ (dBody : Nat), dBody < d →
+  have hRunBody : ∀ (dBody : Nat), dBody < d → dBody ≤ d' →
       EvalExprN world dBody [] (pns.zip ws) (qualifyExprF F body) h r h' →
-      ∃ k v, Fir.evalCall P k f vs = .ok v ∧ TVR P cert feat h' (repOf P cert feat fsh.ret) v r := by
-    intro dBody hdBody evBody
-    obtain ⟨k, v, heval, htvr⟩ := hCode dBody hdBody f fsh (repOf P cert feat fsh.ret)
+      ∃ k v, ClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        TVR P cert feat h' (repOf P cert feat fsh.ret) v r := by
+    intro dBody hdBody hdBodyLe evBody
+    obtain ⟨k, v, hkBnd, heval, htvr⟩ := hCode dBody hdBody f fsh (repOf P cert feat fsh.ret)
       (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
       (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h r h'
-      rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore hvmCore (fun _ hm => by cases hm)
+      extH' rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore hvmCore (fun _ hm => by cases hm)
       hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
-    refine ⟨k + 1, v, ?_, htvr⟩
+    refine ⟨k + 1, v, (hkBnd.mono_bound hdBodyLe).succ, ?_, htvr⟩
     rw [Fir.evalCall_of P (k + 1) hfun]
     simp only [Fir.callFun, hvslen, ↓reduceIte, Sem.later]
     exact heval
   rcases hwfMain with hwfDirect | ⟨w, p0, p1, _, hpnsDrop, hwMem, hwFid, hwfWrap, hwfSlow⟩
   · obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfDirect hbodyClean evFn
-    exact hRunBody d' hd' evBody
+    exact hRunBody d' hd' (Nat.le_refl d') evBody
   · obtain ⟨_, evWrap⟩ :=
       evalFnN_rewritten_clean_inv hwfWrap (isCleanNoU32_ptrEqWrapperBody w pns p0 p1) evFn
     have hPlanOk := discoverPtrEqPlan_checked P cert feat sched
@@ -14263,35 +14479,61 @@ theorem tFunSoundN_of_tCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
                   ((pns.take w.prefixLen ++ [p0, p1]).zip (ws.take w.prefixLen ++ [w1, w2]))
                   (qualifyExprF F (ptrEqWrapperBody w (pns.take w.prefixLen ++ [p0, p1]) p0 p1)) h r h' := by
                 rw [hpnsSplit, hwsSplit]; exact evWrap
-              have hres := eval_ptrEqWrapperBody_sound fc.toFieldCompatible hchk lw.ctors_names_nodup
-                hrefl hwrap hpnsNd' hpfxVLen hpfxWLen htvr1 htvr2 hvsOk' evWrap'
-              rcases hres with ⟨_, k, v, hcall, htvrRet⟩ | ⟨d'', hd'', evSlow⟩
-              · exact ⟨k, v, by rw [← hwFid, ← hvsSplit]; exact hcall,
+              have hReflCall : FirValKeyEq v1 v2 →
+                  ∃ k ci, ClockBound oB (d' + 1) k ∧
+                    Fir.evalCall P k w.fid (vs.take w.prefixLen ++ [v1, v2]) = .ok (.ctor ci []) ∧
+                    ci.key = w.trueCtor := by
+                intro hkeq
+                cases oB with
+                | none =>
+                  have hwrap'' := hwrap
+                  unfold checkWrapSpec at hwrap''
+                  simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hwrap''
+                  obtain ⟨⟨⟨⟨⟨cand, hcandMem, ⟨hcandFid, hcandTc⟩, hcandPfx⟩, _⟩, _⟩, _⟩, _⟩ := hwrap''
+                  have hvsOkCand : ValsOk cert Fir.Shape.arrEnc (cert.fn cand.fid).params
+                      (vs.take w.prefixLen ++ [v1, v2]) := hcandFid.symm ▸ hvsOk'
+                  obtain ⟨k, ci, hcall, hkci⟩ :=
+                    evalCall_refl_of_checkReflEq hchk hrefl hcandMem (hpfxVLen.trans hcandPfx.symm)
+                      hvsOkCand hkeq
+                  exact ⟨k, ci, trivial, hcandFid ▸ hcall, hkci.trans hcandTc⟩
+                | some B =>
+                  have extH : Heap.Extends h H := evFn.heap_extends.trans extH'
+                  obtain ⟨k, ci, hk, hcall, hkey⟩ :=
+                    hbud w hwMem (vs.take w.prefixLen) v1 v2 w1 w2 hpfxVLen
+                      (htvr1.extend extH) (htvr2.extend extH) hvsOk' hkeq
+                  exact ⟨k, ci, ClockBound.of_le_slack hk, hcall, hkey⟩
+              have hres := eval_ptrEqWrapperBody_sound_with fc.toFieldCompatible hchk lw.ctors_names_nodup
+                hwrap hReflCall hpnsNd' hpfxWLen htvr1 htvr2 evWrap'
+              rcases hres with ⟨_, k, v, hkBnd, hcall, htvrRet⟩ | ⟨d'', hd'', evSlow⟩
+              · exact ⟨k, v, hkBnd, by rw [← hwFid, ← hvsSplit]; exact hcall,
                   by rw [show repOf P cert feat fsh.ret = .enum w.retEnumId from hrepRet]; exact htvrRet⟩
               · rw [hwsSplit] at evSlow
                 obtain ⟨_, evBody⟩ :=
                   evalFnN_rewritten_clean_inv hwfSlow hbodyClean (hwFid ▸ evSlow)
-                exact hRunBody d'' (Nat.lt_trans hd'' hd') evBody
+                exact hRunBody d'' (Nat.lt_trans hd'' hd') (Nat.le_of_lt hd'') evBody
 
 /-- **Master Backward Simulation Theorem for `TypedLower.tCodeE`** across all call depths `d`. -/
 theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {world : World F}
+    {lp : LoweredProgram} {world : World F} {H : Heap F} {oB : Option Nat}
     (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
-    (hnc : natCoreProgram P cert = true) :
-    ∀ d : Nat, TCodeSoundAt P cert sched lp world d := by
-  have hchk := natCoreProgram_checked hnc
+    (hcore : coreProgram P cert = true)
+    (hbud : PtrEqClockBudget P cert sched H oB) :
+    ∀ d : Nat, TCodeSoundAt P cert sched lp world H oB d := by
+  have hchk := coreProgram_checked hcore
   have hwf := hchk.wf
   have hkeys := lw.ctors_keys_nodup
   have hnd := lw.ctors_names_nodup
-  have hdatas := natCoreProgram_datasNatCoreReps hnc
+  have hdatas := coreProgram_datasNatCoreReps hcore
   set feat := scanFeatures P
   set cx : TCx := { P, cert, feat, sched }
   intro d
   induction d using Nat.strongRecOn with
   | _ d ihD =>
-    have hFunSound : TFunSoundN P cert feat world d := tFunSoundN_of_tCodeSound fc lw hnc ihD
+    have hFunSound : TFunSoundN P cert feat world H oB d :=
+      tFunSoundN_of_tCodeSound fc lw hcore hbud ihD
     have bySize : ∀ (n : Nat) (c : Code), c.size = n →
         ∀ fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h',
+          Heap.Extends h' H →
           retR = repOf P cert feat fsh.ret →
           isNatCoreRep retR = true →
           CodeOk P cert fsh c →
@@ -14312,17 +14554,18 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
               (qualifyExprF F (Peephole.rewriteExpr g.body))) →
           EnvOk cert dummyEnc fsh ρ →
           TEnvRel P cert feat h fsh vm ρ locals →
-          TJEnvRel P cert feat world d h fsh jenv J locals →
+          TJEnvRel P cert feat world H oB d h fsh jenv J locals →
           NzRel ρ nz →
           OffsRel ρ locals offs →
           LoadedRel P cert feat h ρ vm locals loaded →
           EvalExprN world d [] locals (qualifyExprF F e) h r h' →
-          ∃ k v, Fir.eval P k ρ J c = .ok v ∧ TVR P cert feat h' retR v r := by
+          ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
+            TVR P cert feat h' retR v r := by
       intro n
       induction n using Nat.strongRecOn with
       | _ n ihS =>
         intro c hcsz fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h'
-          hretEq hretCore hCodeOk hcpNd hnoW hcore hvmCore hjCore hcode hdemLp
+          extH hretEq hretCore hCodeOk hcpNd hnoW hcoreCode hvmCore hjCore hcode hdemLp
           hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev
         cases c with
         | bind x rhs k =>
@@ -14332,8 +14575,8 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
             obtain ⟨s1, hle1, _, _, hcode⟩ := markRep_step_inv hcode
               (fun _ => rfl) (fun _ => rfl)
               (fun r _ h1 h2 => by cases r <;> first | rfl | exact absurd rfl h1 | exact absurd rfl h2)
-            simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcore
-            have hrxCore : isNatCoreRep (repOf P cert feat (fsh.var x)) = true := hcore.1
+            simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcoreCode
+            have hrxCore : isNatCoreRep (repOf P cert feat (fsh.var x)) = true := hcoreCode.1
             have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
             have hBindCore :
                 ∀ (sPre : TState) (loc0 : Environment F Nat) (ld0 : LoadedMap)
@@ -14351,11 +14594,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   AllLocalLt sPre.nextLocal (offs.map fun p => p.2.1) →
                   AllLocalLt sPre.nextLocal (ld0.map fun p => p.2.1) →
                   TEnvRel P cert feat h fsh vm ρ loc0 →
-                  TJEnvRel P cert feat world d h fsh jenv J loc0 →
+                  TJEnvRel P cert feat world H oB d h fsh jenv J loc0 →
                   OffsRel ρ loc0 offs →
                   LoadedRel P cert feat h ρ vm loc0 ld0 →
                   EvalExprN world d [] loc0 (qualifyExprF F (letE (localName s2.nextLocal) re ke)) h r h' →
-                  ∃ k' v', Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧ TVR P cert feat h' retR v' r := by
+                  ∃ k' v', ClockBound oB d k' ∧ Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧
+                    TVR P cert feat h' retR v' r := by
               intro sPre loc0 ld0 re xOff? s2 s4 ke hrhs hk hs4Eq
                 hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evLet
               subst hs4Eq
@@ -14416,7 +14660,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                       obtain ⟨hgParamsOk, _⟩ := hchk.funs g gd hfun
                       have hgParamsEq : (cert.fn g).params = (gd.params.map Prod.fst).map (cert.fn g).var :=
                         paramsOk_eq_map hgParamsOk
-                      obtain ⟨_, _, _, hgRetCore, hgParamCore, _⟩ := natCoreProgram_funInfo hnc hfun hsz
+                      obtain ⟨_, _, _, hgRetCore, hgParamCore, _⟩ := coreProgram_funInfo hcore hfun hsz
                       have hσsCore : ∀ σ ∈ (cert.fn g).params, isNatCoreRep (repOf P cert feat σ) = true := by
                         intro σ hσ
                         rw [hgParamsEq] at hσ
@@ -14430,11 +14674,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                         rwa [hrepsEq]
                       have hdemS2a : DemandLe s2a.demand lp.demand :=
                         (coerceE_spec hco).1.demand.trans hdemS2
-                      obtain ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext12⟩ :=
-                        eval_coerceE fc lw hwf hkeys hnd hdatas hco hgRetCore hrxCore hdemS2 evRhs
+                      obtain ⟨v1, ⟨vs, hvs, k1, hk1Bnd, hcall1, hv1Ok⟩, htvr1, ext12⟩ :=
+                        eval_coerceE_ext fc lw hwf hkeys hnd hdatas hco hgRetCore hrxCore hdemS2 evRhs
                           (Q := fun v => ∃ vs, evalArgs ρ as = some vs ∧
-                            ∃ k1, Fir.evalCall P k1 g vs = .ok v ∧ ValOk cert dummyEnc (fsh.var x) v)
-                          (fun w0 hm0 evCall => by
+                            ∃ k1, ClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
+                              ValOk cert dummyEnc (fsh.var x) v)
+                          (fun w0 hm0 evCall extHm0Hm => by
                             simp only [callE, qualifyExprF, qualifyExpr, qualifyName_funName,
                               Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
                             obtain ⟨d', ws, hm1, hd', hargsEv, hcal⟩ := evalExprN_call_inv evCall
@@ -14447,11 +14692,14 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                                 ((gd.params.map Prod.fst).map fun p => repOf P cert feat ((cert.fn g).var p))
                                 vs ws := by
                               simpa [feat, hgParamsEq, List.map_map, Function.comp_def] using htvrs
-                            obtain ⟨k1, v1, hcall1, htvr1⟩ :=
-                              hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 htvrs' hvsOk hcal
+                            have extHm0H : Heap.Extends hm0 H :=
+                              (extHm0Hm.trans evK.heap_extends).trans extH
+                            obtain ⟨k1, v1, hk1Bnd, hcall1, htvr1⟩ :=
+                              hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 extHm0H htvrs' hvsOk hcal
                             have hv1Ok := hRetImp v1 (evalCall_valOk hchk hsz hvsOk hcall1)
-                            exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext1.trans hcal.heap_extends⟩)
-                          (fun _ ⟨_, _, _, _, hvOk⟩ => CoerceTargetOk.of_valOk hvOk)
+                            exact ⟨v1, ⟨vs, hvs, k1, hk1Bnd.mono_bound hd', hcall1, hv1Ok⟩, htvr1,
+                              ext1.trans hcal.heap_extends⟩)
+                          (fun _ ⟨_, _, _, _, _, hvOk⟩ => CoerceTargetOk.of_valOk hvOk)
                       have henv' := (henv0.extend ext12).cons_fresh hfreshVm rfl htvr1
                       have hjenv' := (hjenv0.extend ext12).cons_unused (wx := w1) hfreshJ
                       have hnz' := hnz.filter_ne x v1
@@ -14462,12 +14710,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                       have hlocOffs' := AllLocalLt_offs_update (m := s2b.nextLocal + 1) hlocVm0 hlocOffs0
                         (x := x) (xOff? := none) (fun _ _ h0 => by cases h0) (by omega)
                       have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
-                      obtain ⟨k2, v2, heval2, htvr2⟩ :=
+                      obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                         ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                           (ρ.insert x v1) J ((localName s2b.nextLocal, w1) :: loc0) hm r h'
-                          hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
+                          extH hretEq hretCore hkOk hcpNd hnoW.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
                           hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
-                      refine ⟨max k1 k2, v2, ?_, htvr2⟩
+                      refine ⟨max k1 k2, v2, hk1Bnd.max hk2Bnd, ?_, htvr2⟩
                       rw [Fir.eval_bindCall, hvs]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
                       rw [FirFacts.evalCall_mono P hcall1 (Nat.le_max_left k1 k2)]
@@ -14503,12 +14751,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   (x := x) (xOff? := xOff?) (fun baseNm d0 ho => (hxOff baseNm d0 ho).1) (by omega)
                 have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
                 cases xOff? <;>
-                  (obtain ⟨k2, v2, heval2, htvr2⟩ :=
+                  (obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                     ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2.nextLocal, w1) :: loc0) hm r h'
-                      hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
+                      extH hretEq hretCore hkOk hcpNd hnoW.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
                       hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK;
-                   refine ⟨k2, v2, ?_, htvr2⟩;
+                   refine ⟨k2, v2, hk2Bnd, ?_, htvr2⟩;
                    rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
                    exact heval2)
             cases hpre : preloadProj? cx vm loaded x rhs k with
@@ -14562,10 +14810,10 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
         | jp j ps isRec body k =>
           cases hCodeOk with
           | jp hpsOk hbodyOk hkOk =>
-            simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcore
+            simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcoreCode
             have hpsNodup : ps.Nodup := (Lower.allDistinct_iff_nodup ps).mp hcpNd.1.1
             have hpsCore : ∀ p ∈ ps, isNatCoreRep (repOf P cert feat (fsh.var p)) = true :=
-              List.all_eq_true.mp hcore.1.1
+              List.all_eq_true.mp hcoreCode.1.1
             unfold tCodeE at hcode
             obtain ⟨hle1, hcode⟩ := tFreshJp_step_inv hcode (fun _ => rfl)
             obtain ⟨s2, hle2, _, _, hcode⟩ := forIn_markRep_step_inv (g := Prod.snd) hcode
@@ -14611,7 +14859,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   { s4 with nextLocal := s4.nextLocal + ps.length } = .ok (bodyExpr, s6) →
                 tCodeE cx fid fsh retR vm (ji :: jenv) nz offs loaded k
                   { s6 with lifted := s6.lifted ++ [liftedFn] } = .ok (e, st') →
-                ∃ kOut vOut, Fir.eval P kOut ρ J (.jp j ps isRec body k) = .ok vOut ∧
+                ∃ kOut vOut, ClockBound oB d kOut ∧ Fir.eval P kOut ρ J (.jp j ps isRec body k) = .ok vOut ∧
                   TVR P cert feat h' retR vOut r := by
               intro fCap hCap fBV hBV capVars jpName paramReps pns ji bodyVm bodyJenv bodyNz bodyOffs
                 liftedFn hbody' hk'
@@ -14714,16 +14962,18 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
               -- Inner strong induction on call depth `m < d` for `jiSound` (handles recursive join points).
               have jiSound : ∀ m < d, ∀ h1, Heap.Extends h h1 →
                   ∀ capWs vs ws r1 h2,
+                    Heap.Extends h2 H →
                     EvalCapArgs locals (ji.capVars.map Prod.fst) capWs →
                     TVRs P cert feat h1 ji.paramReps vs ws →
                     ValsOk cert dummyEnc (fsh.join j) vs →
                     EvalFnN world m (qualified ji.fnName) (capWs ++ ws) h1 r1 h2 →
-                    ∃ k' v', Fir.eval P k' (Fir.bindAll ρ ps vs) (je.after J) body = .ok v' ∧
+                    ∃ k' v', ClockBound oB m k' ∧
+                      Fir.eval P k' (Fir.bindAll ρ ps vs) (je.after J) body = .ok v' ∧
                       TVR P cert feat h2 (repOf P cert feat fsh.ret) v' r1 := by
                 intro m
                 induction m using Nat.strongRecOn with
                 | _ m ihM =>
-                  intro hmLt h1 ext1 capWs vs ws r1 h2 hcapDef htvrs hvsOk evJp
+                  intro hmLt h1 ext1 capWs vs ws r1 h2 ext2H hcapDef htvrs hvsOk evJp
                   obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfJp hbodyClean evJp
                   have hcapLen : capWs.length = (capVars.map Prod.fst).length := hcapDef.length_eq
                   have hzipEq : (capVars.map Prod.fst ++ pns).zip (capWs ++ ws) =
@@ -14743,11 +14993,11 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   have hdisjJExtra : ∀ p ∈ pns.zip ws,
                       p.1 ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
                     fun p hp => hpnsNotInJ p.1 (List.of_mem_zip hp).1
-                  have hjenvBase : TJEnvRel P cert feat world m h1 fsh jenv J
+                  have hjenvBase : TJEnvRel P cert feat world H oB m h1 fsh jenv J
                       ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) :=
                     (((hjenv.extend ext1).mono_depth (Nat.le_of_lt hmLt)).of_capZip hcapNodup hcapDef).append_right
                       hdisjJExtra
-                  have hjenvBody : TJEnvRel P cert feat world m h1 fsh bodyJenv (je.after J)
+                  have hjenvBody : TJEnvRel P cert feat world H oB m h1 fsh bodyJenv (je.after J)
                       ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) := by
                     dsimp only [bodyJenv]
                     cases hrec : isRec with
@@ -14760,9 +15010,9 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                         ((CapAgree.refl (capVars.map Prod.fst) locals).of_capZip hcapNodup hcapDef).append_right
                           (fun p hp => hpnsNotInCap p.1 (List.of_mem_zip hp).1)
                       refine .cons rfl (qualifyName_jpFunName fid st.nextJp) hpsOk rfl hretEq hcaRec ?_ hjenvBase
-                      intro m' hm' h1' ext1' capWs' vs' ws' r1' h2' hcapDef' htvrs' hvsOk' evRec
+                      intro m' hm' h1' ext1' capWs' vs' ws' r1' h2' ext2H' hcapDef' htvrs' hvsOk' evRec
                       have hres := ihM m' hm' (Nat.lt_trans hm' hmLt) h1' (ext1.trans ext1')
-                        capWs' vs' ws' r1' h2' hcapDef' htvrs' hvsOk' evRec
+                        capWs' vs' ws' r1' h2' ext2H' hcapDef' htvrs' hvsOk' evRec
                       simpa [je, Fir.JEntry.after, hrec] using hres
                   have hEnvOkBody : EnvOk cert dummyEnc fsh (Fir.bindAll ρ ps vs) :=
                     Fir.Proof.Shape.envOk_bindAll ps (fsh.join j) vs ρ hEnvOk hpsOk hvsOk
@@ -14772,13 +15022,13 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                     OffsRel.of_initOffs hpsNodup hpnsLen hpnsNodup hpnsDisjBase htvrs
                   have hlocLoadedBody : AllLocalLt (s4.nextLocal + ps.length) (([] : LoadedMap).map fun p => p.2.1) := by
                     intro s hs; simp at hs
-                  obtain ⟨k', v', hevB, htvrB⟩ := ihD m hmLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
+                  obtain ⟨k', v', hkBnd, hevB, htvrB⟩ := ihD m hmLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ ps vs) (je.after J)
                     ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 r1 h2
-                    hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcore.1.2 hbodyVmCore hjCoreBody
+                    ext2H hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcoreCode.1.2 hbodyVmCore hjCoreBody
                     hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
                     hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
-                  exact ⟨k', v', hevB, hretEq ▸ htvrB⟩
+                  exact ⟨k', v', hkBnd, hevB, hretEq ▸ htvrB⟩
               -- Step into continuation `k` with `ji :: jenv` and `je :: J`.
               have hst6Ge : st.nextLocal ≤ s6.nextLocal :=
                 Nat.le_trans (Nat.le_trans hlePre.nextLocal (Nat.le_add_right _ _)) hle6.nextLocal
@@ -14791,15 +15041,15 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                 · exact hlocJ.mono hst6Ge s h2
               have hlocOffsK : AllLocalLt s6.nextLocal (offs.map fun p => p.2.1) := hlocOffs.mono hst6Ge
               have hlocLoadedK : AllLocalLt s6.nextLocal (loaded.map fun p => p.2.1) := hlocLoaded.mono hst6Ge
-              have hjenvK : TJEnvRel P cert feat world d h fsh (ji :: jenv) (je :: J) locals :=
+              have hjenvK : TJEnvRel P cert feat world H oB d h fsh (ji :: jenv) (je :: J) locals :=
                 .cons rfl (qualifyName_jpFunName fid st.nextJp) hpsOk rfl hretEq
                   (CapAgree.refl _ locals) jiSound hjenv
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
-              obtain ⟨kOut, vOut, hevalK, htvrOut⟩ := ihS k.size hkSize k rfl fid fsh retR vm
+              obtain ⟨kOut, vOut, hkOutBnd, hevalK, htvrOut⟩ := ihS k.size hkSize k rfl fid fsh retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
-                hretEq hretCore hkOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCoreCons
+                extH hretEq hretCore hkOk hcpNd.2 hnoW.2 hcoreCode.2 hvmCore hjCoreCons
                 hk' hdemLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
-              exact ⟨kOut, vOut, by rw [Fir.eval_jp]; exact hevalK, htvrOut⟩
+              exact ⟨kOut, vOut, hkOutBnd, by rw [Fir.eval_jp]; exact hevalK, htvrOut⟩
             exact hCapSpec _ (collectJpCaptures_poly _ _ fun _ _ _ _ _ _ _ => rfl)
               _ (bindTVm_poly _ (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl))
               hbody hk
@@ -14850,9 +15100,9 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   rw [hJoinEq] at h1
                   simp only [List.length_map] at h1
                   omega
-                obtain ⟨k1, v1, heval1, htvr1⟩ :=
-                  hJSound d' hd' hm ext1 capWs vs argWs r h' hcapDef htvrs' hvsOk hcal
-                refine ⟨k1 + 1, v1, ?_, hretEq ▸ htvr1⟩
+                obtain ⟨k1, v1, hk1Bnd, heval1, htvr1⟩ :=
+                  hJSound d' hd' hm ext1 capWs vs argWs r h' extH hcapDef htvrs' hvsOk hcal
+                refine ⟨k1 + 1, v1, hk1Bnd.succ_of_lt hd', ?_, hretEq ▸ htvr1⟩
                 rw [Fir.eval_jmp, hlookJ, hvs]
                 simp only [Sem.Result.ofOption, Sem.Result.bind_ok, Fir.jumpTo, hvslen, ↓reduceIte]
                 cases je.charged
@@ -14866,7 +15116,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
         | case x alts dOpt =>
           cases hCodeOk with
           | case hAltsOk hOptOk =>
-            simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcore
+            simp only [codeParamsNodup, codeNoWordPrims, codeNatCoreReps, Bool.and_eq_true] at hcpNd hnoW hcoreCode
             unfold tCodeE at hcode
             cases hlook : vm.lookup x with
             | none => simp only [hlook] at hcode; exact False.elim (tLift_throw_elim hcode (fun _ _ => rfl))
@@ -14889,11 +15139,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                     AllLocalLt s0.nextLocal (offs.map fun p => p.2.1) →
                     AllLocalLt s0.nextLocal (ld0.map fun p => p.2.1) →
                     TEnvRel P cert feat h fsh vm ρ loc0 →
-                    TJEnvRel P cert feat world d h fsh jenv J loc0 →
+                    TJEnvRel P cert feat world H oB d h fsh jenv J loc0 →
                     OffsRel ρ loc0 offs →
                     LoadedRel P cert feat h ρ vm loc0 ld0 →
                     EvalExprN world d [] loc0 (qualifyExprF F ce) h r h' →
-                    ∃ k' v', Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧ TVR P cert feat h' retR v' r := by
+                    ∃ k' v', ClockBound oB d k' ∧ Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧
+                      TVR P cert feat h' retR v' r := by
                 intro scrutNm ld0 s0 s1 s2 altEs dE ce loc0 wx vx
                   halts hdOpt hcase hρx hlocx htvrX
                   hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evCase
@@ -14916,7 +15167,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   fun g hg => hlifS2 g (hleOpt.lifted g hg)
                 have hLocPres :
                     TEnvRel P cert feat h fsh vm ρ loc' ∧
-                    TJEnvRel P cert feat world d h fsh jenv J loc' ∧
+                    TJEnvRel P cert feat world H oB d h fsh jenv J loc' ∧
                     OffsRel ρ loc' offs ∧
                     LoadedRel P cert feat h ρ vm loc' ld0 := by
                   rcases hlocRel with rfl | ⟨_, kq, nq, hkqGe, rfl⟩
@@ -14951,7 +15202,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                             | some kz =>
                               simp only [hkz] at hasCtor
                               cases hasCtor
-                              have hnp := natCoreProgram_natPinsDistinct hnc
+                              have hnp := coreProgram_natPinsDistinct hcore
                               simp [natPinsDistinct, hkz, hks] at hnp
                           | succ m0 => exact ⟨m0 + 1, rfl, Nat.succ_pos m0⟩
                         | irr | w32 | w64 | «enum» _ | data _ | obj =>
@@ -14963,13 +15214,13 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                     · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
                       exact hnz
                   have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
-                  obtain ⟨k1, v1, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0
+                  obtain ⟨k1, v1, hk1Bnd, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0
                     stA stB be ρ J loc' h r h'
-                    hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbNoW hnoW.1) (hbCore hcore.1)
+                    extH hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbNoW hnoW.1) (hbCore hcoreCode.1)
                     hvmCore hjCore hbCode (hdemB.trans hdemS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
                     hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
-                  refine ⟨k1, v1, ?_, htvr1⟩
+                  refine ⟨k1, v1, hk1Bnd, ?_, htvr1⟩
                   rw [Fir.eval_case, hρx]
                   simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
                   rw [hevAlts k1 ρ J dOpt]
@@ -14985,13 +15236,13 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                     cases hOptOk with
                     | present hdcOk =>
                       have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
-                      obtain ⟨k1, v1, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
+                      obtain ⟨k1, v1, hk1Bnd, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
                         nz offs ld0 s1 s2 de ρ J loc' h r h'
-                        hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCore hcodeD hdemS2
+                        extH hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcoreCode.2 hvmCore hjCore hcodeD hdemS2
                         (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
                         (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal) hlifS2
                         hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe
-                      refine ⟨k1, v1, ?_, htvr1⟩
+                      refine ⟨k1, v1, hk1Bnd, ?_, htvr1⟩
                       rw [Fir.eval_case, hρx]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
                       rw [hNone hfindNone k1 ρ J (some dc)]
@@ -15068,7 +15319,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
             obtain ⟨v1, haEv, htvr1, _⟩ :=
               eval_tArgE fc lw hwf hkeys hnd hdatas hcode hvmCore hretCore hdemLp henv ev
                 (fun v hv => hretEq ▸ CoerceTargetOk.of_valOk (Fir.Proof.Shape.argSound hEnvOk hArgOk hv))
-            exact ⟨0, v1, by simp [Fir.eval_ret, haEv, Sem.Result.ofOption], htvr1⟩
+            exact ⟨0, v1, ClockBound.zero, by simp [Fir.eval_ret, haEv, Sem.Result.ofOption], htvr1⟩
         | tcall g as =>
           cases hCodeOk with
           | tcall hArgsOk hRetLe =>
@@ -15086,7 +15337,7 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   obtain ⟨hgParamsOk, _⟩ := hchk.funs g gd hfun
                   have hgParamsEq : (cert.fn g).params = (gd.params.map Prod.fst).map (cert.fn g).var :=
                     paramsOk_eq_map hgParamsOk
-                  obtain ⟨_, _, _, hgRetCore, hgParamCore, _⟩ := natCoreProgram_funInfo hnc hfun hsz
+                  obtain ⟨_, _, _, hgRetCore, hgParamCore, _⟩ := coreProgram_funInfo hcore hfun hsz
                   have hσsCore : ∀ σ ∈ (cert.fn g).params, isNatCoreRep (repOf P cert feat σ) = true := by
                     intro σ hσ
                     rw [hgParamsEq] at hσ
@@ -15099,11 +15350,12 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                       rw [hgParamsEq, List.map_map]; rfl
                     rwa [hrepsEq]
                   have hdemS1 : DemandLe s1.demand lp.demand := (coerceE_spec hco).1.demand.trans hdemLp
-                  obtain ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, _⟩ :=
-                    eval_coerceE fc lw hwf hkeys hnd hdatas hco hgRetCore hretCore hdemLp ev
+                  obtain ⟨v1, ⟨vs, hvs, k1, hk1Bnd, hcall1, hv1Ok⟩, htvr1, _⟩ :=
+                    eval_coerceE_ext fc lw hwf hkeys hnd hdatas hco hgRetCore hretCore hdemLp ev
                       (Q := fun v => ∃ vs, evalArgs ρ as = some vs ∧
-                        ∃ k1, Fir.evalCall P k1 g vs = .ok v ∧ ValOk cert dummyEnc fsh.ret v)
-                      (fun w0 hm0 evCall => by
+                        ∃ k1, ClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
+                          ValOk cert dummyEnc fsh.ret v)
+                      (fun w0 hm0 evCall extHm0H' => by
                         simp only [callE, qualifyExprF, qualifyExpr, qualifyName_funName,
                           Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
                         obtain ⟨d', ws, hm1, hd', hargsEv, hcal⟩ := evalExprN_call_inv evCall
@@ -15116,13 +15368,14 @@ theorem eval_tCodeE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                             ((gd.params.map Prod.fst).map fun p => repOf P cert feat ((cert.fn g).var p))
                             vs ws := by
                           simpa [feat, hgParamsEq, List.map_map, Function.comp_def] using htvrs
-                        obtain ⟨k1, v1, hcall1, htvr1⟩ :=
-                          hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 htvrs' hvsOk hcal
+                        obtain ⟨k1, v1, hk1Bnd, hcall1, htvr1⟩ :=
+                          hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 (extHm0H'.trans extH) htvrs' hvsOk hcal
                         have hv1Ok := Fir.Proof.Shape.leSound dummyEnc cert _ _ _ hRetLe
                           (evalCall_valOk hchk hsz hvsOk hcall1)
-                        exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, htvr1, ext1.trans hcal.heap_extends⟩)
-                      (fun _ ⟨_, _, _, _, hvOk⟩ => hretEq ▸ CoerceTargetOk.of_valOk hvOk)
-                  refine ⟨k1, v1, ?_, htvr1⟩
+                        exact ⟨v1, ⟨vs, hvs, k1, hk1Bnd.mono_bound hd', hcall1, hv1Ok⟩, htvr1,
+                          ext1.trans hcal.heap_extends⟩)
+                      (fun _ ⟨_, _, _, _, _, hvOk⟩ => hretEq ▸ CoerceTargetOk.of_valOk hvOk)
+                  refine ⟨k1, v1, hk1Bnd, ?_, htvr1⟩
                   rw [Fir.eval_tcall, hvs]
                   simpa [Sem.Result.ofOption, Fir.run_eq] using hcall1
                 · have harf : (as.length == gd.params.length) = false := Bool.eq_false_iff.mpr har
@@ -15149,14 +15402,62 @@ section TypedHeadline
 
 variable {F : Type} [Field F] [DecidableEq F]
 
+/-- **Clock-Bounded Typed Backward Simulation Theorem (Internal Fir Functions, General):**
+Given a `PtrEqClockBudget` of `B` on the final heap `h'` (which holds vacuously with `B = 0`
+when `wraps = []`), every `EvalFnN` derivation at call depth `d` yields a terminating
+`Fir.run P k f vs = .ok v` with `k ≤ d + 1 + B` and `TVR`-related result. -/
+theorem typed_backward_sound_bounded {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
+    (hcore : coreProgram P cert = true)
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    {d B : Nat}
+    (hbud : PtrEqClockBudget P cert sched h' (some B))
+    (htvrs : TVRs P cert (scanFeatures P) h
+      ((fd.params.map Prod.fst).map fun p => repOf P cert (scanFeatures P) ((cert.fn f).var p)) vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h') :
+    ∃ k v, k ≤ d + 1 + B ∧ Fir.run P k f vs = .ok v ∧
+      TVR P cert (scanFeatures P) h' (repOf P cert (scanFeatures P) (cert.fn f).ret) v r := by
+  obtain ⟨k, v, hkBnd, hcall, htvr⟩ :=
+    tFunSoundN_of_tCodeSound fc lw hcore hbud
+      (fun d' _ => eval_tCodeE_sound_N fc lw hcore hbud d')
+      d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' (Heap.Extends.refl h') htvrs hvsOk evN
+  exact ⟨k, v, hkBnd, by rw [Fir.run_eq]; exact hcall, htvr⟩
+
+/-- **Unconditional Clock-Bounded Typed Backward Simulation (`ptrEq`-Free Core):**
+When `(discoverPtrEqPlan P cert (scanFeatures P) sched).wraps = []`, every `EvalFnN`
+derivation at call depth `d` yields a terminating `Fir.run P k f vs = .ok v` with
+`k ≤ d + 1`. -/
+theorem typed_backward_sound_bounded_noPtrEq {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
+    (hcore : coreProgram P cert = true)
+    (hwraps : (discoverPtrEqPlan P cert (scanFeatures P) sched).wraps = [])
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    {d : Nat}
+    (htvrs : TVRs P cert (scanFeatures P) h
+      ((fd.params.map Prod.fst).map fun p => repOf P cert (scanFeatures P) ((cert.fn f).var p)) vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h') :
+    ∃ k v, k ≤ d + 1 ∧ Fir.run P k f vs = .ok v ∧
+      TVR P cert (scanFeatures P) h' (repOf P cert (scanFeatures P) (cert.fn f).ret) v r := by
+  obtain ⟨k, v, hk, hrun, htvr⟩ :=
+    typed_backward_sound_bounded fc lw hcore hfun hsz
+      (ptrEqClockBudget_of_wraps_nil h' hwraps) htvrs hvsOk evN
+  exact ⟨k, v, by omega, hrun, htvr⟩
+
 /-- **Full Typed Backward Simulation Theorem (Internal Fir Functions):**
 Every `EvalFn` derivation of a typed/unboxed lowered Fir function `Prog::f<f>` (including
 peephole rewriting) on `TVRs`-related, shape-valid arguments yields a terminating
-`Fir.run P k f vs = .ok v` whose result `v` is `TVR`-related to `r` at `repOf (cert.fn f).ret`. -/
+`Fir.run P k f vs = .ok v` whose result `v` is `TVR`-related to `r` at `repOf (cert.fn f).ret`.
+Depends only on `coreProgram P cert = true` (independent of flat-`Nat` `exportParamsOk`). -/
 theorem typed_backward_sound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {world : World F}
     (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
-    (hnc : natCoreProgram P cert = true)
+    (hcore : coreProgram P cert = true)
     {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
     {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (htvrs : TVRs P cert (scanFeatures P) h
@@ -15166,9 +15467,11 @@ theorem typed_backward_sound {P : Program} {cert : ShapeCert} {sched : CircuitSc
     ∃ k v, Fir.run P k f vs = .ok v ∧
       TVR P cert (scanFeatures P) h' (repOf P cert (scanFeatures P) (cert.fn f).ret) v r := by
   obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
-  obtain ⟨k, v, hcall, htvr⟩ :=
-    tFunSoundN_of_tCodeSound fc lw hnc (fun d' _ => eval_tCodeE_sound_N fc lw hnc d')
-      d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' htvrs hvsOk evN
+  have hbud : PtrEqClockBudget P cert sched h' none := trivial
+  obtain ⟨k, v, _, hcall, htvr⟩ :=
+    tFunSoundN_of_tCodeSound fc lw hcore hbud
+      (fun d' _ => eval_tCodeE_sound_N fc lw hcore hbud d')
+      d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' (Heap.Extends.refl h') htvrs hvsOk evN
   exact ⟨k, v, by rw [Fir.run_eq]; exact hcall, htvr⟩
 
 omit [Field F] [DecidableEq F] in
@@ -15460,8 +15763,144 @@ theorem typed_entry_backward_sound {P : Program} {cert : ShapeCert} {sched : Cir
         rw [List.map_map]; rfl
       rw [this, hmapSnd, List.map_map]; rfl
     rwa [← hmapRep]
-  obtain ⟨k, v, hrun, htvr⟩ := typed_backward_sound fc lw hnc hfun hsz htvrs' hvalsOk' hcal.toEvalFn
+  obtain ⟨k, v, hrun, htvr⟩ :=
+    typed_backward_sound fc lw (natCoreProgram_coreProgram hnc) hfun hsz htvrs' hvalsOk' hcal.toEvalFn
   exact ⟨ns, k, v, hns, hargsEq, hrun, hrepGet, htvr⟩
+
+/-- **Clock-Bounded Typed Entrypoint Backward Simulation (`Prog::main<i>`, General):**
+Given an `EvalFnN` derivation at call depth `d` and a `PtrEqClockBudget` of `B` on the final
+heap `h'`, the internal call `Prog::f<f>` runs at depth `d' < d`, so `Fir.run P k f` finishes
+within clock `k ≤ d + B`. -/
+theorem typed_entry_backward_sound_bounded {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
+    (hnc : natCoreProgram P cert = true)
+    {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    {d B : Nat}
+    (hbud : PtrEqClockBudget P cert sched h' (some B))
+    (evN : EvalFnN world d (qualified (entryName i)) args [] r h') :
+    ∃ (ns : List Nat) (k : Nat) (v : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ d + B ∧
+      Fir.run P k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P cert (scanFeatures P) (cert.fn f).ret) ∧
+      TVR P cert (scanFeatures P) h' (repOf P cert (scanFeatures P) (cert.fn f).ret) v r := by
+  have hchk := natCoreProgram_checked hnc
+  have hwf := hchk.wf
+  have hkeys := lw.ctors_keys_nodup
+  have hnd := lw.ctors_names_nodup
+  have hdatas := natCoreProgram_datasNatCoreReps hnc
+  obtain ⟨fd, st1, st2, argEs, hfun, hsz, hrepGet, hchk56, hmap, hdem2, hwfEnt⟩ := lw.hasEntry hexp
+  obtain ⟨_, _, _, _, hparamCore, _⟩ := natCoreProgram_funInfo hnc hfun hsz
+  obtain ⟨hpsOk, _⟩ := hchk.funs f fd hfun
+  have hparamsEq : (cert.fn f).params = (fd.params.map Prod.fst).map (cert.fn f).var :=
+    paramsOk_eq_map hpsOk
+  have hcleanArgs : isCleanNoU32List argEs = true :=
+    (isCleanNoU32_entryArgs hdatas (fun p hp => by
+      obtain ⟨q, hq, hqEq⟩ := List.mem_map.mp (List.of_mem_zip hp).2
+      rw [← hqEq]; exact hparamCore q hq) hmap).2
+  have hplain : isPlainExpr (qualifyExprF F (callE (funName f) argEs)) = true := by
+    rw [isPlainExpr_qualifyExprF]
+    exact isPlainExpr_of_isCleanNoU32
+      (isCleanNoU32_callE (isPeepholeU32Name_funName f) hcleanArgs)
+  obtain ⟨hlen, evBody⟩ := evalFnN_plain_inv hwfEnt hplain evN
+  simp only [callE, qualifyExprF, qualifyExpr, qualifyName_funName, Option.map_some,
+    Aiur.Generic.Expr.map, List.map_map] at evBody
+  obtain ⟨d', ws, hm, hd', hargsEv, hcal⟩ := evalExprN_call_inv evBody
+  have hargsEv' : EvalArgsN world d [] (((List.range fd.params.length).map entryParamName).zip args)
+      (argEs.map (qualifyExprF F)) [] ws hm := hargsEv
+  set σs := (fd.params.map Prod.fst).map (cert.fn f).var
+  have hlenσs : σs.length = fd.params.length := by simp [σs]
+  have hitemsMap :
+      (((List.range fd.params.length).zip σs).map fun (j, σ) => (j, repOf P cert (scanFeatures P) σ)) =
+      (List.range fd.params.length).zip
+        ((fd.params.map Prod.fst).map fun p => repOf P cert (scanFeatures P) ((cert.fn f).var p)) := by
+    have hzipMap : ∀ {α β γ : Type} (l1 : List α) (l2 : List β) (g : β → γ),
+        (l1.zip l2).map (fun (a, b) => (a, g b)) = l1.zip (l2.map g) := by
+      intro _ _ _ l1; induction l1 with
+      | nil => intro _ _; rfl
+      | cons _ tl ih =>
+        intro l2 g; cases l2 with
+        | nil => rfl
+        | cons _ tl2 => simp [ih]
+    rw [hzipMap, List.map_map]; rfl
+  have hmap' : ((((List.range fd.params.length).zip σs).map
+      fun (j, σ) => (j, repOf P cert (scanFeatures P) σ)).mapM (m := TLowerM)
+      fun (j, pr) =>
+        coerceE { P, cert, feat := scanFeatures P, sched } (.nat natLimit) pr
+          (seqE (callE "check_u56" [vE (entryParamName j)]) (vE (entryParamName j)))) st1 =
+      .ok (argEs, st2) := by
+    rw [hitemsMap]; exact hmap
+  have hchk56Items : ((List.range fd.params.length).zip σs) ≠ [] → lp.demand.needCheckU56 = true := by
+    intro hne
+    apply hchk56
+    cases hlen0 : fd.params.length with
+    | zero => simp [hlen0] at hne
+    | succ _ => omega
+  have hallItems : ∀ p ∈ (List.range fd.params.length).zip σs,
+      (Shape.natLt natLimit).le p.2 = true ∧
+      isNatCoreRep (repOf P cert (scanFeatures P) p.2) = true := by
+    intro p hp
+    obtain ⟨v, hv, hvEq⟩ := List.mem_map.mp (List.of_mem_zip hp).2
+    rw [← hvEq]
+    exact ⟨natCoreProgram_exportParam_le hnc hexp hfun v hv, hparamCore v hv⟩
+  obtain ⟨ns, hns, hlocs, hvalsOk, htvrs, _⟩ :=
+    eval_tEntry_args_aux fc lw hwf hkeys hnd hdatas hchk56Items hallItems hmap' hdem2 hargsEv'
+  have hlenA : args.length = σs.length := by
+    simp only [List.length_map, List.length_range] at hlen
+    omega
+  have hargsEq : args = ns.map (fun n => .field (n : F)) := by
+    have hlocs' : List.Forall₂ (fun (p : Nat × Shape) (n : Nat) =>
+        (((List.range σs.length).map entryParamName).zip args).find? (·.1 == entryParamName p.1) =
+          some (entryParamName p.1, .field (n : F)))
+        ((List.range σs.length).zip σs) ns := by
+      rw [hlenσs]; exact hlocs
+    exact args_eq_map_field_of_forall2 hlenA hlocs'
+  have hmapSnd : ((List.range fd.params.length).zip σs).map Prod.snd = σs :=
+    List.map_snd_zip (by simp [hlenσs])
+  have hvalsOk' : ValsOk cert dummyEnc (cert.fn f).params (ns.map fun n => .lit (.nat n)) := by
+    rw [hparamsEq, ← hmapSnd]
+    exact hvalsOk
+  have htvrs' : TVRs P cert (scanFeatures P) hm
+      ((fd.params.map Prod.fst).map fun p => repOf P cert (scanFeatures P) ((cert.fn f).var p))
+      (ns.map fun n => .lit (.nat n)) ws := by
+    have hmapRep : (((List.range fd.params.length).zip σs).map
+        fun p => repOf P cert (scanFeatures P) p.2) =
+        (fd.params.map Prod.fst).map fun p => repOf P cert (scanFeatures P) ((cert.fn f).var p) := by
+      have : (((List.range fd.params.length).zip σs).map fun p => repOf P cert (scanFeatures P) p.2) =
+          (((List.range fd.params.length).zip σs).map Prod.snd).map (repOf P cert (scanFeatures P)) := by
+        rw [List.map_map]; rfl
+      rw [this, hmapSnd, List.map_map]; rfl
+    rwa [← hmapRep]
+  obtain ⟨k, v, hk, hrun, htvr⟩ :=
+    typed_backward_sound_bounded fc lw (natCoreProgram_coreProgram hnc) hfun hsz hbud htvrs' hvalsOk' hcal
+  exact ⟨ns, k, v, hns, hargsEq, by omega, hrun, hrepGet, htvr⟩
+
+/-- **Unconditional Clock-Bounded Typed Entrypoint Backward Simulation (`ptrEq`-Free Core):**
+When `(discoverPtrEqPlan P cert (scanFeatures P) sched).wraps = []`, an `EvalFnN` derivation
+of `Prog::main<i>` at call depth `d` yields `Fir.run P k f ... = .ok v` with `k ≤ d`. -/
+theorem typed_entry_backward_sound_bounded_noPtrEq {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P cert sched lp world)
+    (hnc : natCoreProgram P cert = true)
+    (hwraps : (discoverPtrEqPlan P cert (scanFeatures P) sched).wraps = [])
+    {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    {d : Nat}
+    (evN : EvalFnN world d (qualified (entryName i)) args [] r h') :
+    ∃ (ns : List Nat) (k : Nat) (v : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ d ∧
+      Fir.run P k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P cert (scanFeatures P) (cert.fn f).ret) ∧
+      TVR P cert (scanFeatures P) h' (repOf P cert (scanFeatures P) (cert.fn f).ret) v r := by
+  obtain ⟨ns, k, v, hns, hargs, hk, hrun, hrep, htvr⟩ :=
+    typed_entry_backward_sound_bounded fc lw hnc hexp
+      (ptrEqClockBudget_of_wraps_nil h' hwraps) evN
+  exact ⟨ns, k, v, hns, hargs, by omega, hrun, hrep, htvr⟩
 
 /-- **End-to-End Certified Typed Circuit Soundness (General `FieldCompatible64 F`):**
 Composes `typed_entry_backward_sound` with

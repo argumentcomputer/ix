@@ -101,6 +101,75 @@ theorem System.ProvenanceModel.sound_encoded (model : system.ProvenanceModel pro
   subst otherResult
   exact evaluated
 
+/-- Height-bounded counterpart of `derivation_sound`: a derivation tree of height
+`tree.height` yields a ROM evaluation of call depth at most `tree.height`. -/
+theorem System.ProvenanceModel.derivation_sound_bounded (model : system.ProvenanceModel program)
+    (valid : rom.Valid) {message : Message F} (tree : Derivation system rom message)
+    {args : List (Value F)} (arguments : DecodesValues program.enums message.args args)
+    (trusted : ∀ value ∈ args, (rom.decode program.enums).Provenance value) :
+    ∃ result, message.result.decode program.enums = some result ∧
+      ROMEvalCallN (rom.decode program.enums) program tree.height message.channel args result ∧
+      (rom.decode program.enums).Provenance result := by
+  suffices ∀ args, DecodesValues program.enums message.args args →
+      (∀ value ∈ args, (rom.decode program.enums).Provenance value) →
+      ∃ result, message.result.decode program.enums = some result ∧
+        ROMEvalCallN (rom.decode program.enums) program tree.height message.channel args result ∧
+        (rom.decode program.enums).Provenance result from this args arguments trusted
+  clear arguments trusted args
+  induction tree using Derivation.rec
+    (motive_1 := fun message t => ∀ args, DecodesValues program.enums message.args args →
+      (∀ value ∈ args, (rom.decode program.enums).Provenance value) →
+      ∃ result, message.result.decode program.enums = some result ∧
+        ROMEvalCallN (rom.decode program.enums) program t.height message.channel args result ∧
+        (rom.decode program.enums).Provenance result)
+    (motive_2 := fun messages ts => ∀ message ∈ messages, ∀ args,
+      DecodesValues program.enums message.args args →
+      (∀ value ∈ args, (rom.decode program.enums).Provenance value) →
+      ∃ result, message.result.decode program.enums = some result ∧
+        ROMEvalCallN (rom.decode program.enums) program ts.height message.channel args result ∧
+        (rom.decode program.enums).Provenance result) with
+  | node chip row lookup rowValid children ih =>
+      intro args arguments trusted
+      obtain ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩ :=
+        model.sound rom valid (.node chip row lookup rowValid)
+          (ROMEvalCallN (rom.decode program.enums) program children.height) (by
+            intro premise member args arguments trusted
+            obtain ⟨value, decoded, evaluated, _⟩ := ih premise member args arguments trusted
+            exact ⟨value, decoded, evaluated⟩)
+          (fun _ _ _ evaluated trusted =>
+            evaluated.toROMEvalCall.provenance (WireROM.decode_valid valid) trusted)
+          args arguments trusted
+      exact ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩
+  | table member =>
+      intro args arguments trusted
+      obtain ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩ :=
+        model.sound rom valid (.table _ member) (fun _ _ _ => False)
+          (by simp [RuleInstance.premises])
+          (fun _ _ _ evaluated _ => False.elim evaluated)
+          args arguments trusted
+      exact ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩
+  | nil => simp_all
+  | cons _ _ head tail =>
+      rename_i message member args arguments trusted
+      rcases List.mem_cons.mp member with rfl | member
+      · obtain ⟨result, decoded, evaluated, resultTrusted⟩ := head args arguments trusted
+        exact ⟨result, decoded, evaluated.mono (Nat.le_max_left _ _), resultTrusted⟩
+      · obtain ⟨result, decoded, evaluated, resultTrusted⟩ := tail message member args arguments trusted
+        exact ⟨result, decoded, evaluated.mono (Nat.le_max_right _ _), resultTrusted⟩
+
+theorem System.ProvenanceModel.sound_encoded_bounded (model : system.ProvenanceModel program)
+    (valid : rom.Valid) {bound : Nat} {name : String} {wires : List (WireValue F)} {output : WireValue F}
+    (derived : DerivesBounded system rom bound ⟨name, wires, output⟩)
+    {args : List (Value F)} {result : Value F}
+    (arguments : DecodesValues program.enums wires args) (decoded : output.decode program.enums = some result)
+    (trusted : ∀ value ∈ args, (rom.decode program.enums).Provenance value) :
+    ROMEvalCallN (rom.decode program.enums) program bound name args result := by
+  obtain ⟨tree, hbound⟩ := derived
+  obtain ⟨otherResult, otherDecoded, evaluated, _⟩ := model.derivation_sound_bounded valid tree arguments trusted
+  have sameResult := Option.some.inj (decoded.symm.trans otherDecoded)
+  subst otherResult
+  exact evaluated.mono hbound
+
 /-- Validated pointer-free public inputs start the induction. The decoded
 return is a conclusion, not a public-input assumption. -/
 theorem System.ProvenanceModel.derivation_evaluates (model : system.ProvenanceModel program)
