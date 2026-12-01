@@ -19,6 +19,11 @@ The cost model evaluates singletons and multi-member groups symmetrically using:
 - exact MultiSTARK v6 Goldilocks (`ExtVal3`) FFT/NTT element-ops matching
   `crates/ixvm/src/fft.rs`,
 - an explicit per-shard `MultiStark::ix_aggr` + FRI/MMCS opening cost (`aggr`),
+- an explicit per-shard GPU quotient evaluation cost (`quot`) scaling with
+  `padded_rows * nodes * q`, with configurable `q >= 4` penalty and live
+  scratch `slot_count` shared-memory occupancy (`> 195`, 1-warp/SM) and
+  global-memory spill (`> 440`) cliff multipliers across `pinned`,
+  `streamed-zeros`, and `streamed` slot-liveness modes,
 - hard GPU host-hint isolation (never merging `gpu_eligible = false` chips with
   `gpu_eligible = true` chips),
 - width and constraint-degree guards on cold chips, and
@@ -41,6 +46,11 @@ grouping_search PROFILE.json OUTPUT --prefix P --shard-profile PROFILE.json
   [--cell-weight-milli 200] [--fft-weight-milli 1000]
   [--aggr-weight-milli 0] [--aggr-circ-ops 8000000]
   [--aggr-col-ops 160000] [--aggr-static-ops 100000]
+  [--quot-weight-milli 0] [--quot-node-scale-milli 2000]
+  [--quot-slot-mode pinned|streamed-zeros|streamed]
+  [--quot-slots-per-lookup 4] [--quot-slot-warn 195] [--quot-slot-spill 440]
+  [--quot-warn-mul-pct 300] [--quot-spill-mul-pct 800] [--quot-q4-mul-pct 125]
+  [--max-hot-group-slots 0]
   [--fft-slack-bps 0] [--cold-max-width-pct 150] [--cold-max-width-pad 24]
   [--no-c2-singles]
 ```
@@ -86,6 +96,8 @@ structure Chip where
   constraintDegree : Nat
   nodes : Nat := 0
   zeros : Nat := 0
+  slotCount : Nat := 0
+  streamedSlotCount : Nat := 0
   privateCap5 : Nat := 0
   liftedCap5 : Nat := 0
   sharedCap5 : Nat := 0
@@ -122,6 +134,8 @@ instance : FromJson Chip where
     let constraintDegree ← j.getObjValAs? Nat "constraint_degree"
     let nodes := (j.getObjValAs? Nat "nodes").toOption.getD 0
     let zeros := (j.getObjValAs? Nat "zeros").toOption.getD 0
+    let slotCount := (j.getObjValAs? Nat "slot_count").toOption.getD 0
+    let streamedSlotCount := (j.getObjValAs? Nat "streamed_slot_count").toOption.getD 0
     let (privateCap5, liftedCap5, sharedCap5, constraintDegreeCap5, lookupsCap5, hasCap5) :=
       match (j.getObjValAs? Nat "private_cap5").toOption with
       | some p5 =>
@@ -139,7 +153,8 @@ instance : FromJson Chip where
     let gpuEligible :=
       (j.getObjValAs? Bool "gpu_eligible").toOption.getD (defaultChipGpuEligible name)
     return {
-      name, privateColumns, lifted, shared, lookups, constraintDegree, nodes, zeros,
+      name, privateColumns, lifted, shared, lookups, constraintDegree,
+      nodes, zeros, slotCount, streamedSlotCount,
       privateCap5, liftedCap5, sharedCap5, constraintDegreeCap5, lookupsCap5, hasCap5,
       gpuEligible }
 
@@ -181,6 +196,101 @@ def aggrCostActive (main auxiliary quotient extensionDegree aggrCircOps aggrColO
   aggrCircOps + aggrColOps * (main + auxiliary + extensionDegree * quotient)
 
 #guard aggrCostActive 30 12 2 3 8000000 160000 == 15680000
+
+/-- Quotient evaluator scratch-slot liveness regime modeled for GPU shared-memory
+occupancy (`> 195` slots -> 1 warp/SM) and global-memory spill (`> 440` slots)
+cliffs:
+- `pinned`: `zeros` roots and lookup arguments stay pinned live until the end of
+  the constraint DAG,
+- `streamedZeros`: `zeros` roots are accumulated on the fly while lookup
+  arguments remain pinned,
+- `streamed`: both `zeros` roots and lookup arguments are streamed on the fly. -/
+inductive QuotSlotMode where
+  | pinned
+  | streamedZeros
+  | streamed
+  deriving BEq, Repr, Inhabited
+
+def QuotSlotMode.toString : QuotSlotMode → String
+  | .pinned => "pinned"
+  | .streamedZeros => "streamed-zeros"
+  | .streamed => "streamed"
+
+def QuotSlotMode.parse? : String → Option QuotSlotMode
+  | "pinned" => some .pinned
+  | "streamed-zeros" | "streamed_zeros" => some .streamedZeros
+  | "streamed" => some .streamed
+  | _ => none
+
+/-- Live-DAG base scratch slot estimate from stage-1 column width and constraint
+node count (column loads and expression temporaries independent of pinned
+`zeros` roots and lookup arguments). -/
+def baseDagLiveSlots (main nodes : Nat) : Nat :=
+  let est := (main * 75) / 100 + min 16 (nodes / 256)
+  if nodes > 0 then min nodes est else est
+
+/-- Estimate the GPU quotient evaluator's live scratch `slot_count` for a
+singleton or multi-member circuit under `slotMode`.
+
+For singletons (`numMembers ≤ 1`), measured `maxPinnedSlots` (under `pinned`) or
+`maxStreamedSlots` (under `streamed`) takes precedence when present (`> 0`).
+For multi-member groups (`numMembers ≥ 2`), member `zeros` combine additively
+plus one selector constraint per member, merged lookup slots share `numLookups`
+slots (`slotsPerLookup` pinned slots per lookup), and the result is bounded
+below by the heaviest member's measured slot count. -/
+def estimateQuotientSlots (slotMode : QuotSlotMode)
+    (main sumNodes sumZeros numLookups numMembers
+      maxPinnedSlots maxStreamedSlots : Nat)
+    (slotsPerLookup : Nat := 4) : Nat :=
+  let base := baseDagLiveSlots main sumNodes
+  let lookupSlots := slotsPerLookup * numLookups
+  let effZeros := if numMembers ≤ 1 then sumZeros else sumZeros + numMembers
+  if numMembers ≤ 1 then
+    match slotMode with
+    | .pinned =>
+      if maxPinnedSlots > 0 then maxPinnedSlots else base + effZeros + lookupSlots
+    | .streamedZeros =>
+      let est := base + lookupSlots
+      if maxPinnedSlots > 0 then min maxPinnedSlots est else est
+    | .streamed =>
+      if maxStreamedSlots > 0 then maxStreamedSlots else base
+  else
+    match slotMode with
+    | .pinned => max maxPinnedSlots (base + effZeros + lookupSlots)
+    | .streamedZeros => base + lookupSlots
+    | .streamed => max maxStreamedSlots base
+
+/-- Per-workload GPU quotient evaluation cost in base-field FFT element-op
+equivalents over summed padded active shard height `sumHeight`:
+- base work scales linearly with `sumHeight * nodes * quotient` (scaled by
+  `quotNodeScaleMilli / 1000`),
+- `quotient ≥ 4` applies `quotQ4MulPct / 100`,
+- `estSlots > quotSlotSpill` (global-memory scratch spill cliff) applies
+  `quotSpillMulPct / 100`,
+- `estSlots > quotSlotWarn` (1-warp/SM shared-memory occupancy cliff) applies
+  `quotWarnMulPct / 100`. -/
+def quotientCostActive (sumHeight nodes estSlots quotient
+    quotNodeScaleMilli quotSlotWarn quotSlotSpill
+    quotWarnMulPct quotSpillMulPct quotQ4MulPct : Nat) : Nat :=
+  if sumHeight == 0 || nodes == 0 || quotNodeScaleMilli == 0 then 0
+  else
+    let qMul := if quotient ≥ 4 then quotQ4MulPct else 100
+    let slotMul :=
+      if quotSlotSpill > 0 && estSlots > quotSlotSpill then quotSpillMulPct
+      else if quotSlotWarn > 0 && estSlots > quotSlotWarn then quotWarnMulPct
+      else 100
+    (sumHeight * nodes * quotient * quotNodeScaleMilli * qMul * slotMul) / 10000000
+
+#guard estimateQuotientSlots .pinned 120 1500 244 16 1 0 0 == 403
+#guard estimateQuotientSlots .streamedZeros 120 1500 244 16 1 0 0 == 159
+#guard estimateQuotientSlots .streamed 120 1500 244 16 1 0 0 == 95
+#guard estimateQuotientSlots .pinned 120 1500 244 16 1 397 89 == 397
+#guard estimateQuotientSlots .streamed 120 1500 244 16 1 397 89 == 89
+#guard quotientCostActive 1024 1000 120 2 2000 195 440 300 800 125 == 4096000
+#guard quotientCostActive 1024 1000 120 4 2000 195 440 300 800 125 == 10240000
+#guard quotientCostActive 1024 1000 250 2 2000 195 440 300 800 125 == 12288000
+#guard quotientCostActive 1024 1000 500 4 2000 195 440 300 800 125 == 81920000
+#guard quotientCostActive 0 1000 500 4 2000 195 440 300 800 125 == 0
 
 def lookupDegree (lookups : Array (Nat × Nat)) (size : Nat) : Nat := Id.run do
   let step := max size 1
@@ -402,11 +512,14 @@ structure GroupState where
   maxMemberLookups : Nat := 0
   sumNodes : Nat := 0
   sumZeros : Nat := 0
+  maxPinnedSlots : Nat := 0
+  maxStreamedSlots : Nat := 0
+  estSlots : Nat := 0
   shape : Shape := (0, 0, 1)
   /-- Dense summed raw rows per `(workload, shard)` when `totalRows > 0`. -/
   shardRows : Array (Array Nat) := #[]
   totalRows : Nat := 0
-  /-- `#[main, 1, cells_0, fft_0, aggr_0, ...]` -/
+  /-- `#[main, 1, cells_0, fft_0, aggr_0, quot_0, ...]` -/
   cost : Array Int := #[]
   deriving Inhabited
 
@@ -426,13 +539,22 @@ structure Context where
   aggrCircOps : Nat
   aggrColOps : Nat
   aggrStaticOps : Nat
+  quotSlotMode : QuotSlotMode
+  quotNodeScaleMilli : Nat
+  quotSlotsPerLookup : Nat
+  quotSlotWarn : Nat
+  quotSlotSpill : Nat
+  quotWarnMulPct : Nat
+  quotSpillMulPct : Nat
+  quotQ4MulPct : Nat
+  maxHotGroupSlots : Nat
   coldMaxWidthPct : Nat
   coldMaxWidthPad : Nat
   activeMaxSpanPct : Nat
   activeMaxSpanPad : Nat
 
 def emptyCost (numWorkloads : Nat) : Array Int :=
-  Array.replicate (2 + 3 * numWorkloads) 0
+  Array.replicate (2 + 4 * numWorkloads) 0
 
 def addAll (a b : Array Int) : Array Int :=
   (a.zip b).map fun (x, y) => x + y
@@ -440,31 +562,62 @@ def addAll (a b : Array Int) : Array Int :=
 def subAll (a b : Array Int) : Array Int :=
   (a.zip b).map fun (x, y) => x - y
 
-def Context.evalRowsCost (ctx : Context) (shape : Shape)
+def Context.groupShapeAndLookups (ctx : Context)
+    (width3 : Nat) (slots3 : Array (Nat × Nat)) (deg3 : Nat)
+    (width5 : Nat) (slots5 : Array (Nat × Nat)) (deg5 : Nat) : Shape × Nat :=
+  if deg3 > 3 then
+    (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup,
+     slots5.size)
+  else
+    let base :=
+      shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+    if base.2.2 ≥ 4 && width5 < width3 then
+      let relaxed :=
+        shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+      if relaxed.2.2 ≤ base.2.2 then (relaxed, slots5.size) else (base, slots3.size)
+    else
+      (base, slots3.size)
+
+def Context.evalQuotientSlots (ctx : Context)
+    (main sumNodes sumZeros numLookups numMembers
+      maxPinnedSlots maxStreamedSlots : Nat) : Nat :=
+  estimateQuotientSlots ctx.quotSlotMode main sumNodes sumZeros numLookups numMembers
+    maxPinnedSlots maxStreamedSlots ctx.quotSlotsPerLookup
+
+def Context.evalQuotientCost (ctx : Context)
+    (sumHeight sumNodes estSlots quotient : Nat) : Nat :=
+  quotientCostActive sumHeight sumNodes estSlots quotient
+    ctx.quotNodeScaleMilli ctx.quotSlotWarn ctx.quotSlotSpill
+    ctx.quotWarnMulPct ctx.quotSpillMulPct ctx.quotQ4MulPct
+
+def Context.evalRowsCost (ctx : Context) (shape : Shape) (sumNodes estSlots : Nat)
     (shardRows : Array (Array Nat)) (totalRows : Nat) : Array Int := Id.run do
   let (main, aux, quot) := shape
   let aggrAct := aggrCostActive main aux quot ctx.extensionDegree ctx.aggrCircOps ctx.aggrColOps
-  let mut values : Array Int := Array.emptyWithCapacity (2 + 3 * ctx.workloads.size)
+  let mut values : Array Int := Array.emptyWithCapacity (2 + 4 * ctx.workloads.size)
   values := values.push (main : Int) |>.push (1 : Int)
   if totalRows == 0 then
     for w in ctx.workloads do
       let staticAggr := w.numShards * ctx.aggrStaticOps
-      values := values.push 0 |>.push 0 |>.push (staticAggr : Int)
+      values := values.push 0 |>.push 0 |>.push (staticAggr : Int) |>.push 0
     return values
   for wIdx in [:ctx.workloads.size] do
     let w := ctx.workloads[wIdx]!
     let rows := shardRows[wIdx]!
     let mut cells : Nat := 0
     let mut fft : Nat := 0
+    let mut sumHeight : Nat := 0
     let mut activeShards : Nat := 0
     for r in rows do
       if r > 0 then
         activeShards := activeShards + 1
         let h := padded r
+        sumHeight := sumHeight + h
         cells := cells + h * main
         fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     let aggr := w.numShards * ctx.aggrStaticOps + activeShards * aggrAct
-    values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int)
+    let quotOps := ctx.evalQuotientCost sumHeight sumNodes estSlots quot
+    values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int) |>.push (quotOps : Int)
   return values
 
 /-- Build one group state using measured ungrouped `singletonShapes` for
@@ -491,6 +644,8 @@ def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.
   let mut maxMemberLookups := firstChip.lookups.size
   let mut sumNodes := 0
   let mut sumZeros := 0
+  let mut maxPinnedSlots := 0
+  let mut maxStreamedSlots := 0
   let mut totalRows := 0
   for m in members do
     let c := ctx.chips[m]!
@@ -512,16 +667,19 @@ def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.
     if lk > maxMemberLookups then maxMemberLookups := lk
     sumNodes := sumNodes + c.nodes
     sumZeros := sumZeros + c.zeros
+    maxPinnedSlots := max maxPinnedSlots c.slotCount
+    maxStreamedSlots := max maxStreamedSlots c.streamedSlotCount
     totalRows := totalRows + ctx.chipTotalRows[m]!
-  let shape :=
+  let (shape, numLookups) :=
     if members.size == 1 then
-      ctx.singletonShapes[members[0]!]!
+      (ctx.singletonShapes[members[0]!]!, firstChip.lookups.size)
     else
       let width3 := 1 + sumPrivLifted + maxShared
       let width5 := 1 + sumPrivLifted5 + maxShared5
-      shapeFromSummaryC7b width3 lookupSlots maxConstraintDeg
+      ctx.groupShapeAndLookups width3 lookupSlots maxConstraintDeg
         width5 lookupSlots5 maxConstraintDeg5
-        ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+  let estSlots := ctx.evalQuotientSlots shape.1 sumNodes sumZeros numLookups
+    members.size maxPinnedSlots maxStreamedSlots
   let mut shardRows : Array (Array Nat) := #[]
   if totalRows > 0 then
     shardRows := Array.emptyWithCapacity ctx.workloads.size
@@ -531,13 +689,13 @@ def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.
         for (s, r) in w.chipShards[m]! do
           arr := arr.modify s (· + r)
       shardRows := shardRows.push arr
-  let cost := ctx.evalRowsCost shape shardRows totalRows
+  let cost := ctx.evalRowsCost shape sumNodes estSlots shardRows totalRows
   return {
     alive := true, members, hasPinned, gpuEligible,
     sumPrivLifted, maxShared, maxConstraintDeg, lookupSlots,
     sumPrivLifted5, maxShared5, maxConstraintDeg5, lookupSlots5,
     minMemberCols, maxMemberCols, minMemberLookups, maxMemberLookups,
-    sumNodes, sumZeros, shape,
+    sumNodes, sumZeros, maxPinnedSlots, maxStreamedSlots, estSlots, shape,
     shardRows, totalRows, cost }
 
 def Context.withinLimits (ctx : Context) (totalNodes totalZeros : Nat) : Bool :=
@@ -575,16 +733,19 @@ def Context.coldCompatible (ctx : Context)
     degOk && ratioOk && spanOk
 
 /-- Fast exact evaluation of adding chip `m` to an existing non-empty group `g`,
-avoiding member re-scans and skipping the shard loop when both are cold. -/
-def Context.evalAddMemberCost (ctx : Context) (g : GroupState) (m : Nat) : Array Int := Id.run do
+returning `(cost, estSlots)` without member re-scans and skipping the shard loop
+when both are cold. -/
+def Context.evalAddMemberCostSlots (ctx : Context) (g : GroupState) (m : Nat) :
+    Array Int × Nat := Id.run do
   let c := ctx.chips[m]!
   let deg3 := max g.maxConstraintDeg c.constraintDegree
   let width5 := 1 + g.sumPrivLifted5 + c.privLifted5 + max g.maxShared5 c.shared5
-  let shape :=
+  let (shape, numLookups) :=
     if deg3 > 3 then
       let slots5 := mergeLookupSlots g.lookupSlots5 c.lookups5
       let deg5 := max g.maxConstraintDeg5 c.constraintDeg5
-      shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup,
+       slots5.size)
     else
       let width3 := 1 + g.sumPrivLifted + c.privLifted3 + max g.maxShared c.shared
       let slots3 := mergeLookupSlots g.lookupSlots c.lookups
@@ -595,30 +756,39 @@ def Context.evalAddMemberCost (ctx : Context) (g : GroupState) (m : Nat) : Array
         let deg5 := max g.maxConstraintDeg5 c.constraintDeg5
         let relaxed :=
           shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-        if relaxed.2.2 ≤ base.2.2 then relaxed else base
+        if relaxed.2.2 ≤ base.2.2 then (relaxed, slots5.size) else (base, slots3.size)
       else
-        base
+        (base, slots3.size)
   let (main, aux, quot) := shape
+  let sumNodes := g.sumNodes + c.nodes
+  let sumZeros := g.sumZeros + c.zeros
+  let numMembers := g.members.size + 1
+  let maxPinnedSlots := max g.maxPinnedSlots c.slotCount
+  let maxStreamedSlots := max g.maxStreamedSlots c.streamedSlotCount
+  let estSlots := ctx.evalQuotientSlots main sumNodes sumZeros numLookups
+    numMembers maxPinnedSlots maxStreamedSlots
   let aggrAct := aggrCostActive main aux quot ctx.extensionDegree ctx.aggrCircOps ctx.aggrColOps
   let mRows := ctx.chipTotalRows[m]!
-  let mut values : Array Int := Array.emptyWithCapacity (2 + 3 * ctx.workloads.size)
+  let mut values : Array Int := Array.emptyWithCapacity (2 + 4 * ctx.workloads.size)
   values := values.push (main : Int) |>.push (1 : Int)
   if g.totalRows == 0 && mRows == 0 then
     for w in ctx.workloads do
       let staticAggr := w.numShards * ctx.aggrStaticOps
-      values := values.push 0 |>.push 0 |>.push (staticAggr : Int)
-    return values
+      values := values.push 0 |>.push 0 |>.push (staticAggr : Int) |>.push 0
+    return (values, estSlots)
   for wIdx in [:ctx.workloads.size] do
     let w := ctx.workloads[wIdx]!
     let sparseM := w.chipShards[m]!
     let mut cells : Nat := 0
     let mut fft : Nat := 0
+    let mut sumHeight : Nat := 0
     let mut activeShards : Nat := 0
     if g.totalRows == 0 then
       for (_, r) in sparseM do
         if r > 0 then
           activeShards := activeShards + 1
           let h := padded r
+          sumHeight := sumHeight + h
           cells := cells + h * main
           fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     else if mRows == 0 then
@@ -627,6 +797,7 @@ def Context.evalAddMemberCost (ctx : Context) (g : GroupState) (m : Nat) : Array
         if r > 0 then
           activeShards := activeShards + 1
           let h := padded r
+          sumHeight := sumHeight + h
           cells := cells + h * main
           fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     else
@@ -642,21 +813,29 @@ def Context.evalAddMemberCost (ctx : Context) (g : GroupState) (m : Nat) : Array
         if r > 0 then
           activeShards := activeShards + 1
           let h := padded r
+          sumHeight := sumHeight + h
           cells := cells + h * main
           fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     let aggr := w.numShards * ctx.aggrStaticOps + activeShards * aggrAct
-    values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int)
-  return values
+    let quotOps := ctx.evalQuotientCost sumHeight sumNodes estSlots quot
+    values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int) |>.push (quotOps : Int)
+  return (values, estSlots)
 
-/-- Fast exact evaluation of merging two existing non-empty groups `a` and `b`. -/
-def Context.evalMergeGroupsCost (ctx : Context) (a b : GroupState) : Array Int := Id.run do
+def Context.evalAddMemberCost (ctx : Context) (g : GroupState) (m : Nat) : Array Int :=
+  (ctx.evalAddMemberCostSlots g m).1
+
+/-- Fast exact evaluation of merging two existing non-empty groups `a` and `b`,
+returning `(cost, estSlots)`. -/
+def Context.evalMergeGroupsCostSlots (ctx : Context) (a b : GroupState) :
+    Array Int × Nat := Id.run do
   let deg3 := max a.maxConstraintDeg b.maxConstraintDeg
   let width5 := 1 + a.sumPrivLifted5 + b.sumPrivLifted5 + max a.maxShared5 b.maxShared5
-  let shape :=
+  let (shape, numLookups) :=
     if deg3 > 3 then
       let slots5 := mergeLookupSlots a.lookupSlots5 b.lookupSlots5
       let deg5 := max a.maxConstraintDeg5 b.maxConstraintDeg5
-      shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup,
+       slots5.size)
     else
       let width3 := 1 + a.sumPrivLifted + b.sumPrivLifted + max a.maxShared b.maxShared
       let slots3 := mergeLookupSlots a.lookupSlots b.lookupSlots
@@ -667,28 +846,37 @@ def Context.evalMergeGroupsCost (ctx : Context) (a b : GroupState) : Array Int :
         let deg5 := max a.maxConstraintDeg5 b.maxConstraintDeg5
         let relaxed :=
           shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-        if relaxed.2.2 ≤ base.2.2 then relaxed else base
+        if relaxed.2.2 ≤ base.2.2 then (relaxed, slots5.size) else (base, slots3.size)
       else
-        base
+        (base, slots3.size)
   let (main, aux, quot) := shape
+  let sumNodes := a.sumNodes + b.sumNodes
+  let sumZeros := a.sumZeros + b.sumZeros
+  let numMembers := a.members.size + b.members.size
+  let maxPinnedSlots := max a.maxPinnedSlots b.maxPinnedSlots
+  let maxStreamedSlots := max a.maxStreamedSlots b.maxStreamedSlots
+  let estSlots := ctx.evalQuotientSlots main sumNodes sumZeros numLookups
+    numMembers maxPinnedSlots maxStreamedSlots
   let aggrAct := aggrCostActive main aux quot ctx.extensionDegree ctx.aggrCircOps ctx.aggrColOps
-  let mut values : Array Int := Array.emptyWithCapacity (2 + 3 * ctx.workloads.size)
+  let mut values : Array Int := Array.emptyWithCapacity (2 + 4 * ctx.workloads.size)
   values := values.push (main : Int) |>.push (1 : Int)
   if a.totalRows == 0 && b.totalRows == 0 then
     for w in ctx.workloads do
       let staticAggr := w.numShards * ctx.aggrStaticOps
-      values := values.push 0 |>.push 0 |>.push (staticAggr : Int)
-    return values
+      values := values.push 0 |>.push 0 |>.push (staticAggr : Int) |>.push 0
+    return (values, estSlots)
   for wIdx in [:ctx.workloads.size] do
     let w := ctx.workloads[wIdx]!
     let mut cells : Nat := 0
     let mut fft : Nat := 0
+    let mut sumHeight : Nat := 0
     let mut activeShards : Nat := 0
     if a.totalRows == 0 then
       for r in b.shardRows[wIdx]! do
         if r > 0 then
           activeShards := activeShards + 1
           let h := padded r
+          sumHeight := sumHeight + h
           cells := cells + h * main
           fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     else if b.totalRows == 0 then
@@ -696,6 +884,7 @@ def Context.evalMergeGroupsCost (ctx : Context) (a b : GroupState) : Array Int :
         if r > 0 then
           activeShards := activeShards + 1
           let h := padded r
+          sumHeight := sumHeight + h
           cells := cells + h * main
           fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     else
@@ -706,11 +895,16 @@ def Context.evalMergeGroupsCost (ctx : Context) (a b : GroupState) : Array Int :
         if r > 0 then
           activeShards := activeShards + 1
           let h := padded r
+          sumHeight := sumHeight + h
           cells := cells + h * main
           fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     let aggr := w.numShards * ctx.aggrStaticOps + activeShards * aggrAct
-    values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int)
-  return values
+    let quotOps := ctx.evalQuotientCost sumHeight sumNodes estSlots quot
+    values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int) |>.push (quotOps : Int)
+  return (values, estSlots)
+
+def Context.evalMergeGroupsCost (ctx : Context) (a b : GroupState) : Array Int :=
+  (ctx.evalMergeGroupsCostSlots a b).1
 
 def totalCost (groups : Array GroupState) (numWorkloads : Nat) : Array Int := Id.run do
   let mut sum := emptyCost numWorkloads
@@ -723,25 +917,29 @@ def score (weights : Array Float) (delta : Array Int) : Float :=
   (delta.zip weights).foldl (fun acc (d, w) => acc + Float.ofInt d * w) 0
 
 /-- Enforce both per-workload leaf-FFT slack (`fftSlackBps` basis points) and
-non-increasing combined prover + `ix_aggr` budget (`fftW * fft + aggrW * aggr`). -/
-def fits (fftBudgetOnly : Bool) (fftSlackBps fftWeightMilli aggrWeightMilli : Nat)
+non-increasing combined prover budget (`fftW * fft + aggrW * aggr + quotW * quot`). -/
+def fits (fftBudgetOnly : Bool)
+    (fftSlackBps fftWeightMilli aggrWeightMilli quotWeightMilli : Nat)
     (budget current delta : Array Int) : Bool := Id.run do
-  let numWorkloads := (current.size - 2) / 3
+  let numWorkloads := (current.size - 2) / 4
   let slack : Int := fftSlackBps
   let fftW : Int := fftWeightMilli
   let aggrW : Int := aggrWeightMilli
+  let quotW : Int := quotWeightMilli
   for k in [:numWorkloads] do
-    let ci := 2 + 3 * k
-    let fi := 3 + 3 * k
-    let ai := 4 + 3 * k
+    let ci := 2 + 4 * k
+    let fi := 3 + 4 * k
+    let ai := 4 + 4 * k
+    let qi := 5 + 4 * k
     let newCells := current[ci]! + delta[ci]!
     let newFft := current[fi]! + delta[fi]!
     let newAggr := current[ai]! + delta[ai]!
+    let newQuot := current[qi]! + delta[qi]!
     let maxFft := budget[fi]! + (budget[fi]! * slack) / 10000
     if newFft > maxFft then
       return false
-    let newCombined := fftW * newFft + aggrW * newAggr
-    let budgetCombined := fftW * budget[fi]! + aggrW * budget[ai]!
+    let newCombined := fftW * newFft + aggrW * newAggr + quotW * newQuot
+    let budgetCombined := fftW * budget[fi]! + aggrW * budget[ai]! + quotW * budget[qi]!
     if newCombined > budgetCombined then
       return false
     if !fftBudgetOnly then
@@ -750,29 +948,56 @@ def fits (fftBudgetOnly : Bool) (fftSlackBps fftWeightMilli aggrWeightMilli : Na
         return false
   return true
 
-#guard fits false 0 1000 0 #[0, 0, 100, 1000, 500] #[0, 0, 100, 1000, 500] #[0, 0, 1, -10, 0] == false
-#guard fits true 0 1000 0 #[0, 0, 100, 1000, 500] #[0, 0, 100, 1000, 500] #[0, 0, 1, -10, 0] == true
-#guard fits true 0 1000 0 #[0, 0, 100, 1000, 500] #[0, 0, 100, 1000, 500] #[0, 0, -50, 1, 0] == false
-#guard fits true 100 1000 1000 #[0, 0, 100, 100000, 50000] #[0, 0, 100, 100000, 50000] #[0, 0, 10, 500, -10000] == true
-#guard fits true 100 1000 1000 #[0, 0, 100, 100000, 50000] #[0, 0, 100, 100000, 50000] #[0, 0, 10, 1500, -10000] == false
-#guard fits true 100 1000 1000 #[0, 0, 100, 100000, 50000] #[0, 0, 100, 100000, 50000] #[0, 0, 10, 500, -100] == false
+#guard fits false 0 1000 0 0 #[0, 0, 100, 1000, 500, 200] #[0, 0, 100, 1000, 500, 200] #[0, 0, 1, -10, 0, 0] == false
+#guard fits true 0 1000 0 0 #[0, 0, 100, 1000, 500, 200] #[0, 0, 100, 1000, 500, 200] #[0, 0, 1, -10, 0, 0] == true
+#guard fits true 0 1000 0 0 #[0, 0, 100, 1000, 500, 200] #[0, 0, 100, 1000, 500, 200] #[0, 0, -50, 1, 0, 0] == false
+#guard fits true 100 1000 1000 0 #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 10, 500, -10000, 999999] == true
+#guard fits true 100 1000 1000 0 #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 10, 1500, -10000, 0] == false
+#guard fits true 100 1000 1000 0 #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 10, 500, -100, 0] == false
+#guard fits true 100 1000 1000 1000 #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 10, 500, -10000, 5000] == true
+#guard fits true 100 1000 1000 1000 #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 10, 500, -10000, 15000] == false
+#guard fits true 100 1000 1000 1000 #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 100, 100000, 50000, 40000] #[0, 0, 10, 500, 10000, -20000] == true
 
 def totalFftOps (cost : Array Int) (numWorkloads : Nat) : Int := Id.run do
   let mut acc : Int := 0
   for k in [:numWorkloads] do
-    acc := acc + cost[3 + 3 * k]!
+    acc := acc + cost[3 + 4 * k]!
   return acc
 
 def totalAggrOps (cost : Array Int) (numWorkloads : Nat) : Int := Id.run do
   let mut acc : Int := 0
   for k in [:numWorkloads] do
-    acc := acc + cost[4 + 3 * k]!
+    acc := acc + cost[4 + 4 * k]!
+  return acc
+
+def totalQuotOps (cost : Array Int) (numWorkloads : Nat) : Int := Id.run do
+  let mut acc : Int := 0
+  for k in [:numWorkloads] do
+    acc := acc + cost[5 + 4 * k]!
   return acc
 
 def maxGroupStats (groups : Array GroupState) : Nat × Nat × Nat :=
   groups.foldl (fun (mn, mz, mm) g =>
     if g.alive then (max mn g.sumNodes, max mz g.sumZeros, max mm g.members.size)
     else (mn, mz, mm)) (0, 0, 0)
+
+/-- Quotient-cliff summary across alive groups:
+`(maxSlotsAll, maxHotSlots, hot1WarpCount, hotSpillCount, hotQ4Count)`. -/
+def quotGroupStats (groups : Array GroupState) (slotWarn slotSpill : Nat) :
+    Nat × Nat × Nat × Nat × Nat :=
+  groups.foldl (fun (msAll, msHot, nWarn, nSpill, nQ4) g =>
+    if !g.alive then (msAll, msHot, nWarn, nSpill, nQ4)
+    else
+      let msAll' := max msAll g.estSlots
+      if g.totalRows == 0 then (msAll', msHot, nWarn, nSpill, nQ4)
+      else
+        let isSpill := slotSpill > 0 && g.estSlots > slotSpill
+        let isWarn := !isSpill && slotWarn > 0 && g.estSlots > slotWarn
+        let isQ4 := g.shape.2.2 ≥ 4
+        (msAll', max msHot g.estSlots,
+         nWarn + (if isWarn then 1 else 0),
+         nSpill + (if isSpill then 1 else 0),
+         nQ4 + (if isQ4 then 1 else 0))) (0, 0, 0, 0, 0)
 
 def readJson (path : System.FilePath) : IO Json := do
   IO.ofExcept (Json.parse (← IO.FS.readFile path))
@@ -805,6 +1030,16 @@ structure Options where
   aggrCircOps : Nat := 8000000
   aggrColOps : Nat := 160000
   aggrStaticOps : Nat := 100000
+  quotWeightMilli : Nat := 0
+  quotSlotMode : QuotSlotMode := .pinned
+  quotNodeScaleMilli : Nat := 2000
+  quotSlotsPerLookup : Nat := 4
+  quotSlotWarn : Nat := 195
+  quotSlotSpill : Nat := 440
+  quotWarnMulPct : Nat := 300
+  quotSpillMulPct : Nat := 800
+  quotQ4MulPct : Nat := 125
+  maxHotGroupSlots : Nat := 0
   fftSlackBps : Nat := 0
   maxMemberConstraintDeg : Nat := 5
   coldMaxWidthPct : Nat := 150
@@ -819,7 +1054,8 @@ structure Options where
 
 def totalProverCost (o : Options) (cost : Array Int) (numWorkloads : Nat) : Int :=
   (o.fftWeightMilli : Int) * totalFftOps cost numWorkloads +
-    (o.aggrWeightMilli : Int) * totalAggrOps cost numWorkloads
+    (o.aggrWeightMilli : Int) * totalAggrOps cost numWorkloads +
+    (o.quotWeightMilli : Int) * totalQuotOps cost numWorkloads
 
 def parseArgs : List String → Options → Except String Options
   | [], o =>
@@ -885,6 +1121,36 @@ def parseArgs : List String → Options → Except String Options
   | "--aggr-static-ops" :: n :: rest, o => match n.toNat? with
     | some n => parseArgs rest { o with aggrStaticOps := n }
     | none => .error "--aggr-static-ops expects a number"
+  | "--quot-weight-milli" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotWeightMilli := n }
+    | none => .error "--quot-weight-milli expects a number"
+  | "--quot-slot-mode" :: mode :: rest, o => match QuotSlotMode.parse? mode with
+    | some m => parseArgs rest { o with quotSlotMode := m }
+    | none => .error "--quot-slot-mode expects pinned, streamed-zeros, or streamed"
+  | "--quot-node-scale-milli" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotNodeScaleMilli := n }
+    | none => .error "--quot-node-scale-milli expects a number"
+  | "--quot-slots-per-lookup" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotSlotsPerLookup := n }
+    | none => .error "--quot-slots-per-lookup expects a number"
+  | "--quot-slot-warn" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotSlotWarn := n }
+    | none => .error "--quot-slot-warn expects a number"
+  | "--quot-slot-spill" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotSlotSpill := n }
+    | none => .error "--quot-slot-spill expects a number"
+  | "--quot-warn-mul-pct" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotWarnMulPct := n }
+    | none => .error "--quot-warn-mul-pct expects a number"
+  | "--quot-spill-mul-pct" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotSpillMulPct := n }
+    | none => .error "--quot-spill-mul-pct expects a number"
+  | "--quot-q4-mul-pct" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with quotQ4MulPct := n }
+    | none => .error "--quot-q4-mul-pct expects a number"
+  | "--max-hot-group-slots" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with maxHotGroupSlots := n }
+    | none => .error "--max-hot-group-slots expects a number"
   | "--fft-slack-bps" :: n :: rest, o => match n.toNat? with
     | some n => parseArgs rest { o with fftSlackBps := n }
     | none => .error "--fft-slack-bps expects a number"
@@ -917,16 +1183,20 @@ def buildWeights (o : Options) (numWorkloads : Nat) (ref : Array Int) : Array Fl
   let cellW := o.cellWeightMilli.toFloat / 1000.0
   let fftW := o.fftWeightMilli.toFloat / 1000.0
   let aggrW := o.aggrWeightMilli.toFloat / 1000.0
+  let quotW := o.quotWeightMilli.toFloat / 1000.0
   let mut weights : Array Float :=
     #[colW / (Float.ofInt (max 1 ref[0]!)), circW / (Float.ofInt (max 1 ref[1]!))]
   for k in [:numWorkloads] do
-    let refCells := max 1 ref[2 + 3 * k]!
-    let refProver := max 1 (if o.aggrWeightMilli == 0 then ref[3 + 3 * k]!
-      else ref[3 + 3 * k]! + ref[4 + 3 * k]!)
+    let refCells := max 1 ref[2 + 4 * k]!
+    let refProver := max 1 (
+      ref[3 + 4 * k]! +
+      (if o.aggrWeightMilli == 0 then 0 else ref[4 + 4 * k]!) +
+      (if o.quotWeightMilli == 0 then 0 else ref[5 + 4 * k]!))
     weights := weights
       |>.push (cellW / n / Float.ofInt refCells)
       |>.push (fftW / n / Float.ofInt refProver)
       |>.push (aggrW / n / Float.ofInt refProver)
+      |>.push (quotW / n / Float.ofInt refProver)
   return weights
 
 /-- Execute one pure local-search sweep (Phase A single-member moves, Phase B
@@ -965,7 +1235,7 @@ def runSweep (ctx : Context) (o : Options) (weights : Array Float)
       let gain := score weights delta
       if gain < bestGain &&
           fits o.fftBudgetOnly o.fftSlackBps o.fftWeightMilli o.aggrWeightMilli
-            initial current delta then
+            o.quotWeightMilli initial current delta then
         bestGain := gain
         bestTarget := some none
         bestDelta := delta
@@ -988,12 +1258,15 @@ def runSweep (ctx : Context) (o : Options) (weights : Array Float)
         if !ctx.coldCompatible (min estW3 estW5) dst.maxConstraintDeg chip.constraintDegree
             dst.minMemberCols dst.maxMemberCols chip.origWidth chip.origWidth then
           continue
-      let combCost := ctx.evalAddMemberCost dst member
+      let (combCost, combSlots) := ctx.evalAddMemberCostSlots dst member
+      if ctx.maxHotGroupSlots > 0 && dst.totalRows + mRows > 0 &&
+          combSlots > ctx.maxHotGroupSlots then
+        continue
       let delta := addAll baseDelta (subAll combCost dst.cost)
       let gain := score weights delta
       if gain < bestGain &&
           fits o.fftBudgetOnly o.fftSlackBps o.fftWeightMilli o.aggrWeightMilli
-            initial current delta then
+            o.quotWeightMilli initial current delta then
         bestGain := gain
         bestTarget := some (some dstGid)
         bestDelta := delta
@@ -1041,12 +1314,15 @@ def runSweep (ctx : Context) (o : Options) (weights : Array Float)
         if !ctx.coldCompatible (min estW3 estW5) src.maxConstraintDeg dst.maxConstraintDeg
             src.minMemberCols src.maxMemberCols dst.minMemberCols dst.maxMemberCols then
           continue
-      let combCost := ctx.evalMergeGroupsCost src dst
+      let (combCost, combSlots) := ctx.evalMergeGroupsCostSlots src dst
+      if ctx.maxHotGroupSlots > 0 && src.totalRows + dst.totalRows > 0 &&
+          combSlots > ctx.maxHotGroupSlots then
+        continue
       let delta := subAll combCost (addAll src.cost dst.cost)
       let gain := score weights delta
       if gain < bestGain &&
           fits o.fftBudgetOnly o.fftSlackBps o.fftWeightMilli o.aggrWeightMilli
-            initial current delta then
+            o.quotWeightMilli initial current delta then
         bestGain := gain
         bestDst := some dstGid
         bestDelta := delta
@@ -1061,13 +1337,16 @@ def runSweep (ctx : Context) (o : Options) (weights : Array Float)
       current := addAll current bestDelta
       movesB := movesB + 1
 
-  -- Phase C: targeted member swaps among top-K hottest groups by FFT.
+  -- Phase C: targeted member swaps among top-K hottest groups by weighted FFT + quotient.
   if o.swapTopGroups ≥ 2 then
     let mut hotGids : Array (Nat × Int) := #[]
     for gid in [:groups.size] do
       let g := groups[gid]!
       if g.alive && !g.hasPinned && g.totalRows > 0 then
-        hotGids := hotGids.push (gid, totalFftOps g.cost ctx.workloads.size)
+        let hotScore :=
+          (o.fftWeightMilli : Int) * totalFftOps g.cost ctx.workloads.size +
+          (o.quotWeightMilli : Int) * totalQuotOps g.cost ctx.workloads.size
+        hotGids := hotGids.push (gid, hotScore)
     hotGids := hotGids.qsort fun a b => a.2 > b.2
     let k := min o.swapTopGroups hotGids.size
     let topGids := (hotGids.extract 0 k).map (·.1)
@@ -1125,13 +1404,23 @@ def runSweep (ctx : Context) (o : Options) (weights : Array Float)
               if !ctx.coldCompatible (min w3 w5) rem2.maxConstraintDeg ca.constraintDegree
                   rem2.minMemberCols rem2.maxMemberCols ca.origWidth ca.origWidth then
                 continue
-            let cost1 := if rem1.alive then ctx.evalAddMemberCost rem1 b else singletonCache[b]!
-            let cost2 := if rem2.alive then ctx.evalAddMemberCost rem2 a else singletonCache[a]!
+            let (cost1, slots1) :=
+              if rem1.alive then ctx.evalAddMemberCostSlots rem1 b
+              else (singletonCache[b]!, 0)
+            if rem1.alive && ctx.maxHotGroupSlots > 0 &&
+                rem1.totalRows + bRows > 0 && slots1 > ctx.maxHotGroupSlots then
+              continue
+            let (cost2, slots2) :=
+              if rem2.alive then ctx.evalAddMemberCostSlots rem2 a
+              else (singletonCache[a]!, 0)
+            if rem2.alive && ctx.maxHotGroupSlots > 0 &&
+                rem2.totalRows + aRows > 0 && slots2 > ctx.maxHotGroupSlots then
+              continue
             let delta := subAll (addAll cost1 cost2) pairBaseCost
             let gain := score weights delta
             if gain < bestGain &&
                 fits o.fftBudgetOnly o.fftSlackBps o.fftWeightMilli o.aggrWeightMilli
-                  initial current delta then
+                  o.quotWeightMilli initial current delta then
               bestGain := gain
               bestSwap := some (a, b)
               bestDelta := delta
@@ -1192,15 +1481,22 @@ def runSearch (ctx : Context) (o : Options) (startGroups : Array GroupState)
       aliveCount := a'
       let moves := movesA + movesB + movesC
       let (maxNodes, _maxZeros, maxMem) := maxGroupStats groups
+      let (_maxSlotsAll, maxHotSlots, hotWarn, hotSpill, hotQ4) :=
+        quotGroupStats groups o.quotSlotWarn o.quotSlotSpill
       let fft0Init := initial[3]!
       let fft0Cur := current[3]!
       let aggr0Init := initial[4]!
       let aggr0Cur := current[4]!
+      let quot0Init := initial[5]!
+      let quot0Cur := current[5]!
       IO.println s!"[{label}] sweep {sweep}: {moves} moves ({movesA}A/{movesB}B/{movesC}C), \
         {aliveCount} function circuits, {current[0]!} columns, \
         maxNodes {maxNodes}/{o.maxGroupNodes}, maxMembers {maxMem}/{o.maxMembers}, \
         fft0 {fft0Cur / 2} vs {fft0Init / 2} bfly, \
-        aggr0 {aggr0Cur / 2} vs {aggr0Init / 2} bfly, objective {score weights current}"
+        aggr0 {aggr0Cur / 2} vs {aggr0Init / 2} bfly, \
+        quot0 {quot0Cur / 2} vs {quot0Init / 2} bfly, \
+        hotSlots max={maxHotSlots} (1w={hotWarn}, glob={hotSpill}, q4={hotQ4}), \
+        objective {score weights current}"
       if moves == 0 then break
   return (groups, initial, current, weights)
 
@@ -1245,9 +1541,9 @@ def emitPolicy (chips : Array Chip) (isPinned : Array Bool) (prefix_ : String)
   return (out, multiIdx, c2Idx)
 
 private def loadShapesMap (j : Json) :
-    IO (Std.HashMap String Shape × Std.HashMap String (Nat × Nat)) := do
+    IO (Std.HashMap String Shape × Std.HashMap String (Nat × Nat × Nat × Nat)) := do
   let mut shapes : Std.HashMap String Shape := {}
-  let mut vkSizes : Std.HashMap String (Nat × Nat) := {}
+  let mut vkSizes : Std.HashMap String (Nat × Nat × Nat × Nat) := {}
   for c in ← IO.ofExcept (j.getObjValAs? (Array Json) "circuits") do
     let name ← IO.ofExcept (c.getObjValAs? String "name")
     let stage1 ← IO.ofExcept (c.getObjValAs? Nat "stage1_width")
@@ -1256,8 +1552,10 @@ private def loadShapesMap (j : Json) :
     shapes := shapes.insert name (stage1, stage2, quotient)
     let nodes := (c.getObjValAs? Nat "nodes").toOption.getD 0
     let zeros := (c.getObjValAs? Nat "zeros").toOption.getD 0
-    if nodes > 0 || zeros > 0 then
-      vkSizes := vkSizes.insert name (nodes, zeros)
+    let slotCount := (c.getObjValAs? Nat "slot_count").toOption.getD 0
+    let streamedSlotCount := (c.getObjValAs? Nat "streamed_slot_count").toOption.getD 0
+    if nodes > 0 || zeros > 0 || slotCount > 0 || streamedSlotCount > 0 then
+      vkSizes := vkSizes.insert name (nodes, zeros, slotCount, streamedSlotCount)
   return (shapes, vkSizes)
 
 def run (o : Options) : IO Unit := do
@@ -1278,7 +1576,7 @@ def run (o : Options) : IO Unit := do
   let mut workloads : Array Workload := #[]
   let mut profileLabels : Array Json := #[]
   let mut singletonMap : Std.HashMap String Shape := {}
-  let mut vkSizeMap : Std.HashMap String (Nat × Nat) := {}
+  let mut vkSizeMap : Std.HashMap String (Nat × Nat × Nat × Nat) := {}
 
   -- Load legacy single-shard `--profile COUNTS SHAPES` workloads.
   for (countPath, shapePath) in o.profiles do
@@ -1326,12 +1624,15 @@ def run (o : Options) : IO Unit := do
     workloads := workloads.push { numShards, chipShards }
     profileLabels := profileLabels.push (toJson #[spPath.toString, s!"{numShards}_shards"])
 
-  -- Fill chip `nodes`/`zeros` from profile `circuits` if absent in `metrics`.
+  -- Fill chip `nodes`/`zeros`/`slot_count` from profile `circuits` if absent in `metrics`.
   for i in [:chips.size] do
     let c := chips[i]!
-    if c.nodes == 0 && c.zeros == 0 then
-      if let some (n, z) := vkSizeMap[c.name]? then
-        chips := chips.set! i { c with nodes := n, zeros := z }
+    if let some (n, z, sc, ssc) := vkSizeMap[c.name]? then
+      let nodes := if c.nodes == 0 then n else c.nodes
+      let zeros := if c.zeros == 0 then z else c.zeros
+      let slotCount := if c.slotCount == 0 then sc else c.slotCount
+      let streamedSlotCount := if c.streamedSlotCount == 0 then ssc else c.streamedSlotCount
+      chips := chips.set! i { c with nodes, zeros, slotCount, streamedSlotCount }
 
   let mut singletonShapes : Array Shape := Array.emptyWithCapacity chips.size
   for c in chips do
@@ -1372,6 +1673,15 @@ def run (o : Options) : IO Unit := do
     aggrCircOps := o.aggrCircOps,
     aggrColOps := o.aggrColOps,
     aggrStaticOps := o.aggrStaticOps,
+    quotSlotMode := o.quotSlotMode,
+    quotNodeScaleMilli := o.quotNodeScaleMilli,
+    quotSlotsPerLookup := o.quotSlotsPerLookup,
+    quotSlotWarn := o.quotSlotWarn,
+    quotSlotSpill := o.quotSlotSpill,
+    quotWarnMulPct := o.quotWarnMulPct,
+    quotSpillMulPct := o.quotSpillMulPct,
+    quotQ4MulPct := o.quotQ4MulPct,
+    maxHotGroupSlots := o.maxHotGroupSlots,
     coldMaxWidthPct := o.coldMaxWidthPct,
     coldMaxWidthPad := o.coldMaxWidthPad,
     activeMaxSpanPct := o.activeMaxSpanPct,
@@ -1415,8 +1725,10 @@ def run (o : Options) : IO Unit := do
         combU < combB || (combU == combB && score weightsB curU < score weightsB curB)
       let label := if pickUngrouped then "ungrouped" else "baseline"
       IO.println s!"[try-both] selected {label} \
-        (baseline: {curB[1]!} circuits, fft0 {curB[3]! / 2} bfly, aggr0 {curB[4]! / 2} bfly vs \
-        ungrouped: {curU[1]!} circuits, fft0 {curU[3]! / 2} bfly, aggr0 {curU[4]! / 2} bfly)"
+        (baseline: {curB[1]!} circuits, fft0 {curB[3]! / 2} bfly, aggr0 {curB[4]! / 2} bfly, \
+        quot0 {curB[5]! / 2} bfly vs \
+        ungrouped: {curU[1]!} circuits, fft0 {curU[3]! / 2} bfly, aggr0 {curU[4]! / 2} bfly, \
+        quot0 {curU[5]! / 2} bfly)"
       if pickUngrouped then
         pure (label, groupsU, initU, curU)
       else
@@ -1429,6 +1741,8 @@ def run (o : Options) : IO Unit := do
 
   let ordered := (groups.filter (·.alive)).qsort fun a b => a.members[0]! < b.members[0]!
   let (maxNodesUsed, maxZerosUsed, maxMembersUsed) := maxGroupStats ordered
+  let (maxSlotsUsed, maxHotSlotsUsed, hotWarnUsed, hotSpillUsed, hotQ4Used) :=
+    quotGroupStats ordered o.quotSlotWarn o.quotSlotSpill
   let (policy, multiGroupsEmitted, c2SinglesEmitted) :=
     emitPolicy chips isPinned o.prefix_ (!o.noC2Singles) ordered
   IO.FS.writeFile o.output ((Json.arr policy).pretty ++ "\n")
@@ -1441,10 +1755,12 @@ def run (o : Options) : IO Unit := do
       ("gpu_eligible", toJson g.gpuEligible),
       ("nodes", toJson g.sumNodes),
       ("zeros", toJson g.sumZeros),
+      ("est_slots", toJson g.estSlots),
       ("total_rows", toJson g.totalRows),
       ("cost", toJson g.cost)]
   let dimensions := #["stage1_columns", "function_circuits"] ++
-    (Array.range workloads.size).flatMap fun i => #[s!"cells_{i}", s!"fft_{i}", s!"aggr_{i}"]
+    (Array.range workloads.size).flatMap fun i =>
+      #[s!"cells_{i}", s!"fft_{i}", s!"aggr_{i}", s!"quot_{i}"]
   let report := Json.mkObj [
     ("log_blowup", toJson o.logBlowup),
     ("extension_degree", toJson o.extensionDegree),
@@ -1455,6 +1771,11 @@ def run (o : Options) : IO Unit := do
     ("max_group_nodes_used", toJson maxNodesUsed),
     ("max_group_zeros_used", toJson maxZerosUsed),
     ("max_group_members_used", toJson maxMembersUsed),
+    ("max_group_slots_used", toJson maxSlotsUsed),
+    ("max_hot_slots_used", toJson maxHotSlotsUsed),
+    ("hot_1warp_circuits", toJson hotWarnUsed),
+    ("hot_spill_circuits", toJson hotSpillUsed),
+    ("hot_q4_circuits", toJson hotQ4Used),
     ("multi_groups_emitted", toJson multiGroupsEmitted),
     ("c2_singles_emitted", toJson c2SinglesEmitted),
     ("max_member_constraint_deg", toJson o.maxMemberConstraintDeg),
@@ -1470,6 +1791,15 @@ def run (o : Options) : IO Unit := do
     ("aggr_circ_ops", toJson o.aggrCircOps),
     ("aggr_col_ops", toJson o.aggrColOps),
     ("aggr_static_ops", toJson o.aggrStaticOps),
+    ("quot_slot_mode", toJson o.quotSlotMode.toString),
+    ("quot_node_scale_milli", toJson o.quotNodeScaleMilli),
+    ("quot_slots_per_lookup", toJson o.quotSlotsPerLookup),
+    ("quot_slot_warn", toJson o.quotSlotWarn),
+    ("quot_slot_spill", toJson o.quotSlotSpill),
+    ("quot_warn_mul_pct", toJson o.quotWarnMulPct),
+    ("quot_spill_mul_pct", toJson o.quotSpillMulPct),
+    ("quot_q4_mul_pct", toJson o.quotQ4MulPct),
+    ("max_hot_group_slots", toJson o.maxHotGroupSlots),
     ("init_ungrouped", toJson o.initUngrouped),
     ("try_both", toJson o.tryBoth),
     ("selected_start", toJson selectedLabel),
@@ -1478,7 +1808,8 @@ def run (o : Options) : IO Unit := do
       ("circuit", toJson o.circuitWeightMilli),
       ("cell", toJson o.cellWeightMilli),
       ("fft", toJson o.fftWeightMilli),
-      ("aggr", toJson o.aggrWeightMilli)]),
+      ("aggr", toJson o.aggrWeightMilli),
+      ("quot", toJson o.quotWeightMilli)]),
     ("dimensions", toJson dimensions),
     ("baseline_groups", toJson baselineTotal),
     ("initial", toJson initial),
@@ -1494,6 +1825,11 @@ def run (o : Options) : IO Unit := do
     ("max_group_nodes_used", toJson maxNodesUsed),
     ("max_group_zeros_used", toJson maxZerosUsed),
     ("max_group_members_used", toJson maxMembersUsed),
+    ("max_group_slots_used", toJson maxSlotsUsed),
+    ("max_hot_slots_used", toJson maxHotSlotsUsed),
+    ("hot_1warp_circuits", toJson hotWarnUsed),
+    ("hot_spill_circuits", toJson hotSpillUsed),
+    ("hot_q4_circuits", toJson hotQ4Used),
     ("dimensions", toJson dimensions),
     ("baseline_groups", toJson baselineTotal),
     ("initial", toJson initial),
@@ -1504,7 +1840,9 @@ def run (o : Options) : IO Unit := do
 private def mkTestCtx (chips : Array Chip) (isEntry : Array Bool)
     (numShards : Nat) (chipShards : Array (Array (Nat × Nat)))
     (maxMemberConstraintDeg : Nat := 5)
-    (singletonShapesOpt : Option (Array Shape) := none) : Context :=
+    (singletonShapesOpt : Option (Array Shape) := none)
+    (quotSlotMode : QuotSlotMode := .pinned)
+    (maxHotGroupSlots : Nat := 0) : Context :=
   let chipTotalRows := chipShards.map fun arr => arr.foldl (fun acc (_, r) => acc + r) 0
   let isPinned := (Array.range chips.size).map fun i =>
     isEntry[i]! ||
@@ -1525,6 +1863,15 @@ private def mkTestCtx (chips : Array Chip) (isEntry : Array Bool)
     aggrCircOps := 8000000,
     aggrColOps := 160000,
     aggrStaticOps := 100000,
+    quotSlotMode,
+    quotNodeScaleMilli := 2000,
+    quotSlotsPerLookup := 4,
+    quotSlotWarn := 195,
+    quotSlotSpill := 440,
+    quotWarnMulPct := 300,
+    quotSpillMulPct := 800,
+    quotQ4MulPct := 125,
+    maxHotGroupSlots,
     coldMaxWidthPct := 150,
     coldMaxWidthPad := 24,
     activeMaxSpanPct := 200,
@@ -1563,10 +1910,10 @@ private def testIncrementalExact : Bool :=
   let g3 := ctx.buildGroup #[3]
   let g012 := ctx.buildGroup #[0, 1, 2]
   let g013 := ctx.buildGroup #[0, 1, 3]
-  ctx.evalAddMemberCost g0 1 == g01.cost &&
-    ctx.evalMergeGroupsCost g01 g2 == g012.cost &&
-    ctx.evalAddMemberCost g01 3 == g013.cost &&
-    ctx.evalMergeGroupsCost g01 g3 == g013.cost &&
+  ctx.evalAddMemberCostSlots g0 1 == (g01.cost, g01.estSlots) &&
+    ctx.evalMergeGroupsCostSlots g01 g2 == (g012.cost, g012.estSlots) &&
+    ctx.evalAddMemberCostSlots g01 3 == (g013.cost, g013.estSlots) &&
+    ctx.evalMergeGroupsCostSlots g01 g3 == (g013.cost, g013.estSlots) &&
     g01.shape.1 == 29 && -- 1 + (3 + 2) + max(23, 21) = 29 via C7b (vs 32 under cap=3)
     g013.shape.1 == 33 -- 1 + (3 + 2 + 4) + max(23, 21, 20) = 33 via deg > 3 cap=5
 
@@ -1763,6 +2110,182 @@ private def testSingletonShapesPreventBadHotMerge : Bool :=
 
 #guard testSingletonShapesPreventBadHotMerge
 
+-- 9. Incremental `(cost, estSlots)` exactness across all three quotient slot
+--    regimes (`pinned`, `streamed-zeros`, `streamed`), measured singleton slot
+--    overrides, `1-warp (>195)` and `GLOB (>440)` cliffs, and `q = 4`.
+private def testQuotientIncrementalAllModes : Bool :=
+  let lk16 := Array.replicate 16 (2, 1)
+  let c0 : Chip := {
+    name := "q0", privateColumns := 6, lifted := 0, shared := 50, lookups := lk16,
+    constraintDegree := 3, nodes := 1200, zeros := 110, slotCount := 210, streamedSlotCount := 52,
+    privateCap5 := 3, liftedCap5 := 0, sharedCap5 := 53, constraintDegreeCap5 := 4,
+    lookupsCap5 := lk16, hasCap5 := true, gpuEligible := true }
+  let c1 : Chip := {
+    name := "q1", privateColumns := 5, lifted := 0, shared := 48, lookups := lk16,
+    constraintDegree := 3, nodes := 1100, zeros := 120, slotCount := 205, streamedSlotCount := 48,
+    privateCap5 := 2, liftedCap5 := 0, sharedCap5 := 51, constraintDegreeCap5 := 4,
+    lookupsCap5 := lk16, hasCap5 := true, gpuEligible := true }
+  let c2 : Chip := {
+    name := "q2_cold", privateColumns := 4, lifted := 0, shared := 44,
+    lookups := Array.replicate 4 (1, 1), constraintDegree := 2,
+    nodes := 2500, zeros := 260, gpuEligible := true }
+  let shards := #[#[(0, 600), (2, 300)], #[(1, 500), (2, 200)], #[]]
+  let checkMode (m : QuotSlotMode) : Bool :=
+    let ctx := mkTestCtx #[c0, c1, c2] #[false, false, false] 3 shards 5 none m 0
+    let g0 := ctx.buildGroup #[0]
+    let g01 := ctx.buildGroup #[0, 1]
+    let g2 := ctx.buildGroup #[2]
+    let g02 := ctx.buildGroup #[0, 2]
+    let g012 := ctx.buildGroup #[0, 1, 2]
+    ctx.evalAddMemberCostSlots g0 1 == (g01.cost, g01.estSlots) &&
+      ctx.evalMergeGroupsCostSlots g01 g2 == (g012.cost, g012.estSlots) &&
+      ctx.evalAddMemberCostSlots g0 2 == (g02.cost, g02.estSlots) &&
+      ctx.evalMergeGroupsCostSlots g0 g2 == (g02.cost, g02.estSlots)
+  let ctxPin := mkTestCtx #[c0, c1, c2] #[false, false, false] 3 shards 5 none .pinned 0
+  let ctxStr := mkTestCtx #[c0, c1, c2] #[false, false, false] 3 shards 5 none .streamed 0
+  let g0Pin := ctxPin.buildGroup #[0]
+  let g012Pin := ctxPin.buildGroup #[0, 1, 2]
+  let g0Str := ctxStr.buildGroup #[0]
+  let g012Str := ctxStr.buildGroup #[0, 1, 2]
+  checkMode .pinned && checkMode .streamedZeros && checkMode .streamed &&
+    g0Pin.estSlots == 210 && g0Str.estSlots == 52 &&
+    g012Pin.estSlots > 440 && g012Str.estSlots < 195 &&
+    g012Pin.cost[5]! > g012Str.cost[5]!
+
+#guard testQuotientIncrementalAllModes
+
+-- 10. Quotient cost + `> 195` 1-warp cliff prevents packing hot chips across the
+--     shared-memory occupancy cliff while still letting identical cold chips
+--     pack cleanly.
+private def testQuotientBlocksHotCliffAllowsCold : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 6, lifted := 0, shared := 50,
+    lookups := Array.replicate 6 (1, 1), constraintDegree := 2,
+    nodes := 2000, zeros := 90, gpuEligible := true }
+  let chips := #[mk "hot_a", mk "hot_b", mk "cold_a", mk "cold_b"]
+  let ctx := mkTestCtx chips #[false, false, false, false] 1
+    #[#[(0, 2200)], #[(0, 1800)], #[], #[]] 5 none .pinned 0
+  let start := (Array.range 4).map fun i => ctx.buildGroup #[i]
+  let cache := start.map (·.cost)
+  let baseOpts := { testOpts with aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 0 }
+  let quotOpts := { baseOpts with quotWeightMilli := 1000 }
+  let (gBase, _, _, _) := searchPure ctx baseOpts start cache
+  let (gQuot, _, _, _) := searchPure ctx quotOpts start cache
+  let aliveBase := gBase.filter (·.alive)
+  let aliveQuot := gQuot.filter (·.alive)
+  let (_, _, baseWarn, _, _) := quotGroupStats aliveBase 195 440
+  let (_, _, quotWarn, quotSpill, _) := quotGroupStats aliveQuot 195 440
+  -- Without quotient penalty, hot_a + hot_b merge into a 268-slot 1-warp cliff.
+  aliveBase.size == 2 && aliveBase.any (·.members == #[0, 1]) && baseWarn == 1 &&
+  -- With quotient penalty, hot_a & hot_b stay isolated while cold_a + cold_b still merge.
+    aliveQuot.size == 3 &&
+    aliveQuot.any (·.members == #[0]) &&
+    aliveQuot.any (·.members == #[1]) &&
+    aliveQuot.any (·.members == #[2, 3]) &&
+    quotWarn == 0 && quotSpill == 0
+
+#guard testQuotientBlocksHotCliffAllowsCold
+
+-- 11. Switching `--quot-slot-mode streamed` (post-streaming zeros + lookups)
+--     drops the merged group's `estSlots` below `195` and unlocks the exact
+--     hot merge that `pinned` mode blocked.
+private def testStreamedModeUnlocksPreStreamingBlockedMerge : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 6, lifted := 0, shared := 50,
+    lookups := Array.replicate 6 (1, 1), constraintDegree := 2,
+    nodes := 2000, zeros := 90, gpuEligible := true }
+  let chips := #[mk "hot_a", mk "hot_b"]
+  let shards := #[#[(0, 2200)], #[(0, 1800)]]
+  let ctxPin := mkTestCtx chips #[false, false] 1 shards 5 none .pinned 0
+  let ctxStr := mkTestCtx chips #[false, false] 1 shards 5 none .streamed 0
+  let startPin := (Array.range 2).map fun i => ctxPin.buildGroup #[i]
+  let startStr := (Array.range 2).map fun i => ctxStr.buildGroup #[i]
+  let quotOpts := { testOpts with
+    aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000 }
+  let (gPin, _, _, _) := searchPure ctxPin quotOpts startPin (startPin.map (·.cost))
+  let (gStr, _, _, _) := searchPure ctxStr quotOpts startStr (startStr.map (·.cost))
+  let alivePin := gPin.filter (·.alive)
+  let aliveStr := gStr.filter (·.alive)
+  alivePin.size == 2 &&
+    aliveStr.size == 1 &&
+    aliveStr[0]!.members == #[0, 1] &&
+    aliveStr[0]!.estSlots ≤ 195
+
+#guard testStreamedModeUnlocksPreStreamingBlockedMerge
+
+-- 12. Quotient `q >= 4` penalty blocks merging hot `q = 2` singletons into a
+--     `q = 4` group even when `estSlots` stays well below `195`.
+private def testQuotientQ4PenaltyBlocksHotUpgrade : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 0, shared := 36,
+    lookups := Array.replicate 16 (2, 1), constraintDegree := 2,
+    nodes := 1500, zeros := 20, gpuEligible := true }
+  let chips := #[mk "hot_q2_a", mk "hot_q2_b"]
+  let ctx := mkTestCtx chips #[false, false] 1
+    #[#[(0, 2200)], #[(0, 1800)]] 5 (some #[(40, 12, 2), (40, 12, 2)]) .streamed 0
+  let start := (Array.range 2).map fun i => ctx.buildGroup #[i]
+  let cache := start.map (·.cost)
+  let baseOpts := { testOpts with aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 0 }
+  let quotOpts := { baseOpts with quotWeightMilli := 1000 }
+  let (gBase, _, _, _) := searchPure ctx baseOpts start cache
+  let (gQuot, _, _, _) := searchPure ctx quotOpts start cache
+  let aliveBase := gBase.filter (·.alive)
+  let aliveQuot := gQuot.filter (·.alive)
+  let (_, _, _, _, baseQ4) := quotGroupStats aliveBase 195 440
+  let (_, _, _, _, quotQ4) := quotGroupStats aliveQuot 195 440
+  aliveBase.size == 1 && baseQ4 == 1 &&
+    aliveQuot.size == 2 && quotQ4 == 0
+
+#guard testQuotientQ4PenaltyBlocksHotUpgrade
+
+-- 13. Hard `--max-hot-group-slots` cap blocks active merges exceeding the slot
+--     ceiling while leaving cold groups (`totalRows == 0`) free to pack.
+private def testMaxHotGroupSlotsHardCap : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 0, shared := 36,
+    lookups := Array.replicate 4 (1, 1), constraintDegree := 2,
+    nodes := 400, zeros := 100, gpuEligible := true }
+  let chips := #[mk "hot_a", mk "hot_b", mk "cold_a", mk "cold_b"]
+  let ctx := mkTestCtx chips #[false, false, false, false] 1
+    #[#[(0, 2200)], #[(0, 1800)], #[], #[]] 5 none .pinned 195
+  let start := (Array.range 4).map fun i => ctx.buildGroup #[i]
+  let cache := start.map (·.cost)
+  let opts := { testOpts with aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 0 }
+  let (groups, _, _, _) := searchPure ctx opts start cache
+  let alive := groups.filter (·.alive)
+  let (_, maxHotSlots, _, _, _) := quotGroupStats alive 195 440
+  alive.size == 3 && maxHotSlots ≤ 195 &&
+    alive.any (·.members == #[0]) &&
+    alive.any (·.members == #[1]) &&
+    alive.any (·.members == #[2, 3])
+
+#guard testMaxHotGroupSlotsHardCap
+
+-- 14. Starting from a pre-packed `GLOB` (`> 440` slots) baseline mega-group,
+--     quotient-weighted search actively splits out hot members to escape the
+--     global-memory spill cliff.
+private def testBaselineSplitEscapesGlobCliff : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 5, lifted := 0, shared := 45,
+    lookups := Array.replicate 6 (1, 1), constraintDegree := 2,
+    nodes := 2000, zeros := 160, gpuEligible := true }
+  let chips := #[mk "mega_0", mk "mega_1", mk "mega_2"]
+  let ctx := mkTestCtx chips #[false, false, false] 1
+    #[#[(0, 2000)], #[(0, 2000)], #[(0, 2000)]] 5 none .pinned 0
+  let start := #[ctx.buildGroup #[0, 1, 2]]
+  let singletonCache := (Array.range 3).map fun i => (ctx.buildGroup #[i]).cost
+  let quotOpts := { testOpts with
+    aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000 }
+  let (_, _, _, initSpill, _) := quotGroupStats start 195 440
+  let (groups, initCost, curCost, _) := searchPure ctx quotOpts start singletonCache
+  let alive := groups.filter (·.alive)
+  let (_, _, _, curSpill, _) := quotGroupStats alive 195 440
+  initSpill == 1 && curSpill == 0 &&
+    alive.size ≥ 2 &&
+    totalProverCost quotOpts curCost 1 < totalProverCost quotOpts initCost 1
+
+#guard testBaselineSplitEscapesGlobCliff
+
 end GroupingSearch
 
 def main (args : List String) : IO UInt32 := do
@@ -1777,6 +2300,11 @@ def main (args : List String) : IO UInt32 := do
         [--cell-weight-milli N] [--fft-weight-milli N] \
         [--aggr-weight-milli N] [--aggr-circ-ops N] \
         [--aggr-col-ops N] [--aggr-static-ops N] \
+        [--quot-weight-milli N] [--quot-slot-mode pinned|streamed-zeros|streamed] \
+        [--quot-node-scale-milli N] [--quot-slots-per-lookup N] \
+        [--quot-slot-warn N] [--quot-slot-spill N] \
+        [--quot-warn-mul-pct N] [--quot-spill-mul-pct N] \
+        [--quot-q4-mul-pct N] [--max-hot-group-slots N] \
         [--fft-slack-bps N] [--max-member-constraint-deg N] \
         [--cold-max-width-pct N] [--cold-max-width-pad N] \
         [--active-max-span-pct N] [--active-max-span-pad N] \
