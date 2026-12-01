@@ -138,6 +138,9 @@ structure RecursionExecutionRefines
   wire : WireDecodingWitness calls systemDigest claimsDigest
     sbytes cbytes proofBytes sys expectedClaims batch
   verify : BatchVerifyWitness sys batch (32 - sys.params.logBlowup) expectedClaims
+  /-- The run accepted a batch of several shards under a key without stage-1 pinning only at
+  `128` unique-decoding bits (`StarkVerifier::assert_row_budget`). -/
+  shards : unpinnedShardsOk sys.params batch.preamble.headers.size = true
 
 /-- An inner verifying key that the production Lean decoder and static check accept: the bytes
 decode (`StarkSystem.fromBytes`, enforcing canonical `vk_digest = computeVkDigest sys.circuits`,
@@ -213,11 +216,12 @@ theorem recursion_obs_refines_verifyBatch
         some href.expectedClaims :=
       verifyBatch_of_witness href.verify
     have hvbb : verifyBatchBytes vkBytes claimsBytes href.proofBytes = true := by
-      unfold verifyBatchBytes verifyBatchBytesWithFloor
+      rw [verifyBatchBytes_of_fromBytes_ok hsys]
+      unfold verifyBatchBytesUnpinned verifyBatchBytesWithFloor
       rw [hsys, hcl, hbat]
       have hvb' : verifyBatchWithFloor href.sys href.batch (32 - href.sys.params.logBlowup) false false =
           some href.expectedClaims := hvb
-      simp only [Option.getD_none, hvb', beq_self_eq_true]
+      simp only [Option.getD_none, hvb', beq_self_eq_true, href.shards, Bool.and_self]
     exact Or.inr ⟨href.proofBytes, href.sys, href.expectedClaims, href.batch,
       hsys, hcl, hbat, hvb, hvbb,
       fun w => closurePairsAccepted_disjoint href.verify.closure_ok w⟩
