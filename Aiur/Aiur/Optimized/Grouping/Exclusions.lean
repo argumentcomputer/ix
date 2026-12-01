@@ -38,12 +38,14 @@ private theorem denote_eq_of_nf_beq {p q : Polynomial F}
   have hd := congrArg (fun x : Polynomial F => x.denote a) (poly_eq_of_beq h)
   simpa [Polynomial.eval_normalForm] using hd
 
-/-- Pre-normalized constraint, direct boolean, and choice-parent context for one member chip. -/
+/-- Pre-normalized constraint, direct boolean, equality-parent, and choice-parent
+context for one member chip. -/
 structure ExclCtx (F : Type) where
   zeroNF : Polynomial F
   oneNF : Polynomial F
   normCs : List (UInt64 × Polynomial F)
   bools : List (UInt64 × Polynomial F)
+  eqParents : List (Polynomial F × Polynomial F)
   parents : List (Polynomial F × Polynomial F)
 
 /-- Soundness invariant of an `ExclCtx` relative to a constraint list `cs`. -/
@@ -52,6 +54,7 @@ def ExclCtx.Valid (ctx : ExclCtx F) (cs : List (Polynomial F)) : Prop :=
   ctx.oneNF = Polynomial.normalForm (.const (1 : F)) ∧
   (∀ pair ∈ ctx.normCs, ∀ a, Satisfies cs a → pair.2.denote a = 0) ∧
   (∀ pair ∈ ctx.bools, ∀ a, Satisfies cs a → pair.2.denote a = 0 ∨ pair.2.denote a = 1) ∧
+  (∀ pair ∈ ctx.eqParents, ∀ a, Satisfies cs a → pair.1.denote a ≠ 0 → pair.1.denote a = pair.2.denote a) ∧
   (∀ pair ∈ ctx.parents, ∀ a, Satisfies cs a → pair.1.denote a ≠ 0 → pair.2.denote a ≠ 0)
 
 /-- Executable check that `p` vanishes on every assignment satisfying `cs`. -/
@@ -343,7 +346,673 @@ theorem extractDirectBools_sound {cs : List (Polynomial F)} {pair : UInt64 × Po
         · rw [if_neg hcond] at hV; cases hV
   | const _ | var _ | add _ _ | sub _ _ => simp at hmemq
 
-/-- Build the pre-normalized exclusion context once for a chip's constraints `cs`. -/
+/-- Check that `t ≠ 0 → t = E` holds on every satisfying assignment:
+when `E` is `1`, this holds for every direct boolean `t`; otherwise check `ctx.eqParents`. -/
+def ExclCtx.impliesEq (ctx : ExclCtx F) (t E : Polynomial F) : Bool :=
+  let nE := Polynomial.normalForm E
+  if nE == ctx.oneNF then
+    ctx.isDirectBool t
+  else
+    let nt := Polynomial.normalForm t
+    ctx.eqParents.any fun (c, p) =>
+      Polynomial.normalForm c == nt && Polynomial.normalForm p == nE
+
+theorem ExclCtx.impliesEq_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {t E : Polynomial F} (h : ctx.impliesEq t E = true)
+    {a : Nat → F} (valid : Satisfies cs a) (ht : t.denote a ≠ 0) :
+    t.denote a = E.denote a := by
+  unfold ExclCtx.impliesEq at h
+  dsimp only at h
+  split at h
+  · rename_i h1
+    have hE1 : E.denote a = 1 := by
+      have hd := congrArg (fun x : Polynomial F => x.denote a) ((poly_eq_of_beq h1).trans hctx.2.1)
+      simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using hd
+    rcases ctx.isDirectBool_sound hctx h valid with ht0 | ht1
+    · exact absurd ht0 ht
+    · exact ht1.trans hE1.symm
+  · obtain ⟨⟨c, p⟩, hmem, hmatch⟩ := List.any_eq_true.mp h
+    simp only [Bool.and_eq_true] at hmatch
+    have hct : c.denote a = t.denote a := denote_eq_of_nf_beq hmatch.1 a
+    have hpE : p.denote a = E.denote a := denote_eq_of_nf_beq hmatch.2 a
+    have hcp := hctx.2.2.2.2.1 (c, p) hmem a valid (by rwa [hct])
+    rw [← hct, ← hpE]
+    exact hcp
+
+/-- Flatten a sum/difference/negation tree into signed summands `(isNeg, term)`. -/
+def flattenSigned : Polynomial F → List (Bool × Polynomial F)
+  | .const c =>
+      if c = 0 then []
+      else if c = 1 then [(false, .const 1)]
+      else if c = -1 then [(true, .const 1)]
+      else [(false, .const c)]
+  | .var v => [(false, .var v)]
+  | .add x y => flattenSigned x ++ flattenSigned y
+  | .sub x y => flattenSigned x ++ (flattenSigned y).map fun (neg, t) => (!neg, t)
+  | .mul x y =>
+      match x, y with
+      | .const c, _ =>
+          if c = 0 then []
+          else if c = 1 then flattenSigned y
+          else if c = -1 then (flattenSigned y).map fun (neg, t) => (!neg, t)
+          else [(false, .mul (.const c) y)]
+      | _, .const c =>
+          if c = 0 then []
+          else if c = 1 then flattenSigned x
+          else if c = -1 then (flattenSigned x).map fun (neg, t) => (!neg, t)
+          else [(false, .mul x (.const c))]
+      | _, _ => [(false, .mul x y)]
+
+def signedDenote (a : Nat → F) (entry : Bool × Polynomial F) : F :=
+  if entry.1 then -entry.2.denote a else entry.2.denote a
+
+private theorem signedDenote_neg_map (ss : List (Bool × Polynomial F)) (a : Nat → F) :
+    ((ss.map fun (neg, t) => (!neg, t)).map (signedDenote a)).sum =
+      -(ss.map (signedDenote a)).sum := by
+  induction ss with
+  | nil => simp
+  | cons hd tl ih =>
+      rcases hd with ⟨neg, t⟩
+      cases neg
+      · simp only [List.map_cons, List.sum_cons, Bool.not_false, signedDenote, ↓reduceIte,
+          Bool.false_eq_true, ih]
+        rw [neg_add_rev, add_comm]
+      · simp only [List.map_cons, List.sum_cons, Bool.not_true, signedDenote, ↓reduceIte,
+          Bool.false_eq_true, ih]
+        rw [neg_add_rev, neg_neg, add_comm]
+
+private theorem flattenSigned_denote (p : Polynomial F) (a : Nat → F) :
+    ((flattenSigned p).map (signedDenote a)).sum = p.denote a := by
+  induction p with
+  | const c =>
+      unfold flattenSigned
+      by_cases hc0 : c = 0
+      · simp [hc0, Scalar.Circuit.ArithExpr.denote]
+      · by_cases hc1 : c = 1
+        · simp [hc0, hc1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+        · by_cases hcm1 : c = -1
+          · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+          · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+  | var _ =>
+      simp [flattenSigned, signedDenote]
+  | add x y ihx ihy =>
+      simp [flattenSigned, List.map_append, List.sum_append, ihx, ihy, Scalar.Circuit.ArithExpr.denote]
+  | sub x y ihx ihy =>
+      simp [flattenSigned, List.map_append, List.sum_append, signedDenote_neg_map, ihx, ihy,
+        Scalar.Circuit.ArithExpr.denote, sub_eq_add_neg]
+  | mul x y ihx ihy =>
+      cases x with
+      | const c =>
+          simp only [flattenSigned]
+          by_cases hc0 : c = 0
+          · simp [hc0, Scalar.Circuit.ArithExpr.denote]
+          · by_cases hc1 : c = 1
+            · simp [hc0, hc1, ihy, Scalar.Circuit.ArithExpr.denote]
+            · by_cases hcm1 : c = -1
+              · simp [hc0, hc1, hcm1, signedDenote_neg_map, ihy, Scalar.Circuit.ArithExpr.denote,
+                  neg_one_mul]
+              · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+      | var _ | add _ _ | sub _ _ | mul _ _ =>
+          cases y with
+          | const c =>
+              simp only [flattenSigned]
+              by_cases hc0 : c = 0
+              · simp [hc0, Scalar.Circuit.ArithExpr.denote]
+              · by_cases hc1 : c = 1
+                · simp [hc0, hc1, ihx, Scalar.Circuit.ArithExpr.denote]
+                · by_cases hcm1 : c = -1
+                  · simp only [hc0, hc1, hcm1, ↓reduceIte, signedDenote_neg_map, ihx,
+                      Scalar.Circuit.ArithExpr.denote]
+                    rw [mul_comm, neg_one_mul]
+                  · simp [hc0, hc1, hcm1, signedDenote, Scalar.Circuit.ArithExpr.denote]
+          | var _ | add _ _ | sub _ _ | mul _ _ =>
+              simp [flattenSigned, signedDenote]
+
+def splitSigned (ss : List (Bool × Polynomial F)) : List (Polynomial F) × List (Polynomial F) :=
+  ((ss.filter fun x => !x.1).map Prod.snd, (ss.filter fun x => x.1).map Prod.snd)
+
+private theorem splitSigned_denote (ss : List (Bool × Polynomial F)) (a : Nat → F) :
+    ((splitSigned ss).1.map (·.denote a)).sum - ((splitSigned ss).2.map (·.denote a)).sum =
+      (ss.map (signedDenote a)).sum := by
+  induction ss with
+  | nil => simp [splitSigned]
+  | cons hd tl ih =>
+      rcases hd with ⟨neg, t⟩
+      simp only [splitSigned] at ih ⊢
+      cases neg
+      · simp only [List.filter_cons, Bool.not_false, ↓reduceIte, Bool.false_eq_true,
+          List.map_cons, List.sum_cons, signedDenote]
+        rw [← ih, sub_eq_add_neg, sub_eq_add_neg, add_assoc]
+      · simp only [List.filter_cons, Bool.not_true, ↓reduceIte, Bool.false_eq_true,
+          List.map_cons, List.sum_cons, signedDenote]
+        rw [← ih, sub_eq_add_neg, sub_eq_add_neg, neg_add_rev, ← add_assoc, add_comm (-t.denote a)]
+
+private def removeFirstNF (targetNF : Polynomial F) :
+    List (Polynomial F) → Option (List (Polynomial F))
+  | [] => none
+  | x :: xs =>
+      if Polynomial.normalForm x == targetNF then some xs
+      else (removeFirstNF targetNF xs).map (x :: ·)
+
+private theorem removeFirstNF_sum {targetNF u : Polynomial F}
+    (hu : targetNF = Polynomial.normalForm u) :
+    ∀ {xs rest : List (Polynomial F)},
+      removeFirstNF targetNF xs = some rest →
+      ∀ a, (xs.map (·.denote a)).sum = u.denote a + (rest.map (·.denote a)).sum
+  | [], _, h => by simp [removeFirstNF] at h
+  | x :: xs, rest, h => by
+      unfold removeFirstNF at h
+      split at h
+      · rename_i heq
+        injection h with hrest
+        subst hrest
+        intro a
+        rw [hu] at heq
+        have hx : x.denote a = u.denote a := denote_eq_of_nf_beq heq a
+        simp [hx]
+      · cases hrec : removeFirstNF targetNF xs with
+        | none => simp [hrec] at h
+        | some rest' =>
+            simp only [hrec, Option.map_some, Option.some.injEq] at h
+            subst h
+            intro a
+            simp only [List.map_cons, List.sum_cons, removeFirstNF_sum hu hrec a]
+            rw [add_left_comm]
+
+private def removeAllNF : List (Polynomial F) → List (Polynomial F) → Option (List (Polynomial F))
+  | [], terms => some terms
+  | u :: us, terms =>
+      match removeFirstNF (Polynomial.normalForm u) terms with
+      | some rest => removeAllNF us rest
+      | none => none
+
+private theorem removeAllNF_sum :
+    ∀ {us terms rest : List (Polynomial F)},
+      removeAllNF us terms = some rest →
+      ∀ a, (terms.map (·.denote a)).sum =
+        (us.map (·.denote a)).sum + (rest.map (·.denote a)).sum
+  | [], _, _, h, a => by
+      simp only [removeAllNF, Option.some.injEq] at h
+      subst h
+      simp
+  | u :: us, terms, rest, h, a => by
+      unfold removeAllNF at h
+      cases h1 : removeFirstNF (Polynomial.normalForm u) terms with
+      | none => simp [h1] at h
+      | some mid =>
+          simp only [h1] at h
+          rw [removeFirstNF_sum rfl h1 a, removeAllNF_sum h a]
+          simp only [List.map_cons, List.sum_cons, add_assoc]
+
+private def removeExprNF (u : Polynomial F) (terms : List (Polynomial F)) :
+    Option (List (Polynomial F)) :=
+  match removeFirstNF (Polynomial.normalForm u) terms with
+  | some rest => some rest
+  | none =>
+      let us := flattenAdd u
+      if us.length ≥ 2 then removeAllNF us terms else none
+
+private theorem removeExprNF_sum {u : Polynomial F} {terms rest : List (Polynomial F)}
+    (h : removeExprNF u terms = some rest) (a : Nat → F) :
+    (terms.map (·.denote a)).sum = u.denote a + (rest.map (·.denote a)).sum := by
+  unfold removeExprNF at h
+  cases h1 : removeFirstNF (Polynomial.normalForm u) terms with
+  | some r =>
+      simp only [h1, Option.some.injEq] at h
+      subst h
+      exact removeFirstNF_sum rfl h1 a
+  | none =>
+      simp only [h1] at h
+      dsimp only at h
+      split at h
+      · rw [removeAllNF_sum h a, flattenAdd_sum]
+      · cases h
+
+/-- Master triangular-exclusion lemma (valid in every field, including char 2):
+if `u` is boolean, `vs` are pairwise mutually exclusive, every `v ∈ vs` satisfies
+`v ≠ 0 → v = E`, and `u * (E - (u + ∑ vs)) = 0`, then:
+1. `u * v = 0` for every `v ∈ vs`,
+2. `u ≠ 0 → u = E`,
+3. `(E - (u + ∑ vs)) * v = 0` for every `v ∈ vs`, and
+4. `(E - (u + ∑ vs)) ≠ 0 → E - (u + ∑ vs) = E`. -/
+private theorem triangular_excl_core {u E : F} {vs : List F}
+    (hu : u = 0 ∨ u = 1)
+    (hpw : ∀ v ∈ vs, v ≠ 0 → vs.sum = v)
+    (heqE : ∀ v ∈ vs, v ≠ 0 → v = E)
+    (hmul : u * (E - (u + vs.sum)) = 0) :
+    (∀ v ∈ vs, u * v = 0) ∧
+    (u ≠ 0 → u = E) ∧
+    (∀ v ∈ vs, (E - (u + vs.sum)) * v = 0) ∧
+    (E - (u + vs.sum) ≠ 0 → E - (u + vs.sum) = E) := by
+  have hut : ∀ v ∈ vs, u * v = 0 := by
+    intro v hv
+    by_cases h0 : u * v = 0
+    · exact h0
+    · exfalso
+      have hu0 : u ≠ 0 := left_ne_zero_of_mul h0
+      have hv0 : v ≠ 0 := right_ne_zero_of_mul h0
+      have hu1 : u = 1 := hu.resolve_left hu0
+      have hsum : vs.sum = v := hpw v hv hv0
+      have hvE : v = E := heqE v hv hv0
+      have hrhs : E - (u + vs.sum) = 0 := (mul_eq_zero.mp hmul).resolve_left hu0
+      rw [hu1, hsum, hvE] at hrhs
+      have hsub : E - (1 + E) = -1 := by
+        rw [sub_eq_add_neg, neg_add_rev, ← add_assoc, add_comm E (-E), neg_add_cancel, zero_add]
+      rw [hsub] at hrhs
+      exact one_ne_zero (neg_eq_zero.mp hrhs)
+  have huE : u ≠ 0 → u = E := by
+    intro hu0
+    have hvs0 : vs.sum = 0 := List.sum_eq_zero fun v hv =>
+      (mul_eq_zero.mp (hut v hv)).resolve_left hu0
+    have hrhs : E - (u + vs.sum) = 0 := (mul_eq_zero.mp hmul).resolve_left hu0
+    rw [hvs0, add_zero] at hrhs
+    exact (sub_eq_zero.mp hrhs).symm
+  have hrhs_v : ∀ v ∈ vs, (E - (u + vs.sum)) * v = 0 := by
+    intro v hv
+    by_cases hv0 : v = 0
+    · simp [hv0]
+    · have hu0 : u = 0 := (mul_eq_zero.mp (hut v hv)).resolve_right hv0
+      have hsum : vs.sum = v := hpw v hv hv0
+      have hvE : v = E := heqE v hv hv0
+      simp [hu0, hsum, hvE]
+  have hrhs_E : E - (u + vs.sum) ≠ 0 → E - (u + vs.sum) = E := by
+    intro hrne
+    have hu0 : u = 0 := (mul_eq_zero.mp hmul).resolve_right hrne
+    have hvs0 : vs.sum = 0 := List.sum_eq_zero fun v hv =>
+      (mul_eq_zero.mp (hrhs_v v hv)).resolve_left hrne
+    simp [hu0, hvs0]
+  exact ⟨hut, huE, hrhs_v, hrhs_E⟩
+
+private def ExclCtx.addZeroProd (ctx : ExclCtx F) (u v : Polynomial F) : ExclCtx F × Bool :=
+  if ctx.isDirectExcl u v then (ctx, false)
+  else
+    let n1 := Polynomial.normalForm (.mul u v)
+    let n2 := Polynomial.normalForm (.mul v u)
+    ({ ctx with normCs := (polyKey n1, n1) :: (polyKey n2, n2) :: ctx.normCs }, true)
+
+private theorem ExclCtx.addZeroProd_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {u v : Polynomial F}
+    (huv : ∀ a, Satisfies cs a → u.denote a * v.denote a = 0) :
+    (ctx.addZeroProd u v).1.Valid cs := by
+  unfold ExclCtx.addZeroProd
+  split
+  · exact hctx
+  · dsimp only
+    refine ⟨hctx.1, hctx.2.1, ?_, hctx.2.2.2.1, hctx.2.2.2.2.1, hctx.2.2.2.2.2⟩
+    intro pair hmem a valid
+    rcases List.mem_cons.mp hmem with rfl | hmem1
+    · simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using huv a valid
+    · rcases List.mem_cons.mp hmem1 with rfl | htail
+      · have h := huv a valid
+        simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote, mul_comm] using h
+      · exact hctx.2.2.1 pair htail a valid
+
+private def ExclCtx.addZeroProds (ctx : ExclCtx F) (u : Polynomial F) :
+    List (Polynomial F) → ExclCtx F × Bool
+  | [] => (ctx, false)
+  | t :: ts =>
+      let r1 := ctx.addZeroProd u t
+      let r2 := r1.1.addZeroProds u ts
+      (r2.1, r1.2 || r2.2)
+
+private theorem ExclCtx.addZeroProds_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {u : Polynomial F} :
+    ∀ {ts : List (Polynomial F)},
+      (∀ t ∈ ts, ∀ a, Satisfies cs a → u.denote a * t.denote a = 0) →
+      (ctx.addZeroProds u ts).1.Valid cs
+  | [], _ => hctx
+  | t :: ts, hall => by
+      unfold ExclCtx.addZeroProds
+      dsimp only
+      have h1 : (ctx.addZeroProd u t).1.Valid cs :=
+        addZeroProd_valid hctx (hall t List.mem_cons_self)
+      exact addZeroProds_valid h1 (fun t' ht' => hall t' (List.mem_cons_of_mem _ ht'))
+
+private def ExclCtx.addZeroProdGrid (ctx : ExclCtx F) :
+    List (Polynomial F) → List (Polynomial F) → ExclCtx F × Bool
+  | [], _ => (ctx, false)
+  | u :: us, vs =>
+      let r1 := ctx.addZeroProds u vs
+      let r2 := r1.1.addZeroProdGrid us vs
+      (r2.1, r1.2 || r2.2)
+
+private theorem ExclCtx.addZeroProdGrid_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) :
+    ∀ {us vs : List (Polynomial F)},
+      (∀ u ∈ us, ∀ v ∈ vs, ∀ a, Satisfies cs a → u.denote a * v.denote a = 0) →
+      (ctx.addZeroProdGrid us vs).1.Valid cs
+  | [], _, _ => hctx
+  | u :: us, vs, hall => by
+      unfold ExclCtx.addZeroProdGrid
+      dsimp only
+      have h1 : (ctx.addZeroProds u vs).1.Valid cs :=
+        addZeroProds_valid hctx (fun v hv => hall u List.mem_cons_self v hv)
+      exact addZeroProdGrid_valid h1 (fun u' hu' v hv => hall u' (List.mem_cons_of_mem _ hu') v hv)
+
+private def ExclCtx.addEqParent (ctx : ExclCtx F) (c p : Polynomial F) : ExclCtx F × Bool :=
+  let np := Polynomial.normalForm p
+  if np == ctx.oneNF then
+    if ctx.isDirectBool c then (ctx, false)
+    else
+      let nc := Polynomial.normalForm c
+      ({ ctx with bools := (polyKey nc, nc) :: ctx.bools }, true)
+  else if ctx.impliesEq c p then (ctx, false)
+  else
+    ({ ctx with eqParents := (c, p) :: ctx.eqParents, parents := (c, p) :: ctx.parents }, true)
+
+private theorem ExclCtx.addEqParent_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {c p : Polynomial F}
+    (hcp : ∀ a, Satisfies cs a → c.denote a ≠ 0 → c.denote a = p.denote a) :
+    (ctx.addEqParent c p).1.Valid cs := by
+  unfold ExclCtx.addEqParent
+  dsimp only
+  split
+  · rename_i h1
+    split
+    · exact hctx
+    · dsimp only
+      refine ⟨hctx.1, hctx.2.1, hctx.2.2.1, ?_, hctx.2.2.2.2.1, hctx.2.2.2.2.2⟩
+      intro pair hmem a valid
+      rcases List.mem_cons.mp hmem with rfl | htail
+      · have hp1 : p.denote a = 1 := by
+          have hd := congrArg (fun x : Polynomial F => x.denote a)
+            ((poly_eq_of_beq h1).trans hctx.2.1)
+          simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using hd
+        by_cases hc0 : c.denote a = 0
+        · left; simpa [Polynomial.eval_normalForm] using hc0
+        · right; simpa [Polynomial.eval_normalForm, hp1] using hcp a valid hc0
+      · exact hctx.2.2.2.1 pair htail a valid
+  · split
+    · exact hctx
+    · dsimp only
+      refine ⟨hctx.1, hctx.2.1, hctx.2.2.1, hctx.2.2.2.1, ?_, ?_⟩
+      · intro pair hmem a valid hne
+        rcases List.mem_cons.mp hmem with rfl | htail
+        · exact hcp a valid hne
+        · exact hctx.2.2.2.2.1 pair htail a valid hne
+      · intro pair hmem a valid hne
+        rcases List.mem_cons.mp hmem with rfl | htail
+        · rw [← hcp a valid hne]; exact hne
+        · exact hctx.2.2.2.2.2 pair htail a valid hne
+
+private def deriveFromTriangular (ctx : ExclCtx F) (u rhs E : Polynomial F)
+    (terms : List (Polynomial F)) (keepRhsParent : Bool) : ExclCtx F × Bool :=
+  match removeExprNF u terms with
+  | some rest =>
+      if ctx.isDirectBool u && allPairwiseDirectExcl ctx rest &&
+          rest.all (fun t => ctx.impliesEq t E) then
+        let r1 := ctx.addZeroProds u rest
+        let r2 := r1.1.addEqParent u E
+        let r3 := r2.1.addZeroProds rhs rest
+        let us := flattenAdd u
+        let r3b :=
+          if us.length ≥ 2 && allPairwiseDirectExcl ctx us then
+            r3.1.addZeroProdGrid us rest
+          else (r3.1, false)
+        if keepRhsParent then
+          let r4 := r3b.1.addEqParent rhs E
+          (r4.1, r1.2 || r2.2 || r3.2 || r3b.2 || r4.2)
+        else
+          (r3b.1, r1.2 || r2.2 || r3.2 || r3b.2)
+      else (ctx, false)
+  | none => (ctx, false)
+
+private theorem deriveFromTriangular_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {u rhs E : Polynomial F} {terms : List (Polynomial F)}
+    {keepRhsParent : Bool}
+    (hmul : ∀ a, Satisfies cs a → u.denote a * rhs.denote a = 0)
+    (hrhs : ∀ a, (keepRhsParent = true →
+        rhs.denote a = E.denote a - (terms.map (·.denote a)).sum) ∧
+      (keepRhsParent = false →
+        rhs.denote a = (terms.map (·.denote a)).sum - E.denote a)) :
+    (deriveFromTriangular ctx u rhs E terms keepRhsParent).1.Valid cs := by
+  unfold deriveFromTriangular
+  cases hrem : removeExprNF u terms with
+  | none => exact hctx
+  | some rest =>
+      dsimp only
+      split
+      · rename_i hcond
+        simp only [Bool.and_eq_true, List.all_eq_true] at hcond
+        obtain ⟨⟨hbool, hpw⟩, hallE⟩ := hcond
+        have hcore : ∀ a, Satisfies cs a →
+            (∀ v ∈ rest.map (·.denote a), u.denote a * v = 0) ∧
+            (u.denote a ≠ 0 → u.denote a = E.denote a) ∧
+            (∀ v ∈ rest.map (·.denote a),
+              (E.denote a - (u.denote a + (rest.map (·.denote a)).sum)) * v = 0) ∧
+            (E.denote a - (u.denote a + (rest.map (·.denote a)).sum) ≠ 0 →
+              E.denote a - (u.denote a + (rest.map (·.denote a)).sum) = E.denote a) := by
+          intro a valid
+          have hu := ctx.isDirectBool_sound hctx hbool valid
+          have hpw' : ∀ v ∈ rest.map (·.denote a), v ≠ 0 → (rest.map (·.denote a)).sum = v := by
+            intro v hv hne
+            obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hv
+            exact pairwise_direct_excl_sum_eq hctx hpw valid t ht hne
+          have heqE : ∀ v ∈ rest.map (·.denote a), v ≠ 0 → v = E.denote a := by
+            intro v hv hne
+            obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hv
+            exact ctx.impliesEq_sound hctx (hallE t ht) valid hne
+          have hterms := removeExprNF_sum hrem a
+          have hmulCore : u.denote a * (E.denote a - (u.denote a + (rest.map (·.denote a)).sum)) = 0 := by
+            cases keepRhsParent
+            · have h0 := (hrhs a).2 rfl
+              rw [hterms] at h0
+              have hm := hmul a valid
+              rw [h0] at hm
+              rcases mul_eq_zero.mp hm with hu0 | hsub0
+              · rw [hu0, zero_mul]
+              · rw [sub_eq_zero.mp hsub0, sub_self, mul_zero]
+            · have h0 := (hrhs a).1 rfl
+              rw [hterms] at h0
+              have hm := hmul a valid
+              rwa [h0] at hm
+          exact triangular_excl_core hu hpw' heqE hmulCore
+        have hv1 : (ctx.addZeroProds u rest).1.Valid cs :=
+          ExclCtx.addZeroProds_valid hctx fun t ht a valid =>
+            (hcore a valid).1 (t.denote a) (List.mem_map.mpr ⟨t, ht, rfl⟩)
+        have hv2 : ((ctx.addZeroProds u rest).1.addEqParent u E).1.Valid cs :=
+          ExclCtx.addEqParent_valid hv1 fun a valid => (hcore a valid).2.1
+        have hv3 : (((ctx.addZeroProds u rest).1.addEqParent u E).1.addZeroProds rhs rest).1.Valid cs :=
+          ExclCtx.addZeroProds_valid hv2 fun t ht a valid => by
+            have hrt := (hcore a valid).2.2.1 (t.denote a) (List.mem_map.mpr ⟨t, ht, rfl⟩)
+            have hterms := removeExprNF_sum hrem a
+            cases keepRhsParent
+            · have h0 := (hrhs a).2 rfl
+              rw [h0, hterms]
+              rcases mul_eq_zero.mp hrt with hsub0 | ht0
+              · rw [sub_eq_zero.mp hsub0, sub_self, zero_mul]
+              · rw [ht0, mul_zero]
+            · have h0 := (hrhs a).1 rfl
+              rwa [h0, hterms]
+        have hv3b : (if (flattenAdd u).length ≥ 2 && allPairwiseDirectExcl ctx (flattenAdd u) then
+            (((ctx.addZeroProds u rest).1.addEqParent u E).1.addZeroProds rhs rest).1.addZeroProdGrid
+              (flattenAdd u) rest
+          else ((((ctx.addZeroProds u rest).1.addEqParent u E).1.addZeroProds rhs rest).1, false)).1.Valid cs := by
+          split
+          · rename_i hpwU
+            have hpwU' := (Bool.and_eq_true_iff.mp hpwU).2
+            refine ExclCtx.addZeroProdGrid_valid hv3 fun x hx t ht a valid => ?_
+            by_cases hx0 : x.denote a = 0
+            · simp [hx0]
+            · have hsum := pairwise_direct_excl_sum_eq hctx hpwU' valid x hx hx0
+              rw [flattenAdd_sum] at hsum
+              rw [← hsum]
+              exact (hcore a valid).1 (t.denote a) (List.mem_map.mpr ⟨t, ht, rfl⟩)
+          · exact hv3
+        cases keepRhsParent
+        · dsimp only
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          exact hv3b
+        · dsimp only
+          simp only [↓reduceIte]
+          exact ExclCtx.addEqParent_valid hv3b fun a valid => by
+            have h0 := (hrhs a).1 rfl
+            rw [removeExprNF_sum hrem a] at h0
+            simpa only [h0] using (hcore a valid).2.2.2
+      · exact hctx
+
+/-- Extract derived pairwise exclusions and parent edges from one product
+constraint `u * rhs = 0` in `cs`:
+1. Uneliminated `O(K)` prefix-sum exclusion: `u * (t_0 + ... + t_{k-1}) = 0`
+   (or negated) with `t_i` pairwise exclusive implies `u * t_j = 0`.
+2. Eliminated upper-triangular exclusion: `u * (E - u - ∑ rest) = 0` (or
+   `u * (u + ∑ rest - E) = 0`) with boolean `u`, pairwise exclusive `rest`, and
+   `t ≠ 0 → t = E` for all `t ∈ rest`. -/
+private def deriveFromProduct (ctx : ExclCtx F) (u rhs : Polynomial F) : ExclCtx F × Bool :=
+  let sp := splitSigned (flattenSigned rhs)
+  let pos := sp.1
+  let neg := sp.2
+  if neg.isEmpty && pos.length ≥ 2 && allPairwiseDirectExcl ctx pos then
+    ctx.addZeroProds u pos
+  else if pos.isEmpty && neg.length ≥ 2 && allPairwiseDirectExcl ctx neg then
+    ctx.addZeroProds u neg
+  else
+    let r1 := match pos with
+      | [E] => deriveFromTriangular ctx u rhs E neg true
+      | _ => (ctx, false)
+    let r2 := match neg with
+      | [E] => deriveFromTriangular r1.1 u rhs E pos false
+      | _ => (r1.1, false)
+    (r2.1, r1.2 || r2.2)
+
+private theorem deriveFromProduct_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {u rhs : Polynomial F}
+    (hmul : ∀ a, Satisfies cs a → u.denote a * rhs.denote a = 0) :
+    (deriveFromProduct ctx u rhs).1.Valid cs := by
+  unfold deriveFromProduct
+  dsimp only
+  cases hsplit : splitSigned (flattenSigned rhs) with
+  | mk pos neg =>
+      dsimp only
+      have hrhsEq : ∀ a, (pos.map (·.denote a)).sum - (neg.map (·.denote a)).sum = rhs.denote a := by
+        intro a
+        have hs := splitSigned_denote (flattenSigned rhs) a
+        rw [hsplit, flattenSigned_denote] at hs
+        dsimp only at hs
+        exact hs
+      split
+      · rename_i h1
+        simp only [Bool.and_eq_true] at h1
+        obtain ⟨⟨hneg, _⟩, hpw⟩ := h1
+        cases neg with
+        | cons _ _ => simp at hneg
+        | nil =>
+            refine ExclCtx.addZeroProds_valid hctx fun t ht a valid => ?_
+            by_cases hz : u.denote a * t.denote a = 0
+            · exact hz
+            · exfalso
+              have htne : t.denote a ≠ 0 := right_ne_zero_of_mul hz
+              have hsum := pairwise_direct_excl_sum_eq hctx hpw valid t ht htne
+              have hr : rhs.denote a = t.denote a := by
+                have h := hrhsEq a
+                simp only [List.map_nil, List.sum_nil, sub_zero, hsum] at h
+                exact h.symm
+              rw [← hr] at hz
+              exact hz (hmul a valid)
+      · split
+        · rename_i h2
+          simp only [Bool.and_eq_true] at h2
+          obtain ⟨⟨hpos, _⟩, hpw⟩ := h2
+          cases pos with
+          | cons _ _ => simp at hpos
+          | nil =>
+              refine ExclCtx.addZeroProds_valid hctx fun t ht a valid => ?_
+              by_cases hz : u.denote a * t.denote a = 0
+              · exact hz
+              · exfalso
+                have htne : t.denote a ≠ 0 := right_ne_zero_of_mul hz
+                have hsum := pairwise_direct_excl_sum_eq hctx hpw valid t ht htne
+                have hr : rhs.denote a = -t.denote a := by
+                  have h := hrhsEq a
+                  simp only [List.map_nil, List.sum_nil, zero_sub, hsum] at h
+                  exact h.symm
+                have hm := hmul a valid
+                rw [hr] at hm
+                rcases mul_eq_zero.mp hm with hu0 | htn
+                · exact hz (by rw [hu0, zero_mul])
+                · exact hz (by rw [neg_eq_zero.mp htn, mul_zero])
+        · dsimp only
+          have hv1 : (match pos with
+              | [E] => deriveFromTriangular ctx u rhs E neg true
+              | _ => (ctx, false)).1.Valid cs := by
+            cases pos with
+            | nil => exact hctx
+            | cons E restPos =>
+                cases restPos with
+                | cons _ _ => exact hctx
+                | nil =>
+                    refine deriveFromTriangular_valid hctx hmul fun a => ⟨fun _ => ?_, fun h => by cases h⟩
+                    have h := hrhsEq a
+                    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero] at h
+                    exact h.symm
+          cases neg with
+          | nil => exact hv1
+          | cons E restNeg =>
+              cases restNeg with
+              | cons _ _ => exact hv1
+              | nil =>
+                  refine deriveFromTriangular_valid hv1 hmul fun a => ⟨fun h => by cases h, fun _ => ?_⟩
+                  have h := hrhsEq a
+                  simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero] at h
+                  exact h.symm
+
+private def derivePass (ctx : ExclCtx F) : List (Polynomial F) → ExclCtx F × Bool
+  | [] => (ctx, false)
+  | q :: qs =>
+      let r1 := match q with
+        | .mul a b =>
+            let p1 := deriveFromProduct ctx a b
+            let p2 := deriveFromProduct p1.1 b a
+            (p2.1, p1.2 || p2.2)
+        | _ => (ctx, false)
+      let r2 := derivePass r1.1 qs
+      (r2.1, r1.2 || r2.2)
+
+private theorem derivePass_valid {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) :
+    ∀ {qs : List (Polynomial F)}, (∀ q ∈ qs, q ∈ cs) → (derivePass ctx qs).1.Valid cs
+  | [], _ => hctx
+  | q :: qs, hsub => by
+      unfold derivePass
+      dsimp only
+      have hq : q ∈ cs := hsub q List.mem_cons_self
+      have hqs : ∀ q' ∈ qs, q' ∈ cs := fun q' h' => hsub q' (List.mem_cons_of_mem _ h')
+      cases q with
+      | mul a b =>
+          dsimp only
+          have h1 : (deriveFromProduct ctx a b).1.Valid cs :=
+            deriveFromProduct_valid hctx fun _ valid => valid (.mul a b) hq
+          have h2 : (deriveFromProduct (deriveFromProduct ctx a b).1 b a).1.Valid cs :=
+            deriveFromProduct_valid h1 fun _ valid => by
+              rw [mul_comm]; exact valid (.mul a b) hq
+          exact derivePass_valid h2 hqs
+      | const _ | var _ | add _ _ | sub _ _ =>
+          dsimp only
+          exact derivePass_valid hctx hqs
+
+private def deriveLoop (cs csRev : List (Polynomial F)) : Nat → ExclCtx F → ExclCtx F
+  | 0, ctx => ctx
+  | fuel + 1, ctx =>
+      let r1 := derivePass ctx cs
+      let r2 := derivePass r1.1 csRev
+      if r1.2 || r2.2 then deriveLoop cs csRev fuel r2.1 else r2.1
+
+private theorem deriveLoop_valid {cs csRev : List (Polynomial F)}
+    (hrev : ∀ q ∈ csRev, q ∈ cs) :
+    ∀ (fuel : Nat) {ctx : ExclCtx F}, ctx.Valid cs → (deriveLoop cs csRev fuel ctx).Valid cs
+  | 0, _, hctx => hctx
+  | fuel + 1, ctx, hctx => by
+      unfold deriveLoop
+      dsimp only
+      have h1 : (derivePass ctx cs).1.Valid cs := derivePass_valid hctx fun _ h => h
+      have h2 : (derivePass (derivePass ctx cs).1 csRev).1.Valid cs := derivePass_valid h1 hrev
+      split
+      · exact deriveLoop_valid hrev fuel h2
+      · exact h2
+
+/-- Build the pre-normalized exclusion context once for a chip's constraints `cs`,
+deriving pairwise exclusions from `O(K)` prefix-sum and eliminated upper-triangular
+choice equations before extracting choice-parent edges. -/
 def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
   let zeroNF := Polynomial.normalForm (.const (0 : F))
   let oneNF := Polynomial.normalForm (.const (1 : F))
@@ -352,8 +1021,9 @@ def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
     let n2 := Polynomial.normalForm (.sub (.const 0) q)
     [(polyKey n1, n1), (polyKey n2, n2)]
   let bools := extractDirectBools cs
-  let base : ExclCtx F := ⟨zeroNF, oneNF, normCs, bools, []⟩
-  { base with parents := extractParents base cs }
+  let base0 : ExclCtx F := ⟨zeroNF, oneNF, normCs, bools, [], []⟩
+  let base := deriveLoop cs cs.reverse 8 base0
+  { base with parents := extractParents base cs ++ base.parents }
 
 theorem ExclCtx.ofConstraints_valid (cs : List (Polynomial F)) :
     (ExclCtx.ofConstraints cs).Valid cs := by
@@ -372,11 +1042,20 @@ theorem ExclCtx.ofConstraints_valid (cs : List (Polynomial F)) :
   have hbools : ∀ pair ∈ extractDirectBools cs, ∀ a, Satisfies cs a →
       pair.2.denote a = 0 ∨ pair.2.denote a = 1 :=
     fun pair hmem a valid => extractDirectBools_sound hmem valid
-  have hbase : (ExclCtx.mk (Polynomial.normalForm (.const (0 : F)))
-      (Polynomial.normalForm (.const (1 : F))) normCs (extractDirectBools cs) []).Valid cs :=
-    ⟨rfl, rfl, hnorm, hbools, fun _ h => by cases h⟩
-  refine ⟨rfl, rfl, hnorm, hbools, fun pair hmem a valid hne => ?_⟩
-  exact extractParents_sound hbase hmem valid hne
+  have hbase0 : (ExclCtx.mk (Polynomial.normalForm (.const (0 : F)))
+      (Polynomial.normalForm (.const (1 : F))) normCs (extractDirectBools cs) [] []).Valid cs :=
+    ⟨rfl, rfl, hnorm, hbools, (fun _ h => by cases h), (fun _ h => by cases h)⟩
+  have hbase : (deriveLoop cs cs.reverse 8
+      (ExclCtx.mk (Polynomial.normalForm (.const (0 : F)))
+        (Polynomial.normalForm (.const (1 : F))) normCs (extractDirectBools cs) [] [])).Valid cs :=
+    deriveLoop_valid (fun _ h => List.mem_reverse.mp h) 8 hbase0
+  unfold ExclCtx.ofConstraints
+  dsimp only
+  refine ⟨hbase.1, hbase.2.1, hbase.2.2.1, hbase.2.2.2.1, hbase.2.2.2.2.1,
+    fun pair hmem a valid hne => ?_⟩
+  rcases List.mem_append.mp hmem with h1 | h2
+  · exact extractParents_sound hbase h1 valid hne
+  · exact hbase.2.2.2.2.2 pair h2 a valid hne
 
 /-- Walk up certified parent edges from `e` up to `fuel` steps, returning `e`
 and all reached ancestors (every one is nonzero whenever `e` is nonzero). -/
@@ -406,7 +1085,7 @@ theorem ExclCtx.ancestors_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
           subst hpp
           have hce : c.denote a = e.denote a := denote_eq_of_nf_beq hcn a
           have hpne : p'.denote a ≠ 0 :=
-            hctx.2.2.2.2 (c, p') hcp a valid (by rwa [hce])
+            hctx.2.2.2.2.2 (c, p') hcp a valid (by rwa [hce])
           exact ctx.ancestors_sound hctx valid fuel p' anc hanc hpne
         · cases hfilt
 
@@ -549,13 +1228,65 @@ private theorem isComplementExcl_sound {ctx : ExclCtx F} {cs : List (Polynomial 
       rw [complementOf_sound hc a, denote_eq_of_nf_beq h.1 a]
       rcases ctx.isDirectBool_sound hctx h.2 valid with hb | hb <;> simp [hb]
 
+/-- Multi-term complement exclusion: `e₁ = E - (e₂ + ∑ rest)` where `e₂ ≠ 0 → e₂ = E`
+and `e₂` is directly exclusive with every `t ∈ rest`, so `e₁ * e₂ = 0`. -/
+private def isSignedComplementExcl (ctx : ExclCtx F) (e₁ e₂ : Polynomial F) : Bool :=
+  let sp := splitSigned (flattenSigned e₁)
+  match sp.1 with
+  | [E] =>
+      match removeExprNF e₂ sp.2 with
+      | some rest =>
+          ctx.impliesEq e₂ E && rest.all (ctx.isDirectExcl e₂)
+      | none => false
+  | _ => false
+
+private theorem isSignedComplementExcl_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {e₁ e₂ : Polynomial F} (h : isSignedComplementExcl ctx e₁ e₂ = true)
+    {a : Nat → F} (valid : Satisfies cs a) : e₁.denote a * e₂.denote a = 0 := by
+  unfold isSignedComplementExcl at h
+  dsimp only at h
+  cases hsplit : splitSigned (flattenSigned e₁) with
+  | mk pos neg =>
+      rw [hsplit] at h
+      dsimp only at h
+      cases pos with
+      | nil => simp at h
+      | cons E restPos =>
+          cases restPos with
+          | cons _ _ => simp at h
+          | nil =>
+              dsimp only at h
+              cases hrem : removeExprNF e₂ neg with
+              | none => rw [hrem] at h; simp at h
+              | some rest =>
+                  rw [hrem] at h
+                  simp only [Bool.and_eq_true, List.all_eq_true] at h
+                  obtain ⟨himp, hall⟩ := h
+                  by_cases h2 : e₂.denote a = 0
+                  · simp [h2]
+                  · have hE : e₂.denote a = E.denote a := ctx.impliesEq_sound hctx himp valid h2
+                    have hrest0 : (rest.map (·.denote a)).sum = 0 := by
+                      apply List.sum_eq_zero
+                      intro v hv
+                      obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hv
+                      exact (mul_eq_zero.mp (ctx.isDirectExcl_sound hctx (hall t ht) valid)).resolve_left h2
+                    have hneg : (neg.map (·.denote a)).sum =
+                        e₂.denote a + (rest.map (·.denote a)).sum := removeExprNF_sum hrem a
+                    have he1 : e₁.denote a = E.denote a - (neg.map (·.denote a)).sum := by
+                      have hs := splitSigned_denote (flattenSigned e₁) a
+                      rw [hsplit, flattenSigned_denote] at hs
+                      dsimp only at hs
+                      simpa only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero] using hs.symm
+                    rw [he1, hneg, hrest0, add_zero, hE, sub_self, zero_mul]
+
 /-- Check mutual exclusion (`e₁ * e₂ = 0`) using direct constraints, certified
 choice-tree ancestry, complement, sum decomposition, and product inheritance. -/
 def ExclCtx.isExclWith (ctx : ExclCtx F) : Nat → Polynomial F → Polynomial F → Bool
   | 0, e₁, e₂ => ctx.isDirectExcl e₁ e₂
   | fuel + 1, e₁, e₂ =>
       if ctx.isDirectExcl e₁ e₂ then true
-      else if isComplementExcl ctx e₁ e₂ || isComplementExcl ctx e₂ e₁ then true
+      else if isComplementExcl ctx e₁ e₂ || isComplementExcl ctx e₂ e₁ ||
+              isSignedComplementExcl ctx e₁ e₂ || isSignedComplementExcl ctx e₂ e₁ then true
       else
         let a₁ := ctx.ancestors 8 e₁
         let a₂ := ctx.ancestors 8 e₂
@@ -572,10 +1303,14 @@ theorem ExclCtx.isExclWith_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
       by_cases hdir : ctx.isDirectExcl e₁ e₂ = true
       · exact ctx.isDirectExcl_sound hctx hdir valid
       rw [if_neg hdir] at h
-      by_cases hcomp : (isComplementExcl ctx e₁ e₂ || isComplementExcl ctx e₂ e₁) = true
-      · rcases Bool.or_eq_true_iff.mp hcomp with h1 | h2
+      by_cases hcomp : (isComplementExcl ctx e₁ e₂ || isComplementExcl ctx e₂ e₁ ||
+          isSignedComplementExcl ctx e₁ e₂ || isSignedComplementExcl ctx e₂ e₁) = true
+      · simp only [Bool.or_eq_true] at hcomp
+        rcases hcomp with ((h1 | h2) | h3) | h4
         · exact isComplementExcl_sound hctx h1 valid
         · rw [mul_comm]; exact isComplementExcl_sound hctx h2 valid
+        · exact isSignedComplementExcl_sound hctx h3 valid
+        · rw [mul_comm]; exact isSignedComplementExcl_sound hctx h4 valid
       rw [if_neg hcomp] at h
       dsimp only at h
       by_cases hanc : ((ctx.ancestors 8 e₁).any
@@ -599,11 +1334,73 @@ theorem ExclCtx.isExcl_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
     {a : Nat → F} (valid : Satisfies cs a) : e₁.denote a * e₂.denote a = 0 :=
   ctx.isExclWith_sound hctx valid 8 e₁ e₂ h
 
+private def isSignedComplementBool (ctx : ExclCtx F) (e : Polynomial F) : Bool :=
+  let sp := splitSigned (flattenSigned e)
+  match sp.1 with
+  | [E] =>
+      !sp.2.isEmpty && Polynomial.normalForm E == ctx.oneNF &&
+        sp.2.all ctx.isDirectBool && allPairwiseDirectExcl ctx sp.2
+  | _ => false
+
+private theorem pairwise_bool_sum_zero_or_one {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {a : Nat → F} (valid : Satisfies cs a) :
+    ∀ {ts : List (Polynomial F)},
+      (∀ t ∈ ts, ctx.isDirectBool t = true) →
+      allPairwiseDirectExcl ctx ts = true →
+      (ts.map (·.denote a)).sum = 0 ∨ (ts.map (·.denote a)).sum = 1
+  | [], _, _ => Or.inl rfl
+  | t :: ts, hbool, hpw => by
+      simp only [allPairwiseDirectExcl, Bool.and_eq_true, List.all_eq_true] at hpw
+      rcases ctx.isDirectBool_sound hctx (hbool t List.mem_cons_self) valid with ht0 | ht1
+      · have ih := pairwise_bool_sum_zero_or_one hctx valid
+          (fun y hy => hbool y (List.mem_cons_of_mem _ hy)) hpw.2
+        simpa [ht0] using ih
+      · have hts0 : (ts.map (·.denote a)).sum = 0 := by
+          apply List.sum_eq_zero
+          intro v hv
+          obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hv
+          have hm := ctx.isDirectExcl_sound hctx (hpw.1 y hy) valid
+          simpa [ht1] using hm
+        right
+        simp [ht1, hts0]
+
+private theorem isSignedComplementBool_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
+    (hctx : ctx.Valid cs) {e : Polynomial F} (h : isSignedComplementBool ctx e = true)
+    {a : Nat → F} (valid : Satisfies cs a) : e.denote a = 0 ∨ e.denote a = 1 := by
+  unfold isSignedComplementBool at h
+  dsimp only at h
+  cases hsplit : splitSigned (flattenSigned e) with
+  | mk pos neg =>
+      rw [hsplit] at h
+      dsimp only at h
+      cases pos with
+      | nil => simp at h
+      | cons E restPos =>
+          cases restPos with
+          | cons _ _ => simp at h
+          | nil =>
+              dsimp only at h
+              simp only [Bool.and_eq_true, List.all_eq_true] at h
+              obtain ⟨⟨⟨_, hE1⟩, hbools⟩, hpw⟩ := h
+              have hE : E.denote a = 1 := by
+                have hd := congrArg (fun x : Polynomial F => x.denote a)
+                  ((poly_eq_of_beq hE1).trans hctx.2.1)
+                simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote] using hd
+              have he : e.denote a = 1 - (neg.map (·.denote a)).sum := by
+                have hs := splitSigned_denote (flattenSigned e) a
+                rw [hsplit, flattenSigned_denote] at hs
+                dsimp only at hs
+                simpa only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, add_zero, hE] using hs.symm
+              rw [he]
+              rcases pairwise_bool_sum_zero_or_one hctx valid hbools hpw with h0 | h1
+              · right; simp [h0]
+              · left; simp [h1]
+
 /-- Check that `e` is boolean (`0` or `1`) on every assignment satisfying `cs`. -/
 def ExclCtx.isBoolWith (ctx : ExclCtx F) : Nat → Polynomial F → Bool
   | 0, e => ctx.isDirectBool e
   | fuel + 1, e =>
-      if ctx.isDirectBool e then true
+      if ctx.isDirectBool e || isSignedComplementBool ctx e then true
       else match complementOf e with
       | some x => ctx.isBoolWith fuel x
       | none => match e with
@@ -620,8 +1417,10 @@ theorem ExclCtx.isBoolWith_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
   | 0, e, h => ctx.isDirectBool_sound hctx h valid
   | fuel + 1, e, h => by
       unfold ExclCtx.isBoolWith at h
-      by_cases hdir : ctx.isDirectBool e = true
-      · exact ctx.isDirectBool_sound hctx hdir valid
+      by_cases hdir : (ctx.isDirectBool e || isSignedComplementBool ctx e) = true
+      · rcases Bool.or_eq_true_iff.mp hdir with hd | hs
+        · exact ctx.isDirectBool_sound hctx hd valid
+        · exact isSignedComplementBool_sound hctx hs valid
       rw [if_neg hdir] at h
       cases hcomp : complementOf e with
       | some x =>
