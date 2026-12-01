@@ -1651,7 +1651,7 @@ theorem intPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv 
     (hbr : BindingRoleShapes env)
     (hside : EqnCheckSideCond ctx env)
     (hchk : checkRoleEquationsPure ctx rt evs = true) :
-    IntPrimEqns env :=
+    Ix.Kernel.Binding.IntPrimEqns env :=
   intPrimEqns_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr)
     (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk)
 
@@ -1667,7 +1667,7 @@ theorem strPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv 
     (hbr : BindingRoleShapes env)
     (hside : EqnCheckSideCond ctx env)
     (hchk : checkRoleEquationsPure ctx rt evs = true) :
-    StrPrimEqns env :=
+    Ix.Kernel.Binding.StrPrimEqns env :=
   strPrimEqns_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr) (hfa.hasStr.symm.trans hstr)
     (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hprim hstr hall hbr hside hchk)
 
