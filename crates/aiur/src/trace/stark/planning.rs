@@ -798,7 +798,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let mut by_cells = eligible.clone();
       by_cells.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
       let mut admitted_cells = vec![false; plans.circuits.len()];
-      let mut runs = vec![0..by_cells.len()];
+      let mut runs = Vec::with_capacity(1);
+      runs.push(0..by_cells.len());
       while let Some(run) = runs.pop() {
         if run.is_empty() {
           continue;

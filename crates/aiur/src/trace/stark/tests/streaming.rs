@@ -884,11 +884,21 @@ fn host_prepared_records_recount_when_the_device_populates_otherwise() {
 
 #[test]
 fn dyadic_split_eliminates_padding_waste_without_splitting_small_circuits() {
-  use super::super::streaming::dyadic_split;
+  use super::super::streaming::{dyadic_split, dyadic_split_with_min_cells};
   // Exact power of two stays whole.
   assert_eq!(dyadic_split(1 << 20, 500, 3).unwrap(), vec![1 << 20]);
   // Tiny circuit (saved cells <= 2_000_000) is never split.
   assert_eq!(dyadic_split(550, 100, 3).unwrap(), vec![550]);
+  // Wide but short circuits (`saved_rows < 16_384`) never fragment into tiny
+  // trailing openings even when `saved_rows * width > 2_000_000`.
+  assert_eq!(dyadic_split(513, 4_000, 3).unwrap(), vec![513]);
+  assert_eq!(dyadic_split(8_193, 4_000, 3).unwrap(), vec![8_193]);
+  // Budget-scaled cell threshold prevents splitting when savings are below
+  // the per-shard floor.
+  assert_eq!(
+    dyadic_split_with_min_cells((1 << 16) + 1_000, 500, 3, 50_000_000).unwrap(),
+    vec![(1 << 16) + 1_000]
+  );
   // Large 2-way split: 2^20 + 51_424 (~52.5% of 2^21) -> [2^20, 51_424].
   let two_way = dyadic_split((1 << 20) + 51_424, 500, 3).unwrap();
   assert_eq!(two_way, vec![1 << 20, 51_424]);
@@ -911,6 +921,58 @@ fn dyadic_split_eliminates_padding_waste_without_splitting_small_circuits() {
   assert_eq!(
     dyadic_split((1 << 20) + 51_424, 500, 1).unwrap(),
     vec![(1 << 20) + 51_424]
+  );
+}
+
+#[test]
+fn wide_same_height_circuits_stay_grouped_within_one_mib_leaf_cap() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let mut backend = host_lookups(&plan);
+  let dynamic: Vec<usize> = (0..backend.system.circuits.len())
+    .filter(|&ci| backend.system.circuits[ci].preprocessed_height == 0)
+    .collect();
+  assert!(dynamic.len() >= 3);
+  let a = dynamic[0];
+  let b = dynamic[1];
+  let c = dynamic[2];
+  // Give `a` and `b` 3,000 main columns each (sum 6,000 > legacy 4,096 cap,
+  // well within the 1 MiB / 131,072-col cap) at height 2^12, and `c` at 2^16.
+  backend.system.circuits[a].main_width = 3_000;
+  backend.system.circuits[b].main_width = 3_000;
+  let cost = |ci: usize, height: usize| -> u128 {
+    let circ = &backend.system.circuits[ci];
+    height as u128
+      * (circ.main_width + circ.stage_2_width + 3 * circ.quotient_degree())
+        as u128
+  };
+  let mut rows: Vec<usize> = backend
+    .system
+    .circuits
+    .iter()
+    .map(|circ| circ.preprocessed_height)
+    .collect();
+  rows[a] = 1 << 12;
+  rows[b] = 1 << 12;
+  rows[c] = 1 << 16;
+  let fixed_cost: u128 = rows
+    .iter()
+    .enumerate()
+    .filter(|&(ci, _)| backend.system.circuits[ci].preprocessed_height != 0)
+    .map(|(ci, &n)| cost(ci, n))
+    .sum();
+  let ab_cost = cost(a, rows[a]) + cost(b, rows[b]);
+  let c_cost = cost(c, rows[c]);
+  let limit = fixed_cost + ab_cost.max(c_cost);
+  let packed = backend.packed_layout(&rows, &[], limit, None).unwrap();
+  assert_eq!(packed.shards.len(), 2);
+  let paired = packed
+    .shards
+    .iter()
+    .any(|s| s.circuits[a].height == (1 << 12) && s.circuits[b].height == (1 << 12));
+  assert!(
+    paired,
+    "wide same-height circuits summing 6,000 cols should stay in one shard under the 1 MiB cap"
   );
 }
 
