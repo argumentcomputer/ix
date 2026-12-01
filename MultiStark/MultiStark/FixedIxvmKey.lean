@@ -1,4 +1,5 @@
 import MultiStark.Program
+import MultiStark.Package
 import MultiStark.FunctionGroups
 import MultiStark.Modules.FixedIxvmKey
 import Aiur.Artifact
@@ -92,7 +93,7 @@ structure ParsedIxvmKey where
   circuits : Array SysCircuitData
   preprocessedCommit : Option ByteArray
   preprocessedIndices : Array (Option Nat)
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Inhabited
 
 /-! ## 1. Total Protocol `v6` Binary Decoder (`parseIxvmKey`) -/
 
@@ -448,7 +449,7 @@ def FlatIxvmTables.ofParsed (pk : ParsedIxvmKey) (digestBytes : ByteArray) : Fla
     | none => (#[], 0)
     | some cap => (digest32Limbs cap, 1)
   {
-    digestWords := digestWords digestBytes
+    digestWords := MultiStark.FixedIxvmKey.digestWords digestBytes
     params := pk.params
     nodes
     ids
