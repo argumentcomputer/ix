@@ -879,9 +879,9 @@ mod tests {
     assert!(mem.load_demand(0, 2).is_err());
     assert_eq!(mem.cell_words(3, 0), Some(&[1, 2, 3][..]));
     assert_eq!(mem.cell_words(0, 0), Some(&[][..]));
-    assert_eq!(mem.width_len(1), 2);
-    assert_eq!(mem.width_len(3), 1);
-    assert_eq!(mem.width_len(0), 1);
+    assert_eq!(mem.bucket_len(mem.bucket_for_width(1).unwrap()), 2);
+    assert_eq!(mem.bucket_len(mem.bucket_for_width(3).unwrap()), 1);
+    assert_eq!(mem.bucket_len(mem.bucket_for_width(0).unwrap()), 1);
     assert_eq!(mem.slots.capacity_bytes(), 0);
     assert!(mem.buckets.iter().all(|b| b.cells.capacity_bytes() == 0));
   }
