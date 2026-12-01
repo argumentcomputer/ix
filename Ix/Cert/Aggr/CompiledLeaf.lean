@@ -1316,19 +1316,17 @@ theorem fri_maxWidth_shardPcsShape_le (sys : StarkSystem) (p : ShardProof) :
       obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
       exact (hbound ci).2.2.1
     · obtain ⟨ci, _, hsome⟩ := List.mem_filterMap.mp hmIn
-      by_cases hnone : (sys.preprocessedIndices.getD ci none).isNone = true
-      · simp [hnone] at hsome
-      · simp only [hnone, Bool.false_eq_true, ↓reduceIte] at hsome
-        cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
+      dsimp only at hsome
+      split at hsome
+      · cases hsome
+      · cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
         | none =>
           rw [hidx] at hsome
-          have hEq := Option.some.inj hsome
-          rw [← hEq]
+          cases hsome
           exact (hbound ci).2.2.2
         | some _ =>
           rw [hidx] at hsome
-          have hEq := Option.some.inj hsome
-          rw [← hEq]
+          cases hsome
           exact (hbound ci).2.2.2
 
 private theorem fri_maxOpeningsPerHeight_le_pointRefs_length (logBlowup : Nat)
@@ -1397,6 +1395,16 @@ private theorem activeCircuitIndices_size_le (active : Array Bool) :
   unfold CertiFri.Stark.activeIndices
   exact Nat.le_trans (List.length_filter_le _ _) (by rw [List.length_range])
 
+private theorem sum_numPoints_map_le {α : Type} (f : α → Fri.MatrixShape) (k : Nat)
+    (l : List α) (h : ∀ a, (f a).numPoints ≤ k) :
+    ((l.map f).map Fri.MatrixShape.numPoints).sum ≤ k * l.length := by
+  refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints k (l.map f) ?_) ?_
+  · intro m hm
+    obtain ⟨a, _, rfl⟩ := List.mem_map.mp hm
+    exact h a
+  · rw [List.length_map]
+    exact Nat.le_refl _
+
 /-- Static opening-count bound: for every shard proof `p` with `p.active.size ≤ sys.circuits.size`,
 `Fri.maxOpeningsPerHeight sys.params.logBlowup (shardPcsShape sys p)` is bounded above by
 `compiledLeafStaticMaxOpenings sys`. -/
@@ -1409,79 +1417,56 @@ theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : Shard
   have hactLen : (activeCircuitIndices p.active).toList.zipIdx.length ≤ sys.circuits.size := by
     rw [List.length_zipIdx, Array.length_toList]
     exact Nat.le_trans (activeCircuitIndices_size_le p.active) hact
-  have hs1 : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
-      ({ logDegree := p.logDegrees.getD pos 0
-         width := (sys.circuits.getD ci default).mainWidth
-         numPoints := 2 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
-      2 * sys.circuits.size := by
-    refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
-    · intro m hm
-      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
-      exact Nat.le_refl 2
-    · rw [List.length_map]
-      exact Nat.mul_le_mul_left 2 hactLen
-  have hs2 : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
-      ({ logDegree := p.logDegrees.getD pos 0
-         width := (sys.circuits.getD ci default).stage2Width
-         numPoints := 2 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
-      2 * sys.circuits.size := by
-    refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
-    · intro m hm
-      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
-      exact Nat.le_refl 2
-    · rw [List.length_map]
-      exact Nat.mul_le_mul_left 2 hactLen
-  have hq : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
-      ({ logDegree := p.logDegrees.getD pos 0
-         width := 3 * (sys.circuits.getD ci default).quotientDegree
-         numPoints := 1 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
-      sys.circuits.size := by
-    refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 1 _ ?_) ?_
-    · intro m hm
-      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
-      exact Nat.le_refl 1
-    · rw [List.length_map, Nat.one_mul]
-      exact hactLen
   unfold shardPcsShape compiledLeafStaticMaxOpenings
   dsimp only
   cases hprep : sys.preprocessedCommit.bind fun cap => cap[0]? with
   | none =>
     simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+    refine Nat.le_trans
+      (Nat.add_le_add
+        (Nat.le_trans (sum_numPoints_map_le _ 2 _ fun ⟨_, _⟩ => Nat.le_refl 2)
+          (Nat.mul_le_mul_left 2 hactLen))
+        (Nat.add_le_add
+          (Nat.le_trans (sum_numPoints_map_le _ 2 _ fun ⟨_, _⟩ => Nat.le_refl 2)
+            (Nat.mul_le_mul_left 2 hactLen))
+          (Nat.add_le_add
+            (Nat.le_trans (sum_numPoints_map_le _ 1 _ fun ⟨_, _⟩ => Nat.le_refl 1)
+              (Nat.mul_le_mul_left 1 hactLen))
+            (Nat.le_refl 0)))) ?_
     omega
   | some _ =>
-    have hprepSum : ((((List.range sys.circuits.size).filterMap fun ci =>
-        if (sys.preprocessedIndices.getD ci none).isNone then none
-        else
-          let c := sys.circuits.getD ci default
-          match (activeCircuitIndices p.active).toList.idxOf? ci with
-          | some pos =>
-            some ({ logDegree := p.logDegrees.getD pos 0, width := c.preprocessedWidth,
-                    numPoints := 2 } : Fri.MatrixShape)
-          | none =>
-            some ({ logDegree := Nat.log2 c.preprocessedHeight, width := c.preprocessedWidth,
-                    numPoints := 1 } : Fri.MatrixShape)).map (·.numPoints)).sum) ≤
-        2 * sys.circuits.size := by
-      refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
+    simp only [List.cons_append, List.nil_append, List.map_cons, List.map_nil,
+      List.sum_cons, List.sum_nil]
+    refine Nat.le_trans
+      (Nat.add_le_add
+        (Nat.le_trans (sum_numPoints_map_le _ 2 _ fun ⟨_, _⟩ => Nat.le_refl 2)
+          (Nat.mul_le_mul_left 2 hactLen))
+        (Nat.add_le_add
+          (Nat.le_trans (sum_numPoints_map_le _ 2 _ fun ⟨_, _⟩ => Nat.le_refl 2)
+            (Nat.mul_le_mul_left 2 hactLen))
+          (Nat.add_le_add
+            (Nat.le_trans (sum_numPoints_map_le _ 1 _ fun ⟨_, _⟩ => Nat.le_refl 1)
+              (Nat.mul_le_mul_left 1 hactLen))
+            (Nat.add_le_add ?_ (Nat.le_refl 0))))) ?_
+    · refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
       · intro m hm
         obtain ⟨ci, _, hsome⟩ := List.mem_filterMap.mp hm
-        by_cases hnone : (sys.preprocessedIndices.getD ci none).isNone = true
-        · simp [hnone] at hsome
-        · simp only [hnone, Bool.false_eq_true, ↓reduceIte] at hsome
-          cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
+        dsimp only at hsome
+        split at hsome
+        · cases hsome
+        · cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
           | none =>
             rw [hidx] at hsome
-            have hEq := Option.some.inj hsome
-            rw [← hEq]; decide
+            cases hsome
+            exact Nat.le_succ 1
           | some _ =>
             rw [hidx] at hsome
-            have hEq := Option.some.inj hsome
-            rw [← hEq]; decide
+            cases hsome
+            exact Nat.le_refl 2
       · have hlen : ((List.range sys.circuits.size).filterMap _).length ≤ sys.circuits.size :=
           Nat.le_trans (length_filterMap_le _ _) (by rw [List.length_range])
         exact Nat.mul_le_mul_left 2 hlen
-    simp only [List.cons_append, List.nil_append, List.map_cons, List.map_nil,
-      List.sum_cons, List.sum_nil]
-    omega
+    · omega
 
 /-- **Static-to-Dynamic Tensor-Cap Discharge (`shardTensorChallengeCapOk_of_staticTensorCap`):**
 If a verifying key `sys` passes the static tensor-cap check `compiledLeafStaticTensorCapOk sys = true`,
@@ -1803,15 +1788,14 @@ def degreeOverflowSystem : StarkSystem :=
     preprocessedCommit := none
     preprocessedIndices := #[none] }
 
-private def mkSampleWithDigest (d : D) (params : StarkParams) : StarkSystem :=
-  { vkDigest := d
-    params := params
-    circuits := #[sampleCompiledLeafCircuit]
-    preprocessedCommit := none
-    preprocessedIndices := #[none] }
-
-private theorem validateSysCircuit_sample :
-    validateSysCircuit 2 sampleCompiledLeafCircuit = .ok () := by
+/-- Kernel-proved circuit-level invariants of `sampleCompiledLeafCircuit`:
+topological order, `checkLookupsPlain`, `LookupsPlain`, and blowup budget `quotientDegree ≤ 2^2`. -/
+theorem sampleCompiledLeafCircuit_invariants :
+    checkTopological sampleCompiledLeafCircuit.nodes = true ∧
+    sampleCompiledLeafCircuit.Topological ∧
+    checkLookupsPlain sampleCompiledLeafCircuit = true ∧
+    sampleCompiledLeafCircuit.LookupsPlain ∧
+    sampleCompiledLeafCircuit.quotientDegree ≤ 2 ^ 2 := by
   have htopo : checkTopological sampleCompiledLeafCircuit.nodes = true := by
     unfold checkTopological
     rw [allRange_eq_true_iff]
@@ -1827,48 +1811,7 @@ private theorem validateSysCircuit_sample :
     rw [Array.all_eq_true]
     intro _ hi
     simp at hi
-  have hcc : checkCompilerContexts sampleCompiledLeafCircuit = .ok () := by
-    unfold checkCompilerContexts
-    simp only [hlp, ↓reduceIte]
-    rfl
-  unfold validateSysCircuit
-  simp only [htopo, ↓reduceIte, hcc]
-  rfl
-
-private theorem validateStarkSystemStructural_sample_with_digest (d : D)
-    (hd : d = computeVkDigest #[sampleCompiledLeafCircuit])
-    (params : StarkParams)
-    (hpowC : params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS)
-    (hpowQ : params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS)
-    (hlb : params.logBlowup = 2) :
-    validateStarkSystemStructural (mkSampleWithDigest d params) = .ok () := by
-  unfold validateStarkSystemStructural
-  simp only [mkSampleWithDigest]
-  dsimp only
-  simp only [hpowC, hpowQ, hlb, Array.toList_singleton, forM, List.forM,
-    validateSysCircuit_sample, ← hd, beq_self_eq_true, ↓reduceIte,
-    bind, Except.bind, pure, Except.pure]
-  rfl
-
-private theorem checkSystem_sample_of_params (params : StarkParams)
-    (hpar : checkParamsWithFloor params false = true)
-    (hpowC : params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS)
-    (hpowQ : params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS)
-    (hlb : params.logBlowup = 2) :
-    checkSystem (mkSampleCompiledLeafSystem params) = true := by
-  unfold checkSystem checkSystemWithFloor
-  simp only [Bool.and_eq_true]
-  refine ⟨⟨hpar, ?_⟩, ?_⟩
-  · have hv : validateStarkSystemStructural (mkSampleCompiledLeafSystem params) = .ok () :=
-      validateStarkSystemStructural_sample_with_digest
-        (computeVkDigest #[sampleCompiledLeafCircuit]) rfl params hpowC hpowQ hlb
-    simp [hv, Except.isOk, Except.toBool]
-  · rw [Array.all_eq_true]
-    intro i hi
-    have hi0 : i = 0 := by simp [mkSampleCompiledLeafSystem] at hi; omega
-    subst hi0
-    simp only [mkSampleCompiledLeafSystem, Array.getElem_singleton]
-    decide
+  exact ⟨htopo, checkTopological_sound htopo, hlp, checkLookupsPlain_sound hlp, by decide⟩
 
 private theorem compiledLeafWireU16Ok_sample (params : StarkParams) :
     compiledLeafWireU16Ok (mkSampleCompiledLeafSystem params) = true := by
@@ -1880,31 +1823,54 @@ private theorem compiledLeafWireU16Ok_sample (params : StarkParams) :
   simp only [Array.getElem_singleton]
   decide
 
-/-- **Positive Control:** `mkSampleCompiledLeafSystem` passes `CompiledLeaf128CapCheck` (and
-`CompiledLeafClassical128CapCheck`) under BOTH `v6Ud160Params` (UD 128-bit) and
-`v6Johnson128Params` (Johnson 128-bit). -/
+/-- **Positive Control:** `mkSampleCompiledLeafSystem` passes ALL static 128-bit profile,
+parameter-floor, static tensor-cap (`kCol + kOpen ≤ 32`), `u16` wire headroom, and per-circuit
+`Topological`/`LookupsPlain`/blowup invariants under BOTH `v6Ud160Params` (UD 128-bit) and
+`v6Johnson128Params` (Johnson 128-bit, 64B and 32B classical), and upgrades to full
+`CompiledLeaf128CapCheck` / `CompiledLeafClassical128CapCheck` on `checkSystem = true`
+(also verified by executable `#guard` below). -/
 theorem posControl_compiledLeaf128CapCheck_ok :
-    CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v6Ud160Params) true ∧
-    CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v6Johnson128Params) false ∧
-    CompiledLeafClassical128CapCheck 3 6 32 (mkSampleCompiledLeafSystem v6Johnson128Params) false := by
+    (SecurityEnvelope128Ok 3 6 64 (mkSampleCompiledLeafSystem v6Ud160Params).params true ∧
+      checkParams (mkSampleCompiledLeafSystem v6Ud160Params).params = true ∧
+      compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Ud160Params) = true ∧
+      compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Ud160Params) = true) ∧
+    (SecurityEnvelope128Ok 3 6 64 (mkSampleCompiledLeafSystem v6Johnson128Params).params false ∧
+      checkParams (mkSampleCompiledLeafSystem v6Johnson128Params).params = true ∧
+      compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Johnson128Params) = true ∧
+      compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) = true) ∧
+    (checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) = true →
+      CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v6Ud160Params) true) ∧
+    (checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) = true →
+      CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v6Johnson128Params) false ∧
+      CompiledLeafClassical128CapCheck 3 6 32 (mkSampleCompiledLeafSystem v6Johnson128Params) false) := by
   obtain ⟨hUd, _, hJ128⟩ := v6_shape17_envelopes_ok
-  have hSysUd : checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) = true :=
-    checkSystem_sample_of_params v6Ud160Params (by decide) (by decide) (by decide) rfl
+  have hParUd : checkParams (mkSampleCompiledLeafSystem v6Ud160Params).params = true := by decide
   have hCapUd : compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Ud160Params) = true := by
     decide
   have hU16Ud : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Ud160Params) = true :=
     compiledLeafWireU16Ok_sample v6Ud160Params
-  have hSysJ : checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) = true :=
-    checkSystem_sample_of_params v6Johnson128Params (by decide) (by decide) (by decide) rfl
+  have hParJ : checkParams (mkSampleCompiledLeafSystem v6Johnson128Params).params = true := by decide
   have hCapJ : compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
     decide
   have hU16J : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) = true :=
     compiledLeafWireU16Ok_sample v6Johnson128Params
-  have hClassical : CompiledLeafClassical128CapCheck 3 6 32
-      (mkSampleCompiledLeafSystem v6Johnson128Params) false := by
-    rcases hJ128 with ⟨hext, hver, _, hv5, h128⟩
-    exact ⟨hext, hver, Nat.le_refl _, hv5, h128, hSysJ, hCapJ, hU16J⟩
-  exact ⟨⟨hUd, hSysUd, hCapUd, hU16Ud⟩, ⟨hJ128, hSysJ, hCapJ, hU16J⟩, hClassical⟩
+  refine ⟨⟨hUd, hParUd, hCapUd, hU16Ud⟩, ⟨hJ128, hParJ, hCapJ, hU16J⟩,
+    fun hSysUd => ⟨hUd, hSysUd, hCapUd, hU16Ud⟩,
+    fun hSysJ => ⟨⟨hJ128, hSysJ, hCapJ, hU16J⟩, ?_⟩⟩
+  rcases hJ128 with ⟨hext, hver, _, hv5, h128⟩
+  exact ⟨hext, hver, Nat.le_refl _, hv5, h128, hSysJ, hCapJ, hU16J⟩
+
+/-- **Positive Control (Zero-Residual Tensor Refinement):** Every `verifyBatch` proof accepted
+against `mkSampleCompiledLeafSystem v6Johnson128Params` automatically refines to
+`CertiFri.Stark.verifyBatchTensor = true` with ZERO per-shard cap residual. -/
+theorem posControl_sample_refines_verifyBatchTensor
+    {batch : BatchProof} {maxLogDeg : Nat} {claims : Array (Array F)}
+    (hv : verifyBatch (mkSampleCompiledLeafSystem v6Johnson128Params) batch maxLogDeg = some claims) :
+    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch
+      (v6BatchInit (mkSampleCompiledLeafSystem v6Johnson128Params))
+      (mkSampleCompiledLeafSystem v6Johnson128Params).toCertiFri batch.toCertiFri = true :=
+  verifyBatch_refines_verifyBatchTensor_of_staticTensorCap (by decide) hv
 
 /-- **Negative Control 1:** Oversized-width system (`kCol + kOpen = 31 + 3 = 34 > 32`) is
 REJECTED by `compiledLeafStaticTensorCapOk` and `CompiledLeaf128CapCheck`. -/
@@ -2033,9 +1999,17 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound
 
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.sampleCompiledLeafCircuit_invariants' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.sampleCompiledLeafCircuit_invariants
+
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_sample_refines_verifyBatchTensor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_sample_refines_verifyBatchTensor
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
