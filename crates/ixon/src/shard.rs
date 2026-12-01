@@ -3357,6 +3357,14 @@ fn seal_and_write(
   Ok(())
 }
 
+/// Env-var selecting the default claim ordering policy for `ix shard`
+/// (`"smallest-first"` default, or `"bisection"` for legacy bisection order).
+pub const SHARD_ORDER_ENV: &str = "IX_SHARD_ORDER";
+
+/// Env-var overriding the auto-seeded shard count when `--shards` is not passed
+/// explicitly to `ix shard`.
+pub const TARGET_SHARDS_ENV: &str = "IX_TARGET_SHARDS";
+
 /// Ordering policy for shard IDs in a [`ShardManifest`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShardOrder {
@@ -3368,6 +3376,67 @@ pub enum ShardOrder {
   /// (so GPU proving starts as early as possible) while preserving the exact
   /// min-cut tree topology and join assumption-discharge boundaries.
   SmallestFirst,
+}
+
+impl ShardOrder {
+  /// Parse [`SHARD_ORDER_ENV`]: unset or empty defaults to
+  /// [`ShardOrder::SmallestFirst`] so Claim 0 is the globally lightest claim;
+  /// `"bisection"` / `"legacy"` selects [`ShardOrder::Bisection`].
+  pub fn parse(raw: Option<&str>) -> Result<Self, String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+      None => Ok(Self::SmallestFirst),
+      Some(value) if value.eq_ignore_ascii_case("smallest-first")
+        || value.eq_ignore_ascii_case("smallest_first")
+        || value.eq_ignore_ascii_case("smallest") =>
+      {
+        Ok(Self::SmallestFirst)
+      },
+      Some(value) if value.eq_ignore_ascii_case("bisection")
+        || value.eq_ignore_ascii_case("legacy") =>
+      {
+        Ok(Self::Bisection)
+      },
+      Some(other) => Err(format!(
+        "invalid {SHARD_ORDER_ENV} value {other:?}; expected 'smallest-first' or 'bisection'"
+      )),
+    }
+  }
+}
+
+/// Active [`SHARD_ORDER_ENV`] policy from the process environment (defaults to
+/// [`ShardOrder::SmallestFirst`]).
+pub fn shard_order_from_env() -> Result<ShardOrder, String> {
+  match std::env::var(SHARD_ORDER_ENV) {
+    Ok(value) => ShardOrder::parse(Some(&value)),
+    Err(std::env::VarError::NotPresent) => ShardOrder::parse(None),
+    Err(e) => Err(format!("{SHARD_ORDER_ENV}: {e}")),
+  }
+}
+
+/// Parse an optional [`TARGET_SHARDS_ENV`] string as a positive shard count.
+pub fn parse_target_shards(raw: Option<&str>) -> Result<Option<usize>, String> {
+  match raw.map(str::trim).filter(|s| !s.is_empty()) {
+    None => Ok(None),
+    Some(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .map(Some)
+      .ok_or_else(|| {
+        format!(
+          "invalid {TARGET_SHARDS_ENV} value {value:?}; expected a positive integer"
+        )
+      }),
+  }
+}
+
+/// Optional target shard count from [`TARGET_SHARDS_ENV`].
+pub fn target_shards_from_env() -> Result<Option<usize>, String> {
+  match std::env::var(TARGET_SHARDS_ENV) {
+    Ok(value) => parse_target_shards(Some(&value)),
+    Err(std::env::VarError::NotPresent) => Ok(None),
+    Err(e) => Err(format!("{TARGET_SHARDS_ENV}: {e}")),
+  }
 }
 
 /// Configuration for static claim partitioning and claim ordering.
@@ -5603,5 +5672,40 @@ mod tests {
     for k in counts {
       assert!(table.contains(&format!("{k:>6} |")), "missing row for {k}:\n{table}");
     }
+  }
+
+  #[test]
+  fn shard_order_and_target_shards_env_parsers() {
+    assert_eq!(ShardOrder::parse(None).unwrap(), ShardOrder::SmallestFirst);
+    assert_eq!(ShardOrder::parse(Some("")).unwrap(), ShardOrder::SmallestFirst);
+    assert_eq!(
+      ShardOrder::parse(Some(" smallest-first ")).unwrap(),
+      ShardOrder::SmallestFirst
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("SMALLEST_FIRST")).unwrap(),
+      ShardOrder::SmallestFirst
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("smallest")).unwrap(),
+      ShardOrder::SmallestFirst
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("bisection")).unwrap(),
+      ShardOrder::Bisection
+    );
+    assert_eq!(
+      ShardOrder::parse(Some("LEGACY")).unwrap(),
+      ShardOrder::Bisection
+    );
+    assert!(ShardOrder::parse(Some("random")).is_err());
+
+    assert_eq!(parse_target_shards(None).unwrap(), None);
+    assert_eq!(parse_target_shards(Some("  ")).unwrap(), None);
+    assert_eq!(parse_target_shards(Some("6")).unwrap(), Some(6));
+    assert_eq!(parse_target_shards(Some(" 9 ")).unwrap(), Some(9));
+    assert!(parse_target_shards(Some("0")).is_err());
+    assert!(parse_target_shards(Some("-3")).is_err());
+    assert!(parse_target_shards(Some("abc")).is_err());
   }
 }
