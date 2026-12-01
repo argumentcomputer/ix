@@ -162,6 +162,16 @@ pub(crate) enum Stored<'a, N: ?Sized, W: ?Sized> {
   Mixed,
 }
 
+/// Failure modes when bumping a cached query row in [`QueryTable::bump_completed_and_depth`].
+#[cfg(feature = "native")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HitError {
+  /// The row has count 0, so a recursive call hit a pending query.
+  Pending,
+  /// Incrementing the row's multiplicity would overflow `u32`.
+  Overflow,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   field: B,
@@ -486,6 +496,27 @@ impl<B: FieldBackend> QueryTable<B> {
     }
   }
 
+  /// Fixed-width output read for non-map function tables, skipping the
+  /// `static_map` branch and exposing constant length `M` to the optimizer.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn read_output_fixed<const M: usize>(
+    &self,
+    row: usize,
+    out: &mut [B::Element; M],
+  ) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(M, self.output_width);
+    if self.columns.is_packed() {
+      let field = self.field;
+      self.unpack(row, self.input_width, out, |value| {
+        field.from_canonical_u64(value)
+      });
+    } else {
+      out.copy_from_slice(&self.wide.row(row)[self.input_width..]);
+    }
+  }
+
   /// `row`'s inputs, when stored as field elements (or held by a map).
   #[inline(always)]
   fn stored_input(&self, row: usize) -> Option<&[B::Element]> {
@@ -627,6 +658,97 @@ impl<B: FieldBackend> QueryTable<B> {
     let found =
       self.index.find(tag(hash), |row| self.matches(row as usize, args));
     (hash, found.map(|row| row as usize))
+  }
+
+  /// Fixed-arity lookup for native execution: eliminates the `dense_index`
+  /// branch at compile time when `N != 1`, and backfills already-allocated
+  /// `dense_index` slots on hash hits for keys inserted before the front
+  /// table grew to cover them.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn lookup_fixed<const N: usize>(
+    &mut self,
+    args: &[B::Element; N],
+  ) -> (u64, Option<usize>) {
+    debug_assert!(
+      self.static_map.is_none(),
+      "static maps use their prepared row index"
+    );
+    debug_assert_eq!(N, self.input_width);
+    if N == 1
+      && let Some(&arg0) = args.first()
+      && let Ok(key) = self.field.try_to_u64(arg0)
+      && let Ok(key) = usize::try_from(key)
+    {
+      if let Some(&row) = self.dense_index.get(key)
+        && row != u32::MAX
+      {
+        return (0, Some(row as usize));
+      }
+      let hash = hash_words(args);
+      let found =
+        self.index.find(tag(hash), |row| self.matches(row as usize, args));
+      if let Some(row) = found {
+        if let Some(slot) = self.dense_index.get_mut(key) {
+          *slot = row;
+        }
+        return (hash, Some(row as usize));
+      }
+      return (hash, None);
+    }
+    let hash = hash_words(args);
+    let found =
+      self.index.find(tag(hash), |row| self.matches(row as usize, args));
+    (hash, found.map(|row| row as usize))
+  }
+
+  /// Check that `row` is completed (non-zero count), increment its
+  /// multiplicity, and read its honest depth in one metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn bump_completed_and_depth(
+    &mut self,
+    row: usize,
+  ) -> Result<u64, HitError> {
+    debug_assert!(self.static_map.is_none());
+    let meta = self.meta.row_mut(row);
+    let count = meta[0];
+    if count == 0 {
+      return Err(HitError::Pending);
+    }
+    let Some(next) = count.checked_add(1) else {
+      return Err(HitError::Overflow);
+    };
+    meta[0] = next;
+    Ok(if self.track_depth { u64::from(meta[1]) } else { 0 })
+  }
+
+  /// Record the outputs of pending `row`, mark it complete (`count = 1`), and
+  /// optionally store its depth in the same metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn finish_with_depth(
+    &mut self,
+    row: usize,
+    output: &[B::Element],
+    depth: Option<u64>,
+  ) -> Result<(), StorageError> {
+    debug_assert_eq!(self.count(row), 0);
+    debug_assert_eq!(output.len(), self.output_width);
+    if self.columns.is_packed() {
+      let words = self.packed.row_mut(row);
+      Self::pack(&self.columns, self.field, words, self.input_width, output)?;
+    } else {
+      self.wide.row_mut(row)[self.input_width..].copy_from_slice(output);
+    }
+    let meta = self.meta.row_mut(row);
+    meta[0] = 1;
+    if self.track_depth
+      && let Some(d) = depth
+    {
+      meta[1] = u32::try_from(d).unwrap_or(u32::MAX);
+    }
+    Ok(())
   }
 
   /// Start loading the index entry [`Self::lookup`] reads first for
