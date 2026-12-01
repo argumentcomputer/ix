@@ -2,11 +2,8 @@ import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Ixon.RoleTable
 import IxCK.Kernel.Ingress.Records
 import IxCK.Kernel.Denotes
-import IxCK.Kernel.Checker
-import IxCK.Kernel.Verify.Silent
-import IxCK.Kernel.Model.Fold
-import IxCK.Kernel.Model.Iota
-import IxCK.Kernel.Verify.Rules.Bridge
+import IxCK.Kernel.Checker.TrieCheck
+import IxCK.Kernel.Verify.Cached.TrieRef
 
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
@@ -28,9 +25,9 @@ specification:
    (`sorryAx` and the 5 compiler-trust declarations), all 7 structural and 8
    certificate-checked well-founded `Nat` operations, all string-literal support
    anchors, and all 30 equation-specified definitions with their certificates.
-   Checked by `Ix.Kernel.checkDeclsPure` in `.verified` mode across 10 small
-   chunks, yielding `∀ (V : Type w) [SetTheory V], Nonempty (Model V synthEnv)`
-   and `Consistent synthEnv`.
+   Checked by `Ix.Kernel.checkDeclsTrie` (`KeyTrie` + `CoreFast` + `NativeFast`),
+   yielding `∀ (V : Type w) [SetTheory V], Nonempty (Model V synthEnv)` and
+   `Consistent synthEnv`.
 3. **Full `Binding` witness**: discharges `BaseKit synthEnv`,
    `Ix.Kernel.strLitSupported synthEnv = true`, `Shapes (· < 77) synthEnv`, and
    `PrimEqnEnv synthEnv` (via `primEqnEnv_of_shapes`), using standard axioms
@@ -40,7 +37,7 @@ namespace Ix.Kernel.Binding
 
 open Ix.Kernel (Role RoleTable Evidence Evidences Env Expr Level LevelParam Key
   ConstantInfo ConstantVal Declaration BinderMeta ReducibilityHint PropWhen
-  RecRule IndCaps ProjTable BasisKind CheckMode checkDecl checkDeclsPure fueledOps
+  RecRule IndCaps ProjTable BasisKind CheckMode
   eqName eqReflName eqRecName eqA eqReflA
   natName natZeroName natSuccName natRecName natA natZeroA natSuccA
   punitName punitUnitName punitRecName emptyName falseName falseRecName
@@ -58,8 +55,7 @@ open Ix.Kernel (Role RoleTable Evidence Evidences Env Expr Level LevelParam Key
   specDec specDecide specNot specInt specOfNat specNegSucc specNatOp
   specChar specCharList specCharNil specCharCons specCharOfNat specString specOfList
   intLtP bmodIte
-  recCtorKinds nativeCtors4 structRecTyR structRecRhsR
-  isDefEqCore)
+  recCtorKinds nativeCtors4 structRecTyR structRecRhsR)
 open Ix.Kernel.Rules (DefEq)
 open SetTheory
 
@@ -2662,15 +2658,16 @@ def synthDecls : List (Declaration .anon) :=
   chunk1a ++ chunk1b ++ chunk2 ++ chunk3 ++ chunk4 ++ chunk5 ++ chunk6 ++ chunk7 ++ chunk8 ++ chunk9
 
 /-- Fuel sufficient to check every declaration and closed equation. -/
-def synthFuel : Nat := 128
+def synthFuel : Nat := 256
 
-/-- Full `.verified` silent (`KeyTrie`-backed, `HashSet`-free) kernel check of `synthDecls`. -/
-def fullRunSilent : Ix.Kernel.SilentM .anon (Env .anon) :=
-  Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences synthDecls
+/-- Full `.verified` zero-oracle growing-trie (`KeyTrie` + `CoreFast` + `NativeFast`)
+kernel check of the 108-role synthetic stream. -/
+def fullRunTrie : Ix.Kernel.SilentM .anon (Env .anon) :=
+  Ix.Kernel.checkDeclsTrie synthFuel false synthEvidences synthDecls
 
 /-- The kernel-checked synthetic 108-role environment. -/
 def synthEnv : Env .anon :=
-  match fullRunSilent with
+  match fullRunTrie with
   | .ok e => e
   | .error _ => Env.empty
 
@@ -3008,12 +3005,12 @@ private theorem roleExactTy_of_check {env : Env .anon} {r : Role}
         · rw [hlv, hlen]
         · rw [hty]; exact .refl
 
-private def eqnValidCheck (env : Env .anon) (fuel : Nat) (r : Role)
-    (e : Ix.Kernel.Equation .anon) (certKey? : Option KKey) : Bool :=
+private def eqnValidCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) (fuel : Nat)
+    (r : Role) (e : Ix.Kernel.Equation .anon) (certKey? : Option KKey) : Bool :=
   match certKey? with
   | none =>
     e.hyps.isEmpty &&
-    (match isDefEqCore .verified env fuel 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
+    (match Ix.Kernel.isDefEqFast fuel trie 0 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
      | .ok true => true
      | _ => false)
   | some kThm =>
@@ -3024,20 +3021,21 @@ private def eqnValidCheck (env : Env .anon) (fuel : Nat) (r : Role)
       posOf ci.toConstantVal.levelParams ci.toConstantVal.type == eqnsStmtExact e
     | _, _ => false
 
-private theorem eqnValid_of_check {env : Env .anon} {fuel : Nat} {r : Role}
-    {e : Ix.Kernel.Equation .anon} {certKey? : Option KKey}
-    (h : eqnValidCheck env fuel r e certKey? = true) : EqnValid env r e := by
+private theorem eqnValid_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
+    {fuel : Nat} {r : Role} {e : Ix.Kernel.Equation .anon} {certKey? : Option KKey}
+    (hag : Ix.Kernel.EnvAgree trie 0 env) (hSC : Ix.Kernel.StoreClosed env)
+    (h : eqnValidCheck trie env fuel r e certKey? = true) : EqnValid env r e := by
   unfold eqnValidCheck at h
   cases certKey? with
   | none =>
     dsimp only at h
     simp only [Bool.and_eq_true] at h
-    cases hde : isDefEqCore .verified env fuel 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
+    cases hde : Ix.Kernel.isDefEqFast fuel trie 0 0 (eqnsSideExact e e.lhs) (eqnsSideExact e e.rhs) with
     | error _ => rw [hde] at h; cases h.2
     | ok b =>
       cases b with
       | false => rw [hde] at h; cases h.2
-      | true => exact Or.inl ⟨h.1, Ix.Kernel.Rules.isDefEqCore_bridge hde⟩
+      | true => exact Or.inl ⟨h.1, Ix.Kernel.isDefEqFast_sound hag hSC hde⟩
   | some kThm =>
     dsimp only at h
     cases hf : env.find? kThm with
@@ -3054,16 +3052,18 @@ private theorem eqnValid_of_check {env : Env .anon} {fuel : Nat} {r : Role}
         · rw [hlv, hlen]
         · rw [hty]; exact .refl
 
-private def eqnsListCheck (env : Env .anon) (fuel : Nat) (r : Role)
-    (es : List (Ix.Kernel.Equation .anon)) (cs : List (Option KKey)) : Bool :=
+private def eqnsListCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon) (fuel : Nat)
+    (r : Role) (es : List (Ix.Kernel.Equation .anon)) (cs : List (Option KKey)) : Bool :=
   match es, cs with
   | [], [] => true
-  | e :: es', c :: cs' => eqnValidCheck env fuel r e c && eqnsListCheck env fuel r es' cs'
+  | e :: es', c :: cs' => eqnValidCheck trie env fuel r e c && eqnsListCheck trie env fuel r es' cs'
   | _, _ => false
 
-private theorem eqnsList_of_check {env : Env .anon} {fuel : Nat} {r : Role} :
+private theorem eqnsList_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
+    {fuel : Nat} {r : Role} (hag : Ix.Kernel.EnvAgree trie 0 env)
+    (hSC : Ix.Kernel.StoreClosed env) :
     ∀ {es : List (Ix.Kernel.Equation .anon)} {cs : List (Option KKey)},
-      eqnsListCheck env fuel r es cs = true →
+      eqnsListCheck trie env fuel r es cs = true →
       ∀ e ∈ es, EqnValid env r e
   | [], [], _, _, he => by cases he
   | [], _ :: _, h, _, _ => by cases h
@@ -3071,21 +3071,24 @@ private theorem eqnsList_of_check {env : Env .anon} {fuel : Nat} {r : Role} :
   | e0 :: es', c :: cs', h, e, he => by
     simp only [eqnsListCheck, Bool.and_eq_true] at h
     rcases List.mem_cons.mp he with rfl | hmem
-    · exact eqnValid_of_check h.1
-    · exact eqnsList_of_check h.2 e hmem
+    · exact eqnValid_of_check hag hSC h.1
+    · exact eqnsList_of_check hag hSC h.2 e hmem
 
-private def roleShapeCheck (env : Env .anon) (fuel : Nat) (r : Role) : Bool :=
+private def roleShapeCheck (trie : Ix.Kernel.FinalTrie .anon) (env : Env .anon)
+    (fuel : Nat) (r : Role) : Bool :=
   (if roleSpecKindNat r == 5 then
      roleExactTyCheck env r &&
      (eqnsAnchorsOf r).all (roleExactTyCheck env) &&
-     eqnsListCheck env fuel r (eqnsOfRole r) (eqnsCertsOf r)
+     eqnsListCheck trie env fuel r (eqnsOfRole r) (eqnsCertsOf r)
    else true) &&
   (if roleSpecKindNat r == 1 && anchorWalked r then
      roleExactTyCheck env r
    else true)
 
-private theorem roleShape_of_check {env : Env .anon} {fuel : Nat} {r : Role}
-    (h : roleShapeCheck env fuel r = true) : EqnsRoleShape env r := by
+private theorem roleShape_of_check {trie : Ix.Kernel.FinalTrie .anon} {env : Env .anon}
+    {fuel : Nat} {r : Role} (hag : Ix.Kernel.EnvAgree trie 0 env)
+    (hSC : Ix.Kernel.StoreClosed env) (h : roleShapeCheck trie env fuel r = true) :
+    EqnsRoleShape env r := by
   unfold roleShapeCheck at h
   simp only [Bool.and_eq_true] at h
   constructor
@@ -3095,7 +3098,7 @@ private theorem roleShape_of_check {env : Env .anon} {fuel : Nat} {r : Role}
     rw [if_pos h5b] at hL
     simp only [Bool.and_eq_true, and_assoc] at hL
     obtain ⟨hrty, hanc, heqns⟩ := hL
-    refine ⟨roleExactTy_of_check hrty, ?_, eqnsList_of_check heqns⟩
+    refine ⟨roleExactTy_of_check hrty, ?_, eqnsList_of_check hag hSC heqns⟩
     intro ar har
     exact roleExactTy_of_check (List.all_eq_true.mp hanc ar har)
   · intro h1 haw
@@ -3123,14 +3126,15 @@ private theorem eqns_batches_cover (r : Role) (h46 : 46 ≤ groupOf r) :
   cases r <;> first | exact absurd h46 (by decide) | decide
 
 private def allPostChecks (env : Env .anon) : Bool :=
+  let trie := Ix.Kernel.mkTrieOfEnv env
   envWFCheck env &&
   baseKitCheck env &&
   Ix.Kernel.strLitSupported env &&
   iffEnvCheck env &&
   nonemptyEnvCheck env &&
-  eqnsBatch1.all (roleShapeCheck env 64) &&
-  eqnsBatch2.all (roleShapeCheck env 64) &&
-  eqnsBatch3.all (roleShapeCheck env 64)
+  eqnsBatch1.all (roleShapeCheck trie env 128) &&
+  eqnsBatch2.all (roleShapeCheck trie env 128) &&
+  eqnsBatch3.all (roleShapeCheck trie env 128)
 
 private theorem allPostChecks_split {env : Env .anon} (h : allPostChecks env = true) :
     envWFCheck env = true ∧
@@ -3138,92 +3142,46 @@ private theorem allPostChecks_split {env : Env .anon} (h : allPostChecks env = t
     Ix.Kernel.strLitSupported env = true ∧
     iffEnvCheck env = true ∧
     nonemptyEnvCheck env = true ∧
-    eqnsBatch1.all (roleShapeCheck env 64) = true ∧
-    eqnsBatch2.all (roleShapeCheck env 64) = true ∧
-    eqnsBatch3.all (roleShapeCheck env 64) = true := by
+    eqnsBatch1.all (roleShapeCheck (Ix.Kernel.mkTrieOfEnv env) env 128) = true ∧
+    eqnsBatch2.all (roleShapeCheck (Ix.Kernel.mkTrieOfEnv env) env 128) = true ∧
+    eqnsBatch3.all (roleShapeCheck (Ix.Kernel.mkTrieOfEnv env) env 128) = true := by
   unfold allPostChecks at h
+  dsimp only at h
   simp only [Bool.and_eq_true, and_assoc] at h
   exact h
 
 /-! ### 3. Single-pass certified kernel acceptance and witness projections -/
 
 private def fullCheck : Bool :=
-  match fullRunSilent with
+  match fullRunTrie with
   | .error _ => false
   | .ok env => allPostChecks env
-
-private def envNatOnly : Env .anon :=
-  ⟨(BasisKind.declsA (md := .anon) .natK).reverse⟩
-
-private def intBlockOnly : List (ConstantInfo .anon) :=
-  match intSpec.toDecl with
-  | .indDecl b _ => b
-  | _ => []
-
-private theorem probe_int_step1_shape :
-    Ix.Kernel.indShapeOk envNatOnly.find? intBlockOnly = true := by
-  decide +kernel
-
-private theorem probe_int_step2_parts :
-    (Ix.Kernel.nativeParts? 0 intBlockOnly).isSome = true := by
-  decide +kernel
-
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_int_step3_pass :
-    (match Ix.Kernel.nativeParts? 0 intBlockOnly with
-     | some p =>
-       (Ix.Kernel.checkNativePass (Ix.Kernel.fueledOpsSilent .verified 16 false) envNatOnly p false).toExcept.isOk
-     | none => false) = true := by
-  decide +kernel
-
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_int_step4_role_rec :
-    (Ix.Kernel.checkDeclsSilent .verified 16 synthEvidences
-      [.basisDecl .natK, { intSpec with recName := .role .boolRec }.toDecl]).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_int_step5_id_rec_fuel16 :
-    (Ix.Kernel.checkDeclsSilent .verified 16 synthEvidences
-      [.basisDecl .natK, intSpec.toDecl]).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 2000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_int_step6_meta :
-    (Ix.Kernel.checkDeclsSilent .verified 16 synthEvidences
-      [.basisDecl .natK, intSpec.toDecl]).toExcept.isOk = true := by
-  decide
 
 set_option maxHeartbeats 64000000 in
 set_option maxRecDepth 500000 in
 private theorem fullCheck_ok : fullCheck = true := by
   decide +kernel
 
-private theorem fullRunSilent_and_post :
-    fullRunSilent = .ok synthEnv ∧ allPostChecks synthEnv = true := by
+private theorem fullRunTrie_and_post :
+    fullRunTrie = .ok synthEnv ∧ allPostChecks synthEnv = true := by
   have h := fullCheck_ok
   unfold fullCheck at h
   unfold synthEnv
-  cases hr : fullRunSilent with
+  cases hr : fullRunTrie with
   | error _ => rw [hr] at h; cases h
   | ok env =>
     rw [hr] at h
     exact ⟨rfl, h⟩
 
-/-- The full 108-role synthetic stream is accepted by IxCK's `.verified` checker. -/
+/-- The full 108-role synthetic stream is accepted by IxCK's zero-oracle growing-trie checker. -/
 theorem synthDecls_accepted :
-    checkDeclsPure .verified (fueledOps .verified synthFuel) synthEvidences synthDecls = .ok synthEnv :=
-  Ix.Kernel.checkDeclsSilent_sound_pure fullRunSilent_and_post.1
+    Ix.Kernel.checkDeclsTrie synthFuel false synthEvidences synthDecls = .ok synthEnv :=
+  fullRunTrie_and_post.1
 
 /-- The synthetic 108-role environment has a set-theoretic model in every `SetTheory V`. -/
 theorem synthEnv_has_model (V : Type w) [SetTheory V] :
-    Nonempty (Ix.Kernel.Model V synthEnv) := by
-  obtain ⟨m⟩ := Ix.Kernel.Model.checkDeclsPure_sound_of (V := V) rfl synthDecls_accepted
-  exact ⟨Ix.Kernel.Model.Model.ofEnvModelM m⟩
+    Nonempty (Ix.Kernel.Model V synthEnv) :=
+  Ix.Kernel.checkDeclsTrie_model V synthDecls_accepted
 
 /-- The synthetic 108-role environment is semantically consistent in every `SetTheory V`. -/
 theorem synthEnv_consistent (V : Type w) [SetTheory V] :
@@ -3231,16 +3189,16 @@ theorem synthEnv_consistent (V : Type w) [SetTheory V] :
   Ix.Kernel.consistent_of_model V (synthEnv_has_model V)
 
 theorem synthEnv_wf : Ix.Kernel.EnvWF synthEnv :=
-  envWFCheck_sound (allPostChecks_split fullRunSilent_and_post.2).1
+  envWFCheck_sound (allPostChecks_split fullRunTrie_and_post.2).1
 
 theorem synthEnv_storeClosed : Ix.Kernel.StoreClosed synthEnv :=
   Ix.Kernel.StoreClosed.of_envWF synthEnv_wf
 
 theorem synthEnv_baseKit : BaseKit synthEnv :=
-  baseKit_of_check synthEnv_wf (allPostChecks_split fullRunSilent_and_post.2).2.1
+  baseKit_of_check synthEnv_wf (allPostChecks_split fullRunTrie_and_post.2).2.1
 
 theorem synthEnv_strLitSupported : Ix.Kernel.strLitSupported synthEnv = true :=
-  (allPostChecks_split fullRunSilent_and_post.2).2.2.1
+  (allPostChecks_split fullRunTrie_and_post.2).2.2.1
 
 /-- All 77 role groups (all 108 roles) satisfy `Shapes (· < 77)` in `synthEnv`. -/
 theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
@@ -3248,7 +3206,8 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
   unfold Ix.Kernel.strLitSupported at hstr
   simp only [Bool.and_eq_true, and_assoc] at hstr
   obtain ⟨_, hStrTy, hStrOfList, hListTy, hListNil, hListCons, hCharTy, hCharOfNat⟩ := hstr
-  obtain ⟨_, _, _, hIff, hNonempty, hB1, hB2, hB3⟩ := allPostChecks_split fullRunSilent_and_post.2
+  obtain ⟨_, _, _, hIff, hNonempty, hB1, hB2, hB3⟩ := allPostChecks_split fullRunTrie_and_post.2
+  have hag := Ix.Kernel.mkTrieOfEnv_agree synthEnv
   exact
     { bool := fun _ => ⟨synthEnv_baseKit.boolPinned, synthEnv_baseKit.boolCtorsStored,
         synthEnv_baseKit.boolCtorsTyped⟩
@@ -3261,9 +3220,9 @@ theorem synthEnv_shapes : Shapes (· < 77) synthEnv := by
       nonempty := fun _ => nonemptyPinned_of_check hNonempty
       eqns := fun r h46 _ => by
         rcases eqns_batches_cover r h46 with h1 | h2 | h3
-        · exact roleShape_of_check (List.all_eq_true.mp hB1 r h1)
-        · exact roleShape_of_check (List.all_eq_true.mp hB2 r h2)
-        · exact roleShape_of_check (List.all_eq_true.mp hB3 r h3) }
+        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp hB1 r h1)
+        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp hB2 r h2)
+        · exact roleShape_of_check hag synthEnv_storeClosed (List.all_eq_true.mp hB3 r h3) }
 
 /-- `synthEnv` witnesses `PrimEqnEnv` for all 18 equation-specified primitive operations. -/
 theorem synthEnv_primEqnEnv : PrimEqnEnv synthEnv :=
@@ -3273,7 +3232,7 @@ theorem synthEnv_primEqnEnv : PrimEqnEnv synthEnv :=
 
 /-- **Non-vacuity of the 108-role `Binding` specification**: there exist a canonical
 108-role `RoleTable` (all 108 roles bound, wire-canonical, `check = .ok ()`) and a
-kernel-accepted `IxCK` environment (`checkDeclsPure` in `.verified` mode) that admits a
+kernel-accepted `IxCK` environment (`checkDeclsTrie`) that admits a
 set-theoretic model in every `SetTheory V` and satisfies `BaseKit`, `strLitSupported`,
 `Shapes (· < 77)`, and `PrimEqnEnv`. -/
 theorem binding_108_witness (V : Type w) [SetTheory V] :
@@ -3284,7 +3243,7 @@ theorem binding_108_witness (V : Type w) [SetTheory V] :
       tbl.wireWF = true ∧
       RoleTable.ofBytes tbl.toBytes = some tbl ∧
       tbl.check = .ok () ∧
-      checkDeclsPure .verified (fueledOps .verified F) ev ds = .ok env ∧
+      Ix.Kernel.checkDeclsTrie F false ev ds = .ok env ∧
       Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.Consistent env ∧
       BaseKit env ∧
