@@ -2119,8 +2119,8 @@ def demandProbeJson (named : Std.HashMap String Ixon.Address) (src : Src.Program
     [("role", p.role), ("constant", p.name), ("binders", Lean.toJson p.binders)]
   match named[p.name]? with
   | none =>
-    Lean.Json.mkObj (base ++ [("status", "error"),
-      ("reason", "the closure's name table has no constant of this name")])
+    Lean.Json.mkObj (base ++ [("status", Lean.Json.str "error"),
+      ("reason", Lean.Json.str "the closure's name table has no constant of this name")])
   | some addr =>
     let insts := P.funList.filter fun (_, fd) => funAddress? src fd == some addr
     let instJson := insts.map fun (fid, fd) =>
@@ -2164,8 +2164,8 @@ def demandProbeJson (named : Std.HashMap String Ixon.Address) (src : Src.Program
         ("error", .str "no surviving function of this constant is usable (see instances)")
       else ("ok", .null)
     Lean.Json.mkObj (base ++ [
-      ("address", toString addr),
-      ("status", status),
+      ("address", Lean.Json.str (toString addr)),
+      ("status", Lean.Json.str status),
       ("reason", reason),
       ("instances", Lean.Json.arr instJson.toArray)])
 
