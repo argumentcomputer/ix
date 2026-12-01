@@ -349,8 +349,9 @@ private def buildCompactBuckets (origin : Chip F) (selector : Nat) (privSet : St
   return finalBucketsRev.reverse
 
 /-- Local mirror of `lookup_groups::retune`'s `q = 4` dominance check (at standard
-`blowup = 4`, `extDegree = 2`) used by `C7b` to decide whether a group already
-runs at quotient degree `q = 4` (so allowing constraint degree up to `5` is free). -/
+`blowup = 4`, `extDegree = 3` for MultiSTARK v6 `ExtVal3`) used by `C7b` to decide
+whether a group already runs at quotient degree `q = 4` (so allowing constraint
+degree up to `5` is free). -/
 private def divCeilNat (a b : Nat) : Nat :=
   let b' := max b 1
   (a + b' - 1) / b'
@@ -375,7 +376,7 @@ private def logupDegChunks (degs : List (Nat × Nat)) (groupSize : Nat) : Nat :=
         go fuel (ys.drop step) (max acc (chunkLogupDeg (ys.take step)))
   if degs.isEmpty then 1 else go degs.length degs 0
 
-private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 2) :
+private def fftCostFor (stage2 quotient : Nat) (blowup : Nat := 4) (extDeg : Nat := 3) :
     Nat × Nat × Nat × Nat :=
   let logQ := Nat.log2 quotient
   let logB := Nat.log2 blowup
@@ -395,33 +396,59 @@ private def costScoreLt (a b : Nat × Nat × Nat × Nat) : Bool :=
     (a.2.2.1 == b.2.2.1 &&
       (a.2.2.2 < b.2.2.2 || (a.2.2.2 == b.2.2.2 && a.1 < b.1)))
 
-/-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
-`extDegree = 2`) already selects quotient degree `q ≥ 4` for `layout`. -/
-def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 2) : Bool :=
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+(at standard `blowup = 4`, `extDegree = 3` for MultiSTARK v6 `ExtVal3`). -/
+def retuneShape (userMax : Nat) (degs : List (Nat × Nat))
+    (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
+  let n := degs.length
+  let initMaxDeg := max userMax (logupDegChunks degs 1)
+  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
+  let initS2 := max (divCeilNat n 1) 1 * extDeg
+  let initCost := fftCostFor initS2 initQ blowup extDeg
+  let maxGroup := max 1 (min n 8)
+  let (_, bestS2, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestS2, bestQ) g0 =>
+    let g := g0 + 1
+    let maxD := max userMax (logupDegChunks degs g)
+    let q := nextPow2Nat (max maxD 2 - 1)
+    if q > blowup then (bestCost, bestS2, bestQ)
+    else
+      let s2 := max (divCeilNat n g) 1 * extDeg
+      let c := fftCostFor s2 q blowup extDeg
+      if costNoWorse c bestCost && costScoreLt c bestCost then (c, s2, q)
+      else (bestCost, bestS2, bestQ)) (initCost, initS2, initQ)
+  (bestS2, bestQ)
+
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+for a grouped `Layout`. -/
+def layoutRetuneShape (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
   let userMax := max 2 (layout.constraints.foldl (fun acc p => max acc p.degree) 0)
   let recvArgDeg := layout.receive.foldl (fun acc p => max acc p.degree) 0
   let sendDegs := layout.sends.map fun s =>
     (s.enable.degree, s.args.foldl (fun acc p => max acc p.degree) 0)
-  let degs := (1, recvArgDeg) :: sendDegs
-  let n := degs.length
-  let initMaxDeg := max userMax (logupDegChunks degs 1)
-  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
-  if initQ ≥ 4 then true
-  else
-    let initS2 := max (divCeilNat n 1) 1 * extDeg
-    let initCost := fftCostFor initS2 initQ blowup extDeg
-    let maxGroup := max 1 (min n 8)
-    let (_, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestQ) g0 =>
-      let g := g0 + 1
-      let maxD := max userMax (logupDegChunks degs g)
-      let q := nextPow2Nat (max maxD 2 - 1)
-      if q > blowup then (bestCost, bestQ)
-      else
-        let s2 := max (divCeilNat n g) 1 * extDeg
-        let c := fftCostFor s2 q blowup extDeg
-        if costNoWorse c bestCost && costScoreLt c bestCost then (c, q)
-        else (bestCost, bestQ)) (initCost, initQ)
-    bestQ ≥ 4
+  retuneShape userMax ((1, recvArgDeg) :: sendDegs) blowup extDeg
+
+omit [Field F] [DecidableEq F] in
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+for an ungrouped `Chip`. -/
+def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
+  let userMax := max 2 (c.constraints.foldl (fun acc p => max acc p.degree) 0)
+  let recvArgDeg :=
+    let inDeg := if c.inputs.any (fun w => !w.words.isEmpty) then 1 else 0
+    c.output.words.foldl (fun acc p => max acc p.degree) inDeg
+  let sendDegs := c.sends.map fun s =>
+    let resDeg := if s.result.words.isEmpty then 0 else 1
+    let argDeg := s.args.foldl (fun acc w => w.words.foldl (fun d p => max d p.degree) acc) resDeg
+    (s.enable.degree, argDeg)
+  let memDegs := c.memory.map fun m =>
+    let argDeg := m.value.words.foldl (fun d p => max d p.degree) m.address.degree
+    (m.enable.degree, argDeg)
+  retuneShape userMax ((1, recvArgDeg) :: sendDegs ++ memDegs) blowup extDeg
+
+/-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
+`extDegree = 3` for MultiSTARK v6 `ExtVal3`) already selects quotient degree
+`q ≥ 4` for `layout`. -/
+def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Bool :=
+  (layoutRetuneShape layout blowup extDeg).2 ≥ 4
 
 /-- Build a candidate grouped layout with an explicit maximum constraint degree
 budget `constraintCap` (normally `3` for `q = 2` groups or `5` for `q = 4` groups). -/
@@ -611,33 +638,47 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
 
 /-- Members retain their call identities, even when several typed functions
 already share one physical chip. Activate each source before choosing columns.
-When `maxConstraintDegree` is `none` and `optimizeLookups` is enabled, `C7b`
-automatically relaxes the constraint degree budget from `3` to `5` whenever the
-group already runs at quotient degree `q = 4` and the relaxation strictly
-reduces width. -/
+When `maxConstraintDegree` is `none`:
+- If any source carries a constraint of degree `> 3` (for example under
+  `DegreeBudget` with `maxDegree ≥ 5`) and `maxDegree ≥ 5`, compile directly at
+  constraint cap `5` when every source constraint has degree `≤ 5`.
+- Otherwise start at constraint cap `3`, and when `optimizeLookups` is enabled
+  and `C7b` detects the group already runs at quotient degree `q = 4`, relax the
+  constraint degree budget from `3` to `5` whenever that strictly reduces width.
+All emitted layouts are certified downstream by `Grouping.certify`. -/
 def candidate (name : String) (id : String → Except String Nat)
     (sources : List (Chip F)) (optimizeLookups : Bool := true)
-    (compactRaw : Bool := true) (maxConstraintDegree : Option Nat := none) :
+    (compactRaw : Bool := true) (maxConstraintDegree : Option Nat := none)
+    (maxDegree : Nat := 5) :
     Except String (Layout F) := do
   match maxConstraintDegree with
   | some cap =>
       candidateWithCap name id sources optimizeLookups compactRaw cap
   | none =>
-      let base ← candidateWithCap name id sources optimizeLookups compactRaw 3
-      if optimizeLookups && layoutUsesQuotientFour base then
-        match candidateWithCap name id sources optimizeLookups compactRaw 5 with
-        | .ok relaxed =>
-            if relaxed.width < base.width then return relaxed else return base
-        | .error _ => return base
+      let maxRawDeg := sources.foldl (fun acc c =>
+        c.constraints.foldl (fun d p =>
+          if p.degree ≤ 3 then max d p.degree else max d (Polynomial.simplify p).degree) acc) 0
+      if maxRawDeg > 3 then
+        if maxRawDeg ≤ 5 && maxDegree ≥ 5 then
+          candidateWithCap name id sources optimizeLookups compactRaw 5
+        else
+          throw s!"group {name} exceeds degree or column budget"
       else
-        return base
+        let base ← candidateWithCap name id sources optimizeLookups compactRaw 3
+        if optimizeLookups && layoutUsesQuotientFour base then
+          match candidateWithCap name id sources optimizeLookups compactRaw 5 with
+          | .ok relaxed =>
+              if relaxed.width < base.width then return relaxed else return base
+          | .error _ => return base
+        else
+          return base
 
 /-- The compiler returns a proof-bearing result; uncertified layouts cannot
 reach the exporter. Column selection remains an untrusted heuristic. -/
 def compile (name : String) (id : String → Except String Nat) (sources : List (Chip F))
     (optimizeLookups : Bool := true) (compactRaw : Bool := true)
-    (maxConstraintDegree : Option Nat := none) :
+    (maxConstraintDegree : Option Nat := none) (maxDegree : Nat := 5) :
     Except String (Checked sources id) := do
-  certify sources id (← candidate name id sources optimizeLookups compactRaw maxConstraintDegree)
+  certify sources id (← candidate name id sources optimizeLookups compactRaw maxConstraintDegree maxDegree)
 
 end Aiur.Optimized.Grouping
