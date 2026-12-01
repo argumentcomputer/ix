@@ -377,13 +377,16 @@ theorem PrefixReadsN.bind_ge {α β : Type} {getm : Ixon.GetM α} {next : α →
     PrefixReadsN (getm >>= next) k s s2 b :=
   (h1.bind h2).weaken (Nat.le_trans hkm (Nat.le_add_right m 0))
 
-theorem PrefixReadsN.bind_sum {α β : Type} {getm : Ixon.GetM α} {next : α → Ixon.GetM β}
-    {k m n : Nat} {s s1 s2 : ByteList} {a : α} {b : β}
+theorem PrefixReadsN.bind_k {α β : Type} {getm : Ixon.GetM α} {next : α → Ixon.GetM β}
+    {k m : Nat} (n : Nat) {s s1 s2 : ByteList} {a : α} {b : β}
+    (hkm : k ≤ m + n)
     (h1 : PrefixReadsN getm m s s1 a)
-    (h2 : PrefixReadsN (next a) n s1 s2 b)
-    (hk : k ≤ m + n) :
+    (h2 : PrefixReadsN (next a) n s1 s2 b) :
     PrefixReadsN (getm >>= next) k s s2 b :=
-  (h1.bind h2).weaken hk
+  (h1.bind h2).weaken hkm
+
+private theorem getm_pure_seqRight {α : Type} (x : Ixon.GetM α) :
+    (Pure.pure PUnit.unit *> x) = x := rfl
 
 theorem PrefixReadsN.map_eq {α : Type} {getm getm' : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
     (heq : getm = getm') (h : PrefixReadsN getm n s rest v) :
@@ -1669,20 +1672,34 @@ private theorem letMode_ofHeader_eq_splitQuad (lo32 : Nat) (h : lo32 < 16) :
   | 15 => exact ⟨.borrow, by decide⟩
   | _ + 16 => omega
 
+private def notLamExpr : Ixon.Expr → Prop
+  | .lam _ _ => False
+  | _ => True
+
+private def notAllExpr : Ixon.Expr → Prop
+  | .all _ _ => False
+  | _ => True
+
+private def notLamWExpr : WExpr → Prop
+  | .lam _ _ => False
+  | _ => True
+
+private def notAllWExpr : WExpr → Prop
+  | .all _ _ => False
+  | _ => True
+
 private theorem ofIxonExpr_not_app {e : Ixon.Expr}
     (h : match ofIxonExpr e with | .app _ _ => False | _ => True) :
     match e with | .app _ _ => False | _ => True := by
   cases e <;> simp only [ofIxonExpr] at h <;> exact h
 
 private theorem ofIxonExpr_not_lam {e : Ixon.Expr}
-    (h : match ofIxonExpr e with | .lam _ _ => False | _ => True) :
-    match e with | .lam _ _ => False | _ => True := by
-  cases e <;> simp only [ofIxonExpr] at h <;> exact h
+    (h : notLamWExpr (ofIxonExpr e)) : notLamExpr e := by
+  cases e <;> exact h
 
 private theorem ofIxonExpr_not_all {e : Ixon.Expr}
-    (h : match ofIxonExpr e with | .all _ _ => False | _ => True) :
-    match e with | .all _ _ => False | _ => True := by
-  cases e <;> simp only [ofIxonExpr] at h <;> exact h
+    (h : notAllWExpr (ofIxonExpr e)) : notAllExpr e := by
+  cases e <;> exact h
 
 private def ExprFuelSpec (fuel : Nat) : Prop :=
   (∀ {acc : WConstRefs} {s : ByteList} {res : ParseWExpr},
@@ -1722,7 +1739,7 @@ private def ExprFuelSpec (fuel : Nat) : Prop :=
   (∀ {n : Nat} {rAcc : WConstRefs} {s : ByteList} {res : ParseWExpr},
     ByteListOk s → parseWLamFoldFuel fuel n rAcc s = res → res.ok = true →
     ∃ (binders : List Ixon.Expr) (body : Ixon.Expr) (cBinders cBody : ByteList),
-      (match body with | .lam _ _ => False | _ => True) ∧
+      notLamExpr body ∧
       ofIxonExpr (binders.foldr (fun ty result => .lam ty result) body) = res.val ∧
       s = byteListAppend (byteListAppend cBinders cBody) res.rest ∧
       ByteListOk cBinders ∧ ByteListOk cBody ∧ ByteListOk res.rest ∧
@@ -1735,7 +1752,7 @@ private def ExprFuelSpec (fuel : Nat) : Prop :=
   (∀ {n : Nat} {rAcc : WConstRefs} {s : ByteList} {res : ParseWExpr},
     ByteListOk s → parseWAllFoldFuel fuel n rAcc s = res → res.ok = true →
     ∃ (binders : List Ixon.Expr) (body : Ixon.Expr) (cBinders cBody : ByteList),
-      (match body with | .all _ _ => False | _ => True) ∧
+      notAllExpr body ∧
       ofIxonExpr (binders.foldr (fun ty result => .all ty result) body) = res.val ∧
       s = byteListAppend (byteListAppend cBinders cBody) res.rest ∧
       ByteListOk cBinders ∧ ByteListOk cBody ∧ ByteListOk res.rest ∧
@@ -1939,7 +1956,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                     unfold Ixon.getExprFromTag
                     dsimp only
                     rw [uint64_ofNat_succ_beq_zero hnLt]
-                    simp only [Bool.false_eq_true, ↓reduceIte, pure_bind]
+                    simp only [Bool.false_eq_true, ↓reduceIte]
                     refine Reads.checkCount (UInt64.ofNat (n + 1)) 1 ?_ ?_
                     · rw [uint64_ofNat_toNat_lt hnLt, ByteArray.size_append,
                         byteArrayOfByteList_size, byteArrayOfByteList_size]
@@ -1948,9 +1965,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                       rw [uint64_ofNat_toNat_lt hnLt]
                       cases eBase with
                       | app _ _ => exact nomatch heBaseNotApp
-                      | _ =>
-                        simp only [pure_bind]
-                        exact hrArgs f (by omega)
+                      | _ => exact hrArgs f (by omega)
           | 8 =>
             simp only [hfl] at h
             cases hlo : t.lo32 with
@@ -1978,7 +1993,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                   unfold Ixon.getExprFromTag
                   dsimp only
                   rw [uint64_ofNat_succ_beq_zero hnLt]
-                  simp only [Bool.false_eq_true, ↓reduceIte, pure_bind]
+                  simp only [Bool.false_eq_true, ↓reduceIte]
                   refine Reads.checkCount (UInt64.ofNat (n + 1)) 1 ?_ ?_
                   · rw [uint64_ofNat_toNat_lt hnLt, ByteArray.size_append,
                       byteArrayOfByteList_size, byteArrayOfByteList_size]
@@ -1989,9 +2004,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                     refine Reads.bind (hrBody f (by omega)) ?_
                     cases body with
                     | lam _ _ => exact nomatch hNotLam
-                    | _ =>
-                      simp only [pure_bind]
-                      exact Reads.pure _
+                    | _ => exact Reads.pure _
           | 9 =>
             simp only [hfl] at h
             cases hlo : t.lo32 with
@@ -2019,7 +2032,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                   unfold Ixon.getExprFromTag
                   dsimp only
                   rw [uint64_ofNat_succ_beq_zero hnLt]
-                  simp only [Bool.false_eq_true, ↓reduceIte, pure_bind]
+                  simp only [Bool.false_eq_true, ↓reduceIte]
                   refine Reads.checkCount (UInt64.ofNat (n + 1)) 1 ?_ ?_
                   · rw [uint64_ofNat_toNat_lt hnLt, ByteArray.size_append,
                       byteArrayOfByteList_size, byteArrayOfByteList_size]
@@ -2030,9 +2043,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                     refine Reads.bind (hrBody f (by omega)) ?_
                     cases body with
                     | all _ _ => exact nomatch hNotAll
-                    | _ =>
-                      simp only [pure_bind]
-                      exact Reads.pure _
+                    | _ => exact Reads.pure _
           | 11 =>
             simp only [hfl] at h; subst h
             refine ⟨.share (UInt64.ofNat t.lo32), cTag, ?_, hsTag, hokTag, hrestOk, hlenTag, ?_⟩
@@ -2236,7 +2247,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
           simp only [hpBodyOk] at h
           obtain ⟨eBody, cBody, heBody, hsBody, hokBody, hrestBody, hlenBody, hrBody⟩ :=
             ihExpr hok hpBodyDef hpBodyOk
-          have hNotLamW : match pBody.val with | .lam _ _ => False | _ => True := by
+          have hNotLamW : notLamWExpr pBody.val := by
             cases hv : pBody.val with
             | lam _ _ => simp only [hv] at h; subst h; cases ht
             | _ => trivial
@@ -2268,7 +2279,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               simp only [hpBodyOk] at h
               obtain ⟨eBody, cBody, heBody, hsBody, hokBody, hrestBody, hlenBody, hrBody⟩ :=
                 ihExpr hrestTy hpBodyDef hpBodyOk
-              have hNotLamW : match pBody.val with | .lam _ _ => False | _ => True := by
+              have hNotLamW : notLamWExpr pBody.val := by
                 cases hv : pBody.val with
                 | lam _ _ => simp only [hv] at h; subst h; cases ht
                 | _ => trivial
@@ -2325,7 +2336,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
           simp only [hpBodyOk] at h
           obtain ⟨eBody, cBody, heBody, hsBody, hokBody, hrestBody, hlenBody, hrBody⟩ :=
             ihExpr hok hpBodyDef hpBodyOk
-          have hNotAllW : match pBody.val with | .all _ _ => False | _ => True := by
+          have hNotAllW : notAllWExpr pBody.val := by
             cases hv : pBody.val with
             | all _ _ => simp only [hv] at h; subst h; cases ht
             | _ => trivial
@@ -2357,7 +2368,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               simp only [hpBodyOk] at h
               obtain ⟨eBody, cBody, heBody, hsBody, hokBody, hrestBody, hlenBody, hrBody⟩ :=
                 ihExpr hrestTy hpBodyDef hpBodyOk
-              have hNotAllW : match pBody.val with | .all _ _ => False | _ => True := by
+              have hNotAllW : notAllWExpr pBody.val := by
                 cases hv : pBody.val with
                 | all _ _ => simp only [hv] at h; subst h; cases ht
                 | _ => trivial
@@ -2616,10 +2627,14 @@ theorem parseWDef_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                   simp only [ofIxonDef, ks, hKindEq, hSafEq, hq, hr, hAssCode,
                     uint64_ofNat_toNat_lt hLvlsLt, heTyp, heVal]
               · unfold Ixon.getDefinition
-                refine PrefixReadsN.bind_sum hrF ?_ ?_
-                · simp only [hNotBad, Bool.false_eq_true, ↓reduceIte, pure_bind, hAss]
-                  exact hrLvls.bind (hrTyp.bind (hrVal.bind (PrefixReadsN.pure _)))
-                · omega
+                refine PrefixReadsN.bind_k 3 (by decide) hrF ?_
+                simp only [hNotBad, Bool.false_eq_true, ↓reduceIte, hAss]
+                try rw [pure_bind]
+                try rw [getm_pure_seqRight]
+                refine PrefixReadsN.bind_k 2 (by decide) hrLvls ?_
+                refine PrefixReadsN.bind_k 1 (by decide) hrTyp ?_
+                refine PrefixReadsN.bind_k 0 (by decide) hrVal ?_
+                exact PrefixReadsN.pure _
 
 theorem parseWRecRules_reads : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
     {res : ParseWRecRules},
@@ -2719,6 +2734,7 @@ theorem parseWRec_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                     obtain ⟨_, hFRest, hrF⟩ := parseU8_reads hok hpFDef hF1
                     have hFle3 : pF.val < 4 := by have := Nat.le_of_ble_eq_true hF2; omega
                     obtain ⟨hNotGt3, hKeq, hUeq⟩ := recFlags_eq ⟨pF.val, hFle3⟩
+                    dsimp only at hKeq hUeq
                     obtain ⟨hLvlsLt, hLvlsRest, hrLvls⟩ := parseTagN0Small_reads hFRest hpLvlsDef hpLvlsOk
                     obtain ⟨hParLt, hParRest, hrPar⟩ := parseTagN0Small_reads hLvlsRest hpParDef hpParOk
                     obtain ⟨hIdxLt, hIdxRest, hrIdx⟩ := parseTagN0Small_reads hParRest hpIdxDef hpIdxOk
@@ -2731,23 +2747,31 @@ theorem parseWRec_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                     refine ⟨⟨bools[0]!, bools[1]!, UInt64.ofNat pLvls.val, UInt64.ofNat pPar.val,
                       UInt64.ofNat pIdx.val, UInt64.ofNat pMot.val, UInt64.ofNat pMin.val,
                       eTyp, rs⟩, ?_, hRlsRest, ?_⟩
-                    · rcases (show pF.val = 0 ∨ pF.val = 1 ∨ pF.val = 2 ∨ pF.val = 3 by omega) with
+                    · dsimp only [ofIxonRec, bools]
+                      rw [hKeq, hUeq]
+                      rcases (show pF.val = 0 ∨ pF.val = 1 ∨ pF.val = 2 ∨ pF.val = 3 by omega) with
                         hfv | hfv | hfv | hfv <;>
-                      simp only [ofIxonRec, bools, hKeq, hUeq, hfv,
+                      simp only [hfv,
                         uint64_ofNat_toNat_lt hLvlsLt, uint64_ofNat_toNat_lt hParLt,
                         uint64_ofNat_toNat_lt hIdxLt, uint64_ofNat_toNat_lt hMotLt,
                         uint64_ofNat_toNat_lt hMinLt, heTyp, hrs]
                     · unfold Ixon.getRecursor
-                      refine PrefixReadsN.bind_sum hrF ?_ ?_
-                      · rw [ite_eq_right hNotGt3, pure_bind]
-                        refine hrLvls.bind (hrPar.bind (hrIdx.bind (hrMot.bind
-                          (hrMin.bind (hrTyp.bind (hrNR.bind ?_))))))
-                        rw [uint64_ofNat_toNat_lt hNRLt]
-                        refine PrefixReadsN.checkCount (n := 2 * pNR.val + 0) pNR.val.toUInt64 2 ?_ ?_
-                        · rw [Nat.toUInt64_eq, uint64_ofNat_toNat_lt hNRLt]; omega
-                        · rw [forIn_range_eq_getMany_bind]
-                          exact hrRls.bind (PrefixReadsN.pure _)
-                      · omega
+                      refine PrefixReadsN.bind_k 7 (by decide) hrF ?_
+                      rw [ite_eq_right hNotGt3, pure_bind]
+                      refine PrefixReadsN.bind_k 6 (by decide) hrLvls ?_
+                      refine PrefixReadsN.bind_k 5 (by decide) hrPar ?_
+                      refine PrefixReadsN.bind_k 4 (by decide) hrIdx ?_
+                      refine PrefixReadsN.bind_k 3 (by decide) hrMot ?_
+                      refine PrefixReadsN.bind_k 2 (by decide) hrMin ?_
+                      refine PrefixReadsN.bind_k 1 (by decide) hrTyp ?_
+                      refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrNR ?_
+                      rw [uint64_ofNat_toNat_lt hNRLt]
+                      refine PrefixReadsN.weaken (Nat.zero_le (2 * pNR.val)) ?_
+                      refine PrefixReadsN.checkCount pNR.val.toUInt64 2 ?_ ?_
+                      · rw [Nat.toUInt64_eq, uint64_ofNat_toNat_lt hNRLt]; omega
+                      · rw [forIn_range_eq_getMany_bind]
+                        refine PrefixReadsN.bind_ge (Nat.le_refl _) hrRls ?_
+                        exact PrefixReadsN.pure _
 
 theorem parseWAxiom_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : ParseWAxiom}
     (hok : ByteListOk s) (h : parseWAxiom fuel acc s = res) (ht : res.ok = true) :
@@ -2817,13 +2841,15 @@ theorem parseWQuot_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
             hkv | hkv | hkv | hkv <;>
           simp only [ofIxonQuot, qk, hkv, ofIxonQuotKind, uint64_ofNat_toNat_lt hLvlsLt, heTyp]
         · unfold Ixon.getQuotient
-          refine PrefixReadsN.bind_sum hrK ?_ ?_
-          · rcases (show pK.val = 0 ∨ pK.val = 1 ∨ pK.val = 2 ∨ pK.val = 3 by omega) with
-              hkv | hkv | hkv | hkv
-            all_goals
-              simp only [qk, hkv, pure_bind]
-              exact hrLvls.bind (hrTyp.bind (PrefixReadsN.pure _))
-          · omega
+          refine PrefixReadsN.bind_k 2 (by decide) hrK ?_
+          rcases (show pK.val = 0 ∨ pK.val = 1 ∨ pK.val = 2 ∨ pK.val = 3 by omega) with
+            hkv | hkv | hkv | hkv
+          all_goals
+            simp only [qk, hkv]
+            try rw [pure_bind]
+            refine PrefixReadsN.bind_k 1 (by decide) hrLvls ?_
+            refine PrefixReadsN.bind_k 0 (by decide) hrTyp ?_
+            exact PrefixReadsN.pure _
 
 private theorem array_any_singleton_append {α : Type} (p : α → Bool) (m : α) (ms : Array α) :
     ((#[m] ++ ms).any p = true) ↔ (p m = true ∨ ms.any p = true) := by
@@ -2938,6 +2964,7 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
             obtain ⟨_, hFRest, hrF⟩ := parseU8_reads hok hpFDef hF1
             have hFle3 : pF.val < 4 := by have := Nat.le_of_ble_eq_true hF2; omega
             obtain ⟨hNotGt3, hUeq, hLeq⟩ := ctorFlags_eq ⟨pF.val, hFle3⟩
+            dsimp only at hUeq hLeq
             obtain ⟨hLvlsLt, hLvlsRest, hrLvls⟩ := parseTagN0Small_reads hFRest hpLvlsDef hpLvlsOk
             obtain ⟨hCidxLt, hCidxRest, hrCidx⟩ := parseTagN0Small_reads hLvlsRest hpCidxDef hpCidxOk
             obtain ⟨hParLt, hParRest, hrPar⟩ := parseTagN0Small_reads hCidxRest hpParDef hpParOk
@@ -2956,20 +2983,25 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                   refine ⟨⟨(UInt8.ofNat pF.val &&& 1 == 1), UInt64.ofNat pLvls.val,
                     UInt64.ofNat pCidx.val, UInt64.ofNat pPar.val, UInt64.ofNat pFlds.val,
                     .inherited, eTyp⟩, ?_, hTypRest, ?_⟩
-                  · simp only [ofIxonCtor, hUeq, hfv, uint64_ofNat_toNat_lt hLvlsLt,
+                  · dsimp only [ofIxonCtor]
+                    rw [hUeq]
+                    simp only [hfv, uint64_ofNat_toNat_lt hLvlsLt,
                       uint64_ofNat_toNat_lt hCidxLt, uint64_ofNat_toNat_lt hParLt,
                       uint64_ofNat_toNat_lt hFldsLt, Ixon.FieldModes.isInherited,
                       Ixon.FieldModes.toArray, heTyp]; rfl
                   · unfold Ixon.getConstructor
-                    refine PrefixReadsN.bind_sum hrF ?_ ?_
-                    · rw [ite_eq_right hNotGt3, pure_bind]
-                      refine hrLvls.bind (hrCidx.bind (hrPar.bind (hrFlds.bind ?_)))
-                      rw [hLeq]
-                      unfold Ixon.getConstructorFieldModes
-                      simp only [hfv, Bool.false_eq_true, ↓reduceIte]
-                      exact (PrefixReadsN.pure Ixon.FieldModes.inherited).bind
-                        (hrTyp.bind (PrefixReadsN.pure _))
-                    · omega
+                    refine PrefixReadsN.bind_k 5 (by decide) hrF ?_
+                    rw [ite_eq_right hNotGt3, pure_bind]
+                    refine PrefixReadsN.bind_k 4 (by decide) hrLvls ?_
+                    refine PrefixReadsN.bind_k 3 (by decide) hrCidx ?_
+                    refine PrefixReadsN.bind_k 2 (by decide) hrPar ?_
+                    refine PrefixReadsN.bind_k 1 (by decide) hrFlds ?_
+                    rw [hLeq]
+                    unfold Ixon.getConstructorFieldModes
+                    simp only [hfv, Bool.false_eq_true, ↓reduceIte]
+                    refine PrefixReadsN.bind_k 1 (by decide) (PrefixReadsN.pure Ixon.FieldModes.inherited) ?_
+                    refine PrefixReadsN.bind_k 0 (by decide) hrTyp ?_
+                    exact PrefixReadsN.pure _
             · rcases h23 with hfv | hfv
               all_goals
                 simp only [hfv] at h
@@ -2992,35 +3024,41 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                     refine ⟨⟨(UInt8.ofNat pF.val &&& 1 == 1), UInt64.ofNat pLvls.val,
                       UInt64.ofNat pCidx.val, UInt64.ofNat pPar.val, UInt64.ofNat pFlds.val,
                       fm, eTyp⟩, ?_, hTypRest, ?_⟩
-                    · simp only [ofIxonCtor, fm, hUeq, hfv, uint64_ofNat_toNat_lt hLvlsLt,
+                    · dsimp only [ofIxonCtor, fm]
+                      rw [hUeq]
+                      simp only [hfv, uint64_ofNat_toNat_lt hLvlsLt,
                         uint64_ofNat_toNat_lt hCidxLt, uint64_ofNat_toNat_lt hParLt,
                         uint64_ofNat_toNat_lt hFldsLt, Ixon.FieldModes.isInherited,
                         Ixon.FieldModes.toArray, heTyp, hmodesEq]; rfl
                     · unfold Ixon.getConstructor
-                      refine PrefixReadsN.bind_sum hrF ?_ ?_
-                      · rw [ite_eq_right hNotGt3, pure_bind]
-                        refine hrLvls.bind (hrCidx.bind (hrPar.bind (hrFlds.bind ?_)))
-                        rw [hLeq]
-                        unfold Ixon.getConstructorFieldModes Ixon.getFieldModes
-                        simp only [hfv, ↓reduceIte]
-                        have hrFM : PrefixReadsN (do
-                            Ixon.checkCount (UInt64.ofNat pFlds.val).toNat.toUInt64 1
-                            let modes ← Ixon.getArray Ixon.getFieldMode (UInt64.ofNat pFlds.val).toNat
-                            match Ixon.FieldModes.listed? modes with
-                            | some m => return m
-                            | none => throw "constructor: listed field modes with no shared field")
-                            pFlds.val pFlds.rest pM.rest fm := by
-                          refine PrefixReadsN.checkCount (UInt64.ofNat pFlds.val).toNat.toUInt64 1 ?_ ?_
-                          · rw [hFldsToNat, Nat.toUInt64_eq, hFldsToNat]; omega
-                          · rw [hFldsToNat]
-                            refine PrefixReadsN.bind_ge (Nat.le_refl _) hrM ?_
-                            have hlist : Ixon.FieldModes.listed? (n := (UInt64.ofNat pFlds.val).toNat) ms = some fm := by
-                              unfold Ixon.FieldModes.listed?
-                              rw [dite_eq_left hszU, dite_eq_left hsh]
-                            rw [hlist]
-                            exact PrefixReadsN.pure fm
-                        exact hrFM.bind (hrTyp.bind (PrefixReadsN.pure _))
-                      · omega
+                      refine PrefixReadsN.bind_k 5 (by decide) hrF ?_
+                      rw [ite_eq_right hNotGt3, pure_bind]
+                      refine PrefixReadsN.bind_k 4 (by decide) hrLvls ?_
+                      refine PrefixReadsN.bind_k 3 (by decide) hrCidx ?_
+                      refine PrefixReadsN.bind_k 2 (by decide) hrPar ?_
+                      refine PrefixReadsN.bind_k 1 (by decide) hrFlds ?_
+                      rw [hLeq]
+                      unfold Ixon.getConstructorFieldModes Ixon.getFieldModes
+                      simp only [hfv, ↓reduceIte]
+                      have hrFM : PrefixReadsN (do
+                          Ixon.checkCount (UInt64.ofNat pFlds.val).toNat.toUInt64 1
+                          let modes ← Ixon.getArray Ixon.getFieldMode (UInt64.ofNat pFlds.val).toNat
+                          match Ixon.FieldModes.listed? modes with
+                          | some m => return m
+                          | none => throw "constructor: listed field modes with no shared field")
+                          pFlds.val pFlds.rest pM.rest fm := by
+                        refine PrefixReadsN.checkCount (UInt64.ofNat pFlds.val).toNat.toUInt64 1 ?_ ?_
+                        · rw [hFldsToNat, Nat.toUInt64_eq, hFldsToNat]; omega
+                        · rw [hFldsToNat]
+                          refine PrefixReadsN.bind_ge (Nat.le_refl _) hrM ?_
+                          have hlist : Ixon.FieldModes.listed? (n := (UInt64.ofNat pFlds.val).toNat) ms = some fm := by
+                            unfold Ixon.FieldModes.listed?
+                            rw [dite_eq_left hszU, dite_eq_left hsh]
+                          rw [hlist]
+                          exact PrefixReadsN.pure fm
+                      refine PrefixReadsN.bind_k 1 (by omega) hrFM ?_
+                      refine PrefixReadsN.bind_k 0 (by decide) hrTyp ?_
+                      exact PrefixReadsN.pure _
 
 theorem parseWCtors_reads : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
     {res : ParseWCtors},
@@ -3108,13 +3146,19 @@ theorem parseWInd_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                 · simp only [ofIxonInd, uint64_ofNat_toNat_lt hLvlsLt,
                     uint64_ofNat_toNat_lt hParLt, uint64_ofNat_toNat_lt hIdxLt, heTyp, hcs]
                 · unfold Ixon.getInductive
-                  refine hrU.bind (hrLvls.bind (hrPar.bind (hrIdx.bind (hrTyp.bind
-                    (PrefixReadsN.bind_ge (Nat.le_refl 1) hrNC ?_)))))
+                  refine PrefixReadsN.bind_k 5 (by decide) hrU ?_
+                  refine PrefixReadsN.bind_k 4 (by decide) hrLvls ?_
+                  refine PrefixReadsN.bind_k 3 (by decide) hrPar ?_
+                  refine PrefixReadsN.bind_k 2 (by decide) hrIdx ?_
+                  refine PrefixReadsN.bind_k 1 (by decide) hrTyp ?_
+                  refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrNC ?_
                   rw [uint64_ofNat_toNat_lt hNCLt]
-                  refine (PrefixReadsN.checkCount (n := 6 * pNC.val + 0) pNC.val.toUInt64 6 ?_ ?_).toZero
+                  refine PrefixReadsN.weaken (Nat.zero_le (6 * pNC.val)) ?_
+                  refine PrefixReadsN.checkCount pNC.val.toUInt64 6 ?_ ?_
                   · rw [Nat.toUInt64_eq, uint64_ofNat_toNat_lt hNCLt]; omega
                   · rw [forIn_range_eq_getMany_bind]
-                    exact hrCs.bind (PrefixReadsN.pure _)
+                    refine PrefixReadsN.bind_ge (Nat.le_refl _) hrCs ?_
+                    exact PrefixReadsN.pure _
 
 theorem parseWMutConsts_reads : ∀ (fuel n : Nat) {acc : WConstRefs} {s : ByteList}
     {res : ParseWMutConsts},
@@ -3236,10 +3280,12 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
         unfold Ixon.getConstantInfo
         rw [hfl] at hrTag
         refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
-        simp only [Ixon.Constant.FLAG_MUTS, beq_self_eq_true, ↓reduceIte,
+        simp only [Ixon.Constant.FLAG_MUTS,
+          show ((UInt8.ofNat 12 : UInt8) == 0xC) = true by decide, ↓reduceIte,
           uint64_ofNat_toNat_lt hloLt]
         rw [forIn_range_eq_getMany_bind]
-        exact (hrM.bind (PrefixReadsN.pure _)).toZero
+        refine PrefixReadsN.bind_ge (Nat.zero_le _) hrM ?_
+        exact PrefixReadsN.pure _
     | 13 =>
       simp only [hfl] at h
       unfold parseWConstFlag13 at h
@@ -3342,7 +3388,10 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
                   Bool.false_eq_true, ↓reduceIte]
                 refine prefixReadsN_map Ixon.ConstantInfo.cPrj ?_
                 unfold Ixon.getConstructorProj
-                exact (hrIdx.bind (hrCidx.bind (hrBlk.bind (PrefixReadsN.pure _)))).toZero
+                refine PrefixReadsN.bind_ge (Nat.zero_le _) hrIdx ?_
+                refine PrefixReadsN.bind_ge (Nat.zero_le _) hrCidx ?_
+                refine PrefixReadsN.bind_ge (Nat.zero_le _) hrBlk ?_
+                exact PrefixReadsN.pure _
       | 5 =>
         simp only [hlo] at h; rw [hlo] at hrTag
         generalize hpIdxDef : parseTagN0Small t.rest = pIdx at h
@@ -3368,7 +3417,9 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
                 Bool.false_eq_true, ↓reduceIte]
               refine prefixReadsN_map Ixon.ConstantInfo.rPrj ?_
               unfold Ixon.getRecursorProj
-              exact (hrIdx.bind (hrBlk.bind (PrefixReadsN.pure _))).toZero
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrIdx ?_
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrBlk ?_
+              exact PrefixReadsN.pure _
       | 6 =>
         simp only [hlo] at h; rw [hlo] at hrTag
         generalize hpIdxDef : parseTagN0Small t.rest = pIdx at h
@@ -3394,7 +3445,9 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
                 Bool.false_eq_true, ↓reduceIte]
               refine prefixReadsN_map Ixon.ConstantInfo.iPrj ?_
               unfold Ixon.getInductiveProj
-              exact (hrIdx.bind (hrBlk.bind (PrefixReadsN.pure _))).toZero
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrIdx ?_
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrBlk ?_
+              exact PrefixReadsN.pure _
       | 7 =>
         simp only [hlo] at h; rw [hlo] at hrTag
         generalize hpIdxDef : parseTagN0Small t.rest = pIdx at h
@@ -3420,7 +3473,9 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
                 Bool.false_eq_true, ↓reduceIte]
               refine prefixReadsN_map Ixon.ConstantInfo.dPrj ?_
               unfold Ixon.getDefinitionProj
-              exact (hrIdx.bind (hrBlk.bind (PrefixReadsN.pure _))).toZero
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrIdx ?_
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrBlk ?_
+              exact PrefixReadsN.pure _
       | _ + 8 =>
         simp only [hlo] at h; subst h; cases ht
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | _ + 14 =>
@@ -3515,7 +3570,8 @@ theorem parseWBinderNode_reads {s : ByteList} {res : ParseWBinderNode}
           rw [hb3] at hrB
           refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrB ?_
           simp only [show (UInt8.ofNat 3 == 3) = true by decide, ↓reduceIte]
-          exact (hrV.bind (PrefixReadsN.pure _)).toZero
+          refine PrefixReadsN.bind_ge (Nat.zero_le _) hrV ?_
+          exact PrefixReadsN.pure _
     | false =>
       simp only [hEq3] at h
       cases hModeOk : validAllModeCode (splitByte8 pB.val).q with
@@ -3662,10 +3718,13 @@ theorem parseWBinderBlockList_reads : ∀ (n : Nat) {s : ByteList} {res : ParseW
                   ⟨Nat.beq pSh.val 1, UInt64.ofNat pIdx.val, UInt64.ofNat pVar.val, ns⟩
                 have hrOne : PrefixReadsN Ixon.getBinderBlock 4 s pNodes.rest blk := by
                   unfold Ixon.getBinderBlock
-                  refine hrSh.bind (hrIdx.bind (hrVar.bind
-                    (PrefixReadsN.bind_ge (Nat.le_refl 1) hrCnt ?_)))
+                  refine PrefixReadsN.bind_k 3 (by decide) hrSh ?_
+                  refine PrefixReadsN.bind_k 2 (by decide) hrIdx ?_
+                  refine PrefixReadsN.bind_k 1 (by decide) hrVar ?_
+                  refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrCnt ?_
                   rw [uint64_ofNat_toNat_lt hCntLt]
-                  exact (hrNodes.bind (PrefixReadsN.pure blk)).toZero
+                  refine PrefixReadsN.bind_ge (Nat.zero_le _) hrNodes ?_
+                  exact PrefixReadsN.pure blk
                 refine ⟨#[blk] ++ bsT, ?_, hRestOk, ?_⟩
                 · simp only [Array.toList_append, List.cons_append,
                     List.nil_append, List.map_cons, ofIxonBinderBlock, blk,
@@ -3880,7 +3939,7 @@ private theorem getScope_reads_exact {v : UInt64} {val : UInt8}
   all_goals
     unfold Claim.getScope
     refine Reads.bind (getU8_reads (4 : UInt8)) ?_
-    simp only [Ixon.Env.OBJECT_FORMAT, beq_self_eq_true, ↓reduceIte, pure_bind]
+    simp only [Ixon.Env.OBJECT_FORMAT]
     refine Reads.bind (getU8_reads _) ?_
     exact Reads.pure _
 
@@ -3932,12 +3991,13 @@ theorem parseClaimHeader_reads {bs : ByteList} {hdr : ClaimHeader}
             byteListAppend (.cons 4 .nil) (.cons val .nil) from rfl,
           byteArrayOfByteList_append, byteArrayOfByteList_singleton, byteArrayOfByteList_singleton]
       exact getScope_reads_exact hspec
-    refine PrefixReadsN.bind_sum htagPR ?_ ?_
-    · have hnotRet : (v == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) = false := by
-        rcases hspec with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> decide
-      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hnotRet, pure_bind]
-      exact hscPR.bind (PrefixReadsN.pure _)
-    · omega
+    refine PrefixReadsN.bind_k 2 (by decide) htagPR ?_
+    have hnotRet : (v == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) = false := by
+      rcases hspec with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> decide
+    simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hnotRet]
+    repeat (first | rw [pure_bind] | rw [getm_pure_seqRight])
+    refine PrefixReadsN.bind_k 0 (by decide) hscPR ?_
+    exact PrefixReadsN.pure _
   cases bs with
   | nil => simp [parseClaimHeader] at h; subst h; cases ht
   | cons b rest0 =>
@@ -4111,6 +4171,40 @@ theorem parseClaimContext_reads {s : ByteList} {res : ParseClaimContext}
           (hrSpec.bind (hrBind.bind (hrAx.bind (PrefixReadsN.pure _))))
         omega
 
+private theorem claimGet_eq_hdr_bind :
+    (do
+      let pair ← (do
+        let tag ← Ixon.getTagN 4
+        if tag.flag != Claim.FLAG_CLAIM then
+          throw s!"Claim.get: expected flag 0xE, got {tag.flag}"
+        if tag.value == Claim.VARIANT_RESOURCE_CLAIM_RETIRED then
+          throw s!"claim: variant {tag.value} (the resource claim) is retired"
+        let validator ← Claim.getScope tag.value
+        return (tag.value, validator))
+      Claim.getPayload pair.1 pair.2) = Claim.get := by
+  unfold Claim.get
+  funext st
+  simp only [bind, EStateM.bind]
+  cases Ixon.getTagN 4 st with
+  | error _ _ => rfl
+  | ok tag s1 =>
+    dsimp only
+    cases h1 : (tag.flag != Claim.FLAG_CLAIM) with
+    | true =>
+      simp only [h1, ↓reduceIte]
+      rfl
+    | false =>
+      simp only [h1, Bool.false_eq_true, ↓reduceIte]
+      dsimp only [bind, seqRight, EStateM.bind, pure, EStateM.pure]
+      cases h2 : (tag.value == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) with
+      | true =>
+        simp only [h2, ↓reduceIte]
+        rfl
+      | false =>
+        simp only [h2, Bool.false_eq_true, ↓reduceIte]
+        dsimp only [bind, seqRight, EStateM.bind, pure, EStateM.pure]
+        cases Claim.getScope tag.value s1 <;> rfl
+
 /-- Forward refinement for `Binding` claims (variant `10`, validator `3`): any byte stream
 accepted by the circuit header + `(spec, binding)` parser decodes identically under
 `Ix.Claim.de`. -/
@@ -4133,7 +4227,6 @@ theorem wireBinding_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
   rw [hEnd] at hrBind
   have hrClaim : PrefixReadsN Claim.get 3 bs .nil
       (.binding (addressOfDigestWords specDigestWords) (addressOfDigestWords pBind.addr)) := by
-    unfold Claim.get
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4155,19 +4248,10 @@ theorem wireBinding_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
         show ((10 : UInt64) == 5) = false by decide, show ((10 : UInt64) == 6) = false by decide,
         show ((10 : UInt64) == 7) = false by decide, show ((10 : UInt64) == 8) = false by decide,
         beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
-      exact (hrSpec.bind (hrBind.bind (PrefixReadsN.pure _))).toZero
-    exact hcomb.map_eq (by
-      funext st
-      simp only [bind, EStateM.bind, pure, EStateM.pure]
-      cases Ixon.getTagN 4 st with
-      | error _ _ => rfl
-      | ok tag s1 =>
-        dsimp only
-        split
-        · rfl
-        · split
-          · rfl
-          · cases Claim.getScope tag.value s1 <;> rfl)
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrSpec ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrBind ?_
+      exact PrefixReadsN.pure _
+    exact hcomb.map_eq claimGet_eq_hdr_bind
   exact hrClaim.runGetExact_byteList
 
 /-- Forward refinement for `Check` claims (variant `4`) on specification validators
@@ -4201,8 +4285,15 @@ theorem wireCheck_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
   have hAssEq : (UInt8.ofNat hdr.validator == Claim.VALIDATOR_ERASED_LEAN_ASSUMED) =
       Nat.beq hdr.validator 4 := by
     rcases hval with hv | hv <;> rw [hv] <;> decide
-  have hrClaim : PrefixReadsN Claim.get 3 bs .nil _ := by
-    unfold Claim.get
+  have hrClaim : PrefixReadsN Claim.get 3 bs .nil
+      (.check
+        { spec := addressOfDigestWords specDigestWords
+          binding := addressOfDigestWords pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          bindingAssumed := Nat.beq hdr.validator 4
+          literalClass := false }
+        (addressOfDigestWords pTarget.addr)
+        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4212,26 +4303,26 @@ theorem wireCheck_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
             throw s!"claim: variant {tag.value} (the resource claim) is retired"
           let validator ← Claim.getScope tag.value
           return (tag.value, validator))
-        Claim.getPayload pair.1 pair.2) 3 bs .nil _ := by
+        Claim.getPayload pair.1 pair.2) 3 bs .nil
+        (.check
+          { spec := addressOfDigestWords specDigestWords
+            binding := addressOfDigestWords pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            bindingAssumed := Nat.beq hdr.validator 4
+            literalClass := false }
+          (addressOfDigestWords pTarget.addr)
+          (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
       simp only [Claim.VARIANT_EVAL_CLAIM, Claim.VARIANT_CHECK_CLAIM,
         show ((4 : UInt64) == 3) = false by decide, beq_self_eq_true,
         Bool.false_eq_true, ↓reduceIte, hAssEq]
-      exact (hrCtx.bind (hrTarget.bind (hrAsm.bind (PrefixReadsN.pure _)))).toZero
-    exact hcomb.map_eq (by
-      funext st
-      simp only [bind, EStateM.bind, pure, EStateM.pure]
-      cases Ixon.getTagN 4 st with
-      | error _ _ => rfl
-      | ok tag s1 =>
-        dsimp only
-        split
-        · rfl
-        · split
-          · rfl
-          · cases Claim.getScope tag.value s1 <;> rfl)
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrCtx ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrTarget ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrAsm ?_
+      exact PrefixReadsN.pure _
+    exact hcomb.map_eq claimGet_eq_hdr_bind
   exact hrClaim.runGetExact_byteList
 
 /-- Forward refinement for `CheckEnv` claims (variant `5`) on specification validators
@@ -4265,8 +4356,15 @@ theorem wireCheckEnv_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
     rcases hval with hv | hv <;> rw [hv] <;> decide
   have hClsEq : (UInt8.ofNat hdr.validator == Claim.VALIDATOR_ERASED_LEAN_CLASS) = false := by
     rcases hval with hv | hv <;> rw [hv] <;> decide
-  have hrClaim : PrefixReadsN Claim.get 3 bs .nil _ := by
-    unfold Claim.get
+  have hrClaim : PrefixReadsN Claim.get 3 bs .nil
+      (.checkEnv
+        { spec := addressOfDigestWords specDigestWords
+          binding := addressOfDigestWords pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          bindingAssumed := Nat.beq hdr.validator 4
+          literalClass := false }
+        (addressOfDigestWords pRoot.addr)
+        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4276,26 +4374,26 @@ theorem wireCheckEnv_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
             throw s!"claim: variant {tag.value} (the resource claim) is retired"
           let validator ← Claim.getScope tag.value
           return (tag.value, validator))
-        Claim.getPayload pair.1 pair.2) 3 bs .nil _ := by
+        Claim.getPayload pair.1 pair.2) 3 bs .nil
+        (.checkEnv
+          { spec := addressOfDigestWords specDigestWords
+            binding := addressOfDigestWords pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            bindingAssumed := Nat.beq hdr.validator 4
+            literalClass := false }
+          (addressOfDigestWords pRoot.addr)
+          (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
       simp only [Claim.VARIANT_EVAL_CLAIM, Claim.VARIANT_CHECK_CLAIM, Claim.VARIANT_CHECK_ENV_CLAIM,
         show ((5 : UInt64) == 3) = false by decide, show ((5 : UInt64) == 4) = false by decide,
         beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hAssEq, hClsEq]
-      exact (hrCtx.bind (hrRoot.bind (hrAsm.bind (PrefixReadsN.pure _)))).toZero
-    exact hcomb.map_eq (by
-      funext st
-      simp only [bind, EStateM.bind, pure, EStateM.pure]
-      cases Ixon.getTagN 4 st with
-      | error _ _ => rfl
-      | ok tag s1 =>
-        dsimp only
-        split
-        · rfl
-        · split
-          · rfl
-          · cases Claim.getScope tag.value s1 <;> rfl)
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrCtx ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrRoot ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrAsm ?_
+      exact PrefixReadsN.pure _
+    exact hcomb.map_eq claimGet_eq_hdr_bind
   exact hrClaim.runGetExact_byteList
 
 /-- Forward refinement for `Eval` claims (variant `3`, validator `3`). -/
@@ -4325,8 +4423,16 @@ theorem wireEval_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
   obtain ⟨_, hOutRest, _, _, _, hrOut⟩ := parseAddrWords_reads hInRest hOut hOutOk
   obtain ⟨_, _, hrAsm⟩ := parseOptAddrWords_reads hOutRest hAsm hAsmOk
   rw [hEnd] at hrAsm
-  have hrClaim : PrefixReadsN Claim.get 3 bs .nil _ := by
-    unfold Claim.get
+  have hrClaim : PrefixReadsN Claim.get 3 bs .nil
+      (.eval
+        { spec := addressOfDigestWords specDigestWords
+          binding := addressOfDigestWords pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          bindingAssumed := false
+          literalClass := false }
+        (addressOfDigestWords pIn.addr)
+        (addressOfDigestWords pOut.addr)
+        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4336,24 +4442,26 @@ theorem wireEval_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
             throw s!"claim: variant {tag.value} (the resource claim) is retired"
           let validator ← Claim.getScope tag.value
           return (tag.value, validator))
-        Claim.getPayload pair.1 pair.2) 3 bs .nil _ := by
+        Claim.getPayload pair.1 pair.2) 3 bs .nil
+        (.eval
+          { spec := addressOfDigestWords specDigestWords
+            binding := addressOfDigestWords pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            bindingAssumed := false
+            literalClass := false }
+          (addressOfDigestWords pIn.addr)
+          (addressOfDigestWords pOut.addr)
+          (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
       simp only [Claim.VARIANT_EVAL_CLAIM, beq_self_eq_true, ↓reduceIte]
-      exact (hrCtx.bind (hrIn.bind (hrOut.bind (hrAsm.bind (PrefixReadsN.pure _))))).toZero
-    exact hcomb.map_eq (by
-      funext st
-      simp only [bind, EStateM.bind, pure, EStateM.pure]
-      cases Ixon.getTagN 4 st with
-      | error _ _ => rfl
-      | ok tag s1 =>
-        dsimp only
-        split
-        · rfl
-        · split
-          · rfl
-          · cases Claim.getScope tag.value s1 <;> rfl)
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrCtx ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrIn ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrOut ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrAsm ?_
+      exact PrefixReadsN.pure _
+    exact hcomb.map_eq claimGet_eq_hdr_bind
   exact hrClaim.runGetExact_byteList
 
 /-- Forward refinement for `Contains` claims (variant `7`, validator `0`). -/
@@ -4372,8 +4480,8 @@ theorem wireContains_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
   obtain ⟨_, hTRest, _, _, _, hrTree⟩ := parseAddrWords_reads hRestOk hTree hTreeOk
   obtain ⟨_, _, _, _, _, hrTarget⟩ := parseAddrWords_reads hTRest hTarget hTargetOk
   rw [hEnd] at hrTarget
-  have hrClaim : PrefixReadsN Claim.get 3 bs .nil _ := by
-    unfold Claim.get
+  have hrClaim : PrefixReadsN Claim.get 3 bs .nil
+      (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4383,7 +4491,8 @@ theorem wireContains_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
             throw s!"claim: variant {tag.value} (the resource claim) is retired"
           let validator ← Claim.getScope tag.value
           return (tag.value, validator))
-        Claim.getPayload pair.1 pair.2) 3 bs .nil _ := by
+        Claim.getPayload pair.1 pair.2) 3 bs .nil
+        (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
@@ -4392,19 +4501,10 @@ theorem wireContains_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
         show ((7 : UInt64) == 3) = false by decide, show ((7 : UInt64) == 4) = false by decide,
         show ((7 : UInt64) == 5) = false by decide, show ((7 : UInt64) == 6) = false by decide,
         beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
-      exact (hrTree.bind (hrTarget.bind (PrefixReadsN.pure _))).toZero
-    exact hcomb.map_eq (by
-      funext st
-      simp only [bind, EStateM.bind, pure, EStateM.pure]
-      cases Ixon.getTagN 4 st with
-      | error _ _ => rfl
-      | ok tag s1 =>
-        dsimp only
-        split
-        · rfl
-        · split
-          · rfl
-          · cases Claim.getScope tag.value s1 <;> rfl)
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrTree ?_
+      refine PrefixReadsN.bind_ge (Nat.zero_le _) hrTarget ?_
+      exact PrefixReadsN.pure _
+    exact hcomb.map_eq claimGet_eq_hdr_bind
   exact hrClaim.runGetExact_byteList
 
 /-! ### Backward Refinement (`Ix.Claim.de` → Wire Decoders) -/
@@ -4436,8 +4536,8 @@ private theorem tailByteList_of_consumed {s s' : Ixon.GetState} {chunk : ByteArr
   obtain ⟨rfl, hex⟩ := hc
   dsimp only at hle ⊢
   unfold tailByteList
-  rw [← byteListOfByteArray_append, ← hex,
-    ← ByteArray.extract_eq_extract_append_extract (s.idx + chunk.size) (by omega) hle]
+  rw [ByteArray.extract_eq_extract_append_extract (s.idx + chunk.size) (by omega) hle,
+    hex, byteListOfByteArray_append]
 
 private theorem getBytes_ok_consumed {n : Nat} {s s' : Ixon.GetState} {chunk : ByteArray}
     (h : Ixon.getBytes n s = .ok chunk s') :
@@ -4514,17 +4614,17 @@ private theorem getOptAddr_ok_inv {s s' : Ixon.GetState} {oa : Option Address}
       obtain ⟨a, s2, ha, hp⟩ := Ixon.Verify.TagN.bind_ok_inv h
       obtain ⟨rfl, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv hp
       obtain ⟨hcA, _, hleA⟩ := getAddr_ok_inv ha
-      have hs2Idx : s2.idx = s1.idx + a.hash.size := by obtain ⟨rfl, _⟩ := hcA; rfl
-      have hs2Bytes : s2.bytes = s1.bytes := by obtain ⟨rfl, _⟩ := hcA; rfl
+      have hs2Idx : s'.idx = s1.idx + a.hash.size := by obtain ⟨rfl, _⟩ := hcA; rfl
+      have hs2Bytes : s'.bytes = s1.bytes := by obtain ⟨rfl, _⟩ := hcA; rfl
       have hs1Le : s1.idx ≤ s.bytes.size := by rw [← hs1Bytes]; omega
       have htail := tailByteList_of_consumed hcB hs1Le
       have hpa := parseAddrWords_of_getAddr ha
       dsimp only at hpa
       rw [htail, byteListOfByteArray_singleton]
-      dsimp only [byteListAppend]
-      unfold parseOptAddrWords
-      simp only [hpa.1, hpa.2.1, hpa.2.2.2]
-      exact ⟨rfl, rfl, rfl, rfl, by omega, hs2Bytes.trans hs1Bytes⟩
+      dsimp only [byteListAppend, parseOptAddrWords]
+      rw [hpa.1]
+      dsimp only
+      exact ⟨rfl, hpa.2.1, rfl, congrArg some hpa.2.2.2, by omega, hs2Bytes.trans hs1Bytes⟩
     · exact (Ixon.Verify.TagN.throw_ok_false h).elim
 
 private theorem getContext_ok_inv {s s' : Ixon.GetState} {ctx : ClaimContext}
@@ -4546,7 +4646,7 @@ private theorem getContext_ok_inv {s s' : Ixon.GetState} {ctx : ClaimContext}
   obtain ⟨hc2, _, _⟩ := getAddr_ok_inv hBind
   have hs1Bytes : s1.bytes = s.bytes := by obtain ⟨rfl, _⟩ := hc1; rfl
   have hs2Bytes : s2.bytes = s1.bytes := by obtain ⟨rfl, _⟩ := hc2; rfl
-  have hle2 : s3.idx ≤ s2.bytes.size := by rw [hs2Bytes, hs1Bytes]; exact hle
+  have hle2 : s'.idx ≤ s2.bytes.size := by rw [hs2Bytes, hs1Bytes]; exact hle
   obtain ⟨hAxOk, hAxRest, _, hAxVal, hs2Le, hs3Bytes⟩ := getOptAddr_ok_inv hAx hle2
   have hpSpec := parseAddrWords_of_getAddr hSpec
   have hpBind := parseAddrWords_of_getAddr hBind
@@ -4572,52 +4672,52 @@ private theorem getScope_ok_inv {v : UInt64} {s s' : Ixon.GetState} {val : UInt8
   obtain ⟨fmt, s1, hfmt, h⟩ := Ixon.Verify.TagN.bind_ok_inv h
   obtain ⟨hc1, _⟩ := Ixon.Verify.TagN.getU8_ok hfmt
   have hs1Bytes : s1.bytes = s.bytes := by obtain ⟨rfl, _⟩ := hc1; rfl
-  simp only [bind, EStateM.bind, pure, EStateM.pure] at h
-  by_cases hfmtEq : (fmt == Ixon.Env.OBJECT_FORMAT) = true
-  · simp only [hfmtEq, ↓reduceIte] at h
+  cases hfmtEq : (fmt == Ixon.Env.OBJECT_FORMAT) with
+  | false =>
+    simp only [hfmtEq, Bool.false_eq_true, ↓reduceIte] at h
+    change EStateM.Result.error _ s1 = .ok val s' at h
+    cases h
+  | true =>
+    simp only [hfmtEq, ↓reduceIte] at h
     have hfmt4 : fmt = 4 := eq_of_beq hfmtEq
     subst hfmt4
-    cases hfound : Ixon.getU8 s1 with
-    | error _ _ => rw [hfound] at h; cases h
-    | ok found s2 =>
-      rw [hfound] at h; dsimp only at h
-      obtain ⟨hc2, _⟩ := Ixon.Verify.TagN.getU8_ok hfound
-      have hs2Le : s2.idx ≤ s.bytes.size := by
-        have hlt : s1.idx < s1.bytes.size := by
-          unfold Ixon.getU8 at hfound
-          change EStateM.bind EStateM.get _ s1 = _ at hfound
-          simp only [EStateM.bind, EStateM.get] at hfound
-          split at hfound
-          · assumption
-          · cases hfound
-        obtain ⟨rfl, _⟩ := hc2
-        rw [hs1Bytes] at hlt
-        simp only [List.size_toByteArray, List.length_cons, List.length_nil]
-        omega
-      split at h
-      · rename_i h1
-        injection h with hval hs'; subst hval; subst hs'
-        exact ⟨hc1.trans hc2, hs2Le, by simp [h1]⟩
+    change (Ixon.getU8 >>= _) s1 = .ok val s' at h
+    obtain ⟨found, s2, hfound, h⟩ := Ixon.Verify.TagN.bind_ok_inv h
+    obtain ⟨hc2, _⟩ := Ixon.Verify.TagN.getU8_ok hfound
+    have hs2Le : s2.idx ≤ s.bytes.size := by
+      have hlt : s1.idx < s1.bytes.size := by
+        unfold Ixon.getU8 at hfound
+        change EStateM.bind EStateM.get _ s1 = _ at hfound
+        simp only [EStateM.bind, EStateM.get] at hfound
+        split at hfound
+        · assumption
+        · cases hfound
+      obtain ⟨rfl, _⟩ := hc2
+      rw [hs1Bytes] at hlt
+      simp only [List.size_toByteArray, List.length_cons, List.length_nil]
+      omega
+    split at h
+    · rename_i h1
+      obtain ⟨rfl, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv h
+      exact ⟨hc1.trans hc2, hs2Le, by simp [h1]⟩
+    · split at h
+      · rename_i h2
+        obtain ⟨rfl, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv h
+        exact ⟨hc1.trans hc2, hs2Le, by simp [h2]⟩
       · split at h
-        · rename_i h2
-          injection h with hval hs'; subst hval; subst hs'
-          exact ⟨hc1.trans hc2, hs2Le, by simp [h2]⟩
-        · split at h
-          · rename_i h3
-            injection h with hval hs'; subst hval; subst hs'
-            exact ⟨hc1.trans hc2, hs2Le, by simp [h3]⟩
-          · exfalso
-            simp only [throw, throwThe, MonadExceptOf.throw, EStateM.throw] at h
-            split at h
-            · cases h
-            · simp only at h; split at h
-              · cases h
-              · simp only at h; split at h
-                · cases h
-                · simp only at h; split at h
-                  · cases h
-                  · cases h
-  · simp [hfmtEq, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at h
+        · rename_i h3
+          obtain ⟨rfl, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv h
+          exact ⟨hc1.trans hc2, hs2Le, by simp [h3]⟩
+        · exfalso
+          split at h
+          · change EStateM.Result.error _ s2 = .ok val s' at h; cases h
+          · split at h
+            · change EStateM.Result.error _ s2 = .ok val s' at h; cases h
+            · split at h
+              · change EStateM.Result.error _ s2 = .ok val s' at h; cases h
+              · split at h
+                · change EStateM.Result.error _ s2 = .ok val s' at h; cases h
+                · change EStateM.Result.error _ s2 = .ok val s' at h; cases h
 
 private theorem byteList_tagNBytes_claim3 :
     byteListOfByteArray (tagNBytes 4 Claim.FLAG_CLAIM 3) = .cons 227 .nil := by
@@ -4701,32 +4801,39 @@ private theorem runGetExact_claim_inv {bytes : ByteArray} {c : Claim}
   | error _ _ => rw [hrun] at h; cases h
   | ok a s3 =>
     rw [hrun] at h
+    dsimp only at h
     split at h
     · rename_i hidx
       injection h with ha; subst ha
       change Claim.get { idx := 0, bytes } = .ok c s3 at hrun
       unfold Claim.get at hrun
       obtain ⟨tag, s1, htag, hrun⟩ := Ixon.Verify.TagN.bind_ok_inv hrun
-      simp only [bind, EStateM.bind, pure, EStateM.pure] at hrun
-      by_cases hne : (tag.flag != Claim.FLAG_CLAIM) = true
-      · simp [hne, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hrun
-      simp only [hne, Bool.false_eq_true, ↓reduceIte] at hrun
-      have hfl : tag.flag = Claim.FLAG_CLAIM := by
-        cases hf : (tag.flag == Claim.FLAG_CLAIM) with
-        | true => exact eq_of_beq hf
-        | false => exact absurd (by simp [bne, hf]) hne
-      by_cases hret : (tag.value == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) = true
-      · simp [hret, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hrun
-      simp only [hret, Bool.false_eq_true, ↓reduceIte] at hrun
-      cases hsc : Claim.getScope tag.value s1 with
-      | error _ _ => rw [hsc] at hrun; cases hrun
-      | ok val s2 =>
-        rw [hsc] at hrun; dsimp only at hrun
-        obtain ⟨hcT, _⟩ := Ixon.Verify.TagN.getTagN_consumed 4 (Or.inr (Or.inr rfl)) htag
-        obtain ⟨hcS, _, _⟩ := getScope_ok_inv hsc
-        have hs2b : s2.bytes = bytes := by
-          obtain ⟨rfl, _⟩ := hcT; obtain ⟨rfl, _⟩ := hcS; rfl
-        exact ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hrun, hs2b, hidx⟩
+      cases hne : (tag.flag != Claim.FLAG_CLAIM) with
+      | true =>
+        simp only [hne, ↓reduceIte] at hrun
+        change EStateM.Result.error _ s1 = .ok c s3 at hrun
+        cases hrun
+      | false =>
+        simp only [hne, Bool.false_eq_true, ↓reduceIte] at hrun
+        have hfl : tag.flag = Claim.FLAG_CLAIM := by
+          cases hf : (tag.flag == Claim.FLAG_CLAIM) with
+          | true => exact eq_of_beq hf
+          | false => unfold bne at hne; rw [hf] at hne; cases hne
+        cases hret : (tag.value == Claim.VARIANT_RESOURCE_CLAIM_RETIRED) with
+        | true =>
+          simp only [hret, ↓reduceIte] at hrun
+          change EStateM.Result.error _ s1 = .ok c s3 at hrun
+          cases hrun
+        | false =>
+          simp only [hret, Bool.false_eq_true, ↓reduceIte] at hrun
+          change (Claim.getScope tag.value >>= fun validator =>
+            Claim.getPayload tag.value validator) s1 = .ok c s3 at hrun
+          obtain ⟨val, s2, hsc, hpay⟩ := Ixon.Verify.TagN.bind_ok_inv hrun
+          obtain ⟨hcT, _⟩ := Ixon.Verify.TagN.getTagN_consumed 4 (Or.inr (Or.inr rfl)) htag
+          obtain ⟨hcS, _, _⟩ := getScope_ok_inv hsc
+          have hs2b : s2.bytes = bytes := by
+            obtain ⟨rfl, _⟩ := hcT; obtain ⟨rfl, _⟩ := hcS; rfl
+          exact ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hpay, hs2b, hidx⟩
     · cases h
 
 private theorem getPayload_variant_of_claim {v : UInt64} {val : UInt8} {s s' : Ixon.GetState}
@@ -4778,6 +4885,36 @@ private theorem getPayload_variant_of_claim {v : UInt64} {val : UInt8} {s s' : I
                   exact eq_of_beq hv
                 · exact (Ixon.Verify.TagN.throw_ok_false h).elim
 
+private theorem claimKind_of_variant_3 {k : ClaimKind} (h : claimVariantOfKind k = 3) :
+    k = .eval := by
+  cases k with
+  | eval => rfl
+  | _ => exact absurd h (by decide)
+
+private theorem claimKind_of_variant_4 {k : ClaimKind} (h : claimVariantOfKind k = 4) :
+    k = .check := by
+  cases k with
+  | check => rfl
+  | _ => exact absurd h (by decide)
+
+private theorem claimKind_of_variant_5 {k : ClaimKind} (h : claimVariantOfKind k = 5) :
+    k = .checkEnv := by
+  cases k with
+  | checkEnv => rfl
+  | _ => exact absurd h (by decide)
+
+private theorem claimKind_of_variant_7 {k : ClaimKind} (h : claimVariantOfKind k = 7) :
+    k = .contains := by
+  cases k with
+  | contains => rfl
+  | _ => exact absurd h (by decide)
+
+private theorem claimKind_of_variant_10 {k : ClaimKind} (h : claimVariantOfKind k = 10) :
+    k = .binding := by
+  cases k with
+  | binding => rfl
+  | _ => exact absurd h (by decide)
+
 /-- Backward refinement for `Binding` claims: any `ByteArray` decoding under `Ix.Claim.de`
 to `.binding (addressOfDigestWords specDigestWords) bound` parses identically through
 `parseClaimHeader` and `parseAddrWords` with `validator = 3` and EOF. -/
@@ -4805,9 +4942,8 @@ theorem claimDe_binding_refines_wire {bytes : ByteArray} {bound : Address}
     have hhdr := parseClaimHeader_of_tag_scope htag hsc (Or.inr (Or.inr (Or.inr (Or.inr rfl))))
     rw [tailByteList_zero] at hhdr
     dsimp only at hhdr
-    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .binding := by
-      cases hk : (parseClaimHeader (byteListOfByteArray bytes)).kind <;>
-        (rw [hk] at hhdr; first | rfl | exact absurd hhdr.2.2.2 (by decide))
+    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .binding :=
+      claimKind_of_variant_10 hhdr.2.2.2
     unfold Claim.getPayload at hpay
     simp only [Claim.VARIANT_EVAL_CLAIM, Claim.VARIANT_CHECK_CLAIM, Claim.VARIANT_CHECK_ENV_CLAIM,
       Claim.VARIANT_REVEAL_CLAIM, Claim.VARIANT_CONTAINS_CLAIM, Claim.VARIANT_CATALOG_CLAIM,
@@ -4826,9 +4962,9 @@ theorem claimDe_binding_refines_wire {bytes : ByteArray} {bound : Address}
     dsimp only at hpSpec hpBind
     obtain ⟨hc1, _, _⟩ := getAddr_ok_inv haSpec
     obtain ⟨hc2, _, _⟩ := getAddr_ok_inv haBind
-    have hs3b : s2b.bytes = bytes := by
+    have hs3b : s3.bytes = bytes := by
       obtain ⟨rfl, _⟩ := hc1; obtain ⟨rfl, _⟩ := hc2; exact hs2b
-    have hEnd : tailByteList s2b.bytes s2b.idx = .nil := by
+    have hEnd : tailByteList s3.bytes s3.idx = .nil := by
       rw [hs3b, hs3idx]; exact tailByteList_end bytes
     have hSpecDig : (parseAddrWords (parseClaimHeader (byteListOfByteArray bytes)).rest).addr = specDigestWords := by
       rw [hhdr.2.2.1, hpSpec.2.2.1, digestWordsOfAddress_ofDigestWords digestWordsOk_specDigestWords]
@@ -4876,9 +5012,8 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     have hhdr := parseClaimHeader_of_tag_scope htag hsc (Or.inr (Or.inl rfl))
     rw [tailByteList_zero] at hhdr
     dsimp only at hhdr
-    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .check := by
-      cases hk : (parseClaimHeader (byteListOfByteArray bytes)).kind <;>
-        (rw [hk] at hhdr; first | rfl | exact absurd hhdr.2.2.2 (by decide))
+    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .check :=
+      claimKind_of_variant_4 hhdr.2.2.2
     unfold Claim.getPayload at hpay
     simp only [Claim.VARIANT_EVAL_CLAIM, Claim.VARIANT_CHECK_CLAIM,
       show ((4 : UInt64) == 3) = false by decide, beq_self_eq_true,
@@ -4916,15 +5051,15 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
           obtain ⟨_, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv gp2
           obtain ⟨⟨rfl, _⟩, _, _⟩ := getAddr_ok_inv ga; exact hs2b
         · exact (Ixon.Verify.TagN.throw_ok_false g3).elim
-    have hleAsm : s2c.idx ≤ s2b.bytes.size := by
+    have hleAsm : s3.idx ≤ s2b.bytes.size := by
       rw [hs2bBytes, hctxBytes, hs3idx]; exact Nat.le_refl _
-    obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs2cBytes⟩ := getOptAddr_ok_inv hAsm hleAsm
+    obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs3Bytes⟩ := getOptAddr_ok_inv hAsm hleAsm
     have hleCtx : s2a.idx ≤ s2.bytes.size := by rw [hs2b, ← hctxBytes]; omega
     obtain ⟨hCtxOk, hCtxRest, hBindEq, hAxEq, _, _⟩ := getContext_ok_inv hCtx hctx0Spec hleCtx
     have hpTgt := parseAddrWords_of_getAddr hTgt
     dsimp only at hpTgt
-    have hEnd : tailByteList s2c.bytes s2c.idx = .nil := by
-      rw [hs2cBytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
+    have hEnd : tailByteList s3.bytes s3.idx = .nil := by
+      rw [hs3Bytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
     refine ⟨hhdr.1, hkind, hhdr.2.1.trans hvalEq, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hhdr.2.2.1]; exact hCtxOk
     · rw [hhdr.2.2.1, ← hCtxEq]; exact hBindEq
@@ -4974,9 +5109,8 @@ theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     have hhdr := parseClaimHeader_of_tag_scope htag hsc (Or.inr (Or.inr (Or.inl rfl)))
     rw [tailByteList_zero] at hhdr
     dsimp only at hhdr
-    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .checkEnv := by
-      cases hk : (parseClaimHeader (byteListOfByteArray bytes)).kind <;>
-        (rw [hk] at hhdr; first | rfl | exact absurd hhdr.2.2.2 (by decide))
+    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .checkEnv :=
+      claimKind_of_variant_5 hhdr.2.2.2
     unfold Claim.getPayload at hpay
     simp only [Claim.VARIANT_EVAL_CLAIM, Claim.VARIANT_CHECK_CLAIM, Claim.VARIANT_CHECK_ENV_CLAIM,
       show ((5 : UInt64) == 3) = false by decide, show ((5 : UInt64) == 4) = false by decide,
@@ -5018,15 +5152,15 @@ theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
           obtain ⟨_, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv gp2
           obtain ⟨⟨rfl, _⟩, _, _⟩ := getAddr_ok_inv ga; exact hs2b
         · exact (Ixon.Verify.TagN.throw_ok_false g3).elim
-    have hleAsm : s2c.idx ≤ s2b.bytes.size := by
+    have hleAsm : s3.idx ≤ s2b.bytes.size := by
       rw [hs2bBytes, hctxBytes, hs3idx]; exact Nat.le_refl _
-    obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs2cBytes⟩ := getOptAddr_ok_inv hAsm hleAsm
+    obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs3Bytes⟩ := getOptAddr_ok_inv hAsm hleAsm
     have hleCtx : s2a.idx ≤ s2.bytes.size := by rw [hs2b, ← hctxBytes]; omega
     obtain ⟨hCtxOk, hCtxRest, hBindEq, hAxEq, _, _⟩ := getContext_ok_inv hCtx hctx0Spec hleCtx
     have hpRoot := parseAddrWords_of_getAddr hRoot
     dsimp only at hpRoot
-    have hEnd : tailByteList s2c.bytes s2c.idx = .nil := by
-      rw [hs2cBytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
+    have hEnd : tailByteList s3.bytes s3.idx = .nil := by
+      rw [hs3Bytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
     refine ⟨hhdr.1, hkind, hhdr.2.1.trans hvalEq, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hhdr.2.2.1]; exact hCtxOk
     · rw [hhdr.2.2.1, ← hCtxEq]; exact hBindEq
@@ -5072,9 +5206,8 @@ theorem claimDe_eval_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     have hhdr := parseClaimHeader_of_tag_scope htag hsc (Or.inl rfl)
     rw [tailByteList_zero] at hhdr
     dsimp only at hhdr
-    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .eval := by
-      cases hk : (parseClaimHeader (byteListOfByteArray bytes)).kind <;>
-        (rw [hk] at hhdr; first | rfl | exact absurd hhdr.2.2.2 (by decide))
+    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .eval :=
+      claimKind_of_variant_3 hhdr.2.2.2
     unfold Claim.getPayload at hpay
     simp only [Claim.VARIANT_EVAL_CLAIM, beq_self_eq_true, ↓reduceIte] at hpay
     obtain ⟨ctx0, s2a, hCtx, hpay⟩ := Ixon.Verify.TagN.bind_ok_inv hpay
@@ -5108,17 +5241,17 @@ theorem claimDe_eval_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
           obtain ⟨_, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv gp2
           obtain ⟨⟨rfl, _⟩, _, _⟩ := getAddr_ok_inv ga; exact hs2b
         · exact (Ixon.Verify.TagN.throw_ok_false g3).elim
-    have hleAsm : s2d.idx ≤ s2c.bytes.size := by
+    have hleAsm : s3.idx ≤ s2c.bytes.size := by
       rw [hs2cBytes, hs2bBytes, hctxBytes, hs3idx]; exact Nat.le_refl _
-    obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs2dBytes⟩ := getOptAddr_ok_inv hAsm hleAsm
+    obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs3Bytes⟩ := getOptAddr_ok_inv hAsm hleAsm
     have hleCtx : s2a.idx ≤ s2.bytes.size := by
       rw [hs2b, ← hctxBytes, ← hs2bBytes]; omega
     obtain ⟨hCtxOk, hCtxRest, hBindEq, hAxEq, _, _⟩ := getContext_ok_inv hCtx hspec hleCtx
     have hpIn := parseAddrWords_of_getAddr hIn
     have hpOut := parseAddrWords_of_getAddr hOut
     dsimp only at hpIn hpOut
-    have hEnd : tailByteList s2d.bytes s2d.idx = .nil := by
-      rw [hs2dBytes, hs2cBytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
+    have hEnd : tailByteList s3.bytes s3.idx = .nil := by
+      rw [hs3Bytes, hs2cBytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
     refine ⟨hhdr.1, hkind, hhdr.2.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hhdr.2.2.1]; exact hCtxOk
     · rw [hhdr.2.2.1]; exact hBindEq
@@ -5157,9 +5290,8 @@ theorem claimDe_contains_refines_wire {bytes : ByteArray} {tree target : Address
     have hhdr := parseClaimHeader_of_tag_scope htag hsc (Or.inr (Or.inr (Or.inr (Or.inl rfl))))
     rw [tailByteList_zero] at hhdr
     dsimp only at hhdr
-    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .contains := by
-      cases hk : (parseClaimHeader (byteListOfByteArray bytes)).kind <;>
-        (rw [hk] at hhdr; first | rfl | exact absurd hhdr.2.2.2 (by decide))
+    have hkind : (parseClaimHeader (byteListOfByteArray bytes)).kind = .contains :=
+      claimKind_of_variant_7 hhdr.2.2.2
     unfold Claim.getPayload at hpay
     simp only [Claim.VARIANT_EVAL_CLAIM, Claim.VARIANT_CHECK_CLAIM, Claim.VARIANT_CHECK_ENV_CLAIM,
       Claim.VARIANT_REVEAL_CLAIM, Claim.VARIANT_CONTAINS_CLAIM,
@@ -5176,9 +5308,9 @@ theorem claimDe_contains_refines_wire {bytes : ByteArray} {tree target : Address
     dsimp only at hpTree hpTgt
     obtain ⟨hc1, _, _⟩ := getAddr_ok_inv haTree
     obtain ⟨hc2, _, _⟩ := getAddr_ok_inv haTgt
-    have hs3b : s2b.bytes = bytes := by
+    have hs3b : s3.bytes = bytes := by
       obtain ⟨rfl, _⟩ := hc1; obtain ⟨rfl, _⟩ := hc2; exact hs2b
-    have hEnd : tailByteList s2b.bytes s2b.idx = .nil := by
+    have hEnd : tailByteList s3.bytes s3.idx = .nil := by
       rw [hs3b, hs3idx]; exact tailByteList_end bytes
     refine ⟨hhdr.1, hkind, hhdr.2.1, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hhdr.2.2.1]; exact hpTree.1
@@ -5258,12 +5390,14 @@ theorem parseATreeBodyCircuit_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
               unfold AssumptionTree.getBody
               refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
               simp only [AssumptionTree.BODY_LEAF, beq_self_eq_true, ↓reduceIte]
-              exact (hrA.bind (PrefixReadsN.pure _)).toZero
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrA ?_
+              exact PrefixReadsN.pure _
             | succ _ =>
               unfold AssumptionTree.getBody
               refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
               simp only [AssumptionTree.BODY_LEAF, beq_self_eq_true, ↓reduceIte]
-              exact (hrA.bind (PrefixReadsN.pure _)).toZero
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrA ?_
+              exact PrefixReadsN.pure _
       | false =>
         simp only [h0] at h
         cases h1 : Nat.beq tag 1 with
@@ -5333,7 +5467,9 @@ theorem parseATreeBodyCircuit_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
                       show ((2 : UInt8) == 0) = false by decide,
                       show ((2 : UInt8) == 1) = false by decide,
                       beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
-                    exact ((hrL d (by omega)).bind ((hrR d (by omega)).bind (PrefixReadsN.pure _))).toZero
+                    refine PrefixReadsN.bind_ge (Nat.zero_le _) (hrL d (by omega)) ?_
+                    refine PrefixReadsN.bind_ge (Nat.zero_le _) (hrR d (by omega)) ?_
+                    exact PrefixReadsN.pure _
 
 /-- Full `AssumptionTree` refinement: a `0xE2`-framed buffer whose body is accepted by
 `parseATreeBodyCircuit` (with EOF and `atreeDepth t ≤ AssumptionTree.maxDepth`, which holds
@@ -5357,7 +5493,9 @@ theorem parseATree_refines_assumptionTreeDe {fuel : Nat} {body : ByteList} {res 
     unfold AssumptionTree.get
     refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
     simp only [AssumptionTree.FLAG, AssumptionTree.VARIANT, bne_self_eq_false,
-      Bool.or_self, Bool.false_eq_true, ↓reduceIte, pure_bind]
+      Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    try rw [pure_bind]
+    try rw [getm_pure_seqRight]
     exact hrMax.toZero
   exact ⟨t, hrFull.runGetExact_byteList, hleaves, hroot⟩
 
