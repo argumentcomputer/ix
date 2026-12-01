@@ -2812,7 +2812,8 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (partialEval : Bool := false)
     (fieldLower : Bool := false)
     (fieldTarget : FieldTarget := .goldilocks)
-    (forcePrune : Bool := false) : TypedLower.LoweredProgram :=
+    (forcePrune : Bool := false)
+    (partialEvalTargeted : Bool := false) : TypedLower.LoweredProgram :=
   let entryRoot := entryName i
   let lp0 : TypedLower.LoweredProgram :=
     if fieldLower then
@@ -2838,9 +2839,12 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     if partialEval then
       let staticFns := resolveStaticFns src P resolvedSched
       let peCfg : PartialEval.PEConfig :=
-        { staticFns := staticFns
-          noSpecFns := PartialEval.defaultNoSpecFns
-          prune := true }
+        if partialEvalTargeted then
+          PartialEval.PEConfig.targeted staticFns PartialEval.defaultNoSpecFns true
+        else
+          { staticFns := staticFns
+            noSpecFns := PartialEval.defaultNoSpecFns
+            prune := true }
       let prog' := PartialEval.partialEvalProg peCfg [entryRoot] lp1.program
       let tier' := FieldLower.computeTier prog'.functions
       { lp1 with program := prog', tier := tier' }
@@ -2880,7 +2884,8 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fieldLower : Bool := false)
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
-    (compression : CompressionOptions := {}) : TypedLower.LoweredProgram :=
+    (compression : CompressionOptions := {})
+    (partialEvalTargeted : Bool := false) : TypedLower.LoweredProgram :=
   let nonFieldBindings :=
     (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
       lowered0.program.functions lowered0.program.enums).filter
@@ -2927,7 +2932,7 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     if cpBinds.isEmpty then lpCod
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
-  applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune
+  applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
 
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order (running
@@ -2942,7 +2947,8 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
-    (diagTail : String := "") : Except String TypedLower.LoweredProgram := do
+    (diagTail : String := "")
+    (partialEvalTargeted : Bool := false) : Except String TypedLower.LoweredProgram := do
   (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
     lowered0.program.functions lowered0.program.enums
     (compression.emulateGoldilocks || fieldTarget == .goldilocks)
@@ -3002,7 +3008,7 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
   return applyPostPrimOpts src P i resolvedSched lpC
-    inlineFuse partialEval fieldLower fieldTarget forcePrune
+    inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
 
 /-- Field-agnostic result of typed lowering and optimization passes (before field linking). -/
 structure TypedLoweredResult where
@@ -3584,7 +3590,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : Except String TypedLoweredResult := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : Except String TypedLoweredResult := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -3616,7 +3623,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let lowered ← applyTypedOptsChecked src PWork i resolvedSched lowered0
-    inlineFuse partialEval fieldLower fieldTarget false compression diagTail
+    inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
   let aliasSpec ← CompressionIntrinsics.aliasEntry lowered.program i
     compression.entryName compression.assertOk
   let entry := aliasSpec.entry
@@ -3660,9 +3667,10 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : Except String TypedLinked := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : Except String TypedLinked := do
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase constFold
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
@@ -4642,7 +4650,8 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : Except String TypedLinkedWithGuesses := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : Except String TypedLinkedWithGuesses := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -4697,7 +4706,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let loweredPre ← applyTypedOptsChecked src PWork i resolvedSched gl.lowered
-    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail
+    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail partialEvalTargeted
   let lowered : TypedLower.LoweredProgram :=
     { loweredPre with
       program := { loweredPre.program with
@@ -4739,7 +4748,8 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : IO TypedLinkedWithGuesses := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : IO TypedLinkedWithGuesses := do
   let logStage (msg : String) : IO Unit := do
     IO.println msg
     (← IO.getStdout).flush
@@ -4852,7 +4862,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let loweredPre ← IO.ofExcept <| applyTypedOptsChecked src PWork i resolvedSched gl.lowered
-    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail
+    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail partialEvalTargeted
   let lowered : TypedLower.LoweredProgram :=
     { loweredPre with
       program := { loweredPre.program with
