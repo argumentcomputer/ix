@@ -30,7 +30,7 @@ open IxVM.Refinement.Obs
 open Aiur.Library.Blake3 (wordOfBytes wordOfBytes_toNat)
 
 local macro "find_loc" : tactic =>
-  `(tactic| repeat (first | exact find_head | apply find_tail (by decide)))
+  `(tactic| repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
 
 /-! ## Vectors of words and the compression state -/
 
@@ -584,7 +584,7 @@ theorem permute_state_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' :
       else if hi2 : i - 16 < 16 then wv m[i - 16]
       else .tuple [])
     (fun i hi _ _ _ _ de => by
-      obtain ⟨hpr, rfl⟩ := obsIdx_inv find_head de
+      obtain ⟨hpr, rfl⟩ := obsIdx_inv obs_find_head de
       by_cases h16 : i < 16
       · simp only [h16, ↓reduceDIte]
         exact ⟨(ok_inj ((proj_stateV_lo s m i h16).symm.trans hpr)).symm, trivial⟩
@@ -792,15 +792,15 @@ private theorem obsFinalizeOutputs_inv {s7 m : Blake3.Pure.Block} :
     obtain ⟨rfl, rfl⟩ := u32_xor evx
     have hs7' : ((s!"output{idx}", wv (s7[idx]'(by omega) ^^^ s7[idx + 8]'(by omega))) :: locals).find?
         (·.1 == "s7") = some ("s7", stateV s7 m) :=
-      find_tail (output_ne_s7 idx (by omega)) hs7
+      obs_find_tail (output_ne_s7 idx (by omega)) hs7
     have houts' : ∀ i (hi : i < 8 - k),
         ((s!"output{idx}", wv (s7[idx]'(by omega) ^^^ s7[idx + 8]'(by omega))) :: locals).find?
           (·.1 == s!"output{i}") =
           some (s!"output{i}", wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega))) := by
       intro i hi
       by_cases heq : i = idx
-      · subst heq; exact find_head
-      · exact find_tail (output_ne_output (by omega) (by omega) (Ne.symm heq)) (houts i (by omega))
+      · subst heq; exact obs_find_head
+      · exact obs_find_tail (output_ne_output (by omega) (by omega) (Ne.symm heq)) (houts i (by omega))
     exact obsFinalizeOutputs_inv k (by omega) hs7' houts' db
 
 /-- **`Blake3::compress`** initializes the 16-word state from its inputs, runs all seven
@@ -904,17 +904,17 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
     simp only [stateV]
     congr 1
   rw [hst] at d10
-  obtain ⟨_, d11⟩ := obsRoundPermuteStep_inv find_head d10
-  obtain ⟨_, d12⟩ := obsRoundPermuteStep_inv find_head d11
-  obtain ⟨_, d13⟩ := obsRoundPermuteStep_inv find_head d12
-  obtain ⟨_, d14⟩ := obsRoundPermuteStep_inv find_head d13
-  obtain ⟨_, d15⟩ := obsRoundPermuteStep_inv find_head d14
-  obtain ⟨_, d16⟩ := obsRoundPermuteStep_inv find_head d15
+  obtain ⟨_, d11⟩ := obsRoundPermuteStep_inv obs_find_head d10
+  obtain ⟨_, d12⟩ := obsRoundPermuteStep_inv obs_find_head d11
+  obtain ⟨_, d13⟩ := obsRoundPermuteStep_inv obs_find_head d12
+  obtain ⟨_, d14⟩ := obsRoundPermuteStep_inv obs_find_head d13
+  obtain ⟨_, d15⟩ := obsRoundPermuteStep_inv obs_find_head d14
+  obtain ⟨_, d16⟩ := obsRoundPermuteStep_inv obs_find_head d15
   obtain ⟨vs7, h17, _, _, dcij7, d17⟩ := obsLetBind_inv d16
   obtain ⟨vs6, h17a, _, _, dvs6, evcij7⟩ := obsCall1_inv dcij7
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv find_head dvs6
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dvs6
   obtain ⟨rfl, rfl⟩ := cij_spec evcij7
-  obtain ⟨hr, hh⟩ := obsFinalizeOutputs_inv 8 (by decide) find_head (fun _ hi => by omega) d17
+  obtain ⟨hr, hh⟩ := obsFinalizeOutputs_inv 8 (by decide) obs_find_head (fun _ hi => by omega) d17
   exact ⟨hr.trans (congrArg vecV (Aiur.Library.Blake3.compress_spec cv m c len.toUInt32 fl.toUInt32)), hh⟩
 
 /-- **`Blake3::compress_init`** is `Blake3.Pure.compress` of its chaining value, block,

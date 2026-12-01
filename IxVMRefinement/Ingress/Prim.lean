@@ -580,17 +580,17 @@ theorem u8_join7 {r : SourceValue F} {x0 x1 y0 y1 : F} {h h' : Heap F} {cs : Lis
 
 /-! ## Direct inversion helpers for `ObsExpr` -/
 
-theorem find_head {k : String} {v : SourceValue F} {rest : Environment F Nat} :
+theorem obs_find_head {k : String} {v : SourceValue F} {rest : Environment F Nat} :
     ((k, v) :: rest).find? (·.1 == k) = some (k, v) := by
   simp [List.find?_cons]
 
-theorem find_tail {k k' : String} {v v' : SourceValue F} {rest : Environment F Nat}
+theorem obs_find_tail {k k' : String} {v v' : SourceValue F} {rest : Environment F Nat}
     (hne : (k' == k) = false) (h : rest.find? (·.1 == k) = some (k, v)) :
     ((k', v') :: rest).find? (·.1 == k) = some (k, v) := by
   simp [List.find?_cons, hne, h]
 
 local macro "find_loc" : tactic =>
-  `(tactic| repeat (first | exact find_head | apply find_tail (by decide)))
+  `(tactic| repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
 
 theorem obsVar_inv {types : Types} {locals : Environment F Nat} {name : String}
     {v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -1300,14 +1300,14 @@ private theorem obsExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : Str
   obtain ⟨rfl, rfl, rfl⟩ := drhs.literal_inv
   obtain ⟨xm2, ym2, hm2, _, _, dmul1, dsub2, opmul2, -⟩ := dlhs.binary_inv
   obtain ⟨xm1, ym1, hm1, _, _, dcv1, dsub1, opmul1, -⟩ := dmul1.binary_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv find_head dcv1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv1
   obtain ⟨xs1, ys1, hs1, _, _, dcv2, dlit1, opsub1, -⟩ := dsub1.binary_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv find_head dcv2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv2
   obtain ⟨rfl, rfl, rfl⟩ := dlit1.literal_inv
   obtain rfl := binop_sub opsub1
   obtain rfl := binop_mul opmul1
   obtain ⟨xs2, ys2, hs2, _, _, dcv3, dlit2, opsub2, -⟩ := dsub2.binary_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv find_head dcv3
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv3
   obtain ⟨rfl, rfl, rfl⟩ := dlit2.literal_inv
   obtain rfl := binop_sub opsub2
   have hzero := binop_mul opmul2
@@ -1458,14 +1458,14 @@ private theorem obsAdd2Tail_inv {locals : Environment F Nat}
   obtain ⟨xsub, ysub, hsub, _, _, dadd, dcr, opsub, -⟩ := dsub.binary_inv
   obtain ⟨xadd, yadd, hadd, _, _, dcc, dcd, opadd, -⟩ := dadd.binary_inv
   obtain ⟨vc, hc1, _, _, dvc, evc⟩ := obsCall1_inv dcc
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (find_tail (by decide) hc_loc) dvc
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (obs_find_tail (by decide) hc_loc) dvc
   obtain ⟨rfl, rfl⟩ := u32_compact_wv evc
   obtain ⟨vd, hd1, _, _, dvd, evd⟩ := obsCall1_inv dcd
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (find_tail (by decide) hd_loc) dvd
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (obs_find_tail (by decide) hd_loc) dvd
   obtain ⟨rfl, rfl⟩ := u32_compact_wv evd
   obtain rfl := binop_add opadd
   obtain ⟨vr, hr1', _, _, dvr, evr⟩ := obsCall1_inv dcr
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) find_head dvr
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) obs_find_head dvr
   obtain ⟨rfl, rfl⟩ := u32_compact evr
   obtain rfl := binop_sub opsub
   obtain ⟨rfl, rfl, rfl⟩ := d429.literal_inv
@@ -1474,9 +1474,9 @@ private theorem obsAdd2Tail_inv {locals : Environment F Nat}
   obtain ⟨veq, heq1, _, _, dlhs, drhs⟩ := obsAssertEq_inv dass
   obtain ⟨rfl, rfl, rfl⟩ := drhs.literal_inv
   obtain ⟨xm, ym, hm, _, _, dcv1, dsub1, opmul, -⟩ := dlhs.binary_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv find_head dcv1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv1
   obtain ⟨xs, ys, hs, _, _, dcv2, dlit1, opsub1, -⟩ := dsub1.binary_inv
-  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv find_head dcv2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv2
   obtain ⟨rfl, rfl, rfl⟩ := dlit1.literal_inv
   obtain rfl := binop_sub opsub1
   have hzero := binop_mul opmul
