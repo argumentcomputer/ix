@@ -3152,67 +3152,51 @@ private def fullCheck : Bool :=
   | .error _ => false
   | .ok env => allPostChecks env
 
-private theorem probe_addr_eq :
-    ((decRecKey == decRecKey) && !(decRecKey == intRecKey)) = true := by
+private def envNatOnly : Env .anon :=
+  ⟨(BasisKind.declsA (md := .anon) .natK).reverse⟩
+
+private def intBlockOnly : List (ConstantInfo .anon) :=
+  match intSpec.toDecl with
+  | .indDecl b _ => b
+  | _ => []
+
+private theorem probe_int_step1_shape :
+    Ix.Kernel.indShapeOk envNatOnly.find? intBlockOnly = true := by
+  decide +kernel
+
+private theorem probe_int_step2_parts :
+    (Ix.Kernel.nativeParts? 0 intBlockOnly).isSome = true := by
   decide +kernel
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 200000 in
-private theorem probe_not_only :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      [.basisDecl .falseK, notDefn]).toExcept.isOk = true := by
+private theorem probe_int_step3_pass :
+    (match Ix.Kernel.nativeParts? 0 intBlockOnly with
+     | some p =>
+       (Ix.Kernel.checkNativePass (Ix.Kernel.fueledOpsSilent .verified 16 false) envNatOnly p false).toExcept.isOk
+     | none => false) = true := by
   decide +kernel
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 200000 in
-private theorem probe_decidable_only :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      [.basisDecl .falseK, notDefn, decidableSpec.toDecl]).toExcept.isOk = true := by
+private theorem probe_int_step4_role_rec :
+    (Ix.Kernel.checkDeclsSilent .verified 16 synthEvidences
+      [.basisDecl .natK, { intSpec with recName := .role .boolRec }.toDecl]).toExcept.isOk = true := by
   decide +kernel
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 200000 in
-private theorem probe_int_only :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
+private theorem probe_int_step5_id_rec_fuel16 :
+    (Ix.Kernel.checkDeclsSilent .verified 16 synthEvidences
       [.basisDecl .natK, intSpec.toDecl]).toExcept.isOk = true := by
   decide +kernel
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 2000000 in
 set_option maxRecDepth 200000 in
-private theorem probe_list_only :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      [listSpec.toDecl]).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_anchors_only :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      [.basisDecl .natK, .basisDecl .punitK, listSpec.toDecl,
-       charDefn, charOfNatDefn, stringDefn, stringOfListDefn,
-       byteArrayDefn, byteArrayEmptyDefn, bitVecDefn]).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 8000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_1a_plus_not :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      (chunk1a ++ [notDefn])).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 8000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_1a_plus_dec :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      (chunk1a ++ [notDefn, decidableSpec.toDecl])).toExcept.isOk = true := by
-  decide +kernel
-
-set_option maxHeartbeats 8000000 in
-set_option maxRecDepth 200000 in
-private theorem probe_1a_plus_int :
-    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences
-      (chunk1a ++ [notDefn, decidableSpec.toDecl, intSpec.toDecl])).toExcept.isOk = true := by
-  decide +kernel
+private theorem probe_int_step6_meta :
+    (Ix.Kernel.checkDeclsSilent .verified 16 synthEvidences
+      [.basisDecl .natK, intSpec.toDecl]).toExcept.isOk = true := by
+  decide
 
 set_option maxHeartbeats 64000000 in
 set_option maxRecDepth 500000 in
