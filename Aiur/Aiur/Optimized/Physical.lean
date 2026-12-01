@@ -279,7 +279,7 @@ theorem Prepared.native_heap_sound {source : Generic.Source F} {entries : List S
     ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
       Represents ((Erasure.typedROM compiled.system rom).decode specialized.program.enums) heap value result :=
   compiled.heap_sound entry (rom.toWireROM_valid valid _ _)
-    ((prepared.derives_iff (by simpa only [(compile_stages compiled.compiled).2.2.1] using entry) signed).mpr derived)
+    ((prepared.derives_iff (by simpa only [compiled.valid.entries_eq] using entry) signed).mpr derived)
     arguments decoded
 
 /-- Height-preserving backward transport of a physical derivation to the typed artifact system. -/
@@ -313,7 +313,7 @@ theorem Prepared.native_heap_sound_bounded {source : Generic.Source F} {entries 
       Represents ((Erasure.typedROM compiled.system rom).decode specialized.program.enums) heap value result :=
   compiled.heap_sound_bounded entry (rom.toWireROM_valid valid _ _)
     (prepared.derives_bounded_backward
-      (by simpa only [(compile_stages compiled.compiled).2.2.1] using entry) signed derived)
+      (by simpa only [compiled.valid.entries_eq] using entry) signed derived)
     arguments decoded
 
 def Prepared.checkMemo {artifact : Artifact F} (prepared : Prepared artifact)

@@ -508,8 +508,30 @@ def functionFast [Field F] [DecidableEq F] (ctx : Optimized.Compiler.Ctx F) (con
   let c := state.core
   let chip := ScopedChip.mk fn.name inputs output c.roles c.aliases c.scopes c.equations c.calls c.cells c.choices
   let original ← Optimized.Compiler.functionFast ctx config fn validateInputs
-  unless chip == original do throw s!"trace lowering differs from certified lowering in {fn.name}"
-  return ⟨chip, state.steps, state.nextHint⟩
+  if chip = original then
+    return ⟨chip, state.steps, state.nextHint⟩
+  else
+    throw s!"trace lowering differs from certified lowering in {fn.name}"
+
+/-- Any chip returned by `Trace.Compiler.functionFast` equals the certified
+`Optimized.Compiler.function` output (by the runtime equality check plus
+`Optimized.Compiler.functionFast_eq`). -/
+theorem functionFast_chip_eq [Field F] [DecidableEq F] {program : Program F}
+    (htc : typecheck program = .ok ()) {config : Config} {fn : Function F}
+    (hmem : fn ∈ program.functions) {validateInputs : Bool} {res : Result F}
+    (h : functionFast (Optimized.Compiler.Ctx.ofProgram program) config fn validateInputs = .ok res) :
+    Optimized.Compiler.function program config fn validateInputs = .ok res.chip := by
+  unfold functionFast at h
+  dsimp only at h
+  obtain ⟨⟨⟨inputs, output⟩, state⟩, _, rest₁⟩ := except_bind_ok.mp h
+  obtain ⟨original, horig, rest₂⟩ := except_bind_ok.mp rest₁
+  split at rest₂
+  · rename_i heq
+    obtain rfl := except_pure_ok.mp rest₂
+    dsimp only
+    rw [heq, ← Optimized.Compiler.functionFast_eq htc config hmem validateInputs]
+    exact horig
+  · cases rest₂
 
 end Compiler
 end Aiur.Trace

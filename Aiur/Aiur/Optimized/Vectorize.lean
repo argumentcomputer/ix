@@ -2813,7 +2813,7 @@ theorem vectorize_modulesArtifact_sound {prog : Modules.Program F}
   have horig := vectorize_system_sound hvalid hcheck
   rw [hsrc] at horig
   have hmem : entry.resolved.name ∈ compiled.circuit.artifact.entries := by
-    simpa only [(compile_stages compiled.circuit.compiled).2.2.1] using
+    simpa only [compiled.circuit.valid.entries_eq] using
       Modules.Prepared.entry_mem selected
   have hart : compiled.check rom external wires output (sys.liftRowsToSource rows) = .ok () := by
     simp only [ModulesArtifact.check, selected]

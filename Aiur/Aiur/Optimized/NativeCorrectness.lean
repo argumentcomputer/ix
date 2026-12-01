@@ -21,13 +21,12 @@ theorem GenericArtifact.heap_complete {prepared : Generic.Specialized source ent
     (evaluated : Generic.SourceSemantics.EvalFn source.world name args [] value heap)
     (encode : Nat → F) (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j) :
     Circuit.EncodedEntryDerives compiled.system name (entryValues args) (value.mapAddress encode) := by
-  have stages := compile_stages compiled.compiled
-  have model := compile_semanticModel compiled.compiled
+  have model := compiled.valid.semanticModel
   have originalEnums : compiled.artifact.unmerged.enums = compiled.inlined.program.enums := by
-    rw [stages.2.2.2.2.2]
+    rw [compiled.valid.unmerged]
   have coreEval := (compiled.native_entry_iff selected).mp evaluated
   obtain ⟨wires, output, arguments, decoded, formed, free, rom, valid, derived⟩ :=
-    model.heap_complete stages.1 stages.2.1 originalEnums (compiled.inlined.valid.2.2 name selected).2
+    model.heap_complete compiled.valid.typechecked compiled.valid.tags originalEnums (compiled.inlined.valid.2.2 name selected).2
       (coreEval.toExact_of_ptrEqFree (compiled.inlined.program_ptrEqFree hfree))
       encode distinct
   have sameEnums : compiled.system.enums = compiled.artifact.unmerged.enums :=
@@ -37,7 +36,7 @@ theorem GenericArtifact.heap_complete {prepared : Generic.Specialized source ent
   · simpa only [sameEnums] using decoded
   · simpa only [sameEnums] using formed
   · simpa only [sameEnums] using free
-  · exact (compiled.artifact.dedup_derives_iff (by simpa only [stages.2.2.1] using selected)).mp derived
+  · exact (compiled.artifact.dedup_derives_iff (by simpa only [compiled.valid.entries_eq] using selected)).mp derived
 
 theorem GenericArtifact.heap_sound {prepared : Generic.Specialized source entries}
     (compiled : GenericArtifact prepared) {name : String} (selected : name ∈ entries)
@@ -48,10 +47,9 @@ theorem GenericArtifact.heap_sound {prepared : Generic.Specialized source entrie
     (decoded : output.decode prepared.program.enums = some result) :
     ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
       Represents (rom.decode prepared.program.enums) heap value result := by
-  have stages := compile_stages compiled.compiled
-  have original := (compiled.artifact.dedup_derives_iff (by simpa only [stages.2.2.1] using selected)).mpr derived
+  have original := (compiled.artifact.dedup_derives_iff (by simpa only [compiled.valid.entries_eq] using selected)).mpr derived
   obtain ⟨value, heap, evaluated, related⟩ :=
-    (compile_semanticModel compiled.compiled).heap_sound valid (compiled.inlined.valid.2.2 name selected).2
+    compiled.valid.semanticModel.heap_sound valid (compiled.inlined.valid.2.2 name selected).2
       original arguments decoded
   exact ⟨value, heap, (compiled.native_entry_iff selected).mpr evaluated, related⟩
 
@@ -271,11 +269,10 @@ theorem GenericArtifact.heap_sound_bounded {prepared : Generic.Specialized sourc
         (bound * (compiled.inlined.maxExpandDepth + 1) + compiled.inlined.maxExpandDepth)
         name args [] value heap ∧
       Represents (rom.decode prepared.program.enums) heap value result := by
-  have stages := compile_stages compiled.compiled
   have original := compiled.artifact.dedup_derives_bounded_backward
-    (by simpa only [stages.2.2.1] using selected) derived
+    (by simpa only [compiled.valid.entries_eq] using selected) derived
   obtain ⟨value, heap, evaluated, related⟩ :=
-    provenance_heap_sound_bounded (compile_semanticModel compiled.compiled) valid
+    provenance_heap_sound_bounded compiled.valid.semanticModel valid
       (compiled.inlined.valid.2.2 name selected).2 original arguments decoded
   exact ⟨value, heap,
     prepared.native_entry_sound_bounded selected (compiled.inlined.entry_sound_bounded selected evaluated),
@@ -378,7 +375,7 @@ theorem GenericArtifact.check_sound {prepared : Generic.Specialized source entri
     ∃ value heap, source.EvalCall name args value ∧
       Represents (rom.decode prepared.program.enums) heap value result := by
   obtain ⟨selected, checked⟩ := Artifact.check_iff.mp checked
-  have selected : name ∈ entries := by simpa only [(compile_stages compiled.compiled).2.2.1] using selected
+  have selected : name ∈ entries := by simpa only [compiled.valid.entries_eq] using selected
   obtain ⟨value, heap, evaluated, related⟩ := compiled.checker_heap_sound selected checked arguments decoded
   exact ⟨value, heap, ⟨(prepared.valid.2.2.2.2.2.2.2 name selected).2.1, heap, evaluated⟩, related⟩
 
@@ -398,7 +395,7 @@ theorem ModulesArtifact.check_complete [Fintype F] {program : Modules.Program F}
   refine ⟨encode, wires, output, rom, rows, arguments, decoded, ?_⟩
   simp only [ModulesArtifact.check, selected]
   exact Artifact.check_iff.mpr ⟨by
-    simpa only [(compile_stages compiled.circuit.compiled).2.2.1] using Modules.Prepared.entry_mem selected, checked⟩
+    simpa only [compiled.circuit.valid.entries_eq] using Modules.Prepared.entry_mem selected, checked⟩
 
 theorem ModulesArtifact.checkMemo_complete [Fintype F] {program : Modules.Program F}
     {prepared : Modules.Prepared program} (compiled : ModulesArtifact prepared)
@@ -414,7 +411,7 @@ theorem ModulesArtifact.checkMemo_complete [Fintype F] {program : Modules.Progra
   refine ⟨encode, wires, output, rom, rows, arguments, decoded, ?_⟩
   simp only [ModulesArtifact.checkMemo, selected]
   exact Artifact.checkMemo_iff.mpr ⟨by
-    simpa only [(compile_stages compiled.circuit.compiled).2.2.1] using Modules.Prepared.entry_mem selected, checked⟩
+    simpa only [compiled.circuit.valid.entries_eq] using Modules.Prepared.entry_mem selected, checked⟩
 
 theorem ModulesArtifact.run_complete [Fintype F] {program : Modules.Program F}
     {prepared : Modules.Prepared program} (compiled : ModulesArtifact prepared)

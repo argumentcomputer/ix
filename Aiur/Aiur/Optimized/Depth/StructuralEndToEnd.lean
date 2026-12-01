@@ -305,17 +305,24 @@ theorem nodeRank_row (cfg : Depth.Config) {system : System F} {rom : WireROM F}
   | node => rfl
   | table => cases row
 
-/-- A rule of the compiled circuits on a channel that is no function is a fixed-table claim. -/
-theorem premises_of_no_function {program : Program F} {entries : List String} {config : Config}
-    {artifact : Artifact F} (compiled : compile program entries config = .ok artifact)
+/-- A rule of a valid artifact on a channel that is no function is a fixed-table claim. -/
+theorem premises_of_no_function_valid {program : Program F} {entries : List String}
+    {artifact : Artifact F} (hvalid : ArtifactValid program entries artifact)
     {rom : WireROM F} (rule : RuleInstance artifact.unmerged rom)
     (absent : program.findFunction? rule.conclusion.channel = none) : rule.premises = [] := by
   cases rule with
   | node chip row lookup valid =>
-      obtain ⟨function, found, _⟩ := compile_find_chip compiled lookup
+      obtain ⟨function, found, _⟩ := hvalid.find_chip lookup
       have names : chip.name = row.chip := by simpa using List.find?_some lookup
       simp [RuleInstance.conclusion, Chip.receive, names, found] at absent
   | table message member => rfl
+
+/-- A rule of the compiled circuits on a channel that is no function is a fixed-table claim. -/
+theorem premises_of_no_function {program : Program F} {entries : List String} {config : Config}
+    {artifact : Artifact F} (compiled : compile program entries config = .ok artifact)
+    {rom : WireROM F} (rule : RuleInstance artifact.unmerged rom)
+    (absent : program.findFunction? rule.conclusion.channel = none) : rule.premises = [] :=
+  premises_of_no_function_valid (compile_valid compiled) rule absent
 
 variable {program : Program F} {artifact : Artifact F} {rom : WireROM F} {message : Message F}
 
@@ -369,9 +376,9 @@ theorem Prepared.arguments_eq {prepared : Prepared artifact}
   exact otherDecoded.unique decoded
 
 /-- A view whose arguments have store provenance evaluates, with a result that has store
-provenance, once the calls between such views are well-founded. -/
-theorem Prepared.view_sound {entries : List String} {config : Config}
-    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+provenance, once the calls between such views are well-founded (`ArtifactValid` version). -/
+theorem Prepared.view_sound_valid {entries : List String}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
     {rom : WidthROM F} (valid : rom.Valid) {message : Message F}
     (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message)
     (founded : WellFounded fun callee caller => prepared.Calls program
@@ -390,7 +397,7 @@ theorem Prepared.view_sound {entries : List String} {config : Config}
       obtain ⟨rule, rfl, translated, signed⟩ :=
         prepared.rule_view (graph.node view.1) claim reads.2.1 reads.2.2
       obtain ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩ :=
-        compile_structural_sound compiled _ romValid rule
+        hvalid.structural_sound _ romValid rule
           (ROMEvalCall ((Erasure.typedROM artifact.system rom).decode program.enums) program) args
           arguments trusted (by
             intro premise member values premiseArguments premiseTrusted allowed
@@ -407,7 +414,7 @@ theorem Prepared.view_sound {entries : List String} {config : Config}
               exact item.symm
             cases found : program.findFunction? rule.conclusion.channel with
             | none =>
-                rw [premises_of_no_function compiled rule found] at member
+                rw [premises_of_no_function_valid hvalid rule found] at member
                 cases member
             | some function =>
                 obtain ⟨value, decoded, evaluated, _⟩ := ih _
@@ -420,10 +427,28 @@ theorem Prepared.view_sound {entries : List String} {config : Config}
             evaluated.provenance (WireROM.decode_valid romValid) trusted)
       exact ⟨result, decoded, .intro called evaluated.toEvalExpr, resultTrusted⟩
 
-/-- Call-depth-bounded counterpart of `Prepared.view_sound`: a strictly descending rank
-function on views yields a bounded `ROMEvalCallN` derivation at depth `bound`. -/
-theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
+/-- A view whose arguments have store provenance evaluates, with a result that has store
+provenance, once the calls between such views are well-founded. -/
+theorem Prepared.view_sound {entries : List String} {config : Config}
     (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+    {rom : WidthROM F} (valid : rom.Valid) {message : Message F}
+    (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message)
+    (founded : WellFounded fun callee caller => prepared.Calls program
+      ((Erasure.typedROM artifact.system rom).decode program.enums) graph caller callee)
+    (view : Fin graph.size × String) (claim : Message F) (reads : prepared.Reads graph view claim)
+    (args : List (Value F)) (arguments : DecodesValues program.enums claim.args args)
+    (trusted : ∀ value ∈ args,
+      ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value) :
+    ∃ result, claim.result.decode program.enums = some result ∧
+      ROMEvalCall ((Erasure.typedROM artifact.system rom).decode program.enums) program
+        claim.channel args result ∧
+      ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance result :=
+  prepared.view_sound_valid (compile_valid compiled) valid graph founded view claim reads args
+    arguments trusted
+
+/-- Call-depth-bounded counterpart of `Prepared.view_sound_valid`. -/
+theorem Prepared.view_sound_bounded_valid {entries : List String}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
     {rom : WidthROM F} (valid : rom.Valid) {message : Message F}
     (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message)
     {rank : Fin graph.size × String → Nat}
@@ -447,7 +472,7 @@ theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
       obtain ⟨rule, rfl, translated, signed⟩ :=
         prepared.rule_view (graph.node view.1) claim reads.2.1 reads.2.2
       obtain ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩ :=
-        compile_structural_sound compiled _ romValid rule
+        hvalid.structural_sound _ romValid rule
           (fun _ _ _ => False) args arguments trusted (by
             intro premise member values premiseArguments premiseTrusted allowed
             obtain ⟨j, bounded, same⟩ := List.mem_iff_getElem.mp member
@@ -463,7 +488,7 @@ theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
               exact item.symm
             cases found : program.findFunction? rule.conclusion.channel with
             | none =>
-                rw [premises_of_no_function compiled rule found] at member
+                rw [premises_of_no_function_valid hvalid rule found] at member
                 cases member
             | some function =>
                 have hlt := falls view (graph.target view.1 ⟨j, inside⟩, premise.channel)
@@ -478,7 +503,7 @@ theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
       obtain ⟨rule, rfl, translated, signed⟩ :=
         prepared.rule_view (graph.node view.1) claim reads.2.1 reads.2.2
       obtain ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩ :=
-        compile_structural_sound compiled _ romValid rule
+        hvalid.structural_sound _ romValid rule
           (ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program bound)
           args arguments trusted (by
             intro premise member values premiseArguments premiseTrusted allowed
@@ -495,7 +520,7 @@ theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
               exact item.symm
             cases found : program.findFunction? rule.conclusion.channel with
             | none =>
-                rw [premises_of_no_function compiled rule found] at member
+                rw [premises_of_no_function_valid hvalid rule found] at member
                 cases member
             | some function =>
                 have hlt := falls view (graph.target view.1 ⟨j, inside⟩, premise.channel)
@@ -508,6 +533,27 @@ theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
           (fun _ _ _ evaluated trusted =>
             evaluated.toROMEvalCall.provenance (WireROM.decode_valid romValid) trusted)
       exact ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩
+
+/-- Call-depth-bounded counterpart of `Prepared.view_sound`: a strictly descending rank
+function on views yields a bounded `ROMEvalCallN` derivation at depth `bound`. -/
+theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
+    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+    {rom : WidthROM F} (valid : rom.Valid) {message : Message F}
+    (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message)
+    {rank : Fin graph.size × String → Nat}
+    (falls : ∀ caller callee, prepared.Calls program
+      ((Erasure.typedROM artifact.system rom).decode program.enums) graph caller callee →
+      rank callee < rank caller) :
+    ∀ (bound : Nat) (view : Fin graph.size × String), rank view ≤ bound →
+      ∀ (claim : Message F), prepared.Reads graph view claim →
+      ∀ (args : List (Value F)), DecodesValues program.enums claim.args args →
+      (∀ value ∈ args,
+        ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value) →
+      ∃ result, claim.result.decode program.enums = some result ∧
+        ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program
+          bound claim.channel args result ∧
+        ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance result :=
+  prepared.view_sound_bounded_valid (compile_valid compiled) valid graph falls
 
 /-- An edge of the depth graph that keeps the rank between two circuits with depth words,
 lowering the word by a small step. -/
@@ -775,6 +821,30 @@ theorem Prepared.reads_entry (prepared : Prepared artifact) {claim : Message F}
       (root := Erasure.message artifact.system claim) (by simpa using selected)
 
 /-- The arguments of an entry claim at the root of a memo graph are pointer-free: the root row
+has the argument types of the entry's signature, which `checkEntry` validated (`ArtifactValid`). -/
+theorem Prepared.entry_publicArguments_valid {entries : List String}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
+    {rom : WidthROM F} {claim : Message F} (entry : claim.channel ∈ entries)
+    (interface : checkEntry program claim.channel = .ok ())
+    (signed : Erasure.Signed artifact.system claim)
+    (rooted : message = Erasure.message artifact.system claim)
+    (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message) :
+    claim.PublicArguments program.enums := by
+  have selected : claim.channel ∈ artifact.entries := by
+    simpa only [hvalid.entries_eq] using entry
+  have reads := prepared.reads_entry selected signed rooted graph
+  obtain ⟨rule, conclusion, _, _⟩ :=
+    prepared.rule_view (graph.node graph.root) claim reads.2.1 reads.2.2
+  obtain ⟨signature, found, free⟩ := (checkEntry_ok program claim.channel).mp interface
+  have types := hvalid.semanticModel.argumentTypes _ rule signature
+    (by simpa only [conclusion] using found)
+  rw [conclusion] at types
+  intro wire member
+  apply free wire.type
+  rw [← types]
+  exact List.mem_map.mpr ⟨wire, member, rfl⟩
+
+/-- The arguments of an entry claim at the root of a memo graph are pointer-free: the root row
 has the argument types of the entry's signature, which `checkEntry` validated. -/
 theorem Prepared.entry_publicArguments {entries : List String} {config : Config}
     (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
@@ -783,20 +853,52 @@ theorem Prepared.entry_publicArguments {entries : List String} {config : Config}
     (signed : Erasure.Signed artifact.system claim)
     (rooted : message = Erasure.message artifact.system claim)
     (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message) :
-    claim.PublicArguments program.enums := by
-  have selected : claim.channel ∈ artifact.entries := by
-    simpa only [(compile_stages compiled).2.2.1] using entry
-  have reads := prepared.reads_entry selected signed rooted graph
+    claim.PublicArguments program.enums :=
+  prepared.entry_publicArguments_valid (compile_valid compiled) entry interface signed rooted graph
+
+/-- A memo graph over the depth pass of the physical circuits, certified with exempt SCCs,
+gives a finite derivation of the entry claim in the physical circuits (`ArtifactValid`). -/
+theorem Prepared.structural_memo_sound_valid {program : Program F} {entries : List String}
+    {artifact : Artifact F}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
+    {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true)
+    {measures : Depth.Structural.Plan}
+    (checked : Depth.Structural.check cfg program prepared.representative measures = true)
+    (bits : cfg.bits ≤ 24)
+    {rom : WidthROM F} (valid : rom.Valid) {claim : Message F} (entry : claim.channel ∈ entries)
+    (signed : Erasure.Signed artifact.system claim) (free : claim.PublicArguments program.enums)
+    {root : Message F} (rooted : Depth.erase cfg root = Erasure.message artifact.system claim)
+    (outside : root.channel ∉ cfg.names)
+    (graph : MemoDerivation (Depth.system cfg prepared.system) (Erasure.rawROM rom) root)
+    {N : Nat} (card : graph.rows.card ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0) :
+    Derives prepared.system (Erasure.rawROM rom) (Erasure.message artifact.system claim) := by
+  have selected : claim.channel ∈ artifact.entries := by simpa only [hvalid.entries_eq] using entry
+  have romValid : (Erasure.typedROM artifact.system rom).Valid := rom.toWireROM_valid valid _ _
+  obtain ⟨erased, origin, count, rows, edges⟩ :=
+    Depth.Structural.erase_graph certified graph outside
+  have founded := prepared.calls_wellFounded (program := program) certified checked bits
+    (WireROM.decode_valid (decls := program.enums) romValid) graph erased origin count rows edges
+    card characteristic
+  have reads := prepared.reads_entry selected signed rooted erased
   obtain ⟨rule, conclusion, _, _⟩ :=
-    prepared.rule_view (graph.node graph.root) claim reads.2.1 reads.2.2
-  obtain ⟨signature, found, free⟩ := (checkEntry_ok program claim.channel).mp interface
-  have types := (compile_semanticModel compiled).argumentTypes _ rule signature
-    (by simpa only [conclusion] using found)
-  rw [conclusion] at types
-  intro wire member
-  apply free wire.type
-  rw [← types]
-  exact List.mem_map.mpr ⟨wire, member, rfl⟩
+    prepared.rule_view (erased.node erased.root) claim reads.2.1 reads.2.2
+  obtain ⟨args, arguments⟩ :=
+    hvalid.entry_arguments rule (by rw [conclusion]; exact entry)
+  rw [conclusion] at arguments
+  have trusted : ∀ value ∈ args,
+      ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value := by
+    intro value member
+    have typeMember : value.type ∈ claim.args.map WireValue.type := by
+      rw [← arguments.types]
+      exact List.mem_map.mpr ⟨value, member, rfl⟩
+    obtain ⟨wire, wireMember, same⟩ := List.mem_map.mp typeMember
+    exact .of_pointerFree value
+      (Value.pointerFree_of_type (same ▸ free wire wireMember) (arguments.wellFormed value member))
+  obtain ⟨result, decoded, evaluated, _⟩ :=
+    prepared.view_sound_valid hvalid valid erased founded _ claim reads args arguments trusted
+  have derived := hvalid.semanticModel.complete_encoded evaluated arguments decoded
+  exact (prepared.derives_iff selected signed).mp ((artifact.dedup_derives_iff selected).mp derived)
 
 /-- A memo graph over the depth pass of the physical circuits, certified with exempt SCCs,
 gives a finite derivation of the entry claim in the physical circuits. -/
@@ -814,21 +916,38 @@ theorem Prepared.structural_memo_sound {program : Program F} {entries : List Str
     (graph : MemoDerivation (Depth.system cfg prepared.system) (Erasure.rawROM rom) root)
     {N : Nat} (card : graph.rows.card ≤ N)
     (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0) :
-    Derives prepared.system (Erasure.rawROM rom) (Erasure.message artifact.system claim) := by
-  have stages := compile_stages compiled
-  have selected : claim.channel ∈ artifact.entries := by simpa only [stages.2.2.1] using entry
+    Derives prepared.system (Erasure.rawROM rom) (Erasure.message artifact.system claim) :=
+  prepared.structural_memo_sound_valid (compile_valid compiled) certified checked bits valid entry
+    signed free rooted outside graph card characteristic
+
+/-- Call-depth-bounded counterpart of `Prepared.structural_memo_sound_valid`. -/
+theorem Prepared.structural_memo_sound_bounded_valid {program : Program F} {entries : List String}
+    {artifact : Artifact F}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
+    {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true)
+    {measures : Depth.Structural.Plan}
+    (checked : Depth.Structural.check cfg program prepared.representative measures = true)
+    (bits : cfg.bits ≤ 24)
+    {rom : WidthROM F} (valid : rom.Valid) {claim : Message F} (entry : claim.channel ∈ entries)
+    (signed : Erasure.Signed artifact.system claim) (free : claim.PublicArguments program.enums)
+    {root : Message F} (rooted : Depth.erase cfg root = Erasure.message artifact.system claim)
+    (outside : root.channel ∉ cfg.names)
+    (graph : MemoDerivation (Depth.system cfg prepared.system) (Erasure.rawROM rom) root)
+    {N : Nat} (card : graph.rows.card ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0)
+    {args : List (Value F)} {result : Value F}
+    (arguments : DecodesValues program.enums claim.args args)
+    (decoded : claim.result.decode program.enums = some result) :
+    ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program
+      (graph.rows.card * program.functions.length) claim.channel args result := by
+  have selected : claim.channel ∈ artifact.entries := by simpa only [hvalid.entries_eq] using entry
   have romValid : (Erasure.typedROM artifact.system rom).Valid := rom.toWireROM_valid valid _ _
   obtain ⟨erased, origin, count, rows, edges⟩ :=
     Depth.Structural.erase_graph certified graph outside
-  have founded := prepared.calls_wellFounded (program := program) certified checked bits
+  obtain ⟨rank, hbound, hfalls⟩ := prepared.calls_rank (program := program) certified checked bits
     (WireROM.decode_valid (decls := program.enums) romValid) graph erased origin count rows edges
     card characteristic
   have reads := prepared.reads_entry selected signed rooted erased
-  obtain ⟨rule, conclusion, _, _⟩ :=
-    prepared.rule_view (erased.node erased.root) claim reads.2.1 reads.2.2
-  obtain ⟨args, arguments⟩ :=
-    compile_entry_arguments compiled rule (by rw [conclusion]; exact entry)
-  rw [conclusion] at arguments
   have trusted : ∀ value ∈ args,
       ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value := by
     intro value member
@@ -838,10 +957,12 @@ theorem Prepared.structural_memo_sound {program : Program F} {entries : List Str
     obtain ⟨wire, wireMember, same⟩ := List.mem_map.mp typeMember
     exact .of_pointerFree value
       (Value.pointerFree_of_type (same ▸ free wire wireMember) (arguments.wellFormed value member))
-  obtain ⟨result, decoded, evaluated, _⟩ :=
-    prepared.view_sound compiled valid erased founded _ claim reads args arguments trusted
-  have derived := (compile_semanticModel compiled).complete_encoded evaluated arguments decoded
-  exact (prepared.derives_iff selected signed).mp ((artifact.dedup_derives_iff selected).mp derived)
+  obtain ⟨result', decoded', evaluated, _⟩ :=
+    prepared.view_sound_bounded_valid hvalid valid erased hfalls
+      (graph.rows.card * program.functions.length) (erased.root, claim.channel)
+      (hbound _) claim reads args arguments trusted
+  have same : result' = result := Option.some.inj (decoded'.symm.trans decoded)
+  exact same ▸ evaluated
 
 /-- Call-depth-bounded counterpart of `Prepared.structural_memo_sound`: yields an explicit
 `ROMEvalCallN` derivation at depth `graph.rows.card * program.functions.length`. -/
@@ -863,31 +984,9 @@ theorem Prepared.structural_memo_sound_bounded {program : Program F} {entries : 
     (arguments : DecodesValues program.enums claim.args args)
     (decoded : claim.result.decode program.enums = some result) :
     ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program
-      (graph.rows.card * program.functions.length) claim.channel args result := by
-  have stages := compile_stages compiled
-  have selected : claim.channel ∈ artifact.entries := by simpa only [stages.2.2.1] using entry
-  have romValid : (Erasure.typedROM artifact.system rom).Valid := rom.toWireROM_valid valid _ _
-  obtain ⟨erased, origin, count, rows, edges⟩ :=
-    Depth.Structural.erase_graph certified graph outside
-  obtain ⟨rank, hbound, hfalls⟩ := prepared.calls_rank (program := program) certified checked bits
-    (WireROM.decode_valid (decls := program.enums) romValid) graph erased origin count rows edges
-    card characteristic
-  have reads := prepared.reads_entry selected signed rooted erased
-  have trusted : ∀ value ∈ args,
-      ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value := by
-    intro value member
-    have typeMember : value.type ∈ claim.args.map WireValue.type := by
-      rw [← arguments.types]
-      exact List.mem_map.mpr ⟨value, member, rfl⟩
-    obtain ⟨wire, wireMember, same⟩ := List.mem_map.mp typeMember
-    exact .of_pointerFree value
-      (Value.pointerFree_of_type (same ▸ free wire wireMember) (arguments.wellFormed value member))
-  obtain ⟨result', decoded', evaluated, _⟩ :=
-    prepared.view_sound_bounded compiled valid erased hfalls
-      (graph.rows.card * program.functions.length) (erased.root, claim.channel)
-      (hbound _) claim reads args arguments trusted
-  have same : result' = result := Option.some.inj (decoded'.symm.trans decoded)
-  exact same ▸ evaluated
+      (graph.rows.card * program.functions.length) claim.channel args result :=
+  prepared.structural_memo_sound_bounded_valid (compile_valid compiled) certified checked bits valid
+    entry signed free rooted outside graph card characteristic arguments decoded
 
 /-! ## The certificate of compiled circuits -/
 
@@ -956,9 +1055,9 @@ theorem Prepared.depth_checkMemo_sound (compiled : GenericArtifact specialized)
   obtain ⟨circuits, measures, functions⟩ := certified
   obtain ⟨graph, card⟩ := Grouping.Plan.checkMemo_graph activated checked
   obtain ⟨erased, _⟩ := Depth.Structural.erase_graph circuits graph outside
-  have free := prepared.entry_publicArguments compiled.compiled (claim := ⟨name, wires, output⟩)
+  have free := prepared.entry_publicArguments_valid compiled.valid (claim := ⟨name, wires, output⟩)
     entry (compiled.inlined.valid.2.2 name entry).2 signed rooted erased
-  exact prepared.structural_memo_sound compiled.compiled circuits functions bits valid
+  exact prepared.structural_memo_sound_valid compiled.valid circuits functions bits valid
     (claim := ⟨name, wires, output⟩) entry signed free rooted outside graph (card.trans bound)
     characteristic
 
@@ -988,9 +1087,9 @@ theorem Prepared.depth_checkMemo_sound_bounded (compiled : GenericArtifact speci
   obtain ⟨circuits, measures, functions⟩ := certified
   obtain ⟨graph, card⟩ := Grouping.Plan.checkMemo_graph activated checked
   obtain ⟨erased, _⟩ := Depth.Structural.erase_graph circuits graph outside
-  have free := prepared.entry_publicArguments compiled.compiled (claim := ⟨name, wires, output⟩)
+  have free := prepared.entry_publicArguments_valid compiled.valid (claim := ⟨name, wires, output⟩)
     entry (compiled.inlined.valid.2.2 name entry).2 signed rooted erased
-  exact (prepared.structural_memo_sound_bounded compiled.compiled circuits functions bits valid
+  exact (prepared.structural_memo_sound_bounded_valid compiled.valid circuits functions bits valid
     (claim := ⟨name, wires, output⟩) entry signed free rooted outside graph (card.trans bound)
     characteristic arguments decoded).mono (Nat.mul_le_mul_right _ card)
 
