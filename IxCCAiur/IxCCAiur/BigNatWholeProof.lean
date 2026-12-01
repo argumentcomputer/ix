@@ -17596,7 +17596,10 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                       pure, Except.pure] at hsel
                     simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure] at hsel
                     obtain ⟨rfl, rfl⟩ := hsel
-                    obtain ⟨vq, hm2, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB
+                    have evB' : EvalExprN world dDepth [] ([(qn, .field (n : F))] ++ locals)
+                        (qualifyExprF F (matchE (vE qn) [(.literal 0, tr), (.wildcard, natE (subE (vE qn) (litE 1)))]))
+                        h w0 hm := evB
+                    obtain ⟨vq, hm2, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB'
                     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evQ
                     obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
                     simp only [List.cons_append, List.find?_cons, beq_self_eq_true,
@@ -17634,7 +17637,11 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                       bind, Except.bind, pure, Except.pure] at hsel
                     simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure] at hsel
                     obtain ⟨rfl, rfl⟩ := hsel
-                    obtain ⟨vz, hm2, evZ, hbr⟩ := evalExprN_match_lit_wild_inv evB
+                    have evB' : EvalExprN world dDepth [] ([(qbn, p)] ++ locals)
+                        (qualifyExprF F (matchE (callE "KernelPrim::klimbs_is_zero" [vE qbn])
+                          [(.literal 0, callE "klimbs_to_obj" [callE "KernelPrim::klimbs_dec" [vE qbn]]), (.wildcard, tr)]))
+                        h w0 hm := evB
+                    obtain ⟨vz, hm2, evZ, hbr⟩ := evalExprN_match_lit_wild_inv evB'
                     have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
                     simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
                       Aiur.Generic.Expr.map, List.map] at evZ
@@ -19688,7 +19695,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                             have hv1Ok := hRetImp v1 (evalCall_valOk_b hchk hsz hvsOk hcall1)
                             exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, hbtvr1, ext1.trans hcal.heap_extends⟩)
                           (fun _ ⟨_, _, _, _, hvOk⟩ => BCoerceTargetOk.of_valOk_var hvOk hrepBind)
-                      have henv' := (henv0.extend ext12).cons_fresh hfreshVm hbtvr1
+                      have henv' := (henv0.extend ext12).cons_fresh (x := x) hfreshVm hbtvr1
                       have hjenv' := (hjenv0.extend ext12).cons_unused (wx := w1) hfreshJ
                       have hnz' := hnz.filter_ne x v1
                       have hoffs' := hoffs0.update (x := x) (nx := localName s2b.base.nextLocal) (v := v1)
