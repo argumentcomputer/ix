@@ -150,7 +150,7 @@ theorem exprErasePw_eq_self_of_noBinders {md : Mode} :
     ∀ {e : Expr md}, exprNoBinders e → e.erasePw = e
   | .bvar _, _ => rfl
   | .fvar _ ty, h => by
-    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders h]
+    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders (e := ty) h]
   | .sort _, _ => rfl
   | .const _ _, _ => rfl
   | .app f a, ⟨hf, ha⟩ => by
@@ -163,7 +163,7 @@ theorem exprErasePw_eq_self_of_noBinders {md : Mode} :
       exprErasePw_eq_self_of_noBinders hv, exprErasePw_eq_self_of_noBinders hb]
   | .lit _, _ => rfl
   | .proj _ _ e, h => by
-    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders h]
+    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders (e := e) h]
 
 /-- If `a.erasePw = b.erasePw` and `b` has no binders, then `a = b`. -/
 theorem eq_of_erasePw_eq_of_noBinders {md : Mode} {a b : Expr md}
@@ -177,7 +177,7 @@ theorem eq_of_erasePw_eq_of_noBinders {md : Mode} {a b : Expr md}
     cases b with
     | fvar j t' =>
       simp only [Expr.erasePw, Expr.fvar.injEq] at h
-      rw [h.1, ih hb h.2]
+      rw [h.1, ih (b := t') hb h.2]
     | _ => simp only [Expr.erasePw] at h; exact nomatch h
   | sort u =>
     cases b with
@@ -215,7 +215,7 @@ theorem eq_of_erasePw_eq_of_noBinders {md : Mode} {a b : Expr md}
     cases b with
     | proj s' i' e' =>
       simp only [Expr.erasePw, Expr.proj.injEq] at h
-      rw [h.1, h.2.1, ihe hb h.2.2]
+      rw [h.1, h.2.1, ihe (b := e') hb h.2.2]
     | _ => simp only [Expr.erasePw] at h; exact nomatch h
 
 /-- Pointwise agreement of binder `PropWhen` annotations on two structurally matching
