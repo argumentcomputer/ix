@@ -756,25 +756,25 @@ theorem annot_foldTelescope_inv (isLam : Bool) :
     | false =>
       simp only [foldTelescope, mkTeleBinder] at hann
       cases hann with
-      | forallE hdom hbody =>
+      | forallE (pw := pw) hdom hbody =>
         have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
         rw [hdEq] at hbody ⊢
         rw [hopen] at hbody
         obtain ⟨pairs, hmap, hout⟩ :=
           annot_foldTelescope_inv false rest (idx + 1) body _ hok.2 hbody
-        refine ⟨(dom, _) :: pairs, by simp [hmap], ?_⟩
+        refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
         rw [hout]
         rfl
     | true =>
       simp only [foldTelescope, mkTeleBinder] at hann
       cases hann with
-      | lam hdom hbody =>
+      | lam (pw := pw) hdom hbody =>
         have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
         rw [hdEq] at hbody ⊢
         rw [hopen] at hbody
         obtain ⟨pairs, hmap, hout⟩ :=
           annot_foldTelescope_inv true rest (idx + 1) body _ hok.2 hbody
-        refine ⟨(dom, _) :: pairs, by simp [hmap], ?_⟩
+        refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
         rw [hout]
         rfl
 
@@ -1194,7 +1194,6 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
             simp only [Bool.false_or, hpw.1.1, ↓reduceIte, abstract1FO_eq] at h
             obtain rfl := SilentM.ok.inj h
             rw [abstract1_instantiate1_fvar depth ty body 0 hlbb.2 hfr.2]
-            cases mb; rfl
     | lam ty body mb =>
       simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
@@ -1233,7 +1232,6 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
             simp only [Bool.false_or, hpw.1.1, ↓reduceIte, abstract1FO_eq] at h
             obtain rfl := SilentM.ok.inj h
             rw [abstract1_instantiate1_fvar depth ty body 0 hlbb.2 hfr.2]
-            cases mb; rfl
 
 theorem fvarRange_eq_zero_of_hasFvar_false {e : KExpr} (h : e.hasFvar = false) :
     e.fvarRange = 0 := by
@@ -1301,7 +1299,7 @@ theorem proofTyAnnotEq_of_pwWritten {ctx : FinalEnv .anon} {env : Env .anon}
     rw [looseBVarsBounded_instLevels]
     exact hwfC.2.2.2.1
   exact annotateFinal_eq_self_of_pwWritten claimKernelFuel 0 _ tyA hpw hlbb
-    (by rw [fvarRange_eq_zero_of_hasFvar_false hfv]; exact Nat.le_refl 0) hann
+    (Nat.le_of_eq (fvarRange_eq_zero_of_hasFvar_false hfv)) hann
 
 private theorem proofEvidenceConstVal?_inv {o : Option (ConstantInfo .anon)} {cv : ConstantVal .anon}
     (h : proofEvidenceConstVal? o = some cv) :
@@ -1722,8 +1720,8 @@ theorem primEqnEnv_of_verifyBindingCircuit (V : Type w) [SetTheory V]
     have hrun := ‹runCertifiedKernelTrie _ _ _ = some _›
     have hchk := ‹checkRoleEquationsPure _ _ _ = true›
     obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm⟩ := runCertifiedKernelTrie_facts_prod V hrun
-    obtain ⟨hstr, hall, hbr, hside⟩ := hOk _ _ _ hfa hfind hwf
-    exact ⟨_, _, _, hfa, hm,
+    obtain ⟨hstr, hall, hbr, hside⟩ := hOk ‹WRoleTable› _ _ hfa hfind hwf
+    exact ⟨‹WRoleTable›, _, _, hfa, hm,
       primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk⟩
 
 /-! ## Section 7: Axiom Audit Fences -/
