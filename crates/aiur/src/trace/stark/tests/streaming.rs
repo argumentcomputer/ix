@@ -626,7 +626,7 @@ fn incremental_gpu_population_preserves_proofs_and_reports_placement() {
 fn prove_scheduled(
   backend: &Backend<'_, '_, PrimeField>,
   record: &Execution<PrimeField>,
-  layout: &super::super::streaming::BatchLayout,
+  layout: &BatchLayout,
   retention: Retention,
   pipeline: bool,
 ) -> (Vec<u8>, super::super::streaming::PopulationReport) {
