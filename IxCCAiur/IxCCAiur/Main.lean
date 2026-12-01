@@ -250,14 +250,14 @@ def writeDemandAdvice (path : String) (front : Driver.Front) (firWork : Fir.Prog
   | .ok (some j) =>
     let demandPath := s!"{path}.demand.json"
     IO.FS.writeFile demandPath (j.pretty ++ "\n")
-    let probes := match j.getObjValD "probes" with
+    let probes : List Lean.Json := match j.getObjValD "probes" with
       | .arr ps => ps.toList
       | _ => []
-    let summary := probes.map fun p =>
+    let summary : List String := probes.map fun (p : Lean.Json) =>
       let role := (p.getObjValAs? String "role").toOption.getD "?"
       let status := (p.getObjValAs? String "status").toOption.getD "?"
-      let fns := match p.getObjValD "instances" with
-        | .arr is => is.toList.filterMap fun i =>
+      let fns : List String := match p.getObjValD "instances" with
+        | .arr is => is.toList.filterMap fun (i : Lean.Json) =>
           if (i.getObjValAs? Bool "usable").toOption.getD false then
             (i.getObjValAs? String "function").toOption
           else none
