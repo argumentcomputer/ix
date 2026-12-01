@@ -22,6 +22,7 @@ import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.SplitFastpath
 import IxCCAiur.PolyFunSpecialize
+import IxCCAiur.FirPassCompose
 import IxCCAiur.PtrEqReflect
 import IxCCAiur.IxVM.Soundness
 
@@ -1954,6 +1955,31 @@ info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize' depends on
 info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize_export' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms PolyFunSpecialize.evalCall_polyFunSpecialize_export
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChain
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_lit' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChain_lit
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_of_clock' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChain_of_clock
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.firChain_of_runs' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.firChain_of_runs
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_backward_sound_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.typed_backward_sound_firChain
 
 /--
 info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_info_words_sound' depends on axioms: [propext, Classical.choice, Quot.sound]

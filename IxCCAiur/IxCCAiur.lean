@@ -30,6 +30,7 @@ import IxCCAiur.Blake3Spec
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.InlineFuseProof
 import IxCCAiur.TypedBackward
+import IxCCAiur.FirPassCompose
 import IxCCAiur.TypedClaim
 import IxCCAiur.PolySpec
 import IxCCAiur.TypedClaimExt
