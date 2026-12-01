@@ -70,7 +70,7 @@ open SetTheory
 /-! ## Synthetic addresses and keys -/
 
 /-- Build a canonical 32-byte synthetic address tagged by `(tag, idx)`. -/
-def synthAddr (tag idx : UInt8) : Ix.Kernel.Address :=
+def synthAddr (tag idx : UInt8) : Address :=
   ⟨ByteArray.mk (#[tag, idx] ++ Array.replicate 30 0)⟩
 
 /-- Helper constant key in `.anon` mode (disjoint from all role keys). -/
@@ -300,7 +300,8 @@ def NativeSpec.rhss (s : NativeSpec) : List KExpr :=
 def NativeSpec.toDecl (s : NativeSpec) : Declaration .anon :=
   let rP := s.nP + 1 + s.ctors.length
   let rawRules : List (RecRule .anon) :=
-    (s.ctors.zip s.rhss).map fun (c, rhs) => { ctor := c.1.name, nfields := c.2, rhs := rhs }
+    (s.ctors.zip s.rhss).map fun (c, rhs) =>
+      { ctor := c.1.name, nfields := c.2, ctorParams := 0, fire := .inert, rhs := rhs }
   let block : List (ConstantInfo .anon) :=
     .indInfo s.cvT {} ::
     s.ctors.map (fun c => .ctorInfo c.1 s.nP c.2) ++
@@ -2766,12 +2767,12 @@ def eqnsCertsOf : Role → List (Option KKey)
   | r => (eqnsOfRole r).map fun _ => none
 
 /-- Extract the underlying 32-byte address of a helper key. -/
-def helperKeyAddr : KKey → Ix.Kernel.Address
+def helperKeyAddr : KKey → Address
   | .id a => a
   | _ => synthAddr 0xFF 0xFF
 
 /-- Build the `RoleTable` evidence array for role `r`. -/
-def synthRoleTableEvidenceFor (r : Role) : Option (Role × Array (Evidence Ix.Kernel.Address)) :=
+def synthRoleTableEvidenceFor (r : Role) : Option (Role × Array (Evidence Address)) :=
   match r.spec (md := .anon) with
   | .ops _ eqs =>
     some (r, (eqs.zipIdx.map fun (e, i) =>
