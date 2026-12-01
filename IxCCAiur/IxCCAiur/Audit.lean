@@ -1567,12 +1567,12 @@ info: 'IxCC.AiurBackend.TypedClaim.shapeSound_of_inferCheckedShapes' depends on 
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.shapeSound_of_inferCheckedShapes
 
 /--
-info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.TypedClaim.result_fieldNat' depends on axioms: [propext, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_fieldNat
 
 /--
-info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.TypedClaim.result_typed_enum' depends on axioms: [propext, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedClaim.result_typed_enum
 
