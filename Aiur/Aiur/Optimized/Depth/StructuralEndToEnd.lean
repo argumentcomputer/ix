@@ -110,6 +110,7 @@ theorem rank_of_no_cycle {edge : V → V → Prop} {rows : Finset V}
   have hpos : 0 < (desc u).card := Finset.card_pos.mpr ⟨u, huDesc⟩
   have hle : (desc v).card ≤ (desc u).card - 1 := by
     simpa [Finset.card_erase_of_mem huDesc] using Finset.card_le_card hsub
+  dsimp only
   omega
 
 /-- No cycle when every edge lowers the rank, or keeps it between two nodes of one kind, where
