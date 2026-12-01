@@ -2304,7 +2304,7 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=be4de676682b74def605b781a22f198cc97d02af#be4de676682b74def605b781a22f198cc97d02af"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=5b8a6a6048979594e6196bd6e9326f675837ccf4#5b8a6a6048979594e6196bd6e9326f675837ccf4"
 dependencies = [
  "bincode",
  "blake3",
@@ -4050,6 +4050,7 @@ dependencies = [
  "multi-stark",
  "p3-fri",
  "p3-merkle-tree",
+ "rayon",
  "serde",
  "stark-key",
  "stark-verifier",

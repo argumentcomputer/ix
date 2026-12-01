@@ -13,13 +13,14 @@ ix-proof-compression = { path = "../proof-compression", default-features = false
 multi-stark = { workspace = true }
 p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-merkle-tree = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
+rayon = { workspace = true, optional = true }
 serde = { workspace = true }
 stark-key = { workspace = true }
 stark-verifier = { workspace = true }
 
 [features]
 default = []
-parallel = ["aiur/parallel", "ix-proof-compression/parallel", "multi-stark/parallel"]
+parallel = ["dep:rayon", "aiur/parallel", "ix-proof-compression/parallel", "multi-stark/parallel"]
 cuda = ["aiur/cuda", "ix-proof-compression/cuda", "multi-stark/cuda"]
 
 [lints]

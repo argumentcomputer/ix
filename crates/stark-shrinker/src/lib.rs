@@ -45,12 +45,14 @@ pub use envelope::{
   COMPACT_PARAMS, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN, is_shrunk,
 };
 pub use plonkish::{
-  CircuitStatistics, HopStatistics, MAX_PLONKISH_HOPS, OuterFriParams,
-  PLONKISH_ENVELOPE_VERSION, PLONKISH_HEADER_LEN, PlonkishCircuitVerifier,
-  PlonkishEnvelope, PlonkishHeader, PlonkishOptions, PlonkishShrinkOutput,
-  PlonkishVerifyReport, decode_single_claim_bytes,
-  derive_fixed_root_hop_statistics, hash_publics, peek_plonkish_header,
-  prove_plonkish_circuit, shrink_fixed_root, shrink_fixed_root_1hop,
+  CircuitStatistics, EP1_CACHE_DIR_ENV, HopStatistics, MAX_PLONKISH_HOPS,
+  OuterFriParams, PLONKISH_ENVELOPE_VERSION, PLONKISH_HEADER_LEN,
+  PlonkishCircuitVerifier, PlonkishEnvelope, PlonkishHeader, PlonkishOptions,
+  PlonkishShrinkOutput, PlonkishVerifyReport, decode_single_claim_bytes,
+  derive_circuit_hop_statistics_with_cache, derive_fixed_root_hop_statistics,
+  derive_fixed_root_hop_statistics_with_cache, hash_publics,
+  peek_plonkish_header, prove_plonkish_circuit, shrink_fixed_root,
+  shrink_fixed_root_1hop, shrink_fixed_root_with_cache,
   shrink_single_batch_1hop, shrink_single_batch_2hop,
 };
 

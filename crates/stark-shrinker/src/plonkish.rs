@@ -30,7 +30,9 @@ use ix_proof_compression::{
 };
 use multi_stark::{
   batch::BatchProof,
-  config::ProofConfig,
+  cache::{CacheableProofConfig, ProverKeyCache},
+  config::{PcsData, ProofConfig},
+  expr::{Expr, RowOffset, Source},
   lookup::{MAX_LOOKUP_GROUP, logup_max_degree, stage2_width},
   p3_adapter::{
     domain_blake3::Blake3Domain, fri_batching::FriBatching,
@@ -53,7 +55,7 @@ use stark_key::security::{
   check_shard_htensor_cap, min_zk_log_degree_for_arity,
   proved_htensor_cap_for_profile,
 };
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 /// Plonkish `IXSTARK6\0` envelope schema version (`v2` distinguishes Plonkish
 /// compact envelopes from `v1` Aiur `.ixa` envelopes).
@@ -69,6 +71,203 @@ const PLONKISH_VK_CONTEXT: &str = "ix/stark-shrinker/plonkish/v2/vk";
 
 /// Namespace byte for Plonkish-to-multi-stark lowering (matches `FRI_NAMESPACE`).
 const PLONKISH_NAMESPACE: u8 = 107;
+
+/// Environment variable enabling persistent disk-backed [`ProverKeyCache`]
+/// reuse for Endpoint 1 Plonkish STARK setup across all recursive hops.
+///
+/// When unset or empty, Endpoint 1 falls back to `MULTI_STARK_PREPROC_CACHE_DIR`
+/// if set; explicit `cache_dir: Some(path)` arguments take precedence over both.
+pub const EP1_CACHE_DIR_ENV: &str = "IX_EP1_CACHE_DIR";
+
+/// Domain separation context for Endpoint 1 caller-keyed prover-key cache entries.
+const EP1_CACHE_KEY_CONTEXT: &str = "ix/stark-shrinker/ep1-prover-key-cache/v1";
+
+fn resolve_ep1_cache(explicit: Option<&Path>) -> Option<ProverKeyCache> {
+  if let Some(dir) = explicit {
+    return Some(ProverKeyCache::new(dir));
+  }
+  if let Some(val) = std::env::var_os(EP1_CACHE_DIR_ENV)
+    && !val.is_empty()
+  {
+    return Some(ProverKeyCache::new(val));
+  }
+  ProverKeyCache::from_env()
+}
+
+fn hash_outer_fri_params(hasher: &mut blake3::Hasher, params: OuterFriParams) {
+  for value in [
+    params.log_blowup,
+    params.num_queries,
+    params.commit_proof_of_work_bits,
+    params.query_proof_of_work_bits,
+    params.cap_height,
+    params.max_log_arity,
+    params.log_final_poly_len,
+  ] {
+    hasher.update(&(value as u64).to_le_bytes());
+  }
+}
+
+fn hash_expr_for_cache_key(hasher: &mut blake3::Hasher, expr: &Expr<Val>) {
+  match expr {
+    Expr::Const(v) => {
+      hasher.update(&[0u8]);
+      hasher.update(&v.as_canonical_u64().to_le_bytes());
+    },
+    Expr::Var(col) => {
+      let src = match col.source {
+        Source::Preprocessed => 0u8,
+        Source::Main => 1u8,
+        Source::Stage2 => 2u8,
+      };
+      let off = match col.offset {
+        RowOffset::Current => 0u8,
+        RowOffset::Next => 1u8,
+      };
+      hasher.update(&[1u8, src, off]);
+      hasher.update(&col.index.to_le_bytes());
+    },
+    Expr::Public(i) => {
+      hasher.update(&[2u8]);
+      hasher.update(&i.to_le_bytes());
+    },
+    Expr::IsFirstRow => {
+      hasher.update(&[3u8]);
+    },
+    Expr::IsLastRow => {
+      hasher.update(&[4u8]);
+    },
+    Expr::IsTransition => {
+      hasher.update(&[5u8]);
+    },
+    Expr::Add(a, b) => {
+      hasher.update(&[6u8]);
+      hash_expr_for_cache_key(hasher, a);
+      hash_expr_for_cache_key(hasher, b);
+    },
+    Expr::Sub(a, b) => {
+      hasher.update(&[7u8]);
+      hash_expr_for_cache_key(hasher, a);
+      hash_expr_for_cache_key(hasher, b);
+    },
+    Expr::Mul(a, b) => {
+      hasher.update(&[8u8]);
+      hash_expr_for_cache_key(hasher, a);
+      hash_expr_for_cache_key(hasher, b);
+    },
+    Expr::Neg(a) => {
+      hasher.update(&[9u8]);
+      hash_expr_for_cache_key(hasher, a);
+    },
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_hop_caller_key(
+  root_identity: &[u8; 32],
+  prev_hop: Option<(&[u8; 32], Option<&[[u8; 32]]>)>,
+  hop: u8,
+  is_final: bool,
+  mode: ShrinkMode,
+  hop_params: OuterFriParams,
+  outer_params: OuterFriParams,
+  options: PlonkishOptions,
+  schema: &ClaimSchema,
+  definitions: &[CircuitInputs<Val>],
+) -> Option<[u8; 32]> {
+  if definitions.iter().any(|d| !d.ext_constraints.is_empty()) {
+    return None;
+  }
+  let mut hasher = blake3::Hasher::new_derive_key(EP1_CACHE_KEY_CONTEXT);
+  hasher.update(root_identity);
+  match prev_hop {
+    None => {
+      hasher.update(&[0u8]);
+    },
+    Some((vk, roots)) => {
+      hasher.update(&[1u8]);
+      hasher.update(vk);
+      match roots {
+        None => {
+          hasher.update(&[0u8]);
+        },
+        Some(rs) => {
+          hasher.update(&[1u8]);
+          hasher.update(&(rs.len() as u64).to_le_bytes());
+          for r in rs {
+            hasher.update(r);
+          }
+        },
+      }
+    },
+  }
+  hasher.update(&[hop, u8::from(is_final), mode.tag(), PLONKISH_NAMESPACE]);
+  hash_outer_fri_params(&mut hasher, hop_params);
+  hash_outer_fri_params(&mut hasher, outer_params);
+  hasher.update(&(options.max_trace_height as u64).to_le_bytes());
+  hasher.update(&[
+    u8::from(options.compact_blake3),
+    u8::from(options.blake3_air),
+    u8::from(options.merge_tables),
+    u8::from(options.merge_blake3_and_tables),
+    u8::from(options.align_heights_to_fri_arity),
+    u8::from(options.cap_comp_to_b3_height),
+    u8::from(options.pack_single_circuit),
+    u8::from(options.retune_lookup_groups),
+    u8::from(options.compact_encoding),
+  ]);
+  schema.hash_into(&mut hasher);
+  hasher.update(&(definitions.len() as u64).to_le_bytes());
+  for d in definitions {
+    hasher.update(&(d.main_width as u64).to_le_bytes());
+    hasher.update(&(d.lookup_group_size as u64).to_le_bytes());
+    match &d.preprocessed {
+      None => {
+        hasher.update(&[0u8]);
+      },
+      Some(p) => {
+        hasher.update(&[1u8]);
+        hasher.update(&(p.height() as u64).to_le_bytes());
+        hasher.update(&(p.width() as u64).to_le_bytes());
+      },
+    }
+    hasher.update(&(d.constraints.len() as u64).to_le_bytes());
+    for c in &d.constraints {
+      hash_expr_for_cache_key(&mut hasher, c);
+    }
+    hasher.update(&(d.lookups.len() as u64).to_le_bytes());
+    for l in &d.lookups {
+      hash_expr_for_cache_key(&mut hasher, &l.multiplicity);
+      hasher.update(&(l.args.len() as u64).to_le_bytes());
+      for a in &l.args {
+        hash_expr_for_cache_key(&mut hasher, a);
+      }
+    }
+  }
+  Some(*hasher.finalize().as_bytes())
+}
+
+fn build_system_without_preprocessed<SC: CacheableProofConfig>(
+  config: SC,
+  definitions: Vec<CircuitInputs<Val>>,
+  cache: Option<&ProverKeyCache>,
+  caller_key: Option<&[u8]>,
+) -> (System<SC>, ProverKey<SC>)
+where
+  PcsData<SC>: 'static,
+{
+  match (cache, caller_key) {
+    (Some(cache), Some(key)) => {
+      let (sys, pk, _outcome) =
+        cache.get_or_build_without_preprocessed(config, key, || definitions);
+      (sys, pk)
+    },
+    (Some(cache), None) => {
+      cache.new_system_without_preprocessed(config, definitions)
+    },
+    (None, _) => System::new_without_preprocessed(config, definitions),
+  }
+}
 
 /// Fixed binary header size for `IXSTARK6\0` v2 (Plonkish) envelopes.
 pub const PLONKISH_HEADER_LEN: usize = 9 // magic
@@ -1318,7 +1517,10 @@ fn prove_intermediate_hop(
   options: PlonkishOptions,
   hop: u8,
   device: Option<i32>,
-) -> Result<(Circuit<Val>, Assignment<Val>), String> {
+  cache: Option<&ProverKeyCache>,
+  caller_key: Option<&[u8]>,
+) -> Result<(Circuit<Val>, Assignment<Val>, [u8; 32], Option<Vec<[u8; 32]>>), String>
+{
   hop_params.check_for_mode(ShrinkMode::Stark128, device)?;
   let claims = schema.materialize(expected_publics)?;
   let config = GoldilocksBlake3V6Config::with_device(
@@ -1327,7 +1529,8 @@ fn prove_intermediate_hop(
     FriBatching::Tensor,
     device,
   );
-  let (sys, key) = System::new_without_preprocessed(config, definitions);
+  let (sys, key) =
+    build_system_without_preprocessed(config, definitions, cache, caller_key);
   let stage1 = if let Some(layout) = merged
     && layout.is_merged()
   {
@@ -1369,6 +1572,9 @@ fn prove_intermediate_hop(
     .verify_multiple_claims(&refs, &proof)
     .map_err(|e| format!("hop {hop} self-verify failed: {e:?}"))?;
 
+  let sys_vk_digest = sys.vk_digest;
+  let sys_prep_roots =
+    sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
   let hop_vk = VerifierKey::new(sys);
   let (plan, stmt_schema, profile) = next_hop_verifier_plan(&hop_vk, schema)?;
   if proof.active != profile.active || proof.log_degrees != profile.log_degrees
@@ -1399,7 +1605,7 @@ fn prove_intermediate_hop(
       hop + 1
     ));
   }
-  Ok((next_circuit, next_assignment))
+  Ok((next_circuit, next_assignment, sys_vk_digest, sys_prep_roots))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1793,6 +1999,8 @@ impl OuterSystem {
     params: OuterFriParams,
     device: Option<i32>,
     keep_prover_key: bool,
+    cache: Option<&ProverKeyCache>,
+    caller_key: Option<&[u8]>,
   ) -> Result<(Self, [u8; 32], Option<Vec<[u8; 32]>>, u16, u16), String> {
     params.check_for_mode(mode, device)?;
     match mode {
@@ -1803,8 +2011,12 @@ impl OuterSystem {
           FriBatching::Tensor,
           device,
         );
-        let (system, key) =
-          System::new_without_preprocessed(config, definitions);
+        let (system, key) = build_system_without_preprocessed(
+          config,
+          definitions,
+          cache,
+          caller_key,
+        );
         debug_assert_eq!(
           system.vk_digest,
           compute_vk_digest::<Val, ExtVal3>(&system.circuits)
@@ -1827,8 +2039,12 @@ impl OuterSystem {
           ZK_RANDOMIZER_WIDTH,
           device,
         );
-        let (system, key) =
-          System::new_without_preprocessed(config, definitions);
+        let (system, key) = build_system_without_preprocessed(
+          config,
+          definitions,
+          cache,
+          caller_key,
+        );
         debug_assert_eq!(
           system.vk_digest,
           compute_vk_digest_with_domain::<Val, ExtVal3>(
@@ -2081,6 +2297,8 @@ fn prove_lowered_plonkish(
   options: PlonkishOptions,
   hops: u8,
   device: Option<i32>,
+  cache: Option<&ProverKeyCache>,
+  caller_key: Option<&[u8]>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let trace_dimensions: Vec<(usize, usize)> = definitions
     .iter()
@@ -2088,8 +2306,15 @@ fn prove_lowered_plonkish(
     .collect();
   let publics = assignment.public_values().to_vec();
   let claims = schema.materialize(&publics)?;
-  let (mut outer, sys_vk_digest, prep_roots, rw, mld) =
-    OuterSystem::build(definitions, mode, params, device, true)?;
+  let (mut outer, sys_vk_digest, prep_roots, rw, mld) = OuterSystem::build(
+    definitions,
+    mode,
+    params,
+    device,
+    true,
+    cache,
+    caller_key,
+  )?;
   let vk_digest = compute_plonkish_vk_digest(
     mode,
     params,
@@ -2179,6 +2404,7 @@ pub fn prove_plonkish_circuit(
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let start = Instant::now();
+  let cache = resolve_ep1_cache(None);
   let (compiled, definitions, schema, merged) =
     lower_circuit_for_mode(circuit, options, mode, params)?;
   prove_lowered_plonkish(
@@ -2195,6 +2421,8 @@ pub fn prove_plonkish_circuit(
     options,
     hops,
     device,
+    cache.as_ref(),
+    None,
   )
 }
 
@@ -2217,9 +2445,18 @@ impl PlonkishCircuitVerifier {
     params: OuterFriParams,
     options: PlonkishOptions,
     hops: u8,
+    cache: Option<&ProverKeyCache>,
+    caller_key: Option<&[u8]>,
   ) -> Result<Self, String> {
-    let (outer, sys_vk_digest, prep_roots, rw, mld) =
-      OuterSystem::build(definitions, mode, params, None, false)?;
+    let (outer, sys_vk_digest, prep_roots, rw, mld) = OuterSystem::build(
+      definitions,
+      mode,
+      params,
+      None,
+      false,
+      cache,
+      caller_key,
+    )?;
     let vk_digest = compute_plonkish_vk_digest(
       mode,
       params,
@@ -2251,9 +2488,19 @@ impl PlonkishCircuitVerifier {
     options: PlonkishOptions,
     hops: u8,
   ) -> Result<Self, String> {
+    let cache = resolve_ep1_cache(None);
     let (_compiled, definitions, schema, _merged) =
       lower_circuit_for_mode(circuit, options, mode, params)?;
-    Self::from_lowered(definitions, schema, mode, params, options, hops)
+    Self::from_lowered(
+      definitions,
+      schema,
+      mode,
+      params,
+      options,
+      hops,
+      cache.as_ref(),
+      None,
+    )
   }
 
   /// Derive an independent Plonkish verifier for a normalized `FixedRoot`
@@ -2270,6 +2517,25 @@ impl PlonkishCircuitVerifier {
     params: OuterFriParams,
     options: PlonkishOptions,
   ) -> Result<Self, String> {
+    Self::derive_fixed_root_with_cache(
+      inner_key, layout, mode, params, options, None,
+    )
+  }
+
+  /// Like [`Self::derive_fixed_root`], with an optional persistent
+  /// [`ProverKeyCache`] directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`]
+  /// and `MULTI_STARK_PREPROC_CACHE_DIR`).
+  pub fn derive_fixed_root_with_cache(
+    inner_key: &AiurVerifyingKey,
+    layout: &FixedRoot,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    options: PlonkishOptions,
+    cache_dir: Option<&Path>,
+  ) -> Result<Self, String> {
+    let cache = resolve_ep1_cache(cache_dir);
+    let root_id = layout.identity(inner_key);
+    let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
     let mut circuit = if options.blake3_air {
       layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
     } else {
@@ -2282,6 +2548,20 @@ impl PlonkishCircuitVerifier {
           drop(compiled);
           drop(merged);
           check_endpoint1_outer_layout(&definitions, params)?;
+          let caller_key = cache.as_ref().and_then(|_| {
+            compute_hop_caller_key(
+              &root_id,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              true,
+              mode,
+              params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          });
           return Self::from_lowered(
             definitions,
             schema,
@@ -2289,6 +2569,8 @@ impl PlonkishCircuitVerifier {
             params,
             options,
             hop,
+            cache.as_ref(),
+            caller_key.as_ref().map(<[u8; 32]>::as_slice),
           );
         },
         HopLowering::Intermediate {
@@ -2300,17 +2582,39 @@ impl PlonkishCircuitVerifier {
         } => {
           drop(compiled);
           hop_params.check_for_mode(ShrinkMode::Stark128, None)?;
+          let caller_key = cache.as_ref().and_then(|_| {
+            compute_hop_caller_key(
+              &root_id,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              false,
+              ShrinkMode::Stark128,
+              hop_params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          });
           let config = GoldilocksBlake3V6Config::with_device(
             hop_params.commitment(),
             hop_params.fri(),
             FriBatching::Tensor,
             None,
           );
-          let (sys, key) =
-            System::new_without_preprocessed(config, definitions);
+          let (sys, key) = build_system_without_preprocessed(
+            config,
+            definitions,
+            cache.as_ref(),
+            caller_key.as_ref().map(<[u8; 32]>::as_slice),
+          );
           drop(key);
           #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
+          prev_hop = Some((
+            sys.vk_digest,
+            sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec()),
+          ));
           let hop_vk = VerifierKey::new(sys);
           let (plan, stmt_schema, _profile) =
             next_hop_verifier_plan(&hop_vk, &schema)?;
@@ -2589,12 +2893,51 @@ pub fn derive_fixed_root_hop_statistics(
   params: OuterFriParams,
   options: PlonkishOptions,
 ) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
-  let mut circuit = if options.blake3_air {
+  derive_fixed_root_hop_statistics_with_cache(
+    inner_key, layout, mode, params, options, None,
+  )
+}
+
+/// Like [`derive_fixed_root_hop_statistics`], with an optional persistent
+/// [`ProverKeyCache`] directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`]
+/// and `MULTI_STARK_PREPROC_CACHE_DIR`).
+pub fn derive_fixed_root_hop_statistics_with_cache(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  cache_dir: Option<&Path>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  let circuit = if options.blake3_air {
     layout.circuit_with_blake3_air(inner_key, VerifierLimits::default())
   } else {
     layout.circuit(inner_key, VerifierLimits::default())
   }
   .map_err(|e| format!("fixed root verifier circuit failed: {e}"))?;
+  derive_circuit_hop_statistics_with_cache(
+    circuit,
+    mode,
+    params,
+    options,
+    Some(layout.identity(inner_key)),
+    cache_dir,
+  )
+}
+
+/// Derive per-hop circuit statistics for an arbitrary Hop-1 verifier
+/// [`Circuit<Val>`] using the same deterministic Endpoint 1 hop planner,
+/// optionally backed by [`ProverKeyCache`].
+pub fn derive_circuit_hop_statistics_with_cache(
+  mut circuit: Circuit<Val>,
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  root_identity: Option<[u8; 32]>,
+  cache_dir: Option<&Path>,
+) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
+  let cache = resolve_ep1_cache(cache_dir);
+  let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
   let mut stats = Vec::new();
   for hop in 1..=MAX_PLONKISH_HOPS {
     match plan_hop_lowering(circuit, options, mode, params, hop)? {
@@ -2602,6 +2945,22 @@ pub fn derive_fixed_root_hop_statistics(
         drop(compiled);
         drop(merged);
         check_endpoint1_outer_layout(&definitions, params)?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          root_identity.as_ref().and_then(|rid| {
+            compute_hop_caller_key(
+              rid,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              true,
+              mode,
+              params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          })
+        });
         let verifier = PlonkishCircuitVerifier::from_lowered(
           definitions,
           schema,
@@ -2609,6 +2968,8 @@ pub fn derive_fixed_root_hop_statistics(
           params,
           options,
           hop,
+          cache.as_ref(),
+          caller_key.as_ref().map(<[u8; 32]>::as_slice),
         )?;
         stats.push(verifier.outer_statistics());
         return Ok((stats, verifier));
@@ -2622,16 +2983,41 @@ pub fn derive_fixed_root_hop_statistics(
       } => {
         drop(compiled);
         hop_params.check_for_mode(ShrinkMode::Stark128, None)?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          root_identity.as_ref().and_then(|rid| {
+            compute_hop_caller_key(
+              rid,
+              prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+              hop,
+              false,
+              ShrinkMode::Stark128,
+              hop_params,
+              params,
+              options,
+              &schema,
+              &definitions,
+            )
+          })
+        });
         let config = GoldilocksBlake3V6Config::with_device(
           hop_params.commitment(),
           hop_params.fri(),
           FriBatching::Tensor,
           None,
         );
-        let (sys, key) = System::new_without_preprocessed(config, definitions);
+        let (sys, key) = build_system_without_preprocessed(
+          config,
+          definitions,
+          cache.as_ref(),
+          caller_key.as_ref().map(<[u8; 32]>::as_slice),
+        );
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
+        prev_hop = Some((
+          sys.vk_digest,
+          sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec()),
+        ));
         stats.push(HopStatistics::from_system(
           hop,
           false,
@@ -2678,7 +3064,37 @@ pub fn shrink_fixed_root(
   options: PlonkishOptions,
   device: Option<i32>,
 ) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
+  shrink_fixed_root_with_cache(
+    inner_key,
+    layout,
+    inner_proof,
+    expected_claim,
+    mode,
+    params,
+    options,
+    device,
+    None,
+  )
+}
+
+/// Like [`shrink_fixed_root`], with an optional persistent [`ProverKeyCache`]
+/// directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`] and
+/// `MULTI_STARK_PREPROC_CACHE_DIR`) so warm runs reuse committed preprocessed
+/// LDEs and Merkle trees across every recursive hop.
+#[allow(clippy::too_many_arguments)]
+pub fn shrink_fixed_root_with_cache(
+  inner_key: &AiurVerifyingKey,
+  layout: &FixedRoot,
+  inner_proof: &AiurBatchProof,
+  expected_claim: &[Val],
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  options: PlonkishOptions,
+  device: Option<i32>,
+  cache_dir: Option<&Path>,
+) -> Result<(PlonkishShrinkOutput, PlonkishCircuitVerifier), String> {
   let start = Instant::now();
+  let cache = resolve_ep1_cache(cache_dir);
   let prepared = if options.blake3_air {
     layout.prepare_with_blake3_air(
       inner_key,
@@ -2698,11 +3114,26 @@ pub fn shrink_fixed_root(
   let (mut circuit, mut assignment) = prepared.into_parts();
   let inner_vk_digest = layout.identity(inner_key);
   let claim_digest = hash_publics(expected_claim);
+  let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
 
   for hop in 1..=MAX_PLONKISH_HOPS {
     match plan_hop_lowering(circuit, options, mode, params, hop)? {
       HopLowering::Final { compiled, definitions, schema, merged } => {
         check_endpoint1_outer_layout(&definitions, params)?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          compute_hop_caller_key(
+            &inner_vk_digest,
+            prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+            hop,
+            true,
+            mode,
+            params,
+            params,
+            options,
+            &schema,
+            &definitions,
+          )
+        });
         return prove_lowered_plonkish(
           start,
           compiled,
@@ -2717,6 +3148,8 @@ pub fn shrink_fixed_root(
           options,
           hop,
           device,
+          cache.as_ref(),
+          caller_key.as_ref().map(<[u8; 32]>::as_slice),
         );
       },
       HopLowering::Intermediate {
@@ -2726,18 +3159,36 @@ pub fn shrink_fixed_root(
         merged,
         hop_params,
       } => {
-        let (next_circuit, next_assignment) = prove_intermediate_hop(
-          compiled,
-          definitions,
-          &schema,
-          merged.as_ref(),
-          assignment,
-          expected_claim,
-          hop_params,
-          options,
-          hop,
-          device,
-        )?;
+        let caller_key = cache.as_ref().and_then(|_| {
+          compute_hop_caller_key(
+            &inner_vk_digest,
+            prev_hop.as_ref().map(|(vk, rs)| (vk, rs.as_deref())),
+            hop,
+            false,
+            ShrinkMode::Stark128,
+            hop_params,
+            params,
+            options,
+            &schema,
+            &definitions,
+          )
+        });
+        let (next_circuit, next_assignment, sys_vk_digest, sys_prep_roots) =
+          prove_intermediate_hop(
+            compiled,
+            definitions,
+            &schema,
+            merged.as_ref(),
+            assignment,
+            expected_claim,
+            hop_params,
+            options,
+            hop,
+            device,
+            cache.as_ref(),
+            caller_key.as_ref().map(<[u8; 32]>::as_slice),
+          )?;
+        prev_hop = Some((sys_vk_digest, sys_prep_roots));
         circuit = next_circuit;
         assignment = next_assignment;
       },
@@ -2898,13 +3349,15 @@ pub fn shrink_single_batch_2hop(
     hop1_params,
   )?;
   let claims1 = claim_schema1.materialize(&publics1)?;
+  let cache = resolve_ep1_cache(None);
   let config1 = GoldilocksBlake3V6Config::with_device(
     hop1_params.commitment(),
     hop1_params.fri(),
     FriBatching::Tensor,
     device,
   );
-  let (sys1, key1) = System::new_without_preprocessed(config1, defs1);
+  let (sys1, key1) =
+    build_system_without_preprocessed(config1, defs1, cache.as_ref(), None);
   let stage1 = if let Some(layout) = merged1.as_ref()
     && layout.is_merged()
   {
@@ -4862,5 +5315,161 @@ mod tests {
         to_kib(rep.envelope_bytes),
       );
     }
+  }
+
+  #[test]
+  fn plonkish_fixed_root_blake3_air_prover_key_cache_cold_warm_roundtrip() {
+    #[cfg(feature = "cuda")]
+    let _gpu_guard = gpu_test_guard();
+    let (inner_vk, fixed, inner_proof, expected) = build_fixed_root_fixture();
+
+    let outer_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 75,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    };
+    let air_opts = PlonkishOptions::blake3_air();
+    let inner_id = fixed.identity(&inner_vk);
+    let claim_digest = hash_publics(&expected);
+
+    let cache_root = std::env::temp_dir().join(format!(
+      "ix-ep1-prover-key-cache-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos(),
+    ));
+    let _ = std::fs::remove_dir_all(&cache_root);
+    std::fs::create_dir_all(&cache_root).unwrap();
+
+    let snapshot_cache = |dir: &Path| -> Vec<(String, u64, std::time::SystemTime)> {
+      let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+          let entry = entry.unwrap();
+          let meta = entry.metadata().unwrap();
+          (
+            entry.file_name().to_string_lossy().into_owned(),
+            meta.len(),
+            meta.modified().unwrap(),
+          )
+        })
+        .collect();
+      entries.sort_by(|a, b| a.0.cmp(&b.0));
+      entries
+    };
+
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      let mode_cache = cache_root.join(mode.protocol_name());
+      std::fs::create_dir_all(&mode_cache).unwrap();
+
+      // 1. Cold shrink populates persistent ProverKeyCache artifacts.
+      let (out_cold, _) = shrink_fixed_root_with_cache(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      let cold_files = snapshot_cache(&mode_cache);
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".meta")),
+        "cold run must persist .meta cache entry (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".merkle")),
+        "cold run must persist .merkle cache entry (got {cold_files:?})",
+      );
+      assert!(
+        cold_files.iter().any(|(name, _, _)| name.ends_with(".lde")),
+        "cold run must persist .lde cache entry (got {cold_files:?})",
+      );
+
+      // 2. Warm shrink reuses the exact cached files without rewriting them.
+      let (out_warm, _) = shrink_fixed_root_with_cache(
+        &inner_vk,
+        &fixed,
+        &inner_proof,
+        &expected,
+        mode,
+        outer_params,
+        air_opts,
+        None,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      assert_eq!(out_warm.vk_digest, out_cold.vk_digest);
+      assert_eq!(out_warm.trace_dimensions, out_cold.trace_dimensions);
+      assert_eq!(out_warm.report.header.hops, out_cold.report.header.hops);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      // 3. Independent verifier derivation shares the exact same cache entries
+      //    and verifies both cold and warm envelopes.
+      let ver_warm = PlonkishCircuitVerifier::derive_fixed_root_with_cache(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      assert_eq!(*ver_warm.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      let rep_cold = ver_warm
+        .verify_report(
+          &out_cold.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+      let rep_warm = ver_warm
+        .verify_report(
+          &out_warm.envelope_bytes,
+          &expected,
+          &inner_id,
+          &claim_digest,
+        )
+        .unwrap();
+      assert_eq!(rep_cold.header.shrinker_vk_digest, out_cold.vk_digest);
+      assert_eq!(rep_warm.header.shrinker_vk_digest, out_cold.vk_digest);
+
+      // 4. Hop statistics derivation also hits the exact same cache entry.
+      let (stats, ver_stats) = derive_fixed_root_hop_statistics_with_cache(
+        &inner_vk,
+        &fixed,
+        mode,
+        outer_params,
+        air_opts,
+        Some(&mode_cache),
+      )
+      .unwrap();
+      assert_eq!(stats.len(), 1);
+      assert_eq!(*ver_stats.vk_digest(), out_cold.vk_digest);
+      assert_eq!(snapshot_cache(&mode_cache), cold_files);
+
+      eprintln!(
+        "[FIXED_ROOT_BLAKE3_AIR_CACHE {}] cold={:.1}ms warm={:.1}ms files={} vk={}",
+        mode.cli_flag(),
+        out_cold.prove_ms,
+        out_warm.prove_ms,
+        cold_files.len(),
+        blake3::Hash::from_bytes(out_cold.vk_digest).to_hex(),
+      );
+    }
+
+    let _ = std::fs::remove_dir_all(&cache_root);
   }
 }

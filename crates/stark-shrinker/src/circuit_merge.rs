@@ -28,6 +28,11 @@ use multi_stark::{
   system::CircuitInputs,
   types::Val,
 };
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
+
+/// Row block size for parallel matrix packing and trace assembly.
+const PAR_ROW_BLOCK: usize = 4096;
 
 const B3_MAIN_WIDTHS: [usize; 6] = [32, 40, 32, 40, 12, 4];
 const B3_PREP_WIDTHS: [usize; 6] = [14, 14, 14, 14, 8, 18];
@@ -677,8 +682,7 @@ impl MergedLayout {
         .collect();
     }
 
-    let mut out = Vec::with_capacity(self.num_main + 2);
-    for ci in 0..self.num_main {
+    let build_comp = |ci: usize| -> Result<RowMajorMatrix<Val>, String> {
       let mut tr =
         shards.trace(ci).map_err(|e| format!("comp trace {ci}: {e}"))?;
       let target_h = self.aligned_heights[ci];
@@ -686,8 +690,21 @@ impl MergedLayout {
         let w = tr.width();
         tr.values.resize(target_h * w, Val::ZERO);
       }
-      out.push(tr);
-    }
+      Ok(tr)
+    };
+    #[cfg(feature = "parallel")]
+    let mut out = if self.num_main > 1 {
+      (0..self.num_main)
+        .into_par_iter()
+        .map(build_comp)
+        .collect::<Result<Vec<_>, String>>()?
+    } else {
+      (0..self.num_main).map(build_comp).collect::<Result<Vec<_>, String>>()?
+    };
+    #[cfg(not(feature = "parallel"))]
+    let mut out =
+      (0..self.num_main).map(build_comp).collect::<Result<Vec<_>, String>>()?;
+    out.reserve(2);
 
     let mut tbl_vals = vec![Val::ZERO; self.table_height];
     let mut offset = 0usize;
@@ -721,24 +738,39 @@ impl MergedLayout {
               ));
             }
           }
-          for r in 0..active {
-            let src = &tr.values[r * src_w..(r + 1) * src_w];
-            let dst = &mut b3_vals[(dst_row + r) * 40..(dst_row + r + 1) * 40];
-            match t {
-              0..=3 => {
-                dst[..src_w].copy_from_slice(src);
-              },
-              4 => {
-                dst[12..16].copy_from_slice(&src[0..4]);
-                dst[16..20].copy_from_slice(&src[4..8]);
-                dst[20..24].copy_from_slice(&src[8..12]);
-                dst[28..32].copy_from_slice(&src[8..12]);
-              },
-              5 => {
-                dst[0..4].copy_from_slice(&src[0..4]);
-              },
-              _ => unreachable!(),
+          let dst_slice = &mut b3_vals[dst_row * 40..(dst_row + active) * 40];
+          let copy_b3_block = |(block_idx, chunk): (usize, &mut [Val])| {
+            let r0 = block_idx * PAR_ROW_BLOCK;
+            let rows = chunk.len() / 40;
+            for dr in 0..rows {
+              let r = r0 + dr;
+              let src = &tr.values[r * src_w..(r + 1) * src_w];
+              let dst = &mut chunk[dr * 40..(dr + 1) * 40];
+              match t {
+                0..=3 => {
+                  dst[..src_w].copy_from_slice(src);
+                },
+                4 => {
+                  dst[12..16].copy_from_slice(&src[0..4]);
+                  dst[16..20].copy_from_slice(&src[4..8]);
+                  dst[20..24].copy_from_slice(&src[8..12]);
+                  dst[28..32].copy_from_slice(&src[8..12]);
+                },
+                5 => {
+                  dst[0..4].copy_from_slice(&src[0..4]);
+                },
+                _ => unreachable!(),
+              }
             }
+          };
+          #[cfg(feature = "parallel")]
+          dst_slice
+            .par_chunks_mut(PAR_ROW_BLOCK * 40)
+            .enumerate()
+            .for_each(copy_b3_block);
+          #[cfg(not(feature = "parallel"))]
+          for item in dst_slice.chunks_mut(PAR_ROW_BLOCK * 40).enumerate() {
+            copy_b3_block(item);
           }
           dst_row += active;
         }
@@ -777,20 +809,45 @@ impl MergedLayout {
     out.push(RowMajorMatrix::new_col(tbl_vals));
 
     if self.packed_single {
-      let mut packed =
-        vec![Val::ZERO; self.packed_height * self.packed_main_width];
-      for (tr, &col_offset) in out.iter().zip(&self.packed_main_offsets) {
-        let h = tr.height();
-        let w = tr.width();
-        debug_assert!(h <= self.packed_height);
-        for r in 0..h {
-          let src = &tr.values[r * w..(r + 1) * w];
-          let dst = &mut packed[r * self.packed_main_width + col_offset
-            ..r * self.packed_main_width + col_offset + w];
-          dst.copy_from_slice(src);
+      let packed_w = self.packed_main_width;
+      let mut packed = vec![Val::ZERO; self.packed_height * packed_w];
+      if packed_w > 0 {
+        let src_slices: Vec<(&[Val], usize, usize, usize)> = out
+          .iter()
+          .zip(&self.packed_main_offsets)
+          .map(|(tr, &col_offset)| {
+            debug_assert!(tr.height() <= self.packed_height);
+            (tr.values.as_slice(), tr.height(), tr.width(), col_offset)
+          })
+          .collect();
+        let fill_block = |(block_idx, chunk): (usize, &mut [Val])| {
+          let r0 = block_idx * PAR_ROW_BLOCK;
+          let rows = chunk.len() / packed_w;
+          for &(vals, h, w, col_offset) in &src_slices {
+            if w == 0 || r0 >= h {
+              continue;
+            }
+            let copy_end = rows.min(h - r0);
+            for dr in 0..copy_end {
+              let r = r0 + dr;
+              let src = &vals[r * w..(r + 1) * w];
+              let dst = &mut chunk
+                [dr * packed_w + col_offset..dr * packed_w + col_offset + w];
+              dst.copy_from_slice(src);
+            }
+          }
+        };
+        #[cfg(feature = "parallel")]
+        packed
+          .par_chunks_mut(PAR_ROW_BLOCK * packed_w)
+          .enumerate()
+          .for_each(fill_block);
+        #[cfg(not(feature = "parallel"))]
+        for item in packed.chunks_mut(PAR_ROW_BLOCK * packed_w).enumerate() {
+          fill_block(item);
         }
       }
-      return Ok(vec![RowMajorMatrix::new(packed, self.packed_main_width)]);
+      return Ok(vec![RowMajorMatrix::new(packed, packed_w)]);
     }
 
     Ok(out)
@@ -930,34 +987,69 @@ fn pack_circuits_horizontally(
   }
 
   let mut packed_prep = vec![Val::ZERO; packed_height * total_prep_w];
+  if total_prep_w > 0 {
+    let prep_slices: Vec<(&[Val], usize, usize, usize, bool)> = defs
+      .iter()
+      .enumerate()
+      .map(|(idx, d)| {
+        let prep = d.preprocessed.as_ref().expect("checked preprocessed");
+        (
+          prep.values.as_slice(),
+          prep.height(),
+          prep.width(),
+          prep_offsets[idx],
+          d.main_width == 1,
+        )
+      })
+      .collect();
+    // Note: for UnifiedTable (the last circuit, main_width == 1), pad rows
+    // h..packed_height by repeating genuine row 0 (multiplicity is 0 on those
+    // rows, and repeating row 0 never introduces an invalid table entry!).
+    // For Comp, B3_All, and Blake3Air, all-zero rows keep every selector and
+    // multiplicity 0.
+    let fill_block = |(block_idx, chunk): (usize, &mut [Val])| {
+      let r0 = block_idx * PAR_ROW_BLOCK;
+      let rows = chunk.len() / total_prep_w;
+      for &(vals, h, w, p_off, repeat_row0) in &prep_slices {
+        if w == 0 {
+          continue;
+        }
+        let copy_end = rows.min(h.saturating_sub(r0));
+        for dr in 0..copy_end {
+          let r = r0 + dr;
+          let src = &vals[r * w..(r + 1) * w];
+          let dst = &mut chunk
+            [dr * total_prep_w + p_off..dr * total_prep_w + p_off + w];
+          dst.copy_from_slice(src);
+        }
+        if repeat_row0 && h > 0 && copy_end < rows {
+          let row0 = &vals[..w];
+          for dr in copy_end..rows {
+            let dst = &mut chunk
+              [dr * total_prep_w + p_off..dr * total_prep_w + p_off + w];
+            dst.copy_from_slice(row0);
+          }
+        }
+      }
+    };
+    #[cfg(feature = "parallel")]
+    packed_prep
+      .par_chunks_mut(PAR_ROW_BLOCK * total_prep_w)
+      .enumerate()
+      .for_each(fill_block);
+    #[cfg(not(feature = "parallel"))]
+    for item in packed_prep.chunks_mut(PAR_ROW_BLOCK * total_prep_w).enumerate()
+    {
+      fill_block(item);
+    }
+  }
+
   let mut packed_constraints = Vec::new();
   let mut packed_lookups = Vec::new();
 
   for (idx, d) in defs.into_iter().enumerate() {
     let m_off = main_offsets[idx];
     let p_off = prep_offsets[idx];
-    let prep = d.preprocessed.unwrap();
-    let h = prep.height();
-    let w = prep.width();
-    for r in 0..h {
-      let src = &prep.values[r * w..(r + 1) * w];
-      let dst = &mut packed_prep
-        [r * total_prep_w + p_off..r * total_prep_w + p_off + w];
-      dst.copy_from_slice(src);
-    }
-    // Note: for UnifiedTable (the last circuit, main_width == 1), pad rows
-    // h..packed_height by repeating genuine row 0 (multiplicity is 0 on those
-    // rows, and repeating row 0 never introduces an invalid table entry!).
-    // For Comp and B3_All, all-zero rows keep every selector and multiplicity 0.
-    if d.main_width == 1 && h < packed_height && w > 0 {
-      let row0 = &prep.values[..w];
-      for r in h..packed_height {
-        let dst = &mut packed_prep
-          [r * total_prep_w + p_off..r * total_prep_w + p_off + w];
-        dst.copy_from_slice(row0);
-      }
-    }
-
     for c in &d.constraints {
       packed_constraints.push(remap_expr(c, m_off, p_off)?);
     }
@@ -995,34 +1087,49 @@ fn build_b3_all_preprocessed(
     let prep = b3_defs[t].preprocessed.as_ref().unwrap();
     let sw = prep.width();
     let active = active_rows[t];
-    for r in 0..active {
-      let src = &prep.values[r * sw..(r + 1) * sw];
-      let dst = &mut vals[(dst_row + r) * W..(dst_row + r + 1) * W];
-      dst[1] = src[1];
-      if src[1] != Val::ZERO {
-        dst[0] = Val::from_usize(t);
+    let dst_slice = &mut vals[dst_row * W..(dst_row + active) * W];
+    let fill_b3_prep = |(block_idx, chunk): (usize, &mut [Val])| {
+      let r0 = block_idx * PAR_ROW_BLOCK;
+      let rows = chunk.len() / W;
+      for dr in 0..rows {
+        let r = r0 + dr;
+        let src = &prep.values[r * sw..(r + 1) * sw];
+        let dst = &mut chunk[dr * W..(dr + 1) * W];
+        dst[1] = src[1];
+        if src[1] != Val::ZERO {
+          dst[0] = Val::from_usize(t);
+        }
+        dst[14 + t] = src[0];
+        match t {
+          0..=3 => {
+            dst[2..8].copy_from_slice(&src[2..8]);
+            dst[8..14].copy_from_slice(&src[8..14]);
+          },
+          4 => {
+            dst[5..8].copy_from_slice(&src[2..5]);
+            dst[11..14].copy_from_slice(&src[5..8]);
+          },
+          5 => {
+            dst[2] = src[2];
+            dst[8] = src[3];
+            dst[3..7].copy_from_slice(&src[4..8]);
+            dst[9..13].copy_from_slice(&src[8..12]);
+            dst[20..24].copy_from_slice(&src[12..16]);
+            dst[7] = src[16];
+            dst[13] = src[17];
+          },
+          _ => unreachable!(),
+        }
       }
-      dst[14 + t] = src[0];
-      match t {
-        0..=3 => {
-          dst[2..8].copy_from_slice(&src[2..8]);
-          dst[8..14].copy_from_slice(&src[8..14]);
-        },
-        4 => {
-          dst[5..8].copy_from_slice(&src[2..5]);
-          dst[11..14].copy_from_slice(&src[5..8]);
-        },
-        5 => {
-          dst[2] = src[2];
-          dst[8] = src[3];
-          dst[3..7].copy_from_slice(&src[4..8]);
-          dst[9..13].copy_from_slice(&src[8..12]);
-          dst[20..24].copy_from_slice(&src[12..16]);
-          dst[7] = src[16];
-          dst[13] = src[17];
-        },
-        _ => unreachable!(),
-      }
+    };
+    #[cfg(feature = "parallel")]
+    dst_slice
+      .par_chunks_mut(PAR_ROW_BLOCK * W)
+      .enumerate()
+      .for_each(fill_b3_prep);
+    #[cfg(not(feature = "parallel"))]
+    for item in dst_slice.chunks_mut(PAR_ROW_BLOCK * W).enumerate() {
+      fill_b3_prep(item);
     }
     dst_row += active;
   }
