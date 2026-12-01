@@ -1395,7 +1395,8 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
       | some q =>
         obtain ⟨emitted', ds, preOk⟩ := q
         rw [hbuild] at h; dsimp only at h
-        cases hpl : ClaimVerify.planDeclsFinalLoop (preOk && evPreOk) acc ds with
+        cases hpl : ClaimVerify.planDeclsFinalLoop
+            (ClaimVerify.effPreForDecls preOk evPreOk ds) acc ds with
         | none => rw [hpl] at h; cases h
         | some acc' =>
           rw [hpl] at h; dsimp only at h
@@ -1407,13 +1408,13 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
           | cons d ds' =>
             dsimp only at h
             have hrev' : StepsAssumedWitnessed rt st
-                (.owned (d :: ds') (preOk && evPreOk) :: revSteps) := by
+                (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps) := by
               intro cis' hm'
               rcases List.mem_cons.mp hm' with heq | hold
               · cases heq
               · exact hrev cis' hold
             exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' acc'
-              (.owned (d :: ds') (preOk && evPreOk) :: revSteps)
+              (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
               planned steps hsub' hrev' h
 
 /-- Full soundness package for `ClaimVerify.runInterleavedCircuit` (given `AssumedStepsSound`):
