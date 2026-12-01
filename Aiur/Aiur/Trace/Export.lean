@@ -457,7 +457,7 @@ def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
       used := used ++ chips.map (·.name)
       selected := selected ++ [(name, chips)]
   let packedOpt ← selected.parMapM fun (name, chips) => do
-    let res ← Grouping.compile name id chips
+    let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
     | [c] =>
       if singletonC2Profitable c res.layout then
@@ -533,7 +533,7 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
   let groupTasks ← selected.mapM fun (name, chips) =>
     IO.asTask (prio := .default) do
       let gs ← IO.monoMsNow
-      let res ← IO.ofExcept (Grouping.compile name id chips)
+      let res ← IO.ofExcept (Grouping.compile name id chips (maxDegree := artifact.config.maxDegree))
       let ge ← IO.monoMsNow
       let kept : Option (Grouping.Packed F id) := match chips with
         | [c] =>

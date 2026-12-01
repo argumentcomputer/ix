@@ -2314,7 +2314,8 @@ def splitOversizedGroups
     (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
     (maxGroupNodes : Nat := 24000)
     (maxGroupZeros : Nat := 24000)
-    (maxGroupLookups : Nat := 512) : List (String × List String) × Std.HashSet String := Id.run do
+    (maxGroupLookups : Nat := 512)
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) × Std.HashSet String := Id.run do
   let chipMap : Std.HashMap String (Nat × Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls, mem)
   let mut out : List (String × List String) := []
@@ -2329,7 +2330,7 @@ def splitOversizedGroups
         pinnedSingles := pinnedSingles.insert nm
         let lk := calls + mem
         let cm := metricsOf chipMetrics nm cols
-        if cm.maxDeg ≤ 3 && lk ≥ 2 && cm.shared + cm.privLifted ≤ (135 * cols) / 100 + 16 then
+        if cm.maxDeg ≤ maxMemberConstraintDeg && lk ≥ 2 && cm.shared + cm.privLifted ≤ (135 * cols) / 100 + 16 then
           out := out ++ [(gName, [nm])]
       continue
     let totalNodes := present.foldl (fun acc (nm, cols, _, _) => acc + (metricsOf chipMetrics nm cols).nodes) 0
@@ -2351,7 +2352,7 @@ def splitOversizedGroups
       (calls + mem == 0) == (minPresentLk == 0)
     let keepCap := effectiveGroupMemberCap maxMembers minPresentCols
     if present.length ≤ keepCap &&
-       present.all (fun (nm, cols, _, _) => cols ≤ maxColsPerMember && (metricsOf chipMetrics nm cols).maxDeg ≤ 3) &&
+       present.all (fun (nm, cols, _, _) => cols ≤ maxColsPerMember && (metricsOf chipMetrics nm cols).maxDeg ≤ maxMemberConstraintDeg) &&
        totalNodes ≤ maxGroupNodes &&
        totalZeros ≤ maxGroupZeros &&
        totalLookups ≤ maxGroupLookups &&
@@ -2364,7 +2365,7 @@ def splitOversizedGroups
     else
       let eligible := present.filter fun (nm, cols, calls, mem) =>
         let cm := metricsOf chipMetrics nm cols
-        cm.maxDeg ≤ 3 && cols ≤ maxColsPerMember && cm.nodes ≤ maxGroupNodes &&
+        cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember && cm.nodes ≤ maxGroupNodes &&
           cm.zeros ≤ maxGroupZeros && calls + mem ≤ maxGroupLookups
       if eligible.length < 2 then
         continue
@@ -2470,7 +2471,8 @@ def buildAutoGroups (entries : List String)
     (pinnedSingletons : Std.HashSet String := {})
     (maxGroupNodes : Nat := 24000)
     (maxGroupZeros : Nat := 24000)
-    (maxGroupLookups : Nat := 512) : List (String × List String) := Id.run do
+    (maxGroupLookups : Nat := 512)
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) := Id.run do
   if maxMembers < 2 then return existing
   let mut used : Std.HashSet String := pinnedSingletons
   for e in entries do used := used.insert e
@@ -2478,7 +2480,7 @@ def buildAutoGroups (entries : List String)
     for c in cs do used := used.insert c
   let cands := (chips.filter fun (nm, cols, calls, mem) =>
     let cm := metricsOf chipMetrics nm cols
-    nm.startsWith "Prog::" && cm.maxDeg ≤ 3 && cols ≤ maxColsPerMember &&
+    nm.startsWith "Prog::" && cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember &&
       cm.nodes ≤ maxGroupNodes && cm.zeros ≤ maxGroupZeros &&
       calls + mem ≤ maxGroupLookups && !used.contains nm).toArray.qsort fun a b =>
       let ma := metricsOf chipMetrics a.1 a.2.1
@@ -3647,12 +3649,12 @@ private def chipMaxDegMapOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip Fi
 
 /-- Filter an explicit external group plan (`--group-plan PATH`) to present non-entry
 chips with deduplicated membership and constraint degree `≤ maxMemberConstraintDeg`
-(matching `Aiur.Optimized.Grouping.candidate`'s initial cap-3 check), preserving eligible
-1-member lookup-compaction groups (`calls + mem ≥ 2`, non-colliding group name) and
-re-wrapping leftover ungrouped non-entry `Prog::*` singletons with `calls + mem ≥ 2`
-(within normal size and degree bounds) so `Aiur.Trace.exportTraceSection` applies
-profitable intra-chip lookup compaction to every surviving singleton instead of silently
-bypassing `Grouping.compile`. -/
+(matching `Aiur.Optimized.Grouping.candidate`'s cap-5 ceiling when `maxDegree ≥ 5`),
+preserving eligible 1-member lookup-compaction groups (`calls + mem ≥ 2`, non-colliding
+group name) and re-wrapping leftover ungrouped non-entry `Prog::*` singletons with
+`calls + mem ≥ 2` (within normal size and degree bounds) so `Aiur.Trace.exportTraceSection`
+applies profitable intra-chip lookup compaction to every surviving singleton instead of
+silently bypassing `Grouping.compile`. -/
 def sanitizeGroupPlan (entries : List String)
     (chips : List (String × Nat × Nat × Nat))
     (plan : List (String × List String))
@@ -3660,7 +3662,7 @@ def sanitizeGroupPlan (entries : List String)
     (maxGroupLookups : Nat := 512)
     (ptreqFastGroup : List String := [])
     (chipMaxDeg : Std.HashMap String Nat := {})
-    (maxMemberConstraintDeg : Nat := 3) : List (String × List String) :=
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) :=
   let chipInfo : Std.HashMap String (Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls + mem)
   let entrySet : Std.HashSet String :=
@@ -3678,7 +3680,10 @@ def sanitizeGroupPlan (entries : List String)
           else (kAcc, u)
         let kept := keptRev.reverse
         if kept.length ≥ 2 then
-          ((gName, kept) :: acc, usedChips', usedNames.insert gName)
+          let gName' := if chipInfo.contains gName then s!"{gName}_grp" else gName
+          if !chipInfo.contains gName' && !usedNames.contains gName' then
+            ((gName', kept) :: acc, usedChips', usedNames.insert gName')
+          else (acc, usedChips, usedNames)
         else
           match kept with
           | [nm] =>
@@ -3741,19 +3746,22 @@ def compileTypedPackage (l : TypedLinked)
   let summary : Schedule.CircuitSummary :=
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let finalGroups := match groupPlan? with
     | some plan =>
       sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
         (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+        (maxMemberConstraintDeg := maxPlanDeg)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics)
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let (execution, trace) ← Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
@@ -3799,6 +3807,7 @@ def compileTypedPackageIO (l : TypedLinked)
   let summary : Schedule.CircuitSummary :=
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   IO.ofExcept (summary.checkBudget sched.budget)
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let finalGroups ← match groupPlan? with
     | some plan => do
       let maxDegMap := chipMaxDegMapOf artifact.system.chips
@@ -3806,21 +3815,23 @@ def compileTypedPackageIO (l : TypedLinked)
         plan.flatMap fun (gName, ms) =>
           ms.filterMap fun nm =>
             let d := maxDegMap.getD nm 2
-            if d > 3 then some s!"{nm}({gName},deg={d})" else none
+            if d > maxPlanDeg then some s!"{nm}({gName},deg={d})" else none
       unless overDeg.isEmpty do
         IO.println s!"group-plan: left {overDeg.length} member(s) standalone \
-          (constraint degree > 3 exceeds Grouping.compile cap=3): {", ".intercalate overDeg}"
+          (constraint degree > {maxPlanDeg} exceeds Grouping.compile cap={maxPlanDeg}): {", ".intercalate overDeg}"
       pure (sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
-        (chipMaxDeg := maxDegMap))
+        (chipMaxDeg := maxDegMap)
+        (maxMemberConstraintDeg := maxPlanDeg))
     | none => do
       let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics)
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups)
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
   let t3 ← IO.monoMsNow
@@ -3890,19 +3901,22 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
   let summary : Schedule.CircuitSummary :=
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let finalGroups := match groupPlan? with
     | some plan =>
       sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers resolvedGroups)
         (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+        (maxMemberConstraintDeg := maxPlanDeg)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics)
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let encoding : Aiur.Ixon.FieldEncoding := if isWide then .wide else .narrow
