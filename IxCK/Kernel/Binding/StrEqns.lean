@@ -1053,15 +1053,25 @@ def charListAt : (cs : List Char) → ClosedAt env (charListExpr cs) charListT
   | [] => sl.listNilCharAt
   | c :: cs => (sl.listConsCharAt.app_nondep (sl.charAt c) rfl).app_nondep (charListAt cs) rfl
 
-@[simp] theorem charAtType_w : sl.charAtType.witness = charT := rfl
-@[simp] theorem charOfNatAt_w : sl.charOfNatAt.witness = charOfNatE := rfl
-@[simp] theorem list0At_w : sl.list0At.witness = .const (.role .list) [.zero] := rfl
-@[simp] theorem listNil0At_w : sl.listNil0At.witness = .const (.role .listNil) [.zero] := rfl
-@[simp] theorem listCons0At_w : sl.listCons0At.witness = .const (.role .listCons) [.zero] := rfl
-@[simp] theorem listNilCharAt_w : sl.listNilCharAt.witness = listNilCharE := rfl
-@[simp] theorem listConsCharAt_w : sl.listConsCharAt.witness = listConsCharE := rfl
-@[simp] theorem stringOfListAt_w : sl.stringOfListAt.witness = stringOfListE := rfl
-@[simp] theorem charAt_w (c : Char) : (sl.charAt c).witness = charExpr c := rfl
+@[simp] theorem charAtType_w : sl.charAtType.witness = charT := by
+  simp [charAtType, ClosedAt.ofInfer]
+@[simp] theorem charOfNatAt_w : sl.charOfNatAt.witness = charOfNatE := by
+  simp [charOfNatAt, ClosedAt.ofInfer]
+@[simp] theorem list0At_w : sl.list0At.witness = .const (.role .list) [.zero] := by
+  simp [list0At, ClosedAt.ofInfer]
+@[simp] theorem listNil0At_w : sl.listNil0At.witness = .const (.role .listNil) [.zero] := by
+  simp [listNil0At, ClosedAt.ofInfer]
+@[simp] theorem listCons0At_w : sl.listCons0At.witness = .const (.role .listCons) [.zero] := by
+  simp [listCons0At, ClosedAt.ofInfer]
+@[simp] theorem listNilCharAt_w : sl.listNilCharAt.witness = listNilCharE := by
+  simp [listNilCharAt, ClosedAt.app_dep_raw]
+@[simp] theorem listConsCharAt_w : sl.listConsCharAt.witness = listConsCharE := by
+  simp [listConsCharAt, ClosedAt.app_dep_raw]
+@[simp] theorem stringOfListAt_w : sl.stringOfListAt.witness = stringOfListE := by
+  simp [stringOfListAt, ClosedAt.ofInfer]
+@[simp] theorem charAt_w (c : Char) : (sl.charAt c).witness = charExpr c := by
+  simp [charAt, charExpr, ClosedAt.app_nondep, ClosedAt.app_nondep_de,
+    BaseKit.natLitAt, ClosedAt.ofInfer]
 @[simp] theorem charListAt_w : ∀ cs, (sl.charListAt cs).witness = charListExpr cs
   | [] => rfl
   | c :: cs => by
@@ -1074,7 +1084,8 @@ def strOfListApp {l : KExpr} (hl : ClosedAt env l charListT) :
 def strLitAt (s : String) : ClosedAt env (.lit (.strVal s)) stringT :=
   .ofInfer (.lit _) (.strLit sl.strLit)
 
-@[simp] theorem strLitAt_w (s : String) : (sl.strLitAt s).witness = .lit (.strVal s) := rfl
+@[simp] theorem strLitAt_w (s : String) : (sl.strLitAt s).witness = .lit (.strVal s) := by
+  simp [strLitAt, ClosedAt.ofInfer]
 
 def stringType_open (d : Nat) (Γ : Nat → KExpr) :
     OpenType env d Γ stringT stringT (.succ .zero) :=

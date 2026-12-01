@@ -10,9 +10,11 @@ Verifies that:
    no axiom beyond Lean's three standard logical axioms
    (`[propext, Classical.choice, Quot.sound]`).
 2. The transitive import closure of `IxCK.Kernel.Binding.BitVecEqns` stays
-   strictly within `Init`, `Std`, and `IxCK.Kernel` (with `Lean` permitted
-   only below `IxCK.Kernel.BasisGen`'s elaboration-time `meta import`), with
-   zero `IxVMRefinement`, `Ix`, `Aiur`, or `Mathlib` dependencies. -/
+   strictly within the kernel import allowlist (`Init`, `Std`, `IxCK.Kernel`,
+   `IxCK.Address.Core`, `IxCK.Ixon.Types`, with `Lean` permitted only below
+   `IxCK.Kernel.BasisGen`'s elaboration-time `meta import`, and denying
+   `IxCK.Kernel.Admission` / `IxCK.Kernel.Audit`), with zero `IxVMRefinement`,
+   `Ix`, `Aiur`, or `Mathlib` dependencies. -/
 
 #guard_module_axioms
   IxCK.Kernel.Binding.Spec
@@ -25,7 +27,7 @@ Verifies that:
 #guard_msgs (drop info) in
 run_cmd Ix.Kernel.Audit.checkImportsWith
   #[`IxCK.Kernel.Binding.BitVecEqns]
-  #[`Init, `Std, `IxCK.Kernel]
+  #[`Init, `Std, `IxCK.Kernel, `IxCK.Address.Core, `IxCK.Ixon.Types]
   { importers := #[`IxCK.Kernel.BasisGen],
     allowed := #[`Init, `Std, `Lean, `IxCK.Kernel] }
-  #[`IxCK.Kernel.Audit]
+  #[`IxCK.Kernel.Admission, `IxCK.Kernel.Audit]

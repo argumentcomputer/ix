@@ -237,7 +237,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
     obtain ⟨ctx1, limit1, env1⟩ := st
     simp only [hl] at h
     by_cases hlim : Nat.beq limit1 (env₀.consts.length + plannedNew.length) = true
-    · rw [ite_eq_left hlim] at h
+    · simp only [hlim, ↓reduceIte] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
       have hlimEq : limit1 = env₀.consts.length + plannedNew.length :=
         Nat.eq_of_beq_eq_true hlim
@@ -267,7 +267,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
       have hwf : EnvWF env1 := mp.base2.wf
       exact ⟨htrie'.symm ▸ hinv, hfa', hfind, hwf, StoreClosed.of_envWF hwf,
         hrc', mp.toEnvFacts.nat_op_guard, ⟨⟨mp, hT⟩, hE⟩⟩
-    · rw [ite_eq_right hlim] at h; exact nomatch h
+    · simp only [hlim, ↓reduceIte] at h; exact nomatch h
 
 /-- Complete environment and lookup invariants extracted from an accepted
 `checkDeclsTrieFinalWithFinal` run from `Env.empty`. -/
@@ -328,7 +328,7 @@ theorem roleEqnsSpec?_eq (r : Role) :
 theorem roleSpecKindNat_eq_5_iff (r : Role) :
     roleSpecKindNat r = 5 ↔ ∃ lv ty eqs, r.spec (md := .anon) = .eqns lv ty eqs := by
   unfold roleSpecKindNat
-  cases hs : r.spec (md := .anon) with
+  cases r.spec (md := .anon) with
   | block _ | anchor _ _ | ops _ _ => simp
   | axiom _ _ => cases r.inert <;> simp
   | eqns lv ty eqs => exact ⟨fun _ => ⟨lv, ty, eqs, rfl⟩, fun _ => rfl⟩
@@ -365,7 +365,7 @@ theorem checkEqEvPairs_mem {ctx : FinalEnv .anon} {levels : Nat} :
       checkEqEvPairs ctx levels eqs evs = true →
       ∀ eq ∈ eqs, ∃ ev, checkOneRoleEqPure ctx levels eq ev = true
   | [], _, _, _, hmem => nomatch hmem
-  | eq :: eqs, [], h, _, _ => by simp [checkEqEvPairs] at h
+  | _ :: _, [], h, _, _ => by simp [checkEqEvPairs] at h
   | eq :: eqs, e :: es, h, eq', hmem => by
     simp only [checkEqEvPairs] at h
     cases h1 : checkOneRoleEqPure ctx levels eq e with
@@ -777,7 +777,7 @@ theorem infer_eqApp_sort {env : Env .anon}
   subst hciEq
   obtain ⟨hlps, _, _, _, hty⟩ := eqA_type_shape
   rw [hlps, hty] at hr1
-  simp only [Expr.instantiateLevelParams, Level.subst, Level.subst.go, ↓reduceIte] at hr1
+  simp only [Expr.instantiateLevelParams] at hr1
   have h1 := Rules.Red.rigid hr1 rfl
   injection h1 with _ hbody1 _
   rw [hbody1] at hr2
@@ -804,7 +804,7 @@ private theorem infer_forallE_foldTelescopeMetas_prop {env : Env .anon}
   | (dom, pw) :: rest, idx, ty, hok, hInf => by
     simp only [List.map_cons, teleAtomsOk, Bool.and_eq_true] at hok
     simp only [foldTelescopeMetas, mkTeleBinder] at hInf
-    obtain ⟨s, u0, bs, v, _, _, hbs, hrv, hpw, rfl⟩ := Rules.Infer.forallE_inv hInf
+    obtain ⟨_, u0, bs, v, _, _, hbs, hrv, hpw, rfl⟩ := Rules.Infer.forallE_inv hInf
     have hopen :
         ((foldTelescopeMetas false (idx + 1) rest
             (.app (.app (.app (.const eqName [u]) C) a) b)).abstract1 idx 0).instantiate1
@@ -1046,8 +1046,7 @@ private theorem abstract1_instantiate1_fvar (d : Nat) (ty : KExpr) :
     unfold Expr.instantiate1
     by_cases hic : i = c
     · subst hic; simp [Expr.abstract1]
-    · have hlt : i < c := by omega
-      simp [hic, show ¬ (i > c) by omega, Expr.abstract1]
+    · simp [hic, show ¬ (i > c) by omega, Expr.abstract1]
   | .fvar idx t, c, _, hfr => by
     simp only [Expr.fvarRange] at hfr
     simp [Expr.instantiate1, Expr.abstract1, show idx ≠ d by omega]
@@ -1111,7 +1110,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
       simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
       by_cases hk : Nat.blt (clampDepthFO depth (.app f a)) depth = true
-      · rw [ite_eq_left hk] at h
+      · simp only [hk, ↓reduceIte] at h
         have hlt := (clampDepthFO_lt hk).2
         cases hrec : annotateFinal fuel ctx false (clampDepthFO depth (.app f a)) (.app f a) with
         | error _ => rw [hrec] at h; exact nomatch h
@@ -1122,7 +1121,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
             exact annotateFinal_eq_self_of_pwWritten fuel _ (.app f a) o hpw hlbb
               (fvarRange_le_of_fvarsLtDeep hlt) hrec
           · exact nomatch h
-      · rw [ite_eq_right hk] at h
+      · simp only [hk, ↓reduceIte] at h
         simp only [allBindersPwWritten, Expr.looseBVarsBounded, Bool.and_eq_true] at hpw hlbb
         simp only [Expr.fvarRange, Nat.max_le] at hfr
         cases hf : annotateFinal fuel ctx false depth f with
@@ -1140,7 +1139,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
       simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
       by_cases hk : Nat.blt (clampDepthFO depth (.forallE ty body mb)) depth = true
-      · rw [ite_eq_left hk] at h
+      · simp only [hk, ↓reduceIte] at h
         have hlt := (clampDepthFO_lt hk).2
         cases hrec : annotateFinal fuel ctx false (clampDepthFO depth (.forallE ty body mb))
             (.forallE ty body mb) with
@@ -1152,7 +1151,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
             exact annotateFinal_eq_self_of_pwWritten fuel _ (.forallE ty body mb) o hpw hlbb
               (fvarRange_le_of_fvarsLtDeep hlt) hrec
           · exact nomatch h
-      · rw [ite_eq_right hk] at h
+      · simp only [hk, ↓reduceIte] at h
         simp only [allBindersPwWritten, Expr.looseBVarsBounded, Bool.and_eq_true] at hpw hlbb
         simp only [Expr.fvarRange, Nat.max_le] at hfr
         cases hty : annotateFinal fuel ctx false depth ty with
@@ -1180,7 +1179,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
       simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
       by_cases hk : Nat.blt (clampDepthFO depth (.lam ty body mb)) depth = true
-      · rw [ite_eq_left hk] at h
+      · simp only [hk, ↓reduceIte] at h
         have hlt := (clampDepthFO_lt hk).2
         cases hrec : annotateFinal fuel ctx false (clampDepthFO depth (.lam ty body mb))
             (.lam ty body mb) with
@@ -1192,7 +1191,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
             exact annotateFinal_eq_self_of_pwWritten fuel _ (.lam ty body mb) o hpw hlbb
               (fvarRange_le_of_fvarsLtDeep hlt) hrec
           · exact nomatch h
-      · rw [ite_eq_right hk] at h
+      · simp only [hk, ↓reduceIte] at h
         simp only [allBindersPwWritten, Expr.looseBVarsBounded, Bool.and_eq_true] at hpw hlbb
         simp only [Expr.fvarRange, Nat.max_le] at hfr
         cases hty : annotateFinal fuel ctx false depth ty with
