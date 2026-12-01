@@ -415,7 +415,8 @@ private def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEnc
 /-- True when single-chip `C2` lookup-slot compaction strictly reduces the
 lookup count of `c` without increasing quotient degree `q` and strictly reduces
 total base-field FFT width `W1 + W2 + 3 * q` under MultiSTARK v6 `ExtVal3`. -/
-private def singletonC2Profitable (c : Circuit.Chip F) (layout : Grouping.Layout F) : Bool :=
+private def singletonC2Profitable [Field F] [DecidableEq F]
+    (c : Circuit.Chip F) (layout : Grouping.Layout F) : Bool :=
   let origLookups := c.sends.length + c.memory.length
   if !(layout.sends.length < origLookups) then false
   else
