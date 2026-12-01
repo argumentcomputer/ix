@@ -31,6 +31,53 @@ pub struct HintEntry {
 pub type HintFunction<F = u64> =
   dyn Fn(&[F], &mut [F]) -> Result<(), String> + Send + Sync;
 
+/// Backing immutable arena slices for unobserved stream read hints
+/// (`ixvm.io.read`, `stark.io.read{1,8,64}`, `kzg.io.read{1,4}`), enabling
+/// direct inline slice reads inside the native executor runtime without
+/// copying payload storage.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+pub(crate) enum DirectReadArenas<F> {
+  Advice(Arc<[crate::library::advice::Arena<F>]>),
+  Values(Arc<Vec<Vec<F>>>),
+}
+
+impl<F> Clone for DirectReadArenas<F> {
+  fn clone(&self) -> Self {
+    match self {
+      Self::Advice(arenas) => Self::Advice(Arc::clone(arenas)),
+      Self::Values(values) => Self::Values(Arc::clone(values)),
+    }
+  }
+}
+
+#[cfg(feature = "native")]
+impl<F: Copy> DirectReadArenas<F> {
+  pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+    match (self, other) {
+      (Self::Advice(a), Self::Advice(b)) => Arc::ptr_eq(a, b),
+      (Self::Values(a), Self::Values(b)) => Arc::ptr_eq(a, b),
+      _ => false,
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn read<B: FieldBackend<Element = F>, const N: usize>(
+    &self,
+    field: B,
+    channel: usize,
+    offset: usize,
+  ) -> Option<[F; N]> {
+    match self {
+      Self::Advice(arenas) => arenas.get(channel)?.read(field, offset),
+      Self::Values(values) => {
+        let end = offset.checked_add(N)?;
+        let row = values.get(channel)?.get(offset..end)?;
+        Some(std::array::from_fn(|i| row[i]))
+      },
+    }
+  }
+}
+
 struct Channel<F> {
   key_type: Type,
   output_type: Type,
@@ -38,6 +85,7 @@ struct Channel<F> {
   fixed: Option<(usize, usize, Arc<HintBinder<F>>)>,
   direct: Option<DirectHintKind>,
   arenas: Option<Arc<dyn DeviceArenas>>,
+  direct_read: Option<DirectReadArenas<F>>,
 }
 
 /// One arena of [`DeviceArenas`], as canonical words or as bytes (each the
@@ -121,6 +169,7 @@ impl<F> HintChannels<F> {
         fixed: None,
         direct: None,
         arenas: None,
+        direct_read: None,
       },
     );
     Ok(())
@@ -138,6 +187,21 @@ impl<F> HintChannels<F> {
       .get_mut(name)
       .ok_or_else(|| format!("unknown hint channel {name:?}"))?;
     channel.arenas = Some(arenas);
+    Ok(())
+  }
+
+  /// Attaches backing immutable arenas for an unobserved host stream-read
+  /// channel so generated native executors can inline reads directly.
+  pub(crate) fn set_direct_read_arenas(
+    &mut self,
+    name: &str,
+    arenas: DirectReadArenas<F>,
+  ) -> Result<(), String> {
+    let channel = self
+      .channels
+      .get_mut(name)
+      .ok_or_else(|| format!("unknown hint channel {name:?}"))?;
+    channel.direct_read = Some(arenas);
     Ok(())
   }
 
@@ -211,6 +275,7 @@ impl<F> HintChannels<F> {
         fixed: Some((INPUTS, OUTPUTS, binder)),
         direct,
         arenas: None,
+        direct_read: None,
       },
     );
     Ok(())
@@ -226,6 +291,9 @@ pub(crate) struct HintSite<F = u64> {
   /// The provider's data, when a device can evaluate it.
   #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
   pub(crate) arenas: Option<Arc<dyn DeviceArenas>>,
+  /// Backing arenas for unobserved direct stream reads in native execution.
+  #[cfg_attr(not(feature = "native"), allow(dead_code))]
+  pub(crate) direct_read: Option<DirectReadArenas<F>>,
 }
 
 impl<F: Copy> HintSite<F> {
@@ -407,12 +475,18 @@ impl<B: FieldBackend> CheckedProgram<B> {
               let direct = (direct_ok && registers.is_some())
                 .then_some(provider.direct)
                 .flatten();
+              let direct_read = if direct_ok && registers.is_some() {
+                provider.direct_read.clone()
+              } else {
+                None
+              };
               HintSite {
                 function: provider.function.clone(),
                 output_layout: Some(layout),
                 registers,
                 direct,
                 arenas: provider.arenas.clone(),
+                direct_read,
               }
             } else if let Some(rows) =
               data.get(&(channel.clone(), key_type.clone()))
@@ -433,6 +507,7 @@ impl<B: FieldBackend> CheckedProgram<B> {
                 registers: None,
                 direct: None,
                 arenas: None,
+                direct_read: None,
               }
             } else {
               HintSite {
@@ -441,6 +516,7 @@ impl<B: FieldBackend> CheckedProgram<B> {
                 registers: None,
                 direct: None,
                 arenas: None,
+                direct_read: None,
               }
             };
             Ok(Some(site))
