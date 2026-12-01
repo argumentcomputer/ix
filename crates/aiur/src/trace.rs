@@ -987,7 +987,7 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
           .width
           .checked_add(1)
           .and_then(|w| w.checked_mul(lanes))
-          .is_none_or(|w| w >= usize::from(u16::MAX) + 1)
+          .is_none_or(|w| w > usize::from(u16::MAX))
       {
         return Err(format!(
           "vectorized chip {:?} ({lanes} lanes, width {}) exceeds Protocol v6 u16 main_width limit",

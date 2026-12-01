@@ -111,13 +111,6 @@ impl Rom {
       .sum()
   }
 
-  pub(super) fn access(
-    &self,
-    cell: &MemoryLookup,
-  ) -> Result<Lookup<Expr<Val>>, String> {
-    self.access_shifted(cell, 0)
-  }
-
   pub(super) fn access_shifted(
     &self,
     cell: &MemoryLookup,
