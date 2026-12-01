@@ -763,7 +763,7 @@ impl FinalTrieLocator {
       retain_functions.push(h.key_find_fn);
       retain_functions.push(h.role_find_fn);
     }
-    let demand_plan = DemandPlan::prepare(checked, &retain_functions);
+    let demand_plan = DemandPlan::prepare(program, &retain_functions);
     Ok(Self { handles, enums, enum_index, enum_widths, demand_plan })
   }
 
