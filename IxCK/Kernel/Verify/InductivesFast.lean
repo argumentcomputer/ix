@@ -83,6 +83,10 @@ private theorem annot_wscoped_base {d : Nat} {e e' : Expr md} (h : Rules.Annot d
     intro hw
     simp only [Expr.WScoped] at hw
     exact ih (Expr.WScoped.instantiate1_gen hw.2.1 0 hw.2.2)
+  | letE' _ _ ihv ihb =>
+    intro hw
+    simp only [Expr.WScoped] at hw
+    exact ihb (Expr.WScoped.instantiate1_gen (ihv hw.2.1) 0 hw.2.2)
 
 private theorem annot_hasFvar_false {e e' : Expr md} (h : Rules.Annot 0 e e')
     (hfv : e.hasFvar = false) : e'.hasFvar = false :=

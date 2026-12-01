@@ -1098,6 +1098,11 @@ theorem inferND_to_infer {env env' : Env md} (hx : EnvExtThmBlind env env') :
     .lam (fun hg => inferND_to_infer hx (hty hg)) (fun hg => redND_to_red hx (hu hg))
       (inferND_to_infer hx hb) hpwI
       (fun hn => inferND_to_infer hx (hbtt hn)) (fun hn => redND_to_red hx (hv hn)) hpw
+  | _, _, _, _, .lamPW hty hu hb hnone hts =>
+    .lamPW (fun hg => inferND_to_infer hx (hty hg)) (fun hg => redND_to_red hx (hu hg))
+      (inferND_to_infer hx hb) hnone
+      ((typeSortPW_of_thmEquiv (EnvThmEquiv.of_eraseThmVals_left env') _).symm.trans
+        (hx.toEnvExt_eraseThmVals.typeSortPW_mono hts))
   | _, _, _, _, .app hf hwf ha hde =>
     .app (inferND_to_infer hx hf) (redND_to_red hx hwf)
       (inferND_to_infer hx ha) (defEqND_to_defEq hx hde)

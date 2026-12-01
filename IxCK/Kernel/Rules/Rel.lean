@@ -852,6 +852,17 @@ inductive Infer (env : Env md) : Grade → Nat → Expr md → Expr md → Prop 
       (body.lamPw = none → Red env (d + 1) btt (.sort v)) →
       (body.lamPw = none → Level.zeronessOf v = mb.pw) →
       Infer env g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb)
+  /-- **λ with syntactic body-type sort datum**: when the innermost λ's inferred
+  body type `bt` directly exposes its sort's zero-ness datum via `typeSortPW`,
+  validating `mb.pw` against it replaces the `inferIO bt + whnf` sort walk. -/
+  | lamPW {g : Grade} {d : Nat} {ty body s bt : Expr md} {u : Level}
+      {mb : BinderMeta} :
+      (g = .full → Infer env .full d ty s) →
+      (g = .full → Red env d s (.sort u)) →
+      Infer env g (d + 1) (body.instantiate1 (.fvar d ty)) bt →
+      body.lamPw = none →
+      typeSortPW env.find? bt = some mb.pw →
+      Infer env g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb)
   /-- **Application, certified** (`Core.lean:1215-1227`; the io body at
   a possibly-zero datum, `:1367-1370`): the head's type reduces to a
   ∀, and the argument's type at the grade is definitionally equal to

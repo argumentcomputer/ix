@@ -726,7 +726,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         | proj sn i pe =>
           simp only [h.findProj?_eq, ih.inferIO, ih.whnf]
         | forallE _ _ _ => simp only [ih.inferIO, ih.whnf, ih.inferIOForallTele]
-        | lam _ _ _ => simp only [ih.inferIO, ih.whnf, ih.inferIOLamTele]
+        | lam _ _ _ => simp only [typeSortPWFinal_tb h, ih.inferIO, ih.whnf, ih.inferIOLamTele]
         | app _ _ => simp only [ih.inferIO, ih.inferIOAppSpine]
         | _ => rfl
       structUnitCert := fun d a b => by
@@ -785,7 +785,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         simp only [ih.inferIO, ih.whnf, ih.inferIOForallTele]
       inferIOLamTele := fun baseDepth k e fvsRev => by
         unfold inferIOLamTeleFinal
-        simp only [ih.inferIOLamTele, ih.inferIO, ih.whnf]
+        simp only [typeSortPWFinal_tb h, ih.inferIOLamTele, ih.inferIO, ih.whnf]
       defeqTele := fun d isForall a b fvsRev => by
         unfold defeqTeleFinal
         simp only [ih.defeq, ih.defeqTele] }
@@ -828,7 +828,7 @@ private theorem inferFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmB
         | proj sn i pe =>
           simp only [h.findProj?_eq, ih.infer, hc.whnf]
         | forallE _ _ _ => simp only [ih.infer, hc.whnf, ih.inferForallTele]
-        | lam _ _ _ => simp only [ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO]
+        | lam _ _ _ => simp only [typeSortPWFinal_tb h, ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO]
         | app _ _ => simp only [ih.infer, ih.inferAppSpine]
         | _ => rfl
       inferAppSpine := fun d fnTy subsRev args => by
@@ -839,7 +839,7 @@ private theorem inferFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmB
         simp only [ih.infer, hc.whnf, ih.inferForallTele]
       inferLamTele := fun baseDepth k e fvsRev => by
         unfold inferLamTeleFinal
-        simp only [ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO] }
+        simp only [typeSortPWFinal_tb h, ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO] }
 
 theorem whnfCoreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂)
     (fuel d : Nat) (e : Expr md) :

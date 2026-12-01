@@ -42,5 +42,7 @@ inductive Annot : Nat → Expr md → Expr md → Prop where
       Annot d e e' → Annot d (.proj sn i e) (.proj T i e')
   | letE {d : Nat} {ty v b e' : Expr md} {lm : LetMeta} :
       Annot d (b.instantiate1 v) e' → Annot d (.letE ty v b lm) e'
+  | letE' {d : Nat} {ty v v' b e' : Expr md} {lm : LetMeta} :
+      Annot d v v' → Annot d (b.instantiate1 v') e' → Annot d (.letE ty v b lm) e'
 
 end Ix.Kernel.Rules

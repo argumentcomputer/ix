@@ -145,6 +145,9 @@ private theorem annot_fvarsLt {d : Nat} {e e' : Expr md} (h : Rules.Annot d e e'
   | letE _ ih =>
     intro ⟨_, hv, hb⟩
     exact ih (fvarsLt_instantiate1 hv _ 0 hb)
+  | letE' _ _ ihv ihb =>
+    intro ⟨_, hv, hb⟩
+    exact ihb (fvarsLt_instantiate1 (ihv hv) _ 0 hb)
 
 private theorem annot_hasFvar_false_core {e e' : Expr md} (h : Rules.Annot 0 e e')
     (hfv : e.hasFvar = false) : e'.hasFvar = false :=
@@ -183,6 +186,11 @@ theorem annot_lift {g : Nat} :
     have hb' := annot_lift (g := g) hb
     rw [Expr.renFV_instantiate1] at hb'
     exact .letE hb'
+  | _, _, _, .letE' hv hb => by
+    have hv' := annot_lift (g := g) hv
+    have hb' := annot_lift (g := g) hb
+    rw [Expr.renFV_instantiate1] at hb'
+    exact .letE' hv' hb'
 
 private theorem red_lift_closed {env : Env md} (hSC : StoreClosed env) {depth : Nat}
     {e out : Expr md} (he : e.hasFvar = false) (ho : out.hasFvar = false)
@@ -299,6 +307,12 @@ theorem annot_lift_open {p g : Nat} {d : Nat} {e e' : Expr md}
     have hb' := ih hd
     rw [Expr.renFV_instantiate1] at hb'
     exact .letE hb'
+  | letE' _ _ ihv ihb =>
+    intro hd
+    have hv' := ihv hd
+    have hb' := ihb hd
+    rw [Expr.renFV_instantiate1] at hb'
+    exact .letE' hv' hb'
 
 private theorem annot_lift_open_eq {p depth : Nat} (hle : p ≤ depth)
     {e out : Expr md} (he : FvarsLtDeep p e) (ho : FvarsLtDeep p out)
@@ -5448,29 +5462,43 @@ private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed
           · rw [if_neg hpw] at h; exact nomatch h
         | none =>
           simp only [hlpw] at h
-          cases hbtt : inferIOFastP prim fuel final limit (d + 1) bt with
-          | error _ => simp only [hbtt] at h; exact nomatch h
-          | ok btt =>
-            simp only [hbtt] at h
-            cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
-            | error _ => simp only [hwb] at h; exact nomatch h
-            | ok wb =>
-              simp only [hwb] at h
-              cases hsv : exprAsSort? wb with
-              | none => simp only [hsv] at h; exact nomatch h
-              | some vb =>
-                simp only [hsv] at h
-                have hwbS := exprAsSort?_eq_some hsv; subst hwbS
-                by_cases hpw : (Level.zeronessOf vb == mb.pw) = true
-                · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
-                  exact .lam (s := .bvar 0) (u := .zero)
-                    (fun h' => nomatch h') (fun h' => nomatch h')
-                    (ih.inferIO (d + 1) _ bt hb)
-                    (fun _ h' => by simp only [hlpw] at h'; exact nomatch h')
-                    (fun _ => ih.inferIO (d + 1) bt btt hbtt)
-                    (fun _ => ih.whnf (d + 1) btt (.sort vb) hwb)
-                    (fun _ => eq_of_beq hpw)
-                · rw [if_neg hpw] at h; exact nomatch h
+          rw [typeSortPWIdx_eq hag] at h
+          cases hts : typeSortPW env.find? bt with
+          | some pw =>
+            simp only [hts] at h
+            by_cases hpw : (pw == mb.pw) = true
+            · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
+              have hpwEq : pw = mb.pw := eq_of_beq hpw
+              subst hpwEq
+              exact .lamPW (s := .bvar 0) (u := .zero)
+                (fun h' => nomatch h') (fun h' => nomatch h')
+                (ih.inferIO (d + 1) _ bt hb) hlpw hts
+            · rw [if_neg hpw] at h; exact nomatch h
+          | none =>
+            simp only [hts] at h
+            cases hbtt : inferIOFastP prim fuel final limit (d + 1) bt with
+            | error _ => simp only [hbtt] at h; exact nomatch h
+            | ok btt =>
+              simp only [hbtt] at h
+              cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
+              | error _ => simp only [hwb] at h; exact nomatch h
+              | ok wb =>
+                simp only [hwb] at h
+                cases hsv : exprAsSort? wb with
+                | none => simp only [hsv] at h; exact nomatch h
+                | some vb =>
+                  simp only [hsv] at h
+                  have hwbS := exprAsSort?_eq_some hsv; subst hwbS
+                  by_cases hpw : (Level.zeronessOf vb == mb.pw) = true
+                  · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
+                    exact .lam (s := .bvar 0) (u := .zero)
+                      (fun h' => nomatch h') (fun h' => nomatch h')
+                      (ih.inferIO (d + 1) _ bt hb)
+                      (fun _ h' => by simp only [hlpw] at h'; exact nomatch h')
+                      (fun _ => ih.inferIO (d + 1) bt btt hbtt)
+                      (fun _ => ih.whnf (d + 1) btt (.sort vb) hwb)
+                      (fun _ => eq_of_beq hpw)
+                  · rw [if_neg hpw] at h; exact nomatch h
   | app f a =>
     dsimp only at h
     refine hrebStep (e₀ := .app f a) h fun h => ?_
@@ -6292,7 +6320,8 @@ private theorem step_inferIOForallTele (ih : CoreFastSound prim final limit env 
           obtain rfl := SilentM.ok.inj h
           exact ⟨sb, ih.inferIO d _ sb hsb, ih.whnf d sb (.sort v) hwb⟩
 
-private theorem step_inferIOLamTele (ih : CoreFastSound prim final limit env fuel) :
+private theorem step_inferIOLamTele (hag : EnvAgree final limit env)
+    (ih : CoreFastSound prim final limit env fuel) :
     ∀ baseDepth k e fvsRev res,
       fvsRev.length = k →
       IsFvarChain baseDepth fvsRev →
@@ -6356,35 +6385,55 @@ private theorem step_inferIOLamTele (ih : CoreFastSound prim final limit env fue
       | error _ => simp only [hbt0] at h; exact nomatch h
       | ok bt =>
         simp only [hbt0] at h
-        cases hbtt : inferIOFastP prim fuel final limit (baseDepth + k + 1) bt with
-        | error _ => simp only [hbtt] at h; exact nomatch h
-        | ok btt =>
-          simp only [hbtt] at h
-          cases hwb : whnfFastP prim fuel final limit (baseDepth + k + 1) btt with
-          | error _ => simp only [hwb] at h; exact nomatch h
-          | ok wb =>
-            simp only [hwb] at h
-            cases hsv : exprAsSort? wb with
-            | none => simp only [hsv] at h; exact nomatch h
-            | some vb =>
-              simp only [hsv] at h
-              have hwbS := exprAsSort?_eq_some hsv; subst hwbS
-              by_cases hpw : (Level.zeronessOf vb == p.bmeta.pw) = true
-              · rw [if_pos hpw, abstractRangeFO_eq] at h
-                obtain rfl := SilentM.ok.inj h
-                have hbt := ih.inferIO (baseDepth + k + 1) _ bt hbt0
-                rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hbt
-                refine ⟨.forallE (p.ty.instantiateList fvsRev 0)
-                  (bt.abstract1 (baseDepth + k) 0) p.bmeta, ?_, ?_⟩
-                · rw [Expr.instantiateList]
-                  exact .lam (s := .bvar 0) (u := .zero)
-                    (fun h' => nomatch h') (fun h' => nomatch h') hbt
-                    (fun _ h' => by rw [hlpw'] at h'; exact nomatch h')
-                    (fun _ => ih.inferIO (baseDepth + k + 1) bt btt hbtt)
-                    (fun _ => ih.whnf (baseDepth + k + 1) btt (.sort vb) hwb)
-                    (fun _ => eq_of_beq hpw)
-                · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
-              · rw [if_neg hpw] at h; exact nomatch h
+        rw [typeSortPWIdx_eq hag] at h
+        cases hts : typeSortPW env.find? bt with
+        | some pw =>
+          simp only [hts] at h
+          by_cases hpw : (pw == p.bmeta.pw) = true
+          · rw [if_pos hpw, abstractRangeFO_eq] at h
+            obtain rfl := SilentM.ok.inj h
+            have hpwEq : pw = p.bmeta.pw := eq_of_beq hpw
+            subst hpwEq
+            have hbt := ih.inferIO (baseDepth + k + 1) _ bt hbt0
+            rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hbt
+            refine ⟨.forallE (p.ty.instantiateList fvsRev 0)
+              (bt.abstract1 (baseDepth + k) 0) p.bmeta, ?_, ?_⟩
+            · rw [Expr.instantiateList]
+              exact .lamPW (s := .bvar 0) (u := .zero)
+                (fun h' => nomatch h') (fun h' => nomatch h') hbt hlpw' hts
+            · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
+          · rw [if_neg hpw] at h; exact nomatch h
+        | none =>
+          simp only [hts] at h
+          cases hbtt : inferIOFastP prim fuel final limit (baseDepth + k + 1) bt with
+          | error _ => simp only [hbtt] at h; exact nomatch h
+          | ok btt =>
+            simp only [hbtt] at h
+            cases hwb : whnfFastP prim fuel final limit (baseDepth + k + 1) btt with
+            | error _ => simp only [hwb] at h; exact nomatch h
+            | ok wb =>
+              simp only [hwb] at h
+              cases hsv : exprAsSort? wb with
+              | none => simp only [hsv] at h; exact nomatch h
+              | some vb =>
+                simp only [hsv] at h
+                have hwbS := exprAsSort?_eq_some hsv; subst hwbS
+                by_cases hpw : (Level.zeronessOf vb == p.bmeta.pw) = true
+                · rw [if_pos hpw, abstractRangeFO_eq] at h
+                  obtain rfl := SilentM.ok.inj h
+                  have hbt := ih.inferIO (baseDepth + k + 1) _ bt hbt0
+                  rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hbt
+                  refine ⟨.forallE (p.ty.instantiateList fvsRev 0)
+                    (bt.abstract1 (baseDepth + k) 0) p.bmeta, ?_, ?_⟩
+                  · rw [Expr.instantiateList]
+                    exact .lam (s := .bvar 0) (u := .zero)
+                      (fun h' => nomatch h') (fun h' => nomatch h') hbt
+                      (fun _ h' => by rw [hlpw'] at h'; exact nomatch h')
+                      (fun _ => ih.inferIO (baseDepth + k + 1) bt btt hbtt)
+                      (fun _ => ih.whnf (baseDepth + k + 1) btt (.sort vb) hwb)
+                      (fun _ => eq_of_beq hpw)
+                  · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
+                · rw [if_neg hpw] at h; exact nomatch h
 
 private theorem step_defeqTele (ih : CoreFastSound prim final limit env fuel) :
     ∀ d isForall a b fvsRev,
@@ -6541,7 +6590,7 @@ private theorem coreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limi
       whnfBetaSpine := step_whnfBetaSpine ih
       inferIOAppSpine := step_inferIOAppSpine ih
       inferIOForallTele := step_inferIOForallTele ih
-      inferIOLamTele := step_inferIOLamTele ih
+      inferIOLamTele := step_inferIOLamTele hag ih
       defeqTele := step_defeqTele ih }
 
 /-- Soundness of `whnfCoreFastP` into `Rules.Red`. -/
@@ -6771,30 +6820,45 @@ private theorem step_inferFull {prim : PrimEnable} {final : FinalTrie md} {limit
                 · rw [if_neg hpw] at h; exact nomatch h
               | none =>
                 simp only [hlpw] at h
-                cases hbtt : inferIOFastP prim fuel final limit (d + 1) bt with
-                | error _ => simp only [hbtt] at h; exact nomatch h
-                | ok btt =>
-                  simp only [hbtt] at h
-                  cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
-                  | error _ => simp only [hwb] at h; exact nomatch h
-                  | ok wb =>
-                    simp only [hwb] at h
-                    cases hsv : exprAsSort? wb with
-                    | none => simp only [hsv] at h; exact nomatch h
-                    | some vb =>
-                      simp only [hsv] at h
-                      have hwbS := exprAsSort?_eq_some hsv; subst hwbS
-                      by_cases hpw : (Level.zeronessOf vb == mb.pw) = true
-                      · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
-                        exact .lam
-                          (fun _ => ih.infer d ty sty hty)
-                          (fun _ => whnfFast_soundP hag hSC hprim hwty)
-                          (ih.infer (d + 1) _ bt hb)
-                          (fun _ h' => by simp only [hlpw] at h'; exact nomatch h')
-                          (fun _ => inferIOFast_soundP hag hSC hprim hbtt)
-                          (fun _ => whnfFast_soundP hag hSC hprim hwb)
-                          (fun _ => eq_of_beq hpw)
-                      · rw [if_neg hpw] at h; exact nomatch h
+                rw [typeSortPWIdx_eq hag] at h
+                cases hts : typeSortPW env.find? bt with
+                | some pw =>
+                  simp only [hts] at h
+                  by_cases hpw : (pw == mb.pw) = true
+                  · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
+                    have hpwEq : pw = mb.pw := eq_of_beq hpw
+                    subst hpwEq
+                    exact .lamPW
+                      (fun _ => ih.infer d ty sty hty)
+                      (fun _ => whnfFast_soundP hag hSC hprim hwty)
+                      (ih.infer (d + 1) _ bt hb) hlpw hts
+                  · rw [if_neg hpw] at h; exact nomatch h
+                | none =>
+                  simp only [hts] at h
+                  cases hbtt : inferIOFastP prim fuel final limit (d + 1) bt with
+                  | error _ => simp only [hbtt] at h; exact nomatch h
+                  | ok btt =>
+                    simp only [hbtt] at h
+                    cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
+                    | error _ => simp only [hwb] at h; exact nomatch h
+                    | ok wb =>
+                      simp only [hwb] at h
+                      cases hsv : exprAsSort? wb with
+                      | none => simp only [hsv] at h; exact nomatch h
+                      | some vb =>
+                        simp only [hsv] at h
+                        have hwbS := exprAsSort?_eq_some hsv; subst hwbS
+                        by_cases hpw : (Level.zeronessOf vb == mb.pw) = true
+                        · rw [if_pos hpw] at h; obtain rfl := SilentM.ok.inj h
+                          exact .lam
+                            (fun _ => ih.infer d ty sty hty)
+                            (fun _ => whnfFast_soundP hag hSC hprim hwty)
+                            (ih.infer (d + 1) _ bt hb)
+                            (fun _ h' => by simp only [hlpw] at h'; exact nomatch h')
+                            (fun _ => inferIOFast_soundP hag hSC hprim hbtt)
+                            (fun _ => whnfFast_soundP hag hSC hprim hwb)
+                            (fun _ => eq_of_beq hpw)
+                        · rw [if_neg hpw] at h; exact nomatch h
   | app f a =>
     dsimp only at h
     refine hrebStep (e₀ := .app f a) h fun h => ?_
@@ -7062,36 +7126,57 @@ private theorem step_inferLamTele {prim : PrimEnable} {final : FinalTrie md} {li
             | error _ => simp only [hbt0] at h; exact nomatch h
             | ok bt =>
               simp only [hbt0] at h
-              cases hbtt : inferIOFastP prim fuel final limit (baseDepth + k + 1) bt with
-              | error _ => simp only [hbtt] at h; exact nomatch h
-              | ok btt =>
-                simp only [hbtt] at h
-                cases hwb : whnfFastP prim fuel final limit (baseDepth + k + 1) btt with
-                | error _ => simp only [hwb] at h; exact nomatch h
-                | ok wb =>
-                  simp only [hwb] at h
-                  cases hsv : exprAsSort? wb with
-                  | none => simp only [hsv] at h; exact nomatch h
-                  | some vb =>
-                    simp only [hsv] at h
-                    have hwbS := exprAsSort?_eq_some hsv; subst hwbS
-                    by_cases hpw : (Level.zeronessOf vb == p.bmeta.pw) = true
-                    · rw [if_pos hpw, abstractRangeFO_eq] at h
-                      obtain rfl := SilentM.ok.inj h
-                      have hbt := ih.infer (baseDepth + k + 1) _ bt hbt0
-                      rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hbt
-                      refine ⟨.forallE (p.ty.instantiateList fvsRev 0)
-                        (bt.abstract1 (baseDepth + k) 0) p.bmeta, ?_, ?_⟩
-                      · rw [Expr.instantiateList]
-                        exact .lam
-                          (fun _ => ih.infer (baseDepth + k) _ sty hty)
-                          (fun _ => whnfFast_soundP hag hSC hprim hwty) hbt
-                          (fun _ h' => by rw [hlpw'] at h'; exact nomatch h')
-                          (fun _ => inferIOFast_soundP hag hSC hprim hbtt)
-                          (fun _ => whnfFast_soundP hag hSC hprim hwb)
-                          (fun _ => eq_of_beq hpw)
-                      · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
-                    · rw [if_neg hpw] at h; exact nomatch h
+              rw [typeSortPWIdx_eq hag] at h
+              cases hts : typeSortPW env.find? bt with
+              | some pw =>
+                simp only [hts] at h
+                by_cases hpw : (pw == p.bmeta.pw) = true
+                · rw [if_pos hpw, abstractRangeFO_eq] at h
+                  obtain rfl := SilentM.ok.inj h
+                  have hpwEq : pw = p.bmeta.pw := eq_of_beq hpw
+                  subst hpwEq
+                  have hbt := ih.infer (baseDepth + k + 1) _ bt hbt0
+                  rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hbt
+                  refine ⟨.forallE (p.ty.instantiateList fvsRev 0)
+                    (bt.abstract1 (baseDepth + k) 0) p.bmeta, ?_, ?_⟩
+                  · rw [Expr.instantiateList]
+                    exact .lamPW
+                      (fun _ => ih.infer (baseDepth + k) _ sty hty)
+                      (fun _ => whnfFast_soundP hag hSC hprim hwty) hbt hlpw' hts
+                  · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
+                · rw [if_neg hpw] at h; exact nomatch h
+              | none =>
+                simp only [hts] at h
+                cases hbtt : inferIOFastP prim fuel final limit (baseDepth + k + 1) bt with
+                | error _ => simp only [hbtt] at h; exact nomatch h
+                | ok btt =>
+                  simp only [hbtt] at h
+                  cases hwb : whnfFastP prim fuel final limit (baseDepth + k + 1) btt with
+                  | error _ => simp only [hwb] at h; exact nomatch h
+                  | ok wb =>
+                    simp only [hwb] at h
+                    cases hsv : exprAsSort? wb with
+                    | none => simp only [hsv] at h; exact nomatch h
+                    | some vb =>
+                      simp only [hsv] at h
+                      have hwbS := exprAsSort?_eq_some hsv; subst hwbS
+                      by_cases hpw : (Level.zeronessOf vb == p.bmeta.pw) = true
+                      · rw [if_pos hpw, abstractRangeFO_eq] at h
+                        obtain rfl := SilentM.ok.inj h
+                        have hbt := ih.infer (baseDepth + k + 1) _ bt hbt0
+                        rw [Expr.instantiateList_cons fvsRev p.body _ 0] at hbt
+                        refine ⟨.forallE (p.ty.instantiateList fvsRev 0)
+                          (bt.abstract1 (baseDepth + k) 0) p.bmeta, ?_, ?_⟩
+                        · rw [Expr.instantiateList]
+                          exact .lam
+                            (fun _ => ih.infer (baseDepth + k) _ sty hty)
+                            (fun _ => whnfFast_soundP hag hSC hprim hwty) hbt
+                            (fun _ h' => by rw [hlpw'] at h'; exact nomatch h')
+                            (fun _ => inferIOFast_soundP hag hSC hprim hbtt)
+                            (fun _ => whnfFast_soundP hag hSC hprim hwb)
+                            (fun _ => eq_of_beq hpw)
+                        · simp only [Expr.abstractRange, hdom, ← abstractRange_succ bt baseDepth k 0]
+                      · rw [if_neg hpw] at h; exact nomatch h
 
 private theorem inferFast_sound_allP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env) :
@@ -7312,9 +7397,10 @@ theorem annotateFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : 
                     simp only [hde] at h
                     cases bde with
                     | false => exact nomatch h
-                    | true => exact .letE (ih h)
+                    | true => exact .letE' (ih hv) (ih h)
     | proj sn i pe =>
       dsimp only at h
+      refine hskipStep (e₀ := .proj sn i pe) h fun h => ?_
       refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
       cases hpe : annotateFastP prim fuel final limit pre d pe with
       | error _ => simp only [hpe] at h; exact nomatch h

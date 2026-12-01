@@ -1295,6 +1295,102 @@ theorem subst_comp_param {ks : List LevelParam} {ws : List Level}
       Level.subst ps (us.map (Level.subst ks ws)) (.param p) :=
   Level.subst_subst hl (by simpa [Level.allParamsDefined] using hp)
 
+private theorem peelNeverPis_allLevelParamsDefined {ps : List LevelParam} :
+    ∀ (n : Nat) {T R : Expr md}, T.peelNeverPis n = some R →
+      T.allLevelParamsDefined ps = true → R.allLevelParamsDefined ps = true
+  | 0, _, _, h, hdef => by obtain rfl := Option.some.inj h; exact hdef
+  | k + 1, .forallE _ b _, _, h, hdef => by
+    simp only [Expr.peelNeverPis] at h
+    split at h
+    · simp only [Expr.allLevelParamsDefined, Bool.and_eq_true] at hdef
+      exact peelNeverPis_allLevelParamsDefined k h hdef.1.2
+    · exact nomatch h
+  | _ + 1, .bvar _, _, h, _ | _ + 1, .fvar _ _, _, h, _ | _ + 1, .sort _, _, h, _
+  | _ + 1, .const _ _, _, h, _ | _ + 1, .app _ _, _, h, _ | _ + 1, .lam _ _ _, _, h, _
+  | _ + 1, .letE _ _ _ _, _, h, _ | _ + 1, .lit _, _, h, _ | _ + 1, .proj _ _ _, _, h, _ =>
+    nomatch h
+
+private theorem residualPW_inst_eq {ks : List LevelParam} {ws : List Level} :
+    ∀ (o : Option (Expr md)),
+      residualPW (o.map (·.instantiateLevelParams ks ws)) =
+        (residualPW o).map (Level.substPW ks ws)
+  | none => rfl
+  | some (.sort u) => by
+    show some (Level.zeronessOf (Level.subst ks ws u)) =
+      some (Level.substPW ks ws (Level.zeronessOf u))
+    rw [Level.zeronessOf_subst]
+  | some (.bvar _) | some (.fvar _ _) | some (.const _ _) | some (.app _ _)
+  | some (.lam _ _ _) | some (.forallE _ _ _) | some (.letE _ _ _ _)
+  | some (.lit _) | some (.proj _ _ _) => rfl
+
+theorem headTypePW_inst_eq {env : Env md} {ks : List LevelParam} {ws : List Level}
+    (hR : Level.IsRen ws) (hlv : LvStore env) (e : Expr md) (n : Nat) :
+    headTypePW env.find? (e.instantiateLevelParams ks ws) n =
+      (headTypePW env.find? e n).map (Level.substPW ks ws) := by
+  cases e with
+  | const I us =>
+    simp only [Expr.instantiateLevelParams, headTypePW]
+    rcases hf : env.find? I with _ | ci
+    · rfl
+    · by_cases htw : ci.isTowerEntry = true
+      · simp [htw]
+      · by_cases hl : us.length = ci.toConstantVal.levelParams.length
+        · have hl' : (us.map (Level.subst ks ws)).length =
+              ci.toConstantVal.levelParams.length := by
+            rw [List.length_map]; exact hl
+          simp only [htw, Bool.false_eq_true, if_false, if_pos hl, if_pos hl', Option.map_map]
+          rcases hp : ci.toConstantVal.type.peelNeverPis n with _ | R
+          · rfl
+          · cases R with
+            | sort u =>
+              have hdefR := peelNeverPis_allLevelParamsDefined n hp (hlv.type hf)
+              have hdefU : (Level.zeronessOf u).paramsDefined ci.toConstantVal.levelParams = true :=
+                Level.zeronessOf_paramsDefined (by simpa [Expr.allLevelParamsDefined] using hdefR)
+              show some (Level.substPW ci.toConstantVal.levelParams (us.map (Level.subst ks ws))
+                  (Level.zeronessOf u)) =
+                some (Level.substPW ks ws (Level.substPW ci.toConstantVal.levelParams us
+                  (Level.zeronessOf u)))
+              exact congrArg some (Level.substPW_comp (ks := ks) (us := ws) hl hdefU).symm
+            | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _
+            | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+        · have hl' : ¬ (us.map (Level.subst ks ws)).length =
+              ci.toConstantVal.levelParams.length := by
+            rw [List.length_map]; exact hl
+          simp only [htw, Bool.false_eq_true, if_false, if_neg hl, if_neg hl']
+          rfl
+  | fvar _ ty =>
+    show residualPW ((ty.instantiateLevelParams ks ws).peelNeverPis n) =
+      (residualPW (ty.peelNeverPis n)).map (Level.substPW ks ws)
+    rw [peelNeverPis_inst hR ks n ty]
+    exact residualPW_inst_eq _
+  | _ => rfl
+
+theorem typeSortPW_inst_eq {env : Env md} {ks : List LevelParam} {ws : List Level}
+    (hR : Level.IsRen ws) (hlv : LvStore env) (T : Expr md) :
+    typeSortPW env.find? (T.instantiateLevelParams ks ws) =
+      (typeSortPW env.find? T).map (Level.substPW ks ws) := by
+  by_cases h1 : ∃ ty b m, T = .forallE ty b m
+  · obtain ⟨ty, b, m, rfl⟩ := h1; rfl
+  by_cases h2 : ∃ u, T = .sort u
+  · obtain ⟨u, rfl⟩ := h2
+    show some PropWhen.never = some (Level.substPW ks ws .never)
+    rw [Level.substPW_eq_self (ks := ks) (us := ws) PropWhen.hasParams_never]
+  have h1' : ∀ ty b m, T ≠ .forallE ty b m := fun ty b m e => h1 ⟨ty, b, m, e⟩
+  have h2' : ∀ u, T ≠ .sort u := fun u e => h2 ⟨u, e⟩
+  have h1r : ∀ ty b m, T.instantiateLevelParams ks ws ≠ .forallE ty b m := by
+    intro ty b m e
+    cases T with
+    | forallE ty' b' m' => exact h1' ty' b' m' rfl
+    | _ => exact nomatch e
+  have h2r : ∀ u, T.instantiateLevelParams ks ws ≠ .sort u := by
+    intro u e
+    cases T with
+    | sort u' => exact h2' u' rfl
+    | _ => exact nomatch e
+  rw [typeSortPW_other h1r h2r, typeSortPW_other h1' h2', Expr.getAppFn_instantiateLevelParams,
+    numArgs_inst ks ws]
+  exact headTypePW_inst_eq hR hlv _ _
+
 end LevelRen
 
 end Ix.Kernel

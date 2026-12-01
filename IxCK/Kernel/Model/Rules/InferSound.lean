@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Model.Rules.Inputs
 import IxCK.Kernel.Semantics.LitParams
 import IxCK.Kernel.Model.Rules.InferSoundKit
+import IxCK.Kernel.Model.Rules.DefEqSoundKit
 import IxCK.Kernel.Model.IOLicense
 import IxCK.Kernel.Model.CtxOkKit
 import IxCK.Kernel.Model.Annot.BitInst
@@ -353,20 +354,19 @@ theorem Infer.forallE_sound {g : Grade} {d : Nat}
     obtain ⟨hft, hsub, ta, hta, -, hgt, hmem⟩ := main hfr hC hea (fun _ => hge)
     exact ⟨hft, hsub, ta, hta, hgt, hmem⟩
 
-/-- `infer_lam_claim(IO)` (`Steps/Infer.lean:358`, `InferIO.lean:456`):
-the fibre regime fact from the leaf sort run or, at a chain node, from
-the copied annotation (`piR_zero_mem_univZero`). -/
-theorem Infer.lam_sound {g : Grade} {d : Nat}
-    {ty body s bt btt : Expr md} {u v : Level} {mb : BinderMeta}
+private theorem Infer.lam_sound_core {g : Grade} {d : Nat}
+    {ty body s bt : Expr md} {u : Level} {mb : BinderMeta}
     (hs : g = .full → InferSemFull m φ d ty s)
     (hu : g = .full → RedSem m φ d s (.sort u))
     (hbt : InferSem m φ g (d + 1) (body.instantiate1 (.fvar d ty)) bt)
-    (hshape : ∀ tyI bI mbI, body = .lam tyI bI mbI →
-      ∃ btI, bt = .forallE (tyI.instantiate1 (.fvar d ty)) btI mbI)
-    (hchain : ∀ pwI, body.lamPw = some pwI → mb.pw = pwI)
-    (hbtt : body.lamPw = none → InferSemIO m φ (d + 1) bt btt)
-    (hv : body.lamPw = none → RedSem m φ (d + 1) btt (.sort v))
-    (hz : body.lamPw = none → Level.zeronessOf v = mb.pw) :
+    (hzfib : ∀ {Δa : List AnnotTerm} {tyA btA : AnnotTerm},
+      Frame (d + 1) bt →
+      CtxOk m φ (d + 1) (tyA :: Δa) bt →
+      denoteMeta m.acval env φ (d + 1) bt = some btA →
+      Graded V (tyA :: Δa) btA →
+      pwBit φ mb.pw = 0 →
+      ∀ (ρ' : Nat → V), Sat V (tyA :: Δa) ρ' →
+        interp V ρ' btA ∈ˢ (univZero : V)) :
     InferSem m φ g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb) := by
   refine InferSem.of_uniform ?_
   intro Δa ea hfr hC hea hgr
@@ -431,33 +431,10 @@ theorem Infer.lam_sound {g : Grade} {d : Nat}
     rw [denoteMeta, htyA, hround, hbtA]
     rfl
   have hCbt : CtxOk m φ (d + 1) (tyA :: Δa) bt := hCop.of_subset hbtsub
-  -- the fibre regime fact, one `have`, both uses (the meta copy)
-  have hzfib : pwBit φ mb.pw = 0 →
+  have hzfib' : pwBit φ mb.pw = 0 →
       ∀ (ρ' : Nat → V), Sat V (tyA :: Δa) ρ' →
-        interp V ρ' btA ∈ˢ (univZero : V) := by
-    intro hb0 ρ' hρ'
-    cases hpw : body.lamPw with
-    | some pwI =>
-      -- chain: no run — impredicativity at the copied meta
-      obtain ⟨tyI, bI, mbI, rfl⟩ : ∃ tyI bI mbI, body = .lam tyI bI mbI := by
-        cases body <;> simp [Expr.lamPw] at hpw
-        exact ⟨_, _, _, rfl⟩
-      have hpwEq : mb.pw = mbI.pw := by
-        have := hchain pwI hpw
-        simp only [Expr.lamPw, Option.some.injEq] at hpw
-        rw [this, hpw]
-      obtain ⟨btI, rfl⟩ := hshape tyI bI mbI rfl
-      obtain ⟨tyIA, btIA, -, -, rfl⟩ := denoteMeta_forallE_inv hbtA
-      rw [interp_pi]
-      have hinner : pwBit φ mbI.pw = 0 := by rw [← hpwEq]; exact hb0
-      rw [hinner]
-      exact piR_zero_mem_univZero
-    | none =>
-      -- leaf: the io sort walk on the body type + the bit law
-      exact pwBit_zero_mem_univZero (hz hpw) hb0
-        (sortSem_of (g := .io)
-          (show InferSem m φ .io (d + 1) bt btt from hbtt hpw) (hv hpw)
-          ⟨hwbt, hbtb, hLbt⟩ hCbt hbtA (fun _ => hrowT) ρ' hρ').2
+        interp V ρ' btA ∈ˢ (univZero : V) :=
+    hzfib ⟨hwbt, hbtb, hLbt⟩ hCbt hbtA hrowT
   -- the conclusion's frame and leaves
   have hsubT : ∀ l ∈ (Expr.forallE ty (bt.abstract1 d) mb).fvarLeaves,
       l ∈ (Expr.lam ty body mb).fvarLeaves := by
@@ -489,7 +466,7 @@ theorem Infer.lam_sound {g : Grade} {d : Nat}
         fun x hx => (hrowE (cons x ρ) (Sat_cons V hρ hx)).1,
         fun x => interp V (cons x ρ) btA,
         fun x hx => hrowM (cons x ρ) (Sat_cons V hρ hx),
-        fun h0 x hx => hzfib h0 (cons x ρ) (Sat_cons V hρ hx)⟩
+        fun h0 x hx => hzfib' h0 (cons x ρ) (Sat_cons V hρ hx)⟩
     · rw [AnnotValid_lam]
       exact ⟨(hokty ρ hρ).2,
         fun x hx => (hrowE (cons x ρ) (Sat_cons V hρ hx)).2⟩
@@ -502,13 +479,62 @@ theorem Infer.lam_sound {g : Grade} {d : Nat}
     · rw [AnnotValid_pi]
       exact ⟨(hokty ρ hρ).2,
         fun x hx => (hrowT (cons x ρ) (Sat_cons V hρ hx)).2,
-        fun h0 x hx => hzfib h0 (cons x ρ) (Sat_cons V hρ hx)⟩
+        fun h0 x hx => hzfib' h0 (cons x ρ) (Sat_cons V hρ hx)⟩
   · -- the membership row
     intro ρ hρ
     exact (sound_lam V (hokty ρ hρ).1
       (fun x hx => (hrowE (cons x ρ) (Sat_cons V hρ hx)).1)
       (fun x hx => hrowM (cons x ρ) (Sat_cons V hρ hx))
-      (fun h0 x hx => hzfib h0 (cons x ρ) (Sat_cons V hρ hx))).2
+      (fun h0 x hx => hzfib' h0 (cons x ρ) (Sat_cons V hρ hx))).2
+
+/-- `infer_lam_claim(IO)` (`Steps/Infer.lean:358`, `InferIO.lean:456`):
+the fibre regime fact from the leaf sort run or, at a chain node, from
+the copied annotation (`piR_zero_mem_univZero`). -/
+theorem Infer.lam_sound {g : Grade} {d : Nat}
+    {ty body s bt btt : Expr md} {u v : Level} {mb : BinderMeta}
+    (hs : g = .full → InferSemFull m φ d ty s)
+    (hu : g = .full → RedSem m φ d s (.sort u))
+    (hbt : InferSem m φ g (d + 1) (body.instantiate1 (.fvar d ty)) bt)
+    (hshape : ∀ tyI bI mbI, body = .lam tyI bI mbI →
+      ∃ btI, bt = .forallE (tyI.instantiate1 (.fvar d ty)) btI mbI)
+    (hchain : ∀ pwI, body.lamPw = some pwI → mb.pw = pwI)
+    (hbtt : body.lamPw = none → InferSemIO m φ (d + 1) bt btt)
+    (hv : body.lamPw = none → RedSem m φ (d + 1) btt (.sort v))
+    (hz : body.lamPw = none → Level.zeronessOf v = mb.pw) :
+    InferSem m φ g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb) :=
+  Infer.lam_sound_core hs hu hbt fun hfrBt hCbt hbtA hrowT hb0 ρ' hρ' => by
+    cases hpw : body.lamPw with
+    | some pwI =>
+      obtain ⟨tyI, bI, mbI, rfl⟩ : ∃ tyI bI mbI, body = .lam tyI bI mbI := by
+        cases body <;> simp [Expr.lamPw] at hpw
+        exact ⟨_, _, _, rfl⟩
+      have hpwEq : mb.pw = mbI.pw := by
+        have := hchain pwI hpw
+        simp only [Expr.lamPw, Option.some.injEq] at hpw
+        rw [this, hpw]
+      obtain ⟨btI, rfl⟩ := hshape tyI bI mbI rfl
+      obtain ⟨tyIA, btIA, -, -, rfl⟩ := denoteMeta_forallE_inv hbtA
+      rw [interp_pi]
+      have hinner : pwBit φ mbI.pw = 0 := by rw [← hpwEq]; exact hb0
+      rw [hinner]
+      exact piR_zero_mem_univZero
+    | none =>
+      exact pwBit_zero_mem_univZero (hz hpw) hb0
+        (sortSem_of (g := .io)
+          (show InferSem m φ .io (d + 1) bt btt from hbtt hpw) (hv hpw)
+          hfrBt hCbt hbtA (fun _ => hrowT) ρ' hρ').2
+
+/-- `Infer.lamPW` soundness: the fibre regime fact comes directly from
+`typeSortPW env.find? bt = some mb.pw` (`typeSortPW_mem_univZero`). -/
+theorem Infer.lamPW_sound (hin : RulesInputs V m φ) {g : Grade} {d : Nat}
+    {ty body s bt : Expr md} {u : Level} {mb : BinderMeta}
+    (hs : g = .full → InferSemFull m φ d ty s)
+    (hu : g = .full → RedSem m φ d s (.sort u))
+    (hbt : InferSem m φ g (d + 1) (body.instantiate1 (.fvar d ty)) bt)
+    (hts : typeSortPW env.find? bt = some mb.pw) :
+    InferSem m φ g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb) :=
+  Infer.lam_sound_core hs hu hbt fun _ hCbt hbtA hrowT hb0 ρ' hρ' =>
+    typeSortPW_mem_univZero hin.const_ty hts hb0 hCbt hbtA hrowT ρ' hρ'
 
 /-- `infer_app_claim` / `infer_app_claimIO`'s kept arm
 (`Steps/Infer.lean:842`, `InferIO.lean:609`). -/

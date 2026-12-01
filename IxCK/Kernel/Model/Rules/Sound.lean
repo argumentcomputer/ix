@@ -186,6 +186,9 @@ theorem infer_sound (hin : ∀ ψ, RulesInputs V m ψ) {φ : LevelParam → Nat}
       (fun _ _ _ hbody => by subst hbody; exact Infer.lam_shape hbt)
       hchain (fun hn => infer_sound hin (hbtt hn))
       (fun hn => red_sound hin (hv hn)) hz
+  | _, _, _, _, .lamPW hs hu hbt _ hts =>
+    Infer.lamPW_sound (hin φ) (fun hg => infer_sound hin (hs hg))
+      (fun hg => red_sound hin (hu hg)) (infer_sound hin hbt) hts
   | _, _, _, _, .app htf hw hta hd =>
     Infer.app_sound (infer_sound hin htf) (red_sound hin hw)
       (infer_sound hin hta) (defeq_sound hin hd)

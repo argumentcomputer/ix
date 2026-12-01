@@ -8,17 +8,18 @@ public import IxCK.Kernel.Key
 # Pure persistent `KeyTrie`
 
 A Mathlib-free, `Std`-free, `UInt64`-hash-free persistent map keyed by `Key md`:
-* `.role r` keys live in a 7-bit leaf-compressed binary radix trie (`RoleTrie`,
-  depth `≤ 7` for all 108 roles);
+* `.role r` keys live in a 4-way leaf-compressed radix trie (`RoleTrie`,
+  depth `≤ 4` for all 108 roles);
 * `.id a` keys in `.anon`/`.meta` mode (`Address`) live in a 4-way leaf-compressed
-  radix trie (`AddrTrie`) streaming 2-bit crumbs directly from `a.hash.data.toList`
-  (zero random-access indexing, zero `USize`, zero `UInt64` hashing, expected depth
-  `~6` on 5,000 BLAKE3 addresses);
+  radix trie (`AddrTrie`) with 4-word `.branch` nodes and 4-crumb-per-byte
+  unrolled lookup directly over `a.hash.data.toList` (zero `ByteCursor`
+  allocations on lookup, zero random-access indexing, zero `USize`, zero `UInt64`
+  hashing, ~2 lookup calls on 5,000–99,000 BLAKE3 addresses);
 * `.aux base d` keys branch off their base key's `KeyNode` via a flat
   `List (List Derived × α)` association list (non-mutual so `IxCC` erasure
   compiles with zero mutual recursors).
 
-Every operation is pure, total, and structurally or measure-terminating; lawfulness
+Every operation is pure, total, and structurally terminating; lawfulness
 (`find?_insert`) is proved in `IxCK/Kernel/Verify/KeyTrie.lean`.
 -/
 
@@ -223,11 +224,16 @@ end ByteCursor
 
 /-! ## 4-way leaf-compressed radix trie for `Address` -/
 
-/-- 4-way leaf-compressed radix trie keyed by `Address`. -/
+/-- 4-way leaf-compressed radix trie keyed by `Address`.
+`.branch` carries only the 4 child pointers (zero dead `Option α` payload on
+internal nodes); `.here` handles the byte-aligned strict-prefix corner case
+(never constructed for fixed-length 32-byte BLAKE3 addresses) while keeping
+`AddrTrie.find?_insert` unconditional for arbitrary `Address` byte lengths. -/
 inductive AddrTrie (α : Type) where
   | empty
   | leaf (cur : ByteCursor) (k : Address) (v : α)
-  | branch (here : Option α) (c0 c1 c2 c3 : AddrTrie α)
+  | branch (c0 c1 c2 c3 : AddrTrie α)
+  | here (v : α) (next : AddrTrie α)
   deriving Repr, Inhabited
 
 namespace AddrTrie
@@ -235,40 +241,105 @@ namespace AddrTrie
 variable {α : Type}
 
 /-- Build a branch with a single populated child `sub` at crumb `c`. -/
-def mkSingle (here : Option α) (c : Crumb) (sub : AddrTrie α) : AddrTrie α :=
+def mkSingle (c : Crumb) (sub : AddrTrie α) : AddrTrie α :=
   match c with
-  | .c0 => .branch here sub .empty .empty .empty
-  | .c1 => .branch here .empty sub .empty .empty
-  | .c2 => .branch here .empty .empty sub .empty
-  | .c3 => .branch here .empty .empty .empty sub
+  | .c0 => .branch sub .empty .empty .empty
+  | .c1 => .branch .empty sub .empty .empty
+  | .c2 => .branch .empty .empty sub .empty
+  | .c3 => .branch .empty .empty .empty sub
 
 /-- Build a branch with two populated children at distinct crumbs `c₁` and `c₂`. -/
 def mkPair (c₁ : Crumb) (t₁ : AddrTrie α) (c₂ : Crumb) (t₂ : AddrTrie α) : AddrTrie α :=
-  let b0 := mkSingle none c₁ t₁
+  let b0 := mkSingle c₁ t₁
   match b0 with
-  | .branch h x0 x1 x2 x3 =>
+  | .branch x0 x1 x2 x3 =>
     match c₂ with
-    | .c0 => .branch h t₂ x1 x2 x3
-    | .c1 => .branch h x0 t₂ x2 x3
-    | .c2 => .branch h x0 x1 t₂ x3
-    | .c3 => .branch h x0 x1 x2 t₂
-  | _ => b0
+    | .c0 => .branch t₂ x1 x2 x3
+    | .c1 => .branch x0 t₂ x2 x3
+    | .c2 => .branch x0 x1 t₂ x3
+    | .c3 => .branch x0 x1 x2 t₂
+  | .empty => b0
+  | .leaf _ _ _ => b0
+  | .here _ _ => b0
 
-/-- Lookup `k` starting from cursor `cur`. Structurally recursive on the trie. -/
-def findGo : ByteCursor → Address → AddrTrie α → Option α
-  | _, _, .empty => none
-  | _, k, .leaf _ k₀ v₀ => if addressEq k k₀ then some v₀ else none
-  | cur, k, .branch here c0 c1 c2 c3 =>
-    match cur.next with
-    | none => here
-    | some (.c0, cur') => findGo cur' k c0
-    | some (.c1, cur') => findGo cur' k c1
-    | some (.c2, cur') => findGo cur' k c2
-    | some (.c3, cur') => findGo cur' k c3
+/-- Select one of four trie children by a 2-bit radix digit (`0..3`). -/
+@[inline] def pick4 (d : Nat) (c0 c1 c2 c3 : AddrTrie α) : AddrTrie α :=
+  match d with
+  | 0 => c0
+  | 1 => c1
+  | 2 => c2
+  | _ => c3
+
+/-- Cold 4-crumb byte step used only by the strict-prefix `.here` constructor
+(unreachable for fixed-length 32-byte BLAKE3 addresses). -/
+def stepByteCold (b : UInt8) (t : AddrTrie α) : AddrTrie α :=
+  match t with
+  | .branch c0 c1 c2 c3 =>
+    match byteCrumbs4 b with
+    | .mk cr0 cr1 cr2 cr3 =>
+      let t1 := pick4 cr0 c0 c1 c2 c3
+      match t1 with
+      | .empty => .empty
+      | .leaf _ _ _ => t1
+      | .here _ _ => .empty
+      | .branch d0 d1 d2 d3 =>
+        let t2 := pick4 cr1 d0 d1 d2 d3
+        match t2 with
+        | .empty => .empty
+        | .leaf _ _ _ => t2
+        | .here _ _ => .empty
+        | .branch e0 e1 e2 e3 =>
+          let t3 := pick4 cr2 e0 e1 e2 e3
+          match t3 with
+          | .empty => .empty
+          | .leaf _ _ _ => t3
+          | .here _ _ => .empty
+          | .branch f0 f1 f2 f3 =>
+            pick4 cr3 f0 f1 f2 f3
+  | .empty => .empty
+  | .leaf _ _ _ => .empty
+  | .here _ _ => .empty
+
+/-- Unrolled 4-crumb-per-byte lookup of `k` along remaining bytes `bs`.
+Zero `ByteCursor` allocations; structurally recursive on `bs`. -/
+def findGo : List UInt8 → Address → AddrTrie α → Option α
+  | bs, k, t =>
+    match t with
+    | .empty => none
+    | .leaf _ k₀ v₀ => if addressEq k k₀ then some v₀ else none
+    | .here v next =>
+      match bs with
+      | [] => some v
+      | b :: rest => findGo rest k (stepByteCold b next)
+    | .branch c0 c1 c2 c3 =>
+      match bs with
+      | [] => none
+      | b :: rest =>
+        match byteCrumbs4 b with
+        | .mk cr0 cr1 cr2 cr3 =>
+          let t1 := pick4 cr0 c0 c1 c2 c3
+          match t1 with
+          | .empty => none
+          | .leaf _ k₀ v₀ => if addressEq k k₀ then some v₀ else none
+          | .here _ _ => none
+          | .branch d0 d1 d2 d3 =>
+            let t2 := pick4 cr1 d0 d1 d2 d3
+            match t2 with
+            | .empty => none
+            | .leaf _ k₀ v₀ => if addressEq k k₀ then some v₀ else none
+            | .here _ _ => none
+            | .branch e0 e1 e2 e3 =>
+              let t3 := pick4 cr2 e0 e1 e2 e3
+              match t3 with
+              | .empty => none
+              | .leaf _ k₀ v₀ => if addressEq k k₀ then some v₀ else none
+              | .here _ _ => none
+              | .branch f0 f1 f2 f3 =>
+                findGo rest k (pick4 cr3 f0 f1 f2 f3)
 
 /-- Lookup `k` in `t`. -/
 @[inline] def find? (t : AddrTrie α) (k : Address) : Option α :=
-  findGo (ByteCursor.ofAddress k) k t
+  findGo k.hash.data.toList k t
 
 /-- Split two distinct leaves along their remaining crumb cursors (structurally recursive
 on remaining crumb budget `rem`, nested single-scrutinee `match`, zero closures). -/
@@ -278,14 +349,14 @@ def splitLeaf : Nat → ByteCursor → Address → α → ByteCursor → Address
     match cur₀.next with
     | none =>
       match cur.next with
-      | none => .branch (some v) .empty .empty .empty .empty
-      | some (c, cur') => mkSingle (some v₀) c (.leaf cur' k v)
+      | none => .leaf cur k v
+      | some (c, cur') => .here v₀ (mkSingle c (.leaf cur' k v))
     | some (c₀, cur₀') =>
       match cur.next with
-      | none => mkSingle (some v) c₀ (.leaf cur₀' k₀ v₀)
+      | none => .here v (mkSingle c₀ (.leaf cur₀' k₀ v₀))
       | some (c, cur') =>
         if crumbEqFO c₀ c then
-          mkSingle none c (splitLeaf rem cur₀' k₀ v₀ cur' k v)
+          mkSingle c (splitLeaf rem cur₀' k₀ v₀ cur' k v)
         else
           mkPair c₀ (.leaf cur₀' k₀ v₀) c (.leaf cur' k v)
 
@@ -295,13 +366,17 @@ def upsertGo (f : Option α → α) : ByteCursor → Address → AddrTrie α →
   | cur, k, .leaf cur₀ k₀ v₀ =>
     if addressEq k k₀ then .leaf cur k (f (some v₀))
     else splitLeaf (cur₀.len + 1) cur₀ k₀ v₀ cur k (f none)
-  | cur, k, .branch here c0 c1 c2 c3 =>
+  | cur, k, .here v next =>
     match cur.next with
-    | none => .branch (some (f here)) c0 c1 c2 c3
-    | some (.c0, cur') => .branch here (upsertGo f cur' k c0) c1 c2 c3
-    | some (.c1, cur') => .branch here c0 (upsertGo f cur' k c1) c2 c3
-    | some (.c2, cur') => .branch here c0 c1 (upsertGo f cur' k c2) c3
-    | some (.c3, cur') => .branch here c0 c1 c2 (upsertGo f cur' k c3)
+    | none => .here (f (some v)) next
+    | some _ => .here v (upsertGo f cur k next)
+  | cur, k, .branch c0 c1 c2 c3 =>
+    match cur.next with
+    | none => .here (f none) (.branch c0 c1 c2 c3)
+    | some (.c0, cur') => .branch (upsertGo f cur' k c0) c1 c2 c3
+    | some (.c1, cur') => .branch c0 (upsertGo f cur' k c1) c2 c3
+    | some (.c2, cur') => .branch c0 c1 (upsertGo f cur' k c2) c3
+    | some (.c3, cur') => .branch c0 c1 c2 (upsertGo f cur' k c3)
 
 /-- Update or insert `k` in `t`. -/
 @[inline] def upsert (t : AddrTrie α) (k : Address) (f : Option α → α) : AddrTrie α :=
@@ -313,56 +388,85 @@ def upsertGo (f : Option α → α) : ByteCursor → Address → AddrTrie α →
 
 end AddrTrie
 
-/-! ## 7-bit leaf-compressed binary radix trie for `Role` -/
+/-! ## 4-way leaf-compressed radix trie for `Role` -/
 
-/-- 7-bit leaf-compressed binary radix trie keyed by `Role` (`0..107 < 128`). -/
+/-- 4-way leaf-compressed radix trie keyed by `Role` (`0..107 < 256 = 4^4`). -/
 inductive RoleTrie (α : Type) where
   | empty
   | leaf (remIdx : Nat) (r : Role) (v : α)
-  | branch (l r : RoleTrie α)
+  | branch (c0 c1 c2 c3 : RoleTrie α)
   deriving Repr, Inhabited
 
 namespace RoleTrie
 
 variable {α : Type}
 
-/-- Lookup `r` along shifted bits `idx`. Structurally recursive on the trie. -/
+/-- Build a 4-way role branch with a single populated child `sub` at 2-bit digit `d`. -/
+def mkSingle (d : Nat) (sub : RoleTrie α) : RoleTrie α :=
+  match d with
+  | 0 => .branch sub .empty .empty .empty
+  | 1 => .branch .empty sub .empty .empty
+  | 2 => .branch .empty .empty sub .empty
+  | _ => .branch .empty .empty .empty sub
+
+/-- Build a 4-way role branch with two populated children at distinct 2-bit digits `d₁`, `d₂`. -/
+def mkPair (d₁ : Nat) (t₁ : RoleTrie α) (d₂ : Nat) (t₂ : RoleTrie α) : RoleTrie α :=
+  let b0 := mkSingle d₁ t₁
+  match b0 with
+  | .branch x0 x1 x2 x3 =>
+    match d₂ with
+    | 0 => .branch t₂ x1 x2 x3
+    | 1 => .branch x0 t₂ x2 x3
+    | 2 => .branch x0 x1 t₂ x3
+    | _ => .branch x0 x1 x2 t₂
+  | .empty => b0
+  | .leaf _ _ _ => b0
+
+/-- Lookup `r` along shifted 2-bit radix digits `idx`. Structurally recursive on the trie. -/
 def findGo : Nat → Role → RoleTrie α → Option α
   | _, _, .empty => none
   | _, r, .leaf _ r₀ v₀ => if roleEqFO r r₀ then some v₀ else none
-  | idx, r, .branch tl tr =>
-    if idx % 2 == 0 then findGo (idx / 2) r tl else findGo (idx / 2) r tr
+  | idx, r, .branch c0 c1 c2 c3 =>
+    let nextIdx := idx / 4
+    match idx % 4 with
+    | 0 => findGo nextIdx r c0
+    | 1 => findGo nextIdx r c1
+    | 2 => findGo nextIdx r c2
+    | _ => findGo nextIdx r c3
 
 /-- Lookup `r` in `t`. -/
 @[inline] def find? (t : RoleTrie α) (r : Role) : Option α :=
   findGo r.toIdx r t
 
-/-- Split two distinct role leaves along at most `rem` remaining bits. -/
+/-- Split two distinct role leaves along at most `rem` remaining 2-bit digits. -/
 def splitLeaf : Nat → Nat → Role → α → Nat → Role → α → RoleTrie α
   | 0, _, _, _, idx, r, v => .leaf idx r v
   | rem + 1, idx₀, r₀, v₀, idx, r, v =>
-    let b₀ := idx₀ % 2 == 0
-    let b := idx % 2 == 0
-    if b₀ == b then
-      let sub := splitLeaf rem (idx₀ / 2) r₀ v₀ (idx / 2) r v
-      if b then .branch sub .empty else .branch .empty sub
+    let d₀ := idx₀ % 4
+    let d := idx % 4
+    if Nat.beq d₀ d then
+      mkSingle d (splitLeaf rem (idx₀ / 4) r₀ v₀ (idx / 4) r v)
     else
-      if b then .branch (.leaf (idx / 2) r v) (.leaf (idx₀ / 2) r₀ v₀)
-      else .branch (.leaf (idx₀ / 2) r₀ v₀) (.leaf (idx / 2) r v)
+      mkPair d₀ (.leaf (idx₀ / 4) r₀ v₀) d (.leaf (idx / 4) r v)
 
-/-- Update or insert `r` in one pass with remaining bit budget `rem`. -/
+/-- Update or insert `r` in one pass with remaining 2-bit digit budget `rem`. -/
 def upsertGo (f : Option α → α) : Nat → Nat → Role → RoleTrie α → RoleTrie α
   | _, idx, r, .empty => .leaf idx r (f none)
   | rem, idx, r, .leaf idx₀ r₀ v₀ =>
     if roleEqFO r r₀ then .leaf idx r (f (some v₀))
     else splitLeaf rem idx₀ r₀ v₀ idx r (f none)
-  | rem, idx, r, .branch tl tr =>
-    if idx % 2 == 0 then .branch (upsertGo f (rem - 1) (idx / 2) r tl) tr
-    else .branch tl (upsertGo f (rem - 1) (idx / 2) r tr)
+  | rem, idx, r, .branch c0 c1 c2 c3 =>
+    let rem' := rem - 1
+    let nextIdx := idx / 4
+    match idx % 4 with
+    | 0 => .branch (upsertGo f rem' nextIdx r c0) c1 c2 c3
+    | 1 => .branch c0 (upsertGo f rem' nextIdx r c1) c2 c3
+    | 2 => .branch c0 c1 (upsertGo f rem' nextIdx r c2) c3
+    | _ => .branch c0 c1 c2 (upsertGo f rem' nextIdx r c3)
 
 /-- Update or insert `r` in `t`. -/
 @[inline] def upsert (t : RoleTrie α) (r : Role) (f : Option α → α) : RoleTrie α :=
-  upsertGo f 7 r.toIdx r t
+  upsertGo f 4 r.toIdx r t
 
 /-- Insert `(r, v)` into `t`. -/
 @[inline] def insert (t : RoleTrie α) (r : Role) (v : α) : RoleTrie α :=
@@ -426,15 +530,19 @@ def AddrTrie.insertKeyNodeGo {α : Type} (ds : List Derived) (v : α) :
   | cur, k, .leaf cur₀ k₀ v₀ =>
     if addressEq k k₀ then .leaf cur k (v₀.insertPath ds v)
     else splitLeaf (cur₀.len + 1) cur₀ k₀ v₀ cur k (KeyNode.empty.insertPath ds v)
-  | cur, k, .branch here c0 c1 c2 c3 =>
+  | cur, k, .here hv next =>
     match cur.next with
-    | none => .branch (some (KeyNode.insertPathOpt ds v here)) c0 c1 c2 c3
+    | none => .here (hv.insertPath ds v) next
+    | some _ => .here hv (insertKeyNodeGo ds v cur k next)
+  | cur, k, .branch c0 c1 c2 c3 =>
+    match cur.next with
+    | none => .here (KeyNode.empty.insertPath ds v) (.branch c0 c1 c2 c3)
     | some p =>
       match p.1 with
-      | .c0 => .branch here (insertKeyNodeGo ds v p.2 k c0) c1 c2 c3
-      | .c1 => .branch here c0 (insertKeyNodeGo ds v p.2 k c1) c2 c3
-      | .c2 => .branch here c0 c1 (insertKeyNodeGo ds v p.2 k c2) c3
-      | .c3 => .branch here c0 c1 c2 (insertKeyNodeGo ds v p.2 k c3)
+      | .c0 => .branch (insertKeyNodeGo ds v p.2 k c0) c1 c2 c3
+      | .c1 => .branch c0 (insertKeyNodeGo ds v p.2 k c1) c2 c3
+      | .c2 => .branch c0 c1 (insertKeyNodeGo ds v p.2 k c2) c3
+      | .c3 => .branch c0 c1 c2 (insertKeyNodeGo ds v p.2 k c3)
 
 /-- First-order `KeyNode` insertion at address `k` (zero closure). -/
 @[inline] def AddrTrie.insertKeyNode {α : Type} (t : AddrTrie (KeyNode α))
@@ -448,14 +556,19 @@ def RoleTrie.insertKeyNodeGo {α : Type} (ds : List Derived) (v : α) :
   | rem, idx, r, .leaf idx₀ r₀ v₀ =>
     if roleEqFO r r₀ then .leaf idx r (v₀.insertPath ds v)
     else splitLeaf rem idx₀ r₀ v₀ idx r (KeyNode.empty.insertPath ds v)
-  | rem, idx, r, .branch tl tr =>
-    if idx % 2 == 0 then .branch (insertKeyNodeGo ds v (rem - 1) (idx / 2) r tl) tr
-    else .branch tl (insertKeyNodeGo ds v (rem - 1) (idx / 2) r tr)
+  | rem, idx, r, .branch c0 c1 c2 c3 =>
+    let rem' := rem - 1
+    let nextIdx := idx / 4
+    match idx % 4 with
+    | 0 => .branch (insertKeyNodeGo ds v rem' nextIdx r c0) c1 c2 c3
+    | 1 => .branch c0 (insertKeyNodeGo ds v rem' nextIdx r c1) c2 c3
+    | 2 => .branch c0 c1 (insertKeyNodeGo ds v rem' nextIdx r c2) c3
+    | _ => .branch c0 c1 c2 (insertKeyNodeGo ds v rem' nextIdx r c3)
 
 /-- First-order `KeyNode` insertion at role `r` (zero closure). -/
 @[inline] def RoleTrie.insertKeyNode {α : Type} (t : RoleTrie (KeyNode α))
     (r : Role) (ds : List Derived) (v : α) : RoleTrie (KeyNode α) :=
-  insertKeyNodeGo ds v 7 r.toIdx r t
+  insertKeyNodeGo ds v 4 r.toIdx r t
 
 /-- Association list fallback for `.source` mode (`Name` ids); erased in `.anon`/`.meta`. -/
 def nameAssocFind? {α : Type} (n : Name) : List (Name × α) → Option α

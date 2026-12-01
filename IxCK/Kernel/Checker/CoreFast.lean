@@ -1112,18 +1112,23 @@ def inferIOFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr 
             if pwEqFO mb.pw pwI then .ok (.forallE ty (abstract1FO bt depth 0) mb)
             else .error ()
           | none =>
-            match inferIOFastP prim fuel final limit (depth + 1) bt with
-            | .error _ => .error ()
-            | .ok btt =>
-              match whnfFastP prim fuel final limit (depth + 1) btt with
+            match typeSortPWIdx final limit bt with
+            | some pw =>
+              if pwEqFO pw mb.pw then .ok (.forallE ty (abstract1FO bt depth 0) mb)
+              else .error ()
+            | none =>
+              match inferIOFastP prim fuel final limit (depth + 1) bt with
               | .error _ => .error ()
-              | .ok wb =>
-                match exprAsSort? wb with
-                | none => .error ()
-                | some vb =>
-                  if pwEqFO (Level.zeronessOf vb) mb.pw then
-                    .ok (.forallE ty (abstract1FO bt depth 0) mb)
-                  else .error ()
+              | .ok btt =>
+                match whnfFastP prim fuel final limit (depth + 1) btt with
+                | .error _ => .error ()
+                | .ok wb =>
+                  match exprAsSort? wb with
+                  | none => .error ()
+                  | some vb =>
+                    if pwEqFO (Level.zeronessOf vb) mb.pw then
+                      .ok (.forallE ty (abstract1FO bt depth 0) mb)
+                    else .error ()
     | .app f a =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1727,18 +1732,24 @@ def inferIOLamTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
             (instantiateListClosedFO p.body fvsRev' 0) with
         | .error _ => .error ()
         | .ok bt =>
-          match inferIOFastP prim fuel final limit (curDepth + 1) bt with
-          | .error _ => .error ()
-          | .ok btt =>
-            match whnfFastP prim fuel final limit (curDepth + 1) btt with
+          match typeSortPWIdx final limit bt with
+          | some pw =>
+            if pwEqFO pw p.bmeta.pw then
+              .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+            else .error ()
+          | none =>
+            match inferIOFastP prim fuel final limit (curDepth + 1) bt with
             | .error _ => .error ()
-            | .ok wb =>
-              match exprAsSort? wb with
-              | none => .error ()
-              | some vb =>
-                if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
-                  .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
-                else .error ()
+            | .ok btt =>
+              match whnfFastP prim fuel final limit (curDepth + 1) btt with
+              | .error _ => .error ()
+              | .ok wb =>
+                match exprAsSort? wb with
+                | none => .error ()
+                | some vb =>
+                  if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
+                    .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+                  else .error ()
 
 /-- Telescope-batched definitional equality for consecutive `∀` or `λ` binders
 (one bulk `instantiateListClosedFO` per domain and body). -/
@@ -1884,18 +1895,23 @@ def inferFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md
                   if pwEqFO mb.pw pwI then .ok (.forallE ty (abstract1FO bt depth 0) mb)
                   else .error ()
                 | none =>
-                  match inferIOFastP prim fuel final limit (depth + 1) bt with
-                  | .error _ => .error ()
-                  | .ok btt =>
-                    match whnfFastP prim fuel final limit (depth + 1) btt with
+                  match typeSortPWIdx final limit bt with
+                  | some pw =>
+                    if pwEqFO pw mb.pw then .ok (.forallE ty (abstract1FO bt depth 0) mb)
+                    else .error ()
+                  | none =>
+                    match inferIOFastP prim fuel final limit (depth + 1) bt with
                     | .error _ => .error ()
-                    | .ok wb =>
-                      match exprAsSort? wb with
-                      | none => .error ()
-                      | some vb =>
-                        if pwEqFO (Level.zeronessOf vb) mb.pw then
-                          .ok (.forallE ty (abstract1FO bt depth 0) mb)
-                        else .error ()
+                    | .ok btt =>
+                      match whnfFastP prim fuel final limit (depth + 1) btt with
+                      | .error _ => .error ()
+                      | .ok wb =>
+                        match exprAsSort? wb with
+                        | none => .error ()
+                        | some vb =>
+                          if pwEqFO (Level.zeronessOf vb) mb.pw then
+                            .ok (.forallE ty (abstract1FO bt depth 0) mb)
+                          else .error ()
     | .app f a =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -2040,18 +2056,24 @@ def inferLamTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → 
                   (instantiateListClosedFO p.body fvsRev' 0) with
               | .error _ => .error ()
               | .ok bt =>
-                match inferIOFastP prim fuel final limit (curDepth + 1) bt with
-                | .error _ => .error ()
-                | .ok btt =>
-                  match whnfFastP prim fuel final limit (curDepth + 1) btt with
+                match typeSortPWIdx final limit bt with
+                | some pw =>
+                  if pwEqFO pw p.bmeta.pw then
+                    .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+                  else .error ()
+                | none =>
+                  match inferIOFastP prim fuel final limit (curDepth + 1) bt with
                   | .error _ => .error ()
-                  | .ok wb =>
-                    match exprAsSort? wb with
-                    | none => .error ()
-                    | some vb =>
-                      if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
-                        .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
-                      else .error ()
+                  | .ok btt =>
+                    match whnfFastP prim fuel final limit (curDepth + 1) btt with
+                    | .error _ => .error ()
+                    | .ok wb =>
+                      match exprAsSort? wb with
+                      | none => .error ()
+                      | some vb =>
+                        if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
+                          .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+                        else .error ()
 
 end
 
@@ -2197,34 +2219,39 @@ def annotateFastP : PrimEnable → Nat → FinalTrie md → Nat → Bool → Nat
                     | .ok bde =>
                       match bde with
                       | true =>
-                        annotateFastP prim fuel final limit preAnnotated depth (instantiate1FO b v 0)
+                        annotateFastP prim fuel final limit preAnnotated depth (instantiate1FO b v' 0)
                       | false => .error ()
     | .proj sn i pe =>
-      let k := clampDepthFO depth e
-      if Nat.blt k depth then
-        match annotateFastP prim fuel final limit preAnnotated k e with
-        | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
-        | .error _ => .error ()
+      let me := exprMetaFO e
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
+          Nat.ble me.fvarBound depth then
+        .ok e
       else
-        match annotateFastP prim fuel final limit preAnnotated depth pe with
-        | .error _ => .error ()
-        | .ok pe' =>
-          match inferIOFastP prim fuel final limit depth pe' with
+        let k := clampDepthWithFO depth me.fvarBound e
+        if Nat.blt k depth then
+          match annotateFastP prim fuel final limit preAnnotated k e with
+          | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
           | .error _ => .error ()
-          | .ok tpe =>
-            match whnfFastP prim fuel final limit depth tpe with
+        else
+          match annotateFastP prim fuel final limit preAnnotated depth pe with
+          | .error _ => .error ()
+          | .ok pe' =>
+            match inferIOFastP prim fuel final limit depth pe' with
             | .error _ => .error ()
-            | .ok te =>
-              let sp := collectAppSpineAcc te []
-              match exprAsConst? sp.fn with
-              | none => .error ()
-              | some hd =>
-                match indexedFindProj? final limit hd.name i with
-                | some entry =>
-                  if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams then
-                    .ok (.proj hd.name i pe')
-                  else .error ()
+            | .ok tpe =>
+              match whnfFastP prim fuel final limit depth tpe with
+              | .error _ => .error ()
+              | .ok te =>
+                let sp := collectAppSpineAcc te []
+                match exprAsConst? sp.fn with
                 | none => .error ()
+                | some hd =>
+                  match indexedFindProj? final limit hd.name i with
+                  | some entry =>
+                    if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams then
+                      .ok (.proj hd.name i pe')
+                    else .error ()
+                  | none => .error ()
 
 /-- `.pass` wrapper: ensure `e` head-normalizes to a sort. -/
 def ensureSortFastP (prim : PrimEnable) (fuel : Nat) (final : FinalTrie md) (limit depth : Nat)
