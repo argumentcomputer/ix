@@ -65,7 +65,7 @@ open IxCC.AiurBackend.InlineFuseProof
 
 section ClosedTransfer
 
-variable {F : Type} [Field F] [DecidableEq F]
+variable {F : Type}
 
 mutual
 
@@ -92,7 +92,6 @@ def exprArmsCallsSatisfy (P : String → Prop) (types : Types) :
 
 end
 
-omit [Field F] [DecidableEq F] in
 theorem exprListCallsSatisfy_iff {P : String → Prop} {types : Types}
     {es : List (Aiur.Generic.Expr F)} :
     exprListCallsSatisfy P types es ↔ ∀ e ∈ es, exprCallsSatisfy P types e := by
@@ -102,7 +101,6 @@ theorem exprListCallsSatisfy_iff {P : String → Prop} {types : Types}
 
 mutual
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsSatisfy_mono {P Q : String → Prop} {types : Types}
     (himp : ∀ x, P x → Q x) :
     ∀ {e : Aiur.Generic.Expr F}, exprCallsSatisfy P types e → exprCallsSatisfy Q types e
@@ -117,7 +115,6 @@ theorem exprCallsSatisfy_mono {P Q : String → Prop} {types : Types}
   | .call _ _ _, h => ⟨himp _ h.1, exprListCallsSatisfy_mono himp h.2⟩
   | .matchValue _ _, h => ⟨exprCallsSatisfy_mono himp h.1, exprArmsCallsSatisfy_mono himp h.2⟩
 
-omit [Field F] [DecidableEq F] in
 theorem exprListCallsSatisfy_mono {P Q : String → Prop} {types : Types}
     (himp : ∀ x, P x → Q x) :
     ∀ {xs : List (Aiur.Generic.Expr F)},
@@ -125,7 +122,6 @@ theorem exprListCallsSatisfy_mono {P Q : String → Prop} {types : Types}
   | [], _ => trivial
   | _ :: _, h => ⟨exprCallsSatisfy_mono himp h.1, exprListCallsSatisfy_mono himp h.2⟩
 
-omit [Field F] [DecidableEq F] in
 theorem exprArmsCallsSatisfy_mono {P Q : String → Prop} {types : Types}
     (himp : ∀ x, P x → Q x) :
     ∀ {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)},
@@ -135,7 +131,6 @@ theorem exprArmsCallsSatisfy_mono {P Q : String → Prop} {types : Types}
 
 end
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsSatisfy_of_mem_arms {P : String → Prop} {types : Types}
     {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
     (h : exprArmsCallsSatisfy P types arms) {pat : Aiur.Generic.Pattern F}
@@ -149,17 +144,16 @@ theorem exprCallsSatisfy_of_mem_arms {P : String → Prop} {types : Types}
     · cases heq; exact h.1
     · exact ih h.2 htl
 
-omit [Field F] in
-theorem selectArm_mem {world : World F} {types : Types} {h : Heap F}
+theorem selectArm_mem [DecidableEq F] {world : World F} {types : Types} {h : Heap F}
     {v : SourceValue F} {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
     {bindings : Environment F Nat} {body : Aiur.Generic.Expr F}
-    (hs : selectArm world types h v arms = .ok (some (bindings, body))) :
+    (hs : SourceSemantics.selectArm world types h v arms = .ok (some (bindings, body))) :
     ∃ pat, (pat, body) ∈ arms := by
   induction arms with
-  | nil => simp [selectArm] at hs
+  | nil => simp [SourceSemantics.selectArm] at hs
   | cons hd tl ih =>
     rcases hd with ⟨pat, _⟩
-    simp only [selectArm, bind, Except.bind] at hs
+    simp only [SourceSemantics.selectArm, bind, Except.bind] at hs
     cases hm : world.matchPattern types h pat v with
     | error _ => rw [hm] at hs; cases hs
     | ok res =>
@@ -173,10 +167,9 @@ theorem selectArm_mem {world : World F} {types : Types} {h : Heap F}
         obtain ⟨p, hp⟩ := ih hs
         exact ⟨p, List.mem_cons_of_mem _ hp⟩
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsSatisfy_constantExpr (P : String → Prop) (types : Types) :
     ∀ (c : Constant F), exprCallsSatisfy P types (Generic.constantExpr c)
-  | .field _ => trivial
+  | .field _ => by simp [Generic.constantExpr, exprCallsSatisfy]
   | .tuple xs => by
     simp only [Generic.constantExpr, exprCallsSatisfy, exprListCallsSatisfy_iff, List.mem_map]
     rintro _ ⟨y, hy, rfl⟩
@@ -184,10 +177,10 @@ theorem exprCallsSatisfy_constantExpr (P : String → Prop) (types : Types) :
       have := List.sizeOf_lt_of_mem hy
       simp [Value.tuple.sizeOf_spec]; omega
     exact exprCallsSatisfy_constantExpr P types y
-  | .construct _ _ xs => by
+  | .construct en cn xs => by
     simp only [Generic.constantExpr, exprCallsSatisfy, exprListCallsSatisfy_iff, List.mem_map]
     rintro _ ⟨y, hy, rfl⟩
-    have : sizeOf y < sizeOf (Value.construct _ _ xs) := by
+    have : sizeOf y < sizeOf (Value.construct en cn xs) := by
       have := List.sizeOf_lt_of_mem hy
       simp [Value.construct.sizeOf_spec]; omega
     exact exprCallsSatisfy_constantExpr P types y
@@ -220,10 +213,9 @@ private theorem mapM_ok_forall {α β ε : Type} {f : α → Except ε β} {Q : 
         subst h
         intro y hy
         rcases List.mem_cons.mp hy with rfl | hy'
-        · exact hf x List.mem_cons_self y0 hx
+        · exact hf x List.mem_cons_self y hx
         · exact ih hxs (fun a ha => hf a (List.mem_cons_of_mem _ ha)) y hy'
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsSatisfy_toExpr (P : String → Prop) (types : Types) :
     ∀ (pat : Aiur.Generic.Pattern F) (e : Aiur.Generic.Expr F),
       Consts.toExpr pat = .ok e → exprCallsSatisfy P types e
@@ -325,6 +317,10 @@ theorem exprCallsSatisfy_toExpr (P : String → Prop) (types : Types) :
       simp [Consts.toExpr, throw, throwThe, MonadExceptOf.throw] at h
 termination_by pat => sizeOf pat
 
+section EvalTransfer
+
+variable [Field F] [DecidableEq F]
+
 mutual
 
 theorem evalExpr_transfer_closed {w1 w2 : World F} {P : String → Prop}
@@ -378,8 +374,8 @@ theorem evalExpr_transfer_closed {w1 w2 : World F} {P : String → Prop}
     .store (evalExpr_transfer_closed haux hprep hclosed hc v)
   | _, _, _, _, _, _, hc, .load v hl =>
     .load (evalExpr_transfer_closed haux hprep hclosed hc v) hl
-  | _, _, _, _, _, _, hc, .hint k ht =>
-    .hint (evalExpr_transfer_closed haux hprep hclosed hc k)
+  | _, _, .hint _ keyExpr _, _, _, _, hc, .hint k ht =>
+    .hint (evalExpr_transfer_closed (e := keyExpr) haux hprep hclosed hc k)
       (by rw [← haux.typed_eq]; exact ht)
   | _, _, _, _, _, _, hc, .neg v hop =>
     .neg (evalExpr_transfer_closed haux hprep hclosed hc v) hop
@@ -514,6 +510,8 @@ theorem evalArgsExit_transfer_closed {w1 w2 : World F} {P : String → Prop}
 
 end
 
+end EvalTransfer
+
 /-! ### Boolean Call-Name Predicates on `Aiur.Generic.Expr` -/
 
 mutual
@@ -543,7 +541,6 @@ end
 
 mutual
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     ∀ (e : Aiur.Generic.Expr α), exprCallsBool p (e.map f) = exprCallsBool p e
   | .literal _ | .var _ | .global _ _ => rfl
@@ -563,7 +560,6 @@ theorem exprCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     simp only [Aiur.Generic.Expr.map, exprCallsBool,
       exprCallsBool_map p f s, exprArmsCallsBool_map p f arms]
 
-omit [Field F] [DecidableEq F] in
 theorem exprListCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     ∀ (xs : List (Aiur.Generic.Expr α)),
       exprListCallsBool p (xs.map (Aiur.Generic.Expr.map f)) = exprListCallsBool p xs
@@ -572,7 +568,6 @@ theorem exprListCallsBool_map {α β : Type} (p : String → Bool) (f : α → �
     simp only [List.map_cons, exprListCallsBool,
       exprCallsBool_map p f x, exprListCallsBool_map p f xs]
 
-omit [Field F] [DecidableEq F] in
 theorem exprArmsCallsBool_map {α β : Type} (p : String → Bool) (f : α → β) :
     ∀ (arms : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α)),
       exprArmsCallsBool p (arms.map fun arm => (arm.1.map f, arm.2.map f)) =
@@ -586,7 +581,6 @@ end
 
 mutual
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {types : Types}
     (himp : ∀ name ts, p name = true → P (instanceName types name ts)) :
     ∀ {e : Aiur.Generic.Expr F}, exprCallsBool p e = true → exprCallsSatisfy P types e
@@ -609,7 +603,6 @@ theorem exprCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {ty
     simp only [exprCallsBool, Bool.and_eq_true] at h
     exact ⟨exprCallsSatisfy_of_bool himp h.1, exprArmsCallsSatisfy_of_bool himp h.2⟩
 
-omit [Field F] [DecidableEq F] in
 theorem exprListCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {types : Types}
     (himp : ∀ name ts, p name = true → P (instanceName types name ts)) :
     ∀ {xs : List (Aiur.Generic.Expr F)},
@@ -619,7 +612,6 @@ theorem exprListCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop}
     simp only [exprListCallsBool, Bool.and_eq_true] at h
     exact ⟨exprCallsSatisfy_of_bool himp h.1, exprListCallsSatisfy_of_bool himp h.2⟩
 
-omit [Field F] [DecidableEq F] in
 theorem exprArmsCallsSatisfy_of_bool {p : String → Bool} {P : String → Prop} {types : Types}
     (himp : ∀ name ts, p name = true → P (instanceName types name ts)) :
     ∀ {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)},
@@ -657,14 +649,13 @@ Every plain `"Prog::*"` call and every non-`"Prog::"` call (monomorphic or gener
 is untouched. -/
 def stripBogusProgDollar (w : World F) : World F where
   prepare name args :=
-    match name.toList with
-    | '$' :: _ =>
+    if name.toList.head? = some '$' then
       match (Instance.ofSymbol name).toOption with
       | some key =>
         if isProgQName key.name then .error (.unboundVariable name)
         else w.prepare name args
       | none => w.prepare name args
-    | _ => w.prepare name args
+    else w.prepare name args
   typed := w.typed
   constant := w.constant
   constDepth := w.constDepth
@@ -676,6 +667,29 @@ def unfusedWorld (base : World F) (fns : List Fn) : World F :=
   overlayWorld (stripProgWorld base) fns
 
 omit [Field F] [DecidableEq F] in
+theorem sourceFunction?_eq_some {p : Aiur.Generic.Program F} {nm : String}
+    {sf : SourceFunction F} (h : p.sourceFunction? nm = some sf) :
+    ∃ key sfn tenv,
+      (Instance.ofSymbol nm).toOption = some key ∧
+      p.findFunction? key.name = some sfn ∧
+      (arguments sfn.typeParams key.types).toOption = some tenv ∧
+      sf = { types := tenv,
+             params := sfn.params.map fun (n, t) => (n, (t.subst tenv).toCore),
+             body := sfn.body } := by
+  unfold Program.sourceFunction? at h
+  cases hof : (Instance.ofSymbol nm).toOption with
+  | none => simp [hof] at h
+  | some key =>
+    cases hf : p.findFunction? key.name with
+    | none => simp [hof, hf] at h
+    | some sfn =>
+      cases ha : (arguments sfn.typeParams key.types).toOption with
+      | none => simp [hof, hf, ha] at h
+      | some tenv =>
+        simp only [hof, hf, ha, bind, Option.bind, pure, Option.some.injEq] at h
+        exact ⟨key, sfn, tenv, rfl, rfl, rfl, h.symm⟩
+
+omit [Field F] [DecidableEq F] in
 theorem sameAuxWorld_stripProgWorld (w : World F) : SameAuxWorld (stripProgWorld w) w :=
   ⟨rfl, rfl, rfl⟩
 
@@ -684,7 +698,7 @@ theorem sameAuxWorld_stripBogusProgDollar (w : World F) :
     SameAuxWorld (stripBogusProgDollar w) w :=
   ⟨rfl, rfl, rfl⟩
 
-omit [Field F] [DecidableEq F] in
+omit [DecidableEq F] in
 theorem sameAuxWorld_unfusedWorld (w : World F) (fns : List Fn) :
     SameAuxWorld (unfusedWorld w fns) w :=
   (sameAuxWorld_overlayWorld (stripProgWorld w) fns).trans (sameAuxWorld_stripProgWorld w)
@@ -697,39 +711,34 @@ theorem worldSub_stripProgWorld (w : World F) : WorldSub (stripProgWorld w) w :=
   | none => simpa [hof] using hprep
   | some key =>
     rw [hof] at hprep
-    split at hprep
-    · cases hprep
-    · exact hprep
+    dsimp only at hprep
+    by_cases hp : isProgQName key.name = true
+    · rw [if_pos hp] at hprep; cases hprep
+    · rwa [if_neg hp] at hprep
 
 omit [Field F] [DecidableEq F] in
 theorem stripBogusProgDollar_prepare_of_noDollar (w : World F) {nm : String}
     (hnd : nm.toList.head? ≠ some '$') (args : List (SourceValue F)) :
     (stripBogusProgDollar w).prepare nm args = w.prepare nm args := by
-  simp only [stripBogusProgDollar]
-  cases hlist : nm.toList with
-  | nil => rfl
-  | cons c _ =>
-    rw [hlist] at hnd
-    have hne : c ≠ '$' := by simpa using hnd
-    simp [hne]
+  simp only [stripBogusProgDollar, if_neg hnd]
 
-omit [Field F] [DecidableEq F] in
+omit [DecidableEq F] in
 theorem stripBogusProgDollar_prepare_nonProg (w : World F) (fns : List Fn)
     {nm : String} (hnp : isProgQName nm = false) (args : List (SourceValue F)) :
     (stripBogusProgDollar w).prepare nm args = (unfusedWorld w fns).prepare nm args := by
   rw [unfusedWorld, overlayWorld_prepare_nonProg (stripProgWorld w) fns hnp args]
   simp only [stripBogusProgDollar, stripProgWorld]
-  cases hlist : nm.toList with
-  | nil =>
+  by_cases hdol : nm.toList.head? = some '$'
+  · rw [if_pos hdol]
+  · rw [if_neg hdol]
     have hof : (Instance.ofSymbol nm).toOption = some ⟨nm, []⟩ := by
-      simp [Instance.ofSymbol, hlist, Except.toOption]
-    simp [hof, hnp]
-  | cons c _ =>
-    by_cases hc : c = '$'
-    · subst hc; rfl
-    · have hof : (Instance.ofSymbol nm).toOption = some ⟨nm, []⟩ := by
+      cases hlist : nm.toList with
+      | nil => simp [Instance.ofSymbol, hlist, Except.toOption]
+      | cons c _ =>
+        rw [hlist] at hdol
+        have hc : c ≠ '$' := by simpa using hdol
         simp [Instance.ofSymbol, hlist, hc, Except.toOption]
-      simp [hc, hof, hnp]
+    simp [hof, hnp]
 
 omit [Field F] [DecidableEq F] in
 theorem isProgQName_instanceName_false (types : Types) {name : String}
@@ -745,7 +754,7 @@ theorem head?_ne_dollar_of_qualified (nm : String) :
     (qualified nm).toList.head? ≠ some '$' := by
   simp [qualified, moduleName, String.toList_append]
 
-omit [Field F] [DecidableEq F] in
+omit [DecidableEq F] in
 theorem stripBogusProgDollar_worldHasFns (w : World F) {fns : List Fn}
     (h : WorldHasFns w fns) : WorldHasFns (stripBogusProgDollar w) fns := by
   intro f hf args types locals expr hprep
@@ -768,23 +777,16 @@ def checkNoDollarMaps (s : Generic.Source F) : Bool :=
   s.tables.maps.all fun m => m.name.toList.head? != some '$'
 
 private def NonBogusName (nm : String) : Prop :=
-  match nm.toList with
-  | '$' :: _ =>
+  if nm.toList.head? = some '$' then
     match (Instance.ofSymbol nm).toOption with
     | some key => isProgQName key.name = true → key.types ≠ []
     | none => True
-  | _ => True
+  else True
 
 omit [Field F] [DecidableEq F] in
 private theorem nonBogusName_of_noDollar {nm : String} (h : nm.toList.head? ≠ some '$') :
     NonBogusName nm := by
-  unfold NonBogusName
-  cases hlist : nm.toList with
-  | nil => trivial
-  | cons c _ =>
-    rw [hlist] at h
-    have hc : c ≠ '$' := by simpa using h
-    simp [hc]
+  simp [NonBogusName, h]
 
 omit [Field F] [DecidableEq F] in
 private theorem nonBogusName_instanceName (types : Types) {name : String}
@@ -803,10 +805,10 @@ private theorem nonBogusName_instanceName (types : Types) {name : String}
     have hsym : (Instance.mk name (t :: rest)).symbol =
         String.ofList ('$' :: Symbol.key ⟨name, t :: rest⟩) := by
       simp [Instance.symbol]
+    have hhd : (Instance.mk name (t :: rest)).symbol.toList.head? = some '$' := by
+      rw [hsym, String.toList_ofList]; rfl
     unfold NonBogusName
-    rw [hsym, String.toList_ofList]
-    dsimp only
-    rw [← hsym, hof]
+    rw [if_pos hhd, hof]
     simp [Except.toOption]
 
 omit [Field F] in
@@ -816,23 +818,20 @@ private theorem sourceFunction?_none_of_nonGeneric_dollar {s : Generic.Source F}
     (hne : key.types ≠ []) :
     s.program.sourceFunction? nm = none := by
   unfold Program.sourceFunction?
-  rw [hof]
-  simp only [Except.toOption, Option.bind_some]
   cases hf : s.program.findFunction? key.name with
-  | none => rfl
-  | some fn =>
-    simp only [Option.bind_some]
-    have hmem : fn ∈ s.program.functions := List.mem_of_find?_eq_some hf
-    have hname : fn.name = key.name := by simpa using List.find?_some hf
-    have hall := List.all_eq_true.mp hng fn hmem
+  | none => simp [hof, Except.toOption, hf]
+  | some sfn =>
+    have hmem : sfn ∈ s.program.functions := List.mem_of_find?_eq_some hf
+    have hname : sfn.name = key.name := by simpa using List.find?_some hf
+    have hall := List.all_eq_true.mp hng sfn hmem
     rw [hname, hprog] at hall
     simp only [Bool.not_true, Bool.false_or, List.isEmpty_iff] at hall
     have hlen : key.types.length ≠ 0 := by intro h0; exact hne (List.eq_nil_of_length_eq_zero h0)
     have hne' : (0 != key.types.length) = true := by
       simp [Nat.ne_of_lt (Nat.pos_of_ne_zero hlen)]
-    have harg : (arguments fn.typeParams key.types).toOption = none := by
+    have harg : (arguments sfn.typeParams key.types).toOption = none := by
       simp [arguments, hall, hne', throw, throwThe, MonadExceptOf.throw, Except.toOption]
-    simp [harg]
+    simp [hof, Except.toOption, hf, harg]
 
 omit [Field F] in
 private theorem lookupMap_err_of_noDollarMaps {s : Generic.Source F}
@@ -857,27 +856,21 @@ private theorem stripBogusProgDollar_prepare_of_nonBogus {s : Generic.Source F}
     (hprep : s.world.prepare nm args = .ok res) :
     (stripBogusProgDollar s.world).prepare nm args = .ok res := by
   simp only [stripBogusProgDollar]
-  cases hlist : nm.toList with
-  | nil => exact hprep
-  | cons c _ =>
-    by_cases hc : c = '$'
-    · subst hc
-      dsimp only
-      unfold NonBogusName at hnb
-      rw [hlist] at hnb
-      dsimp only at hnb
-      cases hof : Instance.ofSymbol nm with
-      | error _ => simp [hof, Except.toOption]; exact hprep
-      | ok key =>
-        simp only [hof, Except.toOption] at hnb ⊢
-        by_cases hp : isProgQName key.name = true
-        · have hne : key.types ≠ [] := hnb hp
-          have hsf := sourceFunction?_none_of_nonGeneric_dollar hng hof hp hne
-          have ⟨_, hlm⟩ := lookupMap_err_of_noDollarMaps hmaps (by simp [hlist]) args
-          simp [Source.world, sourceWorld, hsf, hlm, bind, Except.bind] at hprep
-        · have hpf : isProgQName key.name = false := Bool.eq_false_iff.mpr hp
-          simp [hpf]; exact hprep
-    · simp [hc]; exact hprep
+  by_cases hdol : nm.toList.head? = some '$'
+  · rw [if_pos hdol]
+    unfold NonBogusName at hnb
+    rw [if_pos hdol] at hnb
+    cases hof : Instance.ofSymbol nm with
+    | error _ => simp only [hof, Except.toOption]; exact hprep
+    | ok key =>
+      simp only [hof, Except.toOption] at hnb ⊢
+      by_cases hp : isProgQName key.name = true
+      · have hne : key.types ≠ [] := hnb hp
+        have hsf := sourceFunction?_none_of_nonGeneric_dollar hng hof hp hne
+        have ⟨_, hlm⟩ := lookupMap_err_of_noDollarMaps hmaps hdol args
+        simp [Source.world, sourceWorld, hsf, hlm, bind, Except.bind] at hprep
+      · rw [if_neg hp]; exact hprep
+  · rw [if_neg hdol]; exact hprep
 
 /-- Lift any `EvalFn` in `s.world` on a non-`$` entrypoint into `stripBogusProgDollar s.world`. -/
 theorem evalFn_to_stripBogusProgDollar {s : Generic.Source F}
@@ -909,25 +902,13 @@ theorem evalFn_to_stripBogusProgDollar {s : Generic.Source F}
       split at hprep
       · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
         obtain ⟨rfl, _, rfl⟩ := hprep
-        unfold Program.sourceFunction? at hsf
-        cases hof : (Instance.ofSymbol m).toOption with
-        | none => simp [hof] at hsf
-        | some key =>
-          simp only [hof, Option.bind_some] at hsf
-          cases hfn : s.program.findFunction? key.name with
-          | none => simp [hfn] at hsf
-          | some fn =>
-            simp only [hfn, Option.bind_some] at hsf
-            cases harg : (arguments fn.typeParams key.types).toOption with
-            | none => simp [harg] at hsf
-            | some tenv =>
-              simp only [harg, Option.bind_some, pure, Option.some.injEq] at hsf
-              subst hsf
-              have hmem := List.mem_of_find?_eq_some hfn
-              have hbool := List.all_eq_true.mp hndCalls fn hmem
-              exact exprCallsSatisfy_of_bool
-                (fun _ cts hcb => nonBogusName_instanceName tenv cts (by simpa using hcb))
-                hbool
+        obtain ⟨_, sfn, tenv, _, hfn, _, hsfEq⟩ := sourceFunction?_eq_some hsf
+        subst hsfEq
+        have hmem := List.mem_of_find?_eq_some hfn
+        have hbool := List.all_eq_true.mp hndCalls sfn hmem
+        exact exprCallsSatisfy_of_bool
+          (fun _ cts hcb => nonBogusName_instanceName tenv cts (by simpa using hcb))
+          hbool
       · cases hprep
   exact evalFn_transfer_closed (sameAuxWorld_stripBogusProgDollar s.world).symm
     (fun m a _ hnb hp => stripBogusProgDollar_prepare_of_nonBogus hng hmaps hnb a hp)
@@ -1003,7 +984,6 @@ def checkInlineFuseDriver (sPruned : Generic.Source F) (roots : List String)
   checkLibNoProgCalls sPruned &&
   checkHelpersSelfContained lpOrig.program.functions
 
-omit [Field F] in
 theorem worldHasFns_of_checkPrunedFunctions {s : Generic.Source F} {roots : List String}
     {fns : List Fn} (h : checkPrunedFunctions s roots fns = true) :
     WorldHasFns s.world (pruneUnreachable roots (optimizeFns fns)) := by
@@ -1012,6 +992,22 @@ theorem worldHasFns_of_checkPrunedFunctions {s : Generic.Source F} {roots : List
   obtain ⟨sf, hfind, htp, hparams, hbody⟩ := World.checkFunction_sound hchk
   have hw := worldHasFn_of_findFunction? s (head?_ne_dollar_of_qualified f.name) hfind htp
   rwa [hparams, hbody] at hw
+
+omit [Field F] [DecidableEq F] in
+private theorem eq_of_name_eq_of_nodup {xs : List Fn}
+    (hnd : (xs.map (·.name)).Nodup) {g f : Fn}
+    (hg : g ∈ xs) (hf : f ∈ xs) (hname : g.name = f.name) : g = f := by
+  induction xs with
+  | nil => cases hf
+  | cons hd tl ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hg with rfl | hgTl
+    · rcases List.mem_cons.mp hf with rfl | hfTl
+      · rfl
+      · exact False.elim (hnd.1 (List.mem_map.mpr ⟨f, hfTl, hname.symm⟩))
+    · rcases List.mem_cons.mp hf with rfl | hfTl
+      · exact False.elim (hnd.1 (List.mem_map.mpr ⟨g, hgTl, hname⟩))
+      · exact ih hnd.2 hgTl hfTl
 
 omit [Field F] in
 theorem onlyPruned_of_checkOnlyPruned {s : Generic.Source F} {roots : List String}
@@ -1033,19 +1029,7 @@ theorem onlyPruned_of_checkOnlyPruned {s : Generic.Source F} {roots : List Strin
     have hgOpt : g ∈ optimizeFns fns := by
       unfold pruneUnreachable at hgPruned
       exact (List.mem_filter.mp hgPruned).1
-    have hfg : g = f := by
-      clear hmemName hmem hprep hall hnot
-      induction (optimizeFns fns) with
-      | nil => cases hf
-      | cons hd tl ih =>
-        simp only [List.map_cons, List.nodup_cons] at hnd
-        rcases List.mem_cons.mp hgOpt with rfl | hgTl
-        · rcases List.mem_cons.mp hf with rfl | hfTl
-          · rfl
-          · exact False.elim (hnd.1 (hgName ▸ List.mem_map.mpr ⟨f, hfTl, rfl⟩))
-        · rcases List.mem_cons.mp hf with rfl | hfTl
-          · exact False.elim (hnd.1 (hgName ▸ List.mem_map.mpr ⟨g, hgTl, rfl⟩))
-          · exact ih hnd.2 hgTl hfTl
+    have hfg : g = f := eq_of_name_eq_of_nodup hnd hgOpt hf hgName
     exact hnot (hfg ▸ hgPruned)
   · simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at habsent
     have hnoFn : s.program.sourceFunction? (qualified f.name) = none :=
@@ -1103,26 +1087,19 @@ private theorem stripProgWorld_body_noProgCalls {s : Generic.Source F}
         split at hprep
         · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
           obtain ⟨rfl, _, rfl⟩ := hprep
-          unfold Program.sourceFunction? at hsf
-          simp only [hof, Option.bind_some] at hsf
-          cases hfn : s.program.findFunction? key.name with
-          | none => simp [hfn] at hsf
-          | some fn =>
-            simp only [hfn, Option.bind_some] at hsf
-            cases harg : (arguments fn.typeParams key.types).toOption with
-            | none => simp [harg] at hsf
-            | some tenv =>
-              simp only [harg, Option.bind_some, pure, Option.some.injEq] at hsf
-              subst hsf
-              have hmem := List.mem_of_find?_eq_some hfn
-              have hname : fn.name = key.name := by simpa using List.find?_some hfn
-              have hall := List.all_eq_true.mp hlib fn hmem
-              rw [hname, hpf] at hall
-              simp only [Bool.false_or] at hall
-              exact exprCallsSatisfy_of_bool
-                (fun _ cts hcb =>
-                  isProgQName_instanceName_false tenv cts (by simpa using hcb))
-                hall
+          obtain ⟨key', sfn, tenv, hof', hfn, _, hsfEq⟩ := sourceFunction?_eq_some hsf
+          rw [hof] at hof'
+          cases hof'
+          subst hsfEq
+          have hmem := List.mem_of_find?_eq_some hfn
+          have hname : sfn.name = key.name := by simpa using List.find?_some hfn
+          have hall := List.all_eq_true.mp hlib sfn hmem
+          rw [hname, hpf] at hall
+          simp only [Bool.false_or] at hall
+          exact exprCallsSatisfy_of_bool
+            (fun _ cts hcb =>
+              isProgQName_instanceName_false tenv cts (by simpa using hcb))
+            hall
         · cases hprep
 
 /-- Any prepared source passing `checkLibNoProgCalls` yields `LibSelfContained` for
@@ -1520,7 +1497,12 @@ theorem inlineFuse_twoSource_driver_backward (fc : FieldCompatible64 F)
   have htierOrig : checkTypedTier sOrig lpOrig.tier = true := by
     unfold checkTypedWorld at hOrigChk
     simp only [Bool.and_eq_true] at hOrigChk
-    cases ht : lpOrig.tier <;> simpa [checkTypedTier, ht] using hOrigChk.1
+    have h1 := hOrigChk.1
+    cases ht : lpOrig.tier with
+    | none => rfl
+    | byte256 => rw [ht] at h1; exact h1
+    | u32 => rw [ht] at h1; exact h1
+    | u64 => rw [ht] at h1; exact h1
   have lwOrig : TypedLoweredWorld P cert sched lpOrig
       (unfusedWorld sOrig.world lpOrig.program.functions) :=
     typedLoweredWorld_unfusedWorld fc hlow htierOrig hlibOrig hnd

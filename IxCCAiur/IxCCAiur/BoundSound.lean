@@ -61,6 +61,7 @@ open IxCC.AiurBackend.TypedBackward
 open IxCC.AiurBackend.World
 open IxCC.AiurBackend.PtrEqReflect
 open IxCC.AiurBackend.InlineFuseProof
+  (SameAuxWorld WorldSub evalFn_of_worldSub isProgQName qualified_inj)
 open IxCC.AiurBackend.InlineFuseDriverBridge
 open IxCC.AiurBackend.Blake3Spec
 open IxCC.AiurBackend.Schedule
@@ -97,20 +98,20 @@ external/library Aiur chip `chip`:
 - `chip_spec`: `EvalFn world chip` produces a `TVR`-related value satisfying `firSpec`;
 - `body_spec`: every `(vs, v)` satisfying `firSpec` is computed by `Fir.run P k g vs = .ok v`;
 - `redirect`: calls to `Prog::f<g>` in `world` evaluate via `chip`. -/
-structure BoundSound (P : Program) (cert : ShapeCert) (world : World F)
-    (g : FunId) (chip : String) : Prop where
-  firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop
-  chip_spec : ∀ (fd : Fun), P.fun? g = some fd →
-    ∀ (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
-      (r : SourceValue F) (h' : Heap F),
-      TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws →
-      ValsOk cert dummyEnc (cert.fn g).params vs →
-      EvalFn world chip ws h r h' →
-      ∃ v, firSpec vs v ∧ TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r
-  body_spec : ∀ (vs : List IxCC.Fir.Val) (v : IxCC.Fir.Val),
-    firSpec vs v → ∃ k, IxCC.Fir.run P k g vs = .ok v
-  redirect : ∀ (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
-    EvalFn world (qualified (funName g)) ws h r h' → EvalFn world chip ws h r h'
+def BoundSound (P : Program) (cert : ShapeCert) (world : World F)
+    (g : FunId) (chip : String) : Prop :=
+  ∃ (firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop),
+    (∀ (fd : Fun), P.fun? g = some fd →
+      ∀ (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
+        (r : SourceValue F) (h' : Heap F),
+        TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws →
+        ValsOk cert dummyEnc (cert.fn g).params vs →
+        EvalFn world chip ws h r h' →
+        ∃ v, firSpec vs v ∧ TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r) ∧
+    (∀ (vs : List IxCC.Fir.Val) (v : IxCC.Fir.Val),
+      firSpec vs v → ∃ k, IxCC.Fir.run P k g vs = .ok v) ∧
+    (∀ (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      EvalFn world (qualified (funName g)) ws h r h' → EvalFn world chip ws h r h')
 
 /-- Assemble `BoundSound` from a decoupled `ChipSpec`, a `body_spec`, and a `redirect`. -/
 theorem BoundSound.ofChipAndBody {P : Program} {cert : ShapeCert} {world : World F}
@@ -191,9 +192,10 @@ theorem BoundSound.evalFn_sound {P : Program} {cert : ShapeCert} {world : World 
     (ev : EvalFn world (qualified (funName g)) ws h r h') :
     ∃ k v, IxCC.Fir.run P k g vs = .ok v ∧
       TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r := by
-  have evChip := hb.redirect ws h r h' ev
-  obtain ⟨v, hspec, htvr⟩ := hb.chip_spec fd hfun vs ws h r h' htvrs hvsOk evChip
-  obtain ⟨k, hrun⟩ := hb.body_spec vs v hspec
+  obtain ⟨_, hchip, hbody, hred⟩ := hb
+  have evChip := hred ws h r h' ev
+  obtain ⟨v, hspec, htvr⟩ := hchip fd hfun vs ws h r h' htvrs hvsOk evChip
+  obtain ⟨k, hrun⟩ := hbody vs v hspec
   exact ⟨k, v, hrun, htvr⟩
 
 /-- Discharge `BoundSound.body_spec` for a `Nat`-returning bound export directly from
@@ -312,9 +314,9 @@ theorem worldSub_maskBoundWorld (world : World F) (boundFids : List FunId) :
     WorldSub (maskBoundWorld world boundFids) world := by
   refine ⟨sameAuxWorld_maskBoundWorld world boundFids, fun nm args res hprep => ?_⟩
   simp only [maskBoundWorld] at hprep
-  split at hprep
-  · cases hprep
-  · exact hprep
+  by_cases hb : isBoundFunQName boundFids nm = true
+  · rw [if_pos hb] at hprep; cases hprep
+  · rwa [if_neg hb] at hprep
 
 omit [Field F] [DecidableEq F] in
 theorem maskBoundWorld_prepare_of_false (world : World F) (boundFids : List FunId)
@@ -488,30 +490,18 @@ theorem helpersClosed_of_check {s : Generic.Source F}
     split at hprep
     · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
       obtain ⟨rfl, _, rfl⟩ := hprep
-      unfold Program.sourceFunction? at hsf
-      cases hof : (Instance.ofSymbol nm).toOption with
-      | none => simp [hof] at hsf
-      | some key =>
-        simp only [hof, Option.bind_some] at hsf
-        cases hfn : s.program.findFunction? key.name with
-        | none => simp [hfn] at hsf
-        | some fn =>
-          simp only [hfn, Option.bind_some] at hsf
-          cases harg : (arguments fn.typeParams key.types).toOption with
-          | none => simp [harg] at hsf
-          | some tenv =>
-            simp only [harg, Option.bind_some, pure, Option.some.injEq] at hsf
-            subst hsf
-            have hmem := List.mem_of_find?_eq_some hfn
-            have hname : fn.name = key.name := by simpa using List.find?_some hfn
-            have hkeyNu : isUserFunQName key.name = false := by
-              simpa [isUserFunSymbol, hof] using hnu
-            have hall := List.all_eq_true.mp hchk fn hmem
-            rw [hname, hkeyNu] at hall
-            simp only [Bool.false_or] at hall
-            refine exprCallsSatisfy_of_bool (fun cn cts hcb => ?_) hall
-            simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq] at hcb
-            exact isUserFunSymbol_instanceName_false tenv cts hcb.1 hcb.2
+      obtain ⟨key, sfn, tenv, hof, hfn, _, hsfEq⟩ := sourceFunction?_eq_some hsf
+      subst hsfEq
+      have hmem := List.mem_of_find?_eq_some hfn
+      have hname : sfn.name = key.name := by simpa using List.find?_some hfn
+      have hkeyNu : isUserFunQName key.name = false := by
+        simpa [isUserFunSymbol, hof] using hnu
+      have hall := List.all_eq_true.mp hchk sfn hmem
+      rw [hname, hkeyNu] at hall
+      simp only [Bool.false_or] at hall
+      refine exprCallsSatisfy_of_bool (fun cn cts hcb => ?_) hall
+      simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq] at hcb
+      exact isUserFunSymbol_instanceName_false tenv cts hcb.1 hcb.2
     · cases hprep
 
 /-! ### Depth-Preserving Closed-Callset Transfer (`EvalExprN`) -/
@@ -564,8 +554,8 @@ theorem evalExprN_transfer_closed {w1 w2 : World F} {P : String → Prop}
     .store (evalExprN_transfer_closed haux hprep hclosed hc v)
   | _, _, _, _, _, _, _, hc, .load v hl =>
     .load (evalExprN_transfer_closed haux hprep hclosed hc v) hl
-  | _, _, _, _, _, _, _, hc, .hint k ht =>
-    .hint (evalExprN_transfer_closed haux hprep hclosed hc k)
+  | _, _, _, .hint _ keyExpr _, _, _, _, hc, .hint k ht =>
+    .hint (evalExprN_transfer_closed (e := keyExpr) haux hprep hclosed hc k)
       (by rw [← haux.typed_eq]; exact ht)
   | _, _, _, _, _, _, _, hc, .neg v hop =>
     .neg (evalExprN_transfer_closed haux hprep hclosed hc v) hop
@@ -934,9 +924,10 @@ private theorem noUserCallName_subBorrowFnName (ra rb : Rep) :
   · decide
   · split <;> decide
 
+end NoUserCallsAndWrappers
+
 mutual
 
-omit [Field F] [DecidableEq F] in
 theorem exprCallsBool_qualifyExpr (p : String → Bool) :
     ∀ (e : Lower.Expr),
       exprCallsBool p (qualifyExpr e) = exprCallsBool (fun nm => p (qualifyName nm)) e
@@ -956,7 +947,6 @@ theorem exprCallsBool_qualifyExpr (p : String → Bool) :
     simp [qualifyExpr, exprCallsBool,
       exprCallsBool_qualifyExpr p x, exprArmsCallsBool_qualifyExpr p arms]
 
-omit [Field F] [DecidableEq F] in
 theorem exprListCallsBool_qualifyExpr (p : String → Bool) :
     ∀ (xs : List Lower.Expr),
       exprListCallsBool p (xs.map qualifyExpr) =
@@ -966,7 +956,6 @@ theorem exprListCallsBool_qualifyExpr (p : String → Bool) :
     simp [List.map_cons, exprListCallsBool,
       exprCallsBool_qualifyExpr p x, exprListCallsBool_qualifyExpr p xs]
 
-omit [Field F] [DecidableEq F] in
 theorem exprArmsCallsBool_qualifyExpr (p : String → Bool) :
     ∀ (arms : List (Lower.Pat × Lower.Expr)),
       exprArmsCallsBool p (arms.map fun arm => (qualifyPat arm.1, qualifyExpr arm.2)) =
@@ -978,7 +967,11 @@ theorem exprArmsCallsBool_qualifyExpr (p : String → Bool) :
 
 end
 
-omit [Field F] [DecidableEq F] in
+section NoUserCallsAndWrappers
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+omit [DecidableEq F] in
 theorem exprCallsSatisfy_of_noUserCalls {e : Lower.Expr} (h : noUserCallsExpr e = true) :
     exprCallsSatisfy (fun c => isUserFunSymbol c = false) [] (qualifyExprF F e) := by
   have hb : exprCallsBool (fun nm => !isUserFunQName nm && nm.toList.head? != some '$')
@@ -990,7 +983,7 @@ theorem exprCallsSatisfy_of_noUserCalls {e : Lower.Expr} (h : noUserCallsExpr e 
   simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq] at hcb
   exact isUserFunSymbol_instanceName_false [] cts hcb.1 hcb.2
 
-omit [Field F] [DecidableEq F] in
+omit [DecidableEq F] in
 theorem exprListCallsSatisfy_of_noUserCalls :
     ∀ {es : List Lower.Expr}, noUserCallsList es = true →
       exprListCallsSatisfy (fun c => isUserFunSymbol c = false) [] (es.map (qualifyExprF F))
@@ -3022,14 +3015,6 @@ private theorem funName_ne_slowFunName (f g : FunId) : funName f ≠ slowFunName
   exact natDigits_ne_w f 'w' hw rfl
 
 omit [Field F] [DecidableEq F] in
-private theorem qualified_inj {a b : String} (h : qualified a = qualified b) : a = b := by
-  have h1 := congrArg String.toList h
-  simp only [qualified, moduleName, String.toList_append] at h1
-  have h2 := List.append_cancel_left (List.append_cancel_left h1)
-  have h3 := congrArg String.ofList h2
-  simpa using h3
-
-omit [Field F] [DecidableEq F] in
 private theorem isBoundFunQName_funName_false {boundFids : List FunId} {f : FunId}
     (h : f ∉ boundFids) :
     isBoundFunQName boundFids (qualified (funName f)) = false := by
@@ -3225,9 +3210,10 @@ private theorem tTrapE_lifted
   obtain ⟨_, rfl⟩ := h
   exact hDummy _ _ _ _ _ _ hdv
 
+end BoundBackwardSimulation
+
 mutual
 
-omit [Field F] [DecidableEq F] in
 private theorem tCodeE_lifted_starts_j {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
     ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
       {c : Code} {st st' : TState} {e : Lower.Expr},
@@ -3367,7 +3353,6 @@ private theorem tCodeE_lifted_starts_j {cx : TCx} {fid : FunId} {fsh : FunShapes
       (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
     rw [hlf]; exact hst
 
-omit [Field F] [DecidableEq F] in
 private theorem tAltsE_lifted_starts_j {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
     ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
       {scrut : Var} {scrutR : Rep} {alts : List Alt} {st st' : TState}
@@ -3386,7 +3371,6 @@ private theorem tAltsE_lifted_starts_j {cx : TCx} {fid : FunId} {fsh : FunShapes
     obtain ⟨_, rfl⟩ := h
     exact tAltsE_lifted_starts_j hr (tCodeE_lifted_starts_j hb hst)
 
-omit [Field F] [DecidableEq F] in
 private theorem tOptE_lifted_starts_j {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR : Rep} :
     ∀ {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap} {loaded : LoadedMap}
       {dOpt : Option Code} {st st' : TState} {dE : Option Lower.Expr},
@@ -3404,6 +3388,10 @@ private theorem tOptE_lifted_starts_j {cx : TCx} {fid : FunId} {fsh : FunShapes}
     exact tCodeE_lifted_starts_j hc hst
 
 end
+
+section BoundBackwardSimulation
+
+variable {F : Type} [Field F] [DecidableEq F]
 
 /-- Extract lowered function body, lifted join points, cleanliness, and `WorldHasFn world`
 for any UNBOUND function `f ∉ bindings.map Prod.fst` from a `BoundLoweredWorld`. -/
@@ -5014,7 +5002,7 @@ theorem blake3_pack_word_boundSound_of_check {P : Program} {cert : ShapeCert}
 /-- Shape layout metadata for an 8-word `Fir` digest constructor `cOut` belonging to
 dedicated data type `dOut`, with each field represented as `.nat b` (`2^32 ≤ b`). -/
 structure DigestWordsLayout (P : Program) (cert : ShapeCert)
-    (dOut : Nat) (cOut : CtorInfo) (idx : Nat) (entry : Lam.CtorInfo) (b : Nat) : Prop where
+    (dOut : Nat) (cOut : CtorInfo) (idx : Nat) (entry : Lam.CtorInfo) (b : Nat) where
   D : DataDecl CtorKey
   fl : List Shape
   hdata : cert.data? dOut = some D

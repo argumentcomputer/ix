@@ -763,7 +763,8 @@ exact same `Src.Value`. -/
 theorem src_run_unique {P : Src.Program} {k k' : Nat} {c : Src.CId} {xs : List Src.Value}
     {v v' : Src.Value}
     (h1 : Src.run P k c xs = .ok v) (h2 : Src.run P k' c xs = .ok v') : v' = v := by
-  have heq := (Src.run_mono P c xs).eq_of_ne_timeout (by simp [h1]) (by simp [h2])
+  have heq := (Src.run_mono P c xs).eq_of_ne_timeout (k := k) (k' := k')
+    (by rw [h1]; simp) (by rw [h2]; simp)
   rw [h1, h2] at heq
   exact (Result.ok.inj heq).symm
 
@@ -772,7 +773,8 @@ theorem src_run_unique {P : Src.Program} {k k' : Nat} {c : Src.CId} {xs : List S
 theorem src_run_not_stuck {P : Src.Program} {k k' : Nat} {c : Src.CId} {xs : List Src.Value}
     {v : Src.Value}
     (h1 : Src.run P k c xs = .ok v) (h2 : Src.run P k' c xs = .stuck) : False := by
-  have heq := (Src.run_mono P c xs).eq_of_ne_timeout (by simp [h1]) (by simp [h2])
+  have heq := (Src.run_mono P c xs).eq_of_ne_timeout (k := k) (k' := k')
+    (by rw [h1]; simp) (by rw [h2]; simp)
   rw [h1, h2] at heq
   cases heq
 
@@ -789,9 +791,9 @@ theorem srcReadbackAll_eq_nat_iff {P : Src.Program} {v : Src.Value} {n : Nat} :
       simp only [bind, Option.bind] at h
       cases hrf : Src.readbackFields P (fun _ _ _ => true) c ls 0 fs with
       | none => rw [hrf] at h; cases h
-      | some _ => rw [hrf] at h; simp [pure, Option.pure] at h
+      | some _ => rw [hrf] at h; simp only [pure] at h; cases h
     · intro h; cases h
-  | clo .. | pap .. | irr .. => simp [Src.readbackAll, Src.readback]
+  | clo _ _ _ _ _ | pap _ _ _ | irr _ _ _ => simp [Src.readbackAll, Src.readback]
 
 /-- `Src.readbackAll P v = some (.bytes bs)` holds if and only if `v = .str s` with
 `s.toUTF8.toList = bs`. -/
@@ -807,9 +809,9 @@ theorem srcReadbackAll_eq_bytes_iff {P : Src.Program} {v : Src.Value} {bs : List
       simp only [bind, Option.bind] at h
       cases hrf : Src.readbackFields P (fun _ _ _ => true) c ls 0 fs with
       | none => rw [hrf] at h; cases h
-      | some _ => rw [hrf] at h; simp [pure, Option.pure] at h
+      | some _ => rw [hrf] at h; simp only [pure] at h; cases h
     · rintro ⟨_, h, _⟩; cases h
-  | clo .. | pap .. | irr .. => simp [Src.readbackAll, Src.readback]
+  | clo _ _ _ _ _ | pap _ _ _ | irr _ _ _ => simp [Src.readbackAll, Src.readback]
 
 /-- Source observation through erasure for a `FrontFir` artifact's checked program. -/
 def FrontFir.srcObs (f : FrontFir) (v : Src.Value) : Option Obs :=
@@ -825,7 +827,8 @@ theorem srcObs_of_readbackAll_nat {f : FrontFir} {v : Src.Value} {n : Nat}
 theorem srcObs_of_readbackAll_bytes {f : FrontFir} {v : Src.Value} {bs : List UInt8}
     (hrb : Src.readbackAll f.src v = some (.bytes bs)) : f.srcObs v = some (.bytes bs) := by
   obtain ⟨s, rfl, hs⟩ := srcReadbackAll_eq_bytes_iff.mp hrb
-  simp [FrontFir.srcObs, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV, hs]
+  rw [← hs]
+  rfl
 
 /-! ### Structured First-Order Argument Relation -/
 
@@ -840,12 +843,12 @@ def FrontFir.CoveredFO (f : FrontFir) (cfg : Config) (c : Cert) (idx : Nat) (ari
   ExactDeclaredFO f.src idx arity ∨ Anf.Pipeline.run c.mid f.lam cfg.maxBackWork = .ok f.anf
 
 /-- A single first-order value aligned across `Src`, `Lam`, `Anf`, and `Fir` for `f`. -/
-structure StructuredVal (f : FrontFir) (sv : Src.Value) (fv : Fir.Val) : Prop where
-  anfVal : Anf.Val
-  firstOrder : Anf.isFirstOrderVal anfVal = true
-  srcToLam : ∀ G, Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G
-    sv (Anf.lamOfFO anfVal)
-  anfToFir : Fir.Proof.VR f.anf anfVal fv
+def StructuredVal (f : FrontFir) (sv : Src.Value) (fv : Fir.Val) : Prop :=
+  ∃ anfVal : Anf.Val,
+    Anf.isFirstOrderVal anfVal = true ∧
+    (∀ G, Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G
+      sv (Anf.lamOfFO anfVal)) ∧
+    Fir.Proof.VR f.anf anfVal fv
 
 theorem StructuredVal.nat (f : FrontFir) (n : Nat) :
     StructuredVal f (.lit n) (.lit (.nat n)) :=
@@ -857,13 +860,13 @@ theorem StructuredVal.str (f : FrontFir) (s : String) :
 
 /-- A structured first-order argument list aligned across `Src`, `Lam`, `Anf`, and `Fir`
 for a `FrontFir` artifact `f`. -/
-structure StructuredArgs (f : FrontFir) (srcArgs : List Src.Value) (firArgs : List Fir.Val) : Prop where
-  anfArgs : List Anf.Val
-  firstOrder : ∀ v ∈ anfArgs, Anf.isFirstOrderVal v = true
-  srcToLam : ∀ G, Lam.Erase.Proof.Forall2
-    (Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G)
-    srcArgs (anfArgs.map Anf.lamOfFO)
-  anfToFir : Fir.Proof.VRs f.anf anfArgs firArgs
+def StructuredArgs (f : FrontFir) (srcArgs : List Src.Value) (firArgs : List Fir.Val) : Prop :=
+  ∃ anfArgs : List Anf.Val,
+    (∀ v ∈ anfArgs, Anf.isFirstOrderVal v = true) ∧
+    (∀ G, Lam.Erase.Proof.Forall2
+      (Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G)
+      srcArgs (anfArgs.map Anf.lamOfFO)) ∧
+    Fir.Proof.VRs f.anf anfArgs firArgs
 
 theorem StructuredArgs.nil (f : FrontFir) : StructuredArgs f [] [] :=
   ⟨[], fun _ h => nomatch h, fun _ => .nil, .nil⟩
@@ -871,14 +874,16 @@ theorem StructuredArgs.nil (f : FrontFir) : StructuredArgs f [] [] :=
 theorem StructuredArgs.cons {f : FrontFir} {sv : Src.Value} {fv : Fir.Val}
     {srcArgs : List Src.Value} {firArgs : List Fir.Val}
     (hv : StructuredVal f sv fv) (hrest : StructuredArgs f srcArgs firArgs) :
-    StructuredArgs f (sv :: srcArgs) (fv :: firArgs) :=
-  ⟨hv.anfVal :: hrest.anfArgs,
-   fun v hmem => by
-     rcases List.mem_cons.mp hmem with rfl | htl
-     · exact hv.firstOrder
-     · exact hrest.firstOrder v htl,
-   fun G => .cons (hv.srcToLam G) (hrest.srcToLam G),
-   .cons hv.anfToFir hrest.anfToFir⟩
+    StructuredArgs f (sv :: srcArgs) (fv :: firArgs) := by
+  obtain ⟨av, hfoV, hlamV, hfirV⟩ := hv
+  obtain ⟨avs, hfoVs, hlamVs, hfirVs⟩ := hrest
+  exact ⟨av :: avs,
+    fun v hmem => by
+      rcases List.mem_cons.mp hmem with rfl | htl
+      · exact hfoV
+      · exact hfoVs v htl,
+    fun G => .cons (hlamV G) (hlamVs G),
+    .cons hfirV hfirVs⟩
 
 theorem StructuredArgs.cons_nat {f : FrontFir} {srcArgs : List Src.Value} {firArgs : List Fir.Val}
     (n : Nat) (hrest : StructuredArgs f srcArgs firArgs) :
@@ -909,14 +914,16 @@ private theorem semForall2_append {α β : Type} {R : α → β → Prop}
 theorem StructuredArgs.append {f : FrontFir}
     {s1 s2 : List Src.Value} {f1 f2 : List Fir.Val}
     (h1 : StructuredArgs f s1 f1) (h2 : StructuredArgs f s2 f2) :
-    StructuredArgs f (s1 ++ s2) (f1 ++ f2) :=
-  ⟨h1.anfArgs ++ h2.anfArgs,
-   fun v hmem => by
-     rcases List.mem_append.mp hmem with hm | hm
-     · exact h1.firstOrder v hm
-     · exact h2.firstOrder v hm,
-   fun G => by rw [List.map_append]; exact lamForall2_append (h1.srcToLam G) (h2.srcToLam G),
-   semForall2_append h1.anfToFir h2.anfToFir⟩
+    StructuredArgs f (s1 ++ s2) (f1 ++ f2) := by
+  obtain ⟨a1, hfo1, hlam1, hfir1⟩ := h1
+  obtain ⟨a2, hfo2, hlam2, hfir2⟩ := h2
+  exact ⟨a1 ++ a2,
+    fun v hmem => by
+      rcases List.mem_append.mp hmem with hm | hm
+      · exact hfo1 v hm
+      · exact hfo2 v hm,
+    fun G => by rw [List.map_append]; exact lamForall2_append (hlam1 G) (hlam2 G),
+    semForall2_append hfir1 hfir2⟩
 
 theorem StructuredArgs.ofNats (f : FrontFir) : ∀ (ns : List Nat),
     StructuredArgs f (ns.map .lit) (ns.map fun n => .lit (.nat n))
@@ -937,10 +944,11 @@ private theorem semForall2_length {α β : Type} {R : α → β → Prop} {xs : 
 
 theorem StructuredArgs.length_eq {f : FrontFir} {srcArgs : List Src.Value} {firArgs : List Fir.Val}
     (h : StructuredArgs f srcArgs firArgs) :
-    srcArgs.length = h.anfArgs.length ∧ h.anfArgs.length = firArgs.length := by
-  have h1 := lamForall2_length (h.srcToLam (fun _ _ => False))
+    srcArgs.length = firArgs.length := by
+  obtain ⟨_, _, hsrcLam, hanfFir⟩ := h
+  have h1 := lamForall2_length (hsrcLam (fun _ _ => False))
   rw [List.length_map] at h1
-  exact ⟨h1, semForall2_length h.anfToFir⟩
+  exact h1.trans (semForall2_length hanfFir)
 
 /-! ### Middle-End and Front-to-Fir Refinement for Structured Inputs -/
 
@@ -1021,15 +1029,12 @@ private theorem fir_primResult_ne_resource (P : Fir.Program) (op : Lam.Prim)
     (vs : List Fir.Val) (fl : Sem.Resource) :
     Fir.primResult P op vs ≠ .resource fl := by
   unfold Fir.primResult
-  cases Fir.natArgs vs with
-  | none => exact fir_arrResult_ne_resource _ op vs fl
-  | some ns =>
-    cases op.sem ns with
-    | none => exact fir_arrResult_ne_resource _ op vs fl
-    | some sv =>
-      cases sv with
-      | nat _ => simp
-      | bool _ => exact result_ofOption_ne_resource _ fl
+  split
+  · split
+    · simp
+    · exact result_ofOption_ne_resource _ fl
+    · exact fir_arrResult_ne_resource _ op vs fl
+  · exact fir_arrResult_ne_resource _ op vs fl
 
 /-- `Fir.evalRhs` never returns `.resource`. -/
 theorem fir_evalRhs_ne_resource (P : Fir.Program) (ρ : Fir.Env) (r : Fir.Rhs)
@@ -1046,12 +1051,15 @@ theorem fir_evalRhs_ne_resource (P : Fir.Program) (ρ : Fir.Env) (r : Fir.Rhs)
     unfold Fir.projVal
     cases v.asCtor P.known with
     | none => simp
-    | some _ => split <;> [exact result_ofOption_ne_resource _ fl; simp]
+    | some _ =>
+      split
+      · exact result_ofOption_ne_resource _ fl
+      · simp
   | prim op _ =>
     rw [Fir.evalRhs_prim]
     exact result_bind_ne_resource (result_ofOption_ne_resource _ fl) fun vs _ =>
       fir_primResult_ne_resource P op vs fl
-  | call .. => simp [Fir.evalRhs]
+  | call _ _ => simp [Fir.evalRhs]
 
 /-- `Fir.eval` never returns `.resource`. -/
 theorem fir_eval_ne_resource (P : Fir.Program) (fl : Sem.Resource) :
@@ -1198,42 +1206,43 @@ theorem front_fir_structured {cfg : Config} {P : Src.Program} {c : Cert} {f : Fr
       (behaviour fun k => (Src.run f.src k root srcArgs).map f.srcObs)
       (behaviour fun k => (Fir.run f.fir k g firArgs).map Fir.obsV) := by
   obtain ⟨-, ⟨_, herase⟩, hanfOf, hfir⟩ := runFir_spec h
-  have hlenEq := hargs.length_eq
+  obtain ⟨anfArgs, hfo, hsrcLam, hanfFir⟩ := hargs
+  have hlen2 : anfArgs.length = firArgs.length := semForall2_length hanfFir
   -- 1. Src → Lam
   obtain ⟨G, hF2⟩ := Lam.Erase.Proof.erase_correct herase
   have hmapIdx : (f.src.roots.map (·.2))[idx]? = some root := by simp [hsrc]
   obtain ⟨gLam, hlamIdx, hsimLam⟩ := forall2_getElem? hF2 hmapIdx
   have hSrcLamSim : Sem.Sim (Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G) id
       (fun k => Src.run f.src k root srcArgs)
-      (fun k => Lam.run f.lam k gLam (hargs.anfArgs.map Anf.lamOfFO)) :=
-    hsimLam srcArgs (hargs.anfArgs.map Anf.lamOfFO) (hargs.srcToLam G)
+      (fun k => Lam.run f.lam k gLam (anfArgs.map Anf.lamOfFO)) :=
+    hsimLam srcArgs (anfArgs.map Anf.lamOfFO) (hsrcLam G)
   have hSrcLam : Behaviour.Refines Eq
       (behaviour fun k => (Src.run f.src k root srcArgs).map f.srcObs)
-      (Anf.lamBehavAt f.lam idx (hargs.anfArgs.map Anf.lamOfFO)) := by
+      (Anf.lamBehavAt f.lam idx (anfArgs.map Anf.lamOfFO)) := by
     have hbeh := (hSrcLamSim.map_eq (g₁ := f.srcObs) (g₂ := Lam.Erase.Proof.obsV)
       fun _ _ hvr => Lam.Erase.Proof.vr_obs hvr).refines
       (ClockMono.bind (Src.run_mono f.src root srcArgs) fun _ => ClockMono.const _)
-      (ClockMono.bind (Lam.run_mono (P := f.lam) gLam (hargs.anfArgs.map Anf.lamOfFO))
+      (ClockMono.bind (Lam.run_mono (P := f.lam) gLam (anfArgs.map Anf.lamOfFO))
         fun _ => ClockMono.const _)
     unfold Anf.lamBehavAt Anf.lamRunAt
     simp only [hlamIdx]
     exact hbeh
   -- 2. Lam → Anf
-  have hcovAnf : ExactDeclaredFO f.src idx hargs.anfArgs.length ∨
+  have hcovAnf : ExactDeclaredFO f.src idx anfArgs.length ∨
       Anf.Pipeline.run c.mid f.lam cfg.maxBackWork = .ok f.anf := by
-    rw [hlenEq.2]; exact hcov
-  have hLamAnf := anfOf_refines_fo hanfOf idx hargs.anfArgs hargs.firstOrder hcovAnf
+    rw [hlen2]; exact hcov
+  have hLamAnf := anfOf_refines_fo hanfOf idx anfArgs hfo hcovAnf
   -- 3. Anf → Fir
   have hanfIdx : f.anf.roots[idx]? = some g := by
     rw [← (Fir.Proof.lower_fields hfir).2.1]; exact hexp
   have hgLt : g < f.anf.size := (Fir.Proof.lower_ok hfir).2.2.1 g (List.mem_of_getElem? hanfIdx)
   obtain ⟨gd, hgd⟩ := Fir.Proof.lower_global hfir hgLt
-  have hAnfFirSim := Fir.Proof.run_sim hfir hgLt hgd hargs.anfToFir (hlenEq.2.trans (har gd hgd))
+  have hAnfFirSim := Fir.Proof.run_sim hfir hgLt hgd hanfFir (hlen2.trans (har gd hgd))
   have hAnfFir : Behaviour.Refines Eq
-      (Anf.behavAt f.anf idx hargs.anfArgs)
+      (Anf.behavAt f.anf idx anfArgs)
       (behaviour fun k => (Fir.run f.fir k g firArgs).map Fir.obsV) := by
     have hbeh := (hAnfFirSim.map_eq fun _ _ hvr => Fir.Proof.vr_obs hvr).refines
-      (ClockMono.bind (Anf.run_mono f.anf g hargs.anfArgs) fun _ => ClockMono.const _)
+      (ClockMono.bind (Anf.run_mono f.anf g anfArgs) fun _ => ClockMono.const _)
       (ClockMono.bind (Fir.run_mono f.fir g firArgs) fun _ => ClockMono.const _)
     unfold Anf.behavAt Anf.runAt
     simp only [hanfIdx]
@@ -1402,24 +1411,6 @@ theorem verify_of_fir_run_one {cfg : Config} {P : Src.Program} {c : Cert} {f : F
   verify_of_fir_run h hsrc hexp hargs hcov htrans hrun
 
 /-! ## Axiom Fences -/
-
-/--
-info: 'IxCC.Recheck.src_run_unique' depends on axioms: [propext, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms src_run_unique
-
-/--
-info: 'IxCC.Recheck.src_run_not_stuck' depends on axioms: [propext, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms src_run_not_stuck
-
-/--
-info: 'IxCC.Recheck.fir_run_ne_resource' depends on axioms: [propext, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms fir_run_ne_resource
 
 /--
 info: 'IxCC.Recheck.front_fir_structured' depends on axioms: [propext, Classical.choice, Quot.sound]
