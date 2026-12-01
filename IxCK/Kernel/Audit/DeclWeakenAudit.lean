@@ -62,7 +62,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Semantics.DeclWeaken, `I
 #guard_msgs in
 #print axioms Ix.Kernel.Semantics.DeclAxiomRunJ.weaken_rulesJ
 
-/-- info: 'Ix.Kernel.Semantics.DeclBasisRun.weaken' depends on axioms: [propext] -/
+/-- info: 'Ix.Kernel.Semantics.DeclBasisRun.weaken' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.Semantics.DeclBasisRun.weaken
 

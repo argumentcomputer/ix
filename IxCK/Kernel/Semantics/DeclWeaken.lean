@@ -113,7 +113,7 @@ theorem EnvExt.append_same_nonind {env X : Env md} (hx : EnvExt env X) :
       (∀ c ∈ cs, ∀ cv caps, c ≠ .indInfo cv caps) →
       EnvExt ⟨cs ++ env.consts⟩ ⟨cs ++ X.consts⟩
   | [], _ => hx
-  | c :: cs, hni =>
+  | c :: _, hni =>
     (EnvExt.append_same_nonind hx fun x hx' => hni x (List.mem_cons_of_mem c hx')).cons_same_nonind
       (hni c List.mem_cons_self)
 
