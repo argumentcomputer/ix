@@ -1309,7 +1309,7 @@ jobs:
             IxVMRefinement.Endpoint.Companions \
             Ix.IxVM.ConsistencyAudit Ix.IxVM.ConsistencyModelAudit Ix.IxVM.Refinement.Audit Ix.Cert.Compile \
             Ix.Cert.MultiStark.Audit Ix.Cert.MultiStarkRefinement.Audit \
-            Ix.Cert.Aggr.Audit Ix.Cert.Aggr.MonolithicRom Ix.Cert.Aggr.FixedIxvmKey Ix.Cert.Compression.Audit \
+            Ix.Cert.Aggr.Audit Ix.Cert.Aggr.MonolithicRom Ix.Cert.Aggr.FixedIxvmKey Ix.Cert.Aggr.CompiledLeaf Ix.Cert.Compression.Audit \
             Ix.Cert.Compression.Bls12381.Audit Ix.Cert.Compression.StarkShrinkerAudit \
             Ix.Cert.AiurCompression.Audit \
             Ix.Cert.MultiStark.Security128Audit Ix.Cert.Aggr.Security128Audit \
@@ -1356,6 +1356,7 @@ jobs:
               Ix.Cert.Aggr.Audit \
               Ix.Cert.Aggr.MonolithicRom \
               Ix.Cert.Aggr.FixedIxvmKey \
+              Ix.Cert.Aggr.CompiledLeaf \
               Ix.Cert.Compression.Audit \
               Ix.Cert.Compression.Bls12381.Audit \
               Ix.Cert.Compression.StarkShrinkerAudit \
