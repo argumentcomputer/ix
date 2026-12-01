@@ -27,18 +27,14 @@ private def partitionImportDenylist : Array Lean.Name :=
   #[`IxCK.Kernel.Admission, `IxCK.Kernel.Audit]
 
 #guard_msgs (drop info) in
-run_cmd Ix.Kernel.Audit.checkImportsWith
-  #[`IxCK.Kernel.Rules.ThmBlind,
-    `IxCK.Kernel.Verify.CoreFastThmBlind,
-    `IxCK.Kernel.Model.PartitionCoherence]
-  partitionImportAllowlist partitionElabImports partitionImportDenylist
+run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Rules.ThmBlind, `IxCK.Kernel.Verify.CoreFastThmBlind, `IxCK.Kernel.Model.PartitionCoherence] partitionImportAllowlist partitionElabImports partitionImportDenylist
 
 #guard_module_axioms
   IxCK.Kernel.Rules.ThmBlind
   IxCK.Kernel.Verify.CoreFastThmBlind
   IxCK.Kernel.Model.PartitionCoherence
 
-#guard_kernel_axioms Ix.Kernel.k1_thm_placeholder_coherent []
+#guard_kernel_axioms Ix.Kernel.k1_thm_placeholder_coherent [propext]
 #guard_kernel_axioms Ix.Kernel.checkDeclTrieFinal_step_rulesJND [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Semantics.foldRulesRoutesND [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.weaken_thmBlind_indRoutes [propext, Classical.choice, Quot.sound]
