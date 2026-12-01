@@ -49,7 +49,7 @@ namespace IxCC.AiurBackend.BigNatWholeProof
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program Fun FunId Var JoinId Arg Rhs Code Alt CtorInfo Env
-  JEnv evalRhs evalArgs primResult natArgs)
+  evalRhs evalArgs primResult natArgs)
 open IxCC.Key
 open IxCC.Lam (Lit Prim)
 open IxCC.Shape (Shape DataDecl)
@@ -63,8 +63,7 @@ open IxCC.AiurBackend.Lower
    ctorEntry? ctorEntry?_sound allDistinct_iff_nodup AllLocalLt
    localName_inj entryParamName_inj firstPerKey)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
-open IxCC.AiurBackend.Gadgets (FieldCompatible isU64Val U64Contracts)
-open IxCC.AiurBackend.World (WorldHasFn)
+open IxCC.AiurBackend.Gadgets (FieldCompatible isU64Val U64Contracts WorldHasFn)
 open IxCC.AiurBackend.TypedRep
 open IxCC.AiurBackend.TypedLower
   (TCx Demand TState TLowerM TVarMap OffMap LoadedMap LoweredProgram
@@ -112,7 +111,7 @@ open IxCC.AiurBackend.TypedBackward
    CoerceTargetOk coerceE_spec tArgRaw_spec tArgE_spec tPrimE_spec
    typed_backward_sound typed_entry_backward_sound)
 open IxCC.AiurBackend.KernelPrimSpec
-  (LRep RepU64 RepLimbs RepLimbsC limbsVal limbsVal_nil limbsVal_cons
+  (LRep RepLimbs RepLimbsC limbsVal limbsVal_nil limbsVal_cons
    repLimbs_mono repLimbsC_mono repU64_iff_isU64Val
    KernelPrimContracts checkKernelPrimWorld)
 open IxCC.AiurBackend.KernelPrimLink
@@ -1090,12 +1089,12 @@ theorem bigLoweredWorld_of_check (fc : FieldCompatible64 F)
       rw [ht] at htables
       simp only [Bool.and_eq_true] at htables
       exact TypedGadgets.byteCheckSpec_true_of_u64LibraryWorld
-        (Gadgets.u64LibraryWorld_of_check s (World.u8TablesMatch_of_check htables.1.1) htables.2)
+        (World.u64LibraryWorld_of_check s (World.u8TablesMatch_of_check htables.1.1) htables.2)
   · intro hu64
     rw [hu64] at htables
     simp only [Bool.and_eq_true] at htables
     exact U64Contracts.ofLibraryWorld
-      (Gadgets.u64LibraryWorld_of_check s (World.u8TablesMatch_of_check htables.1.1) htables.2)
+      (World.u64LibraryWorld_of_check s (World.u8TablesMatch_of_check htables.1.1) htables.2)
       fc.toFieldCompatible
   · intro hu64
     rw [hu64] at htables
@@ -1107,7 +1106,7 @@ theorem bigLoweredWorld_of_check (fc : FieldCompatible64 F)
     obtain ⟨f, hfind, htp, hparams, hbody⟩ := World.checkFunction_sound (hall g hg)
     have hnoDollar : (qualified g.name).toList.head? ≠ some '$' := by
       simp [qualified, Lower.moduleName]
-    have hwf := World.worldHasFn_of_findFunction? s hnoDollar hfind htp
+    have hwf := Gadgets.worldHasFn_of_findFunction? s hnoDollar hfind htp
     rwa [hparams, hbody] at hwf
 
 /-- Discharge `BigLoweredWorld` from `TypedWorld.checkTypedWorld` and
@@ -19271,11 +19270,8 @@ end MainBigProof
 
 section BigHeadline
 
-variable {F : Type} [Field F] [DecidableEq F]
-
 /-! ### Empty-Plan `bigCoreProgram → natCoreProgram` and `BTVR → TVR` Bridges -/
 
-omit [Field F] [DecidableEq F] in
 private theorem codeNatCoreReps_of_codeBigOk {P : Program} {cert : ShapeCert}
     {feat : Features} {fast : FastRepEnv} {fsh : FunShapes} :
     (∀ c, codeBigOk P cert feat fast fsh c = true →
@@ -19329,7 +19325,6 @@ private theorem codeNatCoreReps_of_codeBigOk {P : Program} {cert : ShapeCert}
     | none => intro _; rfl
     | some c => exact hmut c
 
-omit [Field F] [DecidableEq F] in
 private theorem natCoreProgram_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan}
     (hbc : bigCoreProgram P cert plan = true)
@@ -19352,12 +19347,13 @@ private theorem natCoreProgram_of_bigCoreProgram_empty {P : Program} {cert : Sha
   simp only [Bool.and_eq_true] at hx1
   exact hx1.2
 
-omit [Field F] [DecidableEq F] in
 private theorem fastPtrMatch_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan} (hbc : bigCoreProgram P cert plan = true) (hEmpty : plan.isEmpty = true) :
     fastPtrMatch P cert (scanFeatures P) plan (bigFast P cert) = true := by
   simp only [bigCoreProgram, hEmpty, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hbc
   exact hbc.2.2
+
+variable {F : Type}
 
 mutual
 
@@ -19377,7 +19373,6 @@ end
 /-- Decidable check that every heap cell in `h` satisfies `noObjBNVal`. -/
 def noObjBNHeap (h : Heap F) : Bool := noObjBNVals h
 
-omit [Field F] [DecidableEq F] in
 private theorem noObjBNHeap_getElem? {h : Heap F} {addr : Nat} {w : SourceValue F}
     (hh : noObjBNHeap h = true) (hat : h[addr]? = some w) : noObjBNVal w = true := by
   unfold noObjBNHeap at hh
@@ -19388,6 +19383,8 @@ private theorem noObjBNHeap_getElem? {h : Heap F} {addr : Nat} {w : SourceValue 
     cases addr with
     | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hat; subst hat; exact hh.1
     | succ a' => simp only [List.getElem?_cons_succ] at hat; exact ih hh.2 hat
+
+variable [Field F]
 
 mutual
 
@@ -19512,6 +19509,8 @@ theorem BTVRs.toTVRs {P : Program} {cert : ShapeCert} {feat : Features}
   | _ :: _, _, _, hno, .cons hd tl => by
     simp only [noObjBNVals, Bool.and_eq_true] at hno
     exact .cons (BTVR.toTVR hfok hpm hh hno.1 hd) (BTVRs.toTVRs hfok hpm hh hno.2 tl)
+
+variable [DecidableEq F]
 
 /-! ### Headline Function-Level Soundness Theorems -/
 
