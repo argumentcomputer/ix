@@ -880,3 +880,236 @@ fn host_prepared_records_recount_when_the_device_populates_otherwise() {
     );
   }
 }
+
+#[test]
+fn dyadic_split_eliminates_padding_waste_without_splitting_small_circuits() {
+  use super::super::streaming::dyadic_split;
+  // Exact power of two stays whole.
+  assert_eq!(dyadic_split(1 << 20, 500, 3).unwrap(), vec![1 << 20]);
+  // Tiny circuit (saved cells <= 2_000_000) is never split.
+  assert_eq!(dyadic_split(550, 100, 3).unwrap(), vec![550]);
+  // Large 2-way split: 2^20 + 51_424 (~52.5% of 2^21) -> [2^20, 51_424].
+  let two_way = dyadic_split((1 << 20) + 51_424, 500, 3).unwrap();
+  assert_eq!(two_way, vec![1 << 20, 51_424]);
+  // Large 3-way split: 2^20 + 2^18 + 10_000 (~63% of 2^21) -> [2^20, 2^18, 10_000].
+  let three_way =
+    dyadic_split((1 << 20) + (1 << 18) + 10_000, 500, 3).unwrap();
+  assert_eq!(three_way, vec![1 << 20, 1 << 18, 10_000]);
+  // Lookahead 3-way split: 2^20 + 2^19 + 10_000 (~75.5% of 2^21) -> [2^20, 2^19, 10_000].
+  let lookahead =
+    dyadic_split((1 << 20) + (1 << 19) + 10_000, 500, 3).unwrap();
+  assert_eq!(lookahead, vec![1 << 20, 1 << 19, 10_000]);
+  // High fill (87.5% of 2^21) stays a single slice.
+  let high_fill = (1 << 20) + (1 << 19) + (1 << 18);
+  assert_eq!(dyadic_split(high_fill, 500, 3).unwrap(), vec![high_fill]);
+  // `max_parts` caps slice count cleanly.
+  assert_eq!(
+    dyadic_split((1 << 20) + (1 << 18) + 10_000, 500, 2).unwrap(),
+    vec![1 << 20, (1 << 18) + 10_000]
+  );
+  assert_eq!(
+    dyadic_split((1 << 20) + 51_424, 500, 1).unwrap(),
+    vec![(1 << 20) + 51_424]
+  );
+}
+
+#[test]
+fn dyadic_packed_layout_reduces_padded_cells_and_preserves_single_shard() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  let cost = |ci: usize, height: usize| -> u128 {
+    let c = &backend.system.circuits[ci];
+    height as u128
+      * (c.main_width + c.stage_2_width + 3 * c.quotient_degree()) as u128
+  };
+  let dynamic: Vec<usize> = (0..backend.system.circuits.len())
+    .filter(|&ci| backend.system.circuits[ci].preprocessed_height == 0)
+    .collect();
+  assert!(dynamic.len() >= 2);
+
+  // Give every dynamic circuit a large non-power-of-two row count right above
+  // 2^18 (`2^18 + 4_096`, which naively rounds up to `2^19`, wasting ~49%).
+  let mut rows: Vec<usize> = backend
+    .system
+    .circuits
+    .iter()
+    .map(|c| {
+      if c.preprocessed_height != 0 {
+        c.preprocessed_height
+      } else {
+        (1 << 18) + 4_096
+      }
+    })
+    .collect();
+  let fixed_cost: u128 = rows
+    .iter()
+    .enumerate()
+    .filter(|&(ci, _)| backend.system.circuits[ci].preprocessed_height != 0)
+    .map(|(ci, &n)| cost(ci, n))
+    .sum();
+  let unsplit_dynamic: u128 =
+    dynamic.iter().map(|&ci| cost(ci, rows[ci].next_power_of_two())).sum();
+  // Limit forces multiple shards (half of the unsplit dynamic cost + fixed).
+  let max_single_unsplit: u128 = dynamic
+    .iter()
+    .map(|&ci| cost(ci, rows[ci].next_power_of_two()))
+    .max()
+    .unwrap();
+  let multi_limit =
+    fixed_cost + (unsplit_dynamic / 2).max(max_single_unsplit);
+  let packed = backend.packed_layout(&rows, &[], multi_limit, None).unwrap();
+  backend.validate_layout(&rows, &packed).unwrap();
+  assert_eq!(packed, backend.packed_layout(&rows, &[], multi_limit, None).unwrap());
+  let dyadic_dynamic: u128 = packed
+    .shards
+    .iter()
+    .flat_map(|s| {
+      dynamic.iter().map(|&ci| cost(ci, s.circuits[ci].height))
+    })
+    .sum();
+  // Dyadic slicing must eliminate >35% of the unsplit padded committed cells.
+  assert!(
+    dyadic_dynamic * 100 < unsplit_dynamic * 65,
+    "expected >35% padded cell reduction: dyadic={dyadic_dynamic}, unsplit={unsplit_dynamic}"
+  );
+
+  // When a single shard can hold all unsplit circuits, stay on 1 shard.
+  let single_limit = fixed_cost + unsplit_dynamic;
+  let single = backend.packed_layout(&rows, &[], single_limit, None).unwrap();
+  assert_eq!(single.shards.len(), 1);
+
+  // Tiny non-power-of-two circuits stay unsplit even in multi-shard layouts.
+  rows[dynamic[0]] = 5;
+  let mixed = backend.packed_layout(&rows, &[], multi_limit, None).unwrap();
+  let tiny_slices = mixed
+    .shards
+    .iter()
+    .filter(|s| s.circuits[dynamic[0]].rows > 0)
+    .count();
+  assert_eq!(tiny_slices, 1, "tiny circuit should not be dyadically split");
+}
+
+#[test]
+fn height_grouped_packing_keeps_short_shards_from_inheriting_tall_heights() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  let mut dynamic: Vec<usize> = (0..backend.system.circuits.len())
+    .filter(|&ci| backend.system.circuits[ci].preprocessed_height == 0)
+    .collect();
+  assert!(dynamic.len() >= 3);
+  let cost = |ci: usize, height: usize| -> u128 {
+    let c = &backend.system.circuits[ci];
+    height as u128
+      * (c.main_width + c.stage_2_width + 3 * c.quotient_degree()) as u128
+  };
+  dynamic.sort_by_key(|&ci| cost(ci, 1));
+  let narrow = dynamic[0];
+  let mid = dynamic[1];
+  let wide = *dynamic.last().unwrap();
+  let tall_h = 1usize << 18;
+  let short_h = 1usize << 12;
+  let mut rows: Vec<usize> = backend
+    .system
+    .circuits
+    .iter()
+    .map(|c| c.preprocessed_height)
+    .collect();
+  rows[narrow] = tall_h;
+  rows[mid] = tall_h;
+  rows[wide] = short_h;
+  let fixed_cost: u128 = rows
+    .iter()
+    .enumerate()
+    .filter(|&(ci, _)| backend.system.circuits[ci].preprocessed_height != 0)
+    .map(|(ci, &n)| cost(ci, n))
+    .sum();
+  // Budget fits `narrow + mid` (both `tall_h`) in one shard and leaves `wide`
+  // (`short_h`) on its own shard; height grouping keeps the short shard at
+  // `short_h` rather than inheriting `tall_h`.
+  let limit = fixed_cost + cost(narrow, tall_h) + cost(mid, tall_h);
+  let packed = backend.packed_layout(&rows, &[], limit, None).unwrap();
+  assert_eq!(packed.shards.len(), 2);
+  let shard_max_dyn = |shard: &ShardLayout| -> usize {
+    dynamic
+      .iter()
+      .map(|&ci| shard.circuits[ci].height)
+      .max()
+      .unwrap_or(0)
+  };
+  let mut max_heights: Vec<usize> =
+    packed.shards.iter().map(shard_max_dyn).collect();
+  max_heights.sort_unstable();
+  assert_eq!(
+    max_heights,
+    vec![short_h, tall_h],
+    "tall circuits should group together so the short shard stays at {short_h}"
+  );
+}
+
+#[test]
+fn non_uniform_dyadic_slices_prove_and_verify_including_rom_memseg() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  let record = program.execute("Grouped::run", vec![3]).unwrap();
+  let rows = backend.record_rows(&record).unwrap();
+  let intervals = backend.record_shape(&record).unwrap().memory_intervals;
+  let mut shard0 = vec![CircuitSlice::default(); rows.len()];
+  let mut shard1 = vec![CircuitSlice::default(); rows.len()];
+  let mut split_any = false;
+  for (ci, &n) in rows.iter().enumerate() {
+    if backend.system.circuits[ci].preprocessed_height != 0 {
+      shard0[ci] = CircuitSlice { first: 0, rows: n, height: n };
+      shard1[ci] = CircuitSlice { first: 0, rows: n, height: n };
+    } else if n >= 3 {
+      // Split into two unequal dyadic heights (e.g. `4 + 1` or `2 + 1` or
+      // `n/2 + (n - n/2)` with a strict power-of-two height asymmetry).
+      let first_len = if n.is_power_of_two() {
+        (n / 2).max(2)
+      } else {
+        1usize << n.ilog2()
+      };
+      let first_len = if first_len == n { n - 1 } else { first_len };
+      let second_len = n - first_len;
+      shard0[ci] = CircuitSlice {
+        first: 0,
+        rows: first_len,
+        height: first_len.next_power_of_two(),
+      };
+      shard1[ci] = CircuitSlice {
+        first: first_len,
+        rows: second_len,
+        height: second_len.next_power_of_two(),
+      };
+      split_any = true;
+    } else if n > 0 {
+      shard0[ci] =
+        CircuitSlice { first: 0, rows: n, height: n.next_power_of_two() };
+    }
+  }
+  assert!(split_any, "fixture had no multi-row dynamic circuit to split");
+  let layout = BatchLayout {
+    version: 1,
+    shards: vec![
+      ShardLayout { circuits: shard0, fixed_counts: true },
+      ShardLayout { circuits: shard1, fixed_counts: false },
+    ],
+    memory_intervals: intervals,
+  };
+  backend.validate_layout(&rows, &layout).unwrap();
+  let proof = backend
+    .prove_incremental(
+      &record,
+      "Grouped::run",
+      &[3],
+      &record.output,
+      &layout,
+      Retention::Regenerate,
+    )
+    .unwrap();
+  backend
+    .verify_batch("Grouped::run", &[3], &record.output, &proof)
+    .unwrap();
+}
