@@ -2613,7 +2613,7 @@ private theorem noUserCalls_projE (cx : Lower.Cx) (nx : String) (c : CtorKey) (i
     by_cases hemp : arms.isEmpty = true
     · simp only [hemp, ↓reduceIte]
       simp [noUserCallsExpr, trapE, seqE, litE, erasedE, mk, exprCallsBool, exprListCallsBool]
-    · simp only [hemp, ↓reduceIte, noUserCallsExpr, matchE, vE, exprCallsBool, Bool.true_and]
+    · simp only [hemp, noUserCallsExpr, matchE, vE]
       exact harms
   unfold Lower.projE
   apply hAux
