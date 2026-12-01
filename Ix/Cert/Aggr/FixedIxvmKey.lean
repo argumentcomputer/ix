@@ -1388,7 +1388,7 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
                     dsimp only
                     cases tagVal.toNat == MEMSEG_CHANNEL with
                     | true =>
-                      simp only [↓reduceIte] <;> rfl
+                      simp only [↓reduceIte]; rfl
                     | false =>
                       simp only [Bool.false_eq_true, ↓reduceIte]
                       exact ih
