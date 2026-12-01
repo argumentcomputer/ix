@@ -5208,7 +5208,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               cases hm : matchStringOfListFO b with
               | some x =>
                 try dsimp only
-                have hscL : (strLitToConstructorListFO (md := md) s.toList).constsResolve env = true := by
+                have hscL : (strLitToConstructorListNatFO (md := md) s).constsResolve env = true := by
                   simp only [strLitToConstructorFO, Expr.constsResolve, Bool.and_eq_true] at hsc
                   exact hsc.2
                 have hx : x.constsResolve env = true := by
@@ -5243,7 +5243,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               cases hm : matchStringOfListFO a with
               | some x =>
                 try dsimp only
-                have hscL : (strLitToConstructorListFO (md := md) s.toList).constsResolve env = true := by
+                have hscL : (strLitToConstructorListNatFO (md := md) s).constsResolve env = true := by
                   simp only [strLitToConstructorFO, Expr.constsResolve, Bool.and_eq_true] at hsc
                   exact hsc.2
                 have hx : x.constsResolve env = true := by

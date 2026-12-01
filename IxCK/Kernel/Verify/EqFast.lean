@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Checker.EqFast
 public import IxCK.Kernel.Verify.KeyTrie
 public import IxCK.Kernel.Verify.SubstFast
+public import IxCK.Kernel.Verify.Utf8Nat
 
 public section
 
@@ -900,8 +901,17 @@ theorem strLitToConstructorListFO_eq :
     simp only [strLitToConstructorListFO, List.foldr_cons, strLitToConstructorListFO_eq rest]
 
 @[simp] theorem strLitToConstructorFO_eq (s : String) :
-    (strLitToConstructorFO (md := md) s) = strLitToConstructor s := by
-  simp only [strLitToConstructorFO, strLitToConstructor, strLitToConstructorListFO_eq]
+    (strLitToConstructorFO (md := md) s) = strLitToConstructor s :=
+  strLitToConstructorNatFO_eq s
+
+@[simp] theorem strLitToConstructorListNatFO_eq_listFO (s : String) :
+    (strLitToConstructorListNatFO (md := md) s) = strLitToConstructorListFO s.toList := by
+  have h1 : (strLitToConstructorFO (md := md) s) = strLitToConstructor s :=
+    strLitToConstructorFO_eq s
+  have h2 : (strLitToConstructor (md := md) s) =
+      .app (.const stringOfListName []) (strLitToConstructorListFO s.toList) := by
+    simp only [strLitToConstructor, strLitToConstructorListFO_eq]
+  exact (Expr.app.inj (h1.trans h2)).2
 
 /-! ## First-order `RecFieldKind`, `ConstantInfo`, literal guards, and `Eq` check -/
 

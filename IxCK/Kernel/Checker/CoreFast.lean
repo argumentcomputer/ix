@@ -35,7 +35,7 @@ def strLitDefEqStepLIdx (final : FinalTrie md) (limit : Nat) (st : String) (b' :
     | some eStr' => some ⟨eStr', b'⟩
     | none =>
       match matchStringOfListFO b' with
-      | some x => some ⟨strLitToConstructorListFO st.toList, x⟩
+      | some x => some ⟨strLitToConstructorListNatFO st, x⟩
       | none => none
   else none
 
@@ -47,7 +47,7 @@ def strLitDefEqStepRIdx (final : FinalTrie md) (limit : Nat) (a' : Expr md) (st 
     | some eStr' => some ⟨a', eStr'⟩
     | none =>
       match matchStringOfListFO a' with
-      | some x => some ⟨x, strLitToConstructorListFO st.toList⟩
+      | some x => some ⟨x, strLitToConstructorListNatFO st⟩
       | none => none
   else none
 
