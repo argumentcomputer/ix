@@ -375,6 +375,7 @@ jobs:
               - 'Ix/CompileDriver.lean'
               - 'Ix/CompileM.lean'
               - 'Ix/CondenseM.lean'
+              - 'Ix/DynamicLink/**'
               - 'Ix/Environment.lean'
               - 'Ix/GraphM.lean'
               - 'Ix/Ground.lean'
