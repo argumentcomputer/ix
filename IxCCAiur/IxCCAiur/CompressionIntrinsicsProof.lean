@@ -12138,13 +12138,15 @@ def OracleLog.HasBlake3Collision8 (L : OracleLog) : Prop :=
     e1.observedBytes? = some bs1 ∧ e2.observedBytes? = some bs2 ∧
     bs1 ≠ bs2 ∧ blake3PureWords8 bs1 = blake3PureWords8 bs2
 
-theorem OracleLog.not_hasBlake3Collision8_nil : ¬ ([] : OracleLog).HasBlake3Collision8 := by
-  rintro ⟨_, h1, _⟩
+theorem OracleLog.not_hasBlake3Collision8_nil : ¬ OracleLog.HasBlake3Collision8 [] := by
+  intro h
+  obtain ⟨_, h1, _⟩ := h
   cases h1
 
 theorem OracleLog.not_hasBlake3Collision8_singleton (e : OracleEvent) :
-    ¬ ([e] : OracleLog).HasBlake3Collision8 := by
-  rintro ⟨e1, h1, e2, h2, bs1, bs2, ho1, ho2, hne, _⟩
+    ¬ OracleLog.HasBlake3Collision8 [e] := by
+  intro h
+  obtain ⟨e1, h1, e2, h2, bs1, bs2, ho1, ho2, hne, _⟩ := h
   simp only [List.mem_singleton] at h1 h2
   subst h1; subst h2
   rw [ho1, Option.some.injEq] at ho2
