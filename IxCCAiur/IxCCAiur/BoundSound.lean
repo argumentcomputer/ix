@@ -1274,9 +1274,7 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
             obtain ⟨rfl, _⟩ := hhd
             exact ⟨objName, ctorNameOf idx entry.key, rfl⟩) hmap
         refine ⟨matchE e2 arms, ?_, .matchConstArms arms hclosed⟩
-        refine tBind_step_eq hm ?_
-        simp only [hen]
-        exact tBind_step_eq hmap rfl
+        exact tBind_step_eq hm (tBind_step_eq hmap rfl)
     · -- .data d, .obj
       rename_i d
       by_cases hv : validData cx.P cx.cert d = true
@@ -1334,9 +1332,7 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
             obtain ⟨rfl, _⟩ := hhd
             exact ⟨enumName ind, ctorNameOf idx entry.key, rfl⟩) hmap
         refine ⟨matchE e2 arms, ?_, .matchConstArms arms hclosed⟩
-        refine tBind_step_eq hm ?_
-        simp only [hen]
-        exact tBind_step_eq hmap rfl
+        exact tBind_step_eq hm (tBind_step_eq hmap rfl)
     · -- .obj, .data d
       rename_i d
       by_cases hv : validData cx.P cx.cert d = true
@@ -1373,9 +1369,11 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
     refine ⟨w0, _, evE, ?_⟩
-    exact .letValue (bindings := [(tmp, w0)]) (.var (by simp)) rfl
+    exact .letValue (bindings := [(tmp, w0)]) (.var (by simp))
+      (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
       (.letValue (bindings := [])
-        (.call hd' (.cons (.var (by simp)) .nil) hcal) rfl
+        (.call hd' (.cons (.var (by simp)) .nil) hcal)
+        (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
         (.var (by simp)))
   | checkU16 tmp =>
     simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat,
@@ -1390,9 +1388,11 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
     refine ⟨w0, _, evE, ?_⟩
-    exact .letValue (bindings := [(tmp, w0)]) (.var (by simp)) rfl
+    exact .letValue (bindings := [(tmp, w0)]) (.var (by simp))
+      (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
       (.letValue (bindings := [])
-        (.call hd' (.cons (.var (by simp)) .nil) hcal) rfl
+        (.call hd' (.cons (.var (by simp)) .nil) hcal)
+        (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
         (.var (by simp)))
   | seqErased =>
     simp only [seqE, erasedE, mk, vE, qualifyExprF, qualifyExpr, qualifyPat,
@@ -1401,7 +1401,9 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨_, hargs, rfl⟩ := evalExprN_construct_inv evEr
     cases hargs
     exact ⟨w0, _, evE,
-      .letValue (bindings := []) (.var (by simp)) rfl (.construct .nil)⟩
+      .letValue (bindings := []) (.var (by simp))
+        (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
+        (.construct .nil)⟩
   | natWrap =>
     simp only [natE, mk, vE, qualifyExprF, qualifyExpr, Option.map_some,
       Aiur.Generic.Expr.map, List.map] at ev ⊢
@@ -2604,34 +2606,40 @@ omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_projE (cx : Lower.Cx) (nx : String) (c : CtorKey) (i : Nat) :
     noUserCallsExpr (Lower.projE cx nx c i) = true := by
   unfold Lower.projE
-  have htab : noUserCallsArms (match cx.ctorEntry? c with
+  dsimp only
+  generalize htabDef : (match cx.ctorEntry? c with
       | some (idx, entry) =>
         if i < entry.arity then
           [(pC (ctorNameOf idx entry.key)
               ((List.range entry.arity).map fun j => if j = i then .bind "q" else .wildcard),
             .load (vE "q"))]
         else []
-      | none => []) = true := by
+      | none => []) = tableArm
+  generalize hnatDef : (if cx.P.known.natSucc == some c && i == 0 then
+      [(pN (.bind "q"), matchE (vE "q")
+        [(.literal 0, trapE "Nat.zero has no field"),
+         (.wildcard, natE (subE (vE "q") (litE 1)))])]
+      else []) = natArm
+  have htab : noUserCallsArms tableArm = true := by
+    rw [← htabDef]
     cases cx.ctorEntry? c with
     | none => rfl
     | some ie =>
       rcases ie with ⟨idx, entry⟩
-      split
-      · simp [noUserCallsArms, exprArmsCallsBool, vE, exprCallsBool]
-      · rfl
-  have hnat : noUserCallsArms (if cx.P.known.natSucc == some c && i == 0 then
-      [(pN (.bind "q"), matchE (vE "q")
-        [(.literal 0, trapE "Nat.zero has no field"),
-         (.wildcard, natE (subE (vE "q") (litE 1)))])]
-      else []) = true := by
-    split
-    · simp [noUserCallsArms, exprArmsCallsBool, matchE, vE, trapE, seqE, litE, erasedE,
+      by_cases hi : i < entry.arity
+      · simp [hi, noUserCallsArms, exprArmsCallsBool, vE, exprCallsBool]
+      · simp [hi, noUserCallsArms, exprArmsCallsBool]
+  have hnat : noUserCallsArms natArm = true := by
+    rw [← hnatDef]
+    by_cases hn : (cx.P.known.natSucc == some c && i == 0) = true
+    · simp [hn, noUserCallsArms, exprArmsCallsBool, matchE, vE, trapE, seqE, litE, erasedE,
         mk, natE, subE, exprCallsBool, exprListCallsBool]
-    · rfl
+    · simp [hn, noUserCallsArms, exprArmsCallsBool]
   have hall := noUserCallsArms_append htab hnat
-  split
-  · simp [noUserCallsExpr, trapE, seqE, litE, erasedE, mk, exprCallsBool, exprListCallsBool]
-  · simp only [noUserCallsExpr, matchE, vE, exprCallsBool, Bool.true_and]
+  by_cases hemp : (tableArm ++ natArm).isEmpty = true
+  · simp only [hemp, ↓reduceIte]
+    simp [noUserCallsExpr, trapE, seqE, litE, erasedE, mk, exprCallsBool, exprListCallsBool]
+  · simp only [hemp, ↓reduceIte, noUserCallsExpr, matchE, vE, exprCallsBool, Bool.true_and]
     exact hall
 
 omit [Field F] [DecidableEq F] in
@@ -3246,7 +3254,8 @@ private theorem tTrapE_lifted
         simp [pure, StateT.pure, Except.pure] at hd; exact congrArg TState.lifted hd.2.symm
       | w64 | obj =>
         simp [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM] at hd
-        exact congrArg TState.lifted hd.2.symm
+        obtain ⟨_, rfl⟩ := hd
+        rfl
       | «enum» ind =>
         cases h1 : cx.cert.enum? ind with
         | none => simp [h1, hfL, throw, throwThe, MonadExceptOf.throw] at hd
@@ -3266,7 +3275,8 @@ private theorem tTrapE_lifted
         simp [pure, StateT.pure, Except.pure] at hd; exact congrArg TState.lifted hd.2.symm
       | w64 | obj =>
         simp [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM] at hd
-        exact congrArg TState.lifted hd.2.symm
+        obtain ⟨_, rfl⟩ := hd
+        rfl
       | «enum» ind =>
         cases h1 : cx.cert.enum? ind with
         | none => simp [h1, hfL, throw, throwThe, MonadExceptOf.throw] at hd
@@ -5168,6 +5178,7 @@ private theorem packDigest_toList_map (cv : Blake3.Pure.CV) :
   intro i h1 h2
   simp [Aiur.Library.Blake3.packDigest]
 
+omit [DecidableEq F] in
 /-- Unboxed `TVR` bridge for `firDigestWords` (`dataIsPtr = false`). -/
 theorem TVR_firDigestWords_unboxed {P : Program} {cert : ShapeCert}
     {dOut idx b : Nat} {cOut : CtorInfo} {entry : Lam.CtorInfo}
@@ -5183,6 +5194,7 @@ theorem TVR_firDigestWords_unboxed {P : Program} {cert : ShapeCert}
     (by simp [hlay.arityEq]) (by rw [hlay.flLen, hlay.arityEq])
     (TVRDataFields_u32Words hlay.hb (by rw [hlay.flLen, hlenCv]) hlay.hFieldReps)
 
+omit [DecidableEq F] in
 /-- Heap-boxed `TVR` bridge for `firDigestWords` (`dataIsPtr = true`). -/
 theorem TVR_firDigestWords_boxed {P : Program} {cert : ShapeCert}
     {dOut idx b addr : Nat} {cOut : CtorInfo} {entry : Lam.CtorInfo}
@@ -5299,7 +5311,7 @@ theorem blake3_hash_words_chipSpec {P : Program} {cert : ShapeCert} {world : Wor
       obtain ⟨_, _, evHashExpr, evPack⟩ := evalExpr_call1_inv evCall
       obtain ⟨_, _, evVar, evHash⟩ := evalExpr_call1_inv evHashExpr
       obtain ⟨hlArg, rfl⟩ := evalExpr_var_inv evVar
-      simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq,
+      simp only [List.zip_cons_cons, List.find?_cons, beq_self_eq_true, Option.some.injEq,
         Prod.mk.injEq] at hlArg
       obtain ⟨_, rfl⟩ := hlArg
       obtain ⟨_, rfl, hdig⟩ := blake3_hash_pack_digest_eval hb3 hstr hnat evHash evPack
