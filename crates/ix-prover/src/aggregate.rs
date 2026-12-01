@@ -11,9 +11,10 @@ use std::{
   hash::Hash,
   path::{Path, PathBuf},
   sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
   },
+  thread::{self, JoinHandle},
   time::Instant,
 };
 
@@ -567,12 +568,170 @@ pub enum LaneResult {
   Claims(Vec<(u32, Address)>),
 }
 
+enum ProverInitState {
+  Idle,
+  Spawning(JoinHandle<Result<Prover, String>>),
+  Taken,
+}
+
+/// A lane-owned proving backend initialized either lazily on first use or
+/// asynchronously on a background thread so GPU setup overlaps with CPU
+/// execution.
+struct DeferredProver {
+  lane: usize,
+  kind: ChildKind,
+  system: System,
+  device: Option<i32>,
+  cell: OnceLock<Result<Prover, String>>,
+  init: Mutex<ProverInitState>,
+}
+
+impl DeferredProver {
+  fn build_for(
+    lane: usize,
+    system: &System,
+    device: Option<i32>,
+  ) -> Result<Prover, String> {
+    system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
+  }
+
+  fn spawn_thread(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+  ) -> Result<JoinHandle<Result<Prover, String>>, String> {
+    let tag = match kind {
+      ChildKind::Ixvm => "ixvm",
+      ChildKind::Aggr => "aggr",
+    };
+    thread::Builder::new()
+      .name(format!("prover-init-{tag}-{lane}"))
+      .spawn(move || Self::build_for(lane, &system, device))
+      .map_err(|e| format!("lane {lane}: failed to spawn {tag} prover init thread: {e}"))
+  }
+
+  fn spawn_background(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let handle = Self::spawn_thread(lane, kind, system.clone(), device)?;
+    Ok(Self {
+      lane,
+      kind,
+      system,
+      device,
+      cell: OnceLock::new(),
+      init: Mutex::new(ProverInitState::Spawning(handle)),
+    })
+  }
+
+  fn lazy(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+  ) -> Self {
+    Self {
+      lane,
+      kind,
+      system,
+      device,
+      cell: OnceLock::new(),
+      init: Mutex::new(ProverInitState::Idle),
+    }
+  }
+
+  /// Start background initialization if this prover is still idle.
+  fn warm(&self) {
+    if self.cell.get().is_some() {
+      return;
+    }
+    let mut guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+    if !matches!(*guard, ProverInitState::Idle) || self.cell.get().is_some() {
+      return;
+    }
+    if let Ok(handle) = Self::spawn_thread(
+      self.lane,
+      self.kind,
+      self.system.clone(),
+      self.device,
+    ) {
+      *guard = ProverInitState::Spawning(handle);
+    }
+  }
+
+  fn get(&self) -> Result<&Prover, String> {
+    let result = self.cell.get_or_init(|| {
+      let t_wait = Instant::now();
+      let state = {
+        let mut guard =
+          self.init.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *guard, ProverInitState::Taken)
+      };
+      let (mode, res) = match state {
+        ProverInitState::Spawning(handle) => {
+          let res = match handle.join() {
+            Ok(res) => res,
+            Err(_panic) => Err(format!(
+              "lane {}: {} prover initialization thread panicked",
+              self.lane,
+              ProverChildKind::from(self.kind).label(),
+            )),
+          };
+          ("overlapped", res)
+        },
+        ProverInitState::Idle | ProverInitState::Taken => {
+          ("on-demand", Self::build_for(self.lane, &self.system, self.device))
+        },
+      };
+      if res.is_ok() {
+        eprintln!(
+          "[lanes] lane {} {} prover ready ({mode}, wait {:.1}ms)",
+          self.lane,
+          ProverChildKind::from(self.kind).label(),
+          t_wait.elapsed().as_secs_f64() * 1_000.0,
+        );
+      }
+      res
+    });
+    result.as_ref().map_err(Clone::clone)
+  }
+}
+
+impl Drop for DeferredProver {
+  fn drop(&mut self) {
+    let state = {
+      let mut guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+      std::mem::replace(&mut *guard, ProverInitState::Taken)
+    };
+    if let ProverInitState::Spawning(handle) = state {
+      let _ = handle.join();
+    }
+  }
+}
+
+fn validate_lane_device(lane: usize, device: Option<i32>) -> Result<(), String> {
+  if device.is_some_and(|d| d < 0) {
+    return Err(format!("lane {lane}: negative CUDA device"));
+  }
+  #[cfg(not(feature = "cuda"))]
+  if device.is_some() {
+    return Err(format!(
+      "lane {lane}: GPU device requested from a CPU build; build with the cuda feature"
+    ));
+  }
+  Ok(())
+}
+
 /// One resident prover per fixed system (`Ixvm`, `Aggr`) on one device, an
 /// LRU-bounded cache of dynamically linked `ixcc-aiur` provers sharing that
 /// same device, the threads it proves on, and as many that build its next
 /// trace shard meanwhile.
 pub struct Lane {
-  provers: [Prover; 2],
+  provers: [DeferredProver; 2],
   dynamic_provers: DynamicProverCache,
   pool: rayon::ThreadPool,
   feed: ShardFeed,
@@ -580,6 +739,14 @@ pub struct Lane {
 }
 
 impl Lane {
+  fn prover(&self, kind: ChildKind) -> Result<&Prover, String> {
+    self.provers[index(kind)].get()
+  }
+
+  fn warm_prover(&self, kind: ChildKind) {
+    self.provers[index(kind)].warm();
+  }
+
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
   pub fn dynamic_prover_cache(&self) -> &DynamicProverCache {
     &self.dynamic_provers
@@ -602,6 +769,7 @@ impl Lane {
 /// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
   options: Options,
@@ -680,6 +848,7 @@ impl Formal {
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      eager_prover: ChildKind::Ixvm,
       dynamic,
       identity,
       options,
@@ -691,6 +860,15 @@ impl Formal {
       lazy_assumed_cache,
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  /// Select which fixed system (`Ixvm` or `Aggr`) is warmed on a background
+  /// thread when lanes are created; the other system stays lazy until first
+  /// needed (e.g. `Aggr` stays lazy during claim-only runs and warms in the
+  /// background when aggregation begins).
+  pub fn with_eager_prover(mut self, kind: ChildKind) -> Self {
+    self.eager_prover = kind;
+    self
   }
 
   /// Configure the LRU capacity for both the backend's dynamic [`System`]
@@ -925,14 +1103,8 @@ impl Formal {
     options: &Options,
     reservation: Option<&RecordReservation>,
   ) -> Result<HostPrepared<Field>, PrepareFailure> {
-    prepare_host_with(
-      &lane.provers[index(kind)],
-      record,
-      entry,
-      args,
-      options,
-      reservation,
-    )
+    let prover = lane.prover(kind).map_err(PrepareFailure::Other)?;
+    prepare_host_with(prover, record, entry, args, options, reservation)
   }
 
   /// Prepares `record` on `lane` and proves it there, for records executed
@@ -975,7 +1147,7 @@ impl Formal {
     single_shard: bool,
     workspace: usize,
   ) -> Result<FormalProof, String> {
-    let prover = &lane.provers[index(kind)];
+    let prover = lane.prover(kind)?;
     let options = self.lane_options(lane, single_shard, workspace);
     let proof = prove_prepared_with(
       prover,
@@ -1003,12 +1175,18 @@ fn prepare_host_with(
   options: &Options,
   reservation: Option<&RecordReservation>,
 ) -> Result<HostPrepared<Field>, PrepareFailure> {
+  let t0 = Instant::now();
   // A planning error surfaces when the prover plans the record again.
   let _ = prover.plan_record(&record, options, 0);
   let prepared = prover.prepare_host(record, entry, args)?;
   if let Some(reservation) = reservation {
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
+  eprintln!(
+    "[lanes] prepare_host {entry}: {:.1}ms (retained {} B)",
+    t0.elapsed().as_secs_f64() * 1_000.0,
+    prepared.retained_bytes(),
+  );
   Ok(prepared)
 }
 
@@ -1304,10 +1482,19 @@ impl Backend for Formal {
               .ok_or("CUDA device index overflow")
           })
           .transpose()?;
-        let prover = |system: &System| {
-          system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
+        validate_lane_device(lane, device)?;
+        let make_deferred = |kind: ChildKind| -> Result<DeferredProver, String> {
+          let system = self.systems[index(kind)].clone();
+          if kind == self.eager_prover {
+            DeferredProver::spawn_background(lane, kind, system, device)
+          } else {
+            Ok(DeferredProver::lazy(lane, kind, system, device))
+          }
         };
-        let provers = [prover(&self.systems[0])?, prover(&self.systems[1])?];
+        let provers = [
+          make_deferred(ChildKind::Ixvm)?,
+          make_deferred(ChildKind::Aggr)?,
+        ];
         let dynamic_provers =
           DynamicProverCache::new(device, self.dynamic.capacity())?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -1724,6 +1911,9 @@ impl Backend for Formal {
     {
       return Ok(Staged::Cached(proof, address));
     }
+    // Warm the lazy aggregate prover in the background while streams are
+    // assembled and executed on CPU.
+    lane.warm_prover(ChildKind::Aggr);
     let shape = spec.shape.ok_or("aggregate proof slot has no shape")?;
     let keys = self.keys();
     let streams = match (spec.op, children) {
@@ -1783,7 +1973,8 @@ impl Backend for Formal {
         let proof = self.prove(lane, ChildKind::Aggr, &prepared)?;
         let args = prepared.args().to_vec();
         drop(prepared);
-        let outer: Vec<u64> = lane.provers[1]
+        let outer: Vec<u64> = lane
+          .prover(ChildKind::Aggr)?
           .claim(AGGR_ENTRY, &args, &[])?
           .iter()
           .map(PrimeField64::as_canonical_u64)
@@ -1927,7 +2118,8 @@ impl Backend for Formal {
       false,
       self.workspace,
     )?;
-    let outer: Vec<u64> = lane.provers[1]
+    let outer: Vec<u64> = lane
+      .prover(ChildKind::Aggr)?
       .claim(AGGR_ENTRY, &args, &[])?
       .iter()
       .map(PrimeField64::as_canonical_u64)
@@ -2044,7 +2236,8 @@ pub fn aggregate(
     config.lanes,
     config.device,
     config.options.clone(),
-  )?;
+  )?
+  .with_eager_prover(ChildKind::Aggr);
   let controller = aggregate_controller::aggregate::Config {
     lanes: config.lanes,
     exec_ahead: config.exec_ahead,
@@ -2150,7 +2343,8 @@ pub fn aggregate_catalog(
   aggr: &System,
 ) -> Result<Address, String> {
   let backend =
-    Formal::new(ixvm, aggr, 1, config.device, config.options.clone())?;
+    Formal::new(ixvm, aggr, 1, config.device, config.options.clone())?
+      .with_eager_prover(ChildKind::Aggr);
   let controller = catalog::Config {
     use_cache: config.use_cache,
     write_outputs: config.write_outputs,
@@ -2193,7 +2387,8 @@ pub fn normalize_root(
 ) -> Result<Vec<u8>, String> {
   let mut options = config.options.clone();
   options.fixed_log_heights = Some(log_heights.to_vec());
-  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?;
+  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?
+    .with_eager_prover(ChildKind::Aggr);
   let root = backend.decode_proof(proof)?;
   if root.kind != ChildKind::Aggr {
     return Err("normalization wraps an aggregate proof".into());
@@ -2202,6 +2397,8 @@ pub fn normalize_root(
   backend
     .verify(ChildKind::Aggr, &outer, &root)
     .map_err(|e| format!("aggregate root: {e}"))?;
+  // Start background Aggr prover initialization before CPU stream execution.
+  let lanes = backend.lanes(1)?;
   let claims = backend.claims_bytes(&outer);
   let streams = streams::wrap(
     backend.keys(),
@@ -2217,7 +2414,6 @@ pub fn normalize_root(
     .execute_streams(&streams, &backend.public_input(claim), &reservation)
     .map_err(String::from)?;
   drop(streams);
-  let lanes = backend.lanes(1)?;
   let normalized = backend.prove_record(
     &lanes[0],
     ChildKind::Aggr,
@@ -2432,5 +2628,53 @@ mod tests {
     registry
       .verify(d_group, "Grouped::run", &[3], &[140], &group_proof)
       .unwrap();
+  }
+
+  #[test]
+  fn deferred_prover_overlaps_and_lazy_inits_once() {
+    let params = ProtocolParameters::default();
+    let system = load_system(GROUPING_FIXTURE, params);
+
+    // Lazy prover builds nothing until warmed or requested.
+    let lazy =
+      Arc::new(DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None));
+    assert!(lazy.cell.get().is_none());
+
+    // Warming starts background init; concurrent callers share one Prover.
+    lazy.warm();
+    lazy.warm();
+    let results: Vec<Vec<u8>> = thread::scope(|scope| {
+      let handles: Vec<_> = (0..4)
+        .map(|_| {
+          let lazy = Arc::clone(&lazy);
+          scope.spawn(move || {
+            lazy.get().unwrap().verifying_key_bytes().unwrap()
+          })
+        })
+        .collect();
+      handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for key in &results {
+      assert_eq!(key.as_slice(), system.key());
+    }
+
+    // Background-spawned prover resolves with identical VK bytes.
+    let eager = DeferredProver::spawn_background(
+      0,
+      ChildKind::Ixvm,
+      system.clone(),
+      None,
+    )
+    .unwrap();
+    assert_eq!(
+      eager.get().unwrap().verifying_key_bytes().unwrap().as_slice(),
+      system.key()
+    );
+
+    // Dropping an un-awaited background prover joins cleanly.
+    let dropped =
+      DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
+        .unwrap();
+    drop(dropped);
   }
 }

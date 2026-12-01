@@ -91,19 +91,21 @@ impl Arithmetic {
     }
   }
 }
+#[derive(Clone)]
 struct Slot {
   slot: usize,
   multiplicity: Value,
   args: Arguments,
 }
 
+#[derive(Clone, Copy)]
 struct CopySpan {
   source: usize,
   destination: usize,
   len: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 /// Partition argument sources once and coalesce adjacent copies. Filling a
 /// lookup then needs no per-argument source dispatch or temporary argument Vec.
 struct Arguments {
@@ -177,6 +179,7 @@ impl Arguments {
 #[cfg(feature = "parallel")]
 const PARALLEL_ROW_THRESHOLD: usize = 256;
 
+#[derive(Clone)]
 pub(super) struct LookupPlan {
   arithmetic: Vec<Arithmetic>,
   slots: Vec<Slot>,
@@ -190,6 +193,7 @@ pub(super) struct LookupPlan {
 /// arithmetic nodes. `zero_cols` records the main columns assumed to be `0`
 /// that are actually read by the circuit's lookup prefix, allowing
 /// `auxiliary_lookups` to dispatch safely even on arbitrary traces.
+#[derive(Clone)]
 pub(super) struct MemberLookupPlan {
   pub(super) plan: LookupPlan,
   pub(super) selector: usize,

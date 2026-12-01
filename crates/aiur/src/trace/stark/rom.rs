@@ -43,6 +43,7 @@ impl RomLayout {
   }
 }
 
+#[derive(Clone)]
 pub(super) struct Rom {
   pub(super) widths: Vec<usize>,
   pub(super) layout: RomLayout,

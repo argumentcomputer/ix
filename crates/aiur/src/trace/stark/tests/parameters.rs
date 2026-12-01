@@ -429,3 +429,39 @@ fn weaker_proofs_do_not_verify_against_default_keys() {
     assert!(default.verify_batch("root", &[3], &[9], &proof).is_err());
   }
 }
+
+/// Deriving a proving backend from a committed verification backend reuses the
+/// compiled/retuned constraint graphs and produces bit-exact verifying keys and
+/// valid proofs without recompiling the system.
+#[test]
+fn to_prover_on_device_matches_vk_and_proves_identically() {
+  let (program, artifact) = fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let record = program.execute("root", vec![3]).unwrap();
+
+  let verifier =
+    Backend::for_batch_verification(&plan, Parameters::DEFAULT).unwrap();
+  let derived = verifier.to_prover_on_device(None).unwrap();
+  let fresh =
+    Backend::for_batch_on_device(&plan, Parameters::DEFAULT, None).unwrap();
+
+  assert_eq!(
+    derived.verifying_key_bytes().unwrap(),
+    verifier.verifying_key_bytes().unwrap()
+  );
+  assert_eq!(
+    derived.verifying_key_bytes().unwrap(),
+    fresh.verifying_key_bytes().unwrap()
+  );
+
+  let witness = derived.generate(&record, "root", &[3]).unwrap();
+  let proof = derived
+    .prove_batch("root", &[3], &[9], witness, 1, Retention::Regenerate)
+    .unwrap();
+  verifier.verify_batch("root", &[3], &[9], &proof).unwrap();
+  fresh.verify_batch("root", &[3], &[9], &proof).unwrap();
+
+  assert!(verifier.to_prover_on_device(Some(-1)).is_err());
+  let stats = Backend::for_statistics(&plan, Parameters::DEFAULT).unwrap();
+  assert!(stats.to_prover_on_device(None).is_err());
+}
