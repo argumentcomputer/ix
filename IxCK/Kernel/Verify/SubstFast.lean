@@ -38,6 +38,10 @@ namespace Ix.Kernel
     have hgt : ¬ (a ≤ b) := fun hle => h (Nat.ble_eq_true_of_le hle)
     omega
 
+private theorem ite_natBle_eq_max (a b : Nat) :
+    (if Nat.ble a b then b else a) = max a b :=
+  natMaxFO_eq a b
+
 theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.bvarBound
   | .bvar _ => rfl
   | .fvar _ _ => rfl
@@ -45,18 +49,17 @@ theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.b
   | .const _ _ => rfl
   | .lit _ => rfl
   | .app f a => by
-    dsimp only [exprMetaFO, Expr.bvarBound]
+    dsimp only [exprMetaFO, exprMetaMergeBinFO, Expr.bvarBound]
     rw [natMaxFO_eq, exprMetaFO_bvarBound f, exprMetaFO_bvarBound a]
   | .lam ty body _ => by
-    dsimp only [exprMetaFO, Expr.bvarBound]
+    dsimp only [exprMetaFO, exprMetaMergeBinFO, Expr.bvarBound]
     rw [natMaxFO_eq, exprMetaFO_bvarBound ty, exprMetaFO_bvarBound body]
   | .forallE ty body _ => by
-    dsimp only [exprMetaFO, Expr.bvarBound]
+    dsimp only [exprMetaFO, exprMetaMergeBinFO, Expr.bvarBound]
     rw [natMaxFO_eq, exprMetaFO_bvarBound ty, exprMetaFO_bvarBound body]
   | .letE ty val body _ => by
-    dsimp only [exprMetaFO, exprMetaMergeLetEFO, Expr.bvarBound]
-    rw [natMaxFO_eq, natMaxFO_eq, exprMetaFO_bvarBound ty, exprMetaFO_bvarBound val,
-      exprMetaFO_bvarBound body]
+    simp only [exprMetaFO, Expr.bvarBound, ite_natBle_eq_max, exprMetaFO_bvarBound ty,
+      exprMetaFO_bvarBound val, exprMetaFO_bvarBound body]
   | .proj _ _ sub => exprMetaFO_bvarBound sub
 
 @[simp] theorem bvarBoundFO_eq (e : Expr md) : bvarBoundFO e = e.bvarBound :=
@@ -65,8 +68,16 @@ theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.b
 @[simp] theorem looseBVarsBoundedFO_eq (k : Nat) (e : Expr md) :
     looseBVarsBoundedFO k e = e.looseBVarsBounded k := by
   unfold looseBVarsBoundedFO
-  rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
-  exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
+  cases k with
+  | zero =>
+    dsimp only
+    rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
+    exact ⟨fun h => Nat.le_of_eq (Nat.eq_of_beq_eq_true h),
+      fun h => by have hz : e.bvarBound = 0 := by omega; rw [hz]; exact Nat.beq_refl 0⟩
+  | succ _ =>
+    dsimp only
+    rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
+    exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
 
 theorem exprMetaFO_fvarBound : ∀ (e : Expr md), (exprMetaFO e).fvarBound = e.fvarRange
   | .fvar _ _ => rfl
@@ -75,18 +86,17 @@ theorem exprMetaFO_fvarBound : ∀ (e : Expr md), (exprMetaFO e).fvarBound = e.f
   | .const _ _ => rfl
   | .lit _ => rfl
   | .app f a => by
-    dsimp only [exprMetaFO, Expr.fvarRange]
+    dsimp only [exprMetaFO, exprMetaMergeBinFO, Expr.fvarRange]
     rw [natMaxFO_eq, exprMetaFO_fvarBound f, exprMetaFO_fvarBound a]
   | .lam ty body _ => by
-    dsimp only [exprMetaFO, Expr.fvarRange]
+    dsimp only [exprMetaFO, exprMetaMergeBinFO, Expr.fvarRange]
     rw [natMaxFO_eq, exprMetaFO_fvarBound ty, exprMetaFO_fvarBound body]
   | .forallE ty body _ => by
-    dsimp only [exprMetaFO, Expr.fvarRange]
+    dsimp only [exprMetaFO, exprMetaMergeBinFO, Expr.fvarRange]
     rw [natMaxFO_eq, exprMetaFO_fvarBound ty, exprMetaFO_fvarBound body]
   | .letE ty val body _ => by
-    dsimp only [exprMetaFO, exprMetaMergeLetEFO, Expr.fvarRange]
-    rw [natMaxFO_eq, natMaxFO_eq, exprMetaFO_fvarBound ty, exprMetaFO_fvarBound val,
-      exprMetaFO_fvarBound body]
+    simp only [exprMetaFO, Expr.fvarRange, ite_natBle_eq_max, exprMetaFO_fvarBound ty,
+      exprMetaFO_fvarBound val, exprMetaFO_fvarBound body]
   | .proj _ _ sub => exprMetaFO_fvarBound sub
 
 @[simp] theorem fvarBoundFO_eq (e : Expr md) : fvarBoundFO e = e.fvarRange :=
@@ -232,23 +242,30 @@ theorem fvarsLtDeep_of_fvarRange_zero {e : Expr md} (h : e.fvarRange = 0) :
 
 theorem clampDepthWithFO_fvarRange (d : Nat) (e : Expr md) :
     clampDepthWithFO d e.fvarRange e = clampDepthFO d e := by
-  rw [← fvarBoundFO_eq]; rfl
+  unfold clampDepthWithFO clampDepthFO
+  simp only [fvarBoundFO_eq]
 
 theorem clampDepthFO_lt {depth : Nat} {e : Expr md}
     (h : Nat.blt (clampDepthFO depth e) depth = true) :
     clampDepthFO depth e < depth ∧ FvarsLtDeep (clampDepthFO depth e) e := by
   have hlt : clampDepthFO depth e < depth := Nat.le_of_ble_eq_true h
   refine ⟨hlt, ?_⟩
-  unfold clampDepthFO clampDepthWithFO at hlt ⊢
-  by_cases h0 : Nat.blt (fvarBoundFO e) depth = true
-  · rw [if_pos h0] at hlt ⊢
-    by_cases hz : Nat.beq (fvarBoundFO e) 0 = true
-    · rw [if_pos hz]
-      have hr0 : e.fvarRange = 0 := by rw [← fvarBoundFO_eq]; exact Nat.eq_of_beq_eq_true hz
-      exact fvarsLtDeep_of_fvarRange_zero hr0
-    · rw [if_neg hz]
-      exact fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_refl _)
-  · rw [if_neg h0] at hlt; omega
+  unfold clampDepthFO at hlt ⊢
+  by_cases hd : Nat.beq depth 0 = true
+  · rw [if_pos hd] at hlt
+    have hd0 : depth = 0 := Nat.eq_of_beq_eq_true hd
+    omega
+  · rw [if_neg hd] at hlt ⊢
+    dsimp only at hlt ⊢
+    by_cases h0 : Nat.blt (fvarBoundFO e) depth = true
+    · rw [if_pos h0] at hlt ⊢
+      by_cases hz : Nat.beq (fvarBoundFO e) 0 = true
+      · rw [if_pos hz]
+        have hr0 : e.fvarRange = 0 := by rw [← fvarBoundFO_eq]; exact Nat.eq_of_beq_eq_true hz
+        exact fvarsLtDeep_of_fvarRange_zero hr0
+      · rw [if_neg hz]
+        exact fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_refl _)
+    · rw [if_neg h0] at hlt; omega
 
 theorem clampDepthPairFO_lt {depth : Nat} {a b : Expr md}
     (h : Nat.blt (clampDepthPairFO depth a b) depth = true) :
@@ -258,32 +275,37 @@ theorem clampDepthPairFO_lt {depth : Nat} {a b : Expr md}
   have hlt : clampDepthPairFO depth a b < depth := Nat.le_of_ble_eq_true h
   refine ⟨hlt, ?_⟩
   unfold clampDepthPairFO at hlt ⊢
-  dsimp only at hlt ⊢
-  by_cases h0 : Nat.blt (natMaxFO (fvarBoundFO a) (fvarBoundFO b)) depth = true
-  · rw [if_pos h0] at hlt ⊢
-    by_cases hz : Nat.beq (natMaxFO (fvarBoundFO a) (fvarBoundFO b)) 0 = true
-    · rw [if_pos hz]
-      have hm := Nat.eq_of_beq_eq_true hz
-      rw [natMaxFO_eq, fvarBoundFO_eq, fvarBoundFO_eq, Nat.max_eq_zero_iff] at hm
-      exact ⟨fvarsLtDeep_of_fvarRange_zero hm.1, fvarsLtDeep_of_fvarRange_zero hm.2⟩
-    · rw [if_neg hz]
-      by_cases ha0 : Nat.beq (fvarBoundFO a) 0 = true
-      · rw [if_pos ha0]
-        have hra : a.fvarRange = 0 := by rw [← fvarBoundFO_eq]; exact Nat.eq_of_beq_eq_true ha0
-        exact ⟨fvarsLtDeep_of_fvarBoundDeepFO_le
-            (by rw [fvarBoundDeepFO_eq_zero_of_fvarRange_zero hra]; exact Nat.zero_le _),
-          fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_refl _)⟩
-      · rw [if_neg ha0]
-        by_cases hb0 : Nat.beq (fvarBoundFO b) 0 = true
-        · rw [if_pos hb0]
-          have hrb : b.fvarRange = 0 := by rw [← fvarBoundFO_eq]; exact Nat.eq_of_beq_eq_true hb0
-          exact ⟨fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_refl _),
-            fvarsLtDeep_of_fvarBoundDeepFO_le
-              (by rw [fvarBoundDeepFO_eq_zero_of_fvarRange_zero hrb]; exact Nat.zero_le _)⟩
-        · rw [if_neg hb0, natMaxFO_eq]
-          exact ⟨fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_max_left _ _),
-            fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_max_right _ _)⟩
-  · rw [if_neg h0] at hlt; omega
+  by_cases hd : Nat.beq depth 0 = true
+  · rw [if_pos hd] at hlt
+    have hd0 : depth = 0 := Nat.eq_of_beq_eq_true hd
+    omega
+  · rw [if_neg hd] at hlt ⊢
+    dsimp only at hlt ⊢
+    by_cases h0 : Nat.blt (natMaxFO (fvarBoundFO a) (fvarBoundFO b)) depth = true
+    · rw [if_pos h0] at hlt ⊢
+      by_cases hz : Nat.beq (natMaxFO (fvarBoundFO a) (fvarBoundFO b)) 0 = true
+      · rw [if_pos hz]
+        have hm := Nat.eq_of_beq_eq_true hz
+        rw [natMaxFO_eq, fvarBoundFO_eq, fvarBoundFO_eq, Nat.max_eq_zero_iff] at hm
+        exact ⟨fvarsLtDeep_of_fvarRange_zero hm.1, fvarsLtDeep_of_fvarRange_zero hm.2⟩
+      · rw [if_neg hz]
+        by_cases ha0 : Nat.beq (fvarBoundFO a) 0 = true
+        · rw [if_pos ha0]
+          have hra : a.fvarRange = 0 := by rw [← fvarBoundFO_eq]; exact Nat.eq_of_beq_eq_true ha0
+          exact ⟨fvarsLtDeep_of_fvarBoundDeepFO_le
+              (by rw [fvarBoundDeepFO_eq_zero_of_fvarRange_zero hra]; exact Nat.zero_le _),
+            fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_refl _)⟩
+        · rw [if_neg ha0]
+          by_cases hb0 : Nat.beq (fvarBoundFO b) 0 = true
+          · rw [if_pos hb0]
+            have hrb : b.fvarRange = 0 := by rw [← fvarBoundFO_eq]; exact Nat.eq_of_beq_eq_true hb0
+            exact ⟨fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_refl _),
+              fvarsLtDeep_of_fvarBoundDeepFO_le
+                (by rw [fvarBoundDeepFO_eq_zero_of_fvarRange_zero hrb]; exact Nat.zero_le _)⟩
+          · rw [if_neg hb0, natMaxFO_eq]
+            exact ⟨fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_max_left _ _),
+              fvarsLtDeep_of_fvarBoundDeepFO_le (Nat.le_max_right _ _)⟩
+    · rw [if_neg h0] at hlt; omega
 
 theorem fvarsLtDeep_of_fvarBoundDeepLeFO {k : Nat} {e : Expr md}
     (h : fvarBoundDeepLeFO k e = true) : FvarsLtDeep k e := by
@@ -335,17 +357,26 @@ theorem allBVarClosedFO_reverse (xs : List (Expr md)) :
   | .bvar _ => rfl
   | .lit _ => rfl
   | .sort u => levelHasParamFO_eq u
-  | .const _ us => levelListHasParamFO_eq us
+  | .const _ us => by
+    cases us with
+    | nil => rfl
+    | cons _ rest =>
+      cases rest with
+      | nil => simp [exprHasLevelParamFO, Expr.hasLevelParam, levelHasParamFO_eq]
+      | cons _ _ =>
+        simp [exprHasLevelParamFO, Expr.hasLevelParam, levelHasParamFO_eq, levelListHasParamFO_eq]
   | .fvar _ ty => exprHasLevelParamFO_eq ty
   | .app f a => by
     simp only [exprHasLevelParamFO, Expr.hasLevelParam, exprHasLevelParamFO_eq f,
       exprHasLevelParamFO_eq a]
-  | .lam ty body _ => by
+  | .lam ty body m => by
     simp only [exprHasLevelParamFO, Expr.hasLevelParam, exprHasLevelParamFO_eq ty,
       exprHasLevelParamFO_eq body]
-  | .forallE ty body _ => by
+    cases m.pw.hasParams <;> cases ty.hasLevelParam <;> cases body.hasLevelParam <;> rfl
+  | .forallE ty body m => by
     simp only [exprHasLevelParamFO, Expr.hasLevelParam, exprHasLevelParamFO_eq ty,
       exprHasLevelParamFO_eq body]
+    cases m.pw.hasParams <;> cases ty.hasLevelParam <;> cases body.hasLevelParam <;> rfl
   | .letE ty val body _ => by
     simp only [exprHasLevelParamFO, Expr.hasLevelParam, exprHasLevelParamFO_eq ty,
       exprHasLevelParamFO_eq val, exprHasLevelParamFO_eq body]

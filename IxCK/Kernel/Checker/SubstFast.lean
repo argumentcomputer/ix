@@ -53,15 +53,24 @@ structure ExprMeta where
   hasLetProj : Bool
   hasLet : Bool
 
-/-- Cold `.letE` combiner outlined from `exprMetaFO` so hot leaves, applications,
-and binders never carry four extra inlined `natMaxFO` (`Nat.ble`) branches. -/
+/-- Cold `.letE` combiner retained for compatibility. -/
 def exprMetaMergeLetEFO (mt mv mb : ExprMeta) : ExprMeta :=
   ⟨natMaxFO (natMaxFO mt.bvarBound mv.bvarBound) (mb.bvarBound - 1),
     natMaxFO (natMaxFO mt.fvarBound mv.fvarBound) mb.fvarBound, true, true⟩
 
+/-- Binary `ExprMeta` combiner outlined from `exprMetaFO` so hot `.app`/`.lam`/`.forallE`
+arms carry one tail-call send instead of two `sub_borrow_56` calls and two `Bool.or`
+branches, while global trace memoization deduplicates the small set of distinct
+`ExprMeta` pairs. -/
+def exprMetaMergeBinFO (m1 m2 : ExprMeta) : ExprMeta :=
+  ⟨natMaxFO m1.bvarBound m2.bvarBound, natMaxFO m1.fvarBound m2.fvarBound,
+    m1.hasLetProj || m2.hasLetProj, m1.hasLet || m2.hasLet⟩
+
 /-- Single-pass 1-argument `Expr` structural metadata query, memoizable by heap
 pointer in Formal Aiur. Fuses `bvarBoundFO`, `fvarBoundFO`, `hasLetProjFO`, and `hasLetFO`
-into a single DAG walk. -/
+into a single DAG walk. Uses outlined `exprMetaMergeBinFO` on `.app`/`.lam`/`.forallE` and
+inline `.letE` so `@[circuit_split_fastpath]` outlines the cold 3-call `.letE` arm out of
+the hot chip. -/
 def exprMetaFO : Expr md → ExprMeta
   | .bvar i => ⟨i + 1, 0, false, false⟩
   | .fvar idx _ => ⟨0, idx + 1, false, false⟩
@@ -69,22 +78,25 @@ def exprMetaFO : Expr md → ExprMeta
   | .const _ _ => ⟨0, 0, false, false⟩
   | .lit _ => ⟨0, 0, false, false⟩
   | .app f a =>
-    let mf := exprMetaFO f
-    let ma := exprMetaFO a
-    ⟨natMaxFO mf.bvarBound ma.bvarBound, natMaxFO mf.fvarBound ma.fvarBound,
-      mf.hasLetProj || ma.hasLetProj, mf.hasLet || ma.hasLet⟩
+    exprMetaMergeBinFO (exprMetaFO f) (exprMetaFO a)
   | .lam ty body _ =>
     let mt := exprMetaFO ty
     let mb := exprMetaFO body
-    ⟨natMaxFO mt.bvarBound (mb.bvarBound - 1), natMaxFO mt.fvarBound mb.fvarBound,
-      mt.hasLetProj || mb.hasLetProj, mt.hasLet || mb.hasLet⟩
+    exprMetaMergeBinFO mt ⟨mb.bvarBound - 1, mb.fvarBound, mb.hasLetProj, mb.hasLet⟩
   | .forallE ty body _ =>
     let mt := exprMetaFO ty
     let mb := exprMetaFO body
-    ⟨natMaxFO mt.bvarBound (mb.bvarBound - 1), natMaxFO mt.fvarBound mb.fvarBound,
-      mt.hasLetProj || mb.hasLetProj, mt.hasLet || mb.hasLet⟩
+    exprMetaMergeBinFO mt ⟨mb.bvarBound - 1, mb.fvarBound, mb.hasLetProj, mb.hasLet⟩
   | .letE ty val body _ =>
-    exprMetaMergeLetEFO (exprMetaFO ty) (exprMetaFO val) (exprMetaFO body)
+    let mt := exprMetaFO ty
+    let mv := exprMetaFO val
+    let mb := exprMetaFO body
+    let bb1 := if Nat.ble mt.bvarBound mv.bvarBound then mv.bvarBound else mt.bvarBound
+    let mb1 := mb.bvarBound - 1
+    let bb := if Nat.ble bb1 mb1 then mb1 else bb1
+    let fb1 := if Nat.ble mt.fvarBound mv.fvarBound then mv.fvarBound else mt.fvarBound
+    let fb := if Nat.ble fb1 mb.fvarBound then mb.fvarBound else fb1
+    ⟨bb, fb, true, true⟩
   | .proj _ _ sub =>
     let ms := exprMetaFO sub
     ⟨ms.bvarBound, ms.fvarBound, true, ms.hasLet⟩
@@ -94,9 +106,12 @@ single-pass pointer-memoized `exprMetaFO`. -/
 @[inline] def bvarBoundFO (e : Expr md) : Nat :=
   (exprMetaFO e).bvarBound
 
-/-- First-order `Expr.looseBVarsBounded` backed by memoized `bvarBoundFO`. -/
+/-- First-order `Expr.looseBVarsBounded` backed by memoized `bvarBoundFO`
+(zero-`sub_borrow_56` `Nat.beq _ 0` fast path when `k = 0`). -/
 @[inline] def looseBVarsBoundedFO (k : Nat) (e : Expr md) : Bool :=
-  Nat.ble (bvarBoundFO e) k
+  match k with
+  | 0 => Nat.beq (bvarBoundFO e) 0
+  | _ => Nat.ble (bvarBoundFO e) k
 
 /-- Guarded first-order `Expr.hasLooseBVar` (O(1) subtree skip whenever
 `bvarBoundFO e ≤ i`, zero `Std.HashMap`, zero `DecidableEq`). -/
@@ -144,18 +159,26 @@ def levelListHasParamFO : List Level → Bool
   | [] => false
   | u :: us => levelHasParamFO u || levelListHasParamFO us
 
-/-- Pure 1-argument `Expr.hasLevelParam` (memoizable by heap pointer in Formal Aiur). -/
+/-- Pure 1-argument `Expr.hasLevelParam` (memoizable by heap pointer in Formal Aiur).
+Short-circuits `.const _ []` / `.const _ [u]` without calling `levelListHasParamFO` and
+checks O(1) `m.pw.hasParams` before recursing on binder subtrees. -/
 def exprHasLevelParamFO : Expr md → Bool
   | .bvar _ => false
   | .lit _ => false
   | .sort u => levelHasParamFO u
-  | .const _ us => levelListHasParamFO us
+  | .const _ us =>
+    match us with
+    | [] => false
+    | u :: rest =>
+      match rest with
+      | [] => levelHasParamFO u
+      | _ :: _ => levelHasParamFO u || levelListHasParamFO rest
   | .fvar _ ty => exprHasLevelParamFO ty
   | .app f a => exprHasLevelParamFO f || exprHasLevelParamFO a
   | .lam ty body m =>
-    exprHasLevelParamFO ty || exprHasLevelParamFO body || m.pw.hasParams
+    m.pw.hasParams || exprHasLevelParamFO ty || exprHasLevelParamFO body
   | .forallE ty body m =>
-    exprHasLevelParamFO ty || exprHasLevelParamFO body || m.pw.hasParams
+    m.pw.hasParams || exprHasLevelParamFO ty || exprHasLevelParamFO body
   | .letE ty val body _ =>
     exprHasLevelParamFO ty || exprHasLevelParamFO val || exprHasLevelParamFO body
   | .proj _ _ sub => exprHasLevelParamFO sub
@@ -203,30 +226,41 @@ def fvarBoundDeepFO : Expr md → Nat
 
 /-- Compute a sound clamped depth `k ≤ depth` using an already-fetched shallow
 `k0 = fvarBoundFO e`:
-* If `k0 ≥ depth` (including `depth = 0`), returns `depth` without calling `fvarBoundDeepFO`.
+* If `depth = 0`, returns `0` immediately without calling `sub_borrow_56` or `fvarBoundDeepFO`.
+* If `k0 ≥ depth`, returns `depth` without calling `fvarBoundDeepFO`.
 * If `k0 = 0 < depth`, returns `0` without calling `fvarBoundDeepFO`.
 * If `0 < k0 < depth`, returns `fvarBoundDeepFO e` (caller checks `Nat.blt k depth`). -/
 @[inline] def clampDepthWithFO (depth k0 : Nat) (e : Expr md) : Nat :=
-  if Nat.blt k0 depth then
+  if Nat.beq depth 0 then 0
+  else if Nat.blt k0 depth then
     if Nat.beq k0 0 then 0 else fvarBoundDeepFO e
   else depth
 
-/-- Compute a sound clamped depth `k ≤ depth` for `e`. -/
+/-- Compute a sound clamped depth `k ≤ depth` for `e` (skips `exprMetaFO e` and
+`sub_borrow_56` entirely whenever `depth = 0`). -/
 @[inline] def clampDepthFO (depth : Nat) (e : Expr md) : Nat :=
-  clampDepthWithFO depth (fvarBoundFO e) e
+  if Nat.beq depth 0 then 0
+  else
+    let k0 := fvarBoundFO e
+    if Nat.blt k0 depth then
+      if Nat.beq k0 0 then 0 else fvarBoundDeepFO e
+    else depth
 
-/-- Compute a sound clamped depth `k ≤ depth` for a pair `(a, b)` (skips
-`fvarBoundDeepFO` on closed sides or whenever `max (fvarBoundFO a) (fvarBoundFO b) ≥ depth`). -/
+/-- Compute a sound clamped depth `k ≤ depth` for a pair `(a, b)` (skips both
+`exprMetaFO` calls entirely when `depth = 0`, and skips `fvarBoundDeepFO` on
+closed sides or whenever `max (fvarBoundFO a) (fvarBoundFO b) ≥ depth`). -/
 @[inline] def clampDepthPairFO (depth : Nat) (a b : Expr md) : Nat :=
-  let ka := fvarBoundFO a
-  let kb := fvarBoundFO b
-  let k0 := natMaxFO ka kb
-  if Nat.blt k0 depth then
-    if Nat.beq k0 0 then 0
-    else if Nat.beq ka 0 then fvarBoundDeepFO b
-    else if Nat.beq kb 0 then fvarBoundDeepFO a
-    else natMaxFO (fvarBoundDeepFO a) (fvarBoundDeepFO b)
-  else depth
+  if Nat.beq depth 0 then 0
+  else
+    let ka := fvarBoundFO a
+    let kb := fvarBoundFO b
+    let k0 := natMaxFO ka kb
+    if Nat.blt k0 depth then
+      if Nat.beq k0 0 then 0
+      else if Nat.beq ka 0 then fvarBoundDeepFO b
+      else if Nat.beq kb 0 then fvarBoundDeepFO a
+      else natMaxFO (fvarBoundDeepFO a) (fvarBoundDeepFO b)
+    else depth
 
 /-- Sound hereditary check `fvarBoundDeepFO e ≤ k` with O(1) fast paths for
 closed expressions (`fvarBoundFO e = 0`) and shallow out-of-range (`fvarBoundFO e > k`). -/

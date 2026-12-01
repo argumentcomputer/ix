@@ -589,9 +589,107 @@ private theorem exprAllLevelParamsDefinedGoFO_eq (params : List LevelParam) :
       exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
     · rw [if_neg hp]; exact ihs
 
+private theorem level_allParamsDefined_nil_false_of_hasParam :
+    ∀ {u : Level}, u.hasParam = true → u.allParamsDefined [] = false
+  | .zero, h => nomatch h
+  | .succ _, h => level_allParamsDefined_nil_false_of_hasParam h
+  | .max _ _, h => by
+    simp only [Level.hasParam, Bool.or_eq_true] at h
+    rcases h with hu | hv
+    · simp only [Level.allParamsDefined, level_allParamsDefined_nil_false_of_hasParam hu,
+        Bool.false_and]
+    · simp only [Level.allParamsDefined, level_allParamsDefined_nil_false_of_hasParam hv,
+        Bool.and_false]
+  | .imax _ _, h => by
+    simp only [Level.hasParam, Bool.or_eq_true] at h
+    rcases h with hu | hv
+    · simp only [Level.allParamsDefined, level_allParamsDefined_nil_false_of_hasParam hu,
+        Bool.false_and]
+    · simp only [Level.allParamsDefined, level_allParamsDefined_nil_false_of_hasParam hv,
+        Bool.and_false]
+  | .param _, _ => rfl
+
+private theorem levelList_allParamsDefined_nil_false_of_any :
+    ∀ {us : List Level}, us.any Level.hasParam = true → us.all (Level.allParamsDefined []) = false
+  | [], h => nomatch h
+  | _ :: _, h => by
+    simp only [List.any_cons, Bool.or_eq_true] at h
+    rcases h with hu | hr
+    · simp only [List.all_cons, level_allParamsDefined_nil_false_of_hasParam hu, Bool.false_and]
+    · simp only [List.all_cons, levelList_allParamsDefined_nil_false_of_any hr, Bool.and_false]
+
+private theorem pw_paramsDefined_nil_false_of_hasParams {pw : PropWhen}
+    (hp : pw.hasParams = true) : pw.paramsDefined [] = false := by
+  cases pw with
+  | never => simp only [PropWhen.hasParams_never] at hp; exact nomatch hp
+  | ifAllZero ps =>
+    simp only [PropWhen.hasParams_ifAllZero, Bool.not_eq_true'] at hp
+    cases ps with
+    | nil => exact nomatch hp
+    | cons _ _ => rw [PropWhen.paramsDefined_ifAllZero]; rfl
+
+private theorem expr_allLevelParamsDefined_nil_false_of_hasLevelParam :
+    ∀ {e : Expr md}, e.hasLevelParam = true → e.allLevelParamsDefined [] = false
+  | .bvar _, h => nomatch h
+  | .lit _, h => nomatch h
+  | .fvar _ _, h => expr_allLevelParamsDefined_nil_false_of_hasLevelParam h
+  | .sort _, h => level_allParamsDefined_nil_false_of_hasParam h
+  | .const _ _, h => levelList_allParamsDefined_nil_false_of_any h
+  | .app _ _, h => by
+    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
+    rcases h with hf | ha
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam hf, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam ha, Bool.and_false]
+  | .lam _ _ _, h => by
+    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
+    rcases h with (ht | hb) | hm
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam ht, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam hb, Bool.and_false, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        pw_paramsDefined_nil_false_of_hasParams hm, Bool.and_false]
+  | .forallE _ _ _, h => by
+    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
+    rcases h with (ht | hb) | hm
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam ht, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam hb, Bool.and_false, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        pw_paramsDefined_nil_false_of_hasParams hm, Bool.and_false]
+  | .letE _ _ _ _, h => by
+    simp only [Expr.hasLevelParam, Bool.or_eq_true] at h
+    rcases h with (ht | hv) | hb
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam ht, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam hv, Bool.and_false, Bool.false_and]
+    · simp only [Expr.allLevelParamsDefined,
+        expr_allLevelParamsDefined_nil_false_of_hasLevelParam hb, Bool.and_false]
+  | .proj _ _ _, h => expr_allLevelParamsDefined_nil_false_of_hasLevelParam h
+
 @[simp] theorem exprAllLevelParamsDefinedFO_eq (params : List LevelParam) (e : Expr md) :
-    exprAllLevelParamsDefinedFO params e = e.allLevelParamsDefined params :=
-  exprAllLevelParamsDefinedGoFO_eq params e
+    exprAllLevelParamsDefinedFO params e = e.allLevelParamsDefined params := by
+  unfold exprAllLevelParamsDefinedFO
+  by_cases hp : (!exprHasLevelParamFO e) = true
+  · rw [if_pos hp]
+    have h0 : e.hasLevelParam = false := by
+      rw [← exprHasLevelParamFO_eq]; simpa only [Bool.not_eq_true'] using hp
+    exact (Expr.allLevelParamsDefined_of_not_hasLevelParam h0).symm
+  · rw [if_neg hp]
+    cases params with
+    | nil =>
+      have h1 : e.hasLevelParam = true := by
+        rw [← exprHasLevelParamFO_eq]
+        cases hlp : exprHasLevelParamFO e
+        · exact absurd (by rw [hlp]; rfl) hp
+        · rfl
+      exact (expr_allLevelParamsDefined_nil_false_of_hasLevelParam h1).symm
+    | cons p rest =>
+      exact exprAllLevelParamsDefinedGoFO_eq (p :: rest) e
 
 private theorem exprInstLevelParamsGoFO_eq (ks : List LevelParam) (us : List Level) :
     ∀ e : Expr md, exprInstLevelParamsGoFO ks us e = e.instantiateLevelParams ks us := by

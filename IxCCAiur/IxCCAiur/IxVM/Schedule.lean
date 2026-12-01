@@ -353,6 +353,7 @@ attribute [circuit_noinline]
   Ix.Kernel.checkIndMemberFast
   Ix.Kernel.checkIndRecsFast
   Ix.Kernel.exprMetaMergeLetEFO
+  Ix.Kernel.exprMetaMergeBinFO
   Ix.Kernel.mkBvarCold
   Ix.Kernel.mkBvarAddCold
   Ix.Kernel.Level.isAlwaysZero
@@ -372,6 +373,7 @@ attribute [circuit_noinline]
   Ix.Kernel.recHeadFinal
 
 attribute [circuit_split_fastpath]
+  Ix.Kernel.exprMetaFO
   Ix.Kernel.instantiateListClosedGo0FO
   Ix.Kernel.instantiateListClosedGoFO
   Ix.Kernel.instantiate1Go0FO
@@ -548,6 +550,7 @@ attribute [circuit_inline]
   Ix.Kernel.bvarBoundFO
   Ix.Kernel.fvarBoundFO
   Ix.Kernel.hasLetProjFO
+  Ix.Kernel.hasLetFO
   Ix.Kernel.clampDepthWithFO
   Ix.Kernel.clampDepthFO
   Ix.Kernel.clampDepthPairFO
@@ -1153,6 +1156,7 @@ attribute [circuit_group "ixvm_k_subst_aux"]
   Ix.Kernel.mkBvarCold
   Ix.Kernel.mkBvarAddCold
   Ix.Kernel.exprMetaMergeLetEFO
+  Ix.Kernel.exprMetaMergeBinFO
 
 attribute [circuit_group "ixvm_hot_expr_eq"]
   Ix.Kernel.exprEqFO
