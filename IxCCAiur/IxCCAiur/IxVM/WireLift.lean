@@ -3037,19 +3037,19 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                       refine PrefixReadsN.bind_k 2 (by decide) hrPar ?_
                       refine PrefixReadsN.bind_k 1 (by decide) hrFlds ?_
                       rw [hLeq]
-                      unfold Ixon.getConstructorFieldModes Ixon.getFieldModes
+                      unfold Ixon.getConstructorFieldModes
                       simp only [hfv, ↓reduceIte]
-                      have hrFM : PrefixReadsN (do
-                          Ixon.checkCount (UInt64.ofNat pFlds.val).toNat.toUInt64 1
-                          let modes ← Ixon.getArray Ixon.getFieldMode (UInt64.ofNat pFlds.val).toNat
-                          match Ixon.FieldModes.listed? modes with
-                          | some m => return m
-                          | none => throw "constructor: listed field modes with no shared field")
+                      have hrFM : PrefixReadsN
+                          (Ixon.getFieldModes (UInt64.ofNat pFlds.val).toNat)
                           pFlds.val pFlds.rest pM.rest fm := by
+                        unfold Ixon.getFieldModes
                         refine PrefixReadsN.checkCount (UInt64.ofNat pFlds.val).toNat.toUInt64 1 ?_ ?_
                         · rw [hFldsToNat, Nat.toUInt64_eq, hFldsToNat]; omega
-                        · rw [hFldsToNat]
-                          refine PrefixReadsN.bind_ge (Nat.le_refl _) hrM ?_
+                        · have hrM' : PrefixReadsN
+                              (Ixon.getArray Ixon.getFieldMode (UInt64.ofNat pFlds.val).toNat)
+                              pFlds.val pFlds.rest pM.rest ms := by
+                            rw [hFldsToNat]; exact hrM
+                          refine PrefixReadsN.bind_ge (Nat.le_refl _) hrM' ?_
                           have hlist : Ixon.FieldModes.listed? (n := (UInt64.ofNat pFlds.val).toNat) ms = some fm := by
                             unfold Ixon.FieldModes.listed?
                             rw [dite_eq_left hszU, dite_eq_left hsh]
@@ -5492,7 +5492,7 @@ theorem parseATree_refines_assumptionTreeDe {fuel : Nat} {body : ByteList} {res 
       show 2 ^ (8 - 4) = 16 by decide,
       show 2 ^ (8 - 4 - 1) = 8 by decide,
       ite_eq_left (by decide : 226 % 16 < 8)]
-    exact PrefixReadsN.pure ⟨0xE, 2⟩
+    exact PrefixReadsN.pure (⟨0xE, 2⟩ : Ixon.TagN)
   have hrFull : PrefixReadsN AssumptionTree.get 1 (.cons 226 body) .nil t := by
     unfold AssumptionTree.get
     refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
