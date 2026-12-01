@@ -451,7 +451,7 @@ theorem blake3_hash_words_bigChipSpec {P : Program} {cert : ShapeCert} {plan : B
         rw [hxsMap] at hat ⊢
         refine ⟨firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
           ⟨v0, bytes, rfl, hfb, hnat, rfl, hdig⟩, ?_⟩
-        simpa [Value.type] using
+        simpa [Value.type, firDigestWords] using
           BTVR.dataPtrVal (P := P) (cert := cert) (plan := plan) (fast := bigFast P cert)
             hptr hat hlay.hdata hci hlay.atIdx hlay.keyEq
             (by simp [hlay.arityEq]) (by rw [hlay.flLen, hlay.arityEq])
