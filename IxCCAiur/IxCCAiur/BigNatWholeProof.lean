@@ -2225,6 +2225,22 @@ theorem fastRepEnvOk_datasArr_some {P : Program} {cert : ShapeCert} {feat : Feat
   simp only [Bool.and_eq_true, hget, hD, beq_iff_eq] at hr
   exact ⟨fast.datasArr[d], hget, hr.2⟩
 
+theorem fastRepEnvOk_datasArr_some_inv {P : Program} {cert : ShapeCert} {feat : Features}
+    {fast : FastRepEnv} (h : fastRepEnvOk P cert feat fast = true)
+    {d : Nat} {D : DataDecl CtorKey} (hD : fast.datasArr[d]? = some D) :
+    ∃ D₂, cert.data? d = some D₂ ∧ D.ctors = D₂.ctors := by
+  simp only [fastRepEnvOk, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨hSize, hRange⟩, _⟩, _⟩, _⟩, _⟩ := h
+  have hd' : d < fast.datasArr.size := by
+    by_contra hlt
+    rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)] at hD
+    cases hD
+  have hd : d < cert.datas.length := by omega
+  have hget : cert.data? d = some cert.datas[d] := List.getElem?_eq_getElem hd
+  have hr := List.all_eq_true.mp hRange d (List.mem_range.mpr hd)
+  simp only [Bool.and_eq_true, hD, hget, beq_iff_eq] at hr
+  exact ⟨cert.datas[d], hget, hr.2⟩
+
 theorem fastRepEnvOk_dataField {P : Program} {cert : ShapeCert} {feat : Features}
     {fast : FastRepEnv} (h : fastRepEnvOk P cert feat fast = true)
     {d : Nat} {D : DataDecl CtorKey} (hD : cert.data? d = some D)
@@ -4907,11 +4923,7 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
     · dsimp only at hprim
       cases target with
       | bigNat => exact False.elim (except_err_elim hprim rfl)
-      | base tr =>
-        dsimp only at hprim
-        obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-        unfold TypedLower.tPrimE at hm; dsimp only at hm
-        exact False.elim (except_err_elim hm rfl)
+      | base tr => exact False.elim (except_err_elim hprim rfl)
     · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
       obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
       obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
@@ -4935,11 +4947,7 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
             (by simp)
         · cases target with
           | bigNat => exact except_err_elim hprim rfl
-          | base tr =>
-            dsimp only at hprim
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-            unfold TypedLower.tPrimE at hm; dsimp only at hm
-            exact except_err_elim hm rfl)
+          | base tr => exact except_err_elim hprim rfl)
   all_goals
     -- .word .w8 (.land | .lor | .xor)
     unfold tPrimBigE at hprim; dsimp only at hprim
@@ -8012,6 +8020,7 @@ theorem eval_objAddNN {P : Program} {world : World F}
     rw [hqObj] at evSmall
     obtain ⟨vs', evS', rfl⟩ := Gadgets.evalExpr_construct1_inv evSmall
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evS'
+    rw [hsCast]
     exact ⟨Heap.Extends.refl _, .nat hxyLt⟩
   · simp only [mk, callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map] at evBig
     have hqObj : qualifyName objName = objQName := rfl
@@ -8020,7 +8029,7 @@ theorem eval_objAddNN {P : Program} {world : World F}
     obtain ⟨vp, evC, rfl⟩ := Gadgets.evalExpr_construct1_inv evBig
     obtain ⟨vu', _, evU', calOfU⟩ := Gadgets.evalExpr_call1_inv evC
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evU'
-    obtain ⟨ext, hrc⟩ := kp.klimbs_of_u64 (x + y) vu _ _ _ (hpackEq ▸ hu64) calOfU
+    obtain ⟨ext, hrc⟩ := kp.klimbs_of_u64 (x + y) _ _ _ _ (hpackEq ▸ hu64) calOfU
     exact ⟨ext, .natBig hrc.toRepLimbs⟩
 
 theorem eval_objNatAdd {P : Program} {world : World F}
@@ -8156,6 +8165,7 @@ theorem eval_objMulU32 {P : Program} {world : World F}
     rw [hqObj] at evNat
     obtain ⟨vp', evP', rfl⟩ := Gadgets.evalExpr_construct1_inv evNat
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evP'
+    rw [hpCast]
     exact ⟨Heap.Extends.refl _, .nat (hpackEq ▸ hpackLt)⟩
   · simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map] at evArm
     have hqK2O : qualifyName "klimbs_to_obj" = qualified "klimbs_to_obj" := rfl
@@ -8197,7 +8207,7 @@ theorem eval_objMulU32 {P : Program} {world : World F}
     obtain ⟨vp', evC, rfl⟩ := Gadgets.evalExpr_construct1_inv evBN
     obtain ⟨vu', _, evU', calOfU⟩ := Gadgets.evalExpr_call1_inv evC
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evU'
-    obtain ⟨ext, hrc⟩ := kp.klimbs_of_u64 (x * y) vu _ _ _ (hpackEq ▸ hu64) calOfU
+    obtain ⟨ext, hrc⟩ := kp.klimbs_of_u64 (x * y) _ _ _ _ (hpackEq ▸ hu64) calOfU
     exact ⟨ext, .natBig hrc.toRepLimbs⟩
 
 theorem eval_objMulNN {P : Program} {world : World F} {usePair : Bool}
@@ -13555,8 +13565,9 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       have hneNone := ps.tier_ne_none_of_usesRangeCheck (by simp [hneedSub])
       obtain ⟨_, _, evScrut⟩ := hWrapScrut hwrap (fun _ _ _ _ => rfl) ev
       simp only [subE, litE, callE, qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map] at evScrut
-      obtain ⟨_, _, _, evLit0, evProj0, _⟩ := evalExprN_binary_inv evScrut
-      obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evLit0
+      obtain ⟨_, _, hLit0, evLit0, evProj0, _⟩ := evalExprN_binary_inv evScrut
+      obtain ⟨_, _⟩ := evalExprN_literal_inv evLit0
+      subst hLit0
       obtain ⟨_, evCall0, _⟩ := evalExprN_project_inv evProj0
       obtain ⟨_, _, _, _, _, _, evXa0, evXb0, _⟩ := evalExprN_call2_inv evCall0
       obtain ⟨n1, haEv, _, _, _, ext10⟩ :=
@@ -14352,7 +14363,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
         base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
       (∀ u' s, fM u' s = .ok ((), u' s)) →
       (∀ s, BStateLe s (u s)) →
-      (∀ s4, ps.stFinal.needKlimbsToObj = true → ps.stFinal.needObjToKlimbs = true →
+      (∀ (s4 : BState), ps.stFinal.needKlimbsToObj = true → ps.stFinal.needObjToKlimbs = true →
         ps.stFinal.needBigNat = true → BFlagsLe (u s4) ps.stFinal →
         ∀ v1 v2 va vb hm2 w0 hm,
           BVR P objQName bytesQName hm2 v1 va → BVR P objQName bytesQName hm2 v2 vb →
@@ -14421,7 +14432,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
       (∀ d, DemandLe d (ud d)) →
       (∀ u' s, fM u' s = .ok ((), u' s)) →
       (∀ s, BStateLe s (u s)) →
-      (∀ s4, ps.stFinal.needKlimbsToObj = true → ps.stFinal.needObjToKlimbs = true →
+      (∀ (s4 : BState), ps.stFinal.needKlimbsToObj = true → ps.stFinal.needObjToKlimbs = true →
         ps.stFinal.needBigNat = true → lp.tier ≠ .none →
         DemandLe (ud s4.base.demand) lp.demand →
         BFlagsLe (u { s4 with base := { s4.base with demand := ud s4.base.demand } }) ps.stFinal →
@@ -14576,7 +14587,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
              | fLB (throw "wrapBigBool: Bool pins missing")
            pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
          | _ => fLB (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s) →
-      (∀ s3, ps.stFinal.needObjToKlimbs = true → ps.stFinal.needBigNat = true →
+      (∀ (s3 : BState), ps.stFinal.needObjToKlimbs = true → ps.stFinal.needBigNat = true →
         BFlagsLe (u s3) ps.stFinal →
         ∀ v1 v2 va vb hm2 vc hm,
           BVR P objQName bytesQName hm2 v1 va → BVR P objQName bytesQName hm2 v2 vb →
@@ -14672,7 +14683,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
              | fLB (throw "wrapBigBool: Bool pins missing")
            pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
          | _ => fLB (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s) →
-      (∀ s3, ps.stFinal.needObjToKlimbs = true → ps.stFinal.needBigNat = true →
+      (∀ (s3 : BState), ps.stFinal.needObjToKlimbs = true → ps.stFinal.needBigNat = true →
         lp.tier ≠ .none → DemandLe (ud s3.base.demand) lp.demand →
         BFlagsLe (u { s3 with base := { s3.base with demand := ud s3.base.demand } }) ps.stFinal →
         ∀ v1 v2 va vb hm2 vc hm,
@@ -15653,11 +15664,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
         · dsimp only at hprim
           cases target with
           | bigNat => exact False.elim (except_err_elim hprim rfl)
-          | base tr =>
-            dsimp only at hprim
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-            unfold TypedLower.tPrimE at hm; dsimp only at hm
-            exact False.elim (except_err_elim hm rfl)
+          | base tr => exact False.elim (except_err_elim hprim rfl)
         · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
           have hleCo := (coerceBigE_spec hco).1
           refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
@@ -15685,11 +15692,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 (by simp)
             · cases target with
               | bigNat => exact except_err_elim hprim rfl
-              | base tr =>
-                dsimp only at hprim
-                obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-                unfold TypedLower.tPrimE at hm; dsimp only at hm
-                exact except_err_elim hm rfl)
+              | base tr => exact except_err_elim hprim rfl)
       · -- .word .w8 {.land, .lor, .xor}
         have hW8Bit : ∀ {wopB : Src.WordOp}, (wopB = .land ∨ wopB = .lor ∨ wopB = .xor) →
             tPrimBigE cx vm (.word .w8 wopB) as target st = .ok (res, st') →
@@ -16713,6 +16716,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
               simp [Fir.evalRhs, Fir.evalArgs, hcAr, har0]
             refine ⟨.ctor c [], hEval, hσEq ▸ Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
               ?_, Heap.Extends.refl _, fun _ _ ho => by cases ho⟩
+            change BTVR P cert plan fast h target (.ctor c []) (.construct (enumQName ind) (ctorNameOf idx entry.key) [])
             rw [htg, hkey]
             exact .enumVal hE hcMem hget hkey har0
           | data d =>
@@ -16765,7 +16769,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 hStepData hrhs
                   (dataCtorIdx_poly _ fun _ _ => ⟨_, rfl, fun _ => rfl, fun _ _ _ _ => rfl⟩)
                   ⟨_, rfl⟩ (fun _ _ => rfl)
-              obtain ⟨D2, hD2, hctEq⟩ := fastRepEnvOk_datasArr_some hfok hD
+              obtain ⟨D2, hD2, hctEq⟩ := fastRepEnvOk_datasArr_some_inv hfok hD
               have hciGet : D2.ctors[ci]? = some (c.key, fl) := hctEq ▸ dataCtorIdxPub_sound hci
               have hflMem : (c.key, fl) ∈ D2.ctors := List.mem_of_getElem? hciGet
               have hrepData : repOf P cert feat ((cert.fn fid).var xBind) = .data d :=
@@ -16920,6 +16924,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
               rcases hwrap with ⟨hnp, rfl, rfl⟩ | ⟨hp, rfl, rfl⟩
               · refine ⟨.ctor c vs, hEval, hσEq ▸ Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
                   ?_, ext, fun _ _ ho => by cases ho⟩
+                change BTVR P cert plan fast hPre target _ _
                 rw [htg, hkey]
                 exact .dataVal hnp hD2 hciGet hget hkey (by omega) (by omega) hdf
               · have extSt : Heap.Extends hPre (hPre ++ [.construct (dataQName d) (ctorNameOf idx entry.key) ws]) :=
@@ -16928,16 +16933,17 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                     some (.construct (dataQName d) (ctorNameOf idx entry.key) ws) := by simp
                 refine ⟨.ctor c vs, hEval, hσEq ▸ Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
                   ?_, ext.trans extSt, fun _ _ ho => by cases ho⟩
+                change BTVR P cert plan fast _ target _ _
                 rw [htg]
                 exact .dataPtrVal hp (by rw [← hkey]; exact hat) hD2 hciGet hget hkey
                   (by omega) (by omega) (hdf.extend extSt)
           | irr | nat _ | w8 | w16 | w32 | w64 | obj =>
             simp only [htg] at hrhs
-            obtain ⟨e0, sE, he0, hrhs⟩ := bBind_step_inv hrhs
+            obtain ⟨_, sM, _, hrhs⟩ := bBind_step_inv hrhs
+            obtain ⟨argEs, sA, hmap, hrhs⟩ := bBind_step_inv hrhs
+            obtain ⟨e0, sE, hco, hrhs⟩ := bBind_step_inv hrhs
             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
             obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
-            obtain ⟨_, sM, _, he0⟩ := bBind_step_inv he0
-            obtain ⟨argEs, sA, hmap, hco⟩ := bBind_step_inv he0
             have hleCo := (coerceBigE_spec hco).1
             have hObjEv :
                 ∀ (as' : List Arg) (s0 s1 : BState) (es' : List Lower.Expr)
@@ -17029,15 +17035,15 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   rw [hkey]
                   exact ⟨.ctor c vs, hEval, .obj (.ctor hget hkey (by rw [hvsLen, hasLen]) hvrs), ext1⟩)
                 (fun v hv => htg ▸ hTargetOfRhs v hv)
-            exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, htg ▸ hbtvr, ext,
+            exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, htg.symm ▸ hbtvr, ext,
               fun _ _ ho => by cases ho⟩
         | bigNat =>
           simp only [htg] at hrhs
-          obtain ⟨e0, sE, he0, hrhs⟩ := bBind_step_inv hrhs
+          obtain ⟨_, sM, _, hrhs⟩ := bBind_step_inv hrhs
+          obtain ⟨argEs, sA, hmap, hrhs⟩ := bBind_step_inv hrhs
+          obtain ⟨e0, sE, hco, hrhs⟩ := bBind_step_inv hrhs
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
           obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
-          obtain ⟨_, sM, _, he0⟩ := bBind_step_inv he0
-          obtain ⟨argEs, sA, hmap, hco⟩ := bBind_step_inv he0
           have hleCo := (coerceBigE_spec hco).1
           have hObjEv :
               ∀ (as' : List Arg) (s0 s1 : BState) (es' : List Lower.Expr)
@@ -17129,7 +17135,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 rw [hkey]
                 exact ⟨.ctor c vs, hEval, .obj (.ctor hget hkey (by rw [hvsLen, hasLen]) hvrs), ext1⟩)
               (fun _ _ => trivial)
-          exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, htg ▸ hbtvr, ext,
+          exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, htg.symm ▸ hbtvr, ext,
             fun _ _ ho => by cases ho⟩
       · simp only [har, Bool.false_eq_true, ↓reduceIte] at hrhs
         obtain ⟨_, _, h1, _⟩ := bBind_step_inv hrhs
@@ -17171,13 +17177,14 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   simp only [callE, vE, qualifyExprF, qualifyExpr, hq, Option.map_some,
                     Aiur.Generic.Expr.map, List.map] at evDec
                   obtain ⟨_, vp, hm1, _, evV, hcal⟩ := evalExprN_call1_inv evDec
-                  obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evV
+                  obtain ⟨hloc, _⟩ := evalExprN_var_inv evV
+                  subst hm1
                   obtain ⟨v0, hρ0, hb0⟩ := henv.rel x nx .bigNat vp hlook hloc
                   rw [hρx, Option.some.injEq] at hρ0; subst hρ0
                   obtain ⟨n0, hEq0, hp0⟩ := BTVR_bigNat_inv hb0
                   cases hEq0
-                  obtain ⟨ext1, hres⟩ := kp.nat_pred n0 vp h _ _ hp0 hcal.toEvalFn
-                  exact ⟨.lit (.nat (n0 - 1)), hEval, .bigNat hres.toRepLimbs, ext1⟩)
+                  obtain ⟨ext1, hres⟩ := kp.nat_pred n vp h _ _ hp0 hcal.toEvalFn
+                  exact ⟨.lit (.nat (n - 1)), hEval, .bigNat hres.toRepLimbs, ext1⟩)
                 hTargetOfRhs
             exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, hbtvr, ext,
               fun _ _ ho => by cases ho⟩
@@ -17197,10 +17204,12 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
                     Aiur.Generic.Expr.map, List.map] at evZ
                   obtain ⟨_, vp, hm0, _, evV, hcalZ⟩ := evalExprN_call1_inv evZ
-                  obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evV
+                  obtain ⟨hloc, _⟩ := evalExprN_var_inv evV
+                  subst hm0
                   obtain ⟨v0, hρx, hb0⟩ := henv.rel x nx .bigNat vp hlook hloc
                   obtain ⟨n, rfl, hp0⟩ := BTVR_bigNat_inv hb0
-                  obtain ⟨rfl, rfl⟩ := kp.nat_is_zero n vp h _ _ hp0 hcalZ.toEvalFn
+                  obtain ⟨rfl, _⟩ := kp.nat_is_zero n vp h _ _ hp0 hcalZ.toEvalFn
+                  subst hm1
                   rcases hbr with ⟨hz0, evDec⟩ | ⟨_, evTr⟩
                   · have hpos : 0 < n := by
                       cases n with
@@ -17209,8 +17218,9 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                     have hqD : qualifyName "KernelPrim::klimbs_dec" = "KernelPrim::klimbs_dec" := rfl
                     simp only [callE, vE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
                       Aiur.Generic.Expr.map, List.map] at evDec
-                    obtain ⟨_, vp', _, _, evV', hcalD⟩ := evalExprN_call1_inv evDec
-                    obtain ⟨hloc', rfl⟩ := evalExprN_var_inv evV'
+                    obtain ⟨_, vp', hm0', _, evV', hcalD⟩ := evalExprN_call1_inv evDec
+                    obtain ⟨hloc', _⟩ := evalExprN_var_inv evV'
+                    subst hm0'
                     rw [hloc, Option.some.injEq, Prod.mk.injEq] at hloc'
                     obtain ⟨_, rfl⟩ := hloc'
                     obtain ⟨ext1, hres⟩ := kp.nat_pred n vp h _ _ hp0 hcalD.toEvalFn
@@ -17391,7 +17401,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 (fun _ => rfl)
                 (fun _ _ _ _ _ htr => (bTrapE_poly_isTrap htr (fun _ _ _ => rfl)
                   (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)).1)
-            obtain ⟨D2, hD2, hctEq⟩ := fastRepEnvOk_datasArr_some hfok hD
+            obtain ⟨D2, hD2, hctEq⟩ := fastRepEnvOk_datasArr_some_inv hfok hD
             have hciGet : D2.ctors[ci]? = some (c, fl) := hctEq ▸ dataCtorIdxPub_sound hci
             have hflMem : (c, fl) ∈ D2.ctors := List.mem_of_getElem? hciGet
             simp only [matchE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy,
@@ -17511,13 +17521,15 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   exact ⟨vOut, hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval, hbtvrOut, extOut,
                     fun _ _ ho => by cases ho⟩
         | obj =>
+          dsimp only at hrhs
           obtain ⟨_, s1, _, hrhs⟩ := bBind_step_inv hrhs
-          by_cases hsc : (cx.base.P.known.natSucc == some c && i == 0) = true
-          · simp only [hsc, ↓reduceIte] at hrhs
+          dsimp only at hrhs
+          split at hrhs
+          · rename_i hsc
             simp only [Bool.and_eq_true, beq_iff_eq] at hsc
             obtain ⟨hns, rfl⟩ := hsc
             dsimp only [cx] at hns
-            obtain ⟨_, s2, hm2, hrhs⟩ := bBind_step_inv hrhs
+            obtain ⟨⟨⟩, s2, hm2, hrhs⟩ := bBind_step_inv hrhs
             obtain ⟨qn, s3, hqn, hrhs⟩ := bBind_step_inv hrhs
             obtain ⟨qbn, s4, hqbn, hrhs⟩ := bBind_step_inv hrhs
             obtain ⟨tr, s5, htr, hrhs⟩ := bBind_step_inv hrhs
@@ -17545,7 +17557,8 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   simp only [matchE, pN, pC, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy,
                     Lower.qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evMatch
                   obtain ⟨wx, hm1, bs, body, evX, hsel, evB⟩ := evalExprN_match_inv evMatch
-                  obtain ⟨hloc, rfl⟩ := evalExprN_var_inv evX
+                  obtain ⟨hloc, _⟩ := evalExprN_var_inv evX
+                  subst hm1
                   obtain ⟨vxFir, hρx, hbtvrX⟩ := henv.rel x nx (.base .obj) wx hlook hloc
                   cases BTVR_obj_inv hbtvrX with
                   | @nat n hn =>
@@ -17598,12 +17611,14 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                     have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
                     simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
                       Aiur.Generic.Expr.map, List.map] at evZ
-                    obtain ⟨_, vp, _, _, evQ, hcalZ⟩ := evalExprN_call1_inv evZ
-                    obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
+                    obtain ⟨_, vp, hmQ, _, evQ, hcalZ⟩ := evalExprN_call1_inv evZ
+                    obtain ⟨hlq, _⟩ := evalExprN_var_inv evQ
+                    subst hmQ
                     simp only [List.cons_append, List.find?_cons, beq_self_eq_true,
                       Option.some.injEq, Prod.mk.injEq] at hlq
                     obtain ⟨_, rfl⟩ := hlq
-                    obtain ⟨rfl, rfl⟩ := kp.nat_is_zero n p h _ _ hp hcalZ.toEvalFn
+                    obtain ⟨rfl, _⟩ := kp.nat_is_zero n p h _ _ hp hcalZ.toEvalFn
+                    subst hm2
                     rcases hbr with ⟨hz0, evK2O⟩ | ⟨_, evTr⟩
                     · have hpos : 0 < n := by
                         cases n with
@@ -17614,8 +17629,9 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                       simp only [callE, vE, qualifyExprF, qualifyExpr, hqK, hqD, Option.map_some,
                         Aiur.Generic.Expr.map, List.map] at evK2O
                       obtain ⟨_, vDec, hmD, _, evDec, hcalK2O⟩ := evalExprN_call1_inv evK2O
-                      obtain ⟨_, vp', _, _, evQ', hcalDec⟩ := evalExprN_call1_inv evDec
-                      obtain ⟨hlq', rfl⟩ := evalExprN_var_inv evQ'
+                      obtain ⟨_, vp', hmQ', _, evQ', hcalDec⟩ := evalExprN_call1_inv evDec
+                      obtain ⟨hlq', _⟩ := evalExprN_var_inv evQ'
+                      subst hmQ'
                       simp only [List.cons_append, List.find?_cons, beq_self_eq_true,
                         Option.some.injEq, Prod.mk.injEq] at hlq'
                       obtain ⟨_, rfl⟩ := hlq'
@@ -17663,8 +17679,8 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 hTargetOfRhs
             exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, hbtvr, ext,
               fun _ _ ho => by cases ho⟩
-          · have hnotSucc : (P.known.natSucc == some c && i == 0) = false := Bool.eq_false_iff.mpr hsc
-            simp only [hsc, Bool.false_eq_true, ↓reduceIte] at hrhs
+          · rename_i hsc
+            have hnotSucc : (P.known.natSucc == some c && i == 0) = false := Bool.eq_false_iff.mpr hsc
             obtain ⟨e1, s2, hco, hrhs⟩ := bBind_step_inv hrhs
             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
             obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
@@ -17726,7 +17742,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
             cases rb with
             | obj =>
               have ⟨hrepV, _⟩ := hvmRep y ny (.base .obj) hly
-              have hfastObj : fast.repOf ((cert.fn fid).var y) = .obj := varBigRep_eq_base_inv hrepV
+              have hfastObj : fast.repOf ((cert.fn fid).var y) = .obj := varBigRep_eq_base_inv hrepV.symm
               simp only [bigAllowedRhs, hfastObj, beq_self_eq_true, Bool.not_true, Bool.false_or] at hallow
               have hvok : Fir.Shape.ValOk cert dummyEnc ((cert.fn fid).var y) v1 := hEnvOk y v1 haEv
               have hvNat := Fir.Proof.Shape.leSound dummyEnc cert _ .nat v1 hallow hvok
@@ -17753,7 +17769,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
         (do pure (← tPrimBigE cx vm op as t, (none : Option (String × Nat)))) st = .ok ((res, xOff?), st') →
         ∃ v, Fir.evalRhs P ρ (.prim op as) = .ok v ∧
           Fir.Shape.ValOk cert dummyEnc ((cert.fn fid).var xBind) v ∧
-          BTVR P cert plan fast h' t v r ∧
+          BTVR P cert plan fast h' target v r ∧
           Heap.Extends h h' ∧
           (∀ baseNm d, xOff? = some (baseNm, d) →
             (baseNm ∈ vm.map (fun p => p.2.1) ∨ baseNm ∈ offs.map (fun p => p.2.1)) ∧
@@ -17764,8 +17780,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
       obtain ⟨e1, s1, hp, hf⟩ := bBind_step_inv hf
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hf
       obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hf
-      have hres := hfallback (ht ▸ hp) rfl
-      exact ht ▸ hres
+      exact hfallback (ht ▸ hp) rfl
     have haddFast : ∀ (x : Var) (k b : Nat),
         target = .base (.nat b) →
         (∀ v, Fir.evalRhs P ρ (.prim .natAdd [Arg.var x, Arg.lit (.nat k)]) = .ok v →
@@ -17779,7 +17794,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
          | none => do pure (← tPrimBigE cx vm op as (.base (.nat b)), none)) st = .ok ((res, xOff?), st') →
         ∃ v, Fir.evalRhs P ρ (.prim op as) = .ok v ∧
           Fir.Shape.ValOk cert dummyEnc ((cert.fn fid).var xBind) v ∧
-          BTVR P cert plan fast h' (.base (.nat b)) v r ∧
+          BTVR P cert plan fast h' target v r ∧
           Heap.Extends h h' ∧
           (∀ baseNm d, xOff? = some (baseNm, d) →
             (baseNm ∈ vm.map (fun p => p.2.1) ∨ baseNm ∈ offs.map (fun p => p.2.1)) ∧
@@ -17811,7 +17826,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
             obtain ⟨hnkLt, rfl⟩ := hbase r hloc
             have hbound : n + k < min b natLimit := (htg ▸ hTargetOfRhs _ hEval).nat_bound hnkLt
             refine ⟨.lit (.nat (n + k)), hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
-              .nat hbound, Heap.Extends.refl _, fun bm d' ho' => ?_⟩
+              htg.symm ▸ .nat hbound, Heap.Extends.refl _, fun bm d' ho' => ?_⟩
             simp only [Option.some.injEq, Prod.mk.injEq] at ho'
             obtain ⟨rfl, rfl⟩ := ho'
             exact ⟨Or.inr hmemBase, n + k, rfl, hnkLt, fun w hw => by
@@ -17833,7 +17848,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
             have hnkLt : n + k < natLimit := by omega
             have hbound : n + k < min b natLimit := (htg ▸ hTargetOfRhs _ hEval).nat_bound hnkLt
             refine ⟨.lit (.nat (n + k)), hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
-              .nat hbound, Heap.Extends.refl _, fun bm d' ho' => ?_⟩
+              htg.symm ▸ .nat hbound, Heap.Extends.refl _, fun bm d' ho' => ?_⟩
             simp only [Option.some.injEq, Prod.mk.injEq] at ho'
             obtain ⟨rfl, rfl⟩ := ho'
             exact ⟨Or.inr hmemBase, n + k, rfl, hnkLt, fun w hw => by
@@ -17874,7 +17889,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                           exact hrepXFast.symm.trans (varBigRep_eq_base_inv hrxVar.symm))
                         hEnvOk (htg ▸ htCore) hdem hfl henv hoffs hρx hpos ev (htg ▸ hTargetOfRhs _ hEval)
                     refine ⟨.lit (.nat (n - 1)), hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
-                      htg ▸ hbtvr, ext, fun baseNm d ho => ?_⟩
+                      htg.symm ▸ hbtvr, ext, fun baseNm d ho => ?_⟩
                     obtain ⟨hmemBase, hbase⟩ := hoffW baseNm d ho
                     refine ⟨?_, n - 1, rfl, by omega, hbase⟩
                     rcases hmemBase with rfl | hmemO
@@ -17928,7 +17943,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                                   exact hrepXFast.symm.trans (varBigRep_eq_base_inv hrxVar.symm))
                                 hEnvOk (htg ▸ htCore) hdem hfl henv hoffs hρx hpos ev (htg ▸ hTargetOfRhs _ hEval)
                             refine ⟨.lit (.nat (n - 1)), hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval,
-                              htg ▸ hbtvr, ext, fun baseNm d ho => ?_⟩
+                              htg.symm ▸ hbtvr, ext, fun baseNm d ho => ?_⟩
                             obtain ⟨hmemBase, hbase⟩ := hoffW baseNm d ho
                             refine ⟨?_, n - 1, rfl, by omega, hbase⟩
                             rcases hmemBase with rfl | hmemO
@@ -18087,11 +18102,13 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
     have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
     simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
       Aiur.Generic.Expr.map, List.map] at evZ
-    obtain ⟨_, vp, _, _, evX, hcalZ⟩ := evalExprN_call1_inv evZ
-    obtain ⟨hlx, rfl⟩ := evalExprN_var_inv evX
+    obtain ⟨_, vp, hmX, _, evX, hcalZ⟩ := evalExprN_call1_inv evZ
+    obtain ⟨hlx, _⟩ := evalExprN_var_inv evX
+    subst hmX
     rw [hloc, Option.some.injEq, Prod.mk.injEq] at hlx
     obtain ⟨_, rfl⟩ := hlx
-    obtain ⟨rfl, rfl⟩ := kp.nat_is_zero n w h _ _ hp hcalZ.toEvalFn
+    obtain ⟨rfl, _⟩ := kp.nat_is_zero n w h _ _ hp hcalZ.toEvalFn
+    subst hm
     rcases hbr with ⟨hz0, evS⟩ | ⟨hzNe, evZ'⟩
     · cases n with
       | zero => simp at hz0
@@ -18224,7 +18241,7 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           exact False.elim (evalExprN_of_isTrapExpr htrp ev)
         · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
           obtain ⟨rfl, rfl⟩ := hcase
-          obtain ⟨D2, hD2, hctEq⟩ := fastRepEnvOk_datasArr_some hfok hD
+          obtain ⟨D2, hD2, hctEq⟩ := fastRepEnvOk_datasArr_some_inv hfok hD
           obtain ⟨ci, D', c, fl, idx, entry, fs, ws, hD', hciGet, hget, hkey, hflen, hfllen, hfields, rfl, rfl⟩ :=
             hbtvr
           rw [hD2, Option.some.injEq] at hD'; subst hD'
@@ -18590,12 +18607,14 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
             simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
               Aiur.Generic.Expr.map, List.map] at evZ
-            obtain ⟨_, vp, _, _, evQ, hcalZ⟩ := evalExprN_call1_inv evZ
-            obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
+            obtain ⟨_, vp, hmQ, _, evQ, hcalZ⟩ := evalExprN_call1_inv evZ
+            obtain ⟨hlq, _⟩ := evalExprN_var_inv evQ
+            subst hmQ
             simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
               Option.some.injEq, Prod.mk.injEq] at hlq
             obtain ⟨_, rfl⟩ := hlq
-            obtain ⟨rfl, rfl⟩ := kp.nat_is_zero n p hm _ _ hp hcalZ.toEvalFn
+            obtain ⟨rfl, _⟩ := kp.nat_is_zero n p hm _ _ hp hcalZ.toEvalFn
+            subst hm1
             rcases hbr with ⟨hz0, evS⟩ | ⟨hzNe, evZ'⟩
             · cases n with
               | zero => simp at hz0
