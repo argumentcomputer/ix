@@ -1301,7 +1301,7 @@ fn run_compiled_shard(
           .filter(|&(_, &steps)| steps > 0)
           .map(|(id, &steps)| (id, steps, s.fn_calls[id]))
           .collect();
-        ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.1));
         let total_steps: u64 = ranked.iter().map(|&(_, st, _)| st).sum();
         let funcs = &comp_ctx.program.program().functions;
         for (rank, &(id, steps, calls)) in ranked.iter().take(20).enumerate() {
