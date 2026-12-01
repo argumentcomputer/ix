@@ -707,9 +707,9 @@ theorem verifyBatch_of_witness {sys : StarkSystem} {batch : BatchProof}
 theorem eg_mul_base_eq (w : K) (x : Fp) :
     w * (⟨x, 0, 0⟩ : K) = ⟨w.c0 * x, w.c1 * x, w.c2 * x⟩ := by
   ext
-  · simp only [Fp3Model.mul_c0, mul_zero, add_zero]
-  · simp only [Fp3Model.mul_c1, mul_zero, zero_add, add_zero]
-  · simp only [Fp3Model.mul_c2, mul_zero, zero_add, add_zero]
+  · simp only [Fp3Model.mul_c0, mul_zero, add_zero]; rfl
+  · simp only [Fp3Model.mul_c1, mul_zero, zero_add, add_zero]; rfl
+  · simp only [Fp3Model.mul_c2, mul_zero, zero_add, add_zero]; rfl
 
 /-- Model of precomputed OOD dot product `Σ w_j * z_j` (`Pcs::ro_fold_2pt` per point). -/
 def tensorDotExtModel : List K → List K → K
