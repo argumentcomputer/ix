@@ -1,6 +1,7 @@
 import MultiStark
 import MultiStark.FunctionGroups
 import MultiStark.Package
+import MultiStark.FixedIxvmKey
 import MultiStark.CompressGL
 import Aiur.Artifact
 import Aiur.Trace.Export
@@ -19,29 +20,43 @@ private instance : ToJson MultiStark.CompressGL.F := ⟨fun x => toJson x.val⟩
 
 /-- The function groups: none with `--ungrouped`, those of the JSON file after
 `--groups` (`[[name, [function, …]], …]`, as the wrap policies under
-`crates/stark-verifier/compress-wrap/` store them), else the verifier's. -/
-def readGroups (args : List String) : IO (List (String × List String)) := do
+`crates/stark-verifier/compress-wrap/` store them), else `defaultGroups`. -/
+def readGroups (args : List String)
+    (defaultGroups : List (String × List String) := MultiStark.functionGroups) :
+    IO (List (String × List String)) := do
   if args.contains "--ungrouped" then return []
   match args.dropWhile (· != "--groups") with
   | _ :: path :: _ =>
     IO.ofExcept (fromJson? (← IO.ofExcept (Json.parse (← IO.FS.readFile path))))
   | [_] => throw (IO.userError "--groups needs a file")
-  | [] => return MultiStark.functionGroups
+  | [] => return defaultGroups
 
-/-- Optional positional output path after the subcommand, skipping flags and
-`--groups FILE`. -/
+/-- Optional `IxVM` verifying-key file after `--ixvm-vk` for fixed-`kind=0` aggregation. -/
+def readIxvmVkArg (args : List String) : IO (Option String) := do
+  match args.dropWhile (· != "--ixvm-vk") with
+  | _ :: path :: _ => return some path
+  | [_] => throw (IO.userError "--ixvm-vk needs a file")
+  | [] => return none
+
+/-- Optional positional output path after the subcommand, skipping flags,
+`--groups FILE`, and `--ixvm-vk FILE`. -/
 def readOutputArg (args : List String) : Option String :=
   let rec go : List String → Option String
     | [] => none
     | "--groups" :: _ :: rest => go rest
+    | "--ixvm-vk" :: _ :: rest => go rest
     | arg :: rest => if arg.startsWith "--" then go rest else some arg
   go (args.drop 1)
 
 unsafe def main (args : List String) : IO Unit := do
-  let groups ← readGroups args
+  let ixvmVkPath? ← readIxvmVkArg args
+  let defaultGroups := if ixvmVkPath?.isSome then
+      MultiStark.FixedIxvmKey.fixedIxvmFunctionGroups
+    else MultiStark.functionGroups
+  let groups ← readGroups args defaultGroups
   let mode := args.headD "check"
   unless ["check", "digest", "export", "export-trace", "grouping-snapshot"].contains mode do
-    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--compress-wrap|--compress-gl] [--ungrouped|--groups FILE]")
+    throw (IO.userError "usage: stark-export check|digest|export|export-trace|grouping-snapshot [output] [--aggregate|--compress-wrap|--compress-gl] [--ixvm-vk FILE] [--ungrouped|--groups FILE]")
   let aggregate := args.contains "--aggregate"
   let compressWrap := args.contains "--compress-wrap"
   let compressGL := args.contains "--compress-gl"
@@ -49,6 +64,41 @@ unsafe def main (args : List String) : IO Unit := do
     (if aggregate then 1 else 0) + (if compressWrap then 1 else 0) + (if compressGL then 1 else 0)
   if selectedCount > 1 then
     throw (IO.userError "--aggregate, --compress-wrap and --compress-gl select different programs")
+  if ixvmVkPath?.isSome && !aggregate then
+    throw (IO.userError "--ixvm-vk requires --aggregate")
+  if let some vkPath := ixvmVkPath? then
+    let vkBytes ← IO.FS.readBinFile vkPath
+    let digest ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateDigestWithIxvmKey vkBytes)
+    if mode == "digest" then
+      IO.println digest
+      return
+    IO.eprintln s!"MultiStark aggregate (fixed IxVM VK {blake3Hex vkBytes}) program {digest}"
+    if mode == "export" || mode == "export-trace" then
+      let trace := mode == "export-trace"
+      IO.eprintln (if trace
+        then "Compiling fixed-IxVM-VK aggregator bytecode, circuits and witness population plans..."
+        else "Compiling fixed-IxVM-VK aggregator bytecode...")
+      let package ← MultiStark.FixedIxvmKey.compileAggregateWithIxvmKeyPackage vkBytes groups trace
+      let path := (readOutputArg args).getD "/tmp/ix-aggregate-fixed-ixvm.ixa"
+      Artifact.write path package
+      IO.eprintln s!"Wrote {path}"
+      return
+    let source ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKey vkBytes)
+    let prepared ← IO.ofExcept (Modules.prepare source [MultiStark.aggregateEntry])
+    IO.eprintln "Compiling fixed-IxVM-VK aggregator bytecode..."
+    let exported ← IO.ofExcept prepared.exportExecution
+    IO.eprintln s!"Exported {exported.bytecode.functions.length} functions."
+    if mode == "check" then return
+    let compiled ← IO.ofExcept (prepared.compileOptimized {})
+    let physical ← IO.ofExcept (Optimized.Physical.prepare compiled.circuit.artifact)
+    let (cfg, _) ← IO.ofExcept
+      (Trace.depthConfig MultiStark.modulus compiled.circuit.inlined.program physical)
+    let snapshot := Optimized.Grouping.Snapshot.capture compiled.circuit.artifact physical cfg
+      (exported.bytecode.functions.map (·.name) ++ exported.bytecode.maps.map (·.name)) groups
+    let path := (readOutputArg args).getD "/tmp/aggregate-fixed-ixvm-grouping.json"
+    IO.FS.writeFile path (toJson snapshot).compress
+    IO.eprintln s!"Wrote grouping snapshot {path}"
+    return
   if compressGL then
     if mode == "digest" then
       IO.println MultiStark.CompressGL.digest
