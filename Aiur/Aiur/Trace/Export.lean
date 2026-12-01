@@ -754,9 +754,9 @@ private theorem scatterTasks_spec {α β : Type} {xsArr : Array α} {f : α → 
     (hrun : scatterTasks out tasks = .ok res)
     (htasks : ∀ p ∈ tasks, ∃ x, xsArr[p.1]? = some x ∧ p.2.get = f x)
     (hsz : out.size = xsArr.size)
-    (hinv : ∀ j v, out[j]? = some (some v) → ∃ x, xsArr[j]? = some x ∧ f x = .ok v) :
+    (hinv : ∀ (j : Nat) v, out[j]? = some (some v) → ∃ x, xsArr[j]? = some x ∧ f x = .ok v) :
     res.size = xsArr.size ∧
-      (∀ j v, res[j]? = some (some v) → ∃ x, xsArr[j]? = some x ∧ f x = .ok v) := by
+      (∀ (j : Nat) v, res[j]? = some (some v) → ∃ x, xsArr[j]? = some x ∧ f x = .ok v) := by
   induction tasks generalizing out with
   | nil =>
       cases hrun
@@ -799,7 +799,7 @@ private theorem forall₂_of_mapM_ok' {ε α β : Type} {f : α → Except ε β
 
 private theorem eq_map_some_of_mapM_extract {β : Type} {err : String}
     {opts : List (Option β)} {ys : List β}
-    (h : opts.mapM (fun | some v => .ok v | none => .error err) = .ok ys) :
+    (h : opts.mapM (fun | some v => Except.ok v | none => Except.error err) = Except.ok ys) :
     opts = ys.map some := by
   have hfor := forall₂_of_mapM_ok' h
   induction hfor with
@@ -814,7 +814,7 @@ private theorem eq_map_some_of_mapM_extract {β : Type} {err : String}
 private theorem forall₂_of_getElem?_spec {α β : Type} {R : α → β → Prop}
     {xs : List α} {ys : List β}
     (hlen : xs.length = ys.length)
-    (hget : ∀ j x y, xs[j]? = some x → ys[j]? = some y → R x y) :
+    (hget : ∀ (j : Nat) x y, xs[j]? = some x → ys[j]? = some y → R x y) :
     List.Forall₂ R xs ys := by
   induction xs generalizing ys with
   | nil =>
@@ -836,7 +836,7 @@ private theorem parMapMLpt_spec {α β : Type} {weight : α → Nat} {xs : List 
   unfold parMapMLpt at h
   dsimp only at h
   obtain ⟨out, hscat, hmap⟩ := except_bind_ok.mp h
-  have hinit : ∀ j v, (Array.replicate xs.toArray.size (none : Option β))[j]? = some (some v) →
+  have hinit : ∀ (j : Nat) v, (Array.replicate xs.toArray.size (none : Option β))[j]? = some (some v) →
       ∃ x, xs.toArray[j]? = some x ∧ f x = .ok v := by
     intro j v hj
     rw [Array.getElem?_replicate] at hj
@@ -977,13 +977,16 @@ private theorem finishCompiledPar_spec [Field F] [DecidableEq F]
   dsimp only at h
   obtain ⟨result, _, rest₁⟩ := except_bind_ok.mp h
   obtain ⟨⟨⟩, _, finished⟩ := except_bind_ok.mp rest₁
-  generalize hmax :
-      (if perChipDegreeBudget then pairs.foldl (fun acc p => max acc p.2.2) 3 else config.maxDegree) =
-        maxDeg at finished
-  split at finished
-  · obtain rfl := except_pure_ok.mp finished
-    exact ⟨rfl, rfl, rfl, hmax.symm, rfl⟩
-  · cases finished
+  by_cases hall : result.system.chips.all (fun chip => decide
+      (chip.stats.maxConstraintDegree ≤
+         (if perChipDegreeBudget then pairs.foldl (fun acc p => max acc p.2.2) 3 else config.maxDegree) ∧
+       chip.stats.maxLookupDegree ≤ 2 ∧
+       chip.maxLookupGuardDegree ≤ 1)) = true
+  · rw [dif_pos hall] at finished
+    obtain rfl := except_pure_ok.mp finished
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · rw [dif_neg hall] at finished
+    cases finished
 
 private theorem forIn_yield_ok' {ε α : Type} {f : α → PUnit → Except ε (ForInStep PUnit)} :
     ∀ {items : List α}, forIn items PUnit.unit f = .ok PUnit.unit →
@@ -1112,7 +1115,7 @@ theorem compileAndReplayParProgram_valid [Field F] [DecidableEq F]
     refine ⟨hprog, ⟨htc, htags, hentriesEq, hentries, ?_, hunmerged⟩⟩
     rw [hlayoutsEq]
     apply List.forall₂_map_right_iff.mpr
-    exact forall₂_imp_mem hfor fun fn p hmem hp => by
+    exact forall₂_imp_mem hfor fun func p hmem hp => by
       rcases p with ⟨laidOut, _, _⟩
       exact layoutAndReplayOne_valid htc hdegBounds.1 hdegBounds.2 hmem hp
 
