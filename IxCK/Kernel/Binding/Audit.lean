@@ -24,10 +24,14 @@ Verifies that:
   IxCK.Kernel.Binding.StrEqns
   IxCK.Kernel.Binding.BitVecEqns
 
-#guard_msgs (drop info) in
-run_cmd Ix.Kernel.Audit.checkImportsWith
-  #[`IxCK.Kernel.Binding.BitVecEqns]
+private def bindingImportAllowlist : Array Lean.Name :=
   #[`Init, `Std, `IxCK.Kernel, `IxCK.Address.Core, `IxCK.Ixon.Types]
-  { importers := #[`IxCK.Kernel.BasisGen],
-    allowed := #[`Init, `Std, `Lean, `IxCK.Kernel] }
+
+private def bindingElabImports : Ix.Kernel.Audit.ElaborationImports :=
+  { importers := #[`IxCK.Kernel.BasisGen], allowed := #[`Init, `Std, `Lean, `IxCK.Kernel] }
+
+private def bindingImportDenylist : Array Lean.Name :=
   #[`IxCK.Kernel.Admission, `IxCK.Kernel.Audit]
+
+#guard_msgs (drop info) in
+run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Binding.BitVecEqns] bindingImportAllowlist bindingElabImports bindingImportDenylist
