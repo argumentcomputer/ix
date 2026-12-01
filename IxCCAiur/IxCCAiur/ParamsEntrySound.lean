@@ -66,7 +66,8 @@ open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.TypedRep
   (Rep Features scanFeatures repOf dataName dataQName dataIsPtr dataFieldNeedsPtr)
 open IxCC.AiurBackend.TypedGadgets (FieldCompatible64)
-open IxCC.AiurBackend.World (WorldHasFn worldHasFn_of_check)
+open IxCC.AiurBackend (WorldHasFn)
+open IxCC.AiurBackend.World (worldHasFn_of_check)
 open IxCC.AiurBackend.Backward
   (EvalExprN EvalArgsN EvalFnN
    evalFnN_plain_inv evalExprN_literal_inv evalExprN_var_inv evalExprN_let_bind_inv
@@ -792,7 +793,6 @@ private theorem qualified_head_ne_dollar (nm : String) :
     (qualified nm).toList.head? ≠ some '$' := by
   simp [qualified, moduleName, String.toList_append]
 
-omit [Field F] in
 /-- **Soundness of `checkParamsReadersWorld`**: passing the executable check
 discharges `ParamsReadersWorld s.world desc`. -/
 theorem paramsReadersWorld_of_check {s : Generic.Source F} {desc : ParamsDesc}
@@ -829,9 +829,10 @@ def BoxedValRel {α : Type} (boxed : Bool) (R : Heap F → α → SourceValue F 
 omit [Field F] [DecidableEq F] in
 theorem BoxedValRel.mono {α : Type} {boxed : Bool}
     {R : Heap F → α → SourceValue F → Prop}
-    (hMono : ∀ {h₁ h₂ : Heap F} {x v}, Heap.Extends h₁ h₂ → R h₁ x v → R h₂ x v)
     {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) {a : α} {v : SourceValue F}
-    (hr : BoxedValRel boxed R h₁ a v) : BoxedValRel boxed R h₂ a v := by
+    (hr : BoxedValRel boxed R h₁ a v)
+    (hMono : ∀ {h₁ h₂ : Heap F}, Heap.Extends h₁ h₂ → ∀ {x v}, R h₁ x v → R h₂ x v) :
+    BoxedValRel boxed R h₂ a v := by
   cases boxed with
   | false => exact hMono ext hr
   | true =>
@@ -849,7 +850,7 @@ omit [DecidableEq F] in
 theorem DigestWordsRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
     {d : DigestWords} {v : SourceValue F} (hr : DigestWordsRel desc h₁ d v) :
     DigestWordsRel desc h₂ d v :=
-  BoxedValRel.mono (fun _ h => h) ext hr
+  BoxedValRel.mono ext hr (fun _ h => h)
 
 /-- Heap representation relation for `DigestWords × List UInt8` at `desc.bytesPair`. -/
 def KeyedBytesPairRel (desc : ParamsDesc) (h : Heap F)
@@ -867,45 +868,39 @@ omit [DecidableEq F] in
 theorem KeyedBytesPairRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
     {kb : DigestWords × List UInt8} {v : SourceValue F} (hr : KeyedBytesPairRel desc h₁ kb v) :
     KeyedBytesPairRel desc h₂ kb v :=
-  BoxedValRel.mono
-    (fun ext' ⟨wk, wbs, hw, hk, hbs⟩ =>
-      ⟨wk, wbs, hw,
-        BoxedValRel.mono (fun e => DigestWordsRel.mono e) ext' hk,
-        BoxedValRel.mono (fun e => DataByteListRel.mono e) ext' hbs⟩)
-    ext hr
+  BoxedValRel.mono ext hr (fun ext' ⟨wk, wbs, hw, hk, hbs⟩ =>
+    ⟨wk, wbs, hw,
+      BoxedValRel.mono ext' hk (fun e h' => DigestWordsRel.mono e h'),
+      BoxedValRel.mono ext' hbs (fun e h' => DataByteListRel.mono e h')⟩)
 
 /-- Heap representation relation for `List (DigestWords × List UInt8)` at `desc.bytesList`. -/
-inductive KeyedBytesListRel (desc : ParamsDesc) (h : Heap F) :
-    List (DigestWords × List UInt8) → SourceValue F → Prop where
-  | nil {v : SourceValue F} :
+def KeyedBytesListRel (desc : ParamsDesc) :
+    Heap F → List (DigestWords × List UInt8) → SourceValue F → Prop
+  | h, [], v =>
       BoxedValRel desc.bytesList.isPtr
         (fun _ (_ : Unit) w =>
           w = .construct (dataQName desc.bytesList.dataId) desc.bytesList.nilCtor [])
-        h () v →
-      KeyedBytesListRel desc h [] v
-  | cons {kb : DigestWords × List UInt8} {rest : List (DigestWords × List UInt8)}
-      {v : SourceValue F} :
+        h () v
+  | h, kb :: rest, v =>
       BoxedValRel desc.bytesList.isPtr
         (fun h' (_ : Unit) w => ∃ whd wtl,
           w = .construct (dataQName desc.bytesList.dataId) desc.bytesList.consCtor [whd, wtl] ∧
           BoxedValRel desc.bytesList.headNeedsPtr (KeyedBytesPairRel desc) h' kb whd ∧
-          BoxedValRel desc.bytesList.tailNeedsPtr (KeyedBytesListRel desc) h' rest wtl)
-        h () v →
-      KeyedBytesListRel desc h (kb :: rest) v
+          BoxedValRel desc.bytesList.tailNeedsPtr
+            (fun h'' (_ : Unit) w'' => KeyedBytesListRel desc h'' rest w'') h' () wtl)
+        h () v
 
 omit [DecidableEq F] in
-theorem KeyedBytesListRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) :
-    ∀ {xs : List (DigestWords × List UInt8)} {v : SourceValue F},
-      KeyedBytesListRel desc h₁ xs v → KeyedBytesListRel desc h₂ xs v
-  | [], _, .nil hb =>
-    .nil (BoxedValRel.mono (fun _ h => h) ext hb)
-  | _ :: _, _, .cons hb =>
-    .cons (BoxedValRel.mono
-      (fun ext' ⟨whd, wtl, hw, hhd, htl⟩ =>
-        ⟨whd, wtl, hw,
-          BoxedValRel.mono (fun e => KeyedBytesPairRel.mono e) ext' hhd,
-          BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' htl⟩)
-      ext hb)
+theorem KeyedBytesListRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
+    {xs : List (DigestWords × List UInt8)} {v : SourceValue F}
+    (hr : KeyedBytesListRel desc h₁ xs v) : KeyedBytesListRel desc h₂ xs v := by
+  induction xs generalizing h₁ h₂ v with
+  | nil => exact BoxedValRel.mono ext hr (fun _ h => h)
+  | cons _ _ ih =>
+    exact BoxedValRel.mono ext hr (fun ext' ⟨whd, wtl, hw, hhd, htl⟩ =>
+      ⟨whd, wtl, hw,
+        BoxedValRel.mono ext' hhd (fun e h' => KeyedBytesPairRel.mono e h'),
+        BoxedValRel.mono ext' htl (fun e h' => ih e h')⟩)
 
 /-- Heap representation relation for `DigestWords × Nat` at `desc.tagsPair`. -/
 def KeyedTagsPairRel (desc : ParamsDesc) (h : Heap F)
@@ -922,45 +917,39 @@ omit [DecidableEq F] in
 theorem KeyedTagsPairRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
     {kt : DigestWords × Nat} {v : SourceValue F} (hr : KeyedTagsPairRel desc h₁ kt v) :
     KeyedTagsPairRel desc h₂ kt v :=
-  BoxedValRel.mono
-    (fun ext' ⟨wk, wtag, hw, hk, ht⟩ =>
-      ⟨wk, wtag, hw,
-        BoxedValRel.mono (fun e => DigestWordsRel.mono e) ext' hk,
-        BoxedValRel.mono (fun _ h => h) ext' ht⟩)
-    ext hr
+  BoxedValRel.mono ext hr (fun ext' ⟨wk, wtag, hw, hk, ht⟩ =>
+    ⟨wk, wtag, hw,
+      BoxedValRel.mono ext' hk (fun e h' => DigestWordsRel.mono e h'),
+      BoxedValRel.mono ext' ht (fun _ h' => h')⟩)
 
 /-- Heap representation relation for `List (DigestWords × Nat)` at `desc.tagsList`. -/
-inductive KeyedTagsListRel (desc : ParamsDesc) (h : Heap F) :
-    List (DigestWords × Nat) → SourceValue F → Prop where
-  | nil {v : SourceValue F} :
+def KeyedTagsListRel (desc : ParamsDesc) :
+    Heap F → List (DigestWords × Nat) → SourceValue F → Prop
+  | h, [], v =>
       BoxedValRel desc.tagsList.isPtr
         (fun _ (_ : Unit) w =>
           w = .construct (dataQName desc.tagsList.dataId) desc.tagsList.nilCtor [])
-        h () v →
-      KeyedTagsListRel desc h [] v
-  | cons {kt : DigestWords × Nat} {rest : List (DigestWords × Nat)}
-      {v : SourceValue F} :
+        h () v
+  | h, kt :: rest, v =>
       BoxedValRel desc.tagsList.isPtr
         (fun h' (_ : Unit) w => ∃ whd wtl,
           w = .construct (dataQName desc.tagsList.dataId) desc.tagsList.consCtor [whd, wtl] ∧
           BoxedValRel desc.tagsList.headNeedsPtr (KeyedTagsPairRel desc) h' kt whd ∧
-          BoxedValRel desc.tagsList.tailNeedsPtr (KeyedTagsListRel desc) h' rest wtl)
-        h () v →
-      KeyedTagsListRel desc h (kt :: rest) v
+          BoxedValRel desc.tagsList.tailNeedsPtr
+            (fun h'' (_ : Unit) w'' => KeyedTagsListRel desc h'' rest w'') h' () wtl)
+        h () v
 
 omit [DecidableEq F] in
-theorem KeyedTagsListRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) :
-    ∀ {xs : List (DigestWords × Nat)} {v : SourceValue F},
-      KeyedTagsListRel desc h₁ xs v → KeyedTagsListRel desc h₂ xs v
-  | [], _, .nil hb =>
-    .nil (BoxedValRel.mono (fun _ h => h) ext hb)
-  | _ :: _, _, .cons hb =>
-    .cons (BoxedValRel.mono
-      (fun ext' ⟨whd, wtl, hw, hhd, htl⟩ =>
-        ⟨whd, wtl, hw,
-          BoxedValRel.mono (fun e => KeyedTagsPairRel.mono e) ext' hhd,
-          BoxedValRel.mono (fun e => KeyedTagsListRel.mono e) ext' htl⟩)
-      ext hb)
+theorem KeyedTagsListRel.mono {desc : ParamsDesc} {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
+    {xs : List (DigestWords × Nat)} {v : SourceValue F}
+    (hr : KeyedTagsListRel desc h₁ xs v) : KeyedTagsListRel desc h₂ xs v := by
+  induction xs generalizing h₁ h₂ v with
+  | nil => exact BoxedValRel.mono ext hr (fun _ h => h)
+  | cons _ _ ih =>
+    exact BoxedValRel.mono ext hr (fun ext' ⟨whd, wtl, hw, hhd, htl⟩ =>
+      ⟨whd, wtl, hw,
+        BoxedValRel.mono ext' hhd (fun e h' => KeyedTagsPairRel.mono e h'),
+        BoxedValRel.mono ext' htl (fun e h' => ih e h')⟩)
 
 /-- Heap representation relation for the 7-field `VerifyParams` record at `desc.params`. -/
 def ParamsRel (desc : ParamsDesc) (h : Heap F) (p : VerifyParams) (v : SourceValue F) : Prop :=
@@ -997,6 +986,7 @@ private theorem ctorFieldsAt?_sound {P : Program} {D : DataDecl CtorKey}
   | none => rw [hg] at h; cases h
   | some entry =>
     rw [hg] at h
+    dsimp only at h
     split at h
     · rename_i hcond
       simp only [Bool.and_eq_true, beq_iff_eq] at hcond
@@ -1004,6 +994,7 @@ private theorem ctorFieldsAt?_sound {P : Program} {D : DataDecl CtorKey}
       | none => rw [hf] at h; cases h
       | some p =>
         rw [hf] at h
+        dsimp only at h
         split at h
         · rename_i hflLen
           simp only [Option.some.injEq] at h
@@ -1044,7 +1035,7 @@ theorem tvr_valOk_of_byteShapeOk {P : Program} {cert : ShapeCert} {feat : Featur
     rw [hok.2]
     have hle : 256 ≤ natLimit := by decide
     refine ⟨.nat (by omega), .natLt (by omega), rfl⟩
-  | any | irr | «enum» _ | data _ | fn _ _ | inter _ _ | arr _ _ => simp [byteShapeOk] at hok
+  | any | irr | «enum» _ | data _ | «fn» _ _ | inter _ _ | arr _ _ => simp [byteShapeOk] at hok
 
 omit [DecidableEq F] in
 theorem tvr_valOk_of_u32ShapeOk {P : Program} {cert : ShapeCert} {feat : Features}
@@ -1063,7 +1054,7 @@ theorem tvr_valOk_of_u32ShapeOk {P : Program} {cert : ShapeCert} {feat : Feature
     simp only [u32ShapeOk, decide_eq_true_eq] at hok
     rw [hok.2]
     exact ⟨.nat (by omega), .natLt (by omega), rfl⟩
-  | any | irr | word _ | «enum» _ | data _ | fn _ _ | inter _ _ | arr _ _ =>
+  | any | irr | word _ | «enum» _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
     simp [u32ShapeOk] at hok
 
 omit [DecidableEq F] in
@@ -1082,7 +1073,7 @@ theorem tvr_valOk_of_u56ShapeOk {P : Program} {cert : ShapeCert} {feat : Feature
     simp only [u56ShapeOk, decide_eq_true_eq] at hok
     rw [hok.2]
     exact ⟨.nat (by omega), .natLt (by omega), rfl⟩
-  | any | irr | word _ | «enum» _ | data _ | fn _ _ | inter _ _ | arr _ _ =>
+  | any | irr | word _ | «enum» _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
     simp [u56ShapeOk] at hok
 
 omit [Field F] [DecidableEq F] in
@@ -1091,12 +1082,12 @@ private theorem dataShapeOk_sound {P : Program} {cert : ShapeCert} {feat : Featu
     sh = .data d ∧ repOf P cert feat sh = .data d := by
   simpa only [dataShapeOk, decide_eq_true_eq] using h
 
-omit [Field F] [DecidableEq F] in
+omit [DecidableEq F] in
 private theorem dataByteListRel_val_type {enumName nilCtor consCtor : String}
     {h : Heap F} {bs : List UInt8} {v : SourceValue F}
     (hr : DataByteListRel enumName nilCtor consCtor h bs v) :
     v.type = .enum enumName := by
-  cases hr <;> rfl
+  cases hr <;> simp only [Value.type]
 
 omit [DecidableEq F] in
 private theorem tvr_of_boxed_data {P : Program} {cert : ShapeCert} {feat : Features}
@@ -1120,6 +1111,7 @@ private theorem tvr_of_boxed_data {P : Program} {cert : ShapeCert} {feat : Featu
     exact .dataVal hPtrEq hdata hctor atIdx keyEq arityEq flLen hfields
   | true =>
     obtain ⟨addr, inner, hAt, rfl, ws, rfl, hfields⟩ := hBox
+    simp only [Value.type]
     exact .dataPtrVal hPtrEq hAt hdata hctor atIdx keyEq arityEq flLen hfields
 
 omit [DecidableEq F] in
@@ -1149,6 +1141,16 @@ private theorem boxedValRel_imp {α β : Type} {boxed : Bool}
   | true =>
     obtain ⟨addr, inner, hAt, rfl, hIn⟩ := hr
     exact ⟨addr, inner, hAt, rfl, hImp inner hIn⟩
+
+omit [Field F] [DecidableEq F] in
+private theorem extract_valOk_boxed {α : Type} {boxed : Bool} {R : Heap F → α → SourceValue F → Prop}
+    {PProp : Prop} {h : Heap F} {a : α} {v : SourceValue F}
+    (hImp : ∀ w, R h a w → PProp) (hr : BoxedValRel boxed R h a v) : PProp := by
+  cases boxed with
+  | false => exact hImp v hr
+  | true =>
+    obtain ⟨_, inner, _, _, hIn⟩ := hr
+    exact hImp inner hIn
 
 /-- **Input-direction byte-list bridge (`DataByteListRel` → `TVR` + `ValOk`)**:
 every `DataByteListRel` byte list on heap `h` corresponds to `firEncBytes P desc bs`
@@ -1260,7 +1262,7 @@ theorem digestWordsRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : Fea
         refine ⟨tvr_of_boxed_data hIsPtr hdata (keyMk.symm ▸ memMk) atMk keyMk.symm
           (by simp [digestToNats, arMk]) (by simp [arMk]) ?_,
           .data hdata (keyMk.symm ▸ memMk) hVals⟩
-        exact boxedValRel_imp (fun w hw => ⟨_, by rw [nmMk, ← keyMk] at hw; exact hw, hFields⟩) hr
+        exact boxedValRel_imp (fun w hw => ⟨_, by rw [← nmMk, ← keyMk] at hw; exact hw, hFields⟩) hr
       · cases hCtor
 
 /-- **Input-direction pair bridge (`KeyedBytesPairRel` → `TVR` + `ValOk`)**. -/
@@ -1294,55 +1296,16 @@ theorem keyedBytesPairRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : 
         obtain ⟨hSndEq, hSndRep⟩ := dataShapeOk_sound hSndSh
         obtain ⟨mkE, atMk, arMk, nmMk, memMk, _, keyMk⟩ := ctorFieldsAt?_sound hMkF
         have hValPair : ValOk cert dummyEnc (.data desc.bytesPair.dataId)
-            (firEncBytesPair P desc kb) := by
-          have hValK : ValOk cert dummyEnc shFst (firEncDigestVal P desc kb.1) := by
-            rw [hFstEq]
-            -- extract ValOk from any heap-independent proof using `digestWordsRel_to_tvr_valOk`
-            cases hP : desc.bytesPair.isPtr with
-            | false =>
-              rw [hP] at hr
-              obtain ⟨wk, _, _, hk, _⟩ := hr
-              cases hFP : desc.bytesPair.fstNeedsPtr with
-              | false => rw [hFP] at hk; exact (digestWordsRel_to_tvr_valOk hDigOk hLt hk).2
-              | true =>
-                rw [hFP] at hk
-                obtain ⟨_, _, _, _, hkIn⟩ := hk
-                exact (digestWordsRel_to_tvr_valOk hDigOk hLt hkIn).2
-            | true =>
-              rw [hP] at hr
-              obtain ⟨_, _, _, _, wk, _, _, hk, _⟩ := hr
-              cases hFP : desc.bytesPair.fstNeedsPtr with
-              | false => rw [hFP] at hk; exact (digestWordsRel_to_tvr_valOk hDigOk hLt hk).2
-              | true =>
-                rw [hFP] at hk
-                obtain ⟨_, _, _, _, hkIn⟩ := hk
-                exact (digestWordsRel_to_tvr_valOk hDigOk hLt hkIn).2
-          have hValBs : ValOk cert dummyEnc shSnd (firEncBytes P desc kb.2) := by
-            rw [hSndEq]
-            cases hP : desc.bytesPair.isPtr with
-            | false =>
-              rw [hP] at hr
-              obtain ⟨_, wbs, _, _, hbs⟩ := hr
-              cases hSP : desc.bytesPair.sndNeedsPtr with
-              | false => rw [hSP] at hbs; exact (dataByteListRel_to_tvr_valOk hBytesOk hbs).2
-              | true =>
-                rw [hSP] at hbs
-                obtain ⟨_, _, _, _, hbsIn⟩ := hbs
-                exact (dataByteListRel_to_tvr_valOk hBytesOk hbsIn).2
-            | true =>
-              rw [hP] at hr
-              obtain ⟨_, _, _, _, _, wbs, _, _, hbs⟩ := hr
-              cases hSP : desc.bytesPair.sndNeedsPtr with
-              | false => rw [hSP] at hbs; exact (dataByteListRel_to_tvr_valOk hBytesOk hbs).2
-              | true =>
-                rw [hSP] at hbs
-                obtain ⟨_, _, _, _, hbsIn⟩ := hbs
-                exact (dataByteListRel_to_tvr_valOk hBytesOk hbsIn).2
-          exact .data hdata (keyMk.symm ▸ memMk) (.cons hValK (.cons hValBs .nil))
+            (firEncBytesPair P desc kb) :=
+          extract_valOk_boxed (fun _ ⟨_, _, _, hk, hbs⟩ =>
+            .data hdata (keyMk.symm ▸ memMk)
+              (.cons (hFstEq ▸ extract_valOk_boxed (fun _ h => (digestWordsRel_to_tvr_valOk hDigOk hLt h).2) hk)
+              (.cons (hSndEq ▸ extract_valOk_boxed (fun _ h => (dataByteListRel_to_tvr_valOk hBytesOk h).2) hbs)
+              .nil))) hr
         refine ⟨tvr_of_boxed_data hIsPtr hdata (keyMk.symm ▸ memMk) atMk keyMk.symm
           (by simp [arMk]) (by simp [arMk]) ?_, hValPair⟩
         refine boxedValRel_imp (fun w ⟨wk, wbs, hw, hk, hbs⟩ => ?_) hr
-        refine ⟨[wk, wbs], by rw [nmMk, ← keyMk] at hw; exact hw, ?_⟩
+        refine ⟨[wk, wbs], by rw [← nmMk, ← keyMk] at hw; exact hw, ?_⟩
         refine tvrDataFields_cons_boxed hFstPtr ?_ (tvrDataFields_cons_boxed hSndPtr ?_ .nil)
         · exact boxedValRel_imp
             (fun wk' hk' => by rw [hFstRep]; exact (digestWordsRel_to_tvr_valOk hDigOk hLt hk').1)
@@ -1397,71 +1360,39 @@ theorem keyedBytesListRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : 
             induction xs with
             | nil =>
               intro v _ hr
-              cases hr with
-              | nil hb =>
-                refine ⟨tvr_of_boxed_data hIsPtr hdata (keyNil.symm ▸ memNil) atNil keyNil.symm
-                  (by simp [arNil]) (by simp [arNil]) ?_,
-                  .data hdata (keyNil.symm ▸ memNil) .nil⟩
-                exact boxedValRel_imp
-                  (fun w hw => ⟨[], by rw [nmNil, ← keyNil] at hw; exact hw, .nil⟩) hb
+              dsimp only [KeyedBytesListRel] at hr
+              refine ⟨tvr_of_boxed_data hIsPtr hdata (keyNil.symm ▸ memNil) atNil keyNil.symm
+                (by simp [arNil]) (by simp [arNil]) ?_,
+                .data hdata (keyNil.symm ▸ memNil) .nil⟩
+              exact boxedValRel_imp
+                (fun w hw => ⟨[], by rw [← nmNil, ← keyNil] at hw; exact hw, .nil⟩) hr
             | cons kb rest ih =>
               intro v hLts hr
               have hKbLt : digestAllLt32 kb.1 := hLts kb List.mem_cons_self
               have hRestLt : ∀ x ∈ rest, digestAllLt32 x.1 :=
                 fun x hx => hLts x (List.mem_cons_of_mem _ hx)
-              cases hr with
-              | cons hb =>
-                have hPairAndTl :
-                    ValOk cert dummyEnc shHd (firEncBytesPair P desc kb) ∧
-                    ValOk cert dummyEnc shTl (firEncBytesList P desc rest) := by
-                  have hExtract : ∀ w,
-                      (∃ whd wtl,
-                        w = .construct (dataQName desc.bytesList.dataId) desc.bytesList.consCtor [whd, wtl] ∧
-                        BoxedValRel desc.bytesList.headNeedsPtr (KeyedBytesPairRel desc) h kb whd ∧
-                        BoxedValRel desc.bytesList.tailNeedsPtr (KeyedBytesListRel desc) h rest wtl) →
-                      ValOk cert dummyEnc shHd (firEncBytesPair P desc kb) ∧
-                      ValOk cert dummyEnc shTl (firEncBytesList P desc rest) := by
-                    intro _ ⟨whd, wtl, _, hhd, htl⟩
-                    constructor
-                    · rw [hHdEq]
-                      cases hHP : desc.bytesList.headNeedsPtr with
-                      | false =>
-                        rw [hHP] at hhd
-                        exact (keyedBytesPairRel_to_tvr_valOk hBytesOk hDigOk hPairOk hKbLt hhd).2
-                      | true =>
-                        rw [hHP] at hhd
-                        obtain ⟨_, _, _, _, hhdIn⟩ := hhd
-                        exact (keyedBytesPairRel_to_tvr_valOk hBytesOk hDigOk hPairOk hKbLt hhdIn).2
-                    · rw [hTlEq]
-                      cases hTP : desc.bytesList.tailNeedsPtr with
-                      | false =>
-                        rw [hTP] at htl
-                        exact (ih hRestLt htl).2
-                      | true =>
-                        rw [hTP] at htl
-                        obtain ⟨_, _, _, _, htlIn⟩ := htl
-                        exact (ih hRestLt htlIn).2
-                  cases hLP : desc.bytesList.isPtr with
-                  | false => rw [hLP] at hb; exact hExtract _ hb
-                  | true =>
-                    rw [hLP] at hb
-                    obtain ⟨_, _, _, _, hIn⟩ := hb
-                    exact hExtract _ hIn
-                refine ⟨tvr_of_boxed_data hIsPtr hdata (keyCons.symm ▸ memCons) atCons keyCons.symm
-                  (by simp [arCons]) (by simp [arCons]) ?_,
-                  .data hdata (keyCons.symm ▸ memCons)
-                    (.cons hPairAndTl.1 (.cons hPairAndTl.2 .nil))⟩
-                refine boxedValRel_imp (fun w ⟨whd, wtl, hw, hhd, htl⟩ => ?_) hb
-                refine ⟨[whd, wtl], by rw [nmCons, ← keyCons] at hw; exact hw, ?_⟩
-                refine tvrDataFields_cons_boxed hHdPtr ?_ (tvrDataFields_cons_boxed hTlPtr ?_ .nil)
-                · exact boxedValRel_imp
-                    (fun whd' hhd' => by
-                      rw [hHdRep]
-                      exact (keyedBytesPairRel_to_tvr_valOk hBytesOk hDigOk hPairOk hKbLt hhd').1)
-                    hhd
-                · exact boxedValRel_imp
-                    (fun wtl' htl' => by rw [hTlRep]; exact (ih hRestLt htl').1)
-                    htl
+              dsimp only [KeyedBytesListRel] at hr
+              have hPairAndTl :
+                  ValOk cert dummyEnc shHd (firEncBytesPair P desc kb) ∧
+                  ValOk cert dummyEnc shTl (firEncBytesList P desc rest) :=
+                extract_valOk_boxed (fun _ ⟨_, _, _, hhd, htl⟩ =>
+                  ⟨hHdEq ▸ extract_valOk_boxed (fun _ h => (keyedBytesPairRel_to_tvr_valOk hBytesOk hDigOk hPairOk hKbLt h).2) hhd,
+                   hTlEq ▸ extract_valOk_boxed (fun _ h => (ih hRestLt h).2) htl⟩) hr
+              refine ⟨tvr_of_boxed_data hIsPtr hdata (keyCons.symm ▸ memCons) atCons keyCons.symm
+                (by simp [arCons]) (by simp [arCons]) ?_,
+                .data hdata (keyCons.symm ▸ memCons)
+                  (.cons hPairAndTl.1 (.cons hPairAndTl.2 .nil))⟩
+              refine boxedValRel_imp (fun w ⟨whd, wtl, hw, hhd, htl⟩ => ?_) hr
+              refine ⟨[whd, wtl], by rw [← nmCons, ← keyCons] at hw; exact hw, ?_⟩
+              refine tvrDataFields_cons_boxed hHdPtr ?_ (tvrDataFields_cons_boxed hTlPtr ?_ .nil)
+              · exact boxedValRel_imp
+                  (fun whd' hhd' => by
+                    rw [hHdRep]
+                    exact (keyedBytesPairRel_to_tvr_valOk hBytesOk hDigOk hPairOk hKbLt hhd').1)
+                  hhd
+              · exact boxedValRel_imp
+                  (fun wtl' htl' => by rw [hTlRep]; exact (ih hRestLt htl').1)
+                  htl
           · cases hCtors
 
 /-- **Input-direction tag-pair bridge (`KeyedTagsPairRel` → `TVR` + `ValOk`)**. -/
@@ -1495,32 +1426,14 @@ theorem keyedTagsPairRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : F
         obtain ⟨mkE, atMk, arMk, nmMk, memMk, _, keyMk⟩ := ctorFieldsAt?_sound hMkF
         obtain ⟨hTagTvr, hTagVal, _⟩ :=
           tvr_valOk_of_u56ShapeOk (owner := desc.tagsPair.dataId) (h := h) hSndSh hTagLt
-        have hValK : ValOk cert dummyEnc shFst (firEncDigestVal P desc kt.1) := by
-          rw [hFstEq]
-          cases hP : desc.tagsPair.isPtr with
-          | false =>
-            rw [hP] at hr
-            obtain ⟨wk, _, _, hk, _⟩ := hr
-            cases hFP : desc.tagsPair.fstNeedsPtr with
-            | false => rw [hFP] at hk; exact (digestWordsRel_to_tvr_valOk hDigOk hLt hk).2
-            | true =>
-              rw [hFP] at hk
-              obtain ⟨_, _, _, _, hkIn⟩ := hk
-              exact (digestWordsRel_to_tvr_valOk hDigOk hLt hkIn).2
-          | true =>
-            rw [hP] at hr
-            obtain ⟨_, _, _, _, wk, _, _, hk, _⟩ := hr
-            cases hFP : desc.tagsPair.fstNeedsPtr with
-            | false => rw [hFP] at hk; exact (digestWordsRel_to_tvr_valOk hDigOk hLt hk).2
-            | true =>
-              rw [hFP] at hk
-              obtain ⟨_, _, _, _, hkIn⟩ := hk
-              exact (digestWordsRel_to_tvr_valOk hDigOk hLt hkIn).2
+        have hValK : ValOk cert dummyEnc shFst (firEncDigestVal P desc kt.1) :=
+          hFstEq ▸ extract_valOk_boxed (fun _ ⟨_, _, _, hk, _⟩ =>
+            extract_valOk_boxed (fun _ h => (digestWordsRel_to_tvr_valOk hDigOk hLt h).2) hk) hr
         refine ⟨tvr_of_boxed_data hIsPtr hdata (keyMk.symm ▸ memMk) atMk keyMk.symm
           (by simp [arMk]) (by simp [arMk]) ?_,
           .data hdata (keyMk.symm ▸ memMk) (.cons hValK (.cons hTagVal .nil))⟩
         refine boxedValRel_imp (fun w ⟨wk, wtag, hw, hk, htag⟩ => ?_) hr
-        refine ⟨[wk, wtag], by rw [nmMk, ← keyMk] at hw; exact hw, ?_⟩
+        refine ⟨[wk, wtag], by rw [← nmMk, ← keyMk] at hw; exact hw, ?_⟩
         refine tvrDataFields_cons_boxed hFstPtr ?_ (tvrDataFields_cons_boxed hSndPtr ?_ .nil)
         · exact boxedValRel_imp
             (fun wk' hk' => by rw [hFstRep]; exact (digestWordsRel_to_tvr_valOk hDigOk hLt hk').1)
@@ -1573,13 +1486,12 @@ theorem keyedTagsListRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : F
             induction xs with
             | nil =>
               intro v _ _ hr
-              cases hr with
-              | nil hb =>
-                refine ⟨tvr_of_boxed_data hIsPtr hdata (keyNil.symm ▸ memNil) atNil keyNil.symm
-                  (by simp [arNil]) (by simp [arNil]) ?_,
-                  .data hdata (keyNil.symm ▸ memNil) .nil⟩
-                exact boxedValRel_imp
-                  (fun w hw => ⟨[], by rw [nmNil, ← keyNil] at hw; exact hw, .nil⟩) hb
+              dsimp only [KeyedTagsListRel] at hr
+              refine ⟨tvr_of_boxed_data hIsPtr hdata (keyNil.symm ▸ memNil) atNil keyNil.symm
+                (by simp [arNil]) (by simp [arNil]) ?_,
+                .data hdata (keyNil.symm ▸ memNil) .nil⟩
+              exact boxedValRel_imp
+                (fun w hw => ⟨[], by rw [← nmNil, ← keyNil] at hw; exact hw, .nil⟩) hr
             | cons kt rest ih =>
               intro v hLts hTags hr
               have hKtLt : digestAllLt32 kt.1 := hLts kt List.mem_cons_self
@@ -1588,70 +1500,29 @@ theorem keyedTagsListRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : F
                 fun x hx => hLts x (List.mem_cons_of_mem _ hx)
               have hRestTag : ∀ x ∈ rest, x.2 < natLimit :=
                 fun x hx => hTags x (List.mem_cons_of_mem _ hx)
-              cases hr with
-              | cons hb =>
-                have hPairAndTl :
-                    ValOk cert dummyEnc shHd (firEncTagsPair P desc kt) ∧
-                    ValOk cert dummyEnc shTl (firEncTagsList P desc rest) := by
-                  have hExtract : ∀ w,
-                      (∃ whd wtl,
-                        w = .construct (dataQName desc.tagsList.dataId) desc.tagsList.consCtor [whd, wtl] ∧
-                        BoxedValRel desc.tagsList.headNeedsPtr (KeyedTagsPairRel desc) h kt whd ∧
-                        BoxedValRel desc.tagsList.tailNeedsPtr (KeyedTagsListRel desc) h rest wtl) →
-                      ValOk cert dummyEnc shHd (firEncTagsPair P desc kt) ∧
-                      ValOk cert dummyEnc shTl (firEncTagsList P desc rest) := by
-                    intro _ ⟨whd, wtl, _, hhd, htl⟩
-                    constructor
-                    · rw [hHdEq]
-                      cases hHP : desc.tagsList.headNeedsPtr with
-                      | false =>
-                        rw [hHP] at hhd
-                        exact (keyedTagsPairRel_to_tvr_valOk hDigOk hPairOk hKtLt hKtTag hhd).2
-                      | true =>
-                        rw [hHP] at hhd
-                        obtain ⟨_, _, _, _, hhdIn⟩ := hhd
-                        exact (keyedTagsPairRel_to_tvr_valOk hDigOk hPairOk hKtLt hKtTag hhdIn).2
-                    · rw [hTlEq]
-                      cases hTP : desc.tagsList.tailNeedsPtr with
-                      | false =>
-                        rw [hTP] at htl
-                        exact (ih hRestLt hRestTag htl).2
-                      | true =>
-                        rw [hTP] at htl
-                        obtain ⟨_, _, _, _, htlIn⟩ := htl
-                        exact (ih hRestLt hRestTag htlIn).2
-                  cases hLP : desc.tagsList.isPtr with
-                  | false => rw [hLP] at hb; exact hExtract _ hb
-                  | true =>
-                    rw [hLP] at hb
-                    obtain ⟨_, _, _, _, hIn⟩ := hb
-                    exact hExtract _ hIn
-                refine ⟨tvr_of_boxed_data hIsPtr hdata (keyCons.symm ▸ memCons) atCons keyCons.symm
-                  (by simp [arCons]) (by simp [arCons]) ?_,
-                  .data hdata (keyCons.symm ▸ memCons)
-                    (.cons hPairAndTl.1 (.cons hPairAndTl.2 .nil))⟩
-                refine boxedValRel_imp (fun w ⟨whd, wtl, hw, hhd, htl⟩ => ?_) hb
-                refine ⟨[whd, wtl], by rw [nmCons, ← keyCons] at hw; exact hw, ?_⟩
-                refine tvrDataFields_cons_boxed hHdPtr ?_ (tvrDataFields_cons_boxed hTlPtr ?_ .nil)
-                · exact boxedValRel_imp
-                    (fun whd' hhd' => by
-                      rw [hHdRep]
-                      exact (keyedTagsPairRel_to_tvr_valOk hDigOk hPairOk hKtLt hKtTag hhd').1)
-                    hhd
-                · exact boxedValRel_imp
-                    (fun wtl' htl' => by rw [hTlRep]; exact (ih hRestLt hRestTag htl').1)
-                    htl
+              dsimp only [KeyedTagsListRel] at hr
+              have hPairAndTl :
+                  ValOk cert dummyEnc shHd (firEncTagsPair P desc kt) ∧
+                  ValOk cert dummyEnc shTl (firEncTagsList P desc rest) :=
+                extract_valOk_boxed (fun _ ⟨_, _, _, hhd, htl⟩ =>
+                  ⟨hHdEq ▸ extract_valOk_boxed (fun _ h => (keyedTagsPairRel_to_tvr_valOk hDigOk hPairOk hKtLt hKtTag h).2) hhd,
+                   hTlEq ▸ extract_valOk_boxed (fun _ h => (ih hRestLt hRestTag h).2) htl⟩) hr
+              refine ⟨tvr_of_boxed_data hIsPtr hdata (keyCons.symm ▸ memCons) atCons keyCons.symm
+                (by simp [arCons]) (by simp [arCons]) ?_,
+                .data hdata (keyCons.symm ▸ memCons)
+                  (.cons hPairAndTl.1 (.cons hPairAndTl.2 .nil))⟩
+              refine boxedValRel_imp (fun w ⟨whd, wtl, hw, hhd, htl⟩ => ?_) hr
+              refine ⟨[whd, wtl], by rw [← nmCons, ← keyCons] at hw; exact hw, ?_⟩
+              refine tvrDataFields_cons_boxed hHdPtr ?_ (tvrDataFields_cons_boxed hTlPtr ?_ .nil)
+              · exact boxedValRel_imp
+                  (fun whd' hhd' => by
+                    rw [hHdRep]
+                    exact (keyedTagsPairRel_to_tvr_valOk hDigOk hPairOk hKtLt hKtTag hhd').1)
+                  hhd
+              · exact boxedValRel_imp
+                  (fun wtl' htl' => by rw [hTlRep]; exact (ih hRestLt hRestTag htl').1)
+                  htl
           · cases hCtors
-
-omit [Field F] [DecidableEq F] in
-private theorem extract_valOk_boxed {α : Type} {boxed : Bool} {R : Heap F → α → SourceValue F → Prop}
-    {PProp : Prop} {h : Heap F} {a : α} {v : SourceValue F}
-    (hImp : ∀ w, R h a w → PProp) (hr : BoxedValRel boxed R h a v) : PProp := by
-  cases boxed with
-  | false => exact hImp v hr
-  | true =>
-    obtain ⟨_, inner, _, _, hIn⟩ := hr
-    exact hImp inner hIn
 
 /-- **Input-direction `VerifyParams` bridge (`ParamsRel` → `TVR` + `ValOk`)**. -/
 theorem paramsRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : Features}
@@ -1720,7 +1591,7 @@ theorem paramsRel_to_tvr_valOk {P : Program} {cert : ShapeCert} {feat : Features
           (by simp [arMk]) (by simp [arMk]) ?_,
           .data hdata (keyMk.symm ▸ memMk) hVals⟩
         refine boxedValRel_imp (fun w ⟨w0, w1, w2, w3, w4, w5, w6, hw, h0, h1, h2, h3, h4, h5, h6⟩ => ?_) hr
-        refine ⟨[w0, w1, w2, w3, w4, w5, w6], by rw [nmMk, ← keyMk] at hw; exact hw, ?_⟩
+        refine ⟨[w0, w1, w2, w3, w4, w5, w6], by rw [← nmMk, ← keyMk] at hw; exact hw, ?_⟩
         exact tvrDataFields_cons_boxed hp0
           (boxedValRel_imp (fun _ hb => by rw [hs0Rep]; exact (dataByteListRel_to_tvr_valOk hBytesOk hb).1) h0)
           (tvrDataFields_cons_boxed hp1
@@ -1764,7 +1635,7 @@ theorem paramsAndDigest_to_tvrs_valsOk {P : Program} {cert : ShapeCert}
   have hMapEq : ((fd.params.map Prod.fst).map fun x =>
       repOf P cert (scanFeatures P) ((cert.fn root).var x)) =
       (cert.fn root).params.map (repOf P cert (scanFeatures P)) := by
-    rw [← List.map_map, hVarEq]
+    rw [← hVarEq, List.map_map]; rfl
   rw [hMapEq]
   cases hpList : (cert.fn root).params with
   | nil => rw [hpList] at hParamMatch; cases hParamMatch
@@ -1970,7 +1841,7 @@ private theorem evalExprN_wrapStore_inv {world : World F} {d : Nat}
     {locals : Environment F Nat} {boxed : Bool} {e : Lower.Expr}
     {h h' : Heap F} {r : SourceValue F}
     {α : Type} {a : α} {R : Heap F → α → SourceValue F → Prop}
-    (hMono : ∀ {h₁ h₂ : Heap F} {x v}, Heap.Extends h₁ h₂ → R h₁ x v → R h₂ x v)
+    (hMono : ∀ {h₁ h₂ : Heap F}, Heap.Extends h₁ h₂ → ∀ {x v}, R h₁ x v → R h₂ x v)
     (hInner : ∀ v hm, EvalExprN world d [] locals (qualifyExprF F e) h v hm →
       Heap.Extends h hm ∧ R hm a v)
     (ev : EvalExprN world d [] locals (qualifyExprF F (wrapStore boxed e)) h r h') :
@@ -1990,9 +1861,9 @@ private theorem evalExprN_wrapStore_var_inv {world : World F} {d : Nat}
     {locals : Environment F Nat} {boxed : Bool} {x : String}
     {h h' : Heap F} {r v : SourceValue F}
     {α : Type} {a : α} {R : Heap F → α → SourceValue F → Prop}
-    (hMono : ∀ {h₁ h₂ : Heap F} {y w}, Heap.Extends h₁ h₂ → R h₁ y w → R h₂ y w)
     (hFind : locals.find? (·.1 == x) = some (x, v))
     (hRel : R h a v)
+    (hMono : ∀ {h₁ h₂ : Heap F}, Heap.Extends h₁ h₂ → ∀ {y w}, R h₁ y w → R h₂ y w)
     (ev : EvalExprN world d [] locals (qualifyExprF F (wrapStore boxed (vE x))) h r h') :
     Heap.Extends h h' ∧ BoxedValRel boxed R h' a r :=
   evalExprN_wrapStore_inv hMono (fun _ _ evV => by
@@ -2016,13 +1887,13 @@ theorem checkU32_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.checkU32 hPlain ev
   simp only [checkU32Body, seqE, letE, callE, vE, litE, addE,
     qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-    List.map] at body
+    List.map, List.zip_cons_cons, List.zip_nil_right] at body
   have hqU8 : qualifyName "UInt8::from_fields" = "UInt8::from_fields" := by decide
   rw [hqU8] at body
   obtain ⟨vb0, vb1, vb2, vb3, _, _, _, _, h1, evHint, body1⟩ :=
     evalExprN_let_array8_wild4_inv body
   have hh1 : h1 = h := evalExprN_hint_var_heap evHint
-  subst hh1
+  subst h1
   -- Pair 0: b0, b1
   obtain ⟨_, h2, evC01, body2⟩ := evalExprN_let_wildcard_inv body1
   obtain ⟨_, _, _, _, _, _, e0, e1, hcal01⟩ := evalExprN_call2_inv evC01
@@ -2065,8 +1936,8 @@ theorem checkU32_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨hlX, rfl⟩ := evalExprN_var_inv eXV; simp at hlX
   obtain ⟨hlRet, rfl⟩ := evalExprN_var_inv evRet; simp at hlRet
   refine ⟨rfl, a0 + 256 * (a1 + 256 * (a2 + 256 * a3)), by omega, ?_, ?_⟩
-  · rw [hlX]; push_cast; rfl
-  · rw [← hlRet, hlX]; push_cast; rfl
+  · rw [hlX]; congr 1; push_cast; ring
+  · rw [← hlRet, hlX]; congr 1; push_cast; ring
 
 /-! ### `readDigest` Soundness -/
 
@@ -2082,11 +1953,11 @@ theorem read_digest_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.readDigest hPlain ev
   simp only [readDigestBody, letE, callE, vE,
     qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-    List.map, qualifyName_checkU32] at body
+    List.map, List.zip_cons_cons, List.zip_nil_right, qualifyName_checkU32] at body
   obtain ⟨vw0, vw1, vw2, vw3, vw4, vw5, vw6, vw7, h1, evHint, b0⟩ :=
     evalExprN_let_tuple8_inv body
   have hh1 : h1 = h := evalExprN_hint_tuple2_var_heap evHint
-  subst hh1
+  subst h1
   -- Check u0..u7
   obtain ⟨vu0, h2, ev0, b1⟩ := evalExprN_let_bind_inv b0
   obtain ⟨_, _, _, _, e0, fc0⟩ := evalExprN_call1_inv ev0
@@ -2132,8 +2003,8 @@ theorem read_digest_sound_N {world : World F} (hix : IxVMIOWorld world)
           ("ch", vch), ("i", vi)])
         (qualifyExprF F (wrapStore desc.digest.isPtr
           (.construct (dataName desc.digest.dataId) (some []) desc.digest.mkCtor
-            [vE "u0", vE "u1", vE "u2", vE "u3", vE "u4", vE "u5", vE "u6", vE "u7"]))) h r h' := by
-      simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE] using b8
+            [vE "u0", vE "u1", vE "u2", vE "u3", vE "u4", vE "u5", vE "u6", vE "u7"]))) h r h' :=
+      b8
     refine evalExprN_wrapStore_inv (fun _ hEq => hEq) (fun v hm evC => ?_) b8'
     simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE,
       qualifyName_dataName] at evC
@@ -2178,6 +2049,7 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
     have hPlain : isPlainExpr (qualifyExprF F (readKeyedBytesBody desc)) = true := by
       rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_readKeyedBytesBody desc
     obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.readKeyedBytes hPlain ev
+    simp only [List.zip_cons_cons, List.zip_nil_right] at body
     obtain ⟨vn', hm0, evScrut, hArm⟩ := evalExprN_match_lit_wild_inv body
     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evScrut
     obtain ⟨hlN, rfl⟩ := evalExprN_var_inv evScrut
@@ -2195,7 +2067,7 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
         obtain ⟨vs, hargs, rfl⟩ := evalExprN_construct_inv evC
         cases hargs
         exact ⟨Heap.Extends.refl _, rfl⟩
-      exact ⟨hNil.1, [], fun _ hx => nomatch hx, .nil hNil.2⟩
+      exact ⟨hNil.1, [], fun _ hx => nomatch hx, hNil.2⟩
     · -- `n ≠ 0` arm → read `(k, bs)` and recurse at strictly smaller depth `dTl < d`
       simp only [letE, callE, vE, litE, addE, subE,
         qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
@@ -2212,7 +2084,7 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
       -- 2. `len := hint`
       obtain ⟨vLen, h2, evLen, b2⟩ := evalExprN_let_bind_inv b1
       have hh2 : h2 = h1 := evalExprN_hint_tuple2_var_heap evLen
-      subst hh2
+      subst h2
       -- 3. `s := IxVMIO::read_byte_stream(ch, i, len)`
       obtain ⟨vS, h3, evS, b3⟩ := evalExprN_let_bind_inv b2
       obtain ⟨_, _, _, _, _, _, _, _, eCh2, eI2, eLen, fcS⟩ := evalExprN_call3_inv evS
@@ -2236,13 +2108,13 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
             (qualifyExprF F (wrapStore desc.bytesPair.isPtr
               (.construct (dataName desc.bytesPair.dataId) (some []) desc.bytesPair.mkCtor
                 [wrapStore desc.bytesPair.fstNeedsPtr (vE "k"),
-                 wrapStore desc.bytesPair.sndNeedsPtr (vE "bs")]))) h4 vPair h5 := by
-          simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE] using evPair
+                 wrapStore desc.bytesPair.sndNeedsPtr (vE "bs")]))) h4 vPair h5 :=
+          evPair
         refine evalExprN_wrapStore_inv
           (fun ext' ⟨wk, wbs, hw, hk', hbs'⟩ =>
             ⟨wk, wbs, hw,
-              BoxedValRel.mono (fun e => DigestWordsRel.mono e) ext' hk',
-              BoxedValRel.mono (fun e => DataByteListRel.mono e) ext' hbs'⟩)
+              BoxedValRel.mono ext' hk' (fun e h' => DigestWordsRel.mono e h'),
+              BoxedValRel.mono ext' hbs' (fun e h' => DataByteListRel.mono e h')⟩)
           (fun v hm evC => ?_) evPair'
         simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
           qualifyName_dataName] at evC
@@ -2253,18 +2125,16 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
         rename_i wk h4a wbs
         have hFst : Heap.Extends h4 h4a ∧
             BoxedValRel desc.bytesPair.fstNeedsPtr (DigestWordsRel desc) h4a k wk :=
-          evalExprN_wrapStore_var_inv (fun e => DigestWordsRel.mono e) (by simp)
-            (hkRel.mono (ext13.trans ext34)) (by
-              simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evFst)
+          evalExprN_wrapStore_var_inv (by simp)
+            (hkRel.mono (ext13.trans ext34)) (fun e h' => DigestWordsRel.mono e h') evFst
         have hSnd : Heap.Extends h4a hm ∧
             BoxedValRel desc.bytesPair.sndNeedsPtr
               (DataByteListRel (dataQName desc.bytes.dataId) desc.bytes.nilCtor desc.bytes.consCtor)
               hm bs wbs :=
-          evalExprN_wrapStore_var_inv (fun e => DataByteListRel.mono e) (by simp)
-            (hbsRel.mono hFst.1) (by
-              simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evSnd)
+          evalExprN_wrapStore_var_inv (by simp)
+            (hbsRel.mono hFst.1) (fun e h' => DataByteListRel.mono e h') evSnd
         exact ⟨hFst.1.trans hSnd.1, wk, wbs, rfl,
-          BoxedValRel.mono (fun e => DigestWordsRel.mono e) hSnd.1 hFst.2, hSnd.2⟩
+          BoxedValRel.mono hSnd.1 hFst.2 (fun e h' => DigestWordsRel.mono e h'), hSnd.2⟩
       -- 6. `tl := readKeyedBytes(ch, i + 1, n - 1)`
       obtain ⟨vTl, h6, evTl, b6⟩ := evalExprN_let_bind_inv b5
       obtain ⟨dTl, _, _, _, _, _, _, hlt, eCh3, eAdd, eSub, fcTl⟩ := evalExprN_call3_inv evTl
@@ -2284,8 +2154,8 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
             (qualifyExprF F (wrapStore desc.bytesList.isPtr
               (.construct (dataName desc.bytesList.dataId) (some []) desc.bytesList.consCtor
                 [wrapStore desc.bytesList.headNeedsPtr (vE "pair"),
-                 wrapStore desc.bytesList.tailNeedsPtr (vE "tl")]))) h6 r h' := by
-          simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE] using b6
+                 wrapStore desc.bytesList.tailNeedsPtr (vE "tl")]))) h6 r h' :=
+          b6
         have hBox : Heap.Extends h6 h' ∧
             BoxedValRel desc.bytesList.isPtr
               (fun h'' (_ : Unit) w => ∃ whd wtl,
@@ -2296,8 +2166,8 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
           refine evalExprN_wrapStore_inv
             (fun ext' ⟨whd, wtl, hw, hhd, htl⟩ =>
               ⟨whd, wtl, hw,
-                BoxedValRel.mono (fun e => KeyedBytesPairRel.mono e) ext' hhd,
-                BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' htl⟩)
+                BoxedValRel.mono ext' hhd (fun e h' => KeyedBytesPairRel.mono e h'),
+                BoxedValRel.mono ext' htl (fun e h' => KeyedBytesListRel.mono e h')⟩)
             (fun v hm evC => ?_) b6'
           simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
             qualifyName_dataName] at evC
@@ -2308,17 +2178,15 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
           rename_i whd h6a wtl
           have hHd : Heap.Extends h6 h6a ∧
               BoxedValRel desc.bytesList.headNeedsPtr (KeyedBytesPairRel desc) h6a (k, bs) whd :=
-            evalExprN_wrapStore_var_inv (fun e => KeyedBytesPairRel.mono e) (by simp)
-              (hPair.2.mono ext56) (by
-                simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evHd)
+            evalExprN_wrapStore_var_inv (by simp)
+              (hPair.2.mono ext56) (fun e h' => KeyedBytesPairRel.mono e h') evHd
           have hTl : Heap.Extends h6a hm ∧
               BoxedValRel desc.bytesList.tailNeedsPtr (KeyedBytesListRel desc) hm xs wtl :=
-            evalExprN_wrapStore_var_inv (fun e => KeyedBytesListRel.mono e) (by simp)
-              (hXsRel.mono hHd.1) (by
-                simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evTl')
+            evalExprN_wrapStore_var_inv (by simp)
+              (hXsRel.mono hHd.1) (fun e h' => KeyedBytesListRel.mono e h') evTl'
           exact ⟨hHd.1.trans hTl.1, whd, wtl, rfl,
-            BoxedValRel.mono (fun e => KeyedBytesPairRel.mono e) hTl.1 hHd.2, hTl.2⟩
-        exact ⟨hBox.1, .cons hBox.2⟩
+            BoxedValRel.mono hTl.1 hHd.2 (fun e h' => KeyedBytesPairRel.mono e h'), hTl.2⟩
+        exact ⟨hBox.1, hBox.2⟩
       refine ⟨ext01.trans (ext13.trans (ext34.trans (hPair.1.trans (ext56.trans hCons.1)))),
         (k, bs) :: xs, ?_, hCons.2⟩
       intro x hx
@@ -2359,6 +2227,7 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
     have hPlain : isPlainExpr (qualifyExprF F (readKeyedTagsBody desc)) = true := by
       rw [isPlainExpr_qualifyExprF]; exact isPlainExpr_readKeyedTagsBody desc
     obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.readKeyedTags hPlain ev
+    simp only [List.zip_cons_cons, List.zip_nil_right] at body
     obtain ⟨vn', hm0, evScrut, hArm⟩ := evalExprN_match_lit_wild_inv body
     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evScrut
     obtain ⟨hlN, rfl⟩ := evalExprN_var_inv evScrut
@@ -2376,7 +2245,7 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
         obtain ⟨vs, hargs, rfl⟩ := evalExprN_construct_inv evC
         cases hargs
         exact ⟨Heap.Extends.refl _, rfl⟩
-      exact ⟨hNil.1, [], fun _ hx => nomatch hx, fun _ hx => nomatch hx, .nil hNil.2⟩
+      exact ⟨hNil.1, [], fun _ hx => nomatch hx, fun _ hx => nomatch hx, hNil.2⟩
     · -- `n ≠ 0` arm → read `(k, tag)` and recurse at strictly smaller depth `dTl < d`
       simp only [letE, callE, vE, litE, addE, subE,
         qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
@@ -2392,7 +2261,7 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
       -- 2. `keyArr := hint`
       obtain ⟨vKeyArr, h2, evKeyArr, b2⟩ := evalExprN_let_bind_inv b1
       have hh2 : h2 = h1 := evalExprN_hint_tuple2_var_heap evKeyArr
-      subst hh2
+      subst h2
       -- 3. `tag := IxVMIO::read_tag(ch, keyArr)`
       obtain ⟨vTag, h3, evTag, b3⟩ := evalExprN_let_bind_inv b2
       obtain ⟨_, _, _, _, _, _, eCh2, eKey, fcTag⟩ := evalExprN_call2_inv evTag
@@ -2408,13 +2277,13 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
             (qualifyExprF F (wrapStore desc.tagsPair.isPtr
               (.construct (dataName desc.tagsPair.dataId) (some []) desc.tagsPair.mkCtor
                 [wrapStore desc.tagsPair.fstNeedsPtr (vE "k"),
-                 wrapStore desc.tagsPair.sndNeedsPtr (vE "tag")]))) h1 vPair h4 := by
-          simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE] using evPair
+                 wrapStore desc.tagsPair.sndNeedsPtr (vE "tag")]))) h1 vPair h4 :=
+          evPair
         refine evalExprN_wrapStore_inv
           (fun ext' ⟨wk, wtag, hw, hk', ht'⟩ =>
             ⟨wk, wtag, hw,
-              BoxedValRel.mono (fun e => DigestWordsRel.mono e) ext' hk',
-              BoxedValRel.mono (fun _ hEq => hEq) ext' ht'⟩)
+              BoxedValRel.mono ext' hk' (fun e h' => DigestWordsRel.mono e h'),
+              BoxedValRel.mono ext' ht' (fun _ hEq => hEq)⟩)
           (fun v hm evC => ?_) evPair'
         simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
           qualifyName_dataName] at evC
@@ -2425,14 +2294,12 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
         rename_i wk h1a wtag
         have hFst : Heap.Extends h1 h1a ∧
             BoxedValRel desc.tagsPair.fstNeedsPtr (DigestWordsRel desc) h1a k wk :=
-          evalExprN_wrapStore_var_inv (fun e => DigestWordsRel.mono e) (by simp) hkRel (by
-            simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evFst)
+          evalExprN_wrapStore_var_inv (by simp) hkRel (fun e h' => DigestWordsRel.mono e h') evFst
         have hSnd : Heap.Extends h1a hm ∧
             BoxedValRel desc.tagsPair.sndNeedsPtr (fun _ n w' => w' = .field (n : F)) hm tagVal wtag :=
-          evalExprN_wrapStore_var_inv (fun _ hEq => hEq) (by simp) rfl (by
-            simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evSnd)
+          evalExprN_wrapStore_var_inv (by simp) rfl (fun _ hEq => hEq) evSnd
         exact ⟨hFst.1.trans hSnd.1, wk, wtag, rfl,
-          BoxedValRel.mono (fun e => DigestWordsRel.mono e) hSnd.1 hFst.2, hSnd.2⟩
+          BoxedValRel.mono hSnd.1 hFst.2 (fun e h' => DigestWordsRel.mono e h'), hSnd.2⟩
       -- 5. `tl := readKeyedTags(ch, i + 1, n - 1)`
       obtain ⟨vTl, h5, evTl, b5⟩ := evalExprN_let_bind_inv b4
       obtain ⟨dTl, _, _, _, _, _, _, hlt, eCh3, eAdd, eSub, fcTl⟩ := evalExprN_call3_inv evTl
@@ -2452,8 +2319,8 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
             (qualifyExprF F (wrapStore desc.tagsList.isPtr
               (.construct (dataName desc.tagsList.dataId) (some []) desc.tagsList.consCtor
                 [wrapStore desc.tagsList.headNeedsPtr (vE "pair"),
-                 wrapStore desc.tagsList.tailNeedsPtr (vE "tl")]))) h5 r h' := by
-          simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE] using b5
+                 wrapStore desc.tagsList.tailNeedsPtr (vE "tl")]))) h5 r h' :=
+          b5
         have hBox : Heap.Extends h5 h' ∧
             BoxedValRel desc.tagsList.isPtr
               (fun h'' (_ : Unit) w => ∃ whd wtl,
@@ -2464,8 +2331,8 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
           refine evalExprN_wrapStore_inv
             (fun ext' ⟨whd, wtl, hw, hhd, htl⟩ =>
               ⟨whd, wtl, hw,
-                BoxedValRel.mono (fun e => KeyedTagsPairRel.mono e) ext' hhd,
-                BoxedValRel.mono (fun e => KeyedTagsListRel.mono e) ext' htl⟩)
+                BoxedValRel.mono ext' hhd (fun e h' => KeyedTagsPairRel.mono e h'),
+                BoxedValRel.mono ext' htl (fun e h' => KeyedTagsListRel.mono e h')⟩)
             (fun v hm evC => ?_) b5'
           simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
             qualifyName_dataName] at evC
@@ -2476,17 +2343,15 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
           rename_i whd h5a wtl
           have hHd : Heap.Extends h5 h5a ∧
               BoxedValRel desc.tagsList.headNeedsPtr (KeyedTagsPairRel desc) h5a (k, tagVal) whd :=
-            evalExprN_wrapStore_var_inv (fun e => KeyedTagsPairRel.mono e) (by simp)
-              (hPair.2.mono ext45) (by
-                simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evHd)
+            evalExprN_wrapStore_var_inv (by simp)
+              (hPair.2.mono ext45) (fun e h' => KeyedTagsPairRel.mono e h') evHd
           have hTl : Heap.Extends h5a hm ∧
               BoxedValRel desc.tagsList.tailNeedsPtr (KeyedTagsListRel desc) hm xs wtl :=
-            evalExprN_wrapStore_var_inv (fun e => KeyedTagsListRel.mono e) (by simp)
-              (hXsRel.mono hHd.1) (by
-                simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using evTl')
+            evalExprN_wrapStore_var_inv (by simp)
+              (hXsRel.mono hHd.1) (fun e h' => KeyedTagsListRel.mono e h') evTl'
           exact ⟨hHd.1.trans hTl.1, whd, wtl, rfl,
-            BoxedValRel.mono (fun e => KeyedTagsPairRel.mono e) hTl.1 hHd.2, hTl.2⟩
-        exact ⟨hBox.1, .cons hBox.2⟩
+            BoxedValRel.mono hTl.1 hHd.2 (fun e h' => KeyedTagsPairRel.mono e h'), hTl.2⟩
+        exact ⟨hBox.1, hBox.2⟩
       refine ⟨ext01.trans (hPair.1.trans (ext45.trans hCons.1)), (k, tagVal) :: xs, ?_, ?_, hCons.2⟩
       · intro x hx
         rcases List.mem_cons.mp hx with rfl | htl
@@ -2526,13 +2391,13 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨_, body⟩ := evalFnN_plain_inv hrw.readParams hPlain ev
   simp only [readParamsBody, letE, callE, vE, litE,
     qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-    List.map, qualifyName_streamToDataByteList, qualifyName_readKeyedBytes,
+    List.map, List.zip_nil_right, qualifyName_streamToDataByteList, qualifyName_readKeyedBytes,
     qualifyName_readKeyedTags] at body
   have hqRbs : qualifyName "IxVMIO::read_byte_stream" = "IxVMIO::read_byte_stream" := by decide
   rw [hqRbs] at body
   -- Channel 0: claim
   obtain ⟨vCLen, h1, evCLen, b1⟩ := evalExprN_let_bind_inv body
-  have hh1 : h1 = h := evalExprN_hint_lit_heap evCLen; subst hh1
+  have hh1 : h1 = h := evalExprN_hint_lit_heap evCLen; subst h1
   obtain ⟨vCS, h2, evCS, b2⟩ := evalExprN_let_bind_inv b1
   obtain ⟨_, _, _, _, _, _, _, _, eC0, eC1, eCL, fcCS⟩ := evalExprN_call3_inv evCS
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv eC0
@@ -2548,7 +2413,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
     hrw.streamToBytes hCSRel fcClaim.toEvalFn
   -- Channel 2: consts
   obtain ⟨vN1, h4a, evN1, b4a⟩ := evalExprN_let_bind_inv b3
-  have hh4a : h4a = h3 := evalExprN_hint_lit_heap evN1; subst hh4a
+  have hh4a : h4a = h3 := evalExprN_hint_lit_heap evN1; subst h4a
   obtain ⟨vConsts, h4, evConsts, b4⟩ := evalExprN_let_bind_inv b4a
   obtain ⟨_, _, _, _, _, _, _, _, e1a, e1b, e1c, fcConsts⟩ := evalExprN_call3_inv evConsts
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv e1a
@@ -2557,7 +2422,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨ext34, constsXs, hConstsLt, hConstsRel⟩ := read_keyed_bytes_sound_N hix hrw _ fcConsts
   -- Channel 4: blobs
   obtain ⟨vN2, h5a, evN2, b5a⟩ := evalExprN_let_bind_inv b4
-  have hh5a : h5a = h4 := evalExprN_hint_lit_heap evN2; subst hh5a
+  have hh5a : h5a = h4 := evalExprN_hint_lit_heap evN2; subst h5a
   obtain ⟨vBlobs, h5, evBlobs, b5⟩ := evalExprN_let_bind_inv b5a
   obtain ⟨_, _, _, _, _, _, _, _, e2a, e2b, e2c, fcBlobs⟩ := evalExprN_call3_inv evBlobs
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv e2a
@@ -2566,7 +2431,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨ext45, blobsXs, hBlobsLt, hBlobsRel⟩ := read_keyed_bytes_sound_N hix hrw _ fcBlobs
   -- Channel 6: roles
   obtain ⟨vN3, h6a, evN3, b6a⟩ := evalExprN_let_bind_inv b5
-  have hh6a : h6a = h5 := evalExprN_hint_lit_heap evN3; subst hh6a
+  have hh6a : h6a = h5 := evalExprN_hint_lit_heap evN3; subst h6a
   obtain ⟨vRoles, h6, evRoles, b6⟩ := evalExprN_let_bind_inv b6a
   obtain ⟨_, _, _, _, _, _, _, _, e3a, e3b, e3c, fcRoles⟩ := evalExprN_call3_inv evRoles
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv e3a
@@ -2575,7 +2440,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨ext56, rolesXs, hRolesLt, hRolesRel⟩ := read_keyed_bytes_sound_N hix hrw _ fcRoles
   -- Channel 1: trees
   obtain ⟨vN4, h7a, evN4, b7a⟩ := evalExprN_let_bind_inv b6
-  have hh7a : h7a = h6 := evalExprN_hint_lit_heap evN4; subst hh7a
+  have hh7a : h7a = h6 := evalExprN_hint_lit_heap evN4; subst h7a
   obtain ⟨vTrees, h7, evTrees, b7⟩ := evalExprN_let_bind_inv b7a
   obtain ⟨_, _, _, _, _, _, _, _, e4a, e4b, e4c, fcTrees⟩ := evalExprN_call3_inv evTrees
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv e4a
@@ -2584,7 +2449,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨ext67, treesXs, hTreesLt, hTreesRel⟩ := read_keyed_bytes_sound_N hix hrw _ fcTrees
   -- Channel 3: hints
   obtain ⟨vN5, h8a, evN5, b8a⟩ := evalExprN_let_bind_inv b7
-  have hh8a : h8a = h7 := evalExprN_hint_lit_heap evN5; subst hh8a
+  have hh8a : h8a = h7 := evalExprN_hint_lit_heap evN5; subst h8a
   obtain ⟨vHints, h8, evHints, b8⟩ := evalExprN_let_bind_inv b8a
   obtain ⟨_, _, _, _, _, _, _, _, e5a, e5b, e5c, fcHints⟩ := evalExprN_call3_inv evHints
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv e5a
@@ -2593,7 +2458,7 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨ext78, hintsXs, hHintsLt, hHintsTag, hHintsRel⟩ := read_keyed_tags_sound_N hix hrw _ fcHints
   -- Channel 7: advice
   obtain ⟨vN6, h9a, evN6, b9a⟩ := evalExprN_let_bind_inv b8
-  have hh9a : h9a = h8 := evalExprN_hint_lit_heap evN6; subst hh9a
+  have hh9a : h9a = h8 := evalExprN_hint_lit_heap evN6; subst h9a
   obtain ⟨vAdvice, h9, evAdvice, b9⟩ := evalExprN_let_bind_inv b9a
   obtain ⟨_, _, _, _, _, _, _, _, e6a, e6b, e6c, fcAdvice⟩ := evalExprN_call3_inv evAdvice
   obtain ⟨_, rfl⟩ := evalExprN_literal_inv e6a
@@ -2623,18 +2488,18 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
              wrapStore desc.params.rolesNeedsPtr (vE "fRoles"),
              wrapStore desc.params.treesNeedsPtr (vE "fTrees"),
              wrapStore desc.params.hintsNeedsPtr (vE "fHints"),
-             wrapStore desc.params.adviceNeedsPtr (vE "fAdvice")]))) h9 r h' := by
-      simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, vE] using b9
+             wrapStore desc.params.adviceNeedsPtr (vE "fAdvice")]))) h9 r h' :=
+      b9
     refine evalExprN_wrapStore_inv
       (fun ext' ⟨w0, w1, w2, w3, w4, w5, w6, hw, r0, r1, r2, r3, r4, r5, r6⟩ =>
         ⟨w0, w1, w2, w3, w4, w5, w6, hw,
-          BoxedValRel.mono (fun e => DataByteListRel.mono e) ext' r0,
-          BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' r1,
-          BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' r2,
-          BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' r3,
-          BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' r4,
-          BoxedValRel.mono (fun e => KeyedTagsListRel.mono e) ext' r5,
-          BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ext' r6⟩)
+          BoxedValRel.mono ext' r0 (fun e h' => DataByteListRel.mono e h'),
+          BoxedValRel.mono ext' r1 (fun e h' => KeyedBytesListRel.mono e h'),
+          BoxedValRel.mono ext' r2 (fun e h' => KeyedBytesListRel.mono e h'),
+          BoxedValRel.mono ext' r3 (fun e h' => KeyedBytesListRel.mono e h'),
+          BoxedValRel.mono ext' r4 (fun e h' => KeyedBytesListRel.mono e h'),
+          BoxedValRel.mono ext' r5 (fun e h' => KeyedTagsListRel.mono e h'),
+          BoxedValRel.mono ext' r6 (fun e h' => KeyedBytesListRel.mono e h')⟩)
       (fun v hm evC => ?_) b9'
     simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
       qualifyName_dataName] at evC
@@ -2648,20 +2513,20 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
     cases t5 with | cons e6 t6 =>
     cases t6
     rename_i w0 ha0 w1 ha1 w2 ha2 w3 ha3 w4 ha4 w5 ha5 w6
-    have r0 := evalExprN_wrapStore_var_inv (fun e => DataByteListRel.mono e) (by simp)
-      (hClaimRel.mono ext39) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e0)
-    have r1 := evalExprN_wrapStore_var_inv (fun e => KeyedBytesListRel.mono e) (by simp)
-      (hConstsRel.mono (ext49.trans r0.1)) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e1)
-    have r2 := evalExprN_wrapStore_var_inv (fun e => KeyedBytesListRel.mono e) (by simp)
-      (hBlobsRel.mono (ext59.trans (r0.1.trans r1.1))) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e2)
-    have r3 := evalExprN_wrapStore_var_inv (fun e => KeyedBytesListRel.mono e) (by simp)
-      (hRolesRel.mono (ext69.trans (r0.1.trans (r1.1.trans r2.1)))) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e3)
-    have r4 := evalExprN_wrapStore_var_inv (fun e => KeyedBytesListRel.mono e) (by simp)
-      (hTreesRel.mono (ext79.trans (r0.1.trans (r1.1.trans (r2.1.trans r3.1))))) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e4)
-    have r5 := evalExprN_wrapStore_var_inv (fun e => KeyedTagsListRel.mono e) (by simp)
-      (hHintsRel.mono (ext89.trans (r0.1.trans (r1.1.trans (r2.1.trans (r3.1.trans r4.1)))))) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e5)
-    have r6 := evalExprN_wrapStore_var_inv (fun e => KeyedBytesListRel.mono e) (by simp)
-      (hAdviceRel.mono (r0.1.trans (r1.1.trans (r2.1.trans (r3.1.trans (r4.1.trans r5.1)))))) (by simpa only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, vE] using e6)
+    have r0 := evalExprN_wrapStore_var_inv (by simp)
+      (hClaimRel.mono ext39) (fun e h' => DataByteListRel.mono e h') e0
+    have r1 := evalExprN_wrapStore_var_inv (by simp)
+      (hConstsRel.mono (ext49.trans r0.1)) (fun e h' => KeyedBytesListRel.mono e h') e1
+    have r2 := evalExprN_wrapStore_var_inv (by simp)
+      (hBlobsRel.mono (ext59.trans (r0.1.trans r1.1))) (fun e h' => KeyedBytesListRel.mono e h') e2
+    have r3 := evalExprN_wrapStore_var_inv (by simp)
+      (hRolesRel.mono (ext69.trans (r0.1.trans (r1.1.trans r2.1)))) (fun e h' => KeyedBytesListRel.mono e h') e3
+    have r4 := evalExprN_wrapStore_var_inv (by simp)
+      (hTreesRel.mono (ext79.trans (r0.1.trans (r1.1.trans (r2.1.trans r3.1))))) (fun e h' => KeyedBytesListRel.mono e h') e4
+    have r5 := evalExprN_wrapStore_var_inv (by simp)
+      (hHintsRel.mono (ext89.trans (r0.1.trans (r1.1.trans (r2.1.trans (r3.1.trans r4.1)))))) (fun e h' => KeyedTagsListRel.mono e h') e5
+    have r6 := evalExprN_wrapStore_var_inv (by simp)
+      (hAdviceRel.mono (r0.1.trans (r1.1.trans (r2.1.trans (r3.1.trans (r4.1.trans r5.1)))))) (fun e h' => KeyedBytesListRel.mono e h') e6
     have ex56 := r6.1
     have ex46 := r5.1.trans ex56
     have ex36 := r4.1.trans ex46
@@ -2669,12 +2534,12 @@ theorem read_params_sound_N {world : World F} (hix : IxVMIOWorld world)
     have ex16 := r2.1.trans ex26
     have ex06 := r1.1.trans ex16
     exact ⟨r0.1.trans ex06, w0, w1, w2, w3, w4, w5, w6, rfl,
-      BoxedValRel.mono (fun e => DataByteListRel.mono e) ex06 r0.2,
-      BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ex16 r1.2,
-      BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ex26 r2.2,
-      BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ex36 r3.2,
-      BoxedValRel.mono (fun e => KeyedBytesListRel.mono e) ex46 r4.2,
-      BoxedValRel.mono (fun e => KeyedTagsListRel.mono e) ex56 r5.2,
+      BoxedValRel.mono ex06 r0.2 (fun e h' => DataByteListRel.mono e h'),
+      BoxedValRel.mono ex16 r1.2 (fun e h' => KeyedBytesListRel.mono e h'),
+      BoxedValRel.mono ex26 r2.2 (fun e h' => KeyedBytesListRel.mono e h'),
+      BoxedValRel.mono ex36 r3.2 (fun e h' => KeyedBytesListRel.mono e h'),
+      BoxedValRel.mono ex46 r4.2 (fun e h' => KeyedBytesListRel.mono e h'),
+      BoxedValRel.mono ex56 r5.2 (fun e h' => KeyedTagsListRel.mono e h'),
       r6.2⟩
   exact ⟨ext02.trans (ext23.trans (ext39.trans hP.1)), p,
     ⟨hConstsLt, hBlobsLt, hRolesLt, hTreesLt, hHintsLt, hAdviceLt⟩, hHintsTag, hP.2⟩
@@ -2716,61 +2581,61 @@ theorem paramsEntry_eval_root_N {world : World F} (hix : IxVMIOWorld world)
   obtain ⟨hLen, body⟩ := evalFnN_plain_inv hentry hPlain ev
   simp only [paramsEntryParamNames, List.length_map, List.length_cons, List.length_nil] at hLen
   rcases ds with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, _ | ⟨x4, _ | ⟨x5, _ | ⟨x6, _ | ⟨x7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
-  · cases hLen
-  · cases hLen
-  · cases hLen
-  · cases hLen
-  · cases hLen
-  · cases hLen
-  · cases hLen
-  · cases hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
+  · simp at hLen
   · simp only [paramsEntryBody, paramsEntryParamNames, letE, seqE, callE, vE, litE,
       qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
-      List.map, List.zip, qualifyName_readParams, qualifyName_checkU32, qualifyName_funName,
-      Nat.cast_one] at body
+      List.map, List.zip_cons_cons, List.zip_nil_right, qualifyName_readParams,
+      qualifyName_checkU32, qualifyName_funName, Nat.cast_one] at body
     -- 1. `p := readParams()`
     obtain ⟨vp, h1, evP, b0⟩ := evalExprN_let_bind_inv body
     obtain ⟨_, _, fcP⟩ := evalExprN_call0_inv evP
     obtain ⟨_, p, hKeys, hHints, hPRel⟩ := read_params_sound_N hix hrw fcP
     -- 2. `u0..u7 := checkU32(d0..d7)`
     obtain ⟨vu0, _, ev0, b1⟩ := evalExprN_let_bind_inv b0
-    obtain ⟨_, _, _, _, e0, fc0⟩ := evalExprN_call1_inv ev0
-    obtain ⟨hl0, rfl⟩ := evalExprN_var_inv e0; simp at hl0; subst hl0
+    obtain ⟨_, vArg0, _, _, e0, fc0⟩ := evalExprN_call1_inv ev0
+    obtain ⟨hl0, rfl⟩ := evalExprN_var_inv e0; simp at hl0; subst vArg0
     obtain ⟨rfl, n0, hn0, hx0, rfl⟩ := checkU32_sound_N hix hrw fc0
     injection hx0 with hx0; subst hx0
     obtain ⟨vu1, _, ev1, b2⟩ := evalExprN_let_bind_inv b1
-    obtain ⟨_, _, _, _, e1, fc1⟩ := evalExprN_call1_inv ev1
-    obtain ⟨hl1, rfl⟩ := evalExprN_var_inv e1; simp at hl1; subst hl1
+    obtain ⟨_, vArg1, _, _, e1, fc1⟩ := evalExprN_call1_inv ev1
+    obtain ⟨hl1, rfl⟩ := evalExprN_var_inv e1; simp at hl1; subst vArg1
     obtain ⟨rfl, n1, hn1, hx1, rfl⟩ := checkU32_sound_N hix hrw fc1
     injection hx1 with hx1; subst hx1
     obtain ⟨vu2, _, ev2, b3⟩ := evalExprN_let_bind_inv b2
-    obtain ⟨_, _, _, _, e2, fc2⟩ := evalExprN_call1_inv ev2
-    obtain ⟨hl2, rfl⟩ := evalExprN_var_inv e2; simp at hl2; subst hl2
+    obtain ⟨_, vArg2, _, _, e2, fc2⟩ := evalExprN_call1_inv ev2
+    obtain ⟨hl2, rfl⟩ := evalExprN_var_inv e2; simp at hl2; subst vArg2
     obtain ⟨rfl, n2, hn2, hx2, rfl⟩ := checkU32_sound_N hix hrw fc2
     injection hx2 with hx2; subst hx2
     obtain ⟨vu3, _, ev3, b4⟩ := evalExprN_let_bind_inv b3
-    obtain ⟨_, _, _, _, e3, fc3⟩ := evalExprN_call1_inv ev3
-    obtain ⟨hl3, rfl⟩ := evalExprN_var_inv e3; simp at hl3; subst hl3
+    obtain ⟨_, vArg3, _, _, e3, fc3⟩ := evalExprN_call1_inv ev3
+    obtain ⟨hl3, rfl⟩ := evalExprN_var_inv e3; simp at hl3; subst vArg3
     obtain ⟨rfl, n3, hn3, hx3, rfl⟩ := checkU32_sound_N hix hrw fc3
     injection hx3 with hx3; subst hx3
     obtain ⟨vu4, _, ev4, b5⟩ := evalExprN_let_bind_inv b4
-    obtain ⟨_, _, _, _, e4, fc4⟩ := evalExprN_call1_inv ev4
-    obtain ⟨hl4, rfl⟩ := evalExprN_var_inv e4; simp at hl4; subst hl4
+    obtain ⟨_, vArg4, _, _, e4, fc4⟩ := evalExprN_call1_inv ev4
+    obtain ⟨hl4, rfl⟩ := evalExprN_var_inv e4; simp at hl4; subst vArg4
     obtain ⟨rfl, n4, hn4, hx4, rfl⟩ := checkU32_sound_N hix hrw fc4
     injection hx4 with hx4; subst hx4
     obtain ⟨vu5, _, ev5, b6⟩ := evalExprN_let_bind_inv b5
-    obtain ⟨_, _, _, _, e5, fc5⟩ := evalExprN_call1_inv ev5
-    obtain ⟨hl5, rfl⟩ := evalExprN_var_inv e5; simp at hl5; subst hl5
+    obtain ⟨_, vArg5, _, _, e5, fc5⟩ := evalExprN_call1_inv ev5
+    obtain ⟨hl5, rfl⟩ := evalExprN_var_inv e5; simp at hl5; subst vArg5
     obtain ⟨rfl, n5, hn5, hx5, rfl⟩ := checkU32_sound_N hix hrw fc5
     injection hx5 with hx5; subst hx5
     obtain ⟨vu6, _, ev6, b7⟩ := evalExprN_let_bind_inv b6
-    obtain ⟨_, _, _, _, e6, fc6⟩ := evalExprN_call1_inv ev6
-    obtain ⟨hl6, rfl⟩ := evalExprN_var_inv e6; simp at hl6; subst hl6
+    obtain ⟨_, vArg6, _, _, e6, fc6⟩ := evalExprN_call1_inv ev6
+    obtain ⟨hl6, rfl⟩ := evalExprN_var_inv e6; simp at hl6; subst vArg6
     obtain ⟨rfl, n6, hn6, hx6, rfl⟩ := checkU32_sound_N hix hrw fc6
     injection hx6 with hx6; subst hx6
     obtain ⟨vu7, _, ev7, b8⟩ := evalExprN_let_bind_inv b7
-    obtain ⟨_, _, _, _, e7, fc7⟩ := evalExprN_call1_inv ev7
-    obtain ⟨hl7, rfl⟩ := evalExprN_var_inv e7; simp at hl7; subst hl7
+    obtain ⟨_, vArg7, _, _, e7, fc7⟩ := evalExprN_call1_inv ev7
+    obtain ⟨hl7, rfl⟩ := evalExprN_var_inv e7; simp at hl7; subst vArg7
     obtain ⟨rfl, n7, hn7, hx7, rfl⟩ := checkU32_sound_N hix hrw fc7
     injection hx7 with hx7; subst hx7
     -- 3. `r := f<root>(p, u0..u7)`
@@ -2797,8 +2662,9 @@ theorem paramsEntry_eval_root_N {world : World F} (hix : IxVMIOWorld world)
                                w4 := n4, w5 := n5, w6 := n6, w7 := n7 }
     exact ⟨p, dig, vp, h1, dRoot, hlt, rfl, ⟨hn0, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩,
       hKeys, hHints, hPRel, fcRoot⟩
-  · cases hLen
+  · simp at hLen
 
+omit [DecidableEq F] in
 private theorem tvr_fieldNat_eq_one {P : Program} {cert : ShapeCert} {feat : Features}
     {h : Heap F} (fc : FieldCompatible64 F) {retR : Rep} {v : Fir.Val}
     (hfn : retR.isFieldNat = true)
