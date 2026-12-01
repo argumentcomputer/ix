@@ -24,12 +24,17 @@ use serde_json::Value;
 /// over the pinned multi-stark). Without any shared slot this is the pinned
 /// multi-stark's `System::new` (`new_without_preprocessed` unless `retain`),
 /// which gives the same system and transcript as the fork does for it.
-pub fn system_with_slots<SC: crate::kzg::config::BindSystemKeyDigest>(
+pub fn system_with_slots<
+  SC: crate::kzg::config::BindSystemKeyDigest + 'static,
+>(
   config: SC,
   inputs: Vec<CircuitInputs<Val<SC>>>,
   shared: &[Option<usize>],
   retain: bool,
-) -> Result<(System<SC>, ProverKey<SC>), String> {
+) -> Result<(System<SC>, ProverKey<SC>), String>
+where
+  multi_stark::config::PcsData<SC>: 'static,
+{
   let (mut system, pk) = if shared.iter().any(Option::is_some) {
     #[cfg(feature = "shared-fixed")]
     {
