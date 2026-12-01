@@ -1392,61 +1392,123 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
-      let pre_eager_bytes = reservation.bytes();
-      let t_demand = Instant::now();
-      let (eager_res, _) = self.systems[0].program().executor().execute(
-        &bound_eager.hints,
-        &bound_eager.entry,
-        bound_eager.args.clone(),
-        reservation,
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+        self.systems[0].program().executor().is_native(),
       );
-      let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-      let eager_record = match eager_res {
-        Ok(rec) => rec,
-        Err(error) => {
+      if use_fast_demand {
+        let pre_demand_bytes = reservation.bytes();
+        let t_demand = Instant::now();
+        let demand_res = bound_eager.hints.execute_demand_reserved(
+          &bound_eager.entry,
+          bound_eager.args.clone(),
+          locator.demand_plan(),
+          reservation,
+        );
+        let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        let demand_record = match demand_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let demand_exec_bytes =
+              reservation.bytes().saturating_sub(pre_demand_bytes);
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(demand_exec_bytes.saturating_add(charged));
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => {
+                PrepareFailure::Other(format!("execution failed: {error}"))
+              },
+            });
+          },
+        };
+        if !demand_record.output.is_empty() {
+          let demand_exec_bytes =
+            reservation.bytes().saturating_sub(pre_demand_bytes);
           let charged = bound_eager.charged;
+          drop(demand_record);
           drop(bound_eager);
           drop(advice);
-          reservation.release(charged);
-          return Err(match error.resource {
-            Some(budget) => resource(budget),
-            None => PrepareFailure::Other(format!("execution failed: {error}")),
-          });
-        },
-      };
-      if !eager_record.output.is_empty() {
-        let charged = bound_eager.charged;
-        drop(eager_record);
-        drop(bound_eager);
-        drop(advice);
-        reservation.release(charged);
-        return Err("verifier returned a value".into());
-      }
-      let roles = crate::lazy_assumed::RoleMaps::extract(env);
-      let extracted = locator.extract_needed_assumed(
-        program.field(),
-        env,
-        &roles,
-        owned,
-        &eager_record,
-      );
-      if extracted.installed_count > 0
-        && extracted.needed.len().saturating_mul(100)
-          < extracted.installed_count.saturating_mul(95)
-      {
+          reservation.release(demand_exec_bytes.saturating_add(charged));
+          return Err("verifier returned a value".into());
+        }
+        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let extracted = locator.extract_needed_assumed_demand(
+          program.field(),
+          env,
+          &roles,
+          owned,
+          &demand_record,
+        );
+        drop(demand_record);
+        let demand_exec_bytes =
+          reservation.bytes().saturating_sub(pre_demand_bytes);
+        reservation.release(demand_exec_bytes);
+
+        if crate::lazy_assumed::verify_fast_demand_enabled() {
+          let pre_verify_bytes = reservation.bytes();
+          let (eager_res, _) = self.systems[0].program().executor().execute(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            reservation,
+          );
+          let eager_record = match eager_res {
+            Ok(rec) => rec,
+            Err(error) => {
+              let verify_bytes =
+                reservation.bytes().saturating_sub(pre_verify_bytes);
+              let charged = bound_eager.charged;
+              drop(bound_eager);
+              drop(advice);
+              reservation.release(verify_bytes.saturating_add(charged));
+              return Err(match error.resource {
+                Some(budget) => resource(budget),
+                None => PrepareFailure::Other(format!(
+                  "IX_VERIFY_FAST_DEMAND eager pass failed: {error}"
+                )),
+              });
+            },
+          };
+          let eager_extracted = locator.extract_needed_assumed(
+            program.field(),
+            env,
+            &roles,
+            owned,
+            &eager_record,
+          );
+          drop(eager_record);
+          let verify_bytes =
+            reservation.bytes().saturating_sub(pre_verify_bytes);
+          reservation.release(verify_bytes);
+          if let Err(err) = crate::lazy_assumed::verify_demand_parity(
+            &extracted,
+            &eager_extracted,
+          ) {
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(charged);
+            return Err(PrepareFailure::Other(err));
+          }
+        }
+
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
         let closed_count = extracted.needed.len();
-        drop(eager_record);
-        let eager_exec_bytes =
-          reservation.bytes().saturating_sub(pre_eager_bytes);
+        let use_lazy = installed_count > 0
+          && closed_count.saturating_mul(100)
+            < installed_count.saturating_mul(95);
         let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
         drop(bound_eager);
-        reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+        reservation.release(eager_meta);
+
+        // Pass 2 ALWAYS runs full sound execution (never reusing the untrusted
+        // Pass-1 DemandExecution for proving).
         let bound_lean = bind_advice(
           program,
           self.systems[0].program().prepared_advice(),
-          Some(Arc::new(extracted.needed)),
+          use_lazy.then(|| Arc::new(extracted.needed)),
           Kind::Ixvm,
           IXVM_ENTRY.to_owned(),
           &args,
@@ -1467,8 +1529,9 @@ impl Backend for Formal {
         let total_exec_ms = demand_exec_ms + lean_exec_ms;
         match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
+            let mode = if use_lazy { "fast-demand" } else { "fast-demand->eager" };
             eprintln!(
-              "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+              "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
             );
             let lean_args = bound_lean.args.clone();
             let charged = bound_lean.charged;
@@ -1500,18 +1563,129 @@ impl Backend for Formal {
           },
         }
       } else {
-        eprintln!(
-          "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
-          extracted.demanded_raw,
-          extracted.installed_count,
-          extracted.needed.len(),
+        let pre_eager_bytes = reservation.bytes();
+        let t_demand = Instant::now();
+        let (eager_res, _) = self.systems[0].program().executor().execute(
+          &bound_eager.hints,
+          &bound_eager.entry,
+          bound_eager.args.clone(),
+          reservation,
         );
-        let eager_args = bound_eager.args.clone();
-        let charged = bound_eager.charged;
-        drop(bound_eager);
-        drop(advice);
-        reservation.release(charged);
-        (eager_args, eager_record)
+        let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        let eager_record = match eager_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(charged);
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => {
+                PrepareFailure::Other(format!("execution failed: {error}"))
+              },
+            });
+          },
+        };
+        if !eager_record.output.is_empty() {
+          let charged = bound_eager.charged;
+          drop(eager_record);
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(charged);
+          return Err("verifier returned a value".into());
+        }
+        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let extracted = locator.extract_needed_assumed(
+          program.field(),
+          env,
+          &roles,
+          owned,
+          &eager_record,
+        );
+        if extracted.installed_count > 0
+          && extracted.needed.len().saturating_mul(100)
+            < extracted.installed_count.saturating_mul(95)
+        {
+          let demanded_raw = extracted.demanded_raw;
+          let installed_count = extracted.installed_count;
+          let closed_count = extracted.needed.len();
+          drop(eager_record);
+          let eager_exec_bytes =
+            reservation.bytes().saturating_sub(pre_eager_bytes);
+          let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+          drop(bound_eager);
+          reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+          let bound_lean = bind_advice(
+            program,
+            self.systems[0].program().prepared_advice(),
+            Some(Arc::new(extracted.needed)),
+            Kind::Ixvm,
+            IXVM_ENTRY.to_owned(),
+            &args,
+            &advice,
+            reservation,
+            report,
+          )
+          .map_err(prep_failure)?;
+          drop(advice);
+          let t_lean = Instant::now();
+          let (lean_res, _) = self.systems[0].program().executor().execute(
+            &bound_lean.hints,
+            &bound_lean.entry,
+            bound_lean.args.clone(),
+            reservation,
+          );
+          let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+          let total_exec_ms = demand_exec_ms + lean_exec_ms;
+          match lean_res {
+            Ok(lean_rec) if lean_rec.output.is_empty() => {
+              eprintln!(
+                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+              );
+              let lean_args = bound_lean.args.clone();
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              reservation.release(charged);
+              (lean_args, lean_rec)
+            },
+            Err(error) if error.resource.is_some() => {
+              let budget = error.resource.expect("checked");
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              reservation.release(charged);
+              return Err(resource(budget));
+            },
+            other => {
+              let msg = match other {
+                Ok(rec) => {
+                  drop(rec);
+                  "verifier returned a value".to_owned()
+                },
+                Err(e) => e.to_string(),
+              };
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              reservation.release(charged);
+              return Err(PrepareFailure::Other(format!(
+                "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+              )));
+            },
+          }
+        } else {
+          eprintln!(
+            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+            extracted.demanded_raw,
+            extracted.installed_count,
+            extracted.needed.len(),
+          );
+          let eager_args = bound_eager.args.clone();
+          let charged = bound_eager.charged;
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(charged);
+          (eager_args, eager_record)
+        }
       }
     };
     let prepared = self.prepare_host(

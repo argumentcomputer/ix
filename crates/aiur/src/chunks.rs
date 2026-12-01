@@ -195,6 +195,16 @@ impl<T: Copy> Chunks<T> {
     }
   }
 
+  /// Free every allocated chunk and any pending prefetch, releasing their
+  /// exact charged bytes back to `budget`.
+  pub(crate) fn clear_and_release(&mut self, budget: &Budget) {
+    let bytes = self.capacity_bytes();
+    self.next = None;
+    self.chunks = Vec::new();
+    self.len = 0;
+    budget.release(bytes);
+  }
+
   /// Append one row of `stride` values into room made by [`Self::reserve`].
   #[inline]
   pub(crate) fn push(&mut self, values: &[T]) {

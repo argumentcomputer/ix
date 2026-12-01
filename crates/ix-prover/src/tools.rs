@@ -299,6 +299,129 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+        program.executor().is_native(),
+      );
+      if use_fast_demand {
+        let t_demand = Instant::now();
+        let demand_rec = bound_eager
+          .hints
+          .execute_demand(
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            locator.demand_plan(),
+          )
+          .map_err(|e| format!("fast demand execution failed: {e}"))?;
+        let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        if !demand_rec.output.is_empty() {
+          // Never hand a DemandExecution to callers expecting a sound Execution:
+          // run the sound eager execution directly to return its exact record.
+          drop(demand_rec);
+          let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+          bound_eager
+            .report
+            .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+          return Ok(ExecutedRequest {
+            entry: bound_eager.entry,
+            args: bound_eager.args,
+            report: bound_eager.report,
+            record: eager_rec,
+            ran: eager_ran,
+          });
+        }
+        let roles = crate::lazy_assumed::RoleMaps::extract(env.env());
+        let extracted = locator.extract_needed_assumed_demand(
+          program.checked().field(),
+          env.env(),
+          &roles,
+          &owned,
+          &demand_rec,
+        );
+        drop(demand_rec);
+        if crate::lazy_assumed::verify_fast_demand_enabled() {
+          let (eager_rec, _) = run(program, &bound_eager)?;
+          let eager_extracted = locator.extract_needed_assumed(
+            program.checked().field(),
+            env.env(),
+            &roles,
+            &owned,
+            &eager_rec,
+          );
+          drop(eager_rec);
+          crate::lazy_assumed::verify_demand_parity(
+            &extracted,
+            &eager_extracted,
+          )?;
+        }
+        let demanded_raw = extracted.demanded_raw;
+        let installed_count = extracted.installed_count;
+        let closed_count = extracted.needed.len();
+        let use_lazy = installed_count > 0
+          && closed_count.saturating_mul(100)
+            < installed_count.saturating_mul(95);
+        drop(bound_eager);
+
+        // Pass 2 ALWAYS runs full sound execution.
+        let mut bound_lean = bind_advice(
+          program.checked(),
+          program.prepared_advice(),
+          use_lazy.then(|| Arc::new(extracted.needed)),
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report,
+        )
+        .map_err(bind_error)?;
+        let t_lean = Instant::now();
+        let lean_res = run(program, &bound_lean);
+        let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+        let total_exec_ms = demand_exec_ms + lean_exec_ms;
+        match lean_res {
+          Ok((lean_rec, lean_ran)) if lean_rec.output.is_empty() => {
+            let mode =
+              if use_lazy { "fast-demand" } else { "fast-demand->eager" };
+            eprintln!(
+              "[ix-prover] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+            );
+            bound_lean
+              .report
+              .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+            bound_lean
+              .report
+              .insert("ch8_lean_exec_ms".into(), json!(lean_exec_ms));
+            bound_lean
+              .report
+              .insert("ch8_total_exec_ms".into(), json!(total_exec_ms));
+            bound_lean
+              .report
+              .insert("ch8_demanded_raw".into(), json!(demanded_raw));
+            bound_lean
+              .report
+              .insert("ch8_installed_count".into(), json!(installed_count));
+            bound_lean
+              .report
+              .insert("ch8_closed_count".into(), json!(closed_count));
+            return Ok(ExecutedRequest {
+              entry: bound_lean.entry,
+              args: bound_lean.args,
+              report: bound_lean.report,
+              record: lean_rec,
+              ran: lean_ran,
+            });
+          },
+          other => {
+            let msg = match other {
+              Ok(_) => "claim verifier returned a value".to_owned(),
+              Err(e) => e,
+            };
+            return Err(format!(
+              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+            ));
+          },
+        }
+      }
       let t_demand = Instant::now();
       let (eager_rec, eager_ran) = run(program, &bound_eager)?;
       let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;

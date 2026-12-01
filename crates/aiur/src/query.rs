@@ -13,11 +13,33 @@ use std::sync::Arc;
 
 // Arity belongs to the table. Hash field elements rather than their raw memory
 // so equal field values always share a key, even with redundant representations.
-#[inline]
+#[inline(always)]
 pub(crate) fn hash_words<F: Hash>(words: &[F]) -> u64 {
   let mut hash = rustc_hash::FxHasher::default();
-  for word in words {
-    word.hash(&mut hash);
+  match words {
+    [w0] => {
+      w0.hash(&mut hash);
+    },
+    [w0, w1] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+    },
+    [w0, w1, w2] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+    },
+    [w0, w1, w2, w3] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+      w3.hash(&mut hash);
+    },
+    _ => {
+      for word in words {
+        word.hash(&mut hash);
+      }
+    },
   }
   hash.finish()
 }
@@ -756,6 +778,24 @@ impl<B: FieldBackend> QueryTable<B> {
     self.meta.drop_prefetched(&self.budget);
   }
 
+  /// Drop all recorded rows and indexes for a non-static table, releasing its
+  /// exact charged storage back to `self.budget`. Used only by untrusted
+  /// demand-extraction passes when evicting low-hit-rate non-locator tables.
+  pub(crate) fn clear_storage(&mut self) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert!(self.refs.is_none());
+    self.packed.clear_and_release(&self.budget);
+    self.wide.clear_and_release(&self.budget);
+    self.meta.clear_and_release(&self.budget);
+    let dense_bytes =
+      self.dense_index.capacity().saturating_mul(size_of::<u32>());
+    self.dense_index = Vec::new();
+    self.budget.release(dense_bytes);
+    let index_bytes = std::mem::take(&mut self.index_bytes);
+    self.index = RowIndex::default();
+    self.budget.release(index_bytes);
+  }
+
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
     let payload = self.packed.payload_bytes() + self.wide.payload_bytes();
     let vectors = self.packed.capacity_bytes()
@@ -1193,5 +1233,33 @@ mod tests {
     table.meta.row_mut(first)[0] = u32::MAX;
     assert_eq!(table.bump(first), None);
     assert_eq!(table.count(first), u64::from(u32::MAX));
+  }
+
+  #[test]
+  fn clear_storage_releases_exact_budget_and_allows_reuse() {
+    use crate::budget::{Budget, RecordPool};
+    let pool = RecordPool::new(1 << 24, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut table =
+      QueryTable::new(1, &[true, false], PrimeField::new(97).unwrap());
+    table.budget = Budget(Some(reservation.clone()));
+    for i in 0..2048u64 {
+      let args = [i];
+      let row = table.start(&args, 1, table.lookup(&args).0).unwrap();
+      table.finish(row, &[i % 97]).unwrap();
+    }
+    assert!(reservation.bytes() > 0);
+    assert_eq!(table.len(), 2048);
+    table.clear_storage();
+    assert_eq!(table.len(), 0);
+    assert_eq!(reservation.bytes(), 0);
+    assert_eq!(table.lookup(&[42]).1, None);
+    // Table remains usable if written again.
+    let row = table.start(&[42], 1, table.lookup(&[42]).0).unwrap();
+    table.finish(row, &[7]).unwrap();
+    assert_eq!(table.lookup(&[42]).1, Some(0));
+    assert_eq!(*table.output(0).output, [7]);
+    table.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
   }
 }
