@@ -44,20 +44,20 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// Sentinel `Frame::query` value for non-memoized calls in demand mode.
-const NO_MEMO_QUERY: usize = usize::MAX;
+pub(crate) const NO_MEMO_QUERY: usize = usize::MAX;
 
 /// Hard frame-stack depth cap guarding non-memoized calls against malformed
 /// cyclic programs.
-const MAX_DEMAND_FRAME_DEPTH: usize = 1 << 20;
+pub(crate) const MAX_DEMAND_FRAME_DEPTH: usize = 1 << 20;
 
 /// Minimum recorded rows before a non-reaching table is evaluated for
 /// low-hit-rate eviction.
-const ADAPTIVE_EVICT_ROWS: usize = 2048;
+pub(crate) const ADAPTIVE_EVICT_ROWS: usize = 2048;
 
 /// Inverse hit-rate threshold (`hits * 32 < rows`, i.e. `< 3.125%` cache hits)
 /// below which a non-reaching table is evicted and switched to non-memoized
 /// execution.
-const ADAPTIVE_EVICT_INV_RATE: u64 = 32;
+pub(crate) const ADAPTIVE_EVICT_INV_RATE: u64 = 32;
 
 /// Exclusive upper bound (`2^56`) for checked 7-byte field scalars.
 const U56_LIMIT: u64 = 1u64 << 56;
@@ -106,7 +106,7 @@ pub struct DemandExecution<B: FieldBackend = PrimeField> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum DemandIntercept {
+pub(crate) enum DemandIntercept {
   // BLAKE3
   Blake3Compress,
   Blake3HashBlocks {
@@ -299,7 +299,7 @@ enum DemandIntercept {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum CallPolicy {
+pub(crate) enum CallPolicy {
   Intercept(DemandIntercept),
   NoMemo,
   MemoRetained,
@@ -311,7 +311,7 @@ enum CallPolicy {
 /// [`CheckedProgram`] and reuse across every shard).
 #[derive(Clone, Debug)]
 pub struct DemandPlan {
-  policies: Vec<CallPolicy>,
+  pub(crate) policies: Vec<CallPolicy>,
   io_read_hint_sites: Vec<(usize, usize)>,
 }
 
@@ -1080,7 +1080,7 @@ impl DemandPlan {
       .count()
   }
 
-  fn resolve_io_read_arenas<F>(
+  pub(crate) fn resolve_io_read_arenas<F>(
     &self,
     sites: &[Vec<Option<HintSite<F>>>],
   ) -> Option<Arc<dyn DeviceArenas>> {
@@ -1226,7 +1226,7 @@ fn encode_digest_words<B: FieldBackend>(
   }
 }
 
-struct DemandScratch<E> {
+pub(crate) struct DemandScratch<E> {
   stream_digest_cache: FxHashMap<u64, [u8; 32]>,
   stream_arena_spans: FxHashMap<u64, (usize, usize, usize)>,
   stream_nil_ptr: Option<u64>,
@@ -1234,11 +1234,15 @@ struct DemandScratch<E> {
   addr_bucket: Option<usize>,
   scratch_bytes: Vec<u8>,
   io_key_buf: [E; 33],
-  intercept_out: [E; 32],
+  pub(crate) intercept_out: [E; 32],
 }
 
 impl<E: Copy> DemandScratch<E> {
-  fn new(zero: E, stream_bucket: Option<usize>, addr_bucket: Option<usize>) -> Self {
+  pub(crate) fn new(
+    zero: E,
+    stream_bucket: Option<usize>,
+    addr_bucket: Option<usize>,
+  ) -> Self {
     Self {
       stream_digest_cache: FxHashMap::default(),
       stream_arena_spans: FxHashMap::default(),
@@ -1252,7 +1256,7 @@ impl<E: Copy> DemandScratch<E> {
   }
 }
 
-enum InterceptOutcome {
+pub(crate) enum InterceptOutcome {
   Handled(usize),
   Fallback,
 }
@@ -1702,7 +1706,7 @@ fn stream_digest<B: FieldBackend>(
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn try_intercept<B: FieldBackend>(
+pub(crate) fn try_intercept<B: FieldBackend>(
   intercept: DemandIntercept,
   args: &[B::Element],
   memory: &mut Memory<B::Element>,

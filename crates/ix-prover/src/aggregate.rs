@@ -1585,12 +1585,14 @@ impl Backend for Formal {
       if use_fast_demand {
         let pre_demand_bytes = reservation.bytes();
         let t_demand = Instant::now();
-        let demand_res = bound_eager.hints.execute_demand_reserved(
-          &bound_eager.entry,
-          bound_eager.args.clone(),
-          locator.demand_plan(),
-          reservation,
-        );
+        let (demand_res, demand_exec_name) =
+          self.systems[0].program().executor().execute_demand(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            locator.demand_plan(),
+            reservation,
+          );
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
         let demand_record = match demand_res {
           Ok(rec) => rec,
@@ -1627,10 +1629,21 @@ impl Backend for Formal {
           owned,
           &demand_record,
         );
+        let demand_stats = (
+          demand_record.stats.intercept_hits,
+          demand_record.stats.intercept_fallbacks,
+          demand_record.stats.evicted_tables,
+        );
         drop(demand_record);
         let demand_exec_bytes =
           reservation.bytes().saturating_sub(pre_demand_bytes);
         reservation.release(demand_exec_bytes);
+        if crate::lazy_assumed::demand_stats_enabled() {
+          eprintln!(
+            "[lanes] demand stats ({demand_exec_name}): intercept_hits={}, intercept_fallbacks={}, evicted_tables={}, demand_bytes={demand_exec_bytes}",
+            demand_stats.0, demand_stats.1, demand_stats.2,
+          );
+        }
 
         if crate::lazy_assumed::verify_fast_demand_enabled() {
           let pre_verify_bytes = reservation.bytes();
@@ -1706,19 +1719,20 @@ impl Backend for Formal {
         .map_err(prep_failure)?;
         drop(advice);
         let t_lean = Instant::now();
-        let (lean_res, _) = self.systems[0].program().executor().execute(
-          &bound_lean.hints,
-          &bound_lean.entry,
-          bound_lean.args.clone(),
-          reservation,
-        );
+        let (lean_res, lean_exec_name) =
+          self.systems[0].program().executor().execute(
+            &bound_lean.hints,
+            &bound_lean.entry,
+            bound_lean.args.clone(),
+            reservation,
+          );
         let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
         let total_exec_ms = demand_exec_ms + lean_exec_ms;
         match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
             let mode = if use_lazy { "fast-demand" } else { "fast-demand->eager" };
             eprintln!(
-              "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+              "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (pass1={demand_exec_ms:.1}ms/{demand_exec_name}/{demand_exec_bytes}B, pass2={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
             );
             let lean_args = bound_lean.args.clone();
             let charged = bound_lean.charged;

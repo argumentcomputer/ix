@@ -15,9 +15,14 @@
 //! and may differ between processes. Plans therefore name ROM operations by
 //! function and PC, and the runtime resolves their type at execution time.
 use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
+use crate::execute::demand::{
+  ADAPTIVE_EVICT_INV_RATE, ADAPTIVE_EVICT_ROWS, CallPolicy, DemandExecution,
+  DemandPlan, DemandScratch, DemandStats, InterceptOutcome,
+  MAX_DEMAND_FRAME_DEPTH, NO_MEMO_QUERY, try_intercept,
+};
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
-use crate::hints::{DirectReadArenas, HintSite, PreparedHints};
+use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
 use crate::query::HitError;
@@ -978,6 +983,27 @@ impl<const ROWS: usize> Tally<ROWS> {
 #[derive(Clone, Copy, Debug)]
 pub struct Failed;
 
+/// Sentinel query row returned by [`Runtime::begin`] / [`Runtime::begin_or_read`]
+/// for non-memoized frames in untrusted demand mode.
+const NO_MEMO_ROW: usize = NO_MEMO_QUERY;
+
+/// Sentinel query row returned by [`Runtime::begin`] (`M > 8`) when a native
+/// demand intercept handled the call and wrote its result into
+/// `demand.scratch.intercept_out`. The generated caller immediately reads it
+/// via [`Runtime::read_output`] before any other runtime call.
+const INTERCEPT_ROW: usize = usize::MAX - 1;
+
+struct NativeDemand<'a, B: FieldBackend<Word = u64>> {
+  policies: Vec<CallPolicy>,
+  hits: Vec<u32>,
+  active: Vec<u32>,
+  arenas: Option<&'a [ArenaData<'a>]>,
+  scratch: DemandScratch<B::Element>,
+  stats: DemandStats,
+  profile: bool,
+  depth: usize,
+}
+
 /// The execution state generated code operates on. Hot entry points are
 /// small; everything else is out of line, because generated bodies are
 /// straight-line code whose size, not instruction count, limits their speed.
@@ -1007,6 +1033,10 @@ pub struct Runtime<'a, B: FieldBackend<Word = u64>> {
   pending: crate::refs::Pending,
   /// The counters [`Self::tally`] handed out, by callable index.
   tallies: Vec<Option<TallyStore>>,
+  /// Present only during untrusted Pass-1 demand execution
+  /// ([`NativeExecutor::execute_demand`]). Always `None` on full proving
+  /// executions.
+  demand: Option<Box<NativeDemand<'a, B>>>,
 }
 
 impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
@@ -1082,6 +1112,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     function: usize,
     args: &[B::Element; N],
   ) -> Result<Begin, Failed> {
+    if self.demand.is_some() {
+      return self.begin_demand::<N, M>(caller, pc, function, args);
+    }
     enum Step {
       Cached(usize, u64),
       Started(usize),
@@ -1153,6 +1186,11 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     args: &[B::Element; N],
     output: &mut [B::Element; M],
   ) -> Result<Option<usize>, Failed> {
+    if self.demand.is_some() {
+      return self.begin_or_read_demand::<N, M>(
+        caller, pc, function, args, output,
+      );
+    }
     enum Step {
       Cached(usize, u64),
       Started(usize),
@@ -1336,7 +1374,496 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     row: usize,
     output: &mut [B::Element],
   ) {
+    if row == INTERCEPT_ROW
+      && let Some(demand) = self.demand.as_deref()
+    {
+      output.copy_from_slice(&demand.scratch.intercept_out[..output.len()]);
+      return;
+    }
     self.record.queries.tables[function].read_output(row, output);
+  }
+
+  fn begin_demand<const N: usize, const M: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+  ) -> Result<Begin, Failed> {
+    enum Step {
+      Cached(usize),
+      Started(usize),
+      Pending,
+      Overflow,
+      DepthExceeded,
+      StorageErr(crate::budget::StorageError),
+      InterceptErr(ExecutionError),
+    }
+    let step = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      match demand.policies[function] {
+        CallPolicy::Intercept(ic) => match try_intercept(
+          ic,
+          args,
+          &mut self.record.memory,
+          self.program.field,
+          self.sites,
+          demand.arenas,
+          &mut demand.scratch,
+          self.program,
+          caller,
+          pc,
+        ) {
+          Ok(InterceptOutcome::Handled(out_len)) => {
+            debug_assert_eq!(out_len, M);
+            demand.stats.intercept_hits += 1;
+            Step::Cached(INTERCEPT_ROW)
+          },
+          Ok(InterceptOutcome::Fallback) => {
+            demand.stats.intercept_fallbacks += 1;
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
+          },
+          Err(err) => Step::InterceptErr(err),
+        },
+        CallPolicy::NoMemo => {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            demand.depth += 1;
+            if demand.profile {
+              demand.stats.fn_calls[function] += 1;
+            }
+            Step::Started(NO_MEMO_ROW)
+          }
+        },
+        CallPolicy::MemoRetained => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if table.count(row) == 0 {
+              Step::Pending
+            } else if table.bump(row).is_none() {
+              Step::Overflow
+            } else {
+              Step::Cached(row)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoKeep => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              Step::Cached(row)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoAdaptive => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              demand.hits[function] = demand.hits[function].saturating_add(1);
+              Step::Cached(row)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+      }
+    };
+    match step {
+      Step::Cached(row) => Ok(Begin::Cached(row)),
+      Step::Started(row) => Ok(Begin::Started(row)),
+      Step::Pending => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::Overflow => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::DepthExceeded => {
+        Err(self.fail(caller, pc, "demand frame depth limit exceeded"))
+      },
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+      Step::InterceptErr(err) => Err(self.raise(err)),
+    }
+  }
+
+  fn begin_or_read_demand<const N: usize, const M: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+  ) -> Result<Option<usize>, Failed> {
+    enum Step {
+      Cached,
+      Started(usize),
+      Pending,
+      Overflow,
+      DepthExceeded,
+      StorageErr(crate::budget::StorageError),
+      InterceptErr(ExecutionError),
+    }
+    let step = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      match demand.policies[function] {
+        CallPolicy::Intercept(ic) => match try_intercept(
+          ic,
+          args,
+          &mut self.record.memory,
+          self.program.field,
+          self.sites,
+          demand.arenas,
+          &mut demand.scratch,
+          self.program,
+          caller,
+          pc,
+        ) {
+          Ok(InterceptOutcome::Handled(out_len)) => {
+            debug_assert_eq!(out_len, M);
+            demand.stats.intercept_hits += 1;
+            output.copy_from_slice(&demand.scratch.intercept_out[..M]);
+            Step::Cached
+          },
+          Ok(InterceptOutcome::Fallback) => {
+            demand.stats.intercept_fallbacks += 1;
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
+          },
+          Err(err) => Step::InterceptErr(err),
+        },
+        CallPolicy::NoMemo => {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            demand.depth += 1;
+            if demand.profile {
+              demand.stats.fn_calls[function] += 1;
+            }
+            Step::Started(NO_MEMO_ROW)
+          }
+        },
+        CallPolicy::MemoRetained => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if table.count(row) == 0 {
+              Step::Pending
+            } else if table.bump(row).is_none() {
+              Step::Overflow
+            } else {
+              table.read_output_fixed(row, output);
+              Step::Cached
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoKeep => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              table.read_output_fixed(row, output);
+              Step::Cached
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoAdaptive => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              demand.hits[function] = demand.hits[function].saturating_add(1);
+              table.read_output_fixed(row, output);
+              Step::Cached
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+      }
+    };
+    match step {
+      Step::Cached => Ok(None),
+      Step::Started(row) => Ok(Some(row)),
+      Step::Pending => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::Overflow => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::DepthExceeded => {
+        Err(self.fail(caller, pc, "demand frame depth limit exceeded"))
+      },
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+      Step::InterceptErr(err) => Err(self.raise(err)),
+    }
+  }
+
+  fn begin_demand_root(
+    &mut self,
+    root: usize,
+    args: &[B::Element],
+    outputs: usize,
+    output: &mut Vec<B::Element>,
+  ) -> Result<Option<usize>, Failed> {
+    enum Step {
+      Handled,
+      Started(usize),
+      StorageErr(crate::budget::StorageError),
+      InterceptErr(ExecutionError),
+    }
+    let step = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      match demand.policies[root] {
+        CallPolicy::Intercept(ic) => match try_intercept(
+          ic,
+          args,
+          &mut self.record.memory,
+          self.program.field,
+          self.sites,
+          demand.arenas,
+          &mut demand.scratch,
+          self.program,
+          root,
+          0,
+        ) {
+          Ok(InterceptOutcome::Handled(len)) => {
+            demand.stats.intercept_hits += 1;
+            output.clear();
+            output.extend_from_slice(&demand.scratch.intercept_out[..len]);
+            Step::Handled
+          },
+          Ok(InterceptOutcome::Fallback) => {
+            demand.stats.intercept_fallbacks += 1;
+            demand.depth += 1;
+            if demand.profile {
+              demand.stats.fn_calls[root] += 1;
+            }
+            Step::Started(NO_MEMO_ROW)
+          },
+          Err(err) => Step::InterceptErr(err),
+        },
+        CallPolicy::NoMemo => {
+          demand.depth += 1;
+          if demand.profile {
+            demand.stats.fn_calls[root] += 1;
+          }
+          Step::Started(NO_MEMO_ROW)
+        },
+        CallPolicy::MemoRetained => {
+          let table = &mut self.record.queries.tables[root];
+          debug_assert_eq!(table.widths(), (args.len(), outputs));
+          let (hash, _) = table.lookup(args);
+          match table.start(args, outputs, hash) {
+            Ok(row) => {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[root] += 1;
+              }
+              Step::Started(row)
+            },
+            Err(e) => Step::StorageErr(e),
+          }
+        },
+        CallPolicy::MemoKeep | CallPolicy::MemoAdaptive => {
+          let table = &mut self.record.queries.tables[root];
+          debug_assert_eq!(table.widths(), (args.len(), outputs));
+          let (hash, _) = table.lookup(args);
+          match table.start(args, outputs, hash) {
+            Ok(row) => {
+              demand.active[root] = demand.active[root].saturating_add(1);
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[root] += 1;
+              }
+              Step::Started(row)
+            },
+            Err(e) => Step::StorageErr(e),
+          }
+        },
+      }
+    };
+    match step {
+      Step::Handled => Ok(None),
+      Step::Started(row) => Ok(Some(row)),
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(root, 0, e))
+      },
+      Step::InterceptErr(err) => Err(self.raise(err)),
+    }
+  }
+
+  fn finish_demand(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element],
+  ) -> Result<(), Failed> {
+    let err = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      demand.depth = demand.depth.saturating_sub(1);
+      if row == NO_MEMO_ROW {
+        return Ok(());
+      }
+      let table = &mut self.record.queries.tables[function];
+      match table.finish(row, output) {
+        Ok(()) => {
+          match demand.policies[function] {
+            CallPolicy::MemoKeep => {
+              demand.active[function] -= 1;
+            },
+            CallPolicy::MemoAdaptive => {
+              demand.active[function] -= 1;
+              if demand.active[function] == 0
+                && table.len() >= ADAPTIVE_EVICT_ROWS
+                && u64::from(demand.hits[function])
+                  .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
+                  < table.len() as u64
+              {
+                demand.policies[function] = CallPolicy::NoMemo;
+                table.clear_storage();
+                demand.stats.evicted_tables += 1;
+              }
+            },
+            CallPolicy::Intercept(_)
+            | CallPolicy::NoMemo
+            | CallPolicy::MemoRetained => {},
+          }
+          None
+        },
+        Err(e) => Some(e),
+      }
+    };
+    match err {
+      None => Ok(()),
+      Some(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Some(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(function, pc, e))
+      },
+    }
   }
 
   /// Validate and record the result of `function`'s pending `row`, returned
@@ -1361,6 +1888,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pc: usize,
     output: &[B::Element],
   ) -> Result<(), Failed> {
+    if self.demand.is_some() {
+      return self.finish_demand(function, row, pc, output);
+    }
     let layout = &self.program.outputs[function];
     if layout.has_shape_checks()
       && let Err(e) = layout.validate_registers(output, self.program.field)
@@ -1448,7 +1978,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   pub unsafe fn tally<const ROWS: usize>(&mut self, map: usize) -> Tally<ROWS> {
     let store = match self.tallies.get(map) {
       Some(Some(store)) => store,
-      _ => self.new_tally(map),
+      _ => self.new_tally(map, ROWS),
     };
     assert_eq!(store.rows, ROWS, "fixed-table row count mismatch");
     Tally { narrow: store.narrow, wraps: store.wraps }
@@ -1456,13 +1986,17 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
 
   #[cold]
   #[inline(never)]
-  fn new_tally(&mut self, map: usize) -> &TallyStore {
-    let rows = self.record.queries.tables[map]
-      .static_map
-      .as_ref()
-      .expect("a tallied callable is a fixed table")
-      .counts
-      .len();
+  fn new_tally(&mut self, map: usize, expected_rows: usize) -> &TallyStore {
+    let rows = if self.demand.is_some() {
+      expected_rows
+    } else {
+      self.record.queries.tables[map]
+        .static_map
+        .as_ref()
+        .expect("a tallied callable is a fixed table")
+        .counts
+        .len()
+    };
     if self.tallies.len() <= map {
       self.tallies.resize_with(map + 1, || None);
     }
@@ -1830,6 +2364,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pc: usize,
     values: &[B::Element; N],
   ) -> Result<B::Element, Failed> {
+    if self.demand.is_some() {
+      return self.store_demand::<N>(function, pc, values);
+    }
     let program = self.program;
     let memory_type = program.steps[function][pc].memory_type;
     let layout = &program.memory_types[memory_type].1;
@@ -1870,6 +2407,42 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(program.field.from_u64(address))
   }
 
+  fn store_demand<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    values: &[B::Element; N],
+  ) -> Result<B::Element, Failed> {
+    let program = self.program;
+    let memory_type = program.steps[function][pc].memory_type;
+    let address = match self.record.memory.intern_demand(
+      memory_type,
+      values,
+      program.field.modulus(),
+    ) {
+      Ok(address) => address,
+      Err(crate::memory::InternBumpError::Storage(
+        crate::budget::StorageError::Resource(e),
+      )) => {
+        return Err(self.raise(e.into()));
+      },
+      Err(crate::memory::InternBumpError::Storage(
+        crate::budget::StorageError::Invalid(e),
+      )) => {
+        return Err(self.fail(function, pc, e));
+      },
+      Err(crate::memory::InternBumpError::MultiplicityOverflow) => {
+        return Err(self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        }));
+      },
+    };
+    Ok(program.field.from_u64(address))
+  }
+
   /// Load the ROM cell at `pointer` with the type of `function`/`pc`.
   #[inline(never)]
   pub fn load<const N: usize>(
@@ -1879,6 +2452,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pointer: B::Element,
     output: &mut [B::Element; N],
   ) -> Result<(), Failed> {
+    if self.demand.is_some() {
+      return self.load_demand::<N>(function, pc, pointer, output);
+    }
     let program = self.program;
     let memory_type = program.steps[function][pc].memory_type;
     let Ok(address) = usize::try_from(program.field.to_u64(pointer)) else {
@@ -1900,6 +2476,36 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     output.copy_from_slice(words);
     self.note(function, pc, address)?;
+    Ok(())
+  }
+
+  fn load_demand<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    pointer: B::Element,
+    output: &mut [B::Element; N],
+  ) -> Result<(), Failed> {
+    let program = self.program;
+    let memory_type = program.steps[function][pc].memory_type;
+    let Ok(address) = usize::try_from(program.field.to_u64(pointer)) else {
+      return Err(self.fail(function, pc, "ROM address overflow"));
+    };
+    let words = match self.record.memory.load_demand(memory_type, address) {
+      Ok(words) => words,
+      Err(crate::memory::LoadError::Dangling) => {
+        return Err(self.fail(function, pc, "dangling pointer"));
+      },
+      Err(crate::memory::LoadError::MultiplicityOverflow) => {
+        return Err(self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        }));
+      },
+    };
+    output.copy_from_slice(words);
     Ok(())
   }
 
@@ -1986,6 +2592,31 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     self.execute_inner(entry, &args, Some(reservation))
   }
 
+  /// Execute in untrusted Pass-1 demand mode (native primitive intercepts,
+  /// adaptive eviction, read-only ROM loads, zero proving metadata), returning
+  /// a [`DemandExecution`] that cannot be passed to STARK proving.
+  #[allow(clippy::needless_pass_by_value)]
+  pub fn execute_demand(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    self.execute_demand_inner(entry, &args, plan, None)
+  }
+
+  /// Like [`Self::execute_demand`], charging live storage to `reservation`.
+  #[allow(clippy::needless_pass_by_value)]
+  pub fn execute_demand_reserved(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+    reservation: &crate::budget::RecordReservation,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    self.execute_demand_inner(entry, &args, plan, Some(reservation))
+  }
+
   fn execute_inner(
     &self,
     entry: &str,
@@ -2002,6 +2633,31 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
           instruction: 0,
           resource: None,
           message: format!("cannot start the native execution thread: {e}"),
+        })?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+  }
+
+  fn execute_demand_inner(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    plan: &DemandPlan,
+    reservation: Option<&crate::budget::RecordReservation>,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    std::thread::scope(|scope| {
+      std::thread::Builder::new()
+        .name("aiur-native-demand".into())
+        .stack_size(NATIVE_STACK)
+        .spawn_scoped(scope, || self.run_demand(entry, args, plan, reservation))
+        .map_err(|e| ExecutionError {
+          function: "<native>".into(),
+          instruction: 0,
+          resource: None,
+          message: format!(
+            "cannot start the native demand execution thread: {e}"
+          ),
         })?
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -2042,6 +2698,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
@@ -2084,6 +2741,130 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       rt.record.queries.compact_refs()?;
     }
     Ok(rt.record)
+  }
+
+  fn run_demand(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    plan: &DemandPlan,
+    reservation: Option<&crate::budget::RecordReservation>,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    let hints = self.hints;
+    let program = hints.program;
+    let error = |message| ExecutionError {
+      function: entry.into(),
+      instruction: 0,
+      resource: None,
+      message,
+    };
+    let selected = program.entry(entry).map_err(error)?;
+    let root = selected.function;
+    program.inputs[root].validate(args, program.field).map_err(error)?;
+
+    let mut queries = crate::query::QueryMap::from_templates(
+      &program.query_templates,
+      program.field,
+    );
+    queries.reserve_with(reservation);
+    queries.bind_maps_uncounted(&hints.maps);
+
+    let mut memory =
+      crate::memory::Memory::from_layout_demand(program.memory_layout.clone());
+    memory.budget = queries.budget.clone();
+    let stream_bucket = memory.bucket_for_width(3);
+    let addr_bucket = memory.bucket_for_width(32);
+
+    let num_functions = program.program.functions.len();
+    let device_arenas = plan.resolve_io_read_arenas(&hints.bindings.sites);
+    let arena_views = device_arenas.as_ref().map(|a| a.arenas());
+    let profile = matches!(
+      std::env::var("IX_DEMAND_PROFILE").ok().as_deref(),
+      Some("1" | "true" | "TRUE")
+    );
+    let stats = DemandStats {
+      intercept_hits: 0,
+      intercept_fallbacks: 0,
+      evicted_tables: 0,
+      fn_steps: Vec::new(),
+      fn_calls: if profile { vec![0; num_functions] } else { Vec::new() },
+    };
+
+    let top = stack_address();
+    let limit = stacker::remaining_stack()
+      .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
+    STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
+
+    let mut rt = Runtime {
+      program,
+      sites: &hints.bindings.sites,
+      direct_hints: self.direct_hints,
+      io_arenas: self.direct_io_arenas.as_ref(),
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: Some(Box::new(NativeDemand {
+        policies: plan.policies.clone(),
+        hits: vec![0; num_functions],
+        active: vec![0; num_functions],
+        arenas: arena_views.as_deref(),
+        scratch: DemandScratch::new(
+          program.field.zero(),
+          stream_bucket,
+          addr_bucket,
+        ),
+        stats,
+        profile,
+        depth: 0,
+      })),
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+    let mut output = vec![];
+    if root >= num_functions {
+      output.resize(program.outputs[root].width(), program.field.zero());
+      let record = rt.record.queries.tables[root].static_map.as_mut().unwrap();
+      record.call(args, &mut output).map_err(|e| ExecutionError {
+        function: "<entry>".into(),
+        instruction: 0,
+        resource: None,
+        message: e,
+      })?;
+    } else {
+      let outputs = program.outputs[root].width();
+      match rt.begin_demand_root(root, args, outputs, &mut output) {
+        Ok(None) => {},
+        Ok(Some(row)) => {
+          if K::run(&mut rt, root, row, args, &mut output).is_err() {
+            return Err(rt.take_failure());
+          }
+        },
+        Err(Failed) => return Err(rt.take_failure()),
+      }
+    }
+    let demand = rt.demand.take().expect("demand mode");
+    let mut queries = rt.record.queries;
+    let mut memory = rt.record.memory;
+    queries.drop_prefetched();
+    memory.drop_prefetched();
+    Ok(DemandExecution {
+      output,
+      queries,
+      memory,
+      instructions: rt.record.instructions,
+      stats: demand.stats,
+    })
   }
 }
 
@@ -2505,6 +3286,7 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
@@ -3135,6 +3917,7 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
@@ -3199,5 +3982,217 @@ mod tests {
     }
     assert_eq!(recurse(16), 16);
     assert!(stack_bytes() > 0);
+  }
+
+  #[test]
+  fn native_demand_runtime_intercepts_eviction_and_rom() {
+    use Instruction as I;
+
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let word8 = Type::Tuple { items: vec![Type::Field; 8] };
+    let add_out = Type::Tuple { items: vec![Type::Field; 9] };
+    let prog = Program {
+      version: 2,
+      modulus: 0xffff_ffff_0000_0001,
+      functions: vec![
+        // fn 0: MemoRetained
+        Function {
+          name: "retained".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+        // fn 1: MemoKeep (calls fn 0)
+        Function {
+          name: "keeper".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            I::Call { function: 0, args: vec![0], dest: vec![1] },
+            I::Ret { value: vec![1] },
+          ],
+        },
+        // fn 2: MemoAdaptive (does not reach retained)
+        Function {
+          name: "adaptive".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+        // fn 3: Intercept M=1 (<= 8 -> begin_or_read)
+        Function {
+          name: "UInt32::less_than_fields".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+        // fn 4: Intercept M=9 (> 8 -> begin + read_output INTERCEPT_ROW)
+        Function {
+          name: "UInt64::add".into(),
+          params: vec![word8.clone(), word8],
+          result: add_out,
+          registers: 16,
+          code: vec![I::Ret { value: (0..9).collect() }],
+        },
+        // fn 5: ROM store + load
+        Function {
+          name: "rom_rw".into(),
+          params: vec![Type::Field, Type::Field],
+          result: pair.clone(),
+          registers: 5,
+          code: vec![
+            I::Store { r#type: pair.clone(), value: vec![0, 1], dest: 2 },
+            I::Load { r#type: pair, pointer: 2, dest: vec![3, 4] },
+            I::Ret { value: vec![3, 4] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "keeper".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    let checked = prog.check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let plan = DemandPlan::prepare(&checked, &[0]);
+    assert_eq!(plan.intercept_count(), 2);
+
+    let hints = checked.prepare_hints(&[]).unwrap();
+    let mut queries = crate::query::QueryMap::from_templates(
+      &checked.query_templates,
+      field,
+    );
+    queries.bind_maps_uncounted(&hints.maps);
+    let memory =
+      crate::memory::Memory::from_layout_demand(checked.memory_layout.clone());
+    let num_fns = checked.program.functions.len();
+    let mut rt = Runtime {
+      program: &checked,
+      sites: &hints.bindings.sites,
+      direct_hints: 0,
+      io_arenas: None,
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: Some(Box::new(NativeDemand {
+        policies: plan.policies.clone(),
+        hits: vec![0; num_fns],
+        active: vec![0; num_fns],
+        arenas: None,
+        scratch: DemandScratch::new(field.zero(), None, None),
+        stats: DemandStats::default(),
+        profile: false,
+        depth: 0,
+      })),
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+
+    // 1. M <= 8 intercept via begin_or_read: 10 < 20 -> 1, 20 < 10 -> 0.
+    let mut out1 = [field.zero(); 1];
+    assert_eq!(
+      rt.begin_or_read::<2, 1>(1, 0, 3, &[f(10), f(20)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(1)]);
+    assert_eq!(
+      rt.begin_or_read::<2, 1>(1, 0, 3, &[f(20), f(10)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(0)]);
+
+    // 2. M > 8 intercept via begin + read_output (INTERCEPT_ROW): u64::MAX + 1 = (0, carry=1).
+    let mut add_args = [field.zero(); 16];
+    for slot in &mut add_args[..8] {
+      *slot = f(0xff);
+    }
+    add_args[8] = f(1);
+    let Begin::Cached(row) = rt.begin::<16, 9>(1, 0, 4, &add_args).unwrap()
+    else {
+      panic!("expected UInt64::add intercept hit");
+    };
+    assert_eq!(row, INTERCEPT_ROW);
+    let mut out9 = [field.zero(); 9];
+    rt.read_output(4, row, &mut out9);
+    assert_eq!(out9[..8], [f(0); 8]);
+    assert_eq!(out9[8], f(1));
+
+    // 3. Intercept fallback (non-byte arg) starts a NoMemo row and finishes cleanly.
+    add_args[0] = f(300);
+    let Begin::Started(fb_row) = rt.begin::<16, 9>(1, 0, 4, &add_args).unwrap()
+    else {
+      panic!("expected UInt64::add fallback");
+    };
+    assert_eq!(fb_row, NO_MEMO_ROW);
+    rt.finish::<9>(4, fb_row, 0, &[f(0); 9]).unwrap();
+    assert_eq!(rt.demand.as_deref().unwrap().stats.intercept_hits, 3);
+    assert_eq!(rt.demand.as_deref().unwrap().stats.intercept_fallbacks, 1);
+
+    // 4. MemoRetained keeps exact multiplicities; MemoKeep hits are read-only.
+    let r0 =
+      rt.begin_or_read::<1, 1>(1, 0, 0, &[f(7)], &mut out1).unwrap().unwrap();
+    rt.finish::<1>(0, r0, 0, &[f(70)]).unwrap();
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 0, &[f(7)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(70)]);
+    assert_eq!(rt.record.queries.tables[0].count(r0), 2);
+
+    let k0 =
+      rt.begin_or_read::<1, 1>(1, 0, 1, &[f(9)], &mut out1).unwrap().unwrap();
+    rt.finish::<1>(1, k0, 0, &[f(90)]).unwrap();
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 1, &[f(9)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(90)]);
+    assert_eq!(rt.record.queries.tables[1].count(k0), 1);
+
+    // 5. MemoAdaptive evicts at ADAPTIVE_EVICT_ROWS unique calls with 0 hits.
+    for i in 0..ADAPTIVE_EVICT_ROWS {
+      let row = rt
+        .begin_or_read::<1, 1>(1, 0, 2, &[f(i as u64)], &mut out1)
+        .unwrap()
+        .unwrap();
+      rt.finish::<1>(2, row, 0, &[f(i as u64)]).unwrap();
+    }
+    assert_eq!(rt.demand.as_deref().unwrap().stats.evicted_tables, 1);
+    assert_eq!(rt.record.queries.tables[2].len(), 0);
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 2, &[f(99_999)], &mut out1).unwrap(),
+      Some(NO_MEMO_ROW)
+    );
+    rt.finish::<1>(2, NO_MEMO_ROW, 0, &[f(99_999)]).unwrap();
+
+    // 6. Demand ROM store + prefetch_load + load (track_meta == false).
+    let ptr = rt.store::<2>(5, 0, &[f(11), f(22)]).unwrap();
+    rt.prefetch_load(5, 1, ptr);
+    let mut loaded = [field.zero(); 2];
+    rt.load::<2>(5, 1, ptr, &mut loaded).unwrap();
+    assert_eq!(loaded, [f(11), f(22)]);
+    assert!(rt.load::<2>(5, 1, f(99), &mut loaded).is_err());
+    assert!(rt.take_failure().message.contains("dangling"));
   }
 }
