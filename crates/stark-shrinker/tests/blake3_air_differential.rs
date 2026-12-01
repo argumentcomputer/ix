@@ -10,23 +10,29 @@
 //!    boundaries (`0..=2049` bytes);
 //! 2. Single-cell mutations on active rows of the horizontally packed 1-circuit
 //!    `Blake3Air` trace are rejected (nonzero constraint or nonempty ledger);
-//! 3. End-to-end `prove_plonkish_circuit` + independent `PlonkishCircuitVerifier::derive`
-//!    + `verify_report` pass in both `v6` (`--stark-128`) and `v6-zk`
-//!    (`--stark-128-zk`) with `num_circuits == 1` and reject tampered claims.
+//! 3. End-to-end `prove_plonkish_circuit`, independent
+//!    `PlonkishCircuitVerifier::derive`, and `verify_report` pass in both `v6`
+//!    (`--stark-128`) and `v6-zk` (`--stark-128-zk`) with `num_circuits == 1`
+//!    and reject tampered claims.
 
 use std::collections::BTreeMap;
 
 use ix_proof_compression::fri::{
-  Blake3Domain, ByteGadgets, ByteValue, blake3_domain,
+  Blake3Domain, ByteGadgets, ByteValue, DEFAULT_FIELD_RETRIES, Envelope,
+  ImplementationOptions, ProofEnvelope, ProofProfile, Statement, StatementSlot,
+  VerifierKey, VerifierLimits, VerifierPlan, blake3_domain,
 };
 use multi_stark::{
   blake3_air::MAIN_WIDTH as BLAKE3_AIR_MAIN_WIDTH,
   expr::{Expr, RowOffset, Source},
+  p3_adapter::fri_batching::FriBatching,
   p3_field::{PrimeCharacteristicRing, PrimeField64},
   p3_matrix::{Matrix, dense::RowMajorMatrix},
   plonkish::{Assignment, Circuit, CircuitBuilder},
-  system::CircuitInputs,
-  types::Val,
+  system::{CircuitInputs, System, SystemWitness},
+  types::{
+    CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val,
+  },
 };
 use stark_shrinker::{
   OuterFriParams, PlonkishCircuitVerifier, PlonkishEnvelope, PlonkishOptions,
@@ -415,4 +421,119 @@ fn blake3_air_1circuit_v6_and_v6_zk_end_to_end_prove_verify() {
         .is_err()
     );
   }
+}
+
+#[test]
+fn blake3_air_verifier_plan_multi_arity_mla3_lfp8_roundtrip() {
+  // Build a height-2^11 inner circuit (`log_degree = 11 > lfp = 8`) and prove
+  // it under `lb = 2, q = 135, mla = 3, lfp = 8` (passes 128b security floor
+  // with 0 PoW bits and exercises an 8-ary FRI fold `2^13 -> 2^10`).
+  let mut b = CircuitBuilder::<Val>::new();
+  let x = b.public_input("x");
+  let mut acc = x;
+  for _ in 0..1024 {
+    acc = b.mul(acc, x);
+  }
+  b.expose_public(acc);
+  let inner = b.finish().lower_to_multi_stark(Val::from_u8(99)).unwrap();
+  let mut iw = inner.witness();
+  iw.set(x, Val::from_u64(7)).unwrap();
+  let inner_assign = iw.generate().unwrap();
+  let inner_traces = inner.traces(&inner_assign).unwrap();
+  let claims = inner.claims(inner_assign.public_values()).unwrap();
+
+  let cfg = GoldilocksBlake3V6Config::with_device(
+    CommitmentParameters { log_blowup: 2, cap_height: 0 },
+    FriParameters {
+      log_final_poly_len: 8,
+      max_log_arity: 3,
+      num_queries: 135,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+    },
+    FriBatching::Tensor,
+    None,
+  );
+  let (sys, key) = System::new(cfg, inner.circuit_inputs());
+  let claim_refs: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
+  let inner_proof = sys.prove_multiple_claims(
+    &key,
+    &claim_refs,
+    SystemWitness::from_stage_1(inner_traces, &sys),
+  );
+  sys.verify_multiple_claims(&claim_refs, &inner_proof).unwrap();
+
+  let vk = VerifierKey::new(sys);
+  let profile = ProofProfile {
+    envelope: Envelope::Ordinary,
+    active: vec![true; vk.system().circuits.len()],
+    log_degrees: vk
+      .system()
+      .circuits
+      .iter()
+      .map(|c| u8::try_from(c.preprocessed_height.ilog2()).unwrap())
+      .collect(),
+    claim_lengths: claims.iter().map(Vec::len).collect(),
+    message_lengths: vec![],
+    max_field_retries: DEFAULT_FIELD_RETRIES,
+  };
+  let stmt_schema = Statement {
+    claims: claims
+      .iter()
+      .map(|row| vec![StatementSlot::Public; row.len()])
+      .collect(),
+    messages: vec![],
+  };
+  let plan =
+    VerifierPlan::validate(&vk, profile, VerifierLimits::default()).unwrap();
+  assert_eq!(plan.shape().max_log_arity, 3);
+  assert_eq!(plan.shape().log_final_poly_len, 8);
+  assert_eq!(plan.shape().fri_log_arities, vec![3]);
+
+  let (ver_circuit, ver_inputs) = plan
+    .build_with_blake3_air(
+      stmt_schema,
+      ImplementationOptions { compact_blake3: true },
+    )
+    .unwrap();
+  assert!(ver_circuit.is_blake3_air());
+
+  let expanded = plan
+    .expand_witness(ProofEnvelope::Ordinary {
+      proof: &inner_proof,
+      claims: &claims,
+    })
+    .unwrap();
+  let mut w = ver_circuit.witness();
+  ver_inputs
+    .assign_statement(&mut w, &Statement { claims, messages: vec![] })
+    .unwrap();
+  expanded.assign_proof(&mut w, &ver_inputs).unwrap();
+  let ver_assign = w.generate().unwrap();
+
+  let max_h = 1usize << 20;
+  let compiled = ver_circuit
+    .lower_to_multi_stark_sharded(Val::from_u8(NS), max_h)
+    .unwrap()
+    .merge_table_traces(max_h)
+    .unwrap();
+  let (defs, layout) = MergedLayout::try_merge(
+    &compiled,
+    compiled.circuit_inputs(),
+    NS,
+    max_h,
+    3,
+    true,
+  )
+  .unwrap();
+  assert!(layout.is_merged());
+  assert!(layout.is_blake3_air());
+  assert_eq!(defs.len(), 1);
+  let traces = layout.build_traces(&compiled, &ver_assign).unwrap();
+  let ver_claims = compiled.claims(ver_assign.public_values()).unwrap();
+  assert_eq!(
+    check_global_relations(&defs, &traces, &ver_claims),
+    (0, 0),
+    "horizontally packed Blake3Air verifier for mla=3, lfp=8 proof must satisfy all relations"
+  );
 }

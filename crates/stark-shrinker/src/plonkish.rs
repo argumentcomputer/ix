@@ -286,6 +286,34 @@ impl OuterFriParams {
     log_final_poly_len: 0,
   };
 
+  /// Fast 8-ary multi-arity intermediate hop profile (`lb=2, q=128, qpow=20`,
+  /// `cap=0, mla=3, lfp=8`: 142.24b Johnson, 106.78b UD, 276b conjectured).
+  /// Cuts FRI rounds and Merkle path hashing ~3-4x on `Blake3Air` intermediate
+  /// hops verified by the multi-arity in-circuit FRI verifier.
+  pub const HOP_INTERMEDIATE_FAST_MULTI_ARITY: Self = Self {
+    log_blowup: 2,
+    num_queries: 128,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
+  /// Compact 8-ary multi-arity intermediate hop profile (`lb=4, q=58, qpow=28`,
+  /// `cap=0, mla=3, lfp=8`: 141.39b Johnson, 80.90b UD, 260b conjectured).
+  /// Cuts a `2^21` intermediate proof to just 5 FRI rounds and 58 queries so
+  /// the final Endpoint 1 circuit drops to `<= 2^20`.
+  pub const HOP_INTERMEDIATE_COMPACT_MULTI_ARITY: Self = Self {
+    log_blowup: 4,
+    num_queries: 58,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 28,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
   pub const fn commitment(self) -> CommitmentParameters {
     CommitmentParameters {
       log_blowup: self.log_blowup,
@@ -551,18 +579,16 @@ fn effective_comp_max_height(
       return b3_est;
     }
   } else if est.custom_traces.len() == multi_stark::blake3_air::NUM_CIRCUITS {
-    // Native Blake3Air (width 224) + UnifiedTable (2^18): cap narrow Comp shards
-    // (width 3) at `max(air_h, 2^18)` when <= 8 shards suffice, avoiding 2x-4x
-    // height inflation of the 224-wide Blake3Air trace.
-    let air_h = est.custom_traces[0].0.max(1 << 18).min(max_h);
-    if est.main_height > air_h && est.used_rows <= air_h.saturating_mul(8) {
-      return air_h;
-    }
-    let double_air = air_h.saturating_mul(2).min(max_h);
-    if est.main_height > double_air
-      && est.used_rows <= double_air.saturating_mul(8)
-    {
-      return double_air;
+    // Native Blake3Air (width 224) + UnifiedTable (2^18): walk power-of-two
+    // shard heights starting from `max(air_h, 2^18)` and pick the smallest cap
+    // where <= 8 narrow `Comp` shards suffice, preventing 4x-8x height jumps
+    // up to `max_h` that inflate the 224-wide `Blake3Air` trace.
+    let mut cap = est.custom_traces[0].0.max(1 << 18).min(max_h);
+    while cap < max_h {
+      if est.main_height > cap && est.used_rows <= cap.saturating_mul(8) {
+        return cap;
+      }
+      cap = cap.saturating_mul(2).min(max_h);
     }
   }
   max_h
@@ -726,24 +752,94 @@ fn intermediate_hop_params_for_height(height: usize) -> OuterFriParams {
   }
 }
 
-/// Maximum packed height for a final `lb >= 3` Endpoint 1 `Blake3Air` circuit
-/// when another hop remains (`2^21` keeps both `v6` and 2x-blinded `v6-zk`
-/// LDE memory comfortably bounded).
+/// Maximum packed height for a 1-hop final Endpoint 1 `Blake3Air` circuit
+/// (`2^21` keeps both `v6` and 2x-blinded `v6-zk` LDE memory comfortably bounded).
 const BLAKE3_AIR_FINAL_MAX_HEIGHT: usize = 1 << 21;
 
+/// Target final packed height for multi-hop (`hop > 1`) `Blake3Air` chains:
+/// if a multi-hop verifier lands at `2^21` with hops remaining, insert one
+/// compact (`lb = 4, q = 58`) intermediate hop so the final circuit drops to
+/// `<= 2^20` (8x shorter than `B3_All`'s `2^23`!).
+const BLAKE3_AIR_MULTI_HOP_FINAL_MAX_HEIGHT: usize = 1 << 20;
+
 /// Maximum packed preprocessed cell count for a final `lb = 4` `Blake3Air`
-/// circuit (`320M` cells ≈ `40 GiB` preprocessed LDE at `lb = 4`, < half of
-/// `B3_All`'s final preprocessed LDE).
-const BLAKE3_AIR_FINAL_MAX_PREP_CELLS: usize = 320 * 1024 * 1024;
+/// circuit (`256M` cells ≈ `32 GiB` preprocessed LDE at `lb = 4`).
+const BLAKE3_AIR_FINAL_MAX_PREP_CELLS: usize = 256 * 1024 * 1024;
+
+/// Maximum packed height for a horizontally packed intermediate `Blake3Air` hop
+/// (`2^22` under `lb = 2` keeps both prep and main LDE `<= 35 GiB`).
+const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_HEIGHT: usize = 1 << 22;
 
 /// Maximum packed preprocessed cell count for a horizontally packed
-/// intermediate `Blake3Air` hop (`512M` cells ≈ `16 GiB` prep LDE at `lb = 2`,
-/// or `<= 50 GiB` at `lb = 4` when `packed_h <= 2^21`).
-const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS: usize = 512 * 1024 * 1024;
+/// intermediate `Blake3Air` hop (`1024M` cells ≈ `32 GiB` prep LDE at `lb = 2`).
+const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS: usize = 1024 * 1024 * 1024;
 
 /// Maximum packed preprocessed cell count to use `HOP_INTERMEDIATE_COMPACT`
-/// (`lb = 4`, 16x blowup) on a packed intermediate `Blake3Air` hop.
-const BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS: usize = 400 * 1024 * 1024;
+/// (`lb = 4`, 16x blowup) on a `<= 2^21` packed intermediate `Blake3Air` hop
+/// (`320M` cells ≈ `40 GiB` prep LDE at `lb = 4`).
+const BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS: usize = 320 * 1024 * 1024;
+
+fn blake3_air_packed_candidate(
+  circuit: &Circuit<Val>,
+  est: &multi_stark::plonkish::MultiStarkLayout,
+  max_h: usize,
+  max_comp_shards: usize,
+  cap_comp: bool,
+) -> Option<(usize, usize, usize)> {
+  if est.custom_traces.len() != multi_stark::blake3_air::NUM_CIRCUITS {
+    return None;
+  }
+  let table_h = 1usize << 18;
+  let air_h = est.custom_traces[0].0;
+  let base_h = air_h.max(table_h);
+  let mut comp_cap = max_h;
+  if cap_comp {
+    let mut cap = base_h.min(max_h);
+    while cap < max_h {
+      if est.used_rows <= cap.saturating_mul(max_comp_shards) {
+        comp_cap = cap;
+        break;
+      }
+      cap = cap.saturating_mul(2).min(max_h);
+    }
+  }
+  let packed_est =
+    circuit.multi_stark_layout_with_max_height(comp_cap).ok()?;
+  let n_comp = packed_est.main_heights.len();
+  let comp_max_h = packed_est.main_heights.iter().copied().max().unwrap_or(0);
+  let packed_h = comp_max_h.max(base_h);
+  let packed_prep_w = n_comp
+    .saturating_mul(packed_est.preprocessed_width)
+    .saturating_add(multi_stark::blake3_air::PREP_WIDTH + 5);
+  let packed_prep_cells = packed_h.saturating_mul(packed_prep_w);
+  Some((comp_cap, packed_h, packed_prep_cells))
+}
+
+/// Select multi-arity (`mla=3, lfp=8`) intermediate FRI parameters for
+/// `Blake3Air` hops when every circuit's height exceeds `2^8` (always true for
+/// merged `Blake3Air` / `UnifiedTable` hops), falling back to binary FRI
+/// (`lfp=0`) if an unmerged fallback leaves a `2^8` byte table.
+fn blake3_air_intermediate_params(
+  definitions: &[CircuitInputs<Val>],
+  compact: bool,
+) -> OuterFriParams {
+  let min_h = definitions
+    .iter()
+    .filter_map(|d| d.preprocessed.as_ref().map(Matrix::height))
+    .min()
+    .unwrap_or(0);
+  if min_h > (1usize << 8) {
+    if compact {
+      OuterFriParams::HOP_INTERMEDIATE_COMPACT_MULTI_ARITY
+    } else {
+      OuterFriParams::HOP_INTERMEDIATE_FAST_MULTI_ARITY
+    }
+  } else if compact {
+    OuterFriParams::HOP_INTERMEDIATE_COMPACT
+  } else {
+    OuterFriParams::HOP_INTERMEDIATE_FAST
+  }
+}
 
 fn plan_blake3_air_hop(
   circuit: Circuit<Val>,
@@ -763,143 +859,132 @@ fn plan_blake3_air_hop(
     return Ok(HopLowering::Final { compiled, definitions, schema, merged });
   }
 
-  let packed_candidate = layout_est.as_ref().ok().and_then(|est| {
-    if est.custom_traces.len() != multi_stark::blake3_air::NUM_CIRCUITS {
-      return None;
-    }
-    let air_h = est.custom_traces[0].0;
-    let base_h = air_h.max(table_h);
-    let comp_cap = if options.cap_comp_to_b3_height {
-      effective_comp_max_height(est, max_h)
-    } else {
-      max_h
-    };
-    let packed_est =
-      circuit.multi_stark_layout_with_max_height(comp_cap).ok()?;
-    let n_comp = packed_est.main_heights.len();
-    let comp_max_h = packed_est.main_heights.iter().copied().max().unwrap_or(0);
-    let packed_h = comp_max_h.max(base_h);
-    let packed_prep_w = n_comp
-      .saturating_mul(packed_est.preprocessed_width)
-      .saturating_add(multi_stark::blake3_air::PREP_WIDTH + 5);
-    let packed_prep_cells = packed_h.saturating_mul(packed_prep_w);
-    Some((comp_cap, base_h, packed_h, packed_prep_cells))
-  });
+  let final_max_h = if hop > 1 {
+    BLAKE3_AIR_MULTI_HOP_FINAL_MAX_HEIGHT
+  } else {
+    BLAKE3_AIR_FINAL_MAX_HEIGHT
+  };
 
-  if let Some((comp_cap, base_h, packed_h, packed_prep_cells)) =
-    packed_candidate
+  if let Ok(est) = &layout_est
+    && let Some((comp_cap, packed_h, packed_prep_cells)) =
+      blake3_air_packed_candidate(
+        &circuit,
+        est,
+        max_h,
+        8,
+        options.cap_comp_to_b3_height,
+      )
+    && packed_h <= max_h
+    && packed_h <= final_max_h
+    && packed_prep_cells <= BLAKE3_AIR_FINAL_MAX_PREP_CELLS
   {
-    let fits_final = packed_h <= max_h
-      && packed_h <= BLAKE3_AIR_FINAL_MAX_HEIGHT
-      && packed_prep_cells <= BLAKE3_AIR_FINAL_MAX_PREP_CELLS;
-    if fits_final {
-      let mut compiled = circuit
-        .lower_to_multi_stark_sharded(
-          Val::from_u8(PLONKISH_NAMESPACE),
-          comp_cap,
-        )
-        .map_err(|e| format!("hop {hop} lowering failed: {e}"))?;
-      compiled = compiled
-        .merge_table_traces(comp_cap)
-        .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
-      let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
-      let raw_defs = compiled.circuit_inputs();
-      let align_arity = if options.align_heights_to_fri_arity {
-        params.max_log_arity
-      } else {
-        1
-      };
-      let (mut definitions, merged) = MergedLayout::try_merge(
-        &compiled,
-        raw_defs,
-        PLONKISH_NAMESPACE,
-        max_h,
-        align_arity,
-        options.pack_single_circuit,
-      )?;
-      if merged.is_merged() {
-        finalize_definitions(&mut definitions, options, mode, params)?;
-        return Ok(HopLowering::Final {
-          compiled,
-          definitions,
-          schema,
-          merged: Some(merged),
-        });
-      }
-      let hop_params = OuterFriParams::HOP_INTERMEDIATE_FAST;
-      finalize_definitions(
-        &mut definitions,
-        options,
-        ShrinkMode::Stark128,
-        hop_params,
-      )?;
-      return Ok(HopLowering::Intermediate {
+    let mut compiled = circuit
+      .lower_to_multi_stark_sharded(Val::from_u8(PLONKISH_NAMESPACE), comp_cap)
+      .map_err(|e| format!("hop {hop} lowering failed: {e}"))?;
+    compiled = compiled
+      .merge_table_traces(comp_cap)
+      .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
+    let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
+    let raw_defs = compiled.circuit_inputs();
+    let align_arity = if options.align_heights_to_fri_arity {
+      params.max_log_arity
+    } else {
+      1
+    };
+    let (mut definitions, merged) = MergedLayout::try_merge(
+      &compiled,
+      raw_defs,
+      PLONKISH_NAMESPACE,
+      max_h,
+      align_arity,
+      options.pack_single_circuit,
+    )?;
+    if merged.is_merged() {
+      finalize_definitions(&mut definitions, options, mode, params)?;
+      return Ok(HopLowering::Final {
         compiled,
         definitions,
         schema,
-        merged: None,
-        hop_params,
+        merged: Some(merged),
       });
     }
+    let hop_params = blake3_air_intermediate_params(&definitions, false);
+    finalize_definitions(
+      &mut definitions,
+      options,
+      ShrinkMode::Stark128,
+      hop_params,
+    )?;
+    return Ok(HopLowering::Intermediate {
+      compiled,
+      definitions,
+      schema,
+      merged: None,
+      hop_params,
+    });
+  }
 
-    // Intermediate hop: pack into 1 circuit only when doing so inflates the
-    // 224-wide `Blake3Air` trace by at most 2x and stays within prep-LDE budget.
-    let fits_packed_intermediate = packed_h <= max_h
-      && packed_h <= base_h.saturating_mul(2)
-      && packed_prep_cells <= BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS;
-    if fits_packed_intermediate {
-      let mut compiled = circuit
-        .lower_to_multi_stark_sharded(
-          Val::from_u8(PLONKISH_NAMESPACE),
-          comp_cap,
-        )
-        .map_err(|e| format!("hop {hop} lowering failed: {e}"))?;
-      compiled = compiled
-        .merge_table_traces(comp_cap)
-        .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
-      let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
-      let raw_defs = compiled.circuit_inputs();
-      let (mut definitions, merged) = MergedLayout::try_merge(
-        &compiled,
-        raw_defs,
-        PLONKISH_NAMESPACE,
+  // Packed intermediate hop: collapse multi-circuit hops into 1 single circuit
+  // of height `<= 2^22` (and `<= 1024M` prep cells ≈ `<= 32 GiB` LDE at `lb=2`)
+  // using 8-ary FRI (`mla=3, lfp=8`), slashing next-hop verification work ~4x.
+  if let Ok(est) = &layout_est
+    && let Some((comp_cap, packed_h, packed_prep_cells)) =
+      blake3_air_packed_candidate(
+        &circuit,
+        est,
         max_h,
-        1,
-        true,
-      )?;
-      let (merged_opt, hop_params) = if merged.is_merged() {
-        let hp = if packed_h <= BLAKE3_AIR_FINAL_MAX_HEIGHT
-          && packed_prep_cells <= BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS
-        {
-          OuterFriParams::HOP_INTERMEDIATE_COMPACT
-        } else {
-          OuterFriParams::HOP_INTERMEDIATE_FAST
-        };
-        (Some(merged), hp)
-      } else {
-        (None, OuterFriParams::HOP_INTERMEDIATE_FAST)
-      };
-      finalize_definitions(
-        &mut definitions,
-        options,
-        ShrinkMode::Stark128,
-        hop_params,
-      )?;
-      return Ok(HopLowering::Intermediate {
-        compiled,
-        definitions,
-        schema,
-        merged: merged_opt,
-        hop_params,
-      });
-    }
+        12,
+        options.cap_comp_to_b3_height,
+      )
+    && packed_h <= max_h
+    && packed_h <= BLAKE3_AIR_PACK_INTERMEDIATE_MAX_HEIGHT
+    && packed_prep_cells <= BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS
+  {
+    let mut compiled = circuit
+      .lower_to_multi_stark_sharded(Val::from_u8(PLONKISH_NAMESPACE), comp_cap)
+      .map_err(|e| format!("hop {hop} lowering failed: {e}"))?;
+    compiled = compiled
+      .merge_table_traces(comp_cap)
+      .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
+    let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
+    let raw_defs = compiled.circuit_inputs();
+    let (mut definitions, merged) = MergedLayout::try_merge(
+      &compiled,
+      raw_defs,
+      PLONKISH_NAMESPACE,
+      max_h,
+      1,
+      true,
+    )?;
+    let (merged_opt, hop_params) = if merged.is_merged() {
+      let compact = packed_h <= BLAKE3_AIR_FINAL_MAX_HEIGHT
+        && packed_prep_cells <= BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS;
+      let hp = blake3_air_intermediate_params(&definitions, compact);
+      (Some(merged), hp)
+    } else {
+      (None, blake3_air_intermediate_params(&definitions, false))
+    };
+    finalize_definitions(
+      &mut definitions,
+      options,
+      ShrinkMode::Stark128,
+      hop_params,
+    )?;
+    return Ok(HopLowering::Intermediate {
+      compiled,
+      definitions,
+      schema,
+      merged: merged_opt,
+      hop_params,
+    });
   }
 
   // Oversized intermediate hop (e.g. Hop 1 of the 59-circuit FixedRoot):
   // keep `Comp` shards at full `unpacked_h` (minimum shard count) and keep
   // `Blake3Air` at its native height (no 4x horizontal-packing inflation),
-  // while still merging the 5 fixed tables into 1 `UnifiedTable` under
-  // `HOP_INTERMEDIATE_FAST` (`lb = 2`, 4x blowup).
+  // merge the 5 fixed tables into 1 `UnifiedTable`, align narrow `Comp` tail
+  // shards to `mla=3`, and prove under `HOP_INTERMEDIATE_FAST_MULTI_ARITY`
+  // (`lb=2, q=128, mla=3, lfp=8`).
   let unpacked_h = if layout_est.is_ok() {
     max_h
   } else {
@@ -918,16 +1003,21 @@ fn plan_blake3_air_hop(
     .map_err(|e| format!("hop {hop} unpacked table merge failed: {e}"))?;
   let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
   let raw_defs = compiled.circuit_inputs();
+  let align_arity = if options.align_heights_to_fri_arity {
+    OuterFriParams::HOP_INTERMEDIATE_FAST_MULTI_ARITY.max_log_arity
+  } else {
+    1
+  };
   let (mut definitions, merged) = MergedLayout::try_merge(
     &compiled,
     raw_defs,
     PLONKISH_NAMESPACE,
     unpacked_h.max(table_h),
-    1,
+    align_arity,
     false,
   )?;
   let merged_opt = merged.is_merged().then_some(merged);
-  let hop_params = OuterFriParams::HOP_INTERMEDIATE_FAST;
+  let hop_params = blake3_air_intermediate_params(&definitions, false);
   finalize_definitions(
     &mut definitions,
     options,
