@@ -133,41 +133,41 @@ theorem binderMeta_eq_of_pw_eq {m₁ m₂ : BinderMeta} (h : m₁.pw = m₂.pw) 
 
 /-- An expression containing no λ or ∀ binders (e.g. ground literals, constructors,
 and applications of constructors/projections). -/
-def Expr.noBinders {md : Mode} : Expr md → Prop
+def exprNoBinders {md : Mode} : Expr md → Prop
   | .bvar _ => True
-  | .fvar _ ty => ty.noBinders
+  | .fvar _ ty => exprNoBinders ty
   | .sort _ => True
   | .const _ _ => True
-  | .app f a => f.noBinders ∧ a.noBinders
+  | .app f a => exprNoBinders f ∧ exprNoBinders a
   | .lam _ _ _ => False
   | .forallE _ _ _ => False
-  | .letE t v b _ => t.noBinders ∧ v.noBinders ∧ b.noBinders
+  | .letE t v b _ => exprNoBinders t ∧ exprNoBinders v ∧ exprNoBinders b
   | .lit _ => True
-  | .proj _ _ e => e.noBinders
+  | .proj _ _ e => exprNoBinders e
 
 /-- On binder-free expressions, `erasePw` is the identity. -/
-theorem Expr.erasePw_eq_self_of_noBinders {md : Mode} :
-    ∀ {e : Expr md}, e.noBinders → e.erasePw = e
+theorem exprErasePw_eq_self_of_noBinders {md : Mode} :
+    ∀ {e : Expr md}, exprNoBinders e → e.erasePw = e
   | .bvar _, _ => rfl
   | .fvar _ ty, h => by
-    simp only [Expr.erasePw, Expr.erasePw_eq_self_of_noBinders h]
+    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders h]
   | .sort _, _ => rfl
   | .const _ _, _ => rfl
   | .app f a, ⟨hf, ha⟩ => by
-    simp only [Expr.erasePw, Expr.erasePw_eq_self_of_noBinders hf,
-      Expr.erasePw_eq_self_of_noBinders ha]
+    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders hf,
+      exprErasePw_eq_self_of_noBinders ha]
   | .lam _ _ _, h => False.elim h
   | .forallE _ _ _, h => False.elim h
   | .letE t v b _, ⟨ht, hv, hb⟩ => by
-    simp only [Expr.erasePw, Expr.erasePw_eq_self_of_noBinders ht,
-      Expr.erasePw_eq_self_of_noBinders hv, Expr.erasePw_eq_self_of_noBinders hb]
+    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders ht,
+      exprErasePw_eq_self_of_noBinders hv, exprErasePw_eq_self_of_noBinders hb]
   | .lit _, _ => rfl
   | .proj _ _ e, h => by
-    simp only [Expr.erasePw, Expr.erasePw_eq_self_of_noBinders h]
+    simp only [Expr.erasePw, exprErasePw_eq_self_of_noBinders h]
 
 /-- If `a.erasePw = b.erasePw` and `b` has no binders, then `a = b`. -/
 theorem eq_of_erasePw_eq_of_noBinders {md : Mode} {a b : Expr md}
-    (hb : b.noBinders) (h : a.erasePw = b.erasePw) : a = b := by
+    (hb : exprNoBinders b) (h : a.erasePw = b.erasePw) : a = b := by
   induction a generalizing b with
   | bvar i =>
     cases b with
@@ -596,6 +596,7 @@ private theorem hasFvar_eq_false_of_fvarLeaves_nil {md : Mode} :
       Bool.or_false]
   | .proj _ _ e, h => by
     simp only [Expr.fvarLeaves] at h
+    simp only [Expr.hasFvar]
     exact hasFvar_eq_false_of_fvarLeaves_nil h
 
 /-- Binder congruence for λ matching `evalNfFuel`: normalizing the domain `t ↦ nt` and the
@@ -613,8 +614,6 @@ theorem defEq_lam_open_close {md : Mode} {env : Env md} {d : Nat}
     abstract1_instantiate1 nb 0 hcons hbb
   have hDB' : Ix.Kernel.Rules.DefEq env (d + 1)
       ((nb.abstract1 d).instantiate1 (.fvar d t)) (b.instantiate1 (.fvar d t)) := by
-    change Ix.Kernel.Rules.DefEq env (d + 1)
-      ((nb.abstract1 d 0).instantiate1 (.fvar d t) 0) (b.instantiate1 (.fvar d t))
     rw [hround]
     exact hDB.symm
   exact Ix.Kernel.Rules.DefEq.symm (Ix.Kernel.Rules.DefEq.lam hDT.symm hDB' rfl)
@@ -631,8 +630,6 @@ theorem defEq_forallE_open_close {md : Mode} {env : Env md} {d : Nat}
     abstract1_instantiate1 nb 0 hcons hbb
   have hDB' : Ix.Kernel.Rules.DefEq env (d + 1)
       ((nb.abstract1 d).instantiate1 (.fvar d t)) (b.instantiate1 (.fvar d t)) := by
-    change Ix.Kernel.Rules.DefEq env (d + 1)
-      ((nb.abstract1 d 0).instantiate1 (.fvar d t) 0) (b.instantiate1 (.fvar d t))
     rw [hround]
     exact hDB.symm
   exact Ix.Kernel.Rules.DefEq.symm (Ix.Kernel.Rules.DefEq.forallE hDT.symm hDB' rfl)
@@ -694,17 +691,18 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
         obtain rfl := Option.some.inj h
         exact ⟨Ix.Kernel.Rules.DefEq.ofRed hred, hresW, hfrW, hsubW⟩
       | app f a =>
+        dsimp only at h
         simp only [Expr.constsResolve, Bool.and_eq_true] at hresW
         obtain ⟨fa, aa, hdenF, hdenA, rfl⟩ := denoteMeta_app_inv hdenW
         obtain ⟨hgrF, hgrA⟩ := Graded.app hgrW
         cases hnf : ClaimVerify.evalNfFuel ctx fuel d f with
-        | none => rw [hnf] at h; exact nomatch h
+        | none => rw [hnf] at h; dsimp only at h; exact nomatch h
         | some nf' =>
           rw [hnf] at h; dsimp only at h
           cases hna : ClaimVerify.evalNfFuel ctx fuel d a with
-          | none => rw [hna] at h; exact nomatch h
+          | none => rw [hna] at h; dsimp only at h; exact nomatch h
           | some na' =>
-            rw [hna] at h
+            rw [hna] at h; dsimp only at h
             obtain rfl := Option.some.inj h
             obtain ⟨hDF, hresNf, hfrNf, hsubNf⟩ :=
               evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.1 hfrW.app_fn hCW.app_fn hdenF hgrF hnf
@@ -725,6 +723,7 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
                 · exact Or.inl (hsubNf l hl)
                 · exact Or.inr (hsubNa l hl))⟩
       | proj s i x =>
+        dsimp only at h
         simp only [Expr.constsResolve, Bool.and_eq_true] at hresW
         obtain ⟨xa, hdenX, hproj⟩ := denoteMeta_proj_inv hdenW
         have hgrX : Graded V Δa xa := by
@@ -735,9 +734,9 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
             · exact Graded.fst hgrW
             · exact Graded.snd hgrW
         cases hnx : ClaimVerify.evalNfFuel ctx fuel d x with
-        | none => rw [hnx] at h; exact nomatch h
+        | none => rw [hnx] at h; dsimp only at h; exact nomatch h
         | some nx =>
-          rw [hnx] at h
+          rw [hnx] at h; dsimp only at h
           obtain rfl := Option.some.inj h
           obtain ⟨hDX, hresNx, hfrNx, hsubNx⟩ :=
             evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.2 hfrW.proj_arg hCW.proj_arg hdenX hgrX hnx
@@ -752,6 +751,7 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
               simp only [Expr.fvarLeaves] at hl ⊢
               exact hsubNx l hl)⟩
       | lam t b m =>
+        dsimp only at h
         simp only [Expr.constsResolve, Bool.and_eq_true] at hresW
         obtain ⟨ta, ba, hdenT, hdenB, rfl⟩ := denoteMeta_lam_inv hdenW
         obtain ⟨hgrT, hgrB⟩ := Graded.lam hgrW
@@ -765,14 +765,14 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
         have hwW : Expr.WScoped d t ∧ Expr.WScoped d b := by
           simpa only [Expr.WScoped] using hfrW.1
         cases hnt : ClaimVerify.evalNfFuel ctx fuel d t with
-        | none => rw [hnt] at h; exact nomatch h
+        | none => rw [hnt] at h; dsimp only at h; exact nomatch h
         | some nt =>
           rw [hnt] at h; dsimp only at h
           rw [instantiate1FO_eq] at h
           cases hnb : ClaimVerify.evalNfFuel ctx fuel (Nat.succ d) (b.instantiate1 (.fvar d t)) with
-          | none => rw [hnb] at h; exact nomatch h
+          | none => rw [hnb] at h; dsimp only at h; exact nomatch h
           | some nb =>
-            rw [hnb] at h
+            rw [hnb] at h; dsimp only at h
             rw [abstract1FO_eq] at h
             obtain rfl := Option.some.inj h
             obtain ⟨hDT, hresNt, hfrNt, hsubNt⟩ :=
@@ -803,9 +803,10 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
                   · exact Or.inr hlb
                   · simp only [Expr.fvarLeaves, List.mem_cons] at hlt
                     rcases hlt with rfl | hlt'
-                    · omega
+                    · exact absurd hltD (Nat.lt_irrefl d)
                     · exact Or.inl hlt')⟩
       | forallE t b m =>
+        dsimp only at h
         simp only [Expr.constsResolve, Bool.and_eq_true] at hresW
         obtain ⟨ta, ba, hdenT, hdenB, rfl⟩ := denoteMeta_forallE_inv hdenW
         obtain ⟨hgrT, hgrB⟩ := Graded.pi hgrW
@@ -819,14 +820,14 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
         have hwW : Expr.WScoped d t ∧ Expr.WScoped d b := by
           simpa only [Expr.WScoped] using hfrW.1
         cases hnt : ClaimVerify.evalNfFuel ctx fuel d t with
-        | none => rw [hnt] at h; exact nomatch h
+        | none => rw [hnt] at h; dsimp only at h; exact nomatch h
         | some nt =>
           rw [hnt] at h; dsimp only at h
           rw [instantiate1FO_eq] at h
           cases hnb : ClaimVerify.evalNfFuel ctx fuel (Nat.succ d) (b.instantiate1 (.fvar d t)) with
-          | none => rw [hnb] at h; exact nomatch h
+          | none => rw [hnb] at h; dsimp only at h; exact nomatch h
           | some nb =>
-            rw [hnb] at h
+            rw [hnb] at h; dsimp only at h
             rw [abstract1FO_eq] at h
             obtain rfl := Option.some.inj h
             obtain ⟨hDT, hresNt, hfrNt, hsubNt⟩ :=
@@ -857,7 +858,7 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
                   · exact Or.inr hlb
                   · simp only [Expr.fvarLeaves, List.mem_cons] at hlt
                     rcases hlt with rfl | hlt'
-                    · omega
+                    · exact absurd hltD (Nat.lt_irrefl d)
                     · exact Or.inl hlt')⟩
 
 /-- Depth-`0` closed specialization of `evalNfFuel_sound_aux`. -/
@@ -1064,25 +1065,31 @@ theorem groundedEval_of_eval_defn {env : Env .anon} {kIn kOut : Key .anon}
   have hunfIn : unfoldDefinition env (.const kIn []) = some vIn := by
     unfold unfoldDefinition
     rw [show (Expr.const kIn []).getAppFn = .const kIn [] from rfl,
-        show (Expr.const kIn []).getAppArgs = [] from rfl, hfIn]
-    have hlen : ([] : List Level).length = cvIn.levelParams.length := by rw [hlpsIn]
+        show (Expr.const kIn []).getAppArgs = [] from rfl]
+    dsimp only
+    rw [hfIn]
+    dsimp only
+    have hlen : ([] : List Level).length = cvIn.levelParams.length := by rw [hlpsIn]; rfl
     simp only [hlen, ↓reduceIte, hlpsIn, exprInstantiateLevelParams_nil, Expr.mkAppN]
   have hunfOut : unfoldDefinition env (.const kOut []) = some vOut := by
     unfold unfoldDefinition
     rw [show (Expr.const kOut []).getAppFn = .const kOut [] from rfl,
-        show (Expr.const kOut []).getAppArgs = [] from rfl, hfOut]
-    have hlen : ([] : List Level).length = cvOut.levelParams.length := by rw [hlpsOut]
+        show (Expr.const kOut []).getAppArgs = [] from rfl]
+    dsimp only
+    rw [hfOut]
+    dsimp only
+    have hlen : ([] : List Level).length = cvOut.levelParams.length := by rw [hlpsOut]; rfl
     simp only [hlen, ↓reduceIte, hlpsOut, exprInstantiateLevelParams_nil, Expr.mkAppN]
   have hdefC : Ix.Kernel.Rules.DefEq env 0 (.const kIn []) (.const kOut []) :=
     Ix.Kernel.Rules.DefEq.redL (Ix.Kernel.Rules.Red.delta hunfIn)
       (Ix.Kernel.Rules.DefEq.symm (Ix.Kernel.Rules.DefEq.redL (Ix.Kernel.Rules.Red.delta hunfOut) hdef.symm))
   have hinfIn : Ix.Kernel.Rules.Infer env .full 0 (.const kIn []) cvIn.type := by
     have h := Ix.Kernel.Rules.Infer.const (env := env) (g := .full) (d := 0) (us := []) hfIn rfl
-      (by rw [ConstantInfo.toConstantVal, hlpsIn])
+      (by rw [ConstantInfo.toConstantVal, hlpsIn]; rfl)
     simpa only [ConstantInfo.toConstantVal, hlpsIn, exprInstantiateLevelParams_nil] using h
   have hinfOut : Ix.Kernel.Rules.Infer env .full 0 (.const kOut []) cvOut.type := by
     have h := Ix.Kernel.Rules.Infer.const (env := env) (g := .full) (d := 0) (us := []) hfOut rfl
-      (by rw [ConstantInfo.toConstantVal, hlpsOut])
+      (by rw [ConstantInfo.toConstantVal, hlpsOut]; rfl)
     simpa only [ConstantInfo.toConstantVal, hlpsOut, exprInstantiateLevelParams_nil] using h
   refine ⟨hdefC, Ix.DynamicLink.groundedEval_of_closedDefEq
     rfl rfl rfl rfl rfl rfl rfl rfl
@@ -1106,24 +1113,27 @@ theorem groundedEval_of_eval_thm {env : Env .anon} {kIn kOut : Key .anon}
   obtain ⟨hvf, hvb, vt, s, u, hinfV, hdeV, hinfT, hredT, hu0⟩ := hTT kIn cvIn vIn hfIn
   have hredIn : Ix.Kernel.Rules.Red env 0 (.const kIn []) vIn := by
     have h := Ix.Kernel.Rules.Red.deltaThm (env := env) (d := 0) (us := []) hfIn
-      (by rw [hlpsIn]) hvf hvb hinfV hdeV hinfT hredT hu0
+      (by rw [hlpsIn]; rfl) hvf hvb hinfV hdeV hinfT hredT hu0
     simpa only [hlpsIn, exprInstantiateLevelParams_nil] using h
   have hunfOut : unfoldDefinition env (.const kOut []) = some vOut := by
     unfold unfoldDefinition
     rw [show (Expr.const kOut []).getAppFn = .const kOut [] from rfl,
-        show (Expr.const kOut []).getAppArgs = [] from rfl, hfOut]
-    have hlen : ([] : List Level).length = cvOut.levelParams.length := by rw [hlpsOut]
+        show (Expr.const kOut []).getAppArgs = [] from rfl]
+    dsimp only
+    rw [hfOut]
+    dsimp only
+    have hlen : ([] : List Level).length = cvOut.levelParams.length := by rw [hlpsOut]; rfl
     simp only [hlen, ↓reduceIte, hlpsOut, exprInstantiateLevelParams_nil, Expr.mkAppN]
   have hdefC : Ix.Kernel.Rules.DefEq env 0 (.const kIn []) (.const kOut []) :=
     Ix.Kernel.Rules.DefEq.redL hredIn
       (Ix.Kernel.Rules.DefEq.symm (Ix.Kernel.Rules.DefEq.redL (Ix.Kernel.Rules.Red.delta hunfOut) hdef.symm))
   have hinfIn : Ix.Kernel.Rules.Infer env .full 0 (.const kIn []) cvIn.type := by
     have h := Ix.Kernel.Rules.Infer.const (env := env) (g := .full) (d := 0) (us := []) hfIn rfl
-      (by rw [ConstantInfo.toConstantVal, hlpsIn])
+      (by rw [ConstantInfo.toConstantVal, hlpsIn]; rfl)
     simpa only [ConstantInfo.toConstantVal, hlpsIn, exprInstantiateLevelParams_nil] using h
   have hinfOut : Ix.Kernel.Rules.Infer env .full 0 (.const kOut []) cvOut.type := by
     have h := Ix.Kernel.Rules.Infer.const (env := env) (g := .full) (d := 0) (us := []) hfOut rfl
-      (by rw [ConstantInfo.toConstantVal, hlpsOut])
+      (by rw [ConstantInfo.toConstantVal, hlpsOut]; rfl)
     simpa only [ConstantInfo.toConstantVal, hlpsOut, exprInstantiateLevelParams_nil] using h
   refine ⟨hdefC, Ix.DynamicLink.groundedEval_of_closedDefEq
     rfl rfl rfl rfl rfl rfl rfl rfl
@@ -1277,13 +1287,13 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
       obtain ⟨htrie, _, hag', _, hrc', hfa', hm', hTT'⟩ :=
         checkDeclsTrieFinalLoop_full (V := V) hinv hag0 hnlaEnd hcaps0 hrc0 h0 hTT0 hl
-      have hfindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := by
+      have hfindEq : ∀ k, finalFind? ctx1.trie k = env1.find? k := by
         intro k
         refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
         rw [htrie] at hfk
         exact hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hfk
       exact ⟨hfa', hfindEq, hrc', hm', hTT'⟩
-    · simp only [hlim, ↓reduceIte] at h
+    · simp only [hlim] at h
       exact nomatch h
 
 /-- Full soundness package for `ClaimVerify.runCertifiedKernelTrie`: yields
@@ -1457,7 +1467,7 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
         obtain ⟨htrie, _, hag', _, hrc', hfa', hm'⟩ :=
           execInterleavedFinalLoop_envModelT V hAsm steps hwit
             hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty EnvModelT.empty hexec
-        have hfindEq : ∀ k, finalFind? ctx.trie k = env.find? k := by
+        have hfindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := by
           intro k
           refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
           rw [htrie] at hfk
@@ -1466,9 +1476,9 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
 
 /-! ## Section 5: Semantic Soundness for `checkEvalEnvPair`, `verifyEvalCircuit`, and `verifyEvalPure` -/
 
-/-- Full semantic summary extracted unconditionally from an accepted `checkEvalEnvPair`
+/-- Full semantic witness extracted unconditionally from an accepted `checkEvalEnvPair`
 run against a verified environment `env`. -/
-structure EvalPairSemantic (env : Env .anon) (kIn kOut : Key .anon) : Prop where
+structure EvalPairSemantic (env : Env .anon) (kIn kOut : Key .anon) where
   cvIn : ConstantVal .anon
   cvOut : ConstantVal .anon
   vIn : Expr .anon
@@ -1501,7 +1511,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
     (hThmClosed : ∀ cv v, env.find? kIn = some (.thmInfo cv v) →
       v.hasFvar = false ∧ v.looseBVarsBounded 0 = true)
     (h : ClaimVerify.checkEvalEnvPair ctx kIn kOut = 1) :
-    EvalPairSemantic env kIn kOut := by
+    Nonempty (EvalPairSemantic env kIn kOut) := by
   obtain ⟨⟨mp, hT⟩, _⟩ := hEnv
   unfold ClaimVerify.checkEvalEnvPair at h
   rw [hfindEq kIn, hfindEq kOut] at h
@@ -1537,7 +1547,6 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
           exact nomatch h
         | defnInfo cvIn vIn hintIn =>
           simp only [ClaimVerify.evalInputConst?, ClaimVerify.evalOutputConst?] at h
-          dsimp only at h
           cases hlen : Nat.beq cvIn.levelParams.length cvOut.levelParams.length with
           | false => rw [hlen] at h; exact nomatch h
           | true =>
@@ -1555,7 +1564,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
                 | true =>
                   obtain ⟨hdef, hfvNf, hlbNf, hresNf⟩ :=
                     evalNfFuel_defEq_defn mp hfa hrc hfIn hnf
-                  exact {
+                  exact ⟨{
                     cvIn, cvOut, vIn, vOut, nf, hintOut
                     findOut := hfOut
                     findIn := Or.inl ⟨hintIn, hfIn⟩
@@ -1566,10 +1575,9 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
                     nfClosed := ⟨hfvNf, hlbNf, hresNf⟩
                     nfErasePwEq := erasePw_eq_of_exprErasePwEqFO hval
                     nfEraseMetaEq := eraseMeta_eq_of_exprErasePwEqFO hval
-                  }
+                  }⟩
         | thmInfo cvIn vIn =>
           simp only [ClaimVerify.evalInputConst?, ClaimVerify.evalOutputConst?] at h
-          dsimp only at h
           cases hlen : Nat.beq cvIn.levelParams.length cvOut.levelParams.length with
           | false => rw [hlen] at h; exact nomatch h
           | true =>
@@ -1588,7 +1596,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
                   obtain ⟨hfvIn, hlbIn⟩ := hThmClosed cvIn vIn hfIn
                   obtain ⟨hdef, hfvNf, hlbNf, hresNf⟩ :=
                     evalNfFuel_defEq_thm mp hT hfa hrc hfIn hfvIn hlbIn hnf
-                  exact {
+                  exact ⟨{
                     cvIn, cvOut, vIn, vOut, nf, hintOut
                     findOut := hfOut
                     findIn := Or.inr ⟨hfIn, hfvIn, hlbIn⟩
@@ -1599,7 +1607,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
                     nfClosed := ⟨hfvNf, hlbNf, hresNf⟩
                     nfErasePwEq := erasePw_eq_of_exprErasePwEqFO hval
                     nfEraseMetaEq := eraseMeta_eq_of_exprErasePwEqFO hval
-                  }
+                  }⟩
 
 /-- **Upgrade from `nf = vOut` to full `Ix.Kernel.Rules.DefEq env 0 vIn vOut` and
 set-theoretic model equality `M.cval kIn φ = M.cval kOut φ`:**
@@ -1608,8 +1616,8 @@ whenever `BinderPwAgree nf vOut` holds (`eq_of_erasePw_eq_of_pwAgree`), or once
 `checkEvalEnvPair` compares with `exprEqFO`. -/
 theorem EvalPairSemantic.defEq_and_model_of_nf_eq {V : Type w} [SetTheory V]
     {env : Env .anon} {kIn kOut : Key .anon}
-    (hEnv : EnvModelT V .verified env)
     (hsem : EvalPairSemantic env kIn kOut)
+    (hEnv : EnvModelT V .verified env)
     (hEq : hsem.nf = hsem.vOut) :
     Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
     ∃ M : Ix.Kernel.Model V env,
@@ -1626,9 +1634,9 @@ theorem EvalPairSemantic.defEq_and_model_of_nf_eq {V : Type w} [SetTheory V]
 works against today's `ClaimVerify.checkEvalEnvPair` with zero circuit changes! -/
 theorem EvalPairSemantic.model_eq_of_noBinders {V : Type w} [SetTheory V]
     {env : Env .anon} {kIn kOut : Key .anon}
-    (hEnv : EnvModelT V .verified env)
     (hsem : EvalPairSemantic env kIn kOut)
-    (hnb : hsem.vOut.noBinders) :
+    (hEnv : EnvModelT V .verified env)
+    (hnb : exprNoBinders hsem.vOut) :
     Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
     ∃ M : Ix.Kernel.Model V env,
       (∀ φ : LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) ∧
@@ -1643,8 +1651,8 @@ theorem EvalPairSemantic.model_eq_of_noBinders {V : Type w} [SetTheory V]
 `nf` and `vOut`**. -/
 theorem EvalPairSemantic.model_eq_of_pwAgree {V : Type w} [SetTheory V]
     {env : Env .anon} {kIn kOut : Key .anon}
-    (hEnv : EnvModelT V .verified env)
     (hsem : EvalPairSemantic env kIn kOut)
+    (hEnv : EnvModelT V .verified env)
     (hpw : BinderPwAgree hsem.nf hsem.vOut) :
     Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
     ∃ M : Ix.Kernel.Model V env,
@@ -1681,7 +1689,7 @@ theorem EvalPairSemantic.groundedEval_of_mono {env : Env .anon} {kIn kOut : Key 
 whenever `verifyEvalCircuit validator payload = 1` with no assumption frontier
 (`evalFrontier validator payload = none`), there exists a prepared claim `p` and verified
 environment `env` satisfying `EnvModelT V .verified env`, `KernelModelBundle V env`,
-`ThmTyped env`, and `EvalPairSemantic env p.inKey p.outKey`. -/
+`ThmTyped env`, and `Nonempty (EvalPairSemantic env p.inKey p.outKey)`. -/
 theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
     (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
@@ -1691,7 +1699,7 @@ theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V
       EnvModelT V .verified env ∧
       KernelModelBundle V env ∧
       ThmTyped env ∧
-      EvalPairSemantic env p.inKey p.outKey := by
+      Nonempty (EvalPairSemantic env p.inKey p.outKey) := by
   unfold ClaimVerify.verifyEvalCircuit at h
   cases hp : ClaimVerify.prepareEvalCircuit validator payload with
   | none => rw [hp] at h; exact nomatch h
@@ -1709,7 +1717,7 @@ theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V
         have hThmClosed : ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
             v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
           fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
-        exact ⟨p, env, hp, hEnv, kernelModelBundle_of_envModelT V hEnv, hTT,
+        exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv, hTT,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed h⟩
     | compositional rt st =>
       have hsome : ClaimVerify.evalFrontier validator payload = some (rt, st) := by
@@ -1731,7 +1739,7 @@ theorem verifyEvalCircuit_selfContained_model_eq_of_noBinders (V : Type w) [SetT
       ClaimVerify.prepareEvalCircuit validator payload = some p ∧
       KernelModelBundle V env ∧
       ThmTyped env ∧
-      (hsem.vOut.noBinders →
+      (exprNoBinders hsem.vOut →
         Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
         ∃ M : Ix.Kernel.Model V env,
           (∀ φ : LevelParam → Nat, M.cval p.inKey φ = M.cval p.outKey φ) ∧
@@ -1740,13 +1748,13 @@ theorem verifyEvalCircuit_selfContained_model_eq_of_noBinders (V : Type w) [SetT
             ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
               Denotes M.cval env φ ρ hsem.vIn (M.cval p.inKey φ) ∧
               Denotes M.cval env φ ρ hsem.vOut (M.cval p.inKey φ))) := by
-  obtain ⟨p, env, hp, hEnv, hB, hTT, hsem⟩ :=
+  obtain ⟨p, env, hp, hEnv, hB, hTT, ⟨hsem⟩⟩ :=
     verifyEvalCircuit_selfContained_sound_semantic V h hNoAsm
   exact ⟨p, env, hsem, hp, hB, hTT, fun hnb => hsem.model_eq_of_noBinders hEnv hnb⟩
 
 /-- **Compositional + self-contained `ClaimVerify.verifyEvalCircuit` semantic soundness:**
 given `AssumedStepsSound` on any frontier (and closedness of any stored theorem input),
-acceptance yields `EnvModelT`, `KernelModelBundle`, and `EvalPairSemantic`. -/
+acceptance yields `EnvModelT`, `KernelModelBundle`, and `Nonempty (EvalPairSemantic ...)`. -/
 theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
     (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
@@ -1762,7 +1770,7 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
       ClaimVerify.prepareEvalCircuit validator payload = some p ∧
       EnvModelT V .verified env ∧
       KernelModelBundle V env ∧
-      EvalPairSemantic env p.inKey p.outKey := by
+      Nonempty (EvalPairSemantic env p.inKey p.outKey) := by
   unfold ClaimVerify.verifyEvalCircuit at h
   cases hp : ClaimVerify.prepareEvalCircuit validator payload with
   | none => rw [hp] at h; exact nomatch h
@@ -1780,7 +1788,7 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
         have hThmClosed : ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
             v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
           fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
-        exact ⟨p, env, hp, hEnv, kernelModelBundle_of_envModelT V hEnv,
+        exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed h⟩
     | compositional rt st =>
       rw [hk0] at h; dsimp only at h
@@ -1793,13 +1801,13 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
           hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
         obtain ⟨hfa, hfindEq, hrc, hEnv⟩ := runInterleavedCircuit_full V hstep hk
         have hThmClosed := hAsmThmClosed rt st ctx env p hp hk0 hk
-        exact ⟨p, env, hp, hEnv, kernelModelBundle_of_envModelT V hEnv,
+        exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed h⟩
 
 /-- **Host `ClaimVerify.verifyEvalPure` semantic soundness:**
 whenever `verifyEvalPure store hashFn bindingAddr inAddr outAddr = some env`, `env`
 carries `EnvModelT V .verified env`, `KernelModelBundle V env`, `ThmTyped env`, and
-`EvalPairSemantic env kIn kOut` for the parsed role table `rt`. -/
+`Nonempty (EvalPairSemantic env kIn kOut)` for the parsed role table `rt`. -/
 theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
     {store : ClaimVerify.PureStore} {hashFn : Wire.ByteList → Wire.ByteList}
     {bindingAddr inAddr outAddr : Wire.ByteList} {env : Env .anon}
@@ -1808,9 +1816,9 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
     KernelModelBundle V env ∧
     ThmTyped env ∧
     ∃ rt : IxonWire.WRoleTable,
-      EvalPairSemantic env
+      Nonempty (EvalPairSemantic env
         (IxonWire.keyOfAddr rt (Wire.digestWordsOfByteList inAddr))
-        (IxonWire.keyOfAddr rt (Wire.digestWordsOfByteList outAddr)) := by
+        (IxonWire.keyOfAddr rt (Wire.digestWordsOfByteList outAddr))) := by
   unfold ClaimVerify.verifyEvalPure at h
   dsimp only at h
   cases hrtB : ClaimVerify.storeLookupBytes bindingAddr store.roles with
@@ -1870,23 +1878,19 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                         | defnInfo cvOut vOut _ =>
                           dsimp only at h
                           simp only [ClaimVerify.evalInputConst?, ClaimVerify.evalOutputConst?]
-                          dsimp only
                           cases hlen : Nat.beq cvIn.levelParams.length cvOut.levelParams.length with
                           | false =>
                             simp only [hlen, Bool.false_and] at h
-                            dsimp only at h
                             exact nomatch h
                           | true =>
                             dsimp only
                             cases hty : exprErasePwEqFO cvIn.type cvOut.type with
                             | false =>
                               simp only [hlen, hty, Bool.true_and] at h
-                              dsimp only at h
                               exact nomatch h
                             | true =>
                               dsimp only
                               simp only [hlen, hty, Bool.true_and] at h
-                              dsimp only at h
                               cases hnf : ClaimVerify.evalNfFuel ctx ClaimVerify.claimKernelFuel 0 vIn with
                               | none => rw [hnf] at h; dsimp only at h; exact nomatch h
                               | some nf =>
@@ -1903,23 +1907,19 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                         | defnInfo cvOut vOut _ =>
                           dsimp only at h
                           simp only [ClaimVerify.evalInputConst?, ClaimVerify.evalOutputConst?]
-                          dsimp only
                           cases hlen : Nat.beq cvIn.levelParams.length cvOut.levelParams.length with
                           | false =>
                             simp only [hlen, Bool.false_and] at h
-                            dsimp only at h
                             exact nomatch h
                           | true =>
                             dsimp only
                             cases hty : exprErasePwEqFO cvIn.type cvOut.type with
                             | false =>
                               simp only [hlen, hty, Bool.true_and] at h
-                              dsimp only at h
                               exact nomatch h
                             | true =>
                               dsimp only
                               simp only [hlen, hty, Bool.true_and] at h
-                              dsimp only at h
                               cases hnf : ClaimVerify.evalNfFuel ctx ClaimVerify.claimKernelFuel 0 vIn with
                               | none => rw [hnf] at h; dsimp only at h; exact nomatch h
                               | some nf =>
