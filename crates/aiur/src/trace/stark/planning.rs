@@ -798,7 +798,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         let best_pos = remaining
           .iter()
           .enumerate()
-          .max_by(|(_, &(ci_a, cells_a)), (_, &(ci_b, cells_b))| {
+          .max_by(|&(_, &(ci_a, cells_a)), &(_, &(ci_b, cells_b))| {
             let da = state.delta_bytes(ci_a).max(1);
             let db = state.delta_bytes(ci_b).max(1);
             cells_a
@@ -1176,7 +1176,6 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   }
 
   #[cfg_attr(not(feature = "cuda"), allow(clippy::unnecessary_wraps))]
-
   pub(super) fn device_budget(
     &self,
     options: &Options,

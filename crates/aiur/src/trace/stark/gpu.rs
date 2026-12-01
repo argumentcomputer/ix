@@ -1674,7 +1674,7 @@ impl DevicePlans {
         plans.compiled = Some(Arc::new(selection));
         Ok(Some(plans))
       },
-      Ok("cpu") | Ok("") | Err(_) => Ok(None),
+      Ok("cpu" | "") | Err(_) => Ok(None),
       Ok(other) => Err(format!(
         "AIUR_GPU_TRACE must be cpu, generated, compiled or compiled+generated, not {other:?}"
       )),
