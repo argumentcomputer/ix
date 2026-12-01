@@ -799,7 +799,7 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
         List.cons_append, List.nil_append, Except.ok.injEq, Option.some.injEq] at hmatch
       subst hmatch
       refine ⟨c', [n0, n1, n2, n3, n4, n5, n6, n7], hk, rfl, hlt, hv, ?_⟩
-      rw [hrange8]
+      rw [hrange8] at evArm ⊢
       simpa using evArm
   · exfalso
     exact Blake3Spec.selectArm_nil_inv hsel2
@@ -3889,9 +3889,14 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
               have hL := congrArg String.toList heq
               simp only [String.toList_append, String.toList_ofList] at hL
               exact List.append_cancel_left hL
-            interval_cases i <;> interval_cases j <;>
-              (try exact absurd rfl hij) <;>
-              exact absurd hDig (by decide)
+            have hnd : ∀ k < 10, natDigits k = [Nat.digitChar k] := fun k hk => by
+              unfold natDigits
+              exact dif_pos hk
+            rw [hnd i (by omega), hnd j (by omega)] at hDig
+            simp only [List.cons.injEq, and_true] at hDig
+            have hInj : ∀ x : Fin 10, ∀ y : Fin 10,
+                Nat.digitChar x.1 = Nat.digitChar y.1 → x = y := by decide
+            exact hij (congrArg Fin.val (hInj ⟨i, by omega⟩ ⟨j, by omega⟩ hDig))
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [extEnv]; rfl) e0
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
             (by simp [extEnv, hNe 0 1 (by omega) (by omega) (by omega)]; rfl) e1
