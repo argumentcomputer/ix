@@ -459,14 +459,19 @@ def verifyProgram (sip : Ring0Sip) (P : Src.Program) : Bool :=
 
 /-- Verify a `Ring0Sip`'s compilation claim and canonical driver contract from
 raw `.ixe` environment bytes and sidecar equations JSON.
-Ingress runs the kernel's acceptance; Stage A enforces canonical relevance. -/
+Ingress runs the kernel's acceptance; `checkCertSeedClosure` (`KF-4` + `SP-0` + `N5`)
+independently checks the seed closure `S = {target} ∪ theorems(table)` under committed
+`preludeFor` + `defaultBinding`; Stage A enforces canonical relevance; and
+`checkCertDefAsserts` enforces decoded Ixon v5 `Definition.asserts` (`EM-0`). -/
 def verifyBytes (sip : Ring0Sip) (envBytes : ByteArray) (equations : Lean.Json) : Bool :=
   match Recheck.ingress envBytes equations
       (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) with
   | .error _ => false
   | .ok input =>
     (input.env.root == sip.claim.env && input.env.bindingAddress == sip.claim.roleTable) &&
+    (CompileClaim.checkCertSeedClosure input sip.claim.target sip.claim.policy sip.certText).isOk &&
     CompileClaim.checkCertCanonicalRelevance sip.cfg input sip.claim.policy sip.certText &&
+    CompileClaim.checkCertDefAsserts sip.cfg input sip.claim.policy sip.certText &&
     sip.verifyProgram input.program
 
 end Ring0Sip

@@ -1,6 +1,7 @@
 import IxCC.Tools.Check
 import IxCC.X86.ByteEval
 import IxCC.X86.Encode
+import IxCC.X86.Compact
 
 /-! Hardware-differential gate for the local x86 byte model.
 
@@ -127,7 +128,7 @@ def model (c : Case) : Except String Outcome := do
         | .error (.memory _) => pure (.fault .memory)
         | .error .divideError => pure (.fault .divide)
         | .error fault => throw s!"model fault {repr fault}"
-  loop 8 c.initial
+  loop 32 c.initial
 
 /-- What the harness reports: a signal number, or the observations. -/
 abbrev Native := Except Nat (Nat × Array Word × Word × Array (Word × UInt8))
@@ -392,7 +393,15 @@ def cases : Array Case := Id.run do
     for args in argumentSets slots do
       if o.argsOk args then
         n := n + 1
-        out := out.push (rowCase (rowName o) n o args (registersFor n))
+        let base := registersFor n
+        -- `bsr` has SDM-undefined destination on `src = 0` (`bsrSafe` requires `src ≠ 0`).
+        let regs := if o.mn == .bsr then
+            match (args[1]? : Option Arg) with
+            | some (.reg r) =>
+                if base[registerIndex r]! == 0 then base.set! (registerIndex r) 1 else base
+            | _ => base
+          else base
+        out := out.push (rowCase (rowName o) n o args regs)
     -- An unmapped address in each memory-capable slot faults on both machines.
     for position in [:slots.length] do
       if (slots[position]!.kinds.contains .mem) then
@@ -441,6 +450,42 @@ def cases : Array Case := Id.run do
             n := n + 1
             out := out.push (sequenceCase (s!"fused-{rowName p}-{rowName consumer}") n
               [(p, pargs), (consumer, cargs)] (registersFor n))
+  -- Fused `cmp` + `adc`/`sbb`: producer sets CF, consumer adds/subtracts CF
+  -- across all `adc`/`sbb` encodings and widths, plus carry/borrow edge cases.
+  let carryConsumers := Op.rows.filter fun o => o.mn == .adc || o.mn == .sbb
+  let cmpProducers := producerRows.filter (·.mn == .cmp)
+  for consumer in carryConsumers do
+    let p := cmpProducers[n % cmpProducers.length]!
+    let producerSets := argumentSets (desc p).slots
+    let consumerSets := argumentSets (desc consumer).slots
+    for pick in [0, 7, 41] do
+      let pargs := producerSets[(pick + n) % producerSets.size]!
+      let cargs := consumerSets[(pick * 3 + n) % consumerSets.size]!
+      if p.argsOk pargs && consumer.argsOk cargs && FusedOk p consumer then
+        n := n + 1
+        out := out.push (sequenceCase (s!"fused-{rowName p}-{rowName consumer}") n
+          [(p, pargs), (consumer, cargs)] (registersFor n))
+  -- Explicit 64-bit `cmp + adc` / `cmp + sbb` boundary cases (0, 1, maxW).
+  let cmp64MR : Op := { mn := .cmp, w := .w64, form := .MR }
+  let adc64MR : Op := { mn := .adc, w := .w64, form := .MR }
+  let sbb64MR : Op := { mn := .sbb, w := .w64, form := .MR }
+  let adc64MI8 : Op := { mn := .adc, w := .w64, form := .MI8 }
+  let sbb64MI8 : Op := { mn := .sbb, w := .w64, form := .MI8 }
+  let maxW : Word := 0xffffffffffffffff
+  for (u, v, a, b) in ([(0, 0, maxW, 0), (0, 1, maxW, 0), (0, 1, maxW, maxW),
+      (1, 0, 0, 0), (0, 1, 0, 0), (0, 1, 0, 1), (maxW, 0, 1, 1), (0, maxW, 0, maxW)] : List (Word × Word × Word × Word)) do
+    for (label, consumer, cargs) in ([
+        ("cmp-adc-mr", adc64MR, [.reg .rax, .reg .rbx]),
+        ("cmp-sbb-mr", sbb64MR, [.reg .rax, .reg .rbx]),
+        ("cmp-adc-mi8", adc64MI8, [.reg .rax, .imm 0]),
+        ("cmp-sbb-mi8", sbb64MI8, [.reg .rax, .imm 0])] : List (String × Op × List Arg)) do
+      n := n + 1
+      let regs := (registersFor n)
+        |>.set! (registerIndex .rcx) u
+        |>.set! (registerIndex .rdx) v
+        |>.set! (registerIndex .rax) a
+        |>.set! (registerIndex .rbx) b
+      out := out.push (sequenceCase label n [(cmp64MR, [.reg .rcx, .reg .rdx]), (consumer, cargs)] regs)
   -- Branches: every condition after `cmp`/`test` rows, including memory
   -- operands (the prologue's `cmp r, [m]`), and `jb`/`je` after `add`/`sub`
   -- (rule 4's carry and borrow).
@@ -473,6 +518,70 @@ def cases : Array Case := Id.run do
   let returning := (Encode.encodeInstr (.mov .w64 .r11 (.imm takenAddress))).bytes ++
     (Encode.encodeInstr (.push .r11)).bytes ++ Encode.encodeOp Op.retZO []
   out := out.push (controlCase s!"ret.{n}" n returning 0x41 true)
+  -- Canonical multi-byte NOP rows: all 8 lengths (2..9 bytes) from `Compact.nopRow`.
+  for len in [2, 3, 4, 5, 6, 7, 8, 9] do
+    let (nopOp, nopArgs) := Compact.nopRow len
+    for flags in ([0, 0x8c1] : List Word) do
+      n := n + 1
+      out := out.push (controlCase s!"nop{len}.{n}" n (Encode.encodeOp nopOp nopArgs) flags false)
+  -- Short `jmp rel8` (`EB cb`): forward (0, +5, +62) and backward (-7, -62) within MAX_CODE=64.
+  for (label, padLen) in ([("jmp8-fwd0", 0), ("jmp8-fwd5", 5), ("jmp8-fwd62", 62)] : List (String × Nat)) do
+    n := n + 1
+    let code := Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 (UInt8.ofNat padLen))] ++ Compact.nopPadBytes padLen
+    out := out.push (controlCase s!"{label}.{n}" n code 0x8c1 false)
+  for (label, midPad) in ([("jmp8-back7", 0), ("jmp8-back62", 55)] : List (String × Nat)) do
+    n := n + 1
+    -- Layout: [0..2) jmp rel8 +5; [2..7) jmp rel32 takenAddress; [7..7+midPad) nops; [7+midPad..9+midPad) jmp rel8 -(7+midPad)
+    let dispByte : UInt8 := UInt8.ofNat ((256 - (7 + midPad)) % 256)
+    let code :=
+      Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 5)] ++
+      rel32 [(desc Op.jmpRel32).enc.opcode] (testAddress + 7) ++
+      Compact.nopPadBytes midPad ++
+      Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 dispByte)]
+    out := out.push (controlCase s!"{label}.{n}" n code 0x8c1 false)
+  -- Short `jcc rel8` (`70+cc cb`): all 10 conditions, forward taken/not-taken,
+  -- backward taken/not-taken, and exact signed-8 boundary bytes `+127` (`0x7f`) & `-128` (`0x80`).
+  let cmpRaxRbx : ByteArray := Encode.encodeOp cmp64MR [.reg .rax, .reg .rbx]
+  for c in conditions do
+    for (pairTag, aVal, bVal) in ([("eq", 7, 7), ("lt", 3, 9), ("gt", 9, 3), ("slt", 0xffffffffffffffff, 1)] : List (String × Word × Word)) do
+      -- Forward `jcc rel8 +5`: if taken skips `jmp rel32 takenAddress` (exit 0); if not taken exits via takenAddress (exit 1).
+      n := n + 1
+      let regs := (registersFor n)
+        |>.set! (registerIndex .rax) aVal
+        |>.set! (registerIndex .rbx) bVal
+      let jmpTakenAfter : Word := testAddress + cmpRaxRbx.size.toUInt64 + 2 + 5
+      let fwdCode := cmpRaxRbx ++
+        Encode.encodeOp (Op.jccRel8 c) [.imm (signExtend8 5)] ++
+        rel32 [(desc Op.jmpRel32).enc.opcode] jmpTakenAfter
+      out := out.push { controlCase s!"j{c.suffix}8-fwd-{pairTag}.{n}" n fwdCode 0 false with registers := regs }
+      -- Backward `jcc rel8 -(7 + cmp.size)`: jumps back to `jmp rel32 takenAddress` (exit 1) when taken, falls through (exit 0) when not taken.
+      n := n + 1
+      let backDisp : UInt8 := UInt8.ofNat ((256 - (7 + cmpRaxRbx.size)) % 256)
+      let backCode :=
+        Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 5)] ++
+        rel32 [(desc Op.jmpRel32).enc.opcode] (testAddress + 7) ++
+        cmpRaxRbx ++
+        Encode.encodeOp (Op.jccRel8 c) [.imm (signExtend8 backDisp)]
+      out := out.push { controlCase s!"j{c.suffix}8-back-{pairTag}.{n}" n backCode 0 false with registers := regs }
+    -- Exact `+127` (`0x7f`) and `-128` (`0x80`) `rel8` immediate bytes (not-taken on hardware & llvm-mc).
+    let (ntA, ntB) : Word × Word := match c with
+      | .eq => (5, 3)
+      | .ne => (5, 5)
+      | .unsignedLt => (5, 3)
+      | .unsignedLe => (5, 3)
+      | .unsignedGt => (3, 5)
+      | .unsignedGe => (3, 5)
+      | .signedLt => (5, 3)
+      | .signedLe => (5, 3)
+      | .signedGt => (3, 5)
+      | .signedGe => (3, 5)
+    for (bTag, bByte) in ([("p127", (0x7f : UInt8)), ("m128", (0x80 : UInt8))] : List (String × UInt8)) do
+      n := n + 1
+      let regs := (registersFor n)
+        |>.set! (registerIndex .rax) ntA
+        |>.set! (registerIndex .rbx) ntB
+      let bCode := cmpRaxRbx ++ Encode.encodeOp (Op.jccRel8 c) [.imm (signExtend8 bByte)]
+      out := out.push { controlCase s!"j{c.suffix}8-{bTag}.{n}" n bCode 0 false with registers := regs }
   return out
 
 /-! ## Independent decoding with LLVM
@@ -483,7 +592,7 @@ local decoder sees: the same number of instructions, the same bytes for
 each (so lengths and boundaries agree), each row's `desc` mnemonic, and no
 invalid encodings. -/
 
-/-- LLVM prints a relative branch's rel32 field as a zero fixup, so control
+/-- LLVM prints a relative branch's rel32/rel8 field as a zero fixup, so control
 rows compare their length and opcode bytes; every other row compares all
 its bytes. -/
 def sameEncoding (operation : Decode.Operation) (bytes llvmBytes : List UInt8) : Bool :=
@@ -491,6 +600,8 @@ def sameEncoding (operation : Decode.Operation) (bytes llvmBytes : List UInt8) :
   | .op o _ =>
       if (desc o).slots.any (·.kinds.contains .rel32) then
         bytes.length == llvmBytes.length && bytes.take (bytes.length - 4) == llvmBytes.take (bytes.length - 4)
+      else if (o.mn == .jmp || match o.mn with | .jcc _ => true | _ => false) && o.w == .w8 then
+        bytes.length == llvmBytes.length && bytes.take (bytes.length - 1) == llvmBytes.take (bytes.length - 1)
       else bytes == llvmBytes
 
 /-- The mnemonic LLVM prints for a decoded row. -/
@@ -505,7 +616,7 @@ def localOperations (code : ByteArray) : Except String (List (Decode.Operation �
     | fuel + 1, input => do
       let some (operation, rest) := Decode.one input | throw "local decoder rejected case bytes"
       return (operation, input.take (input.length - rest.length)) :: (← go fuel rest)
-  go 8 code.data.toList
+  go 32 code.data.toList
 
 def llvmInput (c : Case) : String :=
   " ".intercalate (c.code.data.toList.map fun b => s!"0x{hexNat b.toNat}") ++ "\n0x0f 0x0b\n"
@@ -582,6 +693,34 @@ def main (args : List String) : IO UInt32 := cli "x86 hardware-differential chec
       failures := failures + 1
       if failures ≤ 20 then IO.eprintln s!"{c.id} [{c.line}]: {errors}"
   need (failures == 0) s!"{failures} of {cases.size} cases disagree with the processor"
+  -- Verify taken `jmp rel8` and all 10 `jcc rel8` at exact signed-8 boundaries (`+127` / `-128`)
+  -- against `ByteEval.step` and `Decode.one` (offsets exceed the 64-byte harness trampoline window).
+  let emptyCore : Core :=
+    { registers := fun _ => 0
+      memory := { bytes := fun _ => 0, readable := fun _ => false, writable := fun _ => false } }
+  for (dispByte, delta) in ([((0x7f : UInt8), (127 : Int)), ((0x80 : UInt8), (-128 : Int))] : List (UInt8 × Int)) do
+    let jmpCode := Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 dispByte)]
+    let baseRip : Word := 0x40001000
+    let expectedRip : Word := if delta ≥ 0 then baseRip + 2 + delta.toNat.toUInt64 else baseRip + 2 - (-delta).toNat.toUInt64
+    match ByteEval.step jmpCode baseRip { core := emptyCore, rip := baseRip, flags := {} } with
+    | .ok next => need (next.rip == expectedRip) s!"jmpRel8 boundary {delta}: got {hexNat next.rip.toNat}"
+    | .error e => throw (IO.userError s!"jmpRel8 boundary {delta} faulted: {repr e}")
+    for c in conditions do
+      let jccCode := Encode.encodeOp (Op.jccRel8 c) [.imm (signExtend8 dispByte)]
+      let takenFlags : ByteEval.Flags := match c with
+        | .eq => { zero := some true }
+        | .ne => { zero := some false }
+        | .unsignedLt => { carry := some true }
+        | .unsignedLe => { carry := some true, zero := some false }
+        | .unsignedGt => { carry := some false, zero := some false }
+        | .unsignedGe => { carry := some false }
+        | .signedLt => { sign := some true, overflow := some false }
+        | .signedLe => { sign := some false, overflow := some false, zero := some true }
+        | .signedGt => { sign := some false, overflow := some false, zero := some false }
+        | .signedGe => { sign := some false, overflow := some false }
+      match ByteEval.step jccCode baseRip { core := emptyCore, rip := baseRip, flags := takenFlags } with
+      | .ok next => need (next.rip == expectedRip) s!"jccRel8 {c.suffix} boundary {delta}: got {hexNat next.rip.toNat}"
+      | .error e => throw (IO.userError s!"jccRel8 {c.suffix} boundary {delta} faulted: {repr e}")
   let decoded ← match optional args "--llvm-mc" with
     | some llvmMc => pure s!"; llvm-mc decodes all {← checkLlvm llvmMc} identically"
     | none => pure ""

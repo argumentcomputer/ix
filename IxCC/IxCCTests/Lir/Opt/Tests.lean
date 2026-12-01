@@ -953,8 +953,9 @@ private def compileLoweredOpt (l : IxCC.Rt.Lowered) : Except String IxCCTests.Rt
   let optProg := Lir.Opt.run l.program
   let lOpt : IxCC.Rt.Lowered := { l with program := optProg }
   let (xv, _) ← (Xv.Select.run optProg).mapError fun e => s!"selection: {e.form}: {e.reason}"
-  let r ← (Xv.Alloc.run {} xv).mapError (s!"allocation: " ++ ·)
-  let a ← (Backend.emit r.program (lOpt.config IxCCTests.Rt.Machine.testProvenance)).mapError toString
+  let cfgOpt := lOpt.config IxCCTests.Rt.Machine.testProvenance
+  let r ← (Xv.Alloc.run cfgOpt.env xv).mapError (s!"allocation: " ++ ·)
+  let a ← (Backend.emit r.program cfgOpt).mapError toString
   let whole ← (Backend.compileOpt l.program (l.config IxCCTests.Rt.Machine.testProvenance)).mapError toString
   unless whole.object == a.object do throw "Backend.compileOpt produced a different object than emit!"
   pure { lir := lOpt, xv, xl := r.program, artifact := a }

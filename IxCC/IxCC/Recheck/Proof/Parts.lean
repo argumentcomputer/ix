@@ -136,7 +136,7 @@ theorem finish_stacked {main : Lir.FunId} {stacked : Xv.Stacking.Stacked} {progr
   | ok checked =>
     simp only [hc] at h
     cases he : X86.StreamCompact.encodeKWith checked
-        (plan?.getD (X86.Layout.planForProgramK program { relaxShort := true })) with
+        (plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })) with
     | error e => simp [he] at h
     | ok stream =>
       simp only [he] at h

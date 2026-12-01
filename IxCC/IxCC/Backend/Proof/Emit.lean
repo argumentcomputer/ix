@@ -32,11 +32,11 @@ structure Emitted (l : LProgram) (cfg : Config) (art : Artifact) (input : X86.EL
   encoded : input.encoded = art.encoded
   main : ∃ e ∈ art.stacked.exports, e.fn = l.main ∧ e.symbol = art.exportName
 
-/-- Under the default `{ relaxShort := true }` layout options, `lay` followed by
-`checkSymbols` and `finish` (default plan) equals `emit`. -/
+/-- Under the default `{ relaxShort := true, alignLoops := true }` layout options,
+`lay` followed by `checkSymbols` and `finish` (default plan) equals `emit`. -/
 theorem emit_of_lay_finish {l : LProgram} {cfg : Config} {stacked : Stacking.Stacked}
     {program : X86.Program} {exports : List (String × X86.BlockId)} {art : Artifact}
-    (hopts : cfg.layoutOpts = { relaxShort := true })
+    (hopts : cfg.layoutOpts = { relaxShort := true, alignLoops := true })
     (hlay : lay l cfg = .ok (stacked, program, exports))
     (hsym : checkSymbols stacked.exports = .ok ())
     (hfin : finish l.main stacked program exports cfg.provenance = .ok art) :
@@ -57,7 +57,7 @@ theorem emit_of_lay_finish {l : LProgram} {cfg : Config} {stacked : Stacking.Sta
       have hr : X86.Layout.runWithK (X86.Layout.tunnel st.program) st.shape
           (cfg.order.getD (X86.Layout.Order.produce (X86.Layout.tunnel st.program) st.shape))
           cfg.layoutOpts =
-          .ok (prog, pos, X86.Layout.planForProgramK prog { relaxShort := true }) := by
+          .ok (prog, pos, X86.Layout.planForProgramK prog { relaxShort := true, alignLoops := true }) := by
         rw [hopts]
         unfold X86.Layout.runWithK
         simp only [hl, bind, Except.bind, pure, Except.pure]

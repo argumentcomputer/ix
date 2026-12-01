@@ -96,11 +96,12 @@ representation. A returned pointer must never be tagged as a Nat argument. -/
 def backTyped (cfg : Config) (f : Front) (root : Ixon.Address) (c : Recheck.Cert) :
     Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
+  let rcEnv := f.env (Recheck.replayEnv cfg c)
   let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
-  (Xv.Validate.program (f.env cfg.env) xv c.alloc).mapError Err.ofValidate
+  (Xv.Validate.program rcEnv xv c.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
-  let backendCfg := { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := f.env cfg.env }
+  let backendCfg := { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := rcEnv }
   let (stacked, program, exports) ← (Backend.lay xl backendCfg).mapError Err.ofBackend
   return (xv, xl, stacked, program, exports)
 
@@ -239,7 +240,7 @@ def runUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let root := (f.src.roots.head?.map (·.1)).getD default
   let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
   let cfg := { cfg with provenance := some provenance }
-  let rcEnv := f.envUnified cfg.env
+  let rcEnv := f.envUnified (Recheck.replayEnv cfg c.base)
   let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv c.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>

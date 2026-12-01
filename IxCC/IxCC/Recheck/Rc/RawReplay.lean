@@ -273,7 +273,7 @@ def runFrontRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
 def backTypedRaw (cfg : Config) (f : Front) (root : Ixon.Address) (c : Recheck.Cert) :
     Except RawReplayError (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
-  let rcEnv := f.envUnified cfg.env
+  let rcEnv := f.envUnified (Recheck.replayEnv cfg c)
   let xv ← (Xv.Select.select f.lowered.program).mapError fun _ => .select
   let () ← (Xv.Validate.program rcEnv xv c.alloc).mapError fun _ => .validate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun _ => .allocApply
@@ -886,10 +886,11 @@ theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Addres
     {exports : List (String × X86.BlockId)}
     (h : backTypedRaw cfg f root c = .ok (xv, xl, stacked, program, exports)) :
     Xv.Select.select f.lowered.program = .ok xv ∧
-    Xv.Validate.program (f.envUnified cfg.env) xv c.alloc = .ok () ∧
+    Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c)) xv c.alloc = .ok () ∧
     Xv.Alloc.applyProgram xv c.alloc = .ok xl ∧
     Backend.lay xl
-      { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := f.envUnified cfg.env } =
+      { Recheck.backendConfig cfg f.lowered root c with
+        reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c) } =
       .ok (stacked, program, exports) := by
   unfold backTypedRaw at h
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at h
@@ -897,7 +898,7 @@ theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Addres
   | error e => simp [hsel] at h
   | ok xv' =>
     simp only [hsel] at h
-    cases hval : Xv.Validate.program (f.envUnified cfg.env) xv' c.alloc with
+    cases hval : Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c)) xv' c.alloc with
     | error e => simp [hval] at h
     | ok u =>
       cases u
@@ -908,7 +909,7 @@ theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Addres
         simp only [happ] at h
         cases hlay : Backend.lay xl'
             { Recheck.backendConfig cfg f.lowered root c with
-              reps := f.reps, env := f.envUnified cfg.env } with
+              reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c) } with
         | error e => simp [hlay] at h
         | ok triple =>
           obtain ⟨st, pr, ex⟩ := triple

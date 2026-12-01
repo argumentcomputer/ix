@@ -7,8 +7,11 @@ Every theorem and replay definition depends strictly on subsets of
 /-- info: 'IxCC.Recheck.BigNatReplay.bigNatLibDigest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.bigNatLibDigest
 
-/-- info: 'IxCC.Recheck.BigNatReplay.bigNatProvenance_covered' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.bigNatProvenance_covered
+/-- info: 'IxCC.Recheck.BigNatReplay.bigNatProvenance_uncertified' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.bigNatProvenance_uncertified
+
+/-- info: 'IxCC.Recheck.BigNatReplay.checkBigNatLibNoOvf_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.checkBigNatLibNoOvf_sound
 
 /-- info: 'IxCC.Recheck.BigNatReplay.program_splitCriticalEdges_noNatOverflow' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.BigNatReplay.program_splitCriticalEdges_noNatOverflow

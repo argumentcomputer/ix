@@ -241,7 +241,9 @@ theorem bsrSem_rel (w : Width) {outs : List Width} {vs₁ vs₂ : List Word}
     simp only [Table.bsrSem, hb]
   rw [heq]
   simp only [Table.bsrSem]
-  split <;> exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+  split
+  · rfl
+  · exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
 
 theorem cmpSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth w y)
     (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :

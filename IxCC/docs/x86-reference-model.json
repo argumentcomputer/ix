@@ -23,17 +23,17 @@
   },
   "table_summary": {
     "source": "IxCC/X86/Table/Rows.lean",
-    "total_op_rows": 243,
-    "non_branch_condition_expanded_rows": 228,
-    "standalone_non_control_rows": 230,
-    "control_rows": 13,
-    "mnemonic_constructors": 31,
-    "non_control_mnemonic_constructors": 27,
+    "total_op_rows": 288,
+    "non_branch_condition_expanded_rows": 259,
+    "standalone_non_control_rows": 261,
+    "control_rows": 27,
+    "mnemonic_constructors": 34,
+    "non_control_mnemonic_constructors": 30,
     "mnemonics": [
-      "add", "or", "and", "sub", "xor", "cmp", "test",
+      "add", "adc", "or", "and", "sub", "sbb", "xor", "cmp", "test",
       "not", "neg",
       "shl", "shr", "sar", "rol", "ror",
-      "bswap",
+      "bswap", "bsr",
       "mov", "movzx", "movsx", "movsxd", "lea", "imul", "mul", "div",
       "setcc", "cmovcc",
       "push", "pop",
@@ -507,6 +507,112 @@
         "definition": "exec_ret",
         "s2n_bignum": "x86/proofs/base.ml:RET"
       }
+    },
+    {
+      "forms": ["adc-mr", "sbb-mr"],
+      "mnemonics": ["adc", "sbb"],
+      "op_en": ["MR"],
+      "widths": ["w8", "w16", "w32", "w64"],
+      "opcodes": ["10/11 /r", "18/19 /r"],
+      "rows": 8,
+      "file": "model/arith_and_logic.sail",
+      "function": "x86_add_adc_sub_sbb_or_and_xor_cmp_test_e_g",
+      "lnsym": {
+        "module": "X86/Instructions/Arith.lean",
+        "definition": "exec_carry_alu_mr",
+        "s2n_bignum": "x86/proofs/base.ml:ADC,SBB"
+      }
+    },
+    {
+      "forms": ["adc-rm", "sbb-rm"],
+      "mnemonics": ["adc", "sbb"],
+      "op_en": ["RM"],
+      "widths": ["w8", "w16", "w32", "w64"],
+      "opcodes": ["12/13 /r", "1A/1B /r"],
+      "rows": 8,
+      "file": "model/arith_and_logic.sail",
+      "function": "x86_add_adc_sub_sbb_or_and_xor_cmp_g_e",
+      "lnsym": {
+        "module": "X86/Instructions/Arith.lean",
+        "definition": "exec_carry_alu_rm",
+        "s2n_bignum": "x86/proofs/base.ml:ADC,SBB"
+      }
+    },
+    {
+      "forms": ["adc-mi", "adc-mi8", "sbb-mi", "sbb-mi8"],
+      "mnemonics": ["adc", "sbb"],
+      "op_en": ["MI", "MI8"],
+      "widths": ["w8", "w16", "w32", "w64"],
+      "opcodes": ["80 /2,/3 ib", "81 /2,/3 iw/id", "83 /2,/3 ib"],
+      "rows": 14,
+      "file": "model/arith_and_logic.sail",
+      "function": "x86_add_adc_sub_sbb_or_and_xor_cmp_test_e_i",
+      "lnsym": {
+        "module": "X86/Instructions/Arith.lean",
+        "definition": "exec_carry_alu_mi",
+        "s2n_bignum": "x86/proofs/base.ml:ADC,SBB"
+      }
+    },
+    {
+      "forms": ["bsr", "bsr-rm"],
+      "mnemonics": ["bsr"],
+      "op_en": ["RM"],
+      "widths": ["w64"],
+      "opcodes": ["REX.W 0F BD /r"],
+      "rows": 1,
+      "file": "model/bit.sail",
+      "function": "x86_bsf_bsr",
+      "lnsym": {
+        "module": "X86/Instructions/Bit.lean",
+        "definition": "exec_bsr",
+        "s2n_bignum": "x86/proofs/base.ml:BSR"
+      }
+    },
+    {
+      "forms": ["jump-short", "jmp-rel8"],
+      "mnemonics": ["jmp"],
+      "op_en": ["D32"],
+      "widths": ["w8"],
+      "opcodes": ["EB cb"],
+      "rows": 1,
+      "file": "model/jump_and_loop.sail",
+      "function": "x86_near_jmp_op_en_d",
+      "lnsym": {
+        "module": "X86/Instructions/Control.lean",
+        "definition": "exec_jmp_rel8",
+        "s2n_bignum": "x86/proofs/base.ml:JMP"
+      }
+    },
+    {
+      "forms": ["conditional-branch-short", "jcc-rel8"],
+      "mnemonics": ["jcc"],
+      "op_en": ["D32"],
+      "widths": ["w8"],
+      "conditions": ["eq", "ne", "unsignedLt", "unsignedLe", "unsignedGt", "unsignedGe", "signedLt", "signedLe", "signedGt", "signedGe"],
+      "opcodes": ["70+cc cb"],
+      "rows": 10,
+      "file": "model/conditional.sail",
+      "function": "x86_one_byte_jcc",
+      "lnsym": {
+        "module": "X86/Instructions/Control.lean",
+        "definition": "exec_jcc_rel8",
+        "s2n_bignum": "x86/proofs/base.ml:JCC"
+      }
+    },
+    {
+      "forms": ["nop2", "nopM32", "nopM16", "multi-byte-nop"],
+      "mnemonics": ["jmp"],
+      "op_en": ["D32"],
+      "widths": ["w16 (src: w8)", "w32", "w16"],
+      "opcodes": ["66 90", "0F 1F /0", "66 0F 1F /0"],
+      "rows": 3,
+      "file": "model/nop.sail",
+      "function": "x86_nop",
+      "lnsym": {
+        "module": "X86/Instructions/Control.lean",
+        "definition": "exec_nop",
+        "s2n_bignum": "x86/proofs/base.ml:NOP"
+      }
     }
   ],
   "pseudo_forms": {
@@ -596,6 +702,64 @@
       "rax_in": "0x0123456789abcdef",
       "rax_out": "0xef0123456789abcd",
       "flags": { "cf": true }
+    },
+    {
+      "mnemonic": "adc",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 17, 216],
+      "asm": "adc rax, rbx",
+      "rax_in": "0xffffffffffffffff",
+      "rbx_in": "0x0000000000000000",
+      "cf_in": true,
+      "rax_out": "0x0000000000000000",
+      "flags": { "cf": true, "zf": true, "sf": false, "of": false }
+    },
+    {
+      "mnemonic": "sbb",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 25, 216],
+      "asm": "sbb rax, rbx",
+      "rax_in": "0x0000000000000000",
+      "rbx_in": "0x0000000000000000",
+      "cf_in": true,
+      "rax_out": "0xffffffffffffffff",
+      "flags": { "cf": true, "zf": false, "sf": true, "of": false }
+    },
+    {
+      "mnemonic": "bsr",
+      "width": "w64",
+      "form": "RM",
+      "bytes": [72, 15, 189, 195],
+      "asm": "bsr rax, rbx",
+      "rbx_in": "0x0000000080000000",
+      "rax_out": "0x000000000000001f",
+      "flags": { "zf": false }
+    },
+    {
+      "mnemonic": "jmp",
+      "width": "w8",
+      "form": "D32",
+      "bytes": [235, 5],
+      "asm": "jmp +5"
+    },
+    {
+      "mnemonic": "jcc",
+      "condition": "eq",
+      "width": "w8",
+      "form": "D32",
+      "bytes": [116, 251],
+      "asm": "je -5"
+    },
+    {
+      "mnemonic": "nop",
+      "width": "w16",
+      "src": "w8",
+      "form": "D32",
+      "bytes": [102, 144],
+      "asm": "nop (66 90)",
+      "flags": "unchanged"
     }
   ],
   "adapter_route": {

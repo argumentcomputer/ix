@@ -98,14 +98,16 @@ def exportsOk (input : Input) : Bool :=
       | some offset => decide (offset < input.encoded.text.size)
       | none => false
 
-/-- Every `.rodata` export is valid, unique, and lies inside `.rodata`; when
-there is no `.rodata` section there are no `.rodata` exports. -/
+/-- Every `.rodata` export is valid, unique, disjoint from `.text` exports,
+and lies inside `.rodata`; when there is no `.rodata` section there are no
+`.rodata` exports. -/
 def rodataExportsOk (input : Input) : Bool :=
   match input.rodata with
   | none => input.rodataExports.isEmpty
   | some rodata =>
+      let textNames := input.exportName :: input.exports.map (·.1)
       let names := input.rodataExports.map (·.name)
-      decide names.Nodup && names.all validName &&
+      decide (textNames ++ names).Nodup && names.all validName &&
         input.rodataExports.all fun rs => decide (rs.offset + rs.size ≤ rodata.size)
 
 /-- The symbol table: null, the `.text` section, the entry export, the
@@ -379,7 +381,9 @@ theorem Valid.rodataExported {input : Input} {bytes : ByteArray} (valid : Valid 
       | cons _ _ => simp [hre] at hrok
   | some rodata =>
       simp only [rodataExportsOk, hro, Bool.and_eq_true, decide_eq_true_eq] at hrok
-      obtain ⟨⟨nodup, _⟩, _⟩ := hrok
+      obtain ⟨⟨nodupAll, _⟩, _⟩ := hrok
+      have nodup : (input.rodataExports.map (·.name)).Nodup :=
+        (List.nodup_append.mp nodupAll).2.1
       have found : (view.symbols.map symbolMeaning).find? (definesRodataName rs.name) =
           some (rodataMeaning rs) := by
         rw [symbols, expectedSymbols, List.find?_toArray,
@@ -397,6 +401,26 @@ theorem Valid.rodataExported {input : Input} {bytes : ByteArray} (valid : Valid 
           definesRodataName rs.name ∘ symbolMeaning := rfl
       simp only [rodataSymbol?, parsed, Option.bind_eq_bind, Option.bind_some, same, lookup]
       simp [value, size]
+
+/-- Every exported symbol name across `.text` (entry + further exports) and
+`.rodata` is pairwise distinct. -/
+theorem Valid.allExportNames_nodup {input : Input} {bytes : ByteArray} (valid : Valid input bytes) :
+    ((input.exportName :: input.exports.map (·.1)) ++ input.rodataExports.map (·.name)).Nodup := by
+  obtain ⟨_, _, fields⟩ := valid
+  have hrok := fields.rodataExports
+  cases hro : input.rodata with
+  | none =>
+      simp only [rodataExportsOk, hro] at hrok
+      have hemp : input.rodataExports = [] := by
+        cases hre : input.rodataExports with
+        | nil => rfl
+        | cons _ _ => simp [hre] at hrok
+      have hok := fields.exports
+      simp only [exportsOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+      simpa [hemp] using hok.1.1
+  | some rodata =>
+      simp only [rodataExportsOk, hro, Bool.and_eq_true, decide_eq_true_eq] at hrok
+      exact hrok.1.1
 
 structure Certified (input : Input) where
   bytes : ByteArray

@@ -1010,19 +1010,20 @@ def testCertifiedBigNatReplay (cnt : IO.Ref Nat) : IO Unit := do
     assertCheck (cert.optPlan.isSome == (useOpt && withPlan))
       s!"BigNatReplay[{label}]: cert.optPlan matches withPlan flag" cnt
 
-    -- Certified provenance (lowering = 4, passPolicy ∈ {1, 2}, ZERO uncertifiedPolicyBit!)
+    -- Honest partial-replay provenance (lowering = 4, passPolicy ∈ {1, 2} ||| uncertifiedPolicyBit)
     let prov := Recheck.BigNatReplay.bigNatProvenance cfg art.front cert.optLir.isSome
-    assertCheck (Recheck.provenanceCovered prov)
-      s!"BigNatReplay[{label}]: certified provenanceCovered == true (no uncertifiedPolicyBit)" cnt
+    assertCheck (!Recheck.provenanceCovered prov)
+      s!"BigNatReplay[{label}]: partial-replay provenanceCovered == false (uncertifiedPolicyBit set)" cnt
     match prov with
     | .ixir1Policy _ low pol =>
-      assertCheck (low == Recheck.bigNatLowering && pol == wantPolicy &&
-          (pol &&& Recheck.uncertifiedPolicyBit) == 0)
+      assertCheck (low == Recheck.bigNatLowering &&
+          pol == (wantPolicy ||| Recheck.uncertifiedPolicyBit) &&
+          (pol &&& Recheck.uncertifiedPolicyBit) == Recheck.uncertifiedPolicyBit)
         s!"BigNatReplay[{label}]: provenance lowering={low} policy={pol}" cnt
     | _ =>
       assertCheck false s!"BigNatReplay[{label}]: expected ixir1Policy provenance" cnt
     assertCheck (containsBytes art.object prov.bytes)
-      s!"BigNatReplay[{label}]: ELF .note embeds certified provenance bytes" cnt
+      s!"BigNatReplay[{label}]: ELF .note embeds partial-replay provenance bytes" cnt
 
     -- Independent ELF.check & ELF.checkK acceptance (with exact certified provenance!)
     let elfInp : ELF.Input :=
@@ -1147,6 +1148,29 @@ def testCertifiedBigNatReplay (cnt : IO.Ref Nat) : IO Unit := do
       s!"BigNatReplay tamper 8 (mutated embedded lib): got {e.code}" cnt
   | .ok _ =>
     assertCheck false "BigNatReplay tamper 8 (mutated embedded lib): unexpectedly accepted" cnt
+
+  -- Tamper 9: CompiledBigNatLib containing `.fail .natOverflow` -> rejected ("bignat.no_ovf")
+  let ovfFuncs := match lib.funcs with
+    | f0 :: rest => { f0 with blocks := #[{ term := .fail .natOverflow }] } :: rest
+    | [] => []
+  let ovfLib := { lib with funcs := ovfFuncs }
+  let ovfCert := { unoptCert with bigNatLibDigest := Recheck.BigNatReplay.bigNatLibDigest ovfLib }
+  assertCheck (!Recheck.BigNatReplay.checkBigNatLibNoOvf ovfLib)
+    "BigNatReplay tamper 9a (checkBigNatLibNoOvf detects .fail .natOverflow)" cnt
+  match Recheck.BigNatReplay.run cfg ovfLib inp.program ovfCert with
+  | .error e =>
+    assertCheck (e.code == "bignat.no_ovf")
+      s!"BigNatReplay tamper 9b (lib with .fail .natOverflow): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 9b (lib with .fail .natOverflow): unexpectedly accepted" cnt
+
+  -- Tamper 10: `isBigNatCertText` rejects nested-field format spoofing (no raw substring bypass)
+  assertCheck (!Recheck.BigNatReplay.isBigNatCertText
+      "{\"nested\":{\"format\":\"ixcc/bignat-cert/1\"}}")
+    "BigNatReplay tamper 10a (isBigNatCertText rejects nested object format field)" cnt
+  assertCheck (!Recheck.BigNatReplay.isBigNatCertText
+      "{\"note\":\"\\\"format\\\":\\\"ixcc/bignat-cert/1\\\"\"}")
+    "BigNatReplay tamper 10b (isBigNatCertText rejects escaped string format substring)" cnt
 
 def run : IO Nat := do
   let cnt ← IO.mkRef 0

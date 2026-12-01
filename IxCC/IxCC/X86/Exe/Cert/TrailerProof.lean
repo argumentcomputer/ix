@@ -640,7 +640,7 @@ theorem extractTrailer_of_checked {f : Frame} {object : ByteArray} (c : Checked 
     hs0 hs1 hs2 hsled hshstrEq hpad (checkTrailer_payload_eq h).2.2
 
 /-- Agreement of two executable fetch images on every byte at offset `≥ 64`
-(where all `.text`, `.rodata`, and shell instructions reside). -/
+(where all `.note.ixcc`, `.text`, shell data, and shell instructions reside). -/
 def ExecAgree (core img : ByteArray) : Prop :=
   core.size ≤ img.size ∧ ∀ i, 64 ≤ i → i < core.size → img[i]? = core[i]?
 

@@ -149,18 +149,19 @@ so no stale or partial output survives a failure; so does a run whose second pro
 before anything runs) touches no file. No two outputs may name the same file, and no output may
 name an input (a usage error).
 
-**Certified `--opt` and `--bignat` modes.** Every compilation mode is now covered by
-certificate replay (`--uncertified` has been retired and is refused as a usage error):
+**Certified `--opt` and lib-pinned `--bignat` modes.** `--uncertified` has been retired
+and is refused as a usage error:
 - `--opt` validates `Lir` SSA optimization via `OptReplay` (`"ixcc/opt-cert/1"` or
   `"ixcc/rc-opt-cert/1"`, lowering `1` or `3`, pass policy `2`, zero `uncertifiedPolicyBit`).
 - `--bignat` (with or without `--opt`) compiles Phase 4 arbitrary-precision `Nat` via
-  `BigNatReplay` (`"ixcc/bignat-cert/1"`, lowering `4`, pass policy `1` or `2`, zero
-  `uncertifiedPolicyBit`), pinning the compiled `IxCC.BigNat.Entry` library's BLAKE3 digest
-  (`bigNatLibDigest`), embedding the compiled library in self-contained certificates for
-  offline `check-cert` and `verify-exe`, and enforcing Ixon v5 `Definition.asserts`
-  (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) on the verified object. `--bignat-lib FILE`
-  loads a pre-frozen `"ixcc/bignat-bootstrap/1"` or pre-compiled `"ixcc/bignat-compiled/1"`
-  library JSON (falling back to `IX_BIGNAT_LIB` or on-demand freezing via `ix`).
+  `BigNatReplay` (`"ixcc/bignat-cert/1"`, lowering `4`, pass policy `1 | uncertifiedPolicyBit`
+  or `2 | uncertifiedPolicyBit` until end-to-end `Fir/Cfg → Lir` refinement through
+  `Rt.BigNat.lowerRepBig` is formally proved). `check-cert` and `verify-exe` **fail closed
+  by default** on `"ixcc/bignat-cert/1"` unless the verifier explicitly supplies a trusted
+  `--bignat-lib FILE` or `--expect-bignat-digest ADDR` (64 hex digits), blocking untrusted
+  self-referential embedded-library forgery. `--bignat-lib FILE` loads a pre-frozen
+  `"ixcc/bignat-bootstrap/1"` or pre-compiled `"ixcc/bignat-compiled/1"` library JSON
+  (under `compile --bignat`, falling back to `IX_BIGNAT_LIB` or on-demand freezing via `ix`).
 
 **`--embed-cert`** writes the executable only once the executable verifier (`verify-exe`'s,
 `Exe.Cert.verifyExeBytes`, under the same kernel limits) has accepted the bytes about to be
@@ -212,12 +213,15 @@ structure Options where
   /-- `--opt`: optimize lowered Lir via validated SSA optimization (`OptReplay`,
   certified by `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"`, default OFF). -/
   opt : Bool := false
-  /-- `--bignat`: compile via certified DR3/DR4 + Phase 4 arbitrary-precision `Nat`
-  (`BigNatReplay`, `"ixcc/bignat-cert/1"`, default OFF). -/
+  /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat`
+  (`BigNatReplay`, `"ixcc/bignat-cert/1"`, lib-pinned partial replay, default OFF). -/
   bignat : Bool := false
   /-- `--bignat-lib FILE`: pre-frozen `ixcc/bignat-bootstrap/1` or pre-compiled
-  `ixcc/bignat-compiled/1` library JSON for `--bignat` (or cross-checking `check-cert`). -/
+  `ixcc/bignat-compiled/1` library JSON for `--bignat`, `check-cert`, or `verify-exe`. -/
   bignatLib : Option FilePath := none
+  /-- `--expect-bignat-digest ADDR`: verifier-pinned BLAKE3-256 digest of the
+  trusted `CompiledBigNatLib` for `check-cert` / `verify-exe` (or cross-checking `--bignat`). -/
+  expectBigNatDigest : Option Ixon.Address := none
   /-- `verify-exe --expect-target ADDR`: the target the claim must name. -/
   expectTarget : Option Ixon.Address := none
   /-- `verify-exe --expect-env ADDR`: the environment root the claim must name. -/
@@ -249,13 +253,15 @@ def usage : String :=
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--bignat-lib FILE] [-o OUT.o] [--signatures FILE] [--stats]",
+    "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
-    "      [--expect-target ADDR] [--expect-env ADDR] [--stats]",
+    "      [--expect-target ADDR] [--expect-env ADDR]",
+    "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
     "--opt runs certified validated Lir SSA optimization (OptReplay, ixcc/opt-cert/1 or ixcc/rc-opt-cert/1);",
-    "--bignat runs certified arbitrary-precision Nat compilation (BigNatReplay, ixcc/bignat-cert/1,",
-    "      supporting --opt, --emit-cert, check-cert, and --exe --embed-cert [--cert-mode 01|02]);",
+    "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
+    "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; check-cert and",
+    "      verify-exe fail closed without --bignat-lib FILE or --expect-bignat-digest ADDR);",
     "--embed-cert writes the executable only once verify-exe's verifier accepts its bytes;",
     "      verify-exe prints the claim's target and environment, --expect-target/--expect-env",
     "      ADDR (64 hex digits) reject another",
@@ -285,8 +291,12 @@ def parseRest (o : Options) : List String → Except String Options
   | "--opt" :: rest => parseRest { o with opt := true } rest
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
+  | "--expect-bignat-digest" :: a :: rest =>
+    match Ixon.Address.fromString a with
+    | some d => parseRest { o with expectBigNatDigest := some d } rest
+    | none => throw s!"--expect-bignat-digest takes an address of 64 hexadecimal digits, not {a}"
   | "--uncertified" :: _ =>
-    throw "--uncertified has been retired: all compilation modes (including --opt and --bignat) are now certified"
+    throw "--uncertified has been retired: use certified --rc/--opt or lib-pinned --bignat"
   | "--expect-target" :: a :: rest =>
     match Ixon.Address.fromString a with
     | some t => parseRest { o with expectTarget := some t } rest
@@ -379,6 +389,8 @@ def parse : List String → Except String Options
       if o.bignat && o.rc != .off then throw "--bignat requires --rc off"
       if o.bignatLib.isSome && !o.bignat && o.cert.isNone then
         throw "--bignat-lib applies to --bignat or --cert"
+      if o.expectBigNatDigest.isSome && !o.bignat && o.cert.isNone then
+        throw "--expect-bignat-digest applies to verify-exe, --bignat, or --cert"
       if o.expectTarget.isSome || o.expectEnv.isSome then
         throw "--expect-target and --expect-env apply to verify-exe"
       -- a certificate fixes the RC policy (its format), so `--rc` with one is a usage error
@@ -391,10 +403,11 @@ def parse : List String → Except String Options
       if o.verifyExe.isNone then throw "no executable given"
       if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
           o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.opt ||
-          o.bignat || o.bignatLib.isSome || o.layoutGiven ||
+          o.bignat || o.layoutGiven ||
           o.machine || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
         throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
-          [--expect-target ADDR] [--expect-env ADDR] [--stats] and kernel limits"
+          [--expect-target ADDR] [--expect-env ADDR] \
+          [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats] and kernel limits"
       pure o
     else throw s!"unknown command {cmd}"
   | [] => throw "no command"
@@ -520,7 +533,7 @@ certificate replayed (`Recheck.run`, `RcReplay.runUnified`, `OptReplay.runOpt`,
 `compile` runs it on the text it is about to write, so a successful compile is one whose written
 certificate this accepts. -/
 def checkText (cfg : Config) (inp : Input) (text : String)
-    (bigNatLib? : Option Rt.BigNat.CompiledBigNatLib := none) : Except Err (CliCert × Artifact) := do
+    (bigNatTrust : Exe.Cert.BigNatTrust := {}) : Except Err (CliCert × Artifact) := do
   let cc ← CliCert.ofText text
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
@@ -545,12 +558,7 @@ def checkText (cfg : Config) (inp : Input) (text : String)
     OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
     return (cc, rcOptArt.toRecheckArtifact)
   | .bigNat cert =>
-    let lib ← match bigNatLib?, cert.lib with
-      | some extLib, _ => pure extLib
-      | none, some embLib => pure embLib
-      | none, none =>
-        throw { stage := .cert, code := "bignat.lib",
-                message := "BigNat certificate omits compiled library; pass --bignat-lib FILE" }
+    let lib ← Exe.Cert.resolveBigNatLib bigNatTrust cert
     let bnArt ← BigNatReplay.run cfg lib inp.program cert
     BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert
     return (cc, bnArt.toRecheckArtifact)
@@ -653,6 +661,31 @@ private def resolveIxBin : IO String := do
       return resolved.toString
   return "ix"
 
+/-- Load a trusted `CompiledBigNatLib` strictly from an explicit JSON file path `f`
+(supporting both pre-compiled `ixcc/bignat-compiled/1` and pre-frozen
+`ixcc/bignat-bootstrap/1` formats). Used by `verify-exe` and `check-cert` so
+verification never implicitly trusts ambient environment variables or untrusted
+certificate payloads. -/
+def loadBigNatLibFromFile (f : FilePath) : ExceptT Err IO Rt.BigNat.CompiledBigNatLib := do
+  let text ← readText f
+  let j ← match Lean.Json.parse text with
+    | .ok j => pure j
+    | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
+  if ((j.getObjVal? "format") >>= (·.getStr?)).toOption ==
+      some BigNatReplay.Codec.compiledLibFormatTag then
+    match BigNatReplay.Codec.compiledLibFileJson? j with
+    | .ok lib => return lib
+    | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
+  else
+    let fl ← match BigNat.Bootstrap.FrozenLibrary.ofJson j with
+      | .ok fl => pure fl
+      | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
+    match Rt.BigNat.compileLibrary fl with
+    | .ok lib => pure lib
+    | .error e =>
+      throw { stage := .rt, code := "rt.internal",
+              message := s!"the BigNat runtime library does not compile: {e}" }
+
 /-- Load (from `--bignat-lib` / `IX_BIGNAT_LIB`, supporting both pre-frozen
 `ixcc/bignat-bootstrap/1` and pre-compiled `ixcc/bignat-compiled/1` JSON) or
 bootstrap-freeze `IxCC.BigNat.Entry` and compile the zero-C, zero-GMP Phase 4
@@ -664,56 +697,43 @@ def loadBigNatLib (o : Options) : ExceptT Err IO Rt.BigNat.CompiledBigNatLib := 
       match ← IO.getEnv "IX_BIGNAT_LIB" with
       | some s => pure (if s.isEmpty then none else some (FilePath.mk s))
       | none => pure none
-  let frozen ← match libFile? with
-    | some f =>
-      let text ← readText f
-      let j ← match Lean.Json.parse text with
-        | .ok j => pure j
-        | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
-      if ((j.getObjVal? "format") >>= (·.getStr?)).toOption ==
-          some BigNatReplay.Codec.compiledLibFormatTag then
-        match BigNatReplay.Codec.compiledLibFileJson? j with
-        | .ok lib => return lib
-        | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
-      else
-        match BigNat.Bootstrap.FrozenLibrary.ofJson j with
-        | .ok fl => pure fl
-        | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
-    | none =>
-      let (cwd, sourceFile) ← match ← IO.getEnv "IX_BIGNAT_ENTRY" with
-        | some s =>
-          if !s.isEmpty then pure (none, FilePath.mk s)
-          else if ← (FilePath.mk "IxCC/BigNat/Entry.lean").pathExists then
-            pure (none, FilePath.mk "IxCC/BigNat/Entry.lean")
-          else if ← (FilePath.mk "IxCC/IxCC/BigNat/Entry.lean").pathExists then
-            pure (some (FilePath.mk "IxCC"), FilePath.mk "IxCC/BigNat/Entry.lean")
-          else
-            throw (cliErr "cli.bignat" "cannot locate IxCC/BigNat/Entry.lean; pass --bignat-lib FILE or set IX_BIGNAT_ENTRY")
-        | none =>
-          if ← (FilePath.mk "IxCC/BigNat/Entry.lean").pathExists then
-            pure (none, FilePath.mk "IxCC/BigNat/Entry.lean")
-          else if ← (FilePath.mk "IxCC/IxCC/BigNat/Entry.lean").pathExists then
-            pure (some (FilePath.mk "IxCC"), FilePath.mk "IxCC/BigNat/Entry.lean")
-          else
-            throw (cliErr "cli.bignat" "cannot locate IxCC/BigNat/Entry.lean; pass --bignat-lib FILE or set IX_BIGNAT_ENTRY")
-      let ixBin ← resolveIxBin
-      let stamp ← IO.monoNanosNow
-      let fcfg : BigNat.Bootstrap.FreezeConfig :=
-        { ix := ixBin
-        , sourceFile
-        , outDir := FilePath.mk s!"/tmp/ixcc-bignat-cli-{stamp}"
-        , cwd
-        , includeLimbEqns := false
-        , ops := BigNat.Bootstrap.SlowPathOp.numericOps }
-      match ← (BigNat.Bootstrap.freezeClosure fcfg).toBaseIO with
+  match libFile? with
+  | some f => loadBigNatLibFromFile f
+  | none =>
+    let (cwd, sourceFile) ← match ← IO.getEnv "IX_BIGNAT_ENTRY" with
+      | some s =>
+        if !s.isEmpty then pure (none, FilePath.mk s)
+        else if ← (FilePath.mk "IxCC/BigNat/Entry.lean").pathExists then
+          pure (none, FilePath.mk "IxCC/BigNat/Entry.lean")
+        else if ← (FilePath.mk "IxCC/IxCC/BigNat/Entry.lean").pathExists then
+          pure (some (FilePath.mk "IxCC"), FilePath.mk "IxCC/BigNat/Entry.lean")
+        else
+          throw (cliErr "cli.bignat" "cannot locate IxCC/BigNat/Entry.lean; pass --bignat-lib FILE or set IX_BIGNAT_ENTRY")
+      | none =>
+        if ← (FilePath.mk "IxCC/BigNat/Entry.lean").pathExists then
+          pure (none, FilePath.mk "IxCC/BigNat/Entry.lean")
+        else if ← (FilePath.mk "IxCC/IxCC/BigNat/Entry.lean").pathExists then
+          pure (some (FilePath.mk "IxCC"), FilePath.mk "IxCC/BigNat/Entry.lean")
+        else
+          throw (cliErr "cli.bignat" "cannot locate IxCC/BigNat/Entry.lean; pass --bignat-lib FILE or set IX_BIGNAT_ENTRY")
+    let ixBin ← resolveIxBin
+    let stamp ← IO.monoNanosNow
+    let fcfg : BigNat.Bootstrap.FreezeConfig :=
+      { ix := ixBin
+      , sourceFile
+      , outDir := FilePath.mk s!"/tmp/ixcc-bignat-cli-{stamp}"
+      , cwd
+      , includeLimbEqns := false
+      , ops := BigNat.Bootstrap.SlowPathOp.numericOps }
+    let frozen ← match ← (BigNat.Bootstrap.freezeClosure fcfg).toBaseIO with
       | .ok fl => pure fl
       | .error e => throw (cliErr "cli.bignat" s!"{e}")
-  match Rt.BigNat.compileLibrary frozen with
-  | .ok lib => pure lib
-  | .error e =>
-    -- the BigNat runtime library is the compiler's own: its failing to compile (an array
-    -- analysis past its bound among the reasons) is an internal error, not a usage error
-    throw { stage := .rt, code := "rt.internal", message := s!"the BigNat runtime library does not compile: {e}" }
+    match Rt.BigNat.compileLibrary frozen with
+    | .ok lib => pure lib
+    | .error e =>
+      -- the BigNat runtime library is the compiler's own: its failing to compile (an array
+      -- analysis past its bound among the reasons) is an internal error, not a usage error
+      throw { stage := .rt, code := "rt.internal", message := s!"the BigNat runtime library does not compile: {e}" }
 
 /-- Auto-discovered ingress when `--equations` is omitted: decodes the envelope, resolves
 `--root` specs (`NAME`, `<64-hex>`, `NAME=<64-hex>`, or default `entry`/`main`), runs the
@@ -1045,8 +1065,14 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let extEq? ← phase .usage (match o.equations with
     | some ef => some <$> readBin ef
     | none => pure none)
+  let extBigNatLib? ← phase .usage (match o.bignatLib with
+    | some bf => some <$> loadBigNatLibFromFile bf
+    | none => pure none)
+  let bigNatTrust : Exe.Cert.BigNatTrust :=
+    { expectedDigest? := o.expectBigNatDigest
+      trustedLib? := extBigNatLib? }
   let (v, tVerify) ← phase .rejected (timed (lift fun _ =>
-    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits))
+    Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust))
   if let some t := o.expectTarget then
     unless v.claim.target == t do
       failure .rejected (Exe.err "exe.cert.expect"
@@ -1064,11 +1090,15 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       object {v.objectSize} bytes (blake3 {v.claim.elfHash})",
     s!"environment: root {v.claim.env}, role table {roleTable}"]
   if v.isBigNat then
-    out := out.push "bignat: certified (ixcc/bignat-cert/1)"
+    let digStr := match v.bigNatLibDigest? with
+      | some d => s!", lib-digest {d.toHex}"
+      | none => ""
+    out := out.push s!"bignat: lib-pinned partial replay (ixcc/bignat-cert/1{digStr}; \
+      front+back replayed, lowerRepBig refinement unproved)"
   if v.certMode == X86.Exe.Cert.modeSuccinct then
     if let some ch := v.coreHash? then
-      out := out.push s!"cert-mode: 0x02 (succinct), core-hash {ch}, \
-        envelope-hash {X86.Exe.Cert.envelopeHashOf exeBytes}"
+      out := out.push s!"cert-mode: 0x02 (replay-backed soundness envelope, no succinct proof), \
+        core-hash {ch}, envelope-hash {X86.Exe.Cert.envelopeHashOf exeBytes}"
     if let some m := v.metrics? then
       out := out.push s!"metrics: code {m.codeBytes} bytes, static-cost {m.staticCost}, \
         max-stack {m.maxStackBytes} bytes, elf {m.elfBytes} bytes, policy-tier {m.policyTier}"
@@ -1108,13 +1138,19 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   -- before anything is produced (every producer refuses it too, `produceClosures`)
   if o.command == "compile" then phase .declined (lift fun _ => checkFnParams cfg.names inp.program)
   -- Load or bootstrap-compile the pure-Lean BigNat runtime library when `--bignat`
-  -- or `--bignat-lib` was requested (once, outside `withRetry`).
+  -- was requested, or load strictly from `--bignat-lib FILE` when verifying a cert.
   let (bigNatLib?, tLib?) ←
-    if o.bignat || o.bignatLib.isSome then do
+    if o.bignat then do
       let (lib, tLib) ← phase .declined (timed (loadBigNatLib o))
+      pure (some lib, some tLib)
+    else if let some bf := o.bignatLib then do
+      let (lib, tLib) ← phase .usage (timed (loadBigNatLibFromFile bf))
       pure (some lib, some tLib)
     else
       pure (none, none)
+  let bigNatTrust : Exe.Cert.BigNatTrust :=
+    { expectedDigest? := o.expectBigNatDigest
+      trustedLib? := bigNatLib? }
   -- `policy`: the policy `--rc auto` compiled under, reported on standard output.
   -- Every compilation mode (zero-RC, plain-RC, `--opt`, `--bignat`, `--bignat --opt`)
   -- produces a self-contained certificate text read back inside the producer, then
@@ -1133,7 +1169,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         else
           let (text, outcomes, policy, hints) ← phase .declined (lift fun _ => produceTextWith o.opt o.rc cfg inp)
           pure (text, some outcomes, policy, hints)
-    let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ => checkText cfg inp text bigNatLib?))
+    let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ => checkText cfg inp text bigNatTrust))
     for (target, _) in inp.program.roots do
       phase .rejected (lift fun _ => Compile.seedClosure inp target cliCert.base.table limits)
     pure (text, cliCert, outcomes, policy, tProduce, a, tRun, hints)
@@ -1148,6 +1184,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     let (exeBytes, p, certInfo?) ← if o.embedCert then do
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let built ← embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes limits
+          (verify := fun b => Exe.Cert.verifyExeBytes b none none limits bigNatTrust)
           (certMode := o.certMode)
         pure (built.bytes, built.placement, some (built.coreSize, built.payloadSize, built.claim))
       else if o.machine then do
@@ -1196,10 +1233,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       {cert.relevance.nodes.length} annotated terms, {cert.mid.steps.length} middle-end steps, \
       {cert.alloc.length} allocations, {cert.frames.length} frame layouts"
     if o.bignat || (cliCert matches .bigNat _) then
-      stdout := stdout.push "bignat: enabled (certified BigNatReplay, ixcc/bignat-cert/1; zero C/GMP)"
+      stdout := stdout.push "bignat: enabled (lib-pinned partial replay, ixcc/bignat-cert/1; \
+        front+back replayed, lowerRepBig refinement unproved; zero C/GMP)"
     if o.opt then
       stdout := stdout.push (if o.bignat then
-        "lir.opt: enabled (certified BigNatReplay + OptReplay; covered by certificate replay)"
+        "lir.opt: enabled (BigNatReplay + certified OptReplay; covered by LIR opt replay)"
       else
         "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
     for l in statsLines a outcomes do stdout := stdout.push l

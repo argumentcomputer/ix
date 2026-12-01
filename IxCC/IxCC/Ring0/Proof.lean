@@ -1163,7 +1163,16 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
             { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
       inp.env.root = sip.claim.env ∧
       inp.env.bindingAddress = sip.claim.roleTable ∧
+      (∃ (tc : Src.Table.TableCert)
+         (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
+        CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+          Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+        Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+          Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+        CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+        CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
       CompileClaim.checkCertCanonicalRelevance sip.cfg inp sip.claim.policy sip.certText = true ∧
+      CompileClaim.checkCertDefAsserts sip.cfg inp sip.claim.policy sip.certText = true ∧
       (match sip.claim.policy with
        | .immortal | .zeroRc =>
          ∃ (cert : Recheck.Cert) (table : Src.Table),
@@ -1182,8 +1191,22 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
   | error _ => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true, beq_iff_eq] at hver
+    obtain ⟨⟨⟨⟨⟨henvRoot, hrole⟩, hseed⟩, hcanon⟩, hasserts⟩, hprog⟩ := hver
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
-    have hcanon := hver.1.2
+    have hkf4 :
+        ∃ (tc : Src.Table.TableCert)
+          (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
+          CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+            Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+          Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+            Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+          CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+          CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
+      cases hcl : CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+          Src.KernelFront.defaultLimits with
+      | error _ => rw [hcl] at hseed; cases hseed
+      | ok pair =>
+        exact ⟨pair.1, pair.2, rfl, pair.2.accepted, pair.2.tableRestricted, pair.2.modesOk⟩
     have hann :
         (match sip.claim.policy with
          | .immortal | .zeroRc =>
@@ -1221,8 +1244,8 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
             (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.base.table
               cert.base.relevance).mp hcanon
           exact ⟨cert, table, rfl, htab, hann⟩
-    exact ⟨inp, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, hver.1.1.1, hver.1.1.2, hver.1.2, hann,
-      verifyRing0Sip_sound hver.2⟩
+    exact ⟨inp, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henvRoot, hrole,
+      hkf4, hcanon, hasserts, hann, verifyRing0Sip_sound hprog⟩
 
 /-- What a SIP's certificate determines on `P`: the checked source, its `view` and
 `GoesWrong`, the checked stream and the linked object. -/

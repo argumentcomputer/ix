@@ -104,16 +104,24 @@ def sbbSem (width : Width) : SemIn → Except SemFault SemOut
   | _ => .ok { results := [] }
 
 /-- Bit-scan-reverse (`bsr`): index of the most significant set bit (`log2`)
-of `src` when nonzero (`ZF = 0`); when `src = 0`, sets `ZF = 1` and leaves the
-destination register unchanged (matching Intel/AMD x86-64 hardware at width 64). -/
+of `src` when nonzero (`ZF = 0`). When `src = 0`, Intel SDM leaves the
+destination register undefined; the local model rejects `src = 0` with a
+semantic fault (`bsrSafe` requires `src ≠ 0`), matching `Lir.Rhs.eval` where
+`.bsr64 0` is stuck. -/
 def bsrSem (width : Width) : SemIn → Except SemFault SemOut
-  | ⟨[oldDst, src], _⟩ =>
+  | ⟨[_, src], _⟩ =>
       let v := (width.truncate src).toNat
       if v == 0 then
-        .ok { results := [oldDst], flags := { zero := some true } }
+        .error (.undefinedCondition .eq)
       else
         .ok { results := [UInt64.ofNat v.log2], flags := { zero := some false } }
   | _ => .ok { results := [] }
+
+/-- `bsr` cannot fault: a nonzero source operand at `width`. -/
+def bsrSafe (width : Width) (input : SemIn) : Bool :=
+  match input.args with
+  | [_, src] => (width.truncate src).toNat != 0
+  | _ => true
 
 def mulSem (width : Width) : SemIn → Except SemFault SemOut
   | ⟨[left, right], _⟩ =>
@@ -336,6 +344,7 @@ def bsrDesc (width : Width) : OpDesc :=
   { slots := [regSlot width .readWrite, rmSlot width .read]
     sem := bsrSem width
     flagsOut := bsrEffect
+    safe := bsrSafe width
     enc := sized width { map := .x0F, opcode := 0xbd, modrm := .reg }
     mnemonic := "bsr" }
 

@@ -22,14 +22,17 @@ immortal (zero-RC) route (`Recheck.runLir`) and the plain-RC route
   and an optional explicit relational verification plan (`optPlan`).
 - **`RcOptReplayCert`** carries the plain-RC certificate (`RcReplay.Cert`)
   together with `optLir` and `optPlan`.
-- **`runOpt`** / **`runOptRc`** replay the front half, verify `optLir` against
-  the lowered Lir program (checking both semantic equivalence via
-  `Lir.Opt.validateCert` or `Lir.Opt.checkProgramWithPlan` and well-formedness
-  via `Lir.Program.check`), select Xv, validate and apply the post-opt register
-  allocation certificate (supporting both 13-GPR default and 14-GPR `rbp`-reclaimed
-  environments via `cfg.env.allowRbp`), and emit the checked ELF64 object.
+- **`runOpt`** / **`runOptRc`** replay the front half, apply the formally verified
+  `Lir.Opt.run` pipeline (local SSA opt + all 6 structural passes:
+  `inlineTailLoop`, `inlineHelpersLoop`, `versionOddLoop`, `ifConvLoop`,
+  `inlineSelfLoop`, `unrollLoop`), verify `optLir` against that optimized program
+  (checking both semantic equivalence via `Lir.Opt.validateCert` or
+  `Lir.Opt.checkProgramWithPlan` and well-formedness via `Lir.Program.check`),
+  select Xv, validate and apply the post-opt register allocation certificate
+  (supporting both 13-GPR default and 14-GPR `rbp`-reclaimed environments via
+  `cfg.env.allowRbp`), and emit the checked ELF64 object.
 - **`produceOpt`** / **`produceOptRc`** (untrusted producers) synthesize checked
-  certificates using `Lir.Opt.runLocal`, `Xv.Alloc.runProducer`,
+  certificates using `Lir.Opt.run`, `Xv.Alloc.runProducer`,
   `Xv.Stacking.produce`, and `X86.Layout.Order.produce`.
 - **End-to-end soundness**:
   - `runOpt_refines`, `runOpt_behaviour_refines`, `runOpt_sound`: stage-S
@@ -166,6 +169,72 @@ theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt
   have h2 := Backend.call_sim_export hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
   exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
+private theorem program_main_lt_of_wellFormed {p : Lir.Program}
+    (h : p.wellFormed = true) : p.main < p.funcs.size := by
+  unfold Lir.Program.wellFormed Lir.Program.check at h
+  by_cases hm : p.main < p.funcs.size
+  · exact hm
+  · simp [hm, Except.toBool, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+
+/-- Clocked simulation of `Lir.Opt.run` followed by `checkOptCert` at any valid
+entry function `g` (`cx_init` or any exported root), with exact value/memory
+equality and clock map `Lir.Opt.runClock`. -/
+theorem checkOptCert_run_sim_at {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
+    (h : checkOptCert (Lir.Opt.run p) optLir optPlan = .ok q)
+    {g : Lir.FunId} (hg : g < p.funcs.size)
+    (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word) :
+    Sim Eq Lir.Opt.runClock
+      (fun k => Lir.eval { p with main := g } k args mem ctx)
+      (fun k => Lir.eval { q with main := g } k args mem ctx) := by
+  obtain ⟨_, hwf, plan, hplan⟩ := checkOptCert_spec h
+  have hqm : q.main < q.funcs.size := program_main_lt_of_wellFormed hwf
+  have hsi := Lir.Opt.run_sameIface p
+  unfold Lir.Opt.checkProgramWithPlan at hplan
+  simp only [Bool.and_eq_true, beq_iff_eq] at hplan
+  have hm : p.main < p.funcs.size := by
+    rw [← hsi.1, ← hsi.2.1, ← hplan.1.1.1, ← hplan.1.1.2]
+    exact hqm
+  have h1 := Lir.Opt.run_sim_at hm hg args mem ctx
+  have h2 := checkOptCert_sim_at h g args mem ctx
+  exact (h1.comp (Lir.eval_mono { q with main := g } args mem ctx) h2).mono
+    fun _ _ ⟨_, heq1, heq2⟩ => heq1.trans heq2
+
+/-- `Lir.Opt.run` followed by `checkOptCert` preserves every function's calling
+convention, parameters, and result count. -/
+theorem checkOptCert_run_func {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
+    (h : checkOptCert (Lir.Opt.run p) optLir optPlan = .ok q) {g : Lir.FunId} {F : Lir.Func}
+    (hF : p.funcs[g]? = some F) :
+    ∃ G, q.funcs[g]? = some G ∧ G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results := by
+  obtain ⟨M, hM, hc1, hp1, hr1⟩ := Lir.Opt.run_func_iface p hF
+  obtain ⟨G, hG, hc2, hp2, hr2⟩ := checkOptCert_func h hM
+  exact ⟨G, hG, hc2.trans hc1, hp2.trans hp1, hr2.trans hr1⟩
+
+/-- Composing `Lir.Opt.run` + `checkOptCert` with selection, allocation validation,
+and `Backend.emit` simulates the *unoptimized* Lir program at any export `g`. -/
+theorem call_sim_export_opt_run {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
+    {xv : Xv.VProgram} {outs : List Xv.Alloc.Output} {xl : Xv.LProgram}
+    {bcfg : Backend.Config} {art : Backend.Artifact} {g : Lir.FunId} {f : Xv.Func Xv.Loc}
+    {sym : String}
+    (ho : checkOptCert (Lir.Opt.run p) optLir optPlan = .ok q)
+    (hg : g < p.funcs.size)
+    (hs : Xv.Select.select q = .ok xv)
+    (hv : Xv.Validate.run bcfg.env xv outs = .ok xl)
+    (he : Backend.emit xl bcfg = .ok art)
+    (hapart : Backend.SymbolsApart art)
+    (hf : xl.funcs[g]? = some f)
+    (hconv : f.conv = .sysvExport sym)
+    (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word)
+    (core₀ : X86.Core) (base retAddr : X86.Word) (flags : X86.ByteEval.Flags)
+    (inv : EntryInv { xl with main := g } bcfg.reps core₀ retAddr args mem ctx)
+    (hout : art.encoded.text.size ≤ (retAddr - base).toNat) :
+    Sim (Lifted Backend.StackFinal)
+      (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (k + 1)))
+      (fun k => Lir.eval { p with main := g } k args mem ctx)
+      (call art.object sym base core₀ flags) := by
+  have h1 := checkOptCert_run_sim_at ho hg args mem ctx
+  have h2 := Backend.call_sim_export hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
+  exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
+
 /-! ## Zero-RC / Immortal Certified `--opt` Replay Proofs -/
 
 /-- The roots the optimized object exports, as the driver calls them. -/
@@ -184,7 +253,7 @@ def OptArtifact.linkedAt (a : OptArtifact) (D : Driver) (s : Driver.Site) : X86.
 theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
     (h : runOpt cfg P cert = .ok a) :
     Recheck.runLir cfg P cert.base = .ok a.front ∧
-    checkOptCert a.front.lowered.program cert.optLir cert.optPlan = .ok a.optLir ∧
+    checkOptCert (Lir.Opt.run a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
     Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optBackendConfig cfg a.front cert.base) = .ok a.backend ∧
@@ -195,7 +264,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : checkOptCert f.lowered.program cert.optLir cert.optPlan with
+    cases ho : checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -264,7 +333,7 @@ theorem runOpt_root {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a :
     exact List.mem_map.2 ⟨_, List.mem_of_getElem? hr, rfl⟩
   have hlt := Recheck.runLir_exports_lt hf fn hex
   obtain ⟨fd, F, hfd, hF, hconv, hpar⟩ := Rt.Proof.lower_root_func hlow hr hlt
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_func ho hF
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_run_func ho hF
   obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hs hv hG
   refine ⟨xf, hxf, hxc.trans (hGconv.trans hconv), ?_, ?_⟩
   · rw [hxp, hGpar, hpar]
@@ -282,7 +351,7 @@ theorem runOpt_init {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a :
   obtain ⟨-, -, -, -, -, -, -, hlow⟩ := Recheck.runLir_spec hf
   have hinit := Rt.lower_cxInit hlow
   rw [← (Rt.lower_shape hlow).1] at hinit
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_func ho hinit
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_run_func ho hinit
   obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hs hv hG
   exact ⟨xf, hxf, hxc.trans hGconv, by rw [hxp, hGpar]; rfl⟩
 
@@ -299,12 +368,22 @@ theorem runOpt_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : OptRe
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = Recheck.cfgParams a.front.cfg fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)))
       (fun k => (a.front.loaded (Recheck.model D)).call (optEntryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (optRootOf a r fn sym) ns k) := by
   obtain ⟨hf, ho, hs, hv, he, hapart⟩ := runOpt_parts h
   obtain ⟨-, -, -, -, -, -, hsw, hlow⟩ := Recheck.runLir_spec hf
   have hshape := Rt.lower_shape hlow
+  have hinitLt : a.front.lowered.init < a.front.lowered.program.funcs.size := by
+    have hinitF := Rt.lower_cxInit hlow
+    rw [← hshape.1] at hinitF
+    exact (Array.getElem?_eq_some_iff.1 hinitF).1
+  have hfnLt : fn < a.front.lowered.program.funcs.size := by
+    have hexMem : fn ∈ a.front.cfg.exports := by
+      rw [← hshape.2]
+      exact List.mem_map.2 ⟨_, List.mem_of_getElem? hr, rfl⟩
+    obtain ⟨_, _, _, hF, _, _⟩ := Rt.Proof.lower_root_func hlow hr (Recheck.runLir_exports_lt hf fn hexMem)
+    exact (Array.getElem?_eq_some_iff.1 hF).1
   obtain ⟨left, mem', hinit, hpost, -⟩ :=
     Rt.init_correct_checked_lir hlow hsw (budget := D.budget) (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)
   obtain ⟨xi, hxi, hxic, hxip⟩ := runOpt_init h
@@ -330,7 +409,7 @@ theorem runOpt_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : OptRe
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.front.lowered.init } a.front.lowered.reps) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.reps, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_opt ho hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx
+  have hsim₀ := call_sim_export_opt_run ho hinitLt hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx
     core₀ D.base D.ret D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.front.lowered.program with main := a.front.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := by rw [hinitEq]; exact hinit
@@ -372,7 +451,7 @@ theorem runOpt_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : OptRe
       { toEntryBase := hbase wv m hl
         args := by rw [hreps, X86.Driver.wrapperArgs_nat hlen5, hwsEq]
         fit := by rw [hreps]; exact (X86.Driver.argsFit_nat hlen5 (fun n hn => by have := hlt n hn; omega) _).2 hlt }
-    have hsim₁ := (call_sim_export_opt ho hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
+    have hsim₁ := (call_sim_export_opt_run ho hfnLt hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
       (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
         (P := fun v => Lir.SamePerms mem' v.2) fun k v hk => Lir.eval_perms hk
     refine hsim₁.map_eq fun v w hvw => ?_
@@ -428,7 +507,7 @@ theorem runOpt_back_refines_at {cfg : Config} {P : Src.Program} {cert : OptRepla
     (hD : D.Ok a.backend.encoded.text.size) {s : Driver.Site}
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (Recheck.model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (k + 1), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)), ?_⟩
   show Sim Eq _ ((a.front.loaded (Recheck.model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (Recheck.model D)).entries[r]? = (a.front.lowered.roots[r]?).map fun p => optEntryOf a r p.1 := by
@@ -454,7 +533,10 @@ theorem runOpt_back_refines_at {cfg : Config} {P : Src.Program} {cert : OptRepla
         by_cases hn : ns = []
         · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
         · simp only [hn, ↓reduceIte]
-          exact Sim.laterConst rfl fun k hk => absurd hk (Nat.mul_ne_zero (by omega) (by omega))
+          exact Sim.laterConst rfl fun k hk => by
+            have hge := Lir.Opt.runClock_ge ((a.blocks + 1) * (k + 1))
+            have hpos : 0 < (a.blocks + 1) * (k + 1) := Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)
+            omega
       · simp only [he, hlt, ↓reduceIte]
         exact Sim.bindStuck (hcs (ns.take (Recheck.cfgParams a.front.cfg fn)) (by simp only [List.length_take]; omega))
           fun _ _ _ => rfl
@@ -578,7 +660,7 @@ theorem runOptWithBackend_refines_main {cfg : Config} {P : Src.Program} {cert : 
     (h : runOptWithBackend cfg P cert = .ok (f, art)) :
     Recheck.runLir cfg P cert.base = .ok f ∧
     ∃ pOpt q fired r,
-      Lir.Opt.validateCert f.lowered.program cert.optLir = .ok pOpt ∧
+      Lir.Opt.validateCert (Lir.Opt.run f.lowered.program) cert.optLir = .ok pOpt ∧
       Xv.Select.run pOpt = .ok (q, fired) ∧
       Xv.Alloc.run (Recheck.replayEnv cfg cert.base) q = .ok r ∧
       Backend.emit r.program (optBackendConfig cfg f cert.base) = .ok art ∧
@@ -597,14 +679,22 @@ theorem runOptWithBackend_refines_main {cfg : Config} {P : Src.Program} {cert : 
   | error e => simp [hf] at h
   | ok f' =>
     simp only [hf] at h
-    cases hc : Backend.compileWithOptCert cert.optLir f'.lowered.program (optBackendConfig cfg f' cert.base) with
+    cases hc : Backend.compileWithOptCert cert.optLir (Lir.Opt.run f'.lowered.program) (optBackendConfig cfg f' cert.base) with
     | error e => simp [hc] at h
     | ok art' =>
       simp only [hc, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨pOpt, q, fired, r, hv, hs, ha, he, href⟩ := Backend.compileWithOptCert_refines_main hc
-      exact ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
-        fun M hok hreg => Recheck.front_refines hf hok hreg, href⟩
+      obtain ⟨pOpt, q, fired, r, hv, hs, ha, he, hsim⟩ := Backend.compileWithOptCert_sim_main hc
+      refine ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
+        fun M hok hreg => Recheck.front_refines hf hok hreg,
+        fun args mem ctx core₀ base retAddr flags inv hout => ?_⟩
+      have hcomp := ((Lir.Opt.run_sim f'.lowered.program args mem ctx).comp
+        (X86.ObjectEval.exec_mono art'.object art'.exportName base core₀ flags)
+        (hsim args mem ctx core₀ base retAddr flags inv hout)).mono
+        fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
+      exact hcomp.refines
+        (Lir.eval_mono f'.lowered.program args mem ctx)
+        (X86.ObjectEval.exec_mono art'.object art'.exportName base core₀ flags)
 
 /-! ## Plain-RC Certified `--opt` Replay Proofs -/
 
@@ -621,7 +711,7 @@ def RcOptArtifact.linkedAt (a : RcOptArtifact) (D : Driver) (s : Driver.Site) : 
 theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} {a : RcOptArtifact}
     (h : runOptRc cfg P cert = .ok a) :
     RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
-    checkOptCert a.front.lowered.program cert.optLir cert.optPlan = .ok a.optLir ∧
+    checkOptCert (Lir.Opt.run a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
     Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (rcOptBackendConfig cfg a.front cert.rc.base) = .ok a.backend ∧
@@ -632,7 +722,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : checkOptCert f.lowered.program cert.optLir cert.optPlan with
+    cases ho : checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -701,7 +791,7 @@ theorem runOptRc_root {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} 
     exact List.mem_map.mpr ⟨(fn, symbol), List.mem_of_getElem? root, rfl⟩
   obtain ⟨fd, function, fdLookup, functionLookup, convention, params, notInit, notDrop⟩ :=
     RcReplay.unified_public_root hlow root (RcReplay.runFrontUnified_exports_lt front fn member)
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_func ho functionLookup
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_run_func ho functionLookup
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func hs hv hG
   refine ⟨xf, xfLookup, xfConv.trans (hGconv.trans convention), ?_, notInit, notDrop, ?_⟩
   · rw [xfParams, hGpar, params]
@@ -717,7 +807,7 @@ theorem runOptRc_init {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} 
   obtain ⟨front, ho, hs, hv, -, -⟩ := runOptRc_parts h
   have hlow := (RcReplay.runFrontUnified_spec front).2.2.2.2.2.2.2.2
   obtain ⟨function, lookup, convention, params, notDrop⟩ := RcReplay.unified_public_init hlow
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_func ho lookup
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ := checkOptCert_run_func ho lookup
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func hs hv hG
   refine ⟨xf, xfLookup, xfConv.trans (hGconv.trans convention), by rw [xfParams, hGpar, params], ?_⟩
   simp [rcOptBackendConfig, RcReplay.Front.reps, Cfg.Rc.Public.Lowered.reps, Rt.Lowered.reps, notDrop]
@@ -734,12 +824,22 @@ theorem runOptRc_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : RcO
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = Recheck.cfgParams a.front.cfg.base fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)))
       (fun k => (a.front.loaded (Recheck.model D)).call (rcOptEntryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (rcOptRootOf a r fn sym) ns k) := by
   obtain ⟨hf, ho, hs, hv, he, hapart⟩ := runOptRc_parts h
   have hlow := (RcReplay.runFrontUnified_spec hf).2.2.2.2.2.2.2.2
   have hshape := RcReplay.unified_public_roots hlow
+  have hinitLt : a.front.lowered.init < a.front.lowered.program.funcs.size := by
+    obtain ⟨_, hinitF, _, _, _⟩ := RcReplay.unified_public_init hlow
+    exact (Array.getElem?_eq_some_iff.1 hinitF).1
+  have hfnLt : fn < a.front.lowered.program.funcs.size := by
+    have hmem : fn ∈ a.front.cfg.base.exports := by
+      rw [← hshape]
+      exact List.mem_map.mpr ⟨(fn, sym), List.mem_of_getElem? hr, rfl⟩
+    obtain ⟨_, _, _, hF, _, _, _, _⟩ :=
+      RcReplay.unified_public_root hlow hr (RcReplay.runFrontUnified_exports_lt hf fn hmem)
+    exact (Array.getElem?_eq_some_iff.1 hF).1
   obtain ⟨left, mem', hinit, hpost⟩ :=
     RcReplay.unified_init_heap hlow (budget := D.budget)
       (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)
@@ -765,7 +865,7 @@ theorem runOptRc_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : RcO
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.front.lowered.init } bcfg.reps) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, show bcfg.reps a.front.lowered.init = some [.word, .word] from initReps, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_opt ho hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx
+  have hsim₀ := call_sim_export_opt_run ho hinitLt hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx
     core₀ D.base D.ret D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.front.lowered.program with main := a.front.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := hinit
@@ -808,7 +908,7 @@ theorem runOptRc_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : RcO
       { toEntryBase := hbase wv m hl
         args := by rw [hreps, X86.Driver.wrapperArgs_nat hlen5, hwsEq]
         fit := by rw [hreps]; exact (X86.Driver.argsFit_nat hlen5 (fun n hn => by have := hlt n hn; omega) _).2 hlt }
-    have hsim₁ := (call_sim_export_opt ho hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
+    have hsim₁ := (call_sim_export_opt_run ho hfnLt hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
       (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
         (P := fun v => Lir.SamePerms mem' v.2) fun k v hk => Lir.eval_perms hk
     refine hsim₁.map_eq fun v w hvw => ?_
@@ -863,7 +963,7 @@ theorem runOptRc_back_refines_at {cfg : Config} {P : Src.Program} {cert : RcOptR
     (hD : D.Ok a.backend.encoded.text.size) {s : Driver.Site}
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (Recheck.model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (k + 1), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)), ?_⟩
   show Sim Eq _ ((a.front.loaded (Recheck.model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (Recheck.model D)).entries[r]? = (a.front.lowered.roots[r]?).map fun p => rcOptEntryOf a r p.1 := by
@@ -889,7 +989,10 @@ theorem runOptRc_back_refines_at {cfg : Config} {P : Src.Program} {cert : RcOptR
         by_cases hn : ns = []
         · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
         · simp only [hn, ↓reduceIte]
-          exact Sim.laterConst rfl fun k hk => absurd hk (Nat.mul_ne_zero (by omega) (by omega))
+          exact Sim.laterConst rfl fun k hk => by
+            have hge := Lir.Opt.runClock_ge ((a.blocks + 1) * (k + 1))
+            have hpos : 0 < (a.blocks + 1) * (k + 1) := Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)
+            omega
       · simp only [he, hlt, ↓reduceIte]
         exact Sim.bindStuck (hcs (ns.take (Recheck.cfgParams a.front.cfg.base fn)) (by simp only [List.length_take]; omega))
           fun _ _ _ => rfl
@@ -988,7 +1091,7 @@ theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
     (h : runOptRcWithBackend cfg P cert = .ok (f, art)) :
     RcReplay.runFrontUnified cfg P cert.rc = .ok f ∧
     ∃ pOpt q fired r,
-      Lir.Opt.validateCert f.lowered.program cert.optLir = .ok pOpt ∧
+      Lir.Opt.validateCert (Lir.Opt.run f.lowered.program) cert.optLir = .ok pOpt ∧
       Xv.Select.run pOpt = .ok (q, fired) ∧
       Xv.Alloc.run (rcOptEnv cfg f cert.rc.base) q = .ok r ∧
       Backend.emit r.program (rcOptBackendConfig cfg f cert.rc.base) = .ok art ∧
@@ -1007,14 +1110,22 @@ theorem runOptRcWithBackend_refines_main {cfg : Config} {P : Src.Program}
   | error e => simp [hf] at h
   | ok f' =>
     simp only [hf] at h
-    cases hc : Backend.compileWithOptCert cert.optLir f'.lowered.program (rcOptBackendConfig cfg f' cert.rc.base) with
+    cases hc : Backend.compileWithOptCert cert.optLir (Lir.Opt.run f'.lowered.program) (rcOptBackendConfig cfg f' cert.rc.base) with
     | error e => simp [hc] at h
     | ok art' =>
       simp only [hc, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨pOpt, q, fired, r, hv, hs, ha, he, href⟩ := Backend.compileWithOptCert_refines_main hc
-      exact ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
-        fun M hok hreg => RcReplay.front_refines_lir_unified hf hok hreg, href⟩
+      obtain ⟨pOpt, q, fired, r, hv, hs, ha, he, hsim⟩ := Backend.compileWithOptCert_sim_main hc
+      refine ⟨rfl, pOpt, q, fired, r, hv, hs, ha, he,
+        fun M hok hreg => RcReplay.front_refines_lir_unified hf hok hreg,
+        fun args mem ctx core₀ base retAddr flags inv hout => ?_⟩
+      have hcomp := ((Lir.Opt.run_sim f'.lowered.program args mem ctx).comp
+        (X86.ObjectEval.exec_mono art'.object art'.exportName base core₀ flags)
+        (hsim args mem ctx core₀ base retAddr flags inv hout)).mono
+        fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
+      exact hcomp.refines
+        (Lir.eval_mono f'.lowered.program args mem ctx)
+        (X86.ObjectEval.exec_mono art'.object art'.exportName base core₀ flags)
 
 /-! ## Helper lemmas for `runOptWithContracts`, `roots`, and `Covered` -/
 
@@ -1051,7 +1162,7 @@ theorem runOpt_roots {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
   | error _ => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : checkOptCert f.lowered.program cert.optLir cert.optPlan with
+    cases ho : checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
     | error _ => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -1093,7 +1204,7 @@ theorem runOptRc_roots {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
   | error _ => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : checkOptCert f.lowered.program cert.optLir cert.optPlan with
+    cases ho : checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
     | error _ => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h

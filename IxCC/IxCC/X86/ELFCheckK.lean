@@ -285,8 +285,9 @@ def rodataExportsOkK (input : Input) : Bool :=
   match input.rodata with
   | none => input.rodataExports.isEmpty
   | some rodata =>
+      let textNames := input.exportName :: input.exports.map (·.1)
       let names := input.rodataExports.map (·.name)
-      decide names.Nodup && names.all validNameK &&
+      decide (textNames ++ names).Nodup && names.all validNameK &&
         input.rodataExports.all fun rs => decide (rs.offset + rs.size ≤ rodata.size)
 
 def relocationBoundsK (view : ELFRead.View) : Bool :=

@@ -396,33 +396,160 @@ def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
       fire "limb.divWide"
       return preHi ++ preLo ++ preD ++ [.op (X86.Op.divM .w64) [r1, r2] [divisor, .r lo', .r hi']]
   | .addCarry64 a b c => do
-      let (a', preA) ← argReg a
-      let (b', preB) ← argReg b
-      let (c', preC) ← argReg c
-      let z0 ← fresh
-      let s1 ← fresh
-      let c1 ← fresh
-      fire "limb.addCarry"
-      return preA ++ preB ++ preC ++ [
-        .zero z0,
-        .op (row .add .w64 .MR) [s1] [.r a', .r b'],
-        .fused (row .cmp .w64 .MR) [.r s1, .r a'] (row .adc .w64 .MI8) [c1] [.r z0, .i 0],
-        .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MI8) [r1] [.r s1, .i 0],
-        .fused (row .cmp .w64 .MR) [.r r1, .r s1] (row .adc .w64 .MI8) [r2] [.r c1, .i 0]]
+      match c with
+      | .imm k =>
+          let (a', preA) ← argReg a
+          let (b', preB) ← argReg b
+          if k == 0 then
+            if a' != r1 then
+              fire "limb.addCarry"
+              return preA ++ preB ++ [
+                .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }],
+                .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []]
+            else
+              let s1 ← fresh
+              let c1 ← fresh
+              fire "limb.addCarry"
+              return preA ++ preB ++ [
+                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
+                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
+                .move r1 s1,
+                .move r2 c1]
+          else
+            if a' != r1 then
+              fire "limb.addCarry"
+              return preA ++ preB ++ [
+                .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one), disp := 1 }],
+                .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLe) [r2] []]
+            else
+              let s1 ← fresh
+              let c1 ← fresh
+              fire "limb.addCarry"
+              return preA ++ preB ++ [
+                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one), disp := 1 }],
+                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLe) [c1] [],
+                .move r1 s1,
+                .move r2 c1]
+      | .v c' =>
+          if b == .imm 0 then
+            let (a', preA) ← argReg a
+            let z0 ← fresh
+            if a' != r1 then
+              fire "limb.addCarry"
+              return preA ++ [
+                .zero z0,
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MI8) [r1] [.r a', .i 0],
+                .fused (row .cmp .w64 .MR) [.r r1, .r a'] (row .adc .w64 .MI8) [r2] [.r z0, .i 0]]
+            else
+              let s1 ← fresh
+              let c1 ← fresh
+              fire "limb.addCarry"
+              return preA ++ [
+                .zero z0,
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MI8) [s1] [.r a', .i 0],
+                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (row .adc .w64 .MI8) [c1] [.r z0, .i 0],
+                .move r1 s1,
+                .move r2 c1]
+          else
+            let (a', preA) ← argReg a
+            let (b', preB) ← argReg b
+            let z0 ← fresh
+            let s1 ← fresh
+            let c1 ← fresh
+            fire "limb.addCarry"
+            if b' != r1 then
+              return preA ++ preB ++ [
+                .zero z0,
+                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MR) [r1] [.r a', .r b'],
+                .fused (row .cmp .w64 .MR) [.r s1, .r b'] (row .adc .w64 .MI8) [c1] [.r z0, .i 0],
+                .fused (row .cmp .w64 .MR) [.r r1, .r s1] (row .adc .w64 .MI8) [r2] [.r c1, .i 0]]
+            else
+              return preA ++ preB ++ [
+                .zero z0,
+                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
+                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (row .adc .w64 .MI8) [c1] [.r z0, .i 0],
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MI8) [r1] [.r s1, .i 0],
+                .fused (row .cmp .w64 .MR) [.r r1, .r s1] (row .adc .w64 .MI8) [r2] [.r c1, .i 0]]
   | .subBorrow64 a b c => do
-      let (a', preA) ← argReg a
-      let (b', preB) ← argReg b
-      let (c', preC) ← argReg c
-      let z0 ← fresh
-      let d1 ← fresh
-      let b1 ← fresh
-      fire "limb.subBorrow"
-      return preA ++ preB ++ preC ++ [
-        .zero z0,
-        .op (row .sub .w64 .MR) [d1] [.r a', .r b'],
-        .fused (row .cmp .w64 .MR) [.r a', .r b'] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
-        .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r d1, .i 0],
-        .fused (row .cmp .w64 .MR) [.r d1, .r r1] (row .adc .w64 .MI8) [r2] [.r b1, .i 0]]
+      match c with
+      | .imm k =>
+          let (a', preA) ← argReg a
+          let (b', preB) ← argReg b
+          if k == 0 then
+            if a' != r2 && b' != r2 && r1 != r2 then
+              fire "limb.subBorrow"
+              return preA ++ preB ++ [
+                .fused (row .cmp .w64 .MR) [.r a', .r b'] (X86.Op.setccM .unsignedLt) [r2] [],
+                .op (row .sub .w64 .MR) [r1] [.r a', .r b']]
+            else
+              let d1 ← fresh
+              let b1 ← fresh
+              fire "limb.subBorrow"
+              return preA ++ preB ++ [
+                .op (row .sub .w64 .MR) [d1] [.r a', .r b'],
+                .fused (row .cmp .w64 .MR) [.r a', .r b'] (X86.Op.setccM .unsignedLt) [b1] [],
+                .move r1 d1,
+                .move r2 b1]
+          else
+            let s1 ← fresh
+            if a' != r2 && b' != r2 && r1 != r2 then
+              fire "limb.subBorrow"
+              return preA ++ preB ++ [
+                .fused (row .cmp .w64 .MR) [.r a', .r b'] (X86.Op.setccM .unsignedLe) [r2] [],
+                .op (row .sub .w64 .MR) [s1] [.r a', .r b'],
+                .op (row .sub .w64 .MI8) [r1] [.r s1, .i 1]]
+            else
+              let d1 ← fresh
+              let b1 ← fresh
+              fire "limb.subBorrow"
+              return preA ++ preB ++ [
+                .op (row .sub .w64 .MR) [s1] [.r a', .r b'],
+                .op (row .sub .w64 .MI8) [d1] [.r s1, .i 1],
+                .fused (row .cmp .w64 .MR) [.r a', .r b'] (X86.Op.setccM .unsignedLe) [b1] [],
+                .move r1 d1,
+                .move r2 b1]
+      | .v c' =>
+          if b == .imm 0 then
+            let (a', preA) ← argReg a
+            let z0 ← fresh
+            if a' != r1 then
+              fire "limb.subBorrow"
+              return preA ++ [
+                .zero z0,
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r a', .i 0],
+                .fused (row .cmp .w64 .MR) [.r a', .r r1] (row .adc .w64 .MI8) [r2] [.r z0, .i 0]]
+            else
+              let d1 ← fresh
+              let b1 ← fresh
+              fire "limb.subBorrow"
+              return preA ++ [
+                .zero z0,
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [d1] [.r a', .i 0],
+                .fused (row .cmp .w64 .MR) [.r a', .r d1] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
+                .move r1 d1,
+                .move r2 b1]
+          else
+            let (a', preA) ← argReg a
+            let (b', preB) ← argReg b
+            let z0 ← fresh
+            let d1 ← fresh
+            let b1 ← fresh
+            fire "limb.subBorrow"
+            if a' != r1 && b' != r1 then
+              return preA ++ preB ++ [
+                .zero z0,
+                .op (row .sub .w64 .MR) [d1] [.r a', .r b'],
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r d1, .i 0],
+                .fused (row .cmp .w64 .MR) [.r a', .r b'] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
+                .fused (row .cmp .w64 .MR) [.r d1, .r r1] (row .adc .w64 .MI8) [r2] [.r b1, .i 0]]
+            else
+              return preA ++ preB ++ [
+                .zero z0,
+                .op (row .sub .w64 .MR) [d1] [.r a', .r b'],
+                .fused (row .cmp .w64 .MR) [.r a', .r b'] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
+                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r d1, .i 0],
+                .fused (row .cmp .w64 .MR) [.r d1, .r r1] (row .adc .w64 .MI8) [r2] [.r b1, .i 0]]
 
 def selectAssign (i : Nat) (x : VReg) : Lir.Rhs → SelM (List (Inst VReg))
   | .arg (.v a) => do

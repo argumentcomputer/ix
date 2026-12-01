@@ -807,13 +807,12 @@ def ofJson (j : Json) : Dec BigNatReplayCert := do
 end Codec
 
 /-- Whether `text` is a `"ixcc/bignat-cert/1"` JSON object certificate.
-Fast-paths compact `toText` certificates without re-parsing JSON, and falls back
-to checking the top-level `"format"` field on pretty-printed JSON objects. -/
+Always validates and parses the JSON object and checks the top-level `"format"`
+field (never trusting raw substring matches that could appear in nested fields). -/
 def isBigNatCertText (text : String) : Bool :=
   let t := text.trimAscii.toString
   if !t.startsWith "{" then false
-  else if (t.splitOn "\"format\":\"ixcc/bignat-cert/1\"").length > 1 then true
-  else if (t.splitOn "\"ixcc/bignat-cert/1\"").length > 1 then
+  else if (t.splitOn "\"format\"").length > 1 then
     match CertJson.checkJsonText text >>= fun () => Json.parse text with
     | .ok j =>
       match j.getObjVal? "format" with
@@ -901,12 +900,34 @@ def BigNatArtifact.toRecheckArtifact (a : BigNatArtifact) : Recheck.Artifact :=
     backend := a.backend
     roots := a.roots }
 
-/-- **Certified `--bignat` provenance** (lowering `bigNatLowering = 4`, pass policy
-`1` or `optPassPolicy = 2` — ZERO `uncertifiedPolicyBit`). -/
+/-- **`--bignat` partial-replay provenance** (lowering `bigNatLowering = 4`, pass policy
+`(1 | uncertifiedPolicyBit)` or `(optPassPolicy | uncertifiedPolicyBit)`): sets
+`uncertifiedPolicyBit` (`provenanceCovered = false`) because `Fir/Cfg → Lir` semantic
+refinement through `Rt.BigNat.lowerRepBig` (and `SlowPathEnv`) is not yet proved end-to-end.
+Front-half (`Src → Fir`, `Fir.Rep`) and back-half (`Lir → ELF64` + zero-`natOverflow`) are
+replayed and proved, and the `CompiledBigNatLib` digest must be verifier-pinned. -/
 def bigNatProvenance (cfg : Config) (f : BigNatFront) (hasOpt : Bool) : X86.ELF.Provenance :=
   cfg.provenance.getD
-    (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default)
+    (Recheck.uncertifiedProvenance ((f.src.roots.head?.map (·.1)).getD default)
       Recheck.bigNatLowering (if hasOpt then Recheck.optPassPolicy else 1))
+
+/-- Executable check that a LIR terminator is not `.fail .natOverflow`. -/
+def checkLirTermNoOvf : Lir.Term → Bool
+  | .fail .natOverflow => false
+  | _ => true
+
+/-- Executable check that a LIR block contains no `.fail .natOverflow` terminator. -/
+def checkLirBlockNoOvf (b : Lir.Block) : Bool :=
+  checkLirTermNoOvf b.term
+
+/-- Executable check that a LIR function contains no `.fail .natOverflow` terminator
+(discharging `Rt.BigNat.LirFuncNoOvf` during `BigNatReplay.runFront`). -/
+def checkLirFuncNoOvf (fn : Lir.Func) : Bool :=
+  fn.blocks.toList.all checkLirBlockNoOvf
+
+/-- Executable check that every function in `lib.funcs` satisfies `LirFuncNoOvf`. -/
+def checkBigNatLibNoOvf (lib : Rt.BigNat.CompiledBigNatLib) : Bool :=
+  lib.funcs.all checkLirFuncNoOvf
 
 /-- Backend configuration for certified `--bignat` replay (replaying `cert.base.allowRbp`
 via `Recheck.replayEnv`). -/
@@ -962,6 +983,9 @@ def runFront (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (P : Src.Program
   unless bigNatLibDigest lib == cert.bigNatLibDigest do
     throw { stage := .cert, code := "bignat.digest",
             message := s!"bignat.replay: BigNat library digest mismatch (expected {cert.bigNatLibDigest.toHex}, got {(bigNatLibDigest lib).toHex})" }
+  unless checkBigNatLibNoOvf lib do
+    throw { stage := .cert, code := "bignat.no_ovf",
+            message := "bignat.replay: compiled BigNat library contains .fail .natOverflow" }
   let (src, checked) ← Recheck.front cfg P cert.base
   let (lam, _, info) ←
     if cert.rep.hasArrays then

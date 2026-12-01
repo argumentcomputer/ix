@@ -574,12 +574,16 @@ def optBackendConfig (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) : Bac
     layouts := some c.frames, order := some c.order, env := Recheck.replayEnv cfg c }
 
 /-- **Certified `--opt` replay (zero-RC / immortal)**: replays `Recheck.runLir`,
-validates the Lir SSA optimization certificate via `checkOptCert`
-(`Lir.Opt.validateCert` / `checkProgramWithPlan`), selects Xv, validates and
-applies the post-opt allocation certificate, and emits the checked ELF64 object. -/
+applies the formally verified `Lir.Opt.run` pipeline (validated local SSA opt +
+all 6 structural passes: `inlineTailLoop`, `inlineHelpersLoop`, `versionOddLoop`,
+`ifConvLoop`, `inlineSelfLoop`, `unrollLoop`), validates the `OptReplayCert`
+against that optimized program via `checkOptCert` (`Lir.Opt.validateCert` /
+`checkProgramWithPlan`), selects Xv, validates and applies the post-opt allocation
+certificate, and emits the checked ELF64 object. -/
 def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
+  let structLir := Lir.Opt.run f.lowered.program
+  let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
@@ -612,13 +616,13 @@ def checkOptWithReading (rd : Src.KernelFront.Reading) (art : OptArtifact)
     (cert : OptReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit :=
   DefAsserts.checkWithReading rd art.toRecheckArtifact cert.base witness?
 
-/-- Direct replay calling `Recheck.runLir` followed by `Backend.compileWithOptCert`
+/-- Direct replay calling `Recheck.runLir`, `Lir.Opt.run`, and `Backend.compileWithOptCert`
 (using `Backend.compile`'s validated allocator and `cert.base` frame/order hints). -/
 def runOptWithBackend (cfg : Config) (P : Src.Program) (cert : OptReplayCert) :
     Except Err (Recheck.Front × Backend.Artifact) := do
   let f ← Recheck.runLir cfg P cert.base
   let bcfg := optBackendConfig cfg f cert.base
-  let art ← (Backend.compileWithOptCert cert.optLir f.lowered.program bcfg).mapError Err.ofBackend
+  let art ← (Backend.compileWithOptCert cert.optLir (Lir.Opt.run f.lowered.program) bcfg).mapError Err.ofBackend
   pure (f, art)
 
 /-! ## Plain-RC Certified `--opt` Replay -/
@@ -666,13 +670,15 @@ def rcOptBackendConfig (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : 
     layouts := some c.frames, order := some c.order, reps := f.reps, env := rcOptEnv cfg f c }
 
 /-- **Certified `--opt` replay (plain-RC, unified 12/12 array semantics)**: replays
-`RcReplay.runFrontUnified`, validates the Lir SSA optimization certificate via
-`checkOptCert`, selects Xv, validates and applies the post-opt allocation certificate
-under `rcOptEnv`, and emits the checked ELF64 object. -/
+`RcReplay.runFrontUnified`, applies the formally verified `Lir.Opt.run` pipeline,
+validates `cert.optLir` against that optimized program via `checkOptCert`, selects
+Xv, validates and applies the post-opt allocation certificate under `rcOptEnv`,
+and emits the checked ELF64 object. -/
 def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact := do
   let f ← RcReplay.runFrontUnified cfg P cert.rc
-  let optLir ← checkOptCert f.lowered.program cert.optLir cert.optPlan
+  let structLir := Lir.Opt.run f.lowered.program
+  let optLir ← checkOptCert structLir cert.optLir cert.optPlan
   let rcEnv := rcOptEnv cfg f cert.rc.base
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv cert.rc.base.alloc).mapError Err.ofValidate
@@ -689,40 +695,23 @@ def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
   pure { front := f, optLir, xv, xl, backend, roots }
 
 /-- Enforce decoded Ixon v5 `Definition.asserts` on an optimized plain-RC
-`RcOptArtifact` (against its optimized `optLir` and post-opt frame layouts). -/
+`RcOptArtifact` (against its optimized `optLir` and post-opt frame layouts),
+using `DefAsserts.ctxOfRcFront` so array-using programs resolve exact
+`Cfg.Rc.ArrayNative` RC/allocation `FunId`s. -/
 def checkRcOptWithReading (rd : Src.KernelFront.Reading) (art : RcOptArtifact)
     (cert : RcOptReplayCert) (witness? : Option DefAsserts.StackWitness := none) : Except Err Unit := do
   let asserts := rd.assertsMap art.front.src
   DefAsserts.checkMidNoUnsafeInline asserts art.front.src art.front.lam cert.rc.base.mid
-  let layout := art.front.layout
-  let ctorIdxs := List.range layout.ctors.length
-  let rcProcs :=
-    [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
-     art.front.drop, layout.isUniqueProc] ++
-    ctorIdxs.flatMap fun i =>
-      [layout.resetWrapper i, layout.resetUWrapper i,
-       layout.reuseWrapper i, layout.reuseUWrapper i]
-  let allocProcs :=
-    ctorIdxs.flatMap fun i =>
-      [layout.allocProc i, layout.allocWrapper i,
-       layout.reuseWrapper i, layout.reuseUWrapper i]
-  let ctx : DefAsserts.CheckCtx :=
-    { cfg := art.front.cfg.base
-      rcActions := some art.front.cfg.actions
-      rcProcs
-      allocProcs
-      lir := art.optLir
-      frames := cert.rc.base.frames
-      lam := some art.front.lam }
+  let ctx := DefAsserts.ctxOfRcFront art.front art.optLir cert.rc.base.frames
   DefAsserts.check ctx asserts witness?
 
-/-- Direct plain-RC replay calling `RcReplay.runFrontUnified` followed by
-`Backend.compileWithOptCert`. -/
+/-- Direct plain-RC replay calling `RcReplay.runFrontUnified`, `Lir.Opt.run`,
+and `Backend.compileWithOptCert`. -/
 def runOptRcWithBackend (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err (RcReplay.Front × Backend.Artifact) := do
   let f ← RcReplay.runFrontUnified cfg P cert.rc
   let bcfg := rcOptBackendConfig cfg f cert.rc.base
-  let art ← (Backend.compileWithOptCert cert.optLir f.lowered.program bcfg).mapError Err.ofBackend
+  let art ← (Backend.compileWithOptCert cert.optLir (Lir.Opt.run f.lowered.program) bcfg).mapError Err.ofBackend
   pure (f, art)
 
 /-! ## Untrusted Producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`) -/
@@ -773,9 +762,10 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan 
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let optLir := Lir.Opt.runLocal lowered.program
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan lowered.program optLir) else none
-  let _ ← checkOptCert lowered.program optLir optPlan
+  let structLir := Lir.Opt.run lowered.program
+  let optLir := structLir
+  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
+  let _ ← checkOptCert structLir optLir optPlan
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
@@ -805,9 +795,10 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let optLir := Lir.Opt.runLocal lowered.program
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan lowered.program optLir) else none
-  let _ ← checkOptCert lowered.program optLir optPlan
+  let structLir := Lir.Opt.run lowered.program
+  let optLir := structLir
+  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
+  let _ ← checkOptCert structLir optLir optPlan
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
@@ -822,9 +813,10 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true
   pure { cert, text, read, alloc := r.outcomes, wordHints := ps.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay.
-Runs the front end, lowers to `Lir`, runs validated `Lir.Opt.runLocal`,
-allocates registers under `cfg.env` (using 14 GPRs when `cfg.env.allowRbp`),
-computes frame layouts and block order, and returns the `OptReplayCert`. -/
+Runs the front end, lowers to `Lir`, runs formally verified `Lir.Opt.run`
+(local SSA opt + all 6 structural passes), allocates registers under `cfg.env`
+(using 14 GPRs when `cfg.env.allowRbp`), computes frame layouts and block order,
+and returns the `OptReplayCert`. -/
 def produceOpt (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
     Except Err OptReplayCert :=
   (·.cert) <$> produceOptWith cfg inp withPlan
@@ -855,9 +847,10 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
-  let optLir := Lir.Opt.runLocal lowered.runtime.program
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan lowered.runtime.program optLir) else none
-  let _ ← checkOptCert lowered.runtime.program optLir optPlan
+  let structLir := Lir.Opt.run lowered.runtime.program
+  let optLir := structLir
+  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
+  let _ ← checkOptCert structLir optLir optPlan
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=

@@ -14,15 +14,18 @@ The downloaded archive's SHA-256 is
 archive, inspected entry points and unfinished adapter pins. The metadata
 is integrity-pinned by the trust ledger. The archive is not a build input.
 
-## Inspected coverage
+## Inspected coverage (all 288 `Op.rows`, 34 mnemonics, 27 control rows)
 
 | Emitted forms | Snapshot implementation |
 | --- | --- |
-| MOV registers/immediates, stores, MOV loads at 32/64 bits, MOVZX loads at 8/16 bits, LEA | [`move.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/move.sail) |
-| Register ALU/CMP and immediate groups 80/81 | [`arith_and_logic.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/arith_and_logic.sail) |
-| Two-operand IMUL | [`multiply.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/multiply.sail) |
+| MOV registers/immediates, stores, MOV loads at 32/64 bits, MOVZX/MOVSX/MOVSXD loads, LEA | [`move.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/move.sail) |
+| Register ALU/CMP/TEST, ADC/SBB carry arithmetic, NOT/NEG, and immediate groups 80/81/83 | [`arith_and_logic.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/arith_and_logic.sail) |
+| SHL/SHR/SAR shifts and ROL/ROR rotates | [`rotate_and_shift.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/rotate_and_shift.sail) |
+| BSWAP (`0F C8+rd`) and BSR (`REX.W 0F BD /r`, nonzero precondition matching SDM undefined `dst` on `src = 0`) | [`exchange.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/exchange.sail), [`bit.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/bit.sail) |
+| Two/three-operand IMUL, widening unsigned MUL, and unsigned DIV | [`multiply.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/multiply.sail), [`divide.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/divide.sail) |
+| SETcc and CMOVcc | [`conditional.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/conditional.sail) |
 | Register PUSH/POP | [`push_and_pop.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/push_and_pop.sail) |
-| rel32 JMP/tail JMP and near Jcc | [`jump_and_loop.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/jump_and_loop.sail), [`conditional.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/conditional.sail) |
+| rel32/rel8 JMP/tail JMP, near/short Jcc, and canonical multi-byte NOPs (`66 90`, `0F 1F /0`, `66 0F 1F /0`) | [`jump_and_loop.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/jump_and_loop.sail), [`conditional.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/conditional.sail), [`nop.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/nop.sail) |
 | Direct and runtime CALL, RET | [`subroutine.sail`](https://github.com/rems-project/sail-x86-from-acl2/blob/0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf/model/subroutine.sail) |
 
 Frame allocation/free use ordinary SUB/ADD; spills/reloads use ordinary

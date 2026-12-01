@@ -387,11 +387,17 @@ def runTests : IO Unit := do
     let basePlan := planForProgram prog {}
     let baseCert ← match StreamCompact.encodeWith checked basePlan with
       | .ok c => pure c
-      | .error e => throw (IO.userError s!"CodegenTests: {name}/default encodeWith: {repr e}")
-    need (baseCert.output.text == art.backend.encoded.text &&
-      baseCert.output.blockOffsets == art.backend.encoded.blockOffsets)
-      s!"{name}: default plan differs from baseline backend"
+      | .error e => throw (IO.userError s!"CodegenTests: {name}/baseline encodeWith: {repr e}")
     need (Stream.checkK prog baseCert.output) s!"{name}: Stream.checkK rejected baseline"
+    let defaultPlan := planForProgram prog { relaxShort := true, alignLoops := true }
+    let defaultCert ← match StreamCompact.encodeWith checked defaultPlan with
+      | .ok c => pure c
+      | .error e => throw (IO.userError s!"CodegenTests: {name}/default encodeWith: {repr e}")
+    need (defaultCert.output.text == art.backend.encoded.text &&
+      defaultCert.output.blockOffsets == art.backend.encoded.blockOffsets)
+      s!"{name}: default plan differs from backend"
+    need (StreamCompact.checkWithK prog defaultPlan defaultCert.output)
+      s!"{name}: StreamCompact.checkWithK rejected default plan"
     let rel8Plan := planForProgram prog { relaxShort := true }
     let rel8Cert ← match StreamCompact.encodeWith checked rel8Plan with
       | .ok c => pure c

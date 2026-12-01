@@ -109,8 +109,7 @@
   {"path": "IxCCTranslate/Tools/Dump.lean",
    "imports": ["IxCC.Src.Load", "Std.Data.HashSet"]},
   "IxCCTranslate.Gen":
-  {"path": "IxCCTranslate/Gen.lean",
-   "imports": ["Lean", "IxCCTranslate.Core"]},
+  {"path": "IxCCTranslate/Gen.lean", "imports": ["Lean", "IxCCTranslate.Core"]},
   "IxCCTranslate.Core":
   {"path": "IxCCTranslate/Core.lean",
    "imports": ["IxCC.Src.Proof.Mono", "IxCC.Src.Proof.TermBEq"]},
@@ -449,7 +448,11 @@
    "imports": ["IxCC.Tools.X86Check"]},
   "IxCCTests.Scripts.CheckX86Hardware":
   {"path": "IxCCTests/Scripts/CheckX86Hardware.lean",
-   "imports": ["IxCC.Tools.Check", "IxCC.X86.ByteEval", "IxCC.X86.Encode"]},
+   "imports":
+   ["IxCC.Tools.Check",
+    "IxCC.X86.ByteEval",
+    "IxCC.X86.Encode",
+    "IxCC.X86.Compact"]},
   "IxCCTests.Scripts.CheckX86Encoder":
   {"path": "IxCCTests/Scripts/CheckX86Encoder.lean",
    "imports": ["IxCC.Tools.Check"]},
@@ -655,7 +658,8 @@
   "IxCCTests.Recheck.Rc.Run":
   {"path": "IxCCTests/Recheck/Rc/Run.lean",
    "imports":
-   ["IxCCTests.Recheck.Rc.CodecIO",
+   ["IxCC.Recheck.DefAsserts",
+    "IxCCTests.Recheck.Rc.CodecIO",
     "IxCCTests.Recheck.Rc.ReplayIO",
     "IxCCTests.Recheck.Rc.FreshIO",
     "IxCCTests.Recheck.Rc.OwnedIO",
@@ -7846,12 +7850,6 @@
    ["IxCC.Recheck.Rc.Replay", "IxCC.Recheck.Rc.Types", "IxCC.X86.Linked"]},
   "IxCC.Recheck.Rc.Bytes":
   {"path": "IxCC/Recheck/Rc/Bytes.lean", "imports": ["IxCC.Recheck.Rc.Replay"]},
-  "IxCC.Recheck.Proof.Soundness":
-  {"path": "IxCC/Recheck/Proof/Soundness.lean",
-   "imports": ["IxCC.Recheck.Proof.Object"]},
-  "IxCC.Recheck.Proof.Sound":
-  {"path": "IxCC/Recheck/Proof/Sound.lean",
-   "imports": ["IxCC.Recheck.Proof.Front"]},
   "IxCC.Recheck.Proof.StructuredFront":
   {"path": "IxCC/Recheck/Proof/StructuredFront.lean",
    "imports":
@@ -7859,6 +7857,12 @@
     "IxCC.Anf.Proof.Pass.Closures",
     "IxCC.Sem.SimConst",
     "IxCC.Src.Readback"]},
+  "IxCC.Recheck.Proof.Soundness":
+  {"path": "IxCC/Recheck/Proof/Soundness.lean",
+   "imports": ["IxCC.Recheck.Proof.Object"]},
+  "IxCC.Recheck.Proof.Sound":
+  {"path": "IxCC/Recheck/Proof/Sound.lean",
+   "imports": ["IxCC.Recheck.Proof.Front"]},
   "IxCC.Recheck.Proof.RunFir":
   {"path": "IxCC/Recheck/Proof/RunFir.lean",
    "imports":

@@ -61,6 +61,21 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Recheck.OptReplay.call_sim_export_opt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.call_sim_export_opt
 
+/-- info: 'IxCC.Lir.Opt.run_sameIface' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.run_sameIface
+
+/-- info: 'IxCC.Lir.Opt.run_withMain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.run_withMain
+
+/-- info: 'IxCC.Lir.Opt.run_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.run_sim_at
+
+/-- info: 'IxCC.Recheck.OptReplay.checkOptCert_run_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkOptCert_run_sim_at
+
+/-- info: 'IxCC.Recheck.OptReplay.call_sim_export_opt_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.call_sim_export_opt_run
+
 /-- info: 'IxCC.Recheck.OptReplay.runOpt_driver_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.OptReplay.runOpt_driver_exists
 

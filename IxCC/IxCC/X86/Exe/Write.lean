@@ -144,6 +144,7 @@ def programHeaderBytes (h : Nat × Nat × Nat × Nat × Nat × Nat × Nat) : Lis
 inductive Error where
   | unreadableObject
   | relocations
+  | rodataUnsupported
   | missingExport (symbol : String)
   | arity (n : Nat)
   | enumeration
@@ -158,6 +159,7 @@ inductive Error where
 def Error.render : Error → String
   | .unreadableObject => "the object is not one ixcc wrote"
   | .relocations => "the object has relocations"
+  | .rodataUnsupported => "the object has a .rodata section, which standalone executables do not yet support"
   | .missingExport s => s!"the object does not export {s}"
   | .arity n => s!"the root takes {n} parameters; the shell passes at most 5"
   | .enumeration => "an enumeration result needs at least one constructor"
@@ -177,10 +179,13 @@ structure ObjectParts where
   note : ByteArray
   offsets : List (String × Nat)
 
-/-- The object's parts for a frame calling `exports`. -/
+/-- The object's parts for a frame calling `exports`. Fails closed if the
+object carries `.rodata` (standalone executables do not yet place or map
+`.rodata`). -/
 def objectPartsFor (object : ByteArray) (exports : List String) : Except Error ObjectParts := do
   let some view := ELFRead.parse object | throw .unreadableObject
   unless view.relocations.isEmpty do throw .relocations
+  unless view.rodata.isNone do throw .rodataUnsupported
   let some noteSection := view.sections[3]? | throw .unreadableObject
   let offsets ← exports.mapM fun symbol =>
     match ELF.symbol? object symbol with

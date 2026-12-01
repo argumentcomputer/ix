@@ -9,7 +9,7 @@ Implements the red-team-hardened `.ix.cert` v1 ELF64 trailer format:
 ```text
 0x0000 ┌────────────────────────────────────────────────────────────┐
        │ core[0..coreSz): ELF64 header (e_shoff/e_shnum/e_shstrndx  │
-       │   patched), PHDRs, .note.ixcc, .text, .rodata, proved shell│
+       │   patched), PHDRs, .note.ixcc, .text, data, proved shell   │
 coreSz ├────────────────────────────────────────────────────────────┤
        │ [coreSz .. alignUp(coreSz, 4096)): strict 0xCC (int3) sled │
 pageEnd├────────────────────────────────────────────────────────────┤

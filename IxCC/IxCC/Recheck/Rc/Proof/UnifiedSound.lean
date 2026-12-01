@@ -933,13 +933,13 @@ section UnifiedBack
 def emittedConfigUnified (cfg : Config) (f : Front) (c : Recheck.Cert) : Backend.Config :=
   { Recheck.backendConfig (finalConfig cfg f) f.lowered
       ((f.src.roots.head?.map (·.1)).getD default) c with
-    reps := f.reps, env := f.envUnified (finalConfig cfg f).env }
+    reps := f.reps, env := f.envUnified (Recheck.replayEnv (finalConfig cfg f) c) }
 
 theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) :
     runFrontUnified cfg P c ll = .ok a.front ∧ ∃ xv : Xv.VProgram, ∃ xl : Xv.LProgram,
       Xv.Select.select a.front.lowered.program = .ok xv ∧
-      Xv.Validate.run (a.front.envUnified cfg.env) xv c.base.alloc = .ok xl ∧
+      Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl ∧
       Backend.emit xl (emittedConfigUnified cfg a.front c.base) = .ok a.backend ∧
       Backend.SymbolsApart a.backend := by
   unfold runUnified at accepted
@@ -952,7 +952,12 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
-      cases hv : Xv.Validate.program (f.envUnified cfg.env) xv c.base.alloc with
+      have hrenv : Recheck.replayEnv
+          { cfg with provenance := some (cfg.provenance.getD
+              (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 3 1)) } c.base =
+          Recheck.replayEnv cfg c.base := rfl
+      rw [hrenv] at accepted
+      cases hv : Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc with
       | error e => simp [hv] at accepted
       | ok u =>
         simp only [hv] at accepted
@@ -965,7 +970,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .error e := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .error e := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted; cases accepted
           | ok tuple =>
@@ -973,7 +978,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .ok (stacked, program, exports) := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .ok (stacked, program, exports) := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted
             simp only at accepted
@@ -1008,7 +1013,7 @@ theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
     (selected : Xv.Select.select a.front.lowered.program = .ok xv)
-    (validated : Xv.Validate.run (a.front.envUnified cfg.env) xv c.base.alloc = .ok xl)
+    (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl)
     {r fn : Nat} {symbol : String} (root : a.front.lowered.roots[r]? = some (fn, symbol)) :
     ∃ xf, xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport symbol ∧
       xf.params.length = Recheck.cfgParams a.front.cfg.base fn ∧
@@ -1031,7 +1036,7 @@ theorem runUnified_init {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
     (selected : Xv.Select.select a.front.lowered.program = .ok xv)
-    (validated : Xv.Validate.run (a.front.envUnified cfg.env) xv c.base.alloc = .ok xl) :
+    (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl) :
     ∃ xf, xl.funcs[a.front.lowered.init]? = some xf ∧
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 ∧
       (emittedConfigUnified cfg a.front c.base).reps a.front.lowered.init = some [.word, .word] := by
@@ -1088,7 +1093,12 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
-      cases hv : Xv.Validate.program (f.envUnified cfg.env) xv c.base.alloc with
+      have hrenv : Recheck.replayEnv
+          { cfg with provenance := some (cfg.provenance.getD
+              (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 3 1)) } c.base =
+          Recheck.replayEnv cfg c.base := rfl
+      rw [hrenv] at accepted
+      cases hv : Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc with
       | error e => simp [hv] at accepted
       | ok u =>
         simp only [hv] at accepted
@@ -1101,7 +1111,7 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .error e := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .error e := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted; cases accepted
           | ok tuple =>
@@ -1109,7 +1119,7 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .ok (stacked, program, exports) := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .ok (stacked, program, exports) := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted
             simp only at accepted

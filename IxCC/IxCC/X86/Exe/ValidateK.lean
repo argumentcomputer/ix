@@ -39,6 +39,7 @@ namespace IxCC.X86.Exe
 def objectPartsForK (object : ByteArray) (exports : List String) : Except Error ObjectParts := do
   let some view := ELFRead.parseK object | throw .unreadableObject
   unless view.relocations.isEmpty do throw .relocations
+  unless view.rodata.isNone do throw .rodataUnsupported
   let some noteSection := view.sections[3]? | throw .unreadableObject
   let offsets ← exports.mapM fun symbol =>
     match ELF.symbolK? object symbol with
