@@ -766,6 +766,7 @@ theorem findGo_eq_findCur :
     | leaf _ _ _ => rfl
     | here _ _ => exact absurd hwf1.1 (by simp only [List.length_append, List.length_singleton]; omega)
     | branch d0 d1 d2 d3 =>
+      dsimp only
       rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 4) % 4))
         (cur' := .rem2 ((b.toNat / 16) % 4) ((b.toNat / 64) % 4) rest) rfl]
       rw [pick4_eq ((b.toNat / 4) % 4) h1]
@@ -776,6 +777,7 @@ theorem findGo_eq_findCur :
       | leaf _ _ _ => rfl
       | here _ _ => exact absurd hwf2.1 (by simp only [List.length_append, List.length_singleton]; omega)
       | branch e0 e1 e2 e3 =>
+        dsimp only
         rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 16) % 4))
           (cur' := .rem1 ((b.toNat / 64) % 4) rest) rfl]
         rw [pick4_eq ((b.toNat / 16) % 4) h2]
@@ -786,6 +788,7 @@ theorem findGo_eq_findCur :
         | leaf _ _ _ => rfl
         | here _ _ => exact absurd hwf3.1 (by simp only [List.length_append, List.length_singleton]; omega)
         | branch f0 f1 f2 f3 =>
+          dsimp only
           rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 64) % 4))
             (cur' := .done rest) rfl]
           rw [pick4_eq ((b.toNat / 64) % 4) h3]
@@ -813,6 +816,7 @@ theorem findGo_eq_findCur :
     | leaf _ _ _ => unfold findGo; rfl
     | here _ _ => exact absurd hwf1.1 (by simp only [List.length_append, List.length_singleton]; omega)
     | branch d0 d1 d2 d3 =>
+      dsimp only
       rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 4) % 4))
         (cur' := .rem2 ((b.toNat / 16) % 4) ((b.toNat / 64) % 4) rest) rfl]
       rw [pick4_eq ((b.toNat / 4) % 4) h1]
@@ -823,6 +827,7 @@ theorem findGo_eq_findCur :
       | leaf _ _ _ => unfold findGo; rfl
       | here _ _ => exact absurd hwf2.1 (by simp only [List.length_append, List.length_singleton]; omega)
       | branch e0 e1 e2 e3 =>
+        dsimp only
         rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 16) % 4))
           (cur' := .rem1 ((b.toNat / 64) % 4) rest) rfl]
         rw [pick4_eq ((b.toNat / 16) % 4) h2]
@@ -833,6 +838,7 @@ theorem findGo_eq_findCur :
         | leaf _ _ _ => unfold findGo; rfl
         | here _ _ => exact absurd hwf3.1 (by simp only [List.length_append, List.length_singleton]; omega)
         | branch f0 f1 f2 f3 =>
+          dsimp only
           rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 64) % 4))
             (cur' := .done rest) rfl]
           rw [pick4_eq ((b.toNat / 64) % 4) h3]
@@ -853,6 +859,7 @@ theorem find?_empty (k : Address) : (AddrTrie.empty : AddrTrie α).find? k = non
 
 theorem find?_upsert {t : AddrTrie α} (hwf : t.WF []) (k k' : Address) (f : Option α → α) :
     (t.upsert k f).find? k' = if k' = k then some (f (t.find? k)) else t.find? k' := by
+  unfold upsert
   have hspec := upsertGo_spec f t [] (ByteCursor.ofAddress k) k hwf rfl
   rw [find?_eq_findCur hspec.1 k', find?_eq_findCur hwf k, find?_eq_findCur hwf k']
   exact hspec.2 (ByteCursor.ofAddress k') k' rfl
@@ -975,15 +982,11 @@ private theorem findGo_mkSingle {d idx : Nat} {sub : RoleTrie α} {r : Role}
     (hd : d < 4) :
     findGo idx r (mkSingle d sub) = if idx % 4 = d then findGo (idx / 4) r sub else none := by
   have hm : idx % 4 < 4 := Nat.mod_lt idx (by decide)
-  match d with
-  | 0 | 1 | 2 | 3 =>
-    dsimp only [mkSingle]
-    unfold findGo; dsimp only
-    generalize idx % 4 = m at hm ⊢
-    match m with
-    | 0 | 1 | 2 | 3 => rfl
-    | _ + 4 => omega
-  | _ + 4 => omega
+  have hd_cases : d = 0 ∨ d = 1 ∨ d = 2 ∨ d = 3 := by omega
+  have hm_cases : idx % 4 = 0 ∨ idx % 4 = 1 ∨ idx % 4 = 2 ∨ idx % 4 = 3 := by omega
+  rcases hd_cases with rfl | rfl | rfl | rfl <;>
+    rcases hm_cases with h | h | h | h <;>
+    simp [mkSingle, findGo, h]
 
 private theorem findGo_mkPair {d₁ d₂ idx : Nat} {t₁ t₂ : RoleTrie α} {r : Role}
     (hd₁ : d₁ < 4) (hd₂ : d₂ < 4) (hne : d₁ ≠ d₂) :
@@ -992,17 +995,14 @@ private theorem findGo_mkPair {d₁ d₂ idx : Nat} {t₁ t₂ : RoleTrie α} {r
       else if idx % 4 = d₂ then findGo (idx / 4) r t₂
       else none := by
   have hm : idx % 4 < 4 := Nat.mod_lt idx (by decide)
-  match d₁, d₂ with
-  | 0, 0 | 1, 1 | 2, 2 | 3, 3 => exact absurd rfl hne
-  | 0, 1 | 0, 2 | 0, 3 | 1, 0 | 1, 2 | 1, 3 | 2, 0 | 2, 1 | 2, 3 | 3, 0 | 3, 1 | 3, 2 =>
-    dsimp only [mkPair, mkSingle]
-    unfold findGo; dsimp only
-    generalize idx % 4 = m at hm ⊢
-    match m with
-    | 0 | 1 | 2 | 3 => rfl
-    | _ + 4 => omega
-  | _ + 4, _ => omega
-  | _, _ + 4 => omega
+  have h1 : d₁ = 0 ∨ d₁ = 1 ∨ d₁ = 2 ∨ d₁ = 3 := by omega
+  have h2 : d₂ = 0 ∨ d₂ = 1 ∨ d₂ = 2 ∨ d₂ = 3 := by omega
+  have hm_cases : idx % 4 = 0 ∨ idx % 4 = 1 ∨ idx % 4 = 2 ∨ idx % 4 = 3 := by omega
+  rcases h1 with rfl | rfl | rfl | rfl <;>
+    rcases h2 with rfl | rfl | rfl | rfl
+  all_goals first
+    | exact absurd rfl hne
+    | (rcases hm_cases with h | h | h | h <;> simp [mkPair, mkSingle, findGo, h])
 
 theorem splitLeaf_spec : ∀ (rem path idx₀ : Nat) (r₀ : Role) (v₀ : α)
     (idx : Nat) (r : Role) (v : α),
@@ -1106,101 +1106,84 @@ theorem upsertGo_spec (f : Option α → α) :
     have hk : 4 - (rem - 1) = (4 - rem) + 1 := by omega
     have hle' : rem - 1 ≤ 4 := by omega
     have hlt : idx % 4 < 4 := Nat.mod_lt _ (by decide)
-    unfold upsertGo
-    dsimp only
-    cases hd : idx % 4 with
-    | zero =>
-      have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path := by
+    have hd_cases : idx % 4 = 0 ∨ idx % 4 = 1 ∨ idx % 4 = 2 ∨ idx % 4 = 3 := by omega
+    rcases hd_cases with hd | hd | hd | hd
+    · have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path := by
         rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]; simp
       have ⟨hw0', hf0'⟩ := upsertGo_spec f c0 (rem - 1) path (idx / 4) r hw0 hle'
         (by rw [hdiv, hk, div_pow4_succ]) hm
+      simp only [upsertGo, hd]
       refine ⟨⟨hpos, hle, hw0', hw1, hw2, hw3⟩, ?_⟩
       intro idx' r' hdiv' hmod'
       have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
-      unfold findGo; dsimp only
-      rw [hd]
-      cases hd' : idx' % 4 with
-      | zero =>
+      have hd'_cases : idx' % 4 = 0 ∨ idx' % 4 = 1 ∨ idx' % 4 = 2 ∨ idx' % 4 = 3 := by omega
+      rcases hd'_cases with hd' | hd' | hd' | hd'
+      · simp only [findGo, hd, hd']
         exact hf0' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
           (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod']; simp)
-      | succ m' =>
-        match m' with
-        | 0 | 1 | 2 =>
-          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-          simp only [hne, ↓reduceIte]
-        | _ + 3 => omega
-    | succ m =>
-      match m with
-      | 0 =>
-        have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 4 ^ (4 - rem) := by
-          rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]; simp
-        have ⟨hw1', hf1'⟩ := upsertGo_spec f c1 (rem - 1) (path + 4 ^ (4 - rem)) (idx / 4) r hw1 hle'
-          (by rw [hdiv, hk, div_pow4_succ]) hm
-        refine ⟨⟨hpos, hle, hw0, hw1', hw2, hw3⟩, ?_⟩
-        intro idx' r' hdiv' hmod'
-        have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
-        unfold findGo; dsimp only
-        rw [hd]
-        cases hd' : idx' % 4 with
-        | zero =>
-          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-          simp only [hne, ↓reduceIte]
-        | succ m' =>
-          match m' with
-          | 0 =>
-            exact hf1' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
-              (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod']; simp)
-          | 1 | 2 =>
-            have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-            simp only [hne, ↓reduceIte]
-          | _ + 3 => omega
-      | 1 =>
-        have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 2 * 4 ^ (4 - rem) := by
-          rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]
-        have ⟨hw2', hf2'⟩ := upsertGo_spec f c2 (rem - 1) (path + 2 * 4 ^ (4 - rem)) (idx / 4) r hw2 hle'
-          (by rw [hdiv, hk, div_pow4_succ]) hm
-        refine ⟨⟨hpos, hle, hw0, hw1, hw2', hw3⟩, ?_⟩
-        intro idx' r' hdiv' hmod'
-        have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
-        unfold findGo; dsimp only
-        rw [hd]
-        cases hd' : idx' % 4 with
-        | zero =>
-          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-          simp only [hne, ↓reduceIte]
-        | succ m' =>
-          match m' with
-          | 1 =>
-            exact hf2' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
-              (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod'])
-          | 0 | 2 =>
-            have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-            simp only [hne, ↓reduceIte]
-          | _ + 3 => omega
-      | 2 =>
-        have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 3 * 4 ^ (4 - rem) := by
-          rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]
-        have ⟨hw3', hf3'⟩ := upsertGo_spec f c3 (rem - 1) (path + 3 * 4 ^ (4 - rem)) (idx / 4) r hw3 hle'
-          (by rw [hdiv, hk, div_pow4_succ]) hm
-        refine ⟨⟨hpos, hle, hw0, hw1, hw2, hw3'⟩, ?_⟩
-        intro idx' r' hdiv' hmod'
-        have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
-        unfold findGo; dsimp only
-        rw [hd]
-        cases hd' : idx' % 4 with
-        | zero =>
-          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-          simp only [hne, ↓reduceIte]
-        | succ m' =>
-          match m' with
-          | 2 =>
-            exact hf3' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
-              (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod'])
-          | 0 | 1 =>
-            have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
-            simp only [hne, ↓reduceIte]
-          | _ + 3 => omega
-      | _ + 3 => omega
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+    · have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 4 ^ (4 - rem) := by
+        rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]; simp
+      have ⟨hw1', hf1'⟩ := upsertGo_spec f c1 (rem - 1) (path + 4 ^ (4 - rem)) (idx / 4) r hw1 hle'
+        (by rw [hdiv, hk, div_pow4_succ]) hm
+      simp only [upsertGo, hd]
+      refine ⟨⟨hpos, hle, hw0, hw1', hw2, hw3⟩, ?_⟩
+      intro idx' r' hdiv' hmod'
+      have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+      have hd'_cases : idx' % 4 = 0 ∨ idx' % 4 = 1 ∨ idx' % 4 = 2 ∨ idx' % 4 = 3 := by omega
+      rcases hd'_cases with hd' | hd' | hd' | hd'
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · simp only [findGo, hd, hd']
+        exact hf1' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+          (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod']; simp)
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+    · have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 2 * 4 ^ (4 - rem) := by
+        rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]
+      have ⟨hw2', hf2'⟩ := upsertGo_spec f c2 (rem - 1) (path + 2 * 4 ^ (4 - rem)) (idx / 4) r hw2 hle'
+        (by rw [hdiv, hk, div_pow4_succ]) hm
+      simp only [upsertGo, hd]
+      refine ⟨⟨hpos, hle, hw0, hw1, hw2', hw3⟩, ?_⟩
+      intro idx' r' hdiv' hmod'
+      have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+      have hd'_cases : idx' % 4 = 0 ∨ idx' % 4 = 1 ∨ idx' % 4 = 2 ∨ idx' % 4 = 3 := by omega
+      rcases hd'_cases with hd' | hd' | hd' | hd'
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · simp only [findGo, hd, hd']
+        exact hf2' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+          (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod'])
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+    · have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 3 * 4 ^ (4 - rem) := by
+        rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]
+      have ⟨hw3', hf3'⟩ := upsertGo_spec f c3 (rem - 1) (path + 3 * 4 ^ (4 - rem)) (idx / 4) r hw3 hle'
+        (by rw [hdiv, hk, div_pow4_succ]) hm
+      simp only [upsertGo, hd]
+      refine ⟨⟨hpos, hle, hw0, hw1, hw2, hw3'⟩, ?_⟩
+      intro idx' r' hdiv' hmod'
+      have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+      have hd'_cases : idx' % 4 = 0 ∨ idx' % 4 = 1 ∨ idx' % 4 = 2 ∨ idx' % 4 = 3 := by omega
+      rcases hd'_cases with hd' | hd' | hd' | hd'
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+        simp only [findGo, hd', hne, ↓reduceIte]
+      · simp only [findGo, hd, hd']
+        exact hf3' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+          (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod'])
 
 theorem WF_empty : (RoleTrie.empty : RoleTrie α).WF 4 0 := trivial
 

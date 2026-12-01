@@ -641,6 +641,7 @@ theorem typeSortPW_mem_univZero {m : EnvModel V env} (hct : ConstType m φ)
     have hz : Level.eval (Level.substFn φ ciI.toConstantVal.levelParams us') u = 0 := by
       rw [pwBit_substPW, pwBit_eq_zero_iff, Ix.Kernel.PropWhen.zeronessOf_sound] at hb0
       exact beq_iff_eq.mp hb0
+    rw [← univ_zero]
     exact typeFormer_mem_univ_zero hct hfnT hfI hntI hlenI hpeel hz hbtA (hok ρ hρ)
   · -- fvar-headed type former: the head's type is in the context
     obtain ⟨-, -, tyyA, _, htyy, hAy, heqy, hokY⟩ :=
@@ -654,6 +655,7 @@ theorem typeSortPW_mem_univZero {m : EnvModel V env} (hct : ConstType m φ)
       rw [pwBit_eq_zero_iff, Ix.Kernel.PropWhen.zeronessOf_sound] at hb0
       exact beq_iff_eq.mp hb0
     rw [hz] at hchain
+    rw [← univ_zero]
     exact mem_univ_zero_of_spine hfnT hbtA (denoteMeta_fvar _ _ _ _)
       hchain (hokY ρ hρ) (hok ρ hρ) hy
 
