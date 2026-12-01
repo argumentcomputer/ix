@@ -43,12 +43,15 @@ Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`
 
 set_option autoImplicit false
 
-namespace IxCC.AiurBackend.BoundSound
+namespace IxCC.AiurBackend.BoundLink
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
-open IxCC.Fir (Program FunId Fun JoinId Var Arg Rhs Code Alt CtorInfo)
-open IxCC.Fir.Shape (Shape ShapeCert FunShapes DataDecl ValOk ValsOk EnvOk)
-open IxCC.Fir.Proof.Shape (Checked CodeOk RhsOk AltsOk OptOk)
+open IxCC.Fir (Program FunId Fun JoinId Var Arg Rhs Code Alt CtorInfo Env
+  evalArgs evalRhs evalCall bindAll)
+open IxCC.Lam (Lit Prim)
+open IxCC.Shape (Shape DataDecl)
+open IxCC.Fir.Shape (ShapeCert FunShapes ValOk ValsOk EnvOk ArgOk ArgsOk ParamsOk
+  PrimOk RhsOk CodeOk AltsOk OptOk Checked)
 open IxCC.Key (CtorKey)
 open IxCC.AiurBackend.Lower
 open IxCC.AiurBackend.Gadgets
@@ -152,7 +155,7 @@ private theorem evalArgs_map_var {world : World F} {locals : Environment F Nat} 
     | var hfound =>
       have hfp := hlook p List.mem_cons_self
       rw [hfp] at hfound
-      simp only [List.zip_cons_cons, List.find?_cons_of_pos (beq_self_eq_true p),
+      simp only [List.zip_cons_cons, List.find?_cons, beq_self_eq_true,
         Option.some.injEq, Prod.mk.injEq] at hfound
       obtain ⟨_, rfl⟩ := hfound
       have hrest : ∀ q ∈ ps, locals.find? (·.1 == q) = (ps.zip ws).find? (·.1 == q) := by
@@ -1114,7 +1117,7 @@ private theorem noUserCalls_of_coerceShape {e1 e2 res1 res2 : Lower.Expr}
       simpa [noUserCallsExpr, seqE, erasedE, mk, exprCallsBool, exprListCallsBool] using h
   | natWrap =>
     constructor <;> intro h <;>
-      simpa [noUserCallsExpr, natE, exprCallsBool, exprListCallsBool] using h
+      simpa [noUserCallsExpr, natE, mk, exprCallsBool, exprListCallsBool] using h
   | dataToObj d =>
     constructor <;> intro h <;>
       simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
@@ -1139,6 +1142,9 @@ private theorem noUserCalls_of_coerceShape {e1 e2 res1 res2 : Lower.Expr}
     constructor <;> intro h <;>
       simpa [noUserCallsExpr, matchE, exprCallsBool, show exprArmsCallsBool noUserCallName arms = true from harms] using h
 
+private def u32ToFieldE (e : Lower.Expr) : Lower.Expr :=
+  callE "UInt32::compact_field" [callE "UInt32::compact" [e]]
+
 omit [Field F] [DecidableEq F] in
 private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.Expr}
     {st st' : TState}
@@ -1149,7 +1155,7 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
   by_cases heq : (fromR == toR) = true
   · simp only [heq, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco ⊢
     obtain ⟨rfl, rfl⟩ := hco
-    exact ⟨e2, rfl, .id⟩
+    exact ⟨e2, ⟨rfl, rfl⟩, .id⟩
   · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hco ⊢
     let body (e : Lower.Expr)
         (fL : {α : Type} → Except String α → TLowerM α)
@@ -1299,56 +1305,50 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
         obtain ⟨rfl, rfl⟩ := h0; exact ⟨natE e2, ⟨rfl, rfl⟩, .natWrap⟩
       · -- .enum ind, .obj
         rename_i ind
-        simp only [bind, StateT.bind, Except.bind, hfM] at h0 ⊢
+        obtain ⟨_, _, hfm, h0⟩ := tBind_step_inv h0
+        rw [hfM] at hfm
+        simp only [Except.ok.injEq, Prod.mk.injEq] at hfm
+        obtain ⟨_, rfl⟩ := hfm
         cases hen : cx.cert.enum? ind with
         | none => simp [hen, hfL, throw, throwThe, MonadExceptOf.throw] at h0
         | some ks =>
-          simp only [hen] at h0 ⊢
-          cases hmap : ks.mapM (m := TLowerM) (fun k =>
-              match cx.ctorEntry? k with
-              | some (idx, entry) =>
-                pure (Aiur.Generic.Pattern.construct (.named (enumName ind) [])
-                  (ctorNameOf idx entry.key) [], mk (ctorNameOf idx entry.key) [])
-              | none => fL (throw "coerce enum: missing ctor"))
-              { st with demand := { st.demand with needObj := true } } with
-          | error _ => simp [hmap] at h0
-          | ok resM =>
-            rcases resM with ⟨arms, s1⟩
-            simp only [hmap, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0 ⊢
-            obtain ⟨rfl, rfl⟩ := h0
-            have hclosed : ∀ arm ∈ arms, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
-              have haux : ∀ {ls : List CtorKey} {s0 sEnd : TState} {as : List (Lower.Pat × Lower.Expr)},
-                  ls.mapM (m := TLowerM) (fun k =>
-                    match cx.ctorEntry? k with
-                    | some (idx, entry) =>
-                      pure (Aiur.Generic.Pattern.construct (.named (enumName ind) [])
-                        (ctorNameOf idx entry.key) [], mk (ctorNameOf idx entry.key) [])
-                    | none => fL (throw "coerce enum: missing ctor")) s0 = .ok (as, sEnd) →
-                  ∀ arm ∈ as, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
-                intro ls
-                induction ls with
-                | nil =>
-                  intro s0 sEnd as hm arm harm
-                  simp [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure] at hm
-                  obtain ⟨rfl, _⟩ := hm; cases harm
-                | cons k tl ih =>
-                  intro s0 sEnd as hm arm harm
-                  rw [List.mapM_cons] at hm
-                  obtain ⟨_, _, hhd, hm⟩ := tBind_step_inv hm
-                  obtain ⟨_, _, htl, hm⟩ := tBind_step_inv hm
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, _⟩ := hm
-                  rcases List.mem_cons.mp harm with rfl | hmem
-                  · cases hce : cx.ctorEntry? k with
-                    | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at hhd
-                    | some ie =>
-                      rcases ie with ⟨idx, entry⟩
-                      simp [hce, pure, StateT.pure, Except.pure] at hhd
-                      obtain ⟨rfl, _⟩ := hhd
-                      exact ⟨objName, ctorNameOf idx entry.key, rfl⟩
-                  · exact ih htl arm hmem
-              exact haux hmap
-            exact ⟨matchE e2 arms, ⟨rfl, rfl⟩, .matchConstArms arms hclosed⟩
+          simp only [hen] at h0
+          obtain ⟨arms, s1, hmap, hret⟩ := tBind_step_inv h0
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hret
+          obtain ⟨rfl, rfl⟩ := hret
+          have hclosed : ∀ arm ∈ arms, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
+            have haux : ∀ {ls : List CtorKey} {s0 sEnd : TState} {as : List (Lower.Pat × Lower.Expr)},
+                ls.mapM (m := TLowerM) (fun k => do
+                  let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce enum: missing ctor")
+                  let nm := ctorNameOf idx entry.key
+                  return (Aiur.Generic.Pattern.construct (.named (enumName ind) []) nm [], mk nm []))
+                  s0 = .ok (as, sEnd) →
+                ∀ arm ∈ as, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
+              intro ls
+              induction ls with
+              | nil =>
+                intro s0 sEnd as hm arm harm
+                simp [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure] at hm
+                obtain ⟨rfl, _⟩ := hm; cases harm
+              | cons k tl ih =>
+                intro s0 sEnd as hm arm harm
+                rw [List.mapM_cons] at hm
+                obtain ⟨_, _, hhd, hm⟩ := tBind_step_inv hm
+                obtain ⟨_, _, htl, hm⟩ := tBind_step_inv hm
+                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
+                obtain ⟨rfl, _⟩ := hm
+                rcases List.mem_cons.mp harm with rfl | hmem
+                · cases hce : cx.ctorEntry? k with
+                  | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at hhd
+                  | some ie =>
+                    rcases ie with ⟨idx, entry⟩
+                    simp [hce, pure, StateT.pure, Except.pure] at hhd
+                    obtain ⟨rfl, _⟩ := hhd
+                    exact ⟨objName, ctorNameOf idx entry.key, rfl⟩
+                · exact ih htl arm hmem
+            exact haux hmap
+          refine ⟨matchE e2 arms, ?_, .matchConstArms arms hclosed⟩
+          simp only [bind, StateT.bind, Except.bind, hfM, hen, hmap, pure, StateT.pure, Except.pure]
       · -- .data d, .obj
         rename_i d
         by_cases hv : validData cx.P cx.cert d = true
@@ -1380,56 +1380,50 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
         exact ⟨_, ⟨rfl, rfl⟩, .matchNatBind _⟩
       · -- .obj, .enum ind
         rename_i ind
-        simp only [bind, StateT.bind, Except.bind, hfM] at h0 ⊢
+        obtain ⟨_, _, hfm, h0⟩ := tBind_step_inv h0
+        rw [hfM] at hfm
+        simp only [Except.ok.injEq, Prod.mk.injEq] at hfm
+        obtain ⟨_, rfl⟩ := hfm
         cases hen : cx.cert.enum? ind with
         | none => simp [hen, hfL, throw, throwThe, MonadExceptOf.throw] at h0
         | some ks =>
-          simp only [hen] at h0 ⊢
-          cases hmap : ks.mapM (m := TLowerM) (fun k =>
-              match cx.ctorEntry? k with
-              | some (idx, entry) =>
-                pure (pC (ctorNameOf idx entry.key) [],
-                  Aiur.Generic.Expr.construct (enumName ind) (some []) (ctorNameOf idx entry.key) [])
-              | none => fL (throw "coerce obj→enum: missing ctor"))
-              { st with demand := { st.demand with needObj := true } } with
-          | error _ => simp [hmap] at h0
-          | ok resM =>
-            rcases resM with ⟨arms, s1⟩
-            simp only [hmap, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0 ⊢
-            obtain ⟨rfl, rfl⟩ := h0
-            have hclosed : ∀ arm ∈ arms, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
-              have haux : ∀ {ls : List CtorKey} {s0 sEnd : TState} {as : List (Lower.Pat × Lower.Expr)},
-                  ls.mapM (m := TLowerM) (fun k =>
-                    match cx.ctorEntry? k with
-                    | some (idx, entry) =>
-                      pure (pC (ctorNameOf idx entry.key) [],
-                        Aiur.Generic.Expr.construct (enumName ind) (some []) (ctorNameOf idx entry.key) [])
-                    | none => fL (throw "coerce obj→enum: missing ctor")) s0 = .ok (as, sEnd) →
-                  ∀ arm ∈ as, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
-                intro ls
-                induction ls with
-                | nil =>
-                  intro s0 sEnd as hm arm harm
-                  simp [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure] at hm
-                  obtain ⟨rfl, _⟩ := hm; cases harm
-                | cons k tl ih =>
-                  intro s0 sEnd as hm arm harm
-                  rw [List.mapM_cons] at hm
-                  obtain ⟨_, _, hhd, hm⟩ := tBind_step_inv hm
-                  obtain ⟨_, _, htl, hm⟩ := tBind_step_inv hm
-                  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
-                  obtain ⟨rfl, _⟩ := hm
-                  rcases List.mem_cons.mp harm with rfl | hmem
-                  · cases hce : cx.ctorEntry? k with
-                    | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at hhd
-                    | some ie =>
-                      rcases ie with ⟨idx, entry⟩
-                      simp [hce, pure, StateT.pure, Except.pure] at hhd
-                      obtain ⟨rfl, _⟩ := hhd
-                      exact ⟨enumName ind, ctorNameOf idx entry.key, rfl⟩
-                  · exact ih htl arm hmem
-              exact haux hmap
-            exact ⟨matchE e2 arms, ⟨rfl, rfl⟩, .matchConstArms arms hclosed⟩
+          simp only [hen] at h0
+          obtain ⟨arms, s1, hmap, hret⟩ := tBind_step_inv h0
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hret
+          obtain ⟨rfl, rfl⟩ := hret
+          have hclosed : ∀ arm ∈ arms, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
+            have haux : ∀ {ls : List CtorKey} {s0 sEnd : TState} {as : List (Lower.Pat × Lower.Expr)},
+                ls.mapM (m := TLowerM) (fun k => do
+                  let some (idx, entry) := cx.ctorEntry? k | fL (throw "coerce obj→enum: missing ctor")
+                  let nm := ctorNameOf idx entry.key
+                  return (pC nm [], Aiur.Generic.Expr.construct (enumName ind) (some []) nm []))
+                  s0 = .ok (as, sEnd) →
+                ∀ arm ∈ as, ∃ en cn, arm.2 = .construct en (some []) cn [] := by
+              intro ls
+              induction ls with
+              | nil =>
+                intro s0 sEnd as hm arm harm
+                simp [List.mapM, List.mapM.loop, pure, StateT.pure, Except.pure] at hm
+                obtain ⟨rfl, _⟩ := hm; cases harm
+              | cons k tl ih =>
+                intro s0 sEnd as hm arm harm
+                rw [List.mapM_cons] at hm
+                obtain ⟨_, _, hhd, hm⟩ := tBind_step_inv hm
+                obtain ⟨_, _, htl, hm⟩ := tBind_step_inv hm
+                simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
+                obtain ⟨rfl, _⟩ := hm
+                rcases List.mem_cons.mp harm with rfl | hmem
+                · cases hce : cx.ctorEntry? k with
+                  | none => simp [hce, hfL, throw, throwThe, MonadExceptOf.throw] at hhd
+                  | some ie =>
+                    rcases ie with ⟨idx, entry⟩
+                    simp [hce, pure, StateT.pure, Except.pure] at hhd
+                    obtain ⟨rfl, _⟩ := hhd
+                    exact ⟨enumName ind, ctorNameOf idx entry.key, rfl⟩
+                · exact ih htl arm hmem
+            exact haux hmap
+          refine ⟨matchE e2 arms, ?_, .matchConstArms arms hclosed⟩
+          simp only [bind, StateT.bind, Except.bind, hfM, hen, hmap, pure, StateT.pure, Except.pure]
       · -- .obj, .data d
         rename_i d
         by_cases hv : validData cx.P cx.cert d = true
@@ -1450,6 +1444,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
       EvalExprN world dDepth [] [("$bound_val", w0)] (qualifyExprF F res2) hm r h' := by
   cases hs with
   | id =>
+    simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map]
     exact ⟨r, h', ev, .var (by simp)⟩
   | checkU8 tmp =>
     simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat,
@@ -1458,10 +1453,10 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨_, _, evCal, evRet⟩ := evalExprN_let_wildcard_inv ev1
     obtain ⟨_, _, _, hd', evV1, hcal⟩ := evalExprN_call1_inv evCal
     obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evV1
-    simp only [List.find?_cons_of_pos (beq_self_eq_true tmp), Option.some.injEq, Prod.mk.injEq] at hl1
+    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl1
     obtain ⟨_, rfl⟩ := hl1
     obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
-    simp only [List.find?_cons_of_pos (beq_self_eq_true tmp), Option.some.injEq, Prod.mk.injEq] at hl2
+    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
     refine ⟨w0, hm, evE, ?_⟩
     exact .letValue (.var (by simp))
@@ -1477,10 +1472,10 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨_, _, evCal, evRet⟩ := evalExprN_let_wildcard_inv ev1
     obtain ⟨_, _, _, hd', evV1, hcal⟩ := evalExprN_call1_inv evCal
     obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evV1
-    simp only [List.find?_cons_of_pos (beq_self_eq_true tmp), Option.some.injEq, Prod.mk.injEq] at hl1
+    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl1
     obtain ⟨_, rfl⟩ := hl1
     obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
-    simp only [List.find?_cons_of_pos (beq_self_eq_true tmp), Option.some.injEq, Prod.mk.injEq] at hl2
+    simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
     refine ⟨w0, hm, evE, ?_⟩
     exact .letValue (.var (by simp))
@@ -1500,7 +1495,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
         (by simp [World.matchPattern, matchPatternWith, pure, Except.pure])
         (.construct .nil)⟩
   | natWrap =>
-    simp only [natE, vE, qualifyExprF, qualifyExpr, Option.map_some,
+    simp only [natE, mk, vE, qualifyExprF, qualifyExpr, Option.map_some,
       Aiur.Generic.Expr.map, List.map] at ev ⊢
     obtain ⟨_, hargs, rfl⟩ := evalExprN_construct_inv ev
     cases hargs with
@@ -1551,7 +1546,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
         simp [matchListWith, matchPatternWith] at hselCopy
         obtain ⟨rfl, rfl⟩ := hselCopy
         obtain ⟨hl, rfl⟩ := evalExprN_var_inv evB
-        simp only [List.cons_append, List.nil_append, List.find?_cons_of_pos (beq_self_eq_true tmp),
+        simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
           Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨_, rfl⟩ := hl
         exact ⟨.construct objQName "N" [x], hm, evE,
@@ -1612,7 +1607,7 @@ theorem eval_coerceE_bound {P : Program} {cert : ShapeCert} {sched : CircuitSche
       (fun w1 hm1 evV => by
         simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evV
         obtain ⟨hl, rfl⟩ := evalExprN_var_inv evV
-        simp only [List.find?_cons_of_pos (beq_self_eq_true "$bound_val"),
+        simp only [List.find?_cons, beq_self_eq_true,
           Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨_, rfl⟩ := hl
         exact ⟨v, ⟨rfl, hQv⟩, htvr0, Heap.Extends.refl _⟩)
@@ -1625,7 +1620,8 @@ omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_bytesE : ∀ bs, noUserCallsExpr (bytesE bs) = true
   | [] => rfl
   | _ :: tl => by
-    simpa [bytesE, noUserCallsExpr, exprCallsBool, exprListCallsBool] using noUserCalls_bytesE tl
+    simpa [bytesE, Lower.bytesConsE, noUserCallsExpr, exprCallsBool, exprListCallsBool] using
+      noUserCalls_bytesE tl
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_coerceE_all {cx : TCx} {fromR toR : Rep} {e res : Lower.Expr}
@@ -1732,10 +1728,9 @@ private theorem noUserCalls_coerceE_all {cx : TCx} {fromR toR : Rep} {e res : Lo
       have hmapArms : ∀ (mkArm : Nat → Lam.CtorInfo → Lower.Pat × Lower.Expr)
           (hmk : ∀ idx entry, noUserCallsExpr (mkArm idx entry).2 = true)
           (msg : String) {ls : List CtorKey} {s0 sEnd : TState} {arms : List (Lower.Pat × Lower.Expr)},
-          ls.mapM (m := TLowerM) (fun k =>
-            match cx.ctorEntry? k with
-            | some (idx, entry) => pure (mkArm idx entry)
-            | none => fL (throw msg)) s0 = .ok (arms, sEnd) →
+          ls.mapM (m := TLowerM) (fun k => do
+            let some (idx, entry) := cx.ctorEntry? k | fL (throw msg)
+            return mkArm idx entry) s0 = .ok (arms, sEnd) →
           noUserCallsArms arms = true := by
         intro mkArm hmk msg ls
         induction ls with
@@ -1759,23 +1754,12 @@ private theorem noUserCalls_coerceE_all {cx : TCx} {fromR toR : Rep} {e res : Lo
             simpa [noUserCallsArms, exprArmsCallsBool, hmk idx entry] using ih htl
       cases fromR <;> cases toR
       all_goals try (simp [hfL, throw, throwThe, MonadExceptOf.throw] at h0; done)
-      all_goals try (
-        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
-          Except.ok.injEq, Prod.mk.injEq] at h0;
-        obtain ⟨rfl, _⟩ := h0;
-        first
-        | exact he
-        | exact hU32Field
-        | (simpa [noUserCallsExpr, seqE, erasedE, mk, natE, callE, vE, letE, matchE,
-            exprCallsBool, exprListCallsBool, exprArmsCallsBool,
-            show noUserCallName "u32_of_field" = true by decide,
-            show noUserCallName "UInt64::from_field" = true by decide,
-            show noUserCallName "UInt64::to_field" = true by decide,
-            show noUserCallName "UInt32::from_bytes" = true by decide,
-            show noUserCallName "UInt32::compact_field" = true by decide,
-            show noUserCallName "UInt32::compact" = true by decide] using he))
+      · -- .irr, .obj
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, seqE, erasedE, mk, exprCallsBool, exprListCallsBool] using he
       · -- .nat a, .nat b
-        rename_i a b
         rcases ite_tlower_inv h0 with h1 | h1 <;>
           (simp [pure, StateT.pure, Except.pure] at h1; obtain ⟨rfl, _⟩ := h1; exact he)
       · -- .nat a, .w8
@@ -1792,9 +1776,122 @@ private theorem noUserCalls_coerceE_all {cx : TCx} {fromR toR : Rep} {e res : Lo
           obtain ⟨rfl, _⟩ := h1
           simpa [noUserCallsExpr, letE, seqE, callE, vE, exprCallsBool, exprListCallsBool,
             show noUserCallName "check_u16" = true by decide] using he
+      · -- .nat _, .w32
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "u32_of_field" = true by decide] using he
+      · -- .nat _, .w64
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::from_field" = true by decide] using he
+      · -- .nat _, .obj
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, natE, mk, exprCallsBool, exprListCallsBool] using he
+      · -- .w8, .nat _
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0; exact he
+      · -- .w8, .w16
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0; exact he
+      · -- .w8, .w32
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "u32_of_field" = true by decide] using he
+      · -- .w8, .w64
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::from_field" = true by decide] using he
+      · -- .w8, .obj
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, natE, mk, exprCallsBool, exprListCallsBool] using he
+      · -- .w16, .nat _
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0; exact he
+      · -- .w16, .w32
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "u32_of_field" = true by decide] using he
+      · -- .w16, .w64
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::from_field" = true by decide] using he
+      · -- .w16, .obj
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, natE, mk, exprCallsBool, exprListCallsBool] using he
+      · -- .w32, .nat _
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0; exact hU32Field
+      · -- .w32, .w8
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0; exact hU32Field
+      · -- .w32, .w16
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0; exact hU32Field
+      · -- .w32, .w64
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::from_field" = true by decide] using hU32Field
+      · -- .w32, .obj
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, natE, mk, exprCallsBool, exprListCallsBool] using hU32Field
+      · -- .w64, .nat _
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::to_field" = true by decide] using he
+      · -- .w64, .w8
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::to_field" = true by decide] using he
+      · -- .w64, .w16
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::to_field" = true by decide] using he
+      · -- .w64, .w32
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, letE, callE, vE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt32::from_bytes" = true by decide] using he
+      · -- .w64, .obj
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, natE, mk, callE, exprCallsBool, exprListCallsBool,
+          show noUserCallName "UInt64::to_field" = true by decide] using he
       · -- .enum ind, .obj
         rename_i ind
-        simp only [bind, StateT.bind, Except.bind, hfM] at h0
+        obtain ⟨_, _, hfm, h0⟩ := tBind_step_inv h0
+        rw [hfM] at hfm
+        simp only [Except.ok.injEq, Prod.mk.injEq] at hfm
+        obtain ⟨_, rfl⟩ := hfm
         cases hen : cx.cert.enum? ind with
         | none => simp [hen, hfL, throw, throwThe, MonadExceptOf.throw] at h0
         | some ks =>
@@ -1816,9 +1913,44 @@ private theorem noUserCalls_coerceE_all {cx : TCx} {fromR toR : Rep} {e res : Lo
           simpa [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
             noUserCallName_dataToObjFnName d] using he
         · simp [hfL, throw, throwThe, MonadExceptOf.throw] at h1
+      · -- .obj, .irr
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, matchE, exprCallsBool, exprArmsCallsBool, exprListCallsBool] using he
+      · -- .obj, .nat _
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, matchE, vE, exprCallsBool, exprArmsCallsBool] using he
+      · -- .obj, .w8
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, matchE, vE, exprCallsBool, exprArmsCallsBool] using he
+      · -- .obj, .w16
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, matchE, vE, exprCallsBool, exprArmsCallsBool] using he
+      · -- .obj, .w32
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, matchE, callE, vE, exprCallsBool, exprArmsCallsBool,
+          exprListCallsBool, show noUserCallName "u32_of_field" = true by decide] using he
+      · -- .obj, .w64
+        simp only [bind, StateT.bind, pure, StateT.pure, Except.bind, Except.pure, hfM, hfF,
+          Except.ok.injEq, Prod.mk.injEq] at h0
+        obtain ⟨rfl, _⟩ := h0
+        simpa [noUserCallsExpr, matchE, callE, vE, exprCallsBool, exprArmsCallsBool,
+          exprListCallsBool, show noUserCallName "UInt64::from_field" = true by decide] using he
       · -- .obj, .enum ind
         rename_i ind
-        simp only [bind, StateT.bind, Except.bind, hfM] at h0
+        obtain ⟨_, _, hfm, h0⟩ := tBind_step_inv h0
+        rw [hfM] at hfm
+        simp only [Except.ok.injEq, Prod.mk.injEq] at hfm
+        obtain ⟨_, rfl⟩ := hfm
         cases hen : cx.cert.enum? ind with
         | none => simp [hen, hfL, throw, throwThe, MonadExceptOf.throw] at h0
         | some ks =>
@@ -5179,7 +5311,7 @@ theorem blake3_hash_words_chipSpec {P : Program} {cert : ShapeCert} {world : Wor
       obtain ⟨_, _, evHashExpr, evPack⟩ := evalExpr_call1_inv evCall
       obtain ⟨_, _, evVar, evHash⟩ := evalExpr_call1_inv evHashExpr
       obtain ⟨hlArg, rfl⟩ := evalExpr_var_inv evVar
-      simp only [List.find?_cons_of_pos (beq_self_eq_true argNm), Option.some.injEq,
+      simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq,
         Prod.mk.injEq] at hlArg
       obtain ⟨_, rfl⟩ := hlArg
       obtain ⟨_, rfl, hdig⟩ := blake3_hash_pack_digest_eval hb3 hstr hnat evHash evPack
@@ -5252,20 +5384,20 @@ end Blake3Instantiation
 
 /-! ## Section 6: Standard Axiom Fences -/
 
-/-- info: 'IxCC.AiurBackend.BoundSound.typed_backward_sound_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.typed_backward_sound_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms typed_backward_sound_bound
 
-/-- info: 'IxCC.AiurBackend.BoundSound.body_spec_of_front_fir_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms body_spec_of_front_fir_nat
 
-/-- info: 'IxCC.AiurBackend.BoundSound.blake3_pack_word_boundSound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.blake3_pack_word_boundSound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3_pack_word_boundSound_of_check
 
-/-- info: 'IxCC.AiurBackend.BoundSound.blake3_hash_words_boundSound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.BoundLink.blake3_hash_words_boundSound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3_hash_words_boundSound_of_check
 
-end IxCC.AiurBackend.BoundSound
+end IxCC.AiurBackend.BoundLink
