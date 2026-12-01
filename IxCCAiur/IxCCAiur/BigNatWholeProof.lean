@@ -16590,6 +16590,61 @@ private theorem evalExprN_load_ptr_data_b {world : World F} {dDepth : Nat}
   subst hload
   exact ⟨rfl, v, hρx, hnd0⟩
 
+omit [Field F] [DecidableEq F] in
+private theorem tRhsBigE_proj_obj_inv {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap}
+    {loaded : LoadedMap} {x : Var} {c : CtorKey} {i : Nat} {target : BigRep}
+    {st st' : BState} {res : Lower.Expr} {xOff? : Option (String × Nat)} {nx : String}
+    (hlook : vm.lookup x = some (nx, .base .obj))
+    (hrhs : tRhsBigE cx vm nz offs loaded (.proj x c i) target st = .ok ((res, xOff?), st')) :
+    (cx.base.P.known.natSucc = some c ∧ i = 0 ∧
+      ∃ (s5 : BState) (qn qbn : String) (tr : Lower.Expr),
+        s5.needKlimbsToObj = true ∧
+        isTrapExpr tr ∧
+        coerceBigE cx (.base .obj) target
+          (matchE (vE nx)
+            [(pN (.bind qn),
+              matchE (vE qn) [(.literal 0, tr), (.wildcard, natE (subE (vE qn) (litE 1)))]),
+             (pC "BN" [.bind qbn],
+              matchE (callE "KernelPrim::klimbs_is_zero" [vE qbn])
+                [(.literal 0, callE "klimbs_to_obj" [callE "KernelPrim::klimbs_dec" [vE qbn]]), (.wildcard, tr)]),
+             (.wildcard, tr)]) s5 = .ok (res, st') ∧
+        xOff? = none) ∨
+    ((cx.base.P.known.natSucc == some c && i == 0) = false ∧
+      ∃ (s1 : BState),
+        coerceBigE cx (.base .obj) target (Lower.projE ⟨cx.base.P⟩ nx c i) s1 = .ok (res, st') ∧
+        xOff? = none) := by
+  unfold tRhsBigE at hrhs
+  simp only [hlook] at hrhs
+  obtain ⟨_, s1, _, hrhs⟩ := bBind_step_inv hrhs
+  split at hrhs
+  · rename_i hsc
+    obtain ⟨_, s2, hm2, hrhs⟩ := bBind_step_inv hrhs
+    obtain ⟨qn, s3, hqn, hrhs⟩ := bBind_step_inv hrhs
+    obtain ⟨qbn, s4, hqbn, hrhs⟩ := bBind_step_inv hrhs
+    obtain ⟨tr, s5, htr, hrhs⟩ := bBind_step_inv hrhs
+    obtain ⟨e1, s6, hco, hrhs⟩ := bBind_step_inv hrhs
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
+    obtain ⟨htrp, htrLe⟩ := bTrapE_poly_isTrap htr (fun _ _ _ => rfl)
+      (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+    obtain ⟨rfl, rfl⟩ := bFreshLocal_poly hqn (fun _ => rfl)
+    obtain ⟨rfl, rfl⟩ := bFreshLocal_poly hqbn (fun _ => rfl)
+    have hs2 : s2.needKlimbsToObj = true := by
+      have aux : ∀ (fM : BLowerM Unit), fM s1 = .ok ((), s2) →
+          (∀ s, fM s = .ok ((), { s with
+            needBigNat := true, needKlimbsToObj := true,
+            base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
+          s2.needKlimbsToObj = true := fun fM hf hd => by
+        rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
+      exact aux _ hm2 (fun _ => rfl)
+    simp only [Bool.and_eq_true, beq_iff_eq] at hsc
+    exact Or.inl ⟨hsc.1, hsc.2, s5, _, _, tr, htrLe.flags.needKlimbsToObj hs2, htrp, hco, rfl⟩
+  · rename_i hsc
+    obtain ⟨e1, s2, hco, hrhs⟩ := bBind_step_inv hrhs
+    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
+    exact Or.inr ⟨Bool.eq_false_iff.mpr hsc, s1, hco, rfl⟩
+
 /-- Backward simulation of `BigNatLower.tRhsBigE` for non-call right-hand sides
 (`.arg`, `.ctor`, `.proj`, `.prim`), together with `ValOk` and the `OffsRel` witness for `xOff?`. -/
 theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
@@ -17135,6 +17190,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
   | proj x c i =>
     have hceEq : fast.ctorEntry? P c = ctorEntry? P c := by
       simpa [bigAllowedRhs, beq_iff_eq] using hallow
+    have hrhs0 := hrhs
     unfold tRhsBigE at hrhs
     cases hlook : vm.lookup x with
     | none => simp only [hlook] at hrhs; exact False.elim (except_err_elim hrhs rfl)
@@ -17514,33 +17570,12 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   exact ⟨vOut, hEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hEval, hbtvrOut, extOut,
                     fun _ _ ho => by cases ho⟩
         | obj =>
-          obtain ⟨_, s1, _, hrhs⟩ := bBind_step_inv hrhs
-          by_cases hsc : (cx.base.P.known.natSucc == some c && i == 0) = true
-          · simp only [hsc, ↓reduceIte] at hrhs
-            simp only [Bool.and_eq_true, beq_iff_eq] at hsc
-            obtain ⟨hns, rfl⟩ := hsc
-            dsimp only [cx] at hns
-            obtain ⟨⟨⟩, s2, hm2, hrhs⟩ := bBind_step_inv hrhs
-            obtain ⟨qn, s3, hqn, hrhs⟩ := bBind_step_inv hrhs
-            obtain ⟨qbn, s4, hqbn, hrhs⟩ := bBind_step_inv hrhs
-            obtain ⟨tr, s5, htr, hrhs⟩ := bBind_step_inv hrhs
-            obtain ⟨e1, s6, hco, hrhs⟩ := bBind_step_inv hrhs
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
-            obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
-            obtain ⟨htrp, htrLe⟩ := bTrapE_poly_isTrap htr (fun _ _ _ => rfl)
-              (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
-            obtain ⟨rfl, rfl⟩ := bFreshLocal_poly hqn (fun _ => rfl)
-            obtain ⟨rfl, rfl⟩ := bFreshLocal_poly hqbn (fun _ => rfl)
+          rcases tRhsBigE_proj_obj_inv hlook hrhs0 with
+            ⟨hns, rfl, s5, qn, qbn, tr, hs5, htrp, hco, rfl⟩ | ⟨hnotSucc, s1, hco, rfl⟩
+          · dsimp only [cx] at hns
             have hleCo := (coerceBigE_spec hco).1
-            have hneedK2O : ps.stFinal.needKlimbsToObj = true := by
-              have hs2 : s2.needKlimbsToObj = true := by
-                have aux : ∀ (fM : BLowerM Unit), fM s1 = .ok ((), s2) →
-                    (∀ s, fM s = .ok ((), { s with
-                      needBigNat := true, needKlimbsToObj := true,
-                      base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
-                    s2.needKlimbsToObj = true := fun fM hf hd => by rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
-                exact aux _ hm2 (fun _ => rfl)
-              exact hfl.needKlimbsToObj (hleCo.flags.needKlimbsToObj (htrLe.flags.needKlimbsToObj hs2))
+            have hneedK2O : ps.stFinal.needKlimbsToObj = true :=
+              hfl.needKlimbsToObj (hleCo.flags.needKlimbsToObj hs5)
             obtain ⟨v, hvEval, hbtvr, ext⟩ :=
               eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
                 (Q := fun v => Fir.evalRhs P ρ (.proj x c 0) = .ok v)
@@ -17551,14 +17586,15 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                   obtain ⟨hloc, _⟩ := evalExprN_var_inv evX
                   subst hm1
                   obtain ⟨vxFir, hρx, hbtvrX⟩ := henv.rel x nx (.base .obj) wx hlook hloc
-                  cases BTVR_obj_inv hbtvrX with
+                  have hvr := BTVR_obj_inv hbtvrX
+                  cases hvr with
                   | @nat n hn =>
                     simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
                       constructorName, Ty.subst, Ty.toCore, Instance.symbol, List.map_nil,
                       List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil,
                       bne_self_eq_false, Bool.or_self, Bool.false_eq_true, bind, Except.bind,
                       pure, Except.pure] at hsel
-                    simp [matchListWith, matchPatternWith] at hsel
+                    simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure] at hsel
                     obtain ⟨rfl, rfl⟩ := hsel
                     obtain ⟨vq, hm2, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB
                     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evQ
@@ -17596,7 +17632,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                       List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil, hBNN,
                       bne_self_eq_false, Bool.false_or, Bool.true_or, Bool.or_self, Bool.false_eq_true,
                       bind, Except.bind, pure, Except.pure] at hsel
-                    simp [matchListWith, matchPatternWith] at hsel
+                    simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure] at hsel
                     obtain ⟨rfl, rfl⟩ := hsel
                     obtain ⟨vz, hm2, evZ, hbr⟩ := evalExprN_match_lit_wild_inv evB
                     have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
@@ -17670,11 +17706,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 hTargetOfRhs
             exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, hbtvr, ext,
               fun _ _ ho => by cases ho⟩
-          · simp only [hsc, ↓reduceIte] at hrhs
-            have hnotSucc : (P.known.natSucc == some c && i == 0) = false := Bool.eq_false_iff.mpr hsc
-            obtain ⟨e1, s2, hco, hrhs⟩ := bBind_step_inv hrhs
-            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hrhs
-            obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hrhs
+          · dsimp only [cx] at hnotSucc
             obtain ⟨v, hvEval, hbtvr, ext⟩ :=
               eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
                 (Q := fun v => Fir.evalRhs P ρ (.proj x c i) = .ok v)
@@ -18506,7 +18538,7 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               matchPatternWith, constructorName, Ty.subst, Ty.toCore, Instance.symbol,
               List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons, List.length_nil,
               bne_self_eq_false, Bool.or_self, Bool.false_eq_true, bind, Except.bind, pure, Except.pure]
-            simp [matchListWith, matchPatternWith]
+            simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure]
           have hsel12 := selectArm_append_of_none_b hmissArms hselMid
           rcases selectArm_append_inv_b hsel with h12 | ⟨h12, _⟩
           · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
@@ -18566,7 +18598,7 @@ theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               Instance.symbol, List.map_nil, List.isEmpty_nil, ↓reduceIte, List.length_cons,
               List.length_nil, hBNN, bne_self_eq_false, Bool.false_or, Bool.true_or, Bool.or_self,
               Bool.false_eq_true, bind, Except.bind, pure, Except.pure]
-            simp [matchListWith, matchPatternWith]
+            simp [matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure]
           have hsel12 := selectArm_append_of_none_b hmissArms hselMid
           rcases selectArm_append_inv_b hsel with h12 | ⟨h12, _⟩
           · rw [hsel12, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h12
@@ -19629,7 +19661,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                           ∀ v, ValOk cert dummyEnc σ v → BCoerceTargetOk P cert feat pr v := by
                         intro idx σ pr hσ hpr v hv
                         rw [hgParamsEq, List.getElem?_map] at hσ
-                        simp only [paramBigReps, List.getElem?_map] at hpr
+                        rw [paramBigReps, List.getElem?_map] at hpr
                         cases hpGet : (gd.params.map Prod.fst)[idx]? with
                         | none => simp [hpGet] at hσ
                         | some p =>
@@ -20373,7 +20405,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                       ∀ v, ValOk cert dummyEnc σ v → BCoerceTargetOk P cert feat pr v := by
                     intro idx σ pr hσ hpr v hv
                     rw [hgParamsEq, List.getElem?_map] at hσ
-                    simp only [paramBigReps, List.getElem?_map] at hpr
+                    rw [paramBigReps, List.getElem?_map] at hpr
                     cases hpGet : (gd.params.map Prod.fst)[idx]? with
                     | none => simp [hpGet] at hσ
                     | some p =>
@@ -20963,8 +20995,7 @@ theorem typed_entry_backward_sound_big {P : Program} {cert : ShapeCert} {sched :
         obtain ⟨q, hq, hqEq⟩ := List.mem_map.mp (List.of_mem_zip hp).2
         rw [← hqEq]
         exact isBigCoreRep_varBigRep (hparamInfo q hq).1 (hparamInfo q hq).2) hmap).2
-    have hnotU32Fun : isPeepholeU32Name (funName f) = false := by
-      simp [isPeepholeU32Name, funName]
+    have hnotU32Fun : isPeepholeU32Name (funName f) = false := isPeepholeU32Name_funName_b f
     have hplain : isPlainExpr (qualifyExprF F (callE (funName f) argEs)) = true := by
       rw [Lower.isPlainExpr_qualifyExprF]
       exact isPlainExpr_of_isCleanNoU32 (by simp [callE, isCleanNoU32, hnotU32Fun, hcleanArgs])
