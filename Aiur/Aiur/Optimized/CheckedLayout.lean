@@ -133,4 +133,13 @@ theorem layOut_interface {config : Config} {source : ScopedChip F} {result : Lai
       cases same
       exact ⟨checked.name_eq, checked.inputTypes, checked.outputType⟩
 
+theorem layOut_checked {config : Config} {source : ScopedChip F} {result : LaidOutChip F}
+    (compiled : layOut config source = .ok result) :
+    ∃ cl : CheckedLayout source, cl.toLaidOutChip = result := by
+  unfold layOut at compiled
+  cases found : checkedLayOut config source with
+  | error error => simp [found, Except.map] at compiled
+  | ok checked =>
+      exact ⟨checked, by simpa [found, Except.map] using compiled⟩
+
 end Aiur.Optimized

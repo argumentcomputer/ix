@@ -4157,13 +4157,16 @@ def compileTypedPackageIO (l : TypedLinked)
     vectorizedSpecs := vecSpecs
   }
 
-/-- Certified whole-program compiler twin of `compileTypedPackageIO`: circuits come from
-`Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
-`Aiur.Trace.compileParallel_eq`), at one uniform `maxDegree` for every chip, in place of
-`Trace.compileAndReplayPar` and its per-chip degree budgets. With `maxDegree? = none`, every
-candidate of `DegreeBudget.candidateMaxDegrees logBlowup` is compiled and the one
-`DegreeBudget.betterReport` prefers is kept (matching `DegreeBudget.compileQuotientAware`).
-Grouping, plan export, and packaging match `compileTypedPackageIO`. -/
+/-- Certified compiler twin of `compileTypedPackageIO`:
+* With `maxDegree? = none`, runs the certified per-chip quotient-aware path
+  (`Aiur.Trace.compileAndReplayParTimedIO` with `perChipDegreeBudget := true`,
+  certified by `Aiur.Trace.compileAndReplayPar_valid` and
+  `Aiur.Trace.compileAndReplayParCertified` via `Aiur.Optimized.ArtifactValid`),
+  preserving per-chip degree budgets, zero column/quotient penalty, and full
+  `--auto-vectorize` support.
+* With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
+  via `Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
+  `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`). -/
 def compileTypedPackageCertifiedIO (l : TypedLinked)
     (sched : Schedule.CircuitSchedule := {})
     (kind : CompiledCert.ArtifactKind := .program)
@@ -4174,105 +4177,105 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
     (vectorize : VectorizeOptions := {}) : IO Compiled := do
-  let t0 ← IO.monoMsNow
-  let source := l.prepared.environment.source
-  let entries := l.prepared.entries
-  let specialized ← IO.ofExcept (Aiur.Generic.specialize source entries)
-  let inlined ← IO.ofExcept
-    (Aiur.Inlining.prepare specialized.program specialized.inlineNames entries)
-  let program := inlined.program
-  let t1 ← IO.monoMsNow
-  IO.println s!"certified: specialize+inline {t1 - t0}ms (functions {program.functions.length})"
-  let cands := match maxDegree? with
-    | some d => [d]
-    | none => Aiur.Optimized.DegreeBudget.candidateMaxDegrees logBlowup false
-  let mut best : Option (Aiur.Optimized.Artifact F ×
-      Aiur.Optimized.DegreeBudget.SystemBudgetReport) := none
-  for d in cands do
+  match maxDegree? with
+  | none =>
+    IO.println s!"certified: per-chip quotient-aware budgets \
+      (Aiur.Trace.compileAndReplayPar_valid, logBlowup={logBlowup})"
+    compileTypedPackageIO l sched kind args (degreeBudget := true) logBlowup
+      autoGroup autoGroupMaxMembers groupPlan? vectorize
+  | some d =>
+    let t0 ← IO.monoMsNow
+    let source := l.prepared.environment.source
+    let entries := l.prepared.entries
+    let specialized ← IO.ofExcept (Aiur.Generic.specialize source entries)
+    let inlined ← IO.ofExcept
+      (Aiur.Inlining.prepare specialized.program specialized.inlineNames entries)
+    let program := inlined.program
+    let t1 ← IO.monoMsNow
+    IO.println s!"certified: specialize+inline {t1 - t0}ms (functions {program.functions.length})"
     let config : Aiur.Optimized.Config := { sched.aiurConfig with maxDegree := d }
     let s0 ← IO.monoMsNow
-    match Aiur.Trace.compileParallel program entries config with
-    | .error e =>
-      IO.println s!"certified: maxDegree {d}: compile failed: {e} ({(← IO.monoMsNow) - s0}ms)"
-    | .ok artifact =>
-      let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis artifact.system d logBlowup
-      IO.println s!"certified: maxDegree {d}: {budgetLine artifact.system d logBlowup} \
-        ({(← IO.monoMsNow) - s0}ms)"
-      best := match best with
-        | some (a, b) =>
-          if Aiur.Optimized.DegreeBudget.betterReport rep b then some (artifact, rep)
-          else some (a, b)
-        | none => some (artifact, rep)
-  let some (artifact, _) := best
-    | throw (IO.userError "certified: no candidate degree compiled")
-  let chosenMaxDegree := artifact.config.maxDegree
-  let t2 ← IO.monoMsNow
-  let replayTasks ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
-    Aiur.Trace.replayFunction program artifact.config func (entries.contains func.name)
-  let replays ← replayTasks.mapM fun replay => do IO.ofExcept (← IO.wait replay)
-  let t3 ← IO.monoMsNow
-  IO.println s!"certified: chosen maxDegree {chosenMaxDegree}; replays {t3 - t2}ms"
-  let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined program inlined.valid.1)
-  let t3b ← IO.monoMsNow
-  IO.println s!"export-exec: {t3b - t3}ms"
-  let chips := artifact.system.chips.map fun c =>
-    (c.name, c.numVars, c.sends.length, c.memory.length)
-  let summary : Schedule.CircuitSummary :=
-    { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
-  IO.ofExcept (summary.checkBudget sched.budget)
-  let finalGroups ← match groupPlan? with
-    | some plan => pure (sanitizeGroupPlan artifact.entries chips plan)
-    | none => do
-      let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
-      let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
-        cs.foldl (fun acc' c => addToGroup acc' g c) acc
-      let (boundedGroups, pinnedSingles) :=
-        splitOversizedGroups chips mergedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
-      pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-      else boundedGroups)
-  let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
-  let t4 ← IO.monoMsNow
-  IO.println s!"physical: {t4 - t3b}ms (groups={finalGroups.length})"
-  let (execution, trace, vecSpecs) ←
-    if vectorize.isActive then
-      let autoCfg? :=
-        if vectorize.auto && vectorize.explicit.isEmpty then
-          some (vectorize.toConfig logBlowup)
-        else none
-      let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
-        program artifact physical execution finalGroups vectorize.explicit autoCfg?
-        (replays := some replays)
-      pure (ex, tr, specs)
-    else
-      let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-        program artifact physical execution finalGroups (some replays)
-      pure (ex, tr, [])
-  let t5 ← IO.monoMsNow
-  let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
-  let bytes ← IO.ofExcept (match kind with
-    | .program => Aiur.Artifact.package execution modulus ZMod.val (some trace)
-    | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
-  let programBytes ← IO.ofExcept progTask.get
-  let t6 ← IO.monoMsNow
-  let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-  let digest := Ixon.Address.blake3Pure bytes
-  let programDigest := progDigestTask.get
-  let t7 ← IO.monoMsNow
-  IO.println s!"compile-pkg (certified): specializeInline={t1 - t0}ms, compileCandidates={t2 - t1}ms, \
-    replays={t3 - t2}ms, exportExec={t3b - t3}ms, physical={t4 - t3b}ms, exportPlan={t5 - t4}ms, \
-    package={t6 - t5}ms, blake3={t7 - t6}ms"
-  return {
-    chips, kind, bytes
-    digest
-    programBytes
-    programDigest
-    artifactFormatVersion := Aiur.Artifact.formatVersion
-    chosenMaxDegree
-    groupCount := finalGroups.length
-    vectorizedCount := vecSpecs.length
-    vectorizedSpecs := vecSpecs
-  }
+    let artifact ← match Aiur.Trace.compileParallel program entries config with
+      | .error e =>
+        throw (IO.userError s!"certified: maxDegree {d}: compile failed: {e} ({(← IO.monoMsNow) - s0}ms)")
+      | .ok artifact =>
+        IO.println s!"certified: maxDegree {d}: {budgetLine artifact.system d logBlowup} \
+          ({(← IO.monoMsNow) - s0}ms)"
+        pure artifact
+    let chosenMaxDegree := artifact.config.maxDegree
+    let t2 ← IO.monoMsNow
+    let replayTasks ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
+      Aiur.Trace.replayFunction program artifact.config func (entries.contains func.name)
+    let replays ← replayTasks.mapM fun replay => do IO.ofExcept (← IO.wait replay)
+    let t3 ← IO.monoMsNow
+    IO.println s!"certified: chosen maxDegree {chosenMaxDegree}; replays {t3 - t2}ms"
+    let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined program inlined.valid.1)
+    let t3b ← IO.monoMsNow
+    IO.println s!"export-exec: {t3b - t3}ms"
+    let chips := artifact.system.chips.map fun c =>
+      (c.name, c.numVars, c.sends.length, c.memory.length)
+    let summary : Schedule.CircuitSummary :=
+      { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
+    IO.ofExcept (summary.checkBudget sched.budget)
+    let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
+    let finalGroups ← match groupPlan? with
+      | some plan =>
+        pure (sanitizeGroupPlan artifact.entries chips plan
+          (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
+          (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+          (maxMemberConstraintDeg := maxPlanDeg))
+      | none => do
+        let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
+        let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+          cs.foldl (fun acc' c => addToGroup acc' g c) acc
+        let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+          (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+        pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+          (maxMemberConstraintDeg := maxPlanDeg)
+        else boundedGroups)
+    let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
+    let t4 ← IO.monoMsNow
+    IO.println s!"physical: {t4 - t3b}ms (groups={finalGroups.length})"
+    let (execution, trace, vecSpecs) ←
+      if vectorize.isActive then
+        let autoCfg? :=
+          if vectorize.auto && vectorize.explicit.isEmpty then
+            some (vectorize.toConfig logBlowup)
+          else none
+        let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
+          program artifact physical execution finalGroups vectorize.explicit autoCfg?
+          (replays := some replays)
+        pure (ex, tr, specs)
+      else
+        let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
+          program artifact physical execution finalGroups (some replays)
+        pure (ex, tr, [])
+    let t5 ← IO.monoMsNow
+    let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
+    let bytes ← IO.ofExcept (match kind with
+      | .program => Aiur.Artifact.package execution modulus ZMod.val (some trace)
+      | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
+    let programBytes ← IO.ofExcept progTask.get
+    let t6 ← IO.monoMsNow
+    let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
+    let digest := Ixon.Address.blake3Pure bytes
+    let programDigest := progDigestTask.get
+    let t7 ← IO.monoMsNow
+    IO.println s!"compile-pkg (certified): specializeInline={t1 - t0}ms, compileUniform={t2 - t1}ms, \
+      replays={t3 - t2}ms, exportExec={t3b - t3}ms, physical={t4 - t3b}ms, exportPlan={t5 - t4}ms, \
+      package={t6 - t5}ms, blake3={t7 - t6}ms"
+    return {
+      chips, kind, bytes
+      digest
+      programBytes
+      programDigest
+      artifactFormatVersion := Aiur.Artifact.formatVersion
+      chosenMaxDegree
+      groupCount := finalGroups.length
+      vectorizedCount := vecSpecs.length
+      vectorizedSpecs := vecSpecs
+    }
 
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip
 `DegreeBudget.layOutQuotientAware`), check budget, optionally auto-group or apply an

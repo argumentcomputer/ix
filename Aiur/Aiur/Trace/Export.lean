@@ -730,19 +730,143 @@ decreasing_by
   all_goals simp_wf
   all_goals first | omega | have h := List.sizeOf_lt_of_mem ‹_ ∈ _›; first | omega | cases ‹_ × _›; simp_all only [Prod.mk.sizeOf_spec]; omega
 
+private def scatterTasks {β : Type} (out : Array (Option β)) :
+    List (Nat × Task (Except String β)) → Except String (Array (Option β))
+  | [] => .ok out
+  | (i, t) :: rest => do
+      let v ← t.get
+      scatterTasks (out.setIfInBounds i (some v)) rest
+
 private def parMapMLpt {α β : Type} (weight : α → Nat) (xs : List α)
     (f : α → Except String β) : Except String (List β) := do
-  let indexed := xs.zipIdx.toArray
-  let order := indexed.qsort fun a b => weight a.1 > weight b.1
-  let tasks := order.map fun (x, i) =>
-    (i, Task.spawn (prio := .default) fun _ => f x)
-  let mut out : Array (Option β) := Array.replicate indexed.size none
-  for (i, t) in tasks do
-    let v ← t.get
-    out := out.set! i (some v)
+  let xsArr := xs.toArray
+  let weights := xsArr.map weight
+  let orderIdx := (Array.range xsArr.size).qsort fun i j => weights[i]! > weights[j]!
+  let tasks := orderIdx.toList.filterMap fun i =>
+    xsArr[i]?.map fun x => (i, Task.spawn (prio := .default) fun _ => f x)
+  let out ← scatterTasks (Array.replicate xsArr.size none) tasks
   out.toList.mapM fun
     | some v => .ok v
     | none => .error "internal LPT task ordering error"
+
+private theorem scatterTasks_spec {α β : Type} {xsArr : Array α} {f : α → Except String β}
+    {tasks : List (Nat × Task (Except String β))} {out res : Array (Option β)}
+    (hrun : scatterTasks out tasks = .ok res)
+    (htasks : ∀ p ∈ tasks, ∃ x, xsArr[p.1]? = some x ∧ p.2.get = f x)
+    (hsz : out.size = xsArr.size)
+    (hinv : ∀ (j : Nat) v, out[j]? = some (some v) → ∃ x, xsArr[j]? = some x ∧ f x = .ok v) :
+    res.size = xsArr.size ∧
+      (∀ (j : Nat) v, res[j]? = some (some v) → ∃ x, xsArr[j]? = some x ∧ f x = .ok v) := by
+  induction tasks generalizing out with
+  | nil =>
+      cases hrun
+      exact ⟨hsz, hinv⟩
+  | cons p rest ih =>
+      rcases p with ⟨i, t⟩
+      unfold scatterTasks at hrun
+      obtain ⟨v, hv, hrest⟩ := except_bind_ok.mp hrun
+      have hp := htasks (i, t) (List.mem_cons.mpr (Or.inl rfl))
+      rcases hp with ⟨x, hx, hget⟩
+      have hfx : f x = .ok v := hget.symm.trans hv
+      refine ih hrest (fun q hq => htasks q (List.mem_cons.mpr (Or.inr hq)))
+        (by rw [Array.size_setIfInBounds]; exact hsz) ?_
+      intro j w hjw
+      by_cases hij : i = j
+      · subst hij
+        rw [Array.getElem?_setIfInBounds_self] at hjw
+        split at hjw
+        · cases hjw
+          exact ⟨x, hx, hfx⟩
+        · cases hjw
+      · rw [Array.getElem?_setIfInBounds_ne hij] at hjw
+        exact hinv j w hjw
+
+private theorem forall₂_of_mapM_ok' {ε α β : Type} {f : α → Except ε β}
+    {xs : List α} {ys : List β} (mapped : xs.mapM f = .ok ys) :
+    List.Forall₂ (fun x y => f x = .ok y) xs ys := by
+  induction xs generalizing ys with
+  | nil => simp only [List.mapM_nil] at mapped; cases mapped; exact .nil
+  | cons x xs ih =>
+      cases hx : f x with
+      | error error => simp [hx] at mapped; cases mapped
+      | ok y =>
+          cases hxs : xs.mapM f with
+          | error error => simp [hx, hxs] at mapped; cases mapped
+          | ok rest =>
+              simp [hx, hxs] at mapped
+              cases mapped
+              exact .cons hx (ih hxs)
+
+private theorem eq_map_some_of_mapM_extract {β : Type} {err : String}
+    {opts : List (Option β)} {ys : List β}
+    (h : opts.mapM (fun | some v => Except.ok v | none => Except.error err) = Except.ok ys) :
+    opts = ys.map some := by
+  have hfor := forall₂_of_mapM_ok' h
+  clear h
+  induction hfor with
+  | nil => rfl
+  | @cons o y os ys ho _ ih =>
+      cases o with
+      | none => cases ho
+      | some v =>
+          cases ho
+          simp [ih]
+
+private theorem forall₂_of_getElem?_spec {α β : Type} {R : α → β → Prop}
+    {xs : List α} {ys : List β}
+    (hlen : xs.length = ys.length)
+    (hget : ∀ (j : Nat) x y, xs[j]? = some x → ys[j]? = some y → R x y) :
+    List.Forall₂ R xs ys := by
+  induction xs generalizing ys with
+  | nil =>
+      cases ys with
+      | nil => exact .nil
+      | cons _ _ => simp at hlen
+  | cons x xs ih =>
+      cases ys with
+      | nil => simp at hlen
+      | cons y ys =>
+          refine .cons (hget 0 x y (by simp) (by simp)) (ih (by simpa using hlen) ?_)
+          intro j a b ha hb
+          exact hget (j + 1) a b (by simpa using ha) (by simpa using hb)
+
+private theorem parMapMLpt_spec {α β : Type} {weight : α → Nat} {xs : List α}
+    {f : α → Except String β} {ys : List β}
+    (h : parMapMLpt weight xs f = .ok ys) :
+    List.Forall₂ (fun x y => f x = .ok y) xs ys := by
+  unfold parMapMLpt at h
+  dsimp only at h
+  obtain ⟨out, hscat, hmap⟩ := except_bind_ok.mp h
+  have hinit : ∀ (j : Nat) v, (Array.replicate xs.toArray.size (none : Option β))[j]? = some (some v) →
+      ∃ x, xs.toArray[j]? = some x ∧ f x = .ok v := by
+    intro j v hj
+    rw [Array.getElem?_replicate] at hj
+    split at hj <;> cases hj
+  obtain ⟨hsz, hout⟩ := scatterTasks_spec (xsArr := xs.toArray) (f := f) hscat (by
+    intro p hp
+    obtain ⟨i, _, hi⟩ := List.mem_filterMap.mp hp
+    cases hx : xs.toArray[i]? with
+    | none => simp [hx] at hi
+    | some x =>
+        simp only [hx, Option.map_some, Option.some.injEq] at hi
+        subst hi
+        exact ⟨x, hx, rfl⟩) (by simp only [Array.size_replicate]) hinit
+  have hopts : out.toList = ys.map some := eq_map_some_of_mapM_extract hmap
+  have hlen : xs.length = ys.length := by
+    have h1 : out.toList.length = ys.length := by rw [hopts, List.length_map]
+    have h2 : out.toList.length = out.size := by simp only [Array.length_toList]
+    have h3 : xs.toArray.size = xs.length := by simp only [List.size_toArray]
+    omega
+  apply forall₂_of_getElem?_spec hlen
+  intro j x y hx hy
+  have hjOut : out[j]? = some (some y) := by
+    rw [← Array.getElem?_toList, hopts, List.getElem?_map, hy]
+    rfl
+  obtain ⟨x', hx', hfx'⟩ := hout j y hjOut
+  rw [List.getElem?_toArray] at hx'
+  have hxeq : x' = x := Option.some.inj (hx'.symm.trans hx)
+  subst hxeq
+  exact hfx'
 
 /-- Result of `compileAndReplayPar`, carrying the already-proved `typecheck`
 certificate so downstream execution bytecode compilation skips re-checking. -/
@@ -767,12 +891,46 @@ private def layoutAndReplayFromSrc [Field F] [DecidableEq F]
     let replay : Replay F := ⟨src, laid.degreeState, laid.layout, laid.chip, laid.columns⟩
     pure (laid.toCheckedLayout.toLaidOutChip, replay, config.maxDegree)
 
+private theorem layoutAndReplayFromSrc_checked [Field F] [DecidableEq F]
+    {config : Config} {perChipDegreeBudget : Bool} {logBlowup extDegree : Nat} {isZk : Bool}
+    {src : Compiler.Result F} {laidOut : LaidOutChip F} {replay : Replay F} {deg : Nat}
+    (h : layoutAndReplayFromSrc config perChipDegreeBudget logBlowup extDegree isZk src =
+      .ok (laidOut, replay, deg)) :
+    ∃ cl : CheckedLayout src.chip, cl.toLaidOutChip = laidOut := by
+  unfold layoutAndReplayFromSrc at h
+  split at h
+  · obtain ⟨⟨_, laid, _⟩, _, hret⟩ := except_bind_ok.mp h
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (except_pure_ok.mp hret)
+    exact ⟨laid.toCheckedLayout, rfl⟩
+  · obtain ⟨pre, _, rest₁⟩ := except_bind_ok.mp h
+    obtain ⟨laid, _, hret⟩ := except_bind_ok.mp rest₁
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (except_pure_ok.mp hret)
+    exact ⟨laid.toCheckedLayout, rfl⟩
+
 private def layoutAndReplayOne [Field F] [DecidableEq F]
-    (ctx : Optimized.Compiler.Ctx F) (entries : List String) (config : Config)
+    (ctx : Optimized.Compiler.Ctx F) (entries : List String)
+    (compileCfg config : Config)
     (perChipDegreeBudget : Bool) (logBlowup extDegree : Nat) (isZk : Bool)
     (func : Function F) : Except String (LaidOutChip F × Replay F × Nat) := do
-  let src ← Compiler.functionFast ctx config func (entries.contains func.name)
+  let src ← Compiler.functionFast ctx compileCfg func (entries.contains func.name)
   layoutAndReplayFromSrc config perChipDegreeBudget logBlowup extDegree isZk src
+
+private theorem layoutAndReplayOne_valid [Field F] [DecidableEq F]
+    {program : Program F} (htc : typecheck program = .ok ())
+    {entries : List String} {compileCfg config : Config} {maxDeg : Nat}
+    (hlo : 3 ≤ compileCfg.maxDegree) (hhi : compileCfg.maxDegree ≤ maxDeg)
+    {perChipDegreeBudget : Bool} {logBlowup extDegree : Nat} {isZk : Bool}
+    {func : Function F} (hmem : func ∈ program.functions)
+    {laidOut : LaidOutChip F} {replay : Replay F} {deg : Nat}
+    (h : layoutAndReplayOne (Optimized.Compiler.Ctx.ofProgram program) entries
+      compileCfg config perChipDegreeBudget logBlowup extDegree isZk func =
+      .ok (laidOut, replay, deg)) :
+    FunctionValid program entries maxDeg func laidOut := by
+  unfold layoutAndReplayOne at h
+  obtain ⟨src, hsrc, hlay⟩ := except_bind_ok.mp h
+  have hfn := Compiler.functionFast_chip_eq htc hmem hsrc
+  obtain ⟨cl, hcl⟩ := layoutAndReplayFromSrc_checked hlay
+  exact ⟨compileCfg, src.chip, cl, hlo, hhi, hfn, hcl⟩
 
 private def finishCompiledPar [Field F] [DecidableEq F]
     (program : Program F) (htc : typecheck program = .ok ()) (entries : List String)
@@ -804,23 +962,75 @@ private def finishCompiledPar [Field F] [DecidableEq F]
     return { program, typechecked := htc, artifact, replays, maxChosenDegree := maxChosenDeg }
   else throw "optimized degree bound failed"
 
-/-- Single-pass parallel compilation + population replay, with optional per-chip
-quotient-aware degree budgeting (`DegreeBudget.layOutQuotientAware`).
-Runs `Trace.Compiler.function` once per function (LPT-ordered by AST weight),
-lays out each chip via either fixed `config` or per-chip
-`DegreeBudget.layOutQuotientAware`, and constructs both the certified
-`Optimized.Artifact F` and the matching `Replay F` list in one parallel pass. -/
-def compileAndReplayPar [Field F] [DecidableEq F]
-    (source : Generic.Source F) (entries : List String)
+private theorem finishCompiledPar_spec [Field F] [DecidableEq F]
+    {program : Program F} {htc : typecheck program = .ok ()} {entries : List String}
+    {config : Config} {perChipDegreeBudget : Bool}
+    {pairs : List (LaidOutChip F × Replay F × Nat)} {cp : CompiledPar F}
+    (h : finishCompiledPar program htc entries config perChipDegreeBudget pairs = .ok cp) :
+    cp.program = program ∧
+    cp.artifact.entries = entries ∧
+    cp.artifact.layouts = pairs.map (·.1) ∧
+    cp.artifact.config.maxDegree =
+      (if perChipDegreeBudget then pairs.foldl (fun acc p => max acc p.2.2) 3 else config.maxDegree) ∧
+    cp.artifact.unmerged =
+      ⟨cp.artifact.layouts.map (·.chip), program.enums, program.tables, program.maps⟩ := by
+  unfold finishCompiledPar at h
+  dsimp only at h
+  obtain ⟨result, _, rest₁⟩ := except_bind_ok.mp h
+  obtain ⟨⟨⟩, _, finished⟩ := except_bind_ok.mp rest₁
+  by_cases hall : result.system.chips.all (fun chip => decide
+      (chip.stats.maxConstraintDegree ≤
+         (if perChipDegreeBudget then pairs.foldl (fun acc p => max acc p.2.2) 3 else config.maxDegree) ∧
+       chip.stats.maxLookupDegree ≤ 2 ∧
+       chip.maxLookupGuardDegree ≤ 1)) = true
+  · rw [dif_pos hall] at finished
+    obtain rfl := except_pure_ok.mp finished
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · rw [dif_neg hall] at finished
+    cases finished
+
+private theorem forIn_yield_ok' {ε α : Type} {f : α → PUnit → Except ε (ForInStep PUnit)} :
+    ∀ {items : List α}, forIn items PUnit.unit f = .ok PUnit.unit →
+      (∀ x s, f x PUnit.unit = .ok s → s = .yield PUnit.unit) →
+      ∀ x ∈ items, ∃ s, f x PUnit.unit = .ok s
+  | [], _, _, x, hx => by simp at hx
+  | y :: ys, h, yields, x, hx => by
+      rw [List.forIn_cons] at h
+      cases hy : f y PUnit.unit with
+      | error e => simp [hy, bind, Except.bind] at h
+      | ok s =>
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact ⟨s, hy⟩
+          · obtain rfl := yields y s hy
+            simp only [hy, bind, Except.bind] at h
+            exact forIn_yield_ok' h yields x hx
+
+private theorem le_foldl_max {α : Type} (g : α → Nat) :
+    ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => max acc (g x)) init
+  | [], init => Nat.le_refl init
+  | x :: xs, init => Nat.le_trans (Nat.le_max_left init (g x)) (le_foldl_max g xs (max init (g x)))
+
+private theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop}
+    {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys)
+    (himp : ∀ x y, x ∈ xs → R x y → S x y) : List.Forall₂ S xs ys := by
+  induction h with
+  | nil => exact .nil
+  | @cons x y xs ys hxy _ ih =>
+      exact .cons (himp x y (List.mem_cons.mpr (Or.inl rfl)) hxy)
+        (ih fun a b ha hab => himp a b (List.mem_cons.mpr (Or.inr ha)) hab)
+
+/-- Single-pass parallel compilation + population replay of an already-inlined,
+already-typechecked `Program F`, with optional per-chip quotient-aware degree
+budgeting (`DegreeBudget.layOutQuotientAwareWithReplay`). Certified by
+`compileAndReplayParProgram_valid`. -/
+def compileAndReplayParProgram [Field F] [DecidableEq F]
+    (program : Program F) (htc : typecheck program = .ok ()) (entries : List String)
     (config : Config := {})
     (perChipDegreeBudget : Bool := false)
     (logBlowup : Nat := 2)
     (extDegree : Nat := DegreeBudget.v6ExtDegree)
     (isZk : Bool := false) :
     Except String (CompiledPar F) := do
-  let specialized ← Generic.specialize source entries
-  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1 specialized.inlineNames entries
-  let program := inlined.program
   let effectiveMaxDeg :=
     if perChipDegreeBudget then DegreeBudget.effectiveMaxDegree logBlowup isZk
     else config.maxDegree
@@ -832,9 +1042,148 @@ def compileAndReplayPar [Field F] [DecidableEq F]
   for declaration in program.enums do
     let _ ← (Circuit.checkEnumTags F declaration).mapError reprStr
   let ctx := Optimized.Compiler.Ctx.ofProgram program
+  let compileCfg : Config :=
+    if perChipDegreeBudget then { config with maxDegree := 3 } else config
   let pairs ← parMapMLpt (fun f => exprWeight f.body) program.functions
-    (layoutAndReplayOne ctx entries config perChipDegreeBudget logBlowup extDegree isZk)
-  finishCompiledPar program inlined.valid.1 entries config perChipDegreeBudget pairs
+    (layoutAndReplayOne ctx entries compileCfg config perChipDegreeBudget logBlowup extDegree isZk)
+  finishCompiledPar program htc entries config perChipDegreeBudget pairs
+
+/-- Every artifact produced by `compileAndReplayParProgram` satisfies
+`ArtifactValid` (with either uniform `config` or per-chip quotient-aware degree
+budgets), enabling direct composition with Formal Aiur's end-to-end soundness
+and completeness theorems without losing per-chip degree budgets. -/
+theorem compileAndReplayParProgram_valid [Field F] [DecidableEq F]
+    {program : Program F} {htc : typecheck program = .ok ()} {entries : List String}
+    {config : Config} {perChipDegreeBudget : Bool}
+    {logBlowup extDegree : Nat} {isZk : Bool} {cp : CompiledPar F}
+    (h : compileAndReplayParProgram program htc entries config perChipDegreeBudget
+      logBlowup extDegree isZk = .ok cp) :
+    cp.program = program ∧ ArtifactValid program entries cp.artifact := by
+  unfold compileAndReplayParProgram at h
+  dsimp only at h
+  generalize heff :
+      (if perChipDegreeBudget then DegreeBudget.effectiveMaxDegree logBlowup isZk
+       else config.maxDegree) = effDeg at h
+  split at h
+  · simp [bind, Except.bind] at h
+  · rename_i heffDeg
+    simp only [pure_bind] at h
+    obtain ⟨⟨⟩, entryLoop, rest₁⟩ := except_bind_ok.mp h
+    have hentries : ∀ name ∈ entries, (program.findFunction? name).isSome = true := by
+      intro name entry
+      obtain ⟨_, step⟩ := forIn_yield_ok' entryLoop (by
+        intro x s hs
+        split at hs
+        · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hs
+        · cases e : Except.mapError reprStr (checkEntry program x) <;>
+            simp [e, bind, Except.bind, pure, Except.pure] at hs
+          exact hs.symm) name entry
+      cases found : program.findFunction? name with
+      | some _ => rfl
+      | none => simp [found, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at step
+    obtain ⟨⟨⟩, tagsLoop, rest₂⟩ := except_bind_ok.mp rest₁
+    have htags : program.enums.tagsValid F = true := by
+      apply (Declarations.tagsValid_spec program.enums).mpr
+      have each := forIn_ok (items := program.enums)
+        (action := fun declaration => (Circuit.checkEnumTags F declaration).mapError reprStr) (by
+          have combined := congrArg (fun result : Except String PUnit => result >>= fun _ =>
+            (pure () : Except String Unit)) tagsLoop
+          simpa only [bind, Except.bind, pure, Except.pure] using combined)
+      intro declaration member
+      have accepted := each declaration member
+      cases found : Circuit.checkEnumTags F declaration with
+      | error error => simp [found, Except.mapError] at accepted
+      | ok unit =>
+          unfold Circuit.checkEnumTags at found
+          split at found
+          · assumption
+          · cases found
+    obtain ⟨pairs, hpairs, hfin⟩ := except_bind_ok.mp rest₂
+    obtain ⟨hprog, hentriesEq, hlayoutsEq, hmaxDegEq, hunmerged⟩ := finishCompiledPar_spec hfin
+    have hfor := parMapMLpt_spec hpairs
+    have hdegBounds :
+        3 ≤ (if perChipDegreeBudget then { config with maxDegree := 3 } else config).maxDegree ∧
+        (if perChipDegreeBudget then { config with maxDegree := 3 } else config).maxDegree ≤
+          cp.artifact.config.maxDegree := by
+      by_cases hpc : perChipDegreeBudget = true
+      · simp only [hpc, ↓reduceIte] at hmaxDegEq ⊢
+        rw [hmaxDegEq]
+        exact ⟨Nat.le_refl 3, le_foldl_max (fun p => p.2.2) pairs 3⟩
+      · have hpf : perChipDegreeBudget = false := Bool.eq_false_iff.mpr hpc
+        simp only [hpf, Bool.false_eq_true, ↓reduceIte] at heff hmaxDegEq ⊢
+        rw [hmaxDegEq]
+        exact ⟨by omega, Nat.le_refl _⟩
+    refine ⟨hprog, ⟨htc, htags, hentriesEq, hentries, ?_, hunmerged⟩⟩
+    rw [hlayoutsEq]
+    apply List.forall₂_map_right_iff.mpr
+    exact forall₂_imp_mem hfor fun func p hmem hp => by
+      rcases p with ⟨laidOut, _, _⟩
+      exact layoutAndReplayOne_valid htc hdegBounds.1 hdegBounds.2 hmem hp
+
+/-- Single-pass parallel compilation + population replay, with optional per-chip
+quotient-aware degree budgeting (`DegreeBudget.layOutQuotientAwareWithReplay`).
+Runs `Trace.Compiler.functionFast` once per function (LPT-ordered by AST weight),
+lays out each chip via either fixed `config` or per-chip
+`DegreeBudget.layOutQuotientAwareWithReplay`, and constructs both the certified
+`Optimized.Artifact F` and the matching `Replay F` list in one parallel pass. -/
+def compileAndReplayPar [Field F] [DecidableEq F]
+    (source : Generic.Source F) (entries : List String)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := false)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    Except String (CompiledPar F) := do
+  let specialized ← Generic.specialize source entries
+  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1 specialized.inlineNames entries
+  compileAndReplayParProgram inlined.program inlined.valid.1 entries config
+    perChipDegreeBudget logBlowup extDegree isZk
+
+/-- **Certified per-chip degree-budget compilation**: whenever `compileAndReplayPar`
+succeeds (with either uniform `config` or per-chip quotient-aware budgets), it
+produces a certified `GenericArtifact` whose inlined program and artifact match
+`cp` and satisfy `ArtifactValid`. -/
+theorem compileAndReplayPar_valid [Field F] [DecidableEq F]
+    {source : Generic.Source F} {entries : List String} {config : Config}
+    {perChipDegreeBudget : Bool} {logBlowup extDegree : Nat} {isZk : Bool}
+    {cp : CompiledPar F}
+    (h : compileAndReplayPar source entries config perChipDegreeBudget
+      logBlowup extDegree isZk = .ok cp) :
+    ∃ (specialized : Generic.Specialized source entries)
+      (compiled : GenericArtifact specialized),
+      compiled.inlined.program = cp.program ∧
+      compiled.artifact = cp.artifact ∧
+      ArtifactValid compiled.inlined.program entries cp.artifact := by
+  unfold compileAndReplayPar at h
+  obtain ⟨specialized, _, rest₁⟩ := except_bind_ok.mp h
+  obtain ⟨inlined, _, hprog⟩ := except_bind_ok.mp rest₁
+  obtain ⟨hprogEq, hvalid⟩ := compileAndReplayParProgram_valid hprog
+  exact ⟨specialized, ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩,
+    hprogEq.symm, rfl, hvalid⟩
+
+/-- Computable certified per-chip compilation returning a full `ModulesArtifact prepared`
+(backed by `compileAndReplayParProgram_valid`, ready for
+`Modules.Prepared.depth_grouped_activated_heap_sound`) together with the matching
+`Replay` list and `maxChosenDegree`. -/
+def compileAndReplayParCertified [Field F] [DecidableEq F]
+    {prog : Modules.Program F} (prepared : Modules.Prepared prog)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := true)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    Except String (ModulesArtifact prepared × List (Except String (Replay F)) × Nat) := do
+  let specialized ← Generic.specialize prepared.environment.source prepared.entries
+  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1
+    specialized.inlineNames prepared.entries
+  match hcp : compileAndReplayParProgram inlined.program inlined.valid.1 prepared.entries
+      config perChipDegreeBudget logBlowup extDegree isZk with
+  | .error err => throw err
+  | .ok cp =>
+      let hvalid := (compileAndReplayParProgram_valid hcp).2
+      let ga : GenericArtifact specialized :=
+        ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
+      return (⟨specialized, ga⟩, cp.replays, cp.maxChosenDegree)
 
 /-- Timed IO wrapper around `compileAndReplayPar` reporting exact per-stage
 milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
@@ -865,6 +1214,8 @@ def compileAndReplayParTimedIO [Field F] [DecidableEq F]
   for declaration in program.enums do
     let _ ← IO.ofExcept ((Circuit.checkEnumTags F declaration).mapError reprStr)
   let ctx := Optimized.Compiler.Ctx.ofProgram program
+  let compileCfg : Config :=
+    if perChipDegreeBudget then { config with maxDegree := 3 } else config
   let indexed := program.functions.zipIdx.toArray
   let order := indexed.qsort fun a b => exprWeight a.1.body > exprWeight b.1.body
   let mut tasks : Array (Nat × String × Task (Except IO.Error (LaidOutChip F × Replay F × Nat × Nat))) :=
@@ -872,7 +1223,7 @@ def compileAndReplayParTimedIO [Field F] [DecidableEq F]
   for (func, i) in order do
     let t ← IO.asTask (prio := .default) do
       let s0 ← IO.monoMsNow
-      let src ← IO.ofExcept (Compiler.functionFast ctx config func (entries.contains func.name))
+      let src ← IO.ofExcept (Compiler.functionFast ctx compileCfg func (entries.contains func.name))
       let s1 ← IO.monoMsNow
       let res ← IO.ofExcept (layoutAndReplayFromSrc config perChipDegreeBudget
         logBlowup extDegree isZk src)

@@ -80,11 +80,10 @@ theorem GenericArtifact.heap_sound_cells {prepared : Generic.Specialized source 
     ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
       Represents (rom.decode prepared.program.enums) heap value result ∧
       HeapInROM (rom.decode prepared.program.enums) heap ∧ ∀ v ∈ args, v.pointerFree = true := by
-  have stages := compile_stages compiled.compiled
   have original :=
-    (compiled.artifact.dedup_derives_iff (by simpa only [stages.2.2.1] using selected)).mpr derived
+    (compiled.artifact.dedup_derives_iff (by simpa only [compiled.valid.entries_eq] using selected)).mpr derived
   obtain ⟨value, heap, evaluated, related, cells, free⟩ :=
-    (compile_semanticModel compiled.compiled).heap_sound_cells valid
+    compiled.valid.semanticModel.heap_sound_cells valid
       (compiled.inlined.valid.2.2 name selected).2 original arguments decoded
   exact ⟨value, heap, (compiled.native_entry_iff selected).mpr evaluated, related, cells, free⟩
 
@@ -116,7 +115,7 @@ theorem Prepared.native_heap_sound_observed {source : Generic.Source F} {entries
         ((Erasure.typedROM compiled.system rom).decode specialized.program.enums) calls := by
   obtain ⟨value, heap, evaluated, related, cells, free⟩ :=
     compiled.heap_sound_cells entry (rom.toWireROM_valid valid _ _)
-      ((prepared.derives_iff (by simpa only [(compile_stages compiled.compiled).2.2.1] using entry)
+      ((prepared.derives_iff (by simpa only [compiled.valid.entries_eq] using entry)
         signed).mpr derived) arguments decoded
   obtain ⟨calls, observed⟩ := evaluated.observe
   exact ⟨value, heap, calls, observed, related,

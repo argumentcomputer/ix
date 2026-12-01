@@ -3307,9 +3307,9 @@ def compiled (s : FlatAssertSpec F)
   inlined := s.inlined hSym hNodup
   artifact := s.artifact
   config := minimalConfig
-  compiled := by
+  valid := by
     rw [s.inlined_program_eq hSym hNodup]
-    exact s.compile_eq hNodup
+    exact compile_valid (s.compile_eq hNodup)
 
 def prepared (s : FlatAssertSpec F)
     (hSym : Generic.Instance.ofSymbol s.fnName = .ok ⟨s.fnName, []⟩)

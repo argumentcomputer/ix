@@ -359,8 +359,8 @@ theorem structural_static_of_compiled {source : Generic.Source F} {entries : Lis
     Bridge.Shaped.check (Depth.system cfg prepared.system) chips idOf root bound = true ∧
       (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () := by
   have entry' : name ∈ compiled.artifact.entries := by
-    rw [(compile_stages compiled.compiled).2.2.1]; exact entry
-  have entryChip := compile_entry_chip compiled.compiled entry
+    rw [compiled.valid.entries_eq]; exact entry
+  have entryChip := compiled.valid.entry_chip entry
   exact ⟨Shaped.check_of (structural_shaped_of_compiled_on prepared certified sub entry' signed
       rooted outside entryPlain entryChip idOf bound chanIds chanBound),
     structural_context_of_compiled prepared certified rooted entryPlain entryChip⟩
@@ -394,7 +394,7 @@ theorem structural_exportedIds_ids {source : Generic.Source F} {entries : List S
         compiled.artifact.deduplication.2.2.2.1
       rw [prepared_mapClaims, unmerged] at member
       have hmem := claim_channel member
-      rw [(compile_stages compiled.compiled).2.2.2.2.2] at hmem
+      rw [compiled.valid.unmerged] at hmem
       obtain ⟨m, hm, e⟩ := List.mem_map.mp hmem
       obtain ⟨x, hx, ex⟩ := List.mem_map.mp (maps m hm)
       rw [← e, names, ← ex]
