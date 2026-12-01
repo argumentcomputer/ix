@@ -19461,8 +19461,6 @@ private theorem buildPtrEqWraps_mem_inv {P : Program} {cert : ShapeCert}
                 | _ => simp [hra, hrb] at hsome
               | _ => simp [hra] at hsome
 
-/-- Operational soundness of `TypedLower.ptrEqWrapperBody` under `BTVR` and `BigNatLower`'s
-`buildPtrEqWraps`, with optional Fir clock bound `oB`. -/
 /-- Per-wrapper clock budget for `eval_bigPtrEqWrapperBody_sound`. -/
 def bigPtrEqWrapBudget (P : Program) (cert : ShapeCert) (w : PtrEqWrapSpec)
     (oB : Option Nat) : Prop :=
@@ -19475,6 +19473,8 @@ def bigPtrEqWrapBudget (P : Program) (cert : ShapeCert) (w : PtrEqWrapSpec)
       ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
         ci.key = w.trueCtor
 
+/-- Operational soundness of `TypedLower.ptrEqWrapperBody` under `BTVR` and `BigNatLower`'s
+`buildPtrEqWraps`, with optional Fir clock bound `oB`. -/
 theorem eval_bigPtrEqWrapperBody_sound
     (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {plan : BigNatPlan} {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat}
