@@ -34,7 +34,9 @@ use aiur::{
 };
 use ix_common::address::Address;
 use ixon::{
-  constant::{BinderNode, Constant, ConstantInfo, DefKind, Inductive, MutConst},
+  constant::{
+    BinderNode, Constant, ConstantInfo, DefKind, Inductive, MutConst, Recursor,
+  },
   expr::Expr,
   lazy::LazyConstant,
   role_table::{Evidence, Role, RoleTable},
@@ -1876,6 +1878,66 @@ fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
     .is_some_and(|c| matches!(c.info, ConstantInfo::IPrj(_)))
 }
 
+/// Extract the major inductive block address targeted by a standalone recursor
+/// `r` (mirroring `ClaimVerify.wRecMajorIndAddr?` + `IPrj.block`).
+fn rec_major_block_of_rec(
+  env: &ixon::Env,
+  constant: &Constant,
+  r: &Recursor,
+) -> Option<Address> {
+  let major_idx = r
+    .params
+    .checked_add(r.motives)?
+    .checked_add(r.minors)?
+    .checked_add(r.indices)?;
+  let mut cur = unwrap_share(&constant.sharing, r.typ.as_ref());
+  for _ in 0..major_idx {
+    let Expr::All(_, body) = cur else {
+      return None;
+    };
+    cur = unwrap_share(&constant.sharing, body.as_ref());
+  }
+  let Expr::All(dom, _) = cur else {
+    return None;
+  };
+  let mut head = unwrap_share(&constant.sharing, dom.as_ref());
+  for _ in 0..128 {
+    let Expr::App(f, _) = head else {
+      break;
+    };
+    head = unwrap_share(&constant.sharing, f.as_ref());
+  }
+  let Expr::Ref(idx, _) = head else {
+    return None;
+  };
+  let iprj_addr =
+    usize::try_from(*idx).ok().and_then(|i| constant.refs.get(i))?;
+  let iprj_c = env.consts.get(iprj_addr)?.value().get().ok()?;
+  match &iprj_c.info {
+    ConstantInfo::IPrj(ip) => Some(ip.block.clone()),
+    _ => None,
+  }
+}
+
+/// For a standalone `Recr` or pure-recursor `Muts` block, return its major
+/// inductive block address (if any), mirroring `ClaimVerify`'s `D2′`
+/// promotion of the major block so `IxCK` kernel-checks the recursor.
+fn rec_major_block(env: &ixon::Env, addr: &Address) -> Option<Address> {
+  let constant = env.consts.get(addr)?.value().get().ok()?;
+  match &constant.info {
+    ConstantInfo::Recr(r) => rec_major_block_of_rec(env, &constant, r),
+    ConstantInfo::Muts(ms)
+      if !ms.is_empty() && ms.iter().all(|m| matches!(m, MutConst::Recr(_))) =>
+    {
+      ms.iter().find_map(|m| match m {
+        MutConst::Recr(r) => rec_major_block_of_rec(env, &constant, r),
+        _ => None,
+      })
+    },
+    _ => None,
+  }
+}
+
 struct ClosureMeta {
   owner_block: Option<Address>,
   refs: Vec<Address>,
@@ -2139,6 +2201,25 @@ pub fn close_compiled_demanded(
         }
       }
       if is_full_root || is_ev_root || is_model {
+        if (is_full_root || is_model)
+          && meta.is_recr_or_has_recr
+          && let Some(major_blk) = rec_major_block(env, &addr)
+          && const_exists(env, &major_blk)
+        {
+          let blk_raw = *major_blk.as_bytes();
+          let target_set = if env.models.deps.contains_key(&major_blk) {
+            &mut model_roots
+          } else {
+            &mut full_ref_roots
+          };
+          promote(
+            blk_raw,
+            target_set,
+            &mut expanded,
+            &mut needed,
+            &mut queue,
+          );
+        }
         for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
             push_needed(imp_raw, &mut needed, &mut queue);
@@ -3642,5 +3723,109 @@ mod tests {
     assert!(!FastDemandMode::Disabled.enabled_for_executor(true));
     assert!(FastDemandMode::Force.enabled_for_executor(false));
     assert!(FastDemandMode::Force.enabled_for_executor(true));
+  }
+
+  #[test]
+  fn owned_standalone_recr_promotes_major_block_deps() {
+    use ixon::constant::{Axiom, Constructor, InductiveProj};
+    use std::sync::Arc;
+
+    let env = ixon::Env::default();
+    let dep_addr = Address::hash(b"ctor_field_dep");
+    let blk_addr = Address::hash(b"major_ind_block");
+    let iprj_addr = Address::hash(b"major_ind_iprj");
+    let rec_addr = Address::hash(b"owned_standalone_rec");
+
+    env.store_const(
+      dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      blk_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 1,
+            field_modes: ixon::FieldModes::Inherited,
+            typ: Arc::new(Expr::All(
+              Arc::new(Expr::Ref(0, vec![])),
+              Arc::new(Expr::Rec(0, vec![])),
+            )),
+          }],
+        })]),
+        vec![],
+        vec![dep_addr.clone()],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
+      ),
+    );
+    env.store_const(
+      iprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: blk_addr.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    // Standalone recursor: `∀ (motive : I → Prop) (h : ...) (t : I), motive t`
+    let i_ref = Arc::new(Expr::Ref(0, vec![]));
+    let motive = Arc::new(Expr::All(Arc::clone(&i_ref), Arc::new(Expr::Sort(0))));
+    let rec_typ = Arc::new(Expr::All(
+      motive,
+      Arc::new(Expr::All(
+        i_ref,
+        Arc::new(Expr::App(Arc::new(Expr::Var(1)), Arc::new(Expr::Var(0)))),
+      )),
+    ));
+    env.store_const(
+      rec_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Recr(Recursor {
+          k: false,
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          motives: 1,
+          minors: 0,
+          typ: rec_typ,
+          rules: vec![],
+        }),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    let needed = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[rec_addr],
+      &HashSet::new(),
+    );
+    assert!(needed.contains(iprj_addr.as_bytes()));
+    assert!(needed.contains(blk_addr.as_bytes()));
+    assert!(
+      needed.contains(dep_addr.as_bytes()),
+      "major inductive block's constructor dep must be retained when its standalone recursor is owned"
+    );
   }
 }
