@@ -2844,7 +2844,7 @@ end ReaderSoundness
 #print axioms paramsEntry_backward_bounded
 
 /-- info: 'IxCC.AiurBackend.ParamsEntry.paramsEntry_backward_bounded_noPtrEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms paramsEntry_backward_bounded_noPtrEq
 
 /-- info: 'IxCC.AiurBackend.ParamsEntry.paramsEntry_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -2852,7 +2852,7 @@ end ReaderSoundness
 #print axioms paramsEntry_backward
 
 /-- info: 'IxCC.AiurBackend.ParamsEntry.paramsEntry_backward_firChain_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #print axioms paramsEntry_backward_firChain_bounded
 
 end IxCC.AiurBackend.ParamsEntry
