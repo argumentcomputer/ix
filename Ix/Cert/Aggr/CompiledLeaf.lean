@@ -1460,9 +1460,8 @@ theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : Shard
             rw [hidx] at hsome
             cases hsome
             exact Nat.le_refl 2
-      · have hlen : ((List.range sys.circuits.size).filterMap _).length ≤ sys.circuits.size :=
-          Nat.le_trans (length_filterMap_le _ _) (by rw [List.length_range])
-        exact Nat.mul_le_mul_left 2 hlen
+      · refine Nat.mul_le_mul_left 2 (Nat.le_trans (length_filterMap_le _ _) ?_)
+        rw [List.length_range]
     · omega
 
 /-- **Static-to-Dynamic Tensor-Cap Discharge (`shardTensorChallengeCapOk_of_staticTensorCap`):**
