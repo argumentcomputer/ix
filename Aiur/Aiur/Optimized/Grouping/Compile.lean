@@ -632,7 +632,7 @@ def candidate (name : String) (id : String → Except String Nat)
   | none =>
       let maxRawDeg := sources.foldl (fun acc c =>
         c.constraints.foldl (fun d p =>
-          if p.degree ≤ 3 then max d p.degree else max d p.simplify.degree) acc) 0
+          if p.degree ≤ 3 then max d p.degree else max d (Polynomial.simplify p).degree) acc) 0
       if maxRawDeg > 3 then
         if maxRawDeg ≤ 5 && maxDegree ≥ 5 then
           candidateWithCap name id sources optimizeLookups compactRaw 5
