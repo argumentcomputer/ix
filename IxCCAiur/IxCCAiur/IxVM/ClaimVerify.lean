@@ -1957,7 +1957,7 @@ def constTrieLookup (t : ConstTrie) (k : DigestWords) : Option LoadedConst :=
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => constTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => constTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => constBucketLookup k es
 
 def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
@@ -1978,7 +1978,7 @@ def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -2001,7 +2001,7 @@ def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
 def constTrieInsert (t : ConstTrie) (k : DigestWords) (v : LoadedConst) : ConstTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Collision bucket for `RecsTrie` (`indProjAddr ↦ List LoadedConst`). -/
 inductive RecsBucket where
@@ -2054,7 +2054,7 @@ def recsTrieLookup (t : RecsTrie) (k : DigestWords) : List LoadedConst :=
     match digestWordsEq ek k with
     | true => ev
     | false => []
-  | .branch .. => recsTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => recsTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => recsBucketLookup k es
 
 def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
@@ -2075,7 +2075,7 @@ def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek (lc :: ev)
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -2098,7 +2098,7 @@ def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
 def recsTrieCons (t : RecsTrie) (k : DigestWords) (lc : LoadedConst) : RecsTrie :=
   match t with
   | .empty => .leaf k [lc]
-  | .leaf .. | .branch .. | .bucket .. => recsTrieConsAux k lc (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => recsTrieConsAux k lc (splitRadix6Fast k.w0) 6 0 t
 
 /-- Accumulated loaded environment (pure radix tries, zero `Std.HashMap`, zero $O(N^2)$ scans). -/
 structure LoadedEnv where
