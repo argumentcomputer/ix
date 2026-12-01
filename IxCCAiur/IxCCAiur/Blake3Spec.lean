@@ -2303,7 +2303,7 @@ theorem eval_u8_xor_check_right {a : UInt8} {vb r : SourceValue F} {h h' : Heap 
   subst hae
   refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
   have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
-    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
   simp only [bv, hx, toNat_ofNat_lt hb']
 
 include hc lib in
@@ -2324,7 +2324,7 @@ theorem eval_u8_xor_split4_check_right {a : UInt8} {vb r : SourceValue F} {h h' 
   subst hae
   refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
   have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
-    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
   simp only [bv, hx, toNat_ofNat_lt hb']
 
 include hc lib in
@@ -2345,7 +2345,7 @@ theorem eval_u8_xor_split7_check_right {a : UInt8} {vb r : SourceValue F} {h h' 
   subst hae
   refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
   have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
-    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
   simp only [bv, hx, toNat_ofNat_lt hb']
 
 include lib in
@@ -2851,20 +2851,20 @@ private theorem evalExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : St
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlraw evtr
       obtain ⟨ri, _, hres, rfl⟩ := eval_u8_xor_check_right hc lib cal
       exact ⟨ri, hres, rfl⟩
-    obtain ⟨vx0, vr0, _, ev0, k2⟩ := evalExpr_let_tuple2_inv k1
-    obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp; rfl) (by simp; rfl) (proj_w4_0 _ _ _ _) ev0
+    obtain ⟨vx0, vr0, _, evx0, k2⟩ := evalExpr_let_tuple2_inv k1
+    obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_0 _ _ _ _) evx0
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
     obtain ⟨rfl, rfl⟩ := he0
-    obtain ⟨vx1, vr1, _, ev1, k3⟩ := evalExpr_let_tuple2_inv k2
-    obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp; rfl) (by simp; rfl) (proj_w4_1 _ _ _ _) ev1
+    obtain ⟨vx1, vr1, _, evx1, k3⟩ := evalExpr_let_tuple2_inv k2
+    obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_1 _ _ _ _) evx1
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
     obtain ⟨rfl, rfl⟩ := he1
-    obtain ⟨vx2, vr2, _, ev2, k4⟩ := evalExpr_let_tuple2_inv k3
-    obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp; rfl) (by simp; rfl) (proj_w4_2 _ _ _ _) ev2
+    obtain ⟨vx2, vr2, _, evx2, k4⟩ := evalExpr_let_tuple2_inv k3
+    obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_2 _ _ _ _) evx2
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
     obtain ⟨rfl, rfl⟩ := he2
-    obtain ⟨vx3, vr3, _, ev3, k5⟩ := evalExpr_let_tuple2_inv k4
-    obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp; rfl) (by simp; rfl) (proj_w4_3 _ _ _ _) ev3
+    obtain ⟨vx3, vr3, _, evx3, k5⟩ := evalExpr_let_tuple2_inv k4
+    obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_3 _ _ _ _) evx3
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he3
     obtain ⟨rfl, rfl⟩ := he3
     obtain ⟨vres, _, evRes, k6⟩ := evalExpr_let_bind_inv k5
@@ -2902,14 +2902,14 @@ private theorem evalExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : St
     obtain ⟨vp1, vp2, _, evp1, evp2, opMul2⟩ := evalExpr_binary_inv evl
     obtain ⟨vc1, vc2, _, evc1, evc2, opMul1⟩ := evalExpr_binary_inv evp1
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc1
-    obtain ⟨vc3, v1, _, evc3, ev1, opSub1⟩ := evalExpr_binary_inv evc2
+    obtain ⟨vc3, v1, _, evc3, evLit1, opSub1⟩ := evalExpr_binary_inv evc2
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc3
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev1
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit1
     obtain rfl := binop_sub opSub1
     obtain rfl := binop_mul opMul1
-    obtain ⟨vc4, v2, _, evc4, ev2, opSub2⟩ := evalExpr_binary_inv evp2
+    obtain ⟨vc4, v2, _, evc4, evLit2, opSub2⟩ := evalExpr_binary_inv evp2
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc4
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev2
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit2
     obtain rfl := binop_sub opSub2
     obtain rfl := binop_mul opMul2
     obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evr
@@ -2924,8 +2924,8 @@ private theorem evalExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : St
       omega
     obtain ⟨vo1, vo2, _, evo1, evo2, rfl⟩ := evalExpr_tuple2_inv k8
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evo1
-    refine ⟨r0, r1, r2, r3, _, vo2, hresEq, ?_, by simp; rfl, by simp; rfl, by simp; rfl,
-      by simp; rfl, evo2⟩
+    refine ⟨r0, r1, r2, r3, _, vo2, hresEq, ?_, by simp <;> rfl, by simp <;> rfl,
+      by simp <;> rfl, by simp <;> rfl, evo2⟩
     have hw4 : w4 (F := F) r0 r1 r2 r3 = wv (a + b + c) := by
       rw [← wv_wordOfBytes, hresEq]
     exact congrArg (fun x => Value.tuple [x, vo2]) hw4
@@ -3007,20 +3007,20 @@ theorem eval_u32_add_xor_rotr12 {c d b : UInt32} {r : SourceValue F} {h h' : Hea
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlraw evtr
     obtain ⟨ri, _, hres, rfl⟩ := eval_u8_xor_split4_check_right hc lib cal
     exact ⟨ri, hres, rfl⟩
-  obtain ⟨vp0, vr0, _, ev0, k2⟩ := evalExpr_let_tuple2_inv k1
-  obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp; rfl) (by simp; rfl) (proj_w4_0 _ _ _ _) ev0
+  obtain ⟨vp0, vr0, _, evp0, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_0 _ _ _ _) evp0
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
   obtain ⟨rfl, rfl⟩ := he0
-  obtain ⟨vp1, vr1, _, ev1, k3⟩ := evalExpr_let_tuple2_inv k2
-  obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp; rfl) (by simp; rfl) (proj_w4_1 _ _ _ _) ev1
+  obtain ⟨vp1, vr1, _, evp1, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_1 _ _ _ _) evp1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
   obtain ⟨rfl, rfl⟩ := he1
-  obtain ⟨vp2, vr2, _, ev2, k4⟩ := evalExpr_let_tuple2_inv k3
-  obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp; rfl) (by simp; rfl) (proj_w4_2 _ _ _ _) ev2
+  obtain ⟨vp2, vr2, _, evp2, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_2 _ _ _ _) evp2
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
   obtain ⟨rfl, rfl⟩ := he2
-  obtain ⟨vp3, vr3, _, ev3, k5⟩ := evalExpr_let_tuple2_inv k4
-  obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp; rfl) (by simp; rfl) (proj_w4_3 _ _ _ _) ev3
+  obtain ⟨vp3, vr3, _, evp3, k5⟩ := evalExpr_let_tuple2_inv k4
+  obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_3 _ _ _ _) evp3
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he3
   obtain ⟨rfl, rfl⟩ := he3
   obtain ⟨vres, _, evRes, k6⟩ := evalExpr_let_bind_inv k5
@@ -3052,9 +3052,9 @@ theorem eval_u32_add_xor_rotr12 {c d b : UInt32} {r : SourceValue F} {h h' : Hea
   obtain ⟨vl, vr, _, evl, evr, heq, _⟩ := evalExpr_assertEq_inv evAss
   obtain ⟨vc1, vc2, _, evc1, evc2, opMul⟩ := evalExpr_binary_inv evl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc1
-  obtain ⟨vc3, v1, _, evc3, ev1, opSub1⟩ := evalExpr_binary_inv evc2
+  obtain ⟨vc3, v1, _, evc3, evLit1, opSub1⟩ := evalExpr_binary_inv evc2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc3
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev1
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit1
   obtain rfl := binop_sub opSub1
   obtain rfl := binop_mul opMul
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evr
@@ -3132,20 +3132,20 @@ theorem eval_u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlraw evtr
     obtain ⟨ri, _, hres, rfl⟩ := eval_u8_xor_split7_check_right hc lib cal
     exact ⟨ri, hres, rfl⟩
-  obtain ⟨vp0, vr0, _, ev0, k2⟩ := evalExpr_let_tuple2_inv k1
-  obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp; rfl) (by simp; rfl) (proj_w4_0 _ _ _ _) ev0
+  obtain ⟨vp0, vr0, _, evp0, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_0 _ _ _ _) evp0
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
   obtain ⟨rfl, rfl⟩ := he0
-  obtain ⟨vp1, vr1, _, ev1, k3⟩ := evalExpr_let_tuple2_inv k2
-  obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp; rfl) (by simp; rfl) (proj_w4_1 _ _ _ _) ev1
+  obtain ⟨vp1, vr1, _, evp1, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_1 _ _ _ _) evp1
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
   obtain ⟨rfl, rfl⟩ := he1
-  obtain ⟨vp2, vr2, _, ev2, k4⟩ := evalExpr_let_tuple2_inv k3
-  obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp; rfl) (by simp; rfl) (proj_w4_2 _ _ _ _) ev2
+  obtain ⟨vp2, vr2, _, evp2, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_2 _ _ _ _) evp2
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
   obtain ⟨rfl, rfl⟩ := he2
-  obtain ⟨vp3, vr3, _, ev3, k5⟩ := evalExpr_let_tuple2_inv k4
-  obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp; rfl) (by simp; rfl) (proj_w4_3 _ _ _ _) ev3
+  obtain ⟨vp3, vr3, _, evp3, k5⟩ := evalExpr_let_tuple2_inv k4
+  obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp <;> rfl) (by simp <;> rfl) (proj_w4_3 _ _ _ _) evp3
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he3
   obtain ⟨rfl, rfl⟩ := he3
   obtain ⟨vres, _, evRes, k6⟩ := evalExpr_let_bind_inv k5
@@ -3177,9 +3177,9 @@ theorem eval_u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap
   obtain ⟨vl, vr, _, evl, evr, heq, _⟩ := evalExpr_assertEq_inv evAss
   obtain ⟨vc1, vc2, _, evc1, evc2, opMul⟩ := evalExpr_binary_inv evl
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc1
-  obtain ⟨vc3, v1, _, evc3, ev1, opSub1⟩ := evalExpr_binary_inv evc2
+  obtain ⟨vc3, v1, _, evc3, evLit1, opSub1⟩ := evalExpr_binary_inv evc2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc3
-  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev1
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit1
   obtain rfl := binop_sub opSub1
   obtain rfl := binop_mul opMul
   obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evr
@@ -3858,13 +3858,13 @@ theorem eval_permute_state {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' :
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evst
       by_cases hlt : i < 16
       · simp only [hlt, ↓reduceDIte]
-        exact ⟨(Except.ok.inj ((proj_stateV_lo s m i hlt).symm.trans pr)).symm, rfl⟩
+        exact ⟨(Except.ok.inj ((proj_stateV_lo s m i hlt).symm.trans pr)).symm, trivial⟩
       · have hi2 : i - 16 < 16 := by have := hi32 i hi; omega
         have hproj : projectValue (stateV s m : SourceValue F) i = .ok (wv m[i - 16]) := by
           have h16 : 16 + (i - 16) = i := by omega
           simpa only [h16] using proj_stateV_hi s m (i - 16) hi2
         simp only [hlt, ↓reduceDIte, hi2]
-        exact ⟨(Except.ok.inj (hproj.symm.trans pr)).symm, rfl⟩) body
+        exact ⟨(Except.ok.inj (hproj.symm.trans pr)).symm, trivial⟩) body
   exact ⟨rfl, rfl⟩
 
 private theorem output_ne_s7 (n : Nat) (hn : n < 8) : (s!"output{n}" == "s7") = false := by
