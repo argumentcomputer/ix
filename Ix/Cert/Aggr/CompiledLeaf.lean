@@ -1316,7 +1316,6 @@ theorem fri_maxWidth_shardPcsShape_le (sys : StarkSystem) (p : ShardProof) :
       obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
       exact (hbound ci).2.2.1
     · obtain ⟨ci, _, hsome⟩ := List.mem_filterMap.mp hmIn
-      dsimp only at hsome
       split at hsome
       · cases hsome
       · cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
@@ -1403,7 +1402,6 @@ private theorem sum_numPoints_map_le {α : Type} (f : α → Fri.MatrixShape) (k
     obtain ⟨a, _, rfl⟩ := List.mem_map.mp hm
     exact h a
   · rw [List.length_map]
-    exact Nat.le_refl _
 
 /-- Static opening-count bound: for every shard proof `p` with `p.active.size ≤ sys.circuits.size`,
 `Fri.maxOpeningsPerHeight sys.params.logBlowup (shardPcsShape sys p)` is bounded above by
@@ -1447,11 +1445,10 @@ theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : Shard
           (Nat.add_le_add
             (Nat.le_trans (sum_numPoints_map_le _ 1 _ fun ⟨_, _⟩ => Nat.le_refl 1)
               (Nat.mul_le_mul_left 1 hactLen))
-            (Nat.add_le_add ?_ (Nat.le_refl 0))))) ?_
+            (Nat.add_le_add (b := 2 * sys.circuits.size) ?_ (Nat.le_refl 0))))) ?_
     · refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
       · intro m hm
         obtain ⟨ci, _, hsome⟩ := List.mem_filterMap.mp hm
-        dsimp only at hsome
         split at hsome
         · cases hsome
         · cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
@@ -1999,11 +1996,11 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.sampleCompiledLeafCircuit_invariants' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.sampleCompiledLeafCircuit_invariants' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.sampleCompiledLeafCircuit_invariants
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok
 
