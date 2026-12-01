@@ -705,4 +705,55 @@ theorem negControl_bls12381_torsion_rejected (P : bls12381G1.Point) (z τ : BLS1
   ⟨bls12381_torsionPoint_not_inPrimeSubgroup,
    (Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_pairingCheck_rejects_torsion P z τ).1⟩
 
+/-- **Negative Control 6 (Curve-Parameterized Policy Substitution & BLS12-381 Header Tampering):**
+1. Altering `glKeyDigest` or `anchors` in a well-formed `PackedPolicy` (for either BN254 208 B
+   or BLS12-381 272 B) strictly changes its `IXAUKG01` encoding.
+2. `validateFinalNarrowConfigBLS` rejects anchor width `≠ 192` (e.g. BN254's 128 B) and
+   BLS12-381 header width `≠ 23` (e.g. BN254's 21 words). -/
+theorem negControl_policy_curve_and_bls_header_tampering
+    {curve : OuterPairingCurve} {p₁ p₂ : PackedPolicy}
+    (hp₁ : p₁.WellFormedFor curve) (hp₂ : p₂.WellFormedFor curve)
+    (cfg : _root_.MultiStark.Final.Configuration) (headers : List NarrowClaimHeader) :
+    (p₁.glKeyDigest ≠ p₂.glKeyDigest → p₁.encode ≠ p₂.encode) ∧
+    (p₁.anchors ≠ p₂.anchors → p₁.encode ≠ p₂.encode) ∧
+    (cfg.anchors.length ≠ 192 → validateFinalNarrowConfigBLS cfg headers ≠ .ok ()) ∧
+    ((headers.map (·.values)).sum ≠ 23 → validateFinalNarrowConfigBLS cfg headers ≠ .ok ()) :=
+  ⟨fun hne henc =>
+    hne (congrArg PackedPolicy.glKeyDigest (PackedPolicy.encode_injective_for hp₁ hp₂ henc)),
+   fun hne henc =>
+    hne (congrArg PackedPolicy.anchors (PackedPolicy.encode_injective_for hp₁ hp₂ henc)),
+   (validateFinalNarrowConfigBLS_rejects_wrong_widths cfg headers).1,
+   (validateFinalNarrowConfigBLS_rejects_wrong_widths cfg headers).2⟩
+
+/-- **Negative Control 7 (Authenticated Root Claim Bytes Strictly Bind `rootStmt`):**
+1. Replacing `rootClaimsBytes` with bytes that do not bind `rootStmt` under `claimsBindStmt`
+   cannot satisfy `RootAggrCertified`.
+2. Whenever `claimsBindStmt` is functional in its statement argument, any two
+   `RootAggrCertified` witnesses sharing `rootClaimsBytes` certify the exact same `rootStmt`. -/
+theorem negControl_root_claims_bytes_bind_stmt
+    (rootKeyPin : Vector UInt8 32) (rootKeyBytes rootClaimsBytes : List UInt8)
+    {sem : _root_.Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address K
+      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    (claimsBindStmt : List UInt8 →
+      _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
+    {rootStmt₁ rootStmt₂ : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
+      Address K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
+    (t₁ : AcceptedAggrTree sem batchClaim rootStmt₁)
+    (t₂ : AcceptedAggrTree sem batchClaim rootStmt₂)
+    (nodeProbs₁ nodeProbs₂ : List ℝ) (ε₁ ε₂ : ℝ) :
+    (¬ claimsBindStmt rootClaimsBytes rootStmt₁ →
+      ¬ RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
+          rootStmt₁ t₁ nodeProbs₁ ε₁) ∧
+    ((∀ bs s₁ s₂, claimsBindStmt bs s₁ → claimsBindStmt bs s₂ → s₁ = s₂) →
+      RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
+        rootStmt₁ t₁ nodeProbs₁ ε₁ →
+      RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
+        rootStmt₂ t₂ nodeProbs₂ ε₂ →
+      rootStmt₁ = rootStmt₂) :=
+  ⟨fun hnot hcert => hnot hcert.claims_bind_stmt,
+   fun hfun h₁ h₂ => hfun rootClaimsBytes rootStmt₁ rootStmt₂ h₁.claims_bind_stmt h₂.claims_bind_stmt⟩
+
 end Ix.Cert.AiurCompression

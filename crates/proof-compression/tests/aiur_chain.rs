@@ -10,7 +10,7 @@ use ix_proof_compression::{
     kzg::VerifyingKey,
     kzg_advice as wire,
   },
-  pipeline::SetupConfig,
+  kzg::setup::SetupConfig,
 };
 use multi_stark::{
   batch::ShardInput,

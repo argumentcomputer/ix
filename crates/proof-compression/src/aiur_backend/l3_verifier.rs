@@ -30,13 +30,11 @@
 use super::{
   AiurCurve, compress_gl::WrapPolicy, pairing::final_program, plonk::native,
 };
-use crate::{
-  kzg::{
-    Curve, CurveScalar, KzgCurve,
-    curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
-    srs::filecoin::filecoin_anchors,
-  },
-  pipeline::{SetupClass, ignition_parameters},
+use crate::kzg::{
+  Curve, CurveScalar, KzgCurve,
+  curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
+  setup::SetupClass,
+  srs::{filecoin::filecoin_anchors, ignition::ignition_parameters},
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use serde::{Deserialize, Serialize};
@@ -443,7 +441,7 @@ pub fn ceremony_anchors(
 ) -> Result<Vec<u8>, String> {
   match (setup, curve) {
     (SetupClass::Ignition, Curve::Bn254) => {
-      let params = ignition_parameters().map_err(|e| e.to_string())?;
+      let params = ignition_parameters();
       Ok(Bn254Curve::encode_plonk_anchors(
         &params.g1[0],
         &params.g2,
@@ -532,18 +530,18 @@ impl L3VerifierPins {
     )?;
     if !allow_development {
       let expected_root_vk = parse_hex_32(
-        crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
-        "compiled-in ROOT_VK_BLAKE3",
+        crate::statement::RELEASE_ROOT_VK_BLAKE3,
+        "compiled-in RELEASE_ROOT_VK_BLAKE3",
       )?;
       if self.root_vk_blake3 != expected_root_vk {
         return Err(format!(
           "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {}; pass --dev-srs only for custom/dev bundles",
           encode_hex(&self.root_vk_blake3),
-          crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
+          crate::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
       }
       if self.root_statement_prefix
-        != crate::pipeline::verifying_keys::STATEMENT_PREFIX
+        != crate::statement::RELEASE_STATEMENT_PREFIX
       {
         return Err(
           "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix; pass --dev-srs only for custom/dev bundles"
@@ -904,7 +902,7 @@ mod tests {
     }
   }
 
-  /// Release-0.5 `STATEMENT_PREFIX` from `pipeline/verifying_keys.rs`.
+  /// The statement prefix of the release-0.5 aggregation backend.
   const RELEASE_05_PREFIX: [u64; 10] = [
     1, 0, 2736370005, 1983549104, 896032380, 1564468090, 1137178757,
     4223943773, 1723211272, 3024343524,
@@ -1116,7 +1114,7 @@ mod tests {
   fn pins_and_bundle_enforce_trust_policy_and_ceremony_anchors() {
     let dev_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-pins-policy");
     let dev_fixture = fx::NativeL3Fixture::<Bn254Curve>::new(&dev_srs);
-    let ignition_params = ignition_parameters().unwrap();
+    let ignition_params = ignition_parameters();
     let ignition_anchors =
       ceremony_anchors(SetupClass::Ignition, Curve::Bn254).unwrap();
     assert_eq!(ignition_anchors.len(), Bn254Curve::PLONK_ANCHOR_BYTES);
@@ -1134,15 +1132,15 @@ mod tests {
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
 
     let release_root_vk = parse_hex_32(
-      crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
-      "compiled-in ROOT_VK_BLAKE3",
+      crate::statement::RELEASE_ROOT_VK_BLAKE3,
+      "compiled-in RELEASE_ROOT_VK_BLAKE3",
     )
     .unwrap();
     let pins = L3VerifierPins {
       curve: Curve::Bn254,
       setup: SetupClass::Ignition,
       root_vk_blake3: release_root_vk,
-      root_statement_prefix: crate::pipeline::verifying_keys::STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: sample_wrap_policy(0x22),
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk.clone(),
@@ -1374,7 +1372,7 @@ mod tests {
   ) {
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
     let root_vk =
-      parse_hex_32(crate::pipeline::verifying_keys::ROOT_VK_BLAKE3, "root_vk")
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
         .unwrap();
     let rogue_root_vk =
       parse_hex_32(fx::ROGUE_ROOT_KEY_HEX, "rogue_root_vk").unwrap();
@@ -1393,7 +1391,7 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix: crate::pipeline::verifying_keys::STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: wrap_policy.clone(),
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),

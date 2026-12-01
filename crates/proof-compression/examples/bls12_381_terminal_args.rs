@@ -208,7 +208,7 @@ fn main() {
   payload.extend_from_slice(&root);
   payload.extend_from_slice(&key);
   payload.extend_from_slice(
-    &u32::try_from(stage).expect("stage fits u32").to_le_bytes(),
+    &u32::try_from(stage).expect("stage index fits in u32").to_le_bytes(),
   );
   g1_bytes(&a, &mut payload);
   g1_bytes(&b, &mut payload);

@@ -155,11 +155,6 @@ impl<C: KzgCurve> KzgConfig<C> {
     self
   }
 
-  #[cfg(not(feature = "cuda"))]
-  pub(crate) fn stream_lookups(&self) -> bool {
-    self.stream_lookups
-  }
-
   /// Whether lookup messages can be rebuilt from committed stage-one traces.
   pub const fn uses_streaming_lookups(&self) -> bool {
     self.stream_lookups
@@ -190,46 +185,6 @@ impl<C: KzgCurve> KzgConfig<C> {
 
   pub fn spill_dir(&self) -> Option<&Path> {
     self.spill_dir.as_deref()
-  }
-
-  /// Default CPU disk-spilling policy when `IX_KZG_DISK_SPILL` is unset:
-  /// disabled on CUDA and on CPU hosts with `>= 256 GiB` of available RAM
-  /// (where in-memory proving avoids slow network-attached disk I/O), and
-  /// enabled on smaller CPU hosts to keep peak RSS bounded around ~50 GiB.
-  fn adaptive_disk_spill(avail_gib: Option<usize>, is_cuda: bool) -> bool {
-    const IN_RAM_THRESHOLD_GIB: usize = 256;
-    !is_cuda && avail_gib.is_none_or(|gib| gib < IN_RAM_THRESHOLD_GIB)
-  }
-
-  /// Resolve the CPU disk-spill directory from `IX_KZG_DISK_SPILL` (default
-  /// adaptive on CPU — enabled below 256 GiB available RAM, disabled on high-RAM
-  /// servers and CUDA) and `IX_KZG_SPILL_DIR` (default `dir`).
-  pub(crate) fn resolve_disk_spill_dir(
-    default_dir: &Path,
-  ) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
-    let enabled = match std::env::var("IX_KZG_DISK_SPILL") {
-      Ok(value) => match value.as_str() {
-        "1" | "true" | "yes" => true,
-        "0" | "false" | "no" => false,
-        other => {
-          return Err(
-            format!("IX_KZG_DISK_SPILL must be 0 or 1, not {other:?}").into(),
-          );
-        },
-      },
-      Err(std::env::VarError::NotPresent) => Self::adaptive_disk_spill(
-        crate::pipeline::storage::available_host_gib(),
-        cfg!(feature = "cuda"),
-      ),
-      Err(error) => return Err(error.into()),
-    };
-    if !enabled || cfg!(feature = "cuda") {
-      return Ok(None);
-    }
-    Ok(Some(
-      std::env::var_os("IX_KZG_SPILL_DIR")
-        .map_or_else(|| default_dir.to_path_buf(), PathBuf::from),
-    ))
   }
 }
 
@@ -871,17 +826,6 @@ mod tests {
     system.verify_batch(&proof).unwrap();
     proof.preamble.messages[0].args[0] += Scalar::ONE;
     assert!(system.verify_batch(&proof).is_err());
-  }
-
-  #[test]
-  fn adaptive_disk_spill_respects_host_ram_and_backend() {
-    assert!(KzgConfig::<Bn254>::adaptive_disk_spill(None, false));
-    assert!(KzgConfig::<Bn254>::adaptive_disk_spill(Some(64), false));
-    assert!(KzgConfig::<Bn254>::adaptive_disk_spill(Some(192), false));
-    assert!(!KzgConfig::<Bn254>::adaptive_disk_spill(Some(256), false));
-    assert!(!KzgConfig::<Bn254>::adaptive_disk_spill(Some(495), false));
-    assert!(!KzgConfig::<Bn254>::adaptive_disk_spill(None, true));
-    assert!(!KzgConfig::<Bn254>::adaptive_disk_spill(Some(64), true));
   }
 
   fn check_bind_system_key_transcript_binding<C: KzgCurve>() {

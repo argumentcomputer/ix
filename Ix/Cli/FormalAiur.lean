@@ -891,9 +891,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         if rc != 0 then result := 1
         else covered := covered.push wrapper.claim
       else if Compression.isCompressed wrapper.proof then
-        let rc ← Compression.verifyProof addr wrapper (p.hasFlag "dev-srs") statement
-        if rc != 0 then result := 1
-        else covered := covered.push wrapper.claim
+        Compression.refuse addr wrapper.proof
       else
         let system ← match system? with
           | some system => pure system

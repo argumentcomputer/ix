@@ -180,8 +180,8 @@ fn fq_modulus_minus_one_bits_le() -> [bool; 381] {
 fn invert_matrix_fr<const N: usize>(mat: [[Fr; N]; N]) -> [[Fr; N]; N] {
   let mut a = mat;
   let mut inv = [[Fr::ZERO; N]; N];
-  for i in 0..N {
-    inv[i][i] = Fr::ONE;
+  for (i, row) in inv.iter_mut().enumerate() {
+    row[i] = Fr::ONE;
   }
   for col in 0..N {
     let pivot =
@@ -718,7 +718,7 @@ fn reduce_poly7_crt_from_pairs(
   cs: &mut PlonkScsBuilder,
   pair_terms: [&[(Wire, Fr)]; 4],
   pair_consts: [Fr; 4],
-  pair_ints: Option<[SignedBigInt; 4]>,
+  pair_ints: Option<&[SignedBigInt; 4]>,
   s_mod_r_terms: &[(Wire, Fr)],
   s_mod_r_const: Fr,
   s_int: Option<&SignedBigInt>,
@@ -843,7 +843,7 @@ fn reduce_poly7_crt_from_pairs(
     let m0 = 2 * k;
     let m1 = 2 * k + 1;
 
-    let c_int_opt = if let Some(ref p_ints) = pair_ints {
+    let c_int_opt = if let Some(p_ints) = pair_ints {
       let mut tk = &prev_carry_int + &p_ints[k];
       for i in 0..NUM_LIMBS {
         let mut q_coeff = SignedBigInt::from(0);
@@ -905,7 +905,7 @@ fn reduce_poly7_crt_from_pairs(
   }
 
   // Final 80-bit carry c3: prev_carry + diff[6] = 2^80 * c3.
-  let c3_int_opt = if let Some(ref p_ints) = pair_ints {
+  let c3_int_opt = if let Some(p_ints) = pair_ints {
     let mut t3 = &prev_carry_int + &p_ints[3];
     for i in 0..NUM_LIMBS {
       if 6 >= i && 6 - i < NUM_LIMBS {
@@ -966,7 +966,7 @@ fn reduce_poly7_crt(
     cs,
     [&p0, &p1, &p2, &p3],
     [Fr::ZERO; 4],
-    pair_ints,
+    pair_ints.as_ref(),
     &[(s_mod_r, Fr::ONE)],
     Fr::ZERO,
     s_int,
@@ -1089,7 +1089,7 @@ pub fn fq_const_linear_comb(
     cs,
     [&pair_terms[0], &pair_terms[1], &pair_terms[2], &pair_terms[3]],
     pair_consts,
-    pair_ints,
+    pair_ints.as_ref(),
     &mod_r_terms,
     off_fr,
     s_int.as_ref(),
@@ -1169,7 +1169,7 @@ impl Fp6Var {
     Some(Fq6::new(self.c0.value(cs)?, self.c1.value(cs)?, self.c2.value(cs)?))
   }
 
-  fn to_fq_array(&self) -> [FqVar; 6] {
+  fn to_fq_array(self) -> [FqVar; 6] {
     [self.c0.c0, self.c0.c1, self.c1.c0, self.c1.c1, self.c2.c0, self.c2.c1]
   }
 }
@@ -1213,7 +1213,7 @@ impl Fp12Var {
     ]
   }
 
-  fn from_fq_array(arr: [FqVar; 12]) -> Self {
+  fn from_fq_array(arr: &[FqVar; 12]) -> Self {
     Self {
       c0: Fp6Var {
         c0: Fp2Var { c0: arr[0], c1: arr[1] },
@@ -1233,7 +1233,7 @@ impl Fp12Var {
     let a = self.to_fq_array();
     let out: [FqVar; 12] =
       core::array::from_fn(|i| if i < 6 { a[i] } else { a[i].neg(cs) });
-    Self::from_fq_array(out)
+    Self::from_fq_array(&out)
   }
 
   /// Exact BLS12-381 `Fp12` Frobenius map `a^q` using `fq_const_linear_comb`
@@ -1257,7 +1257,7 @@ impl Fp12Var {
     let (r6, r7) = mul_conj_const(cs, &a[6], &a[7], frob[2]);
     let (r8, r9) = mul_conj_const(cs, &a[8], &a[9], frob[3]);
     let (r10, r11) = mul_conj_const(cs, &a[10], &a[11], frob[4]);
-    Self::from_fq_array([r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11])
+    Self::from_fq_array(&[r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11])
   }
 
   /// Enforce `self == 1` in `Fp12` (mod `q`).
@@ -1287,8 +1287,8 @@ impl Fp12Var {
       let ap: [Wire; 12] = core::array::from_fn(|i| a_toom[i].evals[p]);
       let bp: [Wire; 12] = core::array::from_fn(|i| b_toom[i].evals[p]);
       let rp = fp12_mul_wires(cs, &ap, &bp);
-      for i in 0..12 {
-        out_toom[i][p] = rp[i];
+      for (out_row, &r) in out_toom.iter_mut().zip(&rp) {
+        out_row[p] = r;
       }
     }
 
@@ -1317,7 +1317,7 @@ impl Fp12Var {
       )
       .expect("fp12 mul remainder")
     });
-    Self::from_fq_array(out_fq)
+    Self::from_fq_array(&out_fq)
   }
 
   /// Fused 381-bit `Fp12` multiplication (`54` muls per Toom point, only `12`
@@ -1340,8 +1340,8 @@ impl Fp12Var {
     for p in 0..9 {
       let ap: [Wire; 12] = core::array::from_fn(|i| a_toom[i].evals[p]);
       let rp = fp12_sqr_wires(cs, &ap);
-      for i in 0..12 {
-        out_toom[i][p] = rp[i];
+      for (out_row, &r) in out_toom.iter_mut().zip(&rp) {
+        out_row[p] = r;
       }
     }
 
@@ -1367,7 +1367,7 @@ impl Fp12Var {
       )
       .expect("fp12 sqr remainder")
     });
-    Self::from_fq_array(out_fq)
+    Self::from_fq_array(&out_fq)
   }
 
   /// Fused sparse `Fp12` multiplication by `g = g0 + (0, g11, g12) * w`
@@ -1395,8 +1395,8 @@ impl Fp12Var {
       let ap: [Wire; 12] = core::array::from_fn(|i| a_toom[i].evals[p]);
       let gp: [Wire; 10] = core::array::from_fn(|i| g_toom[i].evals[p]);
       let rp = fp12_mul_01245_wires(cs, &ap, &gp);
-      for i in 0..12 {
-        out_toom[i][p] = rp[i];
+      for (out_row, &r) in out_toom.iter_mut().zip(&rp) {
+        out_row[p] = r;
       }
     }
 
@@ -1437,7 +1437,7 @@ impl Fp12Var {
       )
       .expect("fp12 mul_by_01245 remainder")
     });
-    Self::from_fq_array(out_fq)
+    Self::from_fq_array(&out_fq)
   }
 
   /// Fused `Fp12 * Fp6` multiplication (`36` muls per Toom point, only `12` `Fq` reductions!).
@@ -1456,9 +1456,12 @@ impl Fp12Var {
       let sp: [Wire; 6] = core::array::from_fn(|i| s_toom[i].evals[p]);
       let r0 = fp6_mul_wires(cs, &a0, &sp);
       let r1 = fp6_mul_wires(cs, &a1, &sp);
-      for i in 0..6 {
-        out_toom[i][p] = r0[i];
-        out_toom[6 + i][p] = r1[i];
+      let (out_lo, out_hi) = out_toom.split_at_mut(6);
+      for (out_row, &r) in out_lo.iter_mut().zip(&r0) {
+        out_row[p] = r;
+      }
+      for (out_row, &r) in out_hi.iter_mut().zip(&r1) {
+        out_row[p] = r;
       }
     }
 
@@ -1496,7 +1499,7 @@ impl Fp12Var {
       )
       .expect("fp12 mul_by_fp6 remainder")
     });
-    Self::from_fq_array(out_fq)
+    Self::from_fq_array(&out_fq)
   }
 }
 
@@ -1848,11 +1851,8 @@ fn g1_affine_double(
   let e_l2: [Wire; 9] =
     core::array::from_fn(|k| cs.mul(el.evals[k], el.evals[k]));
   let mut cols_x3 = toom5_interp_7(cs, &e_l2);
-  for i in 0..NUM_LIMBS {
-    cols_x3[i] = cs.lin_comb(
-      &[(cols_x3[i], Fr::ONE), (x.limbs[i], -Fr::from(2u64))],
-      Fr::ZERO,
-    );
+  for (col, &x_limb) in cols_x3.iter_mut().zip(&x.limbs) {
+    *col = cs.lin_comb(&[(*col, Fr::ONE), (x_limb, -Fr::from(2u64))], Fr::ZERO);
   }
   let l2_r = cs.mul(lam.mod_r, lam.mod_r);
   let x3_r =
@@ -1874,8 +1874,8 @@ fn g1_affine_double(
     cs.mul(el.evals[k], dx)
   });
   let mut cols_y3 = toom5_interp_7(cs, &e_y3);
-  for i in 0..NUM_LIMBS {
-    cols_y3[i] = cs.sub(cols_y3[i], y.limbs[i]);
+  for (col, &y_limb) in cols_y3.iter_mut().zip(&y.limbs) {
+    *col = cs.sub(*col, y_limb);
   }
   let dx_r = cs.sub(x.mod_r, x3.mod_r);
   let ldx_r = cs.mul(lam.mod_r, dx_r);
@@ -1951,9 +1951,11 @@ fn g1_affine_add(
   // 2. λ * (x2 - x1) - (y2 - y1) == 0 (mod q)
   let e_sl: [Wire; 9] = core::array::from_fn(|k| cs.mul(el.evals[k], edx[k]));
   let mut cols_sl = toom5_interp_7(cs, &e_sl);
-  for i in 0..NUM_LIMBS {
-    cols_sl[i] = cs.lin_comb(
-      &[(cols_sl[i], Fr::ONE), (y2.limbs[i], -Fr::ONE), (y1.limbs[i], Fr::ONE)],
+  for ((col, &y2_limb), &y1_limb) in
+    cols_sl.iter_mut().zip(&y2.limbs).zip(&y1.limbs)
+  {
+    *col = cs.lin_comb(
+      &[(*col, Fr::ONE), (y2_limb, -Fr::ONE), (y1_limb, Fr::ONE)],
       Fr::ZERO,
     );
   }
@@ -1978,13 +1980,11 @@ fn g1_affine_add(
   let e_l2: [Wire; 9] =
     core::array::from_fn(|k| cs.mul(el.evals[k], el.evals[k]));
   let mut cols_x3 = toom5_interp_7(cs, &e_l2);
-  for i in 0..NUM_LIMBS {
-    cols_x3[i] = cs.lin_comb(
-      &[
-        (cols_x3[i], Fr::ONE),
-        (x1.limbs[i], -Fr::ONE),
-        (x2.limbs[i], -Fr::ONE),
-      ],
+  for ((col, &x1_limb), &x2_limb) in
+    cols_x3.iter_mut().zip(&x1.limbs).zip(&x2.limbs)
+  {
+    *col = cs.lin_comb(
+      &[(*col, Fr::ONE), (x1_limb, -Fr::ONE), (x2_limb, -Fr::ONE)],
       Fr::ZERO,
     );
   }
@@ -2011,8 +2011,8 @@ fn g1_affine_add(
     cs.mul(el.evals[k], d)
   });
   let mut cols_y3 = toom5_interp_7(cs, &e_y3);
-  for i in 0..NUM_LIMBS {
-    cols_y3[i] = cs.sub(cols_y3[i], y1.limbs[i]);
+  for (col, &y1_limb) in cols_y3.iter_mut().zip(&y1.limbs) {
+    *col = cs.sub(*col, y1_limb);
   }
   let d_r = cs.sub(x1.mod_r, x3.mod_r);
   let ld_r = cs.mul(lam.mod_r, d_r);

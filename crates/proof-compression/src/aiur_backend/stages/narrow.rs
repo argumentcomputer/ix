@@ -32,11 +32,11 @@ use crate::{
       v2::{Backend, Config, lean, program_compress_stages},
     },
   },
+  kzg::setup::{SetupClass, SetupConfig},
   kzg::{
     Curve, CurveScalar, KzgCurve,
     packed_shplonk::{self, PackedShplonkConfig},
   },
-  pipeline::{SetupClass, SetupConfig},
 };
 use aiur::{
   Execution, artifact::WidePackage, budget::RecordPool, hints::HintChannels,
@@ -525,7 +525,7 @@ fn run_for<F: AiurField>(
         && !cache_hit
         && let Some(commitment) = &system.preprocessed_commit
       {
-        crate::pipeline::storage::write_atomic(file, &commitment.to_bytes()?)
+        crate::storage::write_atomic(file, &commitment.to_bytes()?)
           .map_err(|e| e.to_string())?;
       }
       let key = packed_wire::key_bytes_for::<F::Curve>(system)?;
@@ -561,6 +561,7 @@ fn run_for<F: AiurField>(
   let narrow_json = json!({
     "format": "ix-template-v2-narrow-stage-v1",
     "curve": F::Curve::NAME,
+    "setup": setup_class.label(),
     "entry": entry, "stage": stage_number, "width": backend.config.width,
     "chunk_values": backend.config.width - 2,
     "claim_headers": claims.iter().map(|c| c[..2].iter().map(text).collect::<Vec<_>>()).collect::<Vec<_>>(),
@@ -575,6 +576,7 @@ fn run_for<F: AiurField>(
   stage.write("claims.bin", &claims_bytes)?;
   stage.write("proof.bin", &proof_bytes)?;
   stage.write_json("narrow.json", &narrow_json)?;
+  proof["setup"] = json!(setup_class.label());
   proof["srs"] = json!(srs_path);
   proof["srs_load_seconds"] = json!(srs_s);
   proof["gl_wait_seconds"] = json!(gl_wait_s);
@@ -695,4 +697,27 @@ where
       .collect::<BTreeMap<_, _>>()
   );
   Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::kzg::curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve};
+  use aiur::field::FieldBackend;
+
+  #[test]
+  fn statement_of_roundtrips_bn254_and_bls12_381_claims() {
+    fn check<C: AiurCurve>(statement: &[u8; 32]) {
+      let mut claim = vec![C::FIELD.one(), C::FIELD.from_u64(7)];
+      claim.extend([C::FIELD.zero(); 8]);
+      claim.extend(wire::digest_words_for::<C>(statement));
+      let encoded = wire::claims_bytes_for::<C>(&[claim]).unwrap();
+      assert_eq!(statement_of(&encoded, 10).unwrap(), *statement);
+    }
+    let statement: [u8; 32] =
+      *blake3::hash(b"narrow-statement-test").as_bytes();
+    check::<Bn254Curve>(&statement);
+    check::<Bls12381Curve>(&statement);
+    assert!(statement_of(&[0u8; 16], 10).is_err());
+  }
 }

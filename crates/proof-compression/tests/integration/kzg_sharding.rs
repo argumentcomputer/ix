@@ -1,5 +1,3 @@
-use ix_proof_compression::foreign::KzgCircuitExt;
-
 use std::sync::Arc;
 
 use ix_proof_compression::kzg::KzgConfig;
@@ -32,7 +30,7 @@ fn regenerated_kzg_shards_preserve_global_copy_constraints() {
   let claims = vec![compiled.claims(&[f(10)]).unwrap(), vec![], vec![]];
   let (system, key) = System::new(
     KzgConfig::new(Arc::new(Srs::unsafe_dev_setup(2, b"shards")), 8),
-    compiled.kzg_circuit_inputs(2, 8).unwrap(),
+    crate::kzg_circuit_inputs(&compiled, 8),
   );
   let mut calls = [0; 3];
   let proof = system.prove_batch_with(

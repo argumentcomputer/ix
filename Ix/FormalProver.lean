@@ -220,11 +220,6 @@ structure CatalogConfig where
   useCache : Bool
   writeOutputs : Bool
 
-/-- `ix compress` normalization as configured. -/
-structure NormalizeConfig where
-  device : Option Nat
-  options : JobOptions
-
 private opaque RequestNonempty : NonemptyType
 /-- What a prover executes: a claim prepared from an environment,
 or an existing witness held as compact advice. -/
@@ -324,14 +319,6 @@ members' roots, and the store address of the root's proof wrapper. The root
 still has to pass the caller's acceptance check. -/
 @[extern "rs_formal_aggregate_catalog"]
 opaque aggregateCatalog (ixvm aggr : @& System) (config : @& CatalogConfig) : IO ByteArray
-
-/-- Wrap the aggregate root `proof` (an encoded `IXAGGR2` proof) of `claim`
-once more with `ix_aggr` and prove the wrap as one all-active trace shard at
-the heights of the fixed layout `layout` (`.ixl` bytes). The root is verified
-first and the normalized proof after; returns the raw normalized proof. -/
-@[extern "rs_formal_normalize_root"]
-opaque normalizeRoot (ixvm aggr : @& System) (config : @& NormalizeConfig)
-  (layout claim proof : @& ByteArray) : IO ByteArray
 
 end Ix.FormalProver
 

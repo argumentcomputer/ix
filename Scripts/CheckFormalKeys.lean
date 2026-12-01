@@ -12,10 +12,15 @@ programs, the program identity (the content digest of the compiled artifact) and
 the BLAKE3 digest of the verifying key under the default STARK parameters.
 `ix verify` and the aggregate acceptance check (`Ix.Cli.FormalAggregate.context`,
 `accept`) embed the pins and reject keys that differ, and aggregate proofs commit
-to the pinned IxVM and aggregation keys. `lake exe formal-keys`
+to the pinned IxVM and aggregation keys. The file also pins the Endpoint 1 STARK
+shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one per admitted
+mode and outer FRI profile), which `ix compress --stark-128[-zk]` and
+`ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
 (`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
 compiling any missing from the compiled-program cache, and this script compares
-it with the committed file.
+it with the committed file. Deriving the shrinker keys builds the outer STARK
+system of each profile (including the preprocessed commitments of its fixed
+tables) on the CPU, without proving.
 
 ## Updating the pins
 

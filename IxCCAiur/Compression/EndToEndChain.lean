@@ -4747,7 +4747,7 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
   rcases l3_ixcc_compiled_chain_sound_bls12381.{0} chain with hEsc | hMain
   · exact Or.inl hEsc
   · right
-    obtain ⟨_, _, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, nodeProbs, hCert⟩ := hMain
+    obtain ⟨_, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, nodeProbs, hCert⟩ := hMain
     have hEq := hBindLinked rootStmt hCert.claims_bind_stmt
     subst hEq
     obtain ⟨hMod, hDep, hEnt, hChild⟩ :=

@@ -1,9 +1,6 @@
 //! Fixed-verifying key proof transport. The verifier supplies the system and heights;
 //! this codec omits their redundant shape metadata, not cryptographic checks.
 
-#[cfg(test)]
-use crate::foreign::KzgCircuitExt;
-
 use super::curve::{Bn254, G1AffineOf, KzgCurve, read_g1_compressed_for};
 use super::field::CurveScalar;
 use super::{KzgCommitment, KzgConfig, KzgProof};
@@ -385,7 +382,19 @@ mod tests {
         )),
         4,
       ),
-      compiled.kzg_circuit_inputs(16, 4).unwrap(),
+      compiled
+        .circuit_inputs()
+        .into_iter()
+        .map(|mut input| {
+          input.lookup_group_size =
+            crate::aiur_backend::kzg::lookup_group_size::<Bn254>(
+              &input,
+              Some(4),
+            )
+            .unwrap();
+          input
+        })
+        .collect::<Vec<_>>(),
     );
     let claims = compiled.claims(&[]).unwrap();
     let claims: Vec<_> = claims.iter().map(Vec::as_slice).collect();

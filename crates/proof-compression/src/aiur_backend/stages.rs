@@ -448,7 +448,7 @@ pub struct TerminalMeta {
   pub curve: crate::kzg::Curve,
   pub vk_path: PathBuf,
   pub vk_sha256: [u8; 32],
-  pub setup: crate::pipeline::SetupClass,
+  pub setup: crate::kzg::setup::SetupClass,
   pub anchors: Vec<u8>,
 }
 
@@ -702,6 +702,7 @@ impl Stages {
       "format": "ix-aiur-stages-run-v1",
       "manifest_blake3": self.manifest.pin,
       "name": self.manifest.value["name"],
+      "curve": self.manifest.curve()?.as_str(),
       "status": if errors.is_empty() { "ok" } else { "failed" },
       "errors": errors.iter().map(|(s, e)| json!({"stage": s, "error": e})).collect::<Vec<_>>(),
       "start": start, "end": end, "end_to_end_s": end - start,
@@ -786,7 +787,7 @@ impl Stages {
       terminal_vk: handoff.key.clone(),
       anchors: meta.anchors,
     };
-    let allow_dev = meta.setup == crate::pipeline::SetupClass::Development;
+    let allow_dev = meta.setup == crate::kzg::setup::SetupClass::Development;
     let derived_stmt =
       pins.derive_statement_from_root_claims(&self.root_bytes[1])?;
     if handoff.statement != Some(derived_stmt) {
@@ -865,4 +866,38 @@ fn parse_aggr_root_prefix(root_claims_bytes: &[u8]) -> Option<[u64; 10]> {
     *slot = w;
   }
   Some(prefix)
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn two_step_wrap_and_gl_statement_digests_are_pinned() {
+    use crate::aiur_backend::compress_gl::WrapPolicy;
+    use stark_verifier::compress_wrap::Statement;
+
+    let byte = |i: usize| u8::try_from(i).unwrap();
+    let root_key: [u8; 32] = core::array::from_fn(|i| byte(i + 1));
+    let root_claims: [u8; 32] = core::array::from_fn(|i| byte(i + 33));
+    let wrap_key: [u8; 32] = core::array::from_fn(|i| byte(i + 65));
+
+    let root = Statement { key_digest: root_key, claims_digest: root_claims };
+    assert_eq!(
+      super::hex(blake3::hash(&root.preimage()).as_bytes()),
+      "c6e7e54772cc33ca3538886493d860eef0b499de87f74e9bd3b38388625c7be6"
+    );
+
+    let policy = WrapPolicy {
+      artifact_blake3: "00".repeat(32),
+      key_blake3: super::hex(&wrap_key),
+      layout_blake3: "00".repeat(32),
+      claim_prefix: [1, 42],
+    };
+    let wrap_claims = policy.claims_for(&root);
+    assert_eq!(wrap_claims.len(), 160);
+    let gl = policy.statement_for(&root).unwrap();
+    assert_eq!(
+      super::hex(blake3::hash(&gl.preimage()).as_bytes()),
+      "c6c76ce8e1a6ab4c24bff59640a36e897ac2d0df7eefe3fe4d3274e378cf843b"
+    );
+  }
 }

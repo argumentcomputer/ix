@@ -163,7 +163,8 @@ fn main() -> Result<(), Error> {
       let path =
         PathBuf::from(std::env::var_os("IX_KZG_SRS").ok_or("IX_KZG_SRS")?);
       let setup =
-        ix_proof_compression::pipeline::ignition_parameters()?.public_setup();
+        ix_proof_compression::kzg::srs::ignition::ignition_parameters()
+          .public_setup();
       Some((
         len,
         std::thread::spawn(move || {
@@ -644,7 +645,8 @@ fn setup_system(
 ) -> Result<Setup, Error> {
   let srs_path =
     PathBuf::from(std::env::var_os("IX_KZG_SRS").ok_or("IX_KZG_SRS")?);
-  let parameters = ix_proof_compression::pipeline::ignition_parameters()?;
+  let parameters =
+    ix_proof_compression::kzg::srs::ignition::ignition_parameters();
   let started = Instant::now();
   let counts = backend.counts();
   let trace_cap = backend.height.max(

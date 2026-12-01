@@ -55,8 +55,8 @@ use ix_proof_compression::{
     kzg::{Compiler, MAX_TOTAL_ROWS},
     wide,
   },
+  kzg::setup::{SetupClass, SetupConfig},
   kzg::{curve::G1Affine, packed_shplonk::Commitment},
-  pipeline::{SetupClass, SetupConfig},
 };
 use multi_stark::config::ProofConfig;
 use serde_json::{Value, json};

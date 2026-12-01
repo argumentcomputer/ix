@@ -13,9 +13,9 @@ use ark_ec::{AffineRepr, CurveGroup};
 use ark_ff::{BigInteger, Field, PrimeField};
 use ark_serialize::CanonicalSerialize;
 use ix_proof_compression::{
+  aiur_backend::native_field::modulus,
   aiur_backend::{Bn254, fq, g1, kzg::Backend},
   kzg::{KzgConfig, Scalar, Srs},
-  recursive::native_field::modulus,
 };
 use num_bigint::BigUint;
 

@@ -13,9 +13,13 @@ IxVM and aggregation pins also name the entry function index their claims
 carry. Acceptance compares the keys and entry indices it derives from the
 programs it loaded with the pins (`check`, `checkEntry`, `pinnedAllowed`), so
 a proof is accepted only against the pinned circuits and the pinned entry
-functions, whichever artifact was selected. `formal-keys` derives the file
-from the checkout's programs, and `Scripts/CheckFormalKeys.lean` fails when it
-differs from the committed one. -/
+functions, whichever artifact was selected.
+
+`shrinker` lines pin the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying
+keys, one per admitted `(mode, profile)`; the Rust shrinker reads and checks
+them (`StarkShrinker.pinText`), and this module only checks their shape.
+`formal-keys` derives the file from the checkout's programs, and
+`Scripts/CheckFormalKeys.lean` fails when it differs from the committed one. -/
 
 public section
 namespace Ix.Cli.FormalKeys
@@ -34,7 +38,9 @@ def parametersLine (params : FormalProver.ProtocolParameters := {}) : String :=
   s!"parameters log_blowup {params.logBlowup} num_queries {params.numQueries}"
 
 /-- The pins of a pin file. Comments start with `#`; the `parameters` line
-must state the default STARK parameters, under which systems are prepared. -/
+must state the default STARK parameters, under which systems are prepared.
+`shrinker` lines (`shrinker <mode> <profile> <hops> <lowering> <key>`) are
+checked for shape only and not returned. -/
 def parse (text : String) : Except String (Array Pin) := do
   let mut pins : Array Pin := #[]
   let mut parameters := false
@@ -45,6 +51,11 @@ def parse (text : String) : Except String (Array Pin) := do
       unless line == parametersLine do
         throw s!"the pins were derived under `{line}`, not `{parametersLine}`"
       parameters := true
+      continue
+    if line.startsWith "shrinker " then
+      let words := line.splitOn " "
+      unless words.length == 6 && (words.getD 5 "").length == 64 do
+        throw s!"malformed shrinker pin line `{line}`"
       continue
     let (program, identity, key, entry) ← match line.splitOn " " with
       | [program, identity, key] => pure (program, identity, key, (none : Option Nat))
@@ -136,8 +147,9 @@ def pinnedAllowedForAggr (aggrKey : ByteArray) (aggrIndex : Nat) : IO ByteArray 
     throw (IO.userError "the aggregation key digest differs from the pinned key's")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
 
-/-- A pin file stating `pins`. -/
-def render (pins : Array Pin) : String :=
+/-- A pin file stating `pins` and the shrinker pin lines `shrinker` (each
+ending in a newline). -/
+def render (pins : Array Pin) (shrinker : String := "") : String :=
   let header := [
     "# Pinned identities and verifying keys of the certified formal Aiur programs.",
     "#",
@@ -147,6 +159,13 @@ def render (pins : Array Pin) : String :=
     "# `ix verify` and the aggregate acceptance check require the keys and entry",
     "# indices they derive to equal these, and aggregate proofs commit to the",
     "# IxVM and aggregation keys and entry indices.",
+    "#",
+    "# Each `shrinker` line: mode, outer FRI profile, hop count, lowering and the",
+    "# IXSTARK6 v3 shrinker_vk_digest the Endpoint 1 STARK shrinker derives from",
+    "# the verifier program in that configuration. `ix compress --stark-128[-zk]`",
+    "# and `ix verify` require the derived key to equal it unless --dev-keys is",
+    "# given; a configuration without a line is refused.",
+    "#",
     "# A change means the compiled circuits changed: review it, then regenerate",
     "# with `lake run check-formal-keys --update` in a commit of its own.",
     parametersLine]
@@ -154,6 +173,6 @@ def render (pins : Array Pin) : String :=
     match p.entry with
     | some entry => s!"{p.program} {p.identity} {p.key} {entry}"
     | none => s!"{p.program} {p.identity} {p.key}"
-  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n"
+  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n" ++ shrinker
 
 end Ix.Cli.FormalKeys
