@@ -26,8 +26,14 @@ The cost model evaluates singletons and multi-member groups symmetrically using:
   `streamed-zeros`, and `streamed` slot-liveness modes,
 - hard GPU host-hint isolation (never merging `gpu_eligible = false` chips with
   `gpu_eligible = true` chips),
-- width and constraint-degree guards on cold chips, and
-- 1-member `C2` lookup-compaction singleton emission for surviving eligible chips.
+- width and constraint-degree guards on cold chips,
+- optional horizontal vectorization-aware singleton cost (`--vec-max-lanes >= 2`)
+  matching `Aiur.Optimized.Vectorize.selectChipLanes` (`K ∈ {2, 4, 8, 16}` with
+  slot-cliff, quotient-degree, and wire bounds) so hot vectorizable chips stay
+  ungrouped iff vectorization strictly beats grouping while cold narrow chips
+  remain tightly packed, and
+- 1-member `C2` lookup-compaction singleton emission for surviving eligible
+  non-vectorized chips.
 
 ```sh
 # Legacy single-workload mode (compatible with `grouping_tune --metrics` + `compare`):
@@ -51,6 +57,9 @@ grouping_search PROFILE.json OUTPUT --prefix P --shard-profile PROFILE.json
   [--quot-slots-per-lookup 4] [--quot-slot-warn 195] [--quot-slot-spill 440]
   [--quot-warn-mul-pct 300] [--quot-spill-mul-pct 800] [--quot-q4-mul-pct 125]
   [--max-hot-group-slots 0]
+  [--vec-max-lanes 1] [--vec-max-width 30] [--vec-max-total-width 256]
+  [--vec-max-slots 194] [--vec-min-rows 0]
+  [--vec-slot-mode pinned|streamed-zeros|streamed]
   [--fft-slack-bps 0] [--cold-max-width-pct 150] [--cold-max-width-pad 24]
   [--no-c2-singles]
 ```
@@ -485,6 +494,113 @@ def shapeFromSummaryC7b (width3 : Nat) (slots3 : Array (Nat × Nat)) (deg3 : Nat
 #guard shapeFromSummaryC7b 40 (Array.replicate 8 (1, 1)) 4
     34 (Array.replicate 8 (1, 1)) 4 2 3 8 == (34, 6, 4)
 
+/-- Power-of-two horizontal vectorization lane candidates up to `maxLanes`
+(capped at `16`, descending so largest profitable valid `K` wins ties),
+matching `Aiur.Optimized.Vectorize.candidateLanesForMax`. -/
+def candidateLanesForMax (maxLanes : Nat) : Array Nat :=
+  (#[16, 8, 4, 2] : Array Nat).filter fun k => decide (k ≤ maxLanes)
+
+#guard candidateLanesForMax 16 == #[16, 8, 4, 2]
+#guard candidateLanesForMax 8 == #[8, 4, 2]
+#guard candidateLanesForMax 4 == #[4, 2]
+#guard candidateLanesForMax 2 == #[2]
+#guard candidateLanesForMax 1 == #[]
+#guard candidateLanesForMax 0 == #[]
+
+/-- Replicate an ungrouped chip's lookup-degree array `k` times for `k`-lane
+horizontal vectorization (`lowerVectorizedChip`). -/
+def replicateLookups (k : Nat) (lookups : Array (Nat × Nat)) : Array (Nat × Nat) := Id.run do
+  let mut out := Array.emptyWithCapacity (k * lookups.size)
+  for _ in [:k] do
+    for p in lookups do
+      out := out.push p
+  return out
+
+/-- Infer an ungrouped chip's per-lookup `(argDeg, enDeg)` array and constraint
+degree consistent with its measured ungrouped `K = 1` shape `(s1, s2, q1)`.
+`Chip.lookups` records post-grouping selector-multiplied degrees (`(2, 1)` on
+shared variables), whereas ungrouped singletons (`lowerSingleChip` /
+`lowerVectorizedChip`) typically have `(1, 1)` lookups; we pick whichever model
+reproduces `(s2, q1)` at `K = 1` (falling back conservatively to `c.lookups`
+whenever measured `s2` exceeds the `(1, 1)` model). -/
+def inferUngroupedLookups (c : Chip) (s1 s2 q1 logBlowup extDeg maxLookupGroup : Nat) :
+    Array (Nat × Nat) × Nat :=
+  let numLk := max 1 c.lookups.size
+  let ungrDeg := max 2 (min (q1 + 1) (max 2 c.constraintDegree))
+  let unitLookups := Array.replicate numLk (1, 1)
+  let sUnit := shapeFromSummary s1 unitLookups ungrDeg logBlowup extDeg maxLookupGroup
+  if sUnit.2 == (s2, q1) then
+    (unitLookups, ungrDeg)
+  else
+    let rawLookups := if c.lookups.isEmpty then unitLookups else c.lookups
+    let sRaw := shapeFromSummary s1 rawLookups ungrDeg logBlowup extDeg maxLookupGroup
+    if sRaw.2 == (s2, q1) then
+      (rawLookups, ungrDeg)
+    else if q1 ≤ 1 then
+      (unitLookups, 2)
+    else if s2 > sUnit.2.1 then
+      (rawLookups, ungrDeg)
+    else
+      (unitLookups, ungrDeg)
+
+/-- Precomputed horizontal vectorization outcome for one ungrouped singleton chip,
+mirroring `Aiur.Optimized.Vectorize.selectChipLanes`. -/
+structure SingletonVecInfo where
+  lanes : Nat := 1
+  shape : Shape := (0, 0, 1)
+  deriving BEq, Repr, Inhabited
+
+/-- Mirror `Aiur.Optimized.Vectorize.selectChipLanes` analytically for chip `c`
+whose measured ungrouped `K = 1` shape is `baseShape = (w1, s2_1, q1)`:
+evaluates `K ∈ candidateLanesForMax vecMaxLanes` against the narrow-width cap,
+post-vectorization total-width & Protocol v6 `u16` wire caps (`main`, `nodes`,
+`zeros`, `lookups < 65536`), quotient-degree cap (`q_K ≤ max q1 2`), GPU
+quotient scratch-slot ceiling (`estSlots_K ≤ vecMaxSlots` under `vecSlotMode`),
+and strict MultiSTARK v6 FFT reduction at `evalRows` (`totalRows` when
+`vecMinRows > 0`, else `65536` matching zero-sidecar compile-time selection). -/
+def selectSingletonVec (c : Chip) (isEntry : Bool) (baseShape : Shape) (totalRows : Nat)
+    (vecMaxLanes vecMaxWidth vecMaxTotalWidth vecMaxSlots vecMinRows : Nat)
+    (vecSlotMode : QuotSlotMode) (slotsPerLookup : Nat)
+    (logBlowup extDeg maxLookupGroup : Nat) : SingletonVecInfo := Id.run do
+  let candidates := candidateLanesForMax vecMaxLanes
+  let (w1, s2_1, q1) := baseShape
+  if candidates.isEmpty || isEntry || w1 == 0 || w1 > vecMaxWidth then
+    return { lanes := 1, shape := baseShape }
+  if vecMinRows > 0 && totalRows < vecMinRows then
+    return { lanes := 1, shape := baseShape }
+  let numLk := max 1 c.lookups.size
+  let (ungrLookups, ungrDeg) :=
+    inferUngroupedLookups c w1 s2_1 q1 logBlowup extDeg maxLookupGroup
+  let evalRows := if vecMinRows > 0 then totalRows else 65536
+  let origH := padded evalRows
+  let origFft := fftCost w1 s2_1 q1 origH logBlowup extDeg
+  let mut best : Option (Nat × Shape × Nat) := none
+  for k in candidates do
+    let vecMain := k * w1
+    let vecNodes := k * c.nodes
+    let vecZeros := k * c.zeros
+    let vecLookups := k * numLk
+    if vecMain ≤ vecMaxTotalWidth && vecMain < 65536 &&
+        vecNodes < 65536 && vecZeros < 65536 && vecLookups < 65536 then
+      let repLk := replicateLookups k ungrLookups
+      let shapeK := shapeFromSummary vecMain repLk ungrDeg logBlowup extDeg maxLookupGroup
+      let (_, s2K, qK) := shapeK
+      let qOk := decide (qK ≤ max q1 2)
+      let slotsK := estimateQuotientSlots vecSlotMode vecMain vecNodes vecZeros
+        vecLookups 1 0 0 slotsPerLookup
+      let slotOk := decide (slotsK ≤ vecMaxSlots)
+      let vecH := padded (ceilDiv evalRows k)
+      let vecFft := fftCost vecMain s2K qK vecH logBlowup extDeg
+      if qOk && slotOk && vecFft < origFft then
+        match best with
+        | none => best := some (k, shapeK, vecFft)
+        | some (bk, _, bFft) =>
+            if vecFft < bFft || (vecFft == bFft && k > bk) then
+              best := some (k, shapeK, vecFft)
+  match best with
+  | some (k, shapeK, _) => return { lanes := k, shape := shapeK }
+  | none => return { lanes := 1, shape := baseShape }
+
 /-- One workload consists of `S >= 1` shards; each chip `i` stores a sparse
 array of `(shardIdx, rawRows)` pairs so cold chips cost O(1). -/
 structure Workload where
@@ -492,7 +608,9 @@ structure Workload where
   chipShards : Array (Array (Nat × Nat))
   deriving Inhabited
 
-/-- Mutable state of one group slot during search. -/
+/-- Mutable state of one group slot during search. `sumNodes`/`sumZeros` store
+raw unvectorized sums across members so incremental merge evaluations remain
+exact; use `effNodes`/`effZeros` for post-vectorization circuit sizes. -/
 structure GroupState where
   alive : Bool := false
   members : Array Nat := #[]
@@ -515,6 +633,7 @@ structure GroupState where
   maxPinnedSlots : Nat := 0
   maxStreamedSlots : Nat := 0
   estSlots : Nat := 0
+  vecLanes : Nat := 1
   shape : Shape := (0, 0, 1)
   /-- Dense summed raw rows per `(workload, shard)` when `totalRows > 0`. -/
   shardRows : Array (Array Nat) := #[]
@@ -523,10 +642,16 @@ structure GroupState where
   cost : Array Int := #[]
   deriving Inhabited
 
+def GroupState.effNodes (g : GroupState) : Nat := max 1 g.vecLanes * g.sumNodes
+
+def GroupState.effZeros (g : GroupState) : Nat := max 1 g.vecLanes * g.sumZeros
+
 structure Context where
   chips : Array Chip
+  isEntry : Array Bool
   isPinned : Array Bool
   singletonShapes : Array Shape
+  singletonVec : Array SingletonVecInfo
   workloads : Array Workload
   chipTotalRows : Array Nat
   logBlowup : Nat
@@ -548,6 +673,7 @@ structure Context where
   quotSpillMulPct : Nat
   quotQ4MulPct : Nat
   maxHotGroupSlots : Nat
+  vecMaxLanes : Nat := 1
   coldMaxWidthPct : Nat
   coldMaxWidthPad : Nat
   activeMaxSpanPct : Nat
@@ -591,7 +717,7 @@ def Context.evalQuotientCost (ctx : Context)
     ctx.quotWarnMulPct ctx.quotSpillMulPct ctx.quotQ4MulPct
 
 def Context.evalRowsCost (ctx : Context) (shape : Shape) (sumNodes estSlots : Nat)
-    (shardRows : Array (Array Nat)) (totalRows : Nat) : Array Int := Id.run do
+    (shardRows : Array (Array Nat)) (totalRows : Nat) (vecLanes : Nat := 1) : Array Int := Id.run do
   let (main, aux, quot) := shape
   let aggrAct := aggrCostActive main aux quot ctx.extensionDegree ctx.aggrCircOps ctx.aggrColOps
   let mut values : Array Int := Array.emptyWithCapacity (2 + 4 * ctx.workloads.size)
@@ -601,6 +727,8 @@ def Context.evalRowsCost (ctx : Context) (shape : Shape) (sumNodes estSlots : Na
       let staticAggr := w.numShards * ctx.aggrStaticOps
       values := values.push 0 |>.push 0 |>.push (staticAggr : Int) |>.push 0
     return values
+  let effLanes := max 1 vecLanes
+  let effNodes := effLanes * sumNodes
   for wIdx in [:ctx.workloads.size] do
     let w := ctx.workloads[wIdx]!
     let rows := shardRows[wIdx]!
@@ -611,18 +739,20 @@ def Context.evalRowsCost (ctx : Context) (shape : Shape) (sumNodes estSlots : Na
     for r in rows do
       if r > 0 then
         activeShards := activeShards + 1
-        let h := padded r
+        let physRows := if effLanes ≤ 1 then r else ceilDiv r effLanes
+        let h := padded physRows
         sumHeight := sumHeight + h
         cells := cells + h * main
         fft := fft + fftCost main aux quot h ctx.logBlowup ctx.extensionDegree
     let aggr := w.numShards * ctx.aggrStaticOps + activeShards * aggrAct
-    let quotOps := ctx.evalQuotientCost sumHeight sumNodes estSlots quot
+    let quotOps := ctx.evalQuotientCost sumHeight effNodes estSlots quot
     values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int) |>.push (quotOps : Int)
   return values
 
-/-- Build one group state using measured ungrouped `singletonShapes` for
-singletons (`members.size == 1`) and the `retune` + `C7a` + `C7b` shape model
-for multi-member groups (`members.size ≥ 2`). -/
+/-- Build one group state using measured ungrouped `singletonShapes` (or
+post-vectorization `singletonVec` when `--vec-max-lanes >= 2`) for singletons
+(`members.size == 1`) and the `retune` + `C7a` + `C7b` shape model for
+multi-member groups (`members.size ≥ 2`). -/
 def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.run do
   if members.isEmpty then
     return { alive := false, cost := emptyCost ctx.workloads.size }
@@ -670,16 +800,26 @@ def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.
     maxPinnedSlots := max maxPinnedSlots c.slotCount
     maxStreamedSlots := max maxStreamedSlots c.streamedSlotCount
     totalRows := totalRows + ctx.chipTotalRows[m]!
-  let (shape, numLookups) :=
+  let (vecLanes, shape, numLookups) :=
     if members.size == 1 then
-      (ctx.singletonShapes[members[0]!]!, firstChip.lookups.size)
+      let m0 := members[0]!
+      let sv := ctx.singletonVec[m0]!
+      let k := max 1 sv.lanes
+      let lk := if k ≥ 2 then k * max 1 firstChip.lookups.size else firstChip.lookups.size
+      (k, sv.shape, lk)
     else
       let width3 := 1 + sumPrivLifted + maxShared
       let width5 := 1 + sumPrivLifted5 + maxShared5
-      ctx.groupShapeAndLookups width3 lookupSlots maxConstraintDeg
+      let (sh, lk) := ctx.groupShapeAndLookups width3 lookupSlots maxConstraintDeg
         width5 lookupSlots5 maxConstraintDeg5
-  let estSlots := ctx.evalQuotientSlots shape.1 sumNodes sumZeros numLookups
-    members.size maxPinnedSlots maxStreamedSlots
+      (1, sh, lk)
+  let estSlots :=
+    if members.size == 1 && vecLanes ≥ 2 then
+      ctx.evalQuotientSlots shape.1 (vecLanes * sumNodes) (vecLanes * sumZeros) numLookups
+        1 0 0
+    else
+      ctx.evalQuotientSlots shape.1 sumNodes sumZeros numLookups
+        members.size maxPinnedSlots maxStreamedSlots
   let mut shardRows : Array (Array Nat) := #[]
   if totalRows > 0 then
     shardRows := Array.emptyWithCapacity ctx.workloads.size
@@ -689,13 +829,13 @@ def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.
         for (s, r) in w.chipShards[m]! do
           arr := arr.modify s (· + r)
       shardRows := shardRows.push arr
-  let cost := ctx.evalRowsCost shape sumNodes estSlots shardRows totalRows
+  let cost := ctx.evalRowsCost shape sumNodes estSlots shardRows totalRows vecLanes
   return {
     alive := true, members, hasPinned, gpuEligible,
     sumPrivLifted, maxShared, maxConstraintDeg, lookupSlots,
     sumPrivLifted5, maxShared5, maxConstraintDeg5, lookupSlots5,
     minMemberCols, maxMemberCols, minMemberLookups, maxMemberLookups,
-    sumNodes, sumZeros, maxPinnedSlots, maxStreamedSlots, estSlots, shape,
+    sumNodes, sumZeros, maxPinnedSlots, maxStreamedSlots, estSlots, vecLanes, shape,
     shardRows, totalRows, cost }
 
 def Context.withinLimits (ctx : Context) (totalNodes totalZeros : Nat) : Bool :=
@@ -978,8 +1118,20 @@ def totalQuotOps (cost : Array Int) (numWorkloads : Nat) : Int := Id.run do
 
 def maxGroupStats (groups : Array GroupState) : Nat × Nat × Nat :=
   groups.foldl (fun (mn, mz, mm) g =>
-    if g.alive then (max mn g.sumNodes, max mz g.sumZeros, max mm g.members.size)
+    if g.alive then (max mn g.effNodes, max mz g.effZeros, max mm g.members.size)
     else (mn, mz, mm)) (0, 0, 0)
+
+/-- Vectorized-singleton histogram across alive groups:
+`(vecTotal, k16, k8, k4, k2)`. -/
+def vecGroupStats (groups : Array GroupState) : Nat × Nat × Nat × Nat × Nat :=
+  groups.foldl (fun (tot, k16, k8, k4, k2) g =>
+    if !g.alive || g.vecLanes < 2 then (tot, k16, k8, k4, k2)
+    else
+      (tot + 1,
+       k16 + (if g.vecLanes == 16 then 1 else 0),
+       k8 + (if g.vecLanes == 8 then 1 else 0),
+       k4 + (if g.vecLanes == 4 then 1 else 0),
+       k2 + (if g.vecLanes == 2 then 1 else 0))) (0, 0, 0, 0, 0)
 
 /-- Quotient-cliff summary across alive groups:
 `(maxSlotsAll, maxHotSlots, hot1WarpCount, hotSpillCount, hotQ4Count)`. -/
@@ -1040,6 +1192,12 @@ structure Options where
   quotSpillMulPct : Nat := 800
   quotQ4MulPct : Nat := 125
   maxHotGroupSlots : Nat := 0
+  vecMaxLanes : Nat := 1
+  vecMaxWidth : Nat := 30
+  vecMaxTotalWidth : Nat := 256
+  vecMaxSlots : Nat := 194
+  vecMinRows : Nat := 0
+  vecSlotMode : Option QuotSlotMode := none
   fftSlackBps : Nat := 0
   maxMemberConstraintDeg : Nat := 5
   coldMaxWidthPct : Nat := 150
@@ -1151,6 +1309,27 @@ def parseArgs : List String → Options → Except String Options
   | "--max-hot-group-slots" :: n :: rest, o => match n.toNat? with
     | some n => parseArgs rest { o with maxHotGroupSlots := n }
     | none => .error "--max-hot-group-slots expects a number"
+  | "--vec-max-lanes" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with vecMaxLanes := n }
+    | none => .error "--vec-max-lanes expects a number"
+  | "--vec-max-width" :: n :: rest, o => match n.toNat? with
+    | some n => if n ≥ 3 then parseArgs rest { o with vecMaxWidth := n }
+      else .error "--vec-max-width must be >= 3"
+    | none => .error "--vec-max-width expects a number"
+  | "--vec-max-total-width" :: n :: rest, o => match n.toNat? with
+    | some n => if n ≥ 8 then parseArgs rest { o with vecMaxTotalWidth := n }
+      else .error "--vec-max-total-width must be >= 8"
+    | none => .error "--vec-max-total-width expects a number"
+  | "--vec-max-slots" :: n :: rest, o => match n.toNat? with
+    | some n => if n > 0 then parseArgs rest { o with vecMaxSlots := n }
+      else .error "--vec-max-slots must be positive"
+    | none => .error "--vec-max-slots expects a number"
+  | "--vec-min-rows" :: n :: rest, o => match n.toNat? with
+    | some n => parseArgs rest { o with vecMinRows := n }
+    | none => .error "--vec-min-rows expects a number"
+  | "--vec-slot-mode" :: mode :: rest, o => match QuotSlotMode.parse? mode with
+    | some m => parseArgs rest { o with vecSlotMode := some m }
+    | none => .error "--vec-slot-mode expects pinned, streamed-zeros, or streamed"
   | "--fft-slack-bps" :: n :: rest, o => match n.toNat? with
     | some n => parseArgs rest { o with fftSlackBps := n }
     | none => .error "--fft-slack-bps expects a number"
@@ -1337,6 +1516,42 @@ def runSweep (ctx : Context) (o : Options) (weights : Array Float)
       current := addAll current bestDelta
       movesB := movesB + 1
 
+  -- Phase B2: when horizontal vectorization is enabled, test jointly splitting out
+  -- all active vectorizable members (`vecLanes ≥ 2` and `totalRows > 0`) from a
+  -- multi-member group to escape power-of-two height / co-vectorization local minima.
+  if ctx.vecMaxLanes ≥ 2 then
+    let numSlotsVec := groups.size
+    for srcGid in [:numSlotsVec] do
+      let src := groups[srcGid]!
+      if !src.alive || src.hasPinned || src.members.size < 2 || src.totalRows == 0 then
+        continue
+      let vecMembers := src.members.filter fun m =>
+        decide (ctx.singletonVec[m]!.lanes ≥ 2) && decide (ctx.chipTotalRows[m]! > 0)
+      if vecMembers.size < 2 then continue
+      let restMembers := src.members.filter fun m =>
+        !(decide (ctx.singletonVec[m]!.lanes ≥ 2) && decide (ctx.chipTotalRows[m]! > 0))
+      let remState := ctx.buildGroup restMembers
+      let mut splitCost := remState.cost
+      for m in vecMembers do
+        splitCost := addAll splitCost singletonCache[m]!
+      let delta := subAll splitCost src.cost
+      let gain := score weights delta
+      if gain < -1e-10 &&
+          fits o.fftBudgetOnly o.fftSlackBps o.fftWeightMilli o.aggrWeightMilli
+            o.quotWeightMilli initial current delta then
+        if restMembers.isEmpty then
+          groups := groups.set! srcGid { alive := false }
+          aliveCount := aliveCount - 1
+        else
+          groups := groups.set! srcGid remState
+        for m in vecMembers do
+          let newGid := groups.size
+          groups := groups.push (ctx.buildGroup #[m])
+          owner := owner.set! m newGid
+          aliveCount := aliveCount + 1
+        current := addAll current delta
+        movesA := movesA + 1
+
   -- Phase C: targeted member swaps among top-K hottest groups by weighted FFT + quotient.
   if o.swapTopGroups ≥ 2 then
     let mut hotGids : Array (Nat × Int) := #[]
@@ -1483,6 +1698,11 @@ def runSearch (ctx : Context) (o : Options) (startGroups : Array GroupState)
       let (maxNodes, _maxZeros, maxMem) := maxGroupStats groups
       let (_maxSlotsAll, maxHotSlots, hotWarn, hotSpill, hotQ4) :=
         quotGroupStats groups o.quotSlotWarn o.quotSlotSpill
+      let (vecTot, v16, v8, v4, v2) := vecGroupStats groups
+      let vecSuffix :=
+        if o.vecMaxLanes ≥ 2 then
+          s!", vec={vecTot}[K16={v16},K8={v8},K4={v4},K2={v2}]"
+        else ""
       let fft0Init := initial[3]!
       let fft0Cur := current[3]!
       let aggr0Init := initial[4]!
@@ -1495,7 +1715,7 @@ def runSearch (ctx : Context) (o : Options) (startGroups : Array GroupState)
         fft0 {fft0Cur / 2} vs {fft0Init / 2} bfly, \
         aggr0 {aggr0Cur / 2} vs {aggr0Init / 2} bfly, \
         quot0 {quot0Cur / 2} vs {quot0Init / 2} bfly, \
-        hotSlots max={maxHotSlots} (1w={hotWarn}, glob={hotSpill}, q4={hotQ4}), \
+        hotSlots max={maxHotSlots} (1w={hotWarn}, glob={hotSpill}, q4={hotQ4}){vecSuffix}, \
         objective {score weights current}"
       if moves == 0 then break
   return (groups, initial, current, weights)
@@ -1521,7 +1741,8 @@ def isC2SingleEligible (chips : Array Chip) (isPinned : Array Bool) (m : Nat) : 
     rawLk ≥ 2 && effW ≤ (135 * origW) / 100 + 16
 
 /-- Emit JSON policy entries for all multi-member groups (`size >= 2`) and, when
-`emitC2Singles` is enabled, eligible 1-member `C2` lookup-compaction singletons. -/
+`emitC2Singles` is enabled, eligible non-vectorized (`vecLanes < 2`) 1-member
+`C2` lookup-compaction singletons. -/
 def emitPolicy (chips : Array Chip) (isPinned : Array Bool) (prefix_ : String)
     (emitC2Singles : Bool) (ordered : Array GroupState) : Array Json × Nat × Nat := Id.run do
   let mut out : Array Json := #[]
@@ -1532,7 +1753,7 @@ def emitPolicy (chips : Array Chip) (isPinned : Array Bool) (prefix_ : String)
       out := out.push <|
         Json.arr #[toJson s!"{prefix_}_{pad2 multiIdx}", toJson (g.members.map (chips[·]!.name))]
       multiIdx := multiIdx + 1
-    else if emitC2Singles && g.members.size == 1 then
+    else if emitC2Singles && g.members.size == 1 && g.vecLanes < 2 then
       let m := g.members[0]!
       if isC2SingleEligible chips isPinned m then
         out := out.push <|
@@ -1661,8 +1882,16 @@ def run (o : Options) : IO Unit := do
     if isEntry[i]! || overDeg then
       isPinned := isPinned.set! i true
 
+  let effectiveVecSlotMode := o.vecSlotMode.getD o.quotSlotMode
+  let singletonVec : Array SingletonVecInfo :=
+    (Array.range chips.size).map fun i =>
+      selectSingletonVec chips[i]! isEntry[i]! singletonShapes[i]! chipTotalRows[i]!
+        o.vecMaxLanes o.vecMaxWidth o.vecMaxTotalWidth o.vecMaxSlots o.vecMinRows
+        effectiveVecSlotMode o.quotSlotsPerLookup
+        o.logBlowup o.extensionDegree o.maxLookupGroup
+
   let ctx : Context := {
-    chips, isPinned, singletonShapes, workloads, chipTotalRows,
+    chips, isEntry, isPinned, singletonShapes, singletonVec, workloads, chipTotalRows,
     logBlowup := o.logBlowup,
     extensionDegree := o.extensionDegree,
     maxLookupGroup := o.maxLookupGroup,
@@ -1682,6 +1911,7 @@ def run (o : Options) : IO Unit := do
     quotSpillMulPct := o.quotSpillMulPct,
     quotQ4MulPct := o.quotQ4MulPct,
     maxHotGroupSlots := o.maxHotGroupSlots,
+    vecMaxLanes := o.vecMaxLanes,
     coldMaxWidthPct := o.coldMaxWidthPct,
     coldMaxWidthPad := o.coldMaxWidthPad,
     activeMaxSpanPct := o.activeMaxSpanPct,
@@ -1743,6 +1973,7 @@ def run (o : Options) : IO Unit := do
   let (maxNodesUsed, maxZerosUsed, maxMembersUsed) := maxGroupStats ordered
   let (maxSlotsUsed, maxHotSlotsUsed, hotWarnUsed, hotSpillUsed, hotQ4Used) :=
     quotGroupStats ordered o.quotSlotWarn o.quotSlotSpill
+  let (vecTotUsed, vecK16Used, vecK8Used, vecK4Used, vecK2Used) := vecGroupStats ordered
   let (policy, multiGroupsEmitted, c2SinglesEmitted) :=
     emitPolicy chips isPinned o.prefix_ (!o.noC2Singles) ordered
   IO.FS.writeFile o.output ((Json.arr policy).pretty ++ "\n")
@@ -1752,9 +1983,10 @@ def run (o : Options) : IO Unit := do
     circuits := circuits.push <| Json.mkObj [
       ("members", toJson (g.members.map (chips[·]!.name))),
       ("shape", toJson #[main, auxiliary, quotient]),
+      ("vec_lanes", toJson g.vecLanes),
       ("gpu_eligible", toJson g.gpuEligible),
-      ("nodes", toJson g.sumNodes),
-      ("zeros", toJson g.sumZeros),
+      ("nodes", toJson g.effNodes),
+      ("zeros", toJson g.effZeros),
       ("est_slots", toJson g.estSlots),
       ("total_rows", toJson g.totalRows),
       ("cost", toJson g.cost)]
@@ -1778,6 +2010,12 @@ def run (o : Options) : IO Unit := do
     ("hot_q4_circuits", toJson hotQ4Used),
     ("multi_groups_emitted", toJson multiGroupsEmitted),
     ("c2_singles_emitted", toJson c2SinglesEmitted),
+    ("vec_singles_predicted", toJson vecTotUsed),
+    ("vec_lanes_hist", Json.mkObj [
+      ("k16", toJson vecK16Used),
+      ("k8", toJson vecK8Used),
+      ("k4", toJson vecK4Used),
+      ("k2", toJson vecK2Used)]),
     ("max_member_constraint_deg", toJson o.maxMemberConstraintDeg),
     ("pinned_deg_chips", toJson pinnedDegChips),
     ("sweeps", toJson o.sweeps),
@@ -1800,6 +2038,12 @@ def run (o : Options) : IO Unit := do
     ("quot_spill_mul_pct", toJson o.quotSpillMulPct),
     ("quot_q4_mul_pct", toJson o.quotQ4MulPct),
     ("max_hot_group_slots", toJson o.maxHotGroupSlots),
+    ("vec_max_lanes", toJson o.vecMaxLanes),
+    ("vec_max_width", toJson o.vecMaxWidth),
+    ("vec_max_total_width", toJson o.vecMaxTotalWidth),
+    ("vec_max_slots", toJson o.vecMaxSlots),
+    ("vec_min_rows", toJson o.vecMinRows),
+    ("vec_slot_mode", toJson effectiveVecSlotMode.toString),
     ("init_ungrouped", toJson o.initUngrouped),
     ("try_both", toJson o.tryBoth),
     ("selected_start", toJson selectedLabel),
@@ -1821,6 +2065,11 @@ def run (o : Options) : IO Unit := do
     ("selected_start", toJson selectedLabel),
     ("multi_groups_emitted", toJson multiGroupsEmitted),
     ("c2_singles_emitted", toJson c2SinglesEmitted),
+    ("vec_singles_predicted", toJson vecTotUsed),
+    ("vec_k16", toJson vecK16Used),
+    ("vec_k8", toJson vecK8Used),
+    ("vec_k4", toJson vecK4Used),
+    ("vec_k2", toJson vecK2Used),
     ("pinned_deg_chips", toJson pinnedDegChips),
     ("max_group_nodes_used", toJson maxNodesUsed),
     ("max_group_zeros_used", toJson maxZerosUsed),
@@ -1842,7 +2091,13 @@ private def mkTestCtx (chips : Array Chip) (isEntry : Array Bool)
     (maxMemberConstraintDeg : Nat := 5)
     (singletonShapesOpt : Option (Array Shape) := none)
     (quotSlotMode : QuotSlotMode := .pinned)
-    (maxHotGroupSlots : Nat := 0) : Context :=
+    (maxHotGroupSlots : Nat := 0)
+    (vecMaxLanes : Nat := 1)
+    (vecMaxWidth : Nat := 30)
+    (vecMaxTotalWidth : Nat := 256)
+    (vecMaxSlots : Nat := 194)
+    (vecMinRows : Nat := 0)
+    (vecSlotModeOpt : Option QuotSlotMode := none) : Context :=
   let chipTotalRows := chipShards.map fun arr => arr.foldl (fun acc (_, r) => acc + r) 0
   let isPinned := (Array.range chips.size).map fun i =>
     isEntry[i]! ||
@@ -1850,7 +2105,12 @@ private def mkTestCtx (chips : Array Chip) (isEntry : Array Bool)
   let singletonShapes := singletonShapesOpt.getD <|
     chips.map fun c =>
       shapeFromSummary c.origWidth c.lookups c.constraintDegree 2 3 8
-  { chips, isPinned, singletonShapes,
+  let effVecSlotMode := vecSlotModeOpt.getD quotSlotMode
+  let singletonVec := (Array.range chips.size).map fun i =>
+    selectSingletonVec chips[i]! isEntry[i]! singletonShapes[i]! chipTotalRows[i]!
+      vecMaxLanes vecMaxWidth vecMaxTotalWidth vecMaxSlots vecMinRows
+      effVecSlotMode 4 2 3 8
+  { chips, isEntry, isPinned, singletonShapes, singletonVec,
     workloads := #[{ numShards, chipShards }],
     chipTotalRows,
     logBlowup := 2,
@@ -1872,6 +2132,7 @@ private def mkTestCtx (chips : Array Chip) (isEntry : Array Bool)
     quotSpillMulPct := 800,
     quotQ4MulPct := 125,
     maxHotGroupSlots,
+    vecMaxLanes,
     coldMaxWidthPct := 150,
     coldMaxWidthPad := 24,
     activeMaxSpanPct := 200,
@@ -2286,6 +2547,190 @@ private def testBaselineSplitEscapesGlobCliff : Bool :=
 
 #guard testBaselineSplitEscapesGlobCliff
 
+-- 15. `selectSingletonVec` matches `Aiur.Optimized.Vectorize.selectChipLanes`:
+--     disabled when `vecMaxLanes <= 1`, rejects entry/wide/cold-below-min-rows,
+--     unlocks `K = 16` with `q = 1 -> 2` retune on narrow leaves, rejects `K = 8`
+--     when `K * L >= 28` bumps `q = 2 -> 4`, and distinguishes `.pinned` vs
+--     `.streamed` slot ceilings (`K = 2` vs `K = 4`).
+private def testVecSelectMatchesPlanAndSlots : Bool :=
+  let cLeaf : Chip := {
+    name := "leaf10", privateColumns := 2, lifted := 0, shared := 8,
+    lookups := #[(1, 1)], constraintDegree := 2, nodes := 60, zeros := 7, gpuEligible := true }
+  let cMed : Chip := {
+    name := "med24", privateColumns := 4, lifted := 0, shared := 20,
+    lookups := Array.replicate 4 (1, 1), constraintDegree := 3,
+    nodes := 400, zeros := 30, gpuEligible := true }
+  let sLeafOff := selectSingletonVec cLeaf false (10, 3, 1) 65536 1 30 256 194 0 .streamed 4 2 3 8
+  let sLeafEntry := selectSingletonVec cLeaf true (10, 3, 1) 65536 16 30 256 194 0 .streamed 4 2 3 8
+  let sLeaf16 := selectSingletonVec cLeaf false (10, 3, 1) 65536 16 30 256 194 0 .streamed 4 2 3 8
+  let sMedPin := selectSingletonVec cMed false (24, 6, 2) 65536 8 30 256 194 0 .pinned 4 2 3 8
+  let sMedStr := selectSingletonVec cMed false (24, 6, 2) 65536 8 30 256 194 0 .streamed 4 2 3 8
+  let sMedWideCap := selectSingletonVec cMed false (24, 6, 2) 65536 8 20 256 194 0 .streamed 4 2 3 8
+  let sMedColdMin := selectSingletonVec cMed false (24, 6, 2) 200 8 30 256 194 1024 .streamed 4 2 3 8
+  let sMedHotMin := selectSingletonVec cMed false (24, 6, 2) 5000 8 30 256 194 1024 .streamed 4 2 3 8
+  sLeafOff == { lanes := 1, shape := (10, 3, 1) } &&
+    sLeafEntry.lanes == 1 &&
+    sLeaf16 == { lanes := 16, shape := (160, 24, 2) } &&
+    sMedPin == { lanes := 2, shape := (48, 12, 2) } &&
+    sMedStr == { lanes := 4, shape := (96, 24, 2) } &&
+    sMedWideCap.lanes == 1 &&
+    sMedColdMin.lanes == 1 &&
+    sMedHotMin == { lanes := 4, shape := (96, 24, 2) }
+
+#guard testVecSelectMatchesPlanAndSlots
+
+-- 16. Incremental `evalAddMemberCostSlots` / `evalMergeGroupsCostSlots` and
+--     running `current` cost stay 100% exact when singletons are vectorized
+--     (and multi-member groups never inherit `K * nodes` from vectorized singletons).
+private def testVecIncrementalExact : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 0, shared := 16,
+    lookups := #[(1, 1), (1, 1)], constraintDegree := 2,
+    nodes := 120, zeros := 15, gpuEligible := true }
+  let chips := #[mk "v0", mk "v1"]
+  let ctx := mkTestCtx chips #[false, false] 1
+    #[#[(0, 4000)], #[(0, 3000)]] 5 none .streamed 0 8 60 256 194 0 (some .streamed)
+  let g0 := ctx.buildGroup #[0]
+  let g1 := ctx.buildGroup #[1]
+  let g01 := ctx.buildGroup #[0, 1]
+  let start := #[g0, g1]
+  let cache := start.map (·.cost)
+  let opts := { testOpts with
+    aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000,
+    quotSlotMode := .streamed, vecMaxLanes := 8, vecMaxWidth := 60 }
+  let (groups, _, cur, _) := searchPure ctx opts start cache
+  g0.vecLanes == 8 && g1.vecLanes == 8 && g01.vecLanes == 1 &&
+    g0.sumNodes == 120 && g0.effNodes == 960 &&
+    g01.sumNodes == 240 && g01.effNodes == 240 &&
+    ctx.evalAddMemberCostSlots g0 1 == (g01.cost, g01.estSlots) &&
+    ctx.evalMergeGroupsCostSlots g0 g1 == (g01.cost, g01.estSlots) &&
+    totalCost groups 1 == cur
+
+#guard testVecIncrementalExact
+
+-- 17. Vec-aware search keeps hot narrow chips ungrouped as `K = 8` vectorized
+--     singletons while packing identical cold narrow chips into a multi-member
+--     group; `emitPolicy` skips 1-member `C2` wrappers on vectorized singletons.
+private def testVecKeepsHotUngroupedPacksCold : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 0, shared := 16,
+    lookups := #[(1, 1), (1, 1), (1, 1)], constraintDegree := 2,
+    nodes := 120, zeros := 15, gpuEligible := true }
+  let chips := #[mk "hot_a", mk "hot_b", mk "cold_a", mk "cold_b"]
+  let ctx := mkTestCtx chips #[false, false, false, false] 1
+    #[#[(0, 20000)], #[(0, 20000)], #[], #[]] 5 none .streamed 0 8 60 256 194 0 (some .streamed)
+  let start := (Array.range 4).map fun i => ctx.buildGroup #[i]
+  let cache := start.map (·.cost)
+  let opts := { testOpts with
+    aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000,
+    quotSlotMode := .streamed, vecMaxLanes := 8, vecMaxWidth := 60 }
+  let (groups, _, cur, _) := searchPure ctx opts start cache
+  let ordered := (groups.filter (·.alive)).qsort fun a b => a.members[0]! < b.members[0]!
+  let (pol, multiN, c2N) := emitPolicy chips ctx.isPinned "P" true ordered
+  let (vecTot, v16, v8, v4, v2) := vecGroupStats ordered
+  ordered.size == 3 &&
+    ordered.any (fun g => g.members == #[0] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[1] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[2, 3] && g.vecLanes == 1) &&
+    vecTot == 2 && v16 == 0 && v8 == 2 && v4 == 0 && v2 == 0 &&
+    multiN == 1 && c2N == 0 && pol.size == 1 &&
+    pol[0]! == Json.arr #[toJson "P_00", toJson #["cold_a", "cold_b"]] &&
+    totalCost groups 1 == cur
+
+#guard testVecKeepsHotUngroupedPacksCold
+
+-- 18. Starting from a pre-grouped baseline mega-group `[hot_0, hot_1, hot_2, cold_0, cold_1]`
+--     where single-member Phase A splits are trapped in a power-of-two height local minimum
+--     (`3 * 160k` and `2 * 160k` both pad to `524,288`), Phase B2 jointly splits out
+--     `[hot_0, hot_1, hot_2]` as `K = 8` vectorized singletons while keeping `[cold_0, cold_1]`
+--     packed together.
+private def testVecBaselineJointSplitEscapesLocalMin : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 0, shared := 16,
+    lookups := #[(1, 1), (1, 1)], constraintDegree := 2,
+    nodes := 100, zeros := 12, gpuEligible := true }
+  let chips := #[mk "hot_0", mk "hot_1", mk "hot_2", mk "cold_0", mk "cold_1"]
+  let ctx := mkTestCtx chips #[false, false, false, false, false] 1
+    #[#[(0, 160000)], #[(0, 160000)], #[(0, 160000)], #[], #[]]
+    5 none .streamed 0 8 60 256 194 0 (some .streamed)
+  let start := #[ctx.buildGroup #[0, 1, 2, 3, 4]]
+  let cache := (Array.range 5).map fun i => (ctx.buildGroup #[i]).cost
+  let opts := { testOpts with
+    colWeightMilli := 1, circuitWeightMilli := 1,
+    aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000,
+    quotSlotMode := .streamed, vecMaxLanes := 8, vecMaxWidth := 60 }
+  let (groups, initCost, curCost, _) := searchPure ctx opts start cache
+  let ordered := (groups.filter (·.alive)).qsort fun a b => a.members[0]! < b.members[0]!
+  let (vecTot, _, v8, _, _) := vecGroupStats ordered
+  ordered.size == 4 &&
+    vecTot == 3 && v8 == 3 &&
+    ordered.any (fun g => g.members == #[0] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[1] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[2] && g.vecLanes == 8) &&
+    ordered.any (fun g => g.members == #[3, 4] && g.vecLanes == 1) &&
+    totalProverCost opts curCost 1 < totalProverCost opts initCost 1 &&
+    totalCost groups 1 == curCost
+
+#guard testVecBaselineJointSplitEscapesLocalMin
+
+-- 19. Default `--vec-max-lanes <= 1` stays 100% backwards-compatible: `vecLanes == 1`
+--     everywhere, eligible 1-member `C2` singletons are still emitted, and enabling
+--     `vecMaxLanes = 8` strictly reduces FFT vs `vecMaxLanes = 1`.
+private def testVecDisabledBackwardsCompat : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 0, shared := 16,
+    lookups := #[(1, 1), (1, 1), (1, 1)], constraintDegree := 2,
+    nodes := 120, zeros := 15, gpuEligible := true }
+  let chips := #[mk "hot_a", mk "hot_b", mk "cold_a", mk "cold_b"]
+  let shards := #[#[(0, 20000)], #[(0, 20000)], #[], #[]]
+  let ctxOff := mkTestCtx chips #[false, false, false, false] 1 shards 5 none .streamed 0 1 60
+  let ctxZero := mkTestCtx chips #[false, false, false, false] 1 shards 5 none .streamed 0 0 60
+  let ctxVec := mkTestCtx chips #[false, false, false, false] 1 shards 5 none .streamed 0 8 60
+  let optsOff := { testOpts with
+    aggrWeightMilli := 1000, fftSlackBps := 100, quotWeightMilli := 1000,
+    quotSlotMode := .streamed }
+  let optsVec := { optsOff with vecMaxLanes := 8, vecMaxWidth := 60 }
+  let startOff := (Array.range 4).map fun i => ctxOff.buildGroup #[i]
+  let startZero := (Array.range 4).map fun i => ctxZero.buildGroup #[i]
+  let startVec := (Array.range 4).map fun i => ctxVec.buildGroup #[i]
+  let (gOff, _, curOff, _) := searchPure ctxOff optsOff startOff (startOff.map (·.cost))
+  let (_, _, curZero, _) := searchPure ctxZero optsOff startZero (startZero.map (·.cost))
+  let (_, _, curVec, _) := searchPure ctxVec optsVec startVec (startVec.map (·.cost))
+  let ordOff := (gOff.filter (·.alive)).qsort fun a b => a.members[0]! < b.members[0]!
+  let (_, multiN, c2N) := emitPolicy chips ctxOff.isPinned "P" true ordOff
+  curOff == curZero &&
+    vecGroupStats ordOff == (0, 0, 0, 0, 0) &&
+    multiN == 1 && c2N == 2 &&
+    curVec[3]! < curOff[3]!
+
+#guard testVecDisabledBackwardsCompat
+
+-- 20. CLI argument parser accepts valid `--vec-*` flags and rejects invalid bounds.
+private def testVecParseArgs : Bool :=
+  let base : Options := { metrics := "m.json", output := "o.json" }
+  let okRes := parseArgs
+    ["--prefix", "P", "--shard-profile", "p.json",
+     "--vec-max-lanes", "8", "--vec-max-width", "120",
+     "--vec-max-total-width", "256", "--vec-max-slots", "194",
+     "--vec-min-rows", "1024", "--vec-slot-mode", "streamed"] base
+  let okMatch := match okRes with
+    | .ok o =>
+      o.vecMaxLanes == 8 && o.vecMaxWidth == 120 && o.vecMaxTotalWidth == 256 &&
+        o.vecMaxSlots == 194 && o.vecMinRows == 1024 &&
+        o.vecSlotMode == some .streamed
+    | .error _ => false
+  let badWidth := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--vec-max-width", "2"] base with | .error _ => true | .ok _ => false
+  let badTotal := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--vec-max-total-width", "4"] base with | .error _ => true | .ok _ => false
+  let badSlots := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--vec-max-slots", "0"] base with | .error _ => true | .ok _ => false
+  let badMode := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--vec-slot-mode", "bogus"] base with | .error _ => true | .ok _ => false
+  okMatch && badWidth && badTotal && badSlots && badMode
+
+#guard testVecParseArgs
+
 end GroupingSearch
 
 def main (args : List String) : IO UInt32 := do
@@ -2305,6 +2750,9 @@ def main (args : List String) : IO UInt32 := do
         [--quot-slot-warn N] [--quot-slot-spill N] \
         [--quot-warn-mul-pct N] [--quot-spill-mul-pct N] \
         [--quot-q4-mul-pct N] [--max-hot-group-slots N] \
+        [--vec-max-lanes N] [--vec-max-width N] [--vec-max-total-width N] \
+        [--vec-max-slots N] [--vec-min-rows N] \
+        [--vec-slot-mode pinned|streamed-zeros|streamed] \
         [--fft-slack-bps N] [--max-member-constraint-deg N] \
         [--cold-max-width-pct N] [--cold-max-width-pad N] \
         [--active-max-span-pct N] [--active-max-span-pad N] \
