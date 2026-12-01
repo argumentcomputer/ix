@@ -1023,7 +1023,8 @@ impl Wrapper {
   ) -> Result<Self, String> {
     let entry = entry.into();
     let (artifact_digest, program, plan) = Self::program(package, &entry)?;
-    let backend = Backend::for_batch_on_device(plan, parameters, device)?;
+    let backend =
+      Backend::for_one_shard_batch_on_device(plan, parameters, device)?;
     Self::finish(
       program,
       entry,

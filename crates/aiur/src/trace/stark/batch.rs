@@ -654,6 +654,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     {
       return Err("invalid streamed batch".into());
     }
+    self.unpinned_shards(plan.shards)?;
     let claim = self.claim(entry, args, output)?;
     plan.memory_intervals.sort_unstable();
     let mut previous = None;

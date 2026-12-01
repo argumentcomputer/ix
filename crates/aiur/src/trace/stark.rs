@@ -201,6 +201,18 @@ impl Parameters {
 fn with_row_budget(
   system: System<GoldilocksBlake3V6Config>,
 ) -> System<GoldilocksBlake3V6Config> {
+  let budget = system
+    .config
+    .stage_1_pinning()
+    .then(|| stark_key::admission::row_budget(&system.circuits));
+  map_config(system, |config| config.with_batch_row_budget(budget))
+}
+
+/// `system` with its configuration replaced by `f` of it.
+fn map_config(
+  system: System<GoldilocksBlake3V6Config>,
+  f: impl FnOnce(GoldilocksBlake3V6Config) -> GoldilocksBlake3V6Config,
+) -> System<GoldilocksBlake3V6Config> {
   let System {
     config,
     circuits,
@@ -208,17 +220,15 @@ fn with_row_budget(
     preprocessed_indices,
     vk_digest,
   } = system;
-  let budget = config
-    .stage_1_pinning()
-    .then(|| stark_key::admission::row_budget(&circuits));
   System {
-    config: config.with_batch_row_budget(budget),
+    config: f(config),
     circuits,
     preprocessed_commit,
     preprocessed_indices,
     vk_digest,
   }
 }
+
 impl Default for Parameters {
   fn default() -> Self {
     Self::DEFAULT
@@ -608,6 +618,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       true,
       lookup_group_policy,
     )
+  }
+
+  /// A batch backend for batches of **one shard** (the normalized roots of a
+  /// compression hop, [`Self::prove_normalized`]): segmented memory, as
+  /// [`Self::for_batch_on_device`], without stage-1 pinning. A batch of one
+  /// shard needs no pinning ([`stark_key::security::check_unpinned_batch`]),
+  /// so its key and proofs stay those of the unpinned protocol; every
+  /// verifier of the key rejects a batch of several shards below 128
+  /// unique-decoding bits, and so does this backend's prover.
+  pub fn for_one_shard_batch_on_device(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let mut backend = Self::for_batch_on_device(plan, parameters, device)?;
+    backend.system = map_config(backend.system, |_| {
+      parameters.config(device, false)
+    });
+    Ok(backend)
   }
 
   /// [`Self::for_batch_on_device`] with an explicit ROM row layout (e.g.
@@ -1195,10 +1224,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     shards: usize,
   ) -> bool {
     shards <= Self::MAX_SHARDS
+      && self.unpinned_shards(shards).is_ok()
       && self.row_budget().is_none_or(|budget| {
         let (total, lookups) = self.planned_row_sums(heights, rows, shards);
         total <= budget.rows && lookups <= budget.lookup_rows
       })
+  }
+
+  /// The rule for `shards` shards of an unpinned system
+  /// ([`stark_key::security::check_unpinned_batch`]); any number for a
+  /// pinned one.
+  pub(super) fn unpinned_shards(&self, shards: usize) -> Result<(), String> {
+    if self.system.config.stage_1_pinning() {
+      return Ok(());
+    }
+    stark_key::security::check_unpinned_batch(
+      &self.parameters.commitment(),
+      &self.parameters.fri(),
+      shards,
+    )
   }
 
   /// Whether batches of shards with these `(active, log_degrees)` shapes are

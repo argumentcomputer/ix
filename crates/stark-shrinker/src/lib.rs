@@ -416,11 +416,22 @@ impl<'p, 'a> StarkShrinker<'p, 'a> {
     inner_proof_bytes: &[u8],
   ) -> Result<ShrinkOutput, String> {
     // 1. Validate inner v6 key & 128-bit floor fail-closed (rejects v5 / Fp^2 / Horner).
-    let _ = stark_key::from_bytes(inner_key_bytes)
+    let (inner_system, _, _) = stark_key::from_bytes(inner_key_bytes)
       .map_err(|e| format!("inner verifying key rejected: {e}"))?;
     // 2. Validate inner v6 proof canonical wire encoding before executing recursion.
     let inner_proof = BatchProof::from_bytes(inner_proof_bytes)
       .map_err(|e| format!("inner proof decode failed: {e}"))?;
+    // The key's size rule: row budgets under pinning, one shard without.
+    stark_key::admission::check_batch(
+      &inner_system,
+      inner_proof
+        .preamble
+        .headers
+        .iter()
+        .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+    )
+    .map_err(|e| format!("inner proof rejected: {e}"))?;
+    drop(inner_system);
     let canonical_inner = inner_proof
       .to_bytes()
       .map_err(|e| format!("inner proof re-encode failed: {e}"))?;

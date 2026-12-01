@@ -907,6 +907,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     if lookup_budget >= u128::from(Val::ORDER_U64) {
       return Err("batch height/lookup budget exceeds field".into());
     }
+    self.unpinned_shards(layout.shards.len())?;
     self.shapes_within_budget(
       shapes.iter().map(|(a, d)| (a.as_slice(), d.as_slice())),
     )?;
