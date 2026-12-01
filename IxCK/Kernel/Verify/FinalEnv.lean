@@ -144,43 +144,39 @@ theorem punitReady_mono {env env' : Env md}
 
 theorem refreshFinalEnvCaps_trie (ctx : FinalEnv md) (limit : Nat) :
     (refreshFinalEnvCaps ctx limit).trie = ctx.trie := by
-  unfold refreshFinalEnvCaps
-  cases hc : ctx.caps with
-  | basic hStr0 hPUnit0 =>
-    dsimp only
-    split
-    · rfl
-    · dsimp only; split <;> rfl
-  | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
-    dsimp only
-    split
-    · rfl
-    · dsimp only; split <;> rfl
+  cases ctx with
+  | mk trie hasNat caps =>
+    cases caps with
+    | basic hStr0 hPUnit0 =>
+      unfold refreshFinalEnvCaps
+      dsimp only
+      split
+      · rfl
+      · split <;> rfl
+    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+      unfold refreshFinalEnvCaps
+      dsimp only
+      split
+      · rfl
+      · split <;> rfl
 
 theorem refreshFinalEnvCaps_prim (ctx : FinalEnv md) (limit : Nat) :
     (refreshFinalEnvCaps ctx limit).prim = ctx.prim := by
-  unfold refreshFinalEnvCaps FinalEnv.prim
-  cases hc : ctx.caps with
-  | basic hStr0 hPUnit0 =>
-    dsimp only
-    split
-    · rw [hc]
-      rfl
-    · dsimp only
+  cases ctx with
+  | mk trie hasNat caps =>
+    cases caps with
+    | basic hStr0 hPUnit0 =>
+      unfold refreshFinalEnvCaps
+      dsimp only
       split
-      · rw [hc]
-        rfl
       · rfl
-  | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
-    dsimp only
-    split
-    · rw [hc]
-      rfl
-    · dsimp only
+      · split <;> rfl
+    | withPrim hStr0 hPUnit0 prim hInt0 hBool0 hToBA0 hDecEq0 =>
+      unfold refreshFinalEnvCaps
+      dsimp only
       split
-      · rw [hc]
-        rfl
       · rfl
+      · split <;> rfl
 
 theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env env' : Env md}
     (hag : EnvAgree ctx.trie limit env) (hag' : EnvAgree ctx.trie limit' env')
@@ -273,7 +269,6 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
       · rw [hStr0Eq, h2]; exact (strLitSupported_mono hext (hStr ▸ h2)).symm
       · rw [hPUnit0Eq, h3]; exact (punitReady_mono hext (hPUnit ▸ h3)).symm
     · rw [if_neg hall]
-      dsimp only
       by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit') ctx.hasNat &&
           boolEqFO (hStr0 || strLitSupportedIdx ctx.trie limit') hStr0 &&
           boolEqFO (hPUnit0 || punitReadyIdx ctx.trie limit') hPUnit0) = true
@@ -342,7 +337,6 @@ theorem refreshFinalEnvCaps_spec {ctx : FinalEnv md} {limit limit' : Nat} {env e
         · rw [hs] at h6f; exact nomatch h6f
         · rw [hDecEq0Eq, h6b]; exact (strDecEqSupported_mono hext (strLitSupported_mono hext) (hDecEq hs ▸ h6b)).symm
     · rw [if_neg hall]
-      dsimp only
       by_cases hsame : (boolEqFO (ctx.hasNat || natLitSupportedIdx ctx.trie limit') ctx.hasNat &&
           boolEqFO (hStr0 || strLitSupportedIdx ctx.trie limit') hStr0 &&
           boolEqFO (hPUnit0 || punitReadyIdx ctx.trie limit') hPUnit0 &&
@@ -1848,7 +1842,7 @@ theorem isUnitLikeTyFinal_at0 (t : FinalTrie md) (e : Expr md) :
     isUnitLikeTyFinal (mkFinalEnvAt0 t) e = isUnitLikeTyIdx t 0 e := by
   cases e with
   | const c _ =>
-    unfold isUnitLikeTyFinal isUnitLikeTyIdx mkFinalEnvAt0 mkFinalEnv punitReadyIdx
+    unfold isUnitLikeTyFinal isUnitLikeTyIdx mkFinalEnvAt0 mkFinalEnv FinalEnv.hasPUnit punitReadyIdx
     dsimp only
     rw [← Bool.and_assoc]
     congr 1
