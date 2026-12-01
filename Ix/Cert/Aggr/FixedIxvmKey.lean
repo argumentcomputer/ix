@@ -1379,7 +1379,7 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
             | none => exact ih
             | some n0 =>
               cases c.nodes[wId]? with
-              | none => exact ih
+              | none => cases n0 <;> exact ih
               | some n1 =>
                 cases n0 with
                 | const tagVal =>
