@@ -794,7 +794,9 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
     · simp at hmatch
     · have hrange8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
       rw [hrange8] at hmatch
-      simp [matchListWith, matchPatternWith] at hmatch
+      dsimp only [List.map, List.attach, List.attachWith, matchListWith] at hmatch
+      simp only [matchPatternWith, bind, Except.bind, pure, Except.pure,
+        List.cons_append, List.nil_append, Except.ok.injEq, Option.some.injEq] at hmatch
       subst hmatch
       refine ⟨c', [n0, n1, n2, n3, n4, n5, n6, n7], hk, rfl, hlt, hv, ?_⟩
       rw [hrange8]
@@ -1459,9 +1461,8 @@ theorem bytesPrim_digest_words_eq_chipSpec {P : Program} {cert : ShapeCert} {wor
       · intro heq
         apply List.ext_getElem (by omega)
         intro i hi1 hi2
-        have hgi : vecA.toList[i]'(by simp [vecA, hlenA]; omega) =
-            vecB.toList[i]'(by simp [vecB, hlenB]; omega) := by rw [heq]
-        simp [vecA, vecB] at hgi
+        have hgi : vecA.toList[i]? = vecB.toList[i]? := by rw [heq]
+        simp [vecA, vecB, hi1, hi2] at hgi
         exact fc.natCast_inj56
           (lt_of_lt_of_le (hltA nsA[i] (List.getElem_mem hi1)) (Nat.min_le_right _ _))
           (lt_of_lt_of_le (hltB nsB[i] (List.getElem_mem hi2)) (Nat.min_le_right _ _)) hgi
@@ -3057,7 +3058,7 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
         clear hvOk hvWs hvRest hRestStr hD hlen hlt
         induction wsN with
         | nil => rfl
-        | cons _ _ ih => simp [ih]
+        | cons _ _ ih => simp at ih ⊢; exact ih
       exact ⟨_, ⟨v0, bs, rfl, hfb, by simp [hD]⟩,
         hBuild true wsN restBs restPtr hlen (fun x hx => by unfold U32.base; exact hlt x hx)
           hvOk hvWs' hvRest hRestStr⟩
@@ -3855,7 +3856,9 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
       · simp at hm
       · have hrange8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
         rw [hrange8] at hm
-        simp [matchListWith, matchPatternWith] at hm
+        dsimp only [List.map, List.attach, List.attachWith, matchListWith] at hm
+        simp only [matchPatternWith, bind, Except.bind, pure, Except.pure,
+          List.cons_append, List.nil_append, Except.ok.injEq, Option.some.injEq] at hm
         subst hm
         let extEnv : Environment F Nat :=
           [("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 0), .field (n0 : F)),
