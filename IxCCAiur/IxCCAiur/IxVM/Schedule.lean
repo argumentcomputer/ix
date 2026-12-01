@@ -356,6 +356,9 @@ attribute [circuit_noinline]
   Ix.Kernel.exprMetaMergeBinFO
   Ix.Kernel.mkBvarCold
   Ix.Kernel.mkBvarAddCold
+  Ix.Kernel.mkLetECold
+  Ix.Kernel.instantiate1Go0LetE
+  Ix.Kernel.instantiateListClosedGo0LetE
   Ix.Kernel.Level.isAlwaysZero
   Ix.Kernel.natAddTyOkFinal
   Ix.Kernel.natAddSuccStepFinal
@@ -374,10 +377,6 @@ attribute [circuit_noinline]
 
 attribute [circuit_split_fastpath]
   Ix.Kernel.exprMetaFO
-  Ix.Kernel.instantiateListClosedGo0FO
-  Ix.Kernel.instantiateListClosedGoFO
-  Ix.Kernel.instantiate1Go0FO
-  Ix.Kernel.instantiate1GoFO
 
 /-! ## C5 `IxVMIO` & `Blake3` Intrinsic Bindings (Zero Ixon Address Mutation) -/
 
@@ -1155,6 +1154,9 @@ attribute [circuit_group "ixvm_k_subst_aux"]
   Ix.Kernel.listNthOrBvar
   Ix.Kernel.mkBvarCold
   Ix.Kernel.mkBvarAddCold
+  Ix.Kernel.mkLetECold
+  Ix.Kernel.instantiate1Go0LetE
+  Ix.Kernel.instantiateListClosedGo0LetE
   Ix.Kernel.exprMetaMergeLetEFO
   Ix.Kernel.exprMetaMergeBinFO
 
