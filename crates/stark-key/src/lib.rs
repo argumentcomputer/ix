@@ -29,9 +29,11 @@
 //!   u16 LE       fri_batching = 1      (1 = Tensor; rejects Horner!)
 //!   32 bytes     vk_digest             (BLAKE3 derive_key("multi-stark/v6/vk"),
 //!                                       recomputed & checked on decode)
-//!   7 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
+//!   8 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
 //!                log_final_poly_len, max_log_arity, num_queries,
-//!                commit_proof_of_work_bits, query_proof_of_work_bits)
+//!                commit_proof_of_work_bits, query_proof_of_work_bits),
+//!                then the stage-1 pinning flag (0 or 1, anything else
+//!                rejected; multi-stark `ProofConfig::stage_1_pinning`)
 //!   u16          circuit count
 //! PER-CIRCUIT RECORDS (circuit count times; no outer length prefix)
 //!   u16 main_width, u16 preprocessed_width, u32 preprocessed_height,
@@ -63,11 +65,19 @@
 //! written canonically and validated on read (values `>= P` or `<= u16::MAX`
 //! encoded with `ConstBig` tag 1 are rejected).
 //!
-//! Every parameter that affects soundness is in the header, so it is covered
-//! by the key's digest, and multi-stark also seeds the transcript with it.
+//! Every parameter that affects soundness is in the header, and multi-stark
+//! seeds the transcript with it (the pinning flag as one more `u64`, `1`,
+//! after the seven parameters when it is set).
 //! [`from_bytes`] rejects a key whose parameters are below the Protocol v6
 //! 128-bit security floor ([`security::check`]).
+//!
+//! A decoded key with the pinning flag carries its row budgets
+//! ([`admission::row_budget`]) in its configuration, so multi-stark's batch
+//! verifier rejects a batch over them. A key without the flag is meant for
+//! proofs of one shard; [`security::check_unpinned_batch`] is the rule a
+//! batch verifier applies to it.
 
+pub mod admission;
 pub mod range;
 pub mod security;
 
@@ -569,6 +579,12 @@ pub fn try_to_bytes_named(
     "vk header",
     "query_proof_of_work_bits",
   )?;
+  push_u16(
+    &mut buf,
+    usize::from(system.config.stage_1_pinning()),
+    "vk header",
+    "stage_1_pinning",
+  )?;
   push_u16(&mut buf, system.circuits.len(), "vk header", "circuit_count")?;
   for (ci, circuit) in system.circuits.iter().enumerate() {
     let label = circuit_label(ci, circuit_names);
@@ -979,7 +995,8 @@ fn zeros_plus_logup(
 }
 
 /// A decoded key: the system and its config's construction parameters, which
-/// the `System` itself doesn't expose.
+/// the `System` itself doesn't expose. The pinning flag is the system's
+/// `config.stage_1_pinning()`.
 pub type Decoded = (System<AiurConfig>, CommitmentParameters, FriParameters);
 
 /// Deserialize a `System<AiurConfig>` from [`to_bytes`] output, requiring that
@@ -1028,6 +1045,11 @@ fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
     num_queries: r.u16()? as usize,
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
+  };
+  let stage_1_pinning = match r.u16()? {
+    0 => false,
+    1 => true,
+    flag => return Err(format!("bad stage-1 pinning flag {flag}")),
   };
   if floor {
     security::check(&commitment_parameters, &fri_parameters)?;
@@ -1160,8 +1182,11 @@ fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
     },
   }
   r.done("vk")?;
+  let budget = stage_1_pinning.then(|| admission::row_budget(&circuits));
   let system = System {
-    config: AiurConfig::new(commitment_parameters, fri_parameters),
+    config: AiurConfig::new(commitment_parameters, fri_parameters)
+      .with_stage_1_pinning(stage_1_pinning)
+      .with_batch_row_budget(budget),
     circuits,
     preprocessed_commit,
     preprocessed_indices,
@@ -1196,10 +1221,14 @@ mod tests {
     cp: CommitmentParameters,
     fp: FriParameters,
   ) -> System<AiurConfig> {
+    System::new(AiurConfig::new(cp, fp), test_inputs()).0
+  }
+
+  fn test_inputs() -> Vec<CircuitInputs<Val>> {
     let x = Expr::main(0);
     let y = Expr::main(1);
     let one = Expr::constant(Val::ONE);
-    let inputs = vec![
+    vec![
       CircuitInputs {
         main_width: 2,
         constraints: vec![x.clone() * x.clone() - y.clone()],
@@ -1218,8 +1247,7 @@ mod tests {
         lookup_group_size: 2,
         ..Default::default()
       },
-    ];
-    System::new(AiurConfig::new(cp, fp), inputs).0
+    ]
   }
 
   fn encoded() -> Vec<u8> {
@@ -1283,9 +1311,51 @@ mod tests {
     }
   }
 
-  /// Offset of the 7 u16 LE commitment/FRI parameters (after 6-byte protocol
-  /// header + 32-byte vk_digest).
+  /// Offset of the 8 u16 LE commitment/FRI parameters and pinning flag (after
+  /// 6-byte protocol header + 32-byte vk_digest).
   const PARAM_HEADER_OFFSET: usize = 38;
+
+  /// Field index of the stage-1 pinning flag in the parameter header.
+  const PINNING_FIELD: usize = 7;
+
+  #[test]
+  fn pinning_flag_round_trips_and_is_checked() {
+    let (cp, fp) = floor_parameters();
+    let pinned = System::new(
+      AiurConfig::new(cp, fp).with_stage_1_pinning(true),
+      test_inputs(),
+    )
+    .0;
+    let bytes = to_bytes(&pinned, cp, fp);
+    let (system, cp, fp) = from_bytes(&bytes).expect("decode pinned key");
+    assert!(system.config.stage_1_pinning());
+    assert_eq!(
+      system.config.batch_row_budget(),
+      Some(admission::row_budget(&system.circuits))
+    );
+    assert_eq!(to_bytes(&system, cp, fp), bytes);
+    let off = PARAM_HEADER_OFFSET + 2 * PINNING_FIELD;
+    assert_eq!(bytes[off..off + 2], [1, 0]);
+
+    for flag in [2u16, 255, u16::MAX] {
+      let mut bad = bytes.clone();
+      bad[off..off + 2].copy_from_slice(&flag.to_le_bytes());
+      let err = from_bytes_below_floor(&bad)
+        .err()
+        .expect("accepted a pinning flag other than 0 or 1");
+      assert!(err.contains("pinning flag"), "{err}");
+    }
+
+    // The flag seeds the transcript: the unpinned key of the same circuits
+    // builds another challenger seed, and carries no row budgets.
+    let mut unpinned = bytes;
+    unpinned[off..off + 2].copy_from_slice(&0u16.to_le_bytes());
+    assert_eq!(unpinned, encoded());
+    let (plain, _, _) = from_bytes(&unpinned).unwrap();
+    assert!(!plain.config.stage_1_pinning());
+    assert_eq!(plain.config.batch_row_budget(), None);
+    assert_ne!(plain.config.challenger_seed(), system.config.challenger_seed());
+  }
 
   /// The parameter header fields are u16 LE starting at `PARAM_HEADER_OFFSET`.
   fn with_header(field: usize, value: u16) -> Vec<u8> {
@@ -1407,6 +1477,7 @@ mod tests {
       fp.num_queries,
       fp.commit_proof_of_work_bits,
       fp.query_proof_of_work_bits,
+      0usize, // stage_1_pinning
       1usize, // n_circuits
     ] {
       put_u16(&mut buf, v);
