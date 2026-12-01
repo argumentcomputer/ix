@@ -852,11 +852,11 @@ def StructuredVal (f : FrontFir) (sv : Src.Value) (fv : Fir.Val) : Prop :=
 
 theorem StructuredVal.nat (f : FrontFir) (n : Nat) :
     StructuredVal f (.lit n) (.lit (.nat n)) :=
-  ⟨.lit (.nat n), rfl, fun _ => by simp only [Anf.lamOfFO]; exact .lit, .lit (.nat n)⟩
+  ⟨.lit (.nat n), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .lit, .lit (.nat n)⟩
 
 theorem StructuredVal.str (f : FrontFir) (s : String) :
     StructuredVal f (.str s) (.lit (.str s)) :=
-  ⟨.lit (.str s), rfl, fun _ => by simp only [Anf.lamOfFO]; exact .str, .lit (.str s)⟩
+  ⟨.lit (.str s), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .str, .lit (.str s)⟩
 
 /-- A structured first-order argument list aligned across `Src`, `Lam`, `Anf`, and `Fir`
 for a `FrontFir` artifact `f`. -/

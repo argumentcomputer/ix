@@ -316,7 +316,7 @@ theorem worldSub_maskBoundWorld (world : World F) (boundFids : List FunId) :
   simp only [maskBoundWorld] at hprep
   by_cases hb : isBoundFunQName boundFids nm = true
   · simp [hb] at hprep
-  · simp only [hb, ↓reduceIte] at hprep; exact hprep
+  · simp [hb] at hprep; exact hprep
 
 omit [Field F] [DecidableEq F] in
 theorem maskBoundWorld_prepare_of_false (world : World F) (boundFids : List FunId)
