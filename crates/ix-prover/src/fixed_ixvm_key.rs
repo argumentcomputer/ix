@@ -133,7 +133,7 @@ impl FixedIxvmKeyInfo {
     let mut params = [0u16; 7];
     for (i, slot) in params.iter_mut().enumerate() {
       let val = decode_u64_limb(&tlimb_vals.rows[4 + i], "params")?;
-      *slot = u16::try_from(val).map_err(|_| {
+      *slot = u16::try_from(val).map_err(|_err| {
         format!("fixed ixvm vk: params[{i}] value {val} exceeds u16::MAX")
       })?;
     }
@@ -225,16 +225,17 @@ impl FixedIxvmKeyInfo {
       ));
     }
     let expected_params = [
-      u16::try_from(cp.log_blowup).map_err(|_| "log_blowup overflow")?,
-      u16::try_from(cp.cap_height).map_err(|_| "cap_height overflow")?,
+      u16::try_from(cp.log_blowup).map_err(|_err| "log_blowup overflow")?,
+      u16::try_from(cp.cap_height).map_err(|_err| "cap_height overflow")?,
       u16::try_from(fp.log_final_poly_len)
-        .map_err(|_| "log_final_poly_len overflow")?,
-      u16::try_from(fp.max_log_arity).map_err(|_| "max_log_arity overflow")?,
-      u16::try_from(fp.num_queries).map_err(|_| "num_queries overflow")?,
+        .map_err(|_err| "log_final_poly_len overflow")?,
+      u16::try_from(fp.max_log_arity)
+        .map_err(|_err| "max_log_arity overflow")?,
+      u16::try_from(fp.num_queries).map_err(|_err| "num_queries overflow")?,
       u16::try_from(fp.commit_proof_of_work_bits)
-        .map_err(|_| "commit_pow_bits overflow")?,
+        .map_err(|_err| "commit_pow_bits overflow")?,
       u16::try_from(fp.query_proof_of_work_bits)
-        .map_err(|_| "query_pow_bits overflow")?,
+        .map_err(|_err| "query_pow_bits overflow")?,
     ];
     if self.params != expected_params {
       return Err(format!(
@@ -345,7 +346,7 @@ fn decode_u64_limb(row: &[u64], label: &str) -> Result<u64, String> {
   }
   let mut bytes = [0u8; 8];
   for (i, &w) in row.iter().enumerate() {
-    bytes[i] = u8::try_from(w).map_err(|_| {
+    bytes[i] = u8::try_from(w).map_err(|_err| {
       format!("fixed ixvm vk: {label} limb byte {i} value {w} exceeds 255")
     })?;
   }
@@ -445,7 +446,7 @@ fn extract_asserted_digest_words(
               ));
             },
           };
-          let word = u32::try_from(raw).map_err(|_| {
+          let word = u32::try_from(raw).map_err(|_err| {
             format!(
               "fixed ixvm vk: {func_name} digest word {word_idx} value {raw} exceeds u32::MAX"
             )
@@ -519,15 +520,17 @@ mod tests {
 
   fn digest_limbs(bytes: &[u8; 32]) -> Vec<Vec<u64>> {
     bytes
-      .chunks_exact(8)
+      .as_chunks::<8>()
+      .0
+      .iter()
       .map(|chunk| chunk.iter().copied().map(u64::from).collect())
       .collect()
   }
 
   fn digest_words(bytes: &[u8; 32]) -> [u32; 8] {
     let mut out = [0u32; 8];
-    for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-      out[i] = u32::from_le_bytes(chunk.try_into().expect("4 bytes"));
+    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+      out[i] = u32::from_le_bytes(*chunk);
     }
     out
   }
