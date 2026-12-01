@@ -24,6 +24,7 @@
 #include <cuda_runtime.h>
 #include <goldilocks.cuh>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -734,14 +735,53 @@ unsigned blocks_for(uint64_t work, unsigned limit) {
     return unsigned(blocks == 0 ? 1 : (blocks < limit ? blocks : limit));
 }
 
+// Keep pages retained by the device's default stream-ordered memory pool so
+// repeated shard uploads reuse mapped memory without synchronous driver
+// alloc/free traffic, sharing the exact same default pool as multi-stark.
+void retain_default_pool(int device) {
+    constexpr int MAX_DEVICES = 64;
+    static std::atomic<bool> configured[MAX_DEVICES]{};
+    const bool track = device >= 0 && device < MAX_DEVICES;
+    if (track && configured[device].load(std::memory_order_acquire)) return;
+    cudaMemPool_t pool = nullptr;
+    if (cudaDeviceGetDefaultMemPool(&pool, device) == cudaSuccess) {
+        uint64_t threshold = UINT64_MAX;
+        cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold, &threshold);
+    }
+    if (track) configured[device].store(true, std::memory_order_release);
+}
+
 }  // namespace
 
 extern "C" {
 
 int aiur_gpu_memory_info(int device, size_t* free_bytes, size_t* total_bytes) {
+    if (free_bytes == nullptr || total_bytes == nullptr) {
+        return cudaErrorInvalidValue;
+    }
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
-    return cudaMemGetInfo(free_bytes, total_bytes);
+    retain_default_pool(device);
+    status = cudaMemGetInfo(free_bytes, total_bytes);
+    // cudaMemGetInfo excludes pages retained by cudaMallocAsync's default pool
+    // even though subsequent stream allocations reuse them. Count the unused
+    // portion as free, matching multi_stark_cuda_memory_info.
+    if (status == cudaSuccess) {
+        cudaMemPool_t pool = nullptr;
+        uint64_t reserved = 0;
+        uint64_t used = 0;
+        if (cudaDeviceGetDefaultMemPool(&pool, device) == cudaSuccess &&
+            cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &reserved) ==
+                cudaSuccess &&
+            cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemCurrent, &used) == cudaSuccess &&
+            reserved > used) {
+            const uint64_t reusable = reserved - used;
+            *free_bytes = reusable > SIZE_MAX - *free_bytes
+                              ? SIZE_MAX
+                              : *free_bytes + static_cast<size_t>(reusable);
+        }
+    }
+    return status;
 }
 
 // Threads a population launch uses at most; the caller sizes the scratch
@@ -751,13 +791,15 @@ uint64_t aiur_gpu_population_threads() { return uint64_t(BLOCK) * 512; }
 int aiur_gpu_malloc(int device, size_t bytes, void** output) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
-    return cudaMalloc(output, bytes == 0 ? 8 : bytes);
+    retain_default_pool(device);
+    return cudaMallocAsync(output, bytes == 0 ? 8 : bytes, cudaStreamPerThread);
 }
 
 int aiur_gpu_free(int device, void* pointer) {
+    if (pointer == nullptr) return cudaSuccess;
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
-    return cudaFree(pointer);
+    return cudaFreeAsync(pointer, cudaStreamPerThread);
 }
 
 int aiur_gpu_upload(int device, void* destination, const void* source, size_t bytes) {
@@ -819,29 +861,27 @@ int aiur_gpu_download(int device, void* destination, const void* source, size_t 
     return cudaStreamSynchronize(cudaStreamPerThread);
 }
 
+// Enqueues in-place Goldilocks canonicalization on the calling thread's
+// per-thread stream; callers synchronize with `aiur_gpu_stream_synchronize`.
 int aiur_gpu_canonicalize(int device, uint64_t* words, uint64_t count) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || count == 0) return status;
     canonicalize_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(words, count);
-    status = cudaGetLastError();
-    if (status != cudaSuccess) return status;
-    return cudaStreamSynchronize(cudaStreamPerThread);
+    return cudaGetLastError();
 }
 
+// Enqueues hash-index clearing and construction on the calling thread's
+// per-thread stream; callers synchronize with `aiur_gpu_stream_synchronize`.
 int aiur_gpu_build_index(int device, const uint64_t* rows, uint64_t count, uint32_t inputs,
                          uint32_t row_stride, uint32_t* index, uint32_t mask) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
     status = cudaMemsetAsync(index, 0, (uint64_t(mask) + 1) * sizeof(uint32_t),
                              cudaStreamPerThread);
-    if (status != cudaSuccess || count == 0) {
-        return status != cudaSuccess ? status : cudaStreamSynchronize(cudaStreamPerThread);
-    }
+    if (status != cudaSuccess || count == 0) return status;
     index_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(
         rows, count, inputs, row_stride, index, mask);
-    status = cudaGetLastError();
-    if (status != cudaSuccess) return status;
-    return cudaStreamSynchronize(cudaStreamPerThread);
+    return cudaGetLastError();
 }
 
 int aiur_gpu_host_alloc(size_t bytes, void** output) {
