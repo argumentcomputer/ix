@@ -275,7 +275,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
       · simp +zetaHave only [hab, ↓reduceIte] at hb
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
         exact hfinish (.add a b) p3 hab hb
-      · simp +zetaHave only [hab, ↓reduceIte] at hb
+      · simp +zetaHave only [hab] at hb
         cases hb
     | 7 =>
       simp +zetaHave only [htag] at h1
@@ -285,7 +285,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
       · simp +zetaHave only [hab, ↓reduceIte] at hb
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
         exact hfinish (.sub a b) p3 hab hb
-      · simp +zetaHave only [hab, ↓reduceIte] at hb
+      · simp +zetaHave only [hab] at hb
         cases hb
     | 8 =>
       simp +zetaHave only [htag] at h1
@@ -295,7 +295,7 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
       · simp +zetaHave only [hab, ↓reduceIte] at hb
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
         exact hfinish (.mul a b) p3 hab hb
-      · simp +zetaHave only [hab, ↓reduceIte] at hb
+      · simp +zetaHave only [hab] at hb
         cases hb
     | 9 =>
       simp +zetaHave only [htag] at h1
@@ -381,6 +381,7 @@ private theorem readCircuit_wellFormed {bytes : ByteArray} {pos pos' : Nat} {c :
   have hpwph : (pw == 0) = (ph == 0) := beq_iff_eq.mp hpwphB
   have hk : 1 ≤ kB.toNat ∧ kB.toNat ≤ 8 := by
     simpa [Bool.and_eq_true, decide_eq_true_eq] using hkB
+  dsimp only [sysCircuitWellFormed]
   exact ⟨hpwph, hk.1, hk.2, by omega, hnwf⟩
 
 private theorem readCircuitsGo_spec (bytes : ByteArray) :
@@ -428,7 +429,7 @@ private theorem readOptIndicesGo_size (bytes : ByteArray) :
     · simp only [hv, ↓reduceIte] at h1
       have hstep := ih p1 cnt hasCommit (acc.push none) res pos' h1
       rw [Array.size_push] at hstep; omega
-    · simp only [hv, ↓reduceIte] at h1
+    · simp only [hv] at h1
       obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
       obtain ⟨_, h1b⟩ := except_unless_bool_ok h1a
       have hstep := ih p1 (cnt + 1) hasCommit (acc.push (some v)) res pos' h1b
@@ -503,7 +504,11 @@ theorem parseIxvmKey_invariants {bytes : ByteArray} {pk : ParsedIxvmKey}
     circuits q9 (fun _ hx => by simp at hx) hcircs
   have hiSize := readOptIndicesGo_size bytes n q10 0 commit.isSome
     (Array.mkEmpty n) indices q11 hidx
-  rw [Array.size_emptyWithCapacity, Nat.zero_add] at hcSize hiSize
+  have hme1 : (@Array.mkEmpty SysCircuitData n).size = 0 := rfl
+  have hme2 : (@Array.mkEmpty (Option Nat) n).size = 0 := rfl
+  rw [hme1, Nat.zero_add] at hcSize
+  rw [hme2, Nat.zero_add] at hiSize
+  dsimp only
   exact ⟨readBytesExact_size hvk, by omega, readOptCommit_size hcom, hcWf⟩
 
 /-! ## 3. Exact Flat-Table Layout Theorems (`FlatIxvmTables.ofParsed`) -/
@@ -624,25 +629,31 @@ private theorem addCircuits_spec :
   | cons hd rest ih =>
     rcases hd with ⟨c, prepOpt⟩
     intro nodes ids lkRows circRows spans
-    dsimp only [addCircuits]
-    set nodeBase := nodes.size
-    set nodes' := nodes ++ c.nodes
-    set zeroBase := ids.size
-    set ids1 := ids ++ c.zeros
-    set lkBase := lkRows.size
-    set prepPlus1 := match prepOpt with | none => 0 | some v => v + 1
-    set cRow : Array Nat :=
+    let nodeBase := nodes.size
+    let nodes' := nodes ++ c.nodes
+    let zeroBase := ids.size
+    let ids1 := ids ++ c.zeros
+    let lkBase := lkRows.size
+    let prepPlus1 := match prepOpt with | none => 0 | some v => v + 1
+    let cRow : Array Nat :=
       #[ nodeBase, c.nodes.size, zeroBase, c.zeros.size,
          c.maxConstraintDegree, lkBase, c.lookups.size,
          c.lookupGroupSize, c.mainWidth, c.preprocessedWidth,
          c.preprocessedHeight, c.stage2Width, prepPlus1 ]
-    set circRows' := circRows.push cRow
-    set sp0 : CircuitSpan := ⟨nodeBase, zeroBase, lkBase⟩
-    set spans' := spans.push sp0
+    let circRows' := circRows.push cRow
+    let sp0 : CircuitSpan := ⟨nodeBase, zeroBase, lkBase⟩
+    let spans' := spans.push sp0
     have hlk := addLookups_spec c.lookups.toList ids1 lkRows
     rcases hlkEq : addLookups c.lookups.toList ids1 lkRows with ⟨ids2, lkRows'⟩
     rw [hlkEq] at hlk
-    dsimp only at hlk ⊢
+    dsimp only at hlk
+    have hstepEq : addCircuits ((c, prepOpt) :: rest) nodes ids lkRows circRows spans =
+        addCircuits rest nodes' ids2 lkRows' circRows' spans' := by
+      show addCircuits rest nodes' (addLookups c.lookups.toList ids1 lkRows).1
+          (addLookups c.lookups.toList ids1 lkRows).2 circRows' spans' = _
+      rw [hlkEq]
+    dsimp only
+    rw [hstepEq]
     have hih := ih nodes' ids2 lkRows' circRows' spans'
     have hnodesLe : nodes.size ≤ nodes'.size := by simp [nodes']
     have hids1Le : ids.size ≤ ids1.size := by simp [ids1]
@@ -1043,7 +1054,8 @@ theorem evalAtFixedModel_eq_sweepGraph
       have hndEq : (sysCircuitDataToSysCircuit c).nodes.toList[i] =
           sysNodeDataToGraphNode c.nodes[i] := by
         simp [sysCircuitDataToSysCircuit]
-      rw [hndEq, Array.size_emptyWithCapacity, Nat.zero_add]
+      have hme : (@Array.mkEmpty EF (sysCircuitDataToSysCircuit c).nodes.size).size = 0 := rfl
+      rw [hndEq, hme, Nat.zero_add]
       exact sysNodeWellFormedAt_implies_childrenBefore (hcWf.2.2.2.2 i hi)
     have h := hspec.2.2 i hiL htopo
     simpa [sysCircuitDataToSysCircuit] using h
@@ -1348,36 +1360,34 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
     induction l with
     | nil => rfl
     | cons lk rest ih =>
-      unfold lookupMemsegWidthOf
-      simp only [List.findSome?_cons, Id.run, bind_pure, pure_bind, List.forIn_cons]
-      by_cases h3 : lk.args.size == 3
-      · simp only [h3, ↓reduceIte, bind_pure, pure_bind]
-        cases h0 : lk.args[0]? with
-        | none => simpa [h0, Id.run] using ih
+      rw [List.findSome?_cons]
+      simp +zetaHave only [List.forIn_cons, lookupMemsegWidthOf]
+      by_cases h3 : (lk.args.size == 3) = true
+      · simp only [h3, ↓reduceIte]
+        cases lk.args[0]? with
+        | none => exact ih
         | some tagId =>
-          cases h1 : lk.args[1]? with
-          | none => simpa [h0, h1, Id.run] using ih
+          cases lk.args[1]? with
+          | none => exact ih
           | some wId =>
-            cases hn0 : c.nodes[tagId]? with
-            | none => simpa [h0, h1, hn0, Id.run] using ih
+            cases c.nodes[tagId]? with
+            | none => exact ih
             | some n0 =>
               cases n0 with
               | const tagVal =>
-                cases hn1 : c.nodes[wId]? with
-                | none => simpa [h0, h1, hn0, hn1, Id.run] using ih
+                cases c.nodes[wId]? with
+                | none => exact ih
                 | some n1 =>
                   cases n1 with
                   | const wVal =>
-                    by_cases hch : tagVal.toNat == MEMSEG_CHANNEL
-                    · simp +zetaHave [h0, h1, hn0, hn1, hch, Id.run]
-                    · simpa [h0, h1, hn0, hn1, hch, Id.run] using ih
+                    by_cases hch : (tagVal.toNat == MEMSEG_CHANNEL) = true
+                    · simp only [hch, ↓reduceIte] <;> rfl
+                    · simp only [hch]; exact ih
                   | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
-                  | add _ _ | sub _ _ | mul _ _ | neg _ =>
-                    simpa [h0, h1, hn0, hn1, Id.run] using ih
+                  | add _ _ | sub _ _ | mul _ _ | neg _ => exact ih
               | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
-              | add _ _ | sub _ _ | mul _ _ | neg _ =>
-                simpa [h0, h1, hn0, Id.run] using ih
-      · simpa [h3, Id.run] using ih
+              | add _ _ | sub _ _ | mul _ _ | neg _ => exact ih
+      · simp only [h3]; exact ih
   unfold circuitMemsegWidth?
   rw [← Array.forIn_toList]
   exact hgen c.lookups.toList
@@ -1426,14 +1436,20 @@ theorem circuitMemsegWidthFixedModel_eq
             (sysLookupDataToCompiled pk.circuits[ci].lookups[off]) := by
         obtain ⟨lkSp, hlkSp, _, hac, harg⟩ := hlks off hoffLt
         unfold lookupMemsegWidthFixedModel lookupMemsegWidthOf sysLookupDataToCompiled
-        rw [hlkSp, hac]
+        rw [hlkSp]
+        dsimp only
+        rw [hac]
         by_cases h3 : pk.circuits[ci].lookups[off].args.size == 3
         · simp only [h3, ↓reduceIte]
           have h3Eq : pk.circuits[ci].lookups[off].args.size = 3 := beq_iff_eq.mp h3
           have h0lt : 0 < pk.circuits[ci].lookups[off].args.size := by omega
           have h1lt : 1 < pk.circuits[ci].lookups[off].args.size := by omega
-          rw [harg 0 h0lt, harg 1 h1lt,
+          have harg0 : (FlatIxvmTables.ofParsed pk digestBytes).ids[lkSp.argBase]? =
+              some pk.circuits[ci].lookups[off].args[0] := by
+            simpa using harg 0 h0lt
+          rw [harg0, harg 1 h1lt,
             Array.getElem?_eq_getElem h0lt, Array.getElem?_eq_getElem h1lt]
+          dsimp only
           have ha0In : pk.circuits[ci].lookups[off].args[0] < pk.circuits[ci].nodes.size :=
             hargsIn _ (Array.getElem_mem hoffLt) _ (Array.getElem_mem h0lt)
           have ha1In : pk.circuits[ci].lookups[off].args[1] < pk.circuits[ci].nodes.size :=
@@ -1446,6 +1462,7 @@ theorem circuitMemsegWidthFixedModel_eq
               some (sysNodeDataToGraphNode pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].args[1]]) := by
             simp [sysCircuitDataToSysCircuit, Array.getElem?_eq_getElem ha1In]
           rw [hgn0, hgn1]
+          dsimp only
           have hwf0 := hcWf.2.2.2.2 _ ha0In
           have hwf1 := hcWf.2.2.2.2 _ ha1In
           cases hnd0 : pk.circuits[ci].nodes[pk.circuits[ci].lookups[off].args[0]] with
@@ -1692,9 +1709,10 @@ private theorem findModuleFunction?_patchFixedIxvmModule
   | none => rfl
   | some m =>
     simp only [Option.map_some, bind, Option.bind]
-    split
-    · cases m.body <;> rfl
-    · rfl
+    by_cases hm : (m.name == "FixedIxvmKey") = true
+    · simp only [hm, ↓reduceIte]
+      cases m.body <;> rfl
+    · simp only [hm]
 
 private theorem aggregateSourceWithIxvmKeyFromDigest_eq_patch
     {vkBytes digestBytes : ByteArray} {src : Modules.Program Nat}
@@ -1706,7 +1724,8 @@ private theorem aggregateSourceWithIxvmKeyFromDigest_eq_patch
   obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
   dsimp +zetaHave only at h1a
   split at h1a
-  · obtain ⟨_, _, h3⟩ := except_bind_ok' h1a
+  · obtain ⟨_, _, h2⟩ := except_bind_ok' h1a
+    obtain ⟨_, _, h3⟩ := except_bind_ok' h2
     simp only [pure, Except.pure, Except.ok.injEq] at h3
     exact ⟨_, _, h3.symm⟩
   · cases h1a
