@@ -555,37 +555,37 @@ private structure CoreFinalTB (ctx₁ ctx₂ : FinalEnv md) (fuel : Nat) : Prop 
 private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂) :
     ∀ fuel : Nat, CoreFinalTB ctx₁ ctx₂ fuel
   | 0 =>
-    { reduceNat := fun _ _ => rfl
-      extractNat := fun _ _ => rfl
-      extractInt := fun _ _ => rfl
-      extractBvOfNat := fun _ _ _ => rfl
-      extractChar := fun _ _ => rfl
-      foldCharList := fun _ _ => rfl
-      reducePrimUn1 := fun _ _ _ => rfl
-      reducePrimBin2 := fun _ _ _ _ => rfl
-      reducePrimTri3 := fun _ _ _ _ _ => rfl
-      reducePrim := fun _ _ => rfl
-      iotaRec := fun _ _ => rfl
-      majorToCtor := fun _ _ _ => rfl
-      structEtaCertWith := fun _ _ _ _ => rfl
-      defeqCore := fun _ _ _ _ => rfl
-      whnfCore := fun _ _ => rfl
-      inferIO := fun _ _ => rfl
-      structUnitCert := fun _ _ _ => rfl
-      proofIrrel := fun _ _ _ => rfl
-      propIrrel := fun _ _ _ => rfl
-      stuckIrrel := fun _ _ _ => rfl
-      defeqStuck := fun _ _ _ => rfl
-      whnf := fun _ _ => rfl
-      iotaCertsSpine := fun _ _ _ _ _ => rfl
-      structEtaProjCerts := fun _ _ _ _ _ _ _ => rfl
-      etaCert := fun _ _ _ _ _ => rfl
-      defEqList := fun _ _ _ => rfl
-      defeq := fun _ _ _ _ => rfl
-      whnfBetaSpine := fun _ _ _ _ => rfl
-      inferIOAppSpine := fun _ _ _ _ => rfl
-      inferIOForallTele := fun _ _ _ => rfl
-      inferIOLamTele := fun _ _ _ _ => rfl
+    { reduceNat := fun _ _ => by simp only [reduceNatFinal]
+      extractNat := fun _ _ => by simp only [extractNatFinal]
+      extractInt := fun _ _ => by simp only [extractIntFinal]
+      extractBvOfNat := fun _ _ _ => by simp only [extractBvOfNatFinal]
+      extractChar := fun _ _ => by simp only [extractCharFinal]
+      foldCharList := fun _ _ => by simp only [foldCharListFinal]
+      reducePrimUn1 := fun _ _ _ => by simp only [reducePrimUn1Final]
+      reducePrimBin2 := fun _ _ _ _ => by simp only [reducePrimBin2Final]
+      reducePrimTri3 := fun _ _ _ _ _ => by simp only [reducePrimTri3Final]
+      reducePrim := fun _ _ => by simp only [reducePrimFinal]
+      iotaRec := fun _ _ => by simp only [iotaRecFinal]
+      majorToCtor := fun _ _ _ => by simp only [majorToCtorFinal]
+      structEtaCertWith := fun _ _ _ _ => by simp only [structEtaCertWithFinal]
+      defeqCore := fun _ _ _ _ => by simp only [defeqCoreFinal]
+      whnfCore := fun _ _ => by simp only [whnfCoreFinal]
+      inferIO := fun _ _ => by simp only [inferIOFinal]
+      structUnitCert := fun _ _ _ => by simp only [structUnitCertFinal]
+      proofIrrel := fun _ _ _ => by simp only [proofIrrelFinal]
+      propIrrel := fun _ _ _ => by simp only [propIrrelFinal]
+      stuckIrrel := fun _ _ _ => by simp only [stuckIrrelFinal]
+      defeqStuck := fun _ _ _ => by simp only [defeqStuckFinal]
+      whnf := fun _ _ => by simp only [whnfFinal]
+      iotaCertsSpine := fun _ _ _ _ _ => by simp only [iotaCertsSpineFinal]
+      structEtaProjCerts := fun _ _ _ _ _ _ _ => by simp only [structEtaProjCertsFinal]
+      etaCert := fun _ _ _ _ _ => by simp only [etaCertFinal]
+      defEqList := fun _ _ _ => by simp only [defEqListFinal]
+      defeq := fun _ _ _ _ => by simp only [defeqFinal]
+      whnfBetaSpine := fun _ _ _ _ => by simp only [whnfBetaSpineFinal]
+      inferIOAppSpine := fun _ _ _ _ => by simp only [inferIOAppSpineFinal]
+      inferIOForallTele := fun _ _ _ => by simp only [inferIOForallTeleFinal]
+      inferIOLamTele := fun _ _ _ _ => by simp only [inferIOLamTeleFinal]
       defeqTele := fun _ _ _ _ _ => by simp only [defeqTeleFinal] }
   | fuel + 1 =>
     let ih := coreFinal_thmBlind h fuel
@@ -805,9 +805,9 @@ private structure InferFinalTB (ctx₁ ctx₂ : FinalEnv md) (fuel : Nat) : Prop
 private theorem inferFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂) :
     ∀ fuel : Nat, InferFinalTB ctx₁ ctx₂ fuel
   | 0 =>
-    { infer := fun _ _ => rfl
-      inferAppSpine := fun _ _ _ _ => rfl
-      inferForallTele := fun _ _ _ => rfl
+    { infer := fun _ _ => by simp only [inferFinal]
+      inferAppSpine := fun _ _ _ _ => by simp only [inferAppSpineFinal]
+      inferForallTele := fun _ _ _ => by simp only [inferForallTeleFinal]
       inferLamTele := fun _ _ _ _ => by simp only [inferLamTeleFinal] }
   | fuel + 1 =>
     let ih := inferFinal_thmBlind h fuel
