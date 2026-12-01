@@ -700,8 +700,7 @@ theorem sourceFunction?_eq_some {p : Aiur.Generic.Program F} {nm : String}
       | none => simp [hof, hf, ha] at h
       | some tenv =>
         simp only [hof, hf, ha, bind, Option.bind, pure, Option.some.injEq] at h
-        exact ⟨key, sfn, tenv, by first | rfl | exact hof, by first | rfl | exact hf,
-          by first | rfl | exact ha, h.symm⟩
+        exact ⟨key, sfn, tenv, rfl, hf, ha, h.symm⟩
 
 omit [Field F] [DecidableEq F] in
 theorem sameAuxWorld_stripProgWorld (w : World F) : SameAuxWorld (stripProgWorld w) w :=
