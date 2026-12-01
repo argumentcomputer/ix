@@ -1,20 +1,22 @@
 import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Audit.Imports
 import IxCK.Kernel.Binding.BitVecEqns
+import IxCK.Kernel.Binding.Witness
 
 /-! # Axiom and import audit for `IxCK.Kernel.Binding`
 
 Verifies that:
-1. Every safe declaration across all six standalone native-op equation modules
-   (`Spec`, `EqnsKit`, `Defs`, `IntEqns`, `StrEqns`, `BitVecEqns`) depends on
-   no axiom beyond Lean's three standard logical axioms
-   (`[propext, Classical.choice, Quot.sound]`).
-2. The transitive import closure of `IxCK.Kernel.Binding.BitVecEqns` stays
-   strictly within the kernel import allowlist (`Init`, `Std`, `IxCK.Kernel`,
-   `IxCK.Address.Core`, `IxCK.Ixon.Types`, with `Lean` permitted only below
-   `IxCK.Kernel.BasisGen`'s elaboration-time `meta import`, and denying
-   `IxCK.Kernel.Admission` / `IxCK.Kernel.Audit`), with zero `IxVMRefinement`,
-   `Ix`, `Aiur`, or `Mathlib` dependencies. -/
+1. Every safe declaration across all seven standalone native-op equation and
+   witness modules (`Spec`, `EqnsKit`, `Defs`, `IntEqns`, `StrEqns`,
+   `BitVecEqns`, `Witness`) depends on no axiom beyond Lean's three standard
+   logical axioms (`[propext, Classical.choice, Quot.sound]`).
+2. The transitive import closure of `IxCK.Kernel.Binding.BitVecEqns` and
+   `IxCK.Kernel.Binding.Witness` stays strictly within the kernel import
+   allowlist (`Init`, `Std`, `IxCK.Kernel`, `IxCK.Address.Core`,
+   `IxCK.Ixon.Types`, with `Lean` permitted only below `IxCK.Kernel.BasisGen`'s
+   elaboration-time `meta import`, and denying `IxCK.Kernel.Admission` /
+   `IxCK.Kernel.Audit`), with zero `IxVMRefinement`, `Ix`, `Aiur`, or `Mathlib`
+   dependencies. -/
 
 #guard_module_axioms
   IxCK.Kernel.Binding.Spec
@@ -23,6 +25,13 @@ Verifies that:
   IxCK.Kernel.Binding.IntEqns
   IxCK.Kernel.Binding.StrEqns
   IxCK.Kernel.Binding.BitVecEqns
+  IxCK.Kernel.Binding.Witness
+
+#guard_kernel_axioms Ix.Kernel.Binding.binding_108_witness [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Binding.synthEnv_primEqnEnv [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Binding.synthEnv_has_model [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Binding.synthDecls_accepted [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Binding.synthRoleTable_check [propext, Classical.choice, Quot.sound]
 
 private def bindingImportAllowlist : Array Lean.Name :=
   #[`Init, `Std, `IxCK.Kernel, `IxCK.Address.Core, `IxCK.Ixon.Types]
@@ -34,4 +43,4 @@ private def bindingImportDenylist : Array Lean.Name :=
   #[`IxCK.Kernel.Admission, `IxCK.Kernel.Audit]
 
 #guard_msgs (drop info) in
-run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Binding.BitVecEqns] bindingImportAllowlist bindingElabImports bindingImportDenylist
+run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Binding.BitVecEqns, `IxCK.Kernel.Binding.Witness] bindingImportAllowlist bindingElabImports bindingImportDenylist
