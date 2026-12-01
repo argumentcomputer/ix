@@ -9,6 +9,7 @@ description = "Endpoint 1 native Fp^3 STARK shrinker supporting --stark-128 (v6)
 aiur = { workspace = true, features = ["stark"] }
 bincode = { version = "2", features = ["serde"] }
 blake3 = { workspace = true }
+ix-common = { workspace = true }
 ix-proof-compression = { path = "../proof-compression", default-features = false }
 multi-stark = { workspace = true }
 p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }

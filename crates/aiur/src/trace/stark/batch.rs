@@ -1003,6 +1003,28 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
+  /// Re-encode this committed batch backend's verifying key under alternate
+  /// FRI parameters `fri` while keeping `self.parameters.commitment()`
+  /// unchanged, enforcing [`stark_key::security::check_with_shape`].
+  pub fn verifying_key_bytes_with_fri(
+    &self,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+  ) -> Result<Vec<u8>, String> {
+    self.require_committed()?;
+    if !self.segmented_memory {
+      return Err("export a batch backend key for recursion".into());
+    }
+    let commitment = self.parameters.commitment();
+    stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+    stark_key::try_to_bytes_named(
+      &self.system,
+      commitment,
+      fri,
+      Some(&self.names),
+    )
+  }
+
   /// Partition stage-one matrices into at most `max_rows` rows per function
   /// or memory chip. Fixed tables retain their exact domain in every shard.
   /// Regenerate keeps only headers at the barrier, bounding committed state

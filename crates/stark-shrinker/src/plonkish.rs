@@ -1599,6 +1599,7 @@ fn prove_intermediate_hop(
   drop(key);
   #[cfg(feature = "cuda")]
   multi_stark::cuda::release_device_memory();
+  ix_common::release_host_memory();
   sys
     .verify_multiple_claims(&refs, &proof)
     .map_err(|e| format!("hop {hop} self-verify failed: {e:?}"))?;
@@ -2081,9 +2082,10 @@ impl OuterSystem {
         let prep_roots =
           system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
         let key = keep_prover_key.then_some(key);
-        #[cfg(feature = "cuda")]
         if key.is_none() {
+          #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
+          ix_common::release_host_memory();
         }
         Ok((Self::Transparent { system, key }, vk_d, prep_roots, 0, 0))
       },
@@ -2122,9 +2124,10 @@ impl OuterSystem {
           u16::try_from(system.config.min_log_degree().max(required_mld))
             .map_err(|err| format!("min_log_degree exceeds u16: {err}"))?;
         let key = keep_prover_key.then_some(key);
-        #[cfg(feature = "cuda")]
         if key.is_none() {
+          #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
+          ix_common::release_host_memory();
         }
         Ok((Self::Zk { system, key }, vk_d, prep_roots, rw, mld))
       },
@@ -2177,6 +2180,7 @@ impl OuterSystem {
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
+        ix_common::release_host_memory();
         system
           .verify_multiple_claims(&refs, &proof)
           .map_err(|e| format!("v6 self-verify failed: {e:?}"))?;
@@ -2227,6 +2231,7 @@ impl OuterSystem {
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
+        ix_common::release_host_memory();
         system
           .verify_multiple_claims(&refs, &proof)
           .map_err(|e| format!("v6-zk self-verify failed: {e:?}"))?;
@@ -2691,6 +2696,7 @@ impl PlonkishCircuitVerifier {
           drop(key);
           #[cfg(feature = "cuda")]
           multi_stark::cuda::release_device_memory();
+          ix_common::release_host_memory();
           prev_hop = Some((
             sys.vk_digest,
             sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec()),
@@ -3136,6 +3142,7 @@ pub fn derive_circuit_hop_statistics_with_cache_mode(
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
+        ix_common::release_host_memory();
         prev_hop = Some((
           sys.vk_digest,
           sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec()),
@@ -3545,6 +3552,7 @@ pub fn shrink_single_batch_2hop(
   drop(key1);
   #[cfg(feature = "cuda")]
   multi_stark::cuda::release_device_memory();
+  ix_common::release_host_memory();
   sys1
     .verify_multiple_claims(&refs1, &hop1_proof)
     .map_err(|e| format!("hop1 self-verify failed: {e:?}"))?;

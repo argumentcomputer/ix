@@ -64,8 +64,11 @@ def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
   { aggrArtifact := ctx.aggrArtifact, aggrSystem := ctx.aggrSystem,
     aggr := ctx.aggr, allowed := ctx.allowed }
 
+def VerifyContext.outerClaim (ctx : VerifyContext) (claim : Ix.Claim) : Array Aiur.G :=
+  Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim
+
 def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
-  MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
+  MultiStark.serializeClaims #[ctx.outerClaim claim]
 
 /-- Load only the aggregation system and bind `allowed` against the pinned IxVM
 key digest & entry index (`FormalKeys.pinnedAllowedForAggr`), or in
@@ -168,6 +171,18 @@ def wrapInvocation (ctx : Keys) (wrapper : Ixon.Proof) : IO (ByteArray × ByteAr
   let shape := Aggr.shapeCode (.aggr, none)
   let io := Aggr.extendChild (Aggr.extendVk (Aggr.extendIdentity default ctx.allowed shape) .aggr ctx.aggr.key) 0 raw
     (MultiStark.serializeClaims #[outerClaim ctx .aggr wrapper.claim])
+  let claimBytes := Ix.Claim.ser wrapper.claim
+  let inv := FormalAiur.invocation (Aggr.pubInput ctx.allowed claimBytes) io "MultiStark::ix_aggr"
+  return (raw, inv)
+
+/-- Like `wrapInvocation`, using only the aggregation verification context
+without loading or preparing `IxVM`. -/
+def VerifyContext.wrapInvocation (ctx : VerifyContext) (wrapper : Ixon.Proof) :
+    IO (ByteArray × ByteArray) := do
+  let raw ← rawProof .aggr wrapper.proof
+  let shape := Aggr.shapeCode (.aggr, none)
+  let io := Aggr.extendChild (Aggr.extendVk (Aggr.extendIdentity default ctx.allowed shape) .aggr ctx.aggr.key) 0 raw
+    (MultiStark.serializeClaims #[ctx.outerClaim wrapper.claim])
   let claimBytes := Ix.Claim.ser wrapper.claim
   let inv := FormalAiur.invocation (Aggr.pubInput ctx.allowed claimBytes) io "MultiStark::ix_aggr"
   return (raw, inv)

@@ -607,9 +607,28 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     &self,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    self.to_prover_on_device_with_fri(self.fri_parameters, None, device)
+  }
+
+  /// Like [`Self::to_prover_on_device`], overriding only the FRI parameters
+  /// while preserving `self.parameters.commitment()` (`log_blowup` and
+  /// `cap_height`), compiled circuits, lookup grouping under
+  /// [`LookupGroupPolicy::FftDominance`], `vk_digest`, and preprocessed table
+  /// commitments. When `shape` is `Some(_)`, enforces
+  /// [`stark_key::security::check_with_shape`].
+  pub fn to_prover_on_device_with_fri(
+    &self,
+    fri: FriParameters,
+    shape: Option<stark_key::security::ShapeLimits>,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
     use multi_stark::{config::ProofConfig, system::Circuit, traits::Pcs};
 
     self.require_committed()?;
+    let commitment = self.parameters.commitment();
+    if let Some(shape) = shape {
+      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+    }
     if device.is_some_and(|d| d < 0) {
       return Err("negative CUDA device".into());
     }
@@ -622,8 +641,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     }
     let gpu_lookup_only = device_lookups()?;
     let config = GoldilocksBlake3V6Config::with_device(
-      self.parameters.commitment(),
-      self.fri_parameters,
+      commitment,
+      fri,
       FriBatching::Tensor,
       device,
     );
@@ -676,6 +695,12 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       vk_digest: self.system.vk_digest,
     };
     let key = ProverKey { preprocessed_data };
+    let parameters = Parameters {
+      log_blowup: commitment.log_blowup,
+      num_queries: fri.num_queries,
+      commit_proof_of_work_bits: fri.commit_proof_of_work_bits,
+      query_proof_of_work_bits: fri.query_proof_of_work_bits,
+    };
     #[allow(unused_mut)]
     let mut backend = Self {
       id: NEXT_BACKEND_ID.fetch_add(1, Ordering::Relaxed),
@@ -692,8 +717,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       circuit_lanes: self.circuit_lanes.clone(),
       members: self.members.clone(),
       placements: self.placements.clone(),
-      parameters: self.parameters,
-      fri_parameters: self.fri_parameters,
+      parameters,
+      fri_parameters: fri,
       segmented_memory: self.segmented_memory,
       gpu_lookup_only,
       committed: true,

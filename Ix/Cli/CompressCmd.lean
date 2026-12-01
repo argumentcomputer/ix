@@ -43,6 +43,10 @@ private def validateCacheMode (label raw : String) : IO Unit := do
   | "full" | "compact" | "no-lde" | "no_lde" | "compact-no-lde" | "compact_no_lde" => pure ()
   | other => throw <| IO.userError s!"invalid {label}={other}: expected full or compact"
 
+private def fmtElapsed (startMs nowMs : Nat) : String :=
+  let ms := nowMs - startMs
+  s!"{ms / 1000}.{(ms % 1000) / 100}{(ms % 100) / 10}s"
+
 /-- Resolve `--curve`, `--bn254`, and `--bls12-381` flags cleanly, rejecting
 conflicting or unknown curve selections. -/
 def resolveCurve (p : Cli.Parsed) : Except String String := do
@@ -125,6 +129,9 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
         if !envM.trimAscii.toString.isEmpty then
           validateCacheMode "IX_EP1_CACHE_MODE" envM
       | none => pure ()
+    let compactRootDesc ← if useCompactRoot then
+        some <$> FormalCompress.compactRootProfileDesc
+      else pure none
     -- The Johnson figures are classical query-phase estimates, not theorems about the shipped
     -- verifier; 32-byte BLAKE3 gives about 85-bit post-quantum collision resistance.
     let paramsDesc := if opts.compact then
@@ -133,7 +140,9 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       "1-circuit Plonkish COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8, 141.39b classical Johnson query-phase estimate, ~361-405 KiB)"
     let extraDesc :=
       (if useBlake3Air then ", Blake3Air" else "") ++
-      (if useCompactRoot then ", compact 8-ary root (lb=4, q=58, qpow=28, mla=3)" else "")
+      (match compactRootDesc with
+       | some desc => s!", compact 8-ary root ({desc})"
+       | none => "")
     if opts.finalProof == 4 then
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc}{extraDesc})"
     else
@@ -193,13 +202,18 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   checkInput wrapper nativeStark
   unless FormalCompress.isFormalRoot wrapper.proof do
     throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
-  -- The statement comes from the same backend `ix verify --aggregate` uses;
-  -- a trusted root key only replaces the verifying key the outer verifier checks.
-  let ctx ← FormalAggregate.context p
-  let statement := FormalAggregate.statementBytes ctx.toKeys wrapper.claim
+  -- The statement comes from the same aggregation backend `ix verify --aggregate`
+  -- uses, without loading or preparing IxVM; a trusted root key only replaces
+  -- the verifying key the outer verifier checks.
+  let tStart ← IO.monoMsNow
+  let ctx ← FormalAggregate.verifyContext p
+  let tCtx ← IO.monoMsNow
+  IO.eprintln s!"[compress] aggregation context ready in {fmtElapsed tStart tCtx}."
+  let statement := ctx.statementBytes wrapper.claim
+  let aggrKey := ctx.aggr.key
   let vk ← match opts.rootVk with
     | some path => IO.FS.readBinFile path
-    | none => pure ctx.aggr.key
+    | none => pure aggrKey
   if nativeStark then
     let isZk := opts.finalProof == 4
     let envBlake3Air ← parseBoolEnv "IX_EP1_BLAKE3_AIR"
@@ -215,18 +229,26 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
         if useCompactRoot && opts.rootVk.isSome then
           throw <| IO.userError "--compact-root cannot be combined with --root-vk"
         let layout ← Compression.releaseRootLayout vk
+        let tNormStart ← IO.monoMsNow
         let (rootVk, root) ← if useCompactRoot then do
-            IO.eprintln s!"Normalizing aggregate root {addr} with compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3) for Plonkish STARK shrinking."
+            let desc ← FormalCompress.compactRootProfileDesc
+            IO.eprintln s!"Normalizing aggregate root {addr} with compact 8-ary FRI ({desc}) for Plonkish STARK shrinking."
             FormalCompress.normalizeCompact p ctx wrapper layout
           else do
             IO.eprintln s!"Normalizing aggregate root {addr} for Plonkish STARK shrinking."
             let root ← FormalCompress.normalize p ctx wrapper layout
             pure (vk, root)
+        let tNormEnd ← IO.monoMsNow
+        IO.eprintln s!"[compress] normalized root in {fmtElapsed tNormStart tNormEnd}."
         Compression.releaseGpuMemory
         IO.eprintln s!"Shrinking aggregate root {addr} with {setup}."
-        StarkShrinker.shrinkFixedRootWithOptionsRaw rootVk layout root statement
+        let tShrinkStart ← IO.monoMsNow
+        let envBytes ← StarkShrinker.shrinkFixedRootWithOptionsRaw rootVk layout root statement
           (opts.ep1CacheDir.getD "") (opts.ep1CacheMode.getD "")
           isZk opts.compact useBlake3Air useCompactRoot hasDevice deviceU32
+        let tShrinkEnd ← IO.monoMsNow
+        IO.eprintln s!"[compress] shrunk root in {fmtElapsed tShrinkStart tShrinkEnd} (total {fmtElapsed tStart tShrinkEnd})."
+        pure envBytes
       | .catalog _ => do
         if opts.blake3Air || opts.compactRoot then
           throw <| IO.userError "--blake3-air and --compact-root require an aggregate CheckEnv proof (not Catalog)"
@@ -246,7 +268,7 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     let raw ← FormalAggregate.rawProof .aggr wrapper.proof
     Compression.releaseGpuMemory
     IO.eprintln s!"Compressing raw aggregate root {addr} with {aiur.label} and {setup}."
-    let proof ← AiurCompression.runOptions aiur ctx.aggr.key raw (Ix.Claim.ser wrapper.claim) statement
+    let proof ← AiurCompression.runOptions aiur aggrKey raw (Ix.Claim.ser wrapper.claim) statement
       out opts.devKzgSrs opts.fresh
     let compressed : Ixon.Proof := { claim := wrapper.claim, proof }
     return ← StoreIO.toIO (Store.write (Ixon.Proof.ser compressed))
@@ -386,7 +408,7 @@ def compressCmd : Cli.Cmd := `[Cli|
     "stark-128-zk"; "Endpoint 1: shrink into a compact (~405 KiB) 1-circuit Plonkish Protocol v6-zk (Fp^3) STARK (zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Security level as --stark-128."
     "compact"; "With --stark-128 or --stark-128-zk: use 1-circuit Plonkish ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, ~344-389 KiB; default COMPACT_400KB_BALANCED lb=4, q=58, qpow=28, mla=3, lfp=8, ~361-405 KiB)."
     "blake3-air"; "With --stark-128 or --stark-128-zk: use the native 16-row Blake3Air chip (3-hop Endpoint 1, ~6x faster; emits IXSTARK6 v3). Also enabled by IX_EP1_BLAKE3_AIR=1."
-    "compact-root"; "With --stark-128 or --stark-128-zk: normalize the aggregate root with compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)), cutting Hop-1 verifier rows ~25x. Also enabled by IX_COMPACT_ROOT=1."
+    "compact-root"; "With --stark-128 or --stark-128-zk: normalize the aggregate root with compact 8-ary FRI (default lb=2, q=108, qpow=28, mla=3, lfp=min(8, min_log - 1), zero HBM spill on 96 GiB GPUs; override via IX_COMPACT_ROOT_LB=2|3|4). Also enabled by IX_COMPACT_ROOT=1."
     "ep1-cache-dir" : String; "With --stark-128 or --stark-128-zk: persistent ProverKeyCache directory across recursive hops (overrides IX_EP1_CACHE_DIR / MULTI_STARK_PREPROC_CACHE_DIR)."
     "ep1-cache-mode" : String; "With --stark-128 or --stark-128-zk: ProverKeyCache storage mode: full (default) or compact (omits .lde files, ~6x smaller on disk; overrides IX_EP1_CACHE_MODE)."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`)."

@@ -409,6 +409,39 @@ impl System {
     );
     Ok(prover)
   }
+
+  /// Like [`Self::prover`], overriding the FRI parameters while keeping the
+  /// system's commitment parameters (`log_blowup`, `cap_height`) and compiled
+  /// circuits intact (e.g. compact 8-ary `lb=2` normalized roots). Enforces
+  /// [`stark_key::security::check_with_shape`].
+  pub fn prover_with_fri(
+    &self,
+    fri: multi_stark::types::FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+  ) -> Result<Prover, String> {
+    let t_prover = Instant::now();
+    let prover =
+      self.0.verifier.to_prover_on_device_with_fri(fri, Some(shape), device)?;
+    PROVERS.fetch_add(1, Ordering::Relaxed);
+    let expected_key =
+      self.0.verifier.verifying_key_bytes_with_fri(fri, shape)?;
+    if prover.verifying_key_bytes()? != expected_key {
+      return Err(
+        "the FRI-overridden proving key differs from the verifier's".into(),
+      );
+    }
+    let entry = self.0.program.first_entry().unwrap_or("<unknown>");
+    eprintln!(
+      "[prover] prover_init {entry} (device={device:?}, mla={}, q={}, qpow={}): {} circuits in {:.1}ms",
+      fri.max_log_arity,
+      fri.num_queries,
+      fri.query_proof_of_work_bits,
+      prover.system().circuits.len(),
+      t_prover.elapsed().as_secs_f64() * 1_000.0,
+    );
+    Ok(prover)
+  }
 }
 
 /// One entry, initialized once even when requested concurrently.

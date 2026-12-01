@@ -32,15 +32,15 @@ def runLayout (p : Cli.Parsed) : IO UInt32 := do
     if proofs.isEmpty then
       throw <| IO.userError "expected at least one aggregate proof file or address"
     let headroom := ((p.flag? "headroom").map (·.as! Nat)).getD 0
-    let ctx ← FormalAggregate.context p
+    let ctx ← FormalAggregate.verifyContext p
     let mut rows := #[]
     let mut claimLen := 0
     for hex in proofs do
       let (addr, wrapper) ← loadRoot hex
       IO.eprintln s!"Executing the root wrap of {addr}."
-      let (raw, inv) ← FormalAggregate.wrapInvocation ctx.toKeys wrapper
+      let (raw, inv) ← ctx.wrapInvocation wrapper
       rows := rows.push (← Compression.rootRows ctx.aggrArtifact inv raw)
-      claimLen := (FormalAggregate.outerClaim ctx.toKeys .aggr wrapper.claim).size
+      claimLen := (ctx.outerClaim wrapper.claim).size
     let layout ← Compression.rootLayout ctx.aggrArtifact
       ("[" ++ ",".intercalate rows.toList ++ "]") headroom.toUInt32 claimLen.toUInt32
     IO.FS.writeBinFile out layout
@@ -54,7 +54,7 @@ def runNormalize (p : Cli.Parsed) : IO UInt32 := do
   try
     let (addr, wrapper) ← loadRoot (p.positionalArg! "proof" |>.as! String)
     let out := p.positionalArg! "out" |>.as! String
-    let ctx ← FormalAggregate.context p
+    let ctx ← FormalAggregate.verifyContext p
     let layout ← Compression.releaseRootLayout ctx.aggr.key
     let envCompactRoot ← match ← IO.getEnv "IX_COMPACT_ROOT" with
       | none => pure false
@@ -65,7 +65,8 @@ def runNormalize (p : Cli.Parsed) : IO UInt32 := do
         | other => throw <| IO.userError s!"invalid IX_COMPACT_ROOT={other}: expected 0 or 1"
     let compactRoot := p.hasFlag "compact-root" || envCompactRoot
     let (rootVk, root) ← if compactRoot then do
-        IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout with compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3)."
+        let desc ← FormalCompress.compactRootProfileDesc
+        IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout with compact 8-ary FRI ({desc})."
         FormalCompress.normalizeCompact p ctx wrapper layout
       else do
         IO.eprintln s!"Normalizing aggregate root {addr} to the release root layout."
@@ -73,7 +74,7 @@ def runNormalize (p : Cli.Parsed) : IO UInt32 := do
         pure (ctx.aggr.key, root)
     let claim := Ix.Claim.ser wrapper.claim
     Compression.writeRoot rootVk root claim
-      (FormalAggregate.statementBytes ctx.toKeys wrapper.claim) layout out
+      (ctx.statementBytes wrapper.claim) layout out
     IO.println out
     return 0
   catch e =>
@@ -109,7 +110,7 @@ def normalizeCmd : Cli.Cmd := `[Cli|
     "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."
     "max-ram" : Nat; "RAM budget in GiB for proving the normalized root (default MemTotal less 20%)."
     "gpu-device" : Nat; "Prove the normalized root on this CUDA device (requires a CUDA build)."
-    "compact-root"; "Normalize using compact 8-ary FRI (lb=4, q=58, qpow=28, mla=3, lfp=min(8, min_log - 1)) for Endpoint 1 shrinking (also enabled by IX_COMPACT_ROOT=1)."
+    "compact-root"; "Normalize using compact 8-ary FRI (default lb=2, q=108, qpow=28, mla=3, lfp=min(8, min_log - 1), override via IX_COMPACT_ROOT_LB=2|3|4) for Endpoint 1 shrinking (also enabled by IX_COMPACT_ROOT=1)."
 
   ARGS:
     proof : String; "Aggregate Ixon.Proof file or content address in the ix store."
