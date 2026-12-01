@@ -59,13 +59,11 @@ pub fn auto_lazy_assumed_enabled() -> bool {
 /// codec / bytes / IO fast paths + minimal query/ROM records).
 ///
 /// Values:
-/// - unset or `"auto"`: enabled on bytecode-interpreter executors (e.g.
-///   `fft-compare` and non-native `.ixa` artifacts), disabled on linked
-///   native `FormalExecutor` kernels so native GPU `ix prove` keeps its
-///   compiled native Pass 1 unless explicitly overridden;
+/// - unset or `"auto"`: enabled on both linked native kernels (via
+///   `NativeExecutor::execute_demand_reserved`) and bytecode-interpreter
+///   executors;
 /// - `"0"` / `"false"` / `"off"`: disabled everywhere (full eager Pass 1);
-/// - `"1"` / `"true"` / `"force"`: forced on even when a native kernel is
-///   linked (useful for Claim 0/1 A/B comparisons).
+/// - `"1"` / `"true"` / `"force"`: explicitly enabled everywhere.
 pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
 
 /// Parsed [`FAST_DEMAND_ENV`] mode.
@@ -85,11 +83,10 @@ impl FastDemandMode {
     }
   }
 
-  pub fn enabled_for_executor(self, is_native: bool) -> bool {
+  pub fn enabled_for_executor(self, _is_native: bool) -> bool {
     match self {
       Self::Disabled => false,
-      Self::Auto => !is_native,
-      Self::Force => true,
+      Self::Auto | Self::Force => true,
     }
   }
 }
@@ -3640,7 +3637,7 @@ mod tests {
     assert_eq!(FastDemandMode::parse(Some("force")), FastDemandMode::Force);
 
     assert!(FastDemandMode::Auto.enabled_for_executor(false));
-    assert!(!FastDemandMode::Auto.enabled_for_executor(true));
+    assert!(FastDemandMode::Auto.enabled_for_executor(true));
     assert!(!FastDemandMode::Disabled.enabled_for_executor(false));
     assert!(!FastDemandMode::Disabled.enabled_for_executor(true));
     assert!(FastDemandMode::Force.enabled_for_executor(false));
