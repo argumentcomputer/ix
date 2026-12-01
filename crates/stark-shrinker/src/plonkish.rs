@@ -763,8 +763,13 @@ const BLAKE3_AIR_FINAL_MAX_HEIGHT: usize = 1 << 21;
 const BLAKE3_AIR_MULTI_HOP_FINAL_MAX_HEIGHT: usize = 1 << 20;
 
 /// Maximum packed preprocessed cell count for a final `lb = 4` `Blake3Air`
-/// circuit (`256M` cells ≈ `32 GiB` preprocessed LDE at `lb = 4`).
+/// circuit on hops 1–2 (`256M` cells ≈ `32 GiB` preprocessed LDE at `lb = 4`).
 const BLAKE3_AIR_FINAL_MAX_PREP_CELLS: usize = 256 * 1024 * 1024;
+
+/// Maximum packed preprocessed cell count for a final `lb = 4` `Blake3Air`
+/// circuit on hop >= 3 (`300M` cells ≈ `37.5 GiB` LDE in `v6`, `<= 75 GiB` in
+/// `v6-zk`), allowing a compact `2^21` hop-3 verifier to terminate in 3 hops.
+const BLAKE3_AIR_LATE_FINAL_MAX_PREP_CELLS: usize = 300 * 1024 * 1024;
 
 /// Maximum packed height for a horizontally packed intermediate `Blake3Air` hop
 /// (`2^22` under `lb = 2` keeps both prep and main LDE `<= 35 GiB`).
@@ -774,10 +779,11 @@ const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_HEIGHT: usize = 1 << 22;
 /// intermediate `Blake3Air` hop (`1024M` cells ≈ `32 GiB` prep LDE at `lb = 2`).
 const BLAKE3_AIR_PACK_INTERMEDIATE_MAX_PREP_CELLS: usize = 1024 * 1024 * 1024;
 
-/// Maximum packed preprocessed cell count to use `HOP_INTERMEDIATE_COMPACT`
-/// (`lb = 4`, 16x blowup) on a `<= 2^21` packed intermediate `Blake3Air` hop
-/// (`320M` cells ≈ `40 GiB` prep LDE at `lb = 4`).
-const BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS: usize = 320 * 1024 * 1024;
+/// Maximum packed preprocessed cell count to use `HOP_INTERMEDIATE_COMPACT_MULTI_ARITY`
+/// (`lb = 4, q = 58, mla = 3, lfp = 8`, transparent — no 2x ZK doubling) on a
+/// `<= 2^21` packed intermediate `Blake3Air` hop (`540M` cells ≈ `67.5 GiB`
+/// prep LDE at `lb = 4`, below Hop 1's `~81 GiB` peak RSS!).
+const BLAKE3_AIR_COMPACT_HOP_MAX_PREP_CELLS: usize = 540 * 1024 * 1024;
 
 fn blake3_air_packed_candidate(
   circuit: &Circuit<Val>,
@@ -859,10 +865,15 @@ fn plan_blake3_air_hop(
     return Ok(HopLowering::Final { compiled, definitions, schema, merged });
   }
 
-  let final_max_h = if hop > 1 {
+  let final_max_h = if hop == 2 {
     BLAKE3_AIR_MULTI_HOP_FINAL_MAX_HEIGHT
   } else {
     BLAKE3_AIR_FINAL_MAX_HEIGHT
+  };
+  let final_max_prep_cells = if hop >= 3 {
+    BLAKE3_AIR_LATE_FINAL_MAX_PREP_CELLS
+  } else {
+    BLAKE3_AIR_FINAL_MAX_PREP_CELLS
   };
 
   if let Ok(est) = &layout_est
@@ -876,7 +887,7 @@ fn plan_blake3_air_hop(
       )
     && packed_h <= max_h
     && packed_h <= final_max_h
-    && packed_prep_cells <= BLAKE3_AIR_FINAL_MAX_PREP_CELLS
+    && packed_prep_cells <= final_max_prep_cells
   {
     let mut compiled = circuit
       .lower_to_multi_stark_sharded(Val::from_u8(PLONKISH_NAMESPACE), comp_cap)
