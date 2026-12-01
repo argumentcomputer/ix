@@ -1553,14 +1553,14 @@ jobs:
           use-github-cache: false
           use-mathlib-cache: false
       - name: Build IxCC certified proof libraries
-        run: lake -d IxCC build IxCC ixcc IxCCCorrect IxCCGrounding IxCCTranslate translate-dump
+        run: lake -d IxCC build IxCC IxCC.Recheck.Proof.StructuredFront ixcc IxCCCorrect IxCCGrounding IxCCTranslate translate-dump
       - name: Full-closure kernel replay of IxCC, IxCCCorrect, IxCCGrounding and IxCCTranslate
         run: |
           lake -d IxCC env lean --run Scripts/KernelReplay.lean --jobs 8 \
             --tree IxCC/IxCCCorrect:IxCCCorrect \
             --tree IxCC/IxCCGrounding:IxCCGrounding \
             --tree IxCC/IxCCTranslate:IxCCTranslate \
-            IxCC IxCC.Cli.Main IxCCCorrect IxCCGrounding IxCCTranslate
+            IxCC IxCC.Recheck.Proof.StructuredFront IxCC.Cli.Main IxCCCorrect IxCCGrounding IxCCTranslate
 
   # The certified Fir-to-Aiur lowering package (`IxCCAiur/`): builds the
   # library, IxVM fixture guards & schedule, compression specs, examples, audit
@@ -1596,7 +1596,7 @@ jobs:
           use-mathlib-cache: true
       - name: Build IxCCAiur library, IxVM fixtures & schedule, compression specs, examples, audit and driver
         run: |
-          lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples
+          lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples
           lake -d IxCCAiur build --wfail IxCCAiurExamples
       - name: Check CI filter coverage and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
