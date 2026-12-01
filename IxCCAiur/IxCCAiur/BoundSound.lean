@@ -721,6 +721,13 @@ private theorem tBind_step_inv {α β : Type} {m : TLowerM α} {f : α → TLowe
     exact ⟨a, s1, rfl, h⟩
 
 omit [Field F] [DecidableEq F] in
+private theorem tBind_step_eq {α β : Type} {m : TLowerM α} {f : α → TLowerM β}
+    {st s1 st' : TState} {a : α} {b : β}
+    (hm : m st = .ok (a, s1)) (hf : f a s1 = .ok (b, st')) :
+    (m >>= f) st = .ok (b, st') := by
+  simp only [bind, StateT.bind, Except.bind, hm, hf]
+
+omit [Field F] [DecidableEq F] in
 private theorem tLift_throw_elim {α : Type} {fL : Except String α → TLowerM α}
     {err : String} {st st' : TState} {a : α}
     (h : fL (throw err) st = .ok (a, st'))
@@ -892,6 +899,10 @@ def noUserCallsList (es : List Lower.Expr) : Bool :=
 /-- Match-arm-level version of `noUserCallsExpr`. -/
 def noUserCallsArms (arms : List (Lower.Pat × Lower.Expr)) : Bool :=
   exprArmsCallsBool noUserCallName arms
+
+omit [Field F] [DecidableEq F] in
+private theorem exprCallsBool_of_noUserCalls {e : Lower.Expr} (h : noUserCallsExpr e = true) :
+    exprCallsBool noUserCallName e = true := h
 
 omit [Field F] [DecidableEq F] in
 theorem noUserCallName_of_first_char {nm : String} {c : Char} {rest : List Char}
@@ -1161,7 +1172,7 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
         (fL : {α : Type} → Except String α → TLowerM α)
         (fF : TLowerM String) (fM : (Demand → Demand) → TLowerM Unit) : TLowerM Lower.Expr :=
       match fromR, toR with
-      | .nat a, .nat b => if a ≤ b then pure e else pure e
+      | .nat a, .nat b => (if a ≤ b then pure e else pure e : TLowerM Lower.Expr)
       | .w8, .nat _ | .w8, .w16 => pure e
       | .w16, .nat _ => pure e
       | .nat a, .w8 =>
@@ -1348,7 +1359,9 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
                 · exact ih htl arm hmem
             exact haux hmap
           refine ⟨matchE e2 arms, ?_, .matchConstArms arms hclosed⟩
-          simp only [bind, StateT.bind, Except.bind, hfM, hen, hmap, pure, StateT.pure, Except.pure]
+          refine tBind_step_eq (hfM _ st) ?_
+          simp only [hen]
+          exact tBind_step_eq hmap rfl
       · -- .data d, .obj
         rename_i d
         by_cases hv : validData cx.P cx.cert d = true
@@ -1423,7 +1436,9 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
                 · exact ih htl arm hmem
             exact haux hmap
           refine ⟨matchE e2 arms, ?_, .matchConstArms arms hclosed⟩
-          simp only [bind, StateT.bind, Except.bind, hfM, hen, hmap, pure, StateT.pure, Except.pure]
+          refine tBind_step_eq (hfM _ st) ?_
+          simp only [hen]
+          exact tBind_step_eq hmap rfl
       · -- .obj, .data d
         rename_i d
         by_cases hv : validData cx.P cx.cert d = true
@@ -1433,6 +1448,7 @@ private theorem coerceE_shape {cx : TCx} {fromR toR : Rep} {e1 e2 res1 : Lower.E
           exact ⟨callE (objToDataFnName d) [e2], ⟨rfl, rfl⟩, .objToData d⟩
         · have hvf : validData cx.P cx.cert d = false := Bool.eq_false_iff.mpr hv
           simp [hvf, hfL, throw, throwThe, MonadExceptOf.throw] at h0
+    dsimp only [body] at go
     exact go _ _ _ hco (fun x s => by cases x <;> rfl) (fun _ => rfl) (fun _ _ => rfl)
 
 private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
@@ -1458,7 +1474,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
     simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
-    refine ⟨w0, hm, evE, ?_⟩
+    refine ⟨w0, _, evE, ?_⟩
     exact .letValue (.var (by simp))
       (by simp [World.matchPattern, matchPatternWith, pure, Except.pure])
       (.letValue
@@ -1477,7 +1493,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨hl2, rfl⟩ := evalExprN_var_inv evRet
     simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
-    refine ⟨w0, hm, evE, ?_⟩
+    refine ⟨w0, _, evE, ?_⟩
     exact .letValue (.var (by simp))
       (by simp [World.matchPattern, matchPatternWith, pure, Except.pure])
       (.letValue
@@ -1490,7 +1506,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨w0, hm, evE, evEr⟩ := evalExprN_let_wildcard_inv ev
     obtain ⟨_, hargs, rfl⟩ := evalExprN_construct_inv evEr
     cases hargs
-    exact ⟨w0, hm, evE,
+    exact ⟨w0, _, evE,
       .letValue (.var (by simp))
         (by simp [World.matchPattern, matchPatternWith, pure, Except.pure])
         (.construct .nil)⟩
@@ -1520,7 +1536,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     simp only [List.mem_singleton, Prod.mk.injEq] at hmem
     obtain ⟨_, rfl⟩ := hmem
     obtain ⟨rfl, rfl⟩ := evalExprN_tuple0_inv evB
-    exact ⟨w0, hm, evE, .matchValue (.var (by simp)) hsel (.tuple .nil)⟩
+    exact ⟨w0, _, evE, .matchValue (.var (by simp)) hsel (.tuple .nil)⟩
   | matchNatBind tmp =>
     simp only [matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy,
       qualifyName_obj, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev ⊢
@@ -1549,7 +1565,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
         simp only [List.cons_append, List.nil_append, List.find?_cons, beq_self_eq_true,
           Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨_, rfl⟩ := hl
-        exact ⟨.construct objQName "N" [x], hm, evE,
+        exact ⟨.construct objQName "N" [x], _, evE,
           .matchValue (.var (by simp)) hsel (.var (by simp))⟩
   | matchConstArms arms hclosed =>
     simp only [matchE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev ⊢
@@ -1568,7 +1584,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     simp only [qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map_nil] at evB
     obtain ⟨_, hargs, rfl⟩ := evalExprN_construct_inv evB
     cases hargs
-    exact ⟨w0, hm, evE,
+    exact ⟨w0, _, evE,
       .matchValue (.var (by simp)) hsel
         (by
           simpa [qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map_nil] using
@@ -1612,7 +1628,7 @@ theorem eval_coerceE_bound {P : Program} {cert : ShapeCert} {sched : CircuitSche
         obtain ⟨_, rfl⟩ := hl
         exact ⟨v, ⟨rfl, hQv⟩, htvr0, Heap.Extends.refl _⟩)
       (fun _ ⟨_, hq⟩ => hTarget _ hq)
-  exact ⟨v, hQv, htvr', ext0.trans ext1⟩
+  exact ⟨v', hQv, htvr', ext0.trans ext1⟩
 
 /-! ### `noUserCallsExpr` for Non-Call Lowering Combinators -/
 
@@ -1751,7 +1767,8 @@ private theorem noUserCalls_coerceE_all {cx : TCx} {fromR toR : Rep} {e res : Lo
             rcases ie with ⟨idx, entry⟩
             simp [hce, pure, StateT.pure, Except.pure] at hhd
             obtain ⟨rfl, _⟩ := hhd
-            simpa [noUserCallsArms, exprArmsCallsBool, hmk idx entry] using ih htl
+            simp only [noUserCallsArms, exprArmsCallsBool, Bool.and_eq_true]
+            exact ⟨hmk idx entry, ih htl⟩
       cases fromR <;> cases toR
       all_goals try (simp [hfL, throw, throwThe, MonadExceptOf.throw] at h0; done)
       · -- .irr, .obj
@@ -2048,7 +2065,8 @@ private theorem noUserCalls_tArgEs {cx : TCx} {vm : TVarMap} :
     obtain ⟨_, _, htl, h⟩ := tBind_step_inv h
     simp [pure, StateT.pure, Except.pure] at h
     obtain ⟨rfl, _⟩ := h
-    simp [noUserCallsList, exprListCallsBool, noUserCalls_tArgE ha, noUserCalls_tArgEs htl]
+    simp only [noUserCallsList, exprListCallsBool, Bool.and_eq_true]
+    exact ⟨noUserCalls_tArgE ha, noUserCalls_tArgEs htl⟩
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_tTrapE
@@ -2199,7 +2217,8 @@ private theorem noUserCalls_tTrapE
                     have hnuA : noUserCallsExpr (if dataFieldNeedsPtr cx.P cx.cert cx.feat d (cx.rep s) = true
                         then Aiur.Generic.Expr.store dv0 else dv0) = true := by
                       split <;> exact hnu0
-                    simp [noUserCallsList, exprListCallsBool, hnuA, ihL htl]
+                    simp only [noUserCallsList, exprListCallsBool, Bool.and_eq_true]
+                    exact ⟨hnuA, ihL htl⟩
                 exact haux hmap
               split <;> exact hargs
   rw [hTrap] at h
@@ -2292,7 +2311,8 @@ private theorem noUserCalls_tDivModE {isMod : Bool} {cx : TCx} {vm : TVarMap}
         apply noUserCalls_coerceE_all h1
         cases isMod <;>
           simp [noUserCallsExpr, letE, matchE, callE, vE, litE, exprCallsBool, exprListCallsBool,
-            exprArmsCallsBool, hxa, hxb, show noUserCallName "divmod_56" = true by decide]
+            exprArmsCallsBool, exprCallsBool_of_noUserCalls hxa, exprCallsBool_of_noUserCalls hxb,
+            show noUserCallName "divmod_56" = true by decide]
     | str _ =>
       obtain ⟨⟨_, rb⟩, _, hrawB, h⟩ := tBind_step_inv h
       obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
@@ -2310,7 +2330,7 @@ private theorem noUserCalls_tDivModE {isMod : Bool} {cx : TCx} {vm : TVarMap}
         · split <;> decide
       cases isMod <;>
         simp [noUserCallsExpr, letE, matchE, callE, vE, litE, exprCallsBool, exprListCallsBool,
-          exprArmsCallsBool, hxa, hxb, hdm]
+          exprArmsCallsBool, exprCallsBool_of_noUserCalls hxa, exprCallsBool_of_noUserCalls hxb, hdm]
   | var _ | erased =>
     obtain ⟨⟨_, rb⟩, _, hrawB, h⟩ := tBind_step_inv h
     obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
@@ -2328,7 +2348,7 @@ private theorem noUserCalls_tDivModE {isMod : Bool} {cx : TCx} {vm : TVarMap}
       · split <;> decide
     cases isMod <;>
       simp [noUserCallsExpr, letE, matchE, callE, vE, litE, exprCallsBool, exprListCallsBool,
-        exprArmsCallsBool, hxa, hxb, hdm]
+        exprArmsCallsBool, exprCallsBool_of_noUserCalls hxa, exprCallsBool_of_noUserCalls hxb, hdm]
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_wrapBool
@@ -2410,10 +2430,11 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
   | word _ _ => simp [Prim.isWord] at hnoW
   | arr _ =>
     unfold tPrimE at h
+    dsimp only at h
     exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
   | natPred =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | _⟩ <;>
+    rcases as with _ | ⟨_, _ | _⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨⟨_, _⟩, _, hraw, h⟩ := tBind_step_inv h
     obtain ⟨xf, _, hco1, h⟩ := tBind_step_inv h
@@ -2423,14 +2444,14 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       simpa [noUserCallsExpr, letE, matchE, vE, litE, subE, exprCallsBool, exprArmsCallsBool] using hxf)
   | natAdd =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨⟨_, _⟩, _, hrawA, h⟩ := tBind_step_inv h
     obtain ⟨⟨_, _⟩, _, hrawB, h⟩ := tBind_step_inv h
     obtain ⟨xa, _, hcoA, h⟩ := tBind_step_inv h
     obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
-    have hxa := noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)
-    have hxb := noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)
+    have hxa := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA))
+    have hxb := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB))
     rcases ite_tlower_inv h with h1 | h1
     · exact noUserCalls_coerceE_all h1 (by simp [noUserCallsExpr, addE, exprCallsBool, hxa, hxb])
     · rcases ite_tlower_inv h1 with h2 | h2
@@ -2446,7 +2467,7 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
               hxa, hxb, show noUserCallName "check_u56" = true by decide])
   | natSub =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨b, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨b, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨⟨_, ra⟩, _, hrawA, h⟩ := tBind_step_inv h
     obtain ⟨xa, _, hcoA, h⟩ := tBind_step_inv h
@@ -2465,7 +2486,8 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       have hxb := noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)
       obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
       exact noUserCalls_coerceE_all h1 (by
-        simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool, hxa, hxb,
+        simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+          exprCallsBool_of_noUserCalls hxa, exprCallsBool_of_noUserCalls hxb,
           noUserCallName_subBorrowFnName ra rb])
     cases b with
     | lit l =>
@@ -2477,21 +2499,22 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
           rcases ite_tlower_inv h with h1 | h1
           · obtain ⟨tmp, _, _, h1⟩ := tBind_step_inv h1
             apply noUserCalls_coerceE_all h1
-            have hcs := noUserCalls_constSubMatch _ (fun _ _ => rfl) (vE tmp) (k' + 1) rfl
-            simp [noUserCallsExpr, letE, exprCallsBool, hxa, hcs]
+            have hcs := exprCallsBool_of_noUserCalls
+              (noUserCalls_constSubMatch _ (fun _ _ => rfl) (vE tmp) (k' + 1) rfl)
+            simp [noUserCallsExpr, letE, exprCallsBool, exprCallsBool_of_noUserCalls hxa, hcs]
           · exact hFallback _ h1
       | str _ => exact hFallback _ h
     | var _ | erased => exact hFallback _ h
   | natMul =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨⟨_, _⟩, _, hrawA, h⟩ := tBind_step_inv h
     obtain ⟨⟨_, _⟩, _, hrawB, h⟩ := tBind_step_inv h
     obtain ⟨xa, _, hcoA, h⟩ := tBind_step_inv h
     obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
-    have hxa := noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)
-    have hxb := noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)
+    have hxa := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA))
+    have hxb := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB))
     rcases ite_tlower_inv h with h1 | h1
     · exact noUserCalls_coerceE_all h1 (by simp [noUserCallsExpr, mulE, exprCallsBool, hxa, hxb])
     · obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
@@ -2500,61 +2523,65 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
           show noUserCallName "mul_56" = true by decide])
   | natDiv =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     exact noUserCalls_tDivModE h
   | natMod =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     exact noUserCalls_tDivModE h
   | natPow =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨_, _, ha, h⟩ := tBind_step_inv h
     obtain ⟨_, _, hb, h⟩ := tBind_step_inv h
     obtain ⟨_, _, _, h⟩ := tBind_step_inv h
     exact noUserCalls_coerceE_all h (by
       simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-        noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
         show noUserCallName "pow_56" = true by decide])
   | natGcd =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨_, _, ha, h⟩ := tBind_step_inv h
     obtain ⟨_, _, hb, h⟩ := tBind_step_inv h
     obtain ⟨_, _, _, h⟩ := tBind_step_inv h
     exact noUserCalls_coerceE_all h (by
       simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-        noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
         show noUserCallName "gcd_56" = true by decide])
   | natShl =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨_, _, ha, h⟩ := tBind_step_inv h
     obtain ⟨_, _, hb, h⟩ := tBind_step_inv h
     obtain ⟨_, _, _, h⟩ := tBind_step_inv h
     exact noUserCalls_coerceE_all h (by
       simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-        noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
         show noUserCallName "shl_56" = true by decide])
   | natShr =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨_, _, ha, h⟩ := tBind_step_inv h
     obtain ⟨_, _, hb, h⟩ := tBind_step_inv h
     obtain ⟨_, _, _, h⟩ := tBind_step_inv h
     exact noUserCalls_coerceE_all h (by
       simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-        noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+        exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
         show noUserCallName "shr_56" = true by decide])
   | natBeq =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2562,18 +2589,20 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
       exact noUserCalls_wrapBool h1 (by
         simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-          noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::eq" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
       obtain ⟨_, _, hb, h1⟩ := tBind_step_inv h1
       exact noUserCalls_wrapBool h1 (by
         simp [noUserCallsExpr, matchE, subE, litE, exprCallsBool, exprArmsCallsBool,
-          noUserCalls_tArgE ha, noUserCalls_tArgE hb])
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb)])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natBle =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2581,7 +2610,8 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
       exact noUserCalls_wrapBool h1 (by
         simp [noUserCallsExpr, subE, litE, callE, exprCallsBool, exprListCallsBool,
-          noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::sub_with_borrow" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
     · obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
@@ -2591,13 +2621,13 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
       exact noUserCalls_wrapBool h1 (by
         simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-          noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA),
-          noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB),
+          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
+          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
           noUserCallName_subBorrowFnName ra rb])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natBlt =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2605,7 +2635,8 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
       exact noUserCalls_wrapBool h1 (by
         simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-          noUserCalls_tArgE ha, noUserCalls_tArgE hb,
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE ha),
+          exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::sub_with_borrow" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
     · obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
@@ -2615,34 +2646,72 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
       obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
       exact noUserCalls_wrapBool h1 (by
         simp [noUserCallsExpr, subE, litE, callE, exprCallsBool, exprListCallsBool,
-          noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA),
-          noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB),
+          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
+          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
           noUserCallName_subBorrowFnName ra rb])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
-  | natLand | natLor | natXor =>
+  | natLand =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     obtain ⟨⟨_, _⟩, _, hrawA, h⟩ := tBind_step_inv h
     obtain ⟨⟨_, _⟩, _, hrawB, h⟩ := tBind_step_inv h
     obtain ⟨xa, _, hcoA, h⟩ := tBind_step_inv h
     obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
     obtain ⟨_, _, _, h⟩ := tBind_step_inv h
-    have hxa := noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)
-    have hxb := noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)
+    have hxa := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA))
+    have hxb := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB))
     rcases ite_tlower_inv h with h1 | h1
     · exact noUserCalls_coerceE_all h1 (by
         simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool, hxa, hxb,
           show noUserCallName "UInt8::to_field" = true by decide,
-          show noUserCallName "UInt8::raw_and" = true by decide,
-          show noUserCallName "UInt8::raw_or" = true by decide,
+          show noUserCallName "UInt8::raw_and" = true by decide])
+    · exact noUserCalls_coerceE_all h1 (by
+        simp [noUserCallsExpr, callE, wordE, exprCallsBool, exprListCallsBool, hxa, hxb,
+          show noUserCallName "UInt64::to_field" = true by decide,
+          show noUserCallName "UInt64::from_field" = true by decide,
+          show noUserCallName "UInt64::and" = true by decide])
+  | natLor =>
+    unfold tPrimE at h
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
+      try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+    obtain ⟨⟨_, _⟩, _, hrawA, h⟩ := tBind_step_inv h
+    obtain ⟨⟨_, _⟩, _, hrawB, h⟩ := tBind_step_inv h
+    obtain ⟨xa, _, hcoA, h⟩ := tBind_step_inv h
+    obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
+    obtain ⟨_, _, _, h⟩ := tBind_step_inv h
+    have hxa := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA))
+    have hxb := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB))
+    rcases ite_tlower_inv h with h1 | h1
+    · exact noUserCalls_coerceE_all h1 (by
+        simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool, hxa, hxb,
+          show noUserCallName "UInt8::to_field" = true by decide,
+          show noUserCallName "UInt8::raw_or" = true by decide])
+    · exact noUserCalls_coerceE_all h1 (by
+        simp [noUserCallsExpr, callE, wordE, exprCallsBool, exprListCallsBool, hxa, hxb,
+          show noUserCallName "UInt64::to_field" = true by decide,
+          show noUserCallName "UInt64::from_field" = true by decide,
+          show noUserCallName "UInt64::or" = true by decide])
+  | natXor =>
+    unfold tPrimE at h
+    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
+      try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+    obtain ⟨⟨_, _⟩, _, hrawA, h⟩ := tBind_step_inv h
+    obtain ⟨⟨_, _⟩, _, hrawB, h⟩ := tBind_step_inv h
+    obtain ⟨xa, _, hcoA, h⟩ := tBind_step_inv h
+    obtain ⟨xb, _, hcoB, h⟩ := tBind_step_inv h
+    obtain ⟨_, _, _, h⟩ := tBind_step_inv h
+    have hxa := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA))
+    have hxb := exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB))
+    rcases ite_tlower_inv h with h1 | h1
+    · exact noUserCalls_coerceE_all h1 (by
+        simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool, hxa, hxb,
+          show noUserCallName "UInt8::to_field" = true by decide,
           show noUserCallName "UInt8::raw_xor" = true by decide])
     · exact noUserCalls_coerceE_all h1 (by
         simp [noUserCallsExpr, callE, wordE, exprCallsBool, exprListCallsBool, hxa, hxb,
           show noUserCallName "UInt64::to_field" = true by decide,
           show noUserCallName "UInt64::from_field" = true by decide,
-          show noUserCallName "UInt64::and" = true by decide,
-          show noUserCallName "UInt64::or" = true by decide,
           show noUserCallName "UInt64::xor" = true by decide])
 
 omit [Field F] [DecidableEq F] in
@@ -2748,7 +2817,8 @@ private theorem noUserCalls_tRhsE_noncall {cx : TCx} {vm : TVarMap} {nz : List V
                     have hnuA : noUserCallsExpr (if dataFieldNeedsPtr cx.P cx.cert cx.feat d (cx.rep p.2) = true
                         then Aiur.Generic.Expr.store ae else ae) = true := by
                       split <;> exact hnuAe
-                    simp [noUserCallsList, exprListCallsBool, hnuA, ih htl]
+                    simp only [noUserCallsList, exprListCallsBool, Bool.and_eq_true]
+                    exact ⟨hnuA, ih htl⟩
                 exact haux hmap
               split <;> exact hfes
         | irr | nat _ | w8 | w16 | w32 | w64 | obj =>
@@ -2778,7 +2848,8 @@ private theorem noUserCalls_tRhsE_noncall {cx : TCx} {vm : TVarMap} {nz : List V
                 obtain ⟨_, _, hae, ha1⟩ := tBind_step_inv ha1
                 simp [pure, StateT.pure, Except.pure] at ha1
                 obtain ⟨rfl, _⟩ := ha1
-                simp [noUserCallsList, exprListCallsBool, noUserCalls_tArgE hae, ih htl]
+                simp only [noUserCallsList, exprListCallsBool, Bool.and_eq_true]
+                exact ⟨noUserCalls_tArgE hae, ih htl⟩
             exact haux hmap
           exact noUserCalls_coerceE_all hco (by simpa [noUserCallsExpr, mk, exprCallsBool] using hargs)
       · simp only [har, Bool.false_eq_true, ↓reduceIte] at h
@@ -2868,7 +2939,8 @@ private theorem noUserCalls_tRhsE_noncall {cx : TCx} {vm : TVarMap} {nz : List V
                   split
                   · cases lookupLoaded loaded x d <;> rfl
                   · rfl
-                simpa [noUserCallsExpr, matchE, exprCallsBool, exprArmsCallsBool, hscrut] using hbody
+                simpa [noUserCallsExpr, matchE, exprCallsBool, exprArmsCallsBool,
+                  exprCallsBool_of_noUserCalls hscrut] using hbody
       | obj =>
         obtain ⟨_, _, _, h⟩ := tBind_step_inv h
         obtain ⟨_, _, hco, h⟩ := tBind_step_inv h
@@ -2904,6 +2976,7 @@ private theorem noUserCalls_tRhsE_noncall {cx : TCx} {vm : TVarMap} {nz : List V
           | nil =>
             cases target with
             | nat _ =>
+              dsimp only at h
               rcases ite_tlower_inv h with h1 | h1
               · cases hlk : vm.lookup x with
                 | none => simp only [hlk] at h1; exact hPrimBranch h1
@@ -2937,6 +3010,7 @@ private theorem noUserCalls_tRhsE_noncall {cx : TCx} {vm : TVarMap} {nz : List V
                     | nil =>
                       cases target with
                       | nat _ =>
+                        dsimp only at h
                         rcases ite_tlower_inv h with h1 | h1
                         · cases hlk : vm.lookup x with
                           | none => simp only [hlk] at h1; exact hPrimBranch h1
@@ -5166,7 +5240,10 @@ private theorem TVRDataFields_u32Words {P : Program} {cert : ShapeCert} {h : Hea
     have hsh : repOf P cert (scanFeatures P) sh = .nat b := hreps sh List.mem_cons_self
     have htl := TVRDataFields_u32Words (h := h) (dOut := dOut) hb
       (Nat.succ.inj hlen) (fun s hs => hreps s (List.mem_cons_of_mem _ hs))
-    have hwLt : w.toNat < U32.base := w.toNat_lt
+    have hwLt : w.toNat < U32.base := by
+      have := w.toNat_lt
+      unfold U32.base
+      omega
     have hmin : w.toNat < min b natLimit := by
       have h32 : U32.base < natLimit := by decide
       omega
