@@ -17598,7 +17598,9 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                     obtain ⟨rfl, rfl⟩ := hsel
                     have evB' : EvalExprN world dDepth [] ([(qn, .field (n : F))] ++ locals)
                         (qualifyExprF F (matchE (vE qn) [(.literal 0, tr), (.wildcard, natE (subE (vE qn) (litE 1)))]))
-                        h w0 hm := evB
+                        h w0 hm := by
+                      simpa only [matchE, vE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+                        Aiur.Generic.Pattern.map, List.map] using evB
                     obtain ⟨vq, hm2, evQ, hbr⟩ := evalExprN_match_lit_wild_inv evB'
                     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evQ
                     obtain ⟨hlq, rfl⟩ := evalExprN_var_inv evQ
@@ -17640,7 +17642,9 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                     have evB' : EvalExprN world dDepth [] ([(qbn, p)] ++ locals)
                         (qualifyExprF F (matchE (callE "KernelPrim::klimbs_is_zero" [vE qbn])
                           [(.literal 0, callE "klimbs_to_obj" [callE "KernelPrim::klimbs_dec" [vE qbn]]), (.wildcard, tr)]))
-                        h w0 hm := evB
+                        h w0 hm := by
+                      simpa only [matchE, vE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+                        Aiur.Generic.Pattern.map, List.map] using evB
                     obtain ⟨vz, hm2, evZ, hbr⟩ := evalExprN_match_lit_wild_inv evB'
                     have hqZ : qualifyName "KernelPrim::klimbs_is_zero" = "KernelPrim::klimbs_is_zero" := rfl
                     simp only [callE, vE, qualifyExprF, qualifyExpr, hqZ, Option.map_some,
@@ -19727,7 +19731,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                 obtain ⟨v1, hEvalRhs, hv1Ok, hbtvr1, ext1, hxOff⟩ :=
                   eval_tRhsBigE_noncall fc lw ps hbc hwf hrAllow hrhsOk hEnvOk hvmCore hvmRep
                     hlocVm0 hrepBind hrxCore hrhs hdemS2 hflS2 henv0 hnz hoffs0 hloaded0 hnotCall evRhs
-                have henv' := (henv0.extend ext1).cons_fresh hfreshVm hbtvr1
+                have henv' := (henv0.extend ext1).cons_fresh (x := x) hfreshVm hbtvr1
                 have hjenv' := (hjenv0.extend ext1).cons_unused (wx := w1) hfreshJ
                 have hnz' := hnz.filter_ne x v1
                 have hoffs' := hoffs0.update (x := x) (nx := localName s2.base.nextLocal) (v := v1)
