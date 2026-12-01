@@ -1764,6 +1764,7 @@ theorem BigProgramState.hasCheckU8 (lw : BigLoweredWorld P cert sched lp plan wo
     WorldHasFn world (qualified "check_u8") ["x"]
       (qualifyExprF F (checkU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU8 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasCheckU56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
@@ -1771,12 +1772,14 @@ theorem BigProgramState.hasCheckU56 (lw : BigLoweredWorld P cert sched lp plan w
     WorldHasFn world (qualified "check_u56") ["x"]
       (qualifyExprF F (checkU56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasCheckU16 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needCheckU16 = true) :
     WorldHasFn world (qualified "check_u16") ["x"]
       (qualifyExprF F (checkU16Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU16 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasCheckU24 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
@@ -1784,30 +1787,35 @@ theorem BigProgramState.hasCheckU24 (lw : BigLoweredWorld P cert sched lp plan w
     WorldHasFn world (qualified "check_u24") ["x"]
       (qualifyExprF F (checkU24Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU24 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasSubBorrow56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_56") ["x", "y"]
       (qualifyExprF F (subBorrow56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrow56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasSubBorrowU8 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_u8") ["x", "y"]
       (qualifyExprF F (subBorrowU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrowU8 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasSubBorrowU16 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_u16") ["x", "y"]
       (qualifyExprF F (subBorrowU16Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrowU16 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasSplit32_24 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "split_32_24") ["x"]
       (qualifyExprF F (split32_24Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_split32_24 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasMul56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needMul56 = true) :
@@ -1824,18 +1832,21 @@ theorem BigProgramState.hasDivModU8 (lw : BigLoweredWorld P cert sched lp plan w
     WorldHasFn world (qualified "divmod_u8") ["x", "y"]
       (qualifyExprF F (divmodU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmodU8 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasDivMod256_56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "divmod_256_56") ["x"]
       (qualifyExprF F (divmod256_56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmod256_56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasDivModSmall56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "divmod_small_56") ["x", "y"]
       (qualifyExprF F (divmodSmall56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmodSmall56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
 theorem BigProgramState.hasPow56Loop (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needPow56 = true) :
@@ -19452,6 +19463,18 @@ private theorem buildPtrEqWraps_mem_inv {P : Program} {cert : ShapeCert}
 
 /-- Operational soundness of `TypedLower.ptrEqWrapperBody` under `BTVR` and `BigNatLower`'s
 `buildPtrEqWraps`, with optional Fir clock bound `oB`. -/
+/-- Per-wrapper clock budget for `eval_bigPtrEqWrapperBody_sound`. -/
+def bigPtrEqWrapBudget (P : Program) (cert : ShapeCert) (w : PtrEqWrapSpec)
+    (oB : Option Nat) : Prop :=
+  match oB with
+  | none => True
+  | some B =>
+    ∀ pfxVals va vb, pfxVals.length = w.prefixLen →
+      ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [va, vb]) →
+      PtrEqReflect.FirValKeyEq va vb →
+      ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
+        ci.key = w.trueCtor
+
 theorem eval_bigPtrEqWrapperBody_sound
     (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {plan : BigNatPlan} {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat}
@@ -19463,14 +19486,7 @@ theorem eval_bigPtrEqWrapperBody_sound
       (fun s => match fast.repOf s with | .data d => some d | _ => none)
       (fun s => match fast.repOf s with | .enum ind => some ind | _ => none)
       (PtrEqReflect.discoverPtrEqCands P cert))
-    (hbud : match oB with
-      | none => True
-      | some B =>
-        ∀ pfxVals va vb, pfxVals.length = w.prefixLen →
-          ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [va, vb]) →
-          PtrEqReflect.FirValKeyEq va vb →
-          ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
-            ci.key = w.trueCtor)
+    (hbud : bigPtrEqWrapBudget P cert w oB)
     (hpnsNd : (pfxNames ++ [p0, p1]).Nodup)
     (hpfxVLen : pfxVs.length = w.prefixLen)
     (hpfxWLen : pfxNames.length = pfxWs.length)
@@ -19531,10 +19547,12 @@ theorem eval_bigPtrEqWrapperBody_sound
       rw [hwNm, ← hkci]
       exact .enumVal henum (hkci.symm ▸ htcMem) hatIdx (hentryKey.trans hkci.symm) har0
     | some B =>
+      dsimp only [bigPtrEqWrapBudget] at hbud
       obtain ⟨k, ci, hkB, hcall, hkci⟩ := hbud pfxVs v1 v2 hpfxVLen hvsOk hkeq
       refine ⟨rfl, k, .ctor ci [], ClockBound.of_le_slack hkB, hcall, ?_⟩
-      rw [hwNm, ← hkci]
-      exact .enumVal henum (hkci.symm ▸ htcMem) hatIdx (hentryKey.trans hkci.symm) har0
+      have hkci' : ci.key = cand.trueCtor := hkci.trans hwTc
+      rw [hwNm, ← hkci']
+      exact .enumVal henum (hkci'.symm ▸ htcMem) hatIdx (hentryKey.trans hkci'.symm) har0
   · right
     simp only [callE, qualifyExprF, qualifyExpr, TypedBackward.qualifyName_slowFunName,
       Option.map_some, Aiur.Generic.Expr.map, map_qualifyExprF_vE] at evArm2
@@ -19689,14 +19707,7 @@ theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
               ((pns.take w.prefixLen ++ [p0, p1]).zip (ws.take w.prefixLen ++ [w1, w2]))
               (qualifyExprF F (ptrEqWrapperBody w (pns.take w.prefixLen ++ [p0, p1]) p0 p1)) h r h' := by
             rw [hpnsSplit, hwsSplit]; exact evWrap
-          have hbudW : match oB with
-              | none => True
-              | some B =>
-                ∀ pfxVals va vb, pfxVals.length = w.prefixLen →
-                  ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [va, vb]) →
-                  PtrEqReflect.FirValKeyEq va vb →
-                  ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
-                    ci.key = w.trueCtor := by
+          have hbudW : bigPtrEqWrapBudget P cert w oB := by
             cases oB with
             | none => trivial
             | some B =>

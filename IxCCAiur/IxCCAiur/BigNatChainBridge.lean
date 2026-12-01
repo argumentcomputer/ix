@@ -1808,7 +1808,7 @@ private theorem evalFn_args_length_of_checkInlineFuseDriver {sPruned : Generic.S
   by_cases hIn : f' ∈ pruneUnreachable roots (optimizeFns lpRun.program.functions)
   · have hwf := worldHasFns_of_checkPrunedFunctions hpruned f' hIn
     rw [hf'Name] at hwf
-    obtain ⟨hlen, _, _, _⟩ := hwf args res.1 res.2.1 res.2.2 hprep
+    obtain ⟨_, hlen, _, _⟩ := hwf args res.1 res.2.1 res.2.2 hprep
     rw [hf'Params, List.length_map] at hlen
     exact hlen
   · exfalso
