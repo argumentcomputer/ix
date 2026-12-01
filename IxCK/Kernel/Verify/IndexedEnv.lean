@@ -487,24 +487,6 @@ private theorem optBle_find? (hag : EnvAgree final limit env) (k : Key md) :
       | false => rfl
       | true => exact absurd (Nat.le_of_ble_eq_true hb) hle
 
-private theorem optBle_bind_max (o₁ o₂ : Option Nat) (limit : Nat) :
-    (match (match o₁ with
-            | none => none
-            | some m₁ =>
-              match o₂ with
-              | none => none
-              | some m₂ => some (if Nat.ble m₁ m₂ then m₂ else m₁)) with
-     | some m => Nat.ble m limit
-     | none => false) =
-      ((match o₁ with | some m => Nat.ble m limit | none => false) &&
-       (match o₂ with | some m => Nat.ble m limit | none => false)) := by
-  cases o₁ with
-  | none => rfl
-  | some m₁ =>
-    cases o₂ with
-    | none => simp only [Bool.and_false]
-    | some m₂ => exact natBle_max_eq_and m₁ m₂ limit
-
 private theorem maxNatLitSlotFinal_ble (hag : EnvAgree final limit env) :
     (match maxNatLitSlotFinal final with | some m => Nat.ble m limit | none => false) =
       ((env.find? natName).isSome &&
@@ -582,16 +564,34 @@ theorem constsResolveIdx_eq (hag : EnvAgree final limit env) :
   | .fvar _ ty => constsResolveIdx_eq hag ty
   | .app f a => by
     unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
-    rw [optBle_bind_max]
-    exact congrArg₂ (· && ·) (constsResolveIdx_eq hag f) (constsResolveIdx_eq hag a)
+    rw [← constsResolveIdx_eq hag f, ← constsResolveIdx_eq hag a]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final f with
+    | none => rfl
+    | some mf =>
+      cases maxConstSlotFinal final a with
+      | none => simp only [Bool.and_false]
+      | some ma => exact natBle_max_eq_and mf ma limit
   | .lam ty b _ => by
     unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
-    rw [optBle_bind_max]
-    exact congrArg₂ (· && ·) (constsResolveIdx_eq hag ty) (constsResolveIdx_eq hag b)
+    rw [← constsResolveIdx_eq hag ty, ← constsResolveIdx_eq hag b]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final ty with
+    | none => rfl
+    | some mt =>
+      cases maxConstSlotFinal final b with
+      | none => simp only [Bool.and_false]
+      | some mb => exact natBle_max_eq_and mt mb limit
   | .forallE ty b _ => by
     unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
-    rw [optBle_bind_max]
-    exact congrArg₂ (· && ·) (constsResolveIdx_eq hag ty) (constsResolveIdx_eq hag b)
+    rw [← constsResolveIdx_eq hag ty, ← constsResolveIdx_eq hag b]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final ty with
+    | none => rfl
+    | some mt =>
+      cases maxConstSlotFinal final b with
+      | none => simp only [Bool.and_false]
+      | some mb => exact natBle_max_eq_and mt mb limit
   | .letE ty v b _ => by
     unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
     rw [← constsResolveIdx_eq hag ty, ← constsResolveIdx_eq hag v, ← constsResolveIdx_eq hag b]
