@@ -18,7 +18,7 @@ use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
 use crate::execute::demand::{
   ADAPTIVE_EVICT_INV_RATE, ADAPTIVE_EVICT_ROWS, CallPolicy, DemandExecution,
   DemandPlan, DemandScratch, DemandStats, InterceptOutcome,
-  MAX_DEMAND_FRAME_DEPTH, NO_MEMO_QUERY, try_intercept,
+  MAX_DEMAND_FRAME_DEPTH, NO_MEMO_QUERY, should_evict_active, try_intercept,
 };
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
@@ -1505,6 +1505,21 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
               demand.hits[function] = demand.hits[function].saturating_add(1);
               Step::Cached(row)
             }
+          } else if should_evict_active(table.len(), demand.hits[function]) {
+            demand.policies[function] = CallPolicy::NoMemo;
+            if demand.active[function] == 0 {
+              table.clear_storage();
+              demand.stats.evicted_tables += 1;
+            }
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
           } else {
             match table.start(args, M, hash) {
               Ok(row) => {
@@ -1673,6 +1688,21 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
               demand.hits[function] = demand.hits[function].saturating_add(1);
               table.read_output_fixed(row, output);
               Step::Cached
+            }
+          } else if should_evict_active(table.len(), demand.hits[function]) {
+            demand.policies[function] = CallPolicy::NoMemo;
+            if demand.active[function] == 0 {
+              table.clear_storage();
+              demand.stats.evicted_tables += 1;
+            }
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
             }
           } else {
             match table.start(args, M, hash) {
@@ -1846,9 +1876,14 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
                 demand.stats.evicted_tables += 1;
               }
             },
-            CallPolicy::Intercept(_)
-            | CallPolicy::NoMemo
-            | CallPolicy::MemoRetained => {},
+            CallPolicy::NoMemo => {
+              demand.active[function] -= 1;
+              if demand.active[function] == 0 {
+                table.clear_storage();
+                demand.stats.evicted_tables += 1;
+              }
+            },
+            CallPolicy::Intercept(_) | CallPolicy::MemoRetained => {},
           }
           None
         },
@@ -4050,6 +4085,14 @@ mod tests {
             I::Ret { value: vec![3, 4] },
           ],
         },
+        // fn 6: second MemoAdaptive for mid-recursion active eviction test
+        Function {
+          name: "deep_adaptive".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![I::Ret { value: vec![0] }],
+        },
       ],
       enums: vec![],
       tables: vec![],
@@ -4194,5 +4237,37 @@ mod tests {
     assert_eq!(loaded, [f(11), f(22)]);
     assert!(rt.load::<2>(5, 1, f(99), &mut loaded).is_err());
     assert!(rt.take_failure().message.contains("dangling"));
+
+    // 7. Mid-recursion active MemoAdaptive eviction (non-TCO deep loop):
+    //    ADAPTIVE_EVICT_ACTIVE_ROWS nested active calls transition fn 6 to
+    //    NoMemo immediately without clearing in-flight rows; unwinding drains
+    //    active to 0 and clears storage once.
+    let active_limit = crate::execute::demand::ADAPTIVE_EVICT_ACTIVE_ROWS;
+    let mut open_rows = Vec::with_capacity(active_limit);
+    for i in 0..active_limit {
+      let row = rt
+        .begin_or_read::<1, 1>(1, 0, 6, &[f(i as u64)], &mut out1)
+        .unwrap()
+        .unwrap();
+      assert_ne!(row, NO_MEMO_ROW);
+      open_rows.push((i as u64, row));
+    }
+    assert_eq!(rt.record.queries.tables[6].len(), active_limit);
+    assert_eq!(rt.demand.as_deref().unwrap().stats.evicted_tables, 1);
+    // Next nested call flips fn 6 -> NoMemo immediately without clearing yet.
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 6, &[f(active_limit as u64)], &mut out1)
+        .unwrap(),
+      Some(NO_MEMO_ROW)
+    );
+    assert_eq!(rt.record.queries.tables[6].len(), active_limit);
+    rt.finish::<1>(6, NO_MEMO_ROW, 0, &[f(active_limit as u64)]).unwrap();
+    // Unwind all in-flight memoized rows; table clears only when active hits 0.
+    for (v, row) in open_rows.into_iter().rev() {
+      rt.finish::<1>(6, row, 0, &[f(v)]).unwrap();
+    }
+    assert_eq!(rt.record.queries.tables[6].len(), 0);
+    assert_eq!(rt.demand.as_deref().unwrap().active[6], 0);
+    assert_eq!(rt.demand.as_deref().unwrap().stats.evicted_tables, 2);
   }
 }
