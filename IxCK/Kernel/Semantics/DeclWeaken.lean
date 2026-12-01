@@ -121,8 +121,10 @@ theorem EnvExt.consSumCtors_same {nP : Nat} :
     ∀ {ctorsA : List (ConstantVal md × Nat)} {env X : Env md},
       EnvExt env X → EnvExt (consSumCtors nP ctorsA env) (consSumCtors nP ctorsA X)
   | [], _, _, hx => hx
-  | _ :: _, _, _, hx =>
-    EnvExt.consSumCtors_same (hx.cons_same_nonind fun _ _ h => nomatch h)
+  | c :: _, _, _, hx => by
+    simp only [consSumCtors]
+    exact EnvExt.consSumCtors_same
+      (hx.cons_same_nonind (c := .ctorInfo c.1 nP c.2) fun _ _ h => nomatch h)
 
 end Ix.Kernel
 
@@ -620,7 +622,6 @@ theorem nativeOpenedOk_ext {env X : Env md} (hx : EnvExt env X) {T : Key md}
             | none => rw [hx_i] at hfi; exact nomatch hfi
             | some x =>
               rw [hx_i] at hfi
-              dsimp only at hfi ⊢
               cases hks : ks.getD i .ordinary with
               | ordinary =>
                 rw [hks] at hfi
@@ -673,7 +674,6 @@ theorem nativeFieldsOk_ext {env X : Env md} (hx : EnvExt env X) {T : Key md}
   | none => rw [hc] at hfj; exact nomatch hfj
   | some cA =>
     rw [hc] at hfj
-    dsimp only at hfj ⊢
     cases hk : kinds[j]? with
     | none => rw [hk] at hfj; exact nomatch hfj
     | some ks =>
@@ -1016,9 +1016,7 @@ private theorem IndMembersRunJ.ne_of_find?_some {J : Judgements md} {blockNames 
       · exact hne
       · have hcvAn : cvA.name = cv.name := by rw [hcvA]
         exact IndMembersRunJ.ne_of_find?_some hm
-          (by rw [Ix.Kernel.Env.find?_cons]
-              dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-              rw [if_neg (by rw [hcvAn]; exact hne)]
+          (by rw [Ix.Kernel.EnvExt.find?_cons_ne (by show cvA.name ≠ k; rw [hcvAn]; exact hne)]
               exact hfk) c hc'
     | ctorInfo cv _ _ =>
       dsimp only [ConstantInfo.toConstantVal] at hfr hcvA
@@ -1027,9 +1025,7 @@ private theorem IndMembersRunJ.ne_of_find?_some {J : Judgements md} {blockNames 
       · exact hne
       · have hcvAn : cvA.name = cv.name := by rw [hcvA]
         exact IndMembersRunJ.ne_of_find?_some hm
-          (by rw [Ix.Kernel.Env.find?_cons]
-              dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-              rw [if_neg (by rw [hcvAn]; exact hne)]
+          (by rw [Ix.Kernel.EnvExt.find?_cons_ne (by show cvA.name ≠ k; rw [hcvAn]; exact hne)]
               exact hfk) c hc'
     | axiomInfo _ => exact nomatch hm
     | defnInfo _ _ _ => exact nomatch hm
@@ -1056,7 +1052,8 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     exact ⟨[], rfl, rfl, hx, hct⟩
   | env', _, X', ci :: rest, hx, hct, hfr, hpt, h => by
     obtain ⟨cvA, hmv, hm⟩ := h
-    have ⟨_, hcv, hcvA, -⟩ := hmv
+    have hmv' := hmv
+    obtain ⟨_, hcv, hcvA, -⟩ := hmv'
     have hsh : cvA.name.isProjFnShape = false := by rw [hcvA]; exact hcv.2.2.1
     cases ci with
     | indInfo cv caps' =>
@@ -1083,16 +1080,12 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
         IndMembersRunJ.ne_of_find?_some hm (Ix.Kernel.Env.find?_cons_self _ env')
       have hfr1 : ∀ c ∈ rest, (⟨.indInfo cvA caps :: X'.consts⟩ : Env md).find? c.name = none := by
         intro c hc
-        rw [Ix.Kernel.Env.find?_cons]
-        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-        rw [if_neg (Ne.symm (hneRest c hc))]
+        rw [Ix.Kernel.EnvExt.find?_cons_ne (Ne.symm (hneRest c hc))]
         exact hfr c (List.mem_cons_of_mem _ hc)
       have hpt1 : ∀ c ∈ rest, (∃ cv₀ caps₀, c = .indInfo cv₀ caps₀) →
           (⟨.indInfo cvA caps :: X'.consts⟩ : Env md).find? (projTableName c.name) = none := by
         intro c hc hi
-        rw [Ix.Kernel.Env.find?_cons]
-        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-        rw [if_neg (ne_projTableName_of_shape hsh c.name)]
+        rw [Ix.Kernel.EnvExt.find?_cons_ne (ne_projTableName_of_shape hsh c.name)]
         exact hpt c (List.mem_cons_of_mem _ hc) hi
       obtain ⟨addedR, henv₂, hmX, hx₂, hct₂⟩ := IndMembersRunJ.weaken hJ hx1 hct1 hfr1 hpt1 hm
       refine ⟨addedR ++ [.indInfo cvA caps], ?_, ?_, ?_, hct₂⟩
@@ -1123,16 +1116,12 @@ theorem IndMembersRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
       have hfr1 : ∀ c ∈ rest,
           (⟨.ctorInfo cvA nP nF :: X'.consts⟩ : Env md).find? c.name = none := by
         intro c hc
-        rw [Ix.Kernel.Env.find?_cons]
-        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-        rw [if_neg (Ne.symm (hneRest c hc))]
+        rw [Ix.Kernel.EnvExt.find?_cons_ne (Ne.symm (hneRest c hc))]
         exact hfr c (List.mem_cons_of_mem _ hc)
       have hpt1 : ∀ c ∈ rest, (∃ cv₀ caps₀, c = .indInfo cv₀ caps₀) →
           (⟨.ctorInfo cvA nP nF :: X'.consts⟩ : Env md).find? (projTableName c.name) = none := by
         intro c hc hi
-        rw [Ix.Kernel.Env.find?_cons]
-        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-        rw [if_neg (ne_projTableName_of_shape hsh c.name)]
+        rw [Ix.Kernel.EnvExt.find?_cons_ne (ne_projTableName_of_shape hsh c.name)]
         exact hpt c (List.mem_cons_of_mem _ hc) hi
       obtain ⟨addedR, henv₂, hmX, hx₂, hct₂⟩ := IndMembersRunJ.weaken hJ hx1 hct1 hfr1 hpt1 hm
       refine ⟨addedR ++ [.ctorInfo cvA nP nF], ?_, ?_, ?_, hct₂⟩
@@ -1164,9 +1153,7 @@ private theorem ProvisionRecsRunJ.ne_of_find?_some {J : Judgements md}
     · exact hne
     · have hcvAn : cvA.name = ci.name := by rw [hcvA, hcin]
       exact ProvisionRecsRunJ.ne_of_find?_some hrec
-        (by rw [Ix.Kernel.Env.find?_cons]
-            dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-            rw [if_neg (by rw [hcvAn]; exact hne)]
+        (by rw [Ix.Kernel.EnvExt.find?_cons_ne (by show cvA.name ≠ k; rw [hcvAn]; exact hne)]
             exact hfk) c hc'
 
 theorem ProvisionRecsRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
@@ -1197,9 +1184,7 @@ theorem ProvisionRecsRunJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     have hfr1 : ∀ c ∈ rest,
         (⟨.recInfo cvA mI rP [] :: XAcc.consts⟩ : Env md).find? c.name = none := by
       intro c hc
-      rw [Ix.Kernel.Env.find?_cons]
-      dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal]
-      rw [if_neg (Ne.symm (hneRest c hc))]
+      rw [Ix.Kernel.EnvExt.find?_cons_ne (Ne.symm (hneRest c hc))]
       exact hfr c (List.mem_cons_of_mem ci hc)
     obtain ⟨addedR, henvS, hrecX, hx₂⟩ := ProvisionRecsRunJ.weaken hJ hx1 hfr1 hrec
     refine ⟨addedR ++ [.recInfo cvA mI rP []], ?_, ?_, ?_⟩
