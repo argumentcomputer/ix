@@ -829,7 +829,7 @@ impl Formal {
       },
       Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
     };
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = thread::available_parallelism().map_or(1, usize::from);
     let dynamic_capacity = dynamic_cache_capacity()?;
     let dynamic =
       DynamicCircuitRegistry::new(ixvm.parameters(), dynamic_capacity)?;
