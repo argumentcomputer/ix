@@ -1190,6 +1190,7 @@ mod tests {
         depth: ChipDepth::default(),
       }],
       groups: vec![],
+      vectorized: vec![],
     };
     WidePackage { program, trace: Some(trace) }
   }

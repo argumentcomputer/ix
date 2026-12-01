@@ -1602,6 +1602,7 @@ mod tests {
         },
       ],
       groups: vec![],
+      vectorized: vec![],
     };
     let map = trace_chip_gpu_eligible(&trace, &map_names);
     assert_eq!(map.get("Prog::gpu_ok"), Some(&true));

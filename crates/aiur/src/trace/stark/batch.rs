@@ -336,31 +336,60 @@ pub(super) fn circuit_rom_width(circuit: &Circuit<Val>) -> Option<u64> {
 }
 
 /// Logical entry weight per row of a circuit for `MAX_BATCH_ROWS` accounting:
-/// `K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both segmented
-/// and unsegmented, where `main_width == 1 + K * (w + 2)`), and `1` for
-/// scalar ROM, function, and fixed-table circuits.
+/// - `1` for preprocessed fixed-table circuits;
+/// - `K = rom_lanes(w)` for vectorized `<ROM:w>` circuits (both segmented
+///   and unsegmented, where `main_width == 1 + K * (w + 2)`);
+/// - the count of `CALL`-channel receive pulls (`>= 1`) for non-preprocessed,
+///   non-ROM function circuits (`1` for scalar chips and function groups, `K`
+///   for `K`-lane horizontally vectorized chips).
 pub(super) fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
-  let Some(w) = circuit_rom_width(circuit) else {
+  if circuit.preprocessed_height != 0 {
     return 1;
-  };
-  let Ok(w_usize) = usize::try_from(w) else {
-    return 1;
-  };
-  let k = rom_lanes(w_usize);
-  let expected_lookups =
-    if circuit_memseg_width(circuit).is_some() { k + 2 } else { k };
-  if k > 1
-    && circuit.graph.lookups.len() == expected_lookups
-    && w_usize
-      .checked_add(2)
-      .and_then(|s| s.checked_mul(k))
-      .and_then(|n| n.checked_add(1))
-      == Some(circuit.main_width)
-  {
-    k as u64
-  } else {
-    1
   }
+  if let Some(w) = circuit_rom_width(circuit) {
+    let Ok(w_usize) = usize::try_from(w) else {
+      return 1;
+    };
+    let k = rom_lanes(w_usize);
+    let expected_lookups =
+      if circuit_memseg_width(circuit).is_some() { k + 2 } else { k };
+    return if k > 1
+      && circuit.graph.lookups.len() == expected_lookups
+      && w_usize
+        .checked_add(2)
+        .and_then(|s| s.checked_mul(k))
+        .and_then(|n| n.checked_add(1))
+        == Some(circuit.main_width)
+    {
+      k as u64
+    } else {
+      1
+    };
+  }
+  use multi_stark::{
+    expr::{RowOffset, Source as Column},
+    graph::Node,
+  };
+  let call_pulls = circuit
+    .graph
+    .lookups
+    .iter()
+    .filter(|lookup| {
+      matches!(
+        circuit.graph.nodes.get(lookup.multiplicity.0 as usize),
+        Some(Node::Neg(inner))
+          if matches!(
+            circuit.graph.nodes.get(inner.0 as usize),
+            Some(Node::Var(col))
+              if col.source == Column::Main && col.offset == RowOffset::Current
+          )
+      ) && matches!(
+        lookup.args.first().and_then(|id| circuit.graph.nodes.get(id.0 as usize)),
+        Some(Node::Const(tag)) if *tag == Val::from_u64(CALL)
+      )
+    })
+    .count();
+  (call_pulls as u64).max(1)
 }
 
 fn validate_preamble<C: AsRef<[Val]>>(
@@ -1208,8 +1237,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   /// ROM circuits (`self.members.len() + self.tables.len() ..`).
   pub fn execution_rows(&self, record: &Execution<B>) -> Vec<usize> {
     let mut rows = Vec::with_capacity(self.system.circuits.len());
-    for members in &self.members {
-      rows.push(members.iter().map(|&f| record.queries.tables[f].len()).sum());
+    for (ci, members) in self.members.iter().enumerate() {
+      let logical: usize =
+        members.iter().map(|&f| record.queries.tables[f].len()).sum();
+      rows.push(logical.div_ceil(self.circuit_lanes[ci]));
     }
     for ci in self.members.len()..self.members.len() + self.tables.len() {
       rows.push(self.system.circuits[ci].preprocessed_height);

@@ -115,6 +115,14 @@ impl Rom {
     &self,
     cell: &MemoryLookup,
   ) -> Result<Lookup<Expr<Val>>, String> {
+    self.access_shifted(cell, 0)
+  }
+
+  pub(super) fn access_shifted(
+    &self,
+    cell: &MemoryLookup,
+    offset: usize,
+  ) -> Result<Lookup<Expr<Val>>, String> {
     // TracePlan already checks the static type's layout. After physical
     // type erasure this view need not occur in the bytecode's type map.
     let width = cell.values.len();
@@ -123,10 +131,13 @@ impl Rom {
     }
     // Width explicitly separates messages whose payloads differ only by
     // trailing zeros. Nominal types are static views of these same raw words.
-    let mut args =
-      vec![constant(ROM), constant(width as u64), lower(&cell.address)];
-    args.extend(cell.values.iter().map(lower));
-    Ok(Lookup::push(lower(&cell.enable), args))
+    let mut args = vec![
+      constant(ROM),
+      constant(width as u64),
+      lower_shifted(&cell.address, offset),
+    ];
+    args.extend(cell.values.iter().map(|v| lower_shifted(v, offset)));
+    Ok(Lookup::push(lower_shifted(&cell.enable, offset), args))
   }
 
   pub(super) fn append_circuits(

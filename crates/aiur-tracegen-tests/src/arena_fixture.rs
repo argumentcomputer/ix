@@ -107,6 +107,7 @@ pub fn build() -> (CheckedProgram, TraceArtifact) {
       depth: ChipDepth::default(),
     }],
     groups: vec![],
+    vectorized: vec![],
   };
   (program.check().expect("arena fixture checks"), artifact)
 }

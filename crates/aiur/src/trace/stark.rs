@@ -101,13 +101,13 @@ pub type BatchProof = multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>;
 
 /// The most weighted logical rows one LogUp batch or single proof may hold,
 /// over every shard and active circuit (padded heights, weighting `K`-lane
-/// vectorized ROM circuits — both segmented and unsegmented — by `K`, which
-/// only over-counts). The depth pass's acyclicity argument needs
-/// `MAX_BATCH_ROWS · 2^24 < p`: a memo cycle among `L` rows lowers depth words
-/// by `1 + gap ∈ [1, 2^24]` per row and must sum to a multiple of `p`, so it
-/// needs `L · 2^24 ≥ p` (`Depth.checkMemo_sound`,
-/// `Depth.goldilocks_characteristic`). Both batch and single-proof shape
-/// checks enforce this weighted bound, as do the in-circuit verifiers.
+/// vectorized ROM and function circuits by `K`, which only over-counts). The
+/// depth pass's acyclicity argument needs `MAX_BATCH_ROWS · 2^24 < p`: a memo
+/// cycle among `L` rows lowers depth words by `1 + gap ∈ [1, 2^24]` per row
+/// and must sum to a multiple of `p`, so it needs `L · 2^24 ≥ p`
+/// (`Depth.checkMemo_sound`, `Depth.goldilocks_characteristic`). Both batch
+/// and single-proof shape checks enforce this weighted bound, as do the
+/// in-circuit verifiers.
 pub const MAX_BATCH_ROWS: u64 = 1 << 39;
 
 // Separate message namespaces; callable/type IDs fix the shape within each.
@@ -201,6 +201,7 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   lookup_plans: Vec<witness::LookupPlan>,
   member_lookup_plans: Vec<witness::MemberLookupPlan>,
   circuit_chips: Vec<Vec<usize>>,
+  circuit_lanes: Vec<usize>,
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
@@ -241,14 +242,24 @@ fn main_var(i: usize) -> Expr<Val> {
   Expr::main(u32::try_from(i).expect("checked column width"))
 }
 
-fn lower(p: &Polynomial) -> Expr<Val> {
+fn lower_shifted(p: &Polynomial, offset: usize) -> Expr<Val> {
   match p {
     Polynomial::Const(x) => constant(*x),
-    Polynomial::Var(i) => main_var(*i),
-    Polynomial::Add(p) => lower(&p[0]) + lower(&p[1]),
-    Polynomial::Sub(p) => lower(&p[0]) - lower(&p[1]),
-    Polynomial::Mul(p) => lower(&p[0]) * lower(&p[1]),
+    Polynomial::Var(i) => main_var(offset + *i),
+    Polynomial::Add(p) => {
+      lower_shifted(&p[0], offset) + lower_shifted(&p[1], offset)
+    },
+    Polynomial::Sub(p) => {
+      lower_shifted(&p[0], offset) - lower_shifted(&p[1], offset)
+    },
+    Polynomial::Mul(p) => {
+      lower_shifted(&p[0], offset) * lower_shifted(&p[1], offset)
+    },
   }
+}
+
+fn lower(p: &Polynomial) -> Expr<Val> {
+  lower_shifted(p, 0)
 }
 
 fn degree(e: &Expr<Val>) -> usize {
@@ -561,6 +572,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     stark_key::check_wire_limits(&self.system, Some(&self.names))
   }
 
+  /// Horizontal vectorization lane count for circuit `ci` (`1` for scalar
+  /// chips, function groups, fixed tables, and ROM circuits; `K >= 2` for
+  /// `K`-lane horizontally vectorized function chips).
+  pub fn circuit_lanes(&self, ci: usize) -> usize {
+    self.circuit_lanes.get(ci).copied().unwrap_or(1)
+  }
+
   fn with_memory_policy(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -709,8 +727,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       vec![]
     };
     let mut circuit_chips = vec![vec![]; function_circuits];
+    let mut circuit_lanes = vec![1usize; function_circuits];
     for (chip, placement) in placements.iter().enumerate() {
       circuit_chips[placement.circuit].push(chip);
+      circuit_lanes[placement.circuit] = placement.lanes;
     }
     let mut members = vec![vec![]; function_circuits];
     for (function, &chip) in plan.members.iter().enumerate() {
@@ -728,6 +748,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       lookup_plans,
       member_lookup_plans,
       circuit_chips,
+      circuit_lanes,
       members,
       placements,
       parameters,
@@ -1055,8 +1076,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     for (ci, matrix) in trace.matrices.iter().enumerate() {
       let placement = &self.placements[ci];
       let n = &mut heights[placement.circuit];
-      let height =
-        if placement.grouped { matrix.unpadded_height } else { matrix.height };
+      let height = if placement.grouped || placement.lanes > 1 {
+        matrix.unpadded_height.div_ceil(placement.lanes)
+      } else {
+        matrix.height
+      };
       *n = n.checked_add(height).ok_or("group height overflow")?;
     }
     let mut traces = heights
@@ -1120,11 +1144,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
           return Err("inactive real row".into());
         }
         let cursor = &mut cursors[placement.circuit];
-        let dest = &mut output.values[*cursor * width..(*cursor + 1) * width];
-        for (&column, &value) in placement.columns.iter().zip(row) {
-          dest[column] = B::into_stark(value);
+        if placement.lanes == 1 {
+          let dest = &mut output.values[*cursor * width..(*cursor + 1) * width];
+          for (&column, &value) in placement.columns.iter().zip(row) {
+            dest[column] = B::into_stark(value);
+          }
+          placement.finish(dest, matrix.multiplicities[r]);
+        } else {
+          let lanes = placement.lanes;
+          let lane_width = chip.width;
+          let phys = *cursor / lanes;
+          let lane = *cursor % lanes;
+          let dest = &mut output.values[phys * width..(phys + 1) * width];
+          let lane_offset = lane * lane_width;
+          for (&column, &value) in placement.columns.iter().zip(row) {
+            dest[lane_offset + column] = B::into_stark(value);
+          }
+          placement.finish_lane(
+            dest,
+            lane,
+            lane_width,
+            matrix.multiplicities[r],
+          );
         }
-        placement.finish(dest, matrix.multiplicities[r]);
         *cursor += 1;
       }
     }
@@ -1374,12 +1416,8 @@ fn trace_shape_for(
   Ok((active, degrees))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_shape_for(
   circuits: &[multi_stark::system::Circuit<Val>],
-  members_len: usize,
-  tables_len: usize,
-  rom: &rom::Rom,
   log_blowup: usize,
   extra_blowup_bits: usize,
   min_log_degree: usize,
@@ -1392,7 +1430,6 @@ fn check_shape_for(
   let mut degrees = degrees.iter();
   let mut budget = 1u64; // one public root
   let mut rows = 0u64;
-  let rom_start = members_len + tables_len;
   for (ci, (circuit, &on)) in circuits.iter().zip(active).enumerate() {
     if !on {
       if circuit.preprocessed_height != 0 {
@@ -1417,11 +1454,7 @@ fn check_shape_for(
     {
       return Err("fixed table height mismatch".into());
     }
-    let weight = if ci >= rom_start {
-      rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
-    } else {
-      1
-    };
+    let weight = batch::circuit_row_weight(circuit);
     rows = height
       .checked_mul(weight)
       .and_then(|w| rows.checked_add(w))
