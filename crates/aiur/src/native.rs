@@ -17,9 +17,10 @@
 use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
-use crate::hints::{HintSite, PreparedHints};
+use crate::hints::{DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
+use crate::query::HitError;
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
@@ -210,6 +211,90 @@ fn compute_direct_hints<B: FieldBackend<Word = u64>>(
     }
   }
   enabled & !disabled
+}
+
+/// Stream-read hint channels (`(channel, offset) -> Field | [Field; N]`) that
+/// generated native executors evaluate inline through [`Runtime::hint_io_read`]
+/// whenever every live matching site binds the same unobserved
+/// [`DirectReadArenas`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectIoRead {
+  /// `ixvm.io.read` / `kzg.io.read1`: `(Field, Field) -> Field`.
+  Read1Scalar,
+  /// `stark.io.read1`: `(Field, Field) -> [Field; 1]`.
+  Read1,
+  /// `kzg.io.read4`: `(Field, Field) -> [Field; 4]`.
+  Read4,
+  /// `stark.io.read8`: `(Field, Field) -> [Field; 8]`.
+  Read8,
+  /// `stark.io.read64`: `(Field, Field) -> [Field; 64]`.
+  Read64,
+}
+
+impl DirectIoRead {
+  /// Returns the [`DirectIoRead`] matching `op`'s channel name, nominal
+  /// signature, and operand widths, if any.
+  pub fn match_instruction<W>(op: &Instruction<W>) -> Option<Self> {
+    let Instruction::Hint { channel, key_type, r#type, key, dest } = op else {
+      return None;
+    };
+    if !is_field_tuple(key_type, 2) || key.len() != 2 {
+      return None;
+    }
+    let kind = match channel.as_str() {
+      "ixvm.io.read" | "kzg.io.read1" if *r#type == Type::Field => {
+        Self::Read1Scalar
+      },
+      "stark.io.read1" if is_field_tuple(r#type, 1) => Self::Read1,
+      "kzg.io.read4" if is_field_tuple(r#type, 4) => Self::Read4,
+      "stark.io.read8" if is_field_tuple(r#type, 8) => Self::Read8,
+      "stark.io.read64" if is_field_tuple(r#type, 64) => Self::Read64,
+      _ => return None,
+    };
+    (dest.len() == kind.outputs()).then_some(kind)
+  }
+
+  /// Expected flat output width in field elements.
+  pub const fn outputs(self) -> usize {
+    match self {
+      Self::Read1Scalar | Self::Read1 => 1,
+      Self::Read4 => 4,
+      Self::Read8 => 8,
+      Self::Read64 => 64,
+    }
+  }
+}
+
+fn compute_direct_io_arenas<B: FieldBackend<Word = u64>>(
+  program: &CheckedProgram<B>,
+  sites: &[Vec<Option<HintSite<B::Element>>>],
+) -> Option<DirectReadArenas<B::Element>> {
+  let mut chosen: Option<DirectReadArenas<B::Element>> = None;
+  for ((function, exec), site_row) in program
+    .program
+    .functions
+    .iter()
+    .zip(&program.execution_functions)
+    .zip(sites)
+  {
+    for ((op, exec_op), site) in
+      function.code.iter().zip(&exec.code).zip(site_row)
+    {
+      if !matches!(exec_op, Instruction::Hint { .. }) {
+        continue;
+      }
+      if DirectIoRead::match_instruction(op).is_none() {
+        continue;
+      }
+      let arenas = site.as_ref().and_then(|s| s.direct_read.as_ref())?;
+      match &chosen {
+        None => chosen = Some(arenas.clone()),
+        Some(prev) if prev.ptr_eq(arenas) => {},
+        Some(_) => return None,
+      }
+    }
+  }
+  chosen
 }
 
 #[inline(always)]
@@ -729,18 +814,21 @@ const NATIVE_STACK: usize = 4 << 30;
 const STACK_SEGMENT: usize = 1 << 30;
 
 /// Per-thread stack accounting for the running native execution: the stack
-/// top when it started, the lowest address [`grow`] has seen on that stack,
-/// and the number of heap segments added beyond it.
+/// top when it started, the cached lower stack limit on the thread's own
+/// stack, the lowest address [`grow`] has seen on that stack, and the number
+/// of heap segments added beyond it.
 #[derive(Clone, Copy)]
 struct StackUse {
   top: usize,
+  limit: usize,
   lowest: usize,
   segments: usize,
 }
 
 thread_local! {
-  static STACK_USE: std::cell::Cell<StackUse> =
-    const { std::cell::Cell::new(StackUse { top: 0, lowest: 0, segments: 0 }) };
+  static STACK_USE: std::cell::Cell<StackUse> = const {
+    std::cell::Cell::new(StackUse { top: 0, limit: 0, lowest: 0, segments: 0 })
+  };
 }
 
 #[inline(always)]
@@ -757,14 +845,28 @@ fn stack_bytes() -> usize {
 }
 
 /// Run `f` with at least `red_zone` bytes of stack. Native executions run on
-/// a thread with [`NATIVE_STACK`] bytes, so this only allocates a new segment
-/// for recursion deeper than that. Every call also records the stack depth.
+/// a thread with [`NATIVE_STACK`] bytes, so the hot path verifies remaining
+/// space against the cached thread stack limit without calling into `stacker`,
+/// falling back to [`grow_slow`] only near the limit or on heap segments.
 #[inline(always)]
 pub fn grow<R>(red_zone: usize, f: impl FnOnce() -> R) -> R {
   let here = stack_address();
+  let used = STACK_USE.get();
+  if here <= used.top && here.saturating_sub(used.limit) >= red_zone {
+    if here < used.lowest {
+      STACK_USE.set(StackUse { lowest: here, ..used });
+    }
+    return f();
+  }
+  grow_slow(red_zone, here, f)
+}
+
+#[cold]
+#[inline(never)]
+fn grow_slow<R>(red_zone: usize, here: usize, f: impl FnOnce() -> R) -> R {
   let mut used = STACK_USE.get();
   // Addresses on a heap segment are outside the thread's own stack range.
-  if here < used.lowest && used.top - here <= NATIVE_STACK {
+  if here < used.lowest && here <= used.top && used.top - here <= NATIVE_STACK {
     used.lowest = here;
     STACK_USE.set(used);
   }
@@ -885,6 +987,9 @@ pub struct Runtime<'a, B: FieldBackend<Word = u64>> {
   /// Bitmask of [`DirectHint`] kinds whose live sites in `program` all bind
   /// their matching direct provider (`HintSite::direct`).
   direct_hints: u8,
+  /// Backing immutable arenas when every live [`DirectIoRead`] site in
+  /// `program` binds the same unobserved [`DirectReadArenas`].
+  io_arenas: Option<&'a DirectReadArenas<B::Element>>,
   record: Execution<B>,
   failure: Option<ExecutionError>,
   /// Function SCCs of the depth circuits, when heights are recorded.
@@ -977,7 +1082,137 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     function: usize,
     args: &[B::Element; N],
   ) -> Result<Begin, Failed> {
-    self.begin_slice(caller, pc, function, args, M)
+    enum Step {
+      Cached(usize, u64),
+      Started(usize),
+      HitErr(HitError),
+      StorageErr(crate::budget::StorageError),
+    }
+    let step = {
+      let table = &mut self.record.queries.tables[function];
+      debug_assert_eq!(table.widths(), (N, M));
+      let (hash, found) = table.lookup_fixed(args);
+      if let Some(row) = found {
+        match table.bump_completed_and_depth(row) {
+          Ok(height) => Step::Cached(row, height),
+          Err(e) => Step::HitErr(e),
+        }
+      } else {
+        match table.start(args, M, hash) {
+          Ok(row) => Step::Started(row),
+          Err(e) => Step::StorageErr(e),
+        }
+      }
+    };
+    match step {
+      Step::Cached(row, height) => {
+        if let Some(sccs) = self.sccs {
+          self.raise_cached(sccs, caller, function, height);
+        }
+        self.note(caller, pc, row)?;
+        Ok(Begin::Cached(row))
+      },
+      Step::Started(row) => {
+        if let Some(sccs) = self.sccs {
+          self.heights.push((sccs[function], 0));
+        }
+        if let Some(plan) = self.refs {
+          self.note(caller, pc, row)?;
+          let refs = plan.functions[function].as_ref();
+          self.frames.push((refs, row, self.pending.mark()));
+        }
+        Ok(Begin::Started(row))
+      },
+      Step::HitErr(HitError::Pending) => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::HitErr(HitError::Overflow) => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+    }
+  }
+
+  /// Like [`Self::begin`], but on a cache hit reads the cached output directly
+  /// into `output` while `tables[function]` is already borrowed and returns
+  /// `Ok(None)`; on a cache miss returns `Ok(Some(row))`.
+  #[inline(never)]
+  pub fn begin_or_read<const N: usize, const M: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+  ) -> Result<Option<usize>, Failed> {
+    enum Step {
+      Cached(usize, u64),
+      Started(usize),
+      HitErr(HitError),
+      StorageErr(crate::budget::StorageError),
+    }
+    let step = {
+      let table = &mut self.record.queries.tables[function];
+      debug_assert_eq!(table.widths(), (N, M));
+      let (hash, found) = table.lookup_fixed(args);
+      if let Some(row) = found {
+        match table.bump_completed_and_depth(row) {
+          Ok(height) => {
+            table.read_output_fixed(row, output);
+            Step::Cached(row, height)
+          },
+          Err(e) => Step::HitErr(e),
+        }
+      } else {
+        match table.start(args, M, hash) {
+          Ok(row) => Step::Started(row),
+          Err(e) => Step::StorageErr(e),
+        }
+      }
+    };
+    match step {
+      Step::Cached(row, height) => {
+        if let Some(sccs) = self.sccs {
+          self.raise_cached(sccs, caller, function, height);
+        }
+        self.note(caller, pc, row)?;
+        Ok(None)
+      },
+      Step::Started(row) => {
+        if let Some(sccs) = self.sccs {
+          self.heights.push((sccs[function], 0));
+        }
+        if let Some(plan) = self.refs {
+          self.note(caller, pc, row)?;
+          let refs = plan.functions[function].as_ref();
+          self.frames.push((refs, row, self.pending.mark()));
+        }
+        Ok(Some(row))
+      },
+      Step::HitErr(HitError::Pending) => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::HitErr(HitError::Overflow) => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+    }
   }
 
   /// [`Self::begin`] for widths known only at run time.
@@ -1093,25 +1328,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
-  /// Record the height of `function`'s finished `row` and raise its
-  /// caller's, when the caller is in the same SCC. The finished query is the
-  /// innermost pending one, and its caller is next.
-  #[inline(always)]
-  fn finish_height(&mut self, function: usize, row: usize) {
-    let Some((scc, height)) = self.heights.pop() else {
-      return;
-    };
-    if scc == crate::trace::depth::NO_SCC {
-      return;
-    }
-    self.record.queries.tables[function].set_depth(row, height);
-    if let Some(parent) = self.heights.last_mut()
-      && parent.0 == scc
-    {
-      parent.1 = parent.1.max(height.saturating_add(1));
-    }
-  }
-
   /// Write the output of a completed query into `output`.
   #[inline(always)]
   pub fn read_output(
@@ -1151,33 +1367,56 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     {
       return Err(self.fail(function, pc, &e));
     }
-    match self.record.queries.tables[function].finish(row, output) {
-      Ok(()) => {},
-      Err(crate::budget::StorageError::Resource(e)) => {
-        return Err(self.raise(e.into()));
-      },
-      Err(crate::budget::StorageError::Invalid(e)) => {
-        return Err(self.fail(function, pc, e));
-      },
-    }
-    if self.sccs.is_some() {
-      self.finish_height(function, row);
-    }
-    if self.refs.is_some()
-      && let Some((_, finished, mark)) = self.frames.pop()
+    let depth = if self.sccs.is_some()
+      && let Some((scc, height)) = self.heights.pop()
     {
-      debug_assert_eq!(finished, row);
-      let table = &mut self.record.queries.tables[function];
-      if let Some(refs) = &mut table.refs {
-        let budget = &table.budget;
-        if let Err(e) =
-          self.pending.take(mark, |pending| refs.finish(row, pending, budget))
+      if scc != crate::trace::depth::NO_SCC {
+        if let Some(parent) = self.heights.last_mut()
+          && parent.0 == scc
         {
-          return Err(self.raise(e.into()));
+          parent.1 = parent.1.max(height.saturating_add(1));
         }
+        Some(height)
+      } else {
+        None
       }
+    } else {
+      None
+    };
+    let err = {
+      let table = &mut self.record.queries.tables[function];
+      match table.finish_with_depth(row, output, depth) {
+        Ok(()) => {
+          if self.refs.is_some()
+            && let Some((_, finished, mark)) = self.frames.pop()
+          {
+            debug_assert_eq!(finished, row);
+            if let Some(refs) = &mut table.refs {
+              let budget = &table.budget;
+              self
+                .pending
+                .take(mark, |pending| refs.finish(row, pending, budget))
+                .err()
+                .map(crate::budget::StorageError::Resource)
+            } else {
+              None
+            }
+          } else {
+            None
+          }
+        },
+        Err(e) => Some(e),
+      }
+    };
+    match err {
+      None => Ok(()),
+      Some(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Some(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(function, pc, e))
+      },
     }
-    Ok(())
   }
 
   /// A fixed-table call from `caller` at `pc`, through the bound map and
@@ -1531,6 +1770,30 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     self.hint_fallback(function, pc, key)
   }
 
+  /// Inline fast path for unobserved stream read hints (`ixvm.io.read`,
+  /// `stark.io.read{1,8,64}`, `kzg.io.read{1,4}`), reading directly from the
+  /// bound [`DirectReadArenas`] and falling back to [`Self::hint_fallback`] on
+  /// any bounds error, observer, override, unbound channel, or non-native field.
+  #[inline(always)]
+  pub fn hint_io_read<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 2],
+  ) -> Result<[B::Element; N], Failed> {
+    if let Some(arenas) = self.io_arenas {
+      let fd = self.program.field;
+      if let (Ok(channel), Ok(offset)) = (
+        usize::try_from(fd.to_u64(key[0])),
+        usize::try_from(fd.to_u64(key[1])),
+      ) && let Some(row) = arenas.read::<B, N>(fd, channel, offset)
+      {
+        return Ok(row);
+      }
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
   /// Start loading what [`Self::begin`] for `function(args)` reads first,
   /// for generated code that has work to do before the call.
   #[inline(always)]
@@ -1663,6 +1926,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
 pub struct NativeExecutor<'p, 'a, B: FieldBackend<Word = u64>, K: Kernel> {
   hints: &'p PreparedHints<'a, B>,
   direct_hints: u8,
+  direct_io_arenas: Option<DirectReadArenas<B::Element>>,
   kernel: std::marker::PhantomData<fn() -> K>,
 }
 
@@ -1686,9 +1950,12 @@ impl<'a, B: FieldBackend<Word = u64>> PreparedHints<'a, B> {
       map.override_matches_table()?;
     }
     let direct_hints = compute_direct_hints(self.program, &self.bindings.sites);
+    let direct_io_arenas =
+      compute_direct_io_arenas(self.program, &self.bindings.sites);
     Ok(NativeExecutor {
       hints: self,
       direct_hints,
+      direct_io_arenas,
       kernel: std::marker::PhantomData,
     })
   }
@@ -1760,11 +2027,14 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     program.inputs[root].validate(args, program.field).map_err(error)?;
     let (queries, memory) = hints.fresh_storage(reservation)?;
     let top = stack_address();
-    STACK_USE.set(StackUse { top, lowest: top, segments: 0 });
+    let limit = stacker::remaining_stack()
+      .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
+    STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
     let mut rt = Runtime {
       program,
       sites: &hints.bindings.sites,
       direct_hints: self.direct_hints,
+      io_arenas: self.direct_io_arenas.as_ref(),
       failure: None,
       sccs: program.depth.as_deref(),
       heights: vec![],
@@ -2213,11 +2483,21 @@ mod tests {
     direct_hints: u8,
     call: impl FnOnce(&mut Runtime<'_, B>) -> Result<[B::Element; M], Failed>,
   ) -> Result<Vec<B::Element>, ExecutionError> {
+    eval_runtime_hint_with_io(hints, direct_hints, None, call)
+  }
+
+  fn eval_runtime_hint_with_io<B: FieldBackend<Word = u64>, const M: usize>(
+    hints: &PreparedHints<'_, B>,
+    direct_hints: u8,
+    io_arenas: Option<&DirectReadArenas<B::Element>>,
+    call: impl FnOnce(&mut Runtime<'_, B>) -> Result<[B::Element; M], Failed>,
+  ) -> Result<Vec<B::Element>, ExecutionError> {
     let (queries, memory) = hints.fresh_storage(None)?;
     let mut rt = Runtime {
       program: hints.program,
       sites: &hints.bindings.sites,
       direct_hints,
+      io_arenas,
       failure: None,
       sccs: None,
       heights: vec![],
@@ -2630,5 +2910,294 @@ mod tests {
       rt.hint_ixcc_divmod(6, 0, &pf_key)
     });
     assert_same_hint_result("prime field divmod", &interp, &direct);
+  }
+
+  fn io_read_program() -> Program {
+    let pair = fields(2);
+    let io_pair = io_fields(2);
+    let specs = [
+      ("ixvm_read", "ixvm.io.read", Type::Field, IoType::Field, 1usize),
+      ("stark_read1", "stark.io.read1", fields(1), io_fields(1), 1),
+      ("stark_read8", "stark.io.read8", fields(8), io_fields(8), 8),
+      ("stark_read64", "stark.io.read64", fields(64), io_fields(64), 64),
+    ];
+    let mut functions = Vec::with_capacity(specs.len());
+    let mut entries = Vec::with_capacity(specs.len());
+    for (id, (name, channel, out_type, io_out, ow)) in
+      specs.into_iter().enumerate()
+    {
+      functions.push(Function {
+        name: name.into(),
+        params: vec![pair.clone()],
+        result: out_type.clone(),
+        registers: 2 + ow,
+        code: vec![
+          Instruction::Hint {
+            channel: channel.into(),
+            r#type: out_type,
+            key_type: pair.clone(),
+            key: vec![0, 1],
+            dest: (2..2 + ow).collect(),
+          },
+          Instruction::Ret { value: (2..2 + ow).collect() },
+        ],
+      });
+      entries.push(Entry {
+        name: name.into(),
+        function: id,
+        inputs: vec![io_pair.clone()],
+        output: Some(io_out),
+      });
+    }
+    Program {
+      version: 2,
+      modulus: Goldilocks::ORDER_U64,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries,
+    }
+  }
+
+  #[test]
+  fn direct_io_read_fast_path_matches_interpreter_and_falls_back_cleanly() {
+    use crate::library::advice::{AdviceBuilder, ReadChannelObserver};
+    use crate::library::io::{Stream, StreamAdvice, Streams};
+    use std::sync::Arc;
+
+    let prog = io_read_program();
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[0].code[0]),
+      Some(DirectIoRead::Read1Scalar)
+    );
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[1].code[0]),
+      Some(DirectIoRead::Read1)
+    );
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[2].code[0]),
+      Some(DirectIoRead::Read8)
+    );
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[3].code[0]),
+      Some(DirectIoRead::Read64)
+    );
+    let wrong_sig = Instruction::Hint::<u64> {
+      channel: "ixvm.io.read".into(),
+      key_type: Type::Field,
+      r#type: Type::Field,
+      key: vec![0],
+      dest: vec![1],
+    };
+    assert_eq!(DirectIoRead::match_instruction(&wrong_sig), None);
+
+    let checked = prog.check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+
+    // 1. Compact Advice with both Bytes (ch 0) and Words (ch 1) arenas.
+    let mut builder = AdviceBuilder::new(field).unwrap();
+    let payload: Vec<u8> = (0u8..80).map(|i| i.wrapping_mul(3).wrapping_add(7)).collect();
+    builder.push_bytes(0, &[1], &payload).unwrap();
+    let words: Vec<u64> = (0..16).map(|i| 1000 + i * 17).collect();
+    builder.push_words(1, &[2], &words).unwrap();
+    let advice = builder.finish();
+
+    let mut channels = HintChannels::new();
+    advice.register_read::<1>("ixvm.io.read", true, &mut channels).unwrap();
+    advice.register_read::<1>("stark.io.read1", false, &mut channels).unwrap();
+    advice.register_read::<8>("stark.io.read8", false, &mut channels).unwrap();
+    advice.register_read::<64>("stark.io.read64", false, &mut channels).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let arenas = compute_direct_io_arenas(&checked, &hints.bindings.sites);
+    assert!(arenas.is_some(), "unobserved shared Advice should enable direct IO");
+
+    for (ch, off) in [(0u64, 0u64), (0, 79), (1, 5), (0, 80), (9, 0)] {
+      let key = [f(ch), f(off)];
+      let interp = hints.execute("ixvm_read", key.to_vec());
+      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+        rt.hint_io_read::<1>(0, 0, &key)
+      });
+      assert_same_hint_result(&format!("ixvm.io.read({ch},{off})"), &interp, &direct);
+    }
+    for (ch, off) in [(0u64, 0u64), (0, 72), (0, 73), (1, 8), (1, 9)] {
+      let key = [f(ch), f(off)];
+      let interp = hints.execute("stark_read8", key.to_vec());
+      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+        rt.hint_io_read::<8>(2, 0, &key)
+      });
+      assert_same_hint_result(&format!("stark.io.read8({ch},{off})"), &interp, &direct);
+    }
+    for (ch, off) in [(0u64, 0u64), (0, 16), (0, 17)] {
+      let key = [f(ch), f(off)];
+      let interp = hints.execute("stark_read64", key.to_vec());
+      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+        rt.hint_io_read::<64>(3, 0, &key)
+      });
+      assert_same_hint_result(&format!("stark.io.read64({ch},{off})"), &interp, &direct);
+    }
+
+    // 2. Reference io::Arenas also enables direct IO and matches interpreter.
+    let streams = Streams(vec![Stream {
+      channel: 0,
+      key: vec![1],
+      values: payload.iter().map(|&b| u64::from(b)).collect(),
+    }]);
+    let ref_arenas = streams.prepare(field).unwrap();
+    let mut ref_channels = HintChannels::new();
+    ref_arenas.register_read::<1>("ixvm.io.read", true, &mut ref_channels).unwrap();
+    ref_arenas.register_read::<1>("stark.io.read1", false, &mut ref_channels).unwrap();
+    ref_arenas.register_read::<8>("stark.io.read8", false, &mut ref_channels).unwrap();
+    ref_arenas.register_read::<64>("stark.io.read64", false, &mut ref_channels).unwrap();
+    let ref_hints = checked.prepare_hint_channels(&[], &ref_channels).unwrap();
+    let ref_direct =
+      compute_direct_io_arenas(&checked, &ref_hints.bindings.sites);
+    assert!(ref_direct.is_some());
+    let key = [f(0), f(10)];
+    let interp = ref_hints.execute("stark_read8", key.to_vec());
+    let direct =
+      eval_runtime_hint_with_io(&ref_hints, 0, ref_direct.as_ref(), |rt| {
+        rt.hint_io_read::<8>(2, 0, &key)
+      });
+    assert_same_hint_result("io::Arenas stark.io.read8", &interp, &direct);
+
+    // 3. Observed reads MUST disable direct IO so the observer fires every time.
+    let observer = Arc::new(ReadChannelObserver::new());
+    let mut obs_channels = HintChannels::new();
+    advice
+      .register_read_observed::<1>(
+        "ixvm.io.read",
+        true,
+        Arc::clone(&observer),
+        &mut obs_channels,
+      )
+      .unwrap();
+    advice.register_read::<1>("stark.io.read1", false, &mut obs_channels).unwrap();
+    advice.register_read::<8>("stark.io.read8", false, &mut obs_channels).unwrap();
+    advice.register_read::<64>("stark.io.read64", false, &mut obs_channels).unwrap();
+    let obs_hints = checked.prepare_hint_channels(&[], &obs_channels).unwrap();
+    let obs_arenas =
+      compute_direct_io_arenas(&checked, &obs_hints.bindings.sites);
+    assert!(
+      obs_arenas.is_none(),
+      "observed read channel must disable direct IO bypass"
+    );
+    let obs_key = [f(0), f(13)];
+    let out =
+      eval_runtime_hint_with_io(&obs_hints, 0, obs_arenas.as_ref(), |rt| {
+        rt.hint_io_read::<1>(0, 0, &obs_key)
+      })
+      .unwrap();
+    assert_eq!(out, vec![f(u64::from(payload[13]))]);
+    assert_eq!(observer.first_offset(0), Some(13));
+
+    // 4. PrimeField (ALL_ELEMENTS_VALID == false) disables direct IO and falls back.
+    let prime_checked = io_read_program().check().unwrap();
+    let pf = prime_checked.field();
+    let mut pf_builder = AdviceBuilder::new(pf).unwrap();
+    pf_builder.push_bytes(0, &[1], &payload).unwrap();
+    let pf_advice = pf_builder.finish();
+    let mut pf_channels = HintChannels::new();
+    pf_advice.register_read::<1>("ixvm.io.read", true, &mut pf_channels).unwrap();
+    pf_advice.register_read::<1>("stark.io.read1", false, &mut pf_channels).unwrap();
+    pf_advice.register_read::<8>("stark.io.read8", false, &mut pf_channels).unwrap();
+    pf_advice.register_read::<64>("stark.io.read64", false, &mut pf_channels).unwrap();
+    let pf_hints = prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
+    let pf_arenas =
+      compute_direct_io_arenas(&prime_checked, &pf_hints.bindings.sites);
+    assert!(pf_arenas.is_none());
+    let pf_key = [0u64, 7u64];
+    let interp = pf_hints.execute("ixvm_read", pf_key.to_vec());
+    let direct =
+      eval_runtime_hint_with_io(&pf_hints, 0, pf_arenas.as_ref(), |rt| {
+        rt.hint_io_read::<1>(0, 0, &pf_key)
+      });
+    assert_same_hint_result("PrimeField ixvm.io.read", &interp, &direct);
+  }
+
+  #[test]
+  fn begin_or_read_dense_backfill_and_grow_fast_path_work() {
+    let checked = program(5, "c").check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let hints = checked.prepare_hints(&[]).unwrap();
+    let (queries, memory) = hints.fresh_storage(None).unwrap();
+    let mut rt = Runtime {
+      program: hints.program,
+      sites: &hints.bindings.sites,
+      direct_hints: 0,
+      io_arenas: None,
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+
+    // Insert key 80 early before dense_index grows past 64.
+    let mut out = [field.zero(); 1];
+    let early = rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).unwrap();
+    assert_eq!(early, Some(0));
+    // Re-entering pending row 0 must fail with cycle error.
+    assert!(rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).is_err());
+    assert!(
+      rt.take_failure()
+        .message
+        .contains("recursive query is already being evaluated")
+    );
+    rt.finish::<1>(0, 0, 0, &[f(800)]).unwrap();
+
+    // Insert 0..100 (excluding 80) so dense_index grows past 80.
+    for k in 0u64..100 {
+      if k == 80 {
+        continue;
+      }
+      let row = rt
+        .begin_or_read::<1, 1>(0, 0, 0, &[f(k)], &mut out)
+        .unwrap()
+        .unwrap();
+      rt.finish::<1>(0, row, 0, &[f(k * 10)]).unwrap();
+    }
+    // Looking up 80 via begin_or_read hits, reads 800, bumps count, and
+    // backfills dense_index[80] = 0 for subsequent O(1) hits.
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).unwrap(),
+      None
+    );
+    assert_eq!(out, [f(800)]);
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).unwrap(),
+      None
+    );
+    assert_eq!(out, [f(800)]);
+    assert_eq!(rt.record.queries.tables[0].count(0), 3);
+
+    // Exercise grow fast path inside a thread with initialized StackUse.
+    let top = stack_address();
+    let limit = stacker::remaining_stack()
+      .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
+    STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
+    #[inline(never)]
+    fn recurse(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else {
+        grow(65536, || 1 + recurse(n - 1))
+      }
+    }
+    assert_eq!(recurse(16), 16);
+    assert!(stack_bytes() > 0);
   }
 }

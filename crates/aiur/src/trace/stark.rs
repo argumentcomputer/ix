@@ -59,6 +59,9 @@ pub use batch::StageOne;
 pub use batch::{
   ShardFeed, StreamPlan, Streamed, VerifyingKey, fri_parameter_bytes,
 };
+pub use lookup_groups::{
+  DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
+};
 pub use rom::{RomLayout, rom_lanes};
 pub use stark_key::CircuitWireStats;
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
@@ -326,6 +329,25 @@ fn build_system(
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
 > {
+  build_system_with_policy(
+    inputs,
+    names,
+    parameters,
+    device,
+    LookupGroupPolicy::FftDominance,
+  )
+}
+
+fn build_system_with_policy(
+  inputs: Vec<CircuitInputs<Val>>,
+  names: &[String],
+  parameters: Parameters,
+  device: Option<i32>,
+  lookup_group_policy: LookupGroupPolicy,
+) -> Result<
+  (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
+  String,
+> {
   let max_degree = (1 << parameters.log_blowup) + 1;
   for (input, name) in inputs.iter().zip(names) {
     let user_degree = input.constraints.iter().map(degree).max().unwrap_or(0);
@@ -352,14 +374,21 @@ fn build_system(
     device,
   );
   let (mut system, key) = System::new(config, inputs);
-  // Tune lookup group sizes against the FFT cost model within the blowup
-  // budget before exposing the system, compiling lookup plans, or exporting
-  // keys.
+  // Tune lookup group sizes against the configured cost policy within the
+  // blowup budget before exposing the system, compiling lookup plans, or
+  // exporting keys.
   let blowup = 1usize << parameters.log_blowup;
   let ext_degree =
     multi_stark::system::extension_params::<GoldilocksBlake3V6Config>().degree;
   for circuit in &mut system.circuits {
-    lookup_groups::retune(circuit, blowup, ext_degree);
+    lookup_groups::retune_with_policy(
+      circuit,
+      blowup,
+      ext_degree,
+      false,
+      parameters.num_queries,
+      lookup_group_policy,
+    );
   }
   // Retuning lookup_group_size updates stage_2_width/constraint_count/max_constraint_degree
   // on circuits, so recompute vk_digest to match the finalized circuits.
@@ -439,7 +468,20 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
   ) -> Result<Self, String> {
-    Self::assemble(
+    Self::for_statistics_with_lookup_group_policy(
+      plan,
+      parameters,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::for_statistics`], with an explicit [`LookupGroupPolicy`].
+  pub fn for_statistics_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::assemble_with_policy(
       plan,
       parameters,
       true,
@@ -448,6 +490,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       false,
       true,
       false,
+      lookup_group_policy,
     )
   }
 
@@ -484,6 +527,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       parameters,
       RomLayout::Vectorized,
       device,
+    )
+  }
+
+  /// Like [`Self::for_batch_on_device`], with an explicit [`LookupGroupPolicy`].
+  /// Changing the policy changes circuit lookup grouping and thus verifying keys.
+  pub fn for_batch_on_device_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    device: Option<i32>,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::build_with_policy(
+      plan,
+      parameters,
+      true,
+      RomLayout::Vectorized,
+      device,
+      true,
+      lookup_group_policy,
     )
   }
 
@@ -578,9 +640,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     device: Option<i32>,
     floor: bool,
   ) -> Result<Self, String> {
+    Self::build_with_policy(
+      plan,
+      parameters,
+      segmented_memory,
+      rom_layout,
+      device,
+      floor,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  fn build_with_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    floor: bool,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     let gpu_lookup_only = device_lookups()?;
     #[allow(unused_mut)]
-    let mut backend = Self::assemble(
+    let mut backend = Self::assemble_with_policy(
       plan,
       parameters,
       segmented_memory,
@@ -589,6 +671,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       floor,
       true,
+      lookup_group_policy,
     )?;
     // Only proving backends populate traces; verification ignores this.
     #[cfg(feature = "cuda")]
@@ -620,6 +703,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       true,
     )
   }
+
   fn assemble(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -629,6 +713,30 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     gpu_lookup_only: bool,
     floor: bool,
     commit: bool,
+  ) -> Result<Self, String> {
+    Self::assemble_with_policy(
+      plan,
+      parameters,
+      segmented_memory,
+      rom_layout,
+      device,
+      gpu_lookup_only,
+      floor,
+      commit,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  fn assemble_with_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    gpu_lookup_only: bool,
+    floor: bool,
+    commit: bool,
+    lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
     if floor {
       parameters.check()?;
@@ -670,7 +778,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )?;
     rom.append_circuits(&mut inputs, &mut names, segmented_memory)?;
     let (system, key) = if commit {
-      build_system(inputs, &names, parameters, device)?
+      build_system_with_policy(
+        inputs,
+        &names,
+        parameters,
+        device,
+        lookup_group_policy,
+      )?
     } else {
       let config = GoldilocksBlake3V6Config::with_device(
         parameters.commitment(),
@@ -689,7 +803,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
           .degree;
       for circuit in &mut system.circuits {
-        lookup_groups::retune(circuit, blowup, ext_degree);
+        lookup_groups::retune_with_policy(
+          circuit,
+          blowup,
+          ext_degree,
+          false,
+          parameters.num_queries,
+          lookup_group_policy,
+        );
       }
       system.vk_digest = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
       (system, key)

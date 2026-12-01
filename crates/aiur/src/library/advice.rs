@@ -8,7 +8,7 @@ use super::io::{StreamAdvice, metadata_entry};
 use crate::{
   bytecode::Type,
   field::FieldBackend,
-  hints::{ArenaData, DeviceArenas, HintChannels, HintEntry},
+  hints::{ArenaData, DeviceArenas, DirectReadArenas, HintChannels, HintEntry},
 };
 use std::{
   borrow::Cow,
@@ -115,7 +115,7 @@ pub struct Entry<'a> {
 /// A channel stays in byte form until a numeric stream is appended to it;
 /// it is then widened once, preserving every earlier value and offset.
 #[derive(Clone, Debug)]
-enum Arena<E> {
+pub(crate) enum Arena<E> {
   Bytes(Vec<u8>),
   Words(Vec<E>),
 }
@@ -142,7 +142,8 @@ impl<E: Copy> Arena<E> {
     }
   }
 
-  fn read<B: FieldBackend<Element = E>, const N: usize>(
+  #[inline(always)]
+  pub(crate) fn read<B: FieldBackend<Element = E>, const N: usize>(
     &self,
     field: B,
     offset: usize,
@@ -454,6 +455,7 @@ impl<B: FieldBackend> StreamAdvice<B> for Advice<B> {
       return Err("scalar IO read must have width one".into());
     }
     let arenas = self.arenas.clone();
+    let direct_arenas = DirectReadArenas::Advice(self.arenas.clone());
     let field = self.field;
     let device = Arc::new(PayloadArenas { field, arenas: arenas.clone() });
     channels.insert_fixed::<2, N>(
@@ -482,6 +484,7 @@ impl<B: FieldBackend> StreamAdvice<B> for Advice<B> {
           .ok_or_else(|| "missing hint data: IO read out of bounds".into())
       },
     )?;
+    channels.set_direct_read_arenas(name, direct_arenas)?;
     channels.set_device_arenas(name, device)
   }
 

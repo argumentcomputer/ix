@@ -10,7 +10,9 @@
 //! fall-through of the entry before it, and is emitted inline after it. No
 //! block is duplicated.
 use aiur::bytecode::Binary;
-use aiur::native::{DirectHint, NativeFunction, NativeOp, NativePlan};
+use aiur::native::{
+  DirectHint, DirectIoRead, NativeFunction, NativeOp, NativePlan,
+};
 use std::fmt::Write;
 
 pub(crate) struct Kernel<'a> {
@@ -33,7 +35,8 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
   );
   s.push_str("const _: () = {\n");
   s.push_str(
-    "use ::aiur::native::{Begin, Failed, Kernel, Runtime, grow};\n\
+    "#[allow(unused_imports)]\n\
+     use ::aiur::native::{Begin, Failed, Kernel, Runtime, grow};\n\
      use ::aiur::field::FieldBackend;\n\
 ",
   );
@@ -64,18 +67,33 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
 
 fn call_wrapper(s: &mut String, id: usize, f: &NativeFunction) {
   let (n, m) = (f.inputs, f.outputs);
-  let _ = writeln!(
-    s,
-    "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-     fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
-     a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
-     match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
-     Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
-     rt.read_output({id}, row, &mut o); Ok(o) }}\n\
-     Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-     || f_{id}::<B>(rt, row, a)),\n}}\n}}",
-    regs = f.registers
-  );
+  if m <= 8 {
+    let _ = writeln!(
+      s,
+      "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
+       let mut o = [rt.field().zero(); {m}];\n\
+       match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, &a, &mut o)? {{\n\
+       None => Ok(o),\n\
+       Some(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
+       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
+      regs = f.registers
+    );
+  } else {
+    let _ = writeln!(
+      s,
+      "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
+       match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
+       Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
+       rt.read_output({id}, row, &mut o); Ok(o) }}\n\
+       Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
+       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
+      regs = f.registers
+    );
+  }
 }
 
 fn regs(list: &[usize]) -> String {
@@ -511,6 +529,18 @@ fn body(
               regs(key),
               writes(dest, "o")
             );
+          } else if let Some(io) = source_code
+            .get(pc)
+            .and_then(DirectIoRead::match_instruction)
+            .filter(|d| key.len() == 2 && dest.len() == d.outputs())
+          {
+            let out_len = io.outputs();
+            let _ = writeln!(
+              s,
+              "{{ let o = rt.hint_io_read::<{out_len}>({id}, {pc}, &[{}])?; {} }}",
+              regs(key),
+              writes(dest, "o")
+            );
           } else {
             let _ = writeln!(
               s,
@@ -793,6 +823,48 @@ mod tests {
         1,
         1,
       ),
+      // Direct IO read hints (IxVM scalar + Stark 1/8/64-element reads).
+      (
+        "f_ixvm_read",
+        "ixvm.io.read",
+        fields(2),
+        Type::Field,
+        io_fields(2),
+        IoType::Field,
+        2,
+        1,
+      ),
+      (
+        "f_stark_read8",
+        "stark.io.read8",
+        fields(2),
+        fields(8),
+        io_fields(2),
+        io_fields(8),
+        2,
+        8,
+      ),
+      (
+        "f_stark_read64",
+        "stark.io.read64",
+        fields(2),
+        fields(64),
+        io_fields(2),
+        io_fields(64),
+        2,
+        64,
+      ),
+      // Wrong-signature ixvm.io.read must stay on generic rt.hint.
+      (
+        "f_wrong_io",
+        "ixvm.io.read",
+        Type::Field,
+        Type::Field,
+        IoType::Field,
+        IoType::Field,
+        1,
+        1,
+      ),
     ];
 
     let mut functions = Vec::with_capacity(specs.len());
@@ -848,6 +920,13 @@ mod tests {
       "rt.hint_ixcc_divmod64(7, 0,",
       "rt.hint(8, 0,",
       "rt.hint(9, 0,",
+      "rt.hint_io_read::<1>(10, 0,",
+      "rt.hint_io_read::<8>(11, 0,",
+      "rt.hint_io_read::<64>(12, 0,",
+      "rt.hint(13, 0,",
+      "rt.begin_or_read::<2, 1>(caller, pc, 10,",
+      "rt.begin_or_read::<2, 8>(caller, pc, 11,",
+      "rt.begin::<2, 64>(caller, pc, 12,",
     ] {
       assert!(source.contains(expected), "missing {expected} in:\n{source}");
     }
