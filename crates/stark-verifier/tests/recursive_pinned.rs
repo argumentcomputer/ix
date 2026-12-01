@@ -56,7 +56,6 @@ fn recursive_verifier_checks_pinned_batches() {
   };
   for (dir, pinned) in [
     ("", 1),
-    ("two_shard", 1),
     ("memseg_two_shard", 1),
     ("prep_first", 1),
     ("single_no_prep", 0),
@@ -71,7 +70,15 @@ fn recursive_verifier_checks_pinned_batches() {
       .unwrap_or_else(|e| panic!("fixture {dir:?} rejected: {e}"));
   }
 
+  // A shard of `two_shard` leaves a circuit with a fixed trace inactive,
+  // which the recursive verifier rejects.
   let f = Fixture::load("two_shard");
+  assert!(
+    run(&f.key, &f.claims, &f.proof).is_err(),
+    "accepted a shard with an inactive fixed table"
+  );
+
+  let f = Fixture::load("memseg_two_shard");
   // The low byte of the first coefficient of the last value at `z₀`, the
   // last 24 bytes of the proof.
   let mut tampered = f.proof.clone();
