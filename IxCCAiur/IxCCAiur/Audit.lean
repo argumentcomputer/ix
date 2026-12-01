@@ -18,6 +18,7 @@ import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimLink
 import IxCCAiur.ContainerPrimLink
 import IxCCAiur.BigNatProof
+import IxCCAiur.TypedWordBackward
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.SplitFastpath
@@ -4062,5 +4063,117 @@ set_option pp.deepTerms true in
 /-- info: 'IxCC.AiurBackend.TypedClaimExt.typed_accepted_byteArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms TypedClaimExt.typed_accepted_byteArray
+
+/-! ## 14. Empty-Plan BigNat, Word-Primitive Lowering, General Compression Bridge & Run-Relative Oracle Backward Simulation -/
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.lowerProgramWithBigNat_of_inferredEmpty' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.lowerProgramWithBigNat_of_inferredEmpty
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.lowerProgramWithBigNat_entry_backward_of_inferredEmpty' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.lowerProgramWithBigNat_entry_backward_of_inferredEmpty
+
+/--
+info: 'IxCC.AiurBackend.BigNatProof.lowerProgramWithBigNat_entry_backward_of_planEmpty' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatProof.lowerProgramWithBigNat_entry_backward_of_planEmpty
+
+/--
+info: 'IxCC.AiurBackend.KernelPrimSpec.kernelPrimBaseContracts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms KernelPrimSpec.kernelPrimBaseContracts_of_check
+
+/--
+info: 'IxCC.AiurBackend.TypedWordBackward.eval_tPrimE_w32_bin' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedWordBackward.eval_tPrimE_w32_bin
+
+/--
+info: 'IxCC.AiurBackend.TypedWordBackward.eval_tPrimE_w64_bin' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedWordBackward.eval_tPrimE_w64_bin
+
+/--
+info: 'IxCC.AiurBackend.TypedWordBackward.typedWordWorld_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedWordBackward.typedWordWorld_of_check
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.checkCompressionWorld_ixvmIO_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.checkCompressionWorld_ixvmIO_sound
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionOpsCoreWith_backward' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.lowerCompressionOpsCoreWith_backward
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionOps_backward_general' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.lowerCompressionOps_backward_general
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.CompressionLowerBridgeGen.backward_entry' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.CompressionLowerBridgeGen.backward_entry
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionProgram_backward_fields' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.lowerCompressionProgram_backward_fields
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.lowerCompressionProgram_backward_entry' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.lowerCompressionProgram_backward_entry
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.packDigest_eq_expected_implies_blake3PureWords8' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.packDigest_eq_expected_implies_blake3PureWords8
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.OracleLog.authChannel_inconsistent_implies_blake3_collision
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.exists_authStore' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.OracleLog.exists_authStore
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.authConsistent_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.OracleLog.authConsistent_or_collision
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.OracleLog.exists_authStore_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.OracleLog.exists_authStore_or_collision
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_core' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.oracleBackwardSim_core
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.oracleBackwardSim_exists_store
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_pruned_exists_store' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.oracleBackwardSim_pruned_exists_store
+
+/--
+info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision
 
 end IxCC.AiurBackend.Audit
