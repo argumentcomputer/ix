@@ -28,10 +28,8 @@ Verifies that:
   IxCK.Kernel.Binding.Witness
 
 #guard_kernel_axioms Ix.Kernel.Binding.binding_108_witness [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Binding.synthEnv_primEqnEnv [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Binding.synthEnv_has_model [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Binding.synthDecls_accepted [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Binding.synthRoleTable_check [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Binding.synthEnv_consistent [propext, Classical.choice, Quot.sound]
 
 private def bindingImportAllowlist : Array Lean.Name :=
   #[`Init, `Std, `IxCK.Kernel, `IxCK.Address.Core, `IxCK.Ixon.Types]
