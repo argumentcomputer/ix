@@ -704,6 +704,7 @@ theorem EnvThmEquiv.nativeOpenedOk_eq {env₁ env₂ : Env md} (heq : EnvThmEqui
                   (body.getAppArgs.drop nP).all (fun e => e.constsResolveShallow env₂) :=
                 list_all_congr_pc fun e _ => hsh e
               rw [ha, hb]
+          | negative | unsupported => rfl
 
 theorem EnvThmEquiv.nativeFieldsOk_eq {env₁ env₂ : Env md} (heq : EnvThmEquiv env₁ env₂)
     (T : Key md) (lps : List LevelParam) (nP nIdx : Nat)
