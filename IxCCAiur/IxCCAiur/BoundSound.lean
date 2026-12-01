@@ -1369,7 +1369,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
     refine ⟨w0, _, evE, ?_⟩
-    exact .letValue (bindings := [(tmp, w0)]) (.var (by simp))
+    exact .letValue (input := w0) (bindings := [(tmp, w0)]) (.var (by simp))
       (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
       (.letValue (bindings := [])
         (.call hd' (.cons (.var (by simp)) .nil) hcal)
@@ -1388,7 +1388,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl2
     obtain ⟨_, rfl⟩ := hl2
     refine ⟨w0, _, evE, ?_⟩
-    exact .letValue (bindings := [(tmp, w0)]) (.var (by simp))
+    exact .letValue (input := w0) (bindings := [(tmp, w0)]) (.var (by simp))
       (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
       (.letValue (bindings := [])
         (.call hd' (.cons (.var (by simp)) .nil) hcal)
@@ -1401,7 +1401,7 @@ private theorem eval_split_of_coerceShape {world : World F} {dDepth : Nat}
     obtain ⟨_, hargs, rfl⟩ := evalExprN_construct_inv evEr
     cases hargs
     exact ⟨w0, _, evE,
-      .letValue (bindings := []) (.var (by simp))
+      .letValue (input := w0) (bindings := []) (.var (by simp))
         (by simp only [World.matchPattern, matchPatternWith, pure, Except.pure])
         (.construct .nil)⟩
   | natWrap =>
@@ -2612,7 +2612,7 @@ private theorem noUserCalls_projE (cx : Lower.Cx) (nx : String) (c : CtorKey) (i
         if i < entry.arity then
           [(pC (ctorNameOf idx entry.key)
               ((List.range entry.arity).map fun j => if j = i then .bind "q" else .wildcard),
-            .load (vE "q"))]
+            Aiur.Generic.Expr.load (vE "q"))]
         else []
       | none => []) = tableArm
   generalize hnatDef : (if cx.P.known.natSucc == some c && i == 0 then
@@ -5351,7 +5351,7 @@ theorem blake3_hash_words_chipSpec {P : Program} {cert : ShapeCert} {world : Wor
             some (.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs) := by simp
         exact ⟨firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
           ⟨v0, bytes, rfl, hfb, hnat, rfl, hdig⟩,
-          TVR_firDigestWords_boxed hlay hptr _ (Aiur.Library.Blake3.hashModel bytes) hat⟩
+          by simpa [Value.type] using TVR_firDigestWords_boxed hlay hptr _ (Aiur.Library.Blake3.hashModel bytes) hat⟩
 
 /-- Assemble end-to-end `BoundSound` for a Blake3-hash 8-word digest adapter directly from
 `checkBlake3World s = true` and `FieldCompatible64 F`. -/
