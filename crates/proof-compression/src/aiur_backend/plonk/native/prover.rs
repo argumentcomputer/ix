@@ -294,37 +294,60 @@ impl BlindingRng {
   }
 }
 
-/// Evaluate polynomial `coeffs` (little-endian degree order) at `x` via Horner.
+/// Evaluate polynomial `coeffs` (little-endian degree order) at `x` via
+/// chunked parallel Horner's method.
 pub(super) fn eval_poly<C: KzgCurve>(coeffs: &[C::Fr], x: C::Fr) -> C::Fr {
+  const CHUNK: usize = 65_536;
+  if coeffs.len() < 2 * CHUNK {
+    let mut acc = C::FR_ZERO;
+    for &c in coeffs.iter().rev() {
+      acc = acc * x + c;
+    }
+    return acc;
+  }
+  let partials: Vec<C::Fr> = coeffs
+    .par_chunks(CHUNK)
+    .map(|chunk| {
+      let mut acc = C::FR_ZERO;
+      for &c in chunk.iter().rev() {
+        acc = acc * x + c;
+      }
+      acc
+    })
+    .collect();
+  let x_chunk = x.pow([CHUNK as u64]);
   let mut acc = C::FR_ZERO;
-  for &c in coeffs.iter().rev() {
-    acc = acc * x + c;
+  for &p in partials.iter().rev() {
+    acc = acc * x_chunk + p;
   }
   acc
 }
 
-/// Compute `(f(X) - f(a)) / (X - a)` in canonical monomial basis.
+/// Compute `(f(X) - f(a)) / (X - a)` in canonical monomial basis without
+/// shifting the whole vector via `remove(0)`.
 fn synthetic_divide<C: KzgCurve>(
   coeffs: &[C::Fr],
   fa: C::Fr,
   a: C::Fr,
 ) -> Result<Vec<C::Fr>, String> {
-  if coeffs.len() < 2 {
+  let len = coeffs.len();
+  if len < 2 {
     return Ok(Vec::new());
   }
-  let mut f = coeffs.to_vec();
-  f[0] -= fa;
-  for i in (0..f.len() - 1).rev() {
-    let carry = f[i + 1] * a;
-    f[i] += carry;
+  let mut q = vec![C::FR_ZERO; len - 1];
+  let mut acc = coeffs[len - 1];
+  q[len - 2] = acc;
+  for i in (1..len - 1).rev() {
+    acc = acc * a + coeffs[i];
+    q[i - 1] = acc;
   }
-  if !f[0].is_zero() {
+  let rem = acc * a + (coeffs[0] - fa);
+  if !rem.is_zero() {
     return Err(
       "polynomial synthetic division left a nonzero remainder".into(),
     );
   }
-  f.remove(0);
-  Ok(f)
+  Ok(q)
 }
 
 /// Blind a degree-`< N` monomial polynomial `p` by `b(X) * (X^N - 1)`.
@@ -564,6 +587,12 @@ fn prove_internal<C: KzgCurve>(
       *den_slot = sa * sb * sc;
     },
   );
+  // Release Lagrange-basis wire evaluations and permutation support eagerly
+  // (~6 GiB at N = 2^25) before grand-product inversion and quotient FFTs.
+  drop(l_eval);
+  drop(r_eval);
+  drop(o_eval);
+  drop(support);
   batch_invert_in_place::<C>(&mut dens)
     .map_err(|e| format!("grand-product denominator inversion failed: {e}"))?;
 
@@ -574,6 +603,8 @@ fn prove_internal<C: KzgCurve>(
     z_coeffs[i + 1] = running;
   }
   let closing = running * nums[n - 1] * dens[n - 1];
+  drop(nums);
+  drop(dens);
   if closing != C::FR_ONE {
     return Err("internal error: copy-constraint grand product != 1".into());
   }
@@ -594,6 +625,7 @@ fn prove_internal<C: KzgCurve>(
   accel.ifft_in_place(&mut pi_pub_coeffs);
   let qk_full_coeffs: Vec<C::Fr> =
     pk.qk_coeffs.par_iter().zip(&pi_pub_coeffs).map(|(&a, &b)| a + b).collect();
+  drop(pi_pub_coeffs);
 
   let domain4 = Radix2EvaluationDomain::<C::Fr>::new(4 * n)
     .ok_or("4N quotient domain exceeds curve two-adicity")?;
@@ -606,13 +638,18 @@ fn prove_internal<C: KzgCurve>(
   let n_u64 = u64::try_from(n).expect("domain fits u64");
   let inv_n = pk.vk.domain_size_inv;
 
-  // Precompute powers of omega once for coset evaluations.
-  let mut omega_pows = Vec::with_capacity(n);
-  let mut w_acc = C::FR_ONE;
-  for _ in 0..n {
-    omega_pows.push(w_acc);
-    w_acc *= omega;
-  }
+  // Precompute powers of omega in parallel chunks for coset evaluations.
+  let mut omega_pows = vec![C::FR_ZERO; n];
+  const POW_CHUNK: usize = 16_384;
+  omega_pows.par_chunks_mut(POW_CHUNK).enumerate().for_each(
+    |(chunk_idx, chunk)| {
+      let mut w_acc = omega.pow([(chunk_idx * POW_CHUNK) as u64]);
+      for slot in chunk.iter_mut() {
+        *slot = w_acc;
+        w_acc *= omega;
+      }
+    },
+  );
 
   let poly_refs: [&[C::Fr]; 14] = [
     &l_coeffs,
@@ -686,12 +723,14 @@ fn prove_internal<C: KzgCurve>(
     }
     s_r *= w4;
   }
+  drop(omega_pows);
+  drop(qk_full_coeffs);
 
   accel.coset_ifft_in_place(&mut h_evals_4n, k1);
 
   let shard_len = n + 2;
   let h_expected_len = 3 * shard_len;
-  if h_evals_4n[h_expected_len..].iter().any(|c| !c.is_zero()) {
+  if h_evals_4n[h_expected_len..].par_iter().any(|c| !c.is_zero()) {
     return Err(
       "internal error: quotient polynomial degree exceeds 3(N+2) - 1".into(),
     );
@@ -712,6 +751,7 @@ fn prove_internal<C: KzgCurve>(
   let mut h2 = Vec::with_capacity(shard_len);
   h2.extend_from_slice(&h_evals_4n[2 * shard_len..3 * shard_len]);
   h2[0] -= r_h1;
+  drop(h_evals_4n);
 
   let h_proj = accel.msm_batch(
     &pk.srs_g1[..n + 3],

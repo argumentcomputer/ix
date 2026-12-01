@@ -554,6 +554,29 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
   .into_affine();
   assert!(transcript.verify(&pk_init, &bad_l).is_err());
 
+  // 2b. Linear-cancellation attack on l_query (would bypass an unbound challenge r) rejected.
+  {
+    let mut bad_lin = pk.clone();
+    if bad_lin.l_query.len() >= 2 {
+      let mut h = blake3::Hasher::new();
+      h.update(b"ix/groth16/bn254/phase2-bind/v1");
+      h.update(&transcript.final_digest());
+      h.update(&0u64.to_le_bytes());
+      let mut wide = [0u8; 64];
+      h.finalize_xof().fill(&mut wide);
+      let r_stale = Fr::from_le_bytes_mod_order(&wide);
+      let x = G1Projective::generator();
+      bad_lin.l_query[0] =
+        (G1Projective::from(bad_lin.l_query[0]) + x * r_stale).into_affine();
+      bad_lin.l_query[1] =
+        (G1Projective::from(bad_lin.l_query[1]) - x).into_affine();
+      assert!(
+        transcript.verify(&pk_init, &bad_lin).is_err(),
+        "linear-cancellation tampering of l_query must be rejected"
+      );
+    }
+  }
+
   // 3. Empty transcript rejected.
   let empty = Phase2Transcript::new(&pk_init);
   assert!(empty.verify(&pk_init, &pk_init).is_err());
@@ -565,19 +588,29 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
   .into_affine();
   assert!(bad_p1.validate().is_err());
 
-  // 5. Production provenance flag requires BOTH ceremony Phase-1 AND ceremony Phase-2.
+  // 5. Raw-scalar setup_from_phase1_phase2 MUST refuse ceremony_phase2 = true;
+  //    production provenance requires verify_external_phase2_ceremony (zero secret scalars).
   let mut cer_p1 = phase1;
   cer_p1.is_ceremony = true;
-  let (_pk_c, vk_c, _tr_c, prov_c) =
-    setup_from_phase1_phase2(&r1cs, &cer_p1, &contribs, true)
-      .expect("ceremony flags");
+  assert!(
+    setup_from_phase1_phase2(&r1cs, &cer_p1, &contribs, true).is_err(),
+    "in-process raw-scalar Phase-2 setup must refuse ceremony_phase2 = true"
+  );
+  let prov_c = super::setup::verify_external_phase2_ceremony(
+    &r1cs,
+    &cer_p1,
+    &pk,
+    &transcript,
+    true,
+  )
+  .expect("external ceremony verification");
   assert!(!prov_c.is_development());
   assert!(matches!(
     prov_c,
     SetupProvenance::Phase1Phase2 { is_production_ceremony: true, .. }
   ));
   let sol_prod =
-    export_solidity_with_provenance(&vk_c, &prov_c).expect("prod sol");
+    export_solidity_with_provenance(&vk, &prov_c).expect("prod sol");
   assert!(sol_prod.contains("contract Groth16Verifier {"));
   assert!(!sol_prod.contains("DEV_INSECURE"));
 
@@ -644,13 +677,11 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
 #[test]
 fn real_aztec_ignition_phase1_prefix_loads_when_present() {
   use super::setup::load_release_aztec_ignition_phase1_prefix;
-  let path = std::env::var_os("IX_KZG_SRS")
-    .map(std::path::PathBuf::from)
-    .unwrap_or_else(|| {
-      std::path::PathBuf::from(
-        "/home/john/runs/autoaudit/params/bn254-ignition-main-197/srs.bin",
-      )
-    });
+  let Some(raw_path) = std::env::var_os("IX_KZG_SRS") else {
+    eprintln!("skipping real Aztec Ignition test (IX_KZG_SRS not set)");
+    return;
+  };
+  let path = std::path::PathBuf::from(raw_path);
   if !path.is_file() {
     eprintln!(
       "skipping real Aztec Ignition test (file not present: {})",

@@ -19,6 +19,7 @@ use crate::kzg::{
   curve::{Bn254, KzgCurve},
   field::CurveScalar,
 };
+use multi_stark::config::ProofConfig;
 use multi_stark::plonkish::{Assignment, Circuit};
 use multi_stark::prover::Proof;
 use multi_stark::system::System;
@@ -74,9 +75,16 @@ impl FriVerifier {
     expected: &[Val],
   ) -> Result<()> {
     let claims = self.statement.claims(expected)?;
-    self
-      .key
-      .system()
+    let system = self.key.system();
+    stark_key::security::check_shard_htensor_cap(
+      system,
+      &proof.active,
+      &proof.log_degrees,
+      system.config.log_blowup(),
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
+    .map_err(|e| format!("FRI compression proof htensor cap: {e}"))?;
+    system
       .verify_multiple_claims(
         &claims.iter().map(Vec::as_slice).collect::<Vec<_>>(),
         proof,

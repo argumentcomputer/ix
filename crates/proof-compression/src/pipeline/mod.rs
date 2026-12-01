@@ -34,7 +34,7 @@ pub use final_proof::{Artifact, FinalOptions, FinalSystem};
 pub use prepare::{check_release_srs, prepare, prepare_plonk};
 mod prover;
 mod root;
-mod verifying_keys;
+pub(crate) mod verifying_keys;
 pub use verifying_keys::release_root_layout;
 mod setup;
 pub use setup::{SetupClass, SetupConfig};

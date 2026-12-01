@@ -4369,14 +4369,61 @@ def typedChipStatsForField (target : FieldTarget)
 
 /-! ## Phase 2.2d Tier-2 `guess` Front-End, Lowering & Universal Advice Package -/
 
+/-- Collect the definition keys reachable from `roots` through computational bodies only
+(`proofs := false`), stopping at pinned primitives and pinned word operations (which are
+already resolved by `Table.build` via `.prim` / `.word` without unfolding their `Init`
+bodies). Used by `frontWithHints` to scope `Src.AutoHints.discover` so auto-discovered
+`Init` and proof-closure equations never pull transitive proof closures into `Ingress.reach`. -/
+private def runtimeReachLoop (env : Ixon.V3.Env) (pins : Src.Pins)
+    (maxObjectBytes maxSharing : Nat) :
+    Nat → Src.AddrMap Unit → Src.AddrMap Unit → Array Ixon.Address → Nat → Src.AddrMap Unit
+  | 0, _, defs, _, _ => defs
+  | fuel + 1, seen, defs, queue, qi =>
+    match queue[qi]? with
+    | none => defs
+    | some a =>
+      let qi := qi + 1
+      if seen.contains a then
+        runtimeReachLoop env pins maxObjectBytes maxSharing fuel seen defs queue qi
+      else
+        let seen := seen.insert a ()
+        if (Src.Pinned.primAt? pins a).isSome then
+          runtimeReachLoop env pins maxObjectBytes maxSharing fuel seen defs queue qi
+        else
+          match Src.Pinned.wordAt? pins a with
+          | some (w, _) =>
+            let defs := defs.insert a ()
+            let defs := match pins.wordOp? w .ofNat with
+              | some ofNat => defs.insert (Src.Pinned.addrOfNat ofNat) ()
+              | none => defs
+            runtimeReachLoop env pins maxObjectBytes maxSharing fuel seen defs queue qi
+          | none =>
+            match env.consts.get? a with
+            | none => runtimeReachLoop env pins maxObjectBytes maxSharing fuel seen defs queue qi
+            | some bytes =>
+              match Src.Ingress.decodeRead bytes false maxObjectBytes maxSharing with
+              | .error _ => runtimeReachLoop env pins maxObjectBytes maxSharing fuel seen defs queue qi
+              | .ok c =>
+                let defs := (Src.Ingress.definitionKeys a c).foldl (init := defs) fun acc k =>
+                  if (Src.Pinned.primAt? pins k).isNone then acc.insert k () else acc
+                let queue := (Src.Ingress.edges c false).foldl (init := queue) fun q b =>
+                  if seen.contains b then q else q.push b
+                runtimeReachLoop env pins maxObjectBytes maxSharing fuel seen defs queue qi
+
+private def runtimeReachableDefs (env : Ixon.V3.Env) (pins : Src.Pins)
+    (maxObjectBytes maxSharing : Nat) (roots : Array Ixon.Address) : Src.AddrMap Unit :=
+  runtimeReachLoop env pins maxObjectBytes maxSharing Src.Ingress.walkFuel {} {} roots 0
+
 /-- Front-end ingress + `produceFir` + `runFir` with Tier-2 `guess` support:
 1. Parses `equations` (`ixcc/k1-equations/1`) containing `"guesses"` (and optional `"equations"`).
-2. If `"equations"` / `"theorems"` has no `.eqn`/`.word` proposals (as in `ix compile
-   --circuit-guesses-out`), automatically merges `Src.AutoHints.discover env pins` so
-   recursive functions (e.g. `egcdStep`) still unfold cleanly in the companion advice program.
-3. Adds every `guess` checker address as a temporary root and adds both guess subjects and
+2. Adds every `guess` checker address as a temporary root and adds both guess subjects and
    checkers to `budgets.«inline».noInline` so `Lam.erase`, `Anf.Inline`, and `Fir.lower` keep
    both `f` and `c` intact as distinct `Fir` functions.
+3. If `"equations"` / `"theorems"` has no `.eqn`/`.word` proposals (as in `ix compile
+   --circuit-guesses-out`), scopes `Src.AutoHints.discover env pins` to non-primitive,
+   non-lazy definitions reachable from `chosen ++ checkerRoots` with `proofs := false`, so
+   recursive runtime functions (e.g. `egcdStep`) still unfold cleanly in the companion advice
+   program without dragging `Init` or transitive guess-proof closures into `Ingress.reach`.
 4. Strips the extra checker exports back to the original user root count after `runFir`. -/
 private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
     (extraProposals : Array Src.Proposal) (roots : List String)
@@ -4402,14 +4449,9 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
     extraProposals.filter fun p =>
       !(p.kind == .guess && sidecarGuessSubjects.contains p.subject)
   let mergedSidecarProposals := sidecar.proposals ++ extraFiltered
-  let hasEqn := mergedSidecarProposals.any fun p => p.kind == .eqn || p.kind == .word
-  let proposals0 :=
-    if hasEqn then mergedSidecarProposals
-    else Src.AutoHints.discover env pins ++ mergedSidecarProposals
-  let proposals := appendInlineProposals proposals0 opts.inlineAddrs
   let origRootCount := chosen.size
   let checkerRoots : Array (Ixon.Address × Option String) :=
-    proposals.foldl (init := #[]) fun acc p =>
+    mergedSidecarProposals.foldl (init := #[]) fun acc p =>
       if p.kind == .guess then
         match p.checker? with
         | some chkAddr =>
@@ -4420,6 +4462,21 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
   let allRoots := chosen ++ checkerRoots
   let names := allRoots.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := allRoots.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let hasEqn := mergedSidecarProposals.any fun p => p.kind == .eqn || p.kind == .word
+  let proposals0 :=
+    if hasEqn then mergedSidecarProposals
+    else
+      let runtimeDefs := runtimeReachableDefs env pins opts.maxObjectBytes opts.maxSharing
+        (allRoots.map (·.1))
+      let isLazy (a : Ixon.Address) : Bool :=
+        let n := Src.Pinned.addrNat a
+        Src.Pinned.lazyPins.any fun (p, _) => p == n
+      let auto := (Src.AutoHints.discover env pins).filter fun p =>
+        runtimeDefs.contains p.subject &&
+        (Src.Pinned.primAt? pins p.subject).isNone &&
+        (p.kind != .eqn || ((Src.Pinned.wordAt? pins p.subject).isNone && !isLazy p.subject))
+      auto ++ mergedSidecarProposals
+  let proposals := appendInlineProposals proposals0 opts.inlineAddrs
   let hints : Src.Hints := { roots := namedRoots, proposals }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
     s!"ingress: decode: {m}"

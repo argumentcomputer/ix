@@ -409,6 +409,19 @@ impl<'a> VerifierPlan<'a> {
     if lde_log > Val::TWO_ADICITY || lde_log >= usize::BITS as usize {
       return Err(VerifierError::Profile("LDE exceeds field domain"));
     }
+    if stark_key::security::check_shard_htensor_cap(
+      system,
+      &profile.active,
+      &profile.log_degrees,
+      system.config.log_blowup(),
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
+    .is_err()
+    {
+      return Err(VerifierError::Unsupported(
+        "proof profile exceeds proved htensor cap (Tier-2 shape)",
+      ));
+    }
     if profile.envelope == Envelope::Ordinary
       && !profile.message_lengths.is_empty()
     {

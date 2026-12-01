@@ -316,7 +316,6 @@ jobs:
               - 'Scripts/FriSecurity.lean'
               - 'Tests/Formal*.lean'
               - 'Tests/FormalChecks/**'
-              - 'Tests/VerifyPath.lean'
               - 'Tests/Fixtures/MultiStark/**'
               - 'Tests/Fixtures/fri-security/**'
               - 'Tests/IxVMMain.lean'

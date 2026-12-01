@@ -935,7 +935,9 @@ fn bls12_381_filecoin_srs_loader_config_and_cheon_qsdh_pin() {
   );
   // Check exact bit security: 0.5 * (log2(r) - log2(D)) = 113.4375... (113.44b).
   let r_bits = 254.857_097_7_f64;
-  let d_bits = (FILECOIN_CHEON_MAX_DIVISOR as f64).log2();
+  let d_u32 = u32::try_from(FILECOIN_CHEON_MAX_DIVISOR)
+    .expect("FILECOIN_CHEON_MAX_DIVISOR fits u32");
+  let d_bits = f64::from(d_u32).log2();
   let cheon_bits = 0.5 * (r_bits - d_bits);
   assert!(
     (cheon_bits - 113.44).abs() < 0.01,

@@ -5175,7 +5175,7 @@ theorem readPackedKey_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b
   have hfx' := hfx
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, bne_iff_ne] at hhdr' hgen' hfx'
   rcases hhdr' with ⟨⟨⟨⟨⟨hsd, hml⟩, hbg⟩, hml0⟩, hmlLe⟩, hbgPow⟩
-  rcases hgen' with ⟨⟨⟨hgp, hanc⟩, hcnt⟩, hcntNe⟩
+  rcases hgen' with ⟨⟨⟨⟨hgp, hgenInf⟩, hanc⟩, hcnt⟩, hcntNe⟩
   have em := checkMagic_append (extra := .cons b tail) hm_def.symm (beq_iff_eq.mp hm)
   have esd := readBlob_append (extra := .cons b tail) hsd_def.symm hsd
   have eml := readU32_append (extra := .cons b tail) hml_def.symm hml
@@ -5186,7 +5186,7 @@ theorem readPackedKey_rejects_trailing {c : CurveParams} {bs tail : ByteList} {b
   have ecs := readPackedCircuits_append c bg.val cnt.val (extra := .cons b tail) hcs_def.symm (beq_iff_eq.mp hcs)
   have efx := readPackedFixed_rejects_trailing (b := b) (tail := tail) hfx'.1
   have hcntNeB : (cnt.val != 0) = true := bne_iff_ne.mpr hcntNe
-  simp only [em, esd, eml, ebg, hml0, hmlLe, hbgPow, egp, eanc, ecnt, hcntNeB, ecs, efx,
+  simp only [em, esd, eml, ebg, hml0, hmlLe, hbgPow, egp, hgenInf, eanc, ecnt, hcntNeB, ecs, efx,
     beq_self_eq_true, decide_true, Nat.reduceBEq, Bool.and_self, Bool.false_and,
     Bool.false_eq_true, ↓reduceIte]
 
@@ -5510,6 +5510,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
     let key := (readPackedKey c bs).key
     0 < key.maxLog ∧ key.maxLog ≤ c.maxLog ∧
     byteLen key.anchors = 128 ∧ bytesCanonical key.anchors = 1 ∧
+    key.generator.isInf = 0 ∧
     g1ValidPoint c key.generator = true ∧
     fixedPointsValid c key.fixed = true ∧
     seedBindsPackedKey c key.seed key.circuits key.fixed = 1 ∧
@@ -5531,7 +5532,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
   have hfx' := hfx
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, bne_iff_ne] at hhdr' hgen' hfx'
   rcases hhdr' with ⟨⟨⟨⟨⟨_, _⟩, _⟩, hml0⟩, hmlLe⟩, _⟩
-  rcases hgen' with ⟨⟨⟨hgp, hanc⟩, _⟩, _⟩
+  rcases hgen' with ⟨⟨⟨⟨hgp, hgenInf⟩, hanc⟩, _⟩, _⟩
   have hancS := readBytes_sound 128 hanc
   have hgpV := readPoint_valid hgp
   have hfxV : fixedPointsValid c fx.fixed = true := by
@@ -5562,7 +5563,7 @@ theorem readPackedKey_sound {c : CurveParams} {bs : ByteList}
       exact (readPackedCommitment_sound hcmsc.1.1).2
     · simp at hfxOk
   simp only [hm, hhdr, hgen, hcs, hfx, ↓reduceIte]
-  exact ⟨hml0, hmlLe, hancS.1, hancS.2.1, hgpV, hfxV, hfx'.2,
+  exact ⟨hml0, hmlLe, hancS.1, hancS.2.1, hgenInf, hgpV, hfxV, hfx'.2,
     (byteListEndsWith_eq_one_iff _ _).mp hfx'.2⟩
 
 /-- **Canonical `IXAUSP01` Packed Proof Soundness (`readPackedProof_sound`):**
@@ -5827,6 +5828,7 @@ theorem verifyPacked_key_binding_sound {c : CurveParams} {key : PackedKey}
     (h : (verifyPacked c key proof claims).ok = 1) :
     seedBindsPackedKey c key.seed key.circuits key.fixed = 1 ∧
     (∃ baseSeed : ByteList, key.seed = bindPackedSeed c baseSeed key.circuits key.fixed) ∧
+    key.generator.isInf = 0 ∧
     g1ValidPoint c key.generator = true ∧
     fixedPointsValid c key.fixed = true ∧
     g1PointListValid c proof.main.points = true ∧
@@ -5848,7 +5850,8 @@ theorem verifyPacked_key_binding_sound {c : CurveParams} {key : PackedKey}
   by_cases hseed : (seedBindsPackedKey c key.seed key.circuits key.fixed == 0) = true
   · simp [hseed] at h
   simp only [hseed] at h
-  by_cases hpts : (!g1ValidPoint c key.generator || !fixedPointsValid c key.fixed ||
+  by_cases hpts : (!(key.generator.isInf == 0) || !g1ValidPoint c key.generator ||
+      !fixedPointsValid c key.fixed ||
       !g1PointListValid c proof.main.points || !g1PointListValid c proof.stage2.points ||
       !g1PointListValid c proof.quotient.points || !g1ValidPoint c proof.w1.point ||
       !g1ValidPoint c proof.w2.point) = true
@@ -5858,11 +5861,27 @@ theorem verifyPacked_key_binding_sound {c : CurveParams} {key : PackedKey}
     · exact absurd (beq_iff_eq.mpr h0) hseed
     · exact h1
   obtain ⟨baseSeed, hbase⟩ := (seedBindsPackedKey_iff c key.seed key.circuits key.fixed).mp hseed1
-  simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hpts
-  rcases hpts with ⟨⟨⟨⟨⟨⟨hgen, hfix⟩, hmain⟩, hs2⟩, hquot⟩, hw1⟩, hw2⟩
+  simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false, beq_iff_eq] at hpts
+  rcases hpts with ⟨⟨⟨⟨⟨⟨⟨hgenInf, hgen⟩, hfix⟩, hmain⟩, hs2⟩, hquot⟩, hw1⟩, hw2⟩
   obtain ⟨⟨rest, hrest⟩, hsome, hshared⟩ := observeKey_structure key.seed key.circuits proof.active key.fixed
-  exact ⟨hseed1, ⟨baseSeed, hbase⟩, hgen, hfix, hmain, hs2, hquot, hw1, hw2,
+  exact ⟨hseed1, ⟨baseSeed, hbase⟩, hgenInf, hgen, hfix, hmain, hs2, hquot, hw1, hw2,
     ⟨baseSeed, rest, by rw [← hbase]; exact hrest⟩, hsome, hshared⟩
+
+/-- Constructive negative control: any key whose generator is the point at infinity
+(`key.generator.isInf ≠ 0`) is unconditionally rejected by `verifyPacked`. -/
+theorem verifyPacked_rejects_inf_generator {c : CurveParams} {key : PackedKey}
+    {proof : PackedProof} {claims : FListList}
+    (hinf : key.generator.isInf ≠ 0) :
+    (verifyPacked c key proof claims).ok = 0 := by
+  have hne : (key.generator.isInf == 0) = false := by
+    cases h : (key.generator.isInf == 0)
+    · rfl
+    · exact absurd (beq_iff_eq.mp h) hinf
+  unfold verifyPacked
+  dsimp only
+  by_cases h1 : (seedBindsPackedKey c key.seed key.circuits key.fixed == 0) = true
+  · simp [h1]
+  · simp [h1, hne]
 
 /-- Constructive negative control: any key whose seed does not carry the canonical
 `packedKeySeedSuffix` is unconditionally rejected by `verifyPacked`. -/
@@ -6672,16 +6691,17 @@ theorem verifyPacked_shplonk_sound {c : CurveParams} {G : Type*} [AddCommGroup G
         g1TermSum M wg.terms - M.toG proof.w1.point ∧
       M.toG vr.b = -M.toG proof.w2.point := by
   have hkb := verifyPacked_key_binding_sound h
-  obtain ⟨hseed1, _, hgen, hfix, hmain, hs2, hquot, hw1, hw2, _, _, _⟩ := hkb
+  obtain ⟨hseed1, _, hgenInf, hgen, hfix, hmain, hs2, hquot, hw1, hw2, _, _, _⟩ := hkb
   unfold verifyPacked at h ⊢
   dsimp only at h ⊢
   have hseedNe0 : (seedBindsPackedKey c key.seed key.circuits key.fixed == 0) = false := by
     rw [hseed1]; rfl
-  have hptsOk : (!g1ValidPoint c key.generator || !fixedPointsValid c key.fixed ||
+  have hptsOk : (!(key.generator.isInf == 0) || !g1ValidPoint c key.generator ||
+      !fixedPointsValid c key.fixed ||
       !g1PointListValid c proof.main.points || !g1PointListValid c proof.stage2.points ||
       !g1PointListValid c proof.quotient.points || !g1ValidPoint c proof.w1.point ||
       !g1ValidPoint c proof.w2.point) = false := by
-    simp [hgen, hfix, hmain, hs2, hquot, hw1, hw2]
+    simp [hgenInf, hgen, hfix, hmain, hs2, hquot, hw1, hw2]
   simp only [hseedNe0, hptsOk, Bool.false_eq_true, ↓reduceIte] at h ⊢
   set bf := buildFrames c key proof
   by_cases hbf : (bf.ok == 0) = true; · simp [hbf] at h

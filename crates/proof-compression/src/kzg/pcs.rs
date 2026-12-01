@@ -1863,6 +1863,7 @@ impl<C: KzgCurve> Pcs for KzgPcs<C> {
       if commitment.0.len() != matrices.len()
         || matrices.iter().any(|(domain, _)| {
           domain.log_size > self.verifier.max_trace_len().ilog2() as usize
+            || domain.shift.0 != C::FR_ONE
         })
       {
         return Err(KzgError::ShapeMismatch);
@@ -1870,6 +1871,14 @@ impl<C: KzgCurve> Pcs for KzgPcs<C> {
     }
     // Mirror `open`'s traversal exactly: observe claimed values and
     // batch (commitment, value) pairs per distinct point.
+    //
+    // Note: opening points `z` are intentionally not re-observed into
+    // `challenger` here so the transcript stays byte-compatible with the
+    // bundled release recursive VK (`verifying-keys/0.6/recursive-vk.bin`),
+    // `pipeline/wrap/outer/relation.rs`, and `MultiStark/MultiStark/BN/KzgPcs.lean`.
+    // In the enclosing MultiSTARK protocol, every opening point (`zeta` or
+    // `zeta * g`) is deterministically fixed by the already-absorbed `zeta`,
+    // `domain.log_size`, and `domain.shift == 1` (enforced above).
     struct PointBatch<C: KzgCurve> {
       z: C::Fr,
       commitments: Vec<G1AffineOf<C>>,
@@ -2244,6 +2253,59 @@ mod tests {
   fn kzg_pcs_suite_passes_for_both_curves() {
     check_pcs_suite::<Bn254>();
     check_pcs_suite::<Bls12381>();
+  }
+
+  fn check_verify_rejects_non_unit_domain_shift<C: KzgCurve>() {
+    let pcs = KzgPcs::<C>::new(
+      Arc::new(Srs::<C>::unsafe_dev_setup(16, b"unit-shift-check")),
+      2,
+    );
+    let domain = pcs.natural_domain_for_degree(8);
+    let (commitment, data) = pcs.commit(vec![(
+      domain,
+      RowMajorMatrix::new_col(
+        (0..8).map(|i| CurveScalar::<C>::from_u8(i + 1)).collect(),
+      ),
+    )]);
+    let z = CurveScalar::<C>::from_u8(19);
+    let (values, proof) = pcs
+      .open(vec![(&data, vec![vec![z]])], &mut KzgTranscript::<C>::default());
+    let verifier = KzgPcs::<C>::verifier_only(pcs.verifier.clone(), 2);
+    // Sanity check: unshifted domain verifies.
+    verifier
+      .verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, values[0][0][0].clone())])],
+        )],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      )
+      .unwrap();
+    // Non-unit coset shifts (including zero) must be rejected.
+    for bad_shift in [CurveScalar::<C>::from_u8(7), CurveScalar::<C>::ZERO] {
+      let shifted = Radix2Coset { shift: bad_shift, ..domain };
+      let err = verifier
+        .verify(
+          vec![(
+            commitment.clone(),
+            vec![(shifted, vec![(z, values[0][0][0].clone())])],
+          )],
+          &proof,
+          &mut KzgTranscript::<C>::default(),
+        )
+        .unwrap_err();
+      assert!(
+        matches!(err, KzgError::ShapeMismatch),
+        "expected ShapeMismatch, got {err:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn kzg_pcs_verify_rejects_non_unit_domain_shift() {
+    check_verify_rejects_non_unit_domain_shift::<Bn254>();
+    check_verify_rejects_non_unit_domain_shift::<Bls12381>();
   }
 
   #[test]

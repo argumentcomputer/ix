@@ -101,9 +101,8 @@ private def resolveIxBin : IO String := do
   if let some envBin ← IO.getEnv "IX_BIN" then
     if !envBin.isEmpty then return envBin
   let candidates : List FilePath :=
-    [ "/home/john/runs/ixcc-megapr/.lake/build/bin/ix"
-    , "../.lake/build/bin/ix"
-    , "/home/jcb/projects/ix/.lake/build/bin/ix" ]
+    [ "../.lake/build/bin/ix"
+    , ".lake/build/bin/ix" ]
   for p in candidates do
     if ← p.pathExists then
       return p.toString

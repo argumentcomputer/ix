@@ -1112,7 +1112,7 @@ pub fn sha256_compress(
     a = new_a;
   }
 
-  let final_regs = [a, b, c, d, e, f, g, h];
+  let final_regs = [&a, &b, &c, &d, &e, &f, &g, &h];
   std::array::from_fn(|k| {
     add_mod_2_32(cs, &[&state[k].packed, &final_regs[k].packed])
   })
@@ -1174,8 +1174,9 @@ pub fn sha256_midstate_host(full_blocks: &[u8]) -> [u32; 8] {
     "SHA-256 midstate input must be a multiple of 64 bytes"
   );
   let mut state = SHA256_IV;
-  for chunk in full_blocks.chunks_exact(64) {
-    let block: &[u8; 64] = chunk.try_into().expect("64 bytes");
+  let (blocks, rem) = full_blocks.as_chunks::<64>();
+  debug_assert!(rem.is_empty());
+  for block in blocks {
     sha256_compress_host(&mut state, block);
   }
   state
@@ -1214,7 +1215,9 @@ pub fn sha256_hash_with_midstate(
   let mut state: [Sha256Word; 8] =
     std::array::from_fn(|k| Sha256Word::constant(cs, midstate[k]));
 
-  for block_bytes in padded.chunks_exact(64) {
+  let (padded_blocks, rem) = padded.as_chunks::<64>();
+  debug_assert!(rem.is_empty());
+  for block_bytes in padded_blocks {
     let words: [Sha256Word; 16] = std::array::from_fn(|i| {
       let chunk: [Sha256Byte; 4] = [
         block_bytes[4 * i].clone(),

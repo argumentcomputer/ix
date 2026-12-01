@@ -1,7 +1,8 @@
 # Bignums: a limb library compiled by IxCC
 
-Written 2026-11-09. **Status: planned (Phase 4).** Nothing here is
-implemented. The [roadmap](roadmap.md) owns scheduling; the
+Written 2026-11-09 (updated 2026-11-30). **Status: implemented (Phase 4, `--bignat --uncertified`).**
+Clean-room pure-Lean multi-precision `BigNat` arithmetic is implemented and wired behind
+`ixcc compile --bignat --uncertified` (pending certified replay integration). The [roadmap](roadmap.md) owns scheduling; the
 [data design](data-and-roots-design.md) owns the fixed-width words and arrays
 this design builds on.
 

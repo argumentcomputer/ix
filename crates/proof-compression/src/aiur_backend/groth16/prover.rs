@@ -252,7 +252,17 @@ pub fn prove_with_blinding_accel(
   s: Fr,
   accel: Groth16Accelerator,
 ) -> Result<Proof, String> {
-  pk.r1cs.is_satisfied(assignment)?;
+  pk.r1cs.validate()?;
+  if assignment.len() != pk.r1cs.num_wires {
+    return Err(format!(
+      "assignment length {} != num_wires {}",
+      assignment.len(),
+      pk.r1cs.num_wires
+    ));
+  }
+  if assignment[0] != Fr::ONE {
+    return Err("wire 0 (constant 1) must equal Fr::ONE".into());
+  }
   let n = pk.domain_size;
   if pk.a_query.len() != pk.r1cs.num_wires
     || pk.b_g1_query.len() != pk.r1cs.num_wires
@@ -271,29 +281,41 @@ pub fn prove_with_blinding_accel(
   let coset_domain =
     domain.get_coset(coset_shift).ok_or("failed to build coset domain")?;
 
-  // 1. Evaluate a(X), b(X), c(X) on domain H.
+  // 1. Fused parallel satisfaction check + a(X), b(X), c(X) evaluation on domain H.
   let mut a_poly = vec![Fr::ZERO; n];
   let mut b_poly = vec![Fr::ZERO; n];
   let mut c_poly = vec![Fr::ZERO; n];
 
-  for (k, con) in pk.r1cs.constraints.iter().enumerate() {
-    a_poly[k] = con.a.evaluate(assignment);
-    b_poly[k] = con.b.evaluate(assignment);
-    c_poly[k] = con.c.evaluate(assignment);
-  }
+  let m = pk.r1cs.constraints.len();
+  pk.r1cs
+    .constraints
+    .par_iter()
+    .zip(a_poly[..m].par_iter_mut())
+    .zip(b_poly[..m].par_iter_mut())
+    .zip(c_poly[..m].par_iter_mut())
+    .enumerate()
+    .try_for_each(|(k, (((con, a_slot), b_slot), c_slot))| {
+      let av = con.a.evaluate(assignment);
+      let bv = con.b.evaluate(assignment);
+      let cv = con.c.evaluate(assignment);
+      if av * bv != cv {
+        return Err(format!("R1CS constraint {k} unsatisfied"));
+      }
+      *a_slot = av;
+      *b_slot = bv;
+      *c_slot = cv;
+      Ok(())
+    })?;
   let num_instance = pk.r1cs.num_instance_wires();
   let anchor_base = pk.r1cs.constraints.len();
   a_poly[anchor_base..(anchor_base + num_instance)]
     .copy_from_slice(&assignment[..num_instance]);
 
-  // 2. Interpolate to monomial basis, then evaluate on coset g·H.
-  domain.ifft_in_place(&mut a_poly);
-  domain.ifft_in_place(&mut b_poly);
-  domain.ifft_in_place(&mut c_poly);
-
-  coset_domain.fft_in_place(&mut a_poly);
-  coset_domain.fft_in_place(&mut b_poly);
-  coset_domain.fft_in_place(&mut c_poly);
+  // 2. Interpolate to monomial basis, then evaluate on coset g·H (in parallel).
+  [&mut a_poly, &mut b_poly, &mut c_poly].into_par_iter().for_each(|poly| {
+    domain.ifft_in_place(poly);
+    coset_domain.fft_in_place(poly);
+  });
 
   // 3. Compute quotient h(X) = (a(X)·b(X) - c(X)) / (X^N - 1) on coset g·H.
   let z_h_coset =
@@ -305,6 +327,9 @@ pub fn prove_with_blinding_accel(
     .into_par_iter()
     .map(|i| (a_poly[i] * b_poly[i] - c_poly[i]) * z_h_inv)
     .collect();
+  drop(a_poly);
+  drop(b_poly);
+  drop(c_poly);
   coset_domain.ifft_in_place(&mut h_coeffs);
 
   if !h_coeffs[n - 1].is_zero() {

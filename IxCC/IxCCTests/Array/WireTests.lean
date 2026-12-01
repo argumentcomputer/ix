@@ -463,7 +463,7 @@ private def findIx (cliIx : Option String) : IO (Option String) := do
     if ← System.FilePath.pathExists p then return some p
   if let some p ← IO.getEnv "IX_BIN" then
     if ← System.FilePath.pathExists p then return some p
-  for cand in ["../.lake/build/bin/ix", "/home/john/runs/ixcc-megapr/.lake/build/bin/ix"] do
+  for cand in ["../.lake/build/bin/ix", ".lake/build/bin/ix"] do
     if ← System.FilePath.pathExists cand then return some cand
   let out ← IO.Process.output { cmd := "which", args := #["ix"] }
   if out.exitCode == 0 then

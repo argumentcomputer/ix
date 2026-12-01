@@ -128,7 +128,14 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
           let entry ← IO.ofExcept (Ix.DynamicLink.deLinkedCircuitEntry ebytes)
           entries := entries.push entry
         pure (some entries)
+    let rawVkInputs := (p.flag? "dynamic-vk").map (·.as! (Array String)) |>.getD #[]
+    let mut validatedVks : Array Address := #[]
+    for vkInput in rawVkInputs do
+      let vkBytes ← readBytesInput vkInput
+      let vkAddr ← ClaimPolicy.validateExternalVkBytes vkBytes
+      validatedVks := validatedVks.push vkAddr
     let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
+      (validatedVkDigests := some validatedVks)
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
       throw <| IO.userError "expected an IXAGGR2 aggregate proof file or store address for --dynamic-claim"
@@ -211,6 +218,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`). --ixe serves when its binding is the claim's; a catalog's pieces serve their members."
     "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s)."
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
+    "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
     "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."
     "allow-eval-claim"; "Accept an eval claim (an output is its input's normal form), which no theorem states."
     "allow-axioms"; "Accept a claim that depends on axioms beyond the standard three."

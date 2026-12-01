@@ -22,7 +22,7 @@ pub(super) const FIRST_LOG_HEIGHT: usize = 24;
 
 /// Serialized aggregation backend key whose roots the layout normalizes: the
 /// formal aggregation program under `aiur::trace::stark::Parameters::DEFAULT`.
-const ROOT_VK_BLAKE3: &str =
+pub(crate) const ROOT_VK_BLAKE3: &str =
   "e28ef326f80704567ddd29fd1367f21318335626c1b692b9588ee3ae7605175d";
 /// The root layout (`.ixl`, see `FixedRoot`) and its content address.
 const LAYOUT: &[u8] =
@@ -33,7 +33,7 @@ const LAYOUT_BLAKE3: &str =
 /// Backend and entrypoint words of the aggregation program, the statement
 /// prefix every compressed claim of this release carries
 /// ([`statement::backend_prefix`] of the IxVM and aggregation keys).
-pub(super) const STATEMENT_PREFIX: [u64; 10] = [
+pub(crate) const STATEMENT_PREFIX: [u64; 10] = [
   1, 0, 1356735494, 692968066, 1454347276, 1702626110, 2840773149, 3210035201,
   3362587675, 2485232118,
 ];

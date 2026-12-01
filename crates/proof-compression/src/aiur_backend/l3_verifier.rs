@@ -530,6 +530,27 @@ impl L3VerifierPins {
       &self.root_statement_prefix,
       "root_statement_prefix",
     )?;
+    if !allow_development {
+      let expected_root_vk = parse_hex_32(
+        crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
+        "compiled-in ROOT_VK_BLAKE3",
+      )?;
+      if self.root_vk_blake3 != expected_root_vk {
+        return Err(format!(
+          "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {}; pass --dev-srs only for custom/dev bundles",
+          encode_hex(&self.root_vk_blake3),
+          crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
+        ));
+      }
+      if self.root_statement_prefix
+        != crate::pipeline::verifying_keys::STATEMENT_PREFIX
+      {
+        return Err(
+          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix; pass --dev-srs only for custom/dev bundles"
+            .into(),
+        );
+      }
+    }
     validate_wrap_policy(&self.wrap_policy)?;
     if self.terminal_vk_sha256 == [0u8; 32] {
       return Err("L3 terminal_vk_sha256 pin must be nonzero".into());
@@ -1112,17 +1133,34 @@ mod tests {
     let vk = ignition_vk.to_bytes().unwrap();
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
 
+    let release_root_vk = parse_hex_32(
+      crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
+      "compiled-in ROOT_VK_BLAKE3",
+    )
+    .unwrap();
     let pins = L3VerifierPins {
       curve: Curve::Bn254,
       setup: SetupClass::Ignition,
-      root_vk_blake3: [0x11; 32],
-      root_statement_prefix: RELEASE_05_PREFIX,
+      root_vk_blake3: release_root_vk,
+      root_statement_prefix: crate::pipeline::verifying_keys::STATEMENT_PREFIX,
       wrap_policy: sample_wrap_policy(0x22),
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk.clone(),
       anchors: ignition_anchors.clone(),
     };
     pins.validate(false).unwrap();
+
+    // Production verification must reject bundles carrying a non-release root VK
+    // or non-release statement prefix (B2 trust-root pinning).
+    let mut spoofed_root_vk = pins.clone();
+    spoofed_root_vk.root_vk_blake3 = [0x11; 32];
+    assert!(spoofed_root_vk.validate(false).is_err());
+    assert!(spoofed_root_vk.validate(true).is_ok());
+
+    let mut spoofed_prefix = pins.clone();
+    spoofed_prefix.root_statement_prefix[0] ^= 1;
+    assert!(spoofed_prefix.validate(false).is_err());
+    assert!(spoofed_prefix.validate(true).is_ok());
 
     // Bundle round-trip under exact BLAKE3 pin.
     let bundle_bytes = serde_json::to_vec(&pins.to_bundle(None)).unwrap();
@@ -1335,7 +1373,9 @@ mod tests {
     setup_class: SetupClass,
   ) {
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk = parse_hex_32(fx::ROOT_VK_HEX, "root_vk").unwrap();
+    let root_vk =
+      parse_hex_32(crate::pipeline::verifying_keys::ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let rogue_root_vk =
       parse_hex_32(fx::ROGUE_ROOT_KEY_HEX, "rogue_root_vk").unwrap();
     let wrap_policy = WrapPolicy {
@@ -1353,7 +1393,7 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix: RELEASE_05_PREFIX,
+      root_statement_prefix: crate::pipeline::verifying_keys::STATEMENT_PREFIX,
       wrap_policy: wrap_policy.clone(),
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),

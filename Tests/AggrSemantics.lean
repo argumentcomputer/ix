@@ -717,10 +717,20 @@ def semanticSuite : IO UInt32 := do
     (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtUnbridged).toOption == some none &&
     (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1PairAllowPolicy dlStmtGoodPairArity).toOption == some none &&
     (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1SingleAllowPolicy dlStmtGoodSingleArity).toOption == some none &&
-    -- Relabeled (1 in, 2 out) unbridged statement with identical concatenated words [1,2,3] is rejected under (2,1) pin.
+    -- Relabeled (1 in, 2 out) unbridged statement with identical concatenated words [1,2,3] is rejected under (2,1) pin,
+    -- and refusal message does not echo the untrusted proof digest into a ready-to-paste --allow-dynamic-circuit flag.
     (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtRelabeled with
-      | .ok (some msg) => msg.contains "with 1 inputs, 2 outputs" && msg.contains s!"{dlVk}:7:1:2"
+      | .ok (some msg) =>
+        msg.contains "with 1 inputs, 2 outputs" &&
+        msg.contains "--allow-dynamic-circuit <vk>:<entry>:<nin>:<nout>" &&
+        !msg.contains s!"--allow-dynamic-circuit {dlVk}:7:1:2"
       | _ => false) &&
+    -- Host VK validation gate (B3): when validatedVkDigests is enforced (as in verifyDynamicInputs),
+    -- an allowlisted VK digest without a host-validated Protocol v6 VK is refused.
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmt (validatedVkDigests := some #[]) with
+      | .ok (some msg) => msg.contains "--dynamic-vk"
+      | _ => false) &&
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmt (validatedVkDigests := some #[dlVk])).toOption == some none &&
     -- Mismatched (8,8) statement is rejected under (2,1) pin.
     (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtGoodPairArity with
       | .ok (some msg) => msg.contains "with 8 inputs, 8 outputs" | _ => false) &&

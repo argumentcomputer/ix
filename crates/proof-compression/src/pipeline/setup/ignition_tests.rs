@@ -56,6 +56,69 @@ fn missing_release_requires_explicit_development() -> storage::Result<()> {
 }
 
 #[test]
+fn from_ignition_env_rejects_spoofed_or_corrupted_srs() -> storage::Result<()> {
+  use ark_ff::{BigInteger, PrimeField};
+
+  let dir = crate::test_support::TempDir::new("ignition-srs-sha256");
+
+  // 1. Plain corrupted/arbitrary file under IX_KZG_SRS is rejected.
+  let corrupted = dir.join("corrupted-srs.bin");
+  fs::write(&corrupted, b"not-the-released-ignition-srs")?;
+  let err = SetupConfig::from_ignition_env(false, |name| {
+    (name == IGNITION_SRS_VAR).then(|| corrupted.as_os_str().to_os_string())
+  })
+  .err()
+  .expect("corrupted Ignition SRS must be rejected");
+  let msg = err.to_string();
+  assert!(
+    msg.contains("differs from the released Ignition SRS")
+      && msg.contains(IGNITION_SRS_VAR),
+    "unexpected error for corrupted SRS: {msg}"
+  );
+
+  // 2. A spoofed gnark-formatted file carrying the real Ignition 2-point
+  // prefix and G2 anchors (which passes `srs(2, false)` alone) is still
+  // rejected fail-closed by the full-file SHA-256 pin check.
+  let release = verifying_keys::ignition_parameters()?;
+  let mut bytes = 2u32.to_be_bytes().to_vec();
+  let encode_g1 = |p: crate::kzg::curve::G1Affine| {
+    [p.x, p.y]
+      .into_iter()
+      .flat_map(|v| v.into_bigint().to_bytes_be())
+      .collect::<Vec<_>>()
+  };
+  for p in release.g1 {
+    bytes.extend(encode_g1(p));
+  }
+  for p in [release.g2, release.tau_g2] {
+    for v in [p.x.c1, p.x.c0, p.y.c1, p.y.c0] {
+      bytes.extend(v.into_bigint().to_bytes_be());
+    }
+  }
+  bytes.extend(encode_g1(release.g1[0]));
+  // Match gnark::VK_BYTES = 2*128 + 64 + 2*2*66*2*64 = 34_112.
+  bytes.resize(4 + 2 * 64 + 34_112, 0);
+
+  let spoofed = dir.join("spoofed-ignition-srs.bin");
+  fs::write(&spoofed, &bytes)?;
+  // Confirm the 2-point anchor check alone would accept this file.
+  SetupSource::<Bn254>::ignition(spoofed.clone())?.srs(2, false)?;
+  // Runtime `from_ignition_env` must refuse it due to SHA-256 mismatch.
+  let err = SetupConfig::from_ignition_env(false, |name| {
+    (name == IGNITION_SRS_VAR).then(|| spoofed.as_os_str().to_os_string())
+  })
+  .err()
+  .expect("spoofed Ignition SRS with matching anchors must be rejected");
+  let msg = err.to_string();
+  assert!(
+    msg.contains("differs from the released Ignition SRS")
+      && msg.contains(IGNITION_SRS_VAR),
+    "unexpected error for spoofed SRS: {msg}"
+  );
+  Ok(())
+}
+
+#[test]
 #[ignore = "requires the released native gnark SRS under IX_KZG_SRS or IX_PARAMS_DIR"]
 fn installed_gnark_srs_matches_release() -> storage::Result<()> {
   let config = SetupConfig::from_env(false)?;

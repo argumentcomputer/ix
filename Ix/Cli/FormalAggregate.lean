@@ -454,13 +454,19 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let some subjects := IxVM.ClaimHarness.envCanonicalTree env | throw (IO.userError "empty environment")
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
-    let _ ← IO.ofExcept (auditAggregateConstants env statement)
+    let covered ← IO.ofExcept (auditAggregateConstants env statement)
+    if covered < env.consts.size then
+      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some statement.claim, [env])
   | some _, some _ => do
     let (env, view, _) ← manifest p
     let above := ((p.flag? "structural-above").map (·.as! Nat)).getD defaultStructuralAbove
     let root ← IO.ofExcept (Reference.expectedFromManifest env view above)
-    let _ ← IO.ofExcept (auditAggregateConstants env root)
+    let covered ← IO.ofExcept (auditAggregateConstants env root)
+    if covered < env.consts.size then
+      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some root.claim, [env])
 
 def verify (p : Cli.Parsed) : IO UInt32 := do

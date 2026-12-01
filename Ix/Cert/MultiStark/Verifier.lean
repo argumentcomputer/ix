@@ -103,12 +103,17 @@ def verifyFriTensorWith (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D)
     (ch : TensorFriChallenges EF) : Bool :=
   let n := Fri.logMaxHeight params.logBlowup shape
   let rounds := Fri.numRounds params shape
+  let tensorCapOk :=
+    decide (n ≤ 32) &&
+    decide (ch.schedule.colChallenges.size + ch.schedule.openChallenges.size ≤ 32)
   let entries := pointRefEntries params.logBlowup shape
   let levelArr := Array.ofFn (n := rounds + 1) fun j =>
     entries.filter fun (p, _, _) => p.logHeight + j.val == n
   let results := Array.ofFn (n := params.numQueries) fun t =>
     let idx := ch.indices.getD t.val 0
     let rows := Fri.queryRows proof t.val
+    let widthsOk := entries.all fun (p, _, _) =>
+      ((rows.getD p.batch #[]).getD p.matrix #[]).size == p.width
     let ros := Array.ofFn (n := rounds + 1) fun j =>
       reducedOpeningTensorLevel ch.schedule
         (Fri.cosetPoint (F := F) n j.val (idx >>> j.val))
@@ -121,8 +126,8 @@ def verifyFriTensorWith (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D)
     let finalOk := chain.1 ==
       CertiFri.horner proof.finalPoly
         (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
-    ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
-  ch.powOk && ch.indices.size == params.numQueries
+    ({ ok := widthsOk && distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
+  tensorCapOk && ch.powOk && ch.indices.size == params.numQueries
     && (List.range params.numQueries).all (fun t => decide (ch.indices.getD t 0 < 2 ^ n))
     && Fri.inputChecks inputMmcs params shape commitments proof.inputOpenings ch.indices
     && results.all (·.ok)

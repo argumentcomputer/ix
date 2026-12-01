@@ -30,7 +30,7 @@ use std::{fs, io::Read, path::Path};
 pub(super) const IGNITION_SRS_SHA256: &str =
   "06db33d8aa83291237aec6b8fa74752d3d4a516db0bb1221f4a554e8f8510a93";
 
-fn sha256_file(path: &Path) -> Result<[u8; 32]> {
+pub(crate) fn sha256_file(path: &Path) -> Result<[u8; 32]> {
   let mut file = fs::File::open(path)?;
   let mut hasher = Sha256::new();
   let mut buffer = vec![0; 1 << 24];

@@ -226,7 +226,7 @@ def forEachClaim
           failures := failures.push arg
           if !keepGoing then break
         | some addr =>
-          let label := arg
+          let label := s!"{arg} ({addr})"
           if let some e := seedErrorWith? ixonEnv (reachesInert ixonEnv) label addr then
             IO.eprintln s!"error: {e}"
             failures := failures.push label

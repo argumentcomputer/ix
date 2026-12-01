@@ -315,6 +315,28 @@ extern "C" fn rs_stark_shrinker_verify_fixed_root(
   }
 }
 
+/// Validate a raw Protocol `v6` Multi-STARK external verifying key on the host
+/// via `stark_key::from_bytes` (structural DAG, derived degrees, blowup budget,
+/// `lookup_prefix_len`, `Stage2` isolation, canonical `vk_digest`, preprocessed
+/// trailer, and full Protocol `v6` security floor) and return its 32-byte
+/// BLAKE3 content digest (matching Shape 17 `Aggregation.lean:1408` `ext_vk_addr`).
+pub(crate) fn validate_external_vk_v6(
+  bytes: &[u8],
+) -> Result<[u8; 32], String> {
+  let _ = stark_key::from_bytes(bytes)?;
+  Ok(*blake3::hash(bytes).as_bytes())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_key_validate_v6(
+  vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  match validate_external_vk_v6(vk_bytes.as_bytes()) {
+    Ok(digest) => LeanIOResult::ok(LeanByteArray::from_bytes(&digest)),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -631,5 +653,33 @@ mod tests {
       }
     }
     assert_eq!(ENDPOINT1_PROFILES.len(), 4);
+  }
+
+  #[test]
+  fn external_vk_v6_host_validation_rejects_malformed_and_tampered_keys() {
+    assert!(validate_external_vk_v6(&[]).is_err());
+    assert!(validate_external_vk_v6(&[0u8; 64]).is_err());
+    let (vk_bytes, _, _, _) = fixed_root_fixture_bytes();
+    // Production-floor fixture VK must pass and return its exact BLAKE3 digest.
+    let digest = validate_external_vk_v6(&vk_bytes)
+      .expect("production-floor v6 VK must pass");
+    assert_eq!(digest, *blake3::hash(&vk_bytes).as_bytes());
+    // Tampered vk_digest header byte must be rejected.
+    let mut tampered = vk_bytes.clone();
+    tampered[6] ^= 1;
+    assert!(
+      validate_external_vk_v6(&tampered).is_err(),
+      "tampered vk_digest must be rejected"
+    );
+    // Below-floor parameters (weak num_queries=16, query_pow=0) must be rejected.
+    let (system, cp, mut weak_fp) =
+      stark_key::from_bytes(&vk_bytes).expect("decode fixture VK");
+    weak_fp.num_queries = 16;
+    weak_fp.query_proof_of_work_bits = 0;
+    let weak_bytes = stark_key::to_bytes(&system, cp, weak_fp);
+    assert!(
+      validate_external_vk_v6(&weak_bytes).is_err(),
+      "below-floor VK must be rejected by production validate_external_vk_v6"
+    );
   }
 }

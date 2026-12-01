@@ -1187,6 +1187,11 @@ contract PlonkVerifier {
           mstore(add(dst, 0x60), 0x00)
           leave
         }
+        // Reject non-canonical all-zero infinity encoding (`0x00^96`), matching
+        // Rust `Bls12381::decode_g1_raw` which requires the `0x40` infinity flag.
+        if iszero(or(calldataload(src), or(calldataload(add(src, 0x20)), calldataload(add(src, 0x40))))) {
+          error_ec_op()
+        }
         mstore(dst, 0x00)
         calldatacopy(add(dst, 0x10), src, 0x30)
         mstore(add(dst, 0x40), 0x00)

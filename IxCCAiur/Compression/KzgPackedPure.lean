@@ -1135,7 +1135,8 @@ def verifyPacked (c : CurveParams) (key : PackedKey) (proof : PackedProof)
     (claims : FListList) : DeferredVerifyResult :=
   let fail : DeferredVerifyResult := { ok := 0, transcript := transcriptStart .nil, a := g1Inf, b := g1Inf }
   if seedBindsPackedKey c key.seed key.circuits key.fixed == 0 then fail
-  else if !g1ValidPoint c key.generator || !fixedPointsValid c key.fixed ||
+  else if !(key.generator.isInf == 0) || !g1ValidPoint c key.generator ||
+      !fixedPointsValid c key.fixed ||
       !g1PointListValid c proof.main.points || !g1PointListValid c proof.stage2.points ||
       !g1PointListValid c proof.quotient.points || !g1ValidPoint c proof.w1.point ||
       !g1ValidPoint c proof.w2.point then fail
@@ -2236,10 +2237,12 @@ private def bnCfg := bn254Run.2.2.2.2.2.2.2
       CircuitList.cons { c0 with nodes := bumpFirstConst c0.nodes } rest
     | .nil => .nil
   let mutConstKey : PackedKey := { bnS2Key with circuits := mutCircs }
+  let infGenKey : PackedKey := { bnS2Key with generator := g1Inf }
   (verifyPacked bn254CurveParams bnS2Key pr.proof pc.claims).ok == 1 &&
     (verifyPacked bn254CurveParams unboundKey pr.proof pc.claims).ok == 0 &&
     (verifyPacked bn254CurveParams mutFixedKey pr.proof pc.claims).ok == 0 &&
-    (verifyPacked bn254CurveParams mutConstKey pr.proof pc.claims).ok == 0
+    (verifyPacked bn254CurveParams mutConstKey pr.proof pc.claims).ok == 0 &&
+    (verifyPacked bn254CurveParams infGenKey pr.proof pc.claims).ok == 0
 
 private def blsTorsionPoint : G1Point :=
   { x := 4
