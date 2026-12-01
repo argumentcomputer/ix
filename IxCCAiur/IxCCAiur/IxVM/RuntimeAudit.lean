@@ -123,20 +123,23 @@ run_cmd do
 
 -- First-order standalone `Contains` and `Reveal` entrypoints: zero project-level
 -- replacements of any kind (empty rulings `{}`).
-run_cmd Ix.Kernel.Audit.checkRuntime
-  IxCCAiur.IxVM.RuntimeAudit.standaloneEntryRoots
-  #[`Init, `Std]
+run_cmd do
+  Ix.Kernel.Audit.checkRuntime
+    IxCCAiur.IxVM.RuntimeAudit.standaloneEntryRoots
+    #[`Init, `Std]
 
 -- Full all-variant `IxVM::verify_claim` entrypoint: strictly `verifyClaimRulings`
 -- (zero `partial`, zero project `@[extern]`, zero `assumed` substitutions).
-run_cmd Ix.Kernel.Audit.checkRuntimeWith
-  IxCCAiur.IxVM.RuntimeAudit.kernelEntryRoots
-  #[`Init, `Std]
-  IxCCAiur.IxVM.RuntimeAudit.verifyClaimRulings
+run_cmd do
+  Ix.Kernel.Audit.checkRuntimeWith
+    IxCCAiur.IxVM.RuntimeAudit.kernelEntryRoots
+    #[`Init, `Std]
+    IxCCAiur.IxVM.RuntimeAudit.verifyClaimRulings
 
 -- Typed `Fir → Formal Aiur` lowering driver: strictly `lowerTypedRulings`
 -- (zero `@[extern]`, zero `unsafe`, zero `implemented_by`, zero `@[csimp]`).
-run_cmd Ix.Kernel.Audit.checkRuntimeWith
-  IxCCAiur.IxVM.RuntimeAudit.compilerDriverRoots
-  #[`Init, `Std]
-  IxCCAiur.IxVM.RuntimeAudit.lowerTypedRulings
+run_cmd do
+  Ix.Kernel.Audit.checkRuntimeWith
+    IxCCAiur.IxVM.RuntimeAudit.compilerDriverRoots
+    #[`Init, `Std]
+    IxCCAiur.IxVM.RuntimeAudit.lowerTypedRulings
