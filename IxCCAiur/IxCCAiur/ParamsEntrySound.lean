@@ -999,7 +999,7 @@ private theorem ctorFieldsAt?_sound {P : Program} {D : DataDecl CtorKey}
           have hp1 : p.1 = entry.key := beq_iff_eq.mp hbf
           have hpair : (entry.key, p.2) ∈ D.ctors := by
             cases p; simp only at hp1 ⊢; rw [← hp1]; exact hmem
-          exact ⟨entry, hg, hcond.1, hcond.2, hpair, beq_iff_eq.mp hflLen, by
+          exact ⟨entry, rfl, hcond.1, hcond.2, hpair, beq_iff_eq.mp hflLen, by
             simp [ctorInfoAt, hg]⟩
         · cases h
     · cases h
@@ -2044,7 +2044,8 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
     simp only [List.zip_cons_cons, List.zip_nil_right] at body
     obtain ⟨vn', hm0, evScrut, hArm⟩ := evalExprN_match_lit_wild_inv body
     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evScrut
-    obtain ⟨hlN, rfl⟩ := evalExprN_var_inv evScrut
+    obtain ⟨hlN, hh0⟩ := evalExprN_var_inv evScrut
+    subst hm0
     simp at hlN; subst hlN
     rcases hArm with ⟨_, evNil⟩ | ⟨_, evCons⟩
     · -- `n == 0` arm → `[]`
@@ -2059,7 +2060,7 @@ theorem read_keyed_bytes_sound_N {world : World F} (hix : IxVMIOWorld world)
         obtain ⟨vs, hargs, rfl⟩ := evalExprN_construct_inv evC
         cases hargs
         exact ⟨Heap.Extends.refl _, rfl⟩
-      exact ⟨hNil.1, [], fun _ hx => nomatch hx, hNil.2⟩
+      exact ⟨hNil.1, [], (fun _ hx => nomatch hx), hNil.2⟩
     · -- `n ≠ 0` arm → read `(k, bs)` and recurse at strictly smaller depth `dTl < d`
       simp only [letE, callE, vE, litE, addE, subE,
         qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
@@ -2222,7 +2223,8 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
     simp only [List.zip_cons_cons, List.zip_nil_right] at body
     obtain ⟨vn', hm0, evScrut, hArm⟩ := evalExprN_match_lit_wild_inv body
     simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evScrut
-    obtain ⟨hlN, rfl⟩ := evalExprN_var_inv evScrut
+    obtain ⟨hlN, hh0⟩ := evalExprN_var_inv evScrut
+    subst hm0
     simp at hlN; subst hlN
     rcases hArm with ⟨_, evNil⟩ | ⟨_, evCons⟩
     · -- `n == 0` arm → `[]`
@@ -2237,7 +2239,7 @@ theorem read_keyed_tags_sound_N {world : World F} (hix : IxVMIOWorld world)
         obtain ⟨vs, hargs, rfl⟩ := evalExprN_construct_inv evC
         cases hargs
         exact ⟨Heap.Extends.refl _, rfl⟩
-      exact ⟨hNil.1, [], fun _ hx => nomatch hx, fun _ hx => nomatch hx, hNil.2⟩
+      exact ⟨hNil.1, [], (fun _ hx => nomatch hx), (fun _ hx => nomatch hx), hNil.2⟩
     · -- `n ≠ 0` arm → read `(k, tag)` and recurse at strictly smaller depth `dTl < d`
       simp only [letE, callE, vE, litE, addE, subE,
         qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
