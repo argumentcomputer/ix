@@ -78,6 +78,18 @@ grounding library's build. -/
 lean_lib IxCCCorrect where
   roots := #[`IxCCCorrect]
 
+/- The proof-producing translator: the relation between Lean values and SrcEval
+values, the lemmas that evaluate SrcEval one rule at a time, and the metaprogram
+that proves, per Lean constant, that the checked source program's image of it
+computes it. Imports the source evaluator; nothing in the production library
+imports it. `translate-dump` is its data tool: the checked source program of a
+closure as census tables and as Lean terms. -/
+lean_lib IxCCTranslate where
+  roots := #[`IxCCTranslate]
+
+lean_exe «translate-dump» where
+  root := `IxCCTranslate.Tools.DumpMain
+
 /- Src: rules, the K1 table and runs, the native differential, pins,
 diagnostics and the bench-k1 entries. -/
 lean_exe «tests-src» where

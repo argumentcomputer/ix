@@ -1,6 +1,8 @@
 {"targets":
  {"x86-object-fixture":
   {"roots": ["IxCCTests.Scripts.X86ObjectFixture"], "kind": "lean_exe"},
+  "translate-dump":
+  {"roots": ["IxCCTranslate.Tools.DumpMain"], "kind": "lean_exe"},
   "tests-src-slow": {"roots": ["IxCCTests.Src.SlowMain"], "kind": "lean_exe"},
   "tests-src": {"roots": ["IxCCTests.Src.Main"], "kind": "lean_exe"},
   "tests-soundness":
@@ -93,13 +95,29 @@
   "census": {"roots": ["IxCCTests.Scripts.Census"], "kind": "lean_exe"},
   "backend-probe":
   {"roots": ["IxCCTests.Backend.ProbeMain"], "kind": "lean_exe"},
+  "IxCCTranslate": {"roots": ["IxCCTranslate"], "kind": "lean_lib"},
   "IxCCTests": {"roots": ["IxCCTests"], "kind": "lean_lib"},
   "IxCCGrounding": {"roots": ["IxCCGrounding"], "kind": "lean_lib"},
   "IxCCCorrect": {"roots": ["IxCCCorrect"], "kind": "lean_lib"},
   "IxCC": {"roots": ["IxCC"], "kind": "lean_lib"}},
  "schema_version": 1,
  "modules":
- {"IxCCTests.Xv.XlCases":
+ {"IxCCTranslate.Tools.DumpMain":
+  {"path": "IxCCTranslate/Tools/DumpMain.lean",
+   "imports": ["IxCCTranslate.Tools.Dump"]},
+  "IxCCTranslate.Tools.Dump":
+  {"path": "IxCCTranslate/Tools/Dump.lean",
+   "imports": ["IxCC.Src.Load", "Std.Data.HashSet"]},
+  "IxCCTranslate.Gen":
+  {"path": "IxCCTranslate/Gen.lean",
+   "imports": ["Lean", "IxCCTranslate.Core"]},
+  "IxCCTranslate.Core":
+  {"path": "IxCCTranslate/Core.lean",
+   "imports": ["IxCC.Src.Proof.Mono", "IxCC.Src.Proof.TermBEq"]},
+  "IxCCTranslate":
+  {"path": "IxCCTranslate.lean",
+   "imports": ["IxCCTranslate.Core", "IxCCTranslate.Gen"]},
+  "IxCCTests.Xv.XlCases":
   {"path": "IxCCTests/Xv/XlCases.lean",
    "imports":
    ["IxCC.Xv.XlSemantics",
