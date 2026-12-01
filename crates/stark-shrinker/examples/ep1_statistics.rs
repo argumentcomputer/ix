@@ -122,7 +122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let layout_path = match positional.as_slice() {
       [] => root_dir.join("fixed-root.ixl"),
-      [&p] => PathBuf::from(p),
+      [p] => PathBuf::from(*p),
       _ => {
         return Err(
           "usage: ep1_statistics --prove-root-dir ROOT_DIR [LAYOUT.ixl] [--zk] [--compact] [--blake3-air] [--max-log-height N] [--device N] [--cache-dir PATH] [--out ENVELOPE.ixs] [--verify-derive]"
