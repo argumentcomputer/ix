@@ -239,7 +239,7 @@ fn allowlist_selects_circuits_and_reports_causes() {
   if fixed < host.len() {
     assert!(matches!(
       host[fixed].host_causes[..],
-      [HostCause::FixedTable] | [HostCause::Rom]
+      [HostCause::FixedTable | HostCause::Rom]
     ));
   }
 
